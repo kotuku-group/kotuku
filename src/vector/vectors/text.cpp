@@ -2906,7 +2906,7 @@ static objFilterEffect * add_text_effect_layer(objVectorFilter *Filter, double X
    VectorPainter painter;
    if (vec::ReadPainter(nullptr, Colour, &painter, nullptr) != ERR::Okay) return nullptr;
 
-   auto offset = new_text_effect<objOffsetFX>(Filter, CLASSID::OFFSETFX);
+   auto offset = new_text_effect<objTransformFX>(Filter, CLASSID::TRANSFORMFX);
    if (not offset) return nullptr;
    offset->setSourceType(VSF::ALPHA);
    offset->setXOffset(X);

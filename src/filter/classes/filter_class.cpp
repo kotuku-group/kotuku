@@ -330,7 +330,7 @@ offset then covers the same distance on both axes for any shape, which is prefer
 drop shadows.  For the filter region, the #X, #Y, #Width and #Height values are measured from the edges of the
 bounding box, so the default region adds a margin of 10% of the normalised diagonal to every side.
 
-The following effects support `NONE`: @BlurFX, @LightingFX and @OffsetFX.
+The following effects support `NONE`: @BlurFX, @LightingFX and @TransformFX.
 
 *********************************************************************************************************************/
 
@@ -416,7 +416,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::MERGEFX:        Element.Name = "feMerge"; break;
       case CLASSID::MORPHOLOGYFX:   error = morphology_xml(*Effect, Element); break;
       case CLASSID::MOTIONBLURFX:   error = motionblur_xml(*Effect, Element); break;
-      case CLASSID::OFFSETFX:       error = offset_xml(*Effect, Element); break;
+      case CLASSID::TRANSFORMFX:    error = transform_xml(*Effect, Element); break;
       case CLASSID::PAVINGFX:       error = paving_xml(*Effect, Element); break;
       case CLASSID::PERCENTILEFX:   error = percentile_xml(*Effect, Element); break;
       case CLASSID::RADIALBLURFX:   error = radialblur_xml(*Effect, Element); break;

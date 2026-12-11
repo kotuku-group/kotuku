@@ -917,7 +917,7 @@ end
    local light = sceneLight(scene)
    light.matcap = matcap
    local _, filter = check scene.mtFindDef('fx')
-   filter.new('OffsetFX', { input=light })
+   filter.new('TransformFX', { input=light })
    local initial <close> = drawScene(scene)
    local first = rgba(initial, 5, 5)
    assert(first.red is 255 and first.blue is 0, 'The first draw must use the red matcap')
@@ -2728,7 +2728,7 @@ function lightingWellScene():<obj, obj>
       width=WELL_WIDTH, height=PAGE, colourSpace=VCS_SRGB })
    local light = filter.new('LightingFX', { type=LT_COMBINED, features=0, constant=0, specularConstant=0, scale=32,
       ambient=struct<FRGB> { red=1, green=1, blue=1, alpha=1 } })
-   filter.new('OffsetFX', { input=light })
+   filter.new('TransformFX', { input=light })
    check scene.mtAddDef('fx', filter)
    local well = root.new('VectorGroup', { filter='url(#fx)' })
    well.new('VectorRectangle', { width=WELL_WIDTH, height=PAGE, fill='rgba(255,255,255,0.2)' })
@@ -2824,7 +2824,7 @@ end
 
    local fields = { matcapPath=path, matcapProjection=MTP_EQUIRECTANGULAR, constant=0, specularConstant=0 }
    local scene <close>, light, filter = flatEnvironmentScene(fields)
-   local output = filter.new('OffsetFX', { input=light })
+   local output = filter.new('TransformFX', { input=light })
    fields.matcapPath = nil
    fields.matcap = panorama
    local reference <close>, direct = flatEnvironmentScene(fields)

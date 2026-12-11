@@ -1,0 +1,163 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>TransformFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Applies a spatial transform to a filter input.</comment>
+    <version>1</version>
+    <id>a0b73ba8</id>
+    <idstring>TRANSFORMFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>TransformFX moves, rotates, scales and shears <class name="FilterEffect" field="Input">FilterEffect.Input</class> with an affine <fl>Matrix</fl>.  The matrix can also be set from an SVG transform list with <fl>Transform</fl>, and its translation is available separately as <fl>XOffset</fl> and <fl>YOffset</fl>. With the default settings the effect behaves like the SVG <code>feOffset</code> primitive, which it implements.</p>
+<p>The transform is applied in the filter's primitive units, about the pivot given by <fl>OriginX</fl> and <fl>OriginY</fl>.  A source point <code>P</code> is drawn at <code>Pivot + L(P - Pivot) + Offset</code>, where <code>L</code> is the linear part of the matrix.  With the default pivot of <code>(0,0)</code> this is the standard SVG matrix transform.  If <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class> is <code>BOUNDING_BOX</code>, the offsets are fractions of the client's bounding box, and so are pivot values that are not percentages.  If <class name="VectorFilter" field="AspectRatio">VectorFilter.AspectRatio</class> is also <code>NONE</code>, both offsets are scaled by the normalised diagonal of the bounding box so that their direction is the same for any shape, which suits drop shadows.</p>
+<p>Each output pixel is sampled from the input with the interpolation selected by <fl>ResampleMethod</fl>.  Pixels that map outside the input's subregion are resolved by <fl>EdgeMode</fl>.  The output has the same format as the input, including floating-point scalar and vector fields.  A matrix whose linear part cannot be inverted produces transparent black, or zero for floating-point inputs.  Normal-map metadata is preserved only by a translation that has no parameter maps.</p>
+<p>Parameter maps can be bound to <code>XOffset</code>, <code>YOffset</code>, <code>Angle</code>, <code>ScaleX</code> and <code>ScaleY</code> through <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> children, giving each pixel its own transform.  Mapped offsets replace <fl>XOffset</fl> and <fl>YOffset</fl>, and their endpoints are in primitive units or percentages of the filter region along their axis.  <code>Angle</code>, clockwise in degrees, and the <code>ScaleX</code> and <code>ScaleY</code> factors have no field equivalents.  They are applied about the pivot after the linear part of <fl>Matrix</fl>, scaling first and then rotating.  Pixels that a map does not cover use the matrix's translation, no rotation and a scale of <code>1</code>.  A pixel whose mapped scale is zero is transparent.</p>
+<p>The effect accepts colour and floating-point inputs.  Anything beyond what <code>feOffset</code> can express is an extension: a linear transform, a non-zero pivot, an <fl>EdgeMode</fl> other than <code>TRANSPARENT</code>, a parameter map or a floating-point input. Extensions require a <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> of <code>NONE</code>, and the filter otherwise fails to render.</p>
+<p>SVG documents can use the effect with the <code>feOffset</code> element, or with the <code>xvg:feTransform</code> element for the extended features.  Refer to the <class name="SVG">SVG</class> class for their attributes.</p></description>
+    <source>
+      <file path="classes/">filter_transform.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Renders the transformed input to the effect's result.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>EdgeMode</name>
+      <comment>Controls how the transform addresses samples beyond the input region.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FEM">FEM</type>
+      <description>
+<p>The edges are those of the input's subregion, limited to the filter region.  The default of <code>TRANSPARENT</code> matches <code>feOffset</code>.  <code>REPEAT</code> and <code>MIRROR</code> tile the input to cover the whole output.  Values outside the range from <code>TRANSPARENT</code> to <code>MIRROR</code> return <code>ERR::OutOfRange</code>.</p>
+<types lookup="FEM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Matrix</name>
+      <comment>The six affine coefficients in SVG matrix order.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE []</type>
+      <description>
+<p>The matrix is an array of six numbers <code>(a,b,c,d,e,f)</code> that maps a point <code>(x,y)</code> to <code>(ax + cy + e, bx + dy + f)</code>, relative to the pivot set by <fl>OriginX</fl> and <fl>OriginY</fl>.  The <code>e</code> and <code>f</code> translation coefficients are the <fl>XOffset</fl> and <fl>YOffset</fl> values.  The default is the identity matrix <code>(1,0,0,1,0,0)</code>.</p>
+<p>Writing an empty array restores the identity matrix.  Arrays with one to five values return <code>ERR::Mismatch</code>, those with more than six return <code>ERR::BufferOverflow</code> and non-finite coefficients return <code>ERR::InvalidValue</code>.  If the <code>(a,b,c,d)</code> coefficients form a singular matrix, the effect renders a transparent result.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginX</name>
+      <comment>The horizontal transform pivot, in primitive units or as a filter-region percentage.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The linear part of <fl>Matrix</fl>, and any mapped <code>Angle</code>, <code>ScaleX</code> and <code>ScaleY</code> values, are applied about the point given by OriginX and <fl>OriginY</fl>.  A percentage is relative to the left edge and width of the filter region.  Other values are in primitive units.  The default is <code>0</code>.  The pivot has no effect on a matrix that only translates.  Non-finite values return <code>ERR::InvalidValue</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginY</name>
+      <comment>The vertical transform pivot, in primitive units or as a filter-region percentage.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>A percentage is relative to the top edge and height of the filter region.  Other values are in primitive units.  The default is <code>0</code>.  Non-finite values return <code>ERR::InvalidValue</code>.  Refer to <fl>OriginX</fl> for more information.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ResampleMethod</name>
+      <comment>Controls interpolation between input pixels.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="VSM">VSM</type>
+      <description>
+<p>Only <code>NEIGHBOUR</code>, <code>BILINEAR</code> and <code>AUTO</code> are supported, and other values return <code>ERR::NoSupport</code>.  The default of <code>NEIGHBOUR</code> selects the nearest input pixel and rounds a pure translation to whole device pixels, matching <code>feOffset</code>. <code>BILINEAR</code> interpolates the four neighbouring pixels, weighting colours by alpha.  <code>AUTO</code> uses nearest-neighbour sampling when a translation lands on whole pixels, and bilinear sampling otherwise.</p>
+<types lookup="VSM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Transform</name>
+      <comment>Sets the matrix from an SVG transform list.</comment>
+      <access write="S">Set</access>
+      <type>STRING</type>
+      <description>
+<p>Parses an SVG transform list such as <code>rotate(30) scale(2)</code> and writes the result to <fl>Matrix</fl>, replacing the existing coefficients including <fl>XOffset</fl> and <fl>YOffset</fl>.  An empty string restores the identity matrix.  A transform that produces non-finite coefficients returns <code>ERR::InvalidValue</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <tags>caller-owns-result</tags>
+    </field>
+
+    <field>
+      <name>XOffset</name>
+      <comment>The horizontal translation of the input.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>XOffset is the <code>e</code> coefficient of <fl>Matrix</fl>, expressed in primitive units.  The default is <code>0</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>YOffset</name>
+      <comment>The vertical translation of the input.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>YOffset is the <code>f</code> coefficient of <fl>Matrix</fl>, expressed in primitive units.  The default is <code>0</code>.</p>
+      </description>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="FEM" comment="Filter input edge addressing modes.">
+      <const name="CLAMP">Extend the nearest edge sample.</const>
+      <const name="MIRROR">Reflect alternating copies of the input, repeating the edge sample at each join.</const>
+      <const name="REPEAT">Wrap samples to the opposite edge.</const>
+      <const name="TRANSPARENT">Sample transparent black outside the input.</const>
+    </constants>
+
+    <constants lookup="VSM">
+      <const name="AUTO">Selects a resampling method automatically.  The choice depends on the operation.</const>
+      <const name="BESSEL">Uses a broad Bessel filter that can preserve detail during resampling, but is slower than the smaller-kernel methods.</const>
+      <const name="BICUBIC">Produces a similar result to <code>BILINEAR</code> at a slightly higher CPU cost and a marginally sharper after-effect.</const>
+      <const name="BILINEAR">Bilinear is a common algorithm that produces a reasonable quality image quickly.</const>
+      <const name="BLACKMAN">Five times slower than <code>BILINEAR</code>, the final result will be less sharp than SINC.</const>
+      <const name="GAUSSIAN">Uses a Gaussian filter that softens the result, reducing aliasing at the cost of sharp edge detail.</const>
+      <const name="KAISER">Uses a Kaiser-windowed filter, giving smooth interpolation with low ringing and a cost close to <code>BILINEAR</code>.</const>
+      <const name="LANCZOS">This well known algorithm may serve as a point of comparison for evaluating the results of other methods.  It shares characteristics with <code>SINC</code> and <code>BLACKMAN</code>.</const>
+      <const name="MITCHELL">Uses a Mitchell-Netravali filter, balancing sharpness and smoothness at a cost similar to <code>BICUBIC</code>.</const>
+      <const name="NEIGHBOUR">Nearest neighbour is the fastest sampler at the cost of poor quality.</const>
+      <const name="QUADRIC">Uses a quadratic filter with a modest kernel, giving smoother results than <code>BILINEAR</code> with limited extra cost.</const>
+      <const name="SINC">Five times slower than <code>BILINEAR</code>, the final result is of very good quality.</const>
+      <const name="SPLINE16">About twice as slow as <code>BILINEAR</code>, this method samples a 4x4 area and produces a considerably better result, and is a good choice for enlarging images without producing artifacts when contrasting colours are present.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

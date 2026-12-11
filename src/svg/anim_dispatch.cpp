@@ -403,6 +403,10 @@ static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc,
          if (anim) {
             if (not anim->sample_list(strhash(Attr.name), values)) return false;
          }
+         else if (strhash(Attr.name) IS SVF_matrix) {
+            values.resize(6);
+            if (read_transform_numbers(Sample.value, values) != std::ssize(values)) return false;
+         }
          else {
             auto parsed = read_array(std::string(Sample.value));
             values.assign(parsed.begin(), parsed.end());

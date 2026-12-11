@@ -117,6 +117,13 @@
       <map svg="mirror" kotuku="MIRROR"/>
     </enum>
 
+    <enum name="VSM" kotuku="VSM" auto="lower"/>
+    <enum name="VSM_TRANSFORM" kotuku="VSM" auto="none">
+      <map svg="auto" kotuku="AUTO"/>
+      <map svg="neighbour" kotuku="NEIGHBOUR" aliases="neighbor,nearest"/>
+      <map svg="bilinear" kotuku="BILINEAR"/>
+    </enum>
+
     <enum name="CM_SVG" kotuku="CM" auto="none">
       <map svg="matrix" kotuku="MATRIX"/>
       <map svg="saturate" kotuku="SATURATE"/>
@@ -552,7 +559,7 @@
       <attr name="outputMode" field="OutputMode" codec="enum" ns="xvg"/>
     </element>
 
-    <element name="feOffset" class="OffsetFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
+    <element name="feOffset" class="TransformFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
       <include group="filter-primitive"/>
       <include group="filter-in"/>
       <attr name="dx" field="XOffset"/>
@@ -883,6 +890,18 @@
       <include group="filter-primitive"/>
       <include group="filter-in"/>
       <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+    </element>
+
+    <element name="feTransform" class="TransformFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <attr name="dx" field="XOffset" aliases="xOffset" ns="svg"/>
+      <attr name="dy" field="YOffset" aliases="yOffset" ns="svg"/>
+      <attr name="originX" field="OriginX" unit-context="primitive-x" ns="svg"/>
+      <attr name="originY" field="OriginY" unit-context="primitive-y" ns="svg"/>
+      <attr name="edgeMode" field="EdgeMode" codec="enum" enum="FEM_SVG" ns="svg"/>
+      <attr name="resampleMethod" field="ResampleMethod" codec="enum" enum="VSM_TRANSFORM" ns="svg"/>
+      <attr name="matrix" field="Matrix" codec="number-list" ns="svg"/>
     </element>
 
     <element name="feWeave" class="WeaveFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">

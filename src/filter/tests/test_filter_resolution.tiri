@@ -80,7 +80,7 @@ end
 
 @Test function DefaultsValidationAndBaseGridIdentity()
    local scene <close>, filter = makeFilter()
-   local effect = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   local effect = filter.new('TransformFX', { sourceType=VSF_GRAPHIC })
    assert(effect.resolutionScale is 1 and effect.scaleFilter is VSM_AUTO, 'Effects default to 1x and AUTO')
    for _, value in array<double> { 0, -1, 0 / 0 } do
       expectError(function() effect.resolutionScale = value end, ERR_InvalidValue, 'Invalid scale')
@@ -124,8 +124,8 @@ end
          assert(math.abs(alpha(proxy, x, 31) - alpha(full, x, 31)) <= 25,
             f'Blur profile at {scale} differs at x={x}')
       end
-      local first <close> = filter.new('OffsetFX', { input=blur, resolutionScale=scale })
-      local second <close> = filter.new('OffsetFX', { input=first, resolutionScale=scale })
+      local first <close> = filter.new('TransformFX', { input=blur, resolutionScale=scale })
+      local second <close> = filter.new('TransformFX', { input=first, resolutionScale=scale })
       local chained <close> = render(filter, source)
       compare(chained, proxy, f'Same-scale chain at {scale}')
    end
@@ -195,7 +195,7 @@ end
    local nested = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
       x=0, y=0, width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
    check scene.mtAddDef('source-capture', nested)
-   nested.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   nested.new('TransformFX', { sourceType=VSF_GRAPHIC })
    branch.filter = 'url(#source-capture)'
    local filtered <close> = render(filter)
    compare(filtered, supersampled, 'Nested filter sees the full supersampled page')
@@ -249,9 +249,9 @@ end
    check scene.mtAddDef('mixed-source-grids', filter)
    local branch = viewport.new('VectorGroup', { filter='url(#mixed-source-grids)' })
    branch.new('VectorRectangle', { x=16, y=8, width=0.5, height=24, fill='red' })
-   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, resolutionScale=2 })
+   filter.new('TransformFX', { sourceType=VSF_GRAPHIC, resolutionScale=2 })
 
-   local reader = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, scaleFilter=VSM_NEIGHBOUR })
+   local reader = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, scaleFilter=VSM_NEIGHBOUR })
    local base <close> = draw(scene)
    assert(math.abs(alpha(base, 16, 18) - 128) <= 1 and alpha(base, 17, 18) is 0,
       'The half-pixel fill retains its coverage at 1x even with nearest selected')
@@ -271,7 +271,7 @@ end
    filter.{ x=29, y=11, width=32, height=42 }
    local viewport = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
    check scene.mtAddDef('scaled-buffer', filter)
-   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, resolutionScale=2 })
+   filter.new('TransformFX', { sourceType=VSF_GRAPHIC, resolutionScale=2 })
    local branch = viewport.new('VectorGroup', { filter='url(#scaled-buffer)' })
    local buffered = branch.new('VectorViewport', { width=SIZE, height=SIZE, buffered=true })
    local clip = scene.new('VectorClip', { units=VUNIT_USERSPACE })
@@ -287,7 +287,7 @@ end
    local nested = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
       x=0, y=0, width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
    check scene.mtAddDef('nested-buffer-source', nested)
-   nested.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   nested.new('TransformFX', { sourceType=VSF_GRAPHIC })
    child.filter = 'url(#nested-buffer-source)'
    local filtered <close> = draw(scene)
    compare(filtered, plain, 'Nested filter uses the enclosing capture grid')
@@ -298,7 +298,7 @@ end
    filter.{ x=5, y=6, width=48, height=45 }
    local viewport = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
    check scene.mtAddDef('buffered-opacity', filter)
-   local offset = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   local offset = filter.new('TransformFX', { sourceType=VSF_GRAPHIC })
    local branch = viewport.new('VectorGroup', { filter='url(#buffered-opacity)' })
    local buffered = branch.new('VectorViewport', { width=2100, height=2100, buffered=true, opacity=0.5 })
    buffered.new('VectorRectangle', { x=8, y=8, width=24, height=24, fill='red' })
@@ -443,7 +443,7 @@ end
          assert(rgba(Source, 21, 21) is 0xff0000ff, 'The adapted input contains the upstream pixels')
          paint(Target, Left, Top, Right - Left, Bottom - Top, 0, draws * 40, 0)
       end })
-   filter.new('OffsetFX', { input=custom })
+   filter.new('TransformFX', { input=custom })
    for pass in {1 into 2} do
       local output <close> = render(filter)
       assert(draws is pass and rgba(output, 54, 59) is ((pass * 40 << 16) | 255),
@@ -505,8 +505,8 @@ function clippedPipeline(Scale:num, PageWidth:num, PageHeight:num, Clip:table):o
    group.new('VectorRectangle', { x=-3, y=2, width=80, height=65, fill='#4080bf' })
    group.new('VectorEllipse', { cx=18.3, cy=23.2, radius=8.4, fill='#ff8020' })
    group.new('VectorRectangle', { x=47, y=33, width=8, height=22, fill='red' })
-   local offset = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, resolutionScale=Scale, xOffset=2 })
-   filter.new('OffsetFX', { input=offset, yOffset=1 })
+   local offset = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, resolutionScale=Scale, xOffset=2 })
+   filter.new('TransformFX', { input=offset, yOffset=1 })
    return draw(scene, Clip)
 end
 

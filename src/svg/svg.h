@@ -415,6 +415,7 @@ private:
    ERR  parse_fe_source(objVectorFilter *, XTag &, std::string_view) noexcept;
    ERR  parse_fe_symmetry(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_tile(objVectorFilter *, XTag &) noexcept;
+   ERR  parse_fe_transform(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_turbulence(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_weave(objVectorFilter *, XTag &) noexcept;
 };
@@ -585,6 +586,7 @@ inline constexpr auto SVF_feSpecularLighting  = kt::strhash("feSpecularLighting"
 inline constexpr auto SVF_feSpotLight         = kt::strhash("feSpotLight");
 inline constexpr auto SVF_feSymmetry          = kt::strhash("feSymmetry");
 inline constexpr auto SVF_feTile              = kt::strhash("feTile");
+inline constexpr auto SVF_feTransform         = kt::strhash("feTransform");
 inline constexpr auto SVF_feTurbulence        = kt::strhash("feTurbulence");
 inline constexpr auto SVF_feWeave             = kt::strhash("feWeave");
 inline constexpr auto SVF_fill                = kt::strhash("fill");
@@ -698,6 +700,7 @@ inline constexpr auto SVF_kotuku_feRadialBlur = kt::strhash("xvg:feRadialBlur");
 inline constexpr auto SVF_kotuku_feRefraction = kt::strhash("xvg:feRefraction");
 inline constexpr auto SVF_kotuku_feScatter    = kt::strhash("xvg:feScatter");
 inline constexpr auto SVF_kotuku_feSymmetry   = kt::strhash("xvg:feSymmetry");
+inline constexpr auto SVF_kotuku_feTransform  = kt::strhash("xvg:feTransform");
 inline constexpr auto SVF_kotuku_feWeave      = kt::strhash("xvg:feWeave");
 inline constexpr auto SVF_kotuku_particle     = kt::strhash("xvg:particle");
 inline constexpr auto SVF_kotuku_guidePath    = kt::strhash("xvg:guidePath");

@@ -112,7 +112,7 @@ end
    check scene.mtAddDef('scaled', filter)
    page.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#scaled)' })
    local flood = filter.new('FloodFX', { colour='red', resolutionScale=0.5 })
-   local final = filter.new('OffsetFX', { input=flood, resolutionScale=0.5 })
+   local final = filter.new('TransformFX', { input=flood, resolutionScale=0.5 })
    local expect = watch(array<obj> { flood, final })
    local cold <close> = draw(scene)
    expect(array<int> {1, 1}, 'Cold scaled draw')
@@ -423,6 +423,44 @@ end
    verify(array<int> {1, 1, 1}, 'SourceGraphic geometry edit')
 end
 
+@Test function TransformEditsInvalidateItsCachedOutput()
+   local scene <close> = makeScene()
+   local root = makeViewport(scene)
+   local filter = makeFilter(scene)
+   check scene.mtAddDef('fx', filter)
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   group.new('VectorRectangle', { x=4, y=5, width=6, height=9, fill='red' })
+   group.new('VectorRectangle', { x=13, y=10, width=8, height=5, fill='lime' })
+   local fx = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, originX=12, originY=12 })
+   local expect = watch(array<obj> { fx })
+   local cold <close> = draw(scene)
+   expect(array<int> { 1 }, 'Cold draw')
+   local warm = draw(scene)
+   expect(array<int> { 0 }, 'Warm draw')
+   assert(samePixels(cold, warm), 'The cached transform must reproduce the original pixels')
+
+   local edits = {
+      { field='Matrix', apply=function() fx.matrix = { 1, 0, 0, 1, -7, 4 } end },
+      { field='EdgeMode', apply=function() fx.edgeMode = FEM_REPEAT end },
+      { field='Transform', apply=function() fx.transform = 'rotate(90)' end },
+      { field='XOffset', apply=function() fx.xOffset = 14 end },
+      { field='YOffset', apply=function() fx.yOffset = 9 end },
+      { field='OriginX', apply=function() fx.originX = '25%' end },
+      { field='OriginY', apply=function() fx.originY = 7 end }
+   }
+   local previous = warm
+   for _, edit in edits do
+      edit.apply()
+      local updated = draw(scene)
+      expect(array<int> { 1 }, edit.field)
+      assert(not samePixels(updated, previous), f'{edit.field} must change the rendered pixels')
+      local cached <close> = draw(scene)
+      expect(array<int> { 0 }, f'{edit.field} warm draw')
+      assert(samePixels(updated, cached), f'{edit.field} must cache the updated pixels')
+      previous = updated
+   end
+end
+
 @Test function MovingTheBackdropInvalidatesItsConsumers()
    local scene <close> = makeScene()
    local root = makeViewport(scene)
@@ -430,8 +468,8 @@ end
    check scene.mtAddDef('fx', filter)
    local back = root.new('VectorRectangle', { x=2, y=6, width=4, height=8, fill='red' })
    root.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#fx)' })
-   local offset = filter.new('OffsetFX', { sourceType=VSF_BKGD, xOffset=12 })
-   local tail = filter.new('OffsetFX', { input=offset })
+   local offset = filter.new('TransformFX', { sourceType=VSF_BKGD, xOffset=12 })
+   local tail = filter.new('TransformFX', { input=offset })
    local expect = watch(array<obj> {offset, tail})
    local before <close> = draw(scene)
    expect(array<int> {1, 1}, 'Cold draw')
@@ -476,8 +514,8 @@ end
    local scene <close> = makeScene()
    local source <close> = makeBitmap()
    local filter = makeFilter(scene)
-   local head = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
-   local tail = filter.new('OffsetFX', { input=head, xOffset=3 })
+   local head = filter.new('TransformFX', { sourceType=VSF_GRAPHIC })
+   local tail = filter.new('TransformFX', { input=head, xOffset=3 })
    local expect = watch(array<obj> {head, tail})
 
    fill(source, 255, 0, 0, 255)
@@ -541,8 +579,8 @@ end
       assert(p.red is 255 and p.alpha is 255, 'The callback must see the upstream red pixels')
       fill(Target, 0, callbacks * 40, 0, 255)
    end })
-   local next_step = filter.new('OffsetFX', { input=custom, xOffset=2 })
-   local tail = filter.new('OffsetFX', { input=next_step, xOffset=1 })
+   local next_step = filter.new('TransformFX', { input=custom, xOffset=2 })
+   local tail = filter.new('TransformFX', { input=next_step, xOffset=1 })
    local expect = watch(array<obj> {head, next_step, tail})
 
    for pass in {1 to 4} do
@@ -562,7 +600,7 @@ end
    check scene.mtAddDef('fx', filter)
    root.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#fx)' })
    local capture = filter.new('SourceFX', { source=source })
-   local tail = filter.new('OffsetFX', { input=capture, xOffset=12 })
+   local tail = filter.new('TransformFX', { input=capture, xOffset=12 })
    local expect = watch(array<obj> {capture, tail})
 
    local before <close> = draw(scene)
@@ -583,7 +621,7 @@ end
    fill(source, 255, 0, 0, 255)
    local filter = makeFilter(scene)
    local image = filter.new('ImageFX', { bitmap=source })
-   local tail = filter.new('OffsetFX', { input=image, xOffset=3 })
+   local tail = filter.new('TransformFX', { input=image, xOffset=3 })
    local expect = watch(array<obj> {image, tail})
 
    local before <close> = render(filter)
@@ -598,7 +636,7 @@ end
    expect(array<int> {1, 1}, 'ImageFX.Refresh')
    local fresh <close> = makeFilter(scene)
    local fresh_image = fresh.new('ImageFX', { bitmap=source })
-   fresh.new('OffsetFX', { input=fresh_image, xOffset=3 })
+   fresh.new('TransformFX', { input=fresh_image, xOffset=3 })
    local reference <close> = render(fresh)
    assert(samePixels(edited, reference) and pixel(edited, 4, 4) is 0x0000ffff,
       'The refreshed bitmap must match a fresh filter using the new pixels')

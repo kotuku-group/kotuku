@@ -1,0 +1,335 @@
+   include 'filter'
+   module display as mGfx
+   module vector as mVec
+
+WIDTH <const> = 32
+HEIGHT <const> = 24
+IDENTITY <const> = array<double> { 1, 0, 0, 1, 0, 0 }
+EDGES <const> = array<int> { FEM_TRANSPARENT, FEM_CLAMP, FEM_REPEAT, FEM_MIRROR }
+
+-- Distinct blocks in both axes make source-coordinate errors visible.
+
+function makeScene(ClientTransform:str):<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=WIDTH, pageHeight=HEIGHT, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=WIDTH, height=HEIGHT, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=WIDTH, height=HEIGHT, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('f', filter)
+   local group = root.new('VectorGroup', { filter='url(#f)' })
+   if ClientTransform then
+      local _, matrix = check group.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, ClientTransform)
+   end
+   for y in {0 to HEIGHT by 4} do
+      for x in {0 to WIDTH by 4} do
+         local fill = string.format('#%02x%02x40', 32 + x * 6, 40 + y * 8)
+         group.new('VectorRectangle', { x=x, y=y, width=4, height=4, fill=fill })
+      end
+   end
+   return scene, filter
+end
+
+function draw(Scene:obj, Clip:table):obj
+   local bitmap = obj.new('Bitmap', { width=WIDTH, height=HEIGHT, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL,
+      bkgd='0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   if Clip then check bitmap.mtSetClipRegion(Clip.left, Clip.top, Clip.right, Clip.bottom) end
+   Scene.bitmap = bitmap
+   defer Scene.bitmap = nil end
+   check Scene.acDraw()
+   return bitmap
+end
+
+function pixel(Bitmap:obj, X:num, Y:num):str
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return f'{p.red},{p.green},{p.blue},{p.alpha}'
+end
+
+function assertSample(Result:obj, Source:obj, X:num, Y:num, SX:num, SY:num, Label:str)
+   local got = pixel(Result, X, Y)
+   local expected = pixel(Source, SX, SY)
+   assert(got is expected, f'{Label}: ({X},{Y}) should read ({SX},{SY}) as {expected}, got {got}')
+end
+
+function assertMatrix(Effect:obj, Expected:array<double>, Label:str)
+   local matrix = Effect.matrix
+   assert(#matrix is #Expected, f'{Label}: wrong coefficient count')
+   for i, value in Expected do
+      assert(math.abs(matrix[i] - value) < 1e-10, f'{Label}: coefficient {i}, expected {value}, got {matrix[i]}')
+   end
+end
+
+function expectError(Action:func, Expected:num, Label:str)
+   local got = ERR_Okay
+   try
+      Action()
+   except e
+      got = e.code
+   end
+   assert(got is Expected, f'{Label}: expected error {Expected}, got {got}')
+end
+
+@Test function DefaultsAliasesAndTransformLists()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('TransformFX', {})
+   assertMatrix(fx, IDENTITY, 'Default matrix')
+   assert((fx.originX is 0) and (fx.originY is 0), 'The default pivot must be zero')
+   assert((fx.edgeMode is FEM_TRANSPARENT) and (fx.resampleMethod is VSM_NEIGHBOUR), 'Sampling defaults')
+
+   fx.matrix = { 1.5, 0.5, -0.25, 2, -3, 7 }
+   assert((fx.xOffset is -3) and (fx.yOffset is 7), 'Offsets must read the written translation coefficients')
+   fx.{ xOffset=4, yOffset=-2 }
+   assertMatrix(fx, array<double> { 1.5, 0.5, -0.25, 2, 4, -2 }, 'Offset aliases')
+   fx.matrix = array<double> {}
+   assertMatrix(fx, IDENTITY, 'Empty array reset')
+
+   local cases = {
+      { text='translate(3,-4)', matrix=array<double> { 1, 0, 0, 1, 3, -4 } },
+      { text='rotate(90 8 6)', matrix=array<double> { 0, 1, -1, 0, 14, -2 } },
+      { text='scale(2 3)', matrix=array<double> { 2, 0, 0, 3, 0, 0 } },
+      { text='skewX(45)', matrix=array<double> { 1, 0, 1, 1, 0, 0 } },
+      { text='skewY(-45)', matrix=array<double> { 1, -1, 0, 1, 0, 0 } },
+      { text='matrix(2 3 4 5 6 7)', matrix=array<double> { 2, 3, 4, 5, 6, 7 } },
+      { text='translate(4 -2) rotate(90) scale(2 3)', matrix=array<double> { 0, 2, -3, 0, 4, -2 } }
+   }
+   for _, case in cases do
+      fx.transform = case.text
+      assertMatrix(fx, case.matrix, case.text)
+   end
+   fx.transform = ''
+   assertMatrix(fx, IDENTITY, 'Empty transform list reset')
+end
+
+@Test function InvalidWritesPreserveTheTransform()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('TransformFX', { xOffset=4 })
+   expectError(function() fx.matrix = { 1, 0, 0, 1, 0 } end, ERR_Mismatch, 'Short matrix')
+   expectError(function() fx.matrix = { 1, 0, 0, 1, 0, 0, 0 } end, ERR_BufferOverflow, 'Long matrix')
+   expectError(function() fx.matrix = { 1, 0, 0, 1, math.huge, 0 } end, ERR_InvalidValue, 'Infinite coefficient')
+   expectError(function() fx.matrix = { 1, 0, 0, 1, 0, 0 / 0 } end, ERR_InvalidValue, 'NaN coefficient')
+   expectError(function() fx.transform = 'scale(1e200) scale(1e200)' end, ERR_InvalidValue, 'Infinite transform')
+   expectError(function() fx.xOffset = math.huge end, ERR_InvalidValue, 'Infinite XOffset')
+   expectError(function() fx.yOffset = 0 / 0 end, ERR_InvalidValue, 'NaN YOffset')
+   expectError(function() fx.originX = math.huge end, ERR_InvalidValue, 'Infinite OriginX')
+   expectError(function() fx.originY = 0 / 0 end, ERR_InvalidValue, 'NaN OriginY')
+   expectError(function() fx.edgeMode = FEM_MIRROR + 1 end, ERR_OutOfRange, 'Unknown edge mode')
+   expectError(function() fx.resampleMethod = VSM_BICUBIC end, ERR_NoSupport, 'Unsupported resampling')
+   assertMatrix(fx, array<double> { 1, 0, 0, 1, 4, 0 }, 'State after rejected edits')
+end
+
+@Test function StaticAffineSampling()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('TransformFX', { sourceType=VSF_GRAPHIC })
+   local source <close> = draw(scene)
+   local cases = {
+      { text='rotate(90 16 12)', x=19, y=5, sx=9, sy=8 },
+      { text='rotate(180 16 12)', x=6, y=9, sx=25, sy=14 },
+      { text='rotate(45 16 12)', x=19, y=11, sx=18, sy=9 },
+      { text='scale(2 0.5)', x=20, y=8, sx=10, sy=17 },
+      { text='skewX(45)', x=19, y=6, sx=13, sy=6 },
+      { text='matrix(0 2 -1 0 24 -3)', x=17, y=8, sx=5, sy=6 }
+   }
+   for _, case in cases do
+      fx.transform = case.text
+      local result <close> = draw(scene)
+      assertSample(result, source, case.x, case.y, case.sx, case.sy, case.text)
+   end
+
+   fx.transform = 'scale(0)'
+   local singular <close> = draw(scene)
+   for y in {0 to HEIGHT} do
+      for x in {0 to WIDTH} do
+         assert(pixel(singular, x, y) is '0,0,0,0', f'Singular transform wrote a pixel at {x},{y}')
+      end
+   end
+end
+
+@Test function FractionalResampling()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, xOffset=0.5 })
+   local nearest <close> = draw(scene)
+   assert(pixel(nearest, 4, 6) is '32,72,64,255', 'Nearest must round the translation to one pixel')
+
+   for method in values(array<int> { VSM_BILINEAR, VSM_AUTO }) do
+      fx.resampleMethod = method
+      local result <close> = draw(scene)
+      assert(pixel(result, 4, 6) is '44,72,64,255', f'Method {method} must blend the two opaque neighbours')
+      assert(pixel(result, 0, 6) is '32,72,64,128', f'Method {method} must weight colour by alpha at the edge')
+   end
+
+   fx.xOffset = 1
+   local integer <close> = draw(scene)
+   assertSample(integer, nearest, 4, 6, 4, 6, 'Integer AUTO')
+end
+
+@Test function PivotsInFilterAndBoundingBoxUnits()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('TransformFX', { sourceType=VSF_GRAPHIC })
+   local source <close> = draw(scene)
+   fx.{ transform='rotate(90)', originX='50%', originY='50%' }
+   local centred <close> = draw(scene)
+   assertSample(centred, source, 19, 5, 9, 8, 'Percentage pivot around the filter centre')
+
+   fx.transform = 'scale(2)'
+   local scaled <close> = draw(scene)
+   assertSample(scaled, source, 24, 20, 20, 16, 'Scaling around the filter centre')
+
+   -- Move the filter region independently of the client's bounds.  A numeric box origin follows the client.
+   filter.{ x=2, y=2, width=24, height=20, primitiveUnits=VUNIT_BOUNDING_BOX, aspectRatio=VFA_NONE }
+   fx.{ transform='rotate(90)', originX=0.5, originY=0.5 }
+   local box <close> = draw(scene)
+   assertSample(box, source, 19, 5, 9, 8, 'Bounding-box pivot around the client centre')
+   fx.{ originX='50%', originY='50%' }
+   local region <close> = draw(scene)
+   assertSample(region, source, 19, 5, 7, 6, 'Percentage pivot around the smaller, shifted filter region')
+end
+
+@Test function EdgeAddressing()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('TransformFX', { sourceType=VSF_GRAPHIC })
+   local source <close> = draw(scene)
+   fx.{ xOffset=WIDTH / 2, yOffset=HEIGHT / 2 }
+   for edge in values(EDGES) do
+      fx.edgeMode = edge
+      local result <close> = draw(scene)
+      assertSample(result, source, 21, 18, 5, 6, f'In-bounds sample, edge {edge}')
+      if edge is FEM_TRANSPARENT then
+         assert(pixel(result, 1, 2) is '0,0,0,0', 'Transparent mode must leave out-of-bounds samples empty')
+      elseif edge is FEM_CLAMP then
+         assertSample(result, source, 1, 2, 0, 0, 'Clamp')
+      elseif edge is FEM_REPEAT then
+         assertSample(result, source, 1, 2, 17, 14, 'Toroidal half-tile shift')
+         assertSample(result, source, 15, 11, 31, 23, 'Before the repeat seam')
+         assertSample(result, source, 16, 12, 0, 0, 'After the repeat seam')
+      else
+         assertSample(result, source, 1, 2, 14, 9, 'Mirror')
+      end
+   end
+end
+
+@Test function EdgeAddressingOnRotatedClient()
+   local scene <close>, filter = makeScene('rotate(30 16 12)')
+   local crop = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, x=8, y=6, width=16, height=12 })
+   local fx = filter.new('TransformFX', { input=crop, xOffset=9, x=0, y=0, width=WIDTH, height=HEIGHT })
+   local empty = 0
+   for edge in values(EDGES) do
+      fx.edgeMode = edge
+      local result <close> = draw(scene)
+      for y in {6 to 18} do
+         for x in {10 to 22} do
+            local a = mGfx.ReadRGBPixel(result, x, y).alpha
+            if edge is FEM_TRANSPARENT then
+               if a is 0 then empty++ end
+            else
+               assert(a >= 128, f'Edge mode {edge} left a gap inside the rotated filter at {x},{y}: alpha {a}')
+            end
+         end
+      end
+   end
+   assert(empty > 0, 'Transparent addressing on the same rotated input must leave gaps')
+end
+
+@Test function MappedOffsetsWrapAndFallBack()
+   local scene <close>, filter = makeScene()
+   local mask = filter.new('FloodFX', { x=0, y=0, width=16, height=24, colour='white' })
+   local fx = filter.new('TransformFX', { sourceType=VSF_GRAPHIC })
+   local source <close> = draw(scene)
+   fx.{ xOffset=4, yOffset=4, edgeMode=FEM_REPEAT }
+   check fx.acSetKey('XOffset', f'#{mask.id} 0% 50% red stored transparent')
+   check fx.acSetKey('YOffset', f'#{mask.id} 0 12 red stored transparent')
+
+   local mapped <close> = draw(scene)
+   assertSample(mapped, source, 1, 2, 17, 14, 'Mapped percentage X and user-unit Y wrap')
+   assertSample(mapped, source, 17, 6, 13, 2, 'Outside the map subregion, use both matrix offsets')
+
+   mask.opacity = 0
+   local transparent <close> = draw(scene)
+   assertSample(transparent, source, 1, 2, 29, 22, 'A transparent map sample falls back to the matrix')
+end
+
+@Test function MappedScalesWithBaseAffineAndOffset()
+   local scene <close>, filter = makeScene()
+   local mask = filter.new('FloodFX', { colour='white' })
+   local fx = filter.new('TransformFX', { sourceType=VSF_GRAPHIC })
+   local source <close> = draw(scene)
+
+   fx.{ matrix={ 2, 0, 0, 1, -4, 0 }, originX=16, originY=12 }
+   check fx.acSetKey('ScaleX', f'#{mask.id} 0.5 0.5')
+   check fx.acSetKey('ScaleY', f'#{mask.id} 2 2')
+   check fx.acSetKey('Angle', f'#{mask.id} 90 90')
+   check fx.acSetKey('XOffset', f'#{mask.id} 3 3')
+   local warped <close> = draw(scene)
+   -- (12.5,8.5) relative to the pivot is (-3.5,-3.5). The composed linear part maps it to (7,-3.5).
+   assertSample(warped, source, 26, 8, 12, 8, 'Base affine, mapped scales, clockwise angle and mapped offset')
+
+   check fx.acSetKey('ScaleY', f'#{mask.id} 0 0')
+   local singular <close> = draw(scene)
+   assert(pixel(singular, 26, 8) is '0,0,0,0', 'A singular mapped scale produces a transparent sample')
+end
+
+@Test function RadialAngleMapInNonSquareBoundingBox()
+   local scene <close>, filter = makeScene()
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local delta = filter.new('MathFX', { input=position, operator=MTH_SUBTRACT, valueB={0.5, 0.5},
+      outputMode=FOM_VECTOR })
+   local axes = filter.new('MathFX', { input=delta, operator=MTH_MULTIPLY, valueB={WIDTH / 16, HEIGHT / 16},
+      outputMode=FOM_VECTOR })
+   local radius = filter.new('MathFX', { input=axes, operator=MTH_LENGTH, outputMode=FOM_SCALAR })
+   local fx = filter.new('TransformFX', { sourceType=VSF_GRAPHIC })
+   local source <close> = draw(scene)
+
+   filter.{ primitiveUnits=VUNIT_BOUNDING_BOX, aspectRatio=VFA_MEET }
+   fx.{ originX=0.5, originY=0.5 }
+   check fx.acSetKey('Angle', f'#{radius.id} 180 0')
+   local mapped <close> = draw(scene)
+   for _, point in { { 21, 12 }, { 15, 17 }, { 10, 11 }, { 16, 6 }, { 22, 9 }, { 24, 15 } } do
+      local x, y = point[0], point[1]
+      local dx, dy = x + 0.5 - WIDTH / 2, y + 0.5 - HEIGHT / 2
+      local angle = math.pi * (1 - math.sqrt(dx * dx + dy * dy) / 16)
+      local sx = math.floor(WIDTH / 2 + dx * math.cos(angle) + dy * math.sin(angle))
+      local sy = math.floor(HEIGHT / 2 - dx * math.sin(angle) + dy * math.cos(angle))
+      assertSample(mapped, source, x, y, sx, sy, 'Isotropic radial angle in a non-square client')
+   end
+end
+
+@Test function NativeScalarAndVectorSamplesKeepFloatPrecision()
+   local scene <close>, filter = makeScene()
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local scalar = filter.new('MathFX', { input=position, operator=MTH_VEC_X, outputMode=FOM_SCALAR })
+   local fx = filter.new('TransformFX', { input=scalar, transform='rotate(90 16 12)', resampleMethod=VSM_BILINEAR })
+
+   local samples = array<float, (WIDTH * HEIGHT)>
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, samples)
+   assert(math.abs(samples[5 * WIDTH + 19] - 9.5 / WIDTH) < 1e-7, 'Scalar rotation must preserve native precision')
+
+   fx.{ input=position, transform='translate(0.25 -0.5)' }
+   local vectors = array<float, (WIDTH * HEIGHT * 2)>
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, vectors)
+   local i = (7 * WIDTH + 5) * 2
+   assert(math.abs(vectors[i] - 5.25 / WIDTH) < 1e-7, 'Native vector X must interpolate the fractional offset')
+   assert(math.abs(vectors[i + 1] - 8 / HEIGHT) < 1e-7, 'Native vector Y must interpolate independently')
+end
+
+@Test function FullAndClippedRedrawsMatch()
+   local clip = { left=8, top=5, right=25, bottom=20 }
+   local scene <close>, filter = makeScene('rotate(23 16 12)')
+   local mask = filter.new('FloodFX', { x=12, y=6, width=12, height=12, colour='white' })
+   local fx = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, transform='rotate(17 16 12) scale(1.2 0.8)',
+      resampleMethod=VSM_BILINEAR })
+
+   for edge in values(array<int> { FEM_TRANSPARENT, FEM_REPEAT }) do
+      fx.edgeMode = edge
+      for binding in values(array<str> { '', f'#{mask.id} -6 6' }) do
+         check fx.acSetKey('Angle', binding)
+         local full <close> = draw(scene)
+         fx.resampleMethod = VSM_BILINEAR
+         local partial <close> = draw(scene, clip)
+         assert(mGfx.ReadRGBPixel(full, 16, 12).alpha > 0, 'The reference must contain filtered output')
+         for y in {clip.top to clip.bottom} do
+            for x in {clip.left to clip.right} do
+               assertSample(partial, full, x, y, x, y, f'Clipped redraw with edge {edge} and angle map "{binding}"')
+            end
+         end
+      end
+   end
+end

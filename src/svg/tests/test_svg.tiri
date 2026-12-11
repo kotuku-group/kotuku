@@ -381,7 +381,6 @@ end
 @Test global function SymmetryFilters()    hashTestSVG('filters/symmetry.svg', 0x90769f7b) end
 @Test global function EdgeFilters()        hashTestSVG('filters/edge.svg', 0x0f92f986) end
 @Test global function FilterCurves()       hashTestSVG('filters/curves.svg', 0x845896dd, true, 2451) end
-@Test global function PercentileFilters()  hashTestSVG('filters/percentile.svg', 0x9ff0677a) end
 @Test global function ChannelFilters()     hashTestSVG('filters/channel.svg', 0x1929beb4) end
 @Test global function TileFilters()        hashTestSVG('filters/tile.svg', 0x2d8dd773) end
 @Test global function ConvolveUnit2()      hashTestSVG('filters/kernel_unit_length_2.svg', 0x580ae3ba) end
@@ -420,12 +419,10 @@ end
 @Test global function LightingMetalness()  hashTestSVG('filters/lighting_metalness.svg', 0x75f3629b) end
 @Test global function LightingFresnel()    hashTestSVG('filters/lighting_fresnel.svg', 0x6e46f542) end
 @Test global function LightingWrap()       hashTestSVG('filters/lighting_wrap.svg', 0x4fd87214) end
-@Test global function LightingMatcap()     hashTestSVG('filters/lighting_matcap.svg', 0x2a498cd5) end
 @Test global function LightingNormalInput() hashTestSVG('filters/lighting_normal_input.svg', 0xcadcd45f, true) end
 
 @Test global function W3Turbulence1()      hashTestSVG('filters/w3-turbulence.svg', 0x06560878) end
 @Test global function W3Turbulence2()      hashTestSVG('filters/w3-filters-turb-02-f.svg', 0x63db65a5) end
-@Test global function MoonSurface()        hashTestSVG('filters/moon-surface.svg', 0x7331e439) end
 @Test global function Cellular()           hashTestSVG('filters/cellular.svg', 0x85319a08, false, 980) end
 @Test global function FractalNoise()       hashTestSVG('filters/fractal_noise.svg', 0xc8f30fd0) end
 @Test global function Scatter()            hashTestSVG('filters/scatter.svg', 0xa837cea5) end

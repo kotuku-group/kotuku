@@ -175,6 +175,13 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
          }
       }
 
+      if ((effect->classID() IS CLASSID::TRANSFORMFX) and Filter->Scene and (Filter->Scene->Compliance != VSC::NONE) and
+          ((format != filter_surface_format::RGBA8) or (not transformfx_svg_compatible(effect)))) {
+         log.warning("%s #%d requires scene Compliance NONE for extended transforms.", effect->className(),
+            effect->UID);
+         return ERR::NoSupport;
+      }
+
       Plan.Steps.push_back({ .Effect = effect, .Operation = operation, .Inputs = {}, .Format = format,
          .Scale = effect->ResolutionScale, .ScaleFilter = effect->ScaleFilter });
       if ((format != filter_surface_format::RGBA8) and

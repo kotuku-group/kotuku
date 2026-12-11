@@ -432,6 +432,36 @@ template <class T = double> std::string_view read_numseq(std::string_view String
 }
 
 //********************************************************************************************************************
+// Reads a bounded list of finite numbers separated by whitespace or commas.  Rejects units, empty entries and
+// excess arguments so that an authored transform can be accepted or rejected as a whole.
+
+static int read_transform_numbers(std::string_view Value, std::span<double> Numbers)
+{
+   int count = 0;
+   Value = kt::font_traits::trim(Value);
+   while (not Value.empty()) {
+      if (count IS std::ssize(Numbers)) return -1;
+      if (Value.starts_with('+')) {
+         Value.remove_prefix(1);
+         if (Value.empty() or Value.starts_with('-')) return -1;
+      }
+
+      auto &number = Numbers[count++];
+      const auto [end, error] = std::from_chars(Value.data(), Value.data() + Value.size(), number);
+      if ((error != std::errc()) or (not std::isfinite(number))) return -1;
+      const auto tail = Value.substr(end - Value.data());
+      Value = kt::font_traits::trim(tail);
+      if (Value.empty()) break;
+      if (Value.starts_with(',')) {
+         Value = kt::font_traits::trim(Value.substr(1));
+         if (Value.empty()) return -1;
+      }
+      else if (Value.data() IS tail.data()) return -1;
+   }
+   return count;
+}
+
+//********************************************************************************************************************
 // Read a sequence of doubles from a string.  Commas, parenthesis and whitespace is ignored.
 
 template<class T = double> kt::vector<T> read_array(const std::string &Value, int Limit = 0x7fffffff)

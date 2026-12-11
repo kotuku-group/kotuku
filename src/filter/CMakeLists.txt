@@ -63,7 +63,7 @@ set (filter_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_merge.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_morphology.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_motionblur.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_offset.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_transform.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_paving.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_percentile.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_radialblur.cpp"
@@ -135,6 +135,7 @@ flute_test(filter_radialblur "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_radi
 flute_test(filter_source_height "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_source_height.tiri" LABELS suite_graphics)
 flute_test(filter_symmetry "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_symmetry.tiri" LABELS suite_graphics)
 flute_test(filter_tile "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_tile.tiri" LABELS suite_graphics)
+flute_test(filter_transform "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_transform.tiri" LABELS suite_graphics)
 flute_test(filter_scatter "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_scatter.tiri" LABELS suite_graphics)
 flute_test(filter_flow "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_flow.tiri" LABELS suite_graphics)
 flute_test(filter_weave "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_weave.tiri" LABELS suite_graphics)

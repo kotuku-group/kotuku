@@ -814,7 +814,7 @@ end
          map = filter.new('EdgeFX', { input=ramp, outputMode=EOM_NORMAL, heightScale=1 })
       end
       if Options.copy then
-         map = filter.new('OffsetFX', { input=map, xOffset=0, yOffset=0 })
+         map = filter.new('TransformFX', { input=map, xOffset=0, yOffset=0 })
       end
 
       local fields = { input=image, scale=Options.scale ?? 8, xChannel=CMP_RED, yChannel=CMP_GREEN,

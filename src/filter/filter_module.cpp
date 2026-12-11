@@ -49,7 +49,7 @@ ERR init_mathfx(OBJECTPTR &);
 ERR init_mergefx(OBJECTPTR &);
 ERR init_morphfx(OBJECTPTR &);
 ERR init_motionblurfx(OBJECTPTR &);
-ERR init_offsetfx(OBJECTPTR &);
+ERR init_transformfx(OBJECTPTR &);
 ERR init_pavingfx(OBJECTPTR &);
 ERR init_percentilefx(OBJECTPTR &);
 ERR init_radialblurfx(OBJECTPTR &);
@@ -80,7 +80,7 @@ static struct filter_class_registration {
    { init_floodfx },
    { init_mergefx },
    { init_morphfx },
-   { init_offsetfx },
+   { init_transformfx },
    { init_tilefx },
    { init_turbulencefx },
    { init_remapfx },

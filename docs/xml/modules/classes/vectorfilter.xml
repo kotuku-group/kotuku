@@ -169,7 +169,7 @@ check filter.mtEvaluate(64, 64, nil, field)
       <description>
 <p>AspectRatio affects the filter region when <fl>Units</fl> is <code>BOUNDING_BOX</code>, and the effects that support it when <fl>PrimitiveUnits</fl> is <code>BOUNDING_BOX</code>.  The default is <code>MEET</code>, which scales horizontal values by the width of the bounding box and vertical values by its height, as per the SVG standard.</p>
 <p>The <code>NONE</code> option is a Kōtuku extension that scales all values by the normalised diagonal of the bounding box, i.e. <code>sqrt(width^2 + height^2) / sqrt(2)</code>.  This is the same formula used by a scaled stroke width.  A blur radius or offset then covers the same distance on both axes for any shape, which is preferable for effects such as glows and drop shadows.  For the filter region, the <fl>X</fl>, <fl>Y</fl>, <fl>Width</fl> and <fl>Height</fl> values are measured from the edges of the bounding box, so the default region adds a margin of 10% of the normalised diagonal to every side.</p>
-<p>The following effects support <code>NONE</code>: <class name="BlurFX">BlurFX</class>, <class name="LightingFX">LightingFX</class> and <class name="OffsetFX">OffsetFX</class>.</p>
+<p>The following effects support <code>NONE</code>: <class name="BlurFX">BlurFX</class>, <class name="LightingFX">LightingFX</class> and <class name="TransformFX">TransformFX</class>.</p>
 <types lookup="VFA"/>
       </description>
     </field>

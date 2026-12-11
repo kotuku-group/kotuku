@@ -549,8 +549,7 @@ static const FieldArray clFeedbackFXFields[] = {
    { "CoordinateSpace", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FEEDBACKFX_SET_CoordinateSpace, &clFeedbackFXFBC },
    { "Paused",          FDF_INT|FDF_RW, nullptr, FEEDBACKFX_SET_Paused },
    // Virtual fields
-   { "FeedbackSource",  FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, FEEDBACKFX_GET_FeedbackSource,
-      FEEDBACKFX_SET_FeedbackSource, CLASSID::FILTEREFFECT },
+   { "FeedbackSource",  FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, FEEDBACKFX_GET_FeedbackSource, FEEDBACKFX_SET_FeedbackSource, CLASSID::FILTEREFFECT },
    { "FrameCount",      FDF_VIRTUAL|FDF_INT64|FDF_R, FEEDBACKFX_GET_FrameCount },
    { "HasState",        FDF_VIRTUAL|FDF_INT|FDF_R, FEEDBACKFX_GET_HasState },
    { "XMLDef",          FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },

@@ -248,7 +248,7 @@ to the filter region for a standard source, so a patch of `SourceGraphic` can be
 corner of the tile.  Sets @TileFX.OriginX and @TileFX.OriginY.</li>
 <li>`xvg:repeatMode`: `repeat` (the default) or `mirror`, which reflects alternate copies so that tiles with
 mismatched opposite edges join continuously.  Sets @TileFX.RepeatMode.</li>
-<li>`xvg:resampleMethod`: the numeric @VSM value for tiles that do not map to whole pixels, as written by
+<li>`xvg:resampleMethod`: the numeric `VSM` value for tiles that do not map to whole pixels, as written by
 @VectorFilter.EffectXML.  Sets @TileFX.ResampleMethod.</li>
 </list>
 
@@ -259,7 +259,7 @@ mismatched opposite edges join continuously.  Sets @TileFX.RepeatMode.</li>
 
 <header>Lighting Extensions</header>
 
-Declaring a Kōtuku namespace enables the enhanced lighting of @LightingFX by default (see #Init).
+Declaring a Kōtuku namespace enables the enhanced lighting of @LightingFX by default (see #Init()).
 The attributes below configure `feDiffuseLighting` and `feSpecularLighting`.  Any prefix bound to the Kōtuku
 namespace can be used.
 
@@ -2558,7 +2558,7 @@ static ERR GET_Duration(extSVG *Self, double *Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Flags:Configuration flags that modify SVG processing behaviour.
+Flags: Configuration flags that modify SVG processing behaviour.
 Lookup: SVF
 
 -FIELD-

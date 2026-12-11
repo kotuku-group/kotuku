@@ -56,8 +56,8 @@ end
 
 @Test function ImplicitLinearChain()
    local scene <close>, filter = newScene()
-   local first = filter.new('OffsetFX', { xOffset=4 })
-   local last = filter.new('OffsetFX', { xOffset=6 })
+   local first = filter.new('TransformFX', { xOffset=4 })
+   local last = filter.new('TransformFX', { xOffset=6 })
    assert(first.sourceType is GRAPHIC_INPUT, 'The first implicit input must use SourceGraphic')
    assert(last.input?.id is first.id, 'The second implicit input must resolve to the preceding effect')
 
@@ -115,8 +115,8 @@ end
 
 @Test function MovingAnEffectKeepsResolvedInputs()
    local scene <close>, filter = newScene()
-   local producer = filter.new('OffsetFX', { xOffset=4 })
-   local consumer = filter.new('OffsetFX', { xOffset=6 })
+   local producer = filter.new('TransformFX', { xOffset=4 })
+   local consumer = filter.new('TransformFX', { xOffset=6 })
    local other = filter.new('FloodFX', {
       x=20, y=10, width=4, height=8, colour=struct<FRGB> { red=0, green=0, blue=1, alpha=1 }
    })
@@ -134,8 +134,8 @@ end
 
 @Test function DeleteRepairAndRebuild()
    local scene <close>, filter = newScene()
-   local producer = filter.new('OffsetFX', { xOffset=4 })
-   local consumer = filter.new('OffsetFX', { input=producer, xOffset=6 })
+   local producer = filter.new('TransformFX', { xOffset=4 })
+   local consumer = filter.new('TransformFX', { input=producer, xOffset=6 })
    local composite = filter.new('CompositeFX', { input=consumer, mix=producer, operator=OP_OVER })
    do
       local initial <close> = draw(scene)
@@ -150,7 +150,7 @@ end
    assert(composite.mix is nil, 'Deleting a producer must detach the mix input')
    assertRejectedDraw(scene, array<obj> { consumer, composite })
 
-   local replacement = filter.new('OffsetFX', { sourceType='Graphic', xOffset=8 })
+   local replacement = filter.new('TransformFX', { sourceType='Graphic', xOffset=8 })
    check replacement.acMoveToBack()
    consumer.input = replacement
    composite.mix = replacement
@@ -169,8 +169,8 @@ end
       for id in values(ids) do
          assert(obj.find(id) is nil, f'Effect {id} must be freed before rebuilding')
       end
-      replacement = filter.new('OffsetFX', { xOffset=2 + iteration })
-      consumer = filter.new('OffsetFX', { xOffset=3 })
+      replacement = filter.new('TransformFX', { xOffset=2 + iteration })
+      consumer = filter.new('TransformFX', { xOffset=3 })
       composite = filter.new('CompositeFX', { input=consumer, mix=replacement, operator=OP_OVER })
       local rebuilt <close> = draw(scene)
       assertPixel(rebuilt, 7 + iteration, 12, 255, 0, 128)
@@ -191,7 +191,7 @@ end
 @Test function DrawSubscriberInvalidatesCachedConsumers()
    local scene <close>, filter = newScene()
    local flood = filter.new('FloodFX', { colour='red' })
-   filter.new('OffsetFX', { input=flood })
+   filter.new('TransformFX', { input=flood })
 
    local initial <close> = draw(scene)
    assertPixel(initial, 4, 4, 255, 0, 255)
@@ -236,7 +236,7 @@ end
    local redrawn <close> = draw(scene)
    assertPixel(redrawn, 4, 4, 0, 255, 255)
 
-   filter.new('OffsetFX', { input=flood, xOffset=1 })
+   filter.new('TransformFX', { input=flood, xOffset=1 })
    local extended <close> = draw(scene)
    assertPixel(extended, 4, 4, 0, 255, 255)
 end
@@ -255,11 +255,11 @@ end
       end)
    end
 
-   local first = filter.new('OffsetFX', { xOffset=4 })
+   local first = filter.new('TransformFX', { xOffset=4 })
    observe(first)
    local last = first
    for i in {0 to 300} do
-      last = filter.new('OffsetFX', { input=last })
+      last = filter.new('TransformFX', { input=last })
       observe(last)
    end
 
@@ -286,7 +286,7 @@ end
       units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=-4, y=0, width=16388, height=1024
    })
    check scene.mtAddDef('fx', filter)
-   local effect = filter.new('OffsetFX', { xOffset=4 })
+   local effect = filter.new('TransformFX', { xOffset=4 })
    root.new('VectorRectangle', { x=-2, y=10, width=4, height=8, fill='red', filter='url(#fx)' })
 
    local bmp <close> = draw(scene)
@@ -313,12 +313,12 @@ end
 @Test function SourceAlphaSharesTheEarlierGraphicCapture()
    local scene <close>, filter = newScene()
    local rect = scene.viewport.child
-   local graphic = filter.new('OffsetFX', { sourceType='Graphic' })
+   local graphic = filter.new('TransformFX', { sourceType='Graphic' })
    graphic.subscribe('Draw', function() rect.fill = 'blue' end)
    defer graphic.unsubscribe('Draw') end
 
-   filter.new('OffsetFX', { sourceType='Alpha', width=0 })
-   local alpha = filter.new('OffsetFX', { sourceType='Alpha' })
+   filter.new('TransformFX', { sourceType='Alpha', width=0 })
+   local alpha = filter.new('TransformFX', { sourceType='Alpha' })
    filter.new('CompositeFX', { input=graphic, mix=alpha, operator=OP_IN })
    filter.new('CompositeFX', { mixType='Alpha', operator=OP_IN })
 
@@ -328,7 +328,7 @@ end
 
 @Test function OverBudgetRegionCanBeRepaired()
    local scene <close>, filter = newScene()
-   local effect = filter.new('OffsetFX', { xOffset=4 })
+   local effect = filter.new('TransformFX', { xOffset=4 })
    do
       local bmp <close> = draw(scene)
       assertPixel(bmp, 9, 12, 255, 0, 128)
@@ -353,8 +353,8 @@ end
 
 @Test function InvalidOrderCycleAndBrokenLinksCanBeRepaired()
    local scene <close>, filter = newScene()
-   local first = filter.new('OffsetFX', { xOffset=4 })
-   local last = filter.new('OffsetFX', { xOffset=6 })
+   local first = filter.new('TransformFX', { xOffset=4 })
+   local last = filter.new('TransformFX', { xOffset=6 })
    local effects = array<obj> { first, last }
    do
       local bmp <close> = draw(scene)
@@ -381,7 +381,7 @@ end
 
 @Test function SourceKindChangesApplyOnTheNextDraw()
    local scene <close>, filter = newScene()
-   local producer = filter.new('OffsetFX', { xOffset=4 })
+   local producer = filter.new('TransformFX', { xOffset=4 })
    local last = filter.new('CompositeFX', { input=producer, mixType='Graphic', operator=OP_OVER })
    do
       local bmp <close> = draw(scene)
@@ -418,7 +418,7 @@ end
 
 @Test function DuplicateMergeReferencesCanBeReplacedAndDeleted()
    local scene <close>, filter = newScene()
-   local producer = filter.new('OffsetFX', { xOffset=10 })
+   local producer = filter.new('TransformFX', { xOffset=10 })
    local source = struct<MergeSource> { sourceType=EFFECT_INPUT, effect=producer }
    local merge = filter.new('MergeFX', { sourceList={source, source} })
    do
@@ -435,7 +435,7 @@ end
    merge.sourceList = { source, source }
    producer.free()
    assertRejectedDraw(scene, array<obj> { merge })
-   local replacement = filter.new('OffsetFX', { sourceType='Graphic', xOffset=10 })
+   local replacement = filter.new('TransformFX', { sourceType='Graphic', xOffset=10 })
    check replacement.acMoveToBack()
    local new_source = struct<MergeSource> { sourceType=EFFECT_INPUT, effect=replacement }
    merge.sourceList = { new_source, new_source }
@@ -469,9 +469,9 @@ end
 
 @Test function MutationDuringDrawDiscardsThePartialResult()
    local scene <close>, filter = newScene()
-   local first = filter.new('OffsetFX', { xOffset=4 })
-   local middle = filter.new('OffsetFX', { xOffset=2 })
-   local last = filter.new('OffsetFX', { xOffset=6 })
+   local first = filter.new('TransformFX', { xOffset=4 })
+   local middle = filter.new('TransformFX', { xOffset=2 })
+   local last = filter.new('TransformFX', { xOffset=6 })
    do
       local bmp <close> = draw(scene)
       assertPixel(bmp, 17, 12, 255, 0, 128)
@@ -491,8 +491,8 @@ end
 
 @Test function ReorderingDuringDrawKeepsThePipelineIntact()
    local scene <close>, filter = newScene()
-   local first = filter.new('OffsetFX', { xOffset=4 })
-   local last = filter.new('OffsetFX', { xOffset=6 })
+   local first = filter.new('TransformFX', { xOffset=4 })
+   local last = filter.new('TransformFX', { xOffset=6 })
    local front_error, back_error
 
    check first.subscribe('Draw', function()
@@ -510,8 +510,8 @@ end
 
 @Test function FilterDestructionDetachesLockedEffects()
    local scene <close>, filter = newScene()
-   local locked = filter.new('OffsetFX', { xOffset=4 })
-   local last = filter.new('OffsetFX', { xOffset=6 })
+   local locked = filter.new('TransformFX', { xOffset=4 })
+   local last = filter.new('TransformFX', { xOffset=6 })
    do
       local bmp <close> = draw(scene)
       assertPixel(bmp, 15, 12, 255, 0, 128)
@@ -528,8 +528,8 @@ end
 
 @Test function DeletionDuringTargetAllocationDiscardsThePlan()
    local scene <close>, filter = newScene()
-   local producer = filter.new('OffsetFX', { xOffset=4 })
-   local last = filter.new('OffsetFX', { xOffset=6 })
+   local producer = filter.new('TransformFX', { xOffset=4 })
+   local last = filter.new('TransformFX', { xOffset=6 })
    local producer_id = producer.id
 
    do
@@ -560,7 +560,7 @@ end
       local producer = filter.new('FloodFX', {
          colour=struct<FRGB> { red=0.31, green=0.44, blue=0.59, alpha=0.19 }
       })
-      local observer = filter.new('OffsetFX', { input=producer })
+      local observer = filter.new('TransformFX', { input=producer })
       local expected <close> = draw(scene)
       assert(mGfx.ReadRGBPixel(expected, 12, 12).alpha > 0, 'Control producer must contain translucent pixels')
 
@@ -579,7 +579,7 @@ end
       for effect in values(array<obj> { blur, convolve, blend }) do
          check effect.acMoveToFront()
       end
-      filter.new('OffsetFX', { input=observer })
+      filter.new('TransformFX', { input=observer })
       local actual <close> = draw(scene)
       assertSamePixel(actual, expected, 12, 12, 'Observer before three converting effects')
       assert(producer.target is nil, 'Reordering must still release the producer after its last consumer')
@@ -607,7 +607,7 @@ end
          units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE
       })
       check scene.mtAddDef(Name, filter)
-      return filter, filter.new('OffsetFX', { xOffset=Offset })
+      return filter, filter.new('TransformFX', { xOffset=Offset })
    end
 
    local outer, outer_effect = addFilter('outer', 2)
@@ -682,7 +682,7 @@ end
    local second = root.new('VectorRectangle', {
       x=16, y=10, width=4, height=8, fill='#0000ff60', filter='url(#fx)'
    })
-   filter.new('OffsetFX', { xOffset=2 })
+   filter.new('TransformFX', { xOffset=2 })
    local initial <close> = draw(scene)
    assertPixel(initial, 7, 12, 255, 0, 128)
    assertPixel(initial, 19, 12, 0, 255, 96)
@@ -702,7 +702,7 @@ end
       units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE
    })
    check scene.mtAddDef('background', filter)
-   filter.new('OffsetFX', { sourceType='Bkgd', xOffset=8 })
+   filter.new('TransformFX', { sourceType='Bkgd', xOffset=8 })
    root.new('VectorRectangle', { x=4, y=10, width=4, height=8, fill='#806040' })
    root.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#background)' })
    local bmp <close> = obj.new('Bitmap', {
@@ -751,7 +751,7 @@ end
 
 @Test function OffsetRejectsNonFiniteValues()
    local scene <close>, filter = newScene()
-   local offset = filter.new('OffsetFX', { xOffset=-3, yOffset=5 })
+   local offset = filter.new('TransformFX', { xOffset=-3, yOffset=5 })
    for field in values(array<str> { 'xOffset', 'yOffset' }) do
       local before = offset.get(field)
       for value in values(array<double> { 0 / 0, 1 / 0, -1 / 0 }) do

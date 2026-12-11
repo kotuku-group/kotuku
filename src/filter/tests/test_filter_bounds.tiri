@@ -142,7 +142,7 @@ end
    local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
    local root = scene.new('VectorViewport', { width=PAGE, height=PAGE })
    local filter = scene.new('VectorFilter', { x='-50%', y='-50%', width='200%', height='200%' })
-   filter.new('OffsetFX', { xOffset=20, yOffset=20 })
+   filter.new('TransformFX', { xOffset=20, yOffset=20 })
    check scene.mtAddDef('offset', filter)
    root.new('VectorRectangle', { x=60, y=60, width=80, height=80, fill='white', filter='url(#offset)' })
 
@@ -155,9 +155,9 @@ end
    local root = scene.new('VectorViewport', { width=PAGE, height=PAGE })
    local nested = root.new('VectorViewport', { x=10, y=10, width=180, height=180 })
    local filter = scene.new('VectorFilter', { x='-50%', y='-50%', width='200%', height='200%' })
-   local producer = filter.new('OffsetFX', { xOffset=20, yOffset=20 })
-   local left = filter.new('OffsetFX', { input=producer, xOffset=-20 })
-   local right = filter.new('OffsetFX', { input=producer, xOffset=55 })
+   local producer = filter.new('TransformFX', { xOffset=20, yOffset=20 })
+   local left = filter.new('TransformFX', { input=producer, xOffset=-20 })
+   local right = filter.new('TransformFX', { input=producer, xOffset=55 })
    filter.new('CompositeFX', { input=left, mix=right, operator=OP_OVER })
    check scene.mtAddDef('branches', filter)
    nested.new('VectorRectangle', { x=50, y=50, width=80, height=80, fill='#ffffff80', filter='url(#branches)' })
@@ -217,7 +217,7 @@ end
    assert((outside > 20) and (outside < 128), f'Expected a partial blur outside the edge, got {outside}')
 end
 
--- OffsetFX offsets in bounding box units are scaled by the width and height of the bounds by default, as per SVG.
+-- TransformFX offsets in bounding box units are scaled by the width and height of the bounds by default, as per SVG.
 -- With an AspectRatio of NONE they are scaled by the normalised diagonal, so that a shadow keeps its direction on wide
 -- shapes.  The content is a 120x40 rectangle at (20,80), whose normalised diagonal is sqrt(120^2 + 40^2) / sqrt(2) =
 -- 89.4.
@@ -228,7 +228,7 @@ function offsetScene(AspectRatio:num, Units:num, XOffset:num, YOffset:num):obj
    local filter = scene.new('VectorFilter', {
       x='-50%', y='-50%', width='200%', height='200%', primitiveUnits=Units, aspectRatio=AspectRatio
    })
-   filter.new('OffsetFX', { xOffset=XOffset, yOffset=YOffset })
+   filter.new('TransformFX', { xOffset=XOffset, yOffset=YOffset })
    check scene.mtAddDef('offset', filter)
    root.new('VectorRectangle', { x=20, y=80, width=120, height=40, fill='white', filter='url(#offset)' })
    return scene
@@ -461,7 +461,7 @@ end
 
 function assertOffPageOffset(Options:table)
    local offset = function(Filter:obj)
-      Filter.new('OffsetFX', { xOffset=-30, yOffset=40 })
+      Filter.new('TransformFX', { xOffset=-30, yOffset=40 })
    end
 
    local rect = { x=50, y=-30, width=40, height=20, margin=50 }
@@ -542,7 +542,7 @@ end
    local filter = scene.new('VectorFilter', {
       units=VUNIT_USERSPACE, x=0, y=-50, width=PAGE, height=PAGE
    })
-   local offset = filter.new('OffsetFX', { xOffset=0 })
+   local offset = filter.new('TransformFX', { xOffset=0 })
    check scene.mtAddDef('fx', filter)
    root.new('VectorRectangle', { x=35, y=-30, width=20, height=20, fill='white', filter='url(#fx)' })
 
@@ -557,7 +557,7 @@ end
    local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
    local root = scene.new('VectorViewport', { width=PAGE, height=PAGE })
    local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, x=0, y=0, width=PAGE, height=PAGE })
-   local offset = filter.new('OffsetFX', { xOffset=0 })
+   local offset = filter.new('TransformFX', { xOffset=0 })
    check scene.mtAddDef('fx', filter)
    local client = root.new('VectorRectangle', { x=20, y=20, width=40, height=40, fill='white', filter='url(#fx)' })
 
@@ -589,7 +589,7 @@ end
 @Test function CollapsedFilteredViewportKeepsItsSiblingInTheCapture()
    local scene <close>, root = newScene()
    local outer = scene.new('VectorFilter', { units=VUNIT_USERSPACE, x=0, y=0, width=PAGE, height=PAGE })
-   outer.new('OffsetFX', { xOffset=0 })
+   outer.new('TransformFX', { xOffset=0 })
    check scene.mtAddDef('outer', outer)
    local group = root.new('VectorGroup', { filter='url(#outer)' })
    local zoom = group.new('VectorViewport', { x=20, y=20, width=40, height=40, filter='url(#blue)' })
