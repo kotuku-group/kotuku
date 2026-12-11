@@ -3427,8 +3427,13 @@ end
    <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="6" diffuseConstant="1" result="lit">
       <feDistantLight azimuth="45" elevation="40"/>
    </xvg:feLighting>
-   <xvg:feCellular seed="4" mode="cell" colormap="cmap:rocket" x="4" y="6" width="20" height="30" result="cells"/>
-   <xvg:feCellular mode="cell-radius" x="40" y="50" width="16" height="10" result="radii"/>
+   <xvg:feCellular seed="4" mode="cell" metric="octagonal" numOctaves="2" smoothness="0.25" anisotropy="0.75"
+      colormap="cmap:rocket" x="4" y="6" width="20" height="30" result="cells">
+      <xvg:param target="smoothness" in="SourceAlpha" min="0" max="0.5"/>
+      <xvg:param target="anisotropy" in="SourceAlpha" min="0" max="0.25"/>
+   </xvg:feCellular>
+   <xvg:feCellular mode="edge" smoothness="0.5" x="40" y="50" width="16" height="10" result="edges"/>
+   <xvg:feCellular mode="cell-radius" x="40" y="40" width="16" height="10" result="radii"/>
    <xvg:feCellular seed="5" mode="peaks" period="4 2" cellSize="8" x="30" y="8" width="30" height="40"
       result="ramp">
       <stop offset="0" stop-color="#102030"/>
@@ -3436,6 +3441,7 @@ end
       <stop offset="1" stop-color="#e0f4ff"/>
    </xvg:feCellular>
    <feMerge><feMergeNode in="lit"/><feMergeNode in="radii"/><feMergeNode in="cells"/><feMergeNode in="ramp"/>
+      <feMergeNode in="edges"/>
    </feMerge>]]
    local svg <close> = document(effects, nil, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
    local original <close> = draw(svg, 64)
@@ -3444,7 +3450,8 @@ end
       'angle="30"', 'jitter="0.5"', 'mode="f2-f1"', 'metric="manhattan"', 'heightMin="-1"', 'heightMax="2"',
       'numOctaves="3"', 'persistence="0.25"', 'lacunarity="3"', 'xvg:outputMode="height"', 'mode="cell"',
       'colormap="cmap:rocket"', 'mode="cell-radius"', 'mode="peaks"', 'period="4 2"', 'cellSize="8"',
-      '<stop offset="0.5"' } do
+      '<stop offset="0.5"', 'mode="edge"', 'metric="octagonal"', 'smoothness="0.25"', 'anisotropy="0.75"',
+      '<xvg:param target="smoothness"', '<xvg:param target="anisotropy"' } do
       assert(xml.find(expected, 0, true), f'XMLDef must write {expected}: {xml}')
    end
 
@@ -3587,7 +3594,8 @@ end
 
    local invalid <close> = document('<xvg:feCellular seed="1.5" cellSize="0" origin="1 2 3" angle="x" ' ..
       'jitter="2" mode="f3" metric="minkowski" heightMin="5" heightMax="-4.5" numOctaves="13" persistence="1.5" ' ..
-      'lacunarity="0.5" period="-1" xvg:outputMode="vector"/>', nil, 64, KOTUKU_NS)
+      'lacunarity="0.5" period="-1" smoothness="1.5" anisotropy="0.5junk" xvg:outputMode="vector"/>',
+      nil, 64, KOTUKU_NS)
    assert(effectXML(invalid) is '<xvg:feCellular/>',
       f'Invalid attributes must leave every default in place: {effectXML(invalid)}')
 

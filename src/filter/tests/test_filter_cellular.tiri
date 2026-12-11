@@ -1,8 +1,7 @@
    include 'vector', 'filter'
    module display as mGfx
 
--- Field ranges, draw-time validation, IMAGE output, HEIGHT consumers and the IMAGE cache of CellularFX.  The
--- numerical HEIGHT values are compared with the reference implementation by test_filter_cellular_numerics.tiri.
+-- Field ranges, draw-time validation, output, parameter maps and the image cache of CellularFX.
 
 SIZE <const> = 64
 
@@ -70,6 +69,7 @@ end
    assert((fx.seed is 0) and (fx.cellWidth is 0.125) and (fx.cellHeight is 0.125), 'Seed and cell defaults')
    assert((fx.originX is 0) and (fx.originY is 0) and (fx.angle is 0) and (fx.jitter is 1), 'Domain defaults')
    assert((fx.heightMin is 0) and (fx.heightMax is 1), 'Height defaults')
+   assert((fx.smoothness is 0) and (fx.anisotropy is 0), 'Smoothness and anisotropy default to zero')
    assert((fx.octaves is 1) and (fx.persistence is 0.5) and (fx.lacunarity is 2), 'Octave defaults')
    assert((fx.periodX is 0) and (fx.periodY is 0), 'Period defaults')
    assert((fx.worleyMode is WLF_F1) and (fx.worleyMetric is WLM_EUCLIDEAN) and (fx.outputMode is FOM_IMAGE),
@@ -87,6 +87,9 @@ end
    assert(fx.worleyMode is WLF_F2_F1, 'F2_F1 must be selectable by name')
    fx.worleyMetric = 'Chebyshev'
    assert(fx.worleyMetric is WLM_CHEBYSHEV, 'Metrics must be selectable by name')
+   fx.worleyMode = 'Edge'
+   fx.worleyMetric = 'Octagonal'
+   assert((fx.worleyMode is WLF_EDGE) and (fx.worleyMetric is WLM_OCTAGONAL), 'New enum and name lookups agree')
    fx.outputMode = 'Height'
    assert(fx.outputMode is FOM_HEIGHT, 'The height mode must be selectable by name')
    fx.seed = -5000000000
@@ -102,8 +105,8 @@ end
       { 'heightMax', 4.01, ERR_OutOfRange }, { 'octaves', 0, ERR_OutOfRange }, { 'octaves', 13, ERR_OutOfRange },
       { 'persistence', 1.5, ERR_OutOfRange }, { 'lacunarity', 0.99, ERR_OutOfRange },
       { 'lacunarity', 8.01, ERR_OutOfRange }, { 'periodX', -1, ERR_OutOfRange },
-      { 'periodY', 1048577, ERR_OutOfRange }, { 'worleyMode', 7, ERR_OutOfRange },
-      { 'worleyMetric', 3, ERR_OutOfRange }, { 'outputMode', FOM_NATIVE, ERR_OutOfRange },
+      { 'periodY', 1048577, ERR_OutOfRange }, { 'worleyMode', 8, ERR_OutOfRange },
+      { 'worleyMetric', 4, ERR_OutOfRange }, { 'outputMode', FOM_NATIVE, ERR_OutOfRange },
       { 'colourMap', 'cmap:unknown', ERR_NotFound }
    }
 
@@ -113,6 +116,20 @@ end
       local error = fx.set(field, value)
       assert(error is expected, f'{field} = {value} returned {mSys.GetErrorMsg(error)}')
       assert(fx.get(field) is before, f'A rejected {field} must keep its previous value')
+   end
+
+   for _, field in { 'smoothness', 'anisotropy' } do
+      for value in {0 into 1} do
+         check fx.set(field, value)
+         assert(fx.get(field) is value, f'{field} must accept {value}')
+      end
+      for _, value in { -0.01, 1.01 } do
+         assert(fx.set(field, value) is ERR_OutOfRange, f'{field} must reject {value}')
+      end
+      for _, value in { nan, 1/0, -1/0 } do
+         assert(fx.set(field, value) is ERR_InvalidValue, f'{field} must reject {value}')
+      end
+      assert(fx.get(field) is 1, f'Rejected changes must preserve {field}')
    end
 
    try
@@ -129,16 +146,49 @@ end
    end
 end
 
+@Test function CellModeSupportsMultipleOctaves()
+   local scene <close>, filter = cellScene()
+   local fx = filter.new('CellularFX', { worleyMode='Cell', cellWidth=8, cellHeight=8, periodX=2, periodY=3 })
+   for _, metric in { WLM_CHEBYSHEV, WLM_OCTAGONAL, WLM_EUCLIDEAN } do
+      fx.{ worleyMetric=metric, octaves=1, anisotropy=(metric is WLM_EUCLIDEAN) ? 0.75 : 0 }
+      local single <close> = drawCells(scene)
+      fx.octaves = 3
+      local bitmap <close> = drawCells(scene)
+      assert(not isBackground(pixel(bitmap, 20, 20)), 'Multi-octave CELL must draw')
+      assert(signature(bitmap) != signature(single), f'Cell values must accumulate across octaves for metric {metric}')
+      for y in {0 to 24} do
+         for x in {0 to 16} do
+            local base = pixel(bitmap, x, y).red
+            assert((pixel(bitmap, x + 16, y).red is base) and (pixel(bitmap, x, y + 24).red is base),
+               f'Fractal CELL must repeat at {x},{y} for metric {metric}')
+         end
+      end
+   end
+end
+
 @Test function InvalidCombinationsFailAtDrawTime()
    local scene <close>, filter = cellScene()
-   local fx = filter.new('CellularFX', { worleyMode='Cell', octaves=2 })
+   local mask = filter.new('FloodFX', { colour='1,1,1,1' })
+   local fx = filter.new('CellularFX', { })
 
    -- Each pair is an invalid combination and the change that repairs it.
 
    local repairs = {
-      { function() end, function() fx.octaves = 1 end },
       { function() fx.{ worleyMode=WLF_CELL_RADIUS, worleyMetric=WLM_MANHATTAN } end,
          function() fx.worleyMetric = WLM_EUCLIDEAN end },
+      { function() fx.{ worleyMode=WLF_EDGE, worleyMetric=WLM_OCTAGONAL } end,
+         function() fx.worleyMetric = WLM_EUCLIDEAN end },
+      { function() fx.anisotropy = 0.5 end, function() fx.anisotropy = 0 end },
+      { function() fx.{ worleyMode=WLF_CELL_RADIUS, anisotropy=0.5 } end, function() fx.anisotropy = 0 end },
+      { function() check fx.acSetKey('Anisotropy', f'#{mask.id} 0 0') end,
+         function() check fx.acSetKey('Anisotropy', '') end },
+      {
+         function()
+            fx.worleyMode = WLF_EDGE
+            check fx.acSetKey('Anisotropy', f'#{mask.id} 0 0')
+         end,
+         function() check fx.acSetKey('Anisotropy', '') end
+      },
       { function() fx.{ periodX=4, angle=45 } end, function() fx.angle = 360 end },
       { function() fx.{ worleyMode=WLF_F1, octaves=3, lacunarity=2.5 } end, function() fx.lacunarity = 3 end }
    }
@@ -150,6 +200,47 @@ end
       repair[1]()
       local repaired <close> = drawCells(scene)
       assert(not isBackground(pixel(repaired, 20, 20)), f'Repaired combination {index} must draw')
+   end
+end
+
+@Test function ProfilesShapeEdgesAndOctagonalContours()
+   local scene <close>, filter = cellScene()
+   local fx = filter.new('CellularFX', { worleyMode=WLF_EDGE, jitter=0, cellWidth=16, cellHeight=16,
+      originX=0.5, originY=0.5, octaveProfile='Linear(end=0.12)' })
+   local bevel <close> = drawCells(scene)
+   assert((pixel(bevel, 0, 8).red is 0) and (pixel(bevel, 16, 8).red is 0), 'The borders must be black')
+   assert(math.abs(pixel(bevel, 1, 8).red - 133) <= 1, 'A bevel rises at the specified scale')
+   assert(pixel(bevel, 1, 3).red is pixel(bevel, 1, 8).red, 'A bevel maintains its width along each edge')
+   assert((pixel(bevel, 2, 8).red is 255) and (pixel(bevel, 8, 8).red is 255), 'The cell interior must be flat')
+   fx.octaveProfile = 'RemapAmplitude(Linear(end=0.12), Step(threshold=0.5, smooth=0.2))'
+   local remapped <close> = drawCells(scene)
+   assert((pixel(remapped, 0, 8).red is 0) and (pixel(remapped, 8, 8).red is 255),
+      'The composed profile must preserve crack and plateau levels')
+   assert(pixel(remapped, 1, 8).red != pixel(bevel, 1, 8).red, 'The step profile must reshape the bevel')
+
+   fx.{ worleyMode=WLF_F1, worleyMetric=WLM_OCTAGONAL, octaveProfile='Fade(Wave(frequency=0.12))' }
+   local axes <close> = drawCells(scene)
+   local reference = pixel(axes, 12, 8).red
+   assert(pixel(axes, 8, 12).red is reference, 'The two axial contours must match')
+   local diag = 4 / math.sqrt(2)
+   fx.{ originX=4.5 - diag, originY=0.5 - diag }
+   local diagonal <close> = drawCells(scene)
+   assert(pixel(diagonal, 12, 8).red is reference, 'The contour at 45 degrees must match both axes')
+   assert(signature(diagonal) != signature(axes), 'The change of origin must shift the patterned contours')
+end
+
+@Test function SmoothnessRoundsContoursAndBlendsCells()
+   local scene <close>, filter = cellScene()
+   local fx = filter.new('CellularFX', { seed=7, jitter=0, cellWidth=16, cellHeight=16, originX=0.5, originY=0.5 })
+   for _, test in { { WLF_F1, 16, 8, 15, 8 }, { WLF_CELL, 15, 8, 17, 8 }, { WLF_EDGE, 4, 4, 5, 3 } } do
+      local mode, x, y, other_x, other_y = test[0], test[1], test[2], test[3], test[4]
+      fx.{ worleyMode=mode, smoothness=0 }
+      local sharp <close> = drawCells(scene)
+      fx.smoothness = 0.75
+      local smooth <close> = drawCells(scene)
+      local sharp_delta = math.abs(pixel(sharp, x, y).red - pixel(sharp, other_x, other_y).red)
+      local smooth_delta = math.abs(pixel(smooth, x, y).red - pixel(smooth, other_x, other_y).red)
+      assert(smooth_delta < sharp_delta, f'Smoothness must soften mode {mode}: {smooth_delta} vs {sharp_delta}')
    end
 end
 
@@ -261,7 +352,9 @@ end
       { 'seed', 3 }, { 'cellWidth', 13 }, { 'cellHeight', '25%' }, { 'originX', 5 }, { 'originY', '10%' },
       { 'angle', 20 }, { 'jitter', 0.6 }, { 'heightMin', -0.5 }, { 'heightMax', 1.5 }, { 'persistence', 0.9 },
       { 'lacunarity', 3 }, { 'octaves', 3 }, { 'worleyMetric', WLM_MANHATTAN }, { 'angle', 0 }, { 'periodX', 2 },
-      { 'periodY', 1 }, { 'worleyMode', WLF_PEAKS }, { 'colourMap', 'cmap:magma' },
+      { 'periodY', 1 }, { 'worleyMode', WLF_PEAKS }, { 'smoothness', 0.5 }, { 'anisotropy', 0.75 },
+      { 'worleyMetric', WLM_OCTAGONAL }, { 'anisotropy', 0 }, { 'worleyMetric', WLM_EUCLIDEAN },
+      { 'worleyMode', WLF_EDGE }, { 'colourMap', 'cmap:magma' },
       { 'stops', array<struct<GradientStop>> { stop(0, 0, 1, 0), stop(1, 0, 0, 1) } }
    }
 
@@ -379,4 +472,40 @@ end
    assert(mSys.GenCRC32(0, after_delete_cached.data, after_delete_cached.size) is
       mSys.GenCRC32(0, mid_ref.data, mid_ref.size),
       'Repeated draw after unbinding must remain identical')
+end
+
+@Test function SmoothnessAndAnisotropyMapsMatchSpatialReferences()
+   local direct_scene <close>, direct_filter = cellScene()
+   local direct = direct_filter.new('CellularFX', { seed=71, octaves=3, worleyMetric=WLM_OCTAGONAL })
+   local mapped_scene <close>, mapped_filter = cellScene()
+   local left = mapped_filter.new('FloodFX', { colour='0,0,0,1', width=SIZE / 2 })
+   local right = mapped_filter.new('FloodFX', { colour='1,1,1,1', x=SIZE / 2, width=SIZE / 2 })
+   local halves = mapped_filter.new('CompositeFX', { input=right, mix=left, operator=OP_OVER })
+   local mapped = mapped_filter.new('CellularFX', { seed=71, octaves=3, worleyMetric=WLM_OCTAGONAL })
+
+   for _, profile in { '', 'Linear(end=0.8)' } do
+      direct.{ octaveProfile=profile, smoothness=0, anisotropy=0 }
+      mapped.octaveProfile = profile
+      local low <close> = drawCells(direct_scene)
+      direct.{ smoothness=0.5, anisotropy=0.75 }
+      local high <close> = drawCells(direct_scene)
+      assert(signature(low) != signature(high), 'The two field endpoints must produce different outputs')
+
+      check mapped.acSetKey('Smoothness', f'#{halves.id} .5 .5')
+      check mapped.acSetKey('Anisotropy', f'#{halves.id} .75 .75')
+      local uniform <close> = drawCells(mapped_scene)
+      assert(mSys.GenCRC32(0, uniform.data, uniform.size) is mSys.GenCRC32(0, high.data, high.size),
+         'Uniform maps must render exactly like the constant fields')
+      check mapped.acSetKey('Smoothness', f'#{halves.id} 0 .5')
+      check mapped.acSetKey('Anisotropy', f'#{halves.id} 0 .75')
+      local split <close> = drawCells(mapped_scene)
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local reference = (x < SIZE / 2) ? low : high
+            assert(pixel(split, x, y).red is pixel(reference, x, y).red, f'Mapped endpoints differ at {x},{y}')
+         end
+      end
+   end
+   assert(mapped.xmlDef.find('<xvg:param target="smoothness"'), 'XMLDef must include the Smoothness map')
+   assert(mapped.xmlDef.find('<xvg:param target="anisotropy"'), 'XMLDef must include the Anisotropy map')
 end

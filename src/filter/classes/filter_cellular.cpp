@@ -10,18 +10,18 @@ partial and full redraws therefore produce identical values.
 
 The lattice is defined by #CellWidth and #CellHeight, positioned by #OriginX and #OriginY, and rotated by #Angle.
 Percentages in these fields refer to the filter region, so `CellWidth = 12.5%` gives eight cells across it.  Each
-feature is displaced from its cell centre by up to #Jitter, and the positions, heights and cell values are chosen by
-#Seed.  Distances are measured in lattice units, in which one cell measures 1 &times; 1, and #WorleyMetric selects
-the distance function.
+feature is displaced from its cell centre by up to #Jitter, and its position, height, value and orientation are
+chosen by #Seed.  Distances are measured in lattice units, in which one cell measures 1 &times; 1.  #WorleyMetric
+selects the distance function, and #Anisotropy can stretch it along a seeded axis for each feature.
 
 #WorleyMode selects how the distances are converted to a value.  `F1`, `F2` and `F2_F1` produce distances to the
 nearest features, `WEIGHTED` and `PEAKS` combine distances with the seeded feature heights from #HeightMin to
-#HeightMax, and `CELL` gives each cell a constant seeded value in [0, 1).  Values are not normalised against the
-drawn area, and the range of each mode is described in #WorleyMode.
+#HeightMax, and `CELL` gives each cell a seeded value in [0, 1).  #Smoothness can blend neighbouring values.
 
 `CELL_RADIUS` gives the fraction of the distance from the nearest seed to its cell boundary along the ray through
 the sample.  It requires the Euclidean metric.  Thresholding a single octave at 0.7 retains a similar outline
-at 70% of each cell's radius when selecting values below the threshold.
+at 70% of each cell's radius when selecting values below the threshold.  `EDGE` gives the perpendicular distance
+to the nearest Euclidean cell boundary.  Both modes require zero #Anisotropy.
 
 #Octaves sums independently seeded layers, each sampled #Lacunarity times more finely than the last and weighted by
 #Persistence.  The sum is divided by the total weight, so several octaves stay within the range of a single octave.
@@ -37,18 +37,14 @@ are therefore treated as linear light and appear brighter once they are converte
 is displayed as 135 rather than 64.  Draw the effect in an sRGB filter to display values directly.  Colour ramps are
 drawn as authored in either colour space.
 
-Some combinations of fields can only be checked when the effect is drawn, because fields may be set in any order.
-`CELL_RADIUS` with a non-Euclidean metric, `CELL` with more than one octave, a period with an #Angle that is not a multiple
-of 360, and a periodic octave stack with a non-integer #Lacunarity each cause the effect to draw nothing.
-`Draw` then logs a warning and returns
-`ERR::InvalidValue`.  `Draw` also returns `ERR::OutOfRange` if the lattice coordinates of the drawn area would
-exceed 2^52, beyond which cell positions are not exact.
+Fields may be set in any order.  Draw checks field combinations and logs a warning if they are invalid.
+See @CellularFX.Draw() for the constraints.
 
 Samples are taken once at each pixel centre, so the hard edges of `CELL` and `F2_F1` output are not antialiased.
 
 SVG documents can use the effect with the `xvg:feCellular` element.  Refer to the @SVG class for its attributes.
-#Jitter, #HeightMin, #HeightMax and #Persistence can also be varied per pixel through parameter maps configured with
-@FilterEffect.SetKey() or `xvg:param` child elements.
+#Jitter, #HeightMin, #HeightMax, #Persistence, #Smoothness and #Anisotropy can also be varied per pixel through
+parameter maps configured with @FilterEffect.SetKey() or `xvg:param` child elements.
 
 -END-
 
@@ -58,7 +54,8 @@ SVG documents can use the effect with the `xvg:feCellular` element.  Refer to th
 #include "../filter_colour_ramp.h"
 
 enum cellular_param : uint16_t {
-   CELL_PARAM_JITTER, CELL_PARAM_HEIGHT_MIN, CELL_PARAM_HEIGHT_MAX, CELL_PARAM_PERSISTENCE
+   CELL_PARAM_JITTER, CELL_PARAM_HEIGHT_MIN, CELL_PARAM_HEIGHT_MAX, CELL_PARAM_PERSISTENCE,
+   CELL_PARAM_SMOOTHNESS, CELL_PARAM_ANISOTROPY
 };
 
 static constexpr std::array glCellularParams {
@@ -69,6 +66,10 @@ static constexpr std::array glCellularParams {
    filter_param_desc { "HeightMax", "heightMax", CELL_PARAM_HEIGHT_MAX,
       filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, -CELLULAR_MAX_HEIGHT, CELLULAR_MAX_HEIGHT },
    filter_param_desc { "Persistence", "persistence", CELL_PARAM_PERSISTENCE,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 },
+   filter_param_desc { "Smoothness", "smoothness", CELL_PARAM_SMOOTHNESS,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 },
+   filter_param_desc { "Anisotropy", "anisotropy", CELL_PARAM_ANISOTROPY,
       filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 }
 };
 
@@ -93,6 +94,8 @@ class extCellularFX : public extFilterEffect {
    double HeightMax = 1.0;
    double Persistence = 0.5;
    double Lacunarity = 2.0;
+   double Smoothness = 0.0;
+   double Anisotropy = 0.0;
    WLF WorleyMode = WLF::F1;
    WLM WorleyMetric = WLM::EUCLIDEAN;
    int Octaves = 1;
@@ -119,7 +122,9 @@ class extCellularFX : public extFilterEffect {
          .Persistence = Persistence,
          .Lacunarity  = Lacunarity,
          .PeriodX     = PeriodX,
-         .PeriodY     = PeriodY
+         .PeriodY     = PeriodY,
+         .Smoothness  = Smoothness,
+         .Anisotropy  = Anisotropy
       };
    }
 
@@ -166,14 +171,21 @@ static ERR validate_cellular(const extCellularFX *Self, const cellular_params &P
 {
    kt::Log log("CellularFX");
 
+   const bool edge = Params.Mode IS cellular_mode::EDGE;
+   if (edge or (Params.Mode IS cellular_mode::CELL_RADIUS)) {
+      const auto mode = edge ? "EDGE" : "CELL_RADIUS";
+      if (Params.Metric != WLM::EUCLIDEAN) {
+         log.warning("#%d: %s requires the Euclidean metric.", Self->UID, mode);
+         return ERR::InvalidValue;
+      }
+      if ((Params.Anisotropy != 0.0) or active_filter_param(Self, CELL_PARAM_ANISOTROPY)) {
+         log.warning("#%d: %s requires zero Anisotropy and cannot use an Anisotropy map.", Self->UID, mode);
+         return ERR::InvalidValue;
+      }
+   }
+
    if (cellular_check(Params) != ERR::Okay) {
-      if ((Params.Mode IS cellular_mode::CELL) and (Params.Octaves > 1)) {
-         log.warning("#%d: The CELL mode supports one octave only.", Self->UID);
-      }
-      else if ((Params.Mode IS cellular_mode::CELL_RADIUS) and (Params.Metric != WLM::EUCLIDEAN)) {
-         log.warning("#%d: CELL_RADIUS requires the Euclidean metric.", Self->UID);
-      }
-      else log.warning("#%d: A periodic octave stack requires an integer Lacunarity.", Self->UID);
+      log.warning("#%d: A periodic octave stack requires an integer Lacunarity.", Self->UID);
       return ERR::InvalidValue;
    }
 
@@ -189,10 +201,10 @@ static ERR validate_cellular(const extCellularFX *Self, const cellular_params &P
 -ACTION-
 Draw: Render the effect to the target bitmap.
 
-Draw fails with `ERR::InvalidValue` if `CELL` mode is combined with more than one octave, if a periodic pattern is
-rotated, or if a periodic pattern of several octaves has a fractional #Lacunarity.  It fails with `ERR::OutOfRange`
-if the drawn area lies so far from the origin, at the finest octave, that cell indices can no longer be represented
-exactly.
+`CELL_RADIUS` and `EDGE` require the Euclidean metric, zero #Anisotropy and an unbound Anisotropy parameter map.
+Periodic patterns require #Angle to be a multiple of 360 and an integer #Lacunarity when using several octaves.
+Draw returns `ERR::InvalidValue` if any of these requirements fail.  It returns `ERR::OutOfRange` if lattice
+coordinates at the finest octave reach 2^52 in magnitude.
 -END-
 *********************************************************************************************************************/
 
@@ -251,7 +263,7 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
    if (not sampler.lattice_fits(extent)) return ERR::OutOfRange;
 
    const bool mapped = has_param_maps(Self);
-   filter_param_sampler jitter_map, height_min_map, height_max_map, persistence_map;
+   filter_param_sampler jitter_map, height_min_map, height_max_map, persistence_map, smoothness_map, anisotropy_map;
    if (mapped) {
       if (auto error = prepare_param_sampler(Self, CELL_PARAM_JITTER, Self->Jitter, jitter_map);
           error != ERR::Okay) return error;
@@ -260,6 +272,10 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
       if (auto error = prepare_param_sampler(Self, CELL_PARAM_HEIGHT_MAX, Self->HeightMax, height_max_map);
           error != ERR::Okay) return error;
       if (auto error = prepare_param_sampler(Self, CELL_PARAM_PERSISTENCE, Self->Persistence, persistence_map);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, CELL_PARAM_SMOOTHNESS, Self->Smoothness, smoothness_map);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, CELL_PARAM_ANISOTROPY, Self->Anisotropy, anisotropy_map);
           error != ERR::Okay) return error;
    }
 
@@ -277,7 +293,8 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
    }
 
    filter_rows(width, 0, height,
-      [=, &sampler, &jitter_map, &height_min_map, &height_max_map, &persistence_map, &profile](int Start, int End) {
+      [=, &sampler, &jitter_map, &height_min_map, &height_max_map, &persistence_map, &smoothness_map,
+         &anisotropy_map, &profile](int Start, int End) {
       // Calls WritePixel(X, Y, Covered, Value) for each pixel in the band.  Value is meaningless when uncovered.
       auto draw_band = [&](auto WritePixel) {
          for (int y = Start; y < End; ++y) {
@@ -290,22 +307,25 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
                double value = 0;
                if (covered) {
                   lattice.transform(&px, &py);
-                  if (profile.Program) {
+                  if (mapped) {
                      const int sx = origin_px + x;
-                     value = sampler.sample(px, py,
-                        mapped ? jitter_map.sample_pixel(sx, sy) : params.Jitter,
-                        mapped ? height_min_map.sample_pixel(sx, sy) : params.HeightMin,
-                        mapped ? height_max_map.sample_pixel(sx, sy) : params.HeightMax,
-                        mapped ? persistence_map.sample_pixel(sx, sy) : params.Persistence,
-                        [&](double Sample) { return profile.eval_pixel(Sample, sx, sy); });
+                     const double jitter = jitter_map.sample_pixel(sx, sy);
+                     const double height_min = height_min_map.sample_pixel(sx, sy);
+                     const double height_max = height_max_map.sample_pixel(sx, sy);
+                     const double persistence = persistence_map.sample_pixel(sx, sy);
+                     const double smoothness = smoothness_map.sample_pixel(sx, sy);
+                     const double anisotropy = anisotropy_map.sample_pixel(sx, sy);
+                     if (profile.Program) {
+                        value = sampler.sample(px, py, jitter, height_min, height_max, persistence, smoothness,
+                           anisotropy, [&](double Sample) { return profile.eval_pixel(Sample, sx, sy); });
+                     }
+                     else value = sampler.sample(px, py, jitter, height_min, height_max, persistence, smoothness,
+                        anisotropy);
                   }
-                  else if (mapped) {
+                  else if (profile.Program) {
                      const int sx = origin_px + x;
-                     value = sampler.sample(px, py,
-                        jitter_map.sample_pixel(sx, sy),
-                        height_min_map.sample_pixel(sx, sy),
-                        height_max_map.sample_pixel(sx, sy),
-                        persistence_map.sample_pixel(sx, sy));
+                     value = sampler.sample(px, py, params.Jitter, params.HeightMin, params.HeightMax,
+                        params.Persistence, [&](double Sample) { return profile.eval_pixel(Sample, sx, sy); });
                   }
                   else value = sampler.sample(px, py);
                }
@@ -389,6 +409,29 @@ static ERR CELLULARFX_SET_Angle(extCellularFX *Self, double Value)
 {
    if (not std::isfinite(Value)) return ERR::InvalidValue;
    return update_cellular(Self, Self->Angle, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Anisotropy: Elongates the cells along individually seeded axes.
+
+Each feature has a seeded axis at an angle in [0, 180) degrees relative to the lattice axes.  Before applying the
+metric, the displacement from the feature is compressed along that axis and expanded across it by the same factor.
+This elongates the contours without changing their area.  A value of 0, the default, leaves the contours unchanged.
+The contour's aspect ratio along the stretch axis increases by a factor of `4^Anisotropy`.  Because neighbouring
+features are stretched in different directions, boundaries between their cells may curve.
+
+The orientations are chosen by #Seed, independently for each octave, and the stretch applies to every
+#WorleyMetric.  `CELL_RADIUS` and `EDGE` modes require a constant Anisotropy of zero.  The value must be finite and
+lie in [0, 1].  A non-finite value returns `ERR::InvalidValue` and a finite value outside the range returns
+`ERR::OutOfRange`.
+
+*********************************************************************************************************************/
+
+static ERR CELLULARFX_SET_Anisotropy(extCellularFX *Self, double Value)
+{
+   return update_cellular_range(Self, Self->Anisotropy, Value, 0.0, 1.0);
 }
 
 /*********************************************************************************************************************
@@ -511,7 +554,7 @@ Octaves: The number of independently seeded layers.
 
 Each octave is sampled at #Lacunarity times the frequency of the previous one and weighted by #Persistence relative
 to it.  The weighted sum is divided by the total weight, so several octaves stay within the range of one.  The value
-must lie in the range [1, 12] and defaults to 1.  The `CELL` mode supports one octave only.
+must lie in the range [1, 12] and defaults to 1.
 
 *********************************************************************************************************************/
 
@@ -653,6 +696,29 @@ static ERR CELLULARFX_SET_Seed(extCellularFX *Self, int64_t Value)
 /*********************************************************************************************************************
 
 -FIELD-
+Smoothness: Softens cellular contours and blends neighbouring cell values.
+
+A value of 0, the default, gives sharp Voronoi cells.  Higher values replace the nearest-feature selection with a
+smooth minimum over nearby features, removing the creases where cells meet.  The blending scale grows with the value
+and reaches a quarter of a cell at 1.  The value must be finite and lie in [0, 1].  A non-finite value returns
+`ERR::InvalidValue` and a finite value outside the range returns `ERR::OutOfRange`.
+
+The effect depends on #WorleyMode.  `F1` and `WEIGHTED` use a smooth minimum, and `PEAKS` a smooth maximum.
+Smoothing lowers `F1` and `WEIGHTED` values and raises `PEAKS` values, most noticeably near cell boundaries, so `F1`
+can become negative.  `CELL` blends the seeded values of neighbouring cells, giving soft transitions instead of
+hard edges.  `EDGE` rounds the junctions where boundaries meet and flattens the profile next to each boundary,
+while remaining 0 on the boundary itself.  `F2`, `F2_F1` and `CELL_RADIUS` ignore Smoothness.
+
+*********************************************************************************************************************/
+
+static ERR CELLULARFX_SET_Smoothness(extCellularFX *Self, double Value)
+{
+   return update_cellular_range(Self, Self->Smoothness, Value, 0.0, 1.0);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Stops: Draws `IMAGE` output through a custom colour ramp.
 
 The clamped value of each sample selects a colour from the gradient defined by the stops.  At least two stops are
@@ -676,14 +742,14 @@ static ERR CELLULARFX_SET_Stops(extCellularFX *Self, std::span<const GradientSto
 WorleyMetric: Selects the distance metric.
 Lookup: WLM
 
-`EUCLIDEAN` (the default) gives rounded cells, `MANHATTAN` gives diamond-shaped contours and `CHEBYSHEV` gives square
-contours.  Distances are measured in cell units.
+Distances are measured in cell units.  `EUCLIDEAN` is the default and is required by `CELL_RADIUS` and `EDGE`.
+`OCTAGONAL` gives regular octagonal contours around each feature when #Anisotropy is 0.
 
 *********************************************************************************************************************/
 
 static ERR CELLULARFX_SET_WorleyMetric(extCellularFX *Self, WLM Value)
 {
-   if ((int(Value) < int(WLM::EUCLIDEAN)) or (int(Value) > int(WLM::CHEBYSHEV))) return ERR::OutOfRange;
+   if ((int(Value) < int(WLM::EUCLIDEAN)) or (int(Value) > int(WLM::OCTAGONAL))) return ERR::OutOfRange;
    return update_cellular(Self, Self->WorleyMetric, Value);
 }
 
@@ -697,21 +763,27 @@ Distances are in cell units and are not normalised against the drawn area.  With
 feature is used, and with `F2` the distance to the second-nearest.  `F2_F1` is their difference, which is zero on
 the boundaries between cells and suits cracks and mortar.  `WEIGHTED` is the minimum over all features of the
 distance less the feature's height, and `PEAKS` is the maximum of the height less the distance.  `CELL` gives every
-sample the seeded value of its nearest feature, which is constant within each cell and lies in [0, 1).
+sample the seeded value of its nearest feature in [0, 1), or blends neighbouring values with #Smoothness.
+With several octaves, `CELL` averages the independently seeded cell values using the octave weights.
 
 With the default #Jitter of 1, `F1` rarely exceeds 0.8 under the Euclidean metric, and `F2` can exceed 1.  On a
-regular grid (Jitter 0), `F1` reaches about 0.707, 1 or 0.5 at cell corners under the Euclidean, Manhattan and Chebyshev
-metrics, and `F2` is 1 at a cell centre under every metric.  `WEIGHTED` and `PEAKS` may be negative.  `IMAGE` output
-clamps every mode to [0, 1]; use a colour ramp, @RemapFX or `HEIGHT` output to work with other ranges.
+regular isotropic grid with zero #Smoothness, `F1` reaches about 0.707, 1, 0.5 or 0.707 at cell corners under the
+Euclidean, Manhattan, Chebyshev and Octagonal metrics, respectively.  `F2` is 1 at a cell centre under every
+metric on that grid.  `WEIGHTED`, `PEAKS` and smoothed `F1` can produce negative values.
+`IMAGE` output clamps every mode to [0, 1].  Use `HEIGHT` output to work with other ranges.
 
 `CELL_RADIUS` gives 0 at the seed and 1 on its Euclidean Voronoi boundary.  With several octaves the result
-is the amplitude-weighted mean of the individual radius fields.  The `CELL` mode supports one octave only.
+is the amplitude-weighted mean of the individual radius fields.
+
+`EDGE` measures the shortest perpendicular distance to a Euclidean cell boundary.  With zero #Smoothness,
+combine it with an #OctaveProfile such as `Linear(end=0.12)` to form bevelled cracks of uniform width around flat
+cell interiors.  The value is 0 at the boundary for any #Smoothness.
 
 *********************************************************************************************************************/
 
 static ERR CELLULARFX_SET_WorleyMode(extCellularFX *Self, WLF Value)
 {
-   if ((int(Value) < int(WLF::F1)) or (int(Value) > int(WLF::CELL_RADIUS))) return ERR::OutOfRange;
+   if ((int(Value) < int(WLF::F1)) or (int(Value) > int(WLF::EDGE))) return ERR::OutOfRange;
    return update_cellular(Self, Self->WorleyMode, Value);
 }
 
@@ -750,10 +822,12 @@ ERR cellular_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.Angle != 0) Element.attribute("angle", Effect.Angle);
    if (Effect.Jitter != 1.0) Element.attribute("jitter", Effect.Jitter);
 
-   static constexpr std::string_view modes[] = { "f1", "f2-f1", "f2", "weighted", "peaks", "cell", "cell-radius" };
+   static constexpr std::string_view modes[] = {
+      "f1", "f2-f1", "f2", "weighted", "peaks", "cell", "cell-radius", "edge"
+   };
    if (Effect.WorleyMode != WLF::F1) Element.attribute("mode", modes[int(Effect.WorleyMode)]);
 
-   static constexpr std::string_view metrics[] = { "euclidean", "manhattan", "chebyshev" };
+   static constexpr std::string_view metrics[] = { "euclidean", "manhattan", "chebyshev", "octagonal" };
    if (Effect.WorleyMetric != WLM::EUCLIDEAN) Element.attribute("metric", metrics[int(Effect.WorleyMetric)]);
 
    if (Effect.HeightMin != 0) Element.attribute("heightMin", Effect.HeightMin);
@@ -761,6 +835,8 @@ ERR cellular_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.Octaves != 1) Element.attribute("numOctaves", Effect.Octaves);
    if (Effect.Persistence != 0.5) Element.attribute("persistence", Effect.Persistence);
    if (Effect.Lacunarity != 2.0) Element.attribute("lacunarity", Effect.Lacunarity);
+   if (Effect.Smoothness != 0.0) Element.attribute("smoothness", Effect.Smoothness);
+   if (Effect.Anisotropy != 0.0) Element.attribute("anisotropy", Effect.Anisotropy);
 
    if ((Effect.PeriodX != 0) or (Effect.PeriodY != 0)) {
       if (Effect.PeriodX IS Effect.PeriodY) Element.attribute("period", Effect.PeriodX);
@@ -790,6 +866,8 @@ static const FieldArray clCellularFXFields[] = {
    { "HeightMax",    FDF_DOUBLE|FDF_RW, nullptr, CELLULARFX_SET_HeightMax },
    { "Persistence",  FDF_DOUBLE|FDF_RW, nullptr, CELLULARFX_SET_Persistence },
    { "Lacunarity",   FDF_DOUBLE|FDF_RW, nullptr, CELLULARFX_SET_Lacunarity },
+   { "Smoothness",   FDF_DOUBLE|FDF_RW, nullptr, CELLULARFX_SET_Smoothness },
+   { "Anisotropy",   FDF_DOUBLE|FDF_RW, nullptr, CELLULARFX_SET_Anisotropy },
    { "WorleyMode",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLULARFX_SET_WorleyMode, &clCellularFXWLF },
    { "WorleyMetric", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLULARFX_SET_WorleyMetric, &clCellularFXWLM },
    { "Octaves",      FDF_INT|FDF_RW, nullptr, CELLULARFX_SET_Octaves },

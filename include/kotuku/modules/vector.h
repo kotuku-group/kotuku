@@ -152,6 +152,7 @@ enum class WLF : int {
    PEAKS = 4,
    CELL = 5,
    CELL_RADIUS = 6,
+   EDGE = 7,
 };
 
 // Worley distance metrics.
@@ -161,6 +162,7 @@ enum class WLM : int {
    EUCLIDEAN = 0,
    MANHATTAN = 1,
    CHEBYSHEV = 2,
+   OCTAGONAL = 3,
 };
 
 // Options for drawing arcs.

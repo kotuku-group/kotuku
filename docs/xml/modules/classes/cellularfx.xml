@@ -14,15 +14,15 @@
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
 <p>CellularFX is a source effect that takes no input.  It places one feature point in every cell of an unbounded lattice and derives each output sample from the distances between the sample and its nearest features.  The result fills the primitive subregion, and every sample depends only on its position in primitive units.  Clipped, partial and full redraws therefore produce identical values.</p>
-<p>The lattice is defined by <fl>CellWidth</fl> and <fl>CellHeight</fl>, positioned by <fl>OriginX</fl> and <fl>OriginY</fl>, and rotated by <fl>Angle</fl>. Percentages in these fields refer to the filter region, so <code>CellWidth = 12.5%</code> gives eight cells across it.  Each feature is displaced from its cell centre by up to <fl>Jitter</fl>, and the positions, heights and cell values are chosen by <fl>Seed</fl>.  Distances are measured in lattice units, in which one cell measures 1 &amp;times; 1, and <fl>WorleyMetric</fl> selects the distance function.</p>
-<p><fl>WorleyMode</fl> selects how the distances are converted to a value.  <code>F1</code>, <code>F2</code> and <code>F2_F1</code> produce distances to the nearest features, <code>WEIGHTED</code> and <code>PEAKS</code> combine distances with the seeded feature heights from <fl>HeightMin</fl> to <fl>HeightMax</fl>, and <code>CELL</code> gives each cell a constant seeded value in [0, 1).  Values are not normalised against the drawn area, and the range of each mode is described in <fl>WorleyMode</fl>.</p>
-<p><code>CELL_RADIUS</code> gives the fraction of the distance from the nearest seed to its cell boundary along the ray through the sample.  It requires the Euclidean metric.  Thresholding a single octave at 0.7 retains a similar outline at 70% of each cell's radius when selecting values below the threshold.</p>
+<p>The lattice is defined by <fl>CellWidth</fl> and <fl>CellHeight</fl>, positioned by <fl>OriginX</fl> and <fl>OriginY</fl>, and rotated by <fl>Angle</fl>. Percentages in these fields refer to the filter region, so <code>CellWidth = 12.5%</code> gives eight cells across it.  Each feature is displaced from its cell centre by up to <fl>Jitter</fl>, and its position, height, value and orientation are chosen by <fl>Seed</fl>.  Distances are measured in lattice units, in which one cell measures 1 &amp;times; 1.  <fl>WorleyMetric</fl> selects the distance function, and <fl>Anisotropy</fl> can stretch it along a seeded axis for each feature.</p>
+<p><fl>WorleyMode</fl> selects how the distances are converted to a value.  <code>F1</code>, <code>F2</code> and <code>F2_F1</code> produce distances to the nearest features, <code>WEIGHTED</code> and <code>PEAKS</code> combine distances with the seeded feature heights from <fl>HeightMin</fl> to <fl>HeightMax</fl>, and <code>CELL</code> gives each cell a seeded value in [0, 1).  <fl>Smoothness</fl> can blend neighbouring values.</p>
+<p><code>CELL_RADIUS</code> gives the fraction of the distance from the nearest seed to its cell boundary along the ray through the sample.  It requires the Euclidean metric.  Thresholding a single octave at 0.7 retains a similar outline at 70% of each cell's radius when selecting values below the threshold.  <code>EDGE</code> gives the perpendicular distance to the nearest Euclidean cell boundary.  Both modes require zero <fl>Anisotropy</fl>.</p>
 <p><fl>Octaves</fl> sums independently seeded layers, each sampled <fl>Lacunarity</fl> times more finely than the last and weighted by <fl>Persistence</fl>.  The sum is divided by the total weight, so several octaves stay within the range of a single octave. <fl>PeriodX</fl> and <fl>PeriodY</fl> make the pattern repeat after a whole number of cells.</p>
 <p>In <code>IMAGE</code> mode, values are clamped to [0, 1] and drawn as opaque greyscale, or through the colour ramp of <fl>ColourMap</fl> or <fl>Stops</fl>.  Set <fl>OutputMode</fl> to <code>HEIGHT</code> to produce an unclamped floating-point scalar field for numerical inputs, such as the height map of an enhanced <class name="LightingFX">LightingFX</class> or the amount mask of a <class name="CompositeFX">CompositeFX</class>.  Prefer <code>HEIGHT</code> for lighting, because the 8-bit greyscale of <code>IMAGE</code> output produces visible terraces.</p>
 <p>Greyscale output is written in the effect's colour space.  In a linear RGB filter, which is the SVG default, values are therefore treated as linear light and appear brighter once they are converted for display.  For example, 0.25 is displayed as 135 rather than 64.  Draw the effect in an sRGB filter to display values directly.  Colour ramps are drawn as authored in either colour space.</p>
-<p>Some combinations of fields can only be checked when the effect is drawn, because fields may be set in any order. <code>CELL_RADIUS</code> with a non-Euclidean metric, <code>CELL</code> with more than one octave, a period with an <fl>Angle</fl> that is not a multiple of 360, and a periodic octave stack with a non-integer <fl>Lacunarity</fl> each cause the effect to draw nothing. <code>Draw</code> then logs a warning and returns <code>ERR::InvalidValue</code>.  <code>Draw</code> also returns <code>ERR::OutOfRange</code> if the lattice coordinates of the drawn area would exceed 2^52, beyond which cell positions are not exact.</p>
+<p>Fields may be set in any order.  Draw checks field combinations and logs a warning if they are invalid. See <class name="CellularFX" method="Draw">CellularFX.Draw()</class> for the constraints.</p>
 <p>Samples are taken once at each pixel centre, so the hard edges of <code>CELL</code> and <code>F2_F1</code> output are not antialiased.</p>
-<p>SVG documents can use the effect with the <code>xvg:feCellular</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes. <fl>Jitter</fl>, <fl>HeightMin</fl>, <fl>HeightMax</fl> and <fl>Persistence</fl> can also be varied per pixel through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.</p></description>
+<p>SVG documents can use the effect with the <code>xvg:feCellular</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes. <fl>Jitter</fl>, <fl>HeightMin</fl>, <fl>HeightMax</fl>, <fl>Persistence</fl>, <fl>Smoothness</fl> and <fl>Anisotropy</fl> can also be varied per pixel through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.</p></description>
     <source>
       <file path="classes/">filter_cellular.cpp</file>
     </source>
@@ -41,7 +41,7 @@
         <param type="INT" name="Height">The height of the region to be drawn.</param>
       </input>
       <description>
-<p>Draw fails with <code>ERR::InvalidValue</code> if <code>CELL</code> mode is combined with more than one octave, if a periodic pattern is rotated, or if a periodic pattern of several octaves has a fractional <fl>Lacunarity</fl>.  It fails with <code>ERR::OutOfRange</code> if the drawn area lies so far from the origin, at the finest octave, that cell indices can no longer be represented exactly.</p>
+<p><code>CELL_RADIUS</code> and <code>EDGE</code> require the Euclidean metric, zero <fl>Anisotropy</fl> and an unbound Anisotropy parameter map. Periodic patterns require <fl>Angle</fl> to be a multiple of 360 and an integer <fl>Lacunarity</fl> when using several octaves. Draw returns <code>ERR::InvalidValue</code> if any of these requirements fail.  It returns <code>ERR::OutOfRange</code> if lattice coordinates at the finest octave reach 2^52 in magnitude.</p>
       </description>
     </action>
 
@@ -55,6 +55,17 @@
       <type>DOUBLE</type>
       <description>
 <p>The rotation is applied about the point given by <fl>OriginX</fl> and <fl>OriginY</fl>.  The value must be finite and defaults to 0. A periodic pattern cannot be rotated: if <fl>PeriodX</fl> or <fl>PeriodY</fl> is set, the Angle must be a multiple of 360 or the effect will fail to draw.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Anisotropy</name>
+      <comment>Elongates the cells along individually seeded axes.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each feature has a seeded axis at an angle in [0, 180) degrees relative to the lattice axes.  Before applying the metric, the displacement from the feature is compressed along that axis and expanded across it by the same factor. This elongates the contours without changing their area.  A value of 0, the default, leaves the contours unchanged. The contour's aspect ratio along the stretch axis increases by a factor of <code>4^Anisotropy</code>.  Because neighbouring features are stretched in different directions, boundaries between their cells may curve.</p>
+<p>The orientations are chosen by <fl>Seed</fl>, independently for each octave, and the stretch applies to every <fl>WorleyMetric</fl>.  <code>CELL_RADIUS</code> and <code>EDGE</code> modes require a constant Anisotropy of zero.  The value must be finite and lie in [0, 1].  A non-finite value returns <code>ERR::InvalidValue</code> and a finite value outside the range returns <code>ERR::OutOfRange</code>.</p>
       </description>
     </field>
 
@@ -156,7 +167,7 @@
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
       <description>
-<p>Each octave is sampled at <fl>Lacunarity</fl> times the frequency of the previous one and weighted by <fl>Persistence</fl> relative to it.  The weighted sum is divided by the total weight, so several octaves stay within the range of one.  The value must lie in the range [1, 12] and defaults to 1.  The <code>CELL</code> mode supports one octave only.</p>
+<p>Each octave is sampled at <fl>Lacunarity</fl> times the frequency of the previous one and weighted by <fl>Persistence</fl> relative to it.  The weighted sum is divided by the total weight, so several octaves stay within the range of one.  The value must lie in the range [1, 12] and defaults to 1.</p>
       </description>
     </field>
 
@@ -232,6 +243,17 @@
     </field>
 
     <field>
+      <name>Smoothness</name>
+      <comment>Softens cellular contours and blends neighbouring cell values.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>A value of 0, the default, gives sharp Voronoi cells.  Higher values replace the nearest-feature selection with a smooth minimum over nearby features, removing the creases where cells meet.  The blending scale grows with the value and reaches a quarter of a cell at 1.  The value must be finite and lie in [0, 1].  A non-finite value returns <code>ERR::InvalidValue</code> and a finite value outside the range returns <code>ERR::OutOfRange</code>.</p>
+<p>The effect depends on <fl>WorleyMode</fl>.  <code>F1</code> and <code>WEIGHTED</code> use a smooth minimum, and <code>PEAKS</code> a smooth maximum. Smoothing lowers <code>F1</code> and <code>WEIGHTED</code> values and raises <code>PEAKS</code> values, most noticeably near cell boundaries, so <code>F1</code> can become negative.  <code>CELL</code> blends the seeded values of neighbouring cells, giving soft transitions instead of hard edges.  <code>EDGE</code> rounds the junctions where boundaries meet and flattens the profile next to each boundary, while remaining 0 on the boundary itself.  <code>F2</code>, <code>F2_F1</code> and <code>CELL_RADIUS</code> ignore Smoothness.</p>
+      </description>
+    </field>
+
+    <field>
       <name>Stops</name>
       <comment>Draws <code>IMAGE</code> output through a custom colour ramp.</comment>
       <access read="R" write="S">Read/Set</access>
@@ -248,7 +270,7 @@
       <access read="R" write="S">Read/Set</access>
       <type lookup="WLM">WLM</type>
       <description>
-<p><code>EUCLIDEAN</code> (the default) gives rounded cells, <code>MANHATTAN</code> gives diamond-shaped contours and <code>CHEBYSHEV</code> gives square contours.  Distances are measured in cell units.</p>
+<p>Distances are measured in cell units.  <code>EUCLIDEAN</code> is the default and is required by <code>CELL_RADIUS</code> and <code>EDGE</code>. <code>OCTAGONAL</code> gives regular octagonal contours around each feature when <fl>Anisotropy</fl> is 0.</p>
 <types lookup="WLM"/>
       </description>
     </field>
@@ -259,9 +281,10 @@
       <access read="R" write="S">Read/Set</access>
       <type lookup="WLF">WLF</type>
       <description>
-<p>Distances are in cell units and are not normalised against the drawn area.  With <code>F1</code> the distance to the nearest feature is used, and with <code>F2</code> the distance to the second-nearest.  <code>F2_F1</code> is their difference, which is zero on the boundaries between cells and suits cracks and mortar.  <code>WEIGHTED</code> is the minimum over all features of the distance less the feature's height, and <code>PEAKS</code> is the maximum of the height less the distance.  <code>CELL</code> gives every sample the seeded value of its nearest feature, which is constant within each cell and lies in [0, 1).</p>
-<p>With the default <fl>Jitter</fl> of 1, <code>F1</code> rarely exceeds 0.8 under the Euclidean metric, and <code>F2</code> can exceed 1.  On a regular grid (Jitter 0), <code>F1</code> reaches about 0.707, 1 or 0.5 at cell corners under the Euclidean, Manhattan and Chebyshev metrics, and <code>F2</code> is 1 at a cell centre under every metric.  <code>WEIGHTED</code> and <code>PEAKS</code> may be negative.  <code>IMAGE</code> output clamps every mode to [0, 1]; use a colour ramp, <class name="RemapFX">RemapFX</class> or <code>HEIGHT</code> output to work with other ranges.</p>
-<p><code>CELL_RADIUS</code> gives 0 at the seed and 1 on its Euclidean Voronoi boundary.  With several octaves the result is the amplitude-weighted mean of the individual radius fields.  The <code>CELL</code> mode supports one octave only.</p>
+<p>Distances are in cell units and are not normalised against the drawn area.  With <code>F1</code> the distance to the nearest feature is used, and with <code>F2</code> the distance to the second-nearest.  <code>F2_F1</code> is their difference, which is zero on the boundaries between cells and suits cracks and mortar.  <code>WEIGHTED</code> is the minimum over all features of the distance less the feature's height, and <code>PEAKS</code> is the maximum of the height less the distance.  <code>CELL</code> gives every sample the seeded value of its nearest feature in [0, 1), or blends neighbouring values with <fl>Smoothness</fl>. With several octaves, <code>CELL</code> averages the independently seeded cell values using the octave weights.</p>
+<p>With the default <fl>Jitter</fl> of 1, <code>F1</code> rarely exceeds 0.8 under the Euclidean metric, and <code>F2</code> can exceed 1.  On a regular isotropic grid with zero <fl>Smoothness</fl>, <code>F1</code> reaches about 0.707, 1, 0.5 or 0.707 at cell corners under the Euclidean, Manhattan, Chebyshev and Octagonal metrics, respectively.  <code>F2</code> is 1 at a cell centre under every metric on that grid.  <code>WEIGHTED</code>, <code>PEAKS</code> and smoothed <code>F1</code> can produce negative values. <code>IMAGE</code> output clamps every mode to [0, 1].  Use <code>HEIGHT</code> output to work with other ranges.</p>
+<p><code>CELL_RADIUS</code> gives 0 at the seed and 1 on its Euclidean Voronoi boundary.  With several octaves the result is the amplitude-weighted mean of the individual radius fields.</p>
+<p><code>EDGE</code> measures the shortest perpendicular distance to a Euclidean cell boundary.  With zero <fl>Smoothness</fl>, combine it with an <fl>OctaveProfile</fl> such as <code>Linear(end=0.12)</code> to form bevelled cracks of uniform width around flat cell interiors.  The value is 0 at the boundary for any <fl>Smoothness</fl>.</p>
 <types lookup="WLF"/>
       </description>
     </field>
@@ -286,6 +309,7 @@
     <constants lookup="WLF" comment="Worley field modes.">
       <const name="CELL">Seeded value of the nearest point, constant within each cell.  Supported by CellularFX only.</const>
       <const name="CELL_RADIUS">Fraction of the radial distance from the nearest seed to its Euclidean cell boundary.  CellularFX only.</const>
+      <const name="EDGE">Perpendicular distance from the sample to the nearest Euclidean Voronoi boundary.  CellularFX only.</const>
       <const name="F1">Distance to nearest point.</const>
       <const name="F2">Distance to second-nearest point.</const>
       <const name="F2_F1">Distance between the nearest and second-nearest points.</const>
@@ -297,6 +321,7 @@
       <const name="CHEBYSHEV"/>
       <const name="EUCLIDEAN"/>
       <const name="MANHATTAN"/>
+      <const name="OCTAGONAL">Regular octagonal distance combining Chebyshev and scaled Manhattan axes.</const>
     </constants>
 
   </types>

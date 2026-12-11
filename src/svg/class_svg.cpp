@@ -511,9 +511,15 @@ defaults to X.  Sets @CellularFX.OriginX and @CellularFX.OriginY.</li>
 <li>`angle`, `jitter`, `heightMin`, `heightMax`, `persistence` and `lacunarity`: numbers that set
 @CellularFX.Angle, @CellularFX.Jitter, @CellularFX.HeightMin, @CellularFX.HeightMax, @CellularFX.Persistence and
 @CellularFX.Lacunarity.</li>
-<li>`numOctaves`: the number of layers, 1 to 12.  Sets @CellularFX.Octaves.</li>
-<li>`mode`: `f1` (the default), `f2`, `f2-f1`, `weighted`, `peaks`, `cell` or `cell-radius` (Euclidean).  Sets @CellularFX.WorleyMode.</li>
-<li>`metric`: `euclidean` (the default), `manhattan` or `chebyshev`.  Sets @CellularFX.WorleyMetric.</li>
+<li>`smoothness` softens contours or blends cell values, depending on the mode.  `anisotropy` stretches features
+along seeded axes.  Both range from 0 to 1 and default to 0.  They set @CellularFX.Smoothness and
+@CellularFX.Anisotropy.</li>
+<li>`numOctaves`: the number of layers, 1 to 12.  In `cell` mode, several octaves blend independently seeded cell
+values.  Sets @CellularFX.Octaves.</li>
+<li>`mode`: `f1` (the default), `f2`, `f2-f1`, `weighted`, `peaks`, `cell`, `cell-radius` or `edge`.
+Sets @CellularFX.WorleyMode.</li>
+<li>`metric`: `euclidean` (the default), `manhattan`, `chebyshev` or `octagonal`.
+Sets @CellularFX.WorleyMetric.</li>
 <li>`period`: whole numbers of cells after which the pattern repeats horizontally and, optionally, vertically.  The
 vertical period defaults to the horizontal one.  Sets @CellularFX.PeriodX and @CellularFX.PeriodY.</li>
 <li>`colormap`: a named colour map such as `cmap:viridis`.  Child `stop` elements define a custom colour ramp
@@ -522,10 +528,11 @@ instead.</li>
 
 The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they do to
 standard primitives.  `xvg:outputMode="height"` produces a floating-point height result for enhanced lighting and
-other numerical inputs.  The unprefixed `outputMode` is also accepted.  An invalid value is reported and the field
-keeps its default.  Some combinations can only be checked when the filter is drawn, and the element then draws
-nothing: `mode="cell"` with more than one octave, a `period` with an `angle` that is not a multiple of 360, and a
-`period` with several octaves and a fractional `lacunarity`.  Other renderers do not draw the element.
+other numerical inputs.  The unprefixed `outputMode` is also accepted.  An invalid attribute value is reported and
+the field keeps its default.  The `cell-radius` and `edge` modes require the Euclidean metric and a constant
+anisotropy of zero.  Periodic patterns require an angle that is a multiple of 360 and, with several octaves,
+an integer lacunarity.  The element draws nothing if these requirements fail.  Rendering this extension
+requires Kōtuku support.
 
 <pre>
 &lt;filter id="paving" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;

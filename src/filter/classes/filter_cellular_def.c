@@ -8,6 +8,7 @@ static const struct FieldDef clCellularFXWLF[] = {
    { "Peaks", 0x00000004 },
    { "Cell", 0x00000005 },
    { "CellRadius", 0x00000006 },
+   { "Edge", 0x00000007 },
    { nullptr, 0 }
 };
 
@@ -15,6 +16,7 @@ static const struct FieldDef clCellularFXWLM[] = {
    { "Euclidean", 0x00000000 },
    { "Manhattan", 0x00000001 },
    { "Chebyshev", 0x00000002 },
+   { "Octagonal", 0x00000003 },
    { nullptr, 0 }
 };
 

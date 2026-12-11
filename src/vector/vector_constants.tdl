@@ -81,12 +81,14 @@
     "WEIGHTED: Additively-weighted Voronoi using per-point heights.",
     "PEAKS: Additive peaks or terrain using per-point heights.",
     "CELL: Seeded value of the nearest point, constant within each cell.  Supported by CellularFX only.",
-    "CELL_RADIUS: Fraction of the radial distance from the nearest seed to its Euclidean cell boundary.  CellularFX only.")
+    "CELL_RADIUS: Fraction of the radial distance from the nearest seed to its Euclidean cell boundary.  CellularFX only.",
+    "EDGE: Perpendicular distance from the sample to the nearest Euclidean Voronoi boundary.  CellularFX only.")
 
   enums("WLM", { type="int", start=0, comment="Worley distance metrics." },
     "EUCLIDEAN",
     "MANHATTAN",
-    "CHEBYSHEV")
+    "CHEBYSHEV",
+    "OCTAGONAL: Regular octagonal distance combining Chebyshev and scaled Manhattan axes.")
 
   structdef('GradientStop', { comment='Describes a colour stop for the Gradient Stops field.' }, [[
     double Offset     # An offset in the range of 0 - 1.0

@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include <algorithm>
+#include <numbers>
 #include "agg_basics.h"
 #include "agg_trans_affine.h"
 #include "agg_path_storage.h"
@@ -75,6 +77,7 @@ namespace agg
       template <WLM Metric> static double distance_from_delta(double Dx, double Dy) {
          if constexpr (Metric IS WLM::MANHATTAN) return Dx + Dy;
          else if constexpr (Metric IS WLM::CHEBYSHEV) return (Dx > Dy) ? Dx : Dy;
+         else if constexpr (Metric IS WLM::OCTAGONAL) return std::max({ Dx, Dy, (Dx + Dy) / std::numbers::sqrt2 });
          else return sqrt((Dx * Dx) + (Dy * Dy));
       }
 
@@ -175,6 +178,8 @@ namespace agg
          if (Metric IS WLM::MANHATTAN) build_field_for_metric<WLM::MANHATTAN>(Mode, Features, Mask, Width,
             Height, Field, MinValue, MaxValue);
          else if (Metric IS WLM::CHEBYSHEV) build_field_for_metric<WLM::CHEBYSHEV>(Mode, Features, Mask, Width,
+            Height, Field, MinValue, MaxValue);
+         else if (Metric IS WLM::OCTAGONAL) build_field_for_metric<WLM::OCTAGONAL>(Mode, Features, Mask, Width,
             Height, Field, MinValue, MaxValue);
          else build_field_for_metric<WLM::EUCLIDEAN>(Mode, Features, Mask, Width, Height, Field, MinValue,
             MaxValue);
