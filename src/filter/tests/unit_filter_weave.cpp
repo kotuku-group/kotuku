@@ -4,7 +4,7 @@ Unit tests for WeaveFX math core (weave_pattern.h).  Run through MODTest() with 
 
 *********************************************************************************************************************/
 
-#include "../classes/weave_pattern.h"
+#include "weave_pattern.h"
 #include "unit_filter_check.h"
 
 namespace weave_tests {

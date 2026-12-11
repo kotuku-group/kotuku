@@ -189,9 +189,9 @@ terms and several light sources; refer to the SVG class for details.
 
 *********************************************************************************************************************/
 
-#include "../filter_ao.h"
-#include "../filter_lighting_env.h"
-#include "../filter_local_shadows.h"
+#include "filter_ao.h"
+#include "filter_lighting_env.h"
+#include "filter_local_shadows.h"
 
 #ifdef _MSC_VER
     #include <xmmintrin.h>

@@ -43,7 +43,7 @@ Future work
 
 *********************************************************************************************************************/
 
-#include "../filter_derivatives.h"
+#include "filter_derivatives.h"
 
 enum refraction_param : uint16_t {
    REFRACTION_PARAM_HEIGHT_SCALE, REFRACTION_PARAM_THICKNESS, REFRACTION_PARAM_INSIDE_IOR
@@ -624,6 +624,6 @@ filter_operation describe_refractionfx(const extFilterEffect *Effect)
 }
 
 #ifdef UNIT_TESTS
-#include "../tests/unit_filter_scene.h"
+#include "unit_filter_scene.h"
 #include "../tests/unit_filter_refraction.cpp"
 #endif

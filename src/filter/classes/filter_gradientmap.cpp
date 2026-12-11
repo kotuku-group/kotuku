@@ -34,7 +34,7 @@ combines with the sampled ramp alpha (`MULTIPLY`, `INPUT` or `RAMP`).
 #include "../vector/gradient_oklab.h"
 #include "../vector/gradient_pigment.h"
 
-#include "../filter_colour_ramp.h"
+#include "filter_colour_ramp.h"
 
 class extGradientMapFX : public extFilterEffect {
    public:

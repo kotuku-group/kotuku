@@ -58,7 +58,7 @@ It is a requirement that VectorFilter objects are owned by the @VectorScene they
 
 *********************************************************************************************************************/
 
-#include "../marching_squares.h"
+#include "marching_squares.h"
 
 extVectorFilter::extVectorFilter(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept :
    objVectorFilter(ClassPtr, ObjectID), Interface(&glFilterInterface)

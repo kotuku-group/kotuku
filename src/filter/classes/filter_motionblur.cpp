@@ -58,7 +58,7 @@ Future work:
 #include <memory>
 #include <new>
 #include <optional>
-#include "../motion_blur.h"
+#include "motion_blur.h"
 
 static constexpr size_t MOTION_BLUR_MAX_WORK = 1024u * 1024u * 1024u;
 static constexpr double MOTION_BLUR_DEFAULT_LENGTH = 0.05;

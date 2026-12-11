@@ -85,7 +85,7 @@ Future work:
 
 *********************************************************************************************************************/
 
-#include "../channel_colour.h"
+#include "channel_colour.h"
 
 //********************************************************************************************************************
 
@@ -757,6 +757,6 @@ filter_operation describe_channelfx(const extFilterEffect *Effect)
 }
 
 #ifdef UNIT_TESTS
-#include "../tests/unit_filter_scene.h"
+#include "unit_filter_scene.h"
 #include "../tests/unit_filter_channel.cpp"
 #endif

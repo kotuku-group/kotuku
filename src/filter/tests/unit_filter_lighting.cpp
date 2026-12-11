@@ -1,5 +1,5 @@
-#include "../filter_ao.h"
-#include "../filter_lighting_env.h"
+#include "filter_ao.h"
+#include "filter_lighting_env.h"
 #include "unit_filter_check.h"
 
 #include <cstring>

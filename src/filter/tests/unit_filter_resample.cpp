@@ -1,4 +1,4 @@
-#include "../filter_resample.h"
+#include "filter_resample.h"
 #include "unit_filter_check.h"
 
 namespace {

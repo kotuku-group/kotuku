@@ -1,5 +1,5 @@
-#include "../signed_distance.h"
-#include "../filter_derivatives.h"
+#include "signed_distance.h"
+#include "filter_derivatives.h"
 #include "unit_filter_check.h"
 #include <bs_thread_pool.h>
 

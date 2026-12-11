@@ -1,5 +1,5 @@
-#include "../gabor_noise.h"
-#include "../classes/gabor_profile.h"
+#include "gabor_noise.h"
+#include "gabor_profile.h"
 #include "unit_filter_check.h"
 
 namespace {

@@ -45,8 +45,8 @@ to find pixels inside transformed input regions, or if the required input pixels
 #include <memory>
 #include <new>
 #include <optional>
-#include "../filter_resample.h"
-#include "../radial_blur.h"
+#include "filter_resample.h"
+#include "radial_blur.h"
 
 static constexpr size_t RADIAL_BLUR_MAX_WORK = 1024u * 1024u * 1024u;
 

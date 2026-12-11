@@ -87,7 +87,7 @@ Future work:
 
 *********************************************************************************************************************/
 
-#include "../symmetry_fold.h"
+#include "symmetry_fold.h"
 
 class extSymmetryFX : public extFilterEffect {
    public:

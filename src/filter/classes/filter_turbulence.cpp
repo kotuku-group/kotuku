@@ -27,7 +27,7 @@ and A.
 
 *********************************************************************************************************************/
 
-#include "../filter_colour_ramp.h"
+#include "filter_colour_ramp.h"
 
 constexpr int RAND_m = 2147483647; // 2**31 - 1
 constexpr int RAND_a = 16807;      // 7**5; primitive root of m

@@ -24,7 +24,7 @@ height and adding fine relief from @TurbulenceFX to it afterwards, so that the r
 
 *********************************************************************************************************************/
 
-#include "../composite_blend.h"
+#include "composite_blend.h"
 #include "../../link/composite_modes.h"
 
 namespace cb = composite_blend;

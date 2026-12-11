@@ -71,7 +71,7 @@ Future work:
 *********************************************************************************************************************/
 
 #include <atomic>
-#include "../halftone_screen.h"
+#include "halftone_screen.h"
 
 enum : uint16_t {
    HALFTONE_PARAM_DOT_SCALE, HALFTONE_PARAM_DOT_ANGLE, HALFTONE_PARAM_MODULATION,
