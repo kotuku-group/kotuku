@@ -457,8 +457,9 @@
       <comment>The number of bits used to represent each pixel.</comment>
       <access read="R" write="I">Read/Init</access>
       <type>INT</type>
+      <range min="1" minInclusive="1" max="32" maxInclusive="1">[1,32]</range>
       <description>
-<p>This includes all bits used by the pixel format, including alpha bits where present.</p>
+<p>This includes all bits used by the pixel format, including alpha bits where present.  The supported depths are 1, 2, 8, 15, 16, 24 and 32.</p>
 <p>A value of 16 normally selects the RGB565 format.  If <code>BMF::GREYSCALE</code> is set in <fl>Flags</fl>, each 16-bit pixel is instead a grey sample; see the class description.  <code>BMF::GREYSCALE</code> is valid only with a value of 16, and <action>Init</action> fails with <code>ERR::InvalidState</code> for any other depth.</p>
       </description>
     </field>
@@ -520,6 +521,7 @@ Chunky/32   = Width * 4
       <comment>The number of bytes per pixel.</comment>
       <access read="R" write="I">Read/Init</access>
       <type>INT</type>
+      <range min="1" minInclusive="1" max="4" maxInclusive="1">[1,4]</range>
       <description>
 <p>This field reflects the byte count used by one chunky pixel.  Values normally range from 1 to 4.  For planar bitmaps, <fl>BitsPerPixel</fl> is the more useful format indicator.</p>
       </description>
@@ -689,6 +691,7 @@ unpackGrey(Sample)         // 16-bit sample to 8-bit grey: Sample &gt;&gt; 8
       <comment>The height of the bitmap, in pixels.</comment>
       <access read="R" write="I">Read/Init</access>
       <type>INT</type>
+      <range min="1" minInclusive="1">[1,)</range>
     </field>
 
     <field>
@@ -718,9 +721,11 @@ unpackGrey(Sample)         // 16-bit sample to 8-bit grey: Sample &gt;&gt; 8
       <comment>Determines the translucency setting to use in drawing operations.</comment>
       <access read="R" write="W">Read/Write</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="255" maxInclusive="1">[0,255]</range>
       <description>
 <p>Opacity is an 8-bit alpha multiplier used by drawing operations that support translucent bitmap copies.  A value of <code>255</code> is fully opaque and disables additional translucency.  Lower values make copied pixels more transparent.</p>
 <p>This value is separate from any per-pixel alpha channel stored in the bitmap.</p>
+<p>The value is not validated when set.  Drawing operations treat values of <code>255</code> or more as fully opaque.</p>
       </description>
     </field>
 
@@ -853,6 +858,7 @@ unpackGrey(Sample)         // 16-bit sample to 8-bit grey: Sample &gt;&gt; 8
       <comment>The width of the bitmap, in pixels.</comment>
       <access read="R" write="I">Read/Init</access>
       <type>INT</type>
+      <range min="1" minInclusive="1">[1,)</range>
       <description>
 <p>Width must be set before <action>Query</action> or <action>Init</action> can derive the bitmap layout.</p>
       </description>

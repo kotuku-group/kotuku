@@ -993,6 +993,14 @@ global function docClass(Class)
 
             out ..= '      <type' .. lookup .. prototype .. '>' .. typeName.escXML() .. '</type>\n'
 
+            if f.range then -- Interval notation, e.g. [0,1).  Unbounded ends omit the min or max attribute.
+               local r = f.range
+               local attrib = ''
+               if r.lower != nil then attrib ..= f' min="{r.lower}" minInclusive="{r.lowerClosed ? 1 : 0}"' end
+               if r.upper != nil then attrib ..= f' max="{r.upper}" maxInclusive="{r.upperClosed ? 1 : 0}"' end
+               out ..= f'      <range{attrib}>{r.text.escXML()}</range>\n'
+            end
+
             description = f.description
             if description then
                description = extractParagraph(description, Class, Class.references)

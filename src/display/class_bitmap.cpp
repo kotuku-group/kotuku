@@ -1560,8 +1560,11 @@ implied by #BitsPerPixel and the selected #ColourFormat.
 
 -FIELD-
 BitsPerPixel: The number of bits used to represent each pixel.
+Range: [0,32]
 
-This includes all bits used by the pixel format, including alpha bits where present.
+This includes all bits used by the pixel format, including alpha bits where present.  Set this field to `0` to let
+#Query() derive the depth from #BytesPerPixel or choose a default.  Indexed depths include 1, 2, 4 and 8 bits.
+Common direct-colour depths are 15, 16, 24 and 32 bits.
 
 A value of 16 normally selects the RGB565 format.  If `BMF::GREYSCALE` is set in #Flags, each 16-bit pixel is instead
 a grey sample; see the class description.  `BMF::GREYSCALE` is valid only with a value of 16, and #Init() fails with
@@ -1627,6 +1630,7 @@ behaviour is selected by the `BAF` flags passed to each call.
 
 -FIELD-
 BytesPerPixel: The number of bytes per pixel.
+Range: [1,4]
 
 This field reflects the byte count used by one chunky pixel.  Values normally range from 1 to 4.  For planar bitmaps,
 #BitsPerPixel is the more useful format indicator.
@@ -1837,6 +1841,7 @@ static ERR SET_Handle(extBitmap *Self, APTR Value)
 
 -FIELD-
 Height: The height of the bitmap, in pixels.
+Range: [1,)
 
 -FIELD-
 LineWidth: The length of each bitmap line in bytes, including alignment.
@@ -1855,11 +1860,14 @@ Video or texture-backed bitmaps can be faster for some drawing paths, but direct
 
 -FIELD-
 Opacity: Determines the translucency setting to use in drawing operations.
+Range: [0,255]
 
 Opacity is an 8-bit alpha multiplier used by drawing operations that support translucent bitmap copies.  A value of
-`255` is fully opaque and disables additional translucency.  Lower values make copied pixels more transparent.
+`255` disables additional translucency.  Lower values make copied pixels more transparent.
 
 This value is separate from any per-pixel alpha channel stored in the bitmap.
+
+The setter stores the value as supplied.  Drawing behaviour outside [0, 255] varies by operation.
 
 -FIELD-
 Palette: Points to a bitmap's colour palette.
@@ -2024,6 +2032,7 @@ Chunky is the default.
 
 -FIELD-
 Width: The width of the bitmap, in pixels.
+Range: [1,)
 
 Width must be set before #Query() or #Init() can derive the bitmap layout.
 

@@ -12,6 +12,10 @@ rx_doc_extproto    = <{ regex.new([[^[Ee]xtPrototype:\s+(.+?)\n]], regex.MULTILI
 rx_doc_attrib      = <{ regex.new([[^[Aa]ttribute:\s+(.+?)\n]], regex.MULTILINE) }>
 rx_doc_status      = <{ regex.new([[^[Ss]tatus:\s+(.+?)\n]], regex.MULTILINE) }>
 rx_doc_lookup      = <{ regex.new([[^[Ll]ookup:\s+(.+?)\n]], regex.MULTILINE) }>
+rx_doc_range       = <{ regex.new([[^[Rr]ange:\s+(.+?)\n]], regex.MULTILINE) }>
+rx_header_end      = <{ regex.new([[\n(?:\n|-[A-Z]+-\n)]]) }>
+rx_range_interval  = <{ regex.new([[^\s*([\[\(])\s*([^,\s]*)\s*,\s*([^,\s]*)\s*([\]\)])\s*$]]) }>
+rx_range_number    = <{ regex.new([[^[+\-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+\-]?\d+)?$]]) }>
 rx_doc_desc        = <{ regex.new([[\n\n(.+?)\n-[A-Z]+-\n]], regex.DOT_ALL) }>
 rx_strip_ws        = <{ regex.new([[^(.*\S)]]) }>
 rx_errors_section  = <{ regex.new([[^-ERRORS-\n+(.+?)\n+-(?:TAGS|END)-]], regex.DOT_ALL|regex.MULTILINE) }>
@@ -206,13 +210,104 @@ global function parseAction(Class:table, Extract:str)
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- Parse a Range header value in interval notation, e.g. "[0,1)".  An omitted bound is unbounded and must use an open
+-- bracket.  Returns nil with a warning if the value is malformed.
+
+function parseRange(Value:str, Context:str):table
+   local function warn(Reason:str)
+      glTotalWarnings++
+      print(f"Warning: Invalid range '{Value}' in {Context}: {Reason}; range removed.")
+   end
+
+   local open:str, lower:str, upper:str, close:str = rx_range_interval.extract(Value)
+   if not open then return warn('expected interval notation such as [0,1)') end
+
+   local result = {
+      lowerClosed = open is '[',
+      upperClosed = close is ']'
+   }
+
+   if lower?? then
+      if not rx_range_number.test(lower) then return warn(f"lower bound '{lower}' is not a number") end
+      result.lower = tonumber(lower)
+   elseif result.lowerClosed then
+      return warn('an omitted lower bound requires an open bracket')
+   end
+
+   if upper?? then
+      if not rx_range_number.test(upper) then return warn(f"upper bound '{upper}' is not a number") end
+      result.upper = tonumber(upper)
+   elseif result.upperClosed then
+      return warn('an omitted upper bound requires an open bracket')
+   end
+
+   if (result.lower != nil) and (result.upper != nil) then
+      if result.lower > result.upper then
+         return warn('the lower bound is greater than the upper bound')
+      elseif (result.lower is result.upper) and not (result.lowerClosed and result.upperClosed) then
+         return warn('equal bounds require closed brackets')
+      end
+   end
+
+   result.text = open .. (lower ?? '') .. ',' .. (upper ?? '') .. close
+   return result
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Check a parsed range against the field's type.  Field flags are only known when compiled class metadata is
+-- available, so type checks are skipped otherwise.
+
+function validateFieldRange(Field:table, Range:table, Context:str):table
+   local function warn(Reason:str)
+      glTotalWarnings++
+      print(f"Warning: Range '{Range.text}' in {Context}: {Reason}")
+   end
+
+   if Field.lookup then
+      warn('ranges cannot be combined with lookup fields; range removed.')
+      return
+   end
+
+   local flags = Field.flags
+   if flags is nil then return Range end
+
+   local numeric = FD_INT|FD_INT64|FD_BYTE|FD_WORD|FD_FLOAT|FD_DOUBLE|FD_UNIT
+   local excluded = FD_ARRAY|FD_VECTOR|FD_POINTER|FD_STRING|FD_FUNCTION|FD_CUSTOM|FD_STRUCT|FD_OBJECT|FD_LOOKUP|FD_FLAGS
+   if (not (flags has numeric)) or (flags has excluded) then
+      warn('ranges apply to numeric fields only; range removed.')
+      return
+   end
+
+   if (flags has (FD_INT|FD_INT64|FD_BYTE|FD_WORD)) and not (flags has (FD_FLOAT|FD_DOUBLE)) then
+      local function fractional(Bound:num):bool
+         return (Bound != nil) and (math.floor(Bound) != Bound)
+      end
+
+      if fractional(Range.lower) or fractional(Range.upper) then
+         warn('integer fields should use integer bounds.')
+      end
+
+      if ((Range.lower != nil) and not Range.lowerClosed) or ((Range.upper != nil) and not Range.upperClosed) then
+         warn('integer fields should state their bounds as included values, e.g. [0,255] rather than [0,256).')
+      end
+   end
+
+   return Range
+end
+
+----------------------------------------------------------------------------------------------------------------------
 -- Parse a -FIELD- documentation block and attach the extracted details to the matching class field.
 
 global function parseField(Class:table, Extract:str)
    Extract = '-FIELD-\n' .. Extract.trim() .. '\n-END-\n'
 
-   local lookup:str = rx_doc_lookup.extract(Extract)
-   local status:str = rx_doc_status.extract(Extract)
+   -- Read metadata between the field name and the first blank line or section marker.
+   local name_end:num = Extract.find('\n', 8)
+   local header_end:num = rx_header_end.findFirst(Extract, name_end)
+   local headers:str = Extract.sub(name_end, header_end + 1)
+   local lookup:str = rx_doc_lookup.extract(headers)
+   local range_text:str = rx_doc_range.extract(headers)
+   local status:str = rx_doc_status.extract(headers)
    local name:str, comment:str = rx_doc_combo.extract(Extract)
    local description:str = rx_doc_desc.extract(Extract)
 
@@ -224,6 +319,7 @@ global function parseField(Class:table, Extract:str)
    local f = findClassField(Class, name)
    if f then
       if comment?? then f.comment = comment end
+
       if lookup?? then
          if glCustomTypes[lookup] then
             f.lookup = lookup
@@ -232,10 +328,18 @@ global function parseField(Class:table, Extract:str)
             print('Requested lookup "' .. lookup .. '" is not known.')
          end
       end
+
+      if range_text?? then
+         local context = f"field '{Class.name}.{name}'"
+         local parsed = parseRange(range_text, context)
+         if parsed then f.range = validateFieldRange(f, parsed, context) end
+      end
+
       if rx_private.test(status ?? '') or rx_private.test(comment ?? '') then
          f.private = true
          f.access = 'Private'
       end
+
       f.description = description
 
       local tags:str = rx_tags_section.extract(Extract)
