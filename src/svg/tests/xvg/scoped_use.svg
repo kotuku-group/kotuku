@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+     width="120" height="60" viewBox="0 0 120 60">
+<!--
+Purpose: instance parameters set by <xvg:param> children of <use>.  Each value is evaluated in the enclosing scope
+and applies only to its own instance, overriding the document lets of the same name.  Covers an instance with no
+parameters, which reverts to the document lets.  Also covers an empty sequence, which makes the parameter undefined
+so that xvg:num() uses its default, and a nested <use> that inherits its parent instance's parameters.
+
+Inputs: data.xml station values 20 and 40, blue and orange.  The document lets are size 10 and ink teal, and the
+template's xvg:num() default is 30.
+
+Expected: five left-aligned bars.  From top to bottom: blue 40 px, orange 80 px, teal 10 px, teal 30 px, blue 60 px.
+
+Failure: red at the right end of a bar, which means the bar is too short.  A bar of the wrong colour or length means
+a parameter leaked between instances.
+-->
+
+   <xvg:data id="data" href="data.xml"/>
+
+   <xvg:let name="size" expr="10"/>
+   <xvg:let name="ink" expr="'#009988'"/>
+
+   <defs>
+      <g id="bar"><rect width="{xvg:num('size', 30)}" height="8" fill="{$ink}"/></g>
+      <g id="wrapped"><use href="#bar"/></g>
+   </defs>
+
+   <!-- Red underlays, inside the expected bars. -->
+
+   <rect x="12" y="4" width="36" height="4" fill="red"/>
+   <rect x="12" y="16" width="76" height="4" fill="red"/>
+   <rect x="12" y="28" width="6" height="4" fill="red"/>
+   <rect x="12" y="40" width="26" height="4" fill="red"/>
+   <rect x="12" y="52" width="56" height="4" fill="red"/>
+
+   <use href="#bar" x="10" y="2">
+      <xvg:param name="size" expr="2 * number($data/report/station[1]/@value)"/>
+      <xvg:param name="ink" expr="string($data/report/station[1]/@colour)"/>
+   </use>
+
+   <use href="#bar" x="10" y="14">
+      <xvg:param name="size" expr="2 * number($data/report/station[2]/@value)"/>
+      <xvg:param name="ink" expr="string($data/report/station[2]/@colour)"/>
+   </use>
+
+   <!-- No parameters: the document lets apply. -->
+
+   <use href="#bar" x="10" y="26"/>
+
+   <!-- The empty sequence makes size undefined, so xvg:num() falls back to 30. -->
+
+   <use href="#bar" x="10" y="38">
+      <xvg:param name="size" expr="()"/>
+   </use>
+
+   <!-- The nested <use> inside #wrapped inherits these values. -->
+
+   <use href="#wrapped" x="10" y="50">
+      <xvg:param name="size" expr="60"/>
+      <xvg:param name="ink" expr="'#0077bb'"/>
+   </use>
+</svg>

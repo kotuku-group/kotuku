@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+     width="120" height="60" viewBox="0 0 120 60">
+<!--
+Purpose: xvg:if on a <g> and on individual shapes, and <switch> choosing its first child whose xvg:if passes.
+Conditions use the effective boolean value of the XQuery result: comparisons, the empty sequence, zero, the empty
+string and a non-empty string.  A failing <g> hides its children, and a failing child of a passing <g> is hidden on its
+own.
+
+Inputs: data.xml: target 30; station values 20, 40 and 30; station 3 is named "West".
+
+Expected: three circles in a row, blue, orange and teal from left to right.  The teal circle has a white centre.
+
+Failure: any red, which marks a condition that passed when it should have failed.  A missing circle or white centre
+means a condition that should have passed failed.
+-->
+
+   <xvg:data id="data" href="data.xml"/>
+   <xvg:let name="target" expr="number($data/report/@target)"/>
+
+   <!-- Left: a passing condition on a group (20 < 30).  The failing conditions below draw red over it. -->
+
+   <g xvg:if="number($data/report/station[1]/@value) &lt; $target">
+      <circle cx="20" cy="30" r="16" fill="#0077bb"/>
+      <circle cx="20" cy="30" r="12" fill="red" xvg:if="$target = 0"/>
+   </g>
+
+   <g xvg:if="number($data/report/station[1]/@value) > $target">
+      <circle cx="20" cy="30" r="12" fill="red"/>
+   </g>
+
+   <circle cx="20" cy="30" r="10" fill="red" xvg:if="$data/report/@missing"/>
+   <circle cx="20" cy="30" r="8" fill="red" xvg:if="0"/>
+   <circle cx="20" cy="30" r="6" fill="red" xvg:if="''"/>
+
+   <!-- Middle: the switch skips its failing first child, takes the second (40 > 30) and ignores its default. -->
+
+   <switch>
+      <circle cx="60" cy="30" r="16" fill="red" xvg:if="number($data/report/station[2]/@value) &lt;= $target"/>
+      <circle cx="60" cy="30" r="16" fill="#ee7733" xvg:if="number($data/report/station[2]/@value) > $target"/>
+      <circle cx="60" cy="30" r="16" fill="red"/>
+   </switch>
+
+   <!-- Right: the only conditional child fails (30 = 30), so the switch falls through to its default.  The white
+        centre passes on a non-empty string. -->
+
+   <switch>
+      <circle cx="100" cy="30" r="16" fill="red" xvg:if="number($data/report/station[3]/@value) != $target"/>
+      <circle cx="100" cy="30" r="16" fill="#009988"/>
+   </switch>
+
+   <circle cx="100" cy="30" r="5" fill="white" xvg:if="string($data/report/station[3]/@name)"/>
+</svg>

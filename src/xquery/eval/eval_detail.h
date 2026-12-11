@@ -55,3 +55,8 @@ double node_set_number_value(const XPathVal &Value, size_t Index);
 std::optional<XPathVal> promote_value_comparison_operand(const XPathVal &Value);
 bool compare_xpath_values(const XPathVal &LeftValue, const XPathVal &RightValue);
 bool compare_xpath_relational(const XPathVal &LeftValue, const XPathVal &RightValue, RelationalOperator Operation);
+
+size_t for_sequence_length(const XPathVal &Value);
+XPathVal for_sequence_item(const XPathVal &Value, size_t Index);
+void append_for_result(XPathVal &Result, const XPathVal &Value);
+XPathVal finish_for_result(XPathVal Result);

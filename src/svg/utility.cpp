@@ -564,6 +564,13 @@ static bool is_required_params_attrib(std::string_view Name) noexcept
    return Name.ends_with(":requiredParams") and (Name.size() > std::string_view(":requiredParams").size());
 }
 
+static bool is_xvg_if_attrib(std::string_view Name) noexcept
+{
+   return Name.ends_with(":if") and (Name.size() > 3);
+}
+
+//********************************************************************************************************************
+
 static bool is_svg_condition_attrib(uint32_t Hash) noexcept
 {
    return (Hash IS SVF_requiredFeatures) or (Hash IS SVF_requiredExtensions) or (Hash IS SVF_systemLanguage);
@@ -571,8 +578,23 @@ static bool is_svg_condition_attrib(uint32_t Hash) noexcept
 
 static bool is_conditional_attrib(std::string_view Name) noexcept
 {
-   return is_required_params_attrib(Name) or is_svg_condition_attrib(strhash(Name));
+   return is_required_params_attrib(Name) or is_xvg_if_attrib(Name) or is_svg_condition_attrib(strhash(Name));
 }
+
+static bool passes_xvg_condition(extSVG *Self, const XTag &Tag, const ParamScope *Scope)
+{
+   if (Self->HasXvgConditions and not Self->GeneratedTags.contains(Tag.ID)) {
+      for (size_t a=1; a < Tag.Attribs.size(); ++a) {
+         const auto &attrib = Tag.Attribs[a];
+         if (is_xvg_if_attrib(attrib.Name) and (kotuku_attrib(Self, Tag, attrib.Name) IS "if")) {
+            if (not eval_xvg_if(Self, Scope, attrib.Value, Tag.LineNo)) return false;
+         }
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
 
 static bool can_substitute_param(std::string_view Name) noexcept
 {
@@ -710,14 +732,17 @@ template <class T> static void for_each_param_name(std::string_view Value, T &&F
 }
 
 //********************************************************************************************************************
-// Lookup order: the active <use> scope, then client values from SetKey(), then the Path query string.
+// Lookup order: active instance overrides, document expressions, client SetKey() values and the Path query string.
 
-static const std::string * find_param(extSVG *Self, const ParamScope *Scope, std::string_view Name) noexcept
+static const std::string * find_param(extSVG *Self, const ParamScope *Scope, std::string_view Name,
+   const SVGDerivedParams *Derived) noexcept
 {
    if (Scope) {
-      if (auto it = Scope->Values.find(Name); it != Scope->Values.end()) return &it->second;
+      if (auto it = Scope->Values.find(Name); it != Scope->Values.end()) return it->second ? &*it->second : nullptr;
    }
 
+   const auto &derived = Derived ? *Derived : Self->DerivedParams;
+   if (auto it = derived.find(Name); it != derived.end()) return it->second ? &*it->second : nullptr;
    if (auto it = Self->Params.find(Name); it != Self->Params.end()) return &it->second;
    if (auto it = Self->QueryParams.find(Name); it != Self->QueryParams.end()) return &it->second;
    return nullptr;
@@ -926,24 +951,60 @@ static std::optional<std::string> resolve_param_value(extSVG *Self, std::string_
 }
 
 //********************************************************************************************************************
+
+static bool is_xvg_expr_attrib(extSVG *Self, const XTag &Tag, std::string_view Name)
+{
+   if (not Self->HasXvgNamespace) return false;
+   if (is_xvg_if_attrib(Name)) return kotuku_attrib(Self, Tag, Name) IS "if";
+   return (Name IS "expr") and (svg_tag_is(Tag, SVF_kotuku_let) or svg_tag_is(Tag, SVF_kotuku_param));
+}
+
+static bool is_xvg_avt(extSVG *Self, const XTag &Tag, const XMLAttrib &Attrib, size_t Index)
+{
+   if (not Self->HasXvgNamespace or Self->GeneratedTags.contains(Tag.ID) or
+       (Attrib.Value.find_first_of("{}") IS std::string::npos)) return false;
+   if (auto css = Self->XvgCssStart.find(Tag.ID); (css != Self->XvgCssStart.end()) and (Index >= css->second)) {
+      return false;
+   }
+   const auto &name = Attrib.Name;
+   return (name != "style") and (name != "xmlns") and (not name.starts_with("xmlns:")) and
+      can_substitute_param(name) and (not is_xvg_expr_attrib(Self, Tag, name));
+}
+
+static std::optional<std::string> resolve_svg_attribute(extSVG *Self, const XTag &Tag, const XMLAttrib &Attrib,
+   size_t Index, const ParamScope *Scope)
+{
+   if (Self->GeneratedTags.contains(Tag.ID)) {
+      auto css = Self->XvgCssStart.find(Tag.ID);
+      if ((css IS Self->XvgCssStart.end()) or (Index < css->second)) return Attrib.Value;
+   }
+   if (is_xvg_avt(Self, Tag, Attrib, Index)) return eval_xvg_avt(Self, Scope, Attrib, Tag.LineNo);
+   if (not is_xvg_expr_attrib(Self, Tag, Attrib.Name) and is_param_value(Attrib.Value)) {
+      return resolve_param_value(Self, Attrib.Value, Scope);
+   }
+   return Attrib.Value;
+}
+
+//********************************************************************************************************************
 // Rebuilds the attributes of a tag from its raw (unresolved) copy.  The 'id' attribute is never substituted because
 // it must remain stable for href lookups.
 
 static void resolve_tag_params(extSVG *Self, XTag &Tag, const kt::vector<XMLAttrib> &Raw, const ParamScope *Scope)
 {
-   Tag.Attribs.clear();
-   Tag.Attribs.reserve(Raw.size());
-   Tag.Attribs.push_back(Raw[0]);
+   kt::vector<XMLAttrib> attribs;
+   attribs.reserve(Raw.size());
+   attribs.push_back(Raw[0]);
 
-   for (int a=1; a < std::ssize(Raw); a++) {
+   for (size_t a=1; a < Raw.size(); a++) {
       auto &attrib = Raw[a];
-      if (can_substitute_param(attrib.Name) and is_param_value(attrib.Value)) {
-         if (auto value = resolve_param_value(Self, attrib.Value, Scope)) {
-            Tag.Attribs.emplace_back(attrib.Name, *value);
+      if (can_substitute_param(attrib.Name)) {
+         if (auto value = resolve_svg_attribute(Self, Tag, attrib, a, Scope)) {
+            attribs.emplace_back(attrib.Name, *value);
          }
       }
-      else Tag.Attribs.push_back(attrib);
+      else attribs.push_back(attrib);
    }
+   Tag.Attribs = std::move(attribs);
 }
 
 //********************************************************************************************************************
@@ -1087,17 +1148,51 @@ static bool apply_inline_params(std::string &Value)
 }
 
 //********************************************************************************************************************
-// Document pass, performed once after styles are folded into attributes.  The raw attributes of every tag using
-// param() are saved so that they can be re-resolved for <use> scopes and ParseSymbol().
+// Finds parameter references for a scoped definition and for document introspection.
+
+template<class Callback>
+static void for_each_svg_param_name(extSVG *Self, const XTag &Tag, const XMLAttrib &Attrib, size_t Index,
+   Callback Report, bool &ReadsDynamicParams)
+{
+   auto expression = [&](std::string_view Expr) {
+      for_each_xquery_param_name(Expr, Report, &ReadsDynamicParams);
+      // A shared function or variable can depend on instance inputs through other declarations.
+      if (Self->XQuery) {
+         ReadsDynamicParams |= Self->XQuery->PrologReadsDynamicParams;
+         for (const auto &name : Self->XQuery->PrologParams) Report(name);
+      }
+   };
+
+   if (is_xvg_avt(Self, Tag, Attrib, Index)) {
+      std::vector<XvgAvtSegment> segments;
+      if (parse_xvg_avt(Attrib.Value, segments)) {
+         for (auto &part : segments) {
+            if (part.Expression) expression(part.Text);
+         }
+      }
+   }
+   else if (is_xvg_expr_attrib(Self, Tag, Attrib.Name)) expression(Attrib.Value);
+   else if (can_substitute_param(Attrib.Name)) for_each_param_name(Attrib.Value, Report);
+}
+
+//********************************************************************************************************************
+// After the cascade, keep unresolved parameter attributes and templates for <use> and ParseSymbol().
 
 static void apply_document_params(extSVG *Self, objXML::TAGS &Tags)
 {
    for (auto &tag : Tags) {
       if (not tag.isTag()) continue;
 
-      bool warned = false;
+      bool warned = false, keep_raw = false;
+      auto css = Self->XvgCssStart.find(tag.ID);
+      const bool generated = Self->GeneratedTags.contains(tag.ID);
+      auto erase = [&](size_t Index) {
+         if ((css != Self->XvgCssStart.end()) and (Index < css->second)) --css->second;
+         tag.Attribs.erase(tag.Attribs.begin() + Index);
+      };
       for (int a=1; a < std::ssize(tag.Attribs); a++) {
          auto &attrib = tag.Attribs[a];
+         if (generated and ((css IS Self->XvgCssStart.end()) or (size_t(a) < css->second))) continue;
          if (is_required_params_attrib(attrib.Name)) {
             if (kotuku_attrib(Self, tag, attrib.Name) IS "requiredParams") {
                std::vector<ParamTest> tests;
@@ -1115,21 +1210,58 @@ static void apply_document_params(extSVG *Self, objXML::TAGS &Tags)
             continue;
          }
 
+         if (is_xvg_expr_attrib(Self, tag, attrib.Name)) {
+            if (is_xvg_if_attrib(attrib.Name)) {
+               Self->HasXvgConditions = true;
+               compile_xvg_query(Self, attrib.Value, tag.LineNo);
+            }
+            if (not svg_tag_is(tag, SVF_kotuku_let)) {
+               for_each_xquery_param_name(attrib.Value, [&](std::string_view Name) {
+                  Self->ParamNames.emplace_back(Name);
+               });
+            }
+            continue;
+         }
+
+         if (is_xvg_avt(Self, tag, attrib, a)) {
+            std::vector<XvgAvtSegment> segments;
+            if (parse_xvg_avt(attrib.Value, segments)) {
+               keep_raw = true;
+               for (auto &part : segments) {
+                  if (part.Expression) {
+                     for_each_xquery_param_name(part.Text, [&](std::string_view Name) {
+                        Self->ParamNames.emplace_back(Name);
+                     });
+                  }
+               }
+            }
+            else {
+               kt::Log("XVG").warning("Malformed AVT in '%s' @ line %d: %.60s", attrib.Name.c_str(),
+                  tag.LineNo, attrib.Value.c_str());
+               erase(a);
+               a--;
+            }
+            continue;
+         }
+
          if (supports_inline_params(attrib.Name) and (not apply_inline_params(attrib.Value))) {
             kt::Log(__FUNCTION__).warning("Malformed param() in '%s' @ line %d: %.60s", attrib.Name.c_str(),
                tag.LineNo, attrib.Value.c_str());
-            tag.Attribs.erase(tag.Attribs.begin() + a);
+            erase(a);
             a--;
+            continue;
+         }
+
+         if (can_substitute_param(attrib.Name) and is_param_value(attrib.Value)) {
+            keep_raw = true;
+            for_each_param_name(attrib.Value, [&](std::string_view Name) { Self->ParamNames.emplace_back(Name); });
          }
       }
 
-      for (int a=1; a < std::ssize(tag.Attribs); a++) {
-         if (can_substitute_param(tag.Attribs[a].Name) and is_param_value(tag.Attribs[a].Value)) {
-            auto &raw = Self->ParamAttribs[tag.ID];
-            raw = tag.Attribs;
-            resolve_tag_params(Self, tag, raw, nullptr);
-            break;
-         }
+      if (keep_raw) {
+         auto &raw = Self->ParamAttribs[tag.ID];
+         raw = tag.Attribs;
+         resolve_tag_params(Self, tag, raw, nullptr);
       }
 
       apply_document_params(Self, tag.Children);
@@ -1226,7 +1358,8 @@ public:
    }
 
    TagInstance(extSVG *Self, XTag &Tag, const ParamScope *Scope, bool Copy = false) :
-      TagInstance(Self, Tag, Copy or (not Self->ParamAttribs.empty()) or (not Self->ConditionParamNames.empty())) {
+      TagInstance(Self, Tag, Copy or Self->HasXvgConditions or (not Self->ParamAttribs.empty()) or
+         (not Self->ConditionParamNames.empty())) {
       if (m_copied) rescope_params(Self, *tag, Scope);
    }
 
@@ -1288,17 +1421,18 @@ static void apply_use_custom_props(extSVG *Self, const XTag &Use, const XTag &Co
 //********************************************************************************************************************
 // Collects the sorted names of all parameters referenced by a tag and its descendants.
 
-static void collect_param_names(extSVG *Self, const XTag &Tag, kt::vector<std::string> &Names)
+static void collect_param_names(extSVG *Self, const XTag &Tag, SVGParamDependencies &Dependencies)
 {
-   if (auto it = Self->ParamAttribs.find(Tag.ID); it != Self->ParamAttribs.end()) {
-      for (int a=1; a < std::ssize(it->second); a++) {
-         if (not can_substitute_param(it->second[a].Name)) continue;
-         for_each_param_name(it->second[a].Value, [&](std::string_view Name) { Names.emplace_back(Name); });
-      }
+   auto raw = Self->ParamAttribs.find(Tag.ID);
+   auto &attribs = (raw != Self->ParamAttribs.end()) ? raw->second : Tag.Attribs;
+   for (size_t a=1; a < attribs.size(); ++a) {
+      for_each_svg_param_name(Self, Tag, attribs[a], a, [&](std::string_view Name) {
+         Dependencies.Names.emplace_back(Name);
+      }, Dependencies.ReadsDynamicParams);
    }
 
    for (auto &child : Tag.Children) {
-      if (child.isTag()) collect_param_names(Self, child, Names);
+      if (child.isTag()) collect_param_names(Self, child, Dependencies);
    }
 }
 
@@ -1312,19 +1446,34 @@ static bool read_param_element(extSVG *Self, const XTag &Tag, const ParamScope *
    auto raw_it = Self->ParamAttribs.find(Tag.ID);
    auto &raw = (raw_it != Self->ParamAttribs.end()) ? raw_it->second : Tag.Attribs;
 
-   const std::string *name = nullptr, *value = nullptr;
+   const XMLAttrib *name = nullptr, *value = nullptr, *expr = nullptr;
+   const bool xvg = svg_tag_is(Tag, SVF_kotuku_param);
+   if (xvg and Self->GeneratedTags.contains(Tag.ID)) return false;
    for (int a=1; a < std::ssize(raw); a++) {
       switch (strhash(raw[a].Name)) {
-         case SVF_name:  name = &raw[a].Value; break;
-         case SVF_value: value = &raw[a].Value; break;
+         case SVF_name:      name = &raw[a]; break;
+         case SVF_value:     value = &raw[a]; break;
+         case strhash("expr"): expr = &raw[a]; break;
       }
    }
 
-   if ((not name) or (param_key(*name).empty()) or (not value)) return false;
-
-   Name = param_key(*name);
-   if (is_param_value(*value)) Value = resolve_param_value(Self, *value, Scope);
-   else Value = *value;
+   if (name) {
+      auto index = size_t(name - raw.data());
+      auto resolved = is_xvg_avt(Self, Tag, *name, index) ?
+         resolve_svg_attribute(Self, Tag, *name, index, Scope) : name->Value;
+      if (resolved) Name = param_key(xvg ? trim_ws(*resolved) : std::string_view(*resolved));
+   }
+   if (Name.empty() or (not value and (not xvg or not expr))) {
+      if (xvg) kt::Log("XVG").warning("<xvg:param> requires name and expr or value @ line %d.", Tag.LineNo);
+      return false;
+   }
+   if (xvg and expr) {
+      bool empty;
+      Value = eval_xquery_to_string(Self, expr->Value, Scope, Tag.LineNo, empty);
+      if (not Value) return false;
+      if (empty) Value.reset();
+   }
+   else Value = resolve_svg_attribute(Self, Tag, *value, size_t(value - raw.data()), Scope);
    return true;
 }
 
@@ -1393,18 +1542,16 @@ static std::string percent_encode(std::string_view Value)
 
 static std::string apply_image_params(extSVG *Self, const XTag &Tag, const std::string &Href, const ParamScope *Scope)
 {
-   std::vector<std::pair<std::string, std::string>> params;
+   SVGDerivedParams params;
    for (auto &child : Tag.Children) {
-      if ((not child.isTag()) or (not svg_tag_is(child, SVF_param))) continue;
+      if (not child.isTag()) continue;
+      const bool xvg = svg_tag_is(child, SVF_kotuku_param);
+      if (not xvg and not svg_tag_is(child, SVF_param)) continue;
 
       std::string name;
       std::optional<std::string> value;
       if (not read_param_element(Self, child, Scope, name, value)) continue;
-      if (not value) continue; // A param() value with no result and no fallback is undefined
-
-      auto it = std::ranges::find_if(params, [&](const auto &Param) { return Param.first IS name; });
-      if (it != params.end()) it->second = std::move(*value);
-      else params.emplace_back(std::move(name), std::move(*value));
+      if (value or xvg) params.insert_or_assign(std::move(name), std::move(value));
    }
 
    if (params.empty()) return Href;
@@ -1428,7 +1575,7 @@ static std::string apply_image_params(extSVG *Self, const XTag &Tag, const std::
       if (pair.empty()) continue;
 
       auto name = percent_decode(pair.substr(0, pair.find('=')));
-      if (std::ranges::any_of(params, [&](const auto &Param) { return Param.first IS name; })) continue;
+      if (params.contains(name)) continue;
 
       result.push_back(sep);
       result.append(pair);
@@ -1436,9 +1583,10 @@ static std::string apply_image_params(extSVG *Self, const XTag &Tag, const std::
    }
 
    for (auto &[name, value] : params) {
+      if (not value) continue;
       result.push_back(sep);
       result.append(percent_encode(name)).push_back('=');
-      result.append(percent_encode(value));
+      result.append(percent_encode(*value));
       sep = '&';
    }
 
@@ -1491,7 +1639,77 @@ static VSC document_compliance(extSVG *Self, const kt::vector<XTag> &Tags)
       }
       break;
    }
-   return declares_kotuku_namespace(Tags) ? VSC::NONE : VSC::SVG2;
+   return Self->HasXvgNamespace ? VSC::NONE : VSC::SVG2;
+}
+
+//********************************************************************************************************************
+
+static void collect_document_lets(extSVG *Self, const objXML::TAGS &Tags, bool DocumentScope, bool Root = false)
+{
+   for (auto &tag : Tags) {
+      if (not tag.isTag()) continue;
+      const auto hash = svg_tag_hash(tag);
+      if (hash IS SVF_kotuku_let) {
+         const auto name = tag.attrib("name");
+         const auto expr = tag.attrib("expr");
+         const auto key = name ? param_key(trim_ws(*name)) : std::string_view();
+         if (not DocumentScope) {
+            kt::Log("XVG").warning("<xvg:let> requires document scope @ line %d.", tag.LineNo);
+         }
+         else if (key.empty() or not expr or trim_ws(*expr).empty()) {
+            kt::Log("XVG").warning("<xvg:let> requires name and expr @ line %d.", tag.LineNo);
+         }
+         else Self->LetDecls.push_back({ std::string(key), *expr, tag.LineNo });
+      }
+      if ((hash != SVF_kotuku_query) and (hash != SVF_style)) {
+         collect_document_lets(Self, tag.Children, ((hash IS SVF_svg) and Root) or (hash IS SVF_defs));
+      }
+   }
+}
+
+static void read_xvg_view_size(extSVG *Self, const objXML::TAGS &Tags)
+{
+   for (auto &tag : Tags) {
+      if (not svg_tag_is(tag, SVF_svg)) continue;
+      if (auto view_box = tag.attrib("viewBox")) {
+         const auto dimensions = read_array(*view_box, 4);
+         if ((dimensions.size() IS 4) and std::isfinite(dimensions[2]) and
+             std::isfinite(dimensions[3]) and (dimensions[2] > 0) and (dimensions[3] > 0)) {
+            Self->RootViewWidth = dimensions[2];
+            Self->RootViewHeight = dimensions[3];
+            return;
+         }
+      }
+
+      if ((Self->Flags & SVF::AUTOSCALE) IS SVF::NIL) {
+         auto fixed = [&](const char *Name) -> std::optional<double> {
+            if (auto text = tag.attrib(Name)) {
+               Unit value(*text);
+               if ((not value.scaled()) and std::isfinite(value.Value) and (value.Value > 0)) return value.Value;
+            }
+            return std::nullopt;
+         };
+         Self->RootViewWidth = fixed("width");
+         Self->RootViewHeight = fixed("height");
+      }
+      return;
+   }
+}
+
+static void eval_document_lets(extSVG *Self)
+{
+   SVGDerivedParams derived;
+   for (auto &decl : Self->LetDecls) {
+      derived.erase(decl.Name); // A declaration reads its own incoming value, even if declared earlier.
+      bool empty;
+      if (auto value = eval_xquery_to_string(Self, decl.Expr, nullptr, decl.LineNo, empty, &derived)) {
+         if (empty) value.reset();
+         derived.emplace(decl.Name, std::move(value));
+      }
+   }
+   Self->DerivedParams = std::move(derived);
+   Self->ParamsModified = true;
+   Self->ParamEpoch++;
 }
 
 //********************************************************************************************************************
@@ -1563,9 +1781,21 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    Self->AnimTimingDirty = true;
    Self->IDs.clear();
    Self->QueryParams.clear();
+   Self->XQuery.reset();
+   Self->DerivedParams.clear();
+   Self->LetDecls.clear();
+   Self->RootViewWidth.reset();
+   Self->RootViewHeight.reset();
+   Self->HasXvgNamespace = Self->HasXvgConditions = false;
    Self->ParamAttribs.clear();
+   Self->XvgCssStart.clear();
+   Self->GeneratedTags.clear();
    Self->ConditionParamNames.clear();
+   Self->ParamNames.clear();
    Self->ParamDeps.clear();
+   Self->ScopedPaintCache.clear();
+   Self->ScopedPaintCacheScopeID = 0;
+   Self->ParamsModified = false;
    Self->UseCustomProps.clear();
    Self->HasCustomProps = false;
    Self->TextContent.clear();
@@ -1575,9 +1805,6 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    if (Self->XML) { FreeResource(Self->XML); Self->XML = nullptr; }
 
    if (has_query) parse_query_params(Self, query);
-
-   Self->ParsedParams = Self->QueryParams;
-   for (auto &[name, value] : Self->Params) Self->ParsedParams[name] = value;
 
    objXML *xml;
    ERR error = ERR::Okay;
@@ -1611,6 +1838,23 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
          Self->SVGVersion = 1.0;
 
          Self->XML = xml;
+         Self->HasXvgNamespace = declares_kotuku_namespace(xml->Tags);
+         if (Self->HasXvgNamespace) {
+            read_xvg_view_size(Self, xml->Tags);
+            prepare_xvg_datasets_and_prolog(Self, xml->Tags, Path);
+            collect_document_lets(Self, xml->Tags, false, true);
+            eval_document_lets(Self);
+            expand_xvg_queries(Self, xml->Tags);
+         }
+
+         Self->ParsedParams = Self->QueryParams;
+         for (auto &[name, value] : Self->Params) Self->ParsedParams[name] = value;
+         for (auto &[name, value] : Self->DerivedParams) {
+            if (value) Self->ParsedParams[name] = *value;
+            else Self->ParsedParams.erase(name);
+         }
+         Self->ParamsModified = false;
+         Self->ParamEpoch++;
 
          // Only change the compliance of a scene owned by this document.
          if ((Self->Scene) and (Self->Scene->ownerID() IS Self->UID)) {
@@ -1619,9 +1863,32 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
 
          prepare_styles(Self, xml->Tags);
          apply_document_params(Self, xml->Tags);
-         auto &condition_names = Self->ConditionParamNames;
-         std::ranges::sort(condition_names);
-         condition_names.erase(std::unique(condition_names.begin(), condition_names.end()), condition_names.end());
+         auto &names = Self->ParamNames;
+         names.insert(names.end(), Self->ConditionParamNames.begin(), Self->ConditionParamNames.end());
+         // A let name is an input only if one of its declarations reads the incoming value of its own name.  The
+         // value of any other let name is always computed by the document, so SetKey() could not change it.
+
+         std::vector<std::string_view> computed, inputs;
+         for (auto &decl : Self->LetDecls) {
+            for_each_xquery_param_name(decl.Expr, [&](std::string_view Name) {
+               names.emplace_back(Name);
+               if (Name IS decl.Name) inputs.push_back(decl.Name);
+            });
+            computed.push_back(decl.Name);
+         }
+         std::erase_if(names, [&](const std::string &Name) {
+            return (std::ranges::find(computed, Name) != computed.end()) and
+               (std::ranges::find(inputs, Name) IS inputs.end());
+         });
+         if (Self->XQuery) {
+            const auto &context = *Self->XQuery;
+            std::erase_if(names, [&](const std::string &Name) {
+               return context.Datasets.contains(Name) or
+                  (std::ranges::find(context.PrologVariables, Name) != context.PrologVariables.end());
+            });
+         }
+         std::ranges::sort(names);
+         names.erase(std::unique(names.begin(), names.end()), names.end());
 
          objVector *sibling = nullptr;
          for (auto &scan : xml->Tags) {

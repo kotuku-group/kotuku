@@ -191,6 +191,7 @@ std::vector<svgGradientStop> svgState::parse_gradient_stops(const XTag &Tag) noe
    std::vector<svgGradientStop> stops;
    for (auto &scan : Tag.Children) {
       if (svg_tag_hash(scan) IS kt::strhash("stop")) {
+         if (not passes_xvg_condition(Self, scan, m_param_scope)) continue;
          auto &entry = stops.emplace_back();
          entry.stop.Offset = 0;
          entry.stop.RGB = resolve_stop_colour(scan, &entry.opacity);
@@ -207,6 +208,7 @@ std::vector<svgGradientStop> svgState::parse_gradient_stops(const XTag &Tag) noe
             else if (iequals("stop-color", name));   // Resolved by resolve_stop_colour()
             else if (iequals("stop-colour", name));  // Resolved by resolve_stop_colour()
             else if (iequals("stop-opacity", name)); // Resolved by resolve_stop_colour()
+            else if (is_conditional_attrib(name)) continue;
             else if (iequals("id", name)) {
                log.trace("Use of id attribute in <stop/> ignored.");
             }

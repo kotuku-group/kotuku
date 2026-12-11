@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+     width="120" height="60" viewBox="0 0 120 60">
+<!--
+Purpose: the numeric helpers, and the way xvg:num() reads its input.  xvg:num() reads the "reading" parameter as a
+finite decimal and falls back to the data.xml target if the parameter is missing or not a number.  xvg:clamp() bounds
+the ratio to 0..1, xvg:lerp() places the marker along the track and xvg:fmt() formats the label to one decimal place.
+
+Inputs: data.xml target 30 and capacity 50.  Variants: ?reading=75 (clamped to 100%), ?reading=-10 (clamped to 0%)
+and ?reading=abc (not a number, so the default reading gives 60%).
+
+Expected: a blue track with an orange marker 60% of the way along it and the label "60.0%".  ?reading=75 moves the
+marker to the right end with the label "100.0%", and ?reading=-10 moves it to the left end with "0.0%".  ?reading=abc
+matches the default.
+
+Failure: red.  A red bar on the left means the ratio escaped the clamp.  A red bar on the right means the label is not
+formatted to one decimal place.
+-->
+
+   <xvg:data id="data" href="data.xml"/>
+   <xvg:let name="reading" expr="xvg:num('reading', number($data/report/@target))"/>
+   <xvg:let name="ratio" expr="xvg:clamp($reading div number($data/report/@capacity), 0, 1)"/>
+
+   <rect x="10" y="14" width="100" height="8" fill="#0077bb"/>
+   <circle cx="{xvg:lerp(10, 110, $ratio)}" cy="18" r="8" fill="#ee7733"/>
+   <text id="readingLabel" x="10" y="50" font-size="16" content-value="{xvg:fmt(100 * $ratio, 1)}%">0%</text>
+
+   <rect x="0" y="30" width="4" height="30" fill="red" xvg:if="($ratio &lt; 0) or ($ratio > 1)"/>
+   <rect x="116" y="30" width="4" height="30" fill="red"
+         xvg:if="not(matches(xvg:fmt(100 * $ratio, 1), '^[0-9]+\.[0-9]$'))"/>
+</svg>

@@ -9,6 +9,7 @@
 
 
 #include <math.h>
+#include <cmath>
 #include "agg_curves.h"
 #include "agg_math.h"
 
@@ -18,6 +19,26 @@ namespace agg
     constexpr double curve_collinearity_epsilon = 1e-30;
     constexpr double curve_angle_tolerance_epsilon = 0.01;
     enum curve_recursion_limit_e { curve_recursion_limit = 32 };
+
+    // Non-finite coordinates (e.g. from an undefined unit) fail every flatness test, so subdivision would run to the
+    // recursion limit on both branches (2^32 calls), and a NaN length gives an undefined step count.  Such curves are
+    // not approximated.
+
+    template<class... T> static inline bool all_finite(T... Values) {
+        return (std::isfinite(Values) and ...);
+    }
+
+    // The squared distance tolerance for subdivision.  A non-finite approximation scale (e.g. from a NaN transform)
+    // would give a NaN tolerance, and a huge scale a zero tolerance; either fails every flatness test, so the scale
+    // falls back to 1 and the tolerance has a floor.
+
+    constexpr double curve_min_distance_tolerance_square = 1e-12;
+
+    static inline double distance_tolerance_square(double ApproximationScale) {
+        double tolerance = 0.5 / ApproximationScale;
+        if (std::isnan(tolerance)) tolerance = 0.5;
+        return std::max(tolerance * tolerance, curve_min_distance_tolerance_square);
+    }
 
     void curve3_inc::approximation_scale(double s) {
         m_scale = s;
@@ -39,6 +60,12 @@ namespace agg
         const double dy2 = y3 - y2;
 
         double len = sqrt(dx1 * dx1 + dy1 * dy1) + sqrt(dx2 * dx2 + dy2 * dy2);
+
+        if (not all_finite(x1, y1, x2, y2, x3, y3, len * 0.25 * m_scale)) {
+            m_num_steps = 0;
+            m_step = -1;
+            return;
+        }
 
         m_num_steps = uround(len * 0.25 * m_scale);
 
@@ -101,8 +128,7 @@ namespace agg
 
     void curve3_div::init(double x1, double y1, double x2, double y2, double x3, double y3) {
         m_points.remove_all();
-        m_distance_tolerance_square = 0.5 / m_approximation_scale;
-        m_distance_tolerance_square *= m_distance_tolerance_square;
+        m_distance_tolerance_square = distance_tolerance_square(m_approximation_scale);
         bezier(x1, y1, x2, y2, x3, y3);
         m_count = 0;
     }
@@ -174,7 +200,7 @@ namespace agg
 
     void curve3_div::bezier(double x1, double y1, double x2, double y2, double x3, double y3) {
         m_points.add(point_d(x1, y1));
-        recursive_bezier(x1, y1, x2, y2, x3, y3, 0);
+        if (all_finite(x1, y1, x2, y2, x3, y3)) recursive_bezier(x1, y1, x2, y2, x3, y3, 0);
         m_points.add(point_d(x3, y3));
     }
 
@@ -204,6 +230,11 @@ namespace agg
                       sqrt(dx2 * dx2 + dy2 * dy2) +
                       sqrt(dx3 * dx3 + dy3 * dy3)) * 0.25 * m_scale;
 
+        if (not all_finite(x1, y1, x2, y2, x3, y3, x4, y4, len)) {
+            m_num_steps = 0;
+            m_step = -1;
+            return;
+        }
 
         m_num_steps = uround(len);
 
@@ -286,8 +317,7 @@ namespace agg
 
     void curve4_div::init(double x1, double y1, double x2, double y2, double x3, double y3, double x4, double y4) {
         m_points.remove_all();
-        m_distance_tolerance_square = 0.5 / m_approximation_scale;
-        m_distance_tolerance_square *= m_distance_tolerance_square;
+        m_distance_tolerance_square = distance_tolerance_square(m_approximation_scale);
         bezier(x1, y1, x2, y2, x3, y3, x4, y4);
         m_count = 0;
     }
@@ -470,7 +500,7 @@ namespace agg
 
     void curve4_div::bezier(double x1, double y1, double x2, double y2, double x3, double y3, double x4, double y4) {
         m_points.add(point_d(x1, y1));
-        recursive_bezier(x1, y1, x2, y2, x3, y3, x4, y4, 0);
+        if (all_finite(x1, y1, x2, y2, x3, y3, x4, y4)) recursive_bezier(x1, y1, x2, y2, x3, y3, x4, y4, 0);
         m_points.add(point_d(x4, y4));
     }
 

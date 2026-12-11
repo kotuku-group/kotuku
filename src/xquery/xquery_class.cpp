@@ -32,6 +32,10 @@ Informal support for XQuery 2.0 functionality is also included but the feature-s
 
 <header>Function Library</>
 
+The prefixes `math`, `map`, `array` and `err` are bound to their standard XQuery namespaces by default.
+A prolog namespace declaration can rebind them.  Host-registered functions can use a prefixed name without a
+prolog declaration.
+
 A rich set of standard functions is provided across multiple categories:
 
 <list type="bullet">
@@ -91,7 +95,8 @@ if (query.ok()) {
 
 The module includes several Kotuku-specific extensions beyond the standard specification.  Content matching with the
 `[=...]` syntax allows matching on encapsulated content, e.g., `/menu[=contentmatch]`.  Backslash (`\`) can be used as
-an escape character in attribute strings.
+an escape character in attribute strings.  FLWOR expressions can bind a one-based position with
+`for $item at $position in ...`.
 
 -END-
 
@@ -152,7 +157,7 @@ static ERR build_query(extXQuery *Self)
    XPathParser parser;
 
    auto token_block = tokeniser.tokenize(Self->Statement);
-   Self->ParseResult = parser.parse(std::move(token_block));
+   Self->ParseResult = parser.parse(std::move(token_block), Self->SharedProlog);
 
    if ((Self->ParseResult.prolog) and (Self->ParseResult.prolog->is_library_module)) {
       // XQuery module detected - empty result is normal
@@ -182,7 +187,9 @@ static ERR build_query(extXQuery *Self)
    Self->ModuleCache->query = Self;
    Self->ParseResult.module_cache = Self->ModuleCache;
 
-   if (Self->ParseResult.prolog) Self->ParseResult.prolog->bind_module_cache(Self->ModuleCache);
+   if (Self->ParseResult.prolog and (Self->ParseResult.prolog != Self->SharedProlog)) {
+      Self->ParseResult.prolog->bind_module_cache(Self->ModuleCache);
+   }
 
    Self->StaleBuild = false;
    return ERR::Okay;
@@ -283,8 +290,8 @@ static ERR XQUERY_Activate(extXQuery *Self)
 -ACTION-
 Clear: Clears all XQuery results and returns the object to its pre-compiled state.
 
-Use Clear() to remove the resources consumed by the XQuery and reset its state.  The #Statement and #Path field
-values are retained, allowing the object to be seamlessly re-activated at any time.
+Use Clear() to remove the resources consumed by the XQuery and reset its state.  The #Statement, #Path and
+#Prolog fields are retained, allowing the object to be re-activated at any time.
 
 *********************************************************************************************************************/
 
@@ -311,6 +318,11 @@ Use Evaluate to run a compiled XQuery expression against an XML document.  The r
 in the #Result field as XPathValue, which can represent various types of data including node sets, strings, numbers,
 or booleans.
 
+Use the `SANDBOX` evaluation flag to block external document, collection and text access and module imports.
+The resource availability functions return false.  Sandboxed evaluation restricts evaluation steps,
+levels of evaluation depth, items in an integer range and constructed nodes.  Failures are described
+in #ErrorMsg.
+
 -INPUT-
 obj(XML) XML: Targeted XML document to query.  Can be NULL for XQuery expressions that do not require a context.
 int Index: Optional tag index that establishes the initial context for the query.
@@ -319,6 +331,7 @@ int(XEF) Flags: Optional flags.
 -ERRORS-
 Okay
 NullArgs
+Syntax: An expression failed, including when sandbox evaluation rejects an operation or exceeds a limit.
 AllocMemory
 NotFound
 NotInitialised
@@ -380,6 +393,7 @@ static ERR XQUERY_Evaluate(extXQuery *Self, struct xq::Evaluate *Args)
       }
 
       XPathEvaluator eval(Self, xml, Self->ParseResult.expression.get(), &Self->ParseResult);
+      eval.eval_flags = Args->Flags;
       if (root_tag) {
          if ((Args->Flags & XEF::LIMIT_SCOPE) != XEF::NIL) eval.set_absolute_root_node(root_tag);
          eval.push_context(root_tag, 1, 1);
@@ -391,6 +405,7 @@ static ERR XQUERY_Evaluate(extXQuery *Self, struct xq::Evaluate *Args)
    }
    else {
       XPathEvaluator eval(Self, nullptr, Self->ParseResult.expression.get(), &Self->ParseResult);
+      eval.eval_flags = Args->Flags;
       auto err = eval.evaluate_xpath_expression(*(Self->ParseResult.expression.get()), &Self->Result);
       Self->ConstructedNodes = std::move(eval.constructed_nodes);
       Self->ErrorMsg = Self->ParseResult.error_msg;
@@ -665,6 +680,54 @@ static ERR XQUERY_RegisterFunction(extXQuery *Self, struct xq::RegisterFunction 
 }
 
 /*********************************************************************************************************************
+
+-METHOD-
+RegisterDocument: Makes externally bound XML nodes available for axis navigation.
+
+A query can receive nodes from an XML document other than the one passed to #Evaluate() or #Search(), typically
+through a #ResolveVariable callback or a function added with #RegisterFunction().  The query cannot locate the
+document that owns such nodes unless it is registered with RegisterDocument.  Unregistered nodes can still be read,
+but upward navigation through the `parent`, `ancestor` and `ancestor-or-self` axes stops at the node, and functions
+that depend on the owning document, such as `base-uri()`, cannot resolve it.
+
+Registrations persist across evaluations and can be made at any time before evaluation.  Registering the same
+document more than once has no additional effect.  Each registered document is locked for the duration of an
+evaluation.
+
+The XQuery object records the document's object ID only and does not take ownership of it.  A registered document
+that has been freed, or that cannot be locked, is skipped silently at evaluation time.  The caller must keep the
+document alive while the #Result references any of its nodes.  Pass `NULL` to remove all registrations.
+
+-INPUT-
+obj(XML) XML: The XML document to register, or `NULL` to clear all registered documents.
+
+-ERRORS-
+Okay
+NullArgs
+InvalidObject: The XML parameter does not refer to an @XML object.
+
+-TAGS-
+mutates-object, does-not-take-ownership
+
+*********************************************************************************************************************/
+
+static ERR XQUERY_RegisterDocument(extXQuery *Self, struct xq::RegisterDocument *Args)
+{
+   if (not Args) return ERR::NullArgs;
+   if (not Args->XML) Self->ExternalDocuments.clear();
+   else {
+      if ((Args->XML->classID() != CLASSID::XML) and (Args->XML->baseClassID() != CLASSID::XML)) {
+         return ERR::InvalidObject;
+      }
+      auto id = Args->XML->UID;
+      if (std::ranges::find(Self->ExternalDocuments, id) IS Self->ExternalDocuments.end()) {
+         Self->ExternalDocuments.push_back(id);
+      }
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
 -ACTION-
 Reset: Synonym for #Clear().
 -END-
@@ -690,6 +753,8 @@ Note that valid function execution can return `ERR:Search` if zero matches are f
 
 The C++ prototype for Callback is `ERR Function(*XML, int TagID, CSTRING Attrib, APTR Meta)`.  For Tiri, use
 `function(XML, TagID, Attrib)`
+
+The `SANDBOX` flag applies the same limits as #Evaluate().
 
 -INPUT-
 obj(XML) XML: Target XML document to search.
@@ -771,6 +836,7 @@ static ERR XQUERY_Search(extXQuery *Self, struct xq::Search *Args)
 
       (void)xml->getMap(); // Ensure the tag ID and ParentID values are defined
       XPathEvaluator eval(Self, xml, Self->ParseResult.expression.get(), &Self->ParseResult);
+      eval.eval_flags = Args->Flags;
       if (root_tag) {
          if ((Args->Flags & XEF::LIMIT_SCOPE) != XEF::NIL) eval.set_absolute_root_node(root_tag);
          eval.push_context(root_tag, 1, 1);
@@ -781,6 +847,7 @@ static ERR XQUERY_Search(extXQuery *Self, struct xq::Search *Args)
    }
    else {
       XPathEvaluator eval(Self, nullptr, Self->ParseResult.expression.get(), &Self->ParseResult);
+      eval.eval_flags = Args->Flags;
       auto error = eval.find_tag(*Self->ParseResult.expression.get(), 0); // Returns ERR:Search if no match
       Self->ErrorMsg = Self->ParseResult.error_msg;
       return error;
@@ -855,9 +922,10 @@ static ERR GET_Functions(extXQuery *Self, std::span<std::string> &Value)
 
    if ((Self->ListFunctions.empty()) and (Self->ParseResult.prolog)) {
       // Include functions declared in the main query prolog
-      for (const auto &entry : Self->ParseResult.prolog->functions) {
-         const auto &fn = entry.second;
-         Self->ListFunctions.push_back(to_lexical_name(*Self->ParseResult.prolog, fn.qname));
+      for (auto prolog = Self->ParseResult.prolog.get(); prolog; prolog = prolog->parent_prolog.get()) {
+         for (const auto &[key, function] : prolog->functions) {
+            Self->ListFunctions.push_back(to_lexical_name(*prolog, function.qname));
+         }
       }
 
       // Include functions declared in imported modules
@@ -882,7 +950,7 @@ static ERR GET_Functions(extXQuery *Self, std::span<std::string> &Value)
 -FIELD-
 MemoryUsage: The total amount of memory allocated by the last compilation or evaluation.
 
-If the XQuery module has been compiled with ANALYSE_MEMORY_USAGE defined, this field will contain the total
+If the XQuery module has been compiled with `ANALYSE_MEMORY_USAGE` defined, this field will contain the total
 amount of memory (in bytes) allocated during the last compilation or evaluation of the XQuery object.
 
 -FIELD-
@@ -890,6 +958,57 @@ Path: Base path for resolving relative references.
 
 Set the Path field to define the base-uri for an XQuery expression.  If left unset, the path will be computed through
 automated means on-the-fly, which relies on the working directory or XML document path.
+
+-FIELD-
+Prolog: Shares compiled declarations from another XQuery object.
+
+Setting Prolog to another XQuery object makes the namespaces, variables and functions declared in that object's
+prolog available to this object.  This allows a common set of declarations to be compiled once and shared by many
+queries.  The source object normally contains only a prolog, followed by an empty sequence `()` as the query body.  A
+library module (`module namespace ...`) is also accepted.
+
+The source object is compiled when the field is set if it has not been compiled already, and the field cannot be
+set if that compilation fails.  The compiled declarations
+are captured at that point: modifying the source's #Statement afterwards does not affect this object until Prolog is
+set again.  The captured declarations remain valid if the source object is freed, but reading the Prolog field
+returns `NULL` once the source no longer exists.
+
+The object's own #Statement can declare a prolog in addition to the shared one.  When the names conflict, local
+declarations take precedence over the shared declarations.  Module imports in the shared prolog are inherited and
+are therefore blocked when an evaluation uses the `SANDBOX` flag.
+
+Setting the field has the same effect as calling #Clear(): existing results are discarded and the #Statement is
+recompiled on its next use.  Set the field to `NULL` to remove the shared declarations.  An object cannot use itself
+as its Prolog.
+
+*********************************************************************************************************************/
+
+static ERR GET_Prolog(extXQuery *Self, objXQuery * &Value)
+{
+   Value = Self->PrologID ? (objXQuery *)GetObjectPtr(Self->PrologID) : nullptr;
+   return ERR::Okay;
+}
+
+static ERR SET_Prolog(extXQuery *Self, objXQuery *Value)
+{
+   if (Value) {
+      if ((Value IS Self) or (Value->classID() != CLASSID::XQUERY)) return ERR::InvalidObject;
+      kt::ScopedObjectLock source((extXQuery *)Value);
+      if (not source.granted()) return source.error;
+      if (source->StaleBuild) {
+         if (auto error = build_query(source.obj); error != ERR::Okay) return error;
+      }
+      Self->SharedProlog = source->ParseResult.prolog;
+      Self->PrologID = Value->UID;
+   }
+   else {
+      Self->SharedProlog.reset();
+      Self->PrologID = 0;
+   }
+   return XQUERY_Clear(Self);
+}
+
+/*********************************************************************************************************************
 
 -FIELD-
 ResolveVariable: Callback function for resolving unknown variables.
@@ -937,13 +1056,13 @@ static ERR SET_ResolveVariable(extXQuery *Self, FUNCTION *Value)
 Result: Returns the results of the most recently executed query.
 
 Following the successful execution of an XQuery expression, the results can be retrieved as an XPathValue object
-through this field.
+through this field.  A string result may contain zero characters.  An empty sequence returns a null pointer.
 
 *********************************************************************************************************************/
 
 static ERR GET_Result(extXQuery *Self, XPathValue **Value)
 {
-   if (not Self->Result.is_empty()) {
+   if ((Self->Result.Type IS XPVT::String) or not Self->Result.is_empty()) {
       *Value = &Self->Result;
       return ERR::Okay;
    }
@@ -1068,8 +1187,8 @@ static ERR GET_Variables(extXQuery *Self, std::span<std::string> &Value)
 
       if (Self->ParseResult.prolog) {
          // Include variables declared in the main query prolog
-         for (auto var = Self->ParseResult.prolog->variables.begin(); var != Self->ParseResult.prolog->variables.end(); ++var) {
-            Self->ListVariables.push_back(var->first);
+         for (auto prolog = Self->ParseResult.prolog.get(); prolog; prolog = prolog->parent_prolog.get()) {
+            for (const auto &[name, variable] : prolog->variables) Self->ListVariables.push_back(name);
          }
 
          // Include variables declared in imported modules
@@ -1104,6 +1223,7 @@ static const FieldArray clFields[] = {
    { "ResultString",    FDF_VIRTUAL|FDF_CPPSTRING|FDF_R, GET_ResultString },
    { "FeatureFlags",    FDF_VIRTUAL|FDF_INTFLAGS|FDF_PURE|FDF_R, GET_FeatureFlags, nullptr, &clXQueryXQF },
    { "ResultType",      FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_PURE|FDF_R, GET_ResultType, nullptr, &clXQueryXPVT },
+   { "Prolog",          FDF_VIRTUAL|FDF_OBJECT|FDF_RW, GET_Prolog, SET_Prolog, CLASSID::XQUERY },
    { "ResolveVariable", FDF_VIRTUAL|FDF_FUNCTION|FDF_PURE|FDF_RW, GET_ResolveVariable, SET_ResolveVariable },
    { "Functions",       FDF_VIRTUAL|FDF_VECTOR|FDF_CPPSTRING|FDF_R, GET_Functions },
    { "Variables",       FDF_VIRTUAL|FDF_VECTOR|FDF_CPPSTRING|FDF_R, GET_Variables },

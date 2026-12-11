@@ -615,6 +615,7 @@ ERR XPathEvaluator::evaluate_step_sequence(const NODES &ContextNodes, const std:
 
    for (size_t step_index = StepIndex; step_index < Steps.size(); ++step_index) {
       if (current_context.empty()) break;
+      if (not charge_sandbox_steps(current_context.size())) return ERR::Syntax;
 
       auto step_node = Steps[step_index];
       if ((not step_node) or (step_node->type != XQueryNodeType::STEP)) return ERR::Args;
@@ -846,16 +847,22 @@ XPathEvaluator::PredicateResult XPathEvaluator::evaluate_predicate(const XPathNo
 
 extXML * XPathEvaluator::resolve_document_for_node(XTag *Node) const
 {
-   if ((not Node) or (not xml)) return nullptr;
+   if (not Node) return nullptr;
 
-   auto &map = xml->getMap();
-   auto base = map.find(Node->ID);
-   if ((base != map.end()) and (base->second IS Node)) return xml;
+   auto contains_node = [Node](extXML *Document) {
+      auto &map = Document->getMap();
+      auto entry = map.find(Node->ID);
+      return (entry != map.end()) and (entry->second IS Node);
+   };
 
-   for (auto &imp : parse_context->XMLCache) {
-      auto &imp_map = imp.second->getMap();
-      auto imported = imp_map.find(Node->ID);
-      if ((imported != imp_map.end()) and (imported->second IS Node)) return imp.second;
+   if (xml and contains_node(xml)) return xml;
+   if (parse_context) {
+      for (auto &[key, document] : parse_context->XMLCache) {
+         if (contains_node(document)) return document;
+      }
+   }
+   for (auto document : external_documents) {
+      if (contains_node(document)) return document;
    }
 
    return nullptr;

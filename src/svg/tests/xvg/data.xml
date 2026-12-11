@@ -1,0 +1,14 @@
+<!--
+Shared dataset for the XVG samples in this folder, which bind it with <xvg:data id="data" href="data.xml"/>.  The
+samples' expected results are derived from these values, so update their comments and hashes if any value changes.
+
+target 30, capacity 50, padding 10
+North: 20, blue (#0077bb)
+East:  40, orange (#ee7733), the highest value
+West:  30, teal (#009988), equal to the target
+-->
+<report target="30" capacity="50" padding="10">
+   <station name="North" value="20" colour="#0077bb"/>
+   <station name="East" value="40" colour="#ee7733"/>
+   <station name="West" value="30" colour="#009988"/>
+</report>

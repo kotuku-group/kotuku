@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+     width="120" height="60" viewBox="0 0 120 60">
+<!--
+Purpose: <xvg:data> loaded from data URIs.  A percent-encoded JSON data URI and a base64-encoded XML data URI are bound
+alongside the local data.xml file, and one expression combines all three.
+
+Inputs: the JSON URI decodes to {"width":60}.  The XML URI decodes to <bar width="80" colour="#ee7733"/>, and its
+top-level element is bound to $bar.  data.xml station 1 is 20, blue.
+
+Expected: three left-aligned bars, from top to bottom teal (60 px), orange (80 px) and blue (100 px: the JSON width plus
+twice station 1).
+
+Failure: red at the right end of a bar, which means the bar is too short.  A missing bar means a dataset failed to
+load.
+-->
+
+   <xvg:data id="data" href="data.xml"/>
+   <xvg:data id="json" href="data:application/json,%7B%22width%22%3A60%7D"/>
+   <xvg:data id="bar" href="data:application/xml;base64,PGJhciB3aWR0aD0iODAiIGNvbG91cj0iI2VlNzczMyIvPg=="/>
+
+   <!-- Red underlays, inside the expected bars. -->
+
+   <rect x="12" y="6" width="56" height="8" fill="red"/>
+   <rect x="12" y="26" width="76" height="8" fill="red"/>
+   <rect x="12" y="46" width="96" height="8" fill="red"/>
+
+   <rect x="10" y="4" width="{$json?width}" height="12" fill="#009988"/>
+   <rect x="10" y="24" width="{$bar/@width}" height="12" fill="{$bar/@colour}"/>
+   <rect x="10" y="44" height="12" fill="{$data/report/station[1]/@colour}"
+         width="{$json?width + 2 * number($data/report/station[1]/@value)}"/>
+</svg>

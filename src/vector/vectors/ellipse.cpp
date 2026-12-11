@@ -54,6 +54,12 @@ static void generate_ellipse(extVectorEllipse *Vector, agg::path_storage &Path)
       }
    }
 
+   // A non-finite value, e.g. the undefined unit from an invalid SVG attribute, falls back to the initial value of 0.
+
+   for (auto value : { &cx, &cy, &rx, &ry }) {
+      if (not std::isfinite(value->Value)) value->Value = 0;
+   }
+
    auto generate_polygon = [&Path, cx, cy, rx, ry](uint32_t Vertices) {
       for (uint32_t v=0; v < Vertices; v++) {
          double angle = double(v) / double(Vertices) * 2.0 * agg::pi;

@@ -241,6 +241,11 @@ XPathVal XPathFunctionLibrary::function_root(const std::vector<XPathVal> &Args, 
 
 XPathVal XPathFunctionLibrary::function_doc(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
+   if (Context.eval->sandboxed()) {
+      Context.eval->fail_sandbox("FODC0002: External resource access is disabled in sandbox mode.");
+      return XPathVal();
+   }
+
    if (Args.empty()) return XPathVal(kt::vector<XTag *>());
 
    std::string uri = Args[0].to_string();
@@ -266,6 +271,8 @@ XPathVal XPathFunctionLibrary::function_doc(const std::vector<XPathVal> &Args, c
 
 XPathVal XPathFunctionLibrary::function_doc_available(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
+   if (Context.eval->sandboxed()) return XPathVal(false);
+
    if (Args.empty()) return XPathVal(false);
    if (!Context.xml) return XPathVal(false);
 
@@ -294,6 +301,11 @@ XPathVal XPathFunctionLibrary::function_doc_available(const std::vector<XPathVal
 
 XPathVal XPathFunctionLibrary::function_collection(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
+   if (Context.eval->sandboxed()) {
+      Context.eval->fail_sandbox("FODC0002: External resource access is disabled in sandbox mode.");
+      return XPathVal();
+   }
+
    if (!Context.xml) return XPathVal(kt::vector<XTag *>());
 
    std::string resolved;
@@ -331,6 +343,11 @@ XPathVal XPathFunctionLibrary::function_collection(const std::vector<XPathVal> &
 
 XPathVal XPathFunctionLibrary::function_uri_collection(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
+   if (Context.eval->sandboxed()) {
+      Context.eval->fail_sandbox("FODC0002: External resource access is disabled in sandbox mode.");
+      return XPathVal();
+   }
+
    if (!Context.xml) return XPathVal(kt::vector<XTag *>());
 
    std::string resolved;
@@ -364,6 +381,11 @@ XPathVal XPathFunctionLibrary::function_uri_collection(const std::vector<XPathVa
 
 XPathVal XPathFunctionLibrary::function_unparsed_text(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
+   if (Context.eval->sandboxed()) {
+      Context.eval->fail_sandbox("FODC0002: External resource access is disabled in sandbox mode.");
+      return XPathVal();
+   }
+
    if (Args.empty()) return XPathVal(std::string());
    if (!Context.xml) return XPathVal(std::string());
 
@@ -391,6 +413,8 @@ XPathVal XPathFunctionLibrary::function_unparsed_text(const std::vector<XPathVal
 XPathVal XPathFunctionLibrary::function_unparsed_text_available(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
+   if (Context.eval->sandboxed()) return XPathVal(false);
+
    if (Args.empty()) return XPathVal(false);
 
    std::string uri = Args[0].to_string();
@@ -416,6 +440,11 @@ XPathVal XPathFunctionLibrary::function_unparsed_text_available(const std::vecto
 XPathVal XPathFunctionLibrary::function_unparsed_text_lines(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
+   if (Context.eval->sandboxed()) {
+      Context.eval->fail_sandbox("FODC0002: External resource access is disabled in sandbox mode.");
+      return XPathVal();
+   }
+
    if (Args.empty()) return XPathVal(kt::vector<XTag *>());
 
    std::string uri = Args[0].to_string();

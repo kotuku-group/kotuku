@@ -495,6 +495,12 @@ ERR validate_references(XMF Flags, std::string_view Text, const XMLDeclarations 
    return scan_references(Flags, Text, Declarations, nullptr, scan);
 }
 
+ERR decode_references(XMF Flags, std::string_view Text, std::string &Result)
+{
+   EntityScan scan;
+   return scan_references(Flags, Text, {}, &Result, scan);
+}
+
 ERR decode_entity_value(XMF Flags, const XMLEntityValue &Value, std::string &Text, const XMLDeclarations &Declarations)
 {
    EntityScan scan;

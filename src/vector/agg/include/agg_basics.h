@@ -139,16 +139,11 @@ namespace agg
 
     template<int Limit> struct saturation {
         static constexpr int iround(double v) noexcept {
-            // Branch-free saturation optimized for modern CPUs
-            const int rounded = agg::iround(v);
-
-            // Branchless clamping using conditional moves
-            const int mask_low = -(rounded < -Limit);
-            const int mask_high = -(rounded > Limit);
-
-            return (rounded & ~mask_low & ~mask_high) |
-                   (-Limit & mask_low) |
-                   (Limit & mask_high);
+            // Clamp before rounding: converting an out-of-range double to int is undefined (in practice INT_MIN for
+            // either sign).  NaN fails the first test and is clamped to -Limit.
+            if (not (v > double(-Limit))) return -Limit;
+            if (v > double(Limit)) return Limit;
+            return agg::iround(v);
         }
 
         // Compile-time version for constant values

@@ -1,0 +1,198 @@
+-- $TIRI
+   include 'svg', 'vector', 'display'
+   module display as mGfx
+
+local glRoot = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" ' ..
+   'xmlns:xlink="http://www.w3.org/1999/xlink" width="120" height="60">'
+
+function openChart(Body:str, Flags:num, Path:str):<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=120, pageHeight=60 })
+   local svg = obj.new('SVG')
+   svg.target = scene
+   if Flags then svg.flags = Flags end
+   if Path then svg.path = Path
+   else svg.statement = glRoot .. Body .. '</svg>' end
+   check svg.acSetKey('sales', 'client value')
+   check svg.acSetKey('paint', '#00ff00')
+   check svg.acSetKey('offset', '1')
+   check svg.init()
+   return scene, svg
+end
+
+function drawChart(Scene:obj):obj
+   local bmp = obj.new('bitmap', { width=120, height=60, bitsPerPixel=32, bkgd='255,255,255,255' })
+   check bmp.acClear()
+   Scene.bitmap = bmp
+   check Scene.acDraw()
+   return bmp
+end
+
+function checkPixel(Bitmap:obj, X:num, Y:num, Colour:num)
+   local pixel = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   local rgb = (pixel.red << 16) | (pixel.green << 8) | pixel.blue
+   assert(rgb is Colour, f'Pixel {X},{Y} is {rgb}, expected {Colour}')
+end
+
+@Test function GeneratesAndStylesXMLBars()
+   local scene <close>, svg <close> = openChart([=[
+      <xvg:prolog>declare namespace shape = "http://www.kotuku.dev/xmlns/svg";
+         declare variable $spacing := 20;</xvg:prolog>
+      <defs>
+         <xvg:prolog><![CDATA[
+            declare function local:bar($i, $width) {
+               <rect class="bar" x="{$i * $spacing}" width="{$width}" height="10"/>
+            };
+         ]]></xvg:prolog>
+         <xvg:query expr="&lt;linearGradient id='paint'&gt;
+            &lt;stop offset='0' stop-color='blue'/&gt;
+            &lt;stop offset='1' stop-color='blue'/&gt;
+         &lt;/linearGradient&gt;"/>
+         <g id="badge"><rect y="12" width="8" height="8" fill="url(#paint)"/></g>
+      </defs>
+      <style>.bar { fill: env(--paint, #ff0000); }</style>
+      <xvg:data id="sales"><sales><region width="8"><limit>50</limit></region><region width="12"/></sales></xvg:data>
+      <xvg:let name="total" expr="sum($sales//region/@width)"/>
+      <text id="clampedElem" content-value="{xvg:fmt(xvg:clamp($sales//limit, 0, 25), 1)}"/>
+      <xvg:query><![CDATA[
+         for $r at $i in $sales//region return local:bar($i, number($r/@width))
+      ]]></xvg:query>
+      <xvg:query>
+         for $r at $i in xvg:data('sales')/sales/region
+         return <rect x="{$i * 20}" y="24" width="{number($r/@width) + $offset}" height="10" fill="#ff0000"/>
+      </xvg:query>
+      <xvg:query expr="&lt;use xlink:href='#badge'/&gt;"/>
+      <xvg:query><![CDATA[<shape:spiral id="generatedSpiral" cx="112" cy="48" r="4" stroke="black"/>]]></xvg:query>
+      <xvg:query>
+         <text id="escapedAttribute" content-value="&quot; a &amp; b &lt; c"/>
+         , <text id="escapedText">a &amp; b &lt; c</text>
+      </xvg:query>
+      <rect x="80" width="{$total}" height="10" fill="blue"/>
+      <text id="axes"><xvg:query>
+         concat(name($sales//region[1]/..), ':', $sales//region[1]/following-sibling::region/@width)
+      </xvg:query></text>
+   ]=])
+   local bmp <close> = drawChart(scene)
+   checkPixel(bmp, 24, 4, 0x00ff00)
+   checkPixel(bmp, 48, 4, 0x00ff00)
+   checkPixel(bmp, 29, 4, 0xffffff)
+   checkPixel(bmp, 28, 28, 0xff0000)
+   checkPixel(bmp, 4, 16, 0x0000ff)
+   checkPixel(bmp, 98, 4, 0x0000ff)
+   assert(obj.find('axes').string is 'sales:12', obj.find('axes').string)
+   assert(obj.find('generatedSpiral') != nil, 'The prolog alias must resolve to an XVG shape')
+   assert(obj.find('escapedAttribute').string is '" a & b < c', obj.find('escapedAttribute').string)
+   assert(obj.find('escapedText').string is 'a & b < c', obj.find('escapedText').string)
+   assert(obj.find('clampedElem').string is '25.0', obj.find('clampedElem').string)
+
+   local names = ''
+   for name in values(svg.paramNames) do names ..= name .. ' ' end
+   assert(names is 'offset paint ', f'Unexpected parameter names: {names}')
+end
+
+@Test function GeneratesJSONBarsAndKeepsDataLiteral()
+   local scene <close>, svg <close> = openChart([=[
+      <xvg:data id="cfg" type="json">{
+         "regions": [{"width":8,"colour":"#ff0000"},{"width":12,"colour":"#0000ff"}],
+         "braces":"{1 + 1}", "param":"param(paint)", "condition":"false()","style":"fill: param(paint)","missing":null
+      }</xvg:data>
+      <xvg:data id="uri" href="data:application/json,%7B%22width%22%3A6%7D"/>
+      <xvg:data id="b64" href="data:application/xml;base64,PHNhbGVzIHdpZHRoPSI3Ii8+"/>
+      <xvg:query><![CDATA[
+         (
+            for $r at $i in $cfg?regions?* return
+               <rect x="{$i * 20}" width="{$r?width}" height="10" fill="{$r?colour}"
+                  xvg:if="{$cfg?condition}" style="{$cfg?style}"/>,
+            <text id="braces" content-value="{$cfg?braces}"/>,
+            <text id="param" content-value="{$cfg?param}"/>,
+            <xvg:query><rect width="100" height="60" fill="red"/></xvg:query>,
+            <style>.uriBar {{ fill: blue; }} .uriBar {{ fill: env(--paint); }}</style>,
+            <rect y="14" width="{$uri?width + number($b64/@width)}" height="10" class="uriBar"/>
+         )
+      ]]></xvg:query>
+      <text id="jsonSummary" content-value="{concat(array:size($cfg?regions), ':', empty($cfg?missing))}"/>
+      <rect x="80" width="8" height="10" fill="red" xvg:if="true()"/>
+   ]=])
+   local bmp <close> = drawChart(scene)
+   checkPixel(bmp, 24, 5, 0xff0000)
+   checkPixel(bmp, 46, 5, 0x0000ff)
+   checkPixel(bmp, 11, 18, 0x0000ff)
+   checkPixel(bmp, 60, 5, 0xffffff)
+   assert(obj.find('braces').string is '{1 + 1}', obj.find('braces').string)
+   assert(obj.find('param').string is 'param(paint)', obj.find('param').string)
+   assert(obj.find('jsonSummary').string is '2:true', obj.find('jsonSummary').string)
+end
+
+@Test function SharedDeclarationsInSymbolInstances()
+   local scene <close>, svg <close> = openChart([[
+      <xvg:prolog>declare function local:size($w) { $w + $offset };</xvg:prolog>
+      <xvg:data id="sales" type="json">{"w":5}</xvg:data>
+      <defs>
+         <symbol id="tile" viewBox="0 0 30 10">
+            <rect width="{local:size($sales?w)}" height="10" fill="red" xvg:if="local:size(1) > 1"/>
+         </symbol>
+         <g id="badge"><rect width="{local:size($size)}" height="10" fill="blue"/></g>
+      </defs>
+      <use href="#badge"><xvg:param name="size" expr="local:size(5)"/></use>
+   ]])
+   local bmp <close> = drawChart(scene)
+   checkPixel(bmp, 6, 5, 0x0000ff)
+   checkPixel(bmp, 8, 5, 0xffffff)
+
+   check svg.acSetKey('offset', '2')
+   local viewport = scene.new('VectorViewport', { width=30, height=10 })
+   check svg.mtParseSymbol('tile', viewport)
+   assert(viewport.child.width is 7, 'ParseSymbol must retain the dataset and prolog')
+end
+
+@Test function ConfinesDatasetFiles()
+   local root = 'temp:xvg_data_query_test/'
+   local folder = root .. 'chart/'
+   mSys.DeleteFile(root)
+   defer mSys.DeleteFile(root) end
+   check mSys.CreateFolder(folder .. 'data/', 0)
+   io.writeAll(folder .. 'data/sales.xml', '<sales><region revenue="5"/></sales>')
+   io.writeAll(folder .. 'data/config.json', '{"v":7}')
+   io.writeAll(root .. 'outside.xml', '<outside v="13"/>')
+   io.writeAll(folder .. 'large.xml', '<large>' .. string.rep(' ', 4 * 1024 * 1024) .. '</large>')
+   local body = [[
+      <defs xml:base="data/">
+         <xvg:data id="sales" href="sales.xml"/>
+         <xvg:data id="same" href="sales.xml"/>
+         <xvg:data id="cfg" href="config.json"/>
+      </defs>
+      <xvg:data id="outside" href="../outside.xml"/>
+      <xvg:data id="large" href="large.xml"/>
+      <xvg:data id="remote" href="https://example.invalid/data.xml"/>
+      <text id="dataFiles" content-value="{concat(
+         sum($sales//region/@revenue), ':', $cfg?v, ':', count($sales | $same),
+         ':', empty($outside), ':', empty($large), ':', empty($remote))}"/>
+      <text id="dataBaseURI" content-value="{ends-with(base-uri($sales), '/chart/data/')}"/>
+   ]]
+   local path = folder .. 'chart.svg'
+   io.writeAll(path, glRoot .. body .. '</svg>')
+   local scene <close>, svg <close> = openChart(nil, nil, path .. '?sales=ignored')
+   assert(obj.find('dataFiles').string is '5:7:1:true:true:true', obj.find('dataFiles').string)
+   assert(obj.find('dataBaseURI').string is 'true', 'File-backed XML must retain its document base URI')
+
+   local trusted_scene <close>, trusted_svg <close> = openChart(nil, SVF_ALLOW_EXTERNAL_DATA, path)
+   assert(obj.find('dataFiles').string is '5:7:1:false:true:true', obj.find('dataFiles').string)
+
+   local statement = f'<xvg:data id="data" href="{root}outside.xml"/>' ..
+      '<text id="statementData" content-value="{empty($data)}"/>'
+   local plain_scene <close>, plain_svg <close> = openChart(statement)
+   assert(obj.find('statementData').string is 'true', 'Statement file access must be opt-in')
+   local allowed_scene <close>, allowed_svg <close> = openChart(statement, SVF_ALLOW_EXTERNAL_DATA)
+   assert(obj.find('statementData').string is 'false', 'Opt-in must permit local volumes')
+end
+
+@Test function InvalidPrologAndOversizedQueryKeepStaticContent()
+   local scene <close>, svg <close> = openChart([=[
+      <xvg:prolog>declare function local:broken( { 1 };</xvg:prolog>
+      <g><xvg:prolog>declare variable $hidden := 1;</xvg:prolog></g>
+      <xvg:query><![CDATA[for $i in 1 to 3000 return <g><rect width="120" height="60"/></g>]]></xvg:query>
+      <rect width="8" height="8" fill="blue"/>
+   ]=])
+   local bmp <close> = drawChart(scene)
+   checkPixel(bmp, 4, 4, 0x0000ff)
+   checkPixel(bmp, 20, 20, 0xffffff)
+end

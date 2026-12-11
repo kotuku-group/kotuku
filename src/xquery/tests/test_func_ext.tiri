@@ -53,6 +53,17 @@ end
 -----------------------------------------------------------------------------------------------------------------------
 -- Exercise numeric helper functions
 
+@Test function NumericAttributeAggregates()
+   local xml <close> = obj.new('xml', {
+      statement='<root><item n="30"/><item n="40"/><item n="5"/></root>'
+   })
+   local query <close> = obj.new('xquery', {
+      statement='let $values := /root/item/@n return concat(fn:max($values), ",", min($values), ",", avg($values))'
+   })
+   check query.mtEvaluate(xml, 0, 0)
+   assert(query.resultString is '40,5,25', f'Expected max, min and average of all attributes, got {query.resultString}')
+end
+
 @Test function MathFunctions()
    xml = obj.new("xml", {
       statement = '<root><value amount="10" delta="-5"/><value amount="20" delta="5"/><value amount="30" delta="0"/></root>'

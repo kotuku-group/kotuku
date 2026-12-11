@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+     width="120" height="60" viewBox="0 0 120 60">
+<!--
+Purpose: document lets (<xvg:let>) and how their values reach the rest of the document.  Lets are declared under the
+root and under <defs>, and a later let reads an earlier one ($span reads $pad) and $xvg:viewWidth.  The values are
+read by param() in ordinary attributes and by env() in a CSS custom property.  The "pad" let reads its own incoming
+value, so a query string can set it, clamped to 4..20.  A let inside a <g> is out of scope and must be ignored.
+
+Inputs: data.xml padding 10; station 1 is blue.  Variants: ?pad=50 (clamped to 20) and ?pad=0 (clamped to 4).
+
+Expected: one blue bar, 20 px tall with rounded corners, inset 10 px from each side.  ?pad=50 insets it by 20 px and
+?pad=0 by 4 px.
+
+Failure: red.  A red bar means the env() binding used its fallback or the out-of-scope let was applied.  Red at the
+ends of the bar means the bar is too short.
+-->
+
+   <xvg:data id="data" href="data.xml"/>
+   <xvg:let name="pad" expr="xvg:clamp(xvg:num('pad', number($data/report/@padding)), 4, 20)"/>
+
+   <defs>
+      <xvg:let name="span" expr="$xvg:viewWidth - 2 * $pad"/>
+      <xvg:let name="accent" expr="string($data/report/station[1]/@colour)"/>
+   </defs>
+
+   <g><xvg:let name="accent" expr="'red'"/></g>
+
+   <style>
+      :root { --bar: env(--accent, red) }
+      .bar { fill: var(--bar) }
+   </style>
+
+   <!-- Red underlay, inside the shortest bar that any variant can produce. -->
+
+   <rect x="24" y="24" width="72" height="12" fill="red"/>
+
+   <rect class="bar" x="param(pad)" y="20" width="param(span)" height="20" rx="5"/>
+</svg>

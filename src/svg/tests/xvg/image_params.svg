@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+     width="120" height="60" viewBox="0 0 120 60">
+<!--
+Purpose: <xvg:param> children of <image> pass values to a referenced SVG document as query parameters.  The values
+are evaluated in the enclosing scope, including the parameters of a <use> instance.  They override values of the same
+name in the href, and an empty sequence removes a value from the href.  The referenced document is
+image_params_child.svg, which draws a bar of width w and colour paint, defaulting to 100 and teal.
+
+Inputs: data.xml station 1 value 20, blue.
+
+Expected: three left-aligned bars, from top to bottom blue (40 px), orange (80 px) and teal (60 px).
+
+Failure: red.  A red bar means a "paint=red" value in an href was not overridden or removed.  Red at the right end of
+a bar means the bar is too short.
+-->
+
+   <xvg:data id="data" href="data.xml"/>
+
+   <defs>
+      <g id="icon">
+         <image href="image_params_child.svg" width="100" height="12">
+            <xvg:param name="w" expr="$size * 2"/>
+            <xvg:param name="paint" expr="'#ee7733'"/>
+         </image>
+      </g>
+   </defs>
+
+   <!-- Red underlays, inside the expected bars. -->
+
+   <rect x="12" y="6" width="36" height="8" fill="red"/>
+   <rect x="12" y="26" width="76" height="8" fill="red"/>
+   <rect x="12" y="46" width="56" height="8" fill="red"/>
+
+   <!-- Both values in the href are overridden. -->
+
+   <image href="image_params_child.svg?w=10&amp;paint=red" x="10" y="4" width="100" height="12">
+      <xvg:param name="w" expr="2 * number($data/report/station[1]/@value)"/>
+      <xvg:param name="paint" expr="string($data/report/station[1]/@colour)"/>
+   </image>
+
+   <!-- The image's parameters read the instance's size. -->
+
+   <use href="#icon" x="10" y="24">
+      <xvg:param name="size" expr="40"/>
+   </use>
+
+   <!-- The empty sequence removes paint from the href, so the child uses its default colour.  w=60 is kept. -->
+
+   <image href="image_params_child.svg?paint=red&amp;w=60" x="10" y="44" width="100" height="12">
+      <xvg:param name="paint" expr="()"/>
+   </image>
+</svg>

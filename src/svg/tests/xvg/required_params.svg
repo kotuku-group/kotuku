@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+     width="120" height="60" viewBox="0 0 120 60">
+<!--
+Purpose: xvg:requiredParams selects elements by parameter value, inside a <switch> and on a standalone element.
+Covers each test form: name, !name, name=value, name=a,b and name!=a,b, plus a percent-decoded value and a test of
+a derived <xvg:let> value.
+
+Variants: no parameters, ?theme=dark&label=a%20b and ?theme=pale&level=9.
+
+Expected, from left to right:
+   Left (switch on theme): teal with no theme, blue for theme=dark, orange for theme=light or pale.
+   Middle (standalone): teal, with a blue centre only when label is "a b".
+   Right (switch on the derived mode): teal when level is 5 or less (including unset), orange above 5.
+So no parameters gives three teal circles, ?theme=dark&label=a%20b gives blue, teal with a blue centre and teal, and
+?theme=pale&level=9 gives orange, teal and orange.
+
+Failure: red.  A red circle means no branch of a switch matched.  A red centre means a test that can never pass
+was accepted.
+-->
+
+   <xvg:let name="mode" expr="if (xvg:num('level', 0) > 5) then 'high' else 'low'"/>
+
+   <switch>
+      <circle cx="20" cy="30" r="16" fill="#0077bb" xvg:requiredParams="theme=dark"/>
+      <circle cx="20" cy="30" r="16" fill="#ee7733" xvg:requiredParams="theme=light,pale"/>
+      <circle cx="20" cy="30" r="16" fill="#009988" xvg:requiredParams="!theme"/>
+      <circle cx="20" cy="30" r="16" fill="red"/>
+   </switch>
+
+   <circle cx="60" cy="30" r="16" fill="#009988"/>
+   <circle cx="60" cy="30" r="8" fill="#0077bb" xvg:requiredParams="label=a%20b"/>
+   <circle cx="60" cy="30" r="4" fill="red" xvg:requiredParams="theme !theme"/>
+   <circle cx="60" cy="30" r="4" fill="red" xvg:requiredParams="theme theme!=dark,light,pale"/>
+
+   <switch>
+      <circle cx="100" cy="30" r="16" fill="#ee7733" xvg:requiredParams="mode mode=high"/>
+      <circle cx="100" cy="30" r="16" fill="#009988" xvg:requiredParams="mode=low"/>
+      <circle cx="100" cy="30" r="16" fill="red"/>
+   </switch>
+</svg>

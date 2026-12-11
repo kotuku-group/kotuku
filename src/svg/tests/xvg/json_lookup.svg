@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+     width="120" height="60" viewBox="0 0 120 60">
+<!--
+Purpose: an inline JSON dataset (type="json") used alongside an XML dataset.  A JSON array chooses stations from
+data.xml by name, in the array's order.  Covers ?* to iterate an array, ?key to read a map, a JSON number used in
+arithmetic, and a JSON null read as the empty sequence.  JSON strings are inserted literally, so "{1 + 1}" is not
+evaluated again.
+
+Inputs: data.xml, and the JSON names West then North, whose values are 30 and 20.  The JSON scale is 2.
+
+Expected: two left-aligned bars, a 60 px teal bar above a 40 px blue bar.  The label below reads "{1 + 1}", including
+the braces.
+
+Failure: red, or a label of "2".  Red at the right end of a bar means the bar is too short.  A red bar on the right
+edge means the JSON null was not read as the empty sequence.
+-->
+
+   <xvg:data id="data" href="data.xml"/>
+   <xvg:data id="config" type="json">{"names":["West","North"], "scale":2, "label":"{1 + 1}", "missing":null}</xvg:data>
+
+   <!-- Red underlays, inside the expected bars. -->
+
+   <rect x="12" y="6" width="56" height="8" fill="red"/>
+   <rect x="12" y="24" width="36" height="8" fill="red"/>
+
+   <xvg:query><![CDATA[
+      for $name at $i in $config?names?*
+      let $station := $data/report/station[@name = $name]
+      return <rect x="10" y="{18 * $i - 14}" width="{$config?scale * number($station/@value)}"
+                   height="12" fill="{$station/@colour}"/>
+   ]]></xvg:query>
+
+   <rect x="112" y="0" width="8" height="60" fill="red" xvg:if="exists($config?missing)"/>
+
+   <text id="literalLabel" x="10" y="54" font-size="14" content-value="{$config?label}"/>
+</svg>

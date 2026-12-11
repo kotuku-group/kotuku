@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+     width="120" height="60" viewBox="0 0 120 60">
+<!--
+Purpose: <xvg:prolog> declarations are shared by every expression in the document.  The first block, under the root,
+declares a variable and a function.  A second block, under <defs>, is read after the first and declares a variable
+and a function that calls the first block's function.  The declarations are used in an ordinary attribute template
+and in generated <xvg:query> content.
+
+Inputs: data.xml station values 20, 40 and 30.  $scale is 2 and $gap is 10.
+
+Expected: three left-aligned bars, from top to bottom blue (40 px), orange (80 px) and teal (70 px).
+
+Failure: red at the right end of a bar, which means the bar is too short.  A missing bar means a declaration could
+not be resolved.
+-->
+
+   <xvg:data id="data" href="data.xml"/>
+
+   <xvg:prolog><![CDATA[
+      declare variable $scale := 2;
+      declare function local:span($station) { number($station/@value) * $scale };
+   ]]></xvg:prolog>
+
+   <defs>
+      <xvg:prolog><![CDATA[
+         declare variable $gap := 10;
+         declare function local:padded($station) { local:span($station) + $gap };
+      ]]></xvg:prolog>
+   </defs>
+
+   <!-- Red underlays, inside the expected bars. -->
+
+   <rect x="12" y="6" width="36" height="8" fill="red"/>
+   <rect x="12" y="26" width="76" height="8" fill="red"/>
+   <rect x="12" y="46" width="66" height="8" fill="red"/>
+
+   <rect x="10" y="4" width="{local:span($data/report/station[1])}" height="12" fill="#0077bb"/>
+
+   <xvg:query><![CDATA[
+      <rect x="10" y="24" width="{local:span($data/report/station[2])}" height="12" fill="#ee7733"/>,
+      <rect x="10" y="44" width="{local:padded($data/report/station[3])}" height="12" fill="#009988"/>
+   ]]></xvg:query>
+</svg>

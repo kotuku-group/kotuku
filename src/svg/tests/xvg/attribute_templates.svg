@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+     width="120" height="60" viewBox="0 0 120 60">
+<!--
+Purpose: attribute value templates ({expression}) in transform, path data, geometry, paint and content-value
+attributes.  Covers $xvg:viewWidth and $xvg:viewHeight, unary minus, templates mixed with literal text, and the rules
+that leave an attribute absent: an expression that gives the empty sequence or a non-finite number.  An empty sequence
+inside literal text contributes no characters.
+
+Inputs: data.xml.  The highest station value is 40; stations 1 and 2 are blue and orange.
+
+Expected: a blue triangle centred on the view, with its base along y = 50 and its tip at (60, 10), and a small orange
+circle on the tip.  A blue square sits in the top-left corner, and "ok ok ok" is written in the bottom-right corner.
+
+Failure: any red, or a label other than "ok ok ok".  Red inside the triangle, circle or square means the shape is
+misplaced or too small.  "NaN", "INF" or a gap in the label means a failed template wrote content-value instead of
+leaving it absent, which keeps the initial text.
+-->
+
+   <xvg:data id="data" href="data.xml"/>
+   <xvg:let name="peak" expr="max($data/report/station/@value)"/>
+
+   <!-- Red underlays, slightly inside the expected shapes. -->
+
+   <path d="M 18 48 L 60 14 L 102 48 Z" fill="red"/>
+   <circle cx="60" cy="10" r="4" fill="red"/>
+   <rect x="4" y="4" width="6" height="6" fill="red"/>
+
+   <!-- A translated peak with a marker at its apex.  The transform and path data mix literal text with templates. -->
+
+   <g transform="translate({$xvg:viewWidth div 2}, {$xvg:viewHeight - 10})">
+      <path d="M -50 0 L 0 {-$peak} L 50 0 Z" fill="{$data/report/station[1]/@colour}"/>
+      <circle cy="{-$peak}" r="6" fill="{$data/report/station[2]/@colour}"/>
+   </g>
+
+   <!-- Each empty sequence contributes no characters, giving x="2", y="2" and width="10". -->
+
+   <rect x="{()}2" y="2{$data/report/@missing}" width="1{''}0" height="10" fill="#0077bb"/>
+
+   <!-- Each content-value must be left absent, so every label keeps its initial text. -->
+
+   <text x="76" y="58" font-size="8" content-value="{$data/report/@missing}">ok</text>
+   <text x="90" y="58" font-size="8" content-value="{0 div 0}">ok</text>
+   <text x="104" y="58" font-size="8" content-value="{1 div 0}">ok</text>
+</svg>

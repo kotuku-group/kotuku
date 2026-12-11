@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+     width="120" height="60" viewBox="0 0 120 60">
+<!--
+Purpose: <xvg:query> generates elements before CSS matching and ID lookup.  A FLWOR expression over data.xml creates
+one column per station.  The stylesheet then paints the generated columns, and a <use> references a generated column
+by its id.  A second query, given in an expr attribute inside <text>, produces text content.
+
+Inputs: data.xml station values 20, 40 and 30, named North, East and West.
+
+Expected: four teal columns on a shared baseline, 20, 40, 30 and 40 px tall from left to right.  The fourth is a copy
+of the second.  The label below reads "North / East / West".
+
+Failure: red, or black columns.  Black columns mean the stylesheet did not reach the generated elements.  Red on the
+right means the <use> could not find the generated id.
+-->
+
+   <xvg:data id="data" href="data.xml"/>
+
+   <style>.column { fill: #009988 }</style>
+
+   <!-- Red underlays, inside the expected columns. -->
+
+   <rect x="10" y="32" width="12" height="16" fill="red"/>
+   <rect x="32" y="12" width="12" height="36" fill="red"/>
+   <rect x="54" y="22" width="12" height="26" fill="red"/>
+   <rect x="90" y="12" width="12" height="36" fill="red"/>
+
+   <xvg:query><![CDATA[
+      for $station at $i in $data/report/station
+      let $height := number($station/@value)
+      return <rect id="column{$i}" class="column" x="{22 * $i - 14}" y="{50 - $height}" width="16"
+                   height="{$height}"/>
+   ]]></xvg:query>
+
+   <use href="#column2" x="58"/>
+
+   <text id="chartTitle" x="8" y="59" font-size="8">
+      <xvg:query expr="string-join($data/report/station/@name, ' / ')"/>
+   </text>
+</svg>

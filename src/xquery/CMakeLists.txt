@@ -79,6 +79,7 @@ set_target_properties(${MOD}_lib PROPERTIES UNITY_BUILD_BATCH_SIZE 8)
 
 target_sources (${MOD} PRIVATE
    $<TARGET_OBJECTS:${MOD}_lib>
+   $<TARGET_OBJECTS:xml_unescape>
    $<TARGET_OBJECTS:xml_schema>)
 
 if (UNIT_TESTS)
@@ -95,6 +96,8 @@ flute_test (${MOD}_duration "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_duration.tir
 flute_test (${MOD}_datetime "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_datetime.tiri" LABELS suite_xml)
 flute_test (${MOD}_edge_cases "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_edge_cases.tiri" LABELS suite_xml)
 flute_test (${MOD}_qname "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_qname.tiri" LABELS suite_xml)
+flute_test (${MOD}_sandbox "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sandbox.tiri" LABELS xquery suite_xml)
+flute_test (${MOD}_prolog_and_docs "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_prolog_and_docs.tiri" LABELS xquery suite_xml)
 flute_test (${MOD}_documents "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_documents.tiri" LABELS suite_xml)
 flute_test (${MOD}_accessor "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_accessor.tiri" LABELS suite_xml)
 flute_test (${MOD}_constructors "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_constructors.tiri" LABELS suite_xml)

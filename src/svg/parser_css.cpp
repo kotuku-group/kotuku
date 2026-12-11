@@ -818,30 +818,35 @@ static bool css_name_matches(std::string_view Name, std::string_view Selector) n
 //********************************************************************************************************************
 // Match compounds right to left through child and descendant combinators. Root is the outermost SVG element.
 
-static bool css_matches(const KatanaSelector *Selector, const XTag &Tag, const XTag *Root, size_t &Specificity,
-   std::span<const XTag *> Ancestors)
+struct CSSSelectorTarget {
+   const XTag &tag;
+   std::string_view classes;
+};
+
+static bool css_matches(const KatanaSelector *Selector, const CSSSelectorTarget &Target, const XTag *Root,
+   size_t &Specificity, std::span<const CSSSelectorTarget> Ancestors)
 {
+   const auto &tag = Target.tag;
    Specificity = 0;
    for (auto sel = Selector; sel; sel = sel->tagHistory) {
       switch (sel->match) {
          case KatanaSelectorMatchTag:
             if (not sel->tag or sel->tag->prefix) return false; // Namespaced selectors are outside this subset.
             if (std::string_view(sel->tag->local) != "*") {
-               if (std::string_view(sel->tag->local) != svg_local_name(Tag)) return false;
+               if (std::string_view(sel->tag->local) != svg_local_name(tag)) return false;
                Specificity++;
             }
             break;
          case KatanaSelectorMatchId: {
-            const auto id = Tag.attrib("id");
+            const auto id = tag.attrib("id");
             if (not id or not sel->data or not css_name_matches(*id, sel->data->value)) return false;
             Specificity += 0x10000;
             break;
          }
          case KatanaSelectorMatchClass: {
-            const auto classes = Tag.attrib("class");
-            if (not classes or not sel->data) return false;
+            if (Target.classes.empty() or not sel->data) return false;
             bool found = false;
-            std::string_view list(*classes);
+            auto list = Target.classes;
             while (not list.empty()) {
                list = kt::font_traits::trim(list);
                auto end = list.find_first_of(" \t\r\n");
@@ -858,7 +863,7 @@ static bool css_matches(const KatanaSelector *Selector, const XTag &Tag, const X
             if (not sel->data or not sel->data->value or not iequals(std::string_view(sel->data->value), "root")) {
                return false;
             }
-            if (&Tag != Root) return false;
+            if (&tag != Root) return false;
             Specificity += 0x100;
             break;
          default: return false;
@@ -870,7 +875,7 @@ static bool css_matches(const KatanaSelector *Selector, const XTag &Tag, const X
             auto parent = Ancestors.back();
             Ancestors = Ancestors.first(Ancestors.size()-1);
             size_t score;
-            if (css_matches(sel->tagHistory, *parent, Root, score, Ancestors)) {
+            if (css_matches(sel->tagHistory, parent, Root, score, Ancestors)) {
                Specificity += score;
                return true;
             }
@@ -1204,7 +1209,12 @@ static void css_compute_custom_props(const std::vector<CSSDeclaration> &Declarat
 
 //********************************************************************************************************************
 
-static void collect_styles(objXML::TAGS &Tags, std::vector<KatanaOutput *> &Sheets)
+struct CSSStyleSheet {
+   KatanaOutput *output;
+   bool generated;
+};
+
+static void collect_styles(extSVG *Self, objXML::TAGS &Tags, std::vector<CSSStyleSheet> &Sheets)
 {
    for (auto &tag : Tags) {
       if (svg_tag_is(tag, SVF_style)) {
@@ -1214,30 +1224,47 @@ static void collect_styles(objXML::TAGS &Tags, std::vector<KatanaOutput *> &Shee
             std::string buffer;
             auto css = css_rewrite_custom_names(content, buffer);
             if (auto sheet = katana_parse(css.data(), css.size(), KatanaParserModeStylesheet)) {
-               Sheets.push_back(sheet);
+               Sheets.push_back({sheet, Self and Self->GeneratedTags.contains(tag.ID)});
             }
          }
       }
-      collect_styles(tag.Children, Sheets);
+      collect_styles(Self, tag.Children, Sheets);
    }
 }
 
 //********************************************************************************************************************
 
-static void cascade_styles(extSVG *Self, objXML::TAGS &Tags, const std::vector<KatanaOutput *> &Sheets,
-   const XTag *Root, const CSSCustomProps &Inherited, std::vector<const XTag *> &Ancestors)
+static void cascade_styles(extSVG *Self, objXML::TAGS &Tags, const std::vector<CSSStyleSheet> &Sheets,
+   const XTag *Root, const CSSCustomProps &Inherited, std::vector<CSSSelectorTarget> &Ancestors)
 {
    for (auto &tag : Tags) {
       if (not tag.isTag()) continue;
+
+      // Match the document-scope class while retaining the authored template for parameter binding.
+      std::string classes;
+      if (not Sheets.empty()) {
+         auto attribs = tag.Attribs | std::views::drop(1);
+         auto attrib = std::ranges::find(attribs, "class", &XMLAttrib::Name);
+         if (attrib != attribs.end()) {
+            if (Self and is_xvg_avt(Self, tag, *attrib, size_t(attrib - tag.Attribs.begin()))) {
+               if (auto value = eval_xvg_avt(Self, nullptr, *attrib, tag.LineNo)) classes = std::move(*value);
+            }
+            else classes = attrib->Value;
+         }
+      }
+      CSSSelectorTarget target{tag, classes};
       std::vector<CSSDeclaration> declarations;
-      auto append = [&](KatanaArray *Properties, size_t Specificity) {
+      auto append = [&](KatanaArray *Properties, size_t Specificity, bool Generated) {
          for (unsigned i=0; i < Properties->length; i++) {
             auto prop = (KatanaDeclaration *)Properties->data[i];
-            declarations.push_back({prop->property, css_values(prop->values), Specificity, prop->important});
+            auto value = css_values(prop->values);
+            if (Generated and (css_has_substitution(value) or has_deferred_ref(value) or
+                (value.find("param(") != std::string::npos))) continue;
+            declarations.push_back({prop->property, std::move(value), Specificity, prop->important});
          }
       };
 
-      for (auto sheet : Sheets) {
+      for (const auto &[sheet, generated] : Sheets) {
          for (unsigned i=0; i < sheet->stylesheet->rules.length; i++) {
             auto rule = (KatanaRule *)sheet->stylesheet->rules.data[i];
             if (rule->type != KatanaRuleStyle) continue;
@@ -1246,15 +1273,16 @@ static void cascade_styles(extSVG *Self, objXML::TAGS &Tags, const std::vector<K
             size_t specificity = 0;
             for (unsigned j=0; j < style->selectors->length; j++) {
                size_t score;
-               if (css_matches((KatanaSelector *)style->selectors->data[j], tag, Root, score, Ancestors)) {
+               if (css_matches((KatanaSelector *)style->selectors->data[j], target, Root, score, Ancestors)) {
                   matched = true;
                   specificity = std::max(specificity, score);
                }
             }
-            if (matched) append(style->declarations, specificity);
+            if (matched) append(style->declarations, specificity, generated);
          }
       }
 
+      const bool generated = Self and Self->GeneratedTags.contains(tag.ID);
       std::string buffer;
       for (size_t i=1; i < tag.Attribs.size(); ) {
          if (not iequals(tag.Attribs[i].Name, "style")) { i++; continue; }
@@ -1262,7 +1290,8 @@ static void cascade_styles(extSVG *Self, objXML::TAGS &Tags, const std::vector<K
          tag.Attribs.erase(tag.Attribs.begin() + i);
          auto source = css_rewrite_custom_names(value, buffer);
          if (auto css = katana_parse(source.data(), source.size(), KatanaParserModeDeclarationList)) {
-            append(css->declarations, 0x1000000); // Inline author specificity exceeds every supported selector.
+            // Inline author specificity exceeds every supported selector.
+            append(css->declarations, 0x1000000, generated);
             katana_destroy_output(css);
          }
       }
@@ -1297,11 +1326,15 @@ static void cascade_styles(extSVG *Self, objXML::TAGS &Tags, const std::vector<K
       // without a value or fallback likewise erases the attribute in the parameter pass.  Custom properties are never
       // emitted as attributes.
 
+      size_t css_start = tag.Attribs.size();
       for (auto &declaration : declarations) {
          if (is_css_custom_property(declaration.name)) continue;
          if (css_has_substitution(declaration.value)) {
             for (size_t i=1; i < tag.Attribs.size(); ) { // Attribs[0] is the tag name
-               if (tag.Attribs[i].Name IS declaration.name) tag.Attribs.erase(tag.Attribs.begin() + i);
+               if (tag.Attribs[i].Name IS declaration.name) {
+                  if (i < css_start) --css_start;
+                  tag.Attribs.erase(tag.Attribs.begin() + i);
+               }
                else i++;
             }
 
@@ -1321,7 +1354,16 @@ static void cascade_styles(extSVG *Self, objXML::TAGS &Tags, const std::vector<K
          }
          else tag.Attribs.emplace_back(declaration.name, std::move(declaration.value));
       }
-      Ancestors.push_back(&tag);
+      if (Self and Self->HasXvgNamespace) {
+         if (generated) Self->XvgCssStart[tag.ID] = css_start;
+         for (size_t a=css_start; not generated and (a < tag.Attribs.size()); ++a) {
+            if (tag.Attribs[a].Value.find_first_of("{}") != std::string::npos) {
+               Self->XvgCssStart[tag.ID] = css_start;
+               break;
+            }
+         }
+      }
+      Ancestors.push_back(target);
       cascade_styles(Self, tag.Children, Sheets, Root, *props, Ancestors);
       Ancestors.pop_back();
    }
@@ -1351,16 +1393,16 @@ static void prepare_styles(extSVG *Self, objXML::TAGS &Tags)
       }
    };
    index(index, Self->StyleSource, 0);
-   std::vector<KatanaOutput *> sheets;
-   collect_styles(Tags, sheets);
+   std::vector<CSSStyleSheet> sheets;
+   collect_styles(Self, Tags, sheets);
 
    const XTag *root = nullptr;
    for (auto &tag : Tags) {
       if (tag.isTag() and svg_tag_is(tag, SVF_svg)) { root = &tag; break; }
    }
-   std::vector<const XTag *> ancestors;
+   std::vector<CSSSelectorTarget> ancestors;
    cascade_styles(Self, Tags, sheets, root, {}, ancestors);
-   for (auto sheet : sheets) katana_destroy_output(sheet);
+   for (const auto &sheet : sheets) katana_destroy_output(sheet.output);
 }
 
 //********************************************************************************************************************
