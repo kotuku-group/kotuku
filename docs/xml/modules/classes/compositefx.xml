@@ -45,7 +45,7 @@
       <type lookup="CAM">CAM</type>
       <description>
 <p>The default is <code>STANDARD</code>, which uses the operator's usual alpha behaviour.  Set <code>PRESERVE_MIX</code> or <code>PRESERVE_INPUT</code> to clip the blend to an operand's silhouette.  <code>OPAQUE</code> blends the straight RGB values at full opacity.</p>
-<p>Porter-Duff operators, <code>PLUS</code>, <code>ARITHMETIC</code> and <code>HEIGHT</code> output require <code>STANDARD</code>.  Unsupported combinations return <code>ERR::NoSupport</code> at initialisation or when editing an initialised effect.  Non-default values serialise as <code>xvg:alphaMode</code> in extended SVG.</p>
+<p>Porter-Duff operators, <code>PLUS</code>, <code>ARITHMETIC</code> and <code>HEIGHT</code> output require <code>STANDARD</code>.  Unsupported combinations return <code>ERR::NoSupport</code> at initialisation or when editing an initialised effect.</p>
 <types lookup="CAM"/>
       </description>
     </field>
@@ -59,7 +59,6 @@
 <p>The Amount interpolates between the <class name="FilterEffect" field="Mix">FilterEffect.Mix</class> source and the fully composited result.  A value of 1, the default, gives the unmodified result of the <fl>Operator</fl> and a value of 0 passes the Mix source through unchanged. Intermediate values blend the two with premultiplied components in the effect's colour space, so the alpha of the result is also interpolated.  The Amount applies to every operator, including <code>ARITHMETIC</code>.</p>
 <p>Use <code>COPY</code> to cross-fade from the Mix to the Input, including when both are translucent.  With <code>OVER</code>, an Amount of 1 draws the Input over the Mix.</p>
 <p>The value must be in the range 0 - 1.  Values outside of this range, or that are not finite, are rejected with <code>ERR::InvalidValue</code>.  If an <fl>AmountMask</fl> is bound then it scales the Amount for each pixel.  In <code>HEIGHT</code> mode the Amount interpolates between the Mix height and the result.</p>
-<p>SVG documents can set this field with the <code>xvg:amount</code> attribute of <code>feComposite</code> and <code>feBlend</code>.</p>
       </description>
     </field>
 
@@ -72,7 +71,6 @@
 <p>Bind an earlier effect in the same filter to vary the <fl>Amount</fl> across the image.  The mask is aligned with the scene and sampled at each output pixel, and the sampled value multiplies <fl>Amount</fl> for that pixel.  Where the mask is 1 the composited result is used at full <fl>Amount</fl>, and where it is 0 the <class name="FilterEffect" field="Mix">FilterEffect.Mix</class> source passes through unchanged.</p>
 <p><fl>MaskChannel</fl> selects the channel of an image result.  A producer with a numerical result supplies the value directly.  Values are limited to the range 0 - 1.  Pixels outside of the producer's result read as 0.  The mask does not contribute to the default primitive subregion and is not read while <fl>Amount</fl> is 0.</p>
 <p>Attach both effects to the same filter before setting this field.  If the producer is removed, this field is cleared and the mask no longer applies.  Set the field to <code>NULL</code> to remove the mask.</p>
-<p>SVG documents can set this field with the <code>xvg:amountMask</code> attribute of <code>feComposite</code> and <code>feBlend</code>, which names the <code>result</code> of an earlier primitive.</p>
       </description>
     </field>
 
@@ -122,7 +120,7 @@
       <access read="G" write="S">Get/Set</access>
       <type lookup="MCH">MCH</type>
       <description>
-<p>The default is <code>ALPHA</code>.  Image channels are read without colour space conversion.  A numerical mask always supplies its scalar value directly.  <code>LUMINANCE</code> weights the stored RGB channels with 0.2126, 0.7152 and 0.0722.  Use <code>xvg:maskChannel</code> to serialise an alternative channel in an extended SVG document.</p>
+<p>The default is <code>ALPHA</code>.  Image channels are read without colour space conversion.  A numerical mask always supplies its scalar value directly.  <code>LUMINANCE</code> weights the stored RGB channels with 0.2126, 0.7152 and 0.0722.</p>
 <types lookup="MCH"/>
       </description>
     </field>
@@ -150,7 +148,7 @@
 <p>The default <code>IMAGE</code> mode composites colour images.  In <code>HEIGHT</code> mode the effect combines two height maps and produces a floating-point height, for enhanced <class name="LightingFX">LightingFX</class> and other effects that accept heights.  Each input supplies a height: a native height from an effect such as <class name="BlurFX">BlurFX</class> or <class name="TurbulenceFX">TurbulenceFX</class> in <code>HEIGHT</code> mode, or the alpha channel of an image.  Pixels outside of an input read as zero.</p>
 <p>Porter-Duff operators apply their alpha equations to the heights.  Separable blends apply their channel equations with the Mix as backdrop.  For example, <code>PLUS</code> adds heights, <code>MINUS</code> subtracts the Input from the Mix, and <code>LINEAR_BURN</code> adds heights and subtracts one.  Heights can exceed one or fall below zero.  <code>SOFT_LIGHT</code>, <code>DODGE</code>, <code>BURN</code> and <code>VIVID_LIGHT</code> clamp inputs to their transfer domain.  Non-finite results are stored as missing samples. <fl>Amount</fl> and <fl>AmountMask</fl> blend from the Mix height to the result.</p>
 <p>The non-separable blends, <code>INVERT</code>, <code>INVERT_RGB</code> and <code>CONTRAST</code> return <code>ERR::NoSupport</code> on draw.  Height output requires the standard <fl>AlphaMode</fl> and is independent of colour space.</p>
-<p>The effect's result cannot be the last in a filter, which must produce an image.  Changing the mode rebuilds the filter's draw plan.  SVG documents set this mode with <code>xvg:outputMode=&quot;height&quot;</code> on <code>feComposite</code> and <code>feBlend</code>.</p>
+<p>The effect's result cannot be the last in a filter, which must produce an image.  Changing the mode rebuilds the filter's draw plan.</p>
 <types lookup="FOM"/>
       </description>
     </field>

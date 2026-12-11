@@ -251,11 +251,11 @@ ERR svgState::parse_fe_drop_shadow(objVectorFilter *Filter, XTag &Tag) noexcept
    };
 
    objBlurFX *blur;
-   objOffsetFX *offset;
+   objTransformFX *offset;
    objFloodFX *flood;
    objCompositeFX *mask;
    objMergeFX *output;
-   if (not make_stage(CLASSID::BLURFX, blur) or not make_stage(CLASSID::OFFSETFX, offset) or
+   if (not make_stage(CLASSID::BLURFX, blur) or not make_stage(CLASSID::TRANSFORMFX, offset) or
        not make_stage(CLASSID::FLOODFX, flood) or not make_stage(CLASSID::COMPOSITEFX, mask) or
        not make_stage(CLASSID::MERGEFX, output)) return ERR::NewObject;
 
@@ -314,9 +314,9 @@ ERR svgState::parse_fe_drop_shadow(objVectorFilter *Filter, XTag &Tag) noexcept
 ERR svgState::parse_fe_offset(objVectorFilter *Filter, XTag &Tag) noexcept
 {
    kt::Log log(__FUNCTION__);
-   objOffsetFX *fx;
+   objTransformFX *fx;
 
-   if (NewObject(CLASSID::OFFSETFX, &fx) != ERR::Okay) return ERR::NewObject;
+   if (NewObject(CLASSID::TRANSFORMFX, &fx) != ERR::Okay) return ERR::NewObject;
    SetOwner(fx, Filter);
 
    std::string result_name;
@@ -1411,6 +1411,7 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, Object *Target, cons
 
    ankerl::unordered_dense::map<std::string, param_map> maps;
    const bool is_curve = Target->classID() IS CLASSID::FILTERCURVE;
+   const bool is_transform = Target->classID() IS CLASSID::TRANSFORMFX;
 
    kt::Log log(__FUNCTION__);
 
@@ -1425,7 +1426,8 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, Object *Target, cons
          if (attribute.Name IS "id") continue;
          if ((attribute.Name IS "xmlns") or attribute.Name.starts_with("xmlns:")) continue;
 
-         const auto name = std::ranges::find(attributes, attribute.Name);
+         const auto name = (is_transform and (attribute.Name IS "name")) ? attributes.begin() :
+            std::ranges::find(attributes, attribute.Name);
          if (name IS attributes.end()) {
             map.Valid = false;
             continue;
@@ -1458,6 +1460,10 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, Object *Target, cons
       else {
          key = target;
          for (auto &c : key) c = char(std::tolower(uint8_t(c)));
+         if (is_transform) {
+            if (key IS "dx") key = "xoffset";
+            else if (key IS "dy") key = "yoffset";
+         }
       }
 
       auto [position, inserted] = maps.try_emplace(std::move(key), map);
@@ -4364,6 +4370,131 @@ ERR svgState::parse_fe_radial_blur(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// Validate a transform list before passing it to the vector parser, which tolerates incomplete or unknown commands.
+
+static bool valid_filter_transform(std::string_view Value)
+{
+   Value = kt::font_traits::trim(Value);
+   if (Value IS "none") return true;
+   while (not Value.empty()) {
+      const auto open = Value.find('(');
+      if (open IS Value.npos) return false;
+      const auto close = Value.find(')', open + 1);
+      if (close IS Value.npos) return false;
+
+      std::array<double, 6> numbers;
+      const int count = read_transform_numbers(Value.substr(open + 1, close - open - 1), numbers);
+      const auto name = kt::font_traits::trim(Value.substr(0, open));
+      switch (strhash(name)) {
+         case SVF_matrix:
+            if (count != 6) return false;
+            break;
+         case strhash("translate"): case strhash("scale"):
+            if ((count != 1) and (count != 2)) return false;
+            break;
+         case strhash("rotate"):
+            if ((count != 1) and (count != 3)) return false;
+            break;
+         case strhash("skewX"): case strhash("skewY"):
+            if (count != 1) return false;
+            break;
+         default: return false;
+      }
+
+      Value = kt::font_traits::trim(Value.substr(close + 1));
+      if (Value.starts_with(',')) {
+         Value = kt::font_traits::trim(Value.substr(1));
+         if (Value.empty()) return false;
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+// The matrix takes precedence over the transform list.  Explicit offsets replace the translation of either form.
+
+ERR svgState::parse_fe_transform(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objTransformFX *fx;
+   if (NewObject(CLASSID::TRANSFORMFX, &fx) != ERR::Okay) return ERR::NewObject;
+   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   auto set_unit = [&](std::string_view Value, auto Setter) {
+      if (not valid_effect_length(Value)) return false;
+      const auto unit = SVGUnit(Value);
+      return std::isfinite(unit.Value) and ((fx->*Setter)(unit) IS ERR::Okay);
+   };
+   auto read_offset = [](std::string_view Value, std::optional<double> &Offset) {
+      double number;
+      if (read_transform_numbers(Value, std::span(&number, 1)) != 1) return false;
+      Offset = number;
+      return true;
+   };
+
+   std::array<double, 6> matrix;
+   bool has_matrix = false;
+   std::optional<double> dx, dy;
+   std::string result_name;
+   for (const auto &attribute : Tag.Attribs | std::views::drop(1)) {
+      const auto text = kt::font_traits::trim(std::string_view(attribute.Value));
+      bool valid = true;
+      switch (strhash(attribute.Name)) {
+         case SVF_transform:
+            valid = valid_filter_transform(text) and (fx->setTransform(text) IS ERR::Okay);
+            break;
+         case SVF_matrix:
+            valid = has_matrix = read_transform_numbers(text, matrix) IS std::ssize(matrix);
+            break;
+         case SVF_dx: case strhash("xOffset"): valid = read_offset(text, dx); break;
+         case SVF_dy: case strhash("yOffset"): valid = read_offset(text, dy); break;
+         case strhash("originX"): valid = set_unit(text, &objTransformFX::setOriginX); break;
+         case strhash("originY"): valid = set_unit(text, &objTransformFX::setOriginY); break;
+         case SVF_edgeMode:
+            if (iequals("transparent", text) or iequals("none", text)) fx->setEdgeMode(FEM::TRANSPARENT);
+            else if (iequals("clamp", text) or iequals("duplicate", text)) fx->setEdgeMode(FEM::CLAMP);
+            else if (iequals("repeat", text) or iequals("wrap", text)) fx->setEdgeMode(FEM::REPEAT);
+            else if (iequals("mirror", text)) fx->setEdgeMode(FEM::MIRROR);
+            else valid = false;
+            break;
+         case SVF_resampleMethod:
+            if (iequals("auto", text)) fx->setResampleMethod(VSM::AUTO);
+            else if (iequals("bilinear", text)) fx->setResampleMethod(VSM::BILINEAR);
+            else if (iequals("neighbour", text) or iequals("neighbor", text) or iequals("nearest", text)) {
+               fx->setResampleMethod(VSM::NEIGHBOUR);
+            }
+            else valid = false;
+            break;
+         case SVF_in:     if (not text.empty()) parse_input_source(Self, fx, std::string(text)); break;
+         case SVF_x:      valid = set_unit(text, &objFilterEffect::setX); break;
+         case SVF_y:      valid = set_unit(text, &objFilterEffect::setY); break;
+         case SVF_width:  valid = set_unit(text, &objFilterEffect::setWidth); break;
+         case SVF_height: valid = set_unit(text, &objFilterEffect::setHeight); break;
+         case SVF_result: result_name = text; break;
+      }
+      if (not valid) log.warning("Invalid %s '%s' on %s at line %d.", attribute.Name.c_str(),
+         attribute.Value.c_str(), Tag.name(), Tag.LineNo);
+   }
+
+   if (has_matrix) fx->setMatrix(matrix);
+   if (dx) fx->setXOffset(*dx);
+   if (dy) fx->setYOffset(*dy);
+   apply_primitive_attributes(Self, fx, Tag);
+   if (auto error = fx->init(); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   parse_fe_param_maps(Filter, fx, Tag);
+   scan_effect_animations(Tag, fx);
+   if (not result_name.empty()) parse_result(Self, fx, result_name);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // <xvg:fePercentile> replaces each pixel with a percentile of its neighbourhood with PercentileFX.  Class attributes
 // are unprefixed.  Invalid values are reported and leave the field's default in place.  'radius' sets both radii;
 // 'radiusX' and 'radiusY' override their respective axes.
@@ -5315,14 +5446,17 @@ void svgState::scan_effect_animations(XTag &Tag, objFilterEffect *Effect) noexce
             }
             break;
          }
-         case SVF_kotuku_param:
-            if (auto key = child.attrib("target")) {
+         case SVF_kotuku_param: {
+            auto key = child.attrib("target");
+            if ((not key) and (Effect->classID() IS CLASSID::TRANSFORMFX)) key = child.attrib("name");
+            if (key) {
                std::string existing;
                if (acGetKey(Effect, *key, existing) IS ERR::Okay) {
                   scan_definition_animations(child, Effect, -1, *key);
                }
             }
             break;
+         }
          case kt::strhash("stop"):
             if (FindField(Effect, kt::fieldhash("Stops"), nullptr) and scan_stop_animations(child, Effect, stop++)) {
                animated_stops = true;
@@ -5657,6 +5791,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feTransform:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     if (Self->Scene->Compliance IS VSC::NONE) parse_fe_transform(filter, child);
+                     else log.warning("Filter element '%s' requires scene Compliance NONE.", child.name());
+                  }
+                  else log.warning("Filter element '%s' not recognised.", child.name());
                   break;
 
                case SVF_kotuku_feFractalNoise:

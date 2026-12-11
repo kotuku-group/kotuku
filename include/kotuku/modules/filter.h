@@ -35,7 +35,7 @@ class objMathFX;
 class objMergeFX;
 class objMorphologyFX;
 class objMotionBlurFX;
-class objOffsetFX;
+class objTransformFX;
 class objHalftoneFX;
 class objPavingFX;
 class objPercentileFX;
@@ -5302,17 +5302,17 @@ class objMotionBlurFX : public objFilterEffect {
 
 };
 
-// OffsetFX class definition
+// TransformFX class definition
 
-#define VER_OFFSETFX (1.000000)
+#define VER_TRANSFORMFX (1.000000)
 
-class objOffsetFX : public objFilterEffect {
+class objTransformFX : public objFilterEffect {
    public:
-   static constexpr CLASSID CLASS_ID = CLASSID::OFFSETFX;
-   static constexpr CSTRING CLASS_NAME = "OffsetFX";
+   static constexpr CLASSID CLASS_ID = CLASSID::TRANSFORMFX;
+   static constexpr CSTRING CLASS_NAME = "TransformFX";
 
-   using create = kt::Create<objOffsetFX>;
-   objOffsetFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
+   using create = kt::Create<objTransformFX>;
+   objTransformFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
 
    // Action stubs
 
@@ -5325,18 +5325,23 @@ class objOffsetFX : public objFilterEffect {
 
    // Customised field getting
 
+   inline ERR getOriginX(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
+      return ERR::Okay;
+   }
+
+   inline ERR getOriginY(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 16));
+      return ERR::Okay;
+   }
+
+   inline ERR getEdgeMode(FEM &Value) noexcept {
+      Value = *((FEM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32));
+      return ERR::Okay;
+   }
+
    inline ERR getResampleMethod(VSM &Value) noexcept {
-      Value = *((VSM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 16));
-      return ERR::Okay;
-   }
-
-   inline ERR getXOffset(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
-      return ERR::Okay;
-   }
-
-   inline ERR getYOffset(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 8));
+      Value = *((VSM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 36));
       return ERR::Okay;
    }
 
@@ -5345,12 +5350,52 @@ class objOffsetFX : public objFilterEffect {
       return field->GetValue(this, &Value);
    }
 
+   inline ERR getMatrix(std::span<double> &Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getXOffset(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getYOffset(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->GetValue(this, &Value);
+   }
+
 
    // Customised field setting
+
+   inline ERR setOriginX(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setOriginY(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setEdgeMode(const FEM Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
 
    inline ERR setResampleMethod(const VSM Value) noexcept {
       auto field = &this->Class->Dictionary[20];
       return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setMatrix(std::span<const double> Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, 0x80101308, &Value);
+   }
+
+   inline ERR setTransform(const std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, 0x00804208, &Value);
    }
 
    inline ERR setXOffset(const double Value) noexcept {
@@ -5359,7 +5404,7 @@ class objOffsetFX : public objFilterEffect {
    }
 
    inline ERR setYOffset(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
+      auto field = &this->Class->Dictionary[23];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 

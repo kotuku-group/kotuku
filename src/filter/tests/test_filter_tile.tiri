@@ -67,7 +67,7 @@ function addProducer(Filter:obj, Kind:str, Region:table):obj
    if Kind is 'source' then return nil end
    if Kind is 'image' then
       fields.sourceType = VSF_GRAPHIC
-      return Filter.new('OffsetFX', fields)
+      return Filter.new('TransformFX', fields)
    end
    local position = Filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
    if Kind is 'vector' then

@@ -54,7 +54,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::MERGEFX:        return { .Inputs = MERGE, .LocalCoordinates = true };
       case CLASSID::MORPHOLOGYFX:   return describe_morphfx(Effect);
       case CLASSID::MOTIONBLURFX:   return describe_motionblurfx(Effect);
-      case CLASSID::OFFSETFX:       return describe_offsetfx(Effect);
+      case CLASSID::TRANSFORMFX:    return describe_transformfx(Effect);
       case CLASSID::PAVINGFX:       return describe_pavingfx(Effect);
       case CLASSID::PERCENTILEFX:   return describe_percentilefx(Effect);
       case CLASSID::RADIALBLURFX:   return describe_radialblurfx(Effect);

@@ -23,6 +23,12 @@ static bool parse_animation_list(std::string_view Value, uint32_t Attribute, std
       if (!Text->getFontSize(size)) pixels = svtonum<double>(size);
       return read_text_positions(*Text, Attribute, Value, pixels, RootSize, Result);
    }
+   if (Attribute IS SVF_matrix) {
+      std::array<double, 6> matrix;
+      if (read_transform_numbers(Value, matrix) != std::ssize(matrix)) return false;
+      Result.assign(matrix.begin(), matrix.end());
+      return true;
+   }
    Result.clear();
    Value = kt::font_traits::trim(Value);
    if ((Attribute IS SVF_stroke_dasharray) and (Value IS "none")) return true;

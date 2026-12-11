@@ -3754,6 +3754,54 @@ end
    end
 end
 
+@Test global function TransformMatrixAndPivotAnimationsMatchStaticControls()
+   local function document(Fields:str!, Animation:str!):obj
+      return layoutDocument('<defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg">' ..
+         '<filter id="affine" x="0" y="0" width="48" height="48" filterUnits="userSpaceOnUse">' ..
+         f'<xvg:feTransform {Fields}>{Animation}</xvg:feTransform></filter></defs>' ..
+         '<rect x="8" y="10" width="12" height="8" fill="red" filter="url(#affine)"/>')
+   end
+   local base_fields = 'matrix="1.25 0 0 1 2 3" originX="25%" originY="12.5%"'
+   local base <close> = document(base_fields, '')
+   local halfway <close> = document('matrix="1 0.25 0.375 1 4 5" originX="50%" originY="37.5%" ' ..
+      'edgeMode="repeat" resampleMethod="bilinear"', '')
+   local animated <close> = document(base_fields, [[
+      <animate attributeName="matrix" to="0.75 0.5 0.75 1 6 7" dur="2s"/>
+      <animate attributeName="originX" from="25%" to="75%" dur="2s"/>
+      <animate attributeName="originY" from="12.5%" to="62.5%" dur="2s"/>
+      <set attributeName="edgeMode" to="wrap" dur="2s"/>
+      <set attributeName="resampleMethod" to="bilinear" dur="2s"/>]])
+   assert(renderDifference(base, halfway) > 0, 'The static controls must render differently')
+   for time in values(array<double> { 1, 3, 1, 3 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and halfway or base), 0, f'Transform animation at {time}')
+   end
+end
+
+@Test global function TransformOffsetAliasesAnimateTheMatrixTranslation()
+   local svg <close> = layoutDocument([[
+      <defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"><filter id="affine">
+         <xvg:feTransform matrix="1.25 0 0 1 2 3">
+            <animate attributeName="xOffset" from="2" to="10" dur="2s"/>
+            <animate attributeName="yOffset" from="3" to="7" dur="2s"/>
+            <animate attributeName="matrix" to="1 0 0 1 2" dur="2s"/>
+            <xvg:param id="transform_map" name="dx" in="SourceAlpha" min="0" max="6.25%"/>
+         </xvg:feTransform>
+      </filter><animate href="#transform_map" attributeName="max" from="6.25%" to="18.75%" dur="2s"/></defs>
+      <rect width="10" height="10" filter="url(#affine)"/>]])
+   local _, filter = check svg.scene.mtFindDef('affine')
+   local effect = obj.find(filter.children('TransformFX')[0])
+   for time in values(array<double> { 1, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local matrix = effect.matrix
+      nearValue(matrix[0], 1.25, 'The malformed matrix animation must be ignored')
+      nearValue(matrix[4], time is 1 and 6 or 2, f'xOffset alias at {time}')
+      nearValue(matrix[5], time is 1 and 5 or 3, f'yOffset alias at {time}')
+      local _, binding = check effect.acGetKey('xOffset')
+      assert(binding.find(time is 1 and 'max=12.5%' or 'max=6.25%') != nil, f'Parameter alias at {time}: {binding}')
+   end
+end
+
 @Test global function DropShadowAnimatesItsComponentEffects()
    local body = [[<defs><filter id="phase2_shadow" x="0" y="0" width="48" height="48" filterUnits="userSpaceOnUse">
       <feDropShadow dx="{dx}" dy="4" stdDeviation="{blur}" flood-color="#1248a0" flood-opacity="{alpha}">

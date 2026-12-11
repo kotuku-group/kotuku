@@ -174,7 +174,7 @@ end
    expectPixel(components, 3, 3, '255,255,0,255', 'Component maxima combine red and green')
 
    fx.{ rankMode=PRM_ALPHA, percentile=50, radiusX=3, radiusY=2 }
-   local reference = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   local reference = filter.new('TransformFX', { sourceType=VSF_GRAPHIC })
    local original <close> = draw(scene)
    reference.free()
    local tied <close> = draw(scene)
@@ -208,7 +208,7 @@ end
          Group.new('VectorRectangle', { x=16 + i, width=1, height=SIZE, fill=colour })
       end
    end })
-   local input = filter.new('OffsetFX', { x=16, y=0, width=3, height=SIZE })
+   local input = filter.new('TransformFX', { x=16, y=0, width=3, height=SIZE })
    local fx = filter.new('PercentileFX', { input=input, x=0, y=0, width=SIZE, height=SIZE,
       radiusX=0, radiusY=0, rankMode=PRM_ALPHA })
    local expected = { '0,0,0,0', '255,0,0,255', '0,0,255,255', '255,0,0,255' }
@@ -399,7 +399,7 @@ end
       end
    })
    filter.{ width=220, height=220 }
-   local crop = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=70, y=70, width=80, height=80 })
+   local crop = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, x=70, y=70, width=80, height=80 })
    filter.new('PercentileFX', { input=crop, radiusX=0, radiusY=0, edgeMode=FEM_CLAMP,
       x=0, y=0, width=220, height=220 })
    local bitmap <close> = draw(scene)
@@ -450,7 +450,7 @@ end
          local scene <close>, filter = makeScene({ transform=transform, content=checker })
          local ramp = horizontalRamp(filter)
          local map = filter.new('MathFX', { input=ramp, operator=MTH_SIN })
-         local input = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=8, y=8, width=32, height=32 })
+         local input = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, x=8, y=8, width=32, height=32 })
          local fx = filter.new('PercentileFX', { input=input, x=0, y=0, width=SIZE, height=SIZE,
             radiusX=3, radiusY=2, rankMode=(mode is 'scalar') ? PRM_LUMINANCE : mode })
          if mode is 'scalar' then

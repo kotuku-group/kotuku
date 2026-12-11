@@ -553,7 +553,7 @@ end
    local scene <close> = makeScene()
    local filter = makeFilter(scene)
    local feedback = filter.new('FeedbackFX', { sourceType=VSF_GRAPHIC, resizeMode=FBR_PRESERVE })
-   local final = filter.new('OffsetFX', { input=feedback })
+   local final = filter.new('TransformFX', { input=feedback })
    local source <close> = makeTarget(4, 3)
    local small <close> = makeTarget(2, 2)
    local large <close> = makeTarget(4, 3)
@@ -633,7 +633,7 @@ end
    -- The full filter region is just over 64 MiB, so retaining it must retry with a bounded clip.
    filter.{ units=VUNIT_USERSPACE, width=8192, height=2049 }
    local feedback = filter.new('FeedbackFX', { sourceType=VSF_NONE })
-   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, xOffset=1 })
+   filter.new('TransformFX', { sourceType=VSF_GRAPHIC, xOffset=1 })
 
    local bitmap <close> = makeTarget(4, 1)
    local clear = struct<RGB8> { red=0, green=0, blue=0, alpha=0 }

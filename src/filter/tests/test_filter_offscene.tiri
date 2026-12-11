@@ -115,13 +115,13 @@ end
    local filter = makeFilter(scene)
    local source <close> = makeSource()
    local target <close> = makeTarget()
-   local step = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, resolutionScale=0.5 })
+   local step = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, resolutionScale=0.5 })
    check filter.mtRenderTo(target, source)
    assert(rgba(pixel(target, 0, 0)) is '255,0,0,64', 'The standard source is captured at 1x and averaged to half size')
    assert(rgba(pixel(target, 2, 0)) is '255,0,0,16', 'The final output is reconstructed on the base grid')
 
-   local chain = filter.new('OffsetFX', { input=step, resolutionScale=0.5 })
-   filter.new('OffsetFX', { input=chain })
+   local chain = filter.new('TransformFX', { input=step, resolutionScale=0.5 })
+   filter.new('TransformFX', { input=chain })
    local samples = floats(WIDTH * HEIGHT * 4)
    check filter.mtEvaluate(WIDTH, HEIGHT, source, samples)
    assert(samples[0] is 1 and math.abs(samples[3] - 64 / 255) < 1e-6,
@@ -153,8 +153,8 @@ end
    for x in {0 to 128 by 5} do
       fill(source, x, 0, 1, 12, 255, 0, 0, 255)
    end
-   local producer = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, resolutionScale=0.33 })
-   filter.new('OffsetFX', { input=producer, resolutionScale=0.75, scaleFilter=VSM_BICUBIC })
+   local producer = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, resolutionScale=0.33 })
+   filter.new('TransformFX', { input=producer, resolutionScale=0.75, scaleFilter=VSM_BICUBIC })
    local full <close> = makeTarget(128, 12)
    local cropped <close> = makeTarget(53, 7)
    check filter.mtRenderTo(full, source)
@@ -174,7 +174,7 @@ end
       fill(source, x, 0, 1, 64, 255, 0, 0, 255)
    end
    local blur = filter.new('RadialBlurFX', { sourceType=VSF_GRAPHIC, cx=51, cy=24, zoom=0.4, edgeMode=FEM_CLAMP })
-   filter.new('OffsetFX', { input=blur, resolutionScale=0.75, xOffset=5, scaleFilter=VSM_BICUBIC })
+   filter.new('TransformFX', { input=blur, resolutionScale=0.75, xOffset=5, scaleFilter=VSM_BICUBIC })
    for scale in values(array<double> { 0.33, 0.5, 1, 2 }) do
       blur.resolutionScale = scale
       local full <close> = makeTarget(128, 64)
@@ -379,7 +379,7 @@ end
 @Test function SourceSuppliesSourceGraphic()
    local scene <close> = makeScene()
    local filter = makeFilter(scene)
-   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, xOffset=2, yOffset=1 })
+   filter.new('TransformFX', { sourceType=VSF_GRAPHIC, xOffset=2, yOffset=1 })
 
    local source <close> = makeSource()
    local target <close> = makeTarget()
@@ -388,7 +388,7 @@ end
       f'The source pixel moves to (3, 2), got {rgba(pixel(target, 3, 2))}')
    assert(pixel(target, 1, 1).alpha is 0, 'The original position is transparent after the offset')
 
-   filter.new('OffsetFX', { sourceType=VSF_ALPHA, xOffset=0, yOffset=0 })
+   filter.new('TransformFX', { sourceType=VSF_ALPHA, xOffset=0, yOffset=0 })
    check filter.mtRenderTo(target, source)
    assert(rgba(pixel(target, 1, 1)) is '0,0,0,255', f'SourceAlpha is opaque black, got {rgba(pixel(target, 1, 1))}')
 
@@ -399,7 +399,7 @@ end
 @Test function SourceClipStaysWithinBitmapBounds()
    local scene <close> = makeScene()
    local filter = makeFilter(scene)
-   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, xOffset=0, yOffset=0 })
+   filter.new('TransformFX', { sourceType=VSF_GRAPHIC, xOffset=0, yOffset=0 })
 
    local source <close> = makeTarget(2, 2)
    source.{ clipRight=3, clipBottom=1 }
@@ -416,7 +416,7 @@ end
 @Test function SourceCanBeTheTarget()
    local scene <close> = makeScene()
    local filter = makeFilter(scene)
-   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, xOffset=1, yOffset=0 })
+   filter.new('TransformFX', { sourceType=VSF_GRAPHIC, xOffset=1, yOffset=0 })
 
    local bitmap <close> = makeSource()
    check filter.mtRenderTo(bitmap, bitmap)
@@ -429,7 +429,7 @@ end
 @Test function ColourSpacesAreConverted()
    local scene <close> = makeScene()
    local filter = makeFilter(scene)
-   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, xOffset=0, yOffset=0 })
+   filter.new('TransformFX', { sourceType=VSF_GRAPHIC, xOffset=0, yOffset=0 })
 
    local source <close> = makeSource()
    fill(source, 0, 0, 1, 1, 0, 0, 0, 255) -- Black is identical in both encodings
@@ -472,7 +472,7 @@ end
    local root = scene.new('VectorViewport', { width=WIDTH, height=HEIGHT, colourSpace=VCS_SRGB })
    local filter = makeFilter(scene)
    check scene.mtAddDef('fx', filter)
-   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, xOffset=2, yOffset=0 })
+   filter.new('TransformFX', { sourceType=VSF_GRAPHIC, xOffset=2, yOffset=0 })
    root.new('VectorRectangle', { x=0, y=0, width=2, height=2, fill='rgb(0,255,0)', filter='url(#fx)' })
 
    local function drawScene():obj

@@ -153,7 +153,7 @@ end
 
 @Test function ZeroStrengthIsAnExactIdentity()
    local scene <close>, filter = makeScene({ content=checker(4) })
-   local reference = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   local reference = filter.new('TransformFX', { sourceType=VSF_GRAPHIC })
    local original <close> = draw(scene)
    reference.free()
 
@@ -184,7 +184,7 @@ end
          Group.new('VectorRectangle', { x=16 + i, width=1, height=SIZE, fill=colour })
       end
    end })
-   local input = filter.new('OffsetFX', { x=16, y=0, width=3, height=SIZE })
+   local input = filter.new('TransformFX', { x=16, y=0, width=3, height=SIZE })
    local fx = filter.new('RadialBlurFX', { input=input, x=0, y=0, width=SIZE, height=SIZE })
    local expected = { '0,0,0,0', '255,0,0,255', '0,0,255,255', '255,0,0,255' }
    for i, edge in ipairs(EDGES) do
@@ -491,7 +491,7 @@ end
       local effects = {}
       for _, f in ipairs({ small_filter, large_filter }) do
          f.{ x=-100, y=-100, width=248, height=248 }
-         f.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=-100, y=-100, width=248, height=248 })
+         f.new('TransformFX', { sourceType=VSF_GRAPHIC, x=-100, y=-100, width=248, height=248 })
          -- Only the compared pixels are blurred.  The sample schedule still follows the filter region.
          table.insert(effects, f.new('RadialBlurFX', { x=0, y=0, width=SIZE, height=SIZE }))
       end
@@ -518,7 +518,7 @@ end
       end })
       filter.width = 400
       filter.new('RadialBlurFX', { x=140, width=8, height=SIZE, cx=-300, cy=24.5, zoom=1 })
-      filter.new('OffsetFX', {})
+      filter.new('TransformFX', {})
       filter.new('TileFX', { x=0, y=0, width=SIZE, height=SIZE })
       return draw(scene)
    end
@@ -536,7 +536,7 @@ end
          Group.new('VectorRectangle', { x=81 - Offset, width=10, height=SIZE, fill='blue' })
       end })
       filter.width = 200
-      local source = filter.new('OffsetFX', { xOffset=Offset, x=80, y=0, width=12, height=SIZE })
+      local source = filter.new('TransformFX', { xOffset=Offset, x=80, y=0, width=12, height=SIZE })
       filter.new('RadialBlurFX', {
          input=source, x=0, y=0, width=SIZE, height=SIZE, cx=-115, cy=24.5, zoom=1
       })
@@ -616,7 +616,7 @@ end
             input = horizontalRamp(filter)
             input.{ x=-20, y=8, width=48, height=32 }
          else
-            input = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=-20, y=8, width=48, height=32 })
+            input = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, x=-20, y=8, width=48, height=32 })
          end
          local blur = filter.new('BlurFX', { input=input, sx=1.5, sy=1.5, x=-20, y=8, width=48, height=32 })
          local fx = filter.new('RadialBlurFX', { input=blur, x=0, y=0, width=SIZE, height=SIZE, cx=4, cy=20 })
@@ -678,7 +678,7 @@ end
 
 @Test function WorkLimitChargesActualEdgeScans()
    local scene <close>, filter = makeScene({ size=384, transform='matrix(1 0 0.25 1 0 0)' })
-   local strip = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=0, y=0, width=2, height=384 })
+   local strip = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, x=0, y=0, width=2, height=384 })
    local fx = filter.new('RadialBlurFX', { input=strip, x=0, y=0, width=384, height=384, mode=RBM_SPIN, angle=8 })
 
    -- Charging the shorter side of the strip's device bounds for every tap used to reject both draws.

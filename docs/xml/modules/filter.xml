@@ -40,7 +40,6 @@
       <class>MergeFX</class>
       <class>MorphologyFX</class>
       <class>MotionBlurFX</class>
-      <class>OffsetFX</class>
       <class>PavingFX</class>
       <class>PercentileFX</class>
       <class>RadialBlurFX</class>
@@ -50,6 +49,7 @@
       <class>SourceFX</class>
       <class>SymmetryFX</class>
       <class>TileFX</class>
+      <class>TransformFX</class>
       <class>TurbulenceFX</class>
       <class>VectorFilter</class>
       <class>WeaveFX</class>

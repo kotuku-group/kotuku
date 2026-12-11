@@ -568,7 +568,7 @@ gui.effects = {
          spread = { sx=radius, sy=radius }
          if source then spread.input = source else spread.sourceType = 'Alpha' end
          blur = filter.new('BlurFX', spread)
-         offset = filter.new('OffsetFX', { input=blur, xOffset=Args.x, yOffset=Args.y })
+         offset = filter.new('TransformFX', { input=blur, xOffset=Args.x, yOffset=Args.y })
 
          flood = filter.new('FloodFX', {
             colour = struct<FRGB> { red=colour.r, green=colour.g, blue=colour.b, alpha=colour.a },
@@ -631,7 +631,7 @@ gui.effects = {
 
          cast = nil
          if Args.x != 0 or Args.y != 0 then
-            cast = filter.new('OffsetFX', { sourceType='Alpha', xOffset=Args.x, yOffset=Args.y })
+            cast = filter.new('TransformFX', { sourceType='Alpha', xOffset=Args.x, yOffset=Args.y })
          end
 
          depth = effectContour(Ctx, CNM_INSIDE, Args.depth, cast)

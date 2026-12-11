@@ -16,7 +16,7 @@ of its input, so that a TileFX without an explicit subregion fills the filter re
 <header>Source tile</header>
 
 By default the tile is the primitive subregion of the input's producer, typically set with @FilterEffect.X,
-@FilterEffect.Y, @FilterEffect.Width and @FilterEffect.Height on a @FloodFX, @ImageFX or @OffsetFX that is limited to
+@FilterEffect.Y, @FilterEffect.Width and @FilterEffect.Height on a @FloodFX, @ImageFX or @TransformFX that is limited to
 a small rectangle.  A standard source such as `SourceGraphic` covers the filter region, so tiling it has no visible
 effect unless a tile is selected.
 
@@ -877,7 +877,7 @@ TileX: The left edge of the source tile.
 The source tile is the rectangle of the input that is repeated.  By default it is the primitive subregion of the
 @FilterEffect.Input, or the filter region for a standard source such as `SourceGraphic`.  Setting TileX, #TileY,
 #TileWidth and #TileHeight selects a different rectangle, so that part of a producer or a patch of a standard source
-can be repeated without first limiting it with an @OffsetFX.
+can be repeated without first limiting it with an @TransformFX.
 
 Each of the four fields falls back independently to the corresponding edge or size of the default rectangle, in the
 same way as @FilterEffect.X falls back to the input's subregion.  Setting TileWidth alone narrows the period while

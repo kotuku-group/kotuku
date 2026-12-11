@@ -906,10 +906,15 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~string XMLDef        # XML description of the xvg:feMotionBlur primitive.
   ]])
 
-  klass('OffsetFX', {
-    base='FilterEffect', src='classes/filter_offset.cpp', output='classes/filter_offset_def.c',
-    comment='Offset filter support class.', extended=true, references={ 'VSM' } }, [[
+  klass('TransformFX', {
+    base='FilterEffect', src='classes/filter_transform.cpp', output='classes/filter_transform_def.c',
+    comment='Spatial affine transform filter support class.', extended=true, references={ 'FEM', 'VSM' }
+  }, [[
+    ~unit OriginX
+    ~unit OriginY
+    ~int(FEM) EdgeMode
     ~int(VSM) ResampleMethod
+    ~string XMLDef
   ]])
 
   klass('HalftoneFX', {

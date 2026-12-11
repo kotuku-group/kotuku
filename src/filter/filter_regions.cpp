@@ -225,6 +225,14 @@ static bool clamps_filter_input(const filter_step &Step)
    return Step.Operation.ClampsInput and Step.Operation.ClampsInput(Step.Effect);
 }
 
+// Extended transforms reserve their exact source footprint in the required-input pass.
+
+static bool needs_transform_capture(const filter_step &Step)
+{
+   return (Step.Effect->classID() IS CLASSID::TRANSFORMFX) and
+      ((Step.Format != filter_surface_format::RGBA8) or (not transformfx_svg_compatible(Step.Effect)));
+}
+
 static std::pair<double, double> clamp_filter_axis(double Start, double End, double Min, double Max)
 {
    if (End <= Min) return { Min, std::min(Min + 1.0, Max) };
@@ -252,9 +260,12 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
    auto whole_producer = [](const filter_input &Input) {
       return Input.Contract.WholeProducer and Input.Producer;
    };
+   auto coarse_clamp = [](const filter_step &Step) {
+      return (Step.Effect->classID() != CLASSID::TRANSFORMFX) and clamps_filter_input(Step);
+   };
    auto &steps = Render.Plan.Steps;
    if (std::ranges::none_of(steps, [&](const filter_step &Step) {
-      return is_tile(Step) or is_scatter(Step) or clamps_filter_input(Step) or
+      return is_tile(Step) or is_scatter(Step) or coarse_clamp(Step) or
          std::ranges::any_of(Step.Inputs, whole_producer);
    })) return false;
 
@@ -335,7 +346,7 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
 
    const bool transformed = (Render.ToScene.shx != 0) or (Render.ToScene.shy != 0);
    for (const auto &step : steps | std::views::reverse) {
-      if (not clamps_filter_input(step)) continue;
+      if (not coarse_clamp(step)) continue;
       auto output = step.Subregion;
       output.shrinking(Render.FilterRegion);
       if ((not output.valid()) or (not transform_filter_region(output, Render.ToScene))) continue;
@@ -367,15 +378,15 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
 }
 
 //********************************************************************************************************************
-// Follow the inputs of the visible result back through the graph.  A radial blur must capture the input of the
-// pixels its consumers read, including those read off-page by tiles and by other non-local consumers.
+// Follow the inputs of the visible result back through the graph.  Radial blurs and extended transforms reserve
+// their actual source reads, including the reads of output pixels that off-page consumers depend on.
 
 template<class FITS>
-static ERR include_radial_inputs(filter_render_context &Render, TClipRectangle<double> &Clip, FITS Fits)
+static ERR include_required_inputs(filter_render_context &Render, TClipRectangle<double> &Clip, FITS Fits)
 {
    auto &steps = Render.Plan.Steps;
    if (std::ranges::none_of(steps, [](const filter_step &Step) {
-      return Step.Effect->classID() IS CLASSID::RADIALBLURFX;
+      return (Step.Effect->classID() IS CLASSID::RADIALBLURFX) or needs_transform_capture(Step);
    })) return ERR::Okay;
 
    for (auto &step : steps) step.Subregion = resolve_subregion(Render, step);
@@ -413,11 +424,17 @@ static ERR include_radial_inputs(filter_render_context &Render, TClipRectangle<d
       if (not output.valid()) continue;
 
       const auto class_id = step.Effect->classID();
-      if (class_id IS CLASSID::RADIALBLURFX) {
+      if ((class_id IS CLASSID::RADIALBLURFX) or (class_id IS CLASSID::TRANSFORMFX)) {
          TClipRectangle<double> read;
-         if (auto error = radialblurfx_source_read(Render, step, output, read); error != ERR::Okay) return error;
-         capture.expanding(output);
-         require(step, step.Inputs.front(), read, true);
+         const bool radial = class_id IS CLASSID::RADIALBLURFX;
+         if (radial) {
+            if (auto error = radialblurfx_source_read(Render, step, output, read); error != ERR::Okay) return error;
+         }
+         else read = transformfx_source_read(Render, step, output);
+
+         const bool capture_inputs = radial or step.CaptureInputs or needs_transform_capture(step);
+         if (capture_inputs) capture.expanding(output);
+         require(step, step.Inputs.front(), read, capture_inputs);
          for (const auto &input : step.Inputs.subspan(1)) {
             auto map_read = output;
             if (input.Producer) {
@@ -427,7 +444,7 @@ static ERR include_radial_inputs(filter_render_context &Render, TClipRectangle<d
                if (input.Contract.WholeProducer) map_read = source;
                else map_read.shrinking(source);
             }
-            require(step, input, map_read, true);
+            require(step, input, map_read, capture_inputs);
          }
          continue;
       }
@@ -471,17 +488,14 @@ static ERR include_radial_inputs(filter_render_context &Render, TClipRectangle<d
             const auto [top, bottom] = clamp_filter_axis(read.top, read.bottom, source.top, source.bottom);
             read = { left, top, right, bottom };
          }
-         else {
-            if (class_id IS CLASSID::OFFSETFX) read = offsetfx_source_read(step.Effect, output);
-            read.shrinking(source);
-         }
+         else read.shrinking(source);
          require(step, input, read, step.CaptureInputs);
       }
    }
 
    if (capture.as_array() != Clip.as_array()) {
       if (not Fits(capture)) {
-         kt::Log("FilterGeometry").warning("The radial blur's required pixels do not fit the processing area.");
+         kt::Log("FilterGeometry").warning("Required filter input pixels do not fit the processing area.");
          return ERR::OutOfRange;
       }
       Clip = capture;
@@ -747,7 +761,7 @@ ERR set_clip_region(extVectorFilter *Self)
       clip = render.FilterClip = { 0, 0, clip.width(), clip.height() };
    }
 
-   if (auto error = include_radial_inputs(render, clip, fits_expansion); error != ERR::Okay) return error;
+   if (auto error = include_required_inputs(render, clip, fits_expansion); error != ERR::Okay) return error;
    if ((not whole_region) and ((point_reach_x > 0) or (point_reach_y > 0))) {
       const double map_x = margin_x + std::ceil(point_reach_x), map_y = margin_y + std::ceil(point_reach_y);
       auto map_clip = region;

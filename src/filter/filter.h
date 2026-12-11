@@ -318,8 +318,8 @@ struct filter_step {
    VSM ScaleFilter = VSM::AUTO;
    TClipRectangle<int> StepClip = { 0 };       // Processing rectangle on this step's pixel grid
    TClipRectangle<double> Subregion = { 0.0 }; // Client user coordinates.
-   TClipRectangle<double> RequiredOutput = { 0.0 }; // Scene pixels needed by consumers during radial blur planning.
-   bool CaptureInputs = false;         // This step is an upstream dependency of a required radial blur
+   TClipRectangle<double> RequiredOutput = { 0.0 }; // Scene pixels needed by consumers during source-read planning
+   bool CaptureInputs = false;         // This step supplies a consumer that requires off-page input pixels
    size_t Consumers = 0;               // Remaining bindings that read Result
    filter_surface *Surface = nullptr;  // Storage for Result while it is live, unless the step cache owns it
    filter_surface_view Result = {};    // Output of the step, valid after it has drawn
@@ -1003,7 +1003,7 @@ void write_filter_xml_aspect(filter_xml_element &, ARF);
 void write_filter_xml_channel(filter_xml_element &, std::string_view, MCH, MCH = MCH::RED);
 CSTRING filter_xml_edge_name(FEM);
 void write_filter_xml_resampling(filter_xml_element &, VSM, VSM = VSM::BILINEAR);
-void write_filter_xml_resample_keyword(filter_xml_element &, VSM);
+void write_filter_xml_resample_keyword(filter_xml_element &, VSM, VSM = VSM::BILINEAR);
 
 // filter_geometry.cpp
 TClipRectangle<double> box_filter_region(const extVectorFilter *, const TClipRectangle<double> &);
@@ -1179,7 +1179,7 @@ filter_operation describe_lookupfx(const extFilterEffect *);
 filter_operation describe_mathfx(const extFilterEffect *);
 filter_operation describe_morphfx(const extFilterEffect *);
 filter_operation describe_motionblurfx(const extFilterEffect *);
-filter_operation describe_offsetfx(const extFilterEffect *);
+filter_operation describe_transformfx(const extFilterEffect *);
 filter_operation describe_pavingfx(const extFilterEffect *);
 filter_operation describe_halftonefx(const extFilterEffect *);
 filter_operation describe_percentilefx(const extFilterEffect *);
@@ -1211,7 +1211,9 @@ void scatterfx_particle_source_rect(const extFilterEffect *, size_t, const filte
 
 std::optional<FLP> flow_profile_preset(const filter_curve_sampler &);
 
-TClipRectangle<double> offsetfx_source_read(const extFilterEffect *, const TClipRectangle<double> &);
+bool transformfx_svg_compatible(const extFilterEffect *);
+TClipRectangle<double> transformfx_source_read(const filter_render_context &, const filter_step &,
+   const TClipRectangle<double> &);
 ERR radialblurfx_source_read(const filter_render_context &, const filter_step &, const TClipRectangle<double> &,
    TClipRectangle<double> &);
 bool resolve_tile_geometry(const filter_render_context &, const filter_step &, tile_geometry &);
@@ -1239,7 +1241,7 @@ ERR lookup_xml(const extFilterEffect &, filter_xml_element &);
 ERR math_xml(const extFilterEffect &, filter_xml_element &);
 ERR morphology_xml(const extFilterEffect &, filter_xml_element &);
 ERR motionblur_xml(const extFilterEffect &, filter_xml_element &);
-ERR offset_xml(const extFilterEffect &, filter_xml_element &);
+ERR transform_xml(const extFilterEffect &, filter_xml_element &);
 ERR paving_xml(const extFilterEffect &, filter_xml_element &);
 ERR percentile_xml(const extFilterEffect &, filter_xml_element &);
 ERR radialblur_xml(const extFilterEffect &, filter_xml_element &);

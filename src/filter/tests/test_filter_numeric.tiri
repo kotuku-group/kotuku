@@ -140,11 +140,11 @@ end
 @Test function ImageOnlyEffectsRejectNumericalInputs()
    local scene <close>, filter = makeScene()
    local field = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5}, valueB={0} })
-   local offset = filter.new('OffsetFX', { input=field })
-   assert(rejected(scene), 'OffsetFX must not accept a scalar field')
-   offset.input = nil
-   offset.sourceType = VSF_GRAPHIC
-   assert(not rejected(scene), 'Rebinding OffsetFX to an image must repair the filter')
+   local colour = filter.new('ColourFX', { input=field, mode=CM_DESATURATE })
+   assert(rejected(scene), 'ColourFX must not accept a scalar field')
+   colour.input = nil
+   colour.sourceType = VSF_GRAPHIC
+   assert(not rejected(scene), 'Rebinding ColourFX to an image must repair the filter')
 end
 
 ----------------------------------------------------------------------------------------------------------------------

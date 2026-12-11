@@ -151,14 +151,14 @@ to the filter region for a standard source, so a patch of <code>SourceGraphic</c
 corner of the tile.  Sets <class name="TileFX" field="OriginX">TileFX.OriginX</class> and <class name="TileFX" field="OriginY">TileFX.OriginY</class>.</li>
 <li><code>xvg:repeatMode</code>: <code>repeat</code> (the default) or <code>mirror</code>, which reflects alternate copies so that tiles with
 mismatched opposite edges join continuously.  Sets <class name="TileFX" field="RepeatMode">TileFX.RepeatMode</class>.</li>
-<li><code>xvg:resampleMethod</code>: the numeric @VSM value for tiles that do not map to whole pixels, as written by
+<li><code>xvg:resampleMethod</code>: the numeric <code>VSM</code> value for tiles that do not map to whole pixels, as written by
 <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class>.  Sets <class name="TileFX" field="ResampleMethod">TileFX.ResampleMethod</class>.</li>
 </list>
 <pre>&lt;feTile in=&quot;SourceGraphic&quot; xvg:tileX=&quot;40&quot; xvg:tileY=&quot;40&quot; xvg:tileWidth=&quot;32&quot; xvg:tileHeight=&quot;32&quot;
   xvg:repeatMode=&quot;mirror&quot;/&gt;
 </pre>
 <header>Lighting Extensions</header>
-<p>Declaring a Kōtuku namespace enables the enhanced lighting of <class name="LightingFX">LightingFX</class> by default (see #Init). The attributes below configure <code>feDiffuseLighting</code> and <code>feSpecularLighting</code>.  Any prefix bound to the Kōtuku namespace can be used.</p>
+<p>Declaring a Kōtuku namespace enables the enhanced lighting of <class name="LightingFX">LightingFX</class> by default (see <action>Init</action>). The attributes below configure <code>feDiffuseLighting</code> and <code>feSpecularLighting</code>.  Any prefix bound to the Kōtuku namespace can be used.</p>
 <list type="bullet">
 <li><code>xvg:features</code>: <code>all</code>, <code>none</code>, or a space-separated list of <code>dequantise</code>, <code>sharpen</code>, <code>cavity</code>, <code>detail</code>,
 <code>shadows</code>, <code>specular-aa</code>, <code>dequantise-wide</code> and <code>local-shadows</code>.  Sets <class name="LightingFX" field="Features">LightingFX.Features</class>.  The default is <code>all</code>,

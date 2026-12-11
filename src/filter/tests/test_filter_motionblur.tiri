@@ -145,7 +145,7 @@ end
 
 @Test function ZeroLengthIsAnExactIdentity()
    local scene <close>, filter = makeScene({ content=checker(4) })
-   local reference = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   local reference = filter.new('TransformFX', { sourceType=VSF_GRAPHIC })
    local original <close> = draw(scene)
    reference.free()
 
@@ -296,7 +296,7 @@ end
          Group.new('VectorRectangle', { x=16 + i, width=1, height=SIZE, fill=colour })
       end
    end })
-   local input = filter.new('OffsetFX', { x=16, y=0, width=3, height=SIZE })
+   local input = filter.new('TransformFX', { x=16, y=0, width=3, height=SIZE })
    local fx = filter.new('MotionBlurFX', { input=input, x=0, y=0, width=SIZE, height=SIZE, angle=90 })
    local expected = { '0,0,0,0', '255,0,0,255', '0,0,255,255', '255,0,0,255' }
 
@@ -573,7 +573,7 @@ end
             input = horizontalRamp(filter)
             input.{ x=8, y=8, width=32, height=32 }
          else
-            input = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=8, y=8, width=32, height=32 })
+            input = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, x=8, y=8, width=32, height=32 })
          end
          local fx = filter.new('MotionBlurFX', { input=input, x=0, y=0, width=SIZE, height=SIZE, length=10 })
          if mode is 'scalar' then filter.new('GradientMapFX', { input=fx }) end

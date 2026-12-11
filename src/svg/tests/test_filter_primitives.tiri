@@ -563,7 +563,7 @@ end
    local svg <close> = document('<feFlood flood-color="red"/><feOffset/><feOffset/>', nil, 64)
    local _, filter = check svg.scene.mtFindDef('f')
    local flood = obj.find(filter.children('FloodFX')[0])
-   local offset = obj.find(filter.children('OffsetFX')[0])
+   local offset = obj.find(filter.children('TransformFX')[0])
    offset.width = 8
 
    local initial <close> = draw(svg, 64)
@@ -1679,20 +1679,35 @@ end
    assert(exported.find('xvg:normalConvention="y-up"', 0, true), f'Standard elements must prefix: {exported}')
 end
 
--- Refraction of noise through the dome.  feOffset copies the map exactly but drops the flag that marks
--- xvg:feNormalMap results, so the copy is read as colour unless normalConvention is set.
+-- Refraction of noise through the dome.  feOffset preserves the normal-map flag.  A one-layer feMerge copies the
+-- pixels as colour, so its output needs an explicit normalConvention to be read as normals.
 
-function refraction(Map:str, Attribs:str, ColourSpace:str):obj
-   return draw(document(domeNormals() .. '<feOffset in="down" result="copy"/>' ..
+function refraction(Map:str, Attribs:str, ColourSpace:str, Transform:str):obj
+   local copy_input = Transform ? 'affine' : 'down'
+   return draw(document(domeNormals() .. '<feOffset in="down" result="offset"/>' .. (Transform ?? '') ..
+      f'<feMerge result="copy"><feMergeNode in="{copy_input}"/></feMerge>' ..
       '<feTurbulence baseFrequency=".15" seed="3" result="image"/>' ..
       f'<feDisplacementMap in="image" in2="{Map}" scale="10" xChannelSelector="R" yChannelSelector="G" ' ..
       f'{Attribs ?? ""}/>', DOME_CONTENT, 64, KOTUKU_NS, f'color-interpolation-filters="{ColourSpace ?? "sRGB"}"'),
       64)
 end
 
+@Test global function AffineTransformClearsTheNormalMapFlag()
+   for transform in values(array<str> { 'rotate(90 32 32)', 'translate(8 0) scale(0.75 1)' }) do
+      local stage = f'<xvg:feTransform in="down" transform="{transform}" result="affine"/>'
+      local automatic <close> = refraction('affine', nil, 'sRGB', stage)
+      local colour <close> = refraction('copy', nil, 'sRGB', stage)
+      local normal <close> = refraction('affine', 'xvg:normalConvention="y-down"', 'sRGB', stage)
+      assert(imageDifference(automatic, colour) is 0, f'{transform} must be read as an ordinary colour map')
+      assert(imageDifference(automatic, normal) > 0, f'{transform} must differ when explicitly read as normals')
+   end
+end
+
 @Test function DisplacementNormalConvention()
    for space in values(array<str> { 'sRGB', 'linearRGB' }) do
       local flagged <close> = refraction('down', nil, space)
+      local offset <close> = refraction('offset', nil, space)
+      assert(imageDifference(flagged, offset) is 0, f'feOffset must keep the normal-map flag in {space}')
       local colour <close> = refraction('copy', nil, space)
       assert(imageDifference(flagged, colour) > 0, f'An unflagged map must be read as colour by default in {space}')
       local down <close> = refraction('copy', 'xvg:normalConvention="y-down"', space)
@@ -2819,8 +2834,7 @@ end
    end
 end
 
--- A copied normal map is still recognised as one, unlike an feOffset copy, so the default displacement reads it as
--- normals.
+-- A tiled normal map keeps its metadata, so the default displacement reads it as normals.
 
 @Test function TileCarriesTheNormalMapFlag()
    for space in values(array<str> { 'sRGB', 'linearRGB' }) do
@@ -3219,7 +3233,7 @@ end
    assert(not effectXML(svg).find('resampleMethod'), 'Default feOffset should use standard SVG attributes')
 
    local _, filter = check svg.scene.mtFindDef('f')
-   local offset = obj.find(filter.children('OffsetFX')[0])
+   local offset = obj.find(filter.children('TransformFX')[0])
    offset.resampleMethod = VSM_BILINEAR
    local fractional <close> = draw(svg, 64)
    local p = mGfx.ReadRGBPixel(fractional, 28, 19)
@@ -7078,6 +7092,93 @@ end
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+
+global function transformEffect(SVG:obj!):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   local ids = filter.children('TransformFX')
+   if ids and (#ids > 0) then return obj.find(ids[0]) end
+end
+
+@Test global function TransformMatrixAndMapsRoundTrip()
+   local effects = [[
+      <feFlood flood-color="white" result="amount"/>
+      <xvg:feTransform in="SourceGraphic" xOffset="5" dy="+2" matrix="1,0.25 -0.5,1.25 4,-3"
+         transform="skewX(15)" originX="40%" originY="0%" edgeMode="wrap" resampleMethod="bilinear"
+         x="2" y="3" width="56" height="54" result="transformed">
+         <xvg:param name="dx" in="amount" min="0" max="12.5%"/>
+         <xvg:param target="scaleY" in="amount" min="1" max="1"/>
+      </xvg:feTransform>
+      <feOffset in="transformed" dx="1"/>]]
+   local svg <close> = percentileDocument(effects)
+   local fx = transformEffect(svg)
+   local matrix = fx.matrix
+   assert((matrix[0] is 1) and (matrix[1] is 0.25) and (matrix[2] is -0.5) and (matrix[3] is 1.25),
+      'Matrix must take precedence over the transform list')
+   assert((matrix[4] is 5) and (matrix[5] is 2), 'Explicit offsets must override the matrix translation')
+   assert((fx.originX is 0.4) and (fx.originY is 0), 'The pivot must retain its percentage units')
+   assert((fx.x is 2) and (fx.y is 3) and (fx.width is 56) and (fx.height is 54), 'Primitive subregion')
+   assert((fx.edgeMode is FEM_REPEAT) and (fx.resampleMethod is VSM_BILINEAR), 'Edge and resampling options')
+   local xml = effectXML(svg)
+   for fragment in values(array<str> { 'matrix="1 0.25 -0.5 1.25 5 2"', 'originX="40%"', 'originY="0%"',
+         'edgeMode="repeat"', 'resampleMethod="bilinear"', '<xvg:param target="xOffset" in="effect0"',
+         '<xvg:param target="scaleY" in="effect0"', '<feOffset in="effect1" dx="1" dy="0"' }) do
+      assert(xml.find(fragment, 0, true), f'Missing {fragment}: {xml}')
+   end
+   local original <close> = draw(svg, 64)
+   local loaded <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   local restored <close> = draw(loaded, 64)
+   assert(effectXML(loaded) is xml, 'The transform XML must survive export and reload')
+   assert(imageDifference(original, restored) is 0, 'The mapped render must survive export and reload')
+end
+
+@Test global function TransformInvalidAttributesAndDuplicateMapsKeepDefaults()
+   local invalid = array<str> {
+      'matrix="1 0 0 1 9" transform="translate(12) rotate(30 1)"',
+      'matrix="1 0 0 1 0 0 6" transform="scale(2) unknown(1)"',
+      'matrix="1 0 0 1 0 inf" transform="scale(2) skewX(1e999)"',
+      'matrix="1,0,,0,1,0,0" transform="translate(3),"',
+      'dx="5%" yOffset="inf" originX="4q" originY="NaN" edgeMode="wraparound" resampleMethod="cubic"'
+   }
+   for fields in values(invalid) do
+      local svg <close> = percentileDocument(f'<xvg:feTransform {fields}/>')
+      local fx = transformEffect(svg)
+      assert(fx.xmlDef is 'feOffset dx="0" dy="0"', f'Invalid fields must keep the defaults: {fx.xmlDef}')
+   end
+   local duplicate <close> = percentileDocument([[
+      <xvg:feTransform dx="3">
+         <xvg:param name="dx" in="SourceAlpha" min="0" max="2"/>
+         <xvg:param target="xOffset" in="SourceAlpha" min="0" max="4"/>
+      </xvg:feTransform>]])
+   local fx = transformEffect(duplicate)
+   assert(fx.acGetKey('xOffset') is ERR_Search, 'Duplicate target aliases must leave the constant in effect')
+   assert(fx.xmlDef is 'feOffset dx="3" dy="0"', 'Map rejection must preserve the base offset')
+end
+
+@Test global function TransformRequiresKotukuNamespaceAndComplianceNone()
+   local content = '<rect x="16" y="16" width="16" height="16" fill="lime" filter="url(#f)"/>'
+   local alternative <close> = percentileDocument('<t:feTransform xmlns:t="http://www.kotuku.dev/xmlns/svg" ' ..
+      'transform="translate(2 3) scale(2)" edgeMode="duplicate" resampleMethod="nearest"/>', content)
+   local fx = transformEffect(alternative)
+   assert(fx.xmlDef is 'xvg:feTransform matrix="2 0 0 2 2 3" edgeMode="clamp"',
+      f'The transform list and aliases must use canonical XML: {fx.xmlDef}')
+
+   local plain <close> = document('<feTransform matrix="2 0 0 2 0 0"/>', content, 64, nil)
+   assert(transformEffect(plain) is nil, 'An element in the SVG namespace must be ignored')
+   for mode in values(array<str> { 'svg1', 'svg2' }) do
+      local strict <close> = percentileDocument('<feOffset dx="3"/><xvg:feTransform matrix="2 0 0 2 0 0"/>',
+         content, f'xvg:compliance="{mode}"')
+      assert(effectXML(strict) is '<feOffset in="SourceGraphic" dx="3" dy="0"/>',
+         f'{mode} must retain feOffset and skip xvg:feTransform')
+      local original <close> = draw(strict, 64)
+      assert(mGfx.ReadRGBPixel(original, 17, 24).alpha is 0, f'{mode}: the original left edge must shift')
+      assert(mGfx.ReadRGBPixel(original, 33, 24).green is 255, f'{mode}: the translated rectangle must draw')
+      local reloaded <close> = obj.new('SVG', { statement=saveFilterDocument(strict) })
+      local restored <close> = draw(reloaded, 64)
+      assert(imageDifference(original, restored) is 0, f'{mode}: feOffset must render identically after export')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
 -- xvg:feChannel, declared global because of the 200-local limit.  The documents reuse PERCENTILE_SQUARE, an opaque
 -- lime square from 16 to 48 on a transparent background.
 
@@ -7692,7 +7793,7 @@ end
 @Test global function DropShadowStagesShareTheResolution()
    local svg <close> = document('<feDropShadow stdDeviation="3" dx="2" dy="2" xvg:resolutionScale="0.5"/>',
       RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
-   for stage in values(array<str> { 'BlurFX', 'OffsetFX', 'FloodFX', 'CompositeFX', 'MergeFX' }) do
+   for stage in values(array<str> { 'BlurFX', 'TransformFX', 'FloodFX', 'CompositeFX', 'MergeFX' }) do
       assert(scaledFX(svg, stage).resolutionScale is 0.5, f'The {stage} stage must run at the shadow resolution')
    end
    local bmp <close> = draw(svg, 64)

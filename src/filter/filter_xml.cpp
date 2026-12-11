@@ -153,12 +153,13 @@ void write_filter_xml_resampling(filter_xml_element &Element, VSM Method, VSM De
 }
 
 //********************************************************************************************************************
-// Writes the resampleMethod keyword used by Kotuku's own xvg:fe* elements.  These effects accept AUTO, NEIGHBOUR and
-// BILINEAR, the last being the default.
+// Writes the resampleMethod keyword used by Kotuku's xvg:fe* elements, omitting the effect's default.
 
-void write_filter_xml_resample_keyword(filter_xml_element &Element, VSM Method)
+void write_filter_xml_resample_keyword(filter_xml_element &Element, VSM Method, VSM Default)
 {
+   if (Method IS Default) return;
    if (Method IS VSM::AUTO) Element.attribute("resampleMethod", "auto");
    else if (Method IS VSM::NEIGHBOUR) Element.attribute("resampleMethod", "neighbour");
-   else if (Method != VSM::BILINEAR) Element.Valid = false;
+   else if (Method IS VSM::BILINEAR) Element.attribute("resampleMethod", "bilinear");
+   else Element.Valid = false;
 }

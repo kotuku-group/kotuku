@@ -301,7 +301,7 @@ end
 
 @Test function AnalyticSquareFold()
    local scene <close>, filter = makeScene()
-   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   filter.new('TransformFX', { sourceType=VSF_GRAPHIC })
    local ref = render(scene)
 
    local cases = array<table> {
@@ -369,7 +369,7 @@ end
 @Test function MinificationAntiAliasing()
    function minified(Method:num):table
       local scene <close>, filter = makeScene({ content=checker })
-      local tile = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=16, y=16, width=32, height=32 })
+      local tile = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, x=16, y=16, width=32, height=32 })
       filter.new('SymmetryFX', { input=tile, shape=SYM_SQUARE, cellWidth=16, sourceScale=0.25,
          edgeMode=FEM_REPEAT, resampleMethod=Method })
       return render(scene)
@@ -398,7 +398,7 @@ end
    local results = {}
    for edge in values(EDGES) do
       local scene <close>, filter = makeScene()
-      local tile = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=20, y=20, width=16, height=16 })
+      local tile = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, x=20, y=20, width=16, height=16 })
       filter.new('SymmetryFX', { input=tile, shape=SYM_SQUARE, cellWidth=32, originX=CENTRE, originY=CENTRE,
          sourceScale=0.25, edgeMode=edge })
       results[edge] = render(scene)
@@ -436,7 +436,7 @@ end
    for edge in values(array<int> { FEM_CLAMP, FEM_REPEAT, FEM_MIRROR }) do
       for shape in values(SHAPES) do
          local scene <close>, filter = makeScene({ transform='rotate(30 32 32)' })
-         local tile = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=16, y=16, width=32, height=32 })
+         local tile = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, x=16, y=16, width=32, height=32 })
          filter.new('SymmetryFX', { input=tile, shape=shape, cellWidth=24, sourceScale=0.5, edgeMode=edge })
          local p = render(scene)
          for y in {0 to SIZE} do
@@ -513,7 +513,7 @@ end
 
       local scene <close>, filter = makeScene()
       local fx = filter.new('SymmetryFX', fields)
-      local crop = filter.new('OffsetFX', { input=fx, x=0, y=0, width=width, height=height })
+      local crop = filter.new('TransformFX', { input=fx, x=0, y=0, width=width, height=height })
       filter.new('TileFX', { input=crop })
       local tiled = render(scene)
       for i in {0 to SIZE * SIZE} do
@@ -588,7 +588,7 @@ end
 
 @Test function XMLDefAndEffectXML()
    local scene <close>, filter = makeScene()
-   local source = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   local source = filter.new('TransformFX', { sourceType=VSF_GRAPHIC })
    local fx = filter.new('SymmetryFX', { input=source, shape=SYM_RHOMBUS, cellWidth=20, cellHeight='50%',
       originX='10%', originY=4, sourceCX='30%', sourceCY=12, sourceScale=2, angle=45, edgeMode=FEM_MIRROR,
       resampleMethod=VSM_NEIGHBOUR })
