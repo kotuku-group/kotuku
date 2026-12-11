@@ -1,0 +1,288 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>IsoLineFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Draws vector contour lines and filled iso-bands from a scalar field.</comment>
+    <version>1</version>
+    <id>59c96d49</id>
+    <idstring>ISOLINEFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>IsoLineFX traces the scalar field in <class name="FilterEffect" field="Input">FilterEffect.Input</class> at one or more levels and draws the resulting contours as anti-aliased vector geometry.  Unlike a threshold ramp from <class name="GradientMapFX">GradientMapFX</class>, whose bands grow thin where the field is steep and wide where it is flat, the contour lines drawn by IsoLineFX keep a constant width, can be dashed and can be filled as clean, nested regions.</p>
+<p>The input is normally a floating-point scalar field, such as the output of <class name="ContourFX">ContourFX</class>, <class name="TurbulenceFX">TurbulenceFX</class> or <class name="MathFX">MathFX</class> in a scalar output mode.  For a colour input, <fl>Channel</fl> selects the component that supplies the field.</p>
+<p>Levels are listed explicitly in <fl>Levels</fl>, or are generated as <fl>Count</fl> evenly spaced values between <fl>LevelMin</fl> and <fl>LevelMax</fl>.  <fl>Mode</fl> selects whether each level is stroked as a contour line, filled as the region where the field is at or above the level, or both.  Contour lines are drawn with <fl>StrokeWidth</fl>, <fl>DashArray</fl>, <fl>LineCap</fl> and <fl>LineJoin</fl>, which are measured in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>.  Colours can be fixed with <fl>StrokeColour</fl> and <fl>FillColour</fl>, or vary by level through <fl>ColourMap</fl> or <fl>Stops</fl>.  The result is drawn over <fl>BackgroundColour</fl>.</p>
+<p>Contours are traced with Marching Squares on the pixel centres of the field, with saddle points resolved by the asymptotic decider. <fl>Tolerance</fl> controls polyline simplification, and positive <fl>Smoothness</fl> fits cubic Bezier curves before they are drawn. The whole field is traced on every draw, so contours, fills and dash patterns do not move between partial redraws.</p></description>
+    <source>
+      <file path="classes/">filter_isoline.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Render the contours of the input to the effect's result.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>BackgroundColour</name>
+      <comment>The colour beneath the contours.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>struct FRGB</type>
+      <description>
+<p>The primitive subregion is filled with this colour before any level is drawn.  The colour is straight sRGB with components from 0 to 1, and defaults to transparent.  Components are clamped to that range, and non-finite values are rejected with <code>ERR::InvalidValue</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Channel</name>
+      <comment>Selects the component of a colour input that supplies the field.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<p>The default is <code>LUMINANCE</code>, which is computed in linear light.  The red, green and blue channels are read as stored, in the range 0 to 1.  This field is ignored for floating-point inputs.</p>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>ColourMap</name>
+      <comment>Colours each level from a pre-defined colour ramp.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Each level selects a colour from the named colourmap by its position between the lowest and highest active levels.  A single level uses the middle of the ramp, or its position between <fl>LevelMin</fl> and <fl>LevelMax</fl> if they differ.</p>
+<p>In <code>STROKE</code> mode the ramp colours the lines.  In <code>FILL</code> and <code>BOTH</code> modes it colours the filled regions, and lines are drawn in <fl>StrokeColour</fl>.  Setting a colourmap replaces custom <fl>Stops</fl>.  Set an empty string to clear the ramp.  Unknown names fail with <code>ERR::NotFound</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Count</name>
+      <comment>The number of levels generated when <fl>Levels</fl> is empty.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <range min="1" minInclusive="1" max="256" maxInclusive="1">[1,256]</range>
+      <description>
+<p>The levels are placed at the centres of <code>Count</code> equal divisions of the range from <fl>LevelMin</fl> to <fl>LevelMax</fl>, so that the level <code>i</code> is <code>LevelMin + (i + 0.5) / Count * (LevelMax - LevelMin)</code>.  The default is 5.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>DashArray</name>
+      <comment>Alternating dash and gap lengths for contour lines.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE []</type>
+      <description>
+<p>The lengths are measured in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class> along each contour, as for a stroked vector.  An array with an odd number of values is repeated to form an even pattern.  An empty array, or one whose values are all zero, draws solid lines.  Values must be finite and non-negative, and the pattern must fit within 32 entries after repetition: even arrays may contain up to 32 values, and odd arrays up to 15.</p>
+<p>Each contour starts at the beginning of the pattern, offset by <fl>DashOffset</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>DashOffset</name>
+      <comment>The distance into the <fl>DashArray</fl> pattern at which each contour starts.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The offset is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and a percentage refers to the normalised diagonal of the filter region.  A negative offset shifts the pattern in the opposite direction.  The default is 0.  Non-finite values are rejected with <code>ERR::InvalidValue</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FillColour</name>
+      <comment>The colour of filled regions when no colour ramp is set.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>struct FRGB</type>
+      <description>
+<p>In <code>FILL</code> and <code>BOTH</code> modes, the region where the field is at or above each level is filled with this colour, unless <fl>ColourMap</fl> or <fl>Stops</fl> is set.  The regions are nested, so a translucent colour builds up towards higher levels.  The colour is straight sRGB with components from 0 to 1, and defaults to transparent.  Components are clamped to that range, and non-finite values are rejected with <code>ERR::InvalidValue</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>LevelMax</name>
+      <comment>The upper bound of the levels generated by <fl>Count</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The default is 1.  Non-finite values are rejected with <code>ERR::InvalidValue</code>.  If <fl>Levels</fl> is empty and <fl>Count</fl> is greater than 1, a draw fails with <code>ERR::InvalidValue</code> when LevelMax equals <fl>LevelMin</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>LevelMin</name>
+      <comment>The lower bound of the levels generated by <fl>Count</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The default is 0.  Non-finite values are rejected with <code>ERR::InvalidValue</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Levels</name>
+      <comment>The field values at which contours are traced.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE []</type>
+      <description>
+<p>Up to 256 finite values are accepted.  Strokes are drawn in the order given, and fills from the lowest level to the highest.  When the array is empty, <fl>Count</fl> levels are generated between <fl>LevelMin</fl> and <fl>LevelMax</fl>.  The default is an empty array.  Non-finite values fail with <code>ERR::InvalidValue</code>, and longer arrays fail with <code>ERR::OutOfRange</code>.</p>
+<p>A pixel is inside the region of a level if its value is at or above the level.  Contours pass between pixel centres, with positions interpolated linearly from the field values.  Pixels outside the input's region, and NaN or infinite values, are treated as missing: lines stop at them and filled regions are closed against them.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>LineCap</name>
+      <comment>The cap style at the ends of open contour lines and dashes.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="VLC">VLC</type>
+      <description>
+<p>The default is <code>ROUND</code>.  <code>BUTT</code> and <code>SQUARE</code> are also supported.</p>
+<types lookup="VLC"/>
+      </description>
+    </field>
+
+    <field>
+      <name>LineJoin</name>
+      <comment>The join style at the vertices of contour lines.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="VLJ">VLJ</type>
+      <description>
+<p>The default is <code>ROUND</code>.  <code>MITER</code>, <code>MITER_SMART</code>, <code>BEVEL</code> and <code>MITER_ROUND</code> are also supported.</p>
+<types lookup="VLJ"/>
+      </description>
+    </field>
+
+    <field>
+      <name>MiterLimit</name>
+      <comment>Limits the length of miter joins.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="1" minInclusive="1">[1,)</range>
+      <description>
+<p>The ratio of the miter length to the line width at which a miter join is replaced by the fallback of <fl>LineJoin</fl>.  The default is 4.  Values below 1 fail with <code>ERR::OutOfRange</code>, and non-finite values with <code>ERR::InvalidValue</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Mode</name>
+      <comment>Selects whether levels are stroked, filled or both.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="ILM">ILM</type>
+      <description>
+<p><code>STROKE</code>, the default, draws a contour line at each level.  <code>FILL</code> fills the region where the field is at or above each level, from the lowest level to the highest, so that each band between two levels shows the colour of the lower one.  <code>BOTH</code> fills the regions and then strokes the lines on top.</p>
+<types lookup="ILM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Smoothness</name>
+      <comment>Fits contours with cubic Bezier curves.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
+      <description>
+<p>Zero draws simplified polylines. Positive values fit cubic Bezier curves, with an error budget in render pixels of <code>max(Tolerance, 0.05) * (1 + 3 * Smoothness)</code>. Higher values allow fewer curves with a looser fit. Turns over 60 degrees remain sharp, and smooth closed loops have matching first derivatives at their seam. Fitting uses the traced vertices before Douglas-Peucker simplification.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Stops</name>
+      <comment>Colours each level from a custom colour ramp.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>kt::vector&lt;GradientStop&gt;</type>
+      <description>
+<p>The stops define a gradient that is sampled as described for <fl>ColourMap</fl>.  At least two stops are required, or the setter fails with <code>ERR::InvalidValue</code>.  Setting stops replaces any named <fl>ColourMap</fl>.  Set an empty array to clear the ramp.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>StrokeColour</name>
+      <comment>The colour of contour lines.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>struct FRGB</type>
+      <description>
+<p>Lines are drawn in this colour unless the mode is <code>STROKE</code> and <fl>ColourMap</fl> or <fl>Stops</fl> is set.  The colour is straight sRGB with components from 0 to 1, and defaults to opaque black.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>StrokeWidth</name>
+      <comment>The width of contour lines.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The width is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class> and is transformed with the client, so that lines match a stroked vector of the same width.  A percentage refers to the normalised diagonal of the filter region.  The default is 1, and 0 draws no lines.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Tolerance</name>
+      <comment>The simplification tolerance of contours, in render pixels.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>When <fl>Smoothness</fl> is zero, Douglas-Peucker simplification keeps every traced vertex within this tolerance of the polyline.  Zero removes only collinear vertices.  Positive <fl>Smoothness</fl> uses this value as the base of its cubic fitting error budget.  Smaller values follow the field more closely at the cost of more vertices or curves.  The default is 0.25.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>The element is <code>xvg:feIsoLine</code>, with unprefixed attributes named after the fields.  Fields at their default values are omitted.  A colour ramp is written as a <code>colormap</code> attribute or as child <code>stop</code> elements.  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> to include the <code>in</code> reference.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="ILM" comment="Rendering modes for IsoLineFX.">
+      <const name="BOTH">Fill the regions of each level, then stroke the contour lines on top.</const>
+      <const name="FILL">Fill the regions at or above each level, painting higher levels over lower levels.</const>
+      <const name="STROKE">Stroke a contour line at each level.  This is the default.</const>
+    </constants>
+
+    <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
+      <const name="ALPHA">The alpha channel.</const>
+      <const name="BLUE">The blue channel.</const>
+      <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
+      <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
+      <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+    <constants lookup="VLC" comment="Line-cap options.">
+      <const name="BUTT">The default.  The line is sharply squared off at its exact end point.</const>
+      <const name="INHERIT">The cap type is inherited from the parent (defaults to butt if unspecified).</const>
+      <const name="ROUND">The line cap is a half-circle and the line's end-point forms the center point.</const>
+      <const name="SQUARE">Similar to butt, the line is sharply squared off but will extend past the end point by <code>StrokeWidth / 2</code>.</const>
+    </constants>
+
+    <constants lookup="VLJ" comment="Options for the look of line joins.">
+      <const name="BEVEL">The join is blunted, eliminating overly sharp edges.</const>
+      <const name="INHERIT">Inherit the join option from the parent.</const>
+      <const name="MITER">The default.  A sharp corner is used to join path segments.  The corner is formed by extending the outer edges of the stroke at the tangents of the path segments until they intersect. If the ‘stroke-miterlimit’ is exceeded, the line join falls back to BEVEL.</const>
+      <const name="MITER_ROUND">Default to <code>MITER</code>, but switch to <code>ROUND</code> if the miter limit is exceeded.</const>
+      <const name="MITER_SMART">An alternative form of MITER that extends beyond the intersection point, similarly to the miter-clip SVG rules.</const>
+      <const name="ROUND">The join is rounded.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

@@ -133,6 +133,7 @@ static uint32_t svg_tag_hash(const XTag &Tag) noexcept
          case SVF_feFractalNoise: return SVF_kotuku_feFractalNoise;
          case SVF_feGradientMap:  return SVF_kotuku_feGradientMap;
          case SVF_feHalftone:     return SVF_kotuku_feHalftone;
+         case SVF_feIsoLine:      return SVF_kotuku_feIsoLine;
          case SVF_feMath:         return SVF_kotuku_feMath;
          case SVF_feLookup:       return SVF_kotuku_feLookup;
          case SVF_feMotionBlur:   return SVF_kotuku_feMotionBlur;

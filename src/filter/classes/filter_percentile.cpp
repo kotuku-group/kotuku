@@ -50,6 +50,7 @@ SVG documents can use the effect with the `xvg:fePercentile` element.  Refer to 
 Future work
 
 - Exact sliding radix selection for fast large-radius `LUMINANCE` and `SCALAR_F32` filtering.
+
 - Optional weighted or circular-antialiased rank kernels (fractional radii) if smooth radius animation without
   integer stepping is needed.
 

@@ -774,6 +774,35 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~obj(FilterEffect) FeedbackSource
   ]])
 
+  enums('ILM', { type='int', start=0, comment='Rendering modes for IsoLineFX.' },
+    'STROKE: Stroke a contour line at each level.  This is the default.',
+    'FILL: Fill the regions at or above each level, painting higher levels over lower levels.',
+    'BOTH: Fill the regions of each level, then stroke the contour lines on top.')
+
+  klass('IsoLineFX', {
+    base='FilterEffect', src='classes/filter_isoline.cpp', output='classes/filter_isoline_def.c',
+    comment='Vectorised scalar-field isoline and iso-band filter support class.', extended=true,
+    references={ 'ILM', 'MCH', 'VLC', 'VLJ' }
+  }, [[
+    ~vector(struct(GradientStop)) Stops # Custom colour stops mapped across the levels.
+    ~unit StrokeWidth              # Width of contour lines in primitive units.  Defaults to 1.
+    ~unit DashOffset               # Initial distance into the DashArray pattern.
+    ~double LevelMin               # Lower bound for generated levels.  Defaults to 0.
+    ~double LevelMax               # Upper bound for generated levels.  Defaults to 1.
+    ~double MiterLimit             # Miter join limit, at least 1.  Defaults to 4.
+    ~double Tolerance              # Simplification tolerance in render pixels.  Defaults to 0.25.
+    ~double Smoothness             # Reserved curve smoothing factor from 0 to 1.
+    ~struct(FRGB) StrokeColour     # Straight sRGB colour of contour lines.  Defaults to opaque black.
+    ~struct(FRGB) FillColour       # Straight sRGB colour of filled regions.  Defaults to transparent.
+    ~struct(FRGB) BackgroundColour # Straight sRGB colour beneath the contours.  Defaults to transparent.
+    ~int Count                     # Number of generated levels, from 1 to 256.  Defaults to 5.
+    ~int(ILM) Mode                 # Stroke, fill or both.
+    ~int(MCH) Channel              # Channel that supplies the field from a colour input.
+    ~int(VLC) LineCap              # Cap style of open contour lines and dashes.
+    ~int(VLJ) LineJoin             # Join style at contour vertices.
+    ~string XMLDef                 # XML description of the xvg:feIsoLine primitive.
+  ]])
+
   klass('FloodFX', {
     base='FilterEffect', src='classes/filter_flood.cpp', output='classes/filter_flood_def.c',
     comment='Flood filter support class.', extended=true
@@ -1132,7 +1161,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
 
   methods('VectorFilter', 'VF', {
     { id=1, name='RenderTo' },
-    { id=2, name='Evaluate' }
+    { id=2, name='Evaluate' },
+    { id=3, name='ExtractPaths' }
   })
 
   klass('VectorFilter', { src='classes/filter_class.cpp', output='classes/filter_def.c', extended=true }, [[

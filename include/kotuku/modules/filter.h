@@ -26,6 +26,7 @@ class objCustomFX;
 class objContourFX;
 class objEdgeFX;
 class objFeedbackFX;
+class objIsoLineFX;
 class objFloodFX;
 class objFlowFX;
 class objGradientMapFX;
@@ -820,6 +821,15 @@ enum class CNU : int {
    NIL = 0,
    PIXELS = 0,
    NORMALISED = 1,
+};
+
+// Rendering modes for IsoLineFX.
+
+enum class ILM : int {
+   NIL = 0,
+   STROKE = 0,
+   FILL = 1,
+   BOTH = 2,
 };
 
 // FilterEffect class definition
@@ -3559,6 +3569,230 @@ class objFeedbackFX : public objFilterEffect {
    inline ERR setPaused(const int Value) noexcept {
       auto field = &this->Class->Dictionary[27];
       return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+};
+
+// IsoLineFX class definition
+
+#define VER_ISOLINEFX (1.000000)
+
+class objIsoLineFX : public objFilterEffect {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::ISOLINEFX;
+   static constexpr CSTRING CLASS_NAME = "IsoLineFX";
+
+   using create = kt::Create<objIsoLineFX>;
+   objIsoLineFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR draw() noexcept { return Action(AC::Draw, this, nullptr); }
+   inline ERR drawArea(int X, int Y, int Width, int Height) noexcept {
+      struct acDraw args = { X, Y, Width, Height };
+      return Action(AC::Draw, this, &args);
+   }
+   inline ERR init() noexcept { return InitObject(this); }
+
+   // Customised field getting
+
+   inline ERR getStops(std::span<GradientStop> &Value) noexcept {
+      auto ktv = (kt::vector<GradientStop> *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32);
+      Value = std::span<GradientStop>(ktv->data(), ktv->size());
+      return ERR::Okay;
+   }
+
+   inline ERR getStrokeWidth(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 56));
+      return ERR::Okay;
+   }
+
+   inline ERR getDashOffset(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 72));
+      return ERR::Okay;
+   }
+
+   inline ERR getLevelMin(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 88));
+      return ERR::Okay;
+   }
+
+   inline ERR getLevelMax(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 96));
+      return ERR::Okay;
+   }
+
+   inline ERR getMiterLimit(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 104));
+      return ERR::Okay;
+   }
+
+   inline ERR getTolerance(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 112));
+      return ERR::Okay;
+   }
+
+   inline ERR getSmoothness(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 120));
+      return ERR::Okay;
+   }
+
+   inline ERR getStrokeColour(struct FRGB * &Value) noexcept {
+      Value = ((struct FRGB *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 128));
+      return ERR::Okay;
+   }
+
+   inline ERR getFillColour(struct FRGB * &Value) noexcept {
+      Value = ((struct FRGB *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 144));
+      return ERR::Okay;
+   }
+
+   inline ERR getBackgroundColour(struct FRGB * &Value) noexcept {
+      Value = ((struct FRGB *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 160));
+      return ERR::Okay;
+   }
+
+   inline ERR getCount(int &Value) noexcept {
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 176));
+      return ERR::Okay;
+   }
+
+   inline ERR getMode(ILM &Value) noexcept {
+      Value = *((ILM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 180));
+      return ERR::Okay;
+   }
+
+   inline ERR getChannel(MCH &Value) noexcept {
+      Value = *((MCH *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 184));
+      return ERR::Okay;
+   }
+
+   inline ERR getLineCap(VLC &Value) noexcept {
+      Value = *((VLC *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 188));
+      return ERR::Okay;
+   }
+
+   inline ERR getLineJoin(VLJ &Value) noexcept {
+      Value = *((VLJ *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 192));
+      return ERR::Okay;
+   }
+
+   inline ERR getXMLDef(std::string &Value) noexcept {
+      auto field = &this->Class->Dictionary[7];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getColourMap(std::string_view &Value) noexcept {
+      Value = *((std::string *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
+      return ERR::Okay;
+   }
+
+   inline ERR getLevels(std::span<double> &Value) noexcept {
+      auto field = &this->Class->Dictionary[30];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getDashArray(std::span<double> &Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->GetValue(this, &Value);
+   }
+
+
+   // Customised field setting
+
+   inline ERR setStops(const std::span<const GradientStop> Value) noexcept {
+      auto field = &this->Class->Dictionary[37];
+      return field->WriteValue(this, field, 0x00001310, &Value);
+   }
+
+   inline ERR setStrokeWidth(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[29];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setDashOffset(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setLevelMin(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setLevelMax(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[38];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setMiterLimit(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setTolerance(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[32];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setSmoothness(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[34];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setStrokeColour(const struct FRGB & Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->WriteValue(this, field, FD_STRUCT, &Value);
+   }
+
+   inline ERR setFillColour(const struct FRGB & Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, FD_STRUCT, &Value);
+   }
+
+   inline ERR setBackgroundColour(const struct FRGB & Value) noexcept {
+      auto field = &this->Class->Dictionary[35];
+      return field->WriteValue(this, field, FD_STRUCT, &Value);
+   }
+
+   inline ERR setCount(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setMode(const ILM Value) noexcept {
+      auto field = &this->Class->Dictionary[31];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setChannel(const MCH Value) noexcept {
+      auto field = &this->Class->Dictionary[36];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setLineCap(const VLC Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setLineJoin(const VLJ Value) noexcept {
+      auto field = &this->Class->Dictionary[33];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setColourMap(const std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
+      return field->WriteValue(this, field, 0x00804300, &Value);
+   }
+
+   inline ERR setLevels(std::span<const double> Value) noexcept {
+      auto field = &this->Class->Dictionary[30];
+      return field->WriteValue(this, field, 0x80101308, &Value);
+   }
+
+   inline ERR setDashArray(std::span<const double> Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, 0x80101308, &Value);
    }
 
 };
@@ -8152,6 +8386,7 @@ class objFilterCurve : public Object {
 namespace vf {
 struct RenderTo { objBitmap *Target; objBitmap *Source; static const AC id = AC(-1); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
 struct Evaluate { int Width; int Height; objBitmap *Source; std::span<float> Samples; static const AC id = AC(-2); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+struct ExtractPaths { int Width; int Height; objBitmap *Source; objVector *Target; std::span<const double> Levels; double Tolerance; double Smoothness; static const AC id = AC(-3); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
 
 } // namespace
 
@@ -8196,6 +8431,10 @@ class objVectorFilter : public Object {
    inline ERR evaluate(int Width, int Height, objBitmap * Source, std::span<float> Samples) noexcept {
       struct vf::Evaluate args = { Width, Height, Source, Samples };
       return Action(AC(-2), this, &args);
+   }
+   inline ERR extractPaths(int Width, int Height, objBitmap * Source, objVector * Target, std::span<const double> Levels, double Tolerance, double Smoothness) noexcept {
+      struct vf::ExtractPaths args = { Width, Height, Source, Target, Levels, Tolerance, Smoothness };
+      return Action(AC(-3), this, &args);
    }
 
    // Customised field getting

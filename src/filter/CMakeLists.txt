@@ -57,6 +57,7 @@ set (filter_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_gradientmap.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_halftone.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_image.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_isoline.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_lighting.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_lookup.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_math.cpp"
@@ -80,6 +81,7 @@ if (UNIT_TESTS)
    list (APPEND filter_sources
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_cellular.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_contour.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_marching_squares.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_derivatives.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_gabor.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_sampling.cpp"
@@ -123,6 +125,7 @@ flute_test(filter_gabor "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_gabor.tir
 flute_test(filter_cellular "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_cellular.tiri" LABELS suite_graphics)
 flute_test(filter_cellstructure "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_cellstructure.tiri" LABELS suite_graphics)
 flute_test(filter_contour "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_contour.tiri" LABELS suite_graphics)
+flute_test(filter_extract_paths "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_extract_paths.tiri" LABELS suite_graphics)
 flute_test(filter_turbulence "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_turbulence.tiri" LABELS suite_graphics)
 flute_test(filter_numeric "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_numeric.tiri" LABELS suite_graphics)
 flute_test(filter_parameters "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_parameters.tiri" LABELS suite_graphics)
@@ -150,6 +153,7 @@ flute_test(filter_lighting "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_lighti
 flute_test(filter_pipeline "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_pipeline.tiri" LABELS suite_graphics)
 flute_test(filter_offscene "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_offscene.tiri" LABELS suite_graphics)
 flute_test(filter_feedback "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_feedback.tiri" LABELS suite_graphics)
+flute_test(filter_isoline "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_isoline.tiri" LABELS suite_graphics)
 flute_test(filter_resolution "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_resolution.tiri" LABELS suite_graphics)
 if (UNIT_TESTS)
    flute_test(filter_cache "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_cache.tiri" LABELS suite_graphics)

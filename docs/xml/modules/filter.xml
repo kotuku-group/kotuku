@@ -34,6 +34,7 @@
       <class>GradientMapFX</class>
       <class>HalftoneFX</class>
       <class>ImageFX</class>
+      <class>IsoLineFX</class>
       <class>LightingFX</class>
       <class>LookupFX</class>
       <class>MathFX</class>

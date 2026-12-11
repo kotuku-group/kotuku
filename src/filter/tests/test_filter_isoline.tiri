@@ -1,0 +1,643 @@
+-- IsoLineFX contour lines and iso-bands: field validation, stroke geometry, dashes, fills and colour ramps, colour
+-- inputs, draw-time errors, compliance, step caching and clip invariance.
+
+   include 'vector', 'filter'
+   module display as mGfx
+   module vector as mVec
+
+SIZE <const> = 64
+CENTRE <const> = 32
+RADIUS <const> = 14
+
+function fixture(Compliance:num):<obj, obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=Compliance ?? VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   return scene, filter, root
+end
+
+-- A linear field equal to the normalised X position, so that the contour of level L is the vertical line at
+-- x = SIZE * L.
+
+function positionField(Filter:obj):obj
+   local position = Filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   return Filter.new('MathFX', { input=position, operator=MTH_VEC_X, outputMode=FOM_SCALAR })
+end
+
+-- A white disc of RADIUS at the centre, rendered by the scene so that its edge is anti-aliased.
+
+function disc():obj
+   local scene <close>, _, root = fixture()
+   root.new('VectorEllipse', { cx=CENTRE, cy=CENTRE, radius=RADIUS, fill='white' })
+   local image = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL,
+      blendMode=BLM_NONE })
+   image.bkgdIndex = 0
+   check image.acClear()
+   scene.bitmap = image
+   check scene.acDraw()
+   scene.bitmap = nil
+   return image
+end
+
+-- A bitmap whose red channel rises by 4 per column, on an opaque background.
+
+function redRamp():obj
+   local image = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL,
+      blendMode=BLM_NONE })
+   for x in {0 to SIZE} do
+      local _, colour = image.mtGetColour(x * 4, 0, 0, 255)
+      check image.mtDrawRectangle(x, 0, 1, SIZE, colour, BAF_FILL)
+   end
+   return image
+end
+
+function evaluate(Filter:obj, Source:obj):array<float>
+   local pixels = array<float, (SIZE * SIZE * 4)>
+   check Filter.mtEvaluate(SIZE, SIZE, Source, pixels)
+   return pixels
+end
+
+function alpha(Pixels:array<float>, X:num, Y:num):num
+   return Pixels[(Y * SIZE + X) * 4 + 3]
+end
+
+function rgba(Pixels:array<float>, X:num, Y:num):str
+   local o = (Y * SIZE + X) * 4
+   local function byte(Value:num):num return math.floor(Value * 255 + 0.5) end
+   return f'{byte(Pixels[o])},{byte(Pixels[o + 1])},{byte(Pixels[o + 2])},{byte(Pixels[o + 3])}'
+end
+
+function stop(Offset:num, R:num, G:num, B:num):struct<GradientStop>
+   local s = struct<GradientStop>
+   s.offset = Offset
+   s.rgb.red = R
+   s.rgb.green = G
+   s.rgb.blue = B
+   s.rgb.alpha = 1
+   return s
+end
+
+-- Read the test-only Draw counter without subscribing, so that the effect remains eligible for caching.
+
+function drawCount(Effect:obj):num
+   local error, count = Effect.acGetKey('@test-draw-count')
+   if error is ERR_NoSupport then return nil end
+   check error
+   return assert(tonumber(count), 'Invalid test draw count')
+end
+
+function packed(Bitmap:obj, X:num, Y:num):num
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return (p.alpha << 24) | (p.red << 16) | (p.green << 8) | p.blue
+end
+
+function drawPage(Scene:obj):obj
+   local bitmap = obj.new('Bitmap', { width=Scene.pageWidth, height=Scene.pageHeight, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = fixture()
+   local fx = filter.new('IsoLineFX', {})
+   assert(fx.mode is ILM_STROKE and fx.count is 5 and fx.levelMin is 0 and fx.levelMax is 1, 'Default levels')
+   assert(fx.strokeWidth is 1 and fx.dashOffset is 0 and fx.miterLimit is 4 and fx.tolerance is 0.25 and
+      fx.smoothness is 0, 'Default stroke settings')
+   assert(fx.lineCap is VLC_ROUND and fx.lineJoin is VLJ_ROUND and fx.channel is MCH_LUMINANCE,
+      'Default cap, join and channel')
+   assert(#fx.levels is 0 and #fx.dashArray is 0 and #fx.stops is 0, 'No explicit levels, dashes or stops')
+   local stroke = fx.strokeColour
+   assert(stroke.red is 0 and stroke.green is 0 and stroke.blue is 0 and stroke.alpha is 1, 'Opaque black lines')
+   assert(fx.fillColour.alpha is 0 and fx.backgroundColour.alpha is 0, 'Transparent fill and background')
+   assert(fx.xmlDef is 'xvg:feIsoLine', f'A default effect has no attributes, got {fx.xmlDef}')
+
+   for _, case in ipairs({
+      { 'count', 0, ERR_OutOfRange }, { 'count', 257, ERR_OutOfRange },
+      { 'strokeWidth', -1, ERR_OutOfRange }, { 'strokeWidth', 1 / 0, ERR_InvalidValue },
+      { 'dashOffset', 0 / 0, ERR_InvalidValue },
+      { 'levelMin', 1 / 0, ERR_InvalidValue }, { 'levelMax', 0 / 0, ERR_InvalidValue },
+      { 'miterLimit', 0.5, ERR_OutOfRange }, { 'miterLimit', 1 / 0, ERR_InvalidValue },
+      { 'tolerance', -0.1, ERR_OutOfRange }, { 'tolerance', 0 / 0, ERR_InvalidValue },
+      { 'smoothness', -0.1, ERR_OutOfRange }, { 'smoothness', 1.5, ERR_OutOfRange },
+      { 'smoothness', 0 / 0, ERR_InvalidValue },
+      { 'mode', 3, ERR_OutOfRange }, { 'channel', 5, ERR_OutOfRange },
+      { 'lineCap', VLC_INHERIT, ERR_OutOfRange }, { 'lineJoin', VLJ_INHERIT, ERR_OutOfRange },
+      { 'colourMap', 'cmap:nothing', ERR_NotFound }
+   }) do
+      local name, value, expected = case[0], case[1], case[2]
+      local error = fx.set(name, value)
+      assert(error is expected, f'{name}={value} should fail with {expected}, got {error}')
+   end
+
+   for _, case in ipairs({
+      { 'levels', array<double> { 0, 1 / 0 }, ERR_InvalidValue },
+      { 'dashArray', array<double> { 2, -1 }, ERR_OutOfRange },
+      { 'dashArray', array<double> { 0 / 0 }, ERR_InvalidValue },
+      { 'stops', array<struct<GradientStop>> { stop(0, 1, 0, 0) }, ERR_InvalidValue },
+      { 'levels', array<double, 257>, ERR_OutOfRange },
+      { 'dashArray', array<double, 65>, ERR_OutOfRange }
+   }) do
+      local name, value, expected = case[0], case[1], case[2]
+      try
+         fx[name] = value
+         assert(false, f'{name} must be rejected')
+      except e
+         assert(e.code is expected, f'{name} must fail with {expected}, got {e.code}')
+      end
+   end
+
+   assert(fx.count is 5 and #fx.levels is 0 and #fx.dashArray is 0 and fx.strokeWidth is 1,
+      'Rejected values keep the previous settings')
+
+   fx.{ levels=array<double> { -1, 0.5 }, count=3, levelMin=-2, levelMax=2, mode=ILM_BOTH, strokeWidth='2%',
+      strokeColour='1,0,0,1', fillColour='0,0,1,0.5', backgroundColour='0,1,0,1', dashArray=array<double> { 3, 1 },
+      dashOffset=2, lineCap=VLC_BUTT, lineJoin=VLJ_MITER_SMART, miterLimit=6, tolerance=0.5, smoothness=0.25,
+      channel=MCH_RED, colourMap='cmap:viridis' }
+   local xml = fx.xmlDef
+   for _, part in ipairs({ 'levels="-1 0.5"', 'count="3"', 'levelMin="-2"', 'levelMax="2"', 'mode="both"',
+      'strokeWidth="2%"', 'strokeColor="', 'fillColor="', 'backgroundColor="', 'dashArray="3 1"', 'dashOffset="2"',
+      'lineCap="butt"', 'lineJoin="miter-smart"', 'miterLimit="6"', 'tolerance="0.5"', 'smoothness="0.25"',
+      'channel="R"', 'colormap="cmap:viridis"' }) do
+      assert(xml.find(part), f'XMLDef should contain {part}: {xml}')
+   end
+   assert(#fx.levels is 2 and fx.levels[0] is -1 and fx.levels[1] is 0.5, 'Levels read back')
+end
+
+-- On a linear field, a line of width W is centred on x = 32 and is exactly W pixels wide on every row, reaching
+-- the top and bottom edges of the region.
+
+@Test function LinesHaveAConstantWidthToTheEdge()
+   local scene <close>, filter = fixture()
+   local iso = filter.new('IsoLineFX', { input=positionField(filter), levels=array<double> { 0.5 }, strokeWidth=2,
+      lineCap=VLC_BUTT })
+   for _, width in ipairs({ 2, 4 }) do
+      iso.strokeWidth = width
+      local pixels = evaluate(filter)
+      local half = width / 2
+      for y in {0 to SIZE} do
+         for x in {CENTRE - half - 2 to CENTRE + half + 2} do
+            local inside = (x >= CENTRE - half) and (x < CENTRE + half)
+            local a = alpha(pixels, x, y)
+            assert(math.abs(a - (inside ? 1 : 0)) < 0.01, f'Width {width}: alpha at ({x}, {y}) is {a}')
+         end
+      end
+      assert(rgba(pixels, CENTRE, 10) is '0,0,0,255', f'Lines default to opaque black: {rgba(pixels, CENTRE, 10)}')
+   end
+
+   iso.strokeWidth = 0
+   local pixels = evaluate(filter)
+   for x in {0 to SIZE} do assert(alpha(pixels, x, 20) is 0, 'A zero width draws no lines') end
+end
+
+-- Lines follow the contours of a signed distance field: the outline of the disc and an offset of 8 pixels.
+
+@Test function LinesFollowTheDistanceField()
+   local scene <close>, filter = fixture()
+   local field = filter.new('ContourFX', { sourceType=VSF_ALPHA, range=24 })
+   filter.new('IsoLineFX', { input=field, levels=array<double> { 0, 8 }, strokeWidth=2 })
+   local source <close> = disc()
+   local pixels = evaluate(filter, source)
+   for step in {0 to 16} do
+      local angle = step * math.pi / 8
+      for _, radius in ipairs({ RADIUS, RADIUS + 8 }) do
+         local x = math.floor(CENTRE + radius * math.cos(angle))
+         local y = math.floor(CENTRE + radius * math.sin(angle))
+         local covered = math.max(alpha(pixels, x, y), alpha(pixels, x - 1, y), alpha(pixels, x, y - 1),
+            alpha(pixels, x - 1, y - 1))
+         assert(covered > 0.9, f'The line of radius {radius} must cross ({x}, {y}), alpha {covered}')
+      end
+      local mid = RADIUS + 4
+      local x = math.floor(CENTRE + mid * math.cos(angle) + 0.5)
+      local y = math.floor(CENTRE + mid * math.sin(angle) + 0.5)
+      assert(alpha(pixels, x, y) < 0.05, f'The gap between levels must be clear at ({x}, {y})')
+   end
+   assert(alpha(pixels, CENTRE, CENTRE) is 0, 'The centre of the disc is clear')
+end
+
+-- Each band shows the colour of the level beneath it, painted to the edge of the region without gaps, over the
+-- background.
+
+@Test function FillsPaintNestedBandsToTheEdge()
+   local scene <close>, filter = fixture()
+   local iso = filter.new('IsoLineFX', { input=positionField(filter), levels=array<double> { 0.75, 0.25, 0.5 },
+      mode=ILM_FILL, stops=array<struct<GradientStop>> { stop(0, 1, 0, 0), stop(1, 0, 0, 1) } })
+   local pixels = evaluate(filter)
+   local mid = rgba(pixels, 40, 32)
+   for _, y in ipairs({ 0, 31, SIZE - 1 }) do
+      assert(rgba(pixels, 0, y) is '0,0,0,0' and rgba(pixels, 15, y) is '0,0,0,0', 'Below the lowest level is clear')
+      assert(rgba(pixels, 16, y) is '255,0,0,255' and rgba(pixels, 31, y) is '255,0,0,255',
+         f'The lowest band takes the first ramp colour at row {y}: {rgba(pixels, 16, y)}')
+      assert(rgba(pixels, 32, y) is mid and rgba(pixels, 47, y) is mid, f'The middle band is uniform at row {y}')
+      assert(rgba(pixels, 48, y) is '0,0,255,255' and rgba(pixels, SIZE - 1, y) is '0,0,255,255',
+         f'The highest band takes the last ramp colour to the edge at row {y}: {rgba(pixels, SIZE - 1, y)}')
+   end
+   assert(mid != '255,0,0,255' and mid != '0,0,255,255' and mid.endsWith(',255'), f'The middle band blends: {mid}')
+
+   -- Without a ramp, the translucent fill colour builds up towards higher levels, over the background.
+
+   iso.{ colourMap='', fillColour='1,1,1,0.5', backgroundColour='0,1,0,1' }
+   pixels = evaluate(filter)
+   assert(rgba(pixels, 8, 8) is '0,255,0,255', f'The background fills the lowest band: {rgba(pixels, 8, 8)}')
+   assert(rgba(pixels, 20, 8) is '128,255,128,255', f'One fill over the background: {rgba(pixels, 20, 8)}')
+   assert(rgba(pixels, 60, 8) is '223,255,223,255', f'Three fills over the background: {rgba(pixels, 60, 8)}')
+
+   iso.{ mode=ILM_STROKE, strokeWidth=0 }
+   pixels = evaluate(filter)
+   assert(rgba(pixels, 60, 8) is '0,255,0,255', 'STROKE mode draws no fills')
+end
+
+-- Ramps colour lines in STROKE mode, and fills in BOTH mode, where the lines take the stroke colour.
+
+@Test function RampsColourLinesOrFills()
+   local scene <close>, filter = fixture()
+   local iso = filter.new('IsoLineFX', { input=positionField(filter), levels=array<double> { 0.25, 0.75 },
+      strokeWidth=2, stops=array<struct<GradientStop>> { stop(0, 1, 0, 0), stop(1, 0, 0, 1) } })
+   local pixels = evaluate(filter)
+   assert(rgba(pixels, 16, 20) is '255,0,0,255', f'The low line is red: {rgba(pixels, 16, 20)}')
+   assert(rgba(pixels, 48, 20) is '0,0,255,255', f'The high line is blue: {rgba(pixels, 48, 20)}')
+   assert(alpha(pixels, 32, 20) is 0, 'STROKE mode leaves the bands clear')
+
+   iso.{ mode=ILM_BOTH, strokeColour='1,1,1,1' }
+   pixels = evaluate(filter)
+   assert(rgba(pixels, 16, 20) is '255,255,255,255' and rgba(pixels, 48, 20) is '255,255,255,255',
+      'BOTH mode strokes the lines on top in the stroke colour')
+   assert(rgba(pixels, 32, 20) is '255,0,0,255', f'BOTH mode fills with the ramp: {rgba(pixels, 32, 20)}')
+   assert(rgba(pixels, 56, 20) is '0,0,255,255', f'The highest band is blue: {rgba(pixels, 56, 20)}')
+
+   iso.{ stops=array<struct<GradientStop>> {}, fillColour='0,1,0,1' }
+   pixels = evaluate(filter)
+   assert(rgba(pixels, 32, 20) is '0,255,0,255', 'Without a ramp, BOTH mode fills with the fill colour')
+end
+
+-- Butt-capped dashes start at the end of the line.  An offset of half the period gives the complementary pattern,
+-- so that the coverage of the two drawings sums to one on every row.  An odd array repeats, and an array without
+-- length draws solid lines.
+
+@Test function DashesBreakLinesWithAContinuousPhase()
+   local scene <close>, filter = fixture()
+   local iso = filter.new('IsoLineFX', { input=positionField(filter), levels=array<double> { 0.5 }, strokeWidth=2,
+      lineCap=VLC_BUTT, dashArray=array<double> { 4, 4 } })
+   local dashed = evaluate(filter)
+   local drawn, blank = 0, 0
+   for y in {0 to SIZE} do
+      local a = alpha(dashed, 31, y)
+      if a > 0.99 then drawn++ elseif a < 0.01 then blank++ end
+      assert(math.abs(a - alpha(dashed, 32, y)) < 0.01, 'Both columns of the line share the pattern')
+   end
+   assert(drawn >= 20 and blank >= 20, f'A 4/4 pattern draws about half of the line, got {drawn} drawn, {blank} blank')
+
+   iso.dashOffset = 4
+   local shifted = evaluate(filter)
+   for y in {0 to SIZE} do
+      local sum = alpha(dashed, 31, y) + alpha(shifted, 31, y)
+      assert(math.abs(sum - 1) < 0.02, f'An offset of half the period inverts the pattern at row {y}: {sum}')
+   end
+
+   iso.{ dashOffset=0, dashArray=array<double> { 4 } }
+   local odd = evaluate(filter)
+   for y in {0 to SIZE} do assert(alpha(odd, 31, y) is alpha(dashed, 31, y), 'An odd array is repeated') end
+
+   iso.dashArray = array<double> { 0, 0 }
+   local solid = evaluate(filter)
+   for y in {0 to SIZE} do assert(alpha(solid, 31, y) > 0.99, 'An array without length draws solid lines') end
+end
+
+-- Colour inputs supply the field through the selected channel.  The red ramp crosses 0.5 between the pixel centres
+-- of columns 31 and 32, at x = 32.375.
+
+@Test function ColourInputsUseTheChannel()
+   local scene <close>, filter = fixture()
+   local iso = filter.new('IsoLineFX', { sourceType=VSF_GRAPHIC, channel=MCH_RED, levels=array<double> { 0.5 },
+      mode=ILM_FILL, fillColour='1,1,1,1' })
+   local source <close> = redRamp()
+   local pixels = evaluate(filter, source)
+   assert(alpha(pixels, 31, 20) is 0 and alpha(pixels, 33, 20) is 1, 'The red channel places the boundary')
+   assert(math.abs(alpha(pixels, 32, 20) - 0.625) < 0.01, f'The boundary is interpolated: {alpha(pixels, 32, 20)}')
+
+   iso.channel = MCH_ALPHA
+   pixels = evaluate(filter, source)
+   assert(alpha(pixels, 0, 0) is 1 and alpha(pixels, 31, 20) is 1, 'An opaque alpha channel is above the level')
+
+   iso.channel = MCH_GREEN
+   pixels = evaluate(filter, source)
+   assert(alpha(pixels, 40, 20) is 0, 'An empty green channel is below the level')
+end
+
+@Test function DrawTimeErrors()
+   local scene <close>, filter = fixture()
+   local iso = filter.new('IsoLineFX', { input=positionField(filter), levelMin=0.25, levelMax=0.25, count=2 })
+   local pixels = array<float, (SIZE * SIZE * 4)>
+   assert(filter.mtEvaluate(SIZE, SIZE, nil, pixels) is ERR_InvalidValue,
+      'Equal bounds cannot generate more than one level')
+
+   iso.count = 1
+   check filter.mtEvaluate(SIZE, SIZE, nil, pixels)
+   assert(alpha(pixels, 15, 20) > 0.4 and alpha(pixels, 16, 20) > 0.4, 'A single level lies at the shared bound')
+
+   iso.{ levelMax=1, count=4 }
+   check filter.mtEvaluate(SIZE, SIZE, nil, pixels)
+   for _, x in ipairs({ 22, 34, 46, 58 }) do
+      assert(alpha(pixels, x, 20) > 0.4, f'Generated levels lie at the centres of equal divisions, x={x}')
+   end
+
+   iso.smoothness = 0.5
+   check filter.mtEvaluate(SIZE, SIZE, nil, pixels)
+end
+
+@Test function StrictScenesRejectTheEffect()
+   for _, compliance in ipairs({ VSC_SVG1, VSC_SVG2 }) do
+      local scene <close>, filter = fixture(compliance)
+      filter.new('IsoLineFX', { input=positionField(filter), levels=array<double> { 0.5 } })
+      local pixels = array<float, (SIZE * SIZE * 4)>
+      assert(filter.mtEvaluate(SIZE, SIZE, nil, pixels) is ERR_NoSupport,
+         f'Compliance {compliance} must reject IsoLineFX')
+      scene.compliance = VSC_NONE
+      check filter.mtEvaluate(SIZE, SIZE, nil, pixels)
+   end
+end
+
+-- The field is drawn at half resolution and reconstructed for the contours, or the contours are drawn at half
+-- resolution and resampled.  Either way the line stays centred on x = 32.
+
+@Test function ReducedResolutionKeepsTheLine()
+   local scene <close>, filter = fixture()
+   local field = positionField(filter)
+   local iso = filter.new('IsoLineFX', { input=field, levels=array<double> { 0.5 }, strokeWidth=4 })
+   for _, case in ipairs({ { 0.5, 1 }, { 1, 0.5 } }) do
+      field.resolutionScale = case[0]
+      iso.resolutionScale = case[1]
+      local pixels = evaluate(filter)
+      assert(alpha(pixels, 31, 20) > 0.9 and alpha(pixels, 32, 20) > 0.9,
+         f'Scales {case[0]}/{case[1]}: the line covers x = 32')
+      assert(alpha(pixels, 26, 20) < 0.1 and alpha(pixels, 37, 20) < 0.1,
+         f'Scales {case[0]}/{case[1]}: the line stays narrow')
+   end
+end
+
+-- Repeated draws reuse the cached result.  Editing any field draws it again.
+
+@Test function CachedUntilAFieldChanges()
+   local scene <close>, filter, root = fixture()
+   check scene.mtAddDef('fx', filter)
+   root.new('VectorEllipse', { cx=CENTRE, cy=CENTRE, radius=RADIUS, fill='white', filter='url(#fx)' })
+   local field = filter.new('ContourFX', { sourceType=VSF_ALPHA, range=16 })
+   local iso = filter.new('IsoLineFX', { input=field, levels=array<double> { 0, 4 }, strokeWidth=1.5 })
+   local first <close> = drawPage(scene)
+   local count = drawCount(iso)
+   if count is nil then return end
+
+   local second <close> = drawPage(scene)
+   assert(drawCount(iso) is count, 'A repeated draw must reuse the cached result')
+
+   for _, edit in ipairs({
+      function() iso.strokeWidth = 2 end,
+      function() iso.levels = array<double> { 1, 4 } end,
+      function() iso.dashArray = array<double> { 3, 2 } end,
+      function() iso.strokeColour = '1,0,0,1' end,
+      function() iso.mode = ILM_BOTH end,
+      function() iso.colourMap = 'cmap:magma' end,
+      function() iso.smoothness = 0.5 end
+   }) do
+      edit()
+      local before = drawCount(iso)
+      local bmp <close> = drawPage(scene)
+      assert(drawCount(iso) is before + 1, 'An edit must draw the effect again')
+   end
+end
+
+-- A filter region that extends beyond the page must give the contours, fills and dash phases of a draw that covers
+-- the whole region.  The small scene draws the region at -64 to 128 on a 64 pixel page, and the large scene draws it
+-- entirely on a 192 pixel page, translated by whole pixels.
+
+function offPageScene(Page:num, Offset:num, Transform:str, Smoothness:num):<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=Page, pageHeight=Page, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=Page, height=Page, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=-64, y=-64, width=192, height=192, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('fx', filter)
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   local _, matrix = check group.mtNewMatrix(false)
+   check mVec.ParseTransform(matrix, f'translate({Offset},{Offset}) {Transform}')
+   group.new('VectorEllipse', { cx=-4.3, cy=30.6, radius=23.4, fill='white' })
+   group.new('VectorRectangle', { x=40.4, y=20.3, width=50, height=19.5, fill='white' })
+   group.new('VectorEllipse', { cx=30, cy=77.8, radius=9.2, fill='white' })
+   local field = filter.new('ContourFX', { sourceType=VSF_ALPHA, range=20 })
+   filter.new('IsoLineFX', { input=field, levels=array<double> { -4, 0, 5, 11 }, mode=ILM_BOTH,
+      colourMap='cmap:viridis', strokeWidth=1.5, dashArray=array<double> { 5, 3 }, dashOffset=1.5,
+      smoothness=Smoothness ?? 0 })
+   return scene, filter
+end
+
+@Test function PartialRedrawsMatchAWholeRegionDraw()
+   for _, transform in ipairs({ '', 'rotate(25 32 32)' }) do
+      local small <close> = offPageScene(SIZE, 0, transform)
+      local large <close> = offPageScene(192, 64, transform)
+      local partial <close> = drawPage(small)
+      local whole <close> = drawPage(large)
+      local visible = 0
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local value = packed(partial, x, y)
+            if value != 0 then visible++ end
+            assert(value is packed(whole, x + 64, y + 64),
+               f'Partial redraw with transform="{transform}" differs at ({x}, {y})')
+         end
+      end
+      assert(visible > SIZE * SIZE / 2, 'The comparison must cover drawn content')
+   end
+end
+
+-- The same cubic path must be flattened before fills, strokes and dashes.  Compare it to a detailed contour and
+-- check that smoothing remains stable under reduced resolution and clipped, rotated draws.
+
+@Test function SmoothCurvesRenderFillsStrokesAndDashes()
+   local scene <close>, filter = fixture()
+   local field = filter.new('ContourFX', { sourceType=VSF_ALPHA, range=24 })
+   local iso = filter.new('IsoLineFX', { input=field, levels=array<double> { 0 }, tolerance=0.05, strokeWidth=2,
+      fillColour='1,0,0,1' })
+   local source <close> = disc()
+   for _, mode in ipairs({ ILM_STROKE, ILM_FILL, ILM_BOTH }) do
+      iso.{ mode=mode, smoothness=0 }
+      local reference = evaluate(filter, source)
+      for smoothness in values(array<double> { 0.01, 0.5, 1 }) do
+         iso.smoothness = smoothness
+         local pixels = evaluate(filter, source)
+         local difference = 0
+         for y in {0 to SIZE} do
+            for x in {0 to SIZE} do
+               difference += math.abs(alpha(reference, x, y) - alpha(pixels, x, y))
+            end
+         end
+         assert(difference < 35, f'Smoothed mode {mode} stays within its edge error budget: {difference}')
+         assert(alpha(pixels, CENTRE, CENTRE) is alpha(reference, CENTRE, CENTRE),
+            'Cubic fills retain the field winding at the centre')
+      end
+   end
+   iso.{ mode=ILM_STROKE, dashArray=array<double> { 4, 4 }, lineCap=VLC_BUTT, smoothness=0.5 }
+   local dashed = evaluate(filter, source)
+   iso.dashOffset = 4
+   local shifted = evaluate(filter, source)
+   iso.dashArray = array<double>
+   local solid = evaluate(filter, source)
+   local visible, gap, coverage_error, solid_area = 0, 0, 0, 0
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         if alpha(solid, x, y) > 0.95 then
+            if alpha(dashed, x, y) > 0.9 then visible++ end
+            if alpha(dashed, x, y) < 0.1 then gap++ end
+            coverage_error += math.abs(alpha(dashed, x, y) + alpha(shifted, x, y) - alpha(solid, x, y))
+            solid_area++
+         end
+      end
+   end
+   assert(visible > 15 and gap > 15, 'Cubic dashes have both drawn segments and gaps')
+   assert(coverage_error < solid_area * 0.1,
+      f'Complementary cubic dash phases approximate the solid stroke: {coverage_error} over {solid_area} pixels')
+   iso.resolutionScale = 0.5
+   local reduced = evaluate(filter, source)
+   assert(alpha(reduced, CENTRE, CENTRE) is 0 and alpha(reduced, CENTRE + RADIUS, CENTRE) > 0.3,
+      'Smoothed contours survive reduced working resolution')
+end
+
+@Test function SmoothedPartialRedrawsMatchTheWholeRegion()
+   for _, transform in ipairs({ '', 'rotate(25 32 32)' }) do
+      local small <close> = offPageScene(SIZE, 0, transform, 0.5)
+      local large <close> = offPageScene(192, 64, transform, 0.5)
+      local partial <close> = drawPage(small)
+      local whole <close> = drawPage(large)
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            assert(packed(partial, x, y) is packed(whole, x + 64, y + 64),
+               f'Cubic partial redraw with transform="{transform}" differs at ({x},{y})')
+         end
+      end
+   end
+end
+
+-- The procedural producers and signed-distance producer share the same isoline renderer.  Verify actual coverage,
+-- level colours and dash gaps at full resolution and with either side of the connection on a half-resolution grid.
+
+function proceduralField(Filter:obj, Kind:str):obj
+   if Kind is 'CellularFX' then
+      return Filter.new(Kind, { cellWidth=18, cellHeight=18, seed=7, outputMode=FOM_HEIGHT })
+   elseif Kind is 'TurbulenceFX' then
+      return Filter.new(Kind, { type=TB_NOISE, fx=0.07, fy=0.09, seed=7, outputMode=FOM_HEIGHT })
+   end
+   return Filter.new('ContourFX', { sourceType=VSF_ALPHA, mode=CNM_SIGNED, outputMode=FOM_SCALAR, range=24 })
+end
+
+function pixelArea(Pixels:array<float>):num
+   local area = 0
+   for i in {3 to #Pixels by 4} do area += Pixels[i] end
+   return area
+end
+
+@Test function ProceduralFieldsRenderAllModesAcrossWorkingResolutions()
+   local source <close> = disc()
+   for kind in values(array<str> { 'CellularFX', 'TurbulenceFX', 'ContourFX' }) do
+      local scene <close>, filter = fixture()
+      local field = proceduralField(filter, kind)
+      local levels = kind is 'ContourFX' ? array<double> { -3, 0, 4 } : array<double> { 0.25, 0.5, 0.75 }
+      local iso = filter.new('IsoLineFX', { input=field, levels=levels, smoothness=0.5, tolerance=0.05,
+         colourMap='cmap:viridis', strokeColour='1,0,0,1', strokeWidth=2, lineCap=VLC_BUTT })
+      for _, scales in ipairs({ { 1, 1 }, { 0.5, 1 }, { 1, 0.5 } }) do
+         field.resolutionScale = scales[0]
+         iso.resolutionScale = scales[1]
+         local outputs = {}
+         for _, mode in ipairs({ ILM_STROKE, ILM_FILL, ILM_BOTH }) do
+            iso.{ mode=mode, dashArray=array<double> { 4, 4 } }
+            local pixels = evaluate(filter, source)
+            outputs[mode] = pixels
+            local area = pixelArea(pixels)
+            assert(area > 10 and area <= SIZE * SIZE, f'{kind} mode {mode} produces visible coverage')
+            for _, value in pixels do
+               assert(value is value and value >= 0 and value <= 1, 'The rendered output has finite RGBA channels')
+            end
+            assert(pixels is evaluate(filter, source), 'A repeated evaluation is deterministic')
+         end
+         for y in {0 to SIZE} do
+            for x in {0 to SIZE} do
+               assert(alpha(outputs[ILM_BOTH], x, y) >= alpha(outputs[ILM_FILL], x, y),
+                  'Strokes over fills preserve the filled coverage')
+            end
+         end
+         local first_colour:str
+         local varied = false
+         for y in {0 to SIZE} do
+            for x in {0 to SIZE} do
+               if alpha(outputs[ILM_FILL], x, y) > 0.99 then
+                  local colour = rgba(outputs[ILM_FILL], x, y)
+                  if first_colour is nil then first_colour = colour
+                  elseif colour != first_colour then varied = true end
+               end
+            end
+         end
+         assert(varied, f'{kind} fills expose more than one level colour')
+         iso.{ mode=ILM_STROKE, dashArray=array<double> {} }
+         local solid = evaluate(filter, source)
+         assert(pixelArea(solid) > pixelArea(outputs[ILM_STROKE]) * 1.15,
+            f'{kind} dash gaps reduce coverage at working scales {scales[0]}/{scales[1]}')
+      end
+   end
+end
+
+-- Two isoline branches consume one field.  Editing a branch must retain its sibling's cached pixels; editing the
+-- shared producer must invalidate both branches.  The final composite is checked as well as the draw counters.
+
+@Test function SharedFieldBranchesReuseAndInvalidateTheirStepCaches()
+   local scene <close>, filter, root = fixture()
+   check scene.mtAddDef('fx', filter)
+   root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#fx)' })
+   local field = proceduralField(filter, 'CellularFX')
+   local a = filter.new('IsoLineFX', { input=field, levels=array<double> { 0.3, 0.6 }, strokeWidth=2,
+      smoothness=0.5, strokeColour='1,0,0,1' })
+   local b = filter.new('IsoLineFX', { input=field, levels=array<double> { 0.45, 0.8 }, strokeWidth=1.5,
+      smoothness=0.5, strokeColour='0,0,1,1' })
+   local merge = filter.new('MergeFX', { sourceList={
+      struct<MergeSource> { sourceType=VSF_REFERENCE, effect=a },
+      struct<MergeSource> { sourceType=VSF_REFERENCE, effect=b }
+   } })
+   local effects = array<obj> { field, a, b, merge }
+   local counts = array<int>
+   local first <close> = drawPage(scene)
+   for _, effect in effects do
+      local count = drawCount(effect)
+      if count is nil then return end
+      assert(count is 1, 'A shared producer draws once in the cold DAG')
+      counts.push(count)
+   end
+   local function expect(Changes:array<int>)
+      for i, effect in effects do
+         local count = drawCount(effect)
+         assert(count is counts[i] + Changes[i], f'Unexpected draw count for DAG node {i}')
+         counts[i] = count
+      end
+   end
+   local function different(A:obj, B:obj):bool
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do if packed(A, x, y) != packed(B, x, y) then return true end end
+      end
+      return false
+   end
+   local warm <close> = drawPage(scene)
+   expect(array<int> { 0, 0, 0, 0 })
+   assert(not different(first, warm), 'A warm DAG reuses identical pixels')
+   a.strokeColour = '0,1,0,1'
+   local branch_edit <close> = drawPage(scene)
+   expect(array<int> { 0, 1, 0, 1 })
+   assert(different(warm, branch_edit), 'Editing a branch updates the composite')
+   field.seed = 19
+   local field_edit <close> = drawPage(scene)
+   expect(array<int> { 1, 1, 1, 1 })
+   assert(different(branch_edit, field_edit), 'Editing the shared field updates both contour branches')
+   local final_warm <close> = drawPage(scene)
+   expect(array<int> { 0, 0, 0, 0 })
+   assert(not different(field_edit, final_warm), 'The changed DAG becomes reusable again')
+end

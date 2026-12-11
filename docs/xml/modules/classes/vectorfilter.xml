@@ -23,7 +23,7 @@
 <p>The filter's output is composited into the target with the blend mode resolved for the client vector, as described for <class name="Vector" field="ColourSpace">Vector.ColourSpace</class>, and the filter's <fl>Opacity</fl> is applied at the same time.  The filter's own <fl>ColourSpace</fl> governs effect processing only and does not affect how the output is composited.</p>
 <p>Effects can read content that lies beyond the edges of the page, within the filter region, so a filtered vector that touches or crosses a page edge is processed as if the page were larger.  Samples outside of the filter region are transparent black.  The output is clipped to the page and any clipping imposed by container viewports.</p>
 <p>If the processing region or the pipeline exceeds an internal resource limit, the renderer logs the failure and omits the filter output.  Processing margins are preserved for successful renders.</p>
-<p>A pipeline can also be drawn independently of any vector.  <method>RenderTo</method> draws the result into a bitmap, and <method>Evaluate</method> reads it as floating point samples, which includes the scalar fields and vector maps produced by numerical effects.  These methods allow a filter to serve as a general purpose image and field processor, for instance to bake textures, height maps and distance fields in advance.</p>
+<p>A pipeline can also be drawn independently of any vector.  <method>RenderTo</method> draws the result into a bitmap, and <method>Evaluate</method> reads it as floating point samples, which includes the scalar fields and vector maps produced by numerical effects.  <method>ExtractPaths</method> converts scalar fields into vector contour paths at selected levels.  These methods allow a filter to serve as a general purpose image and field processor, for instance to bake textures, height maps and distance fields in advance.</p>
 <p>It is important to note that filter effects are CPU intensive tasks and real-time performance may be disappointing. If this is an issue, consider pre-rendering the filter effects in advance and caching the results in memory or files.</p>
 <p>It is a requirement that VectorFilter objects are owned by the <class name="VectorScene">VectorScene</class> they are targeting.</p></description>
     <source>
@@ -127,6 +127,48 @@ check filter.mtEvaluate(64, 64, nil, field)
         <error code="Recursion">The filter is already drawing.</error>
       </result>
       <tags>mutates-input</tags>
+    </method>
+
+    <method>
+      <name>ExtractPaths</name>
+      <comment>Extracts vector contour paths from a scalar-field filter pipeline, without a scene.</comment>
+      <prototype>ERR vf::ExtractPaths(OBJECTPTR Object, INT Width, INT Height, objBitmap * Source, objVector * Target, std::span&lt;const double&gt; Levels, DOUBLE Tolerance, DOUBLE Smoothness)</prototype>
+      <tiriPrototype>err = ExtractPaths(Width:num, Height:num, Source:obj, Target:obj, Levels:array, Tolerance:num, Smoothness:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="Width">Width of the evaluation area in pixels, from 1 to 65535.</param>
+        <param type="INT" name="Height">Height of the evaluation area in pixels, from 1 to 65535.</param>
+        <param type="objBitmap *" name="Source">Optional packed 32-bit bitmap for <code>SourceGraphic</code> and <code>SourceAlpha</code>, aligned to the top-left.</param>
+        <param type="objVector *" name="Target">Initialised VectorPath, VectorGroup or VectorViewport that receives the extracted paths.</param>
+        <param type="std::span&lt;const double&gt;" name="Levels">From 1 to 256 finite iso-values, in the desired output order.</param>
+        <param type="DOUBLE" name="Tolerance">Simplification tolerance in user units, at least zero.</param>
+        <param type="DOUBLE" name="Smoothness">Curve smoothing factor from 0 to 1.  Zero emits polylines; positive values fit cubic Bezier curves.</param>
+      </input>
+      <description>
+<p>ExtractPaths evaluates the pipeline off-scene as described for <method>RenderTo</method>, and traces the result of its last effect at each value in <code>Levels</code>.  The last effect must produce a scalar field.  To trace an image channel, append a <class name="ChannelFX">ChannelFX</class> in <code>EXTRACT</code> mode.  The owning <class name="VectorScene">VectorScene</class> is not drawn, and strict SVG compliance does not prevent this method from evaluating an otherwise compliant pipeline.</p>
+<p>The output area maps to user coordinates from (0, 0) to (<code>Width</code>, <code>Height</code>), with samples at pixel centres.  A final effect with a reduced resolution is reconstructed on this grid before extraction.  Contours remain open where they meet the output or filter region boundary, or cells containing NaN or infinite samples.  Closed contours include a <code>ClosePath</code> command.  Polylines do not repeat the first vertex; a fitted loop ends its final curve at the start before closing.</p>
+<p><code>Target</code> must be an initialised <class name="VectorPath">VectorPath</class>, <class name="VectorGroup">VectorGroup</class> or <class name="VectorViewport">VectorViewport</class>.  For a path, all levels replace its commands; no crossings clears the path.  For a container, one new child VectorPath is appended for every requested level, in the supplied order, including an empty path for a level without crossings.  Existing children are retained. The coordinates are authored in the target's local space; its existing placement, transforms and styling still apply.</p>
+<p><code>Tolerance</code> controls iterative Douglas-Peucker simplification in user units.  Zero removes only redundant collinear vertices.  Positive <code>Smoothness</code> fits cubic Bezier curves before simplification, preserving turns over 60 degrees. The fitting error in user units is <code>max(Tolerance, 0.05) * (1 + 3 * Smoothness)</code>.  Smooth closed loops have matching first derivatives at their seam.  At most 256 levels and 1,000,000 output commands are accepted per call.  Contour collection is also bounded before simplification, so a complex field can exceed the limit even when the simplified paths would be small.</p>
+<p>Evaluation and extraction finish before the target is changed.  On failure, existing target geometry is retained; any children created by this call are removed.  The filter's <fl>Opacity</fl> is not applied to the resulting geometry.</p>
+<pre>local group = viewport.new('VectorGroup', {})
+check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0, 8 }, 0.5, 0)
+</pre>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="Args"><code>Levels</code> is empty.</error>
+        <error code="NoSupport">The final effect is not scalar.</error>
+        <error code="OutOfRange">Dimensions, level count, tolerance or smoothness are outside their permitted ranges.</error>
+        <error code="MarkedForDeletion">A resource cannot be accessed as it is marked for deletion</error>
+        <error code="FieldNotSet">The filter has no effects.</error>
+        <error code="AllocMemory">Evaluation exceeds the filter's storage limits.</error>
+        <error code="BufferOverflow">Contour collection or output commands exceed the safety ceiling.</error>
+        <error code="NotInitialised">The filter has not been initialised.</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+        <error code="InvalidObject"><code>Target</code> is not an initialised supported vector, or <code>Source</code> is not a packed 32-bit bitmap.</error>
+        <error code="Recursion">The filter is already drawing.</error>
+        <error code="InvalidValue">A level, tolerance or smoothness is not finite.</error>
+      </result>
+      <tags>mutates-input, creates-resource, copies-input</tags>
     </method>
 
     <method>

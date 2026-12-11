@@ -129,7 +129,11 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
          return ERR::InvalidState;
       }
 
-      if ((effect->classID() IS CLASSID::FEEDBACKFX) and Filter->Scene and (Filter->Scene->Compliance != VSC::NONE)) {
+      // Effects without an SVG equivalent are rejected by strict scenes.
+
+      const auto class_id = effect->classID();
+      if (((class_id IS CLASSID::FEEDBACKFX) or (class_id IS CLASSID::ISOLINEFX)) and Filter->Scene and
+          (Filter->Scene->Compliance != VSC::NONE)) {
          log.warning("%s #%d requires scene Compliance NONE.", effect->className(), effect->UID);
          return ERR::NoSupport;
       }
