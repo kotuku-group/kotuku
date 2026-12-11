@@ -446,6 +446,7 @@ struct filter_render_context : filter_render_frame {
    filter_surface *WorkingSurfaces = nullptr;     // Scratch and converted inputs, released after each step
    std::vector<filter_adapted_input> AdaptedInputs;
    size_t LiveBytes = 0, PeakLiveBytes = 0;       // Checked-out surface storage, enforced by MAX_FILTER_SURFACE_BYTES
+   size_t ScratchRetentionBytes = 0;             // Retention floor for scratch used in successive phases of a step
    size_t LiveSurfaces = 0, PeakLiveSurfaces = 0; // Checked-out surface count
    size_t Allocations = 0, AllocatedBytes = 0, Reuses = 0; // Storage statistics for diagnostic logging
    size_t CacheHits = 0, CacheMisses = 0;         // Step cache statistics for diagnostic logging

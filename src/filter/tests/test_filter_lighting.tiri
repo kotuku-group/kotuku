@@ -2576,6 +2576,22 @@ function flatEnvironmentScene(Fields:table!, Space:num):<obj, obj, obj>
    return scene, light, filter
 end
 
+@Test function PanoramaHandlesDegenerateShadingNormals()
+   local panorama <close> = directionMatcap()
+   local scene <close>, _, filter = flatEnvironmentScene({ matcap=panorama, matcapProjection=MTP_EQUIRECTANGULAR,
+      constant=0, specularConstant=0, scale=1e100 })
+   local centre = PAGE / 2
+   local steep <close> = drawScene(scene)
+   assertMatcapColour(steep, centre, centre, AXIS_COLOURS.front, 'Overflowed slopes use the forward normal')
+
+   local opposing <close> = newMatcap((X, Y) => { X % 2 is 0 ? 64 : 192, 128, 128, 255 }, PAGE, PAGE)
+   local normals = filter.new('ImageFX', { bitmap=opposing, x=0, y=0, width=PAGE, height=PAGE })
+   filter.new('LightingFX', { type=LT_COMBINED, input=normals, normalMap=normals, features=LFX_SPECULAR_AA,
+      matcap=panorama, matcapProjection=MTP_EQUIRECTANGULAR, constant=0, specularConstant=0 })
+   local cancelled <close> = drawScene(scene)
+   assertMatcapColour(cancelled, centre, centre, AXIS_COLOURS.back, 'Opposing normals use the centre normal')
+end
+
 @Test function PanoramaSeamIgnoresFractionalViewportCoverage()
    local panorama <close> = newMatcap((X, Y) => { 255, 0, 0, 192 }, 32, 16)
    local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
@@ -2680,6 +2696,32 @@ end
    local sharp, blurred = rgba(varied, 24, PAGE / 2), rgba(varied, 72, PAGE / 2)
    assert(sharp.red is 96 and sharp.green is 0, 'The left half keeps the sharp mirror reflection')
    assert(blurred.red < 80 and blurred.green > 20, 'The right half takes radiance from neighbouring longitudes')
+end
+
+@Test function AnisotropyKeepsUnmappedMaterialSettings()
+   local scene <close>, light = flatEnvironmentScene({ constant=0, specularConstant=1, exponent=10,
+      anisotropy=1, anisotropyAngle=90 })
+   check light.mtSetDistantLight(0, 60)
+   local reference <close> = drawScene(scene)
+   local expected = rgba(reference, 72, PAGE / 2)
+
+   check light.acSetKey('Reflectivity', 'mask 0 1')
+   local unrelated <close> = drawScene(scene)
+   assert(maxChannelDifference(reference, unrelated) is 0, 'A reflectivity map alone preserves the fixed brush')
+   check light.acSetKey('Reflectivity', 'none')
+
+   light.anisotropy = 0
+   check light.acSetKey('Anisotropy', 'mask 0 1')
+   local amount <close> = drawScene(scene)
+   assertPixel(amount, 72, expected, 'A positive mapped amount uses the fixed brush angle')
+   assert(rgba(amount, 24, PAGE / 2).red < expected.red - 20, 'The unmasked highlight stays isotropic')
+   check light.acSetKey('Anisotropy', 'none')
+
+   light.{ anisotropy=1, anisotropyAngle=0 }
+   check light.acSetKey('AnisotropyAngle', 'mask 0 90')
+   local angle <close> = drawScene(scene)
+   assertPixel(angle, 72, expected, 'A mapped angle preserves the fixed anisotropy amount')
+   assert(rgba(angle, 24, PAGE / 2).red < expected.red - 20, 'The unmasked highlight uses the scalar angle')
 end
 
 @Test function EnvironmentLightsADielectricWithoutAnalyticLights()

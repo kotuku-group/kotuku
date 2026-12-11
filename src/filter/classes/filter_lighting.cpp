@@ -452,22 +452,30 @@ struct lighting_material {
    float ReflectionBlur;
    double BrushX = 1.0, BrushY = 0.0;
    double AlongScale = 1.0, AcrossScale = 1.0;
-   bool Anisotropic;
+   bool Anisotropic = false;
    bool Active;
 
    lighting_material(double Metalness, double Anisotropy, double Angle, double SpecularConstant, double Reflectivity,
       double ReflectionBlur, bool OtherTerms) :
       Metalness(Metalness), SpecularConstant(SpecularConstant), Reflectivity(Reflectivity),
-      ReflectionBlur(float(ReflectionBlur)), Anisotropic(Anisotropy > 0.0),
-      Active(OtherTerms or Anisotropic or (Metalness > 0.0)) {
+      ReflectionBlur(float(ReflectionBlur)), Active(OtherTerms or (Anisotropy > 0.0) or (Metalness > 0.0)) {
+      set_anisotropy(Anisotropy);
+      if (Anisotropic) set_brush_angle(Angle);
+   }
+
+   void set_anisotropy(double Anisotropy) {
+      Anisotropic = Anisotropy > 0.0;
       if (Anisotropic) {
          // Keep the geometric mean of the exponents and limit the stretch to a factor of ten.
          AcrossScale = 1.0 - (0.9 * Anisotropy);
          AlongScale = 1.0 / AcrossScale;
-         const double angle = std::fmod(Angle, 180.0) * DEG2RAD;
-         BrushX = std::cos(angle);
-         BrushY = std::sin(angle);
       }
+   }
+
+   void set_brush_angle(double Angle) {
+      const double angle = std::fmod(Angle, 180.0) * DEG2RAD;
+      BrushX = std::cos(angle);
+      BrushY = std::sin(angle);
    }
 };
 
@@ -844,7 +852,7 @@ class extLightingFX : public extFilterEffect {
    ERR draw_enhanced(const filter_surface_view &, const filter_surface_view *, const filter_surface_view *,
       const filter_map_view *, const filter_map_view *, std::span<lit_light>, double, const map_height &, double, int,
       int);
-   ERR prepare_matcap(lighting_env::env_pyramid &, bool);
+   ERR prepare_matcap(lighting_env::env_pyramid &, bool, size_t &);
    template <class DELTA, class COLOUR, class FALLOFF>
    void render_enhanced(int, int, const struct lit_surface &, int, float *, DELTA, COLOUR, FALLOFF);
 };
@@ -1057,8 +1065,8 @@ LIGHT_INLINE void extLightingFX::enhanced_specular(const point3 &Normal, const p
 inline lighting_env::texel extLightingFX::sample_matcap(const point3 &Normal, float Blur, bool Reflect) const
 {
    const lighting_env::direction direction{ float(Normal.x), float(Normal.y), float(Normal.z) };
-   if (not MatcapEnv->Equirectangular) return lighting_env::sample_env_sphere(*MatcapEnv, direction, Blur);
-   return lighting_env::sample_env_equirect(*MatcapEnv,
+   if (not MatcapEnv->Equirectangular) return lighting_env::detail::sample_sphere(*MatcapEnv, direction, Blur);
+   return lighting_env::detail::sample_equirect(*MatcapEnv,
       Reflect ? lighting_env::reflection_direction(direction) : direction, Blur);
 }
 
@@ -1141,9 +1149,9 @@ LIGHT_INLINE void extLightingFX::apply_reflectance(const point3 &Mean, const alb
 inline void extLightingFX::add_environment_diffuse(const point3 &Normal, double KD, double Indirect,
    double &DR, double &DG, double &DB) const
 {
-   if ((not MatcapEnv) or (MatcapEnv->DiffuseLevel < 0) or (KD <= 0) or (Indirect <= 0)) return;
+   if ((not MatcapEnv) or (not MatcapEnv->HasDiffuse) or (KD <= 0) or (Indirect <= 0)) return;
    const lighting_env::direction direction{ float(Normal.x), float(Normal.y), float(Normal.z) };
-   const auto light = lighting_env::sample_env_diffuse(*MatcapEnv, direction);
+   const auto light = lighting_env::detail::sample_diffuse(*MatcapEnv, direction);
    const double scale = KD * Indirect;
    DR += light[0] * scale;
    DG += light[1] * scale;

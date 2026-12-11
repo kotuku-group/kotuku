@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <type_traits>
 
 namespace heightfield_ao {
 
@@ -26,28 +27,38 @@ namespace detail {
 
 constexpr int DIRECTIONS = 8, STEPS = 8;
 
-inline double phase(std::uint32_t Bits)
+template <class REAL>
+inline REAL phase(std::uint32_t Bits)
 {
-   return double(Bits) * 0x1p-32;
+   if constexpr (std::is_same_v<REAL, float>) return float(Bits >> 8) * 0x1p-24f;
+   else return double(Bits) * 0x1p-32;
 }
 
 // Work with offsets from the pixel centre.  Adding the fraction to the clip-local position before splitting
 // the coordinate could round it differently after a crop.
 
-inline float sample_height(const field &Field, int X, int Y, double Dx, double Dy)
+template <bool CLAMP, class REAL>
+inline float sample_height(const field &Field, int X, int Y, REAL Dx, REAL Dy)
 {
-   const int ix = int(std::floor(Dx)), iy = int(std::floor(Dy));
-   const int x0 = X + std::clamp(ix, -X, Field.Width - 1 - X);
-   const int x1 = X + std::clamp(ix + 1, -X, Field.Width - 1 - X);
-   const int y0 = Y + std::clamp(iy, -Y, Field.Height - 1 - Y);
-   const int y1 = Y + std::clamp(iy + 1, -Y, Field.Height - 1 - Y);
-   const float fx = float(Dx - ix), fy = float(Dy - iy);
-   const auto row0 = Field.Heights + y0 * Field.Stride;
-   const auto row1 = Field.Heights + y1 * Field.Stride;
-   return std::lerp(std::lerp(row0[x0], row0[x1], fx), std::lerp(row1[x0], row1[x1], fx), fy);
+   const REAL floor_x = std::floor(Dx), floor_y = std::floor(Dy);
+   int x0 = int(floor_x), x1 = x0 + 1;
+   int y0 = int(floor_y), y1 = y0 + 1;
+   if constexpr (CLAMP) {
+      x0 = std::clamp(x0, -X, Field.Width - 1 - X);
+      x1 = std::clamp(x1, -X, Field.Width - 1 - X);
+      y0 = std::clamp(y0, -Y, Field.Height - 1 - Y);
+      y1 = std::clamp(y1, -Y, Field.Height - 1 - Y);
+   }
+   const float fx = float(Dx - floor_x), fy = float(Dy - floor_y);
+   const auto row0 = Field.Heights + (Y + y0) * Field.Stride + X;
+   const auto row1 = Field.Heights + (Y + y1) * Field.Stride + X;
+   const float top = row0[x0] + (row0[x1] - row0[x0]) * fx;
+   const float bottom = row1[x0] + (row1[x1] - row1[x0]) * fx;
+   return top + (bottom - top) * fy;
 }
 
-inline float pixel_ao(const field &Field, int X, int Y, double LevelSlope, double Radius, double Strength)
+template <bool CLAMP, class REAL>
+inline float pixel_ao(const field &Field, int X, int Y, REAL LevelSlope, REAL Radius, REAL Falloff, REAL Strength)
 {
    // Fixed-point R2 increments are the reciprocals of the plastic constant and its square.  Unsigned arithmetic
    // wraps the phase naturally and keeps the pattern stable at negative and large scene coordinates.
@@ -55,47 +66,68 @@ inline float pixel_ao(const field &Field, int X, int Y, double LevelSlope, doubl
    constexpr std::uint32_t a = 3242174889u, b = 2447445414u;
    const std::uint32_t scene_x = std::uint32_t(Field.SceneX) + std::uint32_t(X);
    const std::uint32_t scene_y = std::uint32_t(Field.SceneY) + std::uint32_t(Y);
-   const double angle = phase(0x80000000u + a * scene_x + b * scene_y) * (2.0 * std::numbers::pi / DIRECTIONS);
-   const double radial_phase = phase(0x80000000u + b * scene_x - a * scene_y);
-   const double c = std::cos(angle), s = std::sin(angle);
-   constexpr double diagonal = std::numbers::sqrt2 / 2;
-   const std::array<double, DIRECTIONS> ray_x{ c, (c - s) * diagonal, -s, -(c + s) * diagonal,
+   constexpr REAL angle_step = (2 * std::numbers::pi_v<REAL>) / DIRECTIONS;
+   const REAL angle = phase<REAL>(0x80000000u + a * scene_x + b * scene_y) * angle_step;
+   const REAL radial_phase = phase<REAL>(0x80000000u + b * scene_x - a * scene_y);
+   const REAL c = std::cos(angle), s = std::sin(angle);
+   constexpr REAL diagonal = std::numbers::sqrt2_v<REAL> / 2;
+   const std::array<REAL, DIRECTIONS> ray_x{ c, (c - s) * diagonal, -s, -(c + s) * diagonal,
       -c, -(c - s) * diagonal, s, (c + s) * diagonal };
-   const std::array<double, DIRECTIONS> ray_y{ s, (c + s) * diagonal, c, (c - s) * diagonal,
+   const std::array<REAL, DIRECTIONS> ray_y{ s, (c + s) * diagonal, c, (c - s) * diagonal,
       -s, -(c + s) * diagonal, -c, -(c - s) * diagonal };
 
-   std::array<double, STEPS> radii, weights;
+   constexpr bool single_precision = std::is_same_v<REAL, float>;
+   std::array<REAL, STEPS> radii, weights, squared_radii, squared_weights;
    for (int step=0; step < STEPS; ++step) {
-      const double t = (step + radial_phase) / STEPS;
-      radii[step] = 1.0 + (Radius - 1.0) * t * t;
-      const double fraction = radii[step] / Radius;
-      weights[step] = 1.0 - fraction * fraction;
+      const REAL t = (step + radial_phase) / STEPS;
+      const REAL t_squared = t * t;
+      const REAL radius = 1 + (Radius - 1) * t_squared;
+      // Factor 1 - (r/R)^2 to retain small weights when the radius is close to one pixel.
+      const REAL edge = Falloff * (1 - t_squared); // 1 - r/R
+      const REAL weight = edge * (2 - edge);
+      radii[step] = radius;
+      weights[step] = weight;
+      if constexpr (single_precision) {
+         squared_radii[step] = radius * radius;
+         squared_weights[step] = weight * weight;
+      }
    }
 
-   const double centre = Field.Heights[Y * Field.Stride + X];
-   double sum = 0;
+   const REAL centre = Field.Heights[Y * Field.Stride + X];
+   REAL sum = 0;
    for (int ray=0; ray < DIRECTIONS; ++ray) {
-      double horizon = 0;
+      REAL horizon = 0, squared_horizon = 0;
       for (int step=0; step < STEPS; ++step) {
-         const double radius = radii[step];
-         const double height = sample_height(Field, X, Y, radius * ray_x[ray], radius * ray_y[ray]);
-         const double rise = (height - centre) * LevelSlope;
-         if (rise > 0) {
+         const REAL weight = weights[step];
+         if (weight <= horizon) break; // Later weights can only decrease.
+         const REAL radius = radii[step];
+         const REAL height = sample_height<CLAMP>(Field, X, Y, radius * ray_x[ray], radius * ray_y[ray]);
+         const REAL rise = (height - centre) * LevelSlope;
+         if (rise <= 0) continue;
+         if constexpr (single_precision) {
+            const float squared_rise = rise * rise;
+            // Compare squared sines before paying for a square root and division.
+            if (squared_rise * (squared_weights[step] - squared_horizon) > squared_horizon * squared_radii[step]) {
+               const float sine = rise / std::sqrt(squared_radii[step] + squared_rise);
+               horizon = std::max(horizon, weight * sine);
+               squared_horizon = horizon * horizon;
+            }
+         }
+         else {
             const double inverse_slope = radius / rise;
-            const double weighted_sine = weights[step] / std::sqrt(1.0 + inverse_slope * inverse_slope);
-            horizon = std::max(horizon, weighted_sine);
+            horizon = std::max(horizon, weight / std::hypot(1.0, inverse_slope));
          }
       }
       sum += horizon;
    }
-   return float(std::clamp(1.0 - Strength * (sum / DIRECTIONS), 0.0, 1.0));
+   return float(std::clamp(1 - Strength * (sum / DIRECTIONS), REAL(0), REAL(1)));
 }
 
 } // namespace detail
 
 //********************************************************************************************************************
 // ForRows(Count, Work) calls Work(Start, End) over disjoint spans covering [0, Count) and joins before returning.
-// Field.Heights contains finite values.  Absent or disabled tracing writes neutral occlusion.
+// Field.Heights contains finite alpha levels in [0, 255].  Absent or disabled tracing writes neutral occlusion.
 
 template <class FOR_ROWS>
 inline void compute_heightfield_ao(const field &Field, double LevelSlope, double RadiusPx, double Strength,
@@ -110,12 +142,30 @@ inline void compute_heightfield_ao(const field &Field, double LevelSlope, double
       return;
    }
 
-   ForRows(Field.Height, [&](int Start, int End) {
-      for (int y=Start; y < End; ++y) {
-         auto out = Field.Output + std::size_t(y) * Field.Width;
-         for (int x=0; x < Field.Width; ++x) out[x] = detail::pixel_ao(Field, x, y, LevelSlope, radius, Strength);
-      }
-   });
+   const int border = int(std::ceil(radius));
+   const int left = std::min(border, Field.Width);
+   const int right = std::max(left, Field.Width - 1 - border);
+   const double falloff = (radius - 1) / radius;
+   const auto trace = [&]<class REAL>(REAL Slope, REAL Radius, REAL Falloff, REAL Gain) {
+      ForRows(Field.Height, [&](int Start, int End) {
+         for (int y=Start; y < End; ++y) {
+            auto out = Field.Output + std::size_t(y) * Field.Width;
+            int x = 0;
+            if (y >= border and y < Field.Height - 1 - border) {
+               for (; x < left; ++x) out[x] = detail::pixel_ao<true>(Field, x, y, Slope, Radius, Falloff, Gain);
+               for (; x < right; ++x) out[x] = detail::pixel_ao<false>(Field, x, y, Slope, Radius, Falloff, Gain);
+            }
+            for (; x < Field.Width; ++x) out[x] = detail::pixel_ao<true>(Field, x, y, Slope, Radius, Falloff, Gain);
+         }
+      });
+   };
+
+   // The upper slope bound keeps squared rises finite for alpha-level heights.  Use double for extreme settings
+   // where very small rises may matter or where a large strength would amplify float rounding.
+   if ((LevelSlope >= 0x1p-32) and (LevelSlope <= 0x1p55) and (Strength <= 0x1p16)) {
+      trace(float(LevelSlope), float(radius), float(falloff), float(Strength));
+   }
+   else trace(LevelSlope, radius, falloff, Strength);
 }
 
 } // namespace heightfield_ao
