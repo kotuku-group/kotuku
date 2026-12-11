@@ -257,19 +257,28 @@ inline bool copy_overlap(const filter_feedback_state &State, const target_view &
    const int height = std::min(State.Height - src_y, Target.Height - dst_y);
    const auto pixel_bytes = filter_pixel_bytes(State.Format);
    const auto row_bytes = size_t(width) * pixel_bytes;
+   const auto target = Target.row(dst_y) + size_t(dst_x) * pixel_bytes;
+   const bool target_contiguous = row_bytes IS size_t(Target.Stride);
 
    if (Options.Decay IS 0.0) {
-      for (int y = 0; y < height; ++y) {
-         std::memset(Target.row(dst_y + y) + size_t(dst_x) * pixel_bytes, 0, row_bytes);
+      if (target_contiguous) std::memset(target, 0, row_bytes * size_t(height));
+      else {
+         for (int y = 0; y < height; ++y) {
+            std::memset(target + size_t(y) * Target.Stride, 0, row_bytes);
+         }
       }
       return true;
    }
 
    const auto source = State.Data.get() + size_t(src_y) * State.Stride + size_t(src_x) * pixel_bytes;
-   const auto target = Target.row(dst_y) + size_t(dst_x) * pixel_bytes;
    if (Options.Decay IS 1.0) {
-      for (int y = 0; y < height; ++y) {
-         std::memcpy(target + size_t(y) * Target.Stride, source + size_t(y) * State.Stride, row_bytes);
+      if (target_contiguous and (row_bytes IS size_t(State.Stride))) {
+         std::memcpy(target, source, row_bytes * size_t(height));
+      }
+      else {
+         for (int y = 0; y < height; ++y) {
+            std::memcpy(target + size_t(y) * Target.Stride, source + size_t(y) * State.Stride, row_bytes);
+         }
       }
       return true;
    }

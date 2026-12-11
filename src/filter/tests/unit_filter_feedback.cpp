@@ -216,6 +216,30 @@ bool test_overlap(kt::Log &Log)
    return true;
 }
 
+bool test_vertical_overlap(kt::Log &Log)
+{
+   const std::array<float, 6> pixels{ 1, 2, 3, 4, 5, 6 };
+   constexpr float seed = -99;
+   std::array<float, 6> output;
+   const auto view = target(output, 2, 3);
+
+   for (int padding : { 0, int(sizeof(float)) }) {
+      auto state = make_state(format::SCALAR_F32, 2, 3, padding);
+      for (int y = 0; y < state.Height; ++y) {
+         std::memcpy(state.Data.get() + size_t(y) * state.Stride, pixels.data() + 2 * y, 2 * sizeof(float));
+      }
+
+      output.fill(seed);
+      CHECK(copy_overlap(state, view, 0, -1), "Copy from the second source row with padding %d", padding);
+      CHECK(output IS (std::array<float, 6>{ 3, 4, 5, 6, seed, seed }), "Copy two rows and keep the last row");
+
+      output.fill(seed);
+      CHECK(copy_overlap(state, view, 0, 1, { .Decay = 0.0 }), "Clear from the second target row");
+      CHECK(output IS (std::array<float, 6>{ seed, seed, 0, 0, 0, 0 }), "Clear two rows and keep the first row");
+   }
+   return true;
+}
+
 bool test_parallel_decay(kt::Log &Log)
 {
    constexpr int width = 512, height = 160; // Enough pixels for multiple workers when available
@@ -381,8 +405,8 @@ void filter_feedback_unit_tests(int &Passed, int &Total)
 {
    kt::Log log(__FUNCTION__);
    for (auto test : { test_geometry, test_exact_copy, test_colour_decay, test_premultiplied_decay,
-         test_decay_lookup_rounding, test_numeric_decay, test_overlap, test_parallel_decay, test_colour_resize,
-         test_numeric_resize, test_resize_matches_sampler }) {
+         test_decay_lookup_rounding, test_numeric_decay, test_overlap, test_vertical_overlap, test_parallel_decay,
+         test_colour_resize, test_numeric_resize, test_resize_matches_sampler }) {
       ++Total;
       if (test(log)) ++Passed;
    }
