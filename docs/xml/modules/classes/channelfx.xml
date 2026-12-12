@@ -6,7 +6,7 @@
     <name>ChannelFX</name>
     <type>class</type>
     <module>Filter</module>
-    <comment>Extracts, assembles or replaces the channels of RGB, HSL, HSV and CIE Lab colour models.</comment>
+    <comment>Extracts, assembles or replaces the channels of RGB, HSL, HSV, HSY and CIE Lab colour models.</comment>
     <version>1</version>
     <id>50654649</id>
     <idstring>CHANNELFX</idstring>
@@ -34,11 +34,13 @@ replaces the output alpha when <fl>Channel</fl> is not <code>ALPHA</code>.</type
 sRGB.</type>
 <type name="HSV">Hue in degrees from 0 up to 360, then saturation and value from 0 to 1, computed from encoded
 sRGB.</type>
+<type name="HSY">Hue in degrees, relative saturation and Rec. 601 luma in encoded sRGB.  Saturation is the
+fraction of the maximum chroma at this hue and luma.  Saturation and luma both range from 0 to 1.</type>
 <type name="LAB">CIE 1976 L* from 0 to 100, then a* and b*, referenced to the D65 white of sRGB.  a* and b* are
 signed and lie within about ±128 for sRGB colours.  White converts to exactly (100, 0, 0) and every neutral grey has
 exactly zero a* and b*.</type>
 </types>
-<p>The <code>HSL</code>, <code>HSV</code> and <code>LAB</code> models ignore the effect's colour space and always convert from and to encoded sRGB.  Hue values outside the range 0 to 360 wrap, so -30 and 330 are equivalent.  Achromatic pixels have a hue of 0 and a saturation of 0, so raising the saturation of a grey pixel tints it red unless the hue is also replaced.  Channel values written by <code>EXTRACT</code> and read back by <code>ASSEMBLE</code> or <code>REPLACE</code> reproduce every 8-bit colour exactly in all four models.</p>
+<p>The <code>HSL</code>, <code>HSV</code>, <code>HSY</code> and <code>LAB</code> models ignore the effect's colour space and always convert from and to encoded sRGB. Hue values outside the range 0 to 360 wrap, so -30 and 330 are equivalent.  Achromatic pixels have a hue of 0 and a saturation of 0, so raising the saturation of a grey pixel tints it red unless the hue is also replaced.  Channel values written by <code>EXTRACT</code> and read back by <code>ASSEMBLE</code> or <code>REPLACE</code> reproduce every 8-bit colour exactly in all five models.</p>
 <header>Component inputs</header>
 <p><fl>First</fl>, <fl>Second</fl>, <fl>Third</fl> and <fl>Alpha</fl> each accept a <code>SCALAR_F32</code> producer, a colour producer, or a standard source selected through <fl>FirstType</fl>, <fl>SecondType</fl>, <fl>ThirdType</fl> or <fl>AlphaType</fl>.  Scalar fields are read in the native units of the model.  For a colour image, <fl>FirstChannel</fl>, <fl>SecondChannel</fl>, <fl>ThirdChannel</fl> or <fl>AlphaChannel</fl> selects the channel that is read, always in the range 0 to 1.  Colour values are not rescaled to degrees or Lab units, so a mask that drives a hue or Lab channel should be scaled with <class name="MathFX">MathFX</class> first.  Floating-point vector fields are not supported.</p>
 <p>Inputs are read only when the operation uses them: <code>EXTRACT</code> reads none, <code>ASSEMBLE</code> reads all four, and <code>REPLACE</code> reads <fl>First</fl> and, unless <fl>Channel</fl> is <code>ALPHA</code>, <fl>Alpha</fl>.  Bindings that are not read are ignored, even if they are unresolved.  Samples beyond the region of an input read as 0.</p>
@@ -128,7 +130,7 @@ exactly zero a* and b*.</type>
       <access read="R" write="S">Read/Set</access>
       <type lookup="CHM">CHM</type>
       <description>
-<p>The default is <code>RGB</code>.  Refer to the class description for the units of each model's channels.  <code>RGB</code> follows the effect's colour space, whereas <code>HSL</code>, <code>HSV</code> and <code>LAB</code> always convert from and to encoded sRGB.</p>
+<p>The default is <code>RGB</code>.  Refer to the class description for the units of each model's channels.  <code>RGB</code> follows the effect's colour space, whereas <code>HSL</code>, <code>HSV</code>, <code>HSY</code> and <code>LAB</code> always convert from and to encoded sRGB.</p>
 <types lookup="CHM"/>
       </description>
     </field>
@@ -301,14 +303,15 @@ exactly zero a* and b*.</type>
 
     <constants lookup="CHC" comment="Ordinal channel selector for ChannelFX.">
       <const name="ALPHA">Straight alpha channel in [0, 1].</const>
-      <const name="FIRST">First model component (R in RGB, H in HSL/HSV, L* in LAB).  This is the default.</const>
-      <const name="SECOND">Second model component (G in RGB, S in HSL/HSV, a* in LAB).</const>
-      <const name="THIRD">Third model component (B in RGB, L in HSL, V in HSV, b* in LAB).</const>
+      <const name="FIRST">First model component (R in RGB, H in HSL/HSV/HSY, L* in LAB).  This is the default.</const>
+      <const name="SECOND">Second model component (G in RGB, S in HSL/HSV/HSY, a* in LAB).</const>
+      <const name="THIRD">Third model component (B in RGB, L in HSL, V in HSV, Y in HSY, b* in LAB).</const>
     </constants>
 
     <constants lookup="CHM" comment="Colour models for ChannelFX.">
       <const name="HSL">Hue (degrees), saturation and lightness in encoded sRGB.</const>
       <const name="HSV">Hue (degrees), saturation and value in encoded sRGB.</const>
+      <const name="HSY">Hue (degrees), relative saturation and Rec. 601 luma in encoded sRGB.</const>
       <const name="LAB">CIE 1976 L* (0 to 100), a* and b* referenced to D65 sRGB.</const>
       <const name="RGB">Red, green and blue channels in the effect colour space.  This is the default.</const>
     </constants>

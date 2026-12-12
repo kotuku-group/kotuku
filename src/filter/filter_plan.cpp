@@ -132,7 +132,8 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
       // Effects without an SVG equivalent are rejected by strict scenes.
 
       const auto class_id = effect->classID();
-      if (((class_id IS CLASSID::FEEDBACKFX) or (class_id IS CLASSID::ISOLINEFX)) and Filter->Scene and
+      if (((class_id IS CLASSID::FEEDBACKFX) or (class_id IS CLASSID::ISOLINEFX) or
+           (class_id IS CLASSID::GRADEFX)) and Filter->Scene and
           (Filter->Scene->Compliance != VSC::NONE)) {
          log.warning("%s #%d requires scene Compliance NONE.", effect->className(), effect->UID);
          return ERR::NoSupport;
@@ -210,7 +211,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
       if (extension) {
          if (extension->Inputs.size() > MAX_FILTER_INPUTS - input_count) return log.warning(ERR::ArrayFull);
          input_count += extension->Inputs.size();
-         const auto map_count = size_t(std::ranges::distance(planned_filter_params(effect)));
+         const auto map_count = size_t(std::ranges::distance(planned_filter_params(effect, format)));
          if (map_count > MAX_FILTER_INPUTS - input_count) return log.warning(ERR::ArrayFull);
          input_count += map_count;
 
@@ -357,7 +358,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
       }
 
       if (auto extension = effect->FilterExtension; extension) {
-         for (const auto &binding : planned_filter_params(effect)) {
+         for (const auto &binding : planned_filter_params(effect, step.Format)) {
             const auto id = binding.Desc->ParamID;
             auto contract = filter_param_contract(binding);
             if (extension->ParamSampling) extension->ParamSampling(effect, id, contract.Sampling);

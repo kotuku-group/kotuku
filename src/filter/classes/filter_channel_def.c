@@ -12,6 +12,7 @@ static const struct FieldDef clChannelFXCHM[] = {
    { "Hsl", 0x00000001 },
    { "HSV", 0x00000002 },
    { "Lab", 0x00000003 },
+   { "Hsy", 0x00000004 },
    { nullptr, 0 }
 };
 

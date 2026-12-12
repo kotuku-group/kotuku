@@ -1,0 +1,185 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>GradeFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Adjusts levels, brightness, contrast, hue, saturation and lightness in a single pass.</comment>
+    <version>1</version>
+    <id>6da27c2d</id>
+    <idstring>GRADEFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>GradeFX first normalises <class name="FilterEffect" field="Input">FilterEffect.Input</class> between <fl>BlackPoint</fl> and <fl>WhitePoint</fl>, applies <fl>Gamma</fl> and maps it between <fl>OutputBlack</fl> and <fl>OutputWhite</fl>.  It then applies <fl>Contrast</fl> around 0.5 and adds <fl>Brightness</fl>.  <fl>PreserveColour</fl> selects whether these operations act on individual channels, linear luminance or encoded luma.</p>
+<p>Finally <fl>Hue</fl>, <fl>Saturation</fl> and <fl>Lightness</fl> adjust the resulting colour in encoded sRGB, using <fl>ColourModel</fl>. All intermediate values use double precision.  The result retains straight alpha and clears invisible pixels. A scalar input produces a scalar field, skipping colour adjustments and preserving invalid samples.</p>
+<p>All ten numeric controls accept per-pixel parameter maps through <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> children of <code>xvg:feGrade</code>.  Map values replace the corresponding constants.  All adjustments default to identity. Use this effect in a <class name="VectorScene">VectorScene</class> with compliance set to <code>NONE</code>.</p></description>
+    <source>
+      <file path="classes/">filter_grade.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Grade the input image or scalar field.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+      <description>
+<p>The output inherits the input format.  Vector fields are unsupported.</p>
+      </description>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>BlackPoint</name>
+      <comment>Sets the input value mapped to <fl>OutputBlack</fl>.  Defaults to zero.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Changing either input endpoint or <fl>Gamma</fl> clamps normalised samples to [0, 1].  Otherwise scalar fields can extend beyond that interval, including signed height and distance fields.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Brightness</name>
+      <comment>Adds a finite offset after contrast.  The default is zero and scalar offsets may exceed one.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>ColourModel</name>
+      <comment>Chooses the model for <fl>Hue</fl>, <fl>Saturation</fl> and <fl>Lightness</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="GCM">GCM</type>
+      <description>
+<p><code>HSL</code> (default) uses conventional lightness.  <code>HSY</code> preserves Rec. 601 luma during hue and saturation changes. Both operate in encoded sRGB regardless of the filter colour space.</p>
+<types lookup="GCM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Contrast</name>
+      <comment>Scales the distance from 0.5 by one plus this value.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="-1" minInclusive="1">[-1,)</range>
+      <description>
+<p>The default is zero.  A value of -1 gives flat mid-grey and 1 doubles contrast.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Gamma</name>
+      <comment>Controls midtones by raising the normalised input to the reciprocal of this value.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="0.01" minInclusive="1" max="100" maxInclusive="1">[0.01,100]</range>
+      <description>
+<p>The default is 1.  Values above 1 brighten midtones and values below 1 darken them.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Hue</name>
+      <comment>Rotates hue in degrees, wrapping every 360 degrees.  The default is zero.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>Lightness</name>
+      <comment>Blends towards black at -1 or white at 1.  The default is zero.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="-1" minInclusive="1" max="1" maxInclusive="1">[-1,1]</range>
+      <description>
+<p><code>HSL</code> blends the adjusted RGB channels.  <code>HSY</code> adjusts luma before reconstructing the colour.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OutputBlack</name>
+      <comment>Sets the shadow output level before contrast.  Defaults to zero.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>OutputWhite</name>
+      <comment>Sets the highlight output level before contrast.  Defaults to one.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Set this below <fl>OutputBlack</fl> to invert the tonal range.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>PreserveColour</name>
+      <comment>Chooses how to apply tonal adjustments to colour images.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="PCM">PCM</type>
+      <description>
+<p><code>NONE</code> (default) adjusts each channel in the effect colour space.  <code>LUMINANCE</code> scales linear RGB by a common gain limited by the brightest channel.  <code>HSY</code> shifts encoded sRGB to the adjusted Rec. 601 luma and reduces chroma only where needed to stay in gamut.</p>
+<types lookup="PCM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Saturation</name>
+      <comment>Scales saturation by one plus this value.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="-1" minInclusive="1">[-1,)</range>
+      <description>
+<p>Zero leaves saturation unchanged, -1 removes colour and 1 doubles saturation.  Neutral greys stay neutral.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WhitePoint</name>
+      <comment>Sets the input value mapped to <fl>OutputWhite</fl>.  Defaults to one.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>At or below <fl>BlackPoint</fl> the range becomes a step.  Only values above <fl>BlackPoint</fl> select <fl>OutputWhite</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="GCM" comment="Chromatic colour models for GradeFX hue, saturation and lightness.">
+      <const name="HSL">Classic HSL hue, saturation and lightness in encoded sRGB.  This is the default.</const>
+      <const name="HSY">Perceptual Rec. 601 luma-preserving hue, saturation and lightness in encoded sRGB.</const>
+    </constants>
+
+    <constants lookup="PCM" comment="Tonal colour preservation in GradeFX and RemapFX.">
+      <const name="HSY">Remap encoded sRGB Rec. 601 luma while preserving hue and clipping chroma cleanly to gamut.</const>
+      <const name="LUMINANCE">Remap linear Rec. 709 luminance while scaling RGB by a common ratio gain.</const>
+      <const name="NONE">Apply tonal adjustments independently to each RGB channel.  This is the default.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

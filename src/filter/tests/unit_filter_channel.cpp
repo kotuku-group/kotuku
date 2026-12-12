@@ -17,7 +17,7 @@ using forward = triplet (*)(uint8_t, uint8_t, uint8_t);
 using inverse = bool (*)(triplet, CGM, triplet &);
 
 static constexpr std::pair<forward, inverse> glTransforms[] = {
-   { from_hsl, to_hsl }, { from_hsv, to_hsv }, { from_lab, to_lab }
+   { from_hsl, to_hsl }, { from_hsv, to_hsv }, { from_lab, to_lab }, { from_hsy, to_hsy }
 };
 
 bool near(const triplet &Actual, const triplet &Expected, double Tolerance = 1e-12)
@@ -78,6 +78,8 @@ bool test_reference_colours(kt::Log &Log)
       const triplet hsv = { hue, saturation, grey ? encoded[0] : 1.0 };
       CHECK(from_rgb(r, g, b, false) IS encoded, "Encoded RGB reference for %d,%d,%d", r, g, b);
       CHECK(near(from_rgb(r, g, b, true), linear), "Linear RGB reference for %d,%d,%d", r, g, b);
+      const double y = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+      CHECK(near(from_hsy(r, g, b), { hue, saturation, y }), "HSY reference for %d,%d,%d", r, g, b);
       CHECK(from_hsl(r, g, b) IS hsl, "HSL reference for %d,%d,%d", r, g, b);
       CHECK(from_hsv(r, g, b) IS hsv, "HSV reference for %d,%d,%d", r, g, b);
       CHECK(near(from_lab(r, g, b), lab, 1e-8), "Lab reference for %d,%d,%d", r, g, b);
@@ -94,6 +96,15 @@ bool test_reference_colours(kt::Log &Log)
    CHECK(from_lab(255, 255, 255) IS cases[7].Lab, "Lab white must be exact");
    for (int i = 0; i < 256; i++) {
       const triplet neutral = { 0.0, 0.0, i / 255.0 };
+      CHECK(from_hsy(i, i, i) IS neutral, "HSY grey %d must be achromatic", i);
+      const double y = i / 255.0;
+      CHECK(near(hsy_set_luma(0.4, 0.4, 0.4, y), { y, y, y }), "Neutral luma shift");
+      const auto [r, g, b] = hsy_set_luma(1, 0, 0, y);
+      CHECK((r >= g) and (g IS b) and (r <= 1.0) and (g >= 0.0), "Red hue and gamut at %g", y);
+      CHECK(std::abs(hsy_luma(r, g, b) - y) < 1e-12, "Target red luma %g", y);
+      const auto shifted = hsy_set_luma(0.6, 0.4, 0.3, y);
+      const auto hsy = encoded_hsy(shifted);
+      if ((i > 0) and (i < 255)) CHECK(std::abs(hsy[0] - 20.0) < 1e-10, "Preserve hue under clipping");
       CHECK(from_hsl(i, i, i) IS neutral, "HSL grey %d must be achromatic", i);
       CHECK(from_hsv(i, i, i) IS neutral, "HSV grey %d must be achromatic", i);
       const auto lab = from_lab(i, i, i);
@@ -108,7 +119,7 @@ bool test_reference_colours(kt::Log &Log)
 
 bool test_round_trip(kt::Log &Log)
 {
-   constexpr CSTRING MODEL_NAMES[] = { "HSL", "HSV", "Lab" };
+   constexpr CSTRING MODEL_NAMES[] = { "HSL", "HSV", "Lab", "HSY" };
    for (size_t model = 0; model < std::size(glTransforms); model++) {
       const auto [convert, invert] = glTransforms[model];
       for (int r = 0; r < 256; r++) {
@@ -139,7 +150,7 @@ bool test_hue_wrap(kt::Log &Log)
    for (auto [angle, expected] : cases) {
       const auto hue = wrap_hue(angle);
       CHECK((hue IS expected) and (not std::signbit(hue)), "Hue wrap for %g should yield %g", angle, expected);
-      for (auto convert : { to_hsl, to_hsv }) {
+      for (auto convert : { to_hsl, to_hsv, to_hsy }) {
          triplet wrapped, reference;
          CHECK(convert({ angle, 1.0, 0.5 }, CGM::ERROR, wrapped) and
             convert({ expected, 1.0, 0.5 }, CGM::ERROR, reference) and (wrapped IS reference),
@@ -171,6 +182,10 @@ bool test_gamut(kt::Log &Log)
       { to_hsv, { 30.0, -0.01, 0.5 }, { 0.5, 0.5, 0.5 } },
       { to_hsv, { 30.0, 1.01, 1.0 }, { 1.0, 0.5, 0.0 } },
       { to_hsv, { 30.0, 0.5, -0.01 }, { 0.0, 0.0, 0.0 } },
+      { to_hsy, { 0.0, 1.01, 0.299 }, { 1.0, 0.0, 0.0 } },
+      { to_hsy, { 30.0, -0.01, 0.5 }, { 0.5, 0.5, 0.5 } },
+      { to_hsy, { 30.0, 0.5, 1.01 }, { 1.0, 1.0, 1.0 } },
+      { to_hsy, { 30.0, 0.5, -0.01 }, { 0.0, 0.0, 0.0 } },
       { to_lab, { 50.0, 120.0, 120.0 }, { 1.0, 0.0, 0.0 } },
       { to_lab, { 0.0, 20.0, 0.0 }, { 0.132481578012050, 0.0, 0.003509069178677 } },
       { to_lab, { -1.0, 0.0, 0.0 }, { 0.0, 0.0, 0.0 } },
@@ -195,6 +210,7 @@ bool test_gamut(kt::Log &Log)
    constexpr double NAN_VALUE = std::numeric_limits<double>::quiet_NaN();
    const std::pair<inverse, triplet> nonfinite_cases[] = {
       { rgb, { 0.25, 0.5, 0.75 } }, { linear_rgb, { 0.25, 0.5, 0.75 } },
+      { to_hsy, { 120.0, 0.75, 0.5 } },
       { to_hsl, { 120.0, 0.75, 0.5 } }, { to_hsv, { 120.0, 0.75, 0.5 } }, { to_lab, { 50.0, 20.0, -30.0 } }
    };
    for (const auto &[convert, components] : nonfinite_cases) {

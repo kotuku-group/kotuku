@@ -755,6 +755,12 @@
       <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
     </element>
 
+    <element name="feGrade" class="GradeFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+    </element>
+
     <element name="feContour" class="ContourFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
       <include group="filter-primitive"/>
       <include group="filter-in"/>

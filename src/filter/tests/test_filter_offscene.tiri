@@ -516,3 +516,61 @@ end
    assert(field[1 * WIDTH + 1] is 2, f'Opaque source alpha doubled is 2, got {field[1 * WIDTH + 1]}')
    assert(field[0] is 0, f'Transparent source alpha doubled is 0, got {field[0]}')
 end
+
+@Test function GradeSignedScalarAndRejectVector()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local source = filter.new('MathFX', { sourceType=VSF_NONE, valueA={-0.5}, valueB={0}, width=4 })
+   local fx = filter.new('GradeFX', { input=source, width=WIDTH })
+   local field = floats(WIDTH * HEIGHT)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, field)
+   assert(field[0] is -0.5 and isNaN(field[4]), 'Identity must retain signed and missing samples')
+   fx.{ contrast=1, brightness=0.25, hue=180, saturation=-1, preserveColour=PCM_HSY }
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, field)
+   assert(field[0] is -1.25 and isNaN(field[4]), 'Tonal adjustments must preserve missing samples')
+   fx.{ contrast=0, brightness=0, blackPoint=-1, gamma=2 }
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, field)
+   assert(field[0] is 0.5 and isNaN(field[4]), 'Signed levels must be normalised before gamma')
+   source.{ valueA={0.25, -0.5}, valueB={0, 0}, outputMode=FOM_VECTOR }
+   assert(filter.mtEvaluate(WIDTH, HEIGHT, nil, field) is ERR_NoSupport, 'GradeFX rejects vector fields')
+end
+
+@Test function ScalarGradeIgnoresChromaticMaps()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local map = filter.new('MathFX', { name='tint', sourceType=VSF_NONE, valueA={0.5}, valueB={0} })
+   local source = filter.new('MathFX', { name='height', sourceType=VSF_NONE, valueA={0.25}, valueB={0} })
+   local image = filter.new('FloodFX', { colour='red' })
+   local fx = filter.new('GradeFX', { input=source })
+   check fx.acSetKey('hue', 'tint 0 240')
+   check fx.acSetKey('saturation', 'tint -1 1')
+   check fx.acSetKey('lightness', 'tint -1 1')
+   check fx.acSetKey('brightness', 'height 0 1')
+   local field = floats(WIDTH * HEIGHT)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, field)
+   assert(field[0] is 0.5, 'Scalar GradeFX must apply the brightness map')
+
+   map.{ valueA={0.5, 0.5}, valueB={0, 0}, outputMode=FOM_VECTOR }
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, field)
+   assert(field[0] is 0.5, 'Dormant chromatic maps must not affect scalar grading')
+
+   fx.input = image
+   local pixels = floats(WIDTH * HEIGHT * 4)
+   assert(filter.mtEvaluate(WIDTH, HEIGHT, nil, pixels) is ERR_NoSupport, 'Colour grading must validate maps again')
+   map.{ valueA={0.5}, valueB={0}, outputMode=FOM_SCALAR }
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, pixels)
+   assert(pixels[1] is 1 and pixels[0] < 0.3, 'Restored hue map must turn red to green')
+end
+
+@Test function FlatGradeAvoidsOverflow()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local source = filter.new('MathFX', { sourceType=VSF_NONE, valueA={2}, valueB={0} })
+   local fx = filter.new('GradeFX', { input=source, outputBlack=-1e308, outputWhite=1e308, contrast=-1 })
+   local field = floats(WIDTH * HEIGHT)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, field)
+   assert(field[0] is 0.5, f'Flat contrast must ignore overflowing extrapolation, got {field[0]}')
+   fx.brightness = 1
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, field)
+   assert(field[0] is 1.5, 'Brightness must still apply without clipping a scalar result')
+end

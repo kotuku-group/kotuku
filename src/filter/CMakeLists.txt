@@ -45,6 +45,7 @@ set (filter_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_cellstructure.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_contour.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_channel.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_grade.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_colourmatrix.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_composite.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_convolve.cpp"
@@ -85,6 +86,7 @@ if (UNIT_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_marching_squares.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_derivatives.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_gabor.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_grade.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_sampling.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_composite.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_halftone.cpp"
@@ -123,6 +125,7 @@ endif ()
 
 flute_test(filter_bounds "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_bounds.tiri" LABELS suite_graphics)
 flute_test(filter_channel "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_channel.tiri" LABELS suite_graphics)
+flute_test(filter_grade "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_grade.tiri" LABELS suite_graphics)
 flute_test(filter_gabor "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_gabor.tiri" LABELS suite_graphics)
 flute_test(filter_cellular "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_cellular.tiri" LABELS suite_graphics)
 flute_test(filter_cellstructure "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_cellstructure.tiri" LABELS suite_graphics)

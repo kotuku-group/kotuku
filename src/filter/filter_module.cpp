@@ -26,6 +26,7 @@ ERR init_blurfx(OBJECTPTR &);
 ERR init_cellstructurefx(OBJECTPTR &);
 ERR init_cellularfx(OBJECTPTR &);
 ERR init_channelfx(OBJECTPTR &);
+ERR init_gradefx(OBJECTPTR &);
 ERR init_colourfx(OBJECTPTR &);
 ERR init_compositefx(OBJECTPTR &);
 ERR init_contourfx(OBJECTPTR &);
@@ -92,6 +93,7 @@ static struct filter_class_registration {
    { init_cellstructurefx },
    { init_contourfx },
    { init_channelfx },
+   { init_gradefx },
    { init_pavingfx },
    { init_percentilefx },
    { init_motionblurfx },

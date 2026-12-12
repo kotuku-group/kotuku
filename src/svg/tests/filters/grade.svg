@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1200" height="604" viewBox="0 0 1200 604">
+  <title>GradeFX — colour and light</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#3561b7"/>
+      <stop offset=".6" stop-color="#f6957c"/>
+      <stop offset="1" stop-color="#ffda78"/>
+    </linearGradient>
+    <linearGradient id="ramp">
+      <stop stop-color="black"/>
+      <stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <rect id="sweep" width="216" height="172" fill="url(#ramp)"/>
+    <g id="scene">
+      <rect width="216" height="172" fill="url(#sky)"/>
+      <circle cx="146" cy="72" r="35" fill="#ffe677"/>
+      <path d="M0 113L55 48 92 92 110 79 157 120H0Z" fill="#d84451"/>
+      <path d="M0 102L48 76 94 116 216 64V172H0Z" fill="#44337b"/>
+      <path d="M0 120L83 100 129 124 216 95V172H0Z" fill="#126b72"/>
+      <path d="M0 117Q96 144 216 116V172H0Z" fill="#29c3b2"/>
+      <path d="M96 130H168L126 136H182L82 149 152 138H106L140 133Z" fill="#fff6af"/>
+      <path d="M0 145L42 135 125 172H0ZM216 138L151 172H216Z" fill="#182346"/>
+    </g>
+
+    <filter id="rgb" filterUnits="userSpaceOnUse" x="0" y="0" width="216" height="172"
+      color-interpolation-filters="sRGB">
+      <xvg:feGrade in="SourceGraphic" contrast=".75"/>
+    </filter>
+    <filter id="linear" filterUnits="userSpaceOnUse" x="0" y="0" width="216" height="172"
+      color-interpolation-filters="sRGB">
+      <xvg:feGrade in="SourceGraphic" contrast=".75" preserveColour="luminance"/>
+    </filter>
+    <filter id="luma" filterUnits="userSpaceOnUse" x="0" y="0" width="216" height="172"
+      color-interpolation-filters="sRGB">
+      <xvg:feGrade in="SourceGraphic" contrast=".75" preserveColour="hsy"/>
+    </filter>
+    <filter id="levels" filterUnits="userSpaceOnUse" x="0" y="0" width="216" height="172"
+      color-interpolation-filters="sRGB">
+      <xvg:feGrade in="SourceGraphic" blackPoint=".12" whitePoint=".86" gamma="1.8"/>
+    </filter>
+    <filter id="mapped" filterUnits="userSpaceOnUse" x="0" y="0" width="216" height="172"
+      color-interpolation-filters="sRGB">
+      <feImage href="#sweep" width="216" height="172" result="map"/>
+      <xvg:feGrade in="SourceGraphic">
+        <xvg:param target="hue" in="map" min="-180" max="180" channel="red"/>
+      </xvg:feGrade>
+    </filter>
+    <filter id="hsl" filterUnits="userSpaceOnUse" x="0" y="0" width="216" height="172"
+      color-interpolation-filters="sRGB">
+      <xvg:feGrade in="SourceGraphic" hue="120"/>
+    </filter>
+    <filter id="hsy" filterUnits="userSpaceOnUse" x="0" y="0" width="216" height="172"
+      color-interpolation-filters="sRGB">
+      <xvg:feGrade in="SourceGraphic" hue="120" colourModel="hsy"/>
+    </filter>
+    <filter id="grey" filterUnits="userSpaceOnUse" x="0" y="0" width="216" height="172"
+      color-interpolation-filters="sRGB">
+      <xvg:feGrade in="SourceGraphic" saturation="-1"/>
+    </filter>
+    <filter id="weighted" filterUnits="userSpaceOnUse" x="0" y="0" width="216" height="172"
+      color-interpolation-filters="sRGB">
+      <xvg:feGrade in="SourceGraphic" saturation="-1" colourModel="hsy"/>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="604" fill="#10182a"/>
+  <g fill="#f1f5fc" font-family="sans-serif">
+    <text x="28" y="53" font-size="32" font-weight="bold">Colour and light</text>
+    <text x="28" y="82" font-size="16" fill="#afc1dc">Tonal adjustments</text>
+    <text x="28" y="342" font-size="16" fill="#afc1dc">Hue and saturation</text>
+    <g transform="translate(28 99)">
+      <use href="#scene"/>
+      <text y="198" font-size="16">Original</text>
+    </g>
+    <g transform="translate(260 99)">
+      <use href="#scene" filter="url(#rgb)"/>
+      <text y="198" font-size="16">RGB contrast</text>
+    </g>
+    <g transform="translate(492 99)">
+      <use href="#scene" filter="url(#linear)"/>
+      <text y="198" font-size="16">Linear luminance</text>
+    </g>
+    <g transform="translate(724 99)">
+      <use href="#scene" filter="url(#luma)"/>
+      <text y="198" font-size="16">HSY luma</text>
+    </g>
+    <g transform="translate(956 99)">
+      <use href="#scene" filter="url(#levels)"/>
+      <text y="198" font-size="16">Levels + gamma</text>
+    </g>
+    <g transform="translate(28 359)">
+      <use href="#scene" filter="url(#mapped)"/>
+      <text y="198" font-size="16">Mapped hue</text>
+    </g>
+    <g transform="translate(260 359)">
+      <use href="#scene" filter="url(#hsl)"/>
+      <text y="198" font-size="16">HSL +120°</text>
+    </g>
+    <g transform="translate(492 359)">
+      <use href="#scene" filter="url(#hsy)"/>
+      <text y="198" font-size="16">HSY +120°</text>
+    </g>
+    <g transform="translate(724 359)">
+      <use href="#scene" filter="url(#grey)"/>
+      <text y="198" font-size="16">HSL grey</text>
+    </g>
+    <g transform="translate(956 359)">
+      <use href="#scene" filter="url(#weighted)"/>
+      <text y="198" font-size="16">HSY grey</text>
+    </g>
+  </g>
+</svg>

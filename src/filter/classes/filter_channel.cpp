@@ -1,7 +1,7 @@
 /*********************************************************************************************************************
 
 -CLASS-
-ChannelFX: Extracts, assembles or replaces the channels of RGB, HSL, HSV and CIE Lab colour models.
+ChannelFX: Extracts, assembles or replaces the channels of RGB, HSL, HSV, HSY and CIE Lab colour models.
 
 ChannelFX separates a colour image into the channels of a colour model, builds a colour image from separate channels,
 or replaces one channel of an image.  Channels are exchanged as floating-point scalar fields (`SCALAR_F32`) in the
@@ -34,16 +34,18 @@ replaces the output alpha when #Channel is not `ALPHA`.</type>
 sRGB.</type>
 <type name="HSV">Hue in degrees from 0 up to 360, then saturation and value from 0 to 1, computed from encoded
 sRGB.</type>
+<type name="HSY">Hue in degrees, relative saturation and Rec. 601 luma in encoded sRGB.  Saturation is the
+fraction of the maximum chroma at this hue and luma.  Saturation and luma both range from 0 to 1.</type>
 <type name="LAB">CIE 1976 L* from 0 to 100, then a* and b*, referenced to the D65 white of sRGB.  a* and b* are
 signed and lie within about ±128 for sRGB colours.  White converts to exactly (100, 0, 0) and every neutral grey has
 exactly zero a* and b*.</type>
 </types>
 
-The `HSL`, `HSV` and `LAB` models ignore the effect's colour space and always convert from and to encoded sRGB.  Hue
-values outside the range 0 to 360 wrap, so -30 and 330 are equivalent.  Achromatic pixels have a hue of 0 and a
+The `HSL`, `HSV`, `HSY` and `LAB` models ignore the effect's colour space and always convert from and to encoded sRGB.
+Hue values outside the range 0 to 360 wrap, so -30 and 330 are equivalent.  Achromatic pixels have a hue of 0 and a
 saturation of 0, so raising the saturation of a grey pixel tints it red unless the hue is also replaced.  Channel
 values written by `EXTRACT` and read back by `ASSEMBLE` or `REPLACE` reproduce every 8-bit colour exactly in all
-four models.
+five models.
 
 <header>Component inputs</header>
 
@@ -243,6 +245,7 @@ static channel_colour::triplet channel_components(CHM Model, bool Linear, const 
    switch (Model) {
       case CHM::HSL: return from_hsl(r, g, b);
       case CHM::HSV: return from_hsv(r, g, b);
+      case CHM::HSY: return from_hsy(r, g, b);
       case CHM::LAB: return from_lab(r, g, b);
       default:       return from_rgb(r, g, b, Linear);
    }
@@ -255,6 +258,7 @@ static bool channel_rgb(CHM Model, bool Linear, CGM Mode, channel_colour::triple
    switch (Model) {
       case CHM::HSL: return to_hsl(Components, Mode, RGB);
       case CHM::HSV: return to_hsv(Components, Mode, RGB);
+      case CHM::HSY: return to_hsy(Components, Mode, RGB);
       case CHM::LAB: return to_lab(Components, Mode, RGB);
       default:       return to_rgb(Components, Linear, Mode, RGB);
    }
@@ -498,7 +502,7 @@ ColourModel: Selects the colour model of the channels.
 Lookup: CHM
 
 The default is `RGB`.  Refer to the class description for the units of each model's channels.  `RGB` follows the
-effect's colour space, whereas `HSL`, `HSV` and `LAB` always convert from and to encoded sRGB.
+effect's colour space, whereas `HSL`, `HSV`, `HSY` and `LAB` always convert from and to encoded sRGB.
 
 -FIELD-
 First: Optional upstream effect supplying the first component, or the value of the replaced channel.
@@ -674,7 +678,7 @@ ERR channel_xml(const extFilterEffect &Base, filter_xml_element &Element)
    const auto &Effect = (const extChannelFX &)Base;
    Element.Name = "xvg:feChannel";
 
-   static constexpr std::string_view models[] = { "rgb", "hsl", "hsv", "lab" };
+   static constexpr std::string_view models[] = { "rgb", "hsl", "hsv", "lab", "hsy" };
    static constexpr std::string_view components[] = { "first", "second", "third", "alpha" };
 
    if (Effect.Operation IS CHO::ASSEMBLE) Element.attribute("operation", "assemble");
@@ -708,7 +712,8 @@ static const FieldArray clChannelFXFields[] = {
    { "ThirdValue",    FDF_DOUBLE|FDF_RW, nullptr, CHANNELFX_SET_Value<&extChannelFX::ThirdValue> },
    { "AlphaValue",    FDF_DOUBLE|FDF_RW, nullptr, CHANNELFX_SET_Value<&extChannelFX::AlphaValue> },
    { "Operation",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CHANNELFX_SET_Operation, &clChannelFXCHO },
-   { "ColourModel",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CHANNELFX_SET_Lookup<&extChannelFX::ColourModel, CHM::RGB, CHM::LAB, CHM>, &clChannelFXCHM },
+   { "ColourModel",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr,
+      CHANNELFX_SET_Lookup<&extChannelFX::ColourModel, CHM::RGB, CHM::HSY, CHM>, &clChannelFXCHM },
    { "Channel",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CHANNELFX_SET_Channel, &clChannelFXCHC },
    { "GamutMode",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CHANNELFX_SET_Lookup<&extChannelFX::GamutMode, CGM::CLIP, CGM::ERROR, CGM>, &clChannelFXCGM },
    { "FirstChannel",  FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CHANNELFX_SET_Lookup<&extChannelFX::FirstChannel, MCH::RED, MCH::LUMINANCE, MCH>, &clChannelFXMCH },

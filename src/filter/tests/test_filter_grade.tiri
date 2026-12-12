@@ -1,0 +1,182 @@
+   include 'vector', 'filter'
+   module display as mGfx
+
+SIZE <const> = 32
+
+function makeScene(Fill:str, Width:num):<obj, obj, obj>
+   local w = Width ?? SIZE
+   local scene = obj.new('VectorScene', { pageWidth=w, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=w, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=w, height=SIZE, colourSpace=VCS_SRGB
+   })
+   check scene.mtAddDef('grade', filter)
+   if Fill then root.new('VectorRectangle', { width=w, height=SIZE, fill=Fill, filter='url(#grade)' }) end
+   return scene, filter, root
+end
+
+function drawScene(Scene:obj, Clip:table):obj
+   local bitmap = obj.new('Bitmap', { width=Scene.pageWidth, height=SIZE, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   if Clip then check bitmap.mtSetClipRegion(Clip.left, Clip.top, Clip.right, Clip.bottom) end
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   if Clip then check bitmap.mtSetClipRegion(0, 0, Scene.pageWidth, SIZE) end
+   return bitmap
+end
+
+function pixel(Bitmap:obj, X:num, Y:num):str
+   local p = mGfx.ReadRGBPixel(Bitmap, X ?? 16, Y ?? 16)
+   return f'{p.red},{p.green},{p.blue},{p.alpha}'
+end
+
+function expectPixel(Scene:obj, Expected:str)
+   local actual = pixel(drawScene(Scene))
+   assert(actual is Expected, f'Expected {Expected}, got {actual}')
+end
+
+function expectError(Fn:func, Code:num)
+   local err = ERR_Okay
+   try
+      Fn()
+   except e
+      err = e.code
+   end
+   assert(err is Code, f'Expected error {Code}, got {err}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene('red')
+   local fx = filter.new('GradeFX', {})
+   assert(fx.hue is 0 and fx.saturation is 0 and fx.lightness is 0)
+   assert(fx.brightness is 0 and fx.contrast is 0 and fx.gamma is 1)
+   assert(fx.blackPoint is 0 and fx.whitePoint is 1 and fx.outputBlack is 0 and fx.outputWhite is 1)
+   assert(fx.preserveColour is PCM_NONE and fx.colourModel is GCM_HSL)
+   assert(fx.xmlDef is 'xvg:feGrade', fx.xmlDef)
+   expectError(function() fx.hue = 0 / 0 end, ERR_InvalidValue)
+   expectError(function() fx.brightness = 1 / 0 end, ERR_InvalidValue)
+   expectError(function() fx.whitePoint = -1 / 0 end, ERR_InvalidValue)
+   expectError(function() fx.contrast = -1.01 end, ERR_OutOfRange)
+   expectError(function() fx.saturation = -2 end, ERR_OutOfRange)
+   expectError(function() fx.lightness = 1.01 end, ERR_OutOfRange)
+   expectError(function() fx.lightness = -1.01 end, ERR_OutOfRange)
+   expectError(function() fx.gamma = 0.009 end, ERR_OutOfRange)
+   expectError(function() fx.gamma = 101 end, ERR_OutOfRange)
+   expectError(function() fx.preserveColour = 3 end, ERR_OutOfRange)
+   expectError(function() fx.colourModel = -1 end, ERR_OutOfRange)
+   assert(fx.xmlDef is 'xvg:feGrade', 'Rejected edits must leave defaults intact')
+   local target <close> = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   for mode in values(array<int> { VSC_SVG1, VSC_SVG2 }) do
+      scene.compliance = mode
+      assert(filter.mtRenderTo(target, target) is ERR_NoSupport, 'Strict compliance must reject GradeFX')
+   end
+end
+
+@Test function IdentityAlphaAndWorkingSpace()
+   local scene <close>, filter = makeScene('white')
+   local source = filter.new('FloodFX', { colour='#12345680' })
+   local fx = filter.new('GradeFX', { input=source })
+   expectPixel(scene, '18,52,86,128')
+   source.colour = '#ff000080'
+   fx.hue = 120
+   expectPixel(scene, '0,255,0,128')
+   source.colour = '#ff000000'
+   fx.brightness = 1
+   expectPixel(scene, '0,0,0,0')
+   source.colour = '#000000'
+   fx.{ brightness=0.25, hue=0 }
+   expectPixel(scene, '64,64,64,255')
+   filter.colourSpace = VCS_LINEAR_RGB
+   expectPixel(scene, '137,137,137,255')
+end
+
+@Test function TonalAndChromaticStages()
+   local scene <close>, filter = makeScene('red')
+   local fx = filter.new('GradeFX', { brightness=0.25 })
+   expectPixel(scene, '255,64,64,255')
+   fx.preserveColour = PCM_LUMINANCE
+   expectPixel(scene, '255,0,0,255')
+   fx.preserveColour = PCM_HSY
+   expectPixel(scene, '255,91,91,255')
+   fx.{ brightness=0, saturation=-1 }
+   expectPixel(scene, '128,128,128,255')
+   fx.colourModel = GCM_HSY
+   expectPixel(scene, '76,76,76,255')
+   fx.{ saturation=0, hue=120 }
+   expectPixel(scene, '0,130,0,255')
+   fx.lightness = 1
+   expectPixel(scene, '255,255,255,255')
+   fx.{ colourModel=GCM_HSL, lightness=-0.5 }
+   expectPixel(scene, '0,128,0,255')
+   fx.{ preserveColour=PCM_NONE, lightness=0, hue=0, blackPoint=0, whitePoint=4, gamma=2,
+      outputBlack=1, outputWhite=0, contrast=0.5, brightness=-0.1 }
+   expectPixel(scene, '102,255,255,255')
+end
+
+@Test function MappedControlsMatchConstants()
+   local scene <close>, filter = makeScene('#98452b')
+   local image = filter.new('FloodFX', { name='image', colour='red' })
+   local scalar = filter.new('MathFX', { name='scalar', sourceType=VSF_NONE, valueA={0.5}, valueB={0} })
+   local fx = filter.new('GradeFX', { sourceType=VSF_GRAPHIC })
+   for name, value in { hue=120, saturation=-0.5, lightness=0.5, brightness=0.125, contrast=0.5,
+       gamma=2, blackPoint=0.125, whitePoint=0.75, outputBlack=0.25, outputWhite=0.5 } do
+      local original = fx.get(name)
+      fx.set(name, value)
+      local expected = pixel(drawScene(scene))
+      fx.set(name, original)
+      assert(pixel(drawScene(scene)) != expected, f'{name} must change the source')
+      check fx.acSetKey(name, f'image {original} {value} red')
+      expectPixel(scene, expected)
+      check fx.acSetKey(name, f'scalar {value} {value}')
+      expectPixel(scene, expected)
+      check fx.acSetKey(name, 'none')
+   end
+   check fx.acSetKey('blackPoint', 'scalar 0 1')
+   check fx.acSetKey('whitePoint', 'image 1 0.25 red')
+   expectPixel(scene, '255,0,0,255')
+end
+
+@Test function SpatialHueClipScaleAndCache()
+   local scene <close>, filter, root = makeScene(nil)
+   root.new('VectorRectangle', { width=SIZE / 2, height=SIZE, fill='white', filter='url(#grade)' })
+   local source = filter.new('FloodFX', { colour='red' })
+   local fx = filter.new('GradeFX', { input=source, resolutionScale=0.5 })
+   check fx.acSetKey('hue', 'SourceAlpha 0 120 alpha')
+   local full = drawScene(scene)
+   assert(pixel(full, 6, 12) is '0,255,0,255' and pixel(full, 24, 12) is '255,0,0,255',
+      f'Spatial hue map {pixel(full, 6, 12)} {pixel(full, 24, 12)}')
+   local clip = { left=3, top=6, right=28, bottom=26 }
+   local partial = drawScene(scene, clip)
+   for y in {clip.top to clip.bottom} do
+      for x in {clip.left to clip.right} do
+         assert(pixel(full, x, y) is pixel(partial, x, y), f'Clipped draw differs at ({x},{y})')
+      end
+   end
+   fx.saturation = -1
+   assert(pixel(drawScene(scene), 6, 12) is '128,128,128,255', 'Field edits must invalidate cached output')
+   check fx.acSetKey('hue', 'SourceAlpha 0 240 alpha')
+   fx.saturation = 0
+   assert(pixel(drawScene(scene), 6, 12) is '0,0,255,255', 'Changing the map must update pixels')
+end
+
+@Test function MidtonePreservesChromaAndCachesUpstream()
+   local scene <close>, filter = makeScene('white')
+   local source = filter.new('FloodFX', { colour='#906030' })
+   local fx = filter.new('GradeFX', { input=source, preserveColour=PCM_HSY, brightness=0.125 })
+   expectPixel(scene, '176,128,80,255')
+   expectPixel(scene, '176,128,80,255')
+   local probe, count = fx.acGetKey('@test-draw-count')
+   if probe is ERR_Okay then assert(tonumber(count) is 1, 'Warm GradeFX must reuse the cached image') end
+   fx.brightness = -0.125
+   expectPixel(scene, '112,64,16,255')
+   if probe is ERR_Okay then
+      local _, draws = check fx.acGetKey('@test-draw-count')
+      local _, upstream = check source.acGetKey('@test-draw-count')
+      assert(tonumber(draws) is 2 and tonumber(upstream) is 1, 'Only GradeFX must redraw after an edit')
+   end
+end
