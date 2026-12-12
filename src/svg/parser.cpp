@@ -1818,6 +1818,7 @@ ERR svgState::proc_image(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
    if (src.empty() and not animated) return ERR::FieldNotSet;
 
    const VIF flags = image_flags(Self, Tag);
+   const bool wrap_edges = (flags & VIF::WRAP_EDGES) != VIF::NIL;
    auto load_paint = [&](const std::string &Source, const std::string &ID) {
       if (Self->Scene->findDef(ID, nullptr) IS ERR::Okay) return ERR::Okay;
       objImage *pic = nullptr;
@@ -1847,11 +1848,11 @@ ERR svgState::proc_image(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
       if (width.defined()) id += "_" + std::to_string(width);
       if (height.defined()) id += "_" + std::to_string(height);
       if (animated) id += "_" + std::to_string(int(ratio));
-      else if (not has_params) xml::NewAttrib(Tag, "id", id);
+      // The unsuffixed definition name belongs to the paint for images with default edge sampling.
+      else if ((not has_params) and (not wrap_edges)) xml::NewAttrib(Tag, "id", id);
    }
    else if (has_params) id += std::format("~p{:x}", uint64_t(ankerl::unordered_dense::hash<std::string>{}(source)));
-   // The same source and size can be drawn with different edge sampling.
-   if ((flags & VIF::WRAP_EDGES) != VIF::NIL) id += "~wrap";
+   if (wrap_edges) id += "~wrap";
 
    const bool base_loaded = not source.empty() and (load_paint(source, id) IS ERR::Okay);
 
