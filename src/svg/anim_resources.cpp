@@ -172,6 +172,7 @@ static bool apply_anim_filter_input(extSVG *SVG, Object *Target, const AnimAttrD
    auto type = standard_filter_input(name);
    if ((name IS "none") and input.allow_none) type = VSF::NONE;
    if ((not input.allow_paint) and ((type IS VSF::FILL) or (type IS VSF::STROKE))) return false;
+   const bool primary = input.ref_field_hash IS kt::fieldhash("Input");
    const bool mix = input.ref_field_hash IS kt::fieldhash("Mix");
    auto effect = (objFilterEffect *)Target;
    auto update_shadow = [&](OBJECTID Reference) {
@@ -194,12 +195,24 @@ static bool apply_anim_filter_input(extSVG *SVG, Object *Target, const AnimAttrD
          return ((effect->Mix IS *producer) and (effect->MixType IS VSF::REFERENCE)) or
             (effect->setMix(*producer) IS ERR::Okay);
       }
-      return update_shadow(*id) and (((effect->Input IS *producer) and (effect->SourceType IS VSF::REFERENCE)) or
-         (effect->setInput(*producer) IS ERR::Okay));
+      if (primary) {
+         return update_shadow(*id) and (((effect->Input IS *producer) and (effect->SourceType IS VSF::REFERENCE)) or
+            (effect->setInput(*producer) IS ERR::Okay));
+      }
+      objFilterEffect *reference;
+      if ((Target->get(input.ref_field_hash, reference) IS ERR::Okay) and (reference IS *producer)) return true;
+      const auto field = FindField(Target, input.ref_field_hash, nullptr);
+      return field and (Target->set(field, (const void *)*producer) IS ERR::Okay);
    }
    if (mix) {
       if (effect->Mix and (effect->setMix(nullptr) != ERR::Okay)) return false;
       return (effect->MixType IS type) or (effect->setMixType(type) IS ERR::Okay);
+   }
+   if (not primary) {
+      int current;
+      if ((Target->get(input.type_field_hash, current) IS ERR::Okay) and (VSF(current) IS type)) return true;
+      const auto field = FindField(Target, input.type_field_hash, nullptr);
+      return field and (Target->set(field, int(type)) IS ERR::Okay);
    }
    if (not update_shadow(0)) return false;
    if (effect->Input and (effect->setInput(nullptr) != ERR::Okay)) return false;

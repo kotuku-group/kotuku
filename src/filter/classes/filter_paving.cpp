@@ -54,7 +54,7 @@ vectors in pattern units are `(W, 0)` and `(RowOffset * W, H)` for `RUNNING`, `(
 pattern cannot be rotated (`Angle` must be a multiple of 360), a periodic `RUNNING` layout requires
 `PeriodY * RowOffset` to be an integer, and periodic `CHECKER` and `BASKET_WEAVE` layouts require even non-zero periods.
 
-SVG documents can use the effect with the `xvg:fePaving` element.  Refer to the @SVG class for its attributes.
+SVG documents can use the effect with the `xvg:fePaving` element.  Refer to the XVG Reference Manual for its attributes.
 #JointWidth, #BevelWidth, #ElementHeightValue, #JointHeightValue, #HueJitter, #ChromaJitter, #LightJitter and
 #HeightJitter, #CornerRadius and #EdgeSoftness can also be varied per element through @FilterEffect.SetKey() or
 `xvg:param` children.

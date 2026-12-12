@@ -1182,6 +1182,7 @@ filter_operation describe_lookupfx(const extFilterEffect *);
 filter_operation describe_mathfx(const extFilterEffect *);
 filter_operation describe_morphfx(const extFilterEffect *);
 filter_operation describe_motionblurfx(const extFilterEffect *);
+filter_operation describe_slopeblurfx(const extFilterEffect *);
 filter_operation describe_transformfx(const extFilterEffect *);
 filter_operation describe_pavingfx(const extFilterEffect *);
 filter_operation describe_halftonefx(const extFilterEffect *);
@@ -1219,6 +1220,7 @@ TClipRectangle<double> transformfx_source_read(const filter_render_context &, co
    const TClipRectangle<double> &);
 ERR radialblurfx_source_read(const filter_render_context &, const filter_step &, const TClipRectangle<double> &,
    TClipRectangle<double> &);
+filter_sampling slopeblurfx_stencil_reach(const extFilterEffect *, const filter_render_context &);
 bool resolve_tile_geometry(const filter_render_context &, const filter_step &, tile_geometry &);
 
 // Per-class XML serialisation hooks.
@@ -1246,6 +1248,7 @@ ERR lookup_xml(const extFilterEffect &, filter_xml_element &);
 ERR math_xml(const extFilterEffect &, filter_xml_element &);
 ERR morphology_xml(const extFilterEffect &, filter_xml_element &);
 ERR motionblur_xml(const extFilterEffect &, filter_xml_element &);
+ERR slopeblur_xml(const extFilterEffect &, filter_xml_element &);
 ERR transform_xml(const extFilterEffect &, filter_xml_element &);
 ERR paving_xml(const extFilterEffect &, filter_xml_element &);
 ERR percentile_xml(const extFilterEffect &, filter_xml_element &);
@@ -1268,6 +1271,7 @@ void filter_cellular_unit_tests(int &, int &);
 void filter_periodic_lattice_unit_tests(int &, int &);
 void filter_convolve_unit_tests(int &, int &);
 void filter_motionblur_unit_tests(int &, int &);
+void filter_slopeblur_unit_tests(int &, int &);
 void filter_contour_unit_tests(int &, int &);
 void filter_marching_squares_unit_tests(int &, int &);
 void filter_gabor_unit_tests(int &, int &);

@@ -28,7 +28,8 @@ children.  Height and thickness maps can vary local depth and slope without addi
 Their endpoints must be non-negative, and percentages refer to the normalised diagonal of the filter region.
 Both endpoints of an #InsideIOR map and the fallback field must be at least #OutsideIOR.
 
-SVG documents can use the effect with the `xvg:feRefraction` element.  Refer to the @SVG class for its attributes.
+SVG documents can use the effect with the `xvg:feRefraction` element.  Refer to the XVG Reference Manual for its
+attributes.
 
 -END-
 

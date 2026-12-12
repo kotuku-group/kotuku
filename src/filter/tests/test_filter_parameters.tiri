@@ -351,6 +351,8 @@ end
    local cases = {
       { className='RadialBlurFX', fields={ { 'Zoom', '0 1', '0 1.1' }, { 'Angle', '0 360', '-1 90' } } },
       { className='MotionBlurFX', fields={ { 'Spread', '0 1', '0 1.1' } } },
+      { className='SlopeBlurFX', fields={ { 'Intensity', '-10% 20%', nil }, { 'Angle', '-90 90', nil },
+         { 'HeightScale', '0 10%', '-1 1' } } },
       { className='LightingFX', fields={ { 'Anisotropy', '0 1', '0 1.1' },
          { 'AnisotropyAngle', '-720 720', nil }, { 'Metalness', '0 1', '-0.1 1' } } },
       { className='PavingFX', fields={ { 'CornerRadius', '0 20%', '-1 1' }, { 'EdgeSoftness', '0 20%', '-1 1' } } },

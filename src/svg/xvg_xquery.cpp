@@ -195,7 +195,7 @@ static bool xvg_numeric_arg(const XPathValue &Arg, double &Number)
 static ERR xvg_math_function(objXQuery *, std::string_view Name, const std::vector<XPathValue> &Args,
    XPathValue &Result, APTR)
 {
-   double numbers[3];
+   double numbers[3]{};
    const auto function = xvg_function_local(Name);
    const bool triple = (function IS "clamp") or (function IS "lerp");
    const auto count = triple ? 3u : 1u;

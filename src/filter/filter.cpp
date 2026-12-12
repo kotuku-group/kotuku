@@ -15,6 +15,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:marching_squares")) filter_marching_squares_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:gabor")) filter_gabor_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:motionblur")) filter_motionblur_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:slopeblur")) filter_slopeblur_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:radialblur")) filter_radialblur_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:resample")) filter_resample_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:feedback")) filter_feedback_unit_tests(Passed, Total);

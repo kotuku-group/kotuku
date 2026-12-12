@@ -31,7 +31,7 @@ a linear transform, a non-zero pivot, an #EdgeMode other than `TRANSPARENT`, a p
 Extensions require a @VectorScene.Compliance of `NONE`, and the filter otherwise fails to render.
 
 SVG documents can use the effect with the `feOffset` element, or with the `xvg:feTransform` element for the extended
-features.  Refer to the @SVG class for their attributes.
+features.  Refer to the XVG Reference Manual for their attributes.
 
 -END-
 

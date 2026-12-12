@@ -1397,6 +1397,13 @@ static bool read_effect_period(std::string_view Value, int &Period, int Max = 1 
 }
 
 //********************************************************************************************************************
+
+static bool filter_param_name_alias(CLASSID Class)
+{
+   return (Class IS CLASSID::TRANSFORMFX) or (Class IS CLASSID::SLOPEBLURFX);
+}
+
+//********************************************************************************************************************
 // Read all declarations before applying them so a duplicate target leaves the constant field in effect.
 
 bool svgState::parse_fe_param_maps(objVectorFilter *Filter, Object *Target, const XTag &Tag) noexcept
@@ -1417,6 +1424,7 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, Object *Target, cons
    ankerl::unordered_dense::map<std::string, param_map> maps;
    const bool is_curve = Target->classID() IS CLASSID::FILTERCURVE;
    const bool is_transform = Target->classID() IS CLASSID::TRANSFORMFX;
+   const bool allow_name = filter_param_name_alias(Target->classID());
 
    kt::Log log(__FUNCTION__);
 
@@ -1431,7 +1439,7 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, Object *Target, cons
          if (attribute.Name IS "id") continue;
          if ((attribute.Name IS "xmlns") or attribute.Name.starts_with("xmlns:")) continue;
 
-         const auto name = (is_transform and (attribute.Name IS "name")) ? attributes.begin() :
+         const auto name = (allow_name and (attribute.Name IS "name")) ? attributes.begin() :
             std::ranges::find(attributes, attribute.Name);
          if (name IS attributes.end()) {
             map.Valid = false;
@@ -3959,6 +3967,164 @@ ERR svgState::parse_fe_refraction(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// <xvg:feSlopeBlur> traces the slope of a height field, with SlopeBlurFX.  Class attributes are unprefixed.
+// Invalid values are reported and leave the field's default in place.  'slopeMap' accepts a standard source or an
+// earlier result.  'kernelUnitLength' sets both sample spacings; 'unitX' and 'unitY' set one each.
+
+ERR svgState::parse_fe_slopeblur(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objSlopeBlurFX *fx;
+
+   if (NewObject(CLASSID::SLOPEBLURFX, &fx) != ERR::Okay) return ERR::NewObject;
+   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   auto set_number = [&](std::string_view Value, auto Setter) {
+      const auto number = kt::font_traits::parse_number(Value);
+      return number and ((fx->*Setter)(*number) IS ERR::Okay);
+   };
+
+   auto read_length = [&](std::string_view Value, Unit &Length) {
+      Value = kt::font_traits::trim(Value);
+      if (not valid_effect_length(Value)) return false;
+      Length = SVGUnit(Value);
+      return std::isfinite(Length.Value);
+   };
+
+   auto set_unit = [&](std::string_view Value, auto Setter) {
+      Unit length;
+      return read_length(Value, length) and ((fx->*Setter)(length) IS ERR::Okay);
+   };
+
+   // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
+
+   auto set_edge = [&](std::string_view Value, auto Setter) {
+      const auto text = kt::font_traits::trim(Value);
+      std::optional<FEM> mode;
+      if (iequals("transparent", text) or iequals("none", text)) mode = FEM::TRANSPARENT;
+      else if (iequals("clamp", text) or iequals("duplicate", text)) mode = FEM::CLAMP;
+      else if (iequals("repeat", text) or iequals("wrap", text)) mode = FEM::REPEAT;
+      else if (iequals("mirror", text)) mode = FEM::MIRROR;
+      return mode and ((fx->*Setter)(*mode) IS ERR::Okay);
+   };
+
+   auto set_slope_map = [&](std::string_view Value) {
+      const auto text = kt::font_traits::trim(Value);
+      switch (strhash(text)) {
+         case strhash("none"):     return fx->setSlopeMapType(VSF::NONE) IS ERR::Okay;
+         case SVF_SourceGraphic:   return fx->setSlopeMapType(VSF::GRAPHIC) IS ERR::Okay;
+         case SVF_SourceAlpha:     return fx->setSlopeMapType(VSF::ALPHA) IS ERR::Okay;
+         case SVF_BackgroundImage: return fx->setSlopeMapType(VSF::BKGD) IS ERR::Okay;
+         case SVF_BackgroundAlpha: return fx->setSlopeMapType(VSF::BKGD_ALPHA) IS ERR::Okay;
+      }
+      const auto input = Self->Effects.find(std::string(text));
+      return (input != Self->Effects.end()) and (fx->setSlopeMap(input->second) IS ERR::Okay);
+   };
+
+   std::string result_name;
+   for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      bool valid = true;
+      switch (strhash(Tag.Attribs[a].Name)) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
+
+         case strhash("slopeMap"): valid = set_slope_map(val); break;
+
+         case strhash("slopeChannel"): {
+            const auto channel = read_map_channel(val);
+            valid = channel and (fx->setSlopeChannel(*channel) IS ERR::Okay);
+            break;
+         }
+
+         case strhash("slopeEdgeMode"): valid = set_edge(val, &objSlopeBlurFX::setSlopeEdgeMode); break;
+         case SVF_edgeMode:              valid = set_edge(val, &objSlopeBlurFX::setEdgeMode); break;
+
+         case strhash("heightScale"): valid = set_unit(val, &objSlopeBlurFX::setHeightScale); break;
+         case strhash("intensity"):   valid = set_unit(val, &objSlopeBlurFX::setIntensity); break;
+         case strhash("unitX"):       valid = set_unit(val, &objSlopeBlurFX::setUnitX); break;
+         case strhash("unitY"):       valid = set_unit(val, &objSlopeBlurFX::setUnitY); break;
+
+         case SVF_kernelUnitLength: {
+            std::string_view x, y;
+            Unit unit_x, unit_y;
+            valid = read_value_pair(val, x, y) and read_length(x, unit_x) and read_length(y, unit_y) and
+               (unit_x.Value > 0) and (unit_y.Value > 0) and
+               (fx->setUnitX(unit_x) IS ERR::Okay) and (fx->setUnitY(unit_y) IS ERR::Okay);
+            break;
+         }
+
+         case SVF_angle: valid = set_number(val, &objSlopeBlurFX::setAngle); break;
+
+         case strhash("samples"): {
+            int count;
+            valid = read_integer_value(val, count) and (fx->setSamples(count) IS ERR::Okay);
+            break;
+         }
+
+         case strhash("mode"): {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("blur", text)) fx->setMode(SBM::BLUR);
+            else if (iequals("min", text)) fx->setMode(SBM::MIN);
+            else if (iequals("max", text)) fx->setMode(SBM::MAX);
+            else valid = false;
+            break;
+         }
+
+         case strhash("rankMode"): {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("components", text)) fx->setRankMode(PRM::COMPONENTS);
+            else if (iequals("luminance", text)) fx->setRankMode(PRM::LUMINANCE);
+            else if (iequals("alpha", text)) fx->setRankMode(PRM::ALPHA);
+            else valid = false;
+            break;
+         }
+
+         case strhash("method"): {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("sobel", text)) fx->setMethod(FDM::SOBEL);
+            else if (iequals("scharr", text)) fx->setMethod(FDM::SCHARR);
+            else if (iequals("central", text)) fx->setMethod(FDM::CENTRAL);
+            else valid = false;
+            break;
+         }
+
+         case strhash("resampleMethod"): {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("auto", text)) fx->setResampleMethod(VSM::AUTO);
+            else if (iequals("neighbour", text)) fx->setResampleMethod(VSM::NEIGHBOUR);
+            else if (iequals("bilinear", text)) fx->setResampleMethod(VSM::BILINEAR);
+            else valid = false;
+            break;
+         }
+
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   apply_primitive_attributes(Self, fx, Tag);
+   if (auto error = fx->init(); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   parse_fe_param_maps(Filter, fx, Tag);
+   scan_effect_animations(Tag, fx);
+   if (not result_name.empty()) parse_result(Self, fx, result_name);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // <xvg:feSymmetry> folds its input into a kaleidoscope with SymmetryFX.  Class attributes are unprefixed.  Invalid
 // values are reported and leave the field's default in place.  'resampleMethod' accepts the keywords auto, neighbour
 // and bilinear, or a VSM value as written by EffectXML under the xvg: prefix.
@@ -5703,11 +5869,12 @@ void svgState::scan_effect_animations(XTag &Tag, objFilterEffect *Effect) noexce
          }
          case SVF_kotuku_param: {
             auto key = child.attrib("target");
-            if ((not key) and (Effect->classID() IS CLASSID::TRANSFORMFX)) key = child.attrib("name");
+            if ((not key) and filter_param_name_alias(Effect->classID())) key = child.attrib("name");
             if (key) {
+               const auto name = kt::font_traits::trim(std::string_view(*key));
                std::string existing;
-               if (acGetKey(Effect, *key, existing) IS ERR::Okay) {
-                  scan_definition_animations(child, Effect, -1, *key);
+               if (acGetKey(Effect, name, existing) IS ERR::Okay) {
+                  scan_definition_animations(child, Effect, -1, name);
                }
             }
             break;
@@ -5995,6 +6162,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_feRefraction:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_refraction(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feSlopeBlur:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_slopeblur(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());

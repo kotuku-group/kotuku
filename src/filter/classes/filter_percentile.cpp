@@ -43,7 +43,8 @@ and the neighbourhood size exceeds 256 Mi samples.  `COMPONENTS` with a rectangu
 when scratch storage is available.  For other shapes or when that storage is unavailable, the sliding histogram
 cost grows with the vertical radius and fails with `ERR::OutOfRange` above 256 Mi tap reads across all ranked channels.
 
-SVG documents can use the effect with the `xvg:fePercentile` element.  Refer to the @SVG class for its attributes.
+SVG documents can use the effect with the `xvg:fePercentile` element.  Refer to the XVG Reference Manual for its
+attributes.
 
 -END-
 

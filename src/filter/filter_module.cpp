@@ -51,6 +51,7 @@ ERR init_mathfx(OBJECTPTR &);
 ERR init_mergefx(OBJECTPTR &);
 ERR init_morphfx(OBJECTPTR &);
 ERR init_motionblurfx(OBJECTPTR &);
+ERR init_slopeblurfx(OBJECTPTR &);
 ERR init_transformfx(OBJECTPTR &);
 ERR init_pavingfx(OBJECTPTR &);
 ERR init_percentilefx(OBJECTPTR &);
@@ -97,6 +98,7 @@ static struct filter_class_registration {
    { init_pavingfx },
    { init_percentilefx },
    { init_motionblurfx },
+   { init_slopeblurfx },
    { init_radialblurfx },
    { init_gradientmapfx },
    { init_halftonefx },

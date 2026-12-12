@@ -574,3 +574,63 @@ end
    check filter.mtEvaluate(WIDTH, HEIGHT, nil, field)
    assert(field[0] is 1.5, 'Brightness must still apply without clipping a scalar result')
 end
+
+@Test function SlopeBlurClampsOffScene()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local pos = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local ramp = filter.new('MathFX', { input=pos, operator=MTH_VEC_X })
+   filter.new('SlopeBlurFX', { input=ramp, slopeMap=ramp, intensity=24, heightScale=8, mode=SBM_MAX })
+   local values = floats(WIDTH * HEIGHT)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, values)
+   assert(values[0] is (WIDTH - 0.5) / WIDTH, 'Long paths clamp to the final column')
+end
+
+@Test function ClampedSlopeMapIncludesTheDerivativeStencil()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 64, 8)
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local ramp = filter.new('MathFX', { input=position, operator=MTH_VEC_X })
+   local map = filter.new('MathFX', { input=position, operator=MTH_VEC_X, width=16 })
+   local identity = filter.new('SlopeBlurFX', { input=map, slopeMap=map, intensity=0 })
+   local slope = filter.new('SlopeBlurFX', { input=ramp, slopeMap=map, x=40, width=20,
+      intensity=8, heightScale=128, mode=SBM_MAX })
+   local direct, indirect = floats(64 * 8), floats(64 * 8)
+   local index = 3 * 64 + 42
+
+   for scale in values(array<double> { 0.5, 1, 2 }) do
+      map.resolutionScale = scale
+      identity.resolutionScale = scale
+      slope.resolutionScale = scale
+      slope.slopeMap = map
+      check filter.mtEvaluate(64, 8, nil, direct)
+      assert(direct[index] > 0.73, f'The clamped gradient at scale {scale} must move the sample uphill')
+      slope.slopeMap = identity
+      check filter.mtEvaluate(64, 8, nil, indirect)
+      assert(indirect[index] is direct[index], f'An identity step changed the clamped gradient at scale {scale}')
+   end
+end
+
+@Test function SlopeBlurCapturesTheFullPathBeyondTheOutput()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 128, 64)
+   local source <close> = makeTarget(128, 64)
+   fill(source, 56, 0, 20, 64, 255, 0, 0, 255)
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local height = filter.new('MathFX', { input=position, operator=MTH_VEC_X })
+   local blur = filter.new('SlopeBlurFX', { sourceType=VSF_GRAPHIC, slopeMap=height, heightScale=128, intensity=24 })
+   for scale in values(array<double> { 0.5, 1, 2 }) do
+      blur.resolutionScale = scale
+      local full <close> = makeTarget(128, 64)
+      local cropped <close> = makeTarget(53, 47)
+      check filter.mtRenderTo(full, source)
+      check filter.mtRenderTo(cropped, source)
+      assert(pixel(cropped, 51, 20).red > 100, 'An off-page stripe must contribute to the visible path')
+      for y in {0 to cropped.height} do
+         for x in {0 to cropped.width} do
+            assert(rgba(pixel(full, x, y)) is rgba(pixel(cropped, x, y)),
+               f'Slope blur at scale {scale} differs at ({x},{y})')
+         end
+      end
+   end
+end

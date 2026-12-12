@@ -58,7 +58,7 @@ For example, `fx.acSetKey('WarpWidth', 'wear 0% 80%')` can wear warp threads awa
 output pixel. The jitter maps scale the seeded variation of each yarn.
 
 In SVG, the effect is declared with the `xvg:feWeave` element and its parameter maps with `xvg:param` children.  See
-#XMLDef and the @SVG class for the attributes.
+#XMLDef and the XVG Reference Manual for the attributes.
 
 -END-
 

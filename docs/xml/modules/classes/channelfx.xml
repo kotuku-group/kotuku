@@ -47,7 +47,7 @@ exactly zero a* and b*.</type>
 <header>Gamut and output</header>
 <p>Components that fall outside the sRGB gamut, and non-finite samples, are handled by <fl>GamutMode</fl>.  <code>CLIP</code> clamps each channel to its displayable range and treats non-finite samples as 0.  <code>ERROR</code> fails drawing with <code>ERR::OutOfRange</code>. Pixels whose output alpha is zero are never checked, so transparent margins around a shape do not trigger gamut errors.</p>
 <p><code>EXTRACT</code> produces a floating-point field, which must be consumed by a later effect because the final effect of a filter must produce a colour image.  <code>ASSEMBLE</code> and <code>REPLACE</code> produce colour images.  The effect is pointwise, and only pixels within the primitive subregion are evaluated.</p>
-<p>SVG documents can use the effect with the <code>xvg:feChannel</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes.</p></description>
+<p>SVG documents can use the effect with the <code>xvg:feChannel</code> element.  Refer to the XVG Reference Manual for its attributes.</p></description>
     <source>
       <file path="classes/">filter_channel.cpp</file>
     </source>

@@ -70,7 +70,8 @@ errors.
 filter must produce a colour image.  `ASSEMBLE` and `REPLACE` produce colour images.  The effect is pointwise, and
 only pixels within the primitive subregion are evaluated.
 
-SVG documents can use the effect with the `xvg:feChannel` element.  Refer to the @SVG class for its attributes.
+SVG documents can use the effect with the `xvg:feChannel` element.  Refer to the XVG Reference Manual for its
+attributes.
 
 -END-
 

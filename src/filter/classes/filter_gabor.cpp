@@ -42,10 +42,9 @@ The cost of a pixel is roughly proportional to #Density and does not depend on #
 #WavelengthJitter, a direction field and the Angle and Wavelength parameter maps each require a slower evaluation of
 every impulse.
 
-SVG documents can use the effect with the `xvg:feGabor` element.  Refer to the @SVG class for its attributes.
-#Angle, #Wavelength and #WavelengthJitter can be varied through parameter maps configured with @FilterEffect.SetKey()
-or `xvg:param` child elements, and are sampled once at the centre of each impulse.  A #Phase map is sampled at every
-pixel.
+SVG documents can use the effect with the `xvg:feGabor` element.  Refer to the XVG Reference Manual for its attributes.
+#Angle, #Wavelength and #WavelengthJitter can be varied through parameter maps configured with @FilterEffect.SetKey() or
+`xvg:param` child elements, and are sampled once at the centre of each impulse.  A #Phase map is sampled at every pixel.
 
 -END-
 

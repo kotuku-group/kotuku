@@ -33,9 +33,6 @@
         <param type="INT" name="Width">The width of the region to be drawn.</param>
         <param type="INT" name="Height">The height of the region to be drawn.</param>
       </input>
-      <description>
-<p>The output inherits the input format.  Vector fields are unsupported.</p>
-      </description>
     </action>
 
   </actions>

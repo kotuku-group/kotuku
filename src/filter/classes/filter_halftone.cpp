@@ -49,7 +49,8 @@ geometry cannot be resolved, such as for a degenerate client transform or lattic
 with `ERR::AllocMemory` if the drawn area contains too many dots, which can happen when #Spacing is very small
 relative to the area.
 
-SVG documents can use the effect with the `xvg:feHalftone` element.  Refer to the @SVG class for its attributes.
+SVG documents can use the effect with the `xvg:feHalftone` element.  Refer to the XVG Reference Manual for its
+attributes.
 
 -END-
 

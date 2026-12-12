@@ -59,9 +59,9 @@ Samples are taken once at each pixel centre.  The exception is `STRUCTURE` mode 
 Some combinations of fields can only be checked when the effect is drawn, because fields may be set in any order.
 Refer to #Draw() for the conditions that cause it to fail.
 
-SVG documents can use the effect with the `xvg:feCellStructure` element.  Refer to the @SVG class for its
-attributes.  #CellularBlend, #Smoothness, #Threshold, #FeatureDecay, #FeatureAnisotropy and #FeatureCycles can also
-be varied per pixel through parameter maps configured with @FilterEffect.SetKey() or `xvg:param` child elements.
+SVG documents can use the effect with the `xvg:feCellStructure` element.  Refer to the XVG Reference Manual for its
+attributes.  #CellularBlend, #Smoothness, #Threshold, #FeatureDecay, #FeatureAnisotropy and #FeatureCycles can also be
+varied per pixel through parameter maps configured with @FilterEffect.SetKey() or `xvg:param` child elements.
 
 -END-
 

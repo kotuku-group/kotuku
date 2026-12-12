@@ -149,6 +149,7 @@ static uint32_t svg_tag_hash(const XTag &Tag) noexcept
          case SVF_fePercentile:   return SVF_kotuku_fePercentile;
          case SVF_feRadialBlur:   return SVF_kotuku_feRadialBlur;
          case SVF_feRefraction:   return SVF_kotuku_feRefraction;
+         case SVF_feSlopeBlur:    return SVF_kotuku_feSlopeBlur;
          case SVF_feScatter:      return SVF_kotuku_feScatter;
          case SVF_feSymmetry:     return SVF_kotuku_feSymmetry;
          case SVF_feTransform:    return SVF_kotuku_feTransform;

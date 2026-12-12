@@ -42,9 +42,9 @@ See @CellularFX.Draw() for the constraints.
 
 Samples are taken once at each pixel centre, so the hard edges of `CELL` and `F2_F1` output are not antialiased.
 
-SVG documents can use the effect with the `xvg:feCellular` element.  Refer to the @SVG class for its attributes.
-#Jitter, #HeightMin, #HeightMax, #Persistence, #Smoothness and #Anisotropy can also be varied per pixel through
-parameter maps configured with @FilterEffect.SetKey() or `xvg:param` child elements.
+SVG documents can use the effect with the `xvg:feCellular` element.  Refer to the XVG Reference Manual for its
+attributes.  #Jitter, #HeightMin, #HeightMax, #Persistence, #Smoothness and #Anisotropy can also be varied per pixel
+through parameter maps configured with @FilterEffect.SetKey() or `xvg:param` child elements.
 
 -END-
 

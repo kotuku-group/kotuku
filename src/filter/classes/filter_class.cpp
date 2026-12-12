@@ -421,6 +421,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::MERGEFX:        Element.Name = "feMerge"; break;
       case CLASSID::MORPHOLOGYFX:   error = morphology_xml(*Effect, Element); break;
       case CLASSID::MOTIONBLURFX:   error = motionblur_xml(*Effect, Element); break;
+      case CLASSID::SLOPEBLURFX:    error = slopeblur_xml(*Effect, Element); break;
       case CLASSID::TRANSFORMFX:    error = transform_xml(*Effect, Element); break;
       case CLASSID::PAVINGFX:       error = paving_xml(*Effect, Element); break;
       case CLASSID::PERCENTILEFX:   error = percentile_xml(*Effect, Element); break;

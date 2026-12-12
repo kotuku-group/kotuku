@@ -1,0 +1,221 @@
+   include 'display', 'filter', 'vector'
+   module display as mGfx
+   module vector as mVec
+
+SIZE <const> = 32
+
+function makeScene(Transform:str, Size:num, Page:num, ExtraWidth:num):<obj, obj>
+   local size = Size ?? SIZE
+   local page = Page ?? size
+   local scene = obj.new('VectorScene', { pageWidth=page, pageHeight=page, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=page, height=page, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=size, height=size, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('slope', filter)
+   local group = root.new('VectorGroup', { filter='url(#slope)' })
+   if Transform then
+      local _, matrix = check group.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, Transform)
+   end
+
+   group.new('VectorRectangle', { width=size / 2, height=size, fill='red', fillOpacity=0.2 })
+   group.new('VectorRectangle', { x=size / 2, width=size / 2 + (ExtraWidth ?? 0), height=size, fill='green' })
+   return scene, filter
+end
+
+function drawScene(Scene:obj, Clip:table):obj
+   local bitmap = obj.new('Bitmap', { width=Scene.pageWidth, height=Scene.pageHeight, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   if Clip then check bitmap.mtSetClipRegion(Clip.left, Clip.top, Clip.right, Clip.bottom) end
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+function positionImage(Filter:obj):obj
+   return Filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+end
+
+function scalarRamp(Filter:obj):obj
+   local position = Filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   return Filter.new('MathFX', { input=position, operator=MTH_VEC_X })
+end
+
+function pixel(Bitmap:obj, X:num, Y:num):num
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return (p.alpha << 24) | (p.red << 16) | (p.green << 8) | p.blue
+end
+
+function red(Bitmap:obj, X:num, Y:num):num
+   return mGfx.ReadRGBPixel(Bitmap, X, Y).red
+end
+
+function assertEqualRegion(A:obj, B:obj, Left:num, Top:num, Right:num, Bottom:num)
+   for y in {Top to Bottom} do
+      for x in {Left to Right} do
+         assert(pixel(A, x, y) is pixel(B, x, y), f'Renders differ at ({x}, {y})')
+      end
+   end
+end
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene()
+   local ramp = scalarRamp(filter)
+   local fx = filter.new('SlopeBlurFX', { input=ramp })
+   assert(fx.slopeMapType is VSF_NONE and not fx.slopeMap, 'A map must be explicitly bound')
+   assert(fx.intensity is 0.03 and fx.heightScale is 0.1 and fx.angle is 0, 'Default geometry')
+   assert(fx.samples is 16 and fx.mode is SBM_BLUR and fx.rankMode is PRM_COMPONENTS, 'Default reduction')
+   assert(fx.method is FDM_SOBEL and fx.slopeChannel is MCH_LUMINANCE, 'Default derivative')
+   assert(fx.edgeMode is FEM_CLAMP and fx.slopeEdgeMode is FEM_CLAMP, 'Default edges')
+   assert(fx.xmlDef is 'xvg:feSlopeBlur', f'Unexpected XML {fx.xmlDef}')
+   for _, pair in ipairs({ { 'samples', 0 }, { 'samples', 65 }, { 'unitX', -1 }, { 'unitY', 0 },
+      { 'angle', 1/0 }, { 'intensity', 0/0 }, { 'heightScale', -1 }, { 'mode', 3 }, { 'rankMode', 3 },
+      { 'method', 3 }, { 'slopeChannel', 5 }, { 'slopeEdgeMode', 4 }, { 'edgeMode', 4 }, { 'resampleMethod', 90 } }) do
+      assert(fx.set(pair[0], pair[1]) != ERR_Okay, f'Reject invalid {pair[0]}')
+   end
+   local count = SIZE * SIZE
+   local values = array<float, count>
+   assert(filter.mtEvaluate(SIZE, SIZE, nil, values) != ERR_Okay, 'Reject missing map')
+   fx.slopeMapType = VSF_PREVIOUS
+   assert(fx.slopeMapType is VSF_REFERENCE and fx.slopeMap.id is ramp.id, 'Bound reference')
+   check filter.mtEvaluate(SIZE, SIZE, nil, values)
+end
+
+@Test function ScalarAndVectorPaths()
+   for _, vector in ipairs({ false, true }) do
+      local scene <close>, filter = makeScene()
+      local pos = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+      local ramp = filter.new('MathFX', { input=pos, operator=MTH_VEC_X })
+      local fx = filter.new('SlopeBlurFX', { input=vector ? pos : ramp, slopeMap=ramp, heightScale=32,
+         intensity=4 * math.sqrt(2), samples=4 })
+      local stride = vector ? 2 : 1
+      local count = SIZE * SIZE * stride
+      local values = array<float, count>
+      local function verify(X, Y)
+         check filter.mtEvaluate(SIZE, SIZE, nil, values)
+         local i = stride * (10 * SIZE + 10)
+         assert(math.abs(values[i] * SIZE - X) < 0.001, f'Expected {X}, got {values[i] * SIZE}')
+         if vector then assert(math.abs(values[i+1] * SIZE - Y) < 0.001, 'Wrong Y displacement') end
+      end
+      for _, method in ipairs({ FDM_SOBEL, FDM_SCHARR, FDM_CENTRAL }) do
+         fx.method = method
+         verify(12.5, 10.5)
+      end
+      fx.mode = SBM_MAX
+      verify(14.5, 10.5)
+      fx.angle = 90
+      verify(10.5, 14.5)
+      fx.angle = 0
+      fx.mode = SBM_MIN
+      fx.intensity = -4 * math.sqrt(2)
+      verify(6.5, 10.5)
+      fx.heightScale = 0
+      verify(10.5, 10.5)
+      fx.slopeMap = pos
+      fx.samples = 1
+      fx.intensity = -16
+      verify(5.25, 5.25)
+   end
+end
+
+@Test function ColourPathsAndParameterMaps()
+   local scene <close>, filter = makeScene()
+   local input = positionImage(filter)
+   local height = scalarRamp(filter)
+   local mask = filter.new('FloodFX', { colour='white' })
+   local fx = filter.new('SlopeBlurFX', { input=input, slopeMap=height, intensity=0, heightScale=32, samples=4 })
+   local original <close> = drawScene(scene)
+   assert(math.abs(red(original, 10, 10) - 84) <= 1, 'Zero strength copies input')
+   fx.intensity = 8
+   local blurred <close> = drawScene(scene)
+   assert(math.abs(red(blurred, 10, 10) - 106) <= 1, 'Signed blur mean')
+   fx.mode = SBM_MAX
+   fx.resampleMethod = VSM_NEIGHBOUR
+   local maximum <close> = drawScene(scene)
+   assert(math.abs(red(maximum, 10, 10) - 131) <= 1, 'Nearest maximum')
+   fx.colourSpace = VCS_LINEAR_RGB
+   check fx.acSetKey('Intensity', f'#{mask.id} 8 0 alpha')
+   local zero <close> = drawScene(scene)
+   assertEqualRegion(original, zero, 0, 0, SIZE, SIZE)
+   check fx.acSetKey('Intensity', f'#{mask.id} 0 8 alpha')
+   check fx.acSetKey('HeightScale', f'#{mask.id} 0 32 alpha')
+   check fx.acSetKey('Angle', f'#{mask.id} 0 90 alpha')
+   local turned <close> = drawScene(scene)
+   assert(mGfx.ReadRGBPixel(turned, 10, 10).green > 120, 'Mapped rotation follows contours')
+end
+
+@Test function TransformedClip()
+   for _, edge in ipairs({ FEM_CLAMP, FEM_REPEAT, FEM_MIRROR, FEM_TRANSPARENT }) do
+      local scene <close>, filter = makeScene('translate(10 2) rotate(12) skewX(8)', SIZE, 48)
+      local height = scalarRamp(filter)
+      filter.new('SlopeBlurFX', { sourceType=VSF_GRAPHIC, slopeMap=height, intensity='20%', edgeMode=edge,
+         slopeEdgeMode=edge, resolutionScale=0.75 })
+      local full <close> = drawScene(scene)
+      assert(pixel(full, 20, 20) != 0, 'Transformed result must be visible')
+      local clipped <close> = drawScene(scene, { left=12, top=10, right=34, bottom=30 })
+      assertEqualRegion(full, clipped, 12, 10, 34, 30)
+   end
+end
+
+@Test function ZoomAndBoundingBox()
+   for _, scale in ipairs({ 1, 2 }) do
+      local scene <close>, filter = makeScene(f'scale({scale})', SIZE, SIZE * scale)
+      local input = positionImage(filter)
+      local height = scalarRamp(filter)
+      local fx = filter.new('SlopeBlurFX', { input=input, slopeMap=height, intensity='25%', heightScale='100%',
+         mode=SBM_MAX })
+      local bmp <close> = drawScene(scene)
+      local expected = 255 * ((10 + 0.5 / scale) / SIZE + 0.25 / math.sqrt(2))
+      assert(math.abs(red(bmp, 10 * scale, 10 * scale) - expected) <= 2, f'Zoom {scale} changed travel')
+      filter.primitiveUnits = VUNIT_BOUNDING_BOX
+      fx.intensity = 0.25
+      fx.heightScale = 1
+      local box <close> = drawScene(scene)
+      assertEqualRegion(bmp, box, 0, 0, SIZE * scale, SIZE * scale)
+   end
+end
+
+@Test function GradientProducerAndWrapping()
+   local scene <close>, filter = makeScene()
+   local input = positionImage(filter)
+   local height = scalarRamp(filter)
+   local gradient = filter.new('EdgeFX', { input=height, strength=64, outputMode=EOM_GRADIENT })
+   local fx = filter.new('SlopeBlurFX', { input=input, slopeMap=gradient, heightScale=0, intensity=4,
+      samples=1, mode=SBM_MIN, edgeMode=FEM_REPEAT })
+   local wrapped <close> = drawScene(scene)
+   assert(math.abs(red(wrapped, 26, 10) - 20) <= 1, 'An unclamped vector of length two travels eight pixels')
+   fx.edgeMode = FEM_CLAMP
+   local clamped <close> = drawScene(scene)
+   assert(red(clamped, 26, 10) > 200, 'Clamping must not read from the other side')
+end
+
+@Test function PremultipliedEdgesAndRanking()
+   local scene <close>, filter = makeScene()
+   local height = scalarRamp(filter)
+   local fx = filter.new('SlopeBlurFX', { sourceType=VSF_GRAPHIC, slopeMap=height, heightScale=32,
+      intensity=8, samples=1, resampleMethod=VSM_NEIGHBOUR, edgeMode=FEM_TRANSPARENT })
+   local srgb <close> = drawScene(scene)
+   local p = mGfx.ReadRGBPixel(srgb, 29, 12)
+   assert(math.abs(p.alpha - 128) <= 1 and math.abs(p.green - 128) <= 2, 'No dark fringe against transparency')
+   fx.colourSpace = VCS_LINEAR_RGB
+   local linear <close> = drawScene(scene)
+   assert(red(linear, 13, 12) > red(srgb, 13, 12) + 40, 'Linear light must give a brighter mixture')
+   fx.colourSpace = VCS_SRGB
+   fx.mode = SBM_MAX
+   fx.rankMode = PRM_ALPHA
+   local winner <close> = drawScene(scene)
+   assert(red(winner, 13, 12) is 0, 'Alpha ranking retains the entire opaque green sample')
+   fx.rankMode = PRM_COMPONENTS
+   local mixed <close> = drawScene(scene)
+   assert(red(mixed, 13, 12) > 0, 'Independent channel maxima retain the red component')
+end
+
+@Test function WorkBudget()
+   local scene <close>, filter = makeScene(nil, 1450)
+   local source = filter.new('FloodFX', { colour='red' })
+   filter.new('SlopeBlurFX', { input=source, slopeMap=source, samples=64 })
+   local target <close> = obj.new('Bitmap', { width=1450, height=1450, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   assert(filter.mtRenderTo(target, nil) is ERR_OutOfRange, 'Reject more than 1 Gi sample reads')
+end

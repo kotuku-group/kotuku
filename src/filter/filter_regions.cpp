@@ -378,7 +378,7 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
 }
 
 //********************************************************************************************************************
-// Follow the inputs of the visible result back through the graph.  Radial blurs and extended transforms reserve
+// Follow the inputs of the visible result back through the graph.  Radial and slope blurs and transforms reserve
 // their actual source reads, including the reads of output pixels that off-page consumers depend on.
 
 template<class FITS>
@@ -386,7 +386,8 @@ static ERR include_required_inputs(filter_render_context &Render, TClipRectangle
 {
    auto &steps = Render.Plan.Steps;
    if (std::ranges::none_of(steps, [](const filter_step &Step) {
-      return (Step.Effect->classID() IS CLASSID::RADIALBLURFX) or needs_transform_capture(Step);
+      const auto id = Step.Effect->classID();
+      return (id IS CLASSID::RADIALBLURFX) or (id IS CLASSID::SLOPEBLURFX) or needs_transform_capture(Step);
    })) return ERR::Okay;
 
    for (auto &step : steps) step.Subregion = resolve_subregion(Render, step);
@@ -398,6 +399,14 @@ static ERR include_required_inputs(filter_render_context &Render, TClipRectangle
       required.shrinking(expand_filter_clip(Render.page_bounds(), margin));
    }
 
+   auto require_output = [](filter_step &Step, const TClipRectangle<double> &Area) {
+      if (Step.RequiredOutput.valid()) Step.RequiredOutput.expanding(Area);
+      else Step.RequiredOutput = Area;
+   };
+
+   // Feedback reads the retained frame after drawing and can capture any step in the graph.
+   for (const auto &feedback : Render.Plan.FeedbackCaptures) require_output(*feedback.SourceStep, Clip);
+
    auto capture = Clip;
    auto require = [&](const filter_step &Step, const filter_input &Input, TClipRectangle<double> Read, bool Capture) {
       if (not Read.valid()) return;
@@ -408,8 +417,7 @@ static ERR include_required_inputs(filter_render_context &Render, TClipRectangle
       if (not Read.valid()) return;
       if (Capture) capture.expanding(Read);
       if (auto producer = Input.Producer) {
-         if (producer->RequiredOutput.valid()) producer->RequiredOutput.expanding(Read);
-         else producer->RequiredOutput = Read;
+         require_output(*producer, Read);
          producer->CaptureInputs = producer->CaptureInputs or Capture;
       }
    };
@@ -449,6 +457,7 @@ static ERR include_required_inputs(filter_render_context &Render, TClipRectangle
          continue;
       }
 
+      if (class_id IS CLASSID::SLOPEBLURFX) step.CaptureInputs = true;
       step_reach reach;
       if (auto error = filter_step_reach(step, reach); error != ERR::Okay) return error;
       const auto [map_x, map_y] = filter_point_reach(Render, step, reach);
@@ -481,12 +490,27 @@ static ERR include_required_inputs(filter_render_context &Render, TClipRectangle
          const auto source = filter_producer_region(Render.ToScene, domain, Render.FilterClip);
          if (not source.valid()) continue;
 
-         const bool clamp = (input.Role IS filter_input_role::INPUT) and clamps_filter_input(step);
+         const bool clamp_slope = (class_id IS CLASSID::SLOPEBLURFX) and (input.Role IS filter_input_role::NAMED) and
+            (input.Contract.Edge IS FEM::CLAMP);
+         const bool clamp = clamp_slope or ((input.Role IS filter_input_role::INPUT) and clamps_filter_input(step));
          if (whole or (clamp and transformed)) read = source;
          else if (clamp) {
-            const auto [left, right] = clamp_filter_axis(read.left, read.right, source.left, source.right);
-            const auto [top, bottom] = clamp_filter_axis(read.top, read.bottom, source.top, source.bottom);
-            read = { left, top, right, bottom };
+            // Clamp the path taps to the field before adding the stencil around those taps.
+            double stencil_x = 0, stencil_y = 0;
+            if (clamp_slope and (not reach.EntireRegion) and ((reach.X > 0) or (reach.Y > 0))) {
+               const auto stencil = measure_on_step_grid(step, [&]() {
+                  return slopeblurfx_stencil_reach(step.Effect, Render);
+               });
+               if (stencil.Error != ERR::Okay) return stencil.Error;
+               stencil_x = stencil.X / step.Scale;
+               stencil_y = stencil.Y / step.Scale;
+            }
+            const auto [left, right] = clamp_filter_axis(read.left + stencil_x, read.right - stencil_x,
+               source.left, source.right);
+            const auto [top, bottom] = clamp_filter_axis(read.top + stencil_y, read.bottom - stencil_y,
+               source.top, source.bottom);
+            read = { left - stencil_x, top - stencil_y, right + stencil_x, bottom + stencil_y };
+            read.shrinking(source);
          }
          else read.shrinking(source);
          require(step, input, read, step.CaptureInputs);

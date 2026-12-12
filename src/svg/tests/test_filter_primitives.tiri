@@ -8334,3 +8334,67 @@ end
    check svg.acSeek(3, SEEK_START)
    assert(fx.hue is 0 and fx.colourModel is GCM_HSL, 'Animation must restore defaults')
 end
+
+@Test global function SlopeBlurRampAndRoundTrip()
+   local effects = RAMP_HEIGHT .. '<xvg:feSlopeBlur in="SourceGraphic" slopeMap="ramp" mode="max" ' ..
+      'rankMode="luminance" samples="8" intensity="16" heightScale="64" kernelUnitLength="2 3" ' ..
+      'method="scharr" slopeChannel="alpha" edgeMode="repeat" slopeEdgeMode="mirror" resampleMethod="neighbour"/>'
+   local svg <close> = refractionDocument(effects)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('SlopeBlurFX')[0])
+   assert(fx.mode is SBM_MAX and fx.rankMode is PRM_LUMINANCE, 'Parse slope ranking')
+   assert(fx.slopeMapType is VSF_REFERENCE and fx.slopeChannel is MCH_ALPHA, 'Parse slope source')
+   assert(fx.samples is 8 and fx.intensity is 16 and fx.heightScale is 64, 'Parse slope distances')
+   assert(fx.unitX is 2 and fx.unitY is 3 and fx.method is FDM_SCHARR, 'Parse stencil')
+   assert(fx.edgeMode is FEM_REPEAT and fx.slopeEdgeMode is FEM_MIRROR, 'Parse boundaries')
+   assert(fx.resampleMethod is VSM_NEIGHBOUR, 'Parse nearest sampling')
+   assert(refractionPixel(svg, 26, 30) is '0,255,0,255', 'The uphill path reaches lime')
+   assert(refractionPixel(svg, 10, 30) is '255,0,0,255', 'The shorter reach stays red')
+   refractionRoundTrip(effects, 'Slope blur')
+   local xml = refractionRoundTrip('<xvg:feSlopeBlur slopeMap="SourceAlpha" angle="90" unitX="2%">' ..
+      '<xvg:param name="intensity" in="SourceAlpha" min="-5%" max="5%"/>' ..
+      '<xvg:param target="heightScale" in="SourceAlpha" min="0" max="8"/>' ..
+      '<xvg:param target="angle" in="SourceAlpha" min="0" max="90"/></xvg:feSlopeBlur>', 'Slope maps')
+   assert(xml.find('target="intensity"') and xml.find('target="heightScale"') and xml.find('target="angle"'),
+      f'All slope maps must survive export {xml}')
+end
+
+@Test global function SlopeSourceAnimationRestoresTheAuthoredBinding()
+   local cases = array<table> {
+      { base='SourceAlpha', baseType=VSF_ALPHA, animated='ramp', animatedType=VSF_REFERENCE },
+      { base='ramp', baseType=VSF_REFERENCE, animated='BackgroundAlpha', animatedType=VSF_BKGD_ALPHA }
+   }
+   for case in values(cases) do
+      local effects = RAMP_HEIGHT .. f'<xvg:feSlopeBlur in="SourceGraphic" slopeMap="{case.base}">' ..
+         f'<set attributeName="slopeMap" to="{case.animated}" begin="1s" dur="1s"/></xvg:feSlopeBlur>'
+      local svg <close> = refractionDocument(effects)
+      local _, filter = check svg.scene.mtFindDef('f')
+      local fx = obj.find(filter.children('SlopeBlurFX')[0])
+      local ramp_id = filter.children('MathFX')[1]
+      check svg.acSeek(1.5, SEEK_START)
+      assert(fx.slopeMapType is case.animatedType, f'The slope map must switch to {case.animated}')
+      if case.animatedType is VSF_REFERENCE then assert(fx.slopeMap.id is ramp_id, 'Use the named result') end
+      assert(fx.sourceType is VSF_GRAPHIC, 'The primary input stays bound to SourceGraphic')
+      check svg.acSeek(3, SEEK_START)
+      assert(fx.slopeMapType is case.baseType, f'The slope map must restore {case.base}')
+      if case.baseType is VSF_REFERENCE then assert(fx.slopeMap.id is ramp_id, 'Restore the named result') end
+   end
+end
+
+@Test global function SlopeParameterAnimationAcceptsNameAndTarget()
+   for attribute in values(array<str> { 'target', 'name' }) do
+      local effects = '<xvg:feSlopeBlur slopeMap="SourceAlpha">' ..
+         f'<xvg:param {attribute}="intensity" in="SourceAlpha" min="0" max="8">' ..
+         '<set attributeName="max" to="16" begin="1s" dur="1s"/></xvg:param></xvg:feSlopeBlur>'
+      local svg <close> = refractionDocument(effects)
+      local _, filter = check svg.scene.mtFindDef('f')
+      local fx = obj.find(filter.children('SlopeBlurFX')[0])
+      local _, original = check fx.acGetKey('intensity')
+      check svg.acSeek(1.5, SEEK_START)
+      local _, animated = check fx.acGetKey('intensity')
+      assert(animated.find('max=16'), f'Animation with {attribute} must update the upper endpoint')
+      check svg.acSeek(3, SEEK_START)
+      local _, restored = check fx.acGetKey('intensity')
+      assert(restored is original, f'Animation with {attribute} must restore the map')
+   end
+end

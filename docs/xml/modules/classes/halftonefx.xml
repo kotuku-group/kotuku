@@ -30,7 +30,7 @@ read from that producer instead.</li>
 <p>Tone and colour are computed in the filter's colour space.  In a linear RGB filter, which is the SVG default, sRGB midtones read as darker and therefore produce larger dots than in an sRGB filter.  The output is an RGBA8 image unless <fl>OutputMode</fl> is <code>HEIGHT</code>, in which case the effect produces the scalar coverage of the dots.</p>
 <p><fl>DotScale</fl>, <fl>DotAngle</fl>, <fl>Modulation</fl>, <fl>DotOffsetX</fl>, <fl>DotOffsetY</fl>, <fl>Shade</fl> and <fl>Opacity</fl> accept parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.  Each map is sampled once per dot, at the same point as the tone, so its value is constant across the dot.</p>
 <p>Drawing fails with <code>ERR::InvalidValue</code> if <fl>InputMin</fl> equals <fl>InputMax</fl>.  It fails with <code>ERR::OutOfRange</code> if the screen geometry cannot be resolved, such as for a degenerate client transform or lattice coordinates beyond 2^52.  It fails with <code>ERR::AllocMemory</code> if the drawn area contains too many dots, which can happen when <fl>Spacing</fl> is very small relative to the area.</p>
-<p>SVG documents can use the effect with the <code>xvg:feHalftone</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes.</p></description>
+<p>SVG documents can use the effect with the <code>xvg:feHalftone</code> element.  Refer to the XVG Reference Manual for its attributes.</p></description>
     <source>
       <file path="classes/">filter_halftone.cpp</file>
     </source>
