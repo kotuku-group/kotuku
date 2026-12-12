@@ -161,6 +161,10 @@ public:
       int m_width, m_height;
       extVector *m_shape;
 
+      std::unique_ptr<ClipMaskCache> &cache_slot() {
+         return m_clip ? m_shape->ClipCache : ((extVectorViewport *)m_shape)->vpBoundaryClipCache;
+      }
+
       public:
       agg::rendering_buffer m_renderer;
       extVectorClip *m_clip;
@@ -182,11 +186,15 @@ public:
       bool use_cached_mask(const agg::trans_affine &, double, double);
       void store_cached_mask(const agg::trans_affine &, double, double);
       void resize_bitmap(SceneRenderer &, const TClipRectangle<double> &);
+      void intersect(ClipBuffer &);
       scene_alpha_mask mask() { return scene_alpha_mask(m_renderer, m_origin_x, m_origin_y); }
    };
 
 private:
    std::stack<ClipBuffer> mClipStack;
+   size_t mClipStackBase = 0; // Masks below this depth are applied when an isolated group is composited.
+
+   void push_clip(VectorState &, extVectorClip *, extVector *);
 
    double view_width() {
       return viewport_coordinate_width(mView);
@@ -221,7 +229,7 @@ public:
    extVectorScene *Scene; // The top-level VectorScene performing the draw.
    int mObjectCount;     // The number of objects drawn
 
-   bool clip_stack_empty() const { return mClipStack.empty(); }
+   bool clip_stack_empty() const { return mClipStack.size() IS mClipStackBase; }
    ClipBuffer &clip_stack_top() { return mClipStack.top(); }
 
    // When rendering into a buffered viewport the target bitmap is offset so that render-space coordinates map onto a
@@ -683,7 +691,7 @@ void SceneRenderer::render_height_solid(agg::rasterizer_scanline_aa<> &Raster, d
 
    height_solid_renderer renderer { mHeightTarget, mRenderBase.clip_box(), alpha, Binary };
 
-   if (not mClipStack.empty()) {
+   if (not clip_stack_empty()) {
       auto alpha_mask = mClipStack.top().mask();
       agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
       agg::render_scanlines(Raster, masked_scanline, renderer);
@@ -710,7 +718,7 @@ void SceneRenderer::composite_bitmap_to_height(objBitmap &Bitmap, int OriginX, i
    const int src_x = dest_x - OriginX;
    const int src_y = dest_y - OriginY;
    const int alpha_offset = Bitmap.ColourFormat->AlphaPos >> 3;
-   const bool masked = ApplyClipMask and (not mClipStack.empty());
+   const bool masked = ApplyClipMask and (not clip_stack_empty());
    const float scale = float(opacity * (1.0 / 255.0));
 
    if (masked) {
@@ -812,6 +820,7 @@ void SceneRenderer::draw(objBitmap *Bitmap, objVectorViewport *Viewport)
    mHeightTarget = nullptr;
    mSceneToDevice = Scene->FilterCapture ? Scene->FilterCapture->SceneToDevice : agg::trans_affine();
    while (not mClipStack.empty()) mClipStack.pop();
+   mClipStackBase = 0;
 
    if ((not Bitmap) and Scene->FilterCapture and Scene->FilterCapture->HeightTarget) {
       auto *target = Scene->FilterCapture->HeightTarget;
@@ -1043,7 +1052,7 @@ void SceneRenderer::render_stroke(VectorState &State, extVector &Vector)
       agg::renderer_scanline_bin_solid renderer(mRenderBase);
       renderer.color(agg::rgba(Vector.Stroke.Colour, Vector.Stroke.Colour.Alpha * Vector.StrokeOpacity * State.mOpacity));
 
-      if (not mClipStack.empty()) {
+      if (not clip_stack_empty()) {
          auto alpha_mask = mClipStack.top().mask();
          agg::scanline_u8_am<scene_alpha_mask> mScanLineMasked(alpha_mask);
          agg::render_scanlines(raster, mScanLineMasked, renderer);
@@ -1054,7 +1063,7 @@ void SceneRenderer::render_stroke(VectorState &State, extVector &Vector)
       agg::renderer_scanline_aa_solid renderer(mRenderBase);
       renderer.color(agg::rgba(Vector.Stroke.Colour, Vector.Stroke.Colour.Alpha * Vector.StrokeOpacity * State.mOpacity));
 
-      if (not mClipStack.empty()) {
+      if (not clip_stack_empty()) {
          auto alpha_mask = mClipStack.top().mask();
          agg::scanline_u8_am<scene_alpha_mask> mScanLineMasked(alpha_mask);
          agg::render_scanlines(raster, mScanLineMasked, renderer);
@@ -1284,7 +1293,7 @@ void SceneRenderer::copy_filter_bitmap(const filter_render_result &Result, BLM B
    // Fast path: CopyArea() blends sRGB with SIMD and is pixel-identical to the pixel format's SRGB blend.  Its
    // BAF::COPY mode ignores the source opacity, so it is limited to fully opaque, unmasked output.
 
-   if ((BlendMode IS BLM::SRGB) and (mClipStack.empty()) and (opacity >= 1.0)) {
+   if ((BlendMode IS BLM::SRGB) and (clip_stack_empty()) and (opacity >= 1.0)) {
       if (mBitmapOriginX or mBitmapOriginY) {
          // CopyArea() clips against the bitmap dimensions, so a buffered target is addressed in local coordinates.
          auto save_data = mBitmap->offset(mBitmapOriginX, mBitmapOriginY);
@@ -1301,7 +1310,7 @@ void SceneRenderer::copy_filter_bitmap(const filter_render_result &Result, BLM B
    // Masks inherited from container viewports, e.g. a VectorClip or a non-rectangular viewport path, must apply to the
    // filter output.
 
-   if (not mClipStack.empty()) {
+   if (not clip_stack_empty()) {
       agg::rasterizer_scanline_aa<> raster;
       basic_path(raster, dest_x, dest_y, dest_x + width, dest_y + height);
       auto alpha_mask = mClipStack.top().mask();
@@ -1335,6 +1344,23 @@ void SceneRenderer::copy_filter_bitmap(const filter_render_result &Result, BLM B
       }
       mFormat.blend_color_hspan(dest_x, y + origin_y, width, span, nullptr, 255);
    }
+}
+
+//********************************************************************************************************************
+// Pushes a mask for Shape onto the clip stack.  A null Clip selects the boundary mask of a transformed viewport.
+// Content is drawn through the top of the stack only, so the new mask is intersected with the one beneath it; a clip
+// or mask nested inside a clipped or masked branch then restricts that branch further rather than replacing it.
+// Deque storage keeps the reference to the lower entry valid while the new entry is added.
+
+void SceneRenderer::push_clip(VectorState &State, extVectorClip *Clip, extVector *Shape)
+{
+   ClipBuffer *parent = clip_stack_empty() ? nullptr : &mClipStack.top();
+
+   auto &clip = mClipStack.emplace(State, Clip, Shape);
+   if (Clip) clip.draw(*this);
+   else clip.draw_viewport(*this);
+
+   if (parent) clip.intersect(*parent);
 }
 
 // This is the main routine for parsing the vector tree for drawing.
@@ -1470,6 +1496,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
       int save_origin_y = 0;
       int isolated_x = 0, isolated_y = 0;
       uint8_t *isolated_data = nullptr;
+      const auto saved_clip_base = mClipStackBase;
       filter_bitmap capture_isolation;
       if ((shape->Flags & VF::ISOLATED) != VF::NIL) {
          if (mHeightTarget) {
@@ -1511,6 +1538,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
             isolated_data = bmpBkgd->offset(-isolated_x, -isolated_y);
             mFormat.setBitmap(*bmpBkgd);
             clearmem(bmpBkgd->CreatorMeta, bmpBkgd->LineWidth * bmpBkgd->Height);
+            mClipStackBase = mClipStack.size();
             state.mIsolated = true;
          }
       }
@@ -1540,16 +1568,10 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
             #endif
 
             if ((state.mClip.right > state.mClip.left) and (state.mClip.bottom > state.mClip.top)) { // Continue only if the clipping region is visible
-               if (view->vpClip) {
-                  mClipStack.emplace(state, (extVectorClip *)nullptr, view);
-                  mClipStack.top().draw_viewport(*this);
-               }
+               if (view->vpClip) push_clip(state, nullptr, view);
 
                validate_clip_mask(view); // Drop the mask link lazily if its target has been terminated.
-               if (view->ClipMask) {
-                  mClipStack.emplace(state, view->ClipMask, view);
-                  mClipStack.top().draw(*this);
-               }
+               if (view->ClipMask) push_clip(state, view->ClipMask, view);
 
                // The clip region's right and bottom edges are exclusive, while the render base's clip box is
                // inclusive.  The last pixel touched by an edge is ceil(edge) - 1.  Keep unbounded edges (DBL_MAX)
@@ -1773,10 +1795,12 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
                         std::stack<ClipBuffer> save_clip_stack;
                         save_clip_stack.swap(mClipStack);
+                        const auto saved_buffer_clip_base = std::exchange(mClipStackBase, 0);
 
                         draw_vectors(child, child_state, not capture_root);
 
                         mClipStack.swap(save_clip_stack);
+                        mClipStackBase = saved_buffer_clip_base;
 
                         // Cache the freshly-generated boundaries on the viewport so that they can be re-used on
                         // subsequent frames that skip re-rendering this buffered viewport.
@@ -1820,7 +1844,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
                      mFormat.setBlendMode(composite_blend_mode(state.mBlendMode));
 
-                     if (not mClipStack.empty()) {
+                     if (not clip_stack_empty()) {
                         auto alpha_mask = mClipStack.top().mask();
                         agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
                         drawBitmap(masked_scanline, VSM::AUTO, mRenderBase, raster, buffer, VSPREAD::CLIP,
@@ -1854,10 +1878,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
       }
       else {
          validate_clip_mask(shape); // Drop the mask link lazily if its target has been terminated.
-         if (shape->ClipMask) {
-            mClipStack.emplace(state, shape->ClipMask, shape);
-            mClipStack.top().draw(*this);
-         }
+         if (shape->ClipMask) push_clip(state, shape->ClipMask, shape);
 
          if (shape->GeneratePath) { // A vector that generates a path is one that can be drawn
             #ifdef DBG_DRAW
@@ -1914,7 +1935,8 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
          mBitmapOriginY = save_origin_y;
          mFormat.setBitmap(*mBitmap);
          mFormat.setBlendMode(composite_blend_mode(state.mBlendMode));
-         if (not mClipStack.empty()) {
+         mClipStackBase = saved_clip_base;
+         if (not clip_stack_empty()) {
             auto alpha_mask = mClipStack.top().mask();
             agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
             drawBitmap(masked_scanline, shape->Scene->SampleMethod, mRenderBase, raster, bmpBkgd, VSPREAD::CLIP, 1.0,

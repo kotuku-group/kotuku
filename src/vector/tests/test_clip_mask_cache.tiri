@@ -1,5 +1,6 @@
    include 'vector', 'display'
    module display as mGfx
+   module vector as mVec
 
 function newBitmap(Width, Height)
    bmp = obj.new('bitmap', { width=Width, height=Height, bitsPerPixel=32, bkgd='0,0,0,255' })
@@ -335,4 +336,123 @@ end
    assert(not isRed(35, 20), 'The clip must not move with the position of the viewport')
    assert(not isRed(95, 30), 'The right offset of the clip must resolve against the parent viewport')
    assert(not isRed(45, 65), 'The bottom offset of the clip must resolve against the parent viewport')
+end
+
+-- Content is drawn through the innermost mask only, so a mask nested in a masked branch must be intersected with the
+-- mask of its ancestor.  The ancestor group keeps the left 60 units and the shape keeps the top 40, from a page of
+-- 120 x 80 that is filled red.
+
+function newNestedClipScene(InnerFill:str):<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=120, pageHeight=80 })
+   local viewport = scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%' })
+
+   local outer = scene.new('VectorClip', { units=VUNIT_USERSPACE })
+   local outer_shape = outer.viewport.new('VectorRectangle', { x=0, y=0, width=60, height=80 })
+
+   local inner = scene.new('VectorClip', { units=VUNIT_USERSPACE, flags=VCLF_APPLY_FILLS })
+   inner.viewport.new('VectorRectangle', { x=0, y=0, width=120, height=40, fill=InnerFill })
+
+   local group = viewport.new('VectorGroup', { mask=outer })
+   group.new('VectorRectangle', { x=0, y=0, width=120, height=80, fill='rgb(255,0,0)', mask=inner })
+   return scene, outer_shape
+end
+
+function redAt(Bitmap:obj!, X:num!, Y:num!):num
+   return mGfx.ReadRGBPixel(Bitmap, X, Y).red
+end
+
+@Test function NestedMasksIntersect()
+   local scene, _ = newNestedClipScene('rgb(255,255,255)')
+   local bmp = newBitmap(120, 80)
+   drawScene(scene, bmp)
+
+   assert(redAt(bmp, 30, 20) > 250, 'The area inside both masks must be drawn')
+   assert(redAt(bmp, 90, 20) is 0, 'The ancestor mask must clip the right half, got ' .. redAt(bmp, 90, 20))
+   assert(redAt(bmp, 30, 60) is 0, 'The shape mask must clip the bottom half, got ' .. redAt(bmp, 30, 60))
+   assert(redAt(bmp, 90, 60) is 0, 'The area outside both masks must be clipped')
+end
+
+-- A partial inner mask is multiplied by the ancestor mask rather than replacing it.
+
+@Test function NestedPartialMaskIsAttenuatedByAncestor()
+   local scene, _ = newNestedClipScene('rgb(128,128,128)')
+   local bmp = newBitmap(120, 80)
+   drawScene(scene, bmp)
+
+   local inside = redAt(bmp, 30, 20)
+   assert((inside > 40) and (inside < 220), 'The partial inner mask must attenuate the fill, got ' .. inside)
+   assert(redAt(bmp, 90, 20) is 0, 'The ancestor mask must still clip the partial mask, got ' .. redAt(bmp, 90, 20))
+end
+
+-- The cache keeps the inner mask before intersection.  Moving the ancestor mask must not reuse a stale intersection,
+-- and redrawing an unchanged scene must not intersect a cached mask twice.
+
+@Test function CachedNestedMaskFollowsAncestorChanges()
+   local scene, outer_shape = newNestedClipScene('rgb(128,128,128)')
+   local bmp = newBitmap(120, 80)
+   local first_hash = drawScene(scene, bmp)
+   local first_value = redAt(bmp, 30, 20)
+   assert(drawScene(scene, bmp) is first_hash, 'Redrawing from the cached inner mask must be stable')
+
+   outer_shape.x = 60
+   drawScene(scene, bmp)
+   assert(redAt(bmp, 30, 20) is 0, 'The moved ancestor mask must clip the left half, got ' .. redAt(bmp, 30, 20))
+   assert(redAt(bmp, 90, 20) is first_value,
+      f'The cached inner mask must apply under the moved ancestor, got {redAt(bmp, 90, 20)} vs {first_value}')
+end
+
+@Test function RotatedViewportBoundaryAndMaskUseSeparateCaches()
+   function render(ViewportOwnsMask:bool):num
+      local scene <close> = obj.new('VectorScene', { pageWidth=120, pageHeight=80 })
+      local root = scene.new('VectorViewport', { width=120, height=80 })
+      local viewport = root.new('VectorViewport', { x=42, y=18, width=36, height=30, overflow='Hidden' })
+      local _, matrix = check viewport.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, 'rotate(20)')
+      viewport.new('VectorRectangle', { x=-40, y=-40, width=120, height=120, fill='red' })
+
+      local clip = scene.new('VectorClip', { units=VUNIT_USERSPACE })
+      local clip_shape = clip.viewport.new('VectorRectangle', { x=32, y=18, width=42, height=38 })
+      if ViewportOwnsMask then viewport.mask = clip
+      else
+         -- A clip attached to the viewport inherits its rotation. Match that placement on the root.
+         local _, clip_matrix = check clip_shape.mtNewMatrix(false)
+         check mVec.ParseTransform(clip_matrix, 'rotate(20)')
+         root.mask = clip
+      end
+
+      local bmp <close> = newBitmap(120, 80)
+      local hash = drawScene(scene, bmp)
+      assert(redAt(bmp, 45, 45) is 255, 'The interior of both masks must be drawn')
+      assert(redAt(bmp, 33, 52) is 0, 'The rotated boundary must clip the corner')
+      assert(drawScene(scene, bmp) is hash, 'Redrawing from both cached masks must be stable')
+      return hash
+   end
+
+   assert(render(true) is render(false), 'Clipping must be identical with the mask on the viewport or its parent')
+end
+
+@Test function IsolatedGroupAppliesAncestorMaskOnce()
+   function render(Flags:num):num
+      local scene <close> = obj.new('VectorScene', { pageWidth=120, pageHeight=80 })
+      local viewport = scene.new('VectorViewport', { width=120, height=80 })
+      local outer = scene.new('VectorClip', { units=VUNIT_USERSPACE, flags=VCLF_APPLY_FILLS })
+      outer.viewport.new('VectorRectangle', { width=60, height=80, fill='rgb(128,128,128)' })
+      local inner = scene.new('VectorClip', { units=VUNIT_USERSPACE })
+      inner.viewport.new('VectorRectangle', { width=120, height=40 })
+
+      local parent = viewport.new('VectorGroup', { mask=outer })
+      local group = parent.new('VectorGroup', { flags=Flags })
+      group.new('VectorRectangle', { width=120, height=80, fill='red', mask=inner })
+
+      local bmp <close> = newBitmap(120, 80)
+      drawScene(scene, bmp)
+      assert(redAt(bmp, 90, 20) is 0, 'The ancestor mask must clip the right half')
+      assert(redAt(bmp, 30, 60) is 0, 'The child mask must clip the bottom half')
+      return redAt(bmp, 30, 20)
+   end
+
+   local normal = render(0)
+   local isolated = render(VF_ISOLATED)
+   assert((normal > 0) and (normal < 255), 'The grey mask must attenuate the fill')
+   assert(isolated is normal, f'Expected the same coverage inside the isolated group, got {isolated} vs {normal}')
 end

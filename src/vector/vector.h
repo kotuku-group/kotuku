@@ -1085,6 +1085,7 @@ class extVectorViewport : public extVector {
    double vpBufferPhaseX, vpBufferPhaseY; // Sub-pixel offset of vpBounds when vpBuffer was last rendered.
    VCS vpBufferColourSpace = VCS::INHERIT; // Colour space inherited by the buffer's content when last rendered.
    std::unique_ptr<std::vector<class InputBoundary>> vpInputBounds; // Cached boundaries for buffered viewports; allocated on first use only.
+   std::unique_ptr<ClipMaskCache> vpBoundaryClipCache;
    extVectorClip *vpClipOwner;
    bool  vpClip; // Viewport requires non-rectangular clipping, e.g. because it is rotated or sheared.
    uint8_t vpClipConfiguring:1;

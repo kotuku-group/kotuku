@@ -45,8 +45,10 @@ using namespace kt;
 JUMPTABLE_CORE
 JUMPTABLE_DISPLAY
 JUMPTABLE_VECTOR
+JUMPTABLE_XML
 
-static OBJECTPTR clSVG = nullptr, clRSVG = nullptr, modDisplay = nullptr, modVector = nullptr, modImage = nullptr;
+static OBJECTPTR clSVG = nullptr, clRSVG = nullptr;
+static OBJECTPTR modDisplay = nullptr, modVector = nullptr, modImage = nullptr, modXML = nullptr;
 
 //********************************************************************************************************************
 
@@ -269,6 +271,7 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
 
    if (objModule::load("display", &modDisplay, &DisplayBase) != ERR::Okay) return ERR::InitModule;
    if (objModule::load("vector", &modVector, &VectorBase) != ERR::Okay) return ERR::InitModule;
+   if (objModule::load("xml", &modXML, &XMLBase) != ERR::Okay) return ERR::InitModule;
 
    if (init_svg() != ERR::Okay) return ERR::AddClass;
 
@@ -286,6 +289,7 @@ static ERR MODExpunge(void)
    if (modDisplay) { FreeResource(modDisplay); modDisplay = nullptr; }
    if (modVector)  { FreeResource(modVector);  modVector = nullptr; }
    if (modImage)   { FreeResource(modImage); modImage = nullptr; }
+   if (modXML)     { FreeResource(modXML);  modXML = nullptr; }
 
    if (clSVG)  { FreeResource(clSVG);  clSVG = nullptr; }
    if (clRSVG) { FreeResource(clRSVG); clRSVG = nullptr; }

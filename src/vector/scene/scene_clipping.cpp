@@ -30,11 +30,8 @@ static bool clip_transform_matches(const agg::trans_affine &A, const agg::trans_
 bool SceneRenderer::ClipBuffer::use_cached_mask(const agg::trans_affine &Transform, double ParentWidth,
    double ParentHeight)
 {
-   // A null m_clip is valid: viewport boundary masks (draw_viewport) have no VectorClip and are keyed on the
-   // shape's path state alone.  Note that a viewport using both vpClip and a ClipMask shares the one cache slot,
-   // distinguished by the Clip pointer, so the two masks evict each other on alternate draws.
-
-   auto cache = m_shape->ClipCache.get();
+   // The viewport boundary and its explicit mask can both be active, so each has its own cache slot.
+   auto cache = cache_slot().get();
 
    if ((!cache) or (!cache->Valid) or (cache->Clip != m_clip) or (cache->Bitmap.empty())) return false;
    if (cache->PathTimestamp != m_shape->PathTimestamp) return false;
@@ -62,14 +59,15 @@ void SceneRenderer::ClipBuffer::store_cached_mask(const agg::trans_affine &Trans
 {
    if ((m_width <= 0) or (m_height <= 0)) return;
 
+   auto &slot = cache_slot();
    if (uint64_t(m_width) * uint64_t(m_height) > CLIP_MASK_CACHE_LIMIT) {
-      m_shape->ClipCache.reset();
+      slot.reset();
       return;
    }
 
-   if (!m_shape->ClipCache) m_shape->ClipCache = std::make_unique<ClipMaskCache>();
+   if (not slot) slot = std::make_unique<ClipMaskCache>();
 
-   auto &cache = *m_shape->ClipCache;
+   auto &cache = *slot;
    cache.Bitmap = m_bitmap;
    cache.Bounds = m_clip ? m_clip->Bounds : TClipRectangle<double>();
    cache.Transform = Transform;
@@ -85,8 +83,6 @@ void SceneRenderer::ClipBuffer::store_cached_mask(const agg::trans_affine &Trans
    cache.Units = m_clip ? m_clip->Units : VUNIT::UNDEFINED;
    cache.Flags = m_clip ? m_clip->Flags : VCLF::NIL;
    cache.Valid = true;
-
-   m_renderer.attach(cache.Bitmap.data(), m_width - 1, m_height - 1, m_width);
 }
 
 //********************************************************************************************************************
@@ -310,6 +306,27 @@ void SceneRenderer::ClipBuffer::resize_bitmap(SceneRenderer &Render, const TClip
    else m_width = m_height = 1;
 
    m_bitmap.assign(size_t(m_width) * m_height, 0);
+}
+
+//********************************************************************************************************************
+// Multiplies the mask by Parent, the mask beneath it on the clip stack.  Pixels outside Parent's buffer are fully
+// clipped.  A mask restored from the cache is copied to the buffer's own storage first, because the cache holds the
+// unintersected mask for reuse under any parent.  A buffer that drew nothing has no storage and already clips
+// everything, so it is left as it is.
+
+void SceneRenderer::ClipBuffer::intersect(ClipBuffer &Parent)
+{
+   const auto source = m_renderer.buf();
+   if ((not source) or (m_width <= 0) or (m_height <= 0)) return;
+
+   if (source != m_bitmap.data()) m_bitmap.assign(source, source + size_t(m_width) * m_height);
+
+   auto parent_mask = Parent.mask();
+   for (int y=0; y < m_height; y++) {
+      parent_mask.combine_hspan(m_origin_x, m_origin_y + y, m_bitmap.data() + size_t(y) * m_width, m_width);
+   }
+
+   m_renderer.attach(m_bitmap.data(), m_width - 1, m_height - 1, m_width);
 }
 
 //********************************************************************************************************************

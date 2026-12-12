@@ -1,3 +1,5 @@
+#include "../vector/oklab_gamut.h"
+
 //********************************************************************************************************************
 // Compiled XVG expressions belong to the SVG object. The evaluation scope is borrowed only during Evaluate().
 
@@ -166,30 +168,190 @@ static ERR xvg_data_function(objXQuery *, std::string_view, const std::vector<XP
    return ERR::Okay;
 }
 
+// Borrow scalar text directly. Only element content needs a temporary buffer.
+
+static std::string_view xvg_text_arg(const XPathValue &Arg, std::string &Content)
+{
+   if (Arg.Type IS XPVT::String) return Arg.StringValue;
+   if ((Arg.Type != XPVT::NodeSet) or (Arg.node_set.size() > 1) or
+       (Arg.node_set_attributes.size() > 1) or (Arg.node_set_string_values.size() > 1) or
+       (Arg.node_set_composite_values.size() > 1)) return {};
+
+   if (not Arg.node_set_string_values.empty()) return Arg.node_set_string_values.front();
+   if ((not Arg.node_set_attributes.empty()) and Arg.node_set_attributes.front()) {
+      return Arg.node_set_attributes.front()->Value;
+   }
+   if (Arg.node_set_string_override) return *Arg.node_set_string_override;
+   if (not Arg.node_set.empty()) {
+      if (auto node = Arg.node_set.front()) {
+         if ((not node->Attribs.empty()) and node->Attribs.front().isContent()) return node->Attribs.front().Value;
+         if (xml::XValueToString(&Arg, &Content) IS ERR::Okay) return Content;
+      }
+   }
+   return {};
+}
+
 static bool xvg_numeric_arg(const XPathValue &Arg, double &Number)
 {
    if (Arg.Type IS XPVT::Number) {
       Number = Arg.NumberValue;
       return std::isfinite(Number);
    }
-   if (Arg.Type IS XPVT::String) return parse_strict_decimal(Arg.StringValue, Number);
-   if (Arg.Type IS XPVT::NodeSet) {
-      if ((Arg.node_set.size() <= 1) and (Arg.node_set_string_values.size() IS 1)) {
-         return parse_strict_decimal(Arg.node_set_string_values[0], Number);
+   std::string content;
+   return parse_strict_decimal(xvg_text_arg(Arg, content), Number);
+}
+
+// Consume one finite decimal, leaving the adjacent unit or colour separator for the caller.
+
+static bool xvg_read_decimal(std::string_view &Text)
+{
+   if (Text.starts_with('+')) {
+      Text.remove_prefix(1);
+      if (Text.starts_with('-')) return false;
+   }
+   double value;
+   auto [end, error] = std::from_chars(Text.data(), Text.data() + Text.size(), value);
+   if ((error != std::errc()) or (not std::isfinite(value))) return false;
+   Text.remove_prefix(end - Text.data());
+   return true;
+}
+
+static ERR xvg_length_function(objXQuery *, std::string_view Name, const std::vector<XPathValue> &Args,
+   XPathValue &Result, APTR)
+{
+   if (Args.empty() or (Args.size() > 2)) return ERR::Args;
+   Result.Type = XPVT::NodeSet;
+   double font = Unit::DefaultFontSize;
+   if ((Args.size() IS 2) and ((not xvg_numeric_arg(Args[1], font)) or (font <= 0))) return ERR::Okay;
+
+   double pixels;
+   if (Args[0].Type IS XPVT::Number) pixels = Args[0].NumberValue;
+   else {
+      std::string content;
+      std::string token(trim_ws(xvg_text_arg(Args[0], content)));
+      std::string_view suffix(token);
+      if (not xvg_read_decimal(suffix)) return ERR::Okay;
+      if (suffix.size() > 2) return ERR::Okay;
+      for (auto &c : std::span(token).last(suffix.size())) {
+         if ((c >= 'A') and (c <= 'Z')) c += 'a' - 'A';
       }
-      if (Arg.node_set_string_values.empty()) {
-         if ((Arg.node_set_attributes.size() IS 1) and Arg.node_set_attributes[0]) {
-            return parse_strict_decimal(Arg.node_set_attributes[0]->Value, Number);
-         }
-         if ((Arg.node_set.size() IS 1) and Arg.node_set[0]) {
-            return parse_strict_decimal(Arg.node_set[0]->getContent(), Number);
-         }
-         if (Arg.node_set.empty() and Arg.node_set_string_override) {
-            return parse_strict_decimal(*Arg.node_set_string_override, Number);
-         }
+      if ((not suffix.empty()) and (suffix != "px") and (suffix != "in") and (suffix != "cm") and
+          (suffix != "mm") and (suffix != "pt") and (suffix != "pc") and (suffix != "em")) return ERR::Okay;
+      pixels = Unit(token, font, Unit::DefaultDPI).Value;
+   }
+
+   if (not std::isfinite(pixels)) return ERR::Okay;
+   if (xvg_function_local(Name) IS "em") pixels /= font;
+   if (std::isfinite(pixels)) {
+      Result.Type = XPVT::Number;
+      Result.NumberValue = pixels;
+   }
+   return ERR::Okay;
+}
+
+// ReadPainter tolerates missing components and skips to the closing bracket. Check the complete grammar first.
+
+static bool xvg_colour_literal(std::string_view Text)
+{
+   if (Text.empty()) return false;
+   auto open = Text.find('(');
+   if (open IS std::string_view::npos) {
+      return (Text.find_first_of(";, \t\r\n") IS std::string_view::npos) and
+         (not iequals(Text, "none")) and (not iequals(Text, "currentColor")) and (not iequals(Text, "inherit"));
+   }
+
+   const auto name = Text.substr(0, open);
+   const bool rgb = (name IS "rgb") or (name IS "rgba");
+   if ((not rgb) and (name != "oklab") and (name != "oklch")) return false;
+   if (not Text.ends_with(')')) return false;
+   Text = trim_ws(Text.substr(open + 1, Text.size() - open - 2));
+   bool legacy = false;
+   for (int i = 0; i < 4; i++) {
+      if (not xvg_read_decimal(Text)) return false;
+      if (Text.starts_with('%') and ((name != "oklch") or (i != 2))) Text.remove_prefix(1);
+      auto tail = trim_ws(Text);
+      if (i IS 0) legacy = rgb and tail.starts_with(',');
+      if (i IS 3) return tail.empty();
+      if ((i IS 2) and tail.empty()) return true;
+      if (legacy or (i IS 2)) {
+         if (not tail.starts_with(legacy ? ',' : '/')) return false;
+         tail.remove_prefix(1);
       }
+      else if (tail.size() IS Text.size()) return false;
+      Text = trim_ws(tail);
    }
    return false;
+}
+
+static bool xvg_colour_arg(const XPathValue &Arg, FRGB &Colour)
+{
+   std::string content;
+   auto literal = trim_ws(xvg_text_arg(Arg, content));
+   if (not xvg_colour_literal(literal)) return false;
+   VectorPainter painter;
+   std::string_view tail;
+   if ((vec::ReadPainter(nullptr, literal, &painter, &tail) != ERR::Okay) or (not tail.empty())) return false;
+   Colour = painter.Colour;
+   return std::isfinite(Colour.Red) and std::isfinite(Colour.Green) and std::isfinite(Colour.Blue) and
+      std::isfinite(Colour.Alpha);
+}
+
+static oklab::Lab xvg_lab(const FRGB &Colour)
+{
+   return oklab::from_linear_rgb(extended_srgb_to_linear(Colour.Red), extended_srgb_to_linear(Colour.Green),
+      extended_srgb_to_linear(Colour.Blue));
+}
+
+static ERR xvg_colour_function(objXQuery *, std::string_view Name, const std::vector<XPathValue> &Args,
+   XPathValue &Result, APTR)
+{
+   const auto function = xvg_function_local(Name);
+   const bool mix = function IS "mix-colour";
+   if (Args.size() != (mix ? 3u : 2u)) return ERR::Args;
+   Result.Type = XPVT::NodeSet;
+
+   FRGB a, b;
+   double t;
+   if ((not xvg_colour_arg(Args[0], a)) or (mix and (not xvg_colour_arg(Args[1], b))) or
+       (not xvg_numeric_arg(Args.back(), t))) return ERR::Okay;
+   t = std::clamp(t, 0.0, 1.0);
+
+   double red = a.Red, green = a.Green, blue = a.Blue, alpha = a.Alpha;
+   if (function IS "alpha") alpha = t;
+   else if (mix and (t IS 1.0)) {
+      red = b.Red;
+      green = b.Green;
+      blue = b.Blue;
+      alpha = b.Alpha;
+   }
+   else if (t > 0) {
+      auto lab = xvg_lab(a);
+      if (mix) {
+         const auto other = xvg_lab(b);
+         const double weight = t * b.Alpha;
+         alpha = (1.0 - t) * a.Alpha + weight;
+         if (alpha IS 0) lab = {};
+         else {
+            const double ratio = weight / alpha;
+            lab.l = std::lerp(lab.l, other.l, ratio);
+            lab.a = std::lerp(lab.a, other.a, ratio);
+            lab.b = std::lerp(lab.b, other.b, ratio);
+         }
+      }
+      else lab.l = std::lerp(lab.l, function IS "lighten" ? 1.0 : 0.0, t);
+
+      struct LinearRGBA { double r, g, b, a; };
+      auto rgb = map_oklab_to_linear_rgb<LinearRGBA>(lab, alpha);
+      red = extended_linear_to_srgb(rgb.r);
+      green = extended_linear_to_srgb(rgb.g);
+      blue = extended_linear_to_srgb(rgb.b);
+   }
+
+   auto byte = [](double Value) { return std::lround(std::clamp(Value, 0.0, 1.0) * 255); };
+   Result.Type = XPVT::String;
+   Result.StringValue = std::format("#{:02x}{:02x}{:02x}", byte(red), byte(green), byte(blue));
+   if (byte(alpha) != 255) Result.StringValue += std::format("{:02x}", byte(alpha));
+   return ERR::Okay;
 }
 
 static ERR xvg_math_function(objXQuery *, std::string_view Name, const std::vector<XPathValue> &Args,
@@ -269,6 +431,13 @@ static objXQuery * compile_xvg_query(extSVG *Self, std::string_view Expr, int Li
    }
    for (auto name : glXvgMathFunctions) {
       if (error IS ERR::Okay) error = query->registerFunction(name, C_FUNCTION(xvg_math_function));
+   }
+
+   for (auto name : { "xvg:px", "xvg:em" }) {
+      if (error IS ERR::Okay) error = query->registerFunction(name, C_FUNCTION(xvg_length_function));
+   }
+   for (auto name : { "xvg:mix-colour", "xvg:lighten", "xvg:darken", "xvg:alpha" }) {
+      if (error IS ERR::Okay) error = query->registerFunction(name, C_FUNCTION(xvg_colour_function));
    }
 
    if (error IS ERR::Okay) error = query->registerFunction("xvg:data", C_FUNCTION(xvg_data_function, &context));

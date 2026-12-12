@@ -569,6 +569,9 @@ static ERR SVG_SaveImage(extSVG *Self, struct acSaveImage *Args)
 -ACTION-
 SaveToObject: Saves the SVG document to a data object.
 
+SVG output records the resolved scene, including generated shapes and scoped paints.  XVG expressions, parameter
+bindings and datasets are evaluated during parsing and are not preserved as editable declarations.
+
 Filters are saved with their input graph, primitive settings and Kōtuku extensions.  File-backed filter resources
 use references relative to the document folder.  Keep those resources available at the same relative paths when
 moving the document.  If a filter cannot be serialised, the action returns an error before writing to the destination.
@@ -609,8 +612,6 @@ static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
       auto xml = objXML::create { fl::Flags(XMF::NEW|XMF::READABLE), fl::Statement(root_doc) };
 
       if (xml.ok()) {
-         Self->XML = *xml;
-
          ERR error = ERR::Okay;
 
          // Locate the root <svg> tag; child content and definitions are attached beneath it.
@@ -676,8 +677,6 @@ static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
                   }
                }
             }
-
-            Self->XML = nullptr;
          }
 
          return error;

@@ -149,7 +149,7 @@ void SceneRenderer::render_fill(VectorState &State, extVector &Vector, agg::rast
          agg::renderer_scanline_bin_solid renderer(mRenderBase);
          renderer.color(colour);
 
-         if (!mClipStack.empty()) {
+         if (not clip_stack_empty()) {
             auto alpha_mask = mClipStack.top().mask();
             agg::scanline_u8_am<scene_alpha_mask> mScanLineMasked(alpha_mask);
             agg::render_scanlines(Raster, mScanLineMasked, renderer);
@@ -160,7 +160,7 @@ void SceneRenderer::render_fill(VectorState &State, extVector &Vector, agg::rast
          agg::renderer_scanline_aa_solid renderer(mRenderBase);
          renderer.color(colour);
 
-         if (!mClipStack.empty()) {
+         if (not clip_stack_empty()) {
             auto alpha_mask = mClipStack.top().mask();
             agg::scanline_u8_am<scene_alpha_mask> mScanLineMasked(alpha_mask);
             agg::render_scanlines(Raster, mScanLineMasked, renderer);
@@ -2044,7 +2044,7 @@ void SceneRenderer::render_height_gradient(const TClipRectangle<double> &Bounds,
          mHeightTarget, mRenderBase.clip_box(), setup.Transform, &ramp, std::forward<EvalFn>(Eval)
       };
 
-      if (not mClipStack.empty()) {
+      if (not clip_stack_empty()) {
          auto alpha_mask = mClipStack.top().mask();
          agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
          agg::render_scanlines(Raster, masked_scanline, renderer);
