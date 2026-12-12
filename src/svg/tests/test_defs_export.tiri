@@ -214,7 +214,8 @@ end
    assertContains(saved, '<clipPath', 'Saved SVG should contain the clipPath definition')
    assertContains(saved, 'id="tile_clip"', 'ClipPath should use the scene def key when SID is empty')
    assertContains(saved, 'clipPathUnits="objectBoundingBox"', 'ClipPath should preserve object-bounding-box units')
-   assertContains(saved, '<rect', 'ClipPath should include its viewport child vectors')
+   assert(saved.count('<rect') is 2, 'The clip geometry should appear once, alongside the clipped rectangle')
+   assert(saved.count('<svg') is 1, 'The internal clip viewport should not add an SVG viewport')
 end
 
 @Test function SavesPatternDefWithChildren()

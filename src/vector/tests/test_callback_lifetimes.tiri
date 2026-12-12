@@ -221,6 +221,19 @@ end
    assert(rect.guidePath is nil, 'The guide path link should be dropped after the guide is freed')
 end
 
+@Test function ClipCanBeFreedDuringViewportClear()
+   local scene <close> = obj.new('VectorScene', { pageWidth=20, pageHeight=20 })
+   local clip = scene.new('VectorClip', { units=VUNIT_USERSPACE })
+   local viewport = clip.viewport
+   local freed = false
+
+   viewport.subscribe('Free', function() freed = true end)
+   viewport.subscribe('Clear', function() clip.free() end)
+   check viewport.acClear()
+
+   assert(freed, 'The viewport must finish freeing after the Clear callback releases it')
+end
+
 -- Freeing a scene that still carries a live resize subscription must release the pinned callback context in the
 -- scene's destructor (child vectors skip that cleanup during a cascade free) without invoking the callback.
 

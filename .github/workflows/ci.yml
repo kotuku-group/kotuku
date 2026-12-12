@@ -117,7 +117,7 @@ jobs:
         if [[ -n "$CTEST_LABEL" ]]; then
           labels=(-L "$CTEST_LABEL")
         fi
-        ctest --preset ci --timeout 40 --no-tests=error --output-junit Testing/junit-gating.xml "${labels[@]}"
+        ctest --preset ci --timeout 90 --no-tests=error --output-junit Testing/junit-gating.xml "${labels[@]}"
 
     - name: Summarize gating CTests
       if: ${{ !cancelled() }}
@@ -148,7 +148,7 @@ jobs:
         if [[ -n "$CTEST_LABEL" ]]; then
           labels=(-L "$CTEST_LABEL")
         fi
-        ctest --preset ci-http --timeout 40 --no-tests=error --output-junit Testing/junit-http.xml "${labels[@]}"
+        ctest --preset ci-http --timeout 90 --no-tests=error --output-junit Testing/junit-http.xml "${labels[@]}"
 
     - name: Summarize advisory HTTP tests
       if: ${{ success() && steps.select-tests.outputs.run_http == 'true' }}

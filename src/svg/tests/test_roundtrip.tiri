@@ -1,5 +1,8 @@
 -- $TIRI
 -- Compare the original rendering with the rendering of the exported SVG, independently of the stored hashes.
+--
+-- NOTE: The point of round-trip testing is to ensure that the rendered output remains consistent.  It is not an error
+-- for the SVG text to differ from the original.
 
    import './svg_tests'
 
