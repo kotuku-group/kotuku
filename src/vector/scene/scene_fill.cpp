@@ -247,17 +247,32 @@ static void fill_image(VectorState &State, const TClipRectangle<double> &Bounds,
       else SampleMethod = VSM::SPLINE16; // Spline is a better bicubic, it works well for enlarging monotone vectors and avoids sharpening artifacts.
    }
 
-   const bool wrap_edges = (Image.Flags & VIF::WRAP_EDGES) != VIF::NIL;
+   // Compare the image and path bounds before the scene transform so shared edges stay shared under rotation.
+   // Only edges strictly inside the path bounds need extra coverage, e.g. the margins left by MEET.
+
+   const bool wrap_edges = ((Image.Flags & VIF::WRAP_EDGES) != VIF::NIL) and
+      ((Image.SpreadMethod IS VSPREAD::PAD) or (Image.SpreadMethod IS VSPREAD::CLIP));
+   auto clip = TCR_SHRINKING;
+   if (wrap_edges) {
+      constexpr double epsilon = 1e-9;
+      const double left = dx + x_offset;
+      const double top = dy + y_offset;
+      if (left > Bounds.left + epsilon) clip.left = 0;
+      if (top > Bounds.top + epsilon) clip.top = 0;
+      if (left + Image.Bitmap->Width * x_scale < Bounds.right - epsilon) clip.right = Image.Bitmap->Width;
+      if (top + Image.Bitmap->Height * y_scale < Bounds.bottom - epsilon) clip.bottom = Image.Bitmap->Height;
+   }
+
    if ((Render) and (!Render->clip_stack_empty())) {
       auto alpha_mask = Render->clip_stack_top().mask();
       agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
       drawBitmap(masked_scanline, SampleMethod, RenderBase, Raster, Image.Bitmap, Image.SpreadMethod, Alpha,
-         &transform, 0, 0, wrap_edges);
+         &transform, 0, 0, wrap_edges ? &clip : nullptr);
    }
    else {
       agg::scanline_u8 scanline;
       drawBitmap(scanline, SampleMethod, RenderBase, Raster, Image.Bitmap, Image.SpreadMethod, Alpha, &transform,
-         0, 0, wrap_edges);
+         0, 0, wrap_edges ? &clip : nullptr);
    }
 }
 
