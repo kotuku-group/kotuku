@@ -1,0 +1,44 @@
+-- $TIRI
+-- Compare the original rendering with the rendering of the exported SVG, independently of the stored hashes.
+
+   import './svg_tests'
+
+function saveScene(Scene:obj):str
+   local svg <close> = obj.new('svg', { target=Scene })
+   local file <close> = obj.new('file', { flags=FL_NEW|FL_READ|FL_WRITE|FL_BUFFER })
+   check svg.acSaveToObject(file, 0)
+   check file.acSeek(SEEK_START, 0)
+   local statement = string.alloc(file.size)
+   local _, size = check file.acRead(statement)
+   assert(size is file.size and size > 0, 'Expected a complete SVG document')
+   return statement
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function roundTripSVG(Case:table)
+   local scene, bmp = svg_tests.render(Case)
+   local statement = saveScene(scene)
+   local original = svg_tests.pHash(bmp)
+
+   do
+      -- In-memory SVGs resolve relative assets from the working folder.
+      local folder = io.splitPath(svg_tests.sourcePath(Case).split('?')[0])
+      local task = processing.task()
+      local previous_folder = task.path
+      check task.set('Path', folder)
+      defer check task.set('Path', previous_folder) end
+      svg_tests.render(Case, statement, bmp)
+   end
+
+   local distance = svg_tests.pHashDistance(original, svg_tests.pHash(bmp))
+   if distance > 6 then
+      -- Keep visual differences diagnostic while the SVG exporter is being developed.
+      local path = svg_tests.resultPath(Case, '.svg')
+      local file <close> = obj.new('file', { flags=FL_NEW|FL_WRITE, path=path })
+      check file.acWrite(statement)
+      raise f'Round-trip failed for "{Case.path}" (Hamming distance {distance}, maximum 6). Saved to {path}'
+   end
+end
+
+svg_tests.register('test_svg_roundtrip.tiri', roundTripSVG)
