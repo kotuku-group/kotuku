@@ -22,13 +22,15 @@ square filter regions and in `BOUNDING_BOX` primitive units.
 are centred over stretchers.  `HEXAGON` uses point-up hexagons with bounds given by #ElementWidth and #ElementHeight.
 For regular hexagons, use a width-to-height ratio of sqrt(3) / 2.  `OCTAGON` uses octagons of those dimensions with
 diamond-shaped inserts.  Use equal dimensions for regular octagons and square inserts.  `ASHLAR` uses #Seed to
-vary stone widths between half and one and a half times #ElementWidth, with constant course height.
+vary stone widths between half and one and a half times #ElementWidth, with constant course height.  `DIAMOND`
+places alternating diamonds on the centres and vertices of an #ElementWidth by #ElementHeight repeat cell.
+Equal dimensions give squares inclined at 45 degrees, and unequal dimensions give rhombi.
 
 #Mode selects the generated field:
 
 <list type="bullet">
 <li>`COLOUR`: Draws elements using #ElementColour (and #AlternateColour for odd-parity cells in `CHECKER` and
-diamond inserts in `OCTAGON`) or an upstream #ElementMap, separated by joints using #JointColour or an upstream
+`DIAMOND`, and diamond inserts in `OCTAGON`) or an upstream #ElementMap.  Joints use #JointColour or an upstream
 #JointMap.  #HueJitter, #ChromaJitter, #LightJitter and #Seed control per-element OKLCH variation.
 Edges between elements and joints are analytically anti-aliased when #JointWidth is positive.  #EdgeSoftness
 widens that transition, and #EdgeProfile shapes it.  For thin joints, coverage includes the elements on either
@@ -517,6 +519,12 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
    const double aa_y = std::hypot(to_pattern.shy, to_pattern.sy);
 
    const paving_sampler sampler(params, aa_x, aa_y);
+   const bool axis_diamond = (params.Layout IS paving_layout::DIAMOND) and (angle IS 0);
+   const auto locate = [&](double X, double Y) {
+      if (axis_diamond) return sampler.locate_diamond(X, Y, orig_x, orig_y);
+      pattern.transform(&X, &Y);
+      return sampler.locate(X, Y);
+   };
 
    const bool mapped = not planned_filter_params(Self).empty();
    filter_param_sampler joint_w_map, bevel_w_map, elem_h_map, joint_h_map;
@@ -690,8 +698,7 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
                   row[x] = 0.0f;
                   continue;
                }
-               pattern.transform(&px, &py);
-               row[x] = float(eval_scalar(sampler.locate(px, py), x, y));
+               row[x] = float(eval_scalar(locate(px, py), x, y));
             }
          }
          return;
@@ -713,8 +720,7 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
                   pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
                   continue;
                }
-               pattern.transform(&px, &py);
-               const double value = eval_scalar(sampler.locate(px, py), x, y);
+               const double value = eval_scalar(locate(px, py), x, y);
                if (colours) write_colour_ramp_pixel(*colours, value, pixel, r, g, b, a);
                else {
                   const auto level = uint8_t(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
@@ -789,8 +795,7 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
                continue;
             }
 
-            pattern.transform(&px, &py);
-            const auto sample = sampler.locate(px, py);
+            const auto sample = locate(px, py);
             paving_rgba out = {};
             auto accumulate = [&](const paving_rgba &Colour, double Weight) {
                const double alpha = Colour.a * Weight;
@@ -865,10 +870,10 @@ static ERR update_paving_colour(extPavingFX *Self, FRGB &Field, const FRGB *Valu
 /*********************************************************************************************************************
 
 -FIELD-
-AlternateColour: The colour of odd-parity `CHECKER` cells and `OCTAGON` diamond inserts.
+AlternateColour: The colour of odd-parity `CHECKER` cells and `DIAMOND` tiles, and `OCTAGON` diamond inserts.
 
-Stored in straight sRGB RGBA format with components clamped to [0, 1].  Defaults to `#6b635a` (opaque).  Ignored by
-layouts other than `CHECKER` and `OCTAGON`, and replaced by #ElementMap when bound.
+Stored in straight sRGB RGBA format with components clamped to [0, 1].  Defaults to `#6b635a` (opaque).
+`CHECKER`, `DIAMOND` and `OCTAGON` use this colour.  A bound #ElementMap supplies the colour instead.
 
 *********************************************************************************************************************/
 
@@ -1233,7 +1238,7 @@ Defaults to `RUNNING`.
 
 static ERR PAVINGFX_SET_Layout(extPavingFX *Self, LAY Value)
 {
-   if ((int(Value) < int(LAY::RUNNING)) or (int(Value) > int(LAY::ASHLAR))) return ERR::OutOfRange;
+   if ((int(Value) < int(LAY::RUNNING)) or (int(Value) > int(LAY::DIAMOND))) return ERR::OutOfRange;
    return update_paving(Self, Self->Layout, Value);
 }
 
@@ -1338,7 +1343,9 @@ Range: [0,1048576]
 Periods count elements for `RUNNING`, `STACK` and `CHECKER`, square macro-cells of side `ElementWidth` for
 `BASKET_WEAVE`, and `2 * ElementWidth` fundamental tiles for `HERRINGBONE`.  With W = #ElementWidth and
 H = #ElementHeight, the repeat cells are 1.5W by 2H for `FLEMISH`, W by 1.5H for `HEXAGON`, and W by H for
-`OCTAGON` and `ASHLAR`.  The value must lie in [0, 1048576], and 0, the default, disables horizontal repetition.
+`OCTAGON` and `ASHLAR`.  Each `DIAMOND` repeat cell spans #ElementWidth and #ElementHeight and contains both
+parities, so any positive integer period within the supported range is valid.  The value must lie in [0, 1048576].
+A value of 0, the default, disables horizontal repetition.
 
 *********************************************************************************************************************/
 
@@ -1445,7 +1452,7 @@ ERR paving_xml(const extFilterEffect &Base, filter_xml_element &Element)
    Element.Name = "xvg:fePaving";
 
    static constexpr std::string_view layouts[] = {
-      "running", "stack", "basketWeave", "herringbone", "checker", "flemish", "hexagon", "octagon", "ashlar"
+      "running", "stack", "basketWeave", "herringbone", "checker", "flemish", "hexagon", "octagon", "ashlar", "diamond"
    };
    if (Effect.Layout != LAY::RUNNING) Element.attribute("layout", layouts[int(Effect.Layout)]);
 

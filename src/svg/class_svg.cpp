@@ -596,9 +596,9 @@ The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filter
 standard primitives.  `xvg:outputMode="height"` produces a floating-point height result for enhanced lighting and
 other numerical inputs.  The unprefixed `outputMode` is also accepted.  An invalid attribute value is reported and
 the field keeps its default.  The `cell-radius` and `edge` modes require the Euclidean metric and a constant
-anisotropy of zero.  Periodic patterns require an angle that is a multiple of 360 and, with several octaves,
-an integer lacunarity.  The element draws nothing if these requirements fail.  Rendering this extension
-requires Kōtuku support.
+anisotropy of zero.  Rotated periodic patterns snap to an integer lattice so the tile repeats along the X and Y
+axes.  Periodic patterns with several octaves require integer lacunarity.  The element draws nothing if these
+requirements fail.  Rendering this extension requires Kōtuku support.
 
 <pre>
 &lt;filter id="paving" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
@@ -687,8 +687,10 @@ omitted.  The shared `x`, `y`, `width`, `height`, `result` and `color-interpolat
 do to standard primitives.  `xvg:outputMode="height"` produces a floating-point height result, and the unprefixed
 `outputMode` is also accepted.  An invalid value is reported and the field keeps its default.  Some combinations
 can only be checked when the filter is drawn, and the element then draws nothing: `stitchTiles="stitch"` with a
-`period`, either of them with an `angle` that is not a multiple of 360, and either of them or a `phasePeriod` with
-several octaves and a fractional `lacunarity`.  Other renderers do not draw the element.  When a scene is saved, a
+`period` or an `angle` that is not a multiple of 360, and `stitchTiles="stitch"`, `period` or `phasePeriod` with
+several octaves and fractional `lacunarity`.  Rotated periodic noise snaps to an integer lattice to preserve the
+axis-aligned repeat distances.  Each periodic axis requires a positive frequency when rotated.  Other renderers
+do not draw the element.  When a scene is saved, a
 @TurbulenceFX that uses no extensions is written as `feTurbulence`; see @TurbulenceFX.XMLDef.
 
 <pre>
@@ -704,7 +706,7 @@ mode.  Its own attributes are unprefixed:
 
 <list type="bullet">
 <li>`layout`: `running` (the default), `stack`, `basketWeave`, `herringbone`, `checker`, `flemish`, `hexagon`,
-`octagon` or `ashlar`.  Sets @PavingFX.Layout.</li>
+`octagon`, `ashlar` or `diamond` (inclined checkerboard).  Sets @PavingFX.Layout.</li>
 <li>`mode`: `colour`, `height`, `mask` or `id`.  Sets @PavingFX.Mode.</li>
 <li>`seed`: a 64-bit integer that selects deterministic per-element appearance and height variation, and the stone
 widths in `ashlar`.  Sets @PavingFX.Seed.</li>

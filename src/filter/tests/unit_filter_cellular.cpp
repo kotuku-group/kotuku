@@ -307,13 +307,42 @@ bool test_cell_octaves(kt::Log &Log)
    return true;
 }
 
+bool test_rotated_periods(kt::Log &Log)
+{
+   for (const auto &[px, py] : { std::pair(4, 6), std::pair(4, 0), std::pair(0, 6) }) {
+      periodic_lattice lattice;
+      periodic_domain_matrix matrix;
+      CHECK(build_periodic_lattice(px, py, 1, 2, 132, 1000, lattice, matrix) IS ERR::Okay,
+         "The rotated cellular lattice must build");
+      const auto ax = std::round(matrix.M00 * px), ay = std::round(matrix.M10 * px);
+      const auto bx = std::round(matrix.M01 * py / 2), by = std::round(matrix.M11 * py / 2);
+      for (const auto mode : { cellular_mode::F1, cellular_mode::F2, cellular_mode::F2_F1, cellular_mode::WEIGHTED,
+            cellular_mode::PEAKS, cellular_mode::CELL, cellular_mode::CELL_RADIUS, cellular_mode::EDGE }) {
+         const bool bisector = (mode IS cellular_mode::CELL_RADIUS) or (mode IS cellular_mode::EDGE);
+         for (const auto metric : { WLM::EUCLIDEAN, WLM::MANHATTAN, WLM::CHEBYSHEV, WLM::OCTAGONAL }) {
+            if (bisector and (metric != WLM::EUCLIDEAN)) continue;
+            const cellular_params params { .Mode = mode, .Metric = metric, .Seed = 12, .Octaves = 3,
+               .Lacunarity = 3, .Smoothness = 0.5, .Anisotropy = bisector ? 0.0 : 0.75, .Lattice = lattice };
+            const cellular_sampler sampler(params);
+            for (int i = 0; i < 12; ++i) {
+               const double x = i / 8.0 - 1.25, y = i / 16.0 + 0.125;
+               const double value = sampler.sample(x, y);
+               CHECK(std::abs(value - sampler.sample(x - ax, y - ay)) < 1e-12, "Repeat along the first basis vector");
+               CHECK(std::abs(value - sampler.sample(x + bx, y + by)) < 1e-12, "Repeat along the second basis vector");
+            }
+         }
+      }
+   }
+   return true;
+}
+
 } // namespace
 
 void filter_cellular_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterCellularTests");
    for (auto test : { test_lattice_oracle, test_edge_distance, test_anisotropy_limit, test_smooth_joins,
-         test_cell_octaves }) {
+         test_cell_octaves, test_rotated_periods }) {
       ++Total;
       if (test(log)) ++Passed;
    }

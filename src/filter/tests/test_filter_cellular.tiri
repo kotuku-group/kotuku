@@ -189,8 +189,8 @@ end
          end,
          function() check fx.acSetKey('Anisotropy', '') end
       },
-      { function() fx.{ periodX=4, angle=45 } end, function() fx.angle = 360 end },
-      { function() fx.{ worleyMode=WLF_F1, octaves=3, lacunarity=2.5 } end, function() fx.lacunarity = 3 end }
+      { function() fx.{ worleyMode=WLF_F1, periodX=4, angle=45, octaves=3, lacunarity=2.5 } end,
+         function() fx.lacunarity = 3 end }
    }
 
    for index, repair in repairs do
@@ -201,6 +201,83 @@ end
       local repaired <close> = drawCells(scene)
       assert(not isBackground(pixel(repaired, 20, 20)), f'Repaired combination {index} must draw')
    end
+end
+
+@Test function RotatedCellularFieldsTileAlongTheRequestedAxes()
+   local scene <close>, filter = cellScene()
+   local fx = filter.new('CellularFX', { seed=12, cellWidth=8, cellHeight=4, octaves=3, lacunarity=3,
+      originX=24, originY=27, smoothness=0.25, periodX=2, periodY=4 })
+
+   for _, angle in { 30, 45, 90, 120, 180, 270 } do
+      for _, mode in { WLF_F1, WLF_F2_F1, WLF_CELL, WLF_CELL_RADIUS, WLF_EDGE } do
+         local bisector = (mode is WLF_CELL_RADIUS) or (mode is WLF_EDGE)
+         fx.{ angle=angle, worleyMode=mode, worleyMetric=bisector ? WLM_EUCLIDEAN : WLM_OCTAGONAL,
+            anisotropy=bisector ? 0 : 0.6 }
+         local image <close> = drawCells(scene)
+         local varied = false
+         local first = pixel(image, 0, 0)
+         assert(not isBackground(first), f'Rotated cellular noise at {angle} must draw')
+         for y in {0 to 24} do
+            for x in {0 to 24} do
+               local p = pixel(image, x, y).red
+               assert((p is pixel(image, x + 16, y).red) and (p is pixel(image, x, y + 16).red),
+                  f'Rotated cellular mode {mode} at {angle} changed across a tile at {x},{y}')
+               if p != first.red then varied = true end
+            end
+         end
+         assert(varied, f'Rotated cellular mode {mode} must vary within a tile')
+      end
+   end
+
+   fx.{ angle=132, worleyMode=WLF_CELL, worleyMetric=WLM_OCTAGONAL, anisotropy=0.5 }
+   for _, horizontal in { true, false } do
+      fx.{ periodX=horizontal ? 2 : 0, periodY=horizontal ? 0 : 4 }
+      local image <close> = drawCells(scene)
+      local varied = false
+      for y in {0 to 24} do
+         for x in {0 to 24} do
+            local p = pixel(image, x, y).red
+            local dx, dy = pixel(image, x + 16, y).red, pixel(image, x, y + 16).red
+            assert(p is (horizontal ? dx : dy), f'Rotated cellular strip changed across a tile at {x},{y}')
+            if p != (horizontal ? dy : dx) then varied = true end
+         end
+      end
+      assert(varied, 'A rotated cellular strip must vary along the open direction')
+   end
+end
+
+@Test function RotatedCellularTiesStayIdenticalAcrossTiles()
+   local scene <close>, filter = cellScene()
+   filter.new('CellularFX', { cellWidth=6, cellHeight=6, periodX=3, periodY=3, angle=30,
+      jitter=0, worleyMode=WLF_CELL })
+   local image <close> = drawCells(scene)
+   for y in {0 to 36} do
+      for x in {0 to 36} do
+         local p = pixel(image, x, y).red
+         assert((p is pixel(image, x + 18, y).red) and (p is pixel(image, x, y + 18).red),
+            f'Cell colour changed across a repeated tile at {x},{y}')
+      end
+   end
+end
+
+@Test function RotatedCellularHeightTilesThroughAnAmountMask()
+   local scene <close>, filter = cellScene()
+   local cells = filter.new('CellularFX', { angle=132, periodX=2, periodY=4, cellWidth=8, cellHeight=4,
+      octaves=3, outputMode=FOM_HEIGHT, worleyMode=WLF_CELL })
+   local red = filter.new('FloodFX', { colour='1,0,0,1' })
+   local blue = filter.new('FloodFX', { colour='0,0,1,1' })
+   filter.new('CompositeFX', { input=red, mix=blue, operator=OP_OVER, amountMask=cells })
+   local image <close> = drawCells(scene)
+   local low, high = 255, 0
+   for y in {0 to 16} do
+      for x in {0 to 16} do
+         local p = pixel(image, x, y).red
+         low, high = math.min(low, p), math.max(high, p)
+         assert((p is pixel(image, x + 16, y).red) and (p is pixel(image, x, y + 16).red),
+            f'Rotated cellular height failed to tile at {x},{y}')
+      end
+   end
+   assert(high > low, 'The tiled height must vary the mix')
 end
 
 @Test function ProfilesShapeEdgesAndOctagonalContours()

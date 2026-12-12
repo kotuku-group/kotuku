@@ -9,6 +9,7 @@
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
    if (Options.empty() or (Options IS "filter:cellular")) filter_cellular_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:periodic_lattice")) filter_periodic_lattice_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:composite")) filter_composite_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:contour")) filter_contour_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:marching_squares")) filter_marching_squares_unit_tests(Passed, Total);

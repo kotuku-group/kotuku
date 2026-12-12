@@ -141,11 +141,41 @@ const std::array<filter_curve_slot, 1> extCellularFX::CurveSlots {
 using CELLULARFX_Profile = filter_curve_fields<extCellularFX::OCTAVE_PROFILE>;
 
 //********************************************************************************************************************
+
+struct cellular_domain_transform {
+   agg::trans_affine Matrix;
+   double TileWidth = 0, TileHeight = 0;
+
+   static double fold(double Value, double Period) {
+      if ((Period IS 0) or ((Value >= 0) and (Value < Period))) return Value;
+      const double remainder = std::fmod(Value, Period);
+      return (remainder < 0) ? remainder + Period : remainder;
+   }
+
+   void transform(double &X, double &Y) const {
+      X = fold(X, TileWidth);
+      Y = fold(Y, TileHeight);
+      Matrix.transform(&X, &Y);
+   }
+
+   void enclose_folded_samples(TClipRectangle<double> &Samples) const {
+      if ((TileWidth > 0) and ((Samples.left < 0) or (Samples.right >= TileWidth))) {
+         Samples.left = 0;
+         Samples.right = TileWidth;
+      }
+      if ((TileHeight > 0) and ((Samples.top < 0) or (Samples.bottom >= TileHeight))) {
+         Samples.top = 0;
+         Samples.bottom = TileHeight;
+      }
+   }
+};
+
+//********************************************************************************************************************
 // Builds the transform from primitive units to base lattice units.  Domain is the filter region in primitive units.
 // Returns ERR::NothingDone if the domain collapses a percentage cell size to zero.
 
 static ERR cellular_lattice_transform(const extCellularFX *Self, const TClipRectangle<double> &Domain,
-   double Angle, agg::trans_affine &Lattice)
+   double Angle, cellular_params &Params, cellular_domain_transform &Lattice)
 {
    const double width = Domain.width(), height = Domain.height();
 
@@ -157,17 +187,33 @@ static ERR cellular_lattice_transform(const extCellularFX *Self, const TClipRect
        (not std::isfinite(origin_y))) return ERR::InvalidValue;
    if ((cell_width <= 0) or (cell_height <= 0)) return ERR::NothingDone;
 
-   Lattice.reset();
-   Lattice.translate(-origin_x, -origin_y);
-   if (Angle != 0) Lattice.rotate(-Angle * agg::pi / 180.0);
-   Lattice.scale(1.0 / cell_width, 1.0 / cell_height);
-   return finite_transform(Lattice) ? ERR::Okay : ERR::InvalidValue;
+   if ((Angle != 0) and ((Params.PeriodX > 0) or (Params.PeriodY > 0))) {
+      const double finest = std::pow(Params.Lacunarity, Params.Octaves - 1);
+      periodic_domain_matrix matrix;
+      if (auto error = build_periodic_lattice(Params.PeriodX, Params.PeriodY, 1.0 / cell_width, 1.0 / cell_height,
+          Angle, int64_t(CELLULAR_LATTICE_LIMIT / finest), Params.Lattice, matrix); error != ERR::Okay) return error;
+      if (double(Params.Lattice.max_modulus()) * finest >= CELLULAR_LATTICE_LIMIT) return ERR::OutOfRange;
+
+      // Evaluate repeated samples at the same primitive coordinates.  Applying the affine transform to each
+      // tile separately can round equivalent samples to opposite sides of a sharp cell boundary.
+      Lattice.TileWidth = Params.PeriodX * cell_width;
+      Lattice.TileHeight = Params.PeriodY * cell_height;
+      if ((not std::isfinite(Lattice.TileWidth)) or (not std::isfinite(Lattice.TileHeight))) return ERR::OutOfRange;
+      Lattice.Matrix.translate(-Lattice.fold(origin_x, Lattice.TileWidth), -Lattice.fold(origin_y, Lattice.TileHeight));
+      Lattice.Matrix *= agg::trans_affine(matrix.M00, matrix.M10, matrix.M01, matrix.M11, 0.0, 0.0);
+   }
+   else {
+      Lattice.Matrix.translate(-origin_x, -origin_y);
+      if (Angle != 0) Lattice.Matrix.rotate(-Angle * agg::pi / 180.0);
+      Lattice.Matrix.scale(1.0 / cell_width, 1.0 / cell_height);
+   }
+   return finite_transform(Lattice.Matrix) ? ERR::Okay : ERR::InvalidValue;
 }
 
 //********************************************************************************************************************
 // Checks the combinations of fields that individual setters cannot, because fields may be set in any order.
 
-static ERR validate_cellular(const extCellularFX *Self, const cellular_params &Params, double Angle)
+static ERR validate_cellular(const extCellularFX *Self, const cellular_params &Params)
 {
    kt::Log log("CellularFX");
 
@@ -189,11 +235,6 @@ static ERR validate_cellular(const extCellularFX *Self, const cellular_params &P
       return ERR::InvalidValue;
    }
 
-   if (((Params.PeriodX > 0) or (Params.PeriodY > 0)) and (Angle != 0)) {
-      log.warning("#%d: A periodic pattern cannot be rotated.", Self->UID);
-      return ERR::InvalidValue;
-   }
-
    return ERR::Okay;
 }
 
@@ -202,9 +243,9 @@ static ERR validate_cellular(const extCellularFX *Self, const cellular_params &P
 Draw: Render the effect to the target bitmap.
 
 `CELL_RADIUS` and `EDGE` require the Euclidean metric, zero #Anisotropy and an unbound Anisotropy parameter map.
-Periodic patterns require #Angle to be a multiple of 360 and an integer #Lacunarity when using several octaves.
+Periodic patterns require integer #Lacunarity when using several octaves.
 Draw returns `ERR::InvalidValue` if any of these requirements fail.  It returns `ERR::OutOfRange` if lattice
-coordinates at the finest octave reach 2^52 in magnitude.
+coordinates or the rotated period lattice reach 2^52 in magnitude at the finest octave.
 -END-
 *********************************************************************************************************************/
 
@@ -220,9 +261,9 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
    }
    else if ((not Self->Target) or (Self->Target->BytesPerPixel != 4)) return ERR::InvalidState;
 
-   const auto params = Self->params();
+   auto params = Self->params();
    const double angle = std::fmod(Self->Angle, 360.0);
-   if (auto error = validate_cellular(Self, params, angle); error != ERR::Okay) return error;
+   if (auto error = validate_cellular(Self, params); error != ERR::Okay) return error;
 
    const auto &render = *Self->Filter->Render;
    const auto clip = render.scratch_clip();
@@ -248,16 +289,18 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
        (samples.left >= region.right) or (samples.top >= region.bottom)) return ERR::Okay;
    samples.shrinking(region);
 
-   agg::trans_affine lattice;
-   if (auto error = cellular_lattice_transform(Self, domain, angle, lattice); error != ERR::Okay) {
+   cellular_domain_transform lattice;
+   if (auto error = cellular_lattice_transform(Self, domain, angle, params, lattice); error != ERR::Okay) {
       return (error IS ERR::NothingDone) ? ERR::Okay : error;
    }
 
    const cellular_sampler sampler(params);
    double extent = 0;
+   lattice.enclose_folded_samples(samples);
    for (auto [x, y] : { std::pair(samples.left, samples.top), std::pair(samples.right, samples.top),
          std::pair(samples.left, samples.bottom), std::pair(samples.right, samples.bottom) }) {
-      lattice.transform(&x, &y);
+      lattice.Matrix.transform(&x, &y);
+      if ((not std::isfinite(x)) or (not std::isfinite(y))) return ERR::OutOfRange;
       extent = std::max({ extent, std::abs(x), std::abs(y) });
    }
    if (not sampler.lattice_fits(extent)) return ERR::OutOfRange;
@@ -306,7 +349,7 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
                   (py >= region.top) and (py < region.bottom);
                double value = 0;
                if (covered) {
-                  lattice.transform(&px, &py);
+                  lattice.transform(px, py);
                   if (mapped) {
                      const int sx = origin_px + x;
                      const double jitter = jitter_map.sample_pixel(sx, sy);
@@ -400,8 +443,8 @@ static ERR update_cellular_unit(extCellularFX *Self, Unit &Field, const Unit &Va
 Angle: Rotates the lattice clockwise about its origin, in degrees.
 
 The rotation is applied about the point given by #OriginX and #OriginY.  The value must be finite and defaults to 0.
-A periodic pattern cannot be rotated: if #PeriodX or #PeriodY is set, the Angle must be a multiple of 360 or the
-effect will fail to draw.
+With #PeriodX or #PeriodY, the rotation and stretch snap to an integer lattice to preserve the repeat distances.
+Small changes in Angle can select the same lattice, especially at short periods.
 
 *********************************************************************************************************************/
 
@@ -647,8 +690,8 @@ PeriodX: Repeats the pattern horizontally after this number of base cells.
 Range: [0,1048576]
 
 The pattern repeats exactly every `PeriodX * CellWidth`, with no seam.  The value must lie in the range [0, 1048576],
-and 0, the default, disables horizontal repetition.  A periodic pattern cannot be rotated, and a periodic pattern of
-several octaves requires an integer #Lacunarity.
+and 0, the default, disables horizontal repetition.  A rotated #Angle snaps to an integer lattice while preserving
+the axis-aligned repeat distances.  A periodic pattern of several octaves requires an integer #Lacunarity.
 
 *********************************************************************************************************************/
 

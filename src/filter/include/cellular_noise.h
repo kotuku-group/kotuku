@@ -12,6 +12,7 @@
 #pragma once
 
 #include "cell_hash.h"
+#include "periodic_lattice.h"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -65,6 +66,11 @@ struct cellular_params {
    int PeriodY = 0;          // Vertical repeat in base cells; 0 disables
    double Smoothness = 0.0;  // [0, 1]; 0 selects sharp Voronoi
    double Anisotropy = 0.0;  // [0, 1]; 0 disables per-feature stretch
+   periodic_lattice Lattice;
+
+   periodic_lattice period_lattice() const {
+      return (Lattice.Kind IS periodic_lattice::kind::NONE) ? periodic_lattice::axis(PeriodX, PeriodY) : Lattice;
+   }
 };
 
 // Per-octave state.  A period of zero disables wrapping on that axis.
@@ -73,7 +79,7 @@ struct cellular_layer {
    uint64_t Seed;
    double Frequency;
    double Amplitude;
-   int64_t PeriodX, PeriodY;
+   periodic_lattice Lattice;
 };
 
 //********************************************************************************************************************
@@ -105,8 +111,7 @@ template <WLM Metric> inline double cellular_distance(double Dx, double Dy)
 
 //********************************************************************************************************************
 // Checks combinations of parameters that individual field setters cannot.  Ranges of single values are the
-// responsibility of the setters.  Rotation of a periodic domain is not represented here and must be checked by the
-// caller.
+// responsibility of the setters.
 
 inline ERR cellular_check(const cellular_params &Params)
 {
@@ -114,7 +119,7 @@ inline ERR cellular_check(const cellular_params &Params)
       if ((Params.Metric != WLM::EUCLIDEAN) or (Params.Anisotropy != 0.0)) return ERR::InvalidValue;
    }
 
-   if (((Params.PeriodX > 0) or (Params.PeriodY > 0)) and (Params.Octaves > 1)) {
+   if ((Params.period_lattice().Kind != periodic_lattice::kind::NONE) and (Params.Octaves > 1)) {
       if (Params.Lacunarity != std::trunc(Params.Lacunarity)) return ERR::InvalidValue;
    }
 
@@ -237,8 +242,8 @@ class cellular_sampler {
       auto feature = [&](int64_t I, int64_t J) {
          const double cx = double(I) + 0.5, cy = double(J) + 0.5;
          if (Jitter IS 0.0) return std::pair(cx, cy);
-         const auto key = cellular_cell_key(Layer.Seed, cellular_wrap(i0 + I, Layer.PeriodX),
-            cellular_wrap(j0 + J, Layer.PeriodY));
+         const auto [wi, wj] = Layer.Lattice.wrap(i0 + I, j0 + J);
+         const auto key = cellular_cell_key(Layer.Seed, wi, wj);
          return std::pair(cx + Jitter * (cellular_hash(key, 0) - 0.5),
             cy + Jitter * (cellular_hash(key, 1) - 0.5));
       };
@@ -364,8 +369,8 @@ class cellular_sampler {
          }
          else if (cell_bound_at<Metric>(x, y, i, j, half_jitter) >= threshold()) return;
 
-         const uint64_t key = cellular_cell_key(Layer.Seed, cellular_wrap(I, Layer.PeriodX),
-            cellular_wrap(J, Layer.PeriodY));
+         const auto [wi, wj] = Layer.Lattice.wrap(I, J);
+         const uint64_t key = cellular_cell_key(Layer.Seed, wi, wj);
          const double dx = x - (double(i) + 0.5 + Jitter * (cellular_hash(key, 0) - 0.5));
          const double dy = y - (double(j) + 0.5 + Jitter * (cellular_hash(key, 1) - 0.5));
          double dist;
@@ -465,7 +470,8 @@ class cellular_sampler {
    }
 
 public:
-   // Params must satisfy the documented ranges and cellular_check().  Out-of-range octave counts are clamped.
+   // Params must satisfy the documented ranges, cellular_check() and the finest octave's lattice limit.
+   // Out-of-range octave counts are clamped.
 
    explicit cellular_sampler(const cellular_params &Params) : m_params(Params) {
       m_octaves = std::clamp(Params.Octaves, 1, CELLULAR_MAX_OCTAVES);
@@ -475,15 +481,14 @@ public:
       double frequency = 1.0;
       double amplitude = 1.0;
       double total = 0;
+      const auto base_lattice = Params.period_lattice();
       for (int k=0; k < m_octaves; k++) {
-         // Integer lacunarity is required for periodic octaves above 0, so the period products are exact.
-         const double scale = std::pow(Params.Lacunarity, k);
          m_layers[k] = {
             .Seed      = cellular_octave_seed(Params.Seed, k),
             .Frequency = frequency,
             .Amplitude = amplitude,
-            .PeriodX   = (Params.PeriodX > 0) ? int64_t(std::llround(double(Params.PeriodX) * scale)) : 0,
-            .PeriodY   = (Params.PeriodY > 0) ? int64_t(std::llround(double(Params.PeriodY) * scale)) : 0
+            .Lattice   = (base_lattice.Kind IS periodic_lattice::kind::NONE) ? base_lattice :
+               base_lattice.scaled(int64_t(frequency))
          };
          total += amplitude;
          frequency *= Params.Lacunarity;

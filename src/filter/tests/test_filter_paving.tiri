@@ -131,6 +131,8 @@ end
    assert(fx.layout is LAY_OCTAGON, 'Octagon must be selectable by name')
    fx.layout = 'Ashlar'
    assert(fx.layout is LAY_ASHLAR, 'Ashlar must be selectable by name')
+   fx.layout = 'Diamond'
+   assert(fx.layout is LAY_DIAMOND, 'Diamond must be selectable by name')
    fx.mode = 'Height'
    assert(fx.mode is LMD_HEIGHT, 'Mode HEIGHT must be selectable by name')
    fx.mode = 'Mask'
@@ -171,7 +173,7 @@ end
       { 'chromaJitter', -0.01, ERR_OutOfRange }, { 'chromaJitter', 0.41, ERR_OutOfRange },
       { 'lightJitter', -0.01, ERR_OutOfRange }, { 'lightJitter', 1.01, ERR_OutOfRange },
       { 'heightJitter', -0.01, ERR_OutOfRange }, { 'heightJitter', 100.1, ERR_OutOfRange },
-      { 'layout', LAY_ASHLAR + 1, ERR_OutOfRange }, { 'layout', -1, ERR_OutOfRange },
+      { 'layout', LAY_DIAMOND + 1, ERR_OutOfRange }, { 'layout', -1, ERR_OutOfRange },
       { 'mode', 4, ERR_OutOfRange }, { 'fillMode', 2, ERR_OutOfRange },
       { 'outputMode', FOM_NATIVE, ERR_OutOfRange },
       { 'resampleMethod', VSM_AUTO, ERR_OutOfRange }, { 'resampleMethod', VSM_BICUBIC, ERR_OutOfRange },
@@ -431,6 +433,17 @@ end
    local s_el = pixel(solid_bmp, 8, 8)
    assert(near(s_el.red, 168, 1) and near(s_el.green, 155, 1) and near(s_el.blue, 140, 1),
       'Unbinding ElementMap must restore ElementColour')
+
+   fx.{ layout=LAY_DIAMOND, elementWidth=16, elementHeight=16, jointWidth=0, elementMap=tex,
+      fillMode=LFM_LOCAL, resampleMethod=VSM_NEIGHBOUR, periodX=1, periodY=1 }
+   local diamond_local <close> = drawScene(scene)
+   assert(pixel(diamond_local, 14, 0).red is 255, 'A vertex diamond must use its own local texture coordinates')
+   assert(pixel(diamond_local, 17, 0).green is 255, 'A vertex diamond must sample both halves of the texture')
+
+   fx.fillMode = LFM_CONTINUOUS
+   local diamond_continuous <close> = drawScene(scene)
+   assert(pixel(diamond_continuous, 14, 0).green is 255, 'Continuous fill must use screen positions')
+   assert(pixel(diamond_continuous, 17, 0).alpha is 0, 'Continuous fill outside the map must be transparent')
 end
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -592,6 +605,70 @@ end
 
 ----------------------------------------------------------------------------------------------------------------------
 
+@Test function InclinedCheckersTileWithBothParities()
+   local scene <close>, filter = pavingScene()
+   local fx = filter.new('PavingFX', {
+      layout=LAY_DIAMOND, elementWidth=16, elementHeight=16, jointWidth=0,
+      elementColour=colour(1, 0, 0, 1), alternateColour=colour(0, 0, 1, 1), jointColour=colour(0, 1, 0, 1)
+   })
+   local square <close> = drawScene(scene)
+   assert(pixel(square, 8, 8).red is 255, 'A centre diamond must use ElementColour')
+   assert(pixel(square, 0, 0).blue is 255, 'A vertex diamond must use AlternateColour')
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local p = pixel(square, x, y)
+         assert((p.green is 0) and (p.alpha is 255), f'Zero joint width left a gap at {x},{y}')
+         assert(p.red is pixel(square, y, x).red, f'Square diamonds must have diagonal symmetry at {x},{y}')
+      end
+   end
+
+   fx.elementHeight = 8
+   local stretched <close> = drawScene(scene)
+   assert(pixel(stretched, 8, 4).red is 255, 'A stretched diamond must use the short cell height')
+   assert((pixel(stretched, 2, 4).red is 255) and (pixel(square, 2, 4).blue is 255),
+      'Changing the cell height must move the inclined boundary')
+
+   fx.{ seed=12, jointWidth=0.75, bevelWidth=2, cornerRadius=1, edgeSoftness=1, hueJitter=22, lightJitter=0.15,
+      heightJitter=0.3, bevelProfile='CircleIn', edgeProfile='CircleOut' }
+   for _, periods in { { 3, 3 }, { 1, 2 } } do
+      fx.{ periodX=periods[0], periodY=periods[1] }
+      local dx, dy = 16 * periods[0], 8 * periods[1]
+      for _, mode in { LMD_COLOUR, LMD_HEIGHT, LMD_MASK, LMD_ID } do
+         fx.mode = mode
+         local image <close> = drawScene(scene)
+         for y in {0 to SIZE - dy} do
+            for x in {0 to SIZE - dx} do
+               local a, b, c = pixel(image, x, y), pixel(image, x + dx, y), pixel(image, x, y + dy)
+               assert((a.red is b.red) and (a.green is b.green) and (a.blue is b.blue) and (a.alpha is b.alpha),
+                  f'Diamond mode {mode} changed across the horizontal tile at {x},{y}')
+               assert((a.red is c.red) and (a.green is c.green) and (a.blue is c.blue) and (a.alpha is c.alpha),
+                  f'Diamond mode {mode} changed across the vertical tile at {x},{y}')
+            end
+         end
+      end
+   end
+end
+
+@Test function DiamondIDsRepeatOnJointlessDiagonalBoundaries()
+   local scene <close>, filter = pavingScene()
+   local fx = filter.new('PavingFX', { layout=LAY_DIAMOND, jointWidth=0, mode=LMD_ID })
+   for _, tile in { { size=6, period=3 }, { size=3.2, period=5 } } do
+      local span = tile.size * tile.period
+      fx.{ elementWidth=tile.size, elementHeight=tile.size, periodX=tile.period, periodY=tile.period }
+      for _, origin in { 0, 0.1, -0.1 } do
+         fx.{ originX=origin, originY=origin }
+         local image <close> = drawScene(scene)
+         for y in {0 to SIZE - span} do
+            for x in {0 to SIZE - span} do
+               local id = pixel(image, x, y).red
+               assert((id is pixel(image, x + span, y).red) and (id is pixel(image, x, y + span).red),
+                  f'Diamond ID changed across a repeated tile at {x},{y} with size {tile.size} and origin {origin}')
+            end
+         end
+      end
+   end
+end
+
 @Test function CornerRadiusRoundsElementsBevelsAndInvalidatesCache()
    local scene <close>, filter = pavingScene()
    local fx = filter.new('PavingFX', {
@@ -691,7 +768,7 @@ end
 @Test function ParameterMapsModulatePerElementAndMatchConstants()
    -- Constant-map equivalence in COLOUR mode (JointWidth %, Hue/Chroma/Light variation) and HEIGHT mode
    -- (JointWidth, BevelWidth, ElementHeightValue, JointHeightValue, HeightJitter).
-   for _, layout in { LAY_RUNNING, LAY_HEXAGON, LAY_OCTAGON } do
+   for _, layout in { LAY_RUNNING, LAY_HEXAGON, LAY_OCTAGON, LAY_DIAMOND } do
       local const_scene <close>, const_filter = pavingScene()
       const_filter.new('PavingFX', {
          layout=layout, seed=13, elementWidth=16, elementHeight=16, jointWidth='4%', cornerRadius=1.5, edgeSoftness=2.5,
@@ -823,8 +900,8 @@ end
          seed=3, cellWidth=32, cellHeight=32, worleyMode=WLF_F1, outputMode=FOM_HEIGHT
       })
       local paving = filter.new('PavingFX', {
-         layout=Layout, elementWidth=16, elementHeight=8, jointWidth=2, angle=23, seed=42,
-         cornerRadius=1, hueJitter=15, lightJitter=0.1
+         layout=Layout, elementWidth=16, elementHeight=8, jointWidth=2, angle=(Layout is LAY_DIAMOND) ? 0 : 23,
+         periodX=(Layout is LAY_DIAMOND) ? 3 : 0, seed=42, cornerRadius=1, hueJitter=15, lightJitter=0.1
       })
       check paving.acSetKey('JointWidth', f'#{mask.id} 0.5 4')
       check paving.acSetKey('LightJitter', f'#{mask.id} 0 0.25')
@@ -833,7 +910,7 @@ end
 
    local clip_w <const> = 35
    local clip_h <const> = 27
-   for _, layout in { LAY_HERRINGBONE, LAY_HEXAGON } do
+   for _, layout in { LAY_HERRINGBONE, LAY_HEXAGON, LAY_DIAMOND } do
       local full_scene <close> = buildMappedScene(SIZE, SIZE, layout)
       local part_scene <close> = buildMappedScene(clip_w, clip_h, layout)
       local full_bmp <close> = drawScene(full_scene, SIZE, SIZE)

@@ -41,7 +41,7 @@
         <param type="INT" name="Height">The height of the region to be drawn.</param>
       </input>
       <description>
-<p><code>CELL_RADIUS</code> and <code>EDGE</code> require the Euclidean metric, zero <fl>Anisotropy</fl> and an unbound Anisotropy parameter map. Periodic patterns require <fl>Angle</fl> to be a multiple of 360 and an integer <fl>Lacunarity</fl> when using several octaves. Draw returns <code>ERR::InvalidValue</code> if any of these requirements fail.  It returns <code>ERR::OutOfRange</code> if lattice coordinates at the finest octave reach 2^52 in magnitude.</p>
+<p><code>CELL_RADIUS</code> and <code>EDGE</code> require the Euclidean metric, zero <fl>Anisotropy</fl> and an unbound Anisotropy parameter map. Periodic patterns require integer <fl>Lacunarity</fl> when using several octaves. Draw returns <code>ERR::InvalidValue</code> if any of these requirements fail.  It returns <code>ERR::OutOfRange</code> if lattice coordinates or the rotated period lattice reach 2^52 in magnitude at the finest octave.</p>
       </description>
     </action>
 
@@ -54,7 +54,7 @@
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>The rotation is applied about the point given by <fl>OriginX</fl> and <fl>OriginY</fl>.  The value must be finite and defaults to 0. A periodic pattern cannot be rotated: if <fl>PeriodX</fl> or <fl>PeriodY</fl> is set, the Angle must be a multiple of 360 or the effect will fail to draw.</p>
+<p>The rotation is applied about the point given by <fl>OriginX</fl> and <fl>OriginY</fl>.  The value must be finite and defaults to 0. With <fl>PeriodX</fl> or <fl>PeriodY</fl>, the rotation and stretch snap to an integer lattice to preserve the repeat distances. Small changes in Angle can select the same lattice, especially at short periods.</p>
       </description>
     </field>
 
@@ -217,7 +217,7 @@
       <type>INT</type>
       <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
-<p>The pattern repeats exactly every <code>PeriodX * CellWidth</code>, with no seam.  The value must lie in the range [0, 1048576], and 0, the default, disables horizontal repetition.  A periodic pattern cannot be rotated, and a periodic pattern of several octaves requires an integer <fl>Lacunarity</fl>.</p>
+<p>The pattern repeats exactly every <code>PeriodX * CellWidth</code>, with no seam.  The value must lie in the range [0, 1048576], and 0, the default, disables horizontal repetition.  A rotated <fl>Angle</fl> snaps to an integer lattice while preserving the axis-aligned repeat distances.  A periodic pattern of several octaves requires an integer <fl>Lacunarity</fl>.</p>
       </description>
     </field>
 

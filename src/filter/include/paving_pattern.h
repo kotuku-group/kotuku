@@ -26,7 +26,7 @@
 // Layout values match the public LAY enumeration.
 
 enum class paving_layout : int {
-   RUNNING, STACK, BASKET_WEAVE, HERRINGBONE, CHECKER, FLEMISH, HEXAGON, OCTAGON, ASHLAR
+   RUNNING, STACK, BASKET_WEAVE, HERRINGBONE, CHECKER, FLEMISH, HEXAGON, OCTAGON, ASHLAR, DIAMOND
 };
 
 static_assert(int(paving_layout::RUNNING)      IS int(LAY::RUNNING));
@@ -38,6 +38,7 @@ static_assert(int(paving_layout::FLEMISH)      IS int(LAY::FLEMISH));
 static_assert(int(paving_layout::HEXAGON)      IS int(LAY::HEXAGON));
 static_assert(int(paving_layout::OCTAGON)      IS int(LAY::OCTAGON));
 static_assert(int(paving_layout::ASHLAR)       IS int(LAY::ASHLAR));
+static_assert(int(paving_layout::DIAMOND)      IS int(LAY::DIAMOND));
 
 constexpr int PAVING_MAX_PERIOD = 1<<20;
 
@@ -95,7 +96,7 @@ struct paving_sample {
    double Width;      // Local bounding-box width
    double U, V;       // Normalised bounding-box coordinates
    int64_t KeyX, KeyY, KeyZ;
-   int Parity;        // Selects the alternate colour in CHECKER and OCTAGON
+   int Parity;        // Selects the alternate colour in CHECKER, OCTAGON and DIAMOND
    bool Vertical;     // True if the element is rotated by 90 degrees relative to the pattern axes
 };
 
@@ -410,6 +411,10 @@ class paving_sampler {
       { 0, -OCTAGON_CUT }, { OCTAGON_CUT, 0 }, { 0, OCTAGON_CUT }, { -OCTAGON_CUT, 0 }
    }};
 
+   static constexpr std::array<paving_point, 4> DIAMOND_OUTLINE {{
+      { 0, -0.5 }, { 0.5, 0 }, { 0, 0.5 }, { -0.5, 0 }
+   }};
+
    double ashlar_boundary(int64_t X, int64_t Y) const {
       if (m_wrap_x > 0) X = paving_floor_mod(X, m_wrap_x);
       if (m_wrap_y > 0) Y = paving_floor_mod(Y, m_wrap_y);
@@ -419,6 +424,10 @@ class paving_sampler {
    void init_polygons() {
       if (m_params.Layout IS paving_layout::HEXAGON) {
          m_tile.init(HEXAGON_OUTLINE, m_length, m_thickness, m_half_joint, m_params.CornerRadius);
+      }
+      else if (m_params.Layout IS paving_layout::DIAMOND) {
+         m_tile.init(DIAMOND_OUTLINE, m_length, m_thickness, m_half_joint, m_params.CornerRadius);
+         m_dot = m_tile;
       }
       else {
          m_tile.init(OCTAGON_OUTLINE, m_length, m_thickness, m_half_joint, m_params.CornerRadius);
@@ -433,6 +442,9 @@ class paving_sampler {
       if (m_params.Layout IS paving_layout::HEXAGON) {
          poly.init(HEXAGON_OUTLINE, m_length, m_thickness, half_joint, CornerRadius);
       }
+      else if (m_params.Layout IS paving_layout::DIAMOND) {
+         poly.init(DIAMOND_OUTLINE, m_length, m_thickness, half_joint, CornerRadius);
+      }
       else if (Type) poly.init(DOT_OUTLINE, m_length, m_thickness, half_joint, CornerRadius);
       else poly.init(OCTAGON_OUTLINE, m_length, m_thickness, half_joint, CornerRadius);
       return poly;
@@ -446,9 +458,42 @@ class paving_sampler {
       return { double(X) + offset, double(Y) + offset };
    }
 
-   double polygon_scale(int Type) const { return Type ? 2.0 * OCTAGON_CUT : 1.0; }
+   double polygon_scale(int Type) const {
+      return (Type and (m_params.Layout IS paving_layout::OCTAGON)) ? 2.0 * OCTAGON_CUT : 1.0;
+   }
+
+   static std::pair<int64_t, double> diamond_cell(double Coordinate, double Origin, double Size, int64_t Period) {
+      const auto reduce = [](double Value, double Span) {
+         if ((Value >= 0) and (Value < Span)) return Value;
+         const double remainder = std::fmod(Value, Span);
+         return (remainder < 0) ? remainder + Span : remainder;
+      };
+
+      double position = Coordinate, origin = Origin;
+      int64_t key_offset = 0;
+      const double span = Size * double(Period);
+      if (Period and std::isfinite(span)) {
+         // Fold the full repeat before reducing to a cell, so fractional cell sizes give identical diagonal ties.
+         position = reduce(Coordinate, span);
+         origin = reduce(Origin, span);
+         // Keep the absolute cell index for sampling parameter maps at the element centre.
+         const double turns = ((Coordinate - Origin) - (position - origin)) / span;
+         key_offset = int64_t(std::llround(turns)) * Period;
+      }
+
+      double local = reduce(position, Size) - reduce(origin, Size);
+      auto key = key_offset + int64_t(std::llround(((position - origin) - local) / Size));
+      if (local < 0) {
+         local += Size;
+         --key;
+      }
+      return { key, local / Size };
+   }
 
    paving_point polygon_local(const paving_sample &Sample) const {
+      if (m_params.Layout IS paving_layout::DIAMOND) {
+         return { Sample.LX - m_length * 0.5, Sample.LY - m_thickness * 0.5 };
+      }
       const auto centre = polygon_centre(Sample.KeyX, Sample.KeyY, Sample.Parity);
       return { (Sample.QX / m_length - centre.X) * m_length, (Sample.QY / m_thickness - centre.Y) * m_thickness };
    }
@@ -464,7 +509,8 @@ class paving_sampler {
       double weights[18];
       int count = 0;
       double total = 0.0;
-      const int types = (m_params.Layout IS paving_layout::OCTAGON) ? 2 : 1;
+      const int types = ((m_params.Layout IS paving_layout::OCTAGON) or
+         (m_params.Layout IS paving_layout::DIAMOND)) ? 2 : 1;
       const auto centre = polygon_centre(Sample.KeyX, Sample.KeyY, Sample.Parity);
       // The footprint is at most one nominal tile wide and high, so only adjacent lattice indices can contribute.
       for (int y=-1; y <= 1; ++y) {
@@ -638,7 +684,8 @@ public:
       }
 
       m_half_joint = Params.JointWidth * 0.5;
-      m_polygonal = (Params.Layout IS paving_layout::HEXAGON) or (Params.Layout IS paving_layout::OCTAGON);
+      m_polygonal = (Params.Layout IS paving_layout::HEXAGON) or (Params.Layout IS paving_layout::OCTAGON) or
+         (Params.Layout IS paving_layout::DIAMOND);
       double min_width = m_length, max_width = m_length;
       if ((Params.Layout IS paving_layout::FLEMISH) or (Params.Layout IS paving_layout::ASHLAR)) min_width *= 0.5;
       if (Params.Layout IS paving_layout::ASHLAR) max_width += m_length * 0.5;
@@ -679,8 +726,24 @@ public:
       return std::isfinite(extent) and (extent < PAVING_LATTICE_LIMIT);
    }
 
+   paving_sample locate_diamond(double X, double Y, double OriginX = 0, double OriginY = 0) const {
+      auto [key_x, u] = diamond_cell(X, OriginX, m_length, m_wrap_x);
+      auto [key_y, v] = diamond_cell(Y, OriginY, m_thickness, m_wrap_y);
+      int parity = 0;
+      if (std::abs(u - 0.5) + std::abs(v - 0.5) > 0.5) {
+         if (u >= 0.5) { ++key_x; u -= 1.0; }
+         if (v >= 0.5) { ++key_y; v -= 1.0; }
+         u += 0.5;
+         v += 0.5;
+         parity = 1;
+      }
+      return { .QX = X - OriginX, .QY = Y - OriginY, .LX = u * m_length, .LY = v * m_thickness, .Width = m_length,
+         .U = u, .V = v, .KeyX = key_x, .KeyY = key_y, .KeyZ = parity, .Parity = parity, .Vertical = false };
+   }
+
    paving_sample locate(double QX, double QY) const {
       const auto layout = m_params.Layout;
+      if (layout IS paving_layout::DIAMOND) return locate_diamond(QX, QY);
       if (not m_polygonal and (layout != paving_layout::FLEMISH) and (layout != paving_layout::ASHLAR)) {
          return paving_sample_point(layout, m_length, m_thickness, m_ratio, m_params.RowOffset, QX, QY);
       }
@@ -820,7 +883,8 @@ public:
          }
 
          case paving_layout::HEXAGON:
-         case paving_layout::OCTAGON: {
+         case paving_layout::OCTAGON:
+         case paving_layout::DIAMOND: {
             const auto c = polygon_centre(Sample.KeyX, Sample.KeyY, Sample.Parity);
             return { c.X * m_length, c.Y * m_thickness };
          }

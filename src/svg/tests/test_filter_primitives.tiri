@@ -4491,6 +4491,59 @@ end
 
 -- Periodic paving repeats seamlessly when paired with feTile and preserves boundaries under whole-turn rotations.
 
+@Test global function RotatedPeriodicGeneratorsRoundTripAndTile()
+   local filter_units = 'filterUnits="userSpaceOnUse"'
+   local cases = array<table> {
+      { tag='fePaving', attrs='layout="diamond" period="3" elementSize="12 8" jointWidth="0" hueJitter="15" ' ..
+         'elementColor="red" alternateColor="blue"', w=36, h=24 },
+      { tag='feCellular', attrs='cellSize="8 4" period="4" angle="45" mode="cell" numOctaves="2"', w=32, h=16 }
+   }
+   for _, angle in { 120, 132, 155 } do
+      cases.push({ tag='feFractalNoise', attrs=f'baseFrequency="0.125 0.5" period="4 8" angle="{angle}" ' ..
+         'type="fractalNoise" numOctaves="3" lacunarity="3"', w=32, h=16 })
+   end
+
+   for _, case in cases do
+      local field <close> = document(f'<xvg:{case.tag} {case.attrs}/>', nil, 64, KOTUKU_NS, filter_units)
+      local xml = effectXML(field)
+      assert(xml.find(case.tag) and xml.find('period="'), f'Expected periodic {case.tag} XMLDef, got {xml}')
+      if case.tag is 'fePaving' then
+         assert(xml.find('layout="diamond"'), f'Expected diamond layout, got {xml}')
+      else
+         assert(xml.find('angle="'), f'Expected rotated noise, got {xml}')
+      end
+      local reopened <close> = document(xml, nil, 64, KOTUKU_NS, filter_units)
+      assert(effectXML(reopened) is xml, f'{case.tag} XMLDef must round-trip')
+      local tiled <close> = document(
+         f'<xvg:{case.tag} {case.attrs} x="0" y="0" width="{case.w}" height="{case.h}"/><feTile/>',
+         nil, 64, KOTUKU_NS, filter_units)
+      local image <close> = draw(field, 64)
+      local round_trip <close> = draw(reopened, 64)
+      local tile <close> = draw(tiled, 64)
+      assert(imageDifference(image, round_trip) is 0, f'Reloaded {case.tag} must render identically')
+      assert(imageDifference(image, tile) is 0, f'Repeating one tile must match the full {case.tag} field')
+
+      local low, high = 255, 0
+      for y in {0 to case.h} do
+         for x in {0 to case.w} do
+            local colour = mGfx.ReadRGBPixel(image, x, y).red
+            low, high = math.min(low, colour), math.max(high, colour)
+         end
+      end
+      assert(high > low, f'{case.tag} must vary within a tile')
+   end
+end
+
+@Test global function PavingLayoutAnimatesToDiamond()
+   local svg <close> = document('<xvg:fePaving layout="checker">' ..
+      '<set attributeName="layout" to="diamond" dur="2s"/></xvg:fePaving>', nil, 64, KOTUKU_NS)
+   local paving = pavingFX(svg)
+   for time in values(array<double> { 1, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      assert(paving.layout is (time < 2 ? LAY_DIAMOND : LAY_CHECKER), f'Unexpected animated layout at {time}')
+   end
+end
+
 @Test global function PavingPeriodTilesSeamlessly()
    local filter_units = 'filterUnits="userSpaceOnUse"'
    for _, case in array<table> {
