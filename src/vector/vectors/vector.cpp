@@ -98,6 +98,14 @@ static void validate_tree(extVector *Vector)
 
 static ERR set_parent(extVector *Self, OBJECTPTR Owner)
 {
+   if ((Self->classID() IS CLASSID::VECTORVIEWPORT) and (Owner->classID() IS CLASSID::VECTORCLIP)) {
+      Self->Parent = Owner;
+      Self->Prev   = nullptr;
+      Self->Next   = nullptr;
+      Self->Scene  = (objVectorScene *)Owner->Owner;
+      return ERR::Okay;
+   }
+
    if ((Owner->classID() != CLASSID::VECTORSCENE) and (Owner->Class->BaseClassID != CLASSID::VECTOR)) {
       return ERR::UnsupportedOwner;
    }
@@ -2621,7 +2629,7 @@ extVector::~extVector() {
    if (Prev) Prev->Next = Next;
    if ((Parent) and (!Prev)) {
       if (Parent->classID() IS CLASSID::VECTORSCENE) ((objVectorScene *)Parent)->Viewport = (objVectorViewport *)Next;
-      else ((extVector *)Parent)->Child = Next;
+      else if (Parent->Class->BaseClassID IS CLASSID::VECTOR) ((extVector *)Parent)->Child = Next;
    }
 
    if (Child) {

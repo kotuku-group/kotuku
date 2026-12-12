@@ -48,6 +48,26 @@ end
    assert(first_hash != 0, 'Masked render should produce a non-zero bitmap hash')
 end
 
+@Test function FreeingClipViewportEmptiesMask()
+   for buffered in values({ false, true }) do
+      local scene <close> = obj.new('VectorScene', { pageWidth=40, pageHeight=40 })
+      local viewport = scene.new('VectorViewport', { width=40, height=40, buffered=buffered })
+      local clip = scene.new('VectorClip', { units=VUNIT_USERSPACE })
+      local clip_viewport = clip.viewport
+      clip_viewport.new('VectorRectangle', { width=20, height=40 })
+      local target = viewport.new('VectorRectangle', { width=40, height=40, fill='red', mask=clip })
+      local bmp <close> = newBitmap(40, 40)
+
+      drawScene(scene, bmp)
+      assert(mGfx.ReadRGBPixel(bmp, 10, 10).red is 255, 'The clip must initially reveal the rectangle')
+
+      clip_viewport.free()
+      drawScene(scene, bmp)
+      assert(mGfx.ReadRGBPixel(bmp, 10, 10).red is 0, f'The empty clip must hide the rectangle (buffered={buffered})')
+      assert(target.mask.id is clip.id, 'The rectangle must retain its clip')
+   end
+end
+
 @Test function ClipVisualChangeInvalidatesCachedMaskWithoutConsumerPathChange()
    scene, viewport, clip, mask_shape = newClipScene(VUNIT_USERSPACE)
    target = viewport.new('VectorRectangle', { x=10, y=10, width=40, height=40, fill='rgb(255,0,0)', mask=clip })

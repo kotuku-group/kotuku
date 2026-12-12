@@ -30,8 +30,16 @@ the clipping path is sized to match the target vector.  A viewbox size of `0 0 1
 
 extVectorClip::~extVectorClip()
 {
-   if (Viewport) ((extVectorViewport *)Viewport)->vpClipOwner = nullptr;
-   if (ViewportID) FreeResource(ViewportID);
+   if (Viewport) {
+      // An action can keep the viewport alive until after the clip has been freed.
+      Viewport->Parent = nullptr;
+      ((extVectorViewport *)Viewport)->vpClipOwner = nullptr;
+      Viewport = nullptr;
+   }
+   if (ViewportID) {
+      FreeResource(ViewportID);
+      ViewportID = 0;
+   }
 }
 
 //********************************************************************************************************************
@@ -49,7 +57,7 @@ static ERR VECTORCLIP_Init(extVectorClip *Self)
 
    if ((Self->Owner) and (Self->Owner->classID() IS CLASSID::VECTORSCENE)) {
       if ((Self->Viewport = (objVectorViewport *)objVectorViewport::create::global(
-            fl::Owner(Self->ownerID()),
+            fl::Owner(Self->UID),
             fl::Visibility(VIS::HIDDEN),
             fl::AspectRatio(ARF::NONE),
             fl::X(0), fl::Y(0), fl::Width(1), fl::Height(1) // Target dimensions are defined when drawing

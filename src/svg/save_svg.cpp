@@ -130,6 +130,13 @@ static std::string_view vector_reference_id(objVector *Vector)
 
 //*********************************************************************************************************************
 
+static bool is_clip_viewport(objVectorViewport *Viewport)
+{
+   return Viewport->Owner and (Viewport->Owner->classID() IS CLASSID::VECTORCLIP);
+}
+
+//*********************************************************************************************************************
+
 static ERR save_svg_clip(extSVG *Self, objXML *XML, objVectorClip *Clip, int Parent, std::string_view DefID)
 {
    XTag *tag;
@@ -1614,12 +1621,13 @@ static ERR save_svg_scan_shape(extSVG *Self, objXML *XML, objVector *Vector, int
 
 static ERR save_svg_scan_viewport(extSVG *Self, objXML *XML, objVector *Vector, int Parent, int &ChildIndex)
 {
+   auto viewport = (objVectorViewport *)Vector;
+   if (is_clip_viewport(viewport)) return ERR::Okay; // Clip children are written by save_svg_clip().
+
    XTag *tag;
    double x, y, width, height;
 
    ERR error = XML->insertStatement(Parent, XMI::CHILD_END, "<svg/>", &tag);
-
-   auto viewport = (objVectorViewport *)Vector;
 
    // Build the viewBox value
 

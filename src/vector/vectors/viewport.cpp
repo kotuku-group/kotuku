@@ -150,6 +150,18 @@ static void detach_viewport_subtree(extVectorViewport *View)
 
 extVectorViewport::~extVectorViewport()
 {
+   if (vpClipOwner) {
+      vpClipOwner->Viewport = nullptr;
+      vpClipOwner->ViewportID = 0;
+      vpClipOwner->ContentVersion++;
+      vpClipOwner->modified();
+      // A clip assigned directly as a mask can be used without a scene definition.
+      if ((Scene) and (Scene != vpClipOwner->HostScene) and (!Scene->collecting())) {
+         ((extVectorScene *)Scene)->ShareVersion++;
+      }
+      vpClipOwner = nullptr;
+   }
+
    release_callback(vpDropPrepare);
    if ((Scene) and (!Scene->collecting()) and (!((extVectorScene *)Scene)->ResizeSubscriptions.empty())) {
       if (((extVectorScene *)Scene)->ResizeSubscriptions.contains(this)) {

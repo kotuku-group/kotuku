@@ -24,6 +24,7 @@ function splitFilter(Filter):any
    return Filter.split(',') ?? { }
 end
 
+   glReport  = arg('report', 'all') -- Set to 'failures' to report only failed tests, or 'all' to report all tests.
    glFile    = arg('file')
    glTest    = splitFilter(arg('test'))
    glHotPath = arg('hotPath') -- Force hot-path execution for all tests.
@@ -406,11 +407,15 @@ function runTests()
                print(string.format('FAIL (HOT-PATH: %d): %.6f sec', success_count, totalTime))
             end
          else
-            print(string.format('PASS: %.6f sec', totalTime))
+            if glReport is 'all' then
+               print(string.format('PASS: %.6f sec', totalTime))
+            end
             glTestsPassed++
          end
       else
-         print('SKIPPED')
+         if glReport is 'all' then
+            print('SKIPPED')
+         end
          glTestTotal -= 1
       end
    end

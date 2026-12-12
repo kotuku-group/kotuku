@@ -1,5 +1,6 @@
    include 'vector', 'display'
    module display as mGfx
+   module vector as mVec
 
 -- Tests for VSPREAD_REFLECT on bitmap fills.  The source tile is 20x20 and green, with a red 10x10 marker in its
 -- top-left corner.  The location of the marker in each cell of a 2x2 tile grid shows which axes have been mirrored.
@@ -10,6 +11,12 @@ TILE = 20
 function newBitmap(Width, Height):obj
    bmp = obj.new('bitmap', { width=Width, height=Height, bitsPerPixel=32, bkgd='0,0,0,255' })
    bmp.acClear()
+   return bmp
+end
+
+function newAlphaBitmap(Width, Height):obj
+   bmp = obj.new('bitmap', { width=Width, height=Height, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   bmp.bkgdIndex = 0
    return bmp
 end
 
@@ -188,4 +195,58 @@ end
    clipped_edge = mGfx.ReadRGBPixel(bmp, 29, 62).green
    assert(math.abs(wrapped_edge - interior) <= 2, f'Wrapped edge green {wrapped_edge} should match {interior}')
    assert(clipped_edge < interior - 10, f'Clipped edge green {clipped_edge} should be darker than {interior}')
+end
+
+-- The top, left and bottom edges coincide with the rectangle.  The right edge is inside it because of MEET.
+
+@Test function ImageWrapEdgesAtHalfPixels()
+   src = newBitmap(TILE, TILE)
+   bmp = newAlphaBitmap(50, 30)
+
+   for spread in values({ VSPREAD_PAD, VSPREAD_CLIP }) do
+      scene, viewport = newScene(50, 30)
+      image = scene.new('VectorImage', {
+         bitmap=src, units=VUNIT_BOUNDING_BOX, spreadMethod=spread, flags=VIF_WRAP_EDGES,
+         aspectRatio=ARF_MEET|ARF_X_MIN|ARF_Y_MIN
+      })
+      check scene.mtAddDef('img', image)
+      viewport.new('VectorRectangle', { x=4.5, y=4.5, width=40, height=20, fill='url(#img)' })
+      drawScene(scene, bmp)
+
+      function checkAlpha(X, Y, Expected)
+         alpha = mGfx.ReadRGBPixel(bmp, X, Y).alpha
+         assert(math.abs(alpha - Expected) <= 2, f'Spread {spread} at ({X},{Y}) expected alpha {Expected}, got {alpha}')
+      end
+
+      checkAlpha(4, 14, 128)
+      checkAlpha(14, 4, 128)
+      checkAlpha(4, 4, 64)
+      checkAlpha(24, 14, 128)
+      checkAlpha(24, 4, 64)
+      checkAlpha(25, 14, 0)
+      checkAlpha(14, 14, 255)
+   end
+end
+
+-- When the image exactly fills the rectangle, wrapping and repeating should give identical results after rotation.
+
+@Test function ImageWrapEdgesOnRotatedRectangle()
+   src = newBitmap(TILE, TILE)
+   bmp = newAlphaBitmap(48, 48)
+
+   function render(Spread, Flags)
+      scene, viewport = newScene(48, 48)
+      image = scene.new('VectorImage', {
+         bitmap=src, units=VUNIT_BOUNDING_BOX, spreadMethod=Spread, flags=Flags, aspectRatio=ARF_NONE
+      })
+      check scene.mtAddDef('img', image)
+      rect = viewport.new('VectorRectangle', { x=9, y=9, width=30, height=30, fill='url(#img)', fillOpacity=0.5 })
+      _, matrix = check rect.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, 'rotate(37 24 24)')
+      drawScene(scene, bmp)
+      return mSys.GenCRC32(0, bmp.data, bmp.size)
+   end
+
+   reference = render(VSPREAD_REPEAT, 0)
+   assert(render(VSPREAD_PAD, VIF_WRAP_EDGES) is reference, 'Wrapping should preserve the rotated rectangle coverage')
 end

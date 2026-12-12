@@ -369,6 +369,7 @@ void SceneRenderer::ClipBuffer::draw_viewport(SceneRenderer &Render)
 
 void SceneRenderer::ClipBuffer::draw(SceneRenderer &Scene)
 {
+   if (!m_clip->Viewport) return;
    if (!m_clip->Viewport->Child) {
       kt::Log log;
       log.warning("Clipping viewport has no assigned children.");
@@ -405,6 +406,8 @@ static bool configure_clip_viewport(extVectorClip &Clip, extVector *Shape, const
    double ParentWidth = 0, double ParentHeight = 0)
 {
    auto viewport = (extVectorViewport *)Clip.Viewport;
+   if (!viewport) return false;
+
    viewport->vpClipConfiguring = true;
    auto restore = kt::Defer([viewport] { viewport->vpClipConfiguring = false; });
 
