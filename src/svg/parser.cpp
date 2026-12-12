@@ -1677,6 +1677,7 @@ void svgState::proc_def_image(XTag &Tag) noexcept
 
             case SVF_xlink_href: src = val; break;
             case SVF_id:     id = val; break;
+            case SVF_preserveAspectRatio: image->setAspectRatio(parse_aspect_ratio(val)); break;
             // Applying (x,y) values as a texture offset here appears to be a mistake because <use> will deep-clone
             // the values also.  SVG documentation is silent on the validity of (x,y) values when an image
             // is in the <defs> area, so a W3C test may be needed to settle the matter.

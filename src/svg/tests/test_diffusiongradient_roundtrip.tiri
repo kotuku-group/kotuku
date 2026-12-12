@@ -33,23 +33,6 @@ function assertChannel(Actual: num, Expected: num, Message: str)
    assert(absValue(Actual - Expected) < 0.01, Message .. ' expected ' .. Expected .. ', got ' .. Actual)
 end
 
-function diffusionDocument(): str
-   return [[
-<?xml version="1.0" standalone="no"?>
-<svg width="120" height="120" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <diffusionGradient id="dg" gradientUnits="userSpaceOnUse">
-      <curve d="M 10,10 C 30,5 60,5 90,10"
-             left-start="#ff0000" left-end="#ff8000"
-             right-start="#0000ff" right-end="#000080"/>
-      <curve d="M 10,90 L 90,90" left-start="#00ff00"/>
-    </diffusionGradient>
-  </defs>
-  <rect x="0" y="0" width="100" height="100" fill="url(#dg)"/>
-</svg>
-]]
-end
-
 function malformedDocument(PathValue: str): str
    return [[
 <?xml version="1.0" standalone="no"?>
@@ -142,57 +125,6 @@ end
 
 ----------------------------------------------------------------------------------------------------------------------
 
-@Test function ParserBuildsCurveRecords()
-   local path = 'temp:diffusiongradient_parse.svg'
-   io.writeAll(path, diffusionDocument())
-   glFiles.push(path)
-
-   local scene, gradient = loadDiffusion(path)
-   local curves = gradient.curves
-   assert(#curves is 2, 'Expected two curve records')
-   assert(gradient.units is VUNIT_USERSPACE, 'gradientUnits should map to user-space units')
-
-   local first = curves[0]
-   assertNear(first.curve.startX, 10, 'curve start x')
-   assertNear(first.curve.startY, 10, 'curve start y')
-   assertNear(first.curve.x1, 30, 'curve control 1 x')
-   assertNear(first.curve.y1, 5, 'curve control 1 y')
-   assertNear(first.curve.endX, 90, 'curve end x')
-   assertNear(first.curve.endY, 10, 'curve end y')
-
-   assertChannel(first.leftStart.red, 1.0, 'left-start red')
-   assertChannel(first.leftEnd.green, 128 / 255, 'left-end green')
-   assertChannel(first.rightStart.blue, 1.0, 'right-start blue')
-   assertChannel(first.rightEnd.blue, 128 / 255, 'right-end blue')
-
-   -- The second curve is an 'L' segment: control points interpolate the straight line, and its missing end
-   -- colours inherit the start colours.
-
-   local second = curves[1]
-   assertNear(second.curve.x1, 10 + (80 / 3.0), 'straight-line control 1 x')
-   assertNear(second.curve.endX, 90, 'straight-line end x')
-   assertChannel(second.leftEnd.green, 1.0, 'left-end should inherit left-start')
-   assertChannel(second.rightStart.red, 0, 'missing right-start defaults to black')
-   assertChannel(second.rightStart.alpha, 1.0, 'missing right-start defaults to opaque')
-end
-
-@Test function SaveRoundTripsCurves()
-   local path = 'temp:diffusiongradient_roundtrip.svg'
-   io.writeAll(path, diffusionDocument())
-   glFiles.push(path)
-
-   local scene, gradient = loadDiffusion(path)
-   local output_path = 'temp:diffusiongradient_saved.svg'
-   local saved = saveScene(scene, output_path)
-
-   assert(saved.find('<diffusionGradient', 0, true) != nil, 'Saved SVG should contain a diffusionGradient element')
-   assert(saved.find('left-start=', 0, true) != nil, 'Saved curves should carry left-start colours')
-
-   local reparsed_scene, reparsed_gradient = loadDiffusion(output_path)
-   assertCurvesMatch(reparsed_gradient, gradient, 'round-trip')
-   assert(reparsed_gradient.units is VUNIT_USERSPACE, 'Units should survive the round-trip')
-end
-
 @Test function FixtureParsesAndRoundTrips()
    -- The on-disk fixture exercises the wider attribute surface: gradientTransform, linearRGB interpolation,
    -- 'C' and 'L' curve segments, hex and rgb() colour syntaxes, alpha components and defaulted colours.
@@ -203,8 +135,18 @@ end
    assert(gradient.units is VUNIT_USERSPACE, 'Fixture should use user-space units')
    assert(gradient.colourSpace is VCS_LINEAR_RGB, 'color-interpolation should map to linearRGB')
 
+   assertNear(curves[0].curve.startX, 50, 'first curve start x')
+   assertNear(curves[0].curve.startY, 0, 'first curve start y')
    assertNear(curves[0].curve.x1, 45, 'first curve control 1 x')
+   assertNear(curves[0].curve.y1, 35, 'first curve control 1 y')
+   assertNear(curves[0].curve.endX, 50, 'first curve end x')
+   assertNear(curves[0].curve.endY, 100, 'first curve end y')
+   assertChannel(curves[0].leftStart.red, 1.0, 'hex left-start red')
+   assertChannel(curves[0].leftEnd.green, 128 / 255, 'hex left-end green')
+   assertChannel(curves[0].rightStart.blue, 1.0, 'hex right-start blue')
    assertChannel(curves[0].rightEnd.blue, 128 / 255, 'rgb() right-end blue')
+   assertNear(curves[1].curve.x1, 20, 'straight-line control 1 x')
+   assertNear(curves[1].curve.endX, 40, 'straight-line end x')
    assertChannel(curves[1].leftStart.alpha, 0.5, 'rgb() alpha component')
    assertChannel(curves[1].rightEnd.green, 1.0, 'missing right-end inherits right-start')
    assertChannel(curves[2].leftEnd.red, 1.0, 'missing left-end inherits left-start')
@@ -213,10 +155,13 @@ end
 
    local output_path = 'temp:diffusiongradient_fixture_saved.svg'
    local saved = saveScene(scene, output_path)
+   assert(saved.find('<diffusionGradient', 0, true) != nil, 'Saved SVG should contain a diffusionGradient element')
+   assert(saved.find('left-start=', 0, true) != nil, 'Saved curves should carry left-start colours')
    assert(saved.find('gradientTransform=', 0, true) != nil, 'Saved fixture should preserve the gradient transform')
 
    local reparsed_scene, reparsed_gradient = loadDiffusion(output_path)
    assertCurvesMatch(reparsed_gradient, gradient, 'fixture round-trip')
+   assert(reparsed_gradient.units is VUNIT_USERSPACE, 'Units should survive the round-trip')
    assert(reparsed_gradient.colourSpace is VCS_LINEAR_RGB, 'Colour space should survive the round-trip')
 end
 

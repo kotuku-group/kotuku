@@ -218,6 +218,37 @@ end
    assert(saved.count('<svg') is 1, 'The internal clip viewport should not add an SVG viewport')
 end
 
+@Test function PaintedMaskRoundTripPreservesEnabledPaint()
+   local cases = {
+      { name='fill', flags=VCLF_APPLY_FILLS, fill=255, stroke=0 },
+      { name='stroke', flags=VCLF_APPLY_STROKES, fill=0, stroke=255 },
+      { name='both', flags=VCLF_APPLY_FILLS|VCLF_APPLY_STROKES, fill=255, stroke=255 }
+   }
+
+   for sample in values(cases) do
+      local scene <close> = obj.new('VectorScene', { pageWidth=100, pageHeight=100 })
+      local viewport = scene.new('VectorViewport', { width=100, height=100, viewWidth=100, viewHeight=100 })
+      local clip = scene.new('VectorClip', { units=VUNIT_USERSPACE, flags=sample.flags })
+      local group = clip.viewport.new('VectorGroup')
+      group.new('VectorPath', {
+         sequence='M40 40 H60 V60 H40 Z', fill='white', stroke='white', strokeWidth=12
+      })
+      viewport.new('VectorRectangle', { width=100, height=100, fill='red', mask=clip })
+      check scene.mtAddDef('painted_mask', clip)
+
+      local saved = saveScene(scene, f'temp:svg_mask_paint_{sample.name}.svg')
+      local restored <close> = obj.new('svg', { statement=saved })
+      local bitmap <close> = obj.new('Bitmap', { width=100, height=100, bitsPerPixel=32, bkgd='0,0,0,255' })
+      for target in values({ scene, restored.scene }) do
+         check bitmap.acClear()
+         target.bitmap = bitmap
+         check target.acDraw()
+         assert(mGfx.ReadRGBPixel(bitmap, 50, 50).red is sample.fill, f'{sample.name} mask interior differs')
+         assert(mGfx.ReadRGBPixel(bitmap, 35, 50).red is sample.stroke, f'{sample.name} mask stroke differs')
+      end
+   end
+end
+
 @Test function SavesPatternDefWithChildren()
    local scene = obj.new('VectorScene', { pageWidth=100, pageHeight=100 })
    local viewport = scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%' })

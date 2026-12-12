@@ -117,19 +117,23 @@ end
 -- Test InsertContent method
 
 @Test function InsertContent()
-   local xml = obj.new("xml", {
+   local xml <close> = obj.new("xml", {
       statement = '<root><child>Original content</child></root>'
    })
 
-   local childId = xml.tags[0].children[0].id
+   local child_id = xml.tags[0].children[0].id
+   local inserted = '<tag> "quoted" & literal &amp; '
+   local expected = inserted .. 'Original content'
+   check xml.mtInsertContent(child_id, XMI_CHILD, inserted)
 
-   -- Insert content as child
-   local err, contentId = xml.mtInsertContent(childId, XMI_CHILD, 'Inserted content')
-   assert(err is ERR_Okay, "Failed to insert content: " .. mSys.GetErrorMsg(err))
+   assert(#xml.tags[0].children[0].children is 2, 'Expected two content nodes after insertion')
+   local _, content = check xml.mtGetContent(child_id)
+   assert(content is expected, 'Inserted text should be stored verbatim')
 
-   -- Verify content insertion
-   local child = xml.tags[0].children[0]
-   assert(#child.children is 2, "Expected 2 content nodes after insertion")
+   local _, saved = check xml.mtSerialise(0, XMF_INCLUDE_SIBLINGS)
+   local restored <close> = obj.new('xml', { statement=saved, flags=XMF_WELL_FORMED })
+   local _, readback = check restored.mtGetContent(restored.tags[0].children[0].id)
+   assert(readback is expected, 'Serialised text should decode back to the original, including literal entity text')
 end
 
 @Test function SetAttribRemoveContent()

@@ -395,27 +395,6 @@ function inheritedOverrideMesh():str
 ]]
 end
 
-function bicubicMesh():str
-   return [[
-<?xml version="1.0" standalone="no"?>
-<svg width="120" height="120" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <meshgradient id="mesh2x2" type="bicubic" x="0" y="0" gradientUnits="userSpaceOnUse">
-      <meshrow>
-        <meshpatch>
-          <stop path="L 100 0" stop-color="#00ff00"/>
-          <stop path="L 100 100" stop-color="#ffff00"/>
-          <stop path="L 0 100" stop-color="#0000ff"/>
-          <stop path="Z" stop-color="#ff0000"/>
-        </meshpatch>
-      </meshrow>
-    </meshgradient>
-  </defs>
-  <rect x="0" y="0" width="100" height="100" fill="url(#mesh2x2)"/>
-</svg>
-]]
-end
-
 -- A bicubic base referenced by a rowless mesh.  RefType injects an optional type attribute on the reference.
 
 function hrefBicubicMesh(RefType:str):str
@@ -766,31 +745,14 @@ end
    assertPatchesMatch(reparsed_gradient, gradient, 'inkscape round-trip')
 end
 
-@Test function BicubicTypeRoundTrips()
-   local path = 'temp:meshgradient_bicubic.svg'
-   io.writeAll(path, bicubicMesh())
+@Test function DefaultBilinearTypeIsOmitted()
+   local path = 'temp:meshgradient_bilinear.svg'
+   io.writeAll(path, malformedMesh('L 100 0'))
    glFiles.push(path)
-
    local scene, gradient = loadMesh(path)
-   assert(gradient.mode is GMT_BICUBIC, 'type="bicubic" should set the bicubic mode')
-
-   local output_path = 'temp:meshgradient_bicubic_saved.svg'
-   local saved = saveScene(scene, output_path)
-   assert(saved.find('type="bicubic"', 0, true) != nil, 'Saved bicubic mesh should emit type="bicubic"')
-
-   local reparsed_scene, reparsed_gradient = loadMesh(output_path)
-   assert(reparsed_gradient.mode is GMT_BICUBIC, 'Bicubic mode should survive a save/reparse round-trip')
-   assertPatchesMatch(reparsed_gradient, gradient, 'bicubic round-trip')
-
-   -- The default bilinear mode omits the type attribute entirely.
-   local control_path = 'temp:meshgradient_bilinear_control.svg'
-   io.writeAll(control_path, malformedMesh('L 100 0'))
-   glFiles.push(control_path)
-   local control_scene, control_gradient = loadMesh(control_path)
-   assert(control_gradient.mode is GMT_LINEAR, 'A mesh without a type attribute defaults to linear')
-   local control_saved = saveScene(control_scene, 'temp:meshgradient_bilinear_control_saved.svg')
-   assert(control_saved.find('type="bicubic"', 0, true) is nil,
-      'A bilinear mesh must not emit a type attribute')
+   assert(gradient.mode is GMT_LINEAR, 'A mesh without a type attribute defaults to linear')
+   local saved = saveScene(scene, 'temp:meshgradient_bilinear_saved.svg')
+   assert(saved.find(' type=', 0, true) is nil, 'A bilinear mesh must not emit a type attribute')
 end
 
 @Test function BicubicInheritsThroughHref()

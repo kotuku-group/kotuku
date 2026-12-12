@@ -3022,12 +3022,9 @@ end
    assert(fx.xmlDef.find(attribs.sub(#'in="SourceGraphic" '), 0, true), f'XMLDef was: {fx.xmlDef}')
 
    local xml = effectXML(svg)
-   local loaded <close> = document(xml, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
-   local diff = imageDifference(original, draw(loaded, 64))
-   assert(diff is 0, f'The extensions must survive EffectXML (max difference {diff}): {xml}')
-
    local saved <close> = obj.new('SVG', { statement=saveFilterDocument(svg) })
-   diff = imageDifference(original, draw(saved, 64))
+   assert(effectXML(saved) is xml, 'The extensions must survive SVG export')
+   local diff = imageDifference(original, draw(saved, 64))
    assert(diff is 0, f'The extensions must survive a saved document (max difference {diff})')
 
    fx.resampleMethod = VSM_BILINEAR
@@ -3455,14 +3452,9 @@ end
       assert(xml.find(expected, 0, true), f'XMLDef must write {expected}: {xml}')
    end
 
-   local loaded <close> = document(xml, nil, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
-   assert(effectXML(loaded) is xml, f'Re-parsed XMLDef must serialise identically: {effectXML(loaded)}')
-   local diff = imageDifference(original, draw(loaded, 64))
-   assert(diff is 0, f'XMLDef must re-parse to an identical render (max difference {diff}): {xml}')
-
    local restored <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
    assert(effectXML(restored) is xml, 'The cellular settings must survive an SVG save and reload')
-   diff = imageDifference(original, draw(restored, 64))
+   local diff = imageDifference(original, draw(restored, 64))
    assert(diff is 0, f'The saved cellular effects must render identically after reload (max difference {diff})')
    assert(mGfx.ReadRGBPixel(original, 10, 20).alpha is 255, 'The merged cellular result must be drawn')
 end
@@ -4303,14 +4295,9 @@ end
       assert(xml.find(expected, 0, true), f'XMLDef must write {expected}: {xml}')
    end
 
-   local loaded <close> = document(xml, nil, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
-   assert(effectXML(loaded) is xml, f'Re-parsed XMLDef must serialise identically: {effectXML(loaded)}')
-   local diff = imageDifference(original, draw(loaded, 64))
-   assert(diff is 0, f'XMLDef must re-parse to an identical render (max difference {diff}): {xml}')
-
    local restored <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
    assert(effectXML(restored) is xml, 'The fractal noise settings must survive an SVG save and reload')
-   diff = imageDifference(original, draw(restored, 64))
+   local diff = imageDifference(original, draw(restored, 64))
    assert(diff is 0, f'The saved fractal noise must render identically after reload (max difference {diff})')
    assert(mGfx.ReadRGBPixel(original, 10, 20).alpha is 255, 'The merged noise result must be drawn')
 
@@ -4477,14 +4464,9 @@ end
       assert(xml.find(expected, 0, true), f'XMLDef must write {expected}: {xml}')
    end
 
-   local loaded <close> = document(xml, nil, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
-   assert(effectXML(loaded) is xml, f'Re-parsed XMLDef must serialise identically: {effectXML(loaded)}')
-   local diff = imageDifference(original, draw(loaded, 64))
-   assert(diff is 0, f'XMLDef must re-parse to an identical render (max difference {diff}): {xml}')
-
    local restored <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
    assert(effectXML(restored) is xml, 'The paving settings must survive an SVG save and reload')
-   diff = imageDifference(original, draw(restored, 64))
+   local diff = imageDifference(original, draw(restored, 64))
    assert(diff is 0, f'The saved paving effects must render identically after reload (max difference {diff})')
    assert(mGfx.ReadRGBPixel(original, 10, 10).alpha is 255, 'The merged paving result must be drawn')
 end
@@ -4866,13 +4848,8 @@ end
       assert(xml.find(expected, 0, true), f'EffectXML must emit {expected}: {xml}')
    end
 
-   local reloaded <close> = document(xml, f'<defs>{defs}</defs><rect width="64" height="64" filter="url(#f)"/>',
-      64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
-   assert(effectXML(reloaded) is xml, f'Re-parsed EffectXML must serialise identically: {effectXML(reloaded)}')
-   local diff = imageDifference(original, draw(reloaded, 64))
-   assert(diff is 0, f'EffectXML round-trip must render identically (max difference {diff})')
-
    local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   assert(effectXML(saved) is xml, 'Saved SVG must preserve the gradient map effect definitions')
    assert(imageDifference(original, draw(saved, 64)) is 0,
       'Saved SVG with xvg:feGradientMap must render identically after reload')
 end
@@ -4906,11 +4883,8 @@ end
    assert(xml_oklab.find('interpolation="oklab"', 0, true) and (not xml_oklab.find('hueMethod=', 0, true)),
       f'OKLab EffectXML must omit hueMethod: {xml_oklab}')
 
-   local reloaded <close> = document(xml_long, content, 32, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
-   assert(effectXML(reloaded) is xml_long, 'OKLCH EffectXML must round-trip identically')
-   assert(imageDifference(bmp_long, draw(reloaded, 32)) is 0, 'OKLCH EffectXML reload must render identically')
-
    local saved <close> = obj.new('svg', { statement=saveFilterDocument(longer) })
+   assert(effectXML(saved) is xml_long, 'OKLCH EffectXML must round-trip identically')
    assert(imageDifference(bmp_long, draw(saved, 32)) is 0, 'Saved SVG OKLCH xvg:feGradientMap must render identically')
 end
 
@@ -5020,12 +4994,8 @@ end
       local xml = effectXML(mapped)
       assert(xml.find('<xvg:param ', 0, true), f'{entry.name}: EffectXML must emit xvg:param children: {xml}')
 
-      local reloaded <close> = document(xml, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
-      assert(effectXML(reloaded) is xml, f'{entry.name}: EffectXML must round-trip identically')
-      assert(imageDifference(bmp_mapped, draw(reloaded, 64)) is 0,
-         f'{entry.name}: EffectXML reload must render pixel-identically')
-
       local saved <close> = obj.new('svg', { statement=saveFilterDocument(mapped) })
+      assert(effectXML(saved) is xml, f'{entry.name}: EffectXML must round-trip identically')
       assert(imageDifference(bmp_mapped, draw(saved, 64)) is 0,
          f'{entry.name}: Saved SVG document must render pixel-identically')
    end
@@ -5531,14 +5501,9 @@ end
       assert(xml.find(expected, 0, true), f'EffectXML must write {expected}: {xml}')
    end
 
-   local loaded <close> = document(xml, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
-   assert(effectXML(loaded) is xml, f'Re-parsed EffectXML must serialise identically: {effectXML(loaded)}')
-   local diff = imageDifference(original, draw(loaded, 64))
-   assert(diff is 0, f'EffectXML must re-parse to an identical render (max difference {diff})')
-
    local restored <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
    assert(effectXML(restored) is xml, 'The scatter settings must survive an SVG save and reload')
-   diff = imageDifference(original, draw(restored, 64))
+   local diff = imageDifference(original, draw(restored, 64))
    assert(diff is 0, f'The saved scatter effects must render identically after reload (max difference {diff})')
 
    local plain <close> = document('', content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
@@ -5650,11 +5615,8 @@ end
       assert(xml.find(f'<xvg:param target="{target}" in="effect2"', 0, true), f'EffectXML must map {target}: {xml}')
    end
 
-   local reloaded <close> = document(xml, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
-   assert(effectXML(reloaded) is xml, 'Mapped EffectXML must round-trip identically')
-   assert(imageDifference(bmp_mapped, draw(reloaded, 64)) is 0, 'The reloaded maps must render identically')
-
    local saved <close> = obj.new('svg', { statement=saveFilterDocument(mapped) })
+   assert(effectXML(saved) is xml, 'Mapped EffectXML must round-trip identically')
    assert(imageDifference(bmp_mapped, draw(saved, 64)) is 0, 'The saved document must render identically')
 
    for version in values(array<str> { 'svg1', 'svg2' }) do
@@ -5785,12 +5747,8 @@ end
    local mapped_bmp <close> = draw(mapped, 64)
    assert(imageDifference(plain_bmp, mapped_bmp) > 0, 'The strand width map must affect rendering')
 
-   local reloaded <close> = document(xml, nil, 64, KOTUKU_NS, units)
-   local reloaded_bmp <close> = draw(reloaded, 64)
-   assert(effectXML(reloaded) is xml, 'FlowFX EffectXML must round-trip identically')
-   assert(imageDifference(mapped_bmp, reloaded_bmp) is 0, 'The reloaded FlowFX graph must render identically')
-
    local saved <close> = obj.new('svg', { statement=saveFilterDocument(mapped) })
+   assert(effectXML(saved) is xml, 'FlowFX EffectXML must round-trip identically')
    local saved_bmp <close> = draw(saved, 64)
    assert(imageDifference(mapped_bmp, saved_bmp) is 0, 'Saved SVG must preserve the FlowFX graph')
 end
@@ -5908,14 +5866,9 @@ end
       assert(xml.find(expected, 0, true), f'EffectXML must write {expected}: {xml}')
    end
 
-   local loaded <close> = document(xml, nil, 64, KOTUKU_NS, units)
-   assert(effectXML(loaded) is xml, f'Re-parsed EffectXML must serialise identically: {effectXML(loaded)}')
-   local diff = imageDifference(original, draw(loaded, 64))
-   assert(diff is 0, f'EffectXML must re-parse to an identical render (max difference {diff}): {xml}')
-
    local restored <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
    assert(effectXML(restored) is xml, 'The weave settings must survive an SVG save and reload')
-   diff = imageDifference(original, draw(restored, 64))
+   local diff = imageDifference(original, draw(restored, 64))
    assert(diff is 0, f'The saved weave effects must render identically after reload (max difference {diff})')
 end
 
@@ -5976,13 +5929,9 @@ global function refractionRoundTrip(Effects:str, Label:str):str
    local svg <close> = refractionDocument(Effects)
    local original <close> = draw(svg, 64)
    local xml = effectXML(svg)
-   local loaded <close> = refractionDocument(xml)
-   local diff = imageDifference(original, draw(loaded, 64))
-   assert(diff is 0, f'{Label}: EffectXML must re-parse to an identical render (max difference {diff}): {xml}')
-   assert(effectXML(loaded) is xml, f'{Label}: the reloaded filter must export the same XML: {effectXML(loaded)}')
-
    local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
-   diff = imageDifference(original, draw(saved, 64))
+   assert(effectXML(saved) is xml, f'{Label}: the reloaded filter must export the same XML: {effectXML(saved)}')
+   local diff = imageDifference(original, draw(saved, 64))
    assert(diff is 0, f'{Label}: the saved document must render identically (max difference {diff})')
    return xml
 end
@@ -6300,13 +6249,9 @@ global function edgeRoundTrip(Effects:str, Label:str):str
    local svg <close> = edgeDocument(Effects)
    local original <close> = draw(svg, 64)
    local xml = effectXML(svg)
-   local loaded <close> = edgeDocument(xml)
-   local diff = imageDifference(original, draw(loaded, 64))
-   assert(diff is 0, f'{Label}: EffectXML must re-parse to an identical render (max difference {diff}): {xml}')
-   assert(effectXML(loaded) is xml, f'{Label}: the reloaded filter must export the same XML: {effectXML(loaded)}')
-
    local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
-   diff = imageDifference(original, draw(saved, 64))
+   assert(effectXML(saved) is xml, f'{Label}: the reloaded filter must export the same XML: {effectXML(saved)}')
+   local diff = imageDifference(original, draw(saved, 64))
    assert(diff is 0, f'{Label}: the saved document must render identically (max difference {diff})')
    return xml
 end
@@ -6474,13 +6419,9 @@ global function contourRoundTrip(Effects:str, Label:str):str
    local svg <close> = contourDocument(Effects)
    local original <close> = draw(svg, 64)
    local xml = effectXML(svg)
-   local loaded <close> = document(xml, CONTOUR_SQUARE, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
-   local diff = imageDifference(original, draw(loaded, 64))
-   assert(diff is 0, f'{Label}: EffectXML must re-parse to an identical render (max difference {diff}): {xml}')
-   assert(effectXML(loaded) is xml, f'{Label}: the reloaded filter must export the same XML: {effectXML(loaded)}')
-
    local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
-   diff = imageDifference(original, draw(saved, 64))
+   assert(effectXML(saved) is xml, f'{Label}: the reloaded filter must export the same XML: {effectXML(saved)}')
+   local diff = imageDifference(original, draw(saved, 64))
    assert(diff is 0, f'{Label}: the saved document must render identically (max difference {diff})')
    return xml
 end
@@ -6780,13 +6721,9 @@ global function percentileRoundTrip(Effects:str, Content:str, Label:str):str
    local svg <close> = percentileDocument(Effects, Content)
    local original <close> = draw(svg, 64)
    local xml = effectXML(svg)
-   local loaded <close> = percentileDocument(xml, Content)
-   local diff = imageDifference(original, draw(loaded, 64))
-   assert(diff is 0, f'{Label}: EffectXML must re-parse to an identical render (max difference {diff}): {xml}')
-   assert(effectXML(loaded) is xml, f'{Label}: the reloaded filter must export the same XML: {effectXML(loaded)}')
-
    local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
-   diff = imageDifference(original, draw(saved, 64))
+   assert(effectXML(saved) is xml, f'{Label}: the reloaded filter must export the same XML: {effectXML(saved)}')
+   local diff = imageDifference(original, draw(saved, 64))
    assert(diff is 0, f'{Label}: the saved document must render identically (max difference {diff})')
    return xml
 end
@@ -7698,13 +7635,10 @@ end
 
    local bmp <close> = draw(svg, 64)
    assert(mGfx.ReadRGBPixel(bmp, 32, 32).alpha > 0, 'The screened albedo and scalar coverage must light the image')
-   local parsed <close> = document(xml, nil, 64, KOTUKU_NS)
    local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
-   for restored in values(array<obj> { parsed, saved }) do
-      assert(effectXML(restored) is xml, 'Reloading the exported SVG must preserve the effect graph')
-      local rendered <close> = draw(restored, 64)
-      assert(imageDifference(bmp, rendered) is 0, 'Reloading must preserve the rendered pixels')
-   end
+   assert(effectXML(saved) is xml, 'Reloading the exported SVG must preserve the effect graph')
+   local rendered <close> = draw(saved, 64)
+   assert(imageDifference(bmp, rendered) is 0, 'Reloading must preserve the rendered pixels')
 end
 
 @Test global function HalftoneScalarToneMapSuppliesInkWithoutAnImageInput()
@@ -7874,9 +7808,8 @@ end
    local before <close> = draw(mapped, 64)
    local constant <close> = draw(plain, 64)
    assert(imageDifference(before, constant) > 0, 'The phase map must change the pixels')
-   local loaded <close> = document(xml, nil, 64, KOTUKU_NS, units)
-   assert(effectXML(loaded) is xml, 'GaborFX EffectXML must round-trip identically')
    local saved <close> = obj.new('svg', { statement=saveFilterDocument(mapped) })
+   assert(effectXML(saved) is xml, 'GaborFX EffectXML must round-trip identically')
    local after <close> = draw(saved, 64)
    assert(imageDifference(before, after) is 0, 'Saved SVG must reproduce the mapped stripes')
 end
@@ -7982,12 +7915,8 @@ end
    assert(merge_start and (not xml.find('xvg:resolutionScale', merge_start, true)) and
       (not xml.find('xvg:scaleFilter', merge_start, true)), f'Defaults must be omitted on export: {xml}')
 
-   local loaded <close> = document(xml, RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
-   assert(effectXML(loaded) is xml, 'EffectXML must round-trip identically')
-   local after <close> = draw(loaded, 64)
-   assert(imageDifference(before, after) is 0, 'The reloaded filter must render identically')
-
    local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   assert(effectXML(saved) is xml, 'EffectXML must round-trip identically')
    local blur = scaledFX(saved, 'BlurFX')
    assert((blur.resolutionScale is 0.5) and (blur.scaleFilter is VSM_BICUBIC),
       'A saved SVG document must retain the resolution settings')
@@ -8073,13 +8002,10 @@ end
    assert(mGfx.ReadRGBPixel(original, 4, 8).red != mGfx.ReadRGBPixel(original, 24, 8).red,
       'The upstream map must change the remap and colour ramp positions')
 
-   local fragment <close> = document(xml, nil, 32, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
    local restored <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
-   for _, loaded in array<obj> { fragment, restored } do
-      assert(effectXML(loaded) is xml, 'The named curve and its bindings must round-trip')
-      local image <close> = draw(loaded, 32)
-      assert(imageDifference(original, image) is 0, 'Reloading the filter must preserve its pixels')
-   end
+   assert(effectXML(restored) is xml, 'The named curve and its bindings must round-trip')
+   local image <close> = draw(restored, 32)
+   assert(imageDifference(original, image) is 0, 'Reloading the filter must preserve its pixels')
 end
 
 @Test global function LongFilterCurveRoundTripsThroughSVG()

@@ -85,6 +85,18 @@ static void set_vector_colour_space(XTag *Tag, objVector *Vector)
 
 //*********************************************************************************************************************
 
+static void set_vector_visibility(XTag *Tag, objVector *Vector)
+{
+   switch (Vector->Visibility) {
+      case VIS::HIDDEN:   xml::NewAttrib(Tag, "visibility", "hidden"); break;
+      case VIS::VISIBLE:  xml::NewAttrib(Tag, "visibility", "visible"); break;
+      case VIS::COLLAPSE: xml::NewAttrib(Tag, "visibility", "collapse"); break;
+      case VIS::INHERIT:  xml::NewAttrib(Tag, "visibility", "inherit"); break;
+   }
+}
+
+//*********************************************************************************************************************
+
 static ERR save_svg_scan_def(extSVG *Self, objXML *XML, objVector *Vector, int Parent, std::string_view DefID)
 {
    XTag *parent_tag;
@@ -111,21 +123,21 @@ static ERR save_svg_scan_def(extSVG *Self, objXML *XML, objVector *Vector, int P
 
 //*********************************************************************************************************************
 
-static std::string_view vector_reference_id(objVector *Vector)
+static std::string_view scene_reference_id(objVectorScene *Scene, OBJECTPTR Reference,
+   std::string_view PreferredID = {})
 {
-   std::string_view sid;
-   Vector->getSID(sid);
+   while (Scene and Scene->HostScene) Scene = Scene->HostScene;
 
    ankerl::unordered_dense::map<std::string, OBJECTPTR> *defs;
-   if ((not Vector->Scene) or (Vector->Scene->get(strhash("defs"), defs) != ERR::Okay)) return sid;
+   if ((not Scene) or (Scene->get(strhash("defs"), defs) != ERR::Okay)) return PreferredID;
 
    std::string_view alias;
    for (const auto &[name, def] : *defs) {
-      if ((def != Vector) or name.empty()) continue;
-      if (name IS sid) return name;
+      if ((def != Reference) or name.empty()) continue;
+      if (name IS PreferredID) return name;
       if (alias.empty() or (name < alias)) alias = name;
    }
-   return alias.empty() ? sid : alias;
+   return alias.empty() ? PreferredID : alias;
 }
 
 //*********************************************************************************************************************
@@ -137,6 +149,26 @@ static bool is_clip_viewport(objVectorViewport *Viewport)
 
 //*********************************************************************************************************************
 
+static bool is_painted_mask(const objVectorClip &Clip)
+{
+   return (Clip.Flags & (VCLF::APPLY_FILLS|VCLF::APPLY_STROKES)) != VCLF::NIL;
+}
+
+//*********************************************************************************************************************
+
+static void disable_mask_paint(XTag &Tag, const std::string &Paint)
+{
+   for (auto &child : Tag.Children) {
+      if (not child.isTag()) continue;
+      const std::string_view name(child.name());
+      if (name IS "xvg:guidePath") continue;
+      if (name != "svg") xml::UpdateAttrib(child, Paint, "none", true);
+      disable_mask_paint(child, Paint);
+   }
+}
+
+//*********************************************************************************************************************
+
 static ERR save_svg_clip(extSVG *Self, objXML *XML, objVectorClip *Clip, int Parent, std::string_view DefID)
 {
    XTag *tag;
@@ -144,21 +176,23 @@ static ERR save_svg_clip(extSVG *Self, objXML *XML, objVectorClip *Clip, int Par
    ERR error = Clip->getSID(sid);
    if (error != ERR::Okay) return error;
 
-   const std::string_view id = sid.empty() ? DefID : sid;
+   const std::string_view id = DefID.empty() ? sid : DefID;
    if (id.empty()) return ERR::Okay;
 
-   error = XML->insertStatement(Parent, XMI::CHILD_END, "<clipPath/>", &tag);
+   const bool mask = is_painted_mask(*Clip);
+   error = XML->insertStatement(Parent, XMI::CHILD_END, mask ? "<mask/>" : "<clipPath/>", &tag);
    if (error != ERR::Okay) return error;
 
    xml::NewAttrib(tag, "id", id);
 
    VUNIT units;
    if (!Clip->getUnits(units)) {
-      switch(units) {
-         default:
-         case VUNIT::USERSPACE:    break; // Default
-         case VUNIT::BOUNDING_BOX: xml::NewAttrib(tag, "clipPathUnits", "objectBoundingBox"); break;
+      const bool bounding_box = units IS VUNIT::BOUNDING_BOX;
+      if (mask) {
+         xml::NewAttrib(tag, "maskUnits", bounding_box ? "objectBoundingBox" : "userSpaceOnUse");
+         if (bounding_box) xml::NewAttrib(tag, "maskContentUnits", "objectBoundingBox");
       }
+      else if (bounding_box) xml::NewAttrib(tag, "clipPathUnits", "objectBoundingBox");
    }
 
    objVectorViewport *viewport = nullptr;
@@ -168,6 +202,12 @@ static ERR save_svg_clip(extSVG *Self, objXML *XML, objVectorClip *Clip, int Par
       for (auto scan=viewport->Child; (scan) and (!error); scan=scan->Next) {
          error = save_svg_scan(Self, XML, scan, tag->ID);
       }
+   }
+
+   // SVG masks paint both fills and strokes.  Explicitly disable any unused paint in the exported artwork.
+   if ((!error) and mask) {
+      if ((Clip->Flags & VCLF::APPLY_FILLS) IS VCLF::NIL) disable_mask_paint(*tag, "fill");
+      else if ((Clip->Flags & VCLF::APPLY_STROKES) IS VCLF::NIL) disable_mask_paint(*tag, "stroke");
    }
 
    return error;
@@ -195,6 +235,16 @@ static std::string save_aspect_ratio(ARF AspectRatio)
    else result += " meet";
 
    return result;
+}
+
+//*********************************************************************************************************************
+
+static void set_viewport_aspect_ratio(XTag *Tag, objVectorViewport *Viewport)
+{
+   ARF aspect_ratio;
+   if ((!Viewport->getAspectRatio(aspect_ratio)) and (aspect_ratio != (ARF::X_MID|ARF::Y_MID|ARF::MEET))) {
+      xml::NewAttrib(Tag, "preserveAspectRatio", save_aspect_ratio(aspect_ratio));
+   }
 }
 
 //*********************************************************************************************************************
@@ -625,6 +675,22 @@ static ERR save_svg_defs(extSVG *Self, objXML *XML, objVectorScene *Scene, int P
                xml::NewAttrib(tag, "resolution", resolution);
             }
 
+            GEZ easing;
+            if ((!error) and (!gradient->getEasing(easing))) {
+               switch (easing) {
+                  case GEZ::LINEAR:        break; // Default
+                  case GEZ::IN:            xml::NewAttrib(tag, "easing", "in"); break;
+                  case GEZ::OUT:           xml::NewAttrib(tag, "easing", "out"); break;
+                  case GEZ::IN_OUT:        xml::NewAttrib(tag, "easing", "inOut"); break;
+                  case GEZ::CUBIC_IN:      xml::NewAttrib(tag, "easing", "cubicIn"); break;
+                  case GEZ::CUBIC_OUT:     xml::NewAttrib(tag, "easing", "cubicOut"); break;
+                  case GEZ::CUBIC_IN_OUT:  xml::NewAttrib(tag, "easing", "cubicInOut"); break;
+                  case GEZ::CIRCLE_IN:     xml::NewAttrib(tag, "easing", "circleIn"); break;
+                  case GEZ::CIRCLE_OUT:    xml::NewAttrib(tag, "easing", "circleOut"); break;
+                  case GEZ::CIRCLE_IN_OUT: xml::NewAttrib(tag, "easing", "circleInOut"); break;
+               }
+            }
+
             if (def->classID() IS CLASSID::GRADIENTMESH) {
                save_mesh_gradient(XML, tag, (objGradientMesh *)gradient);
             }
@@ -640,9 +706,13 @@ static ERR save_svg_defs(extSVG *Self, objXML *XML, objVectorScene *Scene, int P
                }
             }
 
+            std::string_view colour_map;
             std::span<GradientStop> stops;
-            if ((def->classID() != CLASSID::GRADIENTMESH) and (def->classID() != CLASSID::GRADIENTDIFFUSION) and
-                (!gradient->getStops(stops))) {
+            if ((!error) and (!gradient->getColourMap(colour_map)) and (not colour_map.empty())) {
+               xml::NewAttrib(tag, "href", std::format("url(#{})", colour_map));
+            }
+            else if ((!error) and (def->classID() != CLASSID::GRADIENTMESH) and
+                     (def->classID() != CLASSID::GRADIENTDIFFUSION) and (!gradient->getStops(stops))) {
                for (size_t s=0; (s < stops.size()) and (!error); s++) {
                   auto &stop = stops[s];
                   int stop_index;
@@ -996,6 +1066,11 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
       } // "miter-clip" SVG2
    }
 
+   double miter_limit;
+   if ((!error) and (!Vector->getMiterLimit(miter_limit)) and (miter_limit != 4.0)) {
+      xml::NewAttrib(tag, "stroke-miterlimit", miter_limit);
+   }
+
    VIJ inner_join;
    if ((!error) and (Vector->getInnerJoin(inner_join) IS ERR::Okay)) { // Kōtuku only
       switch (inner_join) {
@@ -1036,9 +1111,7 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
    }
 
    if ((Vector->Flags & VF::DISPLAY_NONE) != VF::NIL) xml::NewAttrib(tag, "display", "none");
-   if (Vector->Visibility IS VIS::HIDDEN)        xml::NewAttrib(tag, "visibility", "hidden");
-   else if (Vector->Visibility IS VIS::COLLAPSE) xml::NewAttrib(tag, "visibility", "collapse");
-   else if (Vector->Visibility IS VIS::INHERIT)  xml::NewAttrib(tag, "visibility", "inherit");
+   set_vector_visibility(tag, Vector);
 
    Unit stroke_width;
    if ((!error) and (!Vector->getStrokeWidth(stroke_width))) {
@@ -1096,8 +1169,9 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
    OBJECTPTR mask;
    if ((!error) and (!Vector->getMask(mask)) and mask and (mask->classID() IS CLASSID::VECTORCLIP)) {
       auto clip = (objVectorClip *)mask;
-      if ((!clip->getSID(sv)) and not sv.empty()) {
-         xml::NewAttrib(tag, "clip-path", std::format("url(#{})", sv));
+      clip->getSID(sv);
+      if (const auto id = scene_reference_id(Vector->Scene, clip, sv); not id.empty()) {
+         xml::NewAttrib(tag, is_painted_mask(*clip) ? "mask" : "clip-path", std::format("url(#{})", id));
       }
    }
 
@@ -1109,6 +1183,13 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
       }
    }
 
+   OBJECTPTR transition;
+   if ((!error) and (!Vector->getTransition(transition)) and (transition)) {
+      if (const auto id = scene_reference_id(Vector->Scene, transition); not id.empty()) {
+         xml::NewAttrib(tag, "transition", std::format("url(#{})", id));
+      }
+   }
+
    OBJECTPTR guide_obj;
    if ((!error) and (!Vector->getGuidePath(guide_obj)) and (guide_obj)) {
       auto shape = (objVector *)guide_obj;
@@ -1116,7 +1197,9 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
       XTag *guide_tag;
       error = XML->insertStatement(TagID, XMI::CHILD_END, "<xvg:guidePath/>", &guide_tag);
 
-      if (const auto shape_id = vector_reference_id(shape); (!error) and (not shape_id.empty())) {
+      std::string_view sid;
+      shape->getSID(sid);
+      if (const auto shape_id = scene_reference_id(shape->Scene, shape, sid); (!error) and (not shape_id.empty())) {
          auto shape_ref = std::format("url(#{})", shape_id);
          xml::NewAttrib(guide_tag, "xlink:href", shape_ref);
       }
@@ -1137,16 +1220,6 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
          else if ((guide_flags & VMF::Y_MAX) != VMF::NIL) align += "yMax";
 
          xml::NewAttrib(guide_tag, "align", align);
-      }
-
-      OBJECTPTR tv;
-      if ((!error) and (!Vector->getTransition(tv))) {
-         // TODO save_svg_scan_std transition support
-
-
-
-
-
       }
    }
 
@@ -1376,6 +1449,13 @@ static ERR save_svg_scan_text(extSVG *Self, objXML *XML, objVector *Vector, int 
    if ((!error) and (!vt->getX(x))) set_dimension(tag, "x", x);
    if ((!error) and (!vt->getY(y))) set_dimension(tag, "y", y);
 
+   // Match VectorText's horizontal alignment precedence.  The SVG default is start.
+   ALIGN align;
+   if ((!error) and (!(error = vt->getAlign(align)))) {
+      if ((align & ALIGN::RIGHT) != ALIGN::NIL) xml::NewAttrib(tag, "text-anchor", "end");
+      else if ((align & ALIGN::HORIZONTAL) != ALIGN::NIL) xml::NewAttrib(tag, "text-anchor", "middle");
+   }
+
    std::span<double> dx;
    if ((!error) and (!(error = vt->getDX(dx))) and (not dx.empty())) {
       int pos = 0;
@@ -1437,7 +1517,8 @@ static ERR save_svg_scan_text(extSVG *Self, objXML *XML, objVector *Vector, int 
    if ((!error) and (!(error = vt->getString(text))))
       error = XML->insertContent(tag->ID, XMI::CHILD, text, nullptr);
 
-   // TODO: lengthAdjust, font, font-size-adjust, font-variant, text-anchor, kerning, letter-spacing, path-length, word-spacing, text-decoration
+   // TODO: lengthAdjust, font, font-size-adjust, font-variant, kerning, letter-spacing, path-length, word-spacing,
+   // text-decoration
 
    if (!error) {
       ChildIndex = tag->ID;
@@ -1636,7 +1717,10 @@ static ERR save_svg_scan_viewport(extSVG *Self, objXML *XML, objVector *Vector, 
    if (!error) error = viewport->getViewWidth(width);
    if (!error) error = viewport->getViewHeight(height);
 
-   if (!error) xml::NewAttrib(tag, "viewBox", std::format("{} {} {} {}", x, y, width, height));
+   if (!error) {
+      xml::NewAttrib(tag, "viewBox", std::format("{} {} {} {}", x, y, width, height));
+      set_viewport_aspect_ratio(tag, viewport);
+   }
 
    // Output viewport dimensions, if defined
 
@@ -1649,7 +1733,10 @@ static ERR save_svg_scan_viewport(extSVG *Self, objXML *XML, objVector *Vector, 
       if ((!error) and (!viewport->getHeight(unit))) set_dimension(tag, "height", unit);
    }
 
-   if (!error) set_vector_colour_space(tag, Vector);
+   if (!error) {
+      set_vector_colour_space(tag, Vector);
+      set_vector_visibility(tag, Vector);
+   }
 
    if (!error) ChildIndex = tag->ID;
 

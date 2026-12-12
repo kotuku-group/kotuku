@@ -1047,7 +1047,13 @@ void svgState::parse_radialgradient(const XTag &Tag, objGradientRadial *Gradient
          case SVF_cy: Gradient->setCY(parse_units(val, Gradient->Units)); break;
          case SVF_fx: Gradient->setFX(parse_units(val, Gradient->Units)); break;
          case SVF_fy: Gradient->setFY(parse_units(val, Gradient->Units)); break;
-         case SVF_r:  Gradient->setRadius(parse_units(val, Gradient->Units)); break;
+         case SVF_r: {
+            // A percentage radius remains relative to the viewport in user space.
+            Unit radius(val);
+            if (Gradient->Units IS VUNIT::BOUNDING_BOX) radius.Type |= FD_SCALED;
+            Gradient->setRadius(radius);
+            break;
+         }
 
          case SVF_focalPoint: {
             if (iequals("unbound", val)) Gradient->setContainFocal(0);
