@@ -77,6 +77,7 @@ end
    local scene <close>, filter = makeScene()
    local fx = filter.new('PercentileFX', {})
    assert(fx.sourceType is VSF_GRAPHIC, 'The first effect defaults to SourceGraphic')
+   assert(fx.scope is PRS_NEIGHBOURHOOD, 'Default scope must remain local')
    assert((fx.radiusX != fx.radiusX) and (fx.radiusY != fx.radiusY), 'Default radii are undefined')
    assert((fx.percentile is 50) and (fx.kernelShape is MKS_RECTANGLE), 'Default rank and footprint')
    assert((fx.rankMode is PRM_LUMINANCE) and (fx.alphaMode is PAM_PRESERVE) and (fx.edgeMode is FEM_CLAMP),
@@ -96,7 +97,7 @@ end
    for _, value in ipairs({ 1 / 0, 0 / 0 }) do
       assert(fx.set('percentile', value) is ERR_InvalidValue, 'Non-finite percentile')
    end
-   for _, name in ipairs({ 'kernelShape', 'rankMode', 'alphaMode', 'edgeMode' }) do
+   for _, name in ipairs({ 'kernelShape', 'rankMode', 'alphaMode', 'edgeMode', 'scope' }) do
       assert(fx.set(name, -1) is ERR_OutOfRange, f'Unknown {name}')
       assert(fx.set(name, 10) is ERR_OutOfRange, f'Unknown {name}')
    end
@@ -543,4 +544,198 @@ end
    fx.kernelShape = MKS_RECTANGLE
    local accepted <close> = draw(scene)
    expectPixel(accepted, 192, 192, '255,255,255,255', 'Column histograms can still process a large rectangle')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function GlobalColourRanksAndMaps()
+   for _, mode in ipairs({ PRM_COMPONENTS, PRM_ALPHA, PRM_LUMINANCE }) do
+      local scene <close>, filter = makeScene({ content=function(Group)
+         for y in {0 to SIZE} do
+            local grey = 64 + y * 3
+            Group.new('VectorRectangle', { y=y, width=SIZE, height=1, fill=f'rgb({grey},{grey},{grey})' })
+         end
+      end })
+      local ramp = horizontalRamp(filter)
+      local fx = filter.new('PercentileFX', { sourceType=VSF_GRAPHIC, scope=PRS_IMAGE, rankMode=mode,
+         alphaMode=PAM_RANKED })
+      for _, p in ipairs({ 0, 5, 50, 95, 100 }) do
+         fx.percentile = p
+         local bitmap <close> = draw(scene)
+         local row = math.floor(math.floor(p / 100 * (SIZE * SIZE - 1) + 0.5) / SIZE)
+         local grey = 64 + row * 3
+         for _, y in ipairs({ 0, SIZE - 1 }) do
+            expectPixel(bitmap, 10, y, f'{grey},{grey},{grey},255', f'Global mode {mode} at {p}%')
+         end
+      end
+      check fx.acSetKey('Percentile', f'#{ramp.id} 0 100')
+      local mapped <close> = draw(scene)
+      for x in {0 to SIZE} do
+         local grey = 64 + x * 3
+         expectPixel(mapped, x, 7, f'{grey},{grey},{grey},255', f'Mapped global mode {mode}')
+      end
+   end
+end
+
+@Test function GlobalScalarRanks()
+   local scene <close>, filter = makeScene()
+   local ramp = horizontalRamp(filter)
+   local signed = filter.new('MathFX', { input=ramp, operator=MTH_SUBTRACT, valueB={0.5} })
+   local fx = filter.new('PercentileFX', { input=signed, scope=PRS_IMAGE })
+   local count = SIZE * SIZE
+   local samples = array<float, count>
+   for _, p in ipairs({ 0, 5, 50, 95, 100 }) do
+      fx.percentile = p
+      check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+      local column = math.floor(math.floor(p / 100 * (SIZE * SIZE - 1) + 0.5) / SIZE)
+      local expected = (column + 0.5) / SIZE - 0.5
+      assert(math.abs(samples[0] - expected) < 1e-6, f'Expected {expected} for {p}%, got {samples[0]}')
+      assert(samples[0] is samples[#samples - 1], 'Scalar rank must be uniform')
+   end
+   check fx.acSetKey('Percentile', f'#{ramp.id} 0 100')
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   for x in {0 to SIZE} do
+      assert(math.abs(samples[x] - ((x + 0.5) / SIZE - 0.5)) < 1e-6, f'Mapped scalar rank at {x}')
+   end
+end
+
+@Test function GlobalCoverageAndScopeChanges()
+   local scene <close>, filter = makeScene({ content=function(Group)
+      Group.new('VectorRectangle', { x=16, y=16, width=16, height=16, fill='red' })
+   end })
+   local fx = filter.new('PercentileFX', { scope=PRS_IMAGE, percentile=0, radiusX=500 })
+   check fx.acSetKey('RadiusY', 'SourceGraphic 0 300')
+   for _, mode in ipairs({ PRM_COMPONENTS, PRM_LUMINANCE }) do
+      fx.rankMode = mode
+      for _, alpha in ipairs({ PAM_PRESERVE, PAM_OPAQUE, PAM_RANKED }) do
+         fx.alphaMode = alpha
+         local bitmap <close> = draw(scene)
+         expectPixel(bitmap, 24, 24, '255,0,0,255', 'Ignore transparent samples')
+         expectPixel(bitmap, 1, 1, alpha is PAM_PRESERVE ? '0,0,0,0' : '255,0,0,255', 'Global margin')
+      end
+   end
+   fx.rankMode = PRM_ALPHA
+   local transparent <close> = draw(scene)
+   expectPixel(transparent, 24, 24, '0,0,0,0', 'Alpha ranking includes transparent pixels')
+   fx.{ scope=PRS_NEIGHBOURHOOD, alphaMode=PAM_OPAQUE }
+   local rejected <close> = draw(scene, nil, '0,0,255,255')
+   expectPixel(rejected, 24, 24, '0,0,255,255', 'Restored local radii exceed the limit')
+   fx.{ scope=PRS_IMAGE, rankMode=PRM_COMPONENTS }
+   local restored <close> = draw(scene)
+   expectPixel(restored, 1, 1, '255,0,0,255', 'Image scope ignores both radii again')
+end
+
+@Test function GlobalEmptyAndLocalOpaque()
+   local scene <close>, filter = makeScene()
+   local source = filter.new('FloodFX', { colour='black', opacity=0 })
+   local fx = filter.new('PercentileFX', { input=source, alphaMode=PAM_OPAQUE, radiusX=0, radiusY=0 })
+   for _, mode in ipairs({ PRM_LUMINANCE, PRM_COMPONENTS }) do
+      fx.{ scope=PRS_IMAGE, rankMode=mode }
+      local empty <close> = draw(scene)
+      expectPixel(empty, 24, 24, '0,0,0,0', 'An empty distribution stays transparent')
+      fx.scope = PRS_NEIGHBOURHOOD
+      local opaque <close> = draw(scene)
+      expectPixel(opaque, 24, 24, '0,0,0,255', 'Opaque applies even at zero radius')
+   end
+end
+
+@Test function GlobalDomainAndReach()
+   for _, transform in ipairs({ 'rotate(30 24 24)', 'skewX(15)' }) do
+      local scene <close>, filter = makeScene({ transform=transform })
+      local source = filter.new('FloodFX', { colour='red', x=12, y=12, width=24, height=24 })
+      filter.new('PercentileFX', { input=source, scope=PRS_IMAGE, rankMode=PRM_ALPHA, alphaMode=PAM_RANKED,
+         percentile=5, x=0, y=0, width=SIZE, height=SIZE })
+      local bitmap <close> = draw(scene)
+      expectPixel(bitmap, 24, 24, '255,0,0,255', 'Exclude corners outside the transformed producer')
+   end
+
+   local scene <close>, filter = makeScene()
+   filter.width = 160
+   local source = filter.new('FloodFX', { colour='red', x=120, y=0, width=16, height=SIZE })
+   filter.new('PercentileFX', { input=source, scope=PRS_IMAGE, alphaMode=PAM_OPAQUE,
+      x=0, y=0, width=SIZE, height=SIZE })
+   local clip = { left=8, top=8, right=24, bottom=24 }
+   local clipped <close> = draw(scene, clip)
+   expectPixel(clipped, 12, 12, '255,0,0,255', 'An off-page producer contributes to a clipped draw')
+   local full <close> = draw(scene)
+   compare(clipped, full, 'Image ranks must be clip invariant', clip)
+end
+
+@Test function GlobalAutoLevels()
+   local scene <close>, filter = makeScene({ content=function(Group)
+      for x in {0 to SIZE} do
+         local grey = math.floor(64 + 127 * x / (SIZE - 1))
+         Group.new('VectorRectangle', { x=x, width=1, height=SIZE, fill=f'rgb({grey},{grey},{grey})' })
+      end
+   end })
+   local luma = filter.new('ChannelFX', { colourModel=CHM_HSY, channel=CHC_THIRD })
+   local low = filter.new('PercentileFX', { input=luma, scope=PRS_IMAGE, percentile=0 })
+   local high = filter.new('PercentileFX', { input=luma, scope=PRS_IMAGE, percentile=100 })
+   local grade = filter.new('GradeFX', { sourceType=VSF_GRAPHIC, preserveColour=PCM_HSY })
+   check grade.acSetKey('BlackPoint', f'#{low.id} 0 1')
+   check grade.acSetKey('WhitePoint', f'#{high.id} 0 1')
+   local bitmap <close> = draw(scene)
+   expectPixel(bitmap, 0, 24, '0,0,0,255', 'Expanded black point')
+   expectPixel(bitmap, SIZE - 1, 24, '255,255,255,255', 'Expanded white point')
+end
+
+@Test function GlobalInvalidSamples()
+   local scene <close>, filter = makeScene()
+   local ramp = horizontalRamp(filter)
+   local input = filter.new('ConvolveFX', { input=ramp, matrixColumns=1, matrixRows=1, matrix={1},
+      divisor=1 / 6e38 })
+   local fx = filter.new('PercentileFX', { input=input, scope=PRS_IMAGE, percentile=100 })
+   local count = SIZE * SIZE
+   local samples = array<float, count>
+   -- Columns 27 onwards overflow float.  Column 26 is the last finite value.
+   for _, mapped in ipairs({ false, true }) do
+      if mapped then check fx.acSetKey('Percentile', f'#{ramp.id} 100 100') end
+      check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+      assert(math.abs(samples[0] / 6e38 - 26.5 / SIZE) < 1e-6, f'Invalid samples changed the maximum {samples[0]}')
+   end
+   input.divisor = 1 / 6e41
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   assert(samples[0] != samples[0], 'An all-invalid map must produce NaN')
+end
+
+@Test function GlobalParallelTies()
+   -- Each half has more than 65535 equal keys.  The upper median is the first pixel of the second half.
+   local scene <close>, filter = makeScene({ size=384, content=function(Group)
+      Group.new('VectorRectangle', { width=384, height=192, fill='black', opacity=0.5 })
+      Group.new('VectorRectangle', { y=192, width=384, height=192, fill='black' })
+   end })
+   local ramp = horizontalRamp(filter)
+   local fx = filter.new('PercentileFX', { sourceType=VSF_GRAPHIC, scope=PRS_IMAGE, alphaMode=PAM_RANKED })
+   for _, mode in ipairs({ PRM_LUMINANCE, PRM_COMPONENTS, PRM_ALPHA }) do
+      fx.rankMode = mode
+      local ranked <close> = draw(scene)
+      expectPixel(ranked, 8, 8, '0,0,0,255', 'Upper median after merging bands')
+      check fx.acSetKey('Percentile', f'#{ramp.id} 50 50')
+      local mapped <close> = draw(scene)
+      expectPixel(mapped, 8, 8, '0,0,0,255', 'Mapped upper median')
+      check fx.acSetKey('Percentile', '')
+   end
+end
+
+@Test function GlobalScopeInvalidatesAnActivePlan()
+   local scene <close>, filter = makeScene()
+   local source = filter.new('FloodFX', { colour='red' })
+   local fx = filter.new('PercentileFX', { input=source })
+   check source.subscribe('Draw', function() fx.scope = PRS_IMAGE end)
+   defer source.unsubscribe('Draw') end
+
+   local stale <close> = draw(scene, nil, '0,0,255,255')
+   expectPixel(stale, 24, 24, '0,0,255,255', 'A change of scope during a draw must invalidate the plan')
+   local current <close> = draw(scene)
+   expectPixel(current, 24, 24, '255,0,0,255', 'Reassigning the same scope must leave the new plan valid')
+end
+
+@Test function GlobalComponentsCanCombineDifferentPixels()
+   local scene <close>, filter = makeScene({ content=checker })
+   local fx = filter.new('PercentileFX', { scope=PRS_IMAGE, percentile=100, rankMode=PRM_COMPONENTS })
+   local components <close> = draw(scene)
+   expectPixel(components, 24, 24, '255,255,0,255', 'Independent maxima combine red and green')
+   fx.rankMode = PRM_LUMINANCE
+   local luminance <close> = draw(scene)
+   expectPixel(luminance, 24, 24, '0,255,0,255', 'Luminance keeps the brighter green pixel intact')
 end

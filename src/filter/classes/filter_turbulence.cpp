@@ -111,9 +111,9 @@ class extTurbulenceFX : public extFilterEffect {
    std::string ColourMap;
    kt::vector<GradientStop> Stops;
    int    Normalise = false;
-   int    PeriodX = 0;
-   int    PeriodY = 0;
    int    PhasePeriod = 0;
+   double PeriodX = 0;
+   double PeriodY = 0;
    double Phase = 0;
    extFilterCurve *OctaveCurve = nullptr;
    enum : uint16_t { OCTAVE_PROFILE };
@@ -139,7 +139,7 @@ class extTurbulenceFX : public extFilterEffect {
       if (ParamID != TURB_PARAM_LACUNARITY) return true;
       const auto self = (const extTurbulenceFX *)Effect;
       return (self->Octaves > 1) and (not self->Stitch) and
-         (not self->PeriodX) and (not self->PeriodY) and (not self->PhasePeriod);
+         (self->PeriodX IS 0) and (self->PeriodY IS 0) and (not self->PhasePeriod);
    }
 
    double Gradient[GSIZE][LSIZE][GSUBSIZE];
@@ -149,6 +149,14 @@ class extTurbulenceFX : public extFilterEffect {
    // an additional z component from GradientZ.  ZOffset[0] is zero, so the layer at z = 0 is the 2-D noise.
    int    ZOffset[BSIZE];
    double GradientZ[GSIZE][BSIZE];
+
+   // The lattice of one periodic octave and the matrix that maps the translated domain to its lattice coordinates:
+   // vx = XX * X + XY * Y and vy = YX * X + YY * Y.
+
+   struct periodic_octave {
+      periodic_lattice Period;
+      double XX, XY, YX, YY;
+   };
 
    // The lattice cell that contains a sample, after stitching and periodic wrapping.
 
@@ -292,7 +300,7 @@ class extTurbulenceFX : public extFilterEffect {
    double noise_sum(uint8_t Channel, double X, double Y, double FrequencyX, double FrequencyY,
       int StitchWidth, int StitchHeight, int WrapX, int WrapY, periodic_lattice Period, double Z,
       int ZPeriod, double OctavePersistence, double OctaveLacunarity, const filter_curve_sampler &Curve,
-      int SX, int SY) const {
+      int SX, int SY, const periodic_octave *PerOctave = nullptr) const {
       double sum = 0.0;
       double vx = X * FrequencyX;
       double vy = Y * FrequencyY;
@@ -300,9 +308,21 @@ class extTurbulenceFX : public extFilterEffect {
       double ratio = 1.0;
       double weight = 1.0; // RIDGED weights each octave by the one before it
       const double octave_persistence = OctavePersistence;
-      // Draw rejects a stitched or periodic stack of several octaves with a fractional lacunarity.
+      // Draw rejects a stitched stack of several octaves with a fractional lacunarity.  A periodic stack scales its
+      // base lattice only for whole-number periods and an integer lacunarity; otherwise PerOctave is set.
       const int stitch_lacunarity = int(Lacunarity);
       for (int n=0; n < Octaves; n++) {
+         if constexpr (Periodic) {
+            // Each octave has its own rounded lattice, so its coordinates are taken from the translated domain
+            // rather than scaled from the previous octave.
+            if (PerOctave) {
+               const auto &octave = PerOctave[n];
+               vx = octave.XX * X + octave.XY * Y;
+               vy = octave.YX * X + octave.YY * Y;
+               Period = octave.Period;
+            }
+         }
+
          double noise;
          if constexpr (Animated) {
             if constexpr (Periodic) {
@@ -341,7 +361,7 @@ class extTurbulenceFX : public extFilterEffect {
          }
          if constexpr (Periodic) {
             // Draw confirms that the period of the final octave is representable.
-            if (n + 1 < Octaves) Period = Period.scaled(stitch_lacunarity);
+            if ((not PerOctave) and (n + 1 < Octaves)) Period = Period.scaled(stitch_lacunarity);
          }
          if constexpr (Animated) {
             vz *= OctaveLacunarity;
@@ -413,8 +433,8 @@ static CSTRING turbulence_extension(const extTurbulenceFX *Self, bool IncludePro
    if (Self->OriginX.Value != 0) return "OriginX";
    if (Self->OriginY.Value != 0) return "OriginY";
    if (Self->Angle != 0) return "Angle";
-   if (Self->PeriodX) return "PeriodX";
-   if (Self->PeriodY) return "PeriodY";
+   if (Self->PeriodX != 0) return "PeriodX";
+   if (Self->PeriodY != 0) return "PeriodY";
    if (Self->Phase != 0) return "Phase";
    if (Self->PhasePeriod) return "PhasePeriod";
    if (not Self->ColourMap.empty()) return "ColourMap";
@@ -472,8 +492,8 @@ static ERR validate_turbulence(const extTurbulenceFX *Self)
       }
    }
 
-   if ((Self->Stitch or periodic) and (Self->Octaves > 1) and (Self->Lacunarity != std::trunc(Self->Lacunarity))) {
-      log.warning("#%d: Stitching or repeating several octaves requires an integer Lacunarity.", Self->UID);
+   if (Self->Stitch and (Self->Octaves > 1) and (Self->Lacunarity != std::trunc(Self->Lacunarity))) {
+      log.warning("#%d: Stitching several octaves requires an integer Lacunarity.", Self->UID);
       return ERR::InvalidValue;
    }
 
@@ -485,14 +505,92 @@ static ERR validate_turbulence(const extTurbulenceFX *Self)
    return ERR::Okay;
 }
 
+//********************************************************************************************************************
+// Rounds the period of each octave to whole lattice cells and adjusts its frequency so that every octave repeats on
+// the tile of PeriodX / FX by PeriodY / FY primitive units.
+//
+// An unrotated domain or a quarter turn keeps the lattice axis-aligned.  Each domain axis then repeats over the tile
+// side that it runs along, and an axis that rounds to zero cells is constant for that octave.  Any other rotation
+// snaps the lattice and its domain matrix separately for each octave, and each periodic axis keeps at least one cell
+// because the snapped lattice needs a positive area.
+
+static ERR build_periodic_octaves(const extTurbulenceFX *Self, double FX, double FY, double Angle, int Octaves,
+   int64_t Limit, std::vector<extTurbulenceFX::periodic_octave> &Result)
+{
+   const double turns = Angle / 90.0;
+   const bool quarter = turns IS std::round(turns);
+   const int quadrant = quarter ? int(((int64_t(std::round(turns)) % 4) + 4) % 4) : 0;
+
+   // Quadrants 1 and 3 swap the tile sides.  The domain X axis then spans PeriodY * FX / FY cells, and the
+   // domain Y axis spans PeriodX * FY / FX cells.  Validation requires a positive frequency for each rotated period.
+
+   const int swap_axes = quadrant & 1;
+   const double frequencies[2] = { FX, FY };
+   const double periods[2] = { Self->PeriodX, Self->PeriodY };
+   double base_cells[2];
+   for (int axis=0; axis < 2; ++axis) {
+      const int tile_axis = axis ^ swap_axes;
+      const double period = periods[tile_axis];
+      base_cells[axis] = (swap_axes and (period > 0)) ? period * frequencies[axis] / frequencies[tile_axis] : period;
+   }
+
+   Result.resize(Octaves);
+   double scale = 1.0;
+   for (int n=0; n < Octaves; n++, scale *= Self->Lacunarity) {
+      int64_t cells[2];
+      double frequency[2];
+      for (int axis=0; axis < 2; axis++) {
+         const int tile_axis = axis ^ swap_axes;
+         const double period = periods[tile_axis];
+         if ((period > 0) and (frequencies[axis] != 0)) {
+            const double rounded = std::round(base_cells[axis] * scale);
+            if (not (rounded < double(Limit))) return ERR::OutOfRange;
+            cells[axis] = quarter ? int64_t(rounded) : std::max(int64_t(rounded), int64_t(1));
+            // A zero-cell axis is constant even when the reciprocal tile length would overflow.
+            frequency[axis] = cells[axis] ? double(cells[axis]) * (frequencies[tile_axis] / period) : 0.0;
+         }
+         else {
+            cells[axis] = 0;
+            frequency[axis] = frequencies[axis] * scale;
+         }
+      }
+
+      auto &octave = Result[n];
+      if (quarter) {
+         // The domain is (FX * (c * x + s * y), FY * (c * y - s * x)) with c and s in { -1, 0, 1 }.
+         static constexpr int cosines[4] = { 1, 0, -1, 0 }, sines[4] = { 0, 1, 0, -1 };
+         const int c = cosines[quadrant], s = sines[quadrant];
+         octave.Period = periodic_lattice::axis(cells[0], cells[1]);
+         octave.XX = frequency[0] * c;
+         octave.XY = frequency[0] * s;
+         octave.YX = -frequency[1] * s;
+         octave.YY = frequency[1] * c;
+      }
+      else {
+         // The tilted modulus grows with the tile's area.  Its wrapping and hashing use 64-bit coordinates.
+         periodic_domain_matrix matrix;
+         if (auto error = build_periodic_lattice(int(cells[0]), int(cells[1]), frequency[0], frequency[1], Angle,
+             std::numeric_limits<int64_t>::max(), octave.Period, matrix); error != ERR::Okay) return error;
+         if ((octave.Period.Kind != periodic_lattice::kind::TILTED) and (octave.Period.max_modulus() > Limit)) {
+            return ERR::OutOfRange;
+         }
+         octave.XX = matrix.M00;
+         octave.XY = matrix.M01;
+         octave.YX = matrix.M10;
+         octave.YY = matrix.M11;
+      }
+   }
+   return ERR::Okay;
+}
+
 /*********************************************************************************************************************
 -ACTION-
 Draw: Render the effect to the target bitmap.
 
 Draw fails with `ERR::InvalidValue` if an extension field is in use while the resolved #Compliance is `SVG1` or
 `SVG2`, if #Stitch is combined with #PeriodX or #PeriodY, or if #Stitch is combined with an #Angle that is not a
-multiple of 360.  A rotated periodic axis requires a positive frequency.  Several octaves with #Stitch, a period
-or #PhasePeriod require an integer #Lacunarity.  Draw logs a warning for an invalid combination.  It returns
+multiple of 360.  A rotated periodic axis requires a positive frequency.  Several octaves with #Stitch or
+#PhasePeriod require an integer #Lacunarity.  Draw logs a warning for an invalid combination.  It returns
 `ERR::OutOfRange` if the sample coordinates, #Phase, or a lattice period at the finest octave exceed the
 representable range.
 -END-
@@ -602,13 +700,19 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    double min_lacunarity, max_lacunarity;
    param_range_bounds(Self, TURB_PARAM_LACUNARITY, lacunarity, min_lacunarity, max_lacunarity);
    const double finest = std::pow(max_lacunarity, std::max(octaves - 1, 0));
-   auto period = periodic_lattice::axis(Self->PeriodX, Self->PeriodY);
-   if (periodic and (angle != 0)) {
-      periodic_domain_matrix matrix;
-      if (auto error = build_periodic_lattice(Self->PeriodX, Self->PeriodY, fx, fy, angle,
-          int64_t(limit / finest), period, matrix); error != ERR::Okay) return error;
-      domain *= agg::trans_affine(matrix.M00, matrix.M10, matrix.M01, matrix.M11, 0.0, 0.0);
-      fx = fy = 1.0;
+
+   // Whole-number periods on an unrotated domain with an integer lacunarity scale the base lattice exactly, so they
+   // keep the original octave loop.  Otherwise each octave rounds its own period to whole cells.
+
+   auto period = periodic_lattice::axis(int64_t(Self->PeriodX), int64_t(Self->PeriodY));
+   std::vector<extTurbulenceFX::periodic_octave> per_octave;
+   if (periodic) {
+      const bool whole = (Self->PeriodX IS std::trunc(Self->PeriodX)) and
+         (Self->PeriodY IS std::trunc(Self->PeriodY)) and ((octaves <= 1) or (lacunarity IS std::trunc(lacunarity)));
+      if ((angle != 0) or (not whole)) {
+         if (auto error = build_periodic_octaves(Self, fx, fy, angle, octaves, int64_t(limit), per_octave);
+             error != ERR::Okay) return error;
+      }
    }
 
    const auto lattice_fits = [finest](double Extent, double Frequency) {
@@ -618,17 +722,30 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    // Measure the sampled area in domain coordinates.  Without a domain transform the corners give the same
    // extents as the sample bounds.
 
+   const std::pair<double, double> corners[] = { { samples.left, samples.top }, { samples.right, samples.top },
+      { samples.left, samples.bottom }, { samples.right, samples.bottom } };
    double extent_x = 0, extent_y = 0;
-   for (auto [x, y] : { std::pair(samples.left, samples.top), std::pair(samples.right, samples.top),
-         std::pair(samples.left, samples.bottom), std::pair(samples.right, samples.bottom) }) {
+   for (auto [x, y] : corners) {
       if (has_domain) domain.transform(&x, &y);
       if ((not std::isfinite(x)) or (not std::isfinite(y))) return ERR::OutOfRange;
       extent_x = std::max(extent_x, std::abs(x));
       extent_y = std::max(extent_y, std::abs(y));
    }
-   if ((not lattice_fits(extent_x, fx)) or (not lattice_fits(extent_y, fy))) return ERR::OutOfRange;
 
-   if (double(period.max_modulus()) * finest >= limit) return ERR::OutOfRange;
+   if (not per_octave.empty()) {
+      // Each octave maps the translated domain through its own matrix.  The corners bound the linear map.
+      for (const auto &octave : per_octave) {
+         for (auto [x, y] : corners) {
+            if (has_domain) domain.transform(&x, &y);
+            if ((not (std::abs(octave.XX * x + octave.XY * y) < limit)) or
+                (not (std::abs(octave.YX * x + octave.YY * y) < limit))) return ERR::OutOfRange;
+         }
+      }
+   }
+   else {
+      if ((not lattice_fits(extent_x, fx)) or (not lattice_fits(extent_y, fy))) return ERR::OutOfRange;
+      if (double(period.max_modulus()) * finest >= limit) return ERR::OutOfRange;
+   }
 
    // A phase period loops the z lattice exactly, so the phase can be reduced to a single loop.  The z = 0 layer is
    // the 2-D noise, so a phase of zero takes the 2-D path.
@@ -680,6 +797,7 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
 
    const int origin_px = render.VectorClip.left;
    const int origin_py = render.VectorClip.top;
+   const extTurbulenceFX::periodic_octave *octave_lattices = per_octave.empty() ? nullptr : per_octave.data();
 
    auto draw_rows = [&]<bool Shaped>(int Start, int End) {
       auto render = [&](auto WritePixel) {
@@ -724,7 +842,7 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
                      if (periodic) {
                         return Self->noise_sum<true, true, Shaped>(Channel, px, py, fx, fy, 0, 0, 0, 0,
                            period, pixel_phase, phase_period, pixel_persistence,
-                           pixel_lacunarity, octave_curve, sx, sy);
+                           pixel_lacunarity, octave_curve, sx, sy, octave_lattices);
                      }
 
                      return Self->noise_sum<false, true, Shaped>(Channel, px, py, fx, fy, stitch_width, stitch_height,
@@ -734,7 +852,7 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
 
                   if (periodic) {
                      return Self->noise_sum<true, false, Shaped>(Channel, px, py, fx, fy, 0, 0, 0, 0,
-                        period, 0, 0, pixel_persistence, pixel_lacunarity, octave_curve, sx, sy);
+                        period, 0, 0, pixel_persistence, pixel_lacunarity, octave_curve, sx, sy, octave_lattices);
                   }
 
                   return Self->noise_sum<false, false, Shaped>(Channel, px, py, fx, fy, stitch_width, stitch_height,
@@ -914,9 +1032,9 @@ static ERR TURBULENCEFX_SET_Amplitude(extTurbulenceFX *Self, double Value)
 Angle: Rotates the noise domain clockwise about its origin, in degrees.
 
 The rotation is applied about the point given by #OriginX and #OriginY.  The value must be finite and defaults to 0.
-With #PeriodX or #PeriodY, the rotation and stretch snap to an integer lattice to preserve the repeat distances.
-Small changes in Angle can select the same lattice, especially at short periods.  #Stitch requires a multiple of
-360 degrees.
+With #PeriodX or #PeriodY, the rotation and stretch of each octave snap to an integer lattice to preserve the repeat
+distances.  Small changes in Angle can select the same lattice, especially at short periods and in the first octave.
+#Stitch requires a multiple of 360 degrees.
 
 If @VectorFilter.PrimitiveUnits is `BOUNDING_BOX`, the rotation applies in bounding-box units and therefore appears
 skewed for a bounding box that is not square.  This is a Kōtuku extension; see #Compliance.
@@ -1035,8 +1153,8 @@ Range: [1,8]
 
 Each octave samples the noise Lacunarity times more finely than the previous one.  The value must lie in the range
 [1, 8] and defaults to 2, the fixed multiplier of SVG.  If #Stitch is enabled and there is more than one octave, the
-value must be an integer, otherwise `Draw` fails with `ERR::InvalidValue`.  The same applies if #PeriodX or #PeriodY
-is set.  This is a Kōtuku extension; see #Compliance.
+value must be an integer, otherwise `Draw` fails with `ERR::InvalidValue`.  With #PeriodX or #PeriodY, a fractional
+value is accepted because each octave rounds its own period.  This is a Kōtuku extension; see #Compliance.
 
 Bind a parameter map with @FilterEffect.SetKey() to vary this multiplier per pixel in extended mode with two or
 more octaves.  This map is ignored when #Stitch or any lattice period is active.
@@ -1152,21 +1270,29 @@ static ERR TURBULENCEFX_SET_OriginY(extTurbulenceFX *Self, Unit &Value)
 PeriodX: Repeats the noise horizontally after this number of lattice cells.
 Range: [0,1048576]
 
-The first octave repeats exactly every `PeriodX / FX` primitive units, measured from #OriginX, and octave `k` repeats
-at the same distance because its repeat lattice is scaled by `Lacunarity^k`.  With a rotated #Angle, the noise
-domain snaps to an integer lattice while preserving the axis-aligned repeat distances.  These distances are
-independent of the primitive subregion.
+The noise repeats exactly every `PeriodX / FX` primitive units, measured from #OriginX.  These distances are
+independent of the primitive subregion.  The period may be fractional, so the repeat distance and #FX can be chosen
+independently.
+
+Octave `k` rounds `PeriodX * Lacunarity^k` to the nearest whole number of cells and adjusts its own frequency so that
+it repeats at the same distance.  Whole-number periods with an integer #Lacunarity therefore scale exactly between
+octaves.  On an unrotated domain an octave that rounds to zero cells is constant horizontally, which keeps strongly
+stretched noise straight at coarse scales.  A quarter-turn #Angle keeps the lattice axis-aligned, so each noise axis
+rounds the cells it spans along its tile side in the same way.  With any other #Angle, the lattice of each octave
+snaps to whole cells while preserving the axis-aligned repeat distances, and each periodic axis keeps at least one
+cell.  Finer octaves therefore follow the requested angle and stretch more closely than the first.
 
 The value must lie in the range [0, 1048576], and 0, the default, disables horizontal repetition.  A period is
-incompatible with #Stitch.  A rotated horizontal period requires positive #FX, and a period with several octaves
-requires an integer #Lacunarity.  This is a Kōtuku extension; see #Compliance.
+incompatible with #Stitch, and a rotated horizontal period requires positive #FX.  This is a Kōtuku extension; see
+#Compliance.
 
 *********************************************************************************************************************/
 
-static ERR TURBULENCEFX_SET_PeriodX(extTurbulenceFX *Self, int Value)
+static ERR TURBULENCEFX_SET_PeriodX(extTurbulenceFX *Self, double Value)
 {
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
    if ((Value < 0) or (Value > TURBULENCE_MAX_PERIOD)) return ERR::OutOfRange;
-   return update_extension(Self, Self->PeriodX, Value, 0);
+   return update_extension(Self, Self->PeriodX, Value, 0.0);
 }
 
 /*********************************************************************************************************************
@@ -1175,15 +1301,16 @@ static ERR TURBULENCEFX_SET_PeriodX(extTurbulenceFX *Self, int Value)
 PeriodY: Repeats the noise vertically after this number of lattice cells.
 Range: [0,1048576]
 
-The value must lie in the range [0, 1048576], and 0, the default, disables vertical repetition.  See #PeriodX.  This
-is a Kōtuku extension; see #Compliance.
+The value may be fractional and must lie in the range [0, 1048576], and 0, the default, disables vertical repetition.
+Each octave rounds its own period as described for #PeriodX.  This is a Kōtuku extension; see #Compliance.
 
 *********************************************************************************************************************/
 
-static ERR TURBULENCEFX_SET_PeriodY(extTurbulenceFX *Self, int Value)
+static ERR TURBULENCEFX_SET_PeriodY(extTurbulenceFX *Self, double Value)
 {
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
    if ((Value < 0) or (Value > TURBULENCE_MAX_PERIOD)) return ERR::OutOfRange;
-   return update_extension(Self, Self->PeriodY, Value, 0);
+   return update_extension(Self, Self->PeriodY, Value, 0.0);
 }
 
 /*********************************************************************************************************************
@@ -1475,9 +1602,9 @@ static const FieldArray clTurbulenceFXFields[] = {
    { "ColourMap",     FDF_CPPSTRING|FDF_RW, nullptr, TURBULENCEFX_SET_ColourMap },
    { "Stops",         FDF_VECTOR|FDF_STRUCT|FDF_RW, nullptr, TURBULENCEFX_SET_Stops, "GradientStop" },
    { "Normalise",     FDF_INT|FDF_RW, nullptr, TURBULENCEFX_SET_Normalise },
-   { "PeriodX",       FDF_INT|FDF_RW, nullptr, TURBULENCEFX_SET_PeriodX },
-   { "PeriodY",       FDF_INT|FDF_RW, nullptr, TURBULENCEFX_SET_PeriodY },
    { "PhasePeriod",   FDF_INT|FDF_RW, nullptr, TURBULENCEFX_SET_PhasePeriod },
+   { "PeriodX",       FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_PeriodX },
+   { "PeriodY",       FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_PeriodY },
    { "Phase",         FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_Phase },
    { "OctaveProfile", FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, TURBULENCEFX_Profile::get_expression, TURBULENCEFX_Profile::set_expression },
    { "OctaveCurve",   FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, TURBULENCEFX_Profile::get_curve, TURBULENCEFX_Profile::set_curve, CLASSID::FILTERCURVE },

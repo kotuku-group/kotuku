@@ -1396,6 +1396,15 @@ static bool read_effect_period(std::string_view Value, int &Period, int Max = 1 
    return (error IS std::errc()) and (end IS Value.data() + Value.size()) and (Period >= 0) and (Period <= Max);
 }
 
+// Reads a fractional repeat period for TurbulenceFX, whose octaves round their own periods to whole cells.
+
+static bool read_effect_period(std::string_view Value, double &Period, double Max = 1 << 20) noexcept
+{
+   const auto [end, error] = std::from_chars(Value.data(), Value.data() + Value.size(), Period);
+   return (error IS std::errc()) and (end IS Value.data() + Value.size()) and std::isfinite(Period) and
+      (Period >= 0) and (Period <= Max);
+}
+
 //********************************************************************************************************************
 
 static bool filter_param_name_alias(CLASSID Class)
@@ -4916,7 +4925,7 @@ ERR svgState::parse_fe_transform(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
-// <xvg:fePercentile> replaces each pixel with a percentile of its neighbourhood with PercentileFX.  Class attributes
+// <xvg:fePercentile> selects a local or image-wide percentile with PercentileFX.  Class attributes
 // are unprefixed.  Invalid values are reported and leave the field's default in place.  'radius' sets both radii;
 // 'radiusX' and 'radiusY' override their respective axes.
 
@@ -4985,6 +4994,15 @@ ERR svgState::parse_fe_percentile(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("alphaMode"):
             if (iequals("preserve", text)) fx->setAlphaMode(PAM::PRESERVE);
             else if (iequals("ranked", text)) fx->setAlphaMode(PAM::RANKED);
+            else if (iequals("opaque", text)) fx->setAlphaMode(PAM::OPAQUE);
+            else valid = false;
+            break;
+
+         case strhash("scope"):
+            if (iequals("image", text)) fx->setScope(PRS::IMAGE);
+            else if (iequals("neighbourhood", text) or iequals("neighborhood", text)) {
+               fx->setScope(PRS::NEIGHBOURHOOD);
+            }
             else valid = false;
             break;
 
@@ -5514,7 +5532,7 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag) noexcep
 
          case SVF_period: {
             std::string_view x, y;
-            int px, py;
+            double px, py;
             valid = read_value_pair(val, x, y) and read_effect_period(x, px) and read_effect_period(y, py) and
                (fx->setPeriodX(px) IS ERR::Okay) and (fx->setPeriodY(py) IS ERR::Okay);
             break;

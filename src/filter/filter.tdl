@@ -147,9 +147,14 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'ALPHA: Rank whole pixels by alpha.',
     'COMPONENTS: Rank colour channels independently.')
 
+  enums('PRS', { type='int', start=0, comment='Ranking scope for PercentileFX.' },
+    'NEIGHBOURHOOD: Rank samples around each pixel (default).',
+    'IMAGE: Rank all active samples in the input region.')
+
   enums('PAM', { type='int', start=0, comment='PercentileFX alpha modes for colour input.' },
     'PRESERVE: Retain the centre pixel alpha.',
-    'RANKED: Use the selected pixel alpha or rank alpha independently in COMPONENTS mode.')
+    'RANKED: Use the selected pixel alpha or rank alpha independently in COMPONENTS mode.',
+    'OPAQUE: Write opaque alpha unless the global distribution is empty.')
 
   enums('MBK', { type='int', start=0, comment='Weighting kernels for MotionBlurFX.' },
     'GAUSSIAN: Truncated Gaussian profile with sigma equal to one sixth of the support length.  This is the default.',
@@ -1067,15 +1072,17 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
 
   klass('PercentileFX', {
     base='FilterEffect', src='classes/filter_percentile.cpp', output='classes/filter_percentile_def.c',
-    comment='Neighbourhood rank filter support class.', extended=true, references={ 'MKS', 'PRM', 'PAM', 'FEM' }
+    comment='Local and global rank filter support class.', extended=true,
+    references={ 'MKS', 'PRM', 'PAM', 'FEM', 'PRS' }
   }, [[
     ~unit RadiusX           # Horizontal radius in primitive units.  Undefined uses one device pixel.
     ~unit RadiusY           # Vertical radius in primitive units.  Undefined uses one device pixel.
-    ~double Percentile      # Neighbourhood rank from 0 (minimum) through 50 (median) to 100 (maximum).
+    ~double Percentile      # Rank from 0 (minimum) through 50 (median) to 100 (maximum).
     ~int(MKS) KernelShape   # Shape of the neighbourhood to rank.
     ~int(PRM) RankMode      # How to order samples from a colour image.
     ~int(PAM) AlphaMode     # Which alpha value to write to a colour image.
     ~int(FEM) EdgeMode      # How to address samples outside the input.
+    ~int(PRS) Scope         # Local neighbourhood or whole input region.
     ~string XMLDef          # XML description of the xvg:fePercentile primitive.
   ]])
 

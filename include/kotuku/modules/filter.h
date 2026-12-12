@@ -281,12 +281,21 @@ enum class PRM : int {
    COMPONENTS = 2,
 };
 
+// Ranking scope for PercentileFX.
+
+enum class PRS : int {
+   NIL = 0,
+   NEIGHBOURHOOD = 0,
+   IMAGE = 1,
+};
+
 // PercentileFX alpha modes for colour input.
 
 enum class PAM : int {
    NIL = 0,
    PRESERVE = 0,
    RANKED = 1,
+   OPAQUE = 2,
 };
 
 // Weighting kernels for MotionBlurFX.
@@ -6821,6 +6830,11 @@ class objPercentileFX : public objFilterEffect {
       return ERR::Okay;
    }
 
+   inline ERR getScope(PRS &Value) noexcept {
+      Value = *((PRS *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 56));
+      return ERR::Okay;
+   }
+
    inline ERR getXMLDef(std::string &Value) noexcept {
       auto field = &this->Class->Dictionary[7];
       return field->GetValue(this, &Value);
@@ -6830,27 +6844,27 @@ class objPercentileFX : public objFilterEffect {
    // Customised field setting
 
    inline ERR setRadiusX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
-      return field->WriteValue(this, field, FD_UNIT, &Value);
-   }
-
-   inline ERR setRadiusY(const Unit Value) noexcept {
       auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
+   inline ERR setRadiusY(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
    inline ERR setPercentile(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
+      auto field = &this->Class->Dictionary[23];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setKernelShape(const MKS Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[22];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setRankMode(const PRM Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
+      auto field = &this->Class->Dictionary[26];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -6860,7 +6874,12 @@ class objPercentileFX : public objFilterEffect {
    }
 
    inline ERR setEdgeMode(const FEM Value) noexcept {
-      auto field = &this->Class->Dictionary[26];
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setScope(const PRS Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -8035,23 +8054,23 @@ class objTurbulenceFX : public objFilterEffect {
       return ERR::Okay;
    }
 
-   inline ERR getPeriodX(int &Value) noexcept {
+   inline ERR getPhasePeriod(int &Value) noexcept {
       Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 172));
       return ERR::Okay;
    }
 
-   inline ERR getPeriodY(int &Value) noexcept {
-      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 176));
+   inline ERR getPeriodX(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 176));
       return ERR::Okay;
    }
 
-   inline ERR getPhasePeriod(int &Value) noexcept {
-      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 180));
+   inline ERR getPeriodY(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 184));
       return ERR::Okay;
    }
 
    inline ERR getPhase(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 184));
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 192));
       return ERR::Okay;
    }
 
@@ -8163,19 +8182,19 @@ class objTurbulenceFX : public objFilterEffect {
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setPeriodX(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[27];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setPeriodY(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[38];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
    inline ERR setPhasePeriod(const int Value) noexcept {
       auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setPeriodX(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setPeriodY(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[38];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setPhase(const double Value) noexcept {

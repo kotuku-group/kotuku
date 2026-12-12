@@ -248,6 +248,62 @@ static bool test_scalar_samples(kt::Log &Log)
    return true;
 }
 
+static bool test_global_ranks(kt::Log &Log)
+{
+   global_histogram bins, other;
+   std::vector<uint8_t> bytes(80000, 91);
+   std::mt19937 random(421);
+   for (size_t i=0; i < bytes.size(); ++i) {
+      if (i < 10000) bytes[i] = uint8_t(random());
+      (i % 2 ? bins : other).add(bytes[i]);
+   }
+   bins.merge(other);
+   CHECK(bins.total() IS bytes.size(), "Global histogram lost samples");
+   std::sort(bytes.begin(), bytes.end());
+   size_t offset, start = 0;
+   for (size_t i=0; i < bytes.size(); ++i) {
+      if (bytes[i] != bytes[start]) start = i;
+      const auto value = bins.select(i, &offset);
+      CHECK((value IS bytes[i]) and (offset IS i - start), "Wrong alpha or tie offset at %zu", i);
+   }
+
+   using limits = std::numeric_limits<float>;
+   std::vector<float> values { limits::lowest(), -1, -limits::min(), -limits::denorm_min(), -0.0f, 0.0f,
+      limits::denorm_min(), limits::min(), 1, limits::max() };
+   uint32_t previous = 0;
+   for (float value : values) {
+      const auto key = float_to_ordered_key(value);
+      CHECK(ordered_key_to_float(key) IS value, "Failed float round trip");
+      CHECK((key > previous) or ((key IS previous) and (not value)), "Float key order");
+      previous = key;
+   }
+   CHECK(not std::signbit(ordered_key_to_float(float_to_ordered_key(-0.0f))), "Negative zero survived");
+
+   auto select_rank = [&](double Percentile) {
+      return select_global_scalar(Percentile, [&](auto &Bins, auto Add) {
+         for (float value : values) Add(Bins, value);
+      }, offset);
+   };
+   for (int i=0; i < 4096; ++i) {
+      values.push_back(std::uniform_real_distribution<float>(-50, 50)(random));
+      values.push_back((i % 2) ? -10.0f : 10.0f);
+   }
+   auto sorted = values;
+   std::sort(sorted.begin(), sorted.end());
+   values.insert(values.end(), { limits::quiet_NaN(), limits::infinity(), -limits::infinity() });
+   for (int p=0; p <= 100; ++p) {
+      const auto rank = percentile_rank_index(p, sorted.size());
+      const auto value = select_rank(p);
+      const size_t lower = std::lower_bound(sorted.begin(), sorted.end(), value) - sorted.begin();
+      CHECK((value IS sorted[rank]) and (lower + offset IS rank), "Wrong global rank or tie offset at %d", p);
+   }
+   values = { limits::quiet_NaN() };
+   CHECK(std::isnan(select_rank(50)), "All-invalid distribution");
+   values.push_back(-0.25f);
+   CHECK(select_rank(100) IS -0.25f, "Single finite sample");
+   return true;
+}
+
 #undef CHECK
 
 } // namespace percentile_tests
@@ -262,6 +318,7 @@ void filter_percentile_unit_tests(int &Passed, int &Total)
    using namespace percentile_tests;
    static constexpr std::pair<CSTRING, bool (*)(kt::Log &)> tests[] = {
       { "rank_index", test_rank_index },
+      { "global_ranks", test_global_ranks },
       { "nine_selection", test_nine_selection },
       { "byte_kernels", test_byte_kernels },
       { "maximum_histogram", test_maximum_histogram },

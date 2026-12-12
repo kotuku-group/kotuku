@@ -6848,6 +6848,38 @@ end
 -- A median removes a one-pixel speck from white, a minimum erodes the square by the radius, and a maximum dilates it.
 -- RANKED alpha lets the outline move; PRESERVE keeps the outline of the square.
 
+@Test global function PercentileImageScope()
+   local effects = '<xvg:fePercentile in="SourceGraphic" scope="IMAGE" alphaMode="Opaque" ' ..
+      'radius="500" kernelShape="cross" edgeMode="repeat" percentile="0"/>'
+   local svg <close> = percentileDocument(effects)
+   local fx = percentileFX(svg)
+   assert(fx.scope is PRS_IMAGE and fx.alphaMode is PAM_OPAQUE, 'Image rank attributes')
+   assert(percentilePixel(svg, 2, 2) is '0,255,0,255', 'Global opaque rank fills the margin')
+   local xml = percentileRoundTrip(effects, nil, 'Image scope')
+   for token in values(array<str> { 'scope="image"', 'alphaMode="opaque"', 'radius="500"',
+      'kernelShape="cross"', 'edgeMode="repeat"' }) do
+      assert(xml.find(token, 0, true) != nil, f'Missing {token} in {xml}')
+   end
+end
+
+@Test global function PercentileAutoLevels()
+   local effects = [[
+      <xvg:feChannel in="SourceGraphic" colourModel="hsy" operation="extract" channel="third" result="luma"/>
+      <xvg:fePercentile in="luma" scope="image" percentile="5" result="minLevel"/>
+      <xvg:fePercentile in="luma" scope="image" percentile="95" result="maxLevel"/>
+      <xvg:feGrade in="SourceGraphic" preserveColour="hsy">
+         <xvg:param target="blackPoint" in="minLevel" min="0" max="1"/>
+         <xvg:param target="whitePoint" in="maxLevel" min="0" max="1"/>
+      </xvg:feGrade>
+   ]]
+   local content = '<g filter="url(#f)"><rect width="64" height="64" fill="#404040"/>' ..
+      '<rect x="32" width="32" height="64" fill="#bfbfbf"/></g>'
+   local svg <close> = percentileDocument(effects, content)
+   assert(percentilePixel(svg, 16, 32) is '0,0,0,255', 'Auto-levels must expand the dark half to black')
+   assert(percentilePixel(svg, 48, 32) is '255,255,255,255', 'Auto-levels must expand the light half to white')
+   percentileRoundTrip(effects, content, 'Auto-levels')
+end
+
 @Test global function PercentileRendersAndRoundTrips()
    local speck = '<g filter="url(#f)"><rect width="64" height="64" fill="white"/>' ..
       '<rect x="20" y="20" width="1" height="1" fill="black"/></g>'
@@ -6933,7 +6965,8 @@ end
 
 @Test global function PercentileInvalidAttributesKeepDefaults()
    local svg <close> = percentileDocument('<xvg:fePercentile in="SourceGraphic" radius="-1" radiusX="abc" ' ..
-      'radiusY="nan" percentile="101" kernelShape="star" rankMode="hue" alphaMode="opaque" edgeMode="sideways"/>')
+      'radiusY="nan" percentile="101" kernelShape="star" rankMode="hue" alphaMode="bad" ' ..
+      'scope="row" edgeMode="sideways"/>')
    local xml = effectXML(svg)
    assert(xml is '<xvg:fePercentile in="SourceGraphic"/>', f'Invalid attributes must keep the defaults: {xml}')
 
