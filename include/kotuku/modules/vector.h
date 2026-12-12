@@ -343,6 +343,15 @@ enum class VTW : int {
    ANYWHERE = 2,
 };
 
+// VectorImage flags.
+
+enum class VIF : uint32_t {
+   NIL = 0,
+   WRAP_EDGES = 0x00000001,
+};
+
+DEFINE_ENUM_FLAG_OPERATORS(VIF)
+
 // VectorText flags.
 
 enum class VTXF : uint32_t {
@@ -1779,6 +1788,7 @@ class objVectorImage : public Object {
    VUNIT   Units;           // Declares the coordinate system to use for the X and Y values.
    VSPREAD SpreadMethod;    // Defines image tiling behaviour, if desired.
    ARF     AspectRatio;     // Flags that affect the aspect ratio of the image within its target vector.
+   VIF     Flags;           // Optional flags.
 
 #ifdef PRV_VECTORIMAGE
    objVectorImage(objMetaClass *pClass, OBJECTID pUID) noexcept : Object(pClass, pUID) {
@@ -1831,26 +1841,31 @@ class objVectorImage : public Object {
       return ERR::Okay;
    }
 
+   inline ERR getFlags(VIF &Value) noexcept {
+      Value = this->Flags;
+      return ERR::Okay;
+   }
+
 
    // Customised field setting
 
    inline ERR setX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[7];
+      auto field = &this->Class->Dictionary[8];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setY(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[3];
+      auto field = &this->Class->Dictionary[4];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setImage(objImage * Value) noexcept {
-      auto field = &this->Class->Dictionary[5];
+      auto field = &this->Class->Dictionary[6];
       return field->WriteValue(this, field, 0x08000301, Value);
    }
 
    inline ERR setBitmap(objBitmap * Value) noexcept {
-      auto field = &this->Class->Dictionary[11];
+      auto field = &this->Class->Dictionary[12];
       return field->WriteValue(this, field, 0x08000301, Value);
    }
 
@@ -1860,12 +1875,17 @@ class objVectorImage : public Object {
    }
 
    inline ERR setSpreadMethod(const VSPREAD Value) noexcept {
-      auto field = &this->Class->Dictionary[10];
+      auto field = &this->Class->Dictionary[11];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setAspectRatio(const ARF Value) noexcept {
-      auto field = &this->Class->Dictionary[6];
+      auto field = &this->Class->Dictionary[7];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setFlags(const VIF Value) noexcept {
+      auto field = &this->Class->Dictionary[1];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 

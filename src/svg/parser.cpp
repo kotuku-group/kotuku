@@ -1536,6 +1536,39 @@ struct objRSVGImage : public objImage {
    static constexpr CSTRING CLASS_NAME = "RSVG";
 };
 
+//********************************************************************************************************************
+
+// Kōtuku image extensions, which are ignored in SVG1 and SVG2 scenes.  xvg:edgeMode="wrap" declares the image as a
+// seamless tile, so that edge samples wrap without the image being repeated.  xvg:spreadMethod="repeat" is a paint
+// server option for definition images, and tiles the image across the filled shape.
+
+static VIF image_flags(extSVG *Self, const XTag &Tag)
+{
+   if (Self->Scene->Compliance != VSC::NONE) return VIF::NIL;
+   const auto mode = find_kotuku_attrib(Self, Tag, "edgeMode");
+   if (not mode) return VIF::NIL;
+   if (iequals("wrap", *mode)) return VIF::WRAP_EDGES;
+   if (not iequals("none", *mode)) {
+      kt::Log(__FUNCTION__).warning("Unsupported xvg:edgeMode '%s' in <image/> at line %d", mode->c_str(), Tag.LineNo);
+   }
+   return VIF::NIL;
+}
+
+static VSPREAD def_image_spread(extSVG *Self, const XTag &Tag)
+{
+   if (Self->Scene->Compliance != VSC::NONE) return VSPREAD::PAD;
+   const auto spread = find_kotuku_attrib(Self, Tag, "spreadMethod");
+   if (not spread) return VSPREAD::PAD;
+   if (iequals("repeat", *spread)) return VSPREAD::REPEAT;
+   if (not iequals("pad", *spread)) {
+      kt::Log(__FUNCTION__).warning("Unsupported xvg:spreadMethod '%s' in <image/> at line %d", spread->c_str(),
+         Tag.LineNo);
+   }
+   return VSPREAD::PAD;
+}
+
+//********************************************************************************************************************
+
 static ERR load_pic(extSVG *Self, std::string Path, objImage **Image, Unit Width = Unit(), Unit Height = Unit())
 {
    kt::Log log(__FUNCTION__);
@@ -1626,7 +1659,8 @@ void svgState::proc_def_image(XTag &Tag) noexcept
       image->setOwner(Self->Scene->UID);
       image->setName("SVGImage");
       image->setUnits(VUNIT::BOUNDING_BOX);
-      image->setSpreadMethod(VSPREAD::PAD);
+      image->setSpreadMethod(def_image_spread(Self, Tag));
+      image->setFlags(image_flags(Self, Tag));
 
       for (int a=1; a < std::ssize(Tag.Attribs); a++) {
          auto &val = Tag.Attribs[a].Value;
@@ -1651,6 +1685,8 @@ void svgState::proc_def_image(XTag &Tag) noexcept
             case SVF_width:  width = SVGUnit(val); break;
             case SVF_height: height = SVGUnit(val); break;
             default: {
+               if (const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
+                   (local IS "spreadMethod") or (local IS "edgeMode")) break;
                // Check if this was a reference to some other namespace (ignorable).
                int i;
                for (i=0; val[i] and (val[i] != ':'); i++);
@@ -1780,6 +1816,7 @@ ERR svgState::proc_image(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
    const bool animated = choices.has_value();
    if (src.empty() and not animated) return ERR::FieldNotSet;
 
+   const VIF flags = image_flags(Self, Tag);
    auto load_paint = [&](const std::string &Source, const std::string &ID) {
       if (Self->Scene->findDef(ID, nullptr) IS ERR::Okay) return ERR::Okay;
       objImage *pic = nullptr;
@@ -1787,7 +1824,7 @@ ERR svgState::proc_image(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
          return error;
       }
       auto image = objVectorImage::create::global(fl::Owner(Self->Scene->UID), fl::Image(pic),
-         fl::Units(VUNIT::BOUNDING_BOX), fl::AspectRatio(ratio));
+         fl::Units(VUNIT::BOUNDING_BOX), fl::AspectRatio(ratio), fl::Flags(flags));
       if (not image) {
          FreeResource(pic);
          return ERR::CreateObject;
@@ -1812,6 +1849,8 @@ ERR svgState::proc_image(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
       else if (not has_params) xml::NewAttrib(Tag, "id", id);
    }
    else if (has_params) id += std::format("~p{:x}", uint64_t(ankerl::unordered_dense::hash<std::string>{}(source)));
+   // The same source and size can be drawn with different edge sampling.
+   if ((flags & VIF::WRAP_EDGES) != VIF::NIL) id += "~wrap";
 
    const bool base_loaded = not source.empty() and (load_paint(source, id) IS ERR::Okay);
 

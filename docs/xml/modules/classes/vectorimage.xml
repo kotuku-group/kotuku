@@ -45,6 +45,17 @@
     </field>
 
     <field>
+      <name>Flags</name>
+      <comment>Optional flags.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="VIF">VIF</type>
+      <description>
+<p>Set <code>WRAP_EDGES</code> if the image is one tile of a seamless texture.  When the image is scaled, samples that fall outside the bitmap are then taken from the opposite edge, so tiles that are drawn side by side join without the soft seams that edge filtering would otherwise produce.  The painted area is unchanged and remains limited to the image as positioned by <fl>AspectRatio</fl>.  The flag applies when <fl>SpreadMethod</fl> is <code>PAD</code> or <code>CLIP</code>; the tiling spread methods already define their own edge sampling.</p>
+<types lookup="VIF"/>
+      </description>
+    </field>
+
+    <field>
       <name>Image</name>
       <comment>Refers to a <class name="Image">Image</class> from which the source <fl>Bitmap</fl> is acquired.</comment>
       <access read="R" write="S">Read/Set</access>
@@ -103,6 +114,10 @@
       <const name="Y_MAX">Align to the bottom.</const>
       <const name="Y_MID">Align to the vertical center.</const>
       <const name="Y_MIN">Align to the top.</const>
+    </constants>
+
+    <constants lookup="VIF" comment="VectorImage flags.">
+      <const name="WRAP_EDGES">Treat the image as one seamless tile when sampling.  Applies when SpreadMethod is <code>PAD</code> or <code>CLIP</code>.</const>
     </constants>
 
     <constants lookup="VSPREAD" comment="Spread method options define the method to use for tiling filled graphics.">

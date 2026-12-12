@@ -364,6 +364,10 @@ static ERR save_svg_image(objXML *XML, objVectorImage *Image, int Parent, std::s
       xml::NewAttrib(tag, "preserveAspectRatio", save_aspect_ratio(aspect_ratio));
    }
 
+   // Written in every compliance mode; browsers ignore xvg: attributes (see save_svg_document()).
+   if (Image->SpreadMethod IS VSPREAD::REPEAT) xml::NewAttrib(tag, "xvg:spreadMethod", "repeat");
+   if ((Image->Flags & VIF::WRAP_EDGES) != VIF::NIL) xml::NewAttrib(tag, "xvg:edgeMode", "wrap");
+
    std::string href;
    objImage *source_image;
    if ((!error) and (!Image->getImage(source_image)) and source_image) {
@@ -898,6 +902,11 @@ static bool uses_kotuku_markup(const XTag &Tag)
 }
 
 //*********************************************************************************************************************
+// Saved documents may use the xvg: namespace whatever the scene's compliance mode.  SVG renderers ignore elements
+// and attributes in namespaces that they do not recognise, so xvg: markup does not break compliance with SVG1 or SVG2.
+// The exporter writes xvg: values for scene state that standard SVG cannot express, so that Kōtuku can restore it on
+// reload.  Do not suppress them because the scene has a compliance mode.  Some extensions, such as xvg:edgeMode, are
+// only applied by the parser in scenes with Compliance NONE, so a compliant scene ignores them on reload.
 
 static ERR save_svg_document(extSVG *Self, objXML *XML, int Root, OBJECTPTR Dest)
 {

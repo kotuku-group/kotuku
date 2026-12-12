@@ -247,15 +247,17 @@ static void fill_image(VectorState &State, const TClipRectangle<double> &Bounds,
       else SampleMethod = VSM::SPLINE16; // Spline is a better bicubic, it works well for enlarging monotone vectors and avoids sharpening artifacts.
    }
 
+   const bool wrap_edges = (Image.Flags & VIF::WRAP_EDGES) != VIF::NIL;
    if ((Render) and (!Render->clip_stack_empty())) {
       auto alpha_mask = Render->clip_stack_top().mask();
       agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
       drawBitmap(masked_scanline, SampleMethod, RenderBase, Raster, Image.Bitmap, Image.SpreadMethod, Alpha,
-         &transform);
+         &transform, 0, 0, wrap_edges);
    }
    else {
       agg::scanline_u8 scanline;
-      drawBitmap(scanline, SampleMethod, RenderBase, Raster, Image.Bitmap, Image.SpreadMethod, Alpha, &transform);
+      drawBitmap(scanline, SampleMethod, RenderBase, Raster, Image.Bitmap, Image.SpreadMethod, Alpha, &transform,
+         0, 0, wrap_edges);
    }
 }
 

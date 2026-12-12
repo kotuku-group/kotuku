@@ -405,11 +405,52 @@ agg::trans_affine SceneRenderer::build_fill_transform(extVector &Vector, bool Us
 }
 
 //********************************************************************************************************************
+// Limits image spans to the area of the source bitmap.  Each pixel's alpha is scaled by its approximate coverage of
+// the bitmap rectangle, measured in device pixels from the pixel centre to each edge.  This gives edges the same
+// antialiasing whether the source is sampled with wrapping or not.  Transform maps device space to bitmap space.
+
+class span_bitmap_coverage {
+   const agg::trans_affine &mTransform;
+   double mWidth, mHeight;
+   double mUScale, mVScale; // Device pixels per bitmap unit, measured across each pair of edges
+
+   static double edge_cover(double Position, double Extent, double Scale) {
+      const double distance = std::min(Position, Extent - Position) * Scale;
+      return std::clamp(distance + 0.5, 0.0, 1.0);
+   }
+
+public:
+   span_bitmap_coverage(const agg::trans_affine &Transform, double Width, double Height) :
+      mTransform(Transform), mWidth(Width), mHeight(Height) {
+      const double u_gradient = std::sqrt((Transform.sx * Transform.sx) + (Transform.shx * Transform.shx));
+      const double v_gradient = std::sqrt((Transform.shy * Transform.shy) + (Transform.sy * Transform.sy));
+      mUScale = (u_gradient > 1e-12) ? 1.0 / u_gradient : 1e12;
+      mVScale = (v_gradient > 1e-12) ? 1.0 / v_gradient : 1e12;
+   }
+
+   void prepare() { }
+
+   void generate(agg::rgba8 *Span, int X, int Y, unsigned Length) const {
+      double u = X + 0.5, v = Y + 0.5;
+      mTransform.transform(&u, &v);
+      for (; Length; Length--, Span++, u += mTransform.sx, v += mTransform.shy) {
+         const double cover = edge_cover(u, mWidth, mUScale) * edge_cover(v, mHeight, mVScale);
+         // Edges that fall on pixel boundaries can compute a cover of 0.99999, which must not lose an alpha step.
+         if (cover < 1.0 - 1e-6) Span->a = agg::int8u((Span->a * cover) + 0.5);
+      }
+   }
+};
+
+//********************************************************************************************************************
 // A generic drawing function for VMImage and VMPattern, this is used to fill vectors with bitmap images.
 // Optimium drawing speed is ensured by only using the chosen SampleMethod if the transform is complex.
+//
+// WrapEdges: For PAD and CLIP, samples outside the bitmap wrap to the opposite edge while the painted area remains
+// limited to the bitmap.  Seamless tiles drawn side by side then join without filtered seams.
 
-template <class T> void drawBitmap(T &Scanline, VSM SampleMethod, agg::renderer_base<agg::pixfmt_psl> &RenderBase, agg::rasterizer_scanline_aa<> &Raster,
-   objBitmap *SrcBitmap, VSPREAD SpreadMethod, double Opacity, agg::trans_affine *Transform = nullptr, double XOffset = 0, double YOffset = 0)
+template <class T> void drawBitmap(T &Scanline, VSM SampleMethod, agg::renderer_base<agg::pixfmt_psl> &RenderBase,
+   agg::rasterizer_scanline_aa<> &Raster, objBitmap *SrcBitmap, VSPREAD SpreadMethod, double Opacity,
+   agg::trans_affine *Transform = nullptr, double XOffset = 0, double YOffset = 0, bool WrapEdges = false)
 {
    agg::pixfmt_psl pixels(*SrcBitmap);
    const bool requires_interpolation = (std::floor(XOffset) != XOffset) or (std::floor(YOffset) != YOffset) or
@@ -418,21 +459,35 @@ template <class T> void drawBitmap(T &Scanline, VSM SampleMethod, agg::renderer_
 
    if (requires_interpolation) {
       agg::span_interpolator_linear interpolator(*Transform);
+      const bool wrap_edges = WrapEdges and ((SpreadMethod IS VSPREAD::PAD) or (SpreadMethod IS VSPREAD::CLIP));
+
+      auto render_spans = [&](auto &spangen) {
+         if (wrap_edges) { // Image filters read the source directly, so the coverage test needs no offset.
+            span_bitmap_coverage coverage(*Transform, pixels.width(), pixels.height());
+            agg::span_converter<std::remove_reference_t<decltype(spangen)>, span_bitmap_coverage> sc(spangen, coverage);
+            drawBitmapRender(Scanline, RenderBase, Raster, sc, Opacity);
+         }
+         else drawBitmapRender(Scanline, RenderBase, Raster, spangen, Opacity);
+      };
 
       auto render_source = [&](auto &source) {
          using source_t = std::remove_reference_t<decltype(source)>;
          if (SampleMethod IS VSM::NEIGHBOUR) {
             agg::span_image_filter_rgba_nn<source_t, agg::span_interpolator_linear<>> spangen(source, interpolator);
-            drawBitmapRender(Scanline, RenderBase, Raster, spangen, Opacity);
+            render_spans(spangen);
          }
          else {
             auto filter = (const agg::image_filter_lut *)vec::GetFilter(SampleMethod, Transform->sx, Transform->sy, 0);
             agg::span_image_filter_rgba<source_t, agg::span_interpolator_linear<>> spangen(source, interpolator, *filter, true);
-            drawBitmapRender(Scanline, RenderBase, Raster, spangen, Opacity);
+            render_spans(spangen);
          }
       };
 
-      if (SpreadMethod IS VSPREAD::REFLECT) {
+      if (wrap_edges) {
+         agg::span_repeat_pf source(pixels, XOffset, YOffset);
+         render_source(source);
+      }
+      else if (SpreadMethod IS VSPREAD::REFLECT) {
          agg::span_reflect_xy source(pixels, XOffset, YOffset);
          render_source(source);
       }

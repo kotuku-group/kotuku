@@ -106,6 +106,9 @@ struct KeyValue;
     "SYMBOL: As for `WORD`, and lines may also break after the symbols listed in the WrapMode documentation, such as the / in a file path.",
     "ANYWHERE: As for `SYMBOL`, and a segment that is too wide for a line of its own is broken between characters.")
 
+  flags("VIF", { comment="VectorImage flags." },
+    "WRAP_EDGES: Treat the image as one seamless tile when sampling.  Applies when SpreadMethod is `PAD` or `CLIP`.")
+
   flags("VTXF", { comment="VectorText flags." },
     "UNDERLINE: Draw a line below each visible text row, with its thickness controlled by @VectorText.LineWeight.",
     "OVERLINE: Draw a line above each visible text row, with its thickness controlled by @VectorText.LineWeight.",
@@ -351,6 +354,7 @@ struct KeyValue;
     int(VUNIT)   Units         # Defines the coordinate system for `(X, Y)`
     int(VSPREAD) SpreadMethod
     int(ARF)     AspectRatio   # Defines how the referenced image should fit in the boundary of its target shape.
+    int(VIF)     Flags         # Optional flags.
   ]],
   [[
    objVectorImage(objMetaClass *pClass, OBJECTID pUID) noexcept : Object(pClass, pUID) {
