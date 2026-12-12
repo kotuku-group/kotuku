@@ -65,7 +65,7 @@ the filter region in the client's user space.  The clip tests pixel centres.
 <header>SVG</header>
 
 The extension fields are written to `feTile` as `xvg:` attributes, which renderers without Kōtuku extensions ignore.
-See #XMLDef and the @SVG class.  This example repeats a mirrored 32 x 32 patch of the source graphic:
+See #XMLDef and the XVG Reference Manual.  This example repeats a mirrored 32 x 32 patch of the source graphic:
 
 <pre>
 &lt;feTile in="SourceGraphic" xvg:tileX="40" xvg:tileY="40" xvg:tileWidth="32" xvg:tileHeight="32"

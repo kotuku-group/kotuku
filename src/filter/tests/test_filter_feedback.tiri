@@ -232,6 +232,31 @@ end
    expectFrame(feedback, 5)
 end
 
+@Test function CapturesSlopeBlurWithoutAnOrdinaryConsumer()
+   for _, forward in ipairs({ false, true }) do
+      local scene <close> = makeScene()
+      local filter = makeFilter(scene)
+      local feedback:obj = nil
+      if forward then feedback = filter.new('FeedbackFX', { sourceType=VSF_NONE }) end
+      local source = filter.new('FloodFX', { colour='red' })
+      local slope = filter.new('SlopeBlurFX', { input=source, slopeMap=source, intensity=0 })
+      if forward then
+         filter.new('TransformFX', { input=feedback })
+      else
+         feedback = filter.new('FeedbackFX', { sourceType=VSF_NONE })
+      end
+      feedback.feedbackSource = slope
+
+      local target <close> = makeTarget()
+      check filter.mtRenderTo(target, nil)
+      assert(rgba(target, 1, 0) is '0,0,0,0', 'The first frame uses an empty seed')
+      expectFrame(feedback, 1)
+      check filter.mtRenderTo(target, nil)
+      assert(rgba(target, 1, 0) is '255,0,0,255', 'The second frame must contain the captured slope result')
+      expectFrame(feedback, 2)
+   end
+end
+
 @Test function ImageResizePolicies()
    for mode in values(array<int> { FBR_RESET, FBR_PRESERVE, FBR_RESAMPLE }) do
       local scene <close> = makeScene()

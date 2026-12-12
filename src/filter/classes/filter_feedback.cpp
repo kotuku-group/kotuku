@@ -22,8 +22,8 @@ that limit causes the draw to fail with `ERR::AllocMemory`, leaving the previous
 Each animated vector should use its own @VectorFilter, because a FeedbackFX holds a single frame regardless of how
 many vectors use the filter.
 
-FeedbackFX is a Kōtuku extension that requires a @VectorScene.Compliance of `NONE`.  SVG documents can use the
-effect with the `xvg:feFeedback` element.  Refer to the @SVG class for its attributes.
+FeedbackFX is a Kōtuku extension that requires a @VectorScene.Compliance of `NONE`.  SVG documents can use the effect
+with the `xvg:feFeedback` element.  Refer to the XVG Reference Manual for its attributes.
 
 -END-
 

@@ -54,7 +54,7 @@ In `STREAMLINES` mode, #Taper, #WidthJitter and #HeightJitter can also be mapped
 seed and held for the full strand.
 
 In SVG, the effect is declared with the `xvg:feFlow` element and its parameter maps with `xvg:param` children.  See
-#XMLDef and the @SVG class for the attributes.
+#XMLDef and the XVG Reference Manual for the attributes.
 
 -END-
 

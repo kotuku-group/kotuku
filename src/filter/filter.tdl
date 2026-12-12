@@ -137,7 +137,12 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'COMPONENTS: Apply the operator to each component independently.',
     'ALPHA: Apply the operator to alpha and retain straight RGB from the centre sample.')
 
-  enums('PRM', { type='int', start=0, comment='PercentileFX ranking modes for colour input.' },
+  enums('SBM', { type='int', start=0, comment='Sample combination modes for SlopeBlurFX.' },
+    'BLUR: Average the samples along the path.',
+    'MIN: Retain the minimum along the path to erode edges.',
+    'MAX: Retain the maximum along the path to expand features.')
+
+  enums('PRM', { type='int', start=0, comment='PercentileFX and SlopeBlurFX ranking modes for colour input.' },
     'LUMINANCE: Rank whole pixels by premultiplied linear luminance.',
     'ALPHA: Rank whole pixels by alpha.',
     'COMPONENTS: Rank colour channels independently.')
@@ -951,6 +956,29 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(MOP) Operator
     ~int(MKS) KernelShape
     ~int(MCM) ChannelMode
+  ]])
+
+  klass('SlopeBlurFX', {
+    base='FilterEffect', src='classes/filter_slopeblur.cpp', output='classes/filter_slopeblur_def.c',
+    comment='Slope blur filter support class.', extended=true,
+    references={ 'SBM', 'PRM', 'FDM', 'MCH', 'FEM', 'VSM', 'VSF' }
+  }, [[
+    ~unit Intensity
+    ~unit HeightScale
+    ~unit UnitX
+    ~unit UnitY
+    ~double Angle
+    ~int Samples
+    ~int(SBM) Mode
+    ~int(PRM) RankMode
+    ~int(FDM) Method
+    ~int(MCH) SlopeChannel
+    ~int(FEM) SlopeEdgeMode
+    ~int(FEM) EdgeMode
+    ~int(VSM) ResampleMethod
+    ~obj(FilterEffect) SlopeMap
+    ~int(VSF) SlopeMapType
+    ~string XMLDef
   ]])
 
   klass('MotionBlurFX', {

@@ -133,7 +133,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
 
       const auto class_id = effect->classID();
       if (((class_id IS CLASSID::FEEDBACKFX) or (class_id IS CLASSID::ISOLINEFX) or
-           (class_id IS CLASSID::GRADEFX)) and Filter->Scene and
+           (class_id IS CLASSID::GRADEFX) or (class_id IS CLASSID::SLOPEBLURFX)) and Filter->Scene and
           (Filter->Scene->Compliance != VSC::NONE)) {
          log.warning("%s #%d requires scene Compliance NONE.", effect->className(), effect->UID);
          return ERR::NoSupport;

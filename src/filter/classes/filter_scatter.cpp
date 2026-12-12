@@ -45,7 +45,7 @@ the filter region (`sqrt((width^2 + height^2) / 2)`).  The particle sources do n
 primitive subregion, which is the filter region unless X, Y, Width and Height are set.
 
 In SVG, the effect is declared with the `xvg:feScatter` element, its motifs with `xvg:particle` children and its
-parameter maps with `xvg:param` children.  See #XMLDef and the @SVG class for the attributes.
+parameter maps with `xvg:param` children.  See #XMLDef and the XVG Reference Manual for the attributes.
 
 Rendering cost grows with the number of particles and the area each one covers.  Draw fails with `ERR::OutOfRange`
 if more than one million cells or 250,000 drawn particles would be processed.  With #Spacing, each layer may use

@@ -48,6 +48,7 @@
       <class>RefractionFX</class>
       <class>RemapFX</class>
       <class>ScatterFX</class>
+      <class>SlopeBlurFX</class>
       <class>SourceFX</class>
       <class>SymmetryFX</class>
       <class>TileFX</class>

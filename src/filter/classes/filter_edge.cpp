@@ -36,7 +36,7 @@ detected as an edge.
 #Strength, #Angle, #HeightScale, #UnitX and #UnitY accept parameter maps through @FilterEffect.SetKey() or
 `xvg:param` children.  A mapped value scales or orients the local slope without adding slope at the edges of the map.
 
-SVG documents can use the effect with the `xvg:feEdge` element.  Refer to the @SVG class for its attributes.
+SVG documents can use the effect with the `xvg:feEdge` element.  Refer to the XVG Reference Manual for its attributes.
 
 -END-
 

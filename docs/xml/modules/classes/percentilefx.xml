@@ -29,7 +29,7 @@ it is shaded by <class name="LightingFX">LightingFX</class>.</li>
 <p>Samples beyond the input's region are addressed by <fl>EdgeMode</fl>.  The neighbourhood stays aligned to the device pixel grid when the client is rotated or skewed, and samples beyond a rotated input's boundary are addressed by <fl>EdgeMode</fl> against that boundary.</p>
 <p><fl>Percentile</fl>, <fl>RadiusX</fl> and <fl>RadiusY</fl> accept parameter maps through <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> children. A mapped percentile can vary from erosion through the median to dilation in one pass.  Mapped radii are rounded to whole device pixels before selecting the neighbourhood.  Variable radii use direct selection with the same work limit across all ranked channels.</p>
 <p>Ranking colour images by luminance or alpha, and ranking floating-point inputs, costs time in proportion to the number of samples in the neighbourhood.  These modes fail with <code>ERR::OutOfRange</code> if the product of the output area and the neighbourhood size exceeds 256 Mi samples.  <code>COMPONENTS</code> with a rectangular kernel uses column histograms when scratch storage is available.  For other shapes or when that storage is unavailable, the sliding histogram cost grows with the vertical radius and fails with <code>ERR::OutOfRange</code> above 256 Mi tap reads across all ranked channels.</p>
-<p>SVG documents can use the effect with the <code>xvg:fePercentile</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes.</p></description>
+<p>SVG documents can use the effect with the <code>xvg:fePercentile</code> element.  Refer to the XVG Reference Manual for its attributes.</p></description>
     <source>
       <file path="classes/">filter_percentile.cpp</file>
     </source>
@@ -162,7 +162,7 @@ it is shaded by <class name="LightingFX">LightingFX</class>.</li>
       <const name="RANKED">Use the selected pixel alpha or rank alpha independently in COMPONENTS mode.</const>
     </constants>
 
-    <constants lookup="PRM" comment="PercentileFX ranking modes for colour input.">
+    <constants lookup="PRM" comment="PercentileFX and SlopeBlurFX ranking modes for colour input.">
       <const name="ALPHA">Rank whole pixels by alpha.</const>
       <const name="COMPONENTS">Rank colour channels independently.</const>
       <const name="LUMINANCE">Rank whole pixels by premultiplied linear luminance.</const>

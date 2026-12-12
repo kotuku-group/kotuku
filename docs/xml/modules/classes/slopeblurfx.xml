@@ -1,0 +1,259 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>SlopeBlurFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Blurs, erodes or expands an image or numerical field along curved paths.</comment>
+    <version>1</version>
+    <id>f9e94fd2</id>
+    <idstring>SLOPEBLURFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>Each pixel starts at its own position and takes <fl>Samples</fl> equal steps through <fl>SlopeMap</fl>.  Positive <fl>Intensity</fl> samples uphill, pulling bright features downhill.  Negative values reverse the path.  Zero copies the input. <fl>HeightScale</fl> controls how quickly the slope approaches unit speed.  Zero makes a height map flat.  A vector map supplies directions and speeds directly in client coordinates and ignores <fl>HeightScale</fl> and the stencil. Use floating-point heights or wider stencil spacing to reduce stepping on gentle 8-bit gradients.  Increase <fl>Samples</fl> for longer paths to avoid gaps between taps.</p>
+<p><fl>Intensity</fl>, <fl>HeightScale</fl> and <fl>Angle</fl> accept parameter maps through <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>.  Each path uses the values at its starting pixel.  Lengths use <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>.  In bounding box units the distance and height scales use the normalised diagonal of the client bounds.</p>
+<p>The result keeps the input format.  Colours use premultiplied alpha in the effect colour space.  Whole-pixel ranking retains the earliest sample on ties.  Numerical inputs combine components independently and skip non-finite samples, leaving the result invalid if none are finite.  Blur height fields before deriving normals.</p>
+<p>Use the SVG element <code>xvg:feSlopeBlur</code> with a required <code>slopeMap</code> source or earlier result.</p></description>
+    <source>
+      <file path="classes/">filter_slopeblur.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Combine the input samples along each slope path.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+      <description>
+<p>A slope map is required.  Draw returns <code>ERR::OutOfRange</code> if the work exceeds 1 Gi sample reads.</p>
+      </description>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>Angle</name>
+      <comment>Clockwise rotation in degrees.  Use 90 or -90 to follow contours.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>EdgeMode</name>
+      <comment>Addresses samples beyond the input.  The default is CLAMP.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FEM">FEM</type>
+      <description>
+<types lookup="FEM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>HeightScale</name>
+      <comment>Non-negative slope sensitivity.  The default is 10% of the normalised filter diagonal.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+    </field>
+
+    <field>
+      <name>Intensity</name>
+      <comment>Signed path length at unit slope.  The default is 3% of the normalised filter diagonal.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+    </field>
+
+    <field>
+      <name>Method</name>
+      <comment>Selects the derivative stencil.  The default is SOBEL.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FDM">FDM</type>
+      <description>
+<types lookup="FDM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Mode</name>
+      <comment>Combines the visited samples.  The default is BLUR.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="SBM">SBM</type>
+      <description>
+<types lookup="SBM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>RankMode</name>
+      <comment>Orders colour samples for MIN and MAX.  The default is COMPONENTS.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="PRM">PRM</type>
+      <description>
+<types lookup="PRM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>ResampleMethod</name>
+      <comment>Selects NEIGHBOUR or BILINEAR interpolation.  AUTO selects the default BILINEAR.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="VSM">VSM</type>
+      <description>
+<types lookup="VSM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Samples</name>
+      <comment>Number of steps after the centre sample, from 1 to 64.  The default is 16.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+    </field>
+
+    <field>
+      <name>SlopeChannel</name>
+      <comment>Selects a colour height channel.  The default is linear luminance.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>SlopeEdgeMode</name>
+      <comment>Addresses slope samples beyond the map.  The default is CLAMP.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FEM">FEM</type>
+      <description>
+<types lookup="FEM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>SlopeMap</name>
+      <comment>Selects an earlier effect in the same filter to supply the height field.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>The effect must precede this one in the same <class name="VectorFilter">VectorFilter</class>, and must produce a colour image, scalar field or vector field.  Setting this field changes <fl>SlopeMapType</fl> to <code>REFERENCE</code>, and setting it to <code>NULL</code> changes <fl>SlopeMapType</fl> to <code>NONE</code>.  The reference is cleared automatically if the referenced effect is freed.</p>
+<p>Use <fl>SlopeMapType</fl> instead to read the height from a standard source such as <code>SourceAlpha</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>SlopeMapType</name>
+      <comment>Selects the source of the height field.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSF">VSF</type>
+      <description>
+<p>Set a standard source of <code>GRAPHIC</code>, <code>ALPHA</code>, <code>BKGD</code> or <code>BKGD_ALPHA</code> to read the height from it, or <code>NONE</code> to remove the height field.  A standard source replaces any <fl>SlopeMap</fl> reference.  The type changes to <code>REFERENCE</code> when <fl>SlopeMap</fl> is set.  <code>PREVIOUS</code> selects the preceding effect or, for the first effect, <code>GRAPHIC</code>.  The default is <code>NONE</code>, and the filter cannot be drawn until a slope source is selected.  Paint sources are unsupported.</p>
+<types lookup="VSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>UnitX</name>
+      <comment>Positive horizontal stencil spacing.  Percentages refer to the filter width.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Undefined spacing on either axis selects one device pixel.  Write NaN to restore this default.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>UnitY</name>
+      <comment>Positive vertical stencil spacing.  Percentages refer to the filter height.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes this effect as an <code>xvg:feSlopeBlur</code> primitive.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> to include input references and parameter maps.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="FDM" comment="Filter derivative kernels.">
+      <const name="CENTRAL">Measure the gradient with a centred finite difference along each axis.</const>
+      <const name="SCHARR">Measure the gradient with a 3 by 3 Scharr kernel for improved rotational symmetry.</const>
+      <const name="SOBEL">Measure the gradient with a 3 by 3 Sobel kernel.  This is the default.</const>
+    </constants>
+
+    <constants lookup="FEM" comment="Filter input edge addressing modes.">
+      <const name="CLAMP">Extend the nearest edge sample.</const>
+      <const name="MIRROR">Reflect alternating copies of the input, repeating the edge sample at each join.</const>
+      <const name="REPEAT">Wrap samples to the opposite edge.</const>
+      <const name="TRANSPARENT">Sample transparent black outside the input.</const>
+    </constants>
+
+    <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
+      <const name="ALPHA">The alpha channel.</const>
+      <const name="BLUE">The blue channel.</const>
+      <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
+      <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
+      <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+    <constants lookup="PRM" comment="PercentileFX and SlopeBlurFX ranking modes for colour input.">
+      <const name="ALPHA">Rank whole pixels by alpha.</const>
+      <const name="COMPONENTS">Rank colour channels independently.</const>
+      <const name="LUMINANCE">Rank whole pixels by premultiplied linear luminance.</const>
+    </constants>
+
+    <constants lookup="SBM" comment="Sample combination modes for SlopeBlurFX.">
+      <const name="BLUR">Average the samples along the path.</const>
+      <const name="MAX">Retain the maximum along the path to expand features.</const>
+      <const name="MIN">Retain the minimum along the path to erode edges.</const>
+    </constants>
+
+    <constants lookup="VSF" comment="Filter source types.">
+      <const name="ALPHA">As for <code>GRAPHIC</code> except that only the alpha channel is used.</const>
+      <const name="BKGD">An image snapshot of the SVG document under the filter region at the time that the filter element was invoked.</const>
+      <const name="BKGD_ALPHA">As for <code>BKGD</code> but only the alpha channel is used.</const>
+      <const name="FILL">The value of the fill property on the target element for the filter effect.</const>
+      <const name="GRAPHIC">Represents the graphics elements that were the original input into the filter element.</const>
+      <const name="IGNORE">The filter does not require an input source.</const>
+      <const name="PREVIOUS">Use the previous effect as input, or source graphic if no previous effect.</const>
+      <const name="REFERENCE">This value is an assigned name for the filter primitive in the form of a custom-ident. If supplied, then graphics that result from processing this filter primitive can be referenced by an in attribute on a subsequent filter primitive within the same filter element. If no value is provided, the output will only be available for re-use as the implicit input into the next filter primitive if that filter primitive provides no value for its in attribute.</const>
+      <const name="STROKE">The value of the stroke property on the target element for the filter effect.</const>
+    </constants>
+
+    <constants lookup="VSM">
+      <const name="AUTO">Selects a resampling method automatically.  The choice depends on the operation.</const>
+      <const name="BESSEL">Uses a broad Bessel filter that can preserve detail during resampling, but is slower than the smaller-kernel methods.</const>
+      <const name="BICUBIC">Produces a similar result to <code>BILINEAR</code> at a slightly higher CPU cost and a marginally sharper after-effect.</const>
+      <const name="BILINEAR">Bilinear is a common algorithm that produces a reasonable quality image quickly.</const>
+      <const name="BLACKMAN">Five times slower than <code>BILINEAR</code>, the final result will be less sharp than SINC.</const>
+      <const name="GAUSSIAN">Uses a Gaussian filter that softens the result, reducing aliasing at the cost of sharp edge detail.</const>
+      <const name="KAISER">Uses a Kaiser-windowed filter, giving smooth interpolation with low ringing and a cost close to <code>BILINEAR</code>.</const>
+      <const name="LANCZOS">This well known algorithm may serve as a point of comparison for evaluating the results of other methods.  It shares characteristics with <code>SINC</code> and <code>BLACKMAN</code>.</const>
+      <const name="MITCHELL">Uses a Mitchell-Netravali filter, balancing sharpness and smoothness at a cost similar to <code>BICUBIC</code>.</const>
+      <const name="NEIGHBOUR">Nearest neighbour is the fastest sampler at the cost of poor quality.</const>
+      <const name="QUADRIC">Uses a quadratic filter with a modest kernel, giving smoother results than <code>BILINEAR</code> with limited extra cost.</const>
+      <const name="SINC">Five times slower than <code>BILINEAR</code>, the final result is of very good quality.</const>
+      <const name="SPLINE16">About twice as slow as <code>BILINEAR</code>, this method samples a 4x4 area and produces a considerably better result, and is a good choice for enlarging images without producing artifacts when contrasting colours are present.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

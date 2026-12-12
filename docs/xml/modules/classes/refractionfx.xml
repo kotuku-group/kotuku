@@ -18,7 +18,7 @@
 <p>A height map is required, even when the indices are equal.  Floating-point heights, such as those from effects with an <code>OutputMode</code> of <code>HEIGHT</code>, are read directly.  Colour height maps are read from the channel selected by <fl>HeightChannel</fl>.</p>
 <p>The client's transform applies to the refraction, including rotation and shear.  Bilinear interpolation uses the colour space selected by <class name="FilterEffect" field="ColourSpace">FilterEffect.ColourSpace</class> and weights the colours by alpha.  <fl>EdgeMode</fl> controls rays that leave the input's region and <fl>ResampleMethod</fl> selects the interpolation.</p>
 <p><fl>HeightScale</fl>, <fl>Thickness</fl> and <fl>InsideIOR</fl> accept parameter maps through <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> children.  Height and thickness maps can vary local depth and slope without adding a slope at their edges. Their endpoints must be non-negative, and percentages refer to the normalised diagonal of the filter region. Both endpoints of an <fl>InsideIOR</fl> map and the fallback field must be at least <fl>OutsideIOR</fl>.</p>
-<p>SVG documents can use the effect with the <code>xvg:feRefraction</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes.</p></description>
+<p>SVG documents can use the effect with the <code>xvg:feRefraction</code> element.  Refer to the XVG Reference Manual for its attributes.</p></description>
     <source>
       <file path="classes/">filter_refraction.cpp</file>
     </source>

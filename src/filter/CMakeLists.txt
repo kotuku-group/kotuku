@@ -65,6 +65,7 @@ set (filter_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_merge.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_morphology.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_motionblur.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_slopeblur.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_transform.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_paving.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_percentile.cpp"
@@ -92,6 +93,7 @@ if (UNIT_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_halftone.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_lighting.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_motionblur.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_slopeblur.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_percentile.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_radialblur.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_resample.cpp"
@@ -140,6 +142,7 @@ flute_test(filter_refraction "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_refr
 flute_test(filter_edge "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_edge.tiri" LABELS suite_graphics)
 flute_test(filter_percentile "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_percentile.tiri" LABELS suite_graphics)
 flute_test(filter_motionblur "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_motionblur.tiri" LABELS suite_graphics)
+flute_test(filter_slopeblur "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_slopeblur.tiri" LABELS suite_graphics)
 flute_test(filter_radialblur "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_radialblur.tiri" LABELS suite_graphics)
 flute_test(filter_source_height "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_source_height.tiri" LABELS suite_graphics)
 flute_test(filter_symmetry "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_symmetry.tiri" LABELS suite_graphics)
