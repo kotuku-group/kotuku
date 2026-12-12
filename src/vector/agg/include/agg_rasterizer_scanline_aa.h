@@ -271,8 +271,12 @@ namespace agg
       }
    }
 
+   // Vertices with a non-finite coordinate are ignored, because they cannot be placed and would otherwise be clamped
+   // into edges that span the coordinate range.
+
    template<class Clip>
    void rasterizer_scanline_aa<Clip>::move_to(double x, double y) {
+      if (not (std::isfinite(x) and std::isfinite(y))) return;
       if (m_outline.sorted()) reset();
       if (m_auto_close) close_polygon();
       m_clipper.move_to(m_start_x = conv_type::upscale(x), m_start_y = conv_type::upscale(y));
@@ -281,6 +285,7 @@ namespace agg
 
    template<class Clip>
    void rasterizer_scanline_aa<Clip>::line_to(double x, double y) {
+      if (not (std::isfinite(x) and std::isfinite(y))) return;
       m_clipper.line_to(m_outline, conv_type::upscale(x), conv_type::upscale(y));
       m_status = status_line_to;
    }

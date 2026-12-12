@@ -66,6 +66,53 @@ end
    end
 end
 
+-- An invalid length falls back to the attribute's initial value of 0, as in browsers.  A template is invalid when the
+-- document does not declare an XVG namespace; this case once hung the renderer with a NaN centre.
+
+@Test function InvalidEllipseLengthsUseInitialValue()
+   for value in values(array<str> { '{1}', 'abc', 'inf' }) do
+      local scene <close> = loadScene(
+         f'<circle cx="{value}" cy="18" r="8"/><ellipse cx="60" cy="{value}" rx="8" ry="8"/>')
+      local bmp <close> = obj.new('bitmap', { width=400, height=400, bitsPerPixel=32, bkgd='255,255,255,255' })
+      check bmp.acClear()
+      scene.bitmap = bmp
+      check scene.acDraw()
+      assert(mGfx.ReadRGBPixel(bmp, 3, 18).red < 64, f'cx="{value}" must centre the circle on x = 0')
+      assert(mGfx.ReadRGBPixel(bmp, 12, 18).red > 192, f'cx="{value}" must not move the circle right')
+      assert(mGfx.ReadRGBPixel(bmp, 60, 3).red < 64, f'cy="{value}" must centre the ellipse on y = 0')
+      assert(mGfx.ReadRGBPixel(bmp, 60, 12).red > 192, f'cy="{value}" must not move the ellipse down')
+   end
+end
+
+-- A <rect> width or height that is missing, 'auto' or invalid computes to 0, which disables rendering.  An invalid
+-- style declaration is ignored, so the attribute's value applies.
+
+function drawScene(Body:str!):obj
+   local scene <close> = loadScene(Body)
+   local bmp = obj.new('bitmap', { width=400, height=400, bitsPerPixel=32, bkgd='255,255,255,255' })
+   check bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   return bmp
+end
+
+@Test function MissingOrInvalidRectSizeDrawsNothing()
+   for size in values(array<str> { 'width="20"', 'height="20"', '', 'width="20" height="abc"',
+      'width="20" height="auto"', 'width="inf" height="20"' }) do
+      local bmp <close> = drawScene(f'<rect x="10" y="10" {size}/>')
+      for _, point in array<array> { array<int> { 15, 15 }, array<int> { 200, 15 }, array<int> { 15, 200 } } do
+         assert(mGfx.ReadRGBPixel(bmp, point[0], point[1]).red > 192,
+            f'<rect {size}> must not draw at {point[0]},{point[1]}')
+      end
+   end
+
+   local bmp <close> = drawScene('<rect x="10" y="10" width="20" height="20" style="height:abc"/>')
+   assert(mGfx.ReadRGBPixel(bmp, 15, 25).red < 64, 'An invalid style height must leave the attribute height')
+
+   local offsets <close> = drawScene('<rect x="10" y="10" xOffset="10" yOffset="10"/>')
+   assert(mGfx.ReadRGBPixel(offsets, 385, 385).red < 64, 'xOffset and yOffset must still size the rectangle')
+end
+
 -- An SVG object that creates its own scene renders to the SVG 2 standard.  A target's scene belongs to the client, so
 -- its compliance is not modified.
 

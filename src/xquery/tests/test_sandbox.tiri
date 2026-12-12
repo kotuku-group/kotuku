@@ -1,0 +1,70 @@
+-- $TIRI
+   include 'xml', 'xquery'
+
+function assertBlocked(Statement:str, Reason:str)
+   local query <close> = obj.new('xquery', { statement=Statement })
+   assert(query.mtEvaluate(nil, 0, XEF_SANDBOX) is ERR_Syntax, f'Expected sandbox rejection of {Statement}')
+   assert(query.errorMsg.find(Reason) != nil, f'Expected {Reason}, got {query.errorMsg}')
+end
+
+@Test function StandardPrefixes()
+   local expressions = {
+      [ 'math:sin(math:pi() div 2)' ] = '1',
+      [ 'math:sqrt(9)' ] = '3',
+      [ "map:get(map { 'a': 1 }, 'a')" ] = '1',
+      [ 'array:size([1, 2, 3])' ] = '3',
+      [ "min((8, 3, 5)) + max((1, 2))" ] = '5',
+      [ '-7 (: outer (: inner :) :) idiv 2' ] = '-3',
+      [ "declare variable $n := 9; math:sqrt($n)" ] = '3',
+      [ "declare namespace math = 'urn:math'; declare function math:sqrt($n) { $n }; math:sqrt(9)" ] = '9',
+      [ "namespace-uri-from-QName(xs:QName('err:FOAR0002'))" ] = 'http://www.w3.org/2005/xqt-errors'
+   }
+   for statement, expected in pairs(expressions) do
+      local query <close> = obj.new('xquery', { statement=statement })
+      check query.mtEvaluate(nil, 0, XEF_SANDBOX)
+      assert(query.resultString is expected, f'{statement}: expected {expected}, got {query.resultString}')
+   end
+end
+
+@Test function ExternalResourcesAreBlocked()
+   local path = 'temp:xquery_sandbox.xml'
+   defer mSys.DeleteFile(path) end
+   io.writeAll(path, '<sandbox>outside</sandbox>')
+   local query <close> = obj.new('xquery', { statement=f'unparsed-text("{path}")' })
+   local xml <close> = obj.new('xml', { statement='<context/>' })
+   check query.mtEvaluate(xml, 0, 0)
+   assert(query.resultString is '<sandbox>outside</sandbox>', 'The fixture must be readable without sandbox mode')
+
+   for name in values(array<str> { 'doc', 'unparsed-text', 'unparsed-text-lines', 'collection', 'uri-collection' }) do
+      assertBlocked(f'{name}("{path}")', 'External resource access')
+   end
+   for name in values(array<str> { 'doc-available', 'unparsed-text-available' }) do
+      query.statement = f'{name}("{path}")'
+      check query.mtEvaluate(nil, 0, XEF_SANDBOX)
+      assert(query.resultString is 'false', f'{name} must report false in sandbox mode')
+   end
+
+   assertBlocked('import module namespace ext = "urn:external" at "temp:external.xq"; 1', 'Module imports')
+end
+
+@Test function SearchHonoursSandbox()
+   local xml <close> = obj.new('xml', { statement='<doc><item/></doc>' })
+   local query <close> = obj.new('xquery', { statement='/doc/item[doc("string:<outside/>")]' })
+   assert(query.mtSearch(xml, nil, 0, XEF_SANDBOX) is ERR_Syntax,
+      'Search must report attempts to read resources inside predicates')
+   assert(query.errorMsg.find('External resource access') != nil, query.errorMsg)
+end
+
+@Test function EvaluationBudgets()
+   assertBlocked('1 to 4097', 'Range sequence size limit')
+   assertBlocked('for $i in 1 to 500 for $j in 1 to 500 return $i', 'Evaluation step limit')
+   assertBlocked([[declare function local:deep($n) { if ($n > 0) then local:deep($n - 1) else 1 };
+      local:deep(300)]], 'Evaluation depth limit')
+
+   local query <close> = obj.new('xquery', { statement='count(1 to 4096)' })
+   check query.mtEvaluate(nil, 0, XEF_SANDBOX)
+   assert(query.resultString is '4096', 'The range cap must allow the boundary size')
+   query.statement = 'count(1 to 4097)'
+   check query.mtEvaluate(nil, 0, 0)
+   assert(query.resultString is '4097', 'Range caps apply only when requested')
+end

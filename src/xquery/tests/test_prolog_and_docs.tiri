@@ -1,0 +1,88 @@
+-- $TIRI
+   include 'xml', 'xquery'
+
+@Test function SharedProlog()
+   local parent = obj.new('xquery', { statement = [[
+      declare namespace chart = "urn:chart";
+      declare variable $factor := 3;
+      declare function chart:scale($value) { $value * $factor };
+      ()
+   ]] })
+   local query <close> = obj.new('xquery', { prolog=parent, statement='chart:scale(2)' })
+   parent.free()
+
+   check query.mtEvaluate(nil, 0, XEF_SANDBOX)
+   assert(query.resultString is '6', query.resultString)
+   check query.acClear()
+   check query.mtEvaluate(nil, 0, XEF_SANDBOX)
+   assert(query.resultString is '6', 'Clear must preserve the compiled prolog')
+
+   query.statement = 'declare variable $factor := 5; chart:scale(2)'
+   check query.mtEvaluate(nil, 0, XEF_SANDBOX)
+   assert(query.resultString is '10', query.resultString)
+
+   query.statement = 'chart:scale()'
+   assert(query.mtEvaluate(nil, 0, XEF_SANDBOX) is ERR_Syntax, 'Expected an arity error')
+   assert(query.errorMsg.find('does not accept 0') != nil, query.errorMsg)
+
+   query.statement = 'name(<chart:bar xml:space="preserve"/>)'
+   check query.mtEvaluate(nil, 0, XEF_SANDBOX)
+   assert(query.resultString is 'chart:bar', query.resultString)
+end
+
+@Test function InheritedImportsAreBlocked()
+   local parent <close> = obj.new('xquery', {
+      statement='import module namespace ext = "urn:external" at "temp:missing.xq"; ()'
+   })
+   local query <close> = obj.new('xquery', { prolog=parent, statement='declare variable $local := 1; $local' })
+   assert(query.mtEvaluate(nil, 0, XEF_SANDBOX) is ERR_Syntax, 'Expected the inherited import to be blocked')
+   assert(query.errorMsg.find('Module imports') != nil, query.errorMsg)
+end
+
+@Test function PositionalAndCompositeBindings()
+   local expressions = {
+      ['for $x at $i in (10, 20) return $x + $i'] = '11 22',
+      ['for $m at $i in [map{"a": 2}, map{"a": 4}]?* let $v := $m?a return $v * $i'] = '2 8',
+      ['for $x in (42) return $x + 1'] = '43',
+      ['for $m in map{"n": 5} return $m?n'] = '5',
+      ['for $a in [8, 9] return $a?2'] = '9',
+      ['(for $a in [1, 2] return $a)?2'] = '2',
+      ['array:size((for $a in [1, 2] return $a))'] = '2',
+      ['map:get((for $m in map{"n": 7} where true() return $m), "n")'] = '7',
+      ['(for $i in 1 to 2 let $m := map{"n": $i} return $m)?n'] = '1 2',
+      ['(for $i in 1 to 2 return (for $j in 1 to 2 return [$i, $j]))?2'] = '1 2 1 2',
+      ['max(for $v at $i in (4, 5) return $i)'] = '2',
+      ['min(for $v in (4, 2) where true() return $v)'] = '2',
+      ['avg(for $v in (4, 2) return $v)'] = '3',
+      ['for $x at $i in () return $i'] = ''
+   }
+   for source, expected in pairs(expressions) do
+      local query <close> = obj.new('xquery', { statement=f'string-join(({source}), " ")' })
+      check query.mtEvaluate(nil, 0, XEF_SANDBOX)
+      assert((query.resultString ?? '') is expected, f'{source}: got {query.resultString}, expected {expected}')
+   end
+end
+
+@Test function ConstructorBudget()
+   local query <close> = obj.new('xquery', { statement='for $i in 1 to 3000 return <g><child/></g>' })
+   assert(query.mtEvaluate(nil, 0, XEF_SANDBOX) is ERR_Syntax, 'Expected the node budget to terminate construction')
+   assert(query.errorMsg.find('Constructed node limit') != nil, query.errorMsg)
+end
+
+@Test function IntegerDivisionOperands()
+   for source in values(array<str> { 'true() idiv 1', '"6" idiv 2', '3 idiv "1"', '3 idiv ""',
+         '(for $x in 1 return "6") idiv 2', '(for $x in 1 return true()) idiv 2',
+         '3 idiv false()', '3 idiv (1, 2)', 'map{"n": 5} idiv 1' }) do
+      local query <close> = obj.new('xquery', { statement=source })
+      assert(query.mtEvaluate(nil, 0, 0) is ERR_Syntax, f'Expected a type error for {source}')
+      assert(query.errorMsg.find('XPTY0004') != nil, f'{source} returned {query.errorMsg}')
+   end
+
+   local xml <close> = obj.new('xml', { statement='<root n="7"/>' })
+   local query <close> = obj.new('xquery', { statement='/root/@n idiv 2' })
+   check query.mtEvaluate(xml, 0, 0)
+   assert(query.resultString is '3', 'Untyped XML attributes must still support integer division')
+   query.statement = 'empty(() idiv 2)'
+   check query.mtEvaluate(nil, 0, 0)
+   assert(query.resultString is 'true', 'An empty operand must give an empty sequence')
+end

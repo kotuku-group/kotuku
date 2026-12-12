@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+     width="120" height="60" viewBox="0 0 120 60">
+<!--
+Purpose: navigating an XML dataset.  Covers fn:max() over attributes, a predicate that compares a converted
+attribute, access through both $data and xvg:data('data'), the following-sibling and parent axes, and sum().  The
+label also checks that doubled braces in a template produce literal braces.
+
+Inputs: data.xml station values 20, 40 and 30.  The highest is East (orange), which is followed by West (teal).
+
+Expected: an orange bar 80 px wide above a teal bar 60 px wide, and the label "East {total 90}" below them.
+
+Failure: red, or a label without its braces.  Red at the right end of a bar means the bar is too short.  A red bar on
+the right edge means the parent axis did not reach <report>.
+-->
+
+   <xvg:data id="data" href="data.xml"/>
+   <xvg:let name="high" expr="fn:max($data/report/station/@value)"/>
+
+   <!-- Red underlays, inside the expected bars. -->
+
+   <rect x="12" y="6" width="76" height="8" fill="red"/>
+   <rect x="12" y="22" width="56" height="8" fill="red"/>
+
+   <rect x="10" y="4" width="{2 * $high}" height="12"
+         fill="{xvg:data('data')/report/station[number(@value) = $high]/@colour}"/>
+
+   <rect x="10" y="20" height="12"
+         width="{2 * number($data/report/station[number(@value) = $high]/following-sibling::station[1]/@value)}"
+         fill="{$data/report/station[number(@value) = $high]/following-sibling::station[1]/@colour}"/>
+
+   <rect x="112" y="0" width="8" height="60" fill="red" xvg:if="name($data/report/station[1]/..) != 'report'"/>
+
+   <text id="stationLabel" x="10" y="52" font-size="16"
+         content-value="{$data/report/station[number(@value) = $high]/@name} {{total {sum($data//station/@value)}}}"/>
+</svg>

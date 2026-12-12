@@ -23,5 +23,6 @@ constexpr bool strict_xml(XMF Flags)
 bool decode_numeric_reference(std::string_view Reference, char *Buffer, size_t &ResultLength, XMF Flags);
 std::string_view read_xml_name(std::string_view &Text);
 ERR validate_references(XMF Flags, std::string_view Text, const XMLDeclarations &Declarations);
+ERR decode_references(XMF Flags, std::string_view Text, std::string &Result);
 ERR decode_entity_value(XMF Flags, const XMLEntityValue &Value, std::string &Text, const XMLDeclarations &Declarations);
 ERR unescape_all(XMF Flags, TAGS &Tags, const XMLDeclarations &Declarations);

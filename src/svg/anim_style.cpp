@@ -2,7 +2,7 @@
 // class values from this instance's ancestry. Child and descendant selectors need only that branch.
 
 static objXML::TAGS cascade_style_branch(extSVG *SVG, const svgLiveStyle &Style,
-   const std::map<int, std::string> &Classes, const std::vector<KatanaOutput *> &Sheets)
+   const std::map<int, std::string> &Classes, const std::vector<CSSStyleSheet> &Sheets)
 {
    objXML::TAGS branch;
    for (auto it = SVG->StyleSources.find(Style.tag.ID); it != SVG->StyleSources.end();
@@ -20,7 +20,7 @@ static objXML::TAGS cascade_style_branch(extSVG *SVG, const svgLiveStyle &Style,
       branch.emplace_back(std::move(tag));
    }
    if (not branch.empty()) {
-      std::vector<const XTag *> ancestors;
+      std::vector<CSSSelectorTarget> ancestors;
       cascade_styles(nullptr, branch, Sheets, &branch.front(), {}, ancestors);
    }
    return branch;
@@ -178,8 +178,8 @@ static void update_animated_classes(extSVG *SVG)
    if (changed.empty()) return;
    SVG->PaintsDirty = true;
 
-   std::vector<KatanaOutput *> sheets;
-   collect_styles(SVG->StyleSource, sheets);
+   std::vector<CSSStyleSheet> sheets;
+   collect_styles(SVG, SVG->StyleSource, sheets);
    std::map<OBJECTID, XTag> updates;
    for (auto &[id, style] : SVG->LiveStyles) {
       std::vector<svgLiveStyle *> path;
@@ -209,7 +209,7 @@ static void update_animated_classes(extSVG *SVG)
       updates.emplace(id, std::move(*tag));
    }
    for (auto &[id, tag] : updates) SVG->LiveStyles.at(id).tag.Attribs = std::move(tag.Attribs);
-   for (auto sheet : sheets) katana_destroy_output(sheet);
+   for (const auto &sheet : sheets) katana_destroy_output(sheet.output);
 }
 
 // Gradient stops inherit from the definition tree. The consumer can use a different colour and opacity.

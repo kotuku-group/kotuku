@@ -25,16 +25,76 @@
 // trace settings from log depth, and prepares the evaluation context with schema registry and variable storage.
 
 XPathEvaluator::XPathEvaluator(extXQuery *Query, extXML *XML, const XPathNode *QueryRoot, CompiledXQuery *ParseContext)
-   : xml(XML), query_root(QueryRoot), parse_context(ParseContext), axis_evaluator(ParseContext, XML, arena)
+   : xml(XML), query_root(QueryRoot), parse_context(ParseContext),
+     axis_evaluator(ParseContext, XML, arena, &external_documents)
 {
    trace_xpath_enabled = GetResource(RES::LOG_DEPTH) >= 8;
    query = Query;
+   if (Query) {
+      for (auto id : Query->ExternalDocuments) {
+         if (XML and (id IS XML->UID)) continue;
+         auto lock = std::make_unique<kt::ScopedObjectLock<>>(id);
+         if (lock->granted() and ((lock->obj->classID() IS CLASSID::XML) or
+             (lock->obj->baseClassID() IS CLASSID::XML))) {
+            auto document = (extXML *)lock->obj;
+            document->getMap();
+            external_documents.push_back(document);
+            external_document_locks.push_back(std::move(lock));
+         }
+      }
+   }
    context.eval = this;
    context.xml = XML;
    context.expression_unsupported = &expression_unsupported;
    context.schema_registry = &xml::schema::registry();
    context.variables = &variable_storage;
    initialise_query_context(QueryRoot);
+}
+
+//********************************************************************************************************************
+
+void XPathEvaluator::fail_sandbox(CSTRING Message)
+{
+   if (not sandbox_error) sandbox_error = Message;
+   record_error(sandbox_error, true);
+}
+
+//********************************************************************************************************************
+
+bool XPathEvaluator::charge_sandbox_steps(size_t Steps)
+{
+   constexpr size_t max_steps = 10000;
+   if (not sandboxed()) return true;
+   if (sandbox_error) return false;
+   if (Steps <= max_steps - eval_steps) {
+      eval_steps += Steps;
+      return true;
+   }
+   fail_sandbox("Evaluation step limit exceeded in sandbox mode.");
+   return false;
+}
+
+bool XPathEvaluator::charge_sandbox_constructed_node()
+{
+   constexpr size_t max_constructed_nodes = 4096;
+   if (not sandboxed()) return true;
+   if (sandbox_error) return false;
+   if (++constructed_node_count <= max_constructed_nodes) return true;
+   fail_sandbox("Constructed node limit exceeded in sandbox mode.");
+   return false;
+}
+
+bool XPathEvaluator::reject_sandbox_imports()
+{
+   if (sandboxed()) {
+      for (auto prolog = context.prolog.get(); prolog; prolog = prolog->parent_prolog.get()) {
+         if (not prolog->module_imports.empty()) {
+            fail_sandbox("Module imports are disabled in sandbox mode.");
+            return true;
+         }
+      }
+   }
+   return false;
 }
 
 //********************************************************************************************************************
@@ -227,7 +287,13 @@ ERR XPathEvaluator::find_tag(const XPathNode &XPath, uint32_t CurrentPrefix)
 
    initialise_query_context(&XPath);
 
-   return evaluate_ast(&XPath, CurrentPrefix);
+   if (reject_sandbox_imports()) return ERR::Syntax;
+   auto error = evaluate_ast(&XPath, CurrentPrefix);
+   if (sandbox_error) {
+      parse_context->error_msg = sandbox_error;
+      return ERR::Syntax;
+   }
+   return error;
 }
 
 //********************************************************************************************************************
@@ -256,6 +322,8 @@ ERR XPathEvaluator::evaluate_xpath_expression(const XPathNode &XPath, XPathVal *
 
    initialise_query_context(&XPath);
 
+   if (reject_sandbox_imports()) return ERR::Syntax;
+
    const XPathNode *node = &XPath;
    if (node->type IS XQueryNodeType::EXPRESSION) {
       if (node->child_count() > 0) node = node->get_child(0);
@@ -263,6 +331,11 @@ ERR XPathEvaluator::evaluate_xpath_expression(const XPathNode &XPath, XPathVal *
    }
 
    *Result = std::move(evaluate_expression(node, CurrentPrefix));
+
+   if (sandbox_error) {
+      parse_context->error_msg = sandbox_error;
+      return ERR::Syntax;
+   }
 
    if (expression_unsupported) {
       if (parse_context->error_msg.empty()) parse_context->error_msg = "Unsupported XPath expression.";

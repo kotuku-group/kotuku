@@ -138,7 +138,7 @@ bool AxisEvaluator::is_reverse_axis(AxisType Axis) {
 //
 XTag * AxisEvaluator::find_parent(XTag *ReferenceNode)
 {
-   if ((!ReferenceNode) or (!xml)) return nullptr;
+   if (not ReferenceNode) return nullptr;
 
    auto parent_id = ReferenceNode->ParentID;
    if (parent_id IS 0) return nullptr;
@@ -158,10 +158,15 @@ XTag * AxisEvaluator::find_parent(XTag *ReferenceNode)
 
    if (auto *parent = resolve_in_document(xml)) return parent;
 
-   if (!state->XMLCache.empty()) {
-      for (auto &entry : state->XMLCache) {
-         auto *other_xml = entry.second;
-         if (auto *parent = resolve_in_document(other_xml)) return parent;
+   if (state) {
+      for (auto &[key, document] : state->XMLCache) {
+         if (auto parent = resolve_in_document(document)) return parent;
+      }
+   }
+
+   if (external_documents) {
+      for (auto document : *external_documents) {
+         if (auto parent = resolve_in_document(document)) return parent;
       }
    }
 
@@ -676,29 +681,6 @@ void AxisEvaluator::release_ancestor_path(AncestorPathView &View)
 }
 
 //********************************************************************************************************************
-// Generate a deterministic cache key for the relative document order of two nodes.
-
-uint64_t AxisEvaluator::make_document_order_key(XTag *Left, XTag *Right)
-{
-   if ((!Left) or (!Right)) return 0;
-
-   auto encode_node = [](XTag *Node) -> uint32_t {
-      // Lambda compresses a node pointer or identifier into a 32-bit hash for cache storage.
-      if (!Node) return 0;
-      if (!(Node->ID IS 0)) return uint32_t(Node->ID);
-
-      uintptr_t pointer_value = uintptr_t(Node);
-      std::string_view pointer_bytes((char *)&pointer_value, sizeof(pointer_value));
-      return kt::strhash(pointer_bytes);
-   };
-
-   uint32_t left_key = encode_node(Left);
-   uint32_t right_key = encode_node(Right);
-
-   return (uint64_t(left_key) << 32) | uint64_t(right_key);
-}
-
-//********************************************************************************************************************
 // Evaluate whether Node1 precedes Node2 in document order, handling synthetic nodes gracefully.
 
 bool AxisEvaluator::is_before_in_document_order(XTag *Node1, XTag *Node2) {
@@ -709,7 +691,7 @@ bool AxisEvaluator::is_before_in_document_order(XTag *Node1, XTag *Node2) {
       return Node1->ID < Node2->ID;
    }
 
-   uint64_t cache_key = make_document_order_key(Node1, Node2);
+   auto cache_key = std::pair(Node1, Node2);
    auto cached = document_order_cache.find(cache_key);
    if (!(cached IS document_order_cache.end())) return cached->second;
 
@@ -733,7 +715,9 @@ bool AxisEvaluator::is_before_in_document_order(XTag *Node1, XTag *Node2) {
          result = path1.size() < path2.size();
       }
       else if (index IS 0) {
-         result = path1[index]->ID < path2[index]->ID;
+         auto left = path1[index], right = path2[index];
+         if (left->ID IS right->ID) result = std::less<XTag *>{}(left, right);
+         else result = left->ID < right->ID;
       }
       else {
          XTag *parent = path1[index - 1];
@@ -762,7 +746,7 @@ bool AxisEvaluator::is_before_in_document_order(XTag *Node1, XTag *Node2) {
    release_ancestor_path(path2_view);
 
    document_order_cache[cache_key] = result;
-   document_order_cache[make_document_order_key(Node2, Node1)] = !result;
+   document_order_cache[{Node2, Node1}] = not result;
 
    return result;
 }

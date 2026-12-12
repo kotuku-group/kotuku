@@ -1,0 +1,342 @@
+-- $TIRI
+   include 'svg', 'vector', 'filter', 'display'
+   module display as mGfx
+
+function openSVG(Body:str, Keys:table, Root:str, Namespace:str):<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=128, pageHeight=96 })
+   local svg = obj.new('svg')
+   svg.target = scene
+   svg.statement = '<svg xmlns="http://www.w3.org/2000/svg" ' ..
+      (Namespace ?? 'xmlns:xvg="http://www.kotuku.dev/xmlns/svg"') .. ' ' ..
+      (Root ?? 'width="128" height="96"') .. '>' .. Body .. '</svg>'
+   if Keys then
+      for name, value in pairs(Keys) do check svg.acSetKey(name, value) end
+   end
+   check svg.init()
+   return scene, svg
+end
+
+function draw(Scene:obj):obj
+   local bmp = obj.new('bitmap', { width=128, height=96, bitsPerPixel=32, bkgd='255,255,255,255' })
+   check bmp.acClear()
+   Scene.bitmap = bmp
+   check Scene.acDraw()
+   return bmp
+end
+
+function assertPixel(Bitmap:obj, X:num, Y:num, Red:num, Green:num, Blue:num)
+   local pixel = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   assert((math.abs(pixel.red - Red) <= 1) and (math.abs(pixel.green - Green) <= 1) and
+      (math.abs(pixel.blue - Blue) <= 1),
+      f'Pixel {X},{Y}: expected {Red},{Green},{Blue}, got {pixel.red},{pixel.green},{pixel.blue}')
+end
+
+@Test function ArithmeticGeometryAndPaint()
+   local body = [[
+      <defs><filter id="transfer" color-interpolation-filters="sRGB">
+         <feGaussianBlur stdDeviation="{max((0, $blur))}"/>
+         <feComponentTransfer><feFuncR type="linear" slope="{$slope}"/></feComponentTransfer>
+      </filter></defs>
+      <rect x="{$pad + 1}" y="{abs(-1)}" width="{20 - 2 * $pad}" height="{40 div 4}"
+         fill="#ff0000" filter="url(#transfer)"/>
+      <circle cx="{20 + math:sin(math:pi() div 2) * 10}" cy="{math:sqrt(100)}"
+         r="{round(math:pow(2, 2))}" fill="#0000ff"/>
+      <polygon points="0,0 {20 idiv 2},0 {14 mod 11},10" transform="translate(40, {min((5, 6))})"
+         fill="#008000"/>
+      <path d="M 60 0 H {60 + math:cos(0) * 10} V 10 H 60 Z" fill="#800080"/>
+   ]]
+   for pad in values(array<int> { 1, 4 }) do
+      local scene <close>, svg <close> = openSVG(body, { blur='0', slope='0.5', pad=tostring(pad) })
+      local bmp <close> = draw(scene)
+      assertPixel(bmp, 3, 4, pad is 1 ? 128 : 255, pad is 1 ? 0 : 255, pad is 1 ? 0 : 255)
+      assertPixel(bmp, 8, 5, 128, 0, 0)
+      assertPixel(bmp, 30, 10, 0, 0, 255)
+      assertPixel(bmp, 44, 7, 0, 128, 0)
+      assertPixel(bmp, 65, 5, 128, 0, 128)
+   end
+end
+
+@Test function DocumentLetsAndCSS()
+   local scene <close>, svg <close> = openSVG([[
+      <xvg:let name="pad" expr="xvg:clamp($pad, 1, 8)"/>
+      <defs><xvg:let name="innerW" expr="20 - 2 * $pad"/></defs>
+      <xvg:let name="paint" expr="'#00ff00'"/>
+      <xvg:let name="unset" expr="()"/>
+      <xvg:let name="definedEmpty" expr="''"/>
+      <style>:root { --paint: env(--paint, red) } .painted { fill: var(--paint) }</style>
+      <rect class="painted" x="param(pad)" width="param(innerW)" height="10"
+         xvg:if="empty($unset) and not(empty($definedEmpty))"/>
+      <g><xvg:let name="paint" expr="'red'"/></g>
+      <rect x="20" width="{$innerW}" height="10" style="fill: env(--paint, red)"/>
+   ]], { pad='42', unset='incoming' })
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 7, 4, 255, 255, 255)
+   assertPixel(bmp, 9, 4, 0, 255, 0)
+   assertPixel(bmp, 13, 4, 255, 255, 255)
+   assertPixel(bmp, 22, 4, 0, 255, 0)
+end
+
+@Test function ScopedUseAndGradientDependencies()
+   local scene <close>, svg <close> = openSVG([[
+      <defs>
+         <linearGradient id="ramp">
+            <stop offset="0" stop-color="red"/>
+            <stop offset="{xvg:num('offset', 0) }" stop-color="red"/>
+            <stop offset="{xvg:num('offset', 0) }" stop-color="blue"/>
+            <stop offset="1" stop-color="blue"/>
+         </linearGradient>
+         <linearGradient id="conditional">
+            <stop offset="0" stop-color="blue"/>
+            <stop offset="0" stop-color="red" xvg:if="$show"/>
+            <stop offset="1" stop-color="red" xvg:if="$show"/>
+            <stop offset="1" stop-color="blue" xvg:if="not($show)"/>
+         </linearGradient>
+         <symbol id="tile" viewBox="0 0 20 20">
+            <rect width="{$tileWidth}" height="9" fill="url(#ramp)"/>
+            <rect y="10" width="20" height="9" fill="url(#conditional)"/>
+         </symbol>
+         <g id="wrapper">
+            <use href="#tile" width="20" height="20">
+               <xvg:param name="tileWidth" expr="$outerW - 1"/>
+               <xvg:param name="show" expr="if ($outerW > 15) then 'yes' else ()"/>
+               <param name="offset" value="{$edge}"/>
+            </use>
+         </g>
+      </defs>
+      <use href="#wrapper">
+         <xvg:param name="outerW" expr="xvg:num('base') + 3"/>
+         <xvg:param name="edge" expr="0.75"/>
+      </use>
+      <use href="#wrapper" x="30">
+         <xvg:param name="outerW" expr="xvg:num('base') - 3"/>
+         <xvg:param name="edge" expr="0.25"/>
+      </use>
+   ]], { base='16', show='outside' })
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 8, 4, 255, 0, 0)
+   assertPixel(bmp, 38, 4, 0, 0, 255)
+   assertPixel(bmp, 45, 4, 255, 255, 255)
+   assertPixel(bmp, 8, 14, 255, 0, 0)
+   assertPixel(bmp, 38, 14, 0, 0, 255)
+end
+
+@Test function ScopedImageParameters()
+   local path = 'temp:xvg_xquery_child.svg'
+   defer mSys.DeleteFile(path) end
+   io.writeAll(path, [[<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">
+      <rect width="param(w)" height="20" fill="param(paint) red"/>
+      <rect x="15" width="4" height="20" fill="param(cleared) blue"/>
+   </svg>]])
+   local scene <close>, svg <close> = openSVG([[
+      <defs><g id="icon">
+         <image href="temp:xvg_xquery_child.svg?w=1&amp;cleared=red" width="20" height="20">
+            <xvg:param name="w" expr="$size * 2"/>
+            <xvg:param name="paint" expr="'#00ff00'"/>
+            <xvg:param name="cleared" expr="()"/>
+         </image>
+      </g></defs>
+      <use href="#icon"><xvg:param name="size" expr="6"/></use>
+   ]])
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 10, 5, 0, 255, 0)
+   assertPixel(bmp, 14, 5, 255, 255, 255)
+   assertPixel(bmp, 16, 5, 0, 0, 255)
+end
+
+@Test function InstanceAndFilterParametersCoexist()
+   local scene <close>, svg <close> = openSVG([[
+      <defs>
+         <filter id="cells">
+            <xvg:feCellular mode="cell" cellSize="{xvg:num('cells', 8)}">
+               <xvg:param target="smoothness" in="SourceAlpha" min="0" max="0.5"/>
+            </xvg:feCellular>
+         </filter>
+         <g id="piece"><rect width="{$size}" height="10" filter="url(#cells)"/></g>
+      </defs>
+      <use href="#piece"><xvg:param name="size" expr="9"/></use>
+   ]])
+   local _, filter = check scene.mtFindDef('cells')
+   assert(filter.effectXML.find('<xvg:param target="smoothness"', 0, true) != nil,
+      'Filter parameter maps must survive XVG template processing')
+   assert(svg.viewport.child.child.child.width is 9, 'The neighbouring use parameter must set rectangle width')
+end
+
+@Test function ParameterTypesHelpersAndViewSize()
+   local scene <close>, svg <close> = openSVG([[
+      <text id="types" content-value="{
+         string-join((string($integer + $decimal + $fraction), $code, $hex, $units, $word), '|')
+      }"/>
+      <text id="helpers" content-value="{
+         string-join((xvg:str('spaced'), xvg:param('missing', 'fallback'), xvg:num('units', 6),
+            string(xvg:defined('empty')), string(xvg:defined('missing')), xvg:param('empty', 'fallback'),
+            xvg:fmt(xvg:lerp(0, 3, 0.5), 3), xvg:deg(xvg:rad(90)), xvg:fmt(xvg:clamp(5, 3, 1))), '|')
+      }"/>
+      <text id="view" content-value="{$xvg:viewWidth}x{$xvg:viewHeight}"/>
+   ]], { integer='42', decimal='-3.5', fraction='0.25', code='007', hex='#ff0000', units='10px', word='on',
+      spaced=' +3e0 ', empty='' }, 'viewBox="0 0 64 48"')
+   assert(obj.find('types').string is '38.75|007|#ff0000|10px|on', obj.find('types').string)
+   assert(obj.find('helpers').string is ' +3e0 |fallback|6|true|false||1.500|90|3', obj.find('helpers').string)
+   assert(obj.find('view').string is '64x48', obj.find('view').string)
+
+   local fixed_scene <close>, fixed_svg <close> = openSVG(
+      '<text id="fixed" content-value="{$xvg:viewWidth}x{$xvg:viewHeight}"/>')
+   assert(obj.find('fixed').string is '128x96', obj.find('fixed').string)
+end
+
+@Test function TemplatesPreserveLiteralsAndOmitFailures()
+   local scene <close>, svg <close> = openSVG([=[
+      <text id="avt" content-value="{{start}} {map { 'k': 'it''s }' }?k} {(: outer (: } :) :) 2} {$suffix}"/>
+      <text id="escaped" content-value="{&quot;a&quot;&quot;b&quot;}"/>
+      <text id="recursive" content-value="{$raw}"/>
+      <text id="mixed" content-value="A{$missing}B"/>
+      <text id="single" content-value="  {$missing} ">fallback</text>
+      <text id="definedEmpty" content-value="{''}">fallback</text>
+      <text id="cssLiteral" style="content-value: '{1 + 1}'"/>
+      <text id="open" content-value="{1">fallback</text>
+      <text id="close" content-value="1}">fallback</text>
+      <text id="empty" content-value="{   }">fallback</text>
+      <text id="nan" content-value="{0 div 0}">fallback</text>
+      <text id="inf" content-value="{1 div 0}">fallback</text>
+      <text id="syntax" content-value="{1 + }">fallback</text>
+      <defs><g id="raw{2}"><rect width="10" height="10" fill="blue"/></g></defs>
+      <use href="#raw{{2}}"/>
+   ]=], { raw='{1 + 1}' })
+   assert(obj.find('avt').string is "{start} it's } 2 ", obj.find('avt').string)
+   assert(obj.find('escaped').string is 'a"b', obj.find('escaped').string)
+   assert(obj.find('recursive').string is '{1 + 1}', obj.find('recursive').string)
+   assert(obj.find('mixed').string is 'AB', obj.find('mixed').string)
+   assert((obj.find('definedEmpty').string ?? '') is '', 'A defined empty result must clear content')
+   assert(obj.find('cssLiteral').string.find('{1 + 1}') != nil, 'CSS values must retain literal braces')
+   for id in values(array<str> { 'single', 'open', 'close', 'empty', 'nan', 'inf', 'syntax' }) do
+      assert(obj.find(id).string is 'fallback', f'{id} must use the initial content')
+   end
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 5, 5, 0, 0, 255)
+
+   local plain_scene <close>, plain_svg <close> = openSVG(
+      '<text id="plain" content-value="{1 + 1}"/>', nil, nil, 'xmlns:xvg="urn:some-other-namespace"')
+   assert(obj.find('plain').string is '{1 + 1}', obj.find('plain').string)
+end
+
+@Test function ConditionsAndSwitch()
+   local scene <close>, svg <close> = openSVG([[
+      <g ex:if="$score > 5 and $mode = 'draw'"><rect width="10" height="10" fill="red"/></g>
+      <g ex:if="0"><rect x="12" width="10" height="10" fill="red"/></g>
+      <g ex:if="''"><rect x="24" width="10" height="10" fill="red"/></g>
+      <g ex:if="($missing, false())[1]"><rect x="60" width="10" height="10" fill="red"/></g>
+      <g ex:if="($missing, 0)[1]"><rect x="72" width="10" height="10" fill="red"/></g>
+      <g ex:if="($missing, '')[1]"><rect x="84" width="10" height="10" fill="red"/></g>
+      <g ex:if="($missing, true())[1]"><rect x="96" width="10" height="10" fill="blue"/></g>
+      <switch>
+         <rect x="36" width="10" height="10" fill="red" ex:if="()"/>
+         <rect x="36" width="10" height="10" fill="blue" ex:if="3"
+            requiredExtensions="http://www.kotuku.dev/TR/Kotuku/1.0"/>
+         <rect x="36" width="10" height="10" fill="green"/>
+      </switch>
+      <switch>
+         <rect x="48" width="10" height="10" fill="red" ex:if="false()"/>
+         <rect x="48" width="10" height="10" fill="green"/>
+      </switch>
+   ]], { score='6', mode='draw' }, nil, 'xmlns:ex="http://www.kotuku.dev/namespaces/kotuku"')
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 5, 5, 255, 0, 0)
+   assertPixel(bmp, 17, 5, 255, 255, 255)
+   assertPixel(bmp, 29, 5, 255, 255, 255)
+   assertPixel(bmp, 41, 5, 0, 0, 255)
+   assertPixel(bmp, 53, 5, 0, 128, 0)
+   assertPixel(bmp, 65, 5, 255, 255, 255)
+   assertPixel(bmp, 77, 5, 255, 255, 255)
+   assertPixel(bmp, 89, 5, 255, 255, 255)
+   assertPixel(bmp, 101, 5, 0, 0, 255)
+end
+
+@Test function ParseSymbolAndParameterNames()
+   local scene <close>, svg <close> = openSVG([[
+      <xvg:let name="w" expr="$base + 1"/>
+      <defs>
+         <symbol id="tile">
+            <rect width="{let $localW := $w return $localW + xvg:num('--extra', 0)}"
+               height="10" fill="red" xvg:if="$mode = 'on' and $base &lt;100 and $flag = '1'"/>
+            <rect width="5" height="10" fill="blue" xvg:if="$mode = 'off'"/>
+         </symbol>
+         <g id="outer"><use href="#tile"><xvg:param name="other" expr="$scoped"/></use></g>
+      </defs>
+   ]], { base='10', mode='on', flag='1' })
+   local names = ''
+   for name in values(svg.paramNames) do names ..= name .. ' ' end
+   assert(names is 'base extra flag mode scoped ', f'Unexpected parameter dependencies: {names}')
+
+   local first = scene.new('VectorViewport', { width=50, height=10 })
+   check svg.mtParseSymbol('tile', first)
+   assert(first.child.width is 11 and first.child.fill is 'red', 'First symbol must use incoming parameters')
+
+   check svg.acSetKey('base', '20')
+   local second = scene.new('VectorViewport', { width=50, height=10 })
+   check svg.mtParseSymbol('tile', second)
+   assert(second.child.width is 21, 'Later SetKey must recompute the document let')
+
+   check svg.acSetKey('mode', 'off')
+   local third = scene.new('VectorViewport', { width=50, height=10 })
+   check svg.mtParseSymbol('tile', third)
+   assert(third.child.fill is 'blue', 'Later SetKey must re-evaluate conditions')
+   assert(first.child.width is 11 and first.child.fill is 'red', 'Earlier instances must retain their results')
+end
+
+-- A let that reads its own name accepts a client value, so it is listed.  Any other let is computed by the document
+-- alone, so it is not listed and SetKey() has no effect on it.
+
+@Test function LetNamesListedOnlyAsInputs()
+   local body = [[
+      <xvg:let name="reading" expr="xvg:num('reading', 30)"/>
+      <xvg:let name="ratio" expr="$reading div 50"/>
+      <xvg:let name="margin" expr="2"/>
+      <xvg:let name="margin" expr="xvg:clamp($margin, 0, 10)"/>
+      <text id="ratioLabel" content-value="{$ratio},{$margin}">fallback</text>
+   ]]
+   local scene <close>, svg <close> = openSVG(body, { reading='40', ratio='0.1', margin='20' })
+   local names = ''
+   for name in values(svg.paramNames) do names ..= name .. ' ' end
+   assert(names is 'margin reading ', f'Only self-reading lets may be listed, got: {names}')
+   local label = obj.find('ratioLabel').string
+   assert(label is '0.8,10', f'Computed lets must ignore SetKey(), got: {label}')
+end
+
+@Test function SandboxedSVGExpressions()
+   local scene <close>, svg <close> = openSVG([[
+      <xvg:let name="outside" expr="doc('string:&lt;outside/&gt;')"/>
+      <xvg:let name="external" expr="import module namespace ext = 'urn:ext' at 'temp:external.xq'; 1"/>
+      <text id="read" content-value="{unparsed-text('temp:xvg_xquery_missing.txt')}">fallback</text>
+      <text id="range" content-value="{for $i in 1 to 1000000 return $i}">fallback</text>
+      <rect width="10" height="10" fill="red" xvg:if="exists($outside) or exists($external)"/>
+      <rect width="10" height="10" fill="red" xvg:if="doc('string:&lt;outside/&gt;')"/>
+   ]])
+   assert(obj.find('read').string is 'fallback', 'An external read must invalidate the template')
+   assert(obj.find('range').string is 'fallback', 'A large range must invalidate the template')
+   assert(not svg.viewport.child.next.next, 'Sandboxed conditions must suppress both rectangles')
+end
+
+@Test function SharedGradientParameters()
+   local scene <close>, svg <close> = openSVG([[
+      <xvg:prolog>
+         declare function local:edge($factor) { $factor * $offset };
+         declare function local:position() { local:edge(xvg:num('scale', 1)) };
+      </xvg:prolog>
+      <defs>
+         <linearGradient id="shared">
+            <stop offset="0" stop-color="red"/>
+            <stop offset="{local:position()}" stop-color="red"/>
+            <stop offset="{local:position()}" stop-color="blue"/>
+            <stop offset="1" stop-color="blue"/>
+         </linearGradient>
+         <rect id="bar" width="20" height="10" fill="url(#shared)"/>
+      </defs>
+      <use href="#bar"><xvg:param name="offset" expr="0.75"/></use>
+      <use href="#bar" x="30"><xvg:param name="offset" expr="0.25"/></use>
+   ]], { offset='0.5' })
+   local names = ''
+   for name in values(svg.paramNames) do names ..= name .. ' ' end
+   assert(names is 'offset scale ', f'Unexpected shared parameter names {names}')
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 8, 4, 255, 0, 0)
+   assertPixel(bmp, 38, 4, 0, 0, 255)
+end

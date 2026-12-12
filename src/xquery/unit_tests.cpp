@@ -744,6 +744,10 @@ static void test_registered_function_qname_normalisation()
          test_assert(context.names[0] IS "Q{urn:test}double", "Registered function prefix callback name",
             "Callback should receive the canonical expanded QName");
       }
+
+      ok = evaluate_query_text(query, "ext:double(21)", result);
+      test_assert(ok and (result.to_number() IS 42.0), "Registered function without namespace declaration",
+         "A registered lexical QName should resolve without a prolog");
    }
 
    {
@@ -891,6 +895,66 @@ static void test_prolog_in_xpath()
 
 //********************************************************************************************************************
 
+static ERR resolve_dataset_test_variable(objXQuery *, std::string_view Name, XPathValue *Result, APTR Meta)
+{
+   auto documents = (objXML **)Meta;
+   if (Name IS "first") Result->node_set.push_back(&documents[0]->Tags.front());
+   else if (Name IS "second") Result->node_set.push_back(&documents[1]->Tags.front());
+   else return ERR::Search;
+   Result->Type = XPVT::NodeSet;
+   return ERR::Okay;
+}
+
+static void test_registered_documents()
+{
+   objXML::create first = { fl::Statement("<sales><region id='A'/><region id='B'/></sales>") };
+   objXML::create second = { fl::Statement("<sales><region id='C'/><region id='D'/></sales>") };
+   if (not first.ok() or not second.ok()) {
+      test_assert(false, "Create external documents", "Failed to initialise XML test datasets");
+      return;
+   }
+
+   objXML *documents[] = { *first, *second };
+   objXQuery::create object = { fl::Statement("()") };
+   if (not object.ok()) {
+      test_assert(false, "Create XQuery", "Failed to initialise the test expression");
+      return;
+   }
+   auto &query = *(extXQuery *)*object;
+   for (auto document : documents) {
+      test_assert(query.registerDocument(document) IS ERR::Okay,
+         "Register a document", "Registration must accept XML documents");
+   }
+
+   constexpr auto statement =
+      "string-join(("
+      "name($first//region[1]/..),"
+      "name($second//region[2]/parent::sales),"
+      "name($first//region[1]/ancestor::sales),"
+      "name(root($second//region[1])),"
+      "string($first//region[1]/following-sibling::region/@id),"
+      "string($second//region[2]/preceding-sibling::region/@id),"
+      "string($first/sales/region[2]/@id),"
+      "string-join(($first//region | $second//region)/@id, '')"
+      "), '|')";
+   auto callback = C_FUNCTION(resolve_dataset_test_variable, documents);
+   if (not compile_query_for_test(query, statement, callback)) {
+      test_assert(false, "Compile external axes", query.ErrorMsg.c_str());
+      return;
+   }
+
+   XPathEvaluator evaluator(&query, nullptr, query.ParseResult.expression.get(), &query.ParseResult);
+   evaluator.eval_flags = XEF::SANDBOX;
+   XPathVal result;
+   auto error = evaluator.evaluate_xpath_expression(*query.ParseResult.expression, &result);
+   auto text = result.to_string();
+   const bool ordered = text.ends_with("ABCD") or text.ends_with("CDAB");
+   test_assert((error IS ERR::Okay) and text.starts_with("sales|sales|sales|sales|B|C|B|") and ordered,
+      "External XML axes and document order", text.c_str());
+}
+
+//********************************************************************************************************************
+
 static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
    kt::Log log("XQueryTests");
@@ -911,6 +975,7 @@ static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
       test_parser_operator_cache_population();
       test_parser_map_array_lookup_nodes();
       test_prolog_api();
+      test_registered_documents();
       test_prolog_in_xpath();
       test_resolve_variable_callback();
       test_registered_function_qname_normalisation();

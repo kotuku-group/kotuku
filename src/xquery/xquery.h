@@ -38,6 +38,7 @@ enum class BinaryOperationKind {
    SUB,
    MUL,
    DIV,
+   IDIV,
    MOD,
    RANGE,
    UNKNOWN
@@ -150,6 +151,7 @@ enum class XPathTokenType {
    MINUS,             // -
    MULTIPLY,          // * (when not wildcard)
    DIVIDE,            // div
+   INTEGER_DIVIDE,    // idiv
    MODULO,            // mod
 
    // Axis specifiers
@@ -433,6 +435,7 @@ struct XPathTypeswitchCaseInfo {
 struct XPathNode {
    XQueryNodeType type;
    std::string value;
+   std::string positional_variable;
    std::vector<std::unique_ptr<XPathNode>> children;
    std::optional<XPathConstructorInfo> constructor_info;
    std::vector<XPathAttributeValuePart> attribute_value_parts;
@@ -978,7 +981,7 @@ class XPathParser {
    public:
    XPathParser() : current_token(0) {}
 
-   CompiledXQuery parse(TokenBlock TokenList);
+   CompiledXQuery parse(TokenBlock TokenList, const std::shared_ptr<XQueryProlog> &BaseProlog = {});
 
    // Error handling
 
@@ -1012,6 +1015,9 @@ public:
    FUNCTION ResolveVariable;
    CompiledXQuery ParseResult; // Result of parsing the query.
    std::shared_ptr<XQueryModuleCache> ModuleCache; // Strong reference; ParseResult.module_cache is weak to break cycles
+   std::shared_ptr<XQueryProlog> SharedProlog;
+   OBJECTID PrologID = 0;
+   std::vector<OBJECTID> ExternalDocuments;
    XPathVal Result; // Result of the last execution.
    std::vector<std::unique_ptr<XTag>> ConstructedNodes; // Keeps constructed-node results alive after evaluation.
    kt::vector<std::string> ListVariables; // List of variable names.
@@ -1054,6 +1060,8 @@ struct TransparentStringEqual {
 
 struct XQueryProlog {
    XQueryProlog();
+
+   std::shared_ptr<XQueryProlog> parent_prolog;
 
    struct CopyNamespaces {
       bool preserve = true;
@@ -1109,6 +1117,8 @@ struct XQueryProlog {
    [[nodiscard]] ExportValidationResult validate_library_exports_detailed() const;
    [[nodiscard]] const XQueryFunction * find_function(std::string_view qname, size_t arity) const;
    [[nodiscard]] const XQueryVariable * find_variable(std::string_view qname) const;
+   [[nodiscard]] const XQueryProlog * find_import_owner(uint32_t NamespaceHash, std::string &URI) const;
+   [[nodiscard]] const std::string * find_namespace_uri(std::string_view Prefix) const;
    [[nodiscard]] uint32_t resolve_prefix(std::string_view prefix, const extXML *document) const;
    [[nodiscard]] std::string normalise_function_qname(std::string_view qname, const XPathNode *document = nullptr) const;
    void bind_module_cache(std::shared_ptr<XQueryModuleCache> cache);
@@ -1277,6 +1287,7 @@ class AxisEvaluator {
    CompiledXQuery *state;
    extXML *xml;
    XPathArena & arena;
+   const std::vector<extXML *> *external_documents;
    std::vector<std::unique_ptr<XTag>> namespace_node_storage;
    bool id_cache_built = false;
 
@@ -1288,7 +1299,7 @@ class AxisEvaluator {
 
    ankerl::unordered_dense::map<XTag *, NODES *> ancestor_path_cache;
    std::vector<std::unique_ptr<NODES>> ancestor_path_storage;
-   ankerl::unordered_dense::map<uint64_t, bool> document_order_cache;
+   ankerl::unordered_dense::map<std::pair<XTag *, XTag *>, bool> document_order_cache;
 
    // Optimized namespace handling data structures
    struct NamespaceDeclaration {
@@ -1334,15 +1345,15 @@ class AxisEvaluator {
    void sort_document_order(NODES &Nodes);
    AncestorPathView build_ancestor_path(XTag *Node);
    void release_ancestor_path(AncestorPathView &View);
-   uint64_t make_document_order_key(XTag *Left, XTag *Right);
 
    // Helper methods for tag lookup
    void build_id_cache();
    XTag * find_parent(XTag *ReferenceNode);
 
    public:
-   explicit AxisEvaluator(CompiledXQuery *State, extXML *XML, XPathArena &Arena)
-      : state(State), xml(XML), arena(Arena) {}
+   explicit AxisEvaluator(CompiledXQuery *State, extXML *XML, XPathArena &Arena,
+      const std::vector<extXML *> *ExternalDocuments = nullptr)
+      : state(State), xml(XML), arena(Arena), external_documents(ExternalDocuments) {}
 
    // Main evaluation method
    void evaluate_axis(AxisType Axis, XTag *ContextNode, NODES &Output);
@@ -1408,10 +1419,18 @@ class XPathEvaluator : public XPathErrorReporter {
    XTag * absolute_root_node = nullptr;
    XPathContext context;
    XPathArena arena;
+   std::vector<std::unique_ptr<kt::ScopedObjectLock<>>> external_document_locks;
+   std::vector<extXML *> external_documents;
    AxisEvaluator axis_evaluator;
    bool expression_unsupported = false;
    bool trace_xpath_enabled = false;
    bool construction_preserve_mode = false;
+
+   XEF eval_flags = XEF::NIL;
+   size_t eval_steps = 0;
+   size_t constructed_node_count = 0;
+   uint32_t eval_depth = 0;
+   CSTRING sandbox_error = nullptr;
 
    // Variable storage owned by the evaluator
    ankerl::unordered_dense::map<std::string, XPathVal> variable_storage;
@@ -1477,7 +1496,7 @@ class XPathEvaluator : public XPathErrorReporter {
    std::optional<uint32_t> resolve_constructor_prefix(const ConstructorNamespaceScope &Scope,
       std::string_view Prefix) const;
    uint32_t register_constructor_namespace(const std::string &URI) const;
-   XTag clone_node_subtree(const XTag &Source, int ParentID);
+   std::optional<XTag> clone_node_subtree(const XTag &Source, int ParentID);
    bool append_constructor_sequence(XTag &Parent, const XPathVal &Value,
       uint32_t CurrentPrefix, const ConstructorNamespaceScope &Scope, bool PreserveConstruction);
    std::optional<std::string> evaluate_attribute_value_template(const XPathConstructorAttribute &Attribute,
@@ -1569,6 +1588,12 @@ class XPathEvaluator : public XPathErrorReporter {
 
    std::string build_ast_signature(const XPathNode *Node) const;
 
+   bool sandboxed() const { return (eval_flags & XEF::SANDBOX) != XEF::NIL; }
+   void fail_sandbox(CSTRING Message);
+   bool charge_sandbox_steps(size_t Steps);
+   bool charge_sandbox_constructed_node();
+   bool reject_sandbox_imports();
+
    void record_error(std::string_view Message, bool Force = false) override;
    void record_error(std::string_view Message, const XPathNode *Node, bool Force = false) override;
    std::optional<XPathVal> resolve_user_defined_function(std::string_view FunctionName,
@@ -1622,6 +1647,7 @@ struct SequenceEntry {
 struct ForBindingDefinition {
    std::string name;
    const XPathNode * sequence = nullptr;
+   std::string positional_name;
 };
 
 struct QuantifiedBindingDefinition {

@@ -33,6 +33,22 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+-- A shared import remains available alongside the receiving query's declarations.
+
+@Test function SharedImportsWithLocalDeclarations()
+   local parent <close> = obj.new('xquery', { statement=[[
+      import module namespace math = "http://example.com/math" at "modules/math_utils.xq";
+      ()
+   ]], path=glScriptFolder })
+   local query <close> = obj.new('xquery', { prolog=parent, path=glScriptFolder, statement=[[
+      declare variable $n := 5;
+      concat(math:square($n), ' ', $math:pi)
+   ]] })
+   check query.mtEvaluate(nil, 0, 0)
+   assert(query.resultString is '25 3.14159', query.resultString)
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Return multiple results from more than one function
 
 @Test function MultipleFunctions()

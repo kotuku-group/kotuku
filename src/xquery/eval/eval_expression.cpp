@@ -265,6 +265,32 @@ static XPathVal clone_xpath_value(const XPathValue &Source)
 }
 
 //********************************************************************************************************************
+
+size_t for_sequence_length(const XPathVal &Value)
+{
+   if (Value.Type != XPVT::NodeSet) return 1;
+   auto length = std::max({Value.node_set.size(), Value.node_set_attributes.size(),
+      Value.node_set_string_values.size(), Value.node_set_composite_values.size()});
+   if ((length IS 0) and Value.node_set_string_override) return 1;
+   return length;
+}
+
+XPathVal for_sequence_item(const XPathVal &Value, size_t Index)
+{
+   if (Value.Type != XPVT::NodeSet) return Value;
+   const auto item = Index < Value.node_set_composite_values.size() ? Value.node_set_composite_values[Index] : nullptr;
+   if (item and ((item->Type IS XPVT::Map) or (item->Type IS XPVT::Array))) {
+      return clone_xpath_value(*item);
+   }
+   auto node = Index < Value.node_set.size() ? Value.node_set[Index] : nullptr;
+   auto attribute = Index < Value.node_set_attributes.size() ? Value.node_set_attributes[Index] : nullptr;
+   auto result = xpath_nodeset_singleton(node, attribute, node_set_string_value(Value, Index));
+   if (item) result.node_set_composite_values.push_back(item);
+   return result;
+}
+
+
+//********************************************************************************************************************
 // Invokes the late-bound variable resolver callback and caches both hit and miss outcomes for the current evaluation.
 
 static ERR resolve_variable_callback(XPathEvaluator &Evaluator, std::string_view Name,
@@ -714,24 +740,12 @@ static void append_value_to_sequence(const XPathVal &Value, std::vector<Sequence
    int &NextConstructedNodeId, std::vector<std::unique_ptr<XTag>> &ConstructedNodes)
 {
    if (Value.Type IS XPVT::NodeSet) {
-      bool use_override = Value.node_set_string_override.has_value() and Value.node_set_string_values.empty();
-      for (size_t index = 0; index < Value.node_set.size(); ++index) {
-         XTag *node = Value.node_set[index];
-         if (not node) continue;
-
-         const XMLAttrib *attribute = nullptr;
-         if (index < Value.node_set_attributes.size()) attribute = Value.node_set_attributes[index];
-
-         std::string item_string;
-         if (index < Value.node_set_string_values.size()) item_string = Value.node_set_string_values[index];
-         else if (use_override) item_string = *Value.node_set_string_override;
-         else if (attribute) item_string = attribute->Value;
-         else item_string = XPathVal::node_string_value(node);
-
+      const auto length = for_sequence_length(Value);
+      for (size_t index = 0; index < length; ++index) {
          SequenceEntry entry;
-         entry.node = node;
-         entry.attribute = attribute;
-         entry.string_value = std::move(item_string);
+         entry.node = index < Value.node_set.size() ? Value.node_set[index] : nullptr;
+         entry.attribute = index < Value.node_set_attributes.size() ? Value.node_set_attributes[index] : nullptr;
+         entry.string_value = nodeset_item_string(Value, index);
          if (index < Value.node_set_composite_values.size()) {
             entry.composite_value = Value.node_set_composite_values[index];
          }
@@ -755,9 +769,8 @@ static void append_value_to_sequence(const XPathVal &Value, std::vector<Sequence
    entry.node = root;
    entry.attribute = nullptr;
    entry.string_value = std::move(text);
-   if ((Value.Type IS XPVT::Map) or (Value.Type IS XPVT::Array)) {
-      entry.composite_value = std::make_shared<XPathValue>(Value);
-   }
+   // Keep the original item type alongside its text representation.
+   entry.composite_value = std::make_shared<XPathValue>(Value);
    Entries.push_back(std::move(entry));
 }
 
@@ -788,6 +801,7 @@ static BinaryOperationKind map_binary_operation(std::string_view Op)
    if (Op IS "-") return BinaryOperationKind::SUB;
    if (Op IS "*") return BinaryOperationKind::MUL;
    if (Op IS "div") return BinaryOperationKind::DIV;
+   if (Op IS "idiv") return BinaryOperationKind::IDIV;
    if (Op IS "mod") return BinaryOperationKind::MOD;
    if (Op IS "to") return BinaryOperationKind::RANGE;
    return BinaryOperationKind::UNKNOWN;
@@ -827,52 +841,57 @@ static void append_operation_chain_operand(const XPathNode *Node, BinaryOperatio
 }
 
 //********************************************************************************************************************
-// Appends items from an iteration value to combined node-set containers, handling both node-sets and scalars.
+// Keep the parallel sequence fields aligned across both simple for expressions and FLWOR pipelines.
 
-static bool append_iteration_value_helper(const XPathVal &IterationValue, NODES &CombinedNodes,
-   std::vector<const XMLAttrib *> &CombinedAttributes, std::vector<std::string> &CombinedStrings,
-   std::optional<std::string> &CombinedOverride)
+void append_for_result(XPathVal &Result, const XPathVal &Value)
 {
-   if (IterationValue.Type IS XPVT::NodeSet) {
-      size_t length = IterationValue.node_set.size();
-      if (length < IterationValue.node_set_attributes.size()) length = IterationValue.node_set_attributes.size();
-      if (length < IterationValue.node_set_string_values.size()) length = IterationValue.node_set_string_values.size();
-      if ((length IS 0) and IterationValue.node_set_string_override.has_value()) length = 1;
+   const auto length = for_sequence_length(Value);
+   if (not length) return;
 
-      for (size_t node_index = 0; node_index < length; ++node_index) {
-         XTag *node = node_index < IterationValue.node_set.size() ? IterationValue.node_set[node_index] : nullptr;
-         CombinedNodes.push_back(node);
-
-         const XMLAttrib *attribute = nullptr;
-         if (node_index < IterationValue.node_set_attributes.size()) attribute = IterationValue.node_set_attributes[node_index];
-         CombinedAttributes.push_back(attribute);
-
-         std::string node_string;
-         bool use_override = IterationValue.node_set_string_override.has_value() and IterationValue.node_set_string_values.empty() and (node_index IS 0);
-         if (node_index < IterationValue.node_set_string_values.size()) node_string = IterationValue.node_set_string_values[node_index];
-         else if (use_override) node_string = *IterationValue.node_set_string_override;
-         else if (attribute) node_string = attribute->Value;
-         else if (node) node_string = XPathVal::node_string_value(node);
-
-         CombinedStrings.push_back(node_string);
-         if (not CombinedOverride.has_value()) CombinedOverride = node_string;
+   // A singleton atomic result still needs its type when used as an arithmetic operand.
+   if (Result.node_set.empty() and (length IS 1)) {
+      if (Value.has_schema_info()) Result.set_schema_type(Value.schema_type_info);
+      else if (Value.Type != XPVT::NodeSet) {
+         Result.set_schema_type(xml::schema::registry().find_descriptor(Value.get_schema_type()));
       }
-
-      if (IterationValue.node_set_string_override.has_value() and IterationValue.node_set_string_values.empty()) {
-         if (not CombinedOverride.has_value()) CombinedOverride = IterationValue.node_set_string_override;
-      }
-
-      return true;
    }
+   else if (Result.has_schema_info()) Result.set_schema_type(nullptr);
 
-   if (IterationValue.is_empty()) return true;
+   for (size_t i = 0; i < length; ++i) {
+      Result.node_set.push_back(i < Value.node_set.size() ? Value.node_set[i] : nullptr);
+      auto attribute = i < Value.node_set_attributes.size() ? Value.node_set_attributes[i] : nullptr;
+      Result.node_set_attributes.push_back(attribute);
 
-   std::string atomic_string = IterationValue.to_string();
-   CombinedNodes.push_back(nullptr);
-   CombinedAttributes.push_back(nullptr);
-   CombinedStrings.push_back(atomic_string);
-   if (not CombinedOverride.has_value()) CombinedOverride = atomic_string;
-   return true;
+      std::shared_ptr<XPathValue> composite;
+      if (Value.Type != XPVT::NodeSet) composite = std::make_shared<XPathValue>(Value);
+      else if (i < Value.node_set_composite_values.size()) composite = Value.node_set_composite_values[i];
+
+      const bool function_item = composite and ((composite->Type IS XPVT::Map) or (composite->Type IS XPVT::Array));
+      if (composite) {
+         Result.node_set_composite_values.resize(Result.node_set.size());
+         Result.node_set_composite_values.back() = std::move(composite);
+      }
+      if (function_item) Result.node_set_string_values.emplace_back();
+      else if (Value.Type IS XPVT::NodeSet) Result.node_set_string_values.push_back(nodeset_item_string(Value, i));
+      else Result.node_set_string_values.push_back(Value.to_string());
+   }
+}
+
+//********************************************************************************************************************
+// Return a single map or array in its native form so it can be passed directly to map:* and array:* functions.
+
+XPathVal finish_for_result(XPathVal Result)
+{
+   auto &composites = Result.node_set_composite_values;
+   if (not composites.empty()) {
+      if (Result.node_set.size() IS 1) {
+         const auto &item = *composites.front();
+         if ((item.Type IS XPVT::Map) or (item.Type IS XPVT::Array)) return clone_xpath_value(item);
+      }
+      composites.resize(Result.node_set.size());
+   }
+   if (not Result.node_set.empty()) Result.node_set_string_override = Result.node_set_string_values.front();
+   return Result;
 }
 
 //********************************************************************************************************************
@@ -880,14 +899,12 @@ static bool append_iteration_value_helper(const XPathVal &IterationValue, NODES 
 
 static bool evaluate_for_bindings_recursive(XPathEvaluator &Self, XPathContext &Context,
    const std::vector<ForBindingDefinition> &Bindings, size_t BindingIndex,
-   const XPathNode *ReturnNode, uint32_t CurrentPrefix, NODES &CombinedNodes,
-   std::vector<const XMLAttrib *> &CombinedAttributes, std::vector<std::string> &CombinedStrings,
-   std::optional<std::string> &CombinedOverride, bool &ExpressionUnsupported)
+   const XPathNode *ReturnNode, uint32_t CurrentPrefix, XPathVal &Result, bool &ExpressionUnsupported)
 {
    if (BindingIndex >= Bindings.size()) {
       auto iteration_value = Self.evaluate_expression(ReturnNode, CurrentPrefix);
       if (ExpressionUnsupported) return false;
-      if (not append_iteration_value_helper(iteration_value, CombinedNodes, CombinedAttributes, CombinedStrings, CombinedOverride)) return false;
+      append_for_result(Result, iteration_value);
       return true;
    }
 
@@ -902,44 +919,23 @@ static bool evaluate_for_bindings_recursive(XPathEvaluator &Self, XPathContext &
    auto sequence_value = Self.evaluate_expression(binding.sequence, CurrentPrefix);
    if (ExpressionUnsupported) return false;
 
-   if (sequence_value.Type != XPVT::NodeSet) {
-      ExpressionUnsupported = true;
-      return false;
-   }
-
-   size_t sequence_size = sequence_value.node_set.size();
-
-   if (sequence_size IS 0) return true;
+   auto sequence_size = for_sequence_length(sequence_value);
+   if (not Self.charge_sandbox_steps(sequence_size)) return false;
 
    for (size_t index = 0; index < sequence_size; ++index) {
-      XTag *item_node = sequence_value.node_set[index];
-      const XMLAttrib *item_attribute = nullptr;
-      if (index < sequence_value.node_set_attributes.size()) {
-         item_attribute = sequence_value.node_set_attributes[index];
-      }
-
-      XPathVal bound_value;
-      bound_value.Type = XPVT::NodeSet;
-      bound_value.preserve_node_order = false;
-      bound_value.node_set.push_back(item_node);
-      bound_value.node_set_attributes.push_back(item_attribute);
-
-      std::string item_string;
-      bool use_override = sequence_value.node_set_string_override.has_value() and (index IS 0) and sequence_value.node_set_string_values.empty();
-      if (index < sequence_value.node_set_string_values.size()) {
-         item_string = sequence_value.node_set_string_values[index];
-      }
-      else if (use_override) item_string = *sequence_value.node_set_string_override;
-      else if (item_node) item_string = XPathVal::node_string_value(item_node);
-
-      bound_value.node_set_string_values.push_back(item_string);
-      bound_value.node_set_string_override = item_string;
-
+      auto bound_value = for_sequence_item(sequence_value, index);
+      auto item_node = bound_value.node_set.empty() ? nullptr : bound_value.node_set.front();
+      auto item_attribute = bound_value.node_set_attributes.empty() ? nullptr : bound_value.node_set_attributes.front();
       VariableBindingGuard iteration_guard(Context, variable_name, std::move(bound_value));
+
+      std::optional<VariableBindingGuard> position_guard;
+      if (not binding.positional_name.empty()) {
+         position_guard.emplace(Context, binding.positional_name, XPathVal(double(index + 1)));
+      }
 
       Self.push_context(item_node, index + 1, sequence_size, item_attribute);
       bool iteration_ok = evaluate_for_bindings_recursive(Self, Context, Bindings, BindingIndex + 1,
-         ReturnNode, CurrentPrefix, CombinedNodes, CombinedAttributes, CombinedStrings, CombinedOverride, ExpressionUnsupported);
+         ReturnNode, CurrentPrefix, Result, ExpressionUnsupported);
       Self.pop_context();
 
       if (not iteration_ok) return false;
@@ -1065,57 +1061,28 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
       if ((name.size() > 2) and (name[0] IS 'Q') and (name[1] IS '{')) {
          size_t closing = name.find('}');
          if (closing != std::string::npos) {
-            module_uri = name.substr(2, closing - 2);
+            auto uri = std::string_view(name).substr(2, closing - 2);
+            if (not uri.empty()) namespace_hash = kt::strhash(uri);
             imported_local_name = name.substr(closing + 1);
-            if (not module_uri.empty()) namespace_hash = kt::strhash(module_uri);
          }
       }
 
       if (not namespace_hash) {
          auto separator = name.find(':');
          if (separator != std::string::npos) {
-            std::string prefix = name.substr(0, separator);
             imported_local_name = name.substr(separator + 1);
-            namespace_hash = prolog->resolve_prefix(prefix, context.xml);
-            if (namespace_hash != 0) {
-               auto uri_entry = prolog->declared_namespace_uris.find(prefix);
-               if (uri_entry != prolog->declared_namespace_uris.end()) module_uri = uri_entry->second;
-               else if (context.xml) {
-                  auto prefix_it = context.xml->Prefixes.find(prefix);
-                  if (prefix_it != context.xml->Prefixes.end()) {
-                     auto ns_it = context.xml->NSRegistry.find(prefix_it->second);
-                     if (ns_it != context.xml->NSRegistry.end()) module_uri = ns_it->second;
-                  }
-               }
-            }
+            namespace_hash = prolog->resolve_prefix(std::string_view(name).substr(0, separator), context.xml);
          }
       }
 
-      const XQueryModuleImport *matched_import = nullptr;
-      if (namespace_hash != 0) {
-         for (const auto &import : prolog->module_imports) {
-            if (kt::strhash(import.target_namespace) IS namespace_hash) {
-               matched_import = &import;
-               if (module_uri.empty()) module_uri = import.target_namespace;
-               break;
-            }
-         }
-      }
-
-      if (matched_import) {
-         if (module_uri.empty()) {
-            std::string message = "Module variable '" + name + "' has an unresolved namespace.";
-            record_error(message, ReferenceNode, true);
-            return ERR::Syntax;
-         }
-
+      if (auto import_owner = prolog->find_import_owner(namespace_hash, module_uri)) {
          auto module_cache = context.module_cache;
          if (not module_cache) {
             record_error("Module variable '" + name + "' requires a module cache.", ReferenceNode, true);
             return ERR::Syntax;
          }
 
-         (void)module_cache->fetch_or_load(module_uri, *prolog, *this);
+         (void)module_cache->fetch_or_load(module_uri, *import_owner, *this);
 
          auto module_info = module_cache->find_module(module_uri);
          if (not module_info) {
@@ -2716,7 +2683,8 @@ XPathVal XPathEvaluator::handle_for_expression(const XPathNode *Node, uint32_t C
             return XPathVal();
          }
 
-         bindings.push_back({ std::string(binding_node->get_value_view()), binding_node->get_child_safe(0) });
+         bindings.push_back({ std::string(binding_node->get_value_view()), binding_node->get_child_safe(0),
+            binding_node->positional_variable });
          continue;
       }
 
@@ -2737,7 +2705,7 @@ XPathVal XPathEvaluator::handle_for_expression(const XPathNode *Node, uint32_t C
       }
 
       bindings.clear();
-      bindings.push_back({ std::string(Node->get_value_view()), sequence_node });
+      bindings.push_back({ std::string(Node->get_value_view()), sequence_node, {} });
    }
 
    if (bindings.empty()) {
@@ -2745,25 +2713,11 @@ XPathVal XPathEvaluator::handle_for_expression(const XPathNode *Node, uint32_t C
       return XPathVal();
    }
 
-   NODES combined_nodes;
-   std::vector<std::string> combined_strings;
-   std::vector<const XMLAttrib *> combined_attributes;
-   std::optional<std::string> combined_override;
-
-   bool evaluation_ok = evaluate_for_bindings_recursive(*this, context, bindings, 0, return_node, CurrentPrefix,
-      combined_nodes, combined_attributes, combined_strings, combined_override, expression_unsupported);
-   if (not evaluation_ok) return XPathVal();
-   if (expression_unsupported) return XPathVal();
-
-   XPathVal result;
-   result.Type = XPVT::NodeSet;
+   XPathVal result(NODES{});
    result.preserve_node_order = false;
-   result.node_set = std::move(combined_nodes);
-   result.node_set_string_values = std::move(combined_strings);
-   result.node_set_attributes = std::move(combined_attributes);
-   if (combined_override.has_value()) result.node_set_string_override = combined_override;
-   else result.node_set_string_override.reset();
-   return result;
+   if (not evaluate_for_bindings_recursive(*this, context, bindings, 0, return_node, CurrentPrefix, result,
+         expression_unsupported)) return XPathVal();
+   return finish_for_result(std::move(result));
 }
 
 //********************************************************************************************************************
@@ -2943,6 +2897,9 @@ XPathVal XPathEvaluator::handle_filter(const XPathNode *Node, uint32_t CurrentPr
    std::vector<const XMLAttrib *> filtered_attributes;
    filtered_attributes.reserve(working_indices.size());
 
+   std::vector<std::shared_ptr<XPathValue>> filtered_items;
+   if (not base_value.node_set_composite_values.empty()) filtered_items.reserve(working_indices.size());
+
    for (size_t index : working_indices) {
       filtered_nodes.push_back(base_value.node_set[index]);
       if (index < base_value.node_set_string_values.size()) {
@@ -2953,6 +2910,10 @@ XPathVal XPathEvaluator::handle_filter(const XPathNode *Node, uint32_t CurrentPr
          attribute = base_value.node_set_attributes[index];
       }
       filtered_attributes.push_back(attribute);
+      if (not base_value.node_set_composite_values.empty()) {
+         const auto &items = base_value.node_set_composite_values;
+         filtered_items.push_back(index < items.size() ? items[index] : nullptr);
+      }
    }
 
    std::optional<std::string> first_value;
@@ -2966,7 +2927,9 @@ XPathVal XPathEvaluator::handle_filter(const XPathNode *Node, uint32_t CurrentPr
       }
    }
 
-   return XPathVal(filtered_nodes, first_value, std::move(filtered_strings), std::move(filtered_attributes));
+   auto result = XPathVal(filtered_nodes, first_value, std::move(filtered_strings), std::move(filtered_attributes));
+   result.node_set_composite_values = std::move(filtered_items);
+   return result;
 }
 
 //********************************************************************************************************************
@@ -3199,6 +3162,7 @@ XPathVal XPathEvaluator::handle_binary_op(const XPathNode *Node, uint32_t Curren
       case BinaryOperationKind::SUB:
       case BinaryOperationKind::MUL:
       case BinaryOperationKind::DIV:
+      case BinaryOperationKind::IDIV:
       case BinaryOperationKind::MOD:
          return handle_binary_arithmetic(Node, left_node, right_node, CurrentPrefix, op_kind);
 
@@ -3405,9 +3369,9 @@ XPathVal XPathEvaluator::handle_binary_sequence(const XPathNode *Node, const XPa
    }
 
    if ((start_integral < (double)std::numeric_limits<int64_t>::min()) or
-       (start_integral > (double)std::numeric_limits<int64_t>::max()) or
+       (start_integral >= -double(std::numeric_limits<int64_t>::min())) or
        (end_integral < (double)std::numeric_limits<int64_t>::min()) or
-       (end_integral > (double)std::numeric_limits<int64_t>::max())) {
+       (end_integral >= -double(std::numeric_limits<int64_t>::min()))) {
       record_error("FOAR0002: Range boundaries fall outside supported integer limits.", Node, true);
       return XPathVal();
    }
@@ -3424,6 +3388,14 @@ XPathVal XPathEvaluator::handle_binary_sequence(const XPathNode *Node, const XPa
 
    uint64_t length_u64 = 0;
    (void)compute_range_length_s64(start_int, end_int, length_u64);
+   if (sandboxed()) {
+      if ((length_u64 IS 0) or (length_u64 > 4096)) {
+         fail_sandbox("Range sequence size limit exceeded in sandbox mode.");
+         return XPathVal();
+      }
+      if (not charge_sandbox_steps(size_t(length_u64))) return XPathVal();
+   }
+
    if ((length_u64 IS 0) or (length_u64 > (uint64_t)RANGE_ITEM_LIMIT)) {
       auto start_lexical = format_xpath_number(start_numeric);
       auto end_lexical = format_xpath_number(end_numeric);
@@ -3704,12 +3676,6 @@ XPathVal XPathEvaluator::lookup_array_value(const XPathVal &BaseValue, const XPa
 XPathVal XPathEvaluator::lookup_nodeset_value(const XPathVal &BaseValue, const XPathLookupSpecifier &Specifier,
    uint32_t CurrentPrefix, const XPathNode *ContextNode)
 {
-   if ((Specifier.kind != XPathLookupSpecifierKind::NCName) and (Specifier.kind != XPathLookupSpecifierKind::Wildcard)) {
-      record_error("XPTY0004: Node lookup supports only NCName or '*' keys.", ContextNode, true);
-      expression_unsupported = true;
-      return XPathVal();
-   }
-
    bool wildcard = (Specifier.kind IS XPathLookupSpecifierKind::Wildcard);
    std::string target = wildcard ? std::string() : Specifier.literal_value;
 
@@ -3739,6 +3705,11 @@ XPathVal XPathEvaluator::lookup_nodeset_value(const XPathVal &BaseValue, const X
          if (expression_unsupported) return XPathVal();
          append_value_to_sequence(composite_result, matched_entries, next_constructed_node_id, constructed_nodes);
          continue;
+      }
+
+      if (not wildcard and (Specifier.kind != XPathLookupSpecifierKind::NCName)) {
+         record_error("XPTY0004: Node lookup supports only NCName or '*' keys.", ContextNode, true);
+         return XPathVal();
       }
 
       const XMLAttrib *attribute = (index < BaseValue.node_set_attributes.size()) ?
@@ -3812,8 +3783,6 @@ XPathVal XPathEvaluator::lookup_nodeset_value(const XPathVal &BaseValue, const X
 XPathVal XPathEvaluator::handle_binary_arithmetic(const XPathNode *Node, const XPathNode *Left, const XPathNode *Right,
    uint32_t CurrentPrefix, BinaryOperationKind OpKind)
 {
-   (void)Node;
-
    auto left_value = evaluate_expression(Left, CurrentPrefix);
    if (expression_unsupported) return XPathVal();
    auto right_value = evaluate_expression(Right, CurrentPrefix);
@@ -3835,6 +3804,38 @@ XPathVal XPathEvaluator::handle_binary_arithmetic(const XPathNode *Node, const X
       case BinaryOperationKind::DIV: {
          double result = left_value.to_number() / right_value.to_number();
          return XPathVal(result);
+      }
+      case BinaryOperationKind::IDIV: {
+         if (value_is_empty_sequence(left_value) or value_is_empty_sequence(right_value)) return XPathVal(NODES{});
+         auto numeric_operand = [](const XPathVal &Value) {
+            if (Value.Type IS XPVT::Number) return true;
+            if ((Value.Type != XPVT::NodeSet) or (for_sequence_length(Value) != 1)) return false;
+            if (Value.has_schema_info() and (Value.get_schema_type() != xml::schema::SchemaType::XPathNodeSet)) {
+               return xml::schema::is_numeric(Value.get_schema_type());
+            }
+            if (not Value.node_set_composite_values.empty() and Value.node_set_composite_values.front()) {
+               return Value.node_set_composite_values.front()->Type IS XPVT::Number;
+            }
+            return true;
+         };
+         if (not numeric_operand(left_value) or not numeric_operand(right_value)) {
+            record_error("XPTY0004: Integer division requires single numeric operands.", Node, true);
+            return XPathVal();
+         }
+         const double dividend = left_value.to_number();
+         const double divisor = right_value.to_number();
+         if (divisor IS 0.0) {
+            record_error("FOAR0001: Integer division by zero.", Node, true);
+            return XPathVal();
+         }
+         const double quotient = dividend / divisor;
+         if (not std::isfinite(quotient)) {
+            record_error("FOAR0002: Integer division has no finite result.", Node, true);
+            return XPathVal();
+         }
+         XPathVal result(std::trunc(quotient));
+         if (context.schema_registry) result.set_schema_type(context.schema_registry->find_descriptor("xs:integer"));
+         return result;
       }
       case BinaryOperationKind::MOD: {
          double left_number = left_value.to_number();
@@ -4189,6 +4190,17 @@ static const ankerl::unordered_dense::map<XQueryNodeType, XPathEvaluator::NodeEv
 
 XPathVal XPathEvaluator::evaluate_expression(const XPathNode *ExprNode, uint32_t CurrentPrefix)
 {
+   const bool limited = sandboxed();
+   if (limited) {
+      if (expression_unsupported or not charge_sandbox_steps(1)) return XPathVal();
+      if (eval_depth >= 64) {
+         fail_sandbox("Evaluation depth limit exceeded in sandbox mode.");
+         return XPathVal();
+      }
+      ++eval_depth;
+   }
+   auto leave = kt::Defer([&] { if (limited) --eval_depth; });
+
    if (not ExprNode) {
       record_error("Unsupported XPath expression: empty node", (const XPathNode *)nullptr, true);
       return XPathVal();

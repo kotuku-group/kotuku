@@ -143,7 +143,7 @@ or malformed conditions fail and generate a warning with the source line number.
 Bind the attribute prefix to `http://www.kotuku.dev/xmlns/svg` or `http://www.kotuku.dev/namespaces/kotuku`.
 Declaring either namespace sets @VectorScene.Compliance to `NONE` on scenes owned by the SVG object.
 
-Tests read the active `&lt;use&gt;` instance's `&lt;param&gt;` values, then #SetKey(), then the query string.
+Tests read instance parameters, document expressions, #SetKey() values and the query string in that order.
 CSS custom properties are outside this lookup, including those declared on a `&lt;use&gt;`.  A referenced graphic
 is tested in its instance scope.  #ParseSymbol() uses the current document values and creates fresh nested
 instances.  For existing content, values set with #SetKey() take effect at the next parse.
@@ -162,6 +162,72 @@ use document values.  To select between filter effects, switch the element that 
 
 Put the default branch last.  Renderers that ignore the Kōtuku attribute may choose a guarded branch whenever
 it comes first.  Use `requiredExtensions="http://www.kotuku.dev/TR/Kotuku/1.0"` to reserve a branch for Kōtuku.
+
+<header>XVG Expressions</header>
+
+Declaring either Kōtuku namespace enables XQuery expressions in SVG attributes.  For example, this document
+uses `margin` from #SetKey() and defaults to 4:
+
+<pre>
+&lt;svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" viewBox="0 0 40 20"&gt;
+  &lt;xvg:let name="margin" expr="xvg:clamp(xvg:num('margin', 4), 0, 10)"/&gt;
+  &lt;rect x="{$margin}" width="{$xvg:viewWidth - 2 * $margin}" height="20" xvg:if="$margin &lt; 10"/&gt;
+&lt;/svg&gt;
+</pre>
+
+Place `&lt;xvg:let&gt;` directly under the root `&lt;svg&gt;` or under `&lt;defs&gt;`.  Declarations run in document
+order and read earlier declarations.  A declaration that reads its own name gets the incoming #SetKey() or query
+value.  Derived values are available to `param()`, CSS `env()` and XQuery.  #ParseSymbol() recomputes declarations
+using the current inputs and applies them to the new instance.
+
+Inside `&lt;use&gt;` or `&lt;image&gt;`, a child such as `&lt;xvg:param name="width" expr="$size * 2"/&gt;`
+evaluates in the enclosing scope.  The result overrides the parameter in the cloned graphic or is passed to the
+referenced SVG image as a query parameter.  An empty sequence makes a derived or instance parameter undefined.
+A computed empty string remains defined.
+
+Use `&lt;xvg:prolog&gt;` under the root `&lt;svg&gt;` or `&lt;defs&gt;` to share XQuery declarations.  Multiple
+blocks are read in document order.  Use CDATA for declarations that contain unescaped XML characters.  Shared
+functions, namespaces and variables are available to document expressions and #ParseSymbol().
+
+Use `&lt;xvg:data id="sales"&gt;` in the same scope to bind a dataset.  `$sales` and `xvg:data('sales')` can
+access its value.  XML binds the top-level elements and supports axis navigation.  JSON binds maps, arrays and
+atomic values, with null represented by an empty sequence.  Select JSON for inline data with `type="json"`.
+
+The `href` attribute accepts XML or JSON data URIs and local files.  The default file policy confines datasets
+to the SVG file's folder and its descendants.  `ALLOW_EXTERNAL_DATA` permits additional local files, including
+files referenced by statement-backed SVGs.  Dataset inputs have a 4 MiB limit.  Remote loading is disabled.
+
+Use `&lt;xvg:query&gt;` to produce SVG elements or text before CSS matching and ID lookup.  Provide the expression
+in an `expr` attribute, in CDATA or as text mixed with direct element constructors.  Queries run once at document
+parse time, with a limit of 4,096 generated nodes.  Generated attributes are literal and can be styled by the
+document's CSS.  Use XQuery conditionals inside the generating expression.
+
+Use `{expression}` within an attribute and double braces (`{{` or `}}`) for literal braces.  A single expression
+that evaluates to the empty sequence leaves the attribute absent.  In a template containing literal text or multiple
+expressions, an empty sequence contributes no characters.  A malformed template, failed evaluation or non-finite
+numeric result leaves the attribute absent.  Inserted text is used verbatim.  Use `content-value` for text content
+and `env()` in CSS.  Attribute templates leave IDs, CSS declarations and expression attributes unchanged.
+
+`xvg:if` takes an XQuery expression directly.  An eligible element and its descendants are rendered when the
+expression has a true effective boolean value.  A `&lt;switch&gt;` selects its first passing child.  Instance
+conditions and templates use the instance's parameter overrides.
+
+Read parameters as `$name`.  Finite decimal values, including exponents, become numbers.  Other values, including
+identifiers with leading zeroes and measurements with unit suffixes, stay strings.  Missing parameters give the
+empty sequence.  `$xvg:viewWidth` and `$xvg:viewHeight` are taken from the document view box or from fixed root
+dimensions when autoscaling is off.
+
+<list type="bullet">
+<li>`xvg:param(name, default?)` reads a parameter with automatic numeric conversion.  `xvg:num(name, default?)`
+expects a finite decimal.  `xvg:str(name, default?)` returns the original text.  The default is used when the
+requested value is unavailable.  `xvg:defined(name)` also recognises empty strings.</li>
+<li>`xvg:clamp(value, lower, upper)` bounds a value.  `xvg:lerp(start, end, fraction)` interpolates between two
+values.  `xvg:deg(radians)` and `xvg:rad(degrees)` convert angles.</li>
+<li>`xvg:fmt(value, decimals?)` formats a finite number.  Specify an integer from 0 to 12 for fixed decimal places.</li>
+</list>
+
+All expressions run with @XQuery.Evaluate() sandbox limits.  External document, collection and text access and
+module imports are disabled.
 
 <header>CSS Custom Properties</header>
 
@@ -2106,10 +2172,13 @@ static ERR SVG_ParseSymbol(extSVG *Self, struct svg::ParseSymbol *Args)
    if ((!Args) or (Args->ID.empty()) or (!Args->Viewport)) return log.warning(ERR::NullArgs);
 
    if (auto tagref = find_href_tag(Self, Args->ID)) {
-      TagInstance symbol(Self, *tagref, nullptr);
+      if (not Self->LetDecls.empty()) eval_document_lets(Self);
       ParamScope scope;
+      scope.ScopeID = ++Self->NextParamScopeID;
+      TagInstance symbol(Self, *tagref, &scope);
       svgState state(Self);
       state.m_param_scope = &scope;
+      if (not passes_xvg_condition(Self, *symbol.tag, &scope)) return ERR::Okay;
       state.process_children(*symbol.tag, Args->Viewport);
       Self->AnimTimingDirty = true;
       prepare_value_animations(Self);
@@ -2512,6 +2581,8 @@ static ERR SVG_SetKey(extSVG *Self, struct acSetKey *Args)
 
    if (auto it = Self->Params.find(key); it != Self->Params.end()) it->second.assign(Args->Value);
    else Self->Params.emplace(std::string(key), std::string(Args->Value));
+   Self->ParamsModified = true;
+   Self->ParamEpoch++;
    return ERR::Okay;
 }
 
@@ -2664,29 +2735,19 @@ static ERR SET_FrameRate(extSVG *Self, int Value)
 -FIELD-
 ParamNames: Lists the names of the parameters that the document references.
 
-This field returns the sorted, unique names of parameters referenced by `param()`, `env()` or a valid
-`xvg:requiredParams` test, including parameters without supplied values.  Names are reported without a leading
-`--`.  An `env()` binding in a custom property is reported when it reaches an element.  Use this field to check
-which #SetKey() values the document references.  The array is empty before parsing or when the document references
-no parameters.
+This field returns sorted, unique names referenced by `param()`, `env()`, valid `xvg:requiredParams` tests and
+XVG expressions.  It includes parameters without supplied values.  XVG expressions contribute parameter variables and
+literal names passed to parameter helper functions.  The name of an `&lt;xvg:let&gt;` declaration is reported only if
+one of its declarations reads that name, as in `xvg:num('margin', 4)`, because #SetKey() cannot change the value of
+any other derived name.  Names are reported without
+a leading `--`.  An `env()` binding in a custom property is reported when it reaches an element.  The array is
+empty before parsing or when the document references no parameters.
 -END-
 
 *********************************************************************************************************************/
 
 static ERR GET_ParamNames(extSVG *Self, std::span<std::string> &Value)
 {
-   Self->ParamNames = Self->ConditionParamNames;
-
-   for (auto &[id, attribs] : Self->ParamAttribs) {
-      for (int a=1; a < std::ssize(attribs); a++) {
-         if (not can_substitute_param(attribs[a].Name)) continue;
-         for_each_param_name(attribs[a].Value, [&](std::string_view Name) { Self->ParamNames.emplace_back(Name); });
-      }
-   }
-
-   std::sort(Self->ParamNames.begin(), Self->ParamNames.end());
-   Self->ParamNames.erase(std::unique(Self->ParamNames.begin(), Self->ParamNames.end()), Self->ParamNames.end());
-
    Value = std::span<std::string>(Self->ParamNames.data(), Self->ParamNames.size());
    return ERR::Okay;
 }
@@ -2861,6 +2922,7 @@ content.
 extSVG::~extSVG()
 {
    clear_animation_input(this);
+   XQuery.reset();
 
    if (AnimationTimer) {
       UpdateTimer(AnimationTimer, 0);

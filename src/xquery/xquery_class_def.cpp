@@ -31,6 +31,7 @@ static const struct FieldDef clXQueryXPVT[] = {
 
 static const struct FieldDef clXQueryXEF[] = {
    { "LimitScope", 0x00000001 },
+   { "Sandbox", 0x00000002 },
    { nullptr, 0 }
 };
 
@@ -38,12 +39,14 @@ FDEF maEvaluate[] = { { "XML", FD_OBJECTPTR }, { "Index", FD_INT }, { "Flags", F
 FDEF maSearch[] = { { "XML", FD_OBJECTPTR }, { "Callback", FD_FUNCTION }, { "Index", FD_INT }, { "Flags", FD_INT }, { 0, 0 } };
 FDEF maRegisterFunction[] = { { "FunctionName", FDF_CPPSTRING }, { "Callback", FD_FUNCTION }, { 0, 0 } };
 FDEF maInspectFunctions[] = { { "Name", FDF_CPPSTRING }, { "ResultFlags", FD_INT }, { "Result", FD_RESULT|FD_MUTABLE|FDF_CPPSTRING }, { 0, 0 } };
+FDEF maRegisterDocument[] = { { "XML", FD_OBJECTPTR }, { 0, 0 } };
 
 static const struct MethodEntry clXQueryMethods[] = {
    { AC(-1), (APTR)XQUERY_Evaluate, "Evaluate", maEvaluate, sizeof(struct xq::Evaluate) },
    { AC(-2), (APTR)XQUERY_Search, "Search", maSearch, sizeof(struct xq::Search) },
    { AC(-3), (APTR)XQUERY_RegisterFunction, "RegisterFunction", maRegisterFunction, sizeof(struct xq::RegisterFunction) },
    { AC(-4), (APTR)XQUERY_InspectFunctions, "InspectFunctions", maInspectFunctions, sizeof(struct xq::InspectFunctions) },
+   { AC(-5), (APTR)XQUERY_RegisterDocument, "RegisterDocument", maRegisterDocument, sizeof(struct xq::RegisterDocument) },
    { AC::NIL, 0, 0, 0, 0 }
 };
 

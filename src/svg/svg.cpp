@@ -17,17 +17,20 @@ https://www.w3.org/Graphics/SVG/Test/Overview.html
 #define PRV_SVG
 #include "svg.h"
 
+#include <filesystem>
 #include <format>
 #include <sstream>
 #include <set>
 #include <cfloat>
 #include <cmath>
 #include <charconv>
+#include <numbers>
 #include <kotuku/modules/compression.h>
 #include <kotuku/modules/filesystem.h>
 #include <kotuku/modules/processes.h>
 #include <kotuku/modules/script.h>
 #include <kotuku/modules/module.h>
+#include <kotuku/modules/xquery.h>
 #include <kotuku/font_traits.hpp>
 #include "svg_def.c"
 #include <katana.h>
@@ -44,6 +47,10 @@ JUMPTABLE_DISPLAY
 JUMPTABLE_VECTOR
 
 static OBJECTPTR clSVG = nullptr, clRSVG = nullptr, modDisplay = nullptr, modVector = nullptr, modImage = nullptr;
+
+//********************************************************************************************************************
+
+#include "xvg_xquery.cpp"
 
 //********************************************************************************************************************
 
@@ -146,6 +153,10 @@ static uint32_t svg_tag_hash(const XTag &Tag) noexcept
          case SVF_feTransform:    return SVF_kotuku_feTransform;
          case SVF_feWeave:        return SVF_kotuku_feWeave;
          case SVF_guidePath:      return SVF_kotuku_guidePath;
+         case strhash("data"):    return SVF_kotuku_data;
+         case strhash("prolog"):  return SVF_kotuku_prolog;
+         case strhash("query"):   return SVF_kotuku_query;
+         case strhash("let"):     return SVF_kotuku_let;
          case SVF_param:          return SVF_kotuku_param;
          case SVF_particle:       return SVF_kotuku_particle;
          case SVF_pathTransition: return SVF_kotuku_pathTransition;

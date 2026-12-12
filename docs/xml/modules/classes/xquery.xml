@@ -22,6 +22,7 @@
 <p>The class implements core XQuery 1.0 functionality including FLWOR expressions (<code>for</code>, <code>let</code>, <code>where</code>, <code>order by</code>, and <code>return</code> clauses) for advanced querying, sequence operations for constructing, filtering, and manipulating sequences of nodes and values, and a comprehensive type system supporting strings, numbers, booleans, node sets, dates, durations, and QNames.</p>
 <p>Informal support for XQuery 2.0 functionality is also included but the feature-set is not yet complete.</p>
 <header>Function Library</header>
+<p>The prefixes <code>math</code>, <code>map</code>, <code>array</code> and <code>err</code> are bound to their standard XQuery namespaces by default. A prolog namespace declaration can rebind them.  Host-registered functions can use a prefixed name without a prolog declaration.</p>
 <p>A rich set of standard functions is provided across multiple categories:</p>
 <list type="bullet">
 <li>Node Functions: <code>position()</code>, <code>last()</code>, <code>count()</code>, <code>id()</code>, <code>name()</code>, <code>local-name()</code>, <code>namespace-uri()</code>, <code>root()</code>, <code>node-name()</code>, <code>base-uri()</code></li>
@@ -61,7 +62,7 @@ if (query.ok()) {
 }
 </pre>
 <header>Extensions</header>
-<p>The module includes several Kotuku-specific extensions beyond the standard specification.  Content matching with the <code>[=...]</code> syntax allows matching on encapsulated content, e.g., <code>/menu[=contentmatch]</code>.  Backslash (<code>\</code>) can be used as an escape character in attribute strings.</p></description>
+<p>The module includes several Kotuku-specific extensions beyond the standard specification.  Content matching with the <code>[=...]</code> syntax allows matching on encapsulated content, e.g., <code>/menu[=contentmatch]</code>.  Backslash (<code>\</code>) can be used as an escape character in attribute strings.  FLWOR expressions can bind a one-based position with <code>for $item at $position in ...</code>.</p></description>
     <source>
       <file>xquery_class.cpp</file>
     </source>
@@ -89,7 +90,7 @@ if (query.ok()) {
       <prototype>ERR acClear(*Object)</prototype>
       <tiriPrototype>err = Object.acClear()</tiriPrototype>
       <description>
-<p>Use Clear() to remove the resources consumed by the XQuery and reset its state.  The <fl>Statement</fl> and <fl>Path</fl> field values are retained, allowing the object to be seamlessly re-activated at any time.</p>
+<p>Use Clear() to remove the resources consumed by the XQuery and reset its state.  The <fl>Statement</fl>, <fl>Path</fl> and <fl>Prolog</fl> fields are retained, allowing the object to be re-activated at any time.</p>
       </description>
     </action>
 
@@ -156,12 +157,14 @@ if (query.ok()) {
       </input>
       <description>
 <p>Use Evaluate to run a compiled XQuery expression against an XML document.  The result of the evaluation is returned in the <fl>Result</fl> field as XPathValue, which can represent various types of data including node sets, strings, numbers, or booleans.</p>
+<p>Use the <code>SANDBOX</code> evaluation flag to block external document, collection and text access and module imports. The resource availability functions return false.  Sandboxed evaluation restricts evaluation steps, levels of evaluation depth, items in an integer range and constructed nodes.  Failures are described in <fl>ErrorMsg</fl>.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
         <error code="NotFound">A search routine in this function failed</error>
         <error code="AllocMemory">Failed to create a new memory block</error>
         <error code="NotInitialised">The resource has not been initialised</error>
+        <error code="Syntax">An expression failed, including when sandbox evaluation rejects an operation or exceeds a limit.</error>
         <error code="NullArgs">Function call missing argument value(s)</error>
       </result>
       <tags>mutates-object, retains-input</tags>
@@ -206,6 +209,27 @@ if (query.ok()) {
     </method>
 
     <method>
+      <name>RegisterDocument</name>
+      <comment>Makes externally bound XML nodes available for axis navigation.</comment>
+      <prototype>ERR xq::RegisterDocument(OBJECTPTR Object, objXML * XML)</prototype>
+      <tiriPrototype>err = RegisterDocument(XML:obj)</tiriPrototype>
+      <input>
+        <param type="objXML *" name="XML">The XML document to register, or <code>NULL</code> to clear all registered documents.</param>
+      </input>
+      <description>
+<p>A query can receive nodes from an XML document other than the one passed to <method>Evaluate</method> or <method>Search</method>, typically through a <fl>ResolveVariable</fl> callback or a function added with <method>RegisterFunction</method>.  The query cannot locate the document that owns such nodes unless it is registered with RegisterDocument.  Unregistered nodes can still be read, but upward navigation through the <code>parent</code>, <code>ancestor</code> and <code>ancestor-or-self</code> axes stops at the node, and functions that depend on the owning document, such as <code>base-uri()</code>, cannot resolve it.</p>
+<p>Registrations persist across evaluations and can be made at any time before evaluation.  Registering the same document more than once has no additional effect.  Each registered document is locked for the duration of an evaluation.</p>
+<p>The XQuery object records the document's object ID only and does not take ownership of it.  A registered document that has been freed, or that cannot be locked, is skipped silently at evaluation time.  The caller must keep the document alive while the <fl>Result</fl> references any of its nodes.  Pass <code>NULL</code> to remove all registrations.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+        <error code="InvalidObject">The XML parameter does not refer to an <class name="XML">XML</class> object.</error>
+      </result>
+      <tags>mutates-object, does-not-take-ownership</tags>
+    </method>
+
+    <method>
       <name>RegisterFunction</name>
       <comment>Register a custom XQuery function.</comment>
       <prototype>ERR xq::RegisterFunction(OBJECTPTR Object, STRVIEW FunctionName, FUNCTION Callback)</prototype>
@@ -243,6 +267,7 @@ if (query.ok()) {
 <p>If no callback is provided, the search stops after the first match and the <class name="XML">XML</class> object's cursor markers will reflect the position of the node.</p>
 <p>Note that valid function execution can return <code>ERR:Search</code> if zero matches are found.</p>
 <p>The C++ prototype for Callback is <code>ERR Function(*XML, int TagID, CSTRING Attrib, APTR Meta)</code>.  For Tiri, use <code>function(XML, TagID, Attrib)</code></p>
+<p>The <code>SANDBOX</code> flag applies the same limits as <method>Evaluate</method>.</p>
       </description>
       <result>
         <error code="Okay">At least one matching node was found and processed.</error>
@@ -308,6 +333,19 @@ if (query.ok()) {
     </field>
 
     <field>
+      <name>Prolog</name>
+      <comment>Shares compiled declarations from another XQuery object.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="XQuery">*XQuery</type>
+      <description>
+<p>Setting Prolog to another XQuery object makes the namespaces, variables and functions declared in that object's prolog available to this object.  This allows a common set of declarations to be compiled once and shared by many queries.  The source object normally contains only a prolog, followed by an empty sequence <code>()</code> as the query body.  A library module (<code>module namespace ...</code>) is also accepted.</p>
+<p>The source object is compiled when the field is set if it has not been compiled already, and the field cannot be set if that compilation fails.  The compiled declarations are captured at that point: modifying the source's <fl>Statement</fl> afterwards does not affect this object until Prolog is set again.  The captured declarations remain valid if the source object is freed, but reading the Prolog field returns <code>NULL</code> once the source no longer exists.</p>
+<p>The object's own <fl>Statement</fl> can declare a prolog in addition to the shared one.  When the names conflict, local declarations take precedence over the shared declarations.  Module imports in the shared prolog are inherited and are therefore blocked when an evaluation uses the <code>SANDBOX</code> flag.</p>
+<p>Setting the field has the same effect as calling <action>Clear</action>: existing results are discarded and the <fl>Statement</fl> is recompiled on its next use.  Set the field to <code>NULL</code> to remove the shared declarations.  An object cannot use itself as its Prolog.</p>
+      </description>
+    </field>
+
+    <field>
       <name>ResolveVariable</name>
       <comment>Callback function for resolving unknown variables.</comment>
       <access read="G" write="S">Get/Set</access>
@@ -331,7 +369,7 @@ if (query.ok()) {
       <access read="G">Get</access>
       <type>struct XPathValue *</type>
       <description>
-<p>Following the successful execution of an XQuery expression, the results can be retrieved as an XPathValue object through this field.</p>
+<p>Following the successful execution of an XQuery expression, the results can be retrieved as an XPathValue object through this field.  A string result may contain zero characters.  An empty sequence returns a null pointer.</p>
       </description>
     </field>
 
@@ -385,6 +423,7 @@ if (query.ok()) {
   <types>
     <constants lookup="XEF" comment="Options for XQuery evaluation flags.">
       <const name="LIMIT_SCOPE">For tag specific queries, limit the scope to the specified element.</const>
+      <const name="SANDBOX">Block external I/O and module imports. Limit evaluation steps, depth, range size and constructed nodes.</const>
     </constants>
 
     <constants lookup="XIF" comment="Result flags for InspectFunctions().">

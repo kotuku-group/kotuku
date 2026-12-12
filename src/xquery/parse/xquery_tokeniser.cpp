@@ -31,6 +31,7 @@ constexpr std::array keyword_mappings{
    KeywordMapping{ "or", XPathTokenType::OR },
    KeywordMapping{ "not", XPathTokenType::NOT },
    KeywordMapping{ "div", XPathTokenType::DIVIDE },
+   KeywordMapping{ "idiv", XPathTokenType::INTEGER_DIVIDE },
    KeywordMapping{ "mod", XPathTokenType::MODULO },
    KeywordMapping{ "eq", XPathTokenType::EQ },
    KeywordMapping{ "ne", XPathTokenType::NE },
@@ -227,6 +228,19 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
       if (!in_constructor_content) {
          skip_whitespace();
          if (position >= length) break;
+
+         if ((not inside_direct_tag) and match("(:")) {
+            size_t start = position;
+            position += 2;
+            size_t depth = 1;
+            while ((position < length) and depth) {
+               if (match("(:")) { ++depth; position += 2; }
+               else if (match(":)")) { --depth; position += 2; }
+               else ++position;
+            }
+            if (depth) tokens.emplace_back(XPathTokenType::UNKNOWN, input.substr(start, 2), start, 2);
+            continue;
+         }
       }
       else if (position >= length) {
          break;
@@ -234,6 +248,11 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
 
       if (in_constructor_content) {
          char content_char = current();
+         if (((content_char IS '{') or (content_char IS '}')) and (peek(1) IS content_char)) {
+            tokens.emplace_back(XPathTokenType::TEXT_CONTENT, input.substr(position, 1), position, 2);
+            position += 2;
+            continue;
+         }
          if (content_char IS '<' or content_char IS '{') {
             // fall through to structural handling
          }
@@ -241,7 +260,8 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
             size_t start = position;
             while (position < length) {
                char segment_char = input[position];
-               if (segment_char IS '<' or segment_char IS '{') break;
+               if ((segment_char IS '<') or (segment_char IS '{') or
+                   ((segment_char IS '}') and (peek(1) IS '}'))) break;
                position++;
             }
 
@@ -462,7 +482,7 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
                    (Type IS XPathTokenType::PLUS) or
                    (Type IS XPathTokenType::MINUS) or
                    (Type IS XPathTokenType::MULTIPLY) or
-                   (Type IS XPathTokenType::DIVIDE) or
+                   (Type IS XPathTokenType::DIVIDE) or (Type IS XPathTokenType::INTEGER_DIVIDE) or
                    (Type IS XPathTokenType::MODULO);
          };
 
@@ -697,6 +717,10 @@ XPathToken XPathTokeniser::scan_string(char QuoteChar, TokenBlock &Block)
       scan_pos++;
    }
 
+   if ((scan_pos + 1 < length) and (input[scan_pos] IS QuoteChar) and (input[scan_pos + 1] IS QuoteChar)) {
+      has_escapes = true;
+   }
+
    if (not has_escapes) {
       size_t content_end = scan_pos;
       position = scan_pos;
@@ -709,7 +733,13 @@ XPathToken XPathTokeniser::scan_string(char QuoteChar, TokenBlock &Block)
    std::string value;
    value.reserve(scan_pos - content_start + 10);
 
-   while ((position < length) and (input[position] != QuoteChar)) {
+   while (position < length) {
+      if (input[position] IS QuoteChar) {
+         if ((position + 1 >= length) or (input[position + 1] != QuoteChar)) break;
+         value += QuoteChar;
+         position += 2;
+         continue;
+      }
       if (input[position] IS '\\' and position + 1 < length) {
          position++;
          char escaped = input[position];

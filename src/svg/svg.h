@@ -106,12 +106,27 @@ template<typename Value> using SVGStringLookupMap =
 // A <use> parameter scope (SVG Parameters).  Holds the values inherited from enclosing <use> elements together with
 // those declared by the <use> element's own <param> children.
 
+using SVGDerivedParams = SVGStringLookupMap<std::optional<std::string>>;
+
+struct svgXQueryContext;
+
+struct XvgLetDecl {
+   std::string Name, Expr;
+   int LineNo;
+};
+
+struct SVGParamDependencies {
+   kt::vector<std::string> Names;
+   bool ReadsDynamicParams = false;
+};
+
 struct ParamScope {
-   SVGStringLookupMap<std::string> Values;
+   SVGDerivedParams Values;
    // CSS custom properties of a <use> instance, resolved and keyed by their pre-pass name ('-kt-cp-x').  They apply
    // to references whose declaring tag lies outside the referenced content, identified by InstanceIDs.
    SVGStringLookupMap<std::string> CustomProps;
    ankerl::unordered_dense::set<int> InstanceIDs;
+   uint64_t ScopeID = 0;
    bool Instance = false;
 };
 
@@ -236,13 +251,27 @@ class extSVG : public objSVG {
    SVGStringLookupMap<std::string> Params;      // Client values from SetKey(); highest document-level priority
    SVGStringLookupMap<std::string> QueryParams; // Parsed from the Path query string; rebuilt on each parse
    SVGStringLookupMap<std::string> ParsedParams; // Document values used by the original paint definitions
+   SVGDerivedParams DerivedParams;
+   std::unique_ptr<svgXQueryContext> XQuery;
+   std::vector<XvgLetDecl> LetDecls;
+   std::optional<double> RootViewWidth, RootViewHeight;
    std::list<XTag> TagInstances; // Instance trees retained when animations reference them
    std::vector<const XTag *> UseReferences; // Source tags on the active <use> expansion chain
    ankerl::unordered_dense::map<int, kt::vector<XMLAttrib>> ParamAttribs; // Raw attribs of param() tags, by XTag.ID
-   SVGStringLookupMap<kt::vector<std::string>> ParamDeps; // Parameter names referenced by a definition's subtree
+   ankerl::unordered_dense::set<int> GeneratedTags;
+   ankerl::unordered_dense::map<int, size_t> XvgCssStart; // First CSS-generated attribute, if it needs AVT exclusion
+   SVGStringLookupMap<SVGParamDependencies> ParamDeps; // Parameter dependencies of a definition's subtree
+   SVGStringLookupMap<std::string> ScopedPaintCache;   // Per-scope memoised scoped_paint_id() results
+   uint64_t NextParamScopeID = 0;
+   uint64_t ScopedPaintCacheScopeID = 0;
+   uint32_t ParamEpoch = 0;
+   uint32_t ScopedPaintCacheEpoch = 0;
+   bool ParamsModified = false; // True if Params or DerivedParams changed since ParsedParams was snapshotted
    std::vector<std::string> ConditionParamNames; // Names read by valid requiredParams attributes
    std::vector<std::string> ParamNames; // Backing store for the ParamNames field
    ankerl::unordered_dense::map<int, std::vector<UseCustomProp>> UseCustomProps; // By the XTag.ID of each <use>
+   bool HasXvgNamespace = false;
+   bool HasXvgConditions = false;
    bool HasCustomProps = false; // True if the document declares a CSS custom property
    TIMER AnimationTimer;
    int16_t  Cloning;  // Incremented when inside a duplicated tag space, e.g. due to a <use> tag
@@ -287,6 +316,7 @@ struct svgState {
    VLC     m_line_cap;
    VIJ     m_inner_join;
    VPO     m_paint_order = VPO::END; // VPO::END if undefined
+   uint8_t m_rect_sizes = 0;  // RECT_* flags for the valid <rect> dimensions applied by set_property()
    bool m_processing_definition = false;
    const ParamScope *m_param_scope = nullptr; // Active <use> parameter scope, if any
    std::vector<const XTag *> m_gradient_refs; // Active href chain, used to stop cyclic gradient references
@@ -299,6 +329,21 @@ private:
    // keeps all units coherent with each other and with VectorText, and makes rendering independent of the display.
 
    inline Unit SVGUnit(std::string_view Value) const { return Unit(Value, m_font_size_px, Unit::DefaultDPI); }
+
+   static constexpr uint8_t RECT_WIDTH = 0x01, RECT_HEIGHT = 0x02, RECT_XOFFSET = 0x04, RECT_YOFFSET = 0x08;
+
+   // Apply a <rect> dimension and record it in m_rect_sizes.  An invalid (undefined or infinite) value is ignored.
+
+   inline void set_rect_size(objVectorRectangle *Rect, uint8_t Size, Unit Value) noexcept {
+      if (not std::isfinite(Value.Value)) return;
+      switch (Size) {
+         case RECT_WIDTH:   Rect->setWidth(Value); break;
+         case RECT_HEIGHT:  Rect->setHeight(Value); break;
+         case RECT_XOFFSET: Rect->setXOffset(Value); break;
+         case RECT_YOFFSET: Rect->setYOffset(Value); break;
+      }
+      m_rect_sizes |= Size;
+   }
 
 public:
    svgState(extSVG *);
@@ -360,7 +405,7 @@ private:
    void process_attrib(XTag &, objVector *) noexcept;
    void process_inherit_refs(XTag &) noexcept;
    void process_shape_children(XTag &, OBJECTPTR) noexcept;
-   std::string scoped_paint_id(const XTag &, const std::string &) noexcept;
+   std::string scoped_paint_id(const XTag &, std::string_view) noexcept;
    void proc_paint_server(XTag &) noexcept;
    bool current_colour(objVector *, FRGB &) noexcept;
 
@@ -484,13 +529,13 @@ inline constexpr auto SVF_collapse            = kt::strhash("collapse");
 inline constexpr auto SVF_color               = kt::strhash("color");
 inline constexpr auto SVF_color_interpolation = kt::strhash("color-interpolation");
 inline constexpr auto SVF_color_interpolation_filters = kt::strhash("color-interpolation-filters");
-inline constexpr auto SVF_colorModel          = kt::strhash("colorModel");
-inline constexpr auto SVF_colormap            = kt::strhash("colormap");
+inline constexpr auto SVF_colorModel           = kt::strhash("colorModel");
+inline constexpr auto SVF_colormap             = kt::strhash("colormap");
 inline constexpr auto SVF_colour               = kt::strhash("colour");
 inline constexpr auto SVF_colour_interpolation = kt::strhash("colour-interpolation");
 inline constexpr auto SVF_colour_interpolation_filters = kt::strhash("colour-interpolation-filters");
 inline constexpr auto SVF_colourModel         = kt::strhash("colourModel");
-inline constexpr auto SVF_colourmap            = kt::strhash("colourmap");
+inline constexpr auto SVF_colourmap           = kt::strhash("colourmap");
 inline constexpr auto SVF_colourise           = kt::strhash("colourise");
 inline constexpr auto SVF_coordinateMode      = kt::strhash("coordinateMode");
 inline constexpr auto SVF_coordinates         = kt::strhash("coordinates");
@@ -609,8 +654,8 @@ inline constexpr auto SVF_flood_opacity       = kt::strhash("flood-opacity");
 inline constexpr auto SVF_focalPoint          = kt::strhash("focalPoint");
 inline constexpr auto SVF_font                = kt::strhash("font");
 inline constexpr auto SVF_font_family         = kt::strhash("font-family");
-inline constexpr auto SVF_font_feature_settings = kt::strhash("font-feature-settings");
-inline constexpr auto SVF_font_optical_sizing = kt::strhash("font-optical-sizing");
+inline constexpr auto SVF_font_feature_settings   = kt::strhash("font-feature-settings");
+inline constexpr auto SVF_font_optical_sizing     = kt::strhash("font-optical-sizing");
 inline constexpr auto SVF_font_variation_settings = kt::strhash("font-variation-settings");
 inline constexpr auto SVF_font_width          = kt::strhash("font-width");
 inline constexpr auto SVF_font_kerning        = kt::strhash("font-kerning");
@@ -689,8 +734,8 @@ inline constexpr auto SVF_kotuku_feEdge       = kt::strhash("xvg:feEdge");
 inline constexpr auto SVF_kotuku_feFeedback   = kt::strhash("xvg:feFeedback");
 inline constexpr auto SVF_kotuku_feFlow       = kt::strhash("xvg:feFlow");
 inline constexpr auto SVF_kotuku_feFractalNoise = kt::strhash("xvg:feFractalNoise");
-inline constexpr auto SVF_kotuku_feGabor      = kt::strhash("xvg:feGabor");
-inline constexpr auto SVF_kotuku_feGradientMap = kt::strhash("xvg:feGradientMap");
+inline constexpr auto SVF_kotuku_feGabor        = kt::strhash("xvg:feGabor");
+inline constexpr auto SVF_kotuku_feGradientMap  = kt::strhash("xvg:feGradientMap");
 inline constexpr auto SVF_kotuku_feMath       = kt::strhash("xvg:feMath");
 inline constexpr auto SVF_kotuku_feMotionBlur = kt::strhash("xvg:feMotionBlur");
 inline constexpr auto SVF_kotuku_feLookup     = kt::strhash("xvg:feLookup");
@@ -708,6 +753,10 @@ inline constexpr auto SVF_kotuku_feTransform  = kt::strhash("xvg:feTransform");
 inline constexpr auto SVF_kotuku_feWeave      = kt::strhash("xvg:feWeave");
 inline constexpr auto SVF_kotuku_particle     = kt::strhash("xvg:particle");
 inline constexpr auto SVF_kotuku_guidePath    = kt::strhash("xvg:guidePath");
+inline constexpr auto SVF_kotuku_prolog       = kt::strhash("xvg:prolog");
+inline constexpr auto SVF_kotuku_data         = kt::strhash("xvg:data");
+inline constexpr auto SVF_kotuku_query        = kt::strhash("xvg:query");
+inline constexpr auto SVF_kotuku_let          = kt::strhash("xvg:let");
 inline constexpr auto SVF_kotuku_param        = kt::strhash("xvg:param");
 inline constexpr auto SVF_kotuku_curve        = kt::strhash("xvg:curve");
 inline constexpr auto SVF_kotuku_pathTransition = kt::strhash("xvg:pathTransition");
@@ -786,7 +835,7 @@ inline constexpr auto SVF_overflow            = kt::strhash("overflow");
 inline constexpr auto SVF_overflow_wrap       = kt::strhash("overflow-wrap");
 inline constexpr auto SVF_overlay             = kt::strhash("overlay");
 inline constexpr auto SVF_overline            = kt::strhash("overline");
-inline constexpr auto SVF_pointer_events     = kt::strhash("pointer-events");
+inline constexpr auto SVF_pointer_events      = kt::strhash("pointer-events");
 inline constexpr auto SVF_paint_order         = kt::strhash("paint-order");
 inline constexpr auto SVF_param               = kt::strhash("param");
 inline constexpr auto SVF_particle            = kt::strhash("particle");
@@ -900,12 +949,12 @@ inline constexpr auto SVF_text_decoration  = kt::strhash("text-decoration");
 inline constexpr auto SVF_textLength       = kt::strhash("textLength");
 inline constexpr auto SVF_textPath         = kt::strhash("textPath");
 inline constexpr auto SVF_thickness        = kt::strhash("thickness");
-inline constexpr auto SVF_third              = kt::strhash("third");
-inline constexpr auto SVF_thirdChannel       = kt::strhash("thirdChannel");
-inline constexpr auto SVF_thirdValue         = kt::strhash("thirdValue");
+inline constexpr auto SVF_third            = kt::strhash("third");
+inline constexpr auto SVF_thirdChannel     = kt::strhash("thirdChannel");
+inline constexpr auto SVF_thirdValue       = kt::strhash("thirdValue");
 inline constexpr auto SVF_title            = kt::strhash("title");
 inline constexpr auto SVF_to               = kt::strhash("to");
-inline constexpr auto SVF_tolerance           = kt::strhash("tolerance");
+inline constexpr auto SVF_tolerance        = kt::strhash("tolerance");
 inline constexpr auto SVF_top              = kt::strhash("top");
 inline constexpr auto SVF_transform        = kt::strhash("transform");
 inline constexpr auto SVF_transition       = kt::strhash("transition");

@@ -14,7 +14,7 @@ struct BinaryOperatorMapping {
    BinaryOperationKind kind;
 };
 
-constexpr std::array<BinaryOperatorMapping, 24> BINARY_OPERATOR_MAPPINGS = {{
+constexpr std::array<BinaryOperatorMapping, 25> BINARY_OPERATOR_MAPPINGS = {{
    {"and", BinaryOperationKind::AND},
    {"or", BinaryOperationKind::OR},
    {"|", BinaryOperationKind::UNION},
@@ -37,6 +37,7 @@ constexpr std::array<BinaryOperatorMapping, 24> BINARY_OPERATOR_MAPPINGS = {{
    {"-", BinaryOperationKind::SUB},
    {"*", BinaryOperationKind::MUL},
    {"div", BinaryOperationKind::DIV},
+   {"idiv", BinaryOperationKind::IDIV},
    {"mod", BinaryOperationKind::MOD},
    {"to", BinaryOperationKind::RANGE}
 }};
@@ -75,7 +76,7 @@ XQF CompiledXQuery::feature_flags() const
 {
    XQF flags = XQF::NIL;
 
-   if (auto p = prolog.get(); p) { // Prolog-derived flags
+   for (auto p = prolog.get(); p; p = p->parent_prolog.get()) {
       bool has_any_prolog_decl = false;
       if (not p->declared_namespaces.empty()) has_any_prolog_decl = true;
       if (not p->variables.empty()) has_any_prolog_decl = true;
@@ -91,7 +92,7 @@ XQF CompiledXQuery::feature_flags() const
       if (p->ordering_declared and (p->ordering_mode IS XQueryProlog::OrderingMode::Unordered)) flags |= XQF::ORDERING_UNORDERED;
 
       if (has_any_prolog_decl) flags |= XQF::HAS_PROLOG;
-      if (p->is_library_module) flags |= XQF::LIBRARY_MODULE;
+      if ((p IS prolog.get()) and p->is_library_module) flags |= XQF::LIBRARY_MODULE;
    }
 
    if (expression) {
@@ -118,11 +119,9 @@ XQF CompiledXQuery::feature_flags() const
 //   - (optional) module cache and other metadata
 // Errors can be inspected via the error list.
 
-CompiledXQuery XPathParser::parse(TokenBlock TokenList)
+CompiledXQuery XPathParser::parse(TokenBlock TokenList, const std::shared_ptr<XQueryProlog> &BaseProlog)
 {
    CompiledXQuery result;
-   result.prolog = std::make_shared<XQueryProlog>();
-   active_prolog = result.prolog.get();
 
    token_storage = std::move(TokenList.storage);
    if (!token_storage) token_storage = std::make_shared<TokenBuffer>();
@@ -145,6 +144,7 @@ CompiledXQuery XPathParser::parse(TokenBlock TokenList)
    current_token = 0;
    errors.clear();
 
+   bool module_declaration = false;
    if (check_literal_keyword("module")) {
       size_t lookahead = current_token + 1U;
       bool is_module_decl = false;
@@ -156,16 +156,24 @@ CompiledXQuery XPathParser::parse(TokenBlock TokenList)
          else if ((next.type IS XPathTokenType::IDENTIFIER) and (next.text IS "namespace")) is_module_decl = true;
       }
 
-      if (is_module_decl) {
-         advance();
-         if (not parse_module_decl(*result.prolog)) {
-            result.expression.reset();
-            return result;
-         }
-      }
+      module_declaration = is_module_decl;
    }
 
-   bool prolog_result = parse_prolog(*result.prolog);
+   const bool local_prolog = module_declaration or check(XPathTokenType::SEMICOLON) or
+      check_identifier_keyword("declare") or check_literal_keyword("import");
+   if (BaseProlog and not local_prolog and not BaseProlog->is_library_module) result.prolog = BaseProlog;
+   else {
+      result.prolog = std::make_shared<XQueryProlog>();
+      result.prolog->parent_prolog = BaseProlog;
+   }
+   active_prolog = result.prolog.get();
+
+   if (module_declaration) {
+      advance();
+      if (not parse_module_decl(*result.prolog)) return result;
+   }
+
+   bool prolog_result = local_prolog and parse_prolog(*result.prolog);
    if (prolog_result and has_errors()) {
       // Prolog parsing detected but encountered errors
       result.expression.reset();
@@ -278,6 +286,7 @@ extern std::string_view keyword_from_token_type(XPathTokenType Type)
       case XPathTokenType::OR:                return "or";
       case XPathTokenType::NOT:               return "not";
       case XPathTokenType::DIVIDE:            return "div";
+      case XPathTokenType::INTEGER_DIVIDE:    return "idiv";
       case XPathTokenType::MODULO:            return "mod";
       case XPathTokenType::EQ:                return "eq";
       case XPathTokenType::NE:                return "ne";
@@ -1527,6 +1536,18 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_expr()
             if (not variable_name_opt) return nullptr;
             std::string variable_name = *variable_name_opt;
 
+            std::string positional_name;
+            if (match_literal_keyword("at")) {
+               if (not consume_token(XPathTokenType::DOLLAR, "Expected '$' after 'at'")) return nullptr;
+               auto parsed_name = parse_qname_string();
+               if (not parsed_name) return nullptr;
+               if (*parsed_name IS variable_name) {
+                  report_error("XQST0089: A for binding and its positional variable must have distinct names");
+                  return nullptr;
+               }
+               positional_name = std::move(*parsed_name);
+            }
+
             if (not match(XPathTokenType::IN)) {
                report_error("XPST0003: Expected 'in' in for expression");
                return nullptr;
@@ -1536,6 +1557,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_expr()
             if (not sequence_expr) return nullptr;
 
             auto binding_node = std::make_unique<XPathNode>(XQueryNodeType::FOR_BINDING, variable_name);
+            binding_node->positional_variable = std::move(positional_name);
             binding_node->add_child(std::move(sequence_expr));
             binding_nodes.push_back(std::move(binding_node));
 
@@ -2129,13 +2151,13 @@ std::unique_ptr<XPathNode> XPathParser::parse_additive_expr()
 }
 
 //********************************************************************************************************************
-// Parses multiplicative expressions for *, div, and mod operators with left-associative binding.
+// Parses multiplicative expressions for *, div, idiv and mod with left-associative binding.
 
 std::unique_ptr<XPathNode> XPathParser::parse_multiplicative_expr() {
    auto left = parse_cast_expr();
 
    while (check(XPathTokenType::MULTIPLY) or check(XPathTokenType::DIVIDE) or
-          check(XPathTokenType::MODULO)) {
+          check(XPathTokenType::INTEGER_DIVIDE) or check(XPathTokenType::MODULO)) {
       XPathToken op = peek();
       advance();
       auto right = parse_cast_expr();
@@ -2732,7 +2754,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_primary_expr()
       return parse_map_constructor();
    }
 
-   if (check(XPathTokenType::ARRAY)) {
+   if (check(XPathTokenType::ARRAY) or check(XPathTokenType::LBRACKET)) {
       return parse_array_constructor();
    }
 
@@ -3359,19 +3381,20 @@ std::unique_ptr<XPathNode> XPathParser::parse_map_constructor()
 }
 
 //********************************************************************************************************************
-// Parses XQuery 3.0 array constructors of the form array { ExprSingle, ... }.
+// Parses square array constructors and the legacy array { ExprSingle, ... } form.
 
 std::unique_ptr<XPathNode> XPathParser::parse_array_constructor()
 {
-   if (not match(XPathTokenType::ARRAY)) return nullptr;
-
-   auto node = std::make_unique<XPathNode>(XQueryNodeType::ARRAY_CONSTRUCTOR);
-
-   if (not consume_token(XPathTokenType::LBRACE, "XPST0003: Expected '{' after 'array'")) {
-      return nullptr;
+   const bool square = match(XPathTokenType::LBRACKET);
+   if (not square) {
+      if (not match(XPathTokenType::ARRAY)) return nullptr;
+      if (not consume_token(XPathTokenType::LBRACE, "XPST0003: Expected '{' after 'array'")) return nullptr;
    }
 
-   if (match(XPathTokenType::RBRACE)) return node;
+   const auto close = square ? XPathTokenType::RBRACKET : XPathTokenType::RBRACE;
+   auto node = std::make_unique<XPathNode>(XQueryNodeType::ARRAY_CONSTRUCTOR);
+
+   if (match(close)) return node;
 
    while (true) {
       auto member_expr = parse_expr_single();
@@ -3380,14 +3403,15 @@ std::unique_ptr<XPathNode> XPathParser::parse_array_constructor()
 
       if (not match(XPathTokenType::COMMA)) break;
 
-      if (check(XPathTokenType::RBRACE)) {
+      if (check(close)) {
          report_error("XPST0003: Array constructor cannot end with a trailing comma");
          return nullptr;
       }
    }
 
-   if (not match(XPathTokenType::RBRACE)) {
-      report_error("XPST0003: Expected '}' to close array constructor");
+   if (not match(close)) {
+      report_error(square ? "XPST0003: Expected ']' to close array constructor" :
+         "XPST0003: Expected '}' to close array constructor");
       return nullptr;
    }
 

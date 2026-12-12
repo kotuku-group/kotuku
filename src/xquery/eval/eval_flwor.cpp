@@ -521,43 +521,22 @@ XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t
                return XPathVal();
             }
 
-            if (sequence_value.Type != XPVT::NodeSet) {
-               record_error("For binding sequences must evaluate to node-sets.", sequence_expr, true);
-               return XPathVal();
-            }
-
-            size_t sequence_size = sequence_value.node_set.size();
+            size_t sequence_size = for_sequence_length(sequence_value);
             if (sequence_size IS 0) continue;
-
-            // Pre-size the output expansion for this tuple to avoid repeated reallocations
-            size_t required = next_tuples.size() + sequence_size;
-            if (required > next_tuples.capacity()) next_tuples.reserve(required);
-
-            bool use_override = sequence_value.node_set_string_override.has_value() and
-               sequence_value.node_set_string_values.empty();
+            if (not charge_sandbox_steps(sequence_size)) return XPathVal();
 
             for (size_t item_index = 0; item_index < sequence_size; ++item_index) {
                FlworTuple next_tuple = tuple;
-
-               XTag *item_node = sequence_value.node_set[item_index];
-               const XMLAttrib *item_attribute = nullptr;
-               if (item_index < sequence_value.node_set_attributes.size()) {
-                  item_attribute = sequence_value.node_set_attributes[item_index];
-               }
-
-               std::string item_string;
-               if (item_index < sequence_value.node_set_string_values.size()) {
-                  item_string = sequence_value.node_set_string_values[item_index];
-               }
-               else if (use_override) item_string = *sequence_value.node_set_string_override;
-               else if (item_attribute) item_string = item_attribute->Value;
-               else if (item_node) item_string = XPathVal::node_string_value(item_node);
-
-               XPathVal bound_value = xpath_nodeset_singleton(item_node, item_attribute, item_string);
+               auto bound_value = for_sequence_item(sequence_value, item_index);
+               next_tuple.context_node = bound_value.node_set.empty() ? nullptr : bound_value.node_set.front();
+               next_tuple.context_attribute = bound_value.node_set_attributes.empty() ?
+                  nullptr : bound_value.node_set_attributes.front();
                size_t var_id = schema.register_variable(binding_node->value);
                next_tuple.set_binding(var_id, std::move(bound_value));
-               next_tuple.context_node = item_node;
-               next_tuple.context_attribute = item_attribute;
+               if (not binding_node->positional_variable.empty()) {
+                  auto position_id = schema.register_variable(binding_node->positional_variable);
+                  next_tuple.set_binding(position_id, XPathVal(double(item_index + 1)));
+               }
                next_tuple.context_position = item_index + 1;
                next_tuple.context_size = sequence_size;
 
@@ -942,10 +921,7 @@ XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t
       tuples[tuple_index].context_size = tuple_count;
    }
 
-   NODES combined_nodes;
-   std::vector<const XMLAttrib *> combined_attributes;
-   std::vector<std::string> combined_strings;
-   std::optional<std::string> combined_override;
+   XPathVal result(NODES{});
 
    for (size_t tuple_index = 0; tuple_index < tuples.size(); ++tuple_index) {
       const auto &tuple = tuples[tuple_index];
@@ -975,16 +951,17 @@ XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t
       }
 
       if (iteration_value.Type IS XPVT::NodeSet) {
-         size_t length = nodeset_length(iteration_value);
+         const auto length = for_sequence_length(iteration_value);
          if (tracing_flwor) {
             trace_detail("FLWOR return tuple[%zu] produced node-set length=%zu", tuple_index, length);
             if (length > 0) {
                for (size_t value_index = 0; value_index < length; ++value_index) {
-                  XTag *node = value_index < iteration_value.node_set.size() ? iteration_value.node_set[value_index] : nullptr;
+                  auto node = value_index < iteration_value.node_set.size() ?
+                     iteration_value.node_set[value_index] : nullptr;
                   int node_id = node ? node->ID : -1;
                   const XMLAttrib *attribute = value_index < iteration_value.node_set_attributes.size() ?
                      iteration_value.node_set_attributes[value_index] : nullptr;
-                  const char *attribute_name = (attribute and !attribute->Name.empty()) ?
+                  const char *attribute_name = (attribute and not attribute->Name.empty()) ?
                      attribute->Name.c_str() : "<node>";
                   trace_verbose("FLWOR return tuple[%zu] value[%zu]: node-id=%d attribute=%s", tuple_index,
                      value_index, node_id, attribute_name);
@@ -994,51 +971,17 @@ XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t
                trace_verbose("FLWOR return tuple[%zu] produced empty node-set", tuple_index);
             }
          }
-         if (length IS 0) continue;
-
-         for (size_t value_index = 0; value_index < length; ++value_index) {
-            XTag *node = value_index < iteration_value.node_set.size() ? iteration_value.node_set[value_index] : nullptr;
-            combined_nodes.push_back(node);
-
-            const XMLAttrib *attribute = nullptr;
-            if (value_index < iteration_value.node_set_attributes.size()) {
-               attribute = iteration_value.node_set_attributes[value_index];
-            }
-            combined_attributes.push_back(attribute);
-
-            std::string node_string = nodeset_string_at(iteration_value, value_index);
-            combined_strings.push_back(node_string);
-            if (!combined_override.has_value()) combined_override = node_string;
-         }
-
-         if (iteration_value.node_set_string_override.has_value() and iteration_value.node_set_string_values.empty()) {
-            if (!combined_override.has_value()) combined_override = iteration_value.node_set_string_override;
-         }
-         continue;
+         if (not charge_sandbox_steps(length)) return XPathVal();
       }
-
-      if (iteration_value.is_empty()) continue;
-
-      // Wrap atomic values (strings, numbers, booleans) in a node-set
-      if (tracing_flwor) trace_detail("FLWOR return tuple[%zu] produced atomic type %d, wrapping in node-set",
-         tuple_index, int(iteration_value.Type));
-
-      std::string atomic_string = iteration_value.to_string();
-      combined_nodes.push_back(nullptr);
-      combined_attributes.push_back(nullptr);
-      combined_strings.push_back(std::move(atomic_string));
-      if (!combined_override.has_value()) combined_override = combined_strings.back();
+      else if (tracing_flwor) {
+         trace_detail("FLWOR return tuple[%zu] produced %zu items of type %d",
+            tuple_index, for_sequence_length(iteration_value), int(iteration_value.Type));
+      }
+      append_for_result(result, iteration_value);
    }
 
-   XPathVal result;
-   result.Type = XPVT::NodeSet;
-   result.node_set = std::move(combined_nodes);
-   result.node_set_attributes = std::move(combined_attributes);
-   result.node_set_string_values = std::move(combined_strings);
-   if (combined_override.has_value()) result.node_set_string_override = combined_override;
-   else result.node_set_string_override.reset();
    bool preserve_order = (order_clause != nullptr);
    if (not prolog_ordering_is_ordered()) preserve_order = true;
    result.preserve_node_order = preserve_order;
-   return result;
+   return finish_for_result(std::move(result));
 }

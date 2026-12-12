@@ -230,7 +230,7 @@ end
 @Test global function Basics30() hashTestSVG('basics/w3-shapes-rect-07-f.svg', 0xd2051e3a) end
 @Test(name='NamespaceAware') global function BasicsNamespaceAware() hashTestSVG('basics/namespace-aware.svg', 0xcf55497a) end
 @Test(name='CaseSensitiveNames') global function BasicsCaseSensitiveNames()
-   hashTestSVG('basics/case-sensitive.svg', 0x9e449bc6)
+   hashTestSVG('basics/case-sensitive.svg', 0xad158bcb)
 end
 
 @Test global function Circles()         hashTestSVG('paths/circles.svg', 0x1f05f326) end
@@ -490,6 +490,35 @@ end
    hashTestSVG('params/w3-param-year-chart.svg?jan=10&feb=30&mar=30&apr=100&may=80&jun=20&jul=55&aug=71&sep=6' ..
       '&oct=89&nov=45&dec=8', 0x45a37107)
 end
+
+-- XVG samples.  Each file's comment states the features it covers and its expected image.  A failed feature shows
+-- red, so check a saved result for red before accepting a new hash.
+
+@Test global function XvgAttributeTemplates()  hashTestSVG('xvg/attribute_templates.svg', 0x4fbe4f7d) end
+@Test global function XvgConditions()          hashTestSVG('xvg/conditions.svg', 0x48c11ade) end
+@Test global function XvgDataURIs()            hashTestSVG('xvg/data_uris.svg', 0x7b385e4c) end
+@Test global function XvgDerivedParams()       hashTestSVG('xvg/derived_parameters.svg', 0xaee17841) end
+@Test global function XvgDerivedParamsHigh()   hashTestSVG('xvg/derived_parameters.svg?pad=50', 0xc91e8246) end
+@Test global function XvgDerivedParamsLow()    hashTestSVG('xvg/derived_parameters.svg?pad=0', 0x7fa7042b) end
+@Test global function XvgGeneratedChart()      hashTestSVG('xvg/generated_chart.svg', 0xca365073) end
+@Test global function XvgImageParams()         hashTestSVG('xvg/image_params.svg', 0x57633473) end
+@Test global function XvgJSONLookup()          hashTestSVG('xvg/json_lookup.svg', 0x39761540) end
+@Test global function XvgNumericHelpers()      hashTestSVG('xvg/numeric_helpers.svg', 0xf7654834) end
+@Test global function XvgNumericHelpersHigh()  hashTestSVG('xvg/numeric_helpers.svg?reading=75', 0x989ec905) end
+@Test global function XvgNumericHelpersLow()   hashTestSVG('xvg/numeric_helpers.svg?reading=-10', 0x3bdbc057) end
+@Test global function XvgNumericHelpersText()  hashTestSVG('xvg/numeric_helpers.svg?reading=abc', 0xf7654834) end
+@Test global function XvgParamHelpers()        hashTestSVG('xvg/param_helpers.svg', 0x9d04db01) end
+@Test global function XvgParamHelpersSet()
+   hashTestSVG('xvg/param_helpers.svg?size=60&label=%2B3e0&flag=', 0x163ac65f)
+end
+@Test global function XvgProlog()              hashTestSVG('xvg/prolog.svg', 0xa86db1d4) end
+@Test global function XvgRequiredParams()      hashTestSVG('xvg/required_params.svg', 0xb6ae40f7) end
+@Test global function XvgRequiredParamsDark()
+   hashTestSVG('xvg/required_params.svg?theme=dark&label=a%20b', 0x464de52f)
+end
+@Test global function XvgRequiredParamsPale()  hashTestSVG('xvg/required_params.svg?theme=pale&level=9', 0x57ca3d03) end
+@Test global function XvgScopedUse()           hashTestSVG('xvg/scoped_use.svg', 0xa44ba275) end
+@Test global function XvgXMLLookup()           hashTestSVG('xvg/xml_lookup.svg', 0x1a3caca2) end
 
 @Test global function BottleTree()        hashTestSVG('images/bottletree.svg', 0xad0b2562) end
 @Test global function Button()             hashTestSVG('images/button.svg', 0xceb85ecc) end

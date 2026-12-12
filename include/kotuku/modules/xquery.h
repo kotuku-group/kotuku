@@ -125,6 +125,7 @@ DEFINE_ENUM_FLAG_OPERATORS(XIF)
 enum class XEF : uint32_t {
    NIL = 0,
    LIMIT_SCOPE = 0x00000001,
+   SANDBOX = 0x00000002,
 };
 
 DEFINE_ENUM_FLAG_OPERATORS(XEF)
@@ -140,6 +141,7 @@ struct Evaluate { objXML *XML; int Index; XEF Flags; static const AC id = AC(-1)
 struct Search { objXML *XML; FUNCTION Callback; int Index; XEF Flags; static const AC id = AC(-2); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
 struct RegisterFunction { std::string_view FunctionName; FUNCTION Callback; static const AC id = AC(-3); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
 struct InspectFunctions { std::string_view Name; XIF ResultFlags; std::string *Result; static const AC id = AC(-4); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+struct RegisterDocument { objXML *XML; static const AC id = AC(-5); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
 
 } // namespace
 
@@ -189,6 +191,10 @@ class objXQuery : public Object {
       ERR error = Action(AC(-4), this, &args);
       return error;
    }
+   inline ERR registerDocument(objXML * XML) noexcept {
+      struct xq::RegisterDocument args = { XML };
+      return Action(AC(-5), this, &args);
+   }
 
    // Customised field getting
 
@@ -213,12 +219,20 @@ class objXQuery : public Object {
    }
 
    inline ERR getResult(struct XPathValue * &Value) noexcept {
-      auto field = &this->Class->Dictionary[2];
+      auto field = &this->Class->Dictionary[3];
       return field->GetValue(this, &Value);
    }
 
+   inline ERR getProlog(objXQuery * &Value) noexcept {
+      auto field = &this->Class->Dictionary[1];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
    inline ERR getResultString(std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[4];
+      auto field = &this->Class->Dictionary[5];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -226,22 +240,22 @@ class objXQuery : public Object {
    }
 
    inline ERR getFeatureFlags(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[12];
+      auto field = &this->Class->Dictionary[13];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getResultType(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[8];
+      auto field = &this->Class->Dictionary[9];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getResolveVariable(FUNCTION * &Value) noexcept {
-      auto field = &this->Class->Dictionary[14];
+      auto field = &this->Class->Dictionary[15];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getFunctions(std::span<std::string> &Value) noexcept {
-      auto field = &this->Class->Dictionary[13];
+      auto field = &this->Class->Dictionary[14];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -249,7 +263,7 @@ class objXQuery : public Object {
    }
 
    inline ERR getVariables(std::span<std::string> &Value) noexcept {
-      auto field = &this->Class->Dictionary[5];
+      auto field = &this->Class->Dictionary[6];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -265,12 +279,17 @@ class objXQuery : public Object {
    }
 
    inline ERR setStatement(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[6];
+      auto field = &this->Class->Dictionary[7];
       return field->WriteValue(this, field, 0x00804300, &Value);
    }
 
+   inline ERR setProlog(objXQuery * Value) noexcept {
+      auto field = &this->Class->Dictionary[1];
+      return field->WriteValue(this, field, 0x08000309, Value);
+   }
+
    inline ERR setResolveVariable(const FUNCTION Value) noexcept {
-      auto field = &this->Class->Dictionary[14];
+      auto field = &this->Class->Dictionary[15];
       return field->WriteValue(this, field, FD_FUNCTION, &Value);
    }
 

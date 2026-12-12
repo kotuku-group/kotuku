@@ -2,6 +2,8 @@
 
 void svgState::proc_paint_server(XTag &Tag) noexcept
 {
+   if (not passes_xvg_condition(Self, Tag, m_param_scope)) return;
+
    switch(svg_tag_hash(Tag)) {
       case SVF_contourGradient:   proc_contourgradient(Tag); break;
       case SVF_distalGradient:    proc_distalgradient(Tag); break;
@@ -39,19 +41,38 @@ static bool contains_gradient(const XTag &Group)
 // separately for each distinct set of values.  Returns the ID of the scoped instance, or an empty string if the
 // document-scope definition can be used as-is.  Instances with equal values share one definition.
 
-std::string svgState::scoped_paint_id(const XTag &Tag, const std::string &ID) noexcept
+std::string svgState::scoped_paint_id(const XTag &Tag, std::string_view ID) noexcept
 {
    // Other definitions, including patterns, retain their document values.
 
    if (not is_gradient_tag(Tag)) return {};
+   if ((not Self->ParamsModified) and m_param_scope->Values.empty()) return {};
+
+   const bool use_cache = (m_param_scope->ScopeID != 0);
+   if (use_cache) {
+      if ((Self->ScopedPaintCacheScopeID != m_param_scope->ScopeID) or
+          (Self->ScopedPaintCacheEpoch != Self->ParamEpoch)) {
+         Self->ScopedPaintCache.clear();
+         Self->ScopedPaintCacheScopeID = m_param_scope->ScopeID;
+         Self->ScopedPaintCacheEpoch = Self->ParamEpoch;
+      }
+      else if (auto cached = Self->ScopedPaintCache.find(ID); cached != Self->ScopedPaintCache.end()) {
+         return cached->second;
+      }
+   }
+
+   auto cache_result = [&](std::string Result) {
+      if (use_cache) Self->ScopedPaintCache.emplace(std::string(ID), Result);
+      return Result;
+   };
 
    auto deps = Self->ParamDeps.find(ID);
    if (deps IS Self->ParamDeps.end()) {
-      kt::vector<std::string> names;
+      SVGParamDependencies dependencies;
       std::vector<const XTag *> referenced = { &Tag };
       for (size_t i=0; i < referenced.size(); i++) {
          auto &tag = *referenced[i];
-         collect_param_names(Self, tag, names);
+         collect_param_names(Self, tag, dependencies);
          for (int a=1; a < std::ssize(tag.Attribs); a++) {
             auto hash = strhash(tag.Attribs[a].Name);
             if ((hash != SVF_href) and (hash != SVF_xlink_href)) continue;
@@ -60,29 +81,76 @@ std::string svgState::scoped_paint_id(const XTag &Tag, const std::string &ID) no
             }
          }
       }
+      auto &names = dependencies.Names;
       std::sort(names.begin(), names.end());
       names.erase(std::unique(names.begin(), names.end()), names.end());
-      deps = Self->ParamDeps.emplace(ID, std::move(names)).first;
+      deps = Self->ParamDeps.emplace(std::string(ID), std::move(dependencies)).first;
    }
 
-   if (deps->second.empty()) return std::string();
+   if (deps->second.Names.empty() and (not deps->second.ReadsDynamicParams)) return cache_result({});
 
-   std::string key;
+   uint64_t hash = 0;
    bool differs = false;
-   for (auto &name : deps->second) {
-      auto scoped = find_param(Self, m_param_scope, name);
-      auto original = Self->ParsedParams.find(name);
+   auto mix = [](uint64_t Seed, uint64_t Value) noexcept -> uint64_t {
+      return ankerl::unordered_dense::hash<uint64_t>{}(Seed ^ Value);
+   };
+
+   auto process_param = [&](std::string_view Name) {
+      auto original = Self->ParsedParams.find(Name);
       auto document = (original != Self->ParsedParams.end()) ? &original->second : nullptr;
+
+      const std::string *scoped = nullptr;
+      if (not Self->ParamsModified) {
+         if (auto it = m_param_scope->Values.find(Name); it != m_param_scope->Values.end()) {
+            scoped = it->second ? &*it->second : nullptr;
+         }
+         else scoped = document;
+      }
+      else scoped = find_param(Self, m_param_scope, Name);
+
       if ((scoped != document) and ((not scoped) or (not document) or (*scoped != *document))) differs = true;
 
-      key.append(name).push_back('\x1f');
-      if (scoped) key.append(*scoped);
-      else key.push_back('\x1e');
-      key.push_back('\x1d');
+      hash = mix(hash, ankerl::unordered_dense::hash<std::string_view>{}(Name));
+      if (scoped) {
+         hash = mix(hash, 1);
+         hash = mix(hash, ankerl::unordered_dense::hash<std::string_view>{}(*scoped));
+      }
+      else hash = mix(hash, 0);
+   };
+
+   // A computed helper argument can access any parameter. Include every value that can differ from the document.
+
+   if (deps->second.ReadsDynamicParams) {
+      kt::vector<std::string_view> dynamic_names;
+      size_t capacity = deps->second.Names.size() + Self->ParsedParams.size() + m_param_scope->Values.size();
+      if (Self->ParamsModified) {
+         capacity += Self->Params.size() + Self->QueryParams.size() + Self->DerivedParams.size();
+      }
+      dynamic_names.reserve(capacity);
+
+      auto add_names = [&](const auto &Values) {
+         for (const auto &[name, value] : Values) dynamic_names.emplace_back(name);
+      };
+
+      for (const auto &name : deps->second.Names) dynamic_names.emplace_back(name);
+      add_names(Self->ParsedParams);
+      if (Self->ParamsModified) {
+         add_names(Self->Params);
+         add_names(Self->QueryParams);
+         add_names(Self->DerivedParams);
+      }
+
+      add_names(m_param_scope->Values);
+      std::sort(dynamic_names.begin(), dynamic_names.end());
+      dynamic_names.erase(std::unique(dynamic_names.begin(), dynamic_names.end()), dynamic_names.end());
+      for (auto name : dynamic_names) process_param(name);
+   }
+   else {
+      for (const auto &name : deps->second.Names) process_param(name);
    }
 
-   if (not differs) return std::string();
-   return std::format("{}~p{:x}", ID, uint64_t(ankerl::unordered_dense::hash<std::string>{}(key)));
+   if (not differs) return cache_result({});
+   return cache_result(std::format("{}~p{:x}", ID, hash));
 }
 
 //********************************************************************************************************************
@@ -96,11 +164,11 @@ std::string svgState::resolve_paint_server(const std::string &Value) noexcept
    auto end = Value.find(')', 5);
    if (end IS std::string::npos) return Value;
 
-   std::string lookup(Value, 5, end - 5);
+   std::string_view lookup(Value.data() + 5, end - 5);
    auto tag = Self->IDs.find(lookup);
    if (tag IS Self->IDs.end()) return Value;
 
-   if ((m_param_scope) and (not Self->ParamAttribs.empty())) {
+   if (m_param_scope and (Self->HasXvgConditions or not Self->ParamAttribs.empty())) {
       if (auto scoped_id = scoped_paint_id(*tag->second, lookup); not scoped_id.empty()) {
          if (Self->Scene->findDef(scoped_id, nullptr) != ERR::Okay) {
             auto &clone = Self->TagInstances.emplace_back(*tag->second);
@@ -691,7 +759,8 @@ void svgState::process_shape_children(XTag &Tag, OBJECTPTR Vector) noexcept
          case SVF_animateMotion:    proc_animate_motion(child, Vector); break;
          case SVF_set:              proc_set(child, Tag, Vector); break;
          case SVF_kotuku_guidePath: proc_guide_path(child, Vector); break;
-         case SVF_param:            break; // Consumed by proc_image()
+         case SVF_param: case SVF_kotuku_param: break; // Consumed by proc_image() and proc_use()
+         case SVF_kotuku_let:       break; // Validated before parsing the scene.
          case SVF_title:
          case SVF_desc:             break; // Metadata is not rendered text.
 
@@ -1251,7 +1320,19 @@ ERR svgState::proc_shape(CLASSID VectorID, XTag &Tag, OBJECTPTR Parent, objVecto
             return error;
          }
       }
+      state.m_rect_sizes = 0;
       state.process_attrib(Tag, vector);
+
+      // SVG computes a missing or invalid <rect> width or height to 'auto', which is 0 and disables rendering.
+      // VectorRectangle would otherwise fill the parent.  The Kotuku xOffset and yOffset extensions can size the
+      // rectangle instead.
+
+      if (VectorID IS CLASSID::VECTORRECTANGLE) {
+         auto rect = (objVectorRectangle *)vector;
+         if (not (state.m_rect_sizes & (RECT_WIDTH|RECT_XOFFSET))) rect->setWidth(0);
+         if (not (state.m_rect_sizes & (RECT_HEIGHT|RECT_YOFFSET))) rect->setHeight(0);
+      }
+
       if (VectorID IS CLASSID::VECTORTEXT) {
          if (auto error = state.collect_text(Tag, (objVectorText *)vector); error != ERR::Okay) {
             FreeResource(vector);
@@ -1356,7 +1437,8 @@ ERR svgState::process_tag(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent, objVecto
          return proc_shape(CLASSID::VECTORTEXT, Tag, Parent, Vector);
 
       case SVF_desc: break; // Ignore descriptions
-      case SVF_param: break; // Parameters are only meaningful as children of <use>; see proc_use()
+      case SVF_kotuku_let:       break; // Evaluated before parsing the scene.
+      case SVF_param: case SVF_kotuku_param: break;
 
       case 0: break;
 
@@ -2099,7 +2181,8 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
          if (not trim_ws(child.Attribs[0].Value).empty()) has_content = true;
          continue;
       }
-      else if (not svg_tag_is(child, SVF_param)) {
+      const bool xvg_param = svg_tag_is(child, SVF_kotuku_param);
+      if (not xvg_param and not svg_tag_is(child, SVF_param)) {
          has_content = true;
          continue;
       }
@@ -2109,7 +2192,7 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
       if (not read_param_element(Self, child, m_param_scope, name, value)) continue;
 
       open_scope();
-      if (value) scope.Values[name] = std::move(*value);
+      if (value or xvg_param) scope.Values[name] = std::move(value);
       else scope.Values.erase(name);
    }
 
@@ -2117,7 +2200,10 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
    if (Self->HasCustomProps) apply_use_custom_props(Self, Tag, *tagref, m_param_scope, scope);
 
    auto saved_scope = m_param_scope;
-   if (has_scope) m_param_scope = &scope;
+   if (has_scope) {
+      scope.ScopeID = ++Self->NextParamScopeID;
+      m_param_scope = &scope;
+   }
    auto restore_scope = deferred_call([this, saved_scope] {
       m_param_scope = saved_scope;
    });
@@ -2248,7 +2334,8 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
       // attribute on the generated 'g', where x and y represent the values of the 'x' and 'y' attributes on the
       // 'use' element. The referenced object and its contents are deep-cloned into the generated tree.
 
-      TagInstance instance(Self, Tag, m_processing_definition or (not Self->ConditionParamNames.empty()));
+      TagInstance instance(Self, Tag, m_processing_definition or Self->HasXvgConditions or
+         (not Self->ConditionParamNames.empty()));
       auto &expanded = *instance.tag;
       auto use_attribs = expanded.Attribs;
       expanded.Attribs[0].Name = "g";
@@ -2262,7 +2349,7 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
          group->Attribs.emplace_back("g");
          group->Children.push_back(*tagref);
       }
-      if ((not Self->ParamAttribs.empty()) or (not Self->ConditionParamNames.empty())) {
+      if (Self->HasXvgConditions or (not Self->ParamAttribs.empty()) or (not Self->ConditionParamNames.empty())) {
          rescope_params(Self, group->Children[0], m_param_scope);
       }
 
@@ -2370,18 +2457,23 @@ static bool supports_conditions(uint32_t Hash) noexcept
 
 bool svgState::element_conditions_pass(const XTag &Tag, uint32_t Hash) const noexcept
 {
-   return m_processing_definition or (not supports_conditions(Hash)) or conditions_pass(Tag);
+   if (m_processing_definition) return true;
+   if (supports_conditions(Hash)) return conditions_pass(Tag);
+   if (Hash IS SVF_symbol) return passes_xvg_condition(Self, Tag, m_param_scope);
+   return true;
 }
 
 //********************************************************************************************************************
 
 bool svgState::conditions_pass(const XTag &Tag) const noexcept
 {
+   const auto scope = m_processing_definition ? nullptr : m_param_scope;
+   if (not passes_xvg_condition(Self, Tag, scope)) return false;
+
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &attrib = Tag.Attribs[a];
       auto &val = attrib.Value;
       if (is_required_params_attrib(attrib.Name) and (kotuku_attrib(Self, Tag, attrib.Name) IS "requiredParams")) {
-         const auto scope = m_processing_definition ? nullptr : m_param_scope;
          if (not required_params_pass(Self, scope, val)) return false;
          continue;
       }
@@ -3137,13 +3229,20 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
             case SVF_x:      rect->setX(SVGUnit(StrValue)); return ERR::Okay;
             case SVF_y1:
             case SVF_y:      rect->setY(SVGUnit(StrValue)); return ERR::Okay;
-            case SVF_width:  rect->setWidth(SVGUnit(StrValue)); return ERR::Okay;
-            case SVF_height: rect->setHeight(SVGUnit(StrValue)); return ERR::Okay;
-            case SVF_rx:     rect->setCornerX(SVGUnit(StrValue)); return ERR::Okay;
-            case SVF_ry:     rect->setCornerY(SVGUnit(StrValue)); return ERR::Okay;
+            // 'auto' computes to 0.  An invalid dimension is ignored, which keeps any value from an earlier
+            // declaration.  proc_shape() gives a dimension that was never validly set the initial value of 0.
 
-            case SVF_xOffset: rect->setXOffset(SVGUnit(StrValue)); return ERR::Okay; // Kotuku only
-            case SVF_yOffset: rect->setYOffset(SVGUnit(StrValue)); return ERR::Okay; // Kotuku only
+            case SVF_width:
+               set_rect_size(rect, RECT_WIDTH, (StrValue IS "auto") ? Unit(0) : SVGUnit(StrValue));
+               return ERR::Okay;
+            case SVF_height:
+               set_rect_size(rect, RECT_HEIGHT, (StrValue IS "auto") ? Unit(0) : SVGUnit(StrValue));
+               return ERR::Okay;
+            case SVF_rx:      rect->setCornerX(SVGUnit(StrValue)); return ERR::Okay;
+            case SVF_ry:      rect->setCornerY(SVGUnit(StrValue)); return ERR::Okay;
+
+            case SVF_xOffset: set_rect_size(rect, RECT_XOFFSET, SVGUnit(StrValue)); return ERR::Okay; // Kotuku only
+            case SVF_yOffset: set_rect_size(rect, RECT_YOFFSET, SVGUnit(StrValue)); return ERR::Okay; // Kotuku only
 
             case SVF_x2: {
                // Note: For the time being, VectorRectangle doesn't support X2/Y2 as a concept.  This would
@@ -3151,7 +3250,7 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
                auto width = SVGUnit(StrValue);
                Unit x(0);
                rect->getX(x);
-               rect->setWidth(std::abs(width - x));
+               set_rect_size(rect, RECT_WIDTH, Unit(std::abs(width - x)));
                return ERR::Okay;
             }
 
@@ -3159,7 +3258,7 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
                auto height = SVGUnit(StrValue);
                Unit y(0);
                rect->getY(y);
-               rect->setHeight(std::abs(height - y));
+               set_rect_size(rect, RECT_HEIGHT, Unit(std::abs(height - y)));
                return ERR::Okay;
             }
          }

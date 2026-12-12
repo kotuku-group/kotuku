@@ -6,7 +6,8 @@ module({ name="SVG", copyright="Paul Manias © 2010-2026", version=1.0, timestam
   flags("SVF", { comment="SVG flags." },
     "AUTOSCALE: In auto-resize mode, vector dimensions are scaled to the width and height of the vector page.  The @VectorScene.PageWidth and @VectorScene.PageHeight must be set for this.",
     "ALPHA: Generate an alpha channel in the rendered image.",
-    "ENFORCE_TRACKING: Enforce tracking of definition objects when a Target is used.")
+    "ENFORCE_TRACKING: Enforce tracking of definition objects when a Target is used.",
+    "ALLOW_EXTERNAL_DATA: Permit XVG datasets to load local files outside the SVG folder or from statements.")
 
   methods("svg", "Svg", {
     { id=1, name="Render" },

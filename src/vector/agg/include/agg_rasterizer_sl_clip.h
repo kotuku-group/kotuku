@@ -50,8 +50,9 @@ namespace agg
         static AGG_INLINE double mul_div(double a, double b, double c) {
             return a * b / c;
         }
-        static int xi(double v) { return iround(v * poly_subpixel_scale); }
-        static int yi(double v) { return iround(v * poly_subpixel_scale); }
+        // Saturated, so that huge coordinates cannot overflow the cell rasteriser's integer arithmetic.
+        static int xi(double v) { return saturation<poly_max_coord>::iround(v * poly_subpixel_scale); }
+        static int yi(double v) { return saturation<poly_max_coord>::iround(v * poly_subpixel_scale); }
         static double upscale(double v) { return v; }
         static double downscale(int v)  { return v / double(poly_subpixel_scale); }
     };

@@ -218,19 +218,11 @@ std::optional<std::string> resolve_document_base_directory(std::string_view Base
 {
    if (not Node) return nullptr;
 
+   if (Context.eval) return Context.eval->resolve_document_for_node(Node);
    if (Context.xml) {
       auto &map = Context.xml->getMap();
-      auto it = map.find(Node->ID);
-      if ((it != map.end()) and (it->second IS Node)) {
-         return Context.xml;
-      }
-
-      for (auto &it : Context.eval->parse_context->XMLCache) {
-         extXML *cached_xml = it.second;
-         auto &cached_map = cached_xml->getMap();
-         auto cit = cached_map.find(Node->ID);
-         if ((cit != cached_map.end()) and (cit->second IS Node)) return cached_xml;
-      }
+      auto entry = map.find(Node->ID);
+      if ((entry != map.end()) and (entry->second IS Node)) return Context.xml;
    }
    return nullptr;
 }

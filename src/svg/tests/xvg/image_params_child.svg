@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+     width="100" height="12" viewBox="0 0 100 12">
+<!--
+Purpose: a helper document for image_params.svg, which passes it parameters.  It is not a test on its own.  It draws a
+bar whose width comes from the "w" parameter (default 100) and whose colour comes from "paint" (default teal).
+
+Expected with no parameters: a teal bar filling the view.
+-->
+
+   <rect width="{xvg:num('w', 100)}" height="12" fill="{xvg:str('paint', '#009988')}"/>
+</svg>

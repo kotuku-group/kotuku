@@ -1008,85 +1008,14 @@ static REGEX build_regex_options(const std::string &Flags, bool *UnsupportedFlag
 }
 
 //********************************************************************************************************************
-// Extracts numeric values from the node set representation of an XPathVal. The function attempts to convert each
-// node's string value to a number, filtering out NaN results. Multiple storage representations are checked:
-// override string, attributes, explicit string values, and finally node content.
-
-static void append_numbers_from_nodeset(const XPathVal &Value, std::vector<double> &Numbers)
-{
-   if (Value.node_set_string_override.has_value()) {
-      double number = XPathVal::string_to_number(*Value.node_set_string_override);
-      if (not std::isnan(number)) Numbers.push_back(number);
-      return;
-   }
-
-   if (not Value.node_set_attributes.empty()) {
-      for (const XMLAttrib *attribute : Value.node_set_attributes) {
-         if (not attribute) continue;
-         double number = XPathVal::string_to_number(attribute->Value);
-         if (not std::isnan(number)) Numbers.push_back(number);
-      }
-      return;
-   }
-
-   if (not Value.node_set_string_values.empty()) {
-      for (const std::string &entry : Value.node_set_string_values) {
-         double number = XPathVal::string_to_number(entry);
-         if (not std::isnan(number)) Numbers.push_back(number);
-      }
-      return;
-   }
-
-   for (XTag *node : Value.node_set) {
-      if (not node) continue;
-      std::string content = XPathVal::node_string_value(node);
-      double number = XPathVal::string_to_number(content);
-      if (not std::isnan(number)) Numbers.push_back(number);
-   }
-}
-
-//********************************************************************************************************************
-// Extracts numeric values from an XPathVal according to its type. Node sets are processed through
-// append_numbers_from_nodeset; strings, dates, and times are converted to numbers; and booleans are directly
-// appended as their numeric representation. NaN values are filtered out.
-
-static void append_numbers_from_value(const XPathVal &Value, std::vector<double> &Numbers)
-{
-   switch (Value.Type) {
-      case XPVT::Number:
-         if (not std::isnan(Value.NumberValue)) Numbers.push_back(Value.NumberValue);
-         break;
-      case XPVT::String:
-      case XPVT::Date:
-      case XPVT::Time:
-      case XPVT::DateTime: {
-         double number = XPathVal::string_to_number(Value.StringValue);
-         if (not std::isnan(number)) Numbers.push_back(number);
-         break;
-      }
-      case XPVT::Boolean:
-         Numbers.push_back(Value.NumberValue);
-         break;
-      case XPVT::NodeSet:
-         append_numbers_from_nodeset(Value, Numbers);
-         break;
-      case XPVT::Map:
-      case XPVT::Array:
-         // Function items cannot be coerced into numeric values. They are intentionally ignored
-         // so that mixed sequences can still contribute their numeric members.
-         break;
-   }
-}
-
-//********************************************************************************************************************
-// Accumulates nodes, attributes, and string values during sequence construction. Used to build the final result
-// of sequence-producing operations where heterogeneous content (nodes, attributes, strings) must be combined.
+// Accumulates nodes, attributes, string values and typed items during sequence construction.
 
 struct SequenceBuilder
 {
    NODES nodes;
    std::vector<const XMLAttrib *> attributes;
    std::vector<std::string> strings;
+   std::vector<std::shared_ptr<XPathValue>> typed_items;
 };
 
 //********************************************************************************************************************
@@ -1115,7 +1044,7 @@ static size_t sequence_length(const XPathVal &Value)
       return length;
    }
 
-   return Value.is_empty() ? 0 : 1;
+   return ((Value.Type IS XPVT::String) or not Value.is_empty()) ? 1 : 0;
 }
 
 //********************************************************************************************************************
@@ -1148,6 +1077,40 @@ static std::string sequence_item_string(const XPathVal &Value, size_t Index)
 }
 
 //********************************************************************************************************************
+// The string override can cache the first item of a longer sequence. Visit every item for numeric aggregates.
+
+static void append_numbers_from_value(const XPathVal &Value, std::vector<double> &Numbers)
+{
+   switch (Value.Type) {
+      case XPVT::Number:
+         if (not std::isnan(Value.NumberValue)) Numbers.push_back(Value.NumberValue);
+         break;
+      case XPVT::String:
+      case XPVT::Date:
+      case XPVT::Time:
+      case XPVT::DateTime: {
+         double number = XPathVal::string_to_number(Value.StringValue);
+         if (not std::isnan(number)) Numbers.push_back(number);
+         break;
+      }
+      case XPVT::Boolean:
+         Numbers.push_back(Value.NumberValue);
+         break;
+      case XPVT::NodeSet:
+         for (size_t index = 0, length = sequence_length(Value); index < length; ++index) {
+            double number = XPathVal::string_to_number(sequence_item_string(Value, index));
+            if (not std::isnan(number)) Numbers.push_back(number);
+         }
+         break;
+      case XPVT::Map:
+      case XPVT::Array:
+         // Function items cannot be coerced into numeric values. They are intentionally ignored
+         // so that mixed sequences can still contribute their numeric members.
+         break;
+   }
+}
+
+//********************************************************************************************************************
 // Appends a single sequence item (at the specified index) to the SequenceBuilder, accumulating nodes, attributes,
 // and string values simultaneously to maintain parallel structures.
 
@@ -1163,6 +1126,10 @@ static void append_sequence_item(const XPathVal &Value, size_t Index, SequenceBu
 
    std::string entry = sequence_item_string(Value, Index);
    Builder.strings.push_back(entry);
+   if ((Index < Value.node_set_composite_values.size()) and Value.node_set_composite_values[Index]) {
+      Builder.typed_items.resize(Builder.nodes.size());
+      Builder.typed_items.back() = Value.node_set_composite_values[Index];
+   }
 }
 
 //********************************************************************************************************************
@@ -1182,6 +1149,8 @@ static void append_value_to_sequence(const XPathVal &Value, SequenceBuilder &Bui
    Builder.nodes.push_back(nullptr);
    Builder.attributes.push_back(nullptr);
    Builder.strings.push_back(Value.to_string());
+   Builder.typed_items.resize(Builder.nodes.size());
+   Builder.typed_items.back() = std::make_shared<XPathValue>(Value);
 }
 
 //********************************************************************************************************************
@@ -1195,6 +1164,10 @@ static XPathVal make_sequence_value(SequenceBuilder &&Builder)
    result.node_set = std::move(Builder.nodes);
    result.node_set_attributes = std::move(Builder.attributes);
    result.node_set_string_values = std::move(Builder.strings);
+   if (not Builder.typed_items.empty()) {
+      Builder.typed_items.resize(result.node_set.size());
+      result.node_set_composite_values = std::move(Builder.typed_items);
+   }
 
    if ((result.node_set_string_values.size() IS 1) and result.node_set.empty() and
        result.node_set_attributes.empty()) {
@@ -1227,6 +1200,9 @@ static XPathVal extract_sequence_item(const XPathVal &Value, size_t Index)
 
       std::string entry = sequence_item_string(Value, Index);
       result.node_set_string_values.push_back(entry);
+      if ((Index < Value.node_set_composite_values.size()) and Value.node_set_composite_values[Index]) {
+         result.node_set_composite_values.push_back(Value.node_set_composite_values[Index]);
+      }
 
       bool use_override = Value.node_set_string_override.has_value() and (Index IS 0) and
          Value.node_set_string_values.empty();

@@ -14,13 +14,15 @@ module({ name='XQuery', src='xquery.cpp', copyright='Paul Manias © 2025-2026', 
   loadFile('./constants.tdl')
 
   flags("XEF", { comment="Options for XQuery evaluation flags." },
-    "LIMIT_SCOPE: For tag specific queries, limit the scope to the specified element.")
+    "LIMIT_SCOPE: For tag specific queries, limit the scope to the specified element.",
+    "SANDBOX: Block external I/O and module imports. Limit evaluation steps, depth, range size and constructed nodes.")
 
   methods('xquery', 'XQ', {
     { id=1, name='Evaluate' },
     { id=2, name='Search' },
     { id=3, name='RegisterFunction' },
-    { id=4, name='InspectFunctions' }
+    { id=4, name='InspectFunctions' },
+    { id=5, name='RegisterDocument' }
   })
 
   klass('XQuery', {
@@ -34,6 +36,7 @@ module({ name='XQuery', src='xquery.cpp', copyright='Paul Manias © 2025-2026', 
     string Statement   # XQuery statements are specified here.
     large  MemoryUsage # The total amount of memory allocated by the last compilation or evaluation.
     ~struct(*XPathValue) Result
+    ~obj(XQuery) Prolog
   ]])
 
   c_insert([[

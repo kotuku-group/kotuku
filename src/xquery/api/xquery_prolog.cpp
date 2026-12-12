@@ -127,6 +127,10 @@ CompiledXQuery * XQueryModuleCache::fetch_or_load(std::string_view URI, const XQ
 
    log.branch("URI: %.*s", int(URI.size()), URI.data());
 
+   if (Eval.sandboxed()) {
+      Eval.fail_sandbox("Module imports are disabled in sandbox mode.");
+      return nullptr;
+   }
    if (URI.empty()) return nullptr;
 
    auto base_dir = xpath::accessor::resolve_document_base_directory(Eval.query->Path);
@@ -336,7 +340,7 @@ const XQueryFunction * XQueryProlog::find_function(std::string_view qname, size_
 {
    auto entry = functions.find(make_function_key(qname, arity));
    if (entry != functions.end()) return &entry->second;
-   return nullptr;
+   return parent_prolog ? parent_prolog->find_function(qname, arity) : nullptr;
 }
 
 //********************************************************************************************************************
@@ -346,7 +350,30 @@ const XQueryVariable * XQueryProlog::find_variable(std::string_view qname) const
 {
    auto entry = variables.find(qname);
    if (entry != variables.end()) return &entry->second;
+   return parent_prolog ? parent_prolog->find_variable(qname) : nullptr;
+}
+
+const XQueryProlog * XQueryProlog::find_import_owner(uint32_t NamespaceHash, std::string &URI) const
+{
+   if (not NamespaceHash) return nullptr;
+   for (auto prolog = this; prolog; prolog = prolog->parent_prolog.get()) {
+      for (const auto &import : prolog->module_imports) {
+         const auto &namespace_uri = import.normalised_target_namespace.empty() ?
+            import.target_namespace : import.normalised_target_namespace;
+         if (kt::strhash(namespace_uri) IS NamespaceHash) {
+            URI = import.target_namespace;
+            return prolog;
+         }
+      }
+   }
    return nullptr;
+}
+
+const std::string * XQueryProlog::find_namespace_uri(std::string_view Prefix) const
+{
+   auto entry = declared_namespace_uris.find(Prefix);
+   if (entry != declared_namespace_uris.end()) return &entry->second;
+   return parent_prolog ? parent_prolog->find_namespace_uri(Prefix) : nullptr;
 }
 
 //********************************************************************************************************************
@@ -354,13 +381,13 @@ const XQueryVariable * XQueryProlog::find_variable(std::string_view qname) const
 
 uint32_t XQueryProlog::resolve_prefix(std::string_view prefix, const extXML *document) const
 {
-   auto mapping = declared_namespaces.find(prefix);
-   if (mapping != declared_namespaces.end()) return mapping->second;
-
-   if (prefix.empty()) {
-      if (default_element_namespace.has_value()) return *default_element_namespace;
-      return 0;
+   for (auto prolog = this; prolog; prolog = prolog->parent_prolog.get()) {
+      auto mapping = prolog->declared_namespaces.find(prefix);
+      if (mapping != prolog->declared_namespaces.end()) return mapping->second;
+      if (prefix.empty() and prolog->default_element_namespace) return *prolog->default_element_namespace;
    }
+
+   if (prefix.empty()) return 0;
 
    if (document) {
       auto doc_entry = document->Prefixes.find(prefix);
@@ -538,14 +565,13 @@ std::string XQueryProlog::normalise_function_qname(std::string_view qname, const
       return std::format("Q{{{}}}{}", NamespaceURI, Local);
    };
 
+   if (qname.starts_with("Q{")) return std::string(qname);
+
    if (size_t colon = qname.find(':'); colon != std::string_view::npos) {
       std::string prefix(qname.substr(0, colon));
       std::string_view local_view = qname.substr(colon + 1);
 
-      auto uri_entry = declared_namespace_uris.find(prefix);
-      if (uri_entry != declared_namespace_uris.end()) {
-         return build_expanded(uri_entry->second, local_view);
-      }
+      if (auto uri = find_namespace_uri(prefix)) return build_expanded(*uri, local_view);
 
       // Built-in fallback for the standard function namespace prefix "fn"
       if (prefix IS std::string("fn")) {
@@ -560,5 +586,5 @@ std::string XQueryProlog::normalise_function_qname(std::string_view qname, const
    else if (default_function_namespace.has_value()) {
       return std::format("Q{{{}}}{}", *default_function_namespace, qname);
    }
-   else return std::string(qname);
+   else return parent_prolog ? parent_prolog->normalise_function_qname(qname, Node) : std::string(qname);
 }
