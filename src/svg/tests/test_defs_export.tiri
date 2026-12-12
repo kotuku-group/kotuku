@@ -307,7 +307,9 @@ end
    local scene = obj.new('VectorScene', { pageWidth=100, pageHeight=100 })
    local viewport = scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%' })
    local source = obj.new('image', { src=glImagePath, bitsPerPixel=32 })
-   local image = scene.new('VectorImage', { bitmap=source.bitmap, units=VUNIT_BOUNDING_BOX })
+   local image = scene.new('VectorImage', {
+      bitmap=source.bitmap, units=VUNIT_BOUNDING_BOX, spreadMethod=VSPREAD_REPEAT, flags=VIF_WRAP_EDGES
+   })
 
    check scene.mtAddDef('embedded_image', image)
    viewport.new('VectorRectangle', { x=0, y=0, width=100, height=100, fill='url(#embedded_image)' })
@@ -316,6 +318,8 @@ end
    assertContains(saved, '<image', 'Saved SVG should contain the image definition')
    assertContains(saved, 'id="embedded_image"', 'Embedded VectorImage should use the scene def key')
    assertContains(saved, 'xlink:href="data:image/png;base64,', 'VectorImage without a valid path should embed PNG data')
+   assertContains(saved, 'xvg:spreadMethod="repeat"', 'The image should export repeat sampling')
+   assertContains(saved, 'xvg:edgeMode="wrap"', 'The image should export wrapped edge sampling')
 
    local loaded_scene = obj.new('VectorScene', { pageWidth=100, pageHeight=100 })
    loaded_scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%' })
@@ -323,6 +327,32 @@ end
    local err, loaded_image = loaded_scene.mtFindDef('embedded_image')
    assert(err is ERR_Okay, 'Embedded VectorImage data should load back as a definition')
    assert(loaded_image != nil, 'Embedded VectorImage definition should be available after reload')
+   assert(loaded_image.spreadMethod is VSPREAD_REPEAT, 'The image should retain repeat sampling after reload')
+   assert(loaded_image.flags is VIF_WRAP_EDGES, 'The image should retain wrapped edge sampling after reload')
+end
+
+@Test function InlineImageEdgeModeSurvivesExport()
+   local scene = obj.new('VectorScene', { pageWidth=100, pageHeight=100 })
+   scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%' })
+   obj.new('svg', { target=scene, statement=
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="100" height="100">' ..
+      '<image id="tile" href="' .. glImagePath .. '" width="100" height="50" xvg:edgeMode="wrap"/></svg>' })
+
+   local err, image = scene.mtFindDef('tile~wrap')
+   assert(err is ERR_Okay, 'The inline image should register a wrapped paint definition')
+   assert(image.flags is VIF_WRAP_EDGES, 'The inline image paint should wrap edge samples')
+   assert(image.spreadMethod is VSPREAD_CLIP, 'The inline image paint should not tile')
+
+   local saved = saveScene(scene, 'temp:svg_defs_image_edge_mode.svg')
+   assertContains(saved, 'xvg:edgeMode="wrap"', 'The paint definition should export wrapped edge sampling')
+   assert(saved.find('xvg:spreadMethod', 0, true) is nil, 'The paint definition should not export a spread method')
+
+   local loaded = obj.new('VectorScene', { pageWidth=100, pageHeight=100 })
+   loaded.new('VectorViewport', { x=0, y=0, width='100%', height='100%' })
+   obj.new('svg', { target=loaded, statement=saved })
+   local err, loaded_image = loaded.mtFindDef('tile~wrap')
+   assert(err is ERR_Okay, 'The exported paint definition should load back')
+   assert(loaded_image.flags is VIF_WRAP_EDGES, 'The paint should retain wrapped edge sampling after reload')
 end
 
 @Test function ParsesAndSavesWaveFrequencyEnd()

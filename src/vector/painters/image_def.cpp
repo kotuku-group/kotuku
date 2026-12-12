@@ -31,6 +31,11 @@ static const struct FieldDef clVectorImageAspectRatio[] = {
    { nullptr, 0 }
 };
 
+static const struct FieldDef clVectorImageFlags[] = {
+   { "WrapEdges", 0x00000001 },
+   { nullptr, 0 }
+};
+
 static ERR VECTORIMAGE_New(extVectorImage *Self) {
    new (Self) extVectorImage(Self->Class, Self->UID);
    return ERR::Okay;

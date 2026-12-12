@@ -152,3 +152,40 @@ end
    assert(isRed(bmp, 65, 5) and isGreen(bmp, 65, 15), 'Image tile 0,0 of the tall target should be unmirrored')
    assert(isGreen(bmp, 65, 25) and isRed(bmp, 65, 35), 'Image tile 0,1 should be mirrored vertically')
 end
+
+-- VIF_WRAP_EDGES samples past the image edges from the opposite edge, but must not tile the image into the space that
+-- AspectRatio leaves around it.  The image is scaled by 1.5 so that edge pixels are filtered.
+
+@Test function ImageWrapEdgesStaysWithinTheImage()
+   src = newBitmap(TILE, TILE)
+   src_scene, src_view = newScene(TILE, TILE)
+   addMarkerTile(src_view)
+   drawScene(src_scene, src)
+
+   scene, viewport = newScene(60, 70)
+   for def in values({ { 'wrapped', VIF_WRAP_EDGES, 0 }, { 'clipped', 0, 40 } }) do
+      image = scene.new('VectorImage', {
+         bitmap=src, units=VUNIT_BOUNDING_BOX, spreadMethod=VSPREAD_CLIP, flags=def[1],
+         aspectRatio=ARF_MEET|ARF_X_MIN|ARF_Y_MIN
+      })
+      check scene.mtAddDef(def[0], image)
+      viewport.new('VectorRectangle', { x=0, y=def[2], width=60, height=30, fill=f'url(#{def[0]})' })
+   end
+   bmp = newBitmap(60, 70)
+   drawScene(scene, bmp)
+
+   assert(isRed(bmp, 5, 5) and isGreen(bmp, 25, 25), 'The wrapped image should be drawn in the first 30x30 pixels')
+   for x in values({ 35, 45, 55 }) do
+      p = mGfx.ReadRGBPixel(bmp, x, 15)
+      assert((p.red is 0) and (p.green is 0) and (p.blue is 0), f'The wrapped image must not tile into x={x}')
+   end
+
+   -- The right edge of the green half wraps to more green, so it matches the interior.  Without wrapping the edge is
+   -- filtered against transparent pixels and darkens.
+
+   interior = mGfx.ReadRGBPixel(bmp, 20, 22).green
+   wrapped_edge = mGfx.ReadRGBPixel(bmp, 29, 22).green
+   clipped_edge = mGfx.ReadRGBPixel(bmp, 29, 62).green
+   assert(math.abs(wrapped_edge - interior) <= 2, f'Wrapped edge green {wrapped_edge} should match {interior}')
+   assert(clipped_edge < interior - 10, f'Clipped edge green {clipped_edge} should be darker than {interior}')
+end

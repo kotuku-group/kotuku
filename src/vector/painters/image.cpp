@@ -75,6 +75,27 @@ static ERR VECTORIMAGE_SET_Bitmap(extVectorImage *Self, objBitmap *Value)
 /*********************************************************************************************************************
 
 -FIELD-
+Flags: Optional flags.
+Lookup: VIF
+
+Set `WRAP_EDGES` if the image is one tile of a seamless texture.  When the image is scaled, samples that fall outside
+the bitmap are then taken from the opposite edge, so tiles that are drawn side by side join without the soft seams
+that edge filtering would otherwise produce.  The painted area is unchanged and remains limited to the image as
+positioned by #AspectRatio.  The flag applies when #SpreadMethod is `PAD` or `CLIP`; the tiling spread methods
+already define their own edge sampling.
+
+*********************************************************************************************************************/
+
+static ERR VECTORIMAGE_SET_Flags(extVectorImage *Self, VIF Value)
+{
+   Self->Flags = Value;
+   Self->modified();
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Image: Refers to a @Image from which the source #Bitmap is acquired.
 
 If an image bitmap is sourced from a @Image then this field may be used to refer to the @Image object.  The image
@@ -168,6 +189,7 @@ static const FieldArray clImageFields[] = {
    { "Units",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, nullptr, &clVectorImageUnits },
    { "SpreadMethod", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, VECTORIMAGE_SET_SpreadMethod, &clVectorImageSpreadMethod },
    { "AspectRatio",  FDF_INTFLAGS|FDF_RW, nullptr, VECTORIMAGE_SET_AspectRatio, &clVectorImageAspectRatio },
+   { "Flags",        FDF_INTFLAGS|FDF_RW, nullptr, VECTORIMAGE_SET_Flags, &clVectorImageFlags },
    END_FIELD
 };
 

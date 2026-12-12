@@ -435,6 +435,56 @@ end
    assertPixel(bmp, 70, 0, 0, 255, 'Repeated scope values')
 end
 
+@Test function ScaledImagesCanSampleAcrossTileEdges()
+   local bars = '<rect width="4" height="8" fill="#e83236"/><rect x="4" width="4" height="8" fill="#2447d8"/>'
+   writeFile('temp:svg_image_repeat_tile.svg',
+      f'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">{bars}</svg>')
+   writeFile('temp:svg_image_repeat_reference.svg', f'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8">' ..
+      f'{bars}<g transform="translate(8 0)">{bars}</g></svg>')
+
+   local bmp = renderFile('temp:svg_image_repeat_parent.svg', [[<svg xmlns="http://www.w3.org/2000/svg"
+      xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="80" height="20">
+      <rect width="80" height="20" fill="white"/>
+      <image href="svg_image_repeat_tile.svg" x="24" y="4" width="12" height="12"/>
+      <image href="svg_image_repeat_tile.svg" x="36" y="4" width="12" height="12"/>
+      <image href="svg_image_repeat_tile.svg" x="0" y="4" width="12" height="12" xvg:edgeMode="wrap"/>
+      <image href="svg_image_repeat_tile.svg" x="12" y="4" width="12" height="12" xvg:edgeMode="wrap"/>
+      <image href="svg_image_repeat_reference.svg" x="48" y="4" width="24" height="12"/>
+   </svg>]])
+
+   local clipped_differs = false
+   for x in {2 to 22} do
+      local expected = pixel(bmp, x + 48, 10)
+      local repeated = pixel(bmp, x, 10)
+      local clipped = pixel(bmp, x + 24, 10)
+      assert(repeated.red is expected.red and repeated.green is expected.green and repeated.blue is expected.blue,
+         f'Wrapped sample at x={x} must match the continuous image')
+      if clipped.red != expected.red or clipped.green != expected.green or clipped.blue != expected.blue then
+         clipped_differs = true
+      end
+   end
+   assert(clipped_differs, 'An image without wrapped edges should retain clipped edges')
+end
+
+@Test function WrappedImageEdgesKeepTheLetterboxClear()
+   writeFile('temp:svg_image_wrap_letterbox.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">' ..
+      '<rect width="4" height="8" fill="#e83236"/><rect x="4" width="4" height="8" fill="#2447d8"/></svg>')
+
+   -- The 20x20 fitted image is centred in the 80x20 box, so 30 pixels either side belong to the letterbox.
+   local bmp = renderFile('temp:svg_image_wrap_letterbox_parent.svg', [[<svg xmlns="http://www.w3.org/2000/svg"
+      xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="80" height="20">
+      <rect width="80" height="20" fill="white"/>
+      <image href="svg_image_wrap_letterbox.svg" x="0" y="0" width="80" height="20" xvg:edgeMode="wrap"/>
+   </svg>]])
+
+   for x in values(array<int> { 2, 15, 28, 51, 64, 77 }) do
+      assertPixel(bmp, x, 255, 255, 255, f'Letterbox pixel at x={x}')
+   end
+   local red, blue = pixel(bmp, 35, 10), pixel(bmp, 45, 10)
+   assert(red.red > 200 and red.blue < 100, f'The left half of the image should be red, got {red.red},{red.blue}')
+   assert(blue.blue > 200 and blue.red < 100, f'The right half of the image should be blue, got {blue.red},{blue.blue}')
+end
+
 ----------------------------------------------------------------------------------------------------------------------
 -- Regression coverage for shared symbol trees and document paint definitions.
 
