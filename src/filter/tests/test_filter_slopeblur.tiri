@@ -146,6 +146,35 @@ end
    assert(mGfx.ReadRGBPixel(turned, 10, 10).green > 120, 'Mapped rotation follows contours')
 end
 
+@Test function MappedAngleWithFixedHeight()
+   local scene <close>, filter = makeScene()
+   local input = positionImage(filter)
+   local height = scalarRamp(filter)
+   local mask = filter.new('FloodFX', { colour='white' })
+   local fx = filter.new('SlopeBlurFX', { input=input, slopeMap=height, intensity=5, heightScale=16,
+      angle=90, samples=8 })
+   local fixed <close> = drawScene(scene)
+   fx.angle = 0
+   check fx.acSetKey('Angle', f'#{mask.id} 0 90 alpha')
+   check fx.acSetKey('Intensity', f'#{mask.id} 9 5 alpha')
+   local mapped <close> = drawScene(scene)
+   assertEqualRegion(fixed, mapped, 0, 0, SIZE, SIZE)
+end
+
+@Test function ConstantHeightMapWithMappedAngle()
+   local scene <close>, filter = makeScene()
+   local input = positionImage(filter)
+   local mask = filter.new('FloodFX', { colour='white' })
+   -- The source graphic has an alpha step at the centre.  Fractional steps cross gradients of different magnitudes.
+   local fx = filter.new('SlopeBlurFX', { input=input, slopeMapType=VSF_GRAPHIC, slopeChannel=MCH_ALPHA,
+      intensity=8, heightScale=16, samples=12 })
+   check fx.acSetKey('Angle', f'#{mask.id} 0 30 alpha')
+   local fixed <close> = drawScene(scene)
+   check fx.acSetKey('HeightScale', f'#{mask.id} 16 16 alpha')
+   local mapped <close> = drawScene(scene)
+   assertEqualRegion(fixed, mapped, 0, 0, SIZE, SIZE)
+end
+
 @Test function TransformedClip()
    for _, edge in ipairs({ FEM_CLAMP, FEM_REPEAT, FEM_MIRROR, FEM_TRANSPARENT }) do
       local scene <close>, filter = makeScene('translate(10 2) rotate(12) skewX(8)', SIZE, 48)
