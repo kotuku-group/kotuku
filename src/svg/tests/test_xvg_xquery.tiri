@@ -403,3 +403,77 @@ end
    assertPixel(bmp, 8, 4, 255, 0, 0)
    assertPixel(bmp, 38, 4, 0, 0, 255)
 end
+
+@Test function LengthAndColourHelpers()
+   local scene <close>, svg <close> = openSVG([[
+      <text id="lengths" content-value="{xvg:px('1in')} {xvg:px('2.54cm')} {xvg:px('25.4MM')}
+         {xvg:px('72pt')} {xvg:px('6pc')} {xvg:px(' +.5Em ')} {xvg:em(24)} {xvg:px('-1.25e1px')}"/>
+      <text id="palette" content-value="{xvg:mix-colour('black','white',0.5)}
+         {xvg:mix-colour('#ff000000','blue',0.5)} {xvg:alpha('rgba(255,0,0,0.1)',0.5)}
+         {xvg:darken('oklab(1 0 0)',0.5)} {xvg:lighten('oklch(0 0 0)',0.5)}"/>
+      <text id="ends" content-value="{xvg:mix-colour('#abc', '#ff000000', 2)}
+         {xvg:mix-colour('#ff000000','#00ff0000',0.5)} {xvg:alpha(xvg:lighten('red',2),-1)}
+         {xvg:darken('#00ff0080',1)} {xvg:mix-colour('red','blue',0.5)}"/>
+      <text id="badArity" content-value="{xvg:px()}">fallback</text>
+      <rect width="{xvg:px('2cm')}" height="{xvg:em('24px',16)}"/>
+   ]])
+   local lengths = obj.find('lengths').string
+   assert(r'^96\s+96\s+96\s+96\s+96\s+8\s+1\.5\s+-12\.5$'.test(lengths), lengths)
+   local palette = obj.find('palette').string
+   assert(r'^#636363\s+#0000ff80 #ff000080\s+#636363 #636363$'.test(palette), palette)
+   local ends = obj.find('ends').string
+   assert(r'^#ff000000\s+#00000000 #ffffff00\s+#00000080 #8c53a2$'.test(ends), ends)
+   assert(obj.find('badArity').string is 'fallback', 'Wrong arity must fail the template')
+   local rect = svg.viewport.child.next.next.next.next
+   assert(math.abs(rect.width - 75.5905511811) < 1e-6 and rect.height is 1.5, 'Fractional geometry')
+end
+
+@Test function InvalidHelperArguments()
+   for expr in values(array<str> {
+      "xvg:px('5%')", "xvg:px('5 px')", "xvg:px('1inches')", "xvg:px('1rem')", "xvg:px('1e308in')",
+      "xvg:px('2vw')", "xvg:px('1ex')", "xvg:px(1,0)", "xvg:em(1,-2)", "xvg:em('1e308',0.1)",
+      "xvg:px(())", "xvg:px((1,2))", "xvg:px(true())", "xvg:px(map {})", "xvg:px([1])",
+      "xvg:alpha('none',1)", "xvg:alpha('currentColor',0)", "xvg:alpha('inherit',0)",
+      "xvg:lighten('rgb(1 2)',1)", "xvg:darken('red,blue',0)", "xvg:alpha('url(#x) red',0)",
+      "xvg:alpha('#fff junk',1)", "xvg:mix-colour('red','blue',1 div 0)"
+   }) do
+      local scene <close>, svg <close> = openSVG('<text content-value="{(' .. expr .. ',96)[1]}"/>')
+      assert(svg.viewport.child.string is '96', expr .. ' should select the fallback')
+   end
+end
+
+@Test function ScopedLengthAndColour()
+   local scene <close>, svg <close> = openSVG([[
+      <defs>
+         <linearGradient id="shade">
+            <stop offset="0" stop-color="{xvg:darken($ink,0)}"/>
+            <stop offset="1" stop-color="{xvg:darken($ink,0)}"/>
+         </linearGradient>
+         <symbol id="block" viewBox="0 0 30 20">
+            <rect width="{xvg:px('1em',$basis)}" height="16" fill="url(#shade)"/>
+         </symbol>
+      </defs>
+      <use href="#block" width="30" height="20">
+         <param name="ink" value="red"/><param name="basis" value="10"/>
+      </use>
+      <use href="#block" x="32" width="30" height="20">
+         <param name="ink" value="blue"/><param name="basis" value="20"/>
+      </use>
+   ]], { ink='blue', basis='20' })
+   local names = ''
+   for name in values(svg.paramNames) do names ..= name .. ' ' end
+   assert(names is 'basis ink ', names)
+   local first = scene.new('VectorViewport', { x=64, width=30, height=20 })
+   check svg.mtParseSymbol('block', first)
+   check svg.acSetKey('ink', 'red')
+   check svg.acSetKey('basis', '10')
+   local second = scene.new('VectorViewport', { x=96, width=30, height=20 })
+   check svg.mtParseSymbol('block', second)
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 5, 5, 255, 0, 0)
+   assertPixel(bmp, 15, 5, 255, 255, 255)
+   assertPixel(bmp, 47, 5, 0, 0, 255)
+   assertPixel(bmp, 79, 5, 0, 0, 255)
+   assertPixel(bmp, 101, 5, 255, 0, 0)
+   assertPixel(bmp, 111, 5, 255, 255, 255)
+end

@@ -196,3 +196,32 @@ end
    checkPixel(bmp, 4, 4, 0x0000ff)
    checkPixel(bmp, 20, 20, 0xffffff)
 end
+
+@Test function DatasetLengthsAndColours()
+   local scene <close>, svg <close> = openChart([=[
+      <xvg:data id="rows"><rows><row w="2em" paint="#000"><tone>white</tone></row></rows></xvg:data>
+      <xvg:data id="cfg" type="json">{"font":8,"amount":0.5}</xvg:data>
+      <xvg:prolog><![CDATA[
+         declare function local:shade($row) {
+            xvg:mix-colour($row/@paint, $row/tone/text(), $cfg?amount)
+         };
+      ]]></xvg:prolog>
+      <xvg:query><![CDATA[
+         for $row in $rows//row return
+            <rect width="{xvg:px($row/@w,$cfg?font)}" height="10" fill="{local:shade($row)}"/>
+      ]]></xvg:query>
+   ]=])
+   local bmp <close> = drawChart(scene)
+   checkPixel(bmp, 14, 5, 0x636363)
+   checkPixel(bmp, 18, 5, 0xffffff)
+end
+
+@Test function DatasetHelpersReadMixedContent()
+   local scene <close>, svg <close> = openChart([=[
+      <xvg:data id="parts"><row><length>1<digit>2</digit>px</length><tone>re<part>d</part></tone></row></xvg:data>
+      <rect width="{xvg:px($parts/length)}" height="10" fill="{xvg:alpha($parts/tone, 1)}"/>
+   ]=])
+   local bmp <close> = drawChart(scene)
+   checkPixel(bmp, 11, 5, 0xff0000)
+   checkPixel(bmp, 12, 5, 0xffffff)
+end

@@ -270,11 +270,10 @@ ERR XValueToString(const XPathValue *Value, std::string *Result)
    kt::Log log(__FUNCTION__);
 
    if ((not Value) or (not Result)) return log.warning(ERR::NullArgs);
-   if (Value->Type IS XPVT::NIL) return log.warning(ERR::NoData);
 
-   auto val = (XPathVal *)Value;
-
+   // NodeSet shares its type value with NIL. Inspect its contents to distinguish the empty sequence.
    if (Value->Type IS XPVT::NodeSet) {
+      const auto val = Value;
       // Provide a user-friendly sequence string for NodeSet values that encode sequences of atomic items.
       // Prefer explicit string vectors when present; fall back to attribute/text extraction.
       if (val->node_set_string_override.has_value()) {
@@ -325,9 +324,11 @@ ERR XValueToString(const XPathValue *Value, std::string *Result)
          *Result = std::move(joined);
          return ERR::Okay;
       }
+
+      return log.warning(ERR::NoData);
    }
 
-   *Result = val->to_string();
+   *Result = ((const XPathVal *)Value)->to_string();
    return ERR::Okay;
 }
 

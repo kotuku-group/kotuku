@@ -1,5 +1,4 @@
 #include <kotuku/modules/svg.h>
-#include "oklab.h"
 
 static constexpr auto HASH_URL   = kt::strhash("url");
 static constexpr auto HASH_RGB   = kt::strhash("rgb");
@@ -21,32 +20,14 @@ inline char read_nibble(const char Alpha)
    else return char(0xff);
 }
 
-// Remove the sRGB transfer function.  Negative values are mirrored, as in CSS Color 4.
-
-inline double srgb_to_linear(double V)
-{
-   const double sign = (V < 0) ? -1.0 : 1.0;
-   V = std::abs(V);
-   if (V <= 0.04045) return sign * V / 12.92;
-   return sign * pow((V + 0.055) / 1.055, 2.4);
-}
-
-inline double linear_to_srgb(double V)
-{
-   const double sign = (V < 0) ? -1.0 : 1.0;
-   V = std::abs(V);
-   if (V <= 0.0031308) return sign * 12.92 * V;
-   return sign * (1.055 * pow(V, 1.0 / 2.4) - 0.055);
-}
-
 // Store linear sRGB values into a VectorPainter, computing both the sRGB colour and the CIE XYZ representation.
 
 static void linear_rgb_to_painter(double LR, double LG, double LB, float Alpha, VectorPainter *Painter)
 {
    auto &rgb = Painter->Colour;
-   rgb.Red   = (float)linear_to_srgb(LR); // Can potentially overflow the 0 - 1.0 sRGB range (permitted)
-   rgb.Green = (float)linear_to_srgb(LG);
-   rgb.Blue  = (float)linear_to_srgb(LB);
+   rgb.Red   = (float)extended_linear_to_srgb(LR); // Can potentially overflow the 0 - 1.0 sRGB range (permitted)
+   rgb.Green = (float)extended_linear_to_srgb(LG);
+   rgb.Blue  = (float)extended_linear_to_srgb(LB);
    rgb.Alpha = Alpha;
 }
 
@@ -672,7 +653,8 @@ static ERR parse_color(std::string_view IRI, VectorPainter *Painter, std::string
    }
    else if (kt::iequals(space, "srgb-linear")) linear_rgb_to_painter(r, g, b, alpha, Painter);
    else if (kt::iequals(space, "display-p3")) {
-      convert(P3_TO_SRGB, srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), alpha);
+      convert(P3_TO_SRGB, extended_srgb_to_linear(r), extended_srgb_to_linear(g),
+         extended_srgb_to_linear(b), alpha);
    }
    else if (kt::iequals(space, "rec2020")) {
       convert(REC2020_TO_SRGB, rec2020_to_linear(r), rec2020_to_linear(g), rec2020_to_linear(b), alpha);

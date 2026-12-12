@@ -21,6 +21,7 @@ functions for creating paths and rendering them to bitmaps.
 #include "font_def.h"
 #include "path_commands.h"
 #include "opentype.h"
+#include "oklab_gamut.h"
 
 #include <charconv>
 
