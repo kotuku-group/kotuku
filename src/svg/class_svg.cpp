@@ -564,6 +564,18 @@ static ERR SVG_SaveImage(extSVG *Self, struct acSaveImage *Args)
    return acSaveImage(*pic, Args->Dest, Args->ClassID);
 }
 
+//********************************************************************************************************************
+// Scene artwork can be nested inside a group above its viewport.
+
+static bool branch_has_viewport(objVector &Vector)
+{
+   if (Vector.classID() IS CLASSID::VECTORVIEWPORT) return true;
+   for (auto child=Vector.Child; child; child=child->Next) {
+      if (branch_has_viewport(*child)) return true;
+   }
+   return false;
+}
+
 /*********************************************************************************************************************
 
 -ACTION-
@@ -625,10 +637,17 @@ static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
          int index = (tag) ? tag->ID : 0;
 
          if (!error) {
-            bool multiple_viewports = (Self->Scene->Viewport->Next) ? true : false;
-            if (multiple_viewports) {
+            // Definitions without a viewport, such as lazy filter sources, are saved below in <defs>.
+            std::vector<objVector *> roots;
+            for (auto scan=(objVector *)Self->Scene->Viewport; scan; scan=scan->Next) {
+               if ((not branch_has_viewport(*scan)) and
+                   (not scene_reference_id(Self->Scene, scan).empty())) continue;
+               roots.push_back(scan);
+            }
+
+            if (roots.size() > 1) {
                if (!(error = save_svg_defs(Self, *xml, Self->Scene, index))) {
-                  for (auto scan=Self->Scene->Viewport; scan; scan=(objVectorViewport *)scan->Next) {
+                  for (auto scan : roots) {
                      if (!scan->Child) continue; // Ignore dummy viewports with no content
                      save_svg_scan(Self, *xml, scan, index);
                   }
@@ -648,6 +667,7 @@ static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
                   char buffer[80];
                   snprintf(buffer, sizeof(buffer), "%g %g %g %g", x, y, width, height);
                   xml::NewAttrib(tag, "viewBox", buffer);
+                  set_viewport_aspect_ratio(tag, Self->Viewport);
                }
 
                if (!error) {
@@ -658,6 +678,8 @@ static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
                   if ((!error) and (!Self->Viewport->getWidth(unit))) set_dimension(tag, "width", unit);
                   if ((!error) and (!Self->Viewport->getHeight(unit))) set_dimension(tag, "height", unit);
                }
+
+               if (!error) set_vector_visibility(tag, Self->Viewport);
 
                // The root composites in sRGB by default when the document is parsed, so only linearRGB is written.
 

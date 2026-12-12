@@ -307,7 +307,7 @@ local err = xml.acDataFeed(nil, DATA_XML, '<first>First element</first>')
       <input>
         <param type="INT" name="Index">The unique identifier of the target XML element that will serve as the reference point for insertion.</param>
         <param type="XMI" name="Where" lookup="XMI">Specifies the insertion position relative to the target element.  Use <code>PREV</code> or <code>NEXT</code> for sibling insertion, or <code>CHILD</code> for child content insertion.</param>
-        <param type="STRVIEW" name="Content">The text content to insert.  Special XML characters will be automatically escaped.</param>
+        <param type="STRVIEW" name="Content">The plain text to insert.  Special XML characters are escaped during serialisation.</param>
         <param type="INT *" name="Result">Pointer to an integer that will receive the unique identifier of the newly created content node.</param>
       </input>
       <description>

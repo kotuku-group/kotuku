@@ -758,7 +758,7 @@ To modify existing content, call #SetAttrib() instead.
 -INPUT-
 int Index: The unique identifier of the target XML element that will serve as the reference point for insertion.
 int(XMI) Where: Specifies the insertion position relative to the target element.  Use `PREV` or `NEXT` for sibling insertion, or `CHILD` for child content insertion.
-strview Content: The text content to insert.  Special XML characters will be automatically escaped.
+strview Content: The plain text to insert.  Special XML characters are escaped during serialisation.
 &int Result: Pointer to an integer that will receive the unique identifier of the newly created content node.
 
 -ERRORS-
@@ -786,9 +786,7 @@ static ERR XML_InsertContent(extXML *Self, struct xml::InsertContent *Args)
    auto src = Self->getTag(Args->Index);
    if (not src) return log.warning(ERR::NotFound);
 
-   std::ostringstream buffer;
-   output_attribvalue(Args->Content, buffer);
-   XTag content(glTagID++, 0, { { "", buffer.str() } });
+   XTag content(glTagID++, 0, { { "", Args->Content } });
 
    if (Args->Where IS XMI::NEXT) {
       CURSOR it;
