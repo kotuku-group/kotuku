@@ -1,0 +1,205 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Six cloth fold displacement maps from FlowFX mode="folds", following the themes of flow_lines.svg.  The top row shows
+gathered folds, regular pleats, and fine crepe.  The bottom row shows swirled satin, short crumpled wrinkles, and
+sharp linen creases.
+
+Each tile shows one 420 x 420 filter region through two primitive subregions: the left half is the raw displacement
+map, with flat cloth at the mid level of the profile, and the right half is that map lit over a fabric colour.  Folds
+follow the streamlines of the curl field.  strandWidth sets the fold spacing, density the fraction of each fold's
+length that is raised, foldLength the distance over which folds rise and subside, and heightJitter the depth variation
+between folds.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="1340" height="900"
+  viewBox="0 0 1340 900">
+  <defs>
+    <!-- Strong curl pulls the folds together into gathered bundles. -->
+    <filter id="gathered_map" filterUnits="userSpaceOnUse" x="0" y="0" width="420" height="420"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFlow mode="folds" seed="4" angle="68" fieldStrength=".6"
+        wavelengthX="75%" wavelengthY="71%" octaves="2" strandWidth="4.5%" profile="cosine"
+        density=".65" foldLength="40%" heightJitter=".5" outputMode="image"
+        width="210"/>
+    </filter>
+
+    <filter id="gathered_lit" filterUnits="userSpaceOnUse" x="0" y="0" width="420" height="420"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFlow mode="folds" seed="4" angle="68" fieldStrength=".6"
+        wavelengthX="75%" wavelengthY="71%" octaves="2" strandWidth="4.5%" profile="cosine"
+        density=".65" foldLength="40%" heightJitter=".5" result="height"/>
+
+      <feFlood flood-color="#8c2f3c" result="fabric"/>
+
+      <xvg:feLighting x="210" width="210" in="height" in2="fabric"
+        surfaceScale="6" diffuseConstant=".95" specularConstant=".3"
+        specularExponent="10" ambient="#404040">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- A weak field and no depth variation give regular pleats with sharp creases. -->
+    <filter id="pleats_map" filterUnits="userSpaceOnUse" x="0" y="0" width="420" height="420"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFlow mode="folds" seed="9" angle="86" fieldStrength=".25"
+        wavelengthX="130%" wavelengthY="90%" octaves="1" strandWidth="5%" profile="linear"
+        density="1" heightJitter="0" outputMode="image"
+        width="210"/>
+    </filter>
+
+    <filter id="pleats_lit" filterUnits="userSpaceOnUse" x="0" y="0" width="420" height="420"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFlow mode="folds" seed="9" angle="86" fieldStrength=".25"
+        wavelengthX="130%" wavelengthY="90%" octaves="1" strandWidth="5%" profile="linear"
+        density="1" heightJitter="0" result="height"/>
+
+      <feFlood flood-color="#2f4a6e" result="fabric"/>
+
+      <xvg:feLighting x="210" width="210" in="height" in2="fabric"
+        surfaceScale="6" diffuseConstant=".95" specularConstant=".3"
+        specularExponent="10" ambient="#404040">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- Close spacing, extra octaves and short folds give a fine crinkled crepe. -->
+    <filter id="crepe_map" filterUnits="userSpaceOnUse" x="0" y="0" width="420" height="420"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFlow mode="folds" seed="21" angle="24" fieldStrength=".55"
+        wavelengthX="40%" wavelengthY="38%" octaves="3" persistence=".6" strandWidth="1.6%" profile="cosine"
+        density=".55" foldLength="8%" heightJitter=".6" outputMode="image"
+        width="210"/>
+    </filter>
+
+    <filter id="crepe_lit" filterUnits="userSpaceOnUse" x="0" y="0" width="420" height="420"
+      color-interpolation-filters="sRGB">
+      <xvg:feFlow mode="folds" seed="21" angle="24" fieldStrength=".55"
+        wavelengthX="40%" wavelengthY="38%" octaves="3" persistence=".6" strandWidth="1.6%" profile="cosine"
+        density=".55" foldLength="8%" heightJitter=".6" result="height"/>
+
+      <feFlood flood-color="#c9b48a" result="fabric"/>
+
+      <xvg:feLighting x="210" width="210" in="height" in2="fabric"
+        surfaceScale="2.5" diffuseConstant=".95" specularConstant=".2"
+        specularExponent="10" ambient="#404040">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- The eddies of flow_lines.svg wind broad satin folds around them. -->
+    <filter id="satin_map" filterUnits="userSpaceOnUse" x="0" y="0" width="420" height="420"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFlow mode="folds" seed="5" angle="87" fieldStrength=".68"
+        wavelengthX="90%" wavelengthY="80%" octaves="1" strandWidth="6%" profile="cosine"
+        density=".7" foldLength="50%" heightJitter=".4" outputMode="image"
+        width="210"/>
+    </filter>
+
+    <filter id="satin_lit" filterUnits="userSpaceOnUse" x="0" y="0" width="420" height="420"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFlow mode="folds" seed="5" angle="87" fieldStrength=".68"
+        wavelengthX="90%" wavelengthY="80%" octaves="1" strandWidth="6%" profile="cosine"
+        density=".7" foldLength="50%" heightJitter=".4" result="height"/>
+      <feFlood flood-color="#6a6f78" result="fabric"/>
+
+      <xvg:feLighting x="210" width="210" in="height" in2="fabric"
+        surfaceScale="7" diffuseConstant=".95" specularConstant=".6"
+        specularExponent="16" ambient="#404040">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- Low coverage and short folds leave scattered wrinkles on flat cloth. -->
+
+    <filter id="crumpled_map" filterUnits="userSpaceOnUse" x="0" y="0" width="420" height="420"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFlow mode="folds" seed="9" angle="87" fieldStrength=".8"
+        wavelengthX="80%" wavelengthY="55%" octaves="2" strandWidth="3%" profile="cosine"
+        density=".35" foldLength="12%" heightJitter=".5" outputMode="image"
+        width="210"/>
+    </filter>
+
+    <filter id="crumpled_lit" filterUnits="userSpaceOnUse" x="0" y="0" width="420" height="420"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFlow mode="folds" seed="9" angle="87" fieldStrength=".8"
+        wavelengthX="80%" wavelengthY="55%" octaves="2" strandWidth="3%" profile="cosine"
+        density=".35" foldLength="12%" heightJitter=".5" result="height"/>
+
+      <feFlood flood-color="#4d6b4a" result="fabric"/>
+
+      <xvg:feLighting x="210" width="210" in="height" in2="fabric"
+        surfaceScale="5" diffuseConstant=".95" specularConstant=".3"
+        specularExponent="10" ambient="#404040">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- The cylinder profile has a sharp trough, which reads as a crease between rounded folds. -->
+
+    <filter id="linen_map" filterUnits="userSpaceOnUse" x="0" y="0" width="420" height="420"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFlow mode="folds" seed="11" angle="65" fieldStrength=".45"
+        wavelengthX="110%" wavelengthY="80%" octaves="2" strandWidth="4%" profile="cylinder"
+        density=".55" foldLength="30%" heightJitter=".5" outputMode="image"
+        width="210"/>
+    </filter>
+
+    <filter id="linen_lit" filterUnits="userSpaceOnUse" x="0" y="0" width="420" height="420"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFlow mode="folds" seed="11" angle="65" fieldStrength=".45"
+        wavelengthX="110%" wavelengthY="80%" octaves="2" strandWidth="4%" profile="cylinder"
+        density=".55" foldLength="30%" heightJitter=".5" result="height"/>
+
+      <feFlood flood-color="#d8d2c4" result="fabric"/>
+
+      <xvg:feLighting x="210" width="210" in="height" in2="fabric"
+        surfaceScale="6" diffuseConstant=".95" specularConstant=".2"
+        specularExponent="10" ambient="#404040">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#808080"/>
+
+  <g transform="translate(20 20)">
+    <rect width="210" height="420" filter="url(#gathered_map)"/>
+    <rect x="210" width="210" height="420" filter="url(#gathered_lit)"/>
+  </g>
+
+  <g transform="translate(460 20)">
+    <rect width="210" height="420" filter="url(#pleats_map)"/>
+    <rect x="210" width="210" height="420" filter="url(#pleats_lit)"/>
+  </g>
+
+  <g transform="translate(900 20)">
+    <rect width="210" height="420" filter="url(#crepe_map)"/>
+    <rect x="210" width="210" height="420" filter="url(#crepe_lit)"/>
+  </g>
+
+  <g transform="translate(20 460)">
+    <rect width="210" height="420" filter="url(#satin_map)"/>
+    <rect x="210" width="210" height="420" filter="url(#satin_lit)"/>
+  </g>
+
+  <g transform="translate(460 460)">
+    <rect width="210" height="420" filter="url(#crumpled_map)"/>
+    <rect x="210" width="210" height="420" filter="url(#crumpled_lit)"/>
+  </g>
+
+  <g transform="translate(900 460)">
+    <rect width="210" height="420" filter="url(#linen_map)"/>
+    <rect x="210" width="210" height="420" filter="url(#linen_lit)"/>
+  </g>
+</svg>

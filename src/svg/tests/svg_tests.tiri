@@ -1,0 +1,625 @@
+-- $TIRI
+-- Shared fixtures and rendering for the SVG hash and round-trip suites.
+
+   include 'vector', 'display'
+
+namespace svg_tests { }
+
+local glSVGFolder
+local glWhite = struct<RGB8> { red=255, green=255, blue=255, alpha=255 }
+
+@BeforeAll function setup(State:table)
+   glSVGFolder = State.folder
+end
+
+----------------------------------------------------------------------------------------------------------------------
+function svg_tests.sourcePath(Case:table):str
+   return glSVGFolder .. Case.path
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Both passes use the same page geometry and sRGB compositing.  Stable rendering avoids platform-dependent hashes.
+
+function svg_tests.render(Case:table, Statement:str, Bitmap:obj):<obj, obj>
+   local scene = obj.new('VectorScene', {
+      name='TestSceneRender', pageWidth=1024, pageHeight=Case.pageHeight ?? 768,
+      flags=Case.stable ? VPF_STABLE_RENDER : nil, compliance=VSC_NONE
+   })
+
+   scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%', colourSpace=VCS_SRGB })
+   local svg = obj.new('svg', { target=scene, path=Statement ? nil : svg_tests.sourcePath(Case), statement=Statement })
+
+   Bitmap ?= obj.new('bitmap', { width=scene.pageWidth, height=scene.pageHeight, bitsPerPixel=32, bkgd=glWhite })
+   check Bitmap.acClear()
+   scene.bitmap = Bitmap
+   check scene.acDraw()
+   return scene, Bitmap
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function svg_tests.resultPath(Case:table, Extension:str):str
+   local folder = 'temp:svg_test_results/'
+   local err = mSys.CreateFolder(folder, 0)
+   if err != ERR_FileExists then check err end
+
+   -- Parameterised fixtures share a source file, so use their test names to keep the results separate.
+   if Case.path.find('?') then return folder .. Case.name .. Extension end
+   local _, filename = io.splitPath(Case.path)
+   return folder .. filename.split('.')[0] .. Extension
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Generate a 64-bit perceptual hash from a bitmap.  The image is reduced to 32x32 luminance samples before applying
+-- an 8x8 discrete cosine transform.  Bitmap.data is an external byte-array view over the pixel buffer, so this avoids
+-- the overhead of calling a pixel reader for every source pixel.
+
+function svg_tests.pHash(Bitmap:obj):array<byte>
+   sample_size <const> = 32
+   dct_size <const>    = 8
+   width      = Bitmap.width
+   height     = Bitmap.height
+   line_width = Bitmap.lineWidth
+   pixels     = Bitmap.data
+   format     = Bitmap.colourFormat
+   bytes_per_pixel = Bitmap.bytesPerPixel
+   red_offset      = format.redPos / 8
+   green_offset    = format.greenPos / 8
+   blue_offset     = format.bluePos / 8
+   samples = array<double>
+
+   for sample_y in {0 to sample_size} do
+      local y_start = math.floor((sample_y * height) / sample_size)
+      local y_end = math.floor(((sample_y + 1) * height) / sample_size)
+
+      for sample_x in {0 to sample_size} do
+         local x_start = math.floor((sample_x * width) / sample_size)
+         local x_end = math.floor(((sample_x + 1) * width) / sample_size)
+         local luminance = 0
+
+         for y in {y_start to y_end} do
+            local pixel:num = (y * line_width) + (x_start * bytes_per_pixel)
+            for x in {x_start to x_end} do
+               luminance += (77 * pixels[pixel + red_offset]) + (150 * pixels[pixel + green_offset]) +
+                  (29 * pixels[pixel + blue_offset])
+               pixel += bytes_per_pixel
+            end
+         end
+
+         samples.push(luminance / (256 * (x_end - x_start) * (y_end - y_start)))
+      end
+   end
+
+   local cosines = array<double>
+   for frequency in {0 to dct_size} do
+      for position in {0 to sample_size} do
+         cosines.push(math.cos(((2 * position + 1) * frequency * math.pi) / (2 * sample_size)))
+      end
+   end
+
+   local row_dct = array<double>
+   for y in {0 to sample_size} do
+      for frequency_x in {0 to dct_size} do
+         local coefficient = 0
+         for x in {0 to sample_size} do
+            coefficient += samples[(y * sample_size) + x] * cosines[(frequency_x * sample_size) + x]
+         end
+         row_dct.push(coefficient)
+      end
+   end
+
+   local coefficients = array<double>
+   for frequency_y in {0 to dct_size} do
+      for frequency_x in {0 to dct_size} do
+         local coefficient = 0
+         for y in {0 to sample_size} do
+            coefficient += row_dct[(y * dct_size) + frequency_x] * cosines[(frequency_y * sample_size) + y]
+         end
+         coefficients.push(coefficient)
+      end
+   end
+
+   local ac_coefficients = array<double>
+   for i in {1 to #coefficients} do ac_coefficients.push(coefficients[i]) end
+   ac_coefficients.sort()
+   local median = ac_coefficients[math.floor(#ac_coefficients / 2)]
+   local fingerprint = array<byte> { 0, 0, 0, 0, 0, 0, 0, 0 }
+
+   for i in {1 to #coefficients} do
+      if coefficients[i] > median then
+         local bit_index = i - 1
+         local byte_index = math.floor(bit_index / 8)
+         fingerprint[byte_index] = bit.bor(fingerprint[byte_index], bit.lshift(1, bit_index % 8))
+      end
+   end
+
+   return fingerprint
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+function svg_tests.pHashDistance(Left:array<byte>, Right:array<byte>):num
+   assert(#Left is #Right, 'Perceptual hashes must have the same length')
+   local set_bits <const> = array<byte> { 0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4 }
+   local distance = 0
+
+   for i in {0 to #Left} do
+      local difference = bit.bxor(Left[i], Right[i])
+      distance += set_bits[bit.band(difference, 0x0f)] + set_bits[bit.rshift(difference, 4)]
+   end
+
+   return distance
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+-- Each enabled file has either a CRC32 hash or a perceptual hash with a Hamming distance tolerance.
+-- Append groups separately to stay within Tiri's limit on the size of a single array expression.
+
+local glFiles = array<table>
+
+glFiles.push(
+   { name='Basics01', path='basics/w3-render-elems-01-t.svg', hash=0x97a2e26b },
+   { name='Basics02', path='basics/w3-render-elems-02-t.svg', hash=0x06e258d8 },
+   { name='Basics03', path='basics/w3-render-elems-03-t.svg', disabled=true },
+   { name='Basics04', path='basics/w3-render-elems-06-t.svg', hash=0x978c743a },
+   { name='Basics05', path='basics/w3-render-elems-07-t.svg', hash=0x0ecf886a },
+   { name='Basics06', path='basics/w3-render-elems-08-t.svg', hash=0x88507967 },
+   -- Requires group opacity to composite the group as one layer; the renderer applies VectorGroup opacity per child
+   { name='Basics07', path='basics/w3-render-groups-01-b.svg', disabled=true },
+   { name='Basics08', path='basics/w3-render-groups-03-t.svg', hash=0x1ec4a5bb },
+   { name='Basics09', path='basics/w3-shapes-circle-01-t.svg', hash=0xcbc00eb8 },
+   { name='Basics10', path='basics/w3-shapes-circle-02-t.svg', hash=0xa704706b, stable=true },
+   { name='Basics11', path='basics/w3-shapes-ellipse-01-t.svg', hash=0x83c87b6e, stable=true },
+   { name='Basics12', path='basics/w3-shapes-ellipse-02-t.svg', hash=0xdc7531e0, stable=true },
+   { name='Basics13', path='basics/w3-shapes-ellipse-03-f.svg', hash=0xcb68ad18, stable=true },
+   { name='Basics14', path='basics/w3-shapes-grammar-01-f.svg', hash=0xa8b9b5ec },
+   { name='Basics15', path='basics/w3-shapes-intro-01-t.svg', hash=0x78ac0de8 },
+   { name='Basics16', path='basics/w3-shapes-intro-02-f.svg', hash=0xacda2afd },
+   { name='Basics17', path='basics/w3-shapes-line-01-t.svg', hash=0x4c5db9c7 },
+   { name='Basics18', path='basics/w3-shapes-line-02-f.svg', hash=0x63811625 },
+   { name='Basics19', path='basics/w3-shapes-polygon-01-t.svg', hash=0x2c5043b7 },
+   { name='Basics20', path='basics/w3-shapes-polygon-02-t.svg', hash=0x7ce04330 },
+   { name='Basics21', path='basics/w3-shapes-polygon-03-t.svg', hash=0x3951d1f7 },
+   { name='Basics22', path='basics/w3-shapes-polyline-01-t.svg', hash=0x8e200957 },
+   { name='Basics23', path='basics/w3-shapes-polyline-02-t.svg', hash=0x784bc11e },
+   { name='Basics24', path='basics/w3-shapes-rect-01-t.svg', hash=0xe3f02e87 },
+   { name='Basics25', path='basics/w3-shapes-rect-02-t.svg', hash=0x8a1ad9d6 },
+   { name='Basics26', path='basics/w3-shapes-rect-03-t.svg', hash=0x1bd93a0a },
+   { name='Basics27', path='basics/w3-shapes-rect-04-f.svg', hash=0x795c03de },
+   { name='Basics28', path='basics/w3-shapes-rect-05-f.svg', hash=0xf709f5b6 },
+   { name='Basics29', path='basics/w3-shapes-rect-06-f.svg', hash=0x33e02ba5 },
+   { name='Basics30', path='basics/w3-shapes-rect-07-f.svg', hash=0xd2051e3a },
+   { name='NamespaceAware', path='basics/namespace-aware.svg', hash=0xcf55497a },
+   { name='CaseSensitiveNames', path='basics/case-sensitive.svg', hash=0xad158bcb }
+)
+
+glFiles.push(
+   { name='Circles', path='paths/circles.svg', hash=0x1f05f326 },
+   { name='GuidePath', path='paths/guidepath.svg', hash=0x5ff691af },
+   { name='EllipseVertices', path='paths/ellipse_vertices.svg', hash=0x00d2264b },
+   { name='Polygons', path='paths/polygons.svg', hash=0x44793bb7 },
+   { name='Rough', path='paths/rough_js.svg', hash=0x3b80407f },
+   { name='Shapes', path='paths/shapes.svg', hash=0xa5340775 },
+   { name='Spirals', path='paths/spirals.svg', hash=0x4a7b4afd },
+   { name='Strokes', path='paths/strokes.svg', hash=0x91b30ee3 },
+   { name='SuperShapes', path='paths/supershapes.svg', hash=0x41480d5f },
+   { name='SuperSpiral', path='paths/superspiral.svg', hash=0x377f8df0 },
+   { name='Transitions', path='paths/transitions.svg', hash=0x7c9f18c8 },
+   { name='Wave', path='paths/wave.svg', hash=0x3031315a },
+   { name='W3Paths01', path='paths/w3-paths-data-01-t.svg', hash=0xfb7dee22 },
+   { name='W3Paths02', path='paths/w3-paths-data-02-t.svg', hash=0x72ffbbd4 },
+   { name='W3Paths03', path='paths/w3-paths-data-03-f.svg', hash=0x827561bc },
+   { name='W3Paths04', path='paths/w3-paths-data-04-t.svg', hash=0x356db238 },
+   { name='W3Paths05', path='paths/w3-paths-data-05-t.svg', hash=0xdf6b8509 },
+   { name='W3Paths06', path='paths/w3-paths-data-06-t.svg', hash=0x16580c05 },
+   { name='W3Paths07', path='paths/w3-paths-data-07-t.svg', hash=0x77e41e67 },
+   { name='W3Paths08', path='paths/w3-paths-data-08-t.svg', hash=0x6818f384 },
+   { name='W3Paths09', path='paths/w3-paths-data-09-t.svg', hash=0x1437e13d },
+   { name='W3Paths10', path='paths/w3-paths-data-10-t.svg', hash=0x238fc631 },
+   { name='W3Paths12', path='paths/w3-paths-data-12-t.svg', hash=0x7d8a4e33 },
+   { name='W3Paths13', path='paths/w3-paths-data-13-t.svg', hash=0xd59a80be },
+   { name='W3Paths14', path='paths/w3-paths-data-14-t.svg', hash=0x1efd8c81 },
+   { name='W3Paths15', path='paths/w3-paths-data-15-t.svg', hash=0x524dac2e },
+   { name='W3Paths16', path='paths/w3-paths-data-16-t.svg', hash=0x766005b2 },
+   { name='W3Paths17', path='paths/w3-paths-data-17-f.svg', hash=0x7ae35b09 },
+   { name='W3Paths18', path='paths/w3-paths-data-18-f.svg', hash=0x54e77352 },
+   { name='W3Paths19', path='paths/w3-paths-data-19-f.svg', hash=0x1986e739 },
+   -- Some aspects of this test do not pass but we do not intend to support them
+   { name='W3Paths20', path='paths/w3-paths-data-20-f.svg', hash=0x8fbd4a25 }
+)
+
+glFiles.push(
+   { name='Chevrons', path='patterns/chevrons.svg', hash=0x1f5bac88 },
+   { name='Complex', path='patterns/complex.svg', hash=0x5a474d57 },
+   { name='Diamonds', path='patterns/diamonds.svg', hash=0x4642c53a },
+   { name='Dimple', path='patterns/dimple.svg', hash=0x1806e6a0 },
+   { name='Dot', path='patterns/dot.svg', hash=0x6736bc6c },
+   { name='Honeycomb', path='patterns/honeycomb.svg', hash=0x7b678ada },
+   { name='Snake', path='patterns/snake.svg', hash=0xa1b9baca },
+   { name='VStripes', path='patterns/vstripes.svg', hash=0x2f85dc21 },
+   { name='PatTransform', path='patterns/pattern-transform.svg', hash=0x4e674d90 },
+   { name='PatTransformOrigin', path='patterns/pattern-transform-origin.svg', hash=0x8eaaf414 },
+   { name='PatBBoxScaled', path='patterns/pattern-bbox-scaled.svg', hash=0x08b9ff71 },
+   { name='W3Patterns01', path='patterns/w3-pservers-grad-03-b.svg', hash=0x0d16ad51 },
+   { name='W3Patterns02', path='patterns/w3-pservers-pattern-01-b.svg', hash=0x807b95c4 },
+   { name='W3Patterns03', path='patterns/w3-pservers-pattern-02-f.svg', hash=0x583c3ec0 }
+)
+
+glFiles.push(
+   { name='W3Coords01', path='coords/w3-coords-coord-01-t.svg', hash=0x97d1cf74 },
+   { name='W3Coords02', path='coords/w3-coords-coord-02-t.svg', hash=0x97d1cf74 },
+   { name='W3Coords03', path='coords/w3-coords-units-01-b.svg', hash=0xf790ae88 },
+   { name='W3Coords04', path='coords/w3-coords-units-02-b.svg', hash=0x55f241d2 },
+   { name='W3Coords05', path='coords/w3-coords-units-03-b.svg', hash=0x0ebd9b16 },
+   { name='W3Coords06', path='coords/w3-coords-viewattr-01-b.svg', disabled=true },
+   { name='W3Coords07', path='coords/w3-coords-viewattr-02-b.svg', disabled=true },
+   { name='W3Coords08', path='coords/w3-coords-viewattr-03-b.svg', hash=0x5d7c6cdd }
+)
+
+glFiles.push(
+   { name='EasingGradients', path='gradients/easing.svg', hash=0x4dc0664a },
+   { name='ContourGradient', path='gradients/contour-gradient.svg',
+      pHash=array<byte> { 114,159,176,141,201,163,124,2 }, maxDistance=6, stable=true },
+   { name='MeshGradient', path='gradients/meshgradient.svg', hash=0xdc1b24aa },
+   { name='DiffusionGradient', path='gradients/diffusiongradient.svg', hash=0xe3f593f9 },
+   { name='DiffusionGradientSplit', path='gradients/diffusiongradient-split.svg', hash=0x85c6afca },
+   { name='W3Gradients01', path='gradients/w3-pservers-grad-01-b.svg', hash=0x59e14e16 },
+   { name='W3Gradients02', path='gradients/w3-pservers-grad-02-b.svg', hash=0x43caea9f },
+   { name='W3Gradients04', path='gradients/w3-pservers-grad-04-b.svg', hash=0xf7e7cb86 },
+   { name='W3Gradients05', path='gradients/w3-pservers-grad-05-b.svg', hash=0x19a89c58 },
+   { name='W3Gradients06', path='gradients/w3-pservers-grad-06-b.svg', hash=0x6826447d },
+   { name='W3Gradients07', path='gradients/w3-pservers-grad-07-b.svg', hash=0x51ca8889 },
+   { name='W3Gradients08', path='gradients/w3-pservers-grad-08-b.svg', hash=0xbd6e7b40 },
+   { name='W3Gradients09', path='gradients/w3-pservers-grad-09-b.svg', hash=0x804dcc6c },
+   { name='W3Gradients10', path='gradients/w3-pservers-grad-10-b.svg', hash=0x43091ab8 },
+   { name='W3Gradients11', path='gradients/w3-pservers-grad-11-b.svg', hash=0xb64236c6 },
+   { name='W3Gradients12', path='gradients/w3-pservers-grad-12-b.svg', hash=0x145e756d },
+   { name='W3Gradients13', path='gradients/w3-pservers-grad-13-b.svg', hash=0xffcb9853 },
+   { name='W3Gradients14', path='gradients/w3-pservers-grad-14-b.svg', hash=0xac1ff9f4 },
+   { name='W3Gradients15', path='gradients/w3-pservers-grad-15-b.svg', hash=0xeba81009 },
+   { name='W3Gradients16', path='gradients/w3-pservers-grad-16-b.svg', hash=0xc9cededd },
+   { name='W3Gradients17', path='gradients/w3-pservers-grad-17-b.svg', hash=0x42b5ee19 },
+   { name='W3Gradients18', path='gradients/w3-pservers-grad-18-b.svg', hash=0x2da72fdf },
+   { name='W3Gradients20', path='gradients/w3-pservers-grad-20-b.svg', hash=0x42b5ee19 },
+   { name='W3Gradients21', path='gradients/w3-pservers-grad-21-b.svg', hash=0x4f0f76e6 },
+   { name='W3Gradients22', path='gradients/w3-pservers-grad-22-b.svg', hash=0xe2c5c192 }
+)
+
+glFiles.push(
+   { name='W3ColourProp01', path='painting/w3-color-prop-01-b.svg', hash=0xe1d1a19f },
+   { name='W3ColourProp02', path='painting/w3-color-prop-02-f.svg', hash=0xc6c9f271 },
+   { name='W3ColourProp03', path='painting/w3-color-prop-03-t.svg', hash=0x54946188 },
+   { name='W3ColourProp04', path='painting/w3-color-prop-04-t.svg',
+      pHash=array<byte> { 116,143,11,241,97,164,84,59 }, maxDistance=6, stable=true },
+   { name='W3ColourProp05', path='painting/w3-color-prop-05-t.svg', hash=0, disabled=true },
+
+   { name='PaintOrder', path='painting/paint-order.svg', hash=0x29b93b50 },
+   { name='W3Painting01', path='painting/w3-painting-control-01-f.svg', hash=0x130f9677 },
+   { name='W3Painting02', path='painting/w3-painting-control-02-f.svg', hash=0x7fc07377 },
+   { name='W3Painting03', path='painting/w3-painting-control-03-f.svg', hash=0x2235bed0 },
+   { name='W3Painting04', path='painting/w3-painting-control-04-f.svg', hash=0x1be52cbe },
+   { name='W3Painting05', path='painting/w3-painting-control-05-f.svg', hash=0xb183032b },
+   { name='W3Painting06', path='painting/w3-painting-control-06-f.svg', hash=0xfeddc7da },
+   { name='W3Painting07', path='painting/w3-painting-fill-01-t.svg', hash=0xfa5c2437 },
+   { name='W3Painting08', path='painting/w3-painting-fill-02-t.svg', hash=0x84361f30 },
+   { name='W3Painting09', path='painting/w3-painting-fill-03-t.svg', hash=0x701f72fe },
+   { name='W3Painting10', path='painting/w3-painting-fill-04-t.svg', hash=0x91368cb6 },
+   { name='W3Painting11', path='painting/w3-painting-fill-05-b.svg', hash=0x683935a6 },
+   { name='W3Painting19', path='painting/w3-painting-render-01-b.svg', hash=0xc1d982b6 },
+   { name='W3Painting20', path='painting/w3-painting-render-02-b.svg', disabled=true },
+   { name='W3Painting21', path='painting/w3-painting-stroke-01-t.svg', hash=0xcef7e9b0 },
+   { name='W3Painting22', path='painting/w3-painting-stroke-02-t.svg', hash=0x90a5e57e },
+   { name='W3Painting23', path='painting/w3-painting-stroke-03-t.svg', hash=0x0c3a6ccd },
+   { name='W3Painting24', path='painting/w3-painting-stroke-04-t.svg', hash=0x6773fde5 },
+   { name='W3Painting25', path='painting/w3-painting-stroke-05-t.svg', hash=0x3220b73a },
+   { name='W3Painting26', path='painting/w3-painting-stroke-06-t.svg', hash=0x1d2c9f10 },
+   { name='W3Painting27', path='painting/w3-painting-stroke-07-t.svg', hash=0x2285095f },
+   { name='W3Painting28', path='painting/w3-painting-stroke-08-t.svg', hash=0xa8a68884 },
+   { name='W3Painting29', path='painting/w3-painting-stroke-09-t.svg', hash=0xb153164f },
+   { name='W3Painting30', path='painting/w3-painting-stroke-10-t.svg', hash=0xd3899ee4 },
+
+   { name='W3Marker01', path='painting/w3-painting-marker-01-f.svg', hash=0, disabled=true },
+   { name='W3Marker02', path='painting/w3-painting-marker-02-f.svg', hash=0, disabled=true },
+   { name='W3Marker03', path='painting/w3-painting-marker-03-f.svg', hash=0, disabled=true },
+   { name='W3Marker04', path='painting/w3-painting-marker-04-f.svg', hash=0, disabled=true },
+   { name='W3Marker05', path='painting/w3-painting-marker-05-f.svg', hash=0, disabled=true },
+   { name='W3Marker06', path='painting/w3-painting-marker-06-f.svg', hash=0, disabled=true },
+   { name='W3Marker07', path='painting/w3-painting-marker-07-f.svg', hash=0, disabled=true }
+)
+
+glFiles.push(
+   { name='W3Struct01', path='struct/w3-struct-cond-01-t.svg', hash=0x901cb1fa },
+   { name='W3Struct02', path='struct/w3-struct-cond-03-t.svg', hash=0xf7f19e48 },
+   { name='W3Struct03', path='struct/w3-struct-defs-01-t.svg', hash=0x6b18d7cf },
+   { name='W3Struct04', path='struct/w3-struct-frag-01-t.svg', hash=0xaeecf75a },
+   { name='W3Struct05', path='struct/w3-struct-frag-02-t.svg', hash=0x55c4d582 },
+   { name='W3Struct06', path='struct/w3-struct-frag-03-t.svg', hash=0xb9aab5d3 },
+   { name='W3Struct07', path='struct/w3-struct-frag-06-t.svg', hash=0xb422e89d },
+   { name='W3Struct08', path='struct/w3-struct-group-01-t.svg', hash=0xb87251f5 },
+   { name='W3Struct09', path='struct/w3-struct-group-02-b.svg', hash=0x38b67cdb }
+)
+
+glFiles.push(
+   -- CPU intensive
+   -- { name='RadialBlurFilters', path='filters/radial_blur.svg', hash=0x811405ac },
+   -- { name='ContourFilters', path='filters/contour.svg', hash=0x932b21b5, stable=true },
+   -- { name='LookupFilters', path='filters/lookup.svg', hash=0x0e8d5ba8 },
+   -- { name='MeshGradientInkscape', path='gradients/meshgradient_inkscape.svg',
+   --    pHash=array<byte> { 110,238,145,49,230,131,33,102 }, maxDistance=6, stable=true },
+
+   { name='CoarsePaper', path='filters/coarse_paper.svg', hash=0x17bf24ee },
+   { name='Composite', path='filters/composite.svg', hash=0x1ebedc3d },
+   { name='CompositeClamp', path='filters/composite_linear_clamp.svg', hash=0x15746d3f },
+   { name='Convolve', path='filters/convolve.svg',
+      pHash=array<byte> { 28,28,240,225,65,158,207,99 }, maxDistance=6, stable=true },
+   { name='GradientMap', path='filters/gradient_map.svg', hash=0x48b95012 },
+   { name='MathFilters', path='filters/math.svg', hash=0x5d9f5dbd },
+   { name='RefractionFilters', path='filters/refraction.svg', hash=0xc5105ecc },
+   { name='SymmetryFilters', path='filters/symmetry.svg', hash=0x90769f7b },
+   { name='EdgeFilters', path='filters/edge.svg', hash=0x0f92f986 },
+   { name='FilterCurves', path='filters/curves.svg', hash=0x845896dd, stable=true, pageHeight=2451 },
+   { name='ChannelFilters', path='filters/channel.svg', hash=0x1929beb4 },
+   { name='TileFilters', path='filters/tile.svg', hash=0x2d8dd773 },
+   { name='ConvolveUnit2', path='filters/kernel_unit_length_2.svg', hash=0x580ae3ba },
+   { name='ConvolveUnit05', path='filters/kernel_unit_length_0_5.svg', hash=0xb071bda1 },
+   { name='RockyLighting', path='filters/rocky_lighting.svg', hash=0x955780f7 },
+   { name='ScaledLighting', path='filters/lighting_scale.svg', hash=0xb28c4410 },
+   { name='MultipleLights', path='filters/multiple_lights.svg', hash=0x8a569310 },
+   { name='W3Composite1', path='filters/w3-composite.svg', hash=0xf7c61cd4 },
+   { name='W3Composite2', path='filters/w3-filters-composite-02-b.svg', hash=0x2b95ea6c },
+   { name='W3Convolve1', path='filters/w3-filters-conv-01-f.svg', disabled=true },
+   { name='W3Convolve2', path='filters/w3-filters-conv-02-f.svg', hash=0xf7515b26 },
+   -- The W3C draft for conv-04 omits bias from the alpha channel.  This hash follows the SVG 1.1 formula, which
+   -- renders the bias=1 rect as opaque white, as Chrome does.
+   { name='W3Convolve4', path='filters/w3-filters-conv-04-f.svg', hash=0x1acd0e59 },
+   { name='W3Convolve5', path='filters/w3-filters-conv-05-f.svg', hash=0x817f535d },
+   { name='W3Displacement1', path='filters/w3-filters-displace-01-f.svg', hash=0x30b4b007 },
+   { name='W3Transfer', path='filters/w3-filters-comptran-01-b.svg', hash=0xc4393607 },
+   { name='W3Transfer2', path='filters/w3-filters-color-02-b.svg',
+      pHash=array<byte> { 121,185,134,7,233,135,134,84 }, maxDistance=6, stable=true },
+   { name='W3Filters', path='filters/w3-filters.svg', hash=0xe95708f3 },
+   { name='W3Filters2', path='filters/w3-filters2.svg',
+      pHash=array<byte> { 110,102,38,102,102,102,54,50 }, maxDistance=6, stable=true },
+   { name='W3Gauss1', path='filters/w3-filters-gauss-01-b.svg', hash=0x4c7b5e50 },
+   { name='W3Gauss2', path='filters/w3-filters-gauss-02-f.svg', hash=0x6cfe6032 },
+   { name='W3Gauss3', path='filters/w3-filters-gauss-03-f.svg', hash=0xd4cc8f68 },
+   { name='W3Image', path='filters/w3-image.svg', hash=0x39cfd334 },
+   { name='W3Morphology', path='filters/w3-morphology.svg', hash=0xb5d2cfa3 },
+   { name='W3Offset', path='filters/w3-offset.svg', hash=0x7f976610 },
+   { name='W3Tile', path='filters/w3-filters-tile-01-b.svg', hash=0xa2c30052 },
+   { name='W3Lighting1', path='filters/w3-filters-light-01-f.svg', hash=0x5ef70508 },
+   { name='W3Lighting2', path='filters/w3-filters-light-02-f.svg', disabled=true },
+   { name='W3Lighting3', path='filters/w3-filters-light-03-f.svg', hash=0xe8e92a26, stable=true },
+   { name='W3Lighting4', path='filters/w3-filters-light-04-f.svg', hash=0x9aca4c66 },
+   { name='W3Lighting5', path='filters/w3-filters-light-05-f.svg', hash=0xbb9b6d52 },
+   { name='W3LightingSpecular', path='filters/w3-filters-specular-01-f.svg', hash=0x2b22a40e },
+   { name='W3LightingDiffuse', path='filters/w3-filters-diffuse-01-f.svg', hash=0x81aadb73 },
+
+   { name='LightingMetalness', path='filters/lighting_metalness.svg', hash=0x75f3629b },
+   { name='LightingFresnel', path='filters/lighting_fresnel.svg', hash=0x6e46f542 },
+   { name='LightingWrap', path='filters/lighting_wrap.svg', hash=0x4fd87214 },
+   { name='LightingNormalInput', path='filters/lighting_normal_input.svg', hash=0xcadcd45f, stable=true },
+
+   { name='W3Turbulence1', path='filters/w3-turbulence.svg', hash=0x06560878 },
+   { name='W3Turbulence2', path='filters/w3-filters-turb-02-f.svg', hash=0x63db65a5 },
+   { name='Cellular', path='filters/cellular.svg', hash=0x85319a08, pageHeight=980 },
+   { name='FractalNoise', path='filters/fractal_noise.svg', hash=0xc8f30fd0 },
+   { name='Scatter', path='filters/scatter.svg', hash=0xa837cea5 },
+   { name='ScatterLight', path='filters/scatter_light.svg', hash=0x836d73ca },
+   { name='Halftone', path='filters/halftone.svg', hash=0x911827a4, stable=true },
+   { name='Gabor', path='filters/gabor.svg', hash=0xf5d060f3, stable=true },
+
+   -- Long-running tests
+   { name='Flow', path='filters/flow.svg', hash=0xda91cac3 },
+   { name='FlowHair', path='filters/flow_hair.svg', hash=0xca0fdb37 },
+   { name='FlowFur', path='filters/flow_fur.svg', hash=0xf5da5fc3 },
+   { name='FlowGrass', path='filters/flow_grass.svg', hash=0x4391d32c },
+   { name='FlowImpasto', path='filters/flow_impasto.svg', hash=0x38f55235 },
+   { name='FlowFolds', path='filters/flow_folds.svg', hash=0xa6a187ca },
+   { name='Weave', path='filters/weave.svg', hash=0xabce10ad },
+   { name='WeaveNap', path='filters/weave_nap.svg', hash=0x9414d11d },
+   { name='MotionBlurFilters', path='filters/motion_blur.svg', hash=0xc98d9103 },
+   { name='MoonSurface', path='filters/moon-surface.svg', hash=0x7331e439 },
+   { name='PercentileFilters', path='filters/percentile.svg', hash=0x9ff0677a },
+   { name='LightingEnvironment', path='filters/lighting_environment.svg', hash=0x1388b04f },
+   { name='LightingMatcap', path='filters/lighting_matcap.svg', hash=0x2a498cd5 }
+)
+
+glFiles.push(
+   { name='Transformations', path='transforms/transformations.svg', hash=0xe9dfef80 },
+   { name='W3AspectRatio', path='transforms/w3-aspectratio.svg', hash=0xa81f7400 },
+   { name='W3SkewText', path='transforms/w3-skew-text.svg', hash=0x44d04887 },
+   { name='W3Viewbox', path='transforms/w3-viewbox.svg', hash=0x4920f26a },
+   { name='W3Transform01', path='transforms/w3-coords-trans-01-b.svg', hash=0x5a5ba703 },
+   { name='W3Transform02', path='transforms/w3-coords-trans-02-t.svg', hash=0x5f3d693d },
+   { name='W3Transform03', path='transforms/w3-coords-trans-03-t.svg', hash=0x6896f0e0 },
+   { name='W3Transform04', path='transforms/w3-coords-trans-04-t.svg', hash=0x33dceeb1 },
+   { name='W3Transform05', path='transforms/w3-coords-trans-05-t.svg', hash=0xaffa9970 },
+   { name='W3Transform06', path='transforms/w3-coords-trans-06-t.svg', hash=0x746c2a92 },
+   { name='W3Transform07', path='transforms/w3-coords-trans-07-t.svg', hash=0xb99a88e1 },
+   { name='W3Transform08', path='transforms/w3-coords-trans-08-t.svg', hash=0xd82aef52 },
+   { name='W3Transform09', path='transforms/w3-coords-trans-09-t.svg', hash=0x162469a2 },
+   { name='W3Transform10', path='transforms/w3-coords-trans-10-f.svg', hash=0x199c4976 },
+   { name='W3Transform11', path='transforms/w3-coords-trans-11-f.svg', hash=0x4e8ec16a },
+   { name='W3Transform12', path='transforms/w3-coords-trans-12-f.svg', hash=0x4017243a },
+   { name='W3Transform13', path='transforms/w3-coords-trans-13-f.svg', hash=0x3ce6b194 },
+   { name='W3Transform14', path='transforms/w3-coords-trans-14-f.svg', hash=0xe9c83f3b },
+   { name='W3TransformAttr01', path='transforms/w3-coords-transformattr-01-f.svg', hash=0xe792b599 },
+   { name='W3TransformAttr02', path='transforms/w3-coords-transformattr-02-f.svg', hash=0x078b9611 },
+   { name='W3TransformAttr03', path='transforms/w3-coords-transformattr-03-f.svg', hash=0x30948e48 },
+   { name='W3TransformAttr04', path='transforms/w3-coords-transformattr-04-f.svg', hash=0x474f3763 },
+   { name='W3TransformAttr05', path='transforms/w3-coords-transformattr-05-f.svg', hash=0xae4a35e3 }
+)
+
+glFiles.push(
+   { name='CSS', path='misc/css.svg', hash=0x29b444d1 },
+   { name='VisibilityInheritance', path='misc/visibility_inherit.svg', hash=0x821f7b3a },
+   { name='BrushStrokes', path='misc/brush-strokes.svg', hash=0x656a5e37, disabled=true }
+)
+
+glFiles.push(
+   -- Examples from the W3C SVG Parameters Primer.  Object <param> values are passed as query strings.
+
+   { name='W3ParamButton', path='params/w3-param-button.svg', hash=0x3bbd42fd },
+   { name='W3ParamButtonStop', path='params/w3-param-button.svg?color=red&label=stop', hash=0x29f87e7a },
+   { name='W3ParamButtonFnord', path='params/w3-param-button.svg?color=cornflowerblue&label=fnord', hash=0x15181744 },
+   { name='W3ParamMapA', path='params/w3-param-map.svg?x=255&y=172', hash=0xb84e580f },
+   { name='W3ParamMapB', path='params/w3-param-map.svg?y=167&x=655', hash=0xf68efb4b },
+   { name='W3ParamFlowers', path='params/w3-param-flowers.svg', hash=0x083247aa },
+
+   -- The parameterised <a> href has no visual effect, and the text is misrendered because <tspan> is unsupported
+   -- and the textPath is mispositioned.
+
+   { name='W3ParamAd', path='params/w3-param-ad.svg?buylink=http%3A%2F%2Fexample.com%2Fshop', disabled=true },
+
+   -- Bar heights are correct.  Known faults: the percentage labels are <tspan> content-value targets, which are not
+   -- rendered, and the bezel filter leaves faint grey boxes over its filter region.
+
+   { name='W3ParamYearChart',
+      path='params/w3-param-year-chart.svg?jan=10&feb=30&mar=30&apr=100&may=80&jun=20&jul=55&aug=71&sep=6' ..
+         '&oct=89&nov=45&dec=8',
+      hash=0x45a37107 }
+)
+
+glFiles.push(
+   -- XVG samples.  Each file's comment states the features it covers and its expected image.  A failed feature shows
+   -- red, so check a saved result for red before accepting a new hash.
+
+   { name='XvgAttributeTemplates', path='xvg/attribute_templates.svg', hash=0x4fbe4f7d },
+   { name='XvgConditions', path='xvg/conditions.svg', hash=0x48c11ade },
+   { name='XvgDataURIs', path='xvg/data_uris.svg', hash=0x7b385e4c },
+   { name='XvgDerivedParams', path='xvg/derived_parameters.svg', hash=0xaee17841 },
+   { name='XvgDerivedParamsHigh', path='xvg/derived_parameters.svg?pad=50', hash=0xc91e8246 },
+   { name='XvgDerivedParamsLow', path='xvg/derived_parameters.svg?pad=0', hash=0x7fa7042b },
+   { name='XvgGeneratedChart', path='xvg/generated_chart.svg', hash=0xca365073 },
+   { name='XvgImageParams', path='xvg/image_params.svg', hash=0x57633473 },
+   { name='XvgJSONLookup', path='xvg/json_lookup.svg', hash=0x39761540 },
+   { name='XvgNumericHelpers', path='xvg/numeric_helpers.svg', hash=0xf7654834 },
+   { name='XvgNumericHelpersHigh', path='xvg/numeric_helpers.svg?reading=75', hash=0x989ec905 },
+   { name='XvgNumericHelpersLow', path='xvg/numeric_helpers.svg?reading=-10', hash=0x3bdbc057 },
+   { name='XvgNumericHelpersText', path='xvg/numeric_helpers.svg?reading=abc', hash=0xf7654834 },
+   { name='XvgParamHelpers', path='xvg/param_helpers.svg', hash=0x9d04db01 },
+   { name='XvgParamHelpersSet', path='xvg/param_helpers.svg?size=60&label=%2B3e0&flag=', hash=0x163ac65f },
+   { name='XvgProlog', path='xvg/prolog.svg', hash=0xa86db1d4 },
+   { name='XvgRequiredParams', path='xvg/required_params.svg', hash=0xb6ae40f7 },
+   { name='XvgRequiredParamsDark', path='xvg/required_params.svg?theme=dark&label=a%20b', hash=0x464de52f },
+   { name='XvgRequiredParamsPale', path='xvg/required_params.svg?theme=pale&level=9', hash=0x57ca3d03 },
+   { name='XvgScopedUse', path='xvg/scoped_use.svg', hash=0xa44ba275 },
+   { name='XvgXMLLookup', path='xvg/xml_lookup.svg', hash=0x1a3caca2 }
+)
+
+glFiles.push(
+   { name='BottleTree', path='images/bottletree.svg', hash=0xad0b2562 },
+   { name='Button', path='images/button.svg', hash=0xceb85ecc },
+   { name='Clock', path='images/clock.svg', hash=0x734070c3 },
+   { name='IceCube', path='images/icecube.svg', hash=0xfbc03dfc },
+   { name='Tiger', path='images/tiger.svg', hash=0x91002efa },
+   { name='Pod', path='images/pod.svg', hash=0x08f2d5b7 }
+)
+
+glFiles.push(
+   { name='Clip', path='masks/clip.svg', hash=0x209c16aa },
+   { name='ClipViewBox', path='masks/clip-viewbox.svg', hash=0xd2cd7e56 },
+   { name='ClipViaUse', path='masks/clip-via-use.svg', hash=0x56a4a9ac },
+   { name='SplitCircles', path='masks/split-circles.svg', hash=0xbf725ff5 },
+   { name='InheritClip', path='masks/inherit-clip-path.svg', hash=0x231c302a },
+   { name='AddClip', path='masks/venn-additive-clip.svg', hash=0xfd82e522 },
+   { name='DiagramClip', path='masks/venn-diagram-triple.svg', hash=0x5606a5b4 },
+   { name='W3MasksFilter', path='masks/w3-masking-filter-01-f.svg', hash=0x8cb644c2 },
+   { name='W3MasksIntro', path='masks/w3-masking-intro-01-f.svg', hash=0xb4e2b324 },
+   { name='W3Masks1', path='masks/w3-masking-mask-01-b.svg', hash=0xe9f32ac5 },
+   { name='W3Masks2', path='masks/w3-masking-mask-02-f.svg', hash=0x9f518e5f },
+   { name='W3MasksOpacity', path='masks/w3-masking-opacity-01-b.svg', disabled=true },
+   { name='W3MasksPath1', path='masks/w3-masking-path-01-b.svg', hash=0x9629df23 },
+   { name='W3MasksPath2', path='masks/w3-masking-path-02-b.svg', hash=0x82841752 },
+   { name='W3MasksPath3', path='masks/w3-masking-path-03-b.svg', hash=0x8aee6c66 },
+   { name='W3MasksPath4', path='masks/w3-masking-path-04-b.svg', hash=0xc48e37b5 },
+   { name='W3MasksPath5', path='masks/w3-masking-path-05-f.svg', hash=0x40220d92 },
+   { name='W3MasksPath7', path='masks/w3-masking-path-07-b.svg', disabled=true },
+   { name='W3MasksPath8', path='masks/w3-masking-path-08-b.svg', hash=0x237d695e },
+   { name='W3MasksPath10', path='masks/w3-masking-path-10-b.svg', hash=0xe6c0daa7 },
+   { name='W3MasksPath11', path='masks/w3-masking-path-11-b.svg', hash=0xbd414a99 },
+   { name='W3MasksPath13', path='masks/w3-masking-path-13-f.svg', hash=0x1760390b },
+   { name='W3MasksPath14', path='masks/w3-masking-path-14-f.svg', hash=0x2755d2bf }
+)
+
+glFiles.push(
+   { name='W3Fonts1', path='fonts/w3-fonts-desc-01-t.svg', disabled=true },
+   { name='W3Fonts2', path='fonts/w3-fonts-desc-02-t.svg', disabled=true },
+   { name='W3Fonts3', path='fonts/w3-fonts-desc-03-t.svg', disabled=true },
+   { name='W3Fonts4', path='fonts/w3-fonts-desc-04-t.svg', disabled=true },
+   { name='W3Fonts5', path='fonts/w3-fonts-desc-05-t.svg', disabled=true },
+   { name='W3Fonts6', path='fonts/w3-fonts-elem-01-t.svg', disabled=true },
+   { name='W3Fonts7', path='fonts/w3-fonts-elem-02-t.svg', disabled=true },
+   { name='W3Fonts8', path='fonts/w3-fonts-elem-03-b.svg', disabled=true },
+   { name='W3Fonts9', path='fonts/w3-fonts-elem-04-b.svg', disabled=true },
+   { name='W3Fonts10', path='fonts/w3-fonts-elem-05-t.svg', disabled=true },
+   { name='W3Fonts11', path='fonts/w3-fonts-elem-06-t.svg', disabled=true },
+   { name='W3Fonts12', path='fonts/w3-fonts-elem-07-b.svg', disabled=true },
+   { name='W3Fonts13', path='fonts/w3-fonts-glyph-02-t.svg', disabled=true },
+   { name='W3Fonts14', path='fonts/w3-fonts-glyph-03-t.svg', disabled=true },
+   { name='W3Fonts15', path='fonts/w3-fonts-glyph-04-t.svg', disabled=true },
+   { name='W3Fonts16', path='fonts/w3-fonts-kern-01-t.svg', disabled=true },
+   { name='W3Fonts17', path='fonts/w3-fonts-overview-201-t.svg', disabled=true }
+)
+
+glFiles.push(
+   { name='W3TextAlign1', path='text/w3-text-align-01-b.svg', hash=0x7c88aa2f },
+   { name='W3TextAlign2', path='text/w3-text-align-02-b.svg', disabled=true },
+   { name='W3TextAlign3', path='text/w3-text-align-03-b.svg', disabled=true },
+   { name='W3TextAlign4', path='text/w3-text-align-04-b.svg', disabled=true },
+   { name='W3TextAlign5', path='text/w3-text-align-05-b.svg', disabled=true },
+   { name='W3TextAlign6', path='text/w3-text-align-06-b.svg', disabled=true },
+   { name='W3TextAlign7', path='text/w3-text-align-07-t.svg', hash=0xc68f19fc, disabled=true },
+   { name='W3TextAlign8', path='text/w3-text-align-08-b.svg', disabled=true },
+   { name='W3TextIntro1', path='text/w3-text-intro-01-t.svg', disabled=true },
+   { name='W3TextIntro2', path='text/w3-text-intro-02-b.svg', disabled=true },
+   { name='W3TextIntro3', path='text/w3-text-intro-03-b.svg', disabled=true },
+   { name='W3TextIntro4', path='text/w3-text-intro-04-t.svg', disabled=true },
+   { name='W3TextIntro5', path='text/w3-text-intro-05-t.svg', disabled=true },
+   { name='W3TextIntro6', path='text/w3-text-intro-06-t.svg', disabled=true },
+   { name='W3TextIntro7', path='text/w3-text-intro-07-t.svg', disabled=true },
+   { name='W3TextIntro8', path='text/w3-text-intro-09-b.svg', disabled=true },
+   { name='W3TextIntro9', path='text/w3-text-intro-10-f.svg', disabled=true },
+   { name='W3TextIntro10', path='text/w3-text-intro-11-t.svg', disabled=true },
+   { name='W3TextIntro11', path='text/w3-text-intro-12-t.svg', disabled=true },
+   { name='W3TextB1', path='text/w3-text-path-01-b.svg', disabled=true },
+   { name='W3TextB2', path='text/w3-text-path-02-b.svg', disabled=true },
+   { name='W3TextB3', path='text/w3-text-spacing-01-b.svg', disabled=true },
+   { name='W3TextB4', path='text/w3-text-text-01-b.svg', disabled=true },
+   { name='W3TextB5', path='text/w3-text-text-03-b.svg', hash=0x766bcc17 },
+   { name='W3TextB6', path='text/w3-text-text-04-t.svg', disabled=true },
+   { name='W3TextB7', path='text/w3-text-text-05-t.svg', disabled=true },
+   { name='W3TextB8', path='text/w3-text-text-06-t.svg', disabled=true },
+   { name='W3TextB9', path='text/w3-text-text-07-t.svg', disabled=true },
+   { name='W3TextB10', path='text/w3-text-text-08-b.svg', disabled=true },
+   { name='W3TextB11', path='text/w3-text-text-09-t.svg', disabled=true },
+   { name='W3TextB12', path='text/w3-text-text-10-t.svg', disabled=true },
+   { name='W3TextB13', path='text/w3-text-text-11-t.svg', disabled=true },
+   { name='W3TextB14', path='text/w3-text-text-12-t.svg', disabled=true },
+   { name='W3TextB15', path='text/w3-text-tref-01-b.svg', disabled=true },
+   { name='W3TextB16', path='text/w3-text-tref-02-b.svg', disabled=true },
+   { name='W3TextB17', path='text/w3-text-tref-03-b.svg', disabled=true },
+   { name='W3TextB18', path='text/w3-text-tselect-01-b.svg', disabled=true },
+   { name='W3TextB19', path='text/w3-text-tselect-02-f.svg', disabled=true },
+   { name='W3TextB20', path='text/w3-text-tselect-03-f.svg', disabled=true },
+   { name='W3TextB21', path='text/w3-text-tspan-01-b.svg', disabled=true },
+   { name='W3TextB22', path='text/w3-text-tspan-02-b.svg', disabled=true },
+   { name='W3TextB23', path='text/w3-text-ws-01-t.svg', disabled=true },
+   { name='W3TextB24', path='text/w3-text-ws-02-t.svg', disabled=true },
+   { name='W3TextB25', path='text/w3-text-ws-03-t.svg', disabled=true }
+)
+
+----------------------------------------------------------------------------------------------------------------------
+-- Flute collects annotations as soon as the test file loads, before running @BeforeAll.
+
+function svg_tests.register(Source:str, RunTest:func)
+   for fixture in values(glFiles) do
+      local annotations = array<table> { { name='Test', args={ name=fixture.name } } }
+      if fixture.disabled then annotations.push({ name='Disabled', args={} }) end
+
+      local test = function() RunTest(fixture) end
+      debug.anno.set(test, annotations, Source, fixture.name)
+   end
+end
