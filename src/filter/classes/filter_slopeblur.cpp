@@ -169,6 +169,18 @@ struct slope_maps {
 
    bool mapped() const { return Height.Bound or Angle.Bound; }
 
+   double radius() const {
+      return std::max({ std::abs(Distance.Constant), std::abs(Distance.Min), std::abs(Distance.Max) });
+   }
+
+   bool can_copy() const {
+      auto includes_zero = [](const filter_param_sampler &Map) {
+         return (Map.Constant IS 0) or (Map.Bound and (std::min(Map.Min, Map.Max) <= 0) and
+            (std::max(Map.Min, Map.Max) >= 0));
+      };
+      return includes_zero(Distance) or (Gradient and includes_zero(Height));
+   }
+
    bool identity() const {
       return ((not Distance.Bound) and (Distance.Constant IS 0)) or
          (Gradient and (not Height.Bound) and (Height.Constant IS 0));
@@ -212,8 +224,7 @@ static ERR prepare_slope_field(extSlopeBlurFX *Self, const filter_input &Binding
       Resolver->ScanBudget = &Budget;
    }
    else if (Maps.Gradient and (edge != FEM::REPEAT) and (edge != FEM::MIRROR)) {
-      const auto &distance = Maps.Distance;
-      const double r = std::max({ std::abs(distance.Constant), std::abs(distance.Min), std::abs(distance.Max) });
+      const double r = Maps.radius();
       auto trim = [&](int &Start, int &End, int Left, int Right, double Radius) {
          const double guard = std::ceil(Radius) + 1;
          Start = int(std::clamp(Left - guard, double(Start), double(End - 1)));
@@ -251,6 +262,7 @@ static ERR prepare_slope_field(extSlopeBlurFX *Self, const filter_input &Binding
                const auto pair = (const float *)view.row(y) + 2 * x;
                v = { pair[0], pair[1] };
             }
+            // Mapped paths interpolate raw gradients before normalising, even when only the angle varies.
             if (not Maps.mapped()) v = project(v);
             constexpr double limit = std::numeric_limits<float>::max();
             if ((std::abs(v[0]) <= limit) and (std::abs(v[1]) <= limit)) {
@@ -283,6 +295,32 @@ static std::array<int, 4> slope_blur_channels(const objBitmap &Bitmap)
 {
    const auto &format = *Bitmap.ColourFormat;
    return { format.RedPos >> 3, format.GreenPos >> 3, format.BluePos >> 3, format.AlphaPos >> 3 };
+}
+
+//********************************************************************************************************************
+// Both bilinear footprints must fit for the entire path.  Allow for rounding of the stored vectors and an
+// extra neighbour at the furthest step.  Raw vector maps and transformed edge lookups always use checked taps.
+
+static filter_blur::rect slope_interior(const slope_blur_input &Input, const slope_blur::vector_field &Field,
+   const slope_maps &Maps, const agg::trans_affine &M, const filter_blur::rect &Output)
+{
+   if ((not Maps.Gradient) or Input.Resolver or Field.Resolver or (not Field.Data)) return { 0 };
+   auto area = Input.Region;
+   area.shrinking(Field.Region);
+   if (not area.valid()) return { 0 };
+
+   auto inset = [&](int &Start, int &End, double Scale) {
+      if ((Scale < std::numeric_limits<float>::min()) or (Scale > std::numeric_limits<float>::max())) return false;
+      const double guard = std::ceil(Maps.radius() * Scale * (1 + 4 * std::numeric_limits<float>::epsilon())) + 1;
+      if (not (2 * guard < double(End) - Start)) return false;
+      Start += int(guard);
+      End -= int(guard);
+      return true;
+   };
+   if ((not inset(area.left, area.right, std::hypot(M.sx, M.shx))) or
+       (not inset(area.top, area.bottom, std::hypot(M.shy, M.sy)))) return { 0 };
+   area.shrinking(Output);
+   return area.valid() ? area : filter_blur::rect{ 0 };
 }
 
 /*********************************************************************************************************************
@@ -343,7 +381,7 @@ static ERR SLOPEBLURFX_Draw(extSlopeBlurFX *Self, struct acDraw *Args)
          input.Resolver = filter_region_resolver(render.Transform, domain, render.VectorClip.left - raw.OriginX,
             render.VectorClip.top - raw.OriginY, Self->EdgeMode, raw.Format);
       }
-      else input.Region = {};
+      else input.Region = { 0 };
    }
 
    const auto binding = planned_named_input(Self, Self->SlopeInput.Name);
@@ -366,7 +404,7 @@ static ERR SLOPEBLURFX_Draw(extSlopeBlurFX *Self, struct acDraw *Args)
    filter_tap_scan_budget budget{ (SLOPE_BLUR_MAX_WORK - pixels * reads) / 4 };
    if (input.Resolver) input.Resolver->ScanBudget = &budget;
    std::optional<filter_tap_resolver> resolver;
-   slope_blur::vector_field field{};
+   slope_blur::vector_field field { nullptr, 0, 0, 0, { 0 }, Self->SlopeEdgeMode };
    if (not identity) {
       if (auto error = prepare_slope_field(Self, *binding, maps, output, budget, resolver, field);
           error != ERR::Okay) return log.warning(error);
@@ -374,23 +412,50 @@ static ERR SLOPEBLURFX_Draw(extSlopeBlurFX *Self, struct acDraw *Args)
 
    // Sample maps at the output pixel once.  Keep the resulting projection fixed over the entire path.
 
-   auto draw = [&](auto Store) {
+   const auto interior = slope_interior(input, field, maps, render.Transform, output);
+   const double fixed_step = maps.Distance.Constant / Self->Samples;
+   auto draw = [&]<class Channel, size_t N>(const filter_blur::source<Channel, N> &Source,
+      Channel *Dest, std::ptrdiff_t Stride, const slope_blur::ranking &Rank, auto Store)
+   {
+      const auto initial = slope_projection(render.Transform, maps.Height.Constant, maps.Angle.Constant, maps.Gradient);
+      const slope_blur::path base { fixed_step, Self->Samples, Self->Mode, nearest,
+         maps.mapped() ? &initial : nullptr };
+      const auto border = slope_blur::select_kernel<false>(Source, base, Rank);
+      const auto inner = slope_blur::select_kernel<true>(Source, base, Rank);
       filter_rows(output.width(), output.top, output.bottom, [&](int Start, int End) {
+         auto project = initial;
+         double angle = maps.Angle.Constant;
          for (int y = Start; y < End; ++y) {
             if (budget.exhausted()) break;
-            for (int x = output.left; x < output.right; ++x) {
-               const auto sx = int64_t(scene_clip.left) + x, sy = int64_t(scene_clip.top) + y;
-               const double distance = maps.Distance.sample_pixel(sx, sy);
-               const double height = maps.Height.sample_pixel(sx, sy);
-               const bool copy = identity or (distance IS 0) or (maps.Gradient and (height IS 0));
-               slope_blur::path path { distance / Self->Samples, copy ? 0 : Self->Samples, Self->Mode, nearest };
-               slope_blur::projection project;
-               if (maps.mapped() and (not copy)) {
-                  project = slope_projection(render.Transform, height, maps.Angle.sample_pixel(sx, sy), maps.Gradient);
-                  path.Project = &project;
+            const auto sy = int64_t(scene_clip.top) + y;
+            auto dst = Dest + y * Stride + output.left * N;
+            int x = output.left;
+            auto span = [&](int Right, auto Kernel) {
+               for (; x < Right; ++x, dst += N) {
+                  const auto sx = int64_t(scene_clip.left) + x;
+                  auto path = base;
+                  const double distance = maps.Distance.sample_pixel(sx, sy);
+                  const double height = maps.Height.sample_pixel(sx, sy);
+                  if (identity or (distance IS 0) or (maps.Gradient and (height IS 0))) path.Count = 0;
+                  else {
+                     if (maps.Distance.Bound) path.Step = distance / Self->Samples;
+                     if (maps.mapped()) {
+                        const double rotation = maps.Angle.sample_pixel(sx, sy);
+                        if ((project.Height != height) or (angle != rotation)) {
+                           angle = rotation;
+                           project = slope_projection(render.Transform, height, angle, maps.Gradient);
+                        }
+                        path.Project = &project;
+                     }
+                  }
+                  Store(dst, x, y, path, Kernel);
                }
-               Store(x, y, path);
+            };
+            if ((y >= interior.top) and (y < interior.bottom)) {
+               span(interior.left, border);
+               span(interior.right, inner);
             }
+            span(output.right, border);
          }
       }, reads);
    };
@@ -398,7 +463,7 @@ static ERR SLOPEBLURFX_Draw(extSlopeBlurFX *Self, struct acDraw *Args)
    if (colour) {
       const bool linear = effect_colour_space(Self) IS VCS::LINEAR_RGB;
       filter_surface_view source, original;
-      if (identity or maps.Distance.Bound or maps.Height.Bound) {
+      if (maps.can_copy()) {
          if (auto error = working_input(Self, raw, CS::SRGB, filter_alpha::STRAIGHT, original);
              error != ERR::Okay) return error;
       }
@@ -412,34 +477,44 @@ static ERR SLOPEBLURFX_Draw(extSlopeBlurFX *Self, struct acDraw *Args)
       const auto saved = original.Bitmap ? slope_blur_channels(*original.Bitmap) : channels;
       const auto out = slope_blur_channels(*Self->Target);
       const slope_blur::ranking rank { Self->RankMode, channels, linear };
-      draw([&](int X, int Y, const slope_blur::path &Path) {
-         auto dst = Self->Target->Data + std::ptrdiff_t(Y) * Self->Target->LineWidth + 4 * X;
-         if (not Path.Count) {
-            const auto pixel = straight.address(X, Y);
-            for (int c = 0; c < 4; ++c) dst[out[c]] = pixel ? pixel[saved[c]] : 0;
-            return;
+      const auto bitmap = Self->Target;
+      if (identity and (not input.Resolver) and (saved IS out) and (output.left >= input.Region.left) and
+          (output.top >= input.Region.top) and (output.right <= input.Region.right) and
+          (output.bottom <= input.Region.bottom)) {
+         for (int y = output.top; y < output.bottom; ++y) {
+            auto dst = bitmap->Data + std::ptrdiff_t(y) * bitmap->LineWidth + 4 * output.left;
+            std::memmove(dst, straight.pixel(output.left, y), size_t(output.width()) * 4);
          }
-         const auto pixel = slope_blur::evaluate(src, field, X, Y, Path, rank);
-         const float alpha = pixel[channels[3]];
-         const auto byte = [](float Value) { return uint8_t(std::clamp(Value + 0.5f, 0.0f, 255.0f)); };
-         if (not byte(alpha)) {
-            std::memset(dst, 0, 4);
-            return;
-         }
-         dst[out[3]] = byte(alpha);
-         for (int c = 0; c < 3; ++c) {
-            const auto value = byte(pixel[channels[c]] * (255.0f / alpha));
-            dst[out[c]] = linear ? glLinearRGB.invert(value) : value;
-         }
-      });
+         return ERR::Okay;
+      }
+      draw(src, bitmap->Data, bitmap->LineWidth, rank,
+         [&](uint8_t *Dst, int X, int Y, const slope_blur::path &Path, auto Kernel) {
+            if (not Path.Count) {
+               const auto pixel = straight.address(X, Y);
+               for (int c = 0; c < 4; ++c) Dst[out[c]] = pixel ? pixel[saved[c]] : 0;
+               return;
+            }
+            const auto pixel = Kernel(src, field, X, Y, Path, rank);
+            const float alpha = pixel[channels[3]];
+            const auto byte = [](float Value) { return uint8_t(std::clamp(Value + 0.5f, 0.0f, 255.0f)); };
+            if (not byte(alpha)) {
+               std::memset(Dst, 0, 4);
+               return;
+            }
+            Dst[out[3]] = byte(alpha);
+            for (int c = 0; c < 3; ++c) {
+               const auto value = byte(pixel[channels[c]] * (255.0f / alpha));
+               Dst[out[c]] = linear ? glLinearRGB.invert(value) : value;
+            }
+         });
    }
    else {
       auto numeric = [&]<size_t N>() {
          const auto src = input.source<float, N>(raw, Self->EdgeMode);
          const auto stride = std::ptrdiff_t(target.Stride / int(sizeof(float)));
-         draw([&](int X, int Y, const slope_blur::path &Path) {
-            const auto pixel = slope_blur::evaluate(src, field, X, Y, Path);
-            std::copy_n(pixel.data(), N, dest + Y * stride + X * N);
+         draw(src, dest, stride, {}, [&](float *Dst, int X, int Y, const slope_blur::path &Path, auto Kernel) {
+            const auto pixel = Kernel(src, field, X, Y, Path, {});
+            std::copy_n(pixel.data(), N, Dst);
          });
       };
       if (raw.Format IS filter_surface_format::SCALAR_F32) numeric.operator()<1>();

@@ -635,8 +635,22 @@ struct filter_derivatives {
 
       if (IntegerGrid) {
          // The transpose of the user-to-device transform converts the device gradient to user space.
-         const auto [dx, dy] = gradient([&](int DX, int DY) { return Source.tap(x + DX, y + DY, fallback); });
-         return { height, Transform.sx * dx + Transform.shy * dy, Transform.shx * dx + Transform.sy * dy, true };
+         auto device = [&](const std::array<double, 2> &Slope) -> filter_derivative {
+            const auto [dx, dy] = Slope;
+            return { height, Transform.sx * dx + Transform.shy * dy, Transform.shx * dx + Transform.sy * dy, true };
+         };
+
+         // Read the three adjacent rows directly inside a scalar grid.  Missing or invalid neighbours retain
+         // the same boundary treatment as addressed taps.
+         const auto &pixels = Source.Pixels;
+         if (centre and (not Source.Resolver) and (pixels.Components IS 1) and (x > pixels.Left) and
+             (x + 1 < pixels.Right) and (y > pixels.Top) and (y + 1 < pixels.Bottom)) {
+            return device(gradient([&](int DX, int DY) {
+               const auto row = (const float *)((const uint8_t *)centre + std::ptrdiff_t(DY) * pixels.Stride);
+               return std::isfinite(row[DX]) ? double(row[DX]) : fallback;
+            }));
+         }
+         return device(gradient([&](int DX, int DY) { return Source.tap(x + DX, y + DY, fallback); }));
       }
 
       const auto [dx, dy] = gradient([&](int DX, int DY) {
