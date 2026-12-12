@@ -8,6 +8,13 @@ static const struct FieldDef clRemapFXFXC[] = {
    { nullptr, 0 }
 };
 
+static const struct FieldDef clRemapFXPCM[] = {
+   { "None", 0x00000000 },
+   { "Luminance", 0x00000001 },
+   { "Hsy", 0x00000002 },
+   { nullptr, 0 }
+};
+
 FDEF maSelectGamma[] = { { "Component", FD_INT }, { "Amplitude", FD_DOUBLE }, { "Offset", FD_DOUBLE }, { "Exponent", FD_DOUBLE }, { 0, 0 } };
 FDEF maSelectTable[] = { { "Component", FD_INT }, { "Values", FDF_VECTOR|FD_DOUBLE }, { 0, 0 } };
 FDEF maSelectLinear[] = { { "Component", FD_INT }, { "Slope", FD_DOUBLE }, { "Intercept", FD_DOUBLE }, { 0, 0 } };

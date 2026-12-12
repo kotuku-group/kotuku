@@ -556,3 +556,17 @@ end
    assertClose(image[0], 0.25, 1 / 255)
    assert(image[3] is 1, 'The shaped image must be opaque')
 end
+
+@Test function RemapHSYLiftsSaturatedRed()
+   local scene <close>, filter = makeScene()
+   local source = filter.new('FloodFX', { colour='red' })
+   local fx = filter.new('RemapFX', { input=source, profile='Linear(minimum=0.5)', preserveColour=PCM_LUMINANCE })
+   local samples = renderSamples(filter, 4)
+   assert(samples[0] is 1 and samples[1] is 0 and samples[2] is 0, 'Ratio gain must stop at peak red')
+   fx.preserveColour = PCM_HSY
+   samples = renderSamples(filter, 4)
+   assert(samples[0] is 1 and samples[1] is samples[2], 'Red hue must survive the lift')
+   assertClose(0.299 * samples[0] + 0.701 * samples[1], 0.6495, 1 / 255)
+   assert(filter.effectXML.find('xvg:preserveColour="hsy"'), filter.effectXML)
+   assert(fx.set('preserveColour', 3) is ERR_OutOfRange and fx.preserveColour is PCM_HSY)
+end

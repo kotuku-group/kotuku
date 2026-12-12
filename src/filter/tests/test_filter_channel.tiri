@@ -102,7 +102,7 @@ end
       local reference = pixel(drawScene(baseline))
       for _, space in array<int> { VCS_SRGB, VCS_LINEAR_RGB } do
          filter.colourSpace = space
-         for _, model in array<int> { CHM_RGB, CHM_HSL, CHM_HSV, CHM_LAB } do
+         for _, model in array<int> { CHM_RGB, CHM_HSL, CHM_HSV, CHM_LAB, CHM_HSY } do
             first.colourModel = model
             second.colourModel = model
             third.colourModel = model
@@ -277,4 +277,16 @@ end
    local def = fx.xmlDef
    assert(def.find('first="effect0"') and not def.find(' in='), def)
    assert(not def.find(' second=') and not def.find(' third=') and not def.find(' alpha='), def)
+end
+
+@Test function ReplaceHSYLuma()
+   local scene <close>, filter = makeScene('red')
+   local fx = filter.new('ChannelFX', { operation=CHO_REPLACE, colourModel=CHM_HSY,
+      channel=CHC_THIRD, firstValue=0.299, gamutMode=CGM_ERROR })
+   expectPixel(scene, '255,0,0,255')
+   assert(fx.xmlDef.find('colourModel="hsy"'), fx.xmlDef)
+   fx.firstValue = 1.1
+   expectPixel(scene, '0,0,0,255')
+   fx.gamutMode = CGM_CLIP
+   expectPixel(scene, '255,255,255,255')
 end

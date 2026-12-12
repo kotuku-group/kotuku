@@ -33,6 +33,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:weave")) filter_weave_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:percentile")) filter_percentile_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:channel")) filter_channel_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:grade")) filter_grade_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:symmetry")) filter_symmetry_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:cache")) filter_cache_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:curve")) filter_curve_unit_tests(Passed, Total);

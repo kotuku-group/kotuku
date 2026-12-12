@@ -4,7 +4,7 @@
 RemapFX: Provides pixel remapping; equivalent to feComponentTransfer in SVG.
 
 The transfer fields implement SVG `feComponentTransfer`.  A #Profile can instead remap RGB channels or a scalar
-field through a shared @FilterCurve.  Set #PreserveColour to remap linear luminance while keeping the RGB ratios.
+field through a shared @FilterCurve.  Use #PreserveColour to adjust luminance or luma.
 
 Internally the pixel rendering process is implemented using pixel lookup tables.  As such this particular effect
 carries minimal overhead compared to most other effect classes.
@@ -13,7 +13,7 @@ carries minimal overhead compared to most other effect classes.
 
 *********************************************************************************************************************/
 
-#include <algorithm>
+#include "channel_colour.h"
 
 class Component {
    public:
@@ -119,7 +119,7 @@ class extRemapFX : public extFilterEffect {
    Component Alpha;
    extFilterCurve *ProfileCurve = nullptr;
    FXC Compliance = FXC::INHERIT;
-   int PreserveColour = false;
+   PCM PreserveColour = PCM::NONE;
 
    enum : uint16_t { PROFILE };
    static const std::array<filter_curve_slot, 1> CurveSlots;
@@ -229,8 +229,9 @@ static ERR draw_remap_profile(extRemapFX *Self, extFilterCurve *Profile)
    const auto &dst = *target->ColourFormat;
    const int sr = src.RedPos >> 3, sg = src.GreenPos >> 3, sb = src.BluePos >> 3, sa = src.AlphaPos >> 3;
    const int dr = dst.RedPos >> 3, dg = dst.GreenPos >> 3, db = dst.BluePos >> 3, da = dst.AlphaPos >> 3;
-   const bool preserve = Self->PreserveColour;
-   const bool linear = preserve or (effect_colour_space(Self) IS VCS::LINEAR_RGB);
+   const bool preserve = Self->PreserveColour != PCM::NONE;
+   const bool hsy = Self->PreserveColour IS PCM::HSY;
+   const bool linear = (not hsy) and (preserve or (effect_colour_space(Self) IS VCS::LINEAR_RGB));
    const bool src_linear = straight.Encoding IS CS::LINEAR_RGB;
    const auto encode = [linear](double Value) {
       return uint8_t(std::lround(255.0 * (linear ? filter_linear_to_srgb(Value) : Value)));
@@ -275,7 +276,14 @@ static ERR draw_remap_profile(extRemapFX *Self, extFilterCurve *Profile)
             }
             const int sx = source.OriginX + x;
             const double r = decode[in[sr]], g = decode[in[sg]], b = decode[in[sb]];
-            if (preserve) {
+            if (hsy) {
+               const double mapped = curve.eval_pixel(channel_colour::hsy_luma(r, g, b), sx, sy);
+               const auto rgb = channel_colour::hsy_set_luma(r, g, b, mapped);
+               out[dr] = encode(rgb[0]);
+               out[dg] = encode(rgb[1]);
+               out[db] = encode(rgb[2]);
+            }
+            else if (preserve) {
                const double luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
                const double mapped = curve.eval_pixel(luminance, sx, sy);
                if (luminance > 0.0) {
@@ -307,7 +315,7 @@ Draw: Render the effect to the target bitmap.
 static ERR REMAPFX_Draw(extRemapFX *Self, struct acDraw *Args)
 {
    const auto profile = live_filter_curve(Self->ProfileCurve);
-   if (profile or Self->PreserveColour) {
+   if (profile or (Self->PreserveColour != PCM::NONE)) {
       if (not remap_extensions_allowed(Self)) return ERR::NoSupport;
       if (profile) return draw_remap_profile(Self, profile);
    }
@@ -706,7 +714,8 @@ static ERR REMAPFX_GET_Compliance(extRemapFX *Self, FXC *Value)
 static ERR REMAPFX_SET_Compliance(extRemapFX *Self, FXC Value)
 {
    if ((Value < FXC::INHERIT) or (Value > FXC::SVG2)) return ERR::OutOfRange;
-   if ((Value >= FXC::SVG1) and (live_filter_curve(Self->ProfileCurve) or Self->PreserveColour)) return ERR::InvalidState;
+   if ((Value >= FXC::SVG1) and
+       (live_filter_curve(Self->ProfileCurve) or (Self->PreserveColour != PCM::NONE))) return ERR::InvalidState;
    if (filter_assign(Self->Compliance, Value)) effect_modified(Self);
    return ERR::Okay;
 }
@@ -714,24 +723,27 @@ static ERR REMAPFX_SET_Compliance(extRemapFX *Self, FXC Value)
 /*********************************************************************************************************************
 
 -FIELD-
-PreserveColour: Remaps linear luminance while retaining the RGB channel ratios.
+PreserveColour: Selects how #Profile adjusts colours.
+Lookup: PCM
 
-With #Profile set, the curve maps Rec. 709 luminance and RGB is scaled by a common gain limited to the displayable
-range.  Black maps to neutral grey if the curve lifts zero.  Alpha is preserved in either mode.  Defaults to zero,
-which applies the curve independently to each RGB channel.  Scalar inputs ignore this field.
+`NONE` (default) applies the curve independently to each channel.  `LUMINANCE` scales linear RGB by a common gain
+to reach the mapped Rec. 709 luminance, limited by the brightest channel.  Black maps to grey if the curve lifts
+zero.  `HSY` shifts encoded sRGB to the mapped Rec. 601 luma, reducing chroma only as needed to stay in gamut.
+Alpha is preserved.  Scalar inputs ignore this field.
 
 *********************************************************************************************************************/
 
-static ERR REMAPFX_GET_PreserveColour(extRemapFX *Self, int *Value)
+static ERR REMAPFX_GET_PreserveColour(extRemapFX *Self, PCM *Value)
 {
    *Value = Self->PreserveColour;
    return ERR::Okay;
 }
 
-static ERR REMAPFX_SET_PreserveColour(extRemapFX *Self, int Value)
+static ERR REMAPFX_SET_PreserveColour(extRemapFX *Self, PCM Value)
 {
-   if (Value and (not remap_extensions_allowed(Self))) return ERR::NoSupport;
-   if (filter_assign(Self->PreserveColour, int(Value != 0))) effect_modified(Self);
+   if ((Value < PCM::NONE) or (Value > PCM::HSY)) return ERR::OutOfRange;
+   if ((Value != PCM::NONE) and (not remap_extensions_allowed(Self))) return ERR::NoSupport;
+   if (filter_assign(Self->PreserveColour, Value)) effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -760,7 +772,8 @@ ERR remap_xml(const extFilterEffect &Base, filter_xml_element &Element)
    const auto &Effect = (const extRemapFX &)Base;
    Element.Name = "feComponentTransfer";
    Element.Complete = true;
-   if (Effect.PreserveColour) Element.attribute("xvg:preserveColour", "true");
+   if (Effect.PreserveColour IS PCM::HSY) Element.attribute("xvg:preserveColour", "hsy");
+   else if (Effect.PreserveColour IS PCM::LUMINANCE) Element.attribute("xvg:preserveColour", "true");
    const std::pair<std::string_view, const Component *> channels[] = {
       { "feFuncR", &Effect.Red }, { "feFuncG", &Effect.Green },
       { "feFuncB", &Effect.Blue }, { "feFuncA", &Effect.Alpha }
@@ -820,7 +833,8 @@ static const FieldArray clRemapFXFields[] = {
    { "BlueTransfer",  FDF_VIRTUAL|FDF_STRUCT|FDF_RW|FDF_RESOURCE|FDF_STORE, REMAPFX_GET_Transfer<&extRemapFX::Blue>, REMAPFX_SET_Transfer<&extRemapFX::Blue>, "RemapTransfer" },
    { "AlphaTransfer", FDF_VIRTUAL|FDF_STRUCT|FDF_RW|FDF_RESOURCE|FDF_STORE, REMAPFX_GET_Transfer<&extRemapFX::Alpha>, REMAPFX_SET_Transfer<&extRemapFX::Alpha>, "RemapTransfer" },
    { "Compliance",    FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, REMAPFX_GET_Compliance, REMAPFX_SET_Compliance, &clRemapFXFXC },
-   { "PreserveColour", FDF_VIRTUAL|FDF_INT|FDF_RW, REMAPFX_GET_PreserveColour, REMAPFX_SET_PreserveColour },
+   { "PreserveColour", FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW,
+      REMAPFX_GET_PreserveColour, REMAPFX_SET_PreserveColour, &clRemapFXPCM },
    { "Profile",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, REMAPFX_Profile::get_expression, REMAPFX_Profile::set_expression },
    { "ProfileCurve",  FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, REMAPFX_Profile::get_curve, REMAPFX_Profile::set_curve, CLASSID::FILTERCURVE },
    { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },

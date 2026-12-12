@@ -171,6 +171,7 @@ struct filter_param_desc {
    double MaxLimit;
    FEM DefaultEdge = FEM::TRANSPARENT;
    CSTRING LegacyXMLName = nullptr;
+   bool ColourOnly = false; // Omit this map when the resolved effect output is numerical
 };
 
 //********************************************************************************************************************
@@ -1167,6 +1168,7 @@ filter_operation describe_cellularfx(const extFilterEffect *);
 filter_operation describe_cellstructurefx(const extFilterEffect *);
 filter_operation describe_contourfx(const extFilterEffect *);
 filter_operation describe_channelfx(const extFilterEffect *);
+filter_operation describe_gradefx(const extFilterEffect *);
 filter_operation describe_compositefx(const extFilterEffect *);
 filter_operation describe_convolvefx(const extFilterEffect *);
 filter_operation describe_displacementfx(const extFilterEffect *);
@@ -1225,6 +1227,7 @@ ERR cellular_xml(const extFilterEffect &, filter_xml_element &);
 ERR cellstructure_xml(const extFilterEffect &, filter_xml_element &);
 ERR contour_xml(const extFilterEffect &, filter_xml_element &);
 ERR channel_xml(const extFilterEffect &, filter_xml_element &);
+ERR grade_xml(const extFilterEffect &, filter_xml_element &);
 ERR colour_xml(const extFilterEffect &, filter_xml_element &);
 ERR composite_xml(const extFilterEffect &, filter_xml_element &);
 ERR convolve_xml(const extFilterEffect &, filter_xml_element &);
@@ -1284,6 +1287,7 @@ void filter_flow_unit_tests(int &, int &);
 void filter_weave_unit_tests(int &, int &);
 void filter_percentile_unit_tests(int &, int &);
 void filter_channel_unit_tests(int &, int &);
+void filter_grade_unit_tests(int &, int &);
 void filter_symmetry_unit_tests(int &, int &);
 void filter_cache_unit_tests(int &, int &);
 void filter_curve_unit_tests(int &, int &);
@@ -1306,9 +1310,11 @@ inline uint8_t composite_encode(uint16_t Value)
    else return uint8_t((Value + 128u) / 257u);
 }
 
-inline auto planned_filter_params(const extFilterEffect *Effect)
+inline auto planned_filter_params(const extFilterEffect *Effect,
+   filter_surface_format Format = filter_surface_format::RGBA8)
 {
-   return active_filter_params(Effect) | std::views::filter([Effect](const filter_param_binding &Binding) {
+   return active_filter_params(Effect) | std::views::filter([Effect, Format](const filter_param_binding &Binding) {
+      if (Binding.Desc->ColourOnly and (Format != filter_surface_format::RGBA8)) return false;
       const auto active = Effect->FilterExtension->ParamActive;
       return (not active) or active(Effect, Binding.Desc->ParamID);
    });

@@ -107,16 +107,20 @@ inline double rgb_hue(const triplet &RGB, double Maximum, double Chroma)
    return 60.0 * ((r - g) / Chroma + 4.0);
 }
 
-inline triplet from_hsl(uint8_t R, uint8_t G, uint8_t B)
+inline triplet encoded_hsl(const triplet &RGB)
 {
-   const auto rgb = from_rgb(R, G, B, false);
-   const auto [minimum, maximum] = std::minmax({ rgb[0], rgb[1], rgb[2] });
+   const auto [minimum, maximum] = std::minmax({ RGB[0], RGB[1], RGB[2] });
    const double chroma = maximum - minimum;
    const double lightness = (maximum + minimum) * 0.5;
    if (chroma IS 0.0) return { 0.0, 0.0, lightness };
 
    const double range = (lightness <= 0.5) ? maximum + minimum : (1.0 - maximum) + (1.0 - minimum);
-   return { rgb_hue(rgb, maximum, chroma), std::clamp(chroma / range, 0.0, 1.0), lightness };
+   return { rgb_hue(RGB, maximum, chroma), std::clamp(chroma / range, 0.0, 1.0), lightness };
+}
+
+inline triplet from_hsl(uint8_t R, uint8_t G, uint8_t B)
+{
+   return encoded_hsl(from_rgb(R, G, B, false));
 }
 
 inline triplet from_hsv(uint8_t R, uint8_t G, uint8_t B)
@@ -160,6 +164,67 @@ inline bool to_hsv(triplet Components, CGM Mode, triplet &RGB)
    const double chroma = v * s;
    RGB = hue_sector(h, chroma, v - chroma);
    return true;
+}
+
+//********************************************************************************************************************
+// Rec. 601 luma on encoded sRGB.  A neutral input has exactly its own luma.
+
+constexpr double HSY_WR = 0.299, HSY_WG = 0.587, HSY_WB = 0.114;
+
+inline double hsy_luma(double R, double G, double B)
+{
+   if ((R IS G) and (G IS B)) return R;
+   return HSY_WR * R + HSY_WG * G + HSY_WB * B;
+}
+
+inline triplet encoded_hsy(const triplet &RGB)
+{
+   const auto [r, g, b] = RGB;
+   const auto [minimum, maximum] = std::minmax({ r, g, b });
+   if (minimum IS maximum) return { 0.0, 0.0, r };
+
+   // Relative saturation measures how far the colour lies towards the first face of the RGB cube.
+   const double y = hsy_luma(r, g, b);
+   if ((y <= 0.0) or (y >= 1.0)) return { 0.0, 0.0, std::clamp(y, 0.0, 1.0) };
+   const double s = std::max((y - minimum) / y, (maximum - y) / (1.0 - y));
+   return { rgb_hue(RGB, maximum, maximum - minimum), std::clamp(s, 0.0, 1.0), y };
+}
+
+inline triplet from_hsy(uint8_t R, uint8_t G, uint8_t B)
+{
+   return encoded_hsy(from_rgb(R, G, B, false));
+}
+
+inline bool to_hsy(triplet Components, CGM Mode, triplet &RGB)
+{
+   auto [h, s, y] = Components;
+   if ((not finite_sample(h, Mode)) or (not unit_sample(s, Mode)) or (not unit_sample(y, Mode))) return false;
+   if ((s IS 0.0) or (y IS 0.0) or (y IS 1.0)) {
+      RGB = { y, y, y };
+      return true;
+   }
+
+   RGB = hue_sector(h, 1.0, 0.0);
+   const double cusp = hsy_luma(RGB[0], RGB[1], RGB[2]);
+   const double chroma = s * ((y <= cusp) ? y / cusp : (1.0 - y) / (1.0 - cusp));
+   for (auto &c : RGB) c = std::clamp(y + chroma * (c - cusp), 0.0, 1.0);
+   return true;
+}
+
+// Keep absolute chroma until a channel would leave gamut, then shorten the vector from neutral at the new luma.
+
+inline triplet hsy_set_luma(double R, double G, double B, double TargetY)
+{
+   const double target = std::clamp(TargetY, 0.0, 1.0);
+   const double y = hsy_luma(R, G, B);
+   const auto [minimum, maximum] = std::minmax({ R, G, B });
+   double scale = 1.0;
+   if (y - minimum > target) scale = target / (y - minimum);
+   else if (maximum - y > 1.0 - target) scale = (1.0 - target) / (maximum - y);
+
+   triplet rgb = { R, G, B };
+   for (auto &c : rgb) c = std::clamp(target + scale * (c - y), 0.0, 1.0);
+   return rgb;
 }
 
 //********************************************************************************************************************

@@ -79,6 +79,15 @@ static void apply_primitive_resolution(extSVG *Self, objFilterEffect *Effect, co
    }
 }
 
+static std::optional<PCM> read_preserve_colour(std::string_view Value, bool Legacy) noexcept
+{
+   Value = kt::font_traits::trim(Value);
+   if (iequals(Value, "hsy")) return PCM::HSY;
+   if (iequals(Value, "luminance") or (Legacy and (iequals(Value, "true") or (Value IS "1")))) return PCM::LUMINANCE;
+   if (iequals(Value, "none") or iequals(Value, "false") or (Value IS "0")) return PCM::NONE;
+   return std::nullopt;
+}
+
 static void apply_primitive_profiles(extSVG *Self, objFilterEffect *Effect, const XTag &Tag) noexcept
 {
    if (Self->Scene and (Self->Scene->Compliance != VSC::NONE)) return;
@@ -131,12 +140,8 @@ static void apply_primitive_profiles(extSVG *Self, objFilterEffect *Effect, cons
          assign("Profile", "profile");
          if (const auto value = find_kotuku_attrib(Self, Tag, "preserveColour") ?
              find_kotuku_attrib(Self, Tag, "preserveColour") : find_kotuku_attrib(Self, Tag, "preserveColor")) {
-            const bool enabled = iequals(*value, "true") or (*value IS "1");
-            const bool disabled = iequals(*value, "false") or (*value IS "0");
-            if (enabled or disabled) {
-               if (const auto field = FindField(Effect, kt::fieldhash("PreserveColour"), nullptr)) {
-                  Effect->set(field, enabled);
-               }
+            if (auto mode = read_preserve_colour(*value, true)) {
+               ((objRemapFX *)Effect)->setPreserveColour(*mode);
             }
             else log.warning("Invalid preserveColour on %s at line %d.", Tag.name(), Tag.LineNo);
          }
@@ -3367,6 +3372,84 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// <xvg:feGrade> applies tonal and chromatic adjustments.  The numeric attributes also accept xvg:param maps.
+
+ERR svgState::parse_fe_grade(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objGradeFX *fx;
+
+   if (NewObject(CLASSID::GRADEFX, &fx) != ERR::Okay) return ERR::NewObject;
+   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   auto set_value = [&](std::string_view Value, auto Setter) {
+      const auto number = kt::font_traits::parse_number(Value);
+      return number and ((fx->*Setter)(*number) IS ERR::Okay);
+   };
+
+   std::string result_name;
+   for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      bool valid = true;
+      switch (strhash(Tag.Attribs[a].Name)) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
+
+         case SVF_hue:          valid = set_value(val, &objGradeFX::setHue); break;
+         case SVF_saturation:   valid = set_value(val, &objGradeFX::setSaturation); break;
+         case SVF_lightness:    valid = set_value(val, &objGradeFX::setLightness); break;
+         case SVF_brightness:   valid = set_value(val, &objGradeFX::setBrightness); break;
+         case SVF_contrast:     valid = set_value(val, &objGradeFX::setContrast); break;
+         case SVF_gamma:        valid = set_value(val, &objGradeFX::setGamma); break;
+         case SVF_blackPoint:   valid = set_value(val, &objGradeFX::setBlackPoint); break;
+         case SVF_whitePoint:   valid = set_value(val, &objGradeFX::setWhitePoint); break;
+         case SVF_outputBlack:  valid = set_value(val, &objGradeFX::setOutputBlack); break;
+         case SVF_outputWhite:  valid = set_value(val, &objGradeFX::setOutputWhite); break;
+
+         case SVF_preserveColour:
+         case SVF_preserveColor:
+            if (auto mode = read_preserve_colour(val, false)) valid = fx->setPreserveColour(*mode) IS ERR::Okay;
+            else valid = false;
+            break;
+
+         case SVF_colourModel:
+         case SVF_colorModel: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("hsl", text)) fx->setColourModel(GCM::HSL);
+            else if (iequals("hsy", text)) fx->setColourModel(GCM::HSY);
+            else valid = false;
+            break;
+         }
+
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+         default: break;
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   apply_primitive_attributes(Self, fx, Tag);
+   if (!fx->init()) {
+      parse_fe_param_maps(Filter, fx, Tag);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
+      return ERR::Okay;
+   }
+   else {
+      FreeResource(fx);
+      return ERR::Init;
+   }
+}
+
+//********************************************************************************************************************
 // Reads an xvg:feChannel channel name for a colour model.  The ordinal names apply to every model, and each model
 // adds the names of its own components.  In the LAB model 'a' is a* while 'alpha' is the alpha channel.
 
@@ -3386,10 +3469,13 @@ static std::optional<CHC> read_channel_component(CHM Model, std::string_view Val
          break;
 
       case CHM::HSL:
+      case CHM::HSY:
       case CHM::HSV:
          if (iequals(Value, "h") or iequals(Value, "hue")) return CHC::FIRST;
          else if (iequals(Value, "s") or iequals(Value, "saturation")) return CHC::SECOND;
          else if ((Model IS CHM::HSL) and (iequals(Value, "l") or iequals(Value, "lightness"))) return CHC::THIRD;
+         else if ((Model IS CHM::HSY) and
+            (iequals(Value, "y") or iequals(Value, "luma") or iequals(Value, "lightness"))) return CHC::THIRD;
          else if ((Model IS CHM::HSV) and (iequals(Value, "v") or iequals(Value, "value"))) return CHC::THIRD;
          break;
 
@@ -3484,6 +3570,7 @@ ERR svgState::parse_fe_channel(objVectorFilter *Filter, XTag &Tag) noexcept
             if (iequals("rgb", text)) model = CHM::RGB;
             else if (iequals("hsl", text)) model = CHM::HSL;
             else if (iequals("hsv", text)) model = CHM::HSV;
+            else if (iequals("hsy", text)) model = CHM::HSY;
             else if (iequals("lab", text)) model = CHM::LAB;
             else valid = false;
             if (valid) fx->setColourModel(model);
@@ -5876,6 +5963,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_feChannel:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_channel(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feGrade:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_grade(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());

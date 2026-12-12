@@ -328,12 +328,22 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'RGB: Red, green and blue channels in the effect colour space.  This is the default.',
     'HSL: Hue (degrees), saturation and lightness in encoded sRGB.',
     'HSV: Hue (degrees), saturation and value in encoded sRGB.',
-    'LAB: CIE 1976 L* (0 to 100), a* and b* referenced to D65 sRGB.')
+    'LAB: CIE 1976 L* (0 to 100), a* and b* referenced to D65 sRGB.',
+    'HSY: Hue (degrees), relative saturation and Rec. 601 luma in encoded sRGB.')
+
+  enums('PCM', { type='int', start=0, comment='Tonal colour preservation in GradeFX and RemapFX.' },
+    'NONE: Apply tonal adjustments independently to each RGB channel.  This is the default.',
+    'LUMINANCE: Remap linear Rec. 709 luminance while scaling RGB by a common ratio gain.',
+    'HSY: Remap encoded sRGB Rec. 601 luma while preserving hue and clipping chroma cleanly to gamut.')
+
+  enums('GCM', { type='int', start=0, comment='Chromatic colour models for GradeFX hue, saturation and lightness.' },
+    'HSL: Classic HSL hue, saturation and lightness in encoded sRGB.  This is the default.',
+    'HSY: Perceptual Rec. 601 luma-preserving hue, saturation and lightness in encoded sRGB.')
 
   enums('CHC', { type='int', start=0, comment='Ordinal channel selector for ChannelFX.' },
-    'FIRST: First model component (R in RGB, H in HSL/HSV, L* in LAB).  This is the default.',
-    'SECOND: Second model component (G in RGB, S in HSL/HSV, a* in LAB).',
-    'THIRD: Third model component (B in RGB, L in HSL, V in HSV, b* in LAB).',
+    'FIRST: First model component (R in RGB, H in HSL/HSV/HSY, L* in LAB).  This is the default.',
+    'SECOND: Second model component (G in RGB, S in HSL/HSV/HSY, a* in LAB).',
+    'THIRD: Third model component (B in RGB, L in HSL, V in HSV, Y in HSY, b* in LAB).',
     'ALPHA: Straight alpha channel in [0, 1].')
 
   enums('CGM', { type='int', start=0, comment='Out-of-gamut colour handling for ChannelFX.' },
@@ -641,6 +651,25 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   methods('ColourFX', 'CFX', {
     { id=10, name='SetAdjustment' }
   })
+
+  klass('GradeFX', {
+    base='FilterEffect', src='classes/filter_grade.cpp', output='classes/filter_grade_def.c',
+    comment='Map-driven tonal and chromatic adjustments.', extended=true, references={ 'PCM', 'GCM' }
+  }, [[
+    ~double Hue
+    ~double Saturation
+    ~double Lightness
+    ~double Brightness
+    ~double Contrast
+    ~double Gamma
+    ~double BlackPoint
+    ~double WhitePoint
+    ~double OutputBlack
+    ~double OutputWhite
+    ~int(PCM) PreserveColour
+    ~int(GCM) ColourModel
+    ~string XMLDef
+  ]])
 
   klass('ChannelFX', {
     base='FilterEffect', src='classes/filter_channel.cpp', output='classes/filter_channel_def.c',
@@ -1061,14 +1090,14 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
 
   klass('RemapFX', {
     base='FilterEffect', src='classes/filter_remap.cpp', output='classes/filter_remap_def.c',
-    comment='Remap filter support class.', references={ 'FXC' }, extended=true
+    comment='Remap filter support class.', references={ 'FXC', 'PCM' }, extended=true
   }, [[
     ~struct(RemapTransfer) RedTransfer
     ~struct(RemapTransfer) GreenTransfer
     ~struct(RemapTransfer) BlueTransfer
     ~struct(RemapTransfer) AlphaTransfer
     ~int(FXC) Compliance
-    ~int PreserveColour
+    ~int(PCM) PreserveColour
     ~string Profile
     ~obj(FilterCurve) ProfileCurve
   ]])

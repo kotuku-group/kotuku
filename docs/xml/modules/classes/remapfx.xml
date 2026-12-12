@@ -13,7 +13,7 @@
     <category>Graphics</category>
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
-<p>The transfer fields implement SVG <code>feComponentTransfer</code>.  A <fl>Profile</fl> can instead remap RGB channels or a scalar field through a shared <class name="FilterCurve">FilterCurve</class>.  Set <fl>PreserveColour</fl> to remap linear luminance while keeping the RGB ratios.</p>
+<p>The transfer fields implement SVG <code>feComponentTransfer</code>.  A <fl>Profile</fl> can instead remap RGB channels or a scalar field through a shared <class name="FilterCurve">FilterCurve</class>.  Use <fl>PreserveColour</fl> to adjust luminance or luma.</p>
 <p>Internally the pixel rendering process is implemented using pixel lookup tables.  As such this particular effect carries minimal overhead compared to most other effect classes.</p></description>
     <source>
       <file path="classes/">filter_remap.cpp</file>
@@ -195,11 +195,12 @@
 
     <field>
       <name>PreserveColour</name>
-      <comment>Remaps linear luminance while retaining the RGB channel ratios.</comment>
+      <comment>Selects how <fl>Profile</fl> adjusts colours.</comment>
       <access read="G" write="S">Get/Set</access>
-      <type>INT</type>
+      <type lookup="PCM">PCM</type>
       <description>
-<p>With <fl>Profile</fl> set, the curve maps Rec. 709 luminance and RGB is scaled by a common gain limited to the displayable range.  Black maps to neutral grey if the curve lifts zero.  Alpha is preserved in either mode.  Defaults to zero, which applies the curve independently to each RGB channel.  Scalar inputs ignore this field.</p>
+<p><code>NONE</code> (default) applies the curve independently to each channel.  <code>LUMINANCE</code> scales linear RGB by a common gain to reach the mapped Rec. 709 luminance, limited by the brightest channel.  Black maps to grey if the curve lifts zero.  <code>HSY</code> shifts encoded sRGB to the mapped Rec. 601 luma, reducing chroma only as needed to stay in gamut. Alpha is preserved.  Scalar inputs ignore this field.</p>
+<types lookup="PCM"/>
       </description>
     </field>
 
@@ -273,6 +274,12 @@ interval containing <code>C</code>.</li>
       <const name="NONE">Kotuku extensions to the standard are permitted.</const>
       <const name="SVG1">SVG 1.1 restrictions apply.</const>
       <const name="SVG2">SVG 2 restrictions apply.</const>
+    </constants>
+
+    <constants lookup="PCM" comment="Tonal colour preservation in GradeFX and RemapFX.">
+      <const name="HSY">Remap encoded sRGB Rec. 601 luma while preserving hue and clipping chroma cleanly to gamut.</const>
+      <const name="LUMINANCE">Remap linear Rec. 709 luminance while scaling RGB by a common ratio gain.</const>
+      <const name="NONE">Apply tonal adjustments independently to each RGB channel.  This is the default.</const>
     </constants>
 
     <constants lookup="RFT" comment="Remap transfer function.">

@@ -382,3 +382,17 @@ end
       end
    end
 end
+
+@Test function GradeParameterLimits()
+   local scene <close>, filter = makeScene()
+   filter.new('FloodFX', { name='map' })
+   local fx = filter.new('GradeFX', { sourceType=VSF_GRAPHIC })
+   for key, limits in { saturation='-1 3', contrast='4 -1', lightness='-1 1', gamma='0.01 100' } do
+      check fx.acSetKey(key, f'map {limits}')
+      local _, original = check fx.acGetKey(key)
+      assert(fx.acSetKey(key, 'map -2 0') is ERR_OutOfRange, f'{key} must validate map limits')
+      local _, current = check fx.acGetKey(key)
+      assert(current is original, f'{key} must preserve the last valid map')
+   end
+   assert(not fx.xmlDef.find('edge='), 'Default clamp addressing must be omitted')
+end

@@ -1051,7 +1051,9 @@ Within a filter, <code>&lt;xvg:curve id="rings" expression="Wave(frequency=0.05)
 @FilterCurve.  Effects can reference it with `#rings` or supply an inline expression or preset.  Use
 `octaveProfile` for cellular noise and `profile` for gradient maps, contours, flow and weave.  Paving accepts
 `bevelProfile` and `edgeProfile`.  On standard primitives use `xvg:octaveProfile` for `feTurbulence` and
-`xvg:profile` for `feComponentTransfer`.  The latter accepts `xvg:preserveColour="true"` for luminance remapping.
+`xvg:profile` for `feComponentTransfer`.  For the latter, `xvg:preserveColour` accepts
+`luminance` (also `true` or `1`) for linear Rec. 709 ratio scaling, `hsy` for encoded Rec. 601 luma remapping,
+or `none` (also `false` or `0`) for independent channels.
 
 Curve definitions may include `xvg:param` children.  The target is a curve parameter path, for example
 `wave.shape`.  The source must precede each effect that reads the curve.  The parser reads curve definitions
@@ -1831,7 +1833,21 @@ element by 30 degrees about the centre of its filter region.
 &lt;/defs&gt;
 </pre>
 
-The `xvg:feChannel` element extracts, assembles or replaces the channels of the RGB, HSL, HSV and CIE Lab colour
+The `xvg:feGrade` element uses @GradeFX to adjust an image or scalar field in one pass.  It requires scene
+compliance `NONE`.  The ten numeric attributes also accept `xvg:param` maps.
+
+<list type="bullet">
+<li>`blackPoint` and `whitePoint` set the input range (default 0 to 1).  `gamma` raises normalised values to the
+reciprocal of its value (default 1).  `outputBlack` and `outputWhite` set the output range (default 0 to 1).</li>
+<li>`contrast` adds to the slope about 0.5, then `brightness` adds an offset.  Both default to zero.</li>
+<li>`preserveColour` (or `preserveColor`) applies these steps per channel in the filter colour space (`none`,
+the default), to linear luminance (`luminance`) or to encoded sRGB luma (`hsy`).</li>
+<li>`hue` rotates in degrees, `saturation` adjusts saturation proportionally and `lightness` blends towards black
+or white.  All default to zero.  `colourModel` (or `colorModel`) selects `hsl` (default) or `hsy` in encoded sRGB.
+Scalar fields ignore these adjustments.  Alpha is unchanged.</li>
+</list>
+
+The `xvg:feChannel` element extracts, assembles or replaces the channels of the RGB, HSL, HSV, HSY and CIE Lab colour
 models with @ChannelFX.  Extracted channels are floating-point fields in the native units of the model, so they can
 be shaped with `xvg:feMath`, `xvg:fePercentile`, `xvg:feGradientMap` and similar primitives before they are recombined.
 Its attributes are unprefixed:
@@ -1841,9 +1857,10 @@ Its attributes are unprefixed:
 colour image from `first`, `second`, `third` and `alpha`, and does not read `in`.  `replace` copies `in` and replaces
 one of its channels with `first`.  Sets @ChannelFX.Operation.</li>
 <li>`colourModel` (or `colorModel`): `rgb` (the default) for red, green and blue from 0 to 1 in the primitive's colour
-space; `hsl` and `hsv` for hue in degrees followed by saturation and lightness or value from 0 to 1; or `lab` for
-CIE L* from 0 to 100 followed by the signed a* and b*, referenced to D65.  `hsl`, `hsv` and `lab` always use encoded
-sRGB.  Sets @ChannelFX.ColourModel.</li>
+space.  The models `hsl`, `hsv` and `hsy` use hue in degrees followed by saturation and lightness, value or
+Rec. 601 luma from 0 to 1.  For `hsy`, use `h` or `hue`, `s` or `saturation` and `y`, `luma` or `lightness`.
+Use `lab` for CIE L* from 0 to 100 followed by the signed a* and b*, referenced to D65.
+The `hsl`, `hsv`, `hsy` and `lab` models use encoded sRGB.  Sets @ChannelFX.ColourModel.</li>
 <li>`channel`: the channel extracted or replaced: `first` (the default), `second`, `third` or `alpha`.  The names of
 the model's components are also accepted, case-insensitively: `r`, `g` and `b` (or `red`, `green` and `blue`) for
 `rgb`; `h`, `s` and `l` (or `hue`, `saturation` and `lightness`) for `hsl`; `h`, `s` and `v` (or `hue`, `saturation`
