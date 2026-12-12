@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -168,6 +169,88 @@ inline float select_scalar(const footprint &Kernel, int X, int Y, double Percent
    });
    if (not count) return std::numeric_limits<float>::quiet_NaN();
    return select(Scratch.first(count), Percentile);
+}
+
+// Whole-image counts can exceed the capacity of the local sliding histogram.  Selection also returns the
+// within-bin offset for resolving equal alpha keys in row-major order.
+
+struct global_histogram {
+   std::array<uint64_t, 16> Coarse {};
+   std::array<uint64_t, 256> Fine {};
+
+   void add(uint8_t Value) {
+      ++Coarse[Value >> 4];
+      ++Fine[Value];
+   }
+
+   void merge(const global_histogram &Other) {
+      for (size_t i=0; i < Coarse.size(); ++i) Coarse[i] += Other.Coarse[i];
+      for (size_t i=0; i < Fine.size(); ++i) Fine[i] += Other.Fine[i];
+   }
+
+   size_t total() const {
+      size_t count = 0;
+      for (auto n : Coarse) count += n;
+      return count;
+   }
+
+   uint8_t select(size_t Rank, size_t *Offset = nullptr) const {
+      size_t coarse = 0;
+      while (Rank >= Coarse[coarse]) Rank -= Coarse[coarse++];
+      size_t fine = coarse << 4;
+      while (Rank >= Fine[fine]) Rank -= Fine[fine++];
+      if (Offset) *Offset = Rank;
+      return uint8_t(fine);
+   }
+};
+
+inline uint32_t float_to_ordered_key(float Value)
+{
+   const auto bits = std::bit_cast<uint32_t>(Value ? Value : 0.0f);
+   return (bits >> 31) ? ~bits : (bits ^ 0x80000000u);
+}
+
+inline float ordered_key_to_float(uint32_t Key)
+{
+   return std::bit_cast<float>((Key >> 31) ? (Key ^ 0x80000000u) : ~Key);
+}
+
+struct radix_histogram {
+   std::array<uint64_t, 2048> Bins {};
+
+   void merge(const radix_histogram &Other) {
+      for (size_t i=0; i < Bins.size(); ++i) Bins[i] += Other.Bins[i];
+   }
+};
+
+// Reduce fills one histogram per band and merges them before returning.  Count valid samples during the
+// first pass, then narrow the prefix by 11, 11 and 10 bits.  Offset is the residual rank among equal keys.
+
+template<class Reduction>
+float select_global_scalar(double Percentile, Reduction Reduce, size_t &Offset)
+{
+   uint32_t prefix = 0, mask = 0;
+   for (int shift : { 21, 10, 0 }) {
+      radix_histogram histogram;
+      Reduce(histogram, [&](radix_histogram &Local, float Value) {
+         if (not std::isfinite(Value)) return;
+         const auto key = float_to_ordered_key(Value);
+         if ((key & mask) IS prefix) ++Local.Bins[(key ^ prefix) >> shift];
+      });
+
+      if (not mask) {
+         size_t count = 0;
+         for (auto n : histogram.Bins) count += n;
+         if (not count) return std::numeric_limits<float>::quiet_NaN();
+         Offset = percentile_rank_index(Percentile, count);
+      }
+
+      uint32_t bin = 0;
+      while (Offset >= histogram.Bins[bin]) Offset -= histogram.Bins[bin++];
+      prefix |= bin << shift;
+      mask = 0xffffffffu << shift;
+   }
+   return ordered_key_to_float(prefix);
 }
 
 struct histogram {

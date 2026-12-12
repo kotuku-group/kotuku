@@ -1,11 +1,17 @@
 /*********************************************************************************************************************
 
 -CLASS-
-PercentileFX: Selects the minimum, median or another percentile from a pixel neighbourhood.
+PercentileFX: Selects the minimum, median or another percentile from a neighbourhood or the whole image.
 
-PercentileFX replaces each pixel of @FilterEffect.Input with a ranked value from the surrounding neighbourhood.  A
+By default PercentileFX replaces each pixel of @FilterEffect.Input with a ranked value from its neighbourhood.  A
 #Percentile of 0 selects the minimum, 50 the median and 100 the maximum.  The neighbourhood is defined by #RadiusX,
 #RadiusY and #KernelShape, and defaults to the 3 × 3 block of device pixels around each pixel.
+
+Set #Scope to `IMAGE` to rank the entire input once.  A constant percentile produces one value across the output.
+A mapped percentile selects a different rank at each pixel from the same distribution.  For automatic levels in
+sRGB, extract the third HSY channel with @ChannelFX and feed low and high scalar percentiles into @GradeFX.BlackPoint
+and @GradeFX.WhitePoint.  The default luminance channel of a colour map uses linear light and would give different
+bounds from encoded HSY luma.
 
 Typical uses include:
 
@@ -22,7 +28,7 @@ it is shaded by @LightingFX.</li>
 The output has the same format as the input.  Colour images are ordered according to #RankMode.  The default of
 `LUMINANCE` selects a whole neighbouring pixel, so colours are never mixed and no new colours are introduced.
 `COMPONENTS` ranks each channel independently, which matches @MorphologyFX at percentiles of 0 and 100.  #AlphaMode
-decides whether the output keeps the alpha of the centre pixel or takes a ranked alpha.
+decides whether the output keeps the alpha of the centre pixel or writes ranked or opaque alpha.
 
 Floating-point scalar inputs are ranked at full precision.  Non-finite samples are excluded from the ranking, and a
 pixel whose neighbourhood holds no valid samples is invalid in the output.  Floating-point vector inputs are not
@@ -37,7 +43,7 @@ A mapped percentile can vary from erosion through the median to dilation in one 
 whole device pixels before selecting the neighbourhood.  Variable radii use direct selection with the same work
 limit across all ranked channels.
 
-Ranking colour images by luminance or alpha, and ranking floating-point inputs, costs time in proportion to the
+Local ranking by luminance, alpha or scalar value takes time proportional to the
 number of samples in the neighbourhood.  These modes fail with `ERR::OutOfRange` if the product of the output area
 and the neighbourhood size exceeds 256 Mi samples.  `COMPONENTS` with a rectangular kernel uses column histograms
 when scratch storage is available.  For other shapes or when that storage is unavailable, the sliding histogram
@@ -87,8 +93,15 @@ class extPercentileFX : public extFilterEffect {
    PRM RankMode = PRM::LUMINANCE;
    PAM AlphaMode = PAM::PRESERVE;
    FEM EdgeMode = FEM::CLAMP;
+   PRS Scope = PRS::NEIGHBOURHOOD;
 
-   filter_effect_extension Extension = { .Params = glPercentileParams };
+   filter_effect_extension Extension = {
+      .Params = glPercentileParams,
+      .ParamActive = [](const extFilterEffect *Effect, uint16_t ParamID) {
+         return (ParamID IS PERCENTILE_PARAM_PERCENTILE) or
+            (((const extPercentileFX *)Effect)->Scope IS PRS::NEIGHBOURHOOD);
+      }
+   };
 
    extPercentileFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::PREVIOUS;
@@ -165,6 +178,10 @@ static percentile_rank::footprint percentile_footprint(MKS Shape, int RX, int RY
 
 filter_sampling extPercentileFX::sampling() const
 {
+   if (Scope IS PRS::IMAGE) {
+      return { filter_access::FULL_INPUT, filter_sampling::UNBOUNDED, filter_sampling::UNBOUNDED, true };
+   }
+
    constexpr double invalid = std::numeric_limits<double>::quiet_NaN();
    if ((not Filter) or (not Filter->Render)) {
       return { filter_access::BOUNDED, invalid, invalid, false, ERR::InvalidState };
@@ -359,7 +376,7 @@ struct percentile_colour_target {
 };
 
 static void copy_percentile_colour(const percentile_source &Source, const TClipRectangle<int> &Output,
-   const percentile_channels &Input, const percentile_colour_target &Target, int Workers)
+   const percentile_channels &Input, const percentile_colour_target &Target, int Workers, bool Opaque)
 {
    const bool copy_rows = Source.covers(Output) and std::equal(Input.begin(), Input.end(), Target.Channels.begin());
    draw_percentile_bands(Output, Workers, [&](const percentile_rank::area &Band, int) {
@@ -368,13 +385,16 @@ static void copy_percentile_colour(const percentile_source &Source, const TClipR
             auto row = Target.pixel(Band.Left, y);
             std::memcpy(row, Source.View.row(y) + std::ptrdiff_t(Band.Left) * 4, size_t(Band.Width) * 4);
             for (int x=0; x < Band.Width; ++x, row += 4) {
-               if (not row[Input[3]]) std::memset(row, 0, 4);
+               if (Opaque) row[Input[3]] = 255;
+               else if (not row[Input[3]]) std::memset(row, 0, 4);
             }
          }
          else {
             for (int x=Band.Left; x < Band.Left + Band.Width; ++x) {
                const auto pixel = Source.pixel(x, y);
-               Target.write(Target.pixel(x, y), pixel, Input, pixel ? pixel[Input[3]] : 0);
+               constexpr uint8_t black[4] {};
+               const auto source = pixel ? pixel : black;
+               Target.write(Target.pixel(x, y), source, Input, Opaque ? 255 : source[Input[3]]);
             }
          }
       }
@@ -407,7 +427,8 @@ static ERR draw_percentile_components(extPercentileFX *Self, const percentile_so
                out[Target.Channels[c]] = percentile_rank::select_byte(Local, X, Y, Control.sample(X, Y), Buffer, read);
             }
             auto &alpha = out[Target.Channels[3]];
-            if (not ranked_alpha) {
+            if (Self->AlphaMode IS PAM::OPAQUE) alpha = 255;
+            else if (not ranked_alpha) {
                const auto pixel = Source.pixel(X, Y);
                alpha = pixel ? pixel[Input[3]] : 0;
             }
@@ -468,7 +489,8 @@ static ERR draw_percentile_components(extPercentileFX *Self, const percentile_so
          for (int x=Band.Left; x < Band.Left + Band.Width; ++x) {
             auto pixel = Target.pixel(x, y);
             auto &alpha = pixel[Target.Channels[3]];
-            if (not ranked_alpha) {
+            if (Self->AlphaMode IS PAM::OPAQUE) alpha = 255;
+            else if (not ranked_alpha) {
                const auto centre = Source.pixel(x, y);
                alpha = centre ? centre[Input[3]] : 0;
             }
@@ -483,8 +505,7 @@ static ERR draw_percentile_components(extPercentileFX *Self, const percentile_so
 // Luminance keys are shared across bands.  Linear Rec. 709 luminance is weighted by coverage so a transparent pixel
 // ranks as zero, while the selected pixel's straight RGB is kept for the write.
 
-static ERR prepare_percentile_luminance(extPercentileFX *Self, const percentile_source &Source,
-   const percentile_channels &Input, float *&Luminance)
+static float percentile_luminance(const uint8_t *Pixel, const percentile_channels &Input)
 {
    static const auto linear = []() {
       std::array<double, 256> values;
@@ -492,6 +513,14 @@ static ERR prepare_percentile_luminance(extPercentileFX *Self, const percentile_
       return values;
    }();
 
+   const double light = 0.2126 * linear[Pixel[Input[0]]] +
+      0.7152 * linear[Pixel[Input[1]]] + 0.0722 * linear[Pixel[Input[2]]];
+   return float(light * (Pixel[Input[3]] / 255.0));
+}
+
+static ERR prepare_percentile_luminance(extPercentileFX *Self, const percentile_source &Source,
+   const percentile_channels &Input, float *&Luminance)
+{
    const auto &region = Source.Region;
    if (not region.valid()) return ERR::Okay;
 
@@ -504,9 +533,7 @@ static ERR prepare_percentile_luminance(extPercentileFX *Self, const percentile_
       auto pixel = Source.View.row(y) + std::ptrdiff_t(region.left) * 4;
       auto keys = Luminance + size_t(y - region.top) * width;
       for (int x=0; x < width; ++x, pixel += 4) {
-         const double light = 0.2126 * linear[pixel[Input[0]]] +
-            0.7152 * linear[pixel[Input[1]]] + 0.0722 * linear[pixel[Input[2]]];
-         keys[x] = float(light * (pixel[Input[3]] / 255.0));
+         keys[x] = percentile_luminance(pixel, Input);
       }
    }
    return ERR::Okay;
@@ -526,7 +553,8 @@ static ERR draw_percentile_pixels(extPercentileFX *Self, const percentile_source
          const auto packed = percentile_rank::select_pixel(Local, X, Y, Control.sample(X, Y), Buffer, ReadSample);
          const auto pixel = std::bit_cast<std::array<uint8_t, 4>>(packed);
          uint8_t alpha = pixel[Input[3]];
-         if (preserve) {
+         if (Self->AlphaMode IS PAM::OPAQUE) alpha = 255;
+         else if (preserve) {
             const auto centre = Source.pixel(X, Y);
             alpha = centre ? centre[Input[3]] : 0;
          }
@@ -544,7 +572,7 @@ static ERR draw_percentile_colour(extPercentileFX *Self, const percentile_source
    const percentile_colour_target target { *Self->Target, percentile_channel_offsets(*Self->Target->ColourFormat) };
 
    if (Kernel.samples() IS 1) {
-      copy_percentile_colour(Source, Output, input, target, Workers);
+      copy_percentile_colour(Source, Output, input, target, Workers, Self->AlphaMode IS PAM::OPAQUE);
       return ERR::Okay;
    }
    if (Self->RankMode IS PRM::COMPONENTS) {
@@ -575,9 +603,208 @@ static ERR draw_percentile_colour(extPercentileFX *Self, const percentile_source
    return draw_percentile_pixels<float>(Self, Source, Output, Kernel, Workers, input, target, Control, read);
 }
 
+//********************************************************************************************************************
+// Visit the producer once per pass, without extending edges.  Only the final tie scan can stop early.
+
+template<class Visit>
+static void visit_percentile_samples(const percentile_source &Source, int Top, int Bottom, Visit Sample)
+{
+   for (int y=Top; y < Bottom; ++y) {
+      auto pixel = Source.View.row(y) + std::ptrdiff_t(Source.Region.left) * 4;
+      for (int x=Source.Region.left; x < Source.Region.right; ++x, pixel += 4) {
+         if (Source.Resolver and (not Source.Resolver->inside(x, y))) continue;
+         if (not Sample(pixel)) return;
+      }
+   }
+}
+
+template<class Histogram, class Add>
+static void reduce_percentile(const percentile_source &Source, Histogram &Result, Add Accumulate)
+{
+   const auto &region = Source.Region;
+   std::mutex mutex;
+   filter_rows(region.width(), region.top, region.bottom, [&](int Top, int Bottom) {
+      Histogram local {};
+      visit_percentile_samples(Source, Top, Bottom, [&](const uint8_t *Pixel) {
+         Accumulate(local, Pixel);
+         return true;
+      });
+      std::lock_guard lock(mutex);
+      Result.merge(local);
+   });
+}
+
+template<class Write>
+static void broadcast_percentile(const TClipRectangle<int> &Output, Write WritePixel)
+{
+   filter_rows(Output.width(), Output.top, Output.bottom, [&](int Top, int Bottom) {
+      for (int y=Top; y < Bottom; ++y) {
+         for (int x=Output.left; x < Output.right; ++x) WritePixel(x, y);
+      }
+   });
+}
+
+//********************************************************************************************************************
+// Only a mapped percentile needs the full sorted sequence.  Gather in row order to make equal keys deterministic.
+
+template<class Sample, class Read, class Less>
+static ERR sort_percentile_samples(extPercentileFX *Self, const percentile_source &Source,
+   std::span<Sample> &Sorted, Read ReadSample, Less Compare)
+{
+   const auto &region = Source.Region;
+   Sample *data = nullptr;
+   const size_t capacity = size_t(region.width()) * region.height();
+   if (auto error = get_filter_scratch(Self, capacity, data); error != ERR::Okay) return error;
+   size_t count = 0;
+   visit_percentile_samples(Source, region.top, region.bottom, [&](const uint8_t *Pixel) {
+      if (ReadSample(Pixel, count, data[count])) ++count;
+      return true;
+   });
+   Sorted = { data, count };
+   std::sort(Sorted.begin(), Sorted.end(), Compare);
+   return ERR::Okay;
+}
+
+static ERR draw_percentile_global_scalar(extPercentileFX *Self, const percentile_source &Source,
+   const TClipRectangle<int> &Output, const filter_surface_view &Target, float *Dest, const percentile_control &Control)
+{
+   std::span<float> sorted;
+   float value = INVALID_FILTER_SAMPLE;
+   if (Control.Sampler.Bound) {
+      const auto read = [](const uint8_t *Pixel, size_t, float &Sample) {
+         Sample = *(const float *)Pixel + 0.0f;
+         return std::isfinite(Sample);
+      };
+      if (auto error = sort_percentile_samples(Self, Source, sorted, read, std::less<> {}); error != ERR::Okay) {
+         return error;
+      }
+   }
+   else {
+      size_t offset;
+      value = percentile_rank::select_global_scalar(Control.Sampler.Constant, [&](auto &Bins, auto Add) {
+         reduce_percentile(Source, Bins, [&](auto &Local, const uint8_t *Pixel) { Add(Local, *(const float *)Pixel); });
+      }, offset);
+   }
+
+   broadcast_percentile(Output, [&](int X, int Y) {
+      Dest[std::ptrdiff_t(Y) * (Target.Stride / int(sizeof(float))) + X] = sorted.empty() ? value :
+         sorted[percentile_rank_index(Control.sample(X, Y), sorted.size())];
+   });
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+struct percentile_components {
+   std::array<percentile_rank::global_histogram, 4> Channels;
+
+   void merge(const percentile_components &Other) {
+      for (int c=0; c < 4; ++c) Channels[c].merge(Other.Channels[c]);
+   }
+};
+
+static ERR draw_percentile_global_colour(extPercentileFX *Self, const percentile_source &Source,
+   const TClipRectangle<int> &Output, const percentile_control &Control)
+{
+   using pixel_bytes = std::array<uint8_t, 4>;
+   using sample = percentile_rank::pixel_sample<float>;
+   const auto input = percentile_channel_offsets(*Source.View.Bitmap->ColourFormat);
+   const percentile_colour_target target { *Self->Target, percentile_channel_offsets(*Self->Target->ColourFormat) };
+   const auto &region = Source.Region;
+   const auto percentile = Control.Sampler.Constant;
+   const bool alpha_rank = Self->RankMode IS PRM::ALPHA;
+   const auto key = [&](const uint8_t *Pixel) {
+      return alpha_rank ? float(Pixel[input[3]]) : percentile_luminance(Pixel, input);
+   };
+   const auto write = [&](int X, int Y, const pixel_bytes &Pixel) {
+      uint8_t alpha = Pixel[input[3]];
+      if (Self->AlphaMode IS PAM::OPAQUE) alpha = 255;
+      else if (Self->AlphaMode IS PAM::PRESERVE) {
+         const bool inside = region.hit_test(X, Y) and (not Source.Resolver or Source.Resolver->inside(X, Y));
+         alpha = inside ? Source.View.row(Y)[X * 4 + input[3]] : 0;
+      }
+      target.write(target.pixel(X, Y), Pixel.data(), input, alpha);
+   };
+
+   pixel_bytes selected {};
+   if (Self->RankMode IS PRM::COMPONENTS) {
+      const int channels = (Self->AlphaMode IS PAM::RANKED) ? 4 : 3;
+      percentile_components bins;
+      reduce_percentile(Source, bins, [&](auto &Local, const uint8_t *Pixel) {
+         if (Pixel[input[3]]) {
+            for (int c=0; c < channels; ++c) Local.Channels[c].add(Pixel[input[c]]);
+         }
+      });
+      const size_t count = bins.Channels[0].total();
+      if (not count) return ERR::Okay;
+      const auto select = [&](double Percentile) {
+         const auto rank = percentile_rank_index(Percentile, count);
+         pixel_bytes pixel {};
+         for (int c=0; c < channels; ++c) pixel[input[c]] = bins.Channels[c].select(rank);
+         return pixel;
+      };
+      if (Control.Sampler.Bound) {
+         broadcast_percentile(Output, [&](int X, int Y) { write(X, Y, select(Control.sample(X, Y))); });
+         return ERR::Okay;
+      }
+      selected = select(percentile);
+   }
+   else if (Control.Sampler.Bound) {
+      std::span<sample> sorted;
+      const auto read = [&](const uint8_t *Pixel, size_t Index, sample &Sample) {
+         if ((not alpha_rank) and (not Pixel[input[3]])) return false;
+         Sample = { key(Pixel), uint32_t(Index), 0 };
+         std::memcpy(&Sample.Pixel, Pixel, 4);
+         return true;
+      };
+      const auto less = [](const sample &A, const sample &B) {
+         return (A.Key IS B.Key) ? A.Index < B.Index : A.Key < B.Key;
+      };
+      if (auto error = sort_percentile_samples(Self, Source, sorted, read, less); error != ERR::Okay) return error;
+      if (sorted.empty()) return ERR::Okay;
+      broadcast_percentile(Output, [&](int X, int Y) {
+         const auto rank = percentile_rank_index(Control.sample(X, Y), sorted.size());
+         write(X, Y, std::bit_cast<pixel_bytes>(sorted[rank].Pixel));
+      });
+      return ERR::Okay;
+   }
+   else {
+      size_t offset;
+      float threshold;
+      if (alpha_rank) {
+         percentile_rank::global_histogram bins;
+         reduce_percentile(Source, bins, [&](auto &Local, const uint8_t *Pixel) { Local.add(Pixel[input[3]]); });
+         if (not bins.total()) return ERR::Okay;
+         threshold = bins.select(percentile_rank_index(percentile, bins.total()), &offset);
+      }
+      else {
+         threshold = percentile_rank::select_global_scalar(percentile, [&](auto &Bins, auto Add) {
+            reduce_percentile(Source, Bins, [&](auto &Local, const uint8_t *Pixel) {
+               if (Pixel[input[3]]) Add(Local, key(Pixel));
+            });
+         }, offset);
+         if (not std::isfinite(threshold)) return ERR::Okay;
+      }
+
+      visit_percentile_samples(Source, region.top, region.bottom, [&](const uint8_t *Pixel) {
+         if ((not alpha_rank) and (not Pixel[input[3]])) return true;
+         if (key(Pixel) != threshold) return true;
+         if (offset) {
+            --offset;
+            return true;
+         }
+         std::memcpy(selected.data(), Pixel, 4);
+         return false;
+      });
+   }
+
+   broadcast_percentile(Output, [&](int X, int Y) { write(X, Y, selected); });
+   return ERR::Okay;
+}
+
 /*********************************************************************************************************************
 -ACTION-
-Draw: Render the ranked neighbourhood of the input to the effect's result.
+Draw: Render the selected percentile of the input to the effect's result.
 
 -END-
 *********************************************************************************************************************/
@@ -588,13 +815,9 @@ static ERR PERCENTILEFX_Draw(extPercentileFX *Self, struct acDraw *Args)
    if (not step) return ERR::InvalidState;
    const auto &render = *Self->Filter->Render;
 
-   percentile_radius rx, ry;
-   if (auto error = resolve_percentile_radii(*Self, render, rx, ry); error != ERR::Okay) {
-      return (error IS ERR::NothingDone) ? ERR::Okay : error;
-   }
-
    filter_surface_view raw;
    if (auto error = get_source_view(Self, raw, filter_input_role::INPUT); error != ERR::Okay) return error;
+   if (not active_filter_step(Self)) return ERR::InvalidState;
    if (raw.Format IS filter_surface_format::VECTOR_F32) return ERR::NoSupport;
 
    const bool scalar = raw.Format IS filter_surface_format::SCALAR_F32;
@@ -617,23 +840,6 @@ static ERR PERCENTILEFX_Draw(extPercentileFX *Self, struct acDraw *Args)
    percentile_control control { {}, {}, {}, render.VectorClip.left, render.VectorClip.top, Self->KernelShape };
    if (auto error = prepare_param_sampler(Self, PERCENTILE_PARAM_PERCENTILE, Self->Percentile, control.Sampler);
        error != ERR::Okay) return error;
-   if (auto error = prepare_param_sampler(Self, PERCENTILE_PARAM_RADIUS_X, rx.Constant, control.RadiusX,
-       rx.Reference, rx.UnitScale); error != ERR::Okay) return error;
-   if (auto error = prepare_param_sampler(Self, PERCENTILE_PARAM_RADIUS_Y, ry.Constant, control.RadiusY,
-       ry.Reference, ry.UnitScale); error != ERR::Okay) return error;
-
-   const auto variable = [](const filter_param_sampler &Map, int Maximum) {
-      return Map.Bound and (round_percentile_radius(std::min({ Map.Constant, Map.Min, Map.Max })) != Maximum);
-   };
-   control.VariableFootprint = variable(control.RadiusX, rx.Maximum) or variable(control.RadiusY, ry.Maximum);
-   const auto kernel = percentile_footprint(Self->KernelShape, rx.Maximum, ry.Maximum);
-   const bool component_rank = (not scalar) and (Self->RankMode IS PRM::COMPONENTS);
-   const int channels = component_rank ? ((Self->AlphaMode IS PAM::RANKED) ? 4 : 3) : 1;
-   if ((kernel.samples() > 1) and (control.VariableFootprint or (not component_rank)) and
-       (size_t(output.width()) * output.height() > PERCENTILE_MAX_WORK / (kernel.samples() * channels))) {
-      kt::Log("PercentileFX").warning("The neighbourhood rank exceeds the work budget.");
-      return ERR::OutOfRange;
-   }
 
    auto source = raw;
    if (not scalar) {
@@ -658,6 +864,37 @@ static ERR PERCENTILEFX_Draw(extPercentileFX *Self, struct acDraw *Args)
       else input.Region = {};
    }
 
+   if (Self->Scope IS PRS::IMAGE) {
+      if (not input.Region.valid()) return ERR::Okay;
+      if (scalar) return draw_percentile_global_scalar(Self, input, output, target, dest, control);
+      return draw_percentile_global_colour(Self, input, output, control);
+   }
+
+   percentile_radius rx, ry;
+   if (auto error = resolve_percentile_radii(*Self, render, rx, ry); error != ERR::Okay) {
+      return (error IS ERR::NothingDone) ? ERR::Okay : error;
+   }
+
+   if (auto error = prepare_param_sampler(Self, PERCENTILE_PARAM_RADIUS_X, rx.Constant, control.RadiusX,
+       rx.Reference, rx.UnitScale); error != ERR::Okay) return error;
+   if (auto error = prepare_param_sampler(Self, PERCENTILE_PARAM_RADIUS_Y, ry.Constant, control.RadiusY,
+       ry.Reference, ry.UnitScale); error != ERR::Okay) return error;
+
+   if (not active_filter_step(Self)) return ERR::InvalidState;
+
+   const auto variable = [](const filter_param_sampler &Map, int Maximum) {
+      return Map.Bound and (round_percentile_radius(std::min({ Map.Constant, Map.Min, Map.Max })) != Maximum);
+   };
+   control.VariableFootprint = variable(control.RadiusX, rx.Maximum) or variable(control.RadiusY, ry.Maximum);
+   const auto kernel = percentile_footprint(Self->KernelShape, rx.Maximum, ry.Maximum);
+   const bool component_rank = (not scalar) and (Self->RankMode IS PRM::COMPONENTS);
+   const int channels = component_rank ? ((Self->AlphaMode IS PAM::RANKED) ? 4 : 3) : 1;
+   if ((kernel.samples() > 1) and (control.VariableFootprint or (not component_rank)) and
+       (size_t(output.width()) * output.height() > PERCENTILE_MAX_WORK / (kernel.samples() * channels))) {
+      kt::Log("PercentileFX").warning("The neighbourhood rank exceeds the work budget.");
+      return ERR::OutOfRange;
+   }
+
    const int workers = percentile_workers(output);
    if (scalar) return draw_percentile_scalar(Self, input, output, kernel, workers, target, dest, control);
    return draw_percentile_colour(Self, input, output, kernel, workers, control);
@@ -671,17 +908,18 @@ Lookup: PAM
 
 The default is `PRESERVE`, which keeps the alpha of the centre pixel and replaces only its colour.  This retains the
 outline of the input while smoothing or reshaping what lies within it.  If the centre pixel lies beyond the input's
-region, its alpha is addressed through #EdgeMode.
+region, #EdgeMode applies locally.  In image mode its alpha is zero.
 
 `RANKED` writes the alpha of the selected pixel when #RankMode is `LUMINANCE` or `ALPHA`, or ranks alpha
 independently of the colour channels when #RankMode is `COMPONENTS`.  Use `RANKED` to erode or dilate the outline of
-a shape.  This field is ignored for floating-point inputs.
+a shape.  `OPAQUE` writes full alpha even when the centre is transparent.
+This field is ignored for floating-point inputs.
 
 *********************************************************************************************************************/
 
 static ERR PERCENTILEFX_SET_AlphaMode(extPercentileFX *Self, PAM Value)
 {
-   if ((Value < PAM::PRESERVE) or (Value > PAM::RANKED)) return ERR::OutOfRange;
+   if ((Value < PAM::PRESERVE) or (Value > PAM::OPAQUE)) return ERR::OutOfRange;
    return update_effect(Self, Self->AlphaMode, Value);
 }
 
@@ -756,7 +994,7 @@ normalised diagonal if @VectorFilter.AspectRatio is `NONE`.  A percentage refers
 The radius is converted to device pixels and rounded to the nearest whole pixel.
 
 By default the radius is undefined and reads as NaN, in which case it is one device pixel.  Write NaN to restore the
-default.  A radius of zero disables ranking on this axis, and if both radii are zero the input is copied unchanged.
+default.  A radius of zero disables ranking on this axis, and if both radii are zero only alpha can change.
 Negative values are rejected with `ERR::OutOfRange`.  Drawing fails with `ERR::OutOfRange` if either radius exceeds
 127 device pixels.
 
@@ -809,6 +1047,26 @@ static ERR PERCENTILEFX_SET_RankMode(extPercentileFX *Self, PRM Value)
 /*********************************************************************************************************************
 
 -FIELD-
+Scope: Selects the region from which samples are ranked.
+Lookup: PRS
+
+In `IMAGE` mode, #RadiusX, #RadiusY, their parameter maps, #KernelShape and #EdgeMode are ignored.  Fully
+transparent samples are excluded unless #RankMode is `ALPHA`.  Empty distributions produce transparent black
+even with opaque output, or invalid samples for scalar fields.  If memory limits force a bounded redraw, the
+distribution covers only the captured region.
+
+*********************************************************************************************************************/
+
+static ERR PERCENTILEFX_SET_Scope(extPercentileFX *Self, PRS Value)
+{
+   if ((Value < PRS::NEIGHBOURHOOD) or (Value > PRS::IMAGE)) return ERR::OutOfRange;
+   if ((Value != Self->Scope) and Self->Filter) Self->Filter->GraphRevision++;
+   return update_effect(Self, Self->Scope, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 The element is `xvg:fePercentile`, with unprefixed attributes named after the fields.  Fields at their default values
@@ -839,6 +1097,8 @@ ERR percentile_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.KernelShape != MKS::RECTANGLE) Element.attribute("kernelShape", shapes[int(Effect.KernelShape)]);
    if (Effect.RankMode != PRM::LUMINANCE) Element.attribute("rankMode", modes[int(Effect.RankMode)]);
    if (Effect.AlphaMode IS PAM::RANKED) Element.attribute("alphaMode", "ranked");
+   if (Effect.AlphaMode IS PAM::OPAQUE) Element.attribute("alphaMode", "opaque");
+   if (Effect.Scope IS PRS::IMAGE) Element.attribute("scope", "image");
    if (Effect.EdgeMode != FEM::CLAMP) Element.attribute("edgeMode", filter_xml_edge_name(Effect.EdgeMode));
    return ERR::Okay;
 }
@@ -855,6 +1115,7 @@ static const FieldArray clPercentileFXFields[] = {
    { "RankMode",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, PERCENTILEFX_SET_RankMode, &clPercentileFXPRM },
    { "AlphaMode",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, PERCENTILEFX_SET_AlphaMode, &clPercentileFXPAM },
    { "EdgeMode",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, PERCENTILEFX_SET_EdgeMode, &clPercentileFXFEM },
+   { "Scope",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, PERCENTILEFX_SET_Scope, &clPercentileFXPRS },
    { "XMLDef",      FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
@@ -886,7 +1147,8 @@ filter_operation describe_percentilefx(const extFilterEffect *Effect)
       .Primary = filter_input_kind::SCALAR_MAP,
       .InputFormat = true,
       .ClampsInput = [](const extFilterEffect *Effect) {
-         return ((const extPercentileFX *)Effect)->EdgeMode IS FEM::CLAMP;
+         const auto &fx = (const extPercentileFX &)*Effect;
+         return (fx.Scope IS PRS::NEIGHBOURHOOD) and (fx.EdgeMode IS FEM::CLAMP);
       }
    };
 }

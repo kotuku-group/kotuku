@@ -279,6 +279,7 @@ end
       { 'offset', 1/0, ERR_InvalidValue }, { 'compliance', 4, ERR_OutOfRange }, { 'compliance', -1, ERR_OutOfRange },
       { 'type', 4, ERR_InvalidValue }, { 'originX', nan, ERR_InvalidValue }, { 'originY', 1/0, ERR_InvalidValue },
       { 'angle', nan, ERR_InvalidValue }, { 'periodX', -1, ERR_OutOfRange }, { 'periodY', 1048577, ERR_OutOfRange },
+      { 'periodX', nan, ERR_InvalidValue }, { 'periodY', 1/0, ERR_InvalidValue }, { 'periodX', -0.25, ERR_OutOfRange },
       { 'phase', nan, ERR_InvalidValue }, { 'phase', -1/0, ERR_InvalidValue }, { 'phasePeriod', -1, ERR_OutOfRange },
       { 'phasePeriod', 1048577, ERR_OutOfRange }
    }
@@ -298,6 +299,10 @@ end
    end
    assert(fx.type is TB_RIDGED, 'Types must be selectable by name')
    assert(fx.compliance is FXC_NONE, 'Compliance must be selectable by name')
+
+   assert((fx.set('periodX', 2.5) is ERR_Okay) and (fx.set('periodY', 0.125) is ERR_Okay),
+      'Fractional periods must be accepted')
+   assert((fx.periodX is 2.5) and (fx.periodY is 0.125), 'Fractional periods must read back unchanged')
 
    local scene2 <close>, standard = newEffect({ })
    standard.compliance = 'Svg1'
@@ -641,6 +646,17 @@ end
    end
 end
 
+@Test function WideTiltedLatticeStillRepeats()
+   -- Snapping the finest octave produces a 64-bit lattice modulus, even though the sampled coordinates fit in int.
+   local field = { angle=43, periodX=8, periodY=8, lacunarity=8, originX=38, originY=35 }
+   local samples = heights({ type=TB_NOISE, octaves=6, fx=1/4, fy=1/4, fields=field })
+   local across = compareMapped(samples, samples, function(X:num, Y:num):<num, num> return X + 32, Y end)
+   local down = compareMapped(samples, samples, function(X:num, Y:num):<num, num> return X, Y + 32 end)
+   local half = compareMapped(samples, samples, function(X:num, Y:num):<num, num> return X + 16, Y end)
+   assert((across is 0) and (down is 0), f'The tilted lattice must repeat on a 32 by 32 tile: {across}, {down}')
+   assert(half > 10, f'The tilted lattice must vary within the tile, difference {half}')
+end
+
 @Test function APeriodOnOneRotatedAxisLeavesTheOtherOpen()
    for _, angle in { 30, 45, 75, 270 } do
       for _, horizontal in { true, false } do
@@ -659,6 +675,77 @@ end
       local dy = compareMapped(values, values, function(X:num, Y:num):<num, num> return X, Y + 16 end)
       assert(dy is 0, f'Stripes at angle {angle} must repeat vertically')
    end
+end
+
+@Test function FractionalPeriodsRepeatOnTheirTile()
+   -- Each octave rounds its own period to whole cells and keeps the tile of Period / Frequency units.  The values
+   -- are exact in binary: 2.5 cells at FX = 5/32 span 16 units and 1.5 cells at FY = 3/64 span 32 units.
+
+   for _, case in {
+         { label='unrotated', fields={ } },
+         { label='a fractional lacunarity', fields={ lacunarity=2.5 } },
+         { label='rotated', fields={ angle=30 } },
+         { label='rotated with a fractional lacunarity', fields={ angle=120, lacunarity=1.7 } } } do
+      local fields = table.clone(case.fields)
+      fields.periodX = 2.5
+      fields.periodY = 1.5
+      local values = heights({ type=TB_NOISE, octaves=3, fx=5/32, fy=3/64, fields=fields })
+      local dx, count_x = compareMapped(values, values, function(X:num, Y:num):<num, num> return X + 16, Y end)
+      local dy, count_y = compareMapped(values, values, function(X:num, Y:num):<num, num> return X, Y + 32 end)
+      assert((count_x > 0) and (count_y > 0), f'{case.label}: no pixels compared')
+      assert((dx is 0) and (dy is 0), f'{case.label}: the noise must repeat on a 16 by 32 tile, differences {dx}, {dy}')
+
+      local half = compareMapped(values, values, function(X:num, Y:num):<num, num> return X + 8, Y end)
+      assert(half > 10, f'{case.label}: the noise must vary within the tile, difference {half}')
+   end
+end
+
+@Test function ZeroCellOctavesAreConstantAlongTheirAxis()
+   -- At FX = 3/256 a period of 0.375 cells spans 32 units.  The first octave rounds to zero cells, so a single octave
+   -- is constant horizontally.  The next two octaves round to 1 and 2 cells and repeat on the same tile.
+
+   local fields = { periodX=0.375, periodY=4 }
+   local single = heights({ type=TB_NOISE, octaves=1, fx=3/256, fy=1/8, fields=fields })
+   local across = compareMapped(single, single, function(X:num, Y:num):<num, num> return X + 1, Y end)
+   local down = compareMapped(single, single, function(X:num, Y:num):<num, num> return X, Y + 4 end)
+   assert(across is 0, f'A zero-cell octave must be constant horizontally, difference {across}')
+   assert(down > 10, f'The periodic vertical axis must still vary, difference {down}')
+
+   local stack = heights({ type=TB_NOISE, octaves=3, fx=3/256, fy=1/8, fields=fields })
+   local tile = compareMapped(stack, stack, function(X:num, Y:num):<num, num> return X + 32, Y end)
+   local half = compareMapped(stack, stack, function(X:num, Y:num):<num, num> return X + 16, Y end)
+   assert(tile is 0, f'Finer octaves must repeat on the 32 unit tile, difference {tile}')
+   assert(half > 0, 'Finer octaves must vary horizontally')
+
+   -- A quarter turn keeps the lattice axis-aligned.  At 90 degrees the noise X axis runs down the vertical tile side,
+   -- which spans 32 units at FY = 1/8 and PeriodY = 4, so 3/256 gives 0.375 cells and the first octave is constant
+   -- vertically.
+
+   for _, angle in { 90, 270, -90 } do
+      local turned = heights({ type=TB_NOISE, octaves=1, fx=3/256, fy=1/8,
+         fields={ periodX=4, periodY=4, angle=angle } })
+      local vertical = compareMapped(turned, turned, function(X:num, Y:num):<num, num> return X, Y + 1 end)
+      local horizontal = compareMapped(turned, turned, function(X:num, Y:num):<num, num> return X + 4, Y end)
+      assert(vertical is 0, f'A zero-cell octave at {angle} degrees must be constant vertically, difference {vertical}')
+      assert(horizontal > 10, f'The horizontal axis at {angle} degrees must still vary, difference {horizontal}')
+   end
+end
+
+@Test function TinyPeriodsStillProduceZeroCellOctaves()
+   -- The inverse tile width would overflow.  The octave is constant on that axis because it spans zero cells.
+   for _, angle in { 0, 90 } do
+      local samples = heights({ type=TB_NOISE, octaves=1, fx=1, fy=1/8, fields={ periodX=1e-310, angle=angle } })
+      local across = compareMapped(samples, samples, function(X:num, Y:num):<num, num> return X + 1, Y end)
+      local down = compareMapped(samples, samples, function(X:num, Y:num):<num, num> return X, Y + 4 end)
+      assert(across is 0, f'A zero-cell octave at {angle} degrees must be constant horizontally: {across}')
+      assert(down > 10, f'The open vertical axis at {angle} degrees must still vary, difference {down}')
+   end
+end
+
+@Test function FractionalPeriodsAreDescribedByXmlDef()
+   local scene <close>, fx = newEffect({ periodX=2.5, periodY=0.75 })
+   local xml = fx.xmlDef
+   assert(xml.find('period="2.5 0.75"'), f'Fractional periods must be written: {xml}')
 end
 
 @Test function RotatedPeriodicPhaseLoopsAndClipsConsistently()
@@ -703,8 +790,7 @@ end
    local rejected = {
       { label='Stitch with a period', stitch=true, fields={ periodX=2 } },
       { label='a rotated periodic axis with zero frequency', fields={ periodY=2, fy=0, angle=45 } },
-      { label='a rotated stitch', stitch=true, fields={ angle=30 } },
-      { label='a fractional periodic lacunarity', fields={ periodX=2, lacunarity=2.5 } }
+      { label='a rotated stitch', stitch=true, fields={ angle=30 } }
    }
    for _, case in rejected do
       local bitmap <close> = renderCase({ type=TB_NOISE, octaves=2, stitch=case.stitch, fields=case.fields })
@@ -715,6 +801,8 @@ end
       { label='a rotated period', octaves=2, fields={ periodY=2, angle=45 } },
       { label='a period turned by 360', octaves=2, fields={ periodX=2, angle=360 } },
       { label='one periodic octave with a fractional lacunarity', octaves=1, fields={ periodX=2, lacunarity=2.5 } },
+      { label='periodic octaves with a fractional lacunarity', octaves=2, fields={ periodX=2, lacunarity=2.5 } },
+      { label='a fractional period', octaves=2, fields={ periodX=2.5, periodY=0.4 } },
       { label='a stitched origin', octaves=2, stitch=true, fields={ originX=3 } }
    }
    for _, case in accepted do
@@ -729,7 +817,11 @@ end
          { label='a distant origin', fx=1, fields={ originX=1e9 } },
          { label='a distant rotated origin', fx=1, fields={ originY=-1e9, angle=45 } },
          { label='a fine lacunarity stack', fx=1, octaves=12, fields={ lacunarity=8 } },
-         { label='an unrepresentable period', fx=0.01, octaves=10, fields={ lacunarity=8, periodX=1048576 } } } do
+         { label='an unrepresentable period', fx=0.01, octaves=10, fields={ lacunarity=8, periodX=1048576 } },
+         { label='an unrepresentable fractional period', fx=0.01, octaves=10,
+            fields={ lacunarity=8, periodX=1048575.5 } },
+         { label='an unrepresentable rotated period', fx=0.01, octaves=10,
+            fields={ lacunarity=8, periodX=1048576, angle=30 } } } do
       local bitmap <close> = renderCase({ type=TB_NOISE, octaves=case.octaves ?? 2, fx=case.fx, fy=case.fx,
          fields=case.fields })
       assert(isBlank(bitmap), f'{case.label} must not draw')

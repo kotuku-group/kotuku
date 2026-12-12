@@ -17,6 +17,7 @@ static const struct FieldDef clPercentileFXPRM[] = {
 static const struct FieldDef clPercentileFXPAM[] = {
    { "Preserve", 0x00000000 },
    { "Ranked", 0x00000001 },
+   { "Opaque", 0x00000002 },
    { nullptr, 0 }
 };
 
@@ -25,6 +26,12 @@ static const struct FieldDef clPercentileFXFEM[] = {
    { "Clamp", 0x00000001 },
    { "Repeat", 0x00000002 },
    { "Mirror", 0x00000003 },
+   { nullptr, 0 }
+};
+
+static const struct FieldDef clPercentileFXPRS[] = {
+   { "Neighbourhood", 0x00000000 },
+   { "Image", 0x00000001 },
    { nullptr, 0 }
 };
 

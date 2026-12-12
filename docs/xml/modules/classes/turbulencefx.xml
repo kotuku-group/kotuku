@@ -35,7 +35,7 @@
         <param type="INT" name="Height">The height of the region to be drawn.</param>
       </input>
       <description>
-<p>Draw fails with <code>ERR::InvalidValue</code> if an extension field is in use while the resolved <fl>Compliance</fl> is <code>SVG1</code> or <code>SVG2</code>, if <fl>Stitch</fl> is combined with <fl>PeriodX</fl> or <fl>PeriodY</fl>, or if <fl>Stitch</fl> is combined with an <fl>Angle</fl> that is not a multiple of 360.  A rotated periodic axis requires a positive frequency.  Several octaves with <fl>Stitch</fl>, a period or <fl>PhasePeriod</fl> require an integer <fl>Lacunarity</fl>.  Draw logs a warning for an invalid combination.  It returns <code>ERR::OutOfRange</code> if the sample coordinates, <fl>Phase</fl>, or a lattice period at the finest octave exceed the representable range.</p>
+<p>Draw fails with <code>ERR::InvalidValue</code> if an extension field is in use while the resolved <fl>Compliance</fl> is <code>SVG1</code> or <code>SVG2</code>, if <fl>Stitch</fl> is combined with <fl>PeriodX</fl> or <fl>PeriodY</fl>, or if <fl>Stitch</fl> is combined with an <fl>Angle</fl> that is not a multiple of 360.  A rotated periodic axis requires a positive frequency.  Several octaves with <fl>Stitch</fl> or <fl>PhasePeriod</fl> require an integer <fl>Lacunarity</fl>.  Draw logs a warning for an invalid combination.  It returns <code>ERR::OutOfRange</code> if the sample coordinates, <fl>Phase</fl>, or a lattice period at the finest octave exceed the representable range.</p>
       </description>
     </action>
 
@@ -58,7 +58,7 @@
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>The rotation is applied about the point given by <fl>OriginX</fl> and <fl>OriginY</fl>.  The value must be finite and defaults to 0. With <fl>PeriodX</fl> or <fl>PeriodY</fl>, the rotation and stretch snap to an integer lattice to preserve the repeat distances. Small changes in Angle can select the same lattice, especially at short periods.  <fl>Stitch</fl> requires a multiple of 360 degrees.</p>
+<p>The rotation is applied about the point given by <fl>OriginX</fl> and <fl>OriginY</fl>.  The value must be finite and defaults to 0. With <fl>PeriodX</fl> or <fl>PeriodY</fl>, the rotation and stretch of each octave snap to an integer lattice to preserve the repeat distances.  Small changes in Angle can select the same lattice, especially at short periods and in the first octave. <fl>Stitch</fl> requires a multiple of 360 degrees.</p>
 <p>If <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class> is <code>BOUNDING_BOX</code>, the rotation applies in bounding-box units and therefore appears skewed for a bounding box that is not square.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
       </description>
     </field>
@@ -123,7 +123,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <type>DOUBLE</type>
       <range min="1" minInclusive="1" max="8" maxInclusive="1">[1,8]</range>
       <description>
-<p>Each octave samples the noise Lacunarity times more finely than the previous one.  The value must lie in the range [1, 8] and defaults to 2, the fixed multiplier of SVG.  If <fl>Stitch</fl> is enabled and there is more than one octave, the value must be an integer, otherwise <code>Draw</code> fails with <code>ERR::InvalidValue</code>.  The same applies if <fl>PeriodX</fl> or <fl>PeriodY</fl> is set.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>Each octave samples the noise Lacunarity times more finely than the previous one.  The value must lie in the range [1, 8] and defaults to 2, the fixed multiplier of SVG.  If <fl>Stitch</fl> is enabled and there is more than one octave, the value must be an integer, otherwise <code>Draw</code> fails with <code>ERR::InvalidValue</code>.  With <fl>PeriodX</fl> or <fl>PeriodY</fl>, a fractional value is accepted because each octave rounds its own period.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
 <p>Bind a parameter map with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> to vary this multiplier per pixel in extended mode with two or more octaves.  This map is ignored when <fl>Stitch</fl> or any lattice period is active.</p>
       </description>
     </field>
@@ -214,11 +214,12 @@ with <code>ERR::InvalidValue</code>.</li>
       <name>PeriodX</name>
       <comment>Repeats the noise horizontally after this number of lattice cells.</comment>
       <access read="R" write="S">Read/Set</access>
-      <type>INT</type>
+      <type>DOUBLE</type>
       <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
-<p>The first octave repeats exactly every <code>PeriodX / FX</code> primitive units, measured from <fl>OriginX</fl>, and octave <code>k</code> repeats at the same distance because its repeat lattice is scaled by <code>Lacunarity^k</code>.  With a rotated <fl>Angle</fl>, the noise domain snaps to an integer lattice while preserving the axis-aligned repeat distances.  These distances are independent of the primitive subregion.</p>
-<p>The value must lie in the range [0, 1048576], and 0, the default, disables horizontal repetition.  A period is incompatible with <fl>Stitch</fl>.  A rotated horizontal period requires positive <fl>FX</fl>, and a period with several octaves requires an integer <fl>Lacunarity</fl>.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>The noise repeats exactly every <code>PeriodX / FX</code> primitive units, measured from <fl>OriginX</fl>.  These distances are independent of the primitive subregion.  The period may be fractional, so the repeat distance and <fl>FX</fl> can be chosen independently.</p>
+<p>Octave <code>k</code> rounds <code>PeriodX * Lacunarity^k</code> to the nearest whole number of cells and adjusts its own frequency so that it repeats at the same distance.  Whole-number periods with an integer <fl>Lacunarity</fl> therefore scale exactly between octaves.  On an unrotated domain an octave that rounds to zero cells is constant horizontally, which keeps strongly stretched noise straight at coarse scales.  A quarter-turn <fl>Angle</fl> keeps the lattice axis-aligned, so each noise axis rounds the cells it spans along its tile side in the same way.  With any other <fl>Angle</fl>, the lattice of each octave snaps to whole cells while preserving the axis-aligned repeat distances, and each periodic axis keeps at least one cell.  Finer octaves therefore follow the requested angle and stretch more closely than the first.</p>
+<p>The value must lie in the range [0, 1048576], and 0, the default, disables horizontal repetition.  A period is incompatible with <fl>Stitch</fl>, and a rotated horizontal period requires positive <fl>FX</fl>.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
       </description>
     </field>
 
@@ -226,10 +227,10 @@ with <code>ERR::InvalidValue</code>.</li>
       <name>PeriodY</name>
       <comment>Repeats the noise vertically after this number of lattice cells.</comment>
       <access read="R" write="S">Read/Set</access>
-      <type>INT</type>
+      <type>DOUBLE</type>
       <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
-<p>The value must lie in the range [0, 1048576], and 0, the default, disables vertical repetition.  See <fl>PeriodX</fl>.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>The value may be fractional and must lie in the range [0, 1048576], and 0, the default, disables vertical repetition. Each octave rounds its own period as described for <fl>PeriodX</fl>.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
       </description>
     </field>
 
