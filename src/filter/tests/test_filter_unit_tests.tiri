@@ -156,3 +156,8 @@ end
    assert(total > 0, 'No filter:curve unit tests were run; the module must be built with UNIT_TESTS=ON.')
    assert(passed is total, f'Passed {passed} of {total} filter:curve unit tests.  Use --log-api for details.')
 end
+
+@Test function PeriodicLatticeUnitTests()
+   local passed, total = mod.test('filter', 'filter:periodic_lattice')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} periodic lattice unit tests.')
+end

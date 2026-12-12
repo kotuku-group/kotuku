@@ -440,7 +440,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'FLEMISH: Staggered courses of alternating full-width stretchers and half-width headers.',
     'HEXAGON: Interlocking hexagonal tiles in staggered rows.',
     'OCTAGON: Octagonal tiles with smaller diamond-shaped inserts.',
-    'ASHLAR: Straight courses of seeded, variable-length rectangular stones.')
+    'ASHLAR: Straight courses of seeded, variable-length rectangular stones.',
+    'DIAMOND: Inclined diamond checkerboard alternating ElementColour and AlternateColour.')
 
   enums('LMD', { type='int', start=0, comment='Content modes for PavingFX.' },
     'COLOUR: Draw coloured elements and joints, with optional ElementMap, JointMap and OKLCH variation.',

@@ -35,7 +35,7 @@
         <param type="INT" name="Height">The height of the region to be drawn.</param>
       </input>
       <description>
-<p>Draw fails with <code>ERR::InvalidValue</code> if an extension field is in use while the resolved <fl>Compliance</fl> is <code>SVG1</code> or <code>SVG2</code>, if <fl>Stitch</fl> is combined with <fl>PeriodX</fl> or <fl>PeriodY</fl>, if <fl>Stitch</fl> or a period is combined with an <fl>Angle</fl> that is not a multiple of 360, or if <fl>Stitch</fl>, a period or <fl>PhasePeriod</fl> is combined with several octaves and a fractional <fl>Lacunarity</fl>.  A warning is logged in each case.  It fails with <code>ERR::OutOfRange</code> if the drawn area or <fl>Phase</fl> lies so far from the origin, at the finest octave, that lattice coordinates can no longer be represented, or if a period of the finest octave cannot be represented.</p>
+<p>Draw fails with <code>ERR::InvalidValue</code> if an extension field is in use while the resolved <fl>Compliance</fl> is <code>SVG1</code> or <code>SVG2</code>, if <fl>Stitch</fl> is combined with <fl>PeriodX</fl> or <fl>PeriodY</fl>, or if <fl>Stitch</fl> is combined with an <fl>Angle</fl> that is not a multiple of 360.  A rotated periodic axis requires a positive frequency.  Several octaves with <fl>Stitch</fl>, a period or <fl>PhasePeriod</fl> require an integer <fl>Lacunarity</fl>.  Draw logs a warning for an invalid combination.  It returns <code>ERR::OutOfRange</code> if the sample coordinates, <fl>Phase</fl>, or a lattice period at the finest octave exceed the representable range.</p>
       </description>
     </action>
 
@@ -58,7 +58,7 @@
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>The rotation is applied about the point given by <fl>OriginX</fl> and <fl>OriginY</fl>.  The value must be finite and defaults to 0. A stitched or periodic domain cannot be rotated: if <fl>Stitch</fl>, <fl>PeriodX</fl> or <fl>PeriodY</fl> is set, the Angle must be a multiple of 360 or the effect will fail to draw.</p>
+<p>The rotation is applied about the point given by <fl>OriginX</fl> and <fl>OriginY</fl>.  The value must be finite and defaults to 0. With <fl>PeriodX</fl> or <fl>PeriodY</fl>, the rotation and stretch snap to an integer lattice to preserve the repeat distances. Small changes in Angle can select the same lattice, especially at short periods.  <fl>Stitch</fl> requires a multiple of 360 degrees.</p>
 <p>If <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class> is <code>BOUNDING_BOX</code>, the rotation applies in bounding-box units and therefore appears skewed for a bounding box that is not square.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
       </description>
     </field>
@@ -217,8 +217,8 @@ with <code>ERR::InvalidValue</code>.</li>
       <type>INT</type>
       <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
-<p>The first octave repeats exactly every <code>PeriodX / FX</code> primitive units, measured from <fl>OriginX</fl>, and octave <code>k</code> repeats every <code>PeriodX * Lacunarity^k</code> cells of its own lattice, so the full octave stack repeats with no seam.  Unlike <fl>Stitch</fl>, the period does not adjust the frequency or depend on the primitive subregion.</p>
-<p>The value must lie in the range [0, 1048576], and 0, the default, disables horizontal repetition.  A period cannot be combined with <fl>Stitch</fl> or a rotated domain, and a period with several octaves requires an integer <fl>Lacunarity</fl>; <code>Draw</code> fails with <code>ERR::InvalidValue</code> otherwise.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>The first octave repeats exactly every <code>PeriodX / FX</code> primitive units, measured from <fl>OriginX</fl>, and octave <code>k</code> repeats at the same distance because its repeat lattice is scaled by <code>Lacunarity^k</code>.  With a rotated <fl>Angle</fl>, the noise domain snaps to an integer lattice while preserving the axis-aligned repeat distances.  These distances are independent of the primitive subregion.</p>
+<p>The value must lie in the range [0, 1048576], and 0, the default, disables horizontal repetition.  A period is incompatible with <fl>Stitch</fl>.  A rotated horizontal period requires positive <fl>FX</fl>, and a period with several octaves requires an integer <fl>Lacunarity</fl>.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
       </description>
     </field>
 

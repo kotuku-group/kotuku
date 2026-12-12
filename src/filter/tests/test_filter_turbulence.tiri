@@ -96,8 +96,9 @@ GOLDEN = {
 
 function buildCase(Case:table):<obj, obj>
    local space = (Case.space is 'linear') ? VCS_LINEAR_RGB : VCS_SRGB
-   local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=Case.scene ?? VSC_NONE })
-   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local w, h = Case.pageWidth ?? SIZE, Case.pageHeight ?? SIZE
+   local scene = obj.new('VectorScene', { pageWidth=w, pageHeight=h, compliance=Case.scene ?? VSC_NONE })
+   local root = scene.new('VectorViewport', { width=w, height=h, colourSpace=VCS_SRGB })
    local filter = scene.new('VectorFilter', {
       units=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE, colourSpace=space,
       primitiveUnits=(Case.unit is 'bbox') ? VUNIT_BOUNDING_BOX : VUNIT_USERSPACE
@@ -134,7 +135,7 @@ function buildCase(Case:table):<obj, obj>
 end
 
 function drawScene(Scene:obj):obj
-   local bitmap = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32,
+   local bitmap = obj.new('Bitmap', { width=Scene.pageWidth, height=Scene.pageHeight, bitsPerPixel=32,
       flags=BMF_ALPHA_CHANNEL, bkgd='0,0,255,255', blendMode=BLM_NONE })
    check bitmap.acClear()
    Scene.bitmap = bitmap
@@ -624,6 +625,62 @@ end
    assert(down > 20, f'PeriodX must not repeat vertically, difference {down}')
 end
 
+@Test function RotatedPeriodsRepeatAcrossNoiseModes()
+   for _, angle in { 30, 45, 90, 120, 132, 135, 155, 180, 270 } do
+      for _, kind in { TB_NOISE, TB_TURBULENCE, TB_BILLOW, TB_RIDGED } do
+         for _, fy in { 1/8, 1/4 } do
+            local field = { angle=angle, periodX=3, periodY=4, lacunarity=3, originX=38, originY=35,
+               phase=(kind is TB_NOISE) ? 0 : 0.375, phasePeriod=5 }
+            local values = heights({ type=kind, octaves=3, fx=1/8, fy=fy, fields=field })
+            local shift_y = 4 / fy
+            local dx = compareMapped(values, values, function(X:num, Y:num):<num, num> return X + 24, Y end)
+            local dy = compareMapped(values, values, function(X:num, Y:num):<num, num> return X, Y + shift_y end)
+            assert((dx is 0) and (dy is 0), f'Angle {angle}, mode {kind}, fy {fy} changed across a tile: {dx}, {dy}')
+         end
+      end
+   end
+end
+
+@Test function APeriodOnOneRotatedAxisLeavesTheOtherOpen()
+   for _, angle in { 30, 45, 75, 270 } do
+      for _, horizontal in { true, false } do
+         local field = { angle=angle, periodX=horizontal ? 2 : 0, periodY=horizontal ? 0 : 4 }
+         local values = heights({ type=TB_NOISE, octaves=3, fx=1/8, fy=1/4, fields=field })
+         local dx = compareMapped(values, values, function(X:num, Y:num):<num, num> return X + 16, Y end)
+         local dy = compareMapped(values, values, function(X:num, Y:num):<num, num> return X, Y + 16 end)
+         assert(horizontal ? ((dx is 0) and (dy > 20)) : ((dy is 0) and (dx > 20)),
+            f'Angle {angle} must repeat along only the requested axis: {dx}, {dy}')
+      end
+   end
+
+   for _, angle in { 45, 90, 270 } do
+      local field = { angle=angle, periodY=4 }
+      local values = heights({ type=TB_NOISE, octaves=3, fx=0, fy=1/4, fields=field })
+      local dy = compareMapped(values, values, function(X:num, Y:num):<num, num> return X, Y + 16 end)
+      assert(dy is 0, f'Stripes at angle {angle} must repeat vertically')
+   end
+end
+
+@Test function RotatedPeriodicPhaseLoopsAndClipsConsistently()
+   local field = { angle=132, periodX=3, periodY=4, lacunarity=3, phase=0.375, phasePeriod=5 }
+   local args = { type=TB_NOISE, octaves=3, fx=1/8, fy=1/4, fields=field }
+   local full <close> = renderCase(args)
+   field.phase += 5
+   local looped <close> = renderCase(args)
+   assert(crc(full) is crc(looped), 'Animation must loop across a phase period')
+
+   args.pageWidth = 37
+   args.pageHeight = 29
+   local partial <close> = renderCase(args)
+   for y in {6 to 29} do
+      for x in {4 to 37} do
+         local a, b = mGfx.ReadRGBPixel(full, x, y), mGfx.ReadRGBPixel(partial, x, y)
+         assert((a.red is b.red) and (a.green is b.green) and (a.blue is b.blue) and (a.alpha is b.alpha),
+            f'Clipped periodic noise changed at {x},{y}')
+      end
+   end
+end
+
 @Test function StitchFollowsTheOrigin()
    -- The stitched tile is the subregion measured from the origin.  An origin of (-8, 8) with the subregion at (8, 8)
    -- must therefore match the same tile without an origin and with the subregion at (16, 0), translated by (8, -8).
@@ -645,7 +702,7 @@ end
 @Test function InvalidDomainCombinationsFailAtDrawTime()
    local rejected = {
       { label='Stitch with a period', stitch=true, fields={ periodX=2 } },
-      { label='a rotated period', fields={ periodY=2, angle=45 } },
+      { label='a rotated periodic axis with zero frequency', fields={ periodY=2, fy=0, angle=45 } },
       { label='a rotated stitch', stitch=true, fields={ angle=30 } },
       { label='a fractional periodic lacunarity', fields={ periodX=2, lacunarity=2.5 } }
    }
@@ -655,6 +712,7 @@ end
    end
 
    local accepted = {
+      { label='a rotated period', octaves=2, fields={ periodY=2, angle=45 } },
       { label='a period turned by 360', octaves=2, fields={ periodX=2, angle=360 } },
       { label='one periodic octave with a fractional lacunarity', octaves=1, fields={ periodX=2, lacunarity=2.5 } },
       { label='a stitched origin', octaves=2, stitch=true, fields={ originX=3 } }

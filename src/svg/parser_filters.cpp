@@ -1915,6 +1915,7 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
             else if (iequals("hexagon", text)) fx->setLayout(LAY::HEXAGON);
             else if (iequals("octagon", text)) fx->setLayout(LAY::OCTAGON);
             else if (iequals("ashlar", text)) fx->setLayout(LAY::ASHLAR);
+            else if (iequals("diamond", text)) fx->setLayout(LAY::DIAMOND);
             else valid = false;
             break;
          }

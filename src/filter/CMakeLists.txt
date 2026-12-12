@@ -80,6 +80,7 @@ set (filter_sources
 if (UNIT_TESTS)
    list (APPEND filter_sources
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_cellular.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_periodic_lattice.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_contour.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_marching_squares.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_derivatives.cpp"

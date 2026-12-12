@@ -611,6 +611,7 @@ enum class LAY : int {
    HEXAGON = 6,
    OCTAGON = 7,
    ASHLAR = 8,
+   DIAMOND = 9,
 };
 
 // Content modes for PavingFX.
