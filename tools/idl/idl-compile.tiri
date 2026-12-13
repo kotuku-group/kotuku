@@ -173,9 +173,15 @@ global function enums(Prefix, Options:table, ...)
          for name in values(val.split('|')) do
             list[name] = inc
          end
-      elseif type(enum_def) is 'table' then -- The client provided a table of fixed values
+      elseif type(enum_def) is 'table' then -- The client provided a table of fixed values, optionally "value: comment"
          for name, client_val in pairs(enum_def) do
-            list[name] = client_val
+            if type(client_val) is 'string' then
+               local val:any = rx_value_only.extract(client_val)
+               val ??= client_val
+               list[name] = tonumber(val)
+            else
+               list[name] = client_val
+            end
          end
       else
          raise "Invalid enum type for '" .. Prefix .. "', expected string, got '" .. type(enum_def) .. "'"

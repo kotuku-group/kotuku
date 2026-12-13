@@ -324,7 +324,7 @@ end
                      return
                   end
 
-                  print(f'Result: {json.encode(Colour)}')
+                  print(f'Result: {Colour}')
                end
             })
          end,

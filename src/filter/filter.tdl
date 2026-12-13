@@ -99,9 +99,12 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
 
   enums("TB", { type="int", start=0, "Function identifier for TurbulenceFX." },
     "TURBULENCE: Use the standard turbulence function.",
-    "NOISE: Use the fractal noise function.",
+    "NOISE: Use the fractal noise function `(s + 1) / 2`.",
     "BILLOW: Sum rescaled absolute noise, giving rounded, cloud-like lobes.",
     "RIDGED: Use a ridged multifractal, giving sharp crests.")
+
+  flags("TBF", { comment="Optional rendering flags for TurbulenceFX." },
+    "BLEND: Make periodic noise seamless by crossfading each octave at its tile edges.")
 
   enums("FXC", { type="int", start=0, comments="Standards compliance options for filter effects." },
     "INHERIT: Use the Compliance of the scene that owns the filter, or `NONE` if there is no scene.",
@@ -1181,12 +1184,13 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
 
   klass('TurbulenceFX', {
     base='FilterEffect', src='classes/filter_turbulence.cpp', output='classes/filter_turbulence_def.c',
-    comment='Turbulence filter support class.', references={ 'TB', 'FOM', 'FXC' }, extended=true
+    comment='Turbulence filter support class.', references={ 'TB', 'TBF', 'FOM', 'FXC' }, extended=true
   }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(TB) Type
     ~int(FXC) Compliance
     ~int(FOM) OutputMode
+    ~int(TBF) Flags
     ~string OctaveProfile
     ~obj(FilterCurve) OctaveCurve
   ]])

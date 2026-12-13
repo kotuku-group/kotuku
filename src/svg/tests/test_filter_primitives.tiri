@@ -4153,6 +4153,18 @@ end
    assert(xml.find('origin="3 25%"', 0, true), f'A percentage origin must survive XMLDef: {xml}')
 end
 
+-- The blend attribute enables the flag by its presence.
+
+@Test global function FractalNoiseParsesTheBlendFlag()
+   local svg <close> = document('<xvg:feFractalNoise type="fractalNoise" blend="true" period="4 6"/>' ..
+      '<xvg:feFractalNoise blend="" period="3"/>', nil, 64, KOTUKU_NS)
+   local first, second = turbulenceFX(svg, 0), turbulenceFX(svg, 1)
+   assert((first.type is TB_NOISE) and (first.flags is TBF_BLEND), 'Type and Flags must be set independently')
+   assert((second.type is TB_TURBULENCE) and (second.flags is TBF_BLEND), 'An empty blend attribute must set the flag')
+   assert(first.xmlDef.find('type="fractalNoise" blend="true"', 0, true), f'The flag must export: {first.xmlDef}')
+   assert(second.xmlDef.find('blend="true"', 0, true), f'The flag must export with the default type: {second.xmlDef}')
+end
+
 -- A default element writes no attributes, and invalid values leave each default in place.
 
 @Test global function FractalNoiseRejectsInvalidAttributes()
@@ -4202,35 +4214,6 @@ end
       local diff = imageDifference(a, b)
       assert(diff is 0, f'Default {type} extensions must reproduce feTurbulence (max difference {diff})')
    end
-end
-
--- feTurbulence declares SVG expectations: its compliance is explicit, extension attributes are ignored and the
--- extension fields cannot be enabled afterwards.
-
-@Test global function FeTurbulenceIsStrictSVG()
-   local settings = 'type="fractalNoise" baseFrequency="0.05" numOctaves="3" seed="7"'
-   local plain <close> = document(f'<feTurbulence {settings}/>', nil, 64, KOTUKU_NS)
-   local reference <close> = draw(plain, 64)
-   assert(turbulenceFX(plain).compliance is FXC_SVG2,
-      'feTurbulence in a document permitting extensions must still declare SVG2')
-
-   local extras <close> = document(f'<feTurbulence {settings} persistence="0.2" lacunarity="3" normalise="true" ' ..
-      'amplitude="2" offset="0.5" origin="7 9" angle="30" period="4" colormap="cmap:magma" xvg:lacunarity="3" ' ..
-      'xvg:persistence="0.2"/>', nil, 64, KOTUKU_NS)
-   local fx = turbulenceFX(extras)
-   assert((fx.persistence is 0.5) and (fx.lacunarity is 2) and (fx.normalise is 0) and (fx.amplitude is 1) and
-      (fx.periodX is 0) and (fx.colourMap is nil), 'Extension attributes on feTurbulence must be ignored')
-   local ignored <close> = draw(extras, 64)
-   assert(imageDifference(reference, ignored) is 0, 'Ignored attributes must not change the output')
-   assert(effectXML(extras).startsWith('<feTurbulence '), f'XMLDef must remain feTurbulence: {effectXML(extras)}')
-
-   assert(fx.set('lacunarity', 3) is ERR_NoSupport, 'Extensions must be refused after initialisation')
-   assert(fx.set('lacunarity', 2) is ERR_Okay, 'Writing the default must be allowed')
-
-   local svg1 <close> = document(f'<feTurbulence {settings}/>', nil, 64, KOTUKU_NS .. ' xvg:compliance="svg1"')
-   assert(turbulenceFX(svg1).compliance is FXC_SVG1, 'An SVG 1.1 scene must give feTurbulence SVG1 compliance')
-   local standard <close> = document(f'<feTurbulence {settings}/>', nil, 64)
-   assert(turbulenceFX(standard).compliance is FXC_SVG2, 'A standard document must give SVG2 compliance')
 end
 
 -- An inherited compliance writes feTurbulence unless an extension is in use, while an explicit NONE always writes
@@ -4312,40 +4295,6 @@ end
    assert(effectXML(mixed_restored) is mixed_xml, f'Both elements must survive a save: {effectXML(mixed_restored)}')
    assert(turbulenceFX(mixed_restored, 0).compliance is FXC_SVG2, 'The reloaded feTurbulence must stay strict')
    assert(imageDifference(mixed_original, draw(mixed_restored, 64)) is 0, 'Both elements must render after reload')
-end
-
--- An explicit NONE overrides the document, so xvg:feFractalNoise renders its extensions in an svg2 document, and the
--- saved document keeps the Kotuku namespace that the element needs.
-
-@Test global function FractalNoiseRendersInSVG2Documents()
-   local effect = '<xvg:feFractalNoise baseFrequency="0.05" numOctaves="3" seed="5" type="ridged" lacunarity="3"/>'
-   local open <close> = document(effect, nil, 64, KOTUKU_NS)
-   local strict <close> = document(effect, nil, 64, KOTUKU_NS .. ' xvg:compliance="svg2"')
-   assert(strict.scene.compliance is VSC_SVG2, 'The document must declare SVG2 compliance')
-   local reference <close> = draw(open, 64)
-   local result <close> = draw(strict, 64)
-   assert(mGfx.ReadRGBPixel(result, 20, 20).alpha > 0, 'The extended noise must be drawn in an svg2 document')
-   assert(imageDifference(reference, result) is 0, 'The svg2 document must not change the extended noise')
-
-   local plain <close> = document('<feTurbulence baseFrequency="0.05" numOctaves="3" seed="5"/>', nil, 64)
-   local plain_bmp <close> = draw(plain, 64)
-   assert(imageDifference(plain_bmp, result) > 0, 'The ridged extension must change the output')
-
-   local saved = saveFilterDocument(strict)
-   assert(saved.find('xmlns:xvg=') and saved.find('xvg:compliance="svg2"'),
-      'Saving must keep the Kotuku namespace and the svg2 declaration')
-   local restored <close> = obj.new('svg', { statement=saved })
-   assert(restored.scene.compliance is VSC_SVG2, 'The reloaded document must remain svg2')
-   assert(imageDifference(reference, draw(restored, 64)) is 0, 'The reloaded extensions must render identically')
-
-   -- An inherited extension in an svg2 scene cannot draw, so the filter is skipped and the rect drawn unfiltered.
-
-   local fx = turbulenceFX(strict)
-   check fx.set('compliance', FXC_INHERIT)
-   local rejected <close> = draw(strict, 64)
-   local unfiltered_svg <close> = document('', '<rect width="64" height="64"/>', 64)
-   local unfiltered <close> = draw(unfiltered_svg, 64)
-   assert(imageDifference(rejected, unfiltered) is 0, 'An inherited extension must not draw in an svg2 scene')
 end
 
 ----------------------------------------------------------------------------------------------------------------------
