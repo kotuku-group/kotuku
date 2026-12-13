@@ -922,7 +922,8 @@ static bool apply_filter_image(extSVG *SVG, Object *Target, const AnimTarget &, 
    if (Target->classID() IS CLASSID::SOURCEFX) return ((objSourceFX *)Target)->setSourceName(uri_name(text))
       IS ERR::Okay;
    if ((Target->classID() != CLASSID::IMAGEFX) or (not safe_filter_path(text))) return false;
-   std::string path(folder(SVG));
+   std::string path;
+   if (not filter_volume_prefix(text)) path = folder(SVG);
    path += text;
    auto image = (objImageFX *)Target;
    std::string_view previous;

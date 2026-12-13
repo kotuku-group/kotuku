@@ -1,0 +1,588 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Equirectangular 360 x 180 degree panorama for LightingFX environment reflections.
+A grassy lane between two rows of round hay bales.  The rows recede towards x = 508
+and across the wrap at x = 0.  The sun peeks over the right row at x = 854.
+
+Optional SVG parameters supplied by image, query string or SVG.SetKey()
+  tint          Overall colour cast (#ffffff)
+  brightness    Exposure multiplier (1)
+  saturation    Saturation multiplier (1)
+  skyTop        Zenith colour (#6889aa)
+  skyMid        Mid-altitude colour (#5479a1)
+  skyHorizon    Haze at the horizon (#c2d7e1)
+  cloudOpacity  High haze opacity, 0..1 (0.28)
+  sunGlow       Sun and atmospheric glow opacity, 0..1 (1)
+  sunColor      Sunlight colour (#fff6df)
+-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
+  <defs>
+    <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="0.55" xvg:edgeMode="mirror" result="scene"/>
+      <feBlend in="scene" in2="tint_fill" mode="multiply" result="tinted"/>
+      <feComponentTransfer in="tinted" result="exposed">
+        <feFuncR type="linear" slope="param(brightness) 1"/>
+        <feFuncG type="linear" slope="param(brightness) 1"/>
+        <feFuncB type="linear" slope="param(brightness) 1"/>
+      </feComponentTransfer>
+      <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <!-- Periodic high-altitude haze.  Its opacity falls to zero at the zenith. -->
+    <filter id="haze" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="256"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0078125 0.015625" period="8 4"
+        numOctaves="5" seed="29" persistence="0.47" normalise="true" outputMode="height" result="vapour"/>
+      <xvg:feGradientMap in="vapour" result="wisps">
+        <stop offset=".39" stop-color="#e0edff" stop-opacity="0"/>
+        <stop offset=".54" stop-color="#e6eeff" stop-opacity=".13"/>
+        <stop offset=".74" stop-color="#f5f8ff" stop-opacity=".62"/>
+      </xvg:feGradientMap>
+      <feComposite in="wisps" in2="SourceAlpha" operator="in"/>
+    </filter>
+
+    <!-- The ground has rough clumps of grass, broken soil and short, flattened blades.
+         One turn spans 256 seed cells and 16 wavelengths of the direction field. -->
+    <filter id="pasture" filterUnits="userSpaceOnUse" x="0" y="228" width="1024" height="284"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0185546875 .05" period="19 14"
+        seed="15" numOctaves="5" persistence=".69" outputMode="height" result="soil"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".125 .1875" period="128 54"
+        seed="56" numOctaves="3" persistence=".61" outputMode="height" result="grit"/>
+      <xvg:feMath in="soil" in2="grit" operator="lerp" valueC=".35" result="patches"/>
+      <xvg:feMath in="soil" in2="grit" operator="pack" outputMode="vector" result="field"/>
+      <xvg:feMath in="field" operator="subtract" valueB=".5" outputMode="vector" result="roughness"/>
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="roughness" scale="13" xvg:edgeMode="clamp" result="turf"/>
+      <xvg:feGradientMap in="patches" result="earth">
+        <stop offset=".12" stop-color="#373633"/>
+        <stop offset=".36" stop-color="#636153"/>
+        <stop offset=".48" stop-color="#776e70"/>
+        <stop offset=".54" stop-color="#858774"/>
+        <stop offset=".64" stop-color="#888f72"/>
+        <stop offset=".81" stop-color="#acb285"/>
+      </xvg:feGradientMap>
+      <xvg:feFlow seed="91" angle="-76" fieldStrength=".47" wavelengthX="64" wavelengthY="32"
+        cellWidth="4" cellHeight="5" periodX="256" steps="5" stepLength="1.35" density="1.2" stepsJitter=".5"
+        strandWidth="1.7" widthJitter=".45" bidirectional="false" taper="0" content="colour"
+        combineMode="over" outputMode="image" result="blades">
+        <stop offset="0" stop-color="#4d4e44"/>
+        <stop offset=".4" stop-color="#767976"/>
+        <stop offset=".75" stop-color="#92a17a"/>
+        <stop offset="1" stop-color="#b2ae93"/>
+      </xvg:feFlow>
+      <feComposite in="blades" in2="earth" operator="over" result="sward"/>
+      <feBlend in="sward" in2="turf" mode="overlay" result="coloured"/>
+      <feComposite in="coloured" in2="turf" operator="in"/>
+    </filter>
+
+    <filter id="soft" filterUnits="userSpaceOnUse" x="0" y="218" width="1024" height="235">
+      <feGaussianBlur stdDeviation="6.4"/>
+    </filter>
+
+    <!-- Short crossing stalks sit behind the longer strands of the bale wrap. -->
+    <filter id="hay" filterUnits="userSpaceOnUse" x="0" y="115" width="1024" height="270"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".057 .131" numOctaves="4" seed="26"
+        persistence=".68" outputMode="height" result="chaff"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".34 .18" numOctaves="2" seed="33"
+        persistence=".7" outputMode="height" result="grain"/>
+      <xvg:feMath in="chaff" in2="grain" operator="pack" outputMode="vector" result="fibres"/>
+      <xvg:feMath in="fibres" operator="subtract" valueB=".5" outputMode="vector" result="offsets"/>
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="offsets" scale="3.4" result="ragged"/>
+      <xvg:feMath in="chaff" in2="grain" operator="lerp" valueC=".6" result="mottle"/>
+      <xvg:feGradientMap in="mottle" result="base">
+        <stop offset=".16" stop-color="#3f3932"/>
+        <stop offset=".36" stop-color="#64605a"/>
+        <stop offset=".54" stop-color="#8f8980"/>
+        <stop offset=".79" stop-color="#cfc4b1"/>
+      </xvg:feGradientMap>
+      <xvg:feFlow seed="49" angle="76" fieldStrength=".13" wavelengthX="19" wavelengthY="25"
+        cellWidth="4" cellHeight="4" density="1.4" steps="5" stepLength="1.6" stepsJitter=".54"
+        strandWidth="1.05" widthJitter=".5" taper=".27" profile="flat" combineMode="over"
+        content="colour" outputMode="image" result="stalks">
+        <xvg:param target="angle" in="grain" min="-36" max="205"/>
+        <stop offset="0" stop-color="#554c42"/>
+        <stop offset=".4" stop-color="#746e6b"/>
+        <stop offset=".65" stop-color="#898681"/>
+        <stop offset="1" stop-color="#afa79c"/>
+      </xvg:feFlow>
+      <feComposite in="stalks" in2="base" operator="over" result="straw"/>
+      <feBlend in="straw" in2="ragged" mode="overlay" result="textured"/>
+      <feComposite in="textured" in2="ragged" operator="in"/>
+    </filter>
+
+    <!-- Exposed hay at torn edges and beneath the rolls.  The longer stalks cross one another
+         at different angles and are clipped by the silhouette of each tuft. -->
+    <filter id="loose" filterUnits="userSpaceOnUse" x="0" y="110" width="1024" height="300"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".21" numOctaves="2" seed="164"
+        outputMode="height" result="lean"/>
+      <xvg:feFlow seed="17" angle="85" fieldStrength=".14" wavelengthX="32" wavelengthY="32"
+        cellWidth="4" cellHeight="4" density="2.4" steps="7" stepLength="1.57" stepsJitter=".6" strandWidth="1.1"
+        widthJitter=".59" profile="flat" taper=".2" combineMode="over" content="colour" outputMode="image" result="hay">
+        <xvg:param target="angle" in="lean" min="-80" max="240"/>
+        <stop offset="0" stop-color="#322820"/>
+        <stop offset=".26" stop-color="#56473e"/>
+        <stop offset=".56" stop-color="#908274"/>
+        <stop offset=".89" stop-color="#d3c2ac"/>
+        <stop offset="1" stop-color="#fcf5d6"/>
+      </xvg:feFlow>
+      <feBlend in="hay" in2="SourceGraphic" mode="overlay" xvg:amount=".76" result="broken"/>
+      <feComposite in="broken" in2="SourceGraphic" operator="in"/>
+    </filter>
+
+    <filter id="flare" filterUnits="userSpaceOnUse" x="590" y="20" width="405" height="210">
+      <feGaussianBlur stdDeviation="2.3"/>
+    </filter>
+
+    <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="267" easing="inOut">
+      <stop offset="0" stop-color="param(skyTop) #6889aa"/>
+      <stop offset="0.44" stop-color="param(skyMid) #5479a1"/>
+      <stop offset="1" stop-color="param(skyHorizon) #c2d7e1"/>
+    </linearGradient>
+    <linearGradient id="cloud_fade" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="0.4" stop-color="#ffffff" stop-opacity="0.68"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+    <radialGradient id="scatter">
+      <stop offset="0" stop-color="#e4edff" stop-opacity="0.9"/>
+      <stop offset="0.28" stop-color="#a5ceff" stop-opacity="0.67"/>
+      <stop offset="0.62" stop-color="#99c4ff" stop-opacity="0.27"/>
+      <stop offset="1" stop-color="#91bdf5" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="horizon" x2="0" y2="1">
+      <stop offset="0" stop-color="#92a6aa"/>
+      <stop offset="1" stop-color="#6b7762"/>
+    </linearGradient>
+    <linearGradient id="field" x2="0" y2="1">
+      <stop offset="0" stop-color="#616d40"/>
+      <stop offset="0.21" stop-color="#293323"/>
+      <stop offset="0.42" stop-color="#222c1b"/>
+      <stop offset="0.61" stop-color="#292b21"/>
+      <stop offset="0.84" stop-color="#29261f"/>
+      <stop offset="1" stop-color="#1d2117"/>
+    </linearGradient>
+    <linearGradient id="stubble" x2="0" y2="1">
+      <stop offset="0" stop-color="#9c8967"/>
+      <stop offset="0.58" stop-color="#a38662"/>
+      <stop offset="1" stop-color="#896e59"/>
+    </linearGradient>
+    <radialGradient id="shade">
+      <stop offset="0" stop-color="#100c0a" stop-opacity="0.94"/>
+      <stop offset="0.49" stop-color="#150e0a" stop-opacity="0.68"/>
+      <stop offset="1" stop-color="#191409" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="worn">
+      <stop offset="0" stop-color="#514338" stop-opacity="0.87"/>
+      <stop offset="0.54" stop-color="#514336" stop-opacity="0.53"/>
+      <stop offset="1" stop-color="#44332b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="nadir" x2="0" y2="1">
+      <stop offset="0" stop-color="#25251e" stop-opacity="0"/>
+      <stop offset="0.55" stop-color="#23241b" stop-opacity="0.61"/>
+      <stop offset="1" stop-color="#1e2318"/>
+    </linearGradient>
+
+    <linearGradient id="straw" x2="0" y2="1">
+      <stop offset="0" stop-color="#dccbbb"/>
+      <stop offset="0.13" stop-color="#d1bfaf"/>
+      <stop offset="0.31" stop-color="#cebaa4"/>
+      <stop offset="0.58" stop-color="#b2a08d"/>
+      <stop offset="0.79" stop-color="#988472"/>
+      <stop offset="0.94" stop-color="#80634c"/>
+      <stop offset="1" stop-color="#492e1e"/>
+    </linearGradient>
+    <linearGradient id="linen" x2="0" y2="1">
+      <stop offset="0" stop-color="#decdbd"/>
+      <stop offset="0.32" stop-color="#d9c6b3"/>
+      <stop offset="0.63" stop-color="#c8b49e"/>
+      <stop offset="0.91" stop-color="#aa9580"/>
+      <stop offset="1" stop-color="#7d6047"/>
+    </linearGradient>
+    <linearGradient id="sage" x2="0" y2="1">
+      <stop offset="0" stop-color="#dbcfac"/>
+      <stop offset="0.4" stop-color="#c3bb94"/>
+      <stop offset="0.68" stop-color="#ada887"/>
+      <stop offset="1" stop-color="#72684c"/>
+    </linearGradient>
+    <linearGradient id="backlit" x2="0" y2="1">
+      <stop offset="0" stop-color="#595859"/>
+      <stop offset="0.12" stop-color="#474a4d"/>
+      <stop offset="0.27" stop-color="#404043"/>
+      <stop offset="0.54" stop-color="#40362e"/>
+      <stop offset="0.79" stop-color="#392b20"/>
+      <stop offset="0.96" stop-color="#2c2019"/>
+      <stop offset="1" stop-color="#20140e"/>
+    </linearGradient>
+    <linearGradient id="dusk" x2="0" y2="1">
+      <stop offset="0" stop-color="#827974"/>
+      <stop offset="0.27" stop-color="#605650"/>
+      <stop offset="0.63" stop-color="#524337"/>
+      <stop offset="0.89" stop-color="#3e2e21"/>
+      <stop offset="1" stop-color="#291d16"/>
+    </linearGradient>
+    <linearGradient id="split">
+      <stop offset="0" stop-color="#956638"/>
+      <stop offset="0.29" stop-color="#c0976d"/>
+      <stop offset="0.6" stop-color="#a78d6d"/>
+      <stop offset="0.78" stop-color="#856144"/>
+      <stop offset="1" stop-color="#d5b68b"/>
+    </linearGradient>
+    <linearGradient id="cut">
+      <stop offset="0" stop-color="#c3a78b"/>
+      <stop offset="0.25" stop-color="#704731"/>
+      <stop offset="0.57" stop-color="#4f3827"/>
+      <stop offset="0.74" stop-color="#946c43"/>
+      <stop offset="1" stop-color="#dbc2a4"/>
+    </linearGradient>
+    <linearGradient id="dark_split">
+      <stop offset="0" stop-color="#493724"/>
+      <stop offset="0.26" stop-color="#291b11"/>
+      <stop offset="0.63" stop-color="#5c422b"/>
+      <stop offset="0.84" stop-color="#382819"/>
+      <stop offset="1" stop-color="#4b3c30"/>
+    </linearGradient>
+    <radialGradient id="glint">
+      <stop offset="0" stop-color="#fff7dd" stop-opacity="0.51"/>
+      <stop offset="0.54" stop-color="#faf2d8" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#fff9d8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cool">
+      <stop offset="0" stop-color="#99c2f0" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#7fa2c5" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="sunlight">
+      <stop offset="0" stop-color="param(sunColor) #fff6df"/>
+      <stop offset="0.07" stop-color="param(sunColor) #fff6df" stop-opacity="0.95"/>
+      <stop offset="0.15" stop-color="param(sunColor) #fff6df" stop-opacity="0.4"/>
+      <stop offset="0.33" stop-color="#ffedce" stop-opacity="0.15"/>
+      <stop offset="1" stop-color="#ffc176" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bloom">
+      <stop offset="0" stop-color="#fffcf1"/>
+      <stop offset="0.3" stop-color="#fefcff" stop-opacity="0.97"/>
+      <stop offset="0.56" stop-color="#d2e6ff" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#dae7ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rainbow">
+      <stop offset="0" stop-color="#9ac4ff" stop-opacity="0"/>
+      <stop offset="0.26" stop-color="#c4e0ff" stop-opacity="0.68"/>
+      <stop offset="0.67" stop-color="#e0d7ff" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#ffada6" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ray_fade" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffdec" stop-opacity="0"/>
+      <stop offset="0.46" stop-color="#fffdec" stop-opacity="0.77"/>
+      <stop offset="1" stop-color="#fffdec" stop-opacity="0"/>
+    </linearGradient>
+
+    <path id="ray" d="M0 -45L1.9 -6 1 30 0 45 -1.2 9 -3 -3Z" fill="url(#ray_fade)"/>
+
+    <!-- Irregular clumps of broad leaves with a few thin seed heads. -->
+    <g id="grass">
+      <path fill="#162319" d="M-18 2Q-9 -4 2 -7L22 1Q4 8 -18 2Z" opacity=".54"/>
+      <path d="M1 2Q-6 -11 -17 -12L-3 -5Q-13 -12 -23 -5L-9 -4 -3 0Q-11 -3 -14 2L1 4
+        Q13 4 19 -2L6 -1Q19 -11 22 -8Q16 -14 4 -6L10 -19 2 -9 -1 -17Z"/>
+      <path fill="#b6be5e" opacity=".32" d="M0 1Q-6 -9 -14 -10L-4 -5 -1 1M3 1Q10 -8 18 -8
+        Q11 -9 7 -6Z M-2 1Q-13 -4 -18 -2L-8 0Z"/>
+      <path fill="none" stroke="#77833b" d="M1 1Q-1 -12 4 -22M1 -3L-6 -16M5 1L12 -11"/>
+    </g>
+
+  </defs>
+
+  <g filter="url(#scene_grade)">
+    <rect width="1024" height="512" fill="url(#sky)"/>
+    <g opacity="param(cloudOpacity) 0.28">
+      <rect width="1024" height="256" fill="url(#cloud_fade)" filter="url(#haze)"/>
+    </g>
+    <g opacity="param(sunGlow) 1">
+      <ellipse cx="854" cy="139" rx="291" ry="139" fill="url(#scatter)"/>
+      <ellipse cx="-170" cy="139" rx="291" ry="139" fill="url(#scatter)"/>
+    </g>
+    <path fill="url(#horizon)" d="M0 239L9 239 25 236 49 237 390 251 465 247 487 252 499 251 506 255
+      518 254 537 248 563 248 941 233 985 235 1002 237 1016 239H1024V278H0Z"/>
+    <path fill="#5b633e" d="M0 244L12 243 21 247 280 255 479 254 498 259 519 257 558 254
+      960 248 991 245 1000 241 1013 244H1024V285H0Z"/>
+
+    <!-- A strip of sun reaches the left row.  Wheel tracks run down the shaded lane. -->
+    <g filter="url(#pasture)">
+      <path fill="url(#field)" d="M0 249Q240 270 504 262Q773 263 1024 249V512H0Z"/>
+      <path fill="#2e271e" opacity=".58" d="M0 248Q110 380 227 410Q448 420 503 262
+        Q562 383 732 410Q945 385 1024 248V284Q948 414 713 445Q560 401 505 275
+        Q409 456 217 446Q93 398 0 284Z"/>
+      <ellipse cx="248" cy="415" rx="174" ry="86" fill="url(#worn)"/>
+      <ellipse cx="787" cy="400" rx="227" ry="57" fill="url(#worn)" opacity=".55"/>
+      <path fill="#253022" d="M518 265L813 288 994 251 938 309 925 346 866 355 856 373 807 386
+        755 393 731 383 689 392 664 369 615 354 587 326 563 318Z"/>
+      <path fill="url(#stubble)" d="M17 256Q81 295 146 298L490 259Q449 329 390 364
+        Q329 407 251 398Q148 384 91 334L52 295Z"/>
+      <path fill="#a98c71" d="M56 288L125 307 298 333 400 320 477 276Q408 351 378 357
+        Q292 405 203 376L135 354Z"/>
+      <path fill="#64763a" d="M77 316L132 336 143 355 115 341Z M177 364L195 355 220 358 211 371Z
+        M349 369L399 339 431 323 408 349 379 354Z M439 308L487 260 469 297Z"/>
+      <path fill="#46392f" opacity=".6" d="M18 265Q83 360 211 390L250 407 153 388 116 362
+        M297 398Q370 391 450 318L412 361 352 395Z"/>
+    </g>
+    <rect y="419" width="1024" height="93" fill="url(#nadir)"/>
+    <g filter="url(#soft)" fill="#120f0d" opacity=".88">
+      <path d="M17 257Q88 313 206 309L487 258Q425 317 339 349Q267 376 115 334Q50 307 17 257Z"/>
+      <path d="M526 268L1005 251Q950 311 877 332Q778 378 685 334Q598 320 526 268Z"/>
+    </g>
+    <ellipse cx="242" cy="345" rx="158" ry="20" fill="url(#shade)"/>
+    <ellipse cx="760" cy="344" rx="183" ry="31" fill="url(#shade)" opacity=".85"/>
+
+    <!-- The ends of successive rolls crowd together towards both vanishing points. -->
+    <g filter="url(#hay)">
+      <g fill="url(#straw)">
+        <path d="M4 248Q4 238 10 234L22 224 35 280Q13 260 4 248Z"/>
+        <path d="M418 202Q478 234 501 261Q478 283 405 319Z"/>
+      </g>
+      <path fill="#867153" d="M10 235Q8 251 20 263L17 253 14 231Z M490 251Q490 265 483 276L487 258Z"/>
+      <path fill="url(#sage)" d="M13 231L32 211 61 308Q2 264 13 231Z M468 233L484 247Q487 267 474 286
+        L450 303Q472 270 468 233Z"/>
+      <path fill="#79654c" d="M20 223Q14 263 43 291L40 273 26 218Z"/>
+      <path fill="url(#linen)" d="M26 217Q41 195 78 178L101 322Q65 312 42 287Q13 249 26 217Z"/>
+      <path fill="url(#shade)" d="M38 206Q14 258 57 298L84 307 89 177Z"/>
+      <path fill="url(#straw)" d="M37 204Q72 173 127 153L124 337Q90 328 61 304Q21 260 37 204Z"/>
+      <path fill="#765339" d="M137 149C55 159 45 300 110 330L137 339Z"/>
+      <path fill="url(#cut)" d="M135 150C60 165 42 297 116 333L137 337C83 298 85 189 146 147Z"/>
+      <path fill="url(#sage)" d="M399 187Q441 202 468 233Q476 280 444 307L397 330Z"/>
+      <path fill="#84926c" d="M438 206Q472 247 435 313L421 319Q464 260 431 204Z"/>
+      <path fill="#e3d1ad" d="M449 215Q473 251 446 303L451 298Q477 251 455 220Z"/>
+      <path fill="#745335" d="M422 195Q471 255 415 324L369 338 382 176Z"/>
+      <path fill="url(#linen)" d="M290 137Q365 149 422 195C460 227 452 282 415 320
+        Q377 343 320 353L277 348Z"/>
+      <path fill="url(#straw)" d="M135 151Q206 123 297 137C331 147 342 277 282 353
+        Q195 355 112 329C67 282 72 187 135 151Z"/>
+      <path fill="url(#glint)" d="M128 159Q208 125 297 142L300 275 101 262Q78 195 128 159Z"/>
+      <path fill="url(#split)" d="M293 136L309 136 328 146C357 182 373 264 327 346
+        L305 356 276 354C303 305 334 185 293 136Z"/>
+      <path fill="#65412c" opacity=".67" d="M312 142Q380 198 318 349L325 344Q392 190 312 142Z"/>
+
+      <!-- On the opposite side the sky lights the upper curve, leaving the underside in shadow. -->
+      <path fill="url(#dusk)" d="M518 260Q537 239 575 220L605 311Q543 280 518 260Z"/>
+      <path fill="url(#dusk)" d="M915 181Q994 216 1013 248Q992 276 927 308Z"/>
+      <path fill="#302519" d="M529 250Q529 265 541 279L538 266 533 247Z M996 230L1004 240 993 266Z"/>
+      <path fill="url(#backlit)" d="M538 244L555 231 570 296Q538 284 538 244Z M966 205L992 226
+        Q1004 245 986 271L950 294Z"/>
+      <path fill="#302017" d="M547 237Q546 274 568 294L571 283 552 235Z M965 205Q990 250 966 286L956 291Z"/>
+      <path fill="url(#dusk)" d="M554 234L625 186 633 324Q603 312 570 294Q549 276 554 234Z
+        M912 174Q945 190 961 204Q982 255 951 297L924 314Z"/>
+      <path fill="#291c12" d="M610 195Q562 246 613 316L648 329 633 181Z M913 177Q951 237 920 318L936 308
+        Q959 234 923 182Z"/>
+      <path fill="url(#backlit)" d="M631 184Q706 145 775 147Q810 151 859 161Q901 169 921 186
+        C952 227 940 292 917 316Q843 346 772 346Q686 345 620 316C583 269 591 210 631 184Z"/>
+      <path fill="url(#dark_split)" d="M764 148L783 143 793 146C818 170 837 312 808 345L790 346
+        Q799 271 764 148Z"/>
+      <path fill="url(#cool)" d="M631 186Q721 130 854 161L905 182 905 275 613 289Z"/>
+    </g>
+
+    <!-- The net follows the cylindrical faces.  The outer strands bow away from the centre
+         of each roll, converging at its compressed top and bottom edges. -->
+    <g fill="none" stroke="#fff9f1" stroke-width="1.25" opacity=".25">
+      <path d="M27 217C16 244 26 265 44 287M29 215C17 244 28 267 46 291M32 211C19 244 30 269 50 295
+        M33 209C20 244 32 271 53 298M36 206C22 244 34 273 56 302M41 202C24 244 37 278 62 304
+        M45 199C26 241 38 277 64 305M50 195C30 237 39 276 67 307M55 193C32 233 40 274 69 308
+        M60 189C36 229 41 273 71 310M64 187C39 226 42 272 73 311M69 184C42 222 44 270 76 312
+        M73 181C45 218 45 269 78 313M78 179C48 214 46 268 80 314M82 177C51 211 47 266 82 315
+        M87 175C54 207 48 265 85 317M92 173C57 203 49 264 87 317M138 151C76 193 70 284 115 329
+        M141 150C82 192 75 285 118 330M145 149C89 192 81 285 123 331M149 148C94 192 86 286 126 332
+        M153 147C101 191 92 287 130 333M156 146C106 191 97 287 134 334M160 145C113 191 103 288 138 335
+        M164 144C119 190 109 288 142 336M167 143C125 190 115 289 146 337M171 142C131 189 120 289 149 338
+        M175 141C138 189 126 290 153 338M179 141C144 189 131 291 157 339M182 140C150 188 137 291 161 340
+        M186 139C156 188 143 292 165 341M190 139C162 188 148 292 169 342M194 138C169 187 154 293 173 342
+        M197 137C175 187 159 293 176 343M201 137C181 186 165 294 181 344M204 136C187 186 170 295 184 344
+        M208 136C194 186 177 295 188 345M212 136C199 185 182 296 192 346M216 135C206 185 188 296 196 346
+        M219 135C212 184 193 297 199 347M223 135C218 184 199 297 204 347M227 135C224 184 204 298 207 348
+        M231 135C231 183 210 299 211 348M234 134C237 183 215 299 215 349M238 134C243 183 221 300 219 349
+        M242 134C249 182 227 300 223 349M245 135C255 182 233 301 227 350M249 135C262 181 238 301 230 350
+        M253 135C268 181 244 302 234 350M257 135C274 181 249 303 238 351M260 135C280 180 255 303 242 351
+        M264 135C287 180 261 304 246 351M268 136C292 180 266 304 250 351M272 136C299 179 272 305 254 352
+        M275 137C304 179 277 305 257 352M279 137C311 178 283 306 262 352M282 137C317 178 288 307 265 352
+        M286 138C324 178 295 307 269 352M290 139C329 177 300 308 273 352M335 151C378 191 361 295 331 348
+        M338 152C381 192 364 295 334 347M343 154C385 194 369 294 338 346M346 155C388 196 372 294 341 345
+        M350 157C392 198 376 294 345 344M354 159C395 199 380 294 349 343M358 161C399 201 384 293 352 342
+        M361 162C402 203 387 293 356 341M365 164C406 204 391 293 360 340M369 166C409 206 395 293 363 339
+        M373 168C413 208 399 292 367 338M377 170C416 209 403 292 370 337M381 172C420 211 407 292 374 335
+        M385 174C423 213 411 291 378 334M388 176C427 214 414 291 381 333M392 178C431 216 418 291 385 331
+        M396 180C434 218 422 291 388 330M400 183C438 220 426 290 392 328M403 185C441 221 429 290 395 327
+        M408 187C445 223 434 290 399 325M411 190C448 225 437 290 403 323M415 192C452 226 441 289 407 322
+        M419 194C455 228 445 289 410 320M434 206C466 244 447 292 427 314M438 209C467 245 450 291 430 314
+        M442 212C468 246 452 290 433 312M446 215C469 246 455 289 435 311M450 218C470 247 457 288 438 310
+        M454 221C471 248 460 287 440 308M458 225C472 248 463 286 443 306M462 228C473 249 465 285 446 305
+        M466 232C474 250 468 284 449 303"/>
+    </g>
+    <g fill="none" stroke="#bbb8b4" stroke-width="1.1" opacity=".12">
+      <path d="M560 231C552 253 564 281 577 297M562 228C554 252 565 281 579 298M566 225C557 250 567 281 582 300
+        M569 223C559 248 569 280 584 301M573 220C562 246 571 280 587 302M575 218C564 245 572 280 589 304
+        M579 216C566 243 574 280 591 305M582 213C569 241 576 280 594 306M585 211C571 240 577 280 596 307
+        M589 209C574 238 579 280 599 308M592 206C576 236 581 279 601 309M595 204C578 235 582 279 603 311
+        M598 202C581 233 584 279 606 311M633 184C593 217 589 273 624 316M636 183C597 216 594 274 628 317
+        M640 181C603 215 601 275 634 319M643 180C608 215 606 275 638 320M647 178C613 214 612 276 643 321
+        M651 177C618 214 618 276 647 322M655 175C624 213 624 277 652 324M658 174C628 212 630 278 656 325
+        M662 172C634 212 636 278 661 326M665 171C639 211 641 279 666 327M669 170C644 211 647 279 670 328
+        M673 168C649 210 653 280 675 329M676 167C654 209 659 281 680 330M680 166C660 209 665 281 685 331
+        M683 165C664 208 670 282 689 332M687 164C670 208 677 282 694 333M691 163C675 207 682 283 698 334
+        M695 162C680 206 689 284 703 335M698 161C685 206 694 284 707 336M702 160C691 205 700 285 713 337
+        M705 159C695 205 706 285 717 337M709 158C701 204 712 286 722 338M712 157C706 203 717 287 726 339
+        M717 156C711 203 724 287 731 339M720 155C716 202 729 288 735 340M724 155C722 201 735 289 740 340
+        M727 154C726 201 741 289 745 341M731 153C732 200 747 290 749 341M734 153C737 200 753 290 754 342
+        M738 152C742 199 759 291 759 342M742 151C747 198 764 292 763 343M745 151C752 198 770 292 768 343
+        M749 150C758 197 776 293 773 343M753 150C763 197 782 293 777 344M757 150C768 196 788 294 782 344
+        M760 149C773 195 794 295 786 344M797 149C820 182 840 313 812 344M801 150C824 183 843 312 815 343
+        M805 151C829 184 847 311 819 343M808 151C832 185 850 310 822 342M813 152C837 187 853 308 825 341
+        M816 153C841 188 856 307 828 341M821 154C845 190 860 306 832 340M824 155C849 191 863 305 835 339
+        M829 156C854 192 867 303 839 338M832 157C858 193 870 302 842 338M836 158C862 195 874 301 846 337
+        M840 159C866 196 877 300 849 336M844 160C870 197 881 298 853 335M848 161C875 199 884 297 856 334
+        M852 162C878 200 887 296 859 334M856 163C883 201 891 295 863 333M860 165C887 203 894 293 866 332
+        M864 166C891 204 898 292 870 331M868 167C895 205 901 291 873 330M872 169C900 207 905 289 877 329
+        M876 170C904 208 908 288 880 328M880 171C908 209 912 287 884 326M884 173C912 211 915 286 887 325
+        M888 174C917 212 918 284 890 324M892 175C920 213 921 283 893 323M896 177C925 215 925 282 897 322
+        M900 179C929 216 928 281 900 321M904 180C933 217 932 279 904 320M908 182C937 219 935 278 907 318
+        M912 183C942 220 939 277 911 317M916 185C946 221 942 276 914 316M932 189C957 228 957 269 937 306
+        M935 190C959 229 959 268 938 305M938 192C962 231 962 267 940 304M941 193C964 232 964 266 941 303
+        M945 195C966 233 967 265 943 302M948 197C968 235 969 264 944 300M952 199C970 236 972 263 946 299
+        M955 201C972 238 974 262 948 298M958 203C975 239 977 261 949 296"/>
+    </g>
+    <g fill="none" stroke="#3b2b21" opacity=".17" transform="translate(1.7 0)">
+      <path d="M27 217C16 244 26 265 44 287M33 209C20 244 32 271 53 298M45 199C26 241 38 277 64 305
+        M60 189C36 229 41 273 71 310M73 181C45 218 45 269 78 313M87 175C54 207 48 265 85 317
+        M141 150C82 192 75 285 118 330M153 147C101 191 92 287 130 333M164 144C119 190 109 288 142 336
+        M175 141C138 189 126 290 153 338M186 139C156 188 143 292 165 341M197 137C175 187 159 293 176 343
+        M208 136C194 186 177 295 188 345M219 135C212 184 193 297 199 347M231 135C231 183 210 299 211 348
+        M242 134C249 182 227 300 223 349M253 135C268 181 244 302 234 350M264 135C287 180 261 304 246 351
+        M275 137C304 179 277 305 257 352M286 138C324 178 295 307 269 352M338 152C381 192 364 295 334 347
+        M350 157C392 198 376 294 345 344M361 162C402 203 387 293 356 341M373 168C413 208 399 292 367 338
+        M385 174C423 213 411 291 378 334M396 180C434 218 422 291 388 330M408 187C445 223 434 290 399 325
+        M419 194C455 228 445 289 410 320M442 212C468 246 452 290 433 312M454 221C471 248 460 287 440 308
+        M466 232C474 250 468 284 449 303M566 225C557 250 567 281 582 300M575 218C564 245 572 280 589 304
+        M585 211C571 240 577 280 596 307M595 204C578 235 582 279 603 311M636 183C597 216 594 274 628 317
+        M647 178C613 214 612 276 643 321M658 174C628 212 630 278 656 325M669 170C644 211 647 279 670 328
+        M680 166C660 209 665 281 685 331M691 163C675 207 682 283 698 334M702 160C691 205 700 285 713 337
+        M712 157C706 203 717 287 726 339M724 155C722 201 735 289 740 340M734 153C737 200 753 290 754 342
+        M745 151C752 198 770 292 768 343M757 150C768 196 788 294 782 344M801 150C824 183 843 312 815 343
+        M813 152C837 187 853 308 825 341M824 155C849 191 863 305 835 339M836 158C862 195 874 301 846 337
+        M848 161C875 199 884 297 856 334M860 165C887 203 894 293 866 332M872 169C900 207 905 289 877 329
+        M884 173C912 211 915 286 887 325M896 177C925 215 925 282 897 322M908 182C937 219 935 278 907 318
+        M932 189C957 228 957 269 937 306M941 193C964 232 964 266 941 303M952 199C970 236 972 263 946 299"/>
+    </g>
+    <g fill="none" stroke-linecap="round">
+      <path stroke="#594535" stroke-width="3.6" opacity=".67" d="M45 202Q19 238 52 294M26 218Q15 248 33 276
+        M464 230Q481 254 457 295M480 243Q491 261 472 284"/>
+      <path stroke="#ffedd1" stroke-width="1.7" opacity=".7" d="M49 199Q24 242 57 301M30 215Q14 246 37 281
+        M466 231Q484 254 459 294M481 244Q493 261 474 283"/>
+      <path stroke="#231810" stroke-width="3.8" opacity=".76" d="M568 225Q557 260 584 302
+        M541 242Q537 261 550 283M977 216Q994 244 972 283"/>
+      <path stroke="#a39683" stroke-width="1.6" opacity=".48" d="M565 228Q556 260 580 299
+        M539 243Q535 261 548 281M979 218Q998 244 974 282"/>
+    </g>
+
+    <!-- A frayed band of netting has pulled loose from the nearest bale. -->
+    <g filter="url(#loose)" opacity=".85">
+      <path fill="#5e4434" d="M125 152L106 165 112 151 95 181 78 189 89 185 78 200 72 223
+        63 238 73 234 67 268 74 259 73 291 80 277 89 318 94 312 107 330 125 335 103 307
+        105 297 92 273 97 280 86 243 93 232 92 205 104 191 101 187 113 171 119 170Z"/>
+      <path fill="#b28c64" d="M292 144L300 136 321 141 332 145 340 159 346 157 348 180
+        362 204 355 207 365 229 353 224 362 249 356 267 349 280 351 304 340 300
+        339 321 330 326 328 350 307 364 328 363 290 377 270 368 246 376 269 359
+        253 350 276 351 279 336 292 319 288 309 302 301 301 286 310 272 305 260
+        313 249 302 232 313 233 306 194 310 203 299 174 306 176Z"/>
+      <path fill="#876741" d="M324 149L354 177 341 174 354 195 342 181 341 201 325 212
+        334 215 324 230 344 219 346 239 340 236 348 254 356 237 346 220 362 212 350 201Z
+        M309 306L335 318 309 346 316 325 300 332Z M331 272L357 256 336 286 338 299 322 281Z"/>
+      <path fill="#997a55" d="M71 304L102 323 157 341 201 357 215 358 259 365 294 376
+        246 379 210 364 181 370 151 353 135 356 106 336Z M351 343L390 326 438 307 421 323 383 340 359 347Z"/>
+      <path fill="#352721" d="M767 149L781 145 796 149 799 162 810 166 810 185 822 200 811 202
+        823 227 817 250 833 287 820 276 830 311 819 302 820 333 809 344 823 360 794 352
+        789 370 784 351 770 355 783 342 779 320 790 328 789 308 778 287 791 294 778 256
+        785 260 774 205 773 179Z"/>
+      <path fill="#30241a" d="M603 209L615 192 601 220 600 251 610 293 625 316 636 335 617 325
+        592 293 589 272 586 246Z M912 184L937 200 940 217 950 241 942 227 940 273 929 306
+        912 323 920 311 920 302 933 279 935 247 929 209Z"/>
+    </g>
+    <g fill="none" stroke-linecap="round">
+      <path stroke="#eec692" stroke-width="1.3" opacity=".58" d="M311 164L297 147 283 140M309 151L321 134
+        M304 149L294 130M329 161L346 169 353 181M340 214L356 201 356 184M320 201L334 181
+        M356 254L345 274 328 288M351 277L357 298M337 301L345 318 339 339M350 310L325 337
+        M322 313L304 335 314 357M317 354L308 367 285 374M306 339L279 364 260 366
+        M303 285L295 304 299 317M307 261L296 244M314 221L302 193 287 183M294 347L278 356 255 354
+        M96 200L90 181 125 151M105 175L114 151M81 228L92 214M84 273L76 244 83 227M80 305L99 328"/>
+      <path stroke="#784725" stroke-width="1.4" d="M104 168L90 193 77 204M86 240L72 276M296 346L321 317
+        M304 315L311 294 331 281M321 223L348 213M311 167L335 176 344 197M335 240L338 260 331 274"/>
+      <path stroke="#bc7337" stroke-width="2.3" d="M298 139C324 190 310 314 280 355L280 371"/>
+      <path stroke="#f1ae6e" stroke-width="1.5" d="M312 139C332 204 338 281 305 356L304 370"/>
+      <path stroke="#ded0a3" stroke-width="1.5" d="M422 196Q486 253 415 322M455 230L451 211M441 296L437 317"/>
+      <path stroke="#846343" opacity=".7" stroke-width="1.6" d="M784 174L771 150 799 154M805 203L787 178
+        M809 271L813 242 820 232M781 286L799 316 819 330M808 273L802 301 817 319
+        M798 348L814 360M785 337L787 361 801 377M775 328L787 348 810 363M608 310L633 327"/>
+    </g>
+
+    <!-- Loose stalks on the track and weeds growing through the straw. -->
+    <g fill="none" stroke-linecap="round">
+      <path stroke="#dac394" opacity=".76" d="M100 344l15 2 12 8M121 337l17 19 9 4M169 368l21 -4
+        M216 388l24 -9 9 2M251 389l-34 -12M255 370l35 12M271 387l12 -7 25 3M305 368l20 -4 11 2
+        M313 380l27 -14M320 375l21 -4 7 -6M341 367l29 -10M367 344l28 -9M362 350l7 3 19 -11
+        M451 299l13 -7M53 304l17 9M103 318l11 -2 16 7M151 351l-16 -7M258 364l7 9"/>
+      <path stroke="#725634" opacity=".79" d="M75 310l23 24M163 359l25 4 10 7M245 384l18 1M275 374l27 8
+        M296 366l12 10 21 -4M360 363l24 -8 10 -8M404 336l18 -12M232 364l-12 13"/>
+      <path stroke="#836c48" opacity=".34" d="M636 336l28 8M711 351l21 -3M735 362l17 -5 17 6M801 354l27 -3
+        M792 365l19 7 21 1M814 362l27 6 19 -4M849 346l23 -6M864 352l13 -8 17 2M301 412l-26 -2"/>
+    </g>
+    <g fill="#56682c" opacity=".88">
+      <use href="#grass" transform="translate(98 332) rotate(-9) scale(0.32 0.4)"/>
+      <use href="#grass" transform="translate(199 363) rotate(6) scale(0.53 0.4)"/>
+      <use href="#grass" transform="translate(209 360) rotate(16) scale(0.33 0.26)"/>
+      <use href="#grass" transform="translate(346 369) rotate(-19) scale(0.44 0.3)"/>
+      <use href="#grass" transform="translate(400 338) rotate(-8) scale(-0.34 0.44)"/>
+      <use href="#grass" transform="translate(433 318) rotate(-18) scale(0.32 0.37)"/>
+    </g>
+    <g fill="#324222" opacity=".45">
+      <use href="#grass" transform="translate(60 333) rotate(-4) scale(0.52 0.47)"/>
+      <use href="#grass" transform="translate(95 395) rotate(-12) scale(0.63 0.51)"/>
+      <use href="#grass" transform="translate(122 420) rotate(15) scale(1.18 0.54)"/>
+      <use href="#grass" transform="translate(162 410) rotate(12) scale(-0.84 0.66)"/>
+      <use href="#grass" transform="translate(347 419) rotate(-18) scale(1.18 0.66)"/>
+      <use href="#grass" transform="translate(387 388) rotate(-21) scale(-0.92 0.71)"/>
+      <use href="#grass" transform="translate(459 332) rotate(8) scale(0.58 0.51)"/>
+      <use href="#grass" transform="translate(485 301) rotate(-9) scale(-0.46 0.38)"/>
+      <use href="#grass" transform="translate(529 313) rotate(-8) scale(0.56 0.61)"/>
+      <use href="#grass" transform="translate(606 339) rotate(-17) scale(-0.52 0.48)"/>
+      <use href="#grass" transform="translate(640 346) rotate(17) scale(0.57 0.62)"/>
+      <use href="#grass" transform="translate(690 366) rotate(-19) scale(1.09 0.69)"/>
+      <use href="#grass" transform="translate(744 386) rotate(-8) scale(-0.66 0.46)"/>
+      <use href="#grass" transform="translate(762 380) rotate(10) scale(0.75 0.6)"/>
+      <use href="#grass" transform="translate(832 361) rotate(-6) scale(-0.57 0.52)"/>
+      <use href="#grass" transform="translate(898 342) rotate(17) scale(0.71 0.65)"/>
+      <use href="#grass" transform="translate(956 324) rotate(-11) scale(-0.6 0.56)"/>
+      <use href="#grass" transform="translate(982 362) rotate(15) scale(0.81 0.5)"/>
+    </g>
+
+    <!-- Low sun and the faint flare above it.  The corona spills over the rim of the bale. -->
+    <g opacity="param(sunGlow) 1">
+      <ellipse cx="827" cy="180" rx="179" ry="61" fill="url(#cool)" opacity=".34"/>
+      <g filter="url(#flare)">
+        <path fill="none" stroke="url(#rainbow)" stroke-width="1.8" d="M604 44Q734 29 854 123"/>
+        <ellipse cx="847" cy="107" rx="11" ry="5" fill="#f7adef" opacity=".38"/>
+        <ellipse cx="855" cy="125" rx="17" ry="8" fill="#ece1ff" opacity=".43"/>
+        <path fill="none" stroke="param(sunColor) #fff6df" stroke-width="4.5" opacity=".83"
+          d="M767 152L781 147 794 151M832 155L877 164"/>
+      </g>
+      <ellipse cx="854" cy="139" rx="97" ry="93" fill="url(#sunlight)"/>
+      <ellipse cx="854" cy="139" rx="32" ry="28" fill="url(#bloom)"/>
+      <g transform="translate(854 139)">
+        <use href="#ray" transform="rotate(-14) scale(1 .87)"/>
+        <use href="#ray" transform="rotate(31) scale(.8 .73)"/>
+        <use href="#ray" transform="rotate(76) scale(1 .94)"/>
+        <use href="#ray" transform="rotate(121) scale(.7 .81)"/>
+        <circle r="10" fill="#ffffff"/>
+      </g>
+      <ellipse cx="778" cy="151" rx="12" ry="9" fill="url(#sunlight)"/>
+      <ellipse cx="778" cy="151" rx="4.2" ry="2.8" fill="#fffff3"/>
+    </g>
+  </g>
+</svg>

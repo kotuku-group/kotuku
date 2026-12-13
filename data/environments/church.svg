@@ -1,0 +1,1070 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Equirectangular 360 x 180 degree Mediterranean church plaza panorama for LightingFX environment reflections.
+2:1 aspect ratio (1024x512).  x = 0 and x = 1024 wrap seamlessly.
+
+Uses Kotuku XVG filter primitives for perspective-projected procedural clouds, weathered stone stucco,
+textured Mediterranean foliage, and 3D equirectangular-projected cobblestone paving.
+
+Optional SVG parameters (pass via <image><param .../></image>, query string, or svg.acSetKey()):
+  tint         : overall scene colour cast (default #ffffff)
+  brightness   : overall exposure multiplier (default 1)
+  saturation   : colour saturation multiplier (default 1)
+  skyTop       : zenith sky colour (default #28496b)
+  skyMid       : mid-altitude sky colour (default #4a729c)
+  skyHorizon   : horizon haze colour (default #dce7ef)
+  sunGlow      : sun & horizon atmospheric glow opacity, 0..1 (default 1)
+  sunColor     : sun glow colour (default #fff8ea)
+  cloudOpacity : procedural cloud layer opacity, 0..1 (default 1)
+-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
+  <defs>
+
+    <clipPath id="pano_bounds">
+      <rect x="0" y="0" width="1024" height="512"/>
+    </clipPath>
+
+    <!-- Main U-shaped flagstone plaza boundary in equirectangular projection -->
+    <clipPath id="plaza_cobble_clip">
+      <path d="M162 280 L212 282 Q310 286 406 287 Q502 286 598 283 L648 281
+        Q652 335 638 388 Q620 446 582 474 Q514 497 406 498 Q298 497 230 474
+        Q190 446 172 388 Q158 335 162 280 Z"/>
+    </clipPath>
+
+    <!-- Lower curved stepped terrace on right (wraps seamlessly across x = 1024 -> 0) -->
+    <clipPath id="terrace_right_clip">
+      <path d="M708 312 Q752 298 806 294 Q915 299 1024 303 L1024 446
+        Q930 456 846 436 Q770 408 728 360 Q710 338 708 312 Z"/>
+    </clipPath>
+
+    <clipPath id="terrace_left_clip">
+      <path d="M0 303 Q42 308 82 322 Q68 378 36 426 Q18 444 0 446 Z"/>
+    </clipPath>
+
+    <!-- Church main facade clip for plaster texture & architectural overlays -->
+    <clipPath id="church_facade_clip">
+      <path d="M212 90 Q242 58 292 42 Q348 28 406 28 Q464 28 520 42 Q568 58 598 86
+        L598 285 Q502 288 406 289 Q310 288 212 284 Z"/>
+    </clipPath>
+
+    <!-- Overall scene colour grading filter driven by SVG parameters -->
+    <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="param(tint) #ffffff" flood-opacity="1" result="tint_fill"/>
+      <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+      <feComponentTransfer in="tinted" result="exposed">
+        <feFuncR type="linear" slope="param(brightness) 1"/>
+        <feFuncG type="linear" slope="param(brightness) 1"/>
+        <feFuncB type="linear" slope="param(brightness) 1"/>
+      </feComponentTransfer>
+      <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <!-- Soft blurs for cast shadows and distant atmospheric depth -->
+    <filter id="shadow_blur" filterUnits="userSpaceOnUse" x="0" y="250" width="1024" height="262">
+      <feGaussianBlur stdDeviation="3.6"/>
+    </filter>
+
+    <filter id="shadow_soft" filterUnits="userSpaceOnUse" x="0" y="250" width="1024" height="262">
+      <feGaussianBlur stdDeviation="6.5"/>
+    </filter>
+
+    <filter id="distant_soft" filterUnits="userSpaceOnUse" x="590" y="180" width="434" height="140">
+      <feGaussianBlur stdDeviation="1.0"/>
+    </filter>
+
+    <filter id="lamp_soft" filterUnits="userSpaceOnUse" x="120" y="170" width="560" height="80">
+      <feGaussianBlur stdDeviation="0.55"/>
+    </filter>
+
+    <!-- Soft atmospheric out-of-focus blur for distant horizon ridge (seamless wrap at x = 0 / 1024) -->
+    <filter id="ridge_blur" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="-16" y="232" width="1056" height="68">
+      <feGaussianBlur x="0" y="232" width="1024" height="68" stdDeviation="3.6"/>
+    </filter>
+
+    <!-- Procedural dappled Mediterranean hillside foliage with out-of-focus background blur -->
+    <filter id="foliage_tex" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="-16" y="185" width="1056" height="145" color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.125 0.16" numOctaves="4" seed="53"
+        persistence="0.62" lacunarity="2" normalise="true" period="128 24" xvg:outputMode="height" result="fol_n"/>
+      <xvg:feGradientMap in="fol_n" result="fol_tint">
+        <stop offset="0" stop-color="#8d9684"/>
+        <stop offset="0.45" stop-color="#d2d8ca"/>
+        <stop offset="1" stop-color="#ffffff"/>
+      </xvg:feGradientMap>
+      <feBlend in="SourceGraphic" in2="fol_tint" mode="multiply" result="fol_m"/>
+      <feComposite in="fol_m" in2="SourceAlpha" operator="in" result="fol_masked"/>
+      <feGaussianBlur x="0" y="185" width="1024" height="145" in="fol_masked" stdDeviation="2.8"/>
+    </filter>
+
+    <!--
+      Procedural 3D sky-dome cloud filter:
+      Extends 16px past x = 0 and x = 1024 so blur and lighting derivatives wrap seamlessly before
+      the final clip to [0, 1024].
+    -->
+    <filter id="sky_clouds" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="-16" y="0" width="1056" height="270" color-interpolation-filters="sRGB">
+
+      <!-- Periodic 2D cloud noise tile (256x256) -->
+      <xvg:feFractalNoise x="0" y="0" width="256" height="256" type="fractalNoise"
+        baseFrequency="0.015625" numOctaves="6" seed="23" persistence="0.60" lacunarity="2"
+        normalise="true" period="4 4" xvg:outputMode="height" result="cloud_fbm"/>
+
+      <xvg:feFractalNoise x="0" y="0" width="256" height="256" type="billow"
+        baseFrequency="0.03125" numOctaves="5" seed="57" persistence="0.56" lacunarity="2"
+        normalise="true" period="8 8" xvg:outputMode="height" result="cloud_billow"/>
+
+      <feComposite x="0" y="0" width="256" height="256" in="cloud_fbm" in2="cloud_billow"
+        operator="arithmetic" k2="0.62" k3="0.38" xvg:outputMode="height" result="cloud_tile"/>
+
+      <!-- Equirectangular spherical-shell projection over padded [-16, 1040] domain -->
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="vecX" result="u_pad"/>
+      <xvg:feMath in="pos" operator="vecY" result="v"/>
+
+      <!-- theta = (u_pad * 1056 - 16) / 1024 * 2*pi = u_pad * 6.4795348 - 0.0981748 -->
+      <xvg:feMath in="u_pad" operator="multiply" valueB="6.4795348" result="t_mul"/>
+      <xvg:feMath in="t_mul" operator="subtract" valueB="0.0981748" result="theta"/>
+      <xvg:feMath in="theta" operator="cos" result="cos_t"/>
+      <xvg:feMath in="theta" operator="sin" result="sin_t"/>
+
+      <!-- Elevation phi = (1 - v) * (pi/2) -->
+      <xvg:feMath in="none" valueA="1" in2="v" operator="subtract" result="inv_v"/>
+      <xvg:feMath in="inv_v" operator="multiply" valueB="1.5707963" result="phi"/>
+      <xvg:feMath in="phi" operator="cos" result="cos_p"/>
+      <xvg:feMath in="phi" operator="sin" result="sin_p"/>
+
+      <!-- Curved cloud-shell radius r = cos(phi) / (sin(phi) + 0.28) -->
+      <xvg:feMath in="sin_p" operator="add" valueB="0.28" result="denom"/>
+      <xvg:feMath in="cos_p" in2="denom" operator="divide" result="radius"/>
+      <xvg:feMath in="radius" operator="multiply" valueB="0.30" result="r_scaled"/>
+
+      <xvg:feMath in="r_scaled" in2="cos_t" operator="multiply" result="px"/>
+      <xvg:feMath in="r_scaled" in2="sin_t" operator="multiply" result="pz"/>
+      <xvg:feMath in="px" operator="add" valueB="0.22" result="map_x"/>
+      <xvg:feMath in="pz" operator="add" valueB="0.48" result="map_y"/>
+
+      <xvg:feLookup in="cloud_tile" xMap="map_x" yMap="map_y" edgeMode="repeat" result="proj_noise"/>
+
+      <!-- Finer wispy cumulus octave -->
+      <xvg:feMath in="px" operator="multiply" valueB="2.1" result="px2"/>
+      <xvg:feMath in="pz" operator="multiply" valueB="2.1" result="pz2"/>
+      <xvg:feMath in="px2" operator="add" valueB="0.71" result="map_x2"/>
+      <xvg:feMath in="pz2" operator="add" valueB="0.19" result="map_y2"/>
+      <xvg:feLookup in="cloud_billow" xMap="map_x2" yMap="map_y2" edgeMode="repeat" result="fine_noise"/>
+
+      <!-- Combine SourceGraphic placement envelope with multi-scale projected turbulence -->
+      <xvg:feMath in="SourceAlpha" channel="A" operator="multiply" valueB="1" result="mask_h"/>
+      <xvg:feMath in="proj_noise" operator="multiply" valueB="0.74" result="n_main"/>
+      <xvg:feMath in="fine_noise" operator="multiply" valueB="0.26" result="n_fine"/>
+      <xvg:feMath in="n_main" in2="n_fine" operator="add" result="cloud_noise"/>
+
+      <xvg:feMath in="cloud_noise" operator="subtract" valueB="0.40" result="n_shift"/>
+      <xvg:feMath in="n_shift" operator="multiply" valueB="0.88" result="n_erode"/>
+      <xvg:feMath in="mask_h" in2="n_erode" operator="add" result="raw_sum"/>
+      <xvg:feMath in="mask_h" operator="smoothstep" valueB="0.01" valueC="0.20" result="mask_gate"/>
+      <xvg:feMath in="raw_sum" in2="mask_gate" operator="multiply" result="gated"/>
+      <xvg:feMath in="gated" operator="smoothstep" valueB="0.06" valueC="0.84" result="cloud_alpha_field"/>
+
+      <!-- Unclamped billowy cloud height for internal 3D puff shading -->
+      <xvg:feMath in="cloud_alpha_field" in2="cloud_noise" operator="multiply" result="cloud_relief_raw"/>
+      <feGaussianBlur in="cloud_relief_raw" stdDeviation="1.4" xvg:outputMode="height" result="cloud_relief"/>
+
+      <xvg:feGradientMap in="cloud_alpha_field" result="cloud_albedo">
+        <stop offset="0" stop-color="#7c8ea3" stop-opacity="0"/>
+        <stop offset="0.14" stop-color="#8b9bae" stop-opacity="0.24"/>
+        <stop offset="0.38" stop-color="#b5bcc5" stop-opacity="0.68"/>
+        <stop offset="0.68" stop-color="#dad8d1" stop-opacity="0.90"/>
+        <stop offset="0.88" stop-color="#eceae2" stop-opacity="0.97"/>
+        <stop offset="1" stop-color="#f7f5ee" stop-opacity="1"/>
+      </xvg:feGradientMap>
+
+      <xvg:feLighting in="cloud_relief" in2="cloud_albedo" surfaceScale="9"
+        diffuseConstant="0.58" specularConstant="0" ambient="#99a6b5" wrap="0.85"
+        lighting-color="#fff7e8" result="cloud_lit">
+        <feDistantLight azimuth="205" elevation="32"/>
+      </xvg:feLighting>
+
+      <!-- Clip final lit clouds cleanly to [0, 1024] -->
+      <feComposite x="0" y="0" width="1024" height="270" in="cloud_lit" in2="cloud_albedo" operator="in"/>
+    </filter>
+
+    <!--
+      Procedural weathered Mediterranean stucco plaster texture for the church facade and portal.
+      Combines broad colour mottling with subtle pitted plaster micro-relief.
+    -->
+    <filter id="stucco_plaster" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="190" y="24" width="414" height="270" color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.032 0.042" numOctaves="4" seed="11"
+        persistence="0.55" lacunarity="2" normalise="true" xvg:outputMode="height" result="plaster_mottle"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.20" numOctaves="3" seed="29"
+        persistence="0.50" lacunarity="2" normalise="true" xvg:outputMode="height" result="plaster_grit"/>
+      <feComposite in="plaster_mottle" in2="plaster_grit" operator="arithmetic" k2="0.68" k3="0.32"
+        xvg:outputMode="height" result="plaster_h"/>
+
+      <xvg:feGradientMap in="plaster_h" result="plaster_tint">
+        <stop offset="0" stop-color="#dfd6cf"/>
+        <stop offset="0.5" stop-color="#f5f0ec"/>
+        <stop offset="1" stop-color="#ffffff"/>
+      </xvg:feGradientMap>
+
+      <feBlend in="SourceGraphic" in2="plaster_tint" mode="multiply" result="mottled"/>
+
+      <xvg:feLighting in="plaster_h" in2="mottled" surfaceScale="1.1" diffuseConstant="0.34"
+        specularConstant="0.01" specularExponent="6" ambient="#c7bcb4" wrap="0.72"
+        lighting-color="#fff4e4" result="lit">
+        <feDistantLight azimuth="198" elevation="34"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in"/>
+    </filter>
+
+    <!--
+      Weathered masonry & edge-integration filter for pillars and balustrade:
+      1. Applies subtle 1024px-periodic fractal edge roughening so straight lines read as hand-hewn stone.
+      2. Adds pitted stone mottling and directional 3D relief lighting matching the church facade.
+      3. Applies gentle optical edge softening across a 16px padded wrap margin before clipping to [0, 1024].
+    -->
+    <filter id="stone_weather" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="-16" y="218" width="1056" height="150" color-interpolation-filters="sRGB">
+      <!-- Periodic 1024x128 noise fields for seamless horizontal wrap at x = 0 / 1024 -->
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0625 0.125" numOctaves="3" seed="61"
+        persistence="0.55" lacunarity="2" normalise="true" period="64 16" xvg:outputMode="height" result="st_nx"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0625 0.125" numOctaves="3" seed="83"
+        persistence="0.55" lacunarity="2" normalise="true" period="64 16" xvg:outputMode="height" result="st_ny"/>
+      <xvg:feMath in="st_nx" in2="st_ny" operator="pack" xvg:outputMode="vector" result="st_vec"/>
+      <xvg:feMath in="st_vec" operator="subtract" valueB="0.5" xvg:outputMode="vector" result="st_off"/>
+
+      <!-- Subtle stone-edge roughening to break up crisp vector silhouettes -->
+      <feDisplacementMap in="SourceGraphic" scale="2.2" xvg:vectorMap="st_off" result="st_rough"/>
+
+      <!-- Weathered limestone/terracotta colour mottling + micro-relief -->
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.125 0.25" numOctaves="3" seed="97"
+        persistence="0.52" lacunarity="2" normalise="true" period="128 32" xvg:outputMode="height" result="st_grit"/>
+      <feComposite in="st_nx" in2="st_grit" operator="arithmetic" k2="0.62" k3="0.38"
+        xvg:outputMode="height" result="st_h"/>
+
+      <xvg:feGradientMap in="st_h" result="st_tint">
+        <stop offset="0" stop-color="#cfc3b7"/>
+        <stop offset="0.5" stop-color="#efe9e2"/>
+        <stop offset="1" stop-color="#ffffff"/>
+      </xvg:feGradientMap>
+
+      <feBlend in="st_rough" in2="st_tint" mode="multiply" result="st_m"/>
+
+      <xvg:feLighting in="st_h" in2="st_m" surfaceScale="1.6" diffuseConstant="0.38"
+        specularConstant="0.01" specularExponent="6" ambient="#c0b4a9" wrap="0.72"
+        lighting-color="#fff4e4" result="st_lit">
+        <feDistantLight azimuth="198" elevation="34"/>
+      </xvg:feLighting>
+      <feComposite in="st_lit" in2="st_rough" operator="in" result="st_masked"/>
+
+      <!-- Soften silhouette edges slightly so foreground stone integrates naturally with backdrop -->
+      <feGaussianBlur x="0" y="218" width="1024" height="150" in="st_masked" stdDeviation="0.55"/>
+    </filter>
+
+    <!--
+      3D Equirectangular-projected procedural flagstone courtyard filter:
+      1. Builds a seamless periodic 256x256 irregular limestone flagstone tile inside [140..396] x [256..512]
+         with realistic weathered mortar joints and subtle per-stone tonal variation.
+      2. Projects the 2D ground plane onto the equirectangular lower hemisphere (y = 256..512) using
+         xvg:feMath + xvg:feLookup so flagstones foreshorten naturally toward the church.
+      3. Blends broad courtyard dust and weathering patches across the projected paving.
+    -->
+    <filter id="cobble_plaza" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="140" y="256" width="530" height="256" color-interpolation-filters="sRGB">
+
+      <!-- Periodic 256x256 rustic flagstone tile (16x16 irregular Voronoi stones) -->
+      <xvg:feCellular x="140" y="256" width="256" height="256" seed="37" mode="f2-f1" cellSize="16"
+        jitter="0.92" period="16 16" xvg:outputMode="height" result="stone_edge"/>
+
+      <xvg:feCellular x="140" y="256" width="256" height="256" seed="37" mode="cell" cellSize="16"
+        jitter="0.92" period="16 16" xvg:outputMode="height" result="stone_id"/>
+
+      <xvg:feFractalNoise x="140" y="256" width="256" height="256" type="fractalNoise"
+        baseFrequency="0.125" numOctaves="4" seed="73" persistence="0.60" lacunarity="2"
+        normalise="true" period="32 32" xvg:outputMode="height" result="stone_grain"/>
+
+      <!-- Fine weathered mortar joints (narrower, dustier, less cartoonish) -->
+      <xvg:feMath x="140" y="256" width="256" height="256" in="stone_edge" operator="smoothstep"
+        valueB="0.015" valueC="0.095" result="stone_mask"/>
+
+      <!-- Per-stone albedo scalar: dusty joints (~0.18), varied warm limestone faces [0.46..0.95] -->
+      <xvg:feMath x="140" y="256" width="256" height="256" in="stone_id" operator="multiply"
+        valueB="0.30" result="id_var"/>
+      <xvg:feMath x="140" y="256" width="256" height="256" in="stone_grain" operator="multiply"
+        valueB="0.26" result="gr_var"/>
+      <xvg:feMath x="140" y="256" width="256" height="256" in="id_var" in2="gr_var"
+        operator="add" result="var_sum"/>
+      <xvg:feMath x="140" y="256" width="256" height="256" in="var_sum" operator="add"
+        valueB="0.38" result="face_tone"/>
+      <xvg:feMath x="140" y="256" width="256" height="256" in="face_tone" in2="stone_mask"
+        operator="multiply" result="tile_tone_m"/>
+      <xvg:feMath x="140" y="256" width="256" height="256" in="tile_tone_m" operator="add"
+        valueB="0.14" result="tile_tone"/>
+
+      <!-- Gentle weathered stone relief height -->
+      <xvg:feMath x="140" y="256" width="256" height="256" in="stone_grain" operator="multiply"
+        valueB="0.28" result="h_gr"/>
+      <xvg:feMath x="140" y="256" width="256" height="256" in="stone_mask" in2="h_gr"
+        operator="add" result="tile_height_raw"/>
+      <xvg:feMath x="140" y="256" width="256" height="256" in="tile_height_raw" in2="stone_mask"
+        operator="multiply" result="tile_height"/>
+
+      <!-- Soft worn Mediterranean limestone flagstone colour ramp -->
+      <xvg:feGradientMap x="140" y="256" width="256" height="256" in="tile_tone" result="tile_albedo">
+        <stop offset="0" stop-color="#584d43"/>
+        <stop offset="0.18" stop-color="#695c50"/>
+        <stop offset="0.42" stop-color="#807163"/>
+        <stop offset="0.68" stop-color="#968676"/>
+        <stop offset="0.88" stop-color="#a89888"/>
+        <stop offset="1" stop-color="#b9aa9a"/>
+      </xvg:feGradientMap>
+
+      <xvg:feLighting x="140" y="256" width="256" height="256" in="tile_height" in2="tile_albedo"
+        surfaceScale="1.6" diffuseConstant="0.58" specularConstant="0.03" specularExponent="8"
+        ambient="#9e8f81" wrap="0.58" lighting-color="#fff4e2" result="tile_lit">
+        <feDistantLight azimuth="195" elevation="36"/>
+      </xvg:feLighting>
+
+      <!-- Equirectangular ground-plane projection across [140..670] x [256..512] -->
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="vecX" result="u_sub"/>
+      <xvg:feMath in="pos" operator="vecY" result="v_g"/>
+
+      <!-- Global azimuth theta = ((140 + u_sub * 530) / 1024) * 2*pi = u_sub * 3.2520393 + 0.8590292 -->
+      <xvg:feMath in="u_sub" operator="multiply" valueB="3.2520393" result="t_s"/>
+      <xvg:feMath in="t_s" operator="add" valueB="0.8590292" result="theta"/>
+      <xvg:feMath in="theta" operator="cos" result="cos_t"/>
+      <xvg:feMath in="theta" operator="sin" result="sin_t"/>
+
+      <!-- Downward angle alpha = v_g * (pi / 2) -->
+      <xvg:feMath in="v_g" operator="multiply" valueB="1.5707963" result="alpha"/>
+      <xvg:feMath in="alpha" operator="cos" result="cos_a"/>
+      <xvg:feMath in="alpha" operator="sin" result="sin_a"/>
+
+      <!-- Ground intersection radius r = cos(alpha) / (sin(alpha) + 0.16) -->
+      <xvg:feMath in="sin_a" operator="add" valueB="0.16" result="g_denom"/>
+      <xvg:feMath in="cos_a" in2="g_denom" operator="divide" result="g_rad"/>
+      <xvg:feMath in="g_rad" operator="multiply" valueB="0.56" result="gr_scaled"/>
+
+      <xvg:feMath in="gr_scaled" in2="cos_t" operator="multiply" result="gx"/>
+      <xvg:feMath in="gr_scaled" in2="sin_t" operator="multiply" result="gz"/>
+      <xvg:feMath in="gx" operator="add" valueB="0.50" result="gmap_x"/>
+      <xvg:feMath in="gz" operator="add" valueB="0.50" result="gmap_y"/>
+
+      <!-- Sample projected flagstones -->
+      <xvg:feLookup in="tile_lit" xMap="gmap_x" yMap="gmap_y" edgeMode="repeat" result="proj_cobbles"/>
+
+      <!-- Broad natural weathering & sunlit wear patches across courtyard -->
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.016 0.032" numOctaves="4" seed="89"
+        persistence="0.58" lacunarity="2" normalise="true" xvg:outputMode="height" result="dirt_noise"/>
+      <xvg:feGradientMap in="dirt_noise" result="dirt_tint">
+        <stop offset="0" stop-color="#c8bbb0"/>
+        <stop offset="0.5" stop-color="#ede6de"/>
+        <stop offset="1" stop-color="#ffffff"/>
+      </xvg:feGradientMap>
+      <feBlend in="proj_cobbles" in2="dirt_tint" mode="multiply" result="weathered_cobbles"/>
+      <feComposite in="weathered_cobbles" in2="SourceAlpha" operator="in"/>
+    </filter>
+
+    <!--
+      3D-projected dark shadowed cobblestone texture for the lower curved stepped terrace
+      (wraps seamlessly across x = 0 / 1024).
+    -->
+    <filter id="terrace_cobble" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="256" width="1024" height="256" color-interpolation-filters="sRGB">
+      <xvg:feCellular x="0" y="256" width="256" height="256" seed="47" mode="f2-f1" cellSize="16"
+        jitter="0.72" period="16 16" xvg:outputMode="height" result="tc_edge"/>
+      <xvg:feCellular x="0" y="256" width="256" height="256" seed="47" mode="cell" cellSize="16"
+        jitter="0.72" period="16 16" xvg:outputMode="height" result="tc_id"/>
+      <xvg:feMath x="0" y="256" width="256" height="256" in="tc_edge" operator="smoothstep"
+        valueB="0.025" valueC="0.12" result="tc_mask"/>
+      <xvg:feMath x="0" y="256" width="256" height="256" in="tc_id" operator="multiply" valueB="0.32" result="tc_v"/>
+      <xvg:feMath x="0" y="256" width="256" height="256" in="tc_v" operator="add" valueB="0.48" result="tc_f"/>
+      <xvg:feMath x="0" y="256" width="256" height="256" in="tc_f" in2="tc_mask" operator="multiply" result="tc_m"/>
+      <xvg:feMath x="0" y="256" width="256" height="256" in="tc_m" operator="add" valueB="0.14" result="tc_tone"/>
+
+      <xvg:feGradientMap x="0" y="256" width="256" height="256" in="tc_tone" result="tc_tile">
+        <stop offset="0" stop-color="#382f27"/>
+        <stop offset="0.35" stop-color="#4b4036"/>
+        <stop offset="0.72" stop-color="#5e5146"/>
+        <stop offset="1" stop-color="#706256"/>
+      </xvg:feGradientMap>
+
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="tpos"/>
+      <xvg:feMath in="tpos" operator="vecX" result="tu"/>
+      <xvg:feMath in="tpos" operator="vecY" result="tv"/>
+      <xvg:feMath in="tu" operator="multiply" valueB="6.2831853" result="ttheta"/>
+      <xvg:feMath in="ttheta" operator="cos" result="tcos"/>
+      <xvg:feMath in="ttheta" operator="sin" result="tsin"/>
+      <xvg:feMath in="tv" operator="multiply" valueB="1.5707963" result="talpha"/>
+      <xvg:feMath in="talpha" operator="cos" result="tc_a"/>
+      <xvg:feMath in="talpha" operator="sin" result="ts_a"/>
+      <xvg:feMath in="ts_a" operator="add" valueB="0.16" result="td"/>
+      <xvg:feMath in="tc_a" in2="td" operator="divide" result="tr"/>
+      <xvg:feMath in="tr" operator="multiply" valueB="0.62" result="trs"/>
+      <xvg:feMath in="trs" in2="tcos" operator="multiply" result="tx"/>
+      <xvg:feMath in="trs" in2="tsin" operator="multiply" result="tz"/>
+      <xvg:feMath in="tx" operator="add" valueB="0.50" result="tmx"/>
+      <xvg:feMath in="tz" operator="add" valueB="0.50" result="tmz"/>
+
+      <xvg:feLookup in="tc_tile" xMap="tmx" yMap="tmz" edgeMode="repeat" result="t_proj"/>
+      <feComposite in="t_proj" in2="SourceAlpha" operator="in"/>
+    </filter>
+
+    <!-- Subtle fine pavement grain for smooth stone walkways and nadir (masked strictly to SourceAlpha) -->
+    <filter id="walkway_grain" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="256" width="1024" height="256" color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0625 0.125" numOctaves="3" seed="101"
+        persistence="0.52" lacunarity="2" normalise="true" period="64 32" xvg:outputMode="height" result="wk_n"/>
+      <xvg:feGradientMap in="wk_n" result="wk_tint">
+        <stop offset="0" stop-color="#ded5cb"/>
+        <stop offset="0.5" stop-color="#f4efe9"/>
+        <stop offset="1" stop-color="#ffffff"/>
+      </xvg:feGradientMap>
+      <feBlend in="SourceGraphic" in2="wk_tint" mode="multiply" result="wk_m"/>
+      <feComposite in="wk_m" in2="SourceAlpha" operator="in"/>
+    </filter>
+
+    <!-- Sky dome vertical gradient -->
+    <linearGradient id="sky_dome" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="param(skyTop) #28496b"/>
+      <stop offset="0.18" stop-color="#355a80"/>
+      <stop offset="0.44" stop-color="param(skyMid) #4a729c"/>
+      <stop offset="0.70" stop-color="#769cb9"/>
+      <stop offset="0.88" stop-color="#b4cde0"/>
+      <stop offset="1" stop-color="param(skyHorizon) #dce7ef"/>
+    </linearGradient>
+
+    <!-- Sunlit horizon haze wrapping seamlessly across x = 0 / 1024 -->
+    <radialGradient id="sun_haze" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="param(sunColor) #fffcf4" stop-opacity="0.96"/>
+      <stop offset="0.22" stop-color="param(sunColor) #f7f4ec" stop-opacity="0.65"/>
+      <stop offset="0.55" stop-color="#d4e1ec" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#a8c0d4" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="sun_core" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="1"/>
+      <stop offset="0.35" stop-color="param(sunColor) #fff8e6" stop-opacity="0.82"/>
+      <stop offset="1" stop-color="param(sunColor) #fff4d8" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Soft radial brushes for cloud coverage guidance masks -->
+    <radialGradient id="cloud_brush" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.82"/>
+      <stop offset="0.38" stop-color="#ffffff" stop-opacity="0.60"/>
+      <stop offset="0.72" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="cloud_brush_soft" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.54"/>
+      <stop offset="0.50" stop-color="#ffffff" stop-opacity="0.26"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Soft warm sunlit glow across center of cobblestone plaza -->
+    <radialGradient id="plaza_sun_bounce" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#e4d6c4" stop-opacity="0.22"/>
+      <stop offset="0.60" stop-color="#d9cab8" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#cfc0ae" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Church facade dusty rose-terracotta stucco gradients (calibrated to reference) -->
+    <linearGradient id="church_wall_grad" x1="0" y1="0" x2="1" y2="0.06">
+      <stop offset="0" stop-color="#b19588"/>
+      <stop offset="0.16" stop-color="#bda094"/>
+      <stop offset="0.44" stop-color="#c4a69a"/>
+      <stop offset="0.74" stop-color="#bc9e92"/>
+      <stop offset="0.90" stop-color="#b09387"/>
+      <stop offset="1" stop-color="#a08478"/>
+    </linearGradient>
+
+    <linearGradient id="church_wall_vert" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#594138" stop-opacity="0.34"/>
+      <stop offset="0.11" stop-color="#87695e" stop-opacity="0.06"/>
+      <stop offset="0.74" stop-color="#9b8074" stop-opacity="0"/>
+      <stop offset="1" stop-color="#5d4a3f" stop-opacity="0.20"/>
+    </linearGradient>
+
+    <!-- Lower weathered stone plinth on church flanks -->
+    <linearGradient id="church_plinth_grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9e8c7e"/>
+      <stop offset="0.5" stop-color="#918073"/>
+      <stop offset="1" stop-color="#7e6f63"/>
+    </linearGradient>
+
+    <!-- Left nave side wall (warm sunlit ochre) -->
+    <linearGradient id="nave_side_grad" x1="0" y1="0" x2="1" y2="0.2">
+      <stop offset="0" stop-color="#bfa482"/>
+      <stop offset="0.65" stop-color="#a78e6f"/>
+      <stop offset="1" stop-color="#8a745b"/>
+    </linearGradient>
+
+    <!-- Upper oculus / oval niche shading -->
+    <linearGradient id="oculus_recess" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5e463e"/>
+      <stop offset="0.48" stop-color="#8c7065"/>
+      <stop offset="0.82" stop-color="#ba9d91"/>
+      <stop offset="1" stop-color="#d2b6aa"/>
+    </linearGradient>
+
+    <!-- Romanesque portal recessed archivolt & jamb gradients (sunlit from left) -->
+    <linearGradient id="arch_step1" x1="0" y1="0.2" x2="1" y2="0.2">
+      <stop offset="0" stop-color="#583c31"/>
+      <stop offset="0.22" stop-color="#7f5f52"/>
+      <stop offset="0.52" stop-color="#ad8d80"/>
+      <stop offset="0.80" stop-color="#c3a498"/>
+      <stop offset="1" stop-color="#b09185"/>
+    </linearGradient>
+
+    <linearGradient id="arch_step2" x1="0" y1="0.2" x2="1" y2="0.2">
+      <stop offset="0" stop-color="#442b21"/>
+      <stop offset="0.24" stop-color="#6b4b3e"/>
+      <stop offset="0.54" stop-color="#9a7b6e"/>
+      <stop offset="0.82" stop-color="#b8988b"/>
+      <stop offset="1" stop-color="#a38578"/>
+    </linearGradient>
+
+    <linearGradient id="arch_step3" x1="0" y1="0.2" x2="1" y2="0.2">
+      <stop offset="0" stop-color="#2f1c14"/>
+      <stop offset="0.26" stop-color="#54382c"/>
+      <stop offset="0.55" stop-color="#87695c"/>
+      <stop offset="0.84" stop-color="#ab8c7f"/>
+      <stop offset="1" stop-color="#917366"/>
+    </linearGradient>
+
+    <linearGradient id="tympanum_grad" x1="0" y1="0.3" x2="1" y2="0.4">
+      <stop offset="0" stop-color="#4a3327"/>
+      <stop offset="0.28" stop-color="#795c4d"/>
+      <stop offset="0.65" stop-color="#b09280"/>
+      <stop offset="1" stop-color="#bfa18f"/>
+    </linearGradient>
+
+    <!-- Weathered dark chestnut wooden double doors -->
+    <linearGradient id="door_wood" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#1e120c"/>
+      <stop offset="0.16" stop-color="#311e15"/>
+      <stop offset="0.30" stop-color="#5b3928"/>
+      <stop offset="0.58" stop-color="#734a35"/>
+      <stop offset="0.86" stop-color="#7b503a"/>
+      <stop offset="1" stop-color="#5b3a29"/>
+    </linearGradient>
+
+    <!-- Smooth dust/weathering patina fading up from the threshold of the wooden doors -->
+    <linearGradient id="door_patina" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9a8272" stop-opacity="0"/>
+      <stop offset="0.52" stop-color="#9a8272" stop-opacity="0.04"/>
+      <stop offset="0.78" stop-color="#9a8272" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#a89282" stop-opacity="0.28"/>
+    </linearGradient>
+
+    <!-- Left backlit stone pillar -->
+    <linearGradient id="pillar_l_grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#a4815e"/>
+      <stop offset="0.18" stop-color="#7a5a40"/>
+      <stop offset="0.62" stop-color="#5e4430"/>
+      <stop offset="1" stop-color="#483324"/>
+    </linearGradient>
+
+    <!-- Right sunlit limestone pillar -->
+    <linearGradient id="pillar_r_grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#cbb49d"/>
+      <stop offset="0.38" stop-color="#bca38c"/>
+      <stop offset="0.72" stop-color="#9c8570"/>
+      <stop offset="1" stop-color="#7b6554"/>
+    </linearGradient>
+
+    <radialGradient id="finial_r_grad" cx="0.32" cy="0.30" r="0.65">
+      <stop offset="0" stop-color="#e1d0bd"/>
+      <stop offset="0.48" stop-color="#baa28c"/>
+      <stop offset="1" stop-color="#796352"/>
+    </radialGradient>
+
+    <radialGradient id="finial_l_grad" cx="0.24" cy="0.34" r="0.68">
+      <stop offset="0" stop-color="#a4805e"/>
+      <stop offset="0.45" stop-color="#6b4e37"/>
+      <stop offset="1" stop-color="#3f2d1f"/>
+    </radialGradient>
+
+    <!-- Ground walkway & nadir smooth warm stone gradient -->
+    <linearGradient id="ground_walkway" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#87786a"/>
+      <stop offset="0.30" stop-color="#948576"/>
+      <stop offset="0.68" stop-color="#857668"/>
+      <stop offset="1" stop-color="#76685b"/>
+    </linearGradient>
+
+    <!-- Terracotta balustrade gradients -->
+    <linearGradient id="balustrade_rail" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#895b42"/>
+      <stop offset="0.38" stop-color="#6b4431"/>
+      <stop offset="0.82" stop-color="#4e3023"/>
+      <stop offset="1" stop-color="#3c251b"/>
+    </linearGradient>
+
+    <linearGradient id="balustrade_body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#633e2d"/>
+      <stop offset="0.55" stop-color="#6e4734"/>
+      <stop offset="0.86" stop-color="#533729"/>
+      <stop offset="1" stop-color="#3f2d23"/>
+    </linearGradient>
+
+    <linearGradient id="baluster_opening" x1="0" y1="0" x2="1" y2="0.6">
+      <stop offset="0" stop-color="#311f17"/>
+      <stop offset="0.32" stop-color="#5a493c"/>
+      <stop offset="0.78" stop-color="#8b7968"/>
+      <stop offset="1" stop-color="#766353"/>
+    </linearGradient>
+
+    <!-- Soft base ambient occlusion gradients for integrating pillars into ground -->
+    <linearGradient id="pillar_base_ao" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3d3026" stop-opacity="0"/>
+      <stop offset="0.62" stop-color="#3d3026" stop-opacity="0.10"/>
+      <stop offset="0.88" stop-color="#3d3026" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#2c221b" stop-opacity="0.52"/>
+    </linearGradient>
+
+    <linearGradient id="pillar_r_base_ao" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6e5e50" stop-opacity="0"/>
+      <stop offset="0.65" stop-color="#6e5e50" stop-opacity="0.06"/>
+      <stop offset="0.88" stop-color="#6b5c4e" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#5f5145" stop-opacity="0.48"/>
+    </linearGradient>
+
+    <!-- Wooded hillside gradients -->
+    <linearGradient id="hill_right" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#283120"/>
+      <stop offset="0.55" stop-color="#36402a"/>
+      <stop offset="1" stop-color="#23291b"/>
+    </linearGradient>
+
+  </defs>
+
+  <g clip-path="url(#pano_bounds)">
+    <g filter="url(#scene_grade)">
+
+      <!-- ==================== 1. SKY DOME & PROCEDURAL XVG CLOUDS ==================== -->
+      <rect x="0" y="0" width="1024" height="270" fill="url(#sky_dome)"/>
+
+      <!-- Sunlit horizon haze wrapping seamlessly across x = 0 / 1024 -->
+      <g opacity="param(sunGlow) 1">
+        <ellipse cx="14" cy="212" rx="195" ry="122" fill="url(#sun_haze)"/>
+        <ellipse cx="1038" cy="212" rx="195" ry="122" fill="url(#sun_haze)"/>
+        <ellipse cx="10" cy="216" rx="70" ry="44" fill="url(#sun_core)"/>
+        <ellipse cx="1034" cy="216" rx="70" ry="44" fill="url(#sun_core)"/>
+      </g>
+
+      <!-- Procedural 3D-projected XVG clouds (wrapped symmetrically across x = 0 / 1024) -->
+      <g filter="url(#sky_clouds)" opacity="param(cloudOpacity) 1">
+        <!-- Far-left / far-right cumulus bank wrapping seamlessly across x = 0 / 1024 -->
+        <ellipse cx="24" cy="116" rx="135" ry="76" fill="url(#cloud_brush)"/>
+        <ellipse cx="1048" cy="116" rx="135" ry="76" fill="url(#cloud_brush)"/>
+        <ellipse cx="66" cy="162" rx="112" ry="64" fill="url(#cloud_brush)"/>
+        <ellipse cx="1090" cy="162" rx="112" ry="64" fill="url(#cloud_brush)"/>
+        <ellipse cx="-22" cy="168" rx="120" ry="68" fill="url(#cloud_brush)"/>
+        <ellipse cx="1002" cy="168" rx="120" ry="68" fill="url(#cloud_brush)"/>
+        <ellipse cx="-74" cy="126" rx="110" ry="66" fill="url(#cloud_brush)"/>
+        <ellipse cx="950" cy="126" rx="110" ry="66" fill="url(#cloud_brush)"/>
+        <ellipse cx="-88" cy="198" rx="98" ry="44" fill="url(#cloud_brush_soft)"/>
+        <ellipse cx="936" cy="198" rx="98" ry="44" fill="url(#cloud_brush_soft)"/>
+
+        <!-- Sweeping cumulus plume to the right of the church -->
+        <ellipse cx="622" cy="200" rx="84" ry="46" fill="url(#cloud_brush)"/>
+        <ellipse cx="696" cy="176" rx="88" ry="54" fill="url(#cloud_brush)"/>
+        <ellipse cx="762" cy="170" rx="74" ry="42" fill="url(#cloud_brush)"/>
+        <ellipse cx="708" cy="120" rx="82" ry="38" transform="rotate(-14 708 120)" fill="url(#cloud_brush)"/>
+        <ellipse cx="786" cy="90" rx="96" ry="34" transform="rotate(-10 786 90)" fill="url(#cloud_brush_soft)"/>
+        <ellipse cx="874" cy="104" rx="84" ry="34" transform="rotate(8 874 104)" fill="url(#cloud_brush_soft)"/>
+        <ellipse cx="848" cy="162" rx="64" ry="28" fill="url(#cloud_brush_soft)"/>
+
+        <!-- Subtle upper wispy streaks -->
+        <ellipse cx="132" cy="62" rx="84" ry="22" transform="rotate(8 132 62)" fill="url(#cloud_brush_soft)"/>
+        <ellipse cx="918" cy="60" rx="94" ry="24" transform="rotate(-8 918 60)" fill="url(#cloud_brush_soft)"/>
+      </g>
+
+      <!-- ==================== 2. DISTANT LANDSCAPE & MEDITERRANEAN VILLAGE ==================== -->
+      <!-- Out-of-focus hazy distant ridge (extended past x = 0 / 1024 for seamless blur wrap) -->
+      <g filter="url(#ridge_blur)">
+        <path d="M-20 255 L0 255 Q48 249 105 250 Q158 242 212 246 L212 292 L-20 292 Z" fill="#687274"/>
+        <path d="M920 250 Q972 256 1024 255 L1044 255 L1044 292 L920 292 Z" fill="#687274"/>
+      </g>
+
+      <!-- Out-of-focus dappled Mediterranean hills & shrubs (extended past x = 0 / 1024 for seamless wrap) -->
+      <g filter="url(#foliage_tex)">
+        <!-- Left shrubs behind balustrade & left of church -->
+        <path d="M-20 264 L0 264 Q36 258 74 260 Q108 250 142 262 Q172 242 212 248 L212 318 L-20 318 Z"
+          fill="#2d3624"/>
+        <path d="M16 270 Q46 254 80 262 Q106 252 136 266 L142 326 L12 326 Z" fill="#232b1c"/>
+        <path d="M162 256 Q178 232 195 234 Q208 238 214 256 L214 284 L160 284 Z" fill="#3a4132"/>
+
+        <!-- Right wooded hillside & organic tree-canopy crest tapering cleanly to y = 264 at x = 1024 -->
+        <path d="M590 222 Q618 212 648 218 Q682 206 718 214 Q748 210 778 222 Q816 226 848 216
+          Q886 212 924 232 Q958 250 992 260 Q1008 264 1024 264 L1044 264 L1044 316 L590 316 Z"
+          fill="url(#hill_right)"/>
+        <path d="M594 234 Q624 222 658 228 Q696 216 738 226 Q774 220 818 234 Q868 224 918 244
+          Q968 260 1024 264 L1044 264 L1044 300 L594 300 Z" fill="#202819" fill-opacity="0.58"/>
+
+        <!-- Sunlit rocky/scrub terraced slope tapering into the dark foliage before x = 1024 -->
+        <path d="M832 238 Q880 234 934 252 Q974 266 1014 274 L1014 294 L824 294 Z" fill="#6b6154"/>
+        <path d="M838 248 Q886 245 934 258 Q974 268 1018 274 L1018 288 L832 288 Z" fill="#4f483d"/>
+      </g>
+
+      <!-- Distant village buildings and palm tree with subtle atmospheric softness -->
+      <g filter="url(#distant_soft)">
+        <!-- Mid-right village building (behind right pillar & car) -->
+        <rect x="600" y="232" width="54" height="38" fill="#ac957d"/>
+        <polygon points="598,233 656,233 652,227 602,227" fill="#775a47"/>
+        <rect x="608" y="240" width="5" height="7" fill="#463a32"/>
+        <rect x="620" y="240" width="5" height="7" fill="#463a32"/>
+        <rect x="633" y="240" width="6" height="7" fill="#463a32"/>
+        <rect x="645" y="240" width="5" height="7" fill="#463a32"/>
+
+        <!-- Right hillside Mediterranean house (x = 766..839) -->
+        <polygon points="767,278 767,236 812,226 812,278" fill="#765f4a"/>
+        <polygon points="812,278 812,226 839,232 839,278" fill="#aa8e71"/>
+        <polygon points="764,237 812,223 841,231 839,235 812,228 767,240" fill="#5c3e2e"/>
+        <rect x="777" y="242" width="5" height="8" fill="#3a2e25"/>
+        <rect x="791" y="239" width="5" height="8" fill="#3a2e25"/>
+        <rect x="777" y="256" width="5" height="9" fill="#3a2e25"/>
+        <rect x="791" y="254" width="5" height="9" fill="#3a2e25"/>
+        <rect x="822" y="241" width="5" height="8" fill="#534235"/>
+
+        <!-- Palm tree beside right pillar (feathered Mediterranean date palm) -->
+        <path d="M703 294 Q706 264 704 228 L711 228 Q714 264 712 294 Z" fill="#382c23"/>
+        <g fill="#26301d">
+          <path d="M706 225 Q684 210 664 220 Q684 216 704 228 Z"/>
+          <path d="M706 224 Q682 197 666 196 Q686 205 704 226 Z"/>
+          <path d="M706 223 Q693 190 682 187 Q696 198 705 224 Z"/>
+          <path d="M707 223 Q712 189 719 186 Q713 200 708 224 Z"/>
+          <path d="M708 224 Q729 197 746 201 Q727 207 709 226 Z"/>
+          <path d="M708 225 Q736 211 752 228 Q731 220 709 228 Z"/>
+          <path d="M708 226 Q731 232 744 252 Q724 238 708 229 Z"/>
+          <path d="M706 226 Q685 230 670 248 Q690 236 706 229 Z"/>
+          <path d="M707 227 Q718 244 728 264 Q714 246 707 230 Z"/>
+          <path d="M706 227 Q693 244 684 264 Q698 246 706 230 Z"/>
+          <path d="M706 225 Q676 220 668 234 Q686 226 705 228 Z"/>
+          <path d="M708 225 Q738 222 748 238 Q728 228 709 228 Z"/>
+        </g>
+        <g fill="#475236" fill-opacity="0.72">
+          <path d="M706 223 Q686 204 672 204 Q688 210 705 225 Z"/>
+          <path d="M707 223 Q726 204 740 208 Q724 212 708 225 Z"/>
+          <path d="M707 222 Q710 196 716 191 Q711 202 708 223 Z"/>
+        </g>
+        <ellipse cx="707" cy="227" rx="11" ry="8" fill="#3a2e21"/>
+        <ellipse cx="712" cy="233" rx="6" ry="4.5" fill="#63472d"/>
+      </g>
+
+      <!-- ==================== 3. GROUND WALKWAY, STEPPED TERRACE & COBBLESTONE PLAZA ==================== -->
+      <!-- Smooth warm stone walkway base covering the lower hemisphere (seamless across x = 0/1024) -->
+      <path d="M0 282 L140 282 L162 276 L212 276 L598 276 L648 274 L745 276 L1024 282
+        L1024 512 L0 512 Z" fill="url(#ground_walkway)" filter="url(#walkway_grain)"/>
+
+      <!-- Parked silver car sitting on the village lane beside right pillar -->
+      <g filter="url(#distant_soft)">
+        <ellipse cx="621" cy="274" rx="21" ry="3.5" fill="#2c2621" fill-opacity="0.58"/>
+        <path d="M603 271 L604 261 L611 254 L631 254 L637 261 L639 271 Z" fill="#bec3c7"/>
+        <path d="M609 261 L613 256 L629 256 L633 261 Z" fill="#4b535b"/>
+        <rect x="604" y="266" width="34" height="2.6" fill="#898f94"/>
+        <circle cx="609" cy="272" r="3.0" fill="#292b2d"/>
+        <circle cx="632" cy="272" r="3.0" fill="#292b2d"/>
+      </g>
+
+      <!-- Subtle left/right depth shading on flanking walkways -->
+      <path d="M0 310 L166 310 L226 486 L0 486 Z" fill="#5b5045" fill-opacity="0.16"/>
+      <path d="M640 310 L1024 310 L1024 486 L588 486 Z" fill="#5b5045" fill-opacity="0.18"/>
+
+      <!-- Lower curved stepped/cobbled terrace on right & seamless wrap on far left -->
+      <g clip-path="url(#terrace_right_clip)">
+        <rect x="704" y="290" width="320" height="170" fill="#4c4137" filter="url(#terrace_cobble)"/>
+        <!-- Subtle curved step-course highlights following the balustrade arc -->
+        <g fill="none" stroke-linecap="round">
+          <path d="M722 316 Q825 306 1024 314" stroke="#7d6f61" stroke-width="1.5" stroke-opacity="0.44"/>
+          <path d="M736 330 Q840 322 1024 330" stroke="#7a6c5e" stroke-width="1.6" stroke-opacity="0.40"/>
+          <path d="M750 345 Q856 338 1024 346" stroke="#786a5c" stroke-width="1.6" stroke-opacity="0.38"/>
+          <path d="M768 362 Q870 356 1024 364" stroke="#746659" stroke-width="1.8" stroke-opacity="0.34"/>
+          <path d="M788 380 Q888 375 1024 382" stroke="#6d6053" stroke-width="1.8" stroke-opacity="0.30"/>
+          <path d="M812 400 Q906 396 1024 402" stroke="#665a4e" stroke-width="1.8" stroke-opacity="0.26"/>
+        </g>
+      </g>
+
+      <g clip-path="url(#terrace_left_clip)">
+        <rect x="0" y="298" width="90" height="154" fill="#4c4137" filter="url(#terrace_cobble)"/>
+        <g fill="none" stroke-linecap="round">
+          <path d="M0 314 Q36 318 76 330" stroke="#7d6f61" stroke-width="1.5" stroke-opacity="0.44"/>
+          <path d="M0 330 Q34 335 66 348" stroke="#7a6c5e" stroke-width="1.6" stroke-opacity="0.38"/>
+          <path d="M0 346 Q30 352 56 365" stroke="#746659" stroke-width="1.6" stroke-opacity="0.32"/>
+          <path d="M0 364 Q26 370 48 384" stroke="#6d6053" stroke-width="1.8" stroke-opacity="0.28"/>
+          <path d="M0 382 Q22 388 40 402" stroke="#665a4e" stroke-width="1.8" stroke-opacity="0.24"/>
+          <path d="M0 402 Q18 408 32 420" stroke="#5f5348" stroke-width="1.8" stroke-opacity="0.20"/>
+        </g>
+      </g>
+
+      <!-- Main U-shaped 3D-projected XVG Flagstone Courtyard -->
+      <g clip-path="url(#plaza_cobble_clip)">
+        <rect x="150" y="274" width="510" height="232" fill="#887767" filter="url(#cobble_plaza)"/>
+        <!-- Soft radial sunlit bounce glow across center foreground flagstones -->
+        <ellipse cx="425" cy="402" rx="225" ry="102" fill="url(#plaza_sun_bounce)"/>
+      </g>
+
+      <!-- Weathered stone edging curb around the U-shaped flagstone plaza -->
+      <path d="M162 280 Q158 335 172 388 Q190 446 230 474 Q298 497 406 498 Q514 497 582 474
+        Q620 446 638 388 Q652 335 648 281"
+        fill="none" stroke="#5d5146" stroke-width="5.2" stroke-opacity="0.68"/>
+      <path d="M164 280 Q160 335 174 387 Q192 444 232 471 Q299 494 406 495 Q513 494 580 471
+        Q618 444 636 387 Q650 335 646 281"
+        fill="none" stroke="#a69584" stroke-width="1.5" stroke-opacity="0.40"/>
+
+      <!-- ==================== 4. CAST SHADOWS ON COURTYARD ==================== -->
+      <!-- Iconic long diagonal shadow cast by left stone pillar & streetlamp across flagstones -->
+      <g filter="url(#shadow_blur)">
+        <path d="M142 326 Q190 356 266 364 Q326 362 372 340 L438 307 L432 301
+          L362 322 Q308 334 252 318 Q208 302 174 282 L152 284 Z"
+          fill="#2d231c" fill-opacity="0.50"/>
+        <!-- Shadow cast by right pillar toward church right flank -->
+        <path d="M648 344 Q618 320 582 292 L598 282 L652 284 L662 336 Z"
+          fill="#322820" fill-opacity="0.44"/>
+        <!-- Soft contact shadow along church base -->
+        <path d="M210 284 Q406 292 600 284 L600 293 Q406 300 210 292 Z"
+          fill="#382d24" fill-opacity="0.26"/>
+      </g>
+
+      <!-- Dark base shadow under left pillar & balustrade -->
+      <g filter="url(#shadow_soft)">
+        <ellipse cx="144" cy="336" rx="34" ry="12" fill="#201813" fill-opacity="0.64"/>
+        <ellipse cx="672" cy="350" rx="28" ry="10" fill="#30251e" fill-opacity="0.34"/>
+        <path d="M706 312 Q756 298 808 294 Q916 299 1024 303 L1024 316 Q916 310 808 306 Q758 310 712 326 Z"
+          fill="#201813" fill-opacity="0.52"/>
+      </g>
+
+      <!-- ==================== 5. MAIN ROMANESQUE CHURCH ==================== -->
+      <!-- Main church body + left nave side wall with cohesive weathered XVG stucco plaster -->
+      <g filter="url(#stucco_plaster)">
+        <!-- Left nave side wing peeking behind left edge of main facade -->
+        <path d="M192 270 L195 196 L213 136 L218 136 L218 278 L192 278 Z" fill="url(#nave_side_grad)"/>
+        <path d="M210 250 L211 212 L222 208 L222 252 Z" fill="#dcd7ce"/>
+        <path d="M212 246 L213 215 L220 212 L220 247 Z" fill="#9a968e" fill-opacity="0.45"/>
+
+        <!-- Main curved/equirectangular church facade -->
+        <g clip-path="url(#church_facade_clip)">
+          <rect x="210" y="26" width="392" height="266" fill="url(#church_wall_grad)"/>
+          <rect x="210" y="26" width="392" height="266" fill="url(#church_wall_vert)"/>
+
+          <!-- Lower weathered stone plinth/dado on left & right flanks -->
+          <path d="M210 226 L316 206 L316 289 L210 289 Z" fill="url(#church_plinth_grad)"/>
+          <path d="M500 206 L602 224 L602 289 L500 289 Z" fill="url(#church_plinth_grad)"/>
+          <path d="M210 226 L316 206" fill="none" stroke="#857467" stroke-width="1.3" stroke-opacity="0.65"/>
+          <path d="M500 206 L602 224" fill="none" stroke="#857467" stroke-width="1.3" stroke-opacity="0.65"/>
+
+          <!-- Subtle recessed rectangular masonry panel on right flank -->
+          <path d="M524 160 L588 182 L588 220 L524 208 Z" fill="#a88b7f" fill-opacity="0.28"
+            stroke="#94786c" stroke-width="0.9" stroke-opacity="0.38"/>
+        </g>
+
+        <!-- Upper recessed oval oculus / lunette niche high above portal -->
+        <ellipse cx="406" cy="54" rx="76" ry="13.5" fill="#977a6e"/>
+        <ellipse cx="406" cy="54.5" rx="70" ry="10.5" fill="url(#oculus_recess)"/>
+        <path d="M339 54 Q406 43 473 54" fill="none" stroke="#4d362e" stroke-width="2.2" stroke-opacity="0.68"/>
+        <path d="M342 58 Q406 67 470 58" fill="none" stroke="#d8bcb0" stroke-width="1.6" stroke-opacity="0.72"/>
+
+        <!-- Grand Romanesque Recessed Stepped Arched Portal (centered at x = 406) -->
+        <path d="M312 287 L312 164 A94 78 0 0 1 500 164 L500 287"
+          fill="none" stroke="#85685b" stroke-width="3.2" stroke-opacity="0.50"/>
+        <path d="M315 287 L315 164 A91 75 0 0 1 497 164 L497 287 Z"
+          fill="#be9f93" stroke="#ccaeb0" stroke-width="1.0" stroke-opacity="0.42"/>
+
+        <!-- 1st stepped archivolt recess -->
+        <path d="M323 286 L323 166 A83 68 0 0 1 489 166 L489 286 Z" fill="url(#arch_step1)"/>
+        <path d="M323 286 L323 166 A83 68 0 0 1 489 166 L489 286"
+          fill="none" stroke="#624538" stroke-width="1.3" stroke-opacity="0.58"/>
+
+        <!-- 2nd stepped archivolt recess -->
+        <path d="M334 284 L334 167 A72 59 0 0 1 478 167 L478 284 Z" fill="url(#arch_step2)"/>
+        <path d="M334 284 L334 167 A72 59 0 0 1 478 167 L478 284"
+          fill="none" stroke="#482f24" stroke-width="1.5" stroke-opacity="0.64"/>
+
+        <!-- 3rd stepped archivolt recess -->
+        <path d="M346 282 L346 168 A60 49 0 0 1 466 168 L466 282 Z" fill="url(#arch_step3)"/>
+        <path d="M346 282 L346 168 A60 49 0 0 1 466 168 L466 282"
+          fill="none" stroke="#311d15" stroke-width="1.5" stroke-opacity="0.68"/>
+
+        <!-- Soft sunlit vertical edge catches on colonnettes -->
+        <line x1="322" y1="168" x2="322" y2="285" stroke="#c9aba0" stroke-width="1.3" stroke-opacity="0.76"/>
+        <line x1="333" y1="168" x2="333" y2="283" stroke="#b99a8e" stroke-width="1.1" stroke-opacity="0.72"/>
+        <line x1="345" y1="168" x2="345" y2="281" stroke="#997a6e" stroke-width="1.0" stroke-opacity="0.68"/>
+        <line x1="489" y1="168" x2="489" y2="285" stroke="#d0b3a6" stroke-width="1.4" stroke-opacity="0.78"/>
+        <line x1="478" y1="168" x2="478" y2="283" stroke="#c4a598" stroke-width="1.2" stroke-opacity="0.74"/>
+        <line x1="466" y1="168" x2="466" y2="281" stroke="#b8998c" stroke-width="1.1" stroke-opacity="0.68"/>
+
+        <!-- Subtle moulded stone impost capitals flanking arch springline -->
+        <path d="M316 164 L359 166 L359 169.5 L317 168 Z" fill="#9f8072"/>
+        <path d="M316 164 L359 166" fill="none" stroke="#ccb0a3" stroke-width="0.9" stroke-opacity="0.70"/>
+        <path d="M317 169 L359 170.5" fill="none" stroke="#4f3529" stroke-width="1.1" stroke-opacity="0.60"/>
+        <path d="M453 166 L496 164 L495 168 L453 169.5 Z" fill="#b99a8c"/>
+        <path d="M453 166 L496 164" fill="none" stroke="#d6bbb0" stroke-width="0.9" stroke-opacity="0.70"/>
+        <path d="M453 170.5 L495 169" fill="none" stroke="#6f5244" stroke-width="1.1" stroke-opacity="0.54"/>
+
+        <!-- Inner recessed portal surround & tympanum -->
+        <path d="M358 278 L358 168 A48 40 0 0 1 454 168 L454 278 Z" fill="#2a1811"/>
+        <path d="M362 168 A44 36 0 0 1 450 168 Z" fill="url(#tympanum_grad)"/>
+        <path d="M362 168 A44 36 0 0 1 450 168" fill="none" stroke="#3c251b" stroke-width="1.8"/>
+        <ellipse cx="408" cy="149" rx="12" ry="9" fill="#9a7d6d" fill-opacity="0.40"/>
+
+        <!-- Stone lintel above wooden doors -->
+        <rect x="360" y="164" width="92" height="5.5" fill="#785a4a"/>
+        <rect x="360" y="168" width="92" height="2.8" fill="#2a1810"/>
+
+        <!-- Heavy weathered dark-chestnut wooden double doors -->
+        <rect x="366" y="170" width="80" height="104" fill="url(#door_wood)"/>
+        <g stroke="#28160e" stroke-opacity="0.38">
+          <line x1="406" y1="170" x2="406" y2="274" stroke-width="1.4"/>
+          <line x1="379" y1="170" x2="379" y2="274" stroke-width="0.7"/>
+          <line x1="392" y1="170" x2="392" y2="274" stroke-width="0.7"/>
+          <line x1="419" y1="170" x2="419" y2="274" stroke-width="0.7"/>
+          <line x1="432" y1="170" x2="432" y2="274" stroke-width="0.7"/>
+        </g>
+        <!-- Smoothly graded weathered patina toward threshold -->
+        <rect x="366" y="170" width="80" height="104" fill="url(#door_patina)"/>
+        <!-- Dark central lower opening / vent detail matching reference -->
+        <ellipse cx="406" cy="260" rx="5.5" ry="7" fill="#23130c"/>
+
+        <!-- Pale limestone entry steps below portal -->
+        <path d="M352 273 L460 273 L464 278 L348 278 Z" fill="#b09f90"/>
+        <path d="M342 278 L470 278 L474 283 L338 283 Z" fill="#9f8e7e"/>
+        <path d="M332 283 L480 283 L484 288 L328 288 Z" fill="#8f7e6f"/>
+        <line x1="348" y1="278" x2="464" y2="278" stroke="#6c5d51" stroke-width="0.9"/>
+        <line x1="338" y1="283" x2="474" y2="283" stroke="#625348" stroke-width="0.9"/>
+      </g>
+
+      <!-- Roofline cornice & dark terracotta eave overhang -->
+      <path d="M210 92 Q240 58 292 41 Q348 27 406 27 Q464 27 520 41 Q570 57 600 88"
+        fill="none" stroke="#694d41" stroke-width="5.2" stroke-linecap="round"/>
+      <path d="M212 96 Q242 62 293 45 Q348 32 406 32 Q464 32 519 45 Q568 61 598 92"
+        fill="none" stroke="#3c2921" stroke-width="2.2" stroke-opacity="0.65"/>
+
+      <!-- ==================== 6. TERRACOTTA BALUSTRADE (SEAMLESS WRAP AT x = 0 / 1024) ==================== -->
+      <g filter="url(#stone_weather)">
+        <!-- Right-side smoothly curved balustrade (extends past x = 1024 for seamless wrap blur) -->
+        <path d="M722 315 Q756 294 786 277 Q802 268 824 269 Q924 272 1024 276 L1044 280
+          L1044 316 L1024 316 Q924 311 824 307 Q802 306 786 310 Q756 317 724 326 Q718 322 722 315 Z"
+          fill="#432b20"/>
+        <path d="M724 314 Q757 295 786 279 Q802 271 824 272 Q924 275 1024 278 L1044 282
+          L1044 310 L1024 309 Q924 305 824 301 Q802 300 786 304 Q756 312 725 322 Z"
+          fill="url(#balustrade_body)"/>
+
+        <!-- Recessed baluster openings along the right diagonal and curved run -->
+        <g fill="url(#baluster_opening)">
+          <path d="M735 314 L740 312 L740 306 Q737.5 305.5 735 308 Z"/>
+          <path d="M745 310 L750 308 L750 300 Q747.5 299.5 745 302 Z"/>
+          <path d="M755 306 L760 304 L760 294 Q757.5 293.5 755 296 Z"/>
+          <path d="M766 302 L771 300 L771 289 Q768.5 288.5 766 291 Z"/>
+          <path d="M777 298 L782 296 L782 284 Q779.5 283.5 777 286 Z"/>
+          <path d="M789 295 L794 294 L794 281 Q791.5 280 789 282 Z"/>
+          <rect x="802" y="279" width="6.5" height="16" rx="2.5"/>
+          <rect x="817" y="280" width="6.5" height="16.5" rx="2.5"/>
+          <rect x="832" y="281" width="6.5" height="17" rx="2.5"/>
+          <rect x="847" y="282" width="6.5" height="17" rx="2.5"/>
+          <rect x="863" y="282.5" width="6.5" height="17" rx="2.5"/>
+          <rect x="879" y="283" width="6.5" height="17" rx="2.5"/>
+          <rect x="895" y="284" width="6.5" height="17" rx="2.5"/>
+          <rect x="911" y="284.5" width="6.5" height="17" rx="2.5"/>
+          <rect x="927" y="285" width="6.5" height="17" rx="2.5"/>
+          <rect x="944" y="285.5" width="6.5" height="17" rx="2.5"/>
+          <rect x="960" y="286" width="6.5" height="16.5" rx="2.5"/>
+          <rect x="977" y="286.5" width="6.5" height="16.5" rx="2.5"/>
+          <rect x="994" y="287" width="6.5" height="16.5" rx="2.5"/>
+          <rect x="1010" y="287" width="6.5" height="16.5" rx="2.5"/>
+          <rect x="1026" y="287.5" width="6.5" height="16.5" rx="2.5"/>
+        </g>
+
+        <!-- Rounded weathered terracotta coping rail -->
+        <path d="M721 314 Q756 292 786 275 Q802 267 824 268 Q924 271 1024 275 L1044 279
+          L1044 285 L1024 281.5 Q924 278 824 275 Q803 274 787 282 Q757 298 723 318 Z"
+          fill="url(#balustrade_rail)"/>
+        <path d="M723 313 Q756 292 786 275 Q802 267 824 268 Q924 271 1024 275 L1044 279"
+          fill="none" stroke="#a6785c" stroke-width="1.0" stroke-opacity="0.45"/>
+
+        <!-- Left-side seamless continuation of terracotta balustrade (matches x = 1024 heights & slopes) -->
+        <path d="M-20 275 L0 276 Q22 280 54 291 Q72 299 86 312 Q88 318 84 323 Q44 317 0 316 L-20 315 Z"
+          fill="#432b20"/>
+        <path d="M-20 277.5 L0 278 Q22 282 54 293 Q72 301 85 313 L84 320 Q44 311 0 309 L-20 308.5 Z"
+          fill="url(#balustrade_body)"/>
+        <g fill="url(#baluster_opening)">
+          <rect x="-14" y="287" width="6.5" height="16.5" rx="2.5"/>
+          <rect x="2" y="287.5" width="6.5" height="16.5" rx="2.5"/>
+          <path d="M18 290 L24.5 291.5 L24.5 306 L18 305 Z"/>
+          <path d="M34 294 L40 296 L40 309 L34 307.5 Z"/>
+          <path d="M49 299.5 L54.5 301.5 L54.5 312 L49 310.5 Z"/>
+          <path d="M64 305.5 L69 307.5 L69 315.5 L64 314 Z"/>
+        </g>
+        <path d="M-20 274 L0 275 Q22 279 54 290 Q72 298 86 310 L85 315 Q54 295 22 285 Q10 282 0 281.5 L-20 281 Z"
+          fill="url(#balustrade_rail)"/>
+        <path d="M-20 274 L0 275 Q22 279 54 290 Q72 298 86 310"
+          fill="none" stroke="#a6785c" stroke-width="1.0" stroke-opacity="0.45"/>
+      </g>
+
+      <!-- ==================== 7. FOREGROUND STONE PILLARS & STREETLAMPS ==================== -->
+      <!-- Streetlamps rendered with subtle atmospheric softness -->
+      <g filter="url(#lamp_soft)">
+        <!-- Left streetlamp behind left pillar -->
+        <line x1="145" y1="234" x2="155" y2="185" stroke="#302c29" stroke-width="2.2" stroke-linecap="round"/>
+        <polygon points="150,185 161,184 158,193 151,193" fill="#90a5b6" stroke="#34373a" stroke-width="1.0"/>
+        <path d="M148 184 L163 182 L156 178 Z" fill="#313336"/>
+
+        <!-- Right streetlamp behind right pillar -->
+        <line x1="652" y1="230" x2="656" y2="186" stroke="#3a3633" stroke-width="1.8" stroke-linecap="round"/>
+        <polygon points="651,186 661,186 659,192 653,192" fill="#9fb2c2" stroke="#3d4043" stroke-width="0.8"/>
+        <path d="M650 186 L662 186 L656 181 Z" fill="#36383b"/>
+      </g>
+
+      <!-- Both weathered carved stone pillars integrated with rough edges, relief lighting & base AO -->
+      <g filter="url(#stone_weather)">
+        <!-- Left backlit carved stone pillar (newel post, x = 118..172) -->
+        <!-- Softly rounded plinth base -->
+        <path d="M119 334 Q118 326 122 318 Q145 316 168 318 Q172 326 171 334 Q145 341 119 334 Z"
+          fill="#4e3828"/>
+        <!-- Slightly tapered weathered shaft -->
+        <path d="M123 321 Q122 290 124 261 Q145 258 166 261 Q168 290 167 321 Q145 324 123 321 Z"
+          fill="url(#pillar_l_grad)"/>
+        <!-- Soft base ambient occlusion melting pillar into ground shadow -->
+        <path d="M119 334 Q118 326 122 318 L123 280 L167 280 L168 318 Q172 326 171 334 Q145 341 119 334 Z"
+          fill="url(#pillar_base_ao)"/>
+        <!-- Smoothly rounded cornice collar & neck transition (no sharp box corners) -->
+        <path d="M120 258 Q119 253 125 252 Q145 250 165 252 Q171 253 170 258
+          Q169 262 164 262 Q145 263 126 262 Q121 262 120 258 Z" fill="#684c37"/>
+        <path d="M123 254 Q145 251.5 167 254" fill="none" stroke="#9e7d5d" stroke-width="1.1" stroke-opacity="0.55"/>
+        <!-- Soft shadow crease under collar -->
+        <path d="M124 262 Q145 264 166 262" fill="none" stroke="#362418" stroke-width="1.6" stroke-opacity="0.55"/>
+        <!-- Carved urn finial resting in softly shaded neck -->
+        <ellipse cx="145" cy="249" rx="13" ry="4.5" fill="#4f3928"/>
+        <ellipse cx="145" cy="241.5" rx="17.5" ry="12" fill="url(#finial_l_grad)"/>
+        <ellipse cx="145" cy="230" rx="5.5" ry="2.8" fill="#75563d"/>
+
+        <!-- Right sunlit limestone pillar (newel post, x = 640..698) -->
+        <!-- Softly rounded plinth base -->
+        <path d="M643 350 Q642 340 646 332 Q669 330 692 332 Q696 340 695 350 Q669 356 643 350 Z"
+          fill="#98836f"/>
+        <!-- Sunlit weathered limestone pier shaft -->
+        <path d="M647 335 Q646 296 647 259 Q669 257 691 259 Q693 296 692 335 Q669 338 647 335 Z"
+          fill="url(#pillar_r_grad)"/>
+        <!-- Soft shaded right side facet -->
+        <path d="M680 259 L691 259 Q693 296 692 335 L681 336 Z" fill="#786352" fill-opacity="0.34"/>
+        <!-- Soft base ambient occlusion integrating plinth into sunlit walkway -->
+        <path d="M643 350 Q642 340 646 332 L647 294 L692 294 L692 332 Q696 340 695 350 Q669 356 643 350 Z"
+          fill="url(#pillar_r_base_ao)"/>
+        <!-- Smoothly chamfered & rounded stone cornice cap -->
+        <path d="M644 256 Q643 250.5 649 249.5 Q669 248 689 249.5 Q695 250.5 694 256
+          Q693 260 688 260.5 Q669 261.5 650 260.5 Q645 260 644 256 Z" fill="#b09984"/>
+        <path d="M647 251 Q669 249.5 691 251" fill="none" stroke="#dccbb8" stroke-width="1.1" stroke-opacity="0.52"/>
+        <path d="M647 260.5 Q669 262 691 260.5" fill="none" stroke="#6f5b4b" stroke-width="1.5" stroke-opacity="0.48"/>
+        <!-- Spherical finial resting in a softly shadowed stone dish/neck -->
+        <ellipse cx="669" cy="247" rx="14.5" ry="4.5" fill="#8b7562"/>
+        <ellipse cx="669" cy="237.5" rx="18.5" ry="13" fill="url(#finial_r_grad)"/>
+      </g>
+
+    </g>
+  </g>
+</svg>
