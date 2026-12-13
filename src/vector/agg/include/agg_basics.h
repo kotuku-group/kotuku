@@ -22,6 +22,10 @@
 #include <numbers>
 #endif
 
+#ifndef IS
+#define IS ==
+#endif
+
 #ifdef AGG_CUSTOM_ALLOCATOR
 #include "agg_allocator.h"
 #else

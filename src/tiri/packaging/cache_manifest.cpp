@@ -1,4 +1,23 @@
 
+#ifdef _WIN32
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #define OBJECTID WindowsObjectID
+ #include <windows.h>
+ #undef OBJECTID
+ #undef __OBJECTID_DEFINED
+ #undef RELATIVE
+ #undef DELETE
+ #undef FD_READ
+ #undef FD_WRITE
+#else
+ #include <cerrno>
+ #include <fcntl.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+#endif
+
 #include <kotuku/main.h>
 #include <kotuku/modules/core.h>
 
@@ -15,18 +34,6 @@
 #include <limits>
 #include <ranges>
 #include <tuple>
-
-#ifdef _WIN32
- #ifndef NOMINMAX
-  #define NOMINMAX
- #endif
- #include <windows.h>
-#else
- #include <cerrno>
- #include <fcntl.h>
- #include <sys/stat.h>
- #include <unistd.h>
-#endif
 
 namespace tiri::cache {
 

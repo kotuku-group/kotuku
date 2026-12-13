@@ -427,7 +427,7 @@ struct weave_raster {
       if (max_blend >= 1.0) return far;
 
       // Rotated 2x2 sample grid offsets in scene pixels, transformed as vectors.
-      constexpr flow_vec2 taps[] = {
+      static constexpr flow_vec2 taps[] = {
          { -0.375, -0.125 }, { 0.125, -0.375 }, { -0.125, 0.375 }, { 0.375, 0.125 }
       };
 

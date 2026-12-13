@@ -13,7 +13,7 @@ inline constexpr int32_t CLASS_OFFSET = 96;
 // Display module end
 
 // Filter module start
-inline constexpr int32_t CLASS_OFFSET_FILTEREFFECT = 224;
+inline constexpr int32_t CLASS_OFFSET_FILTEREFFECT = 256;
 // Filter module end
 
 // Image module start
