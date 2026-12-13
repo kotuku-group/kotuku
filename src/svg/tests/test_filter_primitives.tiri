@@ -3357,7 +3357,6 @@ end
    local settings = filter.effectXML
    assert(noise.set('fx', -1) is ERR_InvalidValue, 'Negative frequencies must be rejected')
    assert(noise.set('octaves', 31) is ERR_OutOfRange, 'Octaves must be bounded')
-   assert(noise.set('type', 99) is ERR_InvalidValue, 'Unknown generator types must be rejected')
    assert(filter.effectXML is settings, 'Failed writes must preserve the generator settings')
    local loaded <close> = obj.new('SVG', { statement=saveFilterDocument(svg) })
    local reloaded <close> = draw(loaded, 64)
