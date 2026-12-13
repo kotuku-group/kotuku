@@ -97,22 +97,28 @@ std::string svgState::scoped_paint_id(const XTag &Tag, std::string_view ID) noex
 
    auto process_param = [&](std::string_view Name) {
       auto original = Self->ParsedParams.find(Name);
-      auto document = (original != Self->ParsedParams.end()) ? &original->second : nullptr;
+      auto document = (original != Self->ParsedParams.end()) ? &original->second.Text : nullptr;
+      const bool document_boolean = document and original->second.IsBoolean;
 
       const std::string *scoped = nullptr;
+      bool scoped_boolean = false;
       if (not Self->ParamsModified) {
          if (auto it = m_param_scope->Values.find(Name); it != m_param_scope->Values.end()) {
             scoped = it->second ? &*it->second : nullptr;
          }
-         else scoped = document;
+         else {
+            scoped = document;
+            scoped_boolean = document_boolean;
+         }
       }
-      else scoped = find_param(Self, m_param_scope, Name);
+      else scoped = find_param(Self, m_param_scope, Name, nullptr, &scoped_boolean);
 
+      if (scoped_boolean != document_boolean) differs = true;
       if ((scoped != document) and ((not scoped) or (not document) or (*scoped != *document))) differs = true;
 
       hash = mix(hash, ankerl::unordered_dense::hash<std::string_view>{}(Name));
       if (scoped) {
-         hash = mix(hash, 1);
+         hash = mix(hash, scoped_boolean ? 2 : 1);
          hash = mix(hash, ankerl::unordered_dense::hash<std::string_view>{}(*scoped));
       }
       else hash = mix(hash, 0);

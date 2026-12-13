@@ -425,6 +425,8 @@ static bool apply_value_animation(svgValueAnimation &Value, Object &Target, doub
 
 static void render_frame(extSVG *SVG, double Time)
 {
+   if (not SVG->Scene) return; // The target scene has been freed
+
    if (Time < SVG->LastAnimTime) {
       for (auto &record : SVG->Animations) {
          std::visit([SVG, Time](auto &Anim) {
@@ -589,7 +591,6 @@ static ERR animation_timer(extSVG *SVG, int64_t TimeElapsed, int64_t CurrentTime
    if (SVG->Animations.empty()) {
       log.msg("All animations processed, timer suspended.");
       SVG->AnimationTimer = nullptr;
-      if (SVG->Scene) UnsubscribeAction(SVG->Scene, AC::Free);
       return ERR::Terminate;
    }
 

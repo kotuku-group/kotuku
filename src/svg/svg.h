@@ -103,10 +103,13 @@ struct SVGStringHash {
 template<typename Value> using SVGStringLookupMap =
    ankerl::unordered_dense::map<std::string, Value, SVGStringHash, std::equal_to<>>;
 
-// A <use> parameter scope (SVG Parameters).  Holds the values inherited from enclosing <use> elements together with
-// those declared by the <use> element's own <param> children.
+// Text consumers share the serialised value. XQuery also distinguishes boolean results from string literals.
+struct SVGParamValue {
+   std::string Text;
+   bool IsBoolean = false;
+};
 
-using SVGDerivedParams = SVGStringLookupMap<std::optional<std::string>>;
+using SVGDerivedParams = SVGStringLookupMap<std::optional<SVGParamValue>>;
 
 struct svgXQueryContext;
 
@@ -120,8 +123,9 @@ struct SVGParamDependencies {
    bool ReadsDynamicParams = false;
 };
 
+// A <use> parameter scope holds inherited values and those declared by the element's own <param> children.
 struct ParamScope {
-   SVGDerivedParams Values;
+   SVGStringLookupMap<std::optional<std::string>> Values;
    // CSS custom properties of a <use> instance, resolved and keyed by their pre-pass name ('-kt-cp-x').  They apply
    // to references whose declaring tag lies outside the referenced content, identified by InstanceIDs.
    SVGStringLookupMap<std::string> CustomProps;
@@ -250,7 +254,7 @@ class extSVG : public objSVG {
    bool AnimTimingDirty = true;
    SVGStringLookupMap<std::string> Params;      // Client values from SetKey(); highest document-level priority
    SVGStringLookupMap<std::string> QueryParams; // Parsed from the Path query string; rebuilt on each parse
-   SVGStringLookupMap<std::string> ParsedParams; // Document values used by the original paint definitions
+   SVGStringLookupMap<SVGParamValue> ParsedParams; // Document values used by the original paint definitions
    SVGDerivedParams DerivedParams;
    std::unique_ptr<svgXQueryContext> XQuery;
    std::vector<XvgLetDecl> LetDecls;

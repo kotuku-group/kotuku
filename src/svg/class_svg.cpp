@@ -41,10 +41,20 @@ Please refer to the W3C's online documentation for exhaustive information on the
 
 *********************************************************************************************************************/
 
+//********************************************************************************************************************
+// The SVG can outlive a scene supplied through #Target, so references to the scene and the objects within it are
+// cleared when it is freed.  The SVG then has no scene to draw to, and actions that need one will fail.
+
 static void notify_free_scene(OBJECTPTR Object, ACTIONID ActionID, ERR Result, APTR Args)
 {
    auto Self = (extSVG *)CurrentContext();
+   if (Object != Self->Scene) return;
+
    if (Self->AnimationTimer) { UpdateTimer(Self->AnimationTimer, 0); Self->AnimationTimer = nullptr; }
+
+   Self->Scene    = nullptr;
+   Self->Target   = nullptr;
+   Self->Viewport = nullptr;
 }
 
 /*********************************************************************************************************************
@@ -68,6 +78,8 @@ effect.
 static ERR SVG_Activate(extSVG *Self)
 {
    if (!Self->Animations.empty()) {
+      if (not Self->Scene) return kt::Log(__FUNCTION__).warning(ERR::DoesNotExist);
+
       if (Self->PauseStart) { // Resume from a paused state; the paused interval is excluded from the animation clock
          Self->PausedTime += (double(PreciseTime()) / 1000000.0) - Self->PauseStart;
          Self->PauseStart = 0;
@@ -75,7 +87,6 @@ static ERR SVG_Activate(extSVG *Self)
 
       if (!Self->AnimationTimer) {
          SubscribeTimer(1.0 / (double)Self->FrameRate, C_FUNCTION(animation_timer), &Self->AnimationTimer);
-         SubscribeAction(Self->Scene, AC::Free, C_FUNCTION(notify_free_scene));
       }
       else UpdateTimer(Self->AnimationTimer, 1.0 / (double)Self->FrameRate);
    }
@@ -98,7 +109,6 @@ static ERR SVG_Deactivate(extSVG *Self)
    if (Self->AnimationTimer) {
       UpdateTimer(Self->AnimationTimer, 0);
       Self->AnimationTimer = nullptr;
-      if (Self->Scene) UnsubscribeAction(Self->Scene, AC::Free); // Activate() will resubscribe
       Self->PauseStart = double(PreciseTime()) / 1000000.0;
    }
    return ERR::Okay;
@@ -262,6 +272,7 @@ static ERR SVG_Init(extSVG *Self)
       if ((Self->Target = objVectorScene::create::local())) {
          Self->Scene = (objVectorScene *)Self->Target;
          Self->Scene->setCompliance(VSC::SVG2);
+         SubscribeAction(Self->Scene, AC::Free, C_FUNCTION(notify_free_scene));
       }
       else return ERR::NewObject;
    }
@@ -306,6 +317,7 @@ static ERR SVG_ParseSymbol(extSVG *Self, struct svg::ParseSymbol *Args)
    kt::Log log;
 
    if ((!Args) or (Args->ID.empty()) or (!Args->Viewport)) return log.warning(ERR::NullArgs);
+   if (not Self->Scene) return log.warning(ERR::DoesNotExist);
 
    if (auto tagref = find_href_tag(Self, Args->ID)) {
       if (not Self->LetDecls.empty()) eval_document_lets(Self);
@@ -358,11 +370,12 @@ static ERR create_private_copy(extSVG *Self, extSVG **Result)
 }
 
 //********************************************************************************************************************
-// Returns true if the SVG draws into a client's scene (#Target) rather than one that it owns.
+// Returns true if the SVG draws into a client's scene (#Target) rather than one that it owns.  This remains true
+// after the client's scene is freed, so that a private copy of the document can still be rendered.
 
 static bool is_targeted(extSVG *Self)
 {
-   return Self->Scene->ownerID() != Self->UID;
+   return (not Self->Scene) or (Self->Scene->ownerID() != Self->UID);
 }
 
 //********************************************************************************************************************
@@ -1019,24 +1032,20 @@ destruction.
 
 static ERR SET_Target(extSVG *Self, OBJECTPTR Value)
 {
-   if (Value->classID() IS CLASSID::VECTORSCENE) {
-      Self->Target = Value;
-      Self->Scene = (objVectorScene *)Value;
-      if (Self->Scene->Viewport) Self->Viewport = Self->Scene->Viewport;
-   }
-   else {
-      auto owner = Value->Owner;
-      while ((owner) and (owner->classID() != CLASSID::VECTORSCENE)) {
-         owner = owner->Owner;
-      }
+   auto owner = Value;
+   while (owner and (owner->classID() != CLASSID::VECTORSCENE)) owner = owner->Owner;
+   if (not owner) return ERR::UnsupportedOwner;
 
-      if (owner) {
-         Self->Scene = (objVectorScene *)owner;
-         Self->Target = Value;
-      }
-      else return ERR::UnsupportedOwner;
+   // A client can free the scene between setting Target and initialising the SVG.
+
+   if (owner != Self->Scene) {
+      if (Self->Scene) UnsubscribeAction(Self->Scene, AC::Free);
+      Self->Scene = (objVectorScene *)owner;
+      SubscribeAction(Self->Scene, AC::Free, C_FUNCTION(notify_free_scene));
    }
 
+   Self->Target = Value;
+   Self->Viewport = (Value IS Self->Scene) ? Self->Scene->Viewport : nullptr;
    return ERR::Okay;
 }
 
@@ -1081,17 +1090,19 @@ extSVG::~extSVG()
    clear_animation_input(this);
    XQuery.reset();
 
-   if (AnimationTimer) {
-      UpdateTimer(AnimationTimer, 0);
-      if (Scene) UnsubscribeAction(Scene, AC::Free);
-   }
+   if (AnimationTimer) UpdateTimer(AnimationTimer, 0);
 
    if (FrameCallback.defined()) {
       FrameCallback.unpin();
       FrameCallback.clear();
    }
 
-   if ((Target) and (Target IS Scene) and (Scene->Owner IS this)) FreeResource(Target);
+   // Scene is cleared by notify_free_scene() if the scene is freed first, so a non-null Scene is safe to access.
+
+   if (Scene) {
+      UnsubscribeAction(Scene, AC::Free);
+      if ((Target IS Scene) and (Scene->Owner IS this)) FreeResource(Target);
+   }
 
    if (XML) FreeResource(XML);
 
