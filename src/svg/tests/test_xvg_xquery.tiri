@@ -76,6 +76,38 @@ end
    assertPixel(bmp, 22, 4, 0, 255, 0)
 end
 
+@Test function DocumentLetBooleans()
+   local scene <close>, svg <close> = openSVG([[
+      <xvg:let name="flag" expr="1 = 2"/>
+      <xvg:let name="enabled" expr="not(xvg:param('flag'))"/>
+      <xvg:let name="literal" expr="'false'"/>
+      <xvg:let name="singleton" expr="for $i in 1 return false()"/>
+      <rect width="10" height="10" fill="red" xvg:if="$flag"/>
+      <rect x="12" width="10" height="10" fill="red"
+         xvg:if="($flag instance of xs:boolean) and $enabled and (xvg:param('enabled') instance of xs:boolean)"/>
+      <rect x="24" width="10" height="10" fill="red"
+         xvg:if="xvg:defined('flag') and xvg:str('flag') = 'false' and xvg:str('enabled') = 'true'"/>
+      <rect x="36" width="10" height="10" fill="red" xvg:if="($literal instance of xs:string) and $literal"/>
+      <rect x="48" width="10" height="10" fill="red" xvg:if="($singleton instance of xs:boolean) and not($singleton)"/>
+      <defs>
+         <linearGradient id="ramp">
+            <stop stop-color="{if ($flag) then 'red' else 'blue'}"/>
+         </linearGradient>
+         <g id="tile"><rect width="10" height="10" fill="url(#ramp)"/></g>
+      </defs>
+      <use href="#tile" x="60"/>
+      <use href="#tile" x="72"><param name="flag" value="false"/></use>
+   ]])
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 5, 5, 255, 255, 255)
+   assertPixel(bmp, 17, 5, 255, 0, 0)
+   assertPixel(bmp, 29, 5, 255, 0, 0)
+   assertPixel(bmp, 41, 5, 255, 0, 0)
+   assertPixel(bmp, 53, 5, 255, 0, 0)
+   assertPixel(bmp, 65, 5, 0, 0, 255)
+   assertPixel(bmp, 77, 5, 255, 0, 0)
+end
+
 @Test function TemplatedClassSelectors()
    local scene <close>, svg <close> = openSVG([[
       <style>

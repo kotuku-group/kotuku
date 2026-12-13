@@ -6,7 +6,7 @@
 static std::string_view trim_ws(std::string_view) noexcept;
 static std::string_view param_key(std::string_view) noexcept;
 static const std::string * find_param(extSVG *, const ParamScope *, std::string_view,
-   const SVGDerivedParams * = nullptr) noexcept;
+   const SVGDerivedParams * = nullptr, bool * = nullptr) noexcept;
 
 static uint32_t svg_tag_hash(const XTag &) noexcept;
 static bool svg_tag_is(const XTag &, uint32_t) noexcept;
@@ -79,9 +79,13 @@ static std::optional<std::string> format_xquery_number(double Number, std::optio
    return std::string(buffer, result.ptr);
 }
 
-static void assign_xvg_param(std::string_view Value, XPathValue &Result)
+static void assign_xvg_param(std::string_view Value, XPathValue &Result, bool IsBoolean = false)
 {
-   if (parse_strict_decimal(Value, Result.NumberValue)) Result.Type = XPVT::Number;
+   if (IsBoolean) {
+      Result.Type = XPVT::Boolean;
+      Result.NumberValue = Value IS "true";
+   }
+   else if (parse_strict_decimal(Value, Result.NumberValue)) Result.Type = XPVT::Number;
    else {
       Result.Type = XPVT::String;
       Result.StringValue = Value;
@@ -113,7 +117,7 @@ static ERR xvg_resolve_variable(objXQuery *, std::string_view Name, XPathValue *
       }
       const auto &derived = context.Derived ? *context.Derived : context.SVG->DerivedParams;
       if (auto entry = derived.find(name); entry != derived.end()) {
-         if (entry->second) assign_xvg_param(*entry->second, *Result);
+         if (entry->second) assign_xvg_param(entry->second->Text, *Result, entry->second->IsBoolean);
       }
       else if (auto data = context.Datasets.find(name); data != context.Datasets.end()) *Result = data->second;
       else if (auto value = find_param(context.SVG, nullptr, name, &derived)) assign_xvg_param(*value, *Result);
@@ -139,8 +143,9 @@ static ERR xvg_param_function(objXQuery *, std::string_view Name, const std::vec
    const bool defined = function IS "defined";
    if (Args.empty() or (Args.size() > (defined ? 1u : 2u))) return ERR::Args;
 
+   bool is_boolean = false;
    const auto value = (Args[0].Type IS XPVT::String) ?
-      find_param(context.SVG, context.Scope, param_key(Args[0].StringValue), context.Derived) : nullptr;
+      find_param(context.SVG, context.Scope, param_key(Args[0].StringValue), context.Derived, &is_boolean) : nullptr;
    Result.Type = XPVT::NodeSet;
 
    if (defined) {
@@ -151,7 +156,7 @@ static ERR xvg_param_function(objXQuery *, std::string_view Name, const std::vec
       Result.Type = XPVT::String;
       Result.StringValue = *value;
    }
-   else if (value and (function IS "param")) assign_xvg_param(*value, Result);
+   else if (value and (function IS "param")) assign_xvg_param(*value, Result, is_boolean);
    else if (value and parse_strict_decimal(*value, Result.NumberValue)) Result.Type = XPVT::Number;
    else if (Args.size() IS 2) Result = Args[1];
 
@@ -494,9 +499,10 @@ static bool xvg_empty_sequence(const XPathValue &Value)
 // An absent result indicates an error. IsEmpty distinguishes () from a defined empty string.
 
 static std::optional<std::string> eval_xquery_to_string(extSVG *Self, std::string_view Expr, const ParamScope *Scope,
-   int Line, bool &IsEmpty, const SVGDerivedParams *Derived = nullptr)
+   int Line, bool &IsEmpty, const SVGDerivedParams *Derived = nullptr, bool *IsBoolean = nullptr)
 {
    IsEmpty = false;
+   if (IsBoolean) *IsBoolean = false;
    auto query = eval_xvg_query(Self, Scope, Expr, Line, Derived);
    XPathValue *value = nullptr;
    if (not query or (query->getResult(value) != ERR::Okay)) return std::nullopt;
@@ -510,7 +516,17 @@ static std::optional<std::string> eval_xquery_to_string(extSVG *Self, std::strin
       if (not text) warn_xvg_expression(Line, Expr, "Expected a finite number");
       return text;
    }
-   if (value->Type IS XPVT::Boolean) return value->NumberValue ? "true" : "false";
+   // A singleton atomic item can also be returned in the general sequence representation.
+   if (IsBoolean and (value->Type IS XPVT::NodeSet) and (value->node_set_composite_values.size() IS 1) and
+       (value->node_set.size() <= 1) and (value->node_set_attributes.size() <= 1) and
+       (value->node_set_string_values.size() <= 1)) {
+      auto &item = value->node_set_composite_values.front();
+      if (item and (item->Type IS XPVT::Boolean)) value = item.get();
+   }
+   if (value->Type IS XPVT::Boolean) {
+      if (IsBoolean) *IsBoolean = true;
+      return value->NumberValue ? "true" : "false";
+   }
    if (value->Type IS XPVT::String) return value->StringValue;
    std::string_view text;
    if (query->getResultString(text) != ERR::Okay) return std::nullopt;

@@ -50,6 +50,9 @@ set_module_defaults (${MOD} "Svg")
 if (MSVC)
    # For Katana
    target_compile_definitions (${MOD} PRIVATE "YY_NO_UNISTD_H")
+
+   # svg.cpp is an amalgamation unit that exceeds the standard COFF section limit in Debug builds.
+   target_compile_options (${MOD} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/bigobj>")
 endif ()
 
 target_sources (${MOD} PRIVATE

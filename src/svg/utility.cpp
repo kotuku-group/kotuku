@@ -735,14 +735,19 @@ template <class T> static void for_each_param_name(std::string_view Value, T &&F
 // Lookup order: active instance overrides, document expressions, client SetKey() values and the Path query string.
 
 static const std::string * find_param(extSVG *Self, const ParamScope *Scope, std::string_view Name,
-   const SVGDerivedParams *Derived) noexcept
+   const SVGDerivedParams *Derived, bool *IsBoolean) noexcept
 {
+   if (IsBoolean) *IsBoolean = false;
    if (Scope) {
       if (auto it = Scope->Values.find(Name); it != Scope->Values.end()) return it->second ? &*it->second : nullptr;
    }
 
    const auto &derived = Derived ? *Derived : Self->DerivedParams;
-   if (auto it = derived.find(Name); it != derived.end()) return it->second ? &*it->second : nullptr;
+   if (auto it = derived.find(Name); it != derived.end()) {
+      if (not it->second) return nullptr;
+      if (IsBoolean) *IsBoolean = it->second->IsBoolean;
+      return &it->second->Text;
+   }
    if (auto it = Self->Params.find(Name); it != Self->Params.end()) return &it->second;
    if (auto it = Self->QueryParams.find(Name); it != Self->QueryParams.end()) return &it->second;
    return nullptr;
@@ -1542,7 +1547,7 @@ static std::string percent_encode(std::string_view Value)
 
 static std::string apply_image_params(extSVG *Self, const XTag &Tag, const std::string &Href, const ParamScope *Scope)
 {
-   SVGDerivedParams params;
+   SVGStringLookupMap<std::optional<std::string>> params;
    for (auto &child : Tag.Children) {
       if (not child.isTag()) continue;
       const bool xvg = svg_tag_is(child, SVF_kotuku_param);
@@ -1701,10 +1706,10 @@ static void eval_document_lets(extSVG *Self)
    SVGDerivedParams derived;
    for (auto &decl : Self->LetDecls) {
       derived.erase(decl.Name); // A declaration reads its own incoming value, even if declared earlier.
-      bool empty;
-      if (auto value = eval_xquery_to_string(Self, decl.Expr, nullptr, decl.LineNo, empty, &derived)) {
-         if (empty) value.reset();
-         derived.emplace(decl.Name, std::move(value));
+      bool empty, is_boolean;
+      if (auto text = eval_xquery_to_string(Self, decl.Expr, nullptr, decl.LineNo, empty, &derived, &is_boolean)) {
+         auto &value = derived[decl.Name];
+         if (not empty) value.emplace(std::move(*text), is_boolean);
       }
    }
    Self->DerivedParams = std::move(derived);
@@ -1720,6 +1725,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    kt::Log log(__FUNCTION__);
 
    if ((Path.empty()) and (Buffer.empty())) return ERR::NullArgs;
+   if (not Self->Scene) return log.warning(ERR::DoesNotExist); // The target scene has been freed
 
    if (not Path.empty()) log.branch("Path: %.*s [Log-level reduced]", int(Path.size()), Path.data());
    else log.branch("Path: <xml-statement> [Log-level reduced]");
@@ -1847,8 +1853,9 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
             expand_xvg_queries(Self, xml->Tags);
          }
 
-         Self->ParsedParams = Self->QueryParams;
-         for (auto &[name, value] : Self->Params) Self->ParsedParams[name] = value;
+         Self->ParsedParams.clear();
+         for (auto &[name, value] : Self->QueryParams) Self->ParsedParams[name] = { value };
+         for (auto &[name, value] : Self->Params) Self->ParsedParams[name] = { value };
          for (auto &[name, value] : Self->DerivedParams) {
             if (value) Self->ParsedParams[name] = *value;
             else Self->ParsedParams.erase(name);
