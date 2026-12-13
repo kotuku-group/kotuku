@@ -12,11 +12,11 @@ It is possible to create bandwidth-limited noise by synthesizing only one octave
 
 The effect implements the SVG `feTurbulence` primitive.  Kōtuku extends it with control over the octave stack
 (#Persistence, #Lacunarity and #Normalise), the mapping of the result (#Amplitude and #Offset), the noise domain
-(#OriginX, #OriginY and #Angle), seamless repetition (#PeriodX and #PeriodY), animation (#Phase and #PhasePeriod),
-colour ramps (#ColourMap and #Stops) and two further #Type functions, `BILLOW` and `RIDGED`.  Each extension field
-defaults to the value that reproduces SVG output exactly.  #Persistence and #Phase can also be varied per pixel through
-parameter maps configured with @FilterEffect.SetKey() or `xvg:param` child elements.  The #Compliance field declares
-whether the extensions are permitted.
+(#OriginX, #OriginY and #Angle), seamless repetition (#PeriodX and #PeriodY, optionally blended at the tile edges
+with the `BLEND` flag of #Flags), animation (#Phase and #PhasePeriod), colour ramps (#ColourMap and #Stops) and two
+further #Type functions, `BILLOW` and `RIDGED`.  Each extension field defaults to the value that reproduces SVG output
+exactly.  #Persistence and #Phase can also be varied per pixel through
+parameter maps configured with @FilterEffect.SetKey() or `xvg:param` child elements.
 
 The following order is used for applying the pseudo random numbers.  An initial seed value is computed based on
 #Seed.  Then the implementation computes the lattice points for R, then continues getting additional pseudo random
@@ -45,6 +45,19 @@ constexpr int LSIZE    = (BSIZE + BSIZE + 2);
 constexpr double s_curve(double t) { return (t * t * (3.0 - 2.0 * t)); }
 
 constexpr int TURBULENCE_MAX_PERIOD = 1<<20;
+
+// The width of the crossfade band of a blended tile, in lattice cells of the octave being blended.
+
+constexpr double BLEND_BAND_CELLS = 2.75;
+
+// Smootherstep weight of the far copy at local tile position Local, for a band of width Band that ends at Tile.
+
+constexpr double blend_weight(double Local, double Tile, double Band)
+{
+   if (Tile <= 0) return 0;
+   const double u = std::clamp((Local - (Tile - Band)) / Band, 0.0, 1.0);
+   return u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
+}
 
 // Wraps a lattice index into [0, Period).  Unlike the stitch wrap, any distance from the origin is supported.
 
@@ -115,6 +128,7 @@ class extTurbulenceFX : public extFilterEffect {
    double PeriodX = 0;
    double PeriodY = 0;
    double Phase = 0;
+   TBF    Flags = TBF::NIL;
    extFilterCurve *OctaveCurve = nullptr;
    enum : uint16_t { OCTAVE_PROFILE };
    static const std::array<filter_curve_slot, 1> CurveSlots;
@@ -135,6 +149,7 @@ class extTurbulenceFX : public extFilterEffect {
       if ((self->Compliance IS FXC::SVG1) or (self->Compliance IS FXC::SVG2)) return false;
       return (not self->Filter) or (not self->Filter->Scene) or (self->Filter->Scene->Compliance IS VSC::NONE);
    }
+
    static bool param_active(const extFilterEffect *Effect, uint16_t ParamID) {
       if (ParamID != TURB_PARAM_LACUNARITY) return true;
       const auto self = (const extTurbulenceFX *)Effect;
@@ -156,6 +171,16 @@ class extTurbulenceFX : public extFilterEffect {
    struct periodic_octave {
       periodic_lattice Period;
       double XX, XY, YX, YY;
+   };
+
+   // A blended tile.  Tile sizes are in primitive units and are zero for an axis that is not blended.  The shifts
+   // are the domain displacement of one tile along each image axis, and the bands give the width of the crossfade
+   // for each octave.  Each pixel passes its position within the tile as LX and LY.
+
+   struct blend_tile {
+      double TileX = 0, TileY = 0;
+      double ShiftXX = 0, ShiftXY = 0, ShiftYX = 0, ShiftYY = 0;
+      std::vector<double> BandX, BandY;
    };
 
    // The lattice cell that contains a sample, after stitching and periodic wrapping.
@@ -294,17 +319,30 @@ class extTurbulenceFX : public extFilterEffect {
       return std::lerp(layer(bz0, rz0), layer(bz1, rz1), s_curve(rz0));
    }
 
-   // Animated sums sample noise3() at Z, which is scaled by the lacunarity per octave like X and Y.
+   // Animated sums sample noise3() at Z, which is scaled by the lacunarity per octave like X and Y.  A blended tile
+   // crossfades the raw noise of each octave with its copies one tile away, before the noise is shaped.
 
    template <bool Periodic, bool Animated, bool Shaped>
    double noise_sum(uint8_t Channel, double X, double Y, double FrequencyX, double FrequencyY,
       int StitchWidth, int StitchHeight, int WrapX, int WrapY, periodic_lattice Period, double Z,
       int ZPeriod, double OctavePersistence, double OctaveLacunarity, const filter_curve_sampler &Curve,
-      int SX, int SY, const periodic_octave *PerOctave = nullptr) const {
+      int SX, int SY, const periodic_octave *PerOctave = nullptr, const blend_tile *Blend = nullptr,
+      double LX = 0, double LY = 0) const {
       double sum = 0.0;
       double vx = X * FrequencyX;
       double vy = Y * FrequencyY;
       double vz = Z;
+
+      // Lattice displacement of one tile along each image axis, scaled with the octave like vx and vy.
+
+      double tile_xx = 0, tile_xy = 0, tile_yx = 0, tile_yy = 0;
+      if (Blend) {
+         tile_xx = Blend->ShiftXX * FrequencyX;
+         tile_xy = Blend->ShiftXY * FrequencyY;
+         tile_yx = Blend->ShiftYX * FrequencyX;
+         tile_yy = Blend->ShiftYY * FrequencyY;
+      }
+
       double ratio = 1.0;
       double weight = 1.0; // RIDGED weights each octave by the one before it
       const double octave_persistence = OctavePersistence;
@@ -323,15 +361,31 @@ class extTurbulenceFX : public extFilterEffect {
             }
          }
 
-         double noise;
-         if constexpr (Animated) {
-            if constexpr (Periodic) {
-               noise = noise3<true>(Channel, vx, vy, vz, ZPeriod, false, 0, 0, 0, 0, Period);
+         auto sample = [&](double VX, double VY) {
+            if constexpr (Animated) {
+               if constexpr (Periodic) {
+                  return noise3<true>(Channel, VX, VY, vz, ZPeriod, false, 0, 0, 0, 0, Period);
+               }
+               else return noise3(Channel, VX, VY, vz, ZPeriod, Stitch, StitchWidth, StitchHeight, WrapX, WrapY);
             }
-            else noise = noise3(Channel, vx, vy, vz, ZPeriod, Stitch, StitchWidth, StitchHeight, WrapX, WrapY);
+            else if constexpr (Periodic) return noise2<true>(Channel, VX, VY, false, 0, 0, 0, 0, Period);
+            else return noise2(Channel, VX, VY, Stitch, StitchWidth, StitchHeight, WrapX, WrapY);
+         };
+
+         double noise;
+         if (Blend) {
+            // Blended tiles are drawn on the unwrapped lattice, which is never stitched.
+            const double tx = blend_weight(LX, Blend->TileX, Blend->BandX[n]);
+            const double ty = blend_weight(LY, Blend->TileY, Blend->BandY[n]);
+            auto row = [&](double VX, double VY) {
+               const double near = sample(VX, VY);
+               return (tx > 0) ? std::lerp(near, sample(VX - tile_xx, VY - tile_xy), tx) : near;
+            };
+            noise = row(vx, vy);
+            if (ty > 0) noise = std::lerp(noise, row(vx - tile_yx, vy - tile_yy), ty);
          }
-         else if constexpr (Periodic) noise = noise2<true>(Channel, vx, vy, false, 0, 0, 0, 0, Period);
-         else noise = noise2(Channel, vx, vy, Stitch, StitchWidth, StitchHeight, WrapX, WrapY);
+         else noise = sample(vx, vy);
+
          if constexpr (Shaped) {
             const double value = Curve.eval_pixel(0.5 + 0.5 * NOISE_SCALE * noise, SX, SY);
             const bool centred = (Type IS TB::NOISE) or (Type IS TB::BILLOW);
@@ -351,6 +405,12 @@ class extTurbulenceFX : public extFilterEffect {
          }
          vx *= OctaveLacunarity;
          vy *= OctaveLacunarity;
+         if (Blend) {
+            tile_xx *= OctaveLacunarity;
+            tile_xy *= OctaveLacunarity;
+            tile_yx *= OctaveLacunarity;
+            tile_yy *= OctaveLacunarity;
+         }
          ratio *= octave_persistence;
          if (Stitch) {
             // Equivalent to the SVG update '2 * Wrap - PerlinN' when the lacunarity is 2.
@@ -425,6 +485,7 @@ inline int random(int lSeed)
 static CSTRING turbulence_extension(const extTurbulenceFX *Self, bool IncludeProfile = true)
 {
    if ((Self->Type IS TB::BILLOW) or (Self->Type IS TB::RIDGED)) return "Type";
+   if (Self->Flags != TBF::NIL) return "Flags";
    if (Self->Persistence != 0.5) return "Persistence";
    if (Self->Lacunarity != 2.0) return "Lacunarity";
    if (Self->Normalise) return "Normalise";
@@ -468,37 +529,30 @@ static ERR validate_turbulence(const extTurbulenceFX *Self)
 {
    kt::Log log("TurbulenceFX");
 
-   if (turbulence_compliance(Self) != VSC::NONE) {
-      if (auto field = turbulence_extension(Self)) {
-         log.warning("#%d: The %s extension is not permitted under SVG compliance.", Self->UID, field);
-         return ERR::InvalidValue;
-      }
-   }
-
    const bool periodic = (Self->PeriodX > 0) or (Self->PeriodY > 0);
    if (Self->Stitch and periodic) {
-      log.warning("#%d: Stitch cannot be combined with PeriodX or PeriodY.", Self->UID);
+      log.warning("Stitch cannot be combined with PeriodX or PeriodY.");
       return ERR::InvalidValue;
    }
 
    if (std::fmod(Self->Angle, 360.0) != 0) {
       if (Self->Stitch) {
-         log.warning("#%d: A stitched noise domain cannot be rotated.", Self->UID);
+         log.warning("A stitched noise domain cannot be rotated.");
          return ERR::InvalidValue;
       }
       if (((Self->PeriodX > 0) and (Self->FX IS 0)) or ((Self->PeriodY > 0) and (Self->FY IS 0))) {
-         log.warning("#%d: A rotated periodic axis requires a positive frequency.", Self->UID);
+         log.warning("A rotated periodic axis requires a positive frequency.");
          return ERR::InvalidValue;
       }
    }
 
    if (Self->Stitch and (Self->Octaves > 1) and (Self->Lacunarity != std::trunc(Self->Lacunarity))) {
-      log.warning("#%d: Stitching several octaves requires an integer Lacunarity.", Self->UID);
+      log.warning("Stitching several octaves requires an integer Lacunarity.");
       return ERR::InvalidValue;
    }
 
    if ((Self->PhasePeriod > 0) and (Self->Octaves > 1) and (Self->Lacunarity != std::trunc(Self->Lacunarity))) {
-      log.warning("#%d: A PhasePeriod with several octaves requires an integer Lacunarity.", Self->UID);
+      log.warning("A PhasePeriod with several octaves requires an integer Lacunarity.");
       return ERR::InvalidValue;
    }
 
@@ -587,8 +641,7 @@ static ERR build_periodic_octaves(const extTurbulenceFX *Self, double FX, double
 -ACTION-
 Draw: Render the effect to the target bitmap.
 
-Draw fails with `ERR::InvalidValue` if an extension field is in use while the resolved #Compliance is `SVG1` or
-`SVG2`, if #Stitch is combined with #PeriodX or #PeriodY, or if #Stitch is combined with an #Angle that is not a
+Draw fails if #Stitch is combined with #PeriodX or #PeriodY, or if #Stitch is combined with an #Angle that is not a
 multiple of 360.  A rotated periodic axis requires a positive frequency.  Several octaves with #Stitch or
 #PhasePeriod require an integer #Lacunarity.  Draw logs a warning for an invalid combination.  It returns
 `ERR::OutOfRange` if the sample coordinates, #Phase, or a lattice period at the finest octave exceed the
@@ -650,12 +703,16 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    const double angle = std::fmod(Self->Angle, 360.0);
    if ((not std::isfinite(domain_x)) or (not std::isfinite(domain_y))) return ERR::InvalidValue;
 
+   // A blended tile samples the unwrapped and rotated lattice, so only the other periodic mode wraps the lattice.
+
    const bool periodic = (Self->PeriodX > 0) or (Self->PeriodY > 0);
+   const bool blend = periodic and ((Self->Flags & TBF::BLEND) != TBF::NIL);
+   const bool wrapped = periodic and (not blend);
    const bool has_domain = (domain_x != 0) or (domain_y != 0) or (angle != 0);
    agg::trans_affine domain;
    if (has_domain) {
       domain.translate(-domain_x, -domain_y);
-      if ((not periodic) and (angle != 0)) domain.rotate(-angle * agg::pi / 180.0);
+      if ((not wrapped) and (angle != 0)) domain.rotate(-angle * agg::pi / 180.0);
    }
 
    const bool mapped = not planned_filter_params(Self).empty();
@@ -704,9 +761,10 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    // Whole-number periods on an unrotated domain with an integer lacunarity scale the base lattice exactly, so they
    // keep the original octave loop.  Otherwise each octave rounds its own period to whole cells.
 
-   auto period = periodic_lattice::axis(int64_t(Self->PeriodX), int64_t(Self->PeriodY));
+   auto period = wrapped ? periodic_lattice::axis(int64_t(Self->PeriodX), int64_t(Self->PeriodY)) :
+      periodic_lattice { };
    std::vector<extTurbulenceFX::periodic_octave> per_octave;
-   if (periodic) {
+   if (wrapped) {
       const bool whole = (Self->PeriodX IS std::trunc(Self->PeriodX)) and
          (Self->PeriodY IS std::trunc(Self->PeriodY)) and ((octaves <= 1) or (lacunarity IS std::trunc(lacunarity)));
       if ((angle != 0) or (not whole)) {
@@ -719,11 +777,62 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
       return Extent * std::abs(Frequency) * finest < limit;
    };
 
-   // Measure the sampled area in domain coordinates.  Without a domain transform the corners give the same
-   // extents as the sample bounds.
+   // A blended tile repeats every PeriodX / FX by PeriodY / FY primitive units, measured from the origin.  An axis
+   // without a period or frequency is not blended.  Each octave crossfades over BLEND_BAND_CELLS of its own cells,
+   // measured along the image axis as the half-width of a rotated cell, and at most over the whole tile.
 
-   const std::pair<double, double> corners[] = { { samples.left, samples.top }, { samples.right, samples.top },
-      { samples.left, samples.bottom }, { samples.right, samples.bottom } };
+   extTurbulenceFX::blend_tile tile;
+   if (blend) {
+      if ((Self->PeriodX > 0) and (fx > 0)) tile.TileX = Self->PeriodX / fx;
+      if ((Self->PeriodY > 0) and (fy > 0)) tile.TileY = Self->PeriodY / fy;
+      if ((not std::isfinite(tile.TileX)) or (not std::isfinite(tile.TileY))) return ERR::OutOfRange;
+
+      // Quarter turns use exact cosines, so that an axis without frequency does not leak into the other.
+
+      const double radians = angle * agg::pi / 180.0;
+      const bool quarter = std::fmod(angle, 90.0) IS 0;
+      const double cosine = quarter ? std::round(std::cos(radians)) : std::cos(radians);
+      const double sine = quarter ? std::round(std::sin(radians)) : std::sin(radians);
+
+      // The domain shift of one tile is its rotation into the domain, which turns by -Angle.
+
+      tile.ShiftXX = tile.TileX * cosine;
+      tile.ShiftXY = -tile.TileX * sine;
+      tile.ShiftYX = tile.TileY * sine;
+      tile.ShiftYY = tile.TileY * cosine;
+
+      auto cell_extent = [](double Cosine, double Frequency) {
+         if (Cosine IS 0) return 0.0;
+         return (Frequency > 0) ? Cosine / Frequency : std::numeric_limits<double>::infinity();
+      };
+      const double half_x = std::hypot(cell_extent(cosine, fx), cell_extent(sine, fy));
+      const double half_y = std::hypot(cell_extent(sine, fx), cell_extent(cosine, fy));
+
+      tile.BandX.resize(octaves);
+      tile.BandY.resize(octaves);
+      double scale = 1.0;
+      for (int n=0; n < octaves; n++, scale *= lacunarity) {
+         tile.BandX[n] = std::min(tile.TileX, BLEND_BAND_CELLS * half_x / scale);
+         tile.BandY[n] = std::min(tile.TileY, BLEND_BAND_CELLS * half_y / scale);
+      }
+   }
+
+   // Measure the sampled area in domain coordinates.  Without a domain transform the corners give the same
+   // extents as the sample bounds.  A blended axis samples within one tile either side of the origin.
+
+   double sample_left = samples.left, sample_top = samples.top;
+   double sample_right = samples.right, sample_bottom = samples.bottom;
+   if (tile.TileX > 0) {
+      sample_left = domain_x - tile.TileX;
+      sample_right = domain_x + tile.TileX;
+   }
+   if (tile.TileY > 0) {
+      sample_top = domain_y - tile.TileY;
+      sample_bottom = domain_y + tile.TileY;
+   }
+
+   const std::pair<double, double> corners[] = { { sample_left, sample_top }, { sample_right, sample_top },
+      { sample_left, sample_bottom }, { sample_right, sample_bottom } };
    double extent_x = 0, extent_y = 0;
    for (auto [x, y] : corners) {
       if (has_domain) domain.transform(&x, &y);
@@ -798,6 +907,19 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    const int origin_px = render.VectorClip.left;
    const int origin_py = render.VectorClip.top;
    const extTurbulenceFX::periodic_octave *octave_lattices = per_octave.empty() ? nullptr : per_octave.data();
+   const extTurbulenceFX::blend_tile *blend_data = blend ? &tile : nullptr;
+
+   // Returns the position of Coord within a blended tile of size Tile that starts at Origin.  A remainder keeps
+   // the position bounded even when the number of tiles between Coord and Origin exceeds the range of a double.
+
+   auto tile_position = [](double Coord, double Origin, double Tile) {
+      const double local = Coord - Origin;
+      if ((local >= 0) and (local < Tile)) return local;
+      if (not std::isfinite(local)) return 0.0;
+      const double remainder = std::fmod(local, Tile);
+      const double position = (remainder < 0) ? remainder + Tile : remainder;
+      return (position < Tile) ? position : 0.0;
+   };
 
    auto draw_rows = [&]<bool Shaped>(int Start, int End) {
       auto render = [&](auto WritePixel) {
@@ -809,6 +931,18 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
                map_filter_pixel_centre(sampling, x, y, px, py);
                const bool covered = (px >= region.left) and (px < region.right) and
                   (py >= region.top) and (py < region.bottom);
+
+               // A blended tile samples the copy of the pixel in the tile at the origin.
+
+               double local_x = 0, local_y = 0;
+               if (tile.TileX > 0) {
+                  local_x = tile_position(px, domain_x, tile.TileX);
+                  px = domain_x + local_x;
+               }
+               if (tile.TileY > 0) {
+                  local_y = tile_position(py, domain_y, tile.TileY);
+                  py = domain_y + local_y;
+               }
 
                if (has_domain) domain.transform(&px, &py);
 
@@ -839,7 +973,7 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
 
                auto sum = [&](uint8_t Channel) {
                   if (pixel_animated) {
-                     if (periodic) {
+                     if (wrapped) {
                         return Self->noise_sum<true, true, Shaped>(Channel, px, py, fx, fy, 0, 0, 0, 0,
                            period, pixel_phase, phase_period, pixel_persistence,
                            pixel_lacunarity, octave_curve, sx, sy, octave_lattices);
@@ -847,16 +981,17 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
 
                      return Self->noise_sum<false, true, Shaped>(Channel, px, py, fx, fy, stitch_width, stitch_height,
                         wrap_x, wrap_y, {}, pixel_phase, phase_period, pixel_persistence, pixel_lacunarity,
-                        octave_curve, sx, sy);
+                        octave_curve, sx, sy, nullptr, blend_data, local_x, local_y);
                   }
 
-                  if (periodic) {
+                  if (wrapped) {
                      return Self->noise_sum<true, false, Shaped>(Channel, px, py, fx, fy, 0, 0, 0, 0,
                         period, 0, 0, pixel_persistence, pixel_lacunarity, octave_curve, sx, sy, octave_lattices);
                   }
 
                   return Self->noise_sum<false, false, Shaped>(Channel, px, py, fx, fy, stitch_width, stitch_height,
-                     wrap_x, wrap_y, {}, 0, 0, pixel_persistence, pixel_lacunarity, octave_curve, sx, sy);
+                     wrap_x, wrap_y, {}, 0, 0, pixel_persistence, pixel_lacunarity, octave_curve, sx, sy, nullptr,
+                     blend_data, local_x, local_y);
                };
 
                WritePixel(x, y, covered, sum, pixel_mapping);
@@ -969,25 +1104,15 @@ static void build_turbulence_lattice(extTurbulenceFX *Self)
 
 static ERR TURBULENCEFX_Init(extTurbulenceFX *Self)
 {
-   kt::Log log;
-
-   if (svg_compliance(Self->Compliance)) {
-      if (auto field = turbulence_extension(Self)) {
-         log.warning("The %s extension is not permitted under SVG compliance.", field);
-         return ERR::InvalidValue;
-      }
-   }
-
    build_turbulence_lattice(Self);
    return ERR::Okay;
 }
 
 //********************************************************************************************************************
-// Writes an extension field.  Once initialised with an explicit SVG compliance, only the default value is accepted.
+// Writes an extension field.
 
 template <class T> static ERR update_extension(extTurbulenceFX *Self, T &Field, T Value, T Default)
 {
-   if ((Value != Default) and Self->initialised() and svg_compliance(Self->Compliance)) return ERR::NoSupport;
    if (Field != Value) {
       Field = Value;
       effect_modified(Self);
@@ -1001,7 +1126,6 @@ template <class T> static ERR update_extension(extTurbulenceFX *Self, T &Field, 
 static ERR update_origin(extTurbulenceFX *Self, Unit &Field, const Unit &Value)
 {
    if (not std::isfinite(Value.Value)) return ERR::InvalidValue;
-   if ((Value.Value != 0) and Self->initialised() and svg_compliance(Self->Compliance)) return ERR::NoSupport;
    if ((Field.Value != Value.Value) or (Field.scaled() != Value.scaled())) {
       Field = Unit(Value.Value, Value.scaled() ? FD_SCALED : 0);
       effect_modified(Self);
@@ -1015,8 +1139,7 @@ static ERR update_origin(extTurbulenceFX *Self, Unit &Field, const Unit &Value)
 Amplitude: Scales the mapped noise value.
 
 The noise value is mapped to the range [0, 1] as described for #Type, multiplied by Amplitude and then added to
-#Offset.  The result is clamped to [0, 1] for output.  The value must be finite and defaults to 1.  This is a Kōtuku
-extension; see #Compliance.
+#Offset.  The result is clamped to [0, 1] for output.  The value must be finite and defaults to 1.
 
 *********************************************************************************************************************/
 
@@ -1033,11 +1156,11 @@ Angle: Rotates the noise domain clockwise about its origin, in degrees.
 
 The rotation is applied about the point given by #OriginX and #OriginY.  The value must be finite and defaults to 0.
 With #PeriodX or #PeriodY, the rotation and stretch of each octave snap to an integer lattice to preserve the repeat
-distances.  Small changes in Angle can select the same lattice, especially at short periods and in the first octave.
-#Stitch requires a multiple of 360 degrees.
+distances, unless #Flags includes `BLEND`.  Small changes in Angle can select the same lattice, especially at short
+periods and in the first octave.  #Stitch requires a multiple of 360 degrees.
 
 If @VectorFilter.PrimitiveUnits is `BOUNDING_BOX`, the rotation applies in bounding-box units and therefore appears
-skewed for a bounding box that is not square.  This is a Kōtuku extension; see #Compliance.
+skewed for a bounding box that is not square.
 
 *********************************************************************************************************************/
 
@@ -1059,13 +1182,12 @@ from the matplotlib and seaborn projects are supported: `cmap:crest`, `cmap:flar
 
 Setting a colourmap replaces custom #Stops.  Set an empty string to clear the ramp and restore the four independent
 noise channels.  Ramp colours are drawn as authored in either colour space.  `HEIGHT` output ignores the ramp.
-Unknown names fail with `ERR::NotFound`.  This is a Kōtuku extension; see #Compliance.
+Unknown names fail with `ERR::NotFound`.
 
 *********************************************************************************************************************/
 
 static ERR TURBULENCEFX_SET_ColourMap(extTurbulenceFX *Self, const std::string_view &Value)
 {
-   if ((not Value.empty()) and Self->initialised() and svg_compliance(Self->Compliance)) return ERR::NoSupport;
    if (auto error = set_colour_ramp_map(*Self, Value); error != ERR::Okay) return error;
    effect_modified(Self);
    return ERR::Okay;
@@ -1074,41 +1196,45 @@ static ERR TURBULENCEFX_SET_ColourMap(extTurbulenceFX *Self, const std::string_v
 /*********************************************************************************************************************
 
 -FIELD-
-Compliance: Declares whether SVG restrictions apply to the effect.
+Compliance: Limits rendering capabilities to SVG subsets.
 Lookup: FXC
 
 The default, `INHERIT`, uses the @VectorScene.Compliance of the scene that owns the filter, or `NONE` if there is
 no scene.  An explicit value always overrides the scene.
 
 The extension fields are #Persistence, #Lacunarity, #Normalise, #Amplitude, #Offset, #OriginX, #OriginY, #Angle,
-#PeriodX, #PeriodY, #Phase, #PhasePeriod, #ColourMap, #Stops, #OctaveProfile and the `BILLOW` and `RIDGED` values
-of #Type.  When the
-compliance is `SVG1` or `SVG2`, each extension field must remain at its default:
-
-<list type="bullet">
-<li>Initialisation fails with `ERR::InvalidValue` if the compliance is set explicitly and an extension field is in
-use.</li>
-<li>After initialisation, writing a value other than the default to an extension field returns `ERR::NoSupport`.
-Writing the default is always permitted.</li>
-<li>Setting `SVG1` or `SVG2` after initialisation returns `ERR::InvalidState` while an extension field is in use.</li>
-<li>If the compliance is inherited from an SVG scene and an extension field is in use, `Draw` logs a warning and fails
-with `ERR::InvalidValue`.</li>
-</list>
-
-`SVG1` and `SVG2` currently apply the same restrictions.
+#PeriodX, #PeriodY, #Phase, #PhasePeriod, #ColourMap, #Stops, #OctaveProfile, #Flags, and the `BILLOW` and `RIDGED`
+values of #Type.
 
 *********************************************************************************************************************/
 
 static ERR TURBULENCEFX_SET_Compliance(extTurbulenceFX *Self, FXC Value)
 {
-   if ((Value < FXC::INHERIT) or (Value > FXC::SVG2)) return ERR::OutOfRange;
-   if (Self->initialised() and svg_compliance(Value) and turbulence_extension(Self)) return ERR::InvalidState;
    if (Self->Compliance != Value) {
       Self->Compliance = Value;
       if (Self->Filter) Self->Filter->GraphRevision++;
       effect_modified(Self);
    }
    return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Flags: Selects optional rendering behaviour.
+Lookup: TBF
+
+Defaults to `NIL`.  With `BLEND`, each octave keeps its requested frequencies and #Angle.  It crossfades the raw
+noise with copies one tile away over the last 2.75 cells measured along each periodic axis, or over the whole tile
+if shorter.  The crossfade uses a smootherstep weight and is applied before #Type or #OctaveProfile shapes the
+noise.  Contrast drops by up to half where both axes blend equally.  An axis needs a period set by #PeriodX or
+#PeriodY to blend.
+
+*********************************************************************************************************************/
+
+static ERR TURBULENCEFX_SET_Flags(extTurbulenceFX *Self, TBF Value)
+{
+   return update_effect(Self, Self->Flags, Value);
 }
 
 /*********************************************************************************************************************
@@ -1154,7 +1280,7 @@ Range: [1,8]
 Each octave samples the noise Lacunarity times more finely than the previous one.  The value must lie in the range
 [1, 8] and defaults to 2, the fixed multiplier of SVG.  If #Stitch is enabled and there is more than one octave, the
 value must be an integer, otherwise `Draw` fails with `ERR::InvalidValue`.  With #PeriodX or #PeriodY, a fractional
-value is accepted because each octave rounds its own period.  This is a Kōtuku extension; see #Compliance.
+value is accepted because each octave rounds its own period.
 
 Bind a parameter map with @FilterEffect.SetKey() to vary this multiplier per pixel in extended mode with two or
 more octaves.  This map is ignored when #Stitch or any lattice period is active.
@@ -1175,8 +1301,7 @@ Normalise: Divides the octave sum by its total weight.
 
 If `TRUE`, the sum of the octaves is divided by the sum of their weights, `Persistence^0 + ... +
 Persistence^(Octaves-1)`, before it is mapped.  This keeps several octaves within the range of a single octave, so
-that changing #Octaves or #Persistence does not change the overall contrast.  Defaults to `FALSE`.  This is a Kōtuku
-extension; see #Compliance.
+that changing #Octaves or #Persistence does not change the overall contrast.  Defaults to `FALSE`.
 
 *********************************************************************************************************************/
 
@@ -1198,7 +1323,7 @@ OctaveProfile: Defines the response curve applied to each noise octave before su
 Assign an expression, preset, or `#name` reference to a @FilterCurve owned by this filter.  Reading returns the
 canonical expression.  The curve receives the signed Perlin sample mapped to the range 0 to 1.  Its output is
 centred on zero for `NOISE` and `BILLOW` and used directly for `TURBULENCE` and `RIDGED`.  Clear the field with an
-empty string to restore the default shaping for #Type.  The effect and its scene both require `NONE` compliance.
+empty string to restore the default shaping for #Type.
 
 -FIELD-
 Octaves: The numOctaves parameter for the noise function.
@@ -1220,7 +1345,7 @@ static ERR TURBULENCEFX_SET_Octaves(extTurbulenceFX *Self, int Value)
 -FIELD-
 Offset: Adds to the scaled noise value.
 
-See #Amplitude.  The value must be finite and defaults to 0.  This is a Kōtuku extension; see #Compliance.
+See #Amplitude.  The value must be finite and defaults to 0.
 
 *********************************************************************************************************************/
 
@@ -1240,7 +1365,6 @@ rotates the domain about the origin, and #PeriodX and #PeriodY measure their rep
 
 The origin is expressed in primitive units and is measured from primitive-unit (0, 0), which is also the origin of SVG
 `feTurbulence`.  A percentage refers to the width of the filter region.  The value must be finite and defaults to 0.
-This is a Kōtuku extension; see #Compliance.
 
 *********************************************************************************************************************/
 
@@ -1255,7 +1379,6 @@ static ERR TURBULENCEFX_SET_OriginX(extTurbulenceFX *Self, Unit &Value)
 OriginY: The vertical origin of the noise domain.
 
 A percentage refers to the height of the filter region.  The value must be finite and defaults to 0.  See #OriginX.
-This is a Kōtuku extension; see #Compliance.
 
 *********************************************************************************************************************/
 
@@ -1282,9 +1405,10 @@ rounds the cells it spans along its tile side in the same way.  With any other #
 snaps to whole cells while preserving the axis-aligned repeat distances, and each periodic axis keeps at least one
 cell.  Finer octaves therefore follow the requested angle and stretch more closely than the first.
 
+With `BLEND` in #Flags, the noise crossfades at the tile edges while retaining the requested lattice frequencies.
+
 The value must lie in the range [0, 1048576], and 0, the default, disables horizontal repetition.  A period is
-incompatible with #Stitch, and a rotated horizontal period requires positive #FX.  This is a Kōtuku extension; see
-#Compliance.
+incompatible with #Stitch, and a rotated horizontal period requires positive #FX.
 
 *********************************************************************************************************************/
 
@@ -1302,7 +1426,7 @@ PeriodY: Repeats the noise vertically after this number of lattice cells.
 Range: [0,1048576]
 
 The value may be fractional and must lie in the range [0, 1048576], and 0, the default, disables vertical repetition.
-Each octave rounds its own period as described for #PeriodX.  This is a Kōtuku extension; see #Compliance.
+Each octave rounds its own period as described for #PeriodX.
 
 *********************************************************************************************************************/
 
@@ -1323,8 +1447,7 @@ gradually makes the pattern evolve smoothly, and a change of about one cell give
 moves #Lacunarity`^k` times faster, so fine detail changes faster than coarse detail.
 
 A Phase of 0, the default, reproduces the noise exactly as drawn without animation.  Other values cost about twice as
-much to draw.  The noise does not repeat unless #PhasePeriod is set.  The value must be finite.  This is a Kōtuku
-extension; see #Compliance.
+much to draw.  The noise does not repeat unless #PhasePeriod is set.
 
 *********************************************************************************************************************/
 
@@ -1345,9 +1468,8 @@ from 0 to PhasePeriod loops without a seam.  Octave `k` repeats after `PhasePeri
 lattice.  Small periods give short loops with less variety: a period of 1 returns to its starting pattern after a
 single cell.
 
-The value must lie in the range [0, 1048576], and 0, the default, disables looping.  A period with several octaves
-requires an integer #Lacunarity; `Draw` fails with `ERR::InvalidValue` otherwise.  This is a Kōtuku extension; see
-#Compliance.
+A value of 0 disables looping.  A period with several octaves requires an integer #Lacunarity; `Draw` fails with
+`ERR::InvalidValue` otherwise.
 
 *********************************************************************************************************************/
 
@@ -1364,8 +1486,7 @@ Persistence: The weight of each octave relative to the previous one.
 Range: [0,1]
 
 Octave `k` is weighted by `Persistence^k`.  The value must lie in the range [0, 1] and defaults to 0.5, the fixed
-weight of SVG.  Lower values give smoother results, and a value of 0 leaves the first octave only.  This is a Kōtuku
-extension; see #Compliance.
+weight of SVG.  Lower values give smoother results, and a value of 0 leaves the first octave only.
 
 *********************************************************************************************************************/
 
@@ -1433,14 +1554,12 @@ are required, or the setter fails with `ERR::InvalidValue`.  A ramp from opaque 
 as greyscale.
 
 Setting stops replaces any named #ColourMap.  Set an empty array to clear the ramp and restore the four independent
-noise channels.  Ramp colours are drawn as authored in either colour space.  `HEIGHT` output ignores the ramp.  This is
-a Kōtuku extension; see #Compliance.
+noise channels.  Ramp colours are drawn as authored in either colour space.  `HEIGHT` output ignores the ramp.
 
 *********************************************************************************************************************/
 
 static ERR TURBULENCEFX_SET_Stops(extTurbulenceFX *Self, std::span<const GradientStop> &Value)
 {
-   if ((not Value.empty()) and Self->initialised() and svg_compliance(Self->Compliance)) return ERR::NoSupport;
    if (auto error = set_colour_ramp_stops(*Self, Value); error != ERR::Okay) return error;
    effect_modified(Self);
    return ERR::Okay;
@@ -1453,31 +1572,13 @@ Type: Selects the function that combines the octaves of noise.
 Lookup: TB
 
 Each octave `k` samples gradient noise `n` at #Lacunarity`^k` times the base frequency and weights it by
-#Persistence`^k`.  The weighted terms are summed and the sum is mapped to the range [0, 1]:
-
-<types type="Type">
-<type name="TURBULENCE">The term is `abs(n)` and the sum is used directly.  This is the default.</type>
-<type name="NOISE">The term is `n` and the sum `s` is mapped to `(s + 1) / 2`.</type>
-<type name="BILLOW">The term is `2 * sqrt(2) * abs(n) - 1` and the sum `s` is mapped to `(s + 1) / 2`.  The rounded
-lobes resemble cumulus cloud.</type>
-<type name="RIDGED">The term is `(1 - sqrt(2) * abs(n))^2`, multiplied by twice the previous octave's term clamped to
-[0, 1].  The sum is used directly.  The sharp crests resemble mountain ridges or veins.</type>
-</types>
-
-`BILLOW` and `RIDGED` are Kōtuku extensions that are not available under SVG #Compliance.
+#Persistence`^k`.  The weighted terms are summed and the sum is mapped to the range [0, 1].
 
 *********************************************************************************************************************/
 
 static ERR TURBULENCEFX_SET_Type(extTurbulenceFX *Self, TB Value)
 {
-   if ((Value != TB::NOISE) and (Value != TB::TURBULENCE) and (Value != TB::BILLOW) and (Value != TB::RIDGED)) {
-      return ERR::InvalidValue;
-   }
-   if (Self->initialised() and svg_compliance(Self->Compliance) and
-       ((Value IS TB::BILLOW) or (Value IS TB::RIDGED))) return ERR::NoSupport;
-   Self->Type = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->Type, Value);
 }
 
 /*********************************************************************************************************************
@@ -1554,6 +1655,7 @@ ERR turbulence_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
    static constexpr std::string_view types[] = { "turbulence", "fractalNoise", "billow", "ridged" };
    if (Effect.Type != TB::TURBULENCE) Element.attribute("type", types[int(Effect.Type)]);
+   if ((Effect.Flags & TBF::BLEND) != TBF::NIL) Element.attribute("blend", "true");
 
    if (Effect.Persistence != 0.5) Element.attribute("persistence", Effect.Persistence);
    if (Effect.Lacunarity != 2.0) Element.attribute("lacunarity", Effect.Lacunarity);
@@ -1606,9 +1708,11 @@ static const FieldArray clTurbulenceFXFields[] = {
    { "PeriodX",       FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_PeriodX },
    { "PeriodY",       FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_PeriodY },
    { "Phase",         FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_Phase },
+   { "Flags",         FDF_INTFLAGS|FDF_RW, nullptr, TURBULENCEFX_SET_Flags, &clTurbulenceFXTBF },
+   // Virtual fields
    { "OctaveProfile", FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, TURBULENCEFX_Profile::get_expression, TURBULENCEFX_Profile::set_expression },
    { "OctaveCurve",   FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, TURBULENCEFX_Profile::get_curve, TURBULENCEFX_Profile::set_curve, CLASSID::FILTERCURVE },
-   { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE,      FILTEREFFECT_GET_XMLDef },
+   { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
 

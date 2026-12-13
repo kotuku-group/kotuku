@@ -15,7 +15,7 @@
     <description>
 <p>This filter effect creates an image using the Perlin turbulence function. It allows the synthesis of artificial textures like clouds or marble.  For a detailed description the of the Perlin turbulence function, see &quot;Texturing and Modeling&quot;, Ebert et al, AP Professional, 1994. The resulting image will fill the entire filter primitive subregion for this filter primitive.</p>
 <p>It is possible to create bandwidth-limited noise by synthesizing only one octave.</p>
-<p>The effect implements the SVG <code>feTurbulence</code> primitive.  Kōtuku extends it with control over the octave stack (<fl>Persistence</fl>, <fl>Lacunarity</fl> and <fl>Normalise</fl>), the mapping of the result (<fl>Amplitude</fl> and <fl>Offset</fl>), the noise domain (<fl>OriginX</fl>, <fl>OriginY</fl> and <fl>Angle</fl>), seamless repetition (<fl>PeriodX</fl> and <fl>PeriodY</fl>), animation (<fl>Phase</fl> and <fl>PhasePeriod</fl>), colour ramps (<fl>ColourMap</fl> and <fl>Stops</fl>) and two further <fl>Type</fl> functions, <code>BILLOW</code> and <code>RIDGED</code>.  Each extension field defaults to the value that reproduces SVG output exactly.  <fl>Persistence</fl> and <fl>Phase</fl> can also be varied per pixel through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.  The <fl>Compliance</fl> field declares whether the extensions are permitted.</p>
+<p>The effect implements the SVG <code>feTurbulence</code> primitive.  Kōtuku extends it with control over the octave stack (<fl>Persistence</fl>, <fl>Lacunarity</fl> and <fl>Normalise</fl>), the mapping of the result (<fl>Amplitude</fl> and <fl>Offset</fl>), the noise domain (<fl>OriginX</fl>, <fl>OriginY</fl> and <fl>Angle</fl>), seamless repetition (<fl>PeriodX</fl> and <fl>PeriodY</fl>, optionally blended at the tile edges with the <code>BLEND</code> flag of <fl>Flags</fl>), animation (<fl>Phase</fl> and <fl>PhasePeriod</fl>), colour ramps (<fl>ColourMap</fl> and <fl>Stops</fl>) and two further <fl>Type</fl> functions, <code>BILLOW</code> and <code>RIDGED</code>.  Each extension field defaults to the value that reproduces SVG output exactly.  <fl>Persistence</fl> and <fl>Phase</fl> can also be varied per pixel through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.</p>
 <p>The following order is used for applying the pseudo random numbers.  An initial seed value is computed based on <fl>Seed</fl>.  Then the implementation computes the lattice points for R, then continues getting additional pseudo random numbers relative to the last generated pseudo random number and computes the lattice points for G, and so on for B and A.</p></description>
     <source>
       <file path="classes/">filter_turbulence.cpp</file>
@@ -35,7 +35,7 @@
         <param type="INT" name="Height">The height of the region to be drawn.</param>
       </input>
       <description>
-<p>Draw fails with <code>ERR::InvalidValue</code> if an extension field is in use while the resolved <fl>Compliance</fl> is <code>SVG1</code> or <code>SVG2</code>, if <fl>Stitch</fl> is combined with <fl>PeriodX</fl> or <fl>PeriodY</fl>, or if <fl>Stitch</fl> is combined with an <fl>Angle</fl> that is not a multiple of 360.  A rotated periodic axis requires a positive frequency.  Several octaves with <fl>Stitch</fl> or <fl>PhasePeriod</fl> require an integer <fl>Lacunarity</fl>.  Draw logs a warning for an invalid combination.  It returns <code>ERR::OutOfRange</code> if the sample coordinates, <fl>Phase</fl>, or a lattice period at the finest octave exceed the representable range.</p>
+<p>Draw fails if <fl>Stitch</fl> is combined with <fl>PeriodX</fl> or <fl>PeriodY</fl>, or if <fl>Stitch</fl> is combined with an <fl>Angle</fl> that is not a multiple of 360.  A rotated periodic axis requires a positive frequency.  Several octaves with <fl>Stitch</fl> or <fl>PhasePeriod</fl> require an integer <fl>Lacunarity</fl>.  Draw logs a warning for an invalid combination.  It returns <code>ERR::OutOfRange</code> if the sample coordinates, <fl>Phase</fl>, or a lattice period at the finest octave exceed the representable range.</p>
       </description>
     </action>
 
@@ -48,7 +48,7 @@
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>The noise value is mapped to the range [0, 1] as described for <fl>Type</fl>, multiplied by Amplitude and then added to <fl>Offset</fl>.  The result is clamped to [0, 1] for output.  The value must be finite and defaults to 1.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>The noise value is mapped to the range [0, 1] as described for <fl>Type</fl>, multiplied by Amplitude and then added to <fl>Offset</fl>.  The result is clamped to [0, 1] for output.  The value must be finite and defaults to 1.</p>
       </description>
     </field>
 
@@ -58,8 +58,8 @@
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>The rotation is applied about the point given by <fl>OriginX</fl> and <fl>OriginY</fl>.  The value must be finite and defaults to 0. With <fl>PeriodX</fl> or <fl>PeriodY</fl>, the rotation and stretch of each octave snap to an integer lattice to preserve the repeat distances.  Small changes in Angle can select the same lattice, especially at short periods and in the first octave. <fl>Stitch</fl> requires a multiple of 360 degrees.</p>
-<p>If <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class> is <code>BOUNDING_BOX</code>, the rotation applies in bounding-box units and therefore appears skewed for a bounding box that is not square.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>The rotation is applied about the point given by <fl>OriginX</fl> and <fl>OriginY</fl>.  The value must be finite and defaults to 0. With <fl>PeriodX</fl> or <fl>PeriodY</fl>, the rotation and stretch of each octave snap to an integer lattice to preserve the repeat distances, unless <fl>Flags</fl> includes <code>BLEND</code>.  Small changes in Angle can select the same lattice, especially at short periods and in the first octave.  <fl>Stitch</fl> requires a multiple of 360 degrees.</p>
+<p>If <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class> is <code>BOUNDING_BOX</code>, the rotation applies in bounding-box units and therefore appears skewed for a bounding box that is not square.</p>
       </description>
     </field>
 
@@ -70,28 +70,18 @@
       <type>STRING</type>
       <description>
 <p>The noise value of each sample is computed from the alpha lattice, as for <code>HEIGHT</code> output, and clamped to [0, 1].  It then selects a colour from the named colourmap, from the first colour at 0 to the last at 1.  The following colourmaps from the matplotlib and seaborn projects are supported: <code>cmap:crest</code>, <code>cmap:flare</code>, <code>cmap:icefire</code>, <code>cmap:inferno</code>, <code>cmap:magma</code>, <code>cmap:mako</code>, <code>cmap:plasma</code>, <code>cmap:rocket</code>, <code>cmap:viridis</code>.</p>
-<p>Setting a colourmap replaces custom <fl>Stops</fl>.  Set an empty string to clear the ramp and restore the four independent noise channels.  Ramp colours are drawn as authored in either colour space.  <code>HEIGHT</code> output ignores the ramp. Unknown names fail with <code>ERR::NotFound</code>.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>Setting a colourmap replaces custom <fl>Stops</fl>.  Set an empty string to clear the ramp and restore the four independent noise channels.  Ramp colours are drawn as authored in either colour space.  <code>HEIGHT</code> output ignores the ramp. Unknown names fail with <code>ERR::NotFound</code>.</p>
       </description>
     </field>
 
     <field>
       <name>Compliance</name>
-      <comment>Declares whether SVG restrictions apply to the effect.</comment>
+      <comment>Limits rendering capabilities to SVG subsets.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="FXC">FXC</type>
       <description>
 <p>The default, <code>INHERIT</code>, uses the <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> of the scene that owns the filter, or <code>NONE</code> if there is no scene.  An explicit value always overrides the scene.</p>
-<p>The extension fields are <fl>Persistence</fl>, <fl>Lacunarity</fl>, <fl>Normalise</fl>, <fl>Amplitude</fl>, <fl>Offset</fl>, <fl>OriginX</fl>, <fl>OriginY</fl>, <fl>Angle</fl>, <fl>PeriodX</fl>, <fl>PeriodY</fl>, <fl>Phase</fl>, <fl>PhasePeriod</fl>, <fl>ColourMap</fl>, <fl>Stops</fl>, <fl>OctaveProfile</fl> and the <code>BILLOW</code> and <code>RIDGED</code> values of <fl>Type</fl>.  When the compliance is <code>SVG1</code> or <code>SVG2</code>, each extension field must remain at its default:</p>
-<list type="bullet">
-<li>Initialisation fails with <code>ERR::InvalidValue</code> if the compliance is set explicitly and an extension field is in
-use.</li>
-<li>After initialisation, writing a value other than the default to an extension field returns <code>ERR::NoSupport</code>.
-Writing the default is always permitted.</li>
-<li>Setting <code>SVG1</code> or <code>SVG2</code> after initialisation returns <code>ERR::InvalidState</code> while an extension field is in use.</li>
-<li>If the compliance is inherited from an SVG scene and an extension field is in use, <code>Draw</code> logs a warning and fails
-with <code>ERR::InvalidValue</code>.</li>
-</list>
-<p><code>SVG1</code> and <code>SVG2</code> currently apply the same restrictions.</p>
+<p>The extension fields are <fl>Persistence</fl>, <fl>Lacunarity</fl>, <fl>Normalise</fl>, <fl>Amplitude</fl>, <fl>Offset</fl>, <fl>OriginX</fl>, <fl>OriginY</fl>, <fl>Angle</fl>, <fl>PeriodX</fl>, <fl>PeriodY</fl>, <fl>Phase</fl>, <fl>PhasePeriod</fl>, <fl>ColourMap</fl>, <fl>Stops</fl>, <fl>OctaveProfile</fl>, <fl>Flags</fl>, and the <code>BILLOW</code> and <code>RIDGED</code> values of <fl>Type</fl>.</p>
 <types lookup="FXC"/>
       </description>
     </field>
@@ -117,13 +107,25 @@ with <code>ERR::InvalidValue</code>.</li>
     </field>
 
     <field>
+      <name>Flags</name>
+      <comment>Selects optional rendering behaviour.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="TBF">TBF</type>
+      <description>
+<p>Defaults to <code>NIL</code>.  With <code>BLEND</code>, each octave keeps its requested frequencies and <fl>Angle</fl>.  It crossfades the raw noise with copies one tile away over the last 2.75 cells measured along each periodic axis, or over the whole tile if shorter.  The crossfade uses a smootherstep weight and is applied before <fl>Type</fl> or <fl>OctaveProfile</fl> shapes the noise.  Contrast drops by up to half where both axes blend equally.  An axis needs a period set by <fl>PeriodX</fl> or <fl>PeriodY</fl> to blend.</p>
+<p>In <code>xvg:feFractalNoise</code>, the presence of the <code>blend</code> attribute sets <code>BLEND</code>.</p>
+<types lookup="TBF"/>
+      </description>
+    </field>
+
+    <field>
       <name>Lacunarity</name>
       <comment>The frequency multiplier between octaves.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <range min="1" minInclusive="1" max="8" maxInclusive="1">[1,8]</range>
       <description>
-<p>Each octave samples the noise Lacunarity times more finely than the previous one.  The value must lie in the range [1, 8] and defaults to 2, the fixed multiplier of SVG.  If <fl>Stitch</fl> is enabled and there is more than one octave, the value must be an integer, otherwise <code>Draw</code> fails with <code>ERR::InvalidValue</code>.  With <fl>PeriodX</fl> or <fl>PeriodY</fl>, a fractional value is accepted because each octave rounds its own period.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>Each octave samples the noise Lacunarity times more finely than the previous one.  The value must lie in the range [1, 8] and defaults to 2, the fixed multiplier of SVG.  If <fl>Stitch</fl> is enabled and there is more than one octave, the value must be an integer, otherwise <code>Draw</code> fails with <code>ERR::InvalidValue</code>.  With <fl>PeriodX</fl> or <fl>PeriodY</fl>, a fractional value is accepted because each octave rounds its own period.</p>
 <p>Bind a parameter map with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> to vary this multiplier per pixel in extended mode with two or more octaves.  This map is ignored when <fl>Stitch</fl> or any lattice period is active.</p>
       </description>
     </field>
@@ -134,7 +136,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
       <description>
-<p>If <code>TRUE</code>, the sum of the octaves is divided by the sum of their weights, <code>Persistence^0 + ... + Persistence^(Octaves-1)</code>, before it is mapped.  This keeps several octaves within the range of a single octave, so that changing <fl>Octaves</fl> or <fl>Persistence</fl> does not change the overall contrast.  Defaults to <code>FALSE</code>.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>If <code>TRUE</code>, the sum of the octaves is divided by the sum of their weights, <code>Persistence^0 + ... + Persistence^(Octaves-1)</code>, before it is mapped.  This keeps several octaves within the range of a single octave, so that changing <fl>Octaves</fl> or <fl>Persistence</fl> does not change the overall contrast.  Defaults to <code>FALSE</code>.</p>
       </description>
     </field>
 
@@ -154,7 +156,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <access read="G" write="S">Get/Set</access>
       <type>STRING</type>
       <description>
-<p>Assign an expression, preset, or <code>#name</code> reference to a <class name="FilterCurve">FilterCurve</class> owned by this filter.  Reading returns the canonical expression.  The curve receives the signed Perlin sample mapped to the range 0 to 1.  Its output is centred on zero for <code>NOISE</code> and <code>BILLOW</code> and used directly for <code>TURBULENCE</code> and <code>RIDGED</code>.  Clear the field with an empty string to restore the default shaping for <fl>Type</fl>.  The effect and its scene both require <code>NONE</code> compliance.</p>
+<p>Assign an expression, preset, or <code>#name</code> reference to a <class name="FilterCurve">FilterCurve</class> owned by this filter.  Reading returns the canonical expression.  The curve receives the signed Perlin sample mapped to the range 0 to 1.  Its output is centred on zero for <code>NOISE</code> and <code>BILLOW</code> and used directly for <code>TURBULENCE</code> and <code>RIDGED</code>.  Clear the field with an empty string to restore the default shaping for <fl>Type</fl>.</p>
       </description>
     </field>
 
@@ -174,7 +176,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>See <fl>Amplitude</fl>.  The value must be finite and defaults to 0.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>See <fl>Amplitude</fl>.  The value must be finite and defaults to 0.</p>
       </description>
     </field>
 
@@ -185,7 +187,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <type>UNIT</type>
       <description>
 <p>The noise is sampled relative to this point, so moving the origin translates the noise without changing it.  <fl>Angle</fl> rotates the domain about the origin, and <fl>PeriodX</fl> and <fl>PeriodY</fl> measure their repeats from it.</p>
-<p>The origin is expressed in primitive units and is measured from primitive-unit (0, 0), which is also the origin of SVG <code>feTurbulence</code>.  A percentage refers to the width of the filter region.  The value must be finite and defaults to 0. This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>The origin is expressed in primitive units and is measured from primitive-unit (0, 0), which is also the origin of SVG <code>feTurbulence</code>.  A percentage refers to the width of the filter region.  The value must be finite and defaults to 0.</p>
       </description>
     </field>
 
@@ -195,7 +197,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
       <description>
-<p>A percentage refers to the height of the filter region.  The value must be finite and defaults to 0.  See <fl>OriginX</fl>. This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>A percentage refers to the height of the filter region.  The value must be finite and defaults to 0.  See <fl>OriginX</fl>.</p>
       </description>
     </field>
 
@@ -219,7 +221,8 @@ with <code>ERR::InvalidValue</code>.</li>
       <description>
 <p>The noise repeats exactly every <code>PeriodX / FX</code> primitive units, measured from <fl>OriginX</fl>.  These distances are independent of the primitive subregion.  The period may be fractional, so the repeat distance and <fl>FX</fl> can be chosen independently.</p>
 <p>Octave <code>k</code> rounds <code>PeriodX * Lacunarity^k</code> to the nearest whole number of cells and adjusts its own frequency so that it repeats at the same distance.  Whole-number periods with an integer <fl>Lacunarity</fl> therefore scale exactly between octaves.  On an unrotated domain an octave that rounds to zero cells is constant horizontally, which keeps strongly stretched noise straight at coarse scales.  A quarter-turn <fl>Angle</fl> keeps the lattice axis-aligned, so each noise axis rounds the cells it spans along its tile side in the same way.  With any other <fl>Angle</fl>, the lattice of each octave snaps to whole cells while preserving the axis-aligned repeat distances, and each periodic axis keeps at least one cell.  Finer octaves therefore follow the requested angle and stretch more closely than the first.</p>
-<p>The value must lie in the range [0, 1048576], and 0, the default, disables horizontal repetition.  A period is incompatible with <fl>Stitch</fl>, and a rotated horizontal period requires positive <fl>FX</fl>.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>With <code>BLEND</code> in <fl>Flags</fl>, the noise crossfades at the tile edges while retaining the requested lattice frequencies.</p>
+<p>The value must lie in the range [0, 1048576], and 0, the default, disables horizontal repetition.  A period is incompatible with <fl>Stitch</fl>, and a rotated horizontal period requires positive <fl>FX</fl>.</p>
       </description>
     </field>
 
@@ -230,7 +233,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <type>DOUBLE</type>
       <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
-<p>The value may be fractional and must lie in the range [0, 1048576], and 0, the default, disables vertical repetition. Each octave rounds its own period as described for <fl>PeriodX</fl>.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>The value may be fractional and must lie in the range [0, 1048576], and 0, the default, disables vertical repetition. Each octave rounds its own period as described for <fl>PeriodX</fl>.</p>
       </description>
     </field>
 
@@ -241,7 +244,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <type>DOUBLE</type>
       <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
-<p>Octave <code>k</code> is weighted by <code>Persistence^k</code>.  The value must lie in the range [0, 1] and defaults to 0.5, the fixed weight of SVG.  Lower values give smoother results, and a value of 0 leaves the first octave only.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>Octave <code>k</code> is weighted by <code>Persistence^k</code>.  The value must lie in the range [0, 1] and defaults to 0.5, the fixed weight of SVG.  Lower values give smoother results, and a value of 0 leaves the first octave only.</p>
       </description>
     </field>
 
@@ -252,7 +255,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <type>DOUBLE</type>
       <description>
 <p>The noise is a slice of 3-D gradient noise, and Phase selects the position of the slice in lattice cells.  Changing it gradually makes the pattern evolve smoothly, and a change of about one cell gives an unrelated pattern.  Octave <code>k</code> moves <fl>Lacunarity</fl><code>^k</code> times faster, so fine detail changes faster than coarse detail.</p>
-<p>A Phase of 0, the default, reproduces the noise exactly as drawn without animation.  Other values cost about twice as much to draw.  The noise does not repeat unless <fl>PhasePeriod</fl> is set.  The value must be finite.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>A Phase of 0, the default, reproduces the noise exactly as drawn without animation.  Other values cost about twice as much to draw.  The noise does not repeat unless <fl>PhasePeriod</fl> is set.</p>
       </description>
     </field>
 
@@ -264,7 +267,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
 <p>If set, the noise at <code>Phase + PhasePeriod</code> is identical to the noise at <fl>Phase</fl>, so an animation that advances <fl>Phase</fl> from 0 to PhasePeriod loops without a seam.  Octave <code>k</code> repeats after <code>PhasePeriod * Lacunarity^k</code> cells of its own lattice.  Small periods give short loops with less variety: a period of 1 returns to its starting pattern after a single cell.</p>
-<p>The value must lie in the range [0, 1048576], and 0, the default, disables looping.  A period with several octaves requires an integer <fl>Lacunarity</fl>; <code>Draw</code> fails with <code>ERR::InvalidValue</code> otherwise.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>A value of 0 disables looping.  A period with several octaves requires an integer <fl>Lacunarity</fl>; <code>Draw</code> fails with <code>ERR::InvalidValue</code> otherwise.</p>
       </description>
     </field>
 
@@ -296,7 +299,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <type>kt::vector&lt;GradientStop&gt;</type>
       <description>
 <p>The noise value of each sample is computed from the alpha lattice, as for <code>HEIGHT</code> output, and clamped to [0, 1].  It then selects a colour from the gradient defined by the stops, including the opacity of each stop.  At least two stops are required, or the setter fails with <code>ERR::InvalidValue</code>.  A ramp from opaque black to opaque white draws the noise as greyscale.</p>
-<p>Setting stops replaces any named <fl>ColourMap</fl>.  Set an empty array to clear the ramp and restore the four independent noise channels.  Ramp colours are drawn as authored in either colour space.  <code>HEIGHT</code> output ignores the ramp.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>Setting stops replaces any named <fl>ColourMap</fl>.  Set an empty array to clear the ramp and restore the four independent noise channels.  Ramp colours are drawn as authored in either colour space.  <code>HEIGHT</code> output ignores the ramp.</p>
       </description>
     </field>
 
@@ -315,7 +318,6 @@ lobes resemble cumulus cloud.</type>
 <type name="RIDGED">The term is <code>(1 - sqrt(2) * abs(n))^2</code>, multiplied by twice the previous octave's term clamped to
 [0, 1].  The sum is used directly.  The sharp crests resemble mountain ridges or veins.</type>
 </types>
-<p><code>BILLOW</code> and <code>RIDGED</code> are Kōtuku extensions that are not available under SVG <fl>Compliance</fl>.</p>
 <types lookup="TB"/>
       </description>
     </field>
@@ -353,6 +355,10 @@ lobes resemble cumulus cloud.</type>
       <const name="NOISE">Use the fractal noise function.</const>
       <const name="RIDGED">Use a ridged multifractal, giving sharp crests.</const>
       <const name="TURBULENCE">Use the standard turbulence function.</const>
+    </constants>
+
+    <constants lookup="TBF" comment="Optional rendering flags for TurbulenceFX.">
+      <const name="BLEND">Make periodic noise seamless by crossfading each octave at its tile edges.</const>
     </constants>
 
   </types>

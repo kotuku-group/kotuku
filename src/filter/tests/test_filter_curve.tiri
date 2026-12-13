@@ -439,44 +439,6 @@ end
 
 ----------------------------------------------------------------------------------------------------------------------
 
-@Test function ProfilesRequireUnrestrictedCompliance()
-   for _, mode in array<int> { FXC_SVG1, FXC_SVG2 } do
-      local scene <close>, filter = makeScene()
-      local remap = filter.new('RemapFX', { compliance=mode })
-      local noise = filter.new('TurbulenceFX', { compliance=mode })
-      assert(remap.set('profile', 'In') is ERR_NoSupport, 'Strict RemapFX must reject profile expressions')
-      assert(remap.set('preserveColour', 1) is ERR_NoSupport, 'Strict RemapFX must reject PreserveColour')
-      assert(noise.set('octaveProfile', 'In') is ERR_NoSupport, 'Strict TurbulenceFX must reject octave profiles')
-      check noise.set('compliance', FXC_NONE)
-      noise.octaveProfile = 'In'
-      assert(noise.set('compliance', mode) is ERR_InvalidState, 'Cannot enter strict mode with an active curve')
-   end
-
-   for _, mode in array<int> { VSC_SVG1, VSC_SVG2 } do
-      local scene <close>, filter = makeScene(mode)
-      local curve <close> = obj.new('FilterCurve', { expression='In' })
-      local remap = filter.new('RemapFX', { compliance=FXC_NONE })
-      local noise = filter.new('TurbulenceFX', { compliance=FXC_NONE })
-      local gradient = filter.new('GradientMapFX', {})
-      local paving = filter.new('PavingFX', {})
-      expectNoSupport(function() remap.profileCurve = curve end)
-      expectNoSupport(function() noise.octaveCurve = curve end)
-      expectNoSupport(function() gradient.profileCurve = curve end)
-      expectNoSupport(function() paving.edgeCurve = curve end)
-   end
-
-   local scene <close>, filter = makeScene()
-   local noise = filter.new('TurbulenceFX', { octaveProfile='In' })
-   renderSamples(filter, 4)
-   scene.compliance = VSC_SVG2
-   local samples = array<float, (SIZE * SIZE * 4)>
-   assert(filter.mtEvaluate(SIZE, SIZE, nil, samples) is ERR_NoSupport, 'Strict scenes must reject cached profiles')
-   noise.octaveProfile = ''
-   renderSamples(filter, 4)
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
 @Test function CellularShapesEachOctave()
    local scene <close>, filter = makeScene()
    local cellular = filter.new('CellularFX', { cellWidth=4, cellHeight=4, octaves=3, seed=11,

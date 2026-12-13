@@ -596,11 +596,19 @@ global function enums(Prefix:str, Options:table, ...)
          end
 
          inc++
-      elseif type(va) is 'table' then -- The client provided a table of fixed values
+      elseif type(va) is 'table' then -- The client provided a table of fixed values, optionally as "value: comment"
          local sorted = { }
          for name, client_val in pairs(va) do
-            assert(type(client_val) is 'number', f'Client-provided enum values must be numeric, got {client_val}')
-            sorted.insert({ name = name, value = client_val })
+            local value:any = client_val
+            local comment:any
+            if type(client_val) is 'string' then
+               local key:any, text:any = rx_key_comment.extract(client_val)
+               key ??= client_val
+               value = tonumber(key)
+               comment = text
+            end
+            assert(type(value) is 'number', f'Client-provided enum values must be numeric, got {client_val}')
+            sorted.insert({ name = name, value = value, comment = comment })
          end
 
          sorted.sort(function(a,b)
@@ -616,7 +624,7 @@ global function enums(Prefix:str, Options:table, ...)
                out.push(f'#define {Prefix}_{v.name} {v.value}')
             end
 
-            list.insert({ name=v.name, value=v.value })
+            list.insert({ name=v.name, value=v.value, comment=v.comment })
          end
       else
          raise 'Invalid enum type for "' .. Prefix .. '", expected string, got "' .. type(va) .. '"'

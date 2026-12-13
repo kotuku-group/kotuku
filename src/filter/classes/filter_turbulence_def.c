@@ -8,6 +8,11 @@ static const struct FieldDef clTurbulenceFXTB[] = {
    { nullptr, 0 }
 };
 
+static const struct FieldDef clTurbulenceFXTBF[] = {
+   { "Blend", 0x00000001 },
+   { nullptr, 0 }
+};
+
 static const struct FieldDef clTurbulenceFXFOM[] = {
    { "Image", 0x00000000 },
    { "Height", 0x00000001 },

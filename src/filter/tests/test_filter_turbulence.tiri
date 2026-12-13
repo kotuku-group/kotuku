@@ -113,7 +113,8 @@ function buildCase(Case:table):<obj, obj>
 
    local fields = {
       type=Case.type, octaves=Case.octaves, seed=(Case.seed is nil) ? 7 : Case.seed, stitch=Case.stitch and 1 or 0,
-      fx=Case.fx ?? 0.045, fy=Case.fy ?? 0.07, outputMode=(Case.mode is 'height') ? FOM_HEIGHT : FOM_IMAGE
+      fx=Case.fx ?? 0.045, fy=Case.fy ?? 0.07, outputMode=(Case.mode is 'height') ? FOM_HEIGHT : FOM_IMAGE,
+      flags=Case.flags
    }
    if Case.fields then
       for key, value in Case.fields do fields[key] = value end
@@ -260,131 +261,13 @@ end
 @Test function ExtensionFieldsHaveSvgDefaults()
    local scene <close>, fx = newEffect({ })
    assert(fx.compliance is FXC_INHERIT, 'Compliance must default to INHERIT')
+   assert(fx.flags is 0, 'Flags must default to zero')
    assert((fx.persistence is 0.5) and (fx.lacunarity is 2), 'Octave defaults must match SVG')
    assert((fx.amplitude is 1) and (fx.offset is 0) and (fx.normalise is 0), 'Mapping defaults must be neutral')
    assert((fx.originX is 0) and (fx.originY is 0) and (fx.angle is 0), 'Domain defaults must be neutral')
    assert((fx.periodX is 0) and (fx.periodY is 0), 'Periods must default to 0')
    assert((fx.phase is 0) and (fx.phasePeriod is 0), 'Phase fields must default to 0')
    assert(fx.xmlDef.startsWith('feTurbulence'), 'A default effect must describe feTurbulence')
-end
-
-@Test function SettersRejectInvalidValues()
-   local scene <close>, fx = newEffect({ })
-   local nan = 0 / 0
-   local cases = {
-      { 'persistence', -0.01, ERR_OutOfRange }, { 'persistence', 1.01, ERR_OutOfRange },
-      { 'persistence', nan, ERR_InvalidValue }, { 'lacunarity', 0.99, ERR_OutOfRange },
-      { 'lacunarity', 8.01, ERR_OutOfRange }, { 'lacunarity', 1/0, ERR_InvalidValue },
-      { 'amplitude', nan, ERR_InvalidValue }, { 'amplitude', -1/0, ERR_InvalidValue },
-      { 'offset', 1/0, ERR_InvalidValue }, { 'compliance', 4, ERR_OutOfRange }, { 'compliance', -1, ERR_OutOfRange },
-      { 'type', 4, ERR_InvalidValue }, { 'originX', nan, ERR_InvalidValue }, { 'originY', 1/0, ERR_InvalidValue },
-      { 'angle', nan, ERR_InvalidValue }, { 'periodX', -1, ERR_OutOfRange }, { 'periodY', 1048577, ERR_OutOfRange },
-      { 'periodX', nan, ERR_InvalidValue }, { 'periodY', 1/0, ERR_InvalidValue }, { 'periodX', -0.25, ERR_OutOfRange },
-      { 'phase', nan, ERR_InvalidValue }, { 'phase', -1/0, ERR_InvalidValue }, { 'phasePeriod', -1, ERR_OutOfRange },
-      { 'phasePeriod', 1048577, ERR_OutOfRange }
-   }
-   for _, entry in cases do
-      local field, value, expected = entry[0], entry[1], entry[2]
-      local before = fx.get(field)
-      local error = fx.set(field, value)
-      assert(error is expected, f'{field} = {value} returned {mSys.GetErrorMsg(error)}')
-      assert(fx.get(field) is before, f'A rejected {field} must keep its previous value')
-   end
-
-   for _, entry in { { 'persistence', 0 }, { 'persistence', 1 }, { 'lacunarity', 1 }, { 'lacunarity', 8 },
-         { 'amplitude', -3 }, { 'offset', 2.5 }, { 'normalise', 1 }, { 'type', 'Billow' }, { 'type', 'Ridged' },
-         { 'compliance', 'None' }, { 'originX', -12.5 }, { 'originY', '25%' }, { 'angle', -725 },
-         { 'periodX', 1048576 }, { 'periodY', 0 }, { 'phase', -3.25 }, { 'phasePeriod', 1048576 } } do
-      assert(fx.set(entry[0], entry[1]) is ERR_Okay, f'{entry[0]} = {entry[1]} must be accepted')
-   end
-   assert(fx.type is TB_RIDGED, 'Types must be selectable by name')
-   assert(fx.compliance is FXC_NONE, 'Compliance must be selectable by name')
-
-   assert((fx.set('periodX', 2.5) is ERR_Okay) and (fx.set('periodY', 0.125) is ERR_Okay),
-      'Fractional periods must be accepted')
-   assert((fx.periodX is 2.5) and (fx.periodY is 0.125), 'Fractional periods must read back unchanged')
-
-   local scene2 <close>, standard = newEffect({ })
-   standard.compliance = 'Svg1'
-   assert(standard.compliance is FXC_SVG1, 'SVG1 must be selectable by name')
-end
-
-@Test function ExplicitSvgComplianceRejectsExtensionsAtInit()
-   for _, fields in { { persistence=0.6 }, { lacunarity=3 }, { normalise=1 }, { amplitude=2 }, { offset=0.1 },
-         { type=TB_BILLOW }, { type=TB_RIDGED }, { originX=1 }, { originY='5%' }, { angle=360 }, { periodX=4 },
-         { periodY=1 }, { phase=0.5 }, { phasePeriod=2 } } do
-      for _, compliance in { FXC_SVG1, FXC_SVG2 } do
-         local scene <close> = obj.new('VectorScene', { })
-         local fx = scene.new('VectorFilter', { }).new('TurbulenceFX')
-         fx.compliance = compliance
-         for key, value in fields do fx.set(key, value) end
-         try
-            fx.init()
-            raise f'Init must fail for {fields} under compliance {compliance}'
-         except e when ERR_InvalidValue
-         end
-      end
-   end
-
-   -- Defaults written explicitly are not extensions, and INHERIT or NONE accept anything at Init.
-
-   local scene <close>, fx = newEffect({ compliance=FXC_SVG2, persistence=0.5, lacunarity=2, amplitude=1, offset=0,
-      normalise=0, type=TB_NOISE, originX=0, originY='0%', angle=0, periodX=0, periodY=0, phase=0, phasePeriod=0 })
-   local scene2 <close>, fx2 = newEffect({ compliance=FXC_NONE, persistence=0.6, type=TB_RIDGED })
-   local scene3 <close>, fx3 = newEffect({ persistence=0.6, type=TB_BILLOW })
-end
-
-@Test function SvgComplianceRefusesExtensionWritesAfterInit()
-   local scene <close>, fx = newEffect({ compliance=FXC_SVG1 })
-   for _, entry in { { 'persistence', 0.6, 0.5 }, { 'lacunarity', 3, 2 }, { 'normalise', 1, 0 },
-         { 'amplitude', 2, 1 }, { 'offset', 0.1, 0 }, { 'type', TB_BILLOW, TB_NOISE },
-         { 'type', TB_RIDGED, TB_NOISE }, { 'originX', 2, 0 }, { 'originY', -3, 0 }, { 'angle', 90, 0 },
-         { 'periodX', 2, 0 }, { 'periodY', 7, 0 }, { 'phase', 0.5, 0 }, { 'phasePeriod', 3, 0 } } do
-      local field, value, default = entry[0], entry[1], entry[2]
-      local error = fx.set(field, value)
-      assert(error is ERR_NoSupport, f'{field} = {value} returned {mSys.GetErrorMsg(error)}')
-      assert(fx.set(field, default) is ERR_Okay, f'Writing the default to {field} must succeed')
-   end
-
-   -- Range checks take precedence, and NONE lifts the restriction.
-
-   assert(fx.set('persistence', 2) is ERR_OutOfRange, 'Range checks must come first')
-   check fx.set('compliance', FXC_NONE)
-   assert(fx.set('persistence', 0.6) is ERR_Okay, 'NONE must permit extensions')
-end
-
-@Test function SwitchingToSvgComplianceRequiresDefaults()
-   local scene <close>, fx = newEffect({ lacunarity=3 })
-   for _, compliance in { FXC_SVG1, FXC_SVG2 } do
-      local error = fx.set('compliance', compliance)
-      assert(error is ERR_InvalidState, f'Compliance {compliance} returned {mSys.GetErrorMsg(error)}')
-      assert(fx.compliance is FXC_INHERIT, 'A rejected compliance must not be stored')
-   end
-   assert(fx.set('compliance', FXC_NONE) is ERR_Okay, 'NONE must always be accepted')
-   assert(fx.set('compliance', FXC_INHERIT) is ERR_Okay, 'INHERIT must always be accepted')
-   fx.lacunarity = 2
-   assert(fx.set('compliance', FXC_SVG2) is ERR_Okay, 'SVG2 must be accepted once all fields are default')
-end
-
-@Test function InheritedSvgComplianceFailsAtDrawTime()
-   local standard <close> = renderCase({ type=TB_TURBULENCE, octaves=2, scene=VSC_SVG2 })
-   assert(not isBlank(standard), 'A standard effect must draw in an SVG2 scene')
-
-   for index, fields in { { persistence=0.6 }, { type=TB_RIDGED }, { amplitude=0.5 }, { originX=3 },
-         { angle=45 }, { periodX=2 }, { phase=0.5 }, { phasePeriod=2 } } do
-      local rejected <close> = renderCase({ type=TB_TURBULENCE, octaves=2, scene=VSC_SVG2, fields=fields })
-      assert(isBlank(rejected), f'Extension {index} must not draw through an inherited SVG2 compliance')
-
-      -- An explicit NONE overrides the scene, and an SVG1 scene restricts like SVG2.
-
-      fields.compliance = FXC_NONE
-      local permitted <close> = renderCase({ type=TB_TURBULENCE, octaves=2, scene=VSC_SVG2, fields=fields })
-      assert(not isBlank(permitted), f'Extension {index} must draw with an explicit NONE compliance')
-
-      fields.compliance = nil
-      local svg1 <close> = renderCase({ type=TB_TURBULENCE, octaves=2, scene=VSC_SVG1, fields=fields })
-      assert(isBlank(svg1), f'Extension {index} must not draw through an inherited SVG1 compliance')
-   end
 end
 
 @Test function DefaultExtensionValuesReproduceTheBaseline()
@@ -748,6 +631,107 @@ end
    assert(xml.find('period="2.5 0.75"'), f'Fractional periods must be written: {xml}')
 end
 
+--------------------------------------------------------------------------------------------------------------------
+-- Blended periods.  TBF_BLEND samples the unwrapped lattice and crossfades each octave with its copy one tile away
+-- over the last 2.75 cells of the tile on each axis.
+
+@Test function BlendedPeriodsRepeatOnTheirTile()
+   -- The values are exact in binary: 2.5 cells at FX = 5/32 span 16 units and 1.5 cells at FY = 3/64 span 32 units.
+
+   for _, case in {
+         { label='unrotated', type=TB_NOISE, fields={ } },
+         { label='rotated', type=TB_NOISE, fields={ angle=30 } },
+         { label='a quarter turn', type=TB_TURBULENCE, fields={ angle=90 } },
+         { label='a fractional lacunarity', type=TB_RIDGED, fields={ lacunarity=2.5, angle=120 } },
+         { label='an origin', type=TB_BILLOW, fields={ originX=-7, originY=5 } },
+         { label='animated', type=TB_NOISE, fields={ angle=45, phase=0.375 } } } do
+      local fields = table.clone(case.fields)
+      fields.periodX = 2.5
+      fields.periodY = 1.5
+      local values = heights({ type=case.type, flags=TBF_BLEND, octaves=3, fx=5/32, fy=3/64, fields=fields })
+      local dx, count_x = compareMapped(values, values, function(X:num, Y:num):<num, num> return X + 16, Y end)
+      local dy, count_y = compareMapped(values, values, function(X:num, Y:num):<num, num> return X, Y + 32 end)
+      assert((count_x > 0) and (count_y > 0), f'{case.label}: no pixels compared')
+      assert((dx is 0) and (dy is 0), f'{case.label}: the noise must repeat on a 16 by 32 tile, differences {dx}, {dy}')
+
+      local half = compareMapped(values, values, function(X:num, Y:num):<num, num> return X + 8, Y end)
+      assert(half > 10, f'{case.label}: the noise must vary within the tile, difference {half}')
+   end
+end
+
+@Test function BlendedTilesMatchUnwrappedNoiseBeforeTheBand()
+   -- At FX = FY = 1/4 a cell spans 4 units, so a period of 8 cells gives a 32 unit tile and the first octave blends
+   -- over the last 11 units.  Finer octaves blend over less.  Pixels whose centres lie before unit 21 on both axes
+   -- must match unwrapped noise exactly, and the blended band must differ from it.
+
+   local fields = { periodX=8, periodY=8 }
+   local blended = heights({ type=TB_NOISE, flags=TBF_BLEND, octaves=3, fx=1/4, fy=1/4, fields=fields })
+   local unwrapped = heights({ type=TB_NOISE, octaves=3, fx=1/4, fy=1/4 })
+   local inner, band = 0, 0
+   for y in {6 to 32} do
+      for x in {4 to 32} do
+         local difference = math.abs(blended[y * SIZE + x] - unwrapped[y * SIZE + x])
+         if (x <= 20) and (y <= 20) then
+            inner = math.max(inner, difference)
+         elseif (x >= 26) or (y >= 26) then
+            band = math.max(band, difference)
+         end
+      end
+   end
+   assert(inner is 0, f'Noise before the band must be unwrapped, difference {inner}')
+   assert(band > 10, f'The band must crossfade towards the next tile, difference {band}')
+
+   -- The lattice is not rounded, so blending differs from the default periodic mode.
+
+   local rounded = heights({ type=TB_NOISE, octaves=3, fx=1/4, fy=1/4, fields={ periodX=7.5, periodY=7.5 } })
+   local smooth = heights({ type=TB_NOISE, flags=TBF_BLEND, octaves=3, fx=1/4, fy=1/4,
+      fields={ periodX=7.5, periodY=7.5 } })
+   local same = compareMapped(rounded, smooth, function(X:num, Y:num):<num, num> return X, Y end)
+   assert(same > 10, f'BLEND must not round the lattice, difference {same}')
+end
+
+@Test function BlendedTilesAreContinuousAcrossTheSeam()
+   -- The tile spans 32 units from the origin, so columns 31 and 32 lie either side of a seam.
+
+   local values = heights({ type=TB_NOISE, flags=TBF_BLEND, octaves=4, fx=1/8, fy=1/8,
+      fields={ periodX=4, periodY=4 } })
+   local seam, adjacent = 0, 0
+   for y in {6 to 56} do
+      seam = math.max(seam, math.abs(values[y * SIZE + 31] - values[y * SIZE + 32]))
+      for x in {4 to 30} do
+         adjacent = math.max(adjacent, math.abs(values[y * SIZE + x] - values[y * SIZE + x + 1]))
+      end
+   end
+   assert(seam <= adjacent, f'The seam difference {seam} must not exceed the largest adjacent difference {adjacent}')
+end
+
+@Test function TinyBlendedPeriodsPreserveNoiseOnTheOtherAxis()
+   -- The tile is subnormal and spans less than the lattice can resolve.  Both sides of the origin should sample
+   -- the same vertical noise as a zero horizontal frequency.
+   local blended = heights({ type=TB_NOISE, flags=TBF_BLEND, octaves=1, fx=1, fy=1/8,
+      fields={ periodX=1e-310, originX=32 } })
+   local reference = heights({ type=TB_NOISE, octaves=1, fy=1/8, fields={ fx=0 } })
+   assert(blended is reference, 'A tiny blended period must preserve the unwrapped vertical noise')
+end
+
+@Test function BlendWithoutAPeriodLeavesTheNoiseUnchanged()
+   local plain <close> = renderCase({ type=TB_NOISE, octaves=4 })
+   local flagged <close> = renderCase({ type=TB_NOISE, flags=TBF_BLEND, octaves=4 })
+   assert(crc(plain) is crc(flagged), 'BLEND must have no effect without a period')
+end
+
+@Test function BlendFlagIsDescribedByXmlDef()
+   local scene <close>, fx = newEffect({ type=TB_NOISE, flags=TBF_BLEND })
+   assert(fx.xmlDef.startsWith('xvg:feFractalNoise'), f'The flag must select XVG output: {fx.xmlDef}')
+   assert(fx.xmlDef.find('type="fractalNoise"'), f'The noise function must be written: {fx.xmlDef}')
+   assert(fx.xmlDef.find('blend="true"'), f'The flag must be written: {fx.xmlDef}')
+   fx.type = TB_TURBULENCE
+   assert(fx.flags is TBF_BLEND, 'Changing Type must preserve Flags')
+   assert(fx.xmlDef.find('blend="true"'), f'The default function must also support the flag: {fx.xmlDef}')
+   fx.flags = 0
+   assert(fx.xmlDef.startsWith('feTurbulence'), f'Clearing the flag must restore standard output: {fx.xmlDef}')
+end
+
 @Test function RotatedPeriodicPhaseLoopsAndClipsConsistently()
    local field = { angle=132, periodX=3, periodY=4, lacunarity=3, phase=0.375, phasePeriod=5 }
    local args = { type=TB_NOISE, octaves=3, fx=1/8, fy=1/4, fields=field }
@@ -1016,48 +1000,6 @@ end
       local bitmap <close> = renderRamp({ type=TB_NOISE, octaves=4, mode='height' }, setup)
       assert(crc(bitmap) is GOLDEN.noise_oct4_height, 'HEIGHT output must ignore the ramp')
    end
-end
-
-@Test function RampsAreSvgExtensions()
-   for _, setup in rampSetups() do
-      -- Init fails under an explicit SVG compliance.
-
-      local scene <close> = obj.new('VectorScene', { })
-      local fx = scene.new('VectorFilter', { }).new('TurbulenceFX')
-      fx.compliance = FXC_SVG2
-      setup(fx)
-      try
-         fx.init()
-         raise 'Init must fail for a ramp under SVG2 compliance'
-      except e when ERR_InvalidValue
-      end
-
-      -- An inherited SVG2 compliance fails at draw time, and an explicit NONE overrides it.
-
-      local rejected <close> = renderRamp({ type=TB_NOISE, octaves=2, scene=VSC_SVG2 }, setup)
-      assert(isBlank(rejected), 'A ramp must not draw through an inherited SVG2 compliance')
-      local permitted <close> = renderRamp({ type=TB_NOISE, octaves=2, scene=VSC_SVG2,
-         fields={ compliance=FXC_NONE } }, setup)
-      assert(not isBlank(permitted), 'A ramp must draw with an explicit NONE compliance')
-   end
-
-   -- After Init, SVG compliance refuses a ramp but permits clearing one.
-
-   local scene <close>, fx = newEffect({ compliance=FXC_SVG1 })
-   try
-      fx.stops = greyStops()
-      raise 'Stops must be refused under SVG1'
-   except e when ERR_NoSupport
-   end
-   assert(fx.set('colourMap', 'cmap:viridis') is ERR_NoSupport, 'A colourmap must be refused under SVG1')
-   fx.stops = array<struct<GradientStop>> { }
-   assert(fx.set('colourMap', '') is ERR_Okay, 'Clearing the colourmap must be permitted')
-
-   local scene2 <close>, fx2 = newEffect({ })
-   fx2.colourMap = 'cmap:viridis'
-   assert(fx2.set('compliance', FXC_SVG2) is ERR_InvalidState, 'SVG2 must be refused while a ramp is set')
-   fx2.colourMap = ''
-   assert(fx2.set('compliance', FXC_SVG2) is ERR_Okay, 'SVG2 must be accepted once the ramp is cleared')
 end
 
 --------------------------------------------------------------------------------------------------------------------

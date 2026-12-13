@@ -5437,6 +5437,7 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag) noexcep
    if (NewObject(CLASSID::TURBULENCEFX, &fx) != ERR::Okay) return ERR::NewObject;
    SetOwner(fx, Filter);
    fx->setCompliance(FXC::NONE);
+   if (Tag.attrib("blend")) fx->setFlags(TBF::BLEND);
 
    auto set_number = [&](std::string_view Value, auto Setter) {
       const auto number = kt::font_traits::parse_number(Value);
@@ -5500,10 +5501,10 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag) noexcep
 
          case SVF_type: {
             const auto text = kt::font_traits::trim(std::string_view(val));
-            if (iequals("fractalNoise", text)) fx->setType(TB::NOISE);
-            else if (iequals("turbulence", text)) fx->setType(TB::TURBULENCE);
-            else if (iequals("billow", text)) fx->setType(TB::BILLOW);
-            else if (iequals("ridged", text)) fx->setType(TB::RIDGED);
+            if (iequals("fractalNoise", text)) valid = fx->setType(TB::NOISE) IS ERR::Okay;
+            else if (iequals("turbulence", text)) valid = fx->setType(TB::TURBULENCE) IS ERR::Okay;
+            else if (iequals("billow", text)) valid = fx->setType(TB::BILLOW) IS ERR::Okay;
+            else if (iequals("ridged", text)) valid = fx->setType(TB::RIDGED) IS ERR::Okay;
             else valid = false;
             break;
          }
