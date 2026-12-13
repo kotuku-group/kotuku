@@ -1366,6 +1366,30 @@ add_custom_command (
 add_custom_target (pattern_package ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/patterns.zip")
 
 # --------------------------------------------------------------------------------------------------------------------
+# Bundle the SVG lighting environments.  Track the file list so removals also trigger a rebuild.
+
+set (environment_dir "${PROJECT_SOURCE_DIR}/data/environments")
+set (environment_zip "${CMAKE_CURRENT_BINARY_DIR}/environments.zip")
+set (environment_list "${CMAKE_CURRENT_BINARY_DIR}/environments.txt")
+file (GLOB_RECURSE environment_files CONFIGURE_DEPENDS "${environment_dir}/*.svg")
+set (environment_entries "")
+foreach (asset IN LISTS environment_files)
+   file (RELATIVE_PATH entry "${environment_dir}" "${asset}")
+   string (APPEND environment_entries "${entry}\n")
+endforeach ()
+file (CONFIGURE OUTPUT "${environment_list}" CONTENT "@environment_entries@" @ONLY NEWLINE_STYLE LF)
+
+add_custom_command (
+   OUTPUT  "${environment_zip}"
+   COMMAND ${CMAKE_COMMAND} -E tar "cf" "${environment_zip}" --format=zip "--files-from=${environment_list}"
+   DEPENDS "${environment_list}" ${environment_files}
+   WORKING_DIRECTORY "${environment_dir}"
+   COMMENT "Zipping lighting environments"
+   VERBATIM)
+
+add_custom_target (environment_package ALL DEPENDS "${environment_zip}")
+
+# --------------------------------------------------------------------------------------------------------------------
 # SSL Certificate Bundle Update
 
 if (NOT DISABLE_SSL AND ENABLE_SSL_BUNDLE_UPDATE)
@@ -1446,6 +1470,7 @@ if (KOTUKU_INSTALL)
 
    install (FILES "${CMAKE_BINARY_DIR}/icons/Default.zip" DESTINATION "${CONFIG_TARGET}/styles/icons")
    install (FILES "${CMAKE_BINARY_DIR}/patterns.zip" DESTINATION "${CONFIG_TARGET}/styles")
+   install (FILES "${environment_zip}" DESTINATION "${CONFIG_TARGET}/styles")
 
    install (DIRECTORY "${PROJECT_SOURCE_DIR}/apps/data" DESTINATION "${SHARE_TARGET}/apps")
    install (FILES

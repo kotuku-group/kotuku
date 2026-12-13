@@ -852,11 +852,15 @@ static LFX read_lighting_features(std::string_view Value) noexcept
    return result;
 }
 
-// Resolve existing native paths before checking containment so that symlinks are followed.
+// Resolve existing document-relative paths before checking containment so that symlinks are followed.
 
 static ERR resolve_matcap_path(extSVG *Self, std::string_view Reference, std::string &Path)
 {
    if (not safe_filter_path(Reference)) return ERR::InvalidPath;
+   if (filter_volume_prefix(Reference)) {
+      Path = Reference;
+      return ERR::Okay;
+   }
 
    const auto document_folder = folder(Self);
    std::string base;
@@ -5829,7 +5833,8 @@ ERR svgState::parse_fe_image(objVectorFilter *Filter, XTag &Tag) noexcept
          return log.warning(ERR::InvalidValue);
       }
 
-      std::string path(folder(Self));
+      std::string path;
+      if (not filter_volume_prefix(reference)) path = folder(Self);
       path += reference;
       error = fx->setPath(path);
       if (error IS ERR::Okay) {

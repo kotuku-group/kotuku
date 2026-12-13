@@ -2,10 +2,19 @@
 
 #include <string_view>
 
-// Filter resource references are resolved relative to the SVG document folder.
+// Only the two bundled artwork volumes may bypass the SVG document folder.
+
+inline size_t filter_volume_prefix(std::string_view Path)
+{
+   using namespace std::literals;
+   if (Path.starts_with("environments:")) return "environments:"sv.size();
+   if (Path.starts_with("patterns:")) return "patterns:"sv.size();
+   return 0;
+}
 
 inline bool safe_filter_path(std::string_view Path)
 {
+   Path.remove_prefix(filter_volume_prefix(Path));
    if (Path.empty() or Path.starts_with('/') or Path.starts_with('\\') or
        (Path.find(':') != std::string_view::npos) or (Path.find('\0') != std::string_view::npos)) return false;
 

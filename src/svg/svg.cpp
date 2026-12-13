@@ -49,6 +49,7 @@ JUMPTABLE_XML
 
 static OBJECTPTR clSVG = nullptr, clRSVG = nullptr;
 static OBJECTPTR modDisplay = nullptr, modVector = nullptr, modImage = nullptr, modXML = nullptr;
+static objCompression *glEnvironmentArchive = nullptr;
 
 //********************************************************************************************************************
 
@@ -279,6 +280,25 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
       if (init_rsvg() != ERR::Okay) return ERR::AddClass;
    }
 
+   // Preserve caller-defined lighting environments, even if their destination is unavailable.
+
+   std::string path;
+   if (ResolvePath("environments:", RSF::NO_FILE_CHECK, &path) != ERR::Okay) {
+      kt::Log log;
+      auto archive = objCompression::create::local(fl::Path("styles:environments.zip"),
+         fl::ArchiveName("environments"), fl::Flags(CMF::READ_ONLY));
+
+      if (archive) {
+         auto error = SetVolume("environments", "archive:environments/", "misc/picture", "", "", VOLUME::HIDDEN);
+         if (error IS ERR::Okay) glEnvironmentArchive = archive;
+         else {
+            log.warning("Could not mount lighting environments: %s", GetErrorMsg(error));
+            FreeResource(archive);
+         }
+      }
+      else log.warning("Could not open styles:environments.zip");
+   }
+
    return ERR::Okay;
 }
 
@@ -286,6 +306,15 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
 
 static ERR MODExpunge(void)
 {
+   if (glEnvironmentArchive) {
+      std::string path;
+      if (ResolvePath("environments:", RSF::NO_FILE_CHECK, &path) IS ERR::Okay and path IS "archive:environments/") {
+         DeleteVolume("environments");
+      }
+      FreeResource(glEnvironmentArchive);
+      glEnvironmentArchive = nullptr;
+   }
+
    if (modDisplay) { FreeResource(modDisplay); modDisplay = nullptr; }
    if (modVector)  { FreeResource(modVector);  modVector = nullptr; }
    if (modImage)   { FreeResource(modImage); modImage = nullptr; }
