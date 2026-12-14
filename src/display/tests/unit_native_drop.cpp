@@ -197,6 +197,12 @@ static void native_drop_tests(std::string_view Options, int &Passed, int &Total)
       check((not pointer->DragSourceID) and (not pointer->ButtonClicks[0].LastClicked),
          "Capture loss clears the drag and held button");
       check((result IS ERR::Cancelled) and (not state.Calls), "Capture loss cancels the drag without a drop");
+      {
+         const std::lock_guard lock(glInputLock);
+         check((not glInputEvents.empty()) and (glInputEvents.back().Type IS JET::LMB) and
+            (glInputEvents.back().Value IS 0) and ((glInputEvents.back().Flags & JTYPE::CANCELLED) != JTYPE::NIL),
+            "Subscribers can distinguish capture loss from a click");
+      }
 
       state.Calls = 0;
       display::DriverButtonInput(0x0005, true);

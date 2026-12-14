@@ -484,7 +484,8 @@ ERR scene_input_events(const InputEvent *Events, int Handle)
          OBJECTID target = Self->ButtonLock ? Self->ButtonLock : Self->ActiveVector;
          OBJECTID over = Self->ActiveVector;
          bool check_hit = false;
-         if (outside) over = 0;
+         // A cancelled release still reaches the captured vector for cleanup, with no click target.
+         if (outside or ((input->Flags & JTYPE::CANCELLED) != JTYPE::NIL)) over = 0;
          else if (Self->ButtonLock) {
             kt::ScopedObjectLock<extVector> captured(target);
             check_hit = captured.granted() and (captured->pointer_events() != VPE::AUTO);

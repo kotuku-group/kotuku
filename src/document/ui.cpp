@@ -928,7 +928,9 @@ static ERR link_callback(objVector *Vector, InputEvent *Event)
       Self->Viewport->draw();
    }
    else if ((Event->Flags & JTYPE::BUTTON) != JTYPE::NIL) {
-      if (Event->Value IS 0) link->exec(Self);
+      // Capture also delivers releases outside the link, including on another surface.
+      if ((Event->Value IS 0) and (Event->OverID IS Vector->UID) and
+          (Vector->pointInPath(Event->AbsX, Event->AbsY) IS ERR::Okay)) link->exec(Self);
    }
    else log.warning("Unknown event type %d for input vector %d", int(Event->Type), Vector->UID);
 

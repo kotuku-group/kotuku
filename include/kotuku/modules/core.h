@@ -32,7 +32,7 @@
 #include "ankerl/unordered_dense.h"
 #endif
 
-#define CORE_BUILD_DATE 20261212
+#define CORE_BUILD_DATE 20261214
 class objObject;
 class objMetaClass;
 
@@ -861,6 +861,7 @@ enum class JTYPE : uint32_t {
    DRAG_ITEM = 0x00000800,
    TOUCH = 0x00001000,
    ALT = 0x00002000,
+   CANCELLED = 0x00004000,
 };
 
 DEFINE_ENUM_FLAG_OPERATORS(JTYPE)

@@ -234,6 +234,7 @@ flute_test (package_openai "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_openai.tiri" 
 flute_test (package_chatgpt "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_chatgpt.tiri" LABELS suite_network)
 #flute_test (package_smtp "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_smtp.tiri") Run manually
 flute_test (package_gui_menu "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_menu.tiri" LABELS suite_graphics)
+flute_test (package_gui_clicks "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_clicks.tiri" LABELS suite_graphics)
 flute_test (package_gui_listview_hooks "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_listview_hooks.tiri"
    LABELS suite_graphics)
 flute_test (package_gui_slider "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_slider.tiri" LABELS suite_graphics)
