@@ -3483,6 +3483,21 @@ end
    assert(imageDifference(image, draw(saved, 64)) is 0, 'Mapped output must survive SVG save and reload')
 end
 
+@Test global function CellStructureCellSizeSurvivesSaving()
+   -- CellSize accepts a length or a percentage, and an SVG save and reload must keep it.
+
+   local effect = '<xvg:feCellStructure tiling="irregular" cellSize="25%" warpAmplitude="0.3"/>'
+   local svg <close> = document(effect, nil, 64, KOTUKU_NS)
+   local xml = effectXML(svg)
+   assert(xml.find('cellSize="25%"', 0, true), f'The percentage must be preserved, got {xml}')
+   local saved <close> = obj.new('SVG', { statement=saveFilterDocument(svg) })
+   assert(effectXML(saved) is xml, 'CellSize must survive an SVG save and reload')
+   assert(imageDifference(draw(svg, 64), draw(saved, 64)) is 0, 'The reloaded cells must render identically')
+
+   local length <close> = document('<xvg:feCellStructure cellSize="0.2"/>', nil, 64, KOTUKU_NS)
+   assert(effectXML(length).find('cellSize="0.2"', 0, true), 'A length must be preserved')
+end
+
 @Test global function CellStructureRasterOrigin()
    local svg <close> = obj.new('SVG', { statement=[[<svg xmlns="http://www.w3.org/2000/svg"
          xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="30" height="20">

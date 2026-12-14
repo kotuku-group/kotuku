@@ -28,6 +28,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
 </list>
 <p>The pattern is evaluated on a raster that covers the full filter region, whatever the primitive subregion and whichever part is drawn, so clipped, partial and full redraws produce identical values.  The raster width divided by <fl>Resolution</fl> gives the number of lattice units across the region.  <fl>ShiftX</fl>, <fl>ShiftY</fl>, <fl>Angle</fl> and <fl>RescaleX</fl> position the lattice, and <fl>WarpAmplitude</fl>, <fl>WarpGain</fl> and <fl>WarpFrequency</fl> distort it with four octaves of turbulence.  The effect has no seed.  Its random values come from fixed reference tables, so use <fl>ShiftX</fl> and <fl>ShiftY</fl> to select a different part of the pattern.</p>
 <p>When the pattern is not periodic, the raster is measured in device pixels.  A lattice unit therefore spans <fl>Resolution</fl> device pixels, and scaling the vector changes the number of cells that cover it rather than their size on screen.  Setting <fl>PeriodX</fl> or <fl>PeriodY</fl> makes the pattern repeat seamlessly after a whole number of lattice units.  A periodic raster is measured in user units instead, so a lattice unit spans <fl>Resolution</fl> user units, the cells scale with the vector and tiled subregions stay seamless at any zoom.  This also applies when the filter uses bounding-box primitive units.  A periodic pattern cannot be rotated, and the <code>BRICK</code> and <code>STAGGERED</code> presets restrict <fl>PeriodY</fl>.</p>
+<p>Set <fl>CellSize</fl> to size the lattice in the filter's primitive units instead.  In bounding-box primitive units the cells are then a fixed fraction of the client, at any size and display scale, which suits effects that are shared between clients of different sizes.</p>
 <p><fl>Mode</fl> selects the result.  <code>INTENSITY</code>, the default, outputs the continuous basis function.  <code>STRUCTURE</code> applies <fl>Threshold</fl> and <fl>ThresholdSoftness</fl> to preview the binary structure.  <code>CELL_DISTANCE</code> and <code>CELL_ID</code> are diagnostics that show the window profile and a seeded value for each owning cell.</p>
 <p>To steer the kernels, set <fl>FieldMode</fl> to <code>VECTOR</code> or <code>ANGLE</code> and supply a direction field through <fl>FieldFilter</fl> or <fl>FieldType</fl>.  The field is sampled at each kernel centre and blended with <fl>FeatureAngle</fl> according to <fl>FieldStrength</fl>. Steering only applies in the <code>INTENSITY</code> and <code>STRUCTURE</code> modes, with the <code>SIGNED_GABOR</code>, <code>POSITIVE_GABOR</code>, <code>PRIORITY</code> and <code>NEIGHBOUR_MAX</code> mixtures.</p>
 <p>In <code>IMAGE</code> mode, values are clamped to [0, 1] and drawn as opaque greyscale, or through the colour ramp of <fl>ColourMap</fl> or <fl>Stops</fl>.  Set <fl>OutputMode</fl> to <code>HEIGHT</code> to produce an unclamped floating-point scalar field for numerical inputs, such as the height map of an enhanced <class name="LightingFX">LightingFX</class> or the amount mask of a <class name="CompositeFX">CompositeFX</class>.  Prefer <code>HEIGHT</code> for lighting, because the 8-bit greyscale of <code>IMAGE</code> output produces visible terraces.</p>
@@ -67,7 +68,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <type>DOUBLE</type>
       <range min="-3600" minInclusive="1" max="3600" maxInclusive="1">[-3600,3600]</range>
       <description>
-<p>Rotation takes place after the raster shift and turbulence. Defaults to 0. The range is [-3600, 3600].</p>
+<p>Rotation takes place after the raster shift and turbulence. Defaults to 0. The range is [-3600, 3600].  A periodic pattern cannot be rotated.  When <fl>CellSize</fl> is set, the lattice is rotated after it is scaled, so that the cells are not sheared.</p>
       </description>
     </field>
 
@@ -90,6 +91,19 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Each kernel draws a signed offset in this range. Defaults to 0. The range is [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>CellSize</name>
+      <comment>Sets the size of a lattice unit in primitive units, in place of <fl>Resolution</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
+      <description>
+<p>By default the lattice is scaled by <fl>Resolution</fl>, which measures a lattice unit in device pixels, or in user units if the pattern is periodic.  Setting CellSize measures it in the primitive units of the filter instead, so that the cells follow the client.  In <code>BOUNDING_BOX</code> primitive units the value is a fraction of the client's bounding box, and the cells keep the same proportion to any client, at any display scale.  If <class name="VectorFilter" field="AspectRatio">VectorFilter.AspectRatio</class> is <code>NONE</code>, both axes are scaled by the normalised diagonal of the bounding box so that the cells are not stretched by a bounding box that is not square.  In user-space primitive units the value is a length in user units, and it need not be a whole number.  A percentage refers to the normalised diagonal of the filter region.</p>
+<p>A lattice is measured in the same way on both axes when CellSize is set, as for a periodic pattern.  <fl>Angle</fl> rotates it unless the pattern is periodic, and <fl>WarpAmplitude</fl> is measured in lattice units.  <fl>ShiftX</fl> and <fl>ShiftY</fl> remain fractions of the filter region, and <fl>PeriodX</fl> and <fl>PeriodY</fl> repeat the pattern every period multiplied by the cell size.  A lattice unit holds about one cell for most <fl>Tiling</fl> presets, but the subdivided and relaxed presets place several cells in each unit.</p>
+<p>The value must be finite and not negative.  The default of 0 disables CellSize, so that the reference behaviour of <fl>Resolution</fl> applies.</p>
       </description>
     </field>
 
@@ -397,7 +411,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <type>INT</type>
       <range min="1" minInclusive="1" max="65535" maxInclusive="1">[1,65535]</range>
       <description>
-<p>The full raster width divided by Resolution gives the lattice zoom. Defaults to 20. Valid values range from 1 to 65,535.</p>
+<p>The full raster width divided by Resolution gives the lattice zoom. Defaults to 20. Valid values range from 1 to 65,535.  Resolution has no effect on the size of the cells when <fl>CellSize</fl> is set.</p>
       </description>
     </field>
 
@@ -496,7 +510,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <type>DOUBLE</type>
       <range min="0" minInclusive="1" max="16" maxInclusive="1">[0,16]</range>
       <description>
-<p>Displacements use normalised raster coordinates and four value-noise octaves. Defaults to 0. The range is [0, 16].</p>
+<p>Displacements use normalised raster coordinates and four value-noise octaves. Defaults to 0. The range is [0, 16]. When <fl>CellSize</fl> is set, the amplitude is measured in lattice units instead, so that the warp keeps its proportion to the cells whatever the size of the filter region.  <fl>WarpFrequency</fl> is always measured in cycles per lattice unit.</p>
       </description>
     </field>
 
@@ -507,7 +521,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <type>DOUBLE</type>
       <range min="0" minInclusive="1" max="64" maxInclusive="1">[0,64]</range>
       <description>
-<p>Defaults to 0.75. The range is [0, 64].</p>
+<p>The frequency is measured in cycles per lattice unit, so the turbulence follows the size of the cells.  Defaults to 0.75. The range is [0, 64].</p>
       </description>
     </field>
 

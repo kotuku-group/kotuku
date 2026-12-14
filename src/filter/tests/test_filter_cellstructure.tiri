@@ -464,3 +464,176 @@ end
          f'Steered tiling {tiling} must match its repeated 32 x 32 tile')
    end
 end
+
+----------------------------------------------------------------------------------------------------------------------
+-- CellSize measures the lattice in primitive units.
+
+-- Draws the CELL_ID values of a CellStructureFX over a rectangle of Width x Height user units, in a scene that is
+-- magnified by Scale.  The filter uses bounding-box units unless UserSpace is true.
+
+function drawCellSize(Width:num!, Height:num!, Scale:num!, Settings:table!, Options:table):obj
+   Options ?= { }
+   local page_width, page_height = Width * Scale, Height * Scale
+   local scene <close> = obj.new('VectorScene', { pageWidth=page_width, pageHeight=page_height, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=page_width, height=page_height, viewX=0, viewY=0,
+      viewWidth=Width, viewHeight=Height, colourSpace=VCS_SRGB })
+   local region = Options.userSpace and {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=Width, height=Height
+   } or { units=VUNIT_BOUNDING_BOX, primitiveUnits=VUNIT_BOUNDING_BOX, x=0, y=0, width=1, height=1 }
+   region.colourSpace = VCS_SRGB
+   region.aspectRatio = Options.aspectRatio ?? VFA_MEET
+   local filter = scene.new('VectorFilter', region)
+   check scene.mtAddDef('cells', filter)
+   root.new('VectorRectangle', { width=Width, height=Height, fill='white', filter='url(#cells)' })
+   filter.new('CellStructureFX', table.merge({ mode=CSM_CELL_ID }, Settings))
+
+   local bitmap = obj.new('Bitmap', { width=page_width, height=page_height, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,255,255', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   scene.bitmap = bitmap
+   check scene.acDraw()
+   return bitmap
+end
+
+-- Returns the fraction of the pixels of A whose cell matches the pixel at the same relative position in B, which is
+-- Factor times larger.  Only Width x Height pixels of A are compared.
+
+function cellMatch(A:obj!, B:obj!, Factor:num!, Width:num, Height:num):num
+   Width ??= A.width
+   Height ??= A.height
+   local same = 0
+   for y in {0 to Height} do
+      for x in {0 to Width} do
+         local a = mGfx.ReadRGBPixel(A, x, y).red -- The pixel struct is reused, so read it immediately
+         local b = mGfx.ReadRGBPixel(B, math.floor((x + 0.5) * Factor), math.floor((y + 0.5) * Factor)).red
+         if a is b then same++ end
+      end
+   end
+   return same / (Width * Height)
+end
+
+-- Returns the median distance between changes of cell along a row (Vertical false) or column of a bitmap.
+
+function cellSpacing(Bitmap:obj!, Line:num!, Vertical:bool):num
+   local length = Vertical and Bitmap.height or Bitmap.width
+   local edges = array<int>
+   local prior = nil
+   for i in {0 to length} do
+      local p = Vertical and mGfx.ReadRGBPixel(Bitmap, Line, i) or mGfx.ReadRGBPixel(Bitmap, i, Line)
+      if prior?? and (p.red != prior) then edges.push(i) end
+      prior = p.red
+   end
+   local gaps = array<double>
+   for i in {1 to #edges} do gaps.push(edges[i] - edges[i - 1]) end
+   gaps.sort()
+   return (#gaps > 0) and gaps[math.floor(#gaps / 2)] or 0
+end
+
+@Test function CellSizeScalesWithTheBoundingBox()
+   -- In bounding-box units the cells, and a warp measured in lattice units, keep their proportion to any client.
+
+   local settings = { cellSize=0.2, tiling=CST_IRREGULAR, warpAmplitude=0.3, warpFrequency=1 }
+   local small <close> = drawCellSize(64, 64, 1, settings)
+   local large <close> = drawCellSize(128, 128, 1, settings)
+   local match = cellMatch(small, large, 2)
+   assert(match > 0.9, f'A larger client must show the same cells, enlarged ({match})')
+
+   local shifted <close> = drawCellSize(128, 128, 1, table.merge(settings, { shiftX=0.37 }))
+   local control = cellMatch(small, shifted, 2)
+   assert(control < 0.5, f'A different part of the pattern must not match ({control})')
+end
+
+@Test function CellSizeIsIndependentOfDisplayScale()
+   local settings = { cellSize=0.2, tiling=CST_IRREGULAR, warpAmplitude=0.3, warpFrequency=1 }
+   local plain <close> = drawCellSize(64, 64, 1, settings)
+   local magnified <close> = drawCellSize(64, 64, 3, settings)
+   local match = cellMatch(plain, magnified, 3)
+   assert(match > 0.9, f'Magnifying the scene must enlarge the cells rather than add more ({match})')
+end
+
+@Test function CellSizeMeasuresWarpInLatticeUnits()
+   -- With CellSize in user units, regions of different sizes must warp the same cells by the same distance, so the
+   -- smaller region matches the corner of the larger one.  A periodic lattice measures the warp against the region,
+   -- so the same comparison fails for it.
+
+   local settings = { cellSize=8, tiling=CST_IRREGULAR, warpAmplitude=0.4, warpFrequency=1 }
+   local small <close> = drawCellSize(64, 64, 1, settings, { userSpace=true })
+   local large <close> = drawCellSize(128, 128, 1, settings, { userSpace=true })
+   local match = cellMatch(small, large, 1)
+   assert(match > 0.95, f'The warp must not depend on the size of the region ({match})')
+
+   local periodic = { resolution=8, periodX=4096, periodY=4096, tiling=CST_IRREGULAR, warpAmplitude=0.05,
+      warpFrequency=1 }
+   local small_periodic <close> = drawCellSize(64, 64, 1, periodic, { userSpace=true })
+   local large_periodic <close> = drawCellSize(128, 128, 1, periodic, { userSpace=true })
+   local control = cellMatch(small_periodic, large_periodic, 1)
+   assert(control < match - 0.2, f'A periodic warp must scale with the region ({control} vs {match})')
+end
+
+@Test function CellSizeFollowsTheAspectRatio()
+   -- A regular grid without jitter has square cells of one lattice unit.  On a 128 x 64 client, AspectRatio NONE
+   -- scales both axes by the normalised diagonal (0.25 x 101.2 = 25.3 units), while MEET scales each axis by its side.
+
+   local settings = { cellSize=0.25, tiling=CST_REGULAR, jitter=0 }
+   local square <close> = drawCellSize(128, 64, 1, settings, { aspectRatio=VFA_NONE })
+   local across, down = cellSpacing(square, 32, false), cellSpacing(square, 64, true)
+   assert(math.abs(across - 25.3) <= 1.5 and math.abs(down - 25.3) <= 1.5,
+      f'AspectRatio NONE must give square cells of 25.3 units, got {across} x {down}')
+
+   local stretched <close> = drawCellSize(128, 64, 1, settings)
+   across, down = cellSpacing(stretched, 32, false), cellSpacing(stretched, 64, true)
+   assert(math.abs(across - 32) <= 1.5 and math.abs(down - 16) <= 1.5,
+      f'AspectRatio MEET must give cells of 32 x 16 units, got {across} x {down}')
+end
+
+@Test function CellSizePercentagesUseTheRegionDiagonal()
+   -- The normalised diagonal of a 64 x 64 region is 64, so 25% is 16 user units.
+
+   local settings = { tiling=CST_IRREGULAR }
+   local percent <close> = drawCellSize(64, 64, 1, table.merge(settings, { cellSize='25%' }), { userSpace=true })
+   local length <close> = drawCellSize(64, 64, 1, table.merge(settings, { cellSize=16 }), { userSpace=true })
+   assert(mSys.GenCRC32(0, percent.data, percent.size) is mSys.GenCRC32(0, length.data, length.size),
+      'A percentage must resolve against the normalised diagonal of the filter region')
+end
+
+@Test function CellSizeSupportsPeriodsAndRotation()
+   local scene <close>, filter = cellScene()
+   local fx = filter.new('CellStructureFX', { outputMode=FOM_HEIGHT, mode=CSM_CELL_ID, tiling=CST_IRREGULAR,
+      cellSize=8, periodX=2, periodY=2 })
+   local field = heights(filter, SIZE, SIZE)
+   for y in {0 to SIZE - 16} do
+      for x in {0 to SIZE - 16} do
+         local i = (y * SIZE) + x
+         assert(field[i] is field[i + 16] and field[i] is field[i + (16 * SIZE)],
+            f'The pattern must repeat every PeriodX x CellSize units, at {x},{y}')
+      end
+   end
+
+   fx.{ periodX=0, periodY=0 }
+   local upright = heights(filter, SIZE, SIZE)
+   fx.angle = 30
+   local rotated = heights(filter, SIZE, SIZE)
+   assert(maximumDifference(upright, rotated) > 0, 'A CellSize lattice must rotate when it is not periodic')
+
+   fx.periodX = 2
+   local samples = array<float, (SIZE * SIZE)>
+   assert(filter.mtEvaluate(SIZE, SIZE, nil, samples) is ERR_InvalidValue, 'A periodic lattice must not rotate')
+end
+
+@Test function CellSizeIsSerialised()
+   local scene <close>, filter = cellScene()
+   local fx = filter.new('CellStructureFX', { cellSize='25%' })
+   assert(fx.xmlDef is 'xvg:feCellStructure cellSize="25%"', f'A percentage must be written, got {fx.xmlDef}')
+   fx.cellSize = 0.5
+   assert(fx.xmlDef is 'xvg:feCellStructure cellSize="0.5"', f'A length must be written, got {fx.xmlDef}')
+   fx.cellSize = 0
+   assert(fx.xmlDef is 'xvg:feCellStructure', f'Zero must disable CellSize, got {fx.xmlDef}')
+
+   local rejected = false
+   try
+      fx.cellSize = -1
+   except e
+      rejected = true
+   end
+   assert(rejected and fx.cellSize is 0, 'A negative CellSize must be rejected')
+end

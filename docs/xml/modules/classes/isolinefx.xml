@@ -139,7 +139,7 @@
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE []</type>
       <description>
-<p>Up to 256 finite values are accepted.  Strokes are drawn in the order given, and fills from the lowest level to the highest.  When the array is empty, <fl>Count</fl> levels are generated between <fl>LevelMin</fl> and <fl>LevelMax</fl>.  The default is an empty array.  Non-finite values fail with <code>ERR::InvalidValue</code>, and longer arrays fail with <code>ERR::OutOfRange</code>.</p>
+<p>Up to 256 finite values are accepted.  Strokes are drawn in the order given, and fills from the lowest level to the highest.  When the array is empty, <fl>Count</fl> levels are generated between <fl>LevelMin</fl> and <fl>LevelMax</fl>.  The default is an empty array.</p>
 <p>A pixel is inside the region of a level if its value is at or above the level.  Contours pass between pixel centres, with positions interpolated linearly from the field values.  Pixels outside the input's region, and NaN or infinite values, are treated as missing: lines stop at them and filled regions are closed against them.</p>
       </description>
     </field>

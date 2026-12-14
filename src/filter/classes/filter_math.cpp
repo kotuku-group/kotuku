@@ -791,7 +791,6 @@ Defaults to `PRESERVE`.  Ignored when #OutputMode is `SCALAR` or `VECTOR`.
 
 static ERR MATHFX_SET_AlphaMode(extMathFX *Self, MAM Value)
 {
-   if ((int(Value) < int(MAM::PRESERVE)) or (int(Value) > int(MAM::OPAQUE))) return ERR::OutOfRange;
    if (Self->AlphaMode != Value) {
       Self->AlphaMode = Value;
       effect_modified(Self);
@@ -812,7 +811,6 @@ in `IMAGE` mode.
 
 static ERR MATHFX_SET_Channel(extMathFX *Self, MCH Value)
 {
-   if ((int(Value) < int(MCH::RED)) or (int(Value) > int(MCH::LUMINANCE))) return ERR::OutOfRange;
    if (Self->Channel != Value) {
       Self->Channel = Value;
       effect_modified(Self);
@@ -833,7 +831,6 @@ on the first invalid domain or non-finite result within the primitive subregion.
 
 static ERR MATHFX_SET_DomainPolicy(extMathFX *Self, MDP Value)
 {
-   if ((int(Value) < int(MDP::ZERO)) or (int(Value) > int(MDP::ERROR))) return ERR::OutOfRange;
    if (Self->DomainPolicy != Value) {
       Self->DomainPolicy = Value;
       effect_modified(Self);
@@ -853,7 +850,6 @@ Defaults to `ADD`.
 
 static ERR MATHFX_SET_Operator(extMathFX *Self, MTH Value)
 {
-   if ((int(Value) < int(MTH::ADD)) or (int(Value) > int(MTH::POSITION))) return ERR::OutOfRange;
    if (Self->Operator != Value) {
       const bool arity_changed = math_operator_arity(Self->Operator) != math_operator_arity(Value);
       Self->Operator = Value;
@@ -876,7 +872,6 @@ Defaults to `SCALAR` (`HEIGHT`), producing a single-component `SCALAR_F32` surfa
 
 static ERR MATHFX_SET_OutputMode(extMathFX *Self, FOM Value)
 {
-   if ((Value != FOM::SCALAR) and (Value != FOM::VECTOR) and (Value != FOM::IMAGE)) return ERR::OutOfRange;
    if (Self->OutputMode != Value) {
       Self->OutputMode = Value;
       Self->Extension.Format = math_output_format(Value);
@@ -945,7 +940,6 @@ static ERR MATHFX_SET_ThirdType(extMathFX *Self, VSF Value)
       return ERR::Okay;
    }
 
-   if ((int(Value) < int(VSF::NONE)) or (int(Value) > int(VSF::PREVIOUS))) return ERR::OutOfRange;
    return ERR::NoSupport;
 }
 
