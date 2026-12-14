@@ -40,10 +40,14 @@ function putDouble(Buffer:array<byte>!, Offset:num!, Value:num!)
    end
 end
 
-function feed(Type:num!, X:num!, Y:num!)
+function feed(Type:num!, X:num!, Y:num!, Flags:num)
    local input = array<byte, 40>
    putDouble(input, 0, X)
    putDouble(input, 8, Y)
+   if Flags then
+      input[28] = Flags & 0xff
+      input[29] = (Flags >> 8) & 0xff
+   end
    input[32] = Type
    check obj.find('SystemPointer').acDataFeed(nil, DATA_DEVICE_INPUT, input)
    processing.sleep(0)
@@ -724,4 +728,83 @@ end
    sendKey(KEY_DOWN, np)
    assert(view.kItem is view.items[1], 'The list must receive navigation keys after Escape leaves the box')
    assert(box.getText() is 'x ', 'Keys must not reach the box after Escape')
+end
+
+@Test function CancelledDeferredListSelection()
+   local selections, drags = 0, 0
+   local surface <close>, view = newView({
+      dragDrop=true, multiSelect=true,
+      events={
+         dragStart=function() drags++ return nil end,
+         itemSelected=function() selections++ end
+      }
+   })
+   local pointer = obj.find('SystemPointer')
+   pointer.surface = surface.id
+   defer pointer.surface = 0 end
+   view.addItems({ { name='a' }, { name='b' } })
+   local a = view.items[0]
+   hoverItem(view, a)
+   feed(JET_LMB, 1, 0)
+   assert(view._dragPress?.item is a, 'The list must defer selection until release')
+   assert(not a._selected and selections is 0, 'Press alone must not select')
+   feed(JET_LMB, 0, 0, JTYPE_CANCELLED)
+   assert(not view._dragPress, 'The cancelled release must reach the list and clear the press')
+   assert(drags is 0, 'No payload may start for a stationary press')
+   assert(not a._selected and selections is 0, 'A cancelled release must not select')
+
+   clickItem(view, a)
+   assert(a._selected and selections is 1, 'The next normal click must select once')
+end
+
+@Test function CancelledSensitiveRowDoesNotActivate()
+   local activations = 0
+   local surface <close>, view = newView({
+      sensitive=true, dragDrop=true, multiSelect=true,
+      events={
+         dragStart=function() return nil end,
+         itemActivated=function() activations++ end
+      }
+   })
+   local pointer = obj.find('SystemPointer')
+   pointer.surface = surface.id
+   defer pointer.surface = 0 end
+   view.addItems({ { name='a' }, { name='b' } })
+   local a = view.items[0]
+   hoverItem(view, a)
+   feed(JET_LMB, 1, 0)
+   assert(view._dragPress?.item is a and activations is 0, 'Start a deferred press without activation')
+   feed(JET_LMB, 0, 0, JTYPE_CANCELLED)
+   assert(not view._dragPress, 'Cancellation must clear the press')
+   assert(activations is 0, f'Cancelled sensitive release activated {activations} time(s)')
+end
+
+@Test function CancellingOrPassingDragThresholdPreservesMultiSelection()
+   local drags = 0
+   local surface <close>, view = newView({
+      dragDrop=true, multiSelect=true,
+      events={ dragStart=function() drags++ return nil end }
+   })
+   local pointer = obj.find('SystemPointer')
+   pointer.surface = surface.id
+   defer pointer.surface = 0 end
+   view.addItems({ { name='a' }, { name='b' } })
+   local a, b = view.items[0], view.items[1]
+   view.selectAll()
+   assert(a._selected and b._selected, 'Start with both rows selected')
+   hoverItem(view, a)
+   feed(JET_LMB, 1, 0)
+   assert(view._dragPress?.item is a, 'A press on a selected row must remain deferred')
+   feed(JET_LMB, 0, 0, JTYPE_CANCELLED)
+   assert(a._selected and b._selected and (drags is 0), 'Cancellation must preserve existing selection')
+
+   hoverItem(view, a)
+   feed(JET_LMB, 1, 0)
+   feed(JET_ABS_XY, pointer.x + 20, pointer.y)
+   assert(drags is 1 and view._dragged, 'Motion must cross the drag threshold (payload is intentionally refused)')
+   feed(JET_LMB, 0, 0)
+   assert(not view._dragged and not view._dragPress and a._selected and b._selected, 'Ending the drag must only clear state')
+
+   clickItem(view, a)
+   assert(a._selected and not b._selected and (drags is 1), 'A normal click still collapses the selection')
 end

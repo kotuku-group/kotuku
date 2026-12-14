@@ -1178,7 +1178,7 @@ gui.initView = function(Options:table!, BuildUI, NewItems, PrepareView:func)
       vw.hoveredItem = {
          item = Zone.item,
          click = function(Input)
-            if Input.value is 0 and not vw.disabled and not vw._modifiedClick then
+            if Input.value is 0 and not (Input.flags has JTYPE_CANCELLED) and not vw.disabled and not vw._modifiedClick then
                if vw.sensitive and (not Zone.item.insensitive) then
                   reportItemActivated(vw, 'user', Zone.item)
                elseif Input.flags has JTYPE_DBL_CLICK then
@@ -1839,7 +1839,8 @@ gui.initView = function(Options:table!, BuildUI, NewItems, PrepareView:func)
             elseif vw._dragPress then -- Release without a drag; apply the selection deferred by the press
                local press = vw._dragPress
                vw._dragPress = nil
-               if (math.abs(ev.x - press.x) < DRAG_THRESHOLD) and (math.abs(ev.y - press.y) < DRAG_THRESHOLD) and
+               if not (ev.flags has JTYPE_CANCELLED) and
+                  (math.abs(ev.x - press.x) < DRAG_THRESHOLD) and (math.abs(ev.y - press.y) < DRAG_THRESHOLD) and
                   selectionEligible(vw, press.item) then
                   selectUserItem(press.item, press.qualifiers)
                end
