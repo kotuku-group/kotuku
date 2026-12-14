@@ -1,0 +1,215 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Equirectangular 360 x 180 degree panorama for LightingFX environment reflections.
+Cumulus fill the sky above and a sunlit cloud deck covers the view below.  Gaps in the deck reveal an ocean
+far beneath, with a faint swell and the shadows of the clouds.  There is no land or sun disc.
+
+Optional SVG parameters supplied by image, query string or SVG.SetKey()
+  tint          Overall colour cast (#ffffff)
+  brightness    Exposure multiplier (1)
+  saturation    Saturation multiplier (1)
+  skyTop        Zenith colour (#3f6db0)
+  skyMid        Clear sky colour (#5f8fd0)
+  skyHorizon    Horizon haze colour (#d4e3f4)
+  oceanFar      Ocean colour near the horizon, through the haze (#6e9ebd)
+  oceanNear     Ocean colour directly below (#235f73)
+  cloudOpacity  Cloud opacity, 0..1 (1)
+  coverage      Approximate fraction of the upper layer covered by cloud, 0..1 (0.3)
+  deckCoverage  Approximate fraction of the lower deck covered by cloud, 0..1 (0.75)
+  variation     Seed for the cloud shapes (11640)
+-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
+  <xvg:let name="seed" expr="round(xvg:num('variation', 11640))"/>
+  <xvg:let name="coverage" expr="xvg:clamp(xvg:num('coverage', 0.3), 0, 1)"/>
+  <xvg:let name="deckCoverage" expr="xvg:clamp(xvg:num('deckCoverage', 0.75), 0, 1)"/>
+
+  <!-- Both density fields are close to normal, with a mean of 0.5 and a deviation of about 0.065.  The cuts
+    place the middle of each alpha ramp at the requested quantile.  The layers fade out at low coverage. -->
+  <xvg:let name="upCut" expr="0.585 - 0.25 * $coverage"/>
+  <xvg:let name="deckCut" expr="0.575 - 0.25 * $deckCoverage"/>
+  <xvg:let name="upFade" expr="min((1, 10 * $coverage))"/>
+  <xvg:let name="deckFade" expr="min((1, 10 * $deckCoverage))"/>
+
+  <defs>
+    <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+      <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+      <feComponentTransfer in="tinted" result="exposed">
+        <feFuncR type="linear" slope="param(brightness) 1"/>
+        <feFuncG type="linear" slope="param(brightness) 1"/>
+        <feFuncB type="linear" slope="param(brightness) 1"/>
+      </feComponentTransfer>
+      <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <linearGradient id="sky" color-interpolation="oklab" gradientUnits="userSpaceOnUse" x2="0" y2="512">
+      <stop offset="0" stop-color="param(skyTop) #3f6db0"/>
+      <stop offset=".3" stop-color="param(skyMid) #5f8fd0"/>
+      <stop offset=".5" stop-color="param(skyHorizon) #d4e3f4"/>
+      <stop offset=".53" stop-color="#a5c3dc"/>
+      <stop offset=".6" stop-color="param(oceanFar) #6e9ebd"/>
+      <stop offset=".85" stop-color="param(oceanNear) #235f73"/>
+      <stop offset="1" stop-color="param(oceanNear) #235f73"/>
+    </linearGradient>
+    <linearGradient id="haze" gradientUnits="userSpaceOnUse" x2="0" y2="512">
+      <stop offset=".38" stop-color="param(skyHorizon) #d4e3f4" stop-opacity="0"/>
+      <stop offset=".5" stop-color="param(skyHorizon) #d4e3f4" stop-opacity=".95"/>
+      <stop offset=".6" stop-color="param(skyHorizon) #d4e3f4" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Each cloud layer is generated on a 512 px square that represents one hemisphere.  The centre of the
+      square is the zenith (or nadir) and the horizon is a circle at 96% of its inscribed radius, clear of the
+      edge.  The radius follows tan(0.82 * zenith angle), which keeps overhead clouds round and flattens them
+      towards the horizon.  Azimuth wraps through cos and sin, so the panorama is seamless at x = 0 and 1024. -->
+    <filter id="layers" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="1024" height="512" color-interpolation-filters="sRGB">
+
+      <!-- Upper layer: warped fractal noise, as in clouds_11640, seen from beneath. -->
+      <xvg:feFractalNoise x="0" y="0" width="512" height="512" type="fractalNoise" baseFrequency=".0117"
+        seed="{$seed + 1}" numOctaves="6" persistence=".54" outputMode="height" result="up_wx"/>
+      <xvg:feFractalNoise x="0" y="0" width="512" height="512" type="fractalNoise" baseFrequency=".0117"
+        seed="{$seed + 2}" numOctaves="6" persistence=".54" outputMode="height" result="up_wy"/>
+      <xvg:feMath in="up_wx" in2="up_wy" operator="pack" outputMode="vector" result="up_noise"/>
+      <xvg:feMath in="up_noise" operator="subtract" valueB=".5" outputMode="vector" result="up_centred"/>
+      <xvg:feMath in="up_centred" operator="multiply" valueB=".18" outputMode="vector" result="up_warp"/>
+      <xvg:feMath x="0" y="0" width="512" height="512" operator="position" outputMode="vector" result="up_uv"/>
+      <xvg:feMath in="up_uv" in2="up_warp" operator="add" outputMode="vector" result="up_sample"/>
+      <xvg:feFractalNoise x="0" y="0" width="512" height="512" type="fractalNoise" baseFrequency=".0156"
+        seed="{$seed + 3}" numOctaves="6" persistence=".5" normalise="true" outputMode="height" result="up_base"/>
+      <xvg:feLookup in="up_base" coordinates="up_sample" edgeMode="mirror" result="up_density"/>
+
+      <feGaussianBlur in="up_density" stdDeviation="7" xvg:outputMode="height" result="up_soft"/>
+      <xvg:feTransform in="up_soft" dx="-9" dy="-9" edgeMode="mirror" result="up_shift"/>
+      <xvg:feGradientMap in="up_shift" result="up_colour">
+        <stop offset="{$upCut}" stop-color="#ffffff"/>
+        <stop offset="{$upCut + 0.07}" stop-color="#e6ecf4"/>
+        <stop offset="{$upCut + 0.17}" stop-color="#a9b6c9"/>
+        <stop offset="{$upCut + 0.28}" stop-color="#8794aa"/>
+      </xvg:feGradientMap>
+      <xvg:feGradientMap in="up_density" result="up_alpha">
+        <stop offset="{$upCut}" stop-color="#fff" stop-opacity="0"/>
+        <stop offset="{$upCut + 0.08}" stop-color="#fff" stop-opacity="{$upFade}"/>
+      </xvg:feGradientMap>
+      <feComposite in="up_colour" in2="up_alpha" operator="in" result="up_texture"/>
+
+      <!-- Lower deck: billowed tops lit from above. -->
+      <xvg:feFractalNoise x="512" y="0" width="512" height="512" type="fractalNoise" baseFrequency=".0137"
+        seed="{$seed + 4}" numOctaves="5" persistence=".5" normalise="true" outputMode="height" result="deck_raw"/>
+      <feGaussianBlur in="deck_raw" stdDeviation="1.5" xvg:outputMode="height" result="deck"/>
+      <feGaussianBlur in="deck_raw" stdDeviation="4" xvg:outputMode="height" result="deck_swell"/>
+      <xvg:feFractalNoise x="512" y="0" width="512" height="512" type="billow" baseFrequency=".019"
+        seed="{$seed + 5}" numOctaves="3" persistence=".45" normalise="true" outputMode="height" result="deck_puffs"/>
+      <xvg:feMath in="deck_swell" in2="deck_puffs" operator="lerp" valueC=".3" result="deck_relief_raw"/>
+      <feGaussianBlur in="deck_relief_raw" stdDeviation="2.5" xvg:outputMode="height" result="deck_relief"/>
+      <xvg:feLighting in="deck_relief" x="512" y="0" width="512" height="512" surfaceScale="30" diffuseConstant=".7"
+        specularConstant="0" wrap=".5" ambient="#4f6584" result="deck_light">
+        <feDistantLight azimuth="225" elevation="35"/>
+      </xvg:feLighting>
+      <xvg:feGradientMap in="deck_light" result="deck_lit">
+        <stop offset=".3" stop-color="#74879f"/>
+        <stop offset=".6" stop-color="#b9c7d9"/>
+        <stop offset=".82" stop-color="#e6edf6"/>
+        <stop offset=".95" stop-color="#ffffff"/>
+      </xvg:feGradientMap>
+      <xvg:feGradientMap in="deck" result="deck_alpha">
+        <stop offset="{$deckCut}" stop-color="#fff" stop-opacity="0"/>
+        <stop offset="{$deckCut + 0.1}" stop-color="#fff" stop-opacity="{$deckFade}"/>
+      </xvg:feGradientMap>
+
+      <!-- Thin cloud scatters more light than it shades, so lift the tone towards white where the deck thins. -->
+      <xvg:feGradientMap in="deck" result="deck_thickness">
+        <stop offset="{$deckCut}" stop-color="#000"/>
+        <stop offset="{$deckCut + 0.22}" stop-color="#fff"/>
+      </xvg:feGradientMap>
+      <feFlood x="512" y="0" width="512" height="512" flood-color="#f4f7fb" result="deck_glow"/>
+      <xvg:feMath in="deck_glow" in2="deck_lit" in3="deck_thickness" operator="lerp" outputMode="image"
+        alphaMode="opaque" result="deck_tone"/>
+      <feComposite in="deck_tone" in2="deck_alpha" operator="in" result="deck_clouds"/>
+
+      <!-- Distance from the nadir across the deck square.  The horizon lies at 0.48. -->
+      <xvg:feMath x="512" y="0" width="512" height="512" operator="position" outputMode="vector" result="deck_uv"/>
+      <xvg:feMath in="deck_uv" operator="subtract" valueB=".5" outputMode="vector" result="deck_centred"/>
+      <xvg:feMath in="deck_centred" operator="length" result="deck_distance"/>
+
+      <!-- The deck shades the ocean below, away from the light.  The shadow is cut out beneath the clouds so that
+        their soft edges blend with the ocean rather than with the shade.  It fades out between about 17 and 6
+        degrees below the horizon, where the compressed shadows would otherwise form dark streaks. -->
+      <xvg:feTransform in="deck_alpha" dx="14" dy="25" result="deck_cast"/>
+      <feGaussianBlur in="deck_cast" stdDeviation="5" result="deck_umbra"/>
+      <feFlood x="512" y="0" width="512" height="512" flood-color="#021219" flood-opacity=".3" result="shade"/>
+      <xvg:feGradientMap in="deck_distance" result="shadow_fade">
+        <stop offset=".24" stop-color="#fff"/>
+        <stop offset=".36" stop-color="#fff" stop-opacity="0"/>
+      </xvg:feGradientMap>
+      <feComposite in="shade" in2="deck_umbra" operator="in" result="deck_umbra_tone"/>
+      <feComposite in="deck_umbra_tone" in2="shadow_fade" operator="in" result="deck_shade"/>
+      <feComposite in="deck_shade" in2="deck_alpha" operator="out" result="deck_shadow"/>
+      <feMerge x="512" y="0" width="512" height="512" result="deck_texture">
+        <feMergeNode in="deck_shadow"/>
+        <feMergeNode in="deck_clouds"/>
+      </feMerge>
+
+      <!-- Ocean swell beneath the deck: long crests that fade out before the horizon, where they would alias. -->
+      <xvg:feFractalNoise x="512" y="0" width="512" height="512" type="fractalNoise" baseFrequency=".022 .075"
+        angle="30" seed="{$seed + 6}" numOctaves="2" persistence=".45" normalise="true" outputMode="height"
+        result="swell"/>
+      <xvg:feGradientMap in="swell" result="swell_tone">
+        <stop offset=".3" stop-color="#0b3444" stop-opacity=".3"/>
+        <stop offset=".5" stop-color="#235f73" stop-opacity="0"/>
+        <stop offset=".7" stop-color="#cfe3f0" stop-opacity=".22"/>
+      </xvg:feGradientMap>
+      <xvg:feGradientMap in="deck_distance" result="swell_fade">
+        <stop offset="0" stop-color="#fff"/>
+        <stop offset=".16" stop-color="#fff" stop-opacity=".75"/>
+        <stop offset=".32" stop-color="#fff" stop-opacity="0"/>
+      </xvg:feGradientMap>
+      <feComposite in="swell_tone" in2="swell_fade" operator="in" result="swell_texture"/>
+
+      <!-- Map each panorama pixel to its hemisphere square. -->
+      <xvg:feMath x="0" y="0" width="1024" height="512" operator="position" outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="vecX" result="u"/>
+      <xvg:feMath in="pos" operator="vecY" result="v"/>
+      <xvg:feMath in="u" operator="multiply" valueB="6.2831853" result="azimuth"/>
+      <xvg:feMath in="v" operator="subtract" valueB=".5" result="v_centred"/>
+      <xvg:feMath in="v_centred" operator="abs" result="v_dist"/>
+      <xvg:feMath in="v_dist" operator="multiply" valueB="-2.5761060" result="v_scaled"/>
+      <xvg:feMath in="v_scaled" operator="add" valueB="1.2880530" result="zenith"/>
+      <xvg:feMath in="zenith" operator="tan" result="tangent"/>
+      <xvg:feMath in="tangent" operator="multiply" valueB=".13945" result="radius"/>
+      <xvg:feMath in="azimuth" operator="cos" result="cos"/>
+      <xvg:feMath in="azimuth" operator="sin" result="sin"/>
+      <xvg:feMath in="cos" in2="radius" operator="multiply" result="rx"/>
+      <xvg:feMath in="sin" in2="radius" operator="multiply" result="ry"/>
+      <xvg:feMath in="rx" in2="ry" operator="pack" outputMode="vector" result="offset"/>
+      <xvg:feMath in="offset" operator="add" valueB=".5" outputMode="vector" result="disc"/>
+
+      <xvg:feLookup in="up_texture" coordinates="disc" x="0" y="0" width="1024" height="256"
+        edgeMode="clamp" result="up_pano"/>
+      <xvg:feLookup in="deck_texture" coordinates="disc" x="0" y="256" width="1024" height="256"
+        edgeMode="clamp" result="deck_pano"/>
+      <xvg:feLookup in="swell_texture" coordinates="disc" x="0" y="256" width="1024" height="256"
+        edgeMode="clamp" result="swell_pano"/>
+      <feMerge x="0" y="0" width="1024" height="512" result="cloud_pano">
+        <feMergeNode in="up_pano"/>
+        <feMergeNode in="deck_pano"/>
+      </feMerge>
+
+      <!-- cloudOpacity fades the clouds and their shadows, but not the ocean. -->
+      <feComponentTransfer in="cloud_pano" x="0" y="0" width="1024" height="512" result="cloud_fade">
+        <feFuncA type="linear" slope="param(cloudOpacity) 1"/>
+      </feComponentTransfer>
+      <feMerge x="0" y="0" width="1024" height="512">
+        <feMergeNode in="swell_pano"/>
+        <feMergeNode in="cloud_fade"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <g filter="url(#scene_grade)">
+    <rect width="1024" height="512" fill="url(#sky)"/>
+    <rect width="1024" height="512" filter="url(#layers)"/>
+    <rect width="1024" height="512" fill="url(#haze)"/>
+  </g>
+</svg>

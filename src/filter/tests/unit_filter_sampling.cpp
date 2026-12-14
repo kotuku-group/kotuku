@@ -289,7 +289,7 @@ bool test_resolver_exact(kt::Log &Log)
 
 bool test_resolver_rotated(kt::Log &Log)
 {
-   const double c = 12.0 * std::cos(M_PI / 6.0), s = 12.0 * std::sin(M_PI / 6.0);
+   const double c = 12.0 * std::cos(std::numbers::pi / 6.0), s = 12.0 * std::sin(std::numbers::pi / 6.0);
    for (auto edge : { FEM::CLAMP, FEM::REPEAT, FEM::MIRROR }) {
       const filter_tap_resolver r(c, -s, 10.3, s, c, 2.7, edge, true);
       for (int64_t y = -30; y < 50; y++) {

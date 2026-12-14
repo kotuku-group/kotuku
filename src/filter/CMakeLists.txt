@@ -88,6 +88,7 @@ if (UNIT_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_derivatives.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_gabor.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_grade.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_math.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_sampling.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_composite.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_halftone.cpp"
@@ -122,6 +123,10 @@ target_compile_definitions (${MOD} PRIVATE KOTUKU_VECTOR_CLIENT)
 
 if (UNIT_TESTS)
    target_compile_definitions (${MOD} PRIVATE UNIT_TESTS)
+   if (MSVC)
+      # The shared CHECK macro uses C++20 __VA_OPT__.
+      target_compile_options (${MOD} PRIVATE /Zc:preprocessor)
+   endif ()
    flute_test(filter_unit_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_unit_tests.tiri" LABELS suite_graphics)
 endif ()
 

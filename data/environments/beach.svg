@@ -1,0 +1,431 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Equirectangular 360 x 180 degree panorama for LightingFX environment reflections.
+The open bay faces x = 512.  The rear dunes cross the wrap at x = 0 and x = 1024.
+The sun is at (120, 156), about 35 degrees above the horizon.
+
+Optional SVG parameters supplied by image, query string or SVG.SetKey()
+  tint          Overall colour cast (#ffffff)
+  brightness    Exposure multiplier (1)
+  saturation    Saturation multiplier (1)
+  skyTop        Zenith colour (#386fae)
+  skyMid        Clear sky colour (#0d54a6)
+  skyHorizon    Sea haze colour (#c3d9ef)
+  cloudOpacity  Cloud cover opacity, 0..1 (1)
+  sunGlow       Sun and atmospheric glow opacity, 0..1 (1)
+  sunColor      Sunlight colour (#fffef5)
+-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
+  <defs>
+    <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+      <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+      <feComponentTransfer in="tinted" result="exposed">
+        <feFuncR type="linear" slope="param(brightness) 1"/>
+        <feFuncG type="linear" slope="param(brightness) 1"/>
+        <feFuncB type="linear" slope="param(brightness) 1"/>
+      </feComponentTransfer>
+      <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <linearGradient id="sky" easing="cubicIn" color-interpolation="oklab" gradientUnits="userSpaceOnUse"
+      x2="0" y2="256">
+      <stop offset="0" stop-color="param(skyTop) #386fae"/>
+      <stop offset=".32" stop-color="param(skyMid) #0d54a6"/>
+      <stop offset=".43" stop-color="param(skyMid) #0d54a6"/>
+      <stop offset="1" stop-color="param(skyHorizon) #c3d9ef"/>
+    </linearGradient>
+    <radialGradient id="aureole">
+      <stop offset="0" stop-color="param(sunColor) #fffef5"/>
+      <stop offset=".026" stop-color="param(sunColor) #fffef5" stop-opacity=".98"/>
+      <stop offset=".064" stop-color="#edf9ff" stop-opacity=".95"/>
+      <stop offset=".16" stop-color="#d8ebff" stop-opacity=".86"/>
+      <stop offset=".35" stop-color="#b6d7ff" stop-opacity=".76"/>
+      <stop offset=".68" stop-color="#8ebbfa" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#84b5f4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="zenith" x2="0" y2="1">
+      <stop offset="0" stop-color="param(skyTop) #386fae"/>
+      <stop offset=".04" stop-color="param(skyTop) #386fae"/>
+      <stop offset="1" stop-color="param(skyTop) #386fae" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Periodic moisture field in the upper sky and wisps drawn out towards the horizon. -->
+    <filter id="streaks" filterUnits="userSpaceOnUse" x="0" y="60" width="1024" height="205">
+      <feGaussianBlur stdDeviation="4.4"/>
+    </filter>
+    <filter id="cirrus" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="256"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".009765625 .025" period="10 8"
+        numOctaves="5" seed="29" persistence=".53" normalise="true" outputMode="height" result="vapour"/>
+      <xvg:feGradientMap in="vapour" result="haze">
+        <stop offset=".3" stop-color="#bed9ff" stop-opacity="0"/>
+        <stop offset=".49" stop-color="#d2e4ff" stop-opacity=".012"/>
+        <stop offset=".76" stop-color="#eef7ff" stop-opacity=".18"/>
+      </xvg:feGradientMap>
+      <feComposite in="haze" in2="SourceAlpha" operator="in"/>
+    </filter>
+
+    <!-- Soft masses set the placement of the clouds.  Break up the edges before lighting the densest areas. -->
+    <filter id="cumulus" filterUnits="userSpaceOnUse" x="0" y="60" width="1024" height="196"
+      color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="5" edgeMode="wrap" xvg:outputMode="height" result="bank"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".05859375 .095" period="60 23"
+        numOctaves="5" seed="12" persistence=".62" normalise="true" outputMode="height" result="billows"/>
+      <xvg:feMath in="bank" in2="billows" operator="lerp" valueC=".705" result="density"/>
+      <xvg:feGradientMap in="density">
+        <stop offset=".486" stop-color="#c4defa" stop-opacity="0"/>
+        <stop offset=".525" stop-color="#daeaff" stop-opacity=".21"/>
+        <stop offset=".596" stop-color="#e4f0fd" stop-opacity=".73"/>
+        <stop offset=".704" stop-color="#ffffff" stop-opacity=".98"/>
+      </xvg:feGradientMap>
+    </filter>
+
+    <!-- The crags and the turf share a fractured edge.  Both noise scales repeat over one turn. -->
+    <filter id="crags" filterUnits="userSpaceOnUse" x="0" y="160" width="1024" height="104"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".078125 .052" period="80 8" numOctaves="4"
+        seed="72" persistence=".66" outputMode="height" result="faults"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".25 .31" period="256 35" numOctaves="2"
+        seed="32" outputMode="height" result="scree"/>
+      <xvg:feMath in="faults" in2="scree" operator="pack" outputMode="vector" result="rock"/>
+      <xvg:feMath in="rock" operator="subtract" valueB=".5" outputMode="vector" result="offsets"/>
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="offsets" xvg:scaleX="7" xvg:scaleY="4"
+        xvg:edgeMode="clamp" result="ridge"/>
+      <xvg:feMath in="faults" in2="scree" operator="lerp" valueC=".46" result="relief"/>
+      <xvg:feGradientMap in="relief" result="stone">
+        <stop offset=".15" stop-color="#050e22" stop-opacity=".89"/>
+        <stop offset=".41" stop-color="#121c31" stop-opacity=".34"/>
+        <stop offset=".52" stop-color="#384553" stop-opacity="0"/>
+        <stop offset=".69" stop-color="#9a947e" stop-opacity=".26"/>
+        <stop offset=".9" stop-color="#ead8aa" stop-opacity=".77"/>
+      </xvg:feGradientMap>
+      <feComposite in="stone" in2="ridge" operator="atop"/>
+    </filter>
+
+    <linearGradient id="west" x1="0" y1="0" x2=".86" y2=".22">
+      <stop offset="0" stop-color="#454c54"/>
+      <stop offset=".44" stop-color="#20283b"/>
+      <stop offset=".78" stop-color="#121c31"/>
+      <stop offset="1" stop-color="#091023"/>
+    </linearGradient>
+
+    <linearGradient id="east" x2="0" y2="1">
+      <stop offset="0" stop-color="#4b5966"/>
+      <stop offset=".48" stop-color="#232e47"/>
+      <stop offset="1" stop-color="#0e1c33"/>
+    </linearGradient>
+
+    <linearGradient id="grass" x2=".83" y2=".37">
+      <stop offset="0" stop-color="#9c9759"/>
+      <stop offset=".45" stop-color="#787539"/>
+      <stop offset=".79" stop-color="#484930"/>
+      <stop offset="1" stop-color="#282d28"/>
+    </linearGradient>
+
+    <linearGradient id="sand" gradientUnits="userSpaceOnUse" x2="0" y1="250" y2="512">
+      <stop offset="0" stop-color="#bab5aa"/>
+      <stop offset=".035" stop-color="#d3cdc3"/>
+      <stop offset=".12" stop-color="#dbd7d1"/>
+      <stop offset=".28" stop-color="#ccc8c3"/>
+      <stop offset=".67" stop-color="#c4bfba"/>
+      <stop offset="1" stop-color="#bcb8b4"/>
+    </linearGradient>
+
+    <linearGradient id="nadir" x2="0" y2="1">
+      <stop offset="0" stop-color="#bdbab7" stop-opacity="0"/>
+      <stop offset="1" stop-color="#bdbab7"/>
+    </linearGradient>
+
+    <radialGradient id="dry">
+      <stop offset="0" stop-color="#fffaf3" stop-opacity=".64"/>
+      <stop offset=".5" stop-color="#f8f5f0" stop-opacity=".36"/>
+      <stop offset="1" stop-color="#ede9e7" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="wet" cy="0">
+      <stop offset="0" stop-color="#868b8f"/>
+      <stop offset=".55" stop-color="#acaeac"/>
+      <stop offset="1" stop-color="#bfb6a9" stop-opacity="0"/>
+    </radialGradient>
+
+    <filter id="beach" filterUnits="userSpaceOnUse" x="0" y="243" width="1024" height="269"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".017578125 .056" period="18 17" numOctaves="5"
+        persistence=".64" seed="72" outputMode="height" result="ripples"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".4375 .49" period="448 148" numOctaves="2"
+        seed="27" outputMode="height" result="grit"/>
+      <xvg:feMath in="ripples" in2="grit" operator="lerp" valueC=".69" result="mix"/>
+      <xvg:feGradientMap in="mix" result="minerals">
+        <stop offset=".03" stop-color="#372922" stop-opacity=".24"/>
+        <stop offset=".25" stop-color="#726657" stop-opacity=".105"/>
+        <stop offset=".5" stop-color="#a5a5a5" stop-opacity="0"/>
+        <stop offset=".74" stop-color="#fff6e9" stop-opacity=".14"/>
+        <stop offset=".97" stop-color="#ffffff" stop-opacity=".31"/>
+      </xvg:feGradientMap>
+      <feComposite in="minerals" in2="SourceGraphic" operator="atop"/>
+    </filter>
+
+    <filter id="impressions" filterUnits="userSpaceOnUse" x="0" y="245" width="1024" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".21875 .27" period="224 64" numOctaves="3"
+        persistence=".67" seed="15" outputMode="height" result="ruts"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0859375 .36" period="88 90" numOctaves="3"
+        persistence=".63" seed="76" outputMode="height" result="wind"/>
+      <xvg:feMath in="ruts" in2="wind" operator="pack" outputMode="vector" result="field"/>
+      <xvg:feMath in="field" operator="subtract" valueB=".5" outputMode="vector" result="loose"/>
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="loose" xvg:scaleX="5" xvg:scaleY="3.6"
+        xvg:edgeMode="clamp"/>
+    </filter>
+
+    <!-- Sunward rim, scuffed toe and heel in dry sand.  Scale increases towards the viewer. -->
+    <g id="step">
+      <path fill="#f1e6d3" d="M-11 0 Q-10 -6 -4 -5 L4 -4 Q14 -4 11 1 L8 4 3 3 Q-7 6 -11 0Z"/>
+      <path fill="#898485" d="M-9 0 Q-8 -5 -3 -4 L4 -3 Q10 -4 10 0 Q6 3 2 1 L-3 3Z"/>
+      <path fill="#404154" d="M-8 1 Q-10 -4 -4 -4 L1 -3 Q-5 -2 -6 2Z M5 -3 Q10 -4 10 1 L7 -1Z"/>
+      <path fill="#c5b8a7" d="M-6 1 L-1 -2 6 0 9 2 1 2 0 4 -8 3Z"/>
+      <path fill="#6e6b71" d="M-13 1 L-10 4 -7 6 -11 5Z M-7 -6 L-3 -7 -2 -6Z M4 5 L8 4 7 6Z"/>
+    </g>
+
+    <linearGradient id="sea" gradientUnits="userSpaceOnUse" x2="0" y1="256" y2="323">
+      <stop offset="0" stop-color="#3f719a"/>
+      <stop offset=".034" stop-color="#286693"/>
+      <stop offset=".084" stop-color="#428eaf"/>
+      <stop offset=".135" stop-color="#65b6c8"/>
+      <stop offset=".172" stop-color="#249d9e"/>
+      <stop offset=".217" stop-color="#59afb0"/>
+      <stop offset=".29" stop-color="#95bacc"/>
+      <stop offset=".51" stop-color="#a6b8ca"/>
+      <stop offset=".84" stop-color="#a4aebc"/>
+      <stop offset="1" stop-color="#c3c5c8"/>
+    </linearGradient>
+
+    <linearGradient id="swell" x2="0" y2="1">
+      <stop offset="0" stop-color="#d1f7ec"/>
+      <stop offset=".24" stop-color="#2a978d"/>
+      <stop offset=".51" stop-color="#057e80"/>
+      <stop offset="1" stop-color="#8bc3ca" stop-opacity=".1"/>
+    </linearGradient>
+
+    <linearGradient id="breaker" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".5" stop-color="#f1fbff"/>
+      <stop offset="1" stop-color="#d7edf4" stop-opacity=".13"/>
+    </linearGradient>
+
+    <linearGradient id="wash" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".7"/>
+      <stop offset=".22" stop-color="#ffffff" stop-opacity=".21"/>
+      <stop offset=".86" stop-color="#ffffff" stop-opacity=".69"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+
+    <filter id="water" filterUnits="userSpaceOnUse" x="240" y="255" width="528" height="80"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".056 .49" numOctaves="3" seed="78"
+        persistence=".54" outputMode="height" result="ripples"/>
+      <xvg:feGradientMap in="ripples" result="glints">
+        <stop offset=".08" stop-color="#0b416a" stop-opacity=".17"/>
+        <stop offset=".42" stop-color="#65829b" stop-opacity=".05"/>
+        <stop offset=".56" stop-color="#ffffff" stop-opacity="0"/>
+        <stop offset=".77" stop-color="#dbf7ff" stop-opacity=".16"/>
+        <stop offset=".94" stop-color="#ffffff" stop-opacity=".54"/>
+      </xvg:feGradientMap>
+      <feComposite in="glints" in2="SourceGraphic" operator="atop"/>
+    </filter>
+
+    <!-- Wind tears the crest vertically.  The shallow sheet below it leaves much larger, open bubbles. -->
+    <filter id="spray" filterUnits="userSpaceOnUse" x="245" y="257" width="510" height="33"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".19 .13" numOctaves="4" seed="7"
+        persistence=".64" outputMode="height" result="spindrift"/>
+      <xvg:feMath in="spindrift" operator="subtract" valueB=".5" result="tips"/>
+      <xvg:feMath in="tips" in2="tips" operator="pack" outputMode="vector" result="wind"/>
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="wind" xvg:scaleX="3" xvg:scaleY="6" result="crest"/>
+      <feGaussianBlur in="crest" stdDeviation=".55"/>
+    </filter>
+    <filter id="foam" filterUnits="userSpaceOnUse" x="240" y="259" width="518" height="73"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular cellSize="14 8" seed="7" mode="f2-f1" numOctaves="2" persistence=".27"
+        outputMode="height" result="cells"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".11 .17" numOctaves="4" seed="36"
+        persistence=".63" outputMode="height" result="churn"/>
+      <xvg:feMath in="cells" in2="churn" operator="lerp" valueC=".46" result="film"/>
+      <xvg:feGradientMap in="film" result="bubbles">
+        <stop offset=".11" stop-color="#ffffff" stop-opacity=".97"/>
+        <stop offset=".26" stop-color="#f2f8ff" stop-opacity=".64"/>
+        <stop offset=".33" stop-color="#e9f7ff" stop-opacity=".34"/>
+        <stop offset=".5" stop-color="#fafbff" stop-opacity="0"/>
+      </xvg:feGradientMap>
+      <feComposite in="bubbles" in2="SourceAlpha" operator="in" result="froth"/>
+      <xvg:feMath in="churn" operator="subtract" valueB=".5" result="eddy"/>
+      <xvg:feMath in="eddy" in2="eddy" operator="pack" outputMode="vector" result="flow"/>
+      <feDisplacementMap in="froth" xvg:vectorMap="flow" xvg:scaleX="11" xvg:scaleY="4"/>
+    </filter>
+    <linearGradient id="foam_line" gradientUnits="userSpaceOnUse" x2="0" y1="258" y2="273">
+      <stop offset="0" stop-color="#fcffff" stop-opacity="0"/>
+      <stop offset=".29" stop-color="#fcffff" stop-opacity=".48"/>
+      <stop offset="1" stop-color="#fcffff" stop-opacity=".76"/>
+    </linearGradient>
+    <path id="shore" d="M258 261 Q271 264 279 267 L273 271 Q297 279 316 282
+      Q322 289 341 292 L379 302 Q378 309 394 313 Q420 323 466 322 L471 319 Q482 324 509 318
+      Q534 313 542 302 Q551 304 557 301 Q578 299 602 292 Q619 289 638 290
+      Q669 285 696 267 L722 261 747 257 714 256 H365 L306 257Z"/>
+  </defs>
+
+  <g filter="url(#scene_grade)">
+    <rect width="1024" height="512" fill="url(#sky)"/>
+    <g opacity="param(sunGlow) 1" fill="url(#aureole)">
+      <ellipse cx="120" cy="156" rx="368" ry="238"/>
+      <ellipse cx="1144" cy="156" rx="368" ry="238"/>
+    </g>
+    <g opacity="param(cloudOpacity) 1">
+      <rect width="1024" height="256" filter="url(#cirrus)"/>
+      <g filter="url(#streaks)" fill="#e3f2ff" opacity=".19">
+        <path d="M435 252 Q405 187 260 143 Q366 178 390 208 L317 182 Q388 222 435 252Z"/>
+        <path d="M453 236 Q439 167 467 100 Q449 142 447 171Z M481 225 Q510 166 576 133 Q521 168 481 246Z"/>
+        <path d="M466 253 Q576 200 700 189 Q612 192 559 216 Q619 180 713 168 Q579 181 466 253Z"/>
+        <path d="M517 248 Q654 205 808 207 Q640 215 517 248Z M399 245 Q358 216 260 208 Q341 211 408 238Z"/>
+      </g>
+      <g filter="url(#cumulus)" fill="#fff">
+        <path d="M0 204 Q11 202 14 188 Q24 182 33 197 Q50 186 56 211 L42 224 0 226Z
+          M1024 204 Q1010 187 1004 198 L1009 214 1024 226Z"/>
+        <path d="M92 218 Q107 202 120 209 Q132 185 149 205 L173 209 Q190 184 205 194 L207 216 97 228Z"/>
+        <path d="M213 133 Q225 114 239 123 Q240 108 258 108 L264 98 Q277 99 291 89
+          Q304 95 292 106 L281 111 290 124 Q277 134 263 130 Q243 148 219 154Z"/>
+        <path d="M166 103 L199 90 214 99 209 110 196 100Z M335 134 L370 120 382 137 360 134 347 144Z
+          M437 190 L448 181 449 198Z M454 176 L477 164 489 174 471 181Z M462 202 L480 194 496 206Z
+          M488 216 L511 205 525 216 507 221Z M690 221 L708 214 719 225Z M744 235 L768 224 793 235Z
+          M765 210 L780 200 804 216 773 214Z M792 224 Q806 206 821 218 L847 216 849 231 810 232Z"/>
+        <path d="M856 197 Q867 178 881 187 L899 191 Q917 174 929 185 L946 200
+          Q925 196 913 204 L896 199 879 202Z M880 169 L907 166 918 180 903 182Z"/>
+      </g>
+    </g>
+    <rect width="1024" height="64" fill="url(#zenith)"/>
+
+    <!-- The far shore disappears into salt haze behind the closer, sunlit ridge. -->
+    <g filter="url(#crags)">
+      <path fill="#85909b" d="M696 256 L706 248 714 236 722 237 727 233 739 234 751 239 755 243
+        765 236 779 239 787 242 792 239 801 243 816 241 843 248 841 257Z"/>
+      <path fill="#586982" d="M706 254 L719 238 717 249 725 244 732 235 731 248 738 236 747 239
+        741 251 750 246 756 250 764 239 772 244 772 248 780 241 788 248 804 246 821 248 835 254Z"/>
+      <path fill="#a39e83" d="M700 255 L733 247 746 251 762 247 771 251 789 247 802 252 822 244 846 254Z"/>
+      <path fill="url(#east)" d="M803 253 L828 245 837 229 844 225 851 216 865 215 878 205 897 204
+        905 201 919 205 935 206 953 216 965 217 978 221 999 235 1007 233 1024 237 V250Z"/>
+      <path fill="#80804b" d="M815 251 L852 242 861 230 857 244 867 244 873 235 881 231 895 213
+        877 218 886 210 906 210 917 205 942 210 952 224 963 226 978 236 1007 243 946 251Z"/>
+      <path fill="url(#grass)" opacity=".73" d="M904 211 L921 209 933 217 940 216 965 238 953 235 944 231 960 244
+        937 241 929 234 917 224 927 243 898 249 911 242 903 225 891 216Z"/>
+      <path fill="#10182c" d="M837 241 L846 225 849 238 856 231 852 243Z
+        M865 245 L877 230 883 228 890 217 887 234 896 222 900 234 912 244 891 242 879 247Z
+        M903 216 L919 224 924 235 916 233Z M944 220 L964 228 971 238 954 231Z"/>
+      <path fill="#bbb171" d="M882 209 L896 205 892 211 879 216Z M909 204 L929 207 941 215 923 210Z
+        M904 219 L915 231 911 237Z M958 237 L987 245 962 244Z M835 247 L880 248 892 251 838 252Z"/>
+
+      <!-- Backlit saddle and the steep shaded face at the mouth of the bay. -->
+      <path fill="url(#west)" d="M0 237 L15 233 38 218 57 206 70 201 80 198 90 202 118 226
+        133 232 149 225 181 201 194 195 200 190 219 185 237 178 245 171 263 170 270 175
+        284 178 299 182 305 191 310 202 314 221 320 225 326 238 341 248 353 250 368 257
+        300 258 164 251 0 250Z"/>
+      <path fill="#11192a" d="M21 239 L55 215 49 228 70 209 79 204 72 225 80 220 87 226 88 215
+        108 232 134 241 174 218 163 231 193 205 192 218 239 187 221 213 248 191 239 218
+        267 190 280 195 286 215 304 226 300 216 322 242 347 252 251 245 128 250Z"/>
+      <path fill="#444857" opacity=".65" d="M14 237 L52 210 78 198 69 205 44 220Z M84 202 L94 207
+        113 226 126 233 107 227Z M142 232 L184 200 198 196 204 191 224 185 198 203 181 207Z
+        M203 205 L235 181 250 172 241 186 226 190Z M264 176 L290 182 304 197 292 190 283 184Z
+        M252 203 L259 182 265 195 262 193Z M304 204 L312 225 305 215Z"/>
+      <path fill="url(#grass)" d="M90 246 L139 231 170 213 153 230 188 212 172 233 202 215 195 229
+        217 219 210 229 229 224 245 228 276 244 308 254 220 249 147 250Z"/>
+      <path fill="#1d2330" d="M137 243 L173 224 165 235 189 220 184 232 209 221 201 233 225 225
+        239 229 228 232 257 238 245 239 287 251 208 244 215 237 178 245 186 238Z"/>
+      <path fill="#070f20" d="M271 198 L281 215 293 220 290 211 315 236 327 241 356 256
+        304 256 268 239 243 219 266 228 260 211 279 223Z"/>
+      <path fill="#30394a" d="M0 237 L15 233 26 232 20 238 36 245 0 247Z
+        M1024 237 L1007 233 995 238 981 235 965 245 1024 247Z"/>
+      <path fill="#797337" d="M0 244 L27 244 75 246 100 244 140 247 158 245 188 249 259 251
+        292 256 0 253Z M1024 244 L994 244 981 246 948 244 927 248 897 249 875 252 1024 251Z"/>
+    </g>
+
+    <g filter="url(#beach)">
+      <path fill="url(#sand)" d="M0 249 Q122 249 202 253 L258 255 318 259 711 257 783 253
+        Q907 248 1024 249 V512 H0Z"/>
+      <ellipse fill="url(#dry)" cx="118" cy="290" rx="122" ry="38" transform="rotate(-5 118 290)"/>
+      <ellipse fill="url(#dry)" cx="881" cy="289" rx="138" ry="43" transform="rotate(7 881 289)"/>
+      <ellipse fill="url(#dry)" cx="771" cy="338" rx="145" ry="84" opacity=".47"/>
+      <rect x="258" y="260" width="480" height="212" fill="url(#wet)"/>
+
+      <g filter="url(#impressions)">
+        <!-- Strands along the high tide line behind the viewer. -->
+        <path fill="#a59c8e" d="M0 251 L65 253 78 252 117 255 165 255 186 257 27 255 0 256Z
+          M1024 251 L945 253 910 255 832 254 877 257 962 255 1024 256Z"/>
+        <path fill="#eee5d7" d="M0 255 L127 257 163 256 220 257 168 259 0 260Z
+          M1024 255 L927 256 812 254 894 259 1024 260Z"/>
+        <path fill="#675b50" opacity=".6" d="M0 258 L75 259 89 258 132 260 208 257 166 260 52 261 0 260Z
+          M0 268 L54 267 129 264 75 268 52 268 28 270 0 270Z M1024 258 L937 260 886 259 841 257 790 256
+          866 260 961 262 1024 260Z M1024 268 L978 269 901 267 809 261 864 268 915 270 1024 270Z"/>
+        <path fill="none" stroke="#8a796b" stroke-width="1.2" d="M0 277 Q42 278 80 272 M1024 277 L972 278
+          M105 262 L149 263 184 260 M218 255 L279 259 M817 261 Q912 274 949 273"/>
+
+        <g opacity=".66">
+          <use href="#step" transform="translate(112 416) rotate(-18) scale(1.7 1.15)"/>
+          <use href="#step" transform="translate(187 375) rotate(-16) scale(.92 .8)"/>
+          <use href="#step" transform="translate(199 343) rotate(15) scale(.92 .7)"/>
+          <use href="#step" transform="translate(215 326) rotate(14) scale(.49)"/>
+          <use href="#step" transform="translate(208 310) rotate(24) scale(.54 .35)"/>
+          <use href="#step" transform="translate(222 300) rotate(12) scale(.34)"/>
+          <use href="#step" transform="translate(217 290) rotate(22) scale(.35 .24)"/>
+          <use href="#step" transform="translate(229 283) scale(.28 .18)"/>
+          <use href="#step" transform="translate(226 277) scale(.26 .14)"/>
+          <use href="#step" transform="translate(232 273) scale(.22 .13)"/>
+          <use href="#step" transform="translate(231 268) scale(.19 .12)"/>
+          <use href="#step" transform="translate(235 265) scale(.15 .1)"/>
+          <use href="#step" transform="translate(990 445) rotate(4) scale(3 .72)"/>
+          <use href="#step" transform="translate(874 402) rotate(21) scale(1.62 1.46)"/>
+          <use href="#step" transform="translate(812 364) rotate(10) scale(1 .85)"/>
+          <use href="#step" transform="translate(792 337) rotate(-8) scale(.78 .6)"/>
+          <use href="#step" transform="translate(781 320) scale(.5 .39)"/>
+          <use href="#step" transform="translate(779 307) scale(.35 .29)"/>
+          <use href="#step" transform="translate(766 293) scale(.33 .27)"/>
+          <use href="#step" transform="translate(768 285) scale(.24 .18)"/>
+          <use href="#step" transform="translate(760 278) scale(.19 .15)"/>
+          <use href="#step" transform="translate(758 272) scale(.16 .11)"/>
+          <use href="#step" transform="translate(20 388) rotate(32) scale(1.54 1.31)"/>
+          <use href="#step" transform="translate(9 364) rotate(32) scale(.85)"/>
+          <use href="#step" transform="translate(1013 332) rotate(-32) scale(.82)"/>
+          <use href="#step" transform="translate(993 307) rotate(-32) scale(.52)"/>
+        </g>
+
+      </g>
+    </g>
+    <rect y="440" width="1024" height="72" fill="url(#nadir)"/>
+
+    <!-- Still water at the horizon, then a long green swell curling into the bay. -->
+    <g filter="url(#water)">
+      <use href="#shore" fill="url(#sea)"/>
+      <path fill="#d2dde1" opacity=".35" d="M258 261 L399 266 477 272 416 279 332 280 278 271Z
+        M747 256 L723 261 692 270 659 283 616 290 Q667 280 671 265Z"/>
+      <path fill="#c0def0" opacity=".56" d="M308 260 Q416 264 520 262 L617 259 708 258 631 263
+        506 267 415 265Z"/>
+      <path fill="url(#swell)" d="M391 267 Q540 269 667 263 L639 268 Q582 274 559 278 L414 278Z"/>
+      <path fill="#eaffff" opacity=".74" d="M490 268 Q589 266 657 264 Q613 267 490 269Z"/>
+    </g>
+    <g filter="url(#spray)" fill="url(#breaker)">
+      <path d="M289 263 L313 261 342 264 366 263 387 267 398 265 417 267 427 264 444 266
+        455 270 476 267 487 269 500 266 506 269 514 266 519 268 530 266 543 270
+        550 279 512 276 491 279 418 277 373 272 318 268Z"/>
+      <path d="M640 268 Q677 264 707 259 L725 260 687 268 663 269Z"/>
+      <path d="M379 269 L398 268 410 265 428 267 440 266 452 271 432 276 392 273Z
+        M470 270 L486 268 493 270 503 266 527 268 538 267 545 275 523 274 498 277Z"/>
+    </g>
+    <path fill="url(#wash)" filter="url(#foam)" d="M275 267 L345 265 422 269 539 269 557 279
+      Q631 278 710 263 L683 276 Q649 293 616 290 L558 301 542 303 Q519 322 480 321
+      L427 321 Q379 313 378 302 L320 285Z"/>
+    <use href="#shore" fill="none" stroke="url(#foam_line)" stroke-width="1.15" opacity=".3"/>
+    <path fill="none" stroke="#fcffff" stroke-width=".87" opacity=".35"
+      d="M469 321 Q477 315 468 303 L472 291 M384 309
+      Q409 314 413 306 L432 296 M276 271 Q298 275 310 272 L360 278 M652 286 L687 273 696 268
+      M548 302 L556 298 571 299 M511 315 L524 311 537 304"/>
+  </g>
+</svg>
