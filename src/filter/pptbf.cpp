@@ -1037,7 +1037,7 @@ bool raster_sampler::map_raster(double X, double Y, position &Q) const
    if (not Initialised) return false;
    const auto &t = Params.Transform;
    const int px = Params.Points.PeriodX, py = Params.Points.PeriodY;
-   if (px <= 0 and py <= 0) {
+   if (px <= 0 and py <= 0 and not Domain.Metric) {
       const position image{ float(X) / float(Domain.Width) + t.ShiftX, float(Y) / float(Domain.Height) + t.ShiftY };
       auto warped = image;
       if (t.Turbulence != 0) {
@@ -1056,8 +1056,12 @@ bool raster_sampler::map_raster(double X, double Y, position &Q) const
       return valid_position(Q);
    }
 
+   // A Metric domain measures warp amplitude in lattice units, so that the distortion keeps its proportion to the
+   // cells whatever the size of the region.  Otherwise the amplitude is a fraction of the region.
+
    const auto extent = Domain.extent();
    const double zoom_x = extent.X / t.Resolution, zoom_y = extent.Y / t.Resolution;
+   const double warp_x = Domain.Metric ? 1.0 : zoom_x, warp_y = Domain.Metric ? 1.0 : zoom_y;
    const double ix = X / t.Resolution + t.ShiftX * zoom_x;
    const double iy = Y / t.Resolution + t.ShiftY * zoom_y;
    double wx = ix, wy = iy;
@@ -1089,10 +1093,19 @@ bool raster_sampler::map_raster(double X, double Y, position &Q) const
             uvy = iy * freq * double(scale);
             if (not (std::abs(uvy) <= NOISE_LIMIT)) return false;
          }
-         wx += (amplitude * zoom_x) * value_noise({ float(uvx) + 2, float(uvy) }, npx, npy);
-         wy += (amplitude * zoom_y) * value_noise({ float(uvx), float(uvy) + 5 }, npx, npy);
+         wx += (amplitude * warp_x) * value_noise({ float(uvx) + 2, float(uvy) }, npx, npy);
+         wy += (amplitude * warp_y) * value_noise({ float(uvx), float(uvy) + 5 }, npx, npy);
          amplitude *= t.Gain;
       }
+   }
+
+   // Rotation follows the shift and turbulence, as in the reference mapping.  Cos and Sin give no rotation for a
+   // periodic pattern.
+
+   if (Domain.Metric) {
+      const double rx = wx * Cos + wy * Sin;
+      wy = -wx * Sin + wy * Cos;
+      wx = rx;
    }
 
    const double qx = wrap_coordinate(100.0 + wx / t.RescaleX, px);

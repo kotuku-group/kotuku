@@ -1771,7 +1771,13 @@ template<class FX> ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag
 
          case SVF_cellSize:
             if constexpr (not structure) valid = set_units(val, &FX::setCellWidth, &FX::setCellHeight, true);
-            else valid = false;
+            else {
+               valid = valid_effect_length(val);
+               if (valid) {
+                  const auto length = SVGUnit(val);
+                  valid = std::isfinite(length.Value) and (fx->setCellSize(length) IS ERR::Okay);
+               }
+            }
             break;
 
          case SVF_origin:

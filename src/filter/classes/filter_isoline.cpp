@@ -506,13 +506,6 @@ In `STROKE` mode the ramp colours the lines.  In `FILL` and `BOTH` modes it colo
 drawn in #StrokeColour.  Setting a colourmap replaces custom #Stops.  Set an empty string to clear the ramp.  Unknown
 names fail with `ERR::NotFound`.
 
--FIELD-
-Count: The number of levels generated when #Levels is empty.
-Range: [1,256]
-
-The levels are placed at the centres of `Count` equal divisions of the range from #LevelMin to #LevelMax, so that the
-level `i` is `LevelMin + (i + 0.5) / Count * (LevelMax - LevelMin)`.  The default is 5.
-
 *********************************************************************************************************************/
 
 static ERR ISOLINEFX_SET_ColourMap(extIsoLineFX *Self, const std::string_view &Value)
@@ -521,6 +514,17 @@ static ERR ISOLINEFX_SET_ColourMap(extIsoLineFX *Self, const std::string_view &V
    effect_modified(Self);
    return ERR::Okay;
 }
+
+/*********************************************************************************************************************
+
+-FIELD-
+Count: The number of levels generated when #Levels is empty.
+Range: [1,256]
+
+The levels are placed at the centres of `Count` equal divisions of the range from #LevelMin to #LevelMax, so that the
+level `i` is `LevelMin + (i + 0.5) / Count * (LevelMax - LevelMin)`.  The default is 5.
+
+*********************************************************************************************************************/
 
 static ERR ISOLINEFX_SET_Count(extIsoLineFX *Self, int Value)
 {
@@ -618,7 +622,7 @@ Levels: The field values at which contours are traced.
 
 Up to 256 finite values are accepted.  Strokes are drawn in the order given, and fills from the lowest level to the
 highest.  When the array is empty, #Count levels are generated between #LevelMin and #LevelMax.  The default is an
-empty array.  Non-finite values fail with `ERR::InvalidValue`, and longer arrays fail with `ERR::OutOfRange`.
+empty array.
 
 A pixel is inside the region of a level if its value is at or above the level.  Contours pass between pixel centres,
 with positions interpolated linearly from the field values.  Pixels outside the input's region, and NaN or infinite
@@ -635,6 +639,7 @@ static ERR ISOLINEFX_GET_Levels(extIsoLineFX *Self, std::span<double> &Array)
 static ERR ISOLINEFX_SET_Levels(extIsoLineFX *Self, std::span<const double> &Array)
 {
    if (Array.size() > ISOLINE_MAX_LEVELS) return ERR::OutOfRange;
+
    for (auto value : Array) {
       if (not std::isfinite(value)) return ERR::InvalidValue;
    }
@@ -655,6 +660,15 @@ Lookup: VLC
 
 The default is `ROUND`.  `BUTT` and `SQUARE` are also supported.
 
+*********************************************************************************************************************/
+
+static ERR ISOLINEFX_SET_LineCap(extIsoLineFX *Self, VLC Value)
+{
+   return update_isoline(Self, Self->LineCap, Value);
+}
+
+/*********************************************************************************************************************
+
 -FIELD-
 LineJoin: The join style at the vertices of contour lines.
 Lookup: VLJ
@@ -663,15 +677,8 @@ The default is `ROUND`.  `MITER`, `MITER_SMART`, `BEVEL` and `MITER_ROUND` are a
 
 *********************************************************************************************************************/
 
-static ERR ISOLINEFX_SET_LineCap(extIsoLineFX *Self, VLC Value)
-{
-   if ((Value < VLC::BUTT) or (Value > VLC::ROUND)) return ERR::OutOfRange;
-   return update_isoline(Self, Self->LineCap, Value);
-}
-
 static ERR ISOLINEFX_SET_LineJoin(extIsoLineFX *Self, VLJ Value)
 {
-   if ((Value < VLJ::MITER) or (Value > VLJ::MITER_ROUND)) return ERR::OutOfRange;
    return update_isoline(Self, Self->LineJoin, Value);
 }
 
@@ -707,7 +714,6 @@ one.  `BOTH` fills the regions and then strokes the lines on top.
 
 static ERR ISOLINEFX_SET_Mode(extIsoLineFX *Self, ILM Value)
 {
-   if ((Value < ILM::STROKE) or (Value > ILM::BOTH)) return ERR::OutOfRange;
    return update_isoline(Self, Self->Mode, Value);
 }
 

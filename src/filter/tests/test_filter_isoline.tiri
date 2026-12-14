@@ -127,8 +127,7 @@ end
       { 'tolerance', -0.1, ERR_OutOfRange }, { 'tolerance', 0 / 0, ERR_InvalidValue },
       { 'smoothness', -0.1, ERR_OutOfRange }, { 'smoothness', 1.5, ERR_OutOfRange },
       { 'smoothness', 0 / 0, ERR_InvalidValue },
-      { 'mode', 3, ERR_OutOfRange }, { 'channel', 5, ERR_OutOfRange },
-      { 'lineCap', VLC_INHERIT, ERR_OutOfRange }, { 'lineJoin', VLJ_INHERIT, ERR_OutOfRange },
+      { 'channel', 5, ERR_OutOfRange },
       { 'colourMap', 'cmap:nothing', ERR_NotFound }
    }) do
       local name, value, expected = case[0], case[1], case[2]

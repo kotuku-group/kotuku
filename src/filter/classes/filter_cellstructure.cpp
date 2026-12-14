@@ -35,6 +35,10 @@ with the vector and tiled subregions stay seamless at any zoom.  This also appli
 bounding-box primitive units.  A periodic pattern cannot be rotated, and the `BRICK` and `STAGGERED` presets restrict
 #PeriodY.
 
+Set #CellSize to size the lattice in the filter's primitive units instead.  In bounding-box primitive units the cells
+are then a fixed fraction of the client, at any size and display scale, which suits effects that are shared between
+clients of different sizes.
+
 #Mode selects the result.  `INTENSITY`, the default, outputs the continuous basis function.  `STRUCTURE` applies
 #Threshold and #ThresholdSoftness to preview the binary structure.  `CELL_DISTANCE` and `CELL_ID` are diagnostics
 that show the window profile and a seeded value for each owning cell.
@@ -106,6 +110,7 @@ class extCellStructureFX : public extFilterEffect {
    static constexpr auto &Defaults = pf::glCellStructureDefaults;
    std::string ColourMap;
    kt::vector<GradientStop> Stops;
+   Unit CellSize = Unit(0.0);
    double Angle = 0;
    double ShiftX = Defaults.Transform.ShiftX;
    double ShiftY = Defaults.Transform.ShiftY;
@@ -164,6 +169,7 @@ class extCellStructureFX : public extFilterEffect {
    std::unique_ptr<GradientColours> Colours;
 
    bool periodic() const { return PeriodX > 0 or PeriodY > 0; }
+   bool metric() const { return CellSize.Value > 0; }
 
    bool uses_field() const {
       return FieldMode != GBF::NONE and FieldStrength > 0 and FeatureMaxKernels > 0 and
@@ -198,25 +204,68 @@ class extCellStructureFX : public extFilterEffect {
 };
 
 //********************************************************************************************************************
-// The effective raster covers the full filter region, regardless of which part is drawn.
+// Resolves CellSize to the length of a lattice unit on each axis, in user units.  A percentage refers to the normalised
+// diagonal of the filter region.  Otherwise the value is in primitive units, which in BOUNDING_BOX units scale by the
+// normalised diagonal of the client bounds if AspectRatio is NONE, or by the bounds of each axis.
 
-static bool cellstructure_raster(const TClipRectangle<double> &Domain, const agg::trans_affine &ToScene,
-   const primitive_frame &Frame, pf::raster_domain &Raster, bool Periodic = false)
+static pf::point cellstructure_cell_size(const extCellStructureFX &Effect, const filter_render_context &Render,
+   const primitive_frame &Frame)
+{
+   const double size = Effect.CellSize.Value;
+   if (Effect.CellSize.scaled()) {
+      const double length = size * filter_render_context::normalised_diagonal(Render.FilterRegion.width(),
+         Render.FilterRegion.height());
+      return { length, length };
+   }
+
+   if ((Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) and (Render.AspectRatio IS VFA::NONE)) {
+      const double length = size * filter_render_context::normalised_diagonal(Frame.Width, Frame.Height);
+      return { length, length };
+   }
+
+   return { size * Frame.Width, size * Frame.Height };
+}
+
+//********************************************************************************************************************
+// The effective raster covers the full filter region, regardless of which part is drawn.
+//
+// Periodic patterns lock their lattice scale to user-space filter units so tiled subregions stay seamless across
+// viewport zoom and DPI scaling.  With CellSize, the raster is measured so that Resolution raster units span one cell,
+// which makes the lattice follow the primitive units.  The frame converts bounding-box primitive units to user space.
+// Otherwise the raster is measured in device pixels, as for the reference implementation.
+
+static bool cellstructure_raster(const extCellStructureFX &Effect, const filter_render_context &Render,
+   const primitive_frame &Frame, const TClipRectangle<double> &Domain, const agg::trans_affine &ToScene,
+   pf::raster_domain &Raster)
 {
    const auto [sx, sy] = filter_render_context::axis_scales(ToScene);
    if (not finite_region(Domain) or not Domain.valid() or not std::isfinite(sx) or not std::isfinite(sy)) {
       return false;
    }
-   // Periodic patterns lock their lattice scale to user-space filter units so tiled subregions stay seamless across
-   // viewport zoom and DPI scaling.  The frame converts bounding-box primitive units to user space.
-   const double extent_x = Domain.width() * (Periodic ? Frame.Width : sx);
-   const double extent_y = Domain.height() * (Periodic ? Frame.Height : sy);
+
+   double extent_x, extent_y;
+   if (Effect.metric()) {
+      const auto cell = cellstructure_cell_size(Effect, Render, Frame);
+      if (not (cell.X > 0 and cell.Y > 0)) return false;
+      extent_x = Domain.width() * Frame.Width / cell.X * Effect.Resolution;
+      extent_y = Domain.height() * Frame.Height / cell.Y * Effect.Resolution;
+   }
+   else if (Effect.periodic()) {
+      extent_x = Domain.width() * Frame.Width;
+      extent_y = Domain.height() * Frame.Height;
+   }
+   else {
+      extent_x = Domain.width() * sx;
+      extent_y = Domain.height() * sy;
+   }
+
    if (not std::isfinite(extent_x) or not std::isfinite(extent_y)) return false;
    const double width = std::max(1.0, std::round(extent_x));
    const double height = std::max(1.0, std::round(extent_y));
    if (width > std::numeric_limits<int>::max() or height > std::numeric_limits<int>::max()) return false;
    Raster = { 0, 0, int(width), int(height) };
-   if (Periodic) Raster.PeriodicExtent = { extent_x, extent_y };
+   if (Effect.metric() or Effect.periodic()) Raster.PeriodicExtent = { extent_x, extent_y };
+   Raster.Metric = Effect.metric();
    return true;
 }
 
@@ -251,18 +300,29 @@ struct cellstructure_direction {
    }
 };
 
+// The unwarped mapping from primitive units to lattice coordinates, matching raster_sampler::map_raster().  The
+// reference mapping rotates the normalised region before zooming it.  A metric lattice is zoomed first and then
+// rotated, so that its cells stay isotropic.
+
 static agg::trans_affine cellstructure_affine(const TClipRectangle<double> &Domain, const pf::raster_domain &Raster,
    const pf::domain_transform &Transform, bool Periodic)
 {
    const auto extent = Raster.extent();
    const double zoom_x = extent.X / Transform.Resolution;
-   const double zoom_y = Periodic ? extent.Y / Transform.Resolution : zoom_x;
+   const double zoom_y = (Periodic or Raster.Metric) ? extent.Y / Transform.Resolution : zoom_x;
    agg::trans_affine affine;
    affine.translate(-Domain.left, -Domain.top);
    affine.scale(1 / Domain.width(), 1 / Domain.height());
    affine.translate(Transform.ShiftX - 0.5 / extent.X, Transform.ShiftY - 0.5 / extent.Y);
-   affine.rotate(Transform.Rotation);
-   affine.scale(zoom_x / Transform.RescaleX, zoom_y);
+   if (Raster.Metric) {
+      affine.scale(zoom_x, zoom_y);
+      affine.rotate(Transform.Rotation);
+      affine.scale(1 / Transform.RescaleX, 1);
+   }
+   else {
+      affine.rotate(Transform.Rotation);
+      affine.scale(zoom_x / Transform.RescaleX, zoom_y);
+   }
    affine.translate(100, 100);
    return affine;
 }
@@ -337,7 +397,7 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
    if (not region.valid() or not domain.valid()) return ERR::Okay;
 
    pf::raster_domain raster;
-   if (not cellstructure_raster(domain, to_scene, frame, raster, Self->periodic())) return ERR::OutOfRange;
+   if (not cellstructure_raster(*Self, render, frame, domain, to_scene, raster)) return ERR::OutOfRange;
    const auto extent = raster.extent();
    const double scale_x = extent.X / domain.width(), scale_y = extent.Y / domain.height();
 
@@ -504,7 +564,9 @@ static ERR update_cellstructure_range(extCellStructureFX *Self, double &Field, d
 Angle: Rotates the texture in the reference model, in degrees.
 Range: [-3600,3600]
 
-Rotation takes place after the raster shift and turbulence. Defaults to 0. The range is [-3600, 3600].
+Rotation takes place after the raster shift and turbulence. Defaults to 0. The range is [-3600, 3600].  A periodic
+pattern cannot be rotated.  When #CellSize is set, the lattice is rotated after it is scaled, so that the cells are
+not sheared.
 
 *********************************************************************************************************************/
 
@@ -541,6 +603,42 @@ Each kernel draws a signed offset in this range. Defaults to 0. The range is [0,
 static ERR CELLSTRUCTUREFX_SET_CarrierPhaseJitter(extCellStructureFX *Self, double Value)
 {
    return update_cellstructure_range(Self, Self->CarrierPhaseJitter, Value, 0, 1);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+CellSize: Sets the size of a lattice unit in primitive units, in place of #Resolution.
+Range: [0,)
+
+By default the lattice is scaled by #Resolution, which measures a lattice unit in device pixels, or in user units if
+the pattern is periodic.  Setting CellSize measures it in the primitive units of the filter instead, so that the
+cells follow the client.  In `BOUNDING_BOX` primitive units the value is a fraction of the client's bounding box, and
+the cells keep the same proportion to any client, at any display scale.  If @VectorFilter.AspectRatio is `NONE`,
+both axes are scaled by the normalised diagonal of the bounding box so that the cells are not stretched by a
+bounding box that is not square.  In user-space primitive units the value is a length in user units, and it need
+not be a whole number.  A percentage refers to the normalised diagonal of the filter region.
+
+A lattice is measured in the same way on both axes when CellSize is set, as for a periodic pattern.  #Angle rotates it
+unless the pattern is periodic, and #WarpAmplitude is measured in lattice units.  #ShiftX and #ShiftY remain
+fractions of the filter region, and #PeriodX and #PeriodY repeat the pattern every period multiplied by the cell
+size.  A lattice unit holds about one cell for most #Tiling presets, but the subdivided and relaxed presets place
+several cells in each unit.
+
+The value must be finite and not negative.  The default of 0 disables CellSize, so that the reference behaviour of
+#Resolution applies.
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_CellSize(extCellStructureFX *Self, Unit &Value)
+{
+   if (not std::isfinite(Value.Value)) return ERR::InvalidValue;
+   if (Value.Value < 0) return ERR::OutOfRange;
+   if ((Self->CellSize.Value != Value.Value) or (Self->CellSize.scaled() != Value.scaled())) {
+      Self->CellSize = Unit(Value.Value, Value.scaled() ? FD_SCALED : 0);
+      effect_modified(Self);
+   }
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -1054,7 +1152,7 @@ Resolution: Sets the reference sampling scale, in pixels.
 Range: [1,65535]
 
 The full raster width divided by Resolution gives the lattice zoom. Defaults to 20.
-Valid values range from 1 to 65,535.
+Valid values range from 1 to 65,535.  Resolution has no effect on the size of the cells when #CellSize is set.
 
 *********************************************************************************************************************/
 
@@ -1204,6 +1302,8 @@ WarpAmplitude: Sets the initial amplitude of the reference turbulence.
 Range: [0,16]
 
 Displacements use normalised raster coordinates and four value-noise octaves. Defaults to 0. The range is [0, 16].
+When #CellSize is set, the amplitude is measured in lattice units instead, so that the warp keeps its proportion to
+the cells whatever the size of the filter region.  #WarpFrequency is always measured in cycles per lattice unit.
 
 *********************************************************************************************************************/
 
@@ -1218,7 +1318,8 @@ static ERR CELLSTRUCTUREFX_SET_WarpAmplitude(extCellStructureFX *Self, double Va
 WarpFrequency: Scales the input coordinates of the turbulence.
 Range: [0,64]
 
-Defaults to 0.75. The range is [0, 64].
+The frequency is measured in cycles per lattice unit, so the turbulence follows the size of the cells.  Defaults to
+0.75. The range is [0, 64].
 
 *********************************************************************************************************************/
 
@@ -1362,6 +1463,7 @@ ERR cellstructure_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (effect.ThresholdSoftness != 0) Element.attribute("thresholdSoftness", effect.ThresholdSoftness);
    if (effect.FieldStrength != 1) Element.attribute("fieldStrength", effect.FieldStrength);
    if (effect.Resolution != defaults.Transform.Resolution) Element.attribute("resolution", effect.Resolution);
+   if (effect.metric()) Element.attribute("cellSize", format_filter_xml_unit(Element, effect.CellSize));
    if (effect.FeatureMinKernels != defaults.Feature.MinKernels) {
       Element.attribute("featureMinKernels", effect.FeatureMinKernels);
    }
@@ -1418,6 +1520,7 @@ ERR cellstructure_xml(const extFilterEffect &Base, filter_xml_element &Element)
 static const FieldArray clCellStructureFXFields[] = {
    { "ColourMap",              FDF_CPPSTRING|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_ColourMap },
    { "Stops",                  FDF_VECTOR|FDF_STRUCT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Stops, "GradientStop" },
+   { "CellSize",               FDF_UNIT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_CellSize },
    { "Angle",                  FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Angle },
    { "ShiftX",                 FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_ShiftX },
    { "ShiftY",                 FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_ShiftY },
@@ -1499,14 +1602,23 @@ static std::pair<double, double> cellstructure_map_reach(const extFilterEffect *
    const auto domain = frame.map(Render.FilterRegion);
    const auto to_scene = frame.transform(Render.ToScene);
    pf::raster_domain raster;
-   if (not cellstructure_raster(domain, to_scene, frame, raster, fx.periodic())) return {};
-   auto from_lattice = cellstructure_affine(domain, raster, fx.params().Transform, fx.periodic());
+   if (not cellstructure_raster(fx, Render, frame, domain, to_scene, raster)) return {};
+   const auto transform = fx.params().Transform;
+   auto from_lattice = cellstructure_affine(domain, raster, transform, fx.periodic());
    if (not invert_filter_transform(from_lattice)) return {};
    from_lattice *= to_scene;
    constexpr double pavement_reach = 3; // The local search reaches a neighbouring tile in each direction.
    const double gain = fx.WarpGain;
    const double warp = fx.WarpAmplitude * (1 + gain + gain * gain + gain * gain * gain);
-   const double warp_x = warp * domain.width(), warp_y = warp * domain.height();
+
+   // The warp is a fraction of the region, or for a metric lattice a number of lattice units.
+
+   double warp_x = warp * domain.width(), warp_y = warp * domain.height();
+   if (raster.Metric) {
+      const auto extent = raster.extent();
+      warp_x *= transform.Resolution / extent.X;
+      warp_y *= transform.Resolution / extent.Y;
+   }
    return {
       pavement_reach * (std::abs(from_lattice.sx) + std::abs(from_lattice.shx)) +
          warp_x * std::abs(to_scene.sx) + warp_y * std::abs(to_scene.shx) + 2,

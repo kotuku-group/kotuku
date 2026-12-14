@@ -350,9 +350,15 @@ struct domain_transform {
    float Turbulence = 0, Gain = float(DEFAULT_WARP_GAIN), NoiseFrequency = .75f;
 };
 
+// The reference mapping normalises each axis of the raster and applies the zoom of its width.  A periodic or Metric
+// domain is mapped isotropically instead: a lattice unit spans Resolution raster units on both axes, and
+// PeriodicExtent holds the exact (unrounded) extent.  A Metric domain also measures warp amplitude in lattice units
+// and permits rotation when it is not periodic.
+
 struct raster_domain {
    int X, Y, Width, Height;
    point PeriodicExtent{};
+   bool Metric = false;
 
    point extent() const {
       return PeriodicExtent.X > 0 ? PeriodicExtent : point{ double(Width), double(Height) };

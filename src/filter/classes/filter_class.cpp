@@ -333,7 +333,8 @@ offset then covers the same distance on both axes for any shape, which is prefer
 drop shadows.  For the filter region, the #X, #Y, #Width and #Height values are measured from the edges of the
 bounding box, so the default region adds a margin of 10% of the normalised diagonal to every side.
 
-The following effects support `NONE`: @BlurFX, @LightingFX and @TransformFX.
+The following effects support `NONE`: @BlurFX, @CellStructureFX (with a @CellStructureFX.CellSize), @LightingFX and
+@TransformFX.
 
 *********************************************************************************************************************/
 

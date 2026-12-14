@@ -113,7 +113,6 @@
       <type lookup="TBF">TBF</type>
       <description>
 <p>Defaults to <code>NIL</code>.  With <code>BLEND</code>, each octave keeps its requested frequencies and <fl>Angle</fl>.  It crossfades the raw noise with copies one tile away over the last 2.75 cells measured along each periodic axis, or over the whole tile if shorter.  The crossfade uses a smootherstep weight and is applied before <fl>Type</fl> or <fl>OctaveProfile</fl> shapes the noise.  Contrast drops by up to half where both axes blend equally.  An axis needs a period set by <fl>PeriodX</fl> or <fl>PeriodY</fl> to blend.</p>
-<p>In <code>xvg:feFractalNoise</code>, the presence of the <code>blend</code> attribute sets <code>BLEND</code>.</p>
 <types lookup="TBF"/>
       </description>
     </field>
@@ -309,15 +308,7 @@
       <access read="R" write="S">Read/Set</access>
       <type lookup="TB">TB</type>
       <description>
-<p>Each octave <code>k</code> samples gradient noise <code>n</code> at <fl>Lacunarity</fl><code>^k</code> times the base frequency and weights it by <fl>Persistence</fl><code>^k</code>.  The weighted terms are summed and the sum is mapped to the range [0, 1]:</p>
-<types type="Type">
-<type name="TURBULENCE">The term is <code>abs(n)</code> and the sum is used directly.  This is the default.</type>
-<type name="NOISE">The term is <code>n</code> and the sum <code>s</code> is mapped to <code>(s + 1) / 2</code>.</type>
-<type name="BILLOW">The term is <code>2 * sqrt(2) * abs(n) - 1</code> and the sum <code>s</code> is mapped to <code>(s + 1) / 2</code>.  The rounded
-lobes resemble cumulus cloud.</type>
-<type name="RIDGED">The term is <code>(1 - sqrt(2) * abs(n))^2</code>, multiplied by twice the previous octave's term clamped to
-[0, 1].  The sum is used directly.  The sharp crests resemble mountain ridges or veins.</type>
-</types>
+<p>Each octave <code>k</code> samples gradient noise <code>n</code> at <fl>Lacunarity</fl><code>^k</code> times the base frequency and weights it by <fl>Persistence</fl><code>^k</code>.  The weighted terms are summed and the sum is mapped to the range [0, 1].</p>
 <types lookup="TB"/>
       </description>
     </field>
@@ -352,7 +343,7 @@ lobes resemble cumulus cloud.</type>
 
     <constants lookup="TB">
       <const name="BILLOW">Sum rescaled absolute noise, giving rounded, cloud-like lobes.</const>
-      <const name="NOISE">Use the fractal noise function.</const>
+      <const name="NOISE">Use the fractal noise function <code>(s + 1) / 2</code>.</const>
       <const name="RIDGED">Use a ridged multifractal, giving sharp crests.</const>
       <const name="TURBULENCE">Use the standard turbulence function.</const>
     </constants>

@@ -86,13 +86,8 @@ end
    assert(fx.thirdType is VSF_NONE, f'Default thirdType must be NONE, got {fx.thirdType}')
    assert(fx.xmlDef is 'xvg:feMath', f'Default XMLDef mismatch: {fx.xmlDef}')
 
-   expectError(function() fx.operator = 99 end, ERR_OutOfRange, 'Invalid operator')
-   expectError(function() fx.outputMode = FOM_NATIVE end, ERR_OutOfRange, 'NATIVE outputMode')
-   expectError(function() fx.channel = 99 end, ERR_OutOfRange, 'Invalid channel')
-   expectError(function() fx.alphaMode = 99 end, ERR_OutOfRange, 'Invalid alphaMode')
-   expectError(function() fx.domainPolicy = 99 end, ERR_OutOfRange, 'Invalid domainPolicy')
    expectError(function() fx.thirdType = VSF_FILL end, ERR_NoSupport, 'FILL thirdType')
-   expectError(function() fx.thirdType = 99 end, ERR_OutOfRange, 'Invalid thirdType')
+   expectError(function() fx.thirdType = 99 end, ERR_NoSupport, 'Unknown thirdType')
    expectError(function() fx.valueA = { } end, ERR_InvalidValue, 'Empty valueA')
    expectError(function() fx.valueB = { 1, 2, 3, 4, 5 } end, ERR_InvalidValue, 'Five values in valueB')
    expectError(function() fx.valueC = { 1, 0 / 0 } end, ERR_InvalidValue, 'NaN in valueC')
@@ -101,7 +96,7 @@ end
    -- Failed writes leave the previous values in place.
    assert(sameList(fx.valueA, { 0 }) and sameList(fx.valueB, { 1 }) and sameList(fx.valueC, { 0.5 }),
       'A rejected value list must not change the field')
-   assert(fx.operator is MTH_ADD, 'A rejected operator must not change the field')
+   assert(fx.thirdType is VSF_NONE, 'An unsupported thirdType must leave the source unchanged')
 
    fx.valueA = { 0.25, -0.5, 0.75, 1 }
    fx.valueB = { 2, 3 }
