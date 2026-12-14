@@ -329,6 +329,23 @@ struct filter_step {
 };
 
 //********************************************************************************************************************
+// Transient state for a contiguous run on one grid.  A cached output can supply later instructions in the run.
+
+struct math_cluster_step {
+   size_t Internal = 0;
+   bool Output = false;
+   bool Evaluate = false;
+   bool Strict = false;
+   bool Proven = false;
+};
+
+constexpr size_t MAX_MATH_CLUSTER = 192;
+
+bool can_fuse_math(const filter_render_context &, const filter_step &, bool &);
+bool cheap_math_step(const extFilterEffect *);
+ERR draw_math_cluster(filter_render_context &, std::span<filter_step>, std::span<const math_cluster_step>);
+
+//********************************************************************************************************************
 // A lazily populated standard source (SourceGraphic, SourceAlpha, BackgroundImage or BackgroundAlpha), shared by its
 // readers until the last planned use.
 

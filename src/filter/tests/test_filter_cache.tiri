@@ -568,6 +568,37 @@ end
    assertSamples(changed, evaluate(fresh, 2, source))
 end
 
+@Test function MathClusterPartialHits()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local seed = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.25}, valueB={0} })
+   local shared = filter.new('MathFX', { input=seed, valueB={0} })
+   local middle = filter.new('MathFX', { input=shared, valueB={0.125} })
+   local image = filter.new('MathFX', { input=middle, valueB={0}, outputMode=FOM_IMAGE })
+   local tail = filter.new('MathFX', { input=image, mix=shared, outputMode=FOM_IMAGE })
+   local expect = watch(array<obj> { seed, shared, middle, image, tail })
+
+   local before <close> = render(filter)
+   expect(array<int> {1, 1, 1, 1, 1}, 'Cold cluster')
+   assert(samePixels(before, render(filter)), 'A cached cluster must retain every pixel')
+   expect(array<int> {0, 0, 0, 0, 0}, 'All outputs cached')
+
+   middle.valueB = {0.25}
+   local edited <close> = render(filter)
+   expect(array<int> {0, 0, 1, 1, 1}, 'Reuse a cached shared field as an external input')
+   assert(pixel(edited, 0, 0) is 0xbfbfbfff or pixel(edited, 0, 0) is 0xc0c0c0ff, 'Use the edited field')
+
+   tail.operator = MTH_MULTIPLY
+   local downstream <close> = render(filter)
+   expect(array<int> {0, 0, 0, 0, 1}, 'Downstream edit')
+   assert(pixel(downstream, 0, 0) is 0x202020ff, 'The tail must see both pinned results')
+
+   shared.valueB = {0.125}
+   local changed <close> = render(filter)
+   expect(array<int> {1, 1, 1, 1, 1}, 'Rebuild the uncached internal seed after a shared field edit')
+   assert(not samePixels(changed, downstream), 'Changing the shared field must affect both branches')
+end
+
 @Test function CustomCallbacksInvalidateOnlyTheirConsumers()
    local scene <close> = makeScene()
    local filter = makeFilter(scene)

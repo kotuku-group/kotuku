@@ -145,6 +145,17 @@ struct scalar {
       }
    }
 
+   template<bool Strict>
+   static bool round_f32(double *Data, int Count) {
+      for (int i = 0; i < Count; i++) {
+         const bool ok = std::abs(Data[i]) <= FLOAT_LIMIT;
+         if (Strict and (not ok)) return false;
+         const float sample = ok ? float(Data[i]) : 0.0f;
+         Data[i] = (sample IS 0) ? 0.0 : double(sample);
+      }
+      return true;
+   }
+
    template<bool Strict, bool Vector>
    static void store(const double *X, const double *Y, float *Dst, int Count, bool &Failed, int Start = 0) {
       for (int i = Start; i < Count; i++) {
@@ -178,7 +189,7 @@ MATH_INLINE typename Ops::value sanitise(const float *Src)
    return Ops::mask(v, Ops::le(Ops::abs(v), Ops::splat(FLOAT_LIMIT)));
 }
 
-template<class Ops, MTH Op, bool Direct = false>
+template<class Ops, MTH Op, bool Direct = false, bool Rounded = false>
 MATH_INLINE int eval_simd(const inputs &In, double *Out, double *Y, int Count,
    const rows *Rows = nullptr, float *Dst = nullptr)
 {
@@ -265,14 +276,19 @@ MATH_INLINE int eval_simd(const inputs &In, double *Out, double *Y, int Count,
             break;
          default: v = Ops::splat(INVALID); break;
       }
-      if constexpr (Direct) {
+      if constexpr (Direct or Rounded) {
          const V valid = Ops::le(Ops::abs(v), Ops::splat(FLOAT_LIMIT));
-         Ops::save(Dst + i, Ops::narrow(Ops::mask(valid, v)));
+         const auto f = Ops::narrow(Ops::mask(valid, v));
+         if constexpr (Direct) Ops::save(Dst + i, f);
+         else Ops::write(Out + i, Ops::expand(f));
       }
       else Ops::write(Out + i, v);
    }
    if constexpr (not Direct) {
-      if (i < Count) scalar_op<Op>(In, Out, Y, Count, i);
+      if (i < Count) {
+         scalar_op<Op>(In, Out, Y, Count, i);
+         if constexpr (Rounded) scalar::round_f32<false>(Out + i, Count - i);
+      }
    }
    return i;
 }
@@ -296,6 +312,21 @@ MATH_INLINE void load_simd(const float *Src, double *X, double *Y, int Count, do
       if (Alpha) Ops::write(Alpha + i, Ops::mask(valid, Ops::splat(1)));
    }
    if (i < Count) scalar::load<Vector>(Src, X, Y, Count, Alpha, i);
+}
+
+// A fused numerical edge has exactly the precision and domain of a store followed by a load.
+
+template<class Ops, bool Strict>
+MATH_INLINE bool round_simd(double *Data, int Count)
+{
+   int i = 0;
+   for (; i + Ops::Width <= Count; i += Ops::Width) {
+      const auto v = Ops::read(Data + i);
+      const auto valid = Ops::le(Ops::abs(v), Ops::splat(FLOAT_LIMIT));
+      if (Strict and (not Ops::all(valid))) return false;
+      Ops::write(Data + i, Ops::expand(Ops::narrow(Ops::mask(valid, v))));
+   }
+   return scalar::round_f32<Strict>(Data + i, Count - i);
 }
 
 template<class Ops, bool Strict, bool Vector>
@@ -348,6 +379,13 @@ struct sse42 {
    static value widen(const float *P) { return _mm_cvtps_pd(_mm_castsi128_ps(_mm_loadu_si64(P))); }
    static void save(float *P, __m128 X) { _mm_storeu_si64(P, _mm_castps_si128(X)); }
 
+   static value expand(__m128 X) { return _mm_cvtps_pd(X); }
+
+   template<bool Strict>
+   static bool round_f32(double *Data, int Count) {
+      return round_simd<sse42, Strict>(Data, Count);
+   }
+
    static __m128 narrow(value X) {
       const auto f = _mm_cvtpd_ps(X);
       return _mm_andnot_ps(_mm_cmpeq_ps(f, _mm_setzero_ps()), f);
@@ -361,6 +399,11 @@ struct sse42 {
 
    static void join(float *P, __m128 X, __m128 Y) {
       _mm_storeu_ps(P, _mm_unpacklo_ps(X, Y));
+   }
+
+   template<MTH Op>
+   static void rounded(const inputs &In, double *Out, double *Y, int Count) {
+      eval_simd<sse42, Op, false, true>(In, Out, Y, Count);
    }
 
    template<MTH Op>
@@ -426,6 +469,13 @@ struct avx2 {
    KOTUKU_TARGET_AVX2 static value widen(const float *P) { return _mm256_cvtps_pd(_mm_loadu_ps(P)); }
    KOTUKU_TARGET_AVX2 static void save(float *P, __m128 X) { _mm_storeu_ps(P, X); }
 
+   KOTUKU_TARGET_AVX2 static value expand(__m128 X) { return _mm256_cvtps_pd(X); }
+
+   template<bool Strict>
+   KOTUKU_TARGET_AVX2 static bool round_f32(double *Data, int Count) {
+      return round_simd<avx2, Strict>(Data, Count);
+   }
+
    KOTUKU_TARGET_AVX2 static __m128 narrow(value X) {
       const auto f = _mm256_cvtpd_ps(X);
       return _mm_andnot_ps(_mm_cmpeq_ps(f, _mm_setzero_ps()), f);
@@ -441,6 +491,11 @@ struct avx2 {
    KOTUKU_TARGET_AVX2 static void join(float *P, __m128 X, __m128 Y) {
       _mm_storeu_ps(P, _mm_unpacklo_ps(X, Y));
       _mm_storeu_ps(P + 4, _mm_unpackhi_ps(X, Y));
+   }
+
+   template<MTH Op>
+   KOTUKU_TARGET_AVX2 static void rounded(const inputs &In, double *Out, double *Y, int Count) {
+      eval_simd<avx2, Op, false, true>(In, Out, Y, Count);
    }
 
    template<MTH Op>
@@ -523,22 +578,27 @@ inline kernel select(MTH Op)
    }
 }
 
-// Direct scalar rows are for ZERO policy only.  Keep this set small so uncommon operations use the strip kernels.
+// Direct rows and fused ZERO operations share the same set of cheap arithmetic kernels.  The latter
+// narrow and widen in registers to avoid an extra validation pass over the strip.
 
-template<class Ops>
-inline row_kernel select_row(MTH Op)
+template<class Ops, bool Rounded = false>
+inline std::conditional_t<Rounded, kernel, row_kernel> select_row(MTH Op)
 {
-   if constexpr (std::is_same_v<Ops, scalar>) return nullptr;
-   else switch (Op) {
-      case MTH::ADD:      return Ops::template direct<MTH::ADD>;
-      case MTH::SUBTRACT: return Ops::template direct<MTH::SUBTRACT>;
-      case MTH::MULTIPLY: return Ops::template direct<MTH::MULTIPLY>;
-      case MTH::DIVIDE:   return Ops::template direct<MTH::DIVIDE>;
-      case MTH::MIN:      return Ops::template direct<MTH::MIN>;
-      case MTH::MAX:      return Ops::template direct<MTH::MAX>;
-      case MTH::ABS:      return Ops::template direct<MTH::ABS>;
-      case MTH::FRACT:    return Ops::template direct<MTH::FRACT>;
-      case MTH::LERP:     return Ops::template direct<MTH::LERP>;
+   auto choose = []<MTH Operator>() -> std::conditional_t<Rounded, kernel, row_kernel> {
+      if constexpr (std::is_same_v<Ops, scalar>) return nullptr;
+      else if constexpr (Rounded) return Ops::template rounded<Operator>;
+      else return Ops::template direct<Operator>;
+   };
+   switch (Op) {
+      case MTH::ADD:      return choose.template operator()<MTH::ADD>();
+      case MTH::SUBTRACT: return choose.template operator()<MTH::SUBTRACT>();
+      case MTH::MULTIPLY: return choose.template operator()<MTH::MULTIPLY>();
+      case MTH::DIVIDE:   return choose.template operator()<MTH::DIVIDE>();
+      case MTH::MIN:      return choose.template operator()<MTH::MIN>();
+      case MTH::MAX:      return choose.template operator()<MTH::MAX>();
+      case MTH::ABS:      return choose.template operator()<MTH::ABS>();
+      case MTH::FRACT:    return choose.template operator()<MTH::FRACT>();
+      case MTH::LERP:     return choose.template operator()<MTH::LERP>();
       default:            return nullptr;
    }
 }

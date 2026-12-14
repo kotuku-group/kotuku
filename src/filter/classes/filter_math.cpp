@@ -341,13 +341,162 @@ struct math_evaluator {
    bool Linear = false;
 };
 
-// A scalar broadcasts by aliasing its strip.  Vector inputs still load both components for pairwise validity.
+static math_evaluator make_math_evaluator(const extMathFX *Self, const filter_step &Step,
+   const filter_render_context &Render)
+{
+   const auto kind = math_operator_kind(Self->Operator);
+   const int arity = math_operator_arity(Self->Operator);
+   math_evaluator eval = {
+      .Operator  = Self->Operator,
+      .Kind      = kind,
+      .Mode      = Self->OutputMode,
+      .AlphaMode = Self->AlphaMode,
+      .Arity     = arity
+   };
 
-struct math_input_strip {
-   math_kernels::strip Data[4];
-   std::array<math_kernels::source, 4> Lane = {};
+   switch (kind) {
+      case math_kind::COMPONENTWISE:
+         if (Self->OutputMode IS FOM::IMAGE) eval.Read = math_read::RGBA;
+         else eval.Read = (Self->OutputMode IS FOM::VECTOR) ? math_read::BROADCAST : math_read::SCALAR;
+         break;
+      case math_kind::PACK: eval.Read = math_read::SCALAR; break;
+      default:              eval.Read = math_read::EMBED; break;
+   }
+
+   if (kind IS math_kind::POSITION) {
+      // Scene pixel centre -> local bitmap coordinates -> client user coordinates -> normalised to the subregion.
+
+      const auto &sub = Step.Subregion;
+      const auto &inv = Render.Inverse;
+      const double width = sub.width(), height = sub.height();
+      const double ox = Render.VectorClip.left, oy = Render.VectorClip.top;
+      eval.PositionX = { inv.sx / width, inv.shx / width,
+         ((inv.tx - (inv.sx * ox) - (inv.shx * oy)) - sub.left) / width };
+      eval.PositionY = { inv.shy / height, inv.sy / height,
+         ((inv.ty - (inv.shy * ox) - (inv.sy * oy)) - sub.top) / height };
+   }
+
+   switch (Self->OutputMode) {
+      case FOM::VECTOR: eval.Lanes = 2; break;
+      case FOM::IMAGE:  eval.Lanes = (Self->AlphaMode IS MAM::COMPONENT) ? 4 : 3; break;
+      default:          eval.Lanes = 1; break;
+   }
+
+   return eval;
+}
+
+//********************************************************************************************************************
+
+static math_operand bind_math_operand(const filter_surface_view &View, MCH Channel, bool Linear,
+   int OriginX, int OriginY, const TClipRectangle<int> &Clip)
+{
+   math_operand operand;
+   operand.Channel = Channel;
+   operand.Colour  = math_decode_table(Linear).data();
+   operand.Linear  = math_decode_table(true).data();
+   operand.View = &View;
+   operand.DX = OriginX - View.OriginX;
+   operand.DY = OriginY - View.OriginY;
+   operand.Valid = { std::max(Clip.left, View.Valid.left - operand.DX),
+      std::max(Clip.top, View.Valid.top - operand.DY), std::min(Clip.right, View.Valid.right - operand.DX),
+      std::min(Clip.bottom, View.Valid.bottom - operand.DY) };
+   if (View.Format IS filter_surface_format::RGBA8) {
+      const auto &format = *View.Bitmap->ColourFormat;
+      operand.R = format.RedPos >> 3;
+      operand.G = format.GreenPos >> 3;
+      operand.B = format.BluePos >> 3;
+      operand.A = format.AlphaPos >> 3;
+   }
+   return operand;
+}
+
+//********************************************************************************************************************
+
+static bool math_full_region(const filter_render_context &Render, const filter_step &Step,
+   const TClipRectangle<int> &Clip)
+{
+   // Match the early return in clip_to_subregion().  For rotated and skewed targets also check the
+   // corners of the processing rectangle so they cannot cause domain errors outside the primitive.
+
+   const auto &sub = Step.Subregion;
+   auto region = Render.FilterRegion;
+   if ((Step.Format != filter_surface_format::RGBA8) or (Render.Transform.shx != 0) or (Render.Transform.shy != 0)) {
+      region = { double(Clip.left), double(Clip.top), double(Clip.right), double(Clip.bottom) };
+      transform_filter_region(region, Render.Inverse);
+   }
+   return (sub.left <= region.left) and (sub.top <= region.top) and (sub.right >= region.right) and
+      (sub.bottom >= region.bottom);
+}
+
+//********************************************************************************************************************
+
+struct math_input_row {
    const uint8_t *Row = nullptr;
    int Left = 0, Right = 0;
+
+   void begin_row(const math_operand &Input, int Y, bool AllInBounds) {
+      if (AllInBounds or ((Y >= Input.Valid.top) and (Y < Input.Valid.bottom))) {
+         Row = Input.View->row(Y + Input.DY);
+         Left = Input.Valid.left;
+         Right = Input.Valid.right;
+      }
+      else Left = Right = 0;
+   }
+
+   template<class Ops, bool InBounds>
+   void load_into(const math_operand &Input, math_read Read, int X, int Count, double *Alpha,
+      const std::array<double *, 4> &Data) const {
+      int start = 0;
+      if constexpr (not InBounds) {
+         const int end = std::min(X + Count, Right);
+         start = std::max(X, Left) - X;
+         if (start or (end < X + Count)) {
+            for (auto lane : Data) {
+               if (lane) std::fill_n(lane, Count, 0.0);
+            }
+            if (Alpha) std::fill_n(Alpha, Count, 0.0);
+            Count = end - X - start;
+            if (Count <= 0) return;
+         }
+      }
+
+      if (Alpha) Alpha += start;
+      const int x = X + start + Input.DX;
+      double *vx = Data[0] + start, *vy = Data[1] ? Data[1] + start : nullptr;
+      if (Input.View->Format IS filter_surface_format::SCALAR_F32) {
+         math_kernels::load_scalar_f32<Ops>((const float *)Row + x, vx, Count, Alpha);
+      }
+      else if (Input.View->Format IS filter_surface_format::VECTOR_F32) {
+         auto opacity = (Read IS math_read::RGBA) ? Data[3] + start : Alpha;
+         math_kernels::load_vector_f32_deinterleave<Ops>((const float *)Row + 2 * x, vx, vy, Count, opacity);
+         if (Alpha and (Alpha != opacity)) std::copy_n(opacity, Count, Alpha);
+      }
+      else {
+         auto pixel = Row + 4 * x;
+         if (Read IS math_read::RGBA) {
+            for (int i = 0; i < Count; i++, pixel += 4) {
+               vx[i] = Input.Colour[pixel[Input.R]];
+               vy[i] = Input.Colour[pixel[Input.G]];
+               Data[2][start + i] = Input.Colour[pixel[Input.B]];
+               Data[3][start + i] = pixel[Input.A] * (1.0 / 255.0);
+            }
+            if (Alpha) std::copy_n(Data[3] + start, Count, Alpha);
+         }
+         else {
+            for (int i = 0; i < Count; i++, pixel += 4) {
+               vx[i] = Input.extract(pixel);
+               if (Alpha) Alpha[i] = pixel[Input.A] * (1.0 / 255.0);
+            }
+         }
+      }
+   }
+};
+
+// A scalar broadcasts by aliasing its strip.  Vector inputs still load both components for pairwise validity.
+
+struct math_input_strip : math_input_row {
+   math_kernels::strip Data[4];
+   std::array<math_kernels::source, 4> Lane = {};
 
    void bind(const math_operand &Input, math_read Read) {
       if (not Input.View) {
@@ -367,58 +516,10 @@ struct math_input_strip {
       else if (Read IS math_read::RGBA) Lane.fill(Lane[0]);
    }
 
-   void begin_row(const math_operand &Input, int Y, bool AllInBounds) {
-      if (AllInBounds or ((Y >= Input.Valid.top) and (Y < Input.Valid.bottom))) {
-         Row = Input.View->row(Y + Input.DY);
-         Left = Input.Valid.left;
-         Right = Input.Valid.right;
-      }
-      else Left = Right = 0;
-   }
-
    template<class Ops, bool InBounds>
    void load(const math_operand &Input, math_read Read, int X, int Count, double *Alpha) {
-      int start = 0;
-      if constexpr (not InBounds) {
-         const int end = std::min(X + Count, Right);
-         start = std::max(X, Left) - X;
-         if (start or (end < X + Count)) {
-            for (auto &lane : Data) std::fill_n(lane.Data, Count, 0.0);
-            if (Alpha) std::fill_n(Alpha, Count, 0.0);
-            Count = end - X - start;
-            if (Count <= 0) return;
-         }
-      }
-
-      if (Alpha) Alpha += start;
-      const int x = X + start + Input.DX;
-      double *vx = Data[0].Data + start, *vy = Data[1].Data + start;
-      if (Input.View->Format IS filter_surface_format::SCALAR_F32) {
-         math_kernels::load_scalar_f32<Ops>((const float *)Row + x, vx, Count, Alpha);
-      }
-      else if (Input.View->Format IS filter_surface_format::VECTOR_F32) {
-         auto opacity = (Read IS math_read::RGBA) ? Data[3].Data + start : Alpha;
-         math_kernels::load_vector_f32_deinterleave<Ops>((const float *)Row + 2 * x, vx, vy, Count, opacity);
-         if (Alpha and (Alpha != opacity)) std::copy_n(opacity, Count, Alpha);
-      }
-      else {
-         auto pixel = Row + 4 * x;
-         if (Read IS math_read::RGBA) {
-            for (int i = 0; i < Count; i++, pixel += 4) {
-               vx[i] = Input.Colour[pixel[Input.R]];
-               vy[i] = Input.Colour[pixel[Input.G]];
-               Data[2].Data[start + i] = Input.Colour[pixel[Input.B]];
-               Data[3].Data[start + i] = pixel[Input.A] * (1.0 / 255.0);
-            }
-            if (Alpha) std::copy_n(Data[3].Data + start, Count, Alpha);
-         }
-         else {
-            for (int i = 0; i < Count; i++, pixel += 4) {
-               vx[i] = Input.extract(pixel);
-               if (Alpha) Alpha[i] = pixel[Input.A] * (1.0 / 255.0);
-            }
-         }
-      }
+      load_into<Ops, InBounds>(Input, Read, X, Count, Alpha,
+         { Data[0].Data, Data[1].Data, Data[2].Data, Data[3].Data });
    }
 };
 
@@ -467,7 +568,10 @@ static bool math_draw_rows(const math_evaluator &Eval, const filter_render_conte
       }
    }
 
-   filter_rows(Clip.width(), Clip.top, Clip.bottom, [&](int StartY, int EndY) {
+   // On small direct rows the barrier costs more than a second worker saves.
+   const bool small = direct and (size_t(Clip.width()) * Clip.height() <= 64 * 1024);
+   const int workers = small ? 1 : filter_row_workers(Clip.width(), Clip.height());
+   filter_rows_limited(Clip.width(), Clip.top, Clip.bottom, [&](int StartY, int EndY) {
       math_input_strip input[3];
       strip result[4], alpha;
       inputs args[4];
@@ -573,7 +677,7 @@ static bool math_draw_rows(const math_evaluator &Eval, const filter_render_conte
             if (Strict and error) { failed.store(true, std::memory_order_relaxed); return; }
          }
       }
-   });
+   }, workers);
    return not failed.load(std::memory_order_relaxed);
 }
 
@@ -604,9 +708,6 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
    if ((not numeric) and ((not Self->Target) or (Self->Target->BytesPerPixel != 4))) return ERR::InvalidState;
 
    const bool linear = effect_colour_space(Self) IS VCS::LINEAR_RGB;
-   const auto &colour_table = math_decode_table(linear);
-   const auto &linear_table = math_decode_table(true);
-
    const int arity = math_operator_arity(Self->Operator);
 
    // Resolve the operands.  An unset binding (ERR::Continue) falls back to the operand's constant.
@@ -649,41 +750,7 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
 
    if (not active_filter_step(Self)) return ERR::InvalidState;
 
-   math_evaluator eval = {
-      .Operator  = Self->Operator,
-      .Kind      = kind,
-      .Mode      = Self->OutputMode,
-      .AlphaMode = Self->AlphaMode,
-      .Arity     = arity
-   };
-
-   switch (kind) {
-      case math_kind::COMPONENTWISE:
-         if (Self->OutputMode IS FOM::IMAGE) eval.Read = math_read::RGBA;
-         else eval.Read = (Self->OutputMode IS FOM::VECTOR) ? math_read::BROADCAST : math_read::SCALAR;
-         break;
-      case math_kind::PACK: eval.Read = math_read::SCALAR; break;
-      default:              eval.Read = math_read::EMBED; break;
-   }
-
-   if (kind IS math_kind::POSITION) {
-      // Scene pixel centre -> local bitmap coordinates -> client user coordinates -> normalised to the subregion.
-
-      const auto &sub = step->Subregion;
-      const auto &inv = render.Inverse;
-      const double width = sub.width(), height = sub.height();
-      const double ox = render.VectorClip.left, oy = render.VectorClip.top;
-      eval.PositionX = { inv.sx / width, inv.shx / width,
-         ((inv.tx - (inv.sx * ox) - (inv.shx * oy)) - sub.left) / width };
-      eval.PositionY = { inv.shy / height, inv.sy / height,
-         ((inv.ty - (inv.shy * ox) - (inv.sy * oy)) - sub.top) / height };
-   }
-
-   switch (Self->OutputMode) {
-      case FOM::VECTOR: eval.Lanes = 2; break;
-      case FOM::IMAGE:  eval.Lanes = (Self->AlphaMode IS MAM::COMPONENT) ? 4 : 3; break;
-      default:          eval.Lanes = 1; break;
-   }
+   auto eval = make_math_evaluator(Self, *step, render);
 
    // Determine the output region.  Both targets use local coordinates positioned at the processing rectangle.
 
@@ -709,41 +776,15 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
 
    for (int i = 0; i < arity; i++) {
       auto &operand = eval.Operands[i];
-      operand.Channel = Self->Channel;
-      operand.Colour  = colour_table.data();
-      operand.Linear  = linear_table.data();
       if (bound[i]) {
-         const auto &view = views[i];
-         operand.View = &view;
-         operand.DX = origin_x - view.OriginX;
-         operand.DY = origin_y - view.OriginY;
-         operand.Valid = { std::max(clip.left, view.Valid.left - operand.DX),
-            std::max(clip.top, view.Valid.top - operand.DY), std::min(clip.right, view.Valid.right - operand.DX),
-            std::min(clip.bottom, view.Valid.bottom - operand.DY) };
+         operand = bind_math_operand(views[i], Self->Channel, linear, origin_x, origin_y, clip);
          if ((operand.Valid.width() != width) or (operand.Valid.height() != height)) eval.AllInBounds = false;
-         if (views[i].Format IS filter_surface_format::RGBA8) {
-            const auto &format = *views[i].Bitmap->ColourFormat;
-            operand.R = format.RedPos >> 3;
-            operand.G = format.GreenPos >> 3;
-            operand.B = format.BluePos >> 3;
-            operand.A = format.AlphaPos >> 3;
-         }
       }
       else operand.Constant = resolve_math_constant(eval.Read, *constants[i], counts[i]);
    }
 
-   // Match the early return in clip_to_subregion().  For rotated and skewed targets also check the
-   // corners of the processing rectangle so they cannot cause domain errors outside the primitive.
-
    const auto &sub = step->Subregion;
-   auto region = render.FilterRegion;
-   if (numeric or (render.Transform.shx != 0) or (render.Transform.shy != 0)) {
-      region = { double(clip.left), double(clip.top), double(clip.right), double(clip.bottom) };
-      transform_filter_region(region, render.Inverse);
-   }
-   const bool full = (sub.left <= region.left) and (sub.top <= region.top) and (sub.right >= region.right) and
-      (sub.bottom >= region.bottom);
-
+   const bool full = math_full_region(render, *step, clip);
    const auto stride = std::ptrdiff_t(target.Stride / sizeof(float));
    if (not numeric) {
       const auto &format = *Self->Target->ColourFormat;
@@ -1095,3 +1136,7 @@ filter_operation describe_mathfx(const extFilterEffect *Effect)
       .WritesFullTarget = true
    };
 }
+
+//********************************************************************************************************************
+
+#include "filter_math_fusion.cpp"

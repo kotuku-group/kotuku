@@ -247,6 +247,139 @@ static ERR try_cached_final_step(extVectorFilter *Self, filter_pass_cache &Cachi
 }
 
 //********************************************************************************************************************
+// A final-only pass retains just the last result.  Volatile and content-keyed steps always draw.
+
+static bool step_cacheable(extVectorFilter *Self, const filter_step &Step, const filter_pass_cache &Caching)
+{
+   const auto &render = *Self->Render;
+   return Caching.Cache and (not Step.Volatile) and (not Step.Operation.ContentKeyed) and
+      ((not render.CacheFinalOnly) or (&Step IS render.Plan.Final));
+}
+
+//********************************************************************************************************************
+// Propagate volatility through the inputs before computing the key.  A fresh nonce forces consumers of a volatile
+// step to miss the cache.  Content-keyed steps complete their keys after drawing.
+
+static ERR prepare_step_key(extVectorFilter *Self, filter_step &Step, filter_pass_cache &Caching, bool ReadsInputs)
+{
+   Step.Volatile = (not Step.Operation.Cacheable) or has_filter_draw_subscribers(Step.Effect) or
+      (ReadsInputs and std::ranges::any_of(Step.Inputs, [](const filter_input &Input) {
+         return Input.Producer and Input.Producer->Volatile;
+      }));
+
+   if (not Caching.Cache) return ERR::Okay;
+
+   if (Step.Volatile) Step.CacheKey = filter_cache_key::nonce(++Self->CacheNonce);
+   else {
+      const bool digests = step_cacheable(Self, Step, Caching) and Step.Subregion.valid();
+      if (auto error = compute_filter_step_key(Self, Step, Caching, digests, ReadsInputs); error != ERR::Okay) {
+         return error;
+      }
+   }
+
+   // Capturing a standard source can change the graph or install a Draw subscription.
+
+   if (filter_graph_changed(Self, *Self->Render)) return ERR::InvalidState;
+   if (has_filter_draw_subscribers(Step.Effect)) Step.Volatile = true;
+
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Pin a matching result for this draw.  On a miss, recycle any superseded version of the same output.
+
+static ERR lookup_step(extVectorFilter *Self, filter_step &Step, filter_pass_cache &Caching)
+{
+   if ((not step_cacheable(Self, Step, Caching)) or (not Step.Subregion.valid())) return ERR::Okay;
+
+   auto &render = *Self->Render;
+   auto cache = Caching.Cache;
+   const auto effect = Step.Effect;
+   const auto &lookup_clip = filter_cache_clip(render, Step);
+
+   if (auto entry = cache->find(Step.CacheKey, effect->UID, Step.Format, lookup_clip)) {
+      if (auto error = track_cached_result(render, entry); error != ERR::Okay) {
+         cache->unpin(entry);
+         return error;
+      }
+
+      render.CacheHits++;
+      Step.CacheEntry = entry;
+      Step.Result = entry->View;
+
+      if ((Step.Format IS filter_surface_format::RGBA8) and
+          ((&Step != render.Plan.Final) or (not render.ClientVector))) {
+         effect->Target = (objBitmap *)entry->View.Bitmap;
+      }
+      return ERR::Okay;
+   }
+
+   render.CacheMisses++;
+   cache->evict_superseded(Step.CacheKey, effect->UID, Step.Format, lookup_clip, Self->FreeSurfaces);
+
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Acquire storage on the active grid.  Only image results need a bitmap adapter.
+
+static ERR acquire_step_target(extVectorFilter *Self, filter_step &Step, objBitmap *&Target)
+{
+   auto &render = *Self->Render;
+
+   if (Step.Format IS filter_surface_format::RGBA8) {
+      if (auto error = acquire_filter_surface(Self, render.BitmapBytes, Step.Surface); error != ERR::Okay) {
+         return error;
+      }
+      if (filter_graph_changed(Self, render)) return ERR::InvalidState;
+
+      if (auto error = bind_filter_bitmap(Self, *Step.Surface, Target, "dummy_fx_bitmap", nullptr, false);
+          error != ERR::Okay) return error;
+   }
+   else if (auto error = acquire_numeric_target(Self, Step); error != ERR::Okay) return error;
+
+   if (filter_graph_changed(Self, render)) return ERR::InvalidState;
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// The cache takes ownership of a completed result and keeps it pinned until its last consumer releases it.
+// Scene composition needs a writable bitmap, so resolve_final_output() caches a snapshot instead.
+
+static void save_step(extVectorFilter *Self, filter_step &Step, filter_pass_cache &Caching)
+{
+   auto &render = *Self->Render;
+   auto cache = Caching.Cache;
+   const auto effect = Step.Effect;
+   const bool final = &Step IS render.Plan.Final;
+   const bool needed = final or Step.Consumers;
+   const bool scene_output = final and render.ClientVector;
+
+   if (step_cacheable(Self, Step, Caching) and Step.Subregion.valid()) {
+      // Leave expensive results in the cache when a cheap arithmetic step would displace them.
+
+      if ((not final) and (effect->classID() IS CLASSID::MATHFX) and cheap_math_step(effect) and
+          (cache->bytes() + Step.Surface->Bytes > MAX_RETAINED_FILTER_BYTES)) return;
+
+      if (scene_output) Caching.SaveSceneOutput = true;
+      else if (auto entry = cache->insert(Step.CacheKey, effect->UID, Step.StepClip, Step.Surface, Step.Result,
+            needed ? 1 : 0, &Self->FreeSurfaces)) {
+         Step.Surface = nullptr;
+         if (needed) Step.CacheEntry = entry;
+         else {
+            render.LiveBytes -= entry->Surface->Bytes;
+            render.LiveSurfaces--;
+         }
+
+         // Hold the cache to the retained budget during the draw, recycling the oldest results for later steps.
+         if (cache->bytes() > MAX_RETAINED_FILTER_BYTES) {
+            cache->evict_to_free_list(cache->bytes() - MAX_RETAINED_FILTER_BYTES, Self->FreeSurfaces);
+         }
+      }
+   }
+}
+
+//********************************************************************************************************************
 // Draw or restore a step on its own grid, then release the inputs whose last binding it consumed.
 
 static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_pass_cache &Caching,
@@ -260,74 +393,28 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
    const auto started = Diagnostics ? PreciseTime() : 0;
    const bool final = &Step IS render.Plan.Final;
    const bool needed = final or Step.Consumers;
-   const bool scene_output = final and render.ClientVector;
-
-   // A step that is not cacheable, or that reads such a step, has a unique key so that its consumers always miss.
-   // A content-keyed step is always drawn, and its key is completed from its output.
 
    // A paused frame that covers the target is independent of its seed, even when that input is volatile.
+
    const bool reads_inputs = (not Step.Operation.Cacheable) or (effect->classID() != CLASSID::FEEDBACKFX) or
       feedbackfx_uses_seed(Step, render);
-   Step.Volatile = (not Step.Operation.Cacheable) or has_filter_draw_subscribers(effect) or
-      (reads_inputs and std::ranges::any_of(Step.Inputs, [](const filter_input &Input) {
-         return Input.Producer and Input.Producer->Volatile;
-      }));
-   auto cacheable = [&]() {
-      return cache and (not Step.Volatile) and (not Step.Operation.ContentKeyed) and
-         ((not render.CacheFinalOnly) or final);
-   };
 
    if (cache) {
       if (auto error = compute_subregion(render, Step); error != ERR::Okay) return error;
+   }
 
-      if (Step.Volatile) Step.CacheKey = filter_cache_key::nonce(++Self->CacheNonce);
-      else if (auto error = compute_filter_step_key(Self, Step, Caching, cacheable() and Step.Subregion.valid(),
-            reads_inputs);
-          error != ERR::Okay) {
-         return error;
-      }
-      if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
+   if (auto error = prepare_step_key(Self, Step, Caching, reads_inputs); error != ERR::Okay) return error;
+   if (auto error = lookup_step(Self, Step, Caching); error != ERR::Okay) return error;
 
-      // Capturing source pixels can run client code, including installing a subscription on this effect.
-      if (has_filter_draw_subscribers(effect)) Step.Volatile = true;
-      if (cacheable() and Step.Subregion.valid()) {
-         const auto &lookup_clip = filter_cache_clip(render, Step);
-         if (auto entry = cache->find(Step.CacheKey, effect->UID, Step.Format, lookup_clip)) {
-            if (auto error = track_cached_result(render, entry); error != ERR::Okay) {
-               cache->unpin(entry);
-               return Log.warning(error);
-            }
-            render.CacheHits++;
-            Step.CacheEntry = entry;
-            if (needed) {
-               Step.Result = entry->View;
-               effect->Target = ((Step.Format IS filter_surface_format::RGBA8) and (not scene_output)) ?
-                  (objBitmap *)entry->View.Bitmap : nullptr;
-            }
-            else release_filter_result(Self, Step);
-
-            consume_filter_inputs(Self, Step);
-            if (Diagnostics) Log.detail("Filter effect: %s #%u cached", effect->className(), effect->UID);
-            return ERR::Okay;
-         }
-
-         render.CacheMisses++;
-         // Recycle the effect's superseded results, such as its output before the latest edit.
-         cache->evict_superseded(Step.CacheKey, effect->UID, Step.Format, lookup_clip, Self->FreeSurfaces);
-      }
+   if (Step.CacheEntry) {
+      if (not needed) release_filter_result(Self, Step);
+      consume_filter_inputs(Self, Step);
+      if (Diagnostics) Log.detail("Filter effect: %s #%u cached", effect->className(), effect->UID);
+      return ERR::Okay;
    }
 
    objBitmap *target = nullptr;
-   if (Step.Format IS filter_surface_format::RGBA8) {
-      if (auto error = acquire_filter_surface(Self, render.BitmapBytes, Step.Surface); error != ERR::Okay) {
-         return error;
-      }
-      if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
-      if (auto error = bind_filter_bitmap(Self, *Step.Surface, target, "dummy_fx_bitmap", nullptr, false);
-          error != ERR::Okay) return error;
-   }
-   else if (auto error = acquire_numeric_target(Self, Step); error != ERR::Okay) return error;
-   if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
+   if (auto error = acquire_step_target(Self, Step, target); error != ERR::Okay) return error;
 
    // Earlier draw and bitmap allocation callbacks can edit this primitive's dimensions.  An edit also changes the
    // key, so it is computed again.
@@ -345,8 +432,8 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
 
    if (subscribers) Step.Volatile = true;
    if (cache and (not Step.Volatile)) {
-      if (auto error = compute_filter_step_key(Self, Step, Caching, cacheable() and Step.Subregion.valid(),
-            reads_inputs);
+      if (auto error = compute_filter_step_key(Self, Step, Caching,
+            step_cacheable(Self, Step, Caching) and Step.Subregion.valid(), reads_inputs);
           error != ERR::Okay) return error;
       if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
    }
@@ -389,26 +476,7 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
       Step.CacheKey = hasher.finish();
    }
 
-   // The cache takes ownership of a completed result.  It stays pinned while the draw needs it.
-
-   if (cacheable() and Step.Subregion.valid()) {
-      if (scene_output) Caching.SaveSceneOutput = true;
-      else if (auto entry = cache->insert(Step.CacheKey, effect->UID, Step.StepClip, Step.Surface, Step.Result,
-            needed ? 1 : 0, &Self->FreeSurfaces)) {
-         Step.Surface = nullptr;
-         if (needed) Step.CacheEntry = entry;
-         else {
-            render.LiveBytes -= entry->Surface->Bytes;
-            render.LiveSurfaces--;
-         }
-
-         // Hold the cache to the retained budget during the draw, recycling the oldest results for later steps.
-         if (cache->bytes() > MAX_RETAINED_FILTER_BYTES) {
-            cache->evict_to_free_list(cache->bytes() - MAX_RETAINED_FILTER_BYTES, Self->FreeSurfaces);
-         }
-      }
-   }
-
+   save_step(Self, Step, Caching);
    if (not needed) release_filter_result(Self, Step);
 
    consume_filter_inputs(Self, Step);
@@ -420,6 +488,192 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
    }
 
    if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Try a contiguous run of pointwise operations.  The planner has already rejected forward references, so an
+// input from this run is always an earlier numerical result.  The first image ends the run at its byte boundary.
+
+static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps, filter_pass_cache &Caching,
+   bool Diagnostics, kt::Log &Log, size_t &Completed)
+{
+   auto &render = *Self->Render;
+   auto &first = Steps.front();
+
+   if ((Steps.size() < 2) or (first.Format IS filter_surface_format::RGBA8) or
+       (first.Effect->classID() != CLASSID::MATHFX)) return ERR::Okay;
+
+   step_render_frame frame(render, &first);
+   if (frame.Error != ERR::Okay) return frame.Error;
+
+   const auto started = Diagnostics ? PreciseTime() : 0;
+   const auto colour = effect_colour_space(first.Effect);
+   std::vector<math_cluster_step> state;
+
+   for (auto &step : Steps.first(std::min(Steps.size(), MAX_MATH_CLUSTER))) {
+      if ((step.Effect->classID() != CLASSID::MATHFX) or has_filter_draw_subscribers(step.Effect) or
+          (step.Scale != first.Scale) or (step.StepClip.as_array() != first.StepClip.as_array()) or
+          (effect_colour_space(step.Effect) != colour)) break;
+
+      // Keep a caller-supplied bitmap's numerical conversion independently reusable across Evaluate edits.
+      // A new standard source can run client code or need storage still held by an earlier step's inputs.
+      // Only capture sources the first step already needs, even if the run later splits.
+
+      if (std::ranges::any_of(step.Inputs, [&](const filter_input &Input) {
+         if (Input.Producer or (Input.Source IS VSF::NONE)) return false;
+         if (render.SourceBitmap and is_client_source(Input.Source) and
+             (step.Format != filter_surface_format::RGBA8)) return true;
+         if (render.Plan.standard_source(Input.Source).View.Bitmap) return false;
+         return std::ranges::find(first.Inputs, Input.Source, &filter_input::Source) IS first.Inputs.end();
+      })) break;
+
+      bool strict;
+      if ((compute_subregion(render, step) != ERR::Okay) or (not can_fuse_math(render, step, strict))) break;
+
+      state.push_back({ .Strict = strict });
+      if (step.Format IS filter_surface_format::RGBA8) break;
+   }
+
+   size_t count = state.size();
+   if (count < 2) return ERR::Okay;
+
+   // Source capture can run client code.  Recheck eligibility afterwards, then build keys in producer order.
+
+   bool recheck = false;
+   for (const auto &input : first.Inputs) {
+      if (input.Producer or (input.Source IS VSF::NONE)) continue;
+
+      recheck = true;
+      filter_cache_key digest;
+      if (auto error = standard_source_digest(Self, input.Source, digest); error != ERR::Okay) return error;
+      if (filter_graph_changed(Self, render)) return ERR::InvalidState;
+   }
+
+   for (size_t i = 0; i < count; i++) {
+      auto &step = Steps[i];
+      if (recheck and (has_filter_draw_subscribers(step.Effect) or (effect_colour_space(step.Effect) != colour) or
+          (compute_subregion(render, step) != ERR::Okay) or (not can_fuse_math(render, step, state[i].Strict)))) {
+         count = i;
+         break;
+      }
+
+      if (auto error = prepare_step_key(Self, step, Caching, true); error != ERR::Okay) return error;
+   }
+
+   // A shorter run can expose new outputs.  Count internal bindings again on each attempt so that later
+   // steps and feedback captures retain the surfaces they need.
+
+   while (count >= 2) {
+      auto run = Steps.first(count);
+      const auto hits = render.CacheHits, misses = render.CacheMisses;
+
+      for (auto &step : run) {
+         for (const auto &input : step.Inputs) {
+            if (input.Producer and (input.Producer >= &first)) state[input.Producer - &first].Internal++;
+         }
+      }
+
+      // Only results that leave the cluster need a cache entry or a target.
+
+      ERR error = ERR::Okay;
+      size_t outputs = 0;
+
+      for (size_t i = 0; i < count; i++) {
+         auto &step = run[i];
+         auto &node = state[i];
+         node.Output = (&step IS render.Plan.Final) or (step.Consumers > node.Internal) or
+            (step.Format IS filter_surface_format::RGBA8);
+         if (not node.Output) continue;
+
+         ++outputs;
+         error = lookup_step(Self, step, Caching);
+         if (error != ERR::Okay) break;
+
+         node.Proven = step.CacheEntry != nullptr;
+         node.Evaluate = not node.Proven;
+      }
+
+      // Walk back from misses, stopping at pinned hits.  A hit also proves its strict ancestors succeeded.
+      // Unrelated ERROR branches must still run even when nobody consumes their pixels.
+
+      size_t evaluated = 0;
+      for (size_t i = count; i-- > 0;) {
+         auto &node = state[i];
+         node.Evaluate |= node.Strict and (not node.Proven);
+         if (run[i].CacheEntry) node.Evaluate = false;
+         if (node.Evaluate) ++evaluated;
+
+         for (const auto &input : run[i].Inputs) {
+            if (input.Producer and (input.Producer >= &first)) {
+               auto &source = state[input.Producer - &first];
+               source.Evaluate |= node.Evaluate;
+               source.Proven |= node.Proven;
+            }
+         }
+      }
+
+      // Acquire all output surfaces before the workers start writing strips.
+
+      for (size_t i = 0; (i < count) and (error IS ERR::Okay); i++) {
+         if ((not state[i].Output) or (not state[i].Evaluate)) continue;
+
+         auto &step = run[i];
+         objBitmap *bitmap = nullptr;
+         error = acquire_step_target(Self, step, bitmap);
+         if (error != ERR::Okay) break;
+
+         if (bitmap) {
+            step.Effect->Target = bitmap;
+            step.Result = filter_view(render, bitmap);
+         }
+      }
+
+      const auto adapted_count = render.AdaptedInputs.size();
+      if ((error IS ERR::Okay) and evaluated) error = draw_math_cluster(render, run, std::span(state).first(count));
+
+      if (filter_graph_changed(Self, render)) return ERR::InvalidState;
+      release_filter_surfaces(Self, render.WorkingSurfaces);
+
+      // If the registers or surfaces do not fit, undo this attempt before retrying the first half.
+
+      if ((error IS ERR::Continue) or (error IS ERR::AllocMemory)) {
+         // Shared resamplings are appended by read_filter_input() and outlive the ordinary working surfaces.
+         while (render.AdaptedInputs.size() > adapted_count) {
+            release_filter_surface(Self, render.AdaptedInputs.back().Surface);
+            render.AdaptedInputs.pop_back();
+         }
+
+         for (auto &step : run) release_filter_result(Self, step);
+
+         render.CacheHits = hits;
+         render.CacheMisses = misses;
+
+         count /= 2;
+         for (auto &node : state) node = { .Strict = node.Strict };
+         continue;
+      }
+
+      if (error != ERR::Okay) return Log.warning(error);
+
+      // Retire bindings in plan order, including those skipped because their consumer was cached.
+
+      for (size_t i = 0; i < count; i++) {
+         auto &step = run[i];
+         if (state[i].Output and (not step.CacheEntry)) save_step(Self, step, Caching);
+         if ((not step.Consumers) and (&step != render.Plan.Final)) release_filter_result(Self, step);
+         consume_filter_inputs(Self, step);
+      }
+
+      if (Diagnostics) {
+         Log.detail("Filter effect: MathFX (fused %zu steps, %zu live-outs, %zu evaluated) elapsed_us=%" PRId64,
+            count, outputs, evaluated, PreciseTime() - started);
+      }
+
+      Completed = count;
+      break;
+   }
+
    return ERR::Okay;
 }
 
@@ -672,8 +926,21 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
    if (auto error = try_cached_final_step(Self, caching, diagnostics, log); error != ERR::Okay) return error;
 
    if (not plan.Final->CacheEntry) {
-      for (auto &step : plan.Steps) {
-         if (auto error = execute_filter_step(Self, step, caching, diagnostics, log); error != ERR::Okay) return error;
+      for (size_t i = 0; i < plan.Steps.size();) {
+         size_t completed = 0;
+         auto steps = std::span(plan.Steps).subspan(i);
+
+         if (auto error = try_math_cluster(Self, steps, caching, diagnostics, log, completed); error != ERR::Okay) {
+            return error;
+         }
+
+         if (not completed) {
+            auto error = execute_filter_step(Self, steps.front(), caching, diagnostics, log);
+            if (error != ERR::Okay) return error;
+            completed = 1;
+         }
+
+         i += completed;
       }
    }
 
