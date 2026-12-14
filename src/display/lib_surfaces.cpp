@@ -158,8 +158,6 @@ void winDragDropFromHost_Leave(void)
 // ends with ERR::Okay if the native recipient accepted a copy, or ERR::Cancelled.  Exactly one notification is sent.
 // Hosts without a modal drag loop use the driver's startDragExport() instead; see check_host_export().
 
-static bool glExportPreview = false;
-
 static struct {
    OBJECTID SourceID = 0;
    std::string *Receipt = nullptr;
@@ -232,15 +230,22 @@ static void parse_export_receipt(const std::string &Receipt, DATA Datatype, std:
    }
 }
 
+// Top-level previews follow desktop coordinates on Windows and X11.  Only child surfaces and Wayland previews
+// need to be hidden outside our windows.
+
+static bool local_preview(const extPointer *Pointer)
+{
+   return Pointer->DragSurface and (Pointer->DragParent or (glDriver and (glDriver->displayType() IS DT::WAYLAND)));
+}
+
 static void show_export_preview(extPointer *Pointer, bool Show)
 {
-   if ((not Pointer->DragSurface) or (glExportPreview IS Show)) return;
-   kt::ScopedObjectLock surface(Pointer->DragSurface);
-   if (surface.granted()) {
+   if (not local_preview(Pointer)) return;
+   kt::ScopedObjectLock<objSurface> surface(Pointer->DragSurface);
+   if (surface.granted() and (surface->visible() != Show)) {
       if (Show) { acShow(*surface); acMoveToFront(*surface); }
       else acHide(*surface);
    }
-   glExportPreview = Show;
 }
 
 #ifdef _WIN32
@@ -307,8 +312,7 @@ void check_native_export(OBJECTID SurfaceID)
       }
       pointer->NativeExport  = true;
       pointer->ExportDropped = false;
-      glExportPreview = true;
-      show_export_preview(pointer, false); // The preview cannot follow the cursor over other applications
+      show_export_preview(pointer, false);
    }
 
    std::vector<CSTRING> paths;
@@ -353,13 +357,11 @@ void check_native_export(OBJECTID SurfaceID)
       if (alive and (not dropped_internally)) {
          constexpr int DROP_EFFECT_COPY = 1; // DROPEFFECT_COPY
          const auto result = ((error IS ERR::Okay) and (effect & DROP_EFFECT_COPY)) ? ERR::Okay : ERR::Cancelled;
-         glExportPreview = false;
          end_cursor_drag(pointer);
          notify_drag_end(source_id, item, result);
       }
    }
 
-   glExportPreview = false;
    if (synthesise_release) display::DriverButtonInput(0x0001, false);
 
    if (deliver_internally) {
@@ -387,6 +389,19 @@ extern "C" int winDragExport_Active(void)
       (pointer->DragItem IS glExportItem);
    ReleaseObject(pointer);
    return active;
+}
+
+// OLE owns mouse capture.  Move only the preview, leaving hover and drop routing to the target callbacks.
+
+extern "C" void winDragExport_MovePreview(int X, int Y)
+{
+   auto pointer = (extPointer *)gfx::AccessPointer();
+   if (not pointer) return;
+   auto release = kt::Defer([&]() { ReleaseObject(pointer); });
+   if ((not pointer->NativeExport) or (not pointer->DragSurface) or pointer->DragParent) return;
+
+   kt::ScopedObjectLock surface(pointer->DragSurface);
+   if (surface.granted()) acMoveToPoint(*surface, X + DRAG_XOFFSET, Y + DRAG_YOFFSET, 0, MTF::X|MTF::Y);
 }
 
 // The exported drag is over one of our surfaces.  Feedback is computed by the internal session.
@@ -504,9 +519,10 @@ void check_host_export(double AbsX, double AbsY)
       auto release = kt::Defer([&]() { ReleaseObject(pointer); });
 
       if (pointer->NativeExport) {
-         // The preview cannot follow the cursor over other applications.
-         const auto foreign = glDriver->foreignPoint(AbsX, AbsY, preview_window(pointer->DragSurface));
-         show_export_preview(pointer, not foreign);
+         if (local_preview(pointer)) {
+            const auto foreign = glDriver->foreignPoint(AbsX, AbsY, preview_window(pointer->DragSurface));
+            show_export_preview(pointer, not foreign);
+         }
          return;
       }
 
@@ -572,7 +588,6 @@ void check_host_export(double AbsX, double AbsY)
    }
 
    pointer->NativeExport = true;
-   glExportPreview = true;
    show_export_preview(pointer, false);
 }
 
@@ -585,7 +600,6 @@ bool drop_host_export(extPointer *Pointer)
 
    if (not Pointer->NativeExport) return false;
    Pointer->NativeExport = false;
-   glExportPreview = false;
 
    const auto error = glDriver ? glDriver->dropDragExport() : ERR::NoSupport;
    if (error IS DisplayDriver::DROP_INTERNAL) return false; // Released over one of our own windows
@@ -607,7 +621,6 @@ void cancel_host_export(extPointer *Pointer)
 {
    if (not Pointer->NativeExport) return;
    Pointer->NativeExport = false;
-   glExportPreview = false;
    if (glDriver) glDriver->cancelDragExport();
 }
 

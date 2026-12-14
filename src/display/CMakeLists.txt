@@ -167,7 +167,7 @@ if (WIN32)
                "$<TARGET_FILE_DIR:test_display_windows_driver>")
       endif ()
       add_test (NAME display_windows_driver COMMAND test_display_windows_driver)
-      set_tests_properties (display_windows_driver PROPERTIES LABELS "display;suite_graphics")
+      set_tests_properties (display_windows_driver PROPERTIES LABELS "display;desktop;suite_graphics" RUN_SERIAL TRUE)
 
       # The OLE adapter test calls the drop target directly.  It needs a window station for its small non-activating
       # window, but never moves the cursor or changes the clipboard, so it runs with the standard presets.

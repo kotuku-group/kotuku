@@ -38,6 +38,8 @@ typedef struct rkExportOffer {
 typedef struct rkExportSource {
    IDropSource Interface;
    LONG References;
+   POINT PreviewPoint;
+   BOOL HasPreviewPoint;
 } RK_EXPORT_SOURCE;
 
 static UINT fmtExportMarker = 0;
@@ -223,16 +225,32 @@ static ULONG STDMETHODCALLTYPE SRC_Release(IDropSource *Object)
    return count;
 }
 
+// OLE polls the source even between targets and sends feedback as the pointer moves over a target.  Both callbacks
+// can report the same position.
+
+static void move_preview(IDropSource *Object)
+{
+   RK_EXPORT_SOURCE *source = (RK_EXPORT_SOURCE *)Object;
+   POINT point;
+   if (!GetCursorPos(&point)) return;
+   if (source->HasPreviewPoint && (point.x == source->PreviewPoint.x) && (point.y == source->PreviewPoint.y)) return;
+   source->PreviewPoint = point;
+   source->HasPreviewPoint = TRUE;
+   winDragExport_MovePreview(point.x, point.y);
+}
+
 static HRESULT STDMETHODCALLTYPE SRC_QueryContinueDrag(IDropSource *Object, BOOL Escape, DWORD Keys)
 {
    if (Escape) return DRAGDROP_S_CANCEL;
    if (!winDragExport_Active()) return DRAGDROP_S_CANCEL;
    if (!(Keys & MK_LBUTTON)) return DRAGDROP_S_DROP;
+   move_preview(Object);
    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE SRC_GiveFeedback(IDropSource *Object, DWORD Effect)
 {
+   move_preview(Object);
    return DRAGDROP_S_USEDEFAULTCURSORS;
 }
 

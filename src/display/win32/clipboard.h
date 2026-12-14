@@ -26,6 +26,7 @@ void winDragDropFromHost_Leave(void);
 // Outbound dragging.  The display module implements the winDragExport_ callbacks; drag_source.c owns the OLE objects.
 
 int winDragExport_Active(void);
+void winDragExport_MovePreview(int X, int Y);
 int winDragExport_Over(int SurfaceID, int X, int Y);
 int winDragExport_Drop(int SurfaceID, int X, int Y);
 void winDragExport_Leave(int X, int Y);
