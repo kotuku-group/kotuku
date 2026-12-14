@@ -1,0 +1,556 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
+<!--
+Equirectangular 360 x 180 degree panorama for LightingFX environment reflections.
+
+  tint          Overall colour cast (#ffffff)
+  brightness    Exposure multiplier (1)
+  saturation    Saturation multiplier (1)
+  flameHeight   Relative height of the flames, 0.5..1.5 (1)
+  roughness     Distortion of the reflection, 0..1 (0.65)
+  variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
+-->
+  <xvg:let name="seed" expr="round(xvg:num('variation', 147))"/>
+  <xvg:let name="flameHeight" expr="xvg:clamp(xvg:num('flameHeight', 1), 0.5, 1.5)"/>
+  <xvg:let name="roughness" expr="xvg:clamp(xvg:num('roughness', 0.65), 0, 1)"/>
+  <xvg:let name="waterScale" expr="if ($roughness > 0.25) then 0.5 else 1"/>
+  <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
+
+  <defs>
+    <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+      <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+      <feComponentTransfer in="tinted" result="exposed">
+        <feFuncR type="linear" slope="param(brightness) 1"/>
+        <feFuncG type="linear" slope="param(brightness) 1"/>
+        <feFuncB type="linear" slope="param(brightness) 1"/>
+      </feComponentTransfer>
+      <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <linearGradient id="oil">
+      <stop offset=".39" stop-color="oklch(0 0 0)"/>
+      <stop offset=".408" stop-color="oklch(0.376371 0.137876 32.6211)"/>
+      <stop offset=".428" stop-color="oklch(0.620436 0.208904 36.5729)"/>
+      <stop offset=".46" stop-color="oklch(0.693684 0.197884 44.8162)"/>
+      <stop offset=".52" stop-color="oklch(0.772047 0.17317 64.3207)"/>
+      <stop offset=".62" stop-color="oklch(0.8802 0.1195 99.03)"/>
+      <stop offset=".74" stop-color="oklch(0.9311 0.04534 107.2)"/>
+    </linearGradient>
+
+    <radialGradient id="spark_gold">
+      <stop offset="0" stop-color="oklch(0.961847 0.0512386 91.3707)"/>
+      <stop offset=".24" stop-color="oklch(0.871024 0.117015 77.963)"/>
+      <stop offset=".55" stop-color="oklch(0.779096 0.15988 61.0901)" stop-opacity=".35"/>
+      <stop offset="1" stop-color="oklch(0.694345 0.202199 40.1671)" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="spark_amber">
+      <stop offset="0" stop-color="oklch(0.892823 0.104352 81.2573)"/>
+      <stop offset=".24" stop-color="oklch(0.779096 0.15988 61.0901)"/>
+      <stop offset=".55" stop-color="oklch(0.694345 0.202199 40.1671)" stop-opacity=".32"/>
+      <stop offset="1" stop-color="oklch(0.663284 0.226269 35.0505)" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="spark_orange">
+      <stop offset="0" stop-color="oklch(0.821513 0.133053 65.7619)"/>
+      <stop offset=".24" stop-color="oklch(0.694345 0.202199 40.1671)"/>
+      <stop offset=".55" stop-color="oklch(0.567527 0.197917 35.1403)" stop-opacity=".30"/>
+      <stop offset="1" stop-color="oklch(0.423378 0.15087 33.1768)" stop-opacity="0"/>
+    </radialGradient>
+
+    <filter id="fire" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="1024" height="512" color-interpolation-filters="sRGB">
+
+      <!-- Every horizontal noise period spans one revolution.  Cluster fuel into distinct buoyant hot-spot
+        plumes first so air turbulence and bold directional vortexes are driven directly by fire intensity. -->
+      <xvg:feMath x="0" y="0" width="1024" height="256" operator="position" outputMode="vector" result="sky"/>
+      <xvg:feMath x="0" y="0" width="1024" height="256" operator="position" outputMode="vector"
+        resolutionScale=".5" result="sky_mid"/>
+      <xvg:feMath x="0" y="0" width="1024" height="256" operator="position" outputMode="vector"
+        resolutionScale=".25" result="sky_lo"/>
+      <xvg:feMath in="sky_lo" operator="vecY" resolutionScale=".25" result="v"/>
+      <xvg:feMath in="none" valueA="1" in2="v" operator="subtract" resolutionScale=".25" result="altitude"/>
+      <xvg:feMath in="altitude" operator="smoothstep" valueB="0" valueC=".50" resolutionScale=".25"
+        result="vortex_ramp"/>
+
+      <xvg:feFractalNoise y="0" height="256" type="fractalNoise" baseFrequency=".0068359375 .0025" period="7 2"
+        seed="{$seed + 2}" numOctaves="3" persistence=".52" normalise="true" outputMode="height"
+        resolutionScale=".25" result="clusters"/>
+      <xvg:feFractalNoise y="0" height="256" type="fractalNoise" baseFrequency=".015625 .006" period="16 3"
+        seed="{$seed + 3}" numOctaves="3" persistence=".52" normalise="true" outputMode="height"
+        resolutionScale=".25" result="sub_clusters"/>
+      <xvg:feMath in="clusters" in2="sub_clusters" operator="lerp" valueC=".36" resolutionScale=".25"
+        result="plume_field"/>
+      <xvg:feMath in="plume_field" operator="smoothstep" valueB=".34" valueC=".66" resolutionScale=".25"
+        result="plume_core"/>
+      <xvg:feMath in="none" valueA=".46" valueB=".71" in3="plume_core" operator="lerp" resolutionScale=".25"
+        result="base_heat"/>
+      <xvg:feMath in="none" valueA="{1.00 div $flameHeight}" valueB="{0.39 div $flameHeight}" in3="plume_core"
+        operator="lerp" resolutionScale=".25" result="cool_rate"/>
+      <xvg:feMath in="altitude" in2="cool_rate" operator="multiply" resolutionScale=".25" result="cooling"/>
+      <xvg:feMath in="altitude" operator="smoothstep" valueB=".09" valueC="0" resolutionScale=".25" result="base"/>
+      <xvg:feMath in="base" operator="multiply" valueB=".05" resolutionScale=".25" result="hot_base"/>
+      <xvg:feMath in="hot_base" in2="cooling" operator="subtract" resolutionScale=".25" result="vert_heat"/>
+      <xvg:feMath in="base_heat" in2="vert_heat" operator="add" resolutionScale=".25" result="envelope"/>
+
+      <!-- Fire-intensity driver linked directly to the local plume envelope: intense rising hot spots
+        spin up bold directional vortexes and crisp edge turbulence, while cooler zones stay calm. -->
+      <xvg:feMath in="envelope" operator="smoothstep" valueB=".28" valueC=".68" resolutionScale=".25"
+        result="fire_intensity"/>
+      <xvg:feMath in="fire_intensity" in2="vortex_ramp" operator="multiply" resolutionScale=".25"
+        result="vortex_drive"/>
+
+      <!-- Bold directional macro vortex streamfunction (90+ px sweeping eddies) coupled to fire intensity
+        via feEdge parameter map, paired with a coherent crosswind shear and buoyant updraft. -->
+      <xvg:feFractalNoise y="0" height="256" type="fractalNoise" baseFrequency=".009765625 .0078125" period="10 2"
+        seed="{$seed + 1}" numOctaves="2" persistence=".38" normalise="true" outputMode="height"
+        resolutionScale=".5" result="psi_macro"/>
+      <xvg:feFractalNoise y="0" height="256" type="fractalNoise" baseFrequency=".021484375 .01953125" period="22 5"
+        seed="{$seed + 4}" numOctaves="2" persistence=".36" normalise="true" outputMode="height"
+        resolutionScale=".5" result="psi_roll"/>
+      <xvg:feMath in="psi_macro" in2="psi_roll" operator="lerp" valueC=".26" resolutionScale=".5" result="psi"/>
+      <xvg:feEdge y="0" height="256" in="psi" method="scharr" outputMode="gradient" edgeMode="repeat"
+        kernelUnitLength="2" resolutionScale=".5" result="psi_grad">
+        <xvg:param target="strength" in="vortex_drive" min=".22" max="1.9"/>
+      </xvg:feEdge>
+      <xvg:feMath in="psi_grad" operator="vecX" resolutionScale=".5" result="gx"/>
+      <xvg:feMath in="psi_grad" operator="vecY" resolutionScale=".5" result="gy"/>
+      <xvg:feMath in="gy" operator="multiply" valueB="1.10" resolutionScale=".5" result="vx_curl"/>
+      <xvg:feMath in="gx" operator="multiply" valueB="-4.40" resolutionScale=".5" result="vy_curl"/>
+      <xvg:feMath in="vortex_ramp" operator="multiply" valueB=".013" resolutionScale=".25" result="vx_wind"/>
+      <xvg:feMath in="vortex_drive" operator="multiply" valueB="-.014" resolutionScale=".25" result="vy_lift"/>
+      <xvg:feMath in="vx_curl" in2="vx_wind" operator="add" resolutionScale=".5" result="vx"/>
+      <xvg:feMath in="vy_curl" in2="vy_lift" operator="add" resolutionScale=".5" result="vy"/>
+      <xvg:feMath in="vx" in2="vy" operator="pack" outputMode="vector" resolutionScale=".5" result="curl_vel"/>
+
+      <!-- Keep both coordinates together through all three advection steps. The wide X bounds leave
+        horizontal wrapping to the lookup, while the narrow Y bounds keep the sky from wrapping vertically. -->
+      <xvg:feMath in="sky_mid" in2="curl_vel" operator="subtract" outputMode="vector" resolutionScale=".5"
+        result="pos1"/>
+      <xvg:feMath in="pos1" operator="clamp" valueB="-8 .005" valueC="8 .995" outputMode="vector"
+        resolutionScale=".5" result="sample1"/>
+      <xvg:feLookup in="curl_vel" coordinates="sample1" edgeMode="repeat" resolutionScale=".5" result="vel2"/>
+      <xvg:feMath in="pos1" in2="vel2" operator="subtract" outputMode="vector" resolutionScale=".5" result="pos2"/>
+      <xvg:feMath in="pos2" operator="clamp" valueB="-8 .005" valueC="8 .995" outputMode="vector"
+        resolutionScale=".5" result="sample2"/>
+      <xvg:feLookup in="curl_vel" coordinates="sample2" edgeMode="repeat" resolutionScale=".5" result="vel3"/>
+      <xvg:feMath in="curl_vel" in2="vel2" operator="add" outputMode="vector" resolutionScale=".5" result="disp12"/>
+      <xvg:feMath in="disp12" in2="vel3" operator="add" outputMode="vector" resolutionScale=".5" result="total_disp"/>
+      <xvg:feMath in="sky" in2="total_disp" operator="subtract" outputMode="vector" result="advected"/>
+      <xvg:feMath in="advected" operator="clamp" valueB="-8 .004" valueC="8 .996" outputMode="vector"
+        result="curl_map"/>
+
+      <!-- Crisp billowing flame volumes whose fine detail scales with fire intensity via parameter map. -->
+      <xvg:feFractalNoise y="0" height="256" type="billow" baseFrequency=".021484375 .015625" period="22 4"
+        seed="{$seed + 7}" numOctaves="4" persistence=".54" normalise="true" outputMode="height"
+        resolutionScale=".5" result="billows"/>
+      <xvg:feFractalNoise y="0" height="256" type="billow" baseFrequency=".046875 .03515625" period="48 9"
+        seed="{$seed + 13}" numOctaves="4" persistence=".54" normalise="true" outputMode="height" result="licks">
+        <xvg:param target="persistence" in="vortex_drive" min=".40" max=".64"/>
+      </xvg:feFractalNoise>
+      <xvg:feMath in="billows" in2="licks" operator="lerp" valueC=".38" result="turb_vol"/>
+      <xvg:feMath in="turb_vol" operator="subtract" valueB=".35" result="turb_signed"/>
+      <xvg:feMath in="altitude" operator="smoothstep" valueB="0" valueC=".32" resolutionScale=".25"
+        result="turb_ramp"/>
+      <xvg:feMath in="none" valueA=".24" valueB=".50" in3="turb_ramp" operator="lerp" resolutionScale=".25"
+        result="turb_amp"/>
+      <xvg:feMath in="turb_signed" in2="turb_amp" operator="multiply" result="turb_off"/>
+      <xvg:feMath in="envelope" in2="turb_off" operator="add" result="raw_flame"/>
+      <xvg:feLookup in="raw_flame" coordinates="curl_map" edgeMode="repeat" result="flame"/>
+
+      <!-- Break the distant slick into blazing banks and cooler openings along the horizon. -->
+      <xvg:feFractalNoise y="0" height="256" type="fractalNoise" baseFrequency=".005859375 .001" period="6 1"
+        seed="{$seed + 11}" numOctaves="4" persistence=".48" outputMode="height" resolutionScale=".25"
+        result="horizon_oil"/>
+      <xvg:feMath in="horizon_oil" operator="smoothstep" valueB=".44" valueC=".23" resolutionScale=".25"
+        result="horizon_thin"/>
+      <xvg:feMath in="horizon_thin" operator="multiply" valueB=".24" resolutionScale=".25" result="horizon_loss"/>
+      <xvg:feMath in="flame" in2="horizon_loss" operator="subtract" result="horizon_flame"/>
+      <xvg:feGradientMap in="horizon_flame" result="light">
+        <stop offset=".39" stop-color="#0d0607"/>
+        <stop offset=".41" stop-color="#741402"/>
+        <stop offset=".432" stop-color="#e44002"/>
+        <stop offset=".468" stop-color="#ff8406"/>
+        <stop offset=".52" stop-color="#ffd628"/>
+        <stop offset=".60" stop-color="#fff496"/>
+        <stop offset=".69" stop-color="#ffffdc"/>
+      </xvg:feGradientMap>
+
+      <!-- Wrap the glow across the seam. -->
+      <feGaussianBlur in="light" stdDeviation="21" edgeMode="wrap" xvg:resolutionScale=".25" result="halo"/>
+      <feBlend in="halo" in2="light" mode="screen" xvg:amount=".36" result="firelight"/>
+
+      <!-- Diffuse the heat of the burning oil and stretch its glow up behind the smoke. -->
+      <xvg:feMath in="horizon_flame" operator="smoothstep" valueB=".31" valueC=".54" resolutionScale=".25"
+        result="radiance"/>
+      <feGaussianBlur in="radiance" stdDeviation="32 22" edgeMode="wrap" xvg:outputMode="height"
+        xvg:resolutionScale=".25" result="diffuse_heat"/>
+      <xvg:feLookup in="diffuse_heat" yMap="v" scaleY=".48" offsetY=".46" edgeMode="clamp"
+        resolutionScale=".25" result="backlight"/>
+
+      <!-- Carry the smoke in the same eddies as the flames. -->
+      <xvg:feFractalNoise y="0" height="256" type="billow" baseFrequency=".009765625 .01171875" period="10 3"
+        seed="{$seed + 20}" numOctaves="6" persistence=".56" normalise="true" outputMode="height"
+        resolutionScale=".5" result="soot"/>
+      <xvg:feLookup in="soot" coordinates="curl_map" edgeMode="repeat" resolutionScale=".5" result="smoke"/>
+
+      <!-- Compare each sample with the one above it to pick out the lower rims facing the fire. -->
+      <xvg:feLookup in="smoke" yMap="v" offsetY="-.025" edgeMode="clamp" resolutionScale=".5" result="smoke_above"/>
+      <xvg:feMath in="smoke" in2="smoke_above" operator="lerp" valueC="-.53" resolutionScale=".5" result="smoke_rim"/>
+      <xvg:feGrade in="smoke_rim" blackPoint=".035" whitePoint=".50" resolutionScale=".5" result="lit_smoke">
+        <xvg:param target="outputWhite" in="backlight" min=".24" max="1.1"/>
+      </xvg:feGrade>
+      <xvg:feGradientMap in="lit_smoke" resolutionScale=".5" result="red_smoke">
+        <stop offset="0" stop-color="#000"/>
+        <stop offset=".15" stop-color="#260306"/>
+        <stop offset=".40" stop-color="#670908"/>
+        <stop offset=".70" stop-color="#ab1a06"/>
+        <stop offset="1" stop-color="#dc480e"/>
+      </xvg:feGradientMap>
+
+      <!-- Fade the firelight and sparks out before the zenith. -->
+      <xvg:feMath in="v" operator="smoothstep" valueB=".13" valueC=".4" resolutionScale=".25" result="sky_fade"/>
+      <xvg:feMath in="none" valueA=".056 .026 .034" in2="firelight" in3="sky_fade" operator="lerp"
+        outputMode="image" alphaMode="opaque" result="sky_glow"/>
+
+      <!-- Leave a trace of smoke over cool gaps and ease it into the fog over a wider height range. -->
+      <xvg:feMath in="backlight" operator="smoothstep" valueB="-.1" valueC=".44" resolutionScale=".25"
+        result="smoke_strength"/>
+      <xvg:feMath in="v" operator="smoothstep" valueB="0" valueC=".58" resolutionScale=".25" result="smoke_fade"/>
+      <xvg:feMath in="smoke_strength" in2="smoke_fade" operator="multiply" resolutionScale=".25"
+        result="smoke_density"/>
+      <xvg:feMath in="horizon_flame" operator="smoothstep" valueB=".43" valueC=".39" result="flame_mask"/>
+      <xvg:feMath in="smoke_density" in2="flame_mask" operator="multiply" result="smoke_mask"/>
+      <feBlend in="red_smoke" in2="sky_glow" mode="screen" xvg:amountMask="smoke_mask" result="near_sky"/>
+
+      <!-- Keep the distant fog continuous with broad, soft variations and fine atmospheric grain. -->
+      <xvg:feFractalNoise y="0" height="256" type="billow" baseFrequency=".0029296875 .00390625" period="3 1"
+        seed="{$seed + 21}" numOctaves="2" persistence=".4" normalise="true" outputMode="height"
+        resolutionScale=".25" result="haze_banks"/>
+      <feGaussianBlur in="haze_banks" stdDeviation="18" edgeMode="wrap" xvg:outputMode="height"
+        xvg:resolutionScale=".25" result="soft_haze"/>
+      <xvg:feFractalNoise y="0" height="256" type="fractalNoise" baseFrequency=".6875" period="704 176"
+        seed="{$seed + 22}" numOctaves="1" amplitude=".52" outputMode="height" result="haze_grain"/>
+      <xvg:feMath in="soft_haze" in2="haze_grain" operator="add" result="haze_density"/>
+      <xvg:feGradientMap in="haze_density" result="red_haze">
+        <stop offset=".22" stop-color="#110102"/>
+        <stop offset=".46" stop-color="#190203"/>
+        <stop offset=".76" stop-color="#260404"/>
+      </xvg:feGradientMap>
+
+      <!-- Let the haze reach higher than the smoke while keeping it clear of the flame cores. -->
+      <xvg:feMath in="v" operator="smoothstep" valueB="0" valueC=".38" resolutionScale=".25" result="haze_fade"/>
+      <xvg:feMath in="haze_fade" in2="flame_mask" operator="multiply" result="haze_mask"/>
+      <feBlend in="red_haze" in2="near_sky" mode="screen" xvg:amountMask="haze_mask" result="flames"/>
+
+      <!-- Scatter glowing sparks seamlessly across 360 degrees, fading out toward the zenith. -->
+      <xvg:feScatter y="0" height="256" background="flames" blendMode="screen" seed="{$seed + 19}"
+        cellSize="32" period="32 0" density=".5" size="5.6" sizeJitter=".45" aspectJitter=".35"
+        rotationJitter="22" layers="2" layerScale=".5" layerOpacity=".75" opacity=".95" result="blaze">
+        <xvg:particle in="SourceGraphic" rect="0 0 16 16" weight="1"/>
+        <xvg:particle in="SourceGraphic" rect="16 0 16 16" weight="1"/>
+        <xvg:particle in="SourceGraphic" rect="32 0 16 16" weight="1"/>
+        <xvg:param target="density" in="sky_fade" min="0" max=".55"/>
+      </xvg:feScatter>
+
+      <!-- Fine ripples near the horizon give way to longer waves in the foreground. -->
+      <xvg:feMath x="0" y="256" width="1024" height="256" operator="position" outputMode="vector" result="lake"/>
+      <xvg:feMath x="0" y="256" width="1024" height="256" operator="position" outputMode="vector"
+        resolutionScale=".25" result="lake_lo"/>
+      <xvg:feMath in="lake_lo" operator="vecY" resolutionScale=".25" result="depth"/>
+
+      <!-- Feather the horizon edge safely below y = 256 with gentle undulation and interleaved horizontal
+        water streaks so flames and ripples weave together without distorting the sky above. -->
+      <xvg:feFractalNoise y="0" height="280" type="fractalNoise" baseFrequency=".009765625 .002" period="10 2"
+        seed="{$seed + 12}" numOctaves="4" persistence=".5" outputMode="height" resolutionScale=".5"
+        result="far_edge"/>
+      <xvg:feMath in="far_edge" operator="multiply" valueB=".026" resolutionScale=".5" result="far_undulate"/>
+      <xvg:feMath in="far_undulate" operator="add" valueB=".028" resolutionScale=".5" result="far_drop"/>
+      <xvg:feFractalNoise y="250" height="30" type="fractalNoise" baseFrequency=".021484375 .16" period="22 45"
+        seed="{$seed + 5}" numOctaves="3" persistence=".52" outputMode="height" resolutionScale=".5"
+        result="far_ripples"/>
+      <xvg:feMath in="far_ripples" operator="subtract" valueB=".5" resolutionScale=".5" result="far_wave"/>
+      <xvg:feMath in="far_wave" operator="multiply" valueB="{0.006 + 0.042 * $roughness}" resolutionScale=".5"
+        result="far_jitter"/>
+      <xvg:feMath y="0" height="280" operator="position" outputMode="vector" resolutionScale=".25" result="air_pos"/>
+      <xvg:feMath in="air_pos" operator="vecY" resolutionScale=".25" result="air_y"/>
+      <xvg:feMath in="air_y" in2="far_drop" operator="subtract" resolutionScale=".25" result="air_height"/>
+      <xvg:feLookup in="blaze" yMap="air_height" scaleY="1.09375" edgeMode="clamp" result="far_fire"/>
+      <xvg:feMath y="0" height="280" in="air_height" in2="far_jitter" operator="subtract" resolutionScale=".5"
+        result="edge_height"/>
+      <xvg:feMath y="0" height="280" in="edge_height" operator="smoothstep" valueB=".921" valueC=".907"
+        resolutionScale=".5" result="far_mask"/>
+      <xvg:feLookup in="far_drop" yMap="depth" scaleY=".914286" offsetY=".914286" edgeMode="clamp"
+        resolutionScale=".25" result="far_offset"/>
+      <xvg:feMath in="far_offset" operator="multiply" valueB="1.09375" resolutionScale=".25" result="waterline"/>
+      <xvg:feMath in="depth" in2="waterline" operator="subtract" resolutionScale=".25" result="raw_dist"/>
+      <xvg:feMath in="raw_dist" operator="max" valueB="0" resolutionScale=".25" result="water_dist"/>
+
+      <xvg:feFractalNoise y="256" height="256" type="fractalNoise" baseFrequency=".04296875 .42" period="44 110"
+        seed="{$seed + 5}" numOctaves="3" persistence=".55" outputMode="height" result="ripples"/>
+      <xvg:feFractalNoise y="256" height="256" type="fractalNoise" baseFrequency=".01953125 .16" period="20 42"
+        seed="{$seed + 6}" numOctaves="3" persistence=".5" outputMode="height" resolutionScale=".5" result="swell"/>
+      <xvg:feMath in="depth" operator="smoothstep" valueB=".04" valueC=".62" resolutionScale=".25" result="near"/>
+      <xvg:feMath in="ripples" in2="swell" in3="near" operator="lerp" result="breakers"/>
+      <xvg:feMath in="water_dist" operator="smoothstep" valueB="0" valueC=".09" resolutionScale=".25"
+        result="persp_x"/>
+      <xvg:feMath in="none" valueA=".04" valueB="1" in3="persp_x" operator="lerp" resolutionScale=".25"
+        result="wave_scale_x"/>
+      <xvg:feMath in="water_dist" operator="smoothstep" valueB="0" valueC=".16" resolutionScale=".25"
+        result="persp_y"/>
+      <xvg:feMath in="none" valueA=".03" valueB="1" in3="persp_y" operator="lerp" resolutionScale=".25"
+        result="wave_scale_y"/>
+      <xvg:feMath in="swell" operator="subtract" valueB=".5" resolutionScale=".5" result="raw_x"/>
+      <xvg:feMath in="raw_x" in2="wave_scale_x" operator="multiply" resolutionScale=".5" result="slope_x"/>
+      <xvg:feMath in="breakers" operator="subtract" valueB=".5" result="raw_y"/>
+      <xvg:feMath in="raw_y" in2="wave_scale_y" operator="multiply" result="slope_y"/>
+      <xvg:feMath in="slope_x" in2="slope_y" operator="pack" outputMode="vector" result="slope"/>
+      <xvg:feMath in="slope" operator="multiply" valueB="{0.10 * $roughness} {1.28 * $roughness}"
+        outputMode="vector" result="scatter"/>
+      <xvg:feMath in="lake" in2="scatter" operator="add" outputMode="vector" result="distorted"/>
+
+      <!-- Reflect the elevation back into the sky.  Only the azimuth should wrap. -->
+      <xvg:feMath in="distorted" operator="vecX" resolutionScale="{$waterScale}" result="azimuth"/>
+      <xvg:feMath in="distorted" operator="vecY" resolutionScale="{$waterScale}" result="view_angle"/>
+      <xvg:feMath in="view_angle" in2="waterline" operator="subtract" resolutionScale="{$waterScale}"
+        result="angle"/>
+      <xvg:feMath in="angle" operator="abs" resolutionScale="{$waterScale}" result="rise"/>
+      <xvg:feMath in="rise" operator="min" valueB=".99" resolutionScale="{$waterScale}" result="elevation"/>
+      <feGaussianBlur in="blaze" stdDeviation="{0.5 + 3.8 * $roughness}" edgeMode="duplicate"
+        xvg:resolutionScale="{$waterScale}" result="soft"/>
+      <xvg:feLookup in="soft" xMap="azimuth" yMap="elevation" scaleY="-.99" offsetY=".996" edgeMode="repeat"
+        resolutionScale="{$waterScale}" result="mirror"/>
+      <xvg:feMath in="mirror" operator="multiply" valueB="1.20 .72 .34" outputMode="image"
+        resolutionScale="{$waterScale}" result="warm_mirror"/>
+      <xvg:feMath in="water_dist" operator="smoothstep" valueB="0" valueC=".05" resolutionScale=".25"
+        result="tint_ramp"/>
+      <xvg:feMath in="mirror" in2="warm_mirror" in3="tint_ramp" operator="lerp" outputMode="image"
+        resolutionScale="{$waterScale}" result="tinted_mirror"/>
+
+      <!-- Pick out bright facets and deepen wave troughs warmly so hot reflections never turn olive-grey. -->
+      <xvg:feMath in="depth" operator="smoothstep" valueB=".88" valueC="0" resolutionScale=".25" result="fade"/>
+      <xvg:feMath in="ripples" in2="swell" operator="lerp" valueC=".29" result="crests"/>
+      <xvg:feMath in="crests" operator="smoothstep" valueB=".33" valueC=".62" result="glint"/>
+      <xvg:feMath in="none" valueA="{0.82 - 0.61 * $roughness}" valueB="{0.82 + 0.27 * $roughness}"
+        in3="glint" operator="lerp" result="facets"/>
+      <xvg:feMath in="water_dist" operator="smoothstep" valueB="0" valueC=".08" resolutionScale=".25"
+        result="horizon_calm"/>
+      <xvg:feMath in="none" valueA="1" in2="facets" in3="horizon_calm" operator="lerp" result="water_facets"/>
+      <xvg:feMath in="tinted_mirror" in2="tinted_mirror" operator="multiply" outputMode="image"
+        resolutionScale="{$waterScale}" result="deep_mirror"/>
+      <xvg:feMath in="deep_mirror" in2="tinted_mirror" in3="water_facets" operator="lerp" outputMode="image"
+        result="reflection"/>
+      <xvg:feMath in="fade" in2="water_facets" operator="multiply" result="shine"/>
+      <xvg:feMath in="none" valueA=".068 .032 .04" in2="reflection" in3="shine" operator="lerp"
+        outputMode="image" alphaMode="opaque" result="rippling_light"/>
+      <feGaussianBlur in="rippling_light" stdDeviation="7" edgeMode="duplicate" xvg:resolutionScale=".5"
+        result="sheen"/>
+      <feBlend in="sheen" in2="rippling_light" mode="screen" xvg:amount=".18" result="water"/>
+
+      <feComposite in="far_fire" in2="water" xvg:operator="copy" xvg:amountMask="far_mask"
+        y="0" height="512" result="horizon_join"/>
+
+      <!-- Spill atmospheric glow from the horizon flames across the waterline onto the water. -->
+      <xvg:feLookup in="light" y="160" height="192" yMap="air_height" scaleY="1.09375" edgeMode="transparent"
+        resolutionScale=".25" result="spill_src"/>
+      <xvg:feMath y="160" height="192" operator="position" outputMode="vector" resolutionScale=".25"
+        result="spill_pos"/>
+      <xvg:feMath in="spill_pos" operator="vecY" resolutionScale=".25" result="spill_y"/>
+      <xvg:feMath in="spill_y" operator="smoothstep" valueB=".12" valueC=".35" resolutionScale=".25"
+        result="spill_top"/>
+      <xvg:feMath y="160" height="192" in="spill_top" in2="far_mask" operator="multiply" resolutionScale=".25"
+        result="spill_cut"/>
+      <xvg:feMath in="spill_src" in2="spill_cut" operator="multiply" outputMode="image" resolutionScale=".25"
+        result="spill_band"/>
+      <feGaussianBlur y="160" height="192" in="spill_band" stdDeviation="16" edgeMode="wrap"
+        xvg:resolutionScale=".25" result="spill_blur"/>
+      <xvg:feMath y="160" height="192" in="none" valueA="1" in2="far_mask" operator="subtract" resolutionScale=".25"
+        result="water_only"/>
+      <xvg:feMath in="spill_y" operator="smoothstep" valueB=".95" valueC=".72" resolutionScale=".25"
+        result="spill_bot"/>
+      <xvg:feMath in="water_only" in2="spill_bot" operator="multiply" resolutionScale=".25" result="spill_area"/>
+      <xvg:feMath in="spill_area" operator="multiply" valueB=".22" resolutionScale=".25" result="spill_mask"/>
+      <feBlend in="spill_blur" in2="horizon_join" mode="screen" xvg:amountMask="spill_mask"
+        y="0" height="512" result="distant"/>
+
+      <!-- All three water-borne slick layers share the y = 160..464 coordinate system and sample the water
+        wave slope and trough fields directly at their native y = 256..464 coordinates. -->
+      <xvg:feMath y="160" height="304" operator="position" outputMode="vector" resolutionScale=".25"
+        result="surface"/>
+      <xvg:feMath in="surface" operator="vecY" resolutionScale=".25" result="latitude"/>
+      <xvg:feMath y="256" height="208" in="scatter" operator="vecY" result="pitch"/>
+      <xvg:feMath y="256" height="208" in="pitch" operator="multiply" valueB=".45" result="tilt"/>
+      <xvg:feMath y="256" height="208" in="none" valueA="1" in2="facets" operator="subtract" result="raw_trough"/>
+      <xvg:feMath y="256" height="208" in="raw_trough" operator="max" valueB="0" result="trough"/>
+      <xvg:feMath y="256" height="208" in="trough" operator="multiply" valueB=".21" result="trough_cool"/>
+
+      <!-- Let the curls add heat without cooling white cores back to orange.
+        Fade the added heat out at the ignition point to preserve the flame outlines. -->
+      <xvg:feLookup in="licks" coordinates="curl_map" edgeMode="repeat" result="oil_curls"/>
+      <xvg:feMath in="oil_curls" operator="smoothstep" valueB=".17" valueC=".65" result="oil_variation"/>
+      <xvg:feMath in="oil_variation" operator="multiply" valueB=".12" result="oil_texture"/>
+      <xvg:feMath in="flame" in2="oil_texture" operator="add" result="oil_detail"/>
+      <xvg:feMath in="flame" operator="smoothstep" valueB=".4" valueC=".57" result="oil_core"/>
+      <xvg:feMath in="flame" in2="oil_detail" in3="oil_core" operator="lerp" result="oil_flame"/>
+
+      <!-- Distant slicks burn across y = 261..283, interleaving flames and water just below the horizon. -->
+      <xvg:feFractalNoise y="160" height="192" type="fractalNoise" baseFrequency=".0107421875 .003" period="11 2"
+        seed="{$seed + 14}" numOctaves="4" persistence=".48" outputMode="height" resolutionScale=".5"
+        result="back_edge"/>
+      <xvg:feMath in="back_edge" operator="multiply" valueB=".13" resolutionScale=".5" result="back_curve"/>
+      <xvg:feMath y="160" height="192" in="latitude" in2="back_curve" operator="add" resolutionScale=".5"
+        result="back_y"/>
+      <xvg:feMath in="back_y" operator="subtract" valueB=".432" resolutionScale=".5" result="back_level"/>
+      <xvg:feMath in="back_level" operator="smoothstep" valueB="0" valueC=".055" resolutionScale=".25"
+        result="back_reach"/>
+      <xvg:feMath y="160" height="192" in="back_reach" in2="tilt" operator="multiply" resolutionScale=".5"
+        result="back_slope"/>
+      <xvg:feMath in="back_level" in2="back_slope" operator="add" resolutionScale=".5" result="back_angle"/>
+      <xvg:feMath in="back_angle" operator="abs" resolutionScale=".5" result="back_rise"/>
+      <xvg:feMath in="back_rise" operator="min" valueB=".404" resolutionScale=".5" result="back_elevation"/>
+      <xvg:feLookup in="oil_flame" yMap="back_elevation" scaleY="-2.45" offsetY=".995" offsetX=".61"
+        edgeMode="repeat" resolutionScale=".5" result="back_fire"/>
+
+      <xvg:feFractalNoise y="160" height="192" type="fractalNoise" baseFrequency=".009765625 .001" period="10 1"
+        seed="{$seed + 15}" numOctaves="4" persistence=".45" outputMode="height" resolutionScale=".5"
+        result="back_oil"/>
+      <xvg:feMath in="back_oil" operator="smoothstep" valueB=".495" valueC=".28" resolutionScale=".5"
+        result="back_thin"/>
+      <xvg:feMath in="back_thin" operator="multiply" valueB=".46" resolutionScale=".5" result="back_loss"/>
+      <xvg:feMath in="back_level" operator="smoothstep" valueB=".003" valueC=".035" resolutionScale=".5"
+        result="back_rip"/>
+      <xvg:feMath y="160" height="192" in="trough_cool" in2="back_rip" operator="multiply" resolutionScale=".5"
+        result="back_tcool"/>
+      <xvg:feMath in="back_level" operator="smoothstep" valueB="0" valueC=".18" resolutionScale=".5"
+        result="back_dist"/>
+      <xvg:feMath in="back_dist" operator="multiply" valueB=".18" resolutionScale=".5" result="back_dcool"/>
+      <xvg:feMath in="back_loss" in2="back_dcool" operator="add" resolutionScale=".5" result="back_base_drop"/>
+      <xvg:feMath in="back_base_drop" in2="back_tcool" operator="add" resolutionScale=".5" result="back_drop"/>
+      <xvg:feMath in="back_fire" in2="back_drop" operator="subtract" resolutionScale=".5" result="back_heat"/>
+      <xvg:feGradientMap in="back_heat" href="#oil" resolutionScale=".5" result="back_light"/>
+      <xvg:feMath in="back_level" operator="smoothstep" valueB=".20" valueC=".025" resolutionScale=".25"
+        result="back_falloff"/>
+      <xvg:feMath in="back_light" in2="back_falloff" operator="multiply" outputMode="image" resolutionScale=".5"
+        result="back_lit"/>
+      <xvg:feMath in="back_lit" operator="multiply" valueB=".94 .86 .76" outputMode="image" resolutionScale=".5"
+        result="far_slicks"/>
+
+      <!-- The middle patches burn around y = 301.  Fold the flame field about the local waterline,
+        ramping wave deflection and trough cooling smoothly with distance below the flame base. -->
+      <xvg:feFractalNoise y="160" height="264" type="fractalNoise" baseFrequency=".0068359375 .003" period="7 2"
+        seed="{$seed + 8}" numOctaves="4" persistence=".48" outputMode="height" resolutionScale=".5"
+        result="mid_edge"/>
+      <xvg:feMath in="mid_edge" operator="multiply" valueB=".22" resolutionScale=".5" result="mid_curve"/>
+      <xvg:feMath y="160" height="264" in="latitude" in2="mid_curve" operator="add" resolutionScale=".5"
+        result="mid_y"/>
+      <xvg:feMath in="mid_y" operator="subtract" valueB=".575" resolutionScale=".5" result="mid_level"/>
+      <xvg:feMath in="mid_level" operator="smoothstep" valueB="0" valueC=".09" resolutionScale=".25"
+        result="mid_reach"/>
+      <xvg:feMath y="160" height="264" in="mid_reach" in2="tilt" operator="multiply" result="mid_slope"/>
+      <xvg:feMath in="mid_level" in2="mid_slope" operator="add" result="mid_angle"/>
+      <xvg:feMath in="mid_angle" operator="abs" result="mid_rise"/>
+      <xvg:feMath in="mid_rise" operator="min" valueB=".507" result="mid_elevation"/>
+      <xvg:feLookup in="oil_flame" yMap="mid_elevation" scaleY="-1.95" offsetY=".995" offsetX=".285"
+        edgeMode="repeat" result="mid_fire"/>
+
+      <!-- Cool the flames where the oil thins and warm-cool reflections across wave troughs. -->
+      <xvg:feFractalNoise y="160" height="264" type="fractalNoise" baseFrequency=".0087890625 .001" period="9 1"
+        seed="{$seed + 9}" numOctaves="4" persistence=".42" outputMode="height" resolutionScale=".5"
+        result="mid_oil"/>
+      <xvg:feMath in="mid_oil" operator="smoothstep" valueB=".564" valueC=".33" resolutionScale=".5"
+        result="mid_thin"/>
+      <xvg:feMath in="mid_thin" operator="multiply" valueB=".48" resolutionScale=".5" result="mid_loss"/>
+      <xvg:feMath in="mid_level" operator="smoothstep" valueB=".004" valueC=".05" resolutionScale=".5"
+        result="mid_rip"/>
+      <xvg:feMath y="160" height="264" in="trough_cool" in2="mid_rip" operator="multiply" result="mid_tcool"/>
+      <xvg:feMath in="mid_level" operator="smoothstep" valueB="0" valueC=".30" resolutionScale=".5"
+        result="mid_dist"/>
+      <xvg:feMath in="mid_dist" operator="multiply" valueB=".17" resolutionScale=".5" result="mid_dcool"/>
+      <xvg:feMath in="mid_loss" in2="mid_dcool" operator="add" resolutionScale=".5" result="mid_base_drop"/>
+      <xvg:feMath in="mid_base_drop" in2="mid_tcool" operator="add" result="mid_drop"/>
+      <xvg:feMath in="mid_fire" in2="mid_drop" operator="subtract" result="mid_heat"/>
+      <xvg:feGradientMap in="mid_heat" href="#oil" result="mid_light"/>
+      <xvg:feMath in="mid_level" operator="smoothstep" valueB=".34" valueC=".04" resolutionScale=".25"
+        result="mid_falloff"/>
+      <xvg:feMath in="mid_light" in2="mid_falloff" operator="multiply" outputMode="image" result="middle"/>
+
+      <!-- The nearest slick burns around y = 355.  Sample a different longitude at a larger scale. -->
+      <xvg:feFractalNoise y="224" height="240" type="fractalNoise" baseFrequency=".0068359375 .003" period="7 2"
+        seed="{$seed + 17}" numOctaves="4" persistence=".48" outputMode="height" resolutionScale=".5"
+        result="front_edge"/>
+      <xvg:feMath in="front_edge" operator="multiply" valueB=".27" resolutionScale=".5" result="front_curve"/>
+      <xvg:feMath y="224" height="240" in="latitude" in2="front_curve" operator="add" resolutionScale=".5"
+        result="front_y"/>
+      <xvg:feMath in="front_y" operator="subtract" valueB=".775" resolutionScale=".5" result="front_level"/>
+      <xvg:feMath in="front_level" operator="smoothstep" valueB="0" valueC=".11" resolutionScale=".25"
+        result="front_reach"/>
+      <xvg:feMath y="224" height="240" in="front_reach" in2="tilt" operator="multiply" result="front_slope"/>
+      <xvg:feMath in="front_level" in2="front_slope" operator="add" result="front_angle"/>
+      <xvg:feMath in="front_angle" operator="abs" result="front_rise"/>
+      <xvg:feMath in="front_rise" operator="min" valueB=".638" result="front_elevation"/>
+      <xvg:feLookup in="oil_flame" yMap="front_elevation" scaleY="-1.55" offsetY=".995" offsetX="-.09"
+        edgeMode="repeat" result="front_fire"/>
+
+      <xvg:feFractalNoise y="224" height="240" type="fractalNoise" baseFrequency=".0078125 .001" period="8 1"
+        seed="{$seed + 18}" numOctaves="4" persistence=".42" outputMode="height" resolutionScale=".5"
+        result="front_oil"/>
+      <xvg:feMath in="front_oil" operator="smoothstep" valueB=".573" valueC=".35" resolutionScale=".5"
+        result="front_thin"/>
+      <xvg:feMath in="front_thin" operator="multiply" valueB=".48" resolutionScale=".5" result="front_loss"/>
+      <xvg:feMath in="front_level" operator="smoothstep" valueB=".005" valueC=".06" resolutionScale=".5"
+        result="front_rip"/>
+      <xvg:feMath y="224" height="240" in="trough_cool" in2="front_rip" operator="multiply" result="front_tcool"/>
+      <xvg:feMath in="front_level" operator="smoothstep" valueB="0" valueC=".34" resolutionScale=".5"
+        result="front_dist"/>
+      <xvg:feMath in="front_dist" operator="multiply" valueB=".16" resolutionScale=".5" result="front_dcool"/>
+      <xvg:feMath in="front_loss" in2="front_dcool" operator="add" resolutionScale=".5" result="front_base_drop"/>
+      <xvg:feMath in="front_base_drop" in2="front_tcool" operator="add" result="front_drop"/>
+      <xvg:feMath in="front_fire" in2="front_drop" operator="subtract" result="front_heat"/>
+
+      <!-- Estimate patch size from local flame coverage.  Keep the oil ramp's ignition point fixed at .39
+        and reserve its golden highlights for broad patches of burning oil. -->
+      <xvg:feMath in="front_heat" operator="smoothstep" valueB=".39" valueC=".46" resolutionScale=".5"
+        result="front_lit_area"/>
+      <feGaussianBlur in="front_lit_area" stdDeviation="26" edgeMode="wrap" xvg:outputMode="height"
+        xvg:resolutionScale=".5" result="front_coverage"/>
+      <xvg:feMath in="front_coverage" operator="smoothstep" valueB=".25" valueC=".77" resolutionScale=".5"
+        result="front_size"/>
+      <xvg:feGrade in="front_heat" blackPoint=".39" outputBlack=".39" result="front_temperature">
+        <xvg:param target="outputWhite" in="front_size" min=".60" max="1"/>
+      </xvg:feGrade>
+      <xvg:feGradientMap in="front_temperature" href="#oil" result="front_light"/>
+      <xvg:feMath in="front_level" operator="smoothstep" valueB=".36" valueC=".04" resolutionScale=".25"
+        result="front_falloff"/>
+      <xvg:feMath in="front_light" in2="front_falloff" operator="multiply" outputMode="image" result="foreground"/>
+
+      <!-- Keep the brighter flame where slicks overlap, then spread a little glow over the water. -->
+      <feBlend y="160" height="304" in="far_slicks" in2="middle" mode="lighten" result="outer_burning"/>
+      <feBlend y="160" height="304" in="outer_burning" in2="foreground" mode="lighten" result="burning"/>
+      <feGaussianBlur in="burning" stdDeviation="9" edgeMode="wrap" xvg:resolutionScale=".5" result="bloom"/>
+      <feBlend in="bloom" in2="burning" mode="screen" xvg:amount=".14" result="pools"/>
+      <xvg:feMath in="latitude" operator="subtract" valueB=".5" resolutionScale=".25" result="centred"/>
+      <xvg:feMath in="centred" operator="abs" resolutionScale=".25" result="distance"/>
+      <xvg:feMath in="distance" operator="smoothstep" valueB=".49" valueC=".35" resolutionScale=".25" result="band"/>
+      <feBlend in="pools" in2="distant" mode="screen" xvg:amountMask="band" y="0" height="512"/>
+    </filter>
+
+    <!-- Cache one full panorama at the display scale so redraws can reuse the procedural scene. -->
+    <pattern id="panorama" patternUnits="userSpaceOnUse" width="1024" height="512">
+      <g filter="url(#fire)">
+        <rect width="1024" height="512" fill="none"/>
+        <!-- Three glowing spark motifs sampled by xvg:feScatter. -->
+        <ellipse cx="8" cy="8" rx="4.5" ry="7.5" fill="url(#spark_gold)"/>
+        <ellipse cx="24" cy="8" rx="4.5" ry="7.5" fill="url(#spark_amber)"/>
+        <ellipse cx="40" cy="8" rx="4.5" ry="7.5" fill="url(#spark_orange)"/>
+      </g>
+    </pattern>
+  </defs>
+
+  <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
+    <rect width="1024" height="512" fill="url(#panorama)"/>
+  </g>
+</svg>
