@@ -1,6 +1,6 @@
 // Differential tests for the MathFX strip kernels and surface conversions.
 
-#include "math_kernels.h"
+#include "math_fusion.h"
 #include "unit_filter_check.h"
 
 namespace math_tests {
@@ -171,6 +171,11 @@ static bool test_rows(kt::Log &Log)
          store_scalar_f32<false>(result, expected, SIZE, failed);
          for (int n : glLengths) {
             std::fill_n(dst, SIZE + 1, 17.0f);
+            auto rounded = select_row<Ops, true>(op);
+            rounded(in, result, nullptr, n);
+            for (int i = 0; i < n; i++) {
+               CHECK(same(result[i], double(expected[i])), "Rounded %d mask %d at %d/%d", code, mask, i, n);
+            }
             const int done = direct(in, src, dst, n);
             CHECK((done <= n) and (done > n - 4) and (dst[done] IS 17), "Direct %d tail %d/%d", code, done, n);
             CHECK(not std::memcmp(expected, dst, done * sizeof(float)), "Direct %d mask %d at %d", code, mask, n);
@@ -281,10 +286,60 @@ static bool test_image(kt::Log &Log)
    return true;
 }
 
+//********************************************************************************************************************
+// Compare the register machine with explicit surface stores, including cancellation after a rounded edge,
+// overflow under both policies, multiple live-outs and enough instructions to require register recycling.
+
+template<class Ops>
+static bool test_fusion(kt::Log &Log)
+{
+   using namespace math_fusion;
+
+   constexpr double samples[] = { -0.0, -1e-80, 1e40, -1e40, 0.1, 1, -1, INVALID, FLOAT_LIMIT, 16777217 };
+   strip regs[MAX_REGS];
+   float first[STRIP_WIDTH], pair[2 * STRIP_WIDTH], expected[STRIP_WIDTH], vector[2 * STRIP_WIDTH];
+   uint8_t *rows[] = { (uint8_t *)first, (uint8_t *)pair };
+   auto no_image = [](const lanes &, uint8_t *) { return false; };
+   for (bool strict : { false, true }) {
+      program code;
+      const auto a = code.load();
+      const auto b = code.eval<Ops>(MTH::ADD, { a, { -1, 0 } }, true, strict);
+      code.store(opcode::STORE_SCALAR, { b }, 0);
+      auto c = code.eval<Ops>(MTH::SUBTRACT, { b, { -1, 16777216 } }, true, false);
+      for (int i = 0; i < 128; i++) c = code.eval<Ops>(MTH::NEGATE, { c }, true, false);
+      code.store(opcode::STORE_VECTOR, { c, b }, 1);
+      CHECK(code.allocate(), "A long chain must fit the strip register file");
+
+      for (int n : glLengths) {
+         if (n > STRIP_WIDTH) continue;
+         auto src = regs[code.Physical[a.ID]].Data;
+         for (int i = 0; i < n; i++) src[i] = samples[i % std::size(samples)];
+         bool error = false;
+         if (strict) store_scalar_f32<true, Ops>(src, expected, n, error);
+         else store_scalar_f32<false, Ops>(src, expected, n, error);
+         const bool ok = run_strip<Ops, true>(code, regs, rows, 0, n, 0, 0, no_image);
+         CHECK(ok != error, "Intermediate domain failure at length %d", n);
+         if (error) continue;
+         CHECK(not std::memcmp(first, expected, n * sizeof(float)), "First output at length %d", n);
+         for (int i = 0; i < n; i++) {
+            vector[2 * i] = float(double(expected[i]) - 16777216);
+            vector[2 * i + 1] = expected[i];
+         }
+         CHECK(not std::memcmp(pair, vector, 2 * n * sizeof(float)), "Aliased output at length %d", n);
+      }
+   }
+
+   program wide;
+   for (int i = 0; i < MAX_REGS + 1; i++) wide.load();
+   wide.store(opcode::STORE_SCALAR, { operand{ 0 } }, 0);
+   CHECK(not wide.allocate(), "Excessive simultaneous inputs must request a split");
+   return true;
+}
+
 template<class Ops>
 static void run(kt::Log &Log, int &Passed, int &Total)
 {
-   for (auto test : { test_samples<Ops>, test_operators<Ops>, test_domains<Ops>, test_rows<Ops>,
+   for (auto test : { test_samples<Ops>, test_operators<Ops>, test_domains<Ops>, test_rows<Ops>, test_fusion<Ops>,
          test_image<Ops, false, MAM::PRESERVE>, test_image<Ops, false, MAM::COMPONENT>,
          test_image<Ops, false, MAM::OPAQUE>, test_image<Ops, true, MAM::PRESERVE>,
          test_image<Ops, true, MAM::COMPONENT>, test_image<Ops, true, MAM::OPAQUE> }) {

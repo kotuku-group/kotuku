@@ -726,6 +726,151 @@ end
    assert(same(p, 0, 0, 0, 0), f'(3, 2) must sample outside the image, got {show(p)}')
 end
 
+----------------------------------------------------------------------------------------------------------------------
+-- Draw subscribers force the ordinary per-effect path, including on a warm filter.  Primitive array equality
+-- compares the complete backing bytes, so this also catches signed zero and one-bit float differences.
+
+function observeMath(Effects:array<obj>)
+   for _, effect in Effects do
+      check effect.subscribe('Draw', function() end)
+   end
+end
+
+function mathSamples(Filter:obj, Components:num):array<float>
+   local samples = array<float, (67 * 5 * Components)>
+   check Filter.mtEvaluate(67, 5, nil, samples)
+   return samples
+end
+
+function mathBytes(Filter:obj):array<byte>
+   local target <close> = obj.new('Bitmap', { width=67, height=5, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   check Filter.mtRenderTo(target, nil)
+   local bytes = array<byte>
+   for y in {0 to 5} do
+      for x in {0 to 67} do
+         local p = mGfx.ReadRGBPixel(target, x, y)
+         bytes.push(p.red, p.green, p.blue, p.alpha)
+      end
+   end
+   assert(#bytes is 67 * 5 * 4, 'Every pixel must supply four bytes')
+   return bytes
+end
+
+@Test function FusionMatchesIndividualDraws()
+   for space in values(array<int> { VCS_SRGB, VCS_LINEAR_RGB }) do
+      for mode in values(array<int> { FOM_SCALAR, FOM_VECTOR, FOM_IMAGE }) do
+         local scene <close>, filter = makeScene(space)
+         filter.{ width=67, height=5 }
+         local pos = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+         local x = filter.new('MathFX', { input=pos, operator=MTH_VEC_X })
+         local y = filter.new('MathFX', { input=pos, operator=MTH_VEC_Y })
+         local pack = filter.new('MathFX', { input=y, mix=x, operator=MTH_PACK, outputMode=FOM_VECTOR })
+         local a = filter.new('MathFX', { input=pack, operator=MTH_NORMALISE, outputMode=FOM_VECTOR })
+         local b = filter.new('MathFX', { input=pack, mix=pos, operator=MTH_DOT })
+         local c = filter.new('MathFX', { input=a, mix=b, third=x, operator=MTH_LERP, outputMode=mode,
+            alphaMode=MAM_COMPONENT })
+         local effects = array<obj> { pos, x, y, pack, a, b, c }
+         if mode is FOM_IMAGE then
+            local fused = mathBytes(filter)
+            observeMath(effects)
+            assert(fused is mathBytes(filter), f'Fused RGBA bytes differ in colour space {space}')
+         else
+            local components = (mode is FOM_VECTOR) ? 2 : 1
+            local fused = mathSamples(filter, components)
+            observeMath(effects)
+            assert(fused is mathSamples(filter, components), f'Fused float bits differ for mode {mode}')
+         end
+      end
+   end
+end
+
+@Test function FusionPreservesDomainFailuresAndRounding()
+   local scene <close>, filter = makeScene()
+   filter.{ width=67, height=5 }
+   local a = constant(filter, 16777217)
+   local b = filter.new('MathFX', { input=a, operator=MTH_SUBTRACT, valueB={16777216} })
+   local unused = filter.new('MathFX', { input=a, operator=MTH_MULTIPLY, valueB={1e40} })
+   local result = filter.new('MathFX', { input=b, valueB={0.25} })
+   local samples = mathSamples(filter, 1)
+   assert(samples[66] is 0.25, 'Cancellation must see the rounded float at the tail of a strip')
+
+   -- An unrelated cached final output cannot suppress an ERROR branch.
+   unused.domainPolicy = MDP_ERROR
+   assert(filter.mtEvaluate(67, 5, nil, samples) is ERR_OutOfRange, 'A dead strict overflow must fail the draw')
+   unused.domainPolicy = MDP_ZERO
+   result.input = unused
+   assert(mathSamples(filter, 1)[0] is 0.25, 'ZERO must replace overflow before the next step')
+   unused.domainPolicy = MDP_ERROR
+   assert(filter.mtEvaluate(67, 5, nil, samples) is ERR_OutOfRange, 'A live strict overflow must fail the draw')
+   observeMath(array<obj> { a, b, unused, result })
+   assert(filter.mtEvaluate(67, 5, nil, samples) is ERR_OutOfRange, 'Individual draws must report the same error')
+end
+
+@Test function FusionSplitsWideGraphs()
+   local scene <close>, filter = makeScene()
+   filter.{ width=67, height=5 }
+   local fields = array<obj>
+   for i in {1 into 55} do fields.push(constant(filter, i)) end
+   local sum = fields[0]
+   for i in {1 to #fields} do
+      sum = filter.new('MathFX', { input=sum, mix=fields[i] })
+   end
+   local cold = mathSamples(filter, 1)
+   assert(cold[66] is 1540, 'A split must materialise every field still needed by the suffix')
+   assert(mathSamples(filter, 1) is cold, 'A warm split must preserve the sum')
+   fields[30].valueA = {0}
+   assert(mathSamples(filter, 1)[66] is 1509, 'A split must propagate edits into the cached suffix')
+end
+
+@Test function FusionDefersStandardSourceCapture()
+   -- Three scalar-sized surfaces fit the 256 MiB budget, four exceed it.  Release the two-component
+   -- position field before capturing the transparent SourceGraphic needed only by the last step.
+   local scene <close>, filter = makeScene()
+   local w, h = 4096, 4097
+   filter.{ width=w, height=h }
+   local pos = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR, colourSpace=VCS_LINEAR_RGB })
+   local x = filter.new('MathFX', { input=pos, operator=MTH_VEC_X })
+   filter.new('MathFX', { input=x, mixType=VSF_GRAPHIC })
+
+   local samples = array<float, (w * h)>
+   check filter.mtEvaluate(w, h, nil, samples)
+   assert(samples[2048] is 2048.5 / w, 'The transparent source must leave the X component unchanged')
+end
+
+@Test function FusionReleasesResampledInputsOnRetry()
+   -- At 49 MiB per scalar surface, the second resampling exceeds the budget while pos is live.
+   -- The retry needs the space held by the first resampling to materialise the vector result.
+   local scene <close>, filter = makeScene()
+   local size = 3584
+   filter.{ width=size, height=size }
+   local field = filter.new('MathFX', { sourceType=VSF_NONE, resolutionScale=0.5, valueA={1}, valueB={0} })
+   local pos = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR, colourSpace=VCS_LINEAR_RGB })
+   local pair = filter.new('MathFX', { input=pos, operator=MTH_ABS, outputMode=FOM_VECTOR })
+   local a = filter.new('MathFX', { input=pair, mix=field, scaleFilter=VSM_NEIGHBOUR })
+   filter.new('MathFX', { input=a, mix=field, scaleFilter=VSM_AUTO })
+
+   local samples = array<float, (size * size)>
+   check filter.mtEvaluate(size, size, nil, samples)
+   local centre = (size + 1) * (size / 2)
+   assert(math.abs(samples[centre] - (2.5 + 0.5 / size)) < 1e-6, 'Both resampled fields must contribute after retry')
+end
+
+@Test function FusionKeepsFeedbackCapture()
+   for observed in values({ false, true }) do
+      local scene <close>, filter = makeScene()
+      filter.{ width=67, height=5 }
+      local feedback = filter.new('FeedbackFX', { sourceType=VSF_NONE, outputMode=FOM_SCALAR })
+      local next_value = filter.new('MathFX', { input=feedback, valueB={0.125} })
+      local scaled = filter.new('MathFX', { input=next_value, operator=MTH_MULTIPLY, valueB={3} })
+      feedback.feedbackSource = next_value
+      if observed then observeMath(array<obj> { next_value, scaled }) end
+      for frame in {1 into 3} do
+         local samples = mathSamples(filter, 1)
+         assert(samples[66] is frame * 0.375, f'Frame {frame} must capture the intermediate value')
+      end
+   end
+end
+
 @Test function NativeUnitTests()
    local passed, total = mod.test('filter', 'filter:math')
    if total > 0 then
