@@ -65,6 +65,30 @@ bool near_value(float A, float B, float Tolerance = 1e-6f)
 
 using enum filter_interpolation;
 
+template<FEM Edge, int Channels>
+bool check_bilinear(kt::Log &Log)
+{
+   float_grid grid(6, 5, Channels);
+   for (size_t i = 0; i < grid.Data.size(); i++) grid.Data[i] = float(i) / 23.0f;
+   auto sampler = grid.sampler(1, 1, 5, 4);
+   for (int bad = -1; bad < 4; bad++) {
+      if (bad >= 0) grid.at(2 + (bad & 1), 1 + (bad >> 1))[Channels - 1] = NaN;
+      for (double y : { -1.75, 0.75, 1.0, 1.25, 3.125, 5.5 }) {
+         for (double x : { -9.5, 0.5, 1.0, 2.375, 3.5, 4.25, 12.75 }) {
+            float expected[Channels], actual[Channels];
+            const bool ok = sampler.sample<BILINEAR>(expected, x, y, Edge);
+            const bool sampled = sampler.bilinear<Edge, Channels>(actual, x, y);
+            CHECK(sampled IS ok, "Validity mismatch at %g,%g", x, y);
+            for (int c = 0; c < Channels; c++) {
+               CHECK(same_bits(actual[c], expected[c]), "Bilinear mismatch at %g,%g channel %d", x, y, c);
+            }
+         }
+      }
+      if (bad >= 0) grid.at(2 + (bad & 1), 1 + (bad >> 1))[Channels - 1] = 1.0f;
+   }
+   return true;
+}
+
 bool test_nearest_exact(kt::Log &Log)
 {
    const auto grid = scalar_row();
@@ -377,6 +401,14 @@ void filter_sampling_unit_tests(int &Passed, int &Total)
    log.branch("Running filter sampling unit tests...");
 
    static constexpr std::pair<CSTRING, bool (*)(kt::Log &)> tests[] = {
+      { "bilinear_clamp_1", check_bilinear<FEM::CLAMP, 1> },
+      { "bilinear_clamp_2", check_bilinear<FEM::CLAMP, 2> },
+      { "bilinear_repeat_1", check_bilinear<FEM::REPEAT, 1> },
+      { "bilinear_repeat_2", check_bilinear<FEM::REPEAT, 2> },
+      { "bilinear_mirror_1", check_bilinear<FEM::MIRROR, 1> },
+      { "bilinear_mirror_2", check_bilinear<FEM::MIRROR, 2> },
+      { "bilinear_transparent_1", check_bilinear<FEM::TRANSPARENT, 1> },
+      { "bilinear_transparent_2", check_bilinear<FEM::TRANSPARENT, 2> },
       { "nearest_exact", test_nearest_exact },
       { "nearest_ties", test_nearest_ties },
       { "nearest_edge_modes", test_nearest_edge_modes },

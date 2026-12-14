@@ -868,6 +868,129 @@ ERR compute_subregion(const filter_render_context &Render, filter_step &Step)
 }
 
 //********************************************************************************************************************
+// Intersect a scanline with one half-open user-space interval.  Verify the analytic cut using the exact order
+// of operations in map_filter_pixel_centre.  Cancellation near an edge can shift the cut by one or more pixels.
+
+void intersect_filter_axis(double Slope, double Row, double Offset, double Low, double High,
+   int &Left, int &Right)
+{
+   if (Slope IS 0) {
+      if ((Row + Offset < Low) or (Row + Offset >= High)) Right = Left;
+      return;
+   }
+
+   auto cut = [&](double Edge) {
+      const double x = ((Edge - Offset) - Row) / Slope - 0.5;
+      int p = int(std::clamp(std::ceil(x), double(Left), double(Right)));
+      auto before = [&](int X) {
+         const double v = (double(X) + 0.5) * Slope + Row + Offset;
+         return (Slope > 0) ? (v < Edge) : (v >= Edge);
+      };
+      while ((p > Left) and (not before(p - 1))) --p;
+      while ((p < Right) and before(p)) ++p;
+      return p;
+   };
+
+   Left = cut((Slope > 0) ? Low : High);
+   Right = cut((Slope > 0) ? High : Low);
+}
+
+//********************************************************************************************************************
+// On an axis-aligned grid the two cuts are independent, including under reflection.
+
+TClipRectangle<int> intersect_subregion_box(const agg::trans_affine &Inverse, const TClipRectangle<double> &Sub,
+   TClipRectangle<int> Box)
+{
+   intersect_filter_axis(Inverse.sx, 0, Inverse.tx, Sub.left, Sub.right, Box.left, Box.right);
+   intersect_filter_axis(Inverse.sy, 0, Inverse.ty, Sub.top, Sub.bottom, Box.top, Box.bottom);
+   return Box;
+}
+
+//********************************************************************************************************************
+
+static bool covers_region(const TClipRectangle<double> &Sub, const TClipRectangle<double> &Region)
+{
+   return (Sub.left <= Region.left) and (Sub.top <= Region.top) and
+      (Sub.right >= Region.right) and (Sub.bottom >= Region.bottom);
+}
+
+//********************************************************************************************************************
+// Full-region RGBA images retain the rounded border samples needed when resampling back to the base grid.
+// Leave rotated and skewed images to the scanline clipping in clip_to_subregion().
+
+TClipRectangle<int> filter_image_clip(const filter_render_context &Render, const TClipRectangle<double> &Sub,
+   TClipRectangle<int> Clip)
+{
+   const auto &inv = Render.Inverse;
+   if ((inv.shx != 0) or (inv.shy != 0) or covers_region(Sub, Render.FilterRegion)) return Clip;
+   return intersect_subregion_box(inv, Sub, Clip);
+}
+
+//********************************************************************************************************************
+// Only touch the valid pixels.  A bitmap can have a narrower clip than the backing surface.
+
+struct filter_clip_target {
+   uint8_t *Data;
+   int Stride;
+   TClipRectangle<int> Valid;
+   int Components;
+   float Fill;
+
+   explicit filter_clip_target(const filter_step &Step) {
+      if (auto bmp = Step.Effect->Target) {
+         Data = bmp->Data;
+         Stride = bmp->LineWidth;
+         Valid = { bmp->Clip.Left, bmp->Clip.Top, bmp->Clip.Right, bmp->Clip.Bottom };
+         Components = 1;
+         Fill = 0;
+      }
+      else {
+         Data = Step.Surface->Data.get();
+         Stride = Step.Result.Stride;
+         Valid = Step.Result.Valid;
+         Components = filter_components(Step.Format);
+         Fill = Step.Operation.NumericClipValue;
+      }
+   }
+
+   void clear(int Y, int Left, int Right) const {
+      const auto count = std::ptrdiff_t(Right - Left) * Components;
+      auto dst = Data + std::ptrdiff_t(Y) * Stride + std::ptrdiff_t(Left) * Components * sizeof(float);
+      if (std::bit_cast<uint32_t>(Fill) IS 0) std::memset(dst, 0, count * sizeof(float));
+      else std::fill_n((float *)dst, count, Fill);
+   }
+
+   void margins(int Y, int Left, int Right) const {
+      if (Left >= Right) clear(Y, Valid.left, Valid.right);
+      else {
+         if (Left > Valid.left) clear(Y, Valid.left, Left);
+         if (Right < Valid.right) clear(Y, Right, Valid.right);
+      }
+   }
+
+   void outside(TClipRectangle<int> Keep) const {
+      Keep.shrinking(Valid);
+      if (not Keep.valid()) {
+         for (int y = Valid.top; y < Valid.bottom; y++) clear(y, Valid.left, Valid.right);
+         return;
+      }
+
+      for (int y = Valid.top; y < Keep.top; y++) clear(y, Valid.left, Valid.right);
+      if ((Keep.left != Valid.left) or (Keep.right != Valid.right)) {
+         for (int y = Keep.top; y < Keep.bottom; y++) margins(y, Keep.left, Keep.right);
+      }
+      for (int y = Keep.bottom; y < Valid.bottom; y++) clear(y, Valid.left, Valid.right);
+   }
+};
+
+//********************************************************************************************************************
+
+void clear_filter_margins(const filter_step &Step, const TClipRectangle<int> &Keep)
+{
+   filter_clip_target(Step).outside(Keep);
+}
+
+//********************************************************************************************************************
 // Clip each result before later primitives can sample it.  Use the same binary pixel-centre test for the
 // transformed filter region and primitive subregion.
 
@@ -886,36 +1009,26 @@ void clip_to_subregion(const filter_render_context &Render, const filter_step &S
          transform_filter_region(region, Render.Inverse);
       }
 
-      if ((sub.left <= region.left) and (sub.top <= region.top) and
-          (sub.right >= region.right) and (sub.bottom >= region.bottom)) return;
+      if (covers_region(sub, region)) return;
    }
 
-   auto clip_pixels = [&](const TClipRectangle<int> &Valid, auto ClearRow) {
-      for (int y = Valid.top; y < Valid.bottom; y++) {
-         const auto clear = ClearRow(y);
-         for (int x = Valid.left; x < Valid.right; x++) {
-            double px, py;
-            map_filter_pixel_centre(Render.Inverse, x, y, px, py);
-            if (not sub.hit_test(px, py)) clear(x);
-         }
-      }
-   };
+   if (Step.Effect->Target and (Step.Effect->Target->BytesPerPixel != 4)) return;
 
-   if (auto bmp = Step.Effect->Target; bmp) {
-      if (bmp->BytesPerPixel != 4) return;
-      clip_pixels({ bmp->Clip.Left, bmp->Clip.Top, bmp->Clip.Right, bmp->Clip.Bottom }, [&](int Y) {
-         auto row = (uint32_t *)(bmp->Data + std::ptrdiff_t(Y) * bmp->LineWidth);
-         return [=](int X) { row[X] = 0; };
-      });
+   const filter_clip_target target(Step);
+   const auto &valid = target.Valid;
+   if (not valid.valid()) return;
+
+   const auto &inv = Render.Inverse;
+   if ((inv.shx IS 0) and (inv.shy IS 0)) {
+      target.outside(intersect_subregion_box(inv, sub, valid));
+      return;
    }
-   else {
-      const auto &view = Step.Result;
-      auto data = Step.Surface->Data.get();
-      const int components = filter_components(Step.Format);
-      const float fill = Step.Operation.NumericClipValue;
-      clip_pixels(view.Valid, [&](int Y) {
-         auto row = (float *)(data + std::ptrdiff_t(Y) * view.Stride);
-         return [=](int X) { std::fill_n(row + std::ptrdiff_t(X) * components, components, fill); };
-      });
+
+   for (int y = valid.top; y < valid.bottom; y++) {
+      int left = valid.left, right = valid.right;
+      const double sy = filter_pixel_centre(y);
+      intersect_filter_axis(inv.sx, inv.shx * sy, inv.tx, sub.left, sub.right, left, right);
+      intersect_filter_axis(inv.shy, inv.sy * sy, inv.ty, sub.top, sub.bottom, left, right);
+      target.margins(y, left, right);
    }
 }

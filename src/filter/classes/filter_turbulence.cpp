@@ -29,6 +29,7 @@ and A.
 
 #include "filter_colour_ramp.h"
 #include "periodic_lattice.h"
+#include "filter_simd.h"
 
 constexpr int RAND_m = 2147483647; // 2**31 - 1
 constexpr int RAND_a = 16807;      // 7**5; primitive root of m
@@ -637,6 +638,101 @@ static ERR build_periodic_octaves(const extTurbulenceFX *Self, double FX, double
    return ERR::Okay;
 }
 
+#ifdef KOTUKU_AVX2
+
+//********************************************************************************************************************
+// Match std::lerp for finite noise inputs and weights in [0, 1], including opposite signs and exact endpoints.
+
+KOTUKU_TARGET_AVX2 static inline __m256d noise_lerp(__m256d A, __m256d B, __m256d T)
+{
+   const auto zero = _mm256_setzero_pd(), one = _mm256_set1_pd(1);
+   const auto opposite = _mm256_and_pd(_mm256_cmp_pd(_mm256_min_pd(A, B), zero, _CMP_LE_OQ),
+      _mm256_cmp_pd(_mm256_max_pd(A, B), zero, _CMP_GE_OQ));
+   const auto weighted = _mm256_add_pd(_mm256_mul_pd(T, B), _mm256_mul_pd(_mm256_sub_pd(one, T), A));
+#if defined(_MSC_VER) and !defined(__clang__)
+   auto same = _mm256_fmadd_pd(T, _mm256_sub_pd(B, A), A);
+#else
+   auto same = _mm256_add_pd(A, _mm256_mul_pd(T, _mm256_sub_pd(B, A)));
+#endif
+   same = _mm256_blendv_pd(_mm256_max_pd(same, B), _mm256_min_pd(same, B), _mm256_cmp_pd(B, A, _CMP_GT_OQ));
+   same = _mm256_blendv_pd(same, B, _mm256_cmp_pd(T, one, _CMP_EQ_OQ));
+   return _mm256_blendv_pd(same, weighted, opposite);
+}
+
+//********************************************************************************************************************
+// The two gradient components are adjacent.  Load each pair together and transpose four pairs into X and Y.
+
+KOTUKU_TARGET_AVX2 static inline __m256d noise_dot(const extTurbulenceFX *Self, const int *Columns, int Row,
+   __m256d X, double Y)
+{
+   const auto gradient = Self->Gradient[3];
+   const auto lattice = Self->Lattice + Row;
+   const auto a = _mm_loadu_pd(gradient[lattice[Columns[0]]]);
+   const auto b = _mm_loadu_pd(gradient[lattice[Columns[1]]]);
+   const auto c = _mm_loadu_pd(gradient[lattice[Columns[2]]]);
+   const auto d = _mm_loadu_pd(gradient[lattice[Columns[3]]]);
+   const auto ac = _mm256_set_m128d(c, a), bd = _mm256_set_m128d(d, b);
+   return _mm256_add_pd(_mm256_mul_pd(X, _mm256_unpacklo_pd(ac, bd)),
+      _mm256_mul_pd(_mm256_set1_pd(Y), _mm256_unpackhi_pd(ac, bd)));
+}
+
+//********************************************************************************************************************
+// Axis-aligned HEIGHT noise shares the Y lattice and interpolation fraction across each group of four pixels.
+
+static inline int noise_index(int Index, int Period)
+{
+   if (Period and (unsigned(Index) >= unsigned(Period))) return floor_mod(Index, Period);
+   return Index;
+}
+
+KOTUKU_TARGET_AVX2 static void noise_four(const extTurbulenceFX *Self, const double *X, double Y, double FX,
+   double FY, periodic_lattice Period, const double *Persistence, double *Sum, double *Total)
+{
+   const auto one = _mm256_set1_pd(1);
+   const auto persistence = _mm256_loadu_pd(Persistence);
+   auto vx = _mm256_mul_pd(_mm256_loadu_pd(X), _mm256_set1_pd(FX));
+   double vy = Y * FY;
+   auto ratio = one, sum = _mm256_setzero_pd(), total = sum;
+
+   for (int n = 0; n < Self->Octaves; n++) {
+      const auto tx = _mm256_add_pd(vx, _mm256_set1_pd(PerlinN));
+      const auto base = _mm256_floor_pd(tx);
+      const auto rx = _mm256_sub_pd(tx, base), right = _mm256_sub_pd(rx, one);
+      const auto sx = _mm256_mul_pd(_mm256_mul_pd(rx, rx),
+         _mm256_sub_pd(_mm256_set1_pd(3), _mm256_mul_pd(_mm256_set1_pd(2), rx)));
+      int cells[4], left_hash[4], right_hash[4];
+      _mm_storeu_si128((__m128i *)cells, _mm256_cvttpd_epi32(base));
+      for (int i = 0; i < 4; i++) {
+         const int x = noise_index(cells[i] - PerlinN, int(Period.H11));
+         left_hash[i] = Self->Lattice[x & BM];
+         right_hash[i] = Self->Lattice[(Period.H11 and (x + 1 IS Period.H11)) ? 0 : ((x + 1) & BM)];
+      }
+
+      const double ty = vy + PerlinN;
+      const int by = int(std::floor(ty));
+      const double ry = ty - by;
+      const int y = noise_index(by - PerlinN, int(Period.H22));
+      const int next = (Period.H22 and (y + 1 IS Period.H22)) ? 0 : ((y + 1) & BM);
+      const auto top = noise_lerp(noise_dot(Self, left_hash, y & BM, rx, ry),
+         noise_dot(Self, right_hash, y & BM, right, ry), sx);
+      const auto bottom = noise_lerp(noise_dot(Self, left_hash, next, rx, ry - 1),
+         noise_dot(Self, right_hash, next, right, ry - 1), sx);
+      auto noise = noise_lerp(top, bottom, _mm256_set1_pd(s_curve(ry)));
+      if (Self->Type != TB::NOISE) noise = _mm256_andnot_pd(_mm256_set1_pd(-0.0), noise);
+      if (Self->Type IS TB::BILLOW) noise = _mm256_sub_pd(_mm256_mul_pd(_mm256_set1_pd(2 * NOISE_SCALE), noise), one);
+      sum = _mm256_add_pd(sum, _mm256_mul_pd(noise, ratio));
+      total = _mm256_add_pd(total, ratio);
+      ratio = _mm256_mul_pd(ratio, persistence);
+      vx = _mm256_mul_pd(vx, _mm256_set1_pd(Self->Lacunarity));
+      vy *= Self->Lacunarity;
+      if (n + 1 < Self->Octaves) Period = Period.scaled(int(Self->Lacunarity));
+   }
+   _mm256_storeu_pd(Sum, sum);
+   _mm256_storeu_pd(Total, total);
+}
+
+#endif
+
 /*********************************************************************************************************************
 -ACTION-
 Draw: Render the effect to the target bitmap.
@@ -921,16 +1017,51 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
       return (position < Tile) ? position : 0.0;
    };
 
+   const bool aligned = (sampling.shx IS 0) and (sampling.shy IS 0);
+   TClipRectangle<int> box = { 0, 0, width, height };
+   if (aligned) box = intersect_subregion_box(sampling, region, box);
+   if (not box.valid()) return ERR::Okay;
+
+#ifdef KOTUKU_AVX2
+   const bool vectorise = scalar and aligned and (angle IS 0) and (not animated) and (not blend) and
+      (not Self->Stitch) and (not octave_curve.Program) and (not lacunarity_map.Bound) and (not phase_map.Bound) and
+      per_octave.empty() and ((Self->Type IS TB::NOISE) or (Self->Type IS TB::BILLOW) or
+      (Self->Type IS TB::TURBULENCE)) and simd_has_avx2() and filter_simd_lerp_available();
+#endif
+
    auto draw_rows = [&]<bool Shaped>(int Start, int End) {
       auto render = [&](auto WritePixel) {
          for (int y = Start; y < End; ++y) {
             const int sy = origin_py + y;
-            for (int x=0; x < width; ++x) {
+            const double row_y = filter_pixel_centre(y) * sampling.sy + sampling.ty;
+            int x = box.left;
+#ifdef KOTUKU_AVX2
+            if (vectorise) {
+               auto row = heights + std::ptrdiff_t(y) * (layout.Stride / sizeof(float));
+               for (; x + 4 <= box.right; x += 4) {
+                  double px[4], persistence[4], sum[4], total[4];
+                  for (int i = 0; i < 4; i++) {
+                     px[i] = filter_pixel_centre(x + i) * sampling.sx + sampling.tx - domain_x;
+                     persistence[i] = persistence_map.Bound ?
+                        std::clamp(persistence_map.sample_pixel(origin_px + x + i, sy), 0.0, 1.0) : Self->Persistence;
+                  }
+                  noise_four(Self, px, row_y - domain_y, fx, fy, period, persistence, sum, total);
+                  for (int i = 0; i < 4; i++) {
+                     auto pixel_mapping = mapping;
+                     if (Self->Normalise) pixel_mapping.Total = total[i];
+                     row[x + i] = float(std::clamp(Self->scalar_value(sum[i], pixel_mapping), 0.0, 1.0));
+                  }
+               }
+            }
+#endif
+            for (; x < box.right; ++x) {
                const int sx = origin_px + x;
-               double px, py;
-               map_filter_pixel_centre(sampling, x, y, px, py);
-               const bool covered = (px >= region.left) and (px < region.right) and
-                  (py >= region.top) and (py < region.bottom);
+               double px = filter_pixel_centre(x) * sampling.sx + sampling.tx, py = row_y;
+               bool covered = true;
+               if (not aligned) {
+                  map_filter_pixel_centre(sampling, x, y, px, py);
+                  covered = region.hit_test(px, py);
+               }
 
                // A blended tile samples the copy of the pixel in the tile at the origin.
 
@@ -1037,12 +1168,14 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    };
 
    if (octave_curve.Program) {
-      filter_rows(width, 0, height, [&](int Start, int End) { draw_rows.operator()<true>(Start, End); },
-         PROCEDURAL_PIXEL_COST);
+      filter_rows(box.width(), box.top, box.bottom, [&](int Start, int End) {
+         draw_rows.operator()<true>(Start, End);
+      }, PROCEDURAL_PIXEL_COST);
    }
    else {
-      filter_rows(width, 0, height, [&](int Start, int End) { draw_rows.operator()<false>(Start, End); },
-         PROCEDURAL_PIXEL_COST);
+      filter_rows(box.width(), box.top, box.bottom, [&](int Start, int End) {
+         draw_rows.operator()<false>(Start, End);
+      }, PROCEDURAL_PIXEL_COST);
    }
 
    return ERR::Okay;
@@ -1744,3 +1877,7 @@ filter_operation describe_turbulencefx(const extFilterEffect *Effect)
       .LocalCoordinates = true
    };
 }
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_filter_turbulence.cpp"
+#endif

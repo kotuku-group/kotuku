@@ -10,8 +10,7 @@ This file is included by filter_math.cpp so both draw paths share the operand co
 #include "math_fusion.h"
 
 //********************************************************************************************************************
-// Leave invalid scalar operators to MATHFX_Draw() so that it reports the usual error.  Fusion also requires
-// the primitive to cover the entire processing rectangle.
+// Leave invalid scalar operators to MATHFX_Draw() so that it reports the usual error.
 
 bool can_fuse_math(const filter_render_context &Render, const filter_step &Step, bool &Strict)
 {
@@ -25,8 +24,16 @@ bool can_fuse_math(const filter_render_context &Render, const filter_step &Step,
 
    if ((Render.Transform.shx != 0) or (Render.Transform.shy != 0)) return false;
 
+   // A full-region image can also write the rounded border of the bitmap.  Numerical inputs are clipped
+   // to pixel centres there, so leave the image separate if its evaluation would extend past the run.
+   if (Step.Format IS filter_surface_format::RGBA8) {
+      const auto clip = Render.scratch_clip();
+      if (math_full_region(Render, Step, clip) and
+          (intersect_subregion_box(Render.Inverse, Step.Subregion, clip).as_array() != clip.as_array())) return false;
+   }
+
    Strict = effect->DomainPolicy IS MDP::ERROR;
-   return Step.Subregion.valid() and math_full_region(Render, Step, Render.scratch_clip());
+   return Step.Subregion.valid();
 }
 
 //********************************************************************************************************************
@@ -268,12 +275,15 @@ struct cluster {
    // origin and valid span of every external input.  No storage is allocated in the strip loop.
 
    template<class Ops, bool Strict>
-   bool draw(const filter_render_context &Render) const {
+   bool draw(const filter_render_context &Render, const TClipRectangle<int> &Keep) const {
+      for (auto step : Targets) clear_filter_margins(*step, Keep);
+      if (not Keep.valid()) return true;
+
       const auto &clip = Render.VectorClip;
       const auto cost = std::clamp<size_t>(Code.Ops.size() / 2, 1, PROCEDURAL_PIXEL_COST);
       std::atomic<bool> failed = false;
 
-      filter_rows(clip.width(), 0, clip.height(), [&](int Start, int End) {
+      filter_rows(Keep.width(), Keep.top, Keep.bottom, [&](int Start, int End) {
          strip regs[MAX_REGS], zero = {}, alpha;
          math_input_row rows[MAX_REGS];
          uint8_t *targets[MAX_MATH_CLUSTER];
@@ -300,8 +310,8 @@ struct cluster {
                targets[i] = step->Surface->Data.get() + std::ptrdiff_t(y) * step->Result.Stride;
             }
 
-            for (int x = 0; x < clip.width(); x += STRIP_WIDTH) {
-               const int n = std::min(STRIP_WIDTH, clip.width() - x);
+            for (int x = Keep.left; x < Keep.right; x += STRIP_WIDTH) {
+               const int n = std::min(STRIP_WIDTH, Keep.right - x);
                for (size_t i = 0; i < Loads.size(); i++) {
                   const auto &load = Loads[i];
                   rows[i].load_into<Ops, false>(load.Input, load.Read, x, n, opacity[i], data[i]);
@@ -349,7 +359,9 @@ ERR draw_math_cluster(filter_render_context &Render, std::span<filter_step> Step
          }
       #endif
 
-      const bool ok = cluster.Code.Strict ? cluster.draw<Ops, true>(Render) : cluster.draw<Ops, false>(Render);
+      const auto keep = intersect_subregion_box(Render.Inverse, Steps.front().Subregion, Render.scratch_clip());
+      const bool ok = cluster.Code.Strict ? cluster.draw<Ops, true>(Render, keep) :
+         cluster.draw<Ops, false>(Render, keep);
       return ok ? ERR::Okay : ERR::OutOfRange;
    };
 

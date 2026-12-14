@@ -131,6 +131,24 @@ end
    end
 end
 
+@Test function FullRegionImagesKeepRoundedBorders()
+   -- At half scale the last sample centre lies on the far edge of an odd-sized filter.
+   for _, width in array<int> { 7, 1 } do
+      local scene <close>, filter = makeFilter(width, 5)
+      local flood = filter.new('FloodFX', { colour='black', resolutionScale=0.5 })
+      local expected <close> = render(filter, nil, width, 5)
+      assert(alpha(expected, width - 1, 4) is 255, 'The flood must cover the rounded corner')
+
+      filter.new('CompositeFX', { input=flood, mix=flood, operator=OP_COPY, resolutionScale=0.5 })
+      local copied <close> = render(filter, nil, width, 5)
+      compare(copied, expected, f'Half-scale CompositeFX at width {width}')
+
+      filter.new('GradientMapFX', { input=flood, resolutionScale=0.5 })
+      local mapped <close> = render(filter, nil, width, 5)
+      compare(mapped, expected, f'Half-scale GradientMapFX at width {width}')
+   end
+end
+
 @Test function ContourDistancesUseBasePixels()
    local scene <close>, filter = makeFilter()
    local source <close> = makeBitmap(SIZE, SIZE)

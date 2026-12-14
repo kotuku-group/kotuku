@@ -61,6 +61,7 @@ inline float decode(uint8_t Value) noexcept
 template<bool Linear>
 inline uint8_t encode(float Value) noexcept
 {
+   // Widen before adding the half so the float just below 0.5 rounds down.
    const float bounded = std::clamp(Value, 0.0f, 1.0f);
    if constexpr (Linear) {
       static const auto table = [] {
@@ -68,9 +69,9 @@ inline uint8_t encode(float Value) noexcept
          for (unsigned i=0; i < bytes.size(); ++i) bytes[i] = srgb_transfer::encode_linear_bucket(i);
          return bytes;
       }();
-      return table[uint16_t(std::lround(bounded * 65535.0f)) >> 4];
+      return table[uint16_t(double(bounded * 65535.0f) + 0.5) >> 4];
    }
-   else return uint8_t(std::lround(bounded * 255.0f));
+   else return uint8_t(double(bounded * 255.0f) + 0.5);
 }
 
 // W3C Compositing and Blending Level 1 §10.2 uses these coefficients in the active RGB space.

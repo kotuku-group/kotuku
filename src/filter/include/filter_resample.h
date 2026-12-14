@@ -307,6 +307,57 @@ inline ERR run_nearest_direct(const filter_surface_view &Source, double SourceSc
 }
 
 //********************************************************************************************************************
+// Colour passes average premultiplied samples.  A missing tap is transparent black and keeps its weight, so the
+// weights of each position can be normalised in advance.  Both passes are then plain weighted sums of four floats,
+// and missing taps add nothing.
+
+struct alignas(16) colour_sample {
+   using scalar = float;
+   std::array<float, 4> Value;
+
+   void add(const colour_sample &Other, float Weight) {
+      for (size_t c = 0; c < 4; ++c) Value[c] += Other.Value[c] * Weight;
+   }
+};
+
+#ifdef KOTUKU_SSE42
+
+inline colour_sample blend_colour_pair(const colour_sample &A, const colour_sample &B, __m128 WA, __m128 WB)
+{
+   colour_sample result;
+   const auto a = _mm_mul_ps(_mm_load_ps(A.Value.data()), WA);
+   const auto b = _mm_mul_ps(_mm_load_ps(B.Value.data()), WB);
+   _mm_store_ps(result.Value.data(), _mm_add_ps(a, b));
+   return result;
+}
+
+// Two finite samples have unit combined weight.  Retain the weighted path at transparent or missing taps.
+
+using scalar_sample = weighted_sample<1>;
+
+inline bool blend_scalar_pair(const scalar_sample *Data, const axis_table<double> &Columns, int X,
+   scalar_sample *Destination)
+{
+   if ((Columns.Start[X + 1] - Columns.Start[X] != 2) or (Columns.Start[X + 2] - Columns.Start[X + 1] != 2)) {
+      return false;
+   }
+   const auto taps = Columns.Taps.data() + Columns.Start[X];
+   const auto &a = Data[taps[0].Index], &b = Data[taps[1].Index];
+   const auto &c = Data[taps[2].Index], &d = Data[taps[3].Index];
+   if ((a.Weight != 1) or (b.Weight != 1) or (c.Weight != 1) or (d.Weight != 1)) return false;
+   const auto left = _mm_mul_pd(_mm_setr_pd(a.Value[0], c.Value[0]), _mm_setr_pd(taps[0].Weight, taps[2].Weight));
+   const auto right = _mm_mul_pd(_mm_setr_pd(b.Value[0], d.Value[0]), _mm_setr_pd(taps[1].Weight, taps[3].Weight));
+   double v[2];
+   // The generic accumulator starts at positive zero, including when both inputs are negative zero.
+   _mm_storeu_pd(v, _mm_add_pd(_mm_add_pd(_mm_setzero_pd(), left), right));
+   Destination[X] = { { v[0] }, 1 };
+   Destination[X + 1] = { { v[1] }, 1 };
+   return true;
+}
+
+#endif
+
+//********************************************************************************************************************
 // Banded separable resampling.  Each worker streams horizontal-filtered source rows through a small ring buffer sized
 // to the vertical kernel's span, so intermediate data stays cache-resident and only one parallel dispatch is needed.
 // Taps are summed in the order that the axis filter visits them, keeping cropped and multi-threaded outputs identical.
@@ -349,6 +400,35 @@ inline ERR run_banded_passes(const filter_surface_view &Source, double SourceSca
    const int valid_start = std::clamp(Source.Valid.left - first_column, 0, column_count);
    const int valid_end = std::clamp(Source.Valid.right - first_column, valid_start, column_count);
 
+   // A missing row can mean transparent black, an invalid numerical sample or a neutral normal.  Encode one
+   // pixel through the regular writer, then replicate its bytes without touching any stride padding.
+
+   auto visible = [&](int Y) {
+      for (const auto &tap : rows.taps(Y)) {
+         const int source_y = first_row + tap.Index;
+         if ((source_y >= Source.Valid.top) and (source_y < Source.Valid.bottom)) return true;
+      }
+      return false;
+   };
+   int top = 0, bottom = height;
+   while ((top < bottom) and (not visible(top))) ++top;
+   while ((bottom > top) and (not visible(bottom - 1))) --bottom;
+   if ((top > 0) or (bottom < height)) {
+      const size_t bytes = size_t(width) * PixelBytes;
+      const int first_missing = top ? 0 : bottom;
+      auto missing = Target.Data.data() + size_t(first_missing) * Target.Stride;
+      Write(missing, Sample{});
+      for (size_t n = PixelBytes; n < bytes; n *= 2) std::memcpy(missing + n, missing, std::min(n, bytes - n));
+      for (int y = 1; y < top; y++) std::memcpy(Target.Data.data() + size_t(y) * Target.Stride, missing, bytes);
+      for (int y = std::max(bottom, first_missing + 1); y < height; y++) {
+         std::memcpy(Target.Data.data() + size_t(y) * Target.Stride, missing, bytes);
+      }
+      if (top IS bottom) return ERR::Okay;
+   }
+
+#ifdef KOTUKU_SSE42
+   const bool bilinear = (axis.Method != VSM::BICUBIC) and (axis.Ratio <= 1.0);
+#endif
    std::atomic<bool> alloc_failed{ false };
    auto band = [&](int Start, int End) {
       auto scratch = std::unique_ptr<Sample[]>(new (std::nothrow) Sample[per_worker]);
@@ -378,6 +458,22 @@ inline ERR run_banded_passes(const filter_surface_view &Source, double SourceSca
          std::fill_n(decoded + valid_end, column_count - valid_end, Sample{});
 
          for (int x = 0; x < width; ++x) {
+#ifdef KOTUKU_SSE42
+            if constexpr (std::is_same_v<Sample, colour_sample>) {
+               const auto taps = columns.taps(x);
+               if (bilinear and (taps.size() IS 2)) {
+                  Destination[x] = blend_colour_pair(decoded[taps[0].Index], decoded[taps[1].Index],
+                     _mm_set1_ps(taps[0].Weight), _mm_set1_ps(taps[1].Weight));
+                  continue;
+               }
+            }
+            else if constexpr (std::is_same_v<Sample, scalar_sample>) {
+               if (bilinear and (x + 1 < width) and blend_scalar_pair(decoded, columns, x, Destination)) {
+                  ++x;
+                  continue;
+               }
+            }
+#endif
             Sample result{};
             for (const auto &tap : columns.taps(x)) result.add(decoded[tap.Index], tap.Weight);
             Destination[x] = result;
@@ -395,6 +491,42 @@ inline ERR run_banded_passes(const filter_surface_view &Source, double SourceSca
       };
 
       for (int y = Start; y < End; ++y) {
+         auto out = Target.Data.data() + size_t(y) * Target.Stride;
+#ifdef KOTUKU_SSE42
+         if constexpr (std::is_same_v<Sample, colour_sample> or std::is_same_v<Sample, scalar_sample>) {
+            const auto taps = rows.taps(y);
+            if (bilinear and (taps.size() IS 2)) {
+               const auto a = ensure_row(taps[0].Index), b = ensure_row(taps[1].Index);
+               const auto wa = taps[0].Weight, wb = taps[1].Weight;
+               if constexpr (std::is_same_v<Sample, colour_sample>) {
+                  const auto w0 = _mm_set1_ps(wa), w1 = _mm_set1_ps(wb);
+                  for (int x = 0; x < width; ++x) {
+                     Write(out + size_t(x) * PixelBytes, blend_colour_pair(a[x], b[x], w0, w1));
+                  }
+               }
+               else {
+                  const auto w0 = _mm_set1_pd(wa), w1 = _mm_set1_pd(wb);
+                  for (int x = 0; x < width; ++x) {
+                     if ((x + 1 < width) and (a[x].Weight IS 1) and (b[x].Weight IS 1) and
+                         (a[x + 1].Weight IS 1) and (b[x + 1].Weight IS 1)) {
+                        const auto v0 = _mm_setr_pd(a[x].Value[0], a[x + 1].Value[0]);
+                        const auto v1 = _mm_setr_pd(b[x].Value[0], b[x + 1].Value[0]);
+                        const auto v = _mm_cvtpd_ps(_mm_add_pd(_mm_mul_pd(v0, w0), _mm_mul_pd(v1, w1)));
+                        _mm_storel_epi64((__m128i *)(out + size_t(x) * PixelBytes), _mm_castps_si128(v));
+                        ++x;
+                     }
+                     else {
+                        Sample value{};
+                        value.add(a[x], wa);
+                        value.add(b[x], wb);
+                        Write(out + size_t(x) * PixelBytes, value);
+                     }
+                  }
+               }
+               continue;
+            }
+         }
+#endif
          std::fill_n(sums, width, Sample{});
          for (const auto &tap : rows.taps(y)) {
             const Sample *source = ensure_row(tap.Index);
@@ -402,31 +534,15 @@ inline ERR run_banded_passes(const filter_surface_view &Source, double SourceSca
             for (int x = 0; x < width; ++x) sums[x].add(source[x], weight);
          }
 
-         auto out = Target.Data.data() + size_t(y) * Target.Stride;
          for (int x = 0; x < width; ++x) Write(out + size_t(x) * PixelBytes, sums[x]);
       }
    };
 
-   filter_rows_limited(width, 0, height, band, workers);
+   filter_rows_limited(width, top, bottom, band, workers);
    return alloc_failed.load(std::memory_order_relaxed) ? ERR::AllocMemory : ERR::Okay;
 }
 
 //********************************************************************************************************************
-// Colour passes average premultiplied samples.  A missing tap is transparent black and keeps its weight, so the
-// weights of each position can be normalised in advance.  Both passes are then plain weighted sums of four floats,
-// and missing taps add nothing.
-
-struct alignas(16) colour_sample {
-   using scalar = float;
-   std::array<float, 4> Value;
-
-   void add(const colour_sample &Other, float Weight) {
-      for (size_t c = 0; c < 4; ++c) Value[c] += Other.Value[c] * Weight;
-   }
-};
-
-//********************************************************************************************************************
-
 template<size_t Components, bool Cubic>
 inline ERR resample_numeric(const filter_surface_view &Source, double SourceScale, const target_view &Target,
    const options &Options)
@@ -634,6 +750,14 @@ inline ERR resample_colour(const filter_surface_view &Source, double SourceScale
    auto read = [&](const uint8_t *Data) {
       const float alpha = Data[sa] * (1.0f / 255.0f);
       colour_sample result{ { 0.0f, 0.0f, 0.0f, alpha } };
+#ifdef KOTUKU_SSE42
+      if constexpr ((not Normal) and (not Linear)) {
+         const auto bytes = _mm_setr_epi32(Data[sr], Data[sg], Data[sb], Data[sa]);
+         const auto values = _mm_mul_ps(_mm_cvtepi32_ps(bytes), _mm_set1_ps(1.0f / 255.0f));
+         _mm_store_ps(result.Value.data(), _mm_mul_ps(values, _mm_setr_ps(alpha, alpha, alpha, 1)));
+         return result;
+      }
+#endif
       for (size_t c = 0; c < source_channels.size(); ++c) {
          const auto value = Data[source_channels[c]];
          if constexpr (Normal) result.Value[c] = (value - NORMAL_MAP_CENTRE) / float(NORMAL_MAP_RANGE);

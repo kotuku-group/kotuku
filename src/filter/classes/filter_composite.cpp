@@ -24,7 +24,7 @@ height and adding fine relief from @TurbulenceFX to it afterwards, so that the r
 
 *********************************************************************************************************************/
 
-#include "composite_blend.h"
+#include "composite_simd.h"
 #include "../../link/composite_modes.h"
 
 namespace cb = composite_blend;
@@ -145,7 +145,15 @@ static ERR draw_height_composite(extCompositeFX *Self, const filter_surface_view
       return ERR::NoSupport;
    }
 
-   const auto &clip = target.Valid;
+   const bool aligned = cb::aligned_mask(Mask, target.OriginX, target.OriginY, target.Valid);
+   const auto step = active_filter_step(Self);
+   if (not step) return ERR::InvalidState;
+   const auto &inverse = Self->Filter->Render->Inverse;
+   auto clip = target.Valid;
+   if ((inverse.shx IS 0) and (inverse.shy IS 0)) {
+      clip = intersect_subregion_box(inverse, step->Subregion, clip);
+      if (not clip.valid()) return ERR::Okay;
+   }
    const int stride = target.Stride / sizeof(float);
    const composite_height_reader read_input(Input), read_mix(Mix);
    const cb::arithmetic_coefficients coefficients { Self->K1, Self->K2, Self->K3, Self->K4 };
@@ -155,11 +163,13 @@ static ERR draw_height_composite(extCompositeFX *Self, const filter_surface_view
    filter_rows(clip.width(), clip.top, clip.bottom, [&](int StartY, int EndY) {
       for (int y=StartY; y < EndY; ++y) {
          auto row = dest + std::ptrdiff_t(y) * stride;
+         const auto mask = aligned ? (const float *)Mask.Source.row(y) : nullptr;
          const int sy = target.OriginY + y;
          for (int x=clip.left; x < clip.right; ++x) {
             const int sx = target.OriginX + x;
             double strength = amount;
-            if (Mask.Source.Data) strength *= std::clamp(Mask.sample(sx + 0.5, sy + 0.5)[0], 0.0f, 1.0f);
+            if (mask) strength *= cb::mask_value(mask[x]);
+            else if (Mask.Source.Data) strength *= cb::mask_value(Mask.sample(sx + 0.5, sy + 0.5)[0]);
             const double b = read_mix(sx, sy);
             double result = b;
             if (strength != 0.0) {
@@ -178,12 +188,17 @@ static ERR draw_height_composite(extCompositeFX *Self, const filter_surface_view
 // have already been clipped to transparent black.  Decode the straight colours before the kernel applies alpha.
 
 template<bool Linear>
-static void draw_image_composite(extCompositeFX *Self, const filter_surface_view &Input,
+static void draw_image_composite(extCompositeFX *Self, const filter_step &Step, const filter_surface_view &Input,
    const filter_surface_view &Mix, const filter_map_view &Mask, composite_image_kernel Kernel)
 {
    const auto &target = *Self->Target;
-   const auto &clip = target.Clip;
-   const auto &origin = Self->Filter->Render->VectorClip;
+   const auto &render = *Self->Filter->Render;
+   const auto &origin = render.VectorClip;
+   const TClipRectangle<int> valid = { target.Clip.Left, target.Clip.Top, target.Clip.Right, target.Clip.Bottom };
+   const bool aligned = cb::aligned_mask(Mask, origin.left, origin.top, valid);
+   const auto clip = filter_image_clip(render, Step.Subregion, valid);
+   if (not clip.valid()) return;
+
    const auto &format = *target.ColourFormat;
    const int r = format.RedPos >> 3, g = format.GreenPos >> 3, b = format.BluePos >> 3, a = format.AlphaPos >> 3;
    const auto read = [=](const uint8_t *Pixel) {
@@ -193,17 +208,47 @@ static void draw_image_composite(extCompositeFX *Self, const filter_surface_view
 
    const cb::arithmetic_coefficients coefficients { Self->K1, Self->K2, Self->K3, Self->K4 };
    const float amount = float(Self->Amount);
-   const auto offset = std::ptrdiff_t(clip.Left) * 4;
+   const auto offset = std::ptrdiff_t(clip.left) * 4;
 
-   filter_rows(clip.Right - clip.Left, clip.Top, clip.Bottom, [&](int StartY, int EndY) {
+#ifdef KOTUKU_SSE42
+   decltype(&cb::composite_row<cb::OP::OVER>) simd = nullptr;
+   if ((not Linear) and (Self->AlphaMode IS CAM::STANDARD) and (a IS 3) and
+       (aligned or (not Mask.Source.Data)) and filter_simd_lerp_available()) {
+      switch (Self->Operator) {
+         case OP::SCREEN:   simd = cb::composite_row<cb::OP::SCREEN>; break;
+         case OP::LIGHTEN:  simd = cb::composite_row<cb::OP::LIGHTEN>; break;
+         case OP::MULTIPLY: simd = cb::composite_row<cb::OP::MULTIPLY>; break;
+         case OP::OVER:     simd = cb::composite_row<cb::OP::OVER>; break;
+         case OP::COPY:     simd = cb::composite_row<cb::OP::COPY>; break;
+         case OP::DARKEN:   simd = cb::composite_row<cb::OP::DARKEN>; break;
+         case OP::PLUS:     simd = cb::composite_row<cb::OP::PLUS>; break;
+         default: break;
+      }
+   }
+#endif
+
+   filter_rows(clip.width(), clip.top, clip.bottom, [&](int StartY, int EndY) {
       for (int y=StartY; y < EndY; ++y) {
          auto dest = target.Data + std::ptrdiff_t(y) * target.LineWidth + offset;
          auto src = Input.row(y) + offset;
          auto mix = Mix.row(y) + offset;
+         const auto mask = aligned ? (const float *)Mask.Source.row(y) : nullptr;
+         int x = clip.left;
+#ifdef KOTUKU_SSE42
+         if (simd) {
+            simd(dest, src, mix, mask ? mask + x : nullptr, amount, clip.width());
+            const int done = clip.width() & ~3;
+            x += done;
+            dest += done * 4;
+            src += done * 4;
+            mix += done * 4;
+         }
+#endif
          const double sy = filter_pixel_centre(origin.top + y);
-         for (int x=clip.Left; x < clip.Right; ++x, dest += 4, src += 4, mix += 4) {
+         for (; x < clip.right; ++x, dest += 4, src += 4, mix += 4) {
             float strength = amount;
-            if (Mask.Source.Data) {
+            if (mask) strength *= cb::mask_value(mask[x]);
+            else if (Mask.Source.Data) {
                const double sx = filter_pixel_centre(origin.left + x);
                strength *= std::clamp(Mask.sample(sx, sy)[0], 0.0f, 1.0f);
             }
@@ -267,12 +312,13 @@ static ERR COMPOSITEFX_Draw(extCompositeFX *Self, struct acDraw *Args)
    else if (auto error = working_input(Self, mixture, CS::SRGB, filter_alpha::STRAIGHT, straight_mix);
             error != ERR::Okay) return error;
 
+   if (not active_filter_step(Self)) return ERR::InvalidState;
    const auto image_kernel = glCompositeOperators[int(Self->Operator)].Image[int(Self->AlphaMode)];
    if (not image_kernel) return ERR::NoSupport;
    if (effect_colour_space(Self) IS VCS::LINEAR_RGB) {
-      draw_image_composite<true>(Self, straight_input, straight_mix, mask, image_kernel);
+      draw_image_composite<true>(Self, *step, straight_input, straight_mix, mask, image_kernel);
    }
-   else draw_image_composite<false>(Self, straight_input, straight_mix, mask, image_kernel);
+   else draw_image_composite<false>(Self, *step, straight_input, straight_mix, mask, image_kernel);
    return ERR::Okay;
 }
 

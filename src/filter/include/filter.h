@@ -973,7 +973,12 @@ constexpr double LOOKUP_SNAP = 1e-6;
 
 inline double lookup_snap(double Value)
 {
+#ifdef KOTUKU_SSE42
+   const auto v = _mm_set_sd(Value);
+   const double nearest = _mm_cvtsd_f64(_mm_round_sd(v, v, _MM_FROUND_CUR_DIRECTION | _MM_FROUND_NO_EXC));
+#else
    const double nearest = std::nearbyint(Value);
+#endif
    return (std::abs(Value - nearest) < LOOKUP_SNAP) ? nearest : Value;
 }
 
@@ -1176,6 +1181,12 @@ ERR render_filter_offscene(extVectorFilter *, const filter_offscene_request &);
 bool transform_filter_region(TClipRectangle<double> &, const agg::trans_affine &);
 ERR set_clip_region(extVectorFilter *);
 ERR compute_subregion(const filter_render_context &, filter_step &);
+void intersect_filter_axis(double, double, double, double, double, int &, int &);
+TClipRectangle<int> intersect_subregion_box(const agg::trans_affine &, const TClipRectangle<double> &,
+   TClipRectangle<int>);
+TClipRectangle<int> filter_image_clip(const filter_render_context &, const TClipRectangle<double> &,
+   TClipRectangle<int>);
+void clear_filter_margins(const filter_step &, const TClipRectangle<int> &);
 void clip_to_subregion(const filter_render_context &, const filter_step &);
 
 // Per-class hooks used by the core pipeline.
@@ -1291,6 +1302,7 @@ void filter_motionblur_unit_tests(int &, int &);
 void filter_slopeblur_unit_tests(int &, int &);
 void filter_contour_unit_tests(int &, int &);
 void filter_marching_squares_unit_tests(int &, int &);
+void filter_gradientmap_unit_tests(int &, int &);
 void filter_gabor_unit_tests(int &, int &);
 void filter_radialblur_unit_tests(int &, int &);
 void filter_resample_unit_tests(int &, int &);

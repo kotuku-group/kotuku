@@ -2,6 +2,7 @@
 
 #include "math_fusion.h"
 #include "unit_filter_check.h"
+#include "unit_filter_scene.h"
 
 namespace math_tests {
 
@@ -14,6 +15,81 @@ template<class T>
 static bool same(T A, T B)
 {
    return std::bit_cast<std::array<uint8_t, sizeof(T)>>(A) IS std::bit_cast<std::array<uint8_t, sizeof(T)>>(B);
+}
+
+//********************************************************************************************************************
+// Compare span clipping with the original pixel-centre predicate, including untouched pixels outside Valid.
+
+static bool test_clipping(kt::Log &Log)
+{
+   lookup_tests::lookup_scene scene;
+   CHECK(scene.ready(), "Clip fixture");
+   objMathFX::create effect({ scene.owner() });
+   CHECK(effect.ok(), "Clip effect");
+   filter_render_context render = {};
+   filter_surface surface;
+   filter_step step = {};
+   step.Effect = (extFilterEffect *)effect.get();
+   step.Surface = &surface;
+   const TClipRectangle<int> valid = { 1, 2, 15, 13 };
+   scene.Bitmap->Clip = { valid.left, valid.top, valid.right, valid.bottom };
+
+   const agg::trans_affine transforms[] = {
+      {}, { 1, 0, 0, 1, 0.25, -0.5 }, { 0.75, 0, 0, 1.5, -1, 2 },
+      { -1, 0, 0, 1, 16, 0 }, { -0.5, 0, 0, -2, 11, 18 }, { 0, 1, -1, 0, 16, 0 },
+      { 0.8, 0.6, -0.6, 0.8, 6, -3 }, { 1, -0.25, 0.5, 1, -1, 3 }, { 1, 0, 0, 1, 0x1p54, 0 }
+   };
+   const TClipRectangle<double> regions[] = {
+      { 2.5, 3.5, 9.5, 11.5 }, { 4, 2, 4, 6 }, { 5, 2, 6, 2.1 }, { -3, -9, 10, 19 },
+      { -10, -10, 25, 25 }, { 19, 20, 30, 40 }, { 0x1p54, 1, 0x1p54 + 8, 12 }
+   };
+
+   using enum filter_surface_format;
+   for (auto format : { RGBA8, SCALAR_F32, VECTOR_F32 }) {
+      const bool image = format IS RGBA8;
+      const int components = filter_components(format);
+      const int stride = image ? scene.Bitmap->LineWidth : (16 * components + 3) * sizeof(float);
+      surface.Bytes = stride * 16;
+      surface.Data = std::make_unique<uint8_t[]>(surface.Bytes);
+      auto data = image ? scene.Bitmap->Data : surface.Data.get();
+      step.Format = format;
+      step.Result = { .Data = data, .Width = 16, .Height = 16, .Stride = stride, .Valid = valid, .Format = format };
+      step.Effect->Target = image ? scene.Bitmap.get() : nullptr;
+
+      for (const auto &inverse : transforms) {
+         render.Inverse = render.Transform = inverse;
+         CHECK(invert_filter_transform(render.Transform), "Clip transform");
+         render.FilterRegion = { 0, 0, 16, 16 };
+         if ((inverse.shx IS 0) and (inverse.shy IS 0)) {
+            CHECK(transform_filter_region(render.FilterRegion, inverse), "Filter bounds");
+         }
+
+         for (const auto &region : regions) {
+            step.Subregion = region;
+            auto sub = region;
+            if ((inverse.shx != 0) or (inverse.shy != 0)) sub.shrinking(render.FilterRegion);
+
+            for (float fill : { 0.0f, INVALID_FILTER_SAMPLE }) {
+               step.Operation.NumericClipValue = fill;
+               std::memset(data, 0x55, surface.Bytes);
+               clip_to_subregion(render, step);
+               for (int y = 0; y < 16; y++) {
+                  const auto row = (const uint32_t *)step.Result.row(y);
+                  for (int i = 0; i < stride / int(sizeof(float)); i++) {
+                     const int x = i / components;
+                     double px, py;
+                     map_filter_pixel_centre(inverse, x, y, px, py);
+                     const bool clear = valid.hit_test(x, y) and (not sub.hit_test(px, py));
+                     const auto value = image ? 0u : std::bit_cast<uint32_t>(fill);
+                     CHECK(row[i] IS (clear ? value : 0x55555555u), "Format %d at %d,%d, transform %td, region %td",
+                        int(format), x, y, &inverse - transforms, &region - regions);
+                  }
+               }
+            }
+         }
+      }
+   }
+   return true;
 }
 
 //********************************************************************************************************************
@@ -145,6 +221,8 @@ static bool test_rows(kt::Log &Log)
       values[j][j] = std::numeric_limits<float>::quiet_NaN();
       values[j][j + 8] = std::numeric_limits<float>::infinity();
       values[j][12] = float(FLOAT_LIMIT);
+      values[j][14] = -0.0f;
+      values[j][15] = 0.5f;
       load_scalar_f32(values[j], clean[j], SIZE);
    }
 
@@ -152,7 +230,11 @@ static bool test_rows(kt::Log &Log)
       const auto op = MTH(code);
       const auto direct = select_row<Ops>(op);
       if (not direct) continue;
-      for (int mask = 0; mask < 8; mask++) {
+
+      // Test all row bindings, then ascending and descending constant edges with a varying A.
+      const bool edges = (op IS MTH::CLAMP) or (op IS MTH::SMOOTHSTEP);
+      for (int sample = 0; sample < (edges ? 10 : 8); sample++) {
+         const int mask = (sample < 8) ? sample : 1;
          rows src = {};
          source lane[3];
          for (int j = 0; j < 3; j++) {
@@ -163,12 +245,27 @@ static bool test_rows(kt::Log &Log)
             else lane[j].Value = -1.75;
          }
 
+         if (sample >= 8) {
+            lane[1].Value = (sample IS 8) ? -4.0 : 4.0;
+            lane[2].Value = -lane[1].Value;
+         }
+
          inputs in { lane[0], lane[1], lane[2] };
          double result[SIZE];
          float expected[SIZE], dst[SIZE + 1];
          bool failed = false;
          select<scalar>(op)(in, result, nullptr, SIZE);
          store_scalar_f32<false>(result, expected, SIZE, failed);
+
+         // Both callers use prepare() to reject constant invalid edges before selecting a row kernel.
+         if (prepare<Ops>(op, in) IS invalid_strip) {
+            for (auto value : expected) CHECK(same(value, 0.0f), "Invalid constants for %d", code);
+            continue;
+         }
+
+         // Direct kernels get their varying inputs exclusively from the float rows.
+         auto constants = in;
+         constants.A.Data = constants.B.Data = constants.C.Data = nullptr;
          for (int n : glLengths) {
             std::fill_n(dst, SIZE + 1, 17.0f);
             auto rounded = select_row<Ops, true>(op);
@@ -176,7 +273,7 @@ static bool test_rows(kt::Log &Log)
             for (int i = 0; i < n; i++) {
                CHECK(same(result[i], double(expected[i])), "Rounded %d mask %d at %d/%d", code, mask, i, n);
             }
-            const int done = direct(in, src, dst, n);
+            const int done = direct(constants, src, dst, n);
             CHECK((done <= n) and (done > n - 4) and (dst[done] IS 17), "Direct %d tail %d/%d", code, done, n);
             CHECK(not std::memcmp(expected, dst, done * sizeof(float)), "Direct %d mask %d at %d", code, mask, n);
          }
@@ -357,6 +454,8 @@ static void run(kt::Log &Log, int &Passed, int &Total)
 void filter_math_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterMathTests");
+   Total++;
+   if (math_tests::test_clipping(log)) Passed++;
    math_tests::run<math_kernels::scalar>(log, Passed, Total);
 #ifdef KOTUKU_SSE42
    math_tests::run<math_kernels::sse42>(log, Passed, Total);

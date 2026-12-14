@@ -260,6 +260,25 @@ struct lookup_point {
    double X = 0, Y = 0;
 };
 
+// Same-grid numerical maps can be read without converting each neighbour back to scene coordinates.
+// A vector with either component invalid rejects the whole pair, as in read_numeric_sample().
+
+struct lookup_map_row {
+   const float *Pair = nullptr;
+   const float *X = nullptr;
+   const float *Y = nullptr;
+
+   lookup_point read(int Index) const {
+      if (Pair) {
+         const auto p = Pair + std::ptrdiff_t(Index) * 2;
+         if (std::isfinite(p[0]) and std::isfinite(p[1])) return { p[0], p[1] };
+         return { INVALID_FILTER_SAMPLE, INVALID_FILTER_SAMPLE };
+      }
+      return { X ? X[Index] : 0.0, Y ? Y[Index] : 0.0 };
+   }
+};
+
+//********************************************************************************************************************
 // Difference of map samples taken one output pixel either side of Centre.  Use a one-sided difference at a map
 // boundary and a constant coordinate if neither neighbour is valid.
 
@@ -415,6 +434,22 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
       return { x_bound ? x_map.sample(scene_x, scene_y)[0] : 0.0, y_bound ? y_map.sample(scene_x, scene_y)[0] : 0.0 };
    };
 
+   auto aligned = [&](const filter_map_view &Map, filter_surface_format Format) {
+      const auto &src = Map.Source;
+      return (not src.Data) or ((src.Format IS Format) and (src.OriginX IS render.VectorClip.left) and
+         (src.OriginY IS render.VectorClip.top) and (src.Valid.as_array() IS valid.as_array()) and
+         (Map.Contract.Interpolation IS filter_interpolation::NEAREST));
+   };
+   const bool direct = mapped and aligned(coordinates, filter_surface_format::VECTOR_F32) and
+      aligned(x_map, filter_surface_format::SCALAR_F32) and aligned(y_map, filter_surface_format::SCALAR_F32);
+
+   auto map_row = [&](int Y) -> lookup_map_row {
+      if ((not direct) or (Y < valid.top) or (Y >= valid.bottom)) return {};
+      if (vector) return { (const float *)coordinates.Source.row(Y) };
+      return { nullptr, x_bound ? (const float *)x_map.Source.row(Y) : nullptr,
+         y_bound ? (const float *)y_map.Source.row(Y) : nullptr };
+   };
+
    // Estimate the footprint before wrapping so a repeat or mirror seam does not change the sample count.
    const lookup_point affine_x = { axes.IdentityX.XX, axes.IdentityY.XX };
    const lookup_point affine_y = { axes.IdentityX.XY, axes.IdentityY.XY };
@@ -427,105 +462,193 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
       };
    };
 
-   auto sample_position = [&](lookup_point Position) -> lookup_point {
-      if (wrap) {
-         Position.X = filter_wrap_normalised(Position.X, edge);
-         Position.Y = filter_wrap_normalised(Position.Y, edge);
-      }
-      return { lookup_snap(axes.SampleX.apply(Position.X, Position.Y)),
-         lookup_snap(axes.SampleY.apply(Position.X, Position.Y)) };
-   };
-
-   auto sample_rgba = [&](auto *Dest, lookup_point Position) {
-      const auto [sx, sy] = sample_position(Position);
-      if (resolve_taps) rgba_sampler.sample(Dest, sx, sy, resolver, nearest, alpha);
-      else if (nearest) rgba_sampler.sample<filter_interpolation::NEAREST>(Dest, sx, sy, edge);
-      else rgba_sampler.sample<filter_interpolation::BILINEAR>(Dest, sx, sy, edge, alpha);
-   };
-
-   auto sample_float = [&](float *Dest, lookup_point Position) {
-      const auto [sx, sy] = sample_position(Position);
-      if (resolve_taps) return float_sampler.sample(Dest, sx, sy, resolver, nearest);
-      if (nearest) return float_sampler.sample<filter_interpolation::NEAREST>(Dest, sx, sy, edge);
-      return float_sampler.sample<filter_interpolation::BILINEAR>(Dest, sx, sy, edge);
-   };
-
-   auto render_rows = [&](int StartY, int EndY) {
-      for (int y = StartY; y < EndY; y++) {
-         auto row = data + std::ptrdiff_t(y) * stride;
-         for (int x = output.left; x < output.right; x++) {
-            const auto map_centre = mapped ? read_maps(x, y) : lookup_point{};
-            const double px = filter_pixel_centre(x), py = filter_pixel_centre(y);
-            const lookup_point centre = {
-               mapped_x ? map_centre.X * axes.ScaleX + axes.OffsetX : axes.IdentityX.apply(px, py),
-               mapped_y ? map_centre.Y * axes.ScaleY + axes.OffsetY : axes.IdentityY.apply(px, py)
+   // Select the common bilinear edge modes once per draw.  Keep the resolver and nearest paths together.
+   auto draw = [&]<FEM Edge, int Channels, bool General = false>() {
+      const bool point = General and nearest;
+      auto sample_position = [&](lookup_point Position) -> lookup_point {
+         if constexpr ((not General) and ((Edge IS FEM::REPEAT) or (Edge IS FEM::MIRROR))) {
+            // Most taps are already in the first period.
+            auto repeat = [](double Value) {
+               if ((Value >= 0) and (Value < 1)) return Value + 0.0;
+               if constexpr (Edge IS FEM::REPEAT) {
+                  if ((Value >= 1) and (Value < 2)) return Value - 1;
+                  if ((Value >= -1) and (Value < 0)) return (Value + 1 < 1) ? Value + 1 : 0;
+               }
+               return filter_wrap_normalised(Value, Edge);
             };
-            if ((not std::isfinite(centre.X)) or (not std::isfinite(centre.Y))) continue;
+            Position.X = repeat(Position.X);
+            Position.Y = repeat(Position.Y);
+         }
+         else if (General and wrap) {
+            Position.X = filter_wrap_normalised(Position.X, edge);
+            Position.Y = filter_wrap_normalised(Position.Y, edge);
+         }
+         return { lookup_snap(axes.SampleX.apply(Position.X, Position.Y)),
+            lookup_snap(axes.SampleY.apply(Position.X, Position.Y)) };
+      };
 
-            auto across = fixed_x, down = fixed_y;
-            if (mapped and (not nearest)) {
-               across = lookup_footprint_axis(
-                  derivative(read_maps(x - 1, y), map_centre, read_maps(x + 1, y), affine_x), axes);
-               down = lookup_footprint_axis(
-                  derivative(read_maps(x, y - 1), map_centre, read_maps(x, y + 1), affine_y), axes);
+      auto sample_rgba = [&](auto *Dest, lookup_point Position) {
+         const auto [sx, sy] = Position;
+         if constexpr (not General) {
+            rgba_sampler.sample<filter_interpolation::BILINEAR, Edge>(Dest, sx, sy, Edge, alpha);
+         }
+         else if (resolve_taps) rgba_sampler.sample(Dest, sx, sy, resolver, nearest, alpha);
+         else if (nearest) rgba_sampler.sample<filter_interpolation::NEAREST>(Dest, sx, sy, edge);
+         else rgba_sampler.sample<filter_interpolation::BILINEAR>(Dest, sx, sy, edge, alpha);
+      };
+
+      auto sample_float = [&](float *Dest, lookup_point Position) {
+         const auto [sx, sy] = Position;
+         if constexpr (not General) return float_sampler.bilinear<Edge, Channels>(Dest, sx, sy);
+         if (resolve_taps) return float_sampler.sample(Dest, sx, sy, resolver, nearest);
+         if (nearest) return float_sampler.sample<filter_interpolation::NEAREST>(Dest, sx, sy, edge);
+         return float_sampler.sample<filter_interpolation::BILINEAR>(Dest, sx, sy, edge);
+      };
+
+      auto render_rows = [&](int StartY, int EndY) {
+         for (int y = StartY; y < EndY; y++) {
+            auto row = data + std::ptrdiff_t(y) * stride;
+            const auto current = map_row(y);
+            const auto above = map_row(y - 1), below = map_row(y + 1);
+            auto read = [&](const lookup_map_row &Row, int X, int Y) {
+               if (direct and valid.hit_test(X, Y)) return Row.read(X);
+               return read_maps(X, Y);
+            };
+
+            // Advance the window even when the centre is invalid.  Border taps use the map's edge contract.
+            lookup_point left, map_centre, right;
+            if (mapped and (not point)) {
+               map_centre = read(current, output.left - 1, y);
+               right = read(current, output.left, y);
             }
 
-            auto visit_samples = [&](auto Sample) {
-               for (int j = 0; j < down.Samples; j++) {
-                  const double v = down.offset(j);
+            for (int x = output.left; x < output.right; x++) {
+               if (mapped and (not point)) {
+                  left = map_centre;
+                  map_centre = right;
+                  right = read(current, x + 1, y);
+               }
+               else if (mapped) map_centre = read(current, x, y);
+
+               const double px = filter_pixel_centre(x), py = filter_pixel_centre(y);
+               const lookup_point centre = {
+                  mapped_x ? map_centre.X * axes.ScaleX + axes.OffsetX : axes.IdentityX.apply(px, py),
+                  mapped_y ? map_centre.Y * axes.ScaleY + axes.OffsetY : axes.IdentityY.apply(px, py)
+               };
+               if ((not std::isfinite(centre.X)) or (not std::isfinite(centre.Y))) continue;
+
+               auto across = fixed_x, down = fixed_y;
+               if (mapped and (not point)) {
+                  across = lookup_footprint_axis(derivative(left, map_centre, right, affine_x), axes);
+                  down = lookup_footprint_axis(
+                     derivative(read(above, x, y - 1), map_centre, read(below, x, y + 1), affine_y), axes);
+               }
+
+               auto visit_samples = [&](auto Sample) {
+                  // Preserve the order of the two additions even at a period seam.  Reuse column offsets and
+                  // bypass wrapping for footprints wholly inside the first period.
+                  lookup_point columns[lookup_footprint_axis::MAX_SAMPLES];
                   for (int i = 0; i < across.Samples; i++) {
                      const double u = across.offset(i);
-                     Sample(lookup_point{ centre.X + u * across.Step.X + v * down.Step.X,
-                        centre.Y + u * across.Step.Y + v * down.Step.Y });
+                     columns[i] = { centre.X + u * across.Step.X, centre.Y + u * across.Step.Y };
                   }
-               }
-            };
-            const int count = across.Samples * down.Samples;
-            if (rgba) {
-               auto dest = row + std::ptrdiff_t(x) * 4;
-               if (count IS 1) sample_rgba(dest, centre);
-               else {
-                  double sum[4] = {}, coverage = 0;
-                  visit_samples([&](lookup_point Position) {
-                     double value[4];
-                     sample_rgba(value, Position);
-                     coverage += value[alpha];
-                     for (int c = 0; c < 4; c++) sum[c] += value[c] * value[alpha];
-                  });
-                  dest[alpha] = uint8_t(std::lrint(coverage / count));
-                  if (dest[alpha]) {
-                     for (int c = 0; c < 4; c++) {
-                        if (c != alpha) dest[c] = uint8_t(std::lrint(sum[c] / coverage));
+                  // In a Y-only lookup the same sample column is visited on every row of the footprint.
+                  if constexpr (not General) {
+                     if ((down.Samples > 1) and (down.Step.X IS 0) and (axes.SampleX.XY IS 0) and
+                         (axes.SampleY.XX IS 0)) {
+                        for (int i = 0; i < across.Samples; i++) {
+                           columns[i].X = sample_position({ columns[i].X, 0 }).X;
+                        }
+                        for (int j = 0; j < down.Samples; j++) {
+                           const double dy = down.offset(j) * down.Step.Y;
+                           for (int i = 0; i < across.Samples; i++) {
+                              const double sy = sample_position({ 0, columns[i].Y + dy }).Y;
+                              Sample(lookup_point{ columns[i].X, sy });
+                           }
+                        }
+                        return;
                      }
                   }
+                  bool inside = false;
+                  if constexpr (not General) {
+                     auto interior = [](double A, double B, double Delta) {
+                        const double reach = std::abs(Delta) * 0.5;
+                        return (std::min(A, B) - reach >= 0) and (std::max(A, B) + reach < 1);
+                     };
+                     const auto last = columns[across.Samples - 1];
+                     inside = (not wrap) or (interior(columns[0].X, last.X, down.Step.X) and
+                        interior(columns[0].Y, last.Y, down.Step.Y));
+                  }
+                  for (int j = 0; j < down.Samples; j++) {
+                     const double v = down.offset(j);
+                     const double dx = v * down.Step.X, dy = v * down.Step.Y;
+                     for (int i = 0; i < across.Samples; i++) {
+                        const lookup_point p = { columns[i].X + dx, columns[i].Y + dy };
+                        if (inside) {
+                           Sample(lookup_point{ lookup_snap(axes.SampleX.apply(p.X, p.Y)),
+                              lookup_snap(axes.SampleY.apply(p.X, p.Y)) });
+                        }
+                        else Sample(sample_position(p));
+                     }
+                  }
+               };
+               const int count = across.Samples * down.Samples;
+               if constexpr (Channels IS 4) {
+                  auto dest = row + std::ptrdiff_t(x) * 4;
+                  if (count IS 1) sample_rgba(dest, sample_position(centre));
+                  else {
+                     double sum[4] = {}, coverage = 0;
+                     visit_samples([&](lookup_point Position) {
+                        double value[4];
+                        sample_rgba(value, Position);
+                        coverage += value[alpha];
+                        for (int c = 0; c < 4; c++) sum[c] += value[c] * value[alpha];
+                     });
+                     dest[alpha] = filter_rgba_sampler::quantise<uint8_t>(coverage / count);
+                     if (dest[alpha]) {
+                        for (int c = 0; c < 4; c++) {
+                           if (c != alpha) dest[c] = filter_rgba_sampler::quantise<uint8_t>(sum[c] / coverage);
+                        }
+                     }
+                  }
+                  if (not dest[alpha]) std::fill_n(dest, 4, uint8_t(0));
                }
-               if (not dest[alpha]) std::fill_n(dest, 4, uint8_t(0));
-            }
-            else {
-               auto dest = (float *)row + std::ptrdiff_t(x) * components;
-               if (count IS 1) sample_float(dest, centre);
                else {
-                  double sum[2] = {};
-                  int valid_samples = 0;
-                  visit_samples([&](lookup_point Position) {
-                     float value[2];
-                     if (not sample_float(value, Position)) return;
-                     valid_samples++;
-                     for (int c = 0; c < components; c++) sum[c] += value[c];
-                  });
-                  if (valid_samples) {
-                     for (int c = 0; c < components; c++) dest[c] = float(sum[c] / valid_samples) + 0.0f;
+                  auto dest = (float *)row + std::ptrdiff_t(x) * Channels;
+                  if (count IS 1) sample_float(dest, sample_position(centre));
+                  else {
+                     double sum[2] = {};
+                     int valid_samples = 0;
+                     visit_samples([&](lookup_point Position) {
+                        float value[2];
+                        if (not sample_float(value, Position)) return;
+                        valid_samples++;
+                        for (int c = 0; c < Channels; c++) sum[c] += value[c];
+                     });
+                     if (valid_samples) {
+                        for (int c = 0; c < Channels; c++) dest[c] = float(sum[c] / valid_samples) + 0.0f;
+                     }
                   }
                }
             }
          }
-      }
+      };
+
+      const bool multiple = (fixed_x.Samples > 1) or (fixed_y.Samples > 1);
+      const auto cost = ((mapped and (not point)) or multiple) ? PROCEDURAL_PIXEL_COST : 1;
+      filter_rows(output.width(), output.top, output.bottom, render_rows, cost);
    };
 
-   // Keep small draws on the caller thread to avoid paying for a pool with little work per worker.
-
-   // The inputs are read-only and each block writes to distinct target rows.
-   filter_rows(output.width(), output.top, output.bottom, render_rows);
+   auto dispatch = [&]<int Channels>() {
+      if (nearest or resolve_taps) draw.operator()<FEM::TRANSPARENT, Channels, true>();
+      else if (edge IS FEM::REPEAT) draw.operator()<FEM::REPEAT, Channels>();
+      else if (edge IS FEM::MIRROR) draw.operator()<FEM::MIRROR, Channels>();
+      else if (edge IS FEM::CLAMP) draw.operator()<FEM::CLAMP, Channels>();
+      else draw.operator()<FEM::TRANSPARENT, Channels>();
+   };
+   if (rgba) dispatch.operator()<4>();
+   else if (components IS 2) dispatch.operator()<2>();
+   else dispatch.operator()<1>();
 
    if (rgba) {
       Self->Target->ColourSpace = source.Encoding;
@@ -539,7 +662,7 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
 -FIELD-
 Coordinates: Optional earlier filter result that supplies both lookup coordinates.
 
-A `VECTOR_F32` producer supplies the X and Y coordinates as its two components.  An `RGBA8` producer supplies them
+A `VECTOR_F32` producer supplies the X and Y coordinates as its two Channels.  An `RGBA8` producer supplies them
 through the channels selected by #XChannel and #YChannel, which limits the precision to 256 positions per axis.  This
 field cannot be set while #XMap or #YMap is bound, and returns `ERR::InvalidState` if attempted.  Set `NULL` to clear
 the binding.

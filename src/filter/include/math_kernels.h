@@ -197,6 +197,7 @@ MATH_INLINE int eval_simd(const inputs &In, double *Out, double *Y, int Count,
    const V zero = Ops::splat(0), one = Ops::splat(1);
    const V av = Ops::splat(In.A.Value), bv = Ops::splat(In.B.Value);
    const V cv = Ops::splat(In.C.Value), dv = Ops::splat(In.D.Value);
+   const bool varying_edges = Direct ? ((*Rows)[1] or (*Rows)[2]) : (In.B.Data or In.C.Data);
    int i = 0;
    for (; i + Ops::Width <= Count; i += Ops::Width) {
       V a, b, c;
@@ -244,13 +245,13 @@ MATH_INLINE int eval_simd(const inputs &In, double *Out, double *Y, int Count,
          case MTH::LERP:          v = Ops::add(a, Ops::mul(c, Ops::sub(b, a))); break;
          case MTH::CLAMP:
             v = Ops::min(c, Ops::max(b, a));
-            if (In.B.Data or In.C.Data) v = Ops::blend(v, Ops::splat(INVALID), Ops::lt(c, b));
+            if (varying_edges) v = Ops::blend(v, Ops::splat(INVALID), Ops::lt(c, b));
             break;
          case MTH::SMOOTHSTEP: {
             const V ratio = Ops::div(Ops::sub(a, b), Ops::sub(c, b));
             const V t = Ops::min(one, Ops::max(zero, ratio));
             v = Ops::mul(Ops::mul(t, t), Ops::sub(Ops::splat(3), Ops::add(t, t)));
-            if (In.B.Data or In.C.Data) v = Ops::blend(v, Ops::splat(INVALID), Ops::eq(b, c));
+            if (varying_edges) v = Ops::blend(v, Ops::splat(INVALID), Ops::eq(b, c));
             break;
          }
          case MTH::SELECT: v = Ops::blend(b, c, Ops::eq(a, zero)); break;
@@ -590,16 +591,18 @@ inline std::conditional_t<Rounded, kernel, row_kernel> select_row(MTH Op)
       else return Ops::template direct<Operator>;
    };
    switch (Op) {
-      case MTH::ADD:      return choose.template operator()<MTH::ADD>();
-      case MTH::SUBTRACT: return choose.template operator()<MTH::SUBTRACT>();
-      case MTH::MULTIPLY: return choose.template operator()<MTH::MULTIPLY>();
-      case MTH::DIVIDE:   return choose.template operator()<MTH::DIVIDE>();
-      case MTH::MIN:      return choose.template operator()<MTH::MIN>();
-      case MTH::MAX:      return choose.template operator()<MTH::MAX>();
-      case MTH::ABS:      return choose.template operator()<MTH::ABS>();
-      case MTH::FRACT:    return choose.template operator()<MTH::FRACT>();
-      case MTH::LERP:     return choose.template operator()<MTH::LERP>();
-      default:            return nullptr;
+      case MTH::ADD:        return choose.template operator()<MTH::ADD>();
+      case MTH::SUBTRACT:   return choose.template operator()<MTH::SUBTRACT>();
+      case MTH::MULTIPLY:   return choose.template operator()<MTH::MULTIPLY>();
+      case MTH::DIVIDE:     return choose.template operator()<MTH::DIVIDE>();
+      case MTH::MIN:        return choose.template operator()<MTH::MIN>();
+      case MTH::MAX:        return choose.template operator()<MTH::MAX>();
+      case MTH::ABS:        return choose.template operator()<MTH::ABS>();
+      case MTH::FRACT:      return choose.template operator()<MTH::FRACT>();
+      case MTH::LERP:       return choose.template operator()<MTH::LERP>();
+      case MTH::CLAMP:      return choose.template operator()<MTH::CLAMP>();
+      case MTH::SMOOTHSTEP: return choose.template operator()<MTH::SMOOTHSTEP>();
+      default:              return nullptr;
    }
 }
 
