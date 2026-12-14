@@ -233,7 +233,22 @@ void DriverFocusState(OBJECTID SurfaceID, bool State)
 
 void DriverButtonInput(int Buttons, bool State)
 {
-   if (auto pointer = gfx::AccessPointer()) {
+   if (auto pointer = (extPointer *)gfx::AccessPointer()) {
+#ifdef _WIN32
+      OBJECTID cancelled_source = 0;
+      int cancelled_item = 0;
+      if ((not State) and (Buttons & 0x0001)) {
+         // OLE takes capture during DoDragDrop().  check_native_export() supplies the final release.
+         if (pointer->NativeExport) Buttons &= ~0x0001;
+         else if ((Buttons & WIN_CAPTURE_LOST) and pointer->DragSourceID and
+                  (not pointer->NativeDrag) and (not pointer->DragDelivering)) {
+            // Clear the internal drag before the synthetic release can deliver a drop.
+            cancelled_source = pointer->DragSourceID;
+            cancelled_item = pointer->DragItem;
+            end_cursor_drag(pointer);
+         }
+      }
+#endif
       struct dcDeviceInput joy[5];
 
       int i = 0;
@@ -283,6 +298,10 @@ void DriverButtonInput(int Buttons, bool State)
          std::span<const int8_t>((const int8_t *)&joy, sizeof(struct dcDeviceInput) * i));
 
       ReleaseObject(pointer);
+#ifdef _WIN32
+      // The drag-end handler may start another session, so release the old buttons first.
+      if (cancelled_source) notify_drag_end(cancelled_source, cancelled_item, ERR::Cancelled);
+#endif
    }
 }
 
