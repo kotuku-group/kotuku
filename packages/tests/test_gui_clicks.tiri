@@ -1,0 +1,114 @@
+-- A captured release must clear the original press even when it cannot activate the target.
+
+   import 'gui/button'
+   include 'display', 'vector', 'document'
+
+-- The fixture only uses small non-negative integers, so the low word of each double in dcDeviceInput is zero.
+
+function putDouble(Input:array<byte>!, Offset:num!, Value:num!)
+   if Value is 0 then return end
+   local mantissa, exponent = math.frexp(Value)
+   local high = ((exponent + 1022) * 1048576) + ((mantissa * 2 - 1) * 1048576)
+   for i in {0 to 4} do
+      Input[Offset + 4 + i] = math.floor(high / (256 ** i)) % 256
+   end
+end
+
+function feed(Type:num!, X:num!, Y:num!, Flags:num)
+   local input = array<byte, 40>
+   putDouble(input, 0, X)
+   putDouble(input, 8, Y)
+   if Flags then
+      input[28] = Flags & 0xff
+      input[29] = Flags >> 8
+   end
+   input[32] = Type
+   check obj.find('SystemPointer').acDataFeed(nil, DATA_DEVICE_INPUT, input)
+   processing.sleep(0)
+end
+
+function fixture():<obj, obj>
+   local surface = obj.new('Surface', { x=0, y=0, width=320, height=160 })
+   local scene = surface.new('VectorScene', { surface=surface })
+   local root = scene.new('VectorViewport', { width='100%', height='100%' })
+   check surface.acShow()
+   obj.find('SystemPointer').surface = surface.id
+   return surface, root
+end
+
+-- Draw synchronously so the scene has recorded its input boundaries before the first movement.
+
+function draw(Surface:obj!, Root:obj!)
+   Root.scene.bitmap = Surface.buffer
+   check Root.scene.acDraw()
+   processing.sleep(0)
+end
+
+@Test function CancelledButtonRelease()
+   local surface <close>, root = fixture()
+   local pointer = obj.find('SystemPointer')
+   defer pointer.surface = 0 end
+   local hits = 0
+   local button = gui.button({ target=root, x=10, y=10, label='Press',
+      events={ activate=function() hits++ end } })
+   draw(surface, root)
+   feed(JET_ABS_XY, 21, 21)
+   feed(JET_ABS_XY, 20, 20)
+   feed(JET_LMB, 1, 0)
+   assert(button.clicked, 'The button must receive the press')
+   feed(JET_LMB, 0, 0, JTYPE_CANCELLED)
+   assert(not button.clicked and hits is 0, 'Losing capture clears the press without activating the button')
+
+   local other <close> = obj.new('Surface', { x=0, y=0, width=100, height=100 })
+   check other.acShow()
+   feed(JET_LMB, 1, 0)
+   assert(button.clicked, 'The button must accept another press after cancellation')
+   pointer.surface = other.id
+   feed(JET_ABS_XY, 21, 20)
+   feed(JET_LMB, 0, 0)
+   assert(not button.clicked and hits is 0, 'A nearby release on another surface must only clear the press')
+
+   pointer.surface = surface.id
+   feed(JET_ABS_XY, 20, 20)
+   feed(JET_LMB, 1, 0)
+   feed(JET_LMB, 0, 0)
+   assert(hits is 1, 'The next click must activate the button once')
+end
+
+@Test function CapturedLinkRelease()
+   local surface <close>, root = fixture()
+   local pointer = obj.find('SystemPointer')
+   defer pointer.surface = 0 end
+   local hits = 0
+   local doc = root.new('Document', { viewport=root, eventMask=DEF_LINK_ACTIVATED,
+      eventCallback=function() hits++ return ERR_Skip end })
+   check doc.acDataFeed(nil, DATA_XML,
+      '<body font-size="24"/><page><p><a href="test.rpl">Follow this link</a></p></page>')
+   draw(surface, root)
+
+   -- The other surface overlaps the link, so a coordinate check alone cannot reject this release.
+   local other <close> = obj.new('Surface', { x=0, y=0, width=100, height=100 })
+   check other.acShow()
+   feed(JET_ABS_XY, 31, 21)
+   feed(JET_ABS_XY, 30, 20)
+   feed(JET_LMB, 1, 0)
+   pointer.surface = other.id
+   feed(JET_ABS_XY, 31, 20)
+   feed(JET_LMB, 0, 0)
+   assert(hits is 0, 'Releasing over another surface must not follow the link')
+
+   pointer.surface = surface.id
+   feed(JET_ABS_XY, 30, 20)
+   feed(JET_LMB, 1, 0)
+   feed(JET_ABS_XY, 280, 120)
+   feed(JET_LMB, 0, 0)
+   assert(hits is 0, 'Releasing elsewhere on the same surface must not follow the link')
+
+   feed(JET_ABS_XY, 30, 20)
+   feed(JET_LMB, 1, 0)
+   feed(JET_LMB, 0, 0, JTYPE_CANCELLED)
+   assert(hits is 0, 'Losing capture over the link must not follow it')
+   feed(JET_LMB, 1, 0)
+   feed(JET_LMB, 0, 0)
+   assert(hits is 1, 'An ordinary click must still follow the link once')
+end

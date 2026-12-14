@@ -18,10 +18,14 @@ end
 
 -- Feed one dcDeviceInput record: { double Values[2]; int64 Timestamp; OBJECTID DeviceID; JTYPE Flags; JET Type }.
 
-function feed(Type:num!, Value0:num!, Value1:num!)
+function feed(Type:num!, Value0:num!, Value1:num!, Flags:num)
    local input = array<byte, 40>
    putDouble(input, 0, Value0)
    putDouble(input, 8, Value1)
+   if Flags then
+      input[28] = Flags & 0xff
+      input[29] = Flags >> 8
+   end
    input[32] = Type
    check obj.find('SystemPointer').acDataFeed(nil, DATA_DEVICE_INPUT, input)
    processing.sleep(0)
@@ -110,6 +114,32 @@ end
    beginDrag(surface, root, string.char(DATA_TEXT))
    feed(JET_LMB, 0, 0)
    assert(received is string.char(DATA_TEXT), 'Shorter sessions must not advertise stale bytes')
+end
+
+@Test function CancelledButtonRelease()
+   local surface <close>, scene, root = newScene()
+   root.dropTarget = 1
+   local hits = 0
+   root.subscribe('DragDrop', function() hits++ end)
+   local results = array<int>
+   local source <close> = obj.new('Clipboard', {
+      flags=CPF_DRAG_DROP,
+      dragEndHandler=function(Clipboard, Item, Result) results.push(Result) end
+   })
+   local pointer = obj.find('SystemPointer')
+   beginDrag(surface, source, string.char(DATA_TEXT))
+   feed(JET_RMB, 1, 0)
+   feed(JET_RMB, 0, 0, JTYPE_CANCELLED)
+   assert(pointer.dragSource?.id is source.id and #results is 0, 'Cancelling a secondary button must preserve the drag')
+
+   feed(JET_LMB, 0, 0, JTYPE_CANCELLED)
+   assert(hits is 0, 'A cancelled primary release must not deliver a drop')
+   assert(pointer.dragSource is nil and scene.dropTarget is nil, 'Cancellation must clear the drag and its target')
+   assert(#results is 1 and results[0] is ERR_Cancelled, 'The source must receive one cancellation')
+
+   beginDrag(surface, source, string.char(DATA_TEXT))
+   feed(JET_LMB, 0, 0)
+   assert(hits is 1 and #results is 2 and results[1] is ERR_Okay, 'The next ordinary drag must deliver one drop')
 end
 
 @Test function CancellationAndSourceDestruction()

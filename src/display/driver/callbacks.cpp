@@ -234,7 +234,9 @@ void DriverFocusState(OBJECTID SurfaceID, bool State)
 void DriverButtonInput(int Buttons, bool State)
 {
    if (auto pointer = (extPointer *)gfx::AccessPointer()) {
+      auto flags = (Buttons & 0x4000) ? JTYPE::SECONDARY : JTYPE::NIL;
 #ifdef _WIN32
+      if ((not State) and (Buttons & WIN_CAPTURE_LOST)) flags |= JTYPE::CANCELLED;
       OBJECTID cancelled_source = 0;
       int cancelled_item = 0;
       if ((not State) and (Buttons & 0x0001)) {
@@ -249,46 +251,15 @@ void DriverButtonInput(int Buttons, bool State)
          }
       }
 #endif
-      struct dcDeviceInput joy[5];
+      struct dcDeviceInput joy[5] = {};
 
       int i = 0;
       int64_t timestamp = PreciseTime();
 
-      if (Buttons & 0x0001) {
-         joy[i].Type  = JET::BUTTON_1;
-         joy[i].Flags = (Buttons & 0x4000) ? JTYPE::SECONDARY : JTYPE::NIL;
-         joy[i].Values[0] = State;
-         joy[i].Timestamp = timestamp;
-         i++;
-      }
-
-      if (Buttons & 0x0002) {
-         joy[i].Type  = JET::BUTTON_2;
-         joy[i].Flags = (Buttons & 0x4000) ? JTYPE::SECONDARY : JTYPE::NIL;
-         joy[i].Values[0] = State;
-         joy[i].Timestamp = timestamp;
-         i++;
-      }
-
-      if (Buttons & 0x0004) {
-         joy[i].Type  = JET::BUTTON_3;
-         joy[i].Flags = (Buttons & 0x4000) ? JTYPE::SECONDARY : JTYPE::NIL;
-         joy[i].Values[0] = State;
-         joy[i].Timestamp = timestamp;
-         i++;
-      }
-
-      if (Buttons & 0x0008) {
-         joy[i].Type  = JET::BUTTON_4;
-         joy[i].Flags = (Buttons & 0x4000) ? JTYPE::SECONDARY : JTYPE::NIL;
-         joy[i].Values[0] = State;
-         joy[i].Timestamp = timestamp;
-         i++;
-      }
-
-      if (Buttons & 0x0010) {
-         joy[i].Type  = JET::BUTTON_5;
-         joy[i].Flags = (Buttons & 0x4000) ? JTYPE::SECONDARY : JTYPE::NIL;
+      for (int button=0; button < std::ssize(joy); button++) {
+         if (not (Buttons & (1 << button))) continue;
+         joy[i].Type  = JET(int(JET::BUTTON_1) + button);
+         joy[i].Flags = flags;
          joy[i].Values[0] = State;
          joy[i].Timestamp = timestamp;
          i++;

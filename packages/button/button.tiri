@@ -407,7 +407,8 @@ gui.button = function(Options)
                   end
                elseif &clicked then
                   &clicked = false
-                  if (math.abs(Msg.x - &clickX) < 4) and (math.abs(Msg.y - &clickY) < 4) then
+                  if (Msg.overID is Viewport.id) and
+                     (math.abs(Msg.x - &clickX) < 4) and (math.abs(Msg.y - &clickY) < 4) then
                      &events.activate?(&&)
                   end
                end

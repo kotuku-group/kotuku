@@ -176,6 +176,18 @@ static ERR POINTER_DataFeed(extPointer *Self, struct acDataFeed *Args)
 
 //********************************************************************************************************************
 
+static void cancel_cursor_drag(extPointer *Self)
+{
+   if (not Self->DragSourceID) return;
+
+   const auto source_id = Self->DragSourceID;
+   const auto item = Self->DragItem;
+   end_cursor_drag(Self);
+   notify_drag_end(source_id, item, ERR::Cancelled);
+}
+
+//********************************************************************************************************************
+
 static void process_ptr_button(extPointer *Self, struct dcDeviceInput *Input)
 {
    kt::Log log(__FUNCTION__);
@@ -219,6 +231,12 @@ static void process_ptr_button(extPointer *Self, struct dcDeviceInput *Input)
       // The surface immediately below the pointer does not receive any information about the release.
 
       log.trace("Button %d released.", bi);
+
+      // A cancelled press cannot complete a double-click or start the next one.
+      if ((uiflags & JTYPE::CANCELLED) != JTYPE::NIL) {
+         Self->ButtonClicks[bi].DblClick = false;
+         Self->ButtonClicks[bi].LastClickTime = 0;
+      }
 
       // Restore the cursor to its default state if cursor release flags have been met
 
@@ -307,6 +325,11 @@ static void process_ptr_button(extPointer *Self, struct dcDeviceInput *Input)
 
    const bool drag_release = (Self->DragSourceID) and (bi IS 0) and (userinput.Value <= 0) and
       (not Self->DragDelivering) and (not Self->NativeDrag);
+
+   if (drag_release and ((uiflags & JTYPE::CANCELLED) != JTYPE::NIL)) {
+      cancel_cursor_drag(Self);
+      return;
+   }
 
 #ifndef _WIN32
    // A release over another application ends an exported drag in the driver.
@@ -650,12 +673,7 @@ static ERR POINTER_Deactivate(extPointer *Self)
 {
    const auto pending = Self->PendingDrops;
    for (auto id : pending) FreeObject(id);
-   if (Self->DragSourceID) {
-      const auto source_id = Self->DragSourceID;
-      const auto item = Self->DragItem;
-      end_cursor_drag(Self);
-      notify_drag_end(source_id, item, ERR::Cancelled);
-   }
+   cancel_cursor_drag(Self);
    return ERR::Okay;
 }
 

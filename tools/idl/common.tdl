@@ -174,7 +174,8 @@ flags("JTYPE", { comment="JTYPE flags are used to categorise input types", modul
     "REPEATED: Input is a repeated entry (i.e. user is holding down a button and a repetition timer is being triggered)",
     "DRAG_ITEM: This special flag is set by the input system if the pointer is click-dragging an object at the time of the event",
     "TOUCH: Contact input from a touch device; the Value field carries the contact ID",
-    "ALT: Alternative behaviour - the event was translated from its native form, e.g. by holding down a key")
+    "ALT: Alternative behaviour - the event was translated from its native form, e.g. by holding down a key",
+    "CANCELLED: A button release that clears a held press without activating its target")
 
 enums("JET", { type="int", start=1, comment="JET constants are documented in GetInputEvent()", module="Core" },
     "BUTTON_1|LMB: Left mouse button; XBox A button, PS square button.  Value is pressure sensitive, ranging between 0 - 1.0 (0 is released, 1.0 is fully depressed)",
