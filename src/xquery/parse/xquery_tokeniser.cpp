@@ -915,7 +915,10 @@ XPathToken XPathTokeniser::scan_operator()
    auto single_char = input.substr(position, 1);
    switch (ch) {
       case '/': position++; return XPathToken(XPathTokenType::SLASH, single_char, start, 1);
-      case '.': position++; return XPathToken(XPathTokenType::DOT, single_char, start, 1);
+      case '.':
+         if (is_digit(peek(1))) return scan_number();
+         position++;
+         return XPathToken(XPathTokenType::DOT, single_char, start, 1);
       case '*': position++; return XPathToken(XPathTokenType::WILDCARD, single_char, start, 1);
       case '[': position++; return XPathToken(XPathTokenType::LBRACKET, single_char, start, 1);
       case ']': position++; return XPathToken(XPathTokenType::RBRACKET, single_char, start, 1);

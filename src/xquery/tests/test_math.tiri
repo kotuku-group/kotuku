@@ -31,6 +31,15 @@ end
 -----------------------------------------------------------------------------------------------------------------------
 -- Constant and trigonometric behaviour
 
+@Test function LeadingDecimalLiterals()
+   local cases = { ['.25'] = 0.25, ['1 + .25'] = 1.25, ['abs(.25)'] = 0.25, ['-.25'] = -0.25 }
+   for expression, expected in pairs(cases) do
+      local query <close>, err = executeMath(expression)
+      assert(err is ERR_Okay, describeError(query, err))
+      assert(tonumber(query.resultString) is expected, f'Expected {expression} to evaluate to {expected}')
+   end
+end
+
 @Test function MathPiConstant()
    local xq, err = executeMath('math:pi()')
    assert(err is ERR_Okay, 'math:pi() should evaluate successfully: ' .. describeError(xq, err))
