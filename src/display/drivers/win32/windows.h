@@ -111,6 +111,8 @@ extern void MsgTimer(void);
 extern void MsgWindowClose(int SurfaceID);
 extern void MsgWindowDestroyed(int SurfaceID);
 
+constexpr int WIN_CAPTURE_LOST = 0x2000; // ButtonInput release caused by loss of capture
+
 constexpr int AXIS_VERTICAL   = 1;
 constexpr int AXIS_HORIZONTAL = 2;
 constexpr int AXIS_BOTH       = 3;

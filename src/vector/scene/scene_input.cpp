@@ -430,9 +430,12 @@ ERR scene_input_events(const InputEvent *Events, int Handle)
          if (input->Flags IS JTYPE::DRAG_ITEM) continue;
       }
 
-      if ((input->OverID != Self->SurfaceID) and ((input->Flags & JTYPE::CROSSING) IS JTYPE::NIL)) {
-         // Activity occurring on another surface may be reported to us in circumstances where our surface is modal.
-         continue;
+      const bool outside = input->OverID != Self->SurfaceID;
+      if (outside and ((input->Flags & JTYPE::CROSSING) IS JTYPE::NIL)) {
+         // Ignore activity on other surfaces (e.g. during modal input), except for the release sent back to the
+         // original press recipient.  OverID can also be zero when the pointer leaves all application windows.
+         if ((not Self->ButtonLock) or (input->RecipientID != Self->SurfaceID) or (input->Type != JET::LMB) or
+             (input->Value != 0) or ((input->Flags & JTYPE::REPEATED) != JTYPE::NIL)) continue;
       }
 
       // Wheel input and the ignored surface-enter event do not change pointer focus, capture, or cursor selection.
@@ -481,7 +484,8 @@ ERR scene_input_events(const InputEvent *Events, int Handle)
          OBJECTID target = Self->ButtonLock ? Self->ButtonLock : Self->ActiveVector;
          OBJECTID over = Self->ActiveVector;
          bool check_hit = false;
-         if (Self->ButtonLock) {
+         if (outside) over = 0;
+         else if (Self->ButtonLock) {
             kt::ScopedObjectLock<extVector> captured(target);
             check_hit = captured.granted() and (captured->pointer_events() != VPE::AUTO);
          }
@@ -508,7 +512,7 @@ ERR scene_input_events(const InputEvent *Events, int Handle)
                event.X      = Self->ActiveVectorX;
                event.Y      = Self->ActiveVectorY;
 
-               if ((lk_vector->pointer_events() != VPE::AUTO) and (target != Self->ActiveVector)) {
+               if (outside or ((lk_vector->pointer_events() != VPE::AUTO) and (target != Self->ActiveVector))) {
                   auto local = (~lk_vector->Transform).transform({ input->X, input->Y });
                   event.X = local.x;
                   event.Y = local.y;
@@ -520,7 +524,7 @@ ERR scene_input_events(const InputEvent *Events, int Handle)
             // Hit testing after a release is skipped if a nested call has processed newer pointer input, because
             // input->X,Y no longer reflects the pointer position.
 
-            if ((not Self->ButtonLock) and (Self->InputGeneration IS generation)) {
+            if ((not outside) and (not Self->ButtonLock) and (Self->InputGeneration IS generation)) {
                // If the button has been released then we need to compute the correct cursor and check if
                // an enter event is required.  This code has been pulled from the JTYPE::MOVEMENT handler
                // and reduced appropriately.

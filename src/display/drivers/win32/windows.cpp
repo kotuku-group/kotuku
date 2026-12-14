@@ -40,6 +40,7 @@ struct winextra {
    int key;          // 4
    int interactive;  // 8
    int borderless;   // 12
+   int buttons;      // 16
 };
 
 #if defined(_MSC_VER)
@@ -54,6 +55,7 @@ typedef long long int64_t;
 #define WE_KEY         4
 #define WE_INTERACTIVE 8
 #define WE_BORDERLESS  12
+#define WE_BUTTONS     16
 
 #define WNS_PLUGIN 0x00000001
 
@@ -982,19 +984,27 @@ static void HandleButtonPress(HWND window, int button)
 
    SetFocus(window);
 
-   SetCapture(window);
+   // Capturing the same window again can send WM_CAPTURECHANGED during a second button press.
+   if (GetCapture() != window) SetCapture(window);
 
-   // Send a Kotuku message
-
+   SetWindowLong(window, WE_BUTTONS, GetWindowLong(window, WE_BUTTONS) | (button & ~WIN_DBL));
    MsgButtonPress(button, 1);
 }
 
 //********************************************************************************************************************
 
-static void HandleButtonRelease(HWND Window, int Button, WPARAM Keys)
+static void HandleButtonRelease(HWND Window, int Button)
 {
-   UpdateCursorPosition(Window, 0, 0, false);
-   if (not (Keys & (MK_LBUTTON|MK_RBUTTON|MK_MBUTTON|MK_XBUTTON1|MK_XBUTTON2))) ReleaseCapture();
+   if (GetCapture() IS Window) UpdateCursorPosition(Window, 0, 0, false);
+
+   // ReleaseCapture() sends WM_CAPTURECHANGED synchronously.  Remove the released button first so that only
+   // outstanding presses receive a synthetic release if capture is lost.
+
+   auto buttons = GetWindowLong(Window, WE_BUTTONS);
+   if (not (buttons & Button)) return;
+   buttons &= ~Button;
+   SetWindowLong(Window, WE_BUTTONS, buttons);
+   if ((not buttons) and (GetCapture() IS Window)) ReleaseCapture();
    MsgButtonPress(Button, 0);
 }
 
@@ -1384,9 +1394,9 @@ static LRESULT CALLBACK WindowProcedure(HWND window, UINT msgcode, WPARAM wParam
       case WM_LBUTTONDBLCLK: HandleButtonPress(window, WIN_DBL|WIN_LMB); return 0;
       case WM_RBUTTONDBLCLK: HandleButtonPress(window, WIN_DBL|WIN_RMB); return 0;
       case WM_MBUTTONDBLCLK: HandleButtonPress(window, WIN_DBL|WIN_MMB); return 0;
-      case WM_LBUTTONUP:     HandleButtonRelease(window, WIN_LMB, wParam); return 0;
-      case WM_RBUTTONUP:     HandleButtonRelease(window, WIN_RMB, wParam); return 0;
-      case WM_MBUTTONUP:     HandleButtonRelease(window, WIN_MMB, wParam); return 0;
+      case WM_LBUTTONUP:     HandleButtonRelease(window, WIN_LMB); return 0;
+      case WM_RBUTTONUP:     HandleButtonRelease(window, WIN_RMB); return 0;
+      case WM_MBUTTONUP:     HandleButtonRelease(window, WIN_MMB); return 0;
 
       case WM_XBUTTONDOWN:
          if (auto button = WinXButtonFlag(wParam)) {
@@ -1397,7 +1407,7 @@ static LRESULT CALLBACK WindowProcedure(HWND window, UINT msgcode, WPARAM wParam
 
       case WM_XBUTTONUP:
          if (auto button = WinXButtonFlag(wParam)) {
-            HandleButtonRelease(window, button, wParam);
+            HandleButtonRelease(window, button);
             return TRUE;
          }
          else return DefWindowProc(window, msgcode, wParam, lParam);
@@ -1457,9 +1467,12 @@ static LRESULT CALLBACK WindowProcedure(HWND window, UINT msgcode, WPARAM wParam
          }
          break;
 
-      //case WM_CAPTURECHANGED:
-         // Sent to the window that is losing the mouse capture, refers to the window gaining the capture.
-         // return 0;
+      case WM_CAPTURECHANGED:
+         if (auto buttons = GetWindowLong(window, WE_BUTTONS)) {
+            SetWindowLong(window, WE_BUTTONS, 0);
+            MsgButtonPress(buttons | WIN_CAPTURE_LOST, 0);
+         }
+         return 0;
 
       case WM_CLOSE: MsgWindowClose(winLookupSurfaceID(window));
                      return 0;

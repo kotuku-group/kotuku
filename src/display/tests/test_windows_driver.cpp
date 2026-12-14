@@ -121,6 +121,7 @@ struct PointerInput {
    OBJECTID Surface = 0;
    OBJECTID ReleasedOver = 0;
    int Releases = 0;
+   int ReleasedButtons = 0;
 };
 
 static PointerInput glPointerInput;
@@ -132,6 +133,7 @@ static void test_captured_pointer(DisplayDriver *Driver, int &Failures)
       .Version = DISPLAY_DRIVER_INTERFACE_VERSION,
       .Movement = [](OBJECTID SurfaceID, double, double, bool) { glPointerInput.Surface = SurfaceID; },
       .ButtonInput = [](int Buttons, bool Pressed) {
+         if (not Pressed) glPointerInput.ReleasedButtons |= Buttons;
          if ((Buttons & 0x0001) and (not Pressed)) { // The driver callback's primary-button bit.
             glPointerInput.ReleasedOver = glPointerInput.Surface;
             glPointerInput.Releases++;
@@ -193,6 +195,18 @@ static void test_captured_pointer(DisplayDriver *Driver, int &Failures)
          SendMessage(source.Window, WM_LBUTTONUP, 0, 0);
          Failures += expect(glPointerInput.Releases IS 2 and glPointerInput.ReleasedOver IS 0,
             "Releasing outside registered windows has no internal destination");
+
+         // Another window can take capture before the source sees any button-up messages.
+
+         glPointerInput.ReleasedButtons = 0;
+         SendMessage(source.Window, WM_LBUTTONDBLCLK, MK_LBUTTON, 0);
+         SendMessage(source.Window, WM_MBUTTONDOWN, MK_LBUTTON | MK_MBUTTON, 0);
+         SetCapture(target.Window);
+         Failures += expect(glPointerInput.Releases IS 3 and glPointerInput.ReleasedButtons IS (0x2000 | 0x0005),
+            "Capture loss marks the primary and middle releases as cancelled without double-click flags");
+         SendMessage(source.Window, WM_LBUTTONUP, 0, 0);
+         Failures += expect(glPointerInput.Releases IS 3 and GetCapture() IS target.Window,
+            "A late release must not duplicate the release or take capture away from its new owner");
       }
       ReleaseCapture();
    }

@@ -175,7 +175,43 @@ static void native_drop_tests(std::string_view Options, int &Passed, int &Total)
    gfx::SetModalSurface(0);
    auto callback = C_FUNCTION(native_drop_notify, &state);
    SubscribeAction(*first, AC::DragDrop, callback);
-#ifndef _WIN32
+#ifdef _WIN32
+   {
+      ERR result = ERR::Okay;
+      auto drag_end = +[](objClipboard *, int, ERR Result, APTR Meta) { *(ERR *)Meta = Result; };
+      objClipboard::create source = { };
+      check(source.ok(), "Create the internal drag source");
+      if (not source.ok()) return;
+      source->setDragEndHandler(C_FUNCTION(drag_end, &result));
+      native_test_movement(first->UID, 25, 40);
+      auto pointer = (extPointer *)gfx::AccessPointer();
+      check(pointer != nullptr, "Access the pointer for capture loss");
+      if (not pointer) return;
+      auto release_pointer = kt::Defer([&]() { ReleaseObject(pointer); });
+      const char type = char(DATA::TEXT);
+      const std::string_view types(&type, 1);
+
+      display::DriverButtonInput(0x0001, true);
+      check(gfx::StartCursorDrag(source->UID, 1, types, 0) IS ERR::Okay, "Start an internal drag over a drop target");
+      display::DriverButtonInput(WIN_CAPTURE_LOST | 0x0001, false);
+      check((not pointer->DragSourceID) and (not pointer->ButtonClicks[0].LastClicked),
+         "Capture loss clears the drag and held button");
+      check((result IS ERR::Cancelled) and (not state.Calls), "Capture loss cancels the drag without a drop");
+
+      state.Calls = 0;
+      display::DriverButtonInput(0x0005, true);
+      check(gfx::StartCursorDrag(source->UID, 2, types, 0) IS ERR::Okay, "Start a second drag for OLE export");
+      pointer->NativeExport = true;
+      display::DriverButtonInput(WIN_CAPTURE_LOST | 0x0005, false);
+      check((pointer->DragSourceID IS source->UID) and (not state.Calls), "OLE taking capture preserves the drag");
+      check((pointer->ButtonClicks[0].LastClicked IS first->UID) and (not pointer->ButtonClicks[2].LastClicked),
+         "Only the primary release is deferred during OLE export");
+      pointer->NativeExport = false;
+      display::DriverButtonInput(0x0001, false);
+      check((result IS ERR::Okay) and (state.Calls IS 1), "The final OLE release delivers one internal drop");
+      state.Calls = 0;
+   }
+#else
    {
       native_test_movement(first->UID, 25, 40);
       display::DriverButtonInput(0x0001, true);
