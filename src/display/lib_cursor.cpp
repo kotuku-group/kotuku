@@ -629,8 +629,8 @@ Source after the handoff.  Only copies are offered.  File paths must resolve to 
 volumes are omitted, and folders are offered without a trailing separator.  If the pointer returns to one of the
 application's windows, the original Source, `Item` and `Datatypes` are used again, and a drop there is delivered as
 usual.  A drop accepted by a native recipient ends the operation with `ERR::Okay`; refusal, a release where nothing
-accepts the drop, and cancellation with Escape end it with `ERR::Cancelled`.  The preview `Surface` is hidden while the
-pointer is over other applications.
+accepts the drop, and cancellation with Escape end it with `ERR::Cancelled`.  On Windows and X11 a top-level preview
+`Surface` follows the pointer over other applications.  Child previews and Wayland previews are hidden there.
 
 On X11 and Wayland, the operation ends as soon as the button is released over another application, so a new drag can
 start immediately.  The result is reported when the recipient confirms the drop, or after ten seconds without a

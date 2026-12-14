@@ -1,7 +1,19 @@
 // Exercise the actual OLE adapter with a movable Unicode HDROP offer and no changes to the system clipboard.
 #include "../win32/clipboard.c"
-#include "../win32/drag_source.c"
 #include <wchar.h>
+
+// Only the drag source under test uses simulated coordinates.  The desktop helpers save and restore the real cursor.
+static POINT glPreviewCursor = { -40, 80 };
+
+static BOOL test_cursor_position(POINT *Point)
+{
+   *Point = glPreviewCursor;
+   return TRUE;
+}
+
+#define GetCursorPos test_cursor_position
+#include "../win32/drag_source.c"
+#undef GetCursorPos
 
 static HWND glWindow;
 static int glFailures, glAccept = 1, glDrops, glX, glY;
@@ -422,8 +434,13 @@ int winDragDropFromHost_Drop(int Surface, int X, int Y, const char *Types)
 
 // Export callbacks normally implemented by the display module.
 
-static int glExportActive = 1, glExportAccept = 1, glExportOvers, glExportDrops, glExportLeaves;
+static int glExportActive = 1, glExportAccept = 1, glExportOvers, glExportDrops, glExportLeaves, glPreviewMoves;
 int winDragExport_Active(void) { return glExportActive; }
+void winDragExport_MovePreview(int X, int Y)
+{
+   expect((X IS glPreviewCursor.x) AND (Y IS glPreviewCursor.y), "The preview must receive screen coordinates");
+   glPreviewMoves++;
+}
 int winDragExport_Over(int Surface, int X, int Y)
 {
    expect(Surface IS 123, "An exported drag must resolve our own destination window");
@@ -572,14 +589,23 @@ static void test_export(POINTL Point)
 
    if ((source = create_export_source())) {
       expect(source->lpVtbl->QueryContinueDrag(source, TRUE, MK_LBUTTON) IS DRAGDROP_S_CANCEL, "Escape must cancel");
+      expect(!glPreviewMoves, "Escape must not update the preview");
       expect(source->lpVtbl->QueryContinueDrag(source, FALSE, MK_LBUTTON) IS S_OK, "A held button must continue");
+      expect(glPreviewMoves IS 1, "The preview must follow the pointer even without a drop target");
+      expect(source->lpVtbl->GiveFeedback(source, DROPEFFECT_COPY) IS DRAGDROP_S_USEDEFAULTCURSORS,
+         "Default cursors must be used");
+      expect(glPreviewMoves IS 1, "Feedback at the same position must not move the preview twice");
+      glPreviewCursor.x++;
+      source->lpVtbl->GiveFeedback(source, DROPEFFECT_COPY);
+      expect(glPreviewMoves IS 2, "Feedback at a new position must move the preview");
+
+      glPreviewCursor.y++;
       expect(source->lpVtbl->QueryContinueDrag(source, FALSE, 0) IS DRAGDROP_S_DROP, "Release must drop");
       glExportActive = 0;
       expect(source->lpVtbl->QueryContinueDrag(source, FALSE, MK_LBUTTON) IS DRAGDROP_S_CANCEL,
          "An ended internal session must cancel the native drag");
+      expect(glPreviewMoves IS 2, "Release and cancellation must stop preview movement");
       glExportActive = 1;
-      expect(source->lpVtbl->GiveFeedback(source, DROPEFFECT_COPY) IS DRAGDROP_S_USEDEFAULTCURSORS,
-         "Default cursors must be used");
       source->lpVtbl->Release(source);
    }
    else expect(0, "The drop source must be created");

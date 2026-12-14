@@ -205,15 +205,30 @@ static void native_drop_tests(std::string_view Options, int &Passed, int &Total)
       }
 
       state.Calls = 0;
+      objSurface::create preview = { fl::Width(32), fl::Height(32),
+         fl::Flags(RNF::COMPOSITE|RNF::NO_FOCUS|RNF::STICK_TO_FRONT) };
+      check(preview.ok(), "Create a top-level drag preview");
+      if (not preview.ok()) return;
       display::DriverButtonInput(0x0005, true);
-      check(gfx::StartCursorDrag(source->UID, 2, types, 0) IS ERR::Okay, "Start a second drag for OLE export");
+      check(gfx::StartCursorDrag(source->UID, 2, types, preview->UID) IS ERR::Okay, "Start a drag with a preview");
       pointer->NativeExport = true;
       display::DriverButtonInput(WIN_CAPTURE_LOST | 0x0005, false);
       check((pointer->DragSourceID IS source->UID) and (not state.Calls), "OLE taking capture preserves the drag");
       check((pointer->ButtonClicks[0].LastClicked IS first->UID) and (not pointer->ButtonClicks[2].LastClicked),
          "Only the primary release is deferred during OLE export");
+
+      winDragExport_Leave(550, 250);
+      check(preview->visible(), "Leaving our windows keeps the top-level preview visible");
+      winDragExport_MovePreview(600, 300);
+      int x = 0, y = 0;
+      gfx::GetSurfaceCoords(preview->UID, nullptr, nullptr, &x, &y, nullptr, nullptr);
+      check(preview->visible() and (x IS 600 + DRAG_XOFFSET) and (y IS 300 + DRAG_YOFFSET),
+         "The preview follows OLE movement outside our windows at the original offset");
+      native_test_movement(first->UID, 25, 40);
+      check(preview->visible(), "The preview remains visible on return");
       pointer->NativeExport = false;
       display::DriverButtonInput(0x0001, false);
+      check(preview->invisible(), "The release hides the preview");
       check((result IS ERR::Okay) and (state.Calls IS 1), "The final OLE release delivers one internal drop");
       state.Calls = 0;
    }

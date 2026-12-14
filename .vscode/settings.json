@@ -83,13 +83,13 @@
     "xutility": "cpp"
   },
   "C_Cpp.intelliSenseEngine": "default",
-  "C_Cpp.errorSquiggles": "enabled",
+  "C_Cpp.errorSquiggles": "disabled",
   "C_Cpp.autocomplete": "default",
   "C_Cpp.suggestSnippets": true,
   "C_Cpp.enhancedColorization": "enabled",
   "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
   "C_Cpp.default.compileCommands": "${workspaceFolder}/build/agents/compile_commands.json",
-  "cmake.configureOnOpen": true,
+  "cmake.configureOnOpen": false,
   "cmake.buildDirectory": "${workspaceFolder}/build/agents",
   "workbench.editor.enablePreview": false
 }

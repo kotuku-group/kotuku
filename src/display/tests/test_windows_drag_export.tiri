@@ -41,7 +41,8 @@ function sourceSession(Datatype:num!, Receipt:str!):table
    session.input = input.subscribe(JTYPE_BUTTON, nil, 0, function(Handler, Msg)
       if Msg.type is JET_BUTTON_1 and Msg.value > 0 and not session.started then
          session.started = true
-         session.startError = mGfx.StartCursorDrag(session.clipboard.id, 7, string.char(Datatype), 0)
+         session.startError = mGfx.StartCursorDrag(session.clipboard.id, 7, string.char(Datatype),
+            session.preview?.id ?? 0)
       end
    end)
    session.window.show()
@@ -57,6 +58,7 @@ end
 function closeSession(Session:table!)
    Session.input?.unsubscribe()
    Session.clipboard?.free()
+   Session.preview?.free()
    Session.window.surface?.free()
 end
 
@@ -96,10 +98,21 @@ end
    local path = glBase .. 'src/export & 三😀.txt'
    local session = sourceSession(DATA_FILE, f'<receipt id="7"><file path="{path.escXML()}"/></receipt>')
    defer closeSession(session) end
+   session.preview = obj.new('Surface', {
+      parent=0, presence=SPT_NONE, width=32, height=32, flags=RNF_COMPOSITE | RNF_NO_FOCUS | RNF_STICK_TO_FRONT
+   })
+   check session.preview.buffer.mtDrawRectangle(0, 0, 32, 32, 0xff4080ff, BAF_FILL)
+   local moves = 0
+   session.preview.subscribe('redimension', function(Preview:obj!)
+      -- The source receives its first request when the pointer leaves the window for the native recipient.
+      if session.requests > 0 and (Preview.flags has RNF_VISIBLE) then moves++ end
+   end)
    local _, native = check mSys.ResolvePath(path, 0)
    assert(runTarget(session, array<str> { 'drop', 'file:' .. native }) is 0,
       'The native recipient must receive exactly the exported Unicode path')
    assert(session.requests is 1, 'The payload must be requested from the source once, at the handoff')
+   assert(moves > 1, 'The visible preview must keep moving during the native drag')
+   assert(not (session.preview.flags has RNF_VISIBLE), 'The native drop must hide the preview')
    assertEnded(session, ERR_Okay, 'An accepted native copy')
 end
 
