@@ -1292,6 +1292,7 @@ void filter_weave_unit_tests(int &, int &);
 void filter_percentile_unit_tests(int &, int &);
 void filter_channel_unit_tests(int &, int &);
 void filter_grade_unit_tests(int &, int &);
+void filter_math_unit_tests(int &, int &);
 void filter_symmetry_unit_tests(int &, int &);
 void filter_cache_unit_tests(int &, int &);
 void filter_curve_unit_tests(int &, int &);

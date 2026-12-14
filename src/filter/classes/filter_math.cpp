@@ -74,6 +74,8 @@ within the output format is handled by #DomainPolicy.  Only pixels within the pr
 
 *********************************************************************************************************************/
 
+#include "math_kernels.h"
+
 static int math_operator_arity(MTH Operator)
 {
    switch (Operator) {
@@ -254,16 +256,34 @@ static const std::array<double, 256> & math_decode_table(bool Linear)
 }
 
 //********************************************************************************************************************
-// A resolved operand: either a surface view or a constant.  RGBA8 views are straight-alpha sRGB.
+// Constant operands and surface offsets are resolved once per draw.  Each worker binds its own strip storage.
+
+struct resolved_constant {
+   std::array<double, 4> Values;
+   double Alpha;
+};
+
+static resolved_constant resolve_math_constant(math_read Mode, const std::array<double, 4> &V, int Count)
+{
+   resolved_constant result = { { V[0] }, (Count IS 4) ? V[3] : 1.0 };
+   if (Mode IS math_read::RGBA) {
+      if (Count IS 1) result.Values.fill(V[0]);
+      else result.Values = { V[0], V[1], V[2], result.Alpha };
+   }
+   else if (Mode IS math_read::BROADCAST) result.Values[1] = (Count IS 1) ? V[0] : V[1];
+   else if (Mode IS math_read::EMBED) result.Values[1] = V[1];
+   return result;
+}
 
 struct math_operand {
-   const filter_surface_view *View = nullptr; // Null for a constant operand
-   const std::array<double, 4> *Value = nullptr;
-   int Count = 1;    // Number of constant values
-   int R = 0, G = 1, B = 2, A = 3; // Byte offsets of RGBA8 channels
+   const filter_surface_view *View = nullptr;
+   resolved_constant Constant = { {}, 1 };
+   int DX = 0, DY = 0;
+   TClipRectangle<int> Valid = { 0 };
+   int R = 0, G = 1, B = 2, A = 3;
    MCH Channel = MCH::LUMINANCE;
-   const double *Colour = nullptr; // Decodes colour channels to the working colour space
-   const double *Linear = nullptr; // Decodes colour channels to linear RGB for luminance
+   const double *Colour = nullptr;
+   const double *Linear = nullptr;
 
    double extract(const uint8_t *Pixel) const {
       switch (Channel) {
@@ -274,160 +294,37 @@ struct math_operand {
          default: return (0.2126 * Linear[Pixel[R]]) + (0.7152 * Linear[Pixel[G]]) + (0.0722 * Linear[Pixel[B]]);
       }
    }
-
-   // Reads the operand at scene pixel (SX, SY).  Alpha receives the alpha that the operand preserves as operand A
-   // in IMAGE mode.  Samples outside of the valid region, and non-finite samples, read as zero.
-
-   void read(math_read Mode, int SX, int SY, std::array<double, 4> &Out, double &Alpha) const {
-      if (not View) {
-         const auto &v = *Value;
-         Alpha = (Count IS 4) ? v[3] : 1.0;
-         switch (Mode) {
-            case math_read::SCALAR:    Out = { v[0], 0, 0, 0 }; break;
-            case math_read::BROADCAST: Out = { v[0], (Count IS 1) ? v[0] : v[1], 0, 0 }; break;
-            case math_read::EMBED:     Out = { v[0], (Count IS 1) ? 0.0 : v[1], 0, 0 }; break;
-            case math_read::RGBA:
-               switch (Count) {
-                  case 1:  Out = { v[0], v[0], v[0], v[0] }; break;
-                  case 2:  Out = { v[0], v[1], 0.0, 1.0 }; break;
-                  case 3:  Out = { v[0], v[1], v[2], 1.0 }; break;
-                  default: Out = v; break;
-               }
-               break;
-         }
-         return;
-      }
-
-      const auto &view = *View;
-      const int x = SX - view.OriginX, y = SY - view.OriginY;
-      if ((x < view.Valid.left) or (x >= view.Valid.right) or (y < view.Valid.top) or (y >= view.Valid.bottom)) {
-         Out = { 0, 0, 0, 0 };
-         Alpha = 0;
-         return;
-      }
-
-      if (view.Format IS filter_surface_format::RGBA8) {
-         const auto pixel = view.row(y) + std::ptrdiff_t(x) * 4;
-         Alpha = pixel[A] * (1.0 / 255.0);
-         if (Mode IS math_read::RGBA) Out = { Colour[pixel[R]], Colour[pixel[G]], Colour[pixel[B]], Alpha };
-         else {
-            const double s = extract(pixel);
-            Out = { s, (Mode IS math_read::BROADCAST) ? s : 0.0, 0, 0 };
-         }
-         return;
-      }
-
-      filter_map_value sample;
-      if (not read_numeric_sample(view, x, y, sample)) {
-         Out = { 0, 0, 0, 0 };
-         Alpha = 0;
-         return;
-      }
-
-      Alpha = 1.0;
-      const double vx = sample[0];
-      if (view.Format IS filter_surface_format::VECTOR_F32) {
-         const double vy = sample[1];
-         if (Mode IS math_read::RGBA) Out = { vx, vy, 0.0, 1.0 };
-         else Out = { vx, (Mode IS math_read::SCALAR) ? 0.0 : vy, 0, 0 };
-      }
-      else switch (Mode) {
-         case math_read::RGBA:      Out = { vx, vx, vx, vx }; break;
-         case math_read::BROADCAST: Out = { vx, vx, 0, 0 }; break;
-         default:                   Out = { vx, 0, 0, 0 }; break;
-      }
-   }
 };
 
 //********************************************************************************************************************
-// Evaluates a componentwise operator.  Returns false on a domain error.  Finiteness of the result is checked by the
-// caller.
+// Intersect a scanline with one half-open user-space interval.  Verify the analytic cut using the exact order
+// of operations in map_filter_pixel_centre.  Cancellation near an edge can shift the cut by one or more pixels.
 
-static inline bool math_componentwise(MTH Operator, double A, double B, double C, double &Result)
+static void math_intersect_axis(double Slope, double Row, double Offset, double Low, double High,
+   int &Left, int &Right)
 {
-   switch (Operator) {
-      case MTH::ADD:      Result = A + B; break;
-      case MTH::SUBTRACT: Result = A - B; break;
-      case MTH::MULTIPLY: Result = A * B; break;
-      case MTH::DIVIDE:
-         if (B IS 0.0) return false;
-         Result = A / B;
-         break;
-      case MTH::MODULO: {
-         if (B IS 0.0) return false;
-         double remainder = std::fmod(A, B);
-         if ((remainder != 0.0) and (std::signbit(remainder) != std::signbit(B))) remainder += B;
-         // The adjustment can round a tiny remainder to the excluded bound.
-         Result = (remainder IS B) ? 0.0 : remainder;
-         break;
-      }
-      case MTH::MIN: Result = std::min(A, B); break;
-      case MTH::MAX: Result = std::max(A, B); break;
-      case MTH::POW:
-         if ((A < 0.0) and (std::trunc(B) != B)) return false;
-         if ((A IS 0.0) and (B < 0.0)) return false;
-         Result = std::pow(A, B);
-         break;
-      case MTH::HYPOT: Result = std::hypot(A, B); break;
-      case MTH::SQRT:
-         if (A < 0.0) return false;
-         Result = std::sqrt(A);
-         break;
-      case MTH::EXP: Result = std::exp(A); break;
-      case MTH::LOG:
-         if (A <= 0.0) return false;
-         Result = std::log(A);
-         break;
-      case MTH::NEGATE: Result = -A; break;
-      case MTH::ABS:    Result = std::fabs(A); break;
-      case MTH::SIGN:   Result = (A > 0.0) ? 1.0 : ((A < 0.0) ? -1.0 : 0.0); break;
-      case MTH::FLOOR:  Result = std::floor(A); break;
-      case MTH::CEIL:   Result = std::ceil(A); break;
-      case MTH::ROUND:  Result = std::round(A); break;
-      case MTH::FRACT: {
-         const double r = A - std::floor(A);
-         Result = (r >= 1.0) ? 0.0 : r;
-         break;
-      }
-      case MTH::SIN: Result = std::sin(A); break;
-      case MTH::COS: Result = std::cos(A); break;
-      case MTH::TAN: Result = std::tan(A); break;
-      case MTH::ASIN:
-         if ((A < -1.0) or (A > 1.0)) return false;
-         Result = std::asin(A);
-         break;
-      case MTH::ACOS:
-         if ((A < -1.0) or (A > 1.0)) return false;
-         Result = std::acos(A);
-         break;
-      case MTH::ATAN:  Result = std::atan(A); break;
-      case MTH::ATAN2: Result = ((A IS 0.0) and (B IS 0.0)) ? 0.0 : std::atan2(A, B); break;
-      case MTH::LESS:          Result = (A < B) ? 1.0 : 0.0; break;
-      case MTH::LESS_EQUAL:    Result = (A <= B) ? 1.0 : 0.0; break;
-      case MTH::GREATER:       Result = (A > B) ? 1.0 : 0.0; break;
-      case MTH::GREATER_EQUAL: Result = (A >= B) ? 1.0 : 0.0; break;
-      case MTH::EQUAL:         Result = (A IS B) ? 1.0 : 0.0; break;
-      case MTH::NOT_EQUAL:     Result = (A != B) ? 1.0 : 0.0; break;
-      case MTH::LERP:          Result = A + (C * (B - A)); break;
-      case MTH::CLAMP:
-         if (B > C) return false;
-         Result = std::min(std::max(A, B), C);
-         break;
-      case MTH::SMOOTHSTEP: {
-         if (B IS C) return false;
-         const double t = std::clamp((A - B) / (C - B), 0.0, 1.0);
-         Result = t * t * (3.0 - (2.0 * t));
-         break;
-      }
-      case MTH::SELECT: Result = (A != 0.0) ? B : C; break;
-      default: return false;
+   if (Slope IS 0) {
+      if ((Row + Offset < Low) or (Row + Offset >= High)) Right = Left;
+      return;
    }
-   return true;
+
+   auto cut = [&](double Edge) {
+      const double x = ((Edge - Offset) - Row) / Slope - 0.5;
+      int p = int(std::clamp(std::ceil(x), double(Left), double(Right)));
+      auto before = [&](int X) {
+         const double v = (double(X) + 0.5) * Slope + Row + Offset;
+         return (Slope > 0) ? (v < Edge) : (v >= Edge);
+      };
+      while ((p > Left) and (not before(p - 1))) --p;
+      while ((p < Right) and before(p)) ++p;
+      return p;
+   };
+
+   Left = cut((Slope > 0) ? Low : High);
+   Right = cut((Slope > 0) ? High : Low);
 }
 
 //********************************************************************************************************************
-// Evaluates one pixel.  Out receives up to four components and Alpha the output alpha for IMAGE mode.  Returns false
-// if a domain error or non-finite result was found; under MDP::ZERO the affected components are already zeroed.
 
 struct math_evaluator {
    MTH Operator;
@@ -436,107 +333,249 @@ struct math_evaluator {
    FOM Mode;
    MAM AlphaMode;
    int Arity;
-   int Lanes; // Componentwise lanes
+   int Lanes;
    std::array<math_operand, 3> Operands;
-   // POSITION: normalised position = (PositionX . (sx, sy, 1), PositionY . (sx, sy, 1)) for scene pixel centre (sx, sy)
    std::array<double, 3> PositionX = {}, PositionY = {};
+   math_kernels::channels Offset = {};
+   bool AllInBounds = true;
+   bool Linear = false;
+};
 
-   bool valid(double Value) const {
-      if (Mode IS FOM::IMAGE) return std::isfinite(Value);
-      return std::abs(Value) <= double(std::numeric_limits<float>::max());
+// A scalar broadcasts by aliasing its strip.  Vector inputs still load both components for pairwise validity.
+
+struct math_input_strip {
+   math_kernels::strip Data[4];
+   std::array<math_kernels::source, 4> Lane = {};
+   const uint8_t *Row = nullptr;
+   int Left = 0, Right = 0;
+
+   void bind(const math_operand &Input, math_read Read) {
+      if (not Input.View) {
+         for (int j = 0; j < 4; j++) Lane[j].Value = Input.Constant.Values[j];
+         return;
+      }
+      const auto format = Input.View->Format;
+      Lane[0].Data = Data[0].Data;
+      if (format IS filter_surface_format::VECTOR_F32) {
+         Lane[1].Data = Data[1].Data;
+         if (Read IS math_read::RGBA) Lane[3].Data = Data[3].Data;
+      }
+      else if ((format IS filter_surface_format::RGBA8) and (Read IS math_read::RGBA)) {
+         for (int j = 1; j < 4; j++) Lane[j].Data = Data[j].Data;
+      }
+      else if (Read IS math_read::BROADCAST) Lane[1] = Lane[0];
+      else if (Read IS math_read::RGBA) Lane.fill(Lane[0]);
    }
 
-   bool evaluate(int SX, int SY, std::array<double, 4> &Out, double &Alpha) const {
-      std::array<double, 4> a = {}, b = {}, c = {};
-      double alpha_a = 1.0, alpha_ignored;
-      if (Arity >= 1) Operands[0].read(Read, SX, SY, a, alpha_a);
-      if (Arity >= 2) Operands[1].read(Read, SX, SY, b, alpha_ignored);
-      if (Arity >= 3) Operands[2].read(Read, SX, SY, c, alpha_ignored);
+   void begin_row(const math_operand &Input, int Y, bool AllInBounds) {
+      if (AllInBounds or ((Y >= Input.Valid.top) and (Y < Input.Valid.bottom))) {
+         Row = Input.View->row(Y + Input.DY);
+         Left = Input.Valid.left;
+         Right = Input.Valid.right;
+      }
+      else Left = Right = 0;
+   }
 
-      bool ok = true;
-      switch (Kind) {
-         case math_kind::COMPONENTWISE:
-            for (int lane = 0; lane < Lanes; lane++) {
-               double result;
-               if (math_componentwise(Operator, a[lane], b[lane], c[lane], result) and valid(result)) {
-                  Out[lane] = result;
-               }
-               else {
-                  Out[lane] = 0.0;
-                  ok = false;
-               }
-            }
-
-            if (Mode IS FOM::IMAGE) {
-               if (AlphaMode IS MAM::COMPONENT) Alpha = Out[3];
-               else Alpha = (AlphaMode IS MAM::OPAQUE) ? 1.0 : alpha_a;
-            }
-            else if (Mode IS FOM::SCALAR) Out[1] = 0.0;
-            return ok;
-
-         case math_kind::PACK:
-            Out = { a[0], b[0], 0.0, 0.0 };
-            for (int lane = 0; lane < 2; lane++) {
-               if (not valid(Out[lane])) {
-                  Out[lane] = 0.0;
-                  ok = false;
-               }
-            }
-            Alpha = (AlphaMode IS MAM::PRESERVE) ? alpha_a : 1.0;
-            return ok;
-
-         case math_kind::NORMALISE: {
-            const double length = std::hypot(a[0], a[1]);
-            if ((length IS 0.0) or (not std::isfinite(length))) {
-               Out = { 0, 0, 0, 0 };
-               ok = false;
-            }
-            else {
-               Out = { a[0] / length, a[1] / length, 0.0, 0.0 };
-               if ((not valid(Out[0])) or (not valid(Out[1]))) {
-                  Out = { 0, 0, 0, 0 };
-                  ok = false;
-               }
-            }
-            Alpha = (AlphaMode IS MAM::PRESERVE) ? alpha_a : 1.0;
-            return ok;
-         }
-
-         case math_kind::POSITION: {
-            const double sx = double(SX) + 0.5, sy = double(SY) + 0.5;
-            Out = { (PositionX[0] * sx) + (PositionX[1] * sy) + PositionX[2],
-               (PositionY[0] * sx) + (PositionY[1] * sy) + PositionY[2], 0.0, 0.0 };
-            for (int lane = 0; lane < 2; lane++) {
-               if (not valid(Out[lane])) {
-                  Out[lane] = 0.0;
-                  ok = false;
-               }
-            }
-            Alpha = 1.0;
-            return ok;
-         }
-
-         case math_kind::STRUCTURAL: {
-            double v;
-            switch (Operator) {
-               case MTH::VEC_X:  v = a[0]; break;
-               case MTH::VEC_Y:  v = a[1]; break;
-               case MTH::LENGTH: v = std::hypot(a[0], a[1]); break;
-               default:          v = (a[0] * b[0]) + (a[1] * b[1]); break;
-            }
-            if (not valid(v)) {
-               v = 0.0;
-               ok = false;
-            }
-            Out = { v, v, v, v };
-            if (AlphaMode IS MAM::COMPONENT) Alpha = v;
-            else Alpha = (AlphaMode IS MAM::OPAQUE) ? 1.0 : alpha_a;
-            return ok;
+   template<class Ops, bool InBounds>
+   void load(const math_operand &Input, math_read Read, int X, int Count, double *Alpha) {
+      int start = 0;
+      if constexpr (not InBounds) {
+         const int end = std::min(X + Count, Right);
+         start = std::max(X, Left) - X;
+         if (start or (end < X + Count)) {
+            for (auto &lane : Data) std::fill_n(lane.Data, Count, 0.0);
+            if (Alpha) std::fill_n(Alpha, Count, 0.0);
+            Count = end - X - start;
+            if (Count <= 0) return;
          }
       }
-      return false;
+
+      if (Alpha) Alpha += start;
+      const int x = X + start + Input.DX;
+      double *vx = Data[0].Data + start, *vy = Data[1].Data + start;
+      if (Input.View->Format IS filter_surface_format::SCALAR_F32) {
+         math_kernels::load_scalar_f32<Ops>((const float *)Row + x, vx, Count, Alpha);
+      }
+      else if (Input.View->Format IS filter_surface_format::VECTOR_F32) {
+         auto opacity = (Read IS math_read::RGBA) ? Data[3].Data + start : Alpha;
+         math_kernels::load_vector_f32_deinterleave<Ops>((const float *)Row + 2 * x, vx, vy, Count, opacity);
+         if (Alpha and (Alpha != opacity)) std::copy_n(opacity, Count, Alpha);
+      }
+      else {
+         auto pixel = Row + 4 * x;
+         if (Read IS math_read::RGBA) {
+            for (int i = 0; i < Count; i++, pixel += 4) {
+               vx[i] = Input.Colour[pixel[Input.R]];
+               vy[i] = Input.Colour[pixel[Input.G]];
+               Data[2].Data[start + i] = Input.Colour[pixel[Input.B]];
+               Data[3].Data[start + i] = pixel[Input.A] * (1.0 / 255.0);
+            }
+            if (Alpha) std::copy_n(Data[3].Data + start, Count, Alpha);
+         }
+         else {
+            for (int i = 0; i < Count; i++, pixel += 4) {
+               vx[i] = Input.extract(pixel);
+               if (Alpha) Alpha[i] = pixel[Input.A] * (1.0 / 255.0);
+            }
+         }
+      }
    }
 };
+
+//********************************************************************************************************************
+
+using math_encoder = void (*)(const math_kernels::colours &, const double *, uint8_t *, int,
+   const math_kernels::channels &, bool &);
+
+template<class Ops, bool Strict, bool Linear>
+static math_encoder math_select_encoder(MAM Mode)
+{
+   using namespace math_kernels;
+   switch (Mode) {
+      case MAM::PRESERVE:  return store_rgba8<Linear, MAM::PRESERVE, Strict, Ops>;
+      case MAM::COMPONENT: return store_rgba8<Linear, MAM::COMPONENT, Strict, Ops>;
+      default:             return store_rgba8<Linear, MAM::OPAQUE, Strict, Ops>;
+   }
+}
+
+//********************************************************************************************************************
+// Bind the instruction once per worker, then reuse its source pointers for each strip of each row.
+
+template<class Ops, bool Strict, bool InBounds>
+static bool math_draw_rows(const math_evaluator &Eval, const filter_render_context &Render,
+   const TClipRectangle<double> &Sub, const TClipRectangle<int> &Clip, bool Full, float *Dest,
+   std::ptrdiff_t Stride, objBitmap *Bitmap)
+{
+   using namespace math_kernels;
+
+   const bool image = Eval.Mode IS FOM::IMAGE;
+   const bool pair = (Eval.Kind IS math_kind::PACK) or (Eval.Kind IS math_kind::POSITION) or
+      (Eval.Kind IS math_kind::NORMALISE);
+   const auto mode = (pair and (Eval.AlphaMode IS MAM::COMPONENT)) ? MAM::OPAQUE : Eval.AlphaMode;
+   const auto encode = Eval.Linear ? math_select_encoder<Ops, Strict, true>(mode) :
+      math_select_encoder<Ops, Strict, false>(mode);
+   const bool preserve = image and (mode IS MAM::PRESERVE);
+   const auto &inv = Render.Inverse;
+   std::atomic<bool> failed = false;
+
+   row_kernel direct = nullptr;
+   if (InBounds and (not Strict) and Full and (Eval.Mode IS FOM::SCALAR)) {
+      direct = select_row<Ops>(Eval.Operator);
+      for (int i = 0; i < Eval.Arity; i++) {
+         const auto view = Eval.Operands[i].View;
+         if (view and (view->Format != filter_surface_format::SCALAR_F32)) direct = nullptr;
+      }
+   }
+
+   filter_rows(Clip.width(), Clip.top, Clip.bottom, [&](int StartY, int EndY) {
+      math_input_strip input[3];
+      strip result[4], alpha;
+      inputs args[4];
+      kernel run[4];
+      colours output;
+      for (int i = 0; i < Eval.Arity; i++) input[i].bind(Eval.Operands[i], Eval.Read);
+      auto &a = input[0].Lane, &b = input[1].Lane, &c = input[2].Lane;
+      if (preserve and (not Eval.Operands[0].View)) {
+         std::fill_n(alpha.Data, STRIP_WIDTH, Eval.Operands[0].Constant.Alpha);
+      }
+
+      int lanes = 1;
+      output.fill(result[0].Data);
+      if (Eval.Kind IS math_kind::COMPONENTWISE) {
+         // Scalar sources and uniform constants can share a single result across all output channels.
+         for (int i = 0; i < Eval.Arity; i++) {
+            const auto &lane = input[i].Lane;
+            for (int j = 1; j < Eval.Lanes; j++) {
+               if ((lane[j].Data != lane[0].Data) or
+                   (std::bit_cast<uint64_t>(lane[j].Value) != std::bit_cast<uint64_t>(lane[0].Value))) {
+                  lanes = Eval.Lanes;
+               }
+            }
+         }
+         for (int j = 0; j < lanes; j++) {
+            args[j] = { a[j], b[j], c[j] };
+            output[j] = result[j].Data;
+         }
+      }
+      else if (Eval.Kind IS math_kind::POSITION) {
+         lanes = 2;
+         args[0] = { {}, { nullptr, Eval.PositionX[0] }, {}, { nullptr, Eval.PositionX[2] } };
+         args[1] = { {}, { nullptr, Eval.PositionY[0] }, {}, { nullptr, Eval.PositionY[2] } };
+      }
+      else if (Eval.Kind IS math_kind::PACK) args[0] = { a[0], b[0] };
+      else args[0] = { a[0], a[1], b[0], b[1] };
+
+      if (pair) {
+         output[1] = result[1].Data;
+         output[2] = result[2].Data;
+         std::fill_n(result[2].Data, STRIP_WIDTH, 0.0);
+      }
+
+      bool invalid = true;
+      for (int j = 0; j < lanes; j++) {
+         run[j] = prepare<Ops>(Eval.Operator, args[j]);
+         if (run[j] != invalid_strip) invalid = false;
+      }
+
+      for (int y = StartY; y < EndY; y++) {
+         if (Strict and failed.load(std::memory_order_relaxed)) return;
+         int left = Clip.left, right = Clip.right;
+         if (not Full) {
+            const double sy = double(y) + 0.5;
+            math_intersect_axis(inv.sx, inv.shx * sy, inv.tx, Sub.left, Sub.right, left, right);
+            math_intersect_axis(inv.shy, inv.sy * sy, inv.ty, Sub.top, Sub.bottom, left, right);
+            if (left >= right) continue;
+         }
+         if (Strict and invalid) { failed.store(true, std::memory_order_relaxed); return; }
+
+         if (Eval.Kind IS math_kind::POSITION) {
+            const double sy = double(Render.VectorClip.top + y) + 0.5;
+            args[0].C.Value = Eval.PositionX[1] * sy;
+            args[1].C.Value = Eval.PositionY[1] * sy;
+         }
+         for (int i = 0; i < Eval.Arity; i++) {
+            if (Eval.Operands[i].View) input[i].begin_row(Eval.Operands[i], y, InBounds);
+         }
+
+         auto frow = image ? nullptr : Dest + y * Stride;
+         auto brow = image ? Bitmap->Data + std::ptrdiff_t(y) * Bitmap->LineWidth : nullptr;
+         if (direct and (not invalid)) {
+            rows src = {};
+            for (int i = 0; i < Eval.Arity; i++) {
+               const auto &op = Eval.Operands[i];
+               if (op.View) src[i] = (const float *)input[i].Row + (left + op.DX);
+            }
+            left += direct(args[0], src, frow + left, right - left);
+         }
+
+         for (int x = left; x < right; x += STRIP_WIDTH) {
+            const int n = std::min(STRIP_WIDTH, right - x);
+            if (Eval.Kind IS math_kind::POSITION) {
+               args[0].A.Value = args[1].A.Value = double(Render.VectorClip.left + x) + 0.5;
+            }
+            else if ((not invalid) or preserve) {
+               for (int i = 0; i < Eval.Arity; i++) {
+                  const auto &op = Eval.Operands[i];
+                  if (op.View) {
+                     auto opacity = (preserve and (i IS 0)) ? alpha.Data : nullptr;
+                     input[i].load<Ops, InBounds>(op, Eval.Read, x, n, opacity);
+                  }
+               }
+            }
+
+            for (int j = 0; j < lanes; j++) run[j](args[j], result[j].Data, result[1].Data, n);
+            bool error = false;
+            if (image) encode(output, alpha.Data, brow + 4 * x, n, Eval.Offset, error);
+            else if (Eval.Mode IS FOM::VECTOR) {
+               store_vector_f32<Strict, Ops>(output[0], output[1], frow + 2 * x, n, error);
+            }
+            else store_scalar_f32<Strict, Ops>(output[0], frow + x, n, error);
+            if (Strict and error) { failed.store(true, std::memory_order_relaxed); return; }
+         }
+      }
+   });
+   return not failed.load(std::memory_order_relaxed);
+}
 
 /*********************************************************************************************************************
 
@@ -646,27 +685,6 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
       default:          eval.Lanes = 1; break;
    }
 
-   for (int i = 0; i < 3; i++) {
-      auto &operand = eval.Operands[i];
-      operand.Channel = Self->Channel;
-      operand.Colour  = colour_table.data();
-      operand.Linear  = linear_table.data();
-      if (bound[i]) {
-         operand.View = &views[i];
-         if (views[i].Format IS filter_surface_format::RGBA8) {
-            const auto &format = *views[i].Bitmap->ColourFormat;
-            operand.R = format.RedPos >> 3;
-            operand.G = format.GreenPos >> 3;
-            operand.B = format.BluePos >> 3;
-            operand.A = format.AlphaPos >> 3;
-         }
-      }
-      else {
-         operand.Value = constants[i];
-         operand.Count = counts[i];
-      }
-   }
-
    // Determine the output region.  Both targets use local coordinates positioned at the processing rectangle.
 
    filter_surface_view target;
@@ -689,88 +707,71 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
    const int width = clip.width(), height = clip.height();
    if ((width <= 0) or (height <= 0)) return ERR::Okay;
 
-   // Pixels whose centres fall outside of the primitive subregion are left for clip_to_subregion(), so that they
-   // cannot raise domain errors.  The common case covers the entire region and skips the test.
+   for (int i = 0; i < arity; i++) {
+      auto &operand = eval.Operands[i];
+      operand.Channel = Self->Channel;
+      operand.Colour  = colour_table.data();
+      operand.Linear  = linear_table.data();
+      if (bound[i]) {
+         const auto &view = views[i];
+         operand.View = &view;
+         operand.DX = origin_x - view.OriginX;
+         operand.DY = origin_y - view.OriginY;
+         operand.Valid = { std::max(clip.left, view.Valid.left - operand.DX),
+            std::max(clip.top, view.Valid.top - operand.DY), std::min(clip.right, view.Valid.right - operand.DX),
+            std::min(clip.bottom, view.Valid.bottom - operand.DY) };
+         if ((operand.Valid.width() != width) or (operand.Valid.height() != height)) eval.AllInBounds = false;
+         if (views[i].Format IS filter_surface_format::RGBA8) {
+            const auto &format = *views[i].Bitmap->ColourFormat;
+            operand.R = format.RedPos >> 3;
+            operand.G = format.GreenPos >> 3;
+            operand.B = format.BluePos >> 3;
+            operand.A = format.AlphaPos >> 3;
+         }
+      }
+      else operand.Constant = resolve_math_constant(eval.Read, *constants[i], counts[i]);
+   }
+
+   // Match the early return in clip_to_subregion().  For rotated and skewed targets also check the
+   // corners of the processing rectangle so they cannot cause domain errors outside the primitive.
 
    const auto &sub = step->Subregion;
    auto region = render.FilterRegion;
-   if (numeric) {
-      region = { 0, 0, double(target.Width), double(target.Height) };
+   if (numeric or (render.Transform.shx != 0) or (render.Transform.shy != 0)) {
+      region = { double(clip.left), double(clip.top), double(clip.right), double(clip.bottom) };
       transform_filter_region(region, render.Inverse);
    }
    const bool full = (sub.left <= region.left) and (sub.top <= region.top) and (sub.right >= region.right) and
       (sub.bottom >= region.bottom);
 
-   std::atomic<bool> failed = false;
-   const bool strict = Self->DomainPolicy IS MDP::ERROR;
-   const int components = numeric ? filter_components(step->Format) : 4;
-   const auto stride = numeric ? std::ptrdiff_t(target.Stride / sizeof(float)) : std::ptrdiff_t(0);
-
-   objBitmap *bmp = Self->Target;
-   int out_r = 0, out_g = 0, out_b = 0, out_a = 0;
+   const auto stride = std::ptrdiff_t(target.Stride / sizeof(float));
    if (not numeric) {
-      out_r = bmp->ColourFormat->RedPos >> 3;
-      out_g = bmp->ColourFormat->GreenPos >> 3;
-      out_b = bmp->ColourFormat->BluePos >> 3;
-      out_a = bmp->ColourFormat->AlphaPos >> 3;
+      const auto &format = *Self->Target->ColourFormat;
+      eval.Linear = linear;
+      eval.Offset = { format.RedPos >> 3, format.GreenPos >> 3, format.BluePos >> 3, format.AlphaPos >> 3 };
    }
 
-   auto encode = [linear](double Value) -> uint8_t {
-      Value = std::clamp(Value, 0.0, 1.0);
-      if (linear) return glLinearRGB.invert16(uint16_t(std::lround(Value * 65535.0)));
-      return uint8_t(std::lround(Value * 255.0));
+   auto draw = [&]<class Ops, bool Strict>() {
+      const auto rows = eval.AllInBounds ? math_draw_rows<Ops, Strict, true> : math_draw_rows<Ops, Strict, false>;
+      return rows(eval, render, sub, clip, full, dest, stride, Self->Target);
+   };
+   auto dispatch = [&]<class Ops>() {
+      if (Self->DomainPolicy IS MDP::ERROR) return draw.operator()<Ops, true>();
+      return draw.operator()<Ops, false>();
    };
 
-   filter_rows(width, 0, height, [&](int StartY, int EndY) {
-      for (int y = clip.top + StartY; y < clip.top + EndY; y++) {
-         if (strict and failed.load(std::memory_order_relaxed)) return;
+   bool ok;
+#ifdef KOTUKU_AVX2
+   if (simd_has_avx2()) ok = dispatch.operator()<math_kernels::avx2>();
+   else
+#endif
+#ifdef KOTUKU_SSE42
+      ok = dispatch.operator()<math_kernels::sse42>();
+#else
+      ok = dispatch.operator()<math_kernels::scalar>();
+#endif
 
-         float *frow = numeric ? dest + std::ptrdiff_t(y) * stride : nullptr;
-         uint8_t *brow = numeric ? nullptr : bmp->Data + std::ptrdiff_t(y) * bmp->LineWidth;
-         const int sy = origin_y + y;
-
-         for (int x = clip.left; x < clip.right; x++) {
-            if (not full) {
-               double px, py;
-               map_filter_pixel_centre(render.Inverse, x, y, px, py);
-               if (not sub.hit_test(px, py)) continue;
-            }
-
-            std::array<double, 4> out;
-            double alpha = 1.0;
-            if (not eval.evaluate(origin_x + x, sy, out, alpha)) {
-               if (strict) {
-                  failed.store(true, std::memory_order_relaxed);
-                  return;
-               }
-            }
-
-            if (numeric) {
-               auto pixel = frow + std::ptrdiff_t(x) * components;
-               // Normalise signed zero after conversion, including samples that underflow to zero.
-               for (int lane = 0; lane < components; lane++) {
-                  const auto sample = float(out[lane]);
-                  pixel[lane] = (sample IS 0.0f) ? 0.0f : sample;
-               }
-            }
-            else {
-               auto pixel = brow + std::ptrdiff_t(x) * 4;
-               if (not std::isfinite(alpha)) alpha = 0.0;
-               const auto a = uint8_t(std::lround(std::clamp(alpha, 0.0, 1.0) * 255.0));
-               if (not a) {
-                  ((uint32_t *)pixel)[0] = 0;
-                  continue;
-               }
-               pixel[out_r] = encode(out[0]);
-               pixel[out_g] = encode(out[1]);
-               pixel[out_b] = encode(out[2]);
-               pixel[out_a] = a;
-            }
-         }
-      }
-   });
-
-   if (failed) {
+   if (not ok) {
       log.warning("#%d: Domain error or non-finite result for operator '%s'.", Self->UID,
          glMathOperatorNames[int(Self->Operator)].data());
       return ERR::OutOfRange;
@@ -1090,6 +1091,7 @@ filter_operation describe_mathfx(const extFilterEffect *Effect)
       .Secondary = filter_input_kind::ANY,
       .PrimaryOptional = true,
       .SecondaryOptional = true,
-      .LocalCoordinates = (math->DomainPolicy != MDP::ERROR)
+      .LocalCoordinates = (math->DomainPolicy != MDP::ERROR),
+      .WritesFullTarget = true
    };
 }
