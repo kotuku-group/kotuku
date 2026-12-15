@@ -304,6 +304,168 @@ static bool test_global_ranks(kt::Log &Log)
    return true;
 }
 
+static bool test_sliding_pixels(kt::Log &Log)
+{
+   constexpr FEM edges[] = { FEM::TRANSPARENT, FEM::CLAMP, FEM::REPEAT, FEM::MIRROR };
+   constexpr MKS shapes[] = { MKS::RECTANGLE, MKS::ELLIPSE, MKS::CROSS };
+   constexpr int radii[] = { 0, 1, 3, 8, 16 };
+   constexpr area output { -2, -1, 19, 11 };
+   constexpr area input { 1, 2, 13, 7 };
+   std::mt19937 random(0x51a7e);
+   std::array<std::pair<uint32_t, uint32_t>, input.Width * input.Height> pixels;
+   for (size_t i=0; i < pixels.size(); ++i) {
+      // Deliberately create frequent key ties with distinct packed pixel payloads.
+      const uint32_t key = (i % 3) ? uint32_t(random() % 7) : uint32_t(random());
+      pixels[i] = { key, 0xff000000u | uint32_t(i + 1) };
+   }
+   std::array<double, output.Width * output.Height> percentiles;
+   for (auto &p : percentiles) p = double(random() % 10001) / 100.0;
+   percentiles.front() = 0.0;
+   percentiles.back() = 100.0;
+
+   const auto index = [&](int X, int Y) { return (Y - output.Top) * output.Width + X - output.Left; };
+   std::array<uint32_t, percentiles.size()> expected, actual;
+   std::vector<pixel_sample<uint32_t>> scratch;
+   std::vector<uint64_t> tree_scratch;
+
+   for (const auto edge : edges) {
+      const auto read = [&](int X, int Y) -> std::pair<uint32_t, uint32_t> {
+         const int x = filter_edge_index(X, input.Left, input.Left + input.Width, edge);
+         const int y = filter_edge_index(Y, input.Top, input.Top + input.Height, edge);
+         if ((x < 0) or (y < 0)) return { 0u, 0u };
+         return pixels[(y - input.Top) * input.Width + x - input.Left];
+      };
+      const auto write = [&](int X, int Y, uint32_t Value) { actual[index(X, Y)] = Value; };
+
+      for (const int rx : radii) {
+         for (const int ry : { 0, 3, 12 }) {
+            for (const auto shape : shapes) {
+               const auto kernel = make_footprint(shape, rx, ry);
+               scratch.resize(kernel.samples());
+               tree_scratch.resize(order_tree<true>::scratch_words(kernel.samples()));
+               const auto rank_at = [&](int X, int Y) {
+                  return percentile_rank_index(percentiles[index(X, Y)], kernel.samples());
+               };
+
+               for (int y=output.Top; y < output.Top + output.Height; ++y) {
+                  for (int x=output.Left; x < output.Left + output.Width; ++x) {
+                     const auto i = index(x, y);
+                     expected[i] = select_pixel<uint32_t>(kernel, x, y, percentiles[i], scratch, read);
+                  }
+               }
+
+               huang_pixels(output, kernel, tree_scratch, read, rank_at, write);
+               CHECK(actual IS expected, "Sliding pixel selection differs for radii (%d, %d), shape %d, edge %d",
+                  rx, ry, int(shape), int(edge));
+            }
+         }
+      }
+   }
+   return true;
+}
+
+static bool test_sliding_scalar(kt::Log &Log)
+{
+   constexpr auto nan = INVALID_FILTER_SAMPLE;
+   constexpr auto infinity = std::numeric_limits<float>::infinity();
+   constexpr MKS shapes[] = { MKS::RECTANGLE, MKS::ELLIPSE, MKS::CROSS };
+   constexpr area output { -1, -1, 17, 9 };
+   constexpr area input { 1, 1, 11, 7 };
+   std::mt19937 random(0xcafe42);
+   std::array<float, input.Width * input.Height> samples;
+   for (size_t i=0; i < samples.size(); ++i) {
+      const unsigned r = random() % 12;
+      if (r IS 0) samples[i] = nan;
+      else if (r IS 1) samples[i] = infinity;
+      else if (r IS 2) samples[i] = -infinity;
+      else if (r IS 3) samples[i] = -0.0f;
+      else samples[i] = std::uniform_real_distribution<float>(-10.0f, 10.0f)(random);
+   }
+   std::array<double, output.Width * output.Height> percentiles;
+   for (auto &p : percentiles) p = double(random() % 10001) / 100.0;
+
+   const auto index = [&](int X, int Y) { return (Y - output.Top) * output.Width + X - output.Left; };
+   const auto read = [&](int X, int Y) -> float {
+      const int x = filter_edge_index(X, input.Left, input.Left + input.Width, FEM::TRANSPARENT);
+      const int y = filter_edge_index(Y, input.Top, input.Top + input.Height, FEM::TRANSPARENT);
+      if ((x < 0) or (y < 0)) return 0.0f;
+      return samples[(y - input.Top) * input.Width + x - input.Left];
+   };
+
+   std::array<float, percentiles.size()> expected, actual;
+   std::vector<float> scratch;
+   std::vector<uint64_t> tree_scratch;
+   for (const int r : { 0, 3, 10 }) {
+      for (const auto shape : shapes) {
+         const auto kernel = make_footprint(shape, r, r);
+         scratch.resize(kernel.samples());
+         tree_scratch.resize(order_tree<false>::scratch_words(kernel.samples()));
+         for (int y=output.Top; y < output.Top + output.Height; ++y) {
+            for (int x=output.Left; x < output.Left + output.Width; ++x) {
+               const auto i = index(x, y);
+               expected[i] = select_scalar(kernel, x, y, percentiles[i], scratch, read);
+            }
+         }
+         huang_scalar(output, kernel, tree_scratch, read, [&](int X, int Y) { return percentiles[index(X, Y)]; },
+            [&](int X, int Y, float Value) { actual[index(X, Y)] = Value; });
+         for (size_t i=0; i < expected.size(); ++i) {
+            const bool match = (std::isnan(expected[i]) and std::isnan(actual[i])) or
+               ((expected[i] IS actual[i]) and (std::signbit(expected[i]) IS std::signbit(actual[i])));
+            CHECK(match, "Sliding scalar differs at %zu for radius %d, shape %d", i, r, int(shape));
+         }
+      }
+   }
+
+   // Stress multi-level splits, merges, and root collapse on order_tree directly.
+   tree_scratch.resize(order_tree<false>::scratch_words(5000));
+   order_tree<false> tree(tree_scratch, 5000);
+   std::vector<uint64_t> keys;
+   keys.reserve(5000);
+   for (uint64_t i=0; i < 5000; ++i) {
+      const uint64_t key = (uint64_t(random()) << 32) | i;
+      keys.push_back(key);
+      tree.insert(key);
+   }
+   CHECK(tree.size() IS keys.size(), "Order tree size mismatch after insert");
+   auto sorted = keys;
+   std::sort(sorted.begin(), sorted.end());
+   for (size_t rank : { size_t(0), size_t(1), size_t(1234), size_t(2500), size_t(4999) }) {
+      CHECK(tree.select_key(rank) IS sorted[rank], "Order tree select mismatch after insert at %zu", rank);
+   }
+   std::shuffle(keys.begin(), keys.end(), random);
+   for (size_t i=0; i < 4950; ++i) tree.remove(keys[i]);
+   CHECK(tree.size() IS 50, "Order tree size mismatch after bulk removal");
+   std::vector<uint64_t> remaining(keys.begin() + 4950, keys.end());
+   std::sort(remaining.begin(), remaining.end());
+   for (size_t i=0; i < remaining.size(); ++i) {
+      CHECK(tree.select_key(i) IS remaining[i], "Order tree select mismatch after merge/collapse at %zu", i);
+   }
+
+   // Regression: wide Cross(127, 55) with partially invalid scalar samples must stay within bounded leaf capacity.
+   const auto wide_cross = footprint::cross(127, 55);
+   constexpr area cross_out { 0, 0, 128, 3 };
+   tree_scratch.resize(order_tree<false>::scratch_words(wide_cross.samples()));
+   std::vector<float> cross_actual(size_t(cross_out.Width) * cross_out.Height);
+   const auto read_cross = [&](int X, int Y) -> float {
+      const uint32_t h = uint32_t(X) * 73856093u ^ uint32_t(Y) * 19349663u;
+      if ((h & 15u) IS 0u) return nan;
+      return float(int32_t(h & 0x3ffu) - 512) * 0.25f;
+   };
+   huang_scalar(cross_out, wide_cross, tree_scratch, read_cross,
+      [](int, int) { return 50.0; },
+      [&](int X, int Y, float Value) { cross_actual[size_t(Y) * cross_out.Width + X] = Value; });
+   scratch.resize(wide_cross.samples());
+   for (int y=0; y < cross_out.Height; ++y) {
+      for (int x : { 0, 31, 64, 127 }) {
+         const float expected_val = select_scalar(wide_cross, x, y, 50.0, scratch, read_cross);
+         const float actual_val = cross_actual[size_t(y) * cross_out.Width + x];
+         const bool match = (std::isnan(expected_val) and std::isnan(actual_val)) or (expected_val IS actual_val);
+         CHECK(match, "Cross(127, 55) sliding scalar mismatch at (%d, %d)", x, y);
+      }
+   }
+   return true;
+}
+
 #undef CHECK
 
 } // namespace percentile_tests
@@ -323,7 +485,9 @@ void filter_percentile_unit_tests(int &Passed, int &Total)
       { "byte_kernels", test_byte_kernels },
       { "maximum_histogram", test_maximum_histogram },
       { "pixel_ties", test_pixel_ties },
-      { "scalar_samples", test_scalar_samples }
+      { "scalar_samples", test_scalar_samples },
+      { "sliding_pixels", test_sliding_pixels },
+      { "sliding_scalar", test_sliding_scalar }
    };
 
    for (const auto &[name, test] : tests) {

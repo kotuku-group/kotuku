@@ -43,11 +43,11 @@ A mapped percentile can vary from erosion through the median to dilation in one 
 whole device pixels before selecting the neighbourhood.  Variable radii use direct selection with the same work
 limit across all ranked channels.
 
-Local ranking by luminance, alpha or scalar value takes time proportional to the
-number of samples in the neighbourhood.  These modes fail with `ERR::OutOfRange` if the product of the output area
-and the neighbourhood size exceeds 256 Mi samples.  `COMPONENTS` with a rectangular kernel uses column histograms
-when scratch storage is available.  For other shapes or when that storage is unavailable, the sliding histogram
-cost grows with the vertical radius and fails with `ERR::OutOfRange` above 256 Mi tap reads across all ranked channels.
+Local ranking by luminance, alpha or scalar value uses direct selection for small or variable neighbourhoods (up to
+256 Mi samples) and an exact sliding order-statistic tree for larger fixed neighbourhoods (up to 1 Gi tap reads).
+`COMPONENTS` with a rectangular kernel uses column histograms when scratch storage is available.  For other shapes or
+when that storage is unavailable, the sliding histogram cost grows with the vertical radius and fails with
+`ERR::OutOfRange` above 1 Gi tap reads across all ranked channels.
 
 SVG documents can use the effect with the `xvg:fePercentile` element.  Refer to the XVG Reference Manual for its
 attributes.
@@ -55,8 +55,6 @@ attributes.
 -END-
 
 Future work
-
-- Exact sliding radix selection for fast large-radius `LUMINANCE` and `SCALAR_F32` filtering.
 
 - Optional weighted or circular-antialiased rank kernels (fractional radii) if smooth radius animation without
   integer stepping is needed.
@@ -68,6 +66,7 @@ Future work
 #include "percentile_rank.h"
 
 static constexpr size_t PERCENTILE_MAX_WORK = 256u * 1024u * 1024u;
+static constexpr size_t PERCENTILE_MAX_SLIDING_WORK = 1024u * 1024u * 1024u;
 
 enum percentile_param : uint16_t { PERCENTILE_PARAM_PERCENTILE, PERCENTILE_PARAM_RADIUS_X, PERCENTILE_PARAM_RADIUS_Y };
 static constexpr std::array glPercentileParams {
@@ -258,6 +257,43 @@ static int percentile_workers(const TClipRectangle<int> &Output)
    return filter_row_workers(Output.width(), Output.height());
 }
 
+static size_t percentile_sliding_row_reads(const TClipRectangle<int> &Output, const percentile_rank::footprint &Kernel)
+{
+   return Kernel.samples() + size_t(Output.width() - 1) * 2 * (2 * Kernel.radius_y() + 1);
+}
+
+static bool use_sliding_percentile(const TClipRectangle<int> &Output, const percentile_rank::footprint &Kernel,
+   const percentile_control &Control)
+{
+   constexpr size_t SMALL_KERNEL = 25;
+   constexpr size_t SLIDING_UPDATE_WEIGHT = 8;
+   if (Control.VariableFootprint or (Kernel.samples() <= SMALL_KERNEL)) return false;
+   const size_t direct_row_reads = size_t(Output.width()) * Kernel.samples();
+   const size_t sliding_row_reads = percentile_sliding_row_reads(Output, Kernel);
+   if (sliding_row_reads >= direct_row_reads) return false;
+   const bool sliding_faster = sliding_row_reads <= direct_row_reads / SLIDING_UPDATE_WEIGHT;
+   const bool direct_over_budget = size_t(Output.height()) > PERCENTILE_MAX_WORK / direct_row_reads;
+   return sliding_faster or direct_over_budget;
+}
+
+template <bool HasValue>
+static ERR allocate_percentile_tree_scratch(extPercentileFX *Self, size_t Samples, int Workers,
+   uint64_t *&Scratch, size_t &WordsPerWorker, int &TreeWorkers)
+{
+   WordsPerWorker = percentile_rank::order_tree<HasValue>::scratch_words(Samples);
+   const size_t bytes_per_worker = WordsPerWorker * sizeof(uint64_t);
+   const size_t available = (Self->Filter->Render->LiveBytes < MAX_FILTER_SURFACE_BYTES)
+      ? (MAX_FILTER_SURFACE_BYTES - Self->Filter->Render->LiveBytes) : 0;
+   TreeWorkers = int(std::min(size_t(Workers), available / bytes_per_worker));
+   if (not TreeWorkers) return ERR::AllocMemory;
+   for (; TreeWorkers; TreeWorkers /= 2) {
+      const auto error = get_filter_scratch(Self, WordsPerWorker * TreeWorkers, Scratch);
+      if (error IS ERR::Okay) return ERR::Okay;
+      if (error != ERR::AllocMemory) return error;
+   }
+   return ERR::AllocMemory;
+}
+
 //********************************************************************************************************************
 
 template <class Draw>
@@ -337,6 +373,20 @@ static ERR draw_percentile_scalar(extPercentileFX *Self, const percentile_source
                write(x, y, std::isfinite(value) ? value + 0.0f : INVALID_FILTER_SAMPLE);
             }
          }
+      });
+      return ERR::Okay;
+   }
+
+   if (use_sliding_percentile(Output, Kernel, Control)) {
+      uint64_t *scratch = nullptr;
+      size_t words_per_worker = 0;
+      int tree_workers = Workers;
+      if (auto error = allocate_percentile_tree_scratch<false>(Self, Kernel.samples(), Workers, scratch,
+          words_per_worker, tree_workers); error != ERR::Okay) return error;
+
+      draw_percentile_bands(Output, tree_workers, [&](const percentile_rank::area &Band, int Worker) {
+         percentile_rank::huang_scalar(Band, Kernel, { scratch + words_per_worker * Worker, words_per_worker }, read,
+            [&](int X, int Y) { return Control.sample(X, Y); }, write);
       });
       return ERR::Okay;
    }
@@ -450,8 +500,8 @@ static ERR draw_percentile_components(extPercentileFX *Self, const percentile_so
 
    if ((not direct) and (not scratch)) {
       // Each row gathers a full kernel, then reads two taps per kernel row for each horizontal move.
-      const size_t row_reads = Kernel.samples() + size_t(Output.width() - 1) * 2 * (2 * ry + 1);
-      if (size_t(Output.height()) > PERCENTILE_MAX_WORK / (row_reads * channels)) {
+      const size_t row_reads = percentile_sliding_row_reads(Output, Kernel);
+      if (size_t(Output.height()) > PERCENTILE_MAX_SLIDING_WORK / (row_reads * channels)) {
          kt::Log("PercentileFX").warning("The component histogram exceeds the work budget.");
          return ERR::OutOfRange;
       }
@@ -562,6 +612,41 @@ static ERR draw_percentile_pixels(extPercentileFX *Self, const percentile_source
       });
 }
 
+template <class Read>
+static ERR draw_percentile_pixels_sliding(extPercentileFX *Self, const percentile_source &Source,
+   const TClipRectangle<int> &Output, const percentile_rank::footprint &Kernel, int Workers,
+   const percentile_channels &Input, const percentile_colour_target &Target, const percentile_control &Control,
+   PAM AlphaMode, Read ReadSample)
+{
+   uint64_t *scratch = nullptr;
+   size_t words_per_worker = 0;
+   int tree_workers = Workers;
+   if (auto error = allocate_percentile_tree_scratch<true>(Self, Kernel.samples(), Workers, scratch,
+       words_per_worker, tree_workers); error != ERR::Okay) return error;
+
+   const bool preserve = AlphaMode IS PAM::PRESERVE;
+   const auto fixed_rank = percentile_rank_index(Control.Sampler.Constant, Kernel.samples());
+   const auto rank_at = [&](int X, int Y) {
+      return Control.Sampler.Bound ? percentile_rank_index(Control.sample(X, Y), Kernel.samples()) : fixed_rank;
+   };
+   const auto write = [&](int X, int Y, uint32_t Packed) {
+      const auto pixel = std::bit_cast<std::array<uint8_t, 4>>(Packed);
+      uint8_t alpha = pixel[Input[3]];
+      if (AlphaMode IS PAM::OPAQUE) alpha = 255;
+      else if (preserve) {
+         const auto centre = Source.pixel(X, Y);
+         alpha = centre ? centre[Input[3]] : 0;
+      }
+      Target.write(Target.pixel(X, Y), pixel.data(), Input, alpha);
+   };
+
+   draw_percentile_bands(Output, tree_workers, [&](const percentile_rank::area &Band, int Worker) {
+      percentile_rank::huang_pixels(Band, Kernel, { scratch + words_per_worker * Worker, words_per_worker },
+         ReadSample, rank_at, write);
+   });
+   return ERR::Okay;
+}
+
 //********************************************************************************************************************
 
 static ERR draw_percentile_colour(extPercentileFX *Self, const percentile_source &Source,
@@ -579,7 +664,19 @@ static ERR draw_percentile_colour(extPercentileFX *Self, const percentile_source
       return draw_percentile_components(Self, Source, Output, Kernel, Workers, input, target, Control);
    }
 
+   const bool sliding = use_sliding_percentile(Output, Kernel, Control);
+
    if (Self->RankMode IS PRM::ALPHA) {
+      if (sliding) {
+         const auto read = [&](int X, int Y) {
+            const auto pixel = Source.pixel(X, Y);
+            uint32_t packed = 0;
+            if (pixel) std::memcpy(&packed, pixel, 4);
+            return std::pair { pixel ? uint32_t(pixel[input[3]]) : 0u, packed };
+         };
+         return draw_percentile_pixels_sliding(Self, Source, Output, Kernel, Workers, input, target, Control,
+            Self->AlphaMode, read);
+      }
       const auto read = [&](int X, int Y) {
          const auto pixel = Source.pixel(X, Y);
          uint32_t packed = 0;
@@ -591,6 +688,20 @@ static ERR draw_percentile_colour(extPercentileFX *Self, const percentile_source
 
    float *luminance = nullptr;
    if (auto error = prepare_percentile_luminance(Self, Source, input, luminance); error != ERR::Okay) return error;
+
+   if (sliding) {
+      const auto read = [&](int X, int Y) {
+         const auto [x, y] = Source.address(X, Y);
+         if ((x < 0) or (y < 0)) return std::pair { percentile_rank::float_to_ordered_key(0.0f), uint32_t(0) };
+         uint32_t packed;
+         std::memcpy(&packed, Source.View.row(y) + std::ptrdiff_t(x) * 4, 4);
+         const auto &region = Source.Region;
+         const float key = luminance[size_t(y - region.top) * region.width() + x - region.left];
+         return std::pair { percentile_rank::float_to_ordered_key(key), packed };
+      };
+      return draw_percentile_pixels_sliding(Self, Source, Output, Kernel, Workers, input, target, Control,
+         Self->AlphaMode, read);
+   }
 
    const auto read = [&](int X, int Y) {
       const auto [x, y] = Source.address(X, Y);
@@ -889,10 +1000,18 @@ static ERR PERCENTILEFX_Draw(extPercentileFX *Self, struct acDraw *Args)
    const auto kernel = percentile_footprint(Self->KernelShape, rx.Maximum, ry.Maximum);
    const bool component_rank = (not scalar) and (Self->RankMode IS PRM::COMPONENTS);
    const int channels = component_rank ? ((Self->AlphaMode IS PAM::RANKED) ? 4 : 3) : 1;
-   if ((kernel.samples() > 1) and (control.VariableFootprint or (not component_rank)) and
-       (size_t(output.width()) * output.height() > PERCENTILE_MAX_WORK / (kernel.samples() * channels))) {
-      kt::Log("PercentileFX").warning("The neighbourhood rank exceeds the work budget.");
-      return ERR::OutOfRange;
+   if ((kernel.samples() > 1) and (control.VariableFootprint or (not component_rank))) {
+      if (use_sliding_percentile(output, kernel, control)) {
+         const size_t row_reads = percentile_sliding_row_reads(output, kernel);
+         if (size_t(output.height()) > PERCENTILE_MAX_SLIDING_WORK / row_reads) {
+            kt::Log("PercentileFX").warning("The neighbourhood rank exceeds the work budget.");
+            return ERR::OutOfRange;
+         }
+      }
+      else if (size_t(output.width()) * output.height() > PERCENTILE_MAX_WORK / (kernel.samples() * channels)) {
+         kt::Log("PercentileFX").warning("The neighbourhood rank exceeds the work budget.");
+         return ERR::OutOfRange;
+      }
    }
 
    const int workers = percentile_workers(output);
