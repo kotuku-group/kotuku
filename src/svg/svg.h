@@ -210,6 +210,14 @@ class extSVG : public objSVG {
    SVGStringLookupMap<XTag *> IDs;
    SVGStringLookupMap<AnimTarget> AnimationTargets;
    std::map<OBJECTID, SVGStringLookupMap<OBJECTID>> FilterResults;
+   struct SurfaceFilter {
+      bool Explicit;
+      bool Active = false;
+      bool Selected = false;
+   };
+   std::map<OBJECTID, SurfaceFilter> SurfaceFilters;
+   SVGM AvailableMaps = SVGM::NIL;
+   SVGM OutputMode = SVGM::FINAL;
    std::map<OBJECTID, SVGStringLookupMap<OBJECTID>> EffectInputs;
    std::map<std::pair<OBJECTID, int>, LightOptions> LightSettings;
    std::map<OBJECTID, std::vector<Transition>> TransitionStops;
@@ -770,6 +778,7 @@ inline constexpr auto SVF_kotuku_query        = kt::strhash("xvg:query");
 inline constexpr auto SVF_kotuku_let          = kt::strhash("xvg:let");
 inline constexpr auto SVF_kotuku_param        = kt::strhash("xvg:param");
 inline constexpr auto SVF_kotuku_curve        = kt::strhash("xvg:curve");
+inline constexpr auto SVF_kotuku_maps         = kt::strhash("xvg:maps");
 inline constexpr auto SVF_kotuku_pathTransition = kt::strhash("xvg:pathTransition");
 inline constexpr auto SVF_kotuku_shape        = kt::strhash("xvg:shape");
 inline constexpr auto SVF_kotuku_spiral       = kt::strhash("xvg:spiral");

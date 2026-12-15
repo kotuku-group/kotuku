@@ -5952,6 +5952,65 @@ static objFilterCurve * parse_filter_curve(objVectorFilter *Filter, const XTag &
    return curve.detach();
 }
 
+//********************************************************************************************************************
+// Resolve declarations against the completed filter, so they may precede the effects they name.
+
+static void bind_surface_maps(extSVG *Self, objVectorFilter *Filter, const XTag &Tag)
+{
+   kt::Log log(__FUNCTION__);
+#ifndef DEBUG
+   // Undo parse_svg()'s noise reduction so a missing export is visible with --log-warning.
+   kt::LogLevel level(-1);
+#endif
+
+   // Even an empty declaration replaces lighting inference.
+   Filter->bindMap(VFM::DIFFUSE, nullptr, MCH::RED);
+
+   auto bind = [&](CSTRING Name, VFM Mode) {
+      const auto result = Tag.attrib(Name);
+      if (not result) return;
+      const auto producer = Self->Effects.find(*result);
+      if (producer IS Self->Effects.end()) {
+         log.warning("Unknown %s result '%s' at line %d.", Name, result->c_str(), Tag.LineNo);
+         return;
+      }
+
+      auto channel = MCH::RED;
+      if (Mode >= VFM::AO) {
+         if (const auto value = Tag.attrib(std::string(Name) + "Channel")) {
+            if (auto parsed = read_map_channel(*value)) channel = *parsed;
+            else log.warning("Invalid %s channel '%s' at line %d.", Name, value->c_str(), Tag.LineNo);
+         }
+      }
+      if (auto error = Filter->bindMap(Mode, producer->second, channel); error != ERR::Okay) {
+         log.warning("Invalid %s result '%s' at line %d: %s", Name, result->c_str(), Tag.LineNo, GetErrorMsg(error));
+      }
+   };
+
+   bind("diffuse", VFM::DIFFUSE);
+   bind("bump", VFM::BUMP);
+   bind("normal", VFM::NORMAL);
+   bind("ao", VFM::AO);
+   bind("roughness", VFM::ROUGHNESS);
+   bind("metallic", VFM::METALLIC);
+   bind("reflectivity", VFM::REFLECTIVITY);
+
+   if (const auto value = Tag.attrib("normalScale")) {
+      const auto scale = kt::font_traits::parse_number(*value);
+      if ((not scale) or (Filter->setNormalScale(*scale) != ERR::Okay)) {
+         log.warning("Invalid normalScale '%s' at line %d.", value->c_str(), Tag.LineNo);
+      }
+   }
+   if (const auto edge = Tag.attrib("normalEdge")) {
+      if (iequals(*edge, "repeat") or iequals(*edge, "wrap")) Filter->setNormalEdge(FEM::REPEAT);
+      else if (not iequals(*edge, "clamp")) {
+         log.warning("Invalid normalEdge '%s' at line %d.", edge->c_str(), Tag.LineNo);
+      }
+   }
+}
+
+//********************************************************************************************************************
+
 void svgState::proc_filter(XTag &Tag) noexcept
 {
    kt::Log log(__FUNCTION__);
@@ -6058,6 +6117,8 @@ void svgState::proc_filter(XTag &Tag) noexcept
          }
 
          feedback_sources feedback;
+         const XTag *maps = nullptr;
+         bool combined = false;
          for (auto &child : Tag.Children) {
             if (not child.isTag() or is_filter_curve_tag(child) or is_value_animation(svg_tag_hash(child))) continue;
             log.trace("Parsing filter element '%s'", child.name());
@@ -6080,7 +6141,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_feComponentTransfer: parse_fe_component_xfer(filter, child); break;
                case SVF_feDiffuseLighting:   parse_fe_lighting(filter, child, LT::DIFFUSE); break;
                case SVF_feSpecularLighting:  parse_fe_lighting(filter, child, LT::SPECULAR); break;
-               case SVF_kotuku_feLighting:   parse_fe_lighting(filter, child, LT::COMBINED); break;
+               case SVF_kotuku_maps:
+                  if (maps) log.warning("Duplicate map declaration at line %d.", child.LineNo);
+                  else maps = &child;
+                  break;
+
+               case SVF_kotuku_feLighting:
+                  if (parse_fe_lighting(filter, child, LT::COMBINED) IS ERR::Okay) combined = true;
+                  break;
                case SVF_kotuku_feNormalMap:  parse_fe_lighting(filter, child, LT::NORMAL); break;
                case SVF_feDisplacementMap:   parse_fe_displacement_map(filter, child); break;
                case SVF_feTile:              parse_fe_tile(filter, child); break;
@@ -6304,13 +6372,19 @@ void svgState::proc_filter(XTag &Tag) noexcept
          }
 
          for (const auto &[tag, curve] : curves) parse_fe_param_maps(filter, curve, *tag);
+         if (maps) bind_surface_maps(Self, filter, *maps);
 
          auto &results = Self->FilterResults[filter->UID];
          for (const auto &[name, effect] : Self->Effects) results.emplace(name, effect->UID);
          Self->Effects = std::move(outer_results);
          Self->CurveIDs = std::move(outer_curve_ids);
 
-         if (!Self->Cloning) Self->Scene->addDef(id, filter);
+         if (not Self->Cloning) {
+            const auto added = Self->Scene->addDef(id, filter);
+            if ((added IS ERR::Okay) and (maps or combined)) {
+               Self->SurfaceFilters.emplace(filter->UID, extSVG::SurfaceFilter { maps != nullptr });
+            }
+         }
 
          track_object(Self, filter);
       }

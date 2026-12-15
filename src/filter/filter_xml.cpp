@@ -133,6 +133,31 @@ void write_filter_xml_channel(filter_xml_element &Element, std::string_view Name
 }
 
 //********************************************************************************************************************
+// Assign result names before writing the primitives, including producers used only for map export.
+
+ERR write_filter_xml_maps(std::string &XML, const filter_map_bindings &Maps, const filter_positions &Positions,
+   std::span<filter_xml_element> Graph)
+{
+   static constexpr CSTRING names[] = { "diffuse", "bump", "normal", "ao", "roughness", "metallic", "reflectivity" };
+   static_assert(std::size(names) IS filter_map_bindings::Modes.size());
+
+   filter_xml_element element;
+   element.Name = "xvg:maps";
+   for (size_t i = 0; i < Maps.Maps.size(); i++) {
+      const auto &map = Maps.Maps[i];
+      if (not map.Effect) continue;
+      if (auto error = bind_filter_xml_input(element, names[i], VSF::REFERENCE, map.Effect, Positions,
+          Graph.size(), Graph); error != ERR::Okay) return error;
+      if (filter_map_bindings::Modes[i] >= VFM::AO) {
+         write_filter_xml_channel(element, std::string(names[i]) + "Channel", map.Channel);
+      }
+   }
+   if (Maps.NormalScale != 1.0) element.attribute("normalScale", Maps.NormalScale);
+   if (Maps.NormalEdge != FEM::CLAMP) element.attribute("normalEdge", filter_xml_edge_name(Maps.NormalEdge));
+   return element.write(XML);
+}
+
+//********************************************************************************************************************
 // Returns the attribute value of an edge mode.
 
 CSTRING filter_xml_edge_name(FEM Mode)

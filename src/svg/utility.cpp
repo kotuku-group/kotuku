@@ -1718,6 +1718,100 @@ static void eval_document_lets(extSVG *Self)
 }
 
 //********************************************************************************************************************
+// Only filters used by the artwork participate.  The scene may also contain unused definitions or host filters.
+
+static void find_surface_filters(extSVG *Self, objVector *Vector)
+{
+   if ((Vector->Flags & VF::DISPLAY_NONE) != VF::NIL) return;
+
+   std::string_view name;
+   OBJECTPTR filter;
+   if ((!Vector->getFilter(name)) and (not name.empty()) and (!Self->Scene->findDef(name, &filter))) {
+      auto found = Self->SurfaceFilters.find(filter->UID);
+      if (found != Self->SurfaceFilters.end()) found->second.Active = true;
+   }
+   for (auto child = Vector->Child; child; child = child->Next) find_surface_filters(Self, child);
+}
+
+//********************************************************************************************************************
+// Keep all declarations for later DataFeed() and ParseSymbol() calls.  A NIL request reconciles the current
+// selection with the live bindings.  The two APIs share the map bits, but only SVG has a bit for the final image.
+
+static ERR update_surface_maps(extSVG *Self, SVGM Requested = SVGM::NIL)
+{
+   static_assert(SVGM(VFM::DIFFUSE) IS SVGM::DIFFUSE and SVGM(VFM::BUMP) IS SVGM::BUMP and
+      SVGM(VFM::NORMAL) IS SVGM::NORMAL and SVGM(VFM::AO) IS SVGM::AO and
+      SVGM(VFM::ROUGHNESS) IS SVGM::ROUGHNESS and SVGM(VFM::METALLIC) IS SVGM::METALLIC and
+      SVGM(VFM::REFLECTIVITY) IS SVGM::REFLECTIVITY);
+
+   // A freed target can still be rendered from a private copy using the last known maps.
+   auto available = Self->Scene ? (Self->Viewport ? SVGM::FINAL : SVGM::NIL) : Self->AvailableMaps;
+   auto &filters = Self->SurfaceFilters;
+   for (auto &[id, surface] : filters) surface.Active = false;
+   if (Self->Viewport and not filters.empty()) find_surface_filters(Self, Self->Viewport);
+
+   // Explicit maps take precedence.  Inference requires a single active lighting filter.
+   const auto active = std::ranges::count_if(filters, [](const auto &Entry) { return Entry.second.Active; });
+
+   auto mode = Requested IS SVGM::NIL ? Self->OutputMode : Requested;
+   struct Change {
+      OBJECTID ID;
+      VFM Previous;
+      VFM Next;
+   };
+   std::vector<Change> changes;
+
+   for (auto &[id, surface] : filters) {
+      const bool eligible = surface.Active and (surface.Explicit or (active IS 1));
+      if (not eligible and not surface.Selected) continue;
+
+      kt::ScopedObjectLock<objVectorFilter> filter(id);
+      if (not filter.granted()) {
+         if ((filter.error != ERR::NoMatchingObject) and (filter.error != ERR::MarkedForDeletion)) return filter.error;
+         surface.Selected = false;
+         continue;
+      }
+
+      VFM maps = VFM::NIL;
+      if (eligible) {
+         if (auto error = filter->getAvailableMaps(maps); error != ERR::Okay) return error;
+         available |= SVGM(maps);
+      }
+
+      if ((Requested IS SVGM::NIL) and (mode IS SVGM::FINAL)) continue;
+      VFM previous;
+      if (auto error = filter->getOutputMode(previous); error != ERR::Okay) return error;
+      const auto next = (SVGM(maps) & mode) != SVGM::NIL ? VFM(mode) : VFM::FINAL;
+      surface.Selected = previous != VFM::FINAL;
+      if (next != previous) changes.push_back({ id, previous, next });
+   }
+
+   if ((available & mode) IS SVGM::NIL) {
+      if (Requested != SVGM::NIL) return ERR::NoSupport;
+      mode = SVGM::FINAL;
+   }
+
+   // Restore the final image on filters that no longer participate.  Avoid invalidating unchanged filters.
+   auto select = [](OBJECTID ID, VFM Mode) {
+      kt::ScopedObjectLock<objVectorFilter> filter(ID);
+      return filter.granted() ? filter->setOutputMode(Mode) : filter.error;
+   };
+   for (auto it = changes.begin(); it != changes.end(); ++it) {
+      if (auto error = select(it->ID, it->Next); error != ERR::Okay) {
+         while (it != changes.begin()) {
+            --it;
+            select(it->ID, it->Previous);
+         }
+         return error;
+      }
+   }
+   for (const auto &change : changes) filters.at(change.ID).Selected = change.Next != VFM::FINAL;
+   Self->AvailableMaps = available;
+   Self->OutputMode = mode;
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Parse SVG from a file or string buffer.
 
 static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffer)
@@ -1933,6 +2027,8 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
             }
             else log.warning("Failed to resolve ID %s for inheritance.", inherit.ID.c_str());
          }
+
+         error = update_surface_maps(Self, Self->Viewport ? SVGM::FINAL : SVGM::NIL);
 
          if ((Self->Flags & SVF::AUTOSCALE) != SVF::NIL) {
             // If auto-scale is enabled, access the top-level viewport and set the Width and Height to 100%

@@ -1140,6 +1140,7 @@ required Kōtuku extensions.  Embed it in an SVG filter element with the require
 declarations.  Result names are derived from the authored pipeline order and are local to this fragment.
 Parameter maps are included as <code>xvg:param</code> children, with the same result names used for their sources.
 Shared curves are included as <code>xvg:curve</code> definitions before the primitives that reference them.
+Explicit surface maps are included as an <code>xvg:maps</code> declaration using the same result names.
 
 An unsupported effect or resource returns `ERR::NoSupport`.  File-backed resources must have a document-relative
 reference.  A vector source must be a named definition in the filter's scene.  A broken input binding returns an
@@ -1155,6 +1156,11 @@ static ERR VECTORFILTER_GET_EffectXML(extVectorFilter *Self, std::string &Value)
    if (auto error = bind_filter_xml(Self->Effects, elements, positions); error != ERR::Okay) return error;
 
    std::string xml;
+   if (Self->SurfaceMaps.Explicit) {
+      if (auto error = write_filter_xml_maps(xml, Self->SurfaceMaps, positions, elements); error != ERR::Okay) {
+         return error;
+      }
+   }
    filter_xml_curves curves;
    for (auto curve : Self->Curves) curves.add(curve, elements.size());
    for (size_t i = 0; i < elements.size(); i++) curves.collect(Self->Effects[i], i, elements.size());

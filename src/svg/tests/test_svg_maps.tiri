@@ -1,0 +1,239 @@
+-- $TIRI
+-- Surface map discovery, selection and export through the SVG class.
+
+   include 'svg', 'vector', 'filter', 'image'
+   module display as mGfx
+
+local glFiles = array<str>
+local glConvention
+
+ROOT <const> = [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+   width="16" height="16">]]
+INPUTS <const> = [[<feFlood flood-color="#204060" result="paint"/>
+   <feFlood flood-color="white" flood-opacity="0.4" result="height"/>]]
+LIGHT <const> = [[<xvg:feLighting in="height" in2="paint">
+   <feDistantLight azimuth="0" elevation="45"/></xvg:feLighting>]]
+FINAL <const> = '<feFlood flood-color="#ff0000"/>'
+MAPS <const> = '<xvg:maps diffuse="paint" bump="height"/>'
+
+@BeforeAll function setup()
+   glConvention = mGfx.NormalConvention(NMC_Y_DOWN)
+end
+
+@AfterAll function cleanup()
+   mGfx.NormalConvention(glConvention)
+   for path in values(glFiles) do
+      mSys.DeleteFile(path)
+   end
+end
+
+function surface(Name:str, Effects:str, Unused:bool):str
+   local markup = f'<filter id="{Name}" x="0" y="0" width="100%" height="100%" ' ..
+      f'color-interpolation-filters="sRGB">{Effects}</filter>'
+   if not Unused then markup ..= f'<rect width="16" height="16" filter="url(#{Name})"/>' end
+   return markup
+end
+
+function document(Effects:str):str
+   return ROOT .. surface('f', Effects) .. '</svg>'
+end
+
+function checkPixel(Bitmap:obj, Expected:num)
+   local p = mGfx.ReadRGBPixel(Bitmap, 8, 8)
+   local rgb = (p.red << 16) | (p.green << 8) | p.blue
+   assert(rgb is Expected and p.alpha is 255, f'Expected RGB {Expected}, got {rgb} with alpha {p.alpha}')
+end
+
+function render(SVG:obj, Mode:num, Expected:num)
+   SVG.outputMode = Mode
+   assert(SVG.outputMode is Mode, f'Expected OutputMode {Mode}')
+   local bitmap <close> = obj<Bitmap> { width=16, height=16, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL }
+   check SVG.mtRender(bitmap, 0, 0, 16, 16)
+   checkPixel(bitmap, Expected)
+end
+
+function checkExports(SVG:obj)
+   assert(SVG.availableMaps is (SVGM_FINAL | SVGM_DIFFUSE | SVGM_BUMP | SVGM_NORMAL), 'Expected four maps')
+   assert(SVG.outputMode is SVGM_FINAL, 'The default must be FINAL')
+   for entry in values({ { SVGM_FINAL, 0xff0000 }, { SVGM_DIFFUSE, 0x204060 }, { SVGM_BUMP, 0x666666 },
+      { SVGM_NORMAL, 0x8080ff } }) do
+      render(SVG, entry[0], entry[1])
+      local path = f'temp:svg_maps_{#glFiles}.png'
+      glFiles.push(path)
+      do
+         local file <close> = obj<File> { path=path, flags='NEW|WRITE' }
+         check SVG.acSaveImage(file)
+      end
+      local image <close> = obj<Image> { src=path, flags=PCF_FORCE_ALPHA_32 }
+      checkPixel(image.bitmap, entry[1])
+   end
+   render(SVG, SVGM_FINAL, 0xff0000)
+end
+
+@Test function PlainDocumentRejectsMaps()
+   local svg <close> = obj<SVG> { statement=ROOT .. '<rect width="16" height="16"/></svg>' }
+   assert(svg.availableMaps is SVGM_FINAL, 'Plain vectors have only a final image')
+   try
+      svg.outputMode = SVGM_NORMAL
+      raise 'A missing map must be rejected'
+   except e when ERR_NoSupport
+   end
+   assert(svg.outputMode is SVGM_FINAL, 'A rejected selection must leave the mode unchanged')
+end
+
+@Test function ExplicitMapsAndLiveScene()
+   local svg <close> = obj<SVG> { statement=document(MAPS .. INPUTS .. FINAL) }
+   local _, filter = check svg.scene.mtFindDef('f')
+   checkExports(svg)
+   svg.outputMode = SVGM_DIFFUSE
+   try
+      svg.outputMode = SVGM_BUMP | SVGM_NORMAL
+      raise 'A combination of available maps must be rejected'
+   except e when ERR_NoSupport
+   end
+   local _, current = check svg.scene.mtFindDef('f')
+   assert(current.id is filter.id and filter.outputMode is VFM_DIFFUSE, 'Switch the original filter in place')
+   local bitmap <close> = obj<Bitmap> { width=16, height=16, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL }
+   svg.scene.{ pageWidth=16, pageHeight=16, bitmap=bitmap }
+   check svg.scene.acDraw()
+   checkPixel(bitmap, 0x204060)
+   svg.scene.bitmap = nil
+end
+
+@Test function TargetedMaps()
+   local scene <close> = obj<VectorScene> { pageWidth=16, pageHeight=16, compliance=VSC_NONE }
+   local root = scene.new('VectorViewport', { width='100%', height='100%' })
+   do
+      local existing <close> = obj<SVG> { target=scene }
+      assert(existing.availableMaps is SVGM_FINAL, 'An existing viewport supplies the final image')
+   end
+   local svg <close> = obj<SVG> { target=root, statement=document(INPUTS .. FINAL .. MAPS) }
+   checkExports(svg)
+   svg.outputMode = SVGM_DIFFUSE
+   scene.free()
+   render(svg, SVGM_BUMP, 0x666666)
+end
+
+@Test function LightingDiscovery()
+   local lit = INPUTS .. LIGHT .. FINAL
+   local svg <close> = obj<SVG> { statement=ROOT .. surface('f', lit) ..
+      surface('unused', MAPS .. INPUTS, true) .. '</svg>' }
+   checkExports(svg)
+   local sheet <close> = obj<SVG> { statement=ROOT .. surface('a', lit) .. surface('b', lit) .. '</svg>' }
+   assert(sheet.availableMaps is SVGM_FINAL, 'Two active lighting filters are ambiguous')
+   local mixed <close> = obj<SVG> { statement=ROOT .. surface('a', lit) ..
+      surface('b', INPUTS .. '<xvg:maps diffuse="paint" bump="missing"/>' .. LIGHT) .. '</svg>' }
+   assert(mixed.availableMaps is (SVGM_FINAL | SVGM_DIFFUSE), 'Only the valid explicit map should be available')
+   render(mixed, SVGM_DIFFUSE, 0x204060)
+end
+
+@Test function MultipleDeclarations()
+   local svg <close> = obj<SVG> { statement=ROOT .. surface('a', MAPS .. INPUTS .. FINAL) ..
+      surface('b', '<xvg:maps diffuse="paint"/>' .. INPUTS .. FINAL) .. '</svg>' }
+   local _, a = check svg.scene.mtFindDef('a')
+   local _, b = check svg.scene.mtFindDef('b')
+   svg.outputMode = SVGM_DIFFUSE
+   assert(a.outputMode is VFM_DIFFUSE and b.outputMode is VFM_DIFFUSE, 'Select both diffuse maps')
+   svg.outputMode = SVGM_BUMP
+   assert(a.outputMode is VFM_BUMP and b.outputMode is VFM_FINAL, 'Reset the filter without a bump map')
+end
+
+@Test function IncrementalFeedRestoresFinal()
+   local svg <close> = obj<SVG> { statement=document(MAPS .. INPUTS .. FINAL) }
+   local _, filter = check svg.scene.mtFindDef('f')
+   svg.outputMode = SVGM_DIFFUSE
+   check svg.acDataFeed(nil, DATA_XML, ROOT .. '<circle r="1"/></svg>')
+   assert(filter.outputMode is VFM_FINAL, 'DataFeed must reset the retained filter')
+   checkExports(svg)
+end
+
+@Test function HiddenDeclarationDoesNotOverrideLighting()
+   local svg <close> = obj<SVG> { statement=ROOT .. surface('f', INPUTS .. LIGHT .. FINAL) ..
+      surface('hidden', '<xvg:maps roughness="paint"/>' .. INPUTS, true) ..
+      '<g display="none"><rect width="16" height="16" filter="url(#hidden)"/></g></svg>' }
+   checkExports(svg)
+end
+
+@Test function SymbolActivatesMaps()
+   local svg <close> = obj<SVG> { statement=ROOT .. surface('f', MAPS .. INPUTS .. FINAL, true) ..
+      '<symbol id="tile"><rect width="16" height="16" filter="url(#f)"/></symbol></svg>' }
+   assert(svg.availableMaps is SVGM_FINAL, 'A symbol definition alone does not use its filter')
+   check svg.mtParseSymbol('tile', svg.viewport)
+   checkExports(svg)
+end
+
+@Test function SymbolOverridesSelectedLighting()
+   local svg <close> = obj<SVG> { statement=ROOT .. surface('lit', INPUTS .. LIGHT .. FINAL) ..
+      surface('f', '<xvg:maps diffuse="paint"/>' .. INPUTS .. FINAL, true) ..
+      '<symbol id="tile"><rect width="16" height="16" filter="url(#f)"/></symbol></svg>' }
+   local _, lit = check svg.scene.mtFindDef('lit')
+   local _, explicit = check svg.scene.mtFindDef('f')
+   svg.outputMode = SVGM_DIFFUSE
+   assert(lit.outputMode is VFM_DIFFUSE, 'Initially select the inferred diffuse map')
+   check svg.mtParseSymbol('tile', svg.viewport)
+   assert(lit.outputMode is VFM_FINAL and explicit.outputMode is VFM_DIFFUSE,
+      'Instantiating the symbol must transfer the current selection to the explicit filter')
+   assert(svg.availableMaps is (SVGM_FINAL | SVGM_DIFFUSE), 'Drop the superseded lighting maps')
+end
+
+@Test function LiveBindingChanges()
+   local svg <close> = obj<SVG> { statement=document(MAPS .. INPUTS .. FINAL) }
+   local _, filter = check svg.scene.mtFindDef('f')
+   svg.outputMode = SVGM_DIFFUSE
+   check filter.mtBindMap(VFM_DIFFUSE, nil, MCH_RED)
+   assert(svg.outputMode is SVGM_FINAL, 'Removing the selected binding must restore the final image')
+   assert(svg.availableMaps is (SVGM_FINAL | SVGM_BUMP | SVGM_NORMAL), 'Drop only the removed binding')
+   render(svg, SVGM_FINAL, 0xff0000)
+   local paint = filter.new('FloodFX', { colour='0,1,0,1' })
+   check filter.mtBindMap(VFM_ROUGHNESS, paint, MCH_GREEN)
+   render(svg, SVGM_ROUGHNESS, 0xffffff)
+   assert(svg.availableMaps has SVGM_ROUGHNESS, 'Include newly bound maps')
+end
+
+@Test function InvalidDeclarationSuppressesInference()
+   local svg <close> = obj<SVG> { statement=document(INPUTS .. LIGHT .. '<xvg:maps diffuse="absent"/>') }
+   assert(svg.availableMaps is SVGM_FINAL, 'An invalid explicit declaration must not restore automatic maps')
+   local _, filter = check svg.scene.mtFindDef('f')
+   assert(filter.availableMaps is VFM_FINAL, 'The filter must also suppress lighting inference')
+end
+
+@Test function ScalarHeightAndInvalidImage()
+   local svg <close> = obj<SVG> { statement=document([[<xvg:maps diffuse="h" bump="h"/>
+      <feFlood result="source"/>
+      <feComposite in="source" in2="source" operator="arithmetic" k4="0.5" xvg:outputMode="height" result="h"/>
+   ]] .. FINAL) }
+   assert(svg.availableMaps is (SVGM_FINAL | SVGM_BUMP | SVGM_NORMAL), 'A scalar cannot supply an albedo image')
+   render(svg, SVGM_BUMP, 0x808080)
+   render(svg, SVGM_NORMAL, 0x8080ff)
+end
+
+@Test function MapParametersAndRoundTrip()
+   local svg <close> = obj.new('SVG')
+   check svg.acSetKey('relief', '2.5')
+   check svg.acSetKey('name', 'paint')
+   svg.statement = document([[<xvg:maps diffuse="param(name)" bump="height" normal="paint" normalScale="{$relief}"
+      normalEdge="wrap" ao="paint" roughness="paint" roughnessChannel="G" metallic="paint" reflectivity="paint"/>]]
+      .. INPUTS .. FINAL)
+   check svg.init()
+   local maps = SVGM_FINAL | SVGM_DIFFUSE | SVGM_BUMP | SVGM_NORMAL | SVGM_AO | SVGM_ROUGHNESS |
+      SVGM_METALLIC | SVGM_REFLECTIVITY
+   assert(svg.availableMaps is maps, 'All declared maps should resolve')
+   render(svg, SVGM_NORMAL, 0x204060)
+   local path = 'temp:svg_maps_roundtrip.svg'
+   glFiles.push(path)
+   do
+      local file <close> = obj<File> { path=path, flags='NEW|WRITE' }
+      check svg.acSaveToObject(file, 0)
+   end
+   local copy <close> = obj<SVG> { path=path }
+   local _, filter = check copy.scene.mtFindDef('f')
+   assert(copy.availableMaps is maps and copy.outputMode is SVGM_FINAL, 'Round-trip bindings without the selection')
+   assert(filter.normalScale is 2.5 and filter.normalEdge is FEM_REPEAT, 'Preserve normal scale and edge mode')
+   render(copy, SVGM_DIFFUSE, 0x204060)
+   render(copy, SVGM_BUMP, 0x666666)
+   render(copy, SVGM_NORMAL, 0x204060)
+   render(copy, SVGM_ROUGHNESS, 0x404040)
+   for mode in values(array<int> { SVGM_AO, SVGM_METALLIC, SVGM_REFLECTIVITY }) do
+      render(copy, mode, 0x202020)
+   end
+end

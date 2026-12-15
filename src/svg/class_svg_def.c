@@ -8,6 +8,18 @@ static const struct FieldDef clSVGFlags[] = {
    { nullptr, 0 }
 };
 
+static const struct FieldDef clSVGSVGM[] = {
+   { "Diffuse", 0x00000001 },
+   { "Bump", 0x00000002 },
+   { "Normal", 0x00000004 },
+   { "Ao", 0x00000008 },
+   { "Roughness", 0x00000010 },
+   { "Metallic", 0x00000020 },
+   { "Reflectivity", 0x00000040 },
+   { "Final", 0x00000080 },
+   { nullptr, 0 }
+};
+
 FDEF maRender[] = { { "Bitmap", FD_OBJECTPTR }, { "X", FD_INT }, { "Y", FD_INT }, { "Width", FD_INT }, { "Height", FD_INT }, { 0, 0 } };
 FDEF maParseSymbol[] = { { "ID", FDF_CPPSTRING }, { "Viewport", FD_OBJECTPTR }, { 0, 0 } };
 
