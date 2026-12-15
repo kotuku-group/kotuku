@@ -1055,6 +1055,8 @@ void write_filter_xml_unit(filter_xml_element &, std::string_view, const Unit &)
 void write_filter_xml_subregion(filter_xml_element &, const objFilterEffect &);
 void write_filter_xml_aspect(filter_xml_element &, ARF);
 void write_filter_xml_channel(filter_xml_element &, std::string_view, MCH, MCH = MCH::RED);
+ERR write_filter_xml_maps(std::string &, const filter_map_bindings &, const filter_positions &,
+   std::span<filter_xml_element>);
 CSTRING filter_xml_edge_name(FEM);
 void write_filter_xml_resampling(filter_xml_element &, VSM, VSM = VSM::BILINEAR);
 void write_filter_xml_resample_keyword(filter_xml_element &, VSM, VSM = VSM::BILINEAR);

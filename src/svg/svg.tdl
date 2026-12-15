@@ -9,12 +9,23 @@ module({ name="SVG", copyright="Paul Manias © 2010-2026", version=1.0, timestam
     "ENFORCE_TRACKING: Enforce tracking of definition objects when a Target is used.",
     "ALLOW_EXTERNAL_DATA: Permit XVG datasets to load local files outside the SVG folder or from statements.")
 
+  -- Keep the surface bits aligned with VFM.  SVG also reports the final image as a selectable bit.
+  flags("SVGM", { comment="Images available from an SVG document." },
+    "DIFFUSE: The unlit albedo image.",
+    "BUMP: The height field as opaque greyscale.",
+    "NORMAL: Surface directions in the application normal convention.",
+    "AO: Ambient occlusion.",
+    "ROUGHNESS: Surface roughness.",
+    "METALLIC: Metalness.",
+    "REFLECTIVITY: Reflection strength.",
+    "FINAL: The complete document (default).")
+
   methods("svg", "Svg", {
     { id=1, name="Render" },
     { id=2, name="ParseSymbol" }
   })
 
-  klass("SVG", { src="class_svg.cpp", output="class_svg_def.c", extended=true }, [[
+  klass("SVG", { src="class_svg.cpp", output="class_svg_def.c", extended=true, references={ 'SVGM' } }, [[
     obj Target         # Refers to the target of the generated SVG scene.
     string Path        # A path referring to an SVG file.
     string Title       # Automatically defined if the title element is used in the SVG source document.
@@ -25,5 +36,7 @@ module({ name="SVG", copyright="Paul Manias © 2010-2026", version=1.0, timestam
     int Frame          # Draw the SVG only when this frame number is a match to the target surface frame number.
     int(SVF) Flags     # Configuration flags that modify SVG processing behaviour.
     int FrameRate      # Maximum frame rate to use for animation.
+    ~int(SVGM) AvailableMaps
+    ~int(SVGM) OutputMode
   ]])
 end)

@@ -33,6 +33,10 @@ Kōtuku extends SVG with document parameters, conditional processing, XQuery exp
 servers, shapes, path transitions and filter primitives.  These extensions, known collectively as XVG, are described
 in the XVG Reference Manual of the Kōtuku wiki.
 
+For surface textures, #AvailableMaps lists the images that #Render() and #SaveImage() can produce.  Select a
+single map with #OutputMode.  An active filter with an &lt;xvg:maps&gt; declaration takes precedence over
+automatic discovery from a single filter with combined lighting.
+
 Animation timing is controlled through the #FrameRate field, with callback support via #FrameCallback for custom
 rendering workflows.  The implementation maintains compatibility with the complete SVG specification while providing
 enhanced programmatic access unique to Kotuku.
@@ -55,6 +59,7 @@ static void notify_free_scene(OBJECTPTR Object, ACTIONID ActionID, ERR Result, A
    Self->Scene    = nullptr;
    Self->Target   = nullptr;
    Self->Viewport = nullptr;
+   Self->SurfaceFilters.clear();
 }
 
 /*********************************************************************************************************************
@@ -183,7 +188,8 @@ as data becomes available.  This is particularly useful for network-based loadin
 SVG documents that may arrive in segments.
 
 The action accepts XML data streams and integrates them into the existing document structure.  Multiple DataFeed
-calls can be made to build up complex SVG documents progressively.
+calls can be made to build up complex SVG documents progressively.  Each successful feed resets #OutputMode to
+`FINAL` and updates #AvailableMaps for the accumulated artwork.
 
 <b>Supported data types:</b> `DATA::XML` for SVG content streams.
 
@@ -332,7 +338,7 @@ static ERR SVG_ParseSymbol(extSVG *Self, struct svg::ParseSymbol *Args)
       prepare_value_animations(Self);
       prepare_animation_input(Self);
       resolve_animations(Self);
-      return ERR::Okay;
+      return update_surface_maps(Self);
    }
    else {
       log.warning("Symbol '%.*s' not found.", int(Args->ID.size()), Args->ID.data());
@@ -351,6 +357,10 @@ static ERR create_private_copy(extSVG *Self, extSVG **Result)
 
    if ((Self->Path.empty()) and (Self->Statement.empty())) return log.warning(ERR::NoSupport);
 
+   if (Self->OutputMode != SVGM::FINAL) {
+      if (auto error = update_surface_maps(Self); error != ERR::Okay) return error;
+   }
+
    extSVG *copy;
    if (NewLocalObject(CLASSID::SVG, &copy) != ERR::Okay) return log.warning(ERR::NewObject);
 
@@ -363,6 +373,13 @@ static ERR create_private_copy(extSVG *Self, extSVG **Result)
    if (InitObject(copy) != ERR::Okay) {
       FreeResource(copy);
       return log.warning(ERR::Init);
+   }
+
+   if (Self->OutputMode != SVGM::FINAL) {
+      if (auto error = copy->setOutputMode(Self->OutputMode); error != ERR::Okay) {
+         FreeResource(copy);
+         return error;
+      }
    }
 
    *Result = copy;
@@ -411,6 +428,10 @@ static ERR render_document(extSVG *Self, objBitmap *Bitmap, int X, int Y, int Wi
    auto scene = Self->Scene;
    auto view  = Self->Viewport;
    if (not view) return log.warning(ERR::NoData);
+
+   if (Self->OutputMode != SVGM::FINAL) {
+      if (auto error = update_surface_maps(Self); error != ERR::Okay) return error;
+   }
 
    auto clip = Bitmap->Clip;
    ClipRectangle area = { std::max(clip.Left, X), std::max(clip.Top, Y),
@@ -761,6 +782,24 @@ static ERR SVG_SetKey(extSVG *Self, struct acSetKey *Args)
 /*********************************************************************************************************************
 
 -FIELD-
+AvailableMaps: Lists the selectable surface maps and the `FINAL` image when the document has a viewport.
+Lookup: SVGM
+
+The list reflects the current bindings of the document's surface filters.  Filters used only by uninstantiated
+symbols or by artwork under `display="none"` do not contribute.
+
+*********************************************************************************************************************/
+
+static ERR GET_AvailableMaps(extSVG *Self, SVGM *Value)
+{
+   if (auto error = update_surface_maps(Self); error != ERR::Okay) return error;
+   *Value = Self->AvailableMaps;
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Colour: Defines the default fill to use for `currentColor` references.
 
 Set the Colour value to alter the default fill that is used for `currentColor` references.  Typically a standard RGB
@@ -900,6 +939,29 @@ static ERR SET_FrameRate(extSVG *Self, int Value)
       return ERR::Okay;
    }
    else return ERR::OutOfRange;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+OutputMode: Selects one image from #AvailableMaps for scene draws, #Render() and #SaveImage().  Defaults to `FINAL`.
+Lookup: SVGM
+
+If the selected map becomes unavailable, the selection reverts to `FINAL`.
+
+*********************************************************************************************************************/
+
+static ERR GET_OutputMode(extSVG *Self, SVGM *Value)
+{
+   if (auto error = update_surface_maps(Self); error != ERR::Okay) return error;
+   *Value = Self->OutputMode;
+   return ERR::Okay;
+}
+
+static ERR SET_OutputMode(extSVG *Self, SVGM Value)
+{
+   if (not std::has_single_bit(uint32_t(Value))) return ERR::NoSupport;
+   return update_surface_maps(Self, Value);
 }
 
 /*********************************************************************************************************************
@@ -1046,6 +1108,7 @@ static ERR SET_Target(extSVG *Self, OBJECTPTR Value)
 
    Self->Target = Value;
    Self->Viewport = (Value IS Self->Scene) ? Self->Scene->Viewport : nullptr;
+   Self->AvailableMaps = Self->Viewport ? SVGM::FINAL : SVGM::NIL;
    return ERR::Okay;
 }
 
@@ -1128,7 +1191,9 @@ static const FieldArray clSVGFields[] = {
    { "Flags",     FDF_INTFLAGS|FDF_RW, nullptr, nullptr, &clSVGFlags },
    { "FrameRate", FDF_INT|FDF_RW, nullptr, SET_FrameRate },
    // Virtual Fields
+   { "AvailableMaps", FDF_VIRTUAL|FDF_INTFLAGS|FDF_R, GET_AvailableMaps, nullptr, &clSVGSVGM },
    { "FrameCallback", FDF_VIRTUAL|FDF_FUNCTION|FDF_RW|FDF_PURE, GET_FrameCallback, SET_FrameCallback },
+   { "OutputMode",    FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, GET_OutputMode, SET_OutputMode, &clSVGSVGM },
    { "ParamNames",    FDF_VIRTUAL|FDF_VECTOR|FDF_CPPSTRING|FDF_R, GET_ParamNames },
    { "Position",      FDF_VIRTUAL|FDF_DOUBLE|FDF_R, GET_Position },
    { "Duration",      FDF_VIRTUAL|FDF_DOUBLE|FDF_R, GET_Duration },

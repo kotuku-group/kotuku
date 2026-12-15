@@ -29,6 +29,7 @@
 <p>The class supports both file-based loading via <fl>Path</fl> and direct string-based parsing via <fl>Statement</fl>.  SVG documents can be integrated into existing scene graphs by setting the <fl>Target</fl> field, or rendered independently through the automatically created scene structure.</p>
 <p>SVG content is composited in sRGB, as in web browsers.  The top-level <class name="VectorViewport">VectorViewport</class> of each parsed document has its <class name="Vector" field="ColourSpace">Vector.ColourSpace</class> set to <code>SRGB</code>, and the <code>color-interpolation=&quot;linearRGB&quot;</code> attribute opts an element and its descendants into gamma-correct blending.  Symbols instantiated with <method>ParseSymbol</method> inherit the colour space of the target viewport instead, as does a document parsed into a <fl>Target</fl> scene that already has a viewport.</p>
 <p>Kōtuku extends SVG with document parameters, conditional processing, XQuery expressions, additional paint servers, shapes, path transitions and filter primitives.  These extensions, known collectively as XVG, are described in the XVG Reference Manual of the Kōtuku wiki.</p>
+<p>For surface textures, <fl>AvailableMaps</fl> lists the images that <method>Render</method> and <action>SaveImage</action> can produce.  Select a single map with <fl>OutputMode</fl>.  An active filter with an &lt;xvg:maps&gt; declaration takes precedence over automatic discovery from a single filter with combined lighting.</p>
 <p>Animation timing is controlled through the <fl>FrameRate</fl> field, with callback support via <fl>FrameCallback</fl> for custom rendering workflows.  The implementation maintains compatibility with the complete SVG specification while providing enhanced programmatic access unique to Kotuku.</p>
 <p>Please refer to the W3C's online documentation for exhaustive information on the SVG standard.</p></description>
     <source>
@@ -61,7 +62,7 @@
       </input>
       <description>
 <p>The DataFeed action enables real-time processing of SVG data streams, allowing documents to be parsed incrementally as data becomes available.  This is particularly useful for network-based loading scenarios or when processing large SVG documents that may arrive in segments.</p>
-<p>The action accepts XML data streams and integrates them into the existing document structure.  Multiple DataFeed calls can be made to build up complex SVG documents progressively.</p>
+<p>The action accepts XML data streams and integrates them into the existing document structure.  Multiple DataFeed calls can be made to build up complex SVG documents progressively.  Each successful feed resets <fl>OutputMode</fl> to <code>FINAL</code> and updates <fl>AvailableMaps</fl> for the accumulated artwork.</p>
 <p><b>Supported data types:</b> <code>DATA::XML</code> for SVG content streams.</p>
 <p>This mechanism provides an alternative to the static <fl>Statement</fl> field for scenarios requiring dynamic content loading or streaming workflows.</p>
       </description>
@@ -240,6 +241,17 @@
 
   <fields>
     <field>
+      <name>AvailableMaps</name>
+      <comment>Lists the selectable surface maps and the <code>FINAL</code> image when the document has a viewport.</comment>
+      <access read="G">Get</access>
+      <type lookup="SVGM">SVGM</type>
+      <description>
+<p>The list reflects the current bindings of the document's surface filters.  Filters used only by uninstantiated symbols or by artwork under <code>display=&quot;none&quot;</code> do not contribute.</p>
+<types lookup="SVGM"/>
+      </description>
+    </field>
+
+    <field>
       <name>Colour</name>
       <comment>Defines the default fill to use for <code>currentColor</code> references.</comment>
       <access read="R" write="W">Read/Write</access>
@@ -321,6 +333,17 @@
 <p><b>Performance considerations:</b> Higher frame rates increase CPU usage proportionately.  A frame rate of 100 FPS consumes approximately twice the processing power of 50 FPS, with corresponding impact on power consumption and thermal characteristics.</p>
 <p><b>Valid range:</b> 20-1000 FPS, though values above 120 FPS rarely provide perceptible improvements on standard displays.</p>
 <p>The frame rate only affects animated SVG documents containing SMIL features.  Static documents are unaffected by this setting.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OutputMode</name>
+      <comment>Selects one image from <fl>AvailableMaps</fl> for scene draws, <method>Render</method> and <action>SaveImage</action>.  Defaults to <code>FINAL</code>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="SVGM">SVGM</type>
+      <description>
+<p>If the selected map becomes unavailable, the selection reverts to <code>FINAL</code>.</p>
+<types lookup="SVGM"/>
       </description>
     </field>
 
@@ -426,6 +449,17 @@
       <const name="ALPHA">Generate an alpha channel in the rendered image.</const>
       <const name="AUTOSCALE">In auto-resize mode, vector dimensions are scaled to the width and height of the vector page.  The <class name="VectorScene" field="PageWidth">VectorScene.PageWidth</class> and <class name="VectorScene" field="PageHeight">VectorScene.PageHeight</class> must be set for this.</const>
       <const name="ENFORCE_TRACKING">Enforce tracking of definition objects when a Target is used.</const>
+    </constants>
+
+    <constants lookup="SVGM" comment="Images available from an SVG document.">
+      <const name="AO">Ambient occlusion.</const>
+      <const name="BUMP">The height field as opaque greyscale.</const>
+      <const name="DIFFUSE">The unlit albedo image.</const>
+      <const name="FINAL">The complete document (default).</const>
+      <const name="METALLIC">Metalness.</const>
+      <const name="NORMAL">Surface directions in the application normal convention.</const>
+      <const name="REFLECTIVITY">Reflection strength.</const>
+      <const name="ROUGHNESS">Surface roughness.</const>
     </constants>
 
   </types>

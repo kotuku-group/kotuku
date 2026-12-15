@@ -17,6 +17,7 @@ https://www.w3.org/Graphics/SVG/Test/Overview.html
 #define PRV_SVG
 #include "svg.h"
 
+#include <bit>
 #include <filesystem>
 #include <format>
 #include <sstream>
@@ -130,6 +131,7 @@ static uint32_t svg_tag_hash(const XTag &Tag) noexcept
    if ((Tag.NamespaceID IS glKotukuNamespace) or (Tag.NamespaceID IS glKotukuSVGNamespace)) {
       switch (strhash(svg_local_name(Tag))) {
          case strhash("curve"):   return SVF_kotuku_curve;
+         case strhash("maps"):    return SVF_kotuku_maps;
          case SVF_feLighting:     return SVF_kotuku_feLighting;
          case SVF_feNormalMap:    return SVF_kotuku_feNormalMap;
          case SVF_feCellStructure: return SVF_kotuku_feCellStructure;

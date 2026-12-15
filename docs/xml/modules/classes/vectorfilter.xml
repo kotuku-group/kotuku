@@ -275,7 +275,7 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
       <access read="G">Get</access>
       <type>STRING</type>
       <description>
-<p>The fragment contains complete elements in pipeline order, including primitive bounds, input references and any required Kōtuku extensions.  Embed it in an SVG filter element with the required Kōtuku and XLink namespace declarations.  Result names are derived from the authored pipeline order and are local to this fragment. Parameter maps are included as <code>xvg:param</code> children, with the same result names used for their sources. Shared curves are included as <code>xvg:curve</code> definitions before the primitives that reference them.</p>
+<p>The fragment contains complete elements in pipeline order, including primitive bounds, input references and any required Kōtuku extensions.  Embed it in an SVG filter element with the required Kōtuku and XLink namespace declarations.  Result names are derived from the authored pipeline order and are local to this fragment. Parameter maps are included as <code>xvg:param</code> children, with the same result names used for their sources. Shared curves are included as <code>xvg:curve</code> definitions before the primitives that reference them. Explicit surface maps are included as an <code>xvg:maps</code> declaration using the same result names.</p>
 <p>An unsupported effect or resource returns <code>ERR::NoSupport</code>.  File-backed resources must have a document-relative reference.  A vector source must be a named definition in the filter's scene.  A broken input binding returns an error.  An empty filter produces an empty fragment.</p>
       </description>
       <tags>caller-owns-result</tags>

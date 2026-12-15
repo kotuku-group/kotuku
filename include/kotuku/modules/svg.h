@@ -26,6 +26,22 @@ enum class SVF : uint32_t {
 
 DEFINE_ENUM_FLAG_OPERATORS(SVF)
 
+// Images available from an SVG document.
+
+enum class SVGM : uint32_t {
+   NIL = 0,
+   DIFFUSE = 0x00000001,
+   BUMP = 0x00000002,
+   NORMAL = 0x00000004,
+   AO = 0x00000008,
+   ROUGHNESS = 0x00000010,
+   METALLIC = 0x00000020,
+   REFLECTIVITY = 0x00000040,
+   FINAL = 0x00000080,
+};
+
+DEFINE_ENUM_FLAG_OPERATORS(SVGM)
+
 // SVG class definition
 
 #define VER_SVG (1.000000)
@@ -152,13 +168,29 @@ class objSVG : public Object {
       return ERR::Okay;
    }
 
+   inline ERR getAvailableMaps(SVGM &Value) noexcept {
+      auto field = &this->Class->Dictionary[0];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getOutputMode(SVGM &Value) noexcept {
+      auto field = &this->Class->Dictionary[17];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
    inline ERR getFrameCallback(FUNCTION * &Value) noexcept {
-      auto field = &this->Class->Dictionary[8];
+      auto field = &this->Class->Dictionary[9];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getParamNames(std::span<std::string> &Value) noexcept {
-      auto field = &this->Class->Dictionary[5];
+      auto field = &this->Class->Dictionary[6];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -166,7 +198,7 @@ class objSVG : public Object {
    }
 
    inline ERR getPosition(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[10];
+      auto field = &this->Class->Dictionary[11];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -174,7 +206,7 @@ class objSVG : public Object {
    }
 
    inline ERR getDuration(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[19];
+      auto field = &this->Class->Dictionary[21];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -186,12 +218,12 @@ class objSVG : public Object {
 
    inline ERR setTarget(OBJECTPTR Value) noexcept {
       if (this->initialised()) return ERR::ImmutableField;
-      auto field = &this->Class->Dictionary[15];
+      auto field = &this->Class->Dictionary[16];
       return field->WriteValue(this, field, 0x08000501, Value);
    }
 
    inline ERR setPath(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[6];
+      auto field = &this->Class->Dictionary[7];
       return field->WriteValue(this, field, 0x00804300, &Value);
    }
 
@@ -221,12 +253,17 @@ class objSVG : public Object {
    }
 
    inline ERR setFrameRate(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[0];
+      auto field = &this->Class->Dictionary[1];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setOutputMode(const SVGM Value) noexcept {
+      auto field = &this->Class->Dictionary[17];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setFrameCallback(const FUNCTION Value) noexcept {
-      auto field = &this->Class->Dictionary[8];
+      auto field = &this->Class->Dictionary[9];
       return field->WriteValue(this, field, FD_FUNCTION, &Value);
    }
 
