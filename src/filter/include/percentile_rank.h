@@ -8,6 +8,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <span>
@@ -367,6 +368,575 @@ void huang(const area &Output, const footprint &Kernel, Read ReadSample, Rank Ra
             }
          }
          WriteSample(x, y, bins.select(RankAt(x, y)));
+      }
+   }
+}
+
+// Order-statistic B+Tree for exact sliding selection over 32-bit float keys and whole-pixel tie-breaking.
+// Keys are strictly unique (ordered 32-bit key in the upper half, invariant row-major position in the lower half).
+
+template<bool HasValue>
+class order_tree {
+public:
+   static constexpr int LEAF_CAP = 64;
+   static constexpr int MIN_LEAF = LEAF_CAP / 2;
+   static constexpr int INTERNAL_CAP = 64;
+   static constexpr int MIN_INTERNAL = INTERNAL_CAP / 2;
+   static constexpr int MAX_HEIGHT = 6;
+   static constexpr uint32_t INVALID_NODE = ~0u;
+
+   struct empty_storage {};
+
+   struct leaf_node {
+      uint16_t Count = 0;
+      uint64_t Keys[LEAF_CAP];
+      [[no_unique_address]] std::conditional_t<HasValue, std::array<uint32_t, LEAF_CAP>, empty_storage> Values;
+   };
+
+   struct internal_node {
+      uint16_t Count = 0;
+      uint64_t Seps[INTERNAL_CAP - 1];
+      uint32_t Sizes[INTERNAL_CAP];
+      uint32_t Children[INTERNAL_CAP];
+   };
+
+   // Every non-root leaf holds at least MIN_LEAF items and every non-root internal node holds at least
+   // MIN_INTERNAL children via sibling redistribution and merging, bounding active node counts strictly.
+
+   static constexpr size_t leaf_capacity(size_t MaxSamples) {
+      return (MaxSamples / MIN_LEAF) + 4;
+   }
+
+   static constexpr size_t internal_capacity(size_t MaxSamples) {
+      return (leaf_capacity(MaxSamples) / MIN_INTERNAL) + 8;
+   }
+
+   static constexpr size_t scratch_words(size_t MaxSamples) {
+      static_assert((sizeof(leaf_node) % sizeof(uint64_t)) IS 0);
+      static_assert((sizeof(internal_node) % sizeof(uint64_t)) IS 0);
+      static_assert(alignof(leaf_node) <= alignof(uint64_t));
+      static_assert(alignof(internal_node) <= alignof(uint64_t));
+      return (leaf_capacity(MaxSamples) * sizeof(leaf_node) +
+         internal_capacity(MaxSamples) * sizeof(internal_node)) / sizeof(uint64_t);
+   }
+
+private:
+   struct path_step {
+      uint32_t Node;
+      int Slot;
+   };
+
+   std::span<leaf_node> Leaves;
+   std::span<internal_node> Internals;
+   uint32_t LeafUsed = 0;
+   uint32_t InternalUsed = 0;
+   uint32_t FreeLeafHead = INVALID_NODE;
+   uint32_t FreeInternalHead = INVALID_NODE;
+   uint32_t Root = 0;
+   int Height = 1;
+   size_t Total = 0;
+
+   static int lower_bound_key(const uint64_t *Keys, int Count, uint64_t Key) {
+      int lo = 0, hi = Count;
+      while (lo < hi) {
+         const int mid = (lo + hi) >> 1;
+         if (Keys[mid] < Key) lo = mid + 1;
+         else hi = mid;
+      }
+      return lo;
+   }
+
+   static int find_child(const internal_node &Node, uint64_t Key) {
+      return lower_bound_key(Node.Seps, Node.Count - 1, Key);
+   }
+
+   uint32_t alloc_leaf() {
+      if (FreeLeafHead != INVALID_NODE) {
+         const uint32_t id = FreeLeafHead;
+         FreeLeafHead = uint32_t(Leaves.data()[id].Keys[0]);
+         Leaves.data()[id].Count = 0;
+         return id;
+      }
+      assert(LeafUsed < Leaves.size());
+      const uint32_t id = LeafUsed++;
+      Leaves.data()[id].Count = 0;
+      return id;
+   }
+
+   void free_leaf(uint32_t ID) {
+      Leaves.data()[ID].Keys[0] = FreeLeafHead;
+      FreeLeafHead = ID;
+   }
+
+   uint32_t alloc_internal() {
+      if (FreeInternalHead != INVALID_NODE) {
+         const uint32_t id = FreeInternalHead;
+         FreeInternalHead = uint32_t(Internals.data()[id].Seps[0]);
+         Internals.data()[id].Count = 0;
+         return id;
+      }
+      assert(InternalUsed < Internals.size());
+      const uint32_t id = InternalUsed++;
+      Internals.data()[id].Count = 0;
+      return id;
+   }
+
+   void free_internal(uint32_t ID) {
+      Internals.data()[ID].Seps[0] = FreeInternalHead;
+      FreeInternalHead = ID;
+   }
+
+   void erase_from_internal(internal_node &Parent, int Slot) {
+      if (Parent.Count > 1) {
+         const int sep = (Slot > 0) ? (Slot - 1) : 0;
+         const int sep_move = (Parent.Count - 2) - sep;
+         if (sep_move > 0) {
+            std::memmove(Parent.Seps + sep, Parent.Seps + sep + 1, size_t(sep_move) * sizeof(uint64_t));
+         }
+      }
+      const int child_move = (Parent.Count - 1) - Slot;
+      if (child_move > 0) {
+         std::memmove(Parent.Sizes + Slot, Parent.Sizes + Slot + 1, size_t(child_move) * sizeof(uint32_t));
+         std::memmove(Parent.Children + Slot, Parent.Children + Slot + 1, size_t(child_move) * sizeof(uint32_t));
+      }
+      --Parent.Count;
+   }
+
+public:
+   order_tree(std::span<uint64_t> Scratch, size_t MaxSamples) {
+      const size_t leaf_cap = leaf_capacity(MaxSamples);
+      const size_t internal_cap = internal_capacity(MaxSamples);
+      assert(Scratch.size() >= scratch_words(MaxSamples));
+      Leaves = { (leaf_node *)Scratch.data(), leaf_cap };
+      Internals = { (internal_node *)(Leaves.data() + leaf_cap), internal_cap };
+      clear();
+   }
+
+   void clear() {
+      LeafUsed = 1;
+      InternalUsed = 0;
+      FreeLeafHead = INVALID_NODE;
+      FreeInternalHead = INVALID_NODE;
+      Leaves.data()[0].Count = 0;
+      Root = 0;
+      Height = 1;
+      Total = 0;
+   }
+
+   size_t size() const { return Total; }
+
+   void insert(uint64_t Key, uint32_t Value = 0) {
+      path_step path[MAX_HEIGHT];
+      auto *internals = Internals.data();
+      uint32_t node = Root;
+      for (int level = Height - 1; level > 0; --level) {
+         auto &in = internals[node];
+         const int slot = find_child(in, Key);
+         ++in.Sizes[slot];
+         path[Height - 1 - level] = { node, slot };
+         node = in.Children[slot];
+      }
+
+      auto &leaf = Leaves.data()[node];
+      const int pos = lower_bound_key(leaf.Keys, leaf.Count, Key);
+      assert((pos IS leaf.Count) or (leaf.Keys[pos] != Key));
+      if (pos < leaf.Count) {
+         std::memmove(leaf.Keys + pos + 1, leaf.Keys + pos, size_t(leaf.Count - pos) * sizeof(uint64_t));
+         if constexpr (HasValue) {
+            std::memmove(leaf.Values.data() + pos + 1, leaf.Values.data() + pos,
+               size_t(leaf.Count - pos) * sizeof(uint32_t));
+         }
+      }
+      leaf.Keys[pos] = Key;
+      if constexpr (HasValue) leaf.Values.data()[pos] = Value;
+      ++leaf.Count;
+      ++Total;
+      if (leaf.Count < LEAF_CAP) return;
+
+      const uint32_t right_id = alloc_leaf();
+      auto &left = Leaves.data()[node];
+      auto &right = Leaves.data()[right_id];
+      constexpr int half = LEAF_CAP / 2;
+      const int right_count = left.Count - half;
+      std::memcpy(right.Keys, left.Keys + half, size_t(right_count) * sizeof(uint64_t));
+      if constexpr (HasValue) {
+         std::memcpy(right.Values.data(), left.Values.data() + half, size_t(right_count) * sizeof(uint32_t));
+      }
+      left.Count = half;
+      right.Count = uint16_t(right_count);
+
+      uint64_t split_sep = left.Keys[half - 1];
+      uint32_t left_size = half;
+      uint32_t right_size = uint32_t(right_count);
+      uint32_t right_child = right_id;
+
+      for (int depth = Height - 2; depth >= 0; --depth) {
+         const uint32_t parent_id = path[depth].Node;
+         const int slot = path[depth].Slot;
+         auto &parent = Internals.data()[parent_id];
+         parent.Sizes[slot] = left_size;
+
+         const int move_children = parent.Count - (slot + 1);
+         if (move_children > 0) {
+            std::memmove(parent.Seps + slot + 1, parent.Seps + slot, size_t(move_children) * sizeof(uint64_t));
+            std::memmove(parent.Sizes + slot + 2, parent.Sizes + slot + 1, size_t(move_children) * sizeof(uint32_t));
+            std::memmove(parent.Children + slot + 2, parent.Children + slot + 1,
+               size_t(move_children) * sizeof(uint32_t));
+         }
+         parent.Seps[slot] = split_sep;
+         parent.Sizes[slot + 1] = right_size;
+         parent.Children[slot + 1] = right_child;
+         ++parent.Count;
+         if (parent.Count < INTERNAL_CAP) return;
+
+         const uint32_t new_in_id = alloc_internal();
+         auto &in_left = Internals.data()[parent_id];
+         auto &in_right = Internals.data()[new_in_id];
+         constexpr int ihalf = INTERNAL_CAP / 2;
+         const int iright_count = in_left.Count - ihalf;
+         split_sep = in_left.Seps[ihalf - 1];
+         std::memcpy(in_right.Seps, in_left.Seps + ihalf, size_t(iright_count - 1) * sizeof(uint64_t));
+         std::memcpy(in_right.Sizes, in_left.Sizes + ihalf, size_t(iright_count) * sizeof(uint32_t));
+         std::memcpy(in_right.Children, in_left.Children + ihalf, size_t(iright_count) * sizeof(uint32_t));
+         in_left.Count = ihalf;
+         in_right.Count = uint16_t(iright_count);
+
+         left_size = 0;
+         for (int i=0; i < ihalf; ++i) left_size += in_left.Sizes[i];
+         right_size = 0;
+         for (int i=0; i < iright_count; ++i) right_size += in_right.Sizes[i];
+         right_child = new_in_id;
+      }
+
+      assert(Height < MAX_HEIGHT);
+      const uint32_t new_root = alloc_internal();
+      auto &root = Internals.data()[new_root];
+      root.Count = 2;
+      root.Seps[0] = split_sep;
+      root.Sizes[0] = left_size;
+      root.Sizes[1] = right_size;
+      root.Children[0] = Root;
+      root.Children[1] = right_child;
+      Root = new_root;
+      ++Height;
+   }
+
+   void remove(uint64_t Key) {
+      path_step path[MAX_HEIGHT];
+      auto *internals = Internals.data();
+      auto *leaves = Leaves.data();
+      uint32_t node = Root;
+      for (int level = Height - 1; level > 0; --level) {
+         auto &in = internals[node];
+         const int slot = find_child(in, Key);
+         assert(in.Sizes[slot] > 0);
+         --in.Sizes[slot];
+         path[Height - 1 - level] = { node, slot };
+         node = in.Children[slot];
+      }
+
+      auto &leaf = leaves[node];
+      const int pos = lower_bound_key(leaf.Keys, leaf.Count, Key);
+      assert((pos < leaf.Count) and (leaf.Keys[pos] IS Key));
+      --leaf.Count;
+      --Total;
+      if (pos < leaf.Count) {
+         std::memmove(leaf.Keys + pos, leaf.Keys + pos + 1, size_t(leaf.Count - pos) * sizeof(uint64_t));
+         if constexpr (HasValue) {
+            std::memmove(leaf.Values.data() + pos, leaf.Values.data() + pos + 1,
+               size_t(leaf.Count - pos) * sizeof(uint32_t));
+         }
+      }
+      if ((Height IS 1) or (leaf.Count >= MIN_LEAF)) return;
+
+      int erase_slot = -1;
+      {
+         auto &parent = internals[path[Height - 2].Node];
+         const int slot = path[Height - 2].Slot;
+         if (slot + 1 < parent.Count) {
+            const uint32_t right_id = parent.Children[slot + 1];
+            auto &right = leaves[right_id];
+            if (right.Count > MIN_LEAF) {
+               const int move = (right.Count - leaf.Count) / 2;
+               std::memcpy(leaf.Keys + leaf.Count, right.Keys, size_t(move) * sizeof(uint64_t));
+               std::memmove(right.Keys, right.Keys + move, size_t(right.Count - move) * sizeof(uint64_t));
+               if constexpr (HasValue) {
+                  std::memcpy(leaf.Values.data() + leaf.Count, right.Values.data(), size_t(move) * sizeof(uint32_t));
+                  std::memmove(right.Values.data(), right.Values.data() + move,
+                     size_t(right.Count - move) * sizeof(uint32_t));
+               }
+               leaf.Count = uint16_t(leaf.Count + move);
+               right.Count = uint16_t(right.Count - move);
+               parent.Seps[slot] = leaf.Keys[leaf.Count - 1];
+               parent.Sizes[slot] += uint32_t(move);
+               parent.Sizes[slot + 1] -= uint32_t(move);
+               return;
+            }
+            std::memcpy(leaf.Keys + leaf.Count, right.Keys, size_t(right.Count) * sizeof(uint64_t));
+            if constexpr (HasValue) {
+               std::memcpy(leaf.Values.data() + leaf.Count, right.Values.data(),
+                  size_t(right.Count) * sizeof(uint32_t));
+            }
+            leaf.Count = uint16_t(leaf.Count + right.Count);
+            parent.Sizes[slot] += parent.Sizes[slot + 1];
+            free_leaf(right_id);
+            erase_slot = slot + 1;
+         }
+         else {
+            assert(slot > 0);
+            const uint32_t left_id = parent.Children[slot - 1];
+            auto &left = leaves[left_id];
+            if (left.Count > MIN_LEAF) {
+               const int move = (left.Count - leaf.Count) / 2;
+               std::memmove(leaf.Keys + move, leaf.Keys, size_t(leaf.Count) * sizeof(uint64_t));
+               std::memcpy(leaf.Keys, left.Keys + (left.Count - move), size_t(move) * sizeof(uint64_t));
+               if constexpr (HasValue) {
+                  std::memmove(leaf.Values.data() + move, leaf.Values.data(), size_t(leaf.Count) * sizeof(uint32_t));
+                  std::memcpy(leaf.Values.data(), left.Values.data() + (left.Count - move),
+                     size_t(move) * sizeof(uint32_t));
+               }
+               left.Count = uint16_t(left.Count - move);
+               leaf.Count = uint16_t(leaf.Count + move);
+               parent.Seps[slot - 1] = left.Keys[left.Count - 1];
+               parent.Sizes[slot - 1] -= uint32_t(move);
+               parent.Sizes[slot] += uint32_t(move);
+               return;
+            }
+            std::memcpy(left.Keys + left.Count, leaf.Keys, size_t(leaf.Count) * sizeof(uint64_t));
+            if constexpr (HasValue) {
+               std::memcpy(left.Values.data() + left.Count, leaf.Values.data(),
+                  size_t(leaf.Count) * sizeof(uint32_t));
+            }
+            left.Count = uint16_t(left.Count + leaf.Count);
+            parent.Sizes[slot - 1] += parent.Sizes[slot];
+            free_leaf(node);
+            erase_slot = slot;
+         }
+      }
+
+      for (int depth = Height - 2; (depth >= 0) and (erase_slot >= 0); --depth) {
+         const uint32_t parent_id = path[depth].Node;
+         auto &parent = internals[parent_id];
+         erase_from_internal(parent, erase_slot);
+         erase_slot = -1;
+
+         if (depth IS 0) {
+            if (parent.Count IS 1) {
+               Root = parent.Children[0];
+               free_internal(parent_id);
+               --Height;
+            }
+            break;
+         }
+
+         if (parent.Count >= MIN_INTERNAL) break;
+
+         const uint32_t gp_id = path[depth - 1].Node;
+         const int gp_slot = path[depth - 1].Slot;
+         auto &gp = internals[gp_id];
+         if (gp_slot + 1 < gp.Count) {
+            const uint32_t right_id = gp.Children[gp_slot + 1];
+            auto &right = internals[right_id];
+            if (right.Count > MIN_INTERNAL) {
+               const int move = (right.Count - parent.Count) / 2;
+               const uint64_t new_sep = right.Seps[move - 1];
+               uint32_t moved_size = 0;
+               for (int i=0; i < move; ++i) moved_size += right.Sizes[i];
+               parent.Seps[parent.Count - 1] = gp.Seps[gp_slot];
+               if (move > 1) {
+                  std::memcpy(parent.Seps + parent.Count, right.Seps, size_t(move - 1) * sizeof(uint64_t));
+               }
+               std::memcpy(parent.Sizes + parent.Count, right.Sizes, size_t(move) * sizeof(uint32_t));
+               std::memcpy(parent.Children + parent.Count, right.Children, size_t(move) * sizeof(uint32_t));
+               if (right.Count - 1 - move > 0) {
+                  std::memmove(right.Seps, right.Seps + move, size_t(right.Count - 1 - move) * sizeof(uint64_t));
+               }
+               std::memmove(right.Sizes, right.Sizes + move, size_t(right.Count - move) * sizeof(uint32_t));
+               std::memmove(right.Children, right.Children + move, size_t(right.Count - move) * sizeof(uint32_t));
+               parent.Count = uint16_t(parent.Count + move);
+               right.Count = uint16_t(right.Count - move);
+               gp.Seps[gp_slot] = new_sep;
+               gp.Sizes[gp_slot] += moved_size;
+               gp.Sizes[gp_slot + 1] -= moved_size;
+               break;
+            }
+            parent.Seps[parent.Count - 1] = gp.Seps[gp_slot];
+            if (right.Count > 1) {
+               std::memcpy(parent.Seps + parent.Count, right.Seps, size_t(right.Count - 1) * sizeof(uint64_t));
+            }
+            std::memcpy(parent.Sizes + parent.Count, right.Sizes, size_t(right.Count) * sizeof(uint32_t));
+            std::memcpy(parent.Children + parent.Count, right.Children, size_t(right.Count) * sizeof(uint32_t));
+            parent.Count = uint16_t(parent.Count + right.Count);
+            gp.Sizes[gp_slot] += gp.Sizes[gp_slot + 1];
+            free_internal(right_id);
+            erase_slot = gp_slot + 1;
+         }
+         else {
+            assert(gp_slot > 0);
+            const uint32_t left_id = gp.Children[gp_slot - 1];
+            auto &left = internals[left_id];
+            if (left.Count > MIN_INTERNAL) {
+               const int move = (left.Count - parent.Count) / 2;
+               const int left_keep = left.Count - move;
+               const uint64_t new_sep = left.Seps[left_keep - 1];
+               uint32_t moved_size = 0;
+               for (int i=left_keep; i < left.Count; ++i) moved_size += left.Sizes[i];
+               if (parent.Count > 1) {
+                  std::memmove(parent.Seps + move, parent.Seps, size_t(parent.Count - 1) * sizeof(uint64_t));
+               }
+               parent.Seps[move - 1] = gp.Seps[gp_slot - 1];
+               if (move > 1) {
+                  std::memcpy(parent.Seps, left.Seps + left_keep, size_t(move - 1) * sizeof(uint64_t));
+               }
+               std::memmove(parent.Sizes + move, parent.Sizes, size_t(parent.Count) * sizeof(uint32_t));
+               std::memmove(parent.Children + move, parent.Children, size_t(parent.Count) * sizeof(uint32_t));
+               std::memcpy(parent.Sizes, left.Sizes + left_keep, size_t(move) * sizeof(uint32_t));
+               std::memcpy(parent.Children, left.Children + left_keep, size_t(move) * sizeof(uint32_t));
+               left.Count = uint16_t(left_keep);
+               parent.Count = uint16_t(parent.Count + move);
+               gp.Seps[gp_slot - 1] = new_sep;
+               gp.Sizes[gp_slot - 1] -= moved_size;
+               gp.Sizes[gp_slot] += moved_size;
+               break;
+            }
+            left.Seps[left.Count - 1] = gp.Seps[gp_slot - 1];
+            if (parent.Count > 1) {
+               std::memcpy(left.Seps + left.Count, parent.Seps, size_t(parent.Count - 1) * sizeof(uint64_t));
+            }
+            std::memcpy(left.Sizes + left.Count, parent.Sizes, size_t(parent.Count) * sizeof(uint32_t));
+            std::memcpy(left.Children + left.Count, parent.Children, size_t(parent.Count) * sizeof(uint32_t));
+            left.Count = uint16_t(left.Count + parent.Count);
+            gp.Sizes[gp_slot - 1] += gp.Sizes[gp_slot];
+            free_internal(parent_id);
+            erase_slot = gp_slot;
+         }
+      }
+   }
+
+   uint64_t select_key(size_t Rank) const {
+      assert(Rank < Total);
+      const auto *internals = Internals.data();
+      uint32_t node = Root;
+      for (int level = Height - 1; level > 0; --level) {
+         const auto &in = internals[node];
+         int i = 0;
+         while (Rank >= in.Sizes[i]) Rank -= in.Sizes[i++];
+         node = in.Children[i];
+      }
+      return Leaves.data()[node].Keys[Rank];
+   }
+
+   uint32_t select_value(size_t Rank) const requires HasValue {
+      assert(Rank < Total);
+      const auto *internals = Internals.data();
+      uint32_t node = Root;
+      for (int level = Height - 1; level > 0; --level) {
+         const auto &in = internals[node];
+         int i = 0;
+         while (Rank >= in.Sizes[i]) Rank -= in.Sizes[i++];
+         node = in.Children[i];
+      }
+      return Leaves.data()[node].Values.data()[Rank];
+   }
+};
+
+// Exact sliding whole-pixel rank selection for LUMINANCE and ALPHA modes.
+// ReadSample(TX, TY) returns { uint32_t ordered_key, uint32_t packed_pixel }.
+
+template<class Read, class Rank, class Write>
+void huang_pixels(const area &Output, const footprint &Kernel, std::span<uint64_t> Scratch, Read ReadSample,
+   Rank RankAt, Write WriteSample)
+{
+   if ((Output.Width <= 0) or (Output.Height <= 0)) return;
+   const int rx = Kernel.span(0), ry = Kernel.radius_y();
+   const int min_x = Output.Left - rx;
+   assert(size_t(Output.Width) + size_t(2 * rx) < (1u << 24));
+
+   order_tree<true> tree(Scratch, Kernel.samples());
+
+   const auto make_key = [min_x, ry](uint32_t Key, int TX, int DY) -> uint64_t {
+      return (uint64_t(Key) << 32) | (uint32_t(DY + ry) << 24) | uint32_t(TX - min_x);
+   };
+
+   for (int row=0; row < Output.Height; ++row) {
+      const int y = Output.Top + row;
+      tree.clear();
+      for (int dy=-ry; dy <= ry; ++dy) {
+         const int span = Kernel.span(dy);
+         for (int dx=-span; dx <= span; ++dx) {
+            const int tx = Output.Left + dx;
+            const auto [key, pixel] = ReadSample(tx, y + dy);
+            tree.insert(make_key(key, tx, dy), pixel);
+         }
+      }
+
+      for (int dx=0; dx < Output.Width; ++dx) {
+         const int x = Output.Left + dx;
+         if (dx) {
+            for (int dy=-ry; dy <= ry; ++dy) {
+               const int span = Kernel.span(dy);
+               const int leave_x = x - 1 - span;
+               const int enter_x = x + span;
+               const auto [leave_key, leave_pixel] = ReadSample(leave_x, y + dy);
+               (void)leave_pixel;
+               tree.remove(make_key(leave_key, leave_x, dy));
+               const auto [enter_key, enter_pixel] = ReadSample(enter_x, y + dy);
+               tree.insert(make_key(enter_key, enter_x, dy), enter_pixel);
+            }
+         }
+         WriteSample(x, y, tree.select_value(RankAt(x, y)));
+      }
+   }
+}
+
+// Exact sliding floating-point rank selection for SCALAR_F32 inputs.  Non-finite taps are excluded.
+
+template<class Read, class PercentileAt, class Write>
+void huang_scalar(const area &Output, const footprint &Kernel, std::span<uint64_t> Scratch, Read ReadSample,
+   PercentileAt Percentile, Write WriteSample)
+{
+   if ((Output.Width <= 0) or (Output.Height <= 0)) return;
+   const int rx = Kernel.span(0), ry = Kernel.radius_y();
+   const int min_x = Output.Left - rx;
+   assert(size_t(Output.Width) + size_t(2 * rx) < (1u << 24));
+
+   order_tree<false> tree(Scratch, Kernel.samples());
+
+   const auto make_key = [min_x, ry](float Value, int TX, int DY) -> uint64_t {
+      return (uint64_t(float_to_ordered_key(Value)) << 32) | (uint32_t(DY + ry) << 24) | uint32_t(TX - min_x);
+   };
+
+   for (int row=0; row < Output.Height; ++row) {
+      const int y = Output.Top + row;
+      tree.clear();
+      for (int dy=-ry; dy <= ry; ++dy) {
+         const int span = Kernel.span(dy);
+         for (int dx=-span; dx <= span; ++dx) {
+            const int tx = Output.Left + dx;
+            const float value = ReadSample(tx, y + dy);
+            if (std::isfinite(value)) tree.insert(make_key(value, tx, dy));
+         }
+      }
+
+      for (int dx=0; dx < Output.Width; ++dx) {
+         const int x = Output.Left + dx;
+         if (dx) {
+            for (int dy=-ry; dy <= ry; ++dy) {
+               const int span = Kernel.span(dy);
+               const int leave_x = x - 1 - span;
+               const int enter_x = x + span;
+               const float leave_val = ReadSample(leave_x, y + dy);
+               if (std::isfinite(leave_val)) tree.remove(make_key(leave_val, leave_x, dy));
+               const float enter_val = ReadSample(enter_x, y + dy);
+               if (std::isfinite(enter_val)) tree.insert(make_key(enter_val, enter_x, dy));
+            }
+         }
+         const size_t count = tree.size();
+         if (not count) WriteSample(x, y, std::numeric_limits<float>::quiet_NaN());
+         else {
+            const uint64_t selected = tree.select_key(percentile_rank_index(Percentile(x, y), count));
+            WriteSample(x, y, ordered_key_to_float(uint32_t(selected >> 32)));
+         }
       }
    }
 }

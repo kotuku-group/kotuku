@@ -522,10 +522,16 @@ end
    local oversized <close> = draw(scene, nil, '0,0,255,255')
    expectPixel(oversized, 32, 32, '0,0,255,255', 'Radius above 127 rejects the render')
 
-   -- 65 * 65 pixels times 255 * 255 taps exceeds the 256 Mi-sample direct selection limit.
+   -- Fixed large radii now use sliding selection and succeed well within the budget.
    fx.{ radiusX=127, radiusY=127 }
+   local sliding <close> = draw(scene)
+   expectPixel(sliding, 32, 32, '255,255,255,255', 'Fixed radius of 127 succeeds via sliding selection')
+
+   -- Variable footprints fall back to direct selection and reject above 256 Mi samples.
+   check fx.acSetKey('RadiusX', 'SourceGraphic 0 127')
    local budget <close> = draw(scene, nil, '0,0,255,255')
-   expectPixel(budget, 32, 32, '0,0,255,255', 'Work above the limit rejects the render')
+   expectPixel(budget, 32, 32, '0,0,255,255', 'Variable footprint above the direct work limit rejects the render')
+   check fx.acSetKey('RadiusX', '')
 
    fx.radiusY = 0
    local accepted <close> = draw(scene)
@@ -533,17 +539,17 @@ end
 end
 
 @Test function ComponentWorkLimitFollowsTheKernel()
-   local scene <close>, filter = makeScene({ size=384 })
+   local scene <close>, filter = makeScene({ size=700 })
    local fx = filter.new('PercentileFX', { rankMode=PRM_COMPONENTS, alphaMode=PAM_RANKED,
       radiusX=127, radiusY=127, kernelShape=MKS_ELLIPSE })
 
-   -- Sliding this ellipse reads two taps per kernel row per channel at each horizontal step.
+   -- Sliding this ellipse reads two taps per kernel row per channel at each horizontal step (> 1 Gi reads).
    local rejected <close> = draw(scene, nil, '0,0,255,255')
-   expectPixel(rejected, 192, 192, '0,0,255,255', 'Component histogram above the work limit rejects the render')
+   expectPixel(rejected, 350, 350, '0,0,255,255', 'Component histogram above the work limit rejects the render')
 
    fx.kernelShape = MKS_RECTANGLE
    local accepted <close> = draw(scene)
-   expectPixel(accepted, 192, 192, '255,255,255,255', 'Column histograms can still process a large rectangle')
+   expectPixel(accepted, 350, 350, '255,255,255,255', 'Column histograms can still process a large rectangle')
 end
 
 ----------------------------------------------------------------------------------------------------------------------
