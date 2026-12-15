@@ -20,9 +20,9 @@ Optional SVG parameters supplied by image, query string or SVG.SetKey()
 -->
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="1024" height="512" viewBox="0 0 1024 512">
-  <xvg:let name="seed" expr="round(xvg:num('variation', 11640))"/>
+  <xvg:let name="seed" expr="round(xvg:num('variation', 156))"/>
   <xvg:let name="coverage" expr="xvg:clamp(xvg:num('coverage', 0.3), 0, 1)"/>
-  <xvg:let name="deckCoverage" expr="xvg:clamp(xvg:num('deckCoverage', 0.75), 0, 1)"/>
+  <xvg:let name="deckCoverage" expr="xvg:clamp(xvg:num('deckCoverage', 0.5), 0, 1)"/>
 
   <!-- Both density fields are close to normal, with a mean of 0.5 and a deviation of about 0.065.  The cuts
     place the middle of each alpha ramp at the requested quantile.  The layers fade out at low coverage. -->

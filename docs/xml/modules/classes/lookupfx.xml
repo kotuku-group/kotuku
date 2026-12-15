@@ -68,7 +68,7 @@
       <access read="G" write="S">Get/Set</access>
       <type class="FilterEffect">*FilterEffect</type>
       <description>
-<p>A <code>VECTOR_F32</code> producer supplies the X and Y coordinates as its two components.  An <code>RGBA8</code> producer supplies them through the channels selected by <fl>XChannel</fl> and <fl>YChannel</fl>, which limits the precision to 256 positions per axis.  This field cannot be set while <fl>XMap</fl> or <fl>YMap</fl> is bound, and returns <code>ERR::InvalidState</code> if attempted.  Set <code>NULL</code> to clear the binding.</p>
+<p>A <code>VECTOR_F32</code> producer supplies the X and Y coordinates as its two Channels.  An <code>RGBA8</code> producer supplies them through the channels selected by <fl>XChannel</fl> and <fl>YChannel</fl>, which limits the precision to 256 positions per axis.  This field cannot be set while <fl>XMap</fl> or <fl>YMap</fl> is bound, and returns <code>ERR::InvalidState</code> if attempted.  Set <code>NULL</code> to clear the binding.</p>
       </description>
     </field>
 

@@ -96,19 +96,24 @@
       <prototype>ERR vf::BindMap(OBJECTPTR Object, VFM Map, objFilterEffect * Effect, MCH Channel)</prototype>
       <tiriPrototype>err = BindMap(Map:num, Effect:obj, Channel:num)</tiriPrototype>
       <input>
-        <param type="VFM" name="Map" lookup="VFM">One map identifier.</param>
-        <param type="objFilterEffect *" name="Effect">The effect supplying the map.</param>
-        <param type="MCH" name="Channel" lookup="MCH">The channel to extract for a material map.</param>
+        <param type="VFM" name="Map" lookup="VFM">A single surface map to bind, or <code>FINAL</code> to clear all bindings.</param>
+        <param type="objFilterEffect *" name="Effect">The effect that supplies the map, or <code>NULL</code> to clear the binding.</param>
+        <param type="MCH" name="Channel" lookup="MCH">The channel to read from an image for a material map.</param>
       </input>
       <description>
-<p>The first explicit binding replaces automatic inference.  Binding a bump map also enables normal export using <fl>NormalScale</fl> and <fl>NormalEdge</fl> unless a normal image is bound.  Explicit normal images use image axes (Y down). For colour inputs, bump reads alpha and the material maps read the selected channel.  Scalar fields supply their values directly.  Pass <code>NULL</code> to remove one binding or use <code>FINAL</code> with <code>NULL</code> to restore automatic inference.</p>
+<p>BindMap names the effect that supplies one of the surface maps that can be selected with <fl>OutputMode</fl>.  By default the filter discovers its maps from the first <class name="LightingFX">LightingFX</class> of type <code>COMBINED</code>, preferring one that references both a height input and an albedo.  The first explicit binding disables that discovery for every map, so all of the maps that are required must then be bound by the client.  If <code>NORMAL</code> is not bound, normals are derived from the <code>BUMP</code> height field.</p>
+<p>Binding a map replaces any previous binding for it.  Set <code>Effect</code> to <code>NULL</code> to clear one binding while keeping discovery disabled.  Call BindMap with <code>FINAL</code> and a <code>NULL</code> <code>Effect</code> to clear all bindings and restore discovery.</p>
+<p><code>Effect</code> must be an initialised effect of this filter.  <code>DIFFUSE</code> and <code>NORMAL</code> require an effect that produces an image; the other maps also accept a scalar field.  The effect's result is exported as it stands, so a bound effect need not be the last in the pipeline.  A bound <code>NORMAL</code> image is read with Y-down image axes and is converted to the application's normal convention on export.  If the effect is later removed from the filter, its binding is cleared.</p>
+<p><code>Channel</code> selects the channel to read from an image for <code>AO</code>, <code>ROUGHNESS</code>, <code>METALLIC</code> and <code>REFLECTIVITY</code>.  It is ignored for the other maps; <code>BUMP</code> always reads height from the alpha channel.  Channel values are:</p>
+<types lookup="MCH"/>
+<p>If the current <fl>OutputMode</fl> is no longer available after the change, it reverts to <code>FINAL</code>.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
-        <error code="InUse">Resource is in use</error>
+        <error code="InUse">The filter is drawing.</error>
         <error code="NoSupport">The effect produces an incompatible format.</error>
         <error code="NullArgs">Function call missing argument value(s)</error>
-        <error code="InvalidValue">A value has not passed validation</error>
+        <error code="InvalidValue"><code>Map</code> or <code>Channel</code> is invalid, or <code>Effect</code> is not an initialised effect of this filter.</error>
       </result>
     </method>
 
@@ -245,7 +250,6 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
       <access read="G">Get</access>
       <type lookup="VFM">VFM</type>
       <description>
-<p>The default <code>FINAL</code> mode is zero and can always be selected.</p>
 <types lookup="VFM"/>
       </description>
     </field>
@@ -306,7 +310,6 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
       <access read="G" write="S">Get/Set</access>
       <type lookup="FEM">FEM</type>
       <description>
-<p>Use <code>CLAMP</code> (default) or <code>REPEAT</code> for a seamless tile.</p>
 <types lookup="FEM"/>
       </description>
     </field>
@@ -338,7 +341,6 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
       <access read="G" write="S">Get/Set</access>
       <type lookup="VFM">VFM</type>
       <description>
-<p>Unavailable maps and combinations return <code>NoSupport</code>.  <method>RenderTo</method> and <method>Evaluate</method> deliver selected maps as RGBA images.  Normal maps follow <function module="Display">NormalConvention</function>.</p>
 <types lookup="VFM"/>
       </description>
     </field>

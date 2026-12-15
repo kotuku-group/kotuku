@@ -93,6 +93,7 @@ static const struct FieldDef clSurfaceJTYPE[] = {
    { "DragItem", 0x00000800 },
    { "Touch", 0x00001000 },
    { "Alt", 0x00002000 },
+   { "Cancelled", 0x00004000 },
    { nullptr, 0 }
 };
 
