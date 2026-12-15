@@ -852,7 +852,7 @@ class extLightingFX : public extFilterEffect {
    ERR draw_enhanced(const filter_surface_view &, const filter_surface_view *, const filter_surface_view *,
       const filter_map_view *, const filter_map_view *, std::span<lit_light>, double, const map_height &, double, int,
       int);
-   ERR prepare_matcap(lighting_env::env_pyramid &, bool, size_t &);
+   ERR prepare_matcap(lighting_env::env_pyramid &, lighting_env::rgba8_view &, bool, size_t &);
    template <class DELTA, class COLOUR, class FALLOFF>
    void render_enhanced(int, int, const struct lit_surface &, int, float *, DELTA, COLOUR, FALLOFF);
 };
