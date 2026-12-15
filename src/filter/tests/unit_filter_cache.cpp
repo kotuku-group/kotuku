@@ -5,6 +5,7 @@
 #include <array>
 #include <cstring>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -400,6 +401,18 @@ bool test_surface_view_hashing(kt::Log &Log)
    return true;
 }
 
+RGB8 read_pixel(objBitmap *Bitmap, int X, int Y)
+{
+   RGB8 pixel;
+   Bitmap->ReadUCRPixel(Bitmap, X, Y, &pixel);
+   return pixel;
+}
+
+bool same_pixel(RGB8 A, RGB8 B)
+{
+   return (A.Red IS B.Red) and (A.Green IS B.Green) and (A.Blue IS B.Blue) and (A.Alpha IS B.Alpha);
+}
+
 //********************************************************************************************************************
 // Select a non-contiguous branch.  Its input must survive pruning, and the authored graph and its cache must
 // remain intact across map requests, including a failed selection.
@@ -414,10 +427,13 @@ bool test_surface_map_plan(kt::Log &Log)
    auto paint = objTransformFX::create::local(scene.owner());
    auto post = objTransformFX::create::local(scene.owner());
    CHECK(source and unused and paint and post, "Create two branches and a post effect");
+   CHECK(source->setColour({ 1, 0, 0 }) IS ERR::Okay, "Use opaque red for the albedo");
    CHECK(paint->setInput(source) IS ERR::Okay, "Bypass the second branch");
+   CHECK(post->setXOffset(8) IS ERR::Okay, "Leave the left half transparent in FINAL");
    CHECK(filter->bindMap(VFM::DIFFUSE, paint, MCH::RED) IS ERR::Okay, "Bind intermediate albedo");
    CHECK(filter->bindMap(VFM::BUMP, source, MCH::ALPHA) IS ERR::Okay, "Bind height");
    CHECK(filter->renderTo(scene.Bitmap.get(), nullptr) IS ERR::Okay, "Draw FINAL");
+   CHECK((scene.alpha(4, 4) IS 0) and (scene.alpha(12, 4) IS 255), "FINAL must include the offset");
    const auto revision = filter->GraphRevision.load();
    const auto bytes = filter->StepCache->bytes();
    CHECK(bytes > 0, "The cold draw must cache results");
@@ -432,9 +448,20 @@ bool test_surface_map_plan(kt::Log &Log)
       (plan.Final->Inputs.front().Producer IS &plan.Steps.front()) and (plan.Steps.front().Consumers IS 1),
       "Keep only the selected branch and remap its inputs");
 
-   for (auto mode : { VFM::DIFFUSE, VFM::BUMP, VFM::NORMAL, VFM::FINAL }) {
+   const auto saved = gfx::NormalConvention(NMC::Y_DOWN);
+   auto restore = kt::Defer([&]() { gfx::NormalConvention(saved); });
+   constexpr std::pair<VFM, RGB8> samples[] = {
+      { VFM::DIFFUSE, { 255,   0,   0 } },
+      { VFM::BUMP,    { 255, 255, 255 } },
+      { VFM::NORMAL,  { 128, 128, 255 } },
+      { VFM::FINAL,   {   0,   0,   0, 0 } }
+   };
+   for (auto [mode, expected] : samples) {
       CHECK(filter->setOutputMode(mode) IS ERR::Okay, "Select map %u", unsigned(mode));
       CHECK(filter->renderTo(scene.Bitmap.get(), nullptr) IS ERR::Okay, "Render map %u", unsigned(mode));
+      const auto pixel = read_pixel(scene.Bitmap.get(), 4, 4);
+      CHECK(same_pixel(pixel, expected), "Map %u returned RGBA %d,%d,%d,%d", unsigned(mode),
+         pixel.Red, pixel.Green, pixel.Blue, pixel.Alpha);
       CHECK(filter->GraphRevision IS revision, "Export must preserve graph revision");
       for (auto effect : filter->Effects) CHECK(effect->TestDrawCount IS 1, "Effect #%d redrew", effect->UID);
       CHECK(filter->StepCache->evictions() IS 0, "Switching map modes must not evict sibling map terminals");
@@ -445,13 +472,68 @@ bool test_surface_map_plan(kt::Log &Log)
    return true;
 }
 
+//********************************************************************************************************************
+// A repeating high-high-low-low profile has the same rising slope on both sides of the seam.  Clamping either
+// edge would flatten that slope.  Compare with the corresponding interior pixels along both axes.
+
+bool test_surface_map_normals(kt::Log &Log)
+{
+   constexpr int size = lookup_tests::SIZE;
+   lookup_tests::lookup_scene scene;
+   objBitmap::create source({ fl::Width(size), fl::Height(size), fl::BitsPerPixel(32),
+      fl::Flags(BMF::ALPHA_CHANNEL) });
+   CHECK(scene.ready() and source.ok(), "Create periodic height fixture");
+   for (int y = 0; y < size; y++) {
+      for (int x = 0; x < size; x++) {
+         RGB8 pixel(0, 0, 0, uint8_t(32 + ((x % 4 < 2) ? 128 : 0) + ((y % 4 < 2) ? 64 : 0)));
+         source->DrawUCRPixel(source.get(), x, y, &pixel);
+      }
+   }
+
+   const auto saved = gfx::NormalConvention(NMC::Y_DOWN);
+   auto restore = kt::Defer([&]() { gfx::NormalConvention(saved); });
+   auto filter = scene.Filter;
+   auto height = objTransformFX::create::local(scene.owner());
+   CHECK(height and (height->setSourceType(VSF::GRAPHIC) IS ERR::Okay), "Read the periodic source");
+   CHECK(filter->bindMap(VFM::BUMP, height, MCH::ALPHA) IS ERR::Okay, "Bind the heightfield");
+   CHECK(filter->setNormalEdge(FEM::REPEAT) IS ERR::Okay, "Wrap both axes");
+   auto target = scene.Bitmap.get();
+   CHECK(filter->setOutputMode(VFM::BUMP) IS ERR::Okay, "Select bump");
+   CHECK(filter->renderTo(target, source.get()) IS ERR::Okay, "Cache the bump map");
+   CHECK(filter->setOutputMode(VFM::NORMAL) IS ERR::Okay, "Select derived normals");
+   CHECK(filter->renderTo(target, source.get()) IS ERR::Okay, "Draw Y-down normals");
+   const auto down = read_pixel(target, 0, 0);
+   CHECK((down.Red < down.Green) and (down.Green < 120) and (down.Blue > 128), "Expected two rising slopes");
+   for (int i = 0; i < size; i++) {
+      const auto horizontal = read_pixel(target, 4, i);
+      const auto vertical = read_pixel(target, i, 4);
+      for (int edge : { 0, size - 1 }) {
+         CHECK(same_pixel(read_pixel(target, edge, i), horizontal), "Horizontal seam at %d,%d", edge, i);
+         CHECK(same_pixel(read_pixel(target, i, edge), vertical), "Vertical seam at %d,%d", i, edge);
+      }
+   }
+
+   const auto entries = filter->StepCache->size();
+   gfx::NormalConvention(NMC::Y_UP);
+   CHECK(filter->renderTo(target, source.get()) IS ERR::Okay, "Draw Y-up normals");
+   const auto up = read_pixel(target, 0, 0);
+   CHECK((up.Red IS down.Red) and (up.Green IS 255 - down.Green) and (up.Blue IS down.Blue) and
+      (up.Alpha IS 255) and (down.Alpha IS 255), "Only green must invert");
+   CHECK((filter->StepCache->evictions() IS 1) and (filter->StepCache->size() IS entries),
+      "Replace only the cached normal terminal");
+   CHECK(filter->renderTo(target, source.get()) IS ERR::Okay, "Repeat Y-up normals");
+   CHECK((filter->StepCache->evictions() IS 0) and same_pixel(read_pixel(target, 0, 0), up), "Reuse the Y-up terminal");
+   CHECK(filter->Effects.front()->TestDrawCount IS 1, "Map and convention changes must reuse the height");
+   return true;
+}
+
 } // namespace
 
 void filter_cache_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterCacheTests");
    for (auto test : { test_hasher_canonicalisation, test_step_key_sensitivity, test_normal_output_key,
-         test_lru_cache_operations, test_surface_view_hashing, test_surface_map_plan }) {
+         test_lru_cache_operations, test_surface_view_hashing, test_surface_map_plan, test_surface_map_normals }) {
       ++Total;
       if (test(log)) ++Passed;
    }

@@ -163,6 +163,14 @@ flute_test(filter_math "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_math.tiri"
 flute_test(filter_colour_space "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_colour_space.tiri" LABELS suite_graphics)
 flute_test(filter_composite "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_composite.tiri" LABELS suite_graphics)
 flute_test(filter_lighting "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_lighting.tiri" LABELS suite_graphics)
+
+option (KOTUKU_LIGHTING_MEMORY_TESTS "Run high-resolution lighting memory tests" OFF)
+if (BUILD_TESTS AND KOTUKU_LIGHTING_MEMORY_TESTS)
+   flute_test(filter_lighting_memory "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_lighting_memory.tiri"
+      LABELS suite_graphics)
+   set_tests_properties(filter_lighting_memory PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+endif ()
+
 flute_test(filter_pipeline "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_pipeline.tiri" LABELS suite_graphics)
 flute_test(filter_offscene "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_offscene.tiri" LABELS suite_graphics)
 flute_test(filter_feedback "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_feedback.tiri" LABELS suite_graphics)

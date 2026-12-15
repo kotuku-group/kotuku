@@ -190,6 +190,7 @@ terms and several light sources; refer to the SVG class for details.
 *********************************************************************************************************************/
 
 #include "filter_ao.h"
+#include "filter_resample.h"
 #include "filter_lighting_env.h"
 #include "filter_local_shadows.h"
 
@@ -721,8 +722,8 @@ class extLightingFX : public extFilterEffect {
    LIGHT_INLINE void write_lit(const albedo_sample &, double, double, double, double, double, double, double,
       uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t);
    inline void enhanced_lights(const struct lit_surface &, const point3 &, const point3 &, double, double,
-      const albedo_sample &, int, int, float, float, float, uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t,
-      const lighting_material &);
+      const albedo_sample &, int, int, std::ptrdiff_t, float, float, float, uint8_t *, uint8_t, uint8_t, uint8_t,
+      uint8_t, const lighting_material &);
    inline lighting_env::texel sample_matcap(const point3 &, float, bool) const;
    inline uint8_t encode_channel(double, bool);
    template <bool SPECULAR, class LIGHT> void render_svg_rows(int, int, const objBitmap *, const map_height &, int,
@@ -853,10 +854,10 @@ class extLightingFX : public extFilterEffect {
    float sharpen_weight(double UnitSize) const;
    ERR draw_enhanced(const filter_surface_view &, const filter_surface_view *, const filter_surface_view *,
       const filter_map_view *, const filter_map_view *, std::span<lit_light>, double, const map_height &, double, int,
-      int);
-   ERR prepare_matcap(lighting_env::env_pyramid &, lighting_env::rgba8_view &, bool, size_t &);
-   void render_export_ao(int, int, const struct lit_surface &, int) const;
-   template <class DELTA, class COLOUR, class FALLOFF>
+      int, filter_pending_inputs *);
+   ERR prepare_matcap(lighting_env::env_pyramid &, lighting_env::rgba8_view &, bool, size_t &, size_t);
+   template <bool Tiled = false> void render_export_ao(int, int, const struct lit_surface &, int) const;
+   template <bool Tiled = false, class DELTA, class COLOUR, class FALLOFF>
    void render_enhanced(int, int, const struct lit_surface &, int, float *, DELTA, COLOUR, FALLOFF);
 };
 
@@ -1403,7 +1404,13 @@ static void write_lfx_features(std::ostream &Stream, LFX Features)
 ERR extLightingFX::draw()
 {
    filter_surface_view primary;
-   if (auto error = get_source_view(this, primary, filter_input_role::INPUT); error != ERR::Okay) return error;
+   const auto step = active_filter_step(this);
+   if ((not step) or step->Inputs.empty()) return ERR::InvalidState;
+   const auto &input = step->Inputs.front();
+   filter_pending_inputs deferred;
+   const auto format = input.Producer ? input.Producer->Format : filter_surface_format::RGBA8;
+   auto pending = (Filter->Render->Plan.Scaled and enhanced(format)) ? &deferred : nullptr;
+   if (auto error = read_filter_input(this, input, primary, pending); error != ERR::Okay) return error;
    const auto bmp = primary.Bitmap;
 
    // Light is computed in the filter's colour space.  Bitmaps are always sRGB encoded, so linear results are encoded
@@ -1449,22 +1456,27 @@ ERR extLightingFX::draw()
    if (enhanced(primary.Format)) {
       filter_surface_view albedo;
       if (reads_albedo()) {
-         if (auto error = get_source_view(this, albedo, filter_input_role::MIX); error != ERR::Okay) return error;
+         if ((step->Inputs.size() < 2) or (step->Inputs[1].Role != filter_input_role::MIX)) return ERR::InvalidState;
+         if (auto error = read_filter_input(this, step->Inputs[1], albedo, pending); error != ERR::Okay) return error;
          if ((not albedo.Bitmap) or (albedo.Bitmap->BytesPerPixel != 4)) return ERR::InvalidState;
       }
 
       filter_surface_view normals;
       if (NormalMap.Reference) {
-         filter_surface_view source;
-         if (auto error = get_named_filter_bitmap(this, NormalMap.Name, source); error != ERR::Okay) return error;
-         if (source.Bitmap->BytesPerPixel != 4) return ERR::InvalidState;
-         if (auto error = working_input(this, source, source.Encoding, filter_alpha::STRAIGHT, normals);
-             error != ERR::Okay) return error;
+         const auto binding = planned_named_input(this, NormalMap.Name);
+         if (not binding) return ERR::InvalidState;
+         if (auto error = read_filter_input(this, *binding, normals, pending); error != ERR::Okay) return error;
+         if ((not normals.Bitmap) or (normals.Bitmap->BytesPerPixel != 4)) return ERR::InvalidState;
+         if (normals.Alpha != filter_alpha::STRAIGHT) {
+            const auto source = normals;
+            auto error = working_input(this, source, source.Encoding, filter_alpha::STRAIGHT, normals);
+            if (error != ERR::Okay) return error;
+         }
       }
 
       filter_map_view occlusion;
       if (reads_occlusion()) {
-         if (auto error = get_filter_map(this, OcclusionMap.Name, occlusion); error != ERR::Okay) return error;
+         if (auto error = get_filter_map(this, OcclusionMap.Name, occlusion, pending); error != ERR::Okay) return error;
          occlusion.Contract.XChannel = map_channel(OcclusionChannel);
       }
 
@@ -1473,15 +1485,15 @@ ERR extLightingFX::draw()
 
       filter_map_view roughness;
       if (reads_roughness()) {
-         if (auto error = get_filter_map(this, RoughnessMap.Name, roughness); error != ERR::Okay) return error;
+         if (auto error = get_filter_map(this, RoughnessMap.Name, roughness, pending); error != ERR::Okay) return error;
          roughness.Contract.XChannel = map_channel(RoughnessChannel);
          roughness.Contract.Fallback = { float(exponent_roughness(SpecularExponent)), 0.0f };
       }
 
       const double unit_size = unit_length(unit);
       return draw_enhanced(primary, reads_albedo() ? &albedo : nullptr, normals.Bitmap ? &normals : nullptr,
-         occlusion.Source.Data ? &occlusion : nullptr, roughness.Source.Data ? &roughness : nullptr, lights,
-         spot_height, normal_height, unit_size, width, height);
+         reads_occlusion() ? &occlusion : nullptr, reads_roughness() ? &roughness : nullptr, lights,
+         spot_height, normal_height, unit_size, width, height, pending);
    }
 
    if (not bmp) return ERR::NoSupport;
@@ -3492,6 +3504,7 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
 //********************************************************************************************************************
 
 #include "filter_lighting_enhanced.cpp"
+#include "filter_lighting_tiled.cpp"
 #include "filter_lighting_def.c"
 
 static const FieldArray clLightingFXFields[] = {

@@ -150,8 +150,9 @@ ERR adapt_filter_surface(extVectorFilter *Self, const filter_surface_view &Sourc
 // A rectangular clamp only needs a cropped view.  For periodic or transformed edges, fill the kernel's halo
 // in temporary storage so the cached producer stays untouched.
 
-static ERR prepare_normal_height(extVectorFilter *Filter, const filter_step &Producer, VSM Method, FEM Edge,
-   filter_surface_view &Source, filter_surface *&Padding)
+ERR prepare_normal_height(extVectorFilter *Filter, const filter_step &Producer, VSM Method, FEM Edge,
+   filter_surface_view &Source, filter_surface *&Padding, size_t *Estimate,
+   const TClipRectangle<int> *Crop, std::span<uint8_t> Storage)
 {
    auto &render = *Filter->Render;
    const double scale = render.Scale;
@@ -166,21 +167,44 @@ static ERR prepare_normal_height(extVectorFilter *Filter, const filter_step &Pro
    const bool transformed = filter_resolves_taps(render.Transform, Edge);
    const int halo = filter_resample::resample_halo(Source.Scale, scale, Method);
    const int pad = (transformed or (Edge IS FEM::REPEAT)) ? halo : 0;
-   const int left = tile.left - pad, top = tile.top - pad;
-   const int width = tile.width() + 2 * pad, height = tile.height() + 2 * pad;
+   int left = tile.left - pad, top = tile.top - pad;
+   int width = tile.width() + 2 * pad, height = tile.height() + 2 * pad;
+   if (Crop and (transformed or pad)) {
+      // Keep the actual kernel support in native coordinates, including the nearest clamped edge sample
+      // when the requested output lies entirely outside the producer.
+      const double ratio = Source.Scale / scale;
+      auto crop = [&](int Start, int End, int Origin, int &First, int &Length) {
+         const int last = First + Length;
+         First = int(std::clamp(std::floor(Start * ratio) - Origin - halo - 1, double(First), double(last - 1)));
+         Length = int(std::clamp(std::ceil(End * ratio) - Origin + halo + 1, double(First + 1), double(last))) - First;
+      };
+      crop(Crop->left, Crop->right, Source.OriginX, left, width);
+      crop(Crop->top, Crop->bottom, Source.OriginY, top, height);
+   }
    if ((int64_t(Source.OriginX) + left < std::numeric_limits<int>::min()) or
        (int64_t(Source.OriginY) + top < std::numeric_limits<int>::min())) return ERR::OutOfRange;
+
+   if (Estimate) {
+      *Estimate = (transformed or pad) ? size_t(width) * height * 4 : 0;
+      return ERR::Okay;
+   }
 
    if (transformed or pad) {
       size_t bytes;
       int stride;
       if (auto error = filter_surface_size(width, height, 4, bytes, stride); error != ERR::Okay) return error;
-      if (auto error = acquire_filter_surface(Filter, bytes, Padding); error != ERR::Okay) return error;
+      if (Crop) {
+         if (Storage.size() < bytes) return ERR::AllocMemory;
+      }
+      else {
+         if (auto error = acquire_filter_surface(Filter, bytes, Padding); error != ERR::Okay) return error;
+         Storage = { Padding->Data.get(), bytes };
+      }
 
       const auto resolver = filter_region_resolver(render.Transform, domain, 0, 0, Edge, Source.Format);
       filter_rows(width, 0, height, [&](int Start, int End) {
          for (int y = Start; y < End; ++y) {
-            auto dest = Padding->Data.get() + std::ptrdiff_t(y) * stride;
+            auto dest = Storage.data() + std::ptrdiff_t(y) * stride;
             if (not transformed) {
                const auto row = Source.row(filter_edge_index(y + top, tile.top, tile.bottom, Edge));
                for (int x = 0; x < width; ++x) {
@@ -200,7 +224,7 @@ static ERR prepare_normal_height(extVectorFilter *Filter, const filter_step &Pro
             }
          }
       });
-      Source.Data = Padding->Data.get();
+      Source.Data = Storage.data();
       Source.Stride = stride;
    }
    else Source.Data = Source.row(top) + left * 4;
@@ -218,7 +242,8 @@ static ERR prepare_normal_height(extVectorFilter *Filter, const filter_step &Pro
 // populated lazily and shared by their readers until their last planned use.  Returns ERR::Continue for an unset
 // optional input.
 
-ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter_surface_view &Output)
+ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter_surface_view &Output,
+   filter_pending_inputs *Pending)
 {
    kt::Log log(__FUNCTION__);
    Output = {};
@@ -252,11 +277,32 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
 
    const auto colour_space = effect_colour_space(Effect);
    const auto method = filter_input_scale_method(render.Plan, *step, Input);
+
+   auto defer = [&](size_t PaddingBytes) {
+      Pending->push_back({ &Input, Output, &Output, method, PaddingBytes });
+      Output.Bitmap = (Output.Format IS filter_surface_format::RGBA8) ? Effect->Target : nullptr;
+      Output.Data = nullptr;
+      Output.Width = clip.width();
+      Output.Height = clip.height();
+      Output.Stride = int(filter_pixel_bytes(Output.Format)) * Output.Width;
+      Output.Valid = render.scratch_clip();
+      Output.Scale = render.Scale;
+      Output.OriginX = clip.left;
+      Output.OriginY = clip.top;
+      return ERR::Okay;
+   };
+
    // The private normal terminal is the final reader.  Its edge extension is specific to this input.
 
    if ((Effect IS render.Plan.Terminal.get()) and step->Operation.NormalMap) {
       auto source = Output;
       filter_surface *padding = nullptr, *surface = nullptr;
+      if (Pending) {
+         size_t bytes = 0;
+         auto error = prepare_normal_height(filter, *Input.Producer, method, Input.Contract.Edge, source, padding,
+            &bytes);
+         return (error IS ERR::Okay) ? defer(bytes) : error;
+      }
       auto release = kt::Defer([&]() { release_filter_surface(filter, padding); });
       if (auto error = prepare_normal_height(filter, *Input.Producer, method, Input.Contract.Edge, source, padding);
           error != ERR::Okay) return error;
@@ -277,6 +323,7 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
       }
    }
 
+   if (Pending) return defer(0);
    const auto source = Output;
    filter_surface *surface;
    if (auto error = adapt_filter_surface(filter, source, method, colour_space, surface, Output); error != ERR::Okay) {
@@ -345,7 +392,8 @@ const filter_input * planned_named_input(const extFilterEffect *Effect, std::str
 // Prepares a map view for a named map input of the active effect.  An unset input yields a view that returns the
 // contract's fallback value.
 
-ERR get_filter_map(extFilterEffect *Effect, std::string_view Name, filter_map_view &Output)
+ERR get_filter_map(extFilterEffect *Effect, std::string_view Name, filter_map_view &Output,
+   filter_pending_inputs *Pending)
 {
    Output = {};
    const auto input = planned_named_input(Effect, Name);
@@ -357,7 +405,7 @@ ERR get_filter_map(extFilterEffect *Effect, std::string_view Name, filter_map_vi
 
    Output.Contract = input->Contract;
    if (input->Source IS VSF::NONE) return ERR::Okay;
-   return read_filter_input(Effect, *input, Output.Source);
+   return read_filter_input(Effect, *input, Output.Source, Pending);
 }
 
 //********************************************************************************************************************
@@ -377,12 +425,13 @@ void param_range_bounds(const extFilterEffect *Effect, uint16_t ParamID, double 
 
 //********************************************************************************************************************
 
-static ERR bind_param_map(extFilterEffect *, const filter_input &, filter_param_sampler &);
+static ERR bind_param_map(extFilterEffect *, const filter_input &, filter_param_sampler &,
+   filter_pending_inputs * = nullptr);
 
 // Resolve percentage and unscaled endpoints independently when the primitive uses bounding box units.
 
 ERR prepare_param_sampler(extFilterEffect *Effect, uint16_t ParamID, double Constant,
-   filter_param_sampler &Output, double UnitReference, double UnitScale)
+   filter_param_sampler &Output, double UnitReference, double UnitScale, filter_pending_inputs *Pending)
 {
    Output.Constant = Constant;
    Output.Bound = false;
@@ -406,20 +455,22 @@ ERR prepare_param_sampler(extFilterEffect *Effect, uint16_t ParamID, double Cons
    Output.Min = endpoint(binding->Min);
    Output.Max = endpoint(binding->Max);
    if ((not std::isfinite(Output.Min)) or (not std::isfinite(Output.Max))) return ERR::OutOfRange;
-   return bind_param_map(Effect, *input, Output);
+   return bind_param_map(Effect, *input, Output, Pending);
 }
 
 //********************************************************************************************************************
 // Reads a planned map input into a parameter sampler and prepares its addressing.  The sampler's Constant, Min and
 // Max must already be set.
 
-static ERR bind_param_map(extFilterEffect *Effect, const filter_input &Input, filter_param_sampler &Output)
+static ERR bind_param_map(extFilterEffect *Effect, const filter_input &Input, filter_param_sampler &Output,
+   filter_pending_inputs *Pending)
 {
    const auto input = &Input;
    Output.Map.Contract = input->Contract;
-   if (auto error = read_filter_input(Effect, *input, Output.Map.Source); error != ERR::Okay) return error;
+   if (auto error = read_filter_input(Effect, *input, Output.Map.Source, Pending); error != ERR::Okay) return error;
 
    const auto &render = *Effect->Filter->Render;
+   if (Pending and (not Output.Map.Source.Data)) Pending->back().Parameter = &Output.Map;
    const auto &source = Output.Map.Source;
    auto local_edge = [](double Coordinate, int Origin) {
       constexpr double limit = 0x1p53; // Beyond the range of coordinates accepted by point sampling.

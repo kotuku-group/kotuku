@@ -131,32 +131,32 @@ inline float pixel_ao(const field &Field, int X, int Y, REAL LevelSlope, REAL Ra
 // Field.Heights contains finite alpha levels in [0, 255].  Absent or disabled tracing writes neutral occlusion.
 
 template <class FOR_ROWS>
-inline void compute_heightfield_ao(const field &Field, double LevelSlope, double RadiusPx, double Strength,
-   FOR_ROWS ForRows)
+inline void compute_heightfield_ao_region(const field &Field, double LevelSlope, double RadiusPx, double Strength,
+   FOR_ROWS ForRows, int X, int Y, int Width, int Height)
 {
    if ((not Field.Output) or (Field.Width <= 0) or (Field.Height <= 0)) return;
    const double radius = std::min(RadiusPx, MAX_AO_RADIUS);
    if ((not Field.Heights) or (Field.Stride < Field.Width) or
        (not (radius > 1.0 and LevelSlope > 0 and Strength > 0)) or
        (not (std::isfinite(LevelSlope) and std::isfinite(RadiusPx) and std::isfinite(Strength)))) {
-      std::fill_n(Field.Output, std::size_t(Field.Width) * Field.Height, 1.0f);
+      std::fill_n(Field.Output, std::size_t(Width) * Height, 1.0f);
       return;
    }
 
    const int border = int(std::ceil(radius));
-   const int left = std::min(border, Field.Width);
-   const int right = std::max(left, Field.Width - 1 - border);
+   const int left = std::min(border, X + Width);
+   const int right = std::clamp(Field.Width - 1 - border, left, X + Width);
    const double falloff = (radius - 1) / radius;
    const auto trace = [&]<class REAL>(REAL Slope, REAL Radius, REAL Falloff, REAL Gain) {
-      ForRows(Field.Height, [&](int Start, int End) {
-         for (int y=Start; y < End; ++y) {
-            auto out = Field.Output + std::size_t(y) * Field.Width;
-            int x = 0;
+      ForRows(Height, [&](int Start, int End) {
+         for (int y=Y + Start; y < Y + End; ++y) {
+            auto out = Field.Output + std::size_t(y - Y) * Width;
+            int x = X;
             if (y >= border and y < Field.Height - 1 - border) {
-               for (; x < left; ++x) out[x] = detail::pixel_ao<true>(Field, x, y, Slope, Radius, Falloff, Gain);
-               for (; x < right; ++x) out[x] = detail::pixel_ao<false>(Field, x, y, Slope, Radius, Falloff, Gain);
+               for (; x < left; ++x) out[x - X] = detail::pixel_ao<true>(Field, x, y, Slope, Radius, Falloff, Gain);
+               for (; x < right; ++x) out[x - X] = detail::pixel_ao<false>(Field, x, y, Slope, Radius, Falloff, Gain);
             }
-            for (; x < Field.Width; ++x) out[x] = detail::pixel_ao<true>(Field, x, y, Slope, Radius, Falloff, Gain);
+            for (; x < X + Width; ++x) out[x - X] = detail::pixel_ao<true>(Field, x, y, Slope, Radius, Falloff, Gain);
          }
       });
    };
@@ -167,6 +167,13 @@ inline void compute_heightfield_ao(const field &Field, double LevelSlope, double
       trace(float(LevelSlope), float(radius), float(falloff), float(Strength));
    }
    else trace(LevelSlope, radius, falloff, Strength);
+}
+
+template <class FOR_ROWS>
+inline void compute_heightfield_ao(const field &Field, double LevelSlope, double RadiusPx, double Strength,
+   FOR_ROWS ForRows)
+{
+   compute_heightfield_ao_region(Field, LevelSlope, RadiusPx, Strength, ForRows, 0, 0, Field.Width, Field.Height);
 }
 
 } // namespace heightfield_ao
