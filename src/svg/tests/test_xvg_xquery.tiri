@@ -56,6 +56,17 @@ end
    end
 end
 
+@Test function LeadingDecimalAttributeTemplate()
+   local scene <close>, svg <close> = openSVG([[
+      <rect width="{.25 * 100}" height="10" fill="red"/>
+      <rect y="12" width="{0.25 * 100}" height="10" fill="red"/>
+   ]])
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 24, 5, 255, 0, 0)
+   assertPixel(bmp, 25, 5, 255, 255, 255)
+   assertPixel(bmp, 24, 17, 255, 0, 0)
+end
+
 @Test function DocumentLetsAndCSS()
    local scene <close>, svg <close> = openSVG([[
       <xvg:let name="pad" expr="xvg:clamp($pad, 1, 8)"/>
