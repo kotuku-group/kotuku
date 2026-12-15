@@ -2432,6 +2432,7 @@ struct DisplayBase {
    ERR (*_UnsubscribeKeyboard)(int Handle);
    ERR (*_ReserveKey)(int Handle, KQ Required, KQ Forbidden, int Code, int Unicode);
    ERR (*_SetKeyboardFocus)(OBJECTID SurfaceID, int *Objects, int Count);
+   NMC (*_NormalConvention)(NMC Convention);
 #endif // KOTUKU_STATIC
 };
 
@@ -2486,6 +2487,7 @@ inline ERR SubscribeKeyboard(OBJECTID SurfaceID, OBJECTID ObjectID, KBF Flags, F
 inline ERR UnsubscribeKeyboard(int Handle) { return DisplayBase->_UnsubscribeKeyboard(Handle); }
 inline ERR ReserveKey(int Handle, KQ Required, KQ Forbidden, int Code, int Unicode) { return DisplayBase->_ReserveKey(Handle,Required,Forbidden,Code,Unicode); }
 inline ERR SetKeyboardFocus(OBJECTID SurfaceID, int *Objects, int Count) { return DisplayBase->_SetKeyboardFocus(SurfaceID,Objects,Count); }
+inline NMC NormalConvention(NMC Convention) { return DisplayBase->_NormalConvention(Convention); }
 } // namespace
 #else
 namespace gfx {
@@ -2537,6 +2539,7 @@ extern ERR SubscribeKeyboard(OBJECTID SurfaceID, OBJECTID ObjectID, KBF Flags, F
 extern ERR UnsubscribeKeyboard(int Handle);
 extern ERR ReserveKey(int Handle, KQ Required, KQ Forbidden, int Code, int Unicode);
 extern ERR SetKeyboardFocus(OBJECTID SurfaceID, int *Objects, int Count);
+extern NMC NormalConvention(NMC Convention);
 } // namespace
 #endif // KOTUKU_STATIC
 

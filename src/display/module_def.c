@@ -28,6 +28,7 @@ FDEF argsGetSurfaceInfo[] = { { "Error", FD_INT|FD_ERROR }, { "Surface", FD_OBJE
 FDEF argsGetUserFocus[] = { { "Result", FD_OBJECTID }, { 0, 0 } };
 FDEF argsGetVisibleArea[] = { { "Error", FD_INT|FD_ERROR }, { "Surface", FD_OBJECTID }, { "X", FD_RESULT|FD_INT }, { "Y", FD_RESULT|FD_INT }, { "AbsX", FD_RESULT|FD_INT }, { "AbsY", FD_RESULT|FD_INT }, { "Width", FD_RESULT|FD_INT }, { "Height", FD_RESULT|FD_INT }, { 0, 0 } };
 FDEF argsLockCursor[] = { { "Error", FD_INT|FD_ERROR }, { "Surface", FD_OBJECTID }, { 0, 0 } };
+FDEF argsNormalConvention[] = { { "Result", FD_INT }, { "Convention", FD_INT }, { 0, 0 } };
 FDEF argsReadPixel[] = { { "Result", FD_INT|FD_UNSIGNED }, { "Bitmap", FD_OBJECTPTR }, { "X", FD_INT }, { "Y", FD_INT }, { 0, 0 } };
 FDEF argsReadPrimarySelection[] = { { "Error", FD_INT|FD_ERROR }, { "Recipient", FD_OBJECTID }, { "Item", FD_INT }, { 0, 0 } };
 FDEF argsReadRGBPixel[] = { { "Void", FD_VOID }, { "Bitmap", FD_OBJECTPTR }, { "X", FD_INT }, { "Y", FD_INT }, { "RGB8:RGB", FD_RESULT|FD_PTR|FD_STRUCT }, { 0, 0 } };
@@ -102,6 +103,7 @@ const struct Function glFunctions[] = {
    { (APTR)gfx::UnsubscribeKeyboard, "UnsubscribeKeyboard", argsUnsubscribeKeyboard },
    { (APTR)gfx::ReserveKey, "ReserveKey", argsReserveKey },
    { (APTR)gfx::SetKeyboardFocus, "SetKeyboardFocus", argsSetKeyboardFocus },
+   { (APTR)gfx::NormalConvention, "NormalConvention", argsNormalConvention },
    { nullptr, nullptr, nullptr }
 };
 

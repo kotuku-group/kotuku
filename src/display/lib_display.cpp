@@ -10,6 +10,7 @@ Name: Display
 
 ankerl::unordered_dense::map<WinHook, FUNCTION> glWindowHooks;
 std::recursive_mutex glWindowHookLock;
+static std::atomic<NMC> glNormalConvention { NMC::Y_DOWN };
 
 namespace gfx {
 
@@ -160,6 +161,32 @@ DT GetDisplayType(void)
 #else
    return DT::NATIVE;
 #endif
+}
+
+/*********************************************************************************************************************
+
+-FUNCTION-
+NormalConvention: Queries or atomically changes the application-wide normal map convention.
+
+Pass zero (`NMC::NIL` in C++ or `NMC_AUTO` in Tiri) to query the current setting.  Otherwise the previous
+convention is returned so it can be restored after exporting a map.  Unsupported values leave the setting unchanged.
+
+The initial convention is `Y_DOWN`.  A terminal @LightingFX in `NORMAL` mode uses this setting unless the effect
+specifies its own convention.
+
+-INPUT-
+int(NMC) Convention: Zero to query, `Y_DOWN` for DirectX or `Y_UP` for OpenGL.
+
+-RESULT-
+int(NMC): The previous convention, or the numeric value of `ERR::InvalidValue` for an unsupported convention.
+
+*********************************************************************************************************************/
+
+NMC NormalConvention(NMC Convention)
+{
+   if (Convention IS NMC::NIL) return glNormalConvention.load(std::memory_order_relaxed);
+   if ((Convention != NMC::Y_DOWN) and (Convention != NMC::Y_UP)) return NMC(ERR::InvalidValue);
+   return glNormalConvention.exchange(Convention, std::memory_order_relaxed);
 }
 
 /*********************************************************************************************************************

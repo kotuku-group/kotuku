@@ -219,6 +219,88 @@ end
    assert(not samePixels(edited, before), 'The light edit must change the result')
 end
 
+function assertGreenInverted(Down:obj, Up:obj)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local a = mGfx.ReadRGBPixel(Down, x, y)
+         local r, g, b, alpha = a.red, a.green, a.blue, a.alpha
+         local p = mGfx.ReadRGBPixel(Up, x, y)
+         assert((p.green is 255 - g) and (p.red is r) and (p.blue is b) and (p.alpha is alpha),
+            f'Expected only the green channel to invert at {x},{y}')
+      end
+   end
+end
+
+@Test function NormalConventionReusesTheHeight()
+   local saved = mGfx.NormalConvention(NMC_Y_DOWN)
+   defer mGfx.NormalConvention(saved) end
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local height = filter.new('TurbulenceFX', { type=TB_NOISE, fx=0.07, fy=0.11, outputMode=FOM_HEIGHT })
+   local normal = filter.new('LightingFX', { input=height, type=LT_NORMAL, scale=8 })
+   local expect = watch(array<obj> { height, normal })
+   local down <close> = render(filter)
+   expect(array<int> {1, 1}, 'Cold normal map')
+
+   mGfx.NormalConvention(NMC_Y_UP)
+   local up <close> = render(filter)
+   expect(array<int> {0, 1}, 'Only the normal map changes polarity')
+   assertGreenInverted(down, up)
+
+   local warm <close> = render(filter)
+   expect(array<int> {0, 0}, 'Repeated Y-up output')
+   assert(samePixels(up, warm), 'Cached Y-up pixels must match')
+
+   normal.normalConvention = NMC_Y_DOWN
+   local pinned <close> = render(filter)
+   expect(array<int> {0, 1}, 'Explicit Y-down override')
+   assert(samePixels(down, pinned), 'The effect must override Display')
+   mGfx.NormalConvention(NMC_Y_DOWN)
+   local unchanged <close> = render(filter)
+   expect(array<int> {0, 0}, 'Explicit output is independent of Display')
+   assert(samePixels(down, unchanged), 'Changing Display must preserve the explicit convention')
+end
+
+@Test function NormalConventionAppliesAfterResampling()
+   local saved = mGfx.NormalConvention(NMC_AUTO)
+   defer mGfx.NormalConvention(saved) end
+   local scene <close> = makeScene()
+   local page = makeViewport(scene)
+   local filter = makeFilter(scene)
+   check scene.mtAddDef('normals', filter)
+   page.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#normals)' })
+   local height = filter.new('TurbulenceFX', { type=TB_NOISE, fx=0.07, fy=0.11, outputMode=FOM_HEIGHT })
+   local normal = filter.new('LightingFX', { input=height, type=LT_NORMAL, scale=8 })
+
+   for scale in values(array<double> { 0.5, 2 }) do
+      normal.resolutionScale = scale
+      mGfx.NormalConvention(NMC_Y_DOWN)
+      local down <close> = render(filter)
+      local scene_down <close> = draw(scene)
+      mGfx.NormalConvention(NMC_Y_UP)
+      local up <close> = render(filter)
+      assertGreenInverted(down, up)
+      local samples = evaluate(filter, 4)
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local green = samples[(y * SIZE + x) * 4 + 1]
+            assert(math.abs(green * 255 - mGfx.ReadRGBPixel(up, x, y).green) < 0.001,
+               f'Evaluate and RenderTo must agree at {x},{y} at scale {scale}')
+         end
+      end
+
+      local scene_up <close> = draw(scene)
+      assertGreenInverted(scene_down, scene_up)
+      local warm <close> = draw(scene)
+      assert(samePixels(scene_up, warm), 'A cached scene must invert green exactly once')
+   end
+
+   normal.{ x=8, width=16 }
+   local clipped <close> = render(filter)
+   local samples = evaluate(filter, 4)
+   assert((pixel(clipped, 0, 0) is 0) and (samples[1] is 0), 'Clipped pixels must stay transparent black')
+end
+
 @Test function ViewportPanningReusesTheFullFilterRegion()
    local scene <close> = makeScene()
    local root = makeViewport(scene)

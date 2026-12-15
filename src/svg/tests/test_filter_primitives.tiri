@@ -1111,7 +1111,7 @@ NORMAL_CONTENT <const> = '<g filter="url(#f)">' ..
    '<rect width="64" height="64" fill="#4070a0" fill-opacity=".5"/>' ..
    '<rect x="24" y="24" width="16" height="16" fill="white"/></g>'
 
-@Test function NormalMapEncodesSurfaceSlopes()
+@Test global function NormalMapEncodesSurfaceSlopes()
    local svg <close> = document('<k:feNormalMap in="SourceAlpha" surfaceScale="8" features="none"/>',
       NORMAL_CONTENT, 64, 'xmlns:k="http://www.kotuku.dev/xmlns/svg"')
    local fx = lightingFX(svg)
@@ -1130,6 +1130,42 @@ NORMAL_CONTENT <const> = '<g filter="url(#f)">' ..
    fx.type = 'Normal'
    local restored <close> = draw(svg, 64)
    assert(imageDifference(bitmap, restored) is 0, 'The Normal lookup must work after initialisation')
+end
+
+@Test global function NormalMapExportConvention()
+   local saved = mGfx.NormalConvention(NMC_Y_DOWN)
+   defer mGfx.NormalConvention(saved) end
+   local element = '<xvg:feNormalMap in="SourceAlpha" surfaceScale="8" features="none" '
+   local svg <close> = document(element .. '/>', NORMAL_CONTENT, 64, KOTUKU_NS)
+   local down <close> = draw(svg, 64)
+   assert(mGfx.NormalConvention(NMC_Y_UP) is NMC_Y_DOWN, 'Changing convention must return the previous value')
+   assert(mGfx.NormalConvention(-1) is ERR_InvalidValue, 'An unsupported convention must be rejected')
+   assert(mGfx.NormalConvention(NMC_AUTO) is NMC_Y_UP, 'A rejected setting must leave the convention unchanged')
+   local up <close> = obj.new('Bitmap', { width=64, height=64, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   check svg.mtRender(up, 0, 0, 64, 64)
+   local green = mGfx.ReadRGBPixel(down, 32, 24).green
+   assert((green < 128) and (mGfx.ReadRGBPixel(up, 32, 24).green is 255 - green),
+      'Changing Display must invert the top edge on the same document')
+
+   local path = 'temp:svg_normal_convention.png'
+   defer mSys.DeleteFile(path) end
+   do
+      local file <close> = obj.new('File', { path=path, flags='NEW|WRITE' })
+      check svg.acSaveImage(file)
+   end
+   local png <close> = obj.new('Image', { src=path, flags=PCF_FORCE_ALPHA_32 })
+   assert(imageDifference(up, png.bitmap) is 0, 'SaveImage and Render must use the same convention')
+
+   local pinned <close> = document(element .. 'normalConvention="y-down"/>', NORMAL_CONTENT, 64, KOTUKU_NS)
+   local _, filter = check pinned.scene.mtFindDef('f')
+   local copy <close> = document(filter.effectXML, NORMAL_CONTENT, 64, KOTUKU_NS)
+   assert(imageDifference(down, draw(copy, 64)) is 0, 'An explicit Y-down override must survive XML export')
+   lightingFX(copy).normalConvention = NMC_AUTO
+   assert(imageDifference(up, draw(copy, 64)) is 0, 'AUTO must restore the Display setting')
+
+   mGfx.NormalConvention(NMC_Y_DOWN)
+   local explicit <close> = document(element .. 'normalConvention="y-up"/>', NORMAL_CONTENT, 64, KOTUKU_NS)
+   assert(imageDifference(up, draw(explicit, 64)) is 0, 'Explicit Y-up must override Display')
 end
 
 @Test function NormalMapAcceptsNativeHeight()
@@ -1589,6 +1625,8 @@ end
 
 @Test function NormalConventionReadsBothEncodingsAlike()
    local down <close> = draw(domeLighting('down'), 64)
+   local saved = mGfx.NormalConvention(NMC_Y_UP)
+   defer mGfx.NormalConvention(saved) end
    local up <close> = draw(domeLighting('up', 'normalConvention="y-up"'), 64)
    local diff = imageDifference(down, up)
    assert(diff is 0, f'Y_UP with the Y-up map must match Y_DOWN with the Y-down map (max difference {diff})')

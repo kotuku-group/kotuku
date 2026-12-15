@@ -179,10 +179,10 @@
       <const name="TRANSPARENT">Sample transparent black outside the input.</const>
     </constants>
 
-    <constants lookup="NMC" comment="Axis conventions for normal maps read by LightingFX and DisplacementFX.">
-      <const name="AUTO">DisplacementFX only.  Read the map as a normal map only if it was written by LightingFX with type NORMAL, otherwise as colour.</const>
-      <const name="Y_DOWN">Green encodes Y in image axes, increasing downwards.  Used by DirectX and by LightingFX's NORMAL type.</const>
-      <const name="Y_UP">Green encodes Y increasing upwards, as in OpenGL.  The green component is negated when read.</const>
+    <constants lookup="NMC" comment="Green channel conventions for normal maps.">
+      <const name="AUTO">Use the default convention for the effect.  DisplacementFX detects normal maps from their producer.</const>
+      <const name="Y_DOWN">Green increases downwards in image coordinates, as in DirectX.  This is the default for export.</const>
+      <const name="Y_UP">Green increases upwards, as in OpenGL.</const>
     </constants>
 
     <constants lookup="VSM">

@@ -158,6 +158,11 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
 
       positions.emplace(effect, i);
       auto operation = describe_filter_operation(effect);
+      if (operation.NormalMap) {
+         // Intermediate maps feed lighting and displacement in image axes.  Only export uses the application setting.
+         if (next) operation.NormalOutput = NMC::Y_DOWN;
+         else if (operation.NormalOutput IS NMC::AUTO) operation.NormalOutput = gfx::NormalConvention(NMC::NIL);
+      }
       const auto extension = effect->FilterExtension;
       auto format = extension ? extension->Format : operation.Format;
 

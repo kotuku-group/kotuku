@@ -173,6 +173,27 @@ bool test_step_key_sensitivity(kt::Log &Log)
    return true;
 }
 
+bool test_normal_output_key(kt::Log &Log)
+{
+   const auto saved = gfx::NormalConvention(NMC::Y_DOWN);
+   auto restore = kt::Defer([&]() { gfx::NormalConvention(saved); });
+   CHECK(gfx::NormalConvention(NMC::NIL) IS NMC::Y_DOWN, "A query must return the current convention");
+
+   filter_render_context render = {};
+   filter_step step = {};
+   step.Operation.NormalMap = true;
+   step.Operation.NormalOutput = gfx::NormalConvention(NMC::NIL);
+   const auto down = compute_step_cache_key(render, step, VCS::SRGB, {});
+   CHECK(gfx::NormalConvention(NMC::Y_UP) IS NMC::Y_DOWN, "An exchange must return the old convention");
+   CHECK(gfx::NormalConvention(NMC(-1)) IS NMC(ERR::InvalidValue), "Unknown conventions must be rejected");
+   CHECK(gfx::NormalConvention(NMC::NIL) IS NMC::Y_UP, "A rejected convention must leave the setting unchanged");
+   CHECK(compute_step_cache_key(render, step, VCS::SRGB, {}) IS down, "A planned draw keeps its convention");
+
+   step.Operation.NormalOutput = gfx::NormalConvention(NMC::NIL);
+   CHECK(compute_step_cache_key(render, step, VCS::SRGB, {}) != down, "Opposite green polarities must not share a key");
+   return true;
+}
+
 bool test_lru_cache_operations(kt::Log &Log)
 {
    filter_step_cache cache;
@@ -368,8 +389,8 @@ bool test_surface_view_hashing(kt::Log &Log)
 void filter_cache_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterCacheTests");
-   for (auto test : { test_hasher_canonicalisation, test_step_key_sensitivity, test_lru_cache_operations,
-         test_surface_view_hashing }) {
+   for (auto test : { test_hasher_canonicalisation, test_step_key_sensitivity, test_normal_output_key,
+         test_lru_cache_operations, test_surface_view_hashing }) {
       ++Total;
       if (test(log)) ++Passed;
    }

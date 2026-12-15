@@ -135,6 +135,30 @@ end
    assert(rgba(target, 1, 0) is '0,0,0,0', 'Near-unity decay must eventually clear an opaque retained image')
 end
 
+@Test function NormalExportKeepsFeedbackInImageAxes()
+   local saved = mGfx.NormalConvention(NMC_Y_UP)
+   defer mGfx.NormalConvention(saved) end
+   local scene <close> = makeScene(4, 2)
+   local viewport = scene.new('VectorViewport', { width=4, height=2, colourSpace=VCS_SRGB })
+   local filter = makeFilter(scene)
+   check scene.mtAddDef('normals', filter)
+   viewport.new('VectorRectangle', { width=4, height=2, filter='url(#normals)' })
+   local seed = filter.new('FloodFX', { colour='#80cce6' })
+   local feedback = filter.new('FeedbackFX', { input=seed })
+   filter.new('LightingFX', { type=LT_NORMAL, input=seed, normalMap=feedback })
+   local target <close> = makeTarget()
+
+   for frame in {1 into 4} do
+      if frame <= 2 then check filter.mtRenderTo(target, nil)
+      else drawScene(scene, target) end
+      expectFrame(feedback, frame)
+      assert(rgba(target, 1, 0) is '128,51,230,255', f'Y-up export must stay stable on frame {frame}')
+   end
+   mGfx.NormalConvention(NMC_Y_DOWN)
+   drawScene(scene, target)
+   assert(rgba(target, 1, 0) is '128,204,230,255', 'The retained normal must still use image axes')
+end
+
 @Test function NumericFramesPauseResetAndDecay()
    for mode in values(array<int> { FOM_SCALAR, FOM_VECTOR }) do
       local scene <close> = makeScene()
