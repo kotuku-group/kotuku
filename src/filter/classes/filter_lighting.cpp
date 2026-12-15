@@ -3328,6 +3328,7 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
    const bool combined = Effect.Type IS LT::COMBINED;
    const bool normal = Effect.Type IS LT::NORMAL;
    const std::string prefix = (combined or normal) ? "" : "xvg:";
+
    switch (Effect.Type) {
       case LT::NORMAL: Element.Name = "xvg:feNormalMap"; break;
       case LT::COMBINED: Element.Name = "xvg:feLighting"; break;
@@ -3335,6 +3336,7 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
       case LT::SPECULAR: Element.Name = "feSpecularLighting"; break;
       default: return ERR::InvalidValue;
    }
+
    Element.Complete = true;
    Element.attribute("surfaceScale", Effect.MapHeight);
 
@@ -3351,10 +3353,12 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
    }
 
    if (Effect.Detail != DEFAULT_DETAIL) Element.attribute(prefix + "detail", Effect.Detail);
+
    if (Effect.NormalConvention IS NMC::Y_UP) Element.attribute(prefix + "normalConvention", "y-up");
    else if (normal and (Effect.NormalConvention IS NMC::Y_DOWN)) {
       Element.attribute(prefix + "normalConvention", "y-down");
    }
+
    if (Effect.NormalStrength != 1.0) Element.attribute(prefix + "normalStrength", Effect.NormalStrength);
    write_filter_xml_channel(Element, prefix + "occlusionChannel", Effect.OcclusionChannel);
    if (Effect.OcclusionStrength != 1.0) Element.attribute(prefix + "occlusionStrength", Effect.OcclusionStrength);
@@ -3378,6 +3382,7 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if ((colour.Red != 1.0f) or (colour.Green != 1.0f) or (colour.Blue != 1.0f) or (colour.Alpha != 1.0f)) {
       write_filter_xml_colour(Element, "lighting-color", colour);
    }
+
    const auto &ambient = Effect.Ambient;
    if ((ambient.Red != 0.0f) or (ambient.Green != 0.0f) or (ambient.Blue != 0.0f) or (ambient.Alpha != 0.0f)) {
       write_filter_xml_colour(Element, prefix + "ambient", ambient);
@@ -3386,19 +3391,24 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.Metalness != 0) {
       Element.attribute(combined ? "metalness" : prefix + "combinedMetalness", Effect.Metalness);
    }
+
    if (Effect.Fresnel != 0) Element.attribute(combined ? "fresnel" : prefix + "combinedFresnel", Effect.Fresnel);
    if (Effect.Wrap != 0) Element.attribute(combined ? "wrap" : prefix + "combinedWrap", Effect.Wrap);
+
    if (Effect.Anisotropy != 0) {
       Element.attribute(combined ? "anisotropy" : prefix + "combinedAnisotropy", Effect.Anisotropy);
    }
+
    if (Effect.AnisotropyAngle != 0) {
       Element.attribute(combined ? "anisotropyAngle" : prefix + "combinedAnisotropyAngle", Effect.AnisotropyAngle);
    }
+
    if (Effect.Matcap) {
       const auto &reference = Effect.MatcapRef.empty() ? Effect.MatcapPath : Effect.MatcapRef;
       if (not safe_filter_path(reference)) return ERR::NoSupport;
       Element.attribute(combined ? "matcap" : prefix + "combinedMatcap", reference);
    }
+
    if (Effect.MatcapMode != MTC::REFLECT) {
       Element.attribute(combined ? "matcapMode" : prefix + "combinedMatcapMode",
          (Effect.MatcapMode IS MTC::LIGHT) ? "light" : "environment");
@@ -3413,24 +3423,31 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.MatcapProjection IS MTP::EQUIRECTANGULAR) {
       Element.attribute(combined ? "matcapProjection" : prefix + "combinedMatcapProjection", "equirectangular");
    }
+
    if (Effect.MatcapBrightness != 1.0) {
       combined_attribute("matcapBrightness", "combinedMatcapBrightness", Effect.MatcapBrightness);
    }
+
    if (Effect.MatcapSaturation != 1.0) {
       combined_attribute("matcapSaturation", "combinedMatcapSaturation", Effect.MatcapSaturation);
    }
+
    if (Effect.MatcapRotation != 0) {
       combined_attribute("matcapRotation", "combinedMatcapRotation", Effect.MatcapRotation);
    }
+
    const auto &axis = Effect.MatcapAxis;
    if ((axis.x != 0) or (axis.y != 1.0) or (axis.z != 0)) {
       Element.attribute(combined ? "matcapAxis" : prefix + "combinedMatcapAxis",
          Element.number(axis.x) + ' ' + Element.number(axis.y) + ' ' + Element.number(axis.z));
    }
+
    if (Effect.Reflectivity != 1.0) combined_attribute("reflectivity", "combinedReflectivity", Effect.Reflectivity);
+
    if (Effect.ReflectionBlur != 0) {
       combined_attribute("reflectionBlur", "combinedReflectionBlur", Effect.ReflectionBlur);
    }
+
    if (Effect.AORadius != DEFAULT_AO_RADIUS) Element.attribute(prefix + "aoRadius", Effect.AORadius);
    if (Effect.AOStrength != 0) Element.attribute(prefix + "aoStrength", Effect.AOStrength);
 
@@ -3440,9 +3457,11 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
    const auto &first_light = Effect.Lights.front();
    if (normal and (not Effect.Configured) and (first_light.Intensity IS 1.0) and
        (not first_light.HasColour) and first_light.Shadows) return ERR::Okay;
+
    for (const auto &light : Effect.Lights) {
       auto &child = Element.child(light.Kind IS LS::SPOT ? "feSpotLight" :
          light.Kind IS LS::POINT ? "fePointLight" : "feDistantLight");
+
       if (light.Kind IS LS::DISTANT) {
          child.attribute("azimuth", light.Azimuth);
          child.attribute("elevation", light.Elevation);
@@ -3452,6 +3471,7 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
          child.attribute("y", light.Position.y);
          child.attribute("z", light.Position.z);
       }
+
       if (light.Kind IS LS::SPOT) {
          child.attribute("pointsAtX", light.Target.x);
          child.attribute("pointsAtY", light.Target.y);
@@ -3459,11 +3479,13 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
          child.attribute("specularExponent", light.SpotExponent);
          if (light.ConeAngle) child.attribute("limitingConeAngle", light.ConeAngle);
       }
+
       if (light.HasColour) write_filter_xml_colour(child, "xvg:colour", light.Colour);
       if (light.Intensity != 1.0) child.attribute("xvg:intensity", light.Intensity);
       if (light.Range > 0) child.attribute("xvg:range", light.Range);
       if (not light.Shadows) child.attribute("xvg:shadows", "false");
    }
+
    return ERR::Okay;
 }
 

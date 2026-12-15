@@ -593,6 +593,7 @@ static ERR prepare_step_clips(filter_render_context &Render)
             }
          }
       }
+
       return ERR::AllocMemory;
    };
 
@@ -613,9 +614,11 @@ static bool can_render_filter_locally(filter_render_context &Render, const TClip
 {
    if ((not Render.ClientVector) or (not Render.PreferLocalCoordinates) or
        (not surface_clip_in_range(Region))) return false;
+
    auto visible = Region;
    visible.shrinking(Render.page_bounds());
    if (not visible.valid()) return false;
+
    const auto &plan = Render.Plan;
    if (Render.Plan.standard_source(VSF::BKGD).Consumers or Render.Plan.standard_source(VSF::BKGD_ALPHA).Consumers) {
       return false;
@@ -627,7 +630,9 @@ static bool can_render_filter_locally(filter_render_context &Render, const TClip
       if ((not step.Operation.LocalCoordinates) or (not step.Operation.Cacheable) or step.Operation.ContentKeyed) {
          return false;
       }
+
       if (has_filter_draw_subscribers(step.Effect)) return false;
+
       size_t bytes;
       int stride;
       const size_t pixel_bytes = filter_pixel_bytes(step.Format);
@@ -637,32 +642,39 @@ static bool can_render_filter_locally(filter_render_context &Render, const TClip
           (filter_surface_size(int(clip.width()), int(clip.height()), pixel_bytes, bytes, stride) != ERR::Okay)) {
          return false;
       }
+
       if ((&step IS plan.Final) and (bytes > MAX_CACHED_STEP_BYTES)) return false;
       if (bytes > MAX_FILTER_SURFACE_BYTES - total) return false;
       total += bytes;
       final_only = final_only or (bytes > MAX_CACHED_STEP_BYTES) or (total > MAX_RETAINED_FILTER_BYTES);
    }
+
    if (final_only and (Render.Plan.standard_source(VSF::GRAPHIC).Consumers or
        Render.Plan.standard_source(VSF::ALPHA).Consumers)) return false;
+
    if (plan.SourceCapture.Scale > 1.0) {
       const auto clip = filter_resample::scaled_grid_bounds({ 0, 0, Region.width(), Region.height() },
          plan.SourceCapture.Scale);
+
       size_t bytes;
       int stride;
       if (filter_surface_size(int(clip.width()), int(clip.height()), 4, bytes, stride) != ERR::Okay) return false;
       if (bytes > MAX_FILTER_SURFACE_BYTES - total) return false;
       total += bytes;
+
       if (Render.Plan.standard_source(VSF::ALPHA).Consumers) {
          if (bytes > MAX_FILTER_SURFACE_BYTES - total) return false;
          total += bytes;
       }
    }
+
    if (plan.Final->Scale != 1.0) {
       size_t bytes;
       int stride;
       if (filter_surface_size(int(Region.width()), int(Region.height()), 4, bytes, stride) != ERR::Okay) return false;
       if (bytes > MAX_FILTER_SURFACE_BYTES - total) return false;
    }
+
    Render.CacheFinalOnly = final_only;
    return true;
 }
@@ -777,6 +789,7 @@ ERR set_clip_region(extVectorFilter *Self)
    const double margin_y = std::ceil(std::min(reach_y, max_margin));
    auto clip = region;
    render.Expanded = whole_region;
+
    if (not whole_region) {
       clip.shrinking({ std::floor(page.left - margin_x), std::floor(page.top - margin_y),
          std::ceil(page.right + margin_x), std::ceil(page.bottom + margin_y) });
@@ -812,12 +825,14 @@ ERR set_clip_region(extVectorFilter *Self)
    }
 
    if (auto error = include_required_inputs(render, clip, fits_expansion); error != ERR::Okay) return error;
+
    if ((not whole_region) and ((point_reach_x > 0) or (point_reach_y > 0))) {
       const double map_x = margin_x + std::ceil(point_reach_x), map_y = margin_y + std::ceil(point_reach_y);
       auto map_clip = region;
       map_clip.shrinking({ std::floor(page.left - map_x), std::floor(page.top - map_y),
          std::ceil(page.right + map_x), std::ceil(page.bottom + map_y) });
       map_clip.expanding(clip);
+
       if ((map_clip.as_array() != clip.as_array()) and fits_expansion(map_clip)) {
          clip = map_clip;
          render.Expanded = true;

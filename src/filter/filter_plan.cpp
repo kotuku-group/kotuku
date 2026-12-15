@@ -235,6 +235,7 @@ static ERR select_map_steps(filter_plan &Plan, const filter_positions &Positions
          }
       }
       else if (is_client_source(Type)) reads_client = true;
+
       return ERR::Okay;
    };
 
@@ -358,6 +359,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
             Plan.Steps.push_back({});
             continue;
          }
+
          log.warning("%s #%d is not an initialised, live child of filter #%d.", effect->className(), effect->UID,
             Filter->UID);
          return ERR::InvalidState;
@@ -409,6 +411,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
          positions.emplace(effect, retained);
          if (retained != i) Plan.Steps[retained] = Plan.Steps[i];
       }
+
       const auto &step = Plan.Steps[retained++];
       const auto &operation = step.Operation;
       const auto format = step.Format;
@@ -482,6 +485,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
                log.warning("%s #%d %s requires Compliance NONE.", effect->className(), effect->UID, slot.Name);
                return ERR::NoSupport;
             }
+
             if (auto owner = curve_filter(curve); owner and (owner != Filter)) return ERR::InvalidValue;
             if (extension->CurveActive and (not extension->CurveActive(effect, slot.CurveSlotID))) continue;
             if (curve->MapBindings.size() > MAX_FILTER_INPUTS - input_count) return log.warning(ERR::ArrayFull);
@@ -498,6 +502,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
       Plan.CacheNativeFinal = std::ranges::find(bindings, Plan.Final->Effect, &filter_map_binding::Effect) !=
          bindings.end();
    }
+
    if (SceneOutput and (not exporting) and (Plan.Final->Format != filter_surface_format::RGBA8)) {
       log.warning("Final filter effect #%d produces a numerical result; an RGBA8 image is required.",
          Plan.Final->Effect->UID);
