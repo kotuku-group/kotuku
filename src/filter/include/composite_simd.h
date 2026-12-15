@@ -129,8 +129,8 @@ inline void composite_row(uint8_t *Dest, const uint8_t *Src, const uint8_t *Mix,
          return _mm_slli_epi32(encode_four(full ? value : mix_channels(b, value, weight)), Shift);
       };
       const auto a = encode_four(final_alpha);
-      auto rgb = _mm_or_si128(channel.operator()<0>(), channel.operator()<8>());
-      rgb = _mm_or_si128(rgb, channel.operator()<16>());
+      auto rgb = _mm_or_si128(channel.template operator()<0>(), channel.template operator()<8>());
+      rgb = _mm_or_si128(rgb, channel.template operator()<16>());
       rgb = _mm_andnot_si128(_mm_cmpeq_epi32(a, _mm_setzero_si128()), rgb);
       _mm_storeu_si128(dest, _mm_or_si128(rgb, _mm_slli_epi32(a, 24)));
    }
