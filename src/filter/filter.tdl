@@ -9,6 +9,16 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     loadFile('../vector/vector_constants.tdl')
   end)
 
+  flags("VFM", { comment="Surface maps available from a VectorFilter." },
+    "DIFFUSE: The unlit albedo image.",
+    "BUMP: The height field as opaque greyscale.",
+    "NORMAL: Surface directions in the application normal convention.",
+    "AO: Ambient occlusion.",
+    "ROUGHNESS: Surface roughness.",
+    "METALLIC: Metalness.",
+    "REFLECTIVITY: Reflection strength.",
+    { FINAL = "0: The complete pipeline (default)." })
+
   enums("LS", { type="int", comment="Light source identifiers." },
     "DISTANT: Distant light source.",
     "SPOT: Spot light source.",
@@ -1226,10 +1236,13 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   methods('VectorFilter', 'VF', {
     { id=1, name='RenderTo' },
     { id=2, name='Evaluate' },
-    { id=3, name='ExtractPaths' }
+    { id=3, name='ExtractPaths' },
+    { id=4, name='BindMap' }
   })
 
-  klass('VectorFilter', { src='classes/filter_class.cpp', output='classes/filter_def.c', extended=true }, [[
+  klass('VectorFilter', {
+    src='classes/filter_class.cpp', output='classes/filter_def.c', extended=true, references={ 'VFM', 'FEM', 'MCH' }
+  }, [[
     unit X                    # Left-most position of filter area
     unit Y                    # Top-most position of filter area
     unit Width                # Width of filter area
@@ -1242,5 +1255,9 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     int(VUNIT) PrimitiveUnits # VUNIT constant
     int(VCS) ColourSpace      # Operating colour space for RGB values
     int(VFA) AspectRatio      # Aspect ratio to use when scaling X/Y values
+    ~int(VFM) AvailableMaps
+    ~int(FEM) NormalEdge
+    ~double NormalScale
+    ~int(VFM) OutputMode
   ]])
 end)

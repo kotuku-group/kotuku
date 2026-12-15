@@ -375,6 +375,23 @@ struct filter_feedback_capture {
 };
 
 //********************************************************************************************************************
+// A draw-local effect uses the filter's UID in its private cache.  It never enters the object registry or
+// Effects list, so detach it before the base destructor attempts to unlink an authored effect.
+
+template<class T>
+struct filter_terminal : T {
+   explicit filter_terminal(extVectorFilter *Parent) : T(FindClass(T::CLASS_ID), Parent->UID) {
+      this->Filter = Parent;
+      this->Target = nullptr;
+      this->Input = this->Mix = nullptr;
+      this->SourceType = VSF::REFERENCE;
+      this->MixType = VSF::NONE;
+   }
+
+   ~filter_terminal() { this->Filter = nullptr; }
+};
+
+//********************************************************************************************************************
 // The validated pipeline for a single draw, built by prepare_filter_plan().  Steps follow the effect order and their
 // Inputs spans index into the shared Inputs array.
 
@@ -382,9 +399,13 @@ struct filter_plan {
    std::vector<filter_step> Steps;   // One step per effect, in authored order
    std::vector<filter_input> Inputs; // Bindings for all steps; reserved in advance so that spans remain valid
    std::vector<filter_feedback_capture> FeedbackCaptures; // Frames retained after a successful draw
-   const filter_step *SourceCaptureStep = nullptr; // Highest-resolution reader of scene colour or alpha.
+   filter_step SourceCapture = {};   // Scene colour and alpha grid, independent of which readers survive pruning
    filter_step *Final = nullptr;     // The last step, which supplies the filter's output
    bool Scaled = false;             // At least one step uses a different grid from the composition
+   VFM MapMode = VFM::FINAL;        // Snapshot the selection before any draw callbacks
+   bool CacheNativeFinal = false;   // Keep a mapped producer on its own grid even when it supplies the scene output
+   NMC MapOutput = NMC::Y_DOWN;     // Polarity adjustment on delivery of a bound normal image
+   std::shared_ptr<extFilterEffect> Terminal; // Private conversion step, never linked into the authored graph
    // Standard sources from VSF::GRAPHIC to VSF::BKGD_ALPHA.  Index with standard_source().
    std::array<filter_standard_source, size_t(VSF::BKGD_ALPHA) - size_t(VSF::GRAPHIC) + 1> StandardSources;
 
@@ -403,7 +424,7 @@ inline bool is_client_source(VSF Source)
 
 inline VSM filter_input_scale_method(const filter_plan &Plan, const filter_step &Step, const filter_input &Input)
 {
-   return (Plan.SourceCaptureStep and is_client_source(Input.Source)) ? VSM::AUTO : Step.ScaleFilter;
+   return ((Plan.SourceCapture.Scale > 1.0) and is_client_source(Input.Source)) ? VSM::AUTO : Step.ScaleFilter;
 }
 
 //********************************************************************************************************************
@@ -460,6 +481,7 @@ struct filter_render_context : filter_render_frame {
    filter_plan Plan;
    const filter_step *ActiveStep = nullptr;           // Step currently drawing, otherwise null
    filter_render_frame BaseFrame;                    // Canonical composition and standard-source geometry
+   filter_final_frame FinalFrame;                    // Snapshot of a FINAL pass's geometry, committed on completion
    TClipRectangle<double> ClientBounds = { 0.0 };     // Unrounded bounds of the subtree in client user coordinates.
    TClipRectangle<double> ClientPathBounds = { 0.0 }; // Client path alone in user coordinates.
    TClipRectangle<double> SceneBounds = { 0.0 };   // Unrounded subtree bounds in scene coordinates for per-axis units.
@@ -1170,6 +1192,10 @@ ERR bind_filter_xml_input(filter_xml_element &, CSTRING, VSF, objFilterEffect *,
    std::span<filter_xml_element>, std::string_view = {});
 
 // filter_plan.cpp
+filter_map_bindings resolve_filter_maps(extVectorFilter *, extFilterEffect *&);
+std::shared_ptr<extFilterEffect> create_lighting_terminal(extVectorFilter *, extFilterEffect *, VFM);
+ERR draw_lighting_terminal(extFilterEffect *);
+VFM available_filter_maps(extVectorFilter *);
 ERR prepare_filter_plan(extVectorFilter *, filter_plan &, bool = true);
 
 // filter.cpp

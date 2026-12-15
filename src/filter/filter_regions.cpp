@@ -41,7 +41,7 @@ static double resampling_reach(double SourceScale, double TargetScale, VSM Metho
 static double input_scale(const filter_plan &Plan, const filter_input &Input)
 {
    if (Input.Producer) return Input.Producer->Scale;
-   if (Plan.SourceCaptureStep and is_client_source(Input.Source)) return Plan.SourceCaptureStep->Scale;
+   if (is_client_source(Input.Source)) return Plan.SourceCapture.Scale;
    return 1.0;
 }
 
@@ -572,32 +572,37 @@ static ERR prepare_step_clips(filter_render_context &Render)
    const TClipRectangle<int> limit{ bounded(limits.left), bounded(limits.top),
       bounded(limits.right), bounded(limits.bottom) };
 
-   for (auto &step : plan.Steps) {
-      if (step.Scale IS 1.0) {
-         step.StepClip = Render.VectorClip;
-         continue;
+   auto prepare = [&](filter_step &Step) {
+      if (Step.Scale IS 1.0) {
+         Step.StepClip = Render.VectorClip;
+         return ERR::Okay;
       }
 
-      const auto grid = filter_resample::scaled_grid_bounds(base, step.Scale);
+      const auto grid = filter_resample::scaled_grid_bounds(base, Step.Scale);
       if (surface_clip_in_range(grid)) {
-         const auto scaled = filter_resample::scaled_step_clip(clip, limit, step.Scale, halos[step.Scale]);
+         const auto scaled = filter_resample::scaled_step_clip(clip, limit, Step.Scale, halos[Step.Scale]);
          const auto width = int64_t(scaled.right) - scaled.left;
          const auto height = int64_t(scaled.bottom) - scaled.top;
          if (scaled.valid() and (width <= 0xffff) and (height <= 0xffff)) {
             size_t bytes;
             int stride;
-            const size_t pixel_bytes = filter_pixel_bytes(step.Format);
+            const size_t pixel_bytes = filter_pixel_bytes(Step.Format);
             if (filter_surface_size(int(width), int(height), pixel_bytes, bytes, stride) IS ERR::Okay) {
-               step.StepClip = scaled;
-               continue;
+               Step.StepClip = scaled;
+               return ERR::Okay;
             }
          }
       }
+      return ERR::AllocMemory;
+   };
+
+   for (auto &step : plan.Steps) {
+      if (prepare(step) IS ERR::Okay) continue;
       kt::Log("FilterGeometry").warning("%s #%d exceeds the surface limits at scale %g.",
          step.Effect->className(), step.Effect->UID, step.Scale);
       return ERR::AllocMemory;
    }
-   return ERR::Okay;
+   return prepare(plan.SourceCapture);
 }
 
 //********************************************************************************************************************
@@ -639,9 +644,9 @@ static bool can_render_filter_locally(filter_render_context &Render, const TClip
    }
    if (final_only and (Render.Plan.standard_source(VSF::GRAPHIC).Consumers or
        Render.Plan.standard_source(VSF::ALPHA).Consumers)) return false;
-   if (plan.SourceCaptureStep) {
+   if (plan.SourceCapture.Scale > 1.0) {
       const auto clip = filter_resample::scaled_grid_bounds({ 0, 0, Region.width(), Region.height() },
-         plan.SourceCaptureStep->Scale);
+         plan.SourceCapture.Scale);
       size_t bytes;
       int stride;
       if (filter_surface_size(int(clip.width()), int(clip.height()), 4, bytes, stride) != ERR::Okay) return false;
@@ -723,12 +728,11 @@ ERR set_clip_region(extVectorFilter *Self)
 
    auto &plan = render.Plan;
    if (render.ClientVector and plan.Scaled) {
-      double scale = 1.0;
+      auto &scale = plan.SourceCapture.Scale;
       for (const auto &step : plan.Steps) {
          if ((step.Scale > scale) and std::ranges::any_of(step.Inputs, [](const filter_input &Input) {
             return is_client_source(Input.Source);
          })) {
-            plan.SourceCaptureStep = &step;
             scale = step.Scale;
          }
       }
@@ -753,7 +757,20 @@ ERR set_clip_region(extVectorFilter *Self)
    const auto fits_expansion = [&](const TClipRectangle<double> &Clip) {
       return (not render.Bounded) and allocatable(Clip);
    };
-   render.LocalCoordinates = can_render_filter_locally(render, region);
+   const auto base_to_scene = render.ToScene;
+   const auto &cached_frame = Self->LastFinalFrame;
+   const bool reuse_final = (plan.MapMode != VFM::FINAL) and (not render.Bounded) and cached_frame.Valid and
+      Self->StepCache and (Self->StepCache->bytes() > 0) and
+      (cached_frame.GraphRevision IS Self->GraphRevision) and
+      (cached_frame.ClientVector IS (render.ClientVector != nullptr)) and
+      (cached_frame.BaseToScene.sx IS base_to_scene.sx) and (cached_frame.BaseToScene.shy IS base_to_scene.shy) and
+      (cached_frame.BaseToScene.shx IS base_to_scene.shx) and (cached_frame.BaseToScene.sy IS base_to_scene.sy) and
+      (cached_frame.BaseToScene.tx IS base_to_scene.tx) and (cached_frame.BaseToScene.ty IS base_to_scene.ty) and
+      (cached_frame.Region.as_array() IS region.as_array()) and
+      (cached_frame.Page.as_array() IS page.as_array());
+
+   render.LocalCoordinates = ((not reuse_final) or cached_frame.LocalCoordinates) and
+      can_render_filter_locally(render, region);
    const bool whole_region = render.LocalCoordinates or (entire_region and fits_expansion(region));
    const double max_margin = std::max(page.width(), page.height());
    const double margin_x = std::ceil(std::min(reach_x, max_margin));
@@ -765,6 +782,15 @@ ERR set_clip_region(extVectorFilter *Self)
          std::ceil(page.right + margin_x), std::ceil(page.bottom + margin_y) });
       if (not clip.valid()) return ERR::NothingDone;
       if (include_whole_inputs(render, region, margin_x, margin_y, clip, fits_expansion)) render.Expanded = true;
+   }
+
+   if (reuse_final and (not render.LocalCoordinates)) {
+      auto expanded = clip;
+      expanded.expanding(cached_frame.Clip);
+      if ((expanded.as_array() != clip.as_array()) and fits_expansion(expanded)) {
+         clip = expanded;
+         render.Expanded = true;
+      }
    }
 
    if (render.LocalCoordinates) {
@@ -799,6 +825,11 @@ ERR set_clip_region(extVectorFilter *Self)
    }
 
    if (not surface_clip_in_range(clip)) return ERR::OutOfRange;
+
+   if ((plan.MapMode IS VFM::FINAL) and (not render.Bounded)) {
+      render.FinalFrame = { Self->GraphRevision.load(), render.ClientVector != nullptr, render.LocalCoordinates,
+         base_to_scene, region, page, render.LocalCoordinates ? region : clip, true };
+   }
 
    render.VectorClip = { int(clip.left), int(clip.top), int(clip.right), int(clip.bottom) };
    if (auto error = filter_surface_size(render.VectorClip.width(), render.VectorClip.height(), 4,

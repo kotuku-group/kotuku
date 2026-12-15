@@ -17,7 +17,8 @@
 <pre>&lt;circle cx=&quot;160&quot; cy=&quot;50&quot; r=&quot;40&quot; fill=&quot;#f00&quot; filter=&quot;url(#EffectPipeline)&quot;/&gt;
 </pre>
 <p>Filter pipelines are constructed from effects based on the <class name="FilterEffect">FilterEffect</class> class, such as <class name="CompositeFX">CompositeFX</class> and <class name="FloodFX">FloodFX</class>. Construct a new pipeline by creating effect objects and placing them under the ownership of the VectorFilter that will be supporting them.  The VectorFilter will detect the filter objects and they will be processed in the order in which they are added.  It is most optimal to create each pipeline in advance, and a new VectorFilter object should be created for each pipeline as necessary.</p>
-<p>Each reference must name an earlier effect owned by the same filter.  Before drawing the pipeline, the renderer validates the inputs and effect order.  If validation fails, it logs the affected effect and omits the filter's output.  The last effect supplies the rendered result.  Use <class name="MergeFX">MergeFX</class> to combine multiple branches.</p>
+<p>Each reference must name an earlier effect owned by the same filter.  Before drawing the pipeline, the renderer validates the inputs and effect order.  If validation fails, it logs the affected effect and omits the filter's output.  By default the last effect supplies the rendered result.  Use <class name="MergeFX">MergeFX</class> to combine multiple branches.</p>
+<p><fl>OutputMode</fl> selects an individual surface map for rendering.  <fl>AvailableMaps</fl> reports the maps supplied through <method>BindMap</method> or inferred from the first <code>COMBINED</code> <class name="LightingFX">LightingFX</class> with both height and albedo inputs.  If no such pair exists, the first combined light supplies the maps.  Changing the selection preserves cached inputs.</p>
 <p>For effects that support parameter maps, use <code>SetKey</code> with <code>effect.parameter</code>.  Identify the effect by its unique object name or by its numeric object ID prefixed with <code>#</code>. <code>GetKey</code> returns the canonical binding.  Pass an empty key to list configured bindings by effect ID.</p>
 <p><class name="FilterCurve">FilterCurve</class> objects owned by the filter define reusable curve profiles that effects can share.  Their parameters are addressed through the filter with <code>curve.path</code>, and through an effect's curve slot with <code>effect.slot.path</code>, e.g. <code>noise.OctaveProfile.rings.frequency</code>.</p>
 <p>The filter's output is composited into the target with the blend mode resolved for the client vector, as described for <class name="Vector" field="ColourSpace">Vector.ColourSpace</class>, and the filter's <fl>Opacity</fl> is applied at the same time.  The filter's own <fl>ColourSpace</fl> governs effect processing only and does not affect how the output is composited.</p>
@@ -89,6 +90,28 @@
   </actions>
 
   <methods>
+    <method>
+      <name>BindMap</name>
+      <comment>Associates a surface map with an effect owned by this filter.</comment>
+      <prototype>ERR vf::BindMap(OBJECTPTR Object, VFM Map, objFilterEffect * Effect, MCH Channel)</prototype>
+      <tiriPrototype>err = BindMap(Map:num, Effect:obj, Channel:num)</tiriPrototype>
+      <input>
+        <param type="VFM" name="Map" lookup="VFM">One map identifier.</param>
+        <param type="objFilterEffect *" name="Effect">The effect supplying the map.</param>
+        <param type="MCH" name="Channel" lookup="MCH">The channel to extract for a material map.</param>
+      </input>
+      <description>
+<p>The first explicit binding replaces automatic inference.  Binding a bump map also enables normal export using <fl>NormalScale</fl> and <fl>NormalEdge</fl> unless a normal image is bound.  Explicit normal images use image axes (Y down). For colour inputs, bump reads alpha and the material maps read the selected channel.  Scalar fields supply their values directly.  Pass <code>NULL</code> to remove one binding or use <code>FINAL</code> with <code>NULL</code> to restore automatic inference.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="InUse">Resource is in use</error>
+        <error code="NoSupport">The effect produces an incompatible format.</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+        <error code="InvalidValue">A value has not passed validation</error>
+      </result>
+    </method>
+
     <method>
       <name>Evaluate</name>
       <comment>Computes the pipeline's result as an array of floating point samples, without a scene.</comment>
@@ -217,6 +240,17 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
     </field>
 
     <field>
+      <name>AvailableMaps</name>
+      <comment>Surface maps that can be selected with <fl>OutputMode</fl>.</comment>
+      <access read="G">Get</access>
+      <type lookup="VFM">VFM</type>
+      <description>
+<p>The default <code>FINAL</code> mode is zero and can always be selected.</p>
+<types lookup="VFM"/>
+      </description>
+    </field>
+
+    <field>
       <name>ColourSpace</name>
       <comment>The colour space of the filter graphics (SRGB or linear RGB).</comment>
       <access read="R" write="S">Read/Set</access>
@@ -267,6 +301,27 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
     </field>
 
     <field>
+      <name>NormalEdge</name>
+      <comment>Edge sampling for normals derived from a bump map.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="FEM">FEM</type>
+      <description>
+<p>Use <code>CLAMP</code> (default) or <code>REPEAT</code> for a seamless tile.</p>
+<types lookup="FEM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>NormalScale</name>
+      <comment>Height scale for normals derived from an explicitly bound bump map.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The default is 1.  Inferred maps use the scale and kernel units of the lighting effect.</p>
+      </description>
+    </field>
+
+    <field>
       <name>Opacity</name>
       <comment>The opacity of the filter.</comment>
       <access read="R" write="S">Read/Set</access>
@@ -274,6 +329,17 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
       <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The opacity of the filter is defined as a value between 0.0 and 1.0, with 1.0 being fully opaque.  The default value is 1.0.  Values outside this range are clamped.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OutputMode</name>
+      <comment>Selects one surface map or the default <code>FINAL</code> result.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VFM">VFM</type>
+      <description>
+<p>Unavailable maps and combinations return <code>NoSupport</code>.  <method>RenderTo</method> and <method>Evaluate</method> deliver selected maps as RGBA images.  Normal maps follow <function module="Display">NormalConvention</function>.</p>
+<types lookup="VFM"/>
       </description>
     </field>
 
@@ -356,6 +422,21 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
 
   </fields>
   <types>
+    <constants lookup="FEM" comment="Filter input edge addressing modes.">
+      <const name="CLAMP">Extend the nearest edge sample.</const>
+      <const name="MIRROR">Reflect alternating copies of the input, repeating the edge sample at each join.</const>
+      <const name="REPEAT">Wrap samples to the opposite edge.</const>
+      <const name="TRANSPARENT">Sample transparent black outside the input.</const>
+    </constants>
+
+    <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
+      <const name="ALPHA">The alpha channel.</const>
+      <const name="BLUE">The blue channel.</const>
+      <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
+      <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
+      <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
     <constants lookup="VCS" comment="Colour space options.">
       <const name="INHERIT">Inherit the colour space option from the parent vector.</const>
       <const name="LINEAR_RGB">Operate in linear light.  This produces higher quality results, and is the SVG default for <code>color-interpolation-filters</code>.</const>
@@ -365,6 +446,17 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
     <constants lookup="VFA" comment="Define the aspect ratio for VectorFilter unit scaling.">
       <const name="MEET">Scale X/Y values independently and in relation to the width/height of the bounding box.</const>
       <const name="NONE">Scale X/Y values on a <code>1:1</code> basis, in relation to the normalised diagonal of the bounding box.</const>
+    </constants>
+
+    <constants lookup="VFM" comment="Surface maps available from a VectorFilter.">
+      <const name="AO">Ambient occlusion.</const>
+      <const name="BUMP">The height field as opaque greyscale.</const>
+      <const name="DIFFUSE">The unlit albedo image.</const>
+      <const name="FINAL">The complete pipeline (default).</const>
+      <const name="METALLIC">Metalness.</const>
+      <const name="NORMAL">Surface directions in the application normal convention.</const>
+      <const name="REFLECTIVITY">Reflection strength.</const>
+      <const name="ROUGHNESS">Surface roughness.</const>
     </constants>
 
     <constants lookup="VUNIT">

@@ -22,7 +22,11 @@ be created for each pipeline as necessary.
 
 Each reference must name an earlier effect owned by the same filter.  Before drawing the pipeline, the renderer
 validates the inputs and effect order.  If validation fails, it logs the affected effect and omits the filter's
-output.  The last effect supplies the rendered result.  Use @MergeFX to combine multiple branches.
+output.  By default the last effect supplies the rendered result.  Use @MergeFX to combine multiple branches.
+
+#OutputMode selects an individual surface map for rendering.  #AvailableMaps reports the maps supplied through
+#BindMap() or inferred from the first `COMBINED` @LightingFX with both height and albedo inputs.  If no such pair
+exists, the first combined light supplies the maps.  Changing the selection preserves cached inputs.
 
 For effects that support parameter maps, use <code>SetKey</code> with <code>effect.parameter</code>.  Identify the
 effect by its unique object name or by its numeric object ID prefixed with <code>#</code>.
@@ -59,6 +63,17 @@ It is a requirement that VectorFilter objects are owned by the @VectorScene they
 *********************************************************************************************************************/
 
 #include "marching_squares.h"
+
+static ERR access_offscene_bitmap(objBitmap *, std::optional<ScopedObjectAccess> &);
+static ERR access_offscene_source(objBitmap *, std::optional<ScopedObjectAccess> &);
+static size_t offscene_components(filter_surface_format);
+template<class FUNCTION>
+static void for_offscene_pixels(const filter_surface_view &, int, int, FUNCTION);
+static void write_offscene_bitmap(const filter_surface_view &, objBitmap *, NMC);
+static ERR extract_offscene_paths(const filter_surface_view &, int, int, std::span<const double>, double, double,
+   std::vector<PathCommand> &, std::vector<size_t> &);
+
+//********************************************************************************************************************
 
 extVectorFilter::extVectorFilter(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept :
    objVectorFilter(ClassPtr, ObjectID), Interface(&glFilterInterface)
@@ -117,6 +132,337 @@ extVectorFilter::~extVectorFilter()
    for (auto id : ids) {
       if (auto effect = GetObjectPtr(id); effect and (effect->Owner IS this)) FreeResource(id);
    }
+}
+
+/*********************************************************************************************************************
+
+-METHOD-
+BindMap: Associates a surface map with an effect owned by this filter.
+
+BindMap names the effect that supplies one of the surface maps that can be selected with #OutputMode.  By default the
+filter discovers its maps from the first @LightingFX of type `COMBINED`, preferring one that references both a height
+input and an albedo.  The first explicit binding disables that discovery for every map, so all of the maps that
+are required must then be bound by the client.  If `NORMAL` is not bound, normals are derived from the `BUMP` height
+field.
+
+Binding a map replaces any previous binding for it.  Set `Effect` to `NULL` to clear one binding while keeping
+discovery disabled.  Call BindMap with `FINAL` and a `NULL` `Effect` to clear all bindings and restore discovery.
+
+`Effect` must be an initialised effect of this filter.  `DIFFUSE` and `NORMAL` require an effect that produces an
+image; the other maps also accept a scalar field.  The effect's result is exported as it stands, so a bound effect
+need not be the last in the pipeline.  A bound `NORMAL` image is read with Y-down image axes and is converted to the
+application's normal convention on export.  If the effect is later removed from the filter, its binding is cleared.
+
+`Channel` selects the channel to read from an image for `AO`, `ROUGHNESS`, `METALLIC` and `REFLECTIVITY`.  It is
+ignored for the other maps; `BUMP` always reads height from the alpha channel.  Channel values are:
+
+!MCH
+
+If the current #OutputMode is no longer available after the change, it reverts to `FINAL`.
+
+-INPUT-
+int(VFM) Map: A single surface map to bind, or `FINAL` to clear all bindings.
+obj(FilterEffect) Effect: The effect that supplies the map, or `NULL` to clear the binding.
+int(MCH) Channel: The channel to read from an image for a material map.
+
+-ERRORS-
+Okay
+NullArgs
+InvalidValue: `Map` or `Channel` is invalid, or `Effect` is not an initialised effect of this filter.
+NoSupport: The effect produces an incompatible format.
+InUse: The filter is drawing.
+-END-
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_BindMap(extVectorFilter *Self, struct vf::BindMap *Args)
+{
+   if (not Args) return ERR::NullArgs;
+   if (Self->Render or Self->Composing) return ERR::InUse;
+
+   auto &maps = Self->SurfaceMaps;
+   if (Args->Map IS VFM::FINAL) {
+      if (Args->Effect) return ERR::InvalidValue;
+      maps.Maps = {};
+      maps.Explicit = false;
+   }
+   else {
+      if ((not filter_map_bindings::valid(Args->Map)) or (Args->Channel < MCH::RED) or
+          (Args->Channel > MCH::LUMINANCE)) return ERR::InvalidValue;
+      if (auto effect = Args->Effect) {
+         if ((std::ranges::find(Self->Effects, effect) IS Self->Effects.end()) or effect->collecting() or
+             (not effect->initialised())) return ERR::InvalidValue;
+         const auto kind = ((Args->Map IS VFM::DIFFUSE) or (Args->Map IS VFM::NORMAL)) ?
+            filter_input_kind::IMAGE : filter_input_kind::SCALAR_MAP;
+         if (auto error = validate_filter_producer_format(Self, { .Kind = kind }, effect); error != ERR::Okay) {
+            return error;
+         }
+      }
+      maps.Explicit = true;
+      maps[Args->Map] = { Args->Effect, Args->Channel };
+   }
+
+   if ((Self->OutputMode & available_filter_maps(Self)) IS VFM::NIL) Self->OutputMode = VFM::FINAL;
+   filter_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-METHOD-
+Evaluate: Computes the pipeline's result as an array of floating point samples, without a scene.
+
+Evaluate draws the pipeline off-scene, as described for #RenderTo(), over an output area of `Width` x `Height` pixels,
+and copies the result of the last effect into `Samples`.  This is the means of reading numerical results such as
+scalar fields and vector maps, and the last effect can produce any result format.
+
+Samples are stored in rows from the top-left of the output area, with `Width` pixels per row and no padding.  The
+number of floats per pixel depends on the result format of the last effect:
+
+<list type="bullet">
+<li>A scalar field stores one float per pixel.</li>
+<li>A vector map stores two floats per pixel, X followed by Y.</li>
+<li>An RGBA image stores four floats per pixel in red, green, blue and alpha order.  The values range from 0 to 1, with
+straight alpha and sRGB encoded colour.</li>
+</list>
+
+`Samples` must hold exactly `Width * Height` times the number of floats per pixel.  Image pixels that lie outside of the
+filter region or the last effect's subregion are transparent black.  Numerical pixels outside of those areas hold the
+last effect's clipping value, which is NaN for most effects and zero for effects that fill their output, such as
+@FlowFX and @ScatterFX.
+
+The following reads a 64 x 64 scalar field:
+
+<pre>
+local field = array&lt;float, 64 * 64&gt;
+check filter.mtEvaluate(64, 64, nil, field)
+</pre>
+
+-INPUT-
+int Width: Width of the output area in pixels, from 1 to 65535.
+int Height: Height of the output area in pixels, from 1 to 65535.
+obj(Bitmap) Source: Optional packed 32-bit bitmap for `SourceGraphic` and `SourceAlpha`, aligned to the top-left.
+^array(float) Samples: Receives the result, in rows of `Width` pixels.
+
+-ERRORS-
+Okay
+NullArgs
+Args: `Samples` does not hold exactly the number of floats that the result requires.
+NotInitialised: The filter has not been initialised.
+FieldNotSet: The filter has no effects.
+OutOfRange: `Width` or `Height` is outside of the permitted range.
+InvalidObject: `Source` is not a packed 32-bit bitmap with 8-bit channels.
+Recursion: The filter is already drawing.
+AllocMemory: The output area exceeds the filter's storage limits.
+-END-
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_Evaluate(extVectorFilter *Self, struct vf::Evaluate *Args)
+{
+   kt::Log log;
+
+   if (not Args) return log.warning(ERR::NullArgs);
+   if (not Self->initialised()) return log.warning(ERR::NotInitialised);
+   if (Self->Effects.empty()) return log.warning(ERR::FieldNotSet);
+   if ((Args->Width < 1) or (Args->Height < 1) or (Args->Width > 0xffff) or (Args->Height > 0xffff)) {
+      return log.warning(ERR::OutOfRange);
+   }
+
+   std::optional<ScopedObjectAccess> source_lock;
+   if (auto error = access_offscene_source(Args->Source, source_lock); error != ERR::Okay) return error;
+
+   // Check the sample count before drawing, using the result format of the current graph.
+
+   filter_plan plan;
+   if (auto error = prepare_filter_plan(Self, plan, false); error != ERR::Okay) return error;
+   const auto pixels = size_t(Args->Width) * size_t(Args->Height);
+   const auto expected = pixels * offscene_components(plan.Final->Format);
+   if (Args->Samples.size() != expected) {
+      log.warning("Samples holds %zu floats; a %dx%d result requires %zu.", Args->Samples.size(), Args->Width,
+         Args->Height, expected);
+      return ERR::Args;
+   }
+
+   const int width = Args->Width, height = Args->Height;
+   auto samples = Args->Samples;
+
+   filter_offscene_request request = {
+      .Width = width, .Height = height, .Source = Args->Source, .AnyFormat = true,
+      .Deliver = [&](const filter_step &Step) -> ERR {
+         const auto components = offscene_components(Step.Format);
+         if (samples.size() != pixels * components) return log.warning(ERR::InvalidState);
+
+         const auto &view = Step.Result;
+         if (Step.Format IS filter_surface_format::RGBA8) {
+            std::fill(samples.begin(), samples.end(), 0.0f);
+            if (not view.Bitmap) return ERR::Okay;
+            const auto &format = *view.Bitmap->ColourFormat;
+            const int r = format.RedPos >> 3, g = format.GreenPos >> 3;
+            const int b = format.BluePos >> 3, a = format.AlphaPos >> 3;
+            for_offscene_pixels(view, width, height, [&](int X, int Y, int LX, int LY) {
+               const auto pixel = view.row(LY) + std::ptrdiff_t(LX) * 4;
+               auto out = samples.data() + (std::ptrdiff_t(Y) * width + X) * 4;
+               out[0] = pixel[r] * (1.0f / 255.0f);
+               out[1] = filter_output_green(Step.Operation.NormalOutput, pixel[g], pixel[a]) * (1.0f / 255.0f);
+               out[2] = pixel[b] * (1.0f / 255.0f);
+               out[3] = pixel[a] * (1.0f / 255.0f);
+            });
+            return ERR::Okay;
+         }
+
+         std::fill(samples.begin(), samples.end(), Step.Operation.NumericClipValue);
+         for_offscene_pixels(view, width, height, [&](int X, int Y, int LX, int LY) {
+            const auto pixel = (const float *)view.row(LY) + std::ptrdiff_t(LX) * components;
+            std::copy_n(pixel, components, samples.data() + (std::ptrdiff_t(Y) * width + X) * components);
+         });
+         return ERR::Okay;
+      }
+   };
+
+   return render_filter_offscene(Self, request);
+}
+
+/*********************************************************************************************************************
+
+-METHOD-
+ExtractPaths: Extracts vector contour paths from a scalar-field filter pipeline, without a scene.
+
+ExtractPaths evaluates the pipeline off-scene as described for #RenderTo(), and traces the result of its last effect
+at each value in `Levels`.  The last effect must produce a scalar field.  To trace an image channel, append a
+@ChannelFX in `EXTRACT` mode.  The owning @VectorScene is not drawn, and strict SVG compliance does not prevent this
+method from evaluating an otherwise compliant pipeline.
+
+The output area maps to user coordinates from (0, 0) to (`Width`, `Height`), with samples at pixel centres.  A final
+effect with a reduced resolution is reconstructed on this grid before extraction.  Contours remain open where they
+meet the output or filter region boundary, or cells containing NaN or infinite samples.  Closed contours include a
+`ClosePath` command.  Polylines do not repeat the first vertex; a fitted loop ends its final curve at the start
+before closing.
+
+`Target` must be an initialised @VectorPath, @VectorGroup or @VectorViewport.  For a path, all levels replace its
+commands; no crossings clears the path.  For a container, one new child VectorPath is appended for every requested
+level, in the supplied order, including an empty path for a level without crossings.  Existing children are retained.
+The coordinates are authored in the target's local space; its existing placement, transforms and styling still apply.
+
+`Tolerance` controls iterative Douglas-Peucker simplification in user units.  Zero removes only redundant collinear
+vertices.  Positive `Smoothness` fits cubic Bezier curves before simplification, preserving turns over 60 degrees.
+The fitting error in user units is `max(Tolerance, 0.05) * (1 + 3 * Smoothness)`.  Smooth closed loops have matching
+first derivatives at their seam.  At most 256 levels and 1,000,000 output commands are accepted per call.  Contour
+collection is also bounded before simplification, so a complex field can exceed the limit even when the simplified
+paths would be small.
+
+Evaluation and extraction finish before the target is changed.  On failure, existing target geometry is retained;
+any children created by this call are removed.  The filter's #Opacity is not applied to the resulting geometry.
+
+<pre>
+local group = viewport.new('VectorGroup', {})
+check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0, 8 }, 0.5, 0)
+</pre>
+
+-INPUT-
+int Width: Width of the evaluation area in pixels, from 1 to 65535.
+int Height: Height of the evaluation area in pixels, from 1 to 65535.
+obj(Bitmap) Source: Optional packed 32-bit bitmap for `SourceGraphic` and `SourceAlpha`, aligned to the top-left.
+obj(Vector) Target: Initialised VectorPath, VectorGroup or VectorViewport that receives the extracted paths.
+array(double) Levels: From 1 to 256 finite iso-values, in the desired output order.
+double Tolerance: Simplification tolerance in user units, at least zero.
+double Smoothness: Curve smoothing factor from 0 to 1.  Zero emits polylines; positive values fit cubic Bezier curves.
+
+-ERRORS-
+Okay
+NullArgs
+NotInitialised: The filter has not been initialised.
+FieldNotSet: The filter has no effects.
+Args: `Levels` is empty.
+OutOfRange: Dimensions, level count, tolerance or smoothness are outside their permitted ranges.
+InvalidValue: A level, tolerance or smoothness is not finite.
+InvalidObject: `Target` is not an initialised supported vector, or `Source` is not a packed 32-bit bitmap.
+NoSupport: The final effect is not scalar.
+Recursion: The filter is already drawing.
+BufferOverflow: Contour collection or output commands exceed the safety ceiling.
+AllocMemory: Evaluation exceeds the filter's storage limits.
+MarkedForDeletion
+
+-TAGS-
+mutates-input, creates-resource, copies-input
+-END-
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_ExtractPaths(extVectorFilter *Self, struct vf::ExtractPaths *Args)
+{
+   kt::Log log;
+
+   if (not Args or not Args->Target) return log.warning(ERR::NullArgs);
+   if (not Self->initialised()) return log.warning(ERR::NotInitialised);
+   if (Self->Effects.empty()) return log.warning(ERR::FieldNotSet);
+   if (Self->Render or Self->Composing) return log.warning(ERR::Recursion);
+   if (Args->Width < 1 or Args->Height < 1 or Args->Width > 0xffff or Args->Height > 0xffff) {
+      return log.warning(ERR::OutOfRange);
+   }
+   if (Args->Levels.empty()) return log.warning(ERR::Args);
+   if (Args->Levels.size() > 256) return log.warning(ERR::OutOfRange);
+   if (not std::isfinite(Args->Tolerance) or not std::isfinite(Args->Smoothness)) {
+      return log.warning(ERR::InvalidValue);
+   }
+   if (Args->Tolerance < 0 or Args->Smoothness < 0 or Args->Smoothness > 1) return log.warning(ERR::OutOfRange);
+   for (double level : Args->Levels) if (not std::isfinite(level)) return log.warning(ERR::InvalidValue);
+
+   auto target = Args->Target;
+   ScopedObjectAccess target_lock(target);
+   if (not target_lock.granted()) return log.warning(target_lock.error);
+   if (not target->initialised() or (target->classID() != CLASSID::VECTORPATH and
+       target->classID() != CLASSID::VECTORGROUP and target->classID() != CLASSID::VECTORVIEWPORT)) {
+      return log.warning(ERR::InvalidObject);
+   }
+   std::optional<ScopedObjectAccess> source_lock;
+   if (auto error = access_offscene_source(Args->Source, source_lock); error != ERR::Okay) return error;
+
+   filter_plan plan;
+   if (auto error = prepare_filter_plan(Self, plan, false); error != ERR::Okay) return error;
+   if (plan.Final->Format != filter_surface_format::SCALAR_F32) {
+      return log.warning(ERR::NoSupport);
+   }
+
+   // Copy caller-owned levels before drawing, since draw callbacks can edit the original array.
+
+   const std::vector<double> levels(Args->Levels.begin(), Args->Levels.end());
+   std::vector<PathCommand> commands;
+   std::vector<size_t> offsets;
+   filter_offscene_request request = {
+      .Width = Args->Width, .Height = Args->Height, .Source = Args->Source, .AnyFormat = true,
+      .Deliver = [&](const filter_step &Step) -> ERR {
+         if (Step.Format != filter_surface_format::SCALAR_F32) return ERR::InvalidState;
+         return extract_offscene_paths(Step.Result, Args->Width, Args->Height, levels, Args->Tolerance,
+            Args->Smoothness, commands, offsets);
+      }
+   };
+   if (auto error = render_filter_offscene(Self, request); error != ERR::Okay) return error;
+   if (target->collecting()) return ERR::MarkedForDeletion;
+
+   if (target->classID() IS CLASSID::VECTORPATH) {
+      return commands.empty() ? acClear(target) : ((objVectorPath *)target)->setCommandList(commands);
+   }
+
+   std::vector<OBJECTID> children;
+   children.reserve(levels.size());
+   bool committed = false;
+   auto rollback = kt::Defer([&]() {
+      if (not committed) for (auto i = children.rbegin(); i != children.rend(); ++i) FreeResource(*i);
+   });
+   for (size_t i = 0; i < levels.size(); ++i) {
+      objVectorPath::create child { fl::Owner(target->UID) };
+      if (not child.ok()) return child.error;
+      const auto level_commands = std::span<const PathCommand>(commands).subspan(offsets[i],
+         offsets[i + 1] - offsets[i]);
+      if (not level_commands.empty()) {
+         if (auto error = child->setCommandList(level_commands); error != ERR::Okay) return error;
+      }
+      children.push_back(child->UID);
+      child.detach();
+   }
+   committed = true;
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -320,6 +666,81 @@ static ERR VECTORFILTER_NewOwner(extVectorFilter *Self, struct acNewOwner *Args)
 
 /*********************************************************************************************************************
 
+-METHOD-
+RenderTo: Draws the pipeline into a bitmap, without a scene.
+
+RenderTo draws the filter pipeline independently of any vector, and replaces the content of `Target` with the result.
+This allows a filter to be used as a general purpose image processor, for instance to bake textures, height maps and
+normal maps in advance.  The filter must be initialised, but it does not need to be referenced by a vector and the
+@VectorScene that owns it is not drawn.
+
+The dimensions of `Target` define the output area, and the user space of the pipeline maps one-to-one to its pixels
+from the top-left corner.  The output area also serves as the bounding box of the client, so the default filter
+region of an SVG filter extends 10% beyond each side of the bitmap.  Effects are processed as they would be for a
+vector at (0, 0) of the same size on a page with the dimensions of `Target`, including processing margins beyond its
+edges.
+
+If a `Source` bitmap is provided, its pixels supply `SourceGraphic` and `SourceAlpha`, aligned to the top-left of the
+output area.  Its clipping region is respected and its colour space and alpha representation are converted as
+necessary.  Without a `Source`, `SourceGraphic` is transparent.  `BackgroundImage` and `BackgroundAlpha` are always
+transparent.  `Source` and `Target` can refer to the same bitmap.
+
+Every pixel within the clipping region of `Target` is replaced, including transparent results.  The #Opacity of the
+filter is not applied.  The colour space and premultiplied state of `Target` are respected.
+
+The last effect must produce an image.  Use #Evaluate() to read pipelines that produce numerical results.
+
+-INPUT-
+obj(Bitmap) Target: A packed 32-bit bitmap that receives the result.  Its dimensions define the output area.
+obj(Bitmap) Source: Optional.  A packed 32-bit bitmap that supplies `SourceGraphic` and `SourceAlpha`.
+
+-ERRORS-
+Okay
+NullArgs
+NotInitialised: The filter has not been initialised.
+FieldNotSet: The filter has no effects.
+InvalidObject: `Target` or `Source` is not a packed 32-bit bitmap with 8-bit channels.
+OutOfRange: The dimensions of `Target` are outside of the permitted range.
+NoSupport: The last effect produces a numerical result.
+Recursion: The filter is already drawing.
+AllocMemory: The output area exceeds the filter's storage limits.
+-END-
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_RenderTo(extVectorFilter *Self, struct vf::RenderTo *Args)
+{
+   kt::Log log;
+
+   if ((not Args) or (not Args->Target)) return log.warning(ERR::NullArgs);
+   if (not Self->initialised()) return log.warning(ERR::NotInitialised);
+   if (Self->Effects.empty()) return log.warning(ERR::FieldNotSet);
+
+   std::optional<ScopedObjectAccess> target_lock;
+   if (auto error = access_offscene_bitmap(Args->Target, target_lock); error != ERR::Okay) return error;
+
+   auto target = Args->Target;
+   if ((target->Width < 1) or (target->Height < 1) or (target->Width > 0xffff) or (target->Height > 0xffff)) {
+      return log.warning(ERR::OutOfRange);
+   }
+
+   std::optional<ScopedObjectAccess> source_lock;
+   if (auto error = access_offscene_source(Args->Source, source_lock); error != ERR::Okay) return error;
+
+   filter_offscene_request request = {
+      .Width = target->Width, .Height = target->Height, .Source = Args->Source,
+      .Deliver = [&](const filter_step &Step) -> ERR {
+         if (Step.Format != filter_surface_format::RGBA8) return log.warning(ERR::InvalidState);
+         write_offscene_bitmap(Step.Result, target, Step.Operation.NormalOutput);
+         return ERR::Okay;
+      }
+   };
+
+   return render_filter_offscene(Self, request);
+}
+
+/*********************************************************************************************************************
+
 -FIELD-
 AspectRatio: Selects per-axis or diagonal scaling for bounding box units.
 
@@ -342,6 +763,20 @@ static ERR VECTORFILTER_SET_AspectRatio(extVectorFilter *Self, VFA Value)
 {
    Self->AspectRatio = Value;
    filter_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+AvailableMaps: Surface maps that can be selected with #OutputMode.
+Lookup: VFM
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_GET_AvailableMaps(extVectorFilter *Self, VFM &Value)
+{
+   Value = available_filter_maps(Self);
    return ERR::Okay;
 }
 
@@ -784,6 +1219,51 @@ static ERR VECTORFILTER_SET_Inherit(extVectorFilter *Self, extVectorFilter *Valu
 }
 
 /*********************************************************************************************************************
+
+-FIELD-
+NormalEdge: Edge sampling for normals derived from a bump map.
+Lookup: FEM
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_GET_NormalEdge(extVectorFilter *Self, FEM &Value)
+{
+   Value = Self->SurfaceMaps.NormalEdge;
+   return ERR::Okay;
+}
+
+static ERR VECTORFILTER_SET_NormalEdge(extVectorFilter *Self, FEM Value)
+{
+   if ((Value != FEM::CLAMP) and (Value != FEM::REPEAT)) return ERR::InvalidValue;
+   Self->SurfaceMaps.NormalEdge = Value;
+   filter_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+NormalScale: Height scale for normals derived from an explicitly bound bump map.
+
+The default is 1.  Inferred maps use the scale and kernel units of the lighting effect.
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_GET_NormalScale(extVectorFilter *Self, double &Value)
+{
+   Value = Self->SurfaceMaps.NormalScale;
+   return ERR::Okay;
+}
+
+static ERR VECTORFILTER_SET_NormalScale(extVectorFilter *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   Self->SurfaceMaps.NormalScale = Value;
+   filter_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
 -FIELD-
 Opacity: The opacity of the filter.
 Range: [0,1]
@@ -796,6 +1276,30 @@ is 1.0.  Values outside this range are clamped.
 static ERR VECTORFILTER_SET_Opacity(extVectorFilter *Self, double Value)
 {
    Self->Opacity = std::clamp(Value, 0.0, 1.0);
+   filter_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+OutputMode: Selects one surface map or the default `FINAL` result.
+Lookup: VFM
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_GET_OutputMode(extVectorFilter *Self, VFM &Value)
+{
+   Value = Self->OutputMode;
+   return ERR::Okay;
+}
+
+static ERR VECTORFILTER_SET_OutputMode(extVectorFilter *Self, VFM Value)
+{
+   if ((Value != VFM::FINAL) and ((not filter_map_bindings::valid(Value)) or
+       ((available_filter_maps(Self) & Value) IS VFM::NIL))) return ERR::NoSupport;
+
+   Self->OutputMode = Value;
    filter_modified(Self);
    return ERR::Okay;
 }
@@ -1104,339 +1608,6 @@ static ERR extract_offscene_paths(const filter_surface_view &View, int Width, in
    return ERR::Okay;
 }
 
-/*********************************************************************************************************************
-
--METHOD-
-Evaluate: Computes the pipeline's result as an array of floating point samples, without a scene.
-
-Evaluate draws the pipeline off-scene, as described for #RenderTo(), over an output area of `Width` x `Height` pixels,
-and copies the result of the last effect into `Samples`.  This is the means of reading numerical results such as
-scalar fields and vector maps, and the last effect can produce any result format.
-
-Samples are stored in rows from the top-left of the output area, with `Width` pixels per row and no padding.  The
-number of floats per pixel depends on the result format of the last effect:
-
-<list type="bullet">
-<li>A scalar field stores one float per pixel.</li>
-<li>A vector map stores two floats per pixel, X followed by Y.</li>
-<li>An RGBA image stores four floats per pixel in red, green, blue and alpha order.  The values range from 0 to 1, with
-straight alpha and sRGB encoded colour.</li>
-</list>
-
-`Samples` must hold exactly `Width * Height` times the number of floats per pixel.  Image pixels that lie outside of the
-filter region or the last effect's subregion are transparent black.  Numerical pixels outside of those areas hold the
-last effect's clipping value, which is NaN for most effects and zero for effects that fill their output, such as
-@FlowFX and @ScatterFX.
-
-The following reads a 64 x 64 scalar field:
-
-<pre>
-local field = array&lt;float, 64 * 64&gt;
-check filter.mtEvaluate(64, 64, nil, field)
-</pre>
-
--INPUT-
-int Width: Width of the output area in pixels, from 1 to 65535.
-int Height: Height of the output area in pixels, from 1 to 65535.
-obj(Bitmap) Source: Optional packed 32-bit bitmap for `SourceGraphic` and `SourceAlpha`, aligned to the top-left.
-^array(float) Samples: Receives the result, in rows of `Width` pixels.
-
--ERRORS-
-Okay
-NullArgs
-Args: `Samples` does not hold exactly the number of floats that the result requires.
-NotInitialised: The filter has not been initialised.
-FieldNotSet: The filter has no effects.
-OutOfRange: `Width` or `Height` is outside of the permitted range.
-InvalidObject: `Source` is not a packed 32-bit bitmap with 8-bit channels.
-Recursion: The filter is already drawing.
-AllocMemory: The output area exceeds the filter's storage limits.
--END-
-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_Evaluate(extVectorFilter *Self, struct vf::Evaluate *Args)
-{
-   kt::Log log;
-
-   if (not Args) return log.warning(ERR::NullArgs);
-   if (not Self->initialised()) return log.warning(ERR::NotInitialised);
-   if (Self->Effects.empty()) return log.warning(ERR::FieldNotSet);
-   if ((Args->Width < 1) or (Args->Height < 1) or (Args->Width > 0xffff) or (Args->Height > 0xffff)) {
-      return log.warning(ERR::OutOfRange);
-   }
-
-   std::optional<ScopedObjectAccess> source_lock;
-   if (auto error = access_offscene_source(Args->Source, source_lock); error != ERR::Okay) return error;
-
-   // Check the sample count before drawing, using the result format of the current graph.
-
-   filter_plan plan;
-   if (auto error = prepare_filter_plan(Self, plan, false); error != ERR::Okay) return error;
-   const auto pixels = size_t(Args->Width) * size_t(Args->Height);
-   const auto expected = pixels * offscene_components(plan.Final->Format);
-   if (Args->Samples.size() != expected) {
-      log.warning("Samples holds %zu floats; a %dx%d result requires %zu.", Args->Samples.size(), Args->Width,
-         Args->Height, expected);
-      return ERR::Args;
-   }
-
-   const int width = Args->Width, height = Args->Height;
-   auto samples = Args->Samples;
-
-   filter_offscene_request request = {
-      .Width = width, .Height = height, .Source = Args->Source, .AnyFormat = true,
-      .Deliver = [&](const filter_step &Step) -> ERR {
-         const auto components = offscene_components(Step.Format);
-         if (samples.size() != pixels * components) return log.warning(ERR::InvalidState);
-
-         const auto &view = Step.Result;
-         if (Step.Format IS filter_surface_format::RGBA8) {
-            std::fill(samples.begin(), samples.end(), 0.0f);
-            if (not view.Bitmap) return ERR::Okay;
-            const auto &format = *view.Bitmap->ColourFormat;
-            const int r = format.RedPos >> 3, g = format.GreenPos >> 3;
-            const int b = format.BluePos >> 3, a = format.AlphaPos >> 3;
-            for_offscene_pixels(view, width, height, [&](int X, int Y, int LX, int LY) {
-               const auto pixel = view.row(LY) + std::ptrdiff_t(LX) * 4;
-               auto out = samples.data() + (std::ptrdiff_t(Y) * width + X) * 4;
-               out[0] = pixel[r] * (1.0f / 255.0f);
-               out[1] = filter_output_green(Step.Operation.NormalOutput, pixel[g], pixel[a]) * (1.0f / 255.0f);
-               out[2] = pixel[b] * (1.0f / 255.0f);
-               out[3] = pixel[a] * (1.0f / 255.0f);
-            });
-            return ERR::Okay;
-         }
-
-         std::fill(samples.begin(), samples.end(), Step.Operation.NumericClipValue);
-         for_offscene_pixels(view, width, height, [&](int X, int Y, int LX, int LY) {
-            const auto pixel = (const float *)view.row(LY) + std::ptrdiff_t(LX) * components;
-            std::copy_n(pixel, components, samples.data() + (std::ptrdiff_t(Y) * width + X) * components);
-         });
-         return ERR::Okay;
-      }
-   };
-
-   return render_filter_offscene(Self, request);
-}
-
-/*********************************************************************************************************************
-
--METHOD-
-ExtractPaths: Extracts vector contour paths from a scalar-field filter pipeline, without a scene.
-
-ExtractPaths evaluates the pipeline off-scene as described for #RenderTo(), and traces the result of its last effect
-at each value in `Levels`.  The last effect must produce a scalar field.  To trace an image channel, append a
-@ChannelFX in `EXTRACT` mode.  The owning @VectorScene is not drawn, and strict SVG compliance does not prevent this
-method from evaluating an otherwise compliant pipeline.
-
-The output area maps to user coordinates from (0, 0) to (`Width`, `Height`), with samples at pixel centres.  A final
-effect with a reduced resolution is reconstructed on this grid before extraction.  Contours remain open where they
-meet the output or filter region boundary, or cells containing NaN or infinite samples.  Closed contours include a
-`ClosePath` command.  Polylines do not repeat the first vertex; a fitted loop ends its final curve at the start
-before closing.
-
-`Target` must be an initialised @VectorPath, @VectorGroup or @VectorViewport.  For a path, all levels replace its
-commands; no crossings clears the path.  For a container, one new child VectorPath is appended for every requested
-level, in the supplied order, including an empty path for a level without crossings.  Existing children are retained.
-The coordinates are authored in the target's local space; its existing placement, transforms and styling still apply.
-
-`Tolerance` controls iterative Douglas-Peucker simplification in user units.  Zero removes only redundant collinear
-vertices.  Positive `Smoothness` fits cubic Bezier curves before simplification, preserving turns over 60 degrees.
-The fitting error in user units is `max(Tolerance, 0.05) * (1 + 3 * Smoothness)`.  Smooth closed loops have matching
-first derivatives at their seam.  At most 256 levels and 1,000,000 output commands are accepted per call.  Contour
-collection is also bounded before simplification, so a complex field can exceed the limit even when the simplified
-paths would be small.
-
-Evaluation and extraction finish before the target is changed.  On failure, existing target geometry is retained;
-any children created by this call are removed.  The filter's #Opacity is not applied to the resulting geometry.
-
-<pre>
-local group = viewport.new('VectorGroup', {})
-check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0, 8 }, 0.5, 0)
-</pre>
-
--INPUT-
-int Width: Width of the evaluation area in pixels, from 1 to 65535.
-int Height: Height of the evaluation area in pixels, from 1 to 65535.
-obj(Bitmap) Source: Optional packed 32-bit bitmap for `SourceGraphic` and `SourceAlpha`, aligned to the top-left.
-obj(Vector) Target: Initialised VectorPath, VectorGroup or VectorViewport that receives the extracted paths.
-array(double) Levels: From 1 to 256 finite iso-values, in the desired output order.
-double Tolerance: Simplification tolerance in user units, at least zero.
-double Smoothness: Curve smoothing factor from 0 to 1.  Zero emits polylines; positive values fit cubic Bezier curves.
-
--ERRORS-
-Okay
-NullArgs
-NotInitialised: The filter has not been initialised.
-FieldNotSet: The filter has no effects.
-Args: `Levels` is empty.
-OutOfRange: Dimensions, level count, tolerance or smoothness are outside their permitted ranges.
-InvalidValue: A level, tolerance or smoothness is not finite.
-InvalidObject: `Target` is not an initialised supported vector, or `Source` is not a packed 32-bit bitmap.
-NoSupport: The final effect is not scalar.
-Recursion: The filter is already drawing.
-BufferOverflow: Contour collection or output commands exceed the safety ceiling.
-AllocMemory: Evaluation exceeds the filter's storage limits.
-MarkedForDeletion
-
--TAGS-
-mutates-input, creates-resource, copies-input
--END-
-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_ExtractPaths(extVectorFilter *Self, struct vf::ExtractPaths *Args)
-{
-   kt::Log log;
-
-   if (not Args or not Args->Target) return log.warning(ERR::NullArgs);
-   if (not Self->initialised()) return log.warning(ERR::NotInitialised);
-   if (Self->Effects.empty()) return log.warning(ERR::FieldNotSet);
-   if (Self->Render or Self->Composing) return log.warning(ERR::Recursion);
-   if (Args->Width < 1 or Args->Height < 1 or Args->Width > 0xffff or Args->Height > 0xffff) {
-      return log.warning(ERR::OutOfRange);
-   }
-   if (Args->Levels.empty()) return log.warning(ERR::Args);
-   if (Args->Levels.size() > 256) return log.warning(ERR::OutOfRange);
-   if (not std::isfinite(Args->Tolerance) or not std::isfinite(Args->Smoothness)) {
-      return log.warning(ERR::InvalidValue);
-   }
-   if (Args->Tolerance < 0 or Args->Smoothness < 0 or Args->Smoothness > 1) return log.warning(ERR::OutOfRange);
-   for (double level : Args->Levels) if (not std::isfinite(level)) return log.warning(ERR::InvalidValue);
-
-   auto target = Args->Target;
-   ScopedObjectAccess target_lock(target);
-   if (not target_lock.granted()) return log.warning(target_lock.error);
-   if (not target->initialised() or (target->classID() != CLASSID::VECTORPATH and
-       target->classID() != CLASSID::VECTORGROUP and target->classID() != CLASSID::VECTORVIEWPORT)) {
-      return log.warning(ERR::InvalidObject);
-   }
-   std::optional<ScopedObjectAccess> source_lock;
-   if (auto error = access_offscene_source(Args->Source, source_lock); error != ERR::Okay) return error;
-
-   filter_plan plan;
-   if (auto error = prepare_filter_plan(Self, plan, false); error != ERR::Okay) return error;
-   if (plan.Final->Format != filter_surface_format::SCALAR_F32) {
-      return log.warning(ERR::NoSupport);
-   }
-
-   // Copy caller-owned levels before drawing, since draw callbacks can edit the original array.
-
-   const std::vector<double> levels(Args->Levels.begin(), Args->Levels.end());
-   std::vector<PathCommand> commands;
-   std::vector<size_t> offsets;
-   filter_offscene_request request = {
-      .Width = Args->Width, .Height = Args->Height, .Source = Args->Source, .AnyFormat = true,
-      .Deliver = [&](const filter_step &Step) -> ERR {
-         if (Step.Format != filter_surface_format::SCALAR_F32) return ERR::InvalidState;
-         return extract_offscene_paths(Step.Result, Args->Width, Args->Height, levels, Args->Tolerance,
-            Args->Smoothness, commands, offsets);
-      }
-   };
-   if (auto error = render_filter_offscene(Self, request); error != ERR::Okay) return error;
-   if (target->collecting()) return ERR::MarkedForDeletion;
-
-   if (target->classID() IS CLASSID::VECTORPATH) {
-      return commands.empty() ? acClear(target) : ((objVectorPath *)target)->setCommandList(commands);
-   }
-
-   std::vector<OBJECTID> children;
-   children.reserve(levels.size());
-   bool committed = false;
-   auto rollback = kt::Defer([&]() {
-      if (not committed) for (auto i = children.rbegin(); i != children.rend(); ++i) FreeResource(*i);
-   });
-   for (size_t i = 0; i < levels.size(); ++i) {
-      objVectorPath::create child { fl::Owner(target->UID) };
-      if (not child.ok()) return child.error;
-      const auto level_commands = std::span<const PathCommand>(commands).subspan(offsets[i],
-         offsets[i + 1] - offsets[i]);
-      if (not level_commands.empty()) {
-         if (auto error = child->setCommandList(level_commands); error != ERR::Okay) return error;
-      }
-      children.push_back(child->UID);
-      child.detach();
-   }
-   committed = true;
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
-
--METHOD-
-RenderTo: Draws the pipeline into a bitmap, without a scene.
-
-RenderTo draws the filter pipeline independently of any vector, and replaces the content of `Target` with the result.
-This allows a filter to be used as a general purpose image processor, for instance to bake textures, height maps and
-normal maps in advance.  The filter must be initialised, but it does not need to be referenced by a vector and the
-@VectorScene that owns it is not drawn.
-
-The dimensions of `Target` define the output area, and the user space of the pipeline maps one-to-one to its pixels
-from the top-left corner.  The output area also serves as the bounding box of the client, so the default filter
-region of an SVG filter extends 10% beyond each side of the bitmap.  Effects are processed as they would be for a
-vector at (0, 0) of the same size on a page with the dimensions of `Target`, including processing margins beyond its
-edges.
-
-If a `Source` bitmap is provided, its pixels supply `SourceGraphic` and `SourceAlpha`, aligned to the top-left of the
-output area.  Its clipping region is respected and its colour space and alpha representation are converted as
-necessary.  Without a `Source`, `SourceGraphic` is transparent.  `BackgroundImage` and `BackgroundAlpha` are always
-transparent.  `Source` and `Target` can refer to the same bitmap.
-
-Every pixel within the clipping region of `Target` is replaced, including transparent results.  The #Opacity of the
-filter is not applied.  The colour space and premultiplied state of `Target` are respected.
-
-The last effect must produce an image.  Use #Evaluate() to read pipelines that produce numerical results.
-
--INPUT-
-obj(Bitmap) Target: A packed 32-bit bitmap that receives the result.  Its dimensions define the output area.
-obj(Bitmap) Source: Optional.  A packed 32-bit bitmap that supplies `SourceGraphic` and `SourceAlpha`.
-
--ERRORS-
-Okay
-NullArgs
-NotInitialised: The filter has not been initialised.
-FieldNotSet: The filter has no effects.
-InvalidObject: `Target` or `Source` is not a packed 32-bit bitmap with 8-bit channels.
-OutOfRange: The dimensions of `Target` are outside of the permitted range.
-NoSupport: The last effect produces a numerical result.
-Recursion: The filter is already drawing.
-AllocMemory: The output area exceeds the filter's storage limits.
--END-
-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_RenderTo(extVectorFilter *Self, struct vf::RenderTo *Args)
-{
-   kt::Log log;
-
-   if ((not Args) or (not Args->Target)) return log.warning(ERR::NullArgs);
-   if (not Self->initialised()) return log.warning(ERR::NotInitialised);
-   if (Self->Effects.empty()) return log.warning(ERR::FieldNotSet);
-
-   std::optional<ScopedObjectAccess> target_lock;
-   if (auto error = access_offscene_bitmap(Args->Target, target_lock); error != ERR::Okay) return error;
-
-   auto target = Args->Target;
-   if ((target->Width < 1) or (target->Height < 1) or (target->Width > 0xffff) or (target->Height > 0xffff)) {
-      return log.warning(ERR::OutOfRange);
-   }
-
-   std::optional<ScopedObjectAccess> source_lock;
-   if (auto error = access_offscene_source(Args->Source, source_lock); error != ERR::Okay) return error;
-
-   filter_offscene_request request = {
-      .Width = target->Width, .Height = target->Height, .Source = Args->Source,
-      .Deliver = [&](const filter_step &Step) -> ERR {
-         if (Step.Format != filter_surface_format::RGBA8) return log.warning(ERR::InvalidState);
-         write_offscene_bitmap(Step.Result, target, Step.Operation.NormalOutput);
-         return ERR::Okay;
-      }
-   };
-
-   return render_filter_offscene(Self, request);
-}
-
 //********************************************************************************************************************
 
 #include "filter_def.c"
@@ -1455,7 +1626,11 @@ static const FieldArray clFilterFields[] = {
    { "ColourSpace",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, VECTORFILTER_SET_ColourSpace, &clVectorFilterColourSpace },
    { "AspectRatio",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, VECTORFILTER_SET_AspectRatio, &clVectorFilterAspectRatio },
    // Virtual fields
+   { "AvailableMaps",  FDF_VIRTUAL|FDF_INTFLAGS|FDF_R|FDF_PURE, VECTORFILTER_GET_AvailableMaps, nullptr, &clVectorFilterVFM },
    { "EffectXML",      FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, VECTORFILTER_GET_EffectXML },
+   { "NormalEdge",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, VECTORFILTER_GET_NormalEdge, VECTORFILTER_SET_NormalEdge, &clVectorFilterFEM },
+   { "NormalScale",    FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, VECTORFILTER_GET_NormalScale, VECTORFILTER_SET_NormalScale },
+   { "OutputMode",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, VECTORFILTER_GET_OutputMode, VECTORFILTER_SET_OutputMode, &clVectorFilterVFM },
    END_FIELD
 };
 

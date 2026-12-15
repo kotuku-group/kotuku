@@ -142,19 +142,24 @@ filter_cache_key compute_step_cache_key(const filter_render_context &Render, con
       hasher.mix_u64(0);
    }
 
+   if (Step.Effect and (Step.Effect IS Render.Plan.Terminal.get())) hasher.mix_enum(Render.Plan.MapMode);
    hasher.mix_enum(Step.Format);
    hasher.mix_double(Step.Scale);
    hasher.mix_enum(Step.ScaleFilter);
    hasher.mix_enum(ColourSpace);
    hasher.mix_bool(Step.Operation.NormalMap);
-   if (Step.Operation.NormalMap) hasher.mix_enum(Step.Operation.NormalOutput);
+   if (Step.Operation.NormalMap) {
+      const bool native = Render.Plan.CacheNativeFinal and (Render.Plan.Final IS &Step);
+      hasher.mix_enum(native ? NMC::Y_DOWN : Step.Operation.NormalOutput);
+   }
    hasher.mix_float(Step.Operation.NumericClipValue);
    // Scene snapshots have no bitmap adapter and are used only for composition.
-   hasher.mix_bool(Render.ClientVector and (Render.Plan.Final IS &Step));
+   const bool snapshot = Render.ClientVector and (Render.Plan.Final IS &Step) and (not Render.Plan.CacheNativeFinal);
+   hasher.mix_bool(snapshot);
 
    // 2. Render and geometry state
    hasher.mix_rect(Step.StepClip);
-   if (Render.ClientVector and (Render.Plan.Final IS &Step) and (Step.Scale != 1.0)) {
+   if (snapshot and (Step.Scale != 1.0)) {
       hasher.mix_rect(Render.BaseFrame.VectorClip);
    }
    hasher.mix_rect(Step.Subregion);
@@ -174,8 +179,10 @@ filter_cache_key compute_step_cache_key(const filter_render_context &Render, con
    hasher.mix_enum(Render.FilterUnits);
    hasher.mix_enum(Render.ClientColourSpace);
    hasher.mix_bool(Render.Bounded);
-   hasher.mix_rect(Step.RequiredOutput);
-   hasher.mix_bool(Step.CaptureInputs);
+   if (Step.Effect and Step.Effect->Class and
+       ((Step.Effect->classID() IS CLASSID::RADIALBLURFX) or (Step.Effect->classID() IS CLASSID::SLOPEBLURFX))) {
+      hasher.mix_rect(Step.RequiredOutput);
+   }
    if (Render.LocalCoordinates and Step.Operation.ViewportOffsetKeyed) {
       hasher.mix_i32(Render.ViewportOffsetX);
       hasher.mix_i32(Render.ViewportOffsetY);
@@ -295,7 +302,7 @@ filter_cache_entry * filter_step_cache::find(const filter_cache_key &Key, OBJECT
 
 filter_cache_entry * filter_step_cache::insert(const filter_cache_key &Key, OBJECTID EffectUID,
    const TClipRectangle<int> &VectorClip, filter_surface *Surface, const filter_surface_view &View,
-   size_t InitialPins, filter_surface **EvictedFreeList) noexcept
+   size_t InitialPins, filter_surface **EvictedFreeList, VFM MapMode) noexcept
 {
    if ((not Surface) or (not Key.valid()) or (Surface->Bytes > MAX_CACHED_STEP_BYTES)) return nullptr;
 
@@ -308,6 +315,7 @@ filter_cache_entry * filter_step_cache::insert(const filter_cache_key &Key, OBJE
       .Key = Key,
       .EffectUID = EffectUID,
       .Format = View.Format,
+      .MapMode = MapMode,
       .VectorClip = VectorClip,
       .Surface = Surface,
       .View = View,
@@ -338,14 +346,15 @@ size_t filter_step_cache::evict_to_free_list(size_t TargetBytes, filter_surface 
 //********************************************************************************************************************
 
 size_t filter_step_cache::evict_superseded(const filter_cache_key &Key, OBJECTID EffectUID,
-   filter_surface_format Format, const TClipRectangle<int> &VectorClip, filter_surface *&FreeList) noexcept
+   filter_surface_format Format, const TClipRectangle<int> &VectorClip, filter_surface *&FreeList,
+   VFM MapMode) noexcept
 {
    size_t evicted = 0;
    auto *entry = Tail;
    while (entry) {
       auto *prev = entry->Prev;
       if ((entry->EffectUID IS EffectUID) and (entry->PinCount IS 0) and (entry->Format IS Format) and
-          (not (entry->Key IS Key)) and clips_equal(entry->VectorClip, VectorClip)) {
+          (entry->MapMode IS MapMode) and (not (entry->Key IS Key)) and clips_equal(entry->VectorClip, VectorClip)) {
          evicted += remove_entry(entry, &FreeList);
       }
       entry = prev;

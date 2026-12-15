@@ -205,9 +205,15 @@ static ERR compute_filter_step_key(extVectorFilter *Self, filter_step &Step, fil
    return ERR::Okay;
 }
 
+static VFM step_cache_mode(const filter_render_context &Render, const filter_step &Step)
+{
+   return (Step.Effect IS Render.Plan.Terminal.get()) ? Render.Plan.MapMode : VFM::FINAL;
+}
+
 static const TClipRectangle<int> & filter_cache_clip(const filter_render_context &Render, const filter_step &Step)
 {
-   return (Render.ClientVector and (&Step IS Render.Plan.Final) and (Step.Scale != 1.0)) ?
+   return (Render.ClientVector and (not Render.Plan.CacheNativeFinal) and (&Step IS Render.Plan.Final) and
+      (Step.Scale != 1.0)) ?
       Render.BaseFrame.VectorClip : Step.StepClip;
 }
 
@@ -316,7 +322,8 @@ static ERR lookup_step(extVectorFilter *Self, filter_step &Step, filter_pass_cac
    }
 
    render.CacheMisses++;
-   cache->evict_superseded(Step.CacheKey, effect->UID, Step.Format, lookup_clip, Self->FreeSurfaces);
+   cache->evict_superseded(Step.CacheKey, effect->UID, Step.Format, lookup_clip, Self->FreeSurfaces,
+      step_cache_mode(render, Step));
 
    return ERR::Okay;
 }
@@ -354,7 +361,7 @@ static void save_step(extVectorFilter *Self, filter_step &Step, filter_pass_cach
    const auto effect = Step.Effect;
    const bool final = &Step IS render.Plan.Final;
    const bool needed = final or Step.Consumers;
-   const bool scene_output = final and render.ClientVector;
+   const bool scene_output = final and render.ClientVector and (not render.Plan.CacheNativeFinal);
 
    if (step_cacheable(Self, Step, Caching) and Step.Subregion.valid()) {
       // Leave expensive results in the cache when a cheap arithmetic step would displace them.
@@ -364,7 +371,7 @@ static void save_step(extVectorFilter *Self, filter_step &Step, filter_pass_cach
 
       if (scene_output) Caching.SaveSceneOutput = true;
       else if (auto entry = cache->insert(Step.CacheKey, effect->UID, Step.StepClip, Step.Surface, Step.Result,
-            needed ? 1 : 0, &Self->FreeSurfaces)) {
+            needed ? 1 : 0, &Self->FreeSurfaces, step_cache_mode(render, Step))) {
          Step.Surface = nullptr;
          if (needed) Step.CacheEntry = entry;
          else {
@@ -378,6 +385,35 @@ static void save_step(extVectorFilter *Self, filter_step &Step, filter_pass_cach
          }
       }
    }
+}
+
+//********************************************************************************************************************
+// Convert scalar or packed material maps in stored colour space, after any resolution adaptation.
+
+static ERR draw_map_terminal(extFilterEffect *Effect)
+{
+   if (Effect->classID() IS CLASSID::LIGHTINGFX) return draw_lighting_terminal(Effect);
+
+   filter_map_view map;
+   if (auto error = get_source_view(Effect, map.Source, filter_input_role::INPUT); error != ERR::Okay) return error;
+   map.Contract = active_filter_step(Effect)->Inputs.front().Contract;
+   const auto &source = map.Source;
+   const auto target = Effect->Target;
+   const auto &format = *target->ColourFormat;
+   const int r = format.RedPos >> 3, g = format.GreenPos >> 3, b = format.BluePos >> 3, a = format.AlphaPos >> 3;
+   const auto &clip = source.Valid;
+   filter_rows(clip.width(), clip.top, clip.bottom, [&](int Start, int End) {
+      for (int y = Start; y < End; ++y) {
+         const auto row = source.row(y);
+         auto pixel = target->Data + std::ptrdiff_t(y) * target->LineWidth + clip.left * 4;
+         for (int x = clip.left; x < clip.right; ++x, pixel += 4) {
+            const float value = source.Bitmap ? map.rgba_sample(row + x * 4)[0] : filter_height_sample<true>(row, x, 0);
+            pixel[r] = pixel[g] = pixel[b] = uint8_t(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+            pixel[a] = 255;
+         }
+      }
+   });
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -450,7 +486,8 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
       #ifdef UNIT_TESTS
          effect->TestDrawCount++;
       #endif
-      if (auto error = acDraw(effect); error != ERR::Okay) return Log.warning(error);
+      const auto error = (effect IS render.Plan.Terminal.get()) ? draw_map_terminal(effect) : acDraw(effect);
+      if (error != ERR::Okay) return Log.warning(error);
    }
 
    if (filter_graph_changed(Self, render) or effect->collecting()) {
@@ -581,7 +618,8 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
          }
       }
 
-      // Only results that leave the cluster need a cache entry or a target.
+      // Explicit maps may end inside a fused run.  Keep their results for subsequent exports as well as
+      // the results that leave the cluster.
 
       ERR error = ERR::Okay;
       size_t outputs = 0;
@@ -589,7 +627,10 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
       for (size_t i = 0; i < count; i++) {
          auto &step = run[i];
          auto &node = state[i];
-         node.Output = (&step IS render.Plan.Final) or (step.Consumers > node.Internal) or
+         const bool mapped = Self->SurfaceMaps.Explicit and
+            (std::ranges::find(Self->SurfaceMaps.Maps, step.Effect, &filter_map_binding::Effect) !=
+               Self->SurfaceMaps.Maps.end());
+         node.Output = mapped or (&step IS render.Plan.Final) or (step.Consumers > node.Internal) or
             (step.Format IS filter_surface_format::RGBA8);
          if (not node.Output) continue;
 
@@ -711,6 +752,11 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
 
    if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
    auto &final = *plan.Final;
+   // A bound image shares its producer's cache key and bitmap with FINAL.  Apply polarity only on delivery.
+   if ((plan.MapMode IS VFM::NORMAL) and (not plan.Terminal)) {
+      final.Operation.NormalOutput = plan.MapOutput;
+      final.Result.NormalMap = true;
+   }
    auto out = final.Effect->Target;
    if (final.Result.Scale != 1.0) {
       filter_surface *surface;
@@ -749,7 +795,7 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
          view.Data = snapshot->Data.get();
          std::memcpy(snapshot->Data.get(), final.Result.Data, snapshot->Bytes);
          if (auto entry = cache->insert(final.CacheKey, final.Effect->UID, filter_cache_clip(render, final),
-               snapshot, view, 0, &Self->FreeSurfaces)) {
+               snapshot, view, 0, &Self->FreeSurfaces, step_cache_mode(render, final))) {
             snapshot = nullptr;
             render.LiveBytes -= entry->Surface->Bytes;
             render.LiveSurfaces--;
@@ -788,6 +834,7 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
    }
 
    if (captures_feedback) commit_filter_feedback(Self, feedback_frames);
+   if ((plan.MapMode IS VFM::FINAL) and render.FinalFrame.Valid) Self->LastFinalFrame = render.FinalFrame;
 
    if (OffScene) {
       for (auto effect : Self->Effects) effect->Target = nullptr;

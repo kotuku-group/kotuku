@@ -768,6 +768,41 @@ struct filter_param_binding {
    Unit Max = Unit(1.0);
 };
 
+struct filter_map_binding {
+   objFilterEffect *Effect = nullptr;
+   MCH Channel = MCH::RED;
+   bool Derived = false; // Synthesise normals or occlusion from the height field
+};
+
+struct filter_map_bindings {
+   static constexpr std::array Modes { VFM::DIFFUSE, VFM::BUMP, VFM::NORMAL, VFM::AO, VFM::ROUGHNESS,
+      VFM::METALLIC, VFM::REFLECTIVITY };
+   std::array<filter_map_binding, Modes.size()> Maps = {};
+   double NormalScale = 1.0;
+   FEM NormalEdge = FEM::CLAMP;
+   NMC NormalConvention = NMC::Y_DOWN;
+   bool Explicit = false;
+
+   filter_map_binding & operator[](VFM Mode) {
+      return Maps[std::countr_zero(uint32_t(Mode))];
+   }
+
+   static bool valid(VFM Mode) {
+      return std::has_single_bit(uint32_t(Mode)) and (Mode <= VFM::REFLECTIVITY);
+   }
+};
+
+struct filter_final_frame {
+   uint64_t GraphRevision = 0;
+   bool ClientVector = false;
+   bool LocalCoordinates = false;
+   agg::trans_affine BaseToScene;     // ToScene before LocalCoordinates translation
+   TClipRectangle<double> Region = { 0.0 }; // FilterClip before LocalCoordinates translation
+   TClipRectangle<double> Page = { 0.0 };   // Page bounds of the draw
+   TClipRectangle<double> Clip = { 0.0 };   // Scene-space clip before LocalCoordinates translation
+   bool Valid = false;
+};
+
 class extVectorFilter : public objVectorFilter {
    public:
    using create = kt::Create<extVectorFilter>;
@@ -783,6 +818,9 @@ class extVectorFilter : public objVectorFilter {
    filter_surface *FreeSurfaces = nullptr;
    filter_surface *LastOutput = nullptr;
    std::unique_ptr<filter_step_cache> StepCache; // Intermediate results retained between draws; created on demand
+   filter_map_bindings SurfaceMaps;
+   filter_final_frame LastFinalFrame; // Geometry of the last completed FINAL draw, for cache reuse by map exports
+   VFM OutputMode = VFM::FINAL;
    uint64_t CacheNonce = 0; // Source of unique keys for volatile steps
    size_t SurfaceBytes = 0; // All owned storage: live, idle (FreeSurfaces), cached, LastOutput and feedback frames
    size_t FeedbackBytes = 0; // Frames retained by FeedbackFX effects, also counted by SurfaceBytes

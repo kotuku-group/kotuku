@@ -137,6 +137,10 @@ static ERR validate_producer_format(const std::vector<extFilterEffect *> &Effect
          return supports_filter_input(format, Contract) ? ERR::Okay : ERR::NoSupport;
       }
       if (producer->SourceType != VSF::REFERENCE) {
+         // As in prepare_filter_plan(), a native FeedbackFX without a seed defaults to an RGBA8 image.
+         if ((producer->SourceType IS VSF::NONE) and operation.PrimaryOptional) {
+            return supports_filter_input(filter_surface_format::RGBA8, Contract) ? ERR::Okay : ERR::NoSupport;
+         }
          if ((producer->SourceType < VSF::GRAPHIC) or (producer->SourceType > VSF::BKGD_ALPHA)) {
             return ERR::NoSupport;
          }

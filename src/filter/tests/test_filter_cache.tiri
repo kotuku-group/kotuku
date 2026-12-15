@@ -231,6 +231,363 @@ function assertGreenInverted(Down:obj, Up:obj)
    end
 end
 
+@Test function SurfaceMapsShareSceneResults()
+   local saved = mGfx.NormalConvention(NMC_Y_DOWN)
+   defer mGfx.NormalConvention(saved) end
+   local scene <close> = makeScene()
+   local page = makeViewport(scene)
+   local filter = makeFilter(scene)
+   check scene.mtAddDef('surface', filter)
+   page.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#surface)' })
+   local height = filter.new('TurbulenceFX', { type=TB_NOISE, fx=0.07, fy=0.11, outputMode=FOM_HEIGHT })
+   local paint = filter.new('FloodFX', { colour='#4080c0', resolutionScale=0.5 })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, input=height, mix=paint, scale=4,
+      unitX=2, unitY=3, features=LFX_SHARPEN, resolutionScale=2 })
+   local post = filter.new('TransformFX', { input=light })
+   local expect = watch(array<obj> { height, paint, light, post })
+   assert(filter.outputMode is VFM_FINAL, 'Surface export defaults to FINAL')
+   assert(filter.availableMaps is (VFM_DIFFUSE | VFM_BUMP | VFM_NORMAL), 'Infer maps through a post effect')
+   local final <close> = draw(scene)
+   expect(array<int> {1, 1, 1, 1}, 'Cold surface')
+
+   filter.outputMode = VFM_DIFFUSE
+   local diffuse <close> = draw(scene)
+   assert(pixel(diffuse, 16, 16) is 0x4080c0ff, 'Diffuse must bypass lighting and post processing')
+   filter.outputMode = VFM_BUMP
+   local bump <close> = draw(scene)
+   local p = mGfx.ReadRGBPixel(bump, 16, 16)
+   assert(p.red is p.green and p.green is p.blue and p.alpha is 255, 'Bump is opaque greyscale')
+   filter.outputMode = VFM_NORMAL
+   local down <close> = draw(scene)
+   mGfx.NormalConvention(NMC_Y_UP)
+   local up <close> = draw(scene)
+   assertGreenInverted(down, up)
+   filter.outputMode = VFM_FINAL
+   local again <close> = draw(scene)
+   expect(array<int> {0, 0, 0, 0}, 'Every export and the return to FINAL must reuse the authored steps')
+   assert(samePixels(final, again), 'Map exports must preserve the final scene snapshot')
+
+   filter.new('LightingFX', { type=LT_NORMAL, input=height, scale=4, unitX=2, unitY=3, features=LFX_SHARPEN,
+      resolutionScale=2 })
+   local reference <close> = draw(scene)
+   assert(samePixels(up, reference), 'Derived normals must use the lighting scale, units and slope features')
+end
+
+@Test function SurfaceMapSharesFinalProducer()
+   for _, scale in array<double> {1, 0.5, 2} do
+      local scene <close> = makeScene()
+      local page = makeViewport(scene)
+      local filter = makeFilter(scene)
+      check scene.mtAddDef('surface', filter)
+      page.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#surface)' })
+      local height = filter.new('TurbulenceFX', { type=TB_NOISE, fx=0.07, fy=0.11, outputMode=FOM_HEIGHT })
+      local paint = filter.new('GradientMapFX', { input=height, resolutionScale=scale })
+      check filter.mtBindMap(VFM_DIFFUSE, paint, MCH_RED)
+      local first <close> = draw(scene)
+      filter.outputMode = VFM_DIFFUSE
+      local diffuse <close> = draw(scene)
+      filter.outputMode = VFM_FINAL
+      local last <close> = draw(scene)
+      assert(samePixels(first, diffuse) and samePixels(first, last), 'Reuse the same pixels on every grid')
+      assert(drawCount(paint) is 1 and drawCount(height) is 1, 'Switching modes must reuse the final producer')
+   end
+end
+
+@Test function SurfaceMapPreservesSceneCaptureGrid()
+   for _, source in array<int> {VSF_GRAPHIC, VSF_ALPHA} do
+      local scene <close> = makeScene()
+      local page = makeViewport(scene)
+      local filter = makeFilter(scene)
+      check scene.mtAddDef('surface', filter)
+      local group = page.new('VectorGroup', { filter='url(#surface)' })
+      group.new('VectorPath', { sequence='M2,5 L29,21 L3,30 Z', fill='red' })
+      local high:obj
+      if source is VSF_GRAPHIC then
+         high = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, resolutionScale=2 })
+      end
+      local paint = filter.new('TransformFX', { sourceType=source, resolutionScale=0.5, scaleFilter=VSM_NEIGHBOUR })
+      if source is VSF_ALPHA then
+         high = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, resolutionScale=2 })
+         filter.new('TransformFX', { input=paint, resolutionScale=0.5, scaleFilter=VSM_NEIGHBOUR })
+      end
+      check filter.mtBindMap(VFM_DIFFUSE, paint, MCH_RED)
+
+      filter.outputMode = VFM_DIFFUSE
+      local first <close> = draw(scene)
+      assert(drawCount(high) is 0, 'The supersampled reader must stay pruned')
+      filter.outputMode = VFM_FINAL
+      local final <close> = draw(scene)
+      filter.outputMode = VFM_DIFFUSE
+      local last <close> = draw(scene)
+      assert(samePixels(first, final) and samePixels(last, final), 'Preserve source coverage across map selections')
+      assert(drawCount(paint) is 1 and drawCount(high) is 1, 'Reuse the shared reader on its original grid')
+   end
+end
+
+@Test function SurfaceMapSharesNormalBeforePolarityConversion()
+   local saved = mGfx.NormalConvention(NMC_Y_DOWN)
+   defer mGfx.NormalConvention(saved) end
+   local scene <close> = makeScene()
+   local page = makeViewport(scene)
+   local filter = makeFilter(scene)
+   check scene.mtAddDef('surface', filter)
+   page.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#surface)' })
+   local height = filter.new('TurbulenceFX', { type=TB_NOISE, fx=0.07, fy=0.11, outputMode=FOM_HEIGHT })
+   local normal = filter.new('LightingFX', { input=height, type=LT_NORMAL, normalConvention=NMC_Y_UP,
+      resolutionScale=2 })
+   check filter.mtBindMap(VFM_NORMAL, normal, MCH_RED)
+   local up <close> = draw(scene)
+   filter.outputMode = VFM_NORMAL
+   local down <close> = draw(scene)
+   assertGreenInverted(down, up)
+   mGfx.NormalConvention(NMC_Y_UP)
+   local flipped <close> = draw(scene)
+   assert(samePixels(up, flipped), 'The export must apply the current convention exactly once')
+   assert(drawCount(normal) is 1, 'A bound normal image can reuse its native pixels across conventions')
+end
+
+@Test function SurfaceMapIgnoresBrokenBranches()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local source = filter.new('FloodFX', { colour='red' })
+   local blur = filter.new('BlurFX', { input=source })
+   local paint = filter.new('FloodFX', { colour='blue' })
+   check filter.mtBindMap(VFM_DIFFUSE, paint, MCH_RED)
+   check filter.mtBindMap(VFM_BUMP, blur, MCH_ALPHA)
+   source.free()
+   filter.outputMode = VFM_DIFFUSE
+   local image <close> = render(filter)
+   assert(pixel(image, 4, 4) is 0x0000ffff, 'An unrelated missing input must not prevent export')
+   for _, mode in array<int> {VFM_BUMP, VFM_FINAL} do
+      filter.outputMode = mode
+      assert(filter.mtRenderTo(image, nil) is ERR_FieldNotSet, 'A live missing input must still fail validation')
+   end
+end
+
+@Test function SurfaceMapNormalEdgesFollowProducer()
+   local scene <close> = makeScene()
+   local page = makeViewport(scene)
+   local filter = makeFilter(scene)
+   check scene.mtAddDef('surface', filter)
+   local group = page.new('VectorGroup', { filter='url(#surface)' })
+   group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white' })
+   local height = filter.new('FloodFX', { colour='white', x=8, y=8, width=16, height=16 })
+   check filter.mtBindMap(VFM_BUMP, height, MCH_ALPHA)
+   filter.outputMode = VFM_NORMAL
+   for pass in {0 to 2} do
+      if pass is 1 then
+         local _, matrix = check group.mtNewMatrix(false)
+         check mVec.ParseTransform(matrix, 'rotate(30 16 16)')
+      end
+      for _, scale in array<double> {1, 0.5, 2} do
+         height.resolutionScale = scale
+         for _, edge in array<int> {FEM_CLAMP, FEM_REPEAT} do
+            filter.normalEdge = edge
+            local image <close> = draw(scene)
+            local flat = pixel(image, 16, 16)
+            assert(mGfx.ReadRGBPixel(image, 16, 16).blue is 255, 'The flat surface must face the viewer')
+            for y in {0 to SIZE} do
+               for x in {0 to SIZE} do
+                  local value = pixel(image, x, y)
+                  assert(value is 0 or value is flat, f'False slope at {x},{y} for {edge}, {scale}x, pass {pass}')
+               end
+            end
+         end
+      end
+   end
+end
+
+@Test function SurfaceMapResamplesAcrossTileEdges()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local height = filter.new('TransformFX', { sourceType=VSF_GRAPHIC, resolutionScale=0.5 })
+   check filter.mtBindMap(VFM_BUMP, height, MCH_ALPHA)
+   filter.{ normalEdge=FEM_REPEAT, outputMode=VFM_NORMAL }
+
+   -- Two identical periods give an interior reference for the cropped tile's left and right edges.
+   local source <close> = makeBitmap()
+   fill(source, 0, 0, 0, 64)
+   local _, white = check source.mtGetColour(255, 255, 255, 255)
+   for _, x in array<int> {8, 24} do
+      check source.mtDrawRectangle(x, 0, 2, SIZE, white, BAF_FILL)
+   end
+   local full <close> = render(filter, source)
+   height.{ x=8, y=8, width=16, height=16 }
+   local tile <close> = render(filter, source)
+   assert(pixel(full, 23, 16) != pixel(full, 16, 16), 'The second stripe must affect the last slope')
+   for x in {8 to 24} do
+      assert(pixel(tile, x, 16) is pixel(full, x, 16), f'Wrapped height differs from the repeated pattern at {x}')
+   end
+end
+
+@Test function SurfaceMapPrimaryLighting()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local height = filter.new('FloodFX', { colour='white' })
+   filter.new('LightingFX', { type=LT_COMBINED, input=height })
+   local paint = filter.new('FloodFX', { colour='red' })
+   filter.new('LightingFX', { type=LT_COMBINED, input=height, mix=paint })
+   local shifted = filter.new('FloodFX', { colour='blue' })
+   filter.new('LightingFX', { type=LT_COMBINED, input=height, mix=shifted })
+   filter.outputMode = VFM_DIFFUSE
+   local image <close> = render(filter)
+   assert(pixel(image, 4, 4) is 0xff0000ff, 'Prefer the original pair over a later seam correction pass')
+   assert(drawCount(height) is 0 and drawCount(shifted) is 0, 'Skip unrelated branches before and after albedo')
+end
+
+@Test function SurfaceMapChannelsAndOverrides()
+   local saved = mGfx.NormalConvention(NMC_Y_UP)
+   defer mGfx.NormalConvention(saved) end
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local packed = filter.new('FloodFX', { name='packed', colour='#4080c0' })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, input=packed, normalMap=packed,
+      normalConvention=NMC_Y_UP, occlusionMap=packed, roughnessMap=packed, roughnessChannel=MCH_GREEN })
+   check light.acSetKey('Metalness', 'in=packed min=0 max=1 channel=blue')
+   check light.acSetKey('Reflectivity', 'in=packed min=0 max=1 channel=green')
+   local maps = VFM_AO | VFM_ROUGHNESS | VFM_METALLIC | VFM_REFLECTIVITY | VFM_BUMP | VFM_NORMAL
+   assert(filter.availableMaps is maps, 'Infer named and parameter maps')
+   for mode, expected in { [VFM_AO]=0x404040ff, [VFM_ROUGHNESS]=0x808080ff, [VFM_METALLIC]=0xc0c0c0ff,
+         [VFM_REFLECTIVITY]=0x808080ff, [VFM_BUMP]=0xffffffff, [VFM_NORMAL]=0x4080c0ff } do
+      filter.outputMode = mode
+      local image <close> = render(filter)
+      assert(pixel(image, 2, 2) is expected, f'Unexpected packed channel for {mode}')
+   end
+
+   filter.outputMode = VFM_NORMAL
+   mGfx.NormalConvention(NMC_Y_DOWN)
+   local inverted <close> = render(filter)
+   assert(pixel(inverted, 2, 2) is 0x407fc0ff, 'Convert the bound Y-up normal to Y-down')
+   assert(drawCount(packed) is 1 and drawCount(light) is 0, 'No map needs to draw the light')
+   check filter.mtBindMap(VFM_DIFFUSE, packed, MCH_RED)
+   assert(filter.availableMaps is VFM_DIFFUSE, 'Explicit bindings take precedence')
+   try
+      filter.outputMode = VFM_NORMAL
+      raise 'An unavailable map must be rejected'
+   except e when ERR_NoSupport
+   end
+   filter.{ normalScale=7, normalEdge=FEM_REPEAT }
+   check filter.mtBindMap(VFM_FINAL, nil, MCH_RED)
+   assert(filter.availableMaps is maps, 'Clearing bindings restores inference')
+   assert(filter.normalScale is 7 and filter.normalEdge is FEM_REPEAT, 'Clearing bindings preserves normal settings')
+end
+
+@Test function SurfaceMapInsideMathRun()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local height = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5}, valueB={0} })
+   local tint = filter.new('MathFX', { input=height, operator=MTH_MULTIPLY, valueB={0.5} })
+   filter.new('GradientMapFX', { input=tint })
+   check filter.mtBindMap(VFM_BUMP, height, MCH_ALPHA)
+   local final <close> = render(filter)
+   filter.outputMode = VFM_BUMP
+   local samples = evaluate(filter, 4)
+   assert(math.abs(samples[0] * 255 - 128) < 0.001 and samples[3] is 1, 'Evaluate returns the opaque height')
+   assert(drawCount(height) is 1 and drawCount(tint) is 1, 'Retain explicitly mapped results within a MathFX run')
+end
+
+@Test function SurfaceMapsLeaveFeedbackUntouched()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local feedback = filter.new('FeedbackFX', { sourceType=VSF_NONE })
+   filter.new('FloodFX', { colour='red' })
+   check filter.mtBindMap(VFM_DIFFUSE, feedback, MCH_RED)
+   local first <close> = render(filter)
+   assert(feedback.frameCount is 1, 'FINAL captures the first frame')
+   filter.outputMode = VFM_DIFFUSE
+   local stored <close> = render(filter)
+   assert(samePixels(stored, first), 'Map output can read the retained frame')
+   assert(feedback.frameCount is 1, 'Map output must leave the retained frame in place')
+end
+
+@Test function SurfaceMapInternalOcclusion()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local height = filter.new('MathFX', { sourceType=VSF_GRAPHIC, operator=MTH_MULTIPLY, valueB={1},
+      outputMode=FOM_SCALAR, channel=MCH_ALPHA })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, input=height, scale=4, features=LFX_CAVITY })
+   local source <close> = makeBitmap()
+   fill(source, 0, 0, 0, 255)
+   local _, clear = check source.mtGetColour(0, 0, 0, 0)
+   check source.mtDrawRectangle(10, 10, 1, 1, clear, BAF_FILL)
+   assert(filter.availableMaps has VFM_AO, 'Cavity provides an internal occlusion map')
+   filter.outputMode = VFM_AO
+   local image <close> = render(filter, source)
+   assert(pixel(image, 4, 4) is 0xffffffff, 'A flat surface has full visibility')
+   local p = mGfx.ReadRGBPixel(image, 10, 10)
+   assert(p.red < 255 and p.red is p.green and p.green is p.blue and p.alpha is 255, 'Cavity darkens a pit')
+   light.{ features=0, aoRadius=8, aoStrength=1, ambient='#808080' }
+   assert(filter.availableMaps has VFM_AO, 'Heightfield AO provides an internal occlusion map')
+   local hf_ao <close> = render(filter, source)
+   local q = mGfx.ReadRGBPixel(hf_ao, 10, 10)
+   assert(q.red < 255 and q.red is q.green and q.green is q.blue and q.alpha is 255,
+      'Heightfield AO darkens a recessed pit without cavity')
+   light.aoStrength = 0
+   assert(not (filter.availableMaps has VFM_AO), 'Removing cavity and heightfield AO removes inferred occlusion')
+end
+
+@Test function SurfaceMapsPreserveNonLocalSceneCache()
+   local scene <close> = makeScene()
+   local page = makeViewport(scene)
+   local filter = scene.new('VectorFilter', { x=-3, y=-3, width=SIZE + 6, height=SIZE + 6,
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE })
+   check scene.mtAddDef('surface', filter)
+   page.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#surface)' })
+   local height = filter.new('TurbulenceFX', { type=TB_NOISE, fx=0.07, fy=0.11, outputMode=FOM_HEIGHT })
+   local paint = filter.new('FloodFX', { colour='#4080c0' })
+   local bmp <close> = makeBitmap()
+   local img = filter.new('ImageFX', { bitmap=bmp })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, input=height, mix=paint, scale=4 })
+   filter.new('MergeFX', { sourceList={
+      struct<MergeSource> { sourceType=VSF_REFERENCE, effect=light },
+      struct<MergeSource> { sourceType=VSF_REFERENCE, effect=img }
+   } })
+   local expect = watch(array<obj> { height, paint, light })
+   local final <close> = draw(scene)
+   expect(array<int> {1, 1, 1}, 'Cold non-local surface')
+
+   for _, mode in array<int> {VFM_DIFFUSE, VFM_BUMP, VFM_NORMAL, VFM_BUMP, VFM_FINAL} do
+      filter.outputMode = mode
+      local image <close> = draw(scene)
+      if mode is VFM_DIFFUSE then assert(pixel(image, 8, 8) is 0x4080c0ff, 'Diffuse returns cached albedo') end
+      if mode is VFM_FINAL then assert(samePixels(final, image), 'Returning to FINAL matches initial pixels') end
+   end
+   expect(array<int> {0, 0, 0}, 'Pruned map exports must reuse non-local scene cache entries')
+end
+
+@Test function SurfaceMapScalarConversionAndWrapping()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local height = filter.new('MathFX', { sourceType=VSF_GRAPHIC, operator=MTH_MULTIPLY, valueB={2},
+      outputMode=FOM_SCALAR, channel=MCH_ALPHA })
+   check filter.mtBindMap(VFM_BUMP, height, MCH_ALPHA)
+   local source <close> = makeBitmap()
+   fill(source, 0, 0, 0, 64)
+   local _, white = check source.mtGetColour(255, 255, 255, 255)
+   check source.mtDrawRectangle(0, 0, SIZE, 1, white, BAF_FILL)
+   check source.mtDrawRectangle(0, 0, 1, SIZE, white, BAF_FILL)
+   filter.outputMode = VFM_BUMP
+   local bump <close> = render(filter, source)
+   assert(pixel(bump, 4, 4) is 0x808080ff and pixel(bump, 0, 0) is 0xffffffff, 'Round and clamp native heights')
+
+   filter.outputMode = VFM_NORMAL
+   local clamped <close> = render(filter, source)
+   filter.normalEdge = FEM_REPEAT
+   local wrapped <close> = render(filter, source)
+   for _, axis in array<int> {0, 1} do
+      local function sample(Image, Index)
+         return axis is 0 ? pixel(Image, Index, 16) : pixel(Image, 16, Index)
+      end
+      assert(sample(wrapped, 0) is sample(wrapped, 16), 'Opposite neighbours at the crest must balance')
+      assert(sample(wrapped, SIZE - 1) != sample(clamped, SIZE - 1), 'The last slope must see the first pixel')
+      assert(sample(wrapped, 0) != sample(clamped, 0), 'The first slope must see the last pixel')
+   end
+   filter.normalScale = 0
+   local flat <close> = render(filter, source)
+   assert(pixel(flat, 1, 16) is pixel(flat, 16, 16), 'Zero scale must flatten the relief')
+   assert(drawCount(height) is 1, 'Edge and scale edits must preserve the height')
+end
+
 @Test function NormalConventionReusesTheHeight()
    local saved = mGfx.NormalConvention(NMC_Y_DOWN)
    defer mGfx.NormalConvention(saved) end

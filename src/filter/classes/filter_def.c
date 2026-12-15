@@ -27,14 +27,45 @@ static const struct FieldDef clVectorFilterAspectRatio[] = {
    { nullptr, 0 }
 };
 
+static const struct FieldDef clVectorFilterVFM[] = {
+   { "Final", 0x00000000 },
+   { "Diffuse", 0x00000001 },
+   { "Bump", 0x00000002 },
+   { "Normal", 0x00000004 },
+   { "Ao", 0x00000008 },
+   { "Roughness", 0x00000010 },
+   { "Metallic", 0x00000020 },
+   { "Reflectivity", 0x00000040 },
+   { nullptr, 0 }
+};
+
+static const struct FieldDef clVectorFilterFEM[] = {
+   { "Transparent", 0x00000000 },
+   { "Clamp", 0x00000001 },
+   { "Repeat", 0x00000002 },
+   { "Mirror", 0x00000003 },
+   { nullptr, 0 }
+};
+
+static const struct FieldDef clVectorFilterMCH[] = {
+   { "Red", 0x00000000 },
+   { "Green", 0x00000001 },
+   { "Blue", 0x00000002 },
+   { "Alpha", 0x00000003 },
+   { "Luminance", 0x00000004 },
+   { nullptr, 0 }
+};
+
 FDEF maRenderTo[] = { { "Target", FD_OBJECTPTR }, { "Source", FD_OBJECTPTR }, { 0, 0 } };
 FDEF maEvaluate[] = { { "Width", FD_INT }, { "Height", FD_INT }, { "Source", FD_OBJECTPTR }, { "Samples", FDF_SPAN|FD_MUTABLE|FD_FLOAT }, { 0, 0 } };
 FDEF maExtractPaths[] = { { "Width", FD_INT }, { "Height", FD_INT }, { "Source", FD_OBJECTPTR }, { "Target", FD_OBJECTPTR }, { "Levels", FDF_SPAN|FD_DOUBLE }, { "Tolerance", FD_DOUBLE }, { "Smoothness", FD_DOUBLE }, { 0, 0 } };
+FDEF maBindMap[] = { { "Map", FD_INT }, { "Effect", FD_OBJECTPTR }, { "Channel", FD_INT }, { 0, 0 } };
 
 static const struct MethodEntry clVectorFilterMethods[] = {
    { AC(-1), (APTR)VECTORFILTER_RenderTo, "RenderTo", maRenderTo, sizeof(struct vf::RenderTo) },
    { AC(-2), (APTR)VECTORFILTER_Evaluate, "Evaluate", maEvaluate, sizeof(struct vf::Evaluate) },
    { AC(-3), (APTR)VECTORFILTER_ExtractPaths, "ExtractPaths", maExtractPaths, sizeof(struct vf::ExtractPaths) },
+   { AC(-4), (APTR)VECTORFILTER_BindMap, "BindMap", maBindMap, sizeof(struct vf::BindMap) },
    { AC::NIL, 0, 0, 0, 0 }
 };
 

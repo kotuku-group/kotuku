@@ -576,6 +576,8 @@ class extLightingFX : public extFilterEffect {
       return (&self->MapInputs[Slot] != &self->MatcapEffect) or (self->Type IS LT::COMBINED);
    }
 
+   FEM    NormalEdge = FEM::CLAMP;         // Sampling for a derived surface normal
+   bool   ExportAO = false;                // Output the indirect visibility term alone
    NMC    NormalConvention = NMC::AUTO;   // Unset inputs use image axes, final normal output follows Display
    double NormalStrength = 1.0;           // Multiplies the X and Y components of NormalMap before normalisation
    MCH    OcclusionChannel = MCH::RED;    // Channel of OcclusionMap that supplies the occlusion
@@ -748,7 +750,7 @@ class extLightingFX : public extFilterEffect {
          constexpr double invalid = std::numeric_limits<double>::quiet_NaN();
          return { filter_access::BOUNDED, invalid, invalid };
       }
-      if (local_shadows(PrimaryFormat)) {
+      if ((NormalEdge IS FEM::REPEAT) or local_shadows(PrimaryFormat)) {
          return { filter_access::FULL_INPUT, filter_sampling::UNBOUNDED, filter_sampling::UNBOUNDED, true };
       }
       const double radius = reach(PrimaryFormat);
@@ -853,6 +855,7 @@ class extLightingFX : public extFilterEffect {
       const filter_map_view *, const filter_map_view *, std::span<lit_light>, double, const map_height &, double, int,
       int);
    ERR prepare_matcap(lighting_env::env_pyramid &, lighting_env::rgba8_view &, bool, size_t &);
+   void render_export_ao(int, int, const struct lit_surface &, int) const;
    template <class DELTA, class COLOUR, class FALLOFF>
    void render_enhanced(int, int, const struct lit_surface &, int, float *, DELTA, COLOUR, FALLOFF);
 };
@@ -1417,7 +1420,7 @@ ERR extLightingFX::draw()
 
    // Light positions are prepared for this draw.  The SVG algorithm uses the first light and the effect's colour.
 
-   std::vector<lit_light> lights((Type IS LT::NORMAL) ? 0 : light_count());
+   std::vector<lit_light> lights(((Type IS LT::NORMAL) or ExportAO) ? 0 : light_count());
    for (size_t i=0; i < lights.size(); i++) {
       prepare_light(Lights[i], lights[i], scale);
       lights[i].colour = LightColour;
@@ -3533,6 +3536,105 @@ ERR init_lightingfx(OBJECTPTR &Class)
       fl::Path(MOD_PATH));
 
    return Class ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+// Resolve bindings at query and draw time so that edits to lighting inputs, channels and parameters take effect
+// without retaining references to the previous graph.  Prefer the first height and albedo pair.  Later lighting
+// passes can use offset copies to hide tile seams.
+
+filter_map_bindings resolve_filter_maps(extVectorFilter *Filter, extFilterEffect *&Lighting)
+{
+   Lighting = nullptr;
+   auto maps = Filter->SurfaceMaps;
+   if (not maps.Explicit) {
+      for (auto effect : Filter->Effects) {
+         if ((effect->classID() != CLASSID::LIGHTINGFX) or (not effect->initialised())) continue;
+         if (((extLightingFX *)effect)->Type != LT::COMBINED) continue;
+         if (not Lighting) Lighting = effect;
+         if ((effect->SourceType IS VSF::REFERENCE) and effect->Input and
+             (effect->MixType IS VSF::REFERENCE) and effect->Mix) {
+            Lighting = effect;
+            break;
+         }
+      }
+
+      if (auto light = (extLightingFX *)Lighting) {
+         if (light->SourceType IS VSF::REFERENCE) maps[VFM::BUMP].Effect = light->Input;
+         if (light->MixType IS VSF::REFERENCE) maps[VFM::DIFFUSE].Effect = light->Mix;
+         maps[VFM::NORMAL].Effect = light->NormalMap.Reference;
+         maps.NormalConvention = light->NormalConvention;
+         maps[VFM::AO] = { light->OcclusionMap.Reference, light->OcclusionChannel };
+         maps[VFM::ROUGHNESS] = { light->RoughnessMap.Reference, light->RoughnessChannel };
+
+         const bool cavity = ((light->Features & LFX::CAVITY) != LFX::NIL) and (light->Cavity > 0);
+         const bool ao = (light->AOStrength > 0) and (light->AORadius > 0) and light->has_indirect_light();
+         if ((not maps[VFM::AO].Effect) and (cavity or ao)) {
+            maps[VFM::AO] = { maps[VFM::BUMP].Effect, MCH::ALPHA, true };
+         }
+         for (const auto &param : active_filter_params(light)) {
+            if (param.Source != VSF::REFERENCE) continue;
+            if (param.Desc->ParamID IS LIGHTING_PARAM_METALNESS) {
+               maps[VFM::METALLIC] = { param.Reference, param.Channel };
+            }
+            else if (param.Desc->ParamID IS LIGHTING_PARAM_REFLECTIVITY) {
+               maps[VFM::REFLECTIVITY] = { param.Reference, param.Channel };
+            }
+         }
+      }
+   }
+   if (not maps[VFM::NORMAL].Effect) maps[VFM::NORMAL] = { maps[VFM::BUMP].Effect, MCH::ALPHA, true };
+   return maps;
+}
+
+//********************************************************************************************************************
+// Copy only the settings used by the height analysis.  The private step has no light sources, material maps or
+// subscriptions from the authored effect.  Its cache revision also covers explicit bindings without a LightingFX.
+
+std::shared_ptr<extFilterEffect> create_lighting_terminal(extVectorFilter *Filter, extFilterEffect *Lighting, VFM Mode)
+{
+   auto terminal = std::make_shared<filter_terminal<extLightingFX>>(Filter);
+   terminal->ExportAO = Mode IS VFM::AO;
+   terminal->Type = terminal->ExportAO ? LT::COMBINED : LT::NORMAL;
+   terminal->NormalEdge = terminal->ExportAO ? FEM::CLAMP : Filter->SurfaceMaps.NormalEdge;
+   terminal->MapHeight = Filter->SurfaceMaps.NormalScale;
+
+   if (Lighting) {
+      const auto light = (extLightingFX *)Lighting;
+      terminal->ResolutionScale = light->ResolutionScale;
+      terminal->ScaleFilter = light->ScaleFilter;
+      terminal->ColourSpace = light->ColourSpace;
+      terminal->MapHeight = light->MapHeight;
+      terminal->UnitX = light->UnitX;
+      terminal->UnitY = light->UnitY;
+      terminal->UnitXProvided = light->UnitXProvided;
+      terminal->UnitYProvided = light->UnitYProvided;
+      terminal->Features = light->Features & (LFX::DEQUANTISE | LFX::DEQUANTISE_WIDE | LFX::SHARPEN | LFX::DETAIL);
+      terminal->Detail = light->Detail;
+      if (terminal->ExportAO) {
+         terminal->Features = light->Features & (LFX::DEQUANTISE | LFX::DEQUANTISE_WIDE | LFX::CAVITY);
+         terminal->Cavity = light->Cavity;
+         terminal->AORadius = light->AORadius;
+         terminal->AOStrength = light->has_indirect_light() ? light->AOStrength : 0;
+         terminal->Ambient = { 1, 1, 1, 1 };
+      }
+   }
+
+   filter_cache_hasher settings;
+   settings.mix_bool(terminal->ExportAO);
+   settings.mix_enum(terminal->NormalEdge);
+   settings.mix_double(terminal->MapHeight);
+   if (Lighting) {
+      settings.mix_i32(Lighting->UID);
+      settings.mix_u64(Lighting->EditRevision);
+   }
+   terminal->EditRevision = settings.finish().Lo;
+   return terminal;
+}
+
+ERR draw_lighting_terminal(extFilterEffect *Effect)
+{
+   return ((extLightingFX *)Effect)->draw();
 }
 
 //********************************************************************************************************************

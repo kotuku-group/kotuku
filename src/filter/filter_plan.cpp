@@ -102,9 +102,219 @@ static ERR plan_feedback_captures(filter_plan &Plan, const filter_positions &Pos
 }
 
 //********************************************************************************************************************
-// Validates the filter's effects and builds the draw plan.  The first pass checks each effect, sizes the input
-// array and enforces the resource limits.  The second pass resolves every input binding, counts consumers for
-// producers and standard sources, and detects references that do not precede their consumer.
+// Map queries follow current input bindings and formats, including edits since the previous draw.
+
+VFM available_filter_maps(extVectorFilter *Filter)
+{
+   extFilterEffect *lighting;
+   auto maps = resolve_filter_maps(Filter, lighting);
+   VFM result = VFM::FINAL;
+   for (auto mode : filter_map_bindings::Modes) {
+      const auto &map = maps[mode];
+      if (not map.Effect) continue;
+      const auto image = (mode IS VFM::DIFFUSE) or ((mode IS VFM::NORMAL) and (not map.Derived));
+      const auto kind = image ? filter_input_kind::IMAGE : filter_input_kind::SCALAR_MAP;
+      if (validate_filter_producer_format(Filter, { .Kind = kind }, map.Effect) IS ERR::Okay) result |= mode;
+   }
+   return result;
+}
+
+//********************************************************************************************************************
+// Visit the same active bindings for dependency discovery and validation.  In particular, a numerical
+// producer can disable colour-only parameter maps on an effect that inherits its input format.
+
+template<class Visit>
+static ERR visit_filter_inputs(const filter_step &Step, Visit AddInput)
+{
+   const auto effect = Step.Effect;
+   const auto &operation = Step.Operation;
+   switch (operation.Inputs) {
+      case filter_inputs::GENERATOR:
+         break;
+
+      case filter_inputs::DUAL:
+      case filter_inputs::SINGLE:
+         if (auto error = AddInput(effect->SourceType, effect->Input, filter_input_role::INPUT, 0,
+             { .Kind = operation.Primary, .ContributesRegion = operation.InputRegion,
+               .Optional = operation.PrimaryOptional, .NativeOnly = operation.PrimaryNativeOnly });
+             error != ERR::Okay) {
+            return error;
+         }
+
+         if (operation.Inputs IS filter_inputs::DUAL) {
+            if (auto error = AddInput(effect->MixType, effect->Mix, filter_input_role::MIX, 0,
+                { .Kind = operation.Secondary, .Optional = operation.SecondaryOptional }); error != ERR::Okay) {
+               return error;
+            }
+         }
+         break;
+
+      case filter_inputs::MERGE: {
+         const size_t count = mergefx_layer_count(effect);
+         for (size_t j = 0; j < count; j++) {
+            VSF source;
+            objFilterEffect *producer;
+            mergefx_layer_input(effect, j, source, producer);
+            if (auto error = AddInput(source, producer, filter_input_role::MERGE, j); error != ERR::Okay) {
+               return error;
+            }
+         }
+         break;
+      }
+
+      case filter_inputs::SCATTER: {
+         // Dormant entries are planned as unset inputs, so that they consume no bindings or surfaces.
+         const size_t count = scatterfx_particle_count(effect);
+         for (size_t j = 0; j < count; j++) {
+            VSF source;
+            objFilterEffect *producer;
+            filter_input_contract contract;
+            scatterfx_particle_input(effect, j, source, producer, contract);
+            if (auto error = AddInput(source, producer, filter_input_role::PARTICLE, j, contract);
+                error != ERR::Okay) return error;
+         }
+         break;
+      }
+   }
+
+   if (auto extension = effect->FilterExtension; extension) {
+      for (const auto &binding : planned_filter_params(effect, Step.Format)) {
+         const auto id = binding.Desc->ParamID;
+         auto contract = filter_param_contract(binding);
+         if (extension->ParamSampling) extension->ParamSampling(effect, id, contract.Sampling);
+
+         if (auto error = AddInput(binding.Source, binding.Reference, filter_input_role::PARAMETER, id, contract);
+             error != ERR::Okay) return error;
+      }
+
+      // Curve parameter maps precede the named inputs, which planned_named_input() expects at the end.
+
+      for (const auto &slot : extension->Curves) {
+         const auto curve = filter_effect_curve(effect, slot.CurveSlotID);
+         if (not curve) continue;
+         for (size_t map = 0; map < curve->MapBindings.size(); map++) {
+            const auto &binding = curve->MapBindings[map].Binding;
+            if (auto error = AddInput(binding.Source, binding.Reference, filter_input_role::CURVE_PARAM,
+                encode_curve_input(slot.CurveSlotID, map), filter_param_contract(binding)); error != ERR::Okay) {
+               return error;
+            }
+         }
+      }
+
+      for (size_t slot = 0; slot < extension->Inputs.size(); slot++) {
+         const auto &input = extension->Inputs[slot];
+         const bool active = (not extension->Active) or extension->Active(effect, slot);
+         auto contract = input.Contract;
+         if (not active) contract.Optional = true;
+         if (auto error = AddInput(active ? input.Source : VSF::NONE, active ? input.Reference : nullptr,
+             filter_input_role::NAMED, slot, contract); error != ERR::Okay) return error;
+      }
+   }
+
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Mark the requested producer and its ancestors before validating the graph.  Following references in either
+// direction leaves invalid ordering and cycles for the usual binding checks and diagnostics.
+
+static ERR select_map_steps(filter_plan &Plan, const filter_positions &Positions, size_t Source,
+   std::vector<bool> &Selected, bool Scene)
+{
+   Selected.resize(Plan.Steps.size());
+   std::vector<size_t> pending { Source };
+   Selected[Source] = true;
+   bool reads_client = false;
+   auto select = [&](VSF Type, objFilterEffect *Reference, filter_input_role, size_t,
+                     const filter_input_contract & = {}) -> ERR {
+      if (Type IS VSF::REFERENCE) {
+         const auto pos = Positions.find(Reference);
+         if ((pos != Positions.end()) and (not Selected[pos->second])) {
+            Selected[pos->second] = true;
+            pending.push_back(pos->second);
+         }
+      }
+      else if (is_client_source(Type)) reads_client = true;
+      return ERR::Okay;
+   };
+
+   while (not pending.empty()) {
+      const auto &step = Plan.Steps[pending.back()];
+      pending.pop_back();
+      if (not step.Effect) return ERR::InvalidState;
+      if (auto error = visit_filter_inputs(step, select); error != ERR::Okay) return error;
+   }
+
+   // SourceGraphic and SourceAlpha share one capture at the highest reader density.  A pruned reader can
+   // still determine that density, even when it follows the selected producer in the authored graph.
+
+   if (Scene and reads_client) {
+      auto &scale = Plan.SourceCapture.Scale;
+      for (size_t i = 0; i < Plan.Steps.size(); ++i) {
+         const auto &step = Plan.Steps[i];
+         if (Selected[i] or (not step.Effect) or (step.Scale <= scale)) continue;
+         auto measure = [&](VSF Type, objFilterEffect *, filter_input_role, size_t,
+                            const filter_input_contract & = {}) -> ERR {
+            if (is_client_source(Type)) scale = step.Scale;
+            return ERR::Okay;
+         };
+         if (auto error = visit_filter_inputs(step, measure); error != ERR::Okay) return error;
+      }
+      Plan.Scaled = scale > 1.0;
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Direct exports keep the original producer's cache identity.  Numerical and channel exports append one private
+// step on the composition grid.  Its identity is local to the filter and distinct from every authored effect.
+
+static ERR prepare_map_terminal(extVectorFilter *Filter, filter_plan &Plan, filter_map_bindings &Maps,
+   extFilterEffect *Lighting)
+{
+   auto source = Plan.Final;
+   const auto mode = Plan.MapMode;
+   const auto &map = Maps[mode];
+   if ((mode IS VFM::DIFFUSE) or ((mode IS VFM::NORMAL) and (not map.Derived))) {
+      if (source->Format != filter_surface_format::RGBA8) return ERR::NoSupport;
+      Plan.CacheNativeFinal = true;
+      if (mode IS VFM::NORMAL) {
+         const bool stored_up = Maps.NormalConvention IS NMC::Y_UP;
+         const bool export_up = gfx::NormalConvention(NMC::NIL) IS NMC::Y_UP;
+         Plan.MapOutput = (stored_up != export_up) ? NMC::Y_UP : NMC::Y_DOWN;
+      }
+      return ERR::Okay;
+   }
+
+   if (source->Format IS filter_surface_format::VECTOR_F32) return ERR::NoSupport;
+   const auto channel = (mode IS VFM::BUMP) ? MCH::ALPHA : map.Channel;
+   filter_operation operation = { .Inputs = filter_inputs::SINGLE, .Primary = filter_input_kind::SCALAR_MAP,
+      .LocalCoordinates = true };
+   if (map.Derived) {
+      Plan.Terminal = create_lighting_terminal(Filter, Lighting, mode);
+      operation = describe_lightingfx(Plan.Terminal.get());
+      if (mode IS VFM::NORMAL) operation.NormalOutput = gfx::NormalConvention(NMC::NIL);
+   }
+   else {
+      Plan.Terminal = std::make_shared<filter_terminal<extFilterEffect>>(Filter);
+      Plan.Terminal->EditRevision = uint64_t(channel);
+   }
+
+   auto &input = Plan.Inputs.emplace_back(VSF::REFERENCE, filter_input_role::INPUT, 0, source,
+      filter_input_contract { .Kind = filter_input_kind::SCALAR_MAP, .XChannel = map_channel(channel),
+         .Edge = operation.NormalMap ? Maps.NormalEdge : FEM::TRANSPARENT });
+   source->Consumers++;
+   auto terminal = Plan.Terminal.get();
+   Plan.Scaled |= terminal->ResolutionScale != 1.0;
+   Plan.Steps.push_back({ .Effect = terminal, .Operation = operation, .Inputs = { &input, 1 },
+      .Scale = terminal->ResolutionScale, .ScaleFilter = terminal->ScaleFilter });
+   Plan.Final = &Plan.Steps.back();
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Resolve formats in authored order, then select the dependencies of a requested map.  Validate and size only
+// the retained steps before binding their inputs and counting consumers.
 //
 // Scene composition requires an RGBA8 final result.  Set SceneOutput to false to permit a numerical final step, as
 // for an off-scene draw.
@@ -115,19 +325,94 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
 
    const auto &effects = Filter->Effects;
    if (effects.size() > MAX_FILTER_EFFECTS) return log.warning(ERR::ArrayFull);
-   filter_positions positions;
-   positions.reserve(effects.size());
-   Plan.Steps.reserve(effects.size());
-   size_t input_count = 0;
 
-   for (size_t i = 0; i < effects.size(); i++) {
+   // A map draw is a read of the surface.  It does not capture a replacement frame for FeedbackFX.
+
+   Plan.MapMode = Filter->OutputMode;
+   const bool exporting = Plan.MapMode != VFM::FINAL;
+   const bool scene = Filter->Render and Filter->Render->ClientVector;
+   size_t map_index = 0;
+   size_t limit = effects.size();
+   filter_map_bindings maps;
+   extFilterEffect *lighting = nullptr;
+   if (exporting) {
+      if (not filter_map_bindings::valid(Plan.MapMode)) return ERR::NoSupport;
+      maps = resolve_filter_maps(Filter, lighting);
+      const auto source = maps[Plan.MapMode].Effect;
+      const auto pos = std::ranges::find(effects, source);
+      if (pos IS effects.end()) return ERR::NoSupport;
+      map_index = size_t(pos - effects.begin());
+      if (not scene) limit = map_index + 1;
+   }
+
+   filter_positions positions;
+   positions.reserve(limit);
+   Plan.Steps.reserve(limit + exporting);
+
+   for (size_t i = 0; i < limit; i++) {
       auto effect = effects[i];
+      positions.emplace(effect, i);
       if ((effect->Filter != Filter) or (effect->Owner != Filter) or effect->collecting() or
           (not effect->initialised())) {
+         if (exporting) {
+            Plan.Steps.push_back({});
+            continue;
+         }
          log.warning("%s #%d is not an initialised, live child of filter #%d.", effect->className(), effect->UID,
             Filter->UID);
          return ERR::InvalidState;
       }
+
+      auto operation = describe_filter_operation(effect);
+      if (operation.NormalMap) {
+         // Intermediate maps feed lighting and displacement in image axes.  Only export uses the application setting.
+         if ((i + 1 < effects.size()) or exporting) operation.NormalOutput = NMC::Y_DOWN;
+         else if (operation.NormalOutput IS NMC::AUTO) operation.NormalOutput = gfx::NormalConvention(NMC::NIL);
+      }
+      const auto extension = effect->FilterExtension;
+      auto format = extension ? extension->Format : operation.Format;
+
+      if (operation.InputFormat) {
+         // A valid producer precedes its consumer, so its format is already known.  An invalid reference keeps the
+         // RGBA8 default.  Keep explicit format restrictions for the binding check below.
+
+         auto input_format = filter_surface_format::RGBA8;
+         if (effect->SourceType IS VSF::REFERENCE) {
+            if (auto producer = positions.find(effect->Input); (producer != positions.end()) and
+                (producer->second < i)) {
+               input_format = Plan.Steps[producer->second].Format;
+            }
+         }
+
+         if ((operation.Primary IS filter_input_kind::IMAGE) or
+             supports_filter_input(input_format, { .Kind = operation.Primary })) {
+            format = input_format;
+            operation.Primary = filter_input_kind_of(format);
+         }
+      }
+
+      Plan.Steps.push_back({ .Effect = effect, .Operation = operation, .Inputs = {}, .Format = format,
+         .Scale = effect->ResolutionScale, .ScaleFilter = effect->ScaleFilter });
+   }
+
+   std::vector<bool> selected;
+   if (exporting) {
+      if (auto error = select_map_steps(Plan, positions, map_index, selected, scene); error != ERR::Okay) return error;
+      positions.clear();
+   }
+
+   size_t retained = 0, input_count = 0;
+   for (size_t i = 0; i < limit; i++) {
+      if (exporting and (not selected[i])) continue;
+      const auto effect = effects[i];
+      if (exporting) {
+         positions.emplace(effect, retained);
+         if (retained != i) Plan.Steps[retained] = Plan.Steps[i];
+      }
+      const auto &step = Plan.Steps[retained++];
+      const auto &operation = step.Operation;
+      const auto format = step.Format;
+      const auto extension = effect->FilterExtension;
 
       // Effects without an SVG equivalent are rejected by strict scenes.
 
@@ -156,35 +441,6 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
          return ERR::InvalidState;
       }
 
-      positions.emplace(effect, i);
-      auto operation = describe_filter_operation(effect);
-      if (operation.NormalMap) {
-         // Intermediate maps feed lighting and displacement in image axes.  Only export uses the application setting.
-         if (next) operation.NormalOutput = NMC::Y_DOWN;
-         else if (operation.NormalOutput IS NMC::AUTO) operation.NormalOutput = gfx::NormalConvention(NMC::NIL);
-      }
-      const auto extension = effect->FilterExtension;
-      auto format = extension ? extension->Format : operation.Format;
-
-      if (operation.InputFormat) {
-         // A valid producer precedes its consumer, so its format is already known.  An invalid reference keeps the
-         // RGBA8 default.  Keep explicit format restrictions for the binding check below.
-
-         auto input_format = filter_surface_format::RGBA8;
-         if (effect->SourceType IS VSF::REFERENCE) {
-            if (auto producer = positions.find(effect->Input); (producer != positions.end()) and
-                (producer->second < i)) {
-               input_format = Plan.Steps[producer->second].Format;
-            }
-         }
-
-         if ((operation.Primary IS filter_input_kind::IMAGE) or
-             supports_filter_input(input_format, { .Kind = operation.Primary })) {
-            format = input_format;
-            operation.Primary = filter_input_kind_of(format);
-         }
-      }
-
       if ((effect->classID() IS CLASSID::TRANSFORMFX) and Filter->Scene and (Filter->Scene->Compliance != VSC::NONE) and
           ((format != filter_surface_format::RGBA8) or (not transformfx_svg_compatible(effect)))) {
          log.warning("%s #%d requires scene Compliance NONE for extended transforms.", effect->className(),
@@ -192,8 +448,6 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
          return ERR::NoSupport;
       }
 
-      Plan.Steps.push_back({ .Effect = effect, .Operation = operation, .Inputs = {}, .Format = format,
-         .Scale = effect->ResolutionScale, .ScaleFilter = effect->ScaleFilter });
       if ((format != filter_surface_format::RGBA8) and
           (CheckAction(effect, AC::Draw) != ERR::True)) {
          log.warning("Numerical filter effect #%d requires a Draw action.", effect->UID);
@@ -236,9 +490,15 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
       }
    }
 
-   Plan.Inputs.reserve(input_count);
+   Plan.Steps.resize(retained);
+   Plan.Inputs.reserve(input_count + exporting);
    Plan.Final = &Plan.Steps.back();
-   if (SceneOutput and (Plan.Final->Format != filter_surface_format::RGBA8)) {
+   if ((not exporting) and Filter->SurfaceMaps.Explicit) {
+      const auto &bindings = Filter->SurfaceMaps.Maps;
+      Plan.CacheNativeFinal = std::ranges::find(bindings, Plan.Final->Effect, &filter_map_binding::Effect) !=
+         bindings.end();
+   }
+   if (SceneOutput and (not exporting) and (Plan.Final->Format != filter_surface_format::RGBA8)) {
       log.warning("Final filter effect #%d produces a numerical result; an RGBA8 image is required.",
          Plan.Final->Effect->UID);
       return ERR::NoSupport;
@@ -250,7 +510,6 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
    for (size_t i = 0; i < Plan.Steps.size(); i++) {
       auto &step = Plan.Steps[i];
       auto effect = step.Effect;
-      const auto &operation = step.Operation;
       const size_t first = Plan.Inputs.size();
 
       auto add_input = [&](VSF Type, objFilterEffect *Reference, filter_input_role Role, size_t Slot = 0,
@@ -313,92 +572,11 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
          return ERR::Okay;
       };
 
-      switch (operation.Inputs) {
-         case filter_inputs::GENERATOR:
-            break;
-
-         case filter_inputs::DUAL:
-         case filter_inputs::SINGLE:
-            if (auto error = add_input(effect->SourceType, effect->Input, filter_input_role::INPUT, 0,
-                { .Kind = operation.Primary, .ContributesRegion = operation.InputRegion,
-                  .Optional = operation.PrimaryOptional, .NativeOnly = operation.PrimaryNativeOnly });
-                error != ERR::Okay) {
-               return error;
-            }
-
-            if (operation.Inputs IS filter_inputs::DUAL) {
-               if (auto error = add_input(effect->MixType, effect->Mix, filter_input_role::MIX, 0,
-                   { .Kind = operation.Secondary, .Optional = operation.SecondaryOptional }); error != ERR::Okay) {
-                  return error;
-               }
-            }
-            break;
-
-         case filter_inputs::MERGE: {
-            const size_t count = mergefx_layer_count(effect);
-            for (size_t j = 0; j < count; j++) {
-               VSF source;
-               objFilterEffect *producer;
-               mergefx_layer_input(effect, j, source, producer);
-               if (auto error = add_input(source, producer, filter_input_role::MERGE, j); error != ERR::Okay) {
-                  return error;
-               }
-            }
-            break;
-         }
-
-         case filter_inputs::SCATTER: {
-            // Dormant entries are planned as unset inputs, so that they consume no bindings or surfaces.
-            const size_t count = scatterfx_particle_count(effect);
-            for (size_t j = 0; j < count; j++) {
-               VSF source;
-               objFilterEffect *producer;
-               filter_input_contract contract;
-               scatterfx_particle_input(effect, j, source, producer, contract);
-               if (auto error = add_input(source, producer, filter_input_role::PARTICLE, j, contract);
-                   error != ERR::Okay) return error;
-            }
-            break;
-         }
-      }
-
-      if (auto extension = effect->FilterExtension; extension) {
-         for (const auto &binding : planned_filter_params(effect, step.Format)) {
-            const auto id = binding.Desc->ParamID;
-            auto contract = filter_param_contract(binding);
-            if (extension->ParamSampling) extension->ParamSampling(effect, id, contract.Sampling);
-
-            if (auto error = add_input(binding.Source, binding.Reference, filter_input_role::PARAMETER, id, contract);
-                error != ERR::Okay) return error;
-         }
-
-         // Curve parameter maps precede the named inputs, which planned_named_input() expects at the end.
-
-         for (const auto &slot : extension->Curves) {
-            const auto curve = filter_effect_curve(effect, slot.CurveSlotID);
-            if (not curve) continue;
-            for (size_t map = 0; map < curve->MapBindings.size(); map++) {
-               const auto &binding = curve->MapBindings[map].Binding;
-               if (auto error = add_input(binding.Source, binding.Reference, filter_input_role::CURVE_PARAM,
-                   encode_curve_input(slot.CurveSlotID, map), filter_param_contract(binding)); error != ERR::Okay) {
-                  return error;
-               }
-            }
-         }
-
-         for (size_t slot = 0; slot < extension->Inputs.size(); slot++) {
-            const auto &input = extension->Inputs[slot];
-            const bool active = (not extension->Active) or extension->Active(effect, slot);
-            auto contract = input.Contract;
-            if (not active) contract.Optional = true;
-            if (auto error = add_input(active ? input.Source : VSF::NONE, active ? input.Reference : nullptr,
-                filter_input_role::NAMED, slot, contract); error != ERR::Okay) return error;
-         }
-      }
-
+      if (auto error = visit_filter_inputs(step, add_input); error != ERR::Okay) return error;
       step.Inputs = std::span(Plan.Inputs).subspan(first);
    }
 
    if (forward_input) return diagnose_filter_order(Plan, forward_consumer, *forward_input);
+   if (exporting) return prepare_map_terminal(Filter, Plan, maps, lighting);
    return plan_feedback_captures(Plan, positions);
 }

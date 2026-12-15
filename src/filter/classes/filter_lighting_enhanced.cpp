@@ -992,6 +992,54 @@ static void roughness_row(const lit_surface &Surface, int Y, double Reference, f
 }
 
 //********************************************************************************************************************
+// Renders cavity and heightfield ambient occlusion directly to opaque greyscale without computing surface normals.
+
+void extLightingFX::render_export_ao(int StartY, int EndY, const lit_surface &Surface, int Width) const
+{
+   const uint8_t R = Target->ColourFormat->RedPos >> 3;
+   const uint8_t G = Target->ColourFormat->GreenPos >> 3;
+   const uint8_t B = Target->ColourFormat->BluePos >> 3;
+   const uint8_t A = Target->ColourFormat->AlphaPos >> 3;
+   const auto bpp = Target->BytesPerPixel;
+   auto dest_base = (uint8_t *)(Target->Data + (Target->Clip.Left * bpp) + (Target->Clip.Top * Target->LineWidth));
+
+   const int stride = Surface.stride;
+   const int pad = (stride - Width) / 2;
+   const float floor = float(CAVITY_FLOOR);
+   const float cavity = ((Features & LFX::CAVITY) != LFX::NIL) ? float(Cavity * Surface.curvature) : 0.0f;
+
+   for (int y = StartY; y < EndY; ++y) {
+      auto dptr = dest_base + std::ptrdiff_t(y) * Target->LineWidth;
+      const float *__restrict ao = Surface.heightfield_ao ?
+         (Surface.heightfield_ao + (std::ptrdiff_t(y) * Width)) : nullptr;
+      if (cavity != 0.0f) {
+         const float *__restrict h = Surface.curve + (std::ptrdiff_t(y + pad) * stride) + pad;
+         const float *__restrict up = h - stride;
+         const float *__restrict down = h + stride;
+         for (int x = 0; x < Width; ++x, dptr += bpp) {
+            const float laplacian = ((up[x - 1] + up[x + 1] + down[x - 1] + down[x + 1])
+               + 4.0f * (up[x] + down[x] + h[x - 1] + h[x + 1]) - 20.0f * h[x]) * (1.0f / 6.0f);
+            float vis = std::max(floor, 1.0f - (cavity * std::max(laplacian, 0.0f)));
+            if (ao) vis *= ao[x];
+            dptr[R] = dptr[G] = dptr[B] = uint8_t(std::clamp(vis, 0.0f, 1.0f) * 255.0f + 0.5f);
+            dptr[A] = 255;
+         }
+      }
+      else if (ao) {
+         for (int x = 0; x < Width; ++x, dptr += bpp) {
+            dptr[R] = dptr[G] = dptr[B] = uint8_t(std::clamp(ao[x], 0.0f, 1.0f) * 255.0f + 0.5f);
+            dptr[A] = 255;
+         }
+      }
+      else {
+         for (int x = 0; x < Width; ++x, dptr += bpp) {
+            dptr[R] = dptr[G] = dptr[B] = dptr[A] = 255;
+         }
+      }
+   }
+}
+
+//********************************************************************************************************************
 // Renders rows StartY to EndY from the padded height buffer.  Delta(x, y, height) returns the surface-to-light unit
 // vector and Tint(stl) returns the colour of the light arriving from that direction.  Falloff(x, y, height) returns
 // the attenuation of a ranged light, or exactly 1.  With several lights, the shading of each pixel is delegated to
@@ -1065,7 +1113,8 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
       else for (int x=0; x < span; ++x) Out[x] = Row[x + stride - 1] - Row[x - stride - 1];
    };
 
-   auto row_of = [&](const float *Base, int Y) { return Base + ((Y + LIGHT_PAD) * stride) + LIGHT_PAD; };
+   const int pad = (stride - Width) / 2;
+   auto row_of = [&](const float *Base, int Y) { return Base + ((Y + pad) * stride) + pad; };
 
    for (int i=0; i < 2; ++i) {
       row_dx(row_of(Surface.heights, first - 1 + i), hx[i + 1]);
@@ -1171,6 +1220,7 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
          for (int x=0; x < Width; ++x) indirect_row[x] = indirect[x] * ao[x];
          indirect = indirect_row;
       }
+
       const float *shadow = Surface.shadow ? Surface.shadow + (y * Width) : nullptr;
       const float *raised = Surface.raised ? Surface.raised + (y * Width) : nullptr;
       const uint8_t *albedo = ((Surface.albedo) and (y < Surface.albedo_height)) ?
@@ -1345,13 +1395,20 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    std::span<lit_light> Prepared, double SpotHeight, const map_height &NormalHeight, double UnitSize, int Width,
    int Height)
 {
-   const int stride = Width + (LIGHT_PAD * 2);
-   const int rows   = Height + (LIGHT_PAD * 2);
-   const size_t size = size_t(stride) * rows;
    const bool scalar = Source.Format IS filter_surface_format::SCALAR_F32;
    const bool wide = (not scalar) and ((Features & LFX::DEQUANTISE_WIDE) != LFX::NIL);
    const bool legacy = (not scalar) and ((Features & LFX::DEQUANTISE) != LFX::NIL);
    const bool dequantise = wide or legacy;
+
+   // Extend the periodic halo beyond the derivative stencil to cover the detail blur and terrace reconstruction.
+   const bool repeat = NormalEdge IS FEM::REPEAT;
+   const double detail_sigma = std::min(MAX_SIGMA, DETAIL_SIGMA * UnitSize);
+   const int halo = (boost_detail(detail_sigma) ? int(std::ceil(detail_sigma * 3.0)) : 0) +
+      (wide ? MAX_TERRACE : int(legacy));
+   const int pad = LIGHT_PAD + (repeat ? halo : 0);
+   const int stride = Width + (pad * 2);
+   const int rows = Height + (pad * 2);
+   const size_t size = size_t(stride) * rows;
    const bool combined = Type IS LT::COMBINED;
 
    // The diffuse and specular output functions expect each channel of the light in the range 0 - 1, and apply the
@@ -1479,13 +1536,54 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       pool.wait();
    };
 
-   // Load heights in alpha-level units, replicating the processing boundary into the padding.
+   // Only derived normal exports extend the height producer at its own edges.  A rotated or skewed producer
+   // leaves empty corners in its device bounds, so resolve those taps in the producer's coordinates.
+
+   const bool exporting = (Type IS LT::NORMAL) and (render.Plan.Terminal.get() IS this);
+   auto tile = Source.Valid;
+   std::optional<filter_tap_resolver> resolver;
+   if (exporting) {
+      const auto producer = active_filter_step(this)->Inputs.front().Producer;
+      tile = filter_input_region(this, Source, producer, NormalEdge);
+      if (not tile.valid()) return ERR::Okay;
+      if (filter_resolves_taps(render.Transform, NormalEdge)) {
+         auto domain = producer->Subregion;
+         domain.shrinking(render.FilterRegion);
+         if (not domain.valid()) return ERR::Okay;
+         resolver = filter_region_resolver(render.Transform, domain, origin.left - Source.OriginX,
+            origin.top - Source.OriginY, NormalEdge, Source.Format);
+      }
+   }
 
    for_rows(rows, [&](int Start, int End) {
       for (int py=Start; py < End; ++py) {
-         const int y = std::clamp(py - LIGHT_PAD, 0, Height - 1);
          float *dest = raw + py * stride;
-         float *interior = dest + LIGHT_PAD;
+         if (resolver) {
+            const int alpha = scalar ? 0 : (bitmap->ColourFormat->AlphaPos >> 3);
+            for (int px = 0; px < stride; ++px) {
+               int64_t x = scene_x - Source.OriginX + px - pad, y = scene_y - Source.OriginY + py - pad;
+               if (resolver->resolve(x, y, tile.left, tile.top, tile.right, tile.bottom) and
+                   (x >= tile.left) and (x < tile.right) and (y >= tile.top) and (y < tile.bottom)) {
+                  const auto row = Source.row(int(y));
+                  dest[px] = scalar ? 255.0f * filter_height_sample<true>(row, int(x), 0) : row[x * 4 + alpha];
+               }
+               else dest[px] = 0;
+            }
+            continue;
+         }
+         if (exporting) {
+            const int y = filter_edge_index(scene_y - Source.OriginY + py - pad, tile.top, tile.bottom, NormalEdge);
+            const auto row = Source.row(y);
+            const int alpha = scalar ? 0 : (bitmap->ColourFormat->AlphaPos >> 3);
+            for (int px = 0; px < stride; ++px) {
+               const int x = filter_edge_index(scene_x - Source.OriginX + px - pad, tile.left, tile.right, NormalEdge);
+               dest[px] = scalar ? 255.0f * filter_height_sample<true>(row, x, 0) : row[x * 4 + alpha];
+            }
+            continue;
+         }
+
+         const int y = std::clamp(py - pad, 0, Height - 1);
+         float *interior = dest + pad;
 
          if (scalar) load_lighting_height_row(Source, interior, scene_x, scene_y + y, Width);
          else {
@@ -1495,8 +1593,8 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
             for (int x=0; x < Width; ++x) interior[x] = src[x * bpp];
          }
 
-         std::fill_n(dest, LIGHT_PAD, interior[0]);
-         std::fill_n(interior + Width, LIGHT_PAD, interior[Width - 1]);
+         std::fill_n(dest, pad, interior[0]);
+         std::fill_n(interior + Width, pad, interior[Width - 1]);
       }
    });
 
@@ -1580,8 +1678,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    // blur's work space.
 
    float *detail = nullptr;
-   const double sigma = std::min(MAX_SIGMA, DETAIL_SIGMA * UnitSize);
-   const bool boost = boost_detail(sigma);
+   const bool boost = boost_detail(detail_sigma);
    const double curve_sigma = cavity_sigma(UnitSize);
    float *work = dequantise ? raw : nullptr;
 
@@ -1591,7 +1688,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
 
    if (boost) {
       if (auto error = get_filter_scratch(this, size, detail); error != ERR::Okay) return error;
-      detail_layer(heights, detail, work, stride, rows, sigma, for_rows);
+      detail_layer(heights, detail, work, stride, rows, detail_sigma, for_rows);
    }
 
    // Heights for measuring curvature, blurred to the scale of the kernel unit if it covers more than a pixel.
@@ -1612,7 +1709,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    // their own slope does not block.  The raised light is unshadowed within 1 degree of overhead.
 
    const bool shadows = ((Features & LFX::SHADOWS) != LFX::NIL) and (SpotHeight > 0);
-   const float *surface_heights = heights + (LIGHT_PAD * stride) + LIGHT_PAD;
+   const float *surface_heights = heights + (pad * stride) + pad;
    float *ao = nullptr;
    const double radius = ao_radius();
    if ((radius > 1.0) and (SpotHeight > 0) and (has_ambient() or MatcapEnv)) {
@@ -1751,7 +1848,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
          for_rows(Height, [&](int Start, int End) {
             double result = std::numeric_limits<double>::infinity();
             for (int y=std::max(Start, y0); y < std::min(End, y1); ++y) {
-               const float *h = heights + ((y + LIGHT_PAD) * stride) + LIGHT_PAD;
+               const float *h = heights + ((y + pad) * stride) + pad;
                const double dy = lt.y - y;
                for (int x=x0; x < x1; ++x) {
                   const double dx = lt.x - x;
@@ -1793,6 +1890,11 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       surface.albedo_width  = std::max(0, mix->Clip.Right - mix->Clip.Left);
       surface.albedo_height = std::max(0, mix->Clip.Bottom - mix->Clip.Top);
       surface.albedo_premul = Albedo->Alpha IS filter_alpha::PREMULTIPLIED;
+   }
+
+   if (ExportAO) {
+      for_rows(Height, [&](int Start, int End) { render_export_ao(Start, End, surface, Width); });
+      return ERR::Okay;
    }
 
    const size_t chunk_floats = size_t(Width + 2) * LIGHT_ROW_BUFFERS;

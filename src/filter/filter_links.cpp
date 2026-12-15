@@ -142,6 +142,9 @@ void unlink_filter_effect(extFilterEffect *Effect)
 
    release_feedbackfx_state(Effect);
    std::erase(filter->Effects, Effect);
+   for (auto &map : filter->SurfaceMaps.Maps) {
+      if (map.Effect IS Effect) map = {};
+   }
    for (auto consumer : filter->Effects) clear_filter_references(consumer, Effect);
    std::erase_if(filter->ParamMaps, [&](const filter_param_binding &Binding) {
       if (Binding.Consumer IS Effect) return true;

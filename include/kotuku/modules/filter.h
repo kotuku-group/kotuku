@@ -53,6 +53,22 @@ class objWeaveFX;
 class objFilterCurve;
 class objVectorFilter;
 
+// Surface maps available from a VectorFilter.
+
+enum class VFM : uint32_t {
+   NIL = 0,
+   FINAL = 0x00000000,
+   DIFFUSE = 0x00000001,
+   BUMP = 0x00000002,
+   NORMAL = 0x00000004,
+   AO = 0x00000008,
+   ROUGHNESS = 0x00000010,
+   METALLIC = 0x00000020,
+   REFLECTIVITY = 0x00000040,
+};
+
+DEFINE_ENUM_FLAG_OPERATORS(VFM)
+
 // Light source identifiers.
 
 enum class LS : int {
@@ -8792,6 +8808,7 @@ namespace vf {
 struct RenderTo { objBitmap *Target; objBitmap *Source; static const AC id = AC(-1); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
 struct Evaluate { int Width; int Height; objBitmap *Source; std::span<float> Samples; static const AC id = AC(-2); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
 struct ExtractPaths { int Width; int Height; objBitmap *Source; objVector *Target; std::span<const double> Levels; double Tolerance; double Smoothness; static const AC id = AC(-3); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+struct BindMap { VFM Map; objFilterEffect *Effect; MCH Channel; static const AC id = AC(-4); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
 
 } // namespace
 
@@ -8840,6 +8857,10 @@ class objVectorFilter : public Object {
    inline ERR extractPaths(int Width, int Height, objBitmap * Source, objVector * Target, std::span<const double> Levels, double Tolerance, double Smoothness) noexcept {
       struct vf::ExtractPaths args = { Width, Height, Source, Target, Levels, Tolerance, Smoothness };
       return Action(AC(-3), this, &args);
+   }
+   inline ERR bindMap(VFM Map, objFilterEffect * Effect, MCH Channel) noexcept {
+      struct vf::BindMap args = { Map, Effect, Channel };
+      return Action(AC(-4), this, &args);
    }
 
    // Customised field getting
@@ -8904,8 +8925,28 @@ class objVectorFilter : public Object {
       return ERR::Okay;
    }
 
+   inline ERR getAvailableMaps(VFM &Value) noexcept {
+      auto field = &this->Class->Dictionary[0];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getNormalEdge(FEM &Value) noexcept {
+      auto field = &this->Class->Dictionary[17];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getNormalScale(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[3];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getOutputMode(VFM &Value) noexcept {
+      auto field = &this->Class->Dictionary[11];
+      return field->GetValue(this, &Value);
+   }
+
    inline ERR getEffectXML(std::string &Value) noexcept {
-      auto field = &this->Class->Dictionary[15];
+      auto field = &this->Class->Dictionary[19];
       return field->GetValue(this, &Value);
    }
 
@@ -8913,32 +8954,32 @@ class objVectorFilter : public Object {
    // Customised field setting
 
    inline ERR setX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[7];
+      auto field = &this->Class->Dictionary[9];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setY(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[4];
+      auto field = &this->Class->Dictionary[6];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setWidth(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[13];
+      auto field = &this->Class->Dictionary[16];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setHeight(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[17];
+      auto field = &this->Class->Dictionary[21];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setOpacity(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[8];
+      auto field = &this->Class->Dictionary[10];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setInherit(objVectorFilter * Value) noexcept {
-      auto field = &this->Class->Dictionary[14];
+      auto field = &this->Class->Dictionary[18];
       return field->WriteValue(this, field, 0x08000301, Value);
    }
 
@@ -8955,22 +8996,37 @@ class objVectorFilter : public Object {
    }
 
    inline ERR setUnits(const VUNIT Value) noexcept {
-      auto field = &this->Class->Dictionary[2];
+      auto field = &this->Class->Dictionary[4];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setPrimitiveUnits(const VUNIT Value) noexcept {
-      auto field = &this->Class->Dictionary[11];
+      auto field = &this->Class->Dictionary[14];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setColourSpace(const VCS Value) noexcept {
-      auto field = &this->Class->Dictionary[9];
+      auto field = &this->Class->Dictionary[12];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setAspectRatio(const VFA Value) noexcept {
-      auto field = &this->Class->Dictionary[6];
+      auto field = &this->Class->Dictionary[8];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setNormalEdge(const FEM Value) noexcept {
+      auto field = &this->Class->Dictionary[17];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setNormalScale(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[3];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setOutputMode(const VFM Value) noexcept {
+      auto field = &this->Class->Dictionary[11];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
