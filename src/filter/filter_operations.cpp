@@ -111,6 +111,7 @@ bool supports_filter_input(filter_surface_format Format, const filter_input_cont
 {
    using enum filter_input_kind;
    using enum filter_surface_format;
+
    switch (Contract.Kind) {
       case IMAGE: return Format IS RGBA8;
       case SCALAR_MAP: return (Format IS SCALAR_F32) or ((not Contract.NativeOnly) and (Format IS RGBA8));
@@ -131,19 +132,29 @@ static ERR validate_producer_format(const std::vector<extFilterEffect *> &Effect
    for (auto pos = Start; pos != Effects.begin();) {
       const auto producer = *--pos;
       if (producer != Reference) continue;
+
       const auto operation = describe_filter_operation(producer);
+
       if (not operation.InputFormat) {
          const auto format = producer->FilterExtension ? producer->FilterExtension->Format : operation.Format;
          return supports_filter_input(format, Contract) ? ERR::Okay : ERR::NoSupport;
       }
+
       if (producer->SourceType != VSF::REFERENCE) {
+         // As in prepare_filter_plan(), a native FeedbackFX without a seed defaults to an RGBA8 image.
+         if ((producer->SourceType IS VSF::NONE) and operation.PrimaryOptional) {
+            return supports_filter_input(filter_surface_format::RGBA8, Contract) ? ERR::Okay : ERR::NoSupport;
+         }
+
          if ((producer->SourceType < VSF::GRAPHIC) or (producer->SourceType > VSF::BKGD_ALPHA)) {
             return ERR::NoSupport;
          }
+
          return supports_filter_input(filter_surface_format::RGBA8, Contract) ? ERR::Okay : ERR::NoSupport;
       }
       Reference = producer->Input;
    }
+
    return ERR::InvalidValue;
 }
 

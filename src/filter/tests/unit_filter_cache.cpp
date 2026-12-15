@@ -1,5 +1,6 @@
 #include "filter_cache.h"
 #include "unit_filter_check.h"
+#include "unit_filter_scene.h"
 
 #include <array>
 #include <cstring>
@@ -261,6 +262,21 @@ bool test_lru_cache_operations(kt::Log &Log)
       "Moved surface must be present on free list");
    delete_free_list(free_list);
 
+   // evict_superseded() distinguishes private map terminals that share the filter's UID
+   const auto k_d = filter_cache_key::nonce(105);
+   auto *m_bump = cache.insert(k_a, 70, clip, make_test_surface(400), view, 0, nullptr, VFM::BUMP);
+   auto *m_norm = cache.insert(k_b, 70, clip, make_test_surface(400), view, 0, nullptr, VFM::NORMAL);
+   CHECK(m_bump and m_norm, "Insert terminal map entries");
+   CHECK(cache.evict_superseded(k_c, 70, filter_surface_format::RGBA8, clip, free_list, VFM::AO) IS 0,
+      "A new terminal map mode must not evict other map modes");
+   CHECK(cache.evict_superseded(k_d, 70, filter_surface_format::RGBA8, clip, free_list, VFM::NORMAL) IS 400,
+      "An updated terminal map must recycle only the superseded entry of the same mode");
+   delete_free_list(free_list);
+   CHECK(cache.find(k_a, 70, filter_surface_format::RGBA8, clip) IS m_bump,
+      "Unrelated map modes must remain resident");
+   cache.unpin(m_bump);
+   cache.clear();
+
    // evict_effect() evicts only unpinned entries matching EffectUID
    auto *e1 = cache.insert(k_a, 50, clip, make_test_surface(512), view, 0);
    auto *e2 = cache.insert(k_b, 50, clip, make_test_surface(768), view, 1); // Pinned
@@ -384,13 +400,58 @@ bool test_surface_view_hashing(kt::Log &Log)
    return true;
 }
 
+//********************************************************************************************************************
+// Select a non-contiguous branch.  Its input must survive pruning, and the authored graph and its cache must
+// remain intact across map requests, including a failed selection.
+
+bool test_surface_map_plan(kt::Log &Log)
+{
+   lookup_tests::lookup_scene scene;
+   CHECK(scene.ready(), "Create surface map fixture");
+   auto filter = scene.Filter;
+   auto source = objFloodFX::create::local(scene.owner());
+   auto unused = objFloodFX::create::local(scene.owner());
+   auto paint = objTransformFX::create::local(scene.owner());
+   auto post = objTransformFX::create::local(scene.owner());
+   CHECK(source and unused and paint and post, "Create two branches and a post effect");
+   CHECK(paint->setInput(source) IS ERR::Okay, "Bypass the second branch");
+   CHECK(filter->bindMap(VFM::DIFFUSE, paint, MCH::RED) IS ERR::Okay, "Bind intermediate albedo");
+   CHECK(filter->bindMap(VFM::BUMP, source, MCH::ALPHA) IS ERR::Okay, "Bind height");
+   CHECK(filter->renderTo(scene.Bitmap.get(), nullptr) IS ERR::Okay, "Draw FINAL");
+   const auto revision = filter->GraphRevision.load();
+   const auto bytes = filter->StepCache->bytes();
+   CHECK(bytes > 0, "The cold draw must cache results");
+
+   CHECK(filter->setOutputMode(VFM::DIFFUSE) IS ERR::Okay, "Select diffuse");
+   CHECK(filter->setOutputMode(VFM::DIFFUSE | VFM::BUMP) IS ERR::NoSupport, "Reject combined selections");
+   CHECK((filter->OutputMode IS VFM::DIFFUSE) and (filter->StepCache->bytes() IS bytes),
+      "A failed selection preserves the previous mode and cache");
+   filter_plan plan;
+   CHECK(prepare_filter_plan(filter, plan) IS ERR::Okay, "Plan diffuse");
+   CHECK((plan.Steps.size() IS 2) and (plan.Final->Effect IS (objFilterEffect *)paint) and
+      (plan.Final->Inputs.front().Producer IS &plan.Steps.front()) and (plan.Steps.front().Consumers IS 1),
+      "Keep only the selected branch and remap its inputs");
+
+   for (auto mode : { VFM::DIFFUSE, VFM::BUMP, VFM::NORMAL, VFM::FINAL }) {
+      CHECK(filter->setOutputMode(mode) IS ERR::Okay, "Select map %u", unsigned(mode));
+      CHECK(filter->renderTo(scene.Bitmap.get(), nullptr) IS ERR::Okay, "Render map %u", unsigned(mode));
+      CHECK(filter->GraphRevision IS revision, "Export must preserve graph revision");
+      for (auto effect : filter->Effects) CHECK(effect->TestDrawCount IS 1, "Effect #%d redrew", effect->UID);
+      CHECK(filter->StepCache->evictions() IS 0, "Switching map modes must not evict sibling map terminals");
+   }
+
+   FreeResource(paint);
+   CHECK(available_filter_maps(filter) IS (VFM::BUMP | VFM::NORMAL), "Unlinking removes explicit references");
+   return true;
+}
+
 } // namespace
 
 void filter_cache_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterCacheTests");
    for (auto test : { test_hasher_canonicalisation, test_step_key_sensitivity, test_normal_output_key,
-         test_lru_cache_operations, test_surface_view_hashing }) {
+         test_lru_cache_operations, test_surface_view_hashing, test_surface_map_plan }) {
       ++Total;
       if (test(log)) ++Passed;
    }

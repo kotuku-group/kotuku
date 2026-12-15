@@ -11,7 +11,8 @@ static ERR get_source_graphic(extVectorFilter *, filter_surface_view &);
 static ERR read_standard_source(extVectorFilter *Self, VSF Type, filter_surface_view &Output)
 {
    auto &render = *Self->Render;
-   step_render_frame frame(render, is_client_source(Type) ? render.Plan.SourceCaptureStep : nullptr);
+   const auto &capture = render.Plan.SourceCapture;
+   step_render_frame frame(render, (is_client_source(Type) and (capture.Scale > 1.0)) ? &capture : nullptr);
    if (frame.Error != ERR::Okay) return frame.Error;
    if (Type IS VSF::GRAPHIC) return get_source_graphic(Self, Output);
 
@@ -144,6 +145,75 @@ ERR adapt_filter_surface(extVectorFilter *Self, const filter_surface_view &Sourc
 }
 
 //********************************************************************************************************************
+// Extend the height on its native grid before filtering it onto the normal grid.  Otherwise transparent pixels
+// outside the primitive lower the boundary heights before LightingFX can apply its derivative edge mode.
+// A rectangular clamp only needs a cropped view.  For periodic or transformed edges, fill the kernel's halo
+// in temporary storage so the cached producer stays untouched.
+
+static ERR prepare_normal_height(extVectorFilter *Filter, const filter_step &Producer, VSM Method, FEM Edge,
+   filter_surface_view &Source, filter_surface *&Padding)
+{
+   auto &render = *Filter->Render;
+   const double scale = render.Scale;
+   step_render_frame frame(render, &Producer);
+   if (frame.Error != ERR::Okay) return frame.Error;
+
+   auto domain = Producer.Subregion;
+   domain.shrinking(render.FilterRegion);
+   const auto tile = filter_producer_region(render.Transform, domain, Source.Valid);
+   if (not tile.valid()) return ERR::Okay;
+
+   const bool transformed = filter_resolves_taps(render.Transform, Edge);
+   const int halo = filter_resample::resample_halo(Source.Scale, scale, Method);
+   const int pad = (transformed or (Edge IS FEM::REPEAT)) ? halo : 0;
+   const int left = tile.left - pad, top = tile.top - pad;
+   const int width = tile.width() + 2 * pad, height = tile.height() + 2 * pad;
+   if ((int64_t(Source.OriginX) + left < std::numeric_limits<int>::min()) or
+       (int64_t(Source.OriginY) + top < std::numeric_limits<int>::min())) return ERR::OutOfRange;
+
+   if (transformed or pad) {
+      size_t bytes;
+      int stride;
+      if (auto error = filter_surface_size(width, height, 4, bytes, stride); error != ERR::Okay) return error;
+      if (auto error = acquire_filter_surface(Filter, bytes, Padding); error != ERR::Okay) return error;
+
+      const auto resolver = filter_region_resolver(render.Transform, domain, 0, 0, Edge, Source.Format);
+      filter_rows(width, 0, height, [&](int Start, int End) {
+         for (int y = Start; y < End; ++y) {
+            auto dest = Padding->Data.get() + std::ptrdiff_t(y) * stride;
+            if (not transformed) {
+               const auto row = Source.row(filter_edge_index(y + top, tile.top, tile.bottom, Edge));
+               for (int x = 0; x < width; ++x) {
+                  const int sx = filter_edge_index(x + left, tile.left, tile.right, Edge);
+                  std::memcpy(dest + x * 4, row + sx * 4, 4);
+               }
+               continue;
+            }
+
+            for (int x = 0; x < width; ++x) {
+               int64_t sx = x + left, sy = y + top;
+               if (resolver.resolve(sx, sy, tile.left, tile.top, tile.right, tile.bottom) and
+                   (sx >= tile.left) and (sx < tile.right) and (sy >= tile.top) and (sy < tile.bottom)) {
+                  std::memcpy(dest + x * 4, Source.row(int(sy)) + sx * 4, 4);
+               }
+               else std::memset(dest + x * 4, 0, 4);
+            }
+         }
+      });
+      Source.Data = Padding->Data.get();
+      Source.Stride = stride;
+   }
+   else Source.Data = Source.row(top) + left * 4;
+
+   Source.OriginX += left;
+   Source.OriginY += top;
+   Source.Width = width;
+   Source.Height = height;
+   Source.Valid = { 0, 0, width, height };
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Resolves an input binding to a surface view.  References return the producer's result, and standard sources are
 // populated lazily and shared by their readers until their last planned use.  Returns ERR::Continue for an unset
 // optional input.
@@ -182,6 +252,21 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
 
    const auto colour_space = effect_colour_space(Effect);
    const auto method = filter_input_scale_method(render.Plan, *step, Input);
+   // The private normal terminal is the final reader.  Its edge extension is specific to this input.
+
+   if ((Effect IS render.Plan.Terminal.get()) and step->Operation.NormalMap) {
+      auto source = Output;
+      filter_surface *padding = nullptr, *surface = nullptr;
+      auto release = kt::Defer([&]() { release_filter_surface(filter, padding); });
+      if (auto error = prepare_normal_height(filter, *Input.Producer, method, Input.Contract.Edge, source, padding);
+          error != ERR::Okay) return error;
+      if (auto error = adapt_filter_surface(filter, source, method, colour_space, surface, Output);
+          error != ERR::Okay) return error;
+      surface->Next = render.WorkingSurfaces;
+      render.WorkingSurfaces = surface;
+      return ERR::Okay;
+   }
+
    auto &adapted = render.AdaptedInputs;
    for (const auto &entry : adapted) {
       if ((entry.Data IS Output.Data) and (entry.Format IS Output.Format) and (entry.ColourSpace IS colour_space) and

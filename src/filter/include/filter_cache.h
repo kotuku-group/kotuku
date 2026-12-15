@@ -118,6 +118,7 @@ struct filter_cache_entry {
    filter_cache_key Key = {};
    OBJECTID EffectUID = 0;            // For targeted eviction on effect removal
    filter_surface_format Format = filter_surface_format::RGBA8;
+   VFM MapMode = VFM::FINAL;          // Distinguishes private map terminals that share the filter's UID
    TClipRectangle<int> VectorClip = { 0 };
    filter_surface *Surface = nullptr; // Owned by the cache while resident
    filter_surface_view View = {};     // Valid, OriginX/Y, Format, NormalMap, Encoding, Alpha
@@ -146,7 +147,7 @@ class filter_step_cache {
    // MAX_CACHED_STEP_BYTES, allocation fails, or a pinned entry already occupies Key.
    filter_cache_entry * insert(const filter_cache_key &Key, OBJECTID EffectUID, const TClipRectangle<int> &VectorClip,
       filter_surface *Surface, const filter_surface_view &View, size_t InitialPins = 0,
-      filter_surface **EvictedFreeList = nullptr) noexcept;
+      filter_surface **EvictedFreeList = nullptr, VFM MapMode = VFM::FINAL) noexcept;
 
    void unpin(filter_cache_entry *Entry) noexcept {
       if (Entry and (Entry->PinCount > 0)) Entry->PinCount--;
@@ -155,10 +156,10 @@ class filter_step_cache {
    // Evicts unpinned LRU entries until at least TargetBytes have been moved onto FreeList.  Returns bytes moved.
    size_t evict_to_free_list(size_t TargetBytes, filter_surface *&FreeList) noexcept;
 
-   // Recycles unpinned entries of EffectUID that share Format and VectorClip but not Key onto FreeList.  Such entries
-   // hold superseded results, for instance the output of an effect before its latest edit.  Returns bytes moved.
+   // Recycles unpinned entries of EffectUID that share Format, MapMode and VectorClip but not Key onto FreeList.
+   // Such entries hold superseded results, for instance an effect's output before its latest edit.  Returns bytes moved.
    size_t evict_superseded(const filter_cache_key &Key, OBJECTID EffectUID, filter_surface_format Format,
-      const TClipRectangle<int> &VectorClip, filter_surface *&FreeList) noexcept;
+      const TClipRectangle<int> &VectorClip, filter_surface *&FreeList, VFM MapMode = VFM::FINAL) noexcept;
 
    // Evicts all unpinned entries belonging to EffectUID.  If FreeList is non-null, surfaces are recycled onto it;
    // otherwise they are deleted and their byte total is added to *DeletedBytes (if non-null).  Returns bytes evicted.

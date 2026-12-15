@@ -368,57 +368,31 @@ end
    painter = struct.new('VectorPainter')
 
    if input_file and #all_output is 1 then
-      -- In this mode the entire file will be loaded into memory and scanned for colour strings,
-      -- which will be converted to the new colour type specified by 'output'
-
-      fl = obj.new('file', { path=input_file })
-      buffer = string.alloc(fl.size)
-      fl.free()
-
-      err, result = mSys.ReadFileToBuffer(input_file, buffer)
-
-      rx_hex = r'#[a-fA-F0-9]{6,8}'
-      rx_rgb = r[[rgb\(.+?\)]]
-
-      out = ''
-      index = 0
-      convert = nil
-
-      if all_output[0] is 'oklch' then
-         convert = function(RGB)
-            oklab = RGB.toOKLCH(RGB)
-            return tostring(oklab)
-         end
-      else
+      if all_output[0] != 'oklch' then
          raise 'Provided output type is not supported.'
       end
 
-      for start, stop in rx_hex.findAll(buffer) do
-         segment = buffer.sub(index, start)
+      -- Skip SVG references such as url(#abc) and href="#abcdef" even when the ID looks like a colour.
+      references = [=[\burl\([^\)]*\)|\bhref\s*=\s*["'][^"']*["']]=]
+      colours = [[#(?:[a-f0-9]{8}|[a-f0-9]{6}|[a-f0-9]{3})(?![\w\-])|\brgba?\([^\(\)]*\)]]
+      rx = regex.new(references .. '|(' .. colours .. ')', regex.ICASE)
 
-         col = buffer.sub(start, stop)
-         err = mVec.ReadPainter(nil, col, painter)
-         nrgb = painter.colour -- Normalised RGB
-         out ..= segment .. convert(gui.nrgb(nrgb.red, nrgb.green, nrgb.blue, nrgb.alpha))
-         index = stop
-      end
-      out ..= buffer.sub(index)
-
-      buffer = out
-      out = ''
+      buffer = io.readAll(input_file)
+      out = array<str>
       index = 0
-      for start, stop in rx_rgb.findAll(buffer) do
-         segment = buffer.sub(index, start)
+      for start, stop, captures in rx.findAll(buffer) do
+         if not captures[0]?? then continue end
+         if mVec.ReadPainter(nil, captures[0], painter) != ERR_Okay then continue end
 
-         col = buffer.sub(start, stop)
-         err = mVec.ReadPainter(nil, col, painter)
-         nrgb = painter.colour -- Normalised RGB
-         out ..= segment .. convert(gui.nrgb(nrgb.red, nrgb.green, nrgb.blue, nrgb.alpha))
+         nrgb = painter.colour
+         rgb = gui.nrgb(nrgb.red, nrgb.green, nrgb.blue, nrgb.alpha)
+         rgb.colourspace = all_output[0]
+         out.push(buffer.sub(index, start))
+         out.push(tostring(rgb))
          index = stop
       end
-      out ..= buffer.sub(index)
-
-      print(out)
+      out.push(buffer.sub(index))
+      io.write(out.concat())
    elseif colour then
       err = mVec.ReadPainter(nil, colour, painter)
       assert(err is ERR_Okay, f'Failed to parse provided colour: {colour}')
