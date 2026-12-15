@@ -32,9 +32,18 @@
 #include "ankerl/unordered_dense.h"
 #endif
 
-#define CORE_BUILD_DATE 20261214
+#define CORE_BUILD_DATE 20261215
 class objObject;
 class objMetaClass;
+
+// Green channel conventions for normal maps.
+
+enum class NMC : int {
+   NIL = 0,
+   AUTO = 0,
+   Y_DOWN = 1,
+   Y_UP = 2,
+};
 
 // Predefined cursor styles
 

@@ -989,7 +989,7 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
             else if (local IS "detail") set_light_number("detail", val, &objLightingFX::setDetail);
             else if (local IS "penumbra") set_light_number("penumbra", val, &objLightingFX::setPenumbra);
             else if (local IS "normalConvention") {
-               if (auto convention = read_normal_convention(val, false)) fx->setNormalConvention(*convention);
+               if (auto convention = read_normal_convention(val, normal_map)) fx->setNormalConvention(*convention);
                else log.warning("Invalid normalConvention '%s' on %s.", val.c_str(), Tag.name());
             }
             else if (local IS "normalStrength") {

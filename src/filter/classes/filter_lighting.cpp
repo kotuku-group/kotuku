@@ -127,9 +127,9 @@ or `xvg:param` children.  Each map is sampled at the shaded pixel.  #RoughnessMa
 
 The `NORMAL` type writes the enhanced pipeline's per-pixel unit normals before lighting.  It takes the normals
 from #NormalMap where available and derives them from the height elsewhere.  Red, green and blue store the X, Y and Z
-components in image axes,
-with each encoded as the nearest byte to <code>128 + 127 * component</code>.  The result is opaque within the
-primitive subregion.  Flat areas produce RGB (128, 128, 255).
+components in image axes, each encoded as the nearest byte to <code>128 + 127 * component</code>.  The result is
+opaque within the primitive subregion.  Flat areas produce RGB (128, 128, 255) in the default convention.
+For a final normal map, #NormalConvention can reverse green to <code>255 - green</code> for Y-up export.
 
 Use this result as the Mix input of @DisplacementFX with red for X and green for Y, and use the image to bend as
 its primary input.  Match #Scale, #UnitX, #UnitY and the slope features on both lighting effects to align
@@ -576,7 +576,7 @@ class extLightingFX : public extFilterEffect {
       return (&self->MapInputs[Slot] != &self->MatcapEffect) or (self->Type IS LT::COMBINED);
    }
 
-   NMC    NormalConvention = NMC::Y_DOWN; // Axis convention of NormalMap's green channel
+   NMC    NormalConvention = NMC::AUTO;   // Unset inputs use image axes, final normal output follows Display
    double NormalStrength = 1.0;           // Multiplies the X and Y components of NormalMap before normalisation
    MCH    OcclusionChannel = MCH::RED;    // Channel of OcclusionMap that supplies the occlusion
    double OcclusionStrength = 1.0;        // Blends the occlusion from none (0) to as supplied (1)
@@ -2837,15 +2837,18 @@ static ERR LIGHTINGFX_SET_NormalMap(extLightingFX *Self, objFilterEffect *Value)
 /*********************************************************************************************************************
 
 -FIELD-
-NormalConvention: The axis convention of the green channel of #NormalMap.
+NormalConvention: The green channel convention for #NormalMap and final normal map output.
 
-Normal maps disagree on the direction of Y.  `Y_DOWN`, the default, reads green as Y in image axes, increasing
-downwards, as written by DirectX tools and by the `NORMAL` type of this class.  `Y_UP` reads green as Y increasing
-upwards, as written by OpenGL tools such as Blender, and negates it.  `AUTO` is not valid for this class.
+When reading #NormalMap, `Y_DOWN` reads green in image axes, increasing downwards, as in DirectX.  `Y_UP` reads
+green as Y increasing upwards, as in OpenGL, and negates it.  Lighting types default to `Y_DOWN`.
+
+The `NORMAL` type also accepts `AUTO`, its default.  This reads inputs in image axes and uses the Display module's
+application-wide convention for final output.  Set `Y_DOWN` or `Y_UP` to override the export convention.  Intermediate
+results stay in image axes for downstream lighting and displacement.
 
 A map read in the wrong convention gives plausible but wrong lighting: slopes facing up and down the image swap their
 shading, while slopes facing left and right are unaffected.  To check a map, light a raised feature from above.  Its
-upper edge should be bright.  The field has no effect unless #NormalMap is set.
+upper edge should be bright.
 
 -END-
 
@@ -2854,12 +2857,14 @@ upper edge should be bright.  The field has no effect unless #NormalMap is set.
 static ERR LIGHTINGFX_GET_NormalConvention(extLightingFX *Self, NMC &Value)
 {
    Value = Self->NormalConvention;
+   if ((Value IS NMC::AUTO) and (Self->Type != LT::NORMAL)) Value = NMC::Y_DOWN;
    return ERR::Okay;
 }
 
 static ERR LIGHTINGFX_SET_NormalConvention(extLightingFX *Self, NMC Value)
 {
-   if ((Value != NMC::Y_DOWN) and (Value != NMC::Y_UP)) return ERR::OutOfRange;
+   if ((Value != NMC::Y_DOWN) and (Value != NMC::Y_UP) and
+       ((Value != NMC::AUTO) or (Self->Type != LT::NORMAL))) return ERR::OutOfRange;
    return update_effect(Self, Self->NormalConvention, Value);
 }
 
@@ -3344,6 +3349,9 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
    if (Effect.Detail != DEFAULT_DETAIL) Element.attribute(prefix + "detail", Effect.Detail);
    if (Effect.NormalConvention IS NMC::Y_UP) Element.attribute(prefix + "normalConvention", "y-up");
+   else if (normal and (Effect.NormalConvention IS NMC::Y_DOWN)) {
+      Element.attribute(prefix + "normalConvention", "y-down");
+   }
    if (Effect.NormalStrength != 1.0) Element.attribute(prefix + "normalStrength", Effect.NormalStrength);
    write_filter_xml_channel(Element, prefix + "occlusionChannel", Effect.OcclusionChannel);
    if (Effect.OcclusionStrength != 1.0) Element.attribute(prefix + "occlusionStrength", Effect.OcclusionStrength);
@@ -3543,6 +3551,7 @@ filter_operation describe_lightingfx(const extFilterEffect *Effect)
       },
       .Primary = primary,
       .NormalMap = (lighting->Type IS LT::NORMAL),
+      .NormalOutput = (lighting->Type IS LT::NORMAL) ? lighting->NormalConvention : NMC::Y_DOWN,
       .ContentKeyed = (lighting->Type IS LT::COMBINED) and lighting->Matcap,
       .LocalCoordinates = true
    };

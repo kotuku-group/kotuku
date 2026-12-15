@@ -571,6 +571,22 @@ Alpha  = CFUnpackAlpha(Format,Colour)
   </function>
 
   <function>
+    <name>NormalConvention</name>
+    <category>Display</category>
+    <comment>Queries or atomically changes the application-wide normal map convention.</comment>
+    <prototype>NMC gfx::NormalConvention(NMC Convention)</prototype>
+    <tiriPrototype>num = NormalConvention(Convention:num)</tiriPrototype>
+    <input>
+      <param type="NMC" name="Convention" lookup="NMC">Zero to query, <code>Y_DOWN</code> for DirectX or <code>Y_UP</code> for OpenGL.</param>
+    </input>
+    <description>
+<p>Pass zero (<code>NMC::NIL</code> in C++ or <code>NMC_AUTO</code> in Tiri) to query the current setting.  Otherwise the previous convention is returned so it can be restored after exporting a map.  Unsupported values leave the setting unchanged.</p>
+<p>The initial convention is <code>Y_DOWN</code>.  A terminal <class name="LightingFX">LightingFX</class> in <code>NORMAL</code> mode uses this setting unless the effect specifies its own convention.</p>
+    </description>
+    <result type="NMC" lookup="NMC">The previous convention, or the numeric value of <code>ERR::InvalidValue</code> for an unsupported convention.</result>
+  </function>
+
+  <function>
     <name>ReadPixel</name>
     <category>Bitmap</category>
     <comment>Reads a pixel's colour from the target bitmap.</comment>
@@ -1246,6 +1262,12 @@ callback returns <code>KRES::HANDLED</code>.</li>
       <const name="R_SHIFT">Right Shift is held</const>
       <const name="SCR_LOCK">Scroll Lock is on</const>
       <const name="SHIFT">Synonym for <code>L_SHIFT | R_SHIFT</code></const>
+    </constants>
+
+    <constants lookup="NMC" comment="Green channel conventions for normal maps.">
+      <const name="AUTO">Use the default convention for the effect.  DisplacementFX detects normal maps from their producer.</const>
+      <const name="Y_DOWN">Green increases downwards in image coordinates, as in DirectX.  This is the default for export.</const>
+      <const name="Y_UP">Green increases upwards, as in OpenGL.</const>
     </constants>
 
     <constants lookup="PTC" comment="Predefined cursor styles">

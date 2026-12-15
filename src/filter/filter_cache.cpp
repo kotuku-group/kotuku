@@ -147,6 +147,7 @@ filter_cache_key compute_step_cache_key(const filter_render_context &Render, con
    hasher.mix_enum(Step.ScaleFilter);
    hasher.mix_enum(ColourSpace);
    hasher.mix_bool(Step.Operation.NormalMap);
+   if (Step.Operation.NormalMap) hasher.mix_enum(Step.Operation.NormalOutput);
    hasher.mix_float(Step.Operation.NumericClipValue);
    // Scene snapshots have no bitmap adapter and are used only for composition.
    hasher.mix_bool(Render.ClientVector and (Render.Plan.Final IS &Step));

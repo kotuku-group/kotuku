@@ -991,7 +991,7 @@ static void for_offscene_pixels(const filter_surface_view &View, int Width, int 
 // without a result are cleared, as is the entire region if the result is empty (View.Bitmap is null).  The Target's
 // colour space and alpha representation are honoured.
 
-static void write_offscene_bitmap(const filter_surface_view &View, objBitmap *Target)
+static void write_offscene_bitmap(const filter_surface_view &View, objBitmap *Target, NMC NormalOutput)
 {
    const auto &clip = Target->Clip;
    const int left   = std::max(0, clip.Left), top = std::max(0, clip.Top);
@@ -1027,7 +1027,7 @@ static void write_offscene_bitmap(const filter_surface_view &View, objBitmap *Ta
 
          const auto src = View.row(ly) + std::ptrdiff_t(lx) * 4;
          const int alpha = src[sa];
-         int red = src[sr], green = src[sg], blue = src[sb];
+         int red = src[sr], green = filter_output_green(NormalOutput, src[sg], src[sa]), blue = src[sb];
          if (linear) {
             red   = glLinearRGB.convert(red);
             green = glLinearRGB.convert(green);
@@ -1195,12 +1195,15 @@ static ERR VECTORFILTER_Evaluate(extVectorFilter *Self, struct vf::Evaluate *Arg
             std::fill(samples.begin(), samples.end(), 0.0f);
             if (not view.Bitmap) return ERR::Okay;
             const auto &format = *view.Bitmap->ColourFormat;
-            const std::array<int, 4> offsets = { format.RedPos >> 3, format.GreenPos >> 3, format.BluePos >> 3,
-               format.AlphaPos >> 3 };
+            const int r = format.RedPos >> 3, g = format.GreenPos >> 3;
+            const int b = format.BluePos >> 3, a = format.AlphaPos >> 3;
             for_offscene_pixels(view, width, height, [&](int X, int Y, int LX, int LY) {
                const auto pixel = view.row(LY) + std::ptrdiff_t(LX) * 4;
                auto out = samples.data() + (std::ptrdiff_t(Y) * width + X) * 4;
-               for (int c = 0; c < 4; c++) out[c] = pixel[offsets[c]] * (1.0f / 255.0f);
+               out[0] = pixel[r] * (1.0f / 255.0f);
+               out[1] = filter_output_green(Step.Operation.NormalOutput, pixel[g], pixel[a]) * (1.0f / 255.0f);
+               out[2] = pixel[b] * (1.0f / 255.0f);
+               out[3] = pixel[a] * (1.0f / 255.0f);
             });
             return ERR::Okay;
          }
@@ -1426,7 +1429,7 @@ static ERR VECTORFILTER_RenderTo(extVectorFilter *Self, struct vf::RenderTo *Arg
       .Width = target->Width, .Height = target->Height, .Source = Args->Source,
       .Deliver = [&](const filter_step &Step) -> ERR {
          if (Step.Format != filter_surface_format::RGBA8) return log.warning(ERR::InvalidState);
-         write_offscene_bitmap(Step.Result, target);
+         write_offscene_bitmap(Step.Result, target, Step.Operation.NormalOutput);
          return ERR::Okay;
       }
    };

@@ -105,6 +105,7 @@ struct filter_operation {
    bool SecondaryOptional = false;    // Allow MixType == VSF::NONE on Mix
    float NumericClipValue = INVALID_FILTER_SAMPLE; // Fill value for unrendered or clipped numerical pixels
    bool NormalMap = false;                         // True if an RGBA8 result stores signed normal components as data
+   NMC NormalOutput = NMC::Y_DOWN; // Export convention.  Resampling, cache entries and feedback use image axes.
    bool Cacheable = true;    // False for stateful or arbitrary-callback effects (e.g. CustomFX)
    bool ContentKeyed = false; // Drawn on every pass because it reads external state; its key digests the output
    bool LocalCoordinates = false; // Can render with the full filter region as the device-pixel origin
@@ -228,6 +229,14 @@ constexpr int NORMAL_MAP_RANGE = 127;
 template <class T> inline uint8_t encode_normal_channel(T Component)
 {
    return uint8_t(NORMAL_MAP_CENTRE + NORMAL_MAP_RANGE * std::clamp(Component, T(-1), T(1)) + T(0.5));
+}
+
+//********************************************************************************************************************
+// Apply the planned convention only on delivery.  Clipped pixels must remain transparent black.
+
+inline uint8_t filter_output_green(NMC Convention, uint8_t Green, uint8_t Alpha)
+{
+   return ((Convention IS NMC::Y_UP) and Alpha) ? 255 - Green : Green;
 }
 
 //********************************************************************************************************************

@@ -718,7 +718,8 @@ module({
     'SubscribeKeyboard',
     'UnsubscribeKeyboard',
     'ReserveKey',
-    'SetKeyboardFocus')
+    'SetKeyboardFocus',
+    'NormalConvention')
 
   c_insert([==[
 // Direct ColourFormat versions

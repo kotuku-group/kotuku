@@ -1,5 +1,10 @@
 -- These graphics constants are re-usable across all modules.
 
+enums("NMC", { type="int", start=0, comment="Green channel conventions for normal maps." },
+  "AUTO: Use the default convention for the effect.  DisplacementFX detects normal maps from their producer.",
+  "Y_DOWN: Green increases downwards in image coordinates, as in DirectX.  This is the default for export.",
+  "Y_UP: Green increases upwards, as in OpenGL.")
+
 enums("PTC", { type="int", start=0, comment="Predefined cursor styles" },
   "NO_CHANGE",
   "DEFAULT: The default cursor (usually an arrow pointing to the upper left).",

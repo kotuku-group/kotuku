@@ -55,6 +55,7 @@ if (KOTUKU_DEFS_AVAILABLE)
          "${CMAKE_CURRENT_SOURCE_DIR}/defs/errors.tdl"
          "${CMAKE_CURRENT_SOURCE_DIR}/defs/registry.tdl"
          "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/idl/common.tdl"
+         "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/idl/common-graphics.tdl"
          ${FUNCTIONS}
          "${CMAKE_CURRENT_SOURCE_DIR}/classes/class_metaclass.cpp"
          "${CMAKE_CURRENT_SOURCE_DIR}/classes/class_object.cpp"

@@ -72,15 +72,6 @@ enum class LT : int {
    NORMAL = 3,
 };
 
-// Axis conventions for normal maps read by LightingFX and DisplacementFX.
-
-enum class NMC : int {
-   NIL = 0,
-   AUTO = 0,
-   Y_DOWN = 1,
-   Y_UP = 2,
-};
-
 // Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.
 
 enum class MCH : int {

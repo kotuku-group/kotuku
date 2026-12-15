@@ -49,5 +49,6 @@ extern ERR SubscribeKeyboard(OBJECTID SurfaceID, OBJECTID ObjectID, KBF Flags, F
 extern ERR UnsubscribeKeyboard(int Handle);
 extern ERR ReserveKey(int Handle, KQ Required, KQ Forbidden, int Code, int Unicode);
 extern ERR SetKeyboardFocus(OBJECTID SurfaceID, int * Objects, int Count);
+extern NMC NormalConvention(NMC Convention);
 
 } // namespace

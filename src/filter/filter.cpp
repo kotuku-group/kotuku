@@ -799,6 +799,20 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
 
    const auto &result = final.Result;
 
+   // Only the scene's writable copy changes polarity, after resampling, cache snapshots and feedback captures.
+   if (final.Operation.NormalOutput IS NMC::Y_UP) {
+      const auto &valid = result.Valid;
+      const int green = out->ColourFormat->GreenPos >> 3, alpha = out->ColourFormat->AlphaPos >> 3;
+      filter_rows(valid.width(), valid.top, valid.bottom, [&](int StartY, int EndY) {
+         for (int y = StartY; y < EndY; ++y) {
+            auto pixel = out->Data + std::ptrdiff_t(y) * result.Stride + valid.left * 4;
+            for (int x = valid.left; x < valid.right; ++x, pixel += 4) {
+               pixel[green] = filter_output_green(NMC::Y_UP, pixel[green], pixel[alpha]);
+            }
+         }
+      });
+   }
+
    #ifdef EXPORT_FILTER_BITMAP
       save_bitmap(out, std::to_string(Self->UID) + "_" + std::to_string(render.ClientVector->UID) + "_output");
    #endif
