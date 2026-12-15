@@ -7,7 +7,7 @@
 
 SIZE <const> = 16
 
-function makeScene(ColourSpace:num):<obj, obj>
+function makeScene(ColourSpace:num, Transform:str):<obj, obj>
    local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
    local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
    local filter = scene.new('VectorFilter', {
@@ -15,7 +15,11 @@ function makeScene(ColourSpace:num):<obj, obj>
       x=0, y=0, width=SIZE, height=SIZE, colourSpace=ColourSpace ?? VCS_SRGB
    })
    check scene.mtAddDef('math', filter)
-   root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#math)' })
+   local client = root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#math)' })
+   if Transform then
+      local _, matrix = check client.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, Transform)
+   end
    return scene, filter
 end
 
@@ -781,6 +785,88 @@ end
             assert(fused is mathSamples(filter, components), f'Fused float bits differ for mode {mode}')
          end
       end
+   end
+end
+
+@Test function PartialFusionMatchesIndividualDraws()
+   for mode in values(array<int> { FOM_SCALAR, FOM_VECTOR, FOM_IMAGE }) do
+      local scene <close>, filter = makeScene()
+      filter.{ width=67, height=5 }
+      local pos = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR,
+         x=1.5, y=1, width=65, height=3 })
+      local v = filter.new('MathFX', { input=pos, operator=MTH_VEC_Y })
+      local altitude = filter.new('MathFX', { sourceType=VSF_NONE, valueA={1}, mix=v, operator=MTH_SUBTRACT })
+      local ramp = filter.new('MathFX', { input=altitude, operator=MTH_SMOOTHSTEP, valueB={0}, valueC={1},
+         outputMode=mode, alphaMode=MAM_OPAQUE })
+      local effects = array<obj> { pos, v, altitude, ramp }
+      local components = (mode is FOM_IMAGE) ? 4 : ((mode is FOM_VECTOR) ? 2 : 1)
+      local fused = (mode is FOM_IMAGE) ? mathBytes(filter) : mathSamples(filter, components)
+      for y in {0 to 5} do
+         for x in {0 to 67} do
+            local inside = (x >= 1) and (x < 66) and (y >= 1) and (y < 4)
+            for c in {0 to components} do
+               local value = fused[(y * 67 + x) * components + c]
+               local cleared = (mode is FOM_IMAGE) ? (value is 0) : (value != value)
+               assert(inside ? (value > 0) : cleared, f'Mode {mode} at {x},{y} component {c} gave {value}')
+            end
+         end
+      end
+      observeMath(effects)
+      local individual = (mode is FOM_IMAGE) ? mathBytes(filter) : mathSamples(filter, components)
+      assert(fused is individual, f'Partial MathFX differs for mode {mode}')
+   end
+end
+
+@Test function PartialFusionSplitsAndReusesOutputs()
+   local scene <close>, filter = makeScene()
+   filter.{ width=67, height=5 }
+   local a = constant(filter, 2)
+   a.{ x=3, y=1, width=4, height=3 }
+   local b = filter.new('MathFX', { input=a, valueB={1} })
+   local wider = filter.new('MathFX', { input=b, valueB={4}, x=0, y=0, width=67, height=5 })
+   local result = filter.new('MathFX', { input=wider, mix=a })
+   local cold = mathSamples(filter, 1)
+   assert((cold[0] is 4) and (cold[70] is 9), 'The wider region must read both cleared margins')
+   assert(mathSamples(filter, 1) is cold, 'Warm cache changed a partial result')
+   b.valueB = {2}
+   local edited = mathSamples(filter, 1)
+   assert((edited[0] is 4) and (edited[70] is 10), 'Reusing one live output must preserve its clipped extent')
+   observeMath(array<obj> { a, b, wider, result })
+   assert(mathSamples(filter, 1) is edited, 'Recomputed live outputs differ from a partial cache hit')
+end
+
+@Test function PartialFusionChecksOnlyCoveredPixels()
+   local scene <close>, filter = makeScene()
+   filter.{ width=67, height=5 }
+   local denom = constant(filter, 1)
+   denom.{ x=4, y=1, width=4, height=2 }
+   local copy = filter.new('MathFX', { input=denom, valueB={0}, x=0, y=0, width=67, height=5 })
+   local ratio = filter.new('MathFX', { sourceType=VSF_NONE, valueA={2}, mix=copy, operator=MTH_DIVIDE,
+      domainPolicy=MDP_ERROR, x=4, y=1, width=4, height=2 })
+   filter.new('MathFX', { input=ratio, valueB={1} })
+   local samples = mathSamples(filter, 1)
+   assert((samples[71] is 3) and (samples[70] != samples[70]), 'Division outside the primitive must be skipped')
+   ratio.x = 3
+   assert(filter.mtEvaluate(67, 5, nil, samples) is ERR_OutOfRange, 'A covered zero denominator must fail')
+   ratio.{ x=3, width=0.25 }
+   for _, value in mathSamples(filter, 1) do
+      assert(value != value, 'A region between pixel centres must be cleared to NaN')
+   end
+end
+
+@Test function ReflectedPartialFusion()
+   local scene <close>, filter = makeScene(VCS_SRGB, 'translate(16 0) scale(-1 1)')
+   local pos = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR,
+      x=2, y=1, width=4, height=12 })
+   local x = filter.new('MathFX', { input=pos, operator=MTH_VEC_X })
+   local result = filter.new('MathFX', { input=x, valueB={0}, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   local fused <close> = drawScene(scene)
+   assert(same(pixel(fused, 13, 4), 32, 32, 32, 255), 'Reflected POSITION must start at the right edge')
+   observeMath(array<obj> { pos, x, result })
+   local individual <close> = drawScene(scene)
+   for i in {0 to SIZE} do
+      local p = pixel(individual, i, 4)
+      assert(same(pixel(fused, i, 4), p.red, p.green, p.blue, p.alpha), f'Reflected result differs at {i}')
    end
 end
 

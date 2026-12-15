@@ -13,6 +13,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:composite")) filter_composite_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:contour")) filter_contour_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:marching_squares")) filter_marching_squares_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:gradientmap")) filter_gradientmap_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:gabor")) filter_gabor_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:motionblur")) filter_motionblur_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:slopeblur")) filter_slopeblur_unit_tests(Passed, Total);
@@ -511,6 +512,12 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
    const auto colour = effect_colour_space(first.Effect);
    std::vector<math_cluster_step> state;
 
+   // Resolve in producer order, including after callbacks that can change a primitive's bounds.
+   auto eligible = [&](filter_step &Step, bool &Strict) {
+      return (compute_subregion(render, Step) IS ERR::Okay) and
+         (Step.Subregion.as_array() IS first.Subregion.as_array()) and can_fuse_math(render, Step, Strict);
+   };
+
    for (auto &step : Steps.first(std::min(Steps.size(), MAX_MATH_CLUSTER))) {
       if ((step.Effect->classID() != CLASSID::MATHFX) or has_filter_draw_subscribers(step.Effect) or
           (step.Scale != first.Scale) or (step.StepClip.as_array() != first.StepClip.as_array()) or
@@ -529,7 +536,7 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
       })) break;
 
       bool strict;
-      if ((compute_subregion(render, step) != ERR::Okay) or (not can_fuse_math(render, step, strict))) break;
+      if (not eligible(step, strict)) break;
 
       state.push_back({ .Strict = strict });
       if (step.Format IS filter_surface_format::RGBA8) break;
@@ -553,7 +560,7 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
    for (size_t i = 0; i < count; i++) {
       auto &step = Steps[i];
       if (recheck and (has_filter_draw_subscribers(step.Effect) or (effect_colour_space(step.Effect) != colour) or
-          (compute_subregion(render, step) != ERR::Okay) or (not can_fuse_math(render, step, state[i].Strict)))) {
+          (not eligible(step, state[i].Strict)))) {
          count = i;
          break;
       }

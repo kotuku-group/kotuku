@@ -117,12 +117,12 @@ Equirectangular 360 x 180 degree panorama for LightingFX environment reflections
         kernelUnitLength="2" resolutionScale=".5" result="psi_grad">
         <xvg:param target="strength" in="vortex_drive" min=".22" max="1.9"/>
       </xvg:feEdge>
+      <xvg:feMath in="vortex_ramp" operator="multiply" valueB=".013" resolutionScale=".25" result="vx_wind"/>
+      <xvg:feMath in="vortex_drive" operator="multiply" valueB="-.014" resolutionScale=".25" result="vy_lift"/>
       <xvg:feMath in="psi_grad" operator="vecX" resolutionScale=".5" result="gx"/>
       <xvg:feMath in="psi_grad" operator="vecY" resolutionScale=".5" result="gy"/>
       <xvg:feMath in="gy" operator="multiply" valueB="1.10" resolutionScale=".5" result="vx_curl"/>
       <xvg:feMath in="gx" operator="multiply" valueB="-4.40" resolutionScale=".5" result="vy_curl"/>
-      <xvg:feMath in="vortex_ramp" operator="multiply" valueB=".013" resolutionScale=".25" result="vx_wind"/>
-      <xvg:feMath in="vortex_drive" operator="multiply" valueB="-.014" resolutionScale=".25" result="vy_lift"/>
       <xvg:feMath in="vx_curl" in2="vx_wind" operator="add" resolutionScale=".5" result="vx"/>
       <xvg:feMath in="vy_curl" in2="vy_lift" operator="add" resolutionScale=".5" result="vy"/>
       <xvg:feMath in="vx" in2="vy" operator="pack" outputMode="vector" resolutionScale=".5" result="curl_vel"/>
@@ -152,12 +152,12 @@ Equirectangular 360 x 180 degree panorama for LightingFX environment reflections
         seed="{$seed + 13}" numOctaves="4" persistence=".54" normalise="true" outputMode="height" result="licks">
         <xvg:param target="persistence" in="vortex_drive" min=".40" max=".64"/>
       </xvg:feFractalNoise>
-      <xvg:feMath in="billows" in2="licks" operator="lerp" valueC=".38" result="turb_vol"/>
-      <xvg:feMath in="turb_vol" operator="subtract" valueB=".35" result="turb_signed"/>
       <xvg:feMath in="altitude" operator="smoothstep" valueB="0" valueC=".32" resolutionScale=".25"
         result="turb_ramp"/>
       <xvg:feMath in="none" valueA=".24" valueB=".50" in3="turb_ramp" operator="lerp" resolutionScale=".25"
         result="turb_amp"/>
+      <xvg:feMath in="billows" in2="licks" operator="lerp" valueC=".38" result="turb_vol"/>
+      <xvg:feMath in="turb_vol" operator="subtract" valueB=".35" result="turb_signed"/>
       <xvg:feMath in="turb_signed" in2="turb_amp" operator="multiply" result="turb_off"/>
       <xvg:feMath in="envelope" in2="turb_off" operator="add" result="raw_flame"/>
       <xvg:feLookup in="raw_flame" coordinates="curl_map" edgeMode="repeat" result="flame"/>
@@ -295,7 +295,6 @@ Equirectangular 360 x 180 degree panorama for LightingFX environment reflections
       <xvg:feFractalNoise y="256" height="256" type="fractalNoise" baseFrequency=".01953125 .16" period="20 42"
         seed="{$seed + 6}" numOctaves="3" persistence=".5" outputMode="height" resolutionScale=".5" result="swell"/>
       <xvg:feMath in="depth" operator="smoothstep" valueB=".04" valueC=".62" resolutionScale=".25" result="near"/>
-      <xvg:feMath in="ripples" in2="swell" in3="near" operator="lerp" result="breakers"/>
       <xvg:feMath in="water_dist" operator="smoothstep" valueB="0" valueC=".09" resolutionScale=".25"
         result="persp_x"/>
       <xvg:feMath in="none" valueA=".04" valueB="1" in3="persp_x" operator="lerp" resolutionScale=".25"
@@ -306,6 +305,7 @@ Equirectangular 360 x 180 degree panorama for LightingFX environment reflections
         result="wave_scale_y"/>
       <xvg:feMath in="swell" operator="subtract" valueB=".5" resolutionScale=".5" result="raw_x"/>
       <xvg:feMath in="raw_x" in2="wave_scale_x" operator="multiply" resolutionScale=".5" result="slope_x"/>
+      <xvg:feMath in="ripples" in2="swell" in3="near" operator="lerp" result="breakers"/>
       <xvg:feMath in="breakers" operator="subtract" valueB=".5" result="raw_y"/>
       <xvg:feMath in="raw_y" in2="wave_scale_y" operator="multiply" result="slope_y"/>
       <xvg:feMath in="slope_x" in2="slope_y" operator="pack" outputMode="vector" result="slope"/>
@@ -333,12 +333,12 @@ Equirectangular 360 x 180 degree panorama for LightingFX environment reflections
 
       <!-- Pick out bright facets and deepen wave troughs warmly so hot reflections never turn olive-grey. -->
       <xvg:feMath in="depth" operator="smoothstep" valueB=".88" valueC="0" resolutionScale=".25" result="fade"/>
+      <xvg:feMath in="water_dist" operator="smoothstep" valueB="0" valueC=".08" resolutionScale=".25"
+        result="horizon_calm"/>
       <xvg:feMath in="ripples" in2="swell" operator="lerp" valueC=".29" result="crests"/>
       <xvg:feMath in="crests" operator="smoothstep" valueB=".33" valueC=".62" result="glint"/>
       <xvg:feMath in="none" valueA="{0.82 - 0.61 * $roughness}" valueB="{0.82 + 0.27 * $roughness}"
         in3="glint" operator="lerp" result="facets"/>
-      <xvg:feMath in="water_dist" operator="smoothstep" valueB="0" valueC=".08" resolutionScale=".25"
-        result="horizon_calm"/>
       <xvg:feMath in="none" valueA="1" in2="facets" in3="horizon_calm" operator="lerp" result="water_facets"/>
       <xvg:feMath in="tinted_mirror" in2="tinted_mirror" operator="multiply" outputMode="image"
         resolutionScale="{$waterScale}" result="deep_mirror"/>
@@ -466,11 +466,11 @@ Equirectangular 360 x 180 degree panorama for LightingFX environment reflections
       <xvg:feMath in="mid_thin" operator="multiply" valueB=".48" resolutionScale=".5" result="mid_loss"/>
       <xvg:feMath in="mid_level" operator="smoothstep" valueB=".004" valueC=".05" resolutionScale=".5"
         result="mid_rip"/>
-      <xvg:feMath y="160" height="264" in="trough_cool" in2="mid_rip" operator="multiply" result="mid_tcool"/>
       <xvg:feMath in="mid_level" operator="smoothstep" valueB="0" valueC=".30" resolutionScale=".5"
         result="mid_dist"/>
       <xvg:feMath in="mid_dist" operator="multiply" valueB=".17" resolutionScale=".5" result="mid_dcool"/>
       <xvg:feMath in="mid_loss" in2="mid_dcool" operator="add" resolutionScale=".5" result="mid_base_drop"/>
+      <xvg:feMath y="160" height="264" in="trough_cool" in2="mid_rip" operator="multiply" result="mid_tcool"/>
       <xvg:feMath in="mid_base_drop" in2="mid_tcool" operator="add" result="mid_drop"/>
       <xvg:feMath in="mid_fire" in2="mid_drop" operator="subtract" result="mid_heat"/>
       <xvg:feGradientMap in="mid_heat" href="#oil" result="mid_light"/>
@@ -503,11 +503,11 @@ Equirectangular 360 x 180 degree panorama for LightingFX environment reflections
       <xvg:feMath in="front_thin" operator="multiply" valueB=".48" resolutionScale=".5" result="front_loss"/>
       <xvg:feMath in="front_level" operator="smoothstep" valueB=".005" valueC=".06" resolutionScale=".5"
         result="front_rip"/>
-      <xvg:feMath y="224" height="240" in="trough_cool" in2="front_rip" operator="multiply" result="front_tcool"/>
       <xvg:feMath in="front_level" operator="smoothstep" valueB="0" valueC=".34" resolutionScale=".5"
         result="front_dist"/>
       <xvg:feMath in="front_dist" operator="multiply" valueB=".16" resolutionScale=".5" result="front_dcool"/>
       <xvg:feMath in="front_loss" in2="front_dcool" operator="add" resolutionScale=".5" result="front_base_drop"/>
+      <xvg:feMath y="224" height="240" in="trough_cool" in2="front_rip" operator="multiply" result="front_tcool"/>
       <xvg:feMath in="front_base_drop" in2="front_tcool" operator="add" result="front_drop"/>
       <xvg:feMath in="front_fire" in2="front_drop" operator="subtract" result="front_heat"/>
 

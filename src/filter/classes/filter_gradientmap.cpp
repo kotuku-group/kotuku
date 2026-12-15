@@ -96,6 +96,7 @@ struct gradientmap_rgba {
 struct gradientmap_stop {
    double Offset;
    gradientmap_rgba Colour;
+   double InverseSpan = 0;
 };
 
 //********************************************************************************************************************
@@ -161,19 +162,26 @@ static double gradientmap_alpha(GMA Mode, double InputAlpha, double RampAlpha)
 
 //********************************************************************************************************************
 
+// Adding 0.5 to the double immediately below 0.5 rounds to 1.  Test the first threshold explicitly.
+
+static unsigned gradientmap_round(double Value)
+{
+   return (Value < 0.5) ? 0 : unsigned(Value + 0.5);
+}
+
 static uint32_t gradientmap_encode_rgb(const gradientmap_rgba &Colour, bool LinearRGB,
    uint8_t R, uint8_t G, uint8_t B, uint8_t A)
 {
    uint8_t out[4];
    if (LinearRGB) {
-      out[R] = glLinearRGB.invert16(uint16_t(std::lround(std::clamp(Colour.r, 0.0, 1.0) * 65535.0)));
-      out[G] = glLinearRGB.invert16(uint16_t(std::lround(std::clamp(Colour.g, 0.0, 1.0) * 65535.0)));
-      out[B] = glLinearRGB.invert16(uint16_t(std::lround(std::clamp(Colour.b, 0.0, 1.0) * 65535.0)));
+      out[R] = glLinearRGB.invert16(uint16_t(gradientmap_round(std::clamp(Colour.r, 0.0, 1.0) * 65535.0)));
+      out[G] = glLinearRGB.invert16(uint16_t(gradientmap_round(std::clamp(Colour.g, 0.0, 1.0) * 65535.0)));
+      out[B] = glLinearRGB.invert16(uint16_t(gradientmap_round(std::clamp(Colour.b, 0.0, 1.0) * 65535.0)));
    }
    else {
-      out[R] = uint8_t(std::lround(std::clamp(Colour.r, 0.0, 1.0) * 255.0));
-      out[G] = uint8_t(std::lround(std::clamp(Colour.g, 0.0, 1.0) * 255.0));
-      out[B] = uint8_t(std::lround(std::clamp(Colour.b, 0.0, 1.0) * 255.0));
+      out[R] = uint8_t(gradientmap_round(std::clamp(Colour.r, 0.0, 1.0) * 255.0));
+      out[G] = uint8_t(gradientmap_round(std::clamp(Colour.g, 0.0, 1.0) * 255.0));
+      out[B] = uint8_t(gradientmap_round(std::clamp(Colour.b, 0.0, 1.0) * 255.0));
    }
    out[A] = 0;
    return std::bit_cast<uint32_t>(out);
@@ -182,7 +190,7 @@ static uint32_t gradientmap_encode_rgb(const gradientmap_rgba &Colour, bool Line
 static uint32_t gradientmap_encode_pixel(const gradientmap_rgba &Colour, double Alpha, bool LinearRGB,
    uint8_t R, uint8_t G, uint8_t B, uint8_t A)
 {
-   const uint8_t a_byte = uint8_t(std::lround(std::clamp(Alpha, 0.0, 1.0) * 255.0));
+   const uint8_t a_byte = uint8_t(gradientmap_round(std::clamp(Alpha, 0.0, 1.0) * 255.0));
    if (not a_byte) return 0;
    return gradientmap_encode_rgb(Colour, LinearRGB, R, G, B, A) | (uint32_t(a_byte) << (A * 8));
 }
@@ -316,6 +324,12 @@ struct gradientmap_ramp {
       Bands.clear();
 
       if (auto error = prepare_source(Self, LinearRGB); error != ERR::Okay) return error;
+      if ((Kind IS source_kind::STOPS) and (Stops.size() <= 16)) {
+         for (size_t i = 1; i < Stops.size(); i++) {
+            const double span = Stops[i].Offset - Stops[i - 1].Offset;
+            if (span > 0) Stops[i - 1].InverseSpan = 1.0 / span;
+         }
+      }
       if (Self->Resolution < 1.0) prepare_bands(Self->Resolution, LinearRGB or LinearOutput);
       return ERR::Okay;
    }
@@ -453,11 +467,32 @@ struct gradientmap_ramp {
       }
    }
 
+   // Small, linear ramps use a forward scan.  Skip all stops at an exact offset so the last duplicate wins.
+
+   gradientmap_rgba linear_stops(double T) const {
+      if (T < Stops.front().Offset) return Stops.front().Colour;
+      if (T >= Stops.back().Offset) return Stops.back().Colour;
+      size_t i = 1;
+      while (Stops[i].Offset <= T) ++i;
+      const auto &left = Stops[i - 1], &right = Stops[i];
+      if (T IS left.Offset) return left.Colour;
+      const double blend = std::isfinite(left.InverseSpan) ? (T - left.Offset) * left.InverseSpan :
+         (T - left.Offset) / (right.Offset - left.Offset);
+      return interpolate(left.Colour, right.Colour, blend);
+   }
+
+   static gradientmap_rgba interpolate(const gradientmap_rgba &Left, const gradientmap_rgba &Right, double Blend) {
+      return {
+         std::lerp(Left.r, Right.r, Blend), std::lerp(Left.g, Right.g, Blend),
+         std::lerp(Left.b, Right.b, Blend), std::lerp(Left.a, Right.a, Blend)
+      };
+   }
+
    // Samples the ramp at a position from gradientmap_position().  Clipped positions are transparent.
 
    gradientmap_rgba sample(double T) const {
       if (T < 0.0) return { 0.0, 0.0, 0.0, 0.0 };
-      if (not Bands.empty()) return Bands[size_t(std::lround(std::min(T, 1.0) * 255.0))];
+      if (not Bands.empty()) return Bands[size_t(gradientmap_round(std::min(T, 1.0) * 255.0))];
       return evaluate(T);
    }
 
@@ -501,12 +536,7 @@ struct gradientmap_ramp {
                return { sampled.r, sampled.g, sampled.b, sampled.a };
             }
 
-            return {
-               std::lerp(left.Colour.r, right.Colour.r, blend),
-               std::lerp(left.Colour.g, right.Colour.g, blend),
-               std::lerp(left.Colour.b, right.Colour.b, blend),
-               std::lerp(left.Colour.a, right.Colour.a, blend)
-            };
+            return interpolate(left.Colour, right.Colour, blend);
          }
 
          case source_kind::COLOURMAP: {
@@ -546,6 +576,8 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
 {
    kt::Log log("GradientMapFX");
 
+   const auto step = active_filter_step(Self);
+   if (not step) return ERR::InvalidState;
    auto target = Self->Target;
    if ((not target) or (target->BytesPerPixel != 4)) return ERR::InvalidState;
 
@@ -563,8 +595,9 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
    filter_surface_view source;
    if (auto error = get_source_view(Self, source, filter_input_role::INPUT); error != ERR::Okay) return error;
 
-   const auto &clip = target->Clip;
-   if ((clip.Left >= clip.Right) or (clip.Top >= clip.Bottom)) return ERR::Okay;
+   auto clip = filter_image_clip(*Self->Filter->Render, step->Subregion,
+      { target->Clip.Left, target->Clip.Top, target->Clip.Right, target->Clip.Bottom });
+   if (not clip.valid()) return ERR::Okay;
 
    const uint8_t dR = target->ColourFormat->RedPos >> 3;
    const uint8_t dG = target->ColourFormat->GreenPos >> 3;
@@ -592,6 +625,8 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
           error != ERR::Okay) return error;
    }
 
+   using kind = gradientmap_ramp::source_kind;
+   const int cost = ((ramp.Kind IS kind::OK_STOPS) or (ramp.Kind IS kind::PIGMENT_STOPS)) ? PROCEDURAL_PIXEL_COST : 8;
    const auto position = [&](double Scalar) {
       return gradientmap_position(Scalar, input_min, input_max, inv_span, repeat, offset, spread, reverse);
    };
@@ -601,35 +636,40 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
    };
 
    if (source.Format IS filter_surface_format::SCALAR_F32) {
-      const auto &valid = source.Valid;
-      const int x_begin = std::clamp(valid.left, clip.Left, clip.Right);
-      const int x_end = std::clamp(valid.right, clip.Left, clip.Right);
-
-      filter_rows(clip.Right - clip.Left, clip.Top, clip.Bottom, [&](int Start, int End) {
-         for (int y = Start; y < End; y++) {
-            auto dest = (uint32_t *)(target->Data + std::ptrdiff_t(y) * target->LineWidth);
-            if ((y < valid.top) or (y >= valid.bottom) or (x_begin >= x_end)) {
-               std::fill(dest + clip.Left, dest + clip.Right, 0u);
-               continue;
-            }
-            std::fill(dest + clip.Left, dest + x_begin, 0u);
-
-            const auto src_row = (const float *)source.row(y);
-            for (int x = x_begin; x < x_end; x++) {
-               const float raw = src_row[x];
-               const double t = std::isfinite(raw) ? position(raw) : GRADIENTMAP_CLIPPED;
-               if (t IS GRADIENTMAP_CLIPPED) dest[x] = 0u;
-               else {
-                  const auto rc = ramp.sample(profiled(t, x, y));
-                  const double out_a = gradientmap_alpha(alpha_mode, 1.0, rc.a);
-                  dest[x] = gradientmap_encode_pixel(rc, out_a, encode_linear, dR, dG, dB, dA);
+      clip.shrinking(source.Valid);
+      if (not clip.valid()) return ERR::Okay;
+      auto draw = [&](auto Sample) {
+         filter_rows(clip.width(), clip.top, clip.bottom, [&](int Start, int End) {
+            for (int y = Start; y < End; y++) {
+               auto dest = (uint32_t *)(target->Data + std::ptrdiff_t(y) * target->LineWidth);
+               const auto src = (const float *)source.row(y);
+               for (int x = clip.left; x < clip.right; x++) {
+                  dest[x] = std::isfinite(src[x]) ? Sample(src[x], x, y) : 0u;
                }
             }
+         }, cost);
+      };
+      auto encode = [&](const gradientmap_rgba &Colour) {
+         const double alpha = (alpha_mode IS GMA::INPUT) ? 1.0 : Colour.a;
+         return gradientmap_encode_pixel(Colour, alpha, encode_linear, dR, dG, dB, dA);
+      };
 
-            std::fill(dest + x_end, dest + clip.Right, 0u);
-         }
-      });
-
+      if ((ramp.Kind IS kind::STOPS) and (ramp.Stops.size() <= 16) and ramp.Bands.empty() and
+          (ramp.Gamma IS 1.0) and (ramp.Easing IS GEZ::LINEAR) and (not curve.Program) and
+          (spread IS VSPREAD::PAD) and std::isfinite(inv_span)) {
+         draw([&](double Value, int, int) {
+            const double p = (Value - input_min) * inv_span * repeat + offset;
+            const double t = std::clamp(p, 0.0, 1.0);
+            return encode(ramp.linear_stops(reverse ? 1.0 - t : t));
+         });
+      }
+      else {
+         draw([&](double Value, int X, int Y) {
+            const double t = position(Value);
+            if (t IS GRADIENTMAP_CLIPPED) return 0u;
+            return encode(ramp.sample(profiled(t, X, Y)));
+         });
+      }
       return ERR::Okay;
    }
 
@@ -667,8 +707,8 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
    }
 
    const auto &valid = straight_source.Valid;
-   const int x_begin = std::clamp(valid.left, clip.Left, clip.Right);
-   const int x_end = std::clamp(valid.right, clip.Left, clip.Right);
+   const int x_begin = std::clamp(valid.left, clip.left, clip.right);
+   const int x_end = std::clamp(valid.right, clip.left, clip.right);
 
    const bool luminance = Self->Channel IS MCH::LUMINANCE;
    const bool alpha_channel = Self->Channel IS MCH::ALPHA;
@@ -696,52 +736,54 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
          }
       }
 
-      for (int y = clip.Top; y < clip.Bottom; y++) {
-         auto dest = (uint32_t *)(target->Data + std::ptrdiff_t(y) * target->LineWidth);
-         if ((y < valid.top) or (y >= valid.bottom) or (x_begin >= x_end)) {
-            std::fill(dest + clip.Left, dest + clip.Right, empty_pixel);
-            continue;
-         }
-
-         if (clip.Left < x_begin) std::fill(dest + clip.Left, dest + x_begin, empty_pixel);
-
-         const auto src_row = straight_source.row(y);
-         if (alpha_mode IS GMA::RAMP) {
-            for (int x = x_begin; x < x_end; x++) {
-               const auto sp = src_row + std::ptrdiff_t(x) * 4;
-               dest[x] = sp[sA] ? lut[sp[chan_pos]].Pixel : empty_pixel;
+      filter_rows(clip.width(), clip.top, clip.bottom, [&](int Start, int End) {
+         for (int y = Start; y < End; y++) {
+            auto dest = (uint32_t *)(target->Data + std::ptrdiff_t(y) * target->LineWidth);
+            if ((y < valid.top) or (y >= valid.bottom) or (x_begin >= x_end)) {
+               std::fill(dest + clip.left, dest + clip.right, empty_pixel);
+               continue;
             }
-         }
-         else if (alpha_mode IS GMA::INPUT) {
-            for (int x = x_begin; x < x_end; x++) {
-               const auto sp = src_row + std::ptrdiff_t(x) * 4;
-               const uint8_t a = sp[sA];
-               const auto &entry = lut[sp[chan_pos]];
-               dest[x] = (a and (not entry.Clipped)) ? (entry.Pixel | (uint32_t(a) << dA_shift)) : 0u;
-            }
-         }
-         else {
-            for (int x = x_begin; x < x_end; x++) {
-               const auto sp = src_row + std::ptrdiff_t(x) * 4;
-               const uint8_t a = sp[sA];
-               if (not a) {
-                  dest[x] = 0u;
-                  continue;
+
+            if (clip.left < x_begin) std::fill(dest + clip.left, dest + x_begin, empty_pixel);
+
+            const auto src_row = straight_source.row(y);
+            if (alpha_mode IS GMA::RAMP) {
+               for (int x = x_begin; x < x_end; x++) {
+                  const auto sp = src_row + std::ptrdiff_t(x) * 4;
+                  dest[x] = sp[sA] ? lut[sp[chan_pos]].Pixel : empty_pixel;
                }
-               const auto &entry = lut[sp[chan_pos]];
-               const double out_a = (double(a) * (1.0 / 255.0)) * entry.RampAlpha;
-               const uint8_t a_byte = uint8_t(std::lround(std::clamp(out_a, 0.0, 1.0) * 255.0));
-               dest[x] = a_byte ? (entry.Pixel | (uint32_t(a_byte) << dA_shift)) : 0u;
             }
-         }
+            else if (alpha_mode IS GMA::INPUT) {
+               for (int x = x_begin; x < x_end; x++) {
+                  const auto sp = src_row + std::ptrdiff_t(x) * 4;
+                  const uint8_t a = sp[sA];
+                  const auto &entry = lut[sp[chan_pos]];
+                  dest[x] = (a and (not entry.Clipped)) ? (entry.Pixel | (uint32_t(a) << dA_shift)) : 0u;
+               }
+            }
+            else {
+               for (int x = x_begin; x < x_end; x++) {
+                  const auto sp = src_row + std::ptrdiff_t(x) * 4;
+                  const uint8_t a = sp[sA];
+                  if (not a) {
+                     dest[x] = 0u;
+                     continue;
+                  }
+                  const auto &entry = lut[sp[chan_pos]];
+                  const double out_a = (double(a) * (1.0 / 255.0)) * entry.RampAlpha;
+                  const uint8_t a_byte = uint8_t(gradientmap_round(std::clamp(out_a, 0.0, 1.0) * 255.0));
+                  dest[x] = a_byte ? (entry.Pixel | (uint32_t(a_byte) << dA_shift)) : 0u;
+               }
+            }
 
-         if (x_end < clip.Right) std::fill(dest + x_end, dest + clip.Right, empty_pixel);
-      }
+            if (x_end < clip.right) std::fill(dest + x_end, dest + clip.right, empty_pixel);
+         }
+      }, cost);
 
       return ERR::Okay;
    }
 
-   filter_rows(clip.Right - clip.Left, clip.Top, clip.Bottom, [&](int Start, int End) {
+   filter_rows(clip.width(), clip.top, clip.bottom, [&](int Start, int End) {
       const auto empty_at = [&](int X, int Y) {
          if ((alpha_mode != GMA::RAMP) or (not curve.Spatial)) return empty_pixel;
          const auto rc = ramp.sample(profiled(t0, X, Y));
@@ -756,11 +798,11 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
             else std::fill(dest + Left, dest + Right, empty_pixel);
          };
          if ((y < valid.top) or (y >= valid.bottom) or (x_begin >= x_end)) {
-            fill_empty(clip.Left, clip.Right);
+            fill_empty(clip.left, clip.right);
             continue;
          }
 
-         fill_empty(clip.Left, x_begin);
+         fill_empty(clip.left, x_begin);
          const auto src_row = straight_source.row(y);
          for (int x = x_begin; x < x_end; x++) {
             const auto sp = src_row + std::ptrdiff_t(x) * 4;
@@ -781,9 +823,9 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
             }
          }
 
-         fill_empty(x_end, clip.Right);
+         fill_empty(x_end, clip.right);
       }
-   });
+   }, cost);
 
    return ERR::Okay;
 }
@@ -1257,3 +1299,7 @@ ERR init_gradientmapfx(OBJECTPTR &Class)
 
    return Class ? ERR::Okay : ERR::AddClass;
 }
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_filter_gradientmap.cpp"
+#endif

@@ -285,6 +285,52 @@ bool test_clip_invariance(kt::Log &Log)
    return true;
 }
 
+// A scalar and a vector with duplicated components should agree even at holes and partial valid bands.  A
+// cleared image with explicit transparent pixels gives the corresponding reference for colour band skipping.
+
+bool test_upsample_bands(kt::Log &Log)
+{
+   const rect bounds{ 0, 0, 7, 8 };
+   scalar heights(bounds);
+   vector pairs(bounds);
+   image colours(bounds, { 255, 255, 255, 255 }), cleared(bounds);
+   for (int y = 0; y < 8; y++) {
+      for (int x = 0; x < 7; x++) {
+         const bool valid = (y >= 2) and (y < 6);
+         float value = (valid and ((x != 3) or (y != 4))) ? float(x - y) / 13 : INVALID_FILTER_SAMPLE;
+         if (valid and (x < 2)) value = -0.0f;
+         heights.at(x, y) = { value };
+         pairs.at(x, y) = { value, value };
+         if (valid) {
+            colours.at(x, y) = { uint8_t(x * 40), uint8_t(y * 34), 29, uint8_t(11 * x + 27 * y) };
+            cleared.at(x, y) = colours.at(x, y);
+         }
+      }
+   }
+   auto input = heights.view(), rgba = colours.view();
+   input.Valid = rgba.Valid = { 0, 2, 7, 6 };
+   for (int scale : { 2, 4 }) {
+      const rect clip{ 1, 0, scale * 7, scale * 8 };
+      for (auto edge : { FEM::TRANSPARENT, FEM::CLAMP }) {
+         const options settings{ .Method = VSM::BILINEAR, .Edge = edge };
+         scalar out(clip, { 99 });
+         vector reference(clip);
+         image result(clip, { 255, 255, 255, 255 }), expected(clip);
+         CHECK(resample(input, 1, out.target(scale), settings) IS ERR::Okay, "Upsample scalar");
+         CHECK(resample(pairs.view(), 1, reference.target(scale), settings) IS ERR::Okay, "Upsample vector");
+         CHECK(resample(rgba, 1, result.target(scale), settings) IS ERR::Okay, "Upsample partial colour");
+         CHECK(resample(cleared.view(), 1, expected.target(scale), settings) IS ERR::Okay, "Upsample full colour");
+         CHECK(result.Pixels IS expected.Pixels, "Colour bands differ at scale %d", scale);
+         for (size_t i = 0; i < out.Pixels.size(); i++) {
+            const float a = out.Pixels[i][0], b = reference.Pixels[i][0];
+            CHECK(std::bit_cast<uint32_t>(a) IS std::bit_cast<uint32_t>(b),
+               "Scalar mismatch at %zu scale %d", i, scale);
+         }
+      }
+   }
+   return true;
+}
+
 bool test_layout_and_limits(kt::Log &Log)
 {
    const image source({ -2, -2, -1, -1 }, { 211, 0, 72, 255 });
@@ -314,7 +360,7 @@ void filter_resample_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterResampleTests");
    for (auto test : { test_grid, test_constants, test_box_and_nearest, test_cubic, test_colour, test_normals,
-         test_invalid_samples, test_clip_invariance, test_layout_and_limits }) {
+         test_invalid_samples, test_clip_invariance, test_upsample_bands, test_layout_and_limits }) {
       ++Total;
       if (test(log)) ++Passed;
    }

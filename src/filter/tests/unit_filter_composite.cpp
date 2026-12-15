@@ -1,6 +1,6 @@
 // Exercises the standalone compositing kernels through MODTest("filter:composite").
 
-#include "composite_blend.h"
+#include "composite_simd.h"
 #include "unit_filter_check.h"
 
 namespace {
@@ -26,6 +26,25 @@ bool in_gamut(const rgba &Pixel)
       (Pixel.b >= 0.0f) and (Pixel.b <= 1.0f) and (Pixel.a >= 0.0f) and (Pixel.a <= 1.0f);
 }
 
+bool test_mask_alignment(kt::Log &Log)
+{
+   const float pixels[] = { -1, 0.5f, 2, INVALID_FILTER_SAMPLE, std::numeric_limits<float>::infinity() };
+   const TClipRectangle<int> valid{ 0, 0, 5, 1 };
+   filter_map_view mask;
+   mask.Source = { .Data = (const uint8_t *)pixels, .Width = 5, .Height = 1, .Stride = sizeof(pixels),
+      .OriginX = 9, .OriginY = -2, .Valid = valid, .Format = filter_surface_format::SCALAR_F32 };
+   CHECK(cb::aligned_mask(mask, 9, -2, valid), "Accept aligned scalar mask");
+   for (int x = 0; x < 5; x++) {
+      const float reference = std::clamp(mask.sample(9.5 + x, -1.5)[0], 0.0f, 1.0f);
+      CHECK(cb::mask_value(pixels[x]) IS reference, "Mask fallback or clamping at %d", x);
+   }
+   CHECK(not cb::aligned_mask(mask, 8, -2, valid), "Shifted mask needs scene coordinates");
+   CHECK(not cb::aligned_mask(mask, 9, -2, { 1, 0, 5, 1 }), "Different valid rectangles");
+   mask.Contract.Interpolation = filter_interpolation::BILINEAR;
+   CHECK(not cb::aligned_mask(mask, 9, -2, valid), "Bilinear mask must use the general sampler");
+   return true;
+}
+
 bool test_transfer(kt::Log &Log)
 {
    for (unsigned i=0; i < 256; ++i) {
@@ -42,9 +61,55 @@ bool test_transfer(kt::Log &Log)
       const float value = float(i) / 65535.0f;
       CHECK(cb::encode<true>(value) IS glLinearRGB.invert16(uint16_t(i)), "Linear RGB encode at %u", i);
    }
+   for (int i = 0; i < 255; i++) {
+      const float half = (float(i) + 0.5f) / 255.0f;
+      for (float v : { std::nextafter(half, 0.0f), half, std::nextafter(half, 1.0f) }) {
+         CHECK(cb::encode<false>(v) IS std::lround(v * 255.0f), "Half step %d", i);
+      }
+   }
    CHECK(cb::encode<false>(0.5f) IS 128, "sRGB rounds half up");
    CHECK((cb::encode<true>(-1.0f) IS 0) and (cb::encode<true>(2.0f) IS 255), "Linear RGB encode clamps");
    CHECK((cb::encode<false>(-1.0f) IS 0) and (cb::encode<false>(2.0f) IS 255), "sRGB encode clamps");
+   return true;
+}
+
+template<cb::OP Op>
+bool test_simd(kt::Log &Log)
+{
+#ifdef KOTUKU_SSE42
+   if (not filter_simd_lerp_available()) return true;
+   uint32_t state = 12345;
+   auto next = [&]() { return uint8_t((state = state * 1664525u + 1013904223u) >> 24); };
+   for (int i = 0; i < 4096; i++) {
+      uint8_t src[16], mix[16], output[16];
+      for (int j = 0; j < 16; j++) {
+         src[j] = next();
+         mix[j] = next();
+         if ((i % 4 IS 0) and (j % 4 IS 3)) src[j] = mix[j] = 255;
+         if ((i % 4 IS 1) and (j % 4 IS 3)) src[j] = 0;
+      }
+      const float mask[] = { INVALID_FILTER_SAMPLE, 0.5f, next() / 255.0f, 1.25f };
+      const float amount = (i & 4) ? 1.0f : 0.37f;
+      const bool masked = i & 8;
+      cb::composite_row<Op>(output, src, mix, masked ? mask : nullptr, amount, 4);
+      auto read = [](const uint8_t *P) {
+         return rgba{ P[0] / 255.0f, P[1] / 255.0f, P[2] / 255.0f, P[3] / 255.0f };
+      };
+      for (int j = 0; j < 4; j++) {
+         const auto backdrop = read(mix + j * 4);
+         auto result = cb::evaluate<Op>(read(src + j * 4), backdrop);
+         const float strength = masked ? amount * (j ? std::min(mask[j], 1.0f) : 0.0f) : amount;
+         result = cb::apply_amount(backdrop, result, strength);
+         const auto a = cb::encode<false>(result.a);
+         const uint8_t expected[] = { cb::encode<false>(result.r), cb::encode<false>(result.g),
+            cb::encode<false>(result.b), a };
+         for (int c = 0; c < 4; c++) {
+            CHECK(output[j * 4 + c] IS (a ? expected[c] : 0), "Operator %d group %d lane %d channel %d",
+               int(Op), i, j, c);
+         }
+      }
+   }
+#endif
    return true;
 }
 
@@ -363,6 +428,14 @@ void filter_composite_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterCompositeTests");
    static constexpr std::pair<CSTRING, bool (*)(kt::Log &)> tests[] = {
+      { "simd_screen", test_simd<SCREEN> },
+      { "simd_multiply", test_simd<MULTIPLY> },
+      { "simd_lighten", test_simd<LIGHTEN> },
+      { "simd_darken", test_simd<DARKEN> },
+      { "simd_over", test_simd<OVER> },
+      { "simd_copy", test_simd<COPY> },
+      { "simd_plus", test_simd<PLUS> },
+      { "mask_alignment", test_mask_alignment },
       { "transfer", test_transfer },
       { "separable", test_separable },
       { "separable_identities", test_separable_identities },

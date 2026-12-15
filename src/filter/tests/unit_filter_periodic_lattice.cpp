@@ -134,11 +134,13 @@ bool test_limits_and_stripes(kt::Log &Log)
 
 } // namespace
 
+bool test_turbulence_noise(kt::Log &Log);
+
 void filter_periodic_lattice_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterPeriodicLatticeTests");
    for (auto test : { test_hermite_reduction, test_relative_distortion, test_cardinal_and_strips,
-         test_limits_and_stripes }) {
+         test_limits_and_stripes, test_turbulence_noise }) {
       ++Total;
       if (test(log)) ++Passed;
    }

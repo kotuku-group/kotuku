@@ -11,6 +11,7 @@
 #include <type_traits>
 #include <kotuku/modules/vector.h>
 #include "filter_kernel.h"
+#include "../../link/simd.h"
 
 // Continuous bitmap coordinates put the centre of pixel i at i + 0.5.  Interpolation below uses sample indices,
 // where the centre of pixel i is i.
@@ -225,7 +226,11 @@ struct filter_rgba_sampler {
 
    template<class Channel>
    static Channel quantise(double Value) {
+#ifdef KOTUKU_SSE2
+      if constexpr (std::is_integral_v<Channel>) return Channel(_mm_cvtsd_si32(_mm_set_sd(Value)));
+#else
       if constexpr (std::is_integral_v<Channel>) return Channel(std::lrint(Value));
+#endif
       else return Channel(Value);
    }
 
@@ -252,16 +257,26 @@ struct filter_rgba_sampler {
       else {
          const int64_t x0 = int64_t(std::floor(X)), y0 = int64_t(std::floor(Y));
          const double tx = X - double(x0), ty = Y - double(y0);
-         const auto p00 = pixel(x0, y0, Mode);
+         if ((x0 >= Left) and (x0 + 1 < Right) and (y0 >= Top) and (y0 + 1 < Bottom)) {
+            const auto top = Data + std::ptrdiff_t(y0) * Stride + std::ptrdiff_t(x0) * 4;
+            if ((StraightAlpha >= 0) and (tx IS 0.0) and (ty IS 0.0)) std::copy_n(top, 4, Output);
+            else blend<true>(Output, top, top + 4, top + Stride, top + Stride + 4, tx, ty, StraightAlpha);
+            return;
+         }
+
+         const int ix0 = filter_edge_index(x0, Left, Right, Mode), ix1 = filter_edge_index(x0 + 1, Left, Right, Mode);
+         const int iy0 = filter_edge_index(y0, Top, Bottom, Mode), iy1 = filter_edge_index(y0 + 1, Top, Bottom, Mode);
+         auto tap = [&](int PX, int PY) -> const uint8_t * {
+            if ((PX < 0) or (PY < 0)) return nullptr;
+            return Data + std::ptrdiff_t(PY) * Stride + std::ptrdiff_t(PX) * 4;
+         };
+         const auto p00 = tap(ix0, iy0);
          if ((StraightAlpha >= 0) and (tx IS 0.0) and (ty IS 0.0)) {
             if (p00) std::copy_n(p00, 4, Output);
             else std::fill_n(Output, 4, uint8_t(0));
             return;
          }
-
-         const auto p10 = pixel(x0 + 1, y0, Mode);
-         const auto p01 = pixel(x0, y0 + 1, Mode), p11 = pixel(x0 + 1, y0 + 1, Mode);
-         blend(Output, p00, p10, p01, p11, tx, ty, StraightAlpha);
+         blend(Output, p00, tap(ix1, iy0), tap(ix0, iy1), tap(ix1, iy1), tx, ty, StraightAlpha);
       }
    }
 
@@ -293,12 +308,14 @@ struct filter_rgba_sampler {
    // Interpolates four taps at fractions TX and TY between them, where P10 is to the right of P00 and P01 below it.
    // A null tap is transparent.  A straight-alpha channel index opts into alpha-weighted colour interpolation.
 
-   template<class Channel>
+   template<bool Interior = false, class Channel>
    static void blend(Channel *Output, const uint8_t *P00, const uint8_t *P10, const uint8_t *P01, const uint8_t *P11,
       double TX, double TY, int StraightAlpha = -1) {
       if (StraightAlpha >= 0) {
-         const auto a00 = P00 ? P00[StraightAlpha] : 0, a10 = P10 ? P10[StraightAlpha] : 0;
-         const auto a01 = P01 ? P01[StraightAlpha] : 0, a11 = P11 ? P11[StraightAlpha] : 0;
+         const auto a00 = (Interior or P00) ? P00[StraightAlpha] : 0;
+         const auto a10 = (Interior or P10) ? P10[StraightAlpha] : 0;
+         const auto a01 = (Interior or P01) ? P01[StraightAlpha] : 0;
+         const auto a11 = (Interior or P11) ? P11[StraightAlpha] : 0;
          if ((a00 != 255) or (a10 != 255) or (a01 != 255) or (a11 != 255)) {
             const double w00 = a00 * (1.0 - TX) * (1.0 - TY), w10 = a10 * TX * (1.0 - TY);
             const double w01 = a01 * (1.0 - TX) * TY, w11 = a11 * TX * TY;
@@ -307,8 +324,10 @@ struct filter_rgba_sampler {
             if (not coverage) std::fill_n(Output, 4, uint8_t(0));
             else {
                for (int i = 0; i < 4; i++) {
-                  const double sum = (P00 ? P00[i] * w00 : 0) + (P10 ? P10[i] * w10 : 0) +
-                     (P01 ? P01[i] * w01 : 0) + (P11 ? P11[i] * w11 : 0);
+                  const double sum = ((Interior or P00) ? P00[i] * w00 : 0) +
+                     ((Interior or P10) ? P10[i] * w10 : 0) +
+                     ((Interior or P01) ? P01[i] * w01 : 0) +
+                     ((Interior or P11) ? P11[i] * w11 : 0);
                   Output[i] = (i IS StraightAlpha) ? coverage : quantise<Channel>(sum / alpha);
                }
             }
@@ -317,8 +336,10 @@ struct filter_rgba_sampler {
       }
 
       for (int i=0; i < 4; i++) {
-         const double top = ((P00 ? P00[i] : 0) * (1.0 - TX)) + ((P10 ? P10[i] : 0) * TX);
-         const double bottom = ((P01 ? P01[i] : 0) * (1.0 - TX)) + ((P11 ? P11[i] : 0) * TX);
+         const double top = (((Interior or P00) ? P00[i] : 0) * (1.0 - TX)) +
+            (((Interior or P10) ? P10[i] : 0) * TX);
+         const double bottom = (((Interior or P01) ? P01[i] : 0) * (1.0 - TX)) +
+            (((Interior or P11) ? P11[i] : 0) * TX);
          Output[i] = quantise<Channel>((top * (1.0 - TY)) + (bottom * TY));
       }
    }
@@ -348,6 +369,65 @@ struct filter_float_sampler {
          if (not std::isfinite(result[c])) return nullptr;
       }
       return result;
+   }
+
+   // The caller dispatches on the surface format once per draw.  Keep the weighted sum in tap order.
+
+   template<FEM Edge, int Channels>
+   bool bilinear(float *Output, double X, double Y) const {
+      if (not filter_addressable(X, Y)) {
+         std::fill_n(Output, Channels, std::numeric_limits<float>::quiet_NaN());
+         return false;
+      }
+
+      const int64_t x = int64_t(std::floor(X)), y = int64_t(std::floor(Y));
+      const double tx = X - double(x), ty = Y - double(y);
+      const double weights[] = { (1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty };
+      // A Y-only map often leaves X exactly on a pixel centre.  Ignore the zero-weight column, even if invalid.
+      if ((tx IS 0) and (x >= Left) and (x < Right) and (y >= Top) and (y + 1 < Bottom) and (ty > 0)) {
+         const auto top = (const float *)(Data + std::ptrdiff_t(y) * Stride) + std::ptrdiff_t(x) * Channels;
+         const auto bottom = (const float *)(Data + std::ptrdiff_t(y + 1) * Stride) + std::ptrdiff_t(x) * Channels;
+         bool finite = true;
+         for (int c = 0; c < Channels; c++) {
+            const double sum = (1 - ty) * top[c] + ty * bottom[c];
+            finite = finite and std::isfinite(sum);
+            Output[c] = float(sum) + 0.0f;
+         }
+         if (finite) return true;
+      }
+      if ((x >= Left) and (x + 1 < Right) and (y >= Top) and (y + 1 < Bottom) and (weights[3] > 0)) {
+         const auto top = (const float *)(Data + std::ptrdiff_t(y) * Stride) + std::ptrdiff_t(x) * Channels;
+         const auto bottom = (const float *)(Data + std::ptrdiff_t(y + 1) * Stride) + std::ptrdiff_t(x) * Channels;
+         double sums[Channels];
+         bool finite = true;
+         for (int c = 0; c < Channels; c++) {
+            sums[c] = weights[0] * top[c] + weights[1] * top[c + Channels] +
+               weights[2] * bottom[c] + weights[3] * bottom[c + Channels];
+            finite = finite and std::isfinite(sums[c]);
+         }
+         if (finite) {
+            // Rounding the four weights can move their sum off unity.  Preserve the reference result at ties.
+            const double total = weights[0] + weights[1] + weights[2] + weights[3];
+            for (int c = 0; c < Channels; c++) {
+               Output[c] = float((total IS 1) ? sums[c] : sums[c] / total) + 0.0f;
+            }
+            return true;
+         }
+      }
+
+      const int ix[] = { filter_edge_index(x, Left, Right, Edge), filter_edge_index(x + 1, Left, Right, Edge) };
+      const int iy[] = { filter_edge_index(y, Top, Bottom, Edge), filter_edge_index(y + 1, Top, Bottom, Edge) };
+      const float *taps[4] = {};
+      for (int i = 0; i < 4; i++) {
+         const int px = ix[i & 1], py = iy[i >> 1];
+         if ((weights[i] <= 0) or (px < 0) or (py < 0)) continue;
+         auto p = (const float *)(Data + std::ptrdiff_t(py) * Stride) + std::ptrdiff_t(px) * Channels;
+         taps[i] = p;
+         for (int c = 0; c < Channels; c++) {
+            if (not std::isfinite(p[c])) taps[i] = nullptr;
+         }
+      }
+      return blend(Output, taps, weights);
    }
 
    // Writes Components floats to Output.  Returns false and writes NaN to every component if no valid tap contributes,

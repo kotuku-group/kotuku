@@ -297,34 +297,6 @@ struct math_operand {
 };
 
 //********************************************************************************************************************
-// Intersect a scanline with one half-open user-space interval.  Verify the analytic cut using the exact order
-// of operations in map_filter_pixel_centre.  Cancellation near an edge can shift the cut by one or more pixels.
-
-static void math_intersect_axis(double Slope, double Row, double Offset, double Low, double High,
-   int &Left, int &Right)
-{
-   if (Slope IS 0) {
-      if ((Row + Offset < Low) or (Row + Offset >= High)) Right = Left;
-      return;
-   }
-
-   auto cut = [&](double Edge) {
-      const double x = ((Edge - Offset) - Row) / Slope - 0.5;
-      int p = int(std::clamp(std::ceil(x), double(Left), double(Right)));
-      auto before = [&](int X) {
-         const double v = (double(X) + 0.5) * Slope + Row + Offset;
-         return (Slope > 0) ? (v < Edge) : (v >= Edge);
-      };
-      while ((p > Left) and (not before(p - 1))) --p;
-      while ((p < Right) and before(p)) ++p;
-      return p;
-   };
-
-   Left = cut((Slope > 0) ? Low : High);
-   Right = cut((Slope > 0) ? High : Low);
-}
-
-//********************************************************************************************************************
 
 struct math_evaluator {
    MTH Operator;
@@ -560,7 +532,7 @@ static bool math_draw_rows(const math_evaluator &Eval, const filter_render_conte
    std::atomic<bool> failed = false;
 
    row_kernel direct = nullptr;
-   if (InBounds and (not Strict) and Full and (Eval.Mode IS FOM::SCALAR)) {
+   if (InBounds and (not Strict) and (Eval.Mode IS FOM::SCALAR)) {
       direct = select_row<Ops>(Eval.Operator);
       for (int i = 0; i < Eval.Arity; i++) {
          const auto view = Eval.Operands[i].View;
@@ -626,8 +598,8 @@ static bool math_draw_rows(const math_evaluator &Eval, const filter_render_conte
          int left = Clip.left, right = Clip.right;
          if (not Full) {
             const double sy = double(y) + 0.5;
-            math_intersect_axis(inv.sx, inv.shx * sy, inv.tx, Sub.left, Sub.right, left, right);
-            math_intersect_axis(inv.shy, inv.sy * sy, inv.ty, Sub.top, Sub.bottom, left, right);
+            intersect_filter_axis(inv.sx, inv.shx * sy, inv.tx, Sub.left, Sub.right, left, right);
+            intersect_filter_axis(inv.shy, inv.sy * sy, inv.ty, Sub.top, Sub.bottom, left, right);
             if (left >= right) continue;
          }
          if (Strict and invalid) { failed.store(true, std::memory_order_relaxed); return; }
@@ -771,9 +743,17 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
       origin_y = render.VectorClip.top;
    }
 
-   const int width = clip.width(), height = clip.height();
-   if ((width <= 0) or (height <= 0)) return ERR::Okay;
+   if (not clip.valid()) return ERR::Okay;
 
+   const auto &sub = step->Subregion;
+   bool full = math_full_region(render, *step, clip);
+   if ((not full) and (render.Inverse.shx IS 0) and (render.Inverse.shy IS 0)) {
+      clip = intersect_subregion_box(render.Inverse, sub, clip);
+      if (not clip.valid()) return ERR::Okay;
+      full = true;
+   }
+
+   const int width = clip.width(), height = clip.height();
    for (int i = 0; i < arity; i++) {
       auto &operand = eval.Operands[i];
       if (bound[i]) {
@@ -783,8 +763,6 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
       else operand.Constant = resolve_math_constant(eval.Read, *constants[i], counts[i]);
    }
 
-   const auto &sub = step->Subregion;
-   const bool full = math_full_region(render, *step, clip);
    const auto stride = std::ptrdiff_t(target.Stride / sizeof(float));
    if (not numeric) {
       const auto &format = *Self->Target->ColourFormat;

@@ -192,6 +192,27 @@ extLookupFX * create_lookup(lookup_scene &Scene, objFilterEffect *Input)
 // REPEAT wraps to [0, 1) and MIRROR is a triangle wave of period 2.  -0.0 becomes +0.0 and values that round up to
 // the period wrap to zero.  Non-finite values stay non-finite.
 
+template<FEM Edge>
+bool test_rgba_bilinear(kt::Log &Log)
+{
+   uint8_t data[80];
+   for (int i = 0; i < 80; i++) data[i] = uint8_t(i * 37);
+   const filter_rgba_sampler sampler { data, 20, 1, 1, 4, 4 };
+   for (int alpha : { -1, 0, 3 }) {
+      for (int y = -1; y <= 4; y++) {
+         for (int x = -1; x <= 4; x++) {
+            auto tap = [&](int X, int Y) { return sampler.pixel(X, Y, Edge); };
+            std::array<double, 4> actual, expected;
+            filter_rgba_sampler::blend(expected.data(), tap(x, y), tap(x + 1, y), tap(x, y + 1),
+               tap(x + 1, y + 1), 0.625, 0.25, alpha);
+            sampler.sample<filter_interpolation::BILINEAR, Edge>(actual.data(), x + 0.625, y + 0.25, Edge, alpha);
+            CHECK(actual IS expected, "RGBA tap mismatch at %d,%d", x, y);
+         }
+      }
+   }
+   return true;
+}
+
 bool test_wrap(kt::Log &Log)
 {
    using enum FEM;
@@ -684,6 +705,10 @@ void filter_lookup_unit_tests(int &Passed, int &Total)
    }
 
    static constexpr std::pair<CSTRING, bool (*)(kt::Log &)> tests[] = {
+      { "rgba_clamp", lookup_tests::test_rgba_bilinear<FEM::CLAMP> },
+      { "rgba_repeat", lookup_tests::test_rgba_bilinear<FEM::REPEAT> },
+      { "rgba_mirror", lookup_tests::test_rgba_bilinear<FEM::MIRROR> },
+      { "rgba_transparent", lookup_tests::test_rgba_bilinear<FEM::TRANSPARENT> },
       { "wrap", lookup_tests::test_wrap },
       { "coordinate_pipeline", lookup_tests::test_coordinate_pipeline },
       { "numeric_identity", lookup_tests::test_numeric_identity },
