@@ -564,9 +564,10 @@ static void colour_table(std::array<float, 256> &Table, bool LinearSource, bool 
 
 //********************************************************************************************************************
 // Builds the environment in the filter's working colour space.  A file-backed image can be retained until its
-// source or prefilter settings change.  Client bitmaps and effect results are uploaded on every draw.
+// source or prefilter settings change.  Client bitmaps and effect results are read afresh on every draw.
 
-ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, bool Blur, size_t &WorkBytes)
+ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, lighting_env::rgba8_view &View,
+   bool Blur, size_t &WorkBytes)
 {
    const lighting_env::env_options options {
       .Equirectangular = MatcapProjection IS MTP::EQUIRECTANGULAR,
@@ -657,10 +658,19 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, bool Blur,
       fmt       = bmp->ColourFormat;
    }
 
-   std::array<float, 256> lut;
-   colour_table(lut, linear, Linear);
-
    const uint8_t R = fmt->RedPos>>3, G = fmt->GreenPos>>3, B = fmt->BluePos>>3, A = fmt->AlphaPos>>3;
+   const size_t limit = (MAX_FILTER_SURFACE_BYTES - Filter->Render->LiveBytes) / sizeof(float);
+
+   // A producer's pixels stay pinned throughout this step, so a sharp reflection can read them directly.
+
+   View = { data, stride, R, G, B, A, options, {} };
+   auto &lut = View.Colour;
+   colour_table(lut, linear, Linear);
+   if (MatcapEffect.Reference and (not premul) and lighting_env::try_bind_sharp_view(env, View, width, height, limit)) {
+      finish();
+      return ERR::Okay;
+   }
+
    const auto upload = [&](std::span<float> Rows, int Start, int End) {
       float *out = Rows.data();
       for (int y=Start; y < End; ++y) {
@@ -710,8 +720,9 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, bool Blur,
       return true;
    };
    const auto for_rows = [](int Width, int Height, const auto &Work) { filter_rows(Width, 0, Height, Work); };
-   const size_t limit = (MAX_FILTER_SURFACE_BYTES - Filter->Render->LiveBytes) / sizeof(float);
    if (not lighting_env::build_env_pyramid(env, width, height, options, limit, allocate, upload, for_rows)) {
+      kt::Log(__FUNCTION__).warning("Cannot prepare %dx%d matcap with %zu bytes available for filter storage.",
+         width, height, limit * sizeof(float));
       return allocation_error;
    }
    if (cache) {
@@ -1415,6 +1426,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
 
    // The matcap's colour, for the combined type.
 
+   lighting_env::rgba8_view matcap_view;
    lighting_env::env_pyramid draw_env;
    size_t environment_bytes = 0, environment_work_bytes = 0;
    auto &render = *Filter->Render;
@@ -1426,7 +1438,8 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    if (combined and has_matcap()) {
       const bool blur = (MatcapMode != MTC::LIGHT) and ((ReflectionBlur > 0) or
          active_filter_param(this, LIGHTING_PARAM_REFLECTION_BLUR));
-      if (auto error = prepare_matcap(draw_env, blur, environment_work_bytes); error != ERR::Okay) return error;
+      auto error = prepare_matcap(draw_env, matcap_view, blur, environment_work_bytes);
+      if (error != ERR::Okay) return error;
       if (MatcapEnv IS &MatcapCache) { // Scratch-owned texels are already accounted for by get_filter_scratch().
          // A retained pyramid can supply a sharp draw using only its base level.
          const auto &base = MatcapEnv->Levels[0];

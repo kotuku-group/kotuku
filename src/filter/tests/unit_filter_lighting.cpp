@@ -136,6 +136,39 @@ bool test_exposure_and_energy(kt::Log &Log)
    return true;
 }
 
+bool test_sharp_view(kt::Log &Log)
+{
+   // Two BGRA rows with padding, partial alpha and a fully transparent coloured pixel.
+   constexpr std::array<uint8_t, 24> bytes{
+      16, 52, 220, 255, 32, 190, 10, 128, 0, 0, 0, 0,
+      255, 0, 120, 0, 230, 180, 10, 192, 0, 0, 0, 0
+   };
+   rgba8_view view{ bytes.data(), 12, 2, 1, 0, 3, { .Brightness = 1.7, .Saturation = 1.3 }, {} };
+   for (int i=0; i < 256; ++i) view.Colour[i] = float(i * i) / (255 * 255);
+   std::array<float, 16> image{};
+   for (int i=0; i < 4; ++i) {
+      const auto pixel = bytes.data() + (i / 2) * 12 + (i % 2) * 4;
+      const float alpha = float(pixel[3]) * (1.0f / 255.0f);
+      for (int c=0; c < 3; ++c) image[i * 4 + c] = view.Colour[pixel[2 - c]] * alpha;
+   }
+
+   env_pyramid direct, reference;
+   CHECK(not try_bind_sharp_view(direct, view, 2, 2, 32), "Keep the float upload when there is room");
+   for (bool panorama : { false, true }) {
+      view.Options.Equirectangular = panorama;
+      CHECK(try_bind_sharp_view(direct, view, 2, 2, 8), "A sharp lookup can omit the float copy");
+      CHECK((not direct.Texels) and (direct.FloatCount IS 0), "Direct sampling needs no float surface");
+      CHECK(build_env_pyramid(reference, image, 2, 2, view.Options), "Build the float reference");
+      for (auto dir : { FRONT, BACK, LEFT, RIGHT, ZENITH, NADIR }) {
+         const auto sample = panorama ? sample_env_equirect : sample_env_sphere;
+         CHECK(sample(direct, dir, 0) IS sample(reference, dir, 0), "Direct sampling must match the float upload");
+      }
+   }
+   view.Options.NeedsPyramid = true;
+   CHECK(not try_bind_sharp_view(direct, view, 2, 2, 8), "Blur requires the pyramid even under memory pressure");
+   return true;
+}
+
 bool test_cache_options(kt::Log &Log)
 {
    constexpr env_options sharp{ .Equirectangular = true };
@@ -365,7 +398,7 @@ bool test_ao_clip_and_rows(kt::Log &Log)
 void filter_lighting_env_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterLightingEnvTests");
-   for (auto test : { test_projection, test_rotation, test_exposure_and_energy, test_cache_options,
+   for (auto test : { test_projection, test_rotation, test_exposure_and_energy, test_sharp_view, test_cache_options,
          test_blur_and_diffuse, test_pyramid_edges, test_parallel_pyramid }) {
       ++Total;
       if (test(log)) ++Passed;

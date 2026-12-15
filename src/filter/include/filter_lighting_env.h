@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <new>
@@ -37,9 +38,12 @@ struct env_level {
    std::size_t Offset = 0; // In floats, four per texel
 };
 
+struct rgba8_view;
+
 struct env_pyramid {
    std::unique_ptr<float[]> OwnedTexels;
    float *Texels = nullptr; // OwnedTexels or scratch storage held for the draw
+   const rgba8_view *Source = nullptr; // Alternative to Texels for a sharp, draw-local effect result
    std::array<env_level, MAX_BLUR_LEVELS> Levels;
    std::size_t FloatCount = 0;
    int LevelCount = 0;    // Specular levels, including level zero
@@ -71,6 +75,65 @@ struct env_options {
          (NeedsPyramid or (not Requested.NeedsPyramid));
    }
 };
+
+//********************************************************************************************************************
+// Apply exposure before interpolation so that a sharp lookup matches the base level of a float pyramid.
+
+inline void expose_texel(float *Pixel, const env_options &Options)
+{
+   if (Options.Brightness IS 0) {
+      std::fill_n(Pixel, 4, 0.0f);
+      return;
+   }
+   if ((Options.Brightness IS 1) and (Options.Saturation IS 1)) return;
+   constexpr double max_channel = std::numeric_limits<float>::max();
+   const double luma = (Options.Saturation IS 1) ? 0 :
+      (0.2126 * Pixel[0]) + (0.7152 * Pixel[1]) + (0.0722 * Pixel[2]);
+   for (int c=0; c < 3; ++c) {
+      const double delta = Pixel[c] - luma;
+      const double channel = luma + Options.Saturation * delta;
+      double exposed = std::max(0.0, channel) * Options.Brightness;
+      if ((channel > max_channel) and (not std::isfinite(channel)) and (Options.Brightness < 1)) {
+         exposed = luma * Options.Brightness + (Options.Saturation * Options.Brightness) * delta;
+      }
+      Pixel[c] = float(std::min(exposed, max_channel));
+   }
+}
+
+// A straight RGBA8 subregion of a producer that remains live until shading finishes.
+
+struct rgba8_view {
+   const uint8_t *Data;
+   int Stride;
+   uint8_t Red, Green, Blue, Alpha;
+   env_options Options;
+   std::array<float, 256> Colour;
+
+   texel read(int X, int Y) const {
+      const auto pixel = Data + std::ptrdiff_t(Y) * Stride + std::ptrdiff_t(X) * 4;
+      const float level = float(pixel[Alpha]) * (1.0f / 255.0f);
+      texel result{ Colour[pixel[Red]] * level, Colour[pixel[Green]] * level, Colour[pixel[Blue]] * level, 0 };
+      expose_texel(result.data(), Options);
+      return result;
+   }
+};
+
+//********************************************************************************************************************
+// Leave room for height and shading buffers if a float copy would take over half the available space.
+// A sharp lookup only needs level zero.  The caller holds the view and its pixels until shading finishes.
+
+inline bool try_bind_sharp_view(env_pyramid &Env, const rgba8_view &View, int Width, int Height, std::size_t FloatLimit)
+{
+   if (View.Options.NeedsPyramid or View.Options.NeedsDiffuse or (Width <= 0) or (Height <= 0)) return false;
+   if (std::size_t(Width) * Height * 4 <= FloatLimit / 2) return false;
+
+   Env = {};
+   Env.Source = &View;
+   Env.Levels[0] = { Width, Height, 0 };
+   Env.LevelCount = 1;
+   Env.Equirectangular = View.Options.Equirectangular;
+   return true;
+}
 
 //********************************************************************************************************************
 
@@ -158,16 +221,21 @@ inline texel bilinear(const env_pyramid &Env, int Index, const std::array<float,
    const int y1 = std::min(y0 + 1, last_y);
    const float fx = float(x - left), fy = float(y - y0);
 
-   const float *data = Env.Texels + level.Offset;
-   const float *t00 = data + texel_offset(x0, y0, level.Width), *t01 = data + texel_offset(x1, y0, level.Width);
-   const float *t10 = data + texel_offset(x0, y1, level.Width), *t11 = data + texel_offset(x1, y1, level.Width);
-   texel result;
-   for (int c=0; c < 4; ++c) {
-      const float top = t00[c] + ((t01[c] - t00[c]) * fx);
-      const float bottom = t10[c] + ((t11[c] - t10[c]) * fx);
-      result[c] = top + ((bottom - top) * fy);
+   const auto blend = [fx, fy](const auto &A, const auto &B, const auto &C, const auto &D) {
+      texel result;
+      for (int c=0; c < 4; ++c) {
+         const float top = A[c] + ((B[c] - A[c]) * fx);
+         const float bottom = C[c] + ((D[c] - C[c]) * fx);
+         result[c] = top + ((bottom - top) * fy);
+      }
+      return result;
+   };
+   if (const auto source = Env.Source) {
+      return blend(source->read(x0, y0), source->read(x1, y0), source->read(x0, y1), source->read(x1, y1));
    }
-   return result;
+   const float *data = Env.Texels + level.Offset;
+   return blend(data + texel_offset(x0, y0, level.Width), data + texel_offset(x1, y0, level.Width),
+      data + texel_offset(x0, y1, level.Width), data + texel_offset(x1, y1, level.Width));
 }
 
 template <bool WRAP>
@@ -471,20 +539,7 @@ inline bool build_env_pyramid(env_pyramid &Env, int Width, int Height, const env
       Upload(std::span(data + first, size), Start, End);
       if (Options.Brightness IS 0) std::fill_n(data + first, size, 0.0f);
       else if ((Options.Brightness != 1) or (Options.Saturation != 1)) {
-         constexpr double max_channel = std::numeric_limits<float>::max();
-         for (std::size_t i=first; i < first + size; i += 4) {
-            const double luma = (Options.Saturation IS 1) ? 0 :
-               (0.2126 * data[i]) + (0.7152 * data[i + 1]) + (0.0722 * data[i + 2]);
-            for (int c=0; c < 3; ++c) {
-               const double delta = data[i + c] - luma;
-               const double channel = luma + Options.Saturation * delta;
-               double exposed = std::max(0.0, channel) * Options.Brightness;
-               if ((channel > max_channel) and (not std::isfinite(channel)) and (Options.Brightness < 1)) {
-                  exposed = luma * Options.Brightness + (Options.Saturation * Options.Brightness) * delta;
-               }
-               data[i + c] = float(std::min(exposed, max_channel));
-            }
-         }
+         for (std::size_t i=first; i < first + size; i += 4) expose_texel(data + i, Options);
       }
    });
 
