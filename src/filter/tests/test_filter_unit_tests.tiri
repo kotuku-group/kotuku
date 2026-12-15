@@ -121,6 +121,11 @@ end
    assert((total > 0) and (passed is total), f'Passed {passed} of {total} lighting environment unit tests.')
 end
 
+@Test function LightingTileUnitTests()
+   local passed, total = mod.test('filter', 'filter:lighting_tiles')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} tiled lighting unit tests.')
+end
+
 @Test function LightingAmbientOcclusionUnitTests()
    local passed, total = mod.test('filter', 'filter:lighting_ao')
    assert((total > 0) and (passed is total), f'Passed {passed} of {total} lighting ambient occlusion unit tests.')

@@ -1,0 +1,95 @@
+-- Opt-in memory ceiling checks.  Run through Flute with --gfx-driver=headless --log-xapi for peak_live_bytes.
+-- The Alien Ribs case requires the local Forge texture collection.
+
+   include 'filter', 'svg', 'vector'
+   module display as mGfx
+
+function target(Size:num!):obj
+   local bitmap = obj.new('Bitmap', { width=Size, height=Size, flags=BMF_ALPHA_CHANNEL, bitsPerPixel=32,
+      bkgd='0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   return bitmap
+end
+
+@Test function AlienRibs()
+   local path = 'forge/kotuku_textures/alien_ribs.svg'
+   if mSys.ResolvePath(path, 0) is ERR_FileNotFound then
+      print(f'Skipping Alien Ribs because {path} is unavailable')
+      return
+   end
+   for _, size in array<int> { 768, 1270, 1600, 1664, 1800 } do
+      local svg <close> = obj.new('SVG', { path=path })
+      local bitmap <close> = target(size)
+      check svg.mtRender(bitmap, 0, 0, size, size)
+      local alpha = mGfx.ReadRGBPixel(bitmap, size - 1, size - 1).alpha
+      assert(alpha > 0, f'Alien Ribs did not reach the last pixel at {size}')
+      print(f'Alien Ribs {size} CRC32 {mSys.GenCRC32(0, bitmap.data, bitmap.size)}')
+   end
+end
+
+-- A 4096-square float matcap would consume the entire budget before the first blur level.
+
+@Test function SupersampledMatcapPyramid()
+   local size = 1024
+   local scene <close> = obj.new('VectorScene', { pageWidth=size, pageHeight=size, compliance=VSC_NONE })
+   local filter <close> = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=size, height=size, colourSpace=VCS_SRGB })
+   local matcap = filter.new('FloodFX', { colour='white', resolutionScale=4 })
+   local bump = filter.new('FloodFX', { colour='black' })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, input=bump, matcapEffect=matcap, reflectionBlur=0.5,
+      constant=0, specularConstant=0, reflectivity=1 })
+   check light.mtSetDistantLight(25, 40)
+   local bitmap <close> = target(size)
+   check filter.mtRenderTo(bitmap, nil)
+   assert(mGfx.ReadRGBPixel(bitmap, size - 1, size - 1).red > 0, 'The blurred reflection must reach the final pixel')
+end
+
+-- At this size the padded height and adapted pixels fit with just 28,560 bytes left.  A linear RGB reduction
+-- also needs a band of resampling scratch, so the normal export must switch to tiles automatically.
+
+@Test function NormalExportResamplingBudget()
+   local size = 2590
+   local scene <close> = obj.new('VectorScene', { pageWidth=size, pageHeight=size, compliance=VSC_NONE })
+   local filter <close> = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=size, height=size, colourSpace=VCS_LINEAR_RGB })
+   local bump = filter.new('FloodFX', { colour='white', resolutionScale=2 })
+   check filter.mtBindMap(VFM_BUMP, bump, MCH_ALPHA)
+   filter.{ normalEdge=FEM_REPEAT, outputMode=VFM_NORMAL }
+   local bitmap <close> = target(size)
+   check filter.mtRenderTo(bitmap, nil)
+   local pixel = mGfx.ReadRGBPixel(bitmap, size - 1, size - 1)
+   assert((pixel.blue is 255) and (pixel.alpha is 255), 'Flat heights must give an opaque upright normal')
+end
+
+@Test function EnhancedLighting4K()
+   local size = 4096
+   local scene <close> = obj.new('VectorScene', { pageWidth=size, pageHeight=size, compliance=VSC_NONE })
+   local filter <close> = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=size, height=size, colourSpace=VCS_SRGB })
+   local bump = filter.new('TurbulenceFX', { type=TB_NOISE, fx=0.036, fy=0.047 })
+   local colour = filter.new('FloodFX', { colour='rgb(160,125,80)' })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, input=bump, mix=colour, scale=32, unitX=1.5,
+      unitY=1.5, features=LFX_ALL & ~LFX_LOCAL_SHADOWS, ambient='rgb(45,55,65)', aoRadius=16, aoStrength=1,
+      cavity=0.5, detail=1.8, wrap=0.25, penumbra=6 })
+   check light.mtSetDistantLight(28, 22)
+   check light.mtAddDistantLight(251, 17)
+   local bitmap <close> = target(size)
+   check filter.mtRenderTo(bitmap, nil)
+   local a = mGfx.ReadRGBPixel(bitmap, 0, 0).alpha
+   local b = mGfx.ReadRGBPixel(bitmap, size - 1, size - 1).alpha
+   assert((a is 255) and (b is 255), 'The full 4K surface must be shaded')
+   local shadows = mSys.GenCRC32(0, bitmap.data, bitmap.size)
+   print(f'4K shadows CRC32 {shadows}')
+
+   check light.mtSetPointLight(1091.3, 1572.25, 70)
+   check light.mtAddSpotLight(3051.75, 2084.8, 125, 2700, 2240, 0, 2, 58)
+   local options = struct<LightOptions> { intensity=1, range=1700 }
+   check light.mtSetLightOptions(0, options)
+   check light.mtSetLightOptions(1, options)
+   check bitmap.acClear()
+   check filter.mtRenderTo(bitmap, nil)
+   local ranged = mSys.GenCRC32(0, bitmap.data, bitmap.size)
+   assert(ranged != shadows, 'The ranged lights must replace the distant shadows')
+   assert(mGfx.ReadRGBPixel(bitmap, size - 1, size - 1).alpha is 255, 'The ranged draw must cover the last tile')
+   print(f'4K ranged lights CRC32 {ranged}')
+end

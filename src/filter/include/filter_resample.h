@@ -95,6 +95,7 @@ struct options {
    FEM Edge = FEM::CLAMP;     // Applies at the storage edge.  Uninitialised pixels within storage are always missing.
    colour_channels SourceChannels, TargetChannels;
    size_t ScratchLimit = MAX_FILTER_SURFACE_BYTES;
+   std::span<uint8_t> Workspace = {}; // Optional reusable storage for an externally parallelised crop
 };
 
 namespace detail {
@@ -191,28 +192,50 @@ struct cubic_sample {
 template<class Scalar>
 struct axis_table {
    struct tap { int Index; Scalar Weight; };
-   std::vector<tap> Taps;
-   std::vector<uint32_t> Start; // Count + 1 offsets into Taps
+   std::unique_ptr<tap[]> OwnedTaps;
+   std::unique_ptr<uint32_t[]> OwnedStart;
+   std::span<tap> Taps;
+   std::span<uint32_t> Start; // Count + 1 offsets into Taps
    int First = std::numeric_limits<int>::max(), Last = -1; // Range of the source indices that are read
    int MaxSpan = 0; // Maximum source-index span read by any single target position
 
-   void build(const axis_filter &Axis, int64_t Target, int Count, int SourceOrigin, int Length) {
-      Start.resize(size_t(Count) + 1);
-      const size_t est_taps = (Axis.Method IS VSM::BICUBIC) ?
+   static size_t capacity(const axis_filter &Axis) {
+      return (Axis.Method IS VSM::BICUBIC) ?
          size_t(std::ceil(agg::image_filter_catrom::radius() * 2.0 * std::max(1.0, Axis.Ratio))) + 2 :
          size_t(std::ceil(std::max(1.0, Axis.Ratio))) + 2;
-      Taps.reserve(size_t(Count) * est_taps);
+   }
+
+   size_t bytes(const axis_filter &Axis, size_t Count) const {
+      const auto size = Count * capacity(Axis) * sizeof(tap) + (Count + 1) * sizeof(uint32_t);
+      return (size + 15) & ~size_t(15);
+   }
+
+   bool build(const axis_filter &Axis, int64_t Target, int Count, int SourceOrigin, int Length, uint8_t *Storage) {
+      const size_t capacity_needed = size_t(Count) * capacity(Axis);
+      if (Storage) {
+         Taps = { (tap *)Storage, capacity_needed };
+         Start = { (uint32_t *)(Storage + capacity_needed * sizeof(tap)), size_t(Count) + 1 };
+      }
+      else {
+         OwnedStart.reset(new (std::nothrow) uint32_t[size_t(Count) + 1]);
+         OwnedTaps.reset(new (std::nothrow) tap[capacity_needed]);
+         if ((not OwnedStart) or (not OwnedTaps)) return false;
+         Start = { OwnedStart.get(), size_t(Count) + 1 };
+         Taps = { OwnedTaps.get(), capacity_needed };
+      }
+      size_t used = 0;
       for (int i = 0; i < Count; ++i) {
-         Start[i] = uint32_t(Taps.size());
+         Start[i] = uint32_t(used);
          Axis.visit(Target + i, SourceOrigin, Length, [&](int Index, double Weight) {
-            Taps.push_back({ Index, Scalar(Weight) });
+            Taps[used++] = { Index, Scalar(Weight) };
             if (Index >= 0) {
                First = std::min(First, Index);
                Last = std::max(Last, Index);
             }
          });
       }
-      Start[Count] = uint32_t(Taps.size());
+      Start[Count] = uint32_t(used);
+      return true;
    }
 
    std::span<const tap> taps(int Position) const {
@@ -238,7 +261,7 @@ struct axis_table {
 
    void compact() {
       if (empty()) {
-         Taps.clear();
+         Taps = {};
          std::fill(Start.begin(), Start.end(), 0u);
          MaxSpan = 0;
          return;
@@ -260,7 +283,7 @@ struct axis_table {
          if (high >= low) MaxSpan = std::max(MaxSpan, high - low + 1);
       }
       Start.back() = out;
-      Taps.resize(out);
+      Taps = Taps.first(out);
    }
 };
 
@@ -278,7 +301,10 @@ inline ERR run_nearest_direct(const filter_surface_view &Source, double SourceSc
       return filter_edge_index(index - SourceOrigin, 0, Length, Options.Edge);
    };
 
-   auto columns = std::unique_ptr<int[]>(new (std::nothrow) int[width]);
+   std::unique_ptr<int[]> owned;
+   if (Options.Workspace.empty()) owned.reset(new (std::nothrow) int[width]);
+   else if (Options.Workspace.size() < size_t(width) * sizeof(int)) return ERR::AllocMemory;
+   auto columns = Options.Workspace.empty() ? owned.get() : (int *)Options.Workspace.data();
    if (not columns) return ERR::AllocMemory;
    for (int x = 0; x < width; ++x) {
       const int sx = nearest(int64_t(Target.Clip.left) + x, Source.OriginX, Source.Width);
@@ -371,8 +397,16 @@ inline ERR run_banded_passes(const filter_surface_view &Source, double SourceSca
    const axis_filter axis{ SourceScale / Target.Scale, Options.Method, Options.Edge };
 
    axis_table<scalar> columns, rows;
-   columns.build(axis, Target.Clip.left, width, Source.OriginX, Source.Width);
-   rows.build(axis, Target.Clip.top, height, Source.OriginY, Source.Height);
+   auto workspace = Options.Workspace;
+   const bool supplied = not workspace.empty();
+   const size_t x_bytes = supplied ? columns.bytes(axis, width) : 0;
+   const size_t y_bytes = supplied ? rows.bytes(axis, height) : 0;
+   if (supplied and (workspace.size() < x_bytes + y_bytes)) return ERR::AllocMemory;
+   if (not columns.build(axis, Target.Clip.left, width, Source.OriginX, Source.Width,
+       supplied ? workspace.data() : nullptr)) return ERR::AllocMemory;
+   if (not rows.build(axis, Target.Clip.top, height, Source.OriginY, Source.Height,
+       supplied ? workspace.data() + x_bytes : nullptr)) return ERR::AllocMemory;
+   if (supplied) workspace = workspace.subspan(x_bytes + y_bytes);
    if constexpr (Normalise) {
       columns.normalise();
       rows.normalise();
@@ -395,7 +429,10 @@ inline ERR run_banded_passes(const filter_surface_view &Source, double SourceSca
    const size_t cost = size_t(std::max(1.0, axis.Ratio)) * 4;
    const int max_workers = int(std::min<size_t>(limit / std::max<size_t>(1, per_worker),
       size_t(std::numeric_limits<int>::max())));
-   const int workers = std::max(1, std::min(filter_row_workers(width, height, cost), max_workers));
+   const int workers = supplied ? 1 : std::max(1, std::min(filter_row_workers(width, height, cost), max_workers));
+   if (supplied and (workspace.size() < per_worker * sizeof(Sample) + size_t(ring_rows) * sizeof(int))) {
+      return ERR::AllocMemory;
+   }
 
    const int valid_start = std::clamp(Source.Valid.left - first_column, 0, column_count);
    const int valid_end = std::clamp(Source.Valid.right - first_column, valid_start, column_count);
@@ -431,17 +468,22 @@ inline ERR run_banded_passes(const filter_surface_view &Source, double SourceSca
 #endif
    std::atomic<bool> alloc_failed{ false };
    auto band = [&](int Start, int End) {
-      auto scratch = std::unique_ptr<Sample[]>(new (std::nothrow) Sample[per_worker]);
-      auto ring_tag = std::unique_ptr<int[]>(new (std::nothrow) int[ring_rows]);
-      if ((not scratch) or (not ring_tag)) {
+      std::unique_ptr<Sample[]> scratch;
+      std::unique_ptr<int[]> tags;
+      if (not supplied) {
+         scratch.reset(new (std::nothrow) Sample[per_worker]);
+         tags.reset(new (std::nothrow) int[ring_rows]);
+      }
+      Sample *ring = supplied ? (Sample *)workspace.data() : scratch.get();
+      int *ring_tag = supplied ? (int *)(ring + per_worker) : tags.get();
+      if ((not ring) or (not ring_tag)) {
          alloc_failed.store(true, std::memory_order_relaxed);
          return;
       }
 
-      Sample *ring = scratch.get();
       Sample *sums = ring + ring_samples;
       Sample *decoded = sums + width;
-      std::fill_n(ring_tag.get(), ring_rows, -1);
+      std::fill_n(ring_tag, ring_rows, -1);
 
       auto filter_horizontal = [&](int RebasedRow, Sample *Destination) {
          const int y_src = first_row + RebasedRow;
@@ -821,6 +863,22 @@ inline ERR resample_colour(const filter_surface_view &Source, double SourceScale
 
 } // namespace detail
 
+// Storage for a single band of a crop with clamped edges.  Bound the decoded row and ring by kernel support,
+// including rounding of the first and last pixel centres.  No axis tables are needed for nearest neighbour.
+
+inline size_t crop_workspace(int Width, int Height, double Ratio, VSM Method, filter_surface_format Format)
+{
+   if (Method IS VSM::NEIGHBOUR) return size_t(Width) * sizeof(int);
+   const detail::axis_filter axis{ Ratio, Method, FEM::CLAMP };
+   const detail::axis_table<double> table;
+   const size_t taps = table.capacity(axis);
+   const size_t decoded = size_t(std::ceil(Width * Ratio)) + taps + 2;
+   const size_t sample = (Format IS filter_surface_format::RGBA8) ? sizeof(detail::colour_sample) :
+      (Method IS VSM::BICUBIC) ? sizeof(detail::cubic_sample<1>) : sizeof(detail::weighted_sample<1>);
+   const size_t ring = (size_t(Width) * (taps + 1) + decoded) * sample + taps * sizeof(int);
+   return table.bytes(axis, Width) + table.bytes(axis, Height) + ring;
+}
+
 //********************************************************************************************************************
 // Resample into caller-owned rows of the source's format.  Origins and the target clip are in their respective
 // step grids.  Source.Valid is local to Source.Data.  Missing colour taps are transparent and missing numeric
@@ -830,6 +888,7 @@ inline ERR resample(const filter_surface_view &Source, double SourceScale, const
    const options &Options = {})
 {
    if ((not valid_scale(SourceScale)) or (not valid_scale(Target.Scale))) return ERR::InvalidValue;
+   if ((not Options.Workspace.empty()) and (uintptr_t(Options.Workspace.data()) % 16)) return ERR::InvalidValue;
    const auto method = Options.Method;
    if (not valid_method(method)) return ERR::NoSupport;
    if ((Options.Edge != FEM::CLAMP) and (Options.Edge != FEM::TRANSPARENT)) return ERR::NoSupport;

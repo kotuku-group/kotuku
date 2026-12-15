@@ -1,6 +1,8 @@
 #include "filter_ao.h"
+#include "filter_cache.h"
 #include "filter_lighting_env.h"
 #include "unit_filter_check.h"
+#include "unit_filter_scene.h"
 
 #include <cstring>
 #include <thread>
@@ -393,6 +395,170 @@ bool test_ao_clip_and_rows(kt::Log &Log)
    return true;
 }
 
+//********************************************************************************************************************
+// Force both grid shapes on the same graph.  Discard the step cache before each render so that no comparison
+// can pass by reading an earlier lighting result.
+
+bool test_tiled_lighting(kt::Log &Log)
+{
+   constexpr int width = 131, height = 97;
+   objBitmap::create bitmap({ fl::Width(width), fl::Height(height), fl::BitsPerPixel(32),
+      fl::Flags(BMF::ALPHA_CHANNEL) });
+   extVectorScene::create scene({ fl::PageWidth(width), fl::PageHeight(height) });
+   CHECK(scene.ok() and bitmap.ok(), "Create lighting scene");
+   auto filter = extVectorFilter::create::local(fl::Owner(scene->UID), fl::Units(VUNIT::USERSPACE),
+      fl::ColourSpace(VCS::SRGB), fl::X(0), fl::Y(0), fl::Width(width), fl::Height(height));
+   CHECK(filter, "Create lighting filter");
+   const auto release = kt::Defer([&] { FreeResource(filter); });
+   filter->PrimitiveUnits = VUNIT::USERSPACE;
+   auto bump = objTurbulenceFX::create::local(fl::Owner(filter->UID));
+   auto colour = objTurbulenceFX::create::local(fl::Owner(filter->UID));
+   auto light = objLightingFX::create::local(fl::Owner(filter->UID));
+   CHECK(bump and colour and light, "Create lighting effects");
+   CHECK((bump->setFX(0.073) IS ERR::Okay) and (bump->setFY(0.051) IS ERR::Okay) and
+      (colour->setFX(0.037) IS ERR::Okay) and (colour->setFY(0.14) IS ERR::Okay), "Set noise frequencies");
+   CHECK((light->setType(LT::COMBINED) IS ERR::Okay) and (light->setScale(28) IS ERR::Okay) and
+      (light->setInput(bump) IS ERR::Okay) and (light->setMix(colour) IS ERR::Okay), "Set height and albedo");
+   CHECK((light->setDetail(1.8) IS ERR::Okay) and (light->setCavity(0.6) IS ERR::Okay) and
+      (light->setAmbient({ 0.3f, 0.4f, 0.2f, 1 }) IS ERR::Okay), "Enable detail and indirect illumination");
+
+   const auto reset = kt::Defer([] { glLightingTileWidth = glLightingTileHeight = 0; });
+   std::vector<uint8_t> expected(size_t(bitmap->LineWidth) * height);
+   auto compare = [&](CSTRING Label) {
+      for (int mode : { 0, 1, 2 }) {
+         glLightingTileWidth = mode IS 2 ? 37 : 0;
+         glLightingTileHeight = mode ? 29 : 0;
+         if (filter->StepCache) filter->SurfaceBytes -= filter->StepCache->clear();
+         std::memset(bitmap->Data, 0, expected.size());
+         const auto error = filter->renderTo(bitmap.get(), nullptr);
+         CHECK(error IS ERR::Okay, "%s mode %d failed with %d", Label, mode, int(error));
+         if (not mode) {
+            std::memcpy(expected.data(), bitmap->Data, expected.size());
+            CHECK(std::ranges::any_of(expected, [](uint8_t V) { return V != 0; }), "%s is empty", Label);
+         }
+         else for (size_t i=0; i < expected.size(); ++i) {
+            CHECK(expected[i] IS bitmap->Data[i], "%s mode %d at %d,%d channel %d expected %d got %d", Label, mode,
+               int(i % bitmap->LineWidth / 4), int(i / bitmap->LineWidth), int(i % 4), expected[i], bitmap->Data[i]);
+         }
+      }
+      return true;
+   };
+
+   constexpr auto features = LFX::ALL & ~LFX::LOCAL_SHADOWS;
+   CHECK(light->setDistantLight(23, 18) IS ERR::Okay, "Set initial light");
+   for (auto flags : { LFX::NIL, LFX::DEQUANTISE, LFX::DEQUANTISE_WIDE, features }) {
+      CHECK((light->setFeatures(flags) IS ERR::Okay) and compare("features"), "Flags %u", unsigned(flags));
+   }
+   CHECK((light->setUnitX(2.4) IS ERR::Okay) and (light->setUnitY(2.4) IS ERR::Okay) and
+      (light->setWrap(0.37) IS ERR::Okay) and (light->setPenumbra(8) IS ERR::Okay), "Enable blur and wrap");
+   for (int azimuth : { 7, 76, 121, 162, 202, 240, 309, 345 }) {
+      CHECK((light->setDistantLight(azimuth, 15) IS ERR::Okay) and compare("shadow"), "Azimuth %d", azimuth);
+   }
+   CHECK((light->addDistantLight(112, 25) IS ERR::Okay) and (light->addDistantLight(224, 12) IS ERR::Okay) and
+      (light->setAORadius(128) IS ERR::Okay) and (light->setAOStrength(0.8) IS ERR::Okay) and
+      compare("opposing shadows and AO"), "Opposing sweeps");
+   LightOptions options{ .Intensity = 0.9, .Range = 87 };
+   CHECK((light->setPointLight(69.125, 30.7, 32) IS ERR::Okay) and
+      (light->setLightOptions(0, &options) IS ERR::Okay) and compare("point"), "Ranged point");
+   CHECK((light->addSpotLight(17.3, 50.3, 25, 48, 30, 0, 2, 55) IS ERR::Okay) and
+      (light->setLightOptions(1, &options) IS ERR::Okay) and compare("point and spot"), "Ranged spot");
+
+   CHECK((light->setAORadius(8) IS ERR::Okay) and (light->setResolutionScale(2) IS ERR::Okay) and
+      (filter->setOutputMode(VFM::AO) IS ERR::Okay) and compare("AO export"), "Derived AO");
+   CHECK(filter->setOutputMode(VFM::NORMAL) IS ERR::Okay, "Select normal export");
+   for (auto edge : { FEM::CLAMP, FEM::REPEAT }) {
+      CHECK((filter->setNormalEdge(edge) IS ERR::Okay) and compare("normal export"), "Edge %d", int(edge));
+   }
+
+   CHECK((filter->setOutputMode(VFM::FINAL) IS ERR::Okay) and (light->setNormalMap(colour) IS ERR::Okay) and
+      (light->setOcclusionMap(colour) IS ERR::Okay) and (light->setRoughnessMap(colour) IS ERR::Okay) and
+      (light->setMatcapEffect(colour) IS ERR::Okay), "Bind colour maps");
+   CHECK(acSetKey(light, "Metalness", std::format("in=#{} min=0 max=1", colour->UID)) IS ERR::Okay,
+      "Bind metalness");
+   for (double scale : { 0.5, 2.0 }) {
+      CHECK(light->setResolutionScale(scale) IS ERR::Okay, "Set scale");
+      for (auto method : { VSM::BILINEAR, VSM::BICUBIC }) {
+         CHECK(light->setScaleFilter(method) IS ERR::Okay, "Set resampling");
+         for (auto mode : { FOM::IMAGE, FOM::HEIGHT }) {
+            CHECK((bump->setOutputMode(mode) IS ERR::Okay) and compare("scaled maps"),
+               "Scale %g method %d mode %d", scale, int(method), int(mode));
+         }
+      }
+   }
+   CHECK((light->setFeatures(LFX::NIL) IS ERR::Okay) and compare("mapped normals"), "Disable Toksvig");
+   return true;
+}
+
+//********************************************************************************************************************
+// Repeat a 2x2 region across both block boundaries.  Adjacent samples alternate between cached blocks.
+
+bool test_repeated_export_blocks(kt::Log &Log)
+{
+   constexpr int width = 144, height = 48;
+   objBitmap::create bitmap({ fl::Width(width), fl::Height(height), fl::BitsPerPixel(32),
+      fl::Flags(BMF::ALPHA_CHANNEL) });
+   extVectorScene::create scene({ fl::PageWidth(width), fl::PageHeight(height) });
+   CHECK(scene.ok() and bitmap.ok(), "Create repeat fixture");
+   auto filter = extVectorFilter::create::local(fl::Owner(scene->UID), fl::Units(VUNIT::USERSPACE),
+      fl::ColourSpace(VCS::LINEAR_RGB), fl::X(0), fl::Y(0), fl::Width(width), fl::Height(height));
+   CHECK(filter, "Create normal export filter");
+   const auto release = kt::Defer([&] { FreeResource(filter); });
+   filter->PrimitiveUnits = VUNIT::USERSPACE;
+   auto bump = objFloodFX::create::local(fl::Owner(filter->UID), fl::X(127), fl::Y(31), fl::Width(2), fl::Height(2));
+   CHECK(bump and (bump->setResolutionScale(2) IS ERR::Okay), "Supersample the repeating height");
+   CHECK((filter->bindMap(VFM::BUMP, bump, MCH::ALPHA) IS ERR::Okay) and
+      (filter->setNormalEdge(FEM::REPEAT) IS ERR::Okay) and (filter->setOutputMode(VFM::NORMAL) IS ERR::Okay),
+      "Select repeating normals");
+   const auto reset = kt::Defer([] { glLightingTileWidth = glLightingTileHeight = 0; });
+   glLightingTileWidth = width;
+   glLightingTileHeight = height;
+   glLightingExportBlocks = 0;
+   CHECK(filter->renderTo(bitmap.get(), nullptr) IS ERR::Okay, "Render the repeating normal map");
+   CHECK(glLightingExportBlocks IS 4, "Expected four block loads, got %zu", glLightingExportBlocks);
+   for (int y : { 31, 32 }) {
+      for (int x : { 127, 128 }) {
+         RGB8 pixel;
+         bitmap->ReadUCRPixel(bitmap.get(), x, y, &pixel);
+         CHECK((pixel.Blue IS 255) and (pixel.Alpha IS 255), "Expected an opaque upright normal at %d,%d", x, y);
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+
+bool test_rotated_tiles(kt::Log &Log)
+{
+   lookup_tests::lookup_scene scene("rotate(30 8 8)");
+   CHECK(scene.ready(), "Create rotated normal fixture");
+   auto filter = scene.Filter;
+   auto bump = objTurbulenceFX::create::local(scene.owner(), fl::X(2), fl::Y(2), fl::Width(12), fl::Height(12));
+   CHECK(bump and (bump->setFX(0.23) IS ERR::Okay) and (bump->setFY(0.12) IS ERR::Okay), "Create bump map");
+   CHECK((filter->bindMap(VFM::BUMP, bump, MCH::ALPHA) IS ERR::Okay) and
+      (filter->setOutputMode(VFM::NORMAL) IS ERR::Okay), "Export normals");
+   const auto reset = kt::Defer([] { glLightingTileWidth = glLightingTileHeight = 0; });
+   const size_t bytes = size_t(scene.Bitmap->LineWidth) * scene.Bitmap->Height;
+   std::vector<uint8_t> expected(bytes);
+   for (double scale : { 1.0, 0.5, 2.0 }) {
+      CHECK(bump->setResolutionScale(scale) IS ERR::Okay, "Set rotated producer scale");
+      for (auto edge : { FEM::CLAMP, FEM::REPEAT }) {
+         CHECK(filter->setNormalEdge(edge) IS ERR::Okay, "Set rotated producer edge");
+         glLightingTileWidth = glLightingTileHeight = 0;
+         if (filter->StepCache) filter->SurfaceBytes -= filter->StepCache->clear();
+         CHECK(scene.draw() IS ERR::Okay, "Draw rotated reference");
+         CHECK(scene.alpha(8, 8) > 0, "Rotated reference must be visible");
+         std::memcpy(expected.data(), scene.Bitmap->Data, bytes);
+         glLightingTileWidth = 7;
+         glLightingTileHeight = 5;
+         if (filter->StepCache) filter->SurfaceBytes -= filter->StepCache->clear();
+         CHECK(scene.draw() IS ERR::Okay, "Draw rotated tiles");
+         CHECK(std::memcmp(expected.data(), scene.Bitmap->Data, bytes) IS 0,
+            "Rotated export differs at scale %g edge %d", scale, int(edge));
+      }
+   }
+   return true;
+}
+
 } // namespace
 
 void filter_lighting_env_unit_tests(int &Passed, int &Total)
@@ -409,6 +575,15 @@ void filter_lighting_ao_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterLightingAOTests");
    for (auto test : { test_ao_shapes, test_ao_clip_and_rows }) {
+      ++Total;
+      if (test(log)) ++Passed;
+   }
+}
+
+void filter_lighting_tile_unit_tests(int &Passed, int &Total)
+{
+   kt::Log log("FilterLightingTileTests");
+   for (auto test : { test_tiled_lighting, test_repeated_export_blocks, test_rotated_tiles }) {
       ++Total;
       if (test(log)) ++Passed;
    }

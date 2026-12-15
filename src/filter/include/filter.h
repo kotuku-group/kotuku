@@ -725,6 +725,22 @@ struct filter_map_view {
          (Contract.Kind IS filter_input_kind::VECTOR_MAP) ? component(Contract.YChannel, 1) : 0.0f };
    }
 
+   bool parameter_address(int64_t X, int64_t Y, int &LocalX, int &LocalY) const {
+      const auto sx = filter_edge_index(X, ParameterBounds.left, ParameterBounds.right, Contract.Edge);
+      const auto sy = filter_edge_index(Y, ParameterBounds.top, ParameterBounds.bottom, Contract.Edge);
+      if ((sx < Source.Valid.left) or (sx >= Source.Valid.right) or
+          (sy < Source.Valid.top) or (sy >= Source.Valid.bottom)) return false;
+      LocalX = int(sx);
+      LocalY = int(sy);
+
+      if (ProducerRegion) {
+         double px = filter_pixel_centre(LocalX), py = filter_pixel_centre(LocalY);
+         ToProducer->transform(&px, &py);
+         if (not ProducerRegion->hit_test(px, py)) return false;
+      }
+      return true;
+   }
+
    private:
    friend struct filter_param_sampler;
 
@@ -732,18 +748,7 @@ struct filter_map_view {
    filter_map_value tap(int64_t X, int64_t Y, const double *LUT = nullptr) const {
       int x, y;
       if constexpr (Parameter) {
-         const auto sx = filter_edge_index(X, ParameterBounds.left, ParameterBounds.right, Contract.Edge);
-         const auto sy = filter_edge_index(Y, ParameterBounds.top, ParameterBounds.bottom, Contract.Edge);
-         if ((sx < Source.Valid.left) or (sx >= Source.Valid.right) or
-             (sy < Source.Valid.top) or (sy >= Source.Valid.bottom)) return Contract.Fallback;
-         x = int(sx);
-         y = int(sy);
-
-         if (ProducerRegion) {
-            double px = filter_pixel_centre(x), py = filter_pixel_centre(y);
-            ToProducer->transform(&px, &py);
-            if (not ProducerRegion->hit_test(px, py)) return Contract.Fallback;
-         }
+         if (not parameter_address(X, Y, x, y)) return Contract.Fallback;
       }
       else {
          x = filter_edge_index(X, Source.Valid.left, Source.Valid.right, Contract.Edge);
@@ -1084,16 +1089,34 @@ void consume_filter_source(extVectorFilter *, filter_standard_source &);
 void release_adapted_inputs(extVectorFilter *, const uint8_t * = nullptr);
 
 // filter_inputs.cpp
-ERR read_filter_input(extFilterEffect *, const filter_input &, filter_surface_view &);
+// A consumer may defer cross-grid adaptations until it has budgeted the whole step.  Destination must remain
+// alive until then.  It has the target geometry and channel layout but no readable pixels until filled.
+struct filter_pending_input {
+   const filter_input *Binding;
+   filter_surface_view Source;
+   filter_surface_view *Destination;
+   VSM Method;
+   size_t PaddingBytes;
+   filter_map_view *Parameter = nullptr;
+};
+
+using filter_pending_inputs = std::vector<filter_pending_input>;
+
+ERR prepare_normal_height(extVectorFilter *, const filter_step &, VSM, FEM, filter_surface_view &, filter_surface *&,
+   size_t * = nullptr, const TClipRectangle<int> * = nullptr, std::span<uint8_t> = {});
+
+ERR read_filter_input(extFilterEffect *, const filter_input &, filter_surface_view &,
+   filter_pending_inputs * = nullptr);
 ERR adapt_filter_surface(extVectorFilter *, const filter_surface_view &, VSM, VCS, filter_surface *&,
    filter_surface_view &);
 ERR standard_source_digest(extVectorFilter *, VSF, filter_cache_key &);
 ERR get_source_view(extFilterEffect *, filter_surface_view &, filter_input_role, size_t = 0);
 ERR get_source_bitmap(extFilterEffect *, const objBitmap **, filter_input_role, size_t = 0);
 const filter_input * planned_named_input(const extFilterEffect *, std::string_view);
-ERR get_filter_map(extFilterEffect *, std::string_view, filter_map_view &);
+ERR get_filter_map(extFilterEffect *, std::string_view, filter_map_view &, filter_pending_inputs * = nullptr);
 void param_range_bounds(const extFilterEffect *, uint16_t, double, double &, double &, double = 1.0);
-ERR prepare_param_sampler(extFilterEffect *, uint16_t, double, filter_param_sampler &, double = 1.0, double = 1.0);
+ERR prepare_param_sampler(extFilterEffect *, uint16_t, double, filter_param_sampler &, double = 1.0, double = 1.0,
+   filter_pending_inputs * = nullptr);
 ERR get_named_filter_bitmap(extFilterEffect *, std::string_view, filter_surface_view &);
 ERR working_input(extFilterEffect *, const filter_surface_view &, CS, filter_alpha, filter_surface_view &);
 ERR premultiplied_input(extFilterEffect *, const filter_surface_view &, CS, filter_surface_view &);
@@ -1347,6 +1370,9 @@ void filter_feedback_unit_tests(int &, int &);
 void filter_halftone_unit_tests(int &, int &);
 void filter_lighting_env_unit_tests(int &, int &);
 void filter_lighting_ao_unit_tests(int &, int &);
+void filter_lighting_tile_unit_tests(int &, int &);
+extern thread_local int glLightingTileWidth, glLightingTileHeight;
+extern thread_local size_t glLightingExportBlocks;
 void filter_derivative_unit_tests(int &, int &);
 void filter_lookup_unit_tests(int &, int &);
 void filter_refraction_unit_tests(int &, int &);

@@ -148,6 +148,26 @@ struct lit_surface {
    const lighting_material *material;
    const std::array<const filter_param_sampler *, glLightingParams.size()> *material_maps;
    bool other_material_terms;
+   int tile_x = 0, tile_y = 0; // Output offset within the full draw
+   int frame_width = 0, frame_height = 0;
+   int interior = 0; // First output pixel in the asymmetric padded tile
+};
+
+struct lighting_pass {
+   extLightingFX &Effect;
+   const filter_surface_view &Source;
+   const filter_surface_view *Albedo;
+   std::span<lit_light> Lights;
+   lit_surface &Surface;
+   filter_pending_inputs *Pending;
+   bool Wide, Legacy, Boost;
+   double DetailSigma, CurveSigma, Radius;
+   int Pad, Threads, ChunkSize;
+
+   size_t estimate_enhanced_scratch_bytes() const;
+   size_t adaptation_bytes() const;
+   ERR dispatch();
+   ERR draw_tiled();
 };
 
 // Dequantises elements Start to End of the row R1, where R0 and R2 are the rows above and below.  A neighbourhood
@@ -338,6 +358,24 @@ static inline void sweep_step(const float *Heights, float *const *Prev, float *c
 }
 
 //********************************************************************************************************************
+constexpr int SHADOW_TILE = 32;
+
+static size_t shadow_band_size(size_t Rows)
+{
+   return (Rows + 2) * SHADOW_LEVELS * 2 + Rows * SHADOW_TILE * 2;
+}
+
+static void shadow_fall(double Penumbra, double Elevation, double Offset, double LevelSlope, float *Fall)
+{
+   const double penumbra = std::min(Penumbra * DEG2RAD, Elevation * 0.5);
+   const double distance = sqrt(1.0 + Offset * Offset);
+   for (int k=0; k < SHADOW_LEVELS; ++k) {
+      const double e = std::min(Elevation - penumbra + (2.0 * penumbra * k / (SHADOW_LEVELS - 1)), 89.5 * DEG2RAD);
+      Fall[k] = float(tan(e) * distance / LevelSlope);
+   }
+}
+
+//********************************************************************************************************************
 // Computes the fraction of a distant light that reaches each pixel of the Width x Height surface at Heights.  Pixels
 // are visited along the axis that is closest to the light's direction, starting from the side nearest the light.  The
 // upstream neighbour of a pixel is one step towards the light along that axis and a fraction of a pixel across it.
@@ -361,16 +399,11 @@ static ERR cast_shadows(extLightingFX *Effect, const float *Heights, int Stride,
    const double offset = (x_major ? Direction.y : Direction.x) / std::abs(light_along);
    const int side = (offset > 0) ? 1 : -1;  // Direction of the upstream row across the sweep
    const float frac = float(std::abs(offset));
-   const double distance = sqrt(1.0 + (offset * offset));
 
    // Height lost by the shadow volume per step at each elevation, in alpha levels
 
-   const double penumbra = std::min(Effect->Penumbra * DEG2RAD, Elevation * 0.5);
    float fall[SHADOW_LEVELS];
-   for (int k=0; k < SHADOW_LEVELS; ++k) {
-      const double e = std::min(Elevation - penumbra + (2.0 * penumbra * k / (SHADOW_LEVELS - 1)), 89.5 * DEG2RAD);
-      fall[k] = float(tan(e) * distance / LevelSlope);
-   }
+   shadow_fall(Effect->Penumbra, Elevation, offset, LevelSlope, fall);
 
    const int bands = std::clamp(cross_n / 16, 1, int(Pool.get_thread_count()));
    auto filter = Effect->Filter;
@@ -388,10 +421,10 @@ static ERR cast_shadows(extLightingFX *Effect, const float *Heights, int Stride,
    // A band is processed in tiles of up to TILE steps.  The heights of a tile are copied into a buffer ordered by step,
    // so that each step reads and writes its rows in sequence and the rows can be computed together.
 
-   constexpr int TILE = 32;
+   constexpr int TILE = SHADOW_TILE;
    constexpr float NO_VOLUME = -1e30f;
    const int max_rows = (cross_n + bands - 1) / bands;
-   const size_t band_size = (max_rows + 2) * SHADOW_LEVELS * 2 + max_rows * TILE * 2;
+   const size_t band_size = shadow_band_size(max_rows);
    float *band_buffers;
    if (auto error = get_filter_scratch(Effect, size_t(bands) * band_size, band_buffers); error != ERR::Okay) {
       return error;
@@ -567,7 +600,7 @@ static void colour_table(std::array<float, 256> &Table, bool LinearSource, bool 
 // source or prefilter settings change.  Client bitmaps and effect results are read afresh on every draw.
 
 ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, lighting_env::rgba8_view &View,
-   bool Blur, size_t &WorkBytes)
+   bool Blur, size_t &WorkBytes, size_t Reserved)
 {
    const lighting_env::env_options options {
       .Equirectangular = MatcapProjection IS MTP::EQUIRECTANGULAR,
@@ -592,6 +625,8 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, lighting_e
    int stride, width, height;
    bool linear, has_alpha, premul;
    const ColourFormat *fmt;
+   filter_surface *adapted = nullptr;
+   const auto release_adapted = kt::Defer([&] { release_filter_surface(Filter, adapted); });
 
    if (MatcapEffect.Reference) {
       // The frame is the producer's subregion in device pixels, limited to the pixels that it rendered.  An empty
@@ -599,13 +634,26 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, lighting_e
 
       const auto input = planned_named_input(this, MatcapEffect.Name);
       if ((not input) or (not input->Producer)) return ERR::InvalidState;
-      const auto &transform = Filter->Render->Transform;
+
+      // A sharp lookup can read the producer directly.  Reduce supersampled inputs before building a float
+      // pyramid and measure its frame on the same grid.  The temporary pixels are needed only during upload.
+      auto &render = *Filter->Render;
+      const auto &source = input->Producer->Result;
+      filter_surface_view view = source;
+      std::optional<step_render_frame> frame_grid;
+      if (options.NeedsPyramid and (source.Scale > render.Scale)) {
+         auto error = adapt_filter_surface(Filter, source, ScaleFilter, effect_colour_space(this), adapted, view);
+         if (error != ERR::Okay) return error;
+      }
+      else {
+         frame_grid.emplace(render, input->Producer);
+         if (frame_grid->Error != ERR::Okay) return frame_grid->Error;
+      }
+      const auto &transform = render.Transform;
       auto bounds = input->Producer->Subregion;
       if ((not bounds.valid()) or (not transform_filter_region(bounds, transform))) return ERR::Okay;
 
-      filter_surface_view view;
-      if (auto error = get_named_filter_bitmap(this, MatcapEffect.Name, view); error != ERR::Okay) return error;
-      if ((not view.Bitmap) or (view.Bitmap->BytesPerPixel != 4)) return ERR::InvalidState;
+      if ((not view.Data) or (not view.Bitmap) or (view.Bitmap->BytesPerPixel != 4)) return ERR::InvalidState;
 
       // Pixels are clamped to the surface first, so that the conversion to int cannot overflow.
 
@@ -666,7 +714,9 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, lighting_e
    View = { data, stride, R, G, B, A, options, {} };
    auto &lut = View.Colour;
    colour_table(lut, linear, Linear);
-   if (MatcapEffect.Reference and (not premul) and lighting_env::try_bind_sharp_view(env, View, width, height, limit)) {
+   const size_t sharp_limit = limit - std::min(limit, Reserved / sizeof(float));
+   if (MatcapEffect.Reference and (not premul) and
+       lighting_env::try_bind_sharp_view(env, View, width, height, sharp_limit)) {
       finish();
       return ERR::Okay;
    }
@@ -813,10 +863,10 @@ static void row_toksvig(const float *__restrict X0, const float *__restrict X1, 
 // matcap replaces the diffuse light of every light, and takes the shadow of the first light, the key light.
 
 inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const point3 &Normal, const point3 &Mean,
-   double Exponent, double Gain, const albedo_sample &Albedo, int X, int Y, float Height, float Cavity, float Indirect,
+   double Exponent, double Gain, const albedo_sample &Albedo, int X, int Y, std::ptrdiff_t Offset, float Height,
+   float Cavity, float Indirect,
    uint8_t *Output, uint8_t R, uint8_t G, uint8_t B, uint8_t A, const lighting_material &Material)
 {
-   const std::ptrdiff_t offset = (std::ptrdiff_t(Y) * Surface.width) + X;
    const double surface_z = double(Height) * (1.0 / 255.0) * Surface.spot_height;
    const double indirect = Indirect;
    const double kd = Material.Active ? Constant * (1.0 - Material.Metalness) : Constant;
@@ -856,7 +906,7 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
          colour = (light.kind IS LS::SPOT) ? light.spot_colour(stl) : light.colour;
       }
 
-      const double occlusion = double(light.shadow ? Cavity * light.shadow[offset] : Cavity) * falloff;
+      const double occlusion = double(light.shadow ? Cavity * light.shadow[Offset] : Cavity) * falloff;
       const double nl = Normal.dot(stl);
       double diffuse;
 
@@ -867,7 +917,7 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
       else if (Material.Active) {
          double diffuse_occlusion = occlusion;
          if ((light.wrap_shadows) and (nl < light.wrap_blend)) {
-            const double raised = double(light.raised ? Cavity * light.raised[offset] : Cavity) * falloff;
+            const double raised = double(light.raised ? Cavity * light.raised[Offset] : Cavity) * falloff;
             const double turned = (nl <= 0) ? 1.0 : 1.0 - (nl / light.wrap_blend);
             diffuse_occlusion += turned * (raised - occlusion);
          }
@@ -891,7 +941,7 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
       if (LitSphere) {
          const auto &key = Surface.lights.front();
          const auto light = sample_matcap(Normal, 0, false);
-         const double shadow = key.shadow ? double(key.shadow[offset]) : 1.0;
+         const double shadow = key.shadow ? double(key.shadow[Offset]) : 1.0;
          const double scale = kd * indirect * lit_sphere_shadow(shadow, key_nl, key.wrap_blend);
          dr = light[0] * scale;
          dg = light[1] * scale;
@@ -994,6 +1044,7 @@ static void roughness_row(const lit_surface &Surface, int Y, double Reference, f
 //********************************************************************************************************************
 // Renders cavity and heightfield ambient occlusion directly to opaque greyscale without computing surface normals.
 
+template <bool Tiled>
 void extLightingFX::render_export_ao(int StartY, int EndY, const lit_surface &Surface, int Width) const
 {
    const uint8_t R = Target->ColourFormat->RedPos >> 3;
@@ -1003,8 +1054,10 @@ void extLightingFX::render_export_ao(int StartY, int EndY, const lit_surface &Su
    const auto bpp = Target->BytesPerPixel;
    auto dest_base = (uint8_t *)(Target->Data + (Target->Clip.Left * bpp) + (Target->Clip.Top * Target->LineWidth));
 
+   if constexpr (Tiled) dest_base += Surface.tile_x * bpp + Surface.tile_y * Target->LineWidth;
    const int stride = Surface.stride;
    const int pad = (stride - Width) / 2;
+   const int interior = Tiled ? Surface.interior : pad * stride + pad;
    const float floor = float(CAVITY_FLOOR);
    const float cavity = ((Features & LFX::CAVITY) != LFX::NIL) ? float(Cavity * Surface.curvature) : 0.0f;
 
@@ -1013,7 +1066,7 @@ void extLightingFX::render_export_ao(int StartY, int EndY, const lit_surface &Su
       const float *__restrict ao = Surface.heightfield_ao ?
          (Surface.heightfield_ao + (std::ptrdiff_t(y) * Width)) : nullptr;
       if (cavity != 0.0f) {
-         const float *__restrict h = Surface.curve + (std::ptrdiff_t(y + pad) * stride) + pad;
+         const float *__restrict h = Surface.curve + std::ptrdiff_t(y) * stride + interior;
          const float *__restrict up = h - stride;
          const float *__restrict down = h + stride;
          for (int x = 0; x < Width; ++x, dptr += bpp) {
@@ -1045,7 +1098,7 @@ void extLightingFX::render_export_ao(int StartY, int EndY, const lit_surface &Su
 // the attenuation of a ranged light, or exactly 1.  With several lights, the shading of each pixel is delegated to
 // enhanced_lights() and the three functions are not used.
 
-template <class DELTA, class COLOUR, class FALLOFF>
+template <bool Tiled, class DELTA, class COLOUR, class FALLOFF>
 void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Surface, int Width, float *Buffer,
    DELTA Delta, COLOUR Tint, FALLOFF Falloff)
 {
@@ -1056,6 +1109,7 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
    const auto bpp = Target->BytesPerPixel;
    auto dest_base = (uint8_t *)(Target->Data + (Target->Clip.Left * bpp) + (Target->Clip.Top * Target->LineWidth));
 
+   if constexpr (Tiled) dest_base += Surface.tile_x * bpp + Surface.tile_y * Target->LineWidth;
    const int stride = Surface.stride;
    const auto &m = Surface.normal;
 
@@ -1063,7 +1117,15 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
    // row.  Across-row differences (dx) are kept for the three rows that the current row reads, and along-column
    // differences (dy) for the current row, including one pixel either side.
 
-   const int span = Width + 2;
+   // Only true frame edges replicate normals.  Compute the adjacent normals across interior Toksvig seams.
+   const bool normal_map = Type IS LT::NORMAL;
+   const bool toksvig = (not normal_map) and (Type != LT::DIFFUSE) and ((Features & LFX::SPECULAR_AA) != LFX::NIL);
+   const int tx = Tiled ? Surface.tile_x : 0, ty = Tiled ? Surface.tile_y : 0;
+   const int left = Tiled and toksvig and (tx > 0);
+   const int right = Tiled and toksvig and (tx + Width < Surface.frame_width);
+   const int centre_x = 1 + left;
+   const int normal_width = Width + left + right;
+   const int span = normal_width + 2;
    float *hx[3] = { Buffer, Buffer + span, Buffer + span * 2 };
    float *hy = Buffer + span * 3;
    float *dx[3] = { Buffer + span * 4, Buffer + span * 5, Buffer + span * 6 };
@@ -1087,11 +1149,10 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
       slots[s] = { base, base + span, base + span * 2, base + span * 3 };
    }
 
-   const bool normal_map = Type IS LT::NORMAL;
-   const bool toksvig = (not normal_map) and (Type != LT::DIFFUSE) and ((Features & LFX::SPECULAR_AA) != LFX::NIL);
    const bool ambient = (Type IS LT::DIFFUSE) and has_ambient();
-   const int last_row = Surface.height - 1;
-   const int first = toksvig ? std::max(StartY - 1, 0) : StartY;
+   const int first_row = (Tiled and ty) ? -1 : 0;
+   const int last_row = Surface.height - 1 + int(Tiled and (ty + Surface.height < Surface.frame_height));
+   const int first = toksvig ? std::max(StartY - 1, first_row) : StartY;
 
    // Row points at the first pixel of an image row; Out[0] is the pixel before it.
 
@@ -1114,7 +1175,8 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
    };
 
    const int pad = (stride - Width) / 2;
-   auto row_of = [&](const float *Base, int Y) { return Base + ((Y + pad) * stride) + pad; };
+   const int interior = Tiled ? Surface.interior : pad * stride + pad;
+   auto row_of = [&](const float *Base, int Y) { return Base + (Y * stride + interior - left); };
 
    for (int i=0; i < 2; ++i) {
       row_dx(row_of(Surface.heights, first - 1 + i), hx[i + 1]);
@@ -1140,21 +1202,21 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
             row_dy(row_of(Surface.detail, ry), dy);
          }
 
-         const auto &slot = slots[ry % 3];
+         const auto &slot = slots[(ry + (Tiled ? 3 : 0)) % 3];
          float *nx = slot.x + 1, *ny = slot.y + 1, *nz = slot.z + 1;
          row_slopes(row_of(Surface.curve, ry), stride, hx[0] + 1, hx[1] + 1, hx[2] + 1, hy + 1, m, centre, smooth,
-            cavity, nx, ny, slot.occlusion + 1, Width);
+            cavity, nx, ny, slot.occlusion + 1, normal_width);
          if (Surface.detail) row_boost(dx[0] + 1, dx[1] + 1, dx[2] + 1, dy + 1, m, centre, smooth, Detail, nx, ny,
-            Width);
-         row_normals(nx, ny, nz, Width);
+            normal_width);
+         row_normals(nx, ny, nz, normal_width);
          if (Surface.normal_map) {
-            apply_normal_map_row(*Surface.normal_map, Surface.scene_x, Surface.scene_y + ry, Width,
+            apply_normal_map_row(*Surface.normal_map, Surface.scene_x - left, Surface.scene_y + ry, normal_width,
                Surface.normal_strength, Surface.flip_normal_y, nx, ny, nz);
          }
 
          for (float *n : { slot.x, slot.y, slot.z }) {
             n[0] = n[1];
-            n[Width + 1] = n[Width];
+            n[normal_width + 1] = n[normal_width];
          }
       }
    };
@@ -1177,20 +1239,24 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
       if (rough) roughness_row(Surface, y, SpecularExponent, exponent_row, gain_row, Width);
       if (toksvig) {
          compute_to(std::min(y + 1, last_row));
-         const auto &above = slots[std::max(y - 1, 0) % 3];
+         const auto &above = slots[(std::max(y - 1, first_row) + (Tiled ? 3 : 0)) % 3];
          const auto &below = slots[std::min(y + 1, last_row) % 3];
          if (rough) {
-            row_toksvig<true>(above.x + 1, cur.x + 1, below.x + 1, above.y + 1, cur.y + 1, below.y + 1,
-               above.z + 1, cur.z + 1, below.z + 1, exponent_row, mean_x, mean_y, mean_z, factor, Width);
+            row_toksvig<true>(above.x + centre_x, cur.x + centre_x, below.x + centre_x,
+               above.y + centre_x, cur.y + centre_x, below.y + centre_x,
+               above.z + centre_x, cur.z + centre_x, below.z + centre_x,
+               exponent_row, mean_x, mean_y, mean_z, factor, Width);
          }
          else {
-            row_toksvig<false>(above.x + 1, cur.x + 1, below.x + 1, above.y + 1, cur.y + 1, below.y + 1,
-               above.z + 1, cur.z + 1, below.z + 1, &exponent, mean_x, mean_y, mean_z, factor, Width);
+            row_toksvig<false>(above.x + centre_x, cur.x + centre_x, below.x + centre_x,
+               above.y + centre_x, cur.y + centre_x, below.y + centre_x,
+               above.z + centre_x, cur.z + centre_x, below.z + centre_x,
+               &exponent, mean_x, mean_y, mean_z, factor, Width);
          }
       }
       else compute_to(y);
 
-      const float *nx = cur.x + 1, *ny = cur.y + 1, *nz = cur.z + 1;
+      const float *nx = cur.x + centre_x, *ny = cur.y + centre_x, *nz = cur.z + centre_x;
       auto dptr = dest_base + y * Target->LineWidth;
       if (normal_map) {
          auto encode = [](float Component, float Fallback) -> uint8_t {
@@ -1208,8 +1274,8 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
       // Cavity is the occlusion from curvature alone.  Direct light is reduced by cavity and shadow.  Ambient
       // light and the matcap are reduced by cavity, the occlusion map and heightfield AO.
 
-      const float *h = row_of(Surface.heights, y);
-      const float *cavity = cur.occlusion + 1;
+      const float *h = row_of(Surface.heights, y) + left;
+      const float *cavity = cur.occlusion + centre_x;
       const float *indirect = cavity;
       if (Surface.occlusion) {
          occlusion_row(Surface, y, cavity, indirect_row, Width);
@@ -1253,17 +1319,17 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
             const point3 normal(nx[x], ny[x], nz[x]);
             const auto sample = read_albedo(Surface, albedo, x, R, G, B, A);
             const point3 mean = toksvig ? point3(mean_x[x], mean_y[x], mean_z[x]) : normal;
-            enhanced_lights(Surface, normal, mean, pixel_exponent(x), pixel_gain(x), sample, x, y, h[x], cavity[x],
-               indirect[x], dptr, R, G, B, A, material_at(x));
+            enhanced_lights(Surface, normal, mean, pixel_exponent(x), pixel_gain(x), sample, tx + x, ty + y,
+               std::ptrdiff_t(y) * Width + x, h[x], cavity[x], indirect[x], dptr, R, G, B, A, material_at(x));
          }
          continue;
       }
 
       for (int x=0; x < Width; ++x, dptr += bpp) {
          const point3 normal(nx[x], ny[x], nz[x]);
-         const double falloff = Falloff(x, y, h[x]); // Exactly 1 for an unlimited light
+         const double falloff = Falloff(tx + x, ty + y, h[x]); // Exactly 1 for an unlimited light
          const double occlusion = double(shadow ? cavity[x] * shadow[x] : cavity[x]) * falloff;
-         point3 stl = Delta(x, y, h[x]);
+         point3 stl = Delta(tx + x, ty + y, h[x]);
          if (Type IS LT::DIFFUSE) {
             if (ambient) enhanced_ambient(normal, stl, Tint(stl), dptr, R, G, B, A, occlusion, indirect[x]);
             else enhanced_diffuse(normal, stl, Tint(stl), dptr, R, G, B, A, occlusion);
@@ -1390,10 +1456,125 @@ static void load_lighting_height_row(const filter_surface_view &Source, float *D
 
 //********************************************************************************************************************
 
+template <class FOR_ROWS>
+static void reconstruct_heights(const float *Raw, float *Heights, int Stride, int Rows, bool Wide, bool Legacy,
+   FOR_ROWS ForRows)
+{
+   // Reconstruct terraces across both axes.  When legacy dequantisation is enabled, leave unresolved samples marked
+   // for the local smoothing pass.
+
+   if (Wide) {
+      ForRows(Rows, [&](int Start, int End) {
+         for (int y=Start; y < End; ++y) {
+            float *dest = Heights + y * Stride;
+            reconstruct_terraces(Raw + y * Stride, Stride, 1, [&](int X, float Value, bool Reconstructed) {
+               dest[X] = Reconstructed ? Value : -1.0f; // A negative value marks an unresolved sample.
+            });
+         }
+      });
+
+      ForRows(Stride, [&](int Start, int End) {
+         for (int x=Start; x < End; ++x) {
+            reconstruct_terraces(Raw + x, Rows, Stride, [&](int Y, float Value, bool Reconstructed) {
+               auto &dest = Heights[std::ptrdiff_t(Y) * Stride + x];
+               if (dest < 0.0f) {
+                  if (Reconstructed or (not Legacy)) dest = Value;
+               }
+               else if (Reconstructed) dest = (dest + Value) * 0.5f;
+            });
+         }
+      });
+   }
+
+   if (Legacy) ForRows(Rows, [&](int Start, int End) {
+      for (int py=Start; py < End; ++py) {
+         const float *r0 = Raw + std::max(py - 1, 0) * Stride;
+         const float *r1 = Raw + py * Stride;
+         const float *r2 = Raw + std::min(py + 1, Rows - 1) * Stride;
+         float *dest = Heights + py * Stride;
+         auto dequantise_edge = [&](int X, int L, int R) { // Edge columns clamp their neighbours to the Buffer
+            const float lo = std::min({ r0[L], r0[X], r0[R], r1[L], r1[X], r1[R], r2[L], r2[X], r2[R] });
+            const float hi = std::max({ r0[L], r0[X], r0[R], r1[L], r1[X], r1[R], r2[L], r2[X], r2[R] });
+            const float mean = ((r0[L] + r0[R] + r2[L] + r2[R]) + 2.0f * (r0[X] + r1[L] + r1[R] + r2[X])
+               + 4.0f * r1[X]) * (1.0f / 16.0f);
+            return (hi - lo <= 1.0f) ? mean : r1[X];
+         };
+
+         if ((not Wide) or (dest[0] < 0.0f)) dest[0] = dequantise_edge(0, 0, 1);
+
+         if (Wide) dequantise_span<true>(r0, r1, r2, dest, 1, Stride - 1);
+         else dequantise_span<false>(r0, r1, r2, dest, 1, Stride - 1);
+
+         if ((not Wide) or (dest[Stride - 1] < 0.0f)) {
+            dest[Stride - 1] = dequantise_edge(Stride - 1, Stride - 2, Stride - 1);
+         }
+      }
+   });
+}
+
+//********************************************************************************************************************
+
+template <bool Tiled>
+static void shade_lighting_rows(extLightingFX &Effect, const lit_surface &Surface, const lit_light &First,
+   int Start, int End, int Width, float *Buffer)
+{
+   const bool multiple = not Surface.lights.empty();
+   const double SpotHeight = Surface.spot_height;
+
+   // Surface positions for point and spot lights are measured from the dequantised height.
+
+   auto surface_delta = [&First, SpotHeight](double X, double Y, float Alpha) -> point3 {
+      const auto &lt = First.position;
+      point3 direction(lt.x - X, lt.y - Y, lt.z - (double(Alpha) * (1.0 / 255.0) * SpotHeight));
+      direction.normalise();
+      return direction;
+   };
+
+   // A ranged light lights a sample that coincides with it from directly above.
+
+   auto ranged_delta = [&First, SpotHeight](double X, double Y, float Alpha) -> point3 {
+      const auto &lt = First.position;
+      point3 direction(lt.x - X, lt.y - Y, lt.z - (double(Alpha) * (1.0 / 255.0) * SpotHeight));
+      if (direction.dot(direction) < LIGHT_COINCIDENCE_SQUARED) return point3(0, 0, 1);
+      direction.normalise();
+      return direction;
+   };
+
+   auto ranged_falloff = [&First, SpotHeight](double X, double Y, float Alpha) -> double {
+      const auto &lt = First.position;
+      const point3 delta(lt.x - X, lt.y - Y, lt.z - (double(Alpha) * (1.0 / 255.0) * SpotHeight));
+      return First.attenuation(delta.dot(delta));
+   };
+
+   // A single light is rendered with functions specialised for its kind.  Several lights are rendered by
+   // enhanced_lights(), which does not use the functions.
+
+   auto unlimited = [](double, double, float) -> double { return 1.0; };
+   auto colour = [&First](const point3 &) -> const FRGB & { return First.colour; };
+   auto spot_colour = [&First](const point3 &STL) { return First.spot_colour(STL); };
+
+   if ((multiple) or (First.kind IS LS::DISTANT)) {
+      Effect.render_enhanced<Tiled>(Start, End, Surface, Width, Buffer,
+         [&First](int, int, float) { return First.direction; }, colour, unlimited);
+   }
+   else if (First.range > 0) {
+      if (First.kind IS LS::SPOT) {
+         Effect.render_enhanced<Tiled>(Start, End, Surface, Width, Buffer, ranged_delta, spot_colour, ranged_falloff);
+      }
+      else Effect.render_enhanced<Tiled>(Start, End, Surface, Width, Buffer, ranged_delta, colour, ranged_falloff);
+   }
+   else if (First.kind IS LS::SPOT) {
+      Effect.render_enhanced<Tiled>(Start, End, Surface, Width, Buffer, surface_delta, spot_colour, unlimited);
+   }
+   else Effect.render_enhanced<Tiled>(Start, End, Surface, Width, Buffer, surface_delta, colour, unlimited);
+}
+
+//********************************************************************************************************************
+
 ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter_surface_view *Albedo,
    const filter_surface_view *Normals, const filter_map_view *Occlusion, const filter_map_view *Roughness,
    std::span<lit_light> Prepared, double SpotHeight, const map_height &NormalHeight, double UnitSize, int Width,
-   int Height)
+   int Height, filter_pending_inputs *Pending)
 {
    const bool scalar = Source.Format IS filter_surface_format::SCALAR_F32;
    const bool wide = (not scalar) and ((Features & LFX::DEQUANTISE_WIDE) != LFX::NIL);
@@ -1456,8 +1637,9 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       for (const auto &param : glLightingParams) {
          const auto id = param.ParamID;
          auto &map = material_maps[id];
-         if (auto error = prepare_param_sampler(this, id, values[id], map); error != ERR::Okay) return error;
-         if (map.Bound and map.Map.Source.Data) bound_material_maps[id] = &map;
+         auto error = prepare_param_sampler(this, id, values[id], map, 1.0, 1.0, Pending);
+         if (error != ERR::Okay) return error;
+         if (map.Bound) bound_material_maps[id] = &map;
       }
       // An amount map can enable anisotropy even when its constant is zero.
       if (bound_material_maps[LIGHTING_PARAM_ANISOTROPY] and (not bound_material_maps[LIGHTING_PARAM_ANISOTROPY_ANGLE])
@@ -1488,14 +1670,46 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    size_t environment_bytes = 0, environment_work_bytes = 0;
    auto &render = *Filter->Render;
    MatcapEnv = nullptr;
+   LitSphere = false;
    const auto reset_env = kt::Defer([&]() {
       render.LiveBytes -= environment_bytes;
       MatcapEnv = nullptr;
    });
+   const auto &origin = render.VectorClip;
+   const int scene_x = origin.left + Target->Clip.Left;
+   const int scene_y = origin.top + Target->Clip.Top;
+
+   int num_threads = std::min(int(std::thread::hardware_concurrency()), Height);
+   if (num_threads < 1) num_threads = 1;
+   const int chunk_size = std::max(4, Height / num_threads);
+   const bool boost = boost_detail(detail_sigma);
+   const double curve_sigma = cavity_sigma(UnitSize);
+   const double radius = ao_radius();
+
+   lit_surface surface = {
+      .heights = nullptr, .detail = nullptr, .curve = nullptr, .shadow = nullptr, .raised = nullptr,
+      .heightfield_ao = nullptr,
+      .albedo = nullptr, .albedo_lut = albedo_lut.data(), .albedo_stride = 0, .albedo_width = 0, .albedo_height = 0,
+      .albedo_premul = false, .stride = stride, .height = Height, .normal = NormalHeight,
+      .curvature = MapHeight * (1.0 / 255.0) * UnitSize * UnitSize, .sharpen = sharpen_weight(UnitSize),
+      .lights = multiple ? std::span<const lit_light>(Prepared) : std::span<const lit_light>(),
+      .spot_height = SpotHeight, .width = Width, .normal_map = Normals,
+      .normal_strength = NormalStrength, .flip_normal_y = NormalConvention IS NMC::Y_UP,
+      // The map is skipped without indirect light to occlude.  With a strength of zero it would change nothing.
+      .occlusion = Occlusion,
+      .occlusion_strength = OcclusionStrength, .roughness = Roughness,
+      .scene_x = scene_x, .scene_y = scene_y,
+      .material = &material, .material_maps = mapped_material ? &bound_material_maps : nullptr,
+      .other_material_terms = other_material_terms
+   };
+
+   lighting_pass pass{ *this, Source, Albedo, Prepared, surface, Pending, wide, legacy, boost, detail_sigma,
+      curve_sigma, radius, pad, num_threads, chunk_size };
    if (combined and has_matcap()) {
       const bool blur = (MatcapMode != MTC::LIGHT) and ((ReflectionBlur > 0) or
          active_filter_param(this, LIGHTING_PARAM_REFLECTION_BLUR));
-      auto error = prepare_matcap(draw_env, matcap_view, blur, environment_work_bytes);
+      auto error = prepare_matcap(draw_env, matcap_view, blur, environment_work_bytes,
+         pass.adaptation_bytes() + pass.estimate_enhanced_scratch_bytes());
       if (error != ERR::Okay) return error;
       if (MatcapEnv IS &MatcapCache) { // Scratch-owned texels are already accounted for by get_filter_scratch().
          // A retained pyramid can supply a sharp draw using only its base level.
@@ -1511,6 +1725,9 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    }
    LitSphere = MatcapEnv and (MatcapMode IS MTC::LIGHT);
 
+   if (not (has_ambient() or MatcapEnv)) surface.occlusion = nullptr;
+   if (auto result = pass.dispatch(); result != ERR::Continue) return result;
+
    float *raw;
    if (auto error = get_filter_scratch(this, size, raw); error != ERR::Okay) return error;
 
@@ -1520,13 +1737,6 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    }
 
    const auto bitmap = Source.Bitmap;
-   const auto &origin = Filter->Render->VectorClip;
-   const int scene_x = origin.left + Target->Clip.Left;
-   const int scene_y = origin.top + Target->Clip.Top;
-
-   int num_threads = std::min(int(std::thread::hardware_concurrency()), Height);
-   if (num_threads < 1) num_threads = 1;
-   const int chunk_size = std::max(4, Height / num_threads);
    BS::thread_pool pool(num_threads);
 
    auto for_rows = [&](int Total, auto Function) {
@@ -1598,88 +1808,12 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       }
    });
 
-   // Reconstruct terraces across both axes.  When legacy dequantisation is enabled, leave unresolved samples marked
-   // for the local smoothing pass.
-
-   if (wide) {
-      for_rows(rows, [&](int Start, int End) {
-         for (int y=Start; y < End; ++y) {
-            float *dest = heights + y * stride;
-            reconstruct_terraces(raw + y * stride, stride, 1, [&](int X, float Value, bool Reconstructed) {
-               dest[X] = Reconstructed ? Value : -1.0f; // A negative value marks an unresolved sample.
-            });
-         }
-      });
-
-      for_rows(stride, [&](int Start, int End) {
-         for (int x=Start; x < End; ++x) {
-            reconstruct_terraces(raw + x, rows, stride, [&](int Y, float Value, bool Reconstructed) {
-               auto &dest = heights[std::ptrdiff_t(Y) * stride + x];
-               if (dest < 0.0f) {
-                  if (Reconstructed or (not legacy)) dest = Value;
-               }
-               else if (Reconstructed) dest = (dest + Value) * 0.5f;
-            });
-         }
-      });
-   }
-
-   if (legacy) for_rows(rows, [&](int Start, int End) {
-      for (int py=Start; py < End; ++py) {
-         const float *r0 = raw + std::max(py - 1, 0) * stride;
-         const float *r1 = raw + py * stride;
-         const float *r2 = raw + std::min(py + 1, rows - 1) * stride;
-         float *dest = heights + py * stride;
-         auto dequantise_edge = [&](int X, int L, int R) { // Edge columns clamp their neighbours to the buffer
-            const float lo = std::min({ r0[L], r0[X], r0[R], r1[L], r1[X], r1[R], r2[L], r2[X], r2[R] });
-            const float hi = std::max({ r0[L], r0[X], r0[R], r1[L], r1[X], r1[R], r2[L], r2[X], r2[R] });
-            const float mean = ((r0[L] + r0[R] + r2[L] + r2[R]) + 2.0f * (r0[X] + r1[L] + r1[R] + r2[X])
-               + 4.0f * r1[X]) * (1.0f / 16.0f);
-            return (hi - lo <= 1.0f) ? mean : r1[X];
-         };
-
-         if ((not wide) or (dest[0] < 0.0f)) dest[0] = dequantise_edge(0, 0, 1);
-
-         if (wide) dequantise_span<true>(r0, r1, r2, dest, 1, stride - 1);
-         else dequantise_span<false>(r0, r1, r2, dest, 1, stride - 1);
-
-         if ((not wide) or (dest[stride - 1] < 0.0f)) {
-            dest[stride - 1] = dequantise_edge(stride - 1, stride - 2, stride - 1);
-         }
-      }
-   });
-
-   // Surface positions for point and spot lights are measured from the dequantised height.
-
-   auto surface_delta = [&first, SpotHeight](double X, double Y, float Alpha) -> point3 {
-      const auto &lt = first.position;
-      point3 direction(lt.x - X, lt.y - Y, lt.z - (double(Alpha) * (1.0 / 255.0) * SpotHeight));
-      direction.normalise();
-      return direction;
-   };
-
-   // A ranged light lights a sample that coincides with it from directly above.
-
-   auto ranged_delta = [&first, SpotHeight](double X, double Y, float Alpha) -> point3 {
-      const auto &lt = first.position;
-      point3 direction(lt.x - X, lt.y - Y, lt.z - (double(Alpha) * (1.0 / 255.0) * SpotHeight));
-      if (direction.dot(direction) < LIGHT_COINCIDENCE_SQUARED) return point3(0, 0, 1);
-      direction.normalise();
-      return direction;
-   };
-
-   auto ranged_falloff = [&first, SpotHeight](double X, double Y, float Alpha) -> double {
-      const auto &lt = first.position;
-      const point3 delta(lt.x - X, lt.y - Y, lt.z - (double(Alpha) * (1.0 / 255.0) * SpotHeight));
-      return first.attenuation(delta.dot(delta));
-   };
+   reconstruct_heights(raw, heights, stride, rows, wide, legacy, for_rows);
 
    // Detail layer for the boost.  The raw buffer is no longer needed once it has been dequantised, so it serves as the
    // blur's work space.
 
    float *detail = nullptr;
-   const bool boost = boost_detail(detail_sigma);
-   const double curve_sigma = cavity_sigma(UnitSize);
    float *work = dequantise ? raw : nullptr;
 
    if ((boost or (curve_sigma > 0)) and (not work)) {
@@ -1711,7 +1845,6 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    const bool shadows = ((Features & LFX::SHADOWS) != LFX::NIL) and (SpotHeight > 0);
    const float *surface_heights = heights + (pad * stride) + pad;
    float *ao = nullptr;
-   const double radius = ao_radius();
    if ((radius > 1.0) and (SpotHeight > 0) and (has_ambient() or MatcapEnv)) {
       if (auto error = get_filter_scratch(this, size_t(Width) * Height, ao); error != ERR::Okay) return error;
       const heightfield_ao::field field{ surface_heights, stride, Width, Height, ao, scene_x, scene_y };
@@ -1866,22 +1999,12 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       light.nearest_term = std::max(nearest, LIGHT_COINCIDENCE_SQUARED);
    }
 
-   lit_surface surface = {
-      .heights = heights, .detail = detail, .curve = curve, .shadow = first.shadow, .raised = first.raised,
-      .heightfield_ao = ao,
-      .albedo = nullptr, .albedo_lut = albedo_lut.data(), .albedo_stride = 0, .albedo_width = 0, .albedo_height = 0,
-      .albedo_premul = false, .stride = stride, .height = Height, .normal = NormalHeight,
-      .curvature = MapHeight * (1.0 / 255.0) * UnitSize * UnitSize, .sharpen = sharpen_weight(UnitSize),
-      .lights = multiple ? std::span<const lit_light>(Prepared) : std::span<const lit_light>(),
-      .spot_height = SpotHeight, .width = Width, .normal_map = Normals,
-      .normal_strength = NormalStrength, .flip_normal_y = NormalConvention IS NMC::Y_UP,
-      // The map is skipped without indirect light to occlude.  With a strength of zero it would change nothing.
-      .occlusion = ((has_ambient() or MatcapEnv) and (OcclusionStrength > 0)) ? Occlusion : nullptr,
-      .occlusion_strength = OcclusionStrength, .roughness = Roughness,
-      .scene_x = scene_x, .scene_y = scene_y,
-      .material = &material, .material_maps = mapped_material ? &bound_material_maps : nullptr,
-      .other_material_terms = other_material_terms
-   };
+   surface.heights = heights;
+   surface.detail = detail;
+   surface.curve = curve;
+   surface.shadow = first.shadow;
+   surface.raised = first.raised;
+   surface.heightfield_ao = ao;
 
    if (Albedo) { // The albedo is aligned with the height input, as for the other dual-input effects
       const auto mix = Albedo->Bitmap;
@@ -1903,29 +2026,9 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
 
    if (auto error = get_filter_scratch(this, chunks * chunk_floats, row_buffers); error != ERR::Okay) return error;
 
-   // A single light is rendered with functions specialised for its kind.  Several lights are rendered by
-   // enhanced_lights(), which does not use the functions.
-
-   auto unlimited = [](double, double, float) -> double { return 1.0; };
-   auto colour = [&first](const point3 &) -> const FRGB & { return first.colour; };
-   auto spot_colour = [&first](const point3 &STL) { return first.spot_colour(STL); };
-
    for_rows(Height, [&](int Start, int End) {
       auto buffer = row_buffers + (Start / chunk_size) * chunk_floats;
-      if ((multiple) or (first.kind IS LS::DISTANT)) {
-         render_enhanced(Start, End, surface, Width, buffer,
-            [&first](int, int, float) { return first.direction; }, colour, unlimited);
-      }
-      else if (first.range > 0) {
-         if (first.kind IS LS::SPOT) {
-            render_enhanced(Start, End, surface, Width, buffer, ranged_delta, spot_colour, ranged_falloff);
-         }
-         else render_enhanced(Start, End, surface, Width, buffer, ranged_delta, colour, ranged_falloff);
-      }
-      else if (first.kind IS LS::SPOT) {
-         render_enhanced(Start, End, surface, Width, buffer, surface_delta, spot_colour, unlimited);
-      }
-      else render_enhanced(Start, End, surface, Width, buffer, surface_delta, colour, unlimited);
+      shade_lighting_rows<false>(*this, surface, first, Start, End, Width, buffer);
    });
 
    // The convolution buffer is idle while shading.  Include it alongside shading scratch when retaining slots
