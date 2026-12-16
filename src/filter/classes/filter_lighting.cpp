@@ -3636,8 +3636,26 @@ filter_map_bindings resolve_filter_maps(extVectorFilter *Filter, extFilterEffect
 }
 
 //********************************************************************************************************************
+// Returns the first lighting effect that differentiates the explicitly declared bump map, or nullptr if no lighting
+// effect reads it.
+
+static extLightingFX * find_bump_lighting(extVectorFilter *Filter)
+{
+   const auto bump = Filter->SurfaceMaps[VFM::BUMP].Effect;
+   if (not bump) return nullptr;
+   for (auto effect : Filter->Effects) {
+      if ((effect->classID() != CLASSID::LIGHTINGFX) or (not effect->initialised())) continue;
+      if ((effect->SourceType IS VSF::REFERENCE) and (effect->Input IS bump)) return (extLightingFX *)effect;
+   }
+   return nullptr;
+}
+
+//********************************************************************************************************************
 // Copy only the settings used by the height analysis.  The private step has no light sources, material maps or
 // subscriptions from the authored effect.  Its cache revision also covers explicit bindings without a LightingFX.
+//
+// Explicit bindings keep their own height scale and edge mode, but derive the normal with the slope features of the
+// lighting effect that differentiates the same bump map, so that the export matches the document's own shading.
 
 std::shared_ptr<extFilterEffect> create_lighting_terminal(extVectorFilter *Filter, extFilterEffect *Lighting,
    VFM Mode, bool ScalarOutput)
@@ -3667,6 +3685,13 @@ std::shared_ptr<extFilterEffect> create_lighting_terminal(extVectorFilter *Filte
          terminal->AORadius = light->AORadius;
          terminal->AOStrength = light->has_indirect_light() ? light->AOStrength : 0;
          terminal->Ambient = { 1, 1, 1, 1 };
+      }
+   }
+   else if (Filter->SurfaceMaps.Explicit and (not terminal->ExportAO)) {
+      if (auto light = find_bump_lighting(Filter)) {
+         terminal->Features = light->Features & (LFX::DEQUANTISE | LFX::DEQUANTISE_WIDE | LFX::SHARPEN | LFX::DETAIL);
+         terminal->Detail = light->Detail;
+         Lighting = light;
       }
    }
 

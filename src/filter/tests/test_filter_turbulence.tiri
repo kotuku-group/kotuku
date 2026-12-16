@@ -745,7 +745,9 @@ end
    local partial <close> = renderCase(args)
    for y in {6 to 29} do
       for x in {4 to 37} do
-         local a, b = mGfx.ReadRGBPixel(full, x, y), mGfx.ReadRGBPixel(partial, x, y)
+         -- ReadRGBPixel() reuses its result, so copy the first pixel before reading the second.
+         local a = struct.toTable(mGfx.ReadRGBPixel(full, x, y))
+         local b = mGfx.ReadRGBPixel(partial, x, y)
          assert((a.red is b.red) and (a.green is b.green) and (a.blue is b.blue) and (a.alpha is b.alpha),
             f'Clipped periodic noise changed at {x},{y}')
       end
@@ -1224,7 +1226,8 @@ end
 
    for y in {0 to SIZE} do
       for x in {0 to SIZE} do
-         local a = mGfx.ReadRGBPixel(forward, x, y)
+         -- ReadRGBPixel() reuses its result, so copy the first pixel before reading the second.
+         local a = struct.toTable(mGfx.ReadRGBPixel(forward, x, y))
          local b = mGfx.ReadRGBPixel((x < SIZE / 2) ? low_ref : high_ref, x, y)
          assert((a.red is b.red) and (a.green is b.green) and (a.blue is b.blue) and (a.alpha is b.alpha),
             f'TurbulenceFX mapped pixel {x},{y} did not match endpoint reference')
@@ -1236,7 +1239,7 @@ end
    local inverted <close> = drawBitmap(split_scene)
    for y in {0 to SIZE} do
       for x in {0 to SIZE} do
-         local a = mGfx.ReadRGBPixel(inverted, x, y)
+         local a = struct.toTable(mGfx.ReadRGBPixel(inverted, x, y))
          local b = mGfx.ReadRGBPixel((x < SIZE / 2) ? high_ref : low_ref, x, y)
          assert((a.red is b.red) and (a.green is b.green) and (a.blue is b.blue) and (a.alpha is b.alpha),
             f'TurbulenceFX inverted mapped pixel {x},{y} did not match swapped endpoint reference')
