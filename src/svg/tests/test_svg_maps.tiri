@@ -52,20 +52,24 @@ function render(SVG:obj, Mode:num, Expected:num)
    checkPixel(bitmap, Expected)
 end
 
+function checkExport(SVG:obj, Mode:num, Expected:num)
+   render(SVG, Mode, Expected)
+   local path = f'temp:svg_maps_{#glFiles}.png'
+   glFiles.push(path)
+   do
+      local file <close> = obj<File> { path=path, flags='NEW|WRITE' }
+      check SVG.acSaveImage(file)
+   end
+   local image <close> = obj<Image> { src=path, flags=PCF_FORCE_ALPHA_32 }
+   checkPixel(image.bitmap, Expected)
+end
+
 function checkExports(SVG:obj)
    assert(SVG.availableMaps is (SVGM_FINAL | SVGM_DIFFUSE | SVGM_BUMP | SVGM_NORMAL), 'Expected four maps')
    assert(SVG.outputMode is SVGM_FINAL, 'The default must be FINAL')
    for entry in values({ { SVGM_FINAL, 0xff0000 }, { SVGM_DIFFUSE, 0x204060 }, { SVGM_BUMP, 0x666666 },
       { SVGM_NORMAL, 0x8080ff } }) do
-      render(SVG, entry[0], entry[1])
-      local path = f'temp:svg_maps_{#glFiles}.png'
-      glFiles.push(path)
-      do
-         local file <close> = obj<File> { path=path, flags='NEW|WRITE' }
-         check SVG.acSaveImage(file)
-      end
-      local image <close> = obj<Image> { src=path, flags=PCF_FORCE_ALPHA_32 }
-      checkPixel(image.bitmap, entry[1])
+      checkExport(SVG, entry[0], entry[1])
    end
    render(SVG, SVGM_FINAL, 0xff0000)
 end
@@ -250,10 +254,14 @@ function host(Image:str):str
    return document(f'<feImage {Image} x="0" y="0" width="16" height="16" preserveAspectRatio="none"/>')
 end
 
-@Test function FeImageSelectsMaterialMaps()
+function writeMaterial()
    writeFile('temp:svg_maps_material.svg', ROOT .. surface('f', MAPS ..
       '<feFlood flood-color="param(colour) #204060" result="paint"/>' ..
       '<feFlood flood-color="white" flood-opacity="0.4" result="height"/>' .. FINAL) .. '</svg>')
+end
+
+@Test function FeImageSelectsMaterialMaps()
+   writeMaterial()
 
    local function load_host(Name:str, Image:str):obj
       local path = f'temp:svg_maps_host_{Name}.svg'
@@ -297,6 +305,70 @@ end
    draw_pixel(0x204060)
    fx.surfaceMap = VFM_FINAL
    draw_pixel(0xff0000)
+end
+
+@Test function FeImageMapBeforePath()
+   writeMaterial()
+   for maps in values(array<str> { 'bump', 'bump diffuse final' }) do
+      local svg <close> = obj<SVG> { statement=host(f'xvg:map="{maps}"') }
+      local _, filter = check svg.scene.mtFindDef('f')
+      local fx = obj.find(filter.children('ImageFX')[0])
+      assert(fx.surfaceMap is VFM_BUMP, 'Keep the first requested map until a path is assigned')
+      fx.path = 'temp:svg_maps_material.svg'
+      render(svg, SVGM_FINAL, 0x666666)
+   end
+end
+
+@Test function FeImageNormalExport()
+   local saved = mGfx.NormalConvention(NMC_Y_DOWN)
+   defer mGfx.NormalConvention(saved) end
+   writeFile('temp:svg_maps_normal.svg', document([[<xvg:maps normal="n"/>
+      <feFlood flood-color="#80bfee" result="n"/>]]))
+   local path = 'temp:svg_maps_normal_host.svg'
+   writeFile(path, document([[<xvg:maps normal="n"/>
+      <feImage href="svg_maps_normal.svg" xvg:map="normal" width="16" height="16" result="n"/>]]))
+
+   for load in values(array<int> { NMC_Y_DOWN, NMC_Y_UP }) do
+      mGfx.NormalConvention(load)
+      local svg <close> = obj<SVG> { path=path }
+      local _, filter = check svg.scene.mtFindDef('f')
+      local fx = obj.find(filter.children('ImageFX')[0])
+      assert(mGfx.NormalConvention(NMC_AUTO) is load, 'Loading a normal must preserve the application convention')
+      checkPixel(fx.bitmap, 0x80bfee)
+      mGfx.NormalConvention(NMC_Y_UP)
+      checkExport(svg, SVGM_NORMAL, 0x8040ee)
+      mGfx.NormalConvention(NMC_Y_DOWN)
+      checkExport(svg, SVGM_NORMAL, 0x80bfee)
+      mGfx.NormalConvention(NMC_Y_UP)
+      check fx.mtReload()
+      checkPixel(fx.bitmap, 0x80bfee)
+   end
+end
+
+@Test function FeImageDerivedNormalLighting()
+   local saved = mGfx.NormalConvention(NMC_Y_DOWN)
+   defer mGfx.NormalConvention(saved) end
+   -- A step in height across the centre row produces a normal facing the light above it.
+   writeFile('temp:svg_maps_step.svg', document([[<xvg:maps bump="h"/>
+      <feOffset in="SourceAlpha" dy="8" result="h"/>]]))
+   local path = 'temp:svg_maps_step_host.svg'
+   writeFile(path, document([[<feImage href="svg_maps_step.svg" xvg:map="normal" width="16" height="16" result="n"/>
+      <feDiffuseLighting in="SourceAlpha" xvg:normalMap="n" surfaceScale="0">
+         <feDistantLight azimuth="270" elevation="30"/>
+      </feDiffuseLighting>]]))
+
+   local function brightness(Load:num):num
+      mGfx.NormalConvention(Load)
+      local svg <close> = obj<SVG> { path=path }
+      mGfx.NormalConvention(NMC_Y_UP)
+      local bitmap <close> = obj<Bitmap> { width=16, height=16, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL }
+      check svg.mtRender(bitmap, 0, 0, 16, 16)
+      return mGfx.ReadRGBPixel(bitmap, 8, 8).red
+   end
+
+   local down = brightness(NMC_Y_DOWN)
+   local up = brightness(NMC_Y_UP)
+   assert(down > 128 and up is down, f'Expected the same lit slope for both load conventions, got {down} and {up}')
 end
 
 @Test function FeImageMapRequiresSvgSource()
@@ -374,4 +446,53 @@ end
    check fx.init()
    assert(fx.bitmap.id is child.id, 'A child bitmap must still work in FINAL mode')
    assert(fx.set('surfaceMap', VFM_BUMP) is ERR_NoSupport, 'A bound child cannot supply a map')
+end
+
+-- xvg:map lists surface maps in order of preference.  A source that cannot supply any of them leaves a transparent
+-- feImage in place, as SVG specifies for an image that cannot be loaded, so that primitives reading its result
+-- still render.
+
+@Test function FeImageMapFallbacks()
+   writeMaterial()
+   writeFile('temp:svg_maps_plain.svg', ROOT .. '<rect width="16" height="16" fill="#00ff00"/></svg>')
+
+   local function load_host(Name:str, Effects:str):obj
+      local path = f'temp:svg_maps_fallback_{Name}.svg'
+      writeFile(path, document(Effects))
+      return obj<SVG> { path=path }
+   end
+
+   local function pixel(SVG:obj):any
+      local bitmap <close> = obj<Bitmap> { width=16, height=16, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL }
+      check SVG.mtRender(bitmap, 0, 0, 16, 16)
+      return mGfx.ReadRGBPixel(bitmap, 8, 8)
+   end
+
+   local image = 'x="0" y="0" width="16" height="16" preserveAspectRatio="none"'
+
+   do -- A document without maps supplies its final image
+      local svg <close> = load_host('final', f'<feImage href="svg_maps_plain.svg" xvg:map="diffuse final" {image}/>')
+      local p = pixel(svg)
+      assert(p.green is 255 and p.red is 0 and p.alpha is 255, 'The final image must be used when no map exists')
+   end
+
+   do -- The first available map is chosen
+      local svg <close> = load_host('first',
+         f'<feImage href="svg_maps_material.svg" xvg:map="normal, diffuse final" {image}/>')
+      local _, filter = check svg.scene.mtFindDef('f')
+      assert(obj.find(filter.children('ImageFX')[0]).surfaceMap is VFM_NORMAL, 'The first available map is used')
+   end
+
+   for entry in values({
+      { 'none', f'<feImage href="svg_maps_plain.svg" xvg:map="normal none" {image} result="weave"/>' },
+      { 'missing', f'<feImage href="svg_maps_absent.svg" {image} result="weave"/>' } }) do
+      local svg <close> = load_host(entry[0], entry[1] ..
+         '<feFlood flood-color="#0000ff" result="blue"/><feComposite in="blue" in2="weave" operator="over"/>')
+      local _, filter = check svg.scene.mtFindDef('f')
+      assert(#filter.children('ImageFX') is 1, f'An unloadable feImage must be retained ({entry[0]})')
+      local fx = obj.find(filter.children('ImageFX')[0])
+      assert((fx.path ?? '') is '', f'A failed source must not be loaded ({entry[0]})')
+      local p = pixel(svg)
+      assert(p.blue is 255 and p.alpha is 255, f'Primitives that follow must still render ({entry[0]})')
+   end
 end

@@ -1056,6 +1056,7 @@ class extVectorScene : public objVectorScene {
    bool BorderlessSurface;
    bool DropRouting;    // True if the scene is the drop router for its surface.
    uint8_t BufferCount; // Active tally of viewports that are buffered.
+   bool InternalNormalMap = false; // Render normal maps in image axes for use by another filter.
    filter_capture *FilterCapture = nullptr; // Set only while drawing the raw content for a filter.
    int RenderOriginX = 0, RenderOriginY = 0; // Scene coordinates that map to (0,0) of the target bitmap.
 

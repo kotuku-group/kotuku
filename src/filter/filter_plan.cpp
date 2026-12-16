@@ -276,12 +276,17 @@ static ERR prepare_map_terminal(extVectorFilter *Filter, filter_plan &Plan, filt
    auto source = Plan.Final;
    const auto mode = Plan.MapMode;
    const auto &map = Maps[mode];
+   auto normal_output = [Filter]() {
+      if (Filter->Scene and Filter->Scene->InternalNormalMap) return NMC::Y_DOWN;
+      return gfx::NormalConvention(NMC::NIL);
+   };
+
    if ((mode IS VFM::DIFFUSE) or ((mode IS VFM::NORMAL) and (not map.Derived))) {
       if (source->Format != filter_surface_format::RGBA8) return ERR::NoSupport;
       Plan.CacheNativeFinal = true;
       if (mode IS VFM::NORMAL) {
          const bool stored_up = Maps.NormalConvention IS NMC::Y_UP;
-         const bool export_up = gfx::NormalConvention(NMC::NIL) IS NMC::Y_UP;
+         const bool export_up = normal_output() IS NMC::Y_UP;
          Plan.MapOutput = (stored_up != export_up) ? NMC::Y_UP : NMC::Y_DOWN;
       }
       return ERR::Okay;
@@ -294,7 +299,7 @@ static ERR prepare_map_terminal(extVectorFilter *Filter, filter_plan &Plan, filt
    if (map.Derived) {
       Plan.Terminal = create_lighting_terminal(Filter, Lighting, mode);
       operation = describe_lightingfx(Plan.Terminal.get());
-      if (mode IS VFM::NORMAL) operation.NormalOutput = gfx::NormalConvention(NMC::NIL);
+      if (mode IS VFM::NORMAL) operation.NormalOutput = normal_output();
    }
    else {
       Plan.Terminal = std::make_shared<filter_terminal<extFilterEffect>>(Filter);
