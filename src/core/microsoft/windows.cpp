@@ -1807,9 +1807,14 @@ extern "C" void winFindCloseChangeNotification(HANDLE Handle)
 
 //********************************************************************************************************************
 
+// The size of the first ReadDirectoryChangesW() request also sizes the buffer that the system uses to queue changes
+// between requests.  If either overflows, every queued change is discarded, so it must hold a burst of events such as
+// an editor's atomic save (temporary file created, written, original deleted, temporary renamed).  64KB is the limit
+// for network shares.
+
 static DWORD win_get_watch_notify_buffer_size(void)
 {
-   return DWORD(sizeof(FILE_NOTIFY_INFORMATION) + (MAX_PATH * sizeof(WCHAR)) + sizeof(DWORD));
+   return 32 * 1024;
 }
 
 //********************************************************************************************************************
@@ -2005,53 +2010,48 @@ extern "C" ERR winReadChanges(HANDLE Handle, APTR WatchBuffer, int NotifyFlags, 
    *Status = 0;
    PathOutput[0] = '\0';
 
+   // Changes that cannot be reported individually are reported as one event with no path and a Status of zero, which
+   // tells the client that the content changed in an unknown way and must be scanned again.  Silently discarding
+   // them leaves the client out of step with the file system.
+
+   auto report_unknown_change = [&]() -> ERR {
+      PathOutput[0] = '\0';
+      *Status = 0;
+      auto rearm_error = win_rearm_watch_request(Handle, ovlap, fni, watch_folders, watch_flags);
+      if (rearm_error != ERR::Okay) return rearm_error;
+      return ERR::Okay;
+   };
+
    if (not GetOverlappedResult(Handle, ovlap, &bytes_out, false)) {
       DWORD error = GetLastError();
       if (error IS ERROR_IO_INCOMPLETE or error IS ERROR_IO_PENDING) {
          return ERR::NothingDone;
       }
-      else if (error IS ERROR_NOTIFY_ENUM_DIR) {
-         auto rearm_error = win_rearm_watch_request(Handle, ovlap, fni, watch_folders, watch_flags);
-         if (rearm_error != ERR::Okay) return rearm_error;
-         return ERR::NothingDone;
-      }
+      else if (error IS ERROR_NOTIFY_ENUM_DIR) return report_unknown_change(); // The system's change buffer overflowed
       else return ERR::SystemCall;
    }
 
-   // Validate we received enough data for at least the header
-   if (bytes_out < header_size) {
-      auto rearm_error = win_rearm_watch_request(Handle, ovlap, fni, watch_folders, watch_flags);
-      if (rearm_error != ERR::Okay) return rearm_error;
-      return ERR::NothingDone;
-   }
+   // A completed request with no data means that the change buffer overflowed and its content was discarded.
 
-   // Buffer corruption detection - validate the FILE_NOTIFY_INFORMATION structure
-   if ((not fni->Action) or (fni->FileNameLength > max_filename_bytes)) {
-      auto rearm_error = win_rearm_watch_request(Handle, ovlap, fni, watch_folders, watch_flags);
-      if (rearm_error != ERR::Okay) return rearm_error;
-      return ERR::NothingDone;
-   }
+   if (not bytes_out) return report_unknown_change();
 
-   // Validate buffer bounds before accessing filename
+   if (bytes_out < header_size) return report_unknown_change();
+
+   // An entry with no action is one that was already processed, which cannot be the case for a request that is still
+   // being read: remaining entries are moved to the start of the buffer and the request is re-armed after the last.
+
+   if ((not fni->Action) or (fni->FileNameLength > max_filename_bytes)) return report_unknown_change();
+
    DWORD required_size = header_size + fni->FileNameLength;
-   if (required_size > bytes_out) {
-      auto rearm_error = win_rearm_watch_request(Handle, ovlap, fni, watch_folders, watch_flags);
-      if (rearm_error != ERR::Okay) return rearm_error;
-      return ERR::NothingDone;
-   }
+   if (required_size > bytes_out) return report_unknown_change();
 
    // Process the first notification in the buffer
    if (fni->FileNameLength > 0) {
       DWORD filename_length_chars = fni->FileNameLength / sizeof(WCHAR);
 
-      // Convert Unicode filename to UTF-8 with proper error handling
       int result = WideCharToMultiByte(CP_UTF8, 0, fni->FileName, filename_length_chars, PathOutput, PathSize - 1, nullptr, nullptr);
-      if (result <= 0 or result >= PathSize) {
-         auto rearm_error = win_rearm_watch_request(Handle, ovlap, fni, watch_folders, watch_flags);
-         if (rearm_error != ERR::Okay) return rearm_error;
-         return ERR::NothingDone;
-      }
-      PathOutput[result] = 0;  // Null terminate
+      if (result <= 0 or result >= PathSize) return report_unknown_change();
+      PathOutput[result] = 0;
    }
 
    // Map Windows actions to MFF flags more accurately
