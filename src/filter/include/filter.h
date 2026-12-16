@@ -1063,6 +1063,7 @@ void write_filter_xml_channel(filter_xml_element &, std::string_view, MCH, MCH =
 ERR write_filter_xml_maps(std::string &, const filter_map_bindings &, const filter_positions &,
    std::span<filter_xml_element>);
 CSTRING filter_xml_edge_name(FEM);
+CSTRING filter_xml_map_name(VFM);
 void write_filter_xml_resampling(filter_xml_element &, VSM, VSM = VSM::BILINEAR);
 void write_filter_xml_resample_keyword(filter_xml_element &, VSM, VSM = VSM::BILINEAR);
 

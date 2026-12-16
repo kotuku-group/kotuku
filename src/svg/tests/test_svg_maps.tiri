@@ -237,3 +237,141 @@ end
       render(copy, mode, 0x202020)
    end
 end
+
+-- feImage selects a surface map of an external SVG material with xvg:map, and passes document parameters to it
+-- through a query string.  The host lights the material itself, so it must receive the unlit maps.
+
+function writeFile(Path:str, Content:str)
+   glFiles.push(Path)
+   io.writeAll(Path, Content)
+end
+
+function host(Image:str):str
+   return document(f'<feImage {Image} x="0" y="0" width="16" height="16" preserveAspectRatio="none"/>')
+end
+
+@Test function FeImageSelectsMaterialMaps()
+   writeFile('temp:svg_maps_material.svg', ROOT .. surface('f', MAPS ..
+      '<feFlood flood-color="param(colour) #204060" result="paint"/>' ..
+      '<feFlood flood-color="white" flood-opacity="0.4" result="height"/>' .. FINAL) .. '</svg>')
+
+   local function load_host(Name:str, Image:str):obj
+      local path = f'temp:svg_maps_host_{Name}.svg'
+      writeFile(path, host(Image))
+      return obj<SVG> { path=path }
+   end
+
+   local function check_render(SVG:obj, Expected:num)
+      local bitmap <close> = obj<Bitmap> { width=16, height=16, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL }
+      check SVG.mtRender(bitmap, 0, 0, 16, 16)
+      checkPixel(bitmap, Expected)
+   end
+
+   for entry in values({
+      { 'final', 'href="svg_maps_material.svg"', 0xff0000 },
+      { 'diffuse', 'href="svg_maps_material.svg" xvg:map="diffuse"', 0x204060 },
+      { 'query', 'href="svg_maps_material.svg?colour=%23408020" xvg:map="diffuse"', 0x408020 } }) do
+      local svg <close> = load_host(entry[0], entry[1])
+      check_render(svg, entry[2])
+   end
+
+   local svg <close> = load_host('bump', 'xvg:map="bump" href="svg_maps_material.svg?mode=a:b"')
+   check_render(svg, 0x666666)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('ImageFX')[0])
+   assert(fx.surfaceMap is VFM_BUMP, 'xvg:map must set SurfaceMap')
+   assert(filter.effectXML.find('xvg:map="bump"'), 'EffectXML must retain the map')
+   assert(filter.effectXML.find('svg_maps_material.svg?mode=a:b'), 'EffectXML must retain the query')
+
+   local function draw_pixel(Expected:num)
+      check_render(svg, Expected)
+   end
+
+   fx.surfaceMap = VFM_DIFFUSE
+   draw_pixel(0x204060)
+   assert(fx.set('surfaceMap', VFM_AO) is ERR_NoSupport, 'A map that the document lacks must be rejected')
+   assert(fx.surfaceMap is VFM_DIFFUSE, 'A rejected map must leave the setting unchanged')
+   draw_pixel(0x204060)
+   assert(fx.set('surfaceMap', VFM_BUMP | VFM_NORMAL) is ERR_InvalidValue, 'Only one map can be selected')
+   check fx.mtReload()
+   draw_pixel(0x204060)
+   fx.surfaceMap = VFM_FINAL
+   draw_pixel(0xff0000)
+end
+
+@Test function FeImageMapRequiresSvgSource()
+   local image <close> = obj.new('Image')
+   image.flags = PCF_NEW|PCF_FORCE_ALPHA_32
+   image.bitmap.{ width=4, height=4, bitsPerPixel=32 }
+   check image.init()
+   local path = 'temp:svg_maps_raster.png'
+   glFiles.push(path)
+   do
+      local file <close> = obj<File> { path=path, flags='NEW|WRITE' }
+      check image.acSaveImage(file)
+   end
+
+   local scene <close> = obj<VectorScene> { pageWidth=16, pageHeight=16 }
+   local filter = scene.new('VectorFilter')
+   local fx = filter.new('ImageFX', { path=path })
+   assert(fx.set('surfaceMap', VFM_DIFFUSE) is ERR_NoSupport, 'A raster image has no surface maps')
+   assert(fx.surfaceMap is VFM_FINAL, 'The rejected map must not be stored')
+
+   local mapped = filter.new('ImageFX', { surfaceMap=VFM_BUMP })
+   assert(mapped.set('path', path) is ERR_NoSupport, 'A raster image cannot supply a selected map')
+   assert((mapped.path ?? '') is '', 'A rejected path must not be stored')
+end
+
+@Test function FeImagePreservesSvgTransparency()
+   local path = 'temp:svg_maps_transparent.svg'
+   writeFile(path, ROOT .. '<rect width="8" height="16" fill="red" opacity="0.5"/></svg>')
+   local scene <close> = obj<VectorScene> { pageWidth=16, pageHeight=16 }
+   local filter = scene.new('VectorFilter')
+   local fx = filter.new('ImageFX', { path=path })
+   local bitmap = fx.bitmap
+   assert(mGfx.ReadRGBPixel(bitmap, 12, 8).alpha is 0, 'Unpainted SVG pixels must remain transparent')
+   local alpha = mGfx.ReadRGBPixel(bitmap, 4, 8).alpha
+   assert(math.abs(alpha - 128) <= 1, f'Expected half opacity, got alpha {alpha}')
+end
+
+@Test function FeImageRejectsSvgBeforeBindingBitmap()
+   local path = 'temp:svg_maps_crop.svg'
+   writeFile(path, ROOT .. '<rect width="16" height="16" fill="red"/></svg>')
+   local scene <close> = obj<VectorScene> { pageWidth=16, pageHeight=16 }
+   local filter = scene.new('VectorFilter')
+   local fx = filter.new('ImageFX')
+   fx.viewBox = array<double> { 0, 0, 32, 32 }
+   assert(fx.set('path', path) is ERR_OutOfRange, 'The selected crop exceeds the SVG dimensions')
+   assert(fx.bitmap is nil and (fx.path ?? '') is '', 'A failed first load must leave the source empty')
+   fx.viewBox = array<double> {}
+   fx.path = path
+   check fx.init()
+   assert(mGfx.ReadRGBPixel(fx.bitmap, 8, 8).red is 255, 'Retrying with a valid crop must load the SVG')
+end
+
+@Test function FeImageMapRejectsClientBitmaps()
+   local scene <close> = obj<VectorScene> { pageWidth=16, pageHeight=16 }
+   local filter = scene.new('VectorFilter')
+   local fx = filter.new('ImageFX')
+   fx.surfaceMap = VFM_BUMP
+   local bitmap <close> = obj<Bitmap> { width=16, height=16, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL }
+   try
+      fx.bitmap = bitmap
+   except e when ERR_NoSupport
+   success
+      raise 'A client bitmap cannot supply a surface map'
+   end
+   assert(fx.bitmap is nil and fx.surfaceMap is VFM_BUMP, 'A rejected bitmap must preserve the selection')
+   try
+      fx.new('Bitmap', { width=16, height=16, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   except e when ERR_SetField
+   success
+      raise 'A child bitmap cannot supply a surface map'
+   end
+   assert(fx.bitmap is nil and fx.surfaceMap is VFM_BUMP, 'A rejected child must preserve the selection')
+   fx.surfaceMap = VFM_FINAL
+   local child = fx.new('Bitmap', { width=16, height=16, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   check fx.init()
+   assert(fx.bitmap.id is child.id, 'A child bitmap must still work in FINAL mode')
+   assert(fx.set('surfaceMap', VFM_BUMP) is ERR_NoSupport, 'A bound child cannot supply a map')
+end

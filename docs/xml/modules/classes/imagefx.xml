@@ -19,6 +19,7 @@
 <p>Changes to the pixels of a bound bitmap are not detected automatically.  Call Refresh() on the ImageFX after editing the bitmap in place, so that buffered viewports that use the filter are redrawn.</p>
 <p>Set <fl>ViewBox</fl> to render a section of the bitmap, such as one cell of an image atlas.  The selected pixels are fitted to the primitive subregion according to <fl>AspectRatio</fl>, and resampling clamps to the edges of the section so that neighbouring pixels do not bleed into the result.</p>
 <p>Setting <fl>OutputMode</fl> to <code>HEIGHT</code> produces a floating-point map for effects such as <class name="TileFX">TileFX</class> and <class name="LightingFX">LightingFX</class>. A <code>BMF::GREYSCALE</code> bitmap supplies its full 16-bit samples, including when loaded from a 16-bit greyscale PNG. For other formats, <fl>HeightChannel</fl> selects the stored channel to read, with red as the default.  Heights are normalised to the range 0 to 1 and resampled without colour-space conversion.</p>
+<p>An SVG document loaded from <fl>Path</fl> is rendered at its native size by the <class name="SVG">SVG</class> class.  The path may carry document parameters as a query string, for example <code>weave.svg?seamless=1&amp;colour=%23315e56</code>.  Set <fl>SurfaceMap</fl> to use one of the document's surface maps, such as its unlit albedo or height field, in place of its final image.  This allows a procedural material to be lit by the filter that uses it.</p>
 <p>Technically the ImageFX object is represented by a new viewport, the bounds of which are defined by attributes <code>X</code>, <code>Y</code>, <code>Width</code> and <code>Height</code>.  The placement and scaling of the referenced image is controlled by the <fl>AspectRatio</fl> field.</p></description>
     <source>
       <file path="classes/">filter_image.cpp</file>
@@ -59,7 +60,7 @@
       <prototype>ERR ifx::Reload(OBJECTPTR Object)</prototype>
       <tiriPrototype>err = Reload()</tiriPrototype>
       <description>
-<p>Reload reads the file at <fl>Path</fl> again and replaces the current image with its new content.  Use it when the file has been modified since it was loaded.  The <fl>ViewBox</fl>, <fl>OutputMode</fl> and the document-relative reference used for SVG export are retained.</p>
+<p>Reload reads the file at <fl>Path</fl> again and replaces the current image with its new content.  Use it when the file has been modified since it was loaded.  The <fl>ViewBox</fl>, <fl>OutputMode</fl>, <fl>SurfaceMap</fl> and the document-relative reference used for SVG export are retained.</p>
 <p>If the file cannot be loaded, or the <fl>ViewBox</fl> does not fit inside the new image, the previous image remains active.</p>
       </description>
     </method>
@@ -119,6 +120,7 @@
       <type>STRING</type>
       <description>
 <p>Setting the Path loads the referenced file as the image source, replacing any existing source.  The path can be set before or after initialisation.  The image is converted to the format that <fl>OutputMode</fl> requires.</p>
+<p>A path that names an SVG document may be followed by a query string of document parameters, for example <code>tile.svg?colour=red&amp;size=2</code>.  The document is rendered at its native size, or the surface map selected by <fl>SurfaceMap</fl> is rendered in place of its final image.</p>
 <p>Reading the Path returns an empty string if the source is a client bitmap.  SVG export requires a path relative to the document folder.</p>
       </description>
     </field>
@@ -130,6 +132,20 @@
       <type lookup="VSM">VSM</type>
       <description>
 <types lookup="VSM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>SurfaceMap</name>
+      <comment>Selects a surface map of an SVG source in place of its final image.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="VFM">VFM</type>
+      <description>
+<p>A surface texture written in SVG can declare the intermediate results of its filter, such as its unlit albedo and height field, as surface maps (see the <code>xvg:maps</code> element of the XVG reference).  Setting SurfaceMap renders the selected map of the SVG document at <fl>Path</fl> instead of its final image.  The filter that uses the ImageFX can then apply its own lighting to the material, rather than receiving an image that has been lit once already.</p>
+<p>The default, <code>FINAL</code>, renders the complete document.  Scalar maps such as <code>BUMP</code>, <code>AO</code> and <code>ROUGHNESS</code> are rendered as opaque greyscale.  Combine them with an <fl>OutputMode</fl> of <code>HEIGHT</code> to use them as floating-point fields; their precision is limited to 8 bits per sample.</p>
+<p>The field can be set before or after <fl>Path</fl>.  If a source has already been loaded from <fl>Path</fl>, it is rendered again with the new map.  A map other than <code>FINAL</code> is rejected with <code>ERR::NoSupport</code> if the source is not an SVG document, or if the document does not provide that map.  The previous setting and source are then retained.</p>
+<p>In SVG, the equivalent attribute is <code>xvg:map</code> on the <code>feImage</code> element, with values such as <code>diffuse</code> and <code>bump</code>.</p>
+<types lookup="VFM"/>
       </description>
     </field>
 
@@ -182,6 +198,17 @@
       <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
       <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
       <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+    <constants lookup="VFM" comment="Surface maps available from a VectorFilter.">
+      <const name="AO">Ambient occlusion.</const>
+      <const name="BUMP">The height field as opaque greyscale.</const>
+      <const name="DIFFUSE">The unlit albedo image.</const>
+      <const name="FINAL">The complete pipeline (default).</const>
+      <const name="METALLIC">Metalness.</const>
+      <const name="NORMAL">Surface directions in the application normal convention.</const>
+      <const name="REFLECTIVITY">Reflection strength.</const>
+      <const name="ROUGHNESS">Surface roughness.</const>
     </constants>
 
     <constants lookup="VSM">

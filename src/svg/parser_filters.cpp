@@ -789,6 +789,23 @@ static std::optional<MCH> read_map_channel(std::string_view Value) noexcept
 }
 
 //********************************************************************************************************************
+// Reads a surface map name, using the attribute names of xvg:maps.
+
+static std::optional<VFM> read_surface_map(std::string_view Value) noexcept
+{
+   Value = kt::font_traits::trim(Value);
+   if (iequals(Value, "final")) return VFM::FINAL;
+   else if (iequals(Value, "diffuse")) return VFM::DIFFUSE;
+   else if (iequals(Value, "bump")) return VFM::BUMP;
+   else if (iequals(Value, "normal")) return VFM::NORMAL;
+   else if (iequals(Value, "ao")) return VFM::AO;
+   else if (iequals(Value, "roughness")) return VFM::ROUGHNESS;
+   else if (iequals(Value, "metallic")) return VFM::METALLIC;
+   else if (iequals(Value, "reflectivity")) return VFM::REFLECTIVITY;
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
 // Reads the three components of a xvg:matcapAxis value, separated by white-space or commas.  The components must be
 // finite and at least one must be non-zero.
 
@@ -5827,6 +5844,10 @@ ERR svgState::parse_fe_image(objVectorFilter *Filter, XTag &Tag) noexcept
                if (const auto channel = read_map_channel(val); channel) fx->setHeightChannel(*channel);
                else log.warning("Invalid heightChannel '%s' on %s.", val.c_str(), Tag.name());
             }
+            else if (local IS "map") {
+               if (const auto map = read_surface_map(val); map) fx->setSurfaceMap(*map);
+               else log.warning("Invalid map '%s' on %s.", val.c_str(), Tag.name());
+            }
             break;
          }
       }
@@ -5843,7 +5864,14 @@ ERR svgState::parse_fe_image(objVectorFilter *Filter, XTag &Tag) noexcept
       if (not filter_volume_prefix(reference)) path = folder(Self);
       path += reference;
       error = fx->setPath(path);
-      if (error IS ERR::Okay) {
+      if (error != ERR::Okay) {
+#ifndef DEBUG
+         kt::LogLevel level(-1); // Undo parse_svg()'s noise reduction, so that a missing source is visible
+#endif
+         log.warning("Unable to load feImage source '%.*s' at line %d: %s", int(reference.size()), reference.data(),
+            Tag.LineNo, GetErrorMsg(error));
+      }
+      else {
          const auto field = FindField(fx, kt::fieldhash("ImageHref"), nullptr);
          error = field ? fx->set(field, reference) : ERR::UnsupportedField;
       }
