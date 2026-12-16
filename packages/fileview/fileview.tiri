@@ -222,14 +222,15 @@ function file_to_info(Path:str!):table
 
       folder_name, file_name = io.splitPath(fl.path)
 
+      -- Windows does not provide Unix ownership fields.  Use the same defaults as a directory scan.
       info = {
          name        = file_name,
          size        = fl.size,
          timestamp   = fl.timestamp,
          modified    = fl.date,
          permissions = fl.permissions,
-         userID      = fl.user,
-         groupID     = fl.group,
+         userID      = fl.get('user', 0),
+         groupID     = fl.get('group', 0),
          flags       = 0
       }
 
@@ -678,6 +679,7 @@ gui.fileview = function(Options)
       for item in values(&view.items) do
          if File is rxStripFolder.extract(item.filename ?? '') then
             &view.removeItem(item)
+            &_file_table[item.filename] = nil
             return true
          end
       end
@@ -830,54 +832,30 @@ gui.fileview = function(Options)
          return
       end
 
-      local info, info_err:num
-      if not (Flags has MFF_DELETE) then
-         info = file_to_info(&path .. Path)
-         if info then
-            info_err = ERR_Okay
-            if &hideFiles and (info.flags has RDF_FILE) then return end
-            -- Use the true file name with the trailing slash if it is a folder (important
-            -- for symbolically linked directories).
-            Path = info.name
-         else
-            info_err = ERR_Failed
-         end
-      else
-         info_err = ERR_Failed
-      end
-
-      if Flags has MFF_CREATE then
-         if info_err is ERR_Okay then
-            addFileItem(info)
-            &view.sortView()
-         end
-      elseif Flags has MFF_DELETE then
+      if Flags has MFF_DELETE then
          deleteItem(Path)
-      elseif Flags has MFF_MOVED then -- Determine if the file has been moved in or moved out
-         if info_err is ERR_Okay then
-            -- It is possible that the moved file is replacing an already existing file in
-            -- the view (i.e. rename operation), so do a tag-check first.
-
-            if findItem(Path) then deleteItem(Path) end
-            addFileItem(info)
-            &view.sortView()
-         else
-            deleteItem(Path)
-         end
-      elseif Flags has (MFF_ATTRIB|MFF_MODIFY) then
-         if info_err is ERR_Okay then
-            item = findItem(Path)
-            if item then
-               updateFileAttributes(item, info)
-            else
-               addFileItem(info)
-            end
-            &view.sortView()
-         else
-            msg(f'Attrib change for "{Path}" misreported, error {mSys.GetErrorMsg(info_err)}')
-            deleteItem(Path)
-         end
+         return
       end
+
+      local info = file_to_info(&path .. Path)
+      if not info then
+         -- A move can take a file out of the folder.  A failed metadata read during an edit is not a deletion.
+         if Flags has MFF_MOVED then deleteItem(Path) end
+         return
+      end
+      if &hideFiles and (info.flags has RDF_FILE) then return end
+
+      -- Use the true name, including the trailing slash on folders, for the lookup.
+      local item = findItem(info.name)
+      if item and (Flags has MFF_MOVED) then -- The incoming file replaces an existing one.
+         deleteItem(Path)
+         addFileItem(info)
+      elseif item then
+         updateFileAttributes(item, info)
+      else
+         addFileItem(info)
+      end
+      &view.sortView()
    end
 
    -- Browse for the folder of a new shortcut.  PathInput is the dialog's path box, which receives the selection.
