@@ -2621,6 +2621,23 @@ end
    end
 end
 
+@Test global function DiscreteRotationAccumulatesFinalAngle()
+   local svg <close> = seekDocument([[
+      <rect id="repeat_rotation" x="25" y="20" width="2" height="2">
+         <animateTransform attributeName="transform" type="rotate" calcMode="discrete"
+            values="0 20 20;90 20 20" dur="2s" repeatCount="2" accumulate="sum" fill="freeze"/>
+      </rect>
+   ]])
+   local rect = obj.find('repeat_rotation')
+   for time in values(array<double> { 2, 2.5, 3, 4, 0, 1, 2 }) do
+      check svg.acSeek(time, SEEK_START)
+      local _, x = check rect.mtGetBoundary(0)
+      -- Left edge after rotating 0, 90 or 180 degrees about (20, 20).
+      local expected = time < 1 ? 25 : (time < 3 ? 18 : 13)
+      nearValue(x, expected, f'Accumulated discrete rotation at {time}')
+   end
+end
+
 @Test global function FiniteSetsApplyAtBegin()
    local svg <close> = seekDocument([[
       <rect id="set_target" x="7" width="5" height="5" fill="red" stroke="blue">
