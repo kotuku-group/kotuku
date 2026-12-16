@@ -1793,20 +1793,6 @@ extern "C" int winResetDate(STRING Location)
 
 //********************************************************************************************************************
 
-extern "C" void winFindNextChangeNotification(HANDLE Handle)
-{
-   FindNextChangeNotification(Handle);
-}
-
-//********************************************************************************************************************
-
-extern "C" void winFindCloseChangeNotification(HANDLE Handle)
-{
-   FindCloseChangeNotification(Handle);
-}
-
-//********************************************************************************************************************
-
 // The size of the first ReadDirectoryChangesW() request also sizes the buffer that the system uses to queue changes
 // between requests.  If either overflows, every queued change is discarded, so it must hold a burst of events such as
 // an editor's atomic save (temporary file created, written, original deleted, temporary renamed).  64KB is the limit

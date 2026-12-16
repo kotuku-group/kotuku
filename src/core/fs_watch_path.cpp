@@ -308,10 +308,11 @@ static void path_monitor(HOSTHANDLE Handle, extFile *File)
       if (error IS ERR::Terminate) Action(fl::Watch::id, File, nullptr);
    }
 
-   if (winValidateHandle(Handle)) {
-      winFindNextChangeNotification(Handle);
-   }
-   else {
+   // winReadChanges() re-arms the ReadDirectoryChangesW() request itself.  FindNextChangeNotification() must not be
+   // called here: the handle is a directory handle, and it would queue a second change request that competes with
+   // ours and discards every change delivered to it.
+
+   if (not winValidateHandle(Handle)) {
       log.warning("Handle invalid, cease monitoring File #%d.", File->UID);
       Action(fl::Watch::id, File, nullptr);
    }
