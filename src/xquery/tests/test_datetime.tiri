@@ -52,9 +52,9 @@ end
    assert(adjustedUtc is '2023-01-01T10:00:00Z',
       'adjust-dateTime-to-timezone() should translate instants to the requested timezone, got: ' .. tostring(adjustedUtc))
 
-   local err, adjustedForward = xml.mtEvaluate("adjust-dateTime-to-timezone('2023-01-01T12:00:00', 'PT3H')")
+   local err, adjustedForward = xml.mtEvaluate("adjust-dateTime-to-timezone('2023-01-01T12:00:00Z', 'PT3H')")
    assert(adjustedForward is '2023-01-01T15:00:00+03:00',
-      'dateTime adjustment should adopt the target offset when none is provided on the source value')
+      'dateTime adjustment should convert UTC to the target offset')
 
    local err, adjustedDate = xml.mtEvaluate("adjust-date-to-timezone('2023-01-01+02:00', 'PT0S')")
    assert(adjustedDate is '2022-12-31Z',
@@ -69,7 +69,51 @@ end
       'dateTime() should combine xs:date and xs:time values into a canonical xs:dateTime string')
 
    local err, implicit = xml.mtEvaluate('implicit-timezone()')
-   assert(implicit is 'PT0S', 'implicit-timezone() should reflect the engine default timezone offset')
+   assert(err is ERR_Okay, 'implicit-timezone() should succeed: ' .. mSys.GetErrorMsg(err))
+   local errMatch, tzMatch = xml.mtEvaluate('matches(implicit-timezone(), "^-?PT(([0-9]+H)?([0-9]+M)?|0S)$")')
+   assert(errMatch is ERR_Okay and tzMatch is 'true',
+      'implicit-timezone() should return a valid ISO8601 timezone duration, got: ' .. tostring(implicit))
+
+   local errConsistent, consistent = xml.mtEvaluate(
+      'timezone-from-dateTime(current-dateTime()) = implicit-timezone()'
+      .. ' and timezone-from-time(current-time()) = implicit-timezone()'
+      .. ' and timezone-from-date(current-date()) = implicit-timezone()')
+   assert(errConsistent is ERR_Okay and consistent is 'true',
+      'current-date/time/dateTime() should carry the host implicit timezone')
+
+   local errAdjImplicit, adjImplicit = xml.mtEvaluate(
+      "adjust-dateTime-to-timezone('2023-01-01T12:00:00Z')"
+      .. " = adjust-dateTime-to-timezone('2023-01-01T12:00:00Z', implicit-timezone())"
+      .. " and adjust-date-to-timezone('2023-01-01Z') = adjust-date-to-timezone('2023-01-01Z', implicit-timezone())"
+      .. " and adjust-time-to-timezone('12:00:00Z') = adjust-time-to-timezone('12:00:00Z', implicit-timezone())")
+   assert(errAdjImplicit is ERR_Okay and adjImplicit is 'true',
+      '1-arg adjust-*-to-timezone() should adjust to implicit-timezone()')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Attaching a timezone to a value without one must preserve its calendar date and clock time.
+
+@Test function AttachTimezone()
+   local xml = obj.new("xml", { statement = '<root />' })
+
+   local err, explicit = xml.mtEvaluate([[
+      string-join((
+         adjust-date-to-timezone(xs:date("2023-01-01"), "-PT5H"),
+         adjust-time-to-timezone(xs:time("23:45:00"), "PT5H30M"),
+         adjust-dateTime-to-timezone(xs:dateTime("2023-01-01T12:00:00"), "PT3H")
+      ), "|")
+   ]])
+   assert(err is ERR_Okay and explicit is '2023-01-01-05:00|23:45:00+05:30|2023-01-01T12:00:00+03:00',
+      'Explicit offsets should preserve timezone-free values, got: ' .. tostring(explicit))
+
+   local err, implicit = xml.mtEvaluate([[
+      let $zone := substring(string(current-date()), 11)
+      return string(adjust-date-to-timezone(xs:date("2023-01-01"))) = concat("2023-01-01", $zone)
+         and string(adjust-time-to-timezone(xs:time("23:45:00"))) = concat("23:45:00", $zone)
+         and string(adjust-dateTime-to-timezone(xs:dateTime("2023-01-01T12:00:00")))
+            = concat("2023-01-01T12:00:00", $zone)
+   ]])
+   assert(err is ERR_Okay and implicit is 'true', 'Implicit offsets should preserve timezone-free values')
 end
 
 -----------------------------------------------------------------------------------------------------------------------

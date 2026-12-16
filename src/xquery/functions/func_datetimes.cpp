@@ -1,71 +1,52 @@
 //********************************************************************************************************************
 // XPath Date and Time Functions
 
-namespace {
+// Read the clock only on first use, so queries without date or time functions avoid the timezone conversion.
 
-std::chrono::system_clock::time_point current_utc_time_point()
+const DateTimeComponents &XPathEvaluator::current_date_time()
 {
-   auto now = std::chrono::system_clock::now();
-   return std::chrono::time_point_cast<std::chrono::seconds>(now);
-}
+   using namespace std::chrono;
 
-std::tm make_utc_tm(std::chrono::system_clock::time_point TimePoint)
-{
-   std::time_t raw_time = std::chrono::system_clock::to_time_t(TimePoint);
-   std::tm utc{};
+   if (query_date_time) return *query_date_time;
+
+   auto now = time_point_cast<seconds>(system_clock::now());
+   std::time_t raw_time = system_clock::to_time_t(now);
+
+   std::tm local_tm{};
+   std::tm utc_tm{};
 #if defined(_WIN32)
-   gmtime_s(&utc, &raw_time);
+   localtime_s(&local_tm, &raw_time);
+   gmtime_s(&utc_tm, &raw_time);
 #else
-   gmtime_r(&raw_time, &utc);
+   localtime_r(&raw_time, &local_tm);
+   gmtime_r(&raw_time, &utc_tm);
 #endif
-   return utc;
+
+   auto to_sys_minutes = [](const std::tm &Tm) {
+      sys_days date = year{Tm.tm_year + 1900} / month{unsigned(Tm.tm_mon + 1)} / day{unsigned(Tm.tm_mday)};
+      return time_point_cast<minutes>(date) + hours{Tm.tm_hour} + minutes{Tm.tm_min};
+   };
+
+   int offset_minutes = int((to_sys_minutes(local_tm) - to_sys_minutes(utc_tm)).count());
+   query_date_time = components_from_utc_time(now, offset_minutes, true, true, true);
+   return *query_date_time;
 }
 
-std::string format_utc_date(const std::tm &Tm)
-{
-   char buffer[32];
-   std::snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d", Tm.tm_year + 1900, Tm.tm_mon + 1, Tm.tm_mday);
-   return std::string(buffer);
-}
-
-std::string format_utc_time(const std::tm &Tm)
-{
-   char buffer[32];
-   std::snprintf(buffer, sizeof(buffer), "%02d:%02d:%02d", Tm.tm_hour, Tm.tm_min, Tm.tm_sec);
-   return std::string(buffer);
-}
-
-} // namespace
+//********************************************************************************************************************
 
 XPathVal XPathFunctionLibrary::function_current_date(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   auto now = current_utc_time_point();
-   auto tm = make_utc_tm(now);
-   return XPathVal(XPVT::Date, format_utc_date(tm));
+   return XPathVal(XPVT::Date, serialise_date_only(Context.eval->current_date_time(), true));
 }
 
 XPathVal XPathFunctionLibrary::function_current_time(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   auto now = current_utc_time_point();
-   auto tm = make_utc_tm(now);
-   std::string time = format_utc_time(tm);
-   time.push_back('Z');
-   return XPathVal(XPVT::Time, std::move(time));
+   return XPathVal(XPVT::Time, serialise_time_only(Context.eval->current_date_time(), true));
 }
 
 XPathVal XPathFunctionLibrary::function_current_date_time(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   auto now = current_utc_time_point();
-   auto tm = make_utc_tm(now);
-   std::string date = format_utc_date(tm);
-   std::string time = format_utc_time(tm);
-   std::string combined;
-   combined.reserve(date.length() + time.length() + 2);
-   combined.append(date);
-   combined.push_back('T');
-   combined.append(time);
-   combined.push_back('Z');
-   return XPathVal(XPVT::DateTime, std::move(combined));
+   return XPathVal(XPVT::DateTime, serialise_date_time_components(Context.eval->current_date_time()));
 }
 
 XPathVal XPathFunctionLibrary::function_date_time(const std::vector<XPathVal> &Args, const XPathContext &Context)
@@ -327,13 +308,10 @@ XPathVal XPathFunctionLibrary::function_adjust_date_time_to_timezone(const std::
       return XPathVal(XPVT::DateTime, serialise_date_time_components(components));
    }
 
-   if (!have_target) {
-      target_offset = 0;
-      have_target = true;
-   }
+   if (!have_target) target_offset = Context.eval->current_date_time().timezone_offset_minutes;
 
    std::chrono::sys_time<std::chrono::microseconds> utc_time;
-   if (!components_to_utc_time(components, 0, utc_time)) {
+   if (!components_to_utc_time(components, target_offset, utc_time)) {
       if (Context.expression_unsupported) *Context.expression_unsupported = true;
       return XPathVal(XPVT::DateTime, value);
    }
@@ -380,13 +358,10 @@ XPathVal XPathFunctionLibrary::function_adjust_date_to_timezone(const std::vecto
       return XPathVal(XPVT::Date, serialise_date_only(components, false));
    }
 
-   if (!have_target) {
-      target_offset = 0;
-      have_target = true;
-   }
+   if (!have_target) target_offset = Context.eval->current_date_time().timezone_offset_minutes;
 
    std::chrono::sys_time<std::chrono::microseconds> utc_time;
-   if (!components_to_utc_time(components, 0, utc_time)) {
+   if (!components_to_utc_time(components, target_offset, utc_time)) {
       if (Context.expression_unsupported) *Context.expression_unsupported = true;
       return XPathVal(XPVT::Date, value);
    }
@@ -433,13 +408,10 @@ XPathVal XPathFunctionLibrary::function_adjust_time_to_timezone(const std::vecto
       return XPathVal(XPVT::Time, serialise_time_only(components, false));
    }
 
-   if (!have_target) {
-      target_offset = 0;
-      have_target = true;
-   }
+   if (!have_target) target_offset = Context.eval->current_date_time().timezone_offset_minutes;
 
    std::chrono::sys_time<std::chrono::microseconds> utc_time;
-   if (!components_to_utc_time(components, 0, utc_time)) {
+   if (!components_to_utc_time(components, target_offset, utc_time)) {
       if (Context.expression_unsupported) *Context.expression_unsupported = true;
       return XPathVal(XPVT::Time, value);
    }
@@ -451,7 +423,7 @@ XPathVal XPathFunctionLibrary::function_adjust_time_to_timezone(const std::vecto
 XPathVal XPathFunctionLibrary::function_implicit_timezone(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   return XPathVal(std::string("PT0S"));
+   return XPathVal(format_timezone_duration(Context.eval->current_date_time().timezone_offset_minutes));
 }
 
 XPathVal XPathFunctionLibrary::function_years_from_duration(const std::vector<XPathVal> &Args,

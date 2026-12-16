@@ -12,6 +12,7 @@
 #include <array>
 #include <unordered_set>
 #include <unordered_map>
+#include "eval/date_time_utils.h"
 
 //*********************************************************************************************************************
 
@@ -1461,6 +1462,11 @@ class XPathEvaluator : public XPathErrorReporter {
    using NodeEvaluationHandler = XPathVal (XPathEvaluator::*)(const XPathNode *, uint32_t);
 
    std::vector<XPathContext> context_stack;
+
+   // All focus changes in a query share one local timestamp and implicit timezone.
+
+   std::optional<DateTimeComponents> query_date_time;
+   const DateTimeComponents &current_date_time();
 
    // Cache for any form of unparsed text resource, e.g. loaded via the unparsed-text() function in XQuery.
 
