@@ -223,6 +223,26 @@ end
    end
 end
 
+-- RenderTo selects the target precision independently of Evaluate's four-channel map interface.
+
+@Test function GreyMapPreservesEvaluationFormat()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local height = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5005}, valueB={0} })
+   check filter.mtBindMap(VFM_BUMP, height, MCH_ALPHA)
+   filter.outputMode = VFM_BUMP
+   local grey <close> = obj<Bitmap> { width=WIDTH, height=HEIGHT, bitsPerPixel=16, flags=BMF_GREYSCALE }
+   check filter.mtRenderTo(grey, nil)
+   local samples = floats(WIDTH * HEIGHT * 4)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, samples)
+   assert(math.abs(samples[0] - 128 / 255) < 1e-6 and samples[3] is 1, 'Evaluate should still return opaque RGBA')
+   check filter.mtRenderTo(grey, nil)
+   local data <view> = grey.data
+   assert((data[0] | (data[1] << 8)) is math.floor(0.5005 * 65535 + 0.5), 'Keep the original float after Evaluate')
+   local target <close> = makeTarget()
+   assert(filter.mtRenderTo(target, grey) is ERR_InvalidObject, 'Greyscale targets cannot supply SourceGraphic')
+end
+
 @Test function EvaluateInterleavesVectorComponents()
    local scene <close> = makeScene()
    local filter = makeFilter(scene)
@@ -455,12 +475,12 @@ end
    assert(filter.mtRenderTo(target, nil) is ERR_FieldNotSet, 'A filter without effects has nothing to render')
 
    filter.new('MathFX', { sourceType=VSF_NONE, valueA={1}, valueB={0} })
-   assert(filter.mtRenderTo(target, nil) is ERR_NoSupport, 'A numerical result cannot be rendered to a bitmap')
+   assert(filter.mtRenderTo(target, nil) is ERR_NoSupport, 'A scalar final effect requires a greyscale target')
    assert(pixel(target, 0, 0).blue is 255, 'A rejected render leaves the target unchanged')
 
    filter.new('FloodFX', { colour='#ffffff' })
    local rgb <close> = obj.new('Bitmap', { width=WIDTH, height=HEIGHT, bitsPerPixel=24 })
-   assert(filter.mtRenderTo(rgb, nil) is ERR_InvalidObject, 'A target must have 32-bit pixels')
+   assert(filter.mtRenderTo(rgb, nil) is ERR_InvalidObject, 'A 24-bit target is unsupported')
    assert(filter.mtRenderTo(nil, nil) is ERR_NullArgs, 'A target is required')
 end
 

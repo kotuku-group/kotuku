@@ -527,13 +527,140 @@ bool test_surface_map_normals(kt::Log &Log)
    return true;
 }
 
+//********************************************************************************************************************
+
+bool test_grey16_render(kt::Log &Log)
+{
+   for (int k = 0; k <= 255; ++k) CHECK(quantise_grey16(k / 255.0f) IS k * 257, "Expand grey %d", k);
+   const auto inf = std::numeric_limits<float>::infinity();
+   for (float v : { inf, -inf, INVALID_FILTER_SAMPLE, -0.1f }) CHECK(quantise_grey16(v) IS 0, "Clamp invalid grey");
+   CHECK((quantise_grey16(0.5f) IS 32768) and (quantise_grey16(1.1f) IS 65535), "Round and saturate grey");
+
+   constexpr int size = lookup_tests::SIZE;
+   lookup_tests::lookup_scene scene;
+   objBitmap::create grey({ fl::Width(size), fl::Height(size), fl::BitsPerPixel(16), fl::Flags(BMF::GREYSCALE) });
+   CHECK(scene.ready() and grey.ok(), "Create greyscale fixture");
+   auto filter = scene.Filter;
+   auto position = objMathFX::create::local(scene.owner(), kt::FieldValue("Operator", int(MTH::POSITION)),
+      kt::FieldValue("OutputMode", int(FOM::VECTOR)));
+   CHECK(position and (filter->renderTo(grey.get(), nullptr) IS ERR::NoSupport), "Reject vector fields");
+   auto x = objMathFX::create::local(scene.owner(), kt::FieldValue("Operator", int(MTH::VEC_X)));
+   auto scale = objMathFX::create::local(scene.owner(), kt::FieldValue("Operator", int(MTH::MULTIPLY)));
+   auto height = objMathFX::create::local(scene.owner());
+   CHECK(x and scale and height, "Create scalar ramp");
+   CHECK((scale->setValueB(std::array { 0.002 }) IS ERR::Okay) and
+      (height->setValueB(std::array { 0.5 }) IS ERR::Okay), "Set ramp to 0.5 .. 0.502");
+   auto row = (uint16_t *)grey->Data;
+   for (double density : { 1.0, 2.0 }) {
+      for (auto effect : filter->Effects) {
+         CHECK(effect->setResolutionScale(density) IS ERR::Okay, "Set ramp resolution");
+      }
+      CHECK(filter->renderTo(grey.get(), nullptr) IS ERR::Okay, "Render a scalar FINAL");
+      for (int i = 0; i < size; ++i) {
+         const int expected = quantise_grey16(0.5f + 0.002f * (i + 0.5f) / size);
+         CHECK(std::abs(int(row[i]) - expected) <= 1, "Ramp at %d expected %d got %d", i, expected, row[i]);
+      }
+   }
+
+   for (auto effect : filter->Effects) CHECK(effect->setResolutionScale(1.0) IS ERR::Okay, "Reset density");
+   auto colour = objFloodFX::create::local(scene.owner());
+   CHECK(colour and (filter->renderTo(grey.get(), nullptr) IS ERR::NoSupport), "Reject colour FINAL");
+   CHECK(filter->bindMap(VFM::DIFFUSE, colour, MCH::RED) IS ERR::Okay, "Bind diffuse");
+   for (auto mode : { VFM::BUMP, VFM::AO, VFM::ROUGHNESS, VFM::METALLIC, VFM::REFLECTIVITY }) {
+      CHECK(filter->bindMap(mode, height, MCH::RED) IS ERR::Okay, "Bind scalar map");
+   }
+   CHECK(filter->renderTo(scene.Bitmap.get(), nullptr) IS ERR::Okay, "Cache the authored graph");
+   const auto count = ((extFilterEffect *)height)->TestDrawCount;
+   for (auto mode : { VFM::BUMP, VFM::AO, VFM::ROUGHNESS, VFM::METALLIC, VFM::REFLECTIVITY }) {
+      CHECK(filter->setOutputMode(mode) IS ERR::Okay, "Select scalar map");
+      const auto entries = filter->StepCache->size();
+      CHECK(filter->renderTo(grey.get(), nullptr) IS ERR::Okay, "Reuse the scalar producer");
+      CHECK((row[0] > 32767) and (row[size - 1] > row[0]), "Preserve shallow slopes");
+      CHECK(filter->StepCache->size() IS entries, "Native scalar export needs no extra terminal");
+      CHECK(filter->renderTo(scene.Bitmap.get(), nullptr) IS ERR::Okay, "Cache an 8-bit terminal");
+      CHECK(filter->StepCache->size() IS entries + 1, "Keep the 8-bit terminal alongside the native scalar");
+      CHECK(((extFilterEffect *)height)->TestDrawCount IS count, "Do not redraw the height field");
+   }
+   for (auto mode : { VFM::NORMAL, VFM::DIFFUSE }) {
+      CHECK(filter->setOutputMode(mode) IS ERR::Okay, "Select a colour map");
+      CHECK(filter->renderTo(grey.get(), nullptr) IS ERR::NoSupport, "Reject a colour map");
+   }
+   CHECK(filter->setOutputMode(VFM::BUMP) IS ERR::Okay, "Restore bump");
+   CHECK(filter->setWidth(Unit(8)) IS ERR::Okay, "Shrink the filter region");
+   CHECK(grey->setClipRegion(2, 0, 12, size) IS ERR::Okay, "Clip the target");
+   std::fill_n(row, size, 1234);
+   CHECK(filter->renderTo(grey.get(), nullptr) IS ERR::Okay, "Render the clipped target");
+   CHECK((row[1] IS 1234) and (row[2] > 32767) and (row[8] IS 0) and (row[12] IS 1234),
+      "Clear missing samples only inside the clip");
+   return true;
+}
+
+//********************************************************************************************************************
+
+bool test_grey16_occlusion(kt::Log &Log)
+{
+   constexpr int size = lookup_tests::SIZE;
+   lookup_tests::lookup_scene scene;
+   objBitmap::create grey({ fl::Width(size), fl::Height(size), fl::BitsPerPixel(16), fl::Flags(BMF::GREYSCALE) });
+   CHECK(scene.ready() and grey.ok(), "Create occlusion fixture");
+   auto filter = scene.Filter;
+   auto bump = objTurbulenceFX::create::local(scene.owner());
+   auto colour = objFloodFX::create::local(scene.owner());
+   auto light = objLightingFX::create::local(scene.owner());
+   CHECK(bump and colour and light, "Create lighting graph");
+   CHECK((bump->setFX(0.13) IS ERR::Okay) and (bump->setFY(0.17) IS ERR::Okay) and
+      (bump->setOutputMode(FOM::HEIGHT) IS ERR::Okay), "Create numerical relief");
+   CHECK((light->setType(LT::COMBINED) IS ERR::Okay) and (light->setScale(12) IS ERR::Okay) and
+      (light->setInput(bump) IS ERR::Okay) and (light->setMix(colour) IS ERR::Okay) and
+      (light->setAmbient({ 1, 1, 1, 1 }) IS ERR::Okay), "Set height and indirect illumination");
+   CHECK((light->setCavity(0.6) IS ERR::Okay) and (light->setFeatures(LFX::CAVITY) IS ERR::Okay),
+      "Enable cavity shading");
+   CHECK(scene.draw() IS ERR::Okay, "Cache FINAL in a scene");
+   CHECK(filter->setOutputMode(VFM::BUMP) IS ERR::Okay, "Select a native scene map");
+   CHECK(scene.Scene->setBitmap(grey.get()) IS ERR::Okay, "Use a greyscale scene target");
+   const auto bytes = filter->StepCache->bytes();
+   CHECK(scene.Scene->draw() IS ERR::Okay, "Compose the cached height");
+   CHECK((filter->StepCache->bytes() IS bytes) and (((extFilterEffect *)bump)->TestDrawCount IS 1),
+      "A scene export must reuse the original height");
+   CHECK((not filter->LastOutput) and (not filter->ComposingCacheEntry) and (not filter->Composing),
+      "Composition should release its cache pin without retaining a copy");
+   CHECK(scene.Scene->setBitmap(scene.Bitmap.get()) IS ERR::Okay, "Restore the scene target");
+   CHECK(filter->setOutputMode(VFM::AO) IS ERR::Okay, "Select derived AO");
+   filter->SurfaceBytes -= filter->StepCache->clear();
+   const auto before = ((extFilterEffect *)bump)->TestDrawCount;
+   const auto reset = kt::Defer([] { glLightingTileWidth = glLightingTileHeight = 0; });
+   for (bool tiled : { false, true }) {
+      if (tiled) {
+         glLightingTileWidth = glLightingTileHeight = 8;
+         CHECK((light->setFeatures(LFX::NIL) IS ERR::Okay) and (light->setAORadius(3) IS ERR::Okay) and
+            (light->setAOStrength(0.5) IS ERR::Okay), "Use heightfield AO");
+      }
+      CHECK(filter->renderTo(scene.Bitmap.get(), nullptr) IS ERR::Okay, "Render 8-bit AO");
+      CHECK(filter->renderTo(grey.get(), nullptr) IS ERR::Okay, "Render 16-bit AO");
+      CHECK(filter->StepCache->size() IS 3, "Retain the height and both occlusion terminal formats");
+      CHECK(((extFilterEffect *)bump)->TestDrawCount IS before + 1, "Lighting changes must reuse the height");
+      bool precise = false;
+      for (int y = 0; y < size; ++y) {
+         auto row = (uint16_t *)(grey->Data + y * grey->LineWidth);
+         for (int x = 0; x < size; ++x) {
+            const auto pixel = read_pixel(scene.Bitmap.get(), x, y);
+            CHECK(std::abs(int(row[x]) - pixel.Red * 257) <= 129, "AO mismatch at %d,%d", x, y);
+            if (row[x] % 257) precise = true;
+         }
+      }
+      CHECK(precise, "AO must contain sub-byte detail");
+   }
+   return true;
+}
+
 } // namespace
 
 void filter_cache_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterCacheTests");
    for (auto test : { test_hasher_canonicalisation, test_step_key_sensitivity, test_normal_output_key,
-         test_lru_cache_operations, test_surface_view_hashing, test_surface_map_plan, test_surface_map_normals }) {
+         test_lru_cache_operations, test_surface_view_hashing, test_surface_map_plan, test_surface_map_normals,
+         test_grey16_render, test_grey16_occlusion }) {
       ++Total;
       if (test(log)) ++Passed;
    }

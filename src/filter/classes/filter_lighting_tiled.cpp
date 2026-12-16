@@ -247,7 +247,8 @@ struct scaled_input {
             return { Format.RedPos >> 3, Format.GreenPos >> 3, Format.BluePos >> 3, Format.AlphaPos >> 3 };
          };
          Options.SourceChannels = channels(*source.Bitmap->ColourFormat);
-         Options.TargetChannels = channels(*Pass.Effect.Target->ColourFormat);
+         Options.TargetChannels = Pass.Effect.ExportAOScalar ? Options.SourceChannels :
+            channels(*Pass.Effect.Target->ColourFormat);
       }
 
       const double ratio = source.Scale / Layout.Scale;

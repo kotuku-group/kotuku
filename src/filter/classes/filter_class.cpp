@@ -64,12 +64,13 @@ It is a requirement that VectorFilter objects are owned by the @VectorScene they
 
 #include "marching_squares.h"
 
-static ERR access_offscene_bitmap(objBitmap *, std::optional<ScopedObjectAccess> &);
+static ERR access_offscene_target(objBitmap *, std::optional<ScopedObjectAccess> &);
 static ERR access_offscene_source(objBitmap *, std::optional<ScopedObjectAccess> &);
 static size_t offscene_components(filter_surface_format);
 template<class FUNCTION>
 static void for_offscene_pixels(const filter_surface_view &, int, int, FUNCTION);
 static void write_offscene_bitmap(const filter_surface_view &, objBitmap *, NMC);
+static void write_offscene_grey16(const filter_surface_view &, objBitmap *);
 static ERR extract_offscene_paths(const filter_surface_view &, int, int, std::span<const double>, double, double,
    std::vector<PathCommand> &, std::vector<size_t> &);
 
@@ -115,6 +116,7 @@ extVectorFilter::~extVectorFilter()
    GraphRevision++;
    filter_modified(this);
    release_filter_surface(this, LastOutput);
+   if (ComposingCacheEntry) StepCache->unpin(std::exchange(ComposingCacheEntry, nullptr));
    if (StepCache) StepCache->clear();
    auto surfaces = std::exchange(FreeSurfaces, nullptr);
    SurfaceBytes = 0;
@@ -275,7 +277,7 @@ static ERR VECTORFILTER_Evaluate(extVectorFilter *Self, struct vf::Evaluate *Arg
    // Check the sample count before drawing, using the result format of the current graph.
 
    filter_plan plan;
-   if (auto error = prepare_filter_plan(Self, plan, false); error != ERR::Okay) return error;
+   if (auto error = prepare_filter_plan(Self, plan, filter_output_format::ANY); error != ERR::Okay) return error;
    const auto pixels = size_t(Args->Width) * size_t(Args->Height);
    const auto expected = pixels * offscene_components(plan.Final->Format);
    if (Args->Samples.size() != expected) {
@@ -288,7 +290,7 @@ static ERR VECTORFILTER_Evaluate(extVectorFilter *Self, struct vf::Evaluate *Arg
    auto samples = Args->Samples;
 
    filter_offscene_request request = {
-      .Width = width, .Height = height, .Source = Args->Source, .AnyFormat = true,
+      .Width = width, .Height = height, .Source = Args->Source, .Output = filter_output_format::ANY,
       .Deliver = [&](const filter_step &Step) -> ERR {
          const auto components = offscene_components(Step.Format);
          if (samples.size() != pixels * components) return log.warning(ERR::InvalidState);
@@ -419,7 +421,7 @@ static ERR VECTORFILTER_ExtractPaths(extVectorFilter *Self, struct vf::ExtractPa
    if (auto error = access_offscene_source(Args->Source, source_lock); error != ERR::Okay) return error;
 
    filter_plan plan;
-   if (auto error = prepare_filter_plan(Self, plan, false); error != ERR::Okay) return error;
+   if (auto error = prepare_filter_plan(Self, plan, filter_output_format::ANY); error != ERR::Okay) return error;
    if (plan.Final->Format != filter_surface_format::SCALAR_F32) {
       return log.warning(ERR::NoSupport);
    }
@@ -430,7 +432,7 @@ static ERR VECTORFILTER_ExtractPaths(extVectorFilter *Self, struct vf::ExtractPa
    std::vector<PathCommand> commands;
    std::vector<size_t> offsets;
    filter_offscene_request request = {
-      .Width = Args->Width, .Height = Args->Height, .Source = Args->Source, .AnyFormat = true,
+      .Width = Args->Width, .Height = Args->Height, .Source = Args->Source, .Output = filter_output_format::ANY,
       .Deliver = [&](const filter_step &Step) -> ERR {
          if (Step.Format != filter_surface_format::SCALAR_F32) return ERR::InvalidState;
          return extract_offscene_paths(Step.Result, Args->Width, Args->Height, levels, Args->Tolerance,
@@ -688,10 +690,13 @@ transparent.  `Source` and `Target` can refer to the same bitmap.
 Every pixel within the clipping region of `Target` is replaced, including transparent results.  The #Opacity of the
 filter is not applied.  The colour space and premultiplied state of `Target` are respected.
 
-The last effect must produce an image.  Use #Evaluate() to read pipelines that produce numerical results.
+A packed 32-bit target accepts an image or a surface map.  A 16-bit `BMF::GREYSCALE` target accepts a scalar
+final effect or a bump, occlusion, roughness, metallic or reflectivity map selected with #OutputMode.  Scalar
+samples are clamped to [0,1] and rounded to the nearest 16-bit grey value.  Unpainted and non-finite samples
+become zero.  Use #Evaluate() to read unclamped values or vector fields.
 
 -INPUT-
-obj(Bitmap) Target: A packed 32-bit bitmap that receives the result.  Its dimensions define the output area.
+obj(Bitmap) Target: A packed 32-bit or 16-bit `BMF::GREYSCALE` bitmap whose dimensions define the output area.
 obj(Bitmap) Source: Optional.  A packed 32-bit bitmap that supplies `SourceGraphic` and `SourceAlpha`.
 
 -ERRORS-
@@ -699,9 +704,9 @@ Okay
 NullArgs
 NotInitialised: The filter has not been initialised.
 FieldNotSet: The filter has no effects.
-InvalidObject: `Target` or `Source` is not a packed 32-bit bitmap with 8-bit channels.
+InvalidObject: The target or source bitmap has an unsupported format.
 OutOfRange: The dimensions of `Target` are outside of the permitted range.
-NoSupport: The last effect produces a numerical result.
+NoSupport: The selected result is incompatible with the target format.
 Recursion: The filter is already drawing.
 AllocMemory: The output area exceeds the filter's storage limits.
 -END-
@@ -717,7 +722,7 @@ static ERR VECTORFILTER_RenderTo(extVectorFilter *Self, struct vf::RenderTo *Arg
    if (Self->Effects.empty()) return log.warning(ERR::FieldNotSet);
 
    std::optional<ScopedObjectAccess> target_lock;
-   if (auto error = access_offscene_bitmap(Args->Target, target_lock); error != ERR::Okay) return error;
+   if (auto error = access_offscene_target(Args->Target, target_lock); error != ERR::Okay) return error;
 
    auto target = Args->Target;
    if ((target->Width < 1) or (target->Height < 1) or (target->Width > 0xffff) or (target->Height > 0xffff)) {
@@ -727,11 +732,13 @@ static ERR VECTORFILTER_RenderTo(extVectorFilter *Self, struct vf::RenderTo *Arg
    std::optional<ScopedObjectAccess> source_lock;
    if (auto error = access_offscene_source(Args->Source, source_lock); error != ERR::Okay) return error;
 
+   const bool grey16 = (target->Flags & BMF::GREYSCALE) != BMF::NIL;
    filter_offscene_request request = {
       .Width = target->Width, .Height = target->Height, .Source = Args->Source,
+      .Output = grey16 ? filter_output_format::SCALAR_F32 : filter_output_format::RGBA8,
       .Deliver = [&](const filter_step &Step) -> ERR {
-         if (Step.Format != filter_surface_format::RGBA8) return log.warning(ERR::InvalidState);
-         write_offscene_bitmap(Step.Result, target, Step.Operation.NormalOutput);
+         if (grey16) write_offscene_grey16(Step.Result, target);
+         else write_offscene_bitmap(Step.Result, target, Step.Operation.NormalOutput);
          return ERR::Okay;
       }
    };
@@ -1459,20 +1466,33 @@ static bool packed_offscene_format(const objBitmap *Bitmap)
 
 //********************************************************************************************************************
 
-static ERR access_offscene_bitmap(objBitmap *Bitmap, std::optional<ScopedObjectAccess> &Lock)
+static bool grey16_offscene_format(const objBitmap *Bitmap)
+{
+   return (Bitmap->Type IS BMP::CHUNKY) and (Bitmap->BitsPerPixel IS 16) and (Bitmap->BytesPerPixel IS 2) and
+      ((Bitmap->Flags & BMF::GREYSCALE) != BMF::NIL) and Bitmap->Data and (Bitmap->LineWidth >= Bitmap->Width * 2);
+}
+
+static ERR lock_offscene_bitmap(objBitmap *Bitmap, std::optional<ScopedObjectAccess> &Lock)
 {
    kt::Log log(__FUNCTION__);
 
    if ((Bitmap->classID() != CLASSID::BITMAP) or (not Bitmap->initialised())) return log.warning(ERR::InvalidObject);
    Lock.emplace(Bitmap);
    if (not Lock->granted()) return log.warning(Lock->error);
-   if (not packed_offscene_format(Bitmap)) return log.warning(ERR::InvalidObject);
    return ERR::Okay;
+}
+
+static ERR access_offscene_target(objBitmap *Target, std::optional<ScopedObjectAccess> &Lock)
+{
+   if (auto error = lock_offscene_bitmap(Target, Lock); error != ERR::Okay) return error;
+   return (packed_offscene_format(Target) or grey16_offscene_format(Target)) ? ERR::Okay : ERR::InvalidObject;
 }
 
 static ERR access_offscene_source(objBitmap *Source, std::optional<ScopedObjectAccess> &Lock)
 {
-   return Source ? access_offscene_bitmap(Source, Lock) : ERR::Okay;
+   if (not Source) return ERR::Okay;
+   if (auto error = lock_offscene_bitmap(Source, Lock); error != ERR::Okay) return error;
+   return packed_offscene_format(Source) ? ERR::Okay : ERR::InvalidObject;
 }
 
 static size_t offscene_components(filter_surface_format Format)
@@ -1494,6 +1514,29 @@ static void for_offscene_pixels(const filter_surface_view &View, int Width, int 
    for (int y = y0; y < y1; y++) {
       for (int x = x0; x < x1; x++) Function(x, y, x - View.OriginX, y - View.OriginY);
    }
+}
+
+//********************************************************************************************************************
+// Replace the clipped output, including empty regions and invalid scalar samples.
+
+static void write_offscene_grey16(const filter_surface_view &View, objBitmap *Target)
+{
+   const int left = std::max(0, Target->Clip.Left), right = std::min(Target->Width, Target->Clip.Right);
+   const int top = std::max(0, Target->Clip.Top), bottom = std::min(Target->Height, Target->Clip.Bottom);
+   if ((left >= right) or (top >= bottom)) return;
+
+   filter_rows(right - left, top, bottom, [&](int Start, int End) {
+      for (int y = Start; y < End; ++y) {
+         auto dst = (uint16_t *)(Target->Data + std::ptrdiff_t(y) * Target->LineWidth);
+         const int ly = y - View.OriginY;
+         const auto src = View.Data and (ly >= View.Valid.top) and (ly < View.Valid.bottom) ?
+            (const float *)View.row(ly) : nullptr;
+         for (int x = left; x < right; ++x) {
+            const int lx = x - View.OriginX;
+            dst[x] = src and (lx >= View.Valid.left) and (lx < View.Valid.right) ? quantise_grey16(src[lx]) : 0;
+         }
+      }
+   });
 }
 
 //********************************************************************************************************************

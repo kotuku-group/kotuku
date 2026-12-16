@@ -180,7 +180,10 @@ module({
     "NEVER_SHRINK: Ignore resize requests that would shrink the size of the bitmap.",
     "FIXED_DEPTH: Prevent changing of bitmap depth after initialisation (e.g. via `Resize()`).",
     "PREMUL: The RGB values are premultiplied (32-bit only).",
-    "GREYSCALE: The bitmap stores one 16-bit grey sample per pixel.  Valid only with a @Bitmap.BitsPerPixel of 16.  The high byte of each sample is the 8-bit grey value that is returned for all three channels when the bitmap is read as RGB.  Colours written to the bitmap are converted to Rec. 709 luminance at 16-bit precision.  Greyscale bitmaps are always hosted in `BMT::DATA` memory, have a fixed depth and cannot be drawn to by the vector renderer."
+    "GREYSCALE: The bitmap stores one 16-bit grey sample per pixel.  Valid only with a @Bitmap.BitsPerPixel of 16.  " ..
+    "RGB reads return the high byte on all channels.  Colour writes use 16-bit Rec. 709 luminance.  " ..
+    "These bitmaps have a fixed depth, use `BMT::DATA` memory and accept scalar output from @VectorScene, @SVG " ..
+    "and @VectorFilter.RenderTo()."
   )
 
   flags("CON", { comment="Gamepad controller buttons." },

@@ -6,6 +6,7 @@
 
 local glFiles = array<str>
 local glConvention
+local glFolder
 
 ROOT <const> = [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
    width="16" height="16">]]
@@ -16,7 +17,8 @@ LIGHT <const> = [[<xvg:feLighting in="height" in2="paint">
 FINAL <const> = '<feFlood flood-color="#ff0000"/>'
 MAPS <const> = '<xvg:maps diffuse="paint" bump="height"/>'
 
-@BeforeAll function setup()
+@BeforeAll function setup(State)
+   glFolder = State.folder
    glConvention = mGfx.NormalConvention(NMC_Y_DOWN)
 end
 
@@ -52,16 +54,54 @@ function render(SVG:obj, Mode:num, Expected:num)
    checkPixel(bitmap, Expected)
 end
 
-function checkExport(SVG:obj, Mode:num, Expected:num)
-   render(SVG, Mode, Expected)
+function greyBitmap(Width:num, Height:num):obj
+   return obj<Bitmap> { width=Width, height=Height, bitsPerPixel=16, flags=BMF_GREYSCALE | BMF_CLEAR }
+end
+
+function greySample(Bitmap:obj, X:num, Y:num):num
+   local data <view> = Bitmap.data
+   local i = Y * Bitmap.lineWidth + 2 * X
+   return data[i] | (data[i + 1] << 8)
+end
+
+function savePNG(SVG:obj):str
    local path = f'temp:svg_maps_{#glFiles}.png'
    glFiles.push(path)
    do
       local file <close> = obj<File> { path=path, flags='NEW|WRITE' }
       check SVG.acSaveImage(file)
    end
-   local image <close> = obj<Image> { src=path, flags=PCF_FORCE_ALPHA_32 }
-   checkPixel(image.bitmap, Expected)
+   return path
+end
+
+function checkGreyExport(SVG:obj, Mode:num, Size:num):obj
+   SVG.outputMode = Mode
+   local bitmap = greyBitmap(Size, Size)
+   check SVG.mtRender(bitmap, 0, 0, Size, Size)
+   local path = savePNG(SVG)
+   local image <close> = obj<Image> { src=path }
+   local saved = image.bitmap
+   assert(saved.bitsPerPixel is 16 and (saved.flags has BMF_GREYSCALE), 'Expected a 16-bit greyscale PNG')
+   assert(not (image.flags has PCF_ALPHA) and not image.mask, 'A scalar PNG has no alpha channel')
+   assert(saved.width is Size and saved.height is Size, 'Preserve the native map dimensions')
+   assert(saved.data is bitmap.data, 'PNG samples must match the greyscale render exactly')
+   local preview <close> = obj<Image> { src=path, flags=PCF_FORCE_ALPHA_32 }
+   local mid = math.floor(Size / 2)
+   local value = greySample(bitmap, mid, mid) >> 8
+   local p = mGfx.ReadRGBPixel(preview.bitmap, mid, mid)
+   assert(p.red is value and p.green is value and p.blue is value, 'Preview must preserve the high byte')
+   return bitmap
+end
+
+function checkExport(SVG:obj, Mode:num, Expected:num)
+   render(SVG, Mode, Expected)
+   if Mode is SVGM_BUMP then
+      local grey <close> = checkGreyExport(SVG, Mode, 16)
+      assert(greySample(grey, 8, 8) is (Expected & 255) * 257, 'Expand all eight alpha bits')
+   else
+      local image <close> = obj<Image> { src=savePNG(SVG), flags=PCF_FORCE_ALPHA_32 }
+      checkPixel(image.bitmap, Expected)
+   end
 end
 
 function checkExports(SVG:obj)
@@ -237,9 +277,188 @@ end
    render(copy, SVGM_BUMP, 0x666666)
    render(copy, SVGM_NORMAL, 0x204060)
    render(copy, SVGM_ROUGHNESS, 0x404040)
+   local rough <close> = checkGreyExport(copy, SVGM_ROUGHNESS, 16)
+   assert(greySample(rough, 8, 8) is 64 * 257, 'Read roughness from green')
    for mode in values(array<int> { SVGM_AO, SVGM_METALLIC, SVGM_REFLECTIVITY }) do
       render(copy, mode, 0x202020)
+      local grey <close> = checkGreyExport(copy, mode, 16)
+      assert(greySample(grey, 8, 8) is 32 * 257, 'Read material maps from red')
    end
+end
+
+RAMP <const> = [[<xvg:maps bump="h"/>
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath operator="vecX" in="uv" result="x"/>
+      <xvg:feMath operator="multiply" in="x" valueB="0.002" result="rise"/>
+      <xvg:feMath operator="add" in="rise" valueB="0.5" result="h"/>]] .. FINAL
+
+@Test function ShallowHeightRamp()
+   local svg <close> = obj<SVG> { statement=document(RAMP) }
+   local grey <close> = checkGreyExport(svg, SVGM_BUMP, 16)
+   local last = 32767
+   for x in {0 to 16} do
+      local value = greySample(grey, x, 8)
+      assert(value > last and value <= 32900, f'Expected a rising sub-byte gradient at {x}, got {value}')
+      last = value
+   end
+
+   local path = 'temp:svg_maps_bump.jpg'
+   glFiles.push(path)
+   do
+      local file <close> = obj<File> { path=path, flags='NEW|WRITE' }
+      check svg.acSaveImage(file, 'JPEG'.hash())
+   end
+   local jpeg <close> = obj<Image> { src=path }
+   assert(not (jpeg.bitmap.flags has BMF_GREYSCALE), 'JPEG must use the colour encoder')
+   assert(math.abs(mGfx.ReadRGBPixel(jpeg.bitmap, 8, 8).red - 128) <= 1, 'JPEG must contain the bump preview')
+
+   local _, filter = check svg.scene.mtFindDef('f')
+   check filter.mtBindMap(VFM_BUMP, nil, MCH_ALPHA)
+   local final <close> = obj<Image> { src=savePNG(svg) }
+   assert(not (final.bitmap.flags has BMF_GREYSCALE), 'Removed binding must restore colour before allocation')
+   checkPixel(final.bitmap, 0xff0000)
+end
+
+@Test function GreyLayerPrecision()
+   local plain <close> = obj<SVG> { statement=document(RAMP) }
+   local expected <close> = checkGreyExport(plain, SVGM_BUMP, 16)
+   local isolated <close> = obj<SVG> { statement=ROOT .. surface('f', RAMP, true) ..
+      [[<g isolation-mode="isolated"><rect width="16" height="16" filter="url(#f)"/></g></svg>]] }
+   local grey <close> = checkGreyExport(isolated, SVGM_BUMP, 16)
+   assert(grey.data is expected.data, 'Isolation must preserve all sixteen bits of the ramp')
+   for group in values(array<str> { '<g>', '<g isolation-mode="isolated">' }) do
+      local svg <close> = obj<SVG> { statement=ROOT .. surface('f', RAMP, true) .. '<symbol id="tile">' .. group ..
+         '<rect width="16" height="16" filter="url(#f)"/></g></symbol></svg>' }
+      local page = svg.viewport.new('VectorViewport', { width=16, height=16, buffered=true })
+      check svg.mtParseSymbol('tile', page)
+      local buffered <close> = checkGreyExport(svg, SVGM_BUMP, 16)
+      assert(buffered.data is expected.data, f'Preserve the scalar ramp in a buffered viewport with {group}')
+   end
+end
+
+@Test function GreySourceGraphicCoverage()
+   local identity = '<feColorMatrix in="SourceGraphic" type="saturate" values="1" result="h"/>'
+   local svg <close> = obj<SVG> { statement=ROOT .. surface('f', '<xvg:maps bump="h"/>' .. identity, true) ..
+      [[<clipPath id="cut"><rect width="8.5" height="16"/></clipPath>
+      <rect width="16" height="16" fill="white" opacity="0.5" clip-path="url(#cut)" filter="url(#f)"/></svg>]] }
+   for mode in values(array<int> { SVGM_FINAL, SVGM_BUMP }) do
+      svg.outputMode = mode
+      local grey <close> = greyBitmap(16, 16)
+      check svg.mtRender(grey, 0, 0, 16, 16)
+      assert(greySample(grey, 2, 8) is 32768, 'Apply the client opacity once')
+      local edge = greySample(grey, 8, 8)
+      assert(edge > 16000 and edge < 17000, f'Apply partial clip coverage once, got {edge}')
+      assert(greySample(grey, 14, 8) is 0, 'Respect the client clip')
+   end
+end
+
+@Test function GreyBufferedSourceGraphic()
+   local identity = '<feColorMatrix in="SourceGraphic" type="saturate" values="1"/>'
+   local svg <close> = obj<SVG> { statement=ROOT .. surface('f', identity, true) .. '</svg>' }
+   local page = svg.viewport.new('VectorViewport', {
+      width=16, height=16, buffered=true, opacity=0.5, filter='url(#f)'
+   })
+   page.new('VectorRectangle', { width=8, height=16, fill='white' })
+   page.new('VectorRectangle', { x=8, width=8, height=16, fill='white', opacity=0.5 })
+   local grey <close> = greyBitmap(16, 16)
+   check svg.mtRender(grey, 0, 0, 16, 16)
+   assert(greySample(grey, 4, 8) is 32768, 'Apply buffered client opacity once')
+   local child = greySample(grey, 12, 8)
+   assert(child > 16000 and child < 17000, 'Retain the child opacity inside SourceGraphic')
+end
+
+@Test function GreyLayerBackdrop()
+   for input in values(array<str> { 'BackgroundImage', 'BackgroundAlpha' }) do
+      local offset = f'<feOffset in="{input}" dx="8" dy="0"/>'
+      local svg <close> = obj<SVG> { statement=ROOT .. surface('f', offset, true) .. [[
+         <rect width="16" height="16" fill="white"/>
+         <g isolation-mode="isolated"><rect width="8" height="16" fill="#808080" opacity="0.5"/>
+         <rect width="16" height="16" filter="url(#f)"/></g></svg>]] }
+      local grey <close> = greyBitmap(16, 16)
+      check svg.mtRender(grey, 0, 0, 16, 16)
+      local expected = input is 'BackgroundImage' ? greySample(grey, 2, 8) : 127 * 257
+      assert(greySample(grey, 10, 8) is expected, f'Read only the isolated {input}')
+   end
+end
+
+@Test function GreyPrimitiveCoverage()
+   local background = '<rect width="16" height="16" fill="#808080"/>'
+   local effects = [[<xvg:maps bump="h"/>
+      <feFlood x="4" width="8" flood-color="white" flood-opacity="0" result="h"/>]]
+   for rotation in values(array<int> { 0, 45 }) do
+      local shape = f'<rect width="16" height="16" filter="url(#f)" transform="rotate({rotation} 8 8)"/>'
+      local svg <close> = obj<SVG> { statement=ROOT .. background .. surface('f', effects, true) .. shape .. '</svg>' }
+      local grey <close> = checkGreyExport(svg, SVGM_BUMP, 16)
+      assert(greySample(grey, 2, 2) is 128 * 257, 'Preserve artwork outside the primitive')
+      assert(greySample(grey, 8, 8) is 0, 'Paint covered samples even when their value is zero')
+      assert(greySample(grey, 13, 13) is 128 * 257, 'Preserve artwork after the primitive')
+   end
+end
+
+@Test function GreySmallPaintBounds()
+   local svg <close> = obj<SVG> { statement=ROOT .. [[<g transform="translate(8 6)">
+      <rect x="1" y="1" width="3" height="3" fill="white" stroke="red" stroke-width="2"/>
+      <rect x="6" y="6" width="2" height="2" fill="white"/></g></svg>]] }
+   local grey <close> = greyBitmap(16, 16)
+   check svg.mtRender(grey, 0, 0, 16, 16)
+   assert(greySample(grey, 10, 8) is 65535, 'Keep translated fill coordinates')
+   assert(greySample(grey, 8, 8) is math.floor(255 * 13933 * 257 / 65536), 'Include the outer stroke')
+   assert(greySample(grey, 7, 8) is 0, 'Do not extend the stroke beyond its bounds')
+   assert(greySample(grey, 15, 13) is 65535, 'Restore the viewport clip for the next shape')
+end
+
+@Test function CaviarSurfaceMaps()
+   local svg <close> = obj<SVG> { path=glFolder .. 'filters/maps/caviar.svg' }
+   local grey <close> = checkGreyExport(svg, SVGM_BUMP, 512)
+   local data <view> = grey.data
+   local distinct = {}
+   for i in {0 to grey.size by 2} do
+      distinct[data[i] | (data[i + 1] << 8)] = true
+   end
+   assert(table.size(distinct) > 256, 'Caviar must retain more than 256 distinct heights')
+end
+
+@Test function DerivedOcclusionPrecision()
+   local svg <close> = obj<SVG> { statement=document([[<feFlood flood-color="white" result="paint"/>
+      <xvg:feFractalNoise baseFrequency="0.15" outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="paint" surfaceScale="12" features="cavity" cavity="0.6"/>]]) }
+   local grey <close> = checkGreyExport(svg, SVGM_AO, 16)
+   local precise = false
+   for y in {0 to 16} do
+      for x in {0 to 16} do
+         if greySample(grey, x, y) % 257 != 0 then precise = true end
+      end
+   end
+   assert(precise, 'Derived occlusion must retain detail below an 8-bit step')
+end
+
+@Test function GreyClipAndPlacement()
+   local svg <close> = obj<SVG> { statement=ROOT .. surface('f', MAPS .. INPUTS .. FINAL, true) ..
+      [[<clipPath id="circle"><circle cx="8" cy="8" r="5.5"/></clipPath>
+      <g clip-path="url(#circle)" opacity="0.5"><rect width="16" height="16" filter="url(#f)"/></g></svg>]] }
+   local grey <close> = checkGreyExport(svg, SVGM_BUMP, 16)
+   assert(greySample(grey, 0, 0) is 0, 'Unpainted pixels must be zero')
+   assert(greySample(grey, 8, 8) is 13107, 'Apply the group opacity once')
+   local edge = greySample(grey, 13, 8)
+   assert(edge > 0 and edge < 13107, 'Clip edges must retain partial coverage')
+
+   local target <close> = greyBitmap(48, 48)
+   check target.mtSetClipRegion(22, 3, 44, 45)
+   check svg.mtRender(target, 2, 3, 40, 32)
+   assert(greySample(target, 21, 19) is 0 and greySample(target, 22, 19) is 13107, 'Respect the bitmap clip')
+   assert(greySample(target, 31, 19) is 13107 and greySample(target, 34, 19) is 0, 'Scale and centre the mask')
+   assert(target.clipLeft is 22 and target.clipBottom is 45, 'Restore the original target clip')
+end
+
+@Test function GreyMixedArtwork()
+   local svg <close> = obj<SVG> { statement=ROOT .. surface('f', MAPS .. INPUTS .. FINAL) ..
+      surface('colour', '<feFlood flood-color="blue"/>', true) ..
+      [[<rect width="4" height="16" fill="red"/>
+      <rect x="12" width="4" height="16" filter="url(#colour)"/></svg>]] }
+   local grey <close> = checkGreyExport(svg, SVGM_BUMP, 16)
+   assert(greySample(grey, 2, 8) is math.floor(255 * 13933 * 257 / 65536), 'Red fill luminance')
+   assert(greySample(grey, 8, 8) is 102 * 257, 'Preserve the scalar map between shapes')
+   assert(greySample(grey, 14, 8) is math.floor(255 * 4732 * 257 / 65536), 'Blue filter luminance')
 end
 
 -- feImage selects a surface map of an external SVG material with xvg:map, and passes document parameters to it

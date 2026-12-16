@@ -105,6 +105,7 @@ struct filter_param_desc;
 struct filter_render_context;
 struct filter_surface;
 class filter_step_cache;
+struct filter_cache_entry;
 class extVectorViewport;
 class extVectorClip;
 extern const int * text_fill_gamma(extVector *);
@@ -723,10 +724,40 @@ class extVectorPattern : public objVectorPattern, public SceneDef {
 // filter_interface: The filter rendering entry points, assigned to each VectorFilter by the module that implements the
 // class.  A filter object only exists while its class is registered, so the table is always valid for a live filter.
 
+inline uint16_t quantise_grey16(float Value)
+{
+   if (not std::isfinite(Value)) return 0;
+   return uint16_t(std::clamp(Value, 0.0f, 1.0f) * 65535.0f + 0.5f);
+}
+
 struct filter_render_result {
+   const float *ScalarData = nullptr; // Read-only until finish_composition()
+   int ScalarStride = 0;              // Floats per row
+   TClipRectangle<int> ScalarValid = { 0 };
+   std::vector<std::pair<int, int>> ScalarRows; // Half-open spans for rotated or skewed subregions
    objBitmap *Bitmap = nullptr;
    int OriginX = 0, OriginY = 0;
    double Opacity = 0;
+};
+
+// Isolated groups and buffered viewports need coverage as well as luminance until they are composited.
+
+struct grey_layer {
+   struct pixel {
+      float Grey, Alpha; // Premultiplied luminance and coverage
+   };
+   agg::rect_i Clip;
+   std::vector<pixel> Pixels;
+
+   const pixel & at(int X, int Y) const {
+      return Pixels[size_t(Y - Clip.y1) * (Clip.x2 - Clip.x1 + 1) + (X - Clip.x1)];
+   }
+
+   void blend(int X, int Y, float Grey, float Alpha) {
+      auto &dst = Pixels[size_t(Y - Clip.y1) * (Clip.x2 - Clip.x1 + 1) + (X - Clip.x1)];
+      dst.Grey = Grey * Alpha + dst.Grey * (1.0f - Alpha);
+      dst.Alpha = Alpha + dst.Alpha * (1.0f - Alpha);
+   }
 };
 
 struct vector_render_services {
@@ -744,6 +775,8 @@ struct filter_render_request {
    const vector_render_services *Services = nullptr;
    bool *NeedsBackdrop = nullptr;        // Allows a height capture to retry with a colour backdrop.
    agg::trans_affine SceneToDevice;       // Maps scene coordinates to the capture grid for nested filters.
+   bool ScalarOutput = false;             // Preserve scalar map samples for greyscale composition.
+   const grey_layer *GreyBackdrop = nullptr;
 };
 
 // The caller holds the filter lock through rendering and composition, and must call finish_composition() after a
@@ -817,6 +850,7 @@ class extVectorFilter : public objVectorFilter {
    std::vector<extFilterCurve *> MappedCurves;  // Curves with maps from this filter, including effect-owned curves.
    filter_surface *FreeSurfaces = nullptr;
    filter_surface *LastOutput = nullptr;
+   filter_cache_entry *ComposingCacheEntry = nullptr; // Pins a scalar result during scene composition
    std::unique_ptr<filter_step_cache> StepCache; // Intermediate results retained between draws; created on demand
    filter_map_bindings SurfaceMaps;
    filter_final_frame LastFinalFrame; // Geometry of the last completed FINAL draw, for cache reuse by map exports
@@ -1019,6 +1053,7 @@ struct filter_capture {
    ERR Error = ERR::Okay;
    height_target *HeightTarget = nullptr; // Non-null when capturing directly into a SCALAR_F32 float target.
    agg::trans_affine SceneToDevice;       // Uniform scale and translation applied during rasterisation.
+   bool DeferRootComposition = false;     // Apply the client's opacity and mask to the completed filter instead.
 };
 
 class extVectorScene : public objVectorScene {

@@ -205,7 +205,7 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
       <prototype>ERR vf::RenderTo(OBJECTPTR Object, objBitmap * Target, objBitmap * Source)</prototype>
       <tiriPrototype>err = RenderTo(Target:obj, Source:obj)</tiriPrototype>
       <input>
-        <param type="objBitmap *" name="Target">A packed 32-bit bitmap that receives the result.  Its dimensions define the output area.</param>
+        <param type="objBitmap *" name="Target">A packed 32-bit or 16-bit <code>BMF::GREYSCALE</code> bitmap whose dimensions define the output area.</param>
         <param type="objBitmap *" name="Source">Optional.  A packed 32-bit bitmap that supplies <code>SourceGraphic</code> and <code>SourceAlpha</code>.</param>
       </input>
       <description>
@@ -213,17 +213,17 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
 <p>The dimensions of <code>Target</code> define the output area, and the user space of the pipeline maps one-to-one to its pixels from the top-left corner.  The output area also serves as the bounding box of the client, so the default filter region of an SVG filter extends 10% beyond each side of the bitmap.  Effects are processed as they would be for a vector at (0, 0) of the same size on a page with the dimensions of <code>Target</code>, including processing margins beyond its edges.</p>
 <p>If a <code>Source</code> bitmap is provided, its pixels supply <code>SourceGraphic</code> and <code>SourceAlpha</code>, aligned to the top-left of the output area.  Its clipping region is respected and its colour space and alpha representation are converted as necessary.  Without a <code>Source</code>, <code>SourceGraphic</code> is transparent.  <code>BackgroundImage</code> and <code>BackgroundAlpha</code> are always transparent.  <code>Source</code> and <code>Target</code> can refer to the same bitmap.</p>
 <p>Every pixel within the clipping region of <code>Target</code> is replaced, including transparent results.  The <fl>Opacity</fl> of the filter is not applied.  The colour space and premultiplied state of <code>Target</code> are respected.</p>
-<p>The last effect must produce an image.  Use <method>Evaluate</method> to read pipelines that produce numerical results.</p>
+<p>A packed 32-bit target accepts an image or a surface map.  A 16-bit <code>BMF::GREYSCALE</code> target accepts a scalar final effect or a bump, occlusion, roughness, metallic or reflectivity map selected with <fl>OutputMode</fl>.  Scalar samples are clamped to [0,1] and rounded to the nearest 16-bit grey value.  Unpainted and non-finite samples become zero.  Use <method>Evaluate</method> to read unclamped values or vector fields.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
-        <error code="NoSupport">The last effect produces a numerical result.</error>
+        <error code="NoSupport">The selected result is incompatible with the target format.</error>
         <error code="OutOfRange">The dimensions of <code>Target</code> are outside of the permitted range.</error>
         <error code="FieldNotSet">The filter has no effects.</error>
         <error code="AllocMemory">The output area exceeds the filter's storage limits.</error>
         <error code="NotInitialised">The filter has not been initialised.</error>
         <error code="NullArgs">Function call missing argument value(s)</error>
-        <error code="InvalidObject"><code>Target</code> or <code>Source</code> is not a packed 32-bit bitmap with 8-bit channels.</error>
+        <error code="InvalidObject">The target or source bitmap has an unsupported format.</error>
         <error code="Recursion">The filter is already drawing.</error>
       </result>
     </method>

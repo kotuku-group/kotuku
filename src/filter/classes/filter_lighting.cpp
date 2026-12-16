@@ -579,6 +579,9 @@ class extLightingFX : public extFilterEffect {
 
    FEM    NormalEdge = FEM::CLAMP;         // Sampling for a derived surface normal
    bool   ExportAO = false;                // Output the indirect visibility term alone
+   bool   ExportAOScalar = false;          // Write visibility into a numerical terminal
+   float *AOData = nullptr;                // Active terminal storage, shared by all tiles
+   int    AOStride = 0;                    // Floats per row
    NMC    NormalConvention = NMC::AUTO;   // Unset inputs use image axes, final normal output follows Display
    double NormalStrength = 1.0;           // Multiplies the X and Y components of NormalMap before normalisation
    MCH    OcclusionChannel = MCH::RED;    // Channel of OcclusionMap that supplies the occlusion
@@ -1435,8 +1438,18 @@ ERR extLightingFX::draw()
 
    // The input height is linear and uses the stored alpha channel when the source is a bitmap.
 
-   int width  = Target->Clip.Right - Target->Clip.Left;
-   int height = Target->Clip.Bottom - Target->Clip.Top;
+   int width, height;
+   if (ExportAOScalar) {
+      filter_surface_view layout;
+      if (auto error = get_numeric_target(this, layout, AOData); error != ERR::Okay) return error;
+      AOStride = layout.Stride / int(sizeof(float));
+      width = layout.Width;
+      height = layout.Height;
+   }
+   else {
+      width = Target->Clip.Right - Target->Clip.Left;
+      height = Target->Clip.Bottom - Target->Clip.Top;
+   }
    if (bmp) {
       width = std::min(width, bmp->Clip.Right - bmp->Clip.Left);
       height = std::min(height, bmp->Clip.Bottom - bmp->Clip.Top);
@@ -3626,10 +3639,12 @@ filter_map_bindings resolve_filter_maps(extVectorFilter *Filter, extFilterEffect
 // Copy only the settings used by the height analysis.  The private step has no light sources, material maps or
 // subscriptions from the authored effect.  Its cache revision also covers explicit bindings without a LightingFX.
 
-std::shared_ptr<extFilterEffect> create_lighting_terminal(extVectorFilter *Filter, extFilterEffect *Lighting, VFM Mode)
+std::shared_ptr<extFilterEffect> create_lighting_terminal(extVectorFilter *Filter, extFilterEffect *Lighting,
+   VFM Mode, bool ScalarOutput)
 {
    auto terminal = std::make_shared<filter_terminal<extLightingFX>>(Filter);
    terminal->ExportAO = Mode IS VFM::AO;
+   terminal->ExportAOScalar = terminal->ExportAO and ScalarOutput;
    terminal->Type = terminal->ExportAO ? LT::COMBINED : LT::NORMAL;
    terminal->NormalEdge = terminal->ExportAO ? FEM::CLAMP : Filter->SurfaceMaps.NormalEdge;
    terminal->MapHeight = Filter->SurfaceMaps.NormalScale;
@@ -3657,6 +3672,7 @@ std::shared_ptr<extFilterEffect> create_lighting_terminal(extVectorFilter *Filte
 
    filter_cache_hasher settings;
    settings.mix_bool(terminal->ExportAO);
+   settings.mix_bool(terminal->ExportAOScalar);
    settings.mix_enum(terminal->NormalEdge);
    settings.mix_double(terminal->MapHeight);
    if (Lighting) {

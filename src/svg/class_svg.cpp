@@ -500,6 +500,9 @@ within it.  The native size is the width and height of the root viewport, else i
 is clipped to the area and to the bitmap's clip region.  The document is drawn over the existing content of the
 bitmap, which is not cleared first.
 
+A 16-bit `BMF::GREYSCALE` bitmap preserves scalar surface maps at 16-bit precision.  Colour artwork contributes
+its Rec. 709 luminance.  The same placement, clipping and opacity rules apply to both types of bitmap.
+
 The SVG object's scene is restored after drawing, so rendering does not affect the scene graph or a later draw.  If
 the SVG has a #Target, it shares the client's scene; a private copy of the document is parsed from the #Path or
 #Statement and drawn instead, so the client's content is not included.  The copy uses the same parameters and #Colour
@@ -547,17 +550,25 @@ static ERR SVG_Render(extSVG *Self, struct svg::Render *Args)
    return render_document(Self, Args->Bitmap, Args->X, Args->Y, Args->Width, Args->Height);
 }
 
+//********************************************************************************************************************
+
+static bool is_scalar_svg_map(SVGM Mode)
+{
+   return (Mode & (SVGM::BUMP | SVGM::AO | SVGM::ROUGHNESS | SVGM::METALLIC | SVGM::REFLECTIVITY)) != SVGM::NIL;
+}
+
 /*********************************************************************************************************************
 -ACTION-
-SaveImage: Saves the SVG document as a PNG image.
+SaveImage: Saves the SVG document as a raster image.
 
 This action renders the SVG document at its native size and saves the result.  The native size is the width and
-height of the root viewport, else its view box, else 1920x1080.  Fractional sizes are rounded up.  Areas that the
-document does not paint are transparent.  If the SVG has a #Target, a private copy of the document is rendered, as
-described for #Render().
+height of the root viewport, else its view box, else 1920x1080.  Fractional sizes are rounded up.  If the SVG has
+a #Target, a private copy of the document is rendered as described for #Render().
 
-The image will be saved in PNG format by default, but can be changed by specifying an alternate `ClassID`.  PNG
-is recommended in particular because it supports an alpha channel.
+PNG is the default format.  When #OutputMode selects a bump, occlusion, roughness, metallic or reflectivity map,
+PNG stores one 16-bit grey sample per pixel.  Unpainted pixels are zero.  Final images, diffuse maps and normal
+maps use 8-bit RGBA with transparent unpainted pixels.  Other encoders selected by `ClassID` receive 8-bit colour
+channels for every output mode.
 
 -ERRORS-
 Okay
@@ -583,16 +594,29 @@ static ERR SVG_SaveImage(extSVG *Self, struct acSaveImage *Args)
    }
 
    if (not Self->Viewport) return log.warning(ERR::NoData);
+   if (Self->OutputMode != SVGM::FINAL) {
+      if (auto error = update_surface_maps(Self); error != ERR::Okay) return error;
+   }
 
    double doc_width, doc_height;
    document_size(Self, doc_width, doc_height);
    auto width  = int(std::ceil(doc_width));
    auto height = int(std::ceil(doc_height));
 
-   auto pic = objImage::create { fl::Width(width), fl::Height(height), fl::Flags(PCF::NEW|PCF::FORCE_ALPHA_32) };
+   const bool png = (Args->ClassID IS CLASSID::NIL) or (Args->ClassID IS CLASSID::IMAGE);
+   const bool grey16 = png and is_scalar_svg_map(Self->OutputMode);
+   objImage::create pic(NF::LOCAL);
    if (not pic.ok()) return log.warning(ERR::CreateObject);
 
-   gfx::DrawRectangle(pic->Bitmap, 0, 0, width, height, 0, BAF::FILL); // Unblended, so the image is transparent
+   pic->Flags = grey16 ? PCF::NEW : PCF::NEW | PCF::FORCE_ALPHA_32;
+   pic->Bitmap->Width = width;
+   pic->Bitmap->Height = height;
+   if (grey16) {
+      pic->Bitmap->BitsPerPixel = 16;
+      pic->Bitmap->Flags |= BMF::GREYSCALE | BMF::CLEAR;
+   }
+   if (InitObject(*pic) != ERR::Okay) return log.warning(ERR::CreateObject);
+   if (not grey16) gfx::DrawRectangle(pic->Bitmap, 0, 0, width, height, 0, BAF::FILL);
 
    if (auto error = render_document(Self, pic->Bitmap, 0, 0, width, height); error != ERR::Okay) return error;
    return acSaveImage(*pic, Args->Dest, Args->ClassID);

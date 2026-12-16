@@ -942,6 +942,17 @@ void intersect_filter_axis(double Slope, double Row, double Offset, double Low, 
 }
 
 //********************************************************************************************************************
+// The scalar compositor and primitive clipper must agree on the covered pixels, including under rotation.
+
+void intersect_subregion_row(const agg::trans_affine &Inverse, const TClipRectangle<double> &Sub,
+   int Y, int &Left, int &Right)
+{
+   const double sy = filter_pixel_centre(Y);
+   intersect_filter_axis(Inverse.sx, Inverse.shx * sy, Inverse.tx, Sub.left, Sub.right, Left, Right);
+   intersect_filter_axis(Inverse.shy, Inverse.sy * sy, Inverse.ty, Sub.top, Sub.bottom, Left, Right);
+}
+
+//********************************************************************************************************************
 // On an axis-aligned grid the two cuts are independent, including under reflection.
 
 TClipRectangle<int> intersect_subregion_box(const agg::trans_affine &Inverse, const TClipRectangle<double> &Sub,
@@ -1072,9 +1083,7 @@ void clip_to_subregion(const filter_render_context &Render, const filter_step &S
 
    for (int y = valid.top; y < valid.bottom; y++) {
       int left = valid.left, right = valid.right;
-      const double sy = filter_pixel_centre(y);
-      intersect_filter_axis(inv.sx, inv.shx * sy, inv.tx, sub.left, sub.right, left, right);
-      intersect_filter_axis(inv.shy, inv.sy * sy, inv.ty, sub.top, sub.bottom, left, right);
+      intersect_subregion_row(inv, sub, y, left, right);
       target.margins(y, left, right);
    }
 }
