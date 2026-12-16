@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cctype>
 #include <limits>
+#include <utility>
 
 namespace
 {
@@ -294,6 +295,59 @@ std::optional<std::string> canonicalise_xs_datetime(std::string_view Value)
    result.erase(tz_position);
    if (!normalised.empty()) result.append(normalised);
    return result;
+}
+
+// Compare instants without rounding fractional seconds or serialising through the timezone adjustment functions.
+std::optional<int> compare_xs_datetimes(std::string_view Left, std::string_view Right, int ImplicitOffset)
+{
+   auto parse_instant = [ImplicitOffset](std::string_view Value)
+      -> std::optional<std::pair<int64_t, std::string_view>> {
+      auto separator = Value.find('T');
+      if (separator IS std::string_view::npos) return std::nullopt;
+
+      long long year;
+      int month, day;
+      size_t date_end;
+      if (not parse_xs_date_components(Value.substr(0, separator), year, month, day, date_end)
+         or (date_end != separator) or (year < -9999) or (year > 9999)) return std::nullopt;
+
+      auto time = Value.substr(separator + 1);
+      if (not is_valid_xs_time(time)) return std::nullopt;
+
+      auto two_digits = [](std::string_view Digits) { return (Digits[0] - '0') * 10 + (Digits[1] - '0'); };
+      int hour = two_digits(time);
+      int minute = two_digits(time.substr(3));
+      int second = two_digits(time.substr(6));
+      if (second >= 60) return std::nullopt;
+
+      size_t zone_start = 8;
+      std::string_view fraction;
+      if ((time.size() > zone_start) and (time[zone_start] IS '.')) {
+         while ((++zone_start < time.size()) and (time[zone_start] >= '0') and (time[zone_start] <= '9')) {}
+         fraction = time.substr(9, zone_start - 9);
+         while (not fraction.empty() and (fraction.back() IS '0')) fraction.remove_suffix(1);
+      }
+      if ((hour IS 24) and not fraction.empty()) return std::nullopt;
+
+      auto zone = time.substr(zone_start);
+      int offset = ImplicitOffset;
+      if (zone.size() IS 1) offset = 0;
+      else if (not zone.empty()) {
+         offset = two_digits(zone.substr(1)) * 60 + two_digits(zone.substr(4));
+         if (zone[0] IS '-') offset = -offset;
+      }
+
+      auto date = std::chrono::year(int(year)) / std::chrono::month(unsigned(month)) / std::chrono::day(unsigned(day));
+      int64_t days = std::chrono::sys_days(date).time_since_epoch().count();
+      int64_t seconds = ((days * 24 + hour) * 60 + minute - offset) * 60 + second;
+      return std::pair(seconds, fraction);
+   };
+
+   auto left = parse_instant(Left);
+   auto right = parse_instant(Right);
+   if (not left or not right) return std::nullopt;
+   if (left->first != right->first) return left->first < right->first ? -1 : 1;
+   return left->second.compare(right->second);
 }
 
 namespace

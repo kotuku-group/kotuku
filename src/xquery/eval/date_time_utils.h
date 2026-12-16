@@ -50,5 +50,6 @@ std::optional<std::string> extract_time_from_datetime(std::string_view Value);
 std::optional<std::string> canonicalise_xs_date(std::string_view Value);
 std::optional<std::string> canonicalise_xs_time(std::string_view Value);
 std::optional<std::string> canonicalise_xs_datetime(std::string_view Value);
+std::optional<int> compare_xs_datetimes(std::string_view Left, std::string_view Right, int ImplicitOffset);
 bool parse_xs_duration(std::string_view Value, DurationComponents &Components);
 void normalise_duration_components(DurationComponents &Components);

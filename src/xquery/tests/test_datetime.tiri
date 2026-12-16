@@ -154,3 +154,44 @@ end
    assert(err is ERR_Okay, 'xs:double should accept NaN token: ' .. mSys.GetErrorMsg(err))
    assert(nanValue is 'NaN', 'xs:double("NaN") should return NaN, got: ' .. tostring(nanValue))
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Compare dateTime instants, not their lexical forms or numeric conversions.
+
+@Test function DateTimeComparisonOffsets()
+   local xml = obj.new('xml', { statement = '<root />' })
+   local err, result = xml.mtEvaluate([[
+      let $local := xs:dateTime('2024-03-01T00:15:00+05:30')
+      let $utc := xs:dateTime('2024-02-29T18:45:00Z')
+      let $later := xs:dateTime('2024-02-29T18:46:00Z')
+      return ($local eq $utc) and not($local ne $utc) and ($local le $utc) and ($local ge $utc)
+         and ($local lt $later) and ($later gt $local) and not($utc lt $local)
+         and ($local = $utc) and ($local != $later) and ($local < $later) and ($later > $local)
+         and ($local <= $utc) and ($local >= $utc)
+   ]])
+   assert(err is ERR_Okay and result is 'true', 'Equivalent offsets and cross-day ordering should use the UTC instant')
+end
+
+@Test function DateTimeComparisonImplicitTimezone()
+   local xml = obj.new('xml', { statement = '<root />' })
+   local err, result = xml.mtEvaluate([[
+      let $now := current-dateTime()
+      let $wall := xs:dateTime('2026-12-16T00:15:00')
+      return ($now eq adjust-dateTime-to-timezone($now, 'PT0S'))
+         and ($wall eq adjust-dateTime-to-timezone($wall))
+   ]])
+   assert(err is ERR_Okay and result is 'true', 'DateTime comparison must use the query implicit timezone')
+end
+
+@Test function DateTimeComparisonFractions()
+   local xml = obj.new('xml', { statement = '<root />' })
+   local err, result = xml.mtEvaluate([[
+      let $a := xs:dateTime('2024-12-31T23:59:59.12345678901234567891-01:00')
+      let $b := xs:dateTime('2025-01-01T00:59:59.123456789012345678910Z')
+      let $c := xs:dateTime('2025-01-01T00:59:59.12345678901234567892Z')
+      let $midnight := xs:dateTime('2024-12-31T24:00:00.0Z')
+      return ($a eq $b) and ($b lt $c) and ($c ne $a)
+         and ($midnight eq xs:dateTime('2025-01-01T00:00:00Z'))
+   ]])
+   assert(err is ERR_Okay and result is 'true', 'Comparison must preserve fractional precision and recognise midnight')
+end
