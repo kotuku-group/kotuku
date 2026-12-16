@@ -463,6 +463,8 @@ struct filter_render_context : filter_render_frame {
    extVector *ClientVector;           // The vector that the filter is applied to; null for an off-scene draw
    extVectorViewport *ClientViewport; // The client's nearest viewport; null for an off-scene draw
    objBitmap *BkgdBitmap;             // Destination bitmap; null unless SourceGraphic or a background source is read
+   const grey_layer *GreyBackdrop = nullptr;
+   bool DeferRootComposition = false;
    int BkgdOriginX, BkgdOriginY;      // Scene device-pixel position of BkgdBitmap (0,0)
    VCS ClientColourSpace;             // The client's resolved colour space, used when capturing SourceGraphic
    const vector_render_services *Services; // Vector module functions, supplied with the render request
@@ -1218,11 +1220,19 @@ ERR bind_filter_xml_input(filter_xml_element &, CSTRING, VSF, objFilterEffect *,
    std::span<filter_xml_element>, std::string_view = {});
 
 // filter_plan.cpp
+enum class filter_output_format : uint8_t { RGBA8, SCALAR_F32, ANY };
+
+inline bool is_scalar_map(VFM Mode)
+{
+   return (Mode IS VFM::BUMP) or (Mode IS VFM::AO) or (Mode IS VFM::ROUGHNESS) or
+      (Mode IS VFM::METALLIC) or (Mode IS VFM::REFLECTIVITY);
+}
+
 filter_map_bindings resolve_filter_maps(extVectorFilter *, extFilterEffect *&);
-std::shared_ptr<extFilterEffect> create_lighting_terminal(extVectorFilter *, extFilterEffect *, VFM);
+std::shared_ptr<extFilterEffect> create_lighting_terminal(extVectorFilter *, extFilterEffect *, VFM, bool);
 ERR draw_lighting_terminal(extFilterEffect *);
 VFM available_filter_maps(extVectorFilter *);
-ERR prepare_filter_plan(extVectorFilter *, filter_plan &, bool = true);
+ERR prepare_filter_plan(extVectorFilter *, filter_plan &, filter_output_format = filter_output_format::RGBA8);
 
 // filter.cpp
 BS::thread_pool<> * filter_thread_pool();
@@ -1231,7 +1241,7 @@ void shutdown_filter_thread_pool();
 struct filter_offscene_request {
    int Width = 0, Height = 0;         // Output area in pixels, which is also the user space of the draw
    const objBitmap *Source = nullptr; // Optional SourceGraphic content, aligned to the output's (0,0)
-   bool AnyFormat = false;            // Permit a numerical final step
+   filter_output_format Output = filter_output_format::RGBA8;
    // Receives the final step after a successful draw, before its storage is released.
    std::function<ERR(const filter_step &)> Deliver;
 };
@@ -1243,6 +1253,7 @@ bool transform_filter_region(TClipRectangle<double> &, const agg::trans_affine &
 ERR set_clip_region(extVectorFilter *);
 ERR compute_subregion(const filter_render_context &, filter_step &);
 void intersect_filter_axis(double, double, double, double, double, int &, int &);
+void intersect_subregion_row(const agg::trans_affine &, const TClipRectangle<double> &, int, int &, int &);
 TClipRectangle<int> intersect_subregion_box(const agg::trans_affine &, const TClipRectangle<double> &,
    TClipRectangle<int>);
 TClipRectangle<int> filter_image_clip(const filter_render_context &, const TClipRectangle<double> &,

@@ -267,15 +267,22 @@ static ERR select_map_steps(filter_plan &Plan, const filter_positions &Positions
 }
 
 //********************************************************************************************************************
-// Direct exports keep the original producer's cache identity.  Numerical and channel exports append one private
-// step on the composition grid.  Its identity is local to the filter and distinct from every authored effect.
+// Direct exports keep the original producer's cache identity.  Channel extraction, format conversion and derived
+// maps use a private terminal separate from the authored effects.
 
 static ERR prepare_map_terminal(extVectorFilter *Filter, filter_plan &Plan, filter_map_bindings &Maps,
-   extFilterEffect *Lighting)
+   extFilterEffect *Lighting, filter_output_format Output)
 {
    auto source = Plan.Final;
    const auto mode = Plan.MapMode;
    const auto &map = Maps[mode];
+   const bool scalar = Output IS filter_output_format::SCALAR_F32;
+   if (scalar) {
+      if (not is_scalar_map(mode)) return ERR::NoSupport;
+      Plan.CacheNativeFinal = true;
+      if ((not map.Derived) and (source->Format IS filter_surface_format::SCALAR_F32)) return ERR::Okay;
+   }
+
    auto normal_output = [Filter]() {
       if (Filter->Scene and Filter->Scene->InternalNormalMap) return NMC::Y_DOWN;
       return gfx::NormalConvention(NMC::NIL);
@@ -297,7 +304,7 @@ static ERR prepare_map_terminal(extVectorFilter *Filter, filter_plan &Plan, filt
    filter_operation operation = { .Inputs = filter_inputs::SINGLE, .Primary = filter_input_kind::SCALAR_MAP,
       .LocalCoordinates = true };
    if (map.Derived) {
-      Plan.Terminal = create_lighting_terminal(Filter, Lighting, mode);
+      Plan.Terminal = create_lighting_terminal(Filter, Lighting, mode, scalar);
       operation = describe_lightingfx(Plan.Terminal.get());
       if (mode IS VFM::NORMAL) operation.NormalOutput = normal_output();
    }
@@ -306,6 +313,7 @@ static ERR prepare_map_terminal(extVectorFilter *Filter, filter_plan &Plan, filt
       Plan.Terminal->EditRevision = uint64_t(channel);
    }
 
+   if (scalar) operation.Format = filter_surface_format::SCALAR_F32;
    auto &input = Plan.Inputs.emplace_back(VSF::REFERENCE, filter_input_role::INPUT, 0, source,
       filter_input_contract { .Kind = filter_input_kind::SCALAR_MAP, .XChannel = map_channel(channel),
          .Edge = operation.NormalMap ? Maps.NormalEdge : FEM::TRANSPARENT });
@@ -313,7 +321,7 @@ static ERR prepare_map_terminal(extVectorFilter *Filter, filter_plan &Plan, filt
    auto terminal = Plan.Terminal.get();
    Plan.Scaled |= terminal->ResolutionScale != 1.0;
    Plan.Steps.push_back({ .Effect = terminal, .Operation = operation, .Inputs = { &input, 1 },
-      .Scale = terminal->ResolutionScale, .ScaleFilter = terminal->ScaleFilter });
+      .Format = operation.Format, .Scale = terminal->ResolutionScale, .ScaleFilter = terminal->ScaleFilter });
    Plan.Final = &Plan.Steps.back();
    return ERR::Okay;
 }
@@ -321,11 +329,8 @@ static ERR prepare_map_terminal(extVectorFilter *Filter, filter_plan &Plan, filt
 //********************************************************************************************************************
 // Resolve formats in authored order, then select the dependencies of a requested map.  Validate and size only
 // the retained steps before binding their inputs and counting consumers.
-//
-// Scene composition requires an RGBA8 final result.  Set SceneOutput to false to permit a numerical final step, as
-// for an off-scene draw.
 
-ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOutput)
+ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_output_format Output)
 {
    kt::Log log(__FUNCTION__);
 
@@ -508,10 +513,12 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
          bindings.end();
    }
 
-   if (SceneOutput and (not exporting) and (Plan.Final->Format != filter_surface_format::RGBA8)) {
-      log.warning("Final filter effect #%d produces a numerical result; an RGBA8 image is required.",
-         Plan.Final->Effect->UID);
-      return ERR::NoSupport;
+   if (not exporting) {
+      const auto format = Plan.Final->Format;
+      if ((Output IS filter_output_format::RGBA8) and (format != filter_surface_format::RGBA8)) return ERR::NoSupport;
+      if ((Output IS filter_output_format::SCALAR_F32) and (format != filter_surface_format::SCALAR_F32)) {
+         return ERR::NoSupport;
+      }
    }
 
    const extFilterEffect *forward_consumer = nullptr;
@@ -587,6 +594,6 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
    }
 
    if (forward_input) return diagnose_filter_order(Plan, forward_consumer, *forward_input);
-   if (exporting) return prepare_map_terminal(Filter, Plan, maps, lighting);
+   if (exporting) return prepare_map_terminal(Filter, Plan, maps, lighting, Output);
    return plan_feedback_captures(Plan, positions);
 }

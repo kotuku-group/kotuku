@@ -47,7 +47,7 @@ void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, ag
    }
 
    if (Painter.Image) {
-      render_height_fallback("image fill", Vector, [&]() {
+      render_bitmap_fallback("image fill", Vector, [&]() {
          fill_image(State, Vector.Bounds, Vector.BasePath, Vector.Scene->SampleMethod,
             build_fill_transform(Vector, Painter.Image->Units IS VUNIT::USERSPACE, State),
             mView->vpFixedWidth, mView->vpFixedHeight, *((extVectorImage *)Painter.Image), mRenderBase, Raster,
@@ -75,7 +75,7 @@ void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, ag
             build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE, State));
       }
       else {
-         render_height_fallback("gradient fill", Vector, [&]() {
+         render_bitmap_fallback("gradient fill", Vector, [&]() {
             if (id IS CLASSID::GRADIENTDIFFUSION) {
                fill_diffusion(State, Vector.Bounds, mView->vpFixedWidth, mView->vpFixedHeight,
                   (extGradientDiffusion &)gradient, State.mOpacity * Vector.FillOpacity, mRenderBase, Raster,
@@ -91,7 +91,7 @@ void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, ag
    }
 
    if (Painter.Pattern) {
-      render_height_fallback("pattern fill", Vector, [&]() {
+      render_bitmap_fallback("pattern fill", Vector, [&]() {
          fill_pattern(State, Vector.Bounds, &Vector.BasePath, Vector.Scene->SampleMethod,
             build_fill_transform(Vector, Painter.Pattern->Units IS VUNIT::USERSPACE, State),
             mView->vpFixedWidth, mView->vpFixedHeight, *((extVectorPattern *)Painter.Pattern), mRenderBase, Raster,
@@ -104,6 +104,11 @@ void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, ag
 
 void SceneRenderer::render_fills(VectorState &State, extVector &Vector)
 {
+   if (mGrey16Target) {
+      render_bitmap_fallback("fill", Vector, [&]() { render_fills(State, Vector); });
+      return;
+   }
+
    auto paint = [&](agg::rasterizer_scanline_aa<> &Raster) {
       render_fill(State, Vector, Raster, Vector.Fill);
       if (Vector.ExtFill) {

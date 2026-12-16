@@ -119,7 +119,7 @@
 
     <action>
       <name>SaveImage</name>
-      <comment>Saves the SVG document as a PNG image.</comment>
+      <comment>Saves the SVG document as a raster image.</comment>
       <prototype>ERR acSaveImage(*Object, OBJECTID Dest, CLASSID ClassID)</prototype>
       <tiriPrototype>err = Object.acSaveImage(Dest:obj, ClassID:num)</tiriPrototype>
       <input>
@@ -127,8 +127,8 @@
         <param type="CLASSID" name="ClassID">The Image class to use for encoding the image data.</param>
       </input>
       <description>
-<p>This action renders the SVG document at its native size and saves the result.  The native size is the width and height of the root viewport, else its view box, else 1920x1080.  Fractional sizes are rounded up.  Areas that the document does not paint are transparent.  If the SVG has a <fl>Target</fl>, a private copy of the document is rendered, as described for <method>Render</method>.</p>
-<p>The image will be saved in PNG format by default, but can be changed by specifying an alternate <code>ClassID</code>.  PNG is recommended in particular because it supports an alpha channel.</p>
+<p>This action renders the SVG document at its native size and saves the result.  The native size is the width and height of the root viewport, else its view box, else 1920x1080.  Fractional sizes are rounded up.  If the SVG has a <fl>Target</fl>, a private copy of the document is rendered as described for <method>Render</method>.</p>
+<p>PNG is the default format.  When <fl>OutputMode</fl> selects a bump, occlusion, roughness, metallic or reflectivity map, PNG stores one 16-bit grey sample per pixel.  Unpainted pixels are zero.  Final images, diffuse maps and normal maps use 8-bit RGBA with transparent unpainted pixels.  Other encoders selected by <code>ClassID</code> receive 8-bit colour channels for every output mode.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
@@ -231,6 +231,7 @@
       <description>
 <p>This method rasterises the SVG document into the <code>(X, Y, Width, Height)</code> area of the target bitmap.  The rendering process handles all vector elements, gradients, filters, and effects with full anti-aliasing and precision.</p>
 <p>The document is scaled uniformly from its native size to fit the area, preserving its aspect ratio, and is centred within it.  The native size is the width and height of the root viewport, else its view box, else 1920x1080.  Output is clipped to the area and to the bitmap's clip region.  The document is drawn over the existing content of the bitmap, which is not cleared first.</p>
+<p>A 16-bit <code>BMF::GREYSCALE</code> bitmap preserves scalar surface maps at 16-bit precision.  Colour artwork contributes its Rec. 709 luminance.  The same placement, clipping and opacity rules apply to both types of bitmap.</p>
 <p>The SVG object's scene is restored after drawing, so rendering does not affect the scene graph or a later draw.  If the SVG has a <fl>Target</fl>, it shares the client's scene; a private copy of the document is parsed from the <fl>Path</fl> or <fl>Statement</fl> and drawn instead, so the client's content is not included.  The copy uses the same parameters and <fl>Colour</fl> and starts at the beginning of any animation.</p>
 <p><b>Performance considerations:</b> Rendering complex SVG documents with multiple effects and high resolutions may require significant processing time.  Consider using appropriate dimensions that balance quality requirements with performance constraints.</p>
       </description>

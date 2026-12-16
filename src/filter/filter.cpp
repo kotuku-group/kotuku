@@ -397,8 +397,25 @@ static ERR draw_map_terminal(extFilterEffect *Effect)
 
    filter_map_view map;
    if (auto error = get_source_view(Effect, map.Source, filter_input_role::INPUT); error != ERR::Okay) return error;
-   map.Contract = active_filter_step(Effect)->Inputs.front().Contract;
+   const auto step = active_filter_step(Effect);
+   if (not step) return ERR::InvalidState;
+   map.Contract = step->Inputs.front().Contract;
    const auto &source = map.Source;
+   if (step->Format IS filter_surface_format::SCALAR_F32) {
+      filter_surface_view layout;
+      float *data;
+      if (auto error = get_numeric_target(Effect, layout, data); error != ERR::Okay) return error;
+      const auto &clip = source.Valid;
+      filter_rows(clip.width(), clip.top, clip.bottom, [&](int Start, int End) {
+         for (int y = Start; y < End; ++y) {
+            const auto row = source.row(y);
+            auto dst = data + std::ptrdiff_t(y) * (layout.Stride / int(sizeof(float)));
+            for (int x = clip.left; x < clip.right; ++x) dst[x] = map.rgba_sample(row + x * 4)[0];
+         }
+      });
+      return ERR::Okay;
+   }
+
    const auto target = Effect->Target;
    const auto &format = *target->ColourFormat;
    const int r = format.RedPos >> 3, g = format.GreenPos >> 3, b = format.BluePos >> 3, a = format.AlphaPos >> 3;
@@ -758,6 +775,7 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
       final.Operation.NormalOutput = plan.MapOutput;
       final.Result.NormalMap = true;
    }
+   const bool colour = final.Format IS filter_surface_format::RGBA8;
    auto out = final.Effect->Target;
    if (final.Result.Scale != 1.0) {
       filter_surface *surface;
@@ -767,11 +785,11 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
       release_filter_result(Self, final);
       final.Surface = surface;
       final.Result = view;
-      out = final.Effect->Target = (objBitmap *)view.Bitmap;
+      if (colour) out = final.Effect->Target = (objBitmap *)view.Bitmap;
       if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
       clip_to_subregion(render, final);
    }
-   else if (render.ClientVector and final.CacheEntry) {
+   else if (colour and render.ClientVector and final.CacheEntry) {
       if (auto error = acquire_filter_surface(Self, render.BitmapBytes, final.Surface); error != ERR::Okay) {
          return error;
       }
@@ -848,7 +866,7 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
    const auto &result = final.Result;
 
    // Only the scene's writable copy changes polarity, after resampling, cache snapshots and feedback captures.
-   if (final.Operation.NormalOutput IS NMC::Y_UP) {
+   if (colour and (final.Operation.NormalOutput IS NMC::Y_UP)) {
       const auto &valid = result.Valid;
       const int green = out->ColourFormat->GreenPos >> 3, alpha = out->ColourFormat->AlphaPos >> 3;
       filter_rows(valid.width(), valid.top, valid.bottom, [&](int StartY, int EndY) {
@@ -862,7 +880,8 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
    }
 
    #ifdef EXPORT_FILTER_BITMAP
-      save_bitmap(out, std::to_string(Self->UID) + "_" + std::to_string(render.ClientVector->UID) + "_output");
+      if (out) save_bitmap(out, std::to_string(Self->UID) + "_" + std::to_string(render.ClientVector->UID) +
+         "_output");
    #endif
 
    // The renderer composites the final result before finish_filter_composition() releases it.
@@ -870,7 +889,34 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
    final.Effect->Target = out;
    Self->LastOutput = std::exchange(final.Surface, nullptr);
    Self->Composing = true;
-   Output = { out, result.OriginX + render.OutputOffsetX, result.OriginY + render.OutputOffsetY, Self->Opacity };
+   Output.OriginX = result.OriginX + render.OutputOffsetX;
+   Output.OriginY = result.OriginY + render.OutputOffsetY;
+   Output.Opacity = Self->Opacity;
+   if (colour) Output.Bitmap = out;
+   else {
+      Self->ComposingCacheEntry = std::exchange(final.CacheEntry, nullptr);
+      Output.ScalarData = (const float *)result.Data;
+      Output.ScalarStride = result.Stride / int(sizeof(float));
+
+      // A numerical surface can include padding cleared to either zero or NaN.  Keep coverage separate
+      // from the sample values so a cached surface can also be used for off-scene replacement.
+      auto sub = final.Subregion;
+      sub.shrinking(render.FilterRegion);
+      if (sub.valid()) {
+         const auto &inv = render.Inverse;
+         if ((inv.shx IS 0) and (inv.shy IS 0)) {
+            Output.ScalarValid = intersect_subregion_box(inv, sub, result.Valid);
+         }
+         else {
+            Output.ScalarValid = result.Valid;
+            Output.ScalarRows.reserve(result.Valid.height());
+            for (int y = result.Valid.top; y < result.Valid.bottom; ++y) {
+               auto &span = Output.ScalarRows.emplace_back(result.Valid.left, result.Valid.right);
+               intersect_subregion_row(inv, sub, y, span.first, span.second);
+            }
+         }
+      }
+   }
    if (captures_feedback) trim_retained_storage(Self, final_bytes, retain);
    return ERR::Okay;
 }
@@ -900,6 +946,8 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
       render.BkgdOriginY       = Request->BkgdOriginY;
       render.SceneToDevice     = Request->SceneToDevice;
       render.ClientColourSpace = Request->ColourSpace;
+      render.DeferRootComposition = Request->ScalarOutput;
+      render.GreyBackdrop      = Request->GreyBackdrop;
       render.Services          = Request->Services;
       render.PageWidth         = Request->Viewport->Scene->PageWidth;
       render.PageHeight        = Request->Viewport->Scene->PageHeight;
@@ -945,9 +993,11 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
 
    if (Self->Effects.empty()) return log.warning(ERR::FieldNotSet);
    auto &plan = render.Plan;
-   if (auto error = prepare_filter_plan(Self, plan, not (OffScene and OffScene->AnyFormat)); error != ERR::Okay) {
-      return error;
+   auto format = OffScene ? OffScene->Output : filter_output_format::RGBA8;
+   if (Request and Request->ScalarOutput and is_scalar_map(Self->OutputMode)) {
+      format = filter_output_format::SCALAR_F32;
    }
+   if (auto error = prepare_filter_plan(Self, plan, format); error != ERR::Okay) return error;
 
    CSTRING filter_name = Self->Name;
    if ((not filter_name) or (not filter_name[0])) filter_name = "Unnamed";
@@ -1093,6 +1143,7 @@ ERR render_filter_offscene(extVectorFilter *Self, const filter_offscene_request 
 
 static void finish_filter_composition(extVectorFilter *Self)
 {
+   unpin_cached_result(Self, Self->ComposingCacheEntry);
    if (Self->LastOutput and (Self->LastOutput->Bytes > MAX_RETAINED_FILTER_BYTES - Self->FeedbackBytes)) {
       for (auto effect : Self->Effects) effect->Target = nullptr;
       auto slot = std::exchange(Self->LastOutput, nullptr);

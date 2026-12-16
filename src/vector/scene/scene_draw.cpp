@@ -141,6 +141,8 @@ private:
    extVectorViewport  *mView;    // The current view
    objBitmap          *mBitmap;
    height_target      *mHeightTarget = nullptr;
+   objBitmap          *mGrey16Target = nullptr;
+   grey_layer         *mGreyLayer = nullptr;
    int mBitmapOriginX, mBitmapOriginY;
    agg::trans_affine mSceneToDevice;
    std::vector<class InputBoundary> mInputBounds; // Records boundaries for input events and cursor changes.
@@ -188,6 +190,7 @@ public:
       void resize_bitmap(SceneRenderer &, const TClipRectangle<double> &);
       void intersect(ClipBuffer &);
       scene_alpha_mask mask() { return scene_alpha_mask(m_renderer, m_origin_x, m_origin_y); }
+      void set_mask(std::optional<scene_alpha_mask> &Mask) { Mask.emplace(m_renderer, m_origin_x, m_origin_y); }
    };
 
 private:
@@ -216,13 +219,17 @@ private:
       agg::rasterizer_scanline_aa<> &, const agg::trans_affine &);
    void render_height_fill(VectorState &, extVector &, agg::rasterizer_scanline_aa<> &, extPainter &);
    void render_height_stroke(VectorState &, extVector &);
+   void blend_grey16(int, int, float, float);
+   template<class Fn> void render_grey_layer(const agg::rect_i &, double, Fn &&);
+   void copy_filter_scalar_to_grey16(const filter_render_result &, double);
+   void composite_bitmap_to_grey16(objBitmap &, int, int, double, bool);
    void composite_bitmap_to_height(objBitmap &, int, int, double = 1.0, bool = false);
-   template<class Fn> void render_height_fallback(const char *, extVector &, Fn &&);
+   template<class Fn> void render_bitmap_fallback(const char *, extVector &, Fn &&);
    void copy_filter_bitmap(const filter_render_result &, BLM, double);
-   bool shape_intersects_clip(extVector *);
+   bool shape_intersects_clip(extVector *, agg::rect_i &);
    void add_shape_input_boundary(extVector *, const VectorState &);
    void collect_svg_input_branch(extVector *, VectorState, bool);
-   void draw_vectors(extVector *, VectorState &, bool = true);
+   void draw_vectors(extVector *, VectorState &, bool = true, bool = false);
    agg::trans_affine build_fill_transform(extVector &, bool, VectorState &);
 
 public:
@@ -811,12 +818,124 @@ void SceneRenderer::composite_bitmap_to_height(objBitmap &Bitmap, int OriginX, i
 }
 
 //********************************************************************************************************************
-// Renders a single vector operation into a transient RGBA8 scratch bitmap over the active clip box, then composites
-// its alpha into mHeightTarget.  The active clip stack remains in place during the scratch draw so masks are applied
-// once, identically to SourceAlpha.
+// Blend in the scalar domain.  An invalid sample has the same value as in an opaque export.
+
+void SceneRenderer::blend_grey16(int X, int Y, float Value, float Alpha)
+{
+   const float grey = std::isfinite(Value) ? std::clamp(Value, 0.0f, 1.0f) : 0.0f;
+   if (mGreyLayer) mGreyLayer->blend(X, Y, grey, Alpha);
+   else {
+      auto dst = (uint16_t *)(mGrey16Target->Data + std::ptrdiff_t(Y) * mGrey16Target->LineWidth);
+      dst[X] = quantise_grey16(grey * Alpha + (dst[X] / 65535.0f) * (1.0f - Alpha));
+   }
+}
+
+//********************************************************************************************************************
+// Render a transparent group without quantising its children.  Only the completed group sees the outer mask.
 
 template<class Fn>
-void SceneRenderer::render_height_fallback(const char *Reason, extVector &Vector, Fn &&Draw)
+void SceneRenderer::render_grey_layer(const agg::rect_i &Bounds, double Opacity, Fn &&Draw)
+{
+   auto clip = mRenderBase.clip_box();
+   if (not clip.clip(Bounds)) return;
+
+   grey_layer layer { clip, {} };
+   layer.Pixels.resize(size_t(clip.x2 - clip.x1 + 1) * (clip.y2 - clip.y1 + 1));
+   const auto saved_clip = mRenderBase.clip_box();
+   const auto saved_base = std::exchange(mClipStackBase, mClipStack.size());
+   auto parent = std::exchange(mGreyLayer, &layer);
+   mRenderBase.clip_box_naked(clip);
+   Draw();
+   mRenderBase.clip_box_naked(saved_clip);
+   mGreyLayer = parent;
+   mClipStackBase = saved_base;
+
+   std::optional<scene_alpha_mask> mask;
+   if (not clip_stack_empty()) mClipStack.top().set_mask(mask);
+   for (int y = clip.y1; y <= clip.y2; ++y) {
+      for (int x = clip.x1; x <= clip.x2; ++x) {
+         const auto &src = layer.at(x, y);
+         if (src.Alpha <= 0.0f) continue;
+         float alpha = src.Alpha * float(Opacity);
+         if (mask) alpha *= mask->pixel(x, y) / 255.0f;
+         if (alpha > 0.0f) blend_grey16(x, y, src.Grey / src.Alpha, alpha);
+      }
+   }
+}
+
+//********************************************************************************************************************
+
+void SceneRenderer::copy_filter_scalar_to_grey16(const filter_render_result &Result, double Opacity)
+{
+   const auto &clip = mRenderBase.clip_box();
+   const auto &valid = Result.ScalarValid;
+   const int left = std::max(clip.x1, Result.OriginX + valid.left);
+   const int right = std::min(clip.x2 + 1, Result.OriginX + valid.right);
+   const int top = std::max(clip.y1, Result.OriginY + valid.top);
+   const int bottom = std::min(clip.y2 + 1, Result.OriginY + valid.bottom);
+   const float opacity = float(std::clamp(Opacity * Result.Opacity, 0.0, 1.0));
+   if ((left >= right) or (top >= bottom) or (opacity <= 0)) return;
+
+   std::optional<scene_alpha_mask> mask;
+   if (not clip_stack_empty()) mClipStack.top().set_mask(mask);
+   for (int y = top; y < bottom; ++y) {
+      const int row = y - Result.OriginY;
+      int start = left, end = right;
+      if (not Result.ScalarRows.empty()) {
+         const auto &span = Result.ScalarRows[row - valid.top];
+         start = std::max(start, Result.OriginX + span.first);
+         end = std::min(end, Result.OriginX + span.second);
+      }
+      const auto src = Result.ScalarData + std::ptrdiff_t(row) * Result.ScalarStride;
+      if ((not mGreyLayer) and (not mask) and (opacity >= 1.0f)) {
+         auto dst = (uint16_t *)(mGrey16Target->Data + std::ptrdiff_t(y) * mGrey16Target->LineWidth);
+         for (int x = start; x < end; ++x) dst[x] = quantise_grey16(src[x - Result.OriginX]);
+      }
+      else {
+         for (int x = start; x < end; ++x) {
+            const auto alpha = mask ? opacity * (mask->pixel(x, y) / 255.0f) : opacity;
+            if (alpha > 0) blend_grey16(x, y, src[x - Result.OriginX], alpha);
+         }
+      }
+   }
+}
+
+//********************************************************************************************************************
+// Colour filters and unfiltered artwork contribute their straight RGB luminance through the source alpha.
+
+void SceneRenderer::composite_bitmap_to_grey16(objBitmap &Bitmap, int OriginX, int OriginY, double Opacity,
+   bool ApplyClipMask)
+{
+   const auto &clip = mRenderBase.clip_box();
+   const int left = std::max(clip.x1, OriginX + Bitmap.Clip.Left);
+   const int right = std::min(clip.x2 + 1, OriginX + Bitmap.Clip.Right);
+   const int top = std::max(clip.y1, OriginY + Bitmap.Clip.Top);
+   const int bottom = std::min(clip.y2 + 1, OriginY + Bitmap.Clip.Bottom);
+   const float opacity = float(std::clamp(Opacity, 0.0, 1.0));
+   if ((left >= right) or (top >= bottom) or (opacity <= 0)) return;
+
+   const auto &format = *Bitmap.ColourFormat;
+   const int r = format.RedPos >> 3, g = format.GreenPos >> 3, b = format.BluePos >> 3, a = format.AlphaPos >> 3;
+   std::optional<scene_alpha_mask> mask;
+   if (ApplyClipMask and (not clip_stack_empty())) mClipStack.top().set_mask(mask);
+   for (int y = top; y < bottom; ++y) {
+      auto src = Bitmap.Data + std::ptrdiff_t(y - OriginY) * Bitmap.LineWidth + (left - OriginX) * 4;
+      for (int x = left; x < right; ++x, src += 4) {
+         if (not src[a]) continue;
+         float alpha = opacity * (src[a] / 255.0f);
+         if (mask) alpha *= mask->pixel(x, y) / 255.0f;
+         const auto grey = objBitmap::packGrey(src[r], src[g], src[b]);
+         blend_grey16(x, y, grey / 65535.0f, alpha);
+      }
+   }
+}
+
+//********************************************************************************************************************
+// Draw into transparent scratch storage with the active clip stack.  Composite its alpha into a height
+// capture or its luminance into a grey bitmap without applying the mask twice.
+
+template<class Fn>
+void SceneRenderer::render_bitmap_fallback(const char *Reason, extVector &Vector, Fn &&Draw)
 {
    kt::Log log(__FUNCTION__);
 
@@ -826,7 +945,7 @@ void SceneRenderer::render_height_fallback(const char *Reason, extVector &Vector
    if ((width <= 0) or (height <= 0)) return;
 
    objBitmap::create scratch = {
-      fl::Name("height_fallback"),
+      fl::Name("bitmap_fallback"),
       fl::Width(width),
       fl::Height(height),
       fl::BitsPerPixel(32),
@@ -837,9 +956,11 @@ void SceneRenderer::render_height_fallback(const char *Reason, extVector &Vector
    scratch->BlendMode = BLM::SRGB;
    clearmem(scratch->Data, scratch->LineWidth * scratch->Height);
 
-   log.detail("Height capture 8-bit fallback (%s) for %s #%d.", Reason, get_name(&Vector), Vector.UID);
+   log.detail("8-bit fallback (%s) for %s #%d.", Reason, get_name(&Vector), Vector.UID);
 
    auto saved_target   = std::exchange(mHeightTarget, nullptr);
+   auto saved_grey     = std::exchange(mGrey16Target, nullptr);
+   auto saved_layer    = std::exchange(mGreyLayer, nullptr);
    auto saved_bitmap   = std::exchange(mBitmap, *scratch);
    auto saved_format   = mFormat;
    auto saved_rb       = mRenderBase;
@@ -862,7 +983,10 @@ void SceneRenderer::render_height_fallback(const char *Reason, extVector &Vector
    mBitmap        = saved_bitmap;
    mHeightTarget  = saved_target;
 
-   composite_bitmap_to_height(**scratch, clip.x1, clip.y1, 1.0, false);
+   mGrey16Target  = saved_grey;
+   mGreyLayer     = saved_layer;
+   if (mGrey16Target) composite_bitmap_to_grey16(**scratch, clip.x1, clip.y1, 1.0, false);
+   else composite_bitmap_to_height(**scratch, clip.x1, clip.y1, 1.0, false);
 }
 
 //********************************************************************************************************************
@@ -922,7 +1046,9 @@ void SceneRenderer::draw(objBitmap *Bitmap, objVectorViewport *Viewport)
    log.traceBranch("Bitmap: %dx%d,%dx%d, Viewport: %d", Bitmap->Clip.Left, Bitmap->Clip.Top, Bitmap->Clip.Right,
       Bitmap->Clip.Bottom, Viewport ? Viewport->UID : 0);
 
-   if ((Bitmap->Clip.Bottom > Bitmap->Height) or (Bitmap->Clip.Right > Bitmap->Width)) {
+   const bool grey16 = (Bitmap->Flags & BMF::GREYSCALE) != BMF::NIL;
+   if ((Bitmap->Clip.Bottom > Bitmap->Height) or (Bitmap->Clip.Right > Bitmap->Width) or
+       (grey16 and ((Bitmap->Clip.Left < 0) or (Bitmap->Clip.Top < 0) or (not Bitmap->Data)))) {
       // NB: Any code that triggers this warning needs to be fixed.
       log.warning("Invalid Bitmap clip region: %d %d %d %d; W/H: %dx%d", Bitmap->Clip.Left, Bitmap->Clip.Top,
          Bitmap->Clip.Right, Bitmap->Clip.Bottom, Bitmap->Width, Bitmap->Height);
@@ -939,12 +1065,19 @@ void SceneRenderer::draw(objBitmap *Bitmap, objVectorViewport *Viewport)
       auto save_data = Bitmap->offset(-mBitmapOriginX, -mBitmapOriginY);
       auto restore_origin = kt::Defer([&]() {
          Bitmap->Data = save_data;
+         mGrey16Target = nullptr;
          mBitmapOriginX = mBitmapOriginY = 0;
       });
 
-      mBitmap = Bitmap;
-      mFormat.setBitmap(*Bitmap);
-      mRenderBase.attach(mFormat);
+      if (grey16) {
+         mGrey16Target = Bitmap;
+         mBitmap = nullptr;
+      }
+      else {
+         mBitmap = Bitmap;
+         mFormat.setBitmap(*Bitmap);
+         mRenderBase.attach(mFormat);
+      }
 
       mView = nullptr; // Current view
 
@@ -1008,14 +1141,14 @@ void SceneRenderer::render_height_stroke(VectorState &State, extVector &Vector)
             return;
          }
 
-         render_height_fallback("stroke gradient", Vector, [&]() {
+         render_bitmap_fallback("stroke gradient", Vector, [&]() {
             render_stroke(State, Vector);
          });
          return;
       }
 
       if (Vector.Stroke.Pattern or Vector.Stroke.Image) {
-         render_height_fallback("stroke paint", Vector, [&]() {
+         render_bitmap_fallback("stroke paint", Vector, [&]() {
             render_stroke(State, Vector);
          });
          return;
@@ -1032,6 +1165,10 @@ void SceneRenderer::render_height_stroke(VectorState &State, extVector &Vector)
 
 void SceneRenderer::render_stroke(VectorState &State, extVector &Vector)
 {
+   if (mGrey16Target) {
+      render_bitmap_fallback("stroke", Vector, [&]() { render_stroke(State, Vector); });
+      return;
+   }
    if (mHeightTarget) {
       render_height_stroke(State, Vector);
       return;
@@ -1181,7 +1318,7 @@ static void expand_distal_bounds(TClipRectangle<double> &Bounds, extVector &Shap
 // Test the transformed vector bounds against the current render clip.  The returned value only controls rasterisation
 // of this vector's own path; child traversal and input-boundary registration are handled separately by draw_vectors().
 
-bool SceneRenderer::shape_intersects_clip(extVector *Shape)
+bool SceneRenderer::shape_intersects_clip(extVector *Shape, agg::rect_i &PaintClip)
 {
    if (Shape->BasePath.empty()) return false;
 
@@ -1212,7 +1349,7 @@ bool SceneRenderer::shape_intersects_clip(extVector *Shape)
       return (device.right >= double(clip.x1)) and (device.bottom >= double(clip.y1)) and
          (device.left <= double(clip.x2)) and (device.top <= double(clip.y2));
    };
-   if (intersects_clip()) return true;
+   if ((not mGrey16Target) and intersects_clip()) return true;
 
    expand_distal_bounds(bounds, *Shape, Shape->Fill, mView->vpFixedWidth, mView->vpFixedHeight);
    if (Shape->ExtFill) {
@@ -1222,7 +1359,18 @@ bool SceneRenderer::shape_intersects_clip(extVector *Shape)
    }
    if (Shape->StrokeRaster) expand_distal_bounds(bounds, *Shape, Shape->Stroke, view_width(), view_height());
 
-   return intersects_clip();
+   if (not intersects_clip()) return false;
+
+   // Bound the RGBA scratch allocation and luminance pass to this path.  Include the stroke, antialiasing
+   // margin and any distal paint extending beyond the geometry.  Children retain the original scene clip.
+   if (mGrey16Target) {
+      const auto device = device_bounds(bounds);
+      PaintClip.x1 = int(std::max(double(clip.x1), std::floor(device.left)));
+      PaintClip.y1 = int(std::max(double(clip.y1), std::floor(device.top)));
+      PaintClip.x2 = int(std::min(double(clip.x2), std::ceil(device.right)));
+      PaintClip.y2 = int(std::min(double(clip.y2), std::ceil(device.bottom)));
+   }
+   return true;
 }
 
 //********************************************************************************************************************
@@ -1420,7 +1568,8 @@ void SceneRenderer::push_clip(VectorState &State, extVectorClip *Clip, extVector
 
 // This is the main routine for parsing the vector tree for drawing.
 
-void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentState, bool IncludeSiblings)
+void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentState, bool IncludeSiblings,
+   bool InsideIsolation)
 {
    for (auto shape = CurrentVector; shape; shape = IncludeSiblings ? (extVector *)shape->Next : nullptr) {
       if (mHeightTarget and mHeightTarget->NeedsBackdrop) return;
@@ -1504,7 +1653,9 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                mBitmapOriginX, mBitmapOriginY,
                &services,
                mHeightTarget ? &mHeightTarget->NeedsBackdrop : nullptr,
-               mSceneToDevice
+               mSceneToDevice,
+               mGrey16Target != nullptr,
+               mGreyLayer
             };
 
             error = container ? filter->Interface->render(filter, request, output) : ERR::InvalidState;
@@ -1512,10 +1663,19 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
          if (error IS ERR::Okay) {
             if (mHeightTarget) {
-               log.detail("Height capture 8-bit fallback (nested filter #%d) for %s #%d.", filter_id,
+               log.detail("8-bit fallback (nested filter #%d) for %s #%d.", filter_id,
                   get_name(shape), shape->UID);
                composite_bitmap_to_height(*output.Bitmap, output.OriginX, output.OriginY,
                   output.Opacity * state.mOpacity, true);
+            }
+            else if (mGrey16Target) {
+               validate_clip_mask(shape);
+               if (shape->ClipMask) push_clip(state, shape->ClipMask, shape);
+               const auto opacity = state.mOpacity * shape->Opacity;
+               if (output.ScalarData) copy_filter_scalar_to_grey16(output, opacity);
+               else composite_bitmap_to_grey16(*output.Bitmap, output.OriginX, output.OriginY,
+                  output.Opacity * opacity, true);
+               if (shape->ClipMask) mClipStack.pop();
             }
             else copy_filter_bitmap(output, state.mBlendMode, state.mOpacity);
             filter->Interface->finish_composition(filter);
@@ -1537,7 +1697,12 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
       if (shape->LineJoin  != VLJ::INHERIT) state.mLineJoin  = shape->LineJoin;
       if (shape->InnerJoin != VIJ::INHERIT) state.mInnerJoin = shape->InnerJoin;
       if (shape->LineCap   != VLC::INHERIT) state.mLineCap   = shape->LineCap;
-      state.mOpacity = shape->Opacity * state.mOpacity;
+      // A grey destination applies these to the completed filter.  Keep descendants' own masks and
+      // opacity in SourceGraphic, even when the client itself is a group or buffered viewport.
+      const auto source_capture = Scene->FilterCapture;
+      const bool defer_root = source_capture and source_capture->DeferRootComposition and
+         (source_capture->Root IS shape);
+      if (not defer_root) state.mOpacity *= shape->Opacity;
 
       // Support for isolated vectors.  A vector will be isolated if it has children using a filter that uses BackgroundImage
       // or BackgroundAlpha as an input.  This feature requires the bitmap to have an alpha channel so that
@@ -1553,9 +1718,15 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
       uint8_t *isolated_data = nullptr;
       const auto saved_clip_base = mClipStackBase;
       filter_bitmap capture_isolation;
-      if ((shape->Flags & VF::ISOLATED) != VF::NIL) {
+      if ((not InsideIsolation) and ((shape->Flags & VF::ISOLATED) != VF::NIL)) {
+         if (mGrey16Target) {
+            render_grey_layer(mRenderBase.clip_box(), 1.0, [&]() {
+               draw_vectors(shape, ParentState, false, true);
+            });
+            continue;
+         }
          if (mHeightTarget) {
-            render_height_fallback("isolated group", *shape, [&]() {
+            render_bitmap_fallback("isolated group", *shape, [&]() {
                draw_vectors(shape, ParentState, false);
             });
             continue;
@@ -1626,7 +1797,8 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                if (view->vpClip) push_clip(state, nullptr, view);
 
                validate_clip_mask(view); // Drop the mask link lazily if its target has been terminated.
-               if (view->ClipMask) push_clip(state, view->ClipMask, view);
+               const bool masked = view->ClipMask and (not defer_root);
+               if (masked) push_clip(state, view->ClipMask, view);
 
                // The clip region's right and bottom edges are exclusive, while the render base's clip box is
                // inclusive.  The last pixel touched by an edge is ceil(edge) - 1.  Keep unbounded edges (DBL_MAX)
@@ -1700,7 +1872,9 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                               view->vpFixedWidth, view->vpFixedHeight, *Pattern, mRenderBase, raster,
                               state.mOpacity * view->FillOpacity, this);
                         };
-                        if (mHeightTarget) render_height_fallback("viewport pattern", *view, render_tiled);
+                        if (mHeightTarget or mGrey16Target) {
+                           render_bitmap_fallback("viewport pattern", *view, render_tiled);
+                        }
                         else render_tiled();
                         return;
                      }
@@ -1899,26 +2073,43 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
                      mFormat.setBlendMode(composite_blend_mode(state.mBlendMode));
 
+                     const double opacity = defer_root ? 1.0 : view->Opacity;
                      if (not clip_stack_empty()) {
                         auto alpha_mask = mClipStack.top().mask();
                         agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
                         drawBitmap(masked_scanline, VSM::AUTO, mRenderBase, raster, buffer, VSPREAD::CLIP,
-                           view->Opacity, &transform);
+                           opacity, &transform);
                      }
                      else {
                         agg::scanline_u8 scanline;
-                        drawBitmap(scanline, VSM::AUTO, mRenderBase, raster, buffer, VSPREAD::CLIP, view->Opacity,
+                        drawBitmap(scanline, VSM::AUTO, mRenderBase, raster, buffer, VSPREAD::CLIP, opacity,
                            &transform);
                      }
                      };
 
-                     if (mHeightTarget) render_height_fallback("buffered viewport", *view, render_buffered);
+                     if (mGrey16Target) {
+                        // The persistent viewport cache stores RGBA8.  Compose its children on a temporary
+                        // scalar layer instead, with the same viewport boundary and inherited clipping.
+                        if (not view->vpClip) push_clip(state, nullptr, view);
+                        const agg::rect_i area(buffer_left, buffer_top, buffer_left + buffer_width - 1,
+                           buffer_top + buffer_height - 1);
+                        render_grey_layer(area, state.mOpacity, [&]() {
+                           VectorState children;
+                           children.mOverflowX = children.mOverflowY = VOF::HIDDEN;
+                           children.mColourSpace = state.mColourSpace;
+                           draw_vectors(child, children, not capture_root);
+                        });
+                        if (not view->vpClip) mClipStack.pop();
+                     }
+                     else if (mHeightTarget) {
+                        render_bitmap_fallback("buffered viewport", *view, render_buffered);
+                     }
                      else render_buffered();
                   }
                   else if ((not capture) or (not buffered)) draw_vectors(child, state, not capture_root);
                }
 
-               if (view->ClipMask) mClipStack.pop();
+               if (masked) mClipStack.pop();
 
                if (view->vpClip) mClipStack.pop();
 
@@ -1933,7 +2124,8 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
       }
       else {
          validate_clip_mask(shape); // Drop the mask link lazily if its target has been terminated.
-         if (shape->ClipMask) push_clip(state, shape->ClipMask, shape);
+         const bool masked = shape->ClipMask and (not defer_root);
+         if (masked) push_clip(state, shape->ClipMask, shape);
 
          if (shape->GeneratePath) { // A vector that generates a path is one that can be drawn
             #ifdef DBG_DRAW
@@ -1946,11 +2138,15 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                return;
             }
 
-            const bool render_path = shape_intersects_clip(shape);
+            const auto saved_clip = mRenderBase.clip_box();
+            auto paint_clip = saved_clip;
+            const bool render_path = shape_intersects_clip(shape, paint_clip);
 
             if (render_path) {
+               if (mGrey16Target) mRenderBase.clip_box_naked(paint_clip);
                const double approximation = shape->BasePath.approximation_scale();
                auto restore_path = kt::Defer([&]() {
+                  if (mGrey16Target) mRenderBase.clip_box_naked(saved_clip);
                   if (scaled_capture()) shape->BasePath.approximation_scale(approximation);
                });
 
@@ -1976,7 +2172,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
          if (shape->Child) draw_vectors((extVector *)shape->Child, state);
 
-         if (shape->ClipMask) mClipStack.pop();
+         if (masked) mClipStack.pop();
       }
 
       if (bmpBkgd) {

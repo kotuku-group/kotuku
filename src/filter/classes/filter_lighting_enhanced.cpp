@@ -1047,14 +1047,23 @@ static void roughness_row(const lit_surface &Surface, int Y, double Reference, f
 template <bool Tiled>
 void extLightingFX::render_export_ao(int StartY, int EndY, const lit_surface &Surface, int Width) const
 {
-   const uint8_t R = Target->ColourFormat->RedPos >> 3;
-   const uint8_t G = Target->ColourFormat->GreenPos >> 3;
-   const uint8_t B = Target->ColourFormat->BluePos >> 3;
-   const uint8_t A = Target->ColourFormat->AlphaPos >> 3;
-   const auto bpp = Target->BytesPerPixel;
-   auto dest_base = (uint8_t *)(Target->Data + (Target->Clip.Left * bpp) + (Target->Clip.Top * Target->LineWidth));
+   const int x0 = Tiled ? Surface.tile_x : 0;
+   const int y0 = Tiled ? Surface.tile_y : 0;
+   const int pitch = ExportAOScalar ? AOStride * int(sizeof(float)) : Target->LineWidth;
+   auto dest_base = ExportAOScalar ? (uint8_t *)AOData :
+      Target->Data + Target->Clip.Left * 4 + Target->Clip.Top * pitch;
+   dest_base += std::ptrdiff_t(y0) * pitch + x0 * 4;
 
-   if constexpr (Tiled) dest_base += Surface.tile_x * bpp + Surface.tile_y * Target->LineWidth;
+   // A visibility sample occupies four bytes as either a float or opaque grey RGBA.
+   auto store = [&](uint8_t *Dest, float Value) {
+      const auto vis = std::clamp(Value, 0.0f, 1.0f);
+      if (ExportAOScalar) *(float *)Dest = vis;
+      else {
+         std::fill_n(Dest, 4, uint8_t(vis * 255.0f + 0.5f));
+         Dest[Target->ColourFormat->AlphaPos >> 3] = 255;
+      }
+   };
+
    const int stride = Surface.stride;
    const int pad = (stride - Width) / 2;
    const int interior = Tiled ? Surface.interior : pad * stride + pad;
@@ -1062,31 +1071,29 @@ void extLightingFX::render_export_ao(int StartY, int EndY, const lit_surface &Su
    const float cavity = ((Features & LFX::CAVITY) != LFX::NIL) ? float(Cavity * Surface.curvature) : 0.0f;
 
    for (int y = StartY; y < EndY; ++y) {
-      auto dptr = dest_base + std::ptrdiff_t(y) * Target->LineWidth;
+      auto dptr = dest_base + std::ptrdiff_t(y) * pitch;
       const float *__restrict ao = Surface.heightfield_ao ?
          (Surface.heightfield_ao + (std::ptrdiff_t(y) * Width)) : nullptr;
       if (cavity != 0.0f) {
          const float *__restrict h = Surface.curve + std::ptrdiff_t(y) * stride + interior;
          const float *__restrict up = h - stride;
          const float *__restrict down = h + stride;
-         for (int x = 0; x < Width; ++x, dptr += bpp) {
+         for (int x = 0; x < Width; ++x, dptr += 4) {
             const float laplacian = ((up[x - 1] + up[x + 1] + down[x - 1] + down[x + 1])
                + 4.0f * (up[x] + down[x] + h[x - 1] + h[x + 1]) - 20.0f * h[x]) * (1.0f / 6.0f);
             float vis = std::max(floor, 1.0f - (cavity * std::max(laplacian, 0.0f)));
             if (ao) vis *= ao[x];
-            dptr[R] = dptr[G] = dptr[B] = uint8_t(std::clamp(vis, 0.0f, 1.0f) * 255.0f + 0.5f);
-            dptr[A] = 255;
+            store(dptr, vis);
          }
       }
       else if (ao) {
-         for (int x = 0; x < Width; ++x, dptr += bpp) {
-            dptr[R] = dptr[G] = dptr[B] = uint8_t(std::clamp(ao[x], 0.0f, 1.0f) * 255.0f + 0.5f);
-            dptr[A] = 255;
+         for (int x = 0; x < Width; ++x, dptr += 4) {
+            store(dptr, ao[x]);
          }
       }
       else {
-         for (int x = 0; x < Width; ++x, dptr += bpp) {
-            dptr[R] = dptr[G] = dptr[B] = dptr[A] = 255;
+         for (int x = 0; x < Width; ++x, dptr += 4) {
+            store(dptr, 1.0f);
          }
       }
    }
@@ -1676,8 +1683,8 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       MatcapEnv = nullptr;
    });
    const auto &origin = render.VectorClip;
-   const int scene_x = origin.left + Target->Clip.Left;
-   const int scene_y = origin.top + Target->Clip.Top;
+   const int scene_x = origin.left + (ExportAOScalar ? 0 : Target->Clip.Left);
+   const int scene_y = origin.top + (ExportAOScalar ? 0 : Target->Clip.Top);
 
    int num_threads = std::min(int(std::thread::hardware_concurrency()), Height);
    if (num_threads < 1) num_threads = 1;

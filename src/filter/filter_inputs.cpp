@@ -35,6 +35,24 @@ static ERR read_standard_source(extVectorFilter *Self, VSF Type, filter_surface_
 
          consume_filter_source(Self, render.Plan.standard_source(VSF::GRAPHIC));
       }
+      else if (auto layer = render.GreyBackdrop) {
+         // BackgroundImage and BackgroundAlpha are RGBA8 inputs.  Convert only the requested area,
+         // keeping the layer itself at full precision for subsequent composition.
+         const auto &clip = render.VectorClip;
+         const int left = std::max(clip.left, layer->Clip.x1);
+         const int right = std::min(clip.right, layer->Clip.x2 + 1);
+         const int alpha = bmp->ColourFormat->AlphaPos >> 3;
+         for (int y = std::max(clip.top, layer->Clip.y1); y < std::min(clip.bottom, layer->Clip.y2 + 1); ++y) {
+            auto row = bmp->Data + std::ptrdiff_t(y - clip.top) * bmp->LineWidth;
+            for (int x = left; x < right; ++x) {
+               const auto &src = layer->at(x, y);
+               if (src.Alpha <= 0) continue;
+               auto dst = row + (x - clip.left) * 4;
+               if (Type IS VSF::BKGD) std::fill_n(dst, 4, uint8_t(quantise_grey16(src.Grey / src.Alpha) >> 8));
+               dst[alpha] = uint8_t(src.Alpha * 255.0f + 0.5f);
+            }
+         }
+      }
       else {
          auto background = render.BkgdBitmap;
          if (background and ((background->Flags & BMF::ALPHA_CHANNEL) != BMF::NIL)) {
@@ -626,6 +644,7 @@ ERR draw_filter_capture(const extVectorFilter *Suppressed, extVectorScene *Scene
    objBitmap *Bitmap, int X, int Y, height_target *HeightTarget, const agg::trans_affine &SceneToDevice)
 {
    filter_capture capture { Suppressed, Root, ERR::Okay, HeightTarget, SceneToDevice };
+   if (Suppressed) capture.DeferRootComposition = Suppressed->Render->DeferRootComposition;
    auto saved_capture = std::exchange(Scene->FilterCapture, &capture);
    auto saved_bitmap = std::exchange(Scene->Bitmap, Bitmap);
    auto saved_x = std::exchange(Scene->RenderOriginX, X);

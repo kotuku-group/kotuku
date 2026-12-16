@@ -40,8 +40,9 @@ the stored sRGB values) at 16-bit precision.  An 8-bit grey value `V` is stored 
 `0xffff` and 8-bit values survive a round trip exactly.  Blending into a greyscale bitmap mixes the full 16-bit sample,
 and `BAF::DITHER` is ignored when it is the destination.
 
-Greyscale bitmaps are always hosted in `BMT::DATA` memory and have `BMF::FIXED_DEPTH` set.  The vector renderer cannot
-draw to them.
+Greyscale bitmaps are always hosted in `BMT::DATA` memory and have `BMF::FIXED_DEPTH` set.  The
+@VectorScene and @SVG renderers accept them as targets.  Scalar surface maps and scalar results from
+@VectorFilter.RenderTo() retain 16-bit precision.
 -END-
 
 *********************************************************************************************************************/
