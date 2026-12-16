@@ -851,6 +851,7 @@ Z: Close Path
       <const name="ANALOG">Analog movement (ranging from -1.0 to 1.0)</const>
       <const name="ANCHORED">Cursor has been anchored with LockCursor()</const>
       <const name="BUTTON">Input is a physical button or switch</const>
+      <const name="CANCELLED">A button release that clears a held press without activating its target</const>
       <const name="CROSSING">Crossing events manage the entering and leaving of an area</const>
       <const name="DBL_CLICK">Set by the input system if the <code>Type</code> is a button and the button has been clicked in quick succession so as to be classed as a double-click</const>
       <const name="DIGITAL">D-Pad or digital joystick source (restricted to +/- 1)</const>

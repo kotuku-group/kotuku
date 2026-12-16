@@ -135,12 +135,13 @@ void write_filter_xml_channel(filter_xml_element &Element, std::string_view Name
 //********************************************************************************************************************
 // Assign result names before writing the primitives, including producers used only for map export.
 
+static constexpr CSTRING glMapNames[] = { "diffuse", "bump", "normal", "ao", "roughness", "metallic", "reflectivity" };
+static_assert(std::size(glMapNames) IS filter_map_bindings::Modes.size());
+
 ERR write_filter_xml_maps(std::string &XML, const filter_map_bindings &Maps, const filter_positions &Positions,
    std::span<filter_xml_element> Graph)
 {
-   static constexpr CSTRING names[] = { "diffuse", "bump", "normal", "ao", "roughness", "metallic", "reflectivity" };
-   static_assert(std::size(names) IS filter_map_bindings::Modes.size());
-
+   const auto &names = glMapNames;
    filter_xml_element element;
    element.Name = "xvg:maps";
    for (size_t i = 0; i < Maps.Maps.size(); i++) {
@@ -155,6 +156,17 @@ ERR write_filter_xml_maps(std::string &XML, const filter_map_bindings &Maps, con
    if (Maps.NormalScale != 1.0) element.attribute("normalScale", Maps.NormalScale);
    if (Maps.NormalEdge != FEM::CLAMP) element.attribute("normalEdge", filter_xml_edge_name(Maps.NormalEdge));
    return element.write(XML);
+}
+
+//********************************************************************************************************************
+// Returns the attribute value of a single surface map, as used by xvg:maps and xvg:map.  FINAL returns "final".
+
+CSTRING filter_xml_map_name(VFM Mode)
+{
+   for (size_t i = 0; i < filter_map_bindings::Modes.size(); i++) {
+      if (filter_map_bindings::Modes[i] IS Mode) return glMapNames[i];
+   }
+   return "final";
 }
 
 //********************************************************************************************************************

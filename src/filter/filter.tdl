@@ -551,12 +551,13 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
 
   klass('ImageFX', {
     base='FilterEffect', src='classes/filter_image.cpp', output='classes/filter_image_def.c',
-    comment='Image filter support class.', extended=true, references={ 'VSM', 'FOM', 'MCH' }
+    comment='Image filter support class.', extended=true, references={ 'VSM', 'FOM', 'MCH', 'VFM' }
   }, [[
     ~int(VSM) ResampleMethod
     ~int(ARF) AspectRatio
     ~int(FOM) OutputMode
     ~int(MCH) HeightChannel
+    ~int(VFM) SurfaceMap
   ]])
 
   klass('SourceFX', {

@@ -1189,6 +1189,11 @@ class objImageFX : public objFilterEffect {
       return ERR::Okay;
    }
 
+   inline ERR getSurfaceMap(VFM &Value) noexcept {
+      Value = *((VFM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 24));
+      return ERR::Okay;
+   }
+
    inline ERR getBitmap(OBJECTPTR &Value) noexcept {
       Value = *((OBJECTPTR *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 8));
       return ERR::Okay;
@@ -1236,8 +1241,13 @@ class objImageFX : public objFilterEffect {
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
+   inline ERR setSurfaceMap(const VFM Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
    inline ERR setBitmap(OBJECTPTR Value) noexcept {
-      auto field = &this->Class->Dictionary[27];
+      auto field = &this->Class->Dictionary[28];
       return field->WriteValue(this, field, 0x08000301, Value);
    }
 

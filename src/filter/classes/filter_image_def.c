@@ -35,6 +35,18 @@ static const struct FieldDef clImageFXMCH[] = {
    { nullptr, 0 }
 };
 
+static const struct FieldDef clImageFXVFM[] = {
+   { "Final", 0x00000000 },
+   { "Diffuse", 0x00000001 },
+   { "Bump", 0x00000002 },
+   { "Normal", 0x00000004 },
+   { "Ao", 0x00000008 },
+   { "Roughness", 0x00000010 },
+   { "Metallic", 0x00000020 },
+   { "Reflectivity", 0x00000040 },
+   { nullptr, 0 }
+};
+
 
 static const struct MethodEntry clImageFXMethods[] = {
    { AC(-10), (APTR)IMAGEFX_Reload, "Reload", 0, 0 },
