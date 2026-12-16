@@ -109,6 +109,7 @@ void XPathEvaluator::set_absolute_root_node(XTag *Node)
 
 void XPathEvaluator::initialise_query_context(const XPathNode *Root)
 {
+   query_date_time.reset();
    context.prolog = nullptr;
    context.module_cache = nullptr;
    prolog_variable_cache.clear();

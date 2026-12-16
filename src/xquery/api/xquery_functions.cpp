@@ -259,25 +259,6 @@ using xml::uri::normalise_path_segments;
 using xml::uri::resolve_relative_uri;
 
 //********************************************************************************************************************
-// Represents the parsed components of an XML dateTime value, including optional date, time, and timezone
-// information. Default values follow W3C XML Schema conventions.
-
-struct DateTimeComponents
-{
-   int year = 0;
-   int month = 1;
-   int day = 1;
-   int hour = 0;
-   int minute = 0;
-   double second = 0.0;
-   bool has_date = false;
-   bool has_time = false;
-   bool has_timezone = false;
-   bool timezone_is_utc = false;
-   int timezone_offset_minutes = 0;
-};
-
-//********************************************************************************************************************
 // Parses a fixed-width decimal integer from a string view using std::from_chars. Returns true if parsing succeeds;
 // false if the text cannot be completely converted to an integer.
 

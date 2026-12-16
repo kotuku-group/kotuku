@@ -149,14 +149,14 @@ end
       statement = '<root><item id="a"/></root>'
    })
 
-   errDate, dateNode = xml.mtSearch('/root/item[matches(current-date(), "^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]')
-   assert(errDate is ERR_Okay, 'current-date() should yield an ISO8601 date string: ' .. mSys.GetErrorMsg(errDate))
+   errDate, dateNode = xml.mtSearch('/root/item[matches(current-date(), "^[0-9]{4}-[0-9]{2}-[0-9]{2}(Z|(\\+|-)[0-9]{2}:[0-9]{2})$")]')
+   assert(errDate is ERR_Okay, 'current-date() should yield an ISO8601 date string with timezone: ' .. mSys.GetErrorMsg(errDate))
 
-   errTime, timeNode = xml.mtSearch('/root/item[matches(current-time(), "^[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")]')
-   assert(errTime is ERR_Okay, 'current-time() should yield an ISO8601 time with Z suffix: ' .. mSys.GetErrorMsg(errTime))
+   errTime, timeNode = xml.mtSearch('/root/item[matches(current-time(), "^[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|(\\+|-)[0-9]{2}:[0-9]{2})$")]')
+   assert(errTime is ERR_Okay, 'current-time() should yield an ISO8601 time with timezone suffix: ' .. mSys.GetErrorMsg(errTime))
 
-   errDateTime, dateTimeNode = xml.mtSearch('/root/item[matches(current-dateTime(), "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")]')
-   assert(errDateTime is ERR_Okay, 'current-dateTime() should yield a combined timestamp: ' .. mSys.GetErrorMsg(errDateTime))
+   errDateTime, dateTimeNode = xml.mtSearch('/root/item[matches(current-dateTime(), "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|(\\+|-)[0-9]{2}:[0-9]{2})$")]')
+   assert(errDateTime is ERR_Okay, 'current-dateTime() should yield a combined timestamp with timezone: ' .. mSys.GetErrorMsg(errDateTime))
 end
 
 -----------------------------------------------------------------------------------------------------------------------

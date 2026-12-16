@@ -955,6 +955,40 @@ static void test_registered_documents()
 
 //********************************************************************************************************************
 
+static void test_query_date_time()
+{
+   constexpr auto statement =
+      "string-join((current-date(), current-time(), current-dateTime(), implicit-timezone(),"
+      "adjust-date-to-timezone(xs:date('2023-01-01Z')),"
+      "adjust-time-to-timezone(xs:time('12:00:00Z')),"
+      "adjust-dateTime-to-timezone(xs:dateTime('2023-01-01T12:00:00Z'))), '|')";
+   objXQuery::create object = { fl::Statement(statement) };
+   if (not object.ok()) {
+      test_assert(false, "Create date/time query", "Failed to initialise the test expression");
+      return;
+   }
+
+   auto &query = *(extXQuery *)*object;
+   const auto &root = query.ParseResult.expression;
+   XPathEvaluator evaluator(&query, nullptr, root.get(), &query.ParseResult);
+
+   // Supply a fixed snapshot so the test is independent of the host clock and timezone.
+
+   evaluator.query_date_time = DateTimeComponents{
+      .year = 2024, .month = 2, .day = 29, .hour = 23, .minute = 59, .second = 58,
+      .has_date = true, .has_time = true, .has_timezone = true, .timezone_offset_minutes = -210
+   };
+   auto result = evaluator.evaluate_expression(expression_body(root), 0).to_string();
+   test_assert(result IS "2024-02-29-03:30|23:59:58-03:30|2024-02-29T23:59:58-03:30|-PT3H30M|"
+      "2022-12-31-03:30|08:30:00-03:30|2023-01-01T08:30:00-03:30",
+      "Shared query timestamp and implicit timezone", result.c_str());
+
+   evaluator.initialise_query_context(root.get());
+   test_assert(not evaluator.query_date_time, "Reset query timestamp", "A new query retained the previous timestamp");
+}
+
+//********************************************************************************************************************
+
 static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
    kt::Log log("XQueryTests");
@@ -975,6 +1009,7 @@ static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
       test_parser_operator_cache_population();
       test_parser_map_array_lookup_nodes();
       test_prolog_api();
+      test_query_date_time();
       test_registered_documents();
       test_prolog_in_xpath();
       test_resolve_variable_callback();
