@@ -3883,6 +3883,27 @@ XPathVal XPathEvaluator::handle_binary_comparison(const XPathNode *Node, const X
    auto right_value = evaluate_expression(Right, CurrentPrefix);
    if (expression_unsupported) return XPathVal();
 
+   if ((left_value.Type IS XPVT::DateTime) and (right_value.Type IS XPVT::DateTime)) {
+      if (auto order = compare_xs_datetimes(left_value.StringValue, right_value.StringValue,
+         current_date_time().timezone_offset_minutes)) {
+         switch (OpKind) {
+            case BinaryOperationKind::GENERAL_EQ:
+            case BinaryOperationKind::VALUE_EQ: return XPathVal(*order IS 0);
+            case BinaryOperationKind::GENERAL_NE:
+            case BinaryOperationKind::VALUE_NE: return XPathVal(*order != 0);
+            case BinaryOperationKind::GENERAL_LT:
+            case BinaryOperationKind::VALUE_LT: return XPathVal(*order < 0);
+            case BinaryOperationKind::GENERAL_LE:
+            case BinaryOperationKind::VALUE_LE: return XPathVal(*order <= 0);
+            case BinaryOperationKind::GENERAL_GT:
+            case BinaryOperationKind::VALUE_GT: return XPathVal(*order > 0);
+            case BinaryOperationKind::GENERAL_GE:
+            case BinaryOperationKind::VALUE_GE: return XPathVal(*order >= 0);
+            default: break;
+         }
+      }
+   }
+
    switch (OpKind) {
       case BinaryOperationKind::GENERAL_EQ: {
          bool equals = compare_xpath_values(left_value, right_value);
