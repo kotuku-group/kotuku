@@ -321,6 +321,7 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
       <type>DOUBLE</type>
       <description>
 <p>The default is 1.  Inferred maps use the scale and kernel units of the lighting effect.</p>
+<p>A normal derived from an explicitly bound bump map uses the slope features (<code>DEQUANTISE</code>, <code>DEQUANTISE_WIDE</code>, <code>SHARPEN</code> and <code>DETAIL</code>) of the first LightingFX whose input is the same bump map, so that the exported normals match the document's own shading.  Without such an effect, the LightingFX defaults apply.</p>
       </description>
     </field>
 

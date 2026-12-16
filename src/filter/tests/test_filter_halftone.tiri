@@ -302,7 +302,8 @@ end
          local mixtures = 0
          for y in {clip.top to clip.bottom} do
             for x in {clip.left to clip.right} do
-               local p = mGfx.ReadRGBPixel(full, x, y)
+               -- ReadRGBPixel() reuses its result, and packed() below reads pixels too.
+               local p = struct.toTable(mGfx.ReadRGBPixel(full, x, y))
                assert(p.alpha is math.floor(opacity * 255 + 0.5) and p.green is 0,
                   f'Lattice {lattice} at ({x}, {y}) and opacity {opacity} gave {p.red},{p.green},{p.blue},{p.alpha}')
                assert(packed(full, x, y) is packed(partial, x, y), 'Clipped partition matches a full redraw')

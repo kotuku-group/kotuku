@@ -193,7 +193,8 @@ end
    drawScene(scene2, bmp_box)
 
    for _, pt in { { 25, 10 }, { 75, 10 }, { 75, 40 } } do
-      a = readPixel(bmp_user, pt[0], pt[1])
+      -- ReadRGBPixel() reuses its result, so copy the first pixel before reading the second.
+      a = struct.toTable(readPixel(bmp_user, pt[0], pt[1]))
       b = readPixel(bmp_box, pt[0], pt[1])
       assert((a.red is b.red) and (a.green is b.green) and (a.blue is b.blue),
          f'Pixel at {pt[0]},{pt[1]} should match between user-space and bounding-box tile units')

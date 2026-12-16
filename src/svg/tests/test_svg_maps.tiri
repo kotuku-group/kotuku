@@ -479,6 +479,52 @@ function writeMaterial()
       '<feFlood flood-color="white" flood-opacity="0.4" result="height"/>' .. FINAL) .. '</svg>')
 end
 
+-- Explicit maps derive their normals with the slope features of the lighting effect that reads the same bump map,
+-- so the export matches the inferred normal map.  Without such an effect, the default features apply.  The maps are
+-- read through feImage, as a client that relights the material would.
+
+@Test function ExplicitNormalsFollowLightingFeatures()
+   local function material(Name:str, Maps:str, Input:str):str
+      local light = f'<xvg:feLighting in="{Input}" in2="paint" surfaceScale="24" features="none"/>'
+      writeFile(f'temp:svg_maps_features_{Name}.svg', ROOT .. surface('f', Maps ..
+         '<feFlood flood-color="white" result="paint"/>' ..
+         '<feTurbulence baseFrequency="0.6" numOctaves="2" xvg:outputMode="height" result="height"/>' ..
+         '<feTurbulence baseFrequency="0.4" seed="7" xvg:outputMode="height" result="other"/>' .. light) ..
+         '</svg>')
+      local path = f'temp:svg_maps_features_host_{Name}.svg'
+      writeFile(path, host(f'href="svg_maps_features_{Name}.svg" xvg:map="normal"'))
+      return path
+   end
+
+   local function normals(Path:str):obj
+      local svg <close> = obj<SVG> { path=Path }
+      local bitmap = obj<Bitmap> { width=16, height=16, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL }
+      check svg.mtRender(bitmap, 0, 0, 16, 16)
+      return bitmap
+   end
+
+   local function differences(A:obj, B:obj):num
+      local count = 0
+      for y in {0 to 16} do
+         for x in {0 to 16} do
+            -- ReadRGBPixel() reuses its result, so copy the first pixel before reading the second.
+            local p = mGfx.ReadRGBPixel(A, x, y)
+            local red, green, blue = p.red, p.green, p.blue
+            local q = mGfx.ReadRGBPixel(B, x, y)
+            if red != q.red or green != q.green or blue != q.blue then count += 1 end
+         end
+      end
+      return count
+   end
+
+   local maps = '<xvg:maps diffuse="paint" bump="height" normalScale="24"/>'
+   local inferred <close> = normals(material('inferred', '', 'height'))
+   local explicit <close> = normals(material('explicit', maps, 'height'))
+   local unrelated <close> = normals(material('unrelated', maps, 'other'))
+   assert(differences(inferred, explicit) is 0, 'Explicit normals must use the features of the matching light')
+   assert(differences(inferred, unrelated) > 0, 'Without a matching light, the default features must apply')
+end
+
 @Test function FeImageSelectsMaterialMaps()
    writeMaterial()
 

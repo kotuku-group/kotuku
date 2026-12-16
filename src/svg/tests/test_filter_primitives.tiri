@@ -6995,8 +6995,9 @@ end
 @Test global function MotionBlurRendersAndRoundTrips()
    local horizontal <close> = percentileDocument('<xvg:feMotionBlur in="SourceGraphic" length="16" kernel="box"/>')
    local bmp <close> = draw(horizontal, 64)
-   local side = mGfx.ReadRGBPixel(bmp, 12, 32)
-   assert((side.alpha > 0) and (side.alpha < 128), f'The left edge must be streaked outwards, alpha {side.alpha}')
+   -- ReadRGBPixel() reuses its result, so keep the alpha value for the later comparison.
+   local side = mGfx.ReadRGBPixel(bmp, 12, 32).alpha
+   assert((side > 0) and (side < 128), f'The left edge must be streaked outwards, alpha {side}')
    assert(mGfx.ReadRGBPixel(bmp, 32, 12).alpha is 0, 'A horizontal blur must not spread vertically')
    assert(percentilePixel(horizontal, 32, 32) is '0,255,0,255', 'The centre of the square must remain opaque lime')
 
@@ -7004,7 +7005,7 @@ end
       'angle="90"/>')
    assert(percentilePixel(vertical, 12, 32) is '0,0,0,0', 'A vertical blur must not spread horizontally')
    local above = mGfx.ReadRGBPixel(draw(vertical, 64), 32, 12)
-   assert(above.alpha is side.alpha, f'The vertical streak must match the horizontal one ({above.alpha})')
+   assert(above.alpha is side, f'The vertical streak must match the horizontal one ({above.alpha} vs {side})')
 
    local opposite <close> = percentileDocument('<xvg:feMotionBlur in="SourceGraphic" length="16" kernel="box" ' ..
       'angle="270"/>')

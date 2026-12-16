@@ -1260,6 +1260,10 @@ NormalScale: Height scale for normals derived from an explicitly bound bump map.
 
 The default is 1.  Inferred maps use the scale and kernel units of the lighting effect.
 
+A normal derived from an explicitly bound bump map uses the slope features (`DEQUANTISE`, `DEQUANTISE_WIDE`, `SHARPEN`
+and `DETAIL`) of the first LightingFX whose input is the same bump map, so that the exported normals match the
+document's own shading.  Without such an effect, the LightingFX defaults apply.
+
 *********************************************************************************************************************/
 
 static ERR VECTORFILTER_GET_NormalScale(extVectorFilter *Self, double &Value)
