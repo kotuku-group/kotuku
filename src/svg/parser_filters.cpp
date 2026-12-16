@@ -5807,6 +5807,8 @@ ERR svgState::parse_fe_image(objVectorFilter *Filter, XTag &Tag) noexcept
    SetOwner(fx, Filter);
 
    bool image_required = false;
+   bool quiet_failure = false; // xvg:map ends with 'none', so a missing map is accepted without a warning
+   std::vector<VFM> maps;      // Surface maps to try in order of preference
    std::string result_name;
 
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
@@ -5845,8 +5847,19 @@ ERR svgState::parse_fe_image(objVectorFilter *Filter, XTag &Tag) noexcept
                else log.warning("Invalid heightChannel '%s' on %s.", val.c_str(), Tag.name());
             }
             else if (local IS "map") {
-               if (const auto map = read_surface_map(val); map) fx->setSurfaceMap(*map);
-               else log.warning("Invalid map '%s' on %s.", val.c_str(), Tag.name());
+               maps.clear();
+               quiet_failure = false;
+               std::string_view list(val);
+               while (not list.empty()) {
+                  const auto start = list.find_first_not_of(" \t\r\n,");
+                  if (start IS std::string_view::npos) break;
+                  list.remove_prefix(start);
+                  const auto token = list.substr(0, list.find_first_of(" \t\r\n,"));
+                  list.remove_prefix(token.size());
+                  if (iequals(token, "none")) quiet_failure = true;
+                  else if (const auto map = read_surface_map(token); map) maps.push_back(*map);
+                  else log.warning("Invalid map '%.*s' on %s.", int(token.size()), token.data(), Tag.name());
+               }
             }
             break;
          }
@@ -5863,18 +5876,37 @@ ERR svgState::parse_fe_image(objVectorFilter *Filter, XTag &Tag) noexcept
       std::string path;
       if (not filter_volume_prefix(reference)) path = folder(Self);
       path += reference;
-      error = fx->setPath(path);
-      if (error != ERR::Okay) {
-#ifndef DEBUG
-         kt::LogLevel level(-1); // Undo parse_svg()'s noise reduction, so that a missing source is visible
-#endif
-         log.warning("Unable to load feImage source '%.*s' at line %d: %s", int(reference.size()), reference.data(),
-            Tag.LineNo, GetErrorMsg(error));
+
+      // Try each map in order of preference.  A source that cannot be loaded leaves the primitive in place with
+      // transparent output, as SVG specifies, unless externalResourcesRequired is set.
+
+      if (maps.empty()) maps.push_back(VFM::FINAL);
+      ERR load_error = ERR::Okay;
+      for (auto map : maps) {
+         if (load_error = fx->setSurfaceMap(map); load_error != ERR::Okay) continue;
+         if (load_error = fx->setPath(path); load_error IS ERR::Okay) break;
       }
-      else {
+
+      if (load_error != ERR::Okay) {
+         fx->setSurfaceMap(maps.front()); // Retained for SVG export
+         if (image_required) error = load_error;
+         if ((not quiet_failure) or image_required) {
+#ifndef DEBUG
+            kt::LogLevel level(-1); // Undo parse_svg()'s noise reduction, so that a missing source is visible
+#endif
+            log.warning("Unable to load feImage source '%.*s' at line %d: %s", int(reference.size()),
+               reference.data(), Tag.LineNo, GetErrorMsg(load_error));
+         }
+      }
+
+      if (error IS ERR::Okay) {
          const auto field = FindField(fx, kt::fieldhash("ImageHref"), nullptr);
          error = field ? fx->set(field, reference) : ERR::UnsupportedField;
       }
+   }
+   else if ((error IS ERR::Okay) and (not maps.empty())) {
+      // The client can assign Path after initialisation.
+      error = fx->setSurfaceMap(maps.front());
    }
 
    parse_filter_resampling(Self, Tag, fx);

@@ -107,6 +107,8 @@ static ERR load_filter_svg(std::string_view Path, VFM Map, image_file &File)
 
    if (Map != VFM::FINAL) {
       if (auto error = svg->setOutputMode(SVGM(Map)); error != ERR::Okay) {
+         // The SVG parser reports unavailable maps after trying the entire preference list.
+         if (error IS ERR::NoSupport) return fail(error);
          log.warning("Surface map $%.2x is not available from '%.*s': %s", int(Map), int(Path.size()), Path.data(),
             GetErrorMsg(error));
          return fail(error);
@@ -137,6 +139,10 @@ static ERR load_filter_svg(std::string_view Path, VFM Map, image_file &File)
 
    // BMF::CLEAR uses an opaque background.  Leave unpainted SVG pixels transparent.
    gfx::DrawRectangle(bitmap, 0, 0, pixel_width, pixel_height, 0, BAF::FILL);
+
+   // This private scene supplies an intermediate normal map.  Only the host exports it in the application convention.
+   if (Map IS VFM::NORMAL) ((extVectorScene *)svg->Scene)->InternalNormalMap = true;
+
    if (auto error = svg->render(bitmap, 0, 0, pixel_width, pixel_height); error != ERR::Okay) {
       return fail(log.warning(error));
    }
