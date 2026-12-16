@@ -132,24 +132,26 @@ void anim_transform::perform()
          case AT::ROTATE: {
             ROTATE r_from, r_to;
             if (not values.empty()) {
-               int i;
-               if (calc_mode IS CMODE::PACED) {
-                  // The get_total_dist() call will calculate the distance between angles as it operates on the first
-                  // value of paired coordinates.
-                  const auto dist_pos = seek * get_total_dist();
-                  for (i=0; (i < std::ssize(distances)-1) and (distances[i+1] < dist_pos); i++);
-                  seek_to = interval_seek(dist_pos, distances[i], distances[i+1]);
-                  // keyTiming is not permitted in PACED mode.
+               const auto count = values.size();
+               if ((calc_mode IS CMODE::DISCRETE) or (count IS 1)) {
+                  read_numseq(values[discrete_index(count)], { &r_from.angle, &r_from.cx, &r_from.cy });
+                  r_to = r_from;
                }
                else {
-                  i = int((values.size()-1) * seek);
-                  if (i >= std::ssize(values)-1) i = std::ssize(values) - 2;
+                  size_t i = 0;
+                  if (calc_mode IS CMODE::PACED) {
+                     // The get_total_dist() call will calculate the distance between angles as it operates on the first
+                     // value of paired coordinates.
+                     const auto dist_pos = seek * get_total_dist();
+                     while ((i + 2 < count) and (distances[i+1] < dist_pos)) i++;
+                     seek_to = interval_seek(dist_pos, distances[i], distances[i+1]);
+                     // keyTiming is not permitted in PACED mode.
+                  }
+                  else i = value_interval(count, seek_to);
 
-                  seek_to = mod_seek(seek, values.size());
+                  read_numseq(values[i], { &r_from.angle, &r_from.cx, &r_from.cy });
+                  read_numseq(values[i+1], { &r_to.angle, &r_to.cx, &r_to.cy });
                }
-
-               read_numseq(values[i], { &r_from.angle, &r_from.cx, &r_from.cy });
-               read_numseq(values[i+1], { &r_to.angle, &r_to.cx, &r_to.cy } );
             }
             else if (not from.empty()) {
                read_numseq(from, { &r_from.angle, &r_from.cx, &r_from.cy });
@@ -171,18 +173,20 @@ void anim_transform::perform()
             }
             else break;
 
-            const auto r_offset = r_to;
+            if (values.empty() and (calc_mode IS CMODE::DISCRETE)) seek_to = discrete_index(2);
 
-            if (accumulate) {
-               r_from += r_offset * repeat_index;
-               r_to   += r_offset * repeat_index;
-            }
-
-            const ROTATE r_new = {
+            ROTATE r_new = {
                r_from.angle + ((r_to.angle - r_from.angle) * seek_to),
                r_from.cx + ((r_to.cx - r_from.cx) * seek_to),
                r_from.cy + ((r_to.cy - r_from.cy) * seek_to)
             };
+
+            if (accumulate and (repeat_index > 0)) {
+               // Each completed iteration adds its final angle about the sampled pivot.
+               double final_angle = r_to.angle;
+               if (not values.empty()) read_numseq(values.back(), { &final_angle });
+               r_new.angle += final_angle * repeat_index;
+            }
 
             vec::Rotate(&matrix, r_new.angle, r_new.cx, r_new.cy);
             break;
