@@ -221,21 +221,30 @@ class extTurbulenceFX : public extFilterEffect {
          if (by1 >= WrapY) by1 -= StitchHeight;
       }
 
+      const auto corners = corner_hashes<Periodic>(bx0, bx1, by0, by1, Period);
+      return { corners[0], corners[1], corners[2], corners[3], rx0, rx1, ry0, ry1, s_curve(rx0), s_curve(ry0) };
+   }
+
+   // Hashes the corners of a lattice cell, given as the lattice columns BX0 and BX1 and rows BY0 and BY1 with PerlinN
+   // added, in the order (0, 0), (1, 0), (0, 1), (1, 1).  The SIMD kernels share it with lattice_cell().
+
+   template <bool Periodic = false>
+   std::array<int, 4> corner_hashes(int BX0, int BX1, int BY0, int BY1, const periodic_lattice &Period) const {
       if constexpr (Periodic) {
          // PerlinN is a multiple of BSIZE, so removing it does not change the masked index.
          if (Period.Kind IS periodic_lattice::kind::AXIS) {
             if (Period.H11 > 0) {
-               bx0 = floor_mod(bx0 - PerlinN, int(Period.H11));
-               bx1 = floor_mod(bx1 - PerlinN, int(Period.H11));
+               BX0 = floor_mod(BX0 - PerlinN, int(Period.H11));
+               BX1 = floor_mod(BX1 - PerlinN, int(Period.H11));
             }
             if (Period.H22 > 0) {
-               by0 = floor_mod(by0 - PerlinN, int(Period.H22));
-               by1 = floor_mod(by1 - PerlinN, int(Period.H22));
+               BY0 = floor_mod(BY0 - PerlinN, int(Period.H22));
+               BY1 = floor_mod(BY1 - PerlinN, int(Period.H22));
             }
          }
          else if (Period.Kind != periodic_lattice::kind::NONE) {
             auto hash = [&](int64_t I, int64_t J) { return Lattice[Lattice[I & BM] + (J & BM)]; };
-            const auto [i00, j0] = Period.wrap(bx0 - PerlinN, by0 - PerlinN);
+            const auto [i00, j0] = Period.wrap(BX0 - PerlinN, BY0 - PerlinN);
             int64_t i10, i01, i11, j10, j01, j11;
             if (Period.Kind IS periodic_lattice::kind::TILTED) {
                // Both rows have the same column shift unless the second row crosses an HNF boundary.
@@ -252,23 +261,17 @@ class extTurbulenceFX : public extFilterEffect {
                }
             }
             else {
-               std::tie(i10, j10) = Period.wrap(bx1 - PerlinN, by0 - PerlinN);
-               std::tie(i01, j01) = Period.wrap(bx0 - PerlinN, by1 - PerlinN);
-               std::tie(i11, j11) = Period.wrap(bx1 - PerlinN, by1 - PerlinN);
+               std::tie(i10, j10) = Period.wrap(BX1 - PerlinN, BY0 - PerlinN);
+               std::tie(i01, j01) = Period.wrap(BX0 - PerlinN, BY1 - PerlinN);
+               std::tie(i11, j11) = Period.wrap(BX1 - PerlinN, BY1 - PerlinN);
             }
-            return { hash(i00, j0), hash(i10, j10), hash(i01, j01), hash(i11, j11),
-               rx0, rx1, ry0, ry1, s_curve(rx0), s_curve(ry0) };
+            return { hash(i00, j0), hash(i10, j10), hash(i01, j01), hash(i11, j11) };
          }
       }
 
-      bx0 &= BM;
-      bx1 &= BM;
-      by0 &= BM;
-      by1 &= BM;
-      const int i = Lattice[bx0];
-      const int j = Lattice[bx1];
-      return { Lattice[i + by0], Lattice[j + by0], Lattice[i + by1], Lattice[j + by1],
-         rx0, rx1, ry0, ry1, s_curve(rx0), s_curve(ry0) };
+      const int i = Lattice[BX0 & BM];
+      const int j = Lattice[BX1 & BM];
+      return { Lattice[i + (BY0 & BM)], Lattice[j + (BY0 & BM)], Lattice[i + (BY1 & BM)], Lattice[j + (BY1 & BM)] };
    }
 
    template <bool Periodic = false>
@@ -731,6 +734,147 @@ KOTUKU_TARGET_AVX2 static void noise_four(const extTurbulenceFX *Self, const dou
    _mm256_storeu_pd(Total, total);
 }
 
+//********************************************************************************************************************
+// The interpolation weight of s_curve(), in the same order of operations.
+
+KOTUKU_TARGET_AVX2 static inline __m256d noise_s_curve(__m256d T)
+{
+   return _mm256_mul_pd(_mm256_mul_pd(T, T), _mm256_sub_pd(_mm256_set1_pd(3), _mm256_mul_pd(_mm256_set1_pd(2), T)));
+}
+
+//********************************************************************************************************************
+// As noise_dot(), for one hashed corner per lane.
+
+KOTUKU_TARGET_AVX2 static inline __m256d noise_corner_dot(const extTurbulenceFX *Self, const int *Corners,
+   __m256d X, __m256d Y)
+{
+   const auto gradient = Self->Gradient[3];
+   const auto a = _mm_loadu_pd(gradient[Corners[0]]);
+   const auto b = _mm_loadu_pd(gradient[Corners[1]]);
+   const auto c = _mm_loadu_pd(gradient[Corners[2]]);
+   const auto d = _mm_loadu_pd(gradient[Corners[3]]);
+   const auto ac = _mm256_set_m128d(c, a), bd = _mm256_set_m128d(d, b);
+   return _mm256_add_pd(_mm256_mul_pd(X, _mm256_unpacklo_pd(ac, bd)), _mm256_mul_pd(Y, _mm256_unpackhi_pd(ac, bd)));
+}
+
+//********************************************************************************************************************
+// The floored remainder of integer-valued A and positive B.  The quotient is exact while |A| < 2^53, because a
+// non-integer A / B lies at least 1 / B from an integer and the rounding error is smaller.
+
+KOTUKU_TARGET_AVX2 static inline __m256d noise_floor_mod(__m256d A, __m256d B)
+{
+   return _mm256_sub_pd(A, _mm256_mul_pd(_mm256_floor_pd(_mm256_div_pd(A, B)), B));
+}
+
+// Tilted lattices up to this modulus are wrapped in doubles: their products stay below 2^52.
+
+constexpr int64_t SIMD_TILTED_MODULUS = int64_t(1) << 26;
+
+//********************************************************************************************************************
+// Hashes the cell corners of four lanes on a tilted lattice, as corner_hashes() does.  Column and Row are the floored
+// lattice coordinates with PerlinN added.  The divisions of periodic_lattice::wrap() run on all lanes together.
+
+KOTUKU_TARGET_AVX2 static void tilted_corner_hashes(const extTurbulenceFX *Self, __m256d Column, __m256d Row,
+   const periodic_lattice &Period, int Corners[4][4])
+{
+   const auto perlin = _mm256_set1_pd(PerlinN);
+   const auto h11 = _mm256_set1_pd(double(Period.H11));
+   const auto h22 = _mm256_set1_pd(double(Period.H22));
+   const auto i = _mm256_sub_pd(Column, perlin), j = _mm256_sub_pd(Row, perlin);
+   const auto q = _mm256_floor_pd(_mm256_div_pd(j, h22));
+   const auto shift = noise_floor_mod(_mm256_mul_pd(noise_floor_mod(q, h11), _mm256_set1_pd(double(Period.H12))),
+      h11);
+   auto start = _mm256_sub_pd(noise_floor_mod(i, h11), shift);
+   start = _mm256_add_pd(start, _mm256_and_pd(_mm256_cmp_pd(start, _mm256_setzero_pd(), _CMP_LT_OQ), h11));
+
+   int columns[4], rows[4];
+   _mm_storeu_si128((__m128i *)columns, _mm256_cvttpd_epi32(start));
+   _mm_storeu_si128((__m128i *)rows, _mm256_cvttpd_epi32(_mm256_sub_pd(j, _mm256_mul_pd(q, h22))));
+
+   // Both rows have the same column shift unless the second row crosses an HNF boundary.
+
+   const int width = int(Period.H11), height = int(Period.H22), skew = int(Period.H12);
+   const auto lattice = Self->Lattice;
+   for (int lane = 0; lane < 4; lane++) {
+      const int i00 = columns[lane], j0 = rows[lane];
+      const int i10 = (i00 + 1 < width) ? i00 + 1 : 0;
+      int i01 = i00, i11 = i10, j1 = j0 + 1;
+      if (j1 IS height) {
+         j1 = 0;
+         i01 -= skew;
+         if (i01 < 0) i01 += width;
+         i11 = (i01 + 1 < width) ? i01 + 1 : 0;
+      }
+      Corners[0][lane] = lattice[lattice[i00 & BM] + (j0 & BM)];
+      Corners[1][lane] = lattice[lattice[i10 & BM] + (j0 & BM)];
+      Corners[2][lane] = lattice[lattice[i01 & BM] + (j1 & BM)];
+      Corners[3][lane] = lattice[lattice[i11 & BM] + (j1 & BM)];
+   }
+}
+
+//********************************************************************************************************************
+// HEIGHT noise for a rotated domain or a periodic stack with a lattice per octave.  Each lane has its own lattice row,
+// so the corners are hashed per lane by corner_hashes().  The result matches noise_sum() on the alpha lattice.
+// PerOctave may be null, in which case Period is scaled with each octave.
+
+KOTUKU_TARGET_AVX2 static void noise_four_domain(const extTurbulenceFX *Self, const double *X, const double *Y,
+   double FX, double FY, periodic_lattice Period, const extTurbulenceFX::periodic_octave *PerOctave,
+   const double *Persistence, double *Sum, double *Total)
+{
+   const auto one = _mm256_set1_pd(1), perlin = _mm256_set1_pd(PerlinN);
+   const auto lacunarity = _mm256_set1_pd(Self->Lacunarity);
+   const auto persistence = _mm256_loadu_pd(Persistence);
+   const auto x = _mm256_loadu_pd(X), y = _mm256_loadu_pd(Y);
+   auto vx = _mm256_mul_pd(x, _mm256_set1_pd(FX));
+   auto vy = _mm256_mul_pd(y, _mm256_set1_pd(FY));
+   auto ratio = one, sum = _mm256_setzero_pd(), total = sum;
+
+   for (int n = 0; n < Self->Octaves; n++) {
+      if (PerOctave) {
+         const auto &octave = PerOctave[n];
+         vx = _mm256_add_pd(_mm256_mul_pd(_mm256_set1_pd(octave.XX), x), _mm256_mul_pd(_mm256_set1_pd(octave.XY), y));
+         vy = _mm256_add_pd(_mm256_mul_pd(_mm256_set1_pd(octave.YX), x), _mm256_mul_pd(_mm256_set1_pd(octave.YY), y));
+         Period = octave.Period;
+      }
+
+      const auto tx = _mm256_add_pd(vx, perlin), ty = _mm256_add_pd(vy, perlin);
+      const auto base_x = _mm256_floor_pd(tx), base_y = _mm256_floor_pd(ty);
+      const auto rx = _mm256_sub_pd(tx, base_x), ry = _mm256_sub_pd(ty, base_y);
+      const auto rx1 = _mm256_sub_pd(rx, one), ry1 = _mm256_sub_pd(ry, one);
+
+      int corners[4][4];
+      if ((Period.Kind IS periodic_lattice::kind::TILTED) and (Period.max_modulus() < SIMD_TILTED_MODULUS)) {
+         tilted_corner_hashes(Self, base_x, base_y, Period, corners);
+      }
+      else {
+         int columns[4], rows[4];
+         _mm_storeu_si128((__m128i *)columns, _mm256_cvttpd_epi32(base_x));
+         _mm_storeu_si128((__m128i *)rows, _mm256_cvttpd_epi32(base_y));
+         for (int i = 0; i < 4; i++) {
+            const auto hashes = Self->corner_hashes<true>(columns[i], columns[i] + 1, rows[i], rows[i] + 1, Period);
+            for (int c = 0; c < 4; c++) corners[c][i] = hashes[c];
+         }
+      }
+
+      const auto sx = noise_s_curve(rx);
+      const auto top = noise_lerp(noise_corner_dot(Self, corners[0], rx, ry),
+         noise_corner_dot(Self, corners[1], rx1, ry), sx);
+      const auto bottom = noise_lerp(noise_corner_dot(Self, corners[2], rx, ry1),
+         noise_corner_dot(Self, corners[3], rx1, ry1), sx);
+      auto noise = noise_lerp(top, bottom, noise_s_curve(ry));
+      if (Self->Type != TB::NOISE) noise = _mm256_andnot_pd(_mm256_set1_pd(-0.0), noise);
+      if (Self->Type IS TB::BILLOW) noise = _mm256_sub_pd(_mm256_mul_pd(_mm256_set1_pd(2 * NOISE_SCALE), noise), one);
+      sum = _mm256_add_pd(sum, _mm256_mul_pd(noise, ratio));
+      total = _mm256_add_pd(total, ratio);
+      ratio = _mm256_mul_pd(ratio, persistence);
+      vx = _mm256_mul_pd(vx, lacunarity);
+      vy = _mm256_mul_pd(vy, lacunarity);
+      if ((not PerOctave) and (n + 1 < Self->Octaves)) Period = Period.scaled(int(Self->Lacunarity));
+   }
+   _mm256_storeu_pd(Sum, sum);
+   _mm256_storeu_pd(Total, total);
+}
+
 #endif
 
 /*********************************************************************************************************************
@@ -1023,10 +1167,16 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    if (not box.valid()) return ERR::Okay;
 
 #ifdef KOTUKU_AVX2
-   const bool vectorise = scalar and aligned and (angle IS 0) and (not animated) and (not blend) and
-      (not Self->Stitch) and (not octave_curve.Program) and (not lacunarity_map.Bound) and (not phase_map.Bound) and
-      per_octave.empty() and ((Self->Type IS TB::NOISE) or (Self->Type IS TB::BILLOW) or
-      (Self->Type IS TB::TURBULENCE)) and simd_has_avx2() and filter_simd_lerp_available();
+   // Axis-aligned noise shares each lattice row across four pixels.  A rotated domain or a lattice per octave is
+   // vectorised with a row per lane.
+
+   const bool simd = scalar and aligned and (not animated) and (not blend) and (not Self->Stitch) and
+      (not octave_curve.Program) and (not lacunarity_map.Bound) and (not phase_map.Bound) and
+      ((Self->Type IS TB::NOISE) or (Self->Type IS TB::BILLOW) or (Self->Type IS TB::TURBULENCE)) and
+      simd_has_avx2() and filter_simd_lerp_available();
+   const bool vectorise = simd and (angle IS 0) and per_octave.empty();
+   const bool vectorise_domain = simd and (not vectorise);
+   const auto domain_period = wrapped ? period : periodic_lattice { };
 #endif
 
    auto draw_rows = [&]<bool Shaped>(int Start, int End) {
@@ -1036,16 +1186,32 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
             const double row_y = filter_pixel_centre(y) * sampling.sy + sampling.ty;
             int x = box.left;
 #ifdef KOTUKU_AVX2
-            if (vectorise) {
+            if (vectorise or vectorise_domain) {
                auto row = heights + std::ptrdiff_t(y) * (layout.Stride / sizeof(float));
                for (; x + 4 <= box.right; x += 4) {
-                  double px[4], persistence[4], sum[4], total[4];
+                  double px[4], py[4], persistence[4], sum[4], total[4];
                   for (int i = 0; i < 4; i++) {
-                     px[i] = filter_pixel_centre(x + i) * sampling.sx + sampling.tx - domain_x;
                      persistence[i] = persistence_map.Bound ?
                         std::clamp(persistence_map.sample_pixel(origin_px + x + i, sy), 0.0, 1.0) : Self->Persistence;
                   }
-                  noise_four(Self, px, row_y - domain_y, fx, fy, period, persistence, sum, total);
+
+                  if (vectorise) {
+                     for (int i = 0; i < 4; i++) {
+                        px[i] = filter_pixel_centre(x + i) * sampling.sx + sampling.tx - domain_x;
+                     }
+                     noise_four(Self, px, row_y - domain_y, fx, fy, period, persistence, sum, total);
+                  }
+                  else {
+                     // The same domain transform as the scalar path below.
+                     for (int i = 0; i < 4; i++) {
+                        px[i] = filter_pixel_centre(x + i) * sampling.sx + sampling.tx;
+                        py[i] = row_y;
+                        if (has_domain) domain.transform(&px[i], &py[i]);
+                     }
+                     noise_four_domain(Self, px, py, fx, fy, domain_period, octave_lattices, persistence, sum,
+                        total);
+                  }
+
                   for (int i = 0; i < 4; i++) {
                      auto pixel_mapping = mapping;
                      if (Self->Normalise) pixel_mapping.Total = total[i];
