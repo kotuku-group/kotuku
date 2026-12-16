@@ -271,7 +271,9 @@ static void path_monitor(HOSTHANDLE Handle, extFile *File)
             if (event_path.find('\\') != std::string_view::npos) continue;
          }
 
-         if ((!File->isFolder) and (!iequals(event_path, watched_filename(File)))) continue;
+         // A status of zero has no path and reports that changes were lost, which may include the watched file.
+
+         if ((!File->isFolder) and (status) and (!iequals(event_path, watched_filename(File)))) continue;
 
          if (File->prvWatch->Routine.isC()) {
             kt::SwitchContext context(File->prvWatch->Routine.Context);
