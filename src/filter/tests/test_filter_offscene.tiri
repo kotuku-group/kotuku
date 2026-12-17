@@ -64,6 +64,33 @@ function isNaN(Value:num):bool
    return Value != Value
 end
 
+@Test function PrecisionRespectsCompliance()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   assert(filter.precision is VFP_SDR, 'SDR must be the default')
+   filter.new('FloodFX', { colour='#4080ff' })
+   local samples = floats(WIDTH * HEIGHT * 4)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, samples)
+   local original = samples.clone()
+   filter.precision = VFP_HDR
+   assert(filter.precision is VFP_HDR, 'Precision must be writable')
+   for mode in values(array<int> { VSC_SVG1, VSC_SVG2 }) do
+      scene.compliance = mode
+      assert(filter.mtEvaluate(WIDTH, HEIGHT, nil, samples) is ERR_NoSupport, 'Strict SVG must reject HDR')
+   end
+   scene.compliance = VSC_NONE
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, samples)
+   assert(math.abs(samples[0] - 0.05126946) < 0.000001 and math.abs(samples[1] - 0.21586050) < 0.000001 and
+      samples[2] is 1 and samples[3] is 1, 'An HDR flood decodes the authored sRGB colour to linear RGB')
+   filter.new('MorphologyFX', { radiusX=1, radiusY=1, operator=MOP_DILATE })
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, samples)
+   assert(samples is original, 'A legacy effect retains its sRGB byte output')
+   filter.precision = VFP_SDR
+   scene.compliance = VSC_SVG2
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, samples)
+   assert(samples is original, 'Returning to SDR must restore strict rendering')
+end
+
 @Test function ResolutionFieldsValidateAndRespectCompliance()
    local scene <close> = makeScene()
    local filter = makeFilter(scene)

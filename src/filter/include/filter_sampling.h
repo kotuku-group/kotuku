@@ -346,7 +346,45 @@ struct filter_rgba_sampler {
 };
 
 //********************************************************************************************************************
-// Samples SCALAR_F32 or VECTOR_F32 rows with FEM addressing.  A tap is invalid if it falls outside of the valid
+// Uncovered pixels have no hidden colour.  Keep finite RGB, including negative and above-white values.
+
+inline float finite_hdr(float Value)
+{
+   return std::isfinite(Value) ? Value : 0.0f;
+}
+
+inline void write_hdr_pixel(float *Pixel, float Red, float Green, float Blue, float Alpha)
+{
+   const float alpha = std::clamp(finite_hdr(Alpha), 0.0f, 1.0f);
+   Pixel[0] = alpha > 0 ? finite_hdr(Red) : 0.0f;
+   Pixel[1] = alpha > 0 ? finite_hdr(Green) : 0.0f;
+   Pixel[2] = alpha > 0 ? finite_hdr(Blue) : 0.0f;
+   Pixel[3] = alpha;
+}
+
+// Filter straight linear colour in premultiplied form.  Missing taps contribute transparent black.
+// Normalise coverage by the complete footprint and RGB by the covered weight.
+
+struct filter_hdr_sum {
+   double Red = 0, Green = 0, Blue = 0, Alpha = 0;
+
+   void add(const float *Pixel, double Weight) {
+      if (not Pixel) return;
+      const double w = Weight * Pixel[3];
+      Red += w * Pixel[0];
+      Green += w * Pixel[1];
+      Blue += w * Pixel[2];
+      Alpha += w;
+   }
+
+   void store(float *Output, double Gain = 1) const {
+      const double scale = (Alpha > 0) ? 1.0 / Alpha : 0.0;
+      write_hdr_pixel(Output, float(Red * scale), float(Green * scale), float(Blue * scale), float(Alpha * Gain));
+   }
+};
+
+//********************************************************************************************************************
+// Samples float rows with FEM addressing.  For numerical fields a tap is invalid if it falls outside of the valid
 // region after edge addressing, or if any of its components is not finite.  Bilinear sampling excludes invalid taps
 // and renormalises the weights of the remaining taps.  Taps with zero weight are never read, so a sample at a pixel
 // centre returns that pixel exactly whatever its neighbours hold.  Negative zero is returned as positive zero.
@@ -354,7 +392,7 @@ struct filter_rgba_sampler {
 struct filter_float_sampler {
    const uint8_t *Data; // First byte of row zero
    int Stride;          // Row stride in bytes
-   int Components;      // Floats per pixel: 1 for SCALAR_F32 and 2 for VECTOR_F32
+   int Components;      // Floats per pixel: scalar (1), vector (2) or straight linear colour (4)
    // Half-open valid pixel indices, relative to Data.
    int Left, Top, Right, Bottom;
 
@@ -375,6 +413,7 @@ struct filter_float_sampler {
 
    template<FEM Edge, int Channels>
    bool bilinear(float *Output, double X, double Y) const {
+      if constexpr (Channels IS 4) return sample<filter_interpolation::BILINEAR>(Output, X, Y, Edge);
       if (not filter_addressable(X, Y)) {
          std::fill_n(Output, Channels, std::numeric_limits<float>::quiet_NaN());
          return false;
@@ -454,7 +493,7 @@ struct filter_float_sampler {
          }
       }
 
-      std::fill_n(Output, Components, std::numeric_limits<float>::quiet_NaN());
+      std::fill_n(Output, Components, Components IS 4 ? 0.0f : std::numeric_limits<float>::quiet_NaN());
       return false;
    }
 
@@ -462,7 +501,7 @@ struct filter_float_sampler {
 
    bool sample(float *Output, double X, double Y, const filter_tap_resolver &Resolver, bool Nearest) const {
       if (not filter_addressable(X, Y)) {
-         std::fill_n(Output, Components, std::numeric_limits<float>::quiet_NaN());
+         std::fill_n(Output, Components, Components IS 4 ? 0.0f : std::numeric_limits<float>::quiet_NaN());
          return false;
       }
 
@@ -483,6 +522,12 @@ struct filter_float_sampler {
    // remaining taps are renormalised.  Returns false and writes NaN to every component if no valid tap contributes.
 
    bool blend(float *Output, const float *const Taps[4], const double Weights[4]) const {
+      if (Components IS 4) {
+         filter_hdr_sum sum;
+         for (int i=0; i < 4; ++i) sum.add(Taps[i], Weights[i]);
+         sum.store(Output);
+         return true;
+      }
       double total = 0, sum[2] = { 0, 0 };
       for (int i = 0; i < 4; i++) {
          if ((not Taps[i]) or (not (Weights[i] > 0))) continue;
@@ -495,7 +540,7 @@ struct filter_float_sampler {
          return true;
       }
 
-      std::fill_n(Output, Components, std::numeric_limits<float>::quiet_NaN());
+      std::fill_n(Output, Components, Components IS 4 ? 0.0f : std::numeric_limits<float>::quiet_NaN());
       return false;
    }
 };

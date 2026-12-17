@@ -86,7 +86,9 @@ static ERR plan_feedback_captures(filter_plan &Plan, const filter_positions &Pos
          source = &Plan.Steps[position->second];
       }
 
-      if ((source->Format != step.Format) or (source->Scale != step.Scale) or
+      const bool shim = is_colour_format(source->Format) and is_colour_format(step.Format) and
+         (not source->Operation.NormalMap) and (not step.Operation.NormalMap);
+      if (((source->Format != step.Format) and (not shim)) or (source->Scale != step.Scale) or
           ((source IS Plan.Final) and (source->Scale != 1.0))) {
          log.warning("%s #%d FeedbackSource: effect #%d does not match the format and resolution of the frame.",
             effect->className(), effect->UID, source->Effect->UID);
@@ -290,7 +292,8 @@ static ERR prepare_map_terminal(extVectorFilter *Filter, filter_plan &Plan, filt
    };
 
    if ((mode IS VFM::DIFFUSE) or ((mode IS VFM::NORMAL) and (not map.Derived))) {
-      if (source->Format != filter_surface_format::RGBA8) return ERR::NoSupport;
+      if (not is_colour_format(source->Format)) return ERR::NoSupport;
+      if ((mode IS VFM::NORMAL) and (source->Format != filter_surface_format::RGBA8)) return ERR::NoSupport;
       Plan.CacheNativeFinal = true;
       if (mode IS VFM::NORMAL) {
          const bool stored_up = Maps.NormalConvention IS NMC::Y_UP;
@@ -334,6 +337,11 @@ static ERR prepare_map_terminal(extVectorFilter *Filter, filter_plan &Plan, filt
 ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_output_format Output)
 {
    kt::Log log(__FUNCTION__);
+
+   if ((Filter->Precision IS VFP::HDR) and Filter->Scene and (Filter->Scene->Compliance != VSC::NONE)) {
+      log.warning("HDR filter precision requires scene Compliance NONE.");
+      return ERR::NoSupport;
+   }
 
    const auto &effects = Filter->Effects;
    if (effects.size() > MAX_FILTER_EFFECTS) return log.warning(ERR::ArrayFull);
@@ -393,7 +401,9 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
          if (effect->SourceType IS VSF::REFERENCE) {
             if (auto producer = positions.find(effect->Input); (producer != positions.end()) and
                 (producer->second < i)) {
-               input_format = Plan.Steps[producer->second].Format;
+               const auto &input = Plan.Steps[producer->second];
+               input_format = input.Format;
+               if (operation.PropagatesNormalMap and input.Operation.NormalMap) operation.NormalMap = true;
             }
          }
 
@@ -402,6 +412,12 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
             format = input_format;
             operation.Primary = filter_input_kind_of(format);
          }
+      }
+
+      // Format-preserving legacy effects receive a byte image at the boundary.  Normal maps store signed data.
+      if (is_colour_format(format) and (not operation.ExplicitColourFormat)) {
+         const bool hdr = (Filter->Precision IS VFP::HDR) and operation.SupportsHDR and (not operation.NormalMap);
+         format = hdr ? filter_surface_format::RGBA_F32 : filter_surface_format::RGBA8;
       }
 
       Plan.Steps.push_back({ .Effect = effect, .Operation = operation, .Inputs = {}, .Format = format,
@@ -431,8 +447,10 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
       // Effects without an SVG equivalent are rejected by strict scenes.
 
       const auto class_id = effect->classID();
-      if (((class_id IS CLASSID::FEEDBACKFX) or (class_id IS CLASSID::ISOLINEFX) or
-           (class_id IS CLASSID::GRADEFX) or (class_id IS CLASSID::SLOPEBLURFX)) and Filter->Scene and
+      if (((format IS filter_surface_format::RGBA_F32) or (class_id IS CLASSID::FEEDBACKFX) or
+           (class_id IS CLASSID::ISOLINEFX) or
+           (class_id IS CLASSID::GRADEFX) or (class_id IS CLASSID::TONEMAPFX) or
+           (class_id IS CLASSID::SLOPEBLURFX)) and Filter->Scene and
           (Filter->Scene->Compliance != VSC::NONE)) {
          log.warning("%s #%d requires scene Compliance NONE.", effect->className(), effect->UID);
          return ERR::NoSupport;
@@ -462,9 +480,8 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
          return ERR::NoSupport;
       }
 
-      if ((format != filter_surface_format::RGBA8) and
-          (CheckAction(effect, AC::Draw) != ERR::True)) {
-         log.warning("Numerical filter effect #%d requires a Draw action.", effect->UID);
+      if (is_float_format(format) and (CheckAction(effect, AC::Draw) != ERR::True)) {
+         log.warning("Floating-point filter effect #%d requires a Draw action.", effect->UID);
          return ERR::NoSupport;
       }
 
@@ -516,7 +533,8 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
 
    if (not exporting) {
       const auto format = Plan.Final->Format;
-      if ((Output IS filter_output_format::RGBA8) and (format != filter_surface_format::RGBA8)) return ERR::NoSupport;
+      if (format IS filter_surface_format::RGBA_F32) Plan.CacheNativeFinal = true;
+      if ((Output IS filter_output_format::RGBA8) and (not is_colour_format(format))) return ERR::NoSupport;
       if ((Output IS filter_output_format::SCALAR_F32) and (format != filter_surface_format::SCALAR_F32)) {
          return ERR::NoSupport;
       }

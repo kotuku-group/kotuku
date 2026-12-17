@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1032" height="428" viewBox="0 0 1032 428">
+  <title>Bloom from direct light and a floating-point reflection</title>
+  <defs>
+    <radialGradient id="height" easing="circleIn">
+      <stop stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <circle id="dome" cx="164" cy="152" r="109" fill="url(#height)"/>
+    <radialGradient id="box" cx=".65" cy=".43" r=".45">
+      <stop stop-color="#f9feff"/>
+      <stop offset=".26" stop-color="#44b8ff"/>
+      <stop offset=".5" stop-color="#173990"/>
+      <stop offset="1" stop-color="#030519"/>
+    </radialGradient>
+    <rect id="studio" width="328" height="304" fill="url(#box)"/>
+    <!-- The SDR path clips both the lit reflection and the specular peak. The threshold then leaves no halo.
+         The middle panel retains the two bright sources. The right panel adds a soft halo around both. -->
+    <filter id="f0" filterUnits="userSpaceOnUse" x="0" y="0" width="328" height="304" xvg:precision="sdr">
+      <feImage href="#studio" x="0" y="0" width="328" height="304" result="source"/>
+      <xvg:feMath in="source" operator="multiply" valueB="6" outputMode="image" result="env"/>
+      <feImage href="#dome" x="0" y="0" width="328" height="304" xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="SourceGraphic" matcap="#env" surfaceScale="109" diffuseConstant="0.25"
+        specularConstant="3" specularExponent="44" ambient="#232941" features="none" result="light">
+        <feDistantLight azimuth="225" elevation="28" xvg:colour="#ffae55" xvg:intensity="3"/>
+      </xvg:feLighting>
+      <feComposite in="light" in2="SourceAlpha" operator="in" result="lit"/>
+      <xvg:feMath in="lit" operator="subtract" valueB="1" outputMode="image" result="delta"/>
+      <xvg:feMath in="delta" operator="max" valueB="0" outputMode="image" result="bright"/>
+      <feGaussianBlur in="bright" stdDeviation="14" result="halo"/>
+      <feBlend in="halo" in2="lit" xvg:mode="plus" result="sum"/>
+      <xvg:feToneMap in="sum" operator="aces" exposure="-1"/>
+    </filter>
+    <filter id="f1" filterUnits="userSpaceOnUse" x="0" y="0" width="328" height="304" xvg:precision="hdr">
+      <feImage href="#studio" x="0" y="0" width="328" height="304" result="source"/>
+      <xvg:feMath in="source" operator="multiply" valueB="6" outputMode="image" result="env"/>
+      <feImage href="#dome" x="0" y="0" width="328" height="304" xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="SourceGraphic" matcap="#env" surfaceScale="109" diffuseConstant="0.25"
+        specularConstant="3" specularExponent="44" ambient="#232941" features="none" result="light">
+        <feDistantLight azimuth="225" elevation="28" xvg:colour="#ffae55" xvg:intensity="3"/>
+      </xvg:feLighting>
+      <feComposite in="light" in2="SourceAlpha" operator="in" result="lit"/>
+      <xvg:feToneMap in="lit" operator="aces" exposure="-1"/>
+    </filter>
+    <filter id="f2" filterUnits="userSpaceOnUse" x="0" y="0" width="328" height="304" xvg:precision="hdr">
+      <feImage href="#studio" x="0" y="0" width="328" height="304" result="source"/>
+      <xvg:feMath in="source" operator="multiply" valueB="6" outputMode="image" result="env"/>
+      <feImage href="#dome" x="0" y="0" width="328" height="304" xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="SourceGraphic" matcap="#env" surfaceScale="109" diffuseConstant="0.25"
+        specularConstant="3" specularExponent="44" ambient="#232941" features="none" result="light">
+        <feDistantLight azimuth="225" elevation="28" xvg:colour="#ffae55" xvg:intensity="3"/>
+      </xvg:feLighting>
+      <feComposite in="light" in2="SourceAlpha" operator="in" result="lit"/>
+      <xvg:feMath in="lit" operator="subtract" valueB="1" outputMode="image" result="delta"/>
+      <xvg:feMath in="delta" operator="max" valueB="0" outputMode="image" result="bright"/>
+      <feGaussianBlur in="bright" stdDeviation="14" result="halo"/>
+      <feBlend in="halo" in2="lit" xvg:mode="plus" result="sum"/>
+      <xvg:feToneMap in="sum" operator="aces" exposure="-1"/>
+    </filter>
+  </defs>
+  <rect width="1032" height="428" fill="#101928"/>
+  <g font-family="sans-serif" fill="#eef4ff">
+    <text x="22" y="40" font-size="25" font-weight="bold">Specular bloom</text>
+    <text x="294" y="39" font-size="15" fill="#a9c1dc">3x distant light   /   6x environment   /   ACES at -1 EV</text>
+    <g transform="translate(16 62)">
+      <rect width="328" height="304" fill="#060c17"/>
+      <circle cx="164" cy="152" r="108" fill="#5181c7" filter="url(#f0)"/>
+      <text x="164" y="339" text-anchor="middle" font-size="16">SDR   /   Clipped before bloom</text>
+    </g>
+    <g transform="translate(352 62)">
+      <rect width="328" height="304" fill="#060c17"/>
+      <circle cx="164" cy="152" r="108" fill="#5181c7" filter="url(#f1)"/>
+      <text x="164" y="339" text-anchor="middle" font-size="16">HDR   /   Direct and reflected</text>
+    </g>
+    <g transform="translate(688 62)">
+      <rect width="328" height="304" fill="#060c17"/>
+      <circle cx="164" cy="152" r="108" fill="#5181c7" filter="url(#f2)"/>
+      <text x="164" y="339" text-anchor="middle" font-size="16">HDR   /   Additive bloom</text>
+    </g>
+  </g>
+</svg>

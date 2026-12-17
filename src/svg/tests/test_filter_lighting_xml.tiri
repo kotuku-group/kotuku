@@ -1,0 +1,71 @@
+-- Preserve the native lighting graph and its floating-point samples when rebuilding a filter from EffectXML.
+
+   include 'svg', 'vector', 'filter'
+
+function lightingGraph(Effects:str):<obj, obj>
+   local svg = obj.new('SVG', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" ' ..
+      'xmlns:xvg="http://www.kotuku.dev/xmlns/svg"><filter id="light" filterUnits="userSpaceOnUse" ' ..
+      'x="0" y="0" width="16" height="16" xvg:precision="hdr">' .. Effects .. '</filter></svg>' })
+   local _, filter = check svg.scene.mtFindDef('light')
+   return svg, filter
+end
+
+function radiance(Filter:obj):array<float>
+   local samples = array<float, 1024>
+   check Filter.mtEvaluate(16, 16, nil, samples)
+   return samples
+end
+
+@Test function HDRLightingXMLDef()
+   local svg <close>, filter = lightingGraph([[
+      <feFlood flood-color="white" result="base"/>
+      <xvg:feMath in="base" operator="multiply" valueB="4" outputMode="image" result="env"/>
+      <xvg:feLighting in="base" matcap="#env" diffuseConstant="0" specularConstant="0" features="none">
+         <feDistantLight elevation="90" xvg:intensity="2.5"/>
+      </xvg:feLighting>
+   ]])
+   local original = radiance(filter)
+   assert(math.abs(original[0] - 4) < 0.0001 and original[3] is 1, 'The reflected environment should retain four units')
+   local xml = filter.effectXML
+   assert(xml.find('matcap="#') and xml.find('xvg:intensity="2.5"'), xml)
+   local restored <close>, copy = lightingGraph(xml)
+   local light = obj.find(copy.children('LightingFX')[0])
+   assert(light.matcapEffect and light.intensity is 2.5, 'Resolve the environment reference and light intensity')
+   assert(radiance(copy) is original, 'Reloading XMLDef changed the unclipped reflection')
+end
+
+@Test function SpecularCalibrationXMLDef()
+   local svg <close>, filter = lightingGraph([[
+      <feFlood flood-color="white" result="flat"/>
+      <xvg:feLighting in="flat" diffuseConstant="0" specularConstant="1" specularExponent="32" features="none">
+         <feDistantLight elevation="90" xvg:intensity="3"/>
+      </xvg:feLighting>
+   ]])
+   local original = radiance(filter)
+   local peak = original[(8 * 16 + 8) * 4]
+   assert(math.abs(peak - 3) < 0.001 and original[3] is 1, f'Expected a specular peak of three, got {peak}')
+   local restored <close>, copy = lightingGraph(filter.effectXML)
+   assert(radiance(copy) is original, 'The normal-incidence highlight must survive XMLDef')
+end
+
+-- Keep the reflection fixed while changing direct intensity.  These are linear samples before tone mapping.
+
+@Test function HDRLightCalibration()
+   local svg <close>, filter = lightingGraph([[
+      <feFlood flood-color="white" result="flat"/>
+      <xvg:feMath in="flat" operator="multiply" valueB="4" outputMode="image" result="env"/>
+      <xvg:feLighting in="flat" matcap="#env" diffuseConstant="0" specularConstant="1"
+        specularExponent="32" features="none">
+         <feDistantLight elevation="90"/>
+      </xvg:feLighting>
+   ]])
+   local light = obj.find(filter.children('LightingFX')[0])
+   local centre = (8 * 16 + 8) * 4
+   for intensity in values(array<double> { 0, 0.25, 1, 4, 16 }) do
+      light.intensity = intensity
+      local samples = radiance(filter)
+      local expected = 4 + intensity
+      assert(math.abs(samples[centre] - expected) < 0.0003 * expected and samples[centre+3] is 1,
+         f'Expected a reflection of four plus direct light {intensity}, got {samples[centre]}')
+   end
+end

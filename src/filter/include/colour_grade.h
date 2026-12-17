@@ -15,13 +15,15 @@ struct params {
    double BlackPoint = 0.0, WhitePoint = 1.0, OutputBlack = 0.0, OutputWhite = 1.0;
    PCM PreserveColour = PCM::NONE;
    GCM ColourModel = GCM::HSL;
+   double Exposure = 0.0;
 
    bool levels() const {
       return (BlackPoint != 0.0) or (WhitePoint != 1.0) or (Gamma != 1.0);
    }
 
    bool tonal() const {
-      return levels() or (OutputBlack != 0.0) or (OutputWhite != 1.0) or (Brightness != 0.0) or (Contrast != 0.0);
+      return (Exposure != 0.0) or levels() or (OutputBlack != 0.0) or (OutputWhite != 1.0) or
+         (Brightness != 0.0) or (Contrast != 0.0);
    }
 
    bool chromatic() const {
@@ -31,7 +33,7 @@ struct params {
 
 //********************************************************************************************************************
 
-inline double eval_tonal(double Value, const params &P, bool ClampUnit)
+inline double eval_tonal(double Value, const params &P, bool ClampUnit, bool HDR = false)
 {
    // A flat slope discards the levels result, which can overflow when extrapolating scalar samples.
    if (P.Contrast IS -1.0) {
@@ -39,16 +41,17 @@ inline double eval_tonal(double Value, const params &P, bool ClampUnit)
       return ClampUnit ? std::clamp(flat, 0.0, 1.0) : flat;
    }
 
+   if ((P.Exposure != 0) and (Value != 0)) Value *= std::exp2(P.Exposure);
    if (P.levels()) {
       if (P.WhitePoint <= P.BlackPoint) Value = (Value > P.BlackPoint) ? 1.0 : 0.0;
-      else if (Value <= P.BlackPoint) Value = 0.0;
-      else if (Value >= P.WhitePoint) Value = 1.0;
+      else if ((not HDR) and (Value <= P.BlackPoint)) Value = 0.0;
+      else if ((not HDR) and (Value >= P.WhitePoint)) Value = 1.0;
       else {
          const double span = P.WhitePoint - P.BlackPoint;
          Value = std::isfinite(span) ? (Value - P.BlackPoint) / span :
             (Value * 0.5 - P.BlackPoint * 0.5) / (P.WhitePoint * 0.5 - P.BlackPoint * 0.5);
       }
-      if (P.Gamma != 1.0) Value = std::pow(Value, 1.0 / P.Gamma);
+      if (P.Gamma != 1.0) Value = std::copysign(std::pow(std::abs(Value), 1.0 / P.Gamma), Value);
    }
    else if (ClampUnit) Value = std::clamp(Value, 0.0, 1.0);
 
@@ -123,6 +126,44 @@ inline triplet grade_rgb(double R, double G, double B, const params &P, bool Lin
       }
    }
    return rgb;
+}
+
+// HDR levels extrapolate at both ends.  Hue rotates linear chroma, and saturation scales it around
+// the selected model's neutral axis without constraining the colour to the display gamut.
+
+inline triplet grade_hdr(triplet RGB, const params &P)
+{
+   using namespace channel_colour;
+   auto tonal = [&](double V) { return eval_tonal(V, P, false, true); };
+   if (P.tonal()) {
+      if (P.PreserveColour IS PCM::LUMINANCE) {
+         const double y = 0.2126 * RGB[0] + 0.7152 * RGB[1] + 0.0722 * RGB[2];
+         const double mapped = tonal(y);
+         if (y != 0) for (auto &c : RGB) c *= mapped / y;
+         else RGB.fill(mapped);
+      }
+      else if (P.PreserveColour IS PCM::HSY) {
+         const double y = hsy_luma(RGB[0], RGB[1], RGB[2]);
+         const double delta = tonal(y) - y;
+         for (auto &c : RGB) c += delta;
+      }
+      else for (auto &c : RGB) c = tonal(c);
+   }
+   if (not P.chromatic()) return RGB;
+   for (auto &c : RGB) if (not std::isfinite(c)) c = 0;
+   const auto [low, high] = std::minmax({ RGB[0], RGB[1], RGB[2] });
+   const double chroma = high - low;
+   const bool hsy = P.ColourModel IS GCM::HSY;
+   const double pivot = hsy ? hsy_luma(RGB[0], RGB[1], RGB[2]) : (low + high) * 0.5;
+   if ((P.Hue != 0) and (chroma > 0)) {
+      RGB = hue_sector(rgb_hue(RGB, high, chroma) + wrap_hue(P.Hue), chroma, low);
+   }
+   const double centre = hsy ? hsy_luma(RGB[0], RGB[1], RGB[2]) : pivot;
+   for (auto &c : RGB) {
+      c = pivot + (c - centre) * (1.0 + P.Saturation);
+      c += P.Lightness * ((P.Lightness > 0) ? 1.0 - c : c);
+   }
+   return RGB;
 }
 
 } // namespace colour_grade

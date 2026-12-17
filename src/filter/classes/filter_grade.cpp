@@ -3,15 +3,17 @@
 -CLASS-
 GradeFX: Adjusts levels, brightness, contrast, hue, saturation and lightness in a single pass.
 
-GradeFX first normalises @FilterEffect.Input between #BlackPoint and #WhitePoint, applies #Gamma and maps it between
-#OutputBlack and #OutputWhite.  It then applies #Contrast around 0.5 and adds #Brightness.  #PreserveColour selects
-whether these operations act on individual channels, linear luminance or encoded luma.
+GradeFX applies #Exposure and normalises @FilterEffect.Input between #BlackPoint and #WhitePoint.  It applies
+#Gamma and maps the result between #OutputBlack and #OutputWhite.  It then applies #Contrast around 0.5 and adds
+#Brightness.  #PreserveColour selects whether these operations act on individual channels, luminance or luma.
 
-Finally #Hue, #Saturation and #Lightness adjust the resulting colour in encoded sRGB, using #ColourModel.
+Finally #Hue, #Saturation and #Lightness adjust the colour using #ColourModel.  Byte output uses encoded sRGB.
+With @VectorFilter.Precision set to `HDR`, all adjustments use linear RGB.  Levels extrapolate outside the input
+range, gamma preserves the sign, and saturation scales chroma around HSL lightness or HSY luma without clipping.
 All intermediate values use double precision.  The result retains straight alpha and clears invisible pixels.
 A scalar input produces a scalar field, skipping colour adjustments and preserving invalid samples.
 
-All ten numeric controls accept per-pixel parameter maps through @FilterEffect.SetKey() or `xvg:param` children
+All numeric controls accept per-pixel parameter maps through @FilterEffect.SetKey() or `xvg:param` children
 of `xvg:feGrade`.  Map values replace the corresponding constants.  All adjustments default to identity.
 Use this effect in a @VectorScene with compliance set to `NONE`.
 
@@ -23,7 +25,7 @@ Use this effect in a @VectorScene with compliance set to `NONE`.
 
 enum grade_param : uint16_t {
    GRADE_HUE, GRADE_SATURATION, GRADE_LIGHTNESS, GRADE_BRIGHTNESS, GRADE_CONTRAST,
-   GRADE_GAMMA, GRADE_BLACKPOINT, GRADE_WHITEPOINT, GRADE_OUTPUTBLACK, GRADE_OUTPUTWHITE
+   GRADE_GAMMA, GRADE_BLACKPOINT, GRADE_WHITEPOINT, GRADE_OUTPUTBLACK, GRADE_OUTPUTWHITE, GRADE_EXPOSURE
 };
 
 static constexpr double GRADE_LIMIT = std::numeric_limits<double>::max();
@@ -47,6 +49,8 @@ static constexpr std::array glGradeParams {
    filter_param_desc { "OutputBlack", "outputBlack", GRADE_OUTPUTBLACK,
       filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, -GRADE_LIMIT, GRADE_LIMIT, FEM::CLAMP },
    filter_param_desc { "OutputWhite", "outputWhite", GRADE_OUTPUTWHITE,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, -GRADE_LIMIT, GRADE_LIMIT, FEM::CLAMP },
+   filter_param_desc { "Exposure", "exposure", GRADE_EXPOSURE,
       filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, -GRADE_LIMIT, GRADE_LIMIT, FEM::CLAMP }
 };
 
@@ -62,7 +66,8 @@ static constexpr std::array glGradeMembers {
    &colour_grade::params::BlackPoint,
    &colour_grade::params::WhitePoint,
    &colour_grade::params::OutputBlack,
-   &colour_grade::params::OutputWhite
+   &colour_grade::params::OutputWhite,
+   &colour_grade::params::Exposure
 };
 
 static_assert(glGradeMembers.size() IS glGradeParams.size());
@@ -86,12 +91,13 @@ class extGradeFX : public extFilterEffect {
    double OutputWhite = 1.0;
    PCM PreserveColour = PCM::NONE;
    GCM ColourModel = GCM::HSL;
+   double Exposure = 0.0;
 
    filter_effect_extension Extension = { .Params = glGradeParams };
 
    colour_grade::params params() const {
       return { Hue, Saturation, Lightness, Brightness, Contrast, Gamma, BlackPoint, WhitePoint,
-         OutputBlack, OutputWhite, PreserveColour, ColourModel };
+         OutputBlack, OutputWhite, PreserveColour, ColourModel, Exposure };
    }
 
    extGradeFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
@@ -154,6 +160,26 @@ static ERR GRADEFX_Draw(extGradeFX *Self, struct acDraw *Args)
       return ERR::Okay;
    }
 
+   if (source.Format IS filter_surface_format::RGBA_F32) {
+      filter_surface_view target;
+      float *data;
+      if (auto error = get_hdr_target(Self, target, data); error != ERR::Okay) return error;
+      auto clip = target.Valid;
+      clip.shrinking(source.Valid);
+      filter_rows(clip.width(), clip.top, clip.bottom, [&](int Start, int End) {
+         for (int y=Start; y < End; ++y) {
+            const auto row = (const float *)source.row(y);
+            auto out = data + y * (target.Stride / sizeof(float));
+            for (int x=clip.left; x < clip.right; ++x) {
+               const auto p = row + 4 * x;
+               const auto params = sample(target.OriginX + x, target.OriginY + y);
+               const auto rgb = colour_grade::grade_hdr({ p[0], p[1], p[2] }, params);
+               write_hdr_pixel(out + 4 * x, float(rgb[0]), float(rgb[1]), float(rgb[2]), p[3]);
+            }
+         }
+      });
+      return ERR::Okay;
+   }
    if (source.Format != filter_surface_format::RGBA8) return ERR::NoSupport;
    auto target = Self->Target;
    if ((not target) or (target->BytesPerPixel != 4)) return ERR::InvalidState;
@@ -235,6 +261,26 @@ static ERR GRADEFX_SET_BlackPoint(extGradeFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
+Exposure: Scales input light by two raised to this value in EV stops before levels are applied.
+
+The default is zero.  One stop doubles the input and minus one stop halves it.  This field accepts a parameter map.
+
+*********************************************************************************************************************/
+
+static ERR GRADEFX_GET_Exposure(extGradeFX *Self, double &Value)
+{
+   Value = Self->Exposure;
+   return ERR::Okay;
+}
+
+static ERR GRADEFX_SET_Exposure(extGradeFX *Self, double Value)
+{
+   return update_grade(Self, GRADE_EXPOSURE, Self->Exposure, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Brightness: Adds a finite offset after contrast.  The default is zero and scalar offsets may exceed one.
 
 *********************************************************************************************************************/
@@ -251,7 +297,7 @@ ColourModel: Chooses the model for #Hue, #Saturation and #Lightness.
 Lookup: GCM
 
 `HSL` (default) uses conventional lightness.  `HSY` preserves Rec. 601 luma during hue and saturation changes.
-Both operate in encoded sRGB regardless of the filter colour space.
+Both use linear colour in HDR filters and encoded sRGB for byte output.
 
 *********************************************************************************************************************/
 
@@ -434,6 +480,7 @@ static const FieldArray clGradeFXFields[] = {
    { "PreserveColour", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADEFX_SET_PreserveColour, &clGradeFXPCM },
    { "ColourModel",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADEFX_SET_ColourModel, &clGradeFXGCM },
    // Virtual fields
+   { "Exposure",       FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, GRADEFX_GET_Exposure, GRADEFX_SET_Exposure },
    { "XMLDef",         FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
@@ -462,6 +509,7 @@ filter_operation describe_gradefx(const extFilterEffect *)
    return {
       .Inputs = filter_inputs::SINGLE,
       .Primary = filter_input_kind::SCALAR_MAP,
+      .SupportsHDR = true,
       .InputFormat = true,
       .LocalCoordinates = true
    };

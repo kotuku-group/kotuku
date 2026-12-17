@@ -14,6 +14,7 @@
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
 <p>Convolve applies a matrix convolution filter effect to an input source.  A convolution combines pixels in the input image with neighbouring pixels to produce a resulting image.  A wide variety of imaging operations can be achieved through convolutions, including blurring, edge detection, sharpening, embossing and beveling.</p>
+<p>In an HDR filter, the kernel acts on linear floating-point colour.  Fractional offsets interpolate with alpha weighting.  Result RGB may exceed one or fall below zero, while alpha remains between zero and one.</p>
 <p>A matrix convolution is based on an <code>n-by-m</code> matrix (the convolution kernel) which describes how a given pixel value in the input image is combined with its neighbouring pixel values to produce a resulting pixel value. Each result pixel is determined by applying the kernel matrix to the corresponding source pixel and its neighbouring pixels.  The basic convolution formula which is applied to each colour value for a given pixel is:</p>
 <pre>COLOUR(x,y) = (
      SUM I=0 to [MatrixRows-1] {

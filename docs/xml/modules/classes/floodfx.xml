@@ -42,7 +42,7 @@
       <access read="R" write="S">Read/Set</access>
       <type>struct FRGB</type>
       <description>
-<p>This field defines the colour of the flood fill in floating-point RGBA format, in a range of 0 - 1.0 per component. The default is opaque black, matching the initial value of the SVG <code>flood-color</code> property.</p>
+<p>Ordinary fills use sRGB components from zero to one.  With <class name="VectorFilter" field="Precision">VectorFilter.Precision</class> set to <code>HDR</code>, an RGB triplet with any component outside that range supplies linear radiance directly.  Alpha remains in the range zero to one. The default is opaque black, matching the initial value of the SVG <code>flood-color</code> property.</p>
 <p>The colour is complemented by the <fl>Opacity</fl> field.</p>
       </description>
     </field>

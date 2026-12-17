@@ -13,7 +13,8 @@ this operation.
 The matrix is applied in the effect's colour space, which is the parent @VectorFilter's ColourSpace unless
 @FilterEffect.ColourSpace overrides it.  If set to `LINEAR_RGB` (the SVG default) then pixel values are converted to
 linear RGB prior to transformation and back to sRGB on output, otherwise the transformation is performed directly on
-the sRGB values.
+the sRGB values.  With @VectorFilter.Precision set to `HDR`, the matrix acts on straight linear colour and
+preserves negative RGB and values above one.  Alpha is limited to zero through one.
 
 *********************************************************************************************************************/
 
@@ -235,9 +236,36 @@ Draw: Render the effect to the target bitmap.
 
 static ERR COLOURFX_Draw(extColourFX *Self, struct acDraw *Args)
 {
-   if ((not Self->Target) or (Self->Target->BytesPerPixel != 4)) return ERR::InvalidState;
-
    if (not Self->initialised()) return ERR::FieldNotSet;
+   const auto step = active_filter_step(Self);
+   if (not step) return ERR::InvalidState;
+   if (step->Format IS filter_surface_format::RGBA_F32) {
+      filter_surface_view source, target;
+      float *data;
+      if (auto error = get_source_view(Self, source, filter_input_role::INPUT); error != ERR::Okay) return error;
+      if (auto error = get_hdr_target(Self, target, data); error != ERR::Okay) return error;
+      auto clip = target.Valid;
+      clip.shrinking(source.Valid);
+      auto matrix = Self->Matrix;
+      // The compiled offsets use byte units for both presets and authored matrices.
+      for (int i=4; i < CM_SIZE; i += 5) matrix[i] /= 255.0;
+      filter_rows(clip.width(), clip.top, clip.bottom, [&](int Start, int End) {
+         for (int y=Start; y < End; ++y) {
+            const auto row = (const float *)source.row(y);
+            auto out = data + y * (target.Stride / sizeof(float));
+            for (int x=clip.left; x < clip.right; ++x) {
+               const auto p = row + 4 * x;
+               auto dot = [&](int I) {
+                  const auto m = matrix.data() + I;
+                  return float(p[0] * m[0] + p[1] * m[1] + p[2] * m[2] + p[3] * m[3] + m[4]);
+               };
+               write_hdr_pixel(out + 4 * x, dot(0), dot(5), dot(10), dot(15));
+            }
+         }
+      });
+      return ERR::Okay;
+   }
+   if ((not Self->Target) or (Self->Target->BytesPerPixel != 4)) return ERR::InvalidState;
 
    const uint8_t A = Self->Target->ColourFormat->AlphaPos>>3;
    const uint8_t R = Self->Target->ColourFormat->RedPos>>3;

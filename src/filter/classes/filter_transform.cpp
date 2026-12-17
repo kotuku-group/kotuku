@@ -7,6 +7,9 @@ TransformFX moves, rotates, scales and shears @FilterEffect.Input with an affine
 from an SVG transform list with #Transform, and its translation is available separately as #XOffset and #YOffset.
 With the default settings the effect behaves like the SVG `feOffset` primitive, which it implements.
 
+In HDR filters, colour samples retain their linear floating-point range.  Interpolation weights colour by alpha
+and returns straight RGBA, so transparent neighbours do not darken highlights.
+
 The transform is applied in the filter's primitive units, about the pivot given by #OriginX and #OriginY.  A source
 point `P` is drawn at `Pivot + L(P - Pivot) + Offset`, where `L` is the linear part of the matrix.  With the default
 pivot of `(0,0)` this is the standard SVG matrix transform.  If @VectorFilter.PrimitiveUnits is `BOUNDING_BOX`, the
@@ -323,7 +326,7 @@ static ERR TRANSFORMFX_Draw(extTransformFX *Self, struct acDraw *Args)
    }
    else {
       float *floats;
-      if (auto error = get_numeric_target(Self, target, floats); error != ERR::Okay) return error;
+      if (auto error = get_filter_float_target(Self, step->Format, target, floats); error != ERR::Okay) return error;
       data = (uint8_t *)floats;
    }
    const auto clear = [&]() { std::memset(data, 0, size_t(target.Stride) * target.Height); };
@@ -756,6 +759,7 @@ filter_operation describe_transformfx(const extFilterEffect *Effect)
          return ((const extTransformFX *)Step.Effect)->sampling(Step.Inputs.size() > 1);
       },
       .Primary = filter_input_kind::ANY,
+      .SupportsHDR = true,
       .InputFormat = true,
       .NumericClipValue = 0.0f,
       .PropagatesNormalMap = self->is_pure_translation() and (not has_param_maps(Effect)),

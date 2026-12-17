@@ -360,5 +360,5 @@ filter_tap_resolver filter_region_resolver(const agg::trans_affine &Transform,
       (Transform.sx * Region.left) + (Transform.shx * Region.top) + Transform.tx - 0.5 + OriginX,
       Transform.shy * width, Transform.sy * height,
       (Transform.shy * Region.left) + (Transform.sy * Region.top) + Transform.ty - 0.5 + OriginY, Edge,
-      Format IS filter_surface_format::RGBA8 };
+      is_colour_format(Format) };
 }

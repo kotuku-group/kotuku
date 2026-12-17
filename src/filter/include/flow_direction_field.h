@@ -68,7 +68,7 @@ struct flow_direction_field {
    const flow_angle_table *Angles = nullptr;    // Decoded INPUT_ANGLE samples, if prepared
    agg::trans_affine ToScene;                   // Primitive coordinates to scene pixels
    bool Angle = false;                          // The map holds angles in [0, 1) rather than vectors
-   bool Encoded = false;                        // RGBA8 vector channels store (v + 1) / 2
+   bool Encoded = false;                        // Colour vector channels store (v + 1) / 2
 
    flow_vec2 operator()(double X, double Y, const flow_base_direction &Base, double FieldStrength) const {
       if (Builtin) return Builtin->eval_direction(X, Y, Base, FieldStrength);

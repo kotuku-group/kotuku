@@ -18,6 +18,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:motionblur")) filter_motionblur_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:slopeblur")) filter_slopeblur_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:radialblur")) filter_radialblur_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:hdr")) filter_hdr_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:resample")) filter_resample_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:feedback")) filter_feedback_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:halftone")) filter_halftone_unit_tests(Passed, Total);
@@ -37,6 +38,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:percentile")) filter_percentile_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:channel")) filter_channel_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:grade")) filter_grade_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:tonemap")) filter_tonemap_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:math")) filter_math_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:symmetry")) filter_symmetry_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:cache")) filter_cache_unit_tests(Passed, Total);
@@ -345,7 +347,7 @@ static ERR acquire_step_target(extVectorFilter *Self, filter_step &Step, objBitm
       if (auto error = bind_filter_bitmap(Self, *Step.Surface, Target, "dummy_fx_bitmap", nullptr, false);
           error != ERR::Okay) return error;
    }
-   else if (auto error = acquire_numeric_target(Self, Step); error != ERR::Okay) return error;
+   else if (auto error = acquire_float_target(Self, Step); error != ERR::Okay) return error;
 
    if (filter_graph_changed(Self, render)) return ERR::InvalidState;
    return ERR::Okay;
@@ -396,11 +398,17 @@ static ERR draw_map_terminal(extFilterEffect *Effect)
    if (Effect->classID() IS CLASSID::LIGHTINGFX) return draw_lighting_terminal(Effect);
 
    filter_map_view map;
-   if (auto error = get_source_view(Effect, map.Source, filter_input_role::INPUT); error != ERR::Okay) return error;
    const auto step = active_filter_step(Effect);
    if (not step) return ERR::InvalidState;
-   map.Contract = step->Inputs.front().Contract;
+   const auto &input = step->Inputs.front();
+   if (auto error = read_filter_input(Effect, input, map.Source, nullptr, true); error != ERR::Okay) return error;
+   map.Contract = input.Contract;
    const auto &source = map.Source;
+   auto sample = [&](const uint8_t *Row, int X) {
+      if (source.Bitmap) return map.rgba_sample(Row + X * 4)[0];
+      if (source.Format IS filter_surface_format::RGBA_F32) return map.hdr_sample((const float *)Row + X * 4)[0];
+      return filter_height_sample<true>(Row, X, 0);
+   };
    if (step->Format IS filter_surface_format::SCALAR_F32) {
       filter_surface_view layout;
       float *data;
@@ -410,7 +418,7 @@ static ERR draw_map_terminal(extFilterEffect *Effect)
          for (int y = Start; y < End; ++y) {
             const auto row = source.row(y);
             auto dst = data + std::ptrdiff_t(y) * (layout.Stride / int(sizeof(float)));
-            for (int x = clip.left; x < clip.right; ++x) dst[x] = map.rgba_sample(row + x * 4)[0];
+            for (int x = clip.left; x < clip.right; ++x) dst[x] = sample(row, x);
          }
       });
       return ERR::Okay;
@@ -425,7 +433,7 @@ static ERR draw_map_terminal(extFilterEffect *Effect)
          const auto row = source.row(y);
          auto pixel = target->Data + std::ptrdiff_t(y) * target->LineWidth + clip.left * 4;
          for (int x = clip.left; x < clip.right; ++x, pixel += 4) {
-            const float value = source.Bitmap ? map.rgba_sample(row + x * 4)[0] : filter_height_sample<true>(row, x, 0);
+            const float value = sample(row, x);
             pixel[r] = pixel[g] = pixel[b] = uint8_t(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
             pixel[a] = 255;
          }
@@ -478,9 +486,10 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
 
    // An empty primitive still produces a cleared result.  Draw subscribers can also inspect a failed draw.
    const bool subscribers = has_filter_draw_subscribers(effect);
-   if ((not Step.Operation.WritesFullTarget) or (not Step.Subregion.valid()) or subscribers) {
+   if ((Step.Format IS filter_surface_format::RGBA_F32) or (not Step.Operation.WritesFullTarget) or
+       (not Step.Subregion.valid()) or subscribers) {
       const auto &surface = *Step.Surface;
-      if (target) std::memset(surface.Data.get(), 0, surface.Bytes);
+      if (is_colour_format(Step.Format)) std::memset(surface.Data.get(), 0, surface.Bytes);
       else std::fill_n((float *)surface.Data.get(), surface.Bytes / sizeof(float), Step.Operation.NumericClipValue);
    }
    effect->Target = target;
@@ -557,7 +566,7 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
    auto &render = *Self->Render;
    auto &first = Steps.front();
 
-   if ((Steps.size() < 2) or (first.Format IS filter_surface_format::RGBA8) or
+   if ((Steps.size() < 2) or is_colour_format(first.Format) or
        (first.Effect->classID() != CLASSID::MATHFX)) return ERR::Okay;
 
    step_render_frame frame(render, &first);
@@ -574,9 +583,18 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
    };
 
    for (auto &step : Steps.first(std::min(Steps.size(), MAX_MATH_CLUSTER))) {
-      if ((step.Effect->classID() != CLASSID::MATHFX) or has_filter_draw_subscribers(step.Effect) or
+      if ((step.Format IS filter_surface_format::RGBA_F32) or (step.Effect->classID() != CLASSID::MATHFX) or
+          has_filter_draw_subscribers(step.Effect) or
           (step.Scale != first.Scale) or (step.StepClip.as_array() != first.StepClip.as_array()) or
           (effect_colour_space(step.Effect) != colour)) break;
+
+      // Float colour operands use the unfused strip reader, even for a scalar result.
+      if (std::ranges::any_of(step.Inputs, [&](const filter_input &Input) {
+         if (Input.Source IS VSF::NONE) return false;
+         const auto format = Input.Producer ? Input.Producer->Format : filter_surface_format::RGBA8;
+         return (format IS filter_surface_format::RGBA_F32) or
+            ((Self->Precision IS VFP::HDR) and is_colour_format(format));
+      })) break;
 
       // Keep a caller-supplied bitmap's numerical conversion independently reusable across Evaluate edits.
       // A new standard source can run client code or need storage still held by an earlier step's inputs.
@@ -585,7 +603,7 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
       if (std::ranges::any_of(step.Inputs, [&](const filter_input &Input) {
          if (Input.Producer or (Input.Source IS VSF::NONE)) return false;
          if (render.SourceBitmap and is_client_source(Input.Source) and
-             (step.Format != filter_surface_format::RGBA8)) return true;
+             is_numeric_format(step.Format)) return true;
          if (render.Plan.standard_source(Input.Source).View.Bitmap) return false;
          return std::ranges::find(first.Inputs, Input.Source, &filter_input::Source) IS first.Inputs.end();
       })) break;
@@ -594,7 +612,7 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
       if (not eligible(step, strict)) break;
 
       state.push_back({ .Strict = strict });
-      if (step.Format IS filter_surface_format::RGBA8) break;
+      if (is_colour_format(step.Format)) break;
    }
 
    size_t count = state.size();
@@ -649,7 +667,7 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
             (std::ranges::find(Self->SurfaceMaps.Maps, step.Effect, &filter_map_binding::Effect) !=
                Self->SurfaceMaps.Maps.end());
          node.Output = mapped or (&step IS render.Plan.Final) or (step.Consumers > node.Internal) or
-            (step.Format IS filter_surface_format::RGBA8);
+            is_colour_format(step.Format);
          if (not node.Output) continue;
 
          ++outputs;
@@ -750,6 +768,7 @@ static void commit_filter_feedback(extVectorFilter *Self, std::span<filter_feedb
 {
    auto &plan = Self->Render->Plan;
    commit_feedbackfx_captures(Self, Frames);
+   release_filter_surfaces(Self, Self->Render->WorkingSurfaces);
 
    for (const auto &capture : std::exchange(plan.FeedbackCaptures, {})) {
       auto source = capture.SourceStep;
@@ -775,7 +794,7 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
       final.Operation.NormalOutput = plan.MapOutput;
       final.Result.NormalMap = true;
    }
-   const bool colour = final.Format IS filter_surface_format::RGBA8;
+   const bool colour = is_colour_format(final.Format);
    auto out = final.Effect->Target;
    if (final.Result.Scale != 1.0) {
       filter_surface *surface;
@@ -785,11 +804,11 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
       release_filter_result(Self, final);
       final.Surface = surface;
       final.Result = view;
-      if (colour) out = final.Effect->Target = (objBitmap *)view.Bitmap;
+      if (view.Bitmap) out = final.Effect->Target = (objBitmap *)view.Bitmap;
       if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
       clip_to_subregion(render, final);
    }
-   else if (colour and render.ClientVector and final.CacheEntry) {
+   else if ((final.Format IS filter_surface_format::RGBA8) and render.ClientVector and final.CacheEntry) {
       if (auto error = acquire_filter_surface(Self, render.BitmapBytes, final.Surface); error != ERR::Okay) {
          return error;
       }
@@ -822,7 +841,21 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
       }
    }
 
-   const size_t final_bytes = final.Surface ? final.Surface->Bytes : 0;
+   // Allocate the display copy before preparing feedback so both count towards the live budget.  A capture
+   // holds a consumer on the native result until commit, including when the result is pinned in the cache.
+   filter_surface *display = nullptr;
+   filter_surface_view display_view;
+   auto release_display = kt::Defer([&]() { release_filter_surface(Self, display); });
+   if ((final.Format IS filter_surface_format::RGBA_F32) and (not OffScene)) {
+      if (auto error = convert_filter_colour(Self, final.Result, display, display_view); error != ERR::Okay) {
+         return error;
+      }
+      out = (objBitmap *)display_view.Bitmap;
+      if (not final.Consumers) release_filter_result(Self, final);
+   }
+
+   auto &output_surface = display ? display : final.Surface;
+   const size_t final_bytes = output_surface ? output_surface->Bytes : 0;
    const auto desired_retention = std::max(render.PeakLiveBytes, render.ScratchRetentionBytes);
    const auto retain = std::min(desired_retention, MAX_RETAINED_FILTER_BYTES);
    trim_retained_storage(Self, final_bytes, retain);
@@ -863,7 +896,8 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
       return ERR::Okay;
    }
 
-   const auto &result = final.Result;
+   if (display and final.Result.Data) release_filter_result(Self, final);
+   const auto &result = display ? display_view : final.Result;
 
    // Only the scene's writable copy changes polarity, after resampling, cache snapshots and feedback captures.
    if (colour and (final.Operation.NormalOutput IS NMC::Y_UP)) {
@@ -887,7 +921,7 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
    // The renderer composites the final result before finish_filter_composition() releases it.
 
    final.Effect->Target = out;
-   Self->LastOutput = std::exchange(final.Surface, nullptr);
+   Self->LastOutput = std::exchange(output_surface, nullptr);
    Self->Composing = true;
    Output.OriginX = result.OriginX + render.OutputOffsetX;
    Output.OriginY = result.OriginY + render.OutputOffsetY;

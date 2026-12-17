@@ -56,6 +56,12 @@ static const struct FieldDef clVectorFilterMCH[] = {
    { nullptr, 0 }
 };
 
+static const struct FieldDef clVectorFilterVFP[] = {
+   { "Sdr", 0x00000000 },
+   { "Hdr", 0x00000001 },
+   { nullptr, 0 }
+};
+
 FDEF maRenderTo[] = { { "Target", FD_OBJECTPTR }, { "Source", FD_OBJECTPTR }, { 0, 0 } };
 FDEF maEvaluate[] = { { "Width", FD_INT }, { "Height", FD_INT }, { "Source", FD_OBJECTPTR }, { "Samples", FDF_SPAN|FD_MUTABLE|FD_FLOAT }, { 0, 0 } };
 FDEF maExtractPaths[] = { { "Width", FD_INT }, { "Height", FD_INT }, { "Source", FD_OBJECTPTR }, { "Target", FD_OBJECTPTR }, { "Levels", FDF_SPAN|FD_DOUBLE }, { "Tolerance", FD_DOUBLE }, { "Smoothness", FD_DOUBLE }, { 0, 0 } };

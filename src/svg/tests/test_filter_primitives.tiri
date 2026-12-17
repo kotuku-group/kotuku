@@ -1335,6 +1335,22 @@ function saveFilterDocument(SVG:obj!):str
    return content
 end
 
+@Test global function FilterPrecisionRoundTrip()
+   local svg <close> = document('<feFlood/>', nil, 64, KOTUKU_NS, 'xvg:precision="hdr"')
+   local _, filter = check svg.scene.mtFindDef('f')
+   assert(filter.precision is VFP_HDR, 'The filter must recognise xvg:precision')
+   local xml = saveFilterDocument(svg)
+   assert(xml.find('xvg:precision="hdr"'), 'HDR precision must be exported')
+   local restored <close> = obj.new('svg', { statement=xml })
+   local _, loaded = check restored.scene.mtFindDef('f')
+   assert(loaded.precision is VFP_HDR, 'HDR precision must survive reloading')
+   filter.precision = VFP_SDR
+   assert(not saveFilterDocument(svg).find('xvg:precision'), 'SDR is implicit')
+   local foreign <close> = document('<feFlood/>', nil, 64, 'xmlns:xvg="urn:foreign"', 'xvg:precision="hdr"')
+   local _, plain = check foreign.scene.mtFindDef('f')
+   assert(plain.precision is VFP_SDR, 'Foreign precision attributes must be ignored')
+end
+
 -- A key light, a coloured fill with a range and a spot light, separated by descriptive elements.
 
 MIXED_LIGHTS <const> = '<desc>Key, fill and spot</desc>' ..
@@ -8357,5 +8373,117 @@ end
       check svg.acSeek(3, SEEK_START)
       local _, restored = check fx.acGetKey('intensity')
       assert(restored is original, f'Animation with {attribute} must restore the map')
+   end
+end
+
+@Test global function ToneMapRoundTrip()
+   for name, op in { clamp=TMO_CLAMP, reinhard=TMO_REINHARD, aces=TMO_ACES, agx=TMO_AGX,
+       pbrNeutral=TMO_PBR_NEUTRAL } do
+      local effects = '<feFlood flood-color="#ff8844" result="lit"/>' ..
+         f'<xvg:feToneMap in="lit" operator="{name}" exposure="0.5" whitePoint="3" outputMode="hdr"/>'
+      local svg <close> = channelDocument(effects)
+      local _, filter = check svg.scene.mtFindDef('f')
+      local fx = obj.find(filter.children('ToneMapFX')[0])
+      assert(fx.operator is op and fx.outputMode is FOM_HDR, f'Parse tone operator {name}')
+      assert(fx.exposure is 0.5 and fx.whitePoint is 3, 'Parse exposure and white point')
+      local xml = channelRoundTrip(effects, name)
+      assert(xml.find('xvg:feToneMap') and xml.find('exposure="0.5"') and xml.find('whitePoint="3"') and
+         xml.find('outputMode="hdr"'), xml)
+      if op != TMO_PBR_NEUTRAL then assert(xml.find(f'operator="{name}"'), xml) end
+   end
+   local foreign <close> = document('<feFlood/><xvg:feToneMap/>', nil, 64, 'xmlns:xvg="urn:foreign"')
+   assert(not effectXML(foreign).find('feToneMap'), 'Foreign elements must be ignored')
+end
+
+@Test global function ToneMapAttributesAnimate()
+   local svg <close> = channelDocument([[
+      <xvg:feToneMap operator="reinhard">
+         <animate attributeName="exposure" from="-2" to="4" dur="2s"/>
+         <animate attributeName="whitePoint" from="2" to="8" dur="2s"/>
+      </xvg:feToneMap>
+   ]])
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('ToneMapFX')[0])
+   check svg.acSeek(1, SEEK_START)
+   assert(fx.exposure is 1 and fx.whitePoint is 5, 'Interpolate exposure and white point')
+   check svg.acSeek(3, SEEK_START)
+   assert(fx.exposure is 0 and fx.whitePoint is 4, 'Restore authored defaults after animation')
+end
+
+@Test global function HDRMathRoundTrip()
+   local effects = '<xvg:feMath in="none" valueA="4" valueB="0" xvg:outputMode="hdr" result="bright"/>' ..
+      '<xvg:feToneMap in="bright" operator="clamp" exposure="-3"/>'
+   local svg <close> = channelDocument(effects)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('MathFX')[0])
+   assert(fx.outputMode is FOM_HDR, 'Parse explicit floating-point colour output')
+   local xml = channelRoundTrip(effects, 'HDR math')
+   assert(xml.find('xvg:outputMode="hdr"'), xml)
+end
+
+@Test global function HDRLightingBloom()
+   local svg <close> = document([[
+      <feFlood flood-color="white" result="white"/>
+      <xvg:feMath in="white" operator="multiply" valueB="4" outputMode="image" result="env"/>
+      <xvg:feLighting in="white" matcap="#env" diffuseConstant="0" specularConstant="0" result="lit">
+         <feDistantLight elevation="90"/>
+      </xvg:feLighting>
+      <xvg:feMath in="lit" operator="subtract" valueB="1" outputMode="image" result="delta"/>
+      <xvg:feMath in="delta" operator="max" valueB="0" outputMode="image" result="bright"/>
+      <feGaussianBlur in="bright" stdDeviation="2" result="halo"/>
+      <feBlend in="halo" in2="lit" xvg:mode="plus" result="sum"/>
+      <xvg:feToneMap in="sum" operator="clamp" exposure="-3"/>
+   ]], nil, 64, KOTUKU_NS, 'xvg:precision="hdr"')
+   local before <close> = draw(svg, 64)
+   local p = mGfx.ReadRGBPixel(before, 32, 32)
+   -- Linear 4 plus the bright pass of 3, divided by 8, encodes as sRGB 240.
+   assert(p.red is 240 and p.green is 240 and p.blue is 240 and p.alpha is 255,
+      f'Expected tone-mapped linear 7/8 at the centre, got {p.red}, {p.green}, {p.blue}, {p.alpha}')
+   local restored <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   local after <close> = draw(restored, 64)
+   assert(imageDifference(before, after) is 0, 'Reloading an HDR lighting chain should preserve its pixels')
+end
+
+@Test global function HDRGradeMergeRoundTrip()
+   local svg <close> = document([[
+      <feFlood flood-color="white" result="base"/>
+      <xvg:feGrade in="base" exposure="2" result="bright"/>
+      <xvg:feChannel in="bright" channel="luminance" result="luma"/>
+      <xvg:feChannel operation="assemble" first="luma" second="luma" third="luma" result="packed"/>
+      <feMerge result="mixed">
+         <feMergeNode in="base"/>
+         <feMergeNode in="packed" xvg:opacity="0.5"/>
+      </feMerge>
+      <xvg:feToneMap in="mixed" operator="clamp" exposure="-2"/>
+   ]], nil, 64, KOTUKU_NS, 'xvg:precision="hdr"')
+   local before <close> = draw(svg, 64)
+   local p = mGfx.ReadRGBPixel(before, 32, 32)
+   assert(p.red is 207 and p.green is 207 and p.blue is 207 and p.alpha is 255,
+      f'Expected linear 2.5/4 at the centre, got {p.red}, {p.green}, {p.blue}, {p.alpha}')
+   local xml = saveFilterDocument(svg)
+   assert(xml.find('exposure="2"') and xml.find('channel="luminance"'), xml)
+   local restored <close> = obj.new('svg', { statement=xml })
+   local after <close> = draw(restored, 64)
+   assert(imageDifference(before, after) is 0, 'Restore HDR exposure, luminance and merge opacity')
+end
+
+@Test global function HDRExposureGridXMLDef()
+   -- Rebuild the same twenty operator/exposure combinations as the HDRToneMap visual fixture.
+   for operator in values(array<str> { 'clamp', 'reinhard', 'aces', 'agx', 'pbrNeutral' }) do
+      local previous = 0
+      for ev in {-1 into 2} do
+         local svg <close> = document('<feFlood flood-color="#ff8844" result="paint"/>' ..
+            '<xvg:feGrade in="paint" exposure="1" result="lit"/>' ..
+            f'<xvg:feToneMap in="lit" operator="{operator}" exposure="{ev}" whitePoint="4"/>',
+            nil, 64, KOTUKU_NS, 'xvg:precision="hdr"')
+         local _, filter = check svg.scene.mtFindDef('f')
+         local original <close> = draw(svg, 64)
+         local blue = mGfx.ReadRGBPixel(original, 32, 32).blue
+         assert(blue > previous, f'{operator} did not brighten the blue channel at {ev} EV')
+         previous = blue
+         local restored <close> = document(filter.effectXML, nil, 64, KOTUKU_NS, 'xvg:precision="hdr"')
+         local copy <close> = draw(restored, 64)
+         assert(imageDifference(original, copy) is 0, f'{operator} changed at {ev} EV after reloading EffectXML')
+      end
    end
 end

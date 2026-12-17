@@ -420,7 +420,8 @@ struct halftone_cells {
 
    ERR init(extHalftoneFX *Self, bool Linear) {
       filter_map_view tone;
-      if (auto error = get_filter_map(Self, Self->ToneInput.Name, tone); error != ERR::Okay) return error;
+      if (auto error = get_filter_map(Self, Self->ToneInput.Name, tone, nullptr, false);
+          error != ERR::Okay) return error;
       if (tone.Source.Data) {
          if (tone.Source.Format IS filter_surface_format::RGBA8) {
             if (auto error = ToneImage.init(Self, tone.Source, Linear); error != ERR::Okay) return error;

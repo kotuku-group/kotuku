@@ -7,6 +7,9 @@ Convolve applies a matrix convolution filter effect to an input source.  A convo
 image with neighbouring pixels to produce a resulting image.  A wide variety of imaging operations can be achieved
 through convolutions, including blurring, edge detection, sharpening, embossing and beveling.
 
+In an HDR filter, the kernel acts on linear floating-point colour.  Fractional offsets interpolate with alpha
+weighting.  Result RGB may exceed one or fall below zero, while alpha remains between zero and one.
+
 A matrix convolution is based on an `n-by-m` matrix (the convolution kernel) which describes how a given pixel value in
 the input image is combined with its neighbouring pixel values to produce a resulting pixel value. Each result pixel
 is determined by applying the kernel matrix to the corresponding source pixel and its neighbouring pixels.  The basic
@@ -621,6 +624,33 @@ static ERR draw_mapped_convolution(extConvolveFX *Self, const filter_surface_vie
       }
    }
    const auto resolved = resolver ? &*resolver : nullptr;
+   if (Source.Format IS filter_surface_format::RGBA_F32) {
+      filter_surface_view target;
+      float *data;
+      if (auto error = get_hdr_target(Self, target, data); error != ERR::Okay) return error;
+      const filter_float_sampler sampler { Source.Data, Source.Stride, 4, region.left, region.top,
+         region.right, region.bottom };
+      const bool preserve = Self->PreserveAlpha;
+      const double factor = 1.0 / Self->Divisor;
+      return mapped_convolution_rows(*Self, Source, target.Valid, Maps,
+         [&](int X, int Y, double SX, double SY, double UnitX, double UnitY) {
+            auto read = [&](double TX, double TY) {
+               std::array<float, 4> p;
+               if (resolved) sampler.sample(p.data(), TX, TY, *resolved, false);
+               else sampler.sample<filter_interpolation::BILINEAR>(p.data(), TX, TY, edge);
+               const double w = preserve ? 1 : p[3];
+               return std::array<double, 4>{ p[0] * w, p[1] * w, p[2] * w, p[3] };
+            };
+            const auto sum = convolve_local<4>(*Self, SX, SY, UnitX, UnitY, read);
+            const auto centre = preserve ? sampler.pixel(int64_t(SX), int64_t(SY)) : nullptr;
+            const double alpha = preserve ? (centre ? centre[3] : 0.0) :
+               std::clamp(sum[3] * factor + Self->Bias, 0.0, 1.0);
+            const double gain = (preserve or (alpha <= 0)) ? factor : factor / alpha;
+            auto channel = [&](double V) { return float(V * gain + Self->Bias); };
+            auto dest = data + Y * (target.Stride / sizeof(float)) + 4 * X;
+            write_hdr_pixel(dest, channel(sum[0]), channel(sum[1]), channel(sum[2]), float(alpha));
+         });
+   }
    if (Source.Format IS filter_surface_format::SCALAR_F32) {
       return draw_mapped_convolution_numeric<1>(Self, Source, region, resolved, Maps);
    }
@@ -713,6 +743,12 @@ static ERR CONVOLVEFX_Draw(extConvolveFX *Self, struct acDraw *Args)
    unit_x_pixel = convolve_snap_spacing(unit_x_pixel);
    unit_y_pixel = convolve_snap_spacing(unit_y_pixel);
 
+   if (source.Format IS filter_surface_format::RGBA_F32) {
+      convolution_maps maps;
+      maps.X.Constant = unit_x_pixel;
+      maps.Y.Constant = unit_y_pixel;
+      return draw_mapped_convolution(Self, source, maps);
+   }
    if (source.Format != filter_surface_format::RGBA8) {
       return draw_numeric_convolution(Self, source, unit_x_pixel, unit_y_pixel);
    }
@@ -1223,6 +1259,7 @@ filter_operation describe_convolvefx(const extFilterEffect *Effect)
    return {
       .Inputs = filter_inputs::SINGLE,
       .Sampling = [](const filter_step &Step) { return ((const extConvolveFX *)Step.Effect)->sampling(); },
+      .SupportsHDR = true,
       .InputFormat = true,
       .ClampsInput = [](const extFilterEffect *Effect) {
          const auto effect = (const extConvolveFX *)Effect;

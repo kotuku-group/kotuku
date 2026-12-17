@@ -52,6 +52,7 @@
       <class>SourceFX</class>
       <class>SymmetryFX</class>
       <class>TileFX</class>
+      <class>ToneMapFX</class>
       <class>TransformFX</class>
       <class>TurbulenceFX</class>
       <class>VectorFilter</class>

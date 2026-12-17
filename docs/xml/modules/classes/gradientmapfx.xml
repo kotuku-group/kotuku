@@ -13,11 +13,12 @@
     <category>Graphics</category>
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
-<p>GradientMapFX maps an upstream scalar field (<code>SCALAR_F32</code>) or a selected channel or luminance of an RGBA8 image through a colour ramp supplied by explicit <fl>Stops</fl>, a named <fl>ColourMap</fl>, or the horizontal centre row of an upstream RGBA8 <fl>Gradient</fl> filter effect, producing an RGBA8 image.  When no ramp source is active, a default black-to-white ramp from <code>(0, 0, 0, 1)</code> to <code>(1, 1, 1, 1)</code> is used.</p>
+<p>GradientMapFX maps an upstream scalar field (<code>SCALAR_F32</code>) or a selected channel or luminance of a colour image through a colour ramp supplied by explicit <fl>Stops</fl>, a named <fl>ColourMap</fl>, or the horizontal centre row of an upstream colour <fl>Gradient</fl> filter effect, producing a colour image.  When no ramp source is active, a default black-to-white ramp from <code>(0, 0, 0, 1)</code> to <code>(1, 1, 1, 1)</code> is used.</p>
+<p>An HDR filter reads input and ramp images in linear light.  Interpolated strips and bands weight RGB by alpha without clipping radiance to one.  With default interpolation, stops with any RGB component outside the range zero to one supply linear RGB directly, as in <class name="FloodFX">FloodFX</class>.</p>
 <p>For RGBA8 inputs, <fl>Channel</fl> selects whether linear Rec. 709 luminance (<code>LUMINANCE</code>, the default), a colour channel (<code>RED</code>, <code>GREEN</code>, <code>BLUE</code>), or the <code>ALPHA</code> channel supplies the scalar input value.  For <code>SCALAR_F32</code> inputs, <fl>Channel</fl> is ignored and uncovered or non-finite samples render as transparent black.</p>
 <p>Scalar inputs are normalised across the range <fl>InputMin</fl> to <fl>InputMax</fl>, scaled by <fl>Repeat</fl>, shifted by <fl>Offset</fl>, folded into <code>[0, 1]</code> according to <fl>SpreadMethod</fl> (<code>PAD</code>, <code>REPEAT</code> or <code>REFLECT</code>), and optionally reversed with <fl>Reverse</fl>. The <code>CLIP</code> spread method leaves samples outside <code>[0, 1]</code> transparent instead.  Setting <fl>InputMin</fl> greater than <fl>InputMax</fl> inverts the input domain; equal values are rejected at draw time with <code>ERR::InvalidValue</code>.</p>
 <p>An optional <fl>Profile</fl> remaps the resulting position before the ramp is sampled. The ramp itself is shaped as it is by <class name="Gradient">Gradient</class>: <fl>Gamma</fl> remaps the ramp position, <fl>Easing</fl> shapes the transition between each pair of stops, and <fl>Resolution</fl> reduces the ramp to bands of averaged colour.</p>
-<p>Ramps are evaluated in floating point within the effect's working colour space (<code>SRGB</code> or <code>LINEAR_RGB</code>), quantising to RGBA8 only when writing output pixels.  When <fl>Stops</fl> is active, <fl>Interpolation</fl> can select perceptual CSS Color 4 <code>OKLAB</code> or <code>OKLCH</code> interpolation (with <fl>HueMethod</fl> controlling the <code>OKLCH</code> hue arc), or <code>PIGMENT</code> mixing, taking precedence over the working colour space for stop interpolation.  <fl>AlphaMode</fl> selects how the input alpha or coverage combines with the sampled ramp alpha (<code>MULTIPLY</code>, <code>INPUT</code> or <code>RAMP</code>).</p></description>
+<p>Ramps use floating point in the working colour space (<code>SRGB</code> or <code>LINEAR_RGB</code>).  Only SDR output is quantised to RGBA8.  When <fl>Stops</fl> is active, <fl>Interpolation</fl> can select perceptual CSS Color 4 <code>OKLAB</code> or <code>OKLCH</code> interpolation (with <fl>HueMethod</fl> controlling the <code>OKLCH</code> hue arc), or <code>PIGMENT</code> mixing, taking precedence over the working colour space for stop interpolation.  <fl>AlphaMode</fl> selects how the input alpha or coverage combines with the sampled ramp alpha (<code>MULTIPLY</code>, <code>INPUT</code> or <code>RAMP</code>).</p></description>
     <source>
       <file path="classes/">filter_gradientmap.cpp</file>
     </source>
@@ -56,7 +57,7 @@
 
     <field>
       <name>Channel</name>
-      <comment>Selects the channel or luminance extracted from an RGBA8 primary input.</comment>
+      <comment>Selects the channel or luminance extracted from a colour input.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="MCH">MCH</type>
       <description>
@@ -99,11 +100,11 @@
 
     <field>
       <name>Gradient</name>
-      <comment>Optional upstream RGBA8 effect supplying a horizontal colour ramp strip.</comment>
+      <comment>Optional upstream colour effect supplying a horizontal colour ramp strip.</comment>
       <access read="G" write="S">Get/Set</access>
       <type class="FilterEffect">*FilterEffect</type>
       <description>
-<p>Bind an earlier RGBA8 image-producing effect in the same filter to sample its horizontal centre row as the colour ramp.  Setting a valid producer clears <fl>Stops</fl> and <fl>ColourMap</fl> and updates the filter pipeline graph.  Setting <code>NULL</code> clears the binding and restores the default black-to-white ramp if no other ramp source is active.  Invalid references (such as self-references or effects owned by another filter) fail without modifying the active ramp.</p>
+<p>Bind an earlier image-producing effect in the same filter to sample its horizontal centre row as the colour ramp.  Setting a valid producer clears <fl>Stops</fl> and <fl>ColourMap</fl> and updates the filter pipeline graph.  Setting <code>NULL</code> clears the binding and restores the default black-to-white ramp if no other ramp source is active.  Invalid references (such as self-references or effects owned by another filter) fail without modifying the active ramp.</p>
       </description>
     </field>
 

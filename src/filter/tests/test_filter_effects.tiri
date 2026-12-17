@@ -143,3 +143,270 @@ end
    assert((p.red is 255) and (p.green is 0) and (p.blue is 0) and (p.alpha is 255),
       f'CLIP must write the quantised result through the last row, got {p.red},{p.green},{p.blue},{p.alpha}')
 end
+
+@Test function ToneMapDefaultsAndValidation()
+   local fx <close> = obj.new('ToneMapFX')
+   assert(fx.operator is TMO_PBR_NEUTRAL and fx.outputMode is FOM_IMAGE, 'Default display transform')
+   assert(fx.exposure is 0 and fx.whitePoint is 4, 'Default exposure and white point')
+   expectRejected(fx, 'operator', -1, ERR_OutOfRange)
+   expectRejected(fx, 'operator', TMO_PBR_NEUTRAL + 1, ERR_OutOfRange)
+   expectRejected(fx, 'outputMode', FOM_HEIGHT, ERR_OutOfRange)
+   expectRejected(fx, 'outputMode', FOM_NATIVE, ERR_OutOfRange)
+   expectRejected(fx, 'exposure', NAN, ERR_InvalidValue)
+   expectRejected(fx, 'whitePoint', INF, ERR_InvalidValue)
+end
+
+@Test function ToneMapOutputAndCompliance()
+   local scene <close>, filter = newFilter(4, 4)
+   filter.new('FloodFX', { colour='#ffffff' })
+   local fx = filter.new('ToneMapFX', { operator=TMO_CLAMP, exposure=-1, outputMode=FOM_HDR })
+   local samples = array<float, 64>
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 0.5 and samples[3] is 1, 'One stop down must halve linear light')
+   local second = filter.new('ToneMapFX', { operator=TMO_CLAMP, exposure=-1, outputMode=FOM_HDR })
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 0.25, 'A second pass reads the first linear result without quantising')
+   filter.precision = VFP_HDR
+   second.outputMode = FOM_IMAGE
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(math.abs(samples[0] * 255 - 137) < 0.001, 'Image mode must encode sRGB even in an HDR filter')
+   fx.exposure = 0
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(math.abs(samples[0] * 255 - 188) < 0.001, 'Changing exposure must invalidate cached results')
+   filter.precision = VFP_SDR
+   for mode in values(array<int> { VSC_SVG1, VSC_SVG2 }) do
+      scene.compliance = mode
+      assert(filter.mtEvaluate(4, 4, nil, samples) is ERR_NoSupport, 'Strict scenes must reject ToneMapFX')
+   end
+end
+
+@Test function ToneMapOutputMutationDuringDraw()
+   local scene <close>, filter = newFilter(4, 4)
+   local input = filter.new('FloodFX', { colour='white' })
+   local tone = filter.new('ToneMapFX', { input=input, operator=TMO_CLAMP, exposure=-1 })
+   local samples = array<float, 64>
+   for mode in values(array<int> { FOM_HDR, FOM_IMAGE }) do
+      check input.subscribe('Draw', function() tone.outputMode = mode end)
+      defer input.unsubscribe('Draw') end
+      assert(filter.mtEvaluate(4, 4, nil, samples) is ERR_InvalidState, 'Changing format must abort the active draw')
+      assert(tone.outputMode is mode, 'The new format must be available to the next draw')
+
+      -- The same subscriber now assigns the current format, which must leave the new plan valid.
+      check filter.mtEvaluate(4, 4, nil, samples)
+      local expected = mode is FOM_HDR ? 0.5 : 188 / 255
+      assert(math.abs(samples[0] - expected) < 0.000001, 'The next draw must use the new output format')
+   end
+end
+
+@Test function ToneMapLegacyBoundary()
+   local scene <close>, filter = newFilter(4, 4)
+   filter.new('FloodFX', { colour='#ffffff' })
+   filter.new('ToneMapFX', { operator=TMO_CLAMP, exposure=-1, outputMode=FOM_HDR })
+   local tile = filter.new('TileFX', {})
+   local samples = array<float, 64>
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(math.abs(samples[0] * 255 - 188) < 0.001, 'A byte consumer must receive sRGB for linear 0.5')
+   local blur = filter.new('BlurFX', {})
+   expectRejected(blur, 'outputMode', FOM_HDR, ERR_OutOfRange)
+end
+
+@Test function HDRBloom()
+   local scene <close>, filter = newFilter(16, 16)
+   filter.precision = VFP_HDR
+   local flat = filter.new('FloodFX', { colour='#ffffff' })
+   local env = filter.new('MathFX', { input=flat, operator=MTH_MULTIPLY, valueB={6}, outputMode=FOM_IMAGE })
+   local dot = filter.new('FloodFX', { x=8, y=8, width=1, height=1, colour='#ffffff' })
+   local lit = filter.new('LightingFX', { input=flat, mix=dot, type=LT_COMBINED, matcapEffect=env,
+      constant=0, specularConstant=0 })
+   check lit.mtSetDistantLight(0, 90)
+   local samples = array<float, 1024>
+   local centre = (8 * 16 + 8) * 4
+   check filter.mtEvaluate(16, 16, nil, samples)
+   assert(math.abs(samples[centre] - 6) < 0.0001, f'Expected a reflected peak of 6, got {samples[centre]}')
+   local delta = filter.new('MathFX', { input=lit, operator=MTH_SUBTRACT, valueB={1}, outputMode=FOM_IMAGE })
+   local bright = filter.new('MathFX', { input=delta, operator=MTH_MAX, valueB={0}, outputMode=FOM_IMAGE })
+   local halo = filter.new('BlurFX', { input=bright, sx=1, sy=1 })
+   check filter.mtEvaluate(16, 16, nil, samples)
+   local energy = 0
+   for index in {0 into 255} do
+      local i = index * 4
+      energy += samples[i] * samples[i+3]
+      if samples[i+3] > 0 then assert(math.abs(samples[i] - 5) < 0.00001, 'Transparent taps must keep straight RGB') end
+   end
+   assert(math.abs(energy - 5) < 0.0001, f'Gaussian impulse energy was {energy}')
+   local peak = samples[centre+3]
+   assert(math.abs(peak - 0.159241) < 0.00001 and math.abs(samples[centre+7] / peak - math.exp(-0.5)) < 0.00001,
+      'Use the normalised three-sigma kernel')
+   local sum = filter.new('CompositeFX', { operator=OP_PLUS, input=halo, mix=lit })
+   check filter.mtEvaluate(16, 16, nil, samples)
+   assert(math.abs(samples[centre] - (6 + 5 * peak)) < 0.0001, 'PLUS must add premultiplied bloom above one')
+   filter.new('ToneMapFX', { input=sum, operator=TMO_CLAMP, exposure=-3, outputMode=FOM_HDR })
+   check filter.mtEvaluate(16, 16, nil, samples)
+   assert(math.abs(samples[centre] - (6 + 5 * peak) / 8) < 0.0001, 'Map the combined radiance only at the end')
+end
+
+@Test function HDRMathChannels()
+   local scene <close>, filter = newFilter(4, 4)
+   local a = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_HDR, valueA={4, -1, 0.25, 0.5}, valueB={0} })
+   local samples = array<float, 64>
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 4 and samples[1] is -1 and samples[2] is 0.25 and samples[3] is 0.5,
+      'Explicit HDR output should preserve signed colour even in SDR filters')
+   scene.compliance = VSC_SVG2
+   assert(filter.mtEvaluate(4, 4, nil, samples) is ERR_NoSupport, 'Explicit HDR requires native scene compliance')
+   scene.compliance = VSC_NONE
+   local b = filter.new('MathFX', { input=a, operator=MTH_MULTIPLY, valueB={2}, channel=MCH_RED })
+   local scalars = array<float, 16>
+   check filter.mtEvaluate(4, 4, nil, scalars)
+   assert(scalars[0] is 8, 'Read linear red directly from an HDR image')
+   b.channel = MCH_LUMINANCE
+   check filter.mtEvaluate(4, 4, nil, scalars)
+   assert(math.abs(scalars[0] - 2 * (4 * 0.2126 - 0.7152 + 0.25 * 0.0722)) < 0.00001, 'Read linear luminance')
+   filter.precision = VFP_HDR
+   b.outputMode = FOM_IMAGE
+   b.alphaMode = MAM_COMPONENT
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 8 and samples[1] is -2 and samples[2] is 0.5 and samples[3] is 1, 'Process all four lanes')
+   b.operator = MTH_DIVIDE
+   b.valueB = {0}
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 0 and samples[3] is 0, 'Invalid components must produce transparent black')
+   b.domainPolicy = MDP_ERROR
+   assert(filter.mtEvaluate(4, 4, nil, samples) is ERR_OutOfRange, 'Strict math must report invalid HDR results')
+end
+
+@Test function HDRBlurEdges()
+   local scene <close>, filter = newFilter(8, 8)
+   filter.precision = VFP_HDR
+   local map = filter.new('FloodFX', { colour='#ffffff' })
+   local dot = filter.new('MathFX', { sourceType=VSF_NONE, x=0, y=0, width=1, height=1,
+      outputMode=FOM_IMAGE, valueA={8}, valueB={0} })
+   local field = filter.new('MathFX', { input=dot, outputMode=FOM_IMAGE, valueB={0}, x=0, y=0, width=8, height=8 })
+   local blur = filter.new('BlurFX', { input=field, sx=1, sy=0 })
+   local samples = array<float, 256>
+   check filter.mtEvaluate(8, 8, nil, samples)
+   assert(math.abs(samples[3] - 0.39905) < 0.00001 and samples[31] is 0, 'Transparent edges use black taps')
+   for edge, alpha in { [FEM_CLAMP]=0.699525, [FEM_MIRROR]=0.641087, [FEM_REPEAT]=0.39905 } do
+      blur.edgeMode = edge
+      check filter.mtEvaluate(8, 8, nil, samples)
+      assert(math.abs(samples[3] - alpha) < 0.00001 and samples[35] is 0, f'Incorrect left edge for {edge}')
+      local last = edge is FEM_REPEAT ? 0.242036 : 0
+      assert(math.abs(samples[31] - last) < 0.00001, 'Only a repeating image wraps to the opposite edge')
+   end
+   blur.edgeMode = FEM_TRANSPARENT
+   blur.sx = 0
+   check blur.acSetKey('SX', f'#{map.id} 0 1 alpha stored transparent')
+   check blur.acSetKey('SY', f'#{map.id} 0 1 alpha stored transparent')
+   check filter.mtEvaluate(8, 8, nil, samples)
+   assert(math.abs(samples[3] - 0.159241) < 0.00001 and samples[4] is 8 and samples[32] is 8,
+      'A mapped Gaussian uses both standard deviations in linear light')
+end
+
+@Test function HDRComposite()
+   local scene <close>, filter = newFilter(4, 4)
+   filter.precision = VFP_HDR
+   local a = filter.new('MathFX', { sourceType=VSF_NONE, valueA={4}, valueB={0}, outputMode=FOM_IMAGE })
+   local b = filter.new('MathFX', { sourceType=VSF_NONE, valueA={2}, valueB={0}, outputMode=FOM_IMAGE })
+   local mix = filter.new('CompositeFX', { input=a, mix=b, operator=OP_PLUS, k2=2, k3=1 })
+   local samples = array<float, 64>
+   for op, expected in { [OP_OVER]=4, [OP_IN]=4, [OP_OUT]=0, [OP_ATOP]=4, [OP_XOR]=0, [OP_COPY]=4,
+       [OP_CLEAR]=0, [OP_DEST]=2, [OP_DEST_OVER]=2, [OP_DEST_IN]=2, [OP_DEST_OUT]=0, [OP_DEST_ATOP]=2,
+       [OP_PLUS]=6, [OP_MINUS]=-2, [OP_SCREEN]=-2, [OP_MULTIPLY]=8, [OP_LIGHTEN]=4, [OP_DARKEN]=2,
+       [OP_ARITHMETIC]=10, [OP_OVERLAY]=1, [OP_DODGE]=1, [OP_BURN]=1 } do
+      mix.operator = op
+      check filter.mtEvaluate(4, 4, nil, samples)
+      assert(samples[0] is expected and samples[3] is (expected is 0 ? 0 : 1),
+         f'Operator {op} gave {samples[0]}, {samples[3]} instead of {expected}')
+   end
+   mix.operator = OP_PLUS
+   mix.amount = 0.25
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 3, 'Amount should interpolate from the unbounded backdrop')
+end
+
+@Test function HDRGradeMatrix()
+   local scene <close>, filter = newFilter(4, 4)
+   filter.precision = VFP_HDR
+   local a = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_IMAGE, valueA={4, -1, 0.25, 0.5}, valueB={0} })
+   local map = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5}, valueB={0} })
+   local matrix = filter.new('ColourFX', { input=a, mode=CM_MATRIX,
+      values={2,0,0,0,0.5, 0,1,0,0,0, 0,0,1,0,0, 0,0,0,1,0} })
+   local grade = filter.new('GradeFX', { input=matrix, exposure=1, whitePoint=2, contrast=1 })
+   local samples = array<float, 64>
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 16.5 and samples[1] is -2.5 and samples[2] is 0 and samples[3] is 0.5,
+      f'Matrix and levels gave {samples[0]}, {samples[1]}, {samples[2]}, {samples[3]}')
+   grade.saturation = -1
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 7 and samples[1] is 7 and samples[2] is 7, 'HSL desaturation retains HDR lightness')
+   grade.saturation = 0
+   grade.exposure = 0
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 8, 'Exposure changes invalidate the graded result')
+   check grade.acSetKey('Exposure', f'#{map.id} 0 2')
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 16.5, 'An exposure map supplies EV stops before levels')
+end
+
+@Test function HDRChannelPacking()
+   local scene <close>, filter = newFilter(4, 4)
+   filter.precision = VFP_HDR
+   local a = filter.new('ChannelFX', { operation=CHO_ASSEMBLE, firstValue=4, secondValue=-1,
+      thirdValue=0.25, alphaValue=0.5, gamutMode=CGM_ERROR })
+   local extract = filter.new('ChannelFX', { input=a, channel=CHC_LUMINANCE })
+   local field = array<float, 16>
+   check filter.mtEvaluate(4, 4, nil, field)
+   assert(math.abs(field[0] - (4 * 0.2126 - 0.7152 + 0.25 * 0.0722)) < 0.000001, 'Extract linear luminance')
+   extract.channel = CHC_FIRST
+   local replace = filter.new('ChannelFX', { input=a, operation=CHO_REPLACE, first=extract, channel=CHC_THIRD })
+   local samples = array<float, 64>
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 4 and samples[1] is -1 and samples[2] is 4 and samples[3] is 0.5, 'Replace blue with red')
+   local ramp = filter.new('GradientMapFX', { input=replace, channel=MCH_RED, inputMax=8 })
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 0.5 and samples[3] is 0.5, 'Remap HDR to a linear ramp without quantising')
+   ramp.gradient = a
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 4 and samples[1] is -1 and samples[2] is 0.25 and samples[3] is 0.25,
+      'An HDR gradient strip must preserve signed colour and multiply coverage')
+   ramp.resolution = 0.25
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 4 and samples[1] is -1 and samples[3] is 0.25, 'Band averages retain signed radiance')
+end
+
+@Test function HDRSpatialEffects()
+   local scene <close>, filter = newFilter(4, 4)
+   filter.precision = VFP_HDR
+   local a = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_IMAGE, valueA={4, -1, 0.25, 0.5}, valueB={0} })
+   local convolve = filter.new('ConvolveFX', { input=a, matrixColumns=3, matrixRows=1, matrix='1 2 1',
+      divisor=2, preserveAlpha=true })
+   local move = filter.new('TransformFX', { input=convolve, xOffset=0.5, resampleMethod=VSM_BILINEAR })
+   local tile = filter.new('TileFX', { input=move })
+   local lookup = filter.new('LookupFX', { input=tile })
+   local samples = array<float, 64>
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[4] is 8 and samples[5] is -2 and samples[6] is 0.5 and samples[7] is 0.5,
+      f'Spatial chain gave {samples[4]}, {samples[5]}, {samples[6]}, {samples[7]}')
+   assert(samples[0] is 8 and samples[3] is 0.25, f'Fractional edge gave red {samples[0]}, alpha {samples[3]}')
+   convolve.preserveAlpha = false
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[4] is 4 and samples[7] is 1, 'Convolving coverage uses premultiplied samples')
+   lookup.scaleX = 2
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 4 and samples[3] is 0.75, 'Integrate the two-pixel footprint in premultiplied colour')
+end
+
+@Test function HDRMergeCoverage()
+   local scene <close>, filter = newFilter(4, 4)
+   filter.precision = VFP_HDR
+   local a = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_IMAGE, valueA={6, -3, 0, 0.5}, valueB={0} })
+   local b = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_IMAGE, valueA={0, 0, 9, 0.5}, valueB={0} })
+   filter.new('MergeFX', { sourceList={
+      struct<MergeSource> { sourceType=VSF_REFERENCE, effect=a },
+      struct<MergeSource> { sourceType=VSF_REFERENCE, effect=b }
+   } })
+   local samples = array<float, 64>
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(samples[0] is 2 and samples[1] is -1 and samples[2] is 6 and samples[3] is 0.75,
+      'Merge weights each straight colour by its contribution to total coverage')
+end

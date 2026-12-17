@@ -36,9 +36,6 @@ Future work:
 - Direct buffer seeding / snapshot readback API: Methods on `FeedbackFX` to upload an initial `objBitmap` /
   `array<float>` state directly or snapshot the retained buffer without triggering a full filter draw.
 
-- `RGBA_F32` HDR interop: Extend `filter_feedback_state` and `FOM` to retain `RGBA_F32` HDR trails and
-  bloom accumulation buffers without 8-bit banding.
-
 - Per-frame `DeltaTime` / `FrameIndex` exposure:** optional built-in uniforms or parameter bindings for time-varying
   forces and framerate-independent decay ($d^{\Delta t}$).
 
@@ -281,7 +278,7 @@ static ERR FEEDBACKFX_Draw(extFeedbackFX *Self, struct acDraw *Args)
    else {
       filter_surface_view layout;
       float *data;
-      if (auto error = get_numeric_target(Self, layout, data); error != ERR::Okay) return error;
+      if (auto error = get_filter_float_target(Self, step->Format, layout, data); error != ERR::Okay) return error;
       target = { { (uint8_t *)data, size_t(layout.Height) * size_t(layout.Stride) }, layout.Width, layout.Height,
          layout.Stride };
    }
@@ -394,8 +391,9 @@ FeedbackSource: The effect whose result is retained at the end of each draw.
 
 FeedbackSource names an effect of the same filter whose result is retained for the next draw.  It may precede or
 follow the FeedbackFX.  If it is not set, the final result of the filter is retained.  The source must produce the
-same format as the FeedbackFX and use the same @FilterEffect.ResolutionScale, otherwise the filter fails to draw with
-`ERR::NoSupport`.  A final effect can only be retained at a ResolutionScale of `1.0`.
+same kind of data as the FeedbackFX and use the same @FilterEffect.ResolutionScale.  Colour images convert to
+the frame precision on capture.  Numerical fields and normal maps require matching formats.  Other mismatches
+return `ERR::NoSupport`.  A final effect can only be retained at a ResolutionScale of `1.0`.
 
 The reference is cleared if the source is removed from the filter.
 
@@ -457,7 +455,9 @@ OutputMode: Selects the format of the retained frame.
 Lookup: FOM
 
 `NATIVE`, the default, uses the format of the @FilterEffect.Input, or `IMAGE` if the input is unset or a standard
-source.  `IMAGE` retains an RGBA8 image.  `SCALAR` and `VECTOR` retain `SCALAR_F32` and `VECTOR_F32` surfaces,
+source.  `IMAGE` retains straight colour in the filter's precision.  HDR frames retain linear RGB above one.
+Decay reduces coverage and leaves straight RGB unchanged until the pixel becomes transparent.
+`SCALAR` and `VECTOR` retain `SCALAR_F32` and `VECTOR_F32` surfaces,
 and require an @FilterEffect.Input of the same format if one is set.
 
 *********************************************************************************************************************/
@@ -588,12 +588,14 @@ filter_operation describe_feedbackfx(const extFilterEffect *Effect)
       },
       .Primary = native ? filter_input_kind::ANY : filter_input_kind_of(self->format()),
       .Format = self->format(),
+      .SupportsHDR = true,
       .InputFormat = native,
       .InputRegion = false,
       .PrimaryOptional = true,
       .PrimaryNativeOnly = true,
       .NumericClipValue = 0.0f,
       .Cacheable = bool(self->Paused),
+      .PropagatesNormalMap = native,
       .WritesFullTarget = true
    };
 }
@@ -665,7 +667,21 @@ ERR prepare_feedbackfx_captures(extVectorFilter *Filter, std::vector<filter_feed
    size_t allocated = 0;
    for (const auto &capture : captures) {
       const auto effect = (extFeedbackFX *)capture.FeedbackStep->Effect;
-      const auto &source = capture.SourceStep->Result;
+      step_render_frame active_frame(render, capture.FeedbackStep);
+      if (active_frame.Error != ERR::Okay) return active_frame.Error;
+
+      auto &frame = Frames.emplace_back();
+      const auto &result = capture.SourceStep->Result;
+      if (result.Format != capture.FeedbackStep->Format) {
+         filter_surface *surface;
+         if (auto error = convert_filter_colour(Filter, result, surface, frame.Converted); error != ERR::Okay) {
+            return error;
+         }
+         surface->Next = render.WorkingSurfaces;
+         render.WorkingSurfaces = surface;
+         if (allocated > MAX_FILTER_SURFACE_BYTES - render.LiveBytes) return log.warning(ERR::AllocMemory);
+      }
+      const auto &source = frame.Converted.Data ? frame.Converted : result;
       if ((not source.Data) or (source.Format != capture.FeedbackStep->Format) or (source.Width <= 0) or
           (source.Height <= 0)) {
          log.warning("%s #%d has no result from effect #%d to retain.", effect->className(), effect->UID,
@@ -673,7 +689,6 @@ ERR prepare_feedbackfx_captures(extVectorFilter *Filter, std::vector<filter_feed
          return ERR::NoData;
       }
 
-      auto &frame = Frames.emplace_back();
       frame.Capture = capture;
       if (auto error = filter_surface_size(source.Width, source.Height, filter_pixel_bytes(source.Format),
             frame.Bytes, frame.Stride); error != ERR::Okay) return log.warning(error);
@@ -692,9 +707,6 @@ ERR prepare_feedbackfx_captures(extVectorFilter *Filter, std::vector<filter_feed
          if (not frame.Data) return log.warning(ERR::AllocMemory);
          allocated += bytes;
       }
-
-      step_render_frame active_frame(render, capture.FeedbackStep);
-      if (active_frame.Error != ERR::Okay) return active_frame.Error;
 
       frame.FilterOriginX = feedback_filter_origin(render.FilterClip.left);
       frame.FilterOriginY = feedback_filter_origin(render.FilterClip.top);
@@ -715,7 +727,7 @@ void commit_feedbackfx_captures(extVectorFilter *Filter, std::span<filter_feedba
       const auto effect = (extFeedbackFX *)frame.Capture.FeedbackStep->Effect;
       auto &state = effect->State;
       const auto step = frame.Capture.SourceStep;
-      auto &source = step->Result;
+      auto &source = frame.Converted.Data ? frame.Converted : step->Result;
       const auto surface = step->Surface;
       const bool continued = feedback_frame_transfer(*effect, source.Width, source.Height, source.Format,
          source.Scale, frame.Linear) != feedback_transfer::SEED;

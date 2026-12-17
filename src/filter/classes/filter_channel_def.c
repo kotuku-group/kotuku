@@ -21,6 +21,7 @@ static const struct FieldDef clChannelFXCHC[] = {
    { "Second", 0x00000001 },
    { "Third", 0x00000002 },
    { "Alpha", 0x00000003 },
+   { "Luminance", 0x00000004 },
    { nullptr, 0 }
 };
 

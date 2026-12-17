@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="820" height="412" viewBox="0 0 820 412">
+  <title>Tone mapping at two stops above the input</title>
+  <defs>
+    <linearGradient id="ramp">
+      <stop stop-color="#000"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="colour">
+      <stop stop-color="#b01b38"/>
+      <stop offset=".24" stop-color="#ff9633"/>
+      <stop offset=".5" stop-color="#38a653"/>
+      <stop offset=".75" stop-color="#16a5ea"/>
+      <stop offset="1" stop-color="#7825c8"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#fff"/>
+      <stop offset=".33" stop-color="#ffb530"/>
+      <stop offset=".68" stop-color="#c14810"/>
+      <stop offset="1" stop-color="#832201" stop-opacity="0"/>
+    </radialGradient>
+    <g id="strip">
+      <rect width="376" height="22" fill="url(#ramp)"/>
+      <rect y="26" width="376" height="22" fill="url(#colour)"/>
+      <circle cx="448" cy="24" r="32" fill="url(#glow)"/>
+      <circle cx="524" cy="24" r="22" fill="#3cbcff" fill-opacity=".5"/>
+    </g>
+    <filter id="clamp"><xvg:feToneMap operator="clamp" exposure="2"/></filter>
+    <filter id="reinhard"><xvg:feToneMap operator="reinhard" exposure="2" whitePoint="4"/></filter>
+    <filter id="aces"><xvg:feToneMap operator="aces" exposure="2"/></filter>
+    <filter id="agx"><xvg:feToneMap operator="agx" exposure="2"/></filter>
+    <filter id="neutral" xvg:precision="hdr"><xvg:feToneMap exposure="2" outputMode="hdr"/></filter>
+  </defs>
+  <rect width="820" height="412" fill="#111928"/>
+  <g font-family="sans-serif" font-size="16" fill="#e2eaf5">
+    <text x="24" y="38" font-size="24" font-weight="bold">Tone mapping</text>
+    <text x="216" y="37" fill="#94b3d8">+2 EV</text>
+    <text x="626" y="37" fill="#94b3d8">Glow</text>
+    <text x="699" y="37" fill="#94b3d8">50% alpha</text>
+    <!-- Clamp saturates the upper half of the linear-light ramp and clips saturated colour channels. -->
+    <text x="24" y="94">Clamp</text>
+    <use href="#strip" x="200" y="64" filter="url(#clamp)"/>
+    <!-- Reinhard preserves colour ratios and reaches white at the right edge of the ramp. -->
+    <text x="24" y="162">Reinhard</text>
+    <use href="#strip" x="200" y="132" filter="url(#reinhard)"/>
+    <!-- ACES has a pronounced contrast curve and a bright shoulder. -->
+    <text x="24" y="230">ACES</text>
+    <use href="#strip" x="200" y="200" filter="url(#aces)"/>
+    <!-- AgX softens highly saturated light while leaving the grey ramp neutral. -->
+    <text x="24" y="298">AgX</text>
+    <use href="#strip" x="200" y="268" filter="url(#agx)"/>
+    <!-- PBR Neutral matches Clamp in the shadows and rolls off highlights. The final surface is float. -->
+    <text x="24" y="366">PBR Neutral</text>
+    <use href="#strip" x="200" y="336" filter="url(#neutral)"/>
+  </g>
+</svg>

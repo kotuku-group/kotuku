@@ -9,6 +9,10 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     loadFile('../vector/vector_constants.tdl')
   end)
 
+  enums("VFP", { type="int", start=0, comment="Colour precision for VectorFilter effects." },
+    "SDR: Use 8-bit sRGB images (default).",
+    "HDR: Use straight linear floating-point colour where supported.  Requires scene compliance NONE.")
+
   flags("VFM", { comment="Surface maps available from a VectorFilter." },
     "DIFFUSE: The unlit albedo image.",
     "BUMP: The height field as opaque greyscale.",
@@ -87,11 +91,19 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "DESATURATE: Desaturate the input completely so that it is rendered in greyscale.",
     "COLOURISE: Colourise the input with the first 3 parameters used as RGB multipliers and the fourth parameter controlling intensity from 0 - 1.0.")
 
-  enums("FOM", { type="int", start=0, comment="Output modes for numerical filter effects." },
-    "IMAGE: Produce the usual RGBA8 colour image.",
+  enums("FOM", { type="int", start=0, comment="Output modes for filter effects." },
+    "IMAGE: Produce a colour image using the precision supported by the effect and filter.",
     "HEIGHT|SCALAR: Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.",
     "NATIVE: BlurFX preserves its input format, including scalar and vector floats.",
-    "VECTOR: Produce a two-component VECTOR_F32 floating-point surface.")
+    "VECTOR: Produce a two-component VECTOR_F32 floating-point surface.",
+    "HDR: MathFX and ToneMapFX store straight, linear RGBA_F32 colour.")
+
+  enums("TMO", { type="int", start=0, comment="Tone mapping operators for ToneMapFX." },
+    "CLAMP: Clip each linear channel to the range 0 to 1.",
+    "REINHARD: Compress luminance using the white point and retain colour ratios.",
+    "ACES: Apply the fitted ACES filmic curve to each channel.",
+    "AGX: Apply the AgX contrast curve in a reduced gamut.",
+    "PBR_NEUTRAL: Keep midtones linear and gently compress and desaturate highlights (default).")
 
   enums("FBR", { type="int", start=0, comment="Geometry change policies for FeedbackFX." },
     "RESET: Discard the retained frame and seed the next frame from the input.",
@@ -362,7 +374,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'FIRST: First model component (R in RGB, H in HSL/HSV/HSY, L* in LAB).  This is the default.',
     'SECOND: Second model component (G in RGB, S in HSL/HSV/HSY, a* in LAB).',
     'THIRD: Third model component (B in RGB, L in HSL, V in HSV, Y in HSY, b* in LAB).',
-    'ALPHA: Straight alpha channel in [0, 1].')
+    'ALPHA: Straight alpha channel in [0, 1].',
+    'LUMINANCE: Extract linear Rec. 709 luminance from a colour image.')
 
   enums('CGM', { type='int', start=0, comment='Out-of-gamut colour handling for ChannelFX.' },
     'CLIP: Clamp out-of-gamut components to the displayable sRGB gamut and substitute 0 for non-finite samples.  This is the default.',
@@ -671,6 +684,17 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     { id=10, name='SetAdjustment' }
   })
 
+  klass('ToneMapFX', {
+    base='FilterEffect', src='classes/filter_tonemap.cpp', output='classes/filter_tonemap_def.c',
+    comment='Display mapping of linear colour.', extended=true, references={ 'TMO', 'FOM' }
+  }, [[
+    ~double Exposure
+    ~double WhitePoint
+    ~int(TMO) Operator
+    ~int(FOM) OutputMode
+    ~string XMLDef
+  ]])
+
   klass('GradeFX', {
     base='FilterEffect', src='classes/filter_grade.cpp', output='classes/filter_grade_def.c',
     comment='Map-driven tonal and chromatic adjustments.', extended=true, references={ 'PCM', 'GCM' }
@@ -687,6 +711,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~double OutputWhite
     ~int(PCM) PreserveColour
     ~int(GCM) ColourModel
+    ~double Exposure
     ~string XMLDef
   ]])
 
@@ -1242,7 +1267,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   })
 
   klass('VectorFilter', {
-    src='classes/filter_class.cpp', output='classes/filter_def.c', extended=true, references={ 'VFM', 'FEM', 'MCH' }
+    src='classes/filter_class.cpp', output='classes/filter_def.c', extended=true,
+    references={ 'VFM', 'FEM', 'MCH', 'VFP' }
   }, [[
     unit X                    # Left-most position of filter area
     unit Y                    # Top-most position of filter area
@@ -1260,5 +1286,6 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(FEM) NormalEdge
     ~double NormalScale
     ~int(VFM) OutputMode
+    ~int(VFP) Precision
   ]])
 end)

@@ -258,10 +258,12 @@ inline std::pair<Float, Float> porter_duff_factors(Float As, Float Ab) noexcept
    else if constexpr (Op IS XOR)       return { 1 - Ab, 1 - As };
 }
 
+template<bool HDR = false>
 inline rgba straight(double R, double G, double B, double Alpha) noexcept
 {
    const float alpha = float(Alpha);
    if (alpha <= 0.0f) return {};
+   if constexpr (HDR) return { float(R / Alpha), float(G / Alpha), float(B / Alpha), alpha };
    return { float(std::clamp(R / Alpha, 0.0, 1.0)), float(std::clamp(G / Alpha, 0.0, 1.0)),
       float(std::clamp(B / Alpha, 0.0, 1.0)), alpha };
 }
@@ -320,7 +322,7 @@ inline constexpr bool alpha_mode_supported = (not detail::porter_duff<Op>) and (
    (Op != OP::ARITHMETIC);
 
 // The arithmetic coefficients are used only by ARITHMETIC.  Alpha policies apply to colour blend modes.
-template<OP Op, CAM AlphaMode = CAM::STANDARD>
+template<OP Op, CAM AlphaMode = CAM::STANDARD, bool HDR = false>
 inline rgba evaluate(const rgba &Src, const rgba &Mix, const arithmetic_coefficients &K = {}) noexcept
 {
    using enum OP;
@@ -340,22 +342,24 @@ inline rgba evaluate(const rgba &Src, const rgba &Mix, const arithmetic_coeffici
    else if constexpr (Op IS PLUS) {
       static_assert(standard);
       const auto add = [&](float Cs, float Cb) { return Cs * double(as) + Cb * double(ab); };
-      return detail::straight(add(Src.r, Mix.r), add(Src.g, Mix.g), add(Src.b, Mix.b),
+      return detail::straight<HDR>(add(Src.r, Mix.r), add(Src.g, Mix.g), add(Src.b, Mix.b),
          std::min(1.0, double(as) + ab));
    }
    else if constexpr (Op IS ARITHMETIC) {
       static_assert(standard);
       const auto arithmetic = [&](float Cs, float Cb) { return K.apply(Cs * double(as), Cb * double(ab)); };
-      return detail::straight(arithmetic(Src.r, Mix.r), arithmetic(Src.g, Mix.g), arithmetic(Src.b, Mix.b),
+      return detail::straight<HDR>(arithmetic(Src.r, Mix.r), arithmetic(Src.g, Mix.g), arithmetic(Src.b, Mix.b),
          std::clamp(K.apply(as, ab), 0.0, 1.0));
    }
    else if constexpr (standard and (Op IS MINUS)) {
       const auto subtract = [&](float Cs, float Cb) { return Cb * double(ab) - Cs * double(as); };
-      return detail::straight(subtract(Src.r, Mix.r), subtract(Src.g, Mix.g), subtract(Src.b, Mix.b),
+      return detail::straight<HDR>(subtract(Src.r, Mix.r), subtract(Src.g, Mix.g), subtract(Src.b, Mix.b),
          as + double(ab) * (1.0 - as));
    }
    else {
-      const rgba blended = detail::blend_colour<Op>(Src, Mix);
+      rgba blended;
+      if constexpr (HDR and (Op IS MINUS)) blended = { Mix.r - Src.r, Mix.g - Src.g, Mix.b - Src.b };
+      else blended = detail::blend_colour<Op>(Src, Mix);
       if constexpr (AlphaMode IS CAM::OPAQUE) return { blended.r, blended.g, blended.b, 1.0f };
       else if constexpr (AlphaMode IS CAM::PRESERVE_MIX) return detail::weighted_mix(blended, Mix, as, 1.0f - as, ab);
       else if constexpr (AlphaMode IS CAM::PRESERVE_INPUT) {

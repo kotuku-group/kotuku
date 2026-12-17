@@ -770,6 +770,44 @@ inline ERR run_box_downsample_srgb(const filter_surface_view &Source, const targ
    return ERR::Okay;
 }
 
+// Keep RGB premultiplied across both passes.  Cubic overshoot can push coverage outside [0,1],
+// so divide by the actual accumulated weight before clamping the stored alpha.
+
+inline ERR resample_hdr(const filter_surface_view &Source, double SourceScale, const target_view &Target,
+   const options &Options)
+{
+   constexpr auto bytes = filter_pixel_bytes(filter_surface_format::RGBA_F32);
+   auto store = [](uint8_t *Dst, float R, float G, float B, float A) {
+      std::array<float, 4> pixel;
+      write_hdr_pixel(pixel.data(), R, G, B, A);
+      std::memcpy(Dst, pixel.data(), bytes);
+   };
+   if (Options.Method IS VSM::NEIGHBOUR) {
+      auto copy = [&](uint8_t *Dst, const uint8_t *Src) {
+         std::array<float, 4> pixel;
+         std::memcpy(pixel.data(), Src, bytes);
+         store(Dst, pixel[0], pixel[1], pixel[2], pixel[3]);
+      };
+      auto missing = [](uint8_t *Dst) { std::memset(Dst, 0, bytes); };
+      return run_nearest_direct(Source, SourceScale, Target, Options, bytes, copy, missing);
+   }
+
+   auto read = [](const uint8_t *Data) {
+      colour_sample sample;
+      auto &v = sample.Value;
+      std::memcpy(v.data(), Data, bytes);
+      v[3] = std::clamp(finite_hdr(v[3]), 0.0f, 1.0f);
+      for (int c = 0; c < 3; ++c) v[c] = finite_hdr(v[c]) * v[3];
+      return sample;
+   };
+   auto write = [&](uint8_t *Dst, const colour_sample &Sample) {
+      const auto &v = Sample.Value;
+      if (v[3] > 0) store(Dst, v[0] / v[3], v[1] / v[3], v[2] / v[3], v[3]);
+      else std::memset(Dst, 0, bytes);
+   };
+   return run_banded_passes<true, colour_sample>(Source, SourceScale, Target, Options, bytes, read, write);
+}
+
 template<bool Normal, bool Linear = false>
 inline ERR resample_colour(const filter_surface_view &Source, double SourceScale, const target_view &Target,
    const options &Options)
@@ -873,7 +911,7 @@ inline size_t crop_workspace(int Width, int Height, double Ratio, VSM Method, fi
    const detail::axis_table<double> table;
    const size_t taps = table.capacity(axis);
    const size_t decoded = size_t(std::ceil(Width * Ratio)) + taps + 2;
-   const size_t sample = (Format IS filter_surface_format::RGBA8) ? sizeof(detail::colour_sample) :
+   const size_t sample = is_colour_format(Format) ? sizeof(detail::colour_sample) :
       (Method IS VSM::BICUBIC) ? sizeof(detail::cubic_sample<1>) : sizeof(detail::weighted_sample<1>);
    const size_t ring = (size_t(Width) * (taps + 1) + decoded) * sample + taps * sizeof(int);
    return table.bytes(axis, Width) + table.bytes(axis, Height) + ring;
@@ -893,16 +931,21 @@ inline ERR resample(const filter_surface_view &Source, double SourceScale, const
    if (not valid_method(method)) return ERR::NoSupport;
    if ((Options.Edge != FEM::CLAMP) and (Options.Edge != FEM::TRANSPARENT)) return ERR::NoSupport;
 
-   const bool colour = Source.Format IS filter_surface_format::RGBA8;
+   const bool colour = is_colour_format(Source.Format);
    const bool vector = Source.Format IS filter_surface_format::VECTOR_F32;
    if ((not colour) and (not vector) and (Source.Format != filter_surface_format::SCALAR_F32)) return ERR::NoSupport;
-   if (colour) {
+   if (Source.Format IS filter_surface_format::RGBA_F32) {
+      if ((Source.Alpha != filter_alpha::STRAIGHT) or (Source.Encoding != CS::LINEAR_RGB) or Source.NormalMap) {
+         return ERR::NoSupport;
+      }
+   }
+   else if (colour) {
       if ((Source.Alpha != filter_alpha::STRAIGHT) or (Source.Encoding != CS::SRGB)) return ERR::NoSupport;
       if ((Options.ColourSpace != CS::SRGB) and (Options.ColourSpace != CS::LINEAR_RGB)) return ERR::NoSupport;
       if ((not Options.SourceChannels.valid()) or (not Options.TargetChannels.valid())) return ERR::InvalidValue;
    }
 
-   const int pixel_bytes = vector ? 8 : 4;
+   const int pixel_bytes = int(filter_pixel_bytes(Source.Format));
    const int64_t width = int64_t(Target.Clip.right) - Target.Clip.left;
    const int64_t height = int64_t(Target.Clip.bottom) - Target.Clip.top;
    if ((not Source.Data) or (Source.Width <= 0) or (Source.Height <= 0) or
@@ -914,6 +957,9 @@ inline ERR resample(const filter_surface_view &Source, double SourceScale, const
    if ((last_row_bytes > Target.Data.size()) or
        (size_t(height - 1) > (Target.Data.size() - last_row_bytes) / size_t(Target.Stride))) return ERR::InvalidValue;
 
+   if (Source.Format IS filter_surface_format::RGBA_F32) {
+      return detail::resample_hdr(Source, SourceScale, Target, Options);
+   }
    if (colour) {
       if (Source.NormalMap) return detail::resample_colour<true>(Source, SourceScale, Target, Options);
       if (Options.ColourSpace IS CS::LINEAR_RGB) {

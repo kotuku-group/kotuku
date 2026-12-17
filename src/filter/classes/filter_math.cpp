@@ -10,8 +10,8 @@ MathFX: Pointwise mathematical field and colour filter effect.
 
 MathFX evaluates mathematical operators pointwise across up to three operands (`Input`, `Mix`, and `Third`, with
 constant fallbacks #ValueA, #ValueB, and #ValueC).  Operands may be scalar fields (`SCALAR_F32`), 2D vector fields
-(`VECTOR_F32`), or colour images (`RGBA8`).  #OutputMode selects whether the result is written as a `SCALAR`
-(`SCALAR_F32`) field, a `VECTOR` (`VECTOR_F32`) field, or an `IMAGE` (`RGBA8`).
+(`VECTOR_F32`), or colour images (`RGBA8` or `RGBA_F32`).  #OutputMode selects a scalar field (`SCALAR_F32`),
+a vector field (`VECTOR_F32`) or a colour image.
 
 Operand A is read from the ordinary `Input` binding, operand B from `Mix` and operand C from #Third.  Setting a
 binding to `NONE` selects the matching constant, so a MathFX with `SourceType` of `NONE` acts as a generator.
@@ -49,15 +49,15 @@ space, so it follows the client's transform.  No operands are read.</type>
 <header>Reading operands</header>
 
 Samples outside of an input's valid region, and non-finite numerical samples, read as zero.  Scalars are read from
-`SCALAR_F32` directly, from the X component of `VECTOR_F32`, and from `RGBA8` through #Channel.  Constants supply
+`SCALAR_F32` directly, from the X component of `VECTOR_F32`, and from colour images through #Channel.  Constants supply
 their first value.
 
 Componentwise operators in `VECTOR` mode broadcast a scalar `s` to `(s, s)`, and a single constant value likewise.
 The vector operators `VEC_X`, `VEC_Y`, `LENGTH`, `DOT` and `NORMALISE` embed a scalar as `(s, 0)` instead.
 Constants with two or more values supply `(x, y)`.
 
-In `IMAGE` mode, componentwise operators evaluate colour channels in the effect's working colour space and are not
-clamped until the result is stored.  `RGBA8` inputs are read as straight-alpha colour, `SCALAR_F32` as `(s, s, s, s)`
+For colour output, componentwise operators evaluate each channel in linear light for HDR or in the effect's
+working colour space for byte images.  Colour inputs use straight alpha.  `SCALAR_F32` is read as `(s, s, s, s)`
 and `VECTOR_F32` as `(x, y, 0, 1)`.  Constants of one, two, three and four values are read as `(v, v, v, v)`,
 `(x, y, 0, 1)`, `(r, g, b, 1)` and `(r, g, b, a)` respectively.  #AlphaMode controls the output alpha.  `PACK` and
 `NORMALISE` and `POSITION` write `(x, y, 0)`, and the scalar vector operators write their result to all three colour
@@ -119,6 +119,7 @@ static filter_surface_format math_output_format(FOM Mode)
 {
    switch (Mode) {
       case FOM::VECTOR: return filter_surface_format::VECTOR_F32;
+      case FOM::HDR:    return filter_surface_format::RGBA_F32;
       case FOM::IMAGE:  return filter_surface_format::RGBA8;
       default:          return filter_surface_format::SCALAR_F32;
    }
@@ -321,14 +322,14 @@ static math_evaluator make_math_evaluator(const extMathFX *Self, const filter_st
    math_evaluator eval = {
       .Operator  = Self->Operator,
       .Kind      = kind,
-      .Mode      = Self->OutputMode,
+      .Mode      = (Step.Format IS filter_surface_format::RGBA_F32) ? FOM::HDR : Self->OutputMode,
       .AlphaMode = Self->AlphaMode,
       .Arity     = arity
    };
 
    switch (kind) {
       case math_kind::COMPONENTWISE:
-         if (Self->OutputMode IS FOM::IMAGE) eval.Read = math_read::RGBA;
+         if ((eval.Mode IS FOM::IMAGE) or (eval.Mode IS FOM::HDR)) eval.Read = math_read::RGBA;
          else eval.Read = (Self->OutputMode IS FOM::VECTOR) ? math_read::BROADCAST : math_read::SCALAR;
          break;
       case math_kind::PACK: eval.Read = math_read::SCALAR; break;
@@ -350,6 +351,7 @@ static math_evaluator make_math_evaluator(const extMathFX *Self, const filter_st
 
    switch (Self->OutputMode) {
       case FOM::VECTOR: eval.Lanes = 2; break;
+      case FOM::HDR:
       case FOM::IMAGE:  eval.Lanes = (Self->AlphaMode IS MAM::COMPONENT) ? 4 : 3; break;
       default:          eval.Lanes = 1; break;
    }
@@ -443,6 +445,19 @@ struct math_input_row {
          math_kernels::load_vector_f32_deinterleave<Ops>((const float *)Row + 2 * x, vx, vy, Count, opacity);
          if (Alpha and (Alpha != opacity)) std::copy_n(opacity, Count, Alpha);
       }
+      else if (Input.View->Format IS filter_surface_format::RGBA_F32) {
+         auto pixel = (const float *)Row + 4 * x;
+         for (int i=0; i < Count; ++i, pixel += 4) {
+            if (Read IS math_read::RGBA) {
+               for (int j=0; j < 4; ++j) Data[j][start + i] = pixel[j];
+            }
+            else if (unsigned(Input.Channel) >= unsigned(MCH::LUMINANCE)) {
+               vx[i] = 0.2126 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2];
+            }
+            else vx[i] = pixel[int(Input.Channel)];
+            if (Alpha) Alpha[i] = pixel[3];
+         }
+      }
       else {
          auto pixel = Row + 4 * x;
          if (Read IS math_read::RGBA) {
@@ -481,7 +496,7 @@ struct math_input_strip : math_input_row {
          Lane[1].Data = Data[1].Data;
          if (Read IS math_read::RGBA) Lane[3].Data = Data[3].Data;
       }
-      else if ((format IS filter_surface_format::RGBA8) and (Read IS math_read::RGBA)) {
+      else if (is_colour_format(format) and (Read IS math_read::RGBA)) {
          for (int j = 1; j < 4; j++) Lane[j].Data = Data[j].Data;
       }
       else if (Read IS math_read::BROADCAST) Lane[1] = Lane[0];
@@ -521,7 +536,7 @@ static bool math_draw_rows(const math_evaluator &Eval, const filter_render_conte
 {
    using namespace math_kernels;
 
-   const bool image = Eval.Mode IS FOM::IMAGE;
+   const bool image = (Eval.Mode IS FOM::IMAGE) or (Eval.Mode IS FOM::HDR);
    const bool pair = (Eval.Kind IS math_kind::PACK) or (Eval.Kind IS math_kind::POSITION) or
       (Eval.Kind IS math_kind::NORMALISE);
    const auto mode = (pair and (Eval.AlphaMode IS MAM::COMPONENT)) ? MAM::OPAQUE : Eval.AlphaMode;
@@ -613,8 +628,8 @@ static bool math_draw_rows(const math_evaluator &Eval, const filter_render_conte
             if (Eval.Operands[i].View) input[i].begin_row(Eval.Operands[i], y, InBounds);
          }
 
-         auto frow = image ? nullptr : Dest + y * Stride;
-         auto brow = image ? Bitmap->Data + std::ptrdiff_t(y) * Bitmap->LineWidth : nullptr;
+         auto frow = Dest ? Dest + y * Stride : nullptr;
+         auto brow = Bitmap ? Bitmap->Data + std::ptrdiff_t(y) * Bitmap->LineWidth : nullptr;
          if (direct and (not invalid)) {
             rows src = {};
             for (int i = 0; i < Eval.Arity; i++) {
@@ -641,7 +656,19 @@ static bool math_draw_rows(const math_evaluator &Eval, const filter_render_conte
 
             for (int j = 0; j < lanes; j++) run[j](args[j], result[j].Data, result[1].Data, n);
             bool error = false;
-            if (image) encode(output, alpha.Data, brow + 4 * x, n, Eval.Offset, error);
+            if (Eval.Mode IS FOM::HDR) {
+               for (int i=0; i < n; ++i) {
+                  const auto channel = [&](double Value) {
+                     if (std::abs(Value) <= FLOAT_LIMIT) return float(Value);
+                     error = true;
+                     return 0.0f;
+                  };
+                  const double opacity = preserve ? alpha.Data[i] : (mode IS MAM::OPAQUE ? 1.0 : output[3][i]);
+                  write_hdr_pixel(frow + 4 * (x + i), channel(output[0][i]), channel(output[1][i]),
+                     channel(output[2][i]), channel(opacity));
+               }
+            }
+            else if (image) encode(output, alpha.Data, brow + 4 * x, n, Eval.Offset, error);
             else if (Eval.Mode IS FOM::VECTOR) {
                store_vector_f32<Strict, Ops>(output[0], output[1], frow + 2 * x, n, error);
             }
@@ -676,10 +703,11 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
       return ERR::InvalidValue;
    }
 
-   const bool numeric = step->Format != filter_surface_format::RGBA8;
-   if ((not numeric) and ((not Self->Target) or (Self->Target->BytesPerPixel != 4))) return ERR::InvalidState;
+   const bool hdr = step->Format IS filter_surface_format::RGBA_F32;
+   const bool floating = is_float_format(step->Format);
+   if ((not floating) and ((not Self->Target) or (Self->Target->BytesPerPixel != 4))) return ERR::InvalidState;
 
-   const bool linear = effect_colour_space(Self) IS VCS::LINEAR_RGB;
+   const bool linear = hdr or (effect_colour_space(Self) IS VCS::LINEAR_RGB);
    const int arity = math_operator_arity(Self->Operator);
 
    // Resolve the operands.  An unset binding (ERR::Continue) falls back to the operand's constant.
@@ -730,8 +758,9 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
    float *dest = nullptr;
    TClipRectangle<int> clip;
    int origin_x, origin_y;
-   if (numeric) {
-      if (auto error = get_numeric_target(Self, target, dest); error != ERR::Okay) return error;
+   if (floating) {
+      auto error = hdr ? get_hdr_target(Self, target, dest) : get_numeric_target(Self, target, dest);
+      if (error != ERR::Okay) return error;
       clip = target.Valid;
       origin_x = target.OriginX;
       origin_y = target.OriginY;
@@ -764,7 +793,7 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
    }
 
    const auto stride = std::ptrdiff_t(target.Stride / sizeof(float));
-   if (not numeric) {
+   if (not floating) {
       const auto &format = *Self->Target->ColourFormat;
       eval.Linear = linear;
       eval.Offset = { format.RedPos >> 3, format.GreenPos >> 3, format.BluePos >> 3, format.AlphaPos >> 3 };
@@ -802,7 +831,7 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
 /*********************************************************************************************************************
 
 -FIELD-
-AlphaMode: Controls output alpha handling when #OutputMode is `IMAGE`.
+AlphaMode: Controls output alpha handling when #OutputMode is `IMAGE` or `HDR`.
 Lookup: MAM
 
 Defaults to `PRESERVE`.  Ignored when #OutputMode is `SCALAR` or `VECTOR`.
@@ -821,7 +850,7 @@ static ERR MATHFX_SET_AlphaMode(extMathFX *Self, MAM Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Channel: Selects the scalar channel extracted from `RGBA8` inputs.
+Channel: Selects the scalar channel extracted from colour inputs.
 Lookup: MCH
 
 Defaults to `LUMINANCE`.  Ignored for numerical (`SCALAR_F32` / `VECTOR_F32`) inputs and for direct colour operations
@@ -882,16 +911,21 @@ static ERR MATHFX_SET_Operator(extMathFX *Self, MTH Value)
 /*********************************************************************************************************************
 
 -FIELD-
-OutputMode: Selects the output surface format (`SCALAR`, `VECTOR`, or `IMAGE`).
+OutputMode: Selects the output surface format (`SCALAR`, `VECTOR`, `IMAGE` or `HDR`).
 Lookup: FOM
 
-Defaults to `SCALAR` (`HEIGHT`), producing a single-component `SCALAR_F32` surface.  `NATIVE` is rejected with
-`ERR::OutOfRange`.
+Defaults to `SCALAR` (`HEIGHT`), producing a single-component `SCALAR_F32` surface.  `IMAGE` follows
+@VectorFilter.Precision.  `HDR` always stores straight linear colour in `RGBA_F32`.  Both read floating-point colour
+directly.  Floating-point output preserves RGB outside zero to one and clamps alpha to this range.
+`NATIVE` is rejected with `ERR::OutOfRange`.
 
 *********************************************************************************************************************/
 
 static ERR MATHFX_SET_OutputMode(extMathFX *Self, FOM Value)
 {
+   if ((Value != FOM::SCALAR) and (Value != FOM::VECTOR) and (Value != FOM::IMAGE) and (Value != FOM::HDR)) {
+      return ERR::OutOfRange;
+   }
    if (Self->OutputMode != Value) {
       Self->OutputMode = Value;
       Self->Extension.Format = math_output_format(Value);
@@ -1049,6 +1083,7 @@ ERR math_xml(const extFilterEffect &Base, filter_xml_element &Element)
    write_value("valueC", Effect.ValueC, Effect.ValueCCount, 0.5);
 
    if (Effect.OutputMode IS FOM::VECTOR) Element.attribute("xvg:outputMode", "vector");
+   else if (Effect.OutputMode IS FOM::HDR) Element.attribute("xvg:outputMode", "hdr");
    else if (Effect.OutputMode IS FOM::IMAGE) Element.attribute("xvg:outputMode", "image");
 
    write_filter_xml_channel(Element, "channel", Effect.Channel, MCH::LUMINANCE);
@@ -1107,6 +1142,8 @@ filter_operation describe_mathfx(const extFilterEffect *Effect)
       .Inputs = (arity >= 2) ? filter_inputs::DUAL : ((arity IS 1) ? filter_inputs::SINGLE : filter_inputs::GENERATOR),
       .Primary = filter_input_kind::ANY,
       .Format = math_output_format(math->OutputMode),
+      .SupportsHDR = true,
+      .ExplicitColourFormat = math->OutputMode IS FOM::HDR,
       .Secondary = filter_input_kind::ANY,
       .PrimaryOptional = true,
       .SecondaryOptional = true,

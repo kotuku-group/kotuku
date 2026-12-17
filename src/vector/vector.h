@@ -857,6 +857,7 @@ class extVectorFilter : public objVectorFilter {
    filter_map_bindings SurfaceMaps;
    filter_final_frame LastFinalFrame; // Geometry of the last completed FINAL draw, for cache reuse by map exports
    VFM OutputMode = VFM::FINAL;
+   VFP Precision = VFP::SDR;
    uint64_t CacheNonce = 0; // Source of unique keys for volatile steps
    size_t SurfaceBytes = 0; // All owned storage: live, idle (FreeSurfaces), cached, LastOutput and feedback frames
    size_t FeedbackBytes = 0; // Frames retained by FeedbackFX effects, also counted by SurfaceBytes

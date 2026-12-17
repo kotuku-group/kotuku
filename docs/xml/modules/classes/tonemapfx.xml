@@ -1,0 +1,112 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>ToneMapFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Maps linear colour to the display range while preserving straight alpha.</comment>
+    <version>1</version>
+    <id>fa19e6c5</id>
+    <idstring>TONEMAPFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>ToneMapFX decodes sRGB input or reads linear floating-point input directly.  It applies <fl>Exposure</fl> before the selected <fl>Operator</fl>.  Negative and non-finite input components become zero.  Pixels with zero alpha are transparent black.  The filter's colour interpolation setting has no effect on this calculation.</p>
+<p>The default <fl>OutputMode</fl> writes an 8-bit sRGB image.  Select <code>HDR</code> to keep the mapped values in a linear floating-point image for further processing or inspection with <class name="VectorFilter" method="Evaluate">VectorFilter.Evaluate()</class>.  Both modes produce RGB in the range 0 to 1.  Use this effect with <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> set to <code>NONE</code>.</p>
+<p>In an SVG document, use <code>xvg:feToneMap</code> with the Kōtuku namespace.  For example, <code>&lt;xvg:feToneMap in=&quot;lit&quot; operator=&quot;reinhard&quot; exposure=&quot;0.5&quot; whitePoint=&quot;4&quot;/&gt;</code> adds half a stop before mapping.</p></description>
+    <source>
+      <file path="classes/">filter_tonemap.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Map an image into the display range.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>Exposure</name>
+      <comment>Adjusts brightness in EV stops before tone mapping.  Defaults to zero.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>A value of 1 doubles the light level and -1 halves it.  This field accepts finite values.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Operator</name>
+      <comment>Selects the tone curve.  Defaults to <code>PBR_NEUTRAL</code>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="TMO">TMO</type>
+      <description>
+<p>The neutral curve uses the Khronos PBR Neutral highlight compression and desaturation with a linear response through 0.8.  The ACES option uses the Narkowicz fit.  AgX applies a sigmoid in log exposure space.</p>
+<types lookup="TMO"/>
+      </description>
+    </field>
+
+    <field>
+      <name>OutputMode</name>
+      <comment>Selects <code>IMAGE</code> for sRGB bytes (default) or <code>HDR</code> for linear floating-point colour.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FOM">FOM</type>
+      <description>
+<p>The selected format takes precedence over <class name="VectorFilter" field="Precision">VectorFilter.Precision</class>.  Both modes preserve straight alpha.</p>
+<types lookup="FOM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>WhitePoint</name>
+      <comment>Sets the linear luminance mapped to white by extended Reinhard.  Defaults to 4.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>A non-positive value selects the classic Reinhard curve.  The other operators ignore this field.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="FOM" comment="Output modes for filter effects.">
+      <const name="HDR">MathFX and ToneMapFX store straight, linear RGBA_F32 colour.</const>
+      <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
+      <const name="IMAGE">Produce a colour image using the precision supported by the effect and filter.</const>
+      <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
+      <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
+    </constants>
+
+    <constants lookup="TMO" comment="Tone mapping operators for ToneMapFX.">
+      <const name="ACES">Apply the fitted ACES filmic curve to each channel.</const>
+      <const name="AGX">Apply the AgX contrast curve in a reduced gamut.</const>
+      <const name="CLAMP">Clip each linear channel to the range 0 to 1.</const>
+      <const name="PBR_NEUTRAL">Keep midtones linear and gently compress and desaturate highlights (default).</const>
+      <const name="REINHARD">Compress luminance using the white point and retain colour ratios.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

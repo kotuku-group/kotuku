@@ -3407,6 +3407,7 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag) noexcept
                const auto text = kt::font_traits::trim(std::string_view(val));
                if (iequals("scalar", text) or iequals("height", text)) fx->setOutputMode(FOM::SCALAR);
                else if (iequals("vector", text)) fx->setOutputMode(FOM::VECTOR);
+               else if (iequals("hdr", text)) fx->setOutputMode(FOM::HDR);
                else if (iequals("image", text) or iequals("colour", text) or iequals("color", text)) {
                   fx->setOutputMode(FOM::IMAGE);
                }
@@ -3429,6 +3430,69 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag) noexcept
       FreeResource(fx);
       return ERR::Init;
    }
+}
+
+//********************************************************************************************************************
+// <xvg:feToneMap> applies exposure and maps linear colour into the display range.
+
+ERR svgState::parse_fe_tonemap(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objToneMapFX *fx;
+   if (NewObject(CLASSID::TONEMAPFX, &fx) != ERR::Okay) return ERR::NewObject;
+   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   std::string result_name;
+   for (int i = 1; i < std::ssize(Tag.Attribs); ++i) {
+      const auto &attr = Tag.Attribs[i];
+      auto &val = Tag.Attribs[i].Value;
+      if (val.empty()) continue;
+      const auto text = kt::font_traits::trim(std::string_view(val));
+      bool valid = true;
+      switch (strhash(attr.Name)) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
+         case SVF_operator:
+            if (iequals(text, "clamp")) fx->setOperator(TMO::CLAMP);
+            else if (iequals(text, "reinhard")) fx->setOperator(TMO::REINHARD);
+            else if (iequals(text, "aces")) fx->setOperator(TMO::ACES);
+            else if (iequals(text, "agx")) fx->setOperator(TMO::AGX);
+            else if (iequals(text, "pbrNeutral")) fx->setOperator(TMO::PBR_NEUTRAL);
+            else valid = false;
+            break;
+         case strhash("exposure"):
+         case SVF_whitePoint: {
+            const auto number = kt::font_traits::parse_number(text);
+            valid = number and ((attr.Name IS "exposure" ? fx->setExposure(*number) :
+               fx->setWhitePoint(*number)) IS ERR::Okay);
+            break;
+         }
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+         default:
+            if ((attr.Name IS "outputMode") or (kotuku_attrib(Self, Tag, attr.Name) IS "outputMode")) {
+               if (iequals(text, "hdr")) fx->setOutputMode(FOM::HDR);
+               else if (iequals(text, "image")) fx->setOutputMode(FOM::IMAGE);
+               else valid = false;
+            }
+            break;
+      }
+      if (not valid) log.warning("Invalid %s '%s' on %s.", attr.Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   apply_primitive_attributes(Self, fx, Tag);
+   if (fx->init() != ERR::Okay) {
+      FreeResource(fx);
+      return ERR::Init;
+   }
+   scan_effect_animations(Tag, fx);
+   if (not result_name.empty()) parse_result(Self, fx, result_name);
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -3460,6 +3524,7 @@ ERR svgState::parse_fe_grade(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_in: parse_input_source(Self, fx, val); break;
 
          case SVF_hue:          valid = set_value(val, &objGradeFX::setHue); break;
+         case strhash("exposure"): valid = set_value(val, &objGradeFX::setExposure); break;
          case SVF_saturation:   valid = set_value(val, &objGradeFX::setSaturation); break;
          case SVF_lightness:    valid = set_value(val, &objGradeFX::setLightness); break;
          case SVF_brightness:   valid = set_value(val, &objGradeFX::setBrightness); break;
@@ -3520,6 +3585,7 @@ static std::optional<CHC> read_channel_component(CHM Model, std::string_view Val
    else if (iequals(Value, "second")) return CHC::SECOND;
    else if (iequals(Value, "third")) return CHC::THIRD;
    else if (iequals(Value, "alpha")) return CHC::ALPHA;
+   else if (iequals(Value, "luminance")) return CHC::LUMINANCE;
 
    switch (Model) {
       case CHM::RGB:
@@ -6247,6 +6313,11 @@ void svgState::proc_filter(XTag &Tag) noexcept
             const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
             if (local IS "opacity") filter->setOpacity(svtonum<double>(val));
             else if ((local IS "aspectRatio") and (val IS "none")) filter->setAspectRatio(VFA::NONE);
+            else if (local IS "precision") {
+               if (iequals(val, "hdr")) filter->setPrecision(VFP::HDR);
+               else if (iequals(val, "sdr")) filter->setPrecision(VFP::SDR);
+               else log.warning("Invalid filter precision '%s' at line %d.", val.c_str(), Tag.LineNo);
+            }
             continue;
          }
 
@@ -6453,6 +6524,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_feGrade:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_grade(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feToneMap:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_tonemap(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());

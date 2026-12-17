@@ -123,14 +123,18 @@ inline triplet from_hsl(uint8_t R, uint8_t G, uint8_t B)
    return encoded_hsl(from_rgb(R, G, B, false));
 }
 
-inline triplet from_hsv(uint8_t R, uint8_t G, uint8_t B)
+inline triplet encoded_hsv(const triplet &rgb)
 {
-   const auto rgb = from_rgb(R, G, B, false);
    const auto [minimum, maximum] = std::minmax({ rgb[0], rgb[1], rgb[2] });
    const double chroma = maximum - minimum;
    if (chroma IS 0.0) return { 0.0, 0.0, maximum };
 
    return { rgb_hue(rgb, maximum, chroma), chroma / maximum, maximum };
+}
+
+inline triplet from_hsv(uint8_t R, uint8_t G, uint8_t B)
+{
+   return encoded_hsv(from_rgb(R, G, B, false));
 }
 
 inline triplet hue_sector(double Hue, double Chroma, double Offset)
@@ -246,14 +250,14 @@ inline double inverse_lab_curve(double Value)
    return (Value > LAB_DELTA) ? Value * Value * Value : (116.0 * Value - 16.0) / LAB_KAPPA;
 }
 
-inline triplet from_lab(uint8_t R, uint8_t G, uint8_t B)
+inline triplet linear_lab(const triplet &RGB)
 {
-   const auto [r, g, b] = from_rgb(R, G, B, true);
+   const auto [r, g, b] = RGB;
 
    // Each normalised XYZ component equals the linear grey level on the neutral axis.  Use that identity
    // directly so the chromatic components and black and white endpoints are exact.
-   if ((R IS G) and (G IS B)) {
-      if (R IS 255) return { 100.0, 0.0, 0.0 };
+   if ((r IS g) and (g IS b)) {
+      if (r IS 1.0) return { 100.0, 0.0, 0.0 };
       const double lightness = (r <= LAB_EPSILON) ? LAB_KAPPA * r : 116.0 * lab_curve(r) - 16.0;
       return { lightness, 0.0, 0.0 };
    }
@@ -263,6 +267,11 @@ inline triplet from_lab(uint8_t R, uint8_t G, uint8_t B)
    const double z = 0.0193308187155918 * r + 0.1191947797946260 * g + 0.9505321522496607 * b;
    const double fx = lab_curve(x / WHITE_X), fy = lab_curve(y), fz = lab_curve(z / WHITE_Z);
    return { 116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz) };
+}
+
+inline triplet from_lab(uint8_t R, uint8_t G, uint8_t B)
+{
+   return linear_lab(from_rgb(R, G, B, true));
 }
 
 inline bool to_lab(triplet Components, CGM Mode, triplet &RGB)

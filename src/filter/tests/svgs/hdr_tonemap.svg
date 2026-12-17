@@ -1,0 +1,298 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1100" height="790" viewBox="0 0 1100 790">
+  <title>Tone mapping a specular highlight and a grey ramp</title>
+  <defs>
+    <radialGradient id="height" easing="circleIn">
+      <stop stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ramp">
+      <stop stop-color="#000"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <circle id="dome" cx="95" cy="68" r="60" fill="url(#height)"/>
+    <g id="sample">
+      <circle cx="95" cy="68" r="59" fill="#e97838"/>
+      <rect x="10" y="140" width="170" height="14" fill="url(#ramp)"/>
+    </g>
+    <!-- Each row doubles the light. Clamp loses the bright end of the ramp first. Reinhard keeps hue ratios,
+         ACES increases contrast, AgX softens saturated highlights and PBR Neutral keeps the low end near Clamp. -->
+    <filter id="f00" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="clamp" exposure="-1"/>
+    </filter>
+    <filter id="f01" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="clamp" exposure="0"/>
+    </filter>
+    <filter id="f02" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="clamp" exposure="1"/>
+    </filter>
+    <filter id="f03" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="clamp" exposure="2"/>
+    </filter>
+    <filter id="f10" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="reinhard" exposure="-1"/>
+    </filter>
+    <filter id="f11" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="reinhard" exposure="0"/>
+    </filter>
+    <filter id="f12" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="reinhard" exposure="1"/>
+    </filter>
+    <filter id="f13" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="reinhard" exposure="2"/>
+    </filter>
+    <filter id="f20" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="aces" exposure="-1"/>
+    </filter>
+    <filter id="f21" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="aces" exposure="0"/>
+    </filter>
+    <filter id="f22" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="aces" exposure="1"/>
+    </filter>
+    <filter id="f23" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="aces" exposure="2"/>
+    </filter>
+    <filter id="f30" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="agx" exposure="-1"/>
+    </filter>
+    <filter id="f31" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="agx" exposure="0"/>
+    </filter>
+    <filter id="f32" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="agx" exposure="1"/>
+    </filter>
+    <filter id="f33" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="agx" exposure="2"/>
+    </filter>
+    <filter id="f40" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="pbrNeutral" exposure="-1"/>
+    </filter>
+    <filter id="f41" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="pbrNeutral" exposure="0"/>
+    </filter>
+    <filter id="f42" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="pbrNeutral" exposure="1"/>
+    </filter>
+    <filter id="f43" filterUnits="userSpaceOnUse" x="0" y="0" width="190" height="164" xvg:precision="hdr">
+      <feImage href="#dome" x="0" y="0" width="190" height="164" xvg:outputMode="height" result="relief"/>
+      <xvg:feLighting in="relief" in2="SourceGraphic" surfaceScale="60" diffuseConstant="0.8"
+        specularConstant="3" specularExponent="48" ambient="#585858" features="none" result="lit">
+        <feDistantLight azimuth="220" elevation="36" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="masked"/>
+      <xvg:feToneMap in="masked" operator="pbrNeutral" exposure="2"/>
+    </filter>
+  </defs>
+  <rect width="1100" height="790" fill="#101928"/>
+  <g font-family="sans-serif" fill="#eef4ff">
+    <text x="26" y="38" font-size="25" font-weight="bold">Tone mapping</text>
+    <text x="270" y="37" font-size="15" fill="#a9c1dc">Specular sphere and grey ramp   /   Linear light</text>
+    <g font-size="16" text-anchor="middle">
+      <text x="195" y="77">Clamp</text>
+      <text x="391" y="77">Reinhard</text>
+      <text x="587" y="77">ACES</text>
+      <text x="783" y="77">AgX</text>
+      <text x="979" y="77">PBR Neutral</text>
+    </g>
+    <text x="25" y="175" font-size="18" fill="#87dcd5">-1 EV</text>
+    <g transform="translate(100 92)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f00)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(296 92)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f10)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(492 92)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f20)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(688 92)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f30)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(884 92)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f40)"><use href="#sample"/></g>
+    </g>
+    <text x="25" y="345" font-size="18" fill="#87dcd5">0 EV</text>
+    <g transform="translate(100 262)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f01)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(296 262)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f11)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(492 262)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f21)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(688 262)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f31)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(884 262)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f41)"><use href="#sample"/></g>
+    </g>
+    <text x="25" y="515" font-size="18" fill="#87dcd5">+1 EV</text>
+    <g transform="translate(100 432)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f02)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(296 432)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f12)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(492 432)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f22)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(688 432)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f32)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(884 432)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f42)"><use href="#sample"/></g>
+    </g>
+    <text x="25" y="685" font-size="18" fill="#87dcd5">+2 EV</text>
+    <g transform="translate(100 602)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f03)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(296 602)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f13)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(492 602)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f23)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(688 602)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f33)"><use href="#sample"/></g>
+    </g>
+    <g transform="translate(884 602)">
+      <rect width="190" height="164" fill="#1b293e"/>
+      <g filter="url(#f43)"><use href="#sample"/></g>
+    </g>
+  </g>
+</svg>

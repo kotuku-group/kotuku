@@ -14,7 +14,7 @@
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
 <p>The BlurFX class performs a Gaussian blur, or approximation thereof, on the input source.  The Gaussian blur kernel is an approximation of the normalized convolution <code>G(x,y) = H(x)I(y)</code> where <code>H(x) = exp(-x2/ (2s2)) / sqrt(2* pi*s2)</code> and <code>I(y) = exp(-y2/ (2t2)) / sqrt(2* pi*t2)</code> with 's' being the standard deviation in the x direction and 't' being the standard deviation in the y direction, as specified by <fl>SX</fl> and <fl>SY</fl>.</p>
-<p>If both <fl>SX</fl> and <fl>SY</fl> are zero, the effect copies its input.</p>
+<p>If both <fl>SX</fl> and <fl>SY</fl> are zero, the effect copies its input.  With <class name="VectorFilter" field="Precision">VectorFilter.Precision</class> set to <code>HDR</code>, image blurs use a separable Gaussian in linear light.  Each axis extends to three standard deviations, up to 254 pixels. The blur weights colour by alpha and returns straight colour, preserving highlights above one.</p>
 <p>The blur is not restricted to whole pixels.  It changes continuously with the standard deviation and the display scale, so a blur that covers less than a pixel still softens the input.</p>
 <p><fl>SX</fl> and <fl>SY</fl> accept parameter maps through <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or xvg:param child elements.  Both axes use the same destination pixel's mapped values, so the blur can vary across an image.  The mapped blur has a work limit of 1 Gi source taps per draw.</p></description>
     <source>
@@ -103,9 +103,10 @@
       <const name="TRANSPARENT">Sample transparent black outside the input.</const>
     </constants>
 
-    <constants lookup="FOM" comment="Output modes for numerical filter effects.">
+    <constants lookup="FOM" comment="Output modes for filter effects.">
+      <const name="HDR">MathFX and ToneMapFX store straight, linear RGBA_F32 colour.</const>
       <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
-      <const name="IMAGE">Produce the usual RGBA8 colour image.</const>
+      <const name="IMAGE">Produce a colour image using the precision supported by the effect and filter.</const>
       <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
       <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
     </constants>

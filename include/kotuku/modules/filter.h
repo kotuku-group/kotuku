@@ -17,6 +17,7 @@ class objBlurFX;
 class objGaborFX;
 class objCellularFX;
 class objCellStructureFX;
+class objToneMapFX;
 class objGradeFX;
 class objChannelFX;
 class objColourFX;
@@ -52,6 +53,14 @@ class objTurbulenceFX;
 class objWeaveFX;
 class objFilterCurve;
 class objVectorFilter;
+
+// Colour precision for VectorFilter effects.
+
+enum class VFP : int {
+   NIL = 0,
+   SDR = 0,
+   HDR = 1,
+};
 
 // Surface maps available from a VectorFilter.
 
@@ -177,7 +186,7 @@ enum class CM : int {
    COLOURISE = 9,
 };
 
-// Output modes for numerical filter effects.
+// Output modes for filter effects.
 
 enum class FOM : int {
    NIL = 0,
@@ -186,6 +195,18 @@ enum class FOM : int {
    SCALAR = 1,
    NATIVE = 2,
    VECTOR = 3,
+   HDR = 4,
+};
+
+// Tone mapping operators for ToneMapFX.
+
+enum class TMO : int {
+   NIL = 0,
+   CLAMP = 0,
+   REINHARD = 1,
+   ACES = 2,
+   AGX = 3,
+   PBR_NEUTRAL = 4,
 };
 
 // Geometry change policies for FeedbackFX.
@@ -511,6 +532,7 @@ enum class CHC : int {
    SECOND = 1,
    THIRD = 2,
    ALPHA = 3,
+   LUMINANCE = 4,
 };
 
 // Out-of-gamut colour handling for ChannelFX.
@@ -2450,6 +2472,79 @@ class objCellStructureFX : public objFilterEffect {
 
 };
 
+// ToneMapFX class definition
+
+#define VER_TONEMAPFX (1.000000)
+
+class objToneMapFX : public objFilterEffect {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::TONEMAPFX;
+   static constexpr CSTRING CLASS_NAME = "ToneMapFX";
+
+   using create = kt::Create<objToneMapFX>;
+   objToneMapFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR draw() noexcept { return Action(AC::Draw, this, nullptr); }
+   inline ERR drawArea(int X, int Y, int Width, int Height) noexcept {
+      struct acDraw args = { X, Y, Width, Height };
+      return Action(AC::Draw, this, &args);
+   }
+   inline ERR init() noexcept { return InitObject(this); }
+
+   // Customised field getting
+
+   inline ERR getExposure(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
+      return ERR::Okay;
+   }
+
+   inline ERR getWhitePoint(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 8));
+      return ERR::Okay;
+   }
+
+   inline ERR getOperator(TMO &Value) noexcept {
+      Value = *((TMO *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 16));
+      return ERR::Okay;
+   }
+
+   inline ERR getOutputMode(FOM &Value) noexcept {
+      Value = *((FOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 20));
+      return ERR::Okay;
+   }
+
+   inline ERR getXMLDef(std::string &Value) noexcept {
+      auto field = &this->Class->Dictionary[7];
+      return field->GetValue(this, &Value);
+   }
+
+
+   // Customised field setting
+
+   inline ERR setExposure(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setWhitePoint(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setOperator(const TMO Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setOutputMode(const FOM Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+};
+
 // GradeFX class definition
 
 #define VER_GRADEFX (1.000000)
@@ -2533,6 +2628,11 @@ class objGradeFX : public objFilterEffect {
       return ERR::Okay;
    }
 
+   inline ERR getExposure(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->GetValue(this, &Value);
+   }
+
    inline ERR getXMLDef(std::string &Value) noexcept {
       auto field = &this->Class->Dictionary[7];
       return field->GetValue(this, &Value);
@@ -2542,7 +2642,7 @@ class objGradeFX : public objFilterEffect {
    // Customised field setting
 
    inline ERR setHue(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[30];
+      auto field = &this->Class->Dictionary[31];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -2552,12 +2652,12 @@ class objGradeFX : public objFilterEffect {
    }
 
    inline ERR setLightness(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[29];
+      auto field = &this->Class->Dictionary[30];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setBrightness(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[28];
+      auto field = &this->Class->Dictionary[29];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -2567,7 +2667,7 @@ class objGradeFX : public objFilterEffect {
    }
 
    inline ERR setGamma(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[27];
+      auto field = &this->Class->Dictionary[28];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -2577,12 +2677,12 @@ class objGradeFX : public objFilterEffect {
    }
 
    inline ERR setWhitePoint(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
+      auto field = &this->Class->Dictionary[26];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setOutputBlack(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[31];
+      auto field = &this->Class->Dictionary[32];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -2592,13 +2692,18 @@ class objGradeFX : public objFilterEffect {
    }
 
    inline ERR setPreserveColour(const PCM Value) noexcept {
-      auto field = &this->Class->Dictionary[26];
+      auto field = &this->Class->Dictionary[27];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setColourModel(const GCM Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[25];
       return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setExposure(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
 };
@@ -8955,6 +9060,11 @@ class objVectorFilter : public Object {
       return field->GetValue(this, &Value);
    }
 
+   inline ERR getPrecision(VFP &Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->GetValue(this, &Value);
+   }
+
    inline ERR getEffectXML(std::string &Value) noexcept {
       auto field = &this->Class->Dictionary[21];
       return field->GetValue(this, &Value);
@@ -9037,6 +9147,11 @@ class objVectorFilter : public Object {
 
    inline ERR setOutputMode(const VFM Value) noexcept {
       auto field = &this->Class->Dictionary[13];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setPrecision(const VFP Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 

@@ -26,6 +26,16 @@ end
    assert(passed is total, f'Passed {passed} of {total} filter:derivatives unit tests.  Use --log-api for details.')
 end
 
+@Test function ToneMapUnitTests()
+   local passed, total = mod.test('filter', 'filter:tonemap')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:tonemap unit tests.')
+end
+
+@Test function HDRUnitTests()
+   local passed, total = mod.test('filter', 'filter:hdr')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:hdr unit tests.')
+end
+
 @Test function LookupUnitTests()
    local passed, total = mod.test('filter', 'filter:lookup')
    assert(total > 0, 'No filter:lookup unit tests were run; the module must be built with UNIT_TESTS=ON.')

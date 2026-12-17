@@ -786,6 +786,10 @@ static ERR save_svg_defs(extSVG *Self, objXML *XML, objVectorScene *Scene, int P
             }
 
             if (!error) {
+               VFP precision;
+               if ((!filter->getPrecision(precision)) and (precision IS VFP::HDR)) {
+                  xml::NewAttrib(tag, "xvg:precision", "hdr");
+               }
                if (filter->Opacity != 1.0) xml::NewAttrib(tag, "xvg:opacity", filter->Opacity);
                if (filter->AspectRatio IS VFA::NONE) xml::NewAttrib(tag, "xvg:aspectRatio", "none");
                if (filter->ResX or filter->ResY) {
