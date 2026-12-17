@@ -841,18 +841,21 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
       }
    }
 
-   // Keep the cached result linear.  Only bitmap delivery needs a clamped sRGB copy, after resampling.
+   // Allocate the display copy before preparing feedback so both count towards the live budget.  A capture
+   // holds a consumer on the native result until commit, including when the result is pinned in the cache.
+   filter_surface *display = nullptr;
+   filter_surface_view display_view;
+   auto release_display = kt::Defer([&]() { release_filter_surface(Self, display); });
    if ((final.Format IS filter_surface_format::RGBA_F32) and (not OffScene)) {
-      filter_surface *surface;
-      filter_surface_view view;
-      if (auto error = convert_filter_colour(Self, final.Result, surface, view); error != ERR::Okay) return error;
-      release_filter_result(Self, final);
-      final.Surface = surface;
-      final.Result = view;
-      out = (objBitmap *)view.Bitmap;
+      if (auto error = convert_filter_colour(Self, final.Result, display, display_view); error != ERR::Okay) {
+         return error;
+      }
+      out = (objBitmap *)display_view.Bitmap;
+      if (not final.Consumers) release_filter_result(Self, final);
    }
 
-   const size_t final_bytes = final.Surface ? final.Surface->Bytes : 0;
+   auto &output_surface = display ? display : final.Surface;
+   const size_t final_bytes = output_surface ? output_surface->Bytes : 0;
    const auto desired_retention = std::max(render.PeakLiveBytes, render.ScratchRetentionBytes);
    const auto retain = std::min(desired_retention, MAX_RETAINED_FILTER_BYTES);
    trim_retained_storage(Self, final_bytes, retain);
@@ -893,7 +896,8 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
       return ERR::Okay;
    }
 
-   const auto &result = final.Result;
+   if (display and final.Result.Data) release_filter_result(Self, final);
+   const auto &result = display ? display_view : final.Result;
 
    // Only the scene's writable copy changes polarity, after resampling, cache snapshots and feedback captures.
    if (colour and (final.Operation.NormalOutput IS NMC::Y_UP)) {
@@ -917,7 +921,7 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
    // The renderer composites the final result before finish_filter_composition() releases it.
 
    final.Effect->Target = out;
-   Self->LastOutput = std::exchange(final.Surface, nullptr);
+   Self->LastOutput = std::exchange(output_surface, nullptr);
    Self->Composing = true;
    Output.OriginX = result.OriginX + render.OutputOffsetX;
    Output.OriginY = result.OriginY + render.OutputOffsetY;

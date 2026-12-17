@@ -135,6 +135,31 @@ end
    assert(rgba(target, 1, 0) is '0,0,0,0', 'Near-unity decay must eventually clear an opaque retained image')
 end
 
+@Test function HDRSceneFeedbackRetainsLinearColour()
+   for explicit in values(array<int> { 0, 1 }) do
+      local scene <close> = makeScene(4, 2)
+      local viewport = scene.new('VectorViewport', { width=4, height=2, colourSpace=VCS_SRGB })
+      local filter = makeFilter(scene)
+      filter.precision = VFP_HDR
+      check scene.mtAddDef('trail', filter)
+      viewport.new('VectorRectangle', { width=4, height=2, filter='url(#trail)' })
+      local seed = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_IMAGE,
+         valueA={4, -1, 0.25, 1}, valueB={0} })
+      local feedback = filter.new('FeedbackFX', { input=seed })
+      local final = filter.new('MathFX', { input=feedback, outputMode=FOM_IMAGE, valueB={0} })
+      if explicit is 1 then feedback.feedbackSource = final end
+
+      local target <close> = makeTarget()
+      drawScene(scene, target)
+      expectFrame(feedback, 1)
+      assert(rgba(target, 1, 0) is '255,0,137,255', 'Only the scene bitmap should be clipped and encoded')
+      local samples = evaluate(filter, 4, 2, 4)
+      expectFrame(feedback, 2)
+      assert(samples[0] is 4 and samples[1] is -1 and samples[2] is 0.25 and samples[3] is 1,
+         f'Feedback retained {samples[0]}, {samples[1]}, {samples[2]}, {samples[3]} after scene delivery')
+   end
+end
+
 @Test function NormalExportKeepsFeedbackInImageAxes()
    local saved = mGfx.NormalConvention(NMC_Y_UP)
    defer mGfx.NormalConvention(saved) end

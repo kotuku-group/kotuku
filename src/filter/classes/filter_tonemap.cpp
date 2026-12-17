@@ -143,7 +143,11 @@ The selected format takes precedence over @VectorFilter.Precision.  Both modes p
 static ERR TONEMAPFX_SET_OutputMode(extToneMapFX *Self, FOM Value)
 {
    if ((Value != FOM::IMAGE) and (Value != FOM::HDR)) return ERR::OutOfRange;
-   return update_effect(Self, Self->OutputMode, Value);
+   if (filter_assign(Self->OutputMode, Value)) {
+      if (Self->Filter) Self->Filter->GraphRevision++;
+      effect_modified(Self);
+   }
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************

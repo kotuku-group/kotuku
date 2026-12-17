@@ -180,6 +180,24 @@ end
    end
 end
 
+@Test function ToneMapOutputMutationDuringDraw()
+   local scene <close>, filter = newFilter(4, 4)
+   local input = filter.new('FloodFX', { colour='white' })
+   local tone = filter.new('ToneMapFX', { input=input, operator=TMO_CLAMP, exposure=-1 })
+   local samples = array<float, 64>
+   for mode in values(array<int> { FOM_HDR, FOM_IMAGE }) do
+      check input.subscribe('Draw', function() tone.outputMode = mode end)
+      defer input.unsubscribe('Draw') end
+      assert(filter.mtEvaluate(4, 4, nil, samples) is ERR_InvalidState, 'Changing format must abort the active draw')
+      assert(tone.outputMode is mode, 'The new format must be available to the next draw')
+
+      -- The same subscriber now assigns the current format, which must leave the new plan valid.
+      check filter.mtEvaluate(4, 4, nil, samples)
+      local expected = mode is FOM_HDR ? 0.5 : 188 / 255
+      assert(math.abs(samples[0] - expected) < 0.000001, 'The next draw must use the new output format')
+   end
+end
+
 @Test function ToneMapLegacyBoundary()
    local scene <close>, filter = newFilter(4, 4)
    filter.new('FloodFX', { colour='#ffffff' })
