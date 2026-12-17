@@ -102,6 +102,71 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+-- A numeric predicate selects a position even when a variable holds a singleton sequence.
+
+@Test function RangeVariablePredicates()
+   local xq <close> = obj.new('xquery', { statement = [[
+      let $t := (5, 6, 7)
+      return string-join(for $i in 1 to 2
+         return concat(count($t[$i]), '/', string($t[$i]), '/', count($t[$i + 1])), ',')
+   ]] })
+   check xq.acActivate()
+   assert(xq.resultString is '1/5/1,1/6/1', 'Unexpected range predicate results ' .. xq.resultString)
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function LetVariablePredicates()
+   local xq <close> = obj.new('xquery', { statement = [[
+      let $t := (5, 6, 7), $n := 2, $fraction := 1.5, $wrapped := (1, 2)[2]
+      return string-join(($t[$n], count($t[$fraction]), $t[$wrapped]), ',')
+   ]] })
+   check xq.acActivate()
+   assert(xq.resultString is '6,0,6', 'Unexpected let predicate results ' .. xq.resultString)
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function FunctionParameterPredicates()
+   local xq <close> = obj.new('xquery', { statement = [[
+      declare function local:pick($t, $n) { $t[$n] };
+      let $t := (5, 6, 7)
+      return string-join(for $n in (2, 1.5, 3) return local:pick($t, $n), ',')
+   ]] })
+   check xq.acActivate()
+   assert(xq.resultString is '6,7', 'Unexpected function parameter predicate results ' .. xq.resultString)
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Numeric text in a string or an XML node must retain its effective boolean value.
+
+@Test function NonNumericVariablePredicates()
+   local xml <close> = obj.new('xml', { statement = '<root><index>2</index></root>' })
+   local _, result = check xml.mtEvaluate([[
+      let $t := (5, 6, 7), $s := ('1', '2')[2], $node := /root/index
+      return concat(count($t[$s]), ',', count($t[$node]))
+   ]])
+   assert(result is '3,3', 'String and node predicates should match every item, got ' .. result)
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Computed items from a for expression have a position even when they have no XML node.
+
+@Test function ComputedSequencePositions()
+   local xq <close> = obj.new('xquery', { statement = [[
+      declare function local:pair($n) {
+         let $tops := for $i in 0 to $n return $i + 5
+         return string-join(for $i in 1 to $n
+            let $a := $tops[position() = $i], $b := $tops[$i + 1]
+            return concat($a, '/', $b), ',')
+      };
+      local:pair(3)
+   ]] })
+   check xq.acActivate()
+   assert(xq.resultString is '5/6,6/7,7/8', 'Unexpected computed sequence positions ' .. xq.resultString)
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Test complex nested predicates
 
 @Test function ComplexNestedPredicates()

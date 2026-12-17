@@ -801,9 +801,7 @@ XPathEvaluator::PredicateResult XPathEvaluator::evaluate_predicate(const XPathNo
    if (not expression) return PredicateResult::UNSUPPORTED;
 
    if (expression->type IS XQueryNodeType::BINARY_OP) {
-      auto *candidate = context.context_node;
-      if (not candidate) return PredicateResult::NO_MATCH;
-
+      // Only the XML-specific handlers require a node.  Atomic items still have a position and size.
       auto dispatched = dispatch_predicate_operation(expression->value, expression, CurrentPrefix);
       if (dispatched != PredicateResult::UNSUPPORTED) return dispatched;
    }
@@ -815,7 +813,19 @@ XPathEvaluator::PredicateResult XPathEvaluator::evaluate_predicate(const XPathNo
       return PredicateResult::UNSUPPORTED;
    }
 
+   auto match_position = [this](double Number) {
+      return (double(context.position) IS Number) ? PredicateResult::MATCH : PredicateResult::NO_MATCH;
+   };
+
+   if (result_value.Type IS XPVT::Number) return match_position(result_value.NumberValue);
+
    if (result_value.Type IS XPVT::NodeSet) {
+      // Only a singleton number selects a position.  Numeric text in a string or XML node is still a boolean test.
+      const auto &items = result_value.node_set_composite_values;
+      if ((items.size() IS 1) and items.front() and (items.front()->Type IS XPVT::Number) and
+          (for_sequence_length(result_value) IS 1)) {
+         return match_position(items.front()->NumberValue);
+      }
       return result_value.node_set.empty() ? PredicateResult::NO_MATCH : PredicateResult::MATCH;
    }
 
@@ -825,18 +835,6 @@ XPathEvaluator::PredicateResult XPathEvaluator::evaluate_predicate(const XPathNo
 
    if (result_value.Type IS XPVT::String) {
       return result_value.to_string().empty() ? PredicateResult::NO_MATCH : PredicateResult::MATCH;
-   }
-
-   if (result_value.Type IS XPVT::Number) {
-      double expected = result_value.to_number();
-      if (std::isnan(expected)) return PredicateResult::NO_MATCH;
-
-      double integral_part = 0.0;
-      double fractional = std::modf(expected, &integral_part);
-      if (fractional != 0.0) return PredicateResult::NO_MATCH;
-      if (integral_part < 1.0) return PredicateResult::NO_MATCH;
-
-      return (context.position IS size_t(integral_part)) ? PredicateResult::MATCH : PredicateResult::NO_MATCH;
    }
 
    return PredicateResult::UNSUPPORTED;

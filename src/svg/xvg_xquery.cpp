@@ -551,7 +551,7 @@ static std::optional<bool> xvg_effective_boolean(const XPathValue &Value)
          if (not Value.node_set.empty() and Value.node_set.front()) return true;
          if (count > 1) return std::nullopt;
 
-         // Some XQuery functions and integer ranges still return text-only sequence entries.
+         // Some XQuery functions still return text-only sequence entries.
          const std::string_view text = not Value.node_set_string_values.empty() ? Value.node_set_string_values.front() :
             (Value.node_set_string_override ? std::string_view(*Value.node_set_string_override) : std::string_view());
          if (text.empty() or (text IS "false") or (text IS "NaN")) return false;
