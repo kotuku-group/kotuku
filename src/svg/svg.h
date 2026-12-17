@@ -231,9 +231,8 @@ class extSVG : public objSVG {
    ankerl::unordered_dense::map<std::string, objFilterEffect *> Effects;
    SVGStringLookupMap<OBJECTID> CurveIDs; // Authored IDs of curve definitions in the filter being parsed
    double SVGVersion;
-   double AnimEpoch;  // Epoch time for the animations, measured on the animation clock.
-   double PausedTime = 0; // Total seconds spent deactivated; excluded from the animation clock
-   double PauseStart = 0; // Real time (seconds) at which the animation was deactivated, or 0 if not paused
+   int64_t AnimEpoch = 0; // Monotonic microseconds at the first frame, last seek or resume. Zero until started.
+   double AnimPosition = 0; // Document seconds at AnimEpoch, or the exact frozen position while paused.
    objXML *XML;
    std::string Folder;
    // NB: Pointer stability is a container requirement
@@ -298,8 +297,7 @@ class extSVG : public objSVG {
    extSVG(objMetaClass *, OBJECTID);
    ~extSVG();
 
-   // Animation time in seconds.  Time spent deactivated is excluded, and the clock is frozen while paused.
-   double anim_clock() const;
+   double anim_position(int64_t Now) const;
 };
 
 // Each xvg:feFeedback with a 'source' attribute, resolved once the filter's results are known.

@@ -82,7 +82,7 @@
 
   <rect width="960" height="570" fill="#f2eee6"/>
 
-  <g fill="#25243b" font-family="DejaVu Sans">
+  <g fill="#25243b" font-family="Noto Sans">
     <use xlink:href="#landscape" filter="url(#mono)" transform="translate(32 32)"/>
     <use xlink:href="#landscape" filter="url(#cmyk)" transform="translate(336 32)"/>
     <use xlink:href="#landscape" filter="url(#lines)" transform="translate(640 32)"/>

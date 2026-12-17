@@ -46,6 +46,16 @@ Please refer to the W3C's online documentation for exhaustive information on the
 *********************************************************************************************************************/
 
 //********************************************************************************************************************
+
+static void pause_animation(extSVG *Self)
+{
+   if (not Self->AnimationTimer) return;
+   Self->AnimPosition = Self->anim_position(PreciseTime());
+   UpdateTimer(Self->AnimationTimer, 0);
+   Self->AnimationTimer = nullptr;
+}
+
+//********************************************************************************************************************
 // The SVG can outlive a scene supplied through #Target, so references to the scene and the objects within it are
 // cleared when it is freed.  The SVG then has no scene to draw to, and actions that need one will fail.
 
@@ -54,7 +64,7 @@ static void notify_free_scene(OBJECTPTR Object, ACTIONID ActionID, ERR Result, A
    auto Self = (extSVG *)CurrentContext();
    if (Object != Self->Scene) return;
 
-   if (Self->AnimationTimer) { UpdateTimer(Self->AnimationTimer, 0); Self->AnimationTimer = nullptr; }
+   pause_animation(Self);
 
    Self->Scene    = nullptr;
    Self->Target   = nullptr;
@@ -85,12 +95,9 @@ static ERR SVG_Activate(extSVG *Self)
    if (!Self->Animations.empty()) {
       if (not Self->Scene) return kt::Log(__FUNCTION__).warning(ERR::DoesNotExist);
 
-      if (Self->PauseStart) { // Resume from a paused state; the paused interval is excluded from the animation clock
-         Self->PausedTime += (double(PreciseTime()) / 1000000.0) - Self->PauseStart;
-         Self->PauseStart = 0;
-      }
-
       if (!Self->AnimationTimer) {
+         // Resume at the frozen position. A fresh document starts its clock on the first timer tick.
+         if (Self->AnimEpoch) Self->AnimEpoch = PreciseTime();
          SubscribeTimer(1.0 / (double)Self->FrameRate, C_FUNCTION(animation_timer), &Self->AnimationTimer);
       }
       else UpdateTimer(Self->AnimationTimer, 1.0 / (double)Self->FrameRate);
@@ -111,11 +118,7 @@ the displayed frame.  Call #Activate() to resume playback from the paused positi
 
 static ERR SVG_Deactivate(extSVG *Self)
 {
-   if (Self->AnimationTimer) {
-      UpdateTimer(Self->AnimationTimer, 0);
-      Self->AnimationTimer = nullptr;
-      Self->PauseStart = double(PreciseTime()) / 1000000.0;
-   }
+   pause_animation(Self);
    return ERR::Okay;
 }
 
@@ -157,11 +160,10 @@ static ERR SVG_Seek(extSVG *Self, struct acSeek *Args)
        (Args->Position != SEEK::END) and (Args->Position != SEEK::RELATIVE)) return ERR::Args;
    if (Self->Animations.empty()) return ERR::Okay;
 
-   const double now = Self->PauseStart ? Self->PauseStart : double(PreciseTime()) / 1000000.0;
-   const double clock = now - Self->PausedTime;
+   const auto now = PreciseTime();
    double time = Args->Offset;
    if (Args->Position IS SEEK::CURRENT) {
-      time += Self->AnimEpoch ? std::max(0.0, clock - Self->AnimEpoch) : 0;
+      time += Self->anim_position(now);
    }
    else if ((Args->Position IS SEEK::END) or (Args->Position IS SEEK::RELATIVE)) {
       resolve_animations(Self);
@@ -171,9 +173,8 @@ static ERR SVG_Seek(extSVG *Self, struct acSeek *Args)
    if (!std::isfinite(time)) return ERR::Args;
    time = std::max(0.0, time);
 
-   if (!Self->AnimEpoch) Self->AnimEpoch = clock;
-   Self->PausedTime = now - Self->AnimEpoch - time;
-   if (!Self->AnimationTimer) Self->PauseStart = now;
+   Self->AnimEpoch = now;
+   Self->AnimPosition = time;
    render_frame(Self, time);
    return ERR::Okay;
 }
@@ -1074,8 +1075,7 @@ Reading this field does not start playback, render a frame or alter the animatio
 
 static ERR GET_Position(extSVG *Self, double *Value)
 {
-   if ((Self->Animations.empty()) or (!Self->AnimEpoch)) *Value = 0;
-   else *Value = std::max(0.0, Self->anim_clock() - Self->AnimEpoch);
+   *Value = Self->Animations.empty() ? 0 : Self->anim_position(PreciseTime());
    return ERR::Okay;
 }
 

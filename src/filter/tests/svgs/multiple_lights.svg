@@ -6,7 +6,7 @@
     and a blue spotlight picks out a patch on the right.</desc>
 
   <defs>
-    <!-- Terrain adapted from filters/moon-surface.svg, based on the original concept by Bence Szabo. -->
+    <!-- Terrain adapted from moon-surface.svg, based on the original concept by Bence Szabo. -->
     <filter id="terrain" filterUnits="userSpaceOnUse" x="0" y="0" width="640" height="400">
       <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="7" seed="8"/>
       <feComponentTransfer result="height">

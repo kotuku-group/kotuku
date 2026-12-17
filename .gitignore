@@ -74,6 +74,7 @@ docs/kotuku*/
 tools/tiri_lsp/vscode_plugin/node_modules/
 
 !/CMakePresets.json
+!/src/filter/tests/svgs/*.svg
 # Optional Terminal module (https://github.com/kotuku-group/ghostty) and its generated files
 /src/terminal/
 /include/kotuku/modules/terminal.h

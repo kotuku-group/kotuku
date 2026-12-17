@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Four PavingFX layouts through xvg:fePaving.
+
+Columns from left to right: Flemish bond, point-up hexagons, octagon-and-dot tiles, and seeded random-length ashlar.
+Row 1: colour swatches with per-element variation.  The octagon inserts use alternateColor.
+Row 2: the same colour swatches lit using floating-point height maps.  The polygonal tiles have rounded corners.
+Row 3: one complete repeat cell per layout, extended across the swatch by feTile.
+
+Each swatch is a 220 x 220 filter region in its own user space. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="740"
+  viewBox="0 0 980 740">
+  <defs>
+    <filter id="flemish" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="7" layout="flemish" elementSize="44 22" jointWidth="3"
+        elementColor="#ad5943" jointColor="#d2c4b4" hueVariation="9" lightVariation="0.08"/>
+    </filter>
+
+    <filter id="hexagon" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="13" layout="hexagon" elementSize="35 40" origin="17.5 20" jointWidth="2" cornerRadius="2"
+        elementColor="#408477" jointColor="#d5d9d0" hueVariation="12" lightVariation="0.09"/>
+    </filter>
+
+    <filter id="octagon" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="23" layout="octagon" elementSize="36" jointWidth="2" cornerRadius="1.5"
+        elementColor="#e3ded0" alternateColor="#34495e" jointColor="#969089" lightVariation="0.05"/>
+    </filter>
+
+    <filter id="ashlar" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="41" layout="ashlar" elementSize="44 22" jointWidth="2.5" cornerRadius="1.5"
+        elementColor="#b79b6e" jointColor="#5b5145" hueVariation="10" lightVariation="0.10"/>
+    </filter>
+
+    <filter id="flemish_relief" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="7" layout="flemish" elementSize="44 22" jointWidth="3"
+        elementColor="#ad5943" jointColor="#d2c4b4" hueVariation="9" lightVariation="0.08" result="albedo"/>
+      <xvg:fePaving seed="7" layout="flemish" mode="height" elementSize="44 22" jointWidth="3"
+        bevelWidth="3" bevelProfile="CircleOut" heightVariation="0.12" xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="8" diffuseConstant="1" specularConstant="0.15"
+        specularExponent="16" ambient="#383838">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="hexagon_relief" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="13" layout="hexagon" elementSize="35 40" origin="17.5 20" jointWidth="2" cornerRadius="2"
+        elementColor="#408477" jointColor="#d5d9d0" hueVariation="12" lightVariation="0.09" result="albedo"/>
+      <xvg:fePaving seed="13" layout="hexagon" mode="height" elementSize="35 40" origin="17.5 20" jointWidth="2"
+        cornerRadius="2" bevelWidth="5" bevelProfile="CircleOut" xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="9" diffuseConstant="1" specularConstant="0.35"
+        specularExponent="20" ambient="#383838">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="octagon_relief" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="23" layout="octagon" elementSize="36" jointWidth="2" cornerRadius="1.5"
+        elementColor="#e3ded0" alternateColor="#34495e" jointColor="#969089" lightVariation="0.05" result="albedo"/>
+      <xvg:fePaving seed="23" layout="octagon" mode="height" elementSize="36" jointWidth="2" cornerRadius="1.5"
+        bevelWidth="3" bevelProfile="CircleOut" xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="6" diffuseConstant="1" specularConstant="0.3"
+        specularExponent="20" ambient="#383838">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="ashlar_relief" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="41" layout="ashlar" elementSize="44 22" jointWidth="2.5" cornerRadius="1.5"
+        elementColor="#b79b6e" jointColor="#5b5145" hueVariation="10" lightVariation="0.10" result="albedo"/>
+      <xvg:fePaving seed="41" layout="ashlar" mode="height" elementSize="44 22" jointWidth="2.5" cornerRadius="1.5"
+        bevelWidth="5" bevelProfile="CircleOut" heightVariation="0.2" xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="10" diffuseConstant="1" specularConstant="0.12"
+        specularExponent="14" ambient="#383838">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="flemish_periodic" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="7" layout="flemish" elementSize="44 22" period="1 1" jointWidth="3"
+        elementColor="#ad5943" jointColor="#d2c4b4" hueVariation="9" lightVariation="0.08"
+        x="0" y="0" width="66" height="44"/>
+      <feTile/>
+    </filter>
+
+    <filter id="hexagon_periodic" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="13" layout="hexagon" elementSize="35 40" origin="17.5 20" period="2 1"
+        jointWidth="2" cornerRadius="2" elementColor="#408477" jointColor="#d5d9d0" hueVariation="12"
+        lightVariation="0.09" x="0" y="0" width="70" height="60"/>
+      <feTile/>
+    </filter>
+
+    <filter id="octagon_periodic" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="23" layout="octagon" elementSize="36" period="2 2" jointWidth="2" cornerRadius="1.5"
+        elementColor="#e3ded0" alternateColor="#34495e" jointColor="#969089" lightVariation="0.05"
+        x="0" y="0" width="72" height="72"/>
+      <feTile/>
+    </filter>
+
+    <filter id="ashlar_periodic" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="34" layout="ashlar" elementSize="44 22" period="3 2" jointWidth="2.5" cornerRadius="4"
+        elementColor="#b79b6e" jointColor="#5b5145" hueVariation="10" lightVariation="0.10"
+        x="0" y="0" width="132" height="44"/>
+      <feTile/>
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#808080"/>
+
+  <g transform="translate(20 20)"><rect width="220" height="220" filter="url(#flemish)"/></g>
+  <g transform="translate(260 20)"><rect width="220" height="220" filter="url(#hexagon)"/></g>
+  <g transform="translate(500 20)"><rect width="220" height="220" filter="url(#octagon)"/></g>
+  <g transform="translate(740 20)"><rect width="220" height="220" filter="url(#ashlar)"/></g>
+
+  <g transform="translate(20 260)"><rect width="220" height="220" filter="url(#flemish_relief)"/></g>
+  <g transform="translate(260 260)"><rect width="220" height="220" filter="url(#hexagon_relief)"/></g>
+  <g transform="translate(500 260)"><rect width="220" height="220" filter="url(#octagon_relief)"/></g>
+  <g transform="translate(740 260)"><rect width="220" height="220" filter="url(#ashlar_relief)"/></g>
+
+  <g transform="translate(20 500)"><rect width="220" height="220" filter="url(#flemish_periodic)"/></g>
+  <g transform="translate(260 500)"><rect width="220" height="220" filter="url(#hexagon_periodic)"/></g>
+  <g transform="translate(500 500)"><rect width="220" height="220" filter="url(#octagon_periodic)"/></g>
+  <g transform="translate(740 500)"><rect width="220" height="220" filter="url(#ashlar_periodic)"/></g>
+</svg>

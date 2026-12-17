@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="656" height="424" viewBox="0 0 656 424" font-family="sans-serif" font-size="14">
+  <title>Affine sampling</title>
+  <!--
+    Top row: the arrow points right with a gold dot above its tail. A centred clockwise rotation
+    exposes the checked corners. A matrix flips the arrow and shears its verticals.
+    Bottom row: the fractional offset wraps the arrowhead to the left. Mirror addressing instead reflects
+    the striped tail at the left edge. A radial angle map twists the centre while leaving the corners fixed.
+  -->
+  <defs>
+    <pattern id="checks" patternUnits="userSpaceOnUse" width="24" height="24">
+      <rect width="24" height="24" fill="#32415a"/>
+      <path d="M0 0h12v12H0z M12 12h12v12H12z" fill="#435573"/>
+    </pattern>
+
+    <g id="arrow">
+      <rect width="192" height="128" fill="#235e71"/>
+      <path d="M0 0H192L0 128Z" fill="#358d9b"/>
+      <circle cx="35" cy="27" r="14" fill="#ffc153"/>
+      <path d="M24 52H112V32L168 64 112 96V76H24Z" fill="#fff4d9"/>
+      <path d="M36 52H44V76H36Z M52 52H60V76H52Z" fill="#ea5257"/>
+      <path d="M0 0H10V128H0Z M182 0H192V128H182Z" fill="#f97865"/>
+    </g>
+
+    <radialGradient id="turn">
+      <stop stop-color="white"/>
+      <stop offset="1" stop-color="black"/>
+    </radialGradient>
+    <rect id="weight" width="192" height="128" fill="url(#turn)"/>
+
+    <filter id="rotate" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <xvg:feTransform transform="rotate(26) scale(.8)" originX="96" originY="64" resampleMethod="bilinear"/>
+    </filter>
+
+    <filter id="shear" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <xvg:feTransform matrix="-.78 0 .35 .8 0 0" originX="96" originY="64" resampleMethod="neighbour"/>
+    </filter>
+
+    <filter id="wrap" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <xvg:feTransform dx="68.5" edgeMode="repeat" resampleMethod="bilinear"/>
+    </filter>
+
+    <filter id="mirror" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <xvg:feTransform dx="68.5" edgeMode="mirror" resampleMethod="bilinear"/>
+    </filter>
+
+    <filter id="twist" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feImage href="#weight" result="map"/>
+      <xvg:feTransform in="SourceGraphic" originX="96" originY="64" edgeMode="mirror">
+        <xvg:param target="angle" in="map" channel="red" min="0" max="150"/>
+      </xvg:feTransform>
+    </filter>
+  </defs>
+
+  <rect width="656" height="424" fill="#10192b"/>
+  <text x="24" y="42" fill="#e3eaf6" font-size="24" font-weight="bold">Affine sampling</text>
+  <text x="632" y="40" text-anchor="end" fill="#75dfcc">Pivot at 96, 64</text>
+
+  <g transform="translate(24 68)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#arrow"/>
+    <text y="152" fill="#e3eaf6">Original</text>
+  </g>
+  <g transform="translate(232 68)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#arrow" filter="url(#rotate)"/>
+    <text y="152" fill="#e3eaf6">Rotate and scale</text>
+  </g>
+  <g transform="translate(440 68)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#arrow" filter="url(#shear)"/>
+    <text y="152" fill="#e3eaf6">Reflect and shear</text>
+  </g>
+  <g transform="translate(24 248)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#arrow" filter="url(#wrap)"/>
+    <text y="152" fill="#e3eaf6">Repeat · 68.5 px</text>
+  </g>
+  <g transform="translate(232 248)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#arrow" filter="url(#mirror)"/>
+    <text y="152" fill="#e3eaf6">Mirror · 68.5 px</text>
+  </g>
+  <g transform="translate(440 248)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#arrow" filter="url(#twist)"/>
+    <text y="152" fill="#e3eaf6">Mapped rotation</text>
+  </g>
+</svg>

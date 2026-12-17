@@ -421,7 +421,7 @@ static bool apply_value_animation(svgValueAnimation &Value, Object &Target, doub
 }
 
 //********************************************************************************************************************
-// Render a frame at the given document time in seconds, relative to AnimEpoch.
+// Render a frame at the given document time in seconds.
 
 static void render_frame(extSVG *SVG, double Time)
 {
@@ -594,9 +594,8 @@ static ERR animation_timer(extSVG *SVG, int64_t TimeElapsed, int64_t CurrentTime
       return ERR::Terminate;
    }
 
-   const double current_time = (double(CurrentTime) / 1000000.0) - SVG->PausedTime;
-   if (!SVG->AnimEpoch) SVG->AnimEpoch = current_time;
-   render_frame(SVG, current_time - SVG->AnimEpoch);
+   if (!SVG->AnimEpoch) SVG->AnimEpoch = CurrentTime;
+   render_frame(SVG, SVG->anim_position(CurrentTime));
 
    return ERR::Okay;
 }

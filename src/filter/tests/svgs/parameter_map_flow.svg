@@ -1,0 +1,309 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Visual demonstration of parameter-map value flow between filter primitives via <xvg:param>.
+
+Each row reads left-to-right as a live four-stage filter pipeline:
+
+Row 1 (Chained SCALAR_F32 height flow):
+  1. xvg:feCellular F1 height mask (dark pits, bright ridges).
+  2. xvg:feFractalNoise whose persistence and phase are modulated by Stage 1.
+  3. xvg:feCellular F2-F1 whose jitter and persistence are modulated by Stage 2.
+  4. Final xvg:feGradientMap + xvg:feLighting driven by Stage 3's height field.
+
+Row 2 (Multi-channel RGBA8 flow from one RGB control image):
+  1. Synthetic RGB control image (Red: left-to-right ramp, Green: top-to-bottom ramp, Blue: central radial disc).
+  2. xvg:fePaving reading channel="red" to vary jointWidth horizontally.
+  3. Lit xvg:fePaving reading channel="green" to vary elementHeight and bevelWidth vertically.
+  4. Combined lit xvg:fePaving reading red (jointWidth), green (elementHeight/bevelWidth), and blue (hue/light variation).
+
+Row 3 (Dual-producer weathering flow with inverted ranges on polygonal paving):
+  1. Weathering field A (xvg:feFractalNoise height).
+  2. Fracture field B (xvg:feCellular F2-F1 whose jitter is driven by A).
+  3. Hexagonal xvg:fePaving height driven by both A (inverted elementHeight, heightVariation) and B (jointWidth, bevelWidth).
+  4. Final xvg:feLighting combining Stage 3's height with mapped colour variation from A and joint erosion from B. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="1040" height="820"
+  viewBox="0 0 1040 820">
+  <defs>
+    <!-- RGB channel sources for Row 2 -->
+    <linearGradient id="red_ramp" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="1" stop-color="#ff0000"/>
+    </linearGradient>
+    <linearGradient id="green_ramp" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="1" stop-color="#00ff00"/>
+    </linearGradient>
+    <radialGradient id="blue_disc" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#0000ff"/>
+      <stop offset="0.65" stop-color="#0000c8"/>
+      <stop offset="1" stop-color="#000000"/>
+    </radialGradient>
+
+    <rect id="src_r" width="200" height="200" fill="url(#red_ramp)"/>
+    <rect id="src_g" width="200" height="200" fill="url(#green_ramp)"/>
+    <rect id="src_b" width="200" height="200" fill="url(#blue_disc)"/>
+
+    <!-- ==================== ROW 1: Chained SCALAR_F32 Flow ==================== -->
+
+    <filter id="r1_s1" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="11" cellSize="100" mode="f1" xvg:outputMode="height" result="c1"/>
+      <xvg:feGradientMap in="c1" inputMin="0" inputMax="0.85" colormap="cmap:mako"/>
+    </filter>
+
+    <filter id="r1_s2" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="11" cellSize="100" mode="f1" xvg:outputMode="height" result="c1"/>
+      <xvg:feFractalNoise type="ridged" baseFrequency="0.025" numOctaves="5" seed="5" normalise="true"
+        xvg:outputMode="height" result="turb">
+        <xvg:param target="persistence" in="c1" min="0.05" max="0.95"/>
+        <xvg:param target="phase" in="c1" min="0" max="2.5"/>
+      </xvg:feFractalNoise>
+      <xvg:feGradientMap in="turb" colormap="cmap:viridis"/>
+    </filter>
+
+    <filter id="r1_s3" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="11" cellSize="100" mode="f1" xvg:outputMode="height" result="c1"/>
+      <xvg:feFractalNoise type="ridged" baseFrequency="0.025" numOctaves="5" seed="5" normalise="true"
+        xvg:outputMode="height" result="turb">
+        <xvg:param target="persistence" in="c1" min="0.05" max="0.95"/>
+        <xvg:param target="phase" in="c1" min="0" max="2.5"/>
+      </xvg:feFractalNoise>
+      <xvg:feCellular seed="7" cellSize="22" mode="f2-f1" numOctaves="3" lacunarity="2"
+        xvg:outputMode="height" result="cells2">
+        <xvg:param target="jitter" in="turb" min="0" max="1"/>
+        <xvg:param target="persistence" in="turb" min="0.05" max="0.9"/>
+      </xvg:feCellular>
+      <xvg:feGradientMap in="cells2" inputMin="0" inputMax="0.7" colormap="cmap:inferno"/>
+    </filter>
+
+    <filter id="r1_s4" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="11" cellSize="100" mode="f1" xvg:outputMode="height" result="c1"/>
+      <xvg:feFractalNoise type="ridged" baseFrequency="0.025" numOctaves="5" seed="5" normalise="true"
+        xvg:outputMode="height" result="turb">
+        <xvg:param target="persistence" in="c1" min="0.05" max="0.95"/>
+        <xvg:param target="phase" in="c1" min="0" max="2.5"/>
+      </xvg:feFractalNoise>
+      <xvg:feCellular seed="7" cellSize="22" mode="f2-f1" numOctaves="3" lacunarity="2"
+        xvg:outputMode="height" result="cells2">
+        <xvg:param target="jitter" in="turb" min="0" max="1"/>
+        <xvg:param target="persistence" in="turb" min="0.05" max="0.9"/>
+      </xvg:feCellular>
+      <xvg:feGradientMap in="cells2" inputMin="0" inputMax="0.7" result="albedo">
+        <stop offset="0" stop-color="#1d2228"/>
+        <stop offset="0.18" stop-color="#d96b27"/>
+        <stop offset="0.45" stop-color="#5a6573"/>
+        <stop offset="0.8" stop-color="#9daab8"/>
+        <stop offset="1" stop-color="#dfe6ee"/>
+      </xvg:feGradientMap>
+      <xvg:feLighting in="cells2" in2="albedo" surfaceScale="14" diffuseConstant="1" specularConstant="0.25"
+        specularExponent="18" ambient="#2c323b">
+        <feDistantLight azimuth="225" elevation="42"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- ==================== ROW 2: Multi-Channel RGBA8 Flow ==================== -->
+
+    <filter id="r2_s1" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <feImage href="#src_r" result="r"/>
+      <feImage href="#src_g" result="g"/>
+      <feImage href="#src_b" result="b"/>
+      <feComposite in="r" in2="g" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="rg"/>
+      <feComposite in="rg" in2="b" operator="arithmetic" k1="0" k2="1" k3="1" k4="0"/>
+    </filter>
+
+    <filter id="r2_s2" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <feImage href="#src_r" result="r"/>
+      <feImage href="#src_g" result="g"/>
+      <feImage href="#src_b" result="b"/>
+      <feComposite in="r" in2="g" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="rg"/>
+      <feComposite in="rg" in2="b" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="rgb"/>
+      <xvg:fePaving seed="15" layout="running" elementSize="36 18" cornerRadius="1"
+        elementColor="#c05c44" jointColor="#dfd4c5">
+        <xvg:param target="jointWidth" in="rgb" channel="red" min="0.4%" max="5.2%"/>
+      </xvg:fePaving>
+    </filter>
+
+    <filter id="r2_s3" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <feImage href="#src_r" result="r"/>
+      <feImage href="#src_g" result="g"/>
+      <feImage href="#src_b" result="b"/>
+      <feComposite in="r" in2="g" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="rg"/>
+      <feComposite in="rg" in2="b" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="rgb"/>
+      <xvg:fePaving seed="15" layout="running" mode="height" elementSize="36 18" jointWidth="2" cornerRadius="1"
+        bevelProfile="CircleOut" xvg:outputMode="height" result="h">
+        <xvg:param target="elementHeight" in="rgb" channel="green" min="0.15" max="1.25"/>
+        <xvg:param target="bevelWidth" in="rgb" channel="green" min="0.4%" max="4.2%"/>
+      </xvg:fePaving>
+      <xvg:feGradientMap in="h" inputMin="0" inputMax="1.25" colormap="cmap:rocket" result="albedo"/>
+      <xvg:feLighting in="h" in2="albedo" surfaceScale="11" diffuseConstant="1" specularConstant="0.22"
+        specularExponent="18" ambient="#303030">
+        <feDistantLight azimuth="225" elevation="44"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="r2_s4" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <feImage href="#src_r" result="r"/>
+      <feImage href="#src_g" result="g"/>
+      <feImage href="#src_b" result="b"/>
+      <feComposite in="r" in2="g" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="rg"/>
+      <feComposite in="rg" in2="b" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="rgb"/>
+      <xvg:fePaving seed="15" layout="running" elementSize="36 18" cornerRadius="1"
+        elementColor="#c05c44" jointColor="#4c453e" result="albedo">
+        <xvg:param target="jointWidth" in="rgb" channel="red" min="0.4%" max="5.2%"/>
+        <xvg:param target="hueVariation" in="rgb" channel="blue" min="0" max="42"/>
+        <xvg:param target="chromaVariation" in="rgb" channel="blue" min="0" max="0.08"/>
+        <xvg:param target="lightVariation" in="rgb" channel="blue" min="0" max="0.22"/>
+      </xvg:fePaving>
+      <xvg:fePaving seed="15" layout="running" mode="height" elementSize="36 18" cornerRadius="1"
+        bevelProfile="CircleOut" xvg:outputMode="height" result="h">
+        <xvg:param target="jointWidth" in="rgb" channel="red" min="0.4%" max="5.2%"/>
+        <xvg:param target="elementHeight" in="rgb" channel="green" min="0.15" max="1.25"/>
+        <xvg:param target="bevelWidth" in="rgb" channel="green" min="0.4%" max="4.2%"/>
+      </xvg:fePaving>
+      <xvg:feLighting in="h" in2="albedo" surfaceScale="11" diffuseConstant="1" specularConstant="0.18"
+        specularExponent="16" ambient="#343434">
+        <feDistantLight azimuth="225" elevation="44"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- ==================== ROW 3: Dual-Producer Weathering Flow ==================== -->
+
+    <filter id="r3_s1" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.015" numOctaves="3" seed="29" normalise="true"
+        xvg:outputMode="height" result="weather"/>
+      <xvg:feGradientMap in="weather" inputMin="0.2" inputMax="0.8">
+        <stop offset="0" stop-color="#14181f"/>
+        <stop offset="1" stop-color="#edf2f7"/>
+      </xvg:feGradientMap>
+    </filter>
+
+    <filter id="r3_s2" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.015" numOctaves="3" seed="29" normalise="true"
+        xvg:outputMode="height" result="weather"/>
+      <xvg:feCellular seed="19" cellSize="38" mode="f2-f1" xvg:outputMode="height" result="fracture">
+        <xvg:param target="jitter" in="weather" min="0" max="1"/>
+      </xvg:feCellular>
+      <xvg:feGradientMap in="fracture" inputMin="0" inputMax="0.6" colormap="cmap:plasma"/>
+    </filter>
+
+    <filter id="r3_s3" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.015" numOctaves="3" seed="29" normalise="true"
+        xvg:outputMode="height" result="weather"/>
+      <xvg:feCellular seed="19" cellSize="38" mode="f2-f1" xvg:outputMode="height" result="fracture">
+        <xvg:param target="jitter" in="weather" min="0" max="1"/>
+      </xvg:feCellular>
+      <xvg:fePaving seed="13" layout="hexagon" mode="height" elementSize="28 32" origin="14 16" cornerRadius="1.5"
+        bevelProfile="CircleOut" xvg:outputMode="height" result="hex_h">
+        <xvg:param target="jointWidth" in="fracture" min="5.5%" max="0.5%"/>
+        <xvg:param target="bevelWidth" in="fracture" min="4.5%" max="0.8%"/>
+        <xvg:param target="elementHeight" in="weather" min="1.0" max="0.25"/>
+        <xvg:param target="heightVariation" in="weather" min="0.02" max="0.24"/>
+      </xvg:fePaving>
+      <xvg:feGradientMap in="hex_h" inputMin="0" inputMax="1.15" colormap="cmap:viridis"/>
+    </filter>
+
+    <filter id="r3_s4" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.015" numOctaves="3" seed="29" normalise="true"
+        xvg:outputMode="height" result="weather"/>
+      <xvg:feCellular seed="19" cellSize="38" mode="f2-f1" xvg:outputMode="height" result="fracture">
+        <xvg:param target="jitter" in="weather" min="0" max="1"/>
+      </xvg:feCellular>
+      <xvg:fePaving seed="13" layout="hexagon" elementSize="28 32" origin="14 16" cornerRadius="1.5"
+        elementColor="#468579" jointColor="#58544e" result="albedo">
+        <xvg:param target="jointWidth" in="fracture" min="5.5%" max="0.5%"/>
+        <xvg:param target="hueVariation" in="weather" min="2" max="24"/>
+        <xvg:param target="lightVariation" in="weather" min="0.02" max="0.2"/>
+      </xvg:fePaving>
+      <xvg:fePaving seed="13" layout="hexagon" mode="height" elementSize="28 32" origin="14 16" cornerRadius="1.5"
+        bevelProfile="CircleOut" xvg:outputMode="height" result="hex_h">
+        <xvg:param target="jointWidth" in="fracture" min="5.5%" max="0.5%"/>
+        <xvg:param target="bevelWidth" in="fracture" min="4.5%" max="0.8%"/>
+        <xvg:param target="elementHeight" in="weather" min="1.0" max="0.25"/>
+        <xvg:param target="heightVariation" in="weather" min="0.02" max="0.24"/>
+      </xvg:fePaving>
+      <xvg:feLighting in="hex_h" in2="albedo" surfaceScale="11" diffuseConstant="1" specularConstant="0.28"
+        specularExponent="20" ambient="#32363c">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- Reusable flow arrow connecting adjacent stages -->
+    <g id="flow_arrow">
+      <line x1="6" y1="0" x2="36" y2="0" stroke="#6cb6ff" stroke-width="2.5" stroke-linecap="round"/>
+      <polygon points="34,-6 46,0 34,6" fill="#6cb6ff"/>
+    </g>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#1e2229"/>
+
+  <!-- ==================== ROW 1 ==================== -->
+  <text x="30" y="28" fill="#e6edf3" font-family="Noto Sans" font-size="14" font-weight="bold">
+    1. Chained SCALAR_F32 Flow: Cellular F1 -&gt; FractalNoise (persistence, phase) -&gt; Cellular F2-F1 (jitter, persistence) -&gt; Lit Relief
+  </text>
+
+  <g transform="translate(30 40)"><rect width="200" height="200" filter="url(#r1_s1)"/></g>
+  <use href="#flow_arrow" x="234" y="140"/>
+  <g transform="translate(288 40)"><rect width="200" height="200" filter="url(#r1_s2)"/></g>
+  <use href="#flow_arrow" x="492" y="140"/>
+  <g transform="translate(546 40)"><rect width="200" height="200" filter="url(#r1_s3)"/></g>
+  <use href="#flow_arrow" x="750" y="140"/>
+  <g transform="translate(804 40)"><rect width="200" height="200" filter="url(#r1_s4)"/></g>
+
+  <g fill="#9da7b3" font-family="Noto Sans" font-size="11.5" text-anchor="middle">
+    <text x="130" y="257">A: feCellular F1 (height)</text>
+    <text x="388" y="257">B: feFractalNoise (from A)</text>
+    <text x="646" y="257">C: feCellular F2-F1 (from B)</text>
+    <text x="904" y="257">D: GradientMap + Lighting (from C)</text>
+  </g>
+
+  <!-- ==================== ROW 2 ==================== -->
+  <text x="30" y="298" fill="#e6edf3" font-family="Noto Sans" font-size="14" font-weight="bold">
+    2. Multi-Channel RGBA8 Flow: Single RGB Image -&gt; Red (jointWidth), Green (height/bevel), Blue (hue/chroma/light)
+  </text>
+
+  <g transform="translate(30 310)"><rect width="200" height="200" filter="url(#r2_s1)"/></g>
+  <use href="#flow_arrow" x="234" y="410"/>
+  <g transform="translate(288 310)"><rect width="200" height="200" filter="url(#r2_s2)"/></g>
+  <use href="#flow_arrow" x="492" y="410"/>
+  <g transform="translate(546 310)"><rect width="200" height="200" filter="url(#r2_s3)"/></g>
+  <use href="#flow_arrow" x="750" y="410"/>
+  <g transform="translate(804 310)"><rect width="200" height="200" filter="url(#r2_s4)"/></g>
+
+  <g fill="#9da7b3" font-family="Noto Sans" font-size="11.5" text-anchor="middle">
+    <text x="130" y="527">RGB Source (R=X, G=Y, B=centre)</text>
+    <text x="388" y="527">Red -&gt; jointWidth (0.4%..5.2%)</text>
+    <text x="646" y="527">Green -&gt; height &amp; bevelWidth</text>
+    <text x="904" y="527">R + G + B -&gt; Lit Paving</text>
+  </g>
+
+  <!-- ==================== ROW 3 ==================== -->
+  <text x="30" y="568" fill="#e6edf3" font-family="Noto Sans" font-size="14" font-weight="bold">
+    3. Dual-Producer Weathering Flow: Noise A -&gt; Fractures B (jitter) -&gt; Hex Paving (inverted A &amp; B) -&gt; Lit Surface
+  </text>
+
+  <g transform="translate(30 580)"><rect width="200" height="200" filter="url(#r3_s1)"/></g>
+  <use href="#flow_arrow" x="234" y="680"/>
+  <g transform="translate(288 580)"><rect width="200" height="200" filter="url(#r3_s2)"/></g>
+  <use href="#flow_arrow" x="492" y="680"/>
+  <g transform="translate(546 580)"><rect width="200" height="200" filter="url(#r3_s3)"/></g>
+  <use href="#flow_arrow" x="750" y="680"/>
+  <g transform="translate(804 580)"><rect width="200" height="200" filter="url(#r3_s4)"/></g>
+
+  <g fill="#9da7b3" font-family="Noto Sans" font-size="11.5" text-anchor="middle">
+    <text x="130" y="797">A: Weathering Noise (height)</text>
+    <text x="388" y="797">B: Fracture Cells (jitter from A)</text>
+    <text x="646" y="797">Hex Height (inv A &amp; inv B)</text>
+    <text x="904" y="797">Final Lit Weathered Hex</text>
+  </g>
+</svg>

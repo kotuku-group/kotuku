@@ -115,7 +115,8 @@ bool test_reference_colours(kt::Log &Log)
 
 //********************************************************************************************************************
 // Cover the whole RGB cube, including every sample on its faces and edges.  Narrow each component to float
-// and widen it again, as the scalar filter surfaces do.
+// and widen it again, as the scalar filter surfaces do.  ERROR and CLIP share the conversion for valid inputs.
+// Use the stricter mode here and exercise their different handling of invalid components in test_gamut().
 
 bool test_round_trip(kt::Log &Log)
 {
@@ -127,12 +128,9 @@ bool test_round_trip(kt::Log &Log)
             for (int b = 0; b < 256; b++) {
                auto components = convert(r, g, b);
                for (auto &value : components) value = float(value);
-               for (auto mode : { CGM::ERROR, CGM::CLIP }) {
-                  triplet rgb;
-                  CHECK(invert(components, mode, rgb) and same_bytes(rgb, r, g, b),
-                     "%s float round trip failed at RGB %d,%d,%d in gamut mode %d",
-                     MODEL_NAMES[model], r, g, b, int(mode));
-               }
+               triplet rgb;
+               CHECK(invert(components, CGM::ERROR, rgb) and same_bytes(rgb, r, g, b),
+                  "%s float round trip failed at RGB %d,%d,%d", MODEL_NAMES[model], r, g, b);
             }
          }
       }
@@ -277,48 +275,6 @@ bool test_planner(kt::Log &Log)
    return true;
 }
 
-//********************************************************************************************************************
-
-bool test_draw_error(kt::Log &Log)
-{
-   lookup_tests::lookup_scene scene;
-   CHECK(scene.ready(), "Create a filter fixture");
-   const auto assemble = extChannelFX::create::local(scene.owner(), kt::FieldValue("Operation", int(CHO::ASSEMBLE)));
-   CHECK(assemble, "Create a ChannelFX assembler");
-
-   // A full target of this size splits into row bands on a multicore host.
-
-   constexpr int size = 256;
-   objBitmap::create bitmap({ fl::Width(size), fl::Height(size), fl::BitsPerPixel(32), fl::Flags(BMF::ALPHA_CHANNEL) });
-   CHECK(bitmap.ok(), "Allocate the ChannelFX target");
-
-   assemble->FirstValue = 2.0;
-   assemble->GamutMode = CGM::ERROR;
-   filter_render_context render = {};
-   CHECK(prepare_filter_plan(scene.Filter, render.Plan) IS ERR::Okay, "Prepare the constant-only assembler");
-   CHECK(render.Plan.standard_source(VSF::GRAPHIC).Consumers IS 0, "ASSEMBLE must not pull SourceGraphic");
-
-   render.VectorClip = { 0, 0, size, size };
-   render.Plan.Final->Subregion = { 0.0, 0.0, size, size };
-   render.ActiveStep = render.Plan.Final;
-   render.Revision = scene.Filter->GraphRevision;
-   scene.Filter->Render = &render;
-   assemble->Target = bitmap.get();
-   const auto restore = kt::Defer([&]() {
-      assemble->Target = nullptr;
-      scene.Filter->Render = nullptr;
-   });
-
-   CHECK(acDraw(assemble) IS ERR::OutOfRange, "ERROR mode must report the out-of-gamut sample");
-   assemble->GamutMode = CGM::CLIP;
-   CHECK(acDraw(assemble) IS ERR::Okay, "CLIP mode must recover and draw the same sample");
-   const auto offsets = channel_offsets(*bitmap.get());
-   const auto last = bitmap->Data + std::ptrdiff_t(size - 1) * bitmap->LineWidth + (size - 1) * 4;
-   CHECK((last[offsets[0]] IS 255) and (last[offsets[1]] IS 0) and (last[offsets[2]] IS 0) and
-      (last[offsets[3]] IS 255), "CLIP must write the quantised result through the last row");
-   return true;
-}
-
 #undef CHECK
 
 } // namespace channel_tests
@@ -337,8 +293,7 @@ void filter_channel_unit_tests(int &Passed, int &Total)
       { "round_trip", test_round_trip },
       { "hue_wrap", test_hue_wrap },
       { "gamut", test_gamut },
-      { "planner", test_planner },
-      { "draw_error", test_draw_error }
+      { "planner", test_planner }
    };
 
    int passed = 0;

@@ -1,534 +1,331 @@
+-- FilterCurve expressions through the public interface: generator and operation values, Bezier curves, noise,
+-- canonical formatting, parse errors and parameter paths.  Curves are created without an owner and evaluated with
+-- Evaluate().  The compile-time expression limits and the lookup table remain in unit_filter_curve.cpp.
+
    include 'vector', 'filter'
 
--- FilterCurve expressions, parameter maps, shared curves and their effect consumers.
-
-SIZE <const> = 8
-
-function makeScene(Compliance:num):<obj, obj>
-   local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=Compliance ?? VSC_NONE })
-   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
-   local filter = scene.new('VectorFilter', {
-      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
-      colourSpace=VCS_SRGB
-   })
-   check scene.mtAddDef('fx', filter)
-   root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#fx)' })
-   return scene, filter
+function newCurve(Expression:str):obj
+   return obj.new('FilterCurve', { expression=Expression })
 end
 
 function evaluate(Curve:obj, X:num):num
-   local err, result = Curve.mtEvaluate(X)
-   assert(err is ERR_Okay, f'Evaluate({X}) failed with {err}')
-   return result
+   local _, value = check Curve.mtEvaluate(X)
+   return value
 end
 
-function getKey(Object:obj, Key:str):<num, str>
-   local err, value = Object.acGetKey(Key)
-   return err, value
+function near(A:num, B:num, Tolerance:num):bool
+   return math.abs(A - B) <= (Tolerance ?? 1e-9)
 end
 
-function near(A:num, B:num):bool
-   return math.abs(A - B) < 1e-9
+-- Checks the curve for Expression against expected { input, output } pairs.
+
+function checkPoints(Expression:str, Points:table, Tolerance:num)
+   local curve = newCurve(Expression)
+   for _, point in Points do
+      local value = evaluate(curve, point[0])
+      assert(near(value, point[1], Tolerance), f'{Expression} at {point[0]} gave {value}, expected {point[1]}')
+   end
 end
 
-function renderSamples(Filter:obj, Components:num):array<float>
-   local samples = array<float, (SIZE * SIZE * Components)>
-   check Filter.mtEvaluate(SIZE, SIZE, nil, samples)
-   return samples
-end
+-- Expects assigning Expression to fail with Code.
 
-function assertClose(Actual:num, Expected:num, Tolerance:num)
-   assert(math.abs(Actual - Expected) <= Tolerance, f'Expected {Expected}, got {Actual}')
-end
-
--- Allow the initial probe to return nil when the test-only draw counter is unavailable.
-
-function drawCount(Effect:obj, Probe:bool):num
-   local error, count = Effect.acGetKey('@test-draw-count')
-   if Probe and error is ERR_NoSupport then return nil end
-   check error
-   return assert(tonumber(count), 'Invalid test draw count')
-end
-
-function expectNoSupport(Write:func)
-   local error = ERR_Okay
+function expectExpressionError(Curve:obj, Expression:str, Code:num)
+   local code = ERR_Okay
    try
-      Write()
+      Curve.expression = Expression
    except e
-      error = e.code
+      code = e.code
    end
-   assert(error is ERR_NoSupport, f'Expected ERR_NoSupport, got {error}')
+   assert(code is Code, f"'{Expression.sub(0, 60)}' returned {code}, expected {Code}")
 end
 
-----------------------------------------------------------------------------------------------------------------------
-
-@Test function ExpressionsAreCanonical()
-   local curve <close> = obj.new('FilterCurve', { })
-   assert(curve.expression is 'Linear()', f'A new curve must be the identity, got {curve.expression}')
-
-   curve.expression = 'smooth'
-   assert(curve.expression is 'Ease(type=in-out)', f'Presets must expand, got {curve.expression}')
-
-   curve.expression = '  MIN( rings:wave(FREQUENCY=0.1), falloff:Bias(bias=0.4) ) '
-   assert(curve.expression is 'Min(rings:Wave(frequency=0.1), falloff:Bias(bias=0.4))',
-      f'Unexpected canonical form {curve.expression}')
-
-   -- An invalid expression is rejected and leaves the curve unchanged.
-
-   local failed = false
-   try
-      curve.expression = 'Wave('
-   except
-      failed = true
+function expectRange(Expression:str, Count:num):obj
+   local curve = newCurve(Expression)
+   for i in {0 into Count} do
+      local value = evaluate(curve, i / Count)
+      assert((value >= 0) and (value <= 1), f'{Expression} gave {value} at {i / Count}')
    end
-   assert(failed, 'An invalid expression must be rejected')
-   assert(curve.expression is 'Min(rings:Wave(frequency=0.1), falloff:Bias(bias=0.4))',
-      f'A rejected expression must not change the curve, got {curve.expression}')
+   return curve
 end
 
-----------------------------------------------------------------------------------------------------------------------
+@Test function GeneratorValues()
+   checkPoints('Linear()', { { 0, 0 }, { 0.25, 0.25 }, { 0.5, 0.5 }, { 1, 1 } })
+   checkPoints('Linear(start=0.25, end=0.75)', { { 0, 0 }, { 0.25, 0 }, { 0.5, 0.5 }, { 1, 1 } })
+   checkPoints('Linear(minimum=0.2, maximum=0.6)', { { 0, 0.2 }, { 0.5, 0.4 }, { 1, 0.6 } })
+   checkPoints('Linear(invert=true)', { { 0, 1 }, { 0.25, 0.75 }, { 1, 0 } })
+   checkPoints('Bias()', { { 0, 0 }, { 0.3, 0.3 }, { 1, 1 } })
+   checkPoints('Gain()', { { 0, 0 }, { 0.3, 0.3 }, { 0.5, 0.5 }, { 1, 1 } })
+   checkPoints('Gain(gain=0.7)', { { 0, 0 }, { 0.5, 0.5 }, { 1, 1 } })
+   checkPoints('Gamma()', { { 0, 0 }, { 0.3, 0.3 }, { 1, 1 } })
+   checkPoints('Gamma(gamma=1)', { { 0, 0 }, { 0.5, 0.9576032806985737 }, { 1, 1 } }) -- 0.5^(1/16)
+   checkPoints('Step()', { { 0, 0 }, { 0.49, 0 }, { 0.51, 1 }, { 1, 1 } })
+   checkPoints('Step(invert=true)', { { 0.25, 1 }, { 0.75, 0 } })
+   checkPoints('Ease(type=in)', { { 0, 0 }, { 0.5, 0.25 }, { 1, 1 } })
+   checkPoints('Ease(type=cosine)', { { 0, 0 }, { 0.5, 0.5 }, { 1, 1 } })
+   checkPoints('Gaussian()', { { 0.5, 1 } })
+   checkPoints('Table(0, 1, 0)', { { 0, 0 }, { 0.25, 0.5 }, { 0.5, 1 }, { 1, 0 } })
+   checkPoints('Table(0.2, 0.8, discrete=true)', { { 0.1, 0.2 }, { 0.9, 0.8 }, { 1, 0.8 } })
 
-@Test function EvaluateAndSample()
-   local curve <close> = obj.new('FilterCurve', { expression='Ease(type=in)' })
-   assert(near(evaluate(curve, 0.5), 0.25), 'Ease(type=in) must square its input')
-   assert(near(evaluate(curve, -1), 0) and near(evaluate(curve, 2), 1), 'Inputs must be clamped')
+   -- The circular arc at sector 1 is a quarter circle through (0, 0) and (1, 1); sector 0 is a straight line.
 
-   curve.expression = 'Linear()'
-   local values = array<double, 5>
-   check curve.mtSample(values, 0, 0)
-   for i, v in values do
-      assert(near(v, i * 0.25), f'Sample {i} of the default range gave {v}')
+   checkPoints('CircularArc(sector=0)', { { 0, 0 }, { 0.3, 0.3 }, { 1, 1 } }, 1e-6)
+   checkPoints('CircularArc(sector=1)', { { 0, 0 }, { 0.5, math.sqrt(0.75) }, { 1, 1 } }, 1e-6)
+end
+
+@Test function GeneratorShapes()
+   -- Bias bows upwards for positive values, and Gain steepens the middle.
+
+   local up = evaluate(newCurve('Bias(bias=0.5)'), 0.5)
+   local down = evaluate(newCurve('Bias(bias=-0.5)'), 0.5)
+   assert(up > 0.5, f'Bias(bias=0.5) must bow upwards, gave {up}')
+   assert(down < 0.5, f'Bias(bias=-0.5) must bow downwards, gave {down}')
+   local steep = newCurve('Gain(gain=0.5)')
+   assert(evaluate(steep, 0.25) < 0.25, 'Gain(gain=0.5) must flatten the lower half')
+   assert(evaluate(steep, 0.75) > 0.75, 'Gain(gain=0.5) must steepen the upper half')
+
+   -- Stairs: four steps reach 1 at the end and rise monotonically.
+
+   local stairs = newCurve('Stairs()')
+   assert(near(evaluate(stairs, 1), 1), 'Stairs() must end at 1')
+   local previous = -1
+   local levels = 0
+   for i in {0 into 400} do
+      local value = evaluate(stairs, i / 400)
+      assert(value >= previous - 1e-12, f'Stairs() must not decrease at {i / 400}')
+      if value > previous + 1e-9 then levels++ end
+      previous = value
    end
+   assert((levels >= 4) and (levels <= 5), f'Stairs() must have 4 risers, found {levels} levels')
 
-   check curve.mtSample(values, 1, 0)
-   assert(near(values[0], 1) and near(values[4], 0), 'A reversed range must sample downwards')
+   -- Impulse peaks at its position and falls to the minimum at the edges.
 
-   assert(curve.mtSample(array<double, 0>, 0, 1) is ERR_Args, 'An empty array must be rejected')
-   assert(curve.mtSample(values, 0, math.huge) is ERR_InvalidValue, 'A non-finite range must be rejected')
-end
+   local impulse = newCurve('Impulse()')
+   assert(near(evaluate(impulse, 0.5), 1, 1e-6), 'Impulse() must peak at 0.5')
+   assert(near(evaluate(impulse, 0), 0, 1e-6), 'Impulse() must be 0 at 0')
+   assert(near(evaluate(impulse, 1), 0, 1e-6), 'Impulse() must be 0 at 1')
 
-----------------------------------------------------------------------------------------------------------------------
+   -- Wave: a sine of 1 cycle spans the output range.
 
-@Test function KeysReadAndWriteParameters()
-   local curve <close> = obj.new('FilterCurve', {
-      expression='Min(rings:Wave(), Blend(Wave(), Wave(wave=triangle)))'
-   })
-
-   check curve.acSetKey('rings.frequency', '0.1')
-   check curve.acSetKey('min.blend.wave[1].wave', 'Square')
-   check curve.acSetKey('min.blend.percentage', '0.25')
-   local err, value = getKey(curve, 'RINGS.FREQUENCY')
-   assert((err is ERR_Okay) and (value is '0.1'), f'Expected 0.1, got {value}')
-   err, value = getKey(curve, 'min.blend.b.wave')
-   assert(value is 'square', f'Slot names must address children, got {value}')
-   assert(curve.expression is 'Min(rings:Wave(frequency=0.1), Blend(Wave(), Wave(wave=square), percentage=0.25))',
-      f'Key edits must be reflected in the expression, got {curve.expression}')
-
-   err, value = getKey(curve, '')
-   assert((err is ERR_Okay) and value.startsWith('min.operation,rings.wave,rings.frequency,'),
-      f'Unexpected path list {value}')
-   for _, path in value.split(',') do
-      assert(curve.acGetKey(path) is ERR_Okay, f'Listed path {path} must be readable')
+   local wave = newCurve('Wave(frequency=0.01)')
+   local lo, hi = 1, 0
+   for i in {0 into 1000} do
+      local value = evaluate(wave, i / 1000)
+      lo = math.min(lo, value)
+      hi = math.max(hi, value)
    end
-
-   assert(curve.acSetKey('min.blend.wave.shape', '0.5') is ERR_InvalidValue, 'An ambiguous path must be rejected')
-   assert(curve.acSetKey('rings.colour', '1') is ERR_Search, 'An unknown parameter must be rejected')
-   assert(curve.acSetKey('rings.frequency', '7') is ERR_OutOfRange, 'An out-of-range value must be rejected')
-   assert(curve.acSetKey('rings.wave', 'circle') is ERR_InvalidValue, 'An unknown enumeration must be rejected')
-   assert(curve.acSetKey('rings.frequency', 'in=noise min=0 max=1') is ERR_InvalidState,
-      'A curve without a filter cannot map parameters')
-
-   check curve.acClear()
-   assert(curve.expression is 'Linear()', f'Clear must reset the curve, got {curve.expression}')
+   assert((lo < 0.01) and (hi > 0.99), f'Wave(frequency=0.01) must span the output range, got {lo} to {hi}')
 end
 
-----------------------------------------------------------------------------------------------------------------------
+@Test function BezierCurves()
+   checkPoints('Bezier(0, 0, 1, 0)', { { 0, 0 }, { 0.5, 0.125 }, { 1, 1 } })
+   checkPoints('ThreePoint(0.5, 1, 0, 0)', { { 0, 0 }, { 0.25, 0.625 }, { 0.5, 1 }, { 1, 0 } })
+   checkPoints('Bezier(0,0,0,0,0.5,1,0.5,1,0.5,1,1,0,1,0)', { { 0.25, 0.5 }, { 0.5, 1 }, { 0.75, 0.5 } })
+   checkPoints('Bezier(0.25,0,0.25,0,0.75,1,0.75,1,continuation=mirror)',
+      { { 0, 0.5 }, { 0.25, 0 }, { 0.75, 1 }, { 1, 0.5 } })
+   checkPoints('Bezier(0.25,0,0.25,0,0.75,1,0.75,1,continuation=repeat)',
+      { { 0.125, 0.75 }, { 0.25, 0 }, { 0.875, 0.25 } })
 
-@Test function FilterCurvesMapAndForward()
-   local scene <close>, filter = makeScene()
-   local noise = filter.new('FloodFX', { name='noise' })
-   local curve = filter.new('FilterCurve', { name='profile', expression='Bias(bias=0.2)' })
+   local curve = newCurve('Linear()')
+   expectExpressionError(curve, 'Bezier(0.25, 0, 0, 0, 1, 1, 1, 1)', ERR_InvalidValue) -- Handles before the segment
+   expectExpressionError(curve, 'Bezier(0, 0, 0)', ERR_InvalidValue) -- Incomplete curve
 
-   -- Keys are forwarded by curve name or ID.
-
-   check filter.acSetKey('profile.bias', '0.5')
-   check filter.acSetKey(f'#{curve.id}.maximum', '0.75')
-   local err, value = getKey(filter, 'profile.bias')
-   assert((err is ERR_Okay) and (value is '0.5'), f'Filter forwarding read gave {value}')
-   assert(curve.expression is 'Bias(bias=0.5, maximum=0.75)', f'Unexpected expression {curve.expression}')
-   assert(filter.acSetKey('nothing.bias', '0.5') is ERR_Search, 'An unknown curve must be rejected')
-
-   -- Parameter maps take the canonical form and are listed by the filter.
-
-   check curve.acSetKey('bias', ' noise  -1 1 ')
-   err, value = getKey(curve, 'bias')
-   assert(value.startsWith(f'in=#{noise.id} min=-1 max=1'), f'Unexpected binding {value}')
-   err, value = getKey(filter, '')
-   assert(value.find(f'#{curve.id}.bias') != nil, f'The filter must list the curve map, got {value}')
-   assert(curve.acSetKey('bias', 'noise 0 2') is ERR_OutOfRange, 'Map endpoints must be within range')
-   assert(curve.acSetKey('bias', 'ghost 0 1') is ERR_Search, 'An unknown producer must be rejected')
-
-   -- Freeing the producer removes the map and restores the constant.
-
-   noise.free()
-   err, value = getKey(curve, 'bias')
-   assert(value is '0.5', f'The constant must be restored, got {value}')
-
-   -- Destroying the filter frees its curves.
-
-   local curve_id = curve.id
-   filter.free()
-   assert(obj.find(curve_id) is nil, 'Destroying the filter must free its curves')
+   curve.expression = 'Bezier(0.25,0,0.25,0,0.75,1,0.75,1)'
+   check curve.mtResolveKey('v0')
+   assert(curve.acSetKey('v0', '0.5') is ERR_InvalidValue, 'An edit cannot leave handles outside the segment')
+   local _, value = check curve.acGetKey('v0')
+   assert(value is '0.25', f'A rejected edit must preserve the previous anchor, got {value}')
 end
 
-----------------------------------------------------------------------------------------------------------------------
+@Test function Operations()
+   checkPoints('Invert()', { { 0, 1 }, { 0.25, 0.75 }, { 1, 0 } })
+   checkPoints('Invert(Ease(type=in))', { { 0.5, 0.75 } })
+   checkPoints('Repeat(repeat=2)', { { 0.25, 0.5 }, { 0.5, 1 }, { 0.75, 0.5 }, { 1, 1 } })
+   checkPoints('Repeat(repeat=2, mirror=true)', { { 0.25, 0.5 }, { 0.5, 1 }, { 0.75, 0.5 }, { 1, 0 } })
+   checkPoints('Phase(phase=0.25)', { { 0, 0.25 }, { 0.5, 0.75 }, { 0.8, 0.05 } })
+   checkPoints('Fade(Step(), percentage=1)', { { 0.25, 0.25 }, { 0.75, 0.75 } })
+   checkPoints('Fade(Step(), fadefrom=0.5, fadeto=0.5, percentage=0.5)', { { 0.25, 0.25 }, { 0.75, 0.75 } })
+   checkPoints('Blend(Linear(), Invert(), percentage=0.25)', { { 0, 0.25 }, { 1, 0.75 } })
+   checkPoints('Min(Linear(), Invert())', { { 0.25, 0.25 }, { 0.75, 0.25 } })
+   checkPoints('Max(Linear(), Invert())', { { 0.25, 0.75 }, { 0.75, 0.75 } })
+   checkPoints('Add(Linear(), Linear())', { { 0.25, 0.5 }, { 0.75, 1 } })
+   checkPoints('Sub(Linear(), Invert())', { { 0.25, 0 }, { 0.75, 0.5 } })
+   checkPoints('Mul(Linear(), Linear())', { { 0.5, 0.25 } })
+   checkPoints('Math(Linear(), Invert(), operation=difference)', { { 0.25, 0.5 } })
+   checkPoints('Math(Linear(), Invert(), operation=average)', { { 0.1, 0.5 } })
+   checkPoints('Math(Linear(), Linear(minimum=0.5, maximum=0.5), operation=divide)', { { 0.25, 0.5 }, { 0.75, 1 } })
+   checkPoints('Math(Linear(), Linear(maximum=0), operation=divide)', { { 0.5, 1 }, { 0, 0 } }) -- Finite and clamped
+   checkPoints('RemapAmplitude(Linear(), Ease(type=in))', { { 0.5, 0.25 } })
+   checkPoints('Switch(Linear(), Invert(), Step(), selector=2)', { { 0.25, 0.75 } })
+   checkPoints('Switch(Linear(), Invert(), selector=12)', { { 0.25, 0.75 } })
 
-@Test function ExpressionResetsMaps()
-   local scene <close>, filter = makeScene()
-   filter.new('FloodFX', { name='noise' })
-   local curve = filter.new('FilterCurve', { expression='Wave()' })
-   check curve.acSetKey('shape', 'noise -1 1')
-   curve.expression = 'Wave(frequency=0.2)'
-   local err, value = getKey(curve, 'shape')
-   assert(value is '0', f'Assigning the expression must remove parameter maps, got {value}')
+   -- Depth-4 nested chains stay within the output range.
+
+   for _, expression in array<str> { 'Invert(Switch(Blend(Wave(), Impulse()), Impulse()))',
+         'RemapAmplitude(Wave(), Stairs())', 'Min(Repeat(Phase(Noise(), phase=0.3), repeat=3), Bias(bias=0.4))' } do
+      expectRange(expression, 200)
+   end
 end
 
-----------------------------------------------------------------------------------------------------------------------
+-- Parameters at the limits of their ranges, and inputs outside 0 to 1, give finite results within the output range.
 
-@Test function UnattachedEffectCurveLosesItsDeletedProducer()
-   local scene <close>, filter = makeScene()
-   local producer = filter.new('FloodFX', { name='producer' })
-   local effect = filter.new('RemapFX', { sourceType=VSF_GRAPHIC })
-   local curve = effect.new('FilterCurve', { expression='Bias(bias=0.25)' })
-   check curve.acSetKey('bias', 'producer -1 1')
-   check curve.acSetKey('maximum', 'in=SourceAlpha min=0 max=1')
-   assert(effect.profileCurve is nil, 'The curve must be unattached when the producer is deleted')
-
-   producer.free()
-   local _, bias = check curve.acGetKey('bias')
-   local _, maximum = check curve.acGetKey('maximum')
-   assert(bias is '0.25', 'Deleting the producer must restore the unattached curve constant')
-   assert(maximum.startsWith('in=SourceAlpha'), 'The map from SourceAlpha must remain')
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
-@Test function RemapImageProfilesPreserveAlphaAndColourRatios()
-   local scene <close>, filter = makeScene()
-   local source = filter.new('FloodFX', { colour='rgba(128,64,0,0.5)' })
-   local remap = filter.new('RemapFX', { input=source, profile='In' })
-   local implicit_id = remap.profileCurve.id
-   assert(remap.profile is 'Ease(type=in)', 'Profile must expose the canonical expression')
-
-   local samples = renderSamples(filter, 4)
-   assertClose(samples[0], (128 / 255) ** 2, 1 / 255)
-   assertClose(samples[1], (64 / 255) ** 2, 1 / 255)
-   assert(samples[2] is 0, 'Channel remapping must leave zero blue')
-   assertClose(samples[3], 0.5, 1 / 255)
-
-   check remap.set('preserveColour', 1)
-   remap.profile = 'Linear(maximum=0.5)'
-   assert(obj.find(implicit_id) is nil, 'Replacing an unshared inline curve must release it')
-   samples = renderSamples(filter, 4)
-   -- A half-luminance gain multiplies both channels by 0.5 in linear light.
-   assertClose(samples[0], 92 / 255, 1 / 255)
-   assertClose(samples[1], 44 / 255, 1 / 255)
-   assert(samples[2] is 0, 'Luminance remapping must preserve zero blue')
-   assertClose(samples[3], 0.5, 1 / 255)
-
-   source.colour = 'black'
-   remap.profile = 'Linear(minimum=0.25)'
-   samples = renderSamples(filter, 4)
-   assertClose(samples[0], 137 / 255, 1 / 255)
-   assert(samples[0] is samples[1] and samples[1] is samples[2], 'Lifting black must give neutral grey')
-
-   remap.profile = ''
-   assert(not remap.profileCurve, 'Clearing the expression must detach the inline curve')
-   check remap.mtSelectInvert(CMP_RED)
-   samples = renderSamples(filter, 4)
-   assert(samples[0] is 1 and samples[1] is 0 and samples[3] is 1, 'Clearing must restore component transfers')
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
-@Test function RemapPreservesAnImpulseBetweenLookupSamples()
-   local scene <close>, filter = makeScene()
-   local source = filter.new('FloodFX', { colour='#808080' })
-   local remap = filter.new('RemapFX', {
-      input=source, profile='Impulse(position=0.0039215686274509665, width=0.000006)'
-   })
-   local samples = renderSamples(filter, 4)
-   assertClose(samples[0], evaluate(remap.profileCurve, 128 / 255), 1 / 255)
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
-@Test function SharedScalarProfileInvalidatesBothBranches()
-   local scene <close>, filter = makeScene()
-   local a = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.25}, valueB={0} })
-   local b = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5}, valueB={0} })
-   local curve = filter.new('FilterCurve', { name='shared' })
-   local first = filter.new('RemapFX', { name='first', profile='#shared', input=a })
-   local second = filter.new('RemapFX', { profileCurve=curve, input=b })
-   local sum = filter.new('MathFX', { input=first, mix=second, operator=MTH_ADD })
-   local has_draw_count = drawCount(a, true) != nil
-
-   assert(first.profileCurve.id is curve.id and second.profileCurve.id is curve.id, 'Both effects must share the curve')
-   assert(renderSamples(filter, 1)[0] is 0.75, 'Scalar remap must preserve the floating-point input format')
-   assert(renderSamples(filter, 1)[0] is 0.75, 'Cached scalar result must match the first draw')
-   if has_draw_count then
-      for _, effect in array<obj> { a, b, first, second, sum } do
-         assert(drawCount(effect) is 1, 'A warm evaluation must reuse every step')
+@Test function ExtremeParameters()
+   local nan = 0 / 0
+   for _, expression in array<str> { 'Linear(start=0.6, end=0.4)', 'Linear(start=0.5, end=0.5)', 'Bias(bias=1)',
+         'Bias(bias=-1)', 'Gain(gain=1)', 'Gain(gain=-1)', 'Gamma(gamma=1)', 'Gamma(gamma=-1)',
+         'Step(smooth=0)', 'Step(smooth=1, shape=1)', 'Stairs(steps=1)', 'Stairs(steps=100, smooth=1)',
+         'Impulse(width=0)', 'Impulse(width=1, plateau=1)', 'Impulse(balance=0)', 'Impulse(balance=1)',
+         'Gaussian(width=0)', 'Wave(frequency=1, fvariance=1, avariance=1)', 'Wave(frequency=0.0001)',
+         'Noise(scale=10, details=1, roughness=1, amplitude=1)', 'Noise(scale=0.01, details=0)',
+         'CircularArc(sector=1, start=0.5, end=0.5)', 'Repeat(repeat=100, mirror=true)' } do
+      local curve = expectRange(expression, 256)
+      for _, x in array<double> { -1, 2, nan, math.huge } do
+         local value = evaluate(curve, x)
+         assert((value is value) and (value >= 0) and (value <= 1), f'{expression} gave {value} at {x}')
       end
    end
+end
 
-   check filter.acSetKey('first.Profile.linear.maximum', '0.5')
-   local _, maximum = check second.acGetKey('Profile.maximum')
-   assert(maximum is '0.5', 'Forwarded writes must reach the shared object')
-   assert(renderSamples(filter, 1)[0] is 0.375, 'Both branches must use the updated curve')
-   if has_draw_count then
-      assert(drawCount(a) is 1 and drawCount(b) is 1, 'Curve edits must preserve the upstream cache')
-      for _, effect in array<obj> { first, second, sum } do
-         assert(drawCount(effect) is 2, 'Both consumers and their dependent step must redraw')
-      end
+@Test function NoiseVariations()
+   local a = newCurve('Noise(variation=7)')
+   local b = newCurve('Noise(variation=7)')
+   local c = newCurve('Noise(variation=8)')
+   local differs = false
+   for i in {0 into 100} do
+      local t = i / 100
+      assert(evaluate(a, t) is evaluate(b, t), f'Noise must be deterministic at {t}')
+      if math.abs(evaluate(a, t) - evaluate(c, t)) > 1e-3 then differs = true end
    end
+   assert(differs, 'Noise variations 7 and 8 must differ')
+   assert(near(evaluate(a, 0), evaluate(a, 1)), 'Periodic noise must match at 0 and 1')
 
-   curve.free()
-   assert(not first.profileCurve and not second.profileCurve, 'Freeing a shared curve must detach both consumers')
+   local h = 1e-5
+   local slope0 = (evaluate(a, h) - evaluate(a, 0)) / h
+   local slope1 = (evaluate(a, 1) - evaluate(a, 1 - h)) / h
+   assert(near(slope0, slope1, 0.05 * math.max(1, math.abs(slope0))), f'Periodic noise slopes differ: {slope0}, {slope1}')
 end
 
-----------------------------------------------------------------------------------------------------------------------
+-- Reading the Expression returns the canonical form, which is stable when assigned again.
 
-@Test function SpatialRemapSamplesScaledProducerAndPreservesMissingSamples()
-   local scene <close>, filter = makeScene()
-   local noise = filter.new('TurbulenceFX', { name='noise', type=TB_NOISE, fx=0.17, fy=0.21,
-      outputMode=FOM_HEIGHT, resolutionScale=0.5, scaleFilter=VSM_NEIGHBOUR })
-   local map = renderSamples(filter, 1)
-   local source = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5}, valueB={0}, width=6 })
-   local remap = filter.new('RemapFX', { input=source, profile='Linear()', scaleFilter=VSM_NEIGHBOUR })
-   check remap.acSetKey('Profile.maximum', 'in=noise min=0 max=1')
+@Test function CanonicalExpressions()
+   local canonical = {
+      { '', 'Linear()' },
+      { 'linear', 'Linear()' },
+      { '  wave ( FREQUENCY = 0.5 , Wave = Triangle ) ', 'Wave(wave=triangle, frequency=0.5)' },
+      { 'WaveCurve(0, 0.5)', 'Wave(frequency=0.5)' },
+      { 'smooth', 'Ease(type=in-out)' },
+      { 'circle_in_out', 'Ease(type=circle-in-out)' },
+      { 'CircleInOut', 'Ease(type=circle-in-out)' },
+      { 'flat', 'Linear(minimum=1)' },
+      { 'rings:Wave(frequency=0.05)', 'rings:Wave()' },
+      { 'Min(rings:Wave(frequency=0.02), falloff:Bias(bias=0.4))',
+        'Min(rings:Wave(frequency=0.02), falloff:Bias(bias=0.4))' },
+      { 'Math(Linear(), smooth, operation=max)', 'Max(Linear(), Ease(type=in-out))' },
+      { 'Invert()', 'Invert(Linear())' },
+      { 'Repeat(count=3)', 'Repeat(Linear(), repeat=3)' },
+      { 'Stairs(steps=2.6)', 'Stairs(steps=3)' }, -- Integers are rounded
+      { 'Table(0, 0.5, 1)', 'Table(0, 0.5, 1)' },
+      { 'Switch(Linear(), Invert(), selector=2)', 'Switch(Linear(), Invert(Linear()), selector=2)' }
+   }
 
-   local samples = renderSamples(filter, 1)
-   for y in {0 to SIZE} do
-      for x in {0 to 6} do
-         local i = y * SIZE + x
-         assertClose(samples[i], 0.5 * map[i], 1e-6)
-      end
-      assert(samples[y * SIZE + 6] != samples[y * SIZE + 6], 'Uncovered scalar samples must remain non-finite')
-   end
-
-   noise.free()
-   local _, maximum = check remap.acGetKey('Profile.maximum')
-   assert(maximum is '1', 'Producer removal must restore the constant curve parameter')
-   assert(renderSamples(filter, 1)[0] is 0.5, 'The curve must draw after producer removal')
-
-   filter.new('GradientMapFX', { input=remap, profile='In' })
-   local image = renderSamples(filter, 4)
-   assertClose(image[0], 0.25, 1 / 255)
-   assert(image[27] is 0, 'The ramp must preserve the uncovered portion of the scalar pipeline')
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
-@Test function CurveMapsRequireAnAcyclicEffectOrder()
-   local scene <close>, filter = makeScene()
-   local a = filter.new('TurbulenceFX', { name='a', outputMode=FOM_HEIGHT, octaveProfile='Wave()' })
-   local b = filter.new('MathFX', { name='b', sourceType=VSF_NONE, valueA={0.5}, valueB={0} })
-   local samples = array<float, (SIZE * SIZE)>
-   check a.acSetKey('OctaveProfile.shape', 'in=b min=0 max=1')
-   assert(filter.mtEvaluate(SIZE, SIZE, nil, samples) is ERR_InvalidValue, 'A forward curve input must be rejected')
-   b.input = a
-   assert(filter.mtEvaluate(SIZE, SIZE, nil, samples) is ERR_Recursion, 'A cycle through a curve must be rejected')
-   check a.acSetKey('OctaveProfile.shape', 'in=a min=0 max=1')
-   assert(filter.mtEvaluate(SIZE, SIZE, nil, samples) is ERR_Recursion, 'A curve cannot sample its own effect')
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
-@Test function TurbulenceShapesNoiseBeforeSummingOctaves()
-   local scene <close>, filter = makeScene()
-   filter.new('FloodFX', { name='mask', colour='white', width=4 })
-   local noise = filter.new('TurbulenceFX', { name='wood', type=TB_NOISE, fx=0.12, fy=0.27, seed=7806,
-      outputMode=FOM_HEIGHT })
-   local raw = renderSamples(filter, 1)
-   noise.octaveProfile = 'rings:Wave(frequency=0.01)'
-   local shaped = renderSamples(filter, 1)
-   local changed = 0
-   for i, sample in shaped do
-      local u = math.max(0, math.min(1, 0.5 + math.sqrt(2) * (raw[i] - 0.5)))
-      local v = evaluate(noise.octaveCurve, u)
-      assertClose(sample, v, 1e-5)
-      if math.abs(sample - raw[i]) > 0.05 then changed++ end
-   end
-   assert(changed > SIZE, 'The wood-ring wave must visibly modulate the noise')
-
-   check filter.acSetKey('wood.OctaveProfile.rings.frequency', '0.05')
-   assert(renderSamples(filter, 1) != shaped, 'Changing ring frequency must update the texture')
-
-   noise.{ octaves=3, octaveProfile='Linear(minimum=0.25, maximum=0.25)', normalise=1 }
-   for _, mode in array<int> { TB_NOISE, TB_BILLOW, TB_TURBULENCE, TB_RIDGED } do
-      noise.type = mode
-      for _, sample in renderSamples(filter, 1) do
-         assertClose(sample, 0.25, 1e-6)
-      end
-   end
-
-   check noise.acSetKey('OctaveProfile.maximum', 'in=mask min=0 max=0.75 channel=red')
-   local mapped = renderSamples(filter, 1)
-   assert(mapped[0] > 0.25, 'The white region must raise the octave profile maximum')
-   assertClose(mapped[7], 0.25, 1e-6)
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
-@Test function GradientUsesStaticAndSpatialProfilesAtReducedScale()
-   local scene <close>, filter = makeScene()
-   local map = filter.new('FloodFX', { name='mask', colour='white', width=4 })
-   local source = filter.new('FloodFX', { colour='#808080' })
-   local gradient = filter.new('GradientMapFX', { input=source, channel=MCH_RED, profile='In',
-      resolutionScale=0.5, scaleFilter=VSM_NEIGHBOUR })
-   local samples = renderSamples(filter, 4)
-   assertClose(samples[0], (128 / 255) ** 2, 1 / 255)
-   assertClose(samples[24], (128 / 255) ** 2, 1 / 255)
-
-   gradient.profile = 'Linear()'
-   check gradient.acSetKey('Profile.maximum', 'in=mask min=0.25 max=0.5 channel=red')
-   samples = renderSamples(filter, 4)
-   assertClose(samples[0], 0.5 * 128 / 255, 1 / 255)
-   assertClose(samples[24], 128 / 255, 1 / 255)
-
-   gradient.{ inputMin=0.75, spreadMethod=VSPREAD_CLIP }
-   samples = renderSamples(filter, 4)
-   assert(samples[3] is 0 and samples[27] is 0, 'A curve must not remap clipped positions')
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
-@Test function PavingCurvesShapeTransitionsAtReducedScale()
-   local scene <close>, filter = makeScene()
-   filter.new('FloodFX', { name='mask', colour='white', height=4 })
-   local curve = filter.new('FilterCurve', { expression='In' })
-   local paving = filter.new('PavingFX', { layout=LAY_STACK, elementWidth=8, elementHeight=8, jointWidth=2,
-      bevelWidth=4, edgeSoftness=3, mode=LMD_HEIGHT, outputMode=FOM_HEIGHT, resolutionScale=0.5,
-      scaleFilter=VSM_NEIGHBOUR })
-   local heights = renderSamples(filter, 1)
-   paving.bevelCurve = curve
-   assert(paving.bevelProfile is curve.expression, 'BevelProfile must read the assigned BevelCurve expression')
-   local bevelled = renderSamples(filter, 1)
-   assert(heights[18] > 0 and heights[18] < 1, 'The fixture must sample the bevel')
-   assertClose(bevelled[18], heights[18] ** 2, 1e-6)
-
-   check paving.acSetKey('BevelProfile.maximum', 'in=mask min=0 max=0.5 channel=red')
-   local mapped = renderSamples(filter, 1)
-   assertClose(mapped[18], 0.5 * bevelled[18], 1e-6)
-   assertClose(mapped[42], bevelled[42], 1e-6)
-   check paving.acSetKey('BevelProfile.maximum', 'none')
-
-   paving.mode = LMD_MASK
-   local coverage = renderSamples(filter, 1)
-   paving.edgeProfile = f'#{curve.id}'
-   assert(paving.edgeCurve.id is curve.id, 'EdgeCurve must expose the curve selected through EdgeProfile')
-   local mask = renderSamples(filter, 1)
-   local partial_count = 0
-   for i, value in coverage do
-      assertClose(mask[i], value ** 2, 1e-6)
-      if value > 0 and value < 1 then partial_count++ end
-   end
-   assert(partial_count > 0, 'The fixture must sample partial coverage')
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
-@Test function CellularShapesEachOctave()
-   local scene <close>, filter = makeScene()
-   local cellular = filter.new('CellularFX', { cellWidth=4, cellHeight=4, octaves=3, seed=11,
-      outputMode=FOM_HEIGHT })
-   local original = renderSamples(filter, 1)
-   cellular.octaveProfile = 'ThreePoint(y=1, start=1, end=1)'
-   for _, sample in renderSamples(filter, 1) do
-      assert(sample is 1, 'A constant profile must shape every octave before accumulation')
-   end
-   cellular.octaveCurve = nil
-   assert(renderSamples(filter, 1) is original, 'Clearing the profile must restore the original octave values')
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
-@Test function FlowCurveOverridesStreamlineAndFoldCrossSections()
-   local scene <close>, filter = makeScene()
-   local curve = filter.new('FilterCurve', { expression='Table(0, 0)' })
-   local flow = filter.new('FlowFX', { mode=FLM_STREAMLINES, fieldMode=FLD_CURL, fieldStrength=0, content=FLK_HEIGHT,
-      outputMode=FOM_HEIGHT, cellWidth=4, cellHeight=4, strandWidth=3, steps=5, stepLength=1,
-      jitter=0, widthJitter=0, heightJitter=0, stepsJitter=0 })
-   local original = renderSamples(filter, 1)
-   assert(original.any(Value => Value > 0), 'The default cylinder must draw relief')
-   flow.profile = 'cylinder'
-   assert(renderSamples(filter, 1) is original, 'The cylinder preset must match the default')
-   flow.profile = 'cosine'
-   assert(renderSamples(filter, 1) != original, 'The cosine preset must change the cross-section')
-   flow.profileCurve = curve
-   assert(renderSamples(filter, 1).all(Value => Value is 0), 'A zero profile must flatten the streamlines')
-   flow.profile = ''
-   assert(renderSamples(filter, 1) is original, 'Clearing the profile must restore the default cylinder')
-
-   flow.{ mode=FLM_FOLDS, fieldMode=FLD_CURL, peakHeight=2 }
-   flow.profile = 'Table(0.25, 0.25)'
-   for _, sample in renderSamples(filter, 1) do
-      assertClose(sample, 0.5, 1e-6)
+   for _, entry in canonical do
+      local curve = newCurve(entry[0])
+      assert(curve.expression is entry[1], f"'{entry[0]}' formatted as '{curve.expression}', expected '{entry[1]}'")
+      local again = newCurve(curve.expression)
+      assert(again.expression is curve.expression, f"'{curve.expression}' is not stable")
    end
 end
 
-----------------------------------------------------------------------------------------------------------------------
+-- An invalid expression is rejected with a specific code and leaves the curve unchanged.
 
-@Test function WeaveMinifiesTheSpatialCurveForEachPixel()
-   local scene <close>, filter = makeScene()
-   filter.new('FloodFX', { name='mask', colour='white', width=4 })
-   local weave = filter.new('WeaveFX', { content=WVK_HEIGHT, outputMode=FOM_HEIGHT, warpSpacing=1, weftSpacing=1,
-      warpWidth='100%', weftWidth='100%', crimp=0, slub=0, fibreDepth=0, twistDepth=0, peakHeight=1,
-      gapHeight=0, profile='Table(0.25, 0.25)' })
-   local flat = renderSamples(filter, 1)
-   assertClose(flat[0], 0.25, 1e-6)
-   assertClose(flat[7], 0.25, 1e-6)
+@Test function ExpressionErrors()
+   local many = 'Switch(' .. ('Linear(), ').rep(12) .. 'Linear())' -- Switch has 12 slots
 
-   weave.profile = 'linear'
-   check weave.acSetKey('Profile.minimum', 'in=mask min=0 max=0.5 channel=red')
-   local shaped = renderSamples(filter, 1)
-   assertClose(shaped[0], 0.75, 1e-6)
-   assertClose(shaped[7], 0.5, 1e-6)
-end
+   local errors = {
+      { 'Wave(', ERR_Syntax },
+      { 'Wave() extra', ERR_Syntax },
+      { 'Unknown()', ERR_Syntax },
+      { 'Wave(colour=1)', ERR_Syntax },
+      { 'Wave(frequency=abc)', ERR_Syntax },
+      { 'Wave(frequency=nan)', ERR_InvalidValue },
+      { 'Wave(frequency=inf)', ERR_InvalidValue },
+      { 'Wave(frequency=2)', ERR_OutOfRange },
+      { 'Bias(bias=-1.5)', ERR_OutOfRange },
+      { 'Wave(wave=circle)', ERR_InvalidValue },
+      { 'Wave(frequency=0.5, 0.2)', ERR_Syntax },
+      { 'Wave(frequency=0.1, frequency=0.2)', ERR_Syntax },
+      { 'Table(0.5)', ERR_Syntax },
+      { 'Table(0, 2)', ERR_OutOfRange },
+      { 'Min(a:Wave(), a:Bias())', ERR_InvalidValue },
+      { 'wave:Wave()', ERR_InvalidValue },
+      { 'Invert(Linear(), Linear())', ERR_Syntax },
+      { many, ERR_Syntax }
+   }
 
-----------------------------------------------------------------------------------------------------------------------
-
-@Test function ContourProfileReshapesSignedDistancesInTheirOriginalUnits()
-   local scene <close>, filter = makeScene()
-   local mask = filter.new('FloodFX', { colour='white', width=4 })
-   local contour = filter.new('ContourFX', { input=mask, range=4, outputMode=FOM_SCALAR, mode=CNM_SIGNED,
-      profile='Table(0.25, 0.25)' })
-   local distance = renderSamples(filter, 1)
-   for y in {0 to SIZE} do
-      for x in {0 to 4} do
-         assertClose(distance[y * SIZE + x], -2, 1e-6)
-      end
-      assert(distance[y * SIZE + 4] != distance[y * SIZE + 4], 'Uncovered distances stay invalid')
+   local curve = newCurve('rings:Wave()')
+   for _, entry in errors do
+      expectExpressionError(curve, entry[0], entry[1])
+      assert(curve.expression is 'rings:Wave()', f"A failed parse of '{entry[0]}' must leave the curve unchanged")
    end
-   contour.units = CNU_NORMALISED
-   assertClose(renderSamples(filter, 1)[0], -0.5, 1e-6)
-   contour.outputMode = FOM_IMAGE
-   local image = renderSamples(filter, 4)
-   assertClose(image[0], 0.25, 1 / 255)
-   assert(image[3] is 1, 'The shaped image must be opaque')
 end
 
-@Test function RemapHSYLiftsSaturatedRed()
-   local scene <close>, filter = makeScene()
-   local source = filter.new('FloodFX', { colour='red' })
-   local fx = filter.new('RemapFX', { input=source, profile='Linear(minimum=0.5)', preserveColour=PCM_LUMINANCE })
-   local samples = renderSamples(filter, 4)
-   assert(samples[0] is 1 and samples[1] is 0 and samples[2] is 0, 'Ratio gain must stop at peak red')
-   fx.preserveColour = PCM_HSY
-   samples = renderSamples(filter, 4)
-   assert(samples[0] is 1 and samples[1] is samples[2], 'Red hue must survive the lift')
-   assertClose(0.299 * samples[0] + 0.701 * samples[1], 0.6495, 1 / 255)
-   assert(filter.effectXML.find('xvg:preserveColour="hsy"'), filter.effectXML)
-   assert(fx.set('preserveColour', 3) is ERR_OutOfRange and fx.preserveColour is PCM_HSY)
+@Test function ParameterPaths()
+   local curve = newCurve('Min(rings:Wave(), Max(Blend(Wave(), Wave(wave=triangle)), Table(0, 1)))')
+
+   local found = {
+      { 'rings.frequency', '0.05' },
+      { 'RINGS.Frequency', '0.05' },
+      { 'min.rings.wave', 'sine' },
+      { 'min.operation', 'min' },
+      { 'min.max.operation', 'max' },
+      { 'min.max.blend.wave[0].wave', 'sine' },
+      { 'min.max.blend.wave[1].wave', 'triangle' },
+      { 'min.max.blend.b.wave', 'triangle' },
+      { 'min.max.blend.sourceb.wave', 'triangle' },
+      { 'min.1.0.1.wave', 'triangle' },
+      { 'min.max.table.v1', '1' },
+      { 'min.max.table.discrete', 'false' }
+   }
+   for _, entry in found do
+      local err, value = curve.acGetKey(entry[0])
+      assert(err is ERR_Okay, f"Key '{entry[0]}' must resolve, got {err}")
+      assert(value is entry[1], f"Key '{entry[0]}' gave '{value}', expected '{entry[1]}'")
+   end
+
+   local failures = {
+      { 'min.max.blend.wave.wave', ERR_InvalidValue }, -- Ambiguous
+      { 'min.max.blend.wave[2].wave', ERR_Search },
+      { 'frequency', ERR_Search }, -- Several nodes have a frequency
+      { 'rings.colour', ERR_Search },
+      { 'min.max.table.v2', ERR_Search },
+      { 'unknown.frequency', ERR_Search },
+      { 'min..operation', ERR_Syntax },
+      { '', ERR_NullArgs }
+   }
+   for _, entry in failures do
+      local err = curve.mtResolveKey(entry[0])
+      assert(err is entry[1], f"Key '{entry[0]}' returned {err}, expected {entry[1]}")
+   end
+
+   -- A single node can be addressed by its parameter name alone.
+
+   local single = newCurve('Wave()')
+   check single.mtResolveKey('frequency')
+   check single.acSetKey('frequency', '0.25')
+   assert(single.acSetKey('frequency', '7') is ERR_OutOfRange, 'An out-of-range frequency must be rejected')
+   assert(single.expression is 'Wave(frequency=0.25)',
+      f"The edit must be reflected in the canonical form, got '{single.expression}'")
+
+   -- Every listed path resolves to a distinct parameter.
+
+   local _, paths = check curve.acGetKey('')
+   local resolved = {}
+   local count = 0
+   for _, path in paths.split(',') do
+      local err, canonical = curve.mtResolveKey(path)
+      assert(err is ERR_Okay, f"Listed path '{path}' must resolve")
+      assert(resolved[canonical] is nil, f"Listed path '{path}' is a duplicate")
+      resolved[canonical] = true
+      count++
+   end
+   assert(count > 20, f'Expected every parameter to be listed, found {count}')
 end

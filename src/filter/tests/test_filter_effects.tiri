@@ -1,0 +1,145 @@
+-- Effect field defaults, field validation and draw errors that are visible through the public interface.  Sampling
+-- reach, planning and kernel behaviour remain in the native unit tests (unit_filter_*.cpp).
+
+   include 'vector', 'filter'
+   module display as mGfx
+
+NAN <const> = 0 / 0
+INF <const> = math.huge
+
+-- Expects the assignment of Value to Object[Field] to fail with Code, leaving the field unchanged.
+
+function expectRejected(Object:obj, Field:str, Value:any, Code:num)
+   local before = Object[Field]
+   local code = ERR_Okay
+   try
+      Object[Field] = Value
+   except e
+      code = e.code
+   end
+   assert(code is Code, f'{Field} = {Value} returned {code}, expected {Code}')
+   local after = Object[Field]
+   assert((after is before) or ((after != after) and (before != before)),
+      f'A rejected {Field} must not change the field ({before} became {after})')
+end
+
+function newFilter(Width:num, Height:num):<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=Width, pageHeight=Height, compliance=VSC_NONE })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=Width, height=Height,
+      colourSpace=VCS_SRGB
+   })
+   return scene, filter
+end
+
+function newBitmap(Width:num, Height:num):obj
+   return obj.new('Bitmap', { width=Width, height=Height, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+end
+
+@Test function EdgeDefaults()
+   local edge = obj.new('EdgeFX')
+   assert((edge.channel is MCH_LUMINANCE) and (edge.method is FDM_SOBEL) and (edge.outputMode is EOM_MAGNITUDE) and
+      (edge.edgeMode is FEM_CLAMP), 'Enumerated defaults')
+   assert((edge.strength is 1) and (edge.angle is 0), 'Numeric defaults')
+   assert(edge.heightScale is 1, 'HeightScale defaults to 1')
+   assert((edge.unitX != edge.unitX) and (edge.unitY != edge.unitY), 'Sample spacing is undefined by default')
+end
+
+@Test function EdgeFieldValidation()
+   local edge = obj.new('EdgeFX')
+
+   edge.strength = 2.5
+   assert(edge.strength is 2.5, 'Set Strength')
+   edge.strength = 0 -- Zero is valid
+   expectRejected(edge, 'strength', -1, ERR_OutOfRange)
+   expectRejected(edge, 'strength', NAN, ERR_InvalidValue)
+   expectRejected(edge, 'strength', INF, ERR_InvalidValue)
+   assert(edge.strength is 0, 'Rejected values must not change Strength')
+
+   edge.angle = -405
+   assert(edge.angle is -405, 'Negative angles are valid')
+   expectRejected(edge, 'angle', NAN, ERR_InvalidValue)
+   expectRejected(edge, 'angle', -INF, ERR_InvalidValue)
+
+   edge.heightScale = '50%'
+   assert(edge.heightScale is 0.5, f'Set a percentage HeightScale, got {edge.heightScale}')
+   expectRejected(edge, 'heightScale', -1, ERR_OutOfRange)
+   expectRejected(edge, 'heightScale', INF, ERR_InvalidValue)
+
+   edge.unitX = 2
+   assert(edge.unitX is 2, 'Set UnitX')
+   for _, invalid in array<double> { 0, -1, INF } do
+      expectRejected(edge, 'unitY', invalid, ERR_OutOfRange)
+   end
+   edge.unitX = NAN
+   assert(edge.unitX != edge.unitX, 'NaN restores the default UnitX')
+
+   edge.channel = MCH_ALPHA
+   assert(edge.channel is MCH_ALPHA, 'Set Channel')
+   expectRejected(edge, 'channel', 5, ERR_OutOfRange)
+   expectRejected(edge, 'channel', -1, ERR_OutOfRange)
+   edge.method = FDM_CENTRAL
+   assert(edge.method is FDM_CENTRAL, 'Set Method')
+   expectRejected(edge, 'method', 3, ERR_OutOfRange)
+   edge.edgeMode = FEM_MIRROR
+   assert(edge.edgeMode is FEM_MIRROR, 'Set EdgeMode')
+   expectRejected(edge, 'edgeMode', 4, ERR_OutOfRange)
+   expectRejected(edge, 'outputMode', 4, ERR_OutOfRange)
+   expectRejected(edge, 'outputMode', -1, ERR_OutOfRange)
+end
+
+@Test function TileFieldValidation()
+   local tile = obj.new('TileFX')
+   tile.tileWidth = 0.25
+   expectRejected(tile, 'tileWidth', 0, ERR_OutOfRange)
+   expectRejected(tile, 'tileHeight', -1, ERR_OutOfRange)
+   expectRejected(tile, 'tileHeight', INF, ERR_OutOfRange)
+   expectRejected(tile, 'tileY', INF, ERR_InvalidValue)
+   expectRejected(tile, 'originY', INF, ERR_InvalidValue)
+   assert(tile.tileWidth is 0.25, 'A rejected value must not replace the field')
+
+   expectRejected(tile, 'repeatMode', FEM_TRANSPARENT, ERR_OutOfRange)
+   expectRejected(tile, 'repeatMode', FEM_CLAMP, ERR_OutOfRange)
+   expectRejected(tile, 'resampleMethod', VSM_BICUBIC, ERR_NoSupport)
+   tile.resampleMethod = VSM_AUTO
+   assert((tile.repeatMode is FEM_REPEAT) and (tile.resampleMethod is VSM_AUTO), 'Field values mismatch')
+   tile.repeatMode = FEM_MIRROR
+   assert(tile.repeatMode is FEM_MIRROR, 'MIRROR must be accepted')
+end
+
+-- RefractionFX requires a scalar height field, and rejects an inside IOR below the outside IOR when drawn.
+
+@Test function RefractionInputErrors()
+   local scene <close>, filter = newFilter(16, 16)
+   local vector = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local effect = filter.new('RefractionFX', { sourceType=VSF_GRAPHIC })
+   local target <close> = newBitmap(16, 16)
+   local source <close> = newBitmap(16, 16)
+
+   assert(filter.mtRenderTo(target, source) is ERR_FieldNotSet, 'HeightMap is required')
+   expectRejected(effect, 'heightMap', vector, ERR_NoSupport)
+   assert(effect.heightMapType is VSF_NONE, 'A failed binding must leave the source unset')
+   effect.heightMapType = VSF_ALPHA
+   assert(filter.mtRenderTo(target, source) is ERR_Okay, 'The bound height should draw')
+
+   effect.outsideIOR = 2
+   assert(effect.insideIOR < effect.outsideIOR, 'The test requires InsideIOR below OutsideIOR')
+   assert(filter.mtRenderTo(target, source) is ERR_NoSupport, 'InsideIOR below OutsideIOR must fail before sampling')
+end
+
+-- A constant-only ChannelFX assembly that is out of gamut fails in ERROR mode and is clipped in CLIP mode.  The 256
+-- pixel target splits into row bands on a multicore host, so the last row checks the final band.
+
+@Test function ChannelGamutErrors()
+   local size = 256
+   local scene <close>, filter = newFilter(size, size)
+   local assemble = filter.new('ChannelFX', { operation=CHO_ASSEMBLE, firstValue=2, gamutMode=CGM_ERROR })
+   local target <close> = newBitmap(size, size)
+
+   assert(filter.mtRenderTo(target, nil) is ERR_OutOfRange, 'ERROR mode must report the out-of-gamut sample')
+   assemble.gamutMode = CGM_CLIP
+   assert(filter.mtRenderTo(target, nil) is ERR_Okay, 'CLIP mode must recover and draw the same sample')
+   local p = mGfx.ReadRGBPixel(target, size - 1, size - 1)
+   assert((p.red is 255) and (p.green is 0) and (p.blue is 0) and (p.alpha is 255),
+      f'CLIP must write the quantised result through the last row, got {p.red},{p.green},{p.blue},{p.alpha}')
+end

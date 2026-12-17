@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="656" height="424" viewBox="0 0 656 424" font-family="sans-serif" font-size="14">
+  <title>Source height and distance</title>
+  <!--
+    Top row: the branch contains a dome, a translucent rectangular stroke and a faint centre dot.
+    The height preview should match the alpha preview. Lighting reveals a convex cap and raised edges.
+    Bottom row: at half coverage the dot disappears. Signed distance distinguishes the cool interior
+    from the warm exterior. Inside and outside previews should meet at the same two outlines.
+  -->
+  <defs>
+    <radialGradient id="dome" easing="circleIn">
+      <stop stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <g id="stamp">
+      <circle cx="65" cy="64" r="51" fill="url(#dome)"/>
+      <path d="M124 28H170V100H124Z" fill="none" stroke="white" stroke-width="10" opacity=".75"/>
+      <circle cx="147" cy="64" r="10" fill="white" opacity=".35"/>
+    </g>
+
+    <linearGradient id="ramp">
+      <stop stop-color="#172756"/>
+      <stop offset=".4" stop-color="#1ba7ad"/>
+      <stop offset=".65" stop-color="#ffe49c"/>
+      <stop offset="1" stop-color="#ec4e37"/>
+    </linearGradient>
+
+    <filter id="alpha" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feImage href="#stamp" result="rgba"/>
+      <xvg:feGradientMap in="rgba" channel="A" alphaMode="ramp" href="#ramp"/>
+    </filter>
+
+    <filter id="heightMap" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feImage href="#stamp" x="0" y="0" width="192" height="128" xvg:outputMode="height" result="height"/>
+      <xvg:feGradientMap in="height" href="#ramp"/>
+    </filter>
+
+    <filter id="relief" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feImage href="#stamp" x="0" y="0" width="192" height="128" xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="46" diffuseConstant="0.95"
+        specularConstant="0.55" specularExponent="22" ambient="#283044">
+        <feDistantLight azimuth="225" elevation="42"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="signed" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feImage href="#stamp" x="0" y="0" width="192" height="128" xvg:outputMode="height" result="height"/>
+      <xvg:feContour in="height" threshold=".5" range="24" units="normalised" mode="signed" result="d"/>
+      <xvg:feGradientMap in="d" inputMin="-1" inputMax="1" href="#ramp"/>
+    </filter>
+
+    <filter id="inside" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feImage href="#stamp" x="0" y="0" width="192" height="128" xvg:outputMode="height" result="height"/>
+      <xvg:feContour in="height" threshold=".5" range="24" units="normalised" mode="inside" result="d"/>
+      <xvg:feGradientMap in="d" inputMin="0" inputMax="1" href="#ramp"/>
+    </filter>
+
+    <filter id="outside" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feImage href="#stamp" x="0" y="0" width="192" height="128" xvg:outputMode="height" result="height"/>
+      <xvg:feContour in="height" threshold=".5" range="24" units="normalised" mode="outside" result="d"/>
+      <xvg:feGradientMap in="d" inputMin="0" inputMax="1" href="#ramp"/>
+    </filter>
+  </defs>
+
+  <rect width="656" height="424" fill="#10192b"/>
+  <text x="24" y="42" fill="#e3eaf6" font-size="24" font-weight="bold">Source height and distance</text>
+  <text x="632" y="40" text-anchor="end" fill="#75dfcc">Branch alpha · threshold 0.5</text>
+
+  <g transform="translate(24 68)">
+    <rect width="192" height="128" fill="#efad54" filter="url(#alpha)"/>
+    <text y="152" fill="#e3eaf6">Image alpha</text>
+  </g>
+  <g transform="translate(232 68)">
+    <rect width="192" height="128" fill="#efad54" filter="url(#heightMap)"/>
+    <text y="152" fill="#e3eaf6">Float height</text>
+  </g>
+  <g transform="translate(440 68)">
+    <rect width="192" height="128" fill="#56c8bd" filter="url(#relief)"/>
+    <text y="152" fill="#e3eaf6">Lit height</text>
+  </g>
+  <g transform="translate(24 248)">
+    <rect width="192" height="128" fill="#efad54" filter="url(#signed)"/>
+    <text y="152" fill="#e3eaf6">Signed distance</text>
+  </g>
+  <g transform="translate(232 248)">
+    <rect width="192" height="128" fill="#efad54" filter="url(#inside)"/>
+    <text y="152" fill="#e3eaf6">Inside only</text>
+  </g>
+  <g transform="translate(440 248)">
+    <rect width="192" height="128" fill="#efad54" filter="url(#outside)"/>
+    <text y="152" fill="#e3eaf6">Outside only</text>
+  </g>
+</svg>

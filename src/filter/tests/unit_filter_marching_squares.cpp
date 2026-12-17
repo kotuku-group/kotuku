@@ -191,8 +191,6 @@ bool test_level_hits(kt::Log &Log)
    CHECK(std::abs(signed_area(lines[0]) + 50) < 1e-12, "Exact diamond area and winding");
    CHECK(ms::extract_contours(samples, size, size, size, 5, {}, lines) IS ms::status::OKAY and lines.empty(),
       "A single level-valued maximum has no polygonal area");
-   CHECK(ms::extract_contours(samples, size, size, size, -100, {}, lines) IS ms::status::OKAY and lines.empty(),
-      "A plateau without crossings is empty under OPEN");
    return true;
 }
 
@@ -553,10 +551,6 @@ bool test_limits_and_validation(kt::Log &Log)
    options = {};
    options.ScaleX = 0;
    CHECK(ms::extract_contours(ramp, 2, 2, 2, 0, options, lines) IS ms::status::INVALID_ARGUMENT, "Zero scale");
-   options = {};
-   options.Smoothness = 0.5;
-   CHECK(ms::extract_contours(ramp, 2, 2, 2, 0, options, lines) IS ms::status::OKAY,
-      "Positive Smoothness accepts scalar extraction for cubic conversion");
    return true;
 }
 

@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="656" height="424" viewBox="0 0 656 424" font-family="sans-serif" font-size="14">
+  <title>Working colour space</title>
+  <!--
+    Read each column downwards. Halving RGB turns white into mid-grey in sRGB and a lighter grey in linearRGB.
+    Blur softens the bars and disc, with brighter transitions in linear light. A half-opaque coral flood
+    tints the same chart in the last column. The linear mix should retain more light in the dark bars.
+  -->
+  <defs>
+    <linearGradient id="spectrum">
+      <stop stop-color="#f83362"/>
+      <stop offset=".35" stop-color="#ffbd35"/>
+      <stop offset=".65" stop-color="#15eab5"/>
+      <stop offset="1" stop-color="#3977ff"/>
+    </linearGradient>
+    <g id="chart">
+      <rect width="192" height="128" fill="url(#spectrum)"/>
+      <path d="M0 72H192V128H0Z" fill="#080d24"/>
+      <path d="M0 72H32V128H0Z M64 72H96V128H64Z M128 72H160V128H128Z" fill="white"/>
+      <circle cx="96" cy="36" r="24" fill="white"/>
+    </g>
+
+    <filter id="tone-srgb" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer>
+        <feFuncR type="linear" slope=".5"/>
+        <feFuncG type="linear" slope=".5"/>
+        <feFuncB type="linear" slope=".5"/>
+      </feComponentTransfer>
+    </filter>
+
+    <filter id="soft-srgb" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="8" edgeMode="duplicate"/>
+    </filter>
+
+    <filter id="mix-srgb" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="#ff482c" flood-opacity=".5" result="ink"/>
+      <feComposite in="ink" in2="SourceGraphic" operator="over"/>
+    </filter>
+
+    <filter id="tone-linear" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="linearRGB">
+      <feComponentTransfer>
+        <feFuncR type="linear" slope=".5"/>
+        <feFuncG type="linear" slope=".5"/>
+        <feFuncB type="linear" slope=".5"/>
+      </feComponentTransfer>
+    </filter>
+
+    <filter id="soft-linear" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="linearRGB">
+      <feGaussianBlur stdDeviation="8" edgeMode="duplicate"/>
+    </filter>
+
+    <filter id="mix-linear" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="linearRGB">
+      <feFlood flood-color="#ff482c" flood-opacity=".5" result="ink"/>
+      <feComposite in="ink" in2="SourceGraphic" operator="over"/>
+    </filter>
+  </defs>
+
+  <rect width="656" height="424" fill="#10192b"/>
+  <text x="24" y="42" fill="#e3eaf6" font-size="24" font-weight="bold">Working colour space</text>
+  <text x="632" y="40" text-anchor="end" fill="#75dfcc">sRGB above · linearRGB below</text>
+
+  <g transform="translate(24 68)">
+    <use href="#chart" filter="url(#tone-srgb)"/>
+    <text y="152" fill="#e3eaf6">sRGB · Half intensity</text>
+  </g>
+  <g transform="translate(232 68)">
+    <use href="#chart" filter="url(#soft-srgb)"/>
+    <text y="152" fill="#e3eaf6">sRGB · Gaussian blur</text>
+  </g>
+  <g transform="translate(440 68)">
+    <use href="#chart" filter="url(#mix-srgb)"/>
+    <text y="152" fill="#e3eaf6">sRGB · Coral overprint</text>
+  </g>
+  <g transform="translate(24 248)">
+    <use href="#chart" filter="url(#tone-linear)"/>
+    <text y="152" fill="#e3eaf6">linearRGB · Half intensity</text>
+  </g>
+  <g transform="translate(232 248)">
+    <use href="#chart" filter="url(#soft-linear)"/>
+    <text y="152" fill="#e3eaf6">linearRGB · Gaussian blur</text>
+  </g>
+  <g transform="translate(440 248)">
+    <use href="#chart" filter="url(#mix-linear)"/>
+    <text y="152" fill="#e3eaf6">linearRGB · Coral overprint</text>
+  </g>
+</svg>

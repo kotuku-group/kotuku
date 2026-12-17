@@ -1,16 +1,5 @@
 //********************************************************************************************************************
 
-static double animation_input_time(const extSVG *SVG)
-{
-   if (not SVG->AnimEpoch) return 0;
-   const double time = std::max(0.0, SVG->anim_clock() - SVG->AnimEpoch);
-   // A paused seek records the exact requested sample.  Clock subtraction can introduce rounding.
-   if (SVG->PauseStart and (std::abs(time - SVG->LastAnimTime) < 1e-9)) return SVG->LastAnimTime;
-   return time;
-}
-
-//********************************************************************************************************************
-
 static std::vector<OBJECTID> animation_input_path(const extSVG *SVG, OBJECTID Target)
 {
    std::vector<OBJECTID> path;
@@ -73,7 +62,7 @@ static ERR animation_pointer_event(objVector *Vector, const InputEvent *Event, A
    if (not svg.granted() or svg->terminating()) return ERR::Terminate;
    auto self = *svg;
 
-   const auto time = animation_input_time(self);
+   const auto time = self->anim_position(PreciseTime());
    bool changed = false;
    if ((Event->Type IS JET::CROSSED_IN) or (Event->Type IS JET::CROSSED_OUT)) {
       // Vector sends the new leaf's entry and the old leaf's exit separately.  Process the entire transition once.
@@ -129,7 +118,7 @@ static ERR animation_key_event(const evKey *Event, APTR)
    const auto [first, last] = self->AccessKeys.equal_range(Event->Unicode);
    if (first IS last) return ERR::Okay;
 
-   const auto time = animation_input_time(self);
+   const auto time = self->anim_position(PreciseTime());
    for (auto it = first; it != last; ++it) {
       const auto &binding = it->second;
       binding.timeline->record_event(time, binding.offset, binding.begin);

@@ -68,10 +68,12 @@ extSVG::extSVG(objMetaClass *ClassPtr, OBJECTID ObjectID) : objSVG(ClassPtr, Obj
    Colour = "rgb(0,0,0)"; // Default colour, used for 'currentColor' references
 }
 
-double extSVG::anim_clock() const
+// Keep document seconds separate from system uptime so a paused seek never loses precision.
+
+double extSVG::anim_position(int64_t Now) const
 {
-   const double now = PauseStart ? PauseStart : double(PreciseTime()) / 1000000.0;
-   return now - PausedTime;
+   if (not AnimationTimer or not AnimEpoch or Now <= AnimEpoch) return AnimPosition;
+   return AnimPosition + double(Now - AnimEpoch) / 1000000.0;
 }
 
 svgState::svgState(extSVG *SVG) :

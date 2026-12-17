@@ -1,0 +1,251 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Visual demonstration of xvg:feSlopeBlur.  Each row reads left-to-right: the image to be blurred, the height
+field supplied to slopeMap, any parameter map, and the result.  Slope maps are shown as greyscale heights, where
+white is high.  Positive intensity samples uphill, so content flows downhill from bright areas into dark ones.
+
+Row 1 (Chipped stone):
+  Paving stones are traced through a turbulence grain.  mode="min" keeps the darkest sample on each path, so the
+  joints bite into the stones.  mode="max" keeps the brightest, so the stones spill over the joints.
+
+Row 2 (Melting print):
+  A vertical ramp makes every path point straight up, so content is pulled down the page.  Streaked noise maps the
+  intensity to give each column its own drip length.  mode="max" with rankMode="luminance" lets the bright sun and
+  stripe run over darker colours.
+
+Row 3 (Brush strokes):
+  Stretched turbulence bends the paths into short strokes, and mode="blur" averages along them.
+
+Row 4 (Contour swirl):
+  The same cellular height field is used twice.  angle="0" pulls colour straight off the cell peaks, while
+  angle="90" turns the paths along the contours to swirl the colours.
+
+Row 5 (Weathered border):
+  A frame mask maps the intensity, so the paths have length only near the edges.  mode="min" with
+  edgeMode="transparent" eats the border away. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="1040" height="1360"
+  viewBox="0 0 1040 1360">
+  <defs>
+    <g id="print">
+      <rect width="200" height="200" fill="#12545b"/>
+      <circle cx="145" cy="70" r="52" fill="#ffc869"/>
+      <path d="M0 145 L62 30 110 120 170 87 200 150 V200 H0Z" fill="#e4684e"/>
+      <path d="M0 135 Q80 100 200 163 V200 H0Z" fill="#202838"/>
+      <path d="M0 170 Q90 130 200 182" stroke="#fff2ca" stroke-width="8" fill="none"/>
+    </g>
+
+    <linearGradient id="fall" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#000000"/>
+    </linearGradient>
+    <rect id="ramp" width="200" height="200" fill="url(#fall)"/>
+
+    <!-- ==================== ROW 1: Chipped stone ==================== -->
+
+    <filter id="r1_stone" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200">
+      <xvg:fePaving layout="stack" elementSize="50 25" jointWidth="2" bevelWidth="2"
+        elementColor="#dfa984" jointColor="#392f34" lightJitter="0.12"/>
+    </filter>
+
+    <filter id="r1_grain" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".12" numOctaves="3"/>
+      <feColorMatrix values="1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1"/>
+    </filter>
+
+    <filter id="r1_min" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200">
+      <xvg:fePaving layout="stack" elementSize="50 25" jointWidth="2" bevelWidth="2"
+        elementColor="#dfa984" jointColor="#392f34" lightJitter="0.12" result="stone"/>
+      <feTurbulence type="fractalNoise" baseFrequency=".12" numOctaves="3" result="grain"/>
+      <xvg:feSlopeBlur in="stone" slopeMap="grain" slopeChannel="red" mode="min" intensity="6" heightScale="40"/>
+    </filter>
+
+    <filter id="r1_max" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200">
+      <xvg:fePaving layout="stack" elementSize="50 25" jointWidth="2" bevelWidth="2"
+        elementColor="#dfa984" jointColor="#392f34" lightJitter="0.12" result="stone"/>
+      <feTurbulence type="fractalNoise" baseFrequency=".12" numOctaves="3" result="grain"/>
+      <xvg:feSlopeBlur in="stone" slopeMap="grain" slopeChannel="red" mode="max" intensity="6" heightScale="40"/>
+    </filter>
+
+    <!-- ==================== ROW 2: Melting print ==================== -->
+
+    <filter id="r2_length" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".07 .003" numOctaves="2" seed="4"/>
+      <feComponentTransfer><feFuncR type="table" tableValues="0 0 0.05 0.35 1"/></feComponentTransfer>
+      <feColorMatrix values="1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1"/>
+    </filter>
+
+    <filter id="r2_melt" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <feImage href="#ramp" result="ramp"/>
+      <feTurbulence type="fractalNoise" baseFrequency=".07 .003" numOctaves="2" seed="4"/>
+      <feComponentTransfer result="length"><feFuncR type="table" tableValues="0 0 0.05 0.35 1"/></feComponentTransfer>
+      <xvg:feSlopeBlur in="SourceGraphic" slopeMap="ramp" mode="max" rankMode="luminance" heightScale="1000"
+        samples="48">
+        <xvg:param target="intensity" in="length" channel="red" min="0" max="140"/>
+      </xvg:feSlopeBlur>
+    </filter>
+
+    <!-- ==================== ROW 3: Brush strokes ==================== -->
+
+    <filter id="r3_brush" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".035 .09"/>
+      <feColorMatrix values=".2126 .7152 .0722 0 0  .2126 .7152 .0722 0 0  .2126 .7152 .0722 0 0  0 0 0 0 1"/>
+    </filter>
+
+    <filter id="r3_paint" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200">
+      <feTurbulence type="fractalNoise" baseFrequency=".035 .09" result="brush"/>
+      <xvg:feSlopeBlur in="SourceGraphic" slopeMap="brush" mode="blur" intensity="28" heightScale="100"
+        samples="12"/>
+    </filter>
+
+    <!-- ==================== ROW 4: Contour swirl ==================== -->
+
+    <filter id="r4_cells" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="7" cellSize="45%" mode="f1" xvg:outputMode="height" result="cells"/>
+      <xvg:feGradientMap in="cells">
+        <stop offset="0" stop-color="#000000"/>
+        <stop offset="1" stop-color="#ffffff"/>
+      </xvg:feGradientMap>
+    </filter>
+
+    <filter id="r4_pull" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200">
+      <xvg:feCellular seed="7" cellSize="45%" mode="f1" xvg:outputMode="height" result="cells"/>
+      <xvg:feSlopeBlur in="SourceGraphic" slopeMap="cells" angle="0" intensity="45" heightScale="100" samples="32"/>
+    </filter>
+
+    <filter id="r4_swirl" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200">
+      <xvg:feCellular seed="7" cellSize="45%" mode="f1" xvg:outputMode="height" result="cells"/>
+      <xvg:feSlopeBlur in="SourceGraphic" slopeMap="cells" angle="90" intensity="45" heightScale="100" samples="32"/>
+    </filter>
+
+    <!-- ==================== ROW 5: Weathered border ==================== -->
+
+    <filter id="r5_border" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="white" x="20" y="20" width="160" height="160" result="centre"/>
+      <feComposite in="SourceAlpha" in2="centre" operator="out" result="border"/>
+      <feFlood flood-color="black" result="black"/>
+      <feFlood flood-color="white"/>
+      <feComposite in2="border" operator="in"/>
+      <feComposite in2="black" operator="over"/>
+    </filter>
+
+    <filter id="r5_grain" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".045"/>
+      <feColorMatrix values=".2126 .7152 .0722 0 0  .2126 .7152 .0722 0 0  .2126 .7152 .0722 0 0  0 0 0 0 1"/>
+    </filter>
+
+    <filter id="r5_wear" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200">
+      <feFlood flood-color="white" x="20" y="20" width="160" height="160" result="centre"/>
+      <feComposite in="SourceAlpha" in2="centre" operator="out" result="border"/>
+      <feTurbulence type="fractalNoise" baseFrequency=".045" result="grain"/>
+      <xvg:feSlopeBlur in="SourceGraphic" slopeMap="grain" mode="min" heightScale="80" edgeMode="transparent">
+        <xvg:param target="intensity" in="border" channel="alpha" min="0" max="25"/>
+      </xvg:feSlopeBlur>
+    </filter>
+
+    <!-- Reusable flow arrow connecting adjacent stages -->
+    <g id="flow_arrow">
+      <line x1="6" y1="0" x2="36" y2="0" stroke="#6cb6ff" stroke-width="2.5" stroke-linecap="round"/>
+      <polygon points="34,-6 46,0 34,6" fill="#6cb6ff"/>
+    </g>
+
+    <!-- Marks the source of an alternative result rather than the next stage -->
+    <g id="alt_arrow">
+      <line x1="6" y1="0" x2="36" y2="0" stroke="#6cb6ff" stroke-width="2.5" stroke-linecap="round"
+        stroke-dasharray="4 5"/>
+      <polygon points="34,-6 46,0 34,6" fill="#6cb6ff"/>
+    </g>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#1e2229"/>
+
+  <g fill="#e6edf3" font-family="Noto Sans" font-size="14" font-weight="bold">
+    <text x="30" y="28">1. Chipped Stone: Paving + Turbulence (red channel) -&gt; mode="min" or mode="max"</text>
+    <text x="30" y="298">2. Melting Print: Vertical Ramp + Drip Length Map (intensity) -&gt; mode="max" by luminance</text>
+    <text x="30" y="568">3. Brush Strokes: Stretched Turbulence -&gt; mode="blur" along short curved paths</text>
+    <text x="30" y="838">4. Contour Swirl: Cellular F1 Height -&gt; angle="0" pulls off the peaks, angle="90" follows contours</text>
+    <text x="30" y="1108">5. Weathered Border: Frame Mask (intensity) + Turbulence -&gt; mode="min", transparent edges</text>
+  </g>
+
+  <!-- ==================== ROW 1 ==================== -->
+
+  <g transform="translate(30 40)"><rect width="200" height="200" filter="url(#r1_stone)"/></g>
+  <use href="#flow_arrow" x="234" y="140"/>
+  <g transform="translate(288 40)"><rect width="200" height="200" filter="url(#r1_grain)"/></g>
+  <use href="#flow_arrow" x="492" y="140"/>
+  <g transform="translate(546 40)"><rect width="200" height="200" filter="url(#r1_min)"/></g>
+  <use href="#alt_arrow" x="750" y="140"/>
+  <g transform="translate(804 40)"><rect width="200" height="200" filter="url(#r1_max)"/></g>
+
+  <!-- ==================== ROW 2 ==================== -->
+
+  <g transform="translate(30 310)"><use href="#print"/></g>
+  <use href="#flow_arrow" x="234" y="410"/>
+  <g transform="translate(288 310)"><use href="#ramp"/></g>
+  <use href="#flow_arrow" x="492" y="410"/>
+  <g transform="translate(546 310)"><rect width="200" height="200" filter="url(#r2_length)"/></g>
+  <use href="#flow_arrow" x="750" y="410"/>
+  <g transform="translate(804 310)" filter="url(#r2_melt)"><use href="#print"/></g>
+
+  <!-- ==================== ROW 3 ==================== -->
+
+  <g transform="translate(30 580)"><use href="#print"/></g>
+  <use href="#flow_arrow" x="234" y="680"/>
+  <g transform="translate(288 580)"><rect width="200" height="200" filter="url(#r3_brush)"/></g>
+  <use href="#flow_arrow" x="492" y="680"/>
+  <g transform="translate(546 580)" filter="url(#r3_paint)"><use href="#print"/></g>
+
+  <!-- ==================== ROW 4 ==================== -->
+
+  <g transform="translate(30 850)"><use href="#print"/></g>
+  <use href="#flow_arrow" x="234" y="950"/>
+  <g transform="translate(288 850)"><rect width="200" height="200" filter="url(#r4_cells)"/></g>
+  <use href="#flow_arrow" x="492" y="950"/>
+  <g transform="translate(546 850)" filter="url(#r4_pull)"><use href="#print"/></g>
+  <use href="#alt_arrow" x="750" y="950"/>
+  <g transform="translate(804 850)" filter="url(#r4_swirl)"><use href="#print"/></g>
+
+  <!-- ==================== ROW 5 ==================== -->
+
+  <g transform="translate(30 1120)"><use href="#print"/></g>
+  <use href="#flow_arrow" x="234" y="1220"/>
+  <g transform="translate(288 1120)"><rect width="200" height="200" filter="url(#r5_border)"/></g>
+  <use href="#flow_arrow" x="492" y="1220"/>
+  <g transform="translate(546 1120)"><rect width="200" height="200" filter="url(#r5_grain)"/></g>
+  <use href="#flow_arrow" x="750" y="1220"/>
+  <g transform="translate(804 1120)" filter="url(#r5_wear)"><use href="#print"/></g>
+
+  <!-- ==================== Captions ==================== -->
+
+  <g fill="#9da7b3" font-family="Noto Sans" font-size="11.5" text-anchor="middle">
+    <text x="130" y="257">Input: fePaving stones</text>
+    <text x="388" y="257">slopeMap: turbulence (red)</text>
+    <text x="646" y="257">mode="min": joints chip the stone</text>
+    <text x="904" y="257">mode="max": stone fills the joints</text>
+
+    <text x="130" y="527">Input: print</text>
+    <text x="388" y="527">slopeMap: ramp (paths point up)</text>
+    <text x="646" y="527">intensity map: 0..140 per column</text>
+    <text x="904" y="527">Result: bright colours drip down</text>
+
+    <text x="130" y="797">Input: print</text>
+    <text x="388" y="797">slopeMap: turbulence (.035 x .09)</text>
+    <text x="646" y="797">mode="blur", intensity=28</text>
+
+    <text x="130" y="1067">Input: print</text>
+    <text x="388" y="1067">slopeMap: feCellular F1 height</text>
+    <text x="646" y="1067">angle="0": straight off the peaks</text>
+    <text x="904" y="1067">angle="90": along the contours</text>
+
+    <text x="130" y="1337">Input: print</text>
+    <text x="388" y="1337">intensity map: frame (0..25)</text>
+    <text x="646" y="1337">slopeMap: turbulence</text>
+    <text x="904" y="1337">mode="min", edgeMode="transparent"</text>
+  </g>
+</svg>

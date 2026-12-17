@@ -142,7 +142,7 @@ ambient settings selects standard SVG lighting.
    -- The path of a matcap in the example's data folder or the SVG tests, or nil if neither has it.
 
    function matcapPath(Name:str):str
-      local folders = array<str> { EXAMPLE_FOLDER .. 'data/', EXAMPLE_FOLDER .. '../src/svg/tests/filters/matcaps/' }
+      local folders = array<str> { EXAMPLE_FOLDER .. 'data/', EXAMPLE_FOLDER .. '../src/filter/tests/svgs/matcaps/' }
       for _, folder in folders do
          local err, path = mSys.ResolvePath(folder .. Name)
          if err is ERR_Okay then return path end

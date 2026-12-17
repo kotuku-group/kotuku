@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="656" height="424" viewBox="0 0 656 424" font-family="sans-serif" font-size="14">
+  <title>Floating-point fields</title>
+  <!--
+    Top row: a signed cosine of the distance to the centre alternates warm and cool rings. Native scalar
+    blur reduces their contrast without flattening the negative troughs. The same softened field lights
+    a copper surface, with highlights on the slopes facing the upper left.
+    Bottom row: the blurred two-component gradient has opposite X and Y lobes in the first two panels.
+    Both signed components must bend the grid and leave the gold cross centred in the last panel.
+  -->
+  <defs>
+    <linearGradient id="ramp">
+      <stop stop-color="#172756"/>
+      <stop offset=".4" stop-color="#1ba7ad"/>
+      <stop offset=".65" stop-color="#ffe49c"/>
+      <stop offset="1" stop-color="#ec4e37"/>
+    </linearGradient>
+
+    <pattern id="mesh" width="24" height="16" patternUnits="userSpaceOnUse">
+      <rect width="24" height="16" fill="#174157"/>
+      <path d="M0 16V0H24" fill="none" stroke="#8be8d8" stroke-width="3"/>
+    </pattern>
+    <g id="grid">
+      <rect width="192" height="128" fill="url(#mesh)"/>
+      <path d="M0 64H192M96 0V128" stroke="#ffd16c" stroke-width="3"/>
+    </g>
+
+    <filter id="rings" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="subtract" valueB=".5" outputMode="vector" result="centre"/>
+      <xvg:feMath in="centre" operator="length" result="radius"/>
+      <xvg:feMath in="radius" operator="multiply" valueB="38" result="phase"/>
+      <xvg:feMath in="phase" operator="cos" result="wave"/>
+      <xvg:feGradientMap in="wave" inputMin="-1" inputMax="1" href="#ramp"/>
+    </filter>
+
+    <filter id="scalar" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="subtract" valueB=".5" outputMode="vector" result="centre"/>
+      <xvg:feMath in="centre" operator="length" result="radius"/>
+      <xvg:feMath in="radius" operator="multiply" valueB="38" result="phase"/>
+      <xvg:feMath in="phase" operator="cos" result="wave"/>
+      <feGaussianBlur in="wave" stdDeviation="4" xvg:outputMode="native" result="soft"/>
+      <xvg:feGradientMap in="soft" inputMin="-1" inputMax="1" href="#ramp"/>
+    </filter>
+
+    <filter id="relief" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="subtract" valueB=".5" outputMode="vector" result="centre"/>
+      <xvg:feMath in="centre" operator="length" result="radius"/>
+      <xvg:feMath in="radius" operator="multiply" valueB="38" result="phase"/>
+      <xvg:feMath in="phase" operator="cos" result="wave"/>
+      <feGaussianBlur in="wave" stdDeviation="4" xvg:outputMode="native" result="soft"/>
+      <xvg:feLighting in="soft" in2="SourceGraphic" surfaceScale="6" diffuseConstant="0.95"
+        specularConstant="0.55" specularExponent="22" ambient="#283044">
+        <feDistantLight azimuth="225" elevation="42"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="axisX" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="subtract" valueB=".5" outputMode="vector" result="centre"/>
+      <xvg:feMath in="centre" operator="length" result="radius"/>
+      <xvg:feMath in="radius" operator="multiply" valueB="38" result="phase"/>
+      <xvg:feMath in="phase" operator="cos" result="wave"/>
+      <xvg:feEdge in="wave" outputMode="gradient" strength="4" result="slope"/>
+      <feGaussianBlur in="slope" stdDeviation="3" xvg:outputMode="native" result="flow"/>
+      <xvg:feMath in="flow" operator="vecX" result="axis"/>
+      <xvg:feGradientMap in="axis" inputMin="-1" inputMax="1" href="#ramp"/>
+    </filter>
+
+    <filter id="axisY" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="subtract" valueB=".5" outputMode="vector" result="centre"/>
+      <xvg:feMath in="centre" operator="length" result="radius"/>
+      <xvg:feMath in="radius" operator="multiply" valueB="38" result="phase"/>
+      <xvg:feMath in="phase" operator="cos" result="wave"/>
+      <xvg:feEdge in="wave" outputMode="gradient" strength="4" result="slope"/>
+      <feGaussianBlur in="slope" stdDeviation="3" xvg:outputMode="native" result="flow"/>
+      <xvg:feMath in="flow" operator="vecY" result="axis"/>
+      <xvg:feGradientMap in="axis" inputMin="-1" inputMax="1" href="#ramp"/>
+    </filter>
+
+    <filter id="bend" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="subtract" valueB=".5" outputMode="vector" result="centre"/>
+      <xvg:feMath in="centre" operator="length" result="radius"/>
+      <xvg:feMath in="radius" operator="multiply" valueB="38" result="phase"/>
+      <xvg:feMath in="phase" operator="cos" result="wave"/>
+      <xvg:feEdge in="wave" outputMode="gradient" strength="4" result="slope"/>
+      <feGaussianBlur in="slope" stdDeviation="3" xvg:outputMode="native" result="flow"/>
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="flow" scale="6" xvg:edgeMode="mirror"
+        xvg:resampleMethod="2"/>
+    </filter>
+  </defs>
+
+  <rect width="656" height="424" fill="#10192b"/>
+  <text x="24" y="42" fill="#e3eaf6" font-size="24" font-weight="bold">Floating-point fields</text>
+  <text x="632" y="40" text-anchor="end" fill="#75dfcc">Scalar and vector sampling</text>
+
+  <g transform="translate(24 68)">
+    <rect width="192" height="128" fill="#efad54" filter="url(#rings)"/>
+    <text y="152" fill="#e3eaf6">Signed height</text>
+  </g>
+  <g transform="translate(232 68)">
+    <rect width="192" height="128" fill="#efad54" filter="url(#scalar)"/>
+    <text y="152" fill="#e3eaf6">Scalar blur</text>
+  </g>
+  <g transform="translate(440 68)">
+    <rect width="192" height="128" fill="#d97c47" filter="url(#relief)"/>
+    <text y="152" fill="#e3eaf6">Lit height</text>
+  </g>
+  <g transform="translate(24 248)">
+    <rect width="192" height="128" fill="#efad54" filter="url(#axisX)"/>
+    <text y="152" fill="#e3eaf6">Vector blur · X</text>
+  </g>
+  <g transform="translate(232 248)">
+    <rect width="192" height="128" fill="#efad54" filter="url(#axisY)"/>
+    <text y="152" fill="#e3eaf6">Vector blur · Y</text>
+  </g>
+  <g transform="translate(440 248)">
+    <use href="#grid" filter="url(#bend)"/>
+    <text y="152" fill="#e3eaf6">Grid displacement</text>
+  </g>
+</svg>

@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="656" height="424" viewBox="0 0 656 424" font-family="sans-serif" font-size="14">
+  <title>Gaussian blur</title>
+  <!--
+    Top row: use the white bars and amber disc as references. Horizontal blur spreads the bars sideways
+    while the disc stays short. Mapped blur leaves the left side sharp and progressively softens the right.
+    Bottom row: transparent edges reveal the checks. Wrapped edges carry red to the right and cyan to
+    the left. Mirrored edges reflect the nearby bars back into the panel without exchanging colours.
+  -->
+  <defs>
+    <pattern id="checks" patternUnits="userSpaceOnUse" width="24" height="24">
+      <rect width="24" height="24" fill="#32415a"/>
+      <path d="M0 0h12v12H0z M12 12h12v12H12z" fill="#435573"/>
+    </pattern>
+
+    <g id="chart">
+      <rect width="192" height="128" fill="#102644"/>
+      <path fill="#fc4859" d="M0 0H14V128H0Z"/>
+      <path fill="#35ddd4" d="M164 0H192V128H164Z"/>
+      <circle cx="91" cy="64" r="35" fill="#ffbb37"/>
+      <path fill="white" d="M24 14H29V114H24Z M42 14H47V114H42Z M135 14H140V114H135Z M150 14H155V114H150Z"/>
+    </g>
+    <linearGradient id="gain">
+      <stop stop-color="black"/>
+      <stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <rect id="sweep" width="192" height="128" fill="url(#gain)"/>
+
+    <filter id="horizontal" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="10 0" edgeMode="duplicate"/>
+    </filter>
+
+    <filter id="mapped" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feImage href="#sweep" result="map"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="1" edgeMode="duplicate">
+        <xvg:param target="sx" in="map" channel="red" min="0" max="14"/>
+        <xvg:param target="sy" in="map" channel="red" min="0" max="14"/>
+      </feGaussianBlur>
+    </filter>
+
+    <filter id="transparent" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="13" edgeMode="none"/>
+    </filter>
+
+    <filter id="wrap" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="13" edgeMode="wrap"/>
+    </filter>
+
+    <filter id="mirror" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="13" xvg:edgeMode="mirror"/>
+    </filter>
+  </defs>
+
+  <rect width="656" height="424" fill="#10192b"/>
+  <text x="24" y="42" fill="#e3eaf6" font-size="24" font-weight="bold">Gaussian blur</text>
+  <text x="632" y="40" text-anchor="end" fill="#75dfcc">Radius and edge sampling</text>
+
+  <g transform="translate(24 68)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#chart"/>
+    <text y="152" fill="#e3eaf6">Original</text>
+  </g>
+  <g transform="translate(232 68)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#chart" filter="url(#horizontal)"/>
+    <text y="152" fill="#e3eaf6">Horizontal only</text>
+  </g>
+  <g transform="translate(440 68)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#chart" filter="url(#mapped)"/>
+    <text y="152" fill="#e3eaf6">Mapped · 0 to 14 px</text>
+  </g>
+  <g transform="translate(24 248)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#chart" filter="url(#transparent)"/>
+    <text y="152" fill="#e3eaf6">Transparent</text>
+  </g>
+  <g transform="translate(232 248)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#chart" filter="url(#wrap)"/>
+    <text y="152" fill="#e3eaf6">Wrap</text>
+  </g>
+  <g transform="translate(440 248)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#chart" filter="url(#mirror)"/>
+    <text y="152" fill="#e3eaf6">Mirror</text>
+  </g>
+</svg>
