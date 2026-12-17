@@ -668,10 +668,16 @@ static bool can_render_filter_locally(filter_render_context &Render, const TClip
       }
    }
 
-   if (plan.Final->Scale != 1.0) {
+   const bool hdr = plan.Final->Format IS filter_surface_format::RGBA_F32;
+   if ((plan.Final->Scale != 1.0) or hdr) {
+      // A scaled HDR result needs a linear base-grid surface as well as the bitmap used for composition.
+      const bool scaled_hdr = hdr and (plan.Final->Scale != 1.0);
+      const size_t pixel_bytes = 4 + (scaled_hdr ? filter_pixel_bytes(plan.Final->Format) : 0);
       size_t bytes;
       int stride;
-      if (filter_surface_size(int(Region.width()), int(Region.height()), 4, bytes, stride) != ERR::Okay) return false;
+      if (filter_surface_size(int(Region.width()), int(Region.height()), pixel_bytes, bytes, stride) != ERR::Okay) {
+         return false;
+      }
       if (bytes > MAX_FILTER_SURFACE_BYTES - total) return false;
    }
 
@@ -1006,7 +1012,7 @@ struct filter_clip_target {
          Stride = Step.Result.Stride;
          Valid = Step.Result.Valid;
          Components = filter_components(Step.Format);
-         Fill = Step.Operation.NumericClipValue;
+         Fill = filter_clip_value(Step);
       }
    }
 
@@ -1060,8 +1066,8 @@ void clip_to_subregion(const filter_render_context &Render, const filter_step &S
    }
    else {
       auto region = Render.FilterRegion;
-      if (Step.Format != filter_surface_format::RGBA8) {
-         // Numerical surfaces can include padding around the primitive.
+      if (is_float_format(Step.Format)) {
+         // Float surfaces can include padding around the primitive.
          region = { 0, 0, double(Step.Result.Width), double(Step.Result.Height) };
          transform_filter_region(region, Render.Inverse);
       }

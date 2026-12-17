@@ -155,7 +155,8 @@ ERR adapt_filter_surface(extVectorFilter *Self, const filter_surface_view &Sourc
 
    Output = {
       .Bitmap = bitmap, .Data = surface->Data.get(), .Width = clip.width(), .Height = clip.height(), .Stride = stride,
-      .OriginX = clip.left, .OriginY = clip.top, .Valid = render.scratch_clip(), .Format = Source.Format,
+      .OriginX = clip.left, .OriginY = clip.top, .Encoding = Source.Encoding,
+      .Valid = render.scratch_clip(), .Format = Source.Format,
       .NormalMap = Source.NormalMap, .Scale = render.Scale
    };
    Surface = std::exchange(surface, nullptr);
@@ -202,15 +203,16 @@ ERR prepare_normal_height(extVectorFilter *Filter, const filter_step &Producer, 
    if ((int64_t(Source.OriginX) + left < std::numeric_limits<int>::min()) or
        (int64_t(Source.OriginY) + top < std::numeric_limits<int>::min())) return ERR::OutOfRange;
 
+   const auto pixel_bytes = filter_pixel_bytes(Source.Format);
    if (Estimate) {
-      *Estimate = (transformed or pad) ? size_t(width) * height * 4 : 0;
+      *Estimate = (transformed or pad) ? size_t(width) * height * pixel_bytes : 0;
       return ERR::Okay;
    }
 
    if (transformed or pad) {
       size_t bytes;
       int stride;
-      if (auto error = filter_surface_size(width, height, 4, bytes, stride); error != ERR::Okay) return error;
+      if (auto error = filter_surface_size(width, height, pixel_bytes, bytes, stride); error != ERR::Okay) return error;
       if (Crop) {
          if (Storage.size() < bytes) return ERR::AllocMemory;
       }
@@ -227,7 +229,7 @@ ERR prepare_normal_height(extVectorFilter *Filter, const filter_step &Producer, 
                const auto row = Source.row(filter_edge_index(y + top, tile.top, tile.bottom, Edge));
                for (int x = 0; x < width; ++x) {
                   const int sx = filter_edge_index(x + left, tile.left, tile.right, Edge);
-                  std::memcpy(dest + x * 4, row + sx * 4, 4);
+                  std::memcpy(dest + x * pixel_bytes, row + sx * pixel_bytes, pixel_bytes);
                }
                continue;
             }
@@ -236,16 +238,16 @@ ERR prepare_normal_height(extVectorFilter *Filter, const filter_step &Producer, 
                int64_t sx = x + left, sy = y + top;
                if (resolver.resolve(sx, sy, tile.left, tile.top, tile.right, tile.bottom) and
                    (sx >= tile.left) and (sx < tile.right) and (sy >= tile.top) and (sy < tile.bottom)) {
-                  std::memcpy(dest + x * 4, Source.row(int(sy)) + sx * 4, 4);
+                  std::memcpy(dest + x * pixel_bytes, Source.row(int(sy)) + sx * pixel_bytes, pixel_bytes);
                }
-               else std::memset(dest + x * 4, 0, 4);
+               else std::memset(dest + x * pixel_bytes, 0, pixel_bytes);
             }
          }
       });
       Source.Data = Storage.data();
       Source.Stride = stride;
    }
-   else Source.Data = Source.row(top) + left * 4;
+   else Source.Data = Source.row(top) + left * pixel_bytes;
 
    Source.OriginX += left;
    Source.OriginY += top;
@@ -256,12 +258,123 @@ ERR prepare_normal_height(extVectorFilter *Filter, const filter_step &Producer, 
 }
 
 //********************************************************************************************************************
+// Write straight linear colour to an 8-bit destination.  An internal bitmap shares the source origin.
+// RenderTo uses the page origin and can request linear bytes, premultiplied alpha or a smaller clip.
+
+void write_hdr_bitmap(const filter_surface_view &Source, objBitmap *Target, int OriginX, int OriginY)
+{
+   using filter_resample::detail::colour_byte;
+   using filter_resample::detail::colour_word;
+   const auto &format = *Target->ColourFormat;
+   const int r = format.RedPos >> 3, g = format.GreenPos >> 3, b = format.BluePos >> 3, a = format.AlphaPos >> 3;
+   const bool linear = Target->ColourSpace IS CS::LINEAR_RGB;
+   const bool alpha = (Target->Flags & BMF::ALPHA_CHANNEL) != BMF::NIL;
+   const bool premul = alpha and ((Target->Flags & BMF::PREMUL) != BMF::NIL);
+   const int left = std::max(0, Target->Clip.Left), top = std::max(0, Target->Clip.Top);
+   const int right = std::min(Target->Width, Target->Clip.Right);
+   const int bottom = std::min(Target->Height, Target->Clip.Bottom);
+   if ((right <= left) or (bottom <= top)) return;
+
+   const int64_t dx = int64_t(OriginX) - Source.OriginX, dy = int64_t(OriginY) - Source.OriginY;
+   const int start = int(std::clamp<int64_t>(Source.Valid.left - dx, left, right));
+   const int end = int(std::clamp<int64_t>(Source.Valid.right - dx, start, right));
+   auto encode = [&](float Value, int Coverage) {
+      const auto colour = finite_hdr(Value);
+      const int byte = linear ? colour_byte(colour) : glLinearRGB.invert16(colour_word(colour));
+      return uint8_t(premul ? (byte * Coverage + 127) / 255 : byte);
+   };
+   filter_rows(right - left, top, bottom, [&](int Start, int End) {
+      for (int y = Start; y < End; ++y) {
+         auto dst = Target->Data + std::ptrdiff_t(y) * Target->LineWidth;
+         if ((y + dy < Source.Valid.top) or (y + dy >= Source.Valid.bottom) or (start IS end)) {
+            std::memset(dst + left * 4, 0, (right - left) * 4);
+            continue;
+         }
+         std::memset(dst + left * 4, 0, (start - left) * 4);
+         std::memset(dst + end * 4, 0, (right - end) * 4);
+         const auto src = (const float *)Source.row(int(y + dy));
+         for (int x = start; x < end; ++x) {
+            const auto pixel = src + (x + dx) * 4;
+            auto out = dst + x * 4;
+            const auto coverage = colour_byte(finite_hdr(pixel[3]));
+            out[a] = alpha ? coverage : 0;
+            out[r] = coverage ? encode(pixel[0], coverage) : 0;
+            out[g] = coverage ? encode(pixel[1], coverage) : 0;
+            out[b] = coverage ? encode(pixel[2], coverage) : 0;
+         }
+      }
+   });
+}
+
+//********************************************************************************************************************
+// Convert between the two straight-alpha inter-step formats.  Decoding uses the source grid.  Encoding
+// uses the active grid, after any scaling, so filtering never averages clipped or quantised highlights.
+
+ERR convert_filter_colour(extVectorFilter *Filter, const filter_surface_view &Source,
+   filter_surface *&Surface, filter_surface_view &Output)
+{
+   using enum filter_surface_format;
+   auto &render = *Filter->Render;
+   if ((not Source.Data) or (Source.Alpha != filter_alpha::STRAIGHT) or Source.NormalMap) return ERR::InvalidState;
+   const auto &clip = Source.Valid;
+   filter_surface *surface = nullptr;
+   auto release = kt::Defer([&]() { release_filter_surface(Filter, surface); });
+   if ((Source.Format IS RGBA8) and Source.Bitmap and (Source.Encoding IS CS::SRGB)) {
+      size_t bytes;
+      int stride;
+      if (auto error = filter_surface_size(Source.Width, Source.Height, filter_pixel_bytes(RGBA_F32), bytes, stride);
+          error != ERR::Okay) return error;
+      if (auto error = acquire_filter_surface(Filter, bytes, surface, filter_surface_storage::NUMERICAL);
+          error != ERR::Okay) return error;
+
+      const auto &format = *Source.Bitmap->ColourFormat;
+      const int r = format.RedPos >> 3, g = format.GreenPos >> 3, b = format.BluePos >> 3, a = format.AlphaPos >> 3;
+      const auto &linear = filter_linear_lut();
+      if (clip.as_array() != TClipRectangle<int>(0, 0, Source.Width, Source.Height).as_array()) {
+         std::memset(surface->Data.get(), 0, bytes);
+      }
+      filter_rows(clip.width(), clip.top, clip.bottom, [&](int Start, int End) {
+         for (int y = Start; y < End; ++y) {
+            const auto src = Source.row(y);
+            auto dst = (float *)(surface->Data.get() + std::ptrdiff_t(y) * stride);
+            for (int x = clip.left; x < clip.right; ++x) {
+               const auto pixel = src + x * 4;
+               write_hdr_pixel(dst + x * 4, linear[pixel[r]], linear[pixel[g]], linear[pixel[b]], pixel[a] / 255.0f);
+            }
+         }
+      });
+      Output = Source;
+      Output.Format = RGBA_F32;
+      Output.Encoding = CS::LINEAR_RGB;
+      Output.Bitmap = nullptr;
+      Output.Data = surface->Data.get();
+      Output.Stride = stride;
+   }
+   else if ((Source.Format IS RGBA_F32) and (Source.Encoding IS CS::LINEAR_RGB)) {
+      if ((Source.Width != render.VectorClip.width()) or (Source.Height != render.VectorClip.height())) {
+         return ERR::InvalidState;
+      }
+      objBitmap *bitmap;
+      if (auto error = acquire_filter_bitmap(Filter, surface, bitmap, "dummy_fx_bitmap", false);
+          error != ERR::Okay) return error;
+      if ((Filter->GraphRevision != render.Revision) or Filter->collecting()) return ERR::InvalidState;
+      write_hdr_bitmap(Source, bitmap, Source.OriginX, Source.OriginY);
+      bitmap->Clip = { clip.left, clip.top, clip.right, clip.bottom };
+      Output = filter_view(render, bitmap);
+   }
+   else return ERR::NoSupport;
+
+   Surface = std::exchange(surface, nullptr);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Resolves an input binding to a surface view.  References return the producer's result, and standard sources are
 // populated lazily and shared by their readers until their last planned use.  Returns ERR::Continue for an unset
 // optional input.
 
 ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter_surface_view &Output,
-   filter_pending_inputs *Pending)
+   filter_pending_inputs *Pending, bool MapSampler)
 {
    kt::Log log(__FUNCTION__);
    Output = {};
@@ -288,17 +401,39 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
    }
 
    auto &render = *filter->Render;
-   if (not render.Plan.Scaled) return ERR::Okay;
+   using enum filter_surface_format;
    const auto &clip = render.VectorClip;
-   if ((Output.Scale IS step->Scale) and (Output.OriginX IS clip.left) and (Output.OriginY IS clip.top) and
-       (Output.Width IS clip.width()) and (Output.Height IS clip.height())) return ERR::Okay;
+   const bool scale = render.Plan.Scaled and ((Output.Scale != render.Scale) or (Output.OriginX != clip.left) or
+      (Output.OriginY != clip.top) or (Output.Width != clip.width()) or (Output.Height != clip.height()));
+   auto format = Output.Format;
+   const bool lighting = Effect->classID() IS CLASSID::LIGHTINGFX;
+   const bool normal = lighting and (Input.Role IS filter_input_role::NAMED);
+   // A normal map stays byte data at a normal binding.  A colour operation can use its displayed image.
+   if ((not MapSampler) and (not normal) and (step->Format IS RGBA_F32)) Output.NormalMap = false;
+   if (is_colour_format(format) and (not MapSampler) and (not Output.NormalMap)) {
+      const auto &op = step->Operation;
+      // Display transforms decode byte inputs inline, except when a grid change needs linear resampling.
+      if (op.ExplicitColourFormat) {
+         if (scale) format = RGBA_F32;
+      }
+      else if ((filter->Precision IS VFP::HDR) or (format IS RGBA_F32)) {
+         // Math can extract channels from HDR operands for any output.  Named lighting inputs here are normals.
+         const bool hdr = (step->Format IS RGBA_F32) or (Effect->classID() IS CLASSID::MATHFX) or
+            ((Effect->classID() IS CLASSID::CHANNELFX) and (step->Format IS SCALAR_F32));
+         format = (op.SupportsHDR and hdr and (not normal)) ? RGBA_F32 : RGBA8;
+      }
+   }
+   const bool convert = format != Output.Format;
+   if ((not scale) and (not convert)) return ERR::Okay;
 
-   const auto colour_space = effect_colour_space(Effect);
-   const auto method = filter_input_scale_method(render.Plan, *step, Input);
+   const bool linear = (format IS RGBA_F32) or (Output.Format IS RGBA_F32);
+   const bool linear_lighting = lighting and (step->Format IS RGBA_F32);
+   const auto colour_space = (linear or linear_lighting) ? VCS::LINEAR_RGB : effect_colour_space(Effect);
+   const auto method = scale ? filter_input_scale_method(render.Plan, *step, Input) : VSM::AUTO;
 
    auto defer = [&](size_t PaddingBytes) {
       Pending->push_back({ &Input, Output, &Output, method, PaddingBytes });
-      Output.Bitmap = (Output.Format IS filter_surface_format::RGBA8) ? Effect->Target : nullptr;
+      if (Output.Bitmap and Effect->Target) Output.Bitmap = Effect->Target;
       Output.Data = nullptr;
       Output.Width = clip.width();
       Output.Height = clip.height();
@@ -312,10 +447,10 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
 
    // The private normal terminal is the final reader.  Its edge extension is specific to this input.
 
-   if ((Effect IS render.Plan.Terminal.get()) and step->Operation.NormalMap) {
+   if (scale and (Effect IS render.Plan.Terminal.get()) and step->Operation.NormalMap) {
       auto source = Output;
       filter_surface *padding = nullptr, *surface = nullptr;
-      if (Pending) {
+      if (Pending and (not convert)) {
          size_t bytes = 0;
          auto error = prepare_normal_height(filter, *Input.Producer, method, Input.Contract.Edge, source, padding,
             &bytes);
@@ -326,6 +461,12 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
           error != ERR::Okay) return error;
       if (auto error = adapt_filter_surface(filter, source, method, colour_space, surface, Output);
           error != ERR::Okay) return error;
+      if (convert) {
+         auto scaled = std::exchange(surface, nullptr);
+         auto free_scaled = kt::Defer([&]() { release_filter_surface(filter, scaled); });
+         const auto hdr = Output;
+         if (auto error = convert_filter_colour(filter, hdr, surface, Output); error != ERR::Okay) return error;
+      }
       surface->Next = render.WorkingSurfaces;
       render.WorkingSurfaces = surface;
       return ERR::Okay;
@@ -333,25 +474,42 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
 
    auto &adapted = render.AdaptedInputs;
    for (const auto &entry : adapted) {
-      if ((entry.Data IS Output.Data) and (entry.Format IS Output.Format) and (entry.ColourSpace IS colour_space) and
-          (entry.Method IS method) and (entry.TargetScale IS step->Scale) and
+      if ((entry.Data IS Output.Data) and (entry.Format IS Output.Format) and (entry.View.Format IS format) and
+          (entry.ColourSpace IS colour_space) and (entry.Method IS method) and (entry.TargetScale IS render.Scale) and
           (entry.TargetClip.as_array() IS clip.as_array())) {
          Output = entry.View;
          return ERR::Okay;
       }
    }
 
-   if (Pending) return defer(0);
+   // Deferred lighting tiles expect a bitmap or a scalar field.  Resolve float colour on the active grid.
+   if (Pending and (not linear)) return defer(0);
    const auto source = Output;
-   filter_surface *surface;
-   if (auto error = adapt_filter_surface(filter, source, method, colour_space, surface, Output); error != ERR::Okay) {
-      return error;
+   filter_surface *surface = nullptr, *intermediate = nullptr;
+   auto release = kt::Defer([&]() { release_filter_surface(filter, intermediate); });
+   if (scale and convert) {
+      filter_surface_view hdr;
+      if (format IS RGBA_F32) {
+         if (auto error = convert_filter_colour(filter, source, intermediate, hdr); error != ERR::Okay) return error;
+         if (auto error = adapt_filter_surface(filter, hdr, method, colour_space, surface, Output);
+             error != ERR::Okay) return error;
+      }
+      else {
+         if (auto error = adapt_filter_surface(filter, source, method, colour_space, intermediate, hdr);
+             error != ERR::Okay) return error;
+         if (auto error = convert_filter_colour(filter, hdr, surface, Output); error != ERR::Okay) return error;
+      }
    }
+   else if (convert) {
+      if (auto error = convert_filter_colour(filter, source, surface, Output); error != ERR::Okay) return error;
+   }
+   else if (auto error = adapt_filter_surface(filter, source, method, colour_space, surface, Output);
+            error != ERR::Okay) return error;
 
    const size_t remaining = Input.Producer ? Input.Producer->Consumers :
       render.Plan.standard_source(Input.Source).Consumers;
    if (remaining > 1) {
-      adapted.push_back({ source.Data, source.Format, colour_space, method, step->Scale, clip, surface, Output });
+      adapted.push_back({ source.Data, source.Format, colour_space, method, render.Scale, clip, surface, Output });
    }
    else {
       surface->Next = render.WorkingSurfaces;
@@ -411,7 +569,7 @@ const filter_input * planned_named_input(const extFilterEffect *Effect, std::str
 // contract's fallback value.
 
 ERR get_filter_map(extFilterEffect *Effect, std::string_view Name, filter_map_view &Output,
-   filter_pending_inputs *Pending)
+   filter_pending_inputs *Pending, bool MapSampler)
 {
    Output = {};
    const auto input = planned_named_input(Effect, Name);
@@ -423,7 +581,7 @@ ERR get_filter_map(extFilterEffect *Effect, std::string_view Name, filter_map_vi
 
    Output.Contract = input->Contract;
    if (input->Source IS VSF::NONE) return ERR::Okay;
-   return read_filter_input(Effect, *input, Output.Source, Pending);
+   return read_filter_input(Effect, *input, Output.Source, Pending, MapSampler);
 }
 
 //********************************************************************************************************************
@@ -485,7 +643,8 @@ static ERR bind_param_map(extFilterEffect *Effect, const filter_input &Input, fi
 {
    const auto input = &Input;
    Output.Map.Contract = input->Contract;
-   if (auto error = read_filter_input(Effect, *input, Output.Map.Source, Pending); error != ERR::Okay) return error;
+   if (auto error = read_filter_input(Effect, *input, Output.Map.Source, Pending, true);
+       error != ERR::Okay) return error;
 
    const auto &render = *Effect->Filter->Render;
    if (Pending and (not Output.Map.Source.Data)) Pending->back().Parameter = &Output.Map;
@@ -566,8 +725,7 @@ ERR prepare_curve_sampler(extFilterEffect *Effect, uint16_t CurveSlotID, filter_
 }
 
 //********************************************************************************************************************
-// Reads a named image input.  Image inputs are always satisfied by an RGBA8 producer, so NoSupport is returned if
-// the planned input does not resolve to a bitmap.
+// Reads a named image input as a bitmap.  NoSupport means the planned input did not resolve to a bitmap.
 
 ERR get_named_filter_bitmap(extFilterEffect *Effect, std::string_view Name,
    filter_surface_view &Output)

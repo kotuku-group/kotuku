@@ -13,7 +13,9 @@ is an approximation of the normalized convolution `G(x,y) = H(x)I(y)` where `H(x
 and `I(y) = exp(-y2/ (2t2)) / sqrt(2* pi*t2)` with 's' being the standard deviation in the x direction and 't' being
 the standard deviation in the y direction, as specified by #SX and #SY.
 
-If both #SX and #SY are zero, the effect copies its input.
+If both #SX and #SY are zero, the effect copies its input.  With @VectorFilter.Precision set to `HDR`, image
+blurs use a separable Gaussian in linear light.  Each axis extends to three standard deviations, up to 254 pixels.
+The blur weights colour by alpha and returns straight colour, preserving highlights above one.
 
 The blur is not restricted to whole pixels.  It changes continuously with the standard deviation and the display
 scale, so a blur that covers less than a pixel still softens the input.
@@ -120,7 +122,7 @@ class extBlurFX : public extFilterEffect {
       RY = SY * unit_y * 2 * scale;
    }
 
-   filter_sampling sampling() const {
+   filter_sampling sampling(bool HDR) const {
       double x, y;
       radii(x, y);
       const bool mapped = has_param_maps(this);
@@ -136,9 +138,14 @@ class extBlurFX : public extFilterEffect {
          y = max_radius(BLUR_PARAM_SY, y, scale_y);
       }
       if ((not std::isfinite(x)) or (not std::isfinite(y))) return { filter_access::BOUNDED, x, y };
+      if (HDR) {
+         // The stored radii are twice sigma.  A Gaussian needs three sigma on either side.
+         x *= 1.5;
+         y *= 1.5;
+      }
       if (EdgeMode != FEM::TRANSPARENT) {
          const auto active = [&](double Radius) {
-            return (OutputMode IS FOM::HEIGHT) ? Radius > 0 : Radius >= MIN_BLUR_RADIUS;
+            return (HDR or (OutputMode IS FOM::HEIGHT)) ? Radius > 0 : Radius >= MIN_BLUR_RADIUS;
          };
          return { filter_access::FULL_INPUT, active(x) ? filter_sampling::UNBOUNDED : 0,
             active(y) ? filter_sampling::UNBOUNDED : 0, mapped };
@@ -802,6 +809,127 @@ static ERR draw_mapped_blur(extBlurFX *Self, const filter_surface_view &Source, 
 }
 
 //********************************************************************************************************************
+// A normalised Gaussian half-kernel.  Transparent taps retain their weight so energy can spread into empty space.
+
+struct hdr_gaussian {
+   using pixel = std::array<double, 4>;
+   double Weight[MAX_BLUR_RADIUS + 1];
+   int Reach;
+
+   static int reach(double Radius) {
+      return int(std::ceil(std::clamp(1.5 * Radius, 0.0, double(MAX_BLUR_RADIUS))));
+   }
+
+   explicit hdr_gaussian(double Radius) : Reach(reach(Radius)) {
+      Weight[0] = 1;
+      double sum = 1;
+      for (int i=1; i <= Reach; ++i) {
+         const double distance = 2.0 * i / Radius;
+         Weight[i] = std::exp(-0.5 * distance * distance);
+         sum += 2 * Weight[i];
+      }
+      for (int i=0; i <= Reach; ++i) Weight[i] /= sum;
+   }
+
+   template<class Read>
+   pixel apply(int Centre, const blur_edge &Edge, Read Sample) const {
+      if (not Reach) return Sample(Centre);
+      pixel result = {};
+      for (int i=-Reach; i <= Reach; ++i) {
+         const int index = Edge.address(int64_t(Centre) + i);
+         if (index < 0) continue;
+         const auto p = Sample(index);
+         const double w = Weight[std::abs(i)];
+         for (int c=0; c < 4; ++c) result[c] += p[c] * w;
+      }
+      return result;
+   }
+};
+
+static ERR draw_hdr_blur(extBlurFX *Self, const filter_surface_view &Source, const filter_step *Producer,
+   double RX, double RY, const blur_maps *Maps = nullptr)
+{
+   if (Source.Format != filter_surface_format::RGBA_F32) return ERR::NoSupport;
+   filter_surface_view target;
+   float *dest;
+   if (auto error = get_hdr_target(Self, target, dest); error != ERR::Okay) return error;
+   const auto region = filter_input_region(Self, Source, Producer, Self->EdgeMode);
+   const auto &clip = target.Valid;
+   if ((not region.valid()) or (not clip.valid())) return ERR::Okay;
+   const blur_edge ex = { region.left, region.right, Self->EdgeMode };
+   const blur_edge ey = { region.top, region.bottom, Self->EdgeMode };
+   const int dx = target.OriginX - Source.OriginX, dy = target.OriginY - Source.OriginY;
+   using pixel = hdr_gaussian::pixel;
+   auto row = [&](int X, int Y, const hdr_gaussian &Kernel) -> pixel {
+      if ((Y < region.top) or (Y >= region.bottom)) return {};
+      return Kernel.apply(X, ex, [&](int Index) -> pixel {
+         if ((Index < region.left) or (Index >= region.right)) return {};
+         const auto p = (const float *)Source.row(Y) + 4 * Index;
+         const double a = p[3];
+         return { p[0] * a, p[1] * a, p[2] * a, a };
+      });
+   };
+   auto store = [&](int X, int Y, const pixel &P) {
+      auto out = dest + Y * (target.Stride / sizeof(float)) + X * 4;
+      const double scale = P[3] > 0 ? 1.0 / P[3] : 0;
+      write_hdr_pixel(out, float(P[0] * scale), float(P[1] * scale), float(P[2] * scale), float(P[3]));
+   };
+
+   if (Maps) {
+      // Both kernels belong to the destination pixel.  Its neighbours may use different radii.
+      auto taps = [](const filter_param_sampler &Map) {
+         const double radius = Map.Bound ? std::max({ Map.Min, Map.Max, Map.Constant }) : Map.Constant;
+         return 2 * hdr_gaussian::reach(radius) + 1;
+      };
+      const size_t work = taps(Maps->X) * taps(Maps->Y);
+      if (size_t(clip.width()) * clip.height() > BLUR_MAX_MAPPED_WORK / work) return ERR::OutOfRange;
+      filter_rows(clip.width(), clip.top, clip.bottom, [&](int Start, int End) {
+         for (int y=Start; y < End; ++y) {
+            for (int x=clip.left; x < clip.right; ++x) {
+               const int sx = target.OriginX + x, sy = target.OriginY + y;
+               const hdr_gaussian kx(Maps->X.sample_pixel(sx, sy)), ky(Maps->Y.sample_pixel(sx, sy));
+               store(x, y, ky.apply(y + dy, ey, [&](int Y) { return row(x + dx, Y, kx); }));
+            }
+         }
+      }, work);
+      return ERR::Okay;
+   }
+
+   // Keep just one column of horizontal results per worker, including rows revisited by wrapped edges.
+   const hdr_gaussian kx(RX), ky(RY);
+   const int workers = filter_row_workers(clip.height(), clip.width(), 1 + kx.Reach + ky.Reach);
+   const bool two_pass = kx.Reach and ky.Reach;
+   float *scratch = nullptr;
+   if (two_pass) {
+      const size_t count = size_t(workers) * region.height() * 4;
+      if (auto error = get_filter_scratch(Self, count, scratch); error != ERR::Okay) return error;
+   }
+   filter_rows_limited(clip.height(), 0, workers, [&](int Start, int End) {
+      for (int i=Start; i < End; ++i) {
+         const int left = clip.left + i * clip.width() / workers;
+         const int right = clip.left + (i + 1) * clip.width() / workers;
+         auto column = scratch ? scratch + i * region.height() * 4 : nullptr;
+         for (int x=left; x < right; ++x) {
+            if (column) {
+               for (int y=region.top; y < region.bottom; ++y) {
+                  const auto p = row(x + dx, y, kx);
+                  std::copy(p.begin(), p.end(), column + 4 * (y - region.top));
+               }
+            }
+            for (int y=clip.top; y < clip.bottom; ++y) {
+               store(x, y, ky.apply(y + dy, ey, [&](int Y) -> pixel {
+                  if (not column) return row(x + dx, Y, kx);
+                  const auto p = column + 4 * (Y - region.top);
+                  return { p[0], p[1], p[2], p[3] };
+               }));
+            }
+         }
+      }
+   }, workers);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // This is the stack blur algorithm originally implemented in AGG.  It is intended to produce a near identical output
 // to that of a standard gaussian blur algorithm.
 //
@@ -825,8 +953,12 @@ static ERR BLURFX_Draw(extBlurFX *Self, struct acDraw *Args)
           error != ERR::Okay) return error;
       if (auto error = prepare_param_sampler(Self, BLUR_PARAM_SY, ry, maps.Y, 1.0, scale_y);
           error != ERR::Okay) return error;
+      if (maps.variable() and (step->Format IS filter_surface_format::RGBA_F32)) {
+         return draw_hdr_blur(Self, source, producer, rx, ry, &maps);
+      }
       if (maps.variable()) return draw_mapped_blur(Self, source, producer, step->Format, maps);
    }
+   if (step->Format IS filter_surface_format::RGBA_F32) return draw_hdr_blur(Self, source, producer, rx, ry);
    if (step->Format != filter_surface_format::RGBA8) return draw_numeric_blur(Self, source, producer, rx, ry);
 
    auto outBmp = Self->Target;
@@ -1042,13 +1174,16 @@ ERR init_blurfx(OBJECTPTR &Class)
 filter_operation describe_blurfx(const extFilterEffect *Effect)
 {
    using enum filter_inputs;
-   auto sampling = [](const filter_step &Step) { return ((const extBlurFX *)Step.Effect)->sampling(); };
+   auto sampling = [](const filter_step &Step) {
+      return ((const extBlurFX *)Step.Effect)->sampling(Step.Format IS filter_surface_format::RGBA_F32);
+   };
    if (((const extBlurFX *)Effect)->OutputMode IS FOM::HEIGHT) {
       return { SINGLE, sampling, filter_input_kind::SCALAR_MAP, filter_surface_format::SCALAR_F32 };
    }
    return {
       .Inputs = SINGLE,
       .Sampling = sampling,
+      .SupportsHDR = true,
       .InputFormat = ((const extBlurFX *)Effect)->OutputMode IS FOM::NATIVE
    };
 }

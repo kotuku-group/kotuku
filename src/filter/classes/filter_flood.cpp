@@ -37,7 +37,26 @@ Draw: Render the effect to the target bitmap.
 
 static ERR FLOODFX_Draw(extFloodFX *Self, struct acDraw *Args)
 {
-   if (not active_filter_step(Self)) return ERR::InvalidState;
+   const auto step = active_filter_step(Self);
+   if (not step) return ERR::InvalidState;
+   if (step->Format IS filter_surface_format::RGBA_F32) {
+      filter_surface_view target;
+      float *data;
+      if (auto error = get_hdr_target(Self, target, data); error != ERR::Okay) return error;
+      const auto &c = Self->Colour;
+      const bool extended = (std::min({ c.Red, c.Green, c.Blue }) < 0) or (std::max({ c.Red, c.Green, c.Blue }) > 1);
+      auto linear = [extended](float Value) { return extended ? Value : float(filter_srgb_to_linear(Value)); };
+      float pixel[4];
+      write_hdr_pixel(pixel, linear(c.Red), linear(c.Green), linear(c.Blue), float(c.Alpha * Self->Opacity));
+      const auto &clip = target.Valid;
+      filter_rows(clip.width(), clip.top, clip.bottom, [&](int Start, int End) {
+         for (int y=Start; y < End; ++y) {
+            auto out = data + y * (target.Stride / sizeof(float));
+            for (int x=clip.left; x < clip.right; ++x) std::copy_n(pixel, 4, out + 4 * x);
+         }
+      });
+      return ERR::Okay;
+   }
    const auto &render = *Self->Filter->Render;
 
    // Draw to destination.  No anti-aliasing is applied and the alpha channel remains constant.
@@ -71,7 +90,8 @@ static ERR FLOODFX_Draw(extFloodFX *Self, struct acDraw *Args)
 -FIELD-
 Colour: The colour of the fill in RGB float format.
 
-This field defines the colour of the flood fill in floating-point RGBA format, in a range of 0 - 1.0 per component.
+Ordinary fills use sRGB components from zero to one.  With @VectorFilter.Precision set to `HDR`, an RGB triplet
+with any component outside that range supplies linear radiance directly.  Alpha remains in the range zero to one.
 The default is opaque black, matching the initial value of the SVG `flood-color` property.
 
 The colour is complemented by the #Opacity field.

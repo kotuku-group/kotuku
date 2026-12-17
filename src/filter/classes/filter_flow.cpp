@@ -2173,7 +2173,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    if (external) {
       field.Map = &field_map;
       field.Angle = Self->FieldMode IS FLD::INPUT_ANGLE;
-      field.Encoded = field_map.Source.Format IS filter_surface_format::RGBA8;
+      field.Encoded = is_colour_format(field_map.Source.Format);
       field.ToScene = to_scene;
    }
    else field.Builtin = &sampler;

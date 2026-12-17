@@ -1,0 +1,55 @@
+-- Opt-in trace workload. Use --log-trace and count=N to repeat cold graphs. The SDR case also runs on the
+-- pre-HDR module, so it deliberately avoids references to new constants.
+
+   include 'vector', 'filter'
+   module display as mGfx
+
+function renderBloom(Width:num, Height:num, HDR:bool)
+   local scene <close> = obj.new('VectorScene', { pageWidth=Width, pageHeight=Height, compliance=VSC_NONE })
+   local filter <close> = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=Width, height=Height, colourSpace=VCS_LINEAR_RGB })
+   if HDR then filter.precision = 'HDR' end
+   local env = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_IMAGE, valueA={HDR ? 4 : 0.08}, valueB={0} })
+   local bump = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_SCALAR, valueA={1}, valueB={0} })
+   local paint = filter.new('FloodFX', { colour=HDR ? 'white' : '#5087ac' })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, input=bump, mix=paint, matcapEffect=env,
+      constant=HDR ? 0 : 0.7, specularConstant=HDR ? 2 : 0.03, features=0, reflectivity=1, scale=1,
+      aoRadius=4, aoStrength=1 })
+   check light.mtSetDistantLight(0, 90)
+   local halo = filter.new('BlurFX', { input=light, sx=2, sy=2 })
+   local sum = filter.new('CompositeFX', { operator=OP_PLUS, input=halo, mix=light })
+   if HDR then filter.new('ToneMapFX', { input=sum, operator='Clamp', exposure=-4 }) end
+   local bitmap <close> = obj.new('Bitmap', { width=Width, height=Height, flags=BMF_ALPHA_CHANNEL, bitsPerPixel=32,
+      bkgd='0,0,0,0', blendMode=BLM_NONE })
+   check filter.mtRenderTo(bitmap, nil)
+   local p = mGfx.ReadRGBPixel(bitmap, Width / 2, Height / 2)
+   if HDR then
+      -- Direct light 2 and reflection 4 give 6. Adding the blurred image and exposing at -4 EV gives 12/16.
+      assert(math.abs(p.red - 225) <= 1 and p.green is p.red and p.blue is p.red and p.alpha is 255,
+         f'Expected centre grey 225, got {p.red}, {p.green}, {p.blue}, {p.alpha}')
+   else
+      assert(p.red > 0 and p.red < p.green and p.green < p.blue and p.blue < 255 and p.alpha is 255,
+         f'Expected an unclipped blue surface, got {p.red}, {p.green}, {p.blue}, {p.alpha}')
+   end
+   assert(mGfx.ReadRGBPixel(bitmap, Width - 1, Height - 1).alpha is 255, 'The last tile must reach the bottom edge')
+   print(f'Bloom {Width}x{Height} CRC32 {mSys.GenCRC32(0, bitmap.data, bitmap.size)}')
+end
+
+function repeatBloom(HDR:bool)
+   for i in {0 to tonumber(arg('count') ?? '1')} do
+      renderBloom(512, 512, HDR)
+      renderBloom(1024, 768, HDR)
+   end
+end
+
+@Test function SDRBloomTrace()
+   repeatBloom(false)
+end
+
+@Test function HDRBloomTrace()
+   repeatBloom(true)
+end
+
+@Test function HDRBloomTiles()
+   renderBloom(2560, 1440, true)
+end

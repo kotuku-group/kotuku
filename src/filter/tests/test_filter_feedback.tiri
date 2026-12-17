@@ -823,3 +823,28 @@ end
    assert(rgba(bitmap, 5, 1) is '255,0,0,255', 'The cached scene result must compose correctly')
    expectFrame(feedback, 1)
 end
+
+@Test function HDRResizeAndCapture()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   filter.precision = VFP_HDR
+   local stripe = filter.new('MathFX', { sourceType=VSF_NONE, x=0, width=1, valueA={4, -1, 0.5, 1},
+      valueB={0}, outputMode=FOM_IMAGE })
+   local feedback = filter.new('FeedbackFX', { input=stripe, resizeMode=FBR_RESAMPLE })
+   local small = evaluate(filter, 2, 2, 4)
+   assert(small[0] is 4 and small[4] is 0, 'Seed only the first column with HDR colour')
+   feedback.decay = 0.5
+   local large = evaluate(filter, 4, 2, 4)
+   assert(large[4] is 4 and large[5] is -1 and large[7] is 0.375 and large[8] is 4 and large[11] is 0.125,
+      'Resize and decay change alpha without darkening the retained colour')
+   assert(large[12] is 0 and large[15] is 0, 'Transparent feedback pixels have zero RGB')
+
+   local mapped = filter.new('ToneMapFX', { input=stripe, operator=TMO_CLAMP, exposure=-3 })
+   feedback.feedbackSource = mapped
+   check feedback.acMoveToFront()
+   feedback.decay = 1
+   evaluate(filter, 4, 2, 4)
+   local converted = evaluate(filter, 4, 2, 4)
+   assert(math.abs(converted[0] - 0.502886) < 0.00001 and converted[3] is 1,
+      'A retained byte image decodes to linear colour before it enters an HDR frame')
+end

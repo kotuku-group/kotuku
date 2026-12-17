@@ -3,10 +3,14 @@
 -CLASS-
 GradientMapFX: Maps scalar fields or RGBA image channels through a colour ramp.
 
-GradientMapFX maps an upstream scalar field (`SCALAR_F32`) or a selected channel or luminance of an RGBA8 image
+GradientMapFX maps an upstream scalar field (`SCALAR_F32`) or a selected channel or luminance of a colour image
 through a colour ramp supplied by explicit #Stops, a named #ColourMap, or the horizontal centre row of an upstream
-RGBA8 #Gradient filter effect, producing an RGBA8 image.  When no ramp source is active, a default black-to-white
+colour #Gradient filter effect, producing a colour image.  When no ramp source is active, a default black-to-white
 ramp from `(0, 0, 0, 1)` to `(1, 1, 1, 1)` is used.
+
+An HDR filter reads input and ramp images in linear light.  Interpolated strips and bands weight RGB by
+alpha without clipping radiance to one.  With default interpolation, stops with any RGB component outside
+the range zero to one supply linear RGB directly, as in @FloodFX.
 
 For RGBA8 inputs, #Channel selects whether linear Rec. 709 luminance (`LUMINANCE`, the default), a colour channel
 (`RED`, `GREEN`, `BLUE`), or the `ALPHA` channel supplies the scalar input value.  For `SCALAR_F32` inputs, #Channel
@@ -21,8 +25,8 @@ An optional #Profile remaps the resulting position before the ramp is sampled.
 The ramp itself is shaped as it is by @Gradient: #Gamma remaps the ramp position, #Easing shapes the transition
 between each pair of stops, and #Resolution reduces the ramp to bands of averaged colour.
 
-Ramps are evaluated in floating point within the effect's working colour space (`SRGB` or `LINEAR_RGB`), quantising
-to RGBA8 only when writing output pixels.  When #Stops is active, #Interpolation can select perceptual CSS Color 4
+Ramps use floating point in the working colour space (`SRGB` or `LINEAR_RGB`).  Only SDR output is quantised
+to RGBA8.  When #Stops is active, #Interpolation can select perceptual CSS Color 4
 `OKLAB` or `OKLCH` interpolation (with #HueMethod controlling the `OKLCH` hue arc), or `PIGMENT` mixing, taking
 precedence over the working colour space for stop interpolation.  #AlphaMode selects how the input alpha or coverage
 combines with the sampled ramp alpha (`MULTIPLY`, `INPUT` or `RAMP`).
@@ -219,22 +223,18 @@ static ERR prepare_gradient_strip(extGradientMapFX *Self, bool LinearRGB, std::v
 {
    Row.clear();
 
-   filter_surface_view raw_grad;
-   if (auto error = get_named_filter_bitmap(Self, Self->GradientInput.Name, raw_grad); error != ERR::Okay) {
-      return error;
-   }
-   if ((not raw_grad.Bitmap) or (raw_grad.Bitmap->BytesPerPixel != 4)) return ERR::InvalidState;
-
-   filter_surface_view grad_view;
-   if (auto error = working_input(Self, raw_grad, raw_grad.Encoding, filter_alpha::STRAIGHT, grad_view);
-       error != ERR::Okay) {
-      return error;
-   }
-   grad_view.Valid.shrinking(raw_grad.Valid);
-   if ((not grad_view.Bitmap) or (grad_view.Bitmap->BytesPerPixel != 4)) return ERR::InvalidState;
-
    const auto input = planned_named_input(Self, Self->GradientInput.Name);
    if ((not input) or (not input->Producer)) return ERR::InvalidState;
+   filter_surface_view raw_grad, grad_view;
+   if (auto error = read_filter_input(Self, *input, raw_grad); error != ERR::Okay) return error;
+   if (raw_grad.Format IS filter_surface_format::RGBA_F32) grad_view = raw_grad;
+   else {
+      if ((not raw_grad.Bitmap) or (raw_grad.Bitmap->BytesPerPixel != 4)) return ERR::InvalidState;
+      if (auto error = working_input(Self, raw_grad, raw_grad.Encoding, filter_alpha::STRAIGHT, grad_view);
+          error != ERR::Okay) return error;
+      grad_view.Valid.shrinking(raw_grad.Valid);
+      if ((not grad_view.Bitmap) or (grad_view.Bitmap->BytesPerPixel != 4)) return ERR::InvalidState;
+   }
 
    auto bounds = input->Producer->Subregion;
    if ((not bounds.valid()) or (not transform_filter_region(bounds, Self->Filter->Render->Transform))) {
@@ -251,6 +251,19 @@ static ERR prepare_gradient_strip(extGradientMapFX *Self, bool LinearRGB, std::v
       clamp_y(std::ceil(bounds.bottom))
    };
    if (not frame.valid()) return ERR::Okay;
+
+   if (grad_view.Format IS filter_surface_format::RGBA_F32) {
+      const filter_float_sampler sampler { grad_view.Data, grad_view.Stride, 4, frame.left, frame.top,
+         frame.right, frame.bottom };
+      const double sy = 0.5 * (frame.top + frame.bottom - 1);
+      Row.reserve(frame.width());
+      for (int x=frame.left; x < frame.right; ++x) {
+         float rgba[4];
+         sampler.sample<filter_interpolation::BILINEAR>(rgba, x, sy);
+         Row.push_back({ rgba[0], rgba[1], rgba[2], rgba[3] });
+      }
+      return ERR::Okay;
+   }
 
    const auto fmt = grad_view.Bitmap->ColourFormat;
    const uint8_t gR = fmt->RedPos >> 3;
@@ -308,6 +321,7 @@ struct gradientmap_ramp {
 
    source_kind Kind = source_kind::DEFAULT;
    bool LinearOutput = false;
+   bool HDR = false;
    GEZ Easing = GEZ::LINEAR;
    double Gamma = 1.0;
    std::vector<gradientmap_stop> Stops;
@@ -319,6 +333,7 @@ struct gradientmap_ramp {
 
    ERR prepare(extGradientMapFX *Self, bool LinearRGB) {
       LinearOutput = false;
+      HDR = active_filter_step(Self)->Format IS filter_surface_format::RGBA_F32;
       Easing = Self->Easing;
       Gamma = Self->Gamma;
       Bands.clear();
@@ -390,14 +405,15 @@ struct gradientmap_ramp {
 
          Kind = source_kind::STOPS;
          for (const auto &stop : Self->Stops) {
-            const double r = LinearRGB ?
-               filter_srgb_to_linear(stop.RGB.Red) : std::clamp(double(stop.RGB.Red), 0.0, 1.0);
-            const double g = LinearRGB ?
-               filter_srgb_to_linear(stop.RGB.Green) : std::clamp(double(stop.RGB.Green), 0.0, 1.0);
-            const double b = LinearRGB ?
-               filter_srgb_to_linear(stop.RGB.Blue) : std::clamp(double(stop.RGB.Blue), 0.0, 1.0);
-            const double a = std::clamp(double(stop.RGB.Alpha), 0.0, 1.0);
-            Stops.push_back({ stop.Offset, { r, g, b, a } });
+            const auto &c = stop.RGB;
+            const bool extended = HDR and ((std::min({ c.Red, c.Green, c.Blue }) < 0) or
+               (std::max({ c.Red, c.Green, c.Blue }) > 1));
+            auto decode = [extended, LinearRGB](double Value) {
+               if (extended) return Value;
+               return LinearRGB ? filter_srgb_to_linear(Value) : std::clamp(Value, 0.0, 1.0);
+            };
+            const double a = std::clamp(double(c.Alpha), 0.0, 1.0);
+            Stops.push_back({ stop.Offset, { decode(c.Red), decode(c.Green), decode(c.Blue), a } });
          }
          return ERR::Okay;
       }
@@ -439,7 +455,8 @@ struct gradientmap_ramp {
    void prepare_bands(double Resolution, bool Linear) {
       Bands.resize(256);
       const int block_size = std::max(1, int((1.0 - Resolution) * 256.0));
-      auto encode = [Linear](double Value) {
+      auto encode = [this, Linear](double Value) {
+         if (HDR) return Value;
          return Linear ? filter_linear_to_srgb(Value) : std::clamp(Value, 0.0, 1.0);
       };
 
@@ -449,16 +466,29 @@ struct gradientmap_ramp {
          for (int j = i; j < end; j++) {
             const auto c = evaluate(double(j) * (1.0 / 255.0));
             const double r = encode(c.r), g = encode(c.g), b = encode(c.b), a = std::clamp(c.a, 0.0, 1.0);
+            if (HDR) {
+               sum.r += r * a;
+               sum.g += g * a;
+               sum.b += b * a;
+               sum.a += a;
+               continue;
+            }
             sum.r += r * r;
             sum.g += g * g;
             sum.b += b * b;
             sum.a += a * a;
          }
          const double count = double(end - i);
-         gradientmap_rgba band = {
-            std::sqrt(sum.r / count), std::sqrt(sum.g / count), std::sqrt(sum.b / count), std::sqrt(sum.a / count)
-         };
-         if (Linear) {
+         gradientmap_rgba band;
+         if (HDR) {
+            const double inv = sum.a > 0 ? 1.0 / sum.a : 0.0;
+            band = { sum.r * inv, sum.g * inv, sum.b * inv, sum.a / count };
+         }
+         else {
+            band = { std::sqrt(sum.r / count), std::sqrt(sum.g / count),
+               std::sqrt(sum.b / count), std::sqrt(sum.a / count) };
+         }
+         if (Linear and (not HDR)) {
             band.r = filter_srgb_to_linear(band.r);
             band.g = filter_srgb_to_linear(band.g);
             band.b = filter_srgb_to_linear(band.b);
@@ -579,7 +609,8 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
    const auto step = active_filter_step(Self);
    if (not step) return ERR::InvalidState;
    auto target = Self->Target;
-   if ((not target) or (target->BytesPerPixel != 4)) return ERR::InvalidState;
+   const bool hdr = step->Format IS filter_surface_format::RGBA_F32;
+   if ((not hdr) and ((not target) or (target->BytesPerPixel != 4))) return ERR::InvalidState;
 
    if ((not std::isfinite(Self->InputMin)) or (not std::isfinite(Self->InputMax)) or
        (not std::isfinite(Self->Repeat)) or (Self->Repeat <= 0.0) or (not std::isfinite(Self->Offset))) {
@@ -595,17 +626,16 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
    filter_surface_view source;
    if (auto error = get_source_view(Self, source, filter_input_role::INPUT); error != ERR::Okay) return error;
 
-   auto clip = filter_image_clip(*Self->Filter->Render, step->Subregion,
-      { target->Clip.Left, target->Clip.Top, target->Clip.Right, target->Clip.Bottom });
+   filter_surface_view layout;
+   float *data = nullptr;
+   if (hdr) {
+      if (auto error = get_hdr_target(Self, layout, data); error != ERR::Okay) return error;
+   }
+   else layout = filter_view(*Self->Filter->Render, target);
+   auto clip = filter_image_clip(*Self->Filter->Render, step->Subregion, layout.Valid);
    if (not clip.valid()) return ERR::Okay;
 
-   const uint8_t dR = target->ColourFormat->RedPos >> 3;
-   const uint8_t dG = target->ColourFormat->GreenPos >> 3;
-   const uint8_t dB = target->ColourFormat->BluePos >> 3;
-   const uint8_t dA = target->ColourFormat->AlphaPos >> 3;
-   const uint32_t dA_shift = uint32_t(dA) * 8u;
-
-   const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
+   const bool linear_rgb = hdr or (effect_colour_space(Self) IS VCS::LINEAR_RGB);
    const double input_min = Self->InputMin;
    const double input_max = Self->InputMax;
    const double span = input_max - input_min;
@@ -634,6 +664,45 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
       return (curve.Program and (T != GRADIENTMAP_CLIPPED)) ?
          curve.eval_pixel(T, source.OriginX + X, source.OriginY + Y) : T;
    };
+
+   if (hdr) {
+      const bool scalar = source.Format IS filter_surface_format::SCALAR_F32;
+      if (scalar or (alpha_mode != GMA::RAMP)) clip.shrinking(source.Valid);
+      filter_rows(clip.width(), clip.top, clip.bottom, [&](int Start, int End) {
+         for (int y=Start; y < End; ++y) {
+            auto dest = data + y * (layout.Stride / sizeof(float));
+            for (int x=clip.left; x < clip.right; ++x) {
+               double value = 0, alpha = 0;
+               if (source.Valid.hit_test(x, y)) {
+                  const auto row = (const float *)source.row(y);
+                  if (scalar) {
+                     value = row[x];
+                     alpha = 1;
+                  }
+                  else {
+                     const auto p = row + 4 * x;
+                     alpha = p[3];
+                     if (Self->Channel IS MCH::LUMINANCE) value = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+                     else value = p[int(Self->Channel)];
+                  }
+               }
+               if (not std::isfinite(value)) continue;
+               const auto t = profiled(position(value), x, y);
+               if ((t IS GRADIENTMAP_CLIPPED) or (not std::isfinite(t))) continue;
+               const auto c = ramp.sample(t);
+               alpha = gradientmap_alpha(alpha_mode, alpha, c.a);
+               write_hdr_pixel(dest + 4 * x, float(c.r), float(c.g), float(c.b), float(alpha));
+            }
+         }
+      }, cost);
+      return ERR::Okay;
+   }
+
+   const uint8_t dR = target->ColourFormat->RedPos >> 3;
+   const uint8_t dG = target->ColourFormat->GreenPos >> 3;
+   const uint8_t dB = target->ColourFormat->BluePos >> 3;
+   const uint8_t dA = target->ColourFormat->AlphaPos >> 3;
+   const uint32_t dA_shift = uint32_t(dA) * 8u;
 
    if (source.Format IS filter_surface_format::SCALAR_F32) {
       clip.shrinking(source.Valid);
@@ -850,7 +919,7 @@ static ERR GRADIENTMAPFX_SET_AlphaMode(extGradientMapFX *Self, GMA Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Channel: Selects the channel or luminance extracted from an RGBA8 primary input.
+Channel: Selects the channel or luminance extracted from a colour input.
 Lookup: MCH
 
 Defaults to `LUMINANCE` (linear Rec. 709 luminance).  `RED`, `GREEN` and `BLUE` follow the effect's working colour
@@ -942,9 +1011,9 @@ static ERR GRADIENTMAPFX_SET_Gamma(extGradientMapFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Gradient: Optional upstream RGBA8 effect supplying a horizontal colour ramp strip.
+Gradient: Optional upstream colour effect supplying a horizontal colour ramp strip.
 
-Bind an earlier RGBA8 image-producing effect in the same filter to sample its horizontal centre row as the colour
+Bind an earlier image-producing effect in the same filter to sample its horizontal centre row as the colour
 ramp.  Setting a valid producer clears #Stops and #ColourMap and updates the filter pipeline graph.  Setting `NULL`
 clears the binding and restores the default black-to-white ramp if no other ramp source is active.  Invalid
 references (such as self-references or effects owned by another filter) fail without modifying the active ramp.

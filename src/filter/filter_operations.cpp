@@ -12,7 +12,9 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
 
 #ifdef UNIT_TESTS
    // Test effects run arbitrary closures, so they are drawn on every pass in the same way as CustomFX.
-   if (class_id IS CLASSID(kt::strihash(glFilterSurfaceTestClass))) return { .Inputs = GENERATOR, .Cacheable = false };
+   if (class_id IS CLASSID(kt::strihash(glFilterSurfaceTestClass))) {
+      return { .Inputs = GENERATOR, .SupportsHDR = true, .Cacheable = false };
+   }
 #endif
 
    switch (class_id) {
@@ -23,7 +25,8 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::CONTOURFX:       return describe_contourfx(Effect);
       case CLASSID::CHANNELFX:      return describe_channelfx(Effect);
       case CLASSID::GRADEFX:        return describe_gradefx(Effect);
-      case CLASSID::COLOURFX:       return { .Inputs = SINGLE, .LocalCoordinates = true };
+      case CLASSID::TONEMAPFX:      return describe_tonemapfx(Effect);
+      case CLASSID::COLOURFX:       return { .Inputs = SINGLE, .SupportsHDR = true, .LocalCoordinates = true };
       case CLASSID::COMPOSITEFX:    return describe_compositefx(Effect);
       case CLASSID::CONVOLVEFX:     return describe_convolvefx(Effect);
       case CLASSID::CUSTOMFX:
@@ -38,13 +41,14 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::DISPLACEMENTFX: return describe_displacementfx(Effect);
       case CLASSID::EDGEFX:         return describe_edgefx(Effect);
       case CLASSID::FEEDBACKFX:     return describe_feedbackfx(Effect);
-      case CLASSID::FLOODFX:        return { .Inputs = GENERATOR, .LocalCoordinates = true };
+      case CLASSID::FLOODFX:        return { .Inputs = GENERATOR, .SupportsHDR = true, .LocalCoordinates = true };
       case CLASSID::FLOWFX:         return describe_flowfx(Effect);
       case CLASSID::GRADIENTMAPFX:
          return {
             .Inputs = SINGLE,
             .Primary = filter_input_kind::SCALAR_MAP,
             .Format = filter_surface_format::RGBA8,
+            .SupportsHDR = true,
             .LocalCoordinates = true
          };
       case CLASSID::HALFTONEFX:     return describe_halftonefx(Effect);
@@ -53,7 +57,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::LIGHTINGFX:     return describe_lightingfx(Effect);
       case CLASSID::LOOKUPFX:       return describe_lookupfx(Effect);
       case CLASSID::MATHFX:         return describe_mathfx(Effect);
-      case CLASSID::MERGEFX:        return { .Inputs = MERGE, .LocalCoordinates = true };
+      case CLASSID::MERGEFX:        return { .Inputs = MERGE, .SupportsHDR = true, .LocalCoordinates = true };
       case CLASSID::MORPHOLOGYFX:   return describe_morphfx(Effect);
       case CLASSID::MOTIONBLURFX:   return describe_motionblurfx(Effect);
       case CLASSID::SLOPEBLURFX:    return describe_slopeblurfx(Effect);
@@ -69,6 +73,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::TILEFX:
          return {
             .Inputs = SINGLE,
+            .SupportsHDR = true,
             .InputFormat = true,
             .InputRegion = false,
             .LocalCoordinates = true,
@@ -113,9 +118,9 @@ bool supports_filter_input(filter_surface_format Format, const filter_input_cont
    using enum filter_surface_format;
 
    switch (Contract.Kind) {
-      case IMAGE: return Format IS RGBA8;
-      case SCALAR_MAP: return (Format IS SCALAR_F32) or ((not Contract.NativeOnly) and (Format IS RGBA8));
-      case VECTOR_MAP: return (Format IS VECTOR_F32) or ((not Contract.NativeOnly) and (Format IS RGBA8));
+      case IMAGE: return is_colour_format(Format);
+      case SCALAR_MAP: return (Format IS SCALAR_F32) or ((not Contract.NativeOnly) and is_colour_format(Format));
+      case VECTOR_MAP: return (Format IS VECTOR_F32) or ((not Contract.NativeOnly) and is_colour_format(Format));
       case ANY: return true;
    }
    return false;

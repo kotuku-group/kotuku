@@ -9,6 +9,9 @@ and the copies are aligned to the tile's own position, so the tile appears where
 from it in every direction.  Kōtuku extensions select an explicit tile, move the lattice of copies and reflect
 alternate copies, so that TileFX can also repeat texture patches that were not prepared as tiles.
 
+In HDR filters, colour samples retain their linear floating-point range.  Interpolation weights colour by alpha
+and returns straight RGBA, so transparent neighbours do not darken highlights.
+
 Unlike other effects, the default primitive subregion of a TileFX is the full filter region rather than the subregion
 of its input, so that a TileFX without an explicit subregion fills the filter region.  Set @FilterEffect.X,
 @FilterEffect.Y, @FilterEffect.Width and @FilterEffect.Height to limit the area that is filled.
@@ -466,6 +469,13 @@ static void tile_numeric_pixel(const filter_surface_view &Source, int Components
       return;
    }
 
+   if (Components IS 4) {
+      filter_hdr_sum sum;
+      for (int i=0; i < Taps.Count; ++i) sum.add(read(Taps.X[i], Taps.Y[i]), Taps.Weight[i]);
+      sum.store(Dest);
+      return;
+   }
+
    double total = 0, value[2] = { 0, 0 };
    for (int i = 0; i < Taps.Count; i++) {
       if (Taps.Weight[i] <= 0) continue;
@@ -557,7 +567,7 @@ static ERR TILEFX_Draw(extTileFX *Self, struct acDraw *Args)
       source = input_view;
       filter_surface_view layout;
       float *floats;
-      if (auto error = get_numeric_target(Self, layout, floats); error != ERR::Okay) return error;
+      if (auto error = get_filter_float_target(Self, step->Format, layout, floats); error != ERR::Okay) return error;
       data = (uint8_t *)floats;
       stride = layout.Stride;
       valid = layout.Valid;

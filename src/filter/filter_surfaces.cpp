@@ -192,11 +192,12 @@ ERR filter_surface_size(int Width, int Height, size_t PixelBytes, size_t &Bytes,
 }
 
 //********************************************************************************************************************
-// Acquires the output surface for a numerical effect and describes its layout.  The caller initialises the pixels
+// Acquires the output surface for a float effect and describes its layout.  The caller initialises the pixels
 // before drawing effects that require a cleared target or when skipping an empty primitive subregion.
 
-ERR acquire_numeric_target(extVectorFilter *Filter, filter_step &Step)
+ERR acquire_float_target(extVectorFilter *Filter, filter_step &Step)
 {
+   if (not is_float_format(Step.Format)) return ERR::NoSupport;
    const auto &render = *Filter->Render;
    const auto clip = render.scratch_clip();
    size_t bytes;
@@ -214,6 +215,7 @@ ERR acquire_numeric_target(extVectorFilter *Filter, filter_step &Step)
       .Data = Step.Surface->Data.get(),
       .Width = clip.right, .Height = clip.bottom, .Stride = stride,
       .OriginX = render.VectorClip.left, .OriginY = render.VectorClip.top,
+      .Encoding = is_colour_format(Step.Format) ? CS::LINEAR_RGB : CS::SRGB,
       .Valid = clip, .Format = Step.Format, .Scale = render.Scale
    };
 
@@ -221,20 +223,31 @@ ERR acquire_numeric_target(extVectorFilter *Filter, filter_step &Step)
 }
 
 //********************************************************************************************************************
-// Returns the layout and float storage of the active numerical effect's output.  Fails with ERR::NoSupport for
-// effects that produce RGBA8 output.
+// Keep the numeric and HDR accessors separate so a numerical kernel cannot write into colour storage.
 
-ERR get_numeric_target(extFilterEffect *Effect, filter_surface_view &Layout, float *&Data)
+static ERR get_float_target(extFilterEffect *Effect, filter_surface_view &Layout, float *&Data, bool HDR)
 {
    Layout = {};
    Data = nullptr;
    const auto step = active_filter_step(Effect);
    if (not step) return ERR::InvalidState;
-   if (step->Format IS filter_surface_format::RGBA8) return ERR::NoSupport;
+   if (HDR ? (step->Format != filter_surface_format::RGBA_F32) : (not is_numeric_format(step->Format))) {
+      return ERR::NoSupport;
+   }
 
    Layout = step->Result;
    Data = (float *)step->Surface->Data.get();
    return ERR::Okay;
+}
+
+ERR get_numeric_target(extFilterEffect *Effect, filter_surface_view &Layout, float *&Data)
+{
+   return get_float_target(Effect, Layout, Data, false);
+}
+
+ERR get_hdr_target(extFilterEffect *Effect, filter_surface_view &Layout, float *&Data)
+{
+   return get_float_target(Effect, Layout, Data, true);
 }
 
 //********************************************************************************************************************

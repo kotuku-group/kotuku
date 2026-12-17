@@ -40,7 +40,23 @@ struct filter_image_sources {
    std::map<std::string, std::unique_ptr<filter_image_source>, std::less<>> Documents;
 };
 
-enum class filter_surface_format { RGBA8, SCALAR_F32, VECTOR_F32 };
+enum class filter_surface_format { RGBA8, SCALAR_F32, VECTOR_F32, RGBA_F32 };
+
+constexpr bool is_colour_format(filter_surface_format Format)
+{
+   return (Format IS filter_surface_format::RGBA8) or (Format IS filter_surface_format::RGBA_F32);
+}
+
+constexpr bool is_numeric_format(filter_surface_format Format)
+{
+   return (Format IS filter_surface_format::SCALAR_F32) or (Format IS filter_surface_format::VECTOR_F32);
+}
+
+constexpr bool is_float_format(filter_surface_format Format)
+{
+   return is_numeric_format(Format) or (Format IS filter_surface_format::RGBA_F32);
+}
+
 enum class filter_surface_storage { WORKING, NUMERICAL, SCENE_SNAPSHOT };
 
 //********************************************************************************************************************
@@ -112,6 +128,8 @@ struct filter_operation {
    filter_sampling (*Sampling)(const filter_step &) = [](const filter_step &) -> filter_sampling { return {}; };
    filter_input_kind Primary = filter_input_kind::IMAGE; // Contract kind of the ordinary Input binding
    filter_surface_format Format = filter_surface_format::RGBA8; // Result format for the effect's current settings
+   bool SupportsHDR = false;          // Read and write straight linear RGBA_F32 when the filter requests HDR
+   bool ExplicitColourFormat = false; // Accept either colour input directly and honour the declared output format
    bool InputFormat = false;          // Inherit the Input format, subject to any non-IMAGE Primary contract
    bool InputRegion = true;           // The Input binding contributes to the default primitive subregion
    filter_input_kind Secondary = filter_input_kind::IMAGE; // Contract kind of the Mix binding of DUAL effects
@@ -135,21 +153,21 @@ struct filter_operation {
 };
 
 //********************************************************************************************************************
-// The requirements that an effect places on one of its inputs, including how numerical maps are derived from RGBA8
+// The requirements that an effect places on one of its inputs, including how numerical maps are derived from colour
 // producers and how samples outside of the valid region are resolved.
 
 struct filter_input_contract {
-   filter_input_kind Kind = filter_input_kind::IMAGE; // An RGBA8 image, or a scalar or vector map
+   filter_input_kind Kind = filter_input_kind::IMAGE; // Colour image, scalar or vector map
    bool ContributesRegion = true;       // If true, the input is considered when defaulting the primitive subregion
    bool Optional = false;               // The binding can be unset if the consumer supplies its own fallback
-   // RGBA8 channels that supply the map's X and Y components.  YChannel applies to vector maps only.
+   // Colour channels that supply the map's X and Y components.  YChannel applies to vector maps only.
    filter_map_channel XChannel = filter_map_channel::ALPHA, YChannel = filter_map_channel::ALPHA;
    filter_map_transfer Transfer = filter_map_transfer::STORED; // LINEAR decodes sRGB colour channels before use
    filter_map_value Fallback = {};      // Map value for an unset input and for invalid or out-of-bounds samples
    filter_interpolation Interpolation = filter_interpolation::NEAREST; // Map sampling between pixel centres
    FEM Edge = FEM::TRANSPARENT;         // Edge mode for map samples outside of the producer's valid region
    filter_sampling Sampling = {};       // Reach of the input, added to the pipeline's processing margin
-   bool TransparentFallback = false;    // Colour channels of RGBA8 map pixels with zero alpha read as the Fallback
+   bool TransparentFallback = false;    // Colour channels of transparent pixels read as the Fallback
    bool NativeOnly = false;             // A numerical input requires a native producer rather than RGBA8 map channels
    bool ValidateProducerFormat = false; // Check the producer format before assigning a reference.
    // Any output pixel can read any pixel of the producer's subregion, which is then always processed in full.
@@ -264,16 +282,16 @@ inline int filter_unpremultiply(int Component, int Alpha)
 
 //********************************************************************************************************************
 // A read-only view of an intermediate result.  Valid is half-open in local coordinates, Origin locates (0,0) in
-// the step's pixel grid, and Stride is in bytes.  Bitmap, Encoding and Alpha describe RGBA8 only.  Numerical rows
-// hold one float or two interleaved floats per pixel.
+// the step's pixel grid, and Stride is in bytes.  Only RGBA8 has a Bitmap.  RGBA_F32 holds four interleaved
+// straight linear floats in RGBA order.  Numerical rows hold one or two floats per pixel.
 
 struct filter_surface_view {
-   const objBitmap *Bitmap = nullptr;     // Adapter for bitmap-based readers.  Null for numerical surfaces.
+   const objBitmap *Bitmap = nullptr;     // Adapter for bitmap-based readers.  Null for float surfaces.
    const uint8_t *Data = nullptr;         // First byte of row zero
    int Width = 0, Height = 0, Stride = 0; // Surface dimensions in pixels; Stride is in bytes
    int OriginX = 0, OriginY = 0;          // Scene device-pixel position of local (0,0)
-   CS Encoding = CS::SRGB;                // Colour encoding of RGBA8 data
-   filter_alpha Alpha = filter_alpha::STRAIGHT; // Alpha representation of RGBA8 data
+   CS Encoding = CS::SRGB;                // Colour encoding of colour data
+   filter_alpha Alpha = filter_alpha::STRAIGHT; // Alpha representation of colour data
    TClipRectangle<int> Valid = { 0 };           // Half-open region of initialised pixels in local coordinates
    filter_surface_format Format = filter_surface_format::RGBA8; // Pixel format of Data
    bool NormalMap = false; // RGBA8 stores signed normal components as data rather than colour
@@ -418,7 +436,7 @@ struct filter_plan {
    filter_step *Final = nullptr;     // The last step, which supplies the filter's output
    bool Scaled = false;             // At least one step uses a different grid from the composition
    VFM MapMode = VFM::FINAL;        // Snapshot the selection before any draw callbacks
-   bool CacheNativeFinal = false;   // Keep a mapped producer on its own grid even when it supplies the scene output
+   bool CacheNativeFinal = false;   // Cache mapped or HDR results on their native grid before delivery
    NMC MapOutput = NMC::Y_DOWN;     // Polarity adjustment on delivery of a bound normal image
    std::shared_ptr<extFilterEffect> Terminal; // Private conversion step, never linked into the authored graph
    // Standard sources from VSF::GRAPHIC to VSF::BKGD_ALPHA.  Index with standard_source().
@@ -571,16 +589,22 @@ public:
 };
 
 //********************************************************************************************************************
-// Returns the number of floats per pixel for a numerical surface format.
+// Returns the number of components per pixel, independent of the component type.
 
-inline int filter_components(filter_surface_format Format)
+constexpr int filter_components(filter_surface_format Format)
 {
+   if (is_colour_format(Format)) return 4;
    return (Format IS filter_surface_format::VECTOR_F32) ? 2 : 1;
 }
 
-inline size_t filter_pixel_bytes(filter_surface_format Format)
+constexpr size_t filter_pixel_bytes(filter_surface_format Format)
 {
-   return (Format IS filter_surface_format::RGBA8) ? 4 : filter_components(Format) * sizeof(float);
+   return is_float_format(Format) ? filter_components(Format) * sizeof(float) : 4;
+}
+
+inline float filter_clip_value(const filter_step &Step)
+{
+   return is_colour_format(Step.Format) ? 0.0f : Step.Operation.NumericClipValue;
 }
 
 //********************************************************************************************************************
@@ -588,6 +612,7 @@ inline size_t filter_pixel_bytes(filter_surface_format Format)
 
 inline bool read_numeric_sample(const filter_surface_view &Source, int X, int Y, filter_map_value &Value)
 {
+   if (not is_numeric_format(Source.Format)) return false;
    const auto components = filter_components(Source.Format);
    const auto pixel = (const float *)Source.row(Y) + std::ptrdiff_t(X) * components;
    Value = { pixel[0], (components IS 2) ? pixel[1] : 0.0f };
@@ -612,6 +637,16 @@ inline double filter_linear_to_srgb_unclamped(double Value)
 inline double filter_srgb_to_linear(double Value)
 {
    return filter_srgb_to_linear_unclamped(std::clamp(Value, 0.0, 1.0));
+}
+
+inline const std::array<float, 256> & filter_linear_lut()
+{
+   static const auto linear = [] {
+      std::array<float, 256> table;
+      for (size_t i = 0; i < table.size(); ++i) table[i] = float(filter_srgb_to_linear(double(i) / 255.0));
+      return table;
+   }();
+   return linear;
 }
 
 inline double filter_linear_to_srgb(double Value)
@@ -742,6 +777,18 @@ struct filter_map_view {
          (Contract.Kind IS filter_input_kind::VECTOR_MAP) ? component(Contract.YChannel, 1) : 0.0f };
    }
 
+   filter_map_value hdr_sample(const float *Pixel) const {
+      auto component = [&](filter_map_channel Channel, size_t Index) -> float {
+         using enum filter_map_channel;
+         if (Channel IS ALPHA) return Pixel[3];
+         if (Contract.TransparentFallback and (Pixel[3] <= 0)) return Contract.Fallback[Index];
+         if (Channel IS LUMINANCE) return float(0.2126 * Pixel[0] + 0.7152 * Pixel[1] + 0.0722 * Pixel[2]);
+         return Pixel[size_t(Channel)];
+      };
+      return { component(Contract.XChannel, 0),
+         (Contract.Kind IS filter_input_kind::VECTOR_MAP) ? component(Contract.YChannel, 1) : 0.0f };
+   }
+
    bool parameter_address(int64_t X, int64_t Y, int &LocalX, int &LocalY) const {
       const auto sx = filter_edge_index(X, ParameterBounds.left, ParameterBounds.right, Contract.Edge);
       const auto sy = filter_edge_index(Y, ParameterBounds.top, ParameterBounds.bottom, Contract.Edge);
@@ -773,7 +820,10 @@ struct filter_map_view {
          if ((x < 0) or (y < 0)) return Contract.Fallback;
       }
 
-      if (Source.Format != filter_surface_format::RGBA8) {
+      if (Source.Format IS filter_surface_format::RGBA_F32) {
+         return hdr_sample((const float *)Source.row(y) + std::ptrdiff_t(x) * 4);
+      }
+      if (is_numeric_format(Source.Format)) {
          filter_map_value value;
          return read_numeric_sample(Source, x, y, value) ? value : Contract.Fallback;
       }
@@ -1101,8 +1151,19 @@ ERR acquire_filter_bitmap(extVectorFilter *, filter_surface *&, objBitmap *&, CS
    bool = true);
 ERR get_filter_bitmap(extVectorFilter *, filter_surface *&, objBitmap *&);
 ERR filter_surface_size(int, int, size_t, size_t &, int &);
-ERR acquire_numeric_target(extVectorFilter *, filter_step &);
+ERR acquire_float_target(extVectorFilter *, filter_step &);
 ERR get_numeric_target(extFilterEffect *, filter_surface_view &, float *&);
+ERR get_hdr_target(extFilterEffect *, filter_surface_view &, float *&);
+
+// Format-preserving kernels dispatch both numerical and colour float layouts.
+inline ERR get_filter_float_target(extFilterEffect *Effect, filter_surface_format Format,
+   filter_surface_view &Layout, float *&Data)
+{
+   if (Format IS filter_surface_format::RGBA_F32) return get_hdr_target(Effect, Layout, Data);
+   return get_numeric_target(Effect, Layout, Data);
+}
+void write_hdr_bitmap(const filter_surface_view &, objBitmap *, int = 0, int = 0);
+ERR convert_filter_colour(extVectorFilter *, const filter_surface_view &, filter_surface *&, filter_surface_view &);
 void consume_filter_source(extVectorFilter *, filter_standard_source &);
 void release_adapted_inputs(extVectorFilter *, const uint8_t * = nullptr);
 
@@ -1124,14 +1185,15 @@ ERR prepare_normal_height(extVectorFilter *, const filter_step &, VSM, FEM, filt
    size_t * = nullptr, const TClipRectangle<int> * = nullptr, std::span<uint8_t> = {});
 
 ERR read_filter_input(extFilterEffect *, const filter_input &, filter_surface_view &,
-   filter_pending_inputs * = nullptr);
+   filter_pending_inputs * = nullptr, bool MapSampler = false);
 ERR adapt_filter_surface(extVectorFilter *, const filter_surface_view &, VSM, VCS, filter_surface *&,
    filter_surface_view &);
 ERR standard_source_digest(extVectorFilter *, VSF, filter_cache_key &);
 ERR get_source_view(extFilterEffect *, filter_surface_view &, filter_input_role, size_t = 0);
 ERR get_source_bitmap(extFilterEffect *, const objBitmap **, filter_input_role, size_t = 0);
 const filter_input * planned_named_input(const extFilterEffect *, std::string_view);
-ERR get_filter_map(extFilterEffect *, std::string_view, filter_map_view &, filter_pending_inputs * = nullptr);
+ERR get_filter_map(extFilterEffect *, std::string_view, filter_map_view &, filter_pending_inputs * = nullptr,
+   bool MapSampler = true);
 void param_range_bounds(const extFilterEffect *, uint16_t, double, double &, double &, double = 1.0);
 ERR prepare_param_sampler(extFilterEffect *, uint16_t, double, filter_param_sampler &, double = 1.0, double = 1.0,
    filter_pending_inputs * = nullptr);
@@ -1284,6 +1346,7 @@ filter_operation describe_cellstructurefx(const extFilterEffect *);
 filter_operation describe_contourfx(const extFilterEffect *);
 filter_operation describe_channelfx(const extFilterEffect *);
 filter_operation describe_gradefx(const extFilterEffect *);
+filter_operation describe_tonemapfx(const extFilterEffect *);
 filter_operation describe_compositefx(const extFilterEffect *);
 filter_operation describe_convolvefx(const extFilterEffect *);
 filter_operation describe_displacementfx(const extFilterEffect *);
@@ -1345,6 +1408,7 @@ ERR cellstructure_xml(const extFilterEffect &, filter_xml_element &);
 ERR contour_xml(const extFilterEffect &, filter_xml_element &);
 ERR channel_xml(const extFilterEffect &, filter_xml_element &);
 ERR grade_xml(const extFilterEffect &, filter_xml_element &);
+ERR tonemap_xml(const extFilterEffect &, filter_xml_element &);
 ERR colour_xml(const extFilterEffect &, filter_xml_element &);
 ERR composite_xml(const extFilterEffect &, filter_xml_element &);
 ERR convolve_xml(const extFilterEffect &, filter_xml_element &);
@@ -1392,6 +1456,7 @@ void filter_marching_squares_unit_tests(int &, int &);
 void filter_gradientmap_unit_tests(int &, int &);
 void filter_gabor_unit_tests(int &, int &);
 void filter_radialblur_unit_tests(int &, int &);
+void filter_hdr_unit_tests(int &, int &);
 void filter_resample_unit_tests(int &, int &);
 void filter_feedback_unit_tests(int &, int &);
 void filter_halftone_unit_tests(int &, int &);
@@ -1411,6 +1476,7 @@ void filter_weave_unit_tests(int &, int &);
 void filter_percentile_unit_tests(int &, int &);
 void filter_channel_unit_tests(int &, int &);
 void filter_grade_unit_tests(int &, int &);
+void filter_tonemap_unit_tests(int &, int &);
 void filter_math_unit_tests(int &, int &);
 void filter_symmetry_unit_tests(int &, int &);
 void filter_cache_unit_tests(int &, int &);
@@ -1438,7 +1504,7 @@ inline auto planned_filter_params(const extFilterEffect *Effect,
    filter_surface_format Format = filter_surface_format::RGBA8)
 {
    return active_filter_params(Effect) | std::views::filter([Effect, Format](const filter_param_binding &Binding) {
-      if (Binding.Desc->ColourOnly and (Format != filter_surface_format::RGBA8)) return false;
+      if (Binding.Desc->ColourOnly and is_numeric_format(Format)) return false;
       const auto active = Effect->FilterExtension->ParamActive;
       return (not active) or active(Effect, Binding.Desc->ParamID);
    });

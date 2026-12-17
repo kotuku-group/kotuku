@@ -420,7 +420,7 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
       if (auto error = get_filter_map(Self, "Field", field_map); error != ERR::Okay) return error;
       if (not field_map.Source.Data) return ERR::InvalidState;
       direction.Field = { .Map = &field_map, .ToScene = to_scene, .Angle = Self->FieldMode IS GBF::ANGLE,
-         .Encoded = field_map.Source.Format IS filter_surface_format::RGBA8 };
+         .Encoded = is_colour_format(field_map.Source.Format) };
       direction.Strength = Self->FieldStrength;
       direction.PeriodX = Self->PeriodX;
       direction.PeriodY = Self->PeriodY;

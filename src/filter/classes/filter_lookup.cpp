@@ -14,6 +14,9 @@ transforms, swirls and lenses practical.  The coordinates are read from a pair o
 from the two components of a vector map, #Coordinates.  An axis without a map uses the position of the output pixel,
 so a LookupFX without maps resamples its input through #ScaleX, #ScaleY, #OffsetX, #OffsetY and #EdgeMode.
 
+In HDR filters, colour samples retain their linear floating-point range.  Interpolation weights colour by alpha
+and returns straight RGBA, so transparent neighbours do not darken highlights.
+
 The result has the same data kind as the input, so `SCALAR_F32` and `VECTOR_F32` fields are resampled at full
 precision.
 
@@ -379,7 +382,7 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
       source = input_view;
       filter_surface_view layout;
       float *floats;
-      if (auto error = get_numeric_target(Self, layout, floats); error != ERR::Okay) return error;
+      if (auto error = get_filter_float_target(Self, step->Format, layout, floats); error != ERR::Okay) return error;
       data = (uint8_t *)floats;
       stride = layout.Stride;
       valid = layout.Valid;
@@ -594,6 +597,19 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
                };
                const int count = across.Samples * down.Samples;
                if constexpr (Channels IS 4) {
+                  if (not rgba) {
+                     auto out = (float *)row + std::ptrdiff_t(x) * 4;
+                     if (count IS 1) sample_float(out, sample_position(centre));
+                     else {
+                        filter_hdr_sum sum;
+                        visit_samples([&](lookup_point Position) {
+                           float value[4];
+                           if (sample_float(value, Position)) sum.add(value, 1);
+                        });
+                        sum.store(out, 1.0 / count);
+                     }
+                     continue;
+                  }
                   auto dest = row + std::ptrdiff_t(x) * 4;
                   if (count IS 1) sample_rgba(dest, sample_position(centre));
                   else {
@@ -646,7 +662,7 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
       else if (edge IS FEM::CLAMP) draw.operator()<FEM::CLAMP, Channels>();
       else draw.operator()<FEM::TRANSPARENT, Channels>();
    };
-   if (rgba) dispatch.operator()<4>();
+   if (components IS 4) dispatch.operator()<4>();
    else if (components IS 2) dispatch.operator()<2>();
    else dispatch.operator()<1>();
 
@@ -935,6 +951,7 @@ filter_operation describe_lookupfx(const extFilterEffect *Effect)
    return {
       .Inputs = filter_inputs::SINGLE,
       .Sampling = [](const filter_step &Step) { return ((const extLookupFX *)Step.Effect)->sampling(); },
+      .SupportsHDR = true,
       .InputFormat = true,
       .InputRegion = false,
       .PropagatesNormalMap = true

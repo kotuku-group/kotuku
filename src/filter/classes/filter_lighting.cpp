@@ -114,8 +114,9 @@ and the result is
 albedo * (ambient + kd * N.L * light) + ks * pow(N.H, specularExponent) * light
 </pre>
 
-where kd is #Constant and ks is #SpecularConstant.  The value is clamped once, when it is written, so light that is
-brighter than full strength keeps its colour through the albedo.  This is the result of multiplying the diffuse light
+where kd is #Constant and ks is #SpecularConstant.  Byte output clamps colour once when the result is written.
+With @VectorFilter.Precision set to `HDR`, combined lighting writes straight linear colour with unclipped RGB and
+alpha between zero and one.  This is the result of multiplying the diffuse light
 by the albedo and adding the specular light with @CompositeFX, but the surface is analysed once and no intermediate
 result is limited to 8 bits.  Shadows and `CAVITY` reduce both light terms.  The alpha of the result is the albedo's
 alpha, raised to the brightest channel of the specular light, so that highlights can extend over transparent areas of
@@ -580,6 +581,8 @@ class extLightingFX : public extFilterEffect {
    FEM    NormalEdge = FEM::CLAMP;         // Sampling for a derived surface normal
    bool   ExportAO = false;                // Output the indirect visibility term alone
    bool   ExportAOScalar = false;          // Write visibility into a numerical terminal
+   float *HDRData = nullptr;               // Active linear colour target for combined lighting
+   int    HDRStride = 0;                   // Bytes per row
    float *AOData = nullptr;                // Active terminal storage, shared by all tiles
    int    AOStride = 0;                    // Floats per row
    NMC    NormalConvention = NMC::AUTO;   // Unset inputs use image axes, final normal output follows Display
@@ -929,8 +932,10 @@ void extLightingFX::prepare_light(const light_record &Record, lit_light &Light, 
       }
    }
 
-   lt.x -= Target->Clip.Left; // Re-orient the light source coordinates to (0,0)
-   lt.y -= Target->Clip.Top;
+   if (Target) {
+      lt.x -= Target->Clip.Left;
+      lt.y -= Target->Clip.Top;
+   }
    Light.position = lt;
 }
 
@@ -1171,27 +1176,37 @@ inline void extLightingFX::add_environment_diffuse(const point3 &Normal, double 
 // result's alpha is the albedo's alpha raised to the brightest channel of the specular light, and its colour is divided
 // by that alpha for storage.
 
+static inline void write_lit_hdr(uint8_t *Output, double R, double G, double B, double A)
+{
+   write_hdr_pixel((float *)Output, float(R), float(G), float(B), float(A));
+}
+
 LIGHT_INLINE void extLightingFX::write_lit(const albedo_sample &Albedo, double Indirect, double DR, double DG,
    double DB, double SR, double SG, double SB, uint8_t *Output, uint8_t R, uint8_t G, uint8_t B, uint8_t A)
 {
    const double coverage = Albedo.a;
    const double alpha = std::max(coverage, std::min(1.0, std::max(std::max(SR, SG), SB)));
    if (alpha <= 0) {
-      Output[R] = Output[G] = Output[B] = Output[A] = 0;
+      if (HDRData) write_lit_hdr(Output, 0, 0, 0, 0);
+      else Output[R] = Output[G] = Output[B] = Output[A] = 0;
       return;
    }
 
    const double demul = 1.0 / alpha;
-   Output[R] = encode_channel(((Albedo.r * coverage * ((AmbientLight.Red * Indirect) + DR)) + SR) * demul, true);
-   Output[G] = encode_channel(((Albedo.g * coverage * ((AmbientLight.Green * Indirect) + DG)) + SG) * demul, true);
-   Output[B] = encode_channel(((Albedo.b * coverage * ((AmbientLight.Blue * Indirect) + DB)) + SB) * demul, true);
+   const double red = ((Albedo.r * coverage * ((AmbientLight.Red * Indirect) + DR)) + SR) * demul;
+   const double green = ((Albedo.g * coverage * ((AmbientLight.Green * Indirect) + DG)) + SG) * demul;
+   const double blue = ((Albedo.b * coverage * ((AmbientLight.Blue * Indirect) + DB)) + SB) * demul;
+   if (HDRData) return write_lit_hdr(Output, red, green, blue, alpha);
+   Output[R] = encode_channel(red, true);
+   Output[G] = encode_channel(green, true);
+   Output[B] = encode_channel(blue, true);
    Output[A] = uint8_t((alpha * 255.0) + 0.5);
 }
 
 //********************************************************************************************************************
 // The combined type.  Normal is the pixel's own normal, used for diffuse light, and Mean is the normal with which the
 // specular light is shaded, at the given Exponent (see row_toksvig()), and Gain scales the specular light for a
-// roughness map.  Light is not limited to full strength; the result is clamped once, on output.  The albedo is
+// roughness map.  Only byte output is clamped to full strength.  The albedo is
 // premultiplied for the sum, so the specular light is added as the arithmetic composite would add a premultiplied
 // specular map.  The result's alpha is the albedo's alpha raised to the brightest channel of the specular light, and
 // its colour is divided by that alpha for storage.
@@ -1413,13 +1428,21 @@ ERR extLightingFX::draw()
    filter_pending_inputs deferred;
    const auto format = input.Producer ? input.Producer->Format : filter_surface_format::RGBA8;
    auto pending = (Filter->Render->Plan.Scaled and enhanced(format)) ? &deferred : nullptr;
-   if (auto error = read_filter_input(this, input, primary, pending); error != ERR::Okay) return error;
+   HDRData = nullptr;
+   filter_surface_view layout;
+   if (step->Format IS filter_surface_format::RGBA_F32) {
+      if (auto error = get_hdr_target(this, layout, HDRData); error != ERR::Okay) return error;
+      HDRStride = layout.Stride;
+   }
+   // The height uses only alpha.  Keep byte heights native, including their terrace reconstruction.
+   if (auto error = read_filter_input(this, input, primary, pending, HDRData != nullptr);
+       error != ERR::Okay) return error;
    const auto bmp = primary.Bitmap;
 
    // Light is computed in the filter's colour space.  Bitmaps are always sRGB encoded, so linear results are encoded
    // on output.
 
-   Linear = effect_colour_space(this) IS VCS::LINEAR_RGB;
+   Linear = HDRData or (effect_colour_space(this) IS VCS::LINEAR_RGB);
    LightColour = Linear ? LinearColour : Colour;
    if (Linear and (Type != LT::COMBINED) and ((Colour.Red < 0) or (Colour.Green < 0) or (Colour.Blue < 0))) {
       LightColour = Colour;
@@ -1439,8 +1462,11 @@ ERR extLightingFX::draw()
    // The input height is linear and uses the stored alpha channel when the source is a bitmap.
 
    int width, height;
-   if (ExportAOScalar) {
-      filter_surface_view layout;
+   if (HDRData) {
+      width = layout.Width;
+      height = layout.Height;
+   }
+   else if (ExportAOScalar) {
       if (auto error = get_numeric_target(this, layout, AOData); error != ERR::Okay) return error;
       AOStride = layout.Stride / int(sizeof(float));
       width = layout.Width;
@@ -1450,7 +1476,7 @@ ERR extLightingFX::draw()
       width = Target->Clip.Right - Target->Clip.Left;
       height = Target->Clip.Bottom - Target->Clip.Top;
    }
-   if (bmp) {
+   if (bmp and primary.Data) {
       width = std::min(width, bmp->Clip.Right - bmp->Clip.Left);
       height = std::min(height, bmp->Clip.Bottom - bmp->Clip.Top);
    }
@@ -1470,8 +1496,11 @@ ERR extLightingFX::draw()
       filter_surface_view albedo;
       if (reads_albedo()) {
          if ((step->Inputs.size() < 2) or (step->Inputs[1].Role != filter_input_role::MIX)) return ERR::InvalidState;
-         if (auto error = read_filter_input(this, step->Inputs[1], albedo, pending); error != ERR::Okay) return error;
-         if ((not albedo.Bitmap) or (albedo.Bitmap->BytesPerPixel != 4)) return ERR::InvalidState;
+         // Decode byte albedo inline without allocating a second full-size float surface.
+         if (auto error = read_filter_input(this, step->Inputs[1], albedo, pending, HDRData != nullptr);
+             error != ERR::Okay) return error;
+         if ((albedo.Format != filter_surface_format::RGBA_F32) and
+             ((not albedo.Bitmap) or (albedo.Bitmap->BytesPerPixel != 4))) return ERR::InvalidState;
       }
 
       filter_surface_view normals;
@@ -1526,7 +1555,9 @@ Draw: Render the effect to the target bitmap.
 
 static ERR LIGHTINGFX_Draw(extLightingFX *Self, struct acDraw *Args)
 {
-   if ((not Self->Target) or (Self->Target->BytesPerPixel != 4)) return ERR::InvalidState;
+   const auto step = active_filter_step(Self);
+   if ((not step) or ((step->Format != filter_surface_format::RGBA_F32) and
+       ((not Self->Target) or (Self->Target->BytesPerPixel != 4)))) return ERR::InvalidState;
    return Self->draw();
 }
 
@@ -2535,6 +2566,9 @@ takes 16 bytes per pixel of its frame.  A frame that is empty, because the subre
 outside of the processed area, supplies no matcap, so the `LIGHT` mode then keeps the direct diffuse light.  Types
 other than `COMBINED` ignore the binding: the producer is not validated or required for them, and its subregion is
 not added to the processed area.
+
+A floating-point matcap supplies non-negative linear RGB weighted by alpha to the sharp reflection, blurred
+reflections and diffuse irradiance.  Normal maps retain their signed byte encoding.
 
 The matcap is rebuilt from the result on every draw, so the producer may change at any time.  Binding an effect
 removes any matcap that was set with #Matcap or #MatcapPath, and setting either of those fields clears this binding.
@@ -3728,6 +3762,7 @@ filter_operation describe_lightingfx(const extFilterEffect *Effect)
          return ((const extLightingFX *)Step.Effect)->sampling(format);
       },
       .Primary = primary,
+      .SupportsHDR = (lighting->Type IS LT::COMBINED) and (not lighting->ExportAO),
       .NormalMap = (lighting->Type IS LT::NORMAL),
       .NormalOutput = (lighting->Type IS LT::NORMAL) ? lighting->NormalConvention : NMC::Y_DOWN,
       .ContentKeyed = (lighting->Type IS LT::COMBINED) and lighting->Matcap,

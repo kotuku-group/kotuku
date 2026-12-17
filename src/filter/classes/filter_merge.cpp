@@ -9,7 +9,8 @@ that is distributed with this package.  Please refer to it for further informati
 MergeFX: Combines multiple effects in sequence.
 
 Use MergeFX to composite multiple input sources so that they are rendered on top of each other in a predefined
-sequence.
+sequence.  In an HDR filter, each layer is composited in linear light with its opacity applied to coverage.
+The result preserves highlights above one.
 
 Many effects produce a number of intermediate layers in order to create the final output image.  This filter allows
 us to collapse those into a single image.  Although this could be done by using `n-1` Composite-filters, it is more
@@ -98,6 +99,36 @@ static ERR MERGEFX_Draw(extMergeFX *Self, struct acDraw *Args)
 {
    auto step = active_filter_step(Self);
    if (not step) return ERR::InvalidState;
+
+   if (step->Format IS filter_surface_format::RGBA_F32) {
+      filter_surface_view target;
+      float *data;
+      if (auto error = get_hdr_target(Self, target, data); error != ERR::Okay) return error;
+      for (size_t i=0; i < step->Inputs.size(); ++i) {
+         filter_surface_view source;
+         auto error = get_source_view(Self, source, filter_input_role::MERGE, i);
+         if (error IS ERR::Continue) continue;
+         if (error != ERR::Okay) return error;
+         const double opacity = Self->Layers[i].Opacity;
+         auto clip = target.Valid;
+         clip.shrinking(source.Valid);
+         filter_rows(clip.width(), clip.top, clip.bottom, [&](int Start, int End) {
+            for (int y=Start; y < End; ++y) {
+               const auto row = (const float *)source.row(y);
+               auto out = data + y * (target.Stride / sizeof(float));
+               for (int x=clip.left; x < clip.right; ++x) {
+                  const auto p = row + 4 * x;
+                  auto dest = out + 4 * x;
+                  filter_hdr_sum sum;
+                  sum.add(p, opacity);
+                  sum.add(dest, 1.0 - p[3] * opacity);
+                  sum.store(dest);
+               }
+            }
+         });
+      }
+      return ERR::Okay;
+   }
 
    const bool linear = effect_colour_space(Self) IS VCS::LINEAR_RGB;
    BAF copy_flags = linear ? BAF::LINEAR : BAF::NIL;

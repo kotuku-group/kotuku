@@ -14,6 +14,7 @@
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
 <p>ChannelFX separates a colour image into the channels of a colour model, builds a colour image from separate channels, or replaces one channel of an image.  Channels are exchanged as floating-point scalar fields (<code>SCALAR_F32</code>) in the native units of the model, so that they can be processed with <class name="MathFX">MathFX</class>, <class name="PercentileFX">PercentileFX</class>, <class name="EdgeFX">EdgeFX</class>, <class name="LookupFX">LookupFX</class>, <class name="GradientMapFX">GradientMapFX</class> and other effects that accept scalar fields.  Typical uses include rotating hue, adjusting lightness without changing chroma, boosting saturation from a mask, and packing independent fields into the channels of an image.</p>
+<p>In HDR filters the RGB channels use linear light and retain signed values and highlights above 1.  Alpha remains in the range 0 to 1.  The hue-based models use the unit sRGB gamut.</p>
 <p><fl>Operation</fl> selects one of three modes:</p>
 <types type="Operation">
 <type name="EXTRACT">Reads <fl>Channel</fl> of <class name="FilterEffect" field="Input">FilterEffect.Input</class> and writes it to a <code>SCALAR_F32</code> field.  Fully transparent
@@ -119,6 +120,7 @@ exactly zero a* and b*.</type>
       <type lookup="CHC">CHC</type>
       <description>
 <p>The channel is ordinal, so its meaning follows <fl>ColourModel</fl>: <code>FIRST</code> is red, hue or L*, <code>SECOND</code> is green, saturation or a*, and <code>THIRD</code> is blue, lightness, value or b*.  <code>ALPHA</code> is the straight alpha channel in the range 0 to 1 for every model.  The default is <code>FIRST</code>.  This field is ignored when <fl>Operation</fl> is <code>ASSEMBLE</code>.</p>
+<p>For <code>EXTRACT</code>, <code>LUMINANCE</code> returns linear Rec. 709 luminance regardless of <fl>ColourModel</fl>.</p>
 <p>When <fl>Operation</fl> is <code>REPLACE</code> with <code>ALPHA</code>, the colour of <class name="FilterEffect" field="Input">FilterEffect.Input</class> is retained exactly and only its alpha is replaced, and <fl>Alpha</fl> is ignored.</p>
 <types lookup="CHC"/>
       </description>
@@ -304,6 +306,7 @@ exactly zero a* and b*.</type>
     <constants lookup="CHC" comment="Ordinal channel selector for ChannelFX.">
       <const name="ALPHA">Straight alpha channel in [0, 1].</const>
       <const name="FIRST">First model component (R in RGB, H in HSL/HSV/HSY, L* in LAB).  This is the default.</const>
+      <const name="LUMINANCE">Extract linear Rec. 709 luminance from a colour image.</const>
       <const name="SECOND">Second model component (G in RGB, S in HSL/HSV/HSY, a* in LAB).</const>
       <const name="THIRD">Third model component (B in RGB, L in HSL, V in HSV, Y in HSY, b* in LAB).</const>
     </constants>

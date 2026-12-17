@@ -93,3 +93,24 @@ end
    assert(mGfx.ReadRGBPixel(bitmap, size - 1, size - 1).alpha is 255, 'The ranged draw must cover the last tile')
    print(f'4K ranged lights CRC32 {ranged}')
 end
+
+-- The HDR producer, uploaded environment, lighting target and scalar height use 52 bytes per pixel.  At
+-- 2200 square they fit under 256 MiB but the full padded height would raise the total above the limit.
+
+@Test function HDRMatcapBudget()
+   local size = 2200
+   local scene <close> = obj.new('VectorScene', { pageWidth=size, pageHeight=size, compliance=VSC_NONE })
+   local filter <close> = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=size, height=size, precision=VFP_HDR })
+   local env = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_IMAGE, valueA={4}, valueB={0} })
+   local bump = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_SCALAR, valueA={1}, valueB={0} })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, input=bump, matcapEffect=env, features=0,
+      constant=0, specularConstant=0, reflectivity=1 })
+   check light.mtSetDistantLight(0, 90)
+   filter.new('ToneMapFX', { input=light, operator=TMO_CLAMP, exposure=-3 })
+   local bitmap <close> = target(size)
+   check filter.mtRenderTo(bitmap, nil)
+   local p = mGfx.ReadRGBPixel(bitmap, size - 1, size - 1)
+   assert(p.red is 188 and p.green is 188 and p.blue is 188 and p.alpha is 255,
+      f'Expected linear 0.5 at the last pixel, got {p.red}, {p.green}, {p.blue}, {p.alpha}')
+end

@@ -1,7 +1,7 @@
 # Filter Module - Agent Primer
 
 This folder contains the Filter module.  It implements `VectorFilter`, the `FilterEffect` base class, `FilterCurve` and
-37 effect classes (`BlurFX`, `LightingFX`, `IsoLineFX`, and others).  This primer tells you how the module fits
+effects such as `BlurFX`, `LightingFX` and `IsoLineFX`.  This primer tells you how the module fits
 together, which files to open for a given task, and which rules the code relies on, so that you only need to read the
 specific source you are changing.
 
@@ -104,7 +104,7 @@ Outside this folder:
 | Kind | Classes |
 | --- | --- |
 | Sources and generators | ImageFX, SourceFX, FloodFX, TurbulenceFX, CellularFX, CellStructureFX, GaborFX, PavingFX, WeaveFX, FlowFX, ScatterFX |
-| Colour and tone | ColourFX, RemapFX (feComponentTransfer), GradientMapFX, ChannelFX, MathFX, HalftoneFX |
+| Colour and tone | ColourFX, GradeFX, ToneMapFX, RemapFX (feComponentTransfer), GradientMapFX, ChannelFX, MathFX, HalftoneFX |
 | Spatial and blur | BlurFX, MotionBlurFX, RadialBlurFX, ConvolveFX, MorphologyFX, PercentileFX, TransformFX, TileFX, SymmetryFX, DisplacementFX, RefractionFX, LookupFX |
 | Fields and analysis | ContourFX (distance fields), EdgeFX (derivatives and normals), IsoLineFX (contour drawing), LightingFX |
 | Combination | CompositeFX, MergeFX |
@@ -131,8 +131,8 @@ Both tables are declared in `src/vector/vector.h`:
       The processing clip is the filter region, intersected with the page plus the summed sampling reach of the
       pipeline.  Some effects use the whole region instead.
    3. `try_cached_final_step()` can skip the whole graph on a cache hit.
-   4. `execute_filter_step()` runs for each step.  It computes the cache key, tries the cache, acquires an RGBA8
-      bitmap or a numeric target, clears it, runs `acDraw(effect)`, clips the result to the subregion, stores it in
+   4.  `execute_filter_step()` runs for each step.  It computes the cache key, tries the cache, acquires a bitmap
+      or a floating-point target, clears it, runs `acDraw(effect)`, clips the result to the subregion, stores it in
       the cache, and releases inputs whose last consumer has run.
    5. `resolve_final_output()` returns the final RGBA8 surface for composition, or calls `Deliver()` for an
       off-scene draw.
@@ -155,7 +155,7 @@ and inputs from other grids are adapted by `adapt_filter_surface()`.
   `FULL_INPUT`, X and Y give the reach in device pixels (which may be `UNBOUNDED`), and `EntireRegion` requests the
   full filter region.  If the reach is too small, output is wrong near the page edge or after panning.
 - `filter_input_contract`: what a consumer requires of a binding.  `Kind` is IMAGE, SCALAR_MAP, VECTOR_MAP or ANY.  It
-  also sets the channel extraction from RGBA8, transfer, fallback value, interpolation, edge mode, and the
+  also sets channel extraction from colour surfaces, transfer, fallback value, interpolation, edge mode, and the
   `Optional`, `NativeOnly` and `WholeProducer` flags.
 - `filter_step`, `filter_plan`, `filter_input`: the per-draw graph.  `Step.Result` is a `filter_surface_view`.
 - `filter_surface_view`: a read-only view of a result.  It holds `Data`, `Stride`, `Valid` (half-open, local
@@ -171,7 +171,9 @@ and inputs from other grids are adapted by `adapt_filter_surface()`.
 ## Pixel formats and colour invariants
 
 - Formats (`filter_surface_format`):
-  - `RGBA8`: 32-bit bitmaps.
+  - `RGBA8`: 32-bit bitmaps, four bytes per pixel.
+  - `RGBA_F32`: four interleaved floats in straight linear R, G, B, A order, 16 bytes per pixel.  RGB can be
+    negative or greater than one.  Alpha is bounded to [0, 1].  Uncovered pixels are transparent black.
   - `SCALAR_F32`: one float per pixel.
   - `VECTOR_F32`: two interleaved floats per pixel.
   - Numerical results are produced by effects with an output-mode field.  Examples: `FOM::HEIGHT`/`VECTOR` on
@@ -184,11 +186,23 @@ and inputs from other grids are adapted by `adapt_filter_surface()`.
   it, then encode the output back to straight sRGB.
 - Invalid or unrendered numerical samples are NaN (`INVALID_FILTER_SAMPLE`).  A numerical target is pre-filled with
   `filter_operation::NumericClipValue`.  `read_numeric_sample()` returns false for non-finite samples.
-- A scene draw requires an RGBA8 final step.  A numerical final step is only allowed off-scene with `AnyFormat`
-  (`Evaluate`, `ExtractPaths`).
+- `VectorFilter.Precision` defaults to `VFP::SDR`.  `VFP::HDR` requires scene compliance `VSC::NONE` and selects
+  `RGBA_F32` for colour operations with `SupportsHDR`.  Mark an effect as supporting HDR only after implementing
+  a float draw path.  Use `is_colour_format()` for either image representation, `is_numeric_format()` for scalar
+  and vector fields, and `is_float_format()` for storage shared by all three float formats.
+- `read_filter_input()` adapts colour at precision boundaries and shares conversions between consumers.
+  Byte-only consumers lose out-of-range values.  Map reads and normal data have their own channel rules.
+  Resample colour with alpha-weighted taps and restore straight alpha on output.  Use `write_hdr_pixel()` to
+  sanitise non-finite values, bound alpha and clear invisible RGB.  Include the format and precision in cache keys.
+- `resolve_final_output()` accepts either colour format.  Scene composition still uses bytes.  Without ToneMapFX,
+  the display conversion clips linear RGB and encodes it to sRGB.  A numerical final step is allowed only
+  off-scene with `AnyFormat` (`Evaluate`, `ExtractPaths`).
+- Use `Evaluate` before ToneMapFX to measure unclipped linear radiance.  Allocate four floats per colour pixel.
+  MathFX can request `FOM::HDR` explicitly.  ToneMapFX defaults to `FOM::IMAGE` even in HDR filters.  Its
+  `FOM::HDR` output keeps mapped values in [0, 1] as linear floats.
 - Normal maps are RGBA8 with signed components (`encode_normal_channel()`, centre 128).  They are flagged through
   `normal_map_result()` in `filter.cpp`.
-- An RGBA8 producer can satisfy a SCALAR_MAP/VECTOR_MAP contract through channel extraction, unless the contract is
+- A colour producer can satisfy a SCALAR_MAP/VECTOR_MAP contract through channel extraction, unless the contract is
   `NativeOnly`.
 
 ## Anatomy of an effect class
@@ -255,7 +269,9 @@ The usual sequence is:
    - `prepare_curve_sampler()` does the same for curve slots.
 4. Get output storage:
    - RGBA8: write to `Self->Target` (already cleared, `Target->Clip` is the processing area).
-   - Numeric: call `get_numeric_target(Self, layout, data)`.
+   - HDR colour uses `get_hdr_target(Self, layout, data)`.  `Self->Target` is null.  `layout.Stride` is in bytes.
+   - Numeric fields use `get_numeric_target(Self, layout, data)`.  For shared float paths use
+     `get_filter_float_target(Self, step->Format, layout, data)`.
    - Scratch: call `get_filter_scratch<T>(Self, count, ptr)`.  The memory is released after the step and counts
      against `MAX_FILTER_SURFACE_BYTES`.
 5. Process the rows in parallel with `filter_rows(width, top, bottom, fn, cost)`.  Each call must write only its own
@@ -389,6 +405,14 @@ all fixtures unless you select a test by name.
      a panel can leave the perceptual hash unchanged.
 5. Rerun without `save=all`.  A missing or mismatched baseline fails the test and saves the rendered PNG at the
    path printed in the failure.  Open that file and investigate the changed panel before updating any hash.
+
+### HDR verification
+
+Run `test_filter_hdr_benchmark.tiri` through Flute with `--log-trace` for individual effect times and
+`peak_live_bytes`.  The SDR and HDR trace cases construct fresh graphs at 512×512 and 1024×768.  The 2560×1440
+case exercises automatic lighting tiling with an HDR environment.  Check the trace for the tile dimensions
+and compare peak live storage with `MAX_FILTER_SURFACE_BYTES`.  CTest includes this file when
+`KOTUKU_LIGHTING_MEMORY_TESTS=ON`.  The visual fixtures are `HDRToneMap` and `HDRBloomLighting`.
 
 ### Programmatic and native tests
 

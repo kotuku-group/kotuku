@@ -126,7 +126,8 @@ struct lit_surface {
    const float *raised;  // As shadow, with the light raised by the wrap angle, or nullptr if it is unshadowed
    const float *heightfield_ao; // Visibility of indirect light across the heightfield, unpadded, or nullptr
    const uint8_t *albedo; // First pixel of the albedo for the combined type, or nullptr if it is opaque white
-   const float *albedo_lut; // Converts a stored albedo channel to the filter's colour space, 0 - 1
+   const float *albedo_lut; // Converts byte channels to the working colour space, null for linear float albedo
+   const ColourFormat *albedo_format;
    int albedo_stride;    // Bytes per row of the albedo
    int albedo_width, albedo_height; // Pixels beyond the albedo's extent are transparent
    bool albedo_premul;   // True if the albedo's colour is premultiplied
@@ -624,6 +625,7 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, lighting_e
    const uint8_t *data;
    int stride, width, height;
    bool linear, has_alpha, premul;
+   bool hdr = false;
    const ColourFormat *fmt;
    filter_surface *adapted = nullptr;
    const auto release_adapted = kt::Defer([&] { release_filter_surface(Filter, adapted); });
@@ -641,8 +643,10 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, lighting_e
       const auto &source = input->Producer->Result;
       filter_surface_view view = source;
       std::optional<step_render_frame> frame_grid;
+      hdr = source.Format IS filter_surface_format::RGBA_F32;
       if (options.NeedsPyramid and (source.Scale > render.Scale)) {
-         auto error = adapt_filter_surface(Filter, source, ScaleFilter, effect_colour_space(this), adapted, view);
+         auto error = adapt_filter_surface(Filter, source, ScaleFilter,
+            hdr ? VCS::LINEAR_RGB : effect_colour_space(this), adapted, view);
          if (error != ERR::Okay) return error;
       }
       else {
@@ -653,7 +657,9 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, lighting_e
       auto bounds = input->Producer->Subregion;
       if ((not bounds.valid()) or (not transform_filter_region(bounds, transform))) return ERR::Okay;
 
-      if ((not view.Data) or (not view.Bitmap) or (view.Bitmap->BytesPerPixel != 4)) return ERR::InvalidState;
+      if ((not view.Data) or ((not hdr) and ((not view.Bitmap) or (view.Bitmap->BytesPerPixel != 4)))) {
+         return ERR::InvalidState;
+      }
 
       // Pixels are clamped to the surface first, so that the conversion to int cannot overflow.
 
@@ -681,14 +687,14 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, lighting_e
          }
       }
 
-      data      = view.row(frame.top) + std::ptrdiff_t(frame.left) * 4;
+      data      = view.row(frame.top) + std::ptrdiff_t(frame.left) * filter_pixel_bytes(view.Format);
       stride    = view.Stride;
       width     = frame.width();
       height    = frame.height();
       linear    = view.Encoding IS CS::LINEAR_RGB;
       has_alpha = true;
       premul    = view.Alpha IS filter_alpha::PREMULTIPLIED;
-      fmt       = view.Bitmap->ColourFormat;
+      fmt       = hdr ? nullptr : view.Bitmap->ColourFormat;
    }
    else {
       const auto bmp = Matcap;
@@ -706,7 +712,8 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, lighting_e
       fmt       = bmp->ColourFormat;
    }
 
-   const uint8_t R = fmt->RedPos>>3, G = fmt->GreenPos>>3, B = fmt->BluePos>>3, A = fmt->AlphaPos>>3;
+   const uint8_t R = hdr ? 0 : fmt->RedPos>>3, G = hdr ? 1 : fmt->GreenPos>>3;
+   const uint8_t B = hdr ? 2 : fmt->BluePos>>3, A = hdr ? 3 : fmt->AlphaPos>>3;
    const size_t limit = (MAX_FILTER_SURFACE_BYTES - Filter->Render->LiveBytes) / sizeof(float);
 
    // A producer's pixels stay pinned throughout this step, so a sharp reflection can read them directly.
@@ -715,7 +722,7 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, lighting_e
    auto &lut = View.Colour;
    colour_table(lut, linear, Linear);
    const size_t sharp_limit = limit - std::min(limit, Reserved / sizeof(float));
-   if (MatcapEffect.Reference and (not premul) and
+   if (MatcapEffect.Reference and (not hdr) and (not premul) and
        lighting_env::try_bind_sharp_view(env, View, width, height, sharp_limit)) {
       finish();
       return ERR::Okay;
@@ -725,6 +732,14 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, lighting_e
       float *out = Rows.data();
       for (int y=Start; y < End; ++y) {
          const uint8_t *pixel = data + (std::ptrdiff_t(y) * stride);
+         if (hdr) {
+            auto rgba = (const float *)pixel;
+            for (int x=0; x < width; ++x, rgba += 4, out += 4) {
+               for (int c=0; c < 3; ++c) out[c] = std::max(0.0f, rgba[c]) * rgba[3];
+               out[3] = 0;
+            }
+            continue;
+         }
          for (int x=0; x < width; x++, pixel += 4, out += 4) {
             const int alpha = has_alpha ? pixel[A] : 255;
             out[3] = 0;
@@ -788,17 +803,21 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, lighting_e
 // Reads the albedo at X from a row, or returns transparent black if X is beyond the albedo.  Without an albedo row the
 // albedo is opaque white.
 
-static inline albedo_sample read_albedo(const lit_surface &Surface, const uint8_t *Row, int X, uint8_t R, uint8_t G,
-   uint8_t B, uint8_t A)
+static inline albedo_sample read_albedo(const lit_surface &Surface, const uint8_t *Row, int X)
 {
    if (not Surface.albedo) return { 1.0f, 1.0f, 1.0f, 1.0f };
    if ((not Row) or (X >= Surface.albedo_width)) return { 0, 0, 0, 0 };
 
+   if (not Surface.albedo_lut) {
+      const auto rgba = (const float *)Row + X * 4;
+      return { rgba[0], rgba[1], rgba[2], rgba[3] };
+   }
+   const auto fmt = Surface.albedo_format;
    const uint8_t *pixel = Row + (X * 4);
-   const int alpha = pixel[A];
+   const int alpha = pixel[fmt->AlphaPos >> 3];
    if (not alpha) return { 0, 0, 0, 0 };
 
-   int r = pixel[R], g = pixel[G], b = pixel[B];
+   int r = pixel[fmt->RedPos >> 3], g = pixel[fmt->GreenPos >> 3], b = pixel[fmt->BluePos >> 3];
    if ((Surface.albedo_premul) and (alpha < 255)) {
       r = filter_unpremultiply(r, alpha);
       g = filter_unpremultiply(g, alpha);
@@ -1109,14 +1128,15 @@ template <bool Tiled, class DELTA, class COLOUR, class FALLOFF>
 void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Surface, int Width, float *Buffer,
    DELTA Delta, COLOUR Tint, FALLOFF Falloff)
 {
-   const uint8_t R = Target->ColourFormat->RedPos>>3;
-   const uint8_t G = Target->ColourFormat->GreenPos>>3;
-   const uint8_t B = Target->ColourFormat->BluePos>>3;
-   const uint8_t A = Target->ColourFormat->AlphaPos>>3;
-   const auto bpp = Target->BytesPerPixel;
-   auto dest_base = (uint8_t *)(Target->Data + (Target->Clip.Left * bpp) + (Target->Clip.Top * Target->LineWidth));
+   const uint8_t R = HDRData ? 0 : Target->ColourFormat->RedPos>>3;
+   const uint8_t G = HDRData ? 1 : Target->ColourFormat->GreenPos>>3;
+   const uint8_t B = HDRData ? 2 : Target->ColourFormat->BluePos>>3;
+   const uint8_t A = HDRData ? 3 : Target->ColourFormat->AlphaPos>>3;
+   const int bpp = HDRData ? 4 * sizeof(float) : Target->BytesPerPixel;
+   const int pitch = HDRData ? HDRStride : Target->LineWidth;
+   auto dest_base = HDRData ? (uint8_t *)HDRData : Target->Data + Target->Clip.Left * bpp + Target->Clip.Top * pitch;
 
-   if constexpr (Tiled) dest_base += Surface.tile_x * bpp + Surface.tile_y * Target->LineWidth;
+   if constexpr (Tiled) dest_base += Surface.tile_x * bpp + Surface.tile_y * pitch;
    const int stride = Surface.stride;
    const auto &m = Surface.normal;
 
@@ -1264,7 +1284,7 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
       else compute_to(y);
 
       const float *nx = cur.x + centre_x, *ny = cur.y + centre_x, *nz = cur.z + centre_x;
-      auto dptr = dest_base + y * Target->LineWidth;
+      auto dptr = dest_base + y * pitch;
       if (normal_map) {
          auto encode = [](float Component, float Fallback) -> uint8_t {
             return encode_normal_channel(std::isfinite(Component) ? Component : Fallback);
@@ -1324,7 +1344,7 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
       if (not Surface.lights.empty()) { // Several lights; only the COMBINED type accepts them
          for (int x=0; x < Width; ++x, dptr += bpp) {
             const point3 normal(nx[x], ny[x], nz[x]);
-            const auto sample = read_albedo(Surface, albedo, x, R, G, B, A);
+            const auto sample = read_albedo(Surface, albedo, x);
             const point3 mean = toksvig ? point3(mean_x[x], mean_y[x], mean_z[x]) : normal;
             enhanced_lights(Surface, normal, mean, pixel_exponent(x), pixel_gain(x), sample, tx + x, ty + y,
                std::ptrdiff_t(y) * Width + x, h[x], cavity[x], indirect[x], dptr, R, G, B, A, material_at(x));
@@ -1342,7 +1362,7 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
             else enhanced_diffuse(normal, stl, Tint(stl), dptr, R, G, B, A, occlusion);
          }
          else if (Type IS LT::COMBINED) {
-            const auto sample = read_albedo(Surface, albedo, x, R, G, B, A);
+            const auto sample = read_albedo(Surface, albedo, x);
             const point3 mean = toksvig ? point3(mean_x[x], mean_y[x], mean_z[x]) : normal;
             const double exponent = pixel_exponent(x), gain = pixel_gain(x);
             const auto material = material_at(x);
@@ -1458,7 +1478,10 @@ static void load_lighting_height_row(const filter_surface_view &Source, float *D
    const auto row = Source.row(y);
    const int first = std::max(0, Source.Valid.left - x);
    const int end = std::min(Width, Source.Valid.right - x);
-   for (int i=first; i < end; ++i) Dest[i] = 255.0f * filter_height_sample<true>(row, x + i, 0);
+   if (Source.Format IS filter_surface_format::RGBA_F32) {
+      for (int i=first; i < end; ++i) Dest[i] = 255.0f * ((const float *)row)[4 * (x + i) + 3];
+   }
+   else for (int i=first; i < end; ++i) Dest[i] = 255.0f * filter_height_sample<true>(row, x + i, 0);
 }
 
 //********************************************************************************************************************
@@ -1583,7 +1606,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    std::span<lit_light> Prepared, double SpotHeight, const map_height &NormalHeight, double UnitSize, int Width,
    int Height, filter_pending_inputs *Pending)
 {
-   const bool scalar = Source.Format IS filter_surface_format::SCALAR_F32;
+   const bool scalar = is_float_format(Source.Format);
    const bool wide = (not scalar) and ((Features & LFX::DEQUANTISE_WIDE) != LFX::NIL);
    const bool legacy = (not scalar) and ((Features & LFX::DEQUANTISE) != LFX::NIL);
    const bool dequantise = wide or legacy;
@@ -1601,7 +1624,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
 
    // The diffuse and specular output functions expect each channel of the light in the range 0 - 1, and apply the
    // intensity to the light's strength.  A spot light only scales the colour down, so limiting it here is sufficient.
-   // The combined type takes the light at its full intensity and clamps on output.  A light without a colour of its
+   // The combined type takes the light at full intensity and clamps only byte output.  A light without a colour of its
    // own uses the effect's colour.
 
    for (size_t i=0; i < Prepared.size(); i++) {
@@ -1668,7 +1691,8 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    // The albedo's channels are converted to the filter's colour space through a table.
 
    std::array<float, 256> albedo_lut;
-   if (Albedo) colour_table(albedo_lut, Albedo->Encoding IS CS::LINEAR_RGB, Linear);
+   const bool hdr_albedo = Albedo and (Albedo->Format IS filter_surface_format::RGBA_F32);
+   if (Albedo and (not hdr_albedo)) colour_table(albedo_lut, Albedo->Encoding IS CS::LINEAR_RGB, Linear);
 
    // The matcap's colour, for the combined type.
 
@@ -1683,8 +1707,8 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       MatcapEnv = nullptr;
    });
    const auto &origin = render.VectorClip;
-   const int scene_x = origin.left + (ExportAOScalar ? 0 : Target->Clip.Left);
-   const int scene_y = origin.top + (ExportAOScalar ? 0 : Target->Clip.Top);
+   const int scene_x = origin.left + (not Target ? 0 : Target->Clip.Left);
+   const int scene_y = origin.top + (not Target ? 0 : Target->Clip.Top);
 
    int num_threads = std::min(int(std::thread::hardware_concurrency()), Height);
    if (num_threads < 1) num_threads = 1;
@@ -1696,7 +1720,9 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    lit_surface surface = {
       .heights = nullptr, .detail = nullptr, .curve = nullptr, .shadow = nullptr, .raised = nullptr,
       .heightfield_ao = nullptr,
-      .albedo = nullptr, .albedo_lut = albedo_lut.data(), .albedo_stride = 0, .albedo_width = 0, .albedo_height = 0,
+      .albedo = nullptr, .albedo_lut = hdr_albedo ? nullptr : albedo_lut.data(),
+      .albedo_format = (Albedo and Albedo->Bitmap) ? Albedo->Bitmap->ColourFormat : nullptr,
+      .albedo_stride = 0, .albedo_width = 0, .albedo_height = 0,
       .albedo_premul = false, .stride = stride, .height = Height, .normal = NormalHeight,
       .curvature = MapHeight * (1.0 / 255.0) * UnitSize * UnitSize, .sharpen = sharpen_weight(UnitSize),
       .lights = multiple ? std::span<const lit_light>(Prepared) : std::span<const lit_light>(),
@@ -1899,8 +1925,10 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       double anchor_x = (render.FilterRegion.left + render.FilterRegion.right) * 0.5;
       double anchor_y = (render.FilterRegion.top + render.FilterRegion.bottom) * 0.5;
       render.Transform.transform(&anchor_x, &anchor_y);
-      anchor_x -= Target->Clip.Left;
-      anchor_y -= Target->Clip.Top;
+      if (Target) {
+         anchor_x -= Target->Clip.Left;
+         anchor_y -= Target->Clip.Top;
+      }
       const double to_levels = 255.0 / SpotHeight;
 
       auto launch = [&pool](int Count, auto &&Function) {
@@ -2014,11 +2042,11 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    surface.heightfield_ao = ao;
 
    if (Albedo) { // The albedo is aligned with the height input, as for the other dual-input effects
-      const auto mix = Albedo->Bitmap;
-      surface.albedo = mix->Data + (mix->Clip.Left * 4) + (mix->Clip.Top * mix->LineWidth);
-      surface.albedo_stride = mix->LineWidth;
-      surface.albedo_width  = std::max(0, mix->Clip.Right - mix->Clip.Left);
-      surface.albedo_height = std::max(0, mix->Clip.Bottom - mix->Clip.Top);
+      const auto &clip = Albedo->Valid;
+      surface.albedo = Albedo->row(clip.top) + clip.left * filter_pixel_bytes(Albedo->Format);
+      surface.albedo_stride = Albedo->Stride;
+      surface.albedo_width  = clip.width();
+      surface.albedo_height = clip.height();
       surface.albedo_premul = Albedo->Alpha IS filter_alpha::PREMULTIPLIED;
    }
 

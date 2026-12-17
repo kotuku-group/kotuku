@@ -10,6 +10,9 @@ native units of the model, so that they can be processed with @MathFX, @Percenti
 without changing chroma, boosting saturation from a mask, and packing independent fields into the channels of an
 image.
 
+In HDR filters the RGB channels use linear light and retain signed values and highlights above 1.  Alpha remains
+in the range 0 to 1.  The hue-based models use the unit sRGB gamut.
+
 #Operation selects one of three modes:
 
 <types type="Operation">
@@ -173,7 +176,7 @@ struct channel_source {
       if ((x < View.Valid.left) or (x >= View.Valid.right) or (y < View.Valid.top) or (y >= View.Valid.bottom)) {
          return nullptr;
       }
-      return View.row(y) + std::ptrdiff_t(x) * 4;
+      return View.row(y) + std::ptrdiff_t(x) * filter_pixel_bytes(View.Format);
    }
 
    std::array<uint8_t, 4> rgba(int X, int Y) const {
@@ -188,6 +191,13 @@ struct channel_source {
       if (View.Format IS filter_surface_format::SCALAR_F32) {
          if (auto pixel = sample(X, Y)) return *(const float *)pixel;
          return 0.0;
+      }
+
+      if (View.Format IS filter_surface_format::RGBA_F32) {
+         const auto pixel = (const float *)sample(X, Y);
+         if (not pixel) return 0.0;
+         if (Channel IS MCH::LUMINANCE) return 0.2126 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2];
+         return pixel[int(Channel)];
       }
 
       const auto [r, g, b, a] = rgba(X, Y);
@@ -230,7 +240,9 @@ static ERR prepare_channel_source(extChannelFX *Self, const filter_surface_view 
       Source.View.Valid = Raw.Valid;
       Source.Offsets = channel_offsets(*Source.View.Bitmap);
    }
-   else if (Raw.Format IS filter_surface_format::SCALAR_F32) Source.View = Raw;
+   else if ((Raw.Format IS filter_surface_format::SCALAR_F32) or (Raw.Format IS filter_surface_format::RGBA_F32)) {
+      Source.View = Raw;
+   }
    else return ERR::NoSupport;
 
    Source.Raw = Raw.Data;
@@ -250,6 +262,18 @@ static channel_colour::triplet channel_components(CHM Model, bool Linear, const 
       case CHM::LAB: return from_lab(r, g, b);
       default:       return from_rgb(r, g, b, Linear);
    }
+}
+
+static channel_colour::triplet hdr_components(CHM Model, channel_colour::triplet RGB)
+{
+   using namespace channel_colour;
+   if (Model IS CHM::RGB) return RGB;
+   if (Model IS CHM::LAB) return linear_lab(RGB);
+
+   for (auto &value : RGB) value = linear_to_srgb(std::clamp(value, 0.0, 1.0));
+   if (Model IS CHM::HSL) return encoded_hsl(RGB);
+   if (Model IS CHM::HSV) return encoded_hsv(RGB);
+   return encoded_hsy(RGB);
 }
 
 static bool channel_rgb(CHM Model, bool Linear, CGM Mode, channel_colour::triplet Components,
@@ -281,7 +305,9 @@ static ERR CHANNELFX_Draw(extChannelFX *Self, struct acDraw *Args)
    const bool extract   = operation IS CHO::EXTRACT;
    const bool replace   = operation IS CHO::REPLACE;
    const auto bitmap    = Self->Target;
-   if ((not extract) and ((not bitmap) or (bitmap->BytesPerPixel != 4))) return ERR::InvalidState;
+   const bool hdr       = step->Format IS filter_surface_format::RGBA_F32;
+   if (replace and (Self->Channel IS CHC::LUMINANCE)) return ERR::InvalidValue;
+   if ((not hdr) and (not extract) and ((not bitmap) or (bitmap->BytesPerPixel != 4))) return ERR::InvalidState;
 
    // Resolve Input and the active maps before starting workers.  Standard source capture can call back into the scene.
 
@@ -314,8 +340,8 @@ static ERR CHANNELFX_Draw(extChannelFX *Self, struct acDraw *Args)
 
    filter_surface_view target;
    float *samples = nullptr;
-   if (extract) {
-      if (auto error = get_numeric_target(Self, target, samples); error != ERR::Okay) return error;
+   if (extract or hdr) {
+      if (auto error = get_filter_float_target(Self, step->Format, target, samples); error != ERR::Okay) return error;
    }
 
    // Match clip_to_subregion(): a rotated or skewed processing rectangle has corners outside the filter region, where
@@ -337,7 +363,7 @@ static ERR CHANNELFX_Draw(extChannelFX *Self, struct acDraw *Args)
    const bool byte_replace  = replace and (alpha_channel or ((model IS CHM::RGB) and (not linear)));
    const bool alpha_bound   = sources[CHANNEL_ALPHA + 1].Raw != nullptr;
    const auto &decode       = linear ? channel_colour::glSRGBDecode : channel_colour::glSRGBUnit;
-   const auto offsets       = extract ? std::array<int, 4>{} : channel_offsets(*bitmap);
+   const auto offsets       = (extract or hdr) ? std::array<int, 4>{} : channel_offsets(*bitmap);
    const auto stride        = std::ptrdiff_t(target.Stride / sizeof(float));
 
    const std::array constants { Self->FirstValue, Self->SecondValue, Self->ThirdValue, Self->AlphaValue };
@@ -353,8 +379,8 @@ static ERR CHANNELFX_Draw(extChannelFX *Self, struct acDraw *Args)
          if ((gamut IS CGM::ERROR) and failed.load(std::memory_order_relaxed)) return;
 
          const int sy = render.VectorClip.top + y;
-         auto frow = extract ? samples + std::ptrdiff_t(y) * stride : nullptr;
-         auto brow = extract ? nullptr : bitmap->Data + std::ptrdiff_t(y) * bitmap->LineWidth;
+         auto frow = samples ? samples + std::ptrdiff_t(y) * stride : nullptr;
+         auto brow = samples ? nullptr : bitmap->Data + std::ptrdiff_t(y) * bitmap->LineWidth;
 
          for (int x = clip.left; x < clip.right; x++) {
             if (not full) {
@@ -364,6 +390,59 @@ static ERR CHANNELFX_Draw(extChannelFX *Self, struct acDraw *Args)
             }
 
             const int sx = render.VectorClip.left + x;
+            if (extract and (Self->Channel IS CHC::LUMINANCE)) {
+               frow[x] = float(base.scalar(sx, sy, MCH::LUMINANCE, 0.0));
+               continue;
+            }
+
+            if (hdr or (extract and (base.View.Format IS filter_surface_format::RGBA_F32))) {
+               const auto p = base.Raw ? (const float *)base.sample(sx, sy) : nullptr;
+               channel_colour::triplet rgb = {};
+               if (p) rgb = { p[0], p[1], p[2] };
+               if (extract) {
+                  frow[x] = p ? (alpha_channel ? p[3] : float(hdr_components(model, rgb)[channel])) : 0.0f;
+                  continue;
+               }
+
+               double alpha;
+               if (replace and alpha_channel) alpha = read(CHANNEL_FIRST, sx, sy);
+               else if (replace and (not alpha_bound)) alpha = p ? p[3] : 0.0;
+               else alpha = read(CHANNEL_ALPHA, sx, sy);
+               if (not channel_colour::unit_sample(alpha, gamut)) {
+                  failed.store(true, std::memory_order_relaxed);
+                  return;
+               }
+
+               if ((alpha > 0) and (not (replace and alpha_channel))) {
+                  channel_colour::triplet components;
+                  if (replace) {
+                     components = hdr_components(model, rgb);
+                     components[channel] = read(CHANNEL_FIRST, sx, sy);
+                  }
+                  else components = { read(CHANNEL_FIRST, sx, sy), read(CHANNEL_SECOND, sx, sy),
+                     read(CHANNEL_THIRD, sx, sy) };
+
+                  if (model IS CHM::RGB) {
+                     rgb = components;
+                     for (auto &value : rgb) {
+                        if ((gamut IS CGM::ERROR) and (not std::isfinite(float(value)))) {
+                           failed.store(true, std::memory_order_relaxed);
+                           return;
+                        }
+                     }
+                  }
+                  else {
+                     if (not channel_rgb(model, false, gamut, components, rgb)) {
+                        failed.store(true, std::memory_order_relaxed);
+                        return;
+                     }
+                     for (auto &value : rgb) value = channel_colour::srgb_to_linear(value);
+                  }
+               }
+               write_hdr_pixel(frow + x * 4, float(rgb[0]), float(rgb[1]), float(rgb[2]), float(alpha));
+               continue;
+            }
+
             auto rgba = base.rgba(sx, sy);
 
             if (extract) {
@@ -483,6 +562,8 @@ The channel is ordinal, so its meaning follows #ColourModel: `FIRST` is red, hue
 saturation or a*, and `THIRD` is blue, lightness, value or b*.  `ALPHA` is the straight alpha channel in the range 0
 to 1 for every model.  The default is `FIRST`.  This field is ignored when #Operation is `ASSEMBLE`.
 
+For `EXTRACT`, `LUMINANCE` returns linear Rec. 709 luminance regardless of #ColourModel.
+
 When #Operation is `REPLACE` with `ALPHA`, the colour of @FilterEffect.Input is retained exactly and only its alpha
 is replaced, and #Alpha is ignored.
 
@@ -490,7 +571,7 @@ is replaced, and #Alpha is ignored.
 
 static ERR CHANNELFX_SET_Channel(extChannelFX *Self, CHC Value)
 {
-   if ((Value < CHC::FIRST) or (Value > CHC::ALPHA)) return ERR::OutOfRange;
+   if ((Value < CHC::FIRST) or (Value > CHC::LUMINANCE)) return ERR::OutOfRange;
    const bool graph_changed = (Self->Operation IS CHO::REPLACE) and
       ((Value IS CHC::ALPHA) != (Self->Channel IS CHC::ALPHA));
    return update_channel(Self, Self->Channel, Value, graph_changed);
@@ -680,7 +761,7 @@ ERR channel_xml(const extFilterEffect &Base, filter_xml_element &Element)
    Element.Name = "xvg:feChannel";
 
    static constexpr std::string_view models[] = { "rgb", "hsl", "hsv", "lab", "hsy" };
-   static constexpr std::string_view components[] = { "first", "second", "third", "alpha" };
+   static constexpr std::string_view components[] = { "first", "second", "third", "alpha", "luminance" };
 
    if (Effect.Operation IS CHO::ASSEMBLE) Element.attribute("operation", "assemble");
    else if (Effect.Operation IS CHO::REPLACE) Element.attribute("operation", "replace");
@@ -758,7 +839,8 @@ filter_operation describe_channelfx(const extFilterEffect *Effect)
    const auto channel = (const extChannelFX *)Effect;
    return {
       .Inputs = (channel->Operation IS CHO::ASSEMBLE) ? filter_inputs::GENERATOR : filter_inputs::SINGLE,
-      .Format = channel_output_format(channel->Operation)
+      .Format = channel_output_format(channel->Operation),
+      .SupportsHDR = true
    };
 }
 

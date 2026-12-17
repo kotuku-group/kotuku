@@ -30,6 +30,7 @@ struct filter_feedback_state {
 
 struct filter_feedback_frame {
    filter_feedback_capture Capture;
+   filter_surface_view Converted; // Optional colour conversion to the frame precision, owned by the draw
    std::unique_ptr<uint8_t[]> Data; // Replacement storage when the frame changes size
    size_t Bytes = 0;
    int Stride = 0;
@@ -302,6 +303,12 @@ inline bool copy_overlap(const filter_feedback_state &State, const target_view &
          for (int y = Start; y < End; ++y) {
             const auto samples = (const float *)(source + size_t(y) * State.Stride);
             const auto output = (float *)(target + size_t(y) * Target.Stride);
+            if (State.Format IS filter_surface_format::RGBA_F32) {
+               for (int i=0; i < width * 4; i += 4) {
+                  write_hdr_pixel(output + i, samples[i], samples[i + 1], samples[i + 2], samples[i + 3] * decay);
+               }
+               continue;
+            }
             for (size_t i = 0; i < row_bytes / sizeof(float); ++i) {
                output[i] = std::isfinite(samples[i]) ? samples[i] * decay : 0.0f;
             }
@@ -339,6 +346,17 @@ inline bool resample(const filter_feedback_state &State, const target_view &Targ
       else if (State.NormalMap) resize([](uint8_t *, const uint8_t *) { });
       else resize([alpha_byte = Options.AlphaByte](uint8_t *Target, const uint8_t *) {
          if (not Target[alpha_byte]) std::memset(Target, 0, 4);
+      });
+   }
+   else if (State.Format IS filter_surface_format::RGBA_F32) {
+      detail::resample_rows<4 * sizeof(float)>(State, Target, [&](uint8_t *Data, const uint8_t *P00,
+         const uint8_t *P10, const uint8_t *P01, const uint8_t *P11, double TX, double TY) {
+         filter_hdr_sum sum;
+         sum.add((const float *)P00, (1 - TX) * (1 - TY));
+         sum.add((const float *)P10, TX * (1 - TY));
+         sum.add((const float *)P01, (1 - TX) * TY);
+         sum.add((const float *)P11, TX * TY);
+         sum.store((float *)Data, Options.Decay);
       });
    }
    else if (State.Format IS filter_surface_format::SCALAR_F32) {

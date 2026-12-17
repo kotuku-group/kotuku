@@ -84,7 +84,7 @@ size_t lighting_pass::estimate_enhanced_scratch_bytes() const
          double y = (render.FilterRegion.top + render.FilterRegion.bottom) * 0.5;
          render.Transform.transform(&x, &y);
          const double elevation = local_shadows::anchor_elevation(pos.x, pos.y, pos.z,
-            x - Effect.Target->Clip.Left, y - Effect.Target->Clip.Top, 0);
+            x - (Effect.Target ? Effect.Target->Clip.Left : 0), y - (Effect.Target ? Effect.Target->Clip.Top : 0), 0);
          if ((elevation > 0) and (elevation + asin(Effect.Wrap) < 89 * DEG2RAD)) count += area;
       }
    }
@@ -95,6 +95,7 @@ size_t lighting_pass::estimate_enhanced_scratch_bytes() const
 ERR lighting_pass::dispatch()
 {
    const auto &render = *Effect.Filter->Render;
+   // The target and eager float colour adaptations are already charged at their actual stride in LiveBytes.
    const size_t available = MAX_FILTER_SURFACE_BYTES - render.LiveBytes;
    const size_t inputs = adaptation_bytes();
    size_t required = estimate_enhanced_scratch_bytes();
@@ -120,7 +121,8 @@ ERR lighting_pass::dispatch()
    }
 
    if (Pending) for (const auto &input : *Pending) {
-      auto error = read_filter_input(&Effect, *input.Binding, *input.Destination);
+      // Only native byte and scalar reads can be deferred.  Keep the format used to plan the row readers.
+      auto error = read_filter_input(&Effect, *input.Binding, *input.Destination, nullptr, true);
       if (error != ERR::Okay) return error;
    }
    return ERR::Continue;
@@ -247,7 +249,7 @@ struct scaled_input {
             return { Format.RedPos >> 3, Format.GreenPos >> 3, Format.BluePos >> 3, Format.AlphaPos >> 3 };
          };
          Options.SourceChannels = channels(*source.Bitmap->ColourFormat);
-         Options.TargetChannels = Pass.Effect.ExportAOScalar ? Options.SourceChannels :
+         Options.TargetChannels = (not Pass.Effect.Target) ? Options.SourceChannels :
             channels(*Pass.Effect.Target->ColourFormat);
       }
 
@@ -559,7 +561,7 @@ ERR lighting_pass::draw_tiled()
    tile.raised = first.raised;
    tile.frame_width = w;
    tile.frame_height = h;
-   const bool scalar = Source.Format IS filter_surface_format::SCALAR_F32;
+   const bool scalar = is_float_format(Source.Format);
    const int alpha = scalar ? 0 : Source.Bitmap->ColourFormat->AlphaPos >> 3;
    const int margin = int(toksvig and (tiles.Width < w));
    rect padded{ 0 };
@@ -718,7 +720,7 @@ ERR lighting_pass::draw_tiled()
       }
       if (Albedo) {
          const int x = tile.scene_x - Albedo->OriginX, y = tile.scene_y - Albedo->OriginY;
-         tile.albedo = Albedo->row(y) + x * 4;
+         tile.albedo = Albedo->row(y) + x * filter_pixel_bytes(Albedo->Format);
          tile.albedo_stride = Albedo->Stride;
          tile.albedo_width = Albedo->Valid.right - x;
          tile.albedo_height = Albedo->Valid.bottom - y;

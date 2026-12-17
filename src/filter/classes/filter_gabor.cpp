@@ -234,7 +234,7 @@ static ERR GABORFX_Draw(extGaborFX *Self, struct acDraw *Args)
       field.Map = &field_map;
       field.ToScene = to_scene;
       field.Angle = Self->FieldMode IS GBF::ANGLE;
-      field.Encoded = field_map.Source.Format IS filter_surface_format::RGBA8;
+      field.Encoded = is_colour_format(field_map.Source.Format);
    }
 
    const std::array constants { Self->Angle, wavelength, Self->WavelengthJitter, Self->Phase };

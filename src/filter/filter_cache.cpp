@@ -144,6 +144,9 @@ filter_cache_key compute_step_cache_key(const filter_render_context &Render, con
 
    if (Step.Effect and (Step.Effect IS Render.Plan.Terminal.get())) hasher.mix_enum(Render.Plan.MapMode);
    hasher.mix_enum(Step.Format);
+   if (Step.Effect and Step.Effect->Filter and (Step.Effect->Filter->Precision IS VFP::HDR)) {
+      hasher.mix_enum(VFP::HDR);
+   }
    hasher.mix_double(Step.Scale);
    hasher.mix_enum(Step.ScaleFilter);
    hasher.mix_enum(ColourSpace);

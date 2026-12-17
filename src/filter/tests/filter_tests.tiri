@@ -192,6 +192,8 @@ glFixtures.push(
 glFixtures.push(
    { name='ChannelFilters', path='channel.svg', pageWidth=980, pageHeight=500,
       pHash=array<byte> { 217,39,91,203,25,180,39,132, 205,37,90,78,217,145,165,90, 25,229,91,176,207,73,33,91 } },
+   { name='ToneMap', path='tone_map.svg', pageWidth=820, pageHeight=412,
+      pHash=array<byte> { 232,30,30,30,22,158,70,99, 184,14,6,78,6,94,198,251, 216,22,38,38,38,206,102,249 } },
    { name='Grade', path='grade.svg', pageWidth=1200, pageHeight=604,
       pHash=array<byte> { 134,76,246,19,122,26,15,195, 140,196,94,27,122,19,131,124, 196,229,154,26,58,147,109,26 } },
    { name='GradientMap', path='gradient_map.svg', pageWidth=980, pageHeight=740,
@@ -349,6 +351,13 @@ glFixtures.push(
 )
 
 ----------------------------------------------------------------------------------------------------------------------
+glFixtures.push(
+   { name='HDRToneMap', path='hdr_tonemap.svg', pageWidth=1100, pageHeight=790,
+      pHash=array<byte> { 0,126,126,6,126,7,126,3, 0,254,118,11,118,3,246,11, 0,254,54,63,86,11,86,41 } },
+   { name='HDRBloomLighting', path='hdr_bloom_lighting.svg', pageWidth=1032, pageHeight=428,
+      pHash=array<byte> { 46,47,214,214,41,41,82,208, 132,31,126,94,129,169,122,80, 128,151,126,126,129,129,110,198 } }
+)
+
 -- CTest supplies a one-based shard number and count. Direct Flute runs register the entire suite.
 
 function fixtureShard():<num, num>

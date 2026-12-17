@@ -26,6 +26,7 @@ static const struct FieldDef clCellularFXFOM[] = {
    { "Scalar", 0x00000001 },
    { "Native", 0x00000002 },
    { "Vector", 0x00000003 },
+   { "Hdr", 0x00000004 },
    { nullptr, 0 }
 };
 

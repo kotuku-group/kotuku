@@ -61,18 +61,44 @@ using composite_height_kernel = double (*)(double, double, const cb::arithmetic_
 struct composite_operator {
    OP Operator;
    std::array<composite_image_kernel, int(CAM::OPAQUE) + 1> Image = {};
+   std::array<composite_image_kernel, int(CAM::OPAQUE) + 1> HDR = {};
    composite_height_kernel Height = nullptr;
 };
+
+// Artistic modes assume display-range inputs.  Clamp only the operands of those modes so that an unmasked
+// backdrop can still pass through at its original radiance.
+
+template<cb::OP Kernel, cb::CAM Mode = cb::CAM::STANDARD>
+static cb::rgba composite_hdr(const cb::rgba &Src, const cb::rgba &Mix, const cb::arithmetic_coefficients &K) noexcept
+{
+   using enum cb::OP;
+   if constexpr (cb::detail::porter_duff<Kernel> or (Kernel IS PLUS) or (Kernel IS MINUS) or
+       (Kernel IS ARITHMETIC) or (Kernel IS MULTIPLY) or (Kernel IS LIGHTEN) or (Kernel IS DARKEN) or
+       (Kernel IS SCREEN)) return cb::evaluate<Kernel, Mode, true>(Src, Mix, K);
+   else {
+      auto bounded = [](cb::rgba Colour) {
+         Colour.r = std::clamp(Colour.r, 0.0f, 1.0f);
+         Colour.g = std::clamp(Colour.g, 0.0f, 1.0f);
+         Colour.b = std::clamp(Colour.b, 0.0f, 1.0f);
+         return Colour;
+      };
+      return bounded(cb::evaluate<Kernel, Mode>(bounded(Src), bounded(Mix), K));
+   }
+}
 
 template<cb::OP Kernel>
 static constexpr composite_operator composite_entry(OP Operator)
 {
    composite_operator entry { Operator };
    entry.Image[int(CAM::STANDARD)] = cb::evaluate<Kernel>;
+   entry.HDR[int(CAM::STANDARD)] = composite_hdr<Kernel>;
    if constexpr (cb::alpha_mode_supported<Kernel>) {
       entry.Image[int(CAM::PRESERVE_MIX)] = cb::evaluate<Kernel, cb::CAM::PRESERVE_MIX>;
       entry.Image[int(CAM::PRESERVE_INPUT)] = cb::evaluate<Kernel, cb::CAM::PRESERVE_INPUT>;
       entry.Image[int(CAM::OPAQUE)] = cb::evaluate<Kernel, cb::CAM::OPAQUE>;
+      entry.HDR[int(CAM::PRESERVE_MIX)] = composite_hdr<Kernel, cb::CAM::PRESERVE_MIX>;
+      entry.HDR[int(CAM::PRESERVE_INPUT)] = composite_hdr<Kernel, cb::CAM::PRESERVE_INPUT>;
+      entry.HDR[int(CAM::OPAQUE)] = composite_hdr<Kernel, cb::CAM::OPAQUE>;
    }
    if constexpr (cb::height_supported<Kernel>) entry.Height = cb::evaluate_height<Kernel>;
    return entry;
@@ -275,6 +301,44 @@ static void draw_image_composite(extCompositeFX *Self, const filter_step &Step, 
    });
 }
 
+//********************************************************************************************************************
+
+static ERR draw_hdr_composite(extCompositeFX *Self, const filter_surface_view &Input, const filter_surface_view &Mix,
+   const filter_map_view &Mask)
+{
+   const auto kernel = glCompositeOperators[int(Self->Operator)].HDR[int(Self->AlphaMode)];
+   if ((not kernel) or (Input.Format != filter_surface_format::RGBA_F32) or
+       (Mix.Format != filter_surface_format::RGBA_F32)) return ERR::NoSupport;
+   filter_surface_view target;
+   float *dest;
+   if (auto error = get_hdr_target(Self, target, dest); error != ERR::Okay) return error;
+   const cb::arithmetic_coefficients coefficients { Self->K1, Self->K2, Self->K3, Self->K4 };
+   const auto read = [](const filter_surface_view &View, int X, int Y) -> cb::rgba {
+      X -= View.OriginX;
+      Y -= View.OriginY;
+      if (not View.Valid.hit_test(X, Y)) return {};
+      const auto p = (const float *)View.row(Y) + 4 * X;
+      return { p[0], p[1], p[2], p[3] };
+   };
+   const auto &clip = target.Valid;
+   filter_rows(clip.width(), clip.top, clip.bottom, [&](int Start, int End) {
+      for (int y=Start; y < End; ++y) {
+         auto out = dest + y * (target.Stride / sizeof(float)) + 4 * clip.left;
+         const int sy = target.OriginY + y;
+         for (int x=clip.left; x < clip.right; ++x, out += 4) {
+            const int sx = target.OriginX + x;
+            float amount = float(Self->Amount);
+            if (Mask.Source.Data) amount *= cb::mask_value(Mask.sample(sx + 0.5, sy + 0.5)[0]);
+            const auto mix = read(Mix, sx, sy);
+            auto result = mix;
+            if (amount > 0) result = cb::apply_amount(mix, kernel(read(Input, sx, sy), mix, coefficients), amount);
+            write_hdr_pixel(out, result.r, result.g, result.b, result.a);
+         }
+      }
+   });
+   return ERR::Okay;
+}
+
 /*********************************************************************************************************************
 -ACTION-
 Draw: Render the effect to the target bitmap.
@@ -286,7 +350,10 @@ static ERR COMPOSITEFX_Draw(extCompositeFX *Self, struct acDraw *Args)
    const auto step = active_filter_step(Self);
    if (not step) return ERR::InvalidState;
    const bool numeric = step->Format IS filter_surface_format::SCALAR_F32;
-   if ((not numeric) and ((not Self->Target) or (Self->Target->BytesPerPixel != 4))) return ERR::InvalidState;
+   const bool hdr = step->Format IS filter_surface_format::RGBA_F32;
+   if ((not numeric) and (not hdr) and ((not Self->Target) or (Self->Target->BytesPerPixel != 4))) {
+      return ERR::InvalidState;
+   }
 
    filter_surface_view input, mixture;
    if (auto error = get_source_view(Self, input, filter_input_role::INPUT); error != ERR::Okay) return error;
@@ -297,6 +364,7 @@ static ERR COMPOSITEFX_Draw(extCompositeFX *Self, struct acDraw *Args)
       if (auto error = get_filter_map(Self, Self->AmountMask.Name, mask); error != ERR::Okay) return error;
    }
 
+   if (hdr) return draw_hdr_composite(Self, input, mixture, mask);
    if (numeric) {
       const auto kernel = glCompositeOperators[int(Self->Operator)].Height;
       if (not kernel) return ERR::NoSupport;
@@ -526,7 +594,12 @@ static ERR COMPOSITEFX_SET_K4(extCompositeFX *Self, double Value)
 OutputMode: Selects image or floating-point height output.
 Lookup: FOM
 
-The default `IMAGE` mode composites colour images.  In `HEIGHT` mode the effect combines two height maps and
+The default `IMAGE` mode composites colour images.  With @VectorFilter.Precision set to `HDR`, Porter-Duff operators,
+`PLUS`, `MINUS`, `ARITHMETIC`, `MULTIPLY`, `LIGHTEN`, `DARKEN` and `SCREEN` preserve linear RGB outside zero to one.
+Alpha stays in this range.  Other blend modes, including `OVERLAY`, `DODGE` and `BURN`, clamp their operands and
+result to this range before #Amount interpolates from the original Mix.
+
+In `HEIGHT` mode the effect combines two height maps and
 produces a floating-point height, for enhanced @LightingFX and other effects that accept heights.  Each input
 supplies a height: a native height from an effect such as @BlurFX or @TurbulenceFX in `HEIGHT` mode, or the alpha
 channel of an image.  Pixels outside of an input read as zero.
@@ -706,5 +779,5 @@ filter_operation describe_compositefx(const extFilterEffect *Effect)
          .LocalCoordinates = true
       };
    }
-   return { .Inputs = filter_inputs::DUAL, .LocalCoordinates = true };
+   return { .Inputs = filter_inputs::DUAL, .SupportsHDR = true, .LocalCoordinates = true };
 }

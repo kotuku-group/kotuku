@@ -22,6 +22,7 @@
 <p>For effects that support parameter maps, use <code>SetKey</code> with <code>effect.parameter</code>.  Identify the effect by its unique object name or by its numeric object ID prefixed with <code>#</code>. <code>GetKey</code> returns the canonical binding.  Pass an empty key to list configured bindings by effect ID.</p>
 <p><class name="FilterCurve">FilterCurve</class> objects owned by the filter define reusable curve profiles that effects can share.  Their parameters are addressed through the filter with <code>curve.path</code>, and through an effect's curve slot with <code>effect.slot.path</code>, e.g. <code>noise.OctaveProfile.rings.frequency</code>.</p>
 <p>The filter's output is composited into the target with the blend mode resolved for the client vector, as described for <class name="Vector" field="ColourSpace">Vector.ColourSpace</class>, and the filter's <fl>Opacity</fl> is applied at the same time.  The filter's own <fl>ColourSpace</fl> governs effect processing only and does not affect how the output is composited.</p>
+<p><fl>Precision</fl> defaults to <code>SDR</code>.  Set it to <code>HDR</code> with <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> set to <code>NONE</code> to enable floating-point colour on effects that support it.  Other colour effects continue to use 8-bit images.  Before an 8-bit effect or scene composition, linear RGB is clamped to the range 0 to 1 and encoded as sRGB.  Use <method>Evaluate</method> to read the unclipped values of a floating-point result.</p>
 <p>Effects can read content that lies beyond the edges of the page, within the filter region, so a filtered vector that touches or crosses a page edge is processed as if the page were larger.  Samples outside of the filter region are transparent black.  The output is clipped to the page and any clipping imposed by container viewports.</p>
 <p>If the processing region or the pipeline exceeds an internal resource limit, the renderer logs the failure and omits the filter output.  Processing margins are preserved for successful renders.</p>
 <p>A pipeline can also be drawn independently of any vector.  <method>RenderTo</method> draws the result into a bitmap, and <method>Evaluate</method> reads it as floating point samples, which includes the scalar fields and vector maps produced by numerical effects.  <method>ExtractPaths</method> converts scalar fields into vector contour paths at selected levels.  These methods allow a filter to serve as a general purpose image and field processor, for instance to bake textures, height maps and distance fields in advance.</p>
@@ -134,8 +135,9 @@
 <list type="bullet">
 <li>A scalar field stores one float per pixel.</li>
 <li>A vector map stores two floats per pixel, X followed by Y.</li>
-<li>An RGBA image stores four floats per pixel in red, green, blue and alpha order.  The values range from 0 to 1, with
-straight alpha and sRGB encoded colour.</li>
+<li>An RGBA image stores four floats per pixel in red, green, blue and alpha order.  Alpha is straight and
+ranges from 0 to 1.  A floating-point colour result returns unclipped linear RGB.  An 8-bit result returns sRGB
+components scaled to the range 0 to 1.</li>
 </list>
 <p><code>Samples</code> must hold exactly <code>Width * Height</code> times the number of floats per pixel.  Image pixels that lie outside of the filter region or the last effect's subregion are transparent black.  Numerical pixels outside of those areas hold the last effect's clipping value, which is NaN for most effects and zero for effects that fill their output, such as <class name="FlowFX">FlowFX</class> and <class name="ScatterFX">ScatterFX</class>.</p>
 <p>The following reads a 64 x 64 scalar field:</p>
@@ -261,7 +263,9 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
       <type lookup="VCS">VCS</type>
       <description>
 <p>By default, colour filters are processed in SRGB format.  This is the same colour space as used by the rest of the graphics system, which means that no special conversion is necessary prior to and post filter processing.  However, linear RGB is better suited for producing high quality results at a cost of speed.</p>
-<p>Intermediate images are always stored in sRGB encoding.  When <code>LINEAR_RGB</code> is selected, effects that honour this setting decode their inputs, process them in linear RGB and encode the result for storage.  These are <class name="BlurFX">BlurFX</class>, <class name="ColourFX">ColourFX</class>, <class name="CompositeFX">CompositeFX</class>, <class name="ConvolveFX">ConvolveFX</class>, <class name="DisplacementFX">DisplacementFX</class> (for the displacement map), <class name="LightingFX">LightingFX</class>, <class name="MergeFX">MergeFX</class>, <class name="MorphologyFX">MorphologyFX</class>, <class name="RemapFX">RemapFX</class>, <class name="GradeFX">GradeFX</class> and <class name="ScatterFX">ScatterFX</class>. Colours that are input values, such as the colour of a <class name="FloodFX">FloodFX</class>, are stored as given and are not converted.</p>
+<p>8-bit intermediate images use sRGB encoding.  When <code>LINEAR_RGB</code> is selected, effects that honour this setting decode their inputs, process them in linear RGB and encode the result for storage.  These are <class name="BlurFX">BlurFX</class>, <class name="ColourFX">ColourFX</class>, <class name="CompositeFX">CompositeFX</class>, <class name="ConvolveFX">ConvolveFX</class>, <class name="DisplacementFX">DisplacementFX</class> (for the displacement map), <class name="LightingFX">LightingFX</class>, <class name="MergeFX">MergeFX</class>, <class name="MorphologyFX">MorphologyFX</class>, <class name="RemapFX">RemapFX</class>, <class name="GradeFX">GradeFX</class> and <class name="ScatterFX">ScatterFX</class>.</p>
+<p>Floating-point colour images use linear RGB.  <class name="ToneMapFX">ToneMapFX</class> always processes colour in linear RGB and selects its output encoding with <class name="ToneMapFX" field="OutputMode">ToneMapFX.OutputMode</class>.</p>
+<p>Colours that are input values, such as the colour of a <class name="FloodFX">FloodFX</class>, are stored as given and are not converted.</p>
 <p>This setting applies only to the processing of effects within the pipeline.  The composite of the filter's output into the target is governed by the client vector's <class name="Vector" field="ColourSpace">Vector.ColourSpace</class>.</p>
 <p>An effect can override this setting with its own <class name="FilterEffect" field="ColourSpace">FilterEffect.ColourSpace</class>, which is the SVG equivalent of <code>color-interpolation-filters</code> on a filter primitive.</p>
 <p>The SVG standard defaults to linear RGB for filter effects, so the SVG parser selects <code>LINEAR_RGB</code> unless the <code>color-interpolation-filters</code> attribute states otherwise.  Filters created through the API retain the SRGB default.</p>
@@ -343,6 +347,16 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
       <type lookup="VFM">VFM</type>
       <description>
 <types lookup="VFM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Precision</name>
+      <comment>Selects the colour precision of effects that support floating-point images.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VFP">VFP</type>
+      <description>
+<types lookup="VFP"/>
       </description>
     </field>
 
@@ -460,6 +474,11 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
       <const name="NORMAL">Surface directions in the application normal convention.</const>
       <const name="REFLECTIVITY">Reflection strength.</const>
       <const name="ROUGHNESS">Surface roughness.</const>
+    </constants>
+
+    <constants lookup="VFP" comment="Colour precision for VectorFilter effects.">
+      <const name="HDR">Use straight linear floating-point colour where supported.  Requires scene compliance NONE.</const>
+      <const name="SDR">Use 8-bit sRGB images (default).</const>
     </constants>
 
     <constants lookup="VUNIT">

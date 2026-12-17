@@ -46,6 +46,7 @@ set (filter_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_contour.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_channel.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_grade.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_tonemap.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_colourmatrix.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_composite.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_convolve.cpp"
@@ -88,6 +89,7 @@ if (UNIT_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_derivatives.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_gabor.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_grade.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_tonemap.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_math.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_sampling.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_composite.cpp"
@@ -97,6 +99,7 @@ if (UNIT_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_slopeblur.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_percentile.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_radialblur.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_hdr.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_resample.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_feedback.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_symmetry.cpp"
@@ -148,6 +151,7 @@ if (BUILD_TESTS AND KOTUKU_LIGHTING_MEMORY_TESTS)
    flute_test(filter_lighting_memory "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_lighting_memory.tiri"
       LABELS suite_graphics)
    set_tests_properties(filter_lighting_memory PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+   flute_test(filter_hdr_benchmark "tests/test_filter_hdr_benchmark.tiri" LABELS suite_graphics)
 endif ()
 
 flute_test(filter_pipeline "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_pipeline.tiri" LABELS suite_graphics)

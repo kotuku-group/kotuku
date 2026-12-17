@@ -40,6 +40,11 @@ The filter's output is composited into the target with the blend mode resolved f
 for @Vector.ColourSpace, and the filter's #Opacity is applied at the same time.  The filter's own #ColourSpace
 governs effect processing only and does not affect how the output is composited.
 
+#Precision defaults to `SDR`.  Set it to `HDR` with @VectorScene.Compliance set to `NONE` to enable floating-point
+colour on effects that support it.  Other colour effects continue to use 8-bit images.  Before an 8-bit effect
+or scene composition, linear RGB is clamped to the range 0 to 1 and encoded as sRGB.  Use #Evaluate() to read the
+unclipped values of a floating-point result.
+
 Effects can read content that lies beyond the edges of the page, within the filter region, so a filtered vector that
 touches or crosses a page edge is processed as if the page were larger.  Samples outside of the filter region are
 transparent black.  The output is clipped to the page and any clipping imposed by container viewports.
@@ -232,8 +237,9 @@ number of floats per pixel depends on the result format of the last effect:
 <list type="bullet">
 <li>A scalar field stores one float per pixel.</li>
 <li>A vector map stores two floats per pixel, X followed by Y.</li>
-<li>An RGBA image stores four floats per pixel in red, green, blue and alpha order.  The values range from 0 to 1, with
-straight alpha and sRGB encoded colour.</li>
+<li>An RGBA image stores four floats per pixel in red, green, blue and alpha order.  Alpha is straight and
+ranges from 0 to 1.  A floating-point colour result returns unclipped linear RGB.  An 8-bit result returns sRGB
+components scaled to the range 0 to 1.</li>
 </list>
 
 `Samples` must hold exactly `Width * Height` times the number of floats per pixel.  Image pixels that lie outside of the
@@ -321,7 +327,7 @@ static ERR VECTORFILTER_Evaluate(extVectorFilter *Self, struct vf::Evaluate *Arg
             return ERR::Okay;
          }
 
-         std::fill(samples.begin(), samples.end(), Step.Operation.NumericClipValue);
+         std::fill(samples.begin(), samples.end(), filter_clip_value(Step));
          for_offscene_pixels(view, width, height, [&](int X, int Y, int LX, int LY) {
             const auto pixel = (const float *)view.row(LY) + std::ptrdiff_t(LX) * components;
             std::copy_n(pixel, components, samples.data() + (std::ptrdiff_t(Y) * width + X) * components);
@@ -752,6 +758,7 @@ static ERR VECTORFILTER_RenderTo(extVectorFilter *Self, struct vf::RenderTo *Arg
       .Output = grey16 ? filter_output_format::SCALAR_F32 : filter_output_format::RGBA8,
       .Deliver = [&](const filter_step &Step) -> ERR {
          if (grey16) write_offscene_grey16(Step.Result, target);
+         else if (Step.Format IS filter_surface_format::RGBA_F32) write_hdr_bitmap(Step.Result, target);
          else write_offscene_bitmap(Step.Result, target, Step.Operation.NormalOutput);
          return ERR::Okay;
       }
@@ -810,10 +817,14 @@ By default, colour filters are processed in SRGB format.  This is the same colou
 graphics system, which means that no special conversion is necessary prior to and post filter processing.  However,
 linear RGB is better suited for producing high quality results at a cost of speed.
 
-Intermediate images are always stored in sRGB encoding.  When `LINEAR_RGB` is selected, effects that honour this
+8-bit intermediate images use sRGB encoding.  When `LINEAR_RGB` is selected, effects that honour this
 setting decode their inputs, process them in linear RGB and encode the result for storage.  These are @BlurFX,
 @ColourFX, @CompositeFX, @ConvolveFX, @DisplacementFX (for the displacement map), @LightingFX, @MergeFX,
 @MorphologyFX, @RemapFX, @GradeFX and @ScatterFX.
+
+Floating-point colour images use linear RGB.  @ToneMapFX always processes colour in linear RGB and selects its
+output encoding with @ToneMapFX.OutputMode.
+
 Colours that are input values, such as the colour of a @FloodFX, are stored as given and are not converted.
 
 This setting applies only to the processing of effects within the pipeline.  The composite of the filter's output into
@@ -874,6 +885,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::LOOKUPFX:       error = lookup_xml(*Effect, Element); break;
       case CLASSID::CHANNELFX:      error = channel_xml(*Effect, Element); break;
       case CLASSID::GRADEFX:        error = grade_xml(*Effect, Element); break;
+      case CLASSID::TONEMAPFX:      error = tonemap_xml(*Effect, Element); break;
       case CLASSID::MATHFX:         error = math_xml(*Effect, Element); break;
       case CLASSID::MERGEFX:        Element.Name = "feMerge"; break;
       case CLASSID::MORPHOLOGYFX:   error = morphology_xml(*Effect, Element); break;
@@ -1338,6 +1350,31 @@ static ERR VECTORFILTER_SET_OutputMode(extVectorFilter *Self, VFM Value)
 /*********************************************************************************************************************
 
 -FIELD-
+Precision: Selects the colour precision of effects that support floating-point images.
+Lookup: VFP
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_GET_Precision(extVectorFilter *Self, VFP &Value)
+{
+   Value = Self->Precision;
+   return ERR::Okay;
+}
+
+static ERR VECTORFILTER_SET_Precision(extVectorFilter *Self, VFP Value)
+{
+   if ((Value != VFP::SDR) and (Value != VFP::HDR)) return ERR::OutOfRange;
+   if (Self->Precision != Value) {
+      Self->Precision = Value;
+      Self->GraphRevision++;
+      filter_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 PrimitiveUnits: Alters the behaviour of some effects that support alternative position calculations.
 
 PrimitiveUnits alters the behaviour of some effects when their dimensions are calculated.  The default value is
@@ -1515,7 +1552,7 @@ static ERR access_offscene_source(objBitmap *Source, std::optional<ScopedObjectA
 
 static size_t offscene_components(filter_surface_format Format)
 {
-   return (Format IS filter_surface_format::RGBA8) ? 4 : size_t(filter_components(Format));
+   return size_t(filter_components(Format));
 }
 
 //********************************************************************************************************************
@@ -1723,6 +1760,8 @@ static const FieldArray clFilterFields[] = {
    { "NormalEdge",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, VECTORFILTER_GET_NormalEdge, VECTORFILTER_SET_NormalEdge, &clVectorFilterFEM },
    { "NormalScale",    FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, VECTORFILTER_GET_NormalScale, VECTORFILTER_SET_NormalScale },
    { "OutputMode",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, VECTORFILTER_GET_OutputMode, VECTORFILTER_SET_OutputMode, &clVectorFilterVFM },
+   { "Precision",      FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, VECTORFILTER_GET_Precision,
+                       VECTORFILTER_SET_Precision, &clVectorFilterVFP },
    { "ShareImages",    FDF_VIRTUAL|FDF_SYSTEM|FDF_INT|FDF_W|FDF_PURE, nullptr, VECTORFILTER_SET_ShareImages },
    { "ReleaseImage",   FDF_VIRTUAL|FDF_SYSTEM|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, VECTORFILTER_SET_ReleaseImage },
    END_FIELD
