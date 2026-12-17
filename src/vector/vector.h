@@ -105,6 +105,7 @@ struct filter_param_desc;
 struct filter_render_context;
 struct filter_surface;
 class filter_step_cache;
+struct filter_image_sources;
 struct filter_cache_entry;
 class extVectorViewport;
 class extVectorClip;
@@ -852,6 +853,7 @@ class extVectorFilter : public objVectorFilter {
    filter_surface *LastOutput = nullptr;
    filter_cache_entry *ComposingCacheEntry = nullptr; // Pins a scalar result during scene composition
    std::unique_ptr<filter_step_cache> StepCache; // Intermediate results retained between draws; created on demand
+   std::unique_ptr<filter_image_sources> ImageSources; // Only during SVG filter construction
    filter_map_bindings SurfaceMaps;
    filter_final_frame LastFinalFrame; // Geometry of the last completed FINAL draw, for cache reuse by map exports
    VFM OutputMode = VFM::FINAL;
@@ -1066,7 +1068,7 @@ class extVectorScene : public objVectorScene {
    int KeyDefaultHandle = 0;
    ankerl::unordered_dense::map<std::string, OBJECTPTR> Defs;
    std::unordered_map<std::string, OBJECTPTR> DatabasePaints;
-   std::unordered_map<std::string, std::string> DatabasePaths;
+   std::unordered_multimap<std::string, std::string> DatabasePaths;
    bool DatabaseIndexed = false;
    std::unordered_set<extVectorViewport *> PendingResizeMsgs;
    ankerl::unordered_dense::map<extVector *, JTYPE> InputSubscriptions;

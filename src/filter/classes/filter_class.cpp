@@ -1,6 +1,6 @@
 /*********************************************************************************************************************
 
-Please note that this is not an extension of the Vector class.  It is used for the purposes of filter definitions only.
+Note: This is not an extension of the Vector class.  It is used for the purposes of filter definitions only.
 
 -CLASS-
 VectorFilter: Constructs filter pipelines that alter rendered vector graphics.
@@ -114,14 +114,19 @@ extVectorFilter::~extVectorFilter()
    }
 
    GraphRevision++;
+
    filter_modified(this);
+
    release_filter_surface(this, LastOutput);
+
    if (ComposingCacheEntry) StepCache->unpin(std::exchange(ComposingCacheEntry, nullptr));
    if (StepCache) StepCache->clear();
+
    auto surfaces = std::exchange(FreeSurfaces, nullptr);
    SurfaceBytes = 0;
    FeedbackBytes = 0;
    auto source_scene = std::exchange(SourceScene, nullptr);
+
    while (surfaces) {
       auto slot = surfaces;
       surfaces = slot->Next;
@@ -191,15 +196,18 @@ static ERR VECTORFILTER_BindMap(extVectorFilter *Self, struct vf::BindMap *Args)
    else {
       if ((not filter_map_bindings::valid(Args->Map)) or (Args->Channel < MCH::RED) or
           (Args->Channel > MCH::LUMINANCE)) return ERR::InvalidValue;
+
       if (auto effect = Args->Effect) {
          if ((std::ranges::find(Self->Effects, effect) IS Self->Effects.end()) or effect->collecting() or
              (not effect->initialised())) return ERR::InvalidValue;
          const auto kind = ((Args->Map IS VFM::DIFFUSE) or (Args->Map IS VFM::NORMAL)) ?
             filter_input_kind::IMAGE : filter_input_kind::SCALAR_MAP;
+
          if (auto error = validate_filter_producer_format(Self, { .Kind = kind }, effect); error != ERR::Okay) {
             return error;
          }
       }
+
       maps.Explicit = true;
       maps[Args->Map] = { Args->Effect, Args->Channel };
    }
@@ -318,6 +326,7 @@ static ERR VECTORFILTER_Evaluate(extVectorFilter *Self, struct vf::Evaluate *Arg
             const auto pixel = (const float *)view.row(LY) + std::ptrdiff_t(LX) * components;
             std::copy_n(pixel, components, samples.data() + (std::ptrdiff_t(Y) * width + X) * components);
          });
+
          return ERR::Okay;
       }
    };
@@ -399,15 +408,20 @@ static ERR VECTORFILTER_ExtractPaths(extVectorFilter *Self, struct vf::ExtractPa
    if (not Self->initialised()) return log.warning(ERR::NotInitialised);
    if (Self->Effects.empty()) return log.warning(ERR::FieldNotSet);
    if (Self->Render or Self->Composing) return log.warning(ERR::Recursion);
+
    if (Args->Width < 1 or Args->Height < 1 or Args->Width > 0xffff or Args->Height > 0xffff) {
       return log.warning(ERR::OutOfRange);
    }
+
    if (Args->Levels.empty()) return log.warning(ERR::Args);
    if (Args->Levels.size() > 256) return log.warning(ERR::OutOfRange);
+
    if (not std::isfinite(Args->Tolerance) or not std::isfinite(Args->Smoothness)) {
       return log.warning(ERR::InvalidValue);
    }
+
    if (Args->Tolerance < 0 or Args->Smoothness < 0 or Args->Smoothness > 1) return log.warning(ERR::OutOfRange);
+
    for (double level : Args->Levels) if (not std::isfinite(level)) return log.warning(ERR::InvalidValue);
 
    auto target = Args->Target;
@@ -1515,6 +1529,7 @@ static void for_offscene_pixels(const filter_surface_view &View, int Width, int 
    const int y0 = std::max(0, View.OriginY + View.Valid.top);
    const int x1 = std::min(Width, View.OriginX + View.Valid.right);
    const int y1 = std::min(Height, View.OriginY + View.Valid.bottom);
+
    for (int y = y0; y < y1; y++) {
       for (int x = x0; x < x1; x++) Function(x, y, x - View.OriginX, y - View.OriginY);
    }
@@ -1535,6 +1550,7 @@ static void write_offscene_grey16(const filter_surface_view &View, objBitmap *Ta
          const int ly = y - View.OriginY;
          const auto src = View.Data and (ly >= View.Valid.top) and (ly < View.Valid.bottom) ?
             (const float *)View.row(ly) : nullptr;
+
          for (int x = left; x < right; ++x) {
             const int lx = x - View.OriginX;
             dst[x] = src and (lx >= View.Valid.left) and (lx < View.Valid.right) ? quantise_grey16(src[lx]) : 0;
@@ -1559,6 +1575,7 @@ static void write_offscene_bitmap(const filter_surface_view &View, objBitmap *Ta
          auto dest = (uint32_t *)(Target->Data + std::ptrdiff_t(y) * Target->LineWidth);
          std::fill(dest + left, dest + std::max(right, left), 0u);
       }
+
       return;
    }
 
@@ -1577,6 +1594,7 @@ static void write_offscene_bitmap(const filter_surface_view &View, objBitmap *Ta
       for (int x = left; x < right; x++) {
          auto pixel   = dest + std::ptrdiff_t(x) * 4;
          const int lx = x - View.OriginX;
+
          if ((not row_valid) or (lx < View.Valid.left) or (lx >= View.Valid.right)) {
             ((uint32_t *)pixel)[0] = 0;
             continue;
@@ -1640,6 +1658,7 @@ static ERR extract_offscene_paths(const filter_surface_view &View, int Width, in
          case marching_squares::status::NO_SUPPORT: return ERR::NoSupport;
          case marching_squares::status::INVALID_ARGUMENT: return ERR::InvalidState;
       }
+
       for (const auto &segment : segments) {
          PathCommand command = {};
          switch (segment.Type) {
@@ -1657,6 +1676,26 @@ static ERR extract_offscene_paths(const filter_surface_view &View, int Width, in
          Commands.push_back(command);
       }
       Offsets[i + 1] = Commands.size();
+   }
+
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// The SVG parser brackets primitive construction with ShareImages and drops each document after its last tag.
+
+static ERR VECTORFILTER_SET_ShareImages(extVectorFilter *Self, int Value)
+{
+   if (Value) Self->ImageSources = std::make_unique<filter_image_sources>();
+   else Self->ImageSources.reset();
+   return ERR::Okay;
+}
+
+static ERR VECTORFILTER_SET_ReleaseImage(extVectorFilter *Self, const std::string_view &Path)
+{
+   if (Self->ImageSources) {
+      auto &documents = Self->ImageSources->Documents;
+      if (auto it = documents.find(Path); it != documents.end()) documents.erase(it);
    }
    return ERR::Okay;
 }
@@ -1684,6 +1723,8 @@ static const FieldArray clFilterFields[] = {
    { "NormalEdge",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, VECTORFILTER_GET_NormalEdge, VECTORFILTER_SET_NormalEdge, &clVectorFilterFEM },
    { "NormalScale",    FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, VECTORFILTER_GET_NormalScale, VECTORFILTER_SET_NormalScale },
    { "OutputMode",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, VECTORFILTER_GET_OutputMode, VECTORFILTER_SET_OutputMode, &clVectorFilterVFM },
+   { "ShareImages",    FDF_VIRTUAL|FDF_SYSTEM|FDF_INT|FDF_W|FDF_PURE, nullptr, VECTORFILTER_SET_ShareImages },
+   { "ReleaseImage",   FDF_VIRTUAL|FDF_SYSTEM|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, VECTORFILTER_SET_ReleaseImage },
    END_FIELD
 };
 

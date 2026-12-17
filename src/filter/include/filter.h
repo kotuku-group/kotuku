@@ -3,6 +3,7 @@
 #pragma once
 
 #include <bit>
+#include <kotuku/modules/svg.h>
 #include <functional>
 #include <numbers>
 #include <optional>
@@ -24,6 +25,20 @@ constexpr size_t MAX_FILTER_INPUTS = 65536;                     // Maximum input
 constexpr size_t MAX_FILTER_SURFACE_BYTES = 256 * 1024 * 1024;  // Maximum live surface storage during a draw
 constexpr size_t MAX_RETAINED_FILTER_BYTES = 64 * 1024 * 1024;  // Maximum idle storage retained between draws
 constexpr size_t MAX_CACHED_STEP_BYTES = 32 * 1024 * 1024;      // Maximum size of a single cached step surface
+
+struct filter_image_source {
+   objSVG *Document = nullptr;
+   int Width = 0, Height = 0;
+   SVGM Available = SVGM::NIL;
+
+   filter_image_source() = default;
+   filter_image_source(const filter_image_source &) = delete;
+   ~filter_image_source() { if (Document) FreeResource(Document); }
+};
+
+struct filter_image_sources {
+   std::map<std::string, std::unique_ptr<filter_image_source>, std::less<>> Documents;
+};
 
 enum class filter_surface_format { RGBA8, SCALAR_F32, VECTOR_F32 };
 enum class filter_surface_storage { WORKING, NUMERICAL, SCENE_SNAPSHOT };

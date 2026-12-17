@@ -335,9 +335,7 @@ static ERR SVG_ParseSymbol(extSVG *Self, struct svg::ParseSymbol *Args)
       if (not passes_xvg_condition(Self, *symbol.tag, &scope)) return ERR::Okay;
       state.process_children(*symbol.tag, Args->Viewport);
       Self->AnimTimingDirty = true;
-      prepare_value_animations(Self);
-      prepare_animation_input(Self);
-      resolve_animations(Self);
+      prepare_animations(Self);
       return update_surface_maps(Self);
    }
    else {
@@ -368,7 +366,7 @@ static ERR create_private_copy(extSVG *Self, extSVG **Result)
    copy->Statement = Self->Statement;
    copy->Colour    = Self->Colour;
    copy->Params    = Self->Params;
-   copy->Flags     = Self->Flags & ~(SVF::AUTOSCALE|SVF::ENFORCE_TRACKING);
+   copy->Flags     = Self->Flags & ~(SVF::AUTOSCALE|SVF::ENFORCE_TRACKING|SVF::STATIC);
 
    if (InitObject(copy) != ERR::Okay) {
       FreeResource(copy);
@@ -871,8 +869,23 @@ static ERR GET_Duration(extSVG *Self, double *Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Flags: Configuration flags that modify SVG processing behaviour.
+Flags: SVG processing options and document status.
 Lookup: SVF
+
+`STATIC` is a read-only status bit, set when the document has no animations or feedback filters so that every render
+produces the same image.  It is re-evaluated whenever the document is parsed or a symbol is instantiated.  Clients
+such as @ImageFX use it to decide whether a document can be cached and rendered more than once, e.g. to extract
+several surface maps.  Writing #Flags preserves the current state of this bit.
+
+*********************************************************************************************************************/
+
+static ERR SET_Flags(extSVG *Self, SVF Value)
+{
+   Self->Flags = (Value & ~SVF::STATIC) | (Self->Flags & SVF::STATIC);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
 
 -FIELD-
 Frame: Constrains rendering to a specific frame number for frame-based display systems.
@@ -1212,7 +1225,7 @@ static const FieldArray clSVGFields[] = {
    { "Viewport",  FDF_OBJECT|FDF_R },
    { "Scene",     FDF_OBJECT|FDF_R },
    { "Frame",     FDF_INT|FDF_RW, nullptr, nullptr },
-   { "Flags",     FDF_INTFLAGS|FDF_RW, nullptr, nullptr, &clSVGFlags },
+   { "Flags",     FDF_INTFLAGS|FDF_RW, nullptr, SET_Flags, &clSVGFlags },
    { "FrameRate", FDF_INT|FDF_RW, nullptr, SET_FrameRate },
    // Virtual Fields
    { "AvailableMaps", FDF_VIRTUAL|FDF_INTFLAGS|FDF_R, GET_AvailableMaps, nullptr, &clSVGSVGM },

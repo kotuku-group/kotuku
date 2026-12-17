@@ -587,17 +587,28 @@ end
 @Test function FeImageNormalExport()
    local saved = mGfx.NormalConvention(NMC_Y_DOWN)
    defer mGfx.NormalConvention(saved) end
-   writeFile('temp:svg_maps_normal.svg', document([[<xvg:maps normal="n"/>
-      <feFlood flood-color="#80bfee" result="n"/>]]))
+   writeFile('temp:svg_maps_normal.svg', document([[<xvg:maps normal="n" diffuse="n" roughness="n"/>
+      <feFlood flood-color="#80bfee" result="n"/>]] .. FINAL))
    local path = 'temp:svg_maps_normal_host.svg'
    writeFile(path, document([[<xvg:maps normal="n"/>
-      <feImage href="svg_maps_normal.svg" xvg:map="normal" width="16" height="16" result="n"/>]]))
+      <feImage href="svg_maps_normal.svg" xvg:map="normal" width="16" height="16" result="n"/>
+      <feImage href="svg_maps_normal.svg" xvg:map="diffuse"/>
+      <feImage href="svg_maps_normal.svg" xvg:map="roughness"/>
+      <feImage href="svg_maps_normal.svg"/>]]))
 
    for load in values(array<int> { NMC_Y_DOWN, NMC_Y_UP }) do
       mGfx.NormalConvention(load)
       local svg <close> = obj<SVG> { path=path }
       local _, filter = check svg.scene.mtFindDef('f')
-      local fx = obj.find(filter.children('ImageFX')[0])
+      local fx:obj
+      for id in values(filter.children('ImageFX')) do
+         local item = obj.find(id)
+         if item.surfaceMap is VFM_NORMAL then fx = item end
+         local pixels = item.bitmap.data
+         check item.mtReload()
+         assert(pixels is item.bitmap.data, 'Shared material pixels must match a fresh render')
+      end
+      render(svg, SVGM_FINAL, 0xff0000)
       assert(mGfx.NormalConvention(NMC_AUTO) is load, 'Loading a normal must preserve the application convention')
       checkPixel(fx.bitmap, 0x80bfee)
       mGfx.NormalConvention(NMC_Y_UP)
@@ -650,6 +661,13 @@ end
 
    local scene <close> = obj<VectorScene> { pageWidth=16, pageHeight=16 }
    local filter = scene.new('VectorFilter')
+   local raster = 'temp:svg_maps_raster_host.svg'
+   writeFile(raster, host('href="svg_maps_raster.png" xvg:map="diffuse final"'))
+   local svg <close> = obj<SVG> { path=raster }
+   local _, parent = check svg.scene.mtFindDef('f')
+   local selected = obj.find(parent.children('ImageFX')[0])
+   assert(selected.surfaceMap is VFM_FINAL and selected.bitmap.width is 4, 'Fall back to a raster image')
+
    local fx = filter.new('ImageFX', { path=path })
    assert(fx.set('surfaceMap', VFM_DIFFUSE) is ERR_NoSupport, 'A raster image has no surface maps')
    assert(fx.surfaceMap is VFM_FINAL, 'The rejected map must not be stored')
@@ -760,4 +778,344 @@ end
       local p = pixel(svg)
       assert(p.blue is 255 and p.alpha is 255, f'Primitives that follow must still render ({entry[0]})')
    end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- External material documents are shared only while the host filter is being constructed.
+
+function materialHost(Effects:str):obj
+   local path = f'temp:svg_maps_group_{#glFiles}.svg'
+   writeFile(path, document(Effects))
+   return obj<SVG> { path=path }
+end
+
+function roundTripHost(SVG:obj):obj
+   local path = f'temp:svg_maps_copy_{#glFiles}.svg'
+   glFiles.push(path)
+   do
+      local file <close> = obj<File> { path=path, flags='NEW|WRITE' }
+      check SVG.acSaveToObject(file, 0)
+   end
+   return obj<SVG> { path=path }
+end
+
+function transparentHost(SVG:obj)
+   local bitmap <close> = obj<Bitmap> { width=16, height=16, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL }
+   bitmap.mtDrawRectangle(0, 0, 16, 16, 0, BAF_FILL)
+   check SVG.mtRender(bitmap, 0, 0, 16, 16)
+   assert(mGfx.ReadRGBPixel(bitmap, 8, 8).alpha is 0, 'Expected transparent output')
+end
+
+@Test function InterleavedImageSources()
+   writeMaterial()
+   writeFile('temp:svg_maps_nested.svg', host('href="svg_maps_material.svg" xvg:map="diffuse"'))
+   local svg <close> = materialHost([[<feImage href="svg_maps_material.svg" xvg:map="normal" result="n"/>
+      <feImage href="svg_maps_material.svg?colour=%2300ff00" xvg:map="diffuse" result="green"/>
+      <feImage href="svg_maps_nested.svg" result="nested"/>
+      <feImage href="svg_maps_material.svg" xvg:map="ao bump" xvg:outputMode="height"
+         xvg:viewBox="0 0 8 8" xvg:resampleMethod="1" result="h"/>
+      <feImage href="svg_maps_material.svg?colour=%230000ff" xvg:map="diffuse" result="blue"/>
+      <feImage href="svg_maps_material.svg" xvg:map="diffuse" xvg:viewBox="8 8 8 8" result="colour"/>
+      <feImage href="svg_maps_material.svg" xvg:map="metallic final"/>
+      <xvg:maps diffuse="green" normal="n" roughness="h"/>]])
+   render(svg, SVGM_FINAL, 0xff0000)
+   render(svg, SVGM_DIFFUSE, 0x00ff00)
+   render(svg, SVGM_NORMAL, 0x8080ff)
+   render(svg, SVGM_ROUGHNESS, 0x666666)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local count = 0
+   local ids = {}
+   for id in values(filter.children('ImageFX')) do
+      local fx = obj.find(id)
+      local bitmap = fx.bitmap
+      assert(not (bitmap.id in ids), 'Each map must own a separate bitmap')
+      ids[bitmap.id] = true
+      if fx.surfaceMap is VFM_BUMP then
+         assert(fx.viewBox[0] is 0 and fx.resampleMethod is VSM_NEIGHBOUR, 'Height crop and sampling')
+      elseif fx.path.endsWith('nested.svg') then
+         checkPixel(bitmap, 0x204060)
+      elseif fx.path.endsWith('0000ff') then
+         checkPixel(bitmap, 0x0000ff)
+      elseif fx.surfaceMap is VFM_DIFFUSE and fx.path.endsWith('material.svg') then
+         assert(fx.viewBox[0] is 8, 'The diffuse crop is independent')
+         checkPixel(bitmap, 0x204060)
+      end
+      count++
+   end
+   assert(count is 7, 'Expected every image request')
+end
+
+@Test function GroupedImageMapsAndExport()
+   writeMaterial()
+   local svg <close> = materialHost([[<feFlood flood-color="black" result="paint"/>
+      <feImage href="svg_maps_material.svg?colour=%23336699" xvg:map="ao diffuse final"
+         width="16" height="16" preserveAspectRatio="none" result="paint">
+         <m:outputMap xmlns:m="http://www.kotuku.dev/xmlns/svg" metallic="absent" bump="height"
+            normal="{concat('norm','als')}"/>
+      </feImage>
+      <feOffset/>
+      <xvg:maps diffuse="paint" normal="normals" roughness="height"/>]])
+   local _, filter = check svg.scene.mtFindDef('f')
+   local xml = filter.effectXML
+   assert(xml.count('<feImage') is 4 and xml.count('svg_maps_material.svg?colour=%23336699') is 4,
+      'Expand all four references with the document-relative query')
+   assert(xml.find('xvg:map="metallic none"') and xml.find('xvg:map="diffuse"'), 'Keep missing and selected maps')
+   local copy <close> = roundTripHost(svg)
+   for item in values({svg, copy}) do
+      render(item, SVGM_FINAL, 0x336699)
+      render(item, SVGM_DIFFUSE, 0x336699)
+      render(item, SVGM_NORMAL, 0x8080ff)
+      render(item, SVGM_ROUGHNESS, 0x666666)
+   end
+end
+
+@Test function ChildOnlyAndInvalidBindings()
+   writeMaterial()
+   for attributes in values(array<str> { 'normal="n" bump="h"', 'bump="h" normal="n"' }) do
+      local svg <close> = materialHost('<feImage href="svg_maps_material.svg">' ..
+         f'<xvg:outputMap {attributes}/></feImage>')
+      render(svg, SVGM_FINAL, 0x666666)
+      local copy <close> = roundTripHost(svg)
+      render(copy, SVGM_FINAL, 0x666666)
+   end
+
+   local svg <close> = materialHost([[<feImage href="svg_maps_material.svg" result="main">
+      <xvg:outputMap final="bad" diffuse="main" bump="same" normal="same" ao=" " metallic="metal"/>
+      <xvg:outputMap diffuse="other"/></feImage><xvg:maps roughness="same"/>]])
+   local _, filter = check svg.scene.mtFindDef('f')
+   assert(#filter.children('ImageFX') is 3, 'Retain only the parent, bump and metallic results')
+   render(svg, SVGM_FINAL, 0xff0000)
+   render(svg, SVGM_ROUGHNESS, 0x666666)
+end
+
+@Test function OptionalImageOutputs()
+   writeMaterial()
+   for path in values(array<str> { '', 'svg_maps_material.svg' }) do
+      local svg <close> = materialHost(f'<feImage href="{path}" result="main">' ..
+         '<xvg:outputMap metallic="metal" normal="n"/></feImage><feOffset in="metal"/>')
+      local copy <close> = roundTripHost(svg)
+      for item in values({svg, copy}) do
+         local _, filter = check item.scene.mtFindDef('f')
+         assert(#filter.children('ImageFX') is 3, 'A missing image or map still declares all results')
+         transparentHost(item)
+      end
+   end
+
+   for name in values(array<str> { '../invalid.svg', 'svg_maps_absent.svg' }) do
+      local svg <close> = materialHost(FINAL .. f'<feImage href="{name}" externalResourcesRequired="true" ' ..
+         'result="main"><xvg:outputMap bump="h"/></feImage>')
+      local _, filter = check svg.scene.mtFindDef('f')
+      assert(#filter.children('ImageFX') is 0, 'Invalid or required missing files must leave no partial group')
+      render(svg, SVGM_FINAL, 0xff0000)
+   end
+end
+
+@Test function EmptyImageOutputNames()
+   writeMaterial()
+   local effects = [[<feImage href="svg_maps_material.svg" xvg:map="diffuse final" result="colour">
+      <xvg:outputMap normal="{if ($relief > 0) then 'n' else ''}" bump="{if ($finish > 0) then 'h' else ''}"
+         metallic="" roughness=" "/>
+      </feImage>
+      <xvg:maps diffuse="colour"/>]]
+   local path = 'temp:svg_maps_switches.svg'
+   writeFile(path, document(effects))
+   for relief in {0 into 1} do
+      for finish in {0 into 1} do
+         local svg <close> = obj<SVG> { path=f'{path}?relief={relief}&finish={finish}' }
+         local copy <close> = roundTripHost(svg)
+         for item in values({svg, copy}) do
+            local _, filter = check item.scene.mtFindDef('f')
+            local images = filter.children('ImageFX')
+            assert(#images is 1 + relief + finish, 'Only non-empty bindings create producers')
+            local modes = {}
+            for id in values(images) do
+               local fx = obj.find(id)
+               modes[fx.surfaceMap] = true
+            end
+            assert((VFM_NORMAL in modes) is (relief > 0), 'Normal must follow relief')
+            assert((VFM_BUMP in modes) is (finish > 0), 'Bump must follow finish')
+            render(item, SVGM_FINAL, 0x204060)
+            render(item, SVGM_DIFFUSE, 0x204060)
+         end
+      end
+   end
+end
+
+@Test function EmptyChildOnlyImageOutputs()
+   writeMaterial()
+   local svg <close> = materialHost([[<feImage href="svg_maps_material.svg">
+      <xvg:outputMap diffuse="" bump="h" normal="n"/></feImage>
+      <feImage href="svg_maps_absent.svg" externalResourcesRequired="true">
+         <xvg:outputMap diffuse="" normal=" "/></feImage><feOffset/>]])
+   local _, filter = check svg.scene.mtFindDef('f')
+   assert(#filter.children('ImageFX') is 2, 'An all-empty group must not load a default image')
+   render(svg, SVGM_FINAL, 0x666666)
+   local copy <close> = roundTripHost(svg)
+   render(copy, SVGM_FINAL, 0x666666)
+end
+
+@Test function AnimatedImageOutputs()
+   writeMaterial()
+   local svg <close> = materialHost([[<feImage id="material" href="svg_maps_material.svg" x="0" width="8"
+      height="16" result="main"><xvg:outputMap diffuse="paint" normal="n"/>
+      <animate attributeName="x" from="0" to="8" dur="2s"/></feImage>]])
+   local _, filter = check svg.scene.mtFindDef('f')
+   for entry in values({ { 1, 4 }, { 3, 0 } }) do
+      check svg.acSeek(entry[0], SEEK_START)
+      for id in values(filter.children('ImageFX')) do
+         local fx = obj.find(id)
+         assert(fx.x is entry[1], f'Expected synchronised x={entry[1]}, got {fx.x}')
+      end
+   end
+end
+
+@Test function FeImageMapNoneStopsList()
+   writeMaterial()
+   for spec in values(array<str> { 'none', 'none diffuse', 'metallic none diffuse' }) do
+      local svg <close> = materialHost(f'<feImage href="svg_maps_material.svg" xvg:map="{spec}"/>')
+      local copy <close> = roundTripHost(svg)
+      for item in values({svg, copy}) do
+         local _, filter = check item.scene.mtFindDef('f')
+         local fx = obj.find(filter.children('ImageFX')[0])
+         assert((fx.path ?? '') is '', f'none must prevent loading subsequent maps ({spec})')
+         transparentHost(item)
+      end
+   end
+end
+
+@Test function AnimatedStandaloneImageMissingMap()
+   writeMaterial()
+   writeFile('temp:svg_maps_plain.svg', document('<feFlood flood-color="blue"/>'))
+   for mapped in values({ true, false }) do
+      local base = mapped ? 'svg_maps_material.svg' : 'svg_maps_plain.svg'
+      local next_file = mapped ? 'svg_maps_plain.svg' : 'svg_maps_material.svg'
+      local svg <close> = materialHost(f'<feImage href="{base}" xvg:map="bump none">' ..
+         f'<set attributeName="href" to="{next_file}" begin="1s" dur="2s"/></feImage>')
+      for time in values({ 0, 2, 4, 2 }) do
+         check svg.acSeek(time, SEEK_START)
+         local has_map = (time is 2) != mapped
+         if has_map then render(svg, SVGM_FINAL, 0x666666)
+         else
+            svg.outputMode = SVGM_FINAL
+            transparentHost(svg)
+         end
+      end
+   end
+end
+
+@Test function AnimatedImageMissingMap()
+   writeMaterial()
+   writeFile('temp:svg_maps_plain.svg', document('<feFlood flood-color="blue"/>'))
+   for mapped in values({ true, false }) do
+      local base = mapped ? 'svg_maps_material.svg' : 'svg_maps_plain.svg'
+      local next_file = mapped ? 'svg_maps_plain.svg' : 'svg_maps_material.svg'
+      local svg <close> = materialHost(f'<feImage href="{base}" result="main">' ..
+         '<xvg:outputMap bump="height"/>' ..
+         f'<set attributeName="href" to="{next_file}" begin="1s" dur="2s"/></feImage>' ..
+         '<feOffset in="height"/><xvg:maps diffuse="main"/>')
+      for time in values({ 0, 2, 4, 2 }) do
+         check svg.acSeek(time, SEEK_START)
+         local has_map = (time is 2) != mapped
+         render(svg, SVGM_DIFFUSE, has_map ? 0xff0000 : 0x0000ff)
+         if has_map then render(svg, SVGM_FINAL, 0x666666)
+         else
+            svg.outputMode = SVGM_FINAL
+            transparentHost(svg)
+         end
+      end
+   end
+end
+
+@Test function AnimatedImageRestoresMissingPrimary()
+   writeMaterial()
+   writeFile('temp:svg_maps_bump_only.svg', document([[<xvg:maps bump="h"/>
+      <feFlood flood-color="white" result="h"/>]]))
+   local svg <close> = materialHost([[<feImage href="svg_maps_bump_only.svg">
+      <xvg:outputMap diffuse="paint" bump="height"/>
+      <set attributeName="href" to="svg_maps_material.svg" begin="1s" dur="2s"/>
+      </feImage><xvg:maps roughness="height"/>]])
+   check svg.acSeek(2, SEEK_START)
+   render(svg, SVGM_FINAL, 0x204060)
+   render(svg, SVGM_ROUGHNESS, 0x666666)
+   check svg.acSeek(4, SEEK_START)
+   svg.outputMode = SVGM_FINAL
+   transparentHost(svg)
+   render(svg, SVGM_ROUGHNESS, 0xffffff)
+end
+
+@Test function SharedImagesReloadIndependently()
+   writeMaterial()
+   local path = 'temp:svg_maps_material.svg'
+   local svg <close> = materialHost([[<feImage href="svg_maps_material.svg">
+      <xvg:outputMap diffuse="first" bump="other"/></feImage>]])
+   local _, filter = check svg.scene.mtFindDef('f')
+   io.writeAll(path, document(MAPS .. INPUTS.replace('#204060', '#00ff00') .. FINAL))
+   for id in values(filter.children('ImageFX')) do
+      local fx = obj.find(id)
+      if fx.surfaceMap is VFM_DIFFUSE then
+         check fx.mtReload()
+         checkPixel(fx.bitmap, 0x00ff00)
+         mSys.DeleteFile(path)
+         assert(fx.mtReload() != ERR_Okay, 'Reload of a deleted material should fail')
+         checkPixel(fx.bitmap, 0x00ff00)
+      else
+         checkPixel(fx.bitmap, 0x666666)
+      end
+   end
+   render(svg, SVGM_FINAL, 0x00ff00)
+end
+
+@Test function ReusableImageFlag()
+   local svg <close> = obj<SVG> { flags=SVF_ALPHA, statement=ROOT .. [[<defs><symbol id="moving">
+      <rect width="1" height="1"><animate attributeName="x" from="0" to="5" dur="1s"/></rect>
+      </symbol></defs></svg>]] }
+   assert(svg.flags has SVF_ALPHA, 'Parsing must preserve SVG options')
+   assert(svg.flags has SVF_STATIC, 'An unused symbol has no active timeline')
+   svg.flags = 0
+   assert(svg.flags is SVF_STATIC, 'Changing options must preserve reuse eligibility')
+
+   check svg.mtParseSymbol('moving', svg.viewport)
+   assert(not (svg.flags has SVF_STATIC), 'Instantiating an animated symbol must disable reuse')
+   svg.flags = SVF_ALPHA | SVF_STATIC
+   assert(svg.flags is SVF_ALPHA, 'A caller cannot force reuse of an animated document')
+
+   check svg.acDataFeed(nil, DATA_XML, ROOT .. '<circle r="1"/></svg>')
+   assert(svg.flags has SVF_STATIC, 'Replacing the timeline with static content must restore reuse')
+
+   check svg.acDataFeed(nil, DATA_XML, ROOT .. [[<circle r="1">
+      <animate attributeName="r" from="1" to="4" dur="1s"/></circle></svg>]])
+   assert(not (svg.flags has SVF_STATIC), 'Feeding a new timeline must disable reuse')
+end
+
+@Test function FeedbackImageStartsFresh()
+   writeFile('temp:svg_maps_feedback.svg', document([[<feFlood flood-color="red" result="seed"/>
+      <feFlood flood-color="blue" result="next"/>
+      <xvg:feFeedback in="seed" source="next"/>]]))
+   local source <close> = obj<SVG> { path='temp:svg_maps_feedback.svg' }
+   assert(not (source.flags has SVF_STATIC), 'Feedback requires a fresh initial frame')
+   check source.acDataFeed(nil, DATA_XML, ROOT .. '<circle r="1"/></svg>')
+   assert(not (source.flags has SVF_STATIC), 'Retained feedback must still prevent reuse')
+   for i in {0 to 3} do
+      local svg <close> = materialHost([[<feImage href="svg_maps_feedback.svg"/>
+         <feImage href="svg_maps_feedback.svg"/>]])
+      render(svg, SVGM_FINAL, 0xff0000)
+   end
+end
+
+@Test function OutputMapScope()
+   writeMaterial()
+   local strict = ROOT.replace('width="16"', 'xvg:compliance="svg2" width="16"')
+   for root in values(array<str> { ROOT, strict }) do
+      local child = (root is ROOT) ? '<foo:outputMap xmlns:foo="urn:other" diffuse="c"/>' :
+         '<xvg:outputMap diffuse="c"/>'
+      local path = f'temp:svg_maps_scope_{#glFiles}.svg'
+      writeFile(path, root .. surface('f', f'<feImage href="svg_maps_material.svg">{child}</feImage>') .. '</svg>')
+      local svg <close> = obj<SVG> { path=path }
+      render(svg, SVGM_FINAL, 0xff0000)
+   end
+   local svg <close> = obj<SVG> { statement=ROOT ..
+      '<defs><rect id="tile" width="16" height="16" fill="red"/></defs>' ..
+      surface('f', '<feImage href="#tile"><xvg:outputMap bump="h"/></feImage>') .. '</svg>' }
+   local _, filter = check svg.scene.mtFindDef('f')
+   assert(#filter.children('SourceFX') is 1 and #filter.children('ImageFX') is 0, 'Keep fragment sources intact')
 end

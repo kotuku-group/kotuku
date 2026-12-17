@@ -1812,6 +1812,19 @@ static ERR update_surface_maps(extSVG *Self, SVGM Requested = SVGM::NIL)
 }
 
 //********************************************************************************************************************
+// Both document parsing and symbol instantiation can change the set of valid animation targets.
+
+static void prepare_animations(extSVG *Self)
+{
+   prepare_value_animations(Self);
+   prepare_animation_input(Self);
+   resolve_animations(Self);
+
+   if (Self->Animations.empty() and not Self->HasFeedback) Self->Flags |= SVF::STATIC;
+   else Self->Flags &= ~SVF::STATIC;
+}
+
+//********************************************************************************************************************
 // Parse SVG from a file or string buffer.
 
 static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffer)
@@ -1867,6 +1880,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    Self->TrackStyles = Self->PaintsDirty = false;
    Self->ValueAnimations.clear();
    Self->Animations.clear();
+   Self->Flags &= ~SVF::STATIC;
    Self->Animatrix.clear();
    Self->AnimationTargets.clear();
    Self->FilterResults.clear();
@@ -1875,6 +1889,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    Self->TransitionStops.clear();
    Self->AnimatedStops.clear();
    Self->DropShadows.clear();
+   Self->ImageOutputs.clear();
    Self->TagInstances.clear();
    Self->AnimEpoch = Self->LastAnimTime = Self->PausedTime = 0;
    if (Self->PauseStart) Self->PauseStart = double(PreciseTime()) / 1000000.0;
@@ -2013,9 +2028,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
             }
          }
          refresh_animated_paints(Self);
-         prepare_value_animations(Self);
-         prepare_animation_input(Self);
-         resolve_animations(Self);
+         prepare_animations(Self);
 
          // Support for inheritance
 

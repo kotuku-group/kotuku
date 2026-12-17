@@ -5,6 +5,7 @@ static const struct FieldDef clSVGFlags[] = {
    { "Alpha", 0x00000002 },
    { "EnforceTracking", 0x00000004 },
    { "AllowExternalData", 0x00000008 },
+   { "Static", 0x00000010 },
    { nullptr, 0 }
 };
 

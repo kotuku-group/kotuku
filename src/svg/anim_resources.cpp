@@ -289,6 +289,7 @@ static bool apply_anim_slots(Object *Target, const AnimAttrDesc &Attr, const Ani
                   (unit->percent ? percent : fixed) = true;
                }
             };
+
             if (not animation.values.empty()) {
                for (const auto &value : animation.values) inspect(value);
             }
@@ -298,11 +299,13 @@ static bool apply_anim_slots(Object *Target, const AnimAttrDesc &Attr, const Ani
                inspect(animation.by);
                if (animation.from.empty() or (animation.additive IS ADD::SUM)) inspect(animation.target_attrib_orig);
             }
+
             if (percent and not fixed) {
                const auto scaled = animation.sample_scalar([&](std::string_view Text) -> std::optional<double> {
                   auto unit = parse_anim_length(anim_slot_value(Text, Attr, i), 16, animation.root_font_size, false);
                   return unit ? std::optional(unit->value) : std::nullopt;
                });
+
                values[i] = Unit(scaled, FD_SCALED);
             }
             else values[i] = Unit(animation.sample_scalar(parse));
@@ -313,6 +316,7 @@ static bool apply_anim_slots(Object *Target, const AnimAttrDesc &Attr, const Ani
             if (not value) return false;
             values[i] = *value;
          }
+
          if (Target->get(slot.field_hash, previous[i]) != ERR::Okay) return false;
       }
       else {
@@ -320,6 +324,7 @@ static bool apply_anim_slots(Object *Target, const AnimAttrDesc &Attr, const Ani
             std::optional(Sample.anim->sample_scalar(parse)) : parse(anim_sample_text(Sample));
          if (not value) return false;
          values[i] = Unit(*value);
+
          if (Target->get(slot.field_hash, previous[i].Value) != ERR::Okay) return false;
       }
 
@@ -338,22 +343,27 @@ static bool apply_anim_slots(Object *Target, const AnimAttrDesc &Attr, const Ani
    };
 
    std::array<size_t, 4> order { 0, 1, 2, 3 };
+
    if (Attr.ordered_slots) {
       if (values[0].Value > values[1].Value) return false;
       if (values[0].Value > previous[1].Value) std::swap(order[0], order[1]);
    }
+
    for (size_t i=0; i < Attr.slot_count; i++) {
       const auto index = order[i];
       if ((values[index].Value IS previous[index].Value) and
           (values[index].scaled() IS previous[index].scaled())) continue;
+
       if (write(index, values[index]) != ERR::Okay) {
          while (i) {
             const auto written = order[--i];
             write(written, previous[written]);
          }
+
          return false;
       }
    }
+
    return true;
 }
 
@@ -361,8 +371,10 @@ static bool read_anim_slots(Object *Target, const AnimAttrDesc &Attr, std::strin
 {
    const bool lengths = (Attr.codec IS AnimCodec::LENGTH_PAIR) or (Attr.codec IS AnimCodec::LENGTH_OPT_PAIR);
    std::string value;
+
    for (const auto &slot : std::span(glAnimSlots).subspan(Attr.first_slot, Attr.slot_count)) {
       if (not value.empty()) value += ' ';
+
       if (lengths) {
          Unit unit;
          if (Target->get(slot.field_hash, unit) != ERR::Okay) return false;
@@ -374,6 +386,7 @@ static bool read_anim_slots(Object *Target, const AnimAttrDesc &Attr, std::strin
          value += animation_number(number);
       }
    }
+
    Out = std::move(value);
    return true;
 }
@@ -404,6 +417,7 @@ static bool sample_definition_transform(const AnimSample &Sample, VectorMatrix &
    const auto function = animation.transform_function;
    const bool additive = adds_definition_transform(animation);
    const bool by_only = additive and animation.values.empty() and animation.from.empty() and animation.to.empty();
+
    auto sample_component = [&](auto &&Parse, double Neutral) {
       if (not by_only) return animation.sample_scalar(Parse, false);
       const auto value = Parse(animation.by).value_or(Neutral);
@@ -420,6 +434,7 @@ static bool sample_definition_transform(const AnimSample &Sample, VectorMatrix &
       std::array<double, 3> values {};
       const bool scale = function IS "scale";
       const int count = (function IS "rotate") ? 3 : ((function IS "skewX") or (function IS "skewY")) ? 1 : 2;
+
       for (int i=0; i < count; i++) {
          values[i] = sample_component([&](std::string_view Value) -> std::optional<double> {
             if (not Value.starts_with(function)) return scale ? 1.0 : 0.0;
@@ -430,6 +445,7 @@ static bool sample_definition_transform(const AnimSample &Sample, VectorMatrix &
             return i IS 0 ? x : i IS 1 ? y : z;
          }, scale ? 1.0 : 0.0);
       }
+
       const auto transform = std::string(function) + '(' + format_anim_list(std::span(values).first(count)) + ')';
       if (vec::ParseTransform(&Result, transform) != ERR::Okay) return false;
    }
@@ -437,6 +453,7 @@ static bool sample_definition_transform(const AnimSample &Sample, VectorMatrix &
       bool valid = true;
       auto members = std::array { &VectorMatrix::ScaleX, &VectorMatrix::ShearY, &VectorMatrix::ShearX,
          &VectorMatrix::ScaleY, &VectorMatrix::TranslateX, &VectorMatrix::TranslateY };
+
       for (auto member : members) {
          Result.*member = sample_component([&](std::string_view Value) -> std::optional<double> {
             VectorMatrix keyframe;
@@ -445,9 +462,11 @@ static bool sample_definition_transform(const AnimSample &Sample, VectorMatrix &
                valid = false;
                return std::nullopt;
             }
+
             return keyframe.*member;
          }, Result.*member);
       }
+
       if (not valid) return false;
    }
 
@@ -494,8 +513,10 @@ static bool visit_anim_subfield(extSVG *SVG, Object *Target, const AnimTarget &L
          switch (Loc.sub_field_hash) {
             case kt::strhash("Layers"):
                return visit_anim_array<MergeLayer>(Target, Loc, kt::fieldhash("Layers"), Write, Visitor);
+
             case kt::strhash("Particles"):
                return visit_anim_array<ScatterParticle>(Target, Loc, kt::fieldhash("Particles"), Write, Visitor);
+
             case kt::strhash("Stops"): {
                if (Target->classID() IS CLASSID::VECTORTRANSITION) {
                   auto it = SVG->TransitionStops.find(Target->UID);
@@ -508,6 +529,7 @@ static bool visit_anim_subfield(extSVG *SVG, Object *Target, const AnimTarget &L
                   it->second = std::move(copy);
                   return true;
                }
+
                auto raw = SVG->AnimatedStops.find(Target->UID);
                if (raw IS SVG->AnimatedStops.end() or (Loc.sub_index < 0) or
                    (size_t(Loc.sub_index) >= raw->second.size())) return false;
@@ -522,6 +544,7 @@ static bool visit_anim_subfield(extSVG *SVG, Object *Target, const AnimTarget &L
                raw->second = std::move(copy);
                return true;
             }
+
             default: return false;
          }
 
@@ -532,6 +555,7 @@ static bool visit_anim_subfield(extSVG *SVG, Object *Target, const AnimTarget &L
             std::pair(kt::strhash("BlueTransfer"), kt::fieldhash("BlueTransfer")),
             std::pair(kt::strhash("AlphaTransfer"), kt::fieldhash("AlphaTransfer"))
          };
+
          const auto channel = std::ranges::find(transfers, Loc.sub_field_hash, &decltype(transfers)::value_type::first);
          if (channel IS transfers.end()) return false;
          RemapTransfer *live;
@@ -550,6 +574,7 @@ static bool visit_anim_subfield(extSVG *SVG, Object *Target, const AnimTarget &L
          if (not Visitor(geometry)) return false;
          return (not Write) or (lighting->setLight(Loc.sub_index, &geometry) IS ERR::Okay);
       }
+
       default: return false;
    }
 }
@@ -561,6 +586,7 @@ static std::string_view anim_parameter_value(std::string_view Binding, std::stri
       const auto separator = entry.find('=');
       if (entry.substr(0, separator) IS Name) return entry.substr(separator + 1);
    }
+
    return {};
 }
 
@@ -570,6 +596,7 @@ static bool apply_parameter(extSVG *SVG, Object *Target, const AnimTarget &Loc, 
    std::string binding;
    if (acGetKey(Target, Loc.key, binding) != ERR::Okay) return false;
    std::string text;
+
    if (Attr.codec IS AnimCodec::LENGTH) {
       Unit unit;
       if (not anim_sample_length(*Target, Attr, Sample, unit)) return false;
@@ -582,6 +609,7 @@ static bool apply_parameter(extSVG *SVG, Object *Target, const AnimTarget &Loc, 
       if (not id or not *id) return false;
       text = "#" + std::to_string(*id);
    }
+
    if (text IS anim_parameter_value(binding, Attr.name)) return true;
 
    std::string updated;
@@ -593,6 +621,7 @@ static bool apply_parameter(extSVG *SVG, Object *Target, const AnimTarget &Loc, 
       updated += '=';
       updated += value;
    }
+
    return acSetKey(Target, Loc.key, updated) IS ERR::Okay;
 }
 
@@ -615,6 +644,7 @@ static bool apply_anim_subfield(extSVG *SVG, Object *Target, const AnimTarget &L
    const bool applied = visit_anim_subfield(SVG, Target, Loc, true, [&](auto &Record) {
       return visit_anim_member(Record, Attr.member_hash, [&](auto &Value, auto &...Count) {
          using value_type = std::decay_t<decltype(Value)>;
+
          if constexpr (std::is_same_v<value_type, FRGB>) {
             if (auto colour = anim_sample_colour(*Target, Sample)) {
                if ((unchanged = same_anim_colour(*colour, Value))) return false;
@@ -630,6 +660,7 @@ static bool apply_anim_subfield(extSVG *SVG, Object *Target, const AnimTarget &L
                text = matrix_string(matrix);
             }
             else text = anim_sample_text(Sample);
+
             if ((unchanged = (Value IS text))) return false;
             Value = std::move(text);
             return true;
@@ -660,19 +691,24 @@ static bool apply_anim_subfield(extSVG *SVG, Object *Target, const AnimTarget &L
                else if ((text IS "false") or (text IS "0")) number = 0;
             }
             else number = anim_sample_number(Sample, Attr);
+
             if (not number) return false;
             if (Attr.clamp) *number = std::clamp(*number, Attr.min, Attr.max);
+
             if constexpr (std::is_integral_v<value_type>) {
                if ((*number < INT_MIN) or (*number > INT_MAX)) return false;
                *number = std::round(*number);
             }
+
             if ((unchanged = (Value IS value_type(*number)))) return false;
             Value = value_type(*number);
             return true;
          }
+
          return false;
       });
    });
+
    return applied or unchanged;
 }
 
@@ -680,6 +716,7 @@ static bool read_anim_subfield(extSVG *SVG, Object *Target, const AnimTarget &Lo
    std::string &Out) noexcept
 {
    if (Loc.sub_storage IS AnimSubStorage::KEY_API) return read_parameter(SVG, Target, Loc, Attr, Out);
+
    return visit_anim_subfield(SVG, Target, Loc, false, [&](auto &Record) {
       return visit_anim_member(Record, Attr.member_hash, [&](auto &Value, auto &...Count) {
          using value_type = std::decay_t<decltype(Value)>;
@@ -703,6 +740,7 @@ static bool apply_layer_input(extSVG *SVG, Object *Target, const AnimTarget &Loc
    const auto reference = (type IS VSF::REFERENCE) ? anim_effect_reference(SVG, *Target, text) : std::optional(0);
    if (not reference or ((type IS VSF::REFERENCE) and not *reference)) return false;
    bool unchanged = false;
+
    const bool applied = visit_anim_subfield(SVG, Target, Loc, true, [&](auto &Record) {
       if constexpr (requires { Record.SourceType; Record.EffectID; }) {
          unchanged = (Record.SourceType IS type) and (Record.EffectID IS *reference);
@@ -713,6 +751,7 @@ static bool apply_layer_input(extSVG *SVG, Object *Target, const AnimTarget &Loc
       }
       else return false;
    });
+
    return applied or unchanged;
 }
 
@@ -799,8 +838,6 @@ static bool read_light_option(extSVG *SVG, Object *Target, const AnimTarget &Loc
 
 //********************************************************************************************************************
 
-//********************************************************************************************************************
-
 static bool apply_clip_units(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &Attr,
    const AnimSample &Sample) noexcept
 {
@@ -819,12 +856,16 @@ static bool apply_clip_units(extSVG *, Object *Target, const AnimTarget &, const
    return true;
 }
 
+//********************************************************************************************************************
+
 static bool read_clip_units(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &Attr,
    std::string &Out) noexcept
 {
    Out = format_anim_enum(Attr.enum_id, int(((objVectorClip *)Target)->Units));
    return true;
 }
+
+//********************************************************************************************************************
 
 static bool read_definition_transform(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &,
    std::string &Out) noexcept
@@ -844,6 +885,8 @@ static bool read_definition_transform(extSVG *, Object *Target, const AnimTarget
    Out = matrix_string(combined);
    return true;
 }
+
+//********************************************************************************************************************
 
 static bool apply_definition_transform(extSVG *SVG, Object *Target, const AnimTarget &Loc, const AnimAttrDesc &Attr,
    const AnimSample &Sample) noexcept
@@ -899,6 +942,8 @@ static bool read_pattern_viewbox(extSVG *, Object *Target, const AnimTarget &, c
    return true;
 }
 
+//********************************************************************************************************************
+
 static bool apply_filter_aspect(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &Attr,
    const AnimSample &Sample) noexcept
 {
@@ -915,23 +960,35 @@ static bool read_filter_aspect(extSVG *, Object *Target, const AnimTarget &, con
    return true;
 }
 
+//********************************************************************************************************************
+
 static bool apply_filter_image(extSVG *SVG, Object *Target, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &Sample) noexcept
 {
    auto text = anim_sample_text(Sample);
    if (Target->classID() IS CLASSID::SOURCEFX) return ((objSourceFX *)Target)->setSourceName(uri_name(text))
       IS ERR::Okay;
-   if ((Target->classID() != CLASSID::IMAGEFX) or (not safe_filter_path(text))) return false;
-   std::string path;
-   if (not filter_volume_prefix(text)) path = folder(SVG);
-   path += text;
+   if (Target->classID() != CLASSID::IMAGEFX) return false;
+
    auto image = (objImageFX *)Target;
    std::string_view previous;
-   if ((image->getPath(previous) IS ERR::Okay) and (path IS previous)) return true;
-   return image->setPath(path) IS ERR::Okay;
+   constexpr auto field = kt::fieldhash("ImageHref");
+   if ((image->get(field, previous) IS ERR::Okay) and (text IS previous)) return true;
+
+   const auto href = FindField(image, field, nullptr);
+   if (not href) return false;
+   if (text.empty()) return image->set(href, text) IS ERR::Okay;
+   if (not safe_filter_path(text)) return false;
+
+   // A missing image or map is a transparent result.  Path preserves the previous bitmap on failure, so clear it
+   // before recording the unavailable reference so we only try loading it once per change.
+   if (image->setPath(filter_image_path(SVG, text)) != ERR::Okay) {
+      if (image->set(href, "") != ERR::Okay) return false;
+   }
+   return image->set(href, text) IS ERR::Okay;
 }
 
-static bool read_filter_image(extSVG *SVG, Object *Target, const AnimTarget &Loc, const AnimAttrDesc &,
+static bool read_filter_image(extSVG *SVG, Object *Target, const AnimTarget &, const AnimAttrDesc &,
    std::string &Out) noexcept
 {
    if (Target->classID() IS CLASSID::SOURCEFX) {
@@ -945,6 +1002,8 @@ static bool read_filter_image(extSVG *SVG, Object *Target, const AnimTarget &Loc
       else Out.clear();
       return true;
    }
+
+   if (Target->get(kt::fieldhash("ImageHref"), Out) IS ERR::Okay) return true;
    std::string_view path;
    if (((objImageFX *)Target)->getPath(path) != ERR::Okay) return false;
    if (const auto base = folder(SVG); path.starts_with(base)) path.remove_prefix(base.size());
