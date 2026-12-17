@@ -25,6 +25,7 @@ that is distributed with this package.  Please refer to it for further informati
 
 class extSVG;
 struct svgState;
+struct image_output;
 
 #include "anim.h"
 
@@ -216,6 +217,7 @@ class extSVG : public objSVG {
       bool Selected = false;
    };
    std::map<OBJECTID, SurfaceFilter> SurfaceFilters;
+   bool HasFeedback = false; // A second render may read the first render's retained frame.
    SVGM AvailableMaps = SVGM::NIL;
    SVGM OutputMode = SVGM::FINAL;
    std::map<OBJECTID, SVGStringLookupMap<OBJECTID>> EffectInputs;
@@ -224,6 +226,7 @@ class extSVG : public objSVG {
    std::map<OBJECTID, std::vector<svgGradientStop>> AnimatedStops;
    struct DropShadowEffects { OBJECTID offset, flood, output; };
    std::map<OBJECTID, DropShadowEffects> DropShadows;
+   std::map<OBJECTID, std::vector<OBJECTID>> ImageOutputs; // Additional targets of an animated feImage
    // Results visible while parsing a single filter.
    ankerl::unordered_dense::map<std::string, objFilterEffect *> Effects;
    SVGStringLookupMap<OBJECTID> CurveIDs; // Authored IDs of curve definitions in the filter being parsed
@@ -457,6 +460,7 @@ private:
    ERR  parse_fe_gradient_map(objVectorFilter *, XTag &) noexcept;
    bool resolve_gradient_map_href(const std::string &, objGradientMapFX *, kt::Log &) noexcept;
    ERR  parse_fe_image(objVectorFilter *, XTag &) noexcept;
+   ERR  configure_filter_image(const XTag &, image_output &, std::string_view, std::string_view, bool) noexcept;
    ERR  parse_fe_lighting(objVectorFilter *, XTag &, LT) noexcept;
    ERR  parse_fe_lookup(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_math(objVectorFilter *, XTag &) noexcept;

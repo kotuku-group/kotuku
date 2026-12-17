@@ -482,7 +482,7 @@ static void render_frame(extSVG *SVG, double Time)
       if ((not applied) and (not property)) {
          // Restore the base value, falling back to the static attribute parser if the codec cannot.
          const AnimSample restore { nullptr, value.original };
-         if (not apply_generated_attr(SVG, *target, value.location, *value.desc, restore)) {
+         if (not apply_animation_sample(SVG, *target, value.location, *value.desc, restore)) {
             if (value.tag and value.location.kind IS AnimTargetKind::VECTOR) {
                state.set_property((objVector *)*target, strhash(value.attribute), *value.tag, value.original);
             }

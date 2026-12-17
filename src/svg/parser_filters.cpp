@@ -23,6 +23,7 @@ static std::optional<OP> read_svg_composite_operator(std::string_view Value, VSC
           ((Compliance IS VSC::SVG2) and (category IS BLEND_SVG2))) return op;
    }
    else if ((category IS COMPOSITE) and (name != "normal")) return op;
+
    return std::nullopt;
 }
 
@@ -50,6 +51,7 @@ static const std::string * find_filter_extension_attrib(extSVG *Self, const XTag
    if ((Tag.NamespaceID IS glKotukuSVGNamespace) or (Tag.NamespaceID IS glKotukuNamespace)) {
       if (const auto value = Tag.attrib(Name)) return value;
    }
+
    return find_kotuku_attrib(Self, Tag, Name);
 }
 
@@ -99,18 +101,22 @@ static void apply_primitive_profiles(extSVG *Self, objFilterEffect *Effect, cons
       if (not field) return ERR::FieldNotFound;
       const auto expression = kt::font_traits::trim(std::string_view(*Value));
       ERR error;
+
       if (expression.starts_with('#')) {
          const auto reference = Self->CurveIDs.find(expression.substr(1));
          error = (reference IS Self->CurveIDs.end()) ? ERR::Search :
             Effect->set(field, '#' + std::to_string(reference->second));
       }
       else error = Effect->set(field, expression);
+
       if (error != ERR::Okay) {
          log.warning("Invalid %.*s on %s at line %d: %s.", int(Field.size()), Field.data(), Tag.name(),
             Tag.LineNo, GetErrorMsg(error));
       }
+
       return error;
    };
+
    auto assign = [&](std::string_view Field, std::string_view Attribute) {
       write_profile(Field, find_filter_extension_attrib(Self, Tag, Attribute));
    };
@@ -127,15 +133,18 @@ static void apply_primitive_profiles(extSVG *Self, objFilterEffect *Effect, cons
             else write_profile("OctaveProfile", value);
          }
          break;
+
       case CLASSID::CELLULARFX:
          assign("OctaveProfile", "octaveProfile");
          break;
+
       case CLASSID::CONTOURFX:
       case CLASSID::FLOWFX:
       case CLASSID::GRADIENTMAPFX:
       case CLASSID::WEAVEFX:
          assign("Profile", "profile");
          break;
+
       case CLASSID::REMAPFX:
          assign("Profile", "profile");
          if (const auto value = find_kotuku_attrib(Self, Tag, "preserveColour") ?
@@ -146,10 +155,12 @@ static void apply_primitive_profiles(extSVG *Self, objFilterEffect *Effect, cons
             else log.warning("Invalid preserveColour on %s at line %d.", Tag.name(), Tag.LineNo);
          }
          break;
+
       case CLASSID::PAVINGFX:
          assign("BevelProfile", "bevelProfile");
          assign("EdgeProfile", "edgeProfile");
          break;
+
       default:
          break;
    }
@@ -249,6 +260,7 @@ ERR svgState::parse_fe_drop_shadow(objVectorFilter *Filter, XTag &Tag) noexcept
    auto cleanup = kt::Defer([&]() {
       while (count) FreeResource(stages[--count]);
    });
+
    auto make_stage = [&](CLASSID Class, auto &Stage) {
       if (NewObject(Class, &Stage) != ERR::Okay) return false;
       stages[count++] = Stage;
@@ -296,11 +308,13 @@ ERR svgState::parse_fe_drop_shadow(objVectorFilter *Filter, XTag &Tag) noexcept
    flood->setOpacity(opacity);
    if ((offset->setInput(blur) != ERR::Okay) or (mask->setInput(flood) != ERR::Okay) or
        (mask->setMix(offset) != ERR::Okay) or (mask->setOperator(OP::IN) != ERR::Okay)) return ERR::InvalidValue;
+
    for (auto effect : { (objFilterEffect *)blur, (objFilterEffect *)offset, (objFilterEffect *)flood,
        (objFilterEffect *)mask, (objFilterEffect *)output }) {
       apply_primitive_attributes(Self, effect, Tag);
       if ((effect != output) and (effect->init() != ERR::Okay)) return ERR::Init;
    }
+
    const std::array layers {
       MergeLayer { VSF::REFERENCE, mask->UID, 1, 1 },
       MergeLayer { blur->SourceType, blur->Input ? blur->Input->UID : 0, 1, 1 }
@@ -343,6 +357,7 @@ ERR svgState::parse_fe_offset(objVectorFilter *Filter, XTag &Tag) noexcept
 
    parse_filter_resampling(Self, Tag, fx);
    apply_primitive_attributes(Self, fx, Tag);
+
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
       if (not result_name.empty()) parse_result(Self, fx, result_name);
@@ -404,6 +419,7 @@ ERR svgState::parse_fe_tile(objVectorFilter *Filter, XTag &Tag) noexcept
 
    parse_filter_resampling(Self, Tag, fx);
    apply_primitive_attributes(Self, fx, Tag);
+
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
       if (not result_name.empty()) parse_result(Self, fx, result_name);
@@ -5786,30 +5802,158 @@ ERR svgState::parse_fe_source(objVectorFilter *Filter, XTag &Tag, std::string_vi
 }
 
 //********************************************************************************************************************
+// SVG 2 gives href precedence over xlink:href, including an explicitly empty href.
 
-ERR svgState::parse_fe_image(objVectorFilter *Filter, XTag &Tag) noexcept
+static std::string_view image_reference(const XTag &Tag)
+{
+   if (auto href = Tag.attrib("href")) return *href;
+   if (auto href = Tag.attrib("xlink:href")) return *href;
+   return {};
+}
+
+static std::string filter_image_path(extSVG *Self, std::string_view Reference)
+{
+   std::string path;
+   if (not filter_volume_prefix(Reference)) path = folder(Self);
+   path += Reference;
+   return path;
+}
+
+//********************************************************************************************************************
+// The parser knows the last use of each resolved template.  The filter module owns the private SVGs.
+
+struct filter_image_scope {
+   objVectorFilter *Filter;
+   const Field *Share;
+   const Field *Release;
+   std::map<std::string_view, const XTag *> Last;
+
+   filter_image_scope(objVectorFilter *Owner, const XTag &Tag) : Filter(Owner),
+      Share(FindField(Owner, kt::fieldhash("ShareImages"), nullptr)),
+      Release(FindField(Owner, kt::fieldhash("ReleaseImage"), nullptr))
+   {
+      for (const auto &child : Tag.Children) {
+         if (not child.isTag() or (svg_tag_hash(child) != SVF_feImage)) continue;
+         const auto ref = image_reference(child);
+         if (ref.starts_with('#') or not filter_svg_file(ref.substr(0, filter_file_length(ref)))) continue;
+         if (safe_filter_path(ref)) Last[ref] = &child;
+      }
+      if (Share and not Last.empty()) Filter->set(Share, 1);
+   }
+
+   ~filter_image_scope() {
+      if (Share and not Last.empty()) Filter->set(Share, 0);
+   }
+
+   void finish(extSVG *Self, const XTag &Tag) {
+      const auto ref = image_reference(Tag);
+      if (auto it = Last.find(ref); Release and (it != Last.end()) and (it->second IS &Tag)) {
+         Filter->set(Release, filter_image_path(Self, ref));
+      }
+   }
+};
+
+//********************************************************************************************************************
+
+struct image_output {
+   std::string Name;
+   std::vector<VFM> Maps;
+   bool Optional = false;
+   objImageFX *Effect = nullptr;
+};
+
+static std::string_view next_image_map(std::string_view &List)
+{
+   constexpr std::string_view separators = " \t\r\n,";
+   const auto start = List.find_first_not_of(separators);
+   if (start IS std::string_view::npos) return {};
+   List.remove_prefix(start);
+   const auto token = List.substr(0, List.find_first_of(separators));
+   List.remove_prefix(token.size());
+   return token;
+}
+
+static std::vector<image_output> image_outputs(extSVG *Self, const XTag &Tag)
 {
    kt::Log log(__FUNCTION__);
-
-   // SVG 2's href takes precedence over xlink:href.  A fragment reference uses SourceFX.
-   std::string_view reference;
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      if (iequals("href", Tag.Attribs[a].Name)) {
-         reference = Tag.Attribs[a].Value;
-         break;
+   image_output primary;
+   const auto result = Tag.attrib("result");
+   if (result) primary.Name = *result;
+   const auto preference = find_kotuku_attrib(Self, Tag, "map");
+   if (preference) {
+      std::string_view list(*preference);
+      for (auto token = next_image_map(list); not token.empty(); token = next_image_map(list)) {
+         if (primary.Optional) {
+            log.warning("Ignoring map '%.*s' after 'none' on %s.", int(token.size()), token.data(), Tag.name());
+            continue;
+         }
+         if (iequals(token, "none")) primary.Optional = true;
+         else if (const auto map = read_surface_map(token); map) primary.Maps.push_back(*map);
+         else log.warning("Invalid map '%.*s' on %s.", int(token.size()), token.data(), Tag.name());
       }
-      if (iequals("xlink:href", Tag.Attribs[a].Name)) reference = Tag.Attribs[a].Value;
    }
-   if (reference.starts_with('#')) return parse_fe_source(Filter, Tag, reference);
+   if (primary.Maps.empty() and not primary.Optional) primary.Maps.push_back(VFM::FINAL);
 
-   objImageFX *fx;
-   if (NewObject(CLASSID::IMAGEFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
+   std::vector<image_output> outputs;
+   bool has_output_map = false;
+   if (Self->Scene->Compliance IS VSC::NONE) {
+      for (const auto &child : Tag.Children) {
+         if (not child.isTag() or ((child.NamespaceID != glKotukuNamespace) and
+             (child.NamespaceID != glKotukuSVGNamespace)) or (svg_local_name(child) != "outputMap")) continue;
+#ifndef DEBUG
+         kt::LogLevel level(-1);
+#endif
+         if (std::exchange(has_output_map, true)) {
+            log.warning("Duplicate outputMap at line %d.", child.LineNo);
+            continue;
+         }
 
-   bool image_required = false;
-   bool quiet_failure = false; // xvg:map ends with 'none', so a missing map is accepted without a warning
-   std::vector<VFM> maps;      // Surface maps to try in order of preference
-   std::string result_name;
+         // VFM bits are assigned in diffuse, bump, normal, ao, roughness, metallic, reflectivity order.
+         std::map<VFM, std::string> names;
+         for (size_t i = 1; i < child.Attribs.size(); i++) {
+            const auto &attr = child.Attribs[i];
+            if (attr.Name.starts_with("xmlns:") or (attr.Name IS "xmlns")) continue;
+
+            const auto map = read_surface_map(attr.Name);
+            const auto name = trim_ws(attr.Value);
+
+            if (not map or (*map IS VFM::FINAL)) {
+               log.warning("Invalid outputMap binding '%s' at line %d.", attr.Name.c_str(), child.LineNo);
+               continue;
+            }
+
+            if (name.empty()) continue; // A template may omit a map without declaring a result.
+
+            if (not names.emplace(*map, name).second) {
+               log.warning("Duplicate outputMap binding '%s' at line %d.", attr.Name.c_str(), child.LineNo);
+            }
+         }
+
+         for (const auto &[map, name] : names) {
+            if ((name IS primary.Name) or (std::ranges::find(outputs, name, &image_output::Name) != outputs.end())) {
+               log.warning("Duplicate outputMap result '%s' at line %d.", name.c_str(), child.LineNo);
+               continue;
+            }
+
+            outputs.push_back({ name, { map }, true });
+         }
+      }
+   }
+
+   // The final producer is the implicit input to the following primitive.
+
+   if (result or preference or not has_output_map) outputs.push_back(std::move(primary));
+   else if (not outputs.empty()) std::rotate(outputs.begin(), outputs.begin() + 1, outputs.end());
+   return outputs;
+}
+
+//********************************************************************************************************************
+
+ERR svgState::configure_filter_image(const XTag &Tag, image_output &Output, std::string_view Reference,
+   std::string_view Path, bool Required) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   auto fx = Output.Effect;
 
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
@@ -5834,11 +5978,6 @@ ERR svgState::parse_fe_image(objVectorFilter *Filter, XTag &Tag) noexcept
             fx->setAspectRatio(parse_aspect_ratio(val));
             break;
 
-         case SVF_externalResourcesRequired: // If true and the image cannot be loaded, return a fatal error code.
-            if (iequals("true", val)) image_required = true;
-            break;
-
-         case SVF_result: result_name = val; break;
          default: {
             const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
             if ((local IS "outputMode") and iequals("height", val)) fx->setOutputMode(FOM::HEIGHT);
@@ -5846,82 +5985,90 @@ ERR svgState::parse_fe_image(objVectorFilter *Filter, XTag &Tag) noexcept
                if (const auto channel = read_map_channel(val); channel) fx->setHeightChannel(*channel);
                else log.warning("Invalid heightChannel '%s' on %s.", val.c_str(), Tag.name());
             }
-            else if (local IS "map") {
-               maps.clear();
-               quiet_failure = false;
-               std::string_view list(val);
-               while (not list.empty()) {
-                  const auto start = list.find_first_not_of(" \t\r\n,");
-                  if (start IS std::string_view::npos) break;
-                  list.remove_prefix(start);
-                  const auto token = list.substr(0, list.find_first_of(" \t\r\n,"));
-                  list.remove_prefix(token.size());
-                  if (iequals(token, "none")) quiet_failure = true;
-                  else if (const auto map = read_surface_map(token); map) maps.push_back(*map);
-                  else log.warning("Invalid map '%.*s' on %s.", int(token.size()), token.data(), Tag.name());
-               }
-            }
             break;
          }
       }
    }
 
-   auto error = parse_filter_view_box(Self, Tag, fx);
-   if ((error IS ERR::Okay) and (not reference.empty())) {
-      if (not safe_filter_path(reference)) {
-         FreeResource(fx);
-         return log.warning(ERR::InvalidValue);
-      }
+   if (auto error = parse_filter_view_box(Self, Tag, fx); error != ERR::Okay) return error;
 
-      std::string path;
-      if (not filter_volume_prefix(reference)) path = folder(Self);
-      path += reference;
-
-      // Try each map in order of preference.  A source that cannot be loaded leaves the primitive in place with
-      // transparent output, as SVG specifies, unless externalResourcesRequired is set.
-
-      if (maps.empty()) maps.push_back(VFM::FINAL);
+   if (Output.Maps.empty()) {
+      if (auto error = fx->setSurfaceMap(VFM::FINAL); error != ERR::Okay) return error;
+   }
+   else if (Reference.empty()) {
+      if (auto error = fx->setSurfaceMap(Output.Maps.front()); error != ERR::Okay) return error;
+   }
+   else {
       ERR load_error = ERR::Okay;
-      for (auto map : maps) {
+
+      for (auto map : Output.Maps) {
          if (load_error = fx->setSurfaceMap(map); load_error != ERR::Okay) continue;
-         if (load_error = fx->setPath(path); load_error IS ERR::Okay) break;
+         if (load_error = fx->setPath(Path); load_error IS ERR::Okay) break;
       }
 
       if (load_error != ERR::Okay) {
-         fx->setSurfaceMap(maps.front()); // Retained for SVG export
-         if (image_required) error = load_error;
-         if ((not quiet_failure) or image_required) {
+         fx->setSurfaceMap(Output.Maps.front());
+         if (Required or not Output.Optional) {
 #ifndef DEBUG
-            kt::LogLevel level(-1); // Undo parse_svg()'s noise reduction, so that a missing source is visible
+            kt::LogLevel level(-1);
 #endif
-            log.warning("Unable to load feImage source '%.*s' at line %d: %s", int(reference.size()),
-               reference.data(), Tag.LineNo, GetErrorMsg(load_error));
+            log.warning("Unable to load feImage source '%.*s' at line %d: %s", int(Reference.size()),
+               Reference.data(), Tag.LineNo, GetErrorMsg(load_error));
          }
-      }
-
-      if (error IS ERR::Okay) {
-         const auto field = FindField(fx, kt::fieldhash("ImageHref"), nullptr);
-         error = field ? fx->set(field, reference) : ERR::UnsupportedField;
+         if (Required) return load_error;
       }
    }
-   else if ((error IS ERR::Okay) and (not maps.empty())) {
-      // The client can assign Path after initialisation.
-      error = fx->setSurfaceMap(maps.front());
-   }
 
+   const auto field = FindField(fx, kt::fieldhash("ImageHref"), nullptr);
+   if (not field) return ERR::UnsupportedField;
+   const auto href = Output.Maps.empty() ? std::string_view() : Reference;
+   if (auto error = fx->set(field, href); error != ERR::Okay) return error;
    parse_filter_resampling(Self, Tag, fx);
-   if (error IS ERR::Okay) apply_primitive_attributes(Self, fx, Tag);
-   if (error IS ERR::Okay) error = fx->init();
-   if (error != ERR::Okay) {
-      FreeResource(fx);
-      if (image_required) return error;
-      else return ERR::Okay;
+   apply_primitive_attributes(Self, fx, Tag);
+   return fx->init();
+}
+
+//********************************************************************************************************************
+
+ERR svgState::parse_fe_image(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   const auto reference = image_reference(Tag);
+   if (reference.starts_with('#')) return parse_fe_source(Filter, Tag, reference);
+   if (not reference.empty() and not safe_filter_path(reference)) {
+      return kt::Log(__FUNCTION__).warning(ERR::InvalidValue);
    }
-   else {
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
+
+   const auto path = reference.empty() ? std::string() : filter_image_path(Self, reference);
+   const auto required = Tag.attrib("externalResourcesRequired");
+   auto outputs = image_outputs(Self, Tag);
+   if (outputs.empty()) return ERR::Okay;
+
+   for (auto &output : outputs) {
+      const bool mandatory = required and iequals(*required, "true") and (&output IS &outputs.back());
+      auto error = NewObject(CLASSID::IMAGEFX, &output.Effect);
+      if (error IS ERR::Okay) error = SetOwner(output.Effect, Filter);
+
+      const bool created = error IS ERR::Okay;
+
+      if (created) error = configure_filter_image(Tag, output, reference, path, mandatory);
+
+      if (error != ERR::Okay) {
+         for (auto &item : outputs) {
+            if (item.Effect) FreeResource(item.Effect);
+         }
+
+         return (mandatory or not created) ? error : ERR::Okay;
+      }
    }
+
+   auto primary = outputs.back().Effect;
+   scan_effect_animations(Tag, primary);
+   for (auto &output : outputs) {
+      if (output.Effect != primary) Self->ImageOutputs[primary->UID].push_back(output.Effect->UID);
+      if (not output.Name.empty()) parse_result(Self, output.Effect, std::move(output.Name));
+   }
+
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -5945,10 +6092,12 @@ void svgState::scan_effect_animations(XTag &Tag, objFilterEffect *Effect) noexce
                scan_definition_animations(child, Effect, particle++, {}, SVF_kotuku_particle);
             }
             break;
+
          case kt::strhash("feFuncR"): case kt::strhash("feFuncG"):
          case kt::strhash("feFuncB"): case kt::strhash("feFuncA"):
             scan_definition_animations(child, Effect);
             break;
+
          case SVF_fePointLight: case SVF_feSpotLight: case SVF_feDistantLight: {
             LightGeometry geometry;
             if ((Effect->classID() IS CLASSID::LIGHTINGFX) and
@@ -5957,6 +6106,7 @@ void svgState::scan_effect_animations(XTag &Tag, objFilterEffect *Effect) noexce
             }
             break;
          }
+
          case SVF_kotuku_param: {
             auto key = child.attrib("target");
             if ((not key) and filter_param_name_alias(Effect->classID())) key = child.attrib("name");
@@ -5969,6 +6119,7 @@ void svgState::scan_effect_animations(XTag &Tag, objFilterEffect *Effect) noexce
             }
             break;
          }
+
          case kt::strhash("stop"):
             if (FindField(Effect, kt::fieldhash("Stops"), nullptr) and scan_stop_animations(child, Effect, stop++)) {
                animated_stops = true;
@@ -5980,6 +6131,7 @@ void svgState::scan_effect_animations(XTag &Tag, objFilterEffect *Effect) noexce
    if (animated_stops) Self->AnimatedStops.try_emplace(Effect->UID, parse_gradient_stops(Tag));
 
    // Saving the visible names here preserves SVG's nearest preceding definition when a result name is reused.
+
    if ((count != Self->Animations.size()) or (ids != Self->AnimationTargets.size())) {
       auto &inputs = Self->EffectInputs[Effect->UID];
       for (const auto &[name, producer] : Self->Effects) inputs.emplace(name, producer->UID);
@@ -6018,6 +6170,7 @@ static objFilterCurve * parse_filter_curve(objVectorFilter *Filter, const XTag &
 static void bind_surface_maps(extSVG *Self, objVectorFilter *Filter, const XTag &Tag)
 {
    kt::Log log(__FUNCTION__);
+
 #ifndef DEBUG
    // Undo parse_svg()'s noise reduction so a missing export is visible with --log-warning.
    kt::LogLevel level(-1);
@@ -6176,6 +6329,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
             }
          }
 
+         filter_image_scope images(filter, Tag);
          feedback_sources feedback;
          const XTag *maps = nullptr;
          bool combined = false;
@@ -6197,7 +6351,10 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_feFlood:             parse_fe_flood(filter, child); break;
                case SVF_feTurbulence:        parse_fe_turbulence(filter, child); break;
                case SVF_feMorphology:        parse_fe_morphology(filter, child); break;
-               case SVF_feImage:             parse_fe_image(filter, child); break;
+               case SVF_feImage:
+                  parse_fe_image(filter, child);
+                  images.finish(Self, child);
+                  break;
                case SVF_feComponentTransfer: parse_fe_component_xfer(filter, child); break;
                case SVF_feDiffuseLighting:   parse_fe_lighting(filter, child, LT::DIFFUSE); break;
                case SVF_feSpecularLighting:  parse_fe_lighting(filter, child, LT::SPECULAR); break;
@@ -6367,6 +6524,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feFeedback:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     Self->HasFeedback = true;
                      parse_fe_feedback(filter, child, feedback);
                      break;
                   }

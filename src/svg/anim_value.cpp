@@ -187,10 +187,29 @@ bool anim_value::sample_list(uint32_t Attribute, number_list &Result, objVectorT
 }
 
 //********************************************************************************************************************
+// A grouped feImage has one authored animation target.  Apply the same sample, including restoration of
+// the base value, to each of the additional producers.
+
+static bool apply_animation_sample(extSVG *SVG, Object *Target, const AnimTarget &Loc, const AnimAttrDesc &Attr,
+   const AnimSample &Sample)
+{
+   if (not apply_generated_attr(SVG, Target, Loc, Attr, Sample)) return false;
+   if (Target->classID() IS CLASSID::IMAGEFX) {
+      if (auto it = SVG->ImageOutputs.find(Target->UID); it != SVG->ImageOutputs.end()) {
+         for (auto id : it->second) {
+            kt::ScopedObjectLock<Object> output(id, 1000);
+            if (output.granted()) apply_generated_attr(SVG, *output, Loc, Attr, Sample);
+         }
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
 // Apply the animation's current sample to one attribute of a target.  Tag is the target's own element.
 
 bool anim_value::set_value(Object &Target, const AnimAttrDesc &Attr, const AnimTarget &Loc)
 {
    const AnimSample sample { this, { } };
-   return apply_generated_attr(svg, &Target, Loc, Attr, sample);
+   return apply_animation_sample(svg, &Target, Loc, Attr, sample);
 }

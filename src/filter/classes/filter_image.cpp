@@ -39,14 +39,17 @@ parameters as a query string, for example `weave.svg?seamless=1&colour=%23315e56
 document's surface maps, such as its unlit albedo or height field, in place of its final image.  This allows a
 procedural material to be lit by the filter that uses it.
 
+While the SVG parser builds a filter, ImageFX objects requesting the same static SVG path and query can share
+the parsed document and its intermediate filter results.  Each selected map has a separate bitmap, crop and
+sampling settings.  The parser releases the document after its last use.  Animated documents and filters with
+feedback are loaded afresh, as are subsequent #Reload() calls and changes to #Path or #SurfaceMap.
+
 Technically the ImageFX object is represented by a new viewport, the bounds of which are defined by attributes `X`,
 `Y`, `Width` and `Height`.  The placement and scaling of the referenced image is controlled by the #AspectRatio field.
 
 -END-
 
 *********************************************************************************************************************/
-
-#include <kotuku/modules/svg.h>
 
 class extImageFX : public extFilterEffect {
    public:
@@ -64,7 +67,7 @@ class extImageFX : public extFilterEffect {
    std::string SourcePath;      // Path of the loaded file, as supplied by the client.
    bool BitmapPinned = false;  // True for a pinned child or external bitmap.
    view_box ViewBox { 0, 0, 0, 0 }; // Optional crop in bitmap pixels; zero size selects the whole bitmap.
-   std::string ImageHref; // Document-relative path supplied by the SVG parser.
+   std::optional<std::string> ImageHref; // Document-relative path supplied by the SVG parser.
 
    extImageFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::PREVIOUS;
@@ -86,37 +89,24 @@ struct image_file {
 static constexpr int MAX_SVG_SOURCE_SIZE = 16384; // Limits the native size of a rendered SVG document, in pixels.
 
 //********************************************************************************************************************
-// Parses an SVG document and renders it, or the requested surface map, at the document's native size.  The size is
-// the root viewport's width and height, else its view box, else 1920x1080, which matches SVG.SaveImage().
+// Resolve native dimensions once per document, using the same defaults as SVG.SaveImage().
 
-static ERR load_filter_svg(std::string_view Path, VFM Map, image_file &File)
+static ERR open_filter_svg(std::string_view Path, filter_image_source &Source, extVectorFilter *Owner)
 {
    kt::Log log(__FUNCTION__);
 
    auto svg = objSVG::create::local(fl::Path(Path));
    if (not svg) return log.warning(ERR::CreateObject);
+   Source.Document = svg;
 
-   // The document is only needed to render the bitmap.
-
-   objBitmap *bitmap = nullptr;
-   auto fail = [&](ERR Error) {
-      if (bitmap) FreeResource(bitmap);
-      FreeResource(svg);
-      return Error;
-   };
-
-   if (Map != VFM::FINAL) {
-      if (auto error = svg->setOutputMode(SVGM(Map)); error != ERR::Okay) {
-         // The SVG parser reports unavailable maps after trying the entire preference list.
-         if (error IS ERR::NoSupport) return fail(error);
-         log.warning("Surface map $%.2x is not available from '%.*s': %s", int(Map), int(Path.size()), Path.data(),
-            GetErrorMsg(error));
-         return fail(error);
-      }
+   // A failed crop or a missing required map may destroy the first consumer before the next request.
+   if (Owner) {
+      if (auto error = svg->setOwner(Owner); error != ERR::Okay) return error;
    }
+   if (auto error = svg->getAvailableMaps(Source.Available); error != ERR::Okay) return error;
 
    objVectorViewport *view = nullptr;
-   if ((svg->getViewport(view) != ERR::Okay) or (not view)) return fail(log.warning(ERR::NoData));
+   if ((svg->getViewport(view) != ERR::Okay) or (not view)) return log.warning(ERR::NoData);
 
    double width = 0, height = 0;
    Unit view_width(0), view_height(0);
@@ -129,35 +119,79 @@ static ERR load_filter_svg(std::string_view Path, VFM Map, image_file &File)
 
    if ((width > MAX_SVG_SOURCE_SIZE) or (height > MAX_SVG_SOURCE_SIZE)) {
       log.warning("SVG '%.*s' is too large to render (%gx%g).", int(Path.size()), Path.data(), width, height);
-      return fail(ERR::OutOfRange);
+      return ERR::OutOfRange;
    }
 
-   const int pixel_width = int(std::ceil(width)), pixel_height = int(std::ceil(height));
-   bitmap = objBitmap::create::local(fl::Width(pixel_width), fl::Height(pixel_height), fl::BitsPerPixel(32),
+   Source.Width = int(std::ceil(width));
+   Source.Height = int(std::ceil(height));
+   log.detail("ImageFX opened SVG #%d '%.*s'.", svg->UID, int(Path.size()), Path.data());
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// A source can supply several maps, but each consumer owns its rendered bitmap.
+
+static ERR render_filter_svg(const filter_image_source &Source, VFM Map, image_file &File)
+{
+   kt::Log log(__FUNCTION__);
+
+   const auto mode = Map IS VFM::FINAL ? SVGM::FINAL : SVGM(Map);
+   if ((Source.Available & mode) IS SVGM::NIL) return ERR::NoSupport;
+   auto svg = Source.Document;
+   if (auto error = svg->setOutputMode(mode); error != ERR::Okay) return error;
+
+   auto bitmap = objBitmap::create::local(fl::Width(Source.Width), fl::Height(Source.Height), fl::BitsPerPixel(32),
       fl::Flags(BMF::ALPHA_CHANNEL));
-   if (not bitmap) return fail(log.warning(ERR::CreateObject));
+   if (not bitmap) return log.warning(ERR::CreateObject);
 
    // BMF::CLEAR uses an opaque background.  Leave unpainted SVG pixels transparent.
-   gfx::DrawRectangle(bitmap, 0, 0, pixel_width, pixel_height, 0, BAF::FILL);
+   gfx::DrawRectangle(bitmap, 0, 0, Source.Width, Source.Height, 0, BAF::FILL);
 
-   // This private scene supplies an intermediate normal map.  Only the host exports it in the application convention.
-   if (Map IS VFM::NORMAL) ((extVectorScene *)svg->Scene)->InternalNormalMap = true;
-
-   if (auto error = svg->render(bitmap, 0, 0, pixel_width, pixel_height); error != ERR::Okay) {
-      return fail(log.warning(error));
+   // Only the host exports normals in the application convention.
+   auto &internal = ((extVectorScene *)svg->Scene)->InternalNormalMap;
+   const auto previous = std::exchange(internal, Map IS VFM::NORMAL);
+   auto error = svg->render(bitmap, 0, 0, Source.Width, Source.Height);
+   internal = previous;
+   if (error != ERR::Okay) {
+      FreeResource(bitmap);
+      return log.warning(error);
    }
 
-   FreeResource(svg);
+   log.detail("ImageFX rendered SVG #%d map=%d.", svg->UID, int(Map));
    File = { bitmap, bitmap };
    return ERR::Okay;
 }
 
 //********************************************************************************************************************
+
+static ERR load_filter_svg(extVectorFilter *Filter, std::string_view Path, VFM Map, image_file &File)
+{
+   auto sources = Filter ? Filter->ImageSources.get() : nullptr;
+   if (sources) {
+      auto it = sources->Documents.find(Path);
+      if (it != sources->Documents.end()) return render_filter_svg(*it->second, Map, File);
+   }
+
+   auto source = std::make_unique<filter_image_source>();
+   if (auto error = open_filter_svg(Path, *source, sources ? Filter : nullptr); error != ERR::Okay) return error;
+
+   // Publish only complete documents.  Keep a successful open even if this preference was unavailable.
+   if (sources and ((source->Document->Flags & SVF::STATIC) != SVF::NIL)) {
+      auto &documents = sources->Documents;
+      // Bound the number of live step caches even for many interleaved materials.
+      if (documents.size() >= 4) documents.erase(documents.begin());
+      auto it = documents.emplace(Path, std::move(source)).first;
+      return render_filter_svg(*it->second, Map, File);
+   }
+   return render_filter_svg(*source, Map, File);
+}
+
+//********************************************************************************************************************
 // Loads an image file in the format that Mode requires.  Surface maps are only available from SVG documents.
 
-static ERR load_filter_image(std::string_view Path, FOM Mode, VFM Map, image_file &File)
+static ERR load_filter_image(extVectorFilter *Filter, std::string_view Path, FOM Mode, VFM Map, image_file &File)
 {
-   if (filter_svg_file(Path.substr(0, filter_file_length(Path)))) return load_filter_svg(Path, Map, File);
+   if (filter_svg_file(Path.substr(0, filter_file_length(Path)))) return load_filter_svg(Filter, Path, Map, File);
    if (Map != VFM::FINAL) return ERR::NoSupport;
 
    objImage *image;
@@ -209,14 +243,14 @@ static ERR check_image_bitmap(extImageFX *Self, objBitmap *Bitmap, FOM Mode)
 }
 
 //********************************************************************************************************************
-// Swaps in a new source.  Source owns the bitmap of a loaded file, or is null for a client bitmap, which is pinned
-// for as long as it remains the source.  The previous source is released after the swap.
+// A loaded file owns its bitmap.  Pin a client bitmap until it is replaced.  Two null pointers clear the image.
 
 static void replace_image_source(extImageFX *Self, OBJECTPTR Source, objBitmap *Bitmap)
 {
-   if (not Source) Bitmap->pin();
+   const bool pin = Bitmap and not Source;
+   if (pin) Bitmap->pin();
    auto old_bitmap = std::exchange(Self->Bitmap, Bitmap);
-   auto old_pinned = std::exchange(Self->BitmapPinned, not Source);
+   auto old_pinned = std::exchange(Self->BitmapPinned, pin);
    auto old_source = std::exchange(Self->Source, Source);
 
    effect_modified(Self);
@@ -231,7 +265,8 @@ static ERR replace_image_file(extImageFX *Self, std::string_view Path, FOM Mode,
 {
    std::string path(Path);
    image_file file;
-   if (auto error = load_filter_image(path, Mode, Map, file); error != ERR::Okay) return error;
+   auto filter = Self->initialised() ? nullptr : Self->Filter;
+   if (auto error = load_filter_image(filter, path, Mode, Map, file); error != ERR::Okay) return error;
 
    if (auto error = check_image_bitmap(Self, file.Bitmap, Mode); error != ERR::Okay) {
       FreeResource(file.Source);
@@ -384,7 +419,7 @@ static ERR IMAGEFX_SET_Bitmap(extImageFX *Self, objBitmap *Value)
 
    replace_image_source(Self, nullptr, Value);
    Self->SourcePath.clear();
-   Self->ImageHref.clear();
+   Self->ImageHref.reset();
    return ERR::Okay;
 }
 
@@ -408,9 +443,21 @@ static ERR IMAGEFX_SET_HeightChannel(extImageFX *Self, MCH Value)
 }
 
 //********************************************************************************************************************
+// The SVG reference is retained even when its selected map is unavailable.
+
+static ERR IMAGEFX_GET_ImageHref(extImageFX *Self, std::string_view &Value)
+{
+   if (not Self->ImageHref) return ERR::FieldNotSet;
+   Value = *Self->ImageHref;
+   return ERR::Okay;
+}
 
 static ERR IMAGEFX_SET_ImageHref(extImageFX *Self, const std::string_view &Value)
 {
+   if (Value.empty() and Self->Bitmap) {
+      replace_image_source(Self, nullptr, nullptr);
+      Self->SourcePath.clear();
+   }
    Self->ImageHref = Value;
    return ERR::Okay;
 }
@@ -475,7 +522,7 @@ static ERR IMAGEFX_SET_Path(extImageFX *Self, const std::string_view &Value)
    if (auto error = replace_image_file(Self, Value, Self->OutputMode, Self->SurfaceMap); error != ERR::Okay) {
       return error;
    }
-   Self->ImageHref.clear();
+   Self->ImageHref.reset();
    return ERR::Okay;
 }
 
@@ -499,6 +546,8 @@ with the new map.  A map other than `FINAL` is rejected with `ERR::NoSupport` if
 or if the document does not provide that map.  The previous setting and source are then retained.
 
 In SVG, the equivalent attribute is `xvg:map` on the `feImage` element, with values such as `diffuse` and `bump`.
+An optional `xvg:outputMap` child names additional results.  Each name creates a separate ImageFX with the
+same placement.  A missing additional map supplies transparent black.
 
 *********************************************************************************************************************/
 
@@ -644,13 +693,17 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 ERR image_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
    auto &Effect = (extImageFX &)Base;
-   std::string_view reference = Effect.ImageHref;
-
-   if (reference.empty()) {
+   std::string_view reference;
+   if (Effect.ImageHref) reference = *Effect.ImageHref;
+   else {
       if (auto error = IMAGEFX_GET_Path(&Effect, reference); error != ERR::Okay) return error;
    }
 
-   if ((not safe_filter_path(reference)) or reference.starts_with('#')) return ERR::NoSupport;
+   // An empty parser reference is a transparent primitive.  A client bitmap has no exportable reference.
+   if (reference.empty() and not Effect.ImageHref) return ERR::NoSupport;
+   if (not reference.empty() and (not safe_filter_path(reference) or reference.starts_with('#'))) {
+      return ERR::NoSupport;
+   }
 
    Element.Name = "feImage";
    Element.attribute("xlink:href", reference);
@@ -662,7 +715,11 @@ ERR image_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
    if (Effect.OutputMode IS FOM::HEIGHT) Element.attribute("xvg:outputMode", "height");
    write_filter_xml_channel(Element, "xvg:heightChannel", Effect.HeightChannel);
-   if (Effect.SurfaceMap != VFM::FINAL) Element.attribute("xvg:map", filter_xml_map_name(Effect.SurfaceMap));
+   if (Effect.SurfaceMap != VFM::FINAL) {
+      std::string map = filter_xml_map_name(Effect.SurfaceMap);
+      if (not Effect.Bitmap) map += " none";
+      Element.attribute("xvg:map", map);
+   }
    return ERR::Okay;
 }
 
@@ -680,7 +737,7 @@ static const FieldArray clImageFXFields[] = {
    { "Path",           FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, IMAGEFX_GET_Path, IMAGEFX_SET_Path },
    { "ViewBox",        FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, IMAGEFX_GET_ViewBox, IMAGEFX_SET_ViewBox },
    { "XMLDef",         FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
-   { "ImageHref",      FDF_VIRTUAL|FDF_SYSTEM|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, IMAGEFX_SET_ImageHref },
+   { "ImageHref",      FDF_VIRTUAL|FDF_SYSTEM|FDF_CPPSTRING|FDF_RW, IMAGEFX_GET_ImageHref, IMAGEFX_SET_ImageHref },
    END_FIELD
 };
 

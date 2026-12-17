@@ -147,7 +147,7 @@ static void cielab_to_painter(double L, double A, double B, float Alpha, VectorP
 // Catalogue discovery belongs to paint lookup; filesystem paths retain their ordinary semantics.
 
 static ERR index_database_directory(std::string_view Path,
-   std::unordered_map<std::string, std::string> &Paths, unsigned Depth = 0)
+   std::unordered_multimap<std::string, std::string> &Paths, unsigned Depth = 0)
 {
    if (Depth > 32) return ERR::InvalidData;
 
@@ -168,7 +168,7 @@ static ERR index_database_directory(std::string_view Path,
       else if ((name.size() > 4) and iequals(name.substr(name.size() - 4), ".svg")) {
          name.resize(name.size() - 4);
          for (auto &c : name) c = std::tolower((unsigned char)c);
-         if (not Paths.emplace(name, path).second) return ERR::ResourceExists;
+         Paths.emplace(std::move(name), std::move(path));
       }
    }
 
@@ -307,7 +307,7 @@ static ERR index_database(extVectorScene *Scene)
 {
    if (Scene->DatabaseIndexed) return ERR::Okay;
 
-   std::unordered_map<std::string, std::string> paths;
+   decltype(Scene->DatabasePaths) paths;
    if (auto error = index_database_directory("patterns:", paths); error != ERR::Okay) return error;
    Scene->DatabasePaths = std::move(paths);
    Scene->DatabaseIndexed = true;
@@ -329,36 +329,42 @@ static bool database_path_matches(std::string_view Path, std::string_view Qualif
 
 //********************************************************************************************************************
 // Resolve a url(#pattern:[Category/]Name[?Key=Value&...]) reference.  Paints are cached per scene, and the collection
-// is indexed on first use.  Each distinct parameter set is a separate paint, so the cache key combines the lower-cased
-// asset name with the sorted and decoded parameters.  Keys and values retain their case, and an empty set yields the
-// plain name.  A category only verifies the asset's location, so qualified and plain references to an asset share one
-// paint.
+// is indexed on first use.  Resolve the name to a unique stored path before checking the cache.  This keeps assets
+// with the same basename distinct while allowing short and qualified references to share a paint.  Each distinct
+// set of sorted and decoded parameters has its own cache entry.
 //
 // Each asset is parsed into its own private scene, so an asset that refers to itself (directly or through another
-// asset) re-enters this function with a different Scene.  The set of names being loaded is therefore tracked per
+// asset) re-enters this function with a different Scene.  The set of paths being loaded is therefore tracked per
 // thread rather than per scene, otherwise a cyclic reference would recurse until the stack is exhausted.  Tracking
 // is per asset rather than per cache key, so that an asset cannot evade the check by varying its parameters.
 
 static thread_local std::unordered_set<std::string> tlLoadingDatabasePaints;
 
-static ERR resolve_database_paint(extVectorScene *Scene, std::string_view Name, OBJECTPTR &Paint)
+static ERR resolve_database_paint(extVectorScene *Scene, std::string_view Name, OBJECTPTR &Paint,
+   std::string &Conflicts)
 {
+   if (auto error = index_database(Scene); error != ERR::Okay) return error;
+
    auto query = Name.find('?');
-   std::string qualified(Name.substr(0, query));
-   for (auto &c : qualified) c = std::tolower((unsigned char)c);
+   auto name = Name.substr(0, query);
+   auto sep = name.rfind('/');
+   std::string basename(sep IS std::string_view::npos ? name : name.substr(sep + 1));
+   for (auto &c : basename) c = std::tolower((unsigned char)c);
 
-   auto asset = qualified;
-   if (auto sep = qualified.rfind('/'); sep != std::string::npos) {
-      asset.erase(0, sep + 1);
-
-      // Verified before the cache is consulted, otherwise a wrong category would resolve once the asset is loaded.
-
-      if (auto error = index_database(Scene); error != ERR::Okay) return error;
-      auto path = Scene->DatabasePaths.find(asset);
-      if ((path IS Scene->DatabasePaths.end()) or (not database_path_matches(path->second, qualified))) {
-         return ERR::NotFound;
+   auto [first, last] = Scene->DatabasePaths.equal_range(basename);
+   auto match = last;
+   for (auto it = first; it != last; ++it) {
+      if ((sep != std::string_view::npos) and (not database_path_matches(it->second, name))) continue;
+      if (match IS last) match = it;
+      else {
+         if (Conflicts.empty()) Conflicts = match->second;
+         Conflicts.append(", ").append(it->second);
       }
    }
+   if (match IS last) return ERR::NotFound;
+   if (not Conflicts.empty()) return ERR::ResourceExists;
+
+   const auto &asset = match->second;
 
    KEYVALUE params;
    if (query != std::string_view::npos) params = parse_database_query(Name.substr(query + 1));
@@ -379,14 +385,9 @@ static ERR resolve_database_paint(extVectorScene *Scene, std::string_view Name, 
 
    if (not tlLoadingDatabasePaints.insert(asset).second) return ERR::Recursion;
 
-   auto guard = deferred_call([asset] { tlLoadingDatabasePaints.erase(asset); });
+   auto guard = deferred_call([&asset] { tlLoadingDatabasePaints.erase(asset); });
 
-   if (auto error = index_database(Scene); error != ERR::Okay) return error;
-
-   auto path = Scene->DatabasePaths.find(asset);
-   if (path IS Scene->DatabasePaths.end()) return ERR::NotFound;
-
-   if (auto error = load_database_paint(Scene, path->second, params, Paint); error != ERR::Okay) return error;
+   if (auto error = load_database_paint(Scene, asset, params, Paint); error != ERR::Okay) return error;
    Scene->DatabasePaints.emplace(std::move(cache_key), Paint);
    return ERR::Okay;
 }
@@ -418,8 +419,13 @@ static ERR parse_url(kt::Log &Log, objVectorScene *Scene, std::string_view IRI, 
    auto ext_scene = (extVectorScene *)Scene;
    if (kt::startswith("pattern:", lookup)) {
       OBJECTPTR paint = nullptr;
-      if (auto error = resolve_database_paint(ext_scene, lookup.substr(8), paint); error != ERR::Okay) {
-         Log.warning("Failed to load database paint '%s': %s", lookup.c_str(), GetErrorMsg(error));
+      std::string conflicts;
+      auto error = resolve_database_paint(ext_scene, std::string_view(lookup).substr(8), paint, conflicts);
+      if (error != ERR::Okay) {
+         if (conflicts.empty()) {
+            Log.warning("Failed to load database paint '%s': %s", lookup.c_str(), GetErrorMsg(error));
+         }
+         else Log.warning("Ambiguous database paint '%s' matches %s", lookup.c_str(), conflicts.c_str());
          return error;
       }
       if (paint->baseClassID() IS CLASSID::GRADIENT) Painter->Gradient = (objGradient *)paint;
@@ -973,7 +979,8 @@ To use a paint from the installed pattern collection, use the format `url(#patte
 basename of an SVG file in the `patterns:` volume, without its category folder or `.svg` extension.  For example,
 `url(#pattern:Canvas)` selects `patterns:Textiles/Canvas.svg`.  The name is matched case-insensitively, and can be
 qualified with its category, e.g. `url(#pattern:Textiles/Canvas)`, in which case the asset must be in that category.
-Qualified and plain references to an asset share one paint.  The asset's
+If several assets share a name, include the category to select one.  An ambiguous reference returns `ResourceExists`
+and logs the matching paths.  Qualified and plain references to a unique asset share one paint.  The asset's
 paint server, which has the ID `pid` followed by its category and name (e.g. `pidTextilesCanvas`), is loaded into the
 `Scene` on first use and reused by later references to the same name.  The
 `pattern:` namespace is reserved, so scene definitions cannot shadow collection assets.  Each asset is rendered in
@@ -1023,6 +1030,7 @@ Okay:
 NullArgs:
 InvalidObject:
 NotFound:
+ResourceExists: More than one collection asset matches the pattern reference.
 Syntax:
 
 -TAGS-
