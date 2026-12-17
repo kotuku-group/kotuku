@@ -63,6 +63,12 @@ source area covered by the output pixel.  LookupFX estimates that area from the 
 This reduces aliasing in swirls, polar remaps and repeated textures.  Sampling is capped, so extreme compression
 and abrupt changes in the coordinate maps can still produce artefacts.  `NEIGHBOUR` samples a single point.
 
+The input is sampled at its producer's own @FilterEffect.ResolutionScale rather than being resampled to the
+LookupFX's density first.  A lookup that magnifies its source, such as a lens or the projection of a panorama onto a
+sphere, can therefore draw on extra detail from a producer with a higher ResolutionScale, while the lookup itself
+runs at the composition's density.  The footprint is measured in the producer's pixels, so a denser producer is also
+averaged over more samples where the lookup compresses it.
+
 When the client is rotated or skewed, the `CLAMP`, `REPEAT` and `MIRROR` edge modes address samples in the source
 region's own coordinates, so interpolation continues across its transformed edges as it does for @TileFX.
 The output is clipped to the intersection of the primitive subregion and the filter region in the client's user space.
@@ -202,11 +208,11 @@ struct lookup_axes {
 };
 
 //********************************************************************************************************************
-// Prepares the coordinate pipeline for a draw.  Region is the source region in client user coordinates, and OriginX
-// and OriginY convert local target pixel indices to input sample indices.
+// Region is in client user coordinates.  Render.Inverse maps output pixels into that space, and SourceTransform
+// maps it to local pixels on the producer's grid.
 
 static lookup_axes lookup_prepare_axes(const extLookupFX *Self, const filter_render_context &Render,
-   const TClipRectangle<double> &Region, int OriginX, int OriginY)
+   const TClipRectangle<double> &Region, const agg::trans_affine &SourceTransform)
 {
    // Map coordinates in CoordinateMode units relate to user coordinates as User = Base + (Coordinate * Unit).
 
@@ -245,12 +251,12 @@ static lookup_axes lookup_prepare_axes(const extLookupFX *Self, const filter_ren
 
    // Normalised to user coordinates, then to local pixels, then to sample indices, where pixel centres are integral.
 
-   const auto &t = Render.Transform;
+   const auto &t = SourceTransform;
    const double width = Region.width(), height = Region.height();
    axes.SampleX = { t.sx * width, t.shx * height,
-      (t.sx * Region.left) + (t.shx * Region.top) + t.tx - 0.5 + OriginX };
+      (t.sx * Region.left) + (t.shx * Region.top) + t.tx - 0.5 };
    axes.SampleY = { t.shy * width, t.sy * height,
-      (t.shy * Region.left) + (t.sy * Region.top) + t.ty - 0.5 + OriginY };
+      (t.shy * Region.left) + (t.sy * Region.top) + t.ty - 0.5 };
    return axes;
 }
 
@@ -319,6 +325,47 @@ struct lookup_footprint_axis {
       constexpr double phases[MAX_SAMPLES] = { 5, 49, 25, 67, 14, 56, 32, 76 };
       const double phase = Capped ? phases[Index] / 81 : 0.5;
       return (Index + phase) / Samples - 0.5;
+   }
+};
+
+//********************************************************************************************************************
+// Normal components are signed data.  Accumulate the bilinear taps independently of coverage and normalise once
+// over the entire footprint, so opposing directions cancel before the flat normal fallback is applied.
+
+struct lookup_normal_sum {
+   double X = 0, Y = 0, Z = 0, Alpha = 0;
+
+   void sample(const filter_rgba_sampler &Sampler, const filter_tap_resolver *Resolver, FEM Edge,
+      const ColourFormat &Format, lookup_point Position) {
+      if (not filter_addressable(Position.X, Position.Y)) return;
+      const int64_t x = int64_t(std::floor(Position.X)), y = int64_t(std::floor(Position.Y));
+      const double tx = Position.X - double(x), ty = Position.Y - double(y);
+      auto add = [&](int64_t PX, int64_t PY, double Weight) {
+         if (Weight IS 0.0) return;
+         if (Resolver and (not Resolver->resolve(PX, PY, Sampler.Left, Sampler.Top, Sampler.Right, Sampler.Bottom))) {
+            return;
+         }
+         const auto p = Sampler.pixel(PX, PY, Resolver ? FEM::TRANSPARENT : Edge);
+         if (not p) return;
+         // Clipping clears all four bytes.  Transparent black does not encode a direction.
+         if (not (p[0] or p[1] or p[2] or p[3])) return;
+         X += Weight * (p[Format.RedPos >> 3] - NORMAL_MAP_CENTRE);
+         Y += Weight * (p[Format.GreenPos >> 3] - NORMAL_MAP_CENTRE);
+         Z += Weight * (p[Format.BluePos >> 3] - NORMAL_MAP_CENTRE);
+         Alpha += Weight * p[Format.AlphaPos >> 3];
+      };
+      add(x, y, (1 - tx) * (1 - ty));
+      add(x + 1, y, tx * (1 - ty));
+      add(x, y + 1, (1 - tx) * ty);
+      add(x + 1, y + 1, tx * ty);
+   }
+
+   void write(uint8_t *Dest, const ColourFormat &Format, int Count) const {
+      const double length = std::sqrt(X * X + Y * Y + Z * Z);
+      Dest[Format.RedPos >> 3] = encode_normal_channel(length > 0.0 ? X / length : 0.0);
+      Dest[Format.GreenPos >> 3] = encode_normal_channel(length > 0.0 ? Y / length : 0.0);
+      Dest[Format.BluePos >> 3] = encode_normal_channel(length > 0.0 ? Z / length : 1.0);
+      Dest[Format.AlphaPos >> 3] = filter_rgba_sampler::quantise<uint8_t>(Alpha / Count);
    }
 };
 
@@ -399,14 +446,30 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
 
    if (not output.valid()) return ERR::Okay;
 
-   const auto axes = lookup_prepare_axes(Self, render, region, render.VectorClip.left - source.OriginX,
-      render.VectorClip.top - source.OriginY);
+   // Match step_render_frame exactly.  Scaling the lookup's transform by a ratio can move a boundary just past
+   // a pixel centre and include a column that the producer clipped away.
+
+   auto source_transform = render.Plan.Scaled ? render.BaseFrame.ToScene : render.ToScene;
+   source_transform.scale(source.Scale);
+   source_transform.translate(-double(source.OriginX), -double(source.OriginY));
+
+   const auto axes = lookup_prepare_axes(Self, render, region, source_transform);
    if (not axes.finite()) return ERR::Okay;
 
    const auto edge = Self->EdgeMode;
    const bool wrap = (edge IS FEM::REPEAT) or (edge IS FEM::MIRROR);
    const bool nearest = Self->ResampleMethod IS VSM::NEIGHBOUR;
-   const auto sample_region = filter_input_region(Self, source, input.Producer, edge);
+   const bool resolve_taps = filter_resolves_taps(source_transform, edge);
+   auto sample_region = source.Valid;
+   if ((edge != FEM::TRANSPARENT) and input.Producer) {
+      if (resolve_taps) sample_region = filter_producer_region(source_transform, region, source.Valid);
+      else {
+         // Use the producer's half-open pixel-centre test even when its inverse rounds differently.
+         auto inverse = source_transform;
+         if (not invert_filter_transform(inverse)) return ERR::InvalidValue;
+         sample_region = intersect_subregion_box(inverse, region, source.Valid);
+      }
+   }
 
    const filter_rgba_sampler rgba_sampler { source.Data, source.Stride, sample_region.left, sample_region.top,
       sample_region.right, sample_region.bottom };
@@ -418,9 +481,7 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
    // Edge modes other than TRANSPARENT resolve their taps in normalised space when the source region is rotated or
    // skewed.  Axis-aligned regions fill their device rectangle, which the samplers address directly.
 
-   const bool resolve_taps = filter_resolves_taps(render.Transform, edge);
-   const auto resolver = filter_region_resolver(render.Transform, region, render.VectorClip.left - source.OriginX,
-      render.VectorClip.top - source.OriginY, edge, source.Format);
+   const auto resolver = filter_region_resolver(source_transform, region, 0, 0, edge, source.Format);
 
    const bool mapped_x = vector or x_bound, mapped_y = vector or y_bound;
    const bool mapped = mapped_x or mapped_y;
@@ -595,7 +656,22 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
                const int count = across.Samples * down.Samples;
                if constexpr (Channels IS 4) {
                   auto dest = row + std::ptrdiff_t(x) * 4;
-                  if (count IS 1) sample_rgba(dest, sample_position(centre));
+                  const auto position = (count IS 1) ? sample_position(centre) : lookup_point{};
+                  if ((count IS 1) and (point or (not source.NormalMap) or
+                      ((position.X IS std::floor(position.X)) and (position.Y IS std::floor(position.Y))))) {
+                     // Preserve the encoded bytes of an exact sample, including quantised unit normals.
+                     sample_rgba(dest, position);
+                  }
+                  else if (source.NormalMap) {
+                     lookup_normal_sum normal;
+                     const auto &format = *source.Bitmap->ColourFormat;
+                     auto accumulate = [&](lookup_point Position) {
+                        normal.sample(rgba_sampler, resolve_taps ? &resolver : nullptr, edge, format, Position);
+                     };
+                     if (count IS 1) accumulate(position);
+                     else visit_samples(accumulate);
+                     normal.write(dest, format, count);
+                  }
                   else {
                      double sum[4] = {}, coverage = 0;
                      visit_samples([&](lookup_point Position) {
@@ -937,6 +1013,7 @@ filter_operation describe_lookupfx(const extFilterEffect *Effect)
       .Sampling = [](const filter_step &Step) { return ((const extLookupFX *)Step.Effect)->sampling(); },
       .InputFormat = true,
       .InputRegion = false,
+      .PrimaryNativeGrid = true,
       .PropagatesNormalMap = true
    };
 }

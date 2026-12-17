@@ -249,7 +249,9 @@ bool check_axes(kt::Log &Log, const extLookupFX *Lookup, const filter_render_con
    const TClipRectangle<double> &Region, const user_mapping &Expected, CSTRING Label)
 {
    constexpr int ORIGIN_X = 3, ORIGIN_Y = -2;
-   const auto axes = lookup_prepare_axes(Lookup, Render, Region, ORIGIN_X, ORIGIN_Y);
+   auto source_transform = Render.Transform;
+   source_transform.translate(ORIGIN_X, ORIGIN_Y);
+   const auto axes = lookup_prepare_axes(Lookup, Render, Region, source_transform);
    CHECK(axes.finite(), "%s: coordinate pipeline is not finite", Label);
 
    for (int y = -2; y < 18; y++) {
@@ -306,7 +308,9 @@ bool test_coordinate_pipeline(kt::Log &Log)
             lookup->ScaleX = lookup->ScaleY = 1;
             lookup->OffsetX = lookup->OffsetY = 0;
 
-            const auto axes = lookup_prepare_axes(lookup, render, region, 3, -2);
+            auto source_transform = transform;
+            source_transform.translate(3, -2);
+            const auto axes = lookup_prepare_axes(lookup, render, region, source_transform);
             for (int y = -2; y < 18; y++) {
                for (int x = -2; x < 18; x++) {
                   const double px = filter_pixel_centre(x), py = filter_pixel_centre(y);

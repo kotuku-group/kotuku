@@ -288,7 +288,7 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
    }
 
    auto &render = *filter->Render;
-   if (not render.Plan.Scaled) return ERR::Okay;
+   if ((not render.Plan.Scaled) or Input.Contract.NativeGrid) return ERR::Okay;
    const auto &clip = render.VectorClip;
    if ((Output.Scale IS step->Scale) and (Output.OriginX IS clip.left) and (Output.OriginY IS clip.top) and
        (Output.Width IS clip.width()) and (Output.Height IS clip.height())) return ERR::Okay;
@@ -586,6 +586,50 @@ ERR get_named_filter_bitmap(extFilterEffect *Effect, std::string_view Name,
 }
 
 //********************************************************************************************************************
+// Converts the alpha representation of an input that is not on the active grid, such as a NativeGrid input from a
+// producer at another ResolutionScale.  The copy keeps the source's layout, origin and scale.  Its Bitmap still
+// describes the channel order but not the storage, so readers must use Data and Stride.  Colour encoding
+// conversions are only available on the active grid.
+
+static ERR off_grid_working_input(extVectorFilter *Filter, const filter_surface_view &Source, CS Encoding,
+   filter_alpha Alpha, filter_surface_view &Output)
+{
+   if ((Source.Format != filter_surface_format::RGBA8) or (not Source.Bitmap) or (Source.Encoding != Encoding)) {
+      return kt::Log(__FUNCTION__).warning(ERR::NoSupport);
+   }
+
+   const size_t bytes = size_t(Source.Stride) * size_t(Source.Height);
+   filter_surface *surface;
+   if (auto error = acquire_filter_surface(Filter, bytes, surface, filter_surface_storage::NUMERICAL);
+       error != ERR::Okay) return error;
+   surface->Next = Filter->Render->WorkingSurfaces;
+   Filter->Render->WorkingSurfaces = surface;
+
+   const int alpha = Source.Bitmap->ColourFormat->AlphaPos >> 3;
+   const bool demultiply = Alpha IS filter_alpha::STRAIGHT;
+   const auto &valid = Source.Valid;
+   auto data = surface->Data.get();
+   for (int y = valid.top; y < valid.bottom; y++) {
+      auto src = Source.row(y) + std::ptrdiff_t(valid.left) * 4;
+      auto dest = data + std::ptrdiff_t(y) * Source.Stride + std::ptrdiff_t(valid.left) * 4;
+      for (int x = valid.left; x < valid.right; x++, src += 4, dest += 4) {
+         const int a = src[alpha];
+         for (int c = 0; c < 4; c++) {
+            if (c IS alpha) dest[c] = uint8_t(a);
+            else if (not a) dest[c] = 0;
+            else if (demultiply) dest[c] = uint8_t(filter_unpremultiply(src[c], a));
+            else dest[c] = uint8_t(((src[c] * a) + 127) / 255);
+         }
+      }
+   }
+
+   Output = Source;
+   Output.Data = data;
+   Output.Alpha = Alpha;
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Returns the input in the requested encoding and alpha representation, copying it to a working surface only when
 // a conversion is needed.  Decode before premultiplying.  The filter bank uses a common RGBA8 layout, so a working
 // copy preserves the source bytes exactly before the bitmap conversion routines perform their usual rounding.
@@ -600,8 +644,18 @@ ERR working_input(extFilterEffect *Effect, const filter_surface_view &Source, CS
    }
 
    auto filter = Effect->Filter;
+   auto &render = *filter->Render;
+   const auto &clip = render.VectorClip;
+   // A scaled plan adapts every input to the active grid unless the consumer reads it on its native grid.
+
+   if (render.Plan.Scaled and ((Source.Scale != render.Scale) or (Source.OriginX != clip.left) or
+       (Source.OriginY != clip.top) or (Source.Width != clip.width()) or (Source.Height != clip.height()) or
+       (Source.Stride != render.BitmapStride))) {
+      return off_grid_working_input(filter, Source, Encoding, Alpha, Output);
+   }
+
    objBitmap *work;
-   if (auto error = get_filter_bitmap(filter, filter->Render->WorkingSurfaces, work); error != ERR::Okay) return error;
+   if (auto error = get_filter_bitmap(filter, render.WorkingSurfaces, work); error != ERR::Okay) return error;
    if (not active_filter_step(Effect)) return ERR::InvalidState;
 
    const auto &valid = Source.Valid;
