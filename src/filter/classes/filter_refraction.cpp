@@ -625,6 +625,5 @@ filter_operation describe_refractionfx(const extFilterEffect *Effect)
 }
 
 #ifdef UNIT_TESTS
-#include "unit_filter_scene.h"
 #include "../tests/unit_filter_refraction.cpp"
 #endif

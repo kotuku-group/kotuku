@@ -47,7 +47,7 @@ below.
 | `include/idl.h` | **Generated** `MOD_IDL` string |
 | `tests/test_filter.tiri`, `tests/filter_tests.tiri` | Flute entry point and shared SVG fixture registry, renderer and hash comparisons |
 | `tests/svgs/` | Visual regression sheets and their local image assets |
-| `tests/test_filter_*.tiri` | Pipeline, cache, feedback, off-scene rendering, path extraction, native unit tests and opt-in lighting memory checks |
+| `tests/test_filter_*.tiri` | Pipeline, cache, feedback, off-scene rendering, path extraction, FilterCurve expressions, effect field validation, native unit tests and opt-in lighting memory checks |
 | `tests/unit_filter_*.cpp` | Native C++ unit tests (compiled only with `UNIT_TESTS=ON`) |
 
 Class file names do not always match class names.  `filter_class.cpp` is VectorFilter, `filter_effect.cpp` is
@@ -395,6 +395,10 @@ all fixtures unless you select a test by name.
 - Use Flute for behaviour that requires live objects or multiple draws.  Keep graph edits, target lifetimes and
   CustomFX callbacks in `tests/test_filter_pipeline.tiri`, cache checks in `tests/test_filter_cache.tiri` and
   frame history in `tests/test_filter_feedback.tiri`.  Lighting memory stress tests require `KOTUKU_LIGHTING_MEMORY_TESTS=ON`.
+- Prefer Flute whenever the behaviour is observable through the public interface: field defaults and validation
+  (`tests/test_filter_effects.tiri`), `RenderTo()` error codes, rendered pixels, and FilterCurve expressions,
+  formatting and key paths (`tests/test_filter_curve.tiri`).  Reserve native tests for kernels in `include/*.h` and
+  for private state such as plans, step keys, the step cache, sampling reach, draw counts and tiling globals.
 - Tiri scripts need `include 'vector', 'filter'` for filter constants (VSF_, FOM_, LT_, ...).  `include 'vector'`
   alone is not enough.
 - On-scene test pattern: create a `VectorScene`, a `VectorViewport`, and a `VectorFilter` with

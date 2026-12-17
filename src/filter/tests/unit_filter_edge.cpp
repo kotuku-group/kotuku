@@ -1,6 +1,6 @@
 /*********************************************************************************************************************
 
-Unit tests for EdgeFX field validation, output formats, normal encoding, overflow handling and sampling reach.
+Unit tests for EdgeFX output formats, normal encoding, overflow handling and sampling reach.
 Included by classes/filter_edge.cpp and run through MODTest() with the option "filter:edge".
 
 *********************************************************************************************************************/
@@ -16,80 +16,12 @@ bool near(double A, double B, double Tolerance = 1e-12)
 
 //********************************************************************************************************************
 
-bool test_defaults(kt::Log &Log)
-{
-   extEdgeFX effect(nullptr, 0);
-   CHECK((effect.Channel IS MCH::LUMINANCE) and (effect.Method IS FDM::SOBEL) and
-      (effect.OutputMode IS EOM::MAGNITUDE) and (effect.EdgeMode IS FEM::CLAMP), "Enumerated defaults");
-   CHECK((effect.Strength IS 1.0) and (effect.Angle IS 0.0), "Numeric defaults");
-   CHECK((effect.HeightScale.Value IS 1.0) and (not effect.HeightScale.scaled()), "HeightScale defaults to 1");
-   CHECK((not effect.UnitX.defined()) and (not effect.UnitY.defined()), "Sample spacing is undefined by default");
-   CHECK((effect.FilterExtension IS &effect.Extension) and
-      (effect.Extension.Format IS filter_surface_format::SCALAR_F32) and (effect.Extension.Params.size() IS 5),
-      "The extension declares a scalar result and five parameter maps");
-   return true;
-}
-
-//********************************************************************************************************************
-
-bool test_setters(kt::Log &Log)
-{
-   extEdgeFX effect(nullptr, 0);
-   constexpr double nan = std::numeric_limits<double>::quiet_NaN();
-   constexpr double inf = std::numeric_limits<double>::infinity();
-
-   CHECK(EDGEFX_SET_Strength(&effect, 2.5) IS ERR::Okay and (effect.Strength IS 2.5), "Set Strength");
-   CHECK(EDGEFX_SET_Strength(&effect, 0) IS ERR::Okay, "Zero Strength is valid");
-   CHECK(EDGEFX_SET_Strength(&effect, -1) IS ERR::OutOfRange, "Negative Strength");
-   CHECK(EDGEFX_SET_Strength(&effect, nan) IS ERR::InvalidValue, "NaN Strength");
-   CHECK(EDGEFX_SET_Strength(&effect, inf) IS ERR::InvalidValue, "Infinite Strength");
-   CHECK(effect.Strength IS 0, "Rejected values must not change Strength");
-
-   CHECK(EDGEFX_SET_Angle(&effect, -405) IS ERR::Okay and (effect.Angle IS -405), "Negative angles are valid");
-   CHECK(EDGEFX_SET_Angle(&effect, nan) IS ERR::InvalidValue, "NaN Angle");
-   CHECK(EDGEFX_SET_Angle(&effect, -inf) IS ERR::InvalidValue, "Infinite Angle");
-
-   auto set_height = [&](Unit &Value) { return EDGEFX_SET_Length<&extEdgeFX::HeightScale>(&effect, Value); };
-   auto set_unit_x = [&](Unit &Value) { return EDGEFX_SET_Length<&extEdgeFX::UnitX, true>(&effect, Value); };
-   auto set_unit_y = [&](Unit &Value) { return EDGEFX_SET_Length<&extEdgeFX::UnitY, true>(&effect, Value); };
-
-   Unit length(0.5, FD_SCALED);
-   CHECK(set_height(length) IS ERR::Okay and
-      effect.HeightScale.scaled(), "Set a percentage HeightScale");
-   length = Unit(-1);
-   CHECK(set_height(length) IS ERR::OutOfRange, "Negative HeightScale");
-   length = Unit(inf);
-   CHECK(set_height(length) IS ERR::InvalidValue, "Infinite HeightScale");
-
-   length = Unit(2);
-   CHECK(set_unit_x(length) IS ERR::Okay and effect.UnitX.defined(),
-      "Set UnitX");
-   for (double invalid : { 0.0, -1.0, inf }) {
-      length = Unit(invalid);
-      CHECK(set_unit_y(length) IS ERR::OutOfRange,
-         "UnitY of %g must be rejected", invalid);
-   }
-   length = Unit(nan);
-   CHECK(set_unit_x(length) IS ERR::Okay and (not effect.UnitX.defined()),
-      "NaN restores the default UnitX");
-
-   CHECK(EDGEFX_SET_Channel(&effect, MCH::ALPHA) IS ERR::Okay and (effect.Channel IS MCH::ALPHA), "Set Channel");
-   CHECK(EDGEFX_SET_Channel(&effect, MCH(5)) IS ERR::OutOfRange, "Channel above range");
-   CHECK(EDGEFX_SET_Channel(&effect, MCH(-1)) IS ERR::OutOfRange, "Channel below range");
-   CHECK(EDGEFX_SET_Method(&effect, FDM::CENTRAL) IS ERR::Okay and (effect.Method IS FDM::CENTRAL), "Set Method");
-   CHECK(EDGEFX_SET_Method(&effect, FDM(3)) IS ERR::OutOfRange, "Method above range");
-   CHECK(EDGEFX_SET_EdgeMode(&effect, FEM::MIRROR) IS ERR::Okay and (effect.EdgeMode IS FEM::MIRROR), "Set EdgeMode");
-   CHECK(EDGEFX_SET_EdgeMode(&effect, FEM(4)) IS ERR::OutOfRange, "EdgeMode above range");
-   CHECK(EDGEFX_SET_OutputMode(&effect, EOM(4)) IS ERR::OutOfRange, "OutputMode above range");
-   CHECK(EDGEFX_SET_OutputMode(&effect, EOM(-1)) IS ERR::OutOfRange, "OutputMode below range");
-   return true;
-}
-
-//********************************************************************************************************************
-
 bool test_output_formats(kt::Log &Log)
 {
    extEdgeFX effect(nullptr, 0);
+   CHECK((effect.FilterExtension IS &effect.Extension) and
+      (effect.Extension.Format IS filter_surface_format::SCALAR_F32) and (effect.Extension.Params.size() IS 5),
+      "The extension declares a scalar result and five parameter maps");
    constexpr std::pair<EOM, filter_surface_format> formats[] = {
       { EOM::DIRECTIONAL, filter_surface_format::SCALAR_F32 },
       { EOM::GRADIENT, filter_surface_format::VECTOR_F32 },
@@ -286,8 +218,6 @@ void filter_edge_unit_tests(int &Passed, int &Total)
 
    using namespace edge_tests;
    static constexpr std::pair<CSTRING, bool (*)(kt::Log &)> tests[] = {
-      { "defaults", test_defaults },
-      { "setters", test_setters },
       { "output_formats", test_output_formats },
       { "normal_encoding", test_normal_encoding },
       { "numeric_overflow", test_numeric_overflow },

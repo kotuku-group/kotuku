@@ -1,6 +1,6 @@
 /*********************************************************************************************************************
 
-Unit tests for the transmitted ray, derivative transforms, length resolution and the required height binding.
+Unit tests for the transmitted ray, derivative transforms, and length resolution.
 Included by classes/filter_refraction.cpp and run through MODTest() with the option "filter:refraction".
 
 *********************************************************************************************************************/
@@ -154,34 +154,6 @@ bool test_length_resolution(kt::Log &Log)
    return true;
 }
 
-//********************************************************************************************************************
-
-bool test_input_errors(kt::Log &Log)
-{
-   lookup_tests::lookup_scene scene;
-   CHECK(scene.ready(), "Create a filtered scene");
-   const auto vector = objMathFX::create::local(scene.owner(),
-      kt::FieldValue("Operator", int(MTH::POSITION)), kt::FieldValue("OutputMode", int(FOM::VECTOR)));
-   const auto effect = extRefractionFX::create::local(scene.owner(), kt::FieldValue("SourceType", int(VSF::GRAPHIC)));
-   CHECK(vector and effect, "Create the height producer and refraction effect");
-
-   filter_plan plan;
-   CHECK(prepare_filter_plan(scene.Filter, plan) IS ERR::FieldNotSet, "HeightMap is required");
-   CHECK(REFRACTIONFX_SET_HeightMap(effect, vector) IS ERR::NoSupport, "Vector fields cannot supply height");
-   CHECK(effect->HeightInput.Source IS VSF::NONE, "A failed binding must leave the source unset");
-   CHECK(REFRACTIONFX_SET_HeightMapType(effect, VSF::ALPHA) IS ERR::Okay, "Bind SourceAlpha as the height field");
-   CHECK(prepare_filter_plan(scene.Filter, plan) IS ERR::Okay, "The bound height should pass planning");
-
-   filter_render_context render = {};
-   render.Revision = scene.Filter->GraphRevision;
-   render.ActiveStep = plan.Final;
-   scene.Filter->Render = &render;
-   const auto restore = kt::Defer([&]() { scene.Filter->Render = nullptr; });
-   effect->OutsideIOR = 2;
-   CHECK(acDraw(effect) IS ERR::NoSupport, "InsideIOR below OutsideIOR must fail before sampling");
-   return true;
-}
-
 #undef CHECK
 
 } // namespace refraction_tests
@@ -199,8 +171,7 @@ void filter_refraction_unit_tests(int &Passed, int &Total)
       { "lens_and_steep_slopes", test_lens_and_steep_slopes },
       { "identity", test_identity },
       { "transformed_ramp", test_transformed_ramp },
-      { "length_resolution", test_length_resolution },
-      { "input_errors", test_input_errors }
+      { "length_resolution", test_length_resolution }
    };
 
    int passed = 0;

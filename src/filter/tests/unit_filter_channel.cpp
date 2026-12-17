@@ -275,48 +275,6 @@ bool test_planner(kt::Log &Log)
    return true;
 }
 
-//********************************************************************************************************************
-
-bool test_draw_error(kt::Log &Log)
-{
-   lookup_tests::lookup_scene scene;
-   CHECK(scene.ready(), "Create a filter fixture");
-   const auto assemble = extChannelFX::create::local(scene.owner(), kt::FieldValue("Operation", int(CHO::ASSEMBLE)));
-   CHECK(assemble, "Create a ChannelFX assembler");
-
-   // A full target of this size splits into row bands on a multicore host.
-
-   constexpr int size = 256;
-   objBitmap::create bitmap({ fl::Width(size), fl::Height(size), fl::BitsPerPixel(32), fl::Flags(BMF::ALPHA_CHANNEL) });
-   CHECK(bitmap.ok(), "Allocate the ChannelFX target");
-
-   assemble->FirstValue = 2.0;
-   assemble->GamutMode = CGM::ERROR;
-   filter_render_context render = {};
-   CHECK(prepare_filter_plan(scene.Filter, render.Plan) IS ERR::Okay, "Prepare the constant-only assembler");
-   CHECK(render.Plan.standard_source(VSF::GRAPHIC).Consumers IS 0, "ASSEMBLE must not pull SourceGraphic");
-
-   render.VectorClip = { 0, 0, size, size };
-   render.Plan.Final->Subregion = { 0.0, 0.0, size, size };
-   render.ActiveStep = render.Plan.Final;
-   render.Revision = scene.Filter->GraphRevision;
-   scene.Filter->Render = &render;
-   assemble->Target = bitmap.get();
-   const auto restore = kt::Defer([&]() {
-      assemble->Target = nullptr;
-      scene.Filter->Render = nullptr;
-   });
-
-   CHECK(acDraw(assemble) IS ERR::OutOfRange, "ERROR mode must report the out-of-gamut sample");
-   assemble->GamutMode = CGM::CLIP;
-   CHECK(acDraw(assemble) IS ERR::Okay, "CLIP mode must recover and draw the same sample");
-   const auto offsets = channel_offsets(*bitmap.get());
-   const auto last = bitmap->Data + std::ptrdiff_t(size - 1) * bitmap->LineWidth + (size - 1) * 4;
-   CHECK((last[offsets[0]] IS 255) and (last[offsets[1]] IS 0) and (last[offsets[2]] IS 0) and
-      (last[offsets[3]] IS 255), "CLIP must write the quantised result through the last row");
-   return true;
-}
-
 #undef CHECK
 
 } // namespace channel_tests
@@ -335,8 +293,7 @@ void filter_channel_unit_tests(int &Passed, int &Total)
       { "round_trip", test_round_trip },
       { "hue_wrap", test_hue_wrap },
       { "gamut", test_gamut },
-      { "planner", test_planner },
-      { "draw_error", test_draw_error }
+      { "planner", test_planner }
    };
 
    int passed = 0;

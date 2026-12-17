@@ -1,0 +1,331 @@
+-- FilterCurve expressions through the public interface: generator and operation values, Bezier curves, noise,
+-- canonical formatting, parse errors and parameter paths.  Curves are created without an owner and evaluated with
+-- Evaluate().  The compile-time expression limits and the lookup table remain in unit_filter_curve.cpp.
+
+   include 'vector', 'filter'
+
+function newCurve(Expression:str):obj
+   return obj.new('FilterCurve', { expression=Expression })
+end
+
+function evaluate(Curve:obj, X:num):num
+   local _, value = check Curve.mtEvaluate(X)
+   return value
+end
+
+function near(A:num, B:num, Tolerance:num):bool
+   return math.abs(A - B) <= (Tolerance ?? 1e-9)
+end
+
+-- Checks the curve for Expression against expected { input, output } pairs.
+
+function checkPoints(Expression:str, Points:table, Tolerance:num)
+   local curve = newCurve(Expression)
+   for _, point in Points do
+      local value = evaluate(curve, point[0])
+      assert(near(value, point[1], Tolerance), f'{Expression} at {point[0]} gave {value}, expected {point[1]}')
+   end
+end
+
+-- Expects assigning Expression to fail with Code.
+
+function expectExpressionError(Curve:obj, Expression:str, Code:num)
+   local code = ERR_Okay
+   try
+      Curve.expression = Expression
+   except e
+      code = e.code
+   end
+   assert(code is Code, f"'{Expression.sub(0, 60)}' returned {code}, expected {Code}")
+end
+
+function expectRange(Expression:str, Count:num):obj
+   local curve = newCurve(Expression)
+   for i in {0 into Count} do
+      local value = evaluate(curve, i / Count)
+      assert((value >= 0) and (value <= 1), f'{Expression} gave {value} at {i / Count}')
+   end
+   return curve
+end
+
+@Test function GeneratorValues()
+   checkPoints('Linear()', { { 0, 0 }, { 0.25, 0.25 }, { 0.5, 0.5 }, { 1, 1 } })
+   checkPoints('Linear(start=0.25, end=0.75)', { { 0, 0 }, { 0.25, 0 }, { 0.5, 0.5 }, { 1, 1 } })
+   checkPoints('Linear(minimum=0.2, maximum=0.6)', { { 0, 0.2 }, { 0.5, 0.4 }, { 1, 0.6 } })
+   checkPoints('Linear(invert=true)', { { 0, 1 }, { 0.25, 0.75 }, { 1, 0 } })
+   checkPoints('Bias()', { { 0, 0 }, { 0.3, 0.3 }, { 1, 1 } })
+   checkPoints('Gain()', { { 0, 0 }, { 0.3, 0.3 }, { 0.5, 0.5 }, { 1, 1 } })
+   checkPoints('Gain(gain=0.7)', { { 0, 0 }, { 0.5, 0.5 }, { 1, 1 } })
+   checkPoints('Gamma()', { { 0, 0 }, { 0.3, 0.3 }, { 1, 1 } })
+   checkPoints('Gamma(gamma=1)', { { 0, 0 }, { 0.5, 0.9576032806985737 }, { 1, 1 } }) -- 0.5^(1/16)
+   checkPoints('Step()', { { 0, 0 }, { 0.49, 0 }, { 0.51, 1 }, { 1, 1 } })
+   checkPoints('Step(invert=true)', { { 0.25, 1 }, { 0.75, 0 } })
+   checkPoints('Ease(type=in)', { { 0, 0 }, { 0.5, 0.25 }, { 1, 1 } })
+   checkPoints('Ease(type=cosine)', { { 0, 0 }, { 0.5, 0.5 }, { 1, 1 } })
+   checkPoints('Gaussian()', { { 0.5, 1 } })
+   checkPoints('Table(0, 1, 0)', { { 0, 0 }, { 0.25, 0.5 }, { 0.5, 1 }, { 1, 0 } })
+   checkPoints('Table(0.2, 0.8, discrete=true)', { { 0.1, 0.2 }, { 0.9, 0.8 }, { 1, 0.8 } })
+
+   -- The circular arc at sector 1 is a quarter circle through (0, 0) and (1, 1); sector 0 is a straight line.
+
+   checkPoints('CircularArc(sector=0)', { { 0, 0 }, { 0.3, 0.3 }, { 1, 1 } }, 1e-6)
+   checkPoints('CircularArc(sector=1)', { { 0, 0 }, { 0.5, math.sqrt(0.75) }, { 1, 1 } }, 1e-6)
+end
+
+@Test function GeneratorShapes()
+   -- Bias bows upwards for positive values, and Gain steepens the middle.
+
+   local up = evaluate(newCurve('Bias(bias=0.5)'), 0.5)
+   local down = evaluate(newCurve('Bias(bias=-0.5)'), 0.5)
+   assert(up > 0.5, f'Bias(bias=0.5) must bow upwards, gave {up}')
+   assert(down < 0.5, f'Bias(bias=-0.5) must bow downwards, gave {down}')
+   local steep = newCurve('Gain(gain=0.5)')
+   assert(evaluate(steep, 0.25) < 0.25, 'Gain(gain=0.5) must flatten the lower half')
+   assert(evaluate(steep, 0.75) > 0.75, 'Gain(gain=0.5) must steepen the upper half')
+
+   -- Stairs: four steps reach 1 at the end and rise monotonically.
+
+   local stairs = newCurve('Stairs()')
+   assert(near(evaluate(stairs, 1), 1), 'Stairs() must end at 1')
+   local previous = -1
+   local levels = 0
+   for i in {0 into 400} do
+      local value = evaluate(stairs, i / 400)
+      assert(value >= previous - 1e-12, f'Stairs() must not decrease at {i / 400}')
+      if value > previous + 1e-9 then levels++ end
+      previous = value
+   end
+   assert((levels >= 4) and (levels <= 5), f'Stairs() must have 4 risers, found {levels} levels')
+
+   -- Impulse peaks at its position and falls to the minimum at the edges.
+
+   local impulse = newCurve('Impulse()')
+   assert(near(evaluate(impulse, 0.5), 1, 1e-6), 'Impulse() must peak at 0.5')
+   assert(near(evaluate(impulse, 0), 0, 1e-6), 'Impulse() must be 0 at 0')
+   assert(near(evaluate(impulse, 1), 0, 1e-6), 'Impulse() must be 0 at 1')
+
+   -- Wave: a sine of 1 cycle spans the output range.
+
+   local wave = newCurve('Wave(frequency=0.01)')
+   local lo, hi = 1, 0
+   for i in {0 into 1000} do
+      local value = evaluate(wave, i / 1000)
+      lo = math.min(lo, value)
+      hi = math.max(hi, value)
+   end
+   assert((lo < 0.01) and (hi > 0.99), f'Wave(frequency=0.01) must span the output range, got {lo} to {hi}')
+end
+
+@Test function BezierCurves()
+   checkPoints('Bezier(0, 0, 1, 0)', { { 0, 0 }, { 0.5, 0.125 }, { 1, 1 } })
+   checkPoints('ThreePoint(0.5, 1, 0, 0)', { { 0, 0 }, { 0.25, 0.625 }, { 0.5, 1 }, { 1, 0 } })
+   checkPoints('Bezier(0,0,0,0,0.5,1,0.5,1,0.5,1,1,0,1,0)', { { 0.25, 0.5 }, { 0.5, 1 }, { 0.75, 0.5 } })
+   checkPoints('Bezier(0.25,0,0.25,0,0.75,1,0.75,1,continuation=mirror)',
+      { { 0, 0.5 }, { 0.25, 0 }, { 0.75, 1 }, { 1, 0.5 } })
+   checkPoints('Bezier(0.25,0,0.25,0,0.75,1,0.75,1,continuation=repeat)',
+      { { 0.125, 0.75 }, { 0.25, 0 }, { 0.875, 0.25 } })
+
+   local curve = newCurve('Linear()')
+   expectExpressionError(curve, 'Bezier(0.25, 0, 0, 0, 1, 1, 1, 1)', ERR_InvalidValue) -- Handles before the segment
+   expectExpressionError(curve, 'Bezier(0, 0, 0)', ERR_InvalidValue) -- Incomplete curve
+
+   curve.expression = 'Bezier(0.25,0,0.25,0,0.75,1,0.75,1)'
+   check curve.mtResolveKey('v0')
+   assert(curve.acSetKey('v0', '0.5') is ERR_InvalidValue, 'An edit cannot leave handles outside the segment')
+   local _, value = check curve.acGetKey('v0')
+   assert(value is '0.25', f'A rejected edit must preserve the previous anchor, got {value}')
+end
+
+@Test function Operations()
+   checkPoints('Invert()', { { 0, 1 }, { 0.25, 0.75 }, { 1, 0 } })
+   checkPoints('Invert(Ease(type=in))', { { 0.5, 0.75 } })
+   checkPoints('Repeat(repeat=2)', { { 0.25, 0.5 }, { 0.5, 1 }, { 0.75, 0.5 }, { 1, 1 } })
+   checkPoints('Repeat(repeat=2, mirror=true)', { { 0.25, 0.5 }, { 0.5, 1 }, { 0.75, 0.5 }, { 1, 0 } })
+   checkPoints('Phase(phase=0.25)', { { 0, 0.25 }, { 0.5, 0.75 }, { 0.8, 0.05 } })
+   checkPoints('Fade(Step(), percentage=1)', { { 0.25, 0.25 }, { 0.75, 0.75 } })
+   checkPoints('Fade(Step(), fadefrom=0.5, fadeto=0.5, percentage=0.5)', { { 0.25, 0.25 }, { 0.75, 0.75 } })
+   checkPoints('Blend(Linear(), Invert(), percentage=0.25)', { { 0, 0.25 }, { 1, 0.75 } })
+   checkPoints('Min(Linear(), Invert())', { { 0.25, 0.25 }, { 0.75, 0.25 } })
+   checkPoints('Max(Linear(), Invert())', { { 0.25, 0.75 }, { 0.75, 0.75 } })
+   checkPoints('Add(Linear(), Linear())', { { 0.25, 0.5 }, { 0.75, 1 } })
+   checkPoints('Sub(Linear(), Invert())', { { 0.25, 0 }, { 0.75, 0.5 } })
+   checkPoints('Mul(Linear(), Linear())', { { 0.5, 0.25 } })
+   checkPoints('Math(Linear(), Invert(), operation=difference)', { { 0.25, 0.5 } })
+   checkPoints('Math(Linear(), Invert(), operation=average)', { { 0.1, 0.5 } })
+   checkPoints('Math(Linear(), Linear(minimum=0.5, maximum=0.5), operation=divide)', { { 0.25, 0.5 }, { 0.75, 1 } })
+   checkPoints('Math(Linear(), Linear(maximum=0), operation=divide)', { { 0.5, 1 }, { 0, 0 } }) -- Finite and clamped
+   checkPoints('RemapAmplitude(Linear(), Ease(type=in))', { { 0.5, 0.25 } })
+   checkPoints('Switch(Linear(), Invert(), Step(), selector=2)', { { 0.25, 0.75 } })
+   checkPoints('Switch(Linear(), Invert(), selector=12)', { { 0.25, 0.75 } })
+
+   -- Depth-4 nested chains stay within the output range.
+
+   for _, expression in array<str> { 'Invert(Switch(Blend(Wave(), Impulse()), Impulse()))',
+         'RemapAmplitude(Wave(), Stairs())', 'Min(Repeat(Phase(Noise(), phase=0.3), repeat=3), Bias(bias=0.4))' } do
+      expectRange(expression, 200)
+   end
+end
+
+-- Parameters at the limits of their ranges, and inputs outside 0 to 1, give finite results within the output range.
+
+@Test function ExtremeParameters()
+   local nan = 0 / 0
+   for _, expression in array<str> { 'Linear(start=0.6, end=0.4)', 'Linear(start=0.5, end=0.5)', 'Bias(bias=1)',
+         'Bias(bias=-1)', 'Gain(gain=1)', 'Gain(gain=-1)', 'Gamma(gamma=1)', 'Gamma(gamma=-1)',
+         'Step(smooth=0)', 'Step(smooth=1, shape=1)', 'Stairs(steps=1)', 'Stairs(steps=100, smooth=1)',
+         'Impulse(width=0)', 'Impulse(width=1, plateau=1)', 'Impulse(balance=0)', 'Impulse(balance=1)',
+         'Gaussian(width=0)', 'Wave(frequency=1, fvariance=1, avariance=1)', 'Wave(frequency=0.0001)',
+         'Noise(scale=10, details=1, roughness=1, amplitude=1)', 'Noise(scale=0.01, details=0)',
+         'CircularArc(sector=1, start=0.5, end=0.5)', 'Repeat(repeat=100, mirror=true)' } do
+      local curve = expectRange(expression, 256)
+      for _, x in array<double> { -1, 2, nan, math.huge } do
+         local value = evaluate(curve, x)
+         assert((value is value) and (value >= 0) and (value <= 1), f'{expression} gave {value} at {x}')
+      end
+   end
+end
+
+@Test function NoiseVariations()
+   local a = newCurve('Noise(variation=7)')
+   local b = newCurve('Noise(variation=7)')
+   local c = newCurve('Noise(variation=8)')
+   local differs = false
+   for i in {0 into 100} do
+      local t = i / 100
+      assert(evaluate(a, t) is evaluate(b, t), f'Noise must be deterministic at {t}')
+      if math.abs(evaluate(a, t) - evaluate(c, t)) > 1e-3 then differs = true end
+   end
+   assert(differs, 'Noise variations 7 and 8 must differ')
+   assert(near(evaluate(a, 0), evaluate(a, 1)), 'Periodic noise must match at 0 and 1')
+
+   local h = 1e-5
+   local slope0 = (evaluate(a, h) - evaluate(a, 0)) / h
+   local slope1 = (evaluate(a, 1) - evaluate(a, 1 - h)) / h
+   assert(near(slope0, slope1, 0.05 * math.max(1, math.abs(slope0))), f'Periodic noise slopes differ: {slope0}, {slope1}')
+end
+
+-- Reading the Expression returns the canonical form, which is stable when assigned again.
+
+@Test function CanonicalExpressions()
+   local canonical = {
+      { '', 'Linear()' },
+      { 'linear', 'Linear()' },
+      { '  wave ( FREQUENCY = 0.5 , Wave = Triangle ) ', 'Wave(wave=triangle, frequency=0.5)' },
+      { 'WaveCurve(0, 0.5)', 'Wave(frequency=0.5)' },
+      { 'smooth', 'Ease(type=in-out)' },
+      { 'circle_in_out', 'Ease(type=circle-in-out)' },
+      { 'CircleInOut', 'Ease(type=circle-in-out)' },
+      { 'flat', 'Linear(minimum=1)' },
+      { 'rings:Wave(frequency=0.05)', 'rings:Wave()' },
+      { 'Min(rings:Wave(frequency=0.02), falloff:Bias(bias=0.4))',
+        'Min(rings:Wave(frequency=0.02), falloff:Bias(bias=0.4))' },
+      { 'Math(Linear(), smooth, operation=max)', 'Max(Linear(), Ease(type=in-out))' },
+      { 'Invert()', 'Invert(Linear())' },
+      { 'Repeat(count=3)', 'Repeat(Linear(), repeat=3)' },
+      { 'Stairs(steps=2.6)', 'Stairs(steps=3)' }, -- Integers are rounded
+      { 'Table(0, 0.5, 1)', 'Table(0, 0.5, 1)' },
+      { 'Switch(Linear(), Invert(), selector=2)', 'Switch(Linear(), Invert(Linear()), selector=2)' }
+   }
+
+   for _, entry in canonical do
+      local curve = newCurve(entry[0])
+      assert(curve.expression is entry[1], f"'{entry[0]}' formatted as '{curve.expression}', expected '{entry[1]}'")
+      local again = newCurve(curve.expression)
+      assert(again.expression is curve.expression, f"'{curve.expression}' is not stable")
+   end
+end
+
+-- An invalid expression is rejected with a specific code and leaves the curve unchanged.
+
+@Test function ExpressionErrors()
+   local many = 'Switch(' .. ('Linear(), ').rep(12) .. 'Linear())' -- Switch has 12 slots
+
+   local errors = {
+      { 'Wave(', ERR_Syntax },
+      { 'Wave() extra', ERR_Syntax },
+      { 'Unknown()', ERR_Syntax },
+      { 'Wave(colour=1)', ERR_Syntax },
+      { 'Wave(frequency=abc)', ERR_Syntax },
+      { 'Wave(frequency=nan)', ERR_InvalidValue },
+      { 'Wave(frequency=inf)', ERR_InvalidValue },
+      { 'Wave(frequency=2)', ERR_OutOfRange },
+      { 'Bias(bias=-1.5)', ERR_OutOfRange },
+      { 'Wave(wave=circle)', ERR_InvalidValue },
+      { 'Wave(frequency=0.5, 0.2)', ERR_Syntax },
+      { 'Wave(frequency=0.1, frequency=0.2)', ERR_Syntax },
+      { 'Table(0.5)', ERR_Syntax },
+      { 'Table(0, 2)', ERR_OutOfRange },
+      { 'Min(a:Wave(), a:Bias())', ERR_InvalidValue },
+      { 'wave:Wave()', ERR_InvalidValue },
+      { 'Invert(Linear(), Linear())', ERR_Syntax },
+      { many, ERR_Syntax }
+   }
+
+   local curve = newCurve('rings:Wave()')
+   for _, entry in errors do
+      expectExpressionError(curve, entry[0], entry[1])
+      assert(curve.expression is 'rings:Wave()', f"A failed parse of '{entry[0]}' must leave the curve unchanged")
+   end
+end
+
+@Test function ParameterPaths()
+   local curve = newCurve('Min(rings:Wave(), Max(Blend(Wave(), Wave(wave=triangle)), Table(0, 1)))')
+
+   local found = {
+      { 'rings.frequency', '0.05' },
+      { 'RINGS.Frequency', '0.05' },
+      { 'min.rings.wave', 'sine' },
+      { 'min.operation', 'min' },
+      { 'min.max.operation', 'max' },
+      { 'min.max.blend.wave[0].wave', 'sine' },
+      { 'min.max.blend.wave[1].wave', 'triangle' },
+      { 'min.max.blend.b.wave', 'triangle' },
+      { 'min.max.blend.sourceb.wave', 'triangle' },
+      { 'min.1.0.1.wave', 'triangle' },
+      { 'min.max.table.v1', '1' },
+      { 'min.max.table.discrete', 'false' }
+   }
+   for _, entry in found do
+      local err, value = curve.acGetKey(entry[0])
+      assert(err is ERR_Okay, f"Key '{entry[0]}' must resolve, got {err}")
+      assert(value is entry[1], f"Key '{entry[0]}' gave '{value}', expected '{entry[1]}'")
+   end
+
+   local failures = {
+      { 'min.max.blend.wave.wave', ERR_InvalidValue }, -- Ambiguous
+      { 'min.max.blend.wave[2].wave', ERR_Search },
+      { 'frequency', ERR_Search }, -- Several nodes have a frequency
+      { 'rings.colour', ERR_Search },
+      { 'min.max.table.v2', ERR_Search },
+      { 'unknown.frequency', ERR_Search },
+      { 'min..operation', ERR_Syntax },
+      { '', ERR_NullArgs }
+   }
+   for _, entry in failures do
+      local err = curve.mtResolveKey(entry[0])
+      assert(err is entry[1], f"Key '{entry[0]}' returned {err}, expected {entry[1]}")
+   end
+
+   -- A single node can be addressed by its parameter name alone.
+
+   local single = newCurve('Wave()')
+   check single.mtResolveKey('frequency')
+   check single.acSetKey('frequency', '0.25')
+   assert(single.acSetKey('frequency', '7') is ERR_OutOfRange, 'An out-of-range frequency must be rejected')
+   assert(single.expression is 'Wave(frequency=0.25)',
+      f"The edit must be reflected in the canonical form, got '{single.expression}'")
+
+   -- Every listed path resolves to a distinct parameter.
+
+   local _, paths = check curve.acGetKey('')
+   local resolved = {}
+   local count = 0
+   for _, path in paths.split(',') do
+      local err, canonical = curve.mtResolveKey(path)
+      assert(err is ERR_Okay, f"Listed path '{path}' must resolve")
+      assert(resolved[canonical] is nil, f"Listed path '{path}' is a duplicate")
+      resolved[canonical] = true
+      count++
+   end
+   assert(count > 20, f'Expected every parameter to be listed, found {count}')
+end

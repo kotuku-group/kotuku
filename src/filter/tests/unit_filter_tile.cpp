@@ -185,22 +185,6 @@ bool test_geometry(kt::Log &Log)
    CHECK(not resolve_tile_geometry(render, step, g), "An empty bounding box must produce no tile");
    render.PrimitiveUnits = VUNIT::USERSPACE;
 
-   // Validation.
-
-   Unit zero(0.0), negative(-1.0), infinite(std::numeric_limits<double>::infinity());
-   CHECK(TILEFX_SET_TileWidth(tile, zero) IS ERR::OutOfRange, "A zero width must be rejected");
-   CHECK(TILEFX_SET_TileHeight(tile, negative) IS ERR::OutOfRange, "A negative height must be rejected");
-   CHECK(TILEFX_SET_TileHeight(tile, infinite) IS ERR::OutOfRange, "An infinite height must be rejected");
-   CHECK(TILEFX_SET_TileY(tile, infinite) IS ERR::InvalidValue, "An infinite TileY must be rejected");
-   CHECK(TILEFX_SET_OriginY(tile, infinite) IS ERR::InvalidValue, "An infinite OriginY must be rejected");
-   CHECK(tile->TileWidth IS 0.25, "A rejected value must not replace the field");
-
-   CHECK(TILEFX_SET_RepeatMode(tile, FEM::TRANSPARENT) IS ERR::OutOfRange, "TRANSPARENT must be rejected");
-   CHECK(TILEFX_SET_RepeatMode(tile, FEM::CLAMP) IS ERR::OutOfRange, "CLAMP must be rejected");
-   CHECK(TILEFX_SET_ResampleMethod(tile, VSM::BICUBIC) IS ERR::NoSupport, "BICUBIC must be rejected");
-   CHECK(TILEFX_SET_ResampleMethod(tile, VSM::AUTO) IS ERR::Okay, "AUTO must be accepted");
-   CHECK((tile->RepeatMode IS FEM::REPEAT) and (tile->ResampleMethod IS VSM::AUTO), "Field values mismatch");
-
    // A mirrored lattice repeats every two tiles, so an origin one tile from the corner reflects the copy there.
 
    render.ClientBounds = { 2, 3, 12, 9 };
