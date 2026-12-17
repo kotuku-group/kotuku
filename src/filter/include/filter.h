@@ -135,6 +135,7 @@ struct filter_operation {
    filter_input_kind Secondary = filter_input_kind::IMAGE; // Contract kind of the Mix binding of DUAL effects
    bool PrimaryOptional = false;      // Allow SourceType == VSF::NONE on Input
    bool PrimaryNativeOnly = false;    // A numerical Input requires a native producer rather than RGBA8 map channels
+   bool PrimaryNativeGrid = false;    // Input is read at its producer's own pixel density (see NativeGrid)
    bool SecondaryOptional = false;    // Allow MixType == VSF::NONE on Mix
    float NumericClipValue = INVALID_FILTER_SAMPLE; // Fill value for unrendered or clipped numerical pixels
    bool NormalMap = false;                         // True if an RGBA8 result stores signed normal components as data
@@ -175,6 +176,10 @@ struct filter_input_contract {
    // The Fallback may be non-finite, so that the consumer can tell invalid samples from valid ones.  Requires
    // NEAREST interpolation, which returns the Fallback unaltered rather than blending it with valid taps.
    bool InvalidFallback = false;
+   // The consumer addresses the input in its own pixel grid, described by the view's Scale and Origin, so a scaled
+   // plan does not resample it to the consumer's grid.  Suits effects that sample arbitrary positions, which can then
+   // read detail from a producer that runs at a higher ResolutionScale.
+   bool NativeGrid = false;
 };
 
 //********************************************************************************************************************
