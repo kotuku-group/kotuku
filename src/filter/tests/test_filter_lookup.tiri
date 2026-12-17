@@ -1,0 +1,153 @@
+-- LookupFX reads its input at the producer's own ResolutionScale, so a magnifying lookup can draw on the detail of a
+-- dense producer instead of a copy resampled to the lookup's grid.
+
+   include 'vector', 'filter'
+   module display as mGfx
+
+SIZE    <const> = 32
+DENSITY <const> = 4
+COLUMNS <const> = SIZE * DENSITY
+
+function newBitmap():obj
+   return obj.new('bitmap', {
+      width=COLUMNS, height=4, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL, bkgd='0,0,0,255', blendMode=BLM_NONE
+   })
+end
+
+-- Each column of the source has a red value of twice its index, and the green channel alternates between columns.
+-- Averaging DENSITY columns, as a resample to the page grid would, removes the alternation.
+
+function newSource():obj
+   local bmp = newBitmap()
+   for y in {0 to 4} do
+      for x in {0 to COLUMNS} do
+         local green = ((x % 2) is 0) ? 255 : 0
+         mGfx.DrawRGBPixel(bmp, x, y, struct.new('RGB8', { red=x * 2, green=green, blue=0, alpha=255 }))
+      end
+   end
+   return bmp
+end
+
+function render(Configure:func):obj
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE })
+   local fx = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+      colourSpace=VCS_SRGB
+   })
+   Configure(fx)
+   check scene.mtAddDef('fx', fx)
+   root.new('VectorRectangle', { x=0, y=0, width=SIZE, height=SIZE, fill='#ffffff', filter='url(#fx)' })
+
+   local bmp = obj.new('bitmap', {
+      width=SIZE, height=SIZE, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL, bkgd='0,0,0,0', blendMode=BLM_NONE
+   })
+   check bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   return bmp
+end
+
+-- The image is stretched over the page at DENSITY times the page's resolution, so it holds every source column.
+-- A quarter of it is magnified over the page, which maps output pixel X to source column X.
+
+function magnify(Filter:obj, Source:obj, LookupScale:num)
+   local image = Filter.new('ImageFX', {
+      bitmap=Source, aspectRatio=ARF_NONE, resolutionScale=DENSITY, x=0, y=0, width=SIZE, height=SIZE
+   })
+   Filter.new('LookupFX', {
+      input=image, scaleX=1 / DENSITY, edgeMode=FEM_CLAMP, resolutionScale=LookupScale
+   })
+end
+
+function assertColumns(Bitmap:obj, Label:str)
+   for x in {0 to SIZE} do
+      local p = mGfx.ReadRGBPixel(Bitmap, x, SIZE / 2)
+      local green = ((x % 2) is 0) ? 255 : 0
+      assert((math.abs(p.red - x * 2) <= 2) and (math.abs(p.green - green) <= 2) and (p.alpha is 255),
+         f'{Label}: pixel {x} expected red {x * 2}, green {green}; got {p.red},{p.green},{p.blue},{p.alpha}')
+   end
+end
+
+@Test function MagnifiesDenseProducer()
+   local source <close> = newSource()
+   local bmp <close> = render(function(Filter:obj) magnify(Filter, source, 1) end)
+   assertColumns(bmp, 'Lookup at scale 1')
+end
+
+-- The lookup's own grid can be denser than the page as well.  The result is resolved to the page.
+
+@Test function MagnifiesOnScaledLookupGrid()
+   local source <close> = newSource()
+   local bmp <close> = render(function(Filter:obj) magnify(Filter, source, 2) end)
+   for x in {0 to SIZE} do
+      local p = mGfx.ReadRGBPixel(bmp, x, SIZE / 2)
+      assert(math.abs(p.red - x * 2) <= 3, f'Pixel {x} expected red near {x * 2}, got {p.red}')
+   end
+end
+
+-- An offset into the dense image is applied in normalised coordinates, independent of the producer's density.
+
+@Test function OffsetSelectsSourceColumns()
+   local source <close> = newSource()
+   local bmp <close> = render(function(Filter:obj)
+      local image = Filter.new('ImageFX', {
+         bitmap=source, aspectRatio=ARF_NONE, resolutionScale=DENSITY, x=0, y=0, width=SIZE, height=SIZE
+      })
+      Filter.new('LookupFX', { input=image, scaleX=1 / DENSITY, offsetX=0.5, edgeMode=FEM_CLAMP })
+   end)
+
+   for x in {0 to SIZE} do
+      local p = mGfx.ReadRGBPixel(bmp, x, SIZE / 2)
+      local column = (COLUMNS / 2) + x
+      assert(math.abs(p.red - column * 2) <= 2, f'Pixel {x} expected red {column * 2}, got {p.red}')
+   end
+end
+
+-- The producer's right edge is exactly on a pixel centre at 7.5.  That pixel is outside the half-open subregion.
+
+@Test function ClampsAtFractionalScale()
+   for scale in values({ 1.17, 1.18, 1.19 }) do
+      local bmp <close> = render(function(Filter:obj)
+         local red = Filter.new('FloodFX', { colour='red', width=5, height=SIZE, resolutionScale=1.5 })
+         Filter.new('LookupFX', { input=red, edgeMode=FEM_CLAMP, resolutionScale=scale })
+      end)
+      for x in {4 to SIZE - 1} do
+         local p = mGfx.ReadRGBPixel(bmp, x, SIZE / 2)
+         assert((p.red is 255) and (p.alpha is 255), f'Clamp at scale {scale}, column {x} gave alpha {p.alpha}')
+      end
+   end
+end
+
+-- Alternating +X and -X normals cancel to a flat normal.  Alternating +X and +Z give a unit diagonal.
+
+@Test function NormalisesDenseNormals()
+   local source <close> = newBitmap()
+   local right = struct.new('RGB8', { red=255, green=128, blue=128, alpha=255 })
+   local left = struct.new('RGB8', { red=1, green=128, blue=128, alpha=255 })
+   local flat = struct.new('RGB8', { red=128, green=128, blue=255, alpha=255 })
+   for y in {0 to 4} do
+      for x in {0 to COLUMNS by 2} do
+         mGfx.DrawRGBPixel(source, x, y, right)
+         mGfx.DrawRGBPixel(source, x + 1, y, (x < COLUMNS / 2) ? left : flat)
+      end
+   end
+
+   -- Average a full footprint, then take a single bilinear sample halfway between adjacent columns.
+   for scale in values({ 1, 1 / DENSITY }) do
+      local offset = (scale is 1) ? 0 : (1 - scale) / 2 + 0.5 / COLUMNS
+      local bmp <close> = render(function(Filter:obj)
+         local image = Filter.new('ImageFX', { bitmap=source, aspectRatio=ARF_NONE, resolutionScale=DENSITY })
+         local normal = Filter.new('LightingFX', {
+            input=image, normalMap=image, type=LT_NORMAL, resolutionScale=DENSITY
+         })
+         Filter.new('LookupFX', { input=normal, scaleX=scale, scaleY=scale, offsetX=offset, offsetY=offset })
+      end)
+      local a = mGfx.ReadRGBPixel(bmp, SIZE / 4, SIZE / 2)
+      assert((a.red is 128) and (a.green is 128) and (a.blue is 255) and (a.alpha is 255),
+         f'Opposite normals at scale {scale} should give a flat normal, got {a.red},{a.green},{a.blue},{a.alpha}')
+      local b = mGfx.ReadRGBPixel(bmp, SIZE * 3 / 4, SIZE / 2)
+      assert((b.red is 218) and (b.green is 128) and (b.blue is 218) and (b.alpha is 255),
+         f'Expected a unit diagonal at scale {scale}, got {b.red},{b.green},{b.blue},{b.alpha}')
+   end
+end

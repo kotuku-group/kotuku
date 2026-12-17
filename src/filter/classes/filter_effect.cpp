@@ -406,7 +406,9 @@ or a larger scale for supersampling.  The accepted range is 0.125 to 4.0, inclus
 of 1.0 are rounded to 1.0.
 
 Rendering at other scales requires @VectorScene.Compliance to be `NONE`.  The renderer adapts inputs to the
-effect's grid according to #ScaleFilter and resolves the final result to the composition's pixel grid.
+effect's grid according to #ScaleFilter and resolves the final result to the composition's pixel grid.  @LookupFX
+is the exception: it samples its Input at the producer's own scale, so a dense source can supply detail to a
+magnifying lookup that runs at a lower scale.
 
 Lengths given in user space, such as blur deviations and lighting coordinates, keep their size in the scene at any
 scale.  Effects that default to device pixels do not: @ConvolveFX without @ConvolveFX.UnitX and @ConvolveFX.UnitY,

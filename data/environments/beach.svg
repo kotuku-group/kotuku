@@ -15,6 +15,7 @@ Optional SVG parameters supplied by image, query string or SVG.SetKey()
   sunGlow       Sun and atmospheric glow opacity, 0..1 (1)
   sunColor      Sunlight colour (#fffef5)
 -->
+
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="1024" height="512" viewBox="0 0 1024 512">
   <defs>

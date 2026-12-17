@@ -1,7 +1,9 @@
 # Pattern Collection
 
 This read-only collection is mounted under the `patterns:` volume.  Reference an asset from any fill or stroke
-with `url(#pattern:Category/Name)`, where `Name` is the file basename with or without its `Category` or extension, e.g. `url(#pattern:Canvas)` for `Textiles/Canvas.svg`.
+with `url(#pattern:Category/Name)`, omitting the `.svg` extension.  Names and categories are case-insensitive.
+If the name is unique, the category is optional, e.g. `url(#pattern:Canvas)` for `Textiles/Canvas.svg`.
+When categories share a name, include the category.  An ambiguous reference fails and logs the matching paths.
 
 Each asset defines one public paint server and a preview rectangle that uses it.  The paint server's ID is `pid`
 followed by the asset's category and name, e.g. `pidGradientsSunset` for `Gradients/Sunset.svg`.  Exported documents

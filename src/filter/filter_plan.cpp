@@ -136,7 +136,8 @@ static ERR visit_filter_inputs(const filter_step &Step, Visit AddInput)
       case filter_inputs::SINGLE:
          if (auto error = AddInput(effect->SourceType, effect->Input, filter_input_role::INPUT, 0,
              { .Kind = operation.Primary, .ContributesRegion = operation.InputRegion,
-               .Optional = operation.PrimaryOptional, .NativeOnly = operation.PrimaryNativeOnly });
+               .Optional = operation.PrimaryOptional, .NativeOnly = operation.PrimaryNativeOnly,
+               .NativeGrid = operation.PrimaryNativeGrid });
              error != ERR::Okay) {
             return error;
          }
