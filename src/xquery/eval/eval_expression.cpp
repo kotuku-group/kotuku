@@ -3407,25 +3407,24 @@ XPathVal XPathEvaluator::handle_binary_sequence(const XPathNode *Node, const XPa
       return XPathVal();
    }
 
-   int64_t length = (int64_t)length_u64;
-
-   NODES range_nodes;
-   range_nodes.reserve((size_t)length);
-   std::vector<std::string> range_strings;
-   range_strings.reserve((size_t)length);
-
-   for (int64_t value = start_int; value <= end_int; ++value) {
-      range_nodes.push_back(nullptr);
-      range_strings.push_back(format_xpath_number((double)value));
-   }
+   const size_t length = size_t(length_u64);
 
    XPathVal range_result;
    range_result.Type = XPVT::NodeSet;
    range_result.preserve_node_order = true;
-   range_result.node_set = std::move(range_nodes);
-   range_result.node_set_string_values = std::move(range_strings);
-   range_result.node_set_attributes.clear();
-   range_result.node_set_string_override.reset();
+   range_result.node_set.reserve(length);
+   range_result.node_set_string_values.reserve(length);
+   range_result.node_set_composite_values.reserve(length);
+
+   // Preserve the number alongside its text, as for comma-separated sequences.
+   for (int64_t value = start_int; value <= end_int; ++value) {
+      auto item = std::make_shared<XPathValue>(XPVT::Number);
+      item->NumberValue = double(value);
+      range_result.node_set.push_back(nullptr);
+      range_result.node_set_string_values.push_back(format_xpath_number(item->NumberValue));
+      range_result.node_set_composite_values.push_back(std::move(item));
+   }
+
    return range_result;
 }
 
