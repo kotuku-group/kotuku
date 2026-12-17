@@ -402,10 +402,10 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
 
    auto &render = *filter->Render;
    using enum filter_surface_format;
-   if ((not render.Plan.Scaled) or Input.Contract.NativeGrid) return ERR::Okay;
    const auto &clip = render.VectorClip;
-   const bool scale = render.Plan.Scaled and ((Output.Scale != render.Scale) or (Output.OriginX != clip.left) or
-      (Output.OriginY != clip.top) or (Output.Width != clip.width()) or (Output.Height != clip.height()));
+   const bool scale = render.Plan.Scaled and (not Input.Contract.NativeGrid) and
+      ((Output.Scale != render.Scale) or (Output.OriginX != clip.left) or (Output.OriginY != clip.top) or
+       (Output.Width != clip.width()) or (Output.Height != clip.height()));
    auto format = Output.Format;
    const bool lighting = Effect->classID() IS CLASSID::LIGHTINGFX;
    const bool normal = lighting and (Input.Role IS filter_input_role::NAMED);
@@ -426,6 +426,14 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
    }
    const bool convert = format != Output.Format;
    if ((not scale) and (not convert)) return ERR::Okay;
+
+   // A native-grid reader still needs colour conversion.  Size the bitmap and key the adapted view on
+   // the producer's grid so the lookup retains its full resolution.
+   std::optional<step_render_frame> native_frame;
+   if (Input.Contract.NativeGrid and (Output.Scale != render.Scale)) {
+      auto producer = is_client_source(Input.Source) ? &render.Plan.SourceCapture : Input.Producer;
+      if (auto error = native_frame.emplace(render, producer).Error; error != ERR::Okay) return error;
+   }
 
    const bool linear = (format IS RGBA_F32) or (Output.Format IS RGBA_F32);
    const bool linear_lighting = lighting and (step->Format IS RGBA_F32);

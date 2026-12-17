@@ -75,6 +75,26 @@ end
    assertColumns(bmp, 'Lookup at scale 1')
 end
 
+-- Changing colour format must preserve the alternating columns on the producer's grid in both directions.
+
+@Test function MagnifiesAcrossPrecisionBoundary()
+   local source <close> = newSource()
+   for precision in values(array<int> { VFP_HDR, VFP_SDR }) do
+      local bmp <close> = render(function(Filter:obj)
+         Filter.precision = precision
+         local image = Filter.new('ImageFX', {
+            bitmap=source, aspectRatio=ARF_NONE, resolutionScale=DENSITY, x=0, y=0, width=SIZE, height=SIZE
+         })
+         local tone = Filter.new('ToneMapFX', {
+            input=image, operator=TMO_CLAMP, resolutionScale=DENSITY,
+            outputMode=precision is VFP_HDR ? FOM_IMAGE : FOM_HDR
+         })
+         Filter.new('LookupFX', { input=tone, scaleX=1 / DENSITY, edgeMode=FEM_CLAMP })
+      end)
+      assertColumns(bmp, f'Lookup with precision {precision}')
+   end
+end
+
 -- The lookup's own grid can be denser than the page as well.  The result is resolved to the page.
 
 @Test function MagnifiesOnScaledLookupGrid()
