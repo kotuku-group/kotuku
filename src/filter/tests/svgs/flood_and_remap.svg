@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="656" height="424" viewBox="0 0 656 424" font-family="sans-serif" font-size="14">
+  <title>Flood and transfer</title>
+  <!--
+    Top row: the colour sweep has a continuous fade below it. RGB inversion preserves that fade.
+    Masking the low six bits of each colour channel makes hard bands while opacity stays smooth.
+    Bottom row: discrete alpha makes four steps. The inset flood alone should reveal the checks at
+    the edges. The final gold silhouette sits behind the original with a visible lower-right offset.
+  -->
+  <defs>
+    <pattern id="checks" patternUnits="userSpaceOnUse" width="24" height="24">
+      <rect width="24" height="24" fill="#32415a"/>
+      <path d="M0 0h12v12H0z M12 12h12v12H12z" fill="#435573"/>
+    </pattern>
+
+    <linearGradient id="ramp">
+      <stop stop-color="#172756"/>
+      <stop offset=".4" stop-color="#1ba7ad"/>
+      <stop offset=".65" stop-color="#ffe49c"/>
+      <stop offset="1" stop-color="#ec4e37"/>
+    </linearGradient>
+
+    <linearGradient id="fade">
+      <stop stop-color="#ffad45" stop-opacity="0"/>
+      <stop offset="1" stop-color="#ffad45"/>
+    </linearGradient>
+    <g id="bands">
+      <rect x="10" y="10" width="172" height="68" rx="34" fill="url(#ramp)"/>
+      <rect x="10" y="86" width="172" height="32" rx="8" fill="url(#fade)"/>
+    </g>
+
+    <filter id="invert" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer>
+        <feFuncR xvg:type="invert"/>
+        <feFuncG xvg:type="invert"/>
+        <feFuncB xvg:type="invert"/>
+      </feComponentTransfer>
+    </filter>
+
+    <filter id="mask" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer>
+        <feFuncR xvg:type="mask" xvg:mask="192"/>
+        <feFuncG xvg:type="mask" xvg:mask="192"/>
+        <feFuncB xvg:type="mask" xvg:mask="192"/>
+      </feComponentTransfer>
+    </filter>
+
+    <filter id="steps" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer>
+        <feFuncA type="discrete" tableValues="0 .33 .67 1"/>
+      </feComponentTransfer>
+    </filter>
+
+    <filter id="wash" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feFlood x="12" y="16" width="168" height="96" flood-color="#20e7d0" flood-opacity=".6"/>
+    </filter>
+
+    <filter id="shadow" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="#ffbc45" result="gold"/>
+      <feComposite in="gold" in2="SourceAlpha" operator="in" result="cut"/>
+      <feOffset in="cut" dx="7" dy="8" result="shadow"/>
+      <feMerge>
+        <feMergeNode in="shadow"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="656" height="424" fill="#10192b"/>
+  <text x="24" y="42" fill="#e3eaf6" font-size="24" font-weight="bold">Flood and transfer</text>
+  <text x="632" y="40" text-anchor="end" fill="#75dfcc">Channels and opacity</text>
+
+  <g transform="translate(24 68)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#bands"/>
+    <text y="152" fill="#e3eaf6">Original</text>
+  </g>
+  <g transform="translate(232 68)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#bands" filter="url(#invert)"/>
+    <text y="152" fill="#e3eaf6">Invert RGB</text>
+  </g>
+  <g transform="translate(440 68)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#bands" filter="url(#mask)"/>
+    <text y="152" fill="#e3eaf6">Two bits per channel</text>
+  </g>
+  <g transform="translate(24 248)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#bands" filter="url(#steps)"/>
+    <text y="152" fill="#e3eaf6">Four alpha levels</text>
+  </g>
+  <g transform="translate(232 248)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#bands" filter="url(#wash)"/>
+    <text y="152" fill="#e3eaf6">Flood · 60% opacity</text>
+  </g>
+  <g transform="translate(440 248)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <use href="#bands" filter="url(#shadow)"/>
+    <text y="152" fill="#e3eaf6">Mask and merge</text>
+  </g>
+</svg>

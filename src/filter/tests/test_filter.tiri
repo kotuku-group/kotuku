@@ -1,0 +1,40 @@
+-- $TIRI
+-- Pass save=all to Flute to write PNGs and print both hashes.  Add test=RGB to inspect just that fixture.
+
+   import './filter_tests'
+
+local glSaveAll = arg('save') is 'all'
+
+function hashTestFilter(Case:table)
+   local bitmap <close> = filter_tests.render(Case)
+   local perceptual, crc = filter_tests.hashes(bitmap, Case, glSaveAll)
+
+   local failure
+   if Case.pHash and Case.hash != nil then
+      failure = 'Choose either pHash or hash for the baseline.'
+   elseif Case.pHash then
+      local distance = filter_tests.pHashDistance(perceptual, Case.pHash)
+      -- Allow one pair of AC coefficients to swap across the median. A red/blue swap already changes only four bits.
+      local limit = Case.maxDistance or 2
+      if distance > limit then
+         failure = f'Computed pHash {perceptual.concat(",")}, expected {Case.pHash.concat(",")}' ..
+            f' (Hamming distance {distance}, maximum {limit})'
+      end
+   elseif Case.hash != nil then
+      if crc != Case.hash then
+         failure = string.format('Computed CRC32 0x%08x, expected 0x%08x', crc, Case.hash)
+      end
+   elseif not glSaveAll then
+      failure = 'Missing baseline. Run with save=all to inspect both hashes.'
+   end
+
+   if glSaveAll or failure then
+      local path = filter_tests.saveBitmap(bitmap, Case)
+      if glSaveAll then
+         print(string.format('%s  pHash=array<byte> { %s }, hash=0x%08x', path, perceptual.concat(','), crc))
+      end
+      if failure then raise f'{Case.path} - {failure} (saved {path})' end
+   end
+end
+
+filter_tests.register('test_filter.tiri', hashTestFilter)

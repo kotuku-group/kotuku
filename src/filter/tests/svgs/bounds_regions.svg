@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="656" height="424" viewBox="0 0 656 424" font-family="sans-serif" font-size="14">
+  <title>Filter bounds</title>
+  <!--
+    Top row, left to right: the complete badge, its central half clipped by the filter, then a horizontal
+    strip isolated by a primitive subregion. No paint should escape either cut.
+    Bottom row: a quarter of the badge width and height equals 32 by 20 user units. The last two copies
+    should align. The first starts entirely left of the page and must land exactly like the original.
+  -->
+  <defs>
+    <pattern id="checks" patternUnits="userSpaceOnUse" width="24" height="24">
+      <rect width="24" height="24" fill="#32415a"/>
+      <path d="M0 0h12v12H0z M12 12h12v12H12z" fill="#435573"/>
+    </pattern>
+
+    <g id="badge">
+      <rect width="128" height="80" rx="10" fill="#6371cd"/>
+      <circle cx="83" cy="30" r="19" fill="#ffdf83"/>
+      <path d="M0 55 34 19 76 62 102 40 128 57V70H0Z" fill="#262f60"/>
+      <path d="M0 60Q36 44 64 60T128 60V70Q128 80 118 80H10Q0 80 0 70Z" fill="#47d3bb"/>
+    </g>
+
+    <filter id="crop" filterUnits="objectBoundingBox" x=".25" y="0" width=".5" height="1"
+      color-interpolation-filters="sRGB">
+      <feOffset dx="0"/>
+    </filter>
+
+    <filter id="strip" filterUnits="userSpaceOnUse" x="0" y="0" width="128" height="80"
+      color-interpolation-filters="sRGB">
+      <feOffset x="0" y="20" width="128" height="40" dx="0"/>
+    </filter>
+
+    <filter id="fraction" primitiveUnits="objectBoundingBox" x="0" y="0" width="1.25" height="1.25"
+      color-interpolation-filters="sRGB">
+      <feOffset dx=".25" dy=".25"/>
+    </filter>
+
+    <filter id="pixels" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feOffset dx="32" dy="20"/>
+    </filter>
+
+    <filter id="reach" filterUnits="userSpaceOnUse" x="-176" y="0" width="368" height="128"
+      color-interpolation-filters="sRGB">
+      <feOffset dx="208"/>
+    </filter>
+  </defs>
+
+  <rect width="656" height="424" fill="#10192b"/>
+  <text x="24" y="42" fill="#e3eaf6" font-size="24" font-weight="bold">Filter bounds</text>
+  <text x="632" y="40" text-anchor="end" fill="#75dfcc">Regions and offsets</text>
+
+  <g transform="translate(24 68)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <g transform="translate(32 24)"><use href="#badge"/></g>
+    <text y="152" fill="#e3eaf6">Original</text>
+  </g>
+  <g transform="translate(232 68)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <g transform="translate(32 24)"><use href="#badge" filter="url(#crop)"/></g>
+    <text y="152" fill="#e3eaf6">Filter region</text>
+  </g>
+  <g transform="translate(440 68)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <g transform="translate(32 24)"><use href="#badge" filter="url(#strip)"/></g>
+    <text y="152" fill="#e3eaf6">Primitive subregion</text>
+  </g>
+  <g transform="translate(24 248)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <g filter="url(#reach)">
+      <g transform="translate(-176 24)"><use href="#badge"/></g>
+    </g>
+    <text y="152" fill="#e3eaf6">From outside the page</text>
+  </g>
+  <g transform="translate(232 248)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <g transform="translate(16 14)"><use href="#badge" filter="url(#fraction)"/></g>
+    <text y="152" fill="#e3eaf6">Bounding box · 25%</text>
+  </g>
+  <g transform="translate(440 248)">
+    <rect width="192" height="128" fill="url(#checks)"/>
+    <g transform="translate(16 14)"><use href="#badge" filter="url(#pixels)"/></g>
+    <text y="152" fill="#e3eaf6">User space · 32 × 20</text>
+  </g>
+</svg>

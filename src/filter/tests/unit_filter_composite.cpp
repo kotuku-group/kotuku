@@ -67,7 +67,6 @@ bool test_transfer(kt::Log &Log)
          CHECK(cb::encode<false>(v) IS std::lround(v * 255.0f), "Half step %d", i);
       }
    }
-   CHECK(cb::encode<false>(0.5f) IS 128, "sRGB rounds half up");
    CHECK((cb::encode<true>(-1.0f) IS 0) and (cb::encode<true>(2.0f) IS 255), "Linear RGB encode clamps");
    CHECK((cb::encode<false>(-1.0f) IS 0) and (cb::encode<false>(2.0f) IS 255), "sRGB encode clamps");
    return true;

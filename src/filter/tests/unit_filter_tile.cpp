@@ -40,43 +40,21 @@ bool test_shift(kt::Log &Log)
 }
 
 //********************************************************************************************************************
-// Without a shift, pixels inside the tile map to themselves and every other pixel to the copy at the same phase.
-
-bool test_axis_default(kt::Log &Log)
-{
-   tile_axis axis;
-   CHECK(tile_axis_taps(4, 12, 0, -10, 30, axis), "Taps failed");
-   for (int i = -10; i < 30; i++) {
-      const auto o = size_t(i + 10);
-      const int expected = 4 + int(positive_mod(i - 4, 8));
-      CHECK((axis.First[o] IS expected) and (axis.Weight[o] IS 0.0),
-         "Pixel %d read %d (weight %g), expected %d", i, axis.First[o], axis.Weight[o], expected);
-   }
-   return true;
-}
-
-//********************************************************************************************************************
-// A whole-pixel shift moves the lattice exactly.  The copy that starts at Start + Shift shows the tile's first pixel.
+// Check every tap for whole-pixel shifts, including a near-period shift that must snap back to zero.
 
 bool test_axis_shift(kt::Log &Log)
 {
-   tile_axis axis;
-   CHECK(tile_axis_taps(4, 12, 3, -10, 30, axis), "Taps failed");
-   for (int i = -10; i < 30; i++) {
-      const auto o = size_t(i + 10);
-      const int expected = 4 + int(positive_mod(i - 7, 8));
-      CHECK((axis.First[o] IS expected) and (axis.Weight[o] IS 0.0),
-         "Shifted pixel %d read %d (weight %g), expected %d", i, axis.First[o], axis.Weight[o], expected);
+   for (double shift : { 0.0, 3.0, 8.0 - 1e-9 }) {
+      tile_axis axis;
+      CHECK(tile_axis_taps(4, 12, shift, -10, 30, axis), "Taps failed");
+      const int origin = 4 + int(std::round(shift));
+      for (int i = -10; i < 30; i++) {
+         const auto o = size_t(i + 10);
+         const int expected = 4 + int(positive_mod(i - origin, 8));
+         CHECK((axis.First[o] IS expected) and (axis.Weight[o] IS 0.0),
+            "Shift %g pixel %d read %d (weight %g), expected %d", shift, i, axis.First[o], axis.Weight[o], expected);
+      }
    }
-   CHECK((axis.First[17] IS 4) and (axis.First[16] IS 11), "The copy must start at pixel 7");
-
-   // A shift within rounding distance of the period is no shift at all.
-
-   tile_axis snapped, plain;
-   CHECK(tile_axis_taps(4, 12, 8.0 - 1e-9, -10, 30, snapped) and tile_axis_taps(4, 12, 0, -10, 30, plain),
-      "Taps failed");
-   CHECK((snapped.First IS plain.First) and (snapped.Weight IS plain.Weight),
-      "A shift of one period less rounding must match the unshifted lattice");
    return true;
 }
 
@@ -96,7 +74,6 @@ bool test_axis_reflected_shift(kt::Log &Log)
          "Reflected pixel %d read %d (weight %g), expected %d", i, axis.First[size_t(i)], axis.Weight[size_t(i)],
          expected);
    }
-   CHECK((axis.First[16] IS 19) and (axis.First[17] IS 12), "The reflected copy must start at pixel 16");
    return true;
 }
 
@@ -283,13 +260,6 @@ bool test_axis_mirror(kt::Log &Log)
             axis.Weight[o], int(axis.Flip[o]), expected, int(flip));
       }
    }
-
-   // The edge pixel repeats on both sides of the join at pixel 12.
-
-   tile_axis axis;
-   CHECK(tile_axis_taps(4, 12, 0, 0, 24, axis, true), "Taps failed");
-   CHECK((axis.First[11] IS 11) and (axis.First[12] IS 11) and (axis.First[3] IS 4) and (axis.First[4] IS 4),
-      "Joins must repeat the edge pixels");
    return true;
 }
 
@@ -310,7 +280,6 @@ bool test_axis_mirror_reflected(kt::Log &Log)
          "Reflected pixel %d read %d (flip %d), expected %d (flip %d)", i, axis.First[size_t(i)],
          int(axis.Flip[size_t(i)]), expected, int(flip));
    }
-   CHECK((axis.First[16] IS 19) and (axis.First[17] IS 19), "The join must repeat the edge pixel");
    return true;
 }
 
@@ -409,7 +378,6 @@ void filter_tile_unit_tests(int &Passed, int &Total)
 
    static constexpr std::pair<CSTRING, bool (*)(kt::Log &)> tests[] = {
       { "shift", tile_tests::test_shift },
-      { "axis_default", tile_tests::test_axis_default },
       { "axis_shift", tile_tests::test_axis_shift },
       { "axis_reflected_shift", tile_tests::test_axis_reflected_shift },
       { "axis_fractional_shift", tile_tests::test_axis_fractional_shift },

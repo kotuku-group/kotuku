@@ -856,7 +856,8 @@ bool test_thinning_density(kt::Log &Log)
 }
 
 //********************************************************************************************************************
-// Every blend mode is an identity for a transparent source, and known values follow the W3C formulas.
+// Scatter implements OVER, ATOP, PLUS and MINUS directly.  The composite suite checks the other modes'
+// colour formulas.  Exercise their shared premultiplied path here with separable and non-separable blends.
 
 template<composite_blend::OP MODE> std::array<float, 4> blend(std::array<float, 4> D, std::array<float, 4> S)
 {
@@ -880,23 +881,21 @@ bool close(const std::array<float, 4> &A, const std::array<float, 4> &B)
    return true;
 }
 
-template<composite_blend::OP Mode> bool check_colour_blend(kt::Log &Log, const std::array<float, 4> &Expected)
-{
-   const std::array<float, 4> dest = { 0.25f, 0.5f, 0.75f, 1.0f }, src = { 0.75f, 0.125f, 0.5f, 1.0f };
-   CHECK(identity<Mode>(Log), "Mode %d: transparent source", int(Mode));
-   CHECK(close(blend<Mode>(dest, src), Expected), "Mode %d: opaque colours", int(Mode));
+constexpr std::array<float, 3> glBackdrop = { 0.25f, 0.5f, 0.75f };
+constexpr std::array<float, 3> glSource = { 0.75f, 0.125f, 0.5f };
 
+template<composite_blend::OP Mode> bool check_colour_blend(kt::Log &Log, const std::array<float, 3> &Expected)
+{
    // At source alpha 1/4 and backdrop alpha 1/2, each of the source-only and overlap regions covers 1/8.
    // The backdrop-only region covers 3/8.
-   const std::array<float, 4> dest_pm = { dest[0] * 0.5f, dest[1] * 0.5f, dest[2] * 0.5f, 0.5f };
-   const std::array<float, 4> src_pm = { src[0] * 0.25f, src[1] * 0.25f, src[2] * 0.25f, 0.25f };
+   const std::array<float, 4> dest_pm = { glBackdrop[0] * 0.5f, glBackdrop[1] * 0.5f, glBackdrop[2] * 0.5f, 0.5f };
+   const std::array<float, 4> src_pm = { glSource[0] * 0.25f, glSource[1] * 0.25f, glSource[2] * 0.25f, 0.25f };
    const auto mixed = blend<Mode>(dest_pm, src_pm);
    CHECK(std::abs(mixed[3] - 0.625f) < 1e-5f, "Mode %d: combined alpha", int(Mode));
    for (int c=0; c < 3; c++) {
-      const float expected = 0.375f * dest[c] + 0.125f * src[c] + 0.125f * Expected[c];
+      const float expected = 0.375f * glBackdrop[c] + 0.125f * glSource[c] + 0.125f * Expected[c];
       CHECK(std::abs(mixed[c] - expected) < 1e-5f, "Mode %d: premultiplied channel %d", int(Mode), c);
    }
-   CHECK(blend<Mode>({}, src_pm) IS src_pm, "Mode %d: transparent backdrop", int(Mode));
    return true;
 }
 
@@ -904,29 +903,15 @@ bool test_blend(kt::Log &Log)
 {
    using enum composite_blend::OP;
 
-   if (not (identity<OVER>(Log) and identity<ATOP>(Log) and identity<MULTIPLY>(Log) and identity<SCREEN>(Log) and
-       identity<DARKEN>(Log) and identity<LIGHTEN>(Log) and identity<OVERLAY>(Log) and identity<HARD_LIGHT>(Log) and
-       identity<SOFT_LIGHT>(Log) and identity<DODGE>(Log) and identity<BURN>(Log) and identity<DIFFERENCE>(Log) and
-       identity<EXCLUSION>(Log) and identity<PLUS>(Log) and identity<MINUS>(Log))) return false;
+   if (not (identity<OVER>(Log) and identity<ATOP>(Log) and identity<PLUS>(Log) and identity<MINUS>(Log) and
+       identity<MULTIPLY>(Log))) {
+      return false;
+   }
 
    const std::array<float, 4> grey = { 0.5f, 0.5f, 0.5f, 1 }, red = { 1, 0, 0, 1 };
    CHECK(close(blend<OVER>(grey, { 0.5f, 0, 0, 0.5f }), { 0.75f, 0.25f, 0.25f, 1 }), "OVER");
-   CHECK(close(blend<MULTIPLY>(grey, red), { 0.5f, 0, 0, 1 }), "MULTIPLY");
-   CHECK(close(blend<SCREEN>(grey, red), { 1, 0.5f, 0.5f, 1 }), "SCREEN");
-   CHECK(close(blend<DARKEN>(grey, red), { 0.5f, 0, 0, 1 }), "DARKEN");
-   CHECK(close(blend<LIGHTEN>(grey, red), { 1, 0.5f, 0.5f, 1 }), "LIGHTEN");
-   CHECK(close(blend<DIFFERENCE>(grey, red), { 0.5f, 0.5f, 0.5f, 1 }), "DIFFERENCE");
-   CHECK(close(blend<EXCLUSION>(grey, red), { 0.5f, 0.5f, 0.5f, 1 }), "EXCLUSION");
    CHECK(close(blend<PLUS>(grey, red), { 1, 0.5f, 0.5f, 1 }), "PLUS");
    CHECK(close(blend<MINUS>(grey, red), { 0, 0.5f, 0.5f, 1 }), "MINUS");
-   CHECK(close(blend<HARD_LIGHT>({ 0.25f, 0.25f, 0.25f, 1 }, { 0.25f, 0.75f, 0.5f, 1 }),
-      { 0.125f, 0.625f, 0.25f, 1 }), "HARD_LIGHT");
-   CHECK(close(blend<OVERLAY>({ 0.25f, 0.75f, 0.5f, 1 }, { 0.25f, 0.25f, 0.25f, 1 }),
-      { 0.125f, 0.625f, 0.25f, 1 }), "OVERLAY");
-   CHECK(close(blend<SOFT_LIGHT>({ 0.25f, 0.25f, 0.25f, 1 }, { 0.5f, 0.0f, 1.0f, 1 }),
-      { 0.25f, 0.0625f, 0.5f, 1 }), "SOFT_LIGHT");
-   CHECK(close(blend<DODGE>({ 0.25f, 0, 0.5f, 1 }, { 0.5f, 0.5f, 1, 1 }), { 0.5f, 0, 1, 1 }), "DODGE");
-   CHECK(close(blend<BURN>({ 0.75f, 1, 0.5f, 1 }, { 0.5f, 0, 0, 1 }), { 0.5f, 1, 0, 1 }), "BURN");
 
    // ATOP keeps the destination alpha, so it draws nothing over a transparent destination.
 
@@ -934,29 +919,27 @@ bool test_blend(kt::Log &Log)
    CHECK(close(blend<ATOP>({ 0, 0, 0.5f, 0.5f }, { 0.5f, 0, 0, 0.5f }), { 0.25f, 0, 0.25f, 0.5f }),
       "ATOP over half alpha");
 
-   // Separable modes over a transparent destination draw the source as is.
-
-   CHECK(close(blend<MULTIPLY>({ 0, 0, 0, 0 }, { 0.5f, 0.25f, 0, 0.5f }), { 0.5f, 0.25f, 0, 0.5f }),
-      "MULTIPLY over nothing");
-
    // MINUS does not reduce alpha.
 
    CHECK(close(blend<MINUS>({ 0.2f, 0.2f, 0.2f, 0.4f }, { 0.5f, 0, 0, 1 }), { 0, 0.2f, 0.2f, 1 }),
       "MINUS alpha");
-   const std::array<float, 4> dest_colour = { 0.25f, 0.5f, 0.75f, 1.0f };
-   const std::array<float, 4> src_colour = { 0.75f, 0.125f, 0.5f, 1.0f };
-   return check_colour_blend<LINEAR_BURN>(Log, { 0, 0, 0.25f, 1 }) and
-      check_colour_blend<LINEAR_DODGE>(Log, { 1, 0.625f, 1, 1 }) and
-      check_colour_blend<VIVID_LIGHT>(Log, { 0.5f, 0, 0.75f, 1 }) and
-      check_colour_blend<LINEAR_LIGHT>(Log, { 0.75f, 0, 0.75f, 1 }) and
-      check_colour_blend<PIN_LIGHT>(Log, { 0.5f, 0.25f, 0.75f, 1 }) and
-      check_colour_blend<HARD_MIX>(Log, { 1, 0, 1, 1 }) and
-      check_colour_blend<DIVIDE>(Log, { 1.0f / 3, 1, 1, 1 }) and
-      check_colour_blend<HUE>(Log, { 0.7695f, 0.2695f, 0.5695f, 1 }) and
-      check_colour_blend<SATURATION>(Log, { 0.199375f, 0.511875f, 0.824375f, 1 }) and
-      check_colour_blend<COLOUR>(Log, { 0.84875f, 0.22375f, 0.59875f, 1 }) and
-      check_colour_blend<LUMINOSITY>(Log, { 0.15125f, 0.40125f, 0.65125f, 1 }) and
-      check_colour_blend<DARKER_COLOUR>(Log, src_colour) and check_colour_blend<LIGHTER_COLOUR>(Log, dest_colour);
+
+   // All delegated modes take the same fast path for an empty backdrop.
+   const std::array<float, 4> source = { 0.5f, 0.25f, 0, 0.5f };
+   CHECK(blend<MULTIPLY>({}, source) IS source, "A transparent backdrop must preserve the source");
+
+   return check_colour_blend<LINEAR_BURN>(Log, { 0, 0, 0.25f }) and
+      check_colour_blend<LINEAR_DODGE>(Log, { 1, 0.625f, 1 }) and
+      check_colour_blend<VIVID_LIGHT>(Log, { 0.5f, 0, 0.75f }) and
+      check_colour_blend<LINEAR_LIGHT>(Log, { 0.75f, 0, 0.75f }) and
+      check_colour_blend<PIN_LIGHT>(Log, { 0.5f, 0.25f, 0.75f }) and
+      check_colour_blend<HARD_MIX>(Log, { 1, 0, 1 }) and
+      check_colour_blend<DIVIDE>(Log, { 1.0f / 3, 1, 1 }) and
+      check_colour_blend<HUE>(Log, { 0.7695f, 0.2695f, 0.5695f }) and
+      check_colour_blend<SATURATION>(Log, { 0.199375f, 0.511875f, 0.824375f }) and
+      check_colour_blend<COLOUR>(Log, { 0.84875f, 0.22375f, 0.59875f }) and
+      check_colour_blend<LUMINOSITY>(Log, { 0.15125f, 0.40125f, 0.65125f }) and
+      check_colour_blend<DARKER_COLOUR>(Log, glSource) and check_colour_blend<LIGHTER_COLOUR>(Log, glBackdrop);
 }
 
 //********************************************************************************************************************

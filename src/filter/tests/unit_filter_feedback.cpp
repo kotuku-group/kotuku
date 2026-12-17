@@ -67,30 +67,6 @@ bool test_exact_copy(kt::Log &Log)
    return true;
 }
 
-bool test_colour_decay(kt::Log &Log)
-{
-   const std::array<rgba, 3> pixels{ rgba{ 17, 192, 220, 201 }, rgba{ 10, 20, 30, 1 }, rgba{ 250, 4, 2, 0 } };
-   auto state = make_state(format::RGBA8, 3, 1);
-   std::memcpy(state.Data.get(), pixels.data(), sizeof(pixels));
-   std::array<rgba, 3> output{};
-   CHECK(copy_overlap(state, target(output, 3, 1), 0, 0, { .Decay = 0.5 }), "Fade straight alpha");
-   CHECK(output[0] IS (rgba{ 17, 192, 220, 101 }), "Straight RGB is preserved and alpha rounds up");
-   CHECK(output[1] IS rgba{}, "The smallest non-zero alpha must decay to zero");
-   CHECK(output[2] IS rgba{}, "Clear fully transparent RGB");
-   CHECK(copy_overlap(state, target(output, 3, 1), 0, 0, { .Decay = 0.25 }), "Fade low alpha to zero");
-   CHECK((output[1] IS rgba{}) and (output[2] IS rgba{}), "Clear pixels that round down to zero alpha");
-   CHECK(copy_overlap(state, target(output, 3, 1), 0, 0, { .Decay = 0.0 }), "Zero decay");
-   CHECK(output IS (std::array<rgba, 3>{}), "Zero decay clears every channel");
-
-   const rgba normal{ 255, 128, 128, 255 }; // Alpha, blue, green, red
-   std::memcpy(state.Data.get(), normal.data(), sizeof(normal));
-   state.NormalMap = true;
-   CHECK(copy_overlap(state, target(output, 3, 1), 0, 0, { .Decay = 0.5, .AlphaByte = 0, .BlueByte = 1 }),
-      "Decay a normal map with swizzled channels");
-   CHECK(output[0] IS (rgba{ 128, 192, 128, 192 }), "Blend the encoded normal toward (0, 0, 1)");
-   return true;
-}
-
 bool test_premultiplied_decay(kt::Log &Log)
 {
    auto state = make_state(format::RGBA8, 1, 1);
@@ -119,7 +95,7 @@ bool test_decay_lookup_rounding(kt::Log &Log)
    std::memcpy(state.Data.get(), pixels.data(), sizeof(pixels));
    const auto view = target(output, 256, 1);
 
-   for (const double decay : { 0.001, 0.25, std::nextafter(0.5, 0.0), 0.5, 0.9, std::nextafter(1.0, 0.0) }) {
+   for (const double decay : { 0.0, 0.001, 0.25, std::nextafter(0.5, 0.0), 0.5, 0.9, std::nextafter(1.0, 0.0) }) {
       for (const auto alpha_mode : { filter_alpha::STRAIGHT, filter_alpha::PREMULTIPLIED }) {
          state.Alpha = alpha_mode;
          for (const bool normal_map : { false, true }) {
@@ -128,6 +104,7 @@ bool test_decay_lookup_rounding(kt::Log &Log)
                const int blue_byte = (alpha_byte + 1) % 4;
                const options opts{ decay, alpha_byte, blue_byte };
                for (const auto resize : { false, true }) {
+                  output.fill({ 255, 255, 255, 255 });
                   CHECK((resize ? resample(state, view, opts) : copy_overlap(state, view, 0, 0, opts)),
                      "Apply RGBA8 decay");
                   for (size_t i = 0; i < pixels.size(); ++i) {
@@ -404,7 +381,7 @@ bool test_resize_matches_sampler(kt::Log &Log)
 void filter_feedback_unit_tests(int &Passed, int &Total)
 {
    kt::Log log(__FUNCTION__);
-   for (auto test : { test_geometry, test_exact_copy, test_colour_decay, test_premultiplied_decay,
+   for (auto test : { test_geometry, test_exact_copy, test_premultiplied_decay,
          test_decay_lookup_rounding, test_numeric_decay, test_overlap, test_vertical_overlap, test_parallel_decay,
          test_colour_resize, test_numeric_resize, test_resize_matches_sampler }) {
       ++Total;

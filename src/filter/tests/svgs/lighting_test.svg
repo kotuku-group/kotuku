@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="340" height="254"
+  viewBox="0 0 340 254">
+  <defs>
+    <!-- The panorama, 2:1, in the filter's user space.  u = 0.5 (x = 170) faces the viewer, the top edge is the
+      zenith and the bottom edge the nadir. -->
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a1a48"/>
+      <stop offset="0.42" stop-color="#5d8fd4"/>
+      <stop offset="0.5" stop-color="#f4ead0"/>
+      <stop offset="0.52" stop-color="#7a6648"/>
+      <stop offset="1" stop-color="#1e1a14"/>
+    </linearGradient>
+
+    <radialGradient id="sun_glow">
+      <stop offset="0" stop-color="#fffbe8"/>
+      <stop offset="0.35" stop-color="#fff4c0" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#fff4c0" stop-opacity="0"/>
+    </radialGradient>
+
+    <g id="panorama">
+      <rect width="340" height="170" fill="url(#sky)"/>
+      <circle cx="225" cy="38" r="22" fill="url(#sun_glow)"/>
+      <rect x="152" y="58" width="36" height="22" fill="#ffb050"/>
+      <rect x="72" y="62" width="26" height="20" fill="#e83030"/>
+      <rect x="242" y="62" width="26" height="20" fill="#30d8e8"/>
+      <path d="M0 84 h340 M20 70 v14 M60 74 v10 M120 70 v14 M210 72 v12 M300 70 v14 M330 74 v10" stroke="#30281c"
+        stroke-width="3"/>
+    </g>
+
+  <!-- Golden hour / sunset -->
+  <image id="pan_sunset" href="pan_room.svg" width="512" height="256">
+    <param name="tint" value="#e7c885"/>
+    <param name="brightness" value="0.96"/>
+    <param name="saturation" value="1.15"/>
+    <param name="skyTop" value="#8fb0dc"/>
+    <param name="skyMid" value="#ffe0b2"/>
+    <param name="skyHorizon" value="#ffbb8e"/>
+    <param name="windowGlow" value="#ffdeb9"/>
+    <param name="lampGlow" value="0.45"/>
+    <param name="lampColor" value="#ffe0a3"/>
+  </image>
+
+
+    <!-- Hemisphere alpha sampled at equal polar angles to capture the steep rim -->
+    <radialGradient id="hemisphere" easing="circleIn">
+      <stop offset="0" stop-color="white" stop-opacity="1"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <circle id="dome" cx="170" cy="127" r="110" fill="url(#hemisphere)"/>
+
+    <!-- 1: Chrome dome reflecting the panorama -->
+    <filter id="c1" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="254">
+      <feImage href="pan_room.svg" x="0" y="0" width="340" height="170" result="env"/>
+      <feComponentTransfer in="SourceAlpha" result="mask"><feFuncA type="linear" slope="255"/></feComponentTransfer>
+      <feFlood flood-color="#f0f0f0"/>
+      <feComposite in2="mask" operator="in" result="albedo"/>
+      <feImage href="#dome" x="0" y="0" width="340" height="254" xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="110" specularConstant="0" metalness="1"
+        matcap="#env" matcapProjection="equirectangular"/>
+    </filter>
+
+  </defs>
+
+  <rect width="1024" height="768" fill="#d8d8d8"/>
+
+  <g transform="translate(0 0)">
+    <rect width="340" height="254" fill="#808080"/>
+    <g filter="url(#c1)">
+      <use href="#dome"/>
+    </g>
+  </g>
+
+</svg>

@@ -1,0 +1,376 @@
+-- $TIRI
+-- Shared rendering and colour fingerprints for Filter's SVG fixtures.
+
+   include 'svg', 'vector', 'display', 'image'
+
+namespace filter_tests { }
+
+local glSVGFolder
+local glWhite = struct<RGB8> { red=255, green=255, blue=255, alpha=255 }
+
+@BeforeAll function setup(State:table)
+   glSVGFolder = State.folder .. 'svgs/'
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function filter_tests.render(Case:table):obj
+   local scene <close> = obj<VectorScene> {
+      pageWidth=Case.pageWidth or 512, pageHeight=Case.pageHeight or 512,
+      flags=Case.flags or VPF_STABLE_RENDER, compliance=Case.compliance or VSC_NONE
+   }
+   scene.new('VectorViewport', { width='100%', height='100%', colourSpace=VCS_SRGB })
+   local svg <close> = obj<SVG> { target=scene, path=glSVGFolder .. Case.path }
+   local bitmap = obj<Bitmap> { width=scene.pageWidth, height=scene.pageHeight, bitsPerPixel=32, bkgd=glWhite }
+   check bitmap.acClear()
+   scene.bitmap = bitmap
+   check scene.acDraw()
+   scene.bitmap = nil
+   return bitmap
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function filter_tests.resultPath(Case:table):str
+   local folder = 'temp:filter_test_results/'
+   local err = mSys.CreateFolder(folder, 0)
+   if err != ERR_FileExists then check err end
+   return folder .. Case.name .. '.png'
+end
+
+function filter_tests.saveBitmap(Bitmap:obj, Case:table):str
+   local path = filter_tests.resultPath(Case)
+   local pic <close> = obj<Image> {
+      width=Bitmap.width, height=Bitmap.height, bitsPerPixel=Bitmap.bitsPerPixel, flags='NEW'
+   }
+   check Bitmap.acCopyData(pic.bitmap)
+   local file <close> = obj<File> { flags=FL_NEW|FL_WRITE, path=path }
+   check pic.acSaveImage(file)
+   return path
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Project each 32-sample row onto the lowest eight frequencies.  Transposing the result lets the second pass
+-- use the same transform on the columns, producing an 8x8 block for each channel.
+
+local SAMPLE_SIZE <const> = 32
+local DCT_SIZE <const> = 8
+local glCosines = array<double>
+for frequency in {0 to DCT_SIZE} do
+   for position in {0 to SAMPLE_SIZE} do
+      glCosines.push(math.cos((2 * position + 1) * frequency * math.pi / (2 * SAMPLE_SIZE)))
+   end
+end
+
+function transformRows(Samples:array<double>, Rows:num):array<double>
+   local result = array<double>
+   for frequency in {0 to DCT_SIZE} do
+      for row in {0 to Rows} do
+         local coefficient = 0
+         for x in {0 to SAMPLE_SIZE} do
+            coefficient += Samples[row * SAMPLE_SIZE + x] * glCosines[frequency * SAMPLE_SIZE + x]
+         end
+         result.push(coefficient)
+      end
+   end
+   return result
+end
+
+function appendChannel(Hash:array<byte>, Samples:array<double>)
+   local coefficients = transformRows(transformRows(Samples, SAMPLE_SIZE), DCT_SIZE)
+   local ac = coefficients.slice({1 to #coefficients})
+   ac.sort()
+   local median = ac[math.floor(#ac / 2)]
+
+   -- Encode the channel mean against mid-grey, then the 63 AC terms against their median.  Ignore round-off
+   -- when flat or symmetric regions produce equal coefficients.
+   for row in {0 to DCT_SIZE} do
+      local byte = 0
+      for column in {0 to DCT_SIZE} do
+         local index = row * DCT_SIZE + column
+         local threshold = index is 0 ? 127.5 * SAMPLE_SIZE * SAMPLE_SIZE : median
+         if coefficients[index] > threshold + 1e-8 then byte = byte | (1 << column) end
+      end
+      Hash.push(byte)
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Average RGB together in one pass over the bitmap.  Small canvases repeat pixels to avoid empty sample cells.
+
+function filter_tests.pHash(Bitmap:obj):array<byte>
+   local width = Bitmap.width
+   local height = Bitmap.height
+   local stride = Bitmap.lineWidth
+   local step = Bitmap.bytesPerPixel
+   local format = Bitmap.colourFormat
+   local red_offset = format.redPos / 8
+   local green_offset = format.greenPos / 8
+   local blue_offset = format.bluePos / 8
+   local pixels <view> = Bitmap.data
+   local red, green, blue = array<double>, array<double>, array<double>
+
+   for sy in {0 to SAMPLE_SIZE} do
+      local top = math.floor(sy * height / SAMPLE_SIZE)
+      local bottom = math.max(top + 1, math.floor((sy + 1) * height / SAMPLE_SIZE))
+      for sx in {0 to SAMPLE_SIZE} do
+         local left = math.floor(sx * width / SAMPLE_SIZE)
+         local right = math.max(left + 1, math.floor((sx + 1) * width / SAMPLE_SIZE))
+         local r, g, b = 0, 0, 0
+         for y in {top to bottom} do
+            local pixel:num = y * stride + left * step
+            for x in {left to right} do
+               r += pixels[pixel + red_offset]
+               g += pixels[pixel + green_offset]
+               b += pixels[pixel + blue_offset]
+               pixel += step
+            end
+         end
+         local count = (right - left) * (bottom - top)
+         red.push(r / count)
+         green.push(g / count)
+         blue.push(b / count)
+      end
+   end
+
+   local hash = array<byte>
+   appendChannel(hash, red)
+   appendChannel(hash, green)
+   appendChannel(hash, blue)
+   return hash
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function filter_tests.pHashDistance(Left:array<byte>, Right:array<byte>):num
+   assert(#Left is 24 and #Right is 24, 'RGB perceptual hashes must each contain 24 bytes')
+   local set_bits <const> = array<byte> { 0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4 }
+   local distance = 0
+   for i in {0 to #Left} do
+      local difference = Left[i] ^ Right[i]
+      distance += set_bits[difference & 15] + set_bits[difference >> 4]
+   end
+   return distance
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Normal runs compute only the selected hash.  Inspection also works for new fixtures without a baseline.
+
+function filter_tests.hashes(Bitmap:obj, Case:table, Inspect:bool):<array<byte>, num>
+   local perceptual, crc
+   if Inspect or Case.pHash then perceptual = filter_tests.pHash(Bitmap) end
+   if Inspect or Case.hash != nil then crc = mSys.GenCRC32(0, Bitmap.data, Bitmap.size) end
+   return perceptual, crc
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Paths are relative to svgs/.  Give each variant a distinct name for its PNG and one baseline, either
+-- hash (exact CRC32) or pHash (RGB, with an optional maxDistance).  Set flags=0 for default rendering.
+
+local glFixtures = array<table> {
+   -- A one-pixel horizontal shift of these block letters changes only four bits.
+   { name='RGB', path='rgb.svg', pageWidth=384, pageHeight=192,
+      pHash=array<byte> { 14,7,240,31,120,240,240,120, 50,38,140,217,204,102,102,118, 172,0,210,0,90,0,82,0 } },
+   { name='RGBExact', path='rgb.svg', pageWidth=128, pageHeight=64, hash=0x3ce97ea7 }
+}
+
+-- Geometry, colour and intermediate surfaces. Small local changes can leave the whole-sheet pHash unchanged.
+
+glFixtures.push(
+   { name='BoundsRegions', path='bounds_regions.svg', pageWidth=656, pageHeight=424, hash=0x374862f3 },
+   { name='ColourSpace', path='colour_space.svg', pageWidth=656, pageHeight=424, hash=0x010a8a3a },
+   { name='NumericPipelines', path='numeric_pipelines.svg', pageWidth=656, pageHeight=424, hash=0x4a4cb9a0 },
+   { name='SourceHeight', path='source_height.svg', pageWidth=656, pageHeight=424, hash=0x0492bc02 },
+   { name='Transform', path='transform.svg', pageWidth=656, pageHeight=424, hash=0x4cd20fc5 },
+   { name='Blur', path='blur.svg', pageWidth=656, pageHeight=424, hash=0xddd5eb6b },
+   { name='FloodAndRemap', path='flood_and_remap.svg', pageWidth=656, pageHeight=424, hash=0x118ba858 },
+   { name='TurbulenceModes', path='turbulence_modes.svg', pageWidth=656, pageHeight=424, hash=0x38f461e2 }
+)
+
+-- Colour, composition and curves
+
+glFixtures.push(
+   { name='ChannelFilters', path='channel.svg', pageWidth=980, pageHeight=500,
+      pHash=array<byte> { 217,39,91,203,25,180,39,132, 205,37,90,78,217,145,165,90, 25,229,91,176,207,73,33,91 } },
+   { name='Grade', path='grade.svg', pageWidth=1200, pageHeight=604,
+      pHash=array<byte> { 134,76,246,19,122,26,15,195, 140,196,94,27,122,19,131,124, 196,229,154,26,58,147,109,26 } },
+   { name='GradientMap', path='gradient_map.svg', pageWidth=980, pageHeight=740,
+      pHash=array<byte> { 20,218,89,74,226,37,254,208, 90,250,91,138,172,101,38,192, 234,20,243,82,94,235,38,32 } },
+   { name='Halftone', path='halftone.svg', pageWidth=960, pageHeight=570,
+      pHash=array<byte> { 197,155,57,38,59,108,7,120, 197,150,155,40,51,110,67,124, 237,214,131,41,19,104,115,108 } },
+   { name='MathFilters', path='math.svg', pageWidth=980, pageHeight=500,
+      pHash=array<byte> { 216,140,14,241,86,202,220,82, 8,237,6,114,246,151,74,165, 136,240,46,5,246,159,230,12 } },
+   { name='Composite', path='composite.svg', pageWidth=640, pageHeight=420,
+      pHash=array<byte> { 253,169,13,122,3,146,240,204, 253,173,141,122,3,146,82,196, 253,237,13,122,3,147,82,132 } },
+   { name='CompositeClamp', path='composite_linear_clamp.svg', pageWidth=200, pageHeight=100, hash=0x48a74e5e },
+   { name='CompositeModes', path='composite_modes.svg', pageWidth=1000, pageHeight=1730,
+      pHash=array<byte> { 125,47,57,211,132,198,129,169, 213,39,41,218,164,204,147,57,
+         213,133,207,218,52,108,50,161 } },
+   { name='FilterCurves', path='curves.svg', pageWidth=1024, pageHeight=2450,
+      pHash=array<byte> { 40,86,82,173,109,18,173,236, 40,198,82,44,45,210,188,252, 2,71,82,108,37,242,214,237 } }
+)
+
+-- Convolution, sampling and blur
+
+glFixtures.push(
+   { name='Convolve', path='convolve.svg', pageWidth=400, pageHeight=400,
+      pHash=array<byte> { 215,252,121,19,9,6,169,228, 215,252,121,19,9,6,169,228, 215,240,249,214,9,70,41,41 } },
+   { name='ConvolveUnit05', path='kernel_unit_length_0_5.svg', pageWidth=180, pageHeight=120, hash=0xb0fa1084 },
+   { name='ConvolveUnit2', path='kernel_unit_length_2.svg', pageWidth=180, pageHeight=120, hash=0xcb8202c6 },
+   { name='Lookup', path='lookup.svg', pageWidth=980, pageHeight=750,
+      pHash=array<byte> { 14,141,156,114,114,114,220,161, 38,157,216,242,99,114,208,161,
+         38,157,200,114,51,98,242,99 } },
+   { name='RefractionFilters', path='refraction.svg', pageWidth=980, pageHeight=500,
+      pHash=array<byte> { 35,178,114,109,118,149,212,74, 35,242,114,45,114,177,212,78, 98,114,114,141,50,185,156,78 } },
+   { name='NormalMapRefraction', path='normal_map_refraction.svg', pageWidth=968, pageHeight=424,
+      pHash=array<byte> { 56,198,70,19,78,185,185,108, 48,214,102,203,94,57,137,88, 50,198,70,51,102,185,153,108 } },
+   { name='TileFilters', path='tile.svg', pageWidth=1024, pageHeight=768,
+      pHash=array<byte> { 2,28,252,28,252,60,252,3, 0,92,126,92,94,92,254,1, 0,94,94,78,94,94,126,1 } },
+   { name='SymmetryFilters', path='symmetry.svg', pageWidth=980, pageHeight=750,
+      pHash=array<byte> { 10,165,97,75,172,122,244,180, 200,15,88,95,164,43,30,58, 232,15,72,119,166,113,30,26 } },
+   { name='MotionBlurFilters', path='motion_blur.svg', pageWidth=980, pageHeight=740,
+      pHash=array<byte> { 165,52,75,207,48,203,91,49, 165,52,75,59,228,219,17,197, 181,164,79,56,224,90,57,229 } },
+   { name='RadialBlur', path='radial_blur.svg', pageWidth=740, pageHeight=500,
+      pHash=array<byte> { 198,120,153,39,91,205,33,19, 230,248,33,135,91,52,41,39, 231,248,33,135,83,54,13,51 } },
+   { name='SlopeBlur', path='slope_blur.svg', pageWidth=1040, pageHeight=1360,
+      pHash=array<byte> { 6,167,157,89,74,140,180,182, 2,167,157,89,202,140,180,182, 50,39,141,121,202,156,52,166 } },
+   { name='PercentileFilters', path='percentile.svg', pageWidth=980, pageHeight=500,
+      pHash=array<byte> { 248,234,106,244,36,67,214,36, 64,26,250,244,180,91,242,36, 0,26,218,164,190,219,164,244 } }
+)
+
+-- Contours and parameter maps
+
+glFixtures.push(
+   { name='Contour', path='contour.svg', pageWidth=980, pageHeight=520,
+      pHash=array<byte> { 168,118,216,169,214,50,52,141, 40,126,220,205,86,114,20,13, 34,124,252,203,162,126,20,129 } },
+   { name='EdgeFilters', path='edge.svg', pageWidth=980, pageHeight=500,
+      pHash=array<byte> { 136,228,206,27,90,164,118,27, 200,244,204,11,82,172,118,27, 72,244,220,15,102,101,54,11 } },
+   { name='IsolineFlow', path='isoline_flow.svg', pageWidth=1040, pageHeight=820,
+      pHash=array<byte> { 172,227,114,186,13,74,82,114, 140,224,118,248,201,11,82,122, 140,224,180,248,75,15,82,122 } },
+   { name='IsolineRecipes', path='isoline_recipes.svg', pageWidth=1040, pageHeight=820,
+      pHash=array<byte> { 218,38,31,115,224,153,164,140, 218,102,159,35,224,153,148,140,
+         90,96,157,115,50,143,164,156 } },
+   { name='ParameterMaps', path='parameter_maps.svg', pageWidth=980, pageHeight=500,
+      pHash=array<byte> { 166,240,75,15,195,192,179,15, 218,216,37,37,165,200,181,39, 204,165,7,90,227,69,99,90 } },
+   { name='ParameterMapFlow', path='parameter_map_flow.svg', pageWidth=1040, pageHeight=820,
+      pHash=array<byte> { 34,136,220,91,35,39,220,115, 54,99,141,31,114,224,200,15, 54,38,205,83,50,201,224,248 } },
+   { name='ResolutionScale', path='resolution_scale.svg', pageWidth=1140, pageHeight=1120,
+      pHash=array<byte> { 2,131,62,214,75,195,203,43, 130,111,150,62,129,87,89,131, 130,127,150,126,129,71,73,131 } }
+)
+
+-- Noise and cell structure
+
+glFixtures.push(
+   { name='Cellular', path='cellular.svg', pageWidth=980, pageHeight=980,
+      pHash=array<byte> { 220,216,55,29,80,98,216,39, 114,217,7,114,16,141,248,182, 90,216,14,225,17,30,113,231 } },
+   { name='CellStructure1', path='cell_structure_1.svg', pageWidth=980, pageHeight=980,
+      pHash=array<byte> { 148,98,218,107,38,156,38,158, 156,102,218,74,166,164,38,217,
+         156,102,90,74,166,164,164,219 } },
+   { name='CellStructure2', path='cell_structure_2.svg', pageWidth=980, pageHeight=740,
+      pHash=array<byte> { 207,98,26,77,165,61,70,150, 166,224,114,13,141,27,67,252, 165,224,54,13,201,91,75,242 } },
+   { name='CellStructure3', path='cell_structure_3.svg', pageWidth=980, pageHeight=740,
+      pHash=array<byte> { 38,115,112,144,15,188,137,125, 38,91,156,176,35,188,1,251, 98,90,14,241,99,181,1,126 } },
+   { name='CellStructure4', path='cell_structure_4.svg', pageWidth=1220, pageHeight=286,
+      pHash=array<byte> { 26,241,228,63,68,192,238,224, 146,241,252,63,12,64,110,224, 178,241,252,63,12,64,46,224 } },
+   { name='CellStructureFlow', path='cell_structure_flow.svg', pageWidth=980, pageHeight=740,
+      pHash=array<byte> { 114,38,216,88,39,201,205,102, 14,38,88,89,165,201,241,118, 92,38,240,153,15,129,243,108 } },
+   { name='FractalNoise', path='fractal_noise.svg', pageWidth=980, pageHeight=740,
+      pHash=array<byte> { 240,38,141,74,114,217,31,133, 94,14,249,193,6,241,53,164, 94,38,161,217,26,217,49,54 } },
+   { name='Gabor', path='gabor.svg', pageWidth=980, pageHeight=740,
+      pHash=array<byte> { 30,241,157,58,50,26,165,74, 30,140,156,114,99,114,165,90, 180,15,28,114,225,114,141,90 } }
+)
+
+-- Paving, scatter and weave
+
+glFixtures.push(
+   { name='Paving', path='paving.svg', pageWidth=980, pageHeight=740,
+      pHash=array<byte> { 141,114,15,228,240,203,112,195, 157,228,11,28,228,27,180,227,
+         30,228,11,156,224,27,149,115 } },
+   { name='Paving2', path='paving2.svg', pageWidth=980, pageHeight=740,
+      pHash=array<byte> { 141,21,173,82,114,203,114,135, 217,93,165,90,22,139,38,135, 216,29,165,82,54,137,39,143 } },
+   { name='Scatter', path='scatter.svg', pageWidth=740, pageHeight=500,
+      pHash=array<byte> { 38,206,25,49,226,155,197,113, 100,198,27,48,219,159,69,49, 214,198,93,49,169,38,197,49 } },
+   { name='ScatterLight', path='scatter_light.svg', pageWidth=740, pageHeight=500,
+      pHash=array<byte> { 153,252,217,147,102,228,36,35, 155,216,217,131,108,102,36,167,
+         210,216,177,131,45,110,36,167 } },
+   { name='Weave', path='weave.svg', pageWidth=980, pageHeight=500,
+      pHash=array<byte> { 140,15,225,240,99,7,115,240, 94,14,161,241,161,22,241,225, 114,7,137,248,141,7,153,248 } },
+   { name='WeaveNap', path='weave_nap.svg', pageWidth=740, pageHeight=260,
+      pHash=array<byte> { 90,47,173,196,135,172,37,196, 124,155,131,5,147,173,131,228, 108,147,147,5,147,173,147,228 } }
+)
+
+-- Flow
+
+glFixtures.push(
+   { name='Flow', path='flow.svg', pageWidth=740, pageHeight=260,
+      pHash=array<byte> { 185,15,68,127,78,208,78,176, 147,7,108,127,108,208,108,176, 210,131,45,63,45,208,109,48 } },
+   { name='FlowAngular', path='flow_angular.svg', pageWidth=1100, pageHeight=560,
+      pHash=array<byte> { 141,87,118,216,126,36,56,35, 141,87,118,216,126,36,56,35, 141,87,118,216,126,36,56,35 } },
+   { name='FlowBrushed', path='flow_brushed.svg', pageWidth=260, pageHeight=260,
+      pHash=array<byte> { 195,70,205,22,214,229,96,217, 195,70,205,22,214,229,96,217, 195,70,205,22,214,229,96,217 } },
+   { name='FlowFolds', path='flow_folds.svg', pageWidth=1340, pageHeight=900,
+      pHash=array<byte> { 37,214,90,45,195,242,88,169, 53,118,66,173,195,242,216,193, 45,218,66,37,195,250,216,197 } },
+   { name='FlowFur', path='flow_fur.svg', pageWidth=260, pageHeight=260,
+      pHash=array<byte> { 131,182,100,25,233,62,53,142, 130,55,100,49,169,30,118,158, 130,55,100,17,169,62,118,158 } },
+   { name='FlowGrass', path='flow_grass.svg', pageWidth=700, pageHeight=500,
+      pHash=array<byte> { 248,139,38,111,65,191,128,41, 248,139,6,111,193,63,144,41, 120,131,46,111,65,175,128,233 } },
+   { name='FlowHair', path='flow_hair.svg', pageWidth=700, pageHeight=700,
+      pHash=array<byte> { 171,77,218,56,247,135,32,49, 42,205,218,56,247,135,32,49, 170,205,210,60,246,135,32,49 } },
+   { name='FlowImpasto', path='flow_impasto.svg', pageWidth=500, pageHeight=500,
+      pHash=array<byte> { 231,57,200,5,101,242,163,135, 158,192,84,244,135,29,5,249, 136,7,200,75,116,157,221,154 } },
+   { name='FlowLayered', path='flow_layered.svg', pageWidth=700, pageHeight=700,
+      pHash=array<byte> { 81,29,122,67,149,225,47,184, 80,29,122,67,157,225,47,56, 84,29,122,67,157,195,39,56 } },
+   { name='FlowLines', path='flow_lines.svg', pageWidth=1340, pageHeight=900,
+      pHash=array<byte> { 45,26,120,197,210,250,58,37, 45,26,120,197,210,250,58,37, 45,26,120,197,210,250,58,37 } }
+)
+
+-- Lighting and materials
+
+glFixtures.push(
+   { name='CoarsePaper', path='coarse_paper.svg', hash=0x1175ca18 },
+   { name='MoonSurface', path='moon-surface.svg', hash=0x55eb0d08 },
+   { name='RockyLighting', path='rocky_lighting.svg', hash=0x7e2dea09 },
+   { name='MultipleLights', path='multiple_lights.svg', pageWidth=640, pageHeight=400, hash=0x0e4d56c9 },
+   { name='ScaledLighting', path='lighting_scale.svg', pageWidth=480, pageHeight=360, hash=0xb09e0d6e },
+   { name='LightingNormalInput', path='lighting_normal_input.svg', pageWidth=1024, pageHeight=408,
+      pHash=array<byte> { 2,246,124,131,139,139,137,124, 34,214,118,131,137,137,185,124,
+         6,240,120,135,131,143,135,124 } },
+   { name='LightingEnvironment', path='lighting_environment.svg', pageWidth=1024, pageHeight=768,
+      pHash=array<byte> { 155,15,94,248,161,164,80,236, 187,71,78,224,177,173,82,100, 186,71,78,163,177,169,82,112 } },
+   { name='LightingMatcap', path='lighting_matcap.svg', pageWidth=1024, pageHeight=768,
+      pHash=array<byte> { 78,19,125,57,176,45,49,228, 224,19,233,177,177,61,19,228, 248,27,93,177,176,177,7,76 } },
+   { name='LightingFresnel', path='lighting_fresnel.svg', pageWidth=1024, pageHeight=768,
+      pHash=array<byte> { 123,123,41,57,210,7,193,196, 123,123,41,57,210,7,193,196, 123,123,41,185,146,27,192,196 } },
+   { name='LightingMetalness', path='lighting_metalness.svg', pageWidth=1024, pageHeight=768,
+      pHash=array<byte> { 91,18,124,31,131,63,165,192, 90,18,125,31,130,127,133,192, 90,192,125,31,130,63,133,224 } },
+   { name='LightingWrap', path='lighting_wrap.svg', pageWidth=1024, pageHeight=768,
+      pHash=array<byte> { 129,121,59,212,196,148,123,149, 193,106,57,212,206,148,123,148,
+         193,106,57,148,206,149,123,148 } }
+)
+
+----------------------------------------------------------------------------------------------------------------------
+-- CTest supplies a one-based shard number and count. Direct Flute runs register the entire suite.
+
+function fixtureShard():<num, num>
+   local err, spec = processing.task().mtGetEnv('KOTUKU_FILTER_SHARD')
+   if err is ERR_DoesNotExist then return 1, 1 end
+   check err
+   local part, total = r'^([0-9]+)/([0-9]+)$'.extract(spec)
+   local shard, count = tonumber(part), tonumber(total)
+   assert(shard and count and shard >= 1 and shard <= count and count <= #glFixtures,
+      f'Invalid KOTUKU_FILTER_SHARD: {spec}')
+   return shard, count
+end
+
+-- Distribute adjacent fixtures across shards before Flute discovers annotations and runs @BeforeAll.
+
+function filter_tests.register(Source:str, RunTest:func)
+   local shard, count = fixtureShard()
+   for i in {shard - 1 to #glFixtures by count} do
+      local fixture = glFixtures[i]
+      local annotations = array<table> { { name='Test', args={ name=fixture.name } } }
+      if fixture.disabled then annotations.push({ name='Disabled', args={} }) end
+      local test = function() RunTest(fixture) end
+      debug.anno.set(test, annotations, Source, fixture.name)
+   end
+end

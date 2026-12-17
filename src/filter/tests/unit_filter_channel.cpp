@@ -115,7 +115,8 @@ bool test_reference_colours(kt::Log &Log)
 
 //********************************************************************************************************************
 // Cover the whole RGB cube, including every sample on its faces and edges.  Narrow each component to float
-// and widen it again, as the scalar filter surfaces do.
+// and widen it again, as the scalar filter surfaces do.  ERROR and CLIP share the conversion for valid inputs.
+// Use the stricter mode here and exercise their different handling of invalid components in test_gamut().
 
 bool test_round_trip(kt::Log &Log)
 {
@@ -127,12 +128,9 @@ bool test_round_trip(kt::Log &Log)
             for (int b = 0; b < 256; b++) {
                auto components = convert(r, g, b);
                for (auto &value : components) value = float(value);
-               for (auto mode : { CGM::ERROR, CGM::CLIP }) {
-                  triplet rgb;
-                  CHECK(invert(components, mode, rgb) and same_bytes(rgb, r, g, b),
-                     "%s float round trip failed at RGB %d,%d,%d in gamut mode %d",
-                     MODEL_NAMES[model], r, g, b, int(mode));
-               }
+               triplet rgb;
+               CHECK(invert(components, CGM::ERROR, rgb) and same_bytes(rgb, r, g, b),
+                  "%s float round trip failed at RGB %d,%d,%d", MODEL_NAMES[model], r, g, b);
             }
          }
       }

@@ -342,30 +342,9 @@ glFiles.push(
 
 glFiles.push(
    -- CPU intensive
-   -- { name='RadialBlurFilters', path='filters/radial_blur.svg', hash=0x811405ac },
-   -- { name='ContourFilters', path='filters/contour.svg', hash=0x932b21b5, stable=true },
-   -- { name='LookupFilters', path='filters/lookup.svg', hash=0x0e8d5ba8 },
    -- { name='MeshGradientInkscape', path='gradients/meshgradient_inkscape.svg',
    --    pHash=array<byte> { 110,238,145,49,230,131,33,102 }, maxDistance=6, stable=true },
 
-   { name='CoarsePaper', path='filters/coarse_paper.svg', hash=0x17bf24ee },
-   { name='Composite', path='filters/composite.svg', hash=0x1ebedc3d },
-   { name='CompositeClamp', path='filters/composite_linear_clamp.svg', hash=0x15746d3f },
-   { name='Convolve', path='filters/convolve.svg',
-      pHash=array<byte> { 28,28,240,225,65,158,207,99 }, maxDistance=6, stable=true },
-   { name='GradientMap', path='filters/gradient_map.svg', hash=0x48b95012 },
-   { name='MathFilters', path='filters/math.svg', hash=0x5d9f5dbd },
-   { name='RefractionFilters', path='filters/refraction.svg', hash=0xc5105ecc },
-   { name='SymmetryFilters', path='filters/symmetry.svg', hash=0x90769f7b },
-   { name='EdgeFilters', path='filters/edge.svg', hash=0x0f92f986 },
-   { name='FilterCurves', path='filters/curves.svg', hash=0x845896dd, stable=true, pageHeight=2451 },
-   { name='ChannelFilters', path='filters/channel.svg', hash=0x1929beb4 },
-   { name='TileFilters', path='filters/tile.svg', hash=0x2d8dd773 },
-   { name='ConvolveUnit2', path='filters/kernel_unit_length_2.svg', hash=0x580ae3ba },
-   { name='ConvolveUnit05', path='filters/kernel_unit_length_0_5.svg', hash=0xb071bda1 },
-   { name='RockyLighting', path='filters/rocky_lighting.svg', hash=0x955780f7 },
-   { name='ScaledLighting', path='filters/lighting_scale.svg', hash=0xb28c4410 },
-   { name='MultipleLights', path='filters/multiple_lights.svg', hash=0x8a569310 },
    { name='W3Composite1', path='filters/w3-composite.svg', hash=0xf7c61cd4 },
    { name='W3Composite2', path='filters/w3-filters-composite-02-b.svg', hash=0x2b95ea6c },
    { name='W3Convolve1', path='filters/w3-filters-conv-01-f.svg', disabled=true },
@@ -396,34 +375,8 @@ glFiles.push(
    { name='W3LightingSpecular', path='filters/w3-filters-specular-01-f.svg', hash=0x2b22a40e },
    { name='W3LightingDiffuse', path='filters/w3-filters-diffuse-01-f.svg', hash=0x81aadb73 },
 
-   { name='LightingMetalness', path='filters/lighting_metalness.svg', hash=0x75f3629b },
-   { name='LightingFresnel', path='filters/lighting_fresnel.svg', hash=0x6e46f542 },
-   { name='LightingWrap', path='filters/lighting_wrap.svg', hash=0x4fd87214 },
-   { name='LightingNormalInput', path='filters/lighting_normal_input.svg', hash=0xcadcd45f, stable=true },
-
    { name='W3Turbulence1', path='filters/w3-turbulence.svg', hash=0x06560878 },
-   { name='W3Turbulence2', path='filters/w3-filters-turb-02-f.svg', hash=0x63db65a5 },
-   { name='Cellular', path='filters/cellular.svg', hash=0x85319a08, pageHeight=980 },
-   { name='FractalNoise', path='filters/fractal_noise.svg', hash=0xc8f30fd0 },
-   { name='Scatter', path='filters/scatter.svg', hash=0xa837cea5 },
-   { name='ScatterLight', path='filters/scatter_light.svg', hash=0x836d73ca },
-   { name='Halftone', path='filters/halftone.svg', hash=0x911827a4, stable=true },
-   { name='Gabor', path='filters/gabor.svg', hash=0xf5d060f3, stable=true },
-
-   -- Long-running tests
-   { name='Flow', path='filters/flow.svg', hash=0xda91cac3 },
-   { name='FlowHair', path='filters/flow_hair.svg', hash=0xca0fdb37 },
-   { name='FlowFur', path='filters/flow_fur.svg', hash=0xf5da5fc3 },
-   { name='FlowGrass', path='filters/flow_grass.svg', hash=0x4391d32c },
-   { name='FlowImpasto', path='filters/flow_impasto.svg', hash=0x38f55235 },
-   { name='FlowFolds', path='filters/flow_folds.svg', hash=0xa6a187ca },
-   { name='Weave', path='filters/weave.svg', hash=0xabce10ad },
-   { name='WeaveNap', path='filters/weave_nap.svg', hash=0x9414d11d },
-   { name='MotionBlurFilters', path='filters/motion_blur.svg', hash=0xc98d9103 },
-   { name='MoonSurface', path='filters/moon-surface.svg', hash=0x7331e439 },
-   { name='PercentileFilters', path='filters/percentile.svg', hash=0x9ff0677a },
-   { name='LightingEnvironment', path='filters/lighting_environment.svg', hash=0x1388b04f },
-   { name='LightingMatcap', path='filters/lighting_matcap.svg', hash=0x2a498cd5 }
+   { name='W3Turbulence2', path='filters/w3-filters-turb-02-f.svg', hash=0x63db65a5 }
 )
 
 glFiles.push(

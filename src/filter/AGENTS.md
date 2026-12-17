@@ -45,7 +45,9 @@ below.
 | `include/filter.h` | The internal master header: all core types, limits, helper prototypes and per-class hook declarations |
 | `include/*.h` | Mostly header-only algorithm kernels (blur sampling, derivatives, marching squares, noise, SDF, resampling, and others), which can be unit tested without the object system |
 | `include/idl.h` | **Generated** `MOD_IDL` string |
-| `tests/test_filter_*.tiri` | Flute tests, roughly one per effect plus cross-cutting suites (pipeline, cache, bounds, numeric, offscene, resolution, parameters, colour space) |
+| `tests/test_filter.tiri`, `tests/filter_tests.tiri` | Flute entry point and shared SVG fixture registry, renderer and hash comparisons |
+| `tests/svgs/` | Visual regression sheets and their local image assets |
+| `tests/test_filter_*.tiri` | Pipeline, cache, feedback, off-scene rendering, path extraction, native unit tests and opt-in lighting memory checks |
 | `tests/unit_filter_*.cpp` | Native C++ unit tests (compiled only with `UNIT_TESTS=ON`) |
 
 Class file names do not always match class names.  `filter_class.cpp` is VectorFilter, `filter_effect.cpp` is
@@ -337,7 +339,8 @@ Model the change on the IsoLineFX commit (`git show f114430a5 --stat`).  The hea
 7. `classes/filter_class.cpp`: add a case to `describe_filter_xml()`.
 8. `filter_plan.cpp`: add a compliance gate if the effect is not in the SVG spec.  If the effect writes normal maps,
    also update `normal_map_result()` in `filter.cpp`.
-9. `CMakeLists.txt`: add the source and a `flute_test(filter_name ... LABELS suite_graphics)`.
+9. Add the source to `CMakeLists.txt`.  Register visual coverage in `tests/filter_tests.tiri` for the
+   `filter_visual` suite.
 10. Regenerate the headers and docs as described in "Build facts".  This updates `include/kotuku/modules/filter.h`,
     `include/kotuku/system/registry.h`, `include/idl.h`, `classes/filter_name_def.c` and `docs/xml/...`.
 11. SVG support (optional): see below.
@@ -350,20 +353,56 @@ Model the change on the IsoLineFX commit (`git show f114430a5 --stat`).  The hea
   unprefixed names to their `xvg:` forms.
 - `src/svg/animation.xml` declares animatable attributes.  `anim_generated.cpp`/`.h` are regenerated from it by
   `src/svg/gen_animation.tiri` during the build; never edit them by hand.
-- Sample documents are in `src/svg/tests/filters/*.svg`, and the tests are in
-  `src/svg/tests/test_filter_primitives.tiri`.
+- Filter owns the rendered sheets in `src/filter/tests/svgs/`.  Keep parser and serialisation tests in
+  `src/svg/tests/`, including `test_filter_primitives.tiri`.
 
 ## Testing
 
-- Run all filter tests with `ctest --preset agents -R "^filter_"` (installed build).  A single file can be run with
-  `build/agents-install/origo tools/flute.tiri file=src/filter/tests/test_filter_isoline.tiri --log-warning`.
+After building and installing, run `ctest --preset agents -R "^filter_"` for all enabled Filter targets or
+`ctest --preset agents -L "^filter_visual$"` for the SVG suite alone.  Use the test preset matching your build.
+CTest distributes fixtures across numbered tests to stay within the per-test timeout.  Direct Flute runs include
+all fixtures unless you select a test by name.
+
+### SVG visual tests
+
+1. Add a labelled sheet to `tests/svgs/` with a comment describing the expected result of each panel.  Use a
+   contrasting backdrop for transparency.  Keep any relative image references local to the fixture folder.
+2. Add a unique `name` and relative `path` to `glFixtures` in `tests/filter_tests.tiri`.  Set `pageWidth` and
+   `pageHeight` to match the sheet when it differs from 512×512.  The renderer defaults to `flags=VPF_STABLE_RENDER`
+   and `compliance=VSC_NONE`.  Both can be overridden per fixture.
+3. From the repository root, run the following command with the fixture name.  Omit `test=Blur` to inspect all
+   fixtures.  `save=all` writes PNGs and prints both candidate hashes.  It allows missing baselines and still
+   reports mismatches against existing ones.
+
+   ```powershell
+   build/agents-install/origo --log-warning --gfx-driver=headless tools/flute.tiri `
+      file=src/filter/tests/test_filter.tiri test=Blur save=all
+   ```
+
+4. Inspect `temp:filter_test_results/<name>.png` against the panel descriptions and obtain visual confirmation
+   before recording or changing a baseline.  Choose one comparison per fixture.
+   - `pHash=array<byte> { ... }` stores 64 bits per RGB channel.  The Hamming distance counts differing bits
+     across all 192 bits.  The default `maxDistance=2` allows two bits to differ.  Swapping red and blue in
+     the ChannelFilters assembly panel changes just four bits.  Check repeated renders and a deliberate
+     change to one panel before overriding the limit for a fixture.
+   - `hash=0x...` requires an exact CRC32 match.  Use it for deterministic renders where a small change to
+     a panel can leave the perceptual hash unchanged.
+5. Rerun without `save=all`.  A missing or mismatched baseline fails the test and saves the rendered PNG at the
+   path printed in the failure.  Open that file and investigate the changed panel before updating any hash.
+
+### Programmatic and native tests
+
+- Use Flute for behaviour that requires live objects or multiple draws.  Keep graph edits, target lifetimes and
+  CustomFX callbacks in `tests/test_filter_pipeline.tiri`, cache checks in `tests/test_filter_cache.tiri` and
+  frame history in `tests/test_filter_feedback.tiri`.  Lighting memory stress tests require `KOTUKU_LIGHTING_MEMORY_TESTS=ON`.
 - Tiri scripts need `include 'vector', 'filter'` for filter constants (VSF_, FOM_, LT_, ...).  `include 'vector'`
   alone is not enough.
 - On-scene test pattern: create a `VectorScene`, a `VectorViewport`, and a `VectorFilter` with
   `units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, colourSpace=VCS_SRGB`.  Register it with
   `scene.mtAddDef('fx', filter)` and give a shape `filter='url(#fx)'`.  Then draw into a 32-bit `BMF_ALPHA_CHANNEL`
   bitmap and probe it with `mGfx.ReadRGBPixel`.  See `tests/test_filter_pipeline.tiri`.
-- Off-scene test pattern: `filter.mtRenderTo(...)` / `filter.mtEvaluate(...)`.  See `tests/test_filter_offscene.tiri`.
+- See `tests/test_filter_offscene.tiri` for `mtRenderTo()` and `mtEvaluate()`, and `tests/test_filter_extract_paths.tiri`
+  for `mtExtractPaths()`.
 - Native unit tests are grouped into suites and run via `mod.test('filter', 'filter:<suite>')`, wrapped in
   `tests/test_filter_unit_tests.tiri`.  To add a suite:
   1. Write `void filter_<suite>_unit_tests(int &Passed, int &Total)`, using `CHECK()` from
@@ -383,9 +422,8 @@ Model the change on the IsoLineFX commit (`git show f114430a5 --stat`).  The hea
 
 - `Bitmap.mtSetClipRegion()` only clips the *output*; it does not limit processing.  A clipped-vs-full comparison
   cannot detect a too-small sampling reach.  To test reach, extend the filter region and content past the page and
-  compare a small page with a larger page that holds the whole region, offset by whole pixels.  See
-  `OffPageContentMatchesAWholeRegionDraw` in `tests/test_filter_contour.tiri`.  Mutation-test the reach function to
-  prove that the test can fail.
+  compare the recovered content with an on-page reference.  See the off-page source in `tests/svgs/bounds_regions.svg`.
+  Mutation-test the reach function to prove that the test can fail.
 - In a clipped scene draw, pixels outside the clip but inside the filter area read back as transparent (0,0,0,0), not
   as the background colour.
 - `mGfx.ReadRGBPixel()` reuses its result buffer, so copy the channels before the next read.

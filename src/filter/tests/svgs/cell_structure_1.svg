@@ -91,10 +91,10 @@
 
     <filter id="blend100" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
-      <xvg:feCellStructure shiftX="0.02" tiling="irregular-x-subdivided" resolution="53"
-        featureMixture="positive-gabor" featureCorrelation="0.85" featureDecay="0.35" angle="85" jitter="0.6"
-        cellularBlend="1.0" tileBlend="0.2" smoothness="0.25" featureAnisotropy="1.2" featureAngle="90"
-        warpAmplitude="0.0843182" mode="structure" threshold="0.02" featureOrientation="20"/>
+      <xvg:feCellStructure shiftX="0.02" tiling="irregular-x-subdivided" resolution="83"
+        featureMixture="positive-gabor" featureCorrelation="0.85" featureDecay="0.05" angle="85" jitter="0.6"
+        cellularBlend="1" tileBlend="0.2" smoothness="0.25" featureAnisotropy="1.2" featureAngle="90"
+        warpAmplitude="0.0843182" mode="structure" threshold="0.001" featureOrientation="20"/>
     </filter>
 
     <!-- Row 3: interlocking tilings and warped stone -->

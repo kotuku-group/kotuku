@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Vector filter parameter maps through xvg:param.
+
+Row 1: Continuous per-pixel parameter maps on xvg:feCellular and xvg:feFractalNoise.
+  1. Cellular jitter transitioning smoothly from a regular tile grid (0) to organic Voronoi cells (1).
+  2. Multi-octave cellular cracks modulating persistence and peak height across a low-frequency noise mask.
+  3. Ridged fractal noise modulating persistence across a smooth ramp.
+  4. Fractal noise warping phase spatially through a 3-D noise slice driven by cellular heights.
+
+Row 2: Per-element weathered paving driven by xvg:param on xvg:fePaving.
+  1. Running-bond brickwork with eroded mortar joints and localised discolouration.
+  2. Lit weathered ashlar masonry modulating jointWidth, bevelWidth, elementHeight and heightVariation.
+  3. Lit hexagonal tiles eroding across a cellular weathering field.
+  4. Lit rotated herringbone paving sculpted along a continuous elevation mask.
+
+Each swatch is a 220 x 220 filter region in its own user space. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="500"
+  viewBox="0 0 980 500">
+  <defs>
+    <linearGradient id="horiz_ramp" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#000000"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+
+    <linearGradient id="diag_ramp" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#000000"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+
+    <filter id="cellular_jitter" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="11" cellSize="26" mode="f2-f1" colormap="cmap:mako">
+        <xvg:param target="jitter" in="SourceGraphic" min="0" max="1"/>
+      </xvg:feCellular>
+    </filter>
+
+    <filter id="cellular_persistence" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.015" numOctaves="2" seed="17" normalise="true"
+        xvg:outputMode="height" result="mask"/>
+      <xvg:feCellular seed="23" cellSize="36" mode="peaks" numOctaves="4" lacunarity="2" colormap="cmap:inferno">
+        <xvg:param target="persistence" in="mask" min="0.05" max="0.95"/>
+        <xvg:param target="heightMax" in="mask" min="0.5" max="1.6"/>
+      </xvg:feCellular>
+    </filter>
+
+    <filter id="fractal_persistence" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="ridged" baseFrequency="0.03" numOctaves="5" seed="5" normalise="true"
+        colormap="cmap:viridis">
+        <xvg:param target="persistence" in="SourceGraphic" min="0.05" max="0.9"/>
+      </xvg:feFractalNoise>
+    </filter>
+
+    <filter id="fractal_phase" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="31" cellSize="72" mode="f1" xvg:outputMode="height" result="warp"/>
+      <xvg:feFractalNoise type="billow" baseFrequency="0.035" numOctaves="3" seed="9" normalise="true"
+        colormap="cmap:plasma">
+        <xvg:param target="phase" in="warp" min="0" max="2.5"/>
+        <xvg:param target="persistence" in="warp" min="0.2" max="0.8"/>
+      </xvg:feFractalNoise>
+    </filter>
+
+    <filter id="paving_weathered_colour" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.014" numOctaves="3" seed="19" normalise="true"
+        xvg:outputMode="height" result="weather"/>
+      <xvg:fePaving seed="7" layout="running" elementSize="44 22" jointWidth="2" cornerRadius="1.5"
+        elementColor="#ad5943" jointColor="#cfc3b4">
+        <xvg:param target="jointWidth" in="weather" min="0.6%" max="3.2%"/>
+        <xvg:param target="hueVariation" in="weather" min="2" max="18"/>
+        <xvg:param target="lightVariation" in="weather" min="0.02" max="0.16"/>
+      </xvg:fePaving>
+    </filter>
+
+    <filter id="paving_weathered_relief" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.013" numOctaves="3" seed="41" normalise="true"
+        xvg:outputMode="height" result="weather"/>
+      <xvg:fePaving seed="41" layout="ashlar" elementSize="44 22" jointWidth="2" cornerRadius="1.5"
+        elementColor="#b79b6e" jointColor="#5b5145" result="albedo">
+        <xvg:param target="jointWidth" in="weather" min="0.8%" max="3.4%"/>
+        <xvg:param target="hueVariation" in="weather" min="2" max="16"/>
+        <xvg:param target="lightVariation" in="weather" min="0.03" max="0.15"/>
+      </xvg:fePaving>
+      <xvg:fePaving seed="41" layout="ashlar" mode="height" elementSize="44 22" jointWidth="2" cornerRadius="1.5"
+        bevelProfile="CircleOut" xvg:outputMode="height" result="height">
+        <xvg:param target="jointWidth" in="weather" min="0.8%" max="3.4%"/>
+        <xvg:param target="bevelWidth" in="weather" min="0.8%" max="3.5%"/>
+        <xvg:param target="elementHeight" in="weather" min="1.0" max="0.55"/>
+        <xvg:param target="heightVariation" in="weather" min="0.04" max="0.28"/>
+      </xvg:fePaving>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="11" diffuseConstant="1" specularConstant="0.14"
+        specularExponent="14" ambient="#383838">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="paving_hex_erosion" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="5" cellSize="90" mode="f1" xvg:outputMode="height" result="wear"/>
+      <xvg:fePaving seed="13" layout="hexagon" elementSize="32 37" origin="16 18.5" cornerRadius="2"
+        elementColor="#408477" jointColor="#c7ccc2" result="albedo">
+        <xvg:param target="jointWidth" in="wear" min="0.5%" max="4.5%"/>
+        <xvg:param target="lightVariation" in="wear" min="0.02" max="0.14"/>
+      </xvg:fePaving>
+      <xvg:fePaving seed="13" layout="hexagon" mode="height" elementSize="32 37" origin="16 18.5" cornerRadius="2"
+        bevelProfile="CircleOut" xvg:outputMode="height" result="height">
+        <xvg:param target="jointWidth" in="wear" min="0.5%" max="4.5%"/>
+        <xvg:param target="bevelWidth" in="wear" min="1%" max="4%"/>
+        <xvg:param target="elementHeight" in="wear" min="1.0" max="0.4"/>
+      </xvg:fePaving>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="10" diffuseConstant="1" specularConstant="0.28"
+        specularExponent="20" ambient="#383838">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="paving_herringbone_terrain" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="29" layout="herringbone" elementSize="36 18" angle="22" cornerRadius="1"
+        elementColor="#8f7258" jointColor="#4b433b" result="albedo">
+        <xvg:param target="jointWidth" in="SourceGraphic" min="0.6%" max="2.8%"/>
+        <xvg:param target="lightVariation" in="SourceGraphic" min="0.02" max="0.16"/>
+      </xvg:fePaving>
+      <xvg:fePaving seed="29" layout="herringbone" mode="height" elementSize="36 18" angle="22" cornerRadius="1"
+        bevelWidth="2.5" bevelProfile="CircleOut" xvg:outputMode="height" result="height">
+        <xvg:param target="jointWidth" in="SourceGraphic" min="0.6%" max="2.8%"/>
+        <xvg:param target="elementHeight" in="SourceGraphic" min="0.4" max="1.2"/>
+        <xvg:param target="jointHeight" in="SourceGraphic" min="0.0" max="0.25"/>
+      </xvg:fePaving>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="10" diffuseConstant="1" specularConstant="0.18"
+        specularExponent="18" ambient="#383838">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </xvg:feLighting>
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#808080"/>
+
+  <g transform="translate(20 20)"><rect width="220" height="220" fill="url(#horiz_ramp)" filter="url(#cellular_jitter)"/></g>
+  <g transform="translate(260 20)"><rect width="220" height="220" filter="url(#cellular_persistence)"/></g>
+  <g transform="translate(500 20)"><rect width="220" height="220" fill="url(#horiz_ramp)" filter="url(#fractal_persistence)"/></g>
+  <g transform="translate(740 20)"><rect width="220" height="220" filter="url(#fractal_phase)"/></g>
+
+  <g transform="translate(20 260)"><rect width="220" height="220" filter="url(#paving_weathered_colour)"/></g>
+  <g transform="translate(260 260)"><rect width="220" height="220" filter="url(#paving_weathered_relief)"/></g>
+  <g transform="translate(500 260)"><rect width="220" height="220" filter="url(#paving_hex_erosion)"/></g>
+  <g transform="translate(740 260)"><rect width="220" height="220" fill="url(#diag_ramp)" filter="url(#paving_herringbone_terrain)"/></g>
+</svg>

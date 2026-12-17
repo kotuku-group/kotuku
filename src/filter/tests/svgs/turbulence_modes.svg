@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="656" height="424" viewBox="0 0 656 424" font-family="sans-serif" font-size="14">
+  <title>Turbulence and phase</title>
+  <!--
+    Top row: the same 64 px SVG noise tile repeats three times across and twice down. Seams should be
+    visible only in the first panel. The third uses a periodic two-axis lattice with a warm colour ramp.
+    Bottom row: the two ridged height fields should light identically one phase period apart. Two SVG
+    noise heights packed into a signed vector bend both axes of the grid in the last panel.
+  -->
+  <defs>
+    <pattern id="mesh" width="24" height="16" patternUnits="userSpaceOnUse">
+      <rect width="24" height="16" fill="#174157"/>
+      <path d="M0 16V0H24" fill="none" stroke="#8be8d8" stroke-width="2"/>
+    </pattern>
+    <g id="grid">
+      <rect width="192" height="128" fill="url(#mesh)"/>
+      <path d="M0 64H192M96 0V128" stroke="#ffd16c" stroke-width="3"/>
+    </g>
+
+    <filter id="raw" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".06 .04" numOctaves="3" seed="8"
+        stitchTiles="noStitch" x="0" y="0" width="64" height="64" result="cell"/>
+      <feTile in="cell"/>
+    </filter>
+
+    <filter id="stitch" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".06 .04" numOctaves="3" seed="8"
+        stitchTiles="stitch" x="0" y="0" width="64" height="64" result="cell"/>
+      <feTile in="cell"/>
+    </filter>
+
+    <filter id="period" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="billow" baseFrequency=".0625 .03125" period="4 2" seed="12"
+        numOctaves="3" amplitude="1.6" colormap="cmap:rocket"/>
+    </filter>
+
+    <filter id="start" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="ridged" baseFrequency=".035" numOctaves="4" seed="19" angle="32"
+        normalise="true" phase="0" phasePeriod="4" outputMode="height" result="height"/>
+      <xvg:feGradientMap in="height" colormap="cmap:mako" result="rock"/>
+      <xvg:feLighting in="height" in2="rock" surfaceScale="6" diffuseConstant="0.95"
+        specularConstant="0.24" specularExponent="22" ambient="#283044">
+        <feDistantLight azimuth="225" elevation="42"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="loop" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="ridged" baseFrequency=".035" numOctaves="4" seed="19" angle="32"
+        normalise="true" phase="4" phasePeriod="4" outputMode="height" result="height"/>
+      <xvg:feGradientMap in="height" colormap="cmap:mako" result="rock"/>
+      <xvg:feLighting in="height" in2="rock" surfaceScale="6" diffuseConstant="0.95"
+        specularConstant="0.24" specularExponent="22" ambient="#283044">
+        <feDistantLight azimuth="225" elevation="42"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="displace" filterUnits="userSpaceOnUse" x="0" y="0" width="192" height="128"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".022" seed="4" xvg:outputMode="height" result="u"/>
+      <feTurbulence type="fractalNoise" baseFrequency=".022" seed="9" xvg:outputMode="height" result="v"/>
+      <xvg:feMath in="u" in2="v" operator="pack" outputMode="vector" result="pair"/>
+      <xvg:feMath in="pair" operator="subtract" valueB=".5" outputMode="vector" result="offset"/>
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="offset" scale="42" xvg:edgeMode="mirror"
+        xvg:resampleMethod="2"/>
+    </filter>
+  </defs>
+
+  <rect width="656" height="424" fill="#10192b"/>
+  <text x="24" y="42" fill="#e3eaf6" font-size="24" font-weight="bold">Turbulence and phase</text>
+  <text x="632" y="40" text-anchor="end" fill="#75dfcc">Stitching and repeat periods</text>
+
+  <g transform="translate(24 68)">
+    <rect width="192" height="128" fill="#243455"/>
+    <rect width="192" height="128" fill="#efad54" filter="url(#raw)"/>
+    <text y="152" fill="#e3eaf6">SVG · open tile</text>
+  </g>
+  <g transform="translate(232 68)">
+    <rect width="192" height="128" fill="#243455"/>
+    <rect width="192" height="128" fill="#efad54" filter="url(#stitch)"/>
+    <text y="152" fill="#e3eaf6">SVG · stitched tile</text>
+  </g>
+  <g transform="translate(440 68)">
+    <rect width="192" height="128" fill="#243455"/>
+    <rect width="192" height="128" fill="#efad54" filter="url(#period)"/>
+    <text y="152" fill="#e3eaf6">Billow · 4 × 2 cells</text>
+  </g>
+  <g transform="translate(24 248)">
+    <rect width="192" height="128" fill="#243455"/>
+    <rect width="192" height="128" fill="#efad54" filter="url(#start)"/>
+    <text y="152" fill="#e3eaf6">Ridged · phase 0</text>
+  </g>
+  <g transform="translate(232 248)">
+    <rect width="192" height="128" fill="#243455"/>
+    <rect width="192" height="128" fill="#efad54" filter="url(#loop)"/>
+    <text y="152" fill="#e3eaf6">Ridged · phase 4</text>
+  </g>
+  <g transform="translate(440 248)">
+    <rect width="192" height="128" fill="#243455"/>
+    <use href="#grid" filter="url(#displace)"/>
+    <text y="152" fill="#e3eaf6">Two seeds · vector map</text>
+  </g>
+</svg>
