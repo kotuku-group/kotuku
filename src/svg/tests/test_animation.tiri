@@ -1204,10 +1204,14 @@ end
    local reader <close> = seekDocument('<rect width="1" height="1">' ..
       '<animate attributeName="x" from="0" to="1" begin="1s; 3s" dur="2.5s"/></rect>')
    for attempt in {0 to 3} do assert(reader.duration is 5.5, 'Expected a restarted interval to end at 5.5') end
-   for step in values({ { 1, SEEK_END }, { 0.5, SEEK_RELATIVE } }) do
+   -- Include a fractional time that loses precision if added to the system clock and then subtracted again.
+   for step in values({ { 1, SEEK_END, 4.5 }, { 0.5, SEEK_RELATIVE, 2.75 }, { 0.1, SEEK_RELATIVE, 0.55 },
+      { 0, SEEK_CURRENT, 0.55 } }) do
       check quiet.acSeek(step[0], step[1])
       check reader.acSeek(step[0], step[1])
-      assert(quiet.position is reader.position, 'A Duration read must not affect subsequent Seek results')
+      assert(quiet.position is step[2] and reader.position is step[2],
+         string.format('Seek(%g, %d) expected %.17g, got %.17g before and %.17g after reading Duration',
+            step[0], step[1], step[2], quiet.position, reader.position))
    end
 end
 

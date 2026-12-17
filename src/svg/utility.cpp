@@ -1891,8 +1891,8 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    Self->DropShadows.clear();
    Self->ImageOutputs.clear();
    Self->TagInstances.clear();
-   Self->AnimEpoch = Self->LastAnimTime = Self->PausedTime = 0;
-   if (Self->PauseStart) Self->PauseStart = double(PreciseTime()) / 1000000.0;
+   Self->AnimEpoch = 0;
+   Self->AnimPosition = Self->LastAnimTime = 0;
    Self->AnimTimingDirty = true;
    Self->IDs.clear();
    Self->QueryParams.clear();
