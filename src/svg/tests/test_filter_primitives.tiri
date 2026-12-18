@@ -2799,6 +2799,32 @@ function heightRampSpread(Bitmap:obj!):<num, num, num>
    return hi - lo, mean, math.sqrt(math.max(0, sum_sq / 232 - mean * mean))
 end
 
+@Test global function ExternalImageHDRRoundTrip()
+   local name = f'svg_hdr_image_{processing.task().id}'
+   local source, path = f'temp:{name}.svg', f'temp:{name}_host.svg'
+   defer
+      mSys.DeleteFile(path)
+      mSys.DeleteFile(source)
+   end
+   io.writeAll(source, [[<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">
+      <rect width="16" height="16" fill="#804020"/></svg>]])
+   local effects = f'<feImage href="{name}.svg" preserveAspectRatio="none" xvg:outputMode="hdr"/>'
+   for i in {0 to 2} do
+      writeHeightRampSVG(path, effects)
+      local svg <close> = obj<SVG> { path=path }
+      local _, filter = check svg.scene.mtFindDef('f')
+      local fx = obj.find(filter.children('ImageFX')[0])
+      assert(fx.outputMode is FOM_HDR and filter.precision is VFP_SDR, 'Only the image requests HDR')
+      assert(fx.bitmap and (svg.flags has SVF_HDR), 'An SDR bitmap can produce a float result')
+      local count = 512 * 48 * 4
+      local pixels = array<float, count>
+      check filter.mtEvaluate(512, 48, nil, pixels)
+      assert(math.abs(pixels[0] - 0.2158605) < 1e-6 and pixels[3] is 1, 'Decode sRGB before interpolation')
+      assert(fx.xmlDef.find('xvg:outputMode="hdr"'), f'Preserve HDR in {fx.xmlDef}')
+      effects = f'<{fx.xmlDef}/>'
+   end
+end
+
 @Test function ExternalGreyscaleHeightKeepsShallowSlopesAfterResamplingAndTiling()
    local name = f'svg_height16_{processing.task().id}'
    local png_path, svg_path = f'temp:{name}.png', f'temp:{name}.svg'

@@ -354,6 +354,8 @@ glFixtures.push(
 glFixtures.push(
    { name='HDRToneMap', path='hdr_tonemap.svg', pageWidth=1100, pageHeight=790,
       pHash=array<byte> { 0,126,126,6,126,7,126,3, 0,254,118,11,118,3,246,11, 0,254,54,63,86,11,86,41 } },
+   { name='HDRPanoramaLighting', path='hdr_panorama_lighting.svg', pageWidth=696, pageHeight=332,
+      pHash=array<byte> { 104,73,150,182,60,105,77,150, 72,73,242,182,188,45,73,210, 72,73,242,182,188,45,105,82 } },
    { name='HDRBloomLighting', path='hdr_bloom_lighting.svg', pageWidth=1032, pageHeight=428,
       pHash=array<byte> { 46,47,214,214,41,41,82,208, 132,31,126,94,129,169,122,80, 128,151,126,126,129,129,110,198 } }
 )

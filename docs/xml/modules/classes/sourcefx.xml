@@ -142,7 +142,7 @@
     </constants>
 
     <constants lookup="FOM" comment="Output modes for filter effects.">
-      <const name="HDR">MathFX and ToneMapFX store straight, linear RGBA_F32 colour.</const>
+      <const name="HDR">ImageFX, MathFX and ToneMapFX store straight, linear RGBA_F32 colour.</const>
       <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
       <const name="IMAGE">Produce a colour image using the precision supported by the effect and filter.</const>
       <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>

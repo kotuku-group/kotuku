@@ -6,21 +6,22 @@
     <name>ImageFX</name>
     <type>class</type>
     <module>Filter</module>
-    <comment>Renders a bitmap image in the effect pipeline.</comment>
+    <comment>Renders a bitmap or SVG image in the effect pipeline.</comment>
     <version>1</version>
     <id>1208408a</id>
     <idstring>IMAGEFX</idstring>
     <category>Graphics</category>
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
-<p>The ImageFX class will render a source image into a given rectangle within the current user coordinate system.  The client has the option of providing a pre-allocated <class name="Bitmap">Bitmap</class> or the path to a <class name="Image">Image</class> file as the source.</p>
+<p>The ImageFX class will render a source image into a given rectangle within the current user coordinate system.  The client has the option of providing a pre-allocated <class name="Bitmap">Bitmap</class> or the path to an image file as the source.</p>
 <p>A pre-allocated bitmap is assigned to the <fl>Bitmap</fl> field, or it can be created as a child of the uninitialised ImageFX. The bitmap must be initialised before it is assigned, or before the ImageFX is initialised in the case of a child. The default <code>IMAGE</code> mode requires 32 bits per pixel with an alpha channel.  The ImageFX keeps the bitmap alive until it is replaced or the ImageFX is freed; an attempt to free it earlier is deferred.  Source images loaded from a <fl>Path</fl> are converted to the required format automatically.</p>
 <p>The source can be replaced at any time, including after initialisation.  Setting <fl>Path</fl> loads a new image file, and setting <fl>Bitmap</fl> binds a different bitmap.  A replacement that fails, for instance because the file cannot be read or the current <fl>ViewBox</fl> does not fit inside the new image, leaves the previous source active.  Use <method>Reload</method> to read the file at <fl>Path</fl> again after it has been modified on disk.</p>
 <p>Changes to the pixels of a bound bitmap are not detected automatically.  Call Refresh() on the ImageFX after editing the bitmap in place, so that buffered viewports that use the filter are redrawn.</p>
 <p>Set <fl>ViewBox</fl> to render a section of the bitmap, such as one cell of an image atlas.  The selected pixels are fitted to the primitive subregion according to <fl>AspectRatio</fl>, and resampling clamps to the edges of the section so that neighbouring pixels do not bleed into the result.</p>
-<p>Setting <fl>OutputMode</fl> to <code>HEIGHT</code> produces a floating-point map for effects such as <class name="TileFX">TileFX</class> and <class name="LightingFX">LightingFX</class>. A <code>BMF::GREYSCALE</code> bitmap supplies its full 16-bit samples, including when loaded from a 16-bit greyscale PNG. For other formats, <fl>HeightChannel</fl> selects the stored channel to read, with red as the default.  Heights are normalised to the range 0 to 1 and resampled without colour-space conversion.</p>
+<p>Setting <fl>OutputMode</fl> to <code>HEIGHT</code> produces a floating-point map for effects such as <class name="TileFX">TileFX</class> and <class name="LightingFX">LightingFX</class>. A <code>BMF::GREYSCALE</code> bitmap supplies its full 16-bit samples, including when loaded from a 16-bit greyscale PNG. For other formats, <fl>HeightChannel</fl> selects the stored channel to read, with red as the default.  Heights are normalised to the range 0 to 1 for bitmap sources.  HDR SVG sources supply linear samples directly, including values above 1.  Luminance uses the Rec. 709 coefficients.</p>
 <p>An SVG document loaded from <fl>Path</fl> is rendered at its native size by the <class name="SVG">SVG</class> class.  The path may carry document parameters as a query string, for example <code>weave.svg?seamless=1&amp;colour=%23315e56</code>.  Set <fl>SurfaceMap</fl> to use one of the document's surface maps, such as its unlit albedo or height field, in place of its final image.  This allows a procedural material to be lit by the filter that uses it.</p>
-<p>While the SVG parser builds a filter, ImageFX objects requesting the same static SVG path and query can share the parsed document and its intermediate filter results.  Each selected map has a separate bitmap, crop and sampling settings.  The parser releases the document after its last use.  Animated documents and filters with feedback are loaded afresh, as are subsequent <method>Reload</method> calls and changes to <fl>Path</fl> or <fl>SurfaceMap</fl>.</p>
+<p>When the selected SVG output contains HDR colour, ImageFX retains straight linear floating-point samples. An HDR <class name="VectorFilter">VectorFilter</class> receives the full range.  An SDR filter receives clamped sRGB unless <fl>OutputMode</fl> is <code>HDR</code>, which preserves the full range for an individual input such as a <class name="LightingFX" field="MatcapEffect">LightingFX.MatcapEffect</class> environment. The HDR source may occupy up to 256 MiB at 16 bytes per pixel.  An SVG that ends in an ordinary tone map uses the same bitmap storage as other SDR images.</p>
+<p>While the SVG parser builds a filter, ImageFX objects requesting the same static SVG path and query can share the parsed document and its intermediate filter results.  Each selected map has separate pixels, crop and sampling settings.  The parser releases the document after its last use.  Animated documents and filters with feedback are loaded afresh, as are subsequent <method>Reload</method> calls and changes to <fl>Path</fl> or <fl>SurfaceMap</fl>.</p>
 <p>Technically the ImageFX object is represented by a new viewport, the bounds of which are defined by attributes <code>X</code>, <code>Y</code>, <code>Width</code> and <code>Height</code>.  The placement and scaling of the referenced image is controlled by the <fl>AspectRatio</fl> field.</p></description>
     <source>
       <file path="classes/">filter_image.cpp</file>
@@ -30,7 +31,7 @@
   <actions>
     <action>
       <name>Draw</name>
-      <comment>Render the effect to the target bitmap.</comment>
+      <comment>Render the effect to the target surface.</comment>
       <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
       <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
       <input>
@@ -86,7 +87,7 @@
       <access read="R" write="S">Read/Set</access>
       <type>OBJECTPTR</type>
       <description>
-<p>Reading the Bitmap field returns the <class name="Bitmap">Bitmap</class> that is being used as the image source.  If an image has been loaded from <fl>Path</fl>, the Bitmap refers to the content of that image.</p>
+<p>Reading the Bitmap field returns the <class name="Bitmap">Bitmap</class> that is being used as the image source.  If an image has been loaded from <fl>Path</fl>, the Bitmap refers to the content of that image.  An HDR SVG source returns <code>NULL</code> because ImageFX keeps only its floating-point pixels.</p>
 <p>Writing to the Bitmap field replaces the current source with a client-supplied <class name="Bitmap">Bitmap</class>.  The field can be set before or after initialisation, and buffered viewports that use the filter are redrawn on their next draw.  Any image previously loaded from <fl>Path</fl> is released, and <fl>Path</fl> reads as empty from then on.</p>
 <p>The ImageFX pins the bitmap so that it remains valid while it is the source.  An attempt to free the bitmap in the meantime is deferred until it is replaced or the ImageFX is freed.  The ImageFX does not detect changes to the bitmap's pixels; call Refresh() after editing them.</p>
       </description>
@@ -105,11 +106,11 @@
 
     <field>
       <name>OutputMode</name>
-      <comment>Selects image or floating-point height output.</comment>
+      <comment>Selects image, HDR colour or height output.</comment>
       <access read="R" write="I">Read/Init</access>
       <type lookup="FOM">FOM</type>
       <description>
-<p>The default <code>IMAGE</code> mode renders the source as colour.  The <code>HEIGHT</code> mode produces a floating-point map from the channel selected by <fl>HeightChannel</fl>, for consumption by effects such as <class name="LightingFX">LightingFX</class>.  The mode can only be set before initialisation.  If an image has already been loaded from <fl>Path</fl>, it is loaded again in the format that the new mode requires.</p>
+<p>Set this field before initialisation.  The default <code>IMAGE</code> mode follows the filter precision for HDR SVG sources. <code>HDR</code> always produces linear floating-point colour, decoding bitmap samples as needed.  It requires scene compliance <code>NONE</code>.  <code>HEIGHT</code> reads the channel selected by <fl>HeightChannel</fl>.</p>
 <types lookup="FOM"/>
       </description>
     </field>
@@ -187,7 +188,7 @@
     </constants>
 
     <constants lookup="FOM" comment="Output modes for filter effects.">
-      <const name="HDR">MathFX and ToneMapFX store straight, linear RGBA_F32 colour.</const>
+      <const name="HDR">ImageFX, MathFX and ToneMapFX store straight, linear RGBA_F32 colour.</const>
       <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
       <const name="IMAGE">Produce a colour image using the precision supported by the effect and filter.</const>
       <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>

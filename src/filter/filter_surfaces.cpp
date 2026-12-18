@@ -195,28 +195,29 @@ ERR filter_surface_size(int Width, int Height, size_t PixelBytes, size_t &Bytes,
 // Acquires the output surface for a float effect and describes its layout.  The caller initialises the pixels
 // before drawing effects that require a cleared target or when skipping an empty primitive subregion.
 
-ERR acquire_float_target(extVectorFilter *Filter, filter_step &Step)
+ERR acquire_float_target(extVectorFilter *Filter, filter_surface_format Format, filter_surface *&Surface,
+   filter_surface_view &Result)
 {
-   if (not is_float_format(Step.Format)) return ERR::NoSupport;
+   if (not is_float_format(Format)) return ERR::NoSupport;
    const auto &render = *Filter->Render;
    const auto clip = render.scratch_clip();
    size_t bytes;
    int stride;
 
-   const size_t pixel_bytes = filter_pixel_bytes(Step.Format);
+   const size_t pixel_bytes = filter_pixel_bytes(Format);
    if (auto error = filter_surface_size(clip.width(), clip.height(), pixel_bytes, bytes, stride); error != ERR::Okay) {
       return error;
    }
 
-   if (auto error = acquire_filter_surface(Filter, bytes, Step.Surface, filter_surface_storage::NUMERICAL);
+   if (auto error = acquire_filter_surface(Filter, bytes, Surface, filter_surface_storage::NUMERICAL);
        error != ERR::Okay) return error;
 
-   Step.Result = {
-      .Data = Step.Surface->Data.get(),
+   Result = {
+      .Data = Surface->Data.get(),
       .Width = clip.right, .Height = clip.bottom, .Stride = stride,
       .OriginX = render.VectorClip.left, .OriginY = render.VectorClip.top,
-      .Encoding = is_colour_format(Step.Format) ? CS::LINEAR_RGB : CS::SRGB,
-      .Valid = clip, .Format = Step.Format, .Scale = render.Scale
+      .Encoding = is_colour_format(Format) ? CS::LINEAR_RGB : CS::SRGB,
+      .Valid = clip, .Format = Format, .Scale = render.Scale
    };
 
    return ERR::Okay;

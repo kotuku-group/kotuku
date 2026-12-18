@@ -350,14 +350,17 @@ static ERR SVG_ParseSymbol(extSVG *Self, struct svg::ParseSymbol *Args)
 // Render() and SaveImage() use a private copy of the document instead, parsed from the same source with the same
 // parameters and colour.  Documents that were only supplied through DataFeed() cannot be copied.
 
-static ERR create_private_copy(extSVG *Self, extSVG **Result)
+static ERR create_private_copy(extSVG *Self, extSVG **Result, SVGM Mode = SVGM::NIL)
 {
    kt::Log log(__FUNCTION__);
 
    if ((Self->Path.empty()) and (Self->Statement.empty())) return log.warning(ERR::NoSupport);
 
-   if (Self->OutputMode != SVGM::FINAL) {
-      if (auto error = update_surface_maps(Self); error != ERR::Okay) return error;
+   if (Mode IS SVGM::NIL) {
+      if (Self->Scene and (Self->OutputMode != SVGM::FINAL)) {
+         if (auto error = update_surface_maps(Self); error != ERR::Okay) return error;
+      }
+      Mode = Self->OutputMode;
    }
 
    extSVG *copy;
@@ -367,15 +370,15 @@ static ERR create_private_copy(extSVG *Self, extSVG **Result)
    copy->Statement = Self->Statement;
    copy->Colour    = Self->Colour;
    copy->Params    = Self->Params;
-   copy->Flags     = Self->Flags & ~(SVF::AUTOSCALE|SVF::ENFORCE_TRACKING|SVF::STATIC);
+   copy->Flags     = Self->Flags & ~(SVF::AUTOSCALE|SVF::ENFORCE_TRACKING|SVF::STATIC|SVF::HDR);
 
    if (InitObject(copy) != ERR::Okay) {
       FreeResource(copy);
       return log.warning(ERR::Init);
    }
 
-   if (Self->OutputMode != SVGM::FINAL) {
-      if (auto error = copy->setOutputMode(Self->OutputMode); error != ERR::Okay) {
+   if (Mode != SVGM::FINAL) {
+      if (auto error = copy->setOutputMode(Mode); error != ERR::Okay) {
          FreeResource(copy);
          return error;
       }
@@ -417,12 +420,19 @@ static void document_size(extSVG *Self, double &Width, double &Height)
 }
 
 //********************************************************************************************************************
-// Draws a document that owns its scene into the (X, Y, Width, Height) area of Bitmap.  The scene's bitmap and page
-// size, the root viewport's size and the bitmap's clip region are restored before returning.
+// Bitmap and float draws share the same document, viewport transform and temporary page dimensions.
 
-static ERR render_document(extSVG *Self, objBitmap *Bitmap, int X, int Y, int Width, int Height)
+static ERR render_document(extSVG *Self, objBitmap *Bitmap, int X, int Y, int Width, int Height,
+   hdr_target *HDR = nullptr)
 {
    kt::Log log(__FUNCTION__);
+
+   extSVG *copy = nullptr;
+   if (is_targeted(Self)) {
+      if (auto error = create_private_copy(Self, &copy); error != ERR::Okay) return error;
+      Self = copy;
+   }
+   auto release = kt::Defer([&]() { if (copy) FreeResource(copy); });
 
    auto scene = Self->Scene;
    auto view  = Self->Viewport;
@@ -432,10 +442,13 @@ static ERR render_document(extSVG *Self, objBitmap *Bitmap, int X, int Y, int Wi
       if (auto error = update_surface_maps(Self); error != ERR::Okay) return error;
    }
 
-   auto clip = Bitmap->Clip;
-   ClipRectangle area = { std::max(clip.Left, X), std::max(clip.Top, Y),
-      std::min(clip.Right, X + Width), std::min(clip.Bottom, Y + Height) };
-   if ((area.Right <= area.Left) or (area.Bottom <= area.Top)) return ERR::Okay;
+   ClipRectangle clip, area;
+   if (Bitmap) {
+      clip = Bitmap->Clip;
+      area = { std::max(clip.Left, X), std::max(clip.Top, Y),
+         std::min(clip.Right, X + Width), std::min(clip.Bottom, Y + Height) };
+      if ((area.Right <= area.Left) or (area.Bottom <= area.Top)) return ERR::Okay;
+   }
 
    double doc_width, doc_height;
    document_size(Self, doc_width, doc_height);
@@ -468,22 +481,35 @@ static ERR render_document(extSVG *Self, objBitmap *Bitmap, int X, int Y, int Wi
    vec::Translate(matrix, X + ((Width - (doc_width * scale)) * 0.5), Y + ((Height - (doc_height * scale)) * 0.5));
    vec::FlushMatrix(matrix);
 
-   scene->setBitmap(Bitmap);
-   scene->setPageWidth(Bitmap->Width);
-   scene->setPageHeight(Bitmap->Height);
-   Bitmap->Clip = area;
+   auto restore = kt::Defer([&]() {
+      scene->PageWidth  = saved_page_width; // Direct assignment because the setters do not accept zero
+      scene->PageHeight = saved_page_height;
+      view->freeMatrix(matrix);
+      view->setWidth(saved_width);
+      view->setHeight(saved_height);
+      acRefresh(view);
+   });
 
-   auto error = Action(AC::Draw, scene, nullptr);
+   if (Bitmap) {
+      if (auto error = scene->setBitmap(Bitmap); error != ERR::Okay) return error;
+      Bitmap->Clip = area;
+   }
+   scene->setPageWidth(Bitmap ? Bitmap->Width : Width);
+   scene->setPageHeight(Bitmap ? Bitmap->Height : Height);
+   if (HDR) return draw_svg_scene_hdr(scene, *HDR);
 
+   auto error = acDraw(scene);
    Bitmap->Clip = clip;
    scene->setBitmap(saved_bitmap);
-   scene->PageWidth  = saved_page_width; // Direct assignment because the setters do not accept zero
-   scene->PageHeight = saved_page_height;
-   view->freeMatrix(matrix);
-   view->setWidth(saved_width);
-   view->setHeight(saved_height);
-   acRefresh(view);
    return error;
+}
+
+//********************************************************************************************************************
+
+static ERR svg_render_hdr(objSVG *Document, hdr_target &Target, int Width, int Height)
+{
+   if ((Width < 1) or (Height < 1)) return ERR::Args;
+   return render_document((extSVG *)Document, nullptr, 0, 0, Width, Height, &Target);
 }
 
 /*********************************************************************************************************************
@@ -537,14 +563,6 @@ static ERR SVG_Render(extSVG *Self, struct svg::Render *Args)
 
    if ((not Args) or (not Args->Bitmap)) return log.warning(ERR::NullArgs);
    if ((Args->Width < 1) or (Args->Height < 1)) return log.warning(ERR::Args);
-
-   if (is_targeted(Self)) {
-      extSVG *copy;
-      if (auto error = create_private_copy(Self, &copy); error != ERR::Okay) return error;
-      auto error = render_document(copy, Args->Bitmap, Args->X, Args->Y, Args->Width, Args->Height);
-      FreeResource(copy);
-      return error;
-   }
 
    return render_document(Self, Args->Bitmap, Args->X, Args->Y, Args->Width, Args->Height);
 }
@@ -876,13 +894,26 @@ Lookup: SVF
 `STATIC` is a read-only status bit, set when the document has no animations or feedback filters so that every render
 produces the same image.  It is re-evaluated whenever the document is parsed or a symbol is instantiated.  Clients
 such as @ImageFX use it to decide whether a document can be cached and rendered more than once, e.g. to extract
-several surface maps.  Writing #Flags preserves the current state of this bit.
+several surface maps.
+
+Reading #Flags refreshes `HDR` from the visible filter outputs for the current #OutputMode.  For nested filters,
+the outer filter determines the output precision.  A filter that tone maps its final image to 8-bit colour can
+still supply an HDR diffuse map.  Writing #Flags preserves both status bits.
 
 *********************************************************************************************************************/
 
+static ERR GET_Flags(extSVG *Self, SVF *Value)
+{
+   scan_surface_filters(Self);
+   update_hdr_flag(Self);
+   *Value = Self->Flags;
+   return ERR::Okay;
+}
+
 static ERR SET_Flags(extSVG *Self, SVF Value)
 {
-   Self->Flags = (Value & ~SVF::STATIC) | (Self->Flags & SVF::STATIC);
+   constexpr auto status = SVF::STATIC|SVF::HDR;
+   Self->Flags = (Value & ~status) | (Self->Flags & status);
    return ERR::Okay;
 }
 
@@ -999,6 +1030,17 @@ static ERR GET_OutputMode(extSVG *Self, SVGM *Value)
 static ERR SET_OutputMode(extSVG *Self, SVGM Value)
 {
    if (not std::has_single_bit(uint32_t(Value))) return ERR::NoSupport;
+
+   // After a target is freed, only a private copy can tell us the format of a different map.
+   if ((not Self->Scene) and (Value != Self->OutputMode)) {
+      if ((Self->AvailableMaps & Value) IS SVGM::NIL) return ERR::NoSupport;
+      extSVG *copy;
+      if (auto error = create_private_copy(Self, &copy, Value); error != ERR::Okay) return error;
+      Self->Flags = (Self->Flags & ~SVF::HDR) | (copy->Flags & SVF::HDR);
+      Self->OutputMode = Value;
+      FreeResource(copy);
+      return ERR::Okay;
+   }
    return update_surface_maps(Self, Value);
 }
 
@@ -1225,7 +1267,7 @@ static const FieldArray clSVGFields[] = {
    { "Viewport",  FDF_OBJECT|FDF_R },
    { "Scene",     FDF_OBJECT|FDF_R },
    { "Frame",     FDF_INT|FDF_RW, nullptr, nullptr },
-   { "Flags",     FDF_INTFLAGS|FDF_RW, nullptr, SET_Flags, &clSVGFlags },
+   { "Flags",     FDF_INTFLAGS|FDF_RW, GET_Flags, SET_Flags, &clSVGFlags },
    { "FrameRate", FDF_INT|FDF_RW, nullptr, SET_FrameRate },
    // Virtual Fields
    { "AvailableMaps", FDF_VIRTUAL|FDF_INTFLAGS|FDF_R, GET_AvailableMaps, nullptr, &clSVGSVGM },

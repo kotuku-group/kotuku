@@ -100,7 +100,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "HEIGHT|SCALAR: Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.",
     "NATIVE: BlurFX preserves its input format, including scalar and vector floats.",
     "VECTOR: Produce a two-component VECTOR_F32 floating-point surface.",
-    "HDR: MathFX and ToneMapFX store straight, linear RGBA_F32 colour.")
+    "HDR: ImageFX, MathFX and ToneMapFX store straight, linear RGBA_F32 colour.")
 
   enums("TMO", { type="int", start=0, comment="Tone mapping operators for ToneMapFX." },
     "CLAMP: Clip each linear channel to the range 0 to 1.",

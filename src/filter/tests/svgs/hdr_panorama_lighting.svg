@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="696" height="332" viewBox="0 0 696 332">
+  <title>Panorama reflections from an external HDR SVG</title>
+  <!-- Both spheres reflect the same panorama.  Only the right sphere retains the blue strip and warm
+       window above the bloom threshold, with a separate small glint from the distant light. -->
+  <defs>
+    <radialGradient id="height" easing="circleIn">
+      <stop stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <circle id="dome" cx="164" cy="130" r="105" fill="url(#height)"/>
+    <filter id="sdr" xvg:precision="sdr" filterUnits="userSpaceOnUse" x="0" y="0" width="328" height="260">
+      <feImage href="hdr_panorama.svg" preserveAspectRatio="none" result="env"/>
+      <feImage href="#dome" xvg:outputMode="height" result="bump"/>
+      <xvg:feLighting in="bump" in2="SourceGraphic" surfaceScale="105" matcap="#env"
+        matcapProjection="equirectangular" diffuseConstant=".2" specularConstant="3"
+        specularExponent="90" features="none" result="light">
+        <feDistantLight azimuth="225" elevation="32" xvg:intensity="3"/>
+      </xvg:feLighting>
+      <feComposite in="light" in2="SourceAlpha" operator="in" result="lit"/>
+      <xvg:feMath in="lit" operator="subtract" valueB="1" outputMode="image" result="delta"/>
+      <xvg:feMath in="delta" operator="max" valueB="0" outputMode="image" result="bright"/>
+      <feGaussianBlur in="bright" stdDeviation="10" result="halo"/>
+      <feBlend in="halo" in2="lit" xvg:mode="plus" result="sum"/>
+      <xvg:feToneMap in="sum" operator="aces" exposure="-2"/>
+    </filter>
+    <filter id="hdr" xvg:precision="hdr" filterUnits="userSpaceOnUse" x="0" y="0" width="328" height="260">
+      <feImage href="hdr_panorama.svg" preserveAspectRatio="none" result="env"/>
+      <feImage href="#dome" xvg:outputMode="height" result="bump"/>
+      <xvg:feLighting in="bump" in2="SourceGraphic" surfaceScale="105" matcap="#env"
+        matcapProjection="equirectangular" diffuseConstant=".2" specularConstant="3"
+        specularExponent="90" features="none" result="light">
+        <feDistantLight azimuth="225" elevation="32" xvg:intensity="3"/>
+      </xvg:feLighting>
+      <feComposite in="light" in2="SourceAlpha" operator="in" result="lit"/>
+      <xvg:feMath in="lit" operator="subtract" valueB="1" outputMode="image" result="delta"/>
+      <xvg:feMath in="delta" operator="max" valueB="0" outputMode="image" result="bright"/>
+      <feGaussianBlur in="bright" stdDeviation="10" result="halo"/>
+      <feBlend in="halo" in2="lit" xvg:mode="plus" result="sum"/>
+      <xvg:feToneMap in="sum" operator="aces" exposure="-2"/>
+    </filter>
+  </defs>
+  <rect width="696" height="332" fill="#101825"/>
+  <g font-family="sans-serif" font-size="16" fill="#dae6fa" text-anchor="middle">
+    <g transform="translate(14 10)">
+      <circle cx="164" cy="130" r="104" fill="#5785b2" filter="url(#sdr)"/>
+      <text x="164" y="288">SDR  /  Clamped reflections</text>
+    </g>
+    <g transform="translate(354 10)">
+      <circle cx="164" cy="130" r="104" fill="#5785b2" filter="url(#hdr)"/>
+      <text x="164" y="288">HDR  /  Reflections and bloom</text>
+    </g>
+  </g>
+</svg>

@@ -57,6 +57,7 @@ endif ()
 
 target_sources (${MOD} PRIVATE
    "${CMAKE_CURRENT_SOURCE_DIR}/${MOD}.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/svg_render.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/katana-parser/src/foundation.c"
    "${CMAKE_CURRENT_SOURCE_DIR}/katana-parser/src/katana.lex.c"
    "${CMAKE_CURRENT_SOURCE_DIR}/katana-parser/src/katana.tab.c"
@@ -65,6 +66,7 @@ target_sources (${MOD} PRIVATE
    "${CMAKE_CURRENT_SOURCE_DIR}/katana-parser/src/tokenizer.c")
 
 target_include_directories (${MOD} PRIVATE
+   "${PROJECT_SOURCE_DIR}/src/vector/agg/include"
    "${CMAKE_CURRENT_SOURCE_DIR}/katana-parser/src")
 
 target_link_libraries (${MOD} PUBLIC linear_rgb)

@@ -6069,7 +6069,10 @@ ERR svgState::configure_filter_image(const XTag &Tag, image_output &Output, std:
 
          default: {
             const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
-            if ((local IS "outputMode") and iequals("height", val)) fx->setOutputMode(FOM::HEIGHT);
+            if (local IS "outputMode") {
+               if (iequals("height", val)) fx->setOutputMode(FOM::HEIGHT);
+               else if (iequals("hdr", val)) fx->setOutputMode(FOM::HDR);
+            }
             else if (local IS "heightChannel") {
                if (const auto channel = read_map_channel(val); channel) fx->setHeightChannel(*channel);
                else log.warning("Invalid heightChannel '%s' on %s.", val.c_str(), Tag.name());
@@ -6701,8 +6704,8 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
          if (not Self->Cloning) {
             const auto added = Self->Scene->addDef(id, filter);
-            if ((added IS ERR::Okay) and (maps or combined)) {
-               Self->SurfaceFilters.emplace(filter->UID, extSVG::SurfaceFilter { maps != nullptr });
+            if (added IS ERR::Okay) {
+               Self->SurfaceFilters.emplace(filter->UID, extSVG::SurfaceFilter { maps != nullptr, combined });
             }
          }
 

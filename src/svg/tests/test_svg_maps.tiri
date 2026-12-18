@@ -125,6 +125,58 @@ end
    assert(svg.outputMode is SVGM_FINAL, 'A rejected selection must leave the mode unchanged')
 end
 
+@Test function HDRFilterOutput()
+   local open = '<filter id="f" xvg:precision="hdr"><feFlood/>'
+   local shape = '<rect width="16" height="16" filter="url(#f)"/>'
+   local plain <close> = obj<SVG> { statement=document(FINAL), flags=SVF_HDR }
+   assert(not (plain.flags has SVF_HDR), 'A client cannot mark SDR artwork as HDR')
+   local bright <close> = obj<SVG> { statement=ROOT .. open .. '</filter>' .. shape .. '</svg>' }
+   bright.flags = SVF_ALPHA
+   assert((bright.flags & (SVF_STATIC | SVF_HDR)) is (SVF_STATIC | SVF_HDR), 'Preserve both read-only flags')
+   local mapped <close> = obj<SVG> { statement=ROOT .. open .. '<xvg:feToneMap/></filter>' .. shape .. '</svg>' }
+   assert(not (mapped.flags has SVF_HDR), 'The default tone map produces a byte image')
+   local legacy <close> = obj<SVG> { statement=ROOT .. open .. '<feTurbulence/></filter>' .. shape .. '</svg>' }
+   assert(not (legacy.flags has SVF_HDR), 'A byte-only final primitive limits the output precision')
+   local explicit <close> = obj<SVG> { statement=document('<feFlood/><xvg:feToneMap outputMode="hdr"/>') }
+   assert(explicit.flags has SVF_HDR, 'An explicit HDR result overrides the default filter precision')
+   local symbol <close> = obj<SVG> { statement=ROOT .. open .. '</filter><g display="none">' .. shape ..
+      '</g><symbol id="tile">' .. shape .. '</symbol></svg>' }
+   assert(not (symbol.flags has SVF_HDR), 'Ignore hidden subtrees and unused symbols')
+   check symbol.mtParseSymbol('tile', symbol.viewport)
+   assert(symbol.flags has SVF_HDR, 'Instantiating a symbol activates its HDR filter')
+end
+
+@Test function HDRMapSelection()
+   local markup = ROOT .. '<filter id="f" xvg:precision="hdr">' .. MAPS .. INPUTS ..
+      '<xvg:feToneMap/></filter><rect width="16" height="16" filter="url(#f)"/></svg>'
+   local svg <close> = obj<SVG> { statement=markup }
+   assert(not (svg.flags has SVF_HDR), 'The final image is tone mapped')
+   svg.outputMode = SVGM_DIFFUSE
+   assert(svg.flags has SVF_HDR, 'Diffuse exports the native float producer')
+   try
+      svg.outputMode = SVGM_METALLIC
+      raise 'A missing map must be rejected'
+   except e when ERR_NoSupport
+   end
+   assert(svg.flags has SVF_HDR, 'A rejected selection must preserve the previous format')
+   for mode in values(array<int> { SVGM_BUMP, SVGM_NORMAL, SVGM_FINAL }) do
+      svg.outputMode = mode
+      assert(not (svg.flags has SVF_HDR), f'Mode {mode} must not expose intermediate HDR colour')
+      svg.outputMode = SVGM_DIFFUSE
+      assert(svg.flags has SVF_HDR, 'Restore HDR on reselection')
+   end
+   check svg.acDataFeed(nil, DATA_XML, ROOT .. '<circle r="1"/></svg>')
+   assert(not (svg.flags has SVF_HDR), 'DataFeed restores the tone-mapped final image')
+
+   local scene <close> = obj<VectorScene> { pageWidth=16, pageHeight=16, compliance=VSC_NONE }
+   local targeted <close> = obj<SVG> { target=scene, statement=markup }
+   scene.free()
+   targeted.outputMode = SVGM_DIFFUSE
+   assert(targeted.flags has SVF_HDR, 'Use the private document after the target is freed')
+   targeted.outputMode = SVGM_BUMP
+   assert(not (targeted.flags has SVF_HDR), 'The private bump map remains SDR')
+end
+
 @Test function ExplicitMapsAndLiveScene()
    local svg <close> = obj<SVG> { statement=document(MAPS .. INPUTS .. FINAL) }
    local _, filter = check svg.scene.mtFindDef('f')
@@ -160,7 +212,7 @@ end
 
 @Test function LightingDiscovery()
    local lit = INPUTS .. LIGHT .. FINAL
-   local svg <close> = obj<SVG> { statement=ROOT .. surface('f', lit) ..
+   local svg <close> = obj<SVG> { statement=ROOT .. surface('ordinary', FINAL) .. surface('f', lit) ..
       surface('unused', MAPS .. INPUTS, true) .. '</svg>' }
    checkExports(svg)
    local sheet <close> = obj<SVG> { statement=ROOT .. surface('a', lit) .. surface('b', lit) .. '</svg>' }
@@ -471,6 +523,67 @@ end
 
 function host(Image:str):str
    return document(f'<feImage {Image} x="0" y="0" width="16" height="16" preserveAspectRatio="none"/>')
+end
+
+@Test function HDRVisibleOutput()
+   local lamp = [[<filter id="lamp" xvg:precision="hdr"><feFlood flood-color="rgb(400% 0% 0%)"/></filter>]]
+   local tone = [[<filter id="tone" xvg:precision="hdr"><xvg:feToneMap in="SourceGraphic"/></filter>]]
+   local shape = '<rect width="16" height="16" filter="url(#lamp)"/>'
+   local scene <close> = obj<VectorScene> { pageWidth=16, pageHeight=16, compliance=VSC_NONE }
+   local filter = scene.new('VectorFilter', {})
+   for index, body in array<str> {
+      '<rect visibility="hidden" width="16" height="16" filter="url(#lamp)"/>',
+      '<g visibility="hidden">' .. shape .. '</g>',
+      '<g opacity="0">' .. shape .. '</g>',
+      '<g filter="url(#tone)">' .. shape .. '</g>'
+   } do
+      local markup = ROOT .. lamp .. tone .. body .. '</svg>'
+      local svg <close> = obj<SVG> { statement=markup }
+      assert(not (svg.flags has SVF_HDR), f'No visible HDR output from {body}')
+      local path = f'temp:svg_hdr_output_{processing.task().id}_{index}.svg'
+      writeFile(path, markup)
+      local image = filter.new('ImageFX', { path=path })
+      assert(image.bitmap, f'Use bitmap storage for {body}')
+   end
+   local visible = '<g visibility="hidden"><rect visibility="visible" width="16" height="16" filter="url(#lamp)"/></g>'
+   local svg <close> = obj<SVG> { statement=ROOT .. lamp .. tone .. visible ..
+      '<g filter="url(#tone)">' .. shape .. '</g></svg>' }
+   assert(svg.flags has SVF_HDR, 'A visible use of the same lamp still contributes HDR')
+end
+
+@Test function HDRLivePrecision()
+   local svg <close> = obj<SVG> { statement=document(FINAL) }
+   local _, filter = check svg.scene.mtFindDef('f')
+   filter.precision = VFP_HDR
+   assert(svg.flags has SVF_HDR, 'Reading Flags must see the new HDR precision immediately')
+   filter.precision = VFP_SDR
+   assert(not (svg.flags has SVF_HDR), 'Reading Flags must see the return to SDR')
+
+   local mapped <close> = obj<SVG> { statement=document(MAPS .. INPUTS .. '<xvg:feToneMap in="paint"/>') }
+   local _, live = check mapped.scene.mtFindDef('f')
+   live.precision = VFP_HDR
+   mapped.outputMode = SVGM_DIFFUSE
+   assert(mapped.flags has SVF_HDR, 'The diffuse map exposes the HDR flood')
+   live.outputMode = VFM_FINAL
+   assert(not (mapped.flags has SVF_HDR) and live.outputMode is VFM_FINAL,
+      'Reading Flags must respect the live filter selection without changing it')
+end
+
+@Test function HDRGroupOpacity()
+   local path = f'temp:svg_hdr_group_{processing.task().id}.svg'
+   writeFile(path, ROOT .. [[<filter id="lamp" xvg:precision="hdr"><feFlood flood-color="rgb(400% 0% 0%)"/></filter>
+      <g opacity="0.5">
+         <rect width="16" height="16" fill="blue"/>
+         <rect width="16" height="16" filter="url(#lamp)"/>
+      </g></svg>]])
+   local scene <close> = obj<VectorScene> { pageWidth=16, pageHeight=16, compliance=VSC_NONE }
+   local filter = scene.new('VectorFilter', { precision=VFP_HDR, units=VUNIT_USERSPACE, x=0, y=0, width=16, height=16 })
+   filter.new('ImageFX', { path=path })
+   local pixels = array<float, 1024>
+   check filter.mtEvaluate(16, 16, nil, pixels)
+   local p = (8 * 16 + 8) * 4
+   assert(pixels[p] is 4 and pixels[p+2] is 0 and pixels[p+3] is 0.5,
+      f'Apply opacity after compositing both children, got red={pixels[p]} blue={pixels[p+2]} alpha={pixels[p+3]}')
 end
 
 function writeMaterial()
@@ -804,6 +917,40 @@ function transparentHost(SVG:obj)
    bitmap.mtDrawRectangle(0, 0, 16, 16, 0, BAF_FILL)
    check SVG.mtRender(bitmap, 0, 0, 16, 16)
    assert(mGfx.ReadRGBPixel(bitmap, 8, 8).alpha is 0, 'Expected transparent output')
+end
+
+@Test function SharedHDRImageMaps()
+   local source = ROOT .. '<filter id="lamp" xvg:precision="hdr" x="0" y="0" width="100%" height="100%">' ..
+      MAPS .. '<feFlood flood-color="rgb(400% 50% 0%)" result="paint"/>' ..
+      '<feFlood flood-color="white" flood-opacity="0.4" result="height"/><xvg:feToneMap in="paint"/>' ..
+      '</filter><rect width="16" height="16" filter="url(#lamp)"/></svg>'
+   writeFile('temp:svg_maps_lamp.svg', source)
+   local svg <close> = materialHost([[<feImage href="svg_maps_lamp.svg" xvg:map="diffuse" result="colour">
+      <xvg:outputMap bump="height"/></feImage><xvg:maps diffuse="colour" bump="height"/>]])
+   local copy <close> = roundTripHost(svg)
+   for item in values({svg, copy}) do
+      local _, filter = check item.scene.mtFindDef('f')
+      filter.precision = VFP_HDR
+      local images = filter.children('ImageFX')
+      assert(#images is 2, 'Both outputs must survive export')
+      local colour, bump = obj.find(images[0]), obj.find(images[1])
+      if colour.surfaceMap is VFM_BUMP then colour, bump = bump, colour end
+      assert(not colour.bitmap and bump.bitmap, 'Shared document outputs must use independent storage')
+      assert(not colour.xmlDef.find('diffuse none'), 'Float storage must count as a loaded map')
+      filter.outputMode = VFM_DIFFUSE
+      local pixels = array<float, 1024>
+      check filter.mtEvaluate(16, 16, nil, pixels)
+      assert(pixels[0] is 4 and pixels[1] is 0.5, 'Retain the HDR map through the shared document')
+      colour.surfaceMap = VFM_FINAL
+      assert(colour.bitmap, 'The tone-mapped final image uses bytes')
+      check filter.mtEvaluate(16, 16, nil, pixels)
+      assert(pixels[0] <= 1, 'Changing the source format must invalidate the result')
+      colour.surfaceMap = VFM_DIFFUSE
+      check colour.mtReload()
+      check colour.acRefresh()
+      check filter.mtEvaluate(16, 16, nil, pixels)
+      assert(not colour.bitmap and pixels[0] is 4 and bump.bitmap, 'Reload only the selected HDR map')
+   end
 end
 
 @Test function InterleavedImageSources()

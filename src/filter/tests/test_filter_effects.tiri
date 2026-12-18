@@ -23,6 +23,12 @@ function expectRejected(Object:obj, Field:str, Value:any, Code:num)
       f'A rejected {Field} must not change the field ({before} became {after})')
 end
 
+local glPanorama
+
+@BeforeAll function setup(State)
+   glPanorama = State.folder .. 'svgs/hdr_panorama.svg'
+end
+
 function newFilter(Width:num, Height:num):<obj, obj>
    local scene = obj.new('VectorScene', { pageWidth=Width, pageHeight=Height, compliance=VSC_NONE })
    local filter = scene.new('VectorFilter', {
@@ -34,6 +40,24 @@ end
 
 function newBitmap(Width:num, Height:num):obj
    return obj.new('Bitmap', { width=Width, height=Height, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+end
+
+-- With a weak reflection, the SDR lighting result can distinguish a tenfold source from clipped white.
+
+@Test function HDRPanoramaInSDRLighting()
+   for mode in values(array<int> { FOM_IMAGE, FOM_HDR }) do
+      local scene <close>, filter = newFilter(128, 64)
+      filter.colourSpace = VCS_LINEAR_RGB
+      local env = filter.new('ImageFX', { path=glPanorama, outputMode=mode })
+      local flat = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_SCALAR, valueA={1}, valueB={0} })
+      filter.new('LightingFX', { type=LT_COMBINED, input=flat, matcapEffect=env,
+         matcapProjection=MTP_EQUIRECTANGULAR, constant=0, specularConstant=0, features=0, reflectivity=0.05 })
+      local samples = array<float, 32768>
+      check filter.mtEvaluate(128, 64, nil, samples)
+      local red = samples[4 * (128 * 32 + 64)] * 255
+      local expected = mode is FOM_HDR ? 188 : 63
+      assert(math.abs(red - expected) <= 1, f'Expected reflected red {expected}, got {red}')
+   end
 end
 
 @Test function EdgeDefaults()

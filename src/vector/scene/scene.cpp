@@ -738,12 +738,13 @@ static ERR VECTORSCENE_Draw(extVectorScene *Self, struct acDraw *Args)
 {
    kt::Log log;
 
-   const bool height_capture = Self->FilterCapture and Self->FilterCapture->HeightTarget;
+   const auto capture = Self->FilterCapture;
+   const bool float_capture = capture and (capture->HeightTarget or capture->HDRTarget);
 
-   if ((not Self->Bitmap) and (not height_capture)) return ERR::FieldNotSet; // Common; do not log
+   if ((not Self->Bitmap) and (not float_capture)) return ERR::FieldNotSet; // Common; do not log
 
    if ((Self->Flags & VPF::MANUAL_RENDER) != VPF::NIL) {
-      if (height_capture) {
+      if (float_capture) {
          render_scene_from_viewport(Self, nullptr, Self->Viewport);
          return ERR::Okay;
       }
@@ -784,7 +785,7 @@ static ERR VECTORSCENE_Draw(extVectorScene *Self, struct acDraw *Args)
 
          render_scene_from_viewport(Self, Self->Bitmap, Self->Viewport);
 
-         if (process_resize_msgs(Self) and (Self->Bitmap or height_capture)) {
+         if (process_resize_msgs(Self) and (Self->Bitmap or float_capture)) {
             // Resize callbacks may have dirtied vectors, so redraw the backing bitmap before it is exposed.
             render_scene_from_viewport(Self, Self->Bitmap, Self->Viewport);
          }

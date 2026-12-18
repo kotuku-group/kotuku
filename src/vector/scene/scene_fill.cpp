@@ -104,7 +104,7 @@ void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, ag
 
 void SceneRenderer::render_fills(VectorState &State, extVector &Vector)
 {
-   if (mGrey16Target) {
+   if (mGrey16Target or mHDRLayer) {
       render_bitmap_fallback("fill", Vector, [&]() { render_fills(State, Vector); });
       return;
    }

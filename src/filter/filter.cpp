@@ -170,7 +170,7 @@ static void consume_filter_inputs(extVectorFilter *Self, const filter_step &Step
       else if (input.Source != VSF::NONE) {
          auto &source = plan.standard_source(input.Source);
          // The last alpha binding can complete without sampling (for example, an empty primitive).
-         if ((input.Source IS VSF::ALPHA) and (source.Consumers IS 1) and (not source.View.Bitmap)) {
+         if ((input.Source IS VSF::ALPHA) and (source.Consumers IS 1) and (not source.View.Data)) {
             consume_filter_source(Self, plan.standard_source(VSF::GRAPHIC));
          }
          consume_filter_source(Self, source);
@@ -347,7 +347,9 @@ static ERR acquire_step_target(extVectorFilter *Self, filter_step &Step, objBitm
       if (auto error = bind_filter_bitmap(Self, *Step.Surface, Target, "dummy_fx_bitmap", nullptr, false);
           error != ERR::Okay) return error;
    }
-   else if (auto error = acquire_float_target(Self, Step); error != ERR::Okay) return error;
+   else if (auto error = acquire_float_target(Self, Step.Format, Step.Surface, Step.Result); error != ERR::Okay) {
+      return error;
+   }
 
    if (filter_graph_changed(Self, render)) return ERR::InvalidState;
    return ERR::Okay;
@@ -604,7 +606,7 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
          if (Input.Producer or (Input.Source IS VSF::NONE)) return false;
          if (render.SourceBitmap and is_client_source(Input.Source) and
              is_numeric_format(step.Format)) return true;
-         if (render.Plan.standard_source(Input.Source).View.Bitmap) return false;
+         if (render.Plan.standard_source(Input.Source).View.Data) return false;
          return std::ranges::find(first.Inputs, Input.Source, &filter_input::Source) IS first.Inputs.end();
       })) break;
 
@@ -777,7 +779,7 @@ static void commit_filter_feedback(extVectorFilter *Self, std::span<filter_feedb
 }
 
 //********************************************************************************************************************
-// Scene composition needs a writable bitmap.  Cache storage is private, so restore or save a snapshot as needed.
+// Bitmap composition needs a writable copy.  Float composition can read a pinned cache entry directly.
 
 static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_request *OffScene,
    filter_render_result &Output, const filter_pass_cache &Caching, bool Diagnostics, kt::Log &Log)
@@ -846,7 +848,7 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
    filter_surface *display = nullptr;
    filter_surface_view display_view;
    auto release_display = kt::Defer([&]() { release_filter_surface(Self, display); });
-   if ((final.Format IS filter_surface_format::RGBA_F32) and (not OffScene)) {
+   if ((final.Format IS filter_surface_format::RGBA_F32) and (not OffScene) and (not render.HDROutput)) {
       if (auto error = convert_filter_colour(Self, final.Result, display, display_view); error != ERR::Okay) {
          return error;
       }
@@ -926,11 +928,15 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
    Output.OriginX = result.OriginX + render.OutputOffsetX;
    Output.OriginY = result.OriginY + render.OutputOffsetY;
    Output.Opacity = Self->Opacity;
-   if (colour) Output.Bitmap = out;
+   if (out) Output.Bitmap = out;
    else {
       Self->ComposingCacheEntry = std::exchange(final.CacheEntry, nullptr);
-      Output.ScalarData = (const float *)result.Data;
-      Output.ScalarStride = result.Stride / int(sizeof(float));
+      auto &data = colour ? Output.HDRData : Output.ScalarData;
+      auto &stride = colour ? Output.HDRStride : Output.ScalarStride;
+      auto &valid = colour ? Output.HDRValid : Output.ScalarValid;
+      auto &rows = colour ? Output.HDRRows : Output.ScalarRows;
+      data = (const float *)result.Data;
+      stride = result.Stride / int(sizeof(float));
 
       // A numerical surface can include padding cleared to either zero or NaN.  Keep coverage separate
       // from the sample values so a cached surface can also be used for off-scene replacement.
@@ -939,13 +945,13 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
       if (sub.valid()) {
          const auto &inv = render.Inverse;
          if ((inv.shx IS 0) and (inv.shy IS 0)) {
-            Output.ScalarValid = intersect_subregion_box(inv, sub, result.Valid);
+            valid = intersect_subregion_box(inv, sub, result.Valid);
          }
          else {
-            Output.ScalarValid = result.Valid;
-            Output.ScalarRows.reserve(result.Valid.height());
+            valid = result.Valid;
+            rows.reserve(result.Valid.height());
             for (int y = result.Valid.top; y < result.Valid.bottom; ++y) {
-               auto &span = Output.ScalarRows.emplace_back(result.Valid.left, result.Valid.right);
+               auto &span = rows.emplace_back(result.Valid.left, result.Valid.right);
                intersect_subregion_row(inv, sub, y, span.first, span.second);
             }
          }
@@ -980,7 +986,9 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
       render.BkgdOriginY       = Request->BkgdOriginY;
       render.SceneToDevice     = Request->SceneToDevice;
       render.ClientColourSpace = Request->ColourSpace;
-      render.DeferRootComposition = Request->ScalarOutput;
+      render.DeferRootComposition = Request->ScalarOutput or Request->HDROutput;
+      render.HDROutput         = Request->HDROutput;
+      render.HDRBackdrop       = Request->HDRBackdrop;
       render.GreyBackdrop      = Request->GreyBackdrop;
       render.Services          = Request->Services;
       render.PageWidth         = Request->Viewport->Scene->PageWidth;
@@ -1187,4 +1195,4 @@ static void finish_filter_composition(extVectorFilter *Self)
    Self->Composing = false;
 }
 
-const filter_interface glFilterInterface = { render_filter, finish_filter_composition };
+const filter_interface glFilterInterface = { render_filter, finish_filter_composition, filter_has_hdr_output };

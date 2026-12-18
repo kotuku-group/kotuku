@@ -58,8 +58,11 @@ static objCompression *glEnvironmentArchive = nullptr;
 
 //********************************************************************************************************************
 
-extSVG::extSVG(objMetaClass *ClassPtr, OBJECTID ObjectID) : objSVG(ClassPtr, ObjectID)
+static ERR svg_render_hdr(objSVG *, hdr_target &, int, int);
+
+extSVG::extSVG(objMetaClass *ClassPtr, OBJECTID ObjectID) : svg_render_source(ClassPtr, ObjectID)
 {
+   RenderHDR = svg_render_hdr;
    #ifdef __ANDROID__
       FrameRate = 30; // Choose a lower frame rate for Android devices, so as to minimise power consumption.
    #else
