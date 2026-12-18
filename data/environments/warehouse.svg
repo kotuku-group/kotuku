@@ -288,12 +288,14 @@ polish        Strength of floor reflections, 0..1 (0.55)
       <stop offset=".56" stop-color="#cad5d3"/>
       <stop offset="1" stop-color="#b1bfbe"/>
     </linearGradient>
+
     <g id="window">
       <ellipse rx="23" ry="17" cy="4" fill="url(#spill)" opacity=".65"/>
       <path d="M-9 3V-3H9V3Z" fill="#2e4349"/>
       <path d="M-8 2V-2.5H8V2Z" fill="#edffff"/>
       <path d="M-8 2H8" stroke="#beebff" stroke-width="1.4"/>
     </g>
+
     <g id="clerestory">
       <xvg:query><![CDATA[
         for $i in -11 to 11
@@ -303,6 +305,7 @@ polish        Strength of floor reflections, 0..1 (0.55)
           scale({$s * $s} {$s})"/>
       ]]></xvg:query>
     </g>
+
     <g id="loading">
       <xvg:query expr="local:doors(-11, -7)"/>
       <xvg:query expr="local:doors(-6, -2)"/>
@@ -310,6 +313,7 @@ polish        Strength of floor reflections, 0..1 (0.55)
       <xvg:query expr="local:doors(3, 7)"/>
       <xvg:query expr="local:doors(8, 11)"/>
     </g>
+
     <g id="wall">
       <path d="M{local:arc(60, 6.7, 18)}L{local:arc(-60, -1.65, 18)}Z" fill="url(#plaster)"/>
       <path d="M{local:arc(60, 6.5, 18)}M{local:arc(60, -1.59, 18)}" stroke="#384c50" stroke-width="1"
@@ -318,6 +322,7 @@ polish        Strength of floor reflections, 0..1 (0.55)
       <path d="M{local:arc(60, 5.64, 18)}" fill="none" stroke="#869797" stroke-width=".6"/>
       <use href="#clerestory"/>
     </g>
+
     <g id="end_wall">
       <path d="M{local:arc(18, 6.7, 60)}L{local:arc(-18, -1.65, 60)}Z" fill="#92a4a4"/>
       <path d="M-46 242H46M-46 244H46" stroke="#dbe9e8" stroke-width="1.1" stroke-dasharray="7 3"/>
@@ -340,6 +345,7 @@ polish        Strength of floor reflections, 0..1 (0.55)
       <path d="M-3 54L-1 55V54ZM-3 99H3V100H-3Z" fill="#442e12" opacity=".7"/>
       <path d="M-4 0H4V2H-4ZM-4 12H4V13H-4Z" fill="#34494c"/>
     </g>
+
     <g id="strips" stroke="param(lampColor) #f6fffc">
       <xvg:query><![CDATA[
         for $i in 0 to 6
@@ -358,6 +364,7 @@ polish        Strength of floor reflections, 0..1 (0.55)
         </g>
       ]]></xvg:query>
     </g>
+
     <g id="lamp_images" stroke="param(lampColor) #f6fffc" fill="none">
       <xvg:query><![CDATA[
         for $i in 0 to 6
@@ -367,6 +374,7 @@ polish        Strength of floor reflections, 0..1 (0.55)
           {local:point($x + 1.15, -7.48, $z)}" stroke-width="{1 + 24 div ($z + 6)}"/>
       ]]></xvg:query>
     </g>
+
     <g id="window_images">
       <xvg:query><![CDATA[
         for $i in -11 to 11
@@ -376,6 +384,7 @@ polish        Strength of floor reflections, 0..1 (0.55)
           rx="{9 * $s * $s}" ry="{7 * $s}" fill="url(#spill)"/>
       ]]></xvg:query>
     </g>
+
     <g id="dock_images">
       <xvg:query><![CDATA[
         for $i in -11 to 11
@@ -388,22 +397,27 @@ polish        Strength of floor reflections, 0..1 (0.55)
         </g>
       ]]></xvg:query>
     </g>
+
     <g id="front_images">
       <use href="#lamp_images"/>
       <xvg:query expr="local:columns(10, true())"/>
     </g>
+
     <g id="rear_images">
       <use href="#lamp_images"/>
       <xvg:query expr="local:columns(2, true())"/>
     </g>
+
     <g id="rear_joints">
       <xvg:query expr="local:joints(2)"/>
     </g>
+
     <g id="aisle">
       <use href="#end_wall"/>
       <use href="#trusses"/>
       <use href="#strips"/>
     </g>
+
     <g id="rear_posts">
       <xvg:query expr="local:columns(2, false())"/>
     </g>
@@ -414,15 +428,18 @@ polish        Strength of floor reflections, 0..1 (0.55)
       <rect width="1024" height="512" fill="#b8c7c6"/>
       <rect width="1024" height="256" fill="url(#ceiling)" filter="url(#deck)"/>
       <rect y="256" width="1024" height="256" fill="url(#floor)" filter="url(#concrete)"/>
+
       <g opacity=".67">
         <use href="#side_joints" x="256"/>
         <use href="#side_joints" x="768"/>
         <use href="#rear_joints"/>
         <use href="#rear_joints" x="1024"/>
+
         <g transform="translate(512 0)">
           <xvg:query expr="local:joints(10)"/>
         </g>
       </g>
+
       <g opacity="{$shine}" filter="url(#polished)">
         <use href="#window_images" x="256"/>
         <use href="#window_images" x="768"/>
@@ -431,6 +448,7 @@ polish        Strength of floor reflections, 0..1 (0.55)
         <use href="#rear_images"/>
         <use href="#rear_images" x="1024"/>
       </g>
+
       <rect y="292" width="1024" height="220" fill="url(#underfoot)"/>
 
       <use href="#wall" x="256"/>
@@ -444,6 +462,7 @@ polish        Strength of floor reflections, 0..1 (0.55)
       <g transform="translate(512 0)">
         <xvg:query expr="local:columns(10, false())"/>
       </g>
+
       <use href="#rear_posts"/>
       <use href="#rear_posts" x="1024"/>
       <ellipse cx="512" cy="254" rx="86" ry="28" fill="url(#haze)" opacity=".8"/>

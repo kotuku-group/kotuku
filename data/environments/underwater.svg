@@ -32,17 +32,21 @@ variation     Seed for waves, limestone texture and fish placement (27)
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
       color-interpolation-filters="sRGB">
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+
       <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+
       <feComponentTransfer in="tinted" result="exposed">
         <feFuncR type="linear" slope="param(brightness) 1"/>
         <feFuncG type="linear" slope="param(brightness) 1"/>
         <feFuncB type="linear" slope="param(brightness) 1"/>
       </feComponentTransfer>
+
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
     </filter>
 
     <!-- Measure both polar radii from the outer pixel centres to minimise polar distortion.
          Stretch the surface sample radius to compress distant waves.  The sun uses the undistorted radius. -->
+
     <filter id="water" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="288"
       color-interpolation-filters="sRGB">
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
@@ -64,22 +68,29 @@ variation     Seed for waves, limestone texture and fish placement (27)
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".021484375 .027777778" period="22 8"
         numOctaves="5" persistence=".56" seed="{$seed}" outputMode="height" result="swell"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0439453125 .076388889" period="45 22"
         numOctaves="4" persistence=".54" seed="{$seed + 1}" outputMode="height" result="ripple"/>
+
       <xvg:feMath in="swell" in2="ripple" operator="pack" outputMode="vector" result="flow"/>
       <xvg:feMath in="flow" operator="subtract" valueB=".5" outputMode="vector" result="offset"/>
       <xvg:feMath in="offset" operator="multiply" valueB=".037 .045" outputMode="vector" result="refraction_uv"/>
       <xvg:feMath in="uv" in2="refraction_uv" operator="add" outputMode="vector" result="crest"/>
+
       <xvg:feLookup in="ripple" coordinates="crest" edgeMode="repeat" result="chop"/>
+
       <xvg:feLookup in="chop" xMap="across" yMap="along" scaleX=".25" scaleY=".78"
         offsetX=".5" offsetY=".5" edgeMode="repeat" result="waves"/>
+
       <xvg:feLookup in="swell" xMap="across" yMap="along" scaleX=".15" scaleY=".51"
         offsetX=".32" offsetY=".67" edgeMode="repeat" result="rollers"/>
+
       <xvg:feMath in="waves" in2="rollers" operator="lerp" valueC=".34" result="surface"/>
       <xvg:feMath in="surface" operator="subtract" valueB=".5" result="slope"/>
 
       <!-- Facets near the edge of Snell's window alternate between transmitted sky and
            reflections from below.  Beyond the last glints only the blue water column remains. -->
+
       <xvg:feGradientMap in="v" result="depth">
         <stop offset="0" stop-color="#65dffe"/>
         <stop offset=".28" stop-color="#06b8f7"/>
@@ -88,8 +99,10 @@ variation     Seed for waves, limestone texture and fish placement (27)
         <stop offset=".82" stop-color="#0550a6"/>
         <stop offset="1" stop-color="#013661"/>
       </xvg:feGradientMap>
+
       <xvg:feMath in="slope" operator="multiply" valueB=".82" result="bend"/>
       <xvg:feMath in="v" in2="bend" operator="add" result="incidence"/>
+
       <xvg:feGradientMap in="incidence" result="refraction">
         <stop offset="0" stop-color="#63d4f3"/>
         <stop offset=".18" stop-color="#22ccff"/>
@@ -103,23 +116,30 @@ variation     Seed for waves, limestone texture and fish placement (27)
         <stop offset=".67" stop-color="#007cba"/>
         <stop offset="1" stop-color="#004385"/>
       </xvg:feGradientMap>
+
       <xvg:feMath in="v" operator="smoothstep" valueB=".77" valueC=".47" result="visibility"/>
+
       <feGaussianBlur in="refraction" stdDeviation=".68 0" edgeMode="wrap" result="glints"/>
+
       <feComposite in="glints" in2="depth" xvg:operator="copy" xvg:amount=".87"
         xvg:amountMask="visibility" result="sea"/>
 
       <!-- Fan out the narrow beams from the bright patch of sky, fading them into the distance. -->
+
       <xvg:feMath in="x" operator="subtract" valueB=".26" result="dx"/>
       <xvg:feMath in="dx" in2="y" operator="hypot" result="distance"/>
       <xvg:feMath in="y" in2="dx" operator="atan2" result="bearing"/>
+
       <xvg:feLookup in="swell" xMap="bearing" yMap="distance" scaleX=".31830989" scaleY=".068"
         offsetY=".4" edgeMode="repeat" result="rays"/>
+
       <xvg:feMath in="rays" operator="subtract" valueB=".5" result="shaft"/>
       <xvg:feMath in="shaft" operator="multiply" valueB=".52" result="spread"/>
       <xvg:feMath in="spread" operator="add" valueB="1" result="beams"/>
       <xvg:feMath in="distance" in2="beams" operator="multiply" result="scattered"/>
       <xvg:feMath in="slope" operator="multiply" valueB=".126" result="shimmer"/>
       <xvg:feMath in="scattered" in2="shimmer" operator="add" result="glare"/>
+
       <xvg:feGradientMap in="glare" result="sunlight">
         <stop offset="0" stop-color="#ffffff"/>
         <stop offset=".084" stop-color="#ffffff"/>
@@ -130,10 +150,12 @@ variation     Seed for waves, limestone texture and fish placement (27)
         <stop offset=".63" stop-color="#00122b"/>
         <stop offset=".9" stop-color="#000000"/>
       </xvg:feGradientMap>
+
       <feBlend in="sunlight" in2="sea" mode="screen" xvg:amount="{$sun}"/>
     </filter>
 
     <!-- Foreshorten the wings on the shelf and allow for the tail narrowing under the blur. -->
+
     <path id="ray_disc" d="M-58 9C-51 3 -47 -8 -32 -17C-17 -26 -11 -32 -4 -42
       Q2 -51 9 -51C14 -51 12 -43 17 -36C24 -27 39 -25 42 -10
       Q43 0 39 9C36 17 31 22 34 33C35 41 44 46 38 48
@@ -147,27 +169,38 @@ variation     Seed for waves, limestone texture and fish placement (27)
 
     <!-- Construct a tile of broken limestone, then look down onto it from above the shelf.
          Warp the fissures before lighting so that their lips cast shadows into the cracks. -->
+
     <filter id="shelf" filterUnits="userSpaceOnUse" x="0" y="192" width="1024" height="320"
       color-interpolation-filters="sRGB">
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0234375 .025" period="24 8"
         seed="{$seed + 2}" numOctaves="6" persistence=".63" outputMode="height" result="beds"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".08203125 .084375" period="84 27"
         seed="{$seed + 3}" numOctaves="4" persistence=".66" outputMode="height" result="grit"/>
+
       <xvg:feMath in="beds" in2="grit" operator="pack" outputMode="vector" result="texture"/>
       <xvg:feMath in="texture" operator="subtract" valueB=".5" outputMode="vector" result="erosion"/>
       <xvg:feMath in="erosion" operator="multiply" valueB=".015 .031" outputMode="vector" result="faults"/>
       <xvg:feMath in="uv" in2="faults" operator="add" outputMode="vector" result="rock_uv"/>
+
       <xvg:feCellular mode="f2-f1" cellSize="32" period="32 10" seed="{$seed + 4}" numOctaves="3"
         persistence=".37" smoothness=".09" outputMode="height" result="blocks"/>
+
       <xvg:feLookup in="blocks" coordinates="rock_uv" edgeMode="repeat" result="cracks"/>
+
       <xvg:feMath in="cracks" operator="smoothstep" valueB=".025" valueC=".38" result="slabs"/>
+
       <xvg:feCellular mode="f1" cellSize="64" period="16 5" anisotropy=".28"
         seed="{$seed + 8}" outputMode="height" result="boulders"/>
+
       <xvg:feLookup in="boulders" coordinates="rock_uv" edgeMode="repeat" result="worn"/>
+
       <xvg:feMath in="worn" operator="smoothstep" valueB=".394" valueC=".207" result="caps"/>
       <xvg:feMath in="beds" in2="slabs" operator="lerp" valueC=".29" result="scree"/>
       <xvg:feMath in="scree" in2="grit" operator="lerp" valueC=".29" result="relief"/>
+
       <xvg:feGradientMap in="relief" result="stone">
         <stop offset=".19" stop-color="#02272f"/>
         <stop offset=".27" stop-color="#215c57"/>
@@ -176,35 +209,47 @@ variation     Seed for waves, limestone texture and fish placement (27)
         <stop offset=".52" stop-color="#dfcfad"/>
         <stop offset=".72" stop-color="#fff6dc"/>
       </xvg:feGradientMap>
+
       <xvg:feLighting in="relief" in2="stone" surfaceScale="17" features="cavity shadows"
         ambient="#1c4550" diffuseConstant="1.11" specularConstant=".08" specularExponent="11" result="rough">
         <feDistantLight azimuth="207" elevation="51"/>
       </xvg:feLighting>
 
       <!-- Soft pools of sunlight crossed by narrower, curved threads of focused light. -->
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".005859375 .00625" period="6 2"
         seed="{$seed + 5}" numOctaves="4" persistence=".47" outputMode="height" result="pools"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".015625 .015625" period="16 5"
         seed="{$seed + 6}" numOctaves="3" persistence=".4" outputMode="height" result="current"/>
+
       <xvg:feMath in="pools" in2="current" operator="pack" outputMode="vector" result="swell"/>
       <xvg:feMath in="swell" operator="multiply" valueB=".076 .16" outputMode="vector" result="shift"/>
       <xvg:feMath in="rock_uv" in2="shift" operator="add" outputMode="vector" result="pool_uv"/>
+
       <xvg:feCellular mode="f2-f1" cellSize="64" period="16 5" smoothness=".22"
         seed="{$seed + 7}" outputMode="height" result="net"/>
+
       <xvg:feLookup in="net" coordinates="pool_uv" edgeMode="repeat" result="focus"/>
+
       <xvg:feMath in="focus" operator="smoothstep" valueB=".125" valueC="0" result="lines"/>
       <xvg:feMath in="pools" in2="current" operator="lerp" valueC=".28" result="dapple"/>
+
       <xvg:feGradientMap in="dapple" result="shade">
         <stop offset=".24" stop-color="#0b6884"/>
         <stop offset=".4" stop-color="#37959a"/>
         <stop offset=".472" stop-color="#dce8df"/>
         <stop offset=".58" stop-color="#fffffd"/>
       </xvg:feGradientMap>
+
       <feBlend in="shade" in2="rough" mode="multiply" result="cool"/>
+
       <xvg:feMath in="dapple" in2="lines" operator="multiply" result="caustic"/>
+
       <feBlend in="cool" in2="cool" mode="screen" xvg:amountMask="caustic" xvg:amount="{$light}" result="rock"/>
 
       <!-- The sample radius vanishes at the nadir and increases towards the distant ridge. -->
+
       <xvg:feMath in="uv" operator="vecX" result="u"/>
       <xvg:feMath in="uv" operator="vecY" result="v"/>
       <xvg:feMath in="u" operator="multiply" valueB="6.28318531" result="lon"/>
@@ -219,50 +264,68 @@ variation     Seed for waves, limestone texture and fish placement (27)
       <xvg:feMath in="r" in2="scale" operator="multiply" result="radius"/>
       <xvg:feMath in="radius" in2="east" operator="multiply" result="x"/>
       <xvg:feMath in="radius" in2="north" operator="multiply" result="y"/>
+
       <xvg:feLookup in="rock" xMap="x" yMap="y" scaleY="3.2" offsetX=".5" offsetY=".5"
         edgeMode="repeat" result="floor"/>
 
       <!-- The shelf falls away from the light on the sunward side of the panorama. -->
+
       <xvg:feMath in="r" in2="east" operator="multiply" result="aspect"/>
+
       <xvg:feGradientMap in="aspect" result="exposure">
         <stop offset="0" stop-color="#ffffff"/>
         <stop offset=".35" stop-color="#86c6c7"/>
         <stop offset=".8" stop-color="#288d9f"/>
       </xvg:feGradientMap>
+
       <feBlend in="floor" in2="exposure" mode="multiply" result="seabed"/>
 
       <!-- Green encodes proximity and red falls in shadow.  Break up each silhouette and
            filter out red light in the distance, leaving only the nearest rocks warm. -->
+
       <feGaussianBlur in="SourceGraphic" stdDeviation="1.05" edgeMode="duplicate" result="outline"/>
+
       <feDisplacementMap in="outline" xvg:vectorMap="erosion" xvg:scaleX="18" xvg:scaleY="15"
         xvg:edgeMode="clamp" result="shelf_mask"/>
+
       <xvg:feMath in="shelf_mask" channel="G" operator="multiply" valueB="1" result="proximity"/>
+
       <xvg:feGradientMap in="proximity" result="haze">
         <stop offset="0" stop-color="#004585"/>
         <stop offset=".47" stop-color="#006a83"/>
         <stop offset=".83" stop-color="#1c9291"/>
         <stop offset="1" stop-color="#49a8ac"/>
       </xvg:feGradientMap>
+
       <xvg:feMath in="proximity" operator="pow" valueB="1.62" result="clarity"/>
       <xvg:feMath in="shelf_mask" channel="R" operator="multiply" valueB="1" result="face"/>
       <xvg:feMath in="proximity" in2="face" operator="subtract" result="shadow"/>
+
       <xvg:feGradientMap in="shadow" result="occlusion">
         <stop offset="0" stop-color="#ffffff"/>
         <stop offset=".45" stop-color="#286473"/>
         <stop offset=".8" stop-color="#021c2a"/>
       </xvg:feGradientMap>
+
       <feBlend in="seabed" in2="occlusion" mode="multiply" result="ridge"/>
+
       <feComposite in="ridge" in2="haze" xvg:operator="copy" xvg:amountMask="clarity" result="bottom"/>
 
       <!-- Warp the penumbra over the uneven rock and retain the texture beneath it. -->
+
       <feImage href="#ray_shadow" x="696" y="328" width="308" height="128" result="silhouette"/>
+
       <feGaussianBlur in="silhouette" stdDeviation="1.65" result="penumbra"/>
+
       <feDisplacementMap in="penumbra" xvg:vectorMap="erosion" xvg:scaleX="3" xvg:scaleY="5" result="cast"/>
+
       <feBlend in="cast" in2="bottom" mode="multiply" xvg:amount="{if ($showRay) then .75 else 0}" result="shaded"/>
+
       <feComposite in="shaded" in2="shelf_mask" operator="in"/>
     </filter>
 
     <!-- Forked tail, swept fins and a pale lateral flash on the orange and yellow fish. -->
+
     <linearGradient id="gold_scales" x2="0" y2="1">
       <stop offset="0" stop-color="#b3420e"/>
       <stop offset=".22" stop-color="#ff8714"/>
@@ -271,6 +334,7 @@ variation     Seed for waves, limestone texture and fish placement (27)
       <stop offset=".84" stop-color="#ffab15"/>
       <stop offset="1" stop-color="#b46129"/>
     </linearGradient>
+
     <g id="gold_fish">
       <path fill="#f98715" d="M29 22Q16 17 3 3Q4 16 14 24Q6 32 2 45Q17 31 29 27Z
         M34 17Q44 7 63 3L68 12ZM32 30L43 41L57 35L66 44L64 34Z"/>
@@ -293,6 +357,7 @@ variation     Seed for waves, limestone texture and fish placement (27)
       <stop offset=".76" stop-color="#f21b13"/>
       <stop offset="1" stop-color="#821128"/>
     </linearGradient>
+
     <linearGradient id="silver_bars" x2="0" y2="1">
       <stop offset="0" stop-color="#a6ddeb"/>
       <stop offset=".35" stop-color="#ffffff"/>
@@ -317,23 +382,29 @@ variation     Seed for waves, limestone texture and fish placement (27)
 
     <!-- Cool the scales before scattering, then tint distant fish more strongly.
          Sample density at fish centres so the shoal outlines never clip tails. -->
+
     <filter id="gold_school" filterUnits="userSpaceOnUse" x="256" y="112" width="256" height="160"
       color-interpolation-filters="sRGB">
       <feImage href="#gold_fish" width="96" height="48" result="scales"/>
+
       <feComponentTransfer in="scales" result="fish">
         <feFuncR type="linear" slope="0.81"/>
         <feFuncG type="linear" slope="0.84" intercept=".11"/>
         <feFuncB type="linear" slope="0.73" intercept="0.27"/>
       </feComponentTransfer>
+
       <feGaussianBlur in="SourceAlpha" stdDeviation="5" xvg:outputMode="height" result="school"/>
+
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
       <xvg:feMath in="uv" operator="vecX" result="along"/>
+
       <xvg:feScatter cellSize="12 8" seed="{$seed + 20}" size="10" sizeJitter=".28" rotationJitter="9"
         aspectJitter=".15" jitter="1" opacity="0.66" tint="#72cfff" tintAmount=".56" spacing=".73" result="far">
         <xvg:particle in="fish"/>
         <xvg:param target="density" in="school" min="0" max=".53"/>
         <xvg:param target="rotation" in="along" min="-40" max="19"/>
       </xvg:feScatter>
+
       <xvg:feScatter background="far" cellSize="18 10" seed="{$seed + 21}" rotationJitter="8" spacing=".78"
         aspectJitter=".14" sizeJitter=".23" jitter="1" hueJitter="12" lightJitter=".07" opacity=".96">
         <xvg:particle in="fish"/>
@@ -342,23 +413,29 @@ variation     Seed for waves, limestone texture and fish placement (27)
         <xvg:param target="rotation" in="along" min="-40" max="19"/>
       </xvg:feScatter>
     </filter>
+
     <filter id="striped_school" filterUnits="userSpaceOnUse" x="496" y="128" width="256" height="160"
       color-interpolation-filters="sRGB">
       <feImage href="#striped_fish" width="96" height="54" result="scales"/>
+
       <feComponentTransfer in="scales" result="fish">
         <feFuncR type="linear" slope="0.81"/>
         <feFuncG type="linear" slope="0.84" intercept=".11"/>
         <feFuncB type="linear" slope="0.73" intercept="0.27"/>
       </feComponentTransfer>
+
       <feGaussianBlur in="SourceAlpha" stdDeviation="5" xvg:outputMode="height" result="school"/>
+
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
       <xvg:feMath in="uv" operator="vecX" result="along"/>
+
       <xvg:feScatter cellSize="17 11" seed="{$seed + 22}" size="13" sizeJitter=".24" rotationJitter="10"
         aspectJitter=".13" jitter="1" opacity="0.66" tint="#72cfff" tintAmount=".56" spacing=".74" result="far">
         <xvg:particle in="fish"/>
         <xvg:param target="density" in="school" min="0" max=".64"/>
         <xvg:param target="rotation" in="along" min="18" max="-33"/>
       </xvg:feScatter>
+
       <xvg:feScatter background="far" cellSize="22 14" seed="{$seed + 23}" rotationJitter="10" spacing=".8"
         aspectJitter=".16" sizeJitter=".2" jitter="1" lightJitter=".07" opacity=".94">
         <xvg:particle in="fish"/>
@@ -369,6 +446,7 @@ variation     Seed for waves, limestone texture and fish placement (27)
     </filter>
 
     <!-- A blue-spotted stingray viewed from above. -->
+
     <linearGradient id="ray_wings" x1=".42" y1="0" x2=".57" y2="1">
       <stop offset="0" stop-color="#abdbdf"/>
       <stop offset=".07" stop-color="#649ba5"/>
@@ -379,6 +457,7 @@ variation     Seed for waves, limestone texture and fish placement (27)
       <stop offset=".96" stop-color="#52899b"/>
       <stop offset="1" stop-color="#abd4d9"/>
     </linearGradient>
+
     <linearGradient id="ray_tail_colour">
       <stop offset="0" stop-color="#386379"/>
       <stop offset=".21" stop-color="#52899b"/>
@@ -386,7 +465,9 @@ variation     Seed for waves, limestone texture and fish placement (27)
       <stop offset=".74" stop-color="#437681"/>
       <stop offset="1" stop-color="#52899b"/>
     </linearGradient>
+
     <!-- Shift the lit area upwards so only the underside falls into soft shade. -->
+
     <filter id="tail_shade" filterUnits="userSpaceOnUse" x="28" y="-34" width="164" height="36"
       color-interpolation-filters="sRGB">
       <feOffset in="SourceAlpha" dy="-1.25" result="lit"/>
@@ -395,35 +476,44 @@ variation     Seed for waves, limestone texture and fish placement (27)
       <feComposite in="blue" in2="soft" operator="out" result="shade"/>
       <feComposite in="shade" in2="SourceGraphic" operator="atop"/>
     </filter>
+
     <radialGradient id="ray_back" cx=".44" cy=".38" r=".57">
       <stop offset="0" stop-color="#95b9b3"/>
       <stop offset=".48" stop-color="#597f83"/>
       <stop offset=".8" stop-color="#305767" stop-opacity=".65"/>
       <stop offset="1" stop-color="#123249" stop-opacity="0"/>
     </radialGradient>
+
     <g id="ray_dot">
       <ellipse cx="5" cy="4" rx="4.8" ry="3.9" fill="#042c4c"/>
       <ellipse cx="5" cy="3.7" rx="3.6" ry="2.8" fill="#2bb5eb"/>
       <ellipse cx="4.3" cy="3" rx="2.4" ry="1.5" fill="#90eeff"/>
     </g>
+
     <filter id="ray_skin" filterUnits="userSpaceOnUse" x="-64" y="-52" width="256" height="104"
       color-interpolation-filters="sRGB">
       <feImage href="#ray_dot" width="10" height="8" result="spot"/>
       <!-- Keep the spots on the disc and carry only the mottling along the tail. -->
+
       <xvg:feScatter width="104" cellSize="9 8" seed="38" size="4.6" sizeJitter=".5" rotation="-12" rotationJitter="14"
         spacing="1.22" jitter="1" density="1.2" opacity=".84" result="spots">
         <xvg:particle in="spot"/>
       </xvg:feScatter>
+
       <feComposite in="spots" in2="SourceGraphic" operator="atop" result="pattern"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".063 .094" seed="41" numOctaves="5"
         persistence=".67" outputMode="height" result="mottling"/>
+
       <xvg:feGradientMap in="mottling" result="glints">
         <stop offset=".23" stop-color="#021d32" stop-opacity=".56"/>
         <stop offset=".5" stop-color="#4389a7" stop-opacity="0"/>
         <stop offset=".75" stop-color="#b4ebec" stop-opacity=".45"/>
       </xvg:feGradientMap>
+
       <feComposite in="glints" in2="pattern" operator="atop"/>
     </filter>
+
     <g id="ray_eye">
       <path d="M-6 2Q-4 -5 1 -4Q5 -4 12 1Q3 5 -6 2Z" fill="#234556"/>
       <path d="M-5 0Q-2 -7 4 -2L9 0Q1 -2 -5 0Z" fill="#a6ccc3"/>
@@ -432,14 +522,17 @@ variation     Seed for waves, limestone texture and fish placement (27)
       <circle cx="-1" cy="-.7" r=".7" fill="#edffff"/>
       <path d="M5 0Q10 -1 12 2Q8 6 5 0Z" fill="#0d293a"/>
     </g>
+
     <g id="ray">
       <use href="#ray_disc" fill="#a1cbd1" y="1.35"/>
+
       <g filter="url(#ray_skin)">
         <use href="#ray_tail" fill="url(#ray_tail_colour)" filter="url(#tail_shade)"/>
         <path d="M33 -12L43 -16Q51 -12 46 -7Q57 -4 47 0L36 4Z" fill="url(#ray_wings)"/>
         <use href="#ray_disc" fill="url(#ray_wings)"/>
         <ellipse cx="-9" cy="2" rx="48" ry="17.5" transform="rotate(-11 -9 2)" fill="url(#ray_back)"/>
       </g>
+
       <path d="M-24 3Q-2 -4 48 -9Q6 -5 -24 3Z" fill="#c4e5dc" opacity=".39"/>
       <use href="#ray_eye" transform="translate(-39 -2) rotate(-14) scale(.8)"/>
       <use href="#ray_eye" transform="translate(-35 12) rotate(-10)"/>
@@ -448,6 +541,7 @@ variation     Seed for waves, limestone texture and fish placement (27)
 
   <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
     <rect width="1024" height="288" filter="url(#water)"/>
+
     <g filter="url(#shelf)">
       <path fill="#327777" d="M0 261H42Q62 249 91 252Q124 234 153 249L164 257Q207 259 256 251
         L324 253Q345 246 353 248L368 256H451L478 262L529 259Q557 244 592 249L604 241

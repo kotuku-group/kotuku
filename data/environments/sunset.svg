@@ -30,12 +30,15 @@ variation     Seed for the clouds (43)
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
       color-interpolation-filters="sRGB">
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+
       <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+
       <feComponentTransfer in="tinted" result="exposed">
         <feFuncR type="linear" slope="param(brightness) 1"/>
         <feFuncG type="linear" slope="param(brightness) 1"/>
         <feFuncB type="linear" slope="param(brightness) 1"/>
       </feComponentTransfer>
+
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
     </filter>
 
@@ -47,12 +50,14 @@ variation     Seed for the clouds (43)
       <stop offset=".9" stop-color="#ea91a1"/>
       <stop offset="1" stop-color="param(skyHorizon) #fa9574"/>
     </linearGradient>
+
     <radialGradient id="clear">
       <stop offset="0" stop-color="#e0f8ff"/>
       <stop offset=".36" stop-color="#a2dbff" stop-opacity=".96"/>
       <stop offset=".71" stop-color="#429ce0" stop-opacity=".63"/>
       <stop offset="1" stop-color="#2284d2" stop-opacity="0"/>
     </radialGradient>
+
     <radialGradient id="west" color-interpolation="oklab">
       <stop offset="0" stop-color="param(sunColor) #fffcd5"/>
       <stop offset=".34" stop-color="#ffe398" stop-opacity=".98"/>
@@ -60,6 +65,7 @@ variation     Seed for the clouds (43)
       <stop offset=".79" stop-color="#fa5655" stop-opacity=".43"/>
       <stop offset="1" stop-color="#e33862" stop-opacity="0"/>
     </radialGradient>
+
     <radialGradient id="last_light">
       <stop offset="0" stop-color="param(sunColor) #fffcd5"/>
       <stop offset=".35" stop-color="#fff7c5" stop-opacity=".92"/>
@@ -68,6 +74,7 @@ variation     Seed for the clouds (43)
     </radialGradient>
 
     <!-- The underside of the cloud shelf cools through rose to indigo as it thickens. -->
+
     <linearGradient id="embers" color-interpolation="oklab">
       <stop offset="0" stop-color="#101846"/>
       <stop offset=".21" stop-color="#25205c"/>
@@ -84,6 +91,7 @@ variation     Seed for the clouds (43)
       color-interpolation-filters="sRGB">
       <!-- Sample the same periodic cloud field in every direction.  As the angle from the zenith increases,
         the tangent projection compresses the billows into thin lines above the hills. -->
+
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
       <xvg:feMath in="uv" operator="vecX" result="u"/>
       <xvg:feMath in="uv" operator="vecY" result="v"/>
@@ -94,28 +102,36 @@ variation     Seed for the clouds (43)
       <xvg:feMath in="angle" operator="tan" result="radius"/>
       <xvg:feMath in="radius" in2="east" operator="multiply" result="cx"/>
       <xvg:feMath in="radius" in2="north" operator="multiply" result="cy"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0107421875 .03409091" period="11 9"
         numOctaves="7" persistence=".62" seed="{$seed}" normalise="true" outputMode="height" result="billows"/>
+
       <xvg:feLookup in="billows" xMap="cx" yMap="cy" scaleX=".41" scaleY=".32"
         offsetX=".12" offsetY=".32" edgeMode="repeat" result="cloud"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".015625 .087" period="16 0"
         numOctaves="5" persistence=".61" seed="{$seed + 1}" normalise="true" outputMode="height" result="wind"/>
+
       <xvg:feMath in="cloud" in2="wind" operator="lerp" valueC=".32" result="texture"/>
 
       <!-- A soft silhouette controls where the clouds gather.  The same fine structure cuts holes in the
         edges and casts shadows on the denser parts. -->
+
       <feGaussianBlur in="SourceAlpha" stdDeviation="12 7" edgeMode="wrap" xvg:outputMode="height"
         result="shelf"/>
+
       <xvg:feMath in="texture" in2="shelf" operator="lerp" valueC=".18" result="density"/>
       <xvg:feMath in="density" operator="smoothstep" valueB=".429" valueC=".55" result="cover"/>
       <xvg:feMath in="v" operator="smoothstep" valueB=".04" valueC=".46" result="ceiling"/>
       <xvg:feMath in="cover" in2="ceiling" operator="multiply" result="amount"/>
+
       <xvg:feGradientMap in="amount" result="opacity">
         <stop offset="0" stop-color="white" stop-opacity="0"/>
         <stop offset="1" stop-color="white"/>
       </xvg:feGradientMap>
 
       <!-- Illumination peaks towards the west and along the lower edge of the bank. -->
+
       <xvg:feMath in="azimuth" operator="subtract" valueB="3.69" result="bearing"/>
       <xvg:feMath in="bearing" operator="cos" result="facing"/>
       <xvg:feMath in="facing" operator="multiply" valueB=".215" result="west"/>
@@ -126,8 +142,10 @@ variation     Seed for the clouds (43)
       <xvg:feMath in="light" in2="shadow" operator="subtract" result="diffuse"/>
 
       <!-- Break the smooth underside into smaller rolls.  Draw them closer together near the horizon. -->
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0537109375 .142" period="55 0"
         numOctaves="4" persistence=".66" seed="{$seed + 3}" outputMode="height" result="ripples"/>
+
       <xvg:feMath in="v" in2="v" operator="multiply" result="depth"/>
       <xvg:feMath in="north" operator="multiply" valueB="-.048" result="tilt"/>
       <xvg:feMath in="depth" in2="tilt" operator="add" result="slope"/>
@@ -140,11 +158,15 @@ variation     Seed for the clouds (43)
       <xvg:feMath in="v" operator="smoothstep" valueB=".71" valueC=".94" result="distance"/>
       <xvg:feMath in="light" operator="subtract" valueB=".075" result="distant"/>
       <xvg:feMath in="scattered" in2="distant" in3="distance" operator="lerp" result="temperature"/>
+
       <xvg:feGradientMap in="temperature" href="#embers" result="lit"/>
+
       <feComposite in="lit" in2="opacity" operator="in" result="bank"/>
 
       <!-- A thinner veil runs above the illuminated bank and fills the blue gaps. -->
+
       <xvg:feMath in="texture" in2="rolls" operator="lerp" valueC=".18" result="wisps"/>
+
       <xvg:feGradientMap in="wisps" result="high">
         <stop offset=".34" stop-color="#bee8ff" stop-opacity=".33"/>
         <stop offset=".46" stop-color="#90bffc" stop-opacity=".11"/>
@@ -152,17 +174,22 @@ variation     Seed for the clouds (43)
         <stop offset=".59" stop-color="#333171" stop-opacity=".24"/>
         <stop offset=".7" stop-color="#1e1753" stop-opacity=".4"/>
       </xvg:feGradientMap>
+
       <xvg:feMath in="v" operator="smoothstep" valueB=".89" valueC=".72" result="horizon"/>
       <xvg:feMath in="ceiling" in2="horizon" operator="multiply" result="veil"/>
+
       <xvg:feGradientMap in="veil" result="fade">
         <stop offset="0" stop-color="white" stop-opacity="0"/>
         <stop offset="1" stop-color="white"/>
       </xvg:feGradientMap>
+
       <feComposite in="high" in2="fade" operator="in" result="haze"/>
+
       <feComposite in="bank" in2="haze" operator="over"/>
     </filter>
 
     <!-- Fine, wind-stretched veils in the bright slot below the main bank. -->
+
     <linearGradient id="veils" gradientUnits="userSpaceOnUse" x2="0" y1="189" y2="257">
       <stop offset="0" stop-color="#da5686"/>
       <stop offset=".37" stop-color="#5a4981"/>
@@ -170,13 +197,17 @@ variation     Seed for the clouds (43)
       <stop offset=".9" stop-color="#ffa663"/>
       <stop offset="1" stop-color="#ffee9a"/>
     </linearGradient>
+
     <filter id="streamers" filterUnits="userSpaceOnUse" x="0" y="166" width="1024" height="100"
       color-interpolation-filters="sRGB">
       <feGaussianBlur in="SourceGraphic" stdDeviation="4 1.2" result="strips"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0166015625 .13" period="17 0"
         numOctaves="4" seed="{$seed + 2}" outputMode="height" result="draught"/>
+
       <xvg:feMath in="draught" operator="subtract" valueB=".5" result="bend"/>
       <xvg:feMath in="bend" in2="bend" operator="pack" outputMode="vector" result="flow"/>
+
       <feDisplacementMap in="strips" xvg:vectorMap="flow" xvg:scaleX="19" xvg:scaleY="8"/>
     </filter>
 
@@ -185,17 +216,21 @@ variation     Seed for the clouds (43)
       <stop offset=".64" stop-color="#150f26"/>
       <stop offset="1" stop-color="#080b1b"/>
     </linearGradient>
+
     <linearGradient id="valley" gradientUnits="userSpaceOnUse" x2="0" y1="240" y2="512">
       <stop offset="0" stop-color="#070719"/>
       <stop offset=".26" stop-color="#11152b"/>
       <stop offset="1" stop-color="#070b19"/>
     </linearGradient>
+
     <filter id="scrub" filterUnits="userSpaceOnUse" x="0" y="184" width="1024" height="144"
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".05078125 .1" period="52 0"
         numOctaves="5" seed="84" outputMode="height" result="rock"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".390625 .24" period="400 0"
         numOctaves="3" seed="59" outputMode="height" result="brush"/>
+
       <xvg:feMath in="rock" in2="brush" operator="lerp" valueC=".57" result="outline"/>
       <xvg:feMath in="rock" in2="outline" operator="pack" outputMode="vector" result="terrain"/>
       <xvg:feMath in="terrain" operator="subtract" valueB=".5" outputMode="vector" result="noise"/>
@@ -205,18 +240,22 @@ variation     Seed for the clouds (43)
       <xvg:feMath in="longitude" operator="abs" result="distance"/>
       <xvg:feMath in="distance" operator="smoothstep" valueB=".499" valueC=".492" result="edge"/>
       <xvg:feMath in="noise" in2="edge" operator="multiply" outputMode="vector" result="offsets"/>
+
       <feDisplacementMap in="SourceGraphic" xvg:vectorMap="offsets" xvg:scaleX="4" xvg:scaleY="9"
         xvg:edgeMode="clamp"/>
     </filter>
 
     <!-- Close to the ground the last blue skylight catches the rocks between patches of dark heath.
       The sample radius contracts to zero underfoot and stretches the far side of the field into the valley. -->
+
     <filter id="heath" filterUnits="userSpaceOnUse" x="0" y="256" width="1024" height="256"
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise width="512" type="fractalNoise" baseFrequency=".0234375 .046875" period="12 12"
         seed="124" numOctaves="6" persistence=".68" normalise="true" outputMode="height" result="tufts"/>
+
       <xvg:feFractalNoise width="512" type="billow" baseFrequency=".138671875 .27734375" period="71 71"
         seed="28" numOctaves="3" persistence=".57" normalise="true" outputMode="height" result="stones"/>
+
       <xvg:feMath in="tufts" in2="stones" operator="lerp" valueC=".27" result="cover"/>
       <xvg:feMath width="1024" operator="position" outputMode="vector" result="uv"/>
       <xvg:feMath in="uv" operator="vecX" result="u"/>
@@ -229,8 +268,10 @@ variation     Seed for the clouds (43)
       <xvg:feMath in="angle" operator="tan" result="radius"/>
       <xvg:feMath in="radius" in2="east" operator="multiply" result="cx"/>
       <xvg:feMath in="radius" in2="north" operator="multiply" result="cy"/>
+
       <xvg:feLookup in="cover" xMap="cx" yMap="cy" scaleX=".36" scaleY=".72" offsetX=".5" offsetY=".5"
         edgeMode="repeat" result="ground"/>
+
       <xvg:feGradientMap in="ground" result="heather">
         <stop offset=".26" stop-color="#020512"/>
         <stop offset=".41" stop-color="#070919"/>
@@ -239,6 +280,7 @@ variation     Seed for the clouds (43)
         <stop offset=".61" stop-color="#465076"/>
         <stop offset=".72" stop-color="#8a7e99"/>
       </xvg:feGradientMap>
+
       <xvg:feGradientMap in="v" result="light">
         <stop offset="0" stop-color="white" stop-opacity="0"/>
         <stop offset=".03" stop-color="white" stop-opacity="0"/>
@@ -246,7 +288,9 @@ variation     Seed for the clouds (43)
         <stop offset=".53" stop-color="white" stop-opacity=".84"/>
         <stop offset=".99" stop-color="white" stop-opacity="0"/>
       </xvg:feGradientMap>
+
       <feComposite in="heather" in2="light" operator="in" result="field"/>
+
       <feComposite in="field" in2="SourceAlpha" operator="in"/>
     </filter>
 
@@ -261,6 +305,7 @@ variation     Seed for the clouds (43)
 
   <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
     <rect width="1024" height="512" fill="url(#twilight)"/>
+
     <g opacity="param(sunGlow) 1">
       <ellipse cx="654" cy="210" rx="311" ry="171" fill="url(#clear)"/>
       <ellipse cx="554" cy="262" rx="390" ry="57" fill="url(#west)"/>
@@ -275,8 +320,10 @@ variation     Seed for the clouds (43)
           M592 204Q686 191 782 184Q686 201 592 204Z"/>
         <path d="M153 243L415 233L508 234L353 241Z M601 239Q720 233 839 237L711 239Z" opacity=".78"/>
       </g>
+
       <path d="M399 247Q458 230 527 230L464 235ZM497 241L578 236L661 238L569 239Z
         M604 248L653 246L683 248L648 247ZM567 230L645 229L703 232Z" fill="#ffb56d" opacity=".49"/>
+
       <g filter="url(#afterglow)">
         <path d="M0 143C71 172 123 143 215 150S301 122 394 92Q477 40 538 102
           C570 137 577 112 624 150Q649 160 695 147C655 180 599 202 535 209Q418 226 349 249

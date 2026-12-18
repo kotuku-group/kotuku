@@ -40,14 +40,17 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
       </feComponentTransfer>
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
     </filter>
+
     <filter id="diffuser" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feGaussianBlur stdDeviation="{6 * $diffusion}"/>
     </filter>
+
     <filter id="polish" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
       <feGaussianBlur stdDeviation="10 6"/>
     </filter>
 
     <!-- The floor curves up into the backdrop without a hard horizon. -->
+
     <linearGradient id="shade" x2="0" y2="1">
       <stop offset="0" stop-color="#000105" stop-opacity=".2"/>
       <stop offset=".32" stop-color="#000105" stop-opacity=".58"/>
@@ -56,6 +59,7 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
       <stop offset=".78" stop-color="#000105" stop-opacity=".12"/>
       <stop offset="1" stop-color="#000105" stop-opacity=".34"/>
     </linearGradient>
+
     <radialGradient id="sweep">
       <stop offset="0" stop-color="#959ca6"/>
       <stop offset=".19" stop-color="#9097a0"/>
@@ -63,16 +67,19 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
       <stop offset=".73" stop-color="#383e47"/>
       <stop offset="1" stop-color="#232933" stop-opacity="0"/>
     </radialGradient>
+
     <radialGradient id="pool">
       <stop offset="0" stop-color="#d5dae0" stop-opacity=".52"/>
       <stop offset=".42" stop-color="#a5acb5" stop-opacity=".34"/>
       <stop offset="1" stop-color="#828894" stop-opacity="0"/>
     </radialGradient>
+
     <radialGradient id="shadow">
       <stop offset="0" stop-color="#010207" stop-opacity=".98"/>
       <stop offset=".54" stop-color="#010207" stop-opacity=".65"/>
       <stop offset="1" stop-color="#010207" stop-opacity="0"/>
     </radialGradient>
+
     <linearGradient id="velvet">
       <stop offset="0" stop-color="#050609"/>
       <stop offset=".24" stop-color="#101216"/>
@@ -80,6 +87,7 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
       <stop offset=".67" stop-color="#101217"/>
       <stop offset="1" stop-color="#050609"/>
     </linearGradient>
+
     <linearGradient id="steel">
       <stop offset="0" stop-color="#06080c"/>
       <stop offset=".22" stop-color="#8d9299"/>
@@ -88,6 +96,7 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
       <stop offset=".93" stop-color="#1b1c22"/>
       <stop offset="1" stop-color="#808389"/>
     </linearGradient>
+
     <radialGradient id="falloff" r="71%">
       <stop offset="0" stop-color="#07090e" stop-opacity="0"/>
       <stop offset=".42" stop-color="#07090e" stop-opacity=".025"/>
@@ -95,6 +104,7 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
       <stop offset=".95" stop-color="#07090e" stop-opacity=".35"/>
       <stop offset="1" stop-color="#07090e" stop-opacity=".54"/>
     </radialGradient>
+
     <radialGradient id="spill">
       <stop offset="0" stop-color="param(lamp) #ffffff" stop-opacity=".48"/>
       <stop offset=".48" stop-color="param(lamp) #ffffff" stop-opacity=".19"/>
@@ -109,6 +119,7 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
       <path fill="url(#velvet)" d="M30 145H54V298Q42 296 30 298Z"/>
       <path fill="url(#velvet)" d="M53 145H64V297L53 298Z"/>
     </g>
+
     <g id="wing">
       <g opacity=".66">
         <use href="#drape"/>
@@ -117,8 +128,10 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
         <use href="#drape" x="192"/>
         <use href="#drape" x="256"/>
       </g>
+
       <path d="M0 144H320M0 150H320" stroke="#060709" stroke-width="5"/>
       <path d="M0 147H320" stroke="#292c32"/>
+
       <g fill="none">
         <path d="M0 80Q147 78 256 154Q351 125 404 67" stroke="#080a0e" stroke-width="6"/>
         <path d="M0 83Q147 81 256 157Q351 128 404 70" stroke="#33363d"/>
@@ -136,12 +149,14 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
     </g>
 
     <!-- Telescoping stand with a sliding collar, braced legs and rubber feet.  The floor is at local y = 0. -->
+
     <g id="stand">
       <ellipse cy="2" rx="65" ry="9" fill="url(#shadow)"/>
       <ellipse cy="11" rx="20" ry="5" fill="url(#shadow)"/>
       <path d="M-1.6 -126H1.6V-40H-1.6Z M-2.5 -55H2.5V-4H-2.5Z" fill="url(#steel)"/>
       <path d="M-4 -57H4V-50H-4Z M-5 -30H5V-23H-5Z M-4 -10H4V-4H-4Z" fill="#08090c" stroke="#373a40"/>
       <path d="M2 -54H9V-50M-4 -27H-9" stroke="#050608" stroke-width="3" fill="none"/>
+
       <g fill="none" stroke-linecap="round">
         <path d="M-27 -6L0 -6L28 -9M0 -6L-6 4" stroke="#090b10" stroke-width="2"/>
         <path d="M-42 1L0 -26L42 -2M0 -26L-9 13" stroke="#050609" stroke-width="4"/>
@@ -151,22 +166,28 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
     </g>
 
     <!-- The horizontal edges bow away from the horizon in the equirectangular projection. -->
+
     <path id="face" d="M-67 -62Q0 -76 67 -62V64Q0 66 -67 64Z"/>
+
     <g id="softbox">
       <use href="#face" fill="#07080a" stroke="#41444a" stroke-width="10"/>
       <use href="#face" fill="none" stroke="#07080a" stroke-width="8"/>
       <use href="#face" fill="param(lamp) #ffffff"/>
       <use href="#face" fill="url(#falloff)"/>
     </g>
+
     <g id="source">
       <ellipse rx="147" ry="148" fill="url(#spill)"/>
       <use href="#softbox" filter="{if ($diffusion > 0) then 'url(#diffuser)' else ()}"/>
     </g>
+
     <g id="strip">
       <use href="#stand" transform="translate(0 344) scale(.8)"/>
+
       <g transform="translate(0 222)">
         <g transform="scale({$w} {$h})">
           <ellipse rx="63" ry="141" fill="url(#spill)"/>
+
           <g filter="{if ($diffusion > 0) then 'url(#diffuser)' else ()}">
             <rect x="-19" y="-83" width="38" height="166" rx="2" fill="#060709" stroke="#393b40"/>
             <rect x="-15" y="-79" width="30" height="158" fill="param(lamp) #ffffff"/>
@@ -175,57 +196,72 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
         </g>
       </g>
     </g>
+
     <g id="bounce">
       <ellipse rx="134" ry="85" fill="url(#spill)" opacity=".64"/>
       <path d="M-64 -28Q0 -41 64 -28L52 27Q0 39 -52 27Z" fill="param(lamp) #ffffff"
         filter="url(#polish)" opacity=".26"/>
     </g>
+
     <path id="silk" d="M398 63Q512 34 626 63L582 119Q512 104 442 119Z"/>
   </defs>
 
   <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
     <rect width="1024" height="512" fill="param(background) #20242b"/>
     <rect width="1024" height="512" fill="url(#shade)"/>
+
     <use href="#wing"/>
     <use href="#wing" transform="translate(1024 0) scale(-1 1)"/>
+
     <ellipse cx="504" cy="287" rx="224" ry="198" fill="url(#sweep)"/>
     <ellipse cx="512" cy="350" rx="353" ry="110" fill="url(#pool)" opacity=".66"/>
 
     <!-- Broad floor reflections, softened by the satin finish. -->
+
     <use href="#bounce" transform="translate(330 386) scale({$w} {$h})">
       <param name="lamp" value="param(keyColor) #fff8ed"/>
     </use>
+
     <use href="#bounce" transform="translate(712 374) scale(.76 .85) scale({$w} {$h})">
       <param name="lamp" value="param(fillColor) #d6e7ff"/>
     </use>
+
     <use href="#bounce" transform="translate(106 367) scale(.34 .81) scale({$w} {$h})">
       <param name="lamp" value="param(rimColor) #eff6ff"/>
     </use>
+
     <use href="#bounce" transform="translate(918 367) scale(.34 .81) scale({$w} {$h})">
       <param name="lamp" value="param(rimColor) #eff6ff"/>
     </use>
+
     <ellipse cx="512" cy="429" rx="204" ry="71" fill="url(#pool)" opacity=".32"/>
 
     <!-- Power leads lie behind the stands. -->
+
     <g stroke="#07080b" stroke-width="1.6" fill="none">
       <path d="M106 253C91 332 137 343 86 341S59 322 23 323Q14 324 32 327T80 319L141 300"/>
       <path d="M330 226C307 300 367 361 297 353S195 318 223 315S258 327 231 327Q181 324 160 302"/>
       <path d="M712 221C735 282 687 349 754 345S848 322 821 318Q796 315 808 326T901 302"/>
       <path d="M918 259C941 337 887 346 940 341S1004 318 970 321T903 301"/>
     </g>
+
     <use href="#strip" x="106">
       <param name="lamp" value="param(rimColor) #eff6ff"/>
     </use>
+
     <use href="#strip" x="918">
       <param name="lamp" value="param(rimColor) #eff6ff"/>
     </use>
 
     <!-- Suspended diffusion frame. -->
+
     <g fill="none" stroke="#06080c" stroke-width="1.5">
       <path d="M327 35L396 63M371 102L441 121M697 35L628 63M653 102L583 121"/>
       <path d="M395 63Q364 82 349 86T326 68"/>
     </g>
+
     <ellipse cx="512" cy="83" rx="212" ry="82" fill="url(#pool)" opacity=".7"/>
+
     <g filter="{if ($diffusion > 0) then 'url(#diffuser)' else ()}">
       <use href="#silk" stroke="#08090d" stroke-width="8"/>
       <use href="#silk" fill="param(keyColor) #fff8ed"/>
@@ -234,9 +270,11 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
 
     <use href="#stand" transform="translate(330 357)"/>
     <use href="#stand" transform="translate(712 348) scale(.91)"/>
+
     <use href="#source" transform="translate(330 200) scale({$w} {$h})">
       <param name="lamp" value="param(keyColor) #fff8ed"/>
     </use>
+
     <use href="#source" transform="translate(712 217) scale(.74 .86) scale({$w} {$h})">
       <param name="lamp" value="param(fillColor) #d6e7ff"/>
     </use>

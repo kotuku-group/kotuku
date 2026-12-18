@@ -178,7 +178,8 @@ Attributes are unprefixed.  They accept the usual `x`, `y`, `width`, `height`, `
 **Lighting and surfaces**
 
 - `xvg:feLighting` – combined diffuse, specular and ambient lighting of an albedo (`in2`) over a height (`in`), with
-  PBR-style controls such as `metalness`, `fresnel`, `wrap` and `anisotropy`.
+  PBR-style controls such as `metalness`, `fresnel`, `wrap` and `anisotropy`.  `materialModel="standard"` lights
+  normalised surface maps (see [Surface Maps and Materials](#surface-maps-and-materials)).
 - `xvg:feNormalMap` – writes surface normals from a height field.
 - `xvg:feRefraction` – refracts the input through a height-defined transparent surface (lenses, water).
 - `xvg:feEdge` – slope measurement for edges, outlines, slope masks, direction fields and normals.
@@ -218,6 +219,35 @@ Attributes are unprefixed.  They accept the usual `x`, `y`, `width`, `height`, `
 - `xvg:feRadialBlur` – zoom and spin blur.
 - `xvg:feSlopeBlur` – blur, erode or expand along slopes of a height field: weathered edges, drips.
 - `xvg:feSymmetry` – kaleidoscope folding.
+
+## Surface Maps and Materials
+
+A filter's `xvg:maps` child exports its unlit albedo, height, normal, AO, roughness, metallic and reflectivity results.
+Another document imports them with `feImage` and `xvg:outputMap`.  Read `Surface Maps`, `Material Map Values`
+and `Standard Material Model` in the reference manual before writing either side.
+
+**Exporting**
+
+- Scalar maps hold 0 to 1 data from before lighting.  Keep Fresnel terms, highlight gains and exposure out of them, and
+  never stretch a map to its observed range.
+- Declare uniform finishes as maps, for example a `feFlood` in an SDR filter.  Scalar attributes on `xvg:feLighting`
+  are not exported by inference.
+- In an HDR filter a `feFlood` of 33% grey is read as 0.089.  Use `xvg:feMath` with scalar output for exact values.
+
+**Importing**
+
+- Use `xvg:feLighting materialModel="standard"` with `roughnessMap`, `metallicMap`, `reflectivityMap`, `occlusionMap`
+  and `normalMap`.  These read stored red by default, or the channel named by `roughnessChannel` and its siblings.
+- A missing map or an unpainted pixel uses the `roughness` (0.5), `metalness` (0) or `reflectivity` (0.5) attribute.
+  Opaque black is a real zero.
+- `reflectivity` drives both highlights and reflections, and `roughness` drives both highlight width and reflection
+  blur.  Leave `specularConstant` at 1, and leave `fresnel` and `reflectionBlur` unset unless overriding the model.
+- Configure a light source or matcap.  The standard model has no default light.
+- Apply local caps and masks to the maps before lighting, and re-export the adjusted maps rather than lit values.
+- If `xvg:param` must be used for a surface map, set `channel="red" transfer="stored"`.
+
+The default `legacy` model is unchanged.  Do not add `materialModel="standard"` to an existing document without comparing
+renders, because its highlights, reflections and ambient light on metals will all change.
 
 ## HDR Filters
 
@@ -323,6 +353,8 @@ Rendering to PNG (see [Workflow](#workflow)) shows only the tone-mapped result. 
 - Expecting `xvg:if` or `xvg:requiredParams` to gate a gradient, filter or other definition.
 - Passing 8-bit images between primitives where heights are intended; use `xvg:outputMode="height"` throughout a
   lighting chain.
+- Binding a surface map through `xvg:param` without `channel="red" transfer="stored"`, which decodes the data as sRGB.
+- Carrying `specularExponent` or gain-scaling primitives from legacy lighting into `materialModel="standard"`.
 - Placing a byte-only effect between HDR lighting and `xvg:feToneMap`, which clips the highlights; or drawing an
   untoned HDR result, which is clipped on composition.
 - Setting `xvg:precision="hdr"` under `svg1`/`svg2` compliance, where the filter is rejected.

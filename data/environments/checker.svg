@@ -47,6 +47,7 @@ guideColor    Horizon and north marker (#ff5726)
         <feFuncG type="linear" slope="param(brightness) 1"/>
         <feFuncB type="linear" slope="param(brightness) 1"/>
       </feComponentTransfer>
+
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
     </filter>
 
@@ -64,6 +65,7 @@ guideColor    Horizon and north marker (#ff5726)
       <path d="M-23 0H-14M14 0H23M0 -23V-14M0 14V23" stroke="#101010" stroke-width="4"/>
       <path d="M-23 0H-14M14 0H23M0 -23V-14M0 14V23" stroke="#ffffff" stroke-width="1.5"/>
     </g>
+
     <g id="south">
       <use href="#dial"/>
       <path d="M5 -6H-3Q-5 -6 -5 -4V-2Q-5 0 -3 0H3Q5 0 5 2V4Q5 6 3 6H-5"
@@ -86,12 +88,14 @@ guideColor    Horizon and north marker (#ff5726)
         <use href="#ticks" x="512"/>
         <use href="#ticks" x="768"/>
       </g>
+
       <use href="#south"/>
       <use href="#south" x="1024"/>
       <use href="#dial" x="256"/>
       <use href="#dial" x="512"/>
       <use href="#dial" x="768"/>
       <path d="M506 -25L512 -35L518 -25Z" class="north"/>
+
       <g fill="none" stroke="#ffffff" stroke-width="3" stroke-linejoin="bevel">
         <path d="M249 -7L252 7L256 -3L260 7L263 -7"/>
         <path d="M507 7V-7L517 7V-7"/>

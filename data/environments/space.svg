@@ -29,16 +29,21 @@ variation     Seed for the nebula and stars (53)
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
       color-interpolation-filters="sRGB">
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+
       <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+
       <feComponentTransfer in="tinted" result="exposed">
         <feFuncR type="linear" slope="param(brightness) 1"/>
         <feFuncG type="linear" slope="param(brightness) 1"/>
         <feFuncB type="linear" slope="param(brightness) 1"/>
       </feComponentTransfer>
+
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
     </filter>
+
     <!-- Signed distance to an inclined plane on the unit sphere.  The same gas clouds and dust
          lanes continue through the wrap, and their contrast falls away towards both poles. -->
+
     <filter id="galaxy" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
       color-interpolation-filters="sRGB">
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
@@ -55,6 +60,7 @@ variation     Seed for the nebula and stars (53)
       <xvg:feMath in="up" in2="rise" operator="add" result="plane"/>
 
       <!-- Distort the gas twice, first at the scale of the great rifts, then in fine filaments. -->
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0078125 .012" period="8 0" seed="{$seed}"
         persistence=".54" numOctaves="6" outputMode="height" result="swell"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0146484375 .022" period="15 0" seed="{$seed + 1}"
@@ -77,6 +83,7 @@ variation     Seed for the nebula and stars (53)
       <xvg:feMath in="gas" in2="halo" operator="multiply" result="vapour"/>
       <xvg:feMath in="band" operator="multiply" valueB=".18" result="core"/>
       <xvg:feMath in="vapour" in2="core" operator="add" result="density"/>
+
       <xvg:feGradientMap in="density" result="cloud">
         <stop offset="0" stop-color="#020511"/>
         <stop offset=".14" stop-color="#071631"/>
@@ -87,25 +94,32 @@ variation     Seed for the nebula and stars (53)
         <stop offset=".81" stop-color="#ffda9a"/>
         <stop offset=".95" stop-color="#fff9ec"/>
       </xvg:feGradientMap>
+
       <xvg:feMath in="plane" operator="abs" result="axis"/>
       <xvg:feMath in="axis" operator="smoothstep" valueB=".41" valueC="0" result="lane"/>
       <xvg:feMath in="thread" in2="swell" operator="lerp" valueC=".57" result="smoke"/>
       <xvg:feMath in="smoke" operator="smoothstep" valueB=".4" valueC=".61" result="soot"/>
       <xvg:feMath in="soot" in2="lane" operator="multiply" result="dust"/>
+
       <xvg:feGradientMap in="dust" result="absorption">
         <stop offset="0" stop-color="#ffffff"/>
         <stop offset=".36" stop-color="#95687c"/>
         <stop offset=".72" stop-color="#301f35"/>
         <stop offset="1" stop-color="#090a1d"/>
       </xvg:feGradientMap>
+
       <feBlend in="absorption" in2="cloud" mode="multiply" result="diffuse"/>
+
       <xvg:feMath in="belt" operator="smoothstep" valueB=".04" valueC=".57" result="falloff"/>
+
       <feFlood flood-color="#020511" result="void"/>
+
       <feComposite in="diffuse" in2="void" xvg:operator="copy" xvg:amountMask="falloff" xvg:amount="{$gas}"/>
     </filter>
 
     <!-- Uniform solid angle gives fewer stars per map pixel near the poles.  The particles are
          sampled from the three coloured points inside the filtered group. -->
+
     <filter id="pinpoints" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
       color-interpolation-filters="sRGB">
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
@@ -122,23 +136,27 @@ variation     Seed for the nebula and stars (53)
         <xvg:param target="opacity" in="fade" min="0" max=".76"/>
       </xvg:feScatter>
     </filter>
+
     <radialGradient id="blue">
       <stop offset="0" stop-color="#ffffff"/>
       <stop offset=".11" stop-color="#98eeff" stop-opacity=".94"/>
       <stop offset=".29" stop-color="#478cff" stop-opacity=".46"/>
       <stop offset="1" stop-color="#1443cc" stop-opacity="0"/>
     </radialGradient>
+
     <radialGradient id="amber">
       <stop offset="0" stop-color="#fffcf1"/>
       <stop offset=".14" stop-color="#ffddad"/>
       <stop offset=".33" stop-color="#ff7847" stop-opacity=".44"/>
       <stop offset="1" stop-color="#dd4722" stop-opacity="0"/>
     </radialGradient>
+
     <g id="beacon">
       <circle r="12" fill="url(#blue)"/>
       <path d="M-13 0L-.83 -.64L0 -9L.83 -.64L13 0L.83 .64L0 9L-.83 .64Z" fill="#a2dfff" opacity=".68"/>
       <circle r="1.37" fill="white"/>
     </g>
+
     <xvg:prolog><![CDATA[
       declare function local:lights($seed, $start) {
         for $i in $start to ($start + 59)
@@ -156,6 +174,7 @@ variation     Seed for the nebula and stars (53)
 
     <!-- Reconstruct the visible hemisphere from the sky ray.  For an equatorial disc, the
          transverse components of the ray divided by sin(angular radius) give its surface normal. -->
+
     <filter id="world" x="509" y="188" width="136" height="136" filterUnits="userSpaceOnUse"
       color-interpolation-filters="sRGB">
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>

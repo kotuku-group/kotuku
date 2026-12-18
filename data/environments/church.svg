@@ -40,8 +40,10 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
         <feFuncG type="linear" slope="param(brightness) 1"/>
         <feFuncB type="linear" slope="param(brightness) 1"/>
       </feComponentTransfer>
+
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
     </filter>
+
     <linearGradient id="sky" x2="0" y2="1" color-interpolation="oklab">
       <stop offset="0" stop-color="param(skyTop) #103769"/>
       <stop offset=".41" stop-color="param(skyMid) #225994"/>
@@ -49,6 +51,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
       <stop offset=".92" stop-color="#73b1e6"/>
       <stop offset="1" stop-color="param(skyHorizon) #c0e2f5"/>
     </linearGradient>
+
     <radialGradient id="glare">
       <stop offset="0" stop-color="param(sunColor) #fffffb"/>
       <stop offset=".028" stop-color="param(sunColor) #fffde2"/>
@@ -62,6 +65,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
       color-interpolation-filters="sRGB">
       <!-- Sample the same periodic cloud field in every direction.  As the angle from the zenith increases,
         the tangent projection compresses the billows into thin lines near the horizon. -->
+
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
       <xvg:feMath in="uv" operator="vecX" result="u"/>
       <xvg:feMath in="uv" operator="vecY" result="v"/>
@@ -72,15 +76,20 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
       <xvg:feMath in="angle" operator="tan" result="radius"/>
       <xvg:feMath in="radius" in2="east" operator="multiply" result="cx"/>
       <xvg:feMath in="radius" in2="north" operator="multiply" result="cy"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0107421875 .03409091" period="11 9"
         numOctaves="7" persistence=".61" seed="{$seed}" normalise="true" outputMode="height" result="billows"/>
+
       <xvg:feLookup in="billows" xMap="cx" yMap="cy" scaleX=".41" scaleY=".32"
         offsetX=".12" offsetY=".32" edgeMode="repeat" result="cloud"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0205078125 .056" period="21 0"
         numOctaves="5" persistence=".61" seed="{$seed + 1}" normalise="true" outputMode="height" result="wind"/>
+
       <xvg:feMath in="cloud" in2="wind" operator="lerp" valueC=".48" result="texture"/>
 
       <!-- Keep the clouds in separate banks, with the fine structure of the noise along their edges. -->
+
       <feGaussianBlur in="SourceAlpha" stdDeviation="11 7" edgeMode="wrap" xvg:outputMode="height" result="bank"/>
       <xvg:feMath in="texture" in2="bank" operator="lerp" valueC=".187" result="density"/>
       <xvg:feMath in="density" operator="smoothstep" valueB=".453" valueC=".546" result="cover"/>
@@ -92,6 +101,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
       </xvg:feGradientMap>
 
       <!-- Sample towards the sun to separate the bright tops from the shaded undersides. -->
+
       <feGaussianBlur in="density" stdDeviation="2" edgeMode="wrap" xvg:outputMode="height" result="soft"/>
       <xvg:feLookup in="soft" offsetX="-.006" offsetY="-.044" edgeMode="repeat" result="upwind"/>
       <xvg:feMath in="density" in2="upwind" operator="subtract" result="slope"/>
@@ -107,6 +117,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
 
     <!-- A stripe parallel to the road projects to atan(height / distance * cos(longitude)).
          Continue the rear verge beyond both edges.  Each boundary shares the two vanishing points. -->
+
     <xvg:prolog><![CDATA[
       declare function local:edge($centre, $ratio, $dir) {
         for $j in -64 to 64
@@ -119,30 +130,38 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
           string-join(local:edge($centre, $far, -1), ' '), 'Z')
       };
     ]]></xvg:prolog>
+
     <linearGradient id="asphalt" x2="0" y2="1">
       <stop offset="0" stop-color="#bdb5aa"/>
       <stop offset=".19" stop-color="#ada69c"/>
       <stop offset=".49" stop-color="param(roadColor) #918c88"/>
       <stop offset="1" stop-color="#69686b"/>
     </linearGradient>
+
     <linearGradient id="grass" x2=".12" y2="1">
       <stop offset="0" stop-color="#35421e"/>
       <stop offset=".41" stop-color="#77832c"/>
       <stop offset="1" stop-color="#a7a147"/>
     </linearGradient>
+
     <filter id="aggregate" filterUnits="userSpaceOnUse" x="0" y="256" width="1024" height="256"
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".01953125 .0625" period="20 16" numOctaves="4"
         seed="31" outputMode="height" result="wear"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".46875 .5" period="480 128" numOctaves="3"
         seed="47" outputMode="height" result="grit"/>
+
       <xvg:feMath in="wear" in2="grit" operator="lerp" valueC=".78" result="surface"/>
+
       <xvg:feGradientMap in="surface" result="grain">
         <stop offset=".12" stop-color="#201c1b" stop-opacity=".56"/>
         <stop offset=".49" stop-color="#5d5346" stop-opacity="0"/>
         <stop offset=".83" stop-color="#fff6ea" stop-opacity=".49"/>
       </xvg:feGradientMap>
+
       <!-- Intersect the view ray with the road plane and tile the grit in ground coordinates. -->
+
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
       <xvg:feMath in="uv" operator="vecX" result="u"/>
       <xvg:feMath in="uv" operator="vecY" result="v"/>
@@ -153,13 +172,17 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
       <xvg:feMath in="azimuth" operator="cos" result="north"/>
       <xvg:feMath in="east" operator="divide" in2="slope" result="across"/>
       <xvg:feMath in="north" operator="divide" in2="slope" result="along"/>
+
       <xvg:feLookup in="grain" xMap="across" yMap="along" scaleX=".16" scaleY=".64" offsetX=".5" offsetY=".5"
         edgeMode="repeat" result="projected"/>
+
       <xvg:feMath in="v" operator="smoothstep" valueB="0" valueC=".36" result="distance"/>
       <xvg:feMath in="v" operator="smoothstep" valueB=".997" valueC=".96" result="pole"/>
       <xvg:feMath in="distance" in2="pole" operator="multiply" result="strength"/>
+
       <feComposite in="projected" in2="SourceGraphic" operator="atop" xvg:amount=".76" xvg:amountMask="strength"/>
     </filter>
+
     <g id="rear_bank">
       <path d="{local:band(0, 0.245, -0.01)}" fill="url(#grass)"/>
       <path d="{local:band(0, 0.27, 0.245)}" fill="#c7b795"/>
@@ -167,6 +190,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
       <path d="{local:band(0, 0.31, 0.28)}" fill="#b8b0a4"/>
       <path d="{local:band(0, 0.315, 0.31)}" fill="#736e69"/>
     </g>
+
     <g id="street">
       <rect y="256" width="1024" height="256" fill="url(#asphalt)"/>
       <use href="#rear_bank"/>
@@ -183,54 +207,72 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
     </g>
 
     <!-- Sunlit leaf clusters, with an open branching structure visible below the crowns. -->
+
     <radialGradient id="spray" cx=".34" cy=".21" r=".82">
       <stop offset="0" stop-color="#99a43e"/>
       <stop offset=".36" stop-color="#648532"/>
       <stop offset=".73" stop-color="#334e1e"/>
       <stop offset="1" stop-color="#152e1d"/>
     </radialGradient>
+
     <linearGradient id="fir" x2=".89" y2=".29">
       <stop offset="0" stop-color="#91a445"/>
       <stop offset=".31" stop-color="#57772f"/>
       <stop offset=".65" stop-color="#244722"/>
       <stop offset="1" stop-color="#0d221d"/>
     </linearGradient>
+
     <filter id="foliage" filterUnits="userSpaceOnUse" x="0" y="60" width="1024" height="238"
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".068359375 .085" period="70 0"
         numOctaves="5" persistence=".73" seed="140" outputMode="height" result="boughs"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".30078125 .36" period="308 0"
         numOctaves="3" seed="21" outputMode="height" result="tips"/>
+
       <xvg:feMath in="boughs" in2="tips" operator="pack" outputMode="vector" result="field"/>
       <xvg:feMath in="field" operator="subtract" valueB=".5" outputMode="vector" result="offsets"/>
+
       <feDisplacementMap in="SourceGraphic" xvg:vectorMap="offsets" xvg:scaleX="14" xvg:scaleY="13"
         xvg:edgeMode="repeat" result="leaves"/>
+
       <xvg:feMath in="boughs" in2="tips" operator="lerp" valueC=".67" result="light"/>
+
       <xvg:feGradientMap in="light" result="mottle">
         <stop offset=".24" stop-color="#171311"/>
         <stop offset=".49" stop-color="#746f57"/>
         <stop offset=".65" stop-color="#c5c582"/>
         <stop offset=".79" stop-color="#ffffce"/>
       </xvg:feGradientMap>
+
       <feBlend in="mottle" in2="leaves" mode="overlay" result="dapple"/>
+
       <feComposite in="dapple" in2="leaves" operator="in"/>
     </filter>
+
     <filter id="leaf_shadows" filterUnits="userSpaceOnUse" x="0" y="256" width="1024" height="80">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".06 .17" numOctaves="3" seed="21"
         outputMode="height" result="openings"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".035 .09" numOctaves="4" seed="37"
         outputMode="height" result="outline"/>
+
       <xvg:feMath in="openings" in2="outline" operator="pack" outputMode="vector" result="field"/>
       <xvg:feMath in="field" operator="subtract" valueB=".5" outputMode="vector" result="offsets"/>
+
       <feDisplacementMap in="SourceGraphic" xvg:vectorMap="offsets" xvg:scaleX="32" xvg:scaleY="19"
         result="branches"/>
+
       <xvg:feGradientMap in="openings" result="cover">
         <stop offset=".48" stop-color="#ffffff"/>
         <stop offset=".77" stop-color="#ffffff" stop-opacity=".14"/>
       </xvg:feGradientMap>
+
       <feComposite in="branches" in2="cover" operator="in" result="shadow"/>
+
       <feGaussianBlur in="shadow" stdDeviation=".84"/>
     </filter>
+
     <g id="trunk">
       <path d="M-6 0Q-1 -3 -3 -26Q-9 -42 -31 -47L-15 -44L-23 -61L-10 -42L-2 -34L-7 -72L1 -37
         L8 -45L17 -69L12 -47L31 -59L12 -42Q3 -33 2 -26Q1 -6 6 0Z" fill="#2b2423"/>
@@ -238,6 +280,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
         stroke-width=".78"/>
       <path d="M-2 -3L-1 -17L-1 -10L0 -23M-1 -29L-5 -41M2 -1L1 -13" stroke="#181317" stroke-width=".7"/>
     </g>
+
     <g id="oak">
       <path d="M-43 -42Q-61 -61 -36 -65Q-42 -83 -25 -84Q-9 -99 10 -88Q30 -90 33 -72Q56 -72 43 -55
         Q58 -38 30 -38Q19 -28 9 -44L-5 -41Q-17 -33 -22 -45Z" fill="#172d19"/>
@@ -252,6 +295,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
         <ellipse cx="-18" cy="-63" rx="15" ry="12"/>
       </g>
     </g>
+
     <g id="cypress">
       <path d="M0 0Q-15 1 -11 -28L-13 -26L-8 -49L-10 -47L-4 -66L-5 -64L1 -83L5 -60L7 -63L8 -42L10 -47
         L11 -23L13 -27Q16 -2 0 0Z" fill="url(#fir)"/>
@@ -259,10 +303,12 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
     </g>
 
     <!-- Share positions between the crisp trunks, broken foliage and ground shadows. -->
+
     <radialGradient id="shade">
       <stop offset=".12" stop-color="#101628" stop-opacity=".72"/>
       <stop offset="1" stop-color="#17162a" stop-opacity="0"/>
     </radialGradient>
+
     <xvg:prolog><![CDATA[
       declare function local:grove($layer) {
         for $x at $i in (72, 121, 164, 197, 216, 231, 284, 307, 340, 391, 632, 684, 716, 738, 792, 820, 858, 905, 950)
@@ -275,15 +321,18 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
         else <use href="#{$layer}" transform="translate({$x} {$y}) scale({$width} {$size})"/>
       };
     ]]></xvg:prolog>
+
     <g id="park">
       <path d="M0 246L36 240L63 242L126 229L204 249L241 244L274 252L332 231L430 243L514 228L625 245
         L684 237L731 246L775 249L820 235L901 241L948 228L1001 246H1024V256H0Z" fill="#7291a1"/>
+
       <g filter="url(#foliage)">
         <path d="M0 249H32L50 230L100 228L174 242L241 253L258 255L301 245L400 225L453 228L512 245
           L634 222L702 236L761 254L782 253L845 236L912 227L963 237L1000 249H1024V258H0Z" fill="#426146"/>
         <path d="M0 254H31L72 239L140 244L215 254L256 256L317 249L352 243L411 230L487 237L537 248
           L632 231L688 241L723 252L768 256L826 247L897 244L970 248L1001 254H1024V258H0Z" fill="#2f4828"/>
       </g>
+
       <g fill="url(#shade)" filter="url(#leaf_shadows)" opacity=".83">
         <ellipse cx="113" cy="296" rx="80" ry="13" transform="rotate(7 113 296)"/>
         <ellipse cx="851" cy="289" rx="59" ry="9" transform="rotate(13 851 289)"/>
@@ -291,8 +340,10 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
         <ellipse cx="688" cy="276" rx="45" ry="9" transform="rotate(-8 688 276)"/>
         <ellipse cx="408" cy="280" rx="52" ry="8" transform="rotate(8 408 280)"/>
       </g>
+
       <xvg:query expr="local:grove('shade')"/>
       <xvg:query expr="local:grove('trunk')"/>
+
       <g filter="url(#foliage)">
         <xvg:query expr="local:grove('oak')"/>
         <use href="#cypress" transform="translate(423 268) scale(1.42 .86)"/>
@@ -304,6 +355,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
     </g>
 
     <!-- Stonework and glass.  The tower is seen slightly from its sunlit left side. -->
+
     <linearGradient id="limestone" x2=".23" y2="1">
       <stop offset="0" stop-color="#e4dace"/>
       <stop offset=".31" stop-color="#c0b9b4"/>
@@ -311,18 +363,21 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
       <stop offset=".82" stop-color="#b4b0ad"/>
       <stop offset="1" stop-color="#777984"/>
     </linearGradient>
+
     <linearGradient id="sandstone" x2=".42" y2="1">
       <stop offset="0" stop-color="#885f48"/>
       <stop offset=".43" stop-color="#c19a71"/>
       <stop offset=".82" stop-color="#93745a"/>
       <stop offset="1" stop-color="#534b45"/>
     </linearGradient>
+
     <linearGradient id="glass" x2=".32" y2="1">
       <stop offset="0" stop-color="#0b111b"/>
       <stop offset=".4" stop-color="#18334d"/>
       <stop offset=".73" stop-color="#30526b"/>
       <stop offset="1" stop-color="#122137"/>
     </linearGradient>
+
     <linearGradient id="zinc" x2=".17" y2="1">
       <stop offset="0" stop-color="#d2e4fe"/>
       <stop offset=".39" stop-color="#6c90b8"/>
@@ -330,23 +385,28 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
       <stop offset=".83" stop-color="#56759a"/>
       <stop offset="1" stop-color="#98afcb"/>
     </linearGradient>
+
     <linearGradient id="wood">
       <stop offset="0" stop-color="#49281e"/>
       <stop offset=".43" stop-color="#83422b"/>
       <stop offset=".88" stop-color="#ab603a"/>
       <stop offset="1" stop-color="#703522"/>
     </linearGradient>
+
     <filter id="stone" filterUnits="userSpaceOnUse" x="315" y="140" width="395" height="154"
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".29 .45" numOctaves="4" seed="57"
         outputMode="height" result="pits"/>
+
       <xvg:feGradientMap in="pits" result="flecks">
         <stop offset=".17" stop-color="#432a22" stop-opacity=".32"/>
         <stop offset=".5" stop-color="#775243" stop-opacity="0"/>
         <stop offset=".88" stop-color="#fffbe1" stop-opacity=".34"/>
       </xvg:feGradientMap>
+
       <feComposite in="flecks" in2="SourceGraphic" operator="atop"/>
     </filter>
+
     <xvg:prolog><![CDATA[
       declare function local:masonry($rows, $cols) {
         for $j in 0 to ($rows - 1)
@@ -361,9 +421,13 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
         </g>
       };
     ]]></xvg:prolog>
+
     <g id="blockwork"><xvg:query expr="local:masonry(10, 21)"/></g>
+
     <path id="nave" d="M448 269V207L501 177L574 211V269Z"/>
+
     <clipPath id="nave_clip"><use href="#nave"/></clipPath>
+
     <g id="lancet">
       <path d="M-5 0V-21A5 5 0 0 1 5 -21V0Z" fill="url(#glass)" stroke="#48434a" stroke-width="1.3"/>
       <path d="M-5 -20H5M0 -25V0" stroke="#8193a5" stroke-width=".51"/>
@@ -371,12 +435,14 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
       <path d="M-7 0H7M-6 -21H-4M4 -21H6M-1.5 -27H1.5" stroke="#dbccb9" stroke-width="1.7"/>
       <path d="M-5 -1H5M-5 -20H5" stroke="#b7b6b7" stroke-width=".6"/>
     </g>
+
     <g id="pair">
       <use href="#lancet" x="-5.9"/>
       <use href="#lancet" x="5.9"/>
       <path d="M-13 -21A13 12 0 0 1 13 -21L6 -27H-6Z" fill="#dbcbb3"/>
       <circle cy="-29" r="2.12" fill="#1b3144" stroke="#f8e5ce" stroke-width=".8"/>
     </g>
+
     <g id="wings">
       <use href="#nave" fill="url(#sandstone)"/>
       <g clip-path="url(#nave_clip)">
@@ -391,6 +457,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
         <use href="#lancet" transform="translate(555 261) scale(.89 .87)"/>
         <path d="M537 198L576 211V269H527Z" fill="#0b1625" opacity=".38"/>
       </g>
+
       <path d="M443 207L503 174L579 211M444 235L490 218H532L578 236" fill="none" stroke="#452d2c"
         stroke-width="3.6"/>
       <path d="M443 209L503 176L579 213M444 237L490 220H532L578 238" fill="none" stroke="#faf1df"
@@ -412,18 +479,22 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
       <circle cx="511.4" cy="101" r="1.87" fill="url(#zinc)" stroke="#334559" stroke-width=".5"/>
       <circle cx="510.8" cy="100.5" r=".74" fill="white"/>
     </g>
+
     <g id="oculus">
       <circle cx="1.7" cy="1.3" r="12.8" fill="#45505c" opacity=".64"/>
       <circle r="11.6" fill="url(#glass)" stroke="#f8ead6" stroke-width="3.6"/>
       <circle r="10.1" stroke="#51463e" stroke-width="1" fill="none"/>
+
       <path d="M0 -9.6A9.6 9.6 0 0 0 -9.6 0H0ZM0 0H9.6A9.6 9.6 0 0 1 0 9.6Z" fill="#070e1d" opacity=".75"/>
       <path d="M-10 0H10M0 -10V10" stroke="#8c9eb0" stroke-width="1.1"/>
+
       <xvg:query><![CDATA[
         for $i in 0 to 15
         return <path d="M-2.48 -13L-1.9 -10H1.9L2.48 -13Z" transform="rotate({22.5 * $i})"
           fill="{if ($i mod 4 = 0) then '#eadbc7' else '#cdbfb0'}" stroke="#847970" stroke-width=".27"/>
       ]]></xvg:query>
     </g>
+
     <g id="portal">
       <path d="M-14 0V-26A14 13 0 0 1 14 -26V0" fill="#27232a" stroke="#5c5a61" stroke-width="4"/>
       <path d="M-14 0V-26A14 13 0 0 1 14 -26V0" fill="none" stroke="#e5d7c3" stroke-width="2.9"/>
@@ -441,6 +512,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
         fill="#115693" stroke="#f6b141" stroke-width=".58"/>
       <path d="M-3 -7V-4M3 -7V-4" stroke="#d8ae70" stroke-width=".75"/>
     </g>
+
     <g id="quoins">
       <xvg:query><![CDATA[
         for $i in 0 to 26
@@ -452,6 +524,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
         </g>
       ]]></xvg:query>
     </g>
+
     <g id="tower">
       <path d="M481 268V171L489 152L493 267Z" fill="#fff2dc"/>
       <path d="M482 210V194Q483 189 485 188V207Z" fill="#70594e"/>
@@ -474,6 +547,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
         stroke-width="1.35"/>
       <path d="M480 264H511L532 278H472V274H475V271H478V268H480Z" fill="#0e1b32" opacity=".63"/>
     </g>
+
     <g id="garden_wall">
       <rect width="97" height="12" fill="#a5947d"/>
       <g transform="translate(3 1) scale(.95 1)"><xvg:query expr="local:masonry(3, 14)"/></g>
@@ -499,15 +573,19 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
       <path d="M702 203Q740 178 760 191Q788 166 806 185Q847 172 869 211Q797 218 702 203Z
         M770 94Q817 80 844 47Q857 33 882 68Q913 61 959 82Q897 99 770 94Z"/>
     </g>
+
     <ellipse cx="290" cy="136" rx="165" ry="135" fill="url(#glare)" opacity="param(sunGlow) 1"/>
+
     <g filter="url(#aggregate)">
       <use href="#street"/>
     </g>
+
     <use href="#park"/>
     <ellipse cx="507" cy="273" rx="131" ry="11" fill="url(#shade)"/>
     <ellipse cx="447" cy="278" rx="42" ry="5" fill="url(#shade)"/>
     <ellipse cx="571" cy="277" rx="34" ry="6" fill="url(#shade)"/>
     <use href="#spire"/>
+
     <g filter="url(#stone)">
       <use href="#wings"/>
       <use href="#tower"/>
