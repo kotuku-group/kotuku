@@ -1,0 +1,472 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
+
+  <title>City at Night</title>
+  <desc>
+Night harbour for LightingFX environment reflections.
+
+Supported parameters:
+
+tint          Overall colour cast (#ffffff)
+brightness    Exposure multiplier (1)
+saturation    Saturation multiplier (1)
+skyTop        Zenith colour (#060e19)
+skyHorizon    Sky glow above the harbour (#15547b)
+roughness     Distortion of reflected light, 0..1 (0.6)
+variation     Seed for the lit windows, waterfront lights and ripples (37)
+  </desc>
+
+  <xvg:let name="seed" expr="round(xvg:num('variation', 37))"/>
+  <xvg:let name="chop" expr="xvg:clamp(xvg:num('roughness', 0.6), 0, 1)"/>
+  <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
+
+  <defs>
+    <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      color-interpolation-filters="sRGB">
+
+      <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+
+      <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+
+      <feComponentTransfer in="tinted" result="exposed">
+        <feFuncR type="linear" slope="param(brightness) 1"/>
+        <feFuncG type="linear" slope="param(brightness) 1"/>
+        <feFuncB type="linear" slope="param(brightness) 1"/>
+      </feComponentTransfer>
+
+      <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <linearGradient id="night" x2="0" y2="1" color-interpolation="oklab">
+      <stop offset="0" stop-color="param(skyTop) #060e19"/>
+      <stop offset=".52" stop-color="#071d32"/>
+      <stop offset=".83" stop-color="#093457"/>
+      <stop offset="1" stop-color="param(skyHorizon) #15547b"/>
+    </linearGradient>
+    <radialGradient id="haze">
+      <stop offset="0" stop-color="#19b3db" stop-opacity=".46"/>
+      <stop offset=".45" stop-color="#007bba" stop-opacity=".17"/>
+      <stop offset="1" stop-color="#0077ce" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gold">
+      <stop offset="0" stop-color="#fff9e6"/>
+      <stop offset=".12" stop-color="#ffbb7c" stop-opacity=".9"/>
+      <stop offset=".33" stop-color="#ff6528" stop-opacity=".31"/>
+      <stop offset="1" stop-color="#fd4916" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ice">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".13" stop-color="#a5faff" stop-opacity=".97"/>
+      <stop offset=".42" stop-color="#2acaff" stop-opacity=".31"/>
+      <stop offset="1" stop-color="#0088ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass" x2="0" y2="1">
+      <stop offset="0" stop-color="#081423"/>
+      <stop offset=".36" stop-color="#061932"/>
+      <stop offset=".8" stop-color="#073457"/>
+      <stop offset="1" stop-color="#176089"/>
+    </linearGradient>
+    <linearGradient id="shadow">
+      <stop offset="0" stop-color="#030b16"/>
+      <stop offset=".18" stop-color="#091c34"/>
+      <stop offset=".23" stop-color="#07121f"/>
+      <stop offset=".8" stop-color="#061425"/>
+      <stop offset="1" stop-color="#0c2d49"/>
+    </linearGradient>
+    <linearGradient id="crown" x2=".2" y2="1">
+      <stop offset="0" stop-color="#1885c2"/>
+      <stop offset=".5" stop-color="#6adeff"/>
+      <stop offset=".84" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#b5eaff"/>
+    </linearGradient>
+    <linearGradient id="bronze" x2=".34" y2="1">
+      <stop offset="0" stop-color="#ffe0ae"/>
+      <stop offset=".52" stop-color="#fffce5"/>
+      <stop offset="1" stop-color="#fa6334"/>
+    </linearGradient>
+
+    <!-- Three independent window layouts share a 10 bay, 40 storey grid. -->
+
+    <xvg:prolog><![CDATA[
+      declare function local:windows($block, $seed) {
+        for $band in 1 to 5
+        let $tone := subsequence(('#1b5d86', '#479bca', '#8edefc', '#ffd4a6', '#efffff'), $band, 1)
+        let $count := subsequence((51, 44, 31, 12, 19), $band, 1)
+        let $panes := for $j in 1 to $count
+          let $n := abs(math:sin($j * 13.17 + $block * 73 + $band * 11 + $seed) * 43758)
+          let $i := floor($n) mod 400
+          let $x := ($i mod 10) * 2.4 + 0.35
+          let $y := floor($i div 10) * 3 + 0.6
+          let $w := if ($j mod 3 < 1) then 0.8 else 1.85
+          let $h := if ($j mod 5 < 2) then 0.85 else 1.65
+          return concat('M', $x, ' ', $y, 'h', $w, 'v', $h, 'h-', $w, 'Z')
+        return <path d="{string-join($panes, '')}" fill="{$tone}"/>
+      };
+    ]]></xvg:prolog>
+
+    <g id="windows1"><xvg:query expr="local:windows(1, $seed)"/></g>
+    <g id="windows2"><xvg:query expr="local:windows(2, $seed)"/></g>
+    <g id="windows3"><xvg:query expr="local:windows(3, $seed)"/></g>
+
+    <g id="grid" fill="none">
+      <path stroke="#6fb9df" stroke-opacity=".35" stroke-width=".32"
+        d="M0 0V120M2.4 0V120M4.8 0V120M7.2 0V120M9.6 0V120M12 0V120M14.4 0V120
+           M16.8 0V120M19.2 0V120M21.6 0V120M24 0V120"/>
+      <path stroke="#75b1d2" stroke-opacity=".44" stroke-width=".34"
+        d="M0 0H24M0 3H24M0 6H24M0 9H24M0 12H24M0 15H24M0 18H24M0 21H24M0 24H24M0 27H24
+           M0 30H24M0 33H24M0 36H24M0 39H24M0 42H24M0 45H24M0 48H24M0 51H24M0 54H24M0 57H24
+           M0 60H24M0 63H24M0 66H24M0 69H24M0 72H24M0 75H24M0 78H24M0 81H24M0 84H24M0 87H24
+           M0 90H24M0 93H24M0 96H24M0 99H24M0 102H24M0 105H24M0 108H24M0 111H24M0 114H24M0 117H24"/>
+    </g>
+
+    <g id="east">
+      <rect width="24" height="120" fill="url(#glass)"/>
+      <use href="#grid"/>
+      <use href="#windows1"/>
+      <path d="M.3 0V120M9.6 0V120M21.6 0V120" stroke="#61bbe9" stroke-width=".55" opacity=".51"/>
+    </g>
+
+    <g id="west">
+      <rect width="24" height="120" fill="url(#shadow)"/>
+      <use href="#grid" opacity=".47"/>
+      <use href="#windows2" opacity=".77"/>
+      <path d="M5 0V120M17 0V120" stroke="#020815" stroke-width="1.2"/>
+    </g>
+
+    <g id="office_tower">
+      <use href="#east" transform="translate(0 4) skewY(-14) scale(.55 1)"/>
+      <use href="#west" transform="translate(13 0) skewY(9) scale(.93 1)"/>
+      <path d="M0 4L13 0L35 3.5M13 0V120" stroke="#8ac6e0" stroke-width=".5" opacity=".7" fill="none"/>
+      <g stroke="#8acbef" stroke-width=".55" opacity=".73" fill="none">
+        <path transform="translate(0 4) skewY(-14) scale(.55 1)" d="M12 69H24M0 93H24"/>
+        <path transform="translate(13 0) skewY(9) scale(.93 1)" d="M0 15H16.8M0 18H9.6M0 69H24M0 93H22.8"/>
+      </g>
+    </g>
+
+    <g id="office">
+      <path fill="#0c1c2a" d="M4 3V-3L15 -6L30 -3V5Z"/>
+      <path d="M10 -4.6V-9M28 -3.4V-6" stroke="#68cfff" stroke-width=".6"/>
+      <circle cx="28" cy="-6" r=".69" fill="#ff587a"/>
+      <use href="#office_tower"/>
+    </g>
+
+    <g id="lofts">
+      <path d="M3 1V-3H9V-5H17V-2H24V2Z" fill="#102439"/>
+      <rect width="27" height="120" fill="url(#glass)"/>
+      <use href="#windows3" x="1.5"/>
+      <use href="#grid" x="1.5" opacity=".65"/>
+      <path d="M.5 0V120M26.5 0V120M9 0V120" stroke="#081524" stroke-width="2.3"/>
+      <path d="M1 0V120M26 0V120" stroke="#4b94b3" stroke-width=".7"/>
+      <path d="M0 36H27M0 39H27M0 78H27M0 81H27" stroke="#6ccdff" stroke-width=".5" opacity=".42"/>
+    </g>
+
+    <g id="district">
+      <use href="#office" transform="translate(0 61) scale(.68 .5)"/>
+      <use href="#east" transform="translate(18 48) scale(.7 .63)"/>
+      <use href="#lofts" transform="translate(33 0) scale(.78 1)"/>
+      <use href="#office" transform="translate(50 19) scale(.85 .88)"/>
+      <use href="#lofts" transform="translate(75 70) scale(1 .45)"/>
+      <use href="#office" transform="translate(92 43) scale(.68 .66)"/>
+      <use href="#east" transform="translate(109 25) scale(.63 .82)"/>
+      <use href="#west" transform="translate(123 55) scale(.72 .57)"/>
+      <use href="#lofts" transform="translate(132 78) scale(.82 .4)"/>
+    </g>
+
+    <!-- Two luminous fins and radio aerials stand above the stepped central tower. -->
+
+    <g id="spires">
+      <ellipse cx="19" cy="-5" rx="36" ry="34" fill="url(#haze)"/>
+      <path d="M8 -9V-35M21 -15V-44" stroke="#b1e6ff" stroke-width=".54"/>
+      <path d="M5 10V-12L15 -10V9ZM19 4V-20L30 -17V7Z"
+        fill="url(#crown)" stroke="#e1ffff" stroke-width=".64"/>
+      <path d="M6 -9L15 -7M19 -15L30 -12M19 -12L30 -9M19 -9L30 -6" stroke="#deffff" stroke-width=".4"/>
+      <use href="#east" transform="translate(0 14) skewY(-25) scale(.46 1.24)"/>
+      <use href="#west" transform="translate(10 3) skewY(-21) scale(.42 1.32)"/>
+      <use href="#east" transform="translate(20 0) skewY(8) scale(.76 1.33)"/>
+      <path d="M11 6L19 -2L22 -1V160H17V2L11 8ZM30 2L36 3V160H30Z" fill="#030d1f" opacity=".78"/>
+      <path d="M4.42 12V159M11 6V160M25.47 1V160M38.24 4V160" stroke="#60cfff" stroke-width=".6" opacity=".62"/>
+      <path d="M3.31 33V48M3.31 62V91M11 111V143M25.47 91V118M32.77 9V38M38.24 66V89M19.07 64V73"
+        stroke="#98efff" stroke-width=".95" stroke-dasharray="2 1.55"/>
+      <path d="M20 7.98L38.24 10.54M20 11.97L38.24 14.53M32.77 80V139" stroke="#0b2f57" stroke-width="1.4"/>
+      <circle cx="14" cy="5" r="1" fill="#ff4668"/>
+      <circle cx="37" cy="2" r=".94" fill="#ff5177"/>
+    </g>
+
+    <!-- Recessed floors and lit balcony edges on the residential towers. -->
+
+    <g id="terrace_roof">
+      <path d="M0 7V-1H4V-5H8V-12H14V-8H25V-3H32V2H35V7Z" fill="#081425"/>
+      <path d="M1 1H32M5 -4H18M13 -7H25M8 -11H12M19 -7V1M29 -3V1"
+        stroke="#4d90ae" stroke-width=".65" fill="none"/>
+      <path d="M8 -12V-21M10 -12V-17M22 -8V-14" stroke="#2a668b" stroke-width=".65"/>
+      <circle cx="8" cy="-21" r=".85" fill="#ff474e"/>
+    </g>
+
+    <g id="terrace">
+      <use href="#terrace_roof"/>
+      <path d="M0 4H35M0 9H35M0 14H35M0 19H35M0 24H35M0 29H35M0 34H35M0 39H35"
+        stroke="#060e1a" stroke-width="2" opacity=".84"/>
+      <path d="M0 5H35M0 10H35M0 15H35M0 20H35M0 25H35M0 30H35M0 35H35M0 40H35"
+        stroke="#4b7389" stroke-width=".52" opacity=".69"/>
+      <path d="M7 4H16M23 14H33M2 24H6M11 34H23" stroke="#ffd2a1"
+        stroke-width="1.1" stroke-dasharray="2 .6 1 .8"/>
+    </g>
+
+    <g id="esplanade">
+      <path d="M0 0V-4H4V-6H12V-2H20V-4H23V-8H35V-6H41V-2H57V-5H66V-3H84V0Z" fill="#061122"/>
+      <path d="M2 -2H13M19 -2H41M25 -6H35M43 -1H78M58 -4H66" stroke="#ffc48e" stroke-width="1.2"
+        stroke-dasharray="1 .7 2 .4 .8 2 3 1.6"/>
+      <path d="M0 0H28M37 -3H41M57 0H85M6 -5H10" stroke="#afeaff" stroke-width=".75"/>
+      <g fill="#030d19">
+        <path d="M15 1L16 -9L17 1ZM44 1L45 -6L46 1ZM73 1L74 -8L75 1Z"/>
+        <path d="M16 -10Q12 -13 10 -8Q13 -10 15 -9Q12 -9 13 -6L16 -9Q20 -7 20 -5Q21 -9 17 -10L22 -9
+          Q20 -12 16 -10ZM45 -6Q39 -9 42 -5Q45 -4 48 -5Q50 -7 45 -6ZM74 -8Q70 -12 68 -6L73 -8L71 -5L74 -7
+          Q78 -8 78 -5Q81 -9 74 -8Z"/>
+      </g>
+    </g>
+
+    <clipPath id="crown1_west"><rect x="100" y="80" width="47.11" height="80"/></clipPath>
+    <clipPath id="crown1_east"><rect x="146.71" y="80" width="40" height="80"/></clipPath>
+    <clipPath id="crown2_west"><rect x="760" y="80" width="58.86" height="80"/></clipPath>
+    <clipPath id="crown2_east"><rect x="818.46" y="80" width="40" height="80"/></clipPath>
+
+    <g id="skyline">
+      <g opacity=".64">
+        <use href="#district" transform="translate(26 214) scale(.77 .4)"/>
+        <use href="#district" transform="translate(275 182) scale(-1 .69)"/>
+        <use href="#district" transform="translate(253 161) scale(1.12 .86)"/>
+        <use href="#district" transform="translate(405 178) scale(1 .73)"/>
+        <use href="#district" transform="translate(570 158) scale(-.97 .89)"/>
+        <use href="#district" transform="translate(565 171) scale(1 .78)"/>
+        <use href="#district" transform="translate(862 156) scale(-1.17 .91)"/>
+        <use href="#district" transform="translate(837 203) scale(.72 .5)"/>
+        <use href="#district" transform="translate(921 224) scale(.49 .34)"/>
+      </g>
+
+      <ellipse cx="528" cy="246" rx="241" ry="125" fill="url(#haze)"/>
+      <use href="#office" transform="translate(83 177) scale(-.7 .71)"/>
+      <use href="#lofts" transform="translate(96 167) scale(1.23 .81)"/>
+
+      <!-- Crowns behind mirrored offices bend at the corner to follow both faces. -->
+
+      <g clip-path="url(#crown1_west)">
+        <use href="#terrace_roof" transform="translate(146.91 134) skewY(-10.33) translate(-146.91 -134) translate(127 132) scale(.92 .92)"/>
+      </g>
+
+      <g clip-path="url(#crown1_east)">
+        <use href="#terrace_roof" transform="translate(146.91 134) skewY(16.01) translate(-146.91 -134) translate(127 132) scale(.92 .92)"/>
+      </g>
+
+      <use href="#office_tower" transform="translate(159 134) scale(-.93 1.07)"/>
+      <use href="#office" transform="translate(158 184) scale(.82 .66)"/>
+      <use href="#lofts" transform="translate(212 110) scale(1.28 1.28)"/>
+      <path d="M215.5 110.5V102H243.2V110.5Z" fill="#06182b"/>
+      <path d="M216.99 110V102M220.06 110V102M223.14 110V102M226.21 110V102M229.28 110V102M232.35 110V102M235.42 110V102M238.50 110V102M241.57 110V102" stroke="#3d86ad" stroke-width=".45" opacity=".75"/>
+      <path d="M218.5 106H222.5M229.5 104H232.4M235.6 107.5H238.6" stroke="#8edefc" stroke-width="1.2" opacity=".8"/>
+      <path d="M225 102V98.5H234V102Z" fill="#040d19"/>
+      <path d="M231.5 98.5V90" stroke="#2a668b" stroke-width=".6"/>
+      <path d="M215.5 102H243.2M212 110.4H246.6" stroke="#7cc6e6" stroke-width=".6" opacity=".85"/>
+      <circle cx="231.5" cy="90" r=".8" fill="#ff474e"/>
+      <use href="#office" transform="translate(273 146) scale(-.92 .96)"/>
+      <use href="#office" transform="translate(324 117) scale(.89 1.21)"/>
+      <use href="#lofts" transform="translate(357 136) scale(-1.04 1.06)"/>
+
+      <use href="#office" transform="translate(382 110) scale(1.12 1.28)"/>
+      <path d="M394 104V94L410 93V105Z" fill="url(#crown)"/>
+      <path d="M392.35 112.2V254M406.56 111.8V249" stroke="#70caf8" stroke-width=".58"/>
+      <use href="#lofts" transform="translate(427 134) scale(1.12 1.07)"/>
+      <use href="#terrace" transform="translate(427 134) scale(.85 .59)"/>
+      <use href="#office" transform="translate(496 143) scale(-.96 .99)"/>
+      <use href="#lofts" transform="translate(497 148) scale(.85 .96)"/>
+      <path d="M498 148V142L514 137V150L505 147Z" fill="#0c2741"/>
+      <path d="M498 148V142L514 137M506.44 147.5V184" fill="none" stroke="#4eb7d8" stroke-width=".62"/>
+      <use href="#spires" transform="translate(543 96) scale(1.02 1.04)"/>
+      <use href="#office" transform="translate(590 182) scale(.64 .69)"/>
+      <use href="#office" transform="translate(639 130) scale(.93 1.11)"/>
+      <path d="M647 124L646 111L664 118V126Z" fill="url(#bronze)"/>
+      <path d="M647.6 131.9V256M659.4 131.6V256M663.5 132.4V256" stroke="#947b77" stroke-width=".94"/>
+      <ellipse cx="652" cy="119" rx="21" ry="17" opacity=".5" fill="url(#gold)"/>
+      <use href="#lofts" transform="translate(676 163) scale(1.04 .83)"/>
+      <path d="M680 160.5V151M685 160.5V150M692 158.9V154M698 161.3V147" stroke="#8bdeff" stroke-width=".6"/>
+
+      <g clip-path="url(#crown2_west)">
+        <use href="#terrace_roof" transform="translate(818.66 123) skewY(-8.85) translate(-818.66 -123) translate(835 124) scale(-1.12 .82)"/>
+      </g>
+
+      <g clip-path="url(#crown2_east)">
+        <use href="#terrace_roof" transform="translate(818.66 123) skewY(13.77) translate(-818.66 -123) translate(835 124) scale(-1.12 .82)"/>
+      </g>
+
+      <use href="#office_tower" transform="translate(834 123) scale(-1.18 1.16)"/>
+      <use href="#lofts" transform="translate(830 153) scale(.81 .9)"/>
+      <use href="#office" transform="translate(881 193) scale(-.88 .57)"/>
+      <use href="#office" transform="translate(893 158) scale(.81 .87)"/>
+
+      <!-- Close, dark apartment blocks frame the bright stretch of the quay.  Each face is skewed about the
+           block's corner: the broad faces are levelled and the narrow faces fall away from the corner. -->
+
+      <g transform="translate(321 0) skewY(37.51) translate(-321 0)">
+        <path d="M319 68V56L328 54L333 58V72Z" fill="#071421"/>
+      </g>
+
+      <g transform="translate(321 0) skewY(-13) translate(-321 0)">
+        <use href="#terrace" transform="translate(268 50) skewY(13) scale(1.53 1.22)"/>
+        <path d="M271 49V44L277 45V37L290 40V45L306.5 48.3V57L271 51Z" fill="#030b15"/>
+        <path d="M277 38L289 41M280 38V27M298 46V41M271 45L288 49"
+          stroke="#478cb4" stroke-width=".6" fill="none"/>
+        <use href="#west" transform="translate(267 51) skewY(13) scale(2.25 1.8)"/>
+        <path d="M267 51L321 63V258H267Z" fill="#020b15" opacity=".58"/>
+        <g transform="translate(267 51) skewY(13) scale(2.25 1.8)">
+          <path d="M0 21H24V30H0ZM0 69H24V81H0Z" fill="#020b13" opacity=".83"/>
+          <path d="M2.4 28.5H12M14.4 46.5H21.6M2.4 70.5H9.6M12 73.5H21.6" stroke="#f7b479" stroke-width=".72"
+            stroke-dasharray=".89 .44 .27 .31 1.33 .89" opacity=".88"/>
+          <path d="M16.8 9H24M0 93H9.6" stroke="#65ccf7" stroke-width=".5" stroke-dasharray="1.33 .22 .44 .89"/>
+          <path d="M0 84H24M0 87H24M0 105H24" stroke="#4785a4" stroke-width=".44" opacity=".63"/>
+        </g>
+      </g>
+
+      <g transform="translate(321 0) skewY(37.51) translate(-321 0)">
+        <use href="#east" transform="translate(321 63) skewY(-21) scale(.52 1.68)"/>
+      </g>
+
+      <g transform="translate(721 0) skewY(12) translate(-721 0)">
+        <path d="M721 46V40L736 36.81V34.01L762 28.48V37.28Z" fill="#030b15"/>
+        <path d="M721 40L744 35.11M763 36L783 32" stroke="#68c3e8" stroke-width=".83"/>
+        <use href="#west" transform="translate(721 44) skewY(-12) scale(2.65 1.87)"/>
+        <path d="M721 44L785 30V258H721Z" fill="#020b15" opacity=".58"/>
+        <g transform="translate(721 44) skewY(-12) scale(2.65 1.87)">
+          <path d="M0 21H24V36H0ZM0 87H24V96H0Z" fill="#020b13" opacity=".83"/>
+          <path d="M2.4 91.5H7.2" stroke="#f7b479" stroke-width=".7" stroke-dasharray=".75 .38 .23 .26 1.13 .75"
+            opacity=".88"/>
+          <path d="M0 21H9.6M9.6 30H21.6M0 87H12" stroke="#65ccf7" stroke-width=".48"
+            stroke-dasharray="1.13 .19 .38 .75"/>
+          <path d="M0 84H24M0 108H24" stroke="#4785a4" stroke-width=".43" opacity=".63"/>
+        </g>
+      </g>
+
+      <g transform="translate(721 0) skewY(-34.55) translate(-721 0)">
+        <use href="#east" transform="translate(721 44) skewY(19) scale(-.6 1.83)"/>
+      </g>
+
+      <path d="M270 242H293M281 246H315M304 243H320M724 249H745M759 249H780"
+        stroke="#ffb477" stroke-dasharray="4 1 1 2" stroke-width="1.6"/>
+
+      <ellipse cx="501" cy="253" rx="180" ry="54" fill="url(#haze)" opacity=".47"/>
+      <ellipse cx="641" cy="256" rx="76" ry="23" fill="url(#gold)" opacity=".63"/>
+      <ellipse cx="302" cy="255" rx="47" ry="20" fill="url(#gold)" opacity=".6"/>
+      <path d="M0 256H1024V265H0Z" fill="#030c17"/>
+      <path d="M0 258H1024M0 261H1024" stroke="#305675" stroke-width=".66"/>
+      <path d="M375 254H427V250H488V247H550V253H572V261H375Z" fill="#133450"/>
+      <path d="M375 256H573M428 251H487M489 249H550M416 259H518"
+        stroke="#8fe6ff" stroke-width="1.6" stroke-dasharray="3 1 2 .6 5 1.2 .6 .7"/>
+      <path d="M70 256V251H96V253H146V247H174V251H213V256ZM594 255V252H609V250H628V255Z
+        M790 256V246H822V249H861V244H887V253H922V256Z" fill="#071723"/>
+      <path d="M72 254H139M146 250H173M592 254H673M793 252H826M861 247H885M710 253H782M211 254H355"
+        stroke="#ffc88e" stroke-width="1.5" stroke-dasharray="3 1 .7 1 2 3 .5 2 5 1"/>
+      <use href="#esplanade" transform="translate(115 257) scale(1.18 .7)"/>
+      <use href="#esplanade" transform="translate(316 259) scale(-1.08 1.08)"/>
+      <use href="#esplanade" transform="translate(312 257) scale(.82 .85)"/>
+      <use href="#esplanade" transform="translate(587 259) scale(1.31 1)"/>
+      <use href="#esplanade" transform="translate(697 257) scale(.8 .83)"/>
+      <use href="#esplanade" transform="translate(889 258) scale(-1.33 .74)"/>
+      <path d="M389 261H581M117 258H217M690 257H809" stroke="#ffe3bd" stroke-width=".62"/>
+    </g>
+
+    <!-- Reuse the same longitude and colour for each promenade lamp and its trail on the water. -->
+    <xvg:prolog><![CDATA[
+      declare function local:quay($lamps, $seed, $first, $last) {
+        for $i in $first to $last
+        let $n := abs(math:sin($i * 31.5 + $seed) * 91477)
+        let $x := 28 + $i * 4.93 + ($n mod 10)
+        let $centre := $x > 365 and $x < 603
+        let $cool := $n mod 11 < (if ($centre) then 9 else 4)
+        let $tone := if ($cool) then '#3ccaff' else '#ff9845'
+        let $glow := if ($cool) then 'url(#ice)' else 'url(#gold)'
+        let $power := (0.25 + ($n mod 1)) * (if ($centre) then 1.47 else 1)
+        let $y := 253 + ($n mod 6)
+        let $length := (22 + ($n mod 93)) * (if ($centre) then 1.64 else 1)
+        return if ($lamps) then
+          <g transform="translate({$x} {$y})">
+            <path d="M0 0V7" stroke="{$tone}" stroke-width=".38"/>
+            <circle r="{4.3 * $power}" fill="{$glow}"/>
+            <circle r="{0.86 * $power}" fill="#fff7ed"/>
+          </g>
+        else
+          <g transform="translate({$x} 265) scale({$power} {$length div 100})">
+            <rect x="-1.15" width="2.3" height="100" fill="{$tone}" opacity=".88"/>
+            <rect x="-.39" width=".78" height="63" fill="#ffffff" opacity=".86"/>
+          </g>
+      };
+    ]]></xvg:prolog>
+
+    <g id="lamps">
+      <xvg:query expr="local:quay(true(), $seed, 1, 97)"/>
+      <xvg:query expr="local:quay(true(), $seed, 98, 194)"/>
+    </g>
+
+    <g id="trails">
+      <xvg:query expr="local:quay(false(), $seed, 1, 97)"/>
+      <xvg:query expr="local:quay(false(), $seed, 98, 194)"/>
+    </g>
+
+    <linearGradient id="depth" x2="0" y2="1">
+      <stop offset="0" stop-color="#071323" stop-opacity=".01"/>
+      <stop offset=".16" stop-color="#081524" stop-opacity=".32"/>
+      <stop offset=".45" stop-color="#061320" stop-opacity=".69"/>
+      <stop offset=".8" stop-color="#06121d" stop-opacity=".97"/>
+      <stop offset="1" stop-color="#060f19"/>
+    </linearGradient>
+
+    <filter id="ripples" filterUnits="userSpaceOnUse" x="0" y="265" width="1024" height="247"
+      color-interpolation-filters="sRGB">
+      <!-- The waves subtend a progressively larger angle towards the viewer. -->
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="vecY" result="distance"/>
+      <xvg:feMath in="distance" operator="add" valueB=".005" result="reach"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".04296875 .94" period="44 0"
+        numOctaves="3" seed="{$seed}" outputMode="height" result="waves"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0234375 .41" period="24 0"
+        numOctaves="3" seed="{$seed + 3}" outputMode="height" result="swell"/>
+      <xvg:feMath in="waves" in2="swell" operator="pack" outputMode="vector" result="field"/>
+      <xvg:feMath in="field" operator="subtract" valueB=".5" outputMode="vector" result="centred"/>
+      <xvg:feMath in="centred" in2="reach" operator="multiply" outputMode="vector" result="shift"/>
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="shift" xvg:scaleX="{84 * $chop}"
+        xvg:scaleY="{284 * $chop}" xvg:edgeMode="clamp" result="broken"/>
+      <feGaussianBlur in="broken" stdDeviation="1.4 .55" result="diffused"/>
+      <feBlend in="diffused" in2="broken" mode="screen" xvg:amount=".41"/>
+    </filter>
+
+    <filter id="bloom" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer in="SourceGraphic" result="lights">
+        <feFuncR type="linear" slope="1.65" intercept="-.43"/>
+        <feFuncG type="linear" slope="1.65" intercept="-.43"/>
+        <feFuncB type="linear" slope="1.65" intercept="-.43"/>
+      </feComponentTransfer>
+      <feGaussianBlur in="lights" stdDeviation="1.4" edgeMode="duplicate" result="glare"/>
+      <feGaussianBlur in="lights" stdDeviation="7" edgeMode="duplicate" result="aura"/>
+      <feBlend in="glare" in2="SourceGraphic" mode="screen" xvg:amount=".76" result="lit"/>
+      <feBlend in="aura" in2="lit" mode="screen" xvg:amount=".58"/>
+    </filter>
+  </defs>
+
+  <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
+    <g filter="url(#bloom)">
+      <rect width="1024" height="512" fill="#071420"/>
+      <rect width="1024" height="265" fill="url(#night)"/>
+      <ellipse cx="510" cy="216" rx="368" ry="209" fill="url(#haze)"/>
+      <use href="#skyline"/>
+      <use href="#lamps"/>
+      <path d="M0 263H1024" stroke="#050c18" stroke-width="2"/>
+      <g filter="url(#ripples)">
+        <rect y="265" width="1024" height="247" fill="#04101e"/>
+        <use href="#skyline" transform="translate(0 530) scale(1 -1)" opacity=".39"/>
+        <use href="#trails"/>
+      </g>
+      <rect y="265" width="1024" height="247" fill="url(#depth)"/>
+    </g>
+  </g>
+</svg>

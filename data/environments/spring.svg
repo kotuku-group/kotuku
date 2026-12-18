@@ -1,22 +1,26 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-Equirectangular 360 x 180 degree panorama for LightingFX environment reflections.
-A grassy lane between two rows of round hay bales.  The rows recede towards x = 508
-and across the wrap at x = 0.  The sun peeks over the right row at x = 854.
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
-Optional SVG parameters supplied by image, query string or SVG.SetKey()
-  tint          Overall colour cast (#ffffff)
-  brightness    Exposure multiplier (1)
-  saturation    Saturation multiplier (1)
-  skyTop        Zenith colour (#6889aa)
-  skyMid        Mid-altitude colour (#5479a1)
-  skyHorizon    Haze at the horizon (#c2d7e1)
-  cloudOpacity  High haze opacity, 0..1 (0.28)
-  sunGlow       Sun and atmospheric glow opacity, 0..1 (1)
-  sunColor      Sunlight colour (#fff6df)
--->
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="1024" height="512" viewBox="0 0 1024 512">
+
+  <title>Spring Hay Lane</title>
+  <desc>
+Spring hay lane for LightingFX environment reflections.  A grassy lane between two rows of round hay bales.
+
+Supported parameters:
+
+tint          Overall colour cast (#ffffff)
+brightness    Exposure multiplier (1)
+saturation    Saturation multiplier (1)
+skyTop        Zenith colour (#6889aa)
+skyMid        Mid-altitude colour (#5479a1)
+skyHorizon    Haze at the horizon (#c2d7e1)
+cloudOpacity  High haze opacity, 0..1 (0.28)
+sunGlow       Sun and atmospheric glow opacity, 0..1 (1)
+sunColor      Sunlight colour (#fff6df)
+  </desc>
+
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
       color-interpolation-filters="sRGB">

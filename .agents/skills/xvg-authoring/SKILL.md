@@ -1,28 +1,248 @@
 ---
 name: xvg-authoring
-description: Author and verify Kōtuku SVG filters using native xvg lighting, linear HDR colour, bloom and tone mapping.
+description: >-
+  Use when creating, editing, reviewing or debugging SVG documents that use Kotuku's XVG extensions: document
+  parameters (param(), env(), xvg:let), conditional rendering (xvg:if, xvg:requiredParams), XQuery-generated
+  content (xvg:query, xvg:data), extended gradients, parametric shapes (xvg:shape, xvg:spiral, xvg:wave), guide
+  paths and transitions, Kotuku filter primitives (xvg:feLighting, xvg:feCellular, xvg:fePaving and others), or
+  HDR filter graphs and tone mapping (xvg:precision, xvg:feToneMap, bloom).
 ---
 
-# Authoring HDR filters in Kōtuku SVG
+# XVG Authoring
 
-Declare `xmlns:xvg="http://www.kotuku.dev/xmlns/svg"` on the SVG root.  Use a native Kōtuku scene
-(`VSC_NONE` in Tiri).  Strict SVG 1 and SVG 2 scenes reject HDR filters.  Leave the precision attribute
-unset for ordinary SDR content.
+XVG is the collective name for Kōtuku's extensions to SVG.  This skill summarises what XVG offers so that you can
+choose the right feature.  It is not a reference: before writing any element or attribute named here, read its
+section in the **XVG Reference Manual** at `docs/wiki/XVG-Reference-Manual.md`.  The manual is large (~1,850 lines),
+so locate sections with Grep (e.g. `^### xvg:fePaving`) and read only what you need.
 
-## Keep highlights through the filter
+Other sources:
 
-Set `xvg:precision="hdr"` on the filter.  Each supporting colour operation works in straight linear RGB with
-bounded alpha.  RGB may be negative or exceed one.  A byte-only effect will clip these values and quantise
-the result.  Keep such effects before lighting or after tone mapping when highlight detail matters.
-Ordinary SVG source graphics still enter the graph as byte images.
+- Class documentation for each feature (`docs/xml/modules/classes/*.xml`, e.g. `lightingfx.xml`, `pavingfx.xml`,
+  `gradientconic.xml`).  The manual links each feature to its class; field documentation there is authoritative for
+  value ranges and defaults.
+- Working documents: `examples/*.svg`, `data/patterns/**/*.svg`, and test documents under `src/svg/tests/` and
+  `src/filter/tests/`.  Grep them for the element you are using before inventing a construction.
 
-Use `xvg:feLighting` for combined lighting.  Its first input supplies height and its optional `in2` supplies
-albedo.  A colour height source uses alpha.  Set `matcap="#env"` to read an earlier colour result named
-`env`.  A floating-point environment can carry light above one.  Use `xvg:intensity` on a child light to
-scale that light.  Keep normal maps in their signed byte format.
+## Document Setup
 
-This example adds the light above one back to the lit surface as a soft glow.  The visible object supplies
-the albedo.  The enlarged filter region leaves space for the blur.
+Declare the Kōtuku namespace on the root element.  The manual uses the `xvg` prefix throughout; follow it.
+
+```xml
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" viewBox="0 0 200 100">
+  ...
+</svg>
+```
+
+Declaring the namespace:
+
+- sets scene compliance to `NONE`, which enables Kōtuku rendering behaviour.  Several features (parameter maps,
+  resolution control, shared curves, `xvg:feGrade`, `xvg:feTransform`, `xvg:outputMode` on `feImage`, HDR filters)
+  only work under `NONE`; in Tiri this is `VSC_NONE`.  Root `xvg:compliance="svg1"|"svg2"` forces standard rendering;
+- enables XVG expressions (attribute templates, `xvg:if`, `xvg:let`, `xvg:data`, `xvg:query`);
+- makes the enhanced LightingFX lighting the default for `feDiffuseLighting` and `feSpecularLighting`.
+
+Prefix rules, which are a common source of silent failures:
+
+- Elements in the Kōtuku namespace take **unprefixed** attributes: `<xvg:feCellular seed="11"/>`.
+- Extension attributes on **standard** SVG elements take the **prefix**: `<feTile xvg:repeatMode="mirror"/>`.
+- The gradient types (`conicGradient`, `diamondGradient`, ...) and the vector attributes (`vertices`, `xOffset`,
+  `appendPath`, ...) predate the namespace and are **unprefixed**.
+
+## Capabilities at a Glance
+
+| Need | Use |
+|:-|:-|
+| Let a client change colours, text or numbers at load time | `env()` in CSS, `param()` in attributes, `xvg:let` |
+| Show or hide elements depending on input | `xvg:if`, `xvg:requiredParams`, `<switch>` |
+| Compute attribute values | `{expression}` attribute templates (XQuery) |
+| Generate elements from data or loops | `xvg:query`, `xvg:data`, `xvg:prolog` |
+| Richer gradients | OKLab/OKLCH/pigment interpolation, `easing`, colour maps, conic, diamond, contour, distal, diffusion and mesh gradients |
+| Shapes defined by formulae | `xvg:shape`, `xvg:spiral`, `xvg:wave` |
+| Shapes or text that follow and morph along a path | `xvg:guidePath`, `xvg:transition` |
+| Physically based lighting and materials | `xvg:feLighting`, `xvg:` lighting attributes, normal/roughness/occlusion maps |
+| Procedural textures | `xvg:feCellular`, `xvg:feFractalNoise`, `xvg:feGabor`, `xvg:feFlow`, `xvg:fePaving`, `xvg:feWeave`, `xvg:feScatter`, `xvg:feCellStructure` |
+| Colour grading and tone | `xvg:feGrade`, `xvg:feGradientMap`, `xvg:feChannel`, `xvg:feHalftone`, extended `feColorMatrix` types |
+| Highlights above white, bloom and display curves | `xvg:precision="hdr"`, `xvg:feToneMap`, light `xvg:intensity` (see [HDR Filters](#hdr-filters)) |
+| Numerical field processing | `xvg:outputMode="height"/"vector"`, `xvg:feMath`, `xvg:feLookup`, `xvg:fePercentile` |
+| Directional and stylised blurs | `xvg:feMotionBlur`, `xvg:feRadialBlur`, `xvg:feSlopeBlur`, `xvg:feSymmetry` |
+
+## Document Parameters
+
+Values are supplied by the client with `SVG.SetKey()` before initialisation, or in the path's query string
+(`button.svg?glaze=seagreen&label=Buy%20now`).  `SVG.ParamNames` lists every parameter a document references.
+
+- **CSS `env()`** – preferred for styling because browsers render the defaults:
+  `:root { --glaze: env(--glaze, #3f533b); }` then `fill: var(--glaze)`.
+- **`param()`** – `fill="param(colour) red"` replaces the whole attribute value; the text after `)` is the fallback.
+  Inline forms `param(name, fallback)` work inside `points`, `values`, `transform`, `gradientTransform` and
+  `patternTransform`.  `content-value="param(label)"` replaces `<text>` content.  Not understood by browsers.
+- **Instance parameters** – `<param name="..." value="..."/>` (or `<xvg:param name="..." expr="..."/>`) children of
+  `<use>` or `<image>` override values for that instance only.
+- `id` is never substituted.  `var()`/`env()` do not work in presentation attributes such as `fill="var(--x)"`.
+
+## Conditional Processing
+
+- `xvg:requiredParams="name !name name=a,b name!=v"` – suppresses the element and its descendants unless every test
+  passes.  No expression evaluation.
+- `xvg:if="XQuery expression"` – renders the element when the expression is true, e.g.
+  `xvg:if="xvg:num('dots', 0) > 0"`.
+- In `<switch>` the first passing child is chosen.  Put the default branch **last**, and use
+  `requiredExtensions="http://www.kotuku.dev/TR/Kotuku/1.0"` to reserve a branch for Kōtuku.
+- Definitions (gradients, filters, clip paths, masks, patterns, symbols) are not gated.  To choose between filters,
+  switch the element that uses the filter.
+
+## XVG Expressions (XQuery)
+
+- **Attribute templates** – `width="{$xvg:viewWidth - 2 * $margin}"`.  `{{`/`}}` are literal braces.  An empty or
+  failed result leaves the attribute absent.  IDs and CSS declarations are never templated.
+- **`<xvg:let name="..." expr="..."/>`** – derived parameter; place directly under root `<svg>` or `<defs>`.  Runs in
+  document order; reading its own name gets the incoming value, so it can validate input:
+  `<xvg:let name="margin" expr="xvg:clamp(xvg:num('margin', 4), 0, 10)"/>`.  Results are visible to `param()` and
+  `env()` too.
+- **`<xvg:prolog>`** – shared XQuery declarations (functions, variables).  Use CDATA for `<` and `&`.
+- **`<xvg:data id="sales">`** – binds inline or file-based XML/JSON (`type="json"` for inline JSON) as `$sales`.
+  Files are confined to the SVG's folder; 4 MiB limit; no remote loading.
+- **`<xvg:query>`** – generates SVG elements or text at parse time (limit 4,096 nodes), before CSS matching, so the
+  output can be styled by the document's stylesheet.
+- **Reading values** – `$name` (numbers auto-convert; missing gives the empty sequence), `$xvg:viewWidth`,
+  `$xvg:viewHeight`.
+- **Function library** – `xvg:param`, `xvg:num`, `xvg:str`, `xvg:defined`, `xvg:clamp`, `xvg:lerp`, `xvg:deg`,
+  `xvg:rad`, `xvg:fmt`.
+- Expressions are sandboxed: no external documents, collections or module imports.
+
+## Styling Extensions
+
+- **CSS custom properties** – `--name` / `var()` follow CSS Custom Properties Level 1.  `:root` is the outermost
+  `<svg>`.  Properties declared on `<use>` are inherited by the instance.  No `@property` and no pseudo-classes
+  except `:root`.
+- **Gradient extensions** (unprefixed) – `color-interpolation="oklab|oklch [hue method]|pigment"`, `easing`
+  (`in`, `out`, `cubicInOut`, `circleIn`, ...), `resolution` (colour banding), `href="url(#cmap:viridis)"` and other
+  named colour maps, `focalPoint="unbound"` on radial gradients.  `meshgradient` is supported, with independent
+  patches through `xvg:x`/`xvg:y`.
+- **Kōtuku gradient types** (unprefixed, used like `linearGradient`):
+  - `conicGradient` – sweep around a centre point.
+  - `diamondGradient` – square-shaped ramp.
+  - `contourGradient` – follows the contours of the filled shape.
+  - `distalGradient` – signed distance from the shape outline, for glows and insets.
+  - `diffusionGradient` (beta) – diffusion curves from `<curve>` children.
+- **Vector attributes** (unprefixed) – `stroke-linejoin="miter-round"`, `stroke-innerjoin`,
+  `shape-rendering="best"`, `isolation-mode="isolated"`, `vertices` on `circle`/`ellipse` for regular polygons,
+  `xOffset`/`yOffset` on `rect`/`svg`, `viewX`/`viewY`/`viewWidth`/`viewHeight` on `svg`,
+  `appendPath`/`joinPath` to concatenate referenced paths, and `transition`.
+
+## Shape Elements
+
+All accept the standard presentation attributes and can be used as guide paths, `textPath` targets and `use`
+references.  Lengths can be percentages of the parent viewport.
+
+- **`xvg:shape`** – Gielis supershape (`m`, `n1`, `n2`, `n3`, `a`, `b`): polygons, stars, flowers and organic forms.
+- **`xvg:spiral`** – spiral from a centre with `spacing`, `decay`, turn limits and optional `thickness` ribbon.
+- **`xvg:wave`** – sine, triangle, sawtooth or square wave with amplitude envelope, chirp, noise and `close` against
+  the top or bottom of the viewport.
+
+## Paths and Animation
+
+- **`xvg:transition`** – defined in `<defs>` with an `id`; `stop` children (`offset` + `transform`) interpolate
+  transforms along a path.  Apply with the `transition` attribute or through `xvg:guidePath`.
+- **`xvg:guidePath`** – child of a shape or text element that makes the parent follow another path (`xlink:href`),
+  with `method="align|stretch"`.  `startOffset` is not supported.
+- **SMIL** – `animate`, `set`, `animateTransform`, etc. work on Kōtuku shapes, Kōtuku filter primitive attributes,
+  light sources, `feMergeNode` `xvg:opacity`/`xvg:enabled` and transition stops.
+
+## Filter Extensions to Standard Primitives
+
+- **Filter element** – `xvg:opacity`; `xvg:aspectRatio="none"` for even blur and offset distances in bounding box
+  units.
+- **Output modes** – `xvg:outputMode="height"` (float scalar), `"vector"` (float 2-component) or `"native"` keeps
+  heights and vectors at full precision between primitives.  The basis of good lighting.
+- **Resolution control** – `xvg:resolutionScale` (0.125–4) and `xvg:scaleFilter` run a primitive on a coarser or
+  finer grid, e.g. cheap wide blurs.
+- **Parameter maps** – `<xvg:param target="..." in="..." min="..." max="..."/>` inside a primitive varies a control
+  per pixel from an image.
+- **Shared curves** – `<xvg:curve id="..." expression="..."/>` defines a reusable FilterCurve for profiles.
+- **Per-primitive additions** – `feImage` (height capture, `xvg:viewBox` atlas crops), `feTile` (tile rectangle,
+  origin, mirror repeat), `feBlend`/`feComposite` (extra modes and operators, `xvg:amount`, masks),
+  `feColorMatrix` (contrast, brightness, hue, colourise, colour-blindness simulation via `xvg:type`),
+  `feComponentTransfer` (`invert`, `mask`, profiles), `feDisplacementMap` (normal maps, vector maps, per-axis scale,
+  edge modes), `feGaussianBlur` (mirror edges, height output), `feMerge` (layer opacity and enable),
+  `feMorphology` (kernel shapes), `feTurbulence` (height output, octave profiles).
+- **Lighting** – `feDiffuseLighting`/`feSpecularLighting` gain `xvg:features` (shadows, cavity, detail, ...),
+  `xvg:ambient`, normal, occlusion and roughness maps, and `xvg:aoStrength`.  Light sources gain `xvg:colour`,
+  `xvg:intensity`, `xvg:range` and `xvg:shadows`.
+
+## Kōtuku Filter Primitives
+
+Attributes are unprefixed.  They accept the usual `x`, `y`, `width`, `height`, `result`, `in` and
+`color-interpolation-filters` attributes.  Other renderers do not draw them.
+
+**Lighting and surfaces**
+
+- `xvg:feLighting` – combined diffuse, specular and ambient lighting of an albedo (`in2`) over a height (`in`), with
+  PBR-style controls such as `metalness`, `fresnel`, `wrap` and `anisotropy`.
+- `xvg:feNormalMap` – writes surface normals from a height field.
+- `xvg:feRefraction` – refracts the input through a height-defined transparent surface (lenses, water).
+- `xvg:feEdge` – slope measurement for edges, outlines, slope masks, direction fields and normals.
+- `xvg:feContour` – distance to a silhouette's outline, for outlines, glows, inset shadows and bevels.
+- `xvg:feIsoLine` – traces contour lines and filled iso-bands of a scalar field as anti-aliased vectors.
+
+**Texture generators** (no primary input)
+
+- `xvg:feCellular` – Worley noise for stone, cracks, cells and foam.
+- `xvg:feCellStructure` – point process texture basis function.
+- `xvg:feFractalNoise` – `feTurbulence` with all Kōtuku noise types and controls enabled.
+- `xvg:feGabor` – oriented grain and stripes.
+- `xvg:feFlow` – fibres along a direction field: hair, fur, wood grain, brushed metal.
+- `xvg:fePaving` – brickwork, paving, tiles and checkers.
+- `xvg:feWeave` – woven cloth: linen, denim, satin, tartan.
+- `xvg:feScatter` – scatters `xvg:particle` motifs: terrazzo, foliage, confetti, debris.
+
+**Colour and tone**
+
+- `xvg:feChannel` – extracts, assembles or replaces channels in RGB, HSL, HSV, HSY and CIE Lab.
+- `xvg:feGrade` – levels, contrast and colour grading in one pass (compliance `NONE` only).
+- `xvg:feGradientMap` – maps a scalar field or channel through a colour ramp.
+- `xvg:feHalftone` – halftone screening.
+- `xvg:feToneMap` – maps linear HDR colour to the display range with a chosen curve and exposure.
+
+**Fields and sampling**
+
+- `xvg:feMath` – pointwise maths for masks, field shaping, vector assembly and unclamped arithmetic.
+- `xvg:feLookup` – samples the input at coordinates from earlier results (ST maps, remaps).
+- `xvg:fePercentile` – neighbourhood percentile: median denoise, painterly smoothing.
+- `xvg:feTransform` – move, rotate, scale and shear the input (compliance `NONE` only).
+- `xvg:feFeedback` – the previous frame's output, for trails and simulations.
+
+**Blur and symmetry**
+
+- `xvg:feMotionBlur` – directional blur.
+- `xvg:feRadialBlur` – zoom and spin blur.
+- `xvg:feSlopeBlur` – blur, erode or expand along slopes of a height field: weathered edges, drips.
+- `xvg:feSymmetry` – kaleidoscope folding.
+
+## HDR Filters
+
+Leave precision unset for ordinary SDR content.  To keep highlights above white through a filter, set
+`xvg:precision="hdr"` on the `<filter>` and tone map before the result reaches the scene.  The scene must use
+compliance `NONE` (see [Document Setup](#document-setup)); strict SVG 1 and SVG 2 scenes reject HDR filters.  Read
+`### HDR Precision` and `### xvg:feToneMap` in the reference manual for the per-primitive behaviour.
+
+### Keeping highlights through the filter
+
+- Each supporting colour operation works in straight linear RGB with bounded alpha.  RGB may be negative or exceed
+  one.  Ordinary SVG source graphics still enter the graph as byte images.
+- A byte-only effect clips these values and quantises the result.  Keep such effects before lighting or after tone
+  mapping when highlight detail matters.
+- Use `xvg:feLighting` for combined lighting.  Its first input supplies height and its optional `in2` supplies
+  albedo; a colour height source uses alpha.  Set `matcap="#env"` to read an earlier colour result named `env`.  A
+  floating-point environment can carry light above one.  Use `xvg:intensity` on a child light to scale that light.
+  Keep normal maps in their signed byte format.
+- Name every shared result and bind inputs explicitly.
+- `xvg:feMath` with `outputMode="image"` follows the filter's precision; `xvg:outputMode="hdr"` on Math requests
+  linear colour explicitly.  For a scalar field, `<xvg:feChannel in="lit" channel="luminance"/>` extracts linear
+  Rec. 709 luminance.
+
+This bloom example adds the light above one back to the lit surface as a soft glow.  The visible object supplies
+the albedo, and the enlarged filter region leaves space for the blur.
 
 ```xml
 <filter id="bloom" x="-25%" y="-25%" width="150%" height="150%" xvg:precision="hdr">
@@ -39,33 +259,72 @@ the albedo.  The enlarged filter region leaves space for the blur.
 </filter>
 ```
 
-Name every shared result and bind inputs explicitly.  Math uses `outputMode="image"` to follow filter
-precision.  Use `xvg:outputMode="hdr"` on Math to request linear colour explicitly.  For a scalar field,
-`<xvg:feChannel in="lit" channel="luminance"/>` extracts linear Rec. 709 luminance.
+### Choosing a display curve
 
-## Choose a display curve
+Exposure is measured in stops: 1 doubles the light and -1 halves it.  Use `xvg:feGrade` for exposure before further
+processing, or the `exposure` attribute on `xvg:feToneMap` before its curve.  Using both adds the two exposures when
+no other adjustment intervenes.
 
-Exposure is measured in stops.  A value of 1 doubles the light and -1 halves it.  Use `xvg:feGrade` for
-exposure before further processing, or the exposure attribute on `xvg:feToneMap` before its curve.
-Using both adds the two exposures when no other adjustment intervenes.
-
-| Operator | Behaviour |
-| --- | --- |
+| `operator` | Behaviour |
+|:-|:-|
 | `clamp` | Clips to the display range.  Useful for checking the exposure scale. |
-| `reinhard` | Preserves RGB ratios.  The default white point is 4.  Use `whitePoint="0"` for classic Reinhard. |
-| `aces` | Uses the Narkowicz filmic fit. |
+| `reinhard` | Preserves RGB ratios.  The default white point is 4; use `whitePoint="0"` for classic Reinhard. |
+| `aces` | Narkowicz filmic fit. |
 | `agx` | Compresses highlights in logarithmic exposure space. |
 | `pbrNeutral` | Default.  Preserves linear response through 0.8 and desaturates bright highlights. |
 
-Tone mapping preserves straight alpha.  The default output is sRGB bytes.  `outputMode="hdr"` retains
-the mapped values in linear floats between zero and one.  For raw radiance, evaluate the graph before
-tone mapping.  An untoned HDR result drawn to the scene is clipped and encoded for byte composition.
+Tone mapping preserves straight alpha.  The default output is sRGB bytes; `outputMode="hdr"` retains the mapped
+values as linear floats between zero and one.  For raw radiance, evaluate the graph before tone mapping.  An untoned
+HDR result drawn to the scene is clipped and encoded for byte composition.
 
-## Check the result
+### Checking HDR results
+
+Rendering to PNG (see [Workflow](#workflow)) shows only the tone-mapped result.  To check the values themselves:
 
 - Use `VectorFilter.Evaluate` with four floats per pixel to check the range.  In Tiri, sample red at
   `4 * (y * width + x)` and alpha three positions later.  Compare bloom energy by summing colour times alpha.
-- For standalone `EffectXML` fragments, restore the filter's precision and the namespace on the wrapper.
-  Verify a full SVG save and reload when the filter itself is part of the test.
-- Compare the sheets in `src/filter/tests/svgs/hdr_tonemap.svg` and `hdr_bloom_lighting.svg`.  The
+- For standalone `EffectXML` fragments, restore the filter's precision and the namespace on the wrapper.  Verify a
+  full SVG save and reload when the filter itself is part of the test.
+- Compare against the sheets in `src/filter/tests/svgs/hdr_tonemap.svg` and `hdr_bloom_lighting.svg`.  The
   calibration graphs in `src/svg/tests/test_filter_lighting_xml.tiri` isolate direct and reflected light.
+
+## Workflow
+
+1. Pick features from the tables above, then read the matching sections of `docs/wiki/XVG-Reference-Manual.md`.
+   Use only attributes and values that the manual or the class documentation describes.  Do not guess at
+   attribute names by analogy with other primitives.
+2. Look for an existing document that uses the same elements (`grep -rl "feWeave" examples data src --include=*.svg`)
+   and follow its structure.
+3. Decide whether the document must also render in browsers.  If so, prefer `env()` over `param()`, put Kōtuku-only
+   filters in a `<switch>` branch with a standard fallback last, and keep standard attributes alongside `xvg:`
+   overrides (e.g. `type="saturate" values="0" xvg:type="deuteranopia"`).
+4. Render the document and look at the result.  This requires an installed build:
+
+   ```bash
+   build/agents-install/origo .agents/skills/xvg-authoring/scripts/render_svg.tiri \
+     src=path/to/doc.svg dest=/path/to/out.png --log-warning
+   ```
+
+   Supply parameters in the query string: `"src=doc.svg?petals=8&glaze=seagreen"`.  Write output into your
+   scratchpad, not the repository.  Before reading large or repeated PNG renders back for visual inspection,
+   downscale/convert them in scratch to compact JPEGs (~80–250 KB) so repeated iterations do not exceed the
+   24 MiB inline media budget.
+5. Check stderr.  Invalid values are usually ignored with a warning and the default kept, so a document can render
+   plausibly while ignoring an attribute.  Some SVG attribute warnings are only shown with `--log-api`.
+6. Test parameterised documents with and without each parameter so that the fallbacks are exercised.
+
+## Common Mistakes
+
+- Missing namespace declaration: every `xvg:` element and template is then ignored.
+- Prefixing attributes of Kōtuku elements (`<xvg:feCellular xvg:seed="1">`), or omitting the prefix on extension
+  attributes of standard elements (`<feTile repeatMode="mirror">`).
+- Using `var()` in a presentation attribute; use a `style` attribute or stylesheet instead.
+- Placing the default branch of a `<switch>` first.
+- Expecting `xvg:if` or `xvg:requiredParams` to gate a gradient, filter or other definition.
+- Passing 8-bit images between primitives where heights are intended; use `xvg:outputMode="height"` throughout a
+  lighting chain.
+- Placing a byte-only effect between HDR lighting and `xvg:feToneMap`, which clips the highlights; or drawing an
+  untoned HDR result, which is clipped on composition.
+- Setting `xvg:precision="hdr"` under `svg1`/`svg2` compliance, where the filter is rejected.
+- Setting `SVG.SetKey()` values after initialisation and expecting the existing scene to change.  They apply at the
+  next parse.

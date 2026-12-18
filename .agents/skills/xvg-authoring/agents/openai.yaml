@@ -1,0 +1,4 @@
+interface:
+  display_name: "XVG Authoring"
+  short_description: "Write SVG documents that use Kotuku's XVG extensions"
+  default_prompt: "Use $xvg-authoring when creating or editing SVG documents that use Kotuku XVG features."

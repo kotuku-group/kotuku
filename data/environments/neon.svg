@@ -1,0 +1,486 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
+
+  <title>Neon Street at Night</title>
+  <desc>
+Night street for LightingFX environment reflections.
+Look down the street at x = 512.  The opposite vanishing point crosses the wrap at x = 0 and 1024.
+
+Supported parameters:
+
+tint          Overall colour cast (#ffffff)
+brightness    Exposure multiplier (1)
+saturation    Saturation multiplier (1)
+neonColor     Pink neon tubing (#ff176e)
+iceColor      Blue neon tubing (#45deff)
+glow          Bloom around bright signs, 0..1 (0.85)
+wetness       Strength of pavement reflections, 0..1 (0.74)
+  </desc>
+
+  <xvg:let name="bloom" expr="xvg:clamp(xvg:num('glow', 0.85), 0, 1)"/>
+  <xvg:let name="wet" expr="xvg:clamp(xvg:num('wetness', 0.74), 0, 1)"/>
+  <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
+
+  <defs>
+    <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+      <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+      <feComponentTransfer in="tinted" result="exposed">
+        <feFuncR type="linear" slope="param(brightness) 1"/>
+        <feFuncG type="linear" slope="param(brightness) 1"/>
+        <feFuncB type="linear" slope="param(brightness) 1"/>
+      </feComponentTransfer>
+      <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <!-- The facades are drawn in elevation with 116 units from the viewer to each wall and 44 units
+      from eye level to the pavement.  The sine of the bearing gives the foreshortening down the lane. -->
+    <filter id="walls" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="vecX" result="u"/>
+      <xvg:feMath in="uv" operator="vecY" result="v"/>
+      <xvg:feMath in="u" operator="multiply" valueB="6.2831853" result="bearing"/>
+      <xvg:feMath in="bearing" operator="sin" result="side"/>
+      <xvg:feMath in="side" operator="abs" result="across"/>
+      <xvg:feMath in="across" operator="max" valueB=".06" result="distance"/>
+      <xvg:feMath in="v" operator="subtract" valueB=".5" result="elevation"/>
+      <xvg:feMath in="elevation" operator="multiply" valueB="3.1415927" result="angle"/>
+      <xvg:feMath in="angle" operator="tan" result="slope"/>
+      <xvg:feMath in="slope" in2="distance" operator="divide" result="height"/>
+      <xvg:feLookup in="SourceGraphic" yMap="height" scaleY=".2265625" offsetY=".5"/>
+    </filter>
+
+    <!-- Mirror the wall about its foot at the same longitude, then break up the reflection
+      with the two scales of the wet asphalt. -->
+    <filter id="pavement" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath y="256" height="256" operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="vecX" result="u"/>
+      <xvg:feMath in="uv" operator="vecY" result="v"/>
+      <xvg:feMath in="u" operator="multiply" valueB="6.2831853" result="bearing"/>
+      <xvg:feMath in="bearing" operator="sin" result="side"/>
+      <xvg:feMath in="side" operator="abs" result="across"/>
+      <xvg:feMath in="across" operator="multiply" valueB=".37931" result="kerb"/>
+      <xvg:feMath in="v" operator="multiply" valueB="1.5707963" result="pitch"/>
+      <xvg:feMath in="pitch" operator="tan" result="slope"/>
+      <xvg:feMath in="slope" in2="kerb" operator="subtract" result="road"/>
+      <xvg:feMath in="kerb" in2="road" operator="subtract" result="virtual"/>
+      <xvg:feMath in="virtual" operator="atan" result="ray"/>
+      <xvg:feLookup in="SourceGraphic" yMap="ray" scaleY=".31830989" offsetY=".5" result="mirror"/>
+      <feGaussianBlur in="mirror" stdDeviation="1.2 5" edgeMode="duplicate" result="soft"/>
+      <xvg:feFractalNoise y="256" height="256" type="fractalNoise" baseFrequency=".23046875 .33" period="236 0"
+        seed="31" numOctaves="4" persistence=".68" outputMode="height" result="grain"/>
+      <xvg:feFractalNoise y="256" height="256" type="fractalNoise" baseFrequency=".017578125 .028" period="18 0"
+        seed="171" numOctaves="4" persistence=".61" outputMode="height" result="patches"/>
+      <xvg:feMath in="patches" in2="grain" operator="pack" outputMode="vector" result="rough"/>
+      <xvg:feMath in="rough" operator="subtract" valueB=".5" outputMode="vector" result="flow"/>
+      <feDisplacementMap in="soft" xvg:vectorMap="flow" xvg:scaleX="10" xvg:scaleY="17"
+        xvg:edgeMode="clamp" result="reflection"/>
+      <xvg:feMath in="grain" in2="patches" operator="lerp" valueC=".59" result="stone"/>
+      <xvg:feGradientMap in="stone" result="tar">
+        <stop offset=".22" stop-color="#050316"/>
+        <stop offset=".49" stop-color="#110b24"/>
+        <stop offset=".7" stop-color="#211535"/>
+      </xvg:feGradientMap>
+      <xvg:feMath in="stone" operator="smoothstep" valueB=".19" valueC=".84" result="gloss"/>
+      <feBlend in="reflection" in2="tar" mode="screen" xvg:amountMask="gloss" xvg:amount="{$wet}" result="wet"/>
+
+      <!-- Project the paving joints into the road plane and fade them out in the distance. -->
+      <xvg:feMath in="slope" operator="max" valueB=".015" result="fall"/>
+      <xvg:feMath in="none" valueA=".37931" in2="fall" operator="divide" result="radius"/>
+      <xvg:feMath in="radius" in2="across" operator="multiply" result="lateral"/>
+      <xvg:feMath in="bearing" operator="cos" result="forward"/>
+      <xvg:feMath in="radius" in2="forward" operator="multiply" result="along"/>
+      <xvg:feMath in="lateral" operator="multiply" valueB="18.849556" result="x_phase"/>
+      <xvg:feMath in="along" operator="multiply" valueB="18.849556" result="z_phase"/>
+      <xvg:feMath in="x_phase" operator="cos" result="x_joint"/>
+      <xvg:feMath in="z_phase" operator="sin" result="z_joint"/>
+      <xvg:feMath in="x_joint" in2="z_joint" operator="max" result="gaps"/>
+      <xvg:feMath in="gaps" operator="smoothstep" valueB=".982" valueC="1" result="lines"/>
+      <xvg:feMath in="slope" operator="smoothstep" valueB=".1" valueC=".47" result="near"/>
+      <xvg:feMath in="lines" in2="near" operator="multiply" result="joints"/>
+      <xvg:feMath in="lateral" operator="smoothstep" valueB=".927" valueC=".942" result="gutter"/>
+      <xvg:feMath in="joints" in2="gutter" operator="max" result="recess"/>
+      <feBlend in="tar" in2="wet" mode="normal" xvg:amount=".84" xvg:amountMask="recess" result="paving"/>
+      <xvg:feMath in="road" operator="smoothstep" valueB="0" valueC=".014" result="mask"/>
+      <feBlend in="paving" in2="SourceGraphic" mode="normal" xvg:amountMask="mask" y="0" height="512"/>
+    </filter>
+
+    <filter id="neon" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer in="SourceGraphic" result="lights">
+        <feFuncR type="linear" slope="1.62" intercept="-.36"/>
+        <feFuncG type="linear" slope="1.62" intercept="-.36"/>
+        <feFuncB type="linear" slope="1.62" intercept="-.36"/>
+      </feComponentTransfer>
+      <feGaussianBlur in="lights" stdDeviation="2" edgeMode="wrap" result="halo"/>
+      <feGaussianBlur in="lights" stdDeviation="11" edgeMode="wrap" xvg:resolutionScale=".5" result="fog"/>
+      <feBlend in="halo" in2="SourceGraphic" mode="screen" xvg:amount="{$bloom}" result="lit"/>
+      <feBlend in="fog" in2="lit" mode="screen" xvg:amount="{$bloom}"/>
+    </filter>
+
+    <linearGradient id="midnight" x2="0" y2="1">
+      <stop offset="0" stop-color="#040210"/>
+      <stop offset=".31" stop-color="#1c0931"/>
+      <stop offset=".53" stop-color="#090924"/>
+      <stop offset="1" stop-color="#0a0614"/>
+    </linearGradient>
+    <linearGradient id="nadir" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b0717" stop-opacity="0"/>
+      <stop offset=".37" stop-color="#0b0717" stop-opacity=".38"/>
+      <stop offset=".8" stop-color="#0b0717" stop-opacity=".83"/>
+      <stop offset=".985" stop-color="#0b0717"/>
+    </linearGradient>
+    <radialGradient id="violet">
+      <stop offset="0" stop-color="#c05cff" stop-opacity=".58"/>
+      <stop offset=".38" stop-color="#8a2db4" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#601486" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="rose">
+      <stop offset="0" stop-color="param(neonColor) #ff176e" stop-opacity=".73"/>
+      <stop offset=".48" stop-color="#e00561" stop-opacity=".31"/>
+      <stop offset="1" stop-color="#a20055" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blue">
+      <stop offset="0" stop-color="param(iceColor) #45deff" stop-opacity=".66"/>
+      <stop offset=".42" stop-color="#0577c9" stop-opacity=".46"/>
+      <stop offset="1" stop-color="#062490" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cladding" x2="0" y2="1">
+      <stop offset="0" stop-color="#090413"/>
+      <stop offset=".58" stop-color="#220b29"/>
+      <stop offset=".84" stop-color="#42104c"/>
+      <stop offset="1" stop-color="#0e0922"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".18" y2="1">
+      <stop offset="0" stop-color="#384077"/>
+      <stop offset=".14" stop-color="#172447"/>
+      <stop offset=".65" stop-color="#0e0b23"/>
+      <stop offset="1" stop-color="#291135"/>
+    </linearGradient>
+    <linearGradient id="paper">
+      <stop offset="0" stop-color="#c52a52"/>
+      <stop offset=".3" stop-color="#ff7132"/>
+      <stop offset=".56" stop-color="#ffa64f"/>
+      <stop offset="1" stop-color="#bb1846"/>
+    </linearGradient>
+    <linearGradient id="pearl">
+      <stop offset="0" stop-color="#ad79d6"/>
+      <stop offset=".2" stop-color="#ecdfff"/>
+      <stop offset=".68" stop-color="#fff5ff"/>
+      <stop offset="1" stop-color="#b68eee"/>
+    </linearGradient>
+
+    <!-- Scattered office lights beyond the last crossing. -->
+    <g id="office">
+      <rect width="112" height="203" fill="#0a0619"/>
+      <path d="M4 0V203M19 0V203M67 0V203M87 0V203M108 0V203" stroke="#1b0f2a" stroke-width="2"/>
+      <xvg:query><![CDATA[
+        for $i in 1 to 166
+        let $n := abs(math:sin($i * 31.42) * 46739)
+        let $x := (floor($n) mod 26) * 4 + 3
+        let $y := (floor($n div 26) mod 50) * 4 + 2
+        let $ink := if ($i mod 8 = 0) then '#d0b3ff' else if ($i mod 3 = 0) then '#845790' else '#37254e'
+        return <rect x="{$x}" y="{$y}" width="{1 + $i mod 3}" height=".85" fill="{$ink}"/>
+      ]]></xvg:query>
+    </g>
+
+    <!-- Tube lettering and pictograms are outlines so the map needs no installed fonts. -->
+    <path id="neon_word" d="M13 0L18 4M2 9H29Q18 23 0 28M16 20V36M21 21L32 28
+      M41 6H68M37 27H72 M82 4L93 12M83 33Q105 29 112 6"/>
+    <path id="karaoke" d="M0 5H19L17 19H12M10 0Q9 16 0 20
+      M2 28H17M0 34H19Q17 44 5 47 M0 60H20M13 54V74H8M12 60L0 71
+      M5 80L0 91M3 85H20M13 85Q13 96 6 100"/>
+    <path id="sushi" d="M2 3H22M4 7H20M0 11H24M12 0Q10 17 1 21M7 15H23M18 11V23H14M9 18L12 21
+      M2 30H22V52H18M1 35H17M4 40H15V48H4Z"/>
+    <path id="exit" d="M0 3H22M11 0V23M3 7H19V15H3ZM3 11H19M11 15L0 22M11 15L22 22M29 3H47V21H29Z"/>
+    <g id="fish">
+      <path d="M-15 0Q-5 -12 8 -2L15 -7Q12 0 15 7L8 2Q-6 12 -15 0Z M-4 -5L3 -9L1 -3Z"/>
+      <circle cx="-9" cy="-1" r="1.15" fill="#f9edff"/>
+      <path d="M-5 -5Q-1 0 -5 5" fill="none" stroke="#f9edff" stroke-width="1.2"/>
+    </g>
+    <g id="bowl" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M-29 0H29Q23 20 0 20Q-23 20 -29 0ZM-10 24H10M-23 6H23" stroke-width="2.5"/>
+      <path d="M-11 -6C-5 -13 -17 -13 -10 -21M0 -6C7 -14 -6 -15 1 -25M12 -6C17 -14 5 -13 13 -21"
+        stroke-width="2.1"/>
+    </g>
+    <g id="disc">
+      <circle r="23" fill="#150b28" stroke="param(neonColor) #ff176e" stroke-width="2"/>
+      <circle r="17" fill="none" stroke="#fc5ca4" stroke-width=".9"/>
+      <circle r="11" fill="none" stroke="param(neonColor) #ff176e" stroke-width="2.8"/>
+      <circle r="5" fill="#ff9ab1"/>
+    </g>
+    <g id="lantern">
+      <path d="M-1 -8V0H1V-8M-4 -1H4V2H-4ZM-4 14H4V17H-4Z" fill="#1a091c"/>
+      <rect x="-6" y="1" width="12" height="14" rx="4.5" fill="url(#paper)"/>
+      <path d="M-5 3H5M-6 5H6M-6 7H6M-6 9H6M-6 11H6M-5 13H5" stroke="#9b1448" stroke-width=".45"/>
+      <path d="M-2 6H2M-2 9H2M0 4V12" stroke="#42102a" stroke-width="1"/>
+    </g>
+
+    <!-- Shop bays, shadowed upper floors and exposed metal conduits. -->
+    <g id="bay">
+      <rect width="100" height="300" fill="url(#cladding)"/>
+      <path d="M0 11H100M0 60H100M0 110H100M0 158H100M0 208H100" stroke="#0b0313" stroke-width="2.4"/>
+      <path d="M1 0V300M6 0V300M95 0V300M99 0V300" stroke="#100818" stroke-width="2.5"/>
+      <path d="M8 0V300M93 0V300" stroke="#723060" opacity=".53"/>
+      <path d="M0 27H100M0 76H100M0 126H100M0 176H100" stroke="#0a0617" stroke-width="24"
+        stroke-dasharray="0 14 25 7 13 8 20 13"/>
+      <path d="M16 18V38H37M48 67V87H58M69 116V136H86M15 165V187H38"
+        fill="none" stroke="#451644" stroke-width="1.5"/>
+      <path d="M0 41H100M0 90H100M0 140H100M0 190H100" stroke="#270d28" stroke-width="3.5"/>
+      <path d="M0 43H100M0 92H100M0 142H100M0 192H100" stroke="#6c2553" stroke-width=".8"/>
+      <rect y="230" width="100" height="70" fill="#080516"/>
+      <rect x="6" y="239" width="88" height="53" fill="url(#glass)"/>
+      <path d="M22 242L12 266M30 242L12 282M71 242L50 290M86 242L65 290"
+        stroke="#7a67b6" stroke-width="5" opacity=".12"/>
+      <path d="M9 258H91M8 283H92M34 238V294M65 238V294M52 238V294" stroke="#080617" stroke-width="2.7"/>
+      <path d="M8 259H91M8 285H92M35 241V291M66 241V291" stroke="#81417d" stroke-width=".8"/>
+      <path d="M0 232H100M0 295H100" stroke="#411445" stroke-width="3"/>
+      <path d="M8 235H92" stroke="#edabff" stroke-width="1.7" stroke-dasharray="35 3 21 4"/>
+      <path d="M0 286H32M37 286H63M68 286H92M33 256V267M65 242V251" stroke="#7d4776" stroke-width="1.2"/>
+      <path d="M11 289H29M53 291H67M67 265H87" stroke="#ad4975" stroke-width=".75" stroke-dasharray="4 2"/>
+      <path d="M0 299H100" stroke="#74346c" stroke-width="1.6"/>
+    </g>
+    <g id="row">
+      <use href="#bay" transform="translate(24 0) scale(.23 1)"/>
+      <use href="#bay" transform="translate(47 0) scale(.4 1)"/>
+      <use href="#bay" transform="translate(87 0) scale(.65 1)"/>
+      <use href="#bay" transform="translate(152 0) scale(1.04 1)"/>
+      <use href="#bay" transform="translate(256 0) scale(1.23 1)"/>
+      <use href="#bay" transform="translate(379 0) scale(.68 1)"/>
+      <use href="#bay" transform="translate(447 0) scale(.41 1)"/>
+    </g>
+    <g id="marquee">
+      <rect width="129" height="50" fill="#12071e" stroke="#822054" stroke-width="2"/>
+      <path d="M0 4H129M0 46H129" stroke="param(neonColor) #ff176e" stroke-width=".8"/>
+      <g transform="translate(10 10) scale(.97 .84)" stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <use href="#neon_word" stroke="param(neonColor) #ff176e" stroke-width="6"/>
+        <use href="#neon_word" stroke="#ffafcc" stroke-width="1.35"/>
+      </g>
+    </g>
+    <g id="tower_sign">
+      <rect x="-1" y="-2" width="30" height="118" fill="#0a0413" stroke="#6a2e69"/>
+      <rect x="1" width="26" height="114" fill="#280930" stroke="param(neonColor) #ff176e" stroke-width="1.1"/>
+      <use href="#karaoke" x="5" y="7" fill="none" stroke="#ff4e92" stroke-width="3.2"/>
+      <use href="#karaoke" x="5" y="7" fill="none" stroke="#ffd1f0" stroke-width=".8"/>
+    </g>
+    <g id="fish_sign">
+      <rect x="-2" y="-2" width="40" height="138" fill="#120821" stroke="#6e2d6b"/>
+      <rect width="36" height="134" fill="url(#pearl)"/>
+      <use href="#fish" transform="translate(18 19) rotate(-22)" fill="#62215f"/>
+      <use href="#sushi" transform="translate(6 37) scale(1 1.17)" stroke="#49124f" stroke-width="3.1" fill="none"/>
+      <path d="M4 106H32" stroke="#8a418c" stroke-width="1.7"/>
+      <path d="M6 116V113H15V121H6V128H15M21 128V113H31M21 120H29" fill="none" stroke="#bc145b" stroke-width="3"/>
+    </g>
+    <g id="stack">
+      <rect width="25" height="196" fill="#100921" stroke="#5b346a" stroke-width="1.6"/>
+      <path d="M2 2H23V35H2ZM2 74H23V110H2ZM2 150H23V192H2Z" fill="url(#pearl)"/>
+      <path d="M2 38H23V71H2ZM2 113H23V147H2Z" fill="#ad155c"/>
+      <use href="#sushi" transform="translate(6 4) scale(.55)" stroke="#51154f" stroke-width="3" fill="none"/>
+      <use href="#disc" transform="translate(12 54) scale(.41)"/>
+      <use href="#fish" transform="translate(12 91) rotate(-60) scale(.83)" fill="#692366"/>
+      <use href="#bowl" transform="translate(12 131) scale(.32)" stroke="#ffaf78"/>
+      <use href="#sushi" transform="translate(5 156) scale(.61)" stroke="#591344" stroke-width="3" fill="none"/>
+    </g>
+
+    <!-- Rooflines, dark upper storeys and the backs of projecting signs. -->
+    <g id="roofs">
+      <path d="M32 245V116L65 103V82L108 63V92L158 47L213 40V59L277 50V31L336 42V58L391 72
+        V51L419 61V85L444 98V120L464 128V96L482 108V237Z" fill="#10071e"/>
+      <path d="M38 238V122L65 103V207ZM108 63L132 77V178L108 152ZM216 45L261 55V112H216Z
+        M277 31L295 36V124H277ZM336 42L367 55V185H336ZM391 51L405 57V167H391ZM444 98L454 104V178H444Z"
+        fill="#1d0b2a"/>
+      <path d="M56 113L93 92M75 108L106 91M118 95L151 77M159 56L212 50M159 65L212 59M281 42L331 51
+        M281 49L331 58M348 66L385 74M348 74L385 82M399 71L418 77M443 114L464 127M466 108L481 118"
+        stroke="#473453" stroke-width="2" stroke-dasharray="1 4 5 2 2 7" fill="none"/>
+      <path d="M71 94V73M76 95V64M71 76H83M146 65V32M138 39H154M202 48V17M194 27H212
+        M296 41V21M301 38V15M312 42V28M374 72V49M403 61V37M407 62V45M476 132V85"
+        stroke="#080511" stroke-width="1.3"/>
+      <path d="M69 83L108 63M160 47L212 40M279 31L335 42M394 52L418 61M442 99L463 111"
+        stroke="#452149" stroke-width=".8"/>
+      <path d="M203 18V16M302 16V14M476 86V84" stroke="#ff2563" stroke-width="1.3"/>
+      <path d="M119 129V88L143 75M357 152V87L381 93V150M430 139V109L442 115V144"
+        fill="none" stroke="#79346d" stroke-width="1.1"/>
+    </g>
+    <g id="brackets">
+      <path d="M0 0H40V7H0ZM0 77H40V84H0ZM4 1V85H8V1Z" fill="#0c0619" stroke="#4a204c"/>
+      <path d="M2 1H39M2 78H39M4 6L25 1M5 83L24 78" stroke="#862f6b" stroke-width=".9"/>
+    </g>
+    <g id="arcade">
+      <path d="M0 0V-97L7 -105V-140L14 -148V-121L21 -125V-3Z" fill="#0f081e"/>
+      <path d="M0 -95V-5M7 -105V-8M13 -146V-7M19 -123V-10" stroke="#4d164f" stroke-width="1.6"/>
+      <path d="M2 -83V-3M10 -101V-20M17 -95V-32" stroke="#8bb5ff" stroke-width="1.2" stroke-dasharray="7 3 1 2"/>
+      <path d="M6 -41H18V-36H6ZM12 -70H20V-52H12ZM2 -27H10V-11H2Z" fill="#b9246d"/>
+      <path d="M1 -96V-86M8 -64V-48M5 -24V-14M16 -64V-56" stroke="#ffcbe1" stroke-width="1.7"/>
+    </g>
+    <g id="awning">
+      <path d="M0 0H100V4H0Z" fill="#050511"/>
+      <path d="M1 .5H100" stroke="#b96ea7" stroke-width=".5"/>
+      <path d="M0 5H98" stroke="#e4e2ff" stroke-width="1.4" stroke-dasharray="13 .9 9 1.4"/>
+      <path d="M4 0V7M23 0V7M42 0V7M61 0V7M80 0V7M99 0V7" stroke="#120824" stroke-width="1.6"/>
+    </g>
+
+    <g id="facades">
+      <use href="#row"/>
+      <use href="#row" x="512"/>
+      <ellipse cx="319" cy="178" rx="139" ry="119" fill="url(#violet)"/>
+      <ellipse cx="180" cy="220" rx="103" ry="104" fill="url(#blue)"/>
+      <ellipse cx="393" cy="252" rx="90" ry="76" fill="url(#rose)"/>
+      <ellipse cx="708" cy="187" rx="158" ry="116" fill="url(#rose)"/>
+      <ellipse cx="659" cy="260" rx="104" ry="64" fill="url(#blue)"/>
+      <ellipse cx="876" cy="205" rx="109" ry="97" fill="url(#violet)"/>
+
+      <!-- Left side of the street. -->
+      <use href="#tower_sign" transform="translate(74 34) scale(.87 1.41)"/>
+      <use href="#stack" transform="translate(31 4) scale(.57 1.17)"/>
+      <rect x="132" y="44" width="31" height="132" fill="#341035" stroke="#ff6a45" stroke-width="1.6"/>
+      <path d="M140 58H154V68L149 73L154 78V88H140ZM140 73H149
+        M140 125V96H154V125M140 109H154 M140 164V134H154V146H140L155 164"
+        fill="none" stroke="#ff9752" stroke-width="3" stroke-linejoin="round"/>
+      <use href="#marquee" transform="translate(33 192) scale(.67 .81)"/>
+      <rect x="163" y="183" width="109" height="48" fill="#0b0d24" stroke="#235c7c" stroke-width="2"/>
+      <use href="#exit" transform="translate(178 193) scale(1.64 1.22)" stroke="param(iceColor) #45deff"
+        stroke-width="2" fill="none"/>
+      <path d="M162 229H272M164 238H269" stroke="#80eaff" stroke-width="1.8"/>
+      <use href="#disc" transform="translate(215 125) scale(1.51)"/>
+      <rect x="278" y="96" width="68" height="88" rx="4" fill="#140b27" stroke="#eb376e" stroke-width="1.2"/>
+      <use href="#bowl" transform="translate(312 140)" stroke="#ff6631"/>
+      <path d="M279 190H425V230H279Z" fill="#160940" stroke="#9751c8" stroke-width="2"/>
+      <use href="#fish" transform="translate(319 209) scale(1.85 1.6)" fill="#81faff"/>
+      <use href="#sushi" transform="translate(355 197) scale(.95 .53)" fill="none" stroke="#ffc4ed" stroke-width="3"/>
+      <path d="M282 233H412M283 186H412" stroke="#ffe1ff" stroke-width="2"/>
+      <path d="M280 246H386" stroke="#ff256e" stroke-width="2.2" stroke-dasharray="17 4"/>
+      <use href="#awning" transform="translate(278 227) scale(1.48 1)"/>
+      <use href="#lantern" x="294" y="241"/>
+      <use href="#lantern" x="326" y="241"/>
+      <use href="#lantern" x="358" y="241"/>
+      <use href="#lantern" x="390" y="241"/>
+      <use href="#lantern" x="416" y="241"/>
+      <path d="M433 192H463V222H433Z" fill="#932353"/>
+      <path d="M440 196H448V217H440M441 206H448M452 218V196H459M452 206H459"
+        fill="none" stroke="#ffc89f" stroke-width="1.8"/>
+
+      <!-- Right side of the street. -->
+      <path d="M542 178H772V232H542Z" fill="#0e0725" stroke="#9a3279" stroke-width="2"/>
+      <use href="#exit" transform="translate(600 189) scale(.79 1.46)"
+        stroke="#b4ffff" fill="none" stroke-width="1.9"/>
+      <use href="#marquee" x="641" y="180"/>
+      <path d="M536 236H771M539 173H770" stroke="#ffa1e9" stroke-width="1.6"/>
+      <path d="M540 240H770M544 278H770" stroke="param(iceColor) #45deff" stroke-width="1.7" stroke-dasharray="27 2"/>
+      <use href="#awning" transform="translate(538 228) scale(2.4 1)"/>
+      <use href="#lantern" transform="translate(561 244) scale(.56 1)"/>
+      <use href="#lantern" transform="translate(581 244) scale(.72 1)"/>
+      <use href="#lantern" transform="translate(609 244) scale(.8 1)"/>
+      <use href="#lantern" x="642" y="244"/>
+      <use href="#lantern" x="680" y="244"/>
+      <use href="#lantern" x="716" y="244"/>
+      <use href="#lantern" x="754" y="244"/>
+      <path d="M658 17H695V158H658Z" fill="#130921" stroke="#640e42" stroke-width="2.7"/>
+      <use href="#bowl" transform="translate(677 54) scale(.55 1)" stroke="#f44a3d"/>
+      <use href="#sushi" transform="translate(665 89) scale(1 1.15)" stroke="#ed4968" stroke-width="2" fill="none"/>
+      <use href="#disc" transform="translate(744 122) scale(1.4)"/>
+      <rect x="790" y="35" width="105" height="138" fill="#0c061e" stroke="#602159" stroke-width="2"/>
+      <path d="M841 55L849 85L876 95L849 104L841 135L832 104L806 95L832 85Z"
+        stroke="param(iceColor) #45deff" stroke-width="3.4" fill="none"/>
+      <path d="M855 46L858 56L867 60L858 63L855 73L852 63L843 60L852 56Z" fill="#ff559b"/>
+      <path d="M841 81L845 95L841 110L836 95Z" fill="#ffc7ef"/>
+      <path d="M804 144H880M804 150H880M804 156H880" stroke="param(neonColor) #ff176e" stroke-width="2"/>
+      <path d="M779 180H849V229H779Z" fill="#1c0b35" stroke="#733173" stroke-width="1.5"/>
+      <path d="M787 193H840L851 205L840 217H787L797 205Z" fill="none" stroke="#b760ff" stroke-width="2"/>
+      <path d="M807 198L814 205L807 212M819 198L826 205L819 212M831 198L838 205L831 212"
+        stroke="#ffd3f6" stroke-width="2.5" fill="none"/>
+      <use href="#tower_sign" transform="translate(916 27) scale(1.12 1.24)"/>
+      <path d="M857 177H966V230H857Z" fill="#16081f" stroke="#771848" stroke-width="2"/>
+      <use href="#bowl" transform="translate(895 203) scale(.94 .79)" stroke="param(iceColor) #45deff"/>
+      <use href="#disc" transform="translate(944 203) scale(.76)"/>
+      <path d="M780 237H986M772 234H986" stroke="param(neonColor) #ff176e" stroke-width="1.4"/>
+      <path d="M819 245V288H850V245ZM869 245V288H905V245Z" stroke="#ff5949" stroke-width="1.5" fill="none"/>
+    </g>
+
+    <!-- The rear crossing is centred on the wrap. -->
+    <g id="crossing">
+      <ellipse cy="215" rx="62" ry="93" fill="url(#blue)" opacity=".48"/>
+      <path d="M-18 232H18V258H-18Z" fill="#0a051e"/>
+      <path d="M-31 211H31V219H-31Z" stroke="#8b2253" fill="#1a0c31"/>
+      <path d="M-22 212H22M-27 218H27" stroke="#fd4387" stroke-width="1"/>
+      <path d="M-13.5 216H13.5M-17.5 238H17.5" stroke="#ffce95" stroke-width="1.3" stroke-dasharray="3 1"/>
+      <path d="M-31 244H31M-19 249H19" stroke="#bf264f" stroke-width="1.2"/>
+    </g>
+    <g id="street">
+      <rect width="1024" height="512" fill="url(#midnight)"/>
+      <use href="#office" transform="translate(431 26) scale(1.31 1.16)"/>
+      <use href="#roofs"/>
+      <use href="#roofs" transform="translate(1024 -9) scale(-1 1)"/>
+      <use href="#office" transform="translate(-56 111) scale(1 .74)"/>
+      <use href="#office" transform="translate(968 111) scale(1 .74)"/>
+      <ellipse cx="424" cy="139" rx="144" ry="105" fill="url(#violet)" opacity=".66"/>
+      <ellipse cx="584" cy="171" rx="100" ry="122" fill="url(#rose)" opacity=".46"/>
+      <path d="M377 74Q489 154 611 76M378 80Q455 124 529 106T675 38M60 86Q142 134 183 42
+        M137 72Q269 146 364 61M597 78Q764 97 891 56M750 23Q849 69 961 74"
+        fill="none" stroke="#070419" stroke-width="1.7"/>
+      <path d="M360 51Q486 167 637 56M378 78Q475 159 596 91M164 35Q239 104 346 52M751 28Q822 64 973 79"
+        fill="none" stroke="#2a123a" stroke-width=".85"/>
+      <path d="M482 248V170H493V193H509V230H520V205H534V138H558V262H469Z" fill="#09061b"/>
+      <path d="M481 199H513M478 209H508M520 222H541M494 240H538M482 250H517"
+        stroke="#ca74e7" stroke-width="1.1" stroke-dasharray="1 3 4 7 1 2" opacity=".6"/>
+
+      <g filter="url(#walls)">
+        <use href="#facades"/>
+      </g>
+
+      <use href="#crossing"/>
+      <use href="#crossing" x="1024"/>
+      <use href="#arcade" transform="translate(481 261) scale(1.03 .94)"/>
+      <use href="#arcade" transform="translate(543 261) scale(-1 .84)"/>
+      <use href="#arcade" transform="translate(989 261) scale(.94 .8)"/>
+      <use href="#arcade" transform="translate(34 261) scale(-.86 .89)"/>
+      <use href="#brackets" transform="translate(367 97) scale(1.24 1.17)"/>
+      <use href="#brackets" transform="translate(426 155) scale(.87 .73)"/>
+      <use href="#brackets" transform="translate(611 108) scale(-.8 1.14)"/>
+      <use href="#brackets" transform="translate(574 144) scale(-.58 .9)"/>
+      <use href="#brackets" transform="translate(135 130) scale(-.88 1.1)"/>
+      <use href="#brackets" transform="translate(927 137) scale(.69 1.18)"/>
+
+      <!-- Projecting light boxes interrupt the lines of the eaves. -->
+      <use href="#stack" transform="translate(486 147) scale(.37 .54)"/>
+      <rect x="529" y="149" width="9" height="96" fill="#12456c" stroke="#9945d1" stroke-width=".6"/>
+      <path d="M531 151V243" stroke="#69d7ff" stroke-width="1.5" stroke-dasharray="13 1.5"/>
+      <path d="M535 157V241" stroke="#e7dfff" stroke-width="3" stroke-dasharray="2 2 3 1 1 2 3 7"/>
+      <use href="#tower_sign" transform="translate(471 169) scale(.44 .73)"/>
+      <rect x="548" y="127" width="14" height="104" fill="#170e2b" stroke="#9e2350" stroke-width="1"/>
+      <path d="M552 131V226M558 131V226" stroke="#e55592" stroke-width="2.5" stroke-dasharray="4 1 6 4 2 1"/>
+      <path d="M548 157H562M548 202H562" stroke="#ff963b" stroke-width="2"/>
+      <rect x="449" y="145" width="18" height="79" fill="#170c32" stroke="#7a3875"/>
+      <path d="M452 149V220M464 149V220" stroke="#b373e4" stroke-width="1.3" stroke-dasharray="1.5 2"/>
+      <use href="#bowl" transform="translate(458 159) scale(.18 .3)" stroke="#ff8871"/>
+      <path d="M455 173H461V181H455ZM455 185H461V193H455ZM455 197H461V205H455ZM455 209H461V217H455Z"
+        fill="#e454a3"/>
+      <use href="#disc" transform="translate(459 235) scale(.38)"/>
+      <use href="#stack" transform="translate(576 96) scale(.69 .69)"/>
+      <use href="#fish_sign" transform="translate(390 87) scale(1.02 .87)"/>
+      <use href="#tower_sign" transform="translate(394 207) scale(1.05 .48)"/>
+      <rect x="91" y="122" width="26" height="105" fill="#130724" stroke="#6484b4" stroke-width="1.3"/>
+      <use href="#bowl" transform="translate(104 144) scale(.35 .56)" stroke="param(iceColor) #45deff"/>
+      <use href="#sushi" transform="translate(96 164) scale(.66 1.02)" stroke="#ff783f" stroke-width="2.8"
+        fill="none"/>
+      <use href="#stack" transform="translate(949 123) scale(.63 .64)"/>
+      <use href="#disc" transform="translate(980 214) scale(.42)"/>
+      <ellipse cx="431" cy="122" rx="90" ry="71" fill="url(#violet)" opacity=".38"/>
+      <ellipse cx="679" cy="173" rx="104" ry="52" fill="url(#rose)" opacity=".18"/>
+    </g>
+  </defs>
+
+  <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
+    <g filter="url(#neon)">
+      <g filter="url(#pavement)">
+        <use href="#street"/>
+      </g>
+      <rect y="310" width="1024" height="202" fill="url(#nadir)"/>
+    </g>
+  </g>
+</svg>

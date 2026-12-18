@@ -1,25 +1,31 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-Equirectangular 360 x 180 degree panorama for LightingFX environment reflections.
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
+
+  <title>Above the Clouds</title>
+  <desc>
+Cloudscape for LightingFX environment reflections.
 Cumulus fill the sky above and a sunlit cloud deck covers the view below.  Gaps in the deck reveal an ocean
 far beneath, with a faint swell and the shadows of the clouds.  There is no land or sun disc.
 
-Optional SVG parameters supplied by image, query string or SVG.SetKey()
-  tint          Overall colour cast (#ffffff)
-  brightness    Exposure multiplier (1)
-  saturation    Saturation multiplier (1)
-  skyTop        Zenith colour (#3f6db0)
-  skyMid        Clear sky colour (#5f8fd0)
-  skyHorizon    Horizon haze colour (#d4e3f4)
-  oceanFar      Ocean colour near the horizon, through the haze (#6e9ebd)
-  oceanNear     Ocean colour directly below (#235f73)
-  cloudOpacity  Cloud opacity, 0..1 (1)
-  coverage      Approximate fraction of the upper layer covered by cloud, 0..1 (0.3)
-  deckCoverage  Approximate fraction of the lower deck covered by cloud, 0..1 (0.75)
-  variation     Seed for the cloud shapes (11640)
--->
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
-  width="1024" height="512" viewBox="0 0 1024 512">
+Supported parameters:
+
+tint          Overall colour cast (#ffffff)
+brightness    Exposure multiplier (1)
+saturation    Saturation multiplier (1)
+skyTop        Zenith colour (#3f6db0)
+skyMid        Clear sky colour (#5f8fd0)
+skyHorizon    Horizon haze colour (#d4e3f4)
+oceanFar      Ocean colour near the horizon, through the haze (#6e9ebd)
+oceanNear     Ocean colour directly below (#235f73)
+cloudOpacity  Cloud opacity, 0..1 (1)
+coverage      Approximate fraction of the upper layer covered by cloud, 0..1 (0.3)
+deckCoverage  Approximate fraction of the lower deck covered by cloud, 0..1 (0.75)
+variation     Seed for the cloud shapes
+  </desc>
+
   <xvg:let name="seed" expr="round(xvg:num('variation', 156))"/>
   <xvg:let name="coverage" expr="xvg:clamp(xvg:num('coverage', 0.3), 0, 1)"/>
   <xvg:let name="deckCoverage" expr="xvg:clamp(xvg:num('deckCoverage', 0.5), 0, 1)"/>

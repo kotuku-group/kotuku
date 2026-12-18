@@ -1,22 +1,28 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-Equirectangular 360 x 180 degree glass entrance panorama for LightingFX environment reflections.
-The stairwell faces x = 536.  The window behind the viewer crosses the seam at x = 0 and x = 1024.
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
-Optional SVG parameters supplied by image, query string or SVG.SetKey()
-  tint          Overall colour cast (#ffffff)
-  brightness    Exposure multiplier (1)
-  saturation    Saturation multiplier (1)
-  skyTop        Overhead daylight (#e2e8e6)
-  skyMid        Sky through the doors (#eeeae5)
-  skyHorizon    Distant haze (#d2c9bd)
-  daylight      Reflections of daylight on glass and metal, 0..1 (1)
-  windowGlow    Colour of reflected daylight (#ebf6ff)
-  lampGlow      Interior lighting opacity, 0..1 (1)
-  lampColor     Light at the stair landing (#ffcf85)
--->
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="1024" height="512" viewBox="0 0 1024 512">
+
+  <title>Glass Entrance</title>
+  <desc>
+Glass entrance for LightingFX environment reflections.
+The stairwell faces x = 536.  The window behind the viewer crosses the seam at x = 0 and x = 1024.
+
+Supported parameters:
+
+tint          Overall colour cast (#ffffff)
+brightness    Exposure multiplier (1)
+saturation    Saturation multiplier (1)
+skyTop        Overhead daylight (#e2e8e6)
+skyMid        Sky through the doors (#eeeae5)
+skyHorizon    Distant haze (#d2c9bd)
+daylight      Reflections of daylight on glass and metal, 0..1 (1)
+windowGlow    Colour of reflected daylight (#ebf6ff)
+lampGlow      Interior lighting opacity, 0..1 (1)
+lampColor     Light at the stair landing (#ffcf85)
+  </desc>
+
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
       color-interpolation-filters="sRGB">

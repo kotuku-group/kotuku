@@ -1,23 +1,28 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-Equirectangular 360 x 180 degree panorama for LightingFX environment reflections.
-The open bay faces x = 512.  The rear dunes cross the wrap at x = 0 and x = 1024.
-The sun is at (120, 156), about 35 degrees above the horizon.
-
-Optional SVG parameters supplied by image, query string or SVG.SetKey()
-  tint          Overall colour cast (#ffffff)
-  brightness    Exposure multiplier (1)
-  saturation    Saturation multiplier (1)
-  skyTop        Zenith colour (#386fae)
-  skyMid        Clear sky colour (#0d54a6)
-  skyHorizon    Sea haze colour (#c3d9ef)
-  cloudOpacity  Cloud cover opacity, 0..1 (1)
-  sunGlow       Sun and atmospheric glow opacity, 0..1 (1)
-  sunColor      Sunlight colour (#fffef5)
--->
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="1024" height="512" viewBox="0 0 1024 512">
+
+  <title>Sandy Bay</title>
+  <desc>
+Sandy bay for LightingFX environment reflections.
+The open bay faces x = 512.  The rear dunes cross the wrap at x = 0 and x = 1024.
+The sun is at (120, 156), about 35 degrees above the horizon.
+
+Supported parameters:
+
+tint          Overall colour cast (#ffffff)
+brightness    Exposure multiplier (1)
+saturation    Saturation multiplier (1)
+skyTop        Zenith colour (#386fae)
+skyMid        Clear sky colour (#0d54a6)
+skyHorizon    Sea haze colour (#c3d9ef)
+cloudOpacity  Cloud cover opacity, 0..1 (1)
+sunGlow       Sun and atmospheric glow opacity, 0..1 (1)
+sunColor      Sunlight colour (#fffef5)
+  </desc>
+
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
       color-interpolation-filters="sRGB">

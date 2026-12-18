@@ -1,0 +1,19 @@
+-- Render an SVG document to a PNG file for visual checking.
+--
+-- Usage: origo render_svg.tiri src=path/to/file.svg dest=path/to/out.png --log-warning
+--
+-- Document parameters can be supplied in the query string of src, e.g. src='file.svg?glaze=seagreen&size=4'.
+-- The output uses the document's width/height, falling back to its viewBox.
+
+   include 'svg', 'vector', 'display'
+
+   local src = arg('src')
+   local dest = arg('dest')
+   if not src or not dest then
+      raise('Usage: origo render_svg.tiri src=file.svg dest=out.png')
+   end
+
+   local svg = obj.new('svg', { path=src })
+   local file <close> = obj.new('file', { path=dest, flags='NEW|WRITE' })
+   check svg.acSaveImage(file)
+   print('Saved ' .. dest)

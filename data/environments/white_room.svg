@@ -1,21 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-Equirectangular 360 x 180 degree minimalist room panorama for LightingFX environment reflections.
-2:1 aspect ratio (1024x512).  u = 0.5 (x = 512) faces the front wall; x = 0 and x = 1024 wrap seamlessly.
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
-Optional SVG parameters (pass via <image><param .../></image>, query string, or svg.acSetKey()):
-  tint        : overall room colour cast (default #ffffff)
-  brightness  : room exposure multiplier (default 1)
-  saturation  : room saturation multiplier (default 1)
-  daylight    : window bounce & bloom opacity, 0..1 (default 1)
-  windowGlow  : colour of window bounce light on walls/ceiling/floor (default #ffffff)
-  skyTop      : upper outdoor sky colour through windows (default #e9f3ff)
-  skyMid      : mid outdoor sky colour through windows (default #ffffff)
-  skyHorizon  : lower horizon colour through windows (default #ebe6d7)
-  lampGlow    : interior downlights & table lamp intensity, 0..1 (default 0.35)
-  lampColor   : interior light emitter colour (default #fff4d6)
--->
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="512" viewBox="0 0 1024 512">
+
+  <title>White Room</title>
+  <desc>
+Minimalist room for LightingFX environment reflections.
+The front wall faces x = 512.  The panorama wraps at x = 0 and 1024.
+
+Supported parameters:
+
+tint          Overall room colour cast (#ffffff)
+brightness    Room exposure multiplier (1)
+saturation    Room saturation multiplier (1)
+daylight      Window bounce and bloom opacity, 0..1 (1)
+windowGlow    Colour of window bounce light on walls/ceiling/floor (#ffffff)
+skyTop        Upper outdoor sky colour through windows (#e9f3ff)
+skyMid        Mid outdoor sky colour through windows (#ffffff)
+skyHorizon    Lower horizon colour through windows (#ebe6d7)
+lampGlow      Interior downlights and table lamp intensity, 0..1 (0.35)
+lampColor     Interior light emitter colour (#fff4d6)
+  </desc>
+
   <defs>
 
     <clipPath id="pano_bounds">

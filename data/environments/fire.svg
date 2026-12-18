@@ -1,17 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="1024" height="512" viewBox="0 0 1024 512">
-<!--
-Equirectangular 360 x 180 degree panorama for LightingFX environment reflections.
 
-  tint          Overall colour cast (#ffffff)
-  brightness    Exposure multiplier (1)
-  saturation    Saturation multiplier (1)
-  flameHeight   Relative height of the flames, 0.5..1.5 (1)
-  roughness     Distortion of the reflection, 0..1 (0.65)
-  variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
--->
+  <title>Burning Oil Slick</title>
+  <desc>
+Burning oil slicks on open water for LightingFX environment reflections.
+
+Supported parameters:
+
+tint          Overall colour cast (#ffffff)
+brightness    Exposure multiplier (1)
+saturation    Saturation multiplier (1)
+flameHeight   Relative height of the flames, 0.5..1.5 (1)
+roughness     Distortion of the reflection, 0..1 (0.65)
+variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
+  </desc>
+
   <xvg:let name="seed" expr="round(xvg:num('variation', 147))"/>
   <xvg:let name="flameHeight" expr="xvg:clamp(xvg:num('flameHeight', 1), 0.5, 1.5)"/>
   <xvg:let name="roughness" expr="xvg:clamp(xvg:num('roughness', 0.65), 0, 1)"/>

@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
+
+  <title>Checkerboard Reference</title>
+  <desc>
+Checkerboard reference panorama for LightingFX environment reflections.
+North faces x = 512 and south straddles the wrap at x = 0 and 1024.  The horizon is at y = 256.
+Each check spans 22.5 degrees in both axes at the default density.
+
+Supported parameters:
+
+tint          Overall colour cast (#ffffff)
+brightness    Exposure multiplier (1)
+saturation    Saturation multiplier (1)
+columns       Checks per turn, rounded to a multiple of four, 8..64 (16)
+lightColor    Light checks and zenith (#f0f0f0)
+darkColor     Dark checks and nadir (#101010)
+guides        Horizon, bearing ticks and compass letters, 0 or 1 (1)
+guideColor    Horizon and north marker (#ff5726)
+  </desc>
+
+  <xvg:let name="columns" expr="4 * xvg:clamp(round(xvg:num('columns', 16) div 4), 2, 16)"/>
+  <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
+
+  <style>
+    :root {
+      --light: env(--lightColor, #f0f0f0);
+      --dark: env(--darkColor, #101010);
+      --accent: env(--guideColor, #ff5726);
+    }
+    .light { fill: var(--light); }
+    .dark { fill: var(--dark); }
+    .bearings { stroke: var(--accent); }
+    .north { fill: var(--accent); }
+  </style>
+
+  <defs>
+    <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+      <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+      <feComponentTransfer in="tinted" result="exposed">
+        <feFuncR type="linear" slope="param(brightness) 1"/>
+        <feFuncG type="linear" slope="param(brightness) 1"/>
+        <feFuncB type="linear" slope="param(brightness) 1"/>
+      </feComponentTransfer>
+      <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <!-- Split a column between the two edges of the tile so the wrap falls inside a check. -->
+    <pattern id="checks" patternUnits="userSpaceOnUse" width="128" height="128"
+      patternTransform="scale({16 div $columns})">
+      <rect width="128" height="128" class="light"/>
+      <path d="M32 0H96V64H32Z M0 64H32V128H0Z M96 64H128V128H96Z" class="dark"/>
+    </pattern>
+
+    <!-- Bearing ticks every 11.25 degrees.  The longer ticks mark the diagonals. -->
+    <path id="ticks" d="M32 -3V3M64 -5V5M96 -3V3M128 -8V8M160 -3V3M192 -5V5M224 -3V3"/>
+    <g id="dial">
+      <circle r="17" fill="#101010" stroke="#ffffff" stroke-width="2"/>
+      <path d="M-23 0H-14M14 0H23M0 -23V-14M0 14V23" stroke="#101010" stroke-width="4"/>
+      <path d="M-23 0H-14M14 0H23M0 -23V-14M0 14V23" stroke="#ffffff" stroke-width="1.5"/>
+    </g>
+    <g id="south">
+      <use href="#dial"/>
+      <path d="M5 -6H-3Q-5 -6 -5 -4V-2Q-5 0 -3 0H3Q5 0 5 2V4Q5 6 3 6H-5"
+        fill="none" stroke="#ffffff" stroke-width="3"/>
+    </g>
+  </defs>
+
+  <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
+    <rect width="1024" height="512" fill="url(#checks)"/>
+
+    <!-- All longitudes converge to a single colour at each pole. -->
+    <rect width="1024" height="2" class="light"/>
+    <rect y="510" width="1024" height="2" class="dark"/>
+
+    <g transform="translate(0 256)" xvg:if="xvg:num('guides', 1) != 0">
+      <g class="bearings" stroke-width="2">
+        <path d="M0 0H1024"/>
+        <use href="#ticks"/>
+        <use href="#ticks" x="256"/>
+        <use href="#ticks" x="512"/>
+        <use href="#ticks" x="768"/>
+      </g>
+      <use href="#south"/>
+      <use href="#south" x="1024"/>
+      <use href="#dial" x="256"/>
+      <use href="#dial" x="512"/>
+      <use href="#dial" x="768"/>
+      <path d="M506 -25L512 -35L518 -25Z" class="north"/>
+      <g fill="none" stroke="#ffffff" stroke-width="3" stroke-linejoin="bevel">
+        <path d="M249 -7L252 7L256 -3L260 7L263 -7"/>
+        <path d="M507 7V-7L517 7V-7"/>
+        <path d="M773 -6H764V6H773M764 0H772"/>
+      </g>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,314 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
+
+  <title>Hillside Sunset</title>
+  <desc>
+Hillside sunset for LightingFX environment reflections.
+The sun has just set behind the western hills near x = 629.  The eastern ridge crosses x = 0 and 1024.
+
+Supported parameters:
+
+tint          Overall colour cast (#ffffff)
+brightness    Exposure multiplier (1)
+saturation    Saturation multiplier (1)
+skyTop        Zenith colour (#122e68)
+skyMid        Clear sky colour (#2a69ad)
+skyHorizon    Distant haze (#fa9574)
+sunColor      Light behind the ridge (#fffcd5)
+sunGlow       Opacity of the western glow, 0..1 (1)
+cloudOpacity  Opacity of the cloud layers, 0..1 (1)
+variation     Seed for the clouds (43)
+  </desc>
+
+  <xvg:let name="seed" expr="round(xvg:num('variation', 43))"/>
+  <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
+
+  <defs>
+    <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+      <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+      <feComponentTransfer in="tinted" result="exposed">
+        <feFuncR type="linear" slope="param(brightness) 1"/>
+        <feFuncG type="linear" slope="param(brightness) 1"/>
+        <feFuncB type="linear" slope="param(brightness) 1"/>
+      </feComponentTransfer>
+      <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <linearGradient id="twilight" gradientUnits="userSpaceOnUse" x2="0" y2="260" color-interpolation="oklab">
+      <stop offset="0" stop-color="param(skyTop) #122e68"/>
+      <stop offset=".41" stop-color="param(skyMid) #2a69ad"/>
+      <stop offset=".69" stop-color="#528cca"/>
+      <stop offset=".81" stop-color="#949bce"/>
+      <stop offset=".9" stop-color="#ea91a1"/>
+      <stop offset="1" stop-color="param(skyHorizon) #fa9574"/>
+    </linearGradient>
+    <radialGradient id="clear">
+      <stop offset="0" stop-color="#e0f8ff"/>
+      <stop offset=".36" stop-color="#a2dbff" stop-opacity=".96"/>
+      <stop offset=".71" stop-color="#429ce0" stop-opacity=".63"/>
+      <stop offset="1" stop-color="#2284d2" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="west" color-interpolation="oklab">
+      <stop offset="0" stop-color="param(sunColor) #fffcd5"/>
+      <stop offset=".34" stop-color="#ffe398" stop-opacity=".98"/>
+      <stop offset=".58" stop-color="#ff934b" stop-opacity=".83"/>
+      <stop offset=".79" stop-color="#fa5655" stop-opacity=".43"/>
+      <stop offset="1" stop-color="#e33862" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="last_light">
+      <stop offset="0" stop-color="param(sunColor) #fffcd5"/>
+      <stop offset=".35" stop-color="#fff7c5" stop-opacity=".92"/>
+      <stop offset=".73" stop-color="#ffb357" stop-opacity=".38"/>
+      <stop offset="1" stop-color="#ff8c37" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- The underside of the cloud shelf cools through rose to indigo as it thickens. -->
+    <linearGradient id="embers" color-interpolation="oklab">
+      <stop offset="0" stop-color="#101846"/>
+      <stop offset=".21" stop-color="#25205c"/>
+      <stop offset=".35" stop-color="#532052"/>
+      <stop offset=".46" stop-color="#942e50"/>
+      <stop offset=".56" stop-color="#cf4548"/>
+      <stop offset=".67" stop-color="#f36a45"/>
+      <stop offset=".79" stop-color="#ff994f"/>
+      <stop offset=".93" stop-color="#ffcf7b"/>
+      <stop offset="1" stop-color="#ffecae"/>
+    </linearGradient>
+
+    <filter id="afterglow" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="264"
+      color-interpolation-filters="sRGB">
+      <!-- Sample the same periodic cloud field in every direction.  As the angle from the zenith increases,
+        the tangent projection compresses the billows into thin lines above the hills. -->
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="vecX" result="u"/>
+      <xvg:feMath in="uv" operator="vecY" result="v"/>
+      <xvg:feMath in="u" operator="multiply" valueB="6.2831853" result="azimuth"/>
+      <xvg:feMath in="azimuth" operator="cos" result="east"/>
+      <xvg:feMath in="azimuth" operator="sin" result="north"/>
+      <xvg:feMath in="v" operator="multiply" valueB="1.36" result="angle"/>
+      <xvg:feMath in="angle" operator="tan" result="radius"/>
+      <xvg:feMath in="radius" in2="east" operator="multiply" result="cx"/>
+      <xvg:feMath in="radius" in2="north" operator="multiply" result="cy"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0107421875 .03409091" period="11 9"
+        numOctaves="7" persistence=".62" seed="{$seed}" normalise="true" outputMode="height" result="billows"/>
+      <xvg:feLookup in="billows" xMap="cx" yMap="cy" scaleX=".41" scaleY=".32"
+        offsetX=".12" offsetY=".32" edgeMode="repeat" result="cloud"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".015625 .087" period="16 0"
+        numOctaves="5" persistence=".61" seed="{$seed + 1}" normalise="true" outputMode="height" result="wind"/>
+      <xvg:feMath in="cloud" in2="wind" operator="lerp" valueC=".32" result="texture"/>
+
+      <!-- A soft silhouette controls where the clouds gather.  The same fine structure cuts holes in the
+        edges and casts shadows on the denser parts. -->
+      <feGaussianBlur in="SourceAlpha" stdDeviation="12 7" edgeMode="wrap" xvg:outputMode="height"
+        result="shelf"/>
+      <xvg:feMath in="texture" in2="shelf" operator="lerp" valueC=".18" result="density"/>
+      <xvg:feMath in="density" operator="smoothstep" valueB=".429" valueC=".55" result="cover"/>
+      <xvg:feMath in="v" operator="smoothstep" valueB=".04" valueC=".46" result="ceiling"/>
+      <xvg:feMath in="cover" in2="ceiling" operator="multiply" result="amount"/>
+      <xvg:feGradientMap in="amount" result="opacity">
+        <stop offset="0" stop-color="white" stop-opacity="0"/>
+        <stop offset="1" stop-color="white"/>
+      </xvg:feGradientMap>
+
+      <!-- Illumination peaks towards the west and along the lower edge of the bank. -->
+      <xvg:feMath in="azimuth" operator="subtract" valueB="3.69" result="bearing"/>
+      <xvg:feMath in="bearing" operator="cos" result="facing"/>
+      <xvg:feMath in="facing" operator="multiply" valueB=".215" result="west"/>
+      <xvg:feMath in="v" operator="multiply" valueB=".716" result="height"/>
+      <xvg:feMath in="height" in2="west" operator="add" result="light"/>
+      <xvg:feMath in="density" operator="subtract" valueB=".44" result="thickness"/>
+      <xvg:feMath in="thickness" operator="multiply" valueB="1.79" result="shadow"/>
+      <xvg:feMath in="light" in2="shadow" operator="subtract" result="diffuse"/>
+
+      <!-- Break the smooth underside into smaller rolls.  Draw them closer together near the horizon. -->
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0537109375 .142" period="55 0"
+        numOctaves="4" persistence=".66" seed="{$seed + 3}" outputMode="height" result="ripples"/>
+      <xvg:feMath in="v" in2="v" operator="multiply" result="depth"/>
+      <xvg:feMath in="north" operator="multiply" valueB="-.048" result="tilt"/>
+      <xvg:feMath in="depth" in2="tilt" operator="add" result="slope"/>
+      <xvg:feMath in="wind" operator="multiply" valueB=".058" result="shear"/>
+      <xvg:feMath in="slope" in2="shear" operator="add" result="level"/>
+      <xvg:feLookup in="ripples" yMap="level" edgeMode="repeat" result="rolls"/>
+      <xvg:feMath in="rolls" operator="multiply" valueB=".43" result="relief"/>
+      <xvg:feMath in="relief" operator="subtract" valueB=".048" result="rim"/>
+      <xvg:feMath in="diffuse" in2="rim" operator="add" result="scattered"/>
+      <xvg:feMath in="v" operator="smoothstep" valueB=".71" valueC=".94" result="distance"/>
+      <xvg:feMath in="light" operator="subtract" valueB=".075" result="distant"/>
+      <xvg:feMath in="scattered" in2="distant" in3="distance" operator="lerp" result="temperature"/>
+      <xvg:feGradientMap in="temperature" href="#embers" result="lit"/>
+      <feComposite in="lit" in2="opacity" operator="in" result="bank"/>
+
+      <!-- A thinner veil runs above the illuminated bank and fills the blue gaps. -->
+      <xvg:feMath in="texture" in2="rolls" operator="lerp" valueC=".18" result="wisps"/>
+      <xvg:feGradientMap in="wisps" result="high">
+        <stop offset=".34" stop-color="#bee8ff" stop-opacity=".33"/>
+        <stop offset=".46" stop-color="#90bffc" stop-opacity=".11"/>
+        <stop offset=".51" stop-color="#536db5" stop-opacity=".07"/>
+        <stop offset=".59" stop-color="#333171" stop-opacity=".24"/>
+        <stop offset=".7" stop-color="#1e1753" stop-opacity=".4"/>
+      </xvg:feGradientMap>
+      <xvg:feMath in="v" operator="smoothstep" valueB=".89" valueC=".72" result="horizon"/>
+      <xvg:feMath in="ceiling" in2="horizon" operator="multiply" result="veil"/>
+      <xvg:feGradientMap in="veil" result="fade">
+        <stop offset="0" stop-color="white" stop-opacity="0"/>
+        <stop offset="1" stop-color="white"/>
+      </xvg:feGradientMap>
+      <feComposite in="high" in2="fade" operator="in" result="haze"/>
+      <feComposite in="bank" in2="haze" operator="over"/>
+    </filter>
+
+    <!-- Fine, wind-stretched veils in the bright slot below the main bank. -->
+    <linearGradient id="veils" gradientUnits="userSpaceOnUse" x2="0" y1="189" y2="257">
+      <stop offset="0" stop-color="#da5686"/>
+      <stop offset=".37" stop-color="#5a4981"/>
+      <stop offset=".65" stop-color="#b26572"/>
+      <stop offset=".9" stop-color="#ffa663"/>
+      <stop offset="1" stop-color="#ffee9a"/>
+    </linearGradient>
+    <filter id="streamers" filterUnits="userSpaceOnUse" x="0" y="166" width="1024" height="100"
+      color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="4 1.2" result="strips"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0166015625 .13" period="17 0"
+        numOctaves="4" seed="{$seed + 2}" outputMode="height" result="draught"/>
+      <xvg:feMath in="draught" operator="subtract" valueB=".5" result="bend"/>
+      <xvg:feMath in="bend" in2="bend" operator="pack" outputMode="vector" result="flow"/>
+      <feDisplacementMap in="strips" xvg:vectorMap="flow" xvg:scaleX="19" xvg:scaleY="8"/>
+    </filter>
+
+    <linearGradient id="far_hills" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a203f"/>
+      <stop offset=".64" stop-color="#150f26"/>
+      <stop offset="1" stop-color="#080b1b"/>
+    </linearGradient>
+    <linearGradient id="valley" gradientUnits="userSpaceOnUse" x2="0" y1="240" y2="512">
+      <stop offset="0" stop-color="#070719"/>
+      <stop offset=".26" stop-color="#11152b"/>
+      <stop offset="1" stop-color="#070b19"/>
+    </linearGradient>
+    <filter id="scrub" filterUnits="userSpaceOnUse" x="0" y="184" width="1024" height="144"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".05078125 .1" period="52 0"
+        numOctaves="5" seed="84" outputMode="height" result="rock"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".390625 .24" period="400 0"
+        numOctaves="3" seed="59" outputMode="height" result="brush"/>
+      <xvg:feMath in="rock" in2="brush" operator="lerp" valueC=".57" result="outline"/>
+      <xvg:feMath in="rock" in2="outline" operator="pack" outputMode="vector" result="terrain"/>
+      <xvg:feMath in="terrain" operator="subtract" valueB=".5" outputMode="vector" result="noise"/>
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="vecX" result="u"/>
+      <xvg:feMath in="u" operator="subtract" valueB=".5" result="longitude"/>
+      <xvg:feMath in="longitude" operator="abs" result="distance"/>
+      <xvg:feMath in="distance" operator="smoothstep" valueB=".499" valueC=".492" result="edge"/>
+      <xvg:feMath in="noise" in2="edge" operator="multiply" outputMode="vector" result="offsets"/>
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="offsets" xvg:scaleX="4" xvg:scaleY="9"
+        xvg:edgeMode="clamp"/>
+    </filter>
+
+    <!-- Close to the ground the last blue skylight catches the rocks between patches of dark heath.
+      The sample radius contracts to zero underfoot and stretches the far side of the field into the valley. -->
+    <filter id="heath" filterUnits="userSpaceOnUse" x="0" y="256" width="1024" height="256"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise width="512" type="fractalNoise" baseFrequency=".0234375 .046875" period="12 12"
+        seed="124" numOctaves="6" persistence=".68" normalise="true" outputMode="height" result="tufts"/>
+      <xvg:feFractalNoise width="512" type="billow" baseFrequency=".138671875 .27734375" period="71 71"
+        seed="28" numOctaves="3" persistence=".57" normalise="true" outputMode="height" result="stones"/>
+      <xvg:feMath in="tufts" in2="stones" operator="lerp" valueC=".27" result="cover"/>
+      <xvg:feMath width="1024" operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="vecX" result="u"/>
+      <xvg:feMath in="uv" operator="vecY" result="v"/>
+      <xvg:feMath in="u" operator="multiply" valueB="6.2831853" result="azimuth"/>
+      <xvg:feMath in="azimuth" operator="cos" result="east"/>
+      <xvg:feMath in="azimuth" operator="sin" result="north"/>
+      <xvg:feMath in="v" operator="multiply" valueB="-1.34" result="pitch"/>
+      <xvg:feMath in="pitch" operator="add" valueB="1.34" result="angle"/>
+      <xvg:feMath in="angle" operator="tan" result="radius"/>
+      <xvg:feMath in="radius" in2="east" operator="multiply" result="cx"/>
+      <xvg:feMath in="radius" in2="north" operator="multiply" result="cy"/>
+      <xvg:feLookup in="cover" xMap="cx" yMap="cy" scaleX=".36" scaleY=".72" offsetX=".5" offsetY=".5"
+        edgeMode="repeat" result="ground"/>
+      <xvg:feGradientMap in="ground" result="heather">
+        <stop offset=".26" stop-color="#020512"/>
+        <stop offset=".41" stop-color="#070919"/>
+        <stop offset=".5" stop-color="#10152a"/>
+        <stop offset=".55" stop-color="#212849"/>
+        <stop offset=".61" stop-color="#465076"/>
+        <stop offset=".72" stop-color="#8a7e99"/>
+      </xvg:feGradientMap>
+      <xvg:feGradientMap in="v" result="light">
+        <stop offset="0" stop-color="white" stop-opacity="0"/>
+        <stop offset=".03" stop-color="white" stop-opacity="0"/>
+        <stop offset=".14" stop-color="white" stop-opacity=".76"/>
+        <stop offset=".53" stop-color="white" stop-opacity=".84"/>
+        <stop offset=".99" stop-color="white" stop-opacity="0"/>
+      </xvg:feGradientMap>
+      <feComposite in="heather" in2="light" operator="in" result="field"/>
+      <feComposite in="field" in2="SourceAlpha" operator="in"/>
+    </filter>
+
+    <g id="pine" fill="#050614">
+      <path d="M-1 2L0 -28L1 2Z"/>
+      <path d="M0 -32L-1 -28L-3 -26L-1 -26L-4 -23L-2 -23L-6 -19L-2 -20L-5 -17L-8 -16L-5 -15
+        L-3 -16L-6 -12L-9 -11L-7 -10L-3 -11L-7 -8L-11 -6L-8 -6L-9 -5L-4 -6L-1 -8L-4 -4L-9 -2L-3 -3
+        L0 -5L5 -3L9 -4L5 -5L3 -8L10 -7L7 -9L8 -10L3 -12L7 -12L5 -14L3 -14L2 -17L7 -16L4 -19L2 -20
+        L4 -21L1 -24L4 -23L2 -26L1 -26Z"/>
+    </g>
+  </defs>
+
+  <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
+    <rect width="1024" height="512" fill="url(#twilight)"/>
+    <g opacity="param(sunGlow) 1">
+      <ellipse cx="654" cy="210" rx="311" ry="171" fill="url(#clear)"/>
+      <ellipse cx="554" cy="262" rx="390" ry="57" fill="url(#west)"/>
+      <ellipse cx="629" cy="255" rx="192" ry="31" fill="url(#last_light)"/>
+    </g>
+
+    <g opacity="param(cloudOpacity) 1">
+      <g filter="url(#streamers)" fill="url(#veils)">
+        <path d="M262 255Q462 210 552 210T797 197Q685 210 577 217T262 255Z"/>
+        <path d="M310 242Q478 218 618 219L827 226Q663 220 574 226Z" opacity=".65"/>
+        <path d="M381 236L483 225L521 225L437 233Z M372 245Q489 238 616 234L715 235L539 236Z M507 251L581 248L642 249Z
+          M592 204Q686 191 782 184Q686 201 592 204Z"/>
+        <path d="M153 243L415 233L508 234L353 241Z M601 239Q720 233 839 237L711 239Z" opacity=".78"/>
+      </g>
+      <path d="M399 247Q458 230 527 230L464 235ZM497 241L578 236L661 238L569 239Z
+        M604 248L653 246L683 248L648 247ZM567 230L645 229L703 232Z" fill="#ffb56d" opacity=".49"/>
+      <g filter="url(#afterglow)">
+        <path d="M0 143C71 172 123 143 215 150S301 122 394 92Q477 40 538 102
+          C570 137 577 112 624 150Q649 160 695 147C655 180 599 202 535 209Q418 226 349 249
+          Q223 213 138 216Q62 222 0 181Z"/>
+        <path opacity=".59" d="M524 102Q553 80 595 100L690 148Q720 141 763 115
+          L727 154Q625 192 558 191ZM317 118Q303 90 224 93L268 104L361 140Z"/>
+        <path d="M1024 143Q979 125 943 131L871 98L779 112Q837 131 861 155Q931 179 1024 181V143Z"/>
+        <path d="M687 201Q841 152 973 215Q809 181 697 197ZM285 92L431 61L502 21L587 36L478 87Z"
+          opacity=".69"/>
+      </g>
+    </g>
+
+    <g filter="url(#scrub)">
+      <path d="M0 222H3Q24 220 52 225L81 216L115 224L145 213L159 215L176 210L198 215L216 226L237 221
+        L265 235L314 237L387 251L423 252L492 256L578 254L613 253L645 247L680 249L731 231L752 231L785 219
+        L812 211L834 216L868 207L884 211L908 209L932 219L968 216L992 223L1021 222H1024V308H0Z" fill="url(#far_hills)"/>
+      <path d="M0 237H3L35 239L93 229L116 231L155 237Q178 244 220 238L275 227L314 240L346 238L365 244
+        L410 243Q436 253 454 256L504 257L541 254L579 255L628 252L671 249L710 246L762 233L788 237L821 230
+        Q876 236 897 241L933 242L971 234L1021 237H1024V312H0Z" fill="url(#valley)"/>
+      <use href="#pine" transform="translate(473 258) scale(.65 .53)"/>
+      <use href="#pine" transform="translate(173 242) scale(.25 .42)"/>
+      <use href="#pine" transform="translate(168 242) scale(-.42 .57)"/>
+      <use href="#pine" transform="translate(161 242) scale(.37 .39)"/>
+      <use href="#pine" transform="translate(866 241) scale(.37 .41)"/>
+      <use href="#pine" transform="translate(869 241) scale(.26 .3)"/>
+    </g>
+
+    <path fill="#060918" d="M0 257Q83 241 162 252T312 266Q397 259 449 270T609 265
+      Q701 252 776 266T944 264Q993 258 1024 257V290H0Z"/>
+    <path fill="url(#valley)" d="M0 270Q66 274 145 267T327 271T481 274Q547 267 655 274T861 266
+      Q928 263 1024 270V512H0Z"/>
+    <path filter="url(#heath)" d="M0 279Q59 275 124 277T247 273T389 278T516 276Q584 272 661 273
+      T769 268T917 276L1024 279V512H0Z"/>
+  </g>
+</svg>

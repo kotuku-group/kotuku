@@ -1,22 +1,28 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-Equirectangular 360 x 180 degree panorama for LightingFX environment reflections.
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
+
+  <title>Ravine Footbridge</title>
+  <desc>
+Wooded ravine footbridge for LightingFX environment reflections.
 An old footbridge crosses a wooded ravine opposite a sandstone terrace.
 The sun is at x = 30, the bridge at x = 810.  The rail continues across x = 1024 to x = 0.
 
-Optional SVG parameters supplied by image, query string or SVG.SetKey()
-  tint          Overall colour cast (#ffffff)
-  brightness    Exposure multiplier (1)
-  saturation    Saturation multiplier (1)
-  skyTop        Zenith colour (#929eac)
-  skyMid        Mid-altitude colour (#a5b4c3)
-  skyHorizon    Haze at the horizon (#efe4d1)
-  cloudOpacity  Cloud cover opacity, 0..1 (1)
-  sunGlow       Sun and atmospheric glow opacity, 0..1 (1)
-  sunColor      Sunlight colour (#fff4db)
--->
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
-  width="1024" height="512" viewBox="0 0 1024 512">
+Supported parameters:
+
+tint          Overall colour cast (#ffffff)
+brightness    Exposure multiplier (1)
+saturation    Saturation multiplier (1)
+skyTop        Zenith colour (#929eac)
+skyMid        Mid-altitude colour (#a5b4c3)
+skyHorizon    Haze at the horizon (#efe4d1)
+cloudOpacity  Cloud cover opacity, 0..1 (1)
+sunGlow       Sun and atmospheric glow opacity, 0..1 (1)
+sunColor      Sunlight colour (#fff4db)
+  </desc>
+
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
       color-interpolation-filters="sRGB">
