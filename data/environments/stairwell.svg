@@ -1,0 +1,783 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
+
+  <title>Stairwell</title>
+  <desc>
+A brightly lit stair landing for LightingFX environment reflections.
+The glazed bay faces x = 651.  The lower flight crosses the rear meridian.
+
+Supported parameters:
+
+hdr           Emit linear HDR light (1), or render in SDR (0)
+tint          Overall colour cast (#ffffff)
+brightness    Exposure multiplier (1)
+saturation    Saturation multiplier (1)
+daylight      Sun patches, reflected light and glare, 0..1 (1)
+frameColor    Enamel on the piers and window frames (#124455)
+  </desc>
+
+  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
+  <xvg:let name="returnRail" expr="-.37"/>
+  <xvg:let name="returnEdge" expr="$returnRail + .06"/>
+  <xvg:let name="sun" expr="xvg:clamp(xvg:num('daylight', 1), 0, 1)"/>
+  <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
+
+  <xvg:prolog><![CDATA[
+    (: Relative to a plane facing column c, h is the height above the eye divided by
+       the distance to the plane.  Horizontal lines curve most rapidly near a corner. :)
+    declare function local:row($c, $x, $h) {
+      256 - 512 div math:pi() * math:atan($h * math:cos(($x - $c) * math:pi() div 512))
+    };
+    declare function local:arc($c, $l, $r, $h) {
+      let $n := max((2, ceiling(abs($r - $l) div 13)))
+      return string-join(for $i in 0 to $n
+        let $x := $l + ($r - $l) * $i div $n
+        return concat(xvg:fmt($x, 2), ' ', xvg:fmt(local:row($c, $x, $h), 2)), ' ')
+    };
+    declare function local:grid($c, $start, $end, $off) {
+      for $i in $start to $end
+      return <path d="M{local:arc($c, $c - 256, $c + 256, 4.25 div ($i + $off))}"/>
+    };
+    declare function local:ceil_pt($x, $y) {
+      let $ax := 145 + 512 div math:pi() * math:atan($x div $y)
+      let $ay := 256 - 512 div math:pi() * math:atan(4.25 div math:sqrt($x * $x + $y * $y))
+      return concat(xvg:fmt($ax, 2), ' ', xvg:fmt($ay, 2))
+    };
+    declare function local:ceil_edge($x0, $y0, $x1, $y1) {
+      concat(local:ceil_pt(($x0 + $x1) div 2, ($y0 + $y1) div 2), ' ', local:ceil_pt($x1, $y1))
+    };
+    declare function local:ceil_lamp($i, $j) {
+      let $m := .04
+      let $x0 := $j + .22 + $m
+      let $x1 := $j + 1.22 - $m
+      let $y0 := $i - .2 + $m
+      let $y1 := $i + .8 - $m
+      let $cx := 145 + 512 div math:pi() * math:atan(($j + .72) div ($i + .3))
+      let $r := math:sqrt(math:pow($j + .72, 2) + math:pow($i + .3, 2))
+      let $cy := 256 - 512 div math:pi() * math:atan(4.25 div $r)
+      let $gw := 160 div $r
+      let $gh := 72 div $r
+      let $bars := string-join(for $k in 1 to 3
+        let $yb := $y0 + ($y1 - $y0) * $k div 4
+        return concat('M', local:ceil_pt($x0, $yb), 'L', local:ceil_edge($x0, $yb, $x1, $yb)), ' ')
+      return <g>
+        <ellipse cx="{xvg:fmt($cx, 1)}" cy="{xvg:fmt($cy, 1)}" rx="{xvg:fmt($gw, 1)}" ry="{xvg:fmt($gh, 1)}"
+          fill="url(#glare)" opacity=".48"/>
+        <path d="M{local:ceil_pt($x0, $y0)}L{local:ceil_edge($x0, $y0, $x1, $y0)}
+          L{local:ceil_edge($x1, $y0, $x1, $y1)}L{local:ceil_edge($x1, $y1, $x0, $y1)}
+          L{local:ceil_edge($x0, $y1, $x0, $y0)}Z"
+          fill="#fff9ec" stroke="#b8b2a8" stroke-width=".9"/>
+        <path d="{$bars}" stroke="#c2bbb0" stroke-width="{xvg:fmt(4.2 div $r, 2)}" fill="none"/>
+      </g>
+    };
+    declare function local:floor($c) {
+      for $h in (-1.82, -3.04, -9.1)
+      return <path d="M{local:arc($c, $c - 256, $c + 256, $h)}"/>
+    };
+    declare function local:band($c, $l, $r, $a, $b) {
+      concat('M', local:arc($c, $l, $r, $a), 'L', local:arc($c, $r, $l, $b), 'Z')
+    };
+
+    (: Project a height on the side wall around the two right-angle corners at 126 and 323. :)
+    declare function local:corridor($h) {
+      let $back := $h * math:tan((161 - 126) * math:pi() div 512)
+      let $end := $back * math:tan((417 - 323) * math:pi() div 512)
+      return concat(local:arc(161, 125, 323, $back), ' ', local:arc(417, 323, 355, $end))
+    };
+
+    (: Both flights begin 80 cm from the observer.  The stairs and balusters share the
+       tread depth and riser height so the posts always land on the step edges. :)
+    declare function local:az($x, $i) {
+      139 + 512 div math:pi() * math:atan($x div (.8 + .28 * $i))
+    };
+    declare function local:level($x, $i, $h) {
+      local:row(139, local:az($x, $i), ($h - 1.55 + (if ($x < 0) then -.19 else .19) * $i) div (.8 + .28 * $i))
+    };
+    declare function local:profile($x, $h, $samples) {
+      string-join(for $i in $samples
+        let $s := $i div 2
+        return concat(xvg:fmt(local:az($x, $s), 2), ' ', xvg:fmt(local:level($x, $s, $h), 2)), ' ')
+    };
+    declare function local:run($x, $h) {
+      local:profile($x, $h, 0 to 20)
+    };
+    declare function local:edge($l, $r, $i, $y) {
+      local:arc(139, local:az($l, $i), local:az($r, $i), $y div (.8 + .28 * $i))
+    };
+    declare function local:steps($up, $first, $last) {
+      let $l := if ($up) then .65 else -1.95
+      let $r := if ($up) then 2.47 else $returnEdge
+      for $n in $first to $last
+      let $i := 10 - $n
+      let $top := -1.55 + (if ($up) then .19 else -.19) * ($i + 1)
+      let $nose := local:edge($l, $r, $i, $top)
+      return <g>
+        <path d="M{$nose}L{local:edge($r, $l, $i + 1, $top)}Z"
+          fill="{if ($up) then 'url(#tread)' else 'url(#down)'}" stroke="#757577" stroke-width=".42"/>
+        {if ($up) then
+          <path d="M{$nose}L{local:edge($r, $l, $i, $top - .19)}Z" fill="url(#riser)"
+            stroke="#888784" stroke-width=".38"/> else ()}
+        <path d="M{$nose}" stroke="#fff9ed" opacity=".8" stroke-width="{1.1 - .07 * $i}" fill="none"/>
+      </g>
+    };
+    declare function local:posts($x, $steps, $side) {
+      for $i in $steps
+      let $top := local:level($x, $i, 1.02)
+      let $bolted := $side and $i > 0
+      let $foot := local:level($x, $i, if ($bolted) then -.26 else if ($i != floor($i)) then .095 else 0)
+      let $w := 8 div math:sqrt($x * $x + math:pow(.8 + .28 * $i, 2))
+      return <use href="#{if ($bolted) then 'side_post' else 'post'}"
+        transform="translate({local:az($x, $i)} {$top}) scale({$w} {($foot - $top) div 100})"/>
+    };
+
+    (: The upper landing is .35 m above eye level.  Turn both rails at the last stair posts. :)
+    declare function local:landing_rails($h) {
+      concat('M', local:edge(-1.19, .65, 10, .35 + $h),
+        'M', local:arc(395, local:az(2.40, 10), 354, (.35 + $h) div 2.40))
+    };
+
+    (: Round the bend at the shared newel without doubling back through the post. :)
+    declare function local:inner_rail($h) {
+      let $x := local:az(.65, 0)
+      let $y := local:level(.65, 0, $h)
+      return concat('M', local:edge($returnRail, .54, 0, $h - 1.55),
+        'C', $x + 6, ' ', $y - 1.5, ' ', $x + 3, ' ', $y + 4, ' ', local:profile(.65, $h, 1),
+        'L', local:profile(.65, $h, 2 to 20))
+    };
+
+    declare function local:park($trunks) {
+      for $i in 0 to 23
+      let $x := 422 + $i * 14
+      let $k := math:sin(3.52 * $i + .4 * $i * $i)
+      let $y := 301 + 22 * $k
+      let $s := 1.84 + .77 * math:cos($i * 4.3)
+      return if ($trunks) then
+        <g transform="translate({$x} {$y}) scale({$s})">
+          <ellipse cx="4" cy="10" rx="7" ry="2.5" fill="#26342d" opacity=".48"/>
+          <path d="M0 10L.4 2M0 7L-3 3" stroke="#544c3b" stroke-width=".9" fill="none"/>
+        </g>
+      else <use href="#tree" transform="translate({$x} {$y}) scale({$s})"/>
+    };
+
+    (: A small exterior skyline, with staggered lit and shaded flats. :)
+    declare function local:block($x, $y, $w, $rows, $colour) {
+      let $windows := string-join(for $i in 0 to $rows - 1
+        for $j in 0 to 5
+        return concat('M', $x + $w * (.08 + .148 * $j), ' ', $y + 2 + $i * 4, 'h', $w * .082), ' ')
+      return <g>
+        <rect x="{$x}" y="{$y}" width="{$w}" height="{$rows * 4 + 4}" fill="{$colour}"/>
+        <path d="M{$x} {$y}l{- .22 * $w} 3v{$rows * 4 + 1}h{.22 * $w}Z" fill="#546473"/>
+        <path d="M{$x} {$y}h{$w}" stroke="#eff0eb" stroke-width=".65"/>
+        <path d="{$windows}" stroke="#435566" stroke-width="2.1"/>
+        <path d="{$windows}" stroke="#dae3e0" stroke-width=".55" transform="translate(0 1)"/>
+      </g>
+    };
+  ]]></xvg:prolog>
+
+  <defs>
+    <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
+      <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+      <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
+      <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <!-- Isolate the bright glazing and ceiling panels after the room finish. -->
+    <filter id="lights_hdr" x="0" y="0" width="100%" height="100%" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" channel="G" operator="smoothstep" valueB=".88" valueC=".98"
+        result="bright"/>
+      <!-- Fade out above the floor so its sun patches remain diffuse. -->
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="vecY" result="row"/>
+      <xvg:feMath in="row" operator="smoothstep" valueB=".66" valueC=".5" result="upper"/>
+      <xvg:feMath in="bright" in2="upper" operator="multiply" result="cores"/>
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="5" outputMode="image" result="lit"/>
+      <xvg:feMath in="SourceGraphic" in2="lit" in3="cores" operator="lerp" outputMode="image"/>
+    </filter>
+
+    <!-- Fine grain in the paint and terrazzo, and a little light spill around the glazing. -->
+    <filter id="finish" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".1328125" seed="36" period="136 68"
+        numOctaves="4" persistence=".65" outputMode="height" result="grain"/>
+      <xvg:feGradientMap in="grain" result="stone">
+        <stop offset=".16" stop-color="#0a111d"/>
+        <stop offset=".82" stop-color="#fff9ee"/>
+      </xvg:feGradientMap>
+      <feBlend in="stone" in2="SourceGraphic" mode="overlay" xvg:amount=".028" result="room"/>
+      <feComponentTransfer in="room" result="bright">
+        <feFuncR type="linear" slope="5" intercept="-4"/>
+        <feFuncG type="linear" slope="5" intercept="-4"/>
+        <feFuncB type="linear" slope="5" intercept="-4"/>
+      </feComponentTransfer>
+      <feGaussianBlur in="bright" stdDeviation="5" edgeMode="wrap" result="bloom"/>
+      <feBlend in="bloom" in2="room" mode="screen" xvg:amount="{.34 * $sun}"/>
+    </filter>
+    <linearGradient id="ceiling" x2="0" y2="1">
+      <stop offset="0" stop-color="#bcbab6"/>
+      <stop offset=".48" stop-color="#d6d3ce"/>
+      <stop offset=".78" stop-color="#c1bbb2"/>
+      <stop offset="1" stop-color="#989189"/>
+    </linearGradient>
+    <linearGradient id="soffit" x2="0" y2="1">
+      <stop offset="0" stop-color="#646363"/>
+      <stop offset=".58" stop-color="#494a4b"/>
+      <stop offset="1" stop-color="#282f32"/>
+    </linearGradient>
+    <linearGradient id="plaster" x2="0" y2="1">
+      <stop offset="0" stop-color="#7e8084"/>
+      <stop offset=".16" stop-color="#bbbdc2"/>
+      <stop offset=".43" stop-color="#d8d9db"/>
+      <stop offset=".84" stop-color="#c7c8ce"/>
+      <stop offset="1" stop-color="#999da6"/>
+    </linearGradient>
+    <linearGradient id="alcove">
+      <stop offset="0" stop-color="#999698"/>
+      <stop offset=".37" stop-color="#c9c2bb"/>
+      <stop offset=".64" stop-color="#d7cabc"/>
+      <stop offset="1" stop-color="#938e88"/>
+    </linearGradient>
+    <linearGradient id="door_glass" x2="0" y2="1">
+      <stop offset="0" stop-color="#444946"/>
+      <stop offset=".44" stop-color="#838d8c"/>
+      <stop offset=".78" stop-color="#586363"/>
+      <stop offset="1" stop-color="#303638"/>
+    </linearGradient>
+    <linearGradient id="lower_floor" gradientUnits="userSpaceOnUse" x1="0" y1="307" x2="0" y2="360">
+      <stop offset="0" stop-color="#565553"/>
+      <stop offset="1" stop-color="#696765"/>
+    </linearGradient>
+    <linearGradient id="fascia" x2="0" y2="1">
+      <stop offset="0" stop-color="#516675"/>
+      <stop offset=".27" stop-color="#7d90a2"/>
+      <stop offset=".92" stop-color="#5c7287"/>
+      <stop offset="1" stop-color="#384d5a"/>
+    </linearGradient>
+    <linearGradient id="pier">
+      <stop offset="0" stop-color="#062531"/>
+      <stop offset=".14" stop-color="param(frameColor) #165267"/>
+      <stop offset=".43" stop-color="#386374"/>
+      <stop offset=".72" stop-color="param(frameColor) #173f51"/>
+      <stop offset=".97" stop-color="#092935"/>
+      <stop offset="1" stop-color="#789ba4"/>
+    </linearGradient>
+    <linearGradient id="tread">
+      <stop offset="0" stop-color="#838586"/>
+      <stop offset=".24" stop-color="#c9c9c7"/>
+      <stop offset=".68" stop-color="#d2cfca"/>
+      <stop offset="1" stop-color="#bbb8b2"/>
+    </linearGradient>
+    <linearGradient id="riser" x2="0" y2="1">
+      <stop offset="0" stop-color="#bbb9b4"/>
+      <stop offset=".45" stop-color="#9c9a98"/>
+      <stop offset="1" stop-color="#817e79"/>
+    </linearGradient>
+    <linearGradient id="down">
+      <stop offset="0" stop-color="#9e9d9a"/>
+      <stop offset=".37" stop-color="#7c7b78"/>
+      <stop offset=".85" stop-color="#575756"/>
+      <stop offset="1" stop-color="#45474a"/>
+    </linearGradient>
+    <linearGradient id="steel">
+      <stop offset="0" stop-color="#5d5b58"/>
+      <stop offset=".15" stop-color="#e4dfd6"/>
+      <stop offset=".32" stop-color="#fffefa"/>
+      <stop offset=".43" stop-color="#a19e94"/>
+      <stop offset=".65" stop-color="#423f3a"/>
+      <stop offset=".81" stop-color="#96958f"/>
+      <stop offset="1" stop-color="#e9f4fd"/>
+    </linearGradient>
+    <linearGradient id="stone_floor" x2="0" y2="1">
+      <stop offset="0" stop-color="#5b6064"/>
+      <stop offset=".4" stop-color="#908f8d"/>
+      <stop offset=".69" stop-color="#77787b"/>
+      <stop offset="1" stop-color="#a19b96"/>
+    </linearGradient>
+    <linearGradient id="pane" x2="0" y2="1">
+      <stop offset="0" stop-color="#7198c1"/>
+      <stop offset=".32" stop-color="#b4ceeb"/>
+      <stop offset=".65" stop-color="#92b6de"/>
+      <stop offset="1" stop-color="#effeef"/>
+    </linearGradient>
+    <radialGradient id="glare">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".12" stop-color="#fffffe" stop-opacity=".88"/>
+      <stop offset=".32" stop-color="#fff5d8" stop-opacity=".27"/>
+      <stop offset="1" stop-color="#ffe7c1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glaze">
+      <stop offset="0" stop-color="#cfeeff" stop-opacity=".14"/>
+      <stop offset=".44" stop-color="#ffffff" stop-opacity=".04"/>
+      <stop offset=".91" stop-color="#89b5d1" stop-opacity=".19"/>
+      <stop offset="1" stop-color="#f9ffff" stop-opacity=".39"/>
+    </linearGradient>
+    <linearGradient id="sunlit" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffdf7"/>
+      <stop offset=".45" stop-color="#f5eee4"/>
+      <stop offset=".87" stop-color="#dfd7ce"/>
+      <stop offset="1" stop-color="#f1eae0"/>
+    </linearGradient>
+    <radialGradient id="leaf">
+      <stop offset="0" stop-color="#acb866"/>
+      <stop offset=".35" stop-color="#77894e"/>
+      <stop offset=".83" stop-color="#3d5939"/>
+      <stop offset="1" stop-color="#364846"/>
+    </radialGradient>
+
+    <filter id="clouds" filterUnits="userSpaceOnUse" x="408" y="42" width="432" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise baseFrequency=".028 .059" numOctaves="6" seed="24" type="fractalNoise"
+        persistence=".55" outputMode="height" result="vapour"/>
+      <xvg:feGradientMap in="vapour">
+        <stop offset=".555" stop-color="#b9d2e9" stop-opacity="0"/>
+        <stop offset=".59" stop-color="#d4e3f6" stop-opacity=".66"/>
+        <stop offset=".64" stop-color="#fffdfc" stop-opacity=".98"/>
+        <stop offset=".78" stop-color="#ffffff"/>
+      </xvg:feGradientMap>
+    </filter>
+    <clipPath id="glass">
+      <path d="{local:band(651, 488, 835, 2.86, -1.34)}M422 86Q454 89 490 97V357L422 357Z"/>
+    </clipPath>
+    <filter id="foliage" filterUnits="userSpaceOnUse" x="398" y="240" width="360" height="120"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".22 .31" seed="53" numOctaves="4"
+        persistence=".62" outputMode="height" result="fine"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".094 .128" seed="72" numOctaves="4"
+        persistence=".69" outputMode="height" result="coarse"/>
+      <xvg:feMath in="fine" in2="coarse" operator="pack" outputMode="vector" result="pair"/>
+      <xvg:feMath in="pair" operator="subtract" valueB=".5" outputMode="vector" result="roughness"/>
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="roughness" scale="15" result="canopy"/>
+      <xvg:feMath in="fine" in2="coarse" operator="lerp" valueC=".45" result="leaves"/>
+      <xvg:feGradientMap in="leaves" result="colours">
+        <stop offset=".31" stop-color="#142e35"/>
+        <stop offset=".47" stop-color="#465a32"/>
+        <stop offset=".55" stop-color="#748344"/>
+        <stop offset=".69" stop-color="#cbd06e"/>
+      </xvg:feGradientMap>
+      <feComposite in="colours" in2="canopy" operator="atop" xvg:amount=".84"/>
+    </filter>
+    <g id="tree">
+      <circle r="6.1" fill="url(#leaf)"/>
+      <circle cx="-3" cy="1" r="3.7" fill="url(#leaf)"/>
+      <circle cx="3" cy="2" r="4.8" fill="url(#leaf)"/>
+      <circle cy="-3" r="4.2" fill="url(#leaf)"/>
+    </g>
+    <g id="car">
+      <ellipse cy="3.3" rx="22" ry="7" fill="#262c30" opacity=".48"/>
+      <rect x="-20" y="-6" width="40" height="13" rx="4" fill="#34424c"/>
+      <path d="M-19 3V-3Q-18 -7 -12 -6H16Q21 -6 20 3L16 5H-15Z"/>
+      <path d="M-13 4L-8 -5H8L14 4H10L5 -4H-5L-8 4Z" fill="#344755"/>
+      <path d="M-9 4H10M-18 -4H16" stroke="#fff" stroke-width=".9"/>
+    </g>
+    <g id="outlook" clip-path="url(#glass)">
+      <rect x="410" y="40" width="430" height="222" fill="url(#pane)"/>
+      <rect x="410" y="42" width="426" height="215" filter="url(#clouds)"/>
+      <path d="M410 257Q521 244 576 254L693 243L835 254V420H410Z" fill="#b1b2a0"/>
+      <path d="M410 268L833 256V307L410 316Z" fill="#a2aa75"/>
+      <xvg:query><![CDATA[
+        local:block(432, 251, 19, 4, '#85929b'),
+        local:block(465, 244, 25, 6, '#99a1a1'),
+        local:block(498, 244, 27, 6, '#c0bdac'),
+        local:block(535, 250, 30, 4, '#9b9b92'),
+        local:block(568, 247, 22, 5, '#e6d7bd'),
+        local:block(601, 238, 30, 8, '#b2aba1'),
+        local:block(636, 235, 36, 9, '#98959b'),
+        local:block(675, 236, 27, 9, '#aca69b'),
+        local:block(714, 246, 28, 6, '#dcc6ae')
+      ]]></xvg:query>
+      <path d="M410 279Q565 265 760 275L762 286Q556 277 410 291Z" fill="#d5c5ae"/>
+      <path d="M415 301Q572 268 750 297V418H416Z" fill="#72845e"/>
+      <path d="M416 303Q540 289 770 312M495 349Q640 398 802 354" stroke="#dedbd4" stroke-width="18" fill="none"/>
+      <path d="M409 331Q486 299 535 272M607 277L592 367" stroke="#dad5be" stroke-width="5" fill="none"/>
+      <path d="M481 347Q657 424 820 359V425H481Z" fill="#81858a"/>
+      <path d="M476 349Q660 430 820 359" fill="none" stroke="#eee6d8" stroke-width="2.4"/>
+      <xvg:query expr="local:park(true())"/>
+      <g filter="url(#foliage)">
+        <xvg:query><![CDATA[
+          for $i in 0 to 42
+          let $x := 418 + $i * 8
+          let $k := math:sin(4.1 * $i)
+          return <use href="#tree" transform="translate({$x} {267 + 4 * $k}) scale({.74 + .32 * $k})"/>
+        ]]></xvg:query>
+        <xvg:query expr="local:park(false())"/>
+      </g>
+      <use href="#car" transform="translate(590 360) rotate(8) scale(.78)" fill="#454f54"/>
+      <use href="#car" transform="translate(640 393) rotate(4) scale(1.16)" fill="#f6f6f5"/>
+      <use href="#car" transform="translate(702 393) rotate(-5) scale(1.16)" fill="#babebd"/>
+      <use href="#car" transform="translate(727 352) rotate(-8) scale(.8)" fill="#29353d"/>
+
+      <!-- Sunlit cladding on the adjacent wing. -->
+      <path d="M743 36H839V414H743Z" fill="#eae9e8"/>
+      <path d="M745 32H814V410H745Z" fill="#fcfcfa"/>
+      <g stroke="#989ba4" stroke-width=".72" fill="none">
+        <path d="M746 42V418M770 35V403M808 41V385"/>
+        <xvg:query><![CDATA[
+          for $i in -4 to 7 return <path d="M{local:arc(893, 742, 836, .25 * $i)}"/>
+        ]]></xvg:query>
+      </g>
+      <path d="M742 111Q779 71 836 55" stroke="#787c80" stroke-width="4" fill="none"/>
+      <rect x="410" y="40" width="432" height="380" fill="url(#glaze)"/>
+      <path d="M501 90L561 120V129L501 100ZM507 120L549 141V333L507 323Z
+        M619 78L631 75V265L619 262ZM777 120L820 79V260L777 321Z" fill="#fff" opacity=".19"/>
+    </g>
+
+    <g id="window_grid">
+      <path d="M{local:arc(651, 489, 835, 2.86)}M{local:arc(651, 489, 835, .765)}
+        M{local:arc(651, 489, 835, -.258)}M{local:arc(651, 489, 835, -1.32)}
+        M422 86L489 97M421 190L489 195M421 280H489M421 357L490 358" fill="none"/>
+    </g>
+    <g id="frames">
+      <use href="#window_grid" stroke="#0a1e28" stroke-width="8"/>
+      <use href="#window_grid" stroke="param(frameColor) #124455" stroke-width="4.8"/>
+      <use href="#window_grid" stroke="#c9dfed" stroke-width="1.3" transform="translate(0 3)"/>
+      <xvg:query><![CDATA[
+        for $x in (490, 567, 650, 739, 830)
+        let $a := local:row(651, $x, 3.23)
+        let $b := local:row(651, $x, -1.34)
+        return <g>
+          <path d="M{$x} {$a}V{$b}" stroke="#0b202c" stroke-width="11"/>
+          <rect x="{$x - 2.8}" y="{$a}" width="7.3" height="{$b - $a}" fill="url(#pier)"/>
+          <path d="M{$x + 4} {$a}V{$b}" stroke="#a5c7db" stroke-width="1.2"/>
+          <path d="M{$x - 3} {$a + 3}v85m0 55v46" stroke="#91b5c8" stroke-width=".75"/>
+        </g>
+      ]]></xvg:query>
+      <path d="M425 193L481 197L477 274L426 273Z" fill="#c8e3f5" fill-opacity=".2"
+        stroke="#102f3b" stroke-width="5"/>
+      <path d="M428 195L479 199L475 272H428Z" stroke="#c1dbe4" fill="none" stroke-width="1.2"/>
+      <path d="M469 224L475 225V237" fill="none" stroke="#28333b" stroke-width="3"/>
+    </g>
+
+    <!-- A dark reflection, the sky and a fine white highlight across the handrail. -->
+    <g id="post">
+      <ellipse cy="100" rx=".88" ry="2.3" fill="#32393d"/>
+      <ellipse cy="98.7" rx=".88" ry="2" fill="#b5b4b0"/>
+      <rect x="-.5" y="0" width="1" height="99" fill="url(#steel)"/>
+      <rect x="-.52" y="10" width="1.05" height="1.8" fill="#e5e8ea"/>
+    </g>
+    <g id="side_post">
+      <rect x=".35" y="79" width=".85" height="21" fill="#1e2c36" opacity=".4"/>
+      <ellipse cx="1.05" cy="85" rx=".32" ry="2.2" fill="#2c353b"/>
+      <ellipse cx="1.02" cy="84.7" rx=".25" ry="1.8" fill="#c7cac6"/>
+      <ellipse cx="1.05" cy="95.5" rx=".32" ry="2.2" fill="#2c353b"/>
+      <ellipse cx="1.02" cy="95.2" rx=".25" ry="1.8" fill="#c7cac6"/>
+      <rect x=".42" y="84" width=".62" height="2.2" fill="#32393d"/>
+      <rect x=".42" y="84.2" width=".58" height="1.1" fill="#eceae4"/>
+      <rect x=".42" y="94.5" width=".62" height="2.2" fill="#32393d"/>
+      <rect x=".42" y="94.7" width=".58" height="1.1" fill="#eceae4"/>
+      <rect x="-.5" y="0" width="1" height="99.5" fill="url(#steel)"/>
+      <rect x="-.52" y="8" width="1.05" height="1.6" fill="#e5e8ea"/>
+      <rect x="-.52" y="99" width="1.04" height="1.4" fill="#32393d"/>
+    </g>
+    <path id="landing_rail" d="{local:landing_rails(1.02)}" fill="none"/>
+    <path id="landing_wires" fill="none"
+      d="{local:landing_rails(.24)}{local:landing_rails(.51)}{local:landing_rails(.78)}"/>
+    <g id="landing_guard" stroke-linecap="round" stroke-linejoin="round">
+      <xvg:query><![CDATA[
+        for $x in (94, 129, 158, 255, 294, 346)
+        let $c := if ($x < 168) then 139 else 395
+        let $d := if ($x < 168) then 3.6 else 2.40
+        let $top := local:row($c, $x, 1.37 div $d)
+        let $foot := local:row($c, $x, .35 div $d)
+        let $w := 8 * math:cos(($x - $c) * math:pi() div 512) div $d
+        return <use href="#post" transform="translate({$x} {$top}) scale({$w} {($foot - $top) div 100})"/>
+      ]]></xvg:query>
+      <use href="#landing_wires" stroke="#45413a" stroke-width=".8" transform="translate(0 .52)"/>
+      <use href="#landing_wires" stroke="#dddad1" stroke-width=".8"/>
+      <use href="#landing_rail" stroke="#303538" stroke-width="3.1"/>
+      <use href="#landing_rail" stroke="#9a9387" stroke-width="2.2" transform="translate(0 -.25)"/>
+      <use href="#landing_rail" stroke="#fcfbf6" stroke-width=".85" transform="translate(0 -.85)"/>
+      <use href="#landing_rail" stroke="#fff" stroke-width=".4" transform="translate(0 1)"/>
+    </g>
+    <g id="handrail" fill="none">
+      <path d="{local:inner_rail(1.02)}"/>
+    </g>
+    <g id="guard" fill="none">
+      <path d="M{local:profile(2.40, 1.02, reverse(1 to 20))}Q342.6 289.7 356 289.5
+        L{local:arc(651, 490, 838, -.39)}"/>
+    </g>
+
+    <g id="chrome_rails">
+      <g stroke-linecap="round" stroke-linejoin="round">
+        <use href="#guard" stroke="#303538" stroke-width="5.2"/>
+        <use href="#guard" stroke="#9a9387" stroke-width="3.7" transform="translate(0 -.45)"/>
+        <use href="#guard" stroke="#fcfbf6" stroke-width="1.4" transform="translate(0 -1.5)"/>
+        <use href="#guard" stroke="#fff" stroke-width=".6" transform="translate(0 1.8)"/>
+        <use href="#handrail" stroke="#393f42" stroke-width="7"/>
+        <use href="#handrail" stroke="#a5a4a0" stroke-width="5.7" transform="translate(0 -.4)"/>
+        <use href="#handrail" stroke="#e1e8eb" stroke-width="2.8" transform="translate(0 -1.8)"/>
+        <use href="#handrail" stroke="#fffdf0" stroke-width="1.15" transform="translate(0 -2.3)"/>
+        <use href="#handrail" stroke="#615951" stroke-width="1.7" transform="translate(0 1)"/>
+      </g>
+    </g>
+
+    <g id="guard_wires" stroke-width="1.15" fill="none">
+      <path d="{local:inner_rail(.24)}
+        M{local:profile(2.40, 0.24, reverse(1 to 20))}Q342.6 333.9 356 334.4
+        L{local:arc(651, 490, 838, (0.24 - 1.55) div 1.36)}"/>
+      <path d="{local:inner_rail(.51)}
+        M{local:profile(2.40, 0.51, reverse(1 to 20))}Q342.6 319.6 356 320.0
+        L{local:arc(651, 490, 838, (0.51 - 1.55) div 1.36)}"/>
+      <path d="{local:inner_rail(.78)}
+        M{local:profile(2.40, 0.78, reverse(1 to 20))}Q342.6 304.2 356 304.4
+        L{local:arc(651, 490, 838, (0.78 - 1.55) div 1.36)}"/>
+    </g>
+
+    <g id="return_rail" stroke-linejoin="round" fill="none">
+      <xvg:query expr="local:posts($returnRail, (10, 7, 4, 2, 0), false())"/>
+      <path d="M{local:run($returnRail, .24)}M{local:run($returnRail, .51)}" stroke="#b4b1ac" stroke-width="1.2"/>
+      <path d="M{local:run($returnRail, .78)}" stroke="#b4b1ac" stroke-width="1.2"/>
+      <path d="M{local:run($returnRail, 1.02)}" stroke="#515052" stroke-width="4.2"/>
+      <path d="M{local:run($returnRail, 1.02)}" stroke="#f9f3e7" stroke-width="1.8" transform="translate(0 -.8)"/>
+    </g>
+    <g id="balustrade">
+      <use href="#return_rail"/>
+      <xvg:query expr="local:posts(.65, (10, 7, 4, 2, 0), true())"/>
+      <xvg:query expr="local:posts(2.40, (10, 7.5, 4.5, 2.5, .5), false())"/>
+      <xvg:query><![CDATA[
+        for $x in (106, 158, 212)
+        let $y := local:row(139, $x, -.6625)
+        return <use href="#post" transform="translate({$x} {$y})
+          scale(6.3 {(local:row(139, $x, -1.9375) - $y) div 100})"/>
+      ]]></xvg:query>
+      <xvg:query><![CDATA[
+        for $x in (490, 567, 650, 739, 838)
+        let $y := local:row(651, $x, -.39)
+        let $foot := local:row(651, $x, -1.50)
+        return <use href="#post" transform="translate({$x} {$y})
+          scale({4 + ($foot - $y) * .03} {($foot - $y) div 100})"/>
+      ]]></xvg:query>
+      <use href="#post" transform="translate(410 289.8) scale(4.1 .672)"/>
+      <use href="#guard_wires" stroke="#45413a" transform="translate(0 .82)"/>
+      <use href="#guard_wires" stroke="#dddad1"/>
+      <use href="#chrome_rails"/>
+    </g>
+
+    <!-- The landing cuts across both the treads and the side of the descending flight. -->
+    <clipPath id="return_opening">
+      <path d="M{local:edge(-1.95, .65, .22, -1.55)}V300H{local:az(-1.95, .22)}Z"/>
+    </clipPath>
+
+    <g id="return_side">
+      <!-- The lower floor is ten risers below the landing.  Its edge runs along the side wall. -->
+      <path d="M{local:run($returnEdge, 0)}
+        L{local:arc(-117, local:az($returnEdge, 10), local:az($returnEdge, 0), -3.45 div abs($returnEdge))}Z"
+        fill="#485b69" stroke="#313c45" stroke-width="1.4"/>
+      <path d="M{local:run($returnEdge, 0)}L{local:profile($returnEdge, -.58, reverse(0 to 20))}Z"
+        fill="url(#fascia)"/>
+      <path d="M{local:run($returnEdge, 0)}L{local:profile($returnEdge, -.24, reverse(0 to 20))}Z"
+        fill="#a7a7a2"/>
+    </g>
+
+    <g id="descending" clip-path="url(#return_opening)">
+      <!-- Leave a narrow lip of landing beneath the rail across the stairwell. -->
+      <path d="M{local:run(-1.95, -.19)}L{local:arc(-95, 65, 104, -1.62)}L168 317
+        L{local:edge(.65, $returnEdge, .22, -1.55)}L{local:edge($returnEdge, -1.95, 0, -1.74)}Z"
+        fill="url(#lower_floor)"/>
+      <xvg:query expr="local:steps(false(), 1, 4)"/>
+      <xvg:query expr="local:steps(false(), 5, 7)"/>
+      <xvg:query expr="local:steps(false(), 8, 9)"/>
+      <xvg:query expr="local:steps(false(), 10, 10)"/>
+      <use href="#return_side"/>
+    </g>
+    <g id="stairs">
+      <use href="#descending"/>
+      <path d="M{local:edge(-1.74, .65, .22, -1.55)}" fill="none" stroke="#575658" stroke-width=".7"/>
+      <path d="M{local:az(.65, 0)} {local:level(.65, 0, 0)}L{local:profile(.65, .19, 0 to 18)}
+        L{local:az(.65, 10)} {local:level(.65, 10, 0)}L165 260Q168 345 234 415Z" fill="url(#fascia)"/>
+      <xvg:query expr="local:steps(true(), 1, 4)"/>
+      <xvg:query expr="local:steps(true(), 5, 7)"/>
+      <xvg:query expr="local:steps(true(), 8, 9)"/>
+      <xvg:query expr="local:steps(true(), 10, 10)"/>
+    </g>
+
+    <g id="ceiling_grid" fill="none" stroke="#78726c" stroke-width=".9">
+      <g opacity=".27">
+        <xvg:query expr="local:grid(145, 1, 3, -.2)"/>
+        <xvg:query expr="local:grid(145, 4, 6, -.2)"/>
+        <xvg:query expr="local:grid(145, 7, 9, -.2)"/>
+        <xvg:query expr="local:grid(145, 10, 12, -.2)"/>
+        <xvg:query expr="local:grid(401, 1, 3, .22)"/>
+        <xvg:query expr="local:grid(401, 4, 6, .22)"/>
+        <xvg:query expr="local:grid(401, 7, 9, .22)"/>
+        <xvg:query expr="local:grid(401, 10, 12, .22)"/>
+        <xvg:query expr="local:grid(-111, 1, 3, -.22)"/>
+        <xvg:query expr="local:grid(-111, 4, 6, -.22)"/>
+        <xvg:query expr="local:grid(-111, 7, 9, -.22)"/>
+        <xvg:query expr="local:grid(-111, 10, 12, -.22)"/>
+      </g>
+      <xvg:query><![CDATA[
+        let $pts := string-join(for $k in 0 to 48
+          return local:ceil_pt(.22, .001 + 18 * math:pow($k div 48, 2.5)), ' ')
+        return <path d="M470 9.25L{$pts}L145 256" stroke-width="1.8" opacity=".38"/>
+      ]]></xvg:query>
+    </g>
+
+    <filter id="soft_light" filterUnits="userSpaceOnUse" x="0" y="328" width="1024" height="184">
+      <feGaussianBlur stdDeviation="1.3" edgeMode="wrap"/>
+    </filter>
+    <radialGradient id="contact">
+      <stop offset="0" stop-color="#1b1b1a" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#171b24" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="reflected" x2=".12" y2="1">
+      <stop offset="0" stop-color="#fffffc" stop-opacity=".03"/>
+      <stop offset=".5" stop-color="#dbe6f0" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity=".62"/>
+    </linearGradient>
+
+    <clipPath id="sun_patch">
+      <path d="M358 427L415 364L479 362L489 424Q424 435 358 427Z"/>
+    </clipPath>
+    <linearGradient id="cornice_band" gradientUnits="userSpaceOnUse" x1="-135" x2="126">
+      <stop offset="0" stop-color="#586d7a"/>
+      <stop offset=".48" stop-color="#3a4c56"/>
+      <stop offset=".82" stop-color="#222e35"/>
+      <stop offset="1" stop-color="#1a2226"/>
+    </linearGradient>
+    <!-- The side wall wraps across the panorama seam and meets the corridor at x = 126. -->
+    <g id="rear">
+      <path d="M{local:arc(-117, -196, 0, 2.02)}C46 112 92 130 126 {local:row(-95, 126, 1.96)}
+        L{local:arc(-95, 126, 58, -1.60)}L{local:profile(-1.95, -.19, reverse(0 to 20))}
+        L-62 357L-97 358L-196 330Z"
+        fill="url(#plaster)"/>
+      <path d="M{local:arc(-117, -135, 0, 2.45)}C46 98 92 121 126 {local:row(-95, 126, 2.06)}
+        V{local:row(-95, 126, 1.87)}C92 133 46 115 0 {local:row(-117, 0, 1.98)}
+        L{local:arc(-117, 0, -135, 1.98)}Z" fill="url(#cornice_band)"/>
+      <path d="M-97 354L-62 354L{local:profile(-1.95, -.12, 0 to 20)}"
+        fill="none" stroke="#888991" stroke-width="8" stroke-linejoin="round"/>
+      <path d="{local:band(-95, 58, 126, -1.5, -1.6)}" fill="#888991"/>
+    </g>
+    <g id="side_doors">
+      <path d="{local:band(-95, 101, 115, 1.62, .24)}{local:band(-95, 101, 115, -.22, -1.60)}"
+        fill="#171c1e"/>
+      <path d="{local:band(-95, 102.6, 114, 1.50, 1.34)}{local:band(-95, 102.6, 114, -.31, -.51)}"
+        fill="#928e7d"/>
+      <path d="{local:band(-95, 102.6, 114, 1.24, .51)}{local:band(-95, 102.6, 114, -.61, -1.34)}"
+        fill="url(#door_glass)"/>
+      <path d="M109 193V232M109 284V324" stroke="#1c2325" stroke-width="1.6"/>
+      <rect x="106" y="210" width="1.4" height="12" fill="url(#steel)"/>
+      <rect x="106" y="299" width="1.4" height="12" fill="url(#steel)"/>
+    </g>
+  </defs>
+
+  <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
+    <g filter="{if ($hdr) then 'url(#lights_hdr)' else ()}">
+      <g filter="url(#finish)">
+        <rect width="1024" height="269" fill="url(#ceiling)"/>
+        <rect y="265" width="1024" height="247" fill="url(#stone_floor)"/>
+        <use href="#ceiling_grid"/>
+        <use href="#ceiling_grid" x="1024"/>
+        <xvg:query expr="local:ceil_lamp(8, 0)"/>
+        <xvg:query expr="local:ceil_lamp(6, 1)"/>
+        <xvg:query expr="local:ceil_lamp(8, 4)"/>
+        <xvg:query expr="local:ceil_lamp(3, 4)"/>
+        <xvg:query expr="local:ceil_lamp(7, 6)"/>
+        <xvg:query expr="local:ceil_lamp(3, 8)"/>
+        <xvg:query expr="local:ceil_lamp(5, 9)"/>
+
+        <!-- Daylight crosses the landing in broad arcs interrupted by the mullions. -->
+        <g opacity="{$sun}" filter="url(#soft_light)">
+          <path d="M-2 412Q80 456 287 445L321 432L309 442Q377 459 506 445
+            C555 511 777 493 840 489Q928 475 968 428Q996 418 1026 412V513H-2Z" fill="url(#sunlit)"/>
+          <path d="M358 427L415 364L479 362L489 424Q424 435 358 427Z" fill="#f9f5ec"/>
+          <path d="M486 364Q668 493 912 365Q852 450 661 449Q543 438 486 364Z" fill="url(#reflected)"/>
+          <path d="M958 415L965 397Q995 389 1026 385V403Q995 408 958 415Z
+            M-2 385Q28 383 56 382L64 398Q30 401 -2 403Z" fill="#fff9f0"/>
+          <g clip-path="url(#sun_patch)" fill="none" stroke="#6f6e70">
+            <path d="M405 365Q446 369 485 363M398 371Q444 375 487 369M390 377Q441 382 489 375"
+              stroke-width="1.8"/>
+            <path d="M378 387Q436 393 492 384" stroke-width="5.2"/>
+          </g>
+        </g>
+        <g stroke="#4e4943" opacity=".2" stroke-width=".75" fill="none">
+          <xvg:query expr="local:floor(-117)"/>
+          <xvg:query expr="local:floor(139)"/>
+          <xvg:query expr="local:floor(395)"/>
+          <xvg:query expr="local:floor(651)"/>
+          <xvg:query expr="local:floor(907)"/>
+          <xvg:query expr="local:floor(1163)"/>
+        </g>
+
+        <!-- The return corridor beyond the stair void. -->
+        <path d="M{local:corridor(2.06)}V245H125Z" fill="url(#cornice_band)"/>
+        <path d="M{local:corridor(1.87)}V345L125 337Z" fill="url(#alcove)"/>
+        <path d="M323 219L355 215V296H323Z" fill="#272523" opacity=".27"/>
+        <path d="M{local:corridor(-1.5)}V330H125Z" fill="#888991"/>
+        <path d="M58 380L{local:corridor(-1.6)}V347L344 343L168 335Z" fill="url(#lower_floor)"/>
+        <use href="#rear"/>
+        <use href="#rear" x="1024"/>
+        <use href="#side_doors"/>
+        <rect x="193" y="208" width="21" height="35" fill="#8f7967"/>
+        <rect x="196" y="210" width="18" height="31" fill="#b0947f"/>
+        <path d="M235 173L272 148L325 175L280 190Z" fill="#383b3b"/>
+        <path d="M270 174L278 169L287 173V303L270 311Z" fill="url(#pier)"/>
+        <path d="M{local:edge(-1.19, 2.40, 10, .35)}L{local:arc(395, local:az(2.40, 10), 355, .35 div 2.40)}
+          V268L234 260Q159 258 87 263Z" fill="url(#fascia)"/>
+        <path d="M88 262Q134 259 178 259L184 265L91 266ZM239 260L354 267V272L243 265Z" fill="#364550"/>
+        <use href="#landing_guard"/>
+
+        <path d="M203 215V240M195 210H211V239H195Z" fill="none" stroke="#795e45" opacity=".57"/>
+        <circle cx="208" cy="225" r="1.3" fill="#645341"/>
+        <path d="M815 90Q885 72 958 80V360Q939 345 907 354L833 345L815 335Z" fill="url(#plaster)"/>
+        <path d="M833 336Q885 354 957 345V356Q885 365 833 346Z" fill="#8d9298"/>
+        <path d="M836 126L858 300L836 254Z" fill="#fff" opacity="{.8 * $sun}"/>
+        <rect x="917" y="217" width="6" height="9" fill="#c0bdba"/>
+        <path d="M918 225V217H924" stroke="#f0f0ea" fill="none"/>
+        <circle cx="919" cy="154" r="7.5" fill="#a1a5ae"/>
+        <circle cx="917" cy="152" r="7" fill="#e1e4e9"/>
+        <path d="M920 158V167M917 167H923" stroke="#8d8d8e" stroke-width="2" fill="none"/>
+
+        <!-- Recessed ceiling over the glazing, jambs and blue enamel columns. -->
+        <path d="M317 86Q356 60 418 62C426 4 450 2 629 2C855 2 898 6 914 56Q972 62 1024 81
+          L{local:arc(907, 1024, 889, 2.45)}L835 88L484 157L421 90L356 114Z" fill="#928e89"/>
+        <path d="M313 83Q356 56 420 60C434 6 456 5 630 5C845 5 892 6 913 57Q970 63 1024 81
+          L{local:arc(907, 1024, 889, 2.47)}L836 85L485 146L421 93L355 111Z" fill="#d2cfcb"/>
+        <path d="M323 85Q364 67 452 70L509 106V347L354 327V104Z" fill="url(#soffit)"/>
+        <path d="M441 72C456 26 485 16 650 14C830 14 875 22 896 76L{local:arc(907, 896, 826, 1.97)}
+          L830 345L422 349Z" fill="url(#soffit)"/>
+        <path d="{local:band(907, 826, 962, 2.03, 1.91)}" fill="#141c21"/>
+        <path d="M932 79L962 81V357L934 361Z" fill="param(frameColor) #124455"/>
+        <path d="M932 79L962 81V357L934 361Z" fill="url(#pier)" opacity=".65"/>
+        <path d="M935 81L957 82V218L935 247ZM935 275L959 290V323L935 307Z" fill="#bfdbe0" opacity=".17"/>
+        <use href="#outlook"/>
+        <g clip-path="url(#glass)">
+          <use href="#frames"/>
+        </g>
+        <path d="M352 91L390 85V355L352 348Z" fill="url(#fascia)"/>
+        <path d="M389 85L424 86V357L389 355Z" fill="param(frameColor) #124455"/>
+        <path d="M389 85L424 86V357L389 355Z" fill="url(#pier)" opacity=".63"/>
+        <path d="M391 91L418 96V187L391 173ZM395 272L421 285V307L395 305Z" fill="#c3e3ea" opacity=".14"/>
+        <path d="M386 86V352M421 88V356" stroke="#728586" opacity=".76"/>
+        <path d="M352 344L389 351V355L352 348Z" fill="#888e90"/>
+        <g opacity="{$sun}">
+          <ellipse cx="480" cy="97" rx="80" ry="66" fill="url(#glare)"/>
+          <path d="M444 92L479 95L461 68L481 95L501 68L483 96L519 103L482 98L497 119L480 99L465 123L478 98Z"
+            fill="#fff" opacity=".8"/>
+        </g>
+
+        <use href="#stairs"/>
+        <use href="#stairs" x="1024"/>
+        <g opacity="{$sun}" filter="url(#soft_light)">
+          <path d="M570 400Q678 429 765 402Q674 440 570 400Z" fill="#fff9ec" opacity=".43"/>
+        </g>
+        <xvg:query><![CDATA[
+          for $x in (490, 567, 650, 739, 838)
+          return <ellipse cx="{$x}" cy="{local:row(651, $x, -1.50)}" rx="16" ry="5" fill="url(#contact)"/>
+        ]]></xvg:query>
+        <use href="#balustrade"/>
+        <g fill="url(#glare)" opacity="{.85 * $sun}">
+          <ellipse cx="73" cy="342" rx="12" ry="7"/>
+          <ellipse cx="247" cy="330" rx="13" ry="6"/>
+          <ellipse cx="491" cy="290" rx="11" ry="7"/>
+          <ellipse cx="739" cy="307" rx="11" ry="5"/>
+          <ellipse cx="409" cy="288" rx="7" ry="4"/>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>
