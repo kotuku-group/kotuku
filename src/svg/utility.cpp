@@ -1720,17 +1720,60 @@ static void eval_document_lets(extSVG *Self)
 //********************************************************************************************************************
 // Only filters used by the artwork participate.  The scene may also contain unused definitions or host filters.
 
-static void find_surface_filters(extSVG *Self, objVector *Vector)
+static bool find_surface_filters(extSVG *Self, objVector *Vector, VIS Visibility = VIS::VISIBLE, bool Direct = true)
 {
-   if ((Vector->Flags & VF::DISPLAY_NONE) != VF::NIL) return;
+   if ((Vector->Flags & VF::DISPLAY_NONE) != VF::NIL) return false;
+
+   if (Vector->Visibility != VIS::INHERIT) Visibility = Vector->Visibility;
+   const bool transparent = Vector->Opacity <= 0;
 
    std::string_view name;
-   OBJECTPTR filter;
+   OBJECTPTR filter = nullptr;
+   extSVG::SurfaceFilter *surface = nullptr;
    if ((!Vector->getFilter(name)) and (not name.empty()) and (!Self->Scene->findDef(name, &filter))) {
       auto found = Self->SurfaceFilters.find(filter->UID);
-      if (found != Self->SurfaceFilters.end()) found->second.Active = true;
+      if (found != Self->SurfaceFilters.end()) {
+         surface = &found->second;
+         surface->Active = true;
+      }
    }
-   for (auto child = Vector->Child; child; child = child->Next) find_surface_filters(Self, child);
+
+   // Nested filters still participate in map selection, but only the outer filter determines the output
+   // format.  A child can explicitly restore visibility inside a hidden group.
+   bool visible = Visibility IS VIS::VISIBLE;
+   for (auto child = Vector->Child; child; child = child->Next) {
+      if (find_surface_filters(Self, child, Visibility, Direct and (not transparent) and (not filter))) visible = true;
+   }
+   if (transparent) return false;
+   if (surface and Direct and visible) surface->Direct = true;
+   return visible;
+}
+
+//********************************************************************************************************************
+
+static void scan_surface_filters(extSVG *Self)
+{
+   auto &filters = Self->SurfaceFilters;
+   for (auto &[id, surface] : filters) surface.Active = surface.Direct = false;
+   if (Self->Viewport and not filters.empty()) find_surface_filters(Self, Self->Viewport);
+}
+
+//********************************************************************************************************************
+// Query the current filter outputs without changing map bindings.  Preserve the last format after target loss.
+
+static void update_hdr_flag(extSVG *Self)
+{
+   if (not Self->Scene) return;
+
+   Self->Flags &= ~SVF::HDR;
+   for (const auto &[id, surface] : Self->SurfaceFilters) {
+      if (not surface.Direct) continue;
+      kt::ScopedObjectLock<objVectorFilter> filter(id);
+      if (filter.granted() and svg_filter_hdr(*filter)) {
+         Self->Flags |= SVF::HDR;
+         break;
+      }
+   }
 }
 
 //********************************************************************************************************************
@@ -1747,11 +1790,13 @@ static ERR update_surface_maps(extSVG *Self, SVGM Requested = SVGM::NIL)
    // A freed target can still be rendered from a private copy using the last known maps.
    auto available = Self->Scene ? (Self->Viewport ? SVGM::FINAL : SVGM::NIL) : Self->AvailableMaps;
    auto &filters = Self->SurfaceFilters;
-   for (auto &[id, surface] : filters) surface.Active = false;
-   if (Self->Viewport and not filters.empty()) find_surface_filters(Self, Self->Viewport);
+   scan_surface_filters(Self);
 
    // Explicit maps take precedence.  Inference requires a single active lighting filter.
-   const auto active = std::ranges::count_if(filters, [](const auto &Entry) { return Entry.second.Active; });
+   const auto active = std::ranges::count_if(filters, [](const auto &Entry) {
+      const auto &surface = Entry.second;
+      return surface.Active and (surface.Explicit or surface.Combined);
+   });
 
    auto mode = Requested IS SVGM::NIL ? Self->OutputMode : Requested;
    struct Change {
@@ -1762,7 +1807,7 @@ static ERR update_surface_maps(extSVG *Self, SVGM Requested = SVGM::NIL)
    std::vector<Change> changes;
 
    for (auto &[id, surface] : filters) {
-      const bool eligible = surface.Active and (surface.Explicit or (active IS 1));
+      const bool eligible = surface.Active and (surface.Explicit or (surface.Combined and (active IS 1)));
       if (not eligible and not surface.Selected) continue;
 
       kt::ScopedObjectLock<objVectorFilter> filter(id);
@@ -1806,8 +1851,10 @@ static ERR update_surface_maps(extSVG *Self, SVGM Requested = SVGM::NIL)
       }
    }
    for (const auto &change : changes) filters.at(change.ID).Selected = change.Next != VFM::FINAL;
+
    Self->AvailableMaps = available;
    Self->OutputMode = mode;
+   update_hdr_flag(Self);
    return ERR::Okay;
 }
 
@@ -1880,7 +1927,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    Self->TrackStyles = Self->PaintsDirty = false;
    Self->ValueAnimations.clear();
    Self->Animations.clear();
-   Self->Flags &= ~SVF::STATIC;
+   Self->Flags &= ~(SVF::STATIC|SVF::HDR);
    Self->Animatrix.clear();
    Self->AnimationTargets.clear();
    Self->FilterResults.clear();

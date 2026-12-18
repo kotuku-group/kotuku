@@ -23,6 +23,7 @@ enum class SVF : uint32_t {
    ENFORCE_TRACKING = 0x00000004,
    ALLOW_EXTERNAL_DATA = 0x00000008,
    STATIC = 0x00000010,
+   HDR = 0x00000020,
 };
 
 DEFINE_ENUM_FLAG_OPERATORS(SVF)
@@ -160,8 +161,11 @@ class objSVG : public Object {
    }
 
    inline ERR getFlags(SVF &Value) noexcept {
-      Value = this->Flags;
-      return ERR::Okay;
+      auto field = &this->Class->Dictionary[3];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
    }
 
    inline ERR getFrameRate(int &Value) noexcept {

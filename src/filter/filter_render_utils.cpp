@@ -1,5 +1,19 @@
 // Shared helpers for transforms, bitmap rendering and region mapping.
 
+#include "../link/svg_render.h"
+#include "filter_resample.h"
+
+//********************************************************************************************************************
+// Enter the SVG module with the same document lock and resource owner as SVG.Render().
+
+ERR render_document_hdr(objSVG *Document, hdr_target &Target)
+{
+   kt::ScopedObjectLock<svg_render_source> source((svg_render_source *)Document);
+   if (not source.granted()) return source.error;
+   kt::SwitchContext context(Document);
+   return source->RenderHDR(Document, Target, Target.Width, Target.Height);
+}
+
 //********************************************************************************************************************
 
 bool same_colour(const FRGB &A, const FRGB &B)
@@ -320,6 +334,149 @@ ERR render_to_filter(extFilterEffect *Self, objBitmap *Bitmap, ARF AspectRatio, 
    else return gfx::CopyArea(Bitmap, Self->Target, BAF::NIL, 0, 0, width, height,
       -img_transform.tx, -img_transform.ty);
 
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Filter straight linear image samples.  Decode bitmap taps before interpolation and encode SDR only after
+// filtering.  The valid rectangle is the ViewBox, so even wide kernels cannot reach adjacent atlas cells.
+
+ERR render_hdr_to_filter(extFilterEffect *Self, const filter_surface_view &Source, ARF AspectRatio, VSM Method)
+{
+   const auto &crop = Source.Valid;
+   const int width = crop.width(), height = crop.height();
+   agg::trans_affine forward, inverse;
+   if (auto error = filter_image_transform(Self, width, height, AspectRatio, forward, inverse);
+       error != ERR::Okay) {
+      return (error IS ERR::NothingDone) ? ERR::Okay : error;
+   }
+
+   filter_surface_view layout;
+   float *data = nullptr;
+   if (Self->Target) layout = filter_view(*Self->Filter->Render, Self->Target);
+   else if (auto error = get_hdr_target(Self, layout, data); error != ERR::Okay) return error;
+
+   const auto &clip = layout.Valid;
+   TClipRectangle<double> samples { double(clip.left), double(clip.top), double(clip.right), double(clip.bottom) };
+   if ((not transform_filter_region(samples, inverse)) or (not filter_raster_bounds(samples))) return ERR::OutOfRange;
+
+   const bool aligned = (not inverse.is_complex()) and (inverse.tx IS std::trunc(inverse.tx)) and
+      (inverse.ty IS std::trunc(inverse.ty));
+   const bool nearest = aligned or (Method IS VSM::NEIGHBOUR);
+   const bool bilinear = (Method IS VSM::BILINEAR) or (Method IS VSM::AUTO);
+   const agg::image_filter_lut *kernel = nullptr;
+   if (not (nearest or bilinear)) {
+      kernel = (const agg::image_filter_lut *)vec::GetFilter(Method, inverse.sx, inverse.sy, 0);
+      if (not kernel) return ERR::AllocMemory;
+   }
+
+   // Exactly one end of a conversion is a bitmap.  Float-to-float draws need no channel lookup.
+   auto bitmap = Source.Bitmap ? Source.Bitmap : Self->Target;
+   filter_resample::colour_channels channels;
+   if (bitmap) {
+      const auto &format = *bitmap->ColourFormat;
+      channels = { format.RedPos >> 3, format.GreenPos >> 3, format.BluePos >> 3, format.AlphaPos >> 3 };
+   }
+   const auto [r, g, b, a] = channels;
+   const auto &linear = filter_linear_lut();
+   const bool alpha = Source.Bitmap and defined(Source.Bitmap->Flags, BMF::ALPHA_CHANNEL);
+   auto read = [&](int X, int Y, float *Pixel) {
+      const auto row = Source.row(crop.top + std::clamp(Y, 0, height - 1));
+      const int index = (crop.left + std::clamp(X, 0, width - 1)) * 4;
+      if (not Source.Bitmap) {
+         std::copy_n((const float *)row + index, 4, Pixel);
+         return;
+      }
+      const auto p = row + index;
+      const float opacity = alpha ? p[a] / 255.0f : 1.0f;
+      auto decode = [&](int Channel) {
+         int value = p[Channel];
+         if (alpha and p[a] and (Source.Alpha IS filter_alpha::PREMULTIPLIED)) {
+            value = filter_unpremultiply(value, p[a]);
+         }
+         return Source.Encoding IS CS::LINEAR_RGB ? value / 255.0f : linear[value];
+      };
+      write_hdr_pixel(Pixel, decode(r), decode(g), decode(b), opacity);
+   };
+
+   auto sample = [&](double X, double Y, float *Pixel) {
+      if (nearest) return read(int(std::floor(X)), int(std::floor(Y)), Pixel);
+
+      const int x = int(std::floor(X - 0.5)), y = int(std::floor(Y - 0.5));
+      const double fx = X - 0.5 - x, fy = Y - 0.5 - y;
+      filter_hdr_sum sum;
+      auto add = [&](int SX, int SY, double Weight) {
+         float tap[4];
+         read(SX, SY, tap);
+         sum.add(tap, Weight);
+      };
+      if (kernel) {
+         filter_image_kernel(*kernel, x, y, fx, fy, add);
+         constexpr double scale = agg::image_filter_scale;
+         sum.store(Pixel, 1.0 / (scale * scale));
+      }
+      else {
+         add(x, y, (1 - fx) * (1 - fy));
+         add(x + 1, y, fx * (1 - fy));
+         add(x, y + 1, (1 - fx) * fy);
+         add(x + 1, y + 1, fx * fy);
+         sum.store(Pixel);
+      }
+   };
+
+   auto span = [&](int Y, int Left, int Right, const agg::int8u *Covers) {
+      auto dst = data ? data + std::ptrdiff_t(Y) * (layout.Stride / sizeof(float)) : nullptr;
+      if (aligned and dst and (not Source.Bitmap)) {
+         const auto src = (const float *)Source.row(Y + int(inverse.ty) + crop.top);
+         std::memcpy(dst + Left * 4, src + (Left + int(inverse.tx) + crop.left) * 4, (Right - Left) * 16);
+         return;
+      }
+
+      for (int x = Left; x < Right; ++x) {
+         float pixel[4];
+         double sx, sy;
+         map_filter_pixel_centre(inverse, x, Y, sx, sy);
+         sample(sx, sy, pixel);
+         if (Covers) pixel[3] *= Covers[x - Left] / 255.0f;
+         if (dst) write_hdr_pixel(dst + x * 4, pixel[0], pixel[1], pixel[2], pixel[3]);
+         else {
+            using filter_resample::detail::colour_byte;
+            using filter_resample::detail::colour_word;
+            auto out = Self->Target->Data + std::ptrdiff_t(Y) * layout.Stride + x * 4;
+            out[a] = colour_byte(pixel[3]);
+            out[r] = out[a] ? glLinearRGB.invert16(colour_word(pixel[0])) : 0;
+            out[g] = out[a] ? glLinearRGB.invert16(colour_word(pixel[1])) : 0;
+            out[b] = out[a] ? glLinearRGB.invert16(colour_word(pixel[2])) : 0;
+         }
+      }
+   };
+
+   if (aligned) {
+      const int left = std::max(clip.left, -int(inverse.tx)), right = std::min(clip.right, width - int(inverse.tx));
+      const int top = std::max(clip.top, -int(inverse.ty)), bottom = std::min(clip.bottom, height - int(inverse.ty));
+      filter_rows(right - left, top, bottom, [&](int Start, int End) {
+         for (int y = Start; y < End; ++y) span(y, left, right, nullptr);
+      });
+   }
+   else {
+      // Rasterise only the transformed source quad.  Each worker owns its scanlines and coverage storage.
+      const TClipRectangle<double> rect { 0, 0, double(width), double(height) };
+      filter_rows(clip.width(), clip.top, clip.bottom, [&](int Start, int End) {
+         agg::rasterizer_scanline_aa<> raster;
+         raster.clip_box(clip.left, Start, clip.right, End);
+         auto path = rect.as_path(forward);
+         raster.add_path(path);
+         if (not raster.rewind_scanlines()) return;
+         agg::scanline_u8 line;
+         line.reset(raster.min_x(), raster.max_x());
+         while (raster.sweep_scanline(line)) {
+            auto it = line.begin();
+            for (auto n = line.num_spans(); n > 0; --n, ++it) {
+               span(line.y(), it->x, it->x + it->len, it->covers);
+            }
+         }
+      });
+   }
    return ERR::Okay;
 }
 

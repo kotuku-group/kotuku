@@ -5,6 +5,7 @@
 #include "unit_filter_check.h"
 #include "unit_filter_effect.h"
 #include "unit_filter_scene.h"
+#include <kotuku/modules/filesystem.h>
 #include <numbers>
 
 namespace {
@@ -317,6 +318,343 @@ bool test_hdr_cache(kt::Log &Log)
    return true;
 }
 
+// The caller owns a padded straight RGBA target.  Draw through the scene interface, including cached draws.
+
+struct scene_samples {
+   static constexpr int STRIDE = (SIZE + 1) * 4;
+   std::array<float, STRIDE * SIZE> Data;
+   hdr_target Target { Data.data(), SIZE, SIZE, STRIDE, 0, 0, { 0, 0, SIZE, SIZE } };
+
+   ERR draw(lookup_scene &Scene) {
+      Data.fill(-9);
+      return draw_filter_capture(nullptr, Scene.Scene.get(), nullptr, nullptr, 0, 0, nullptr, {}, &Target);
+   }
+
+   const float * at(int X, int Y) const { return Data.data() + Y * STRIDE + X * 4; }
+};
+
+// A one-pixel emitter and a transparent neighbour between two blue atlas cells.
+
+bool write_image_svg(std::string_view Path, int Width = 4, int Height = 2)
+{
+   const auto document = std::format(R"svg(<svg xmlns="http://www.w3.org/2000/svg"
+      xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="{}" height="{}">
+      <filter id="light" xvg:precision="hdr" x="0" y="0" width="100%" height="100%">
+         <feFlood flood-color="rgb(412.5% 25% 0%)"/>
+      </filter>
+      <rect width="1" height="2" fill="blue"/>
+      <rect x="1" width="1" height="2" filter="url(#light)"/>
+      <rect x="3" width="1" height="2" fill="blue"/>
+   </svg>)svg", Width, Height);
+   objFile::create file = { fl::Path(Path), fl::Flags(FL::NEW|FL::WRITE) };
+   return file.ok() and (acWrite(file.get(), { (const int8_t *)document.data(), document.size() }) IS ERR::Okay);
+}
+
+bool test_image_svg(kt::Log &Log)
+{
+   const auto path = std::format("temp:filter_hdr_image_{}.svg", CurrentTaskID());
+   auto cleanup = kt::Defer([&] { DeleteFile(path, nullptr); });
+   CHECK(write_image_svg(path), "Write HDR image");
+   for (bool early : { false, true }) {
+      lookup_scene scene;
+      CHECK(scene.ready(), "Create image scene");
+      scene.Scene->setCompliance(VSC::NONE);
+      auto filter = scene.Filter;
+      if (early) filter->setPrecision(VFP::HDR);
+      auto image = objImageFX::create::local(scene.owner(), fl::Path(path), fl::AspectRatio(ARF::NONE));
+      CHECK(image and (image->setResampleMethod(VSM::NEIGHBOUR) IS ERR::Okay), "Load HDR SVG");
+      OBJECTPTR bitmap = nullptr;
+      std::string_view name;
+      CHECK((image->getBitmap(bitmap) IS ERR::Okay) and (not bitmap) and
+         (image->getPath(name) IS ERR::Okay) and (name IS path), "Keep the path without a bitmap copy");
+      std::array<float, SIZE * SIZE * 4> samples {};
+      auto evaluate = [&] { return filter->evaluate(SIZE, SIZE, nullptr, samples) IS ERR::Okay; };
+      auto at = [&](int X, int Y) { return samples.data() + 4 * (Y * SIZE + X); };
+      const auto peak = at(5, 8);
+      if (not early) {
+         CHECK(evaluate() and (peak[0] IS 1) and (std::abs(peak[1] * 255 - 137) < 0.5),
+            "SDR output must clamp and encode linear RGB, got %g %g", peak[0], peak[1]);
+         CHECK(filter->setPrecision(VFP::HDR) IS ERR::Okay, "Select HDR after loading");
+      }
+      CHECK(evaluate() and (peak[0] IS 4.125f) and (peak[1] IS 0.25f), "Recover peak %g", peak[0]);
+      CHECK(image->setViewBox(std::array{ 1., 0., 2., 2. }) IS ERR::Okay, "Select two atlas cells");
+      CHECK(image->setViewBox(std::array{ 3., 0., 2., 2. }) IS ERR::OutOfRange, "Reject a crop past the edge");
+      for (auto method : { VSM::NEIGHBOUR, VSM::BILINEAR, VSM::LANCZOS }) {
+         CHECK((image->setResampleMethod(method) IS ERR::Okay) and evaluate(), "Resample %d", int(method));
+         CHECK((at(0, 0)[3] > 0.99) and (at(15, 15)[3] < 0.01), "Clamp the atlas edges");
+         if (method IS VSM::BILINEAR) CHECK(at(7, 8)[3] IS 0.5625f, "Interpolate alpha");
+         for (int x = 0; x < SIZE; ++x) {
+            auto p = at(x, 8);
+            CHECK((p[2] IS 0) and (p[3] > 0 ? std::abs(p[0] - 4.125) < 1e-5 : p[0] IS 0),
+               "No dark fringe or blue bleed at %d, got %g %g %g", x, p[0], p[2], p[3]);
+         }
+      }
+
+      CHECK((image->setViewBox({}) IS ERR::Okay) and (image->setResampleMethod(VSM::NEIGHBOUR) IS ERR::Okay),
+         "Reset the crop");
+      const auto centre = ARF::X_MID|ARF::Y_MID;
+      CHECK((image->setAspectRatio(centre|ARF::MEET) IS ERR::Okay) and evaluate() and
+         (at(5, 3)[3] IS 0) and (at(5, 4)[0] IS 4.125f), "Meet must letterbox");
+      CHECK((image->setViewBox(std::array{ 0., 0., 3., 2. }) IS ERR::Okay) and evaluate() and
+         (at(7, 13)[0] IS 4.125f) and (std::abs(at(7, 13)[3] - 2.0 / 3.0) < 0.01) and (at(7, 14)[3] IS 0),
+         "Fractional quad coverage affects only alpha, got %g %g", at(7, 13)[0], at(7, 13)[3]);
+      CHECK(image->setViewBox({}) IS ERR::Okay, "Restore the full image");
+      CHECK((image->setAspectRatio(centre|ARF::SLICE) IS ERR::Okay) and evaluate() and
+         (at(0, 0)[0] IS 4.125f) and (at(15, 0)[3] IS 0), "Slice must trim both blue cells");
+      CHECK((image->reload() IS ERR::Okay) and (image->refresh() IS ERR::Okay) and evaluate() and
+         (peak[0] IS 4.125f), "Reload and refresh preserve the source");
+      CHECK(write_image_svg(path, 4096, 4097) and (image->reload() IS ERR::OutOfRange) and
+         (image->refresh() IS ERR::Okay) and evaluate() and (peak[0] IS 4.125f), "Reject over-budget replacement");
+      CHECK(write_image_svg(path), "Restore small image");
+   }
+   return true;
+}
+
+bool test_image_modes(kt::Log &Log)
+{
+   const auto path = std::format("temp:filter_hdr_modes_{}.svg", CurrentTaskID());
+   auto cleanup = kt::Defer([&] { DeleteFile(path, nullptr); });
+   CHECK(write_image_svg(path), "Write HDR source");
+   for (auto mode : { FOM::HEIGHT, FOM::HDR }) {
+      lookup_scene scene;
+      CHECK(scene.ready(), "Create SDR scene");
+      scene.Scene->setCompliance(VSC::NONE);
+      auto image = objImageFX::create::local(scene.owner(), fl::Path(path), kt::FieldValue("OutputMode", int(mode)),
+         kt::FieldValue("ResampleMethod", int(VSM::NEIGHBOUR)), fl::AspectRatio(ARF::NONE));
+      CHECK(image, "Create image in mode %d", int(mode));
+      std::array<float, SIZE * SIZE * 4> samples {};
+      auto evaluate = [&] {
+         const size_t count = mode IS FOM::HEIGHT ? SIZE * SIZE : samples.size();
+         return scene.Filter->evaluate(SIZE, SIZE, nullptr, std::span(samples).first(count));
+      };
+      if (mode IS FOM::HEIGHT) {
+         CHECK((evaluate() IS ERR::Okay) and (samples[5] IS 4.125f), "Unclipped red height %g", samples[5]);
+         CHECK((image->setHeightChannel(MCH::LUMINANCE) IS ERR::Okay) and (evaluate() IS ERR::Okay) and
+            (std::abs(samples[5] - (0.2126 * 4.125 + 0.7152 * 0.25)) < 1e-6), "Linear luminance %g", samples[5]);
+      }
+      else {
+         CHECK((evaluate() IS ERR::Okay) and (samples[20] IS 4.125f), "Explicit HDR in an SDR filter");
+         scene.Scene->setCompliance(VSC::SVG2);
+         CHECK(evaluate() IS ERR::NoSupport, "Reject explicit HDR under SVG 2");
+         scene.Scene->setCompliance(VSC::NONE);
+         gfx::DrawRectangle(scene.Bitmap.get(), 0, 0, SIZE, SIZE, 0xff804020, BAF::FILL);
+         CHECK((image->setBitmap(scene.Bitmap.get()) IS ERR::Okay) and (evaluate() IS ERR::Okay) and
+            (samples[0] IS filter_linear_lut()[128]) and (samples[3] IS 1), "Decode client bitmap %g", samples[0]);
+      }
+   }
+   return true;
+}
+
+bool test_image_sdr(kt::Log &Log)
+{
+   const auto path = std::format("temp:filter_sdr_image_{}.svg", CurrentTaskID());
+   auto cleanup = kt::Defer([&] { DeleteFile(path, nullptr); });
+   constexpr std::string_view document = R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">
+      <rect width="16" height="16" fill="#4387ab"/>
+   </svg>)svg";
+   {
+      objFile::create file = { fl::Path(path), fl::Flags(FL::NEW|FL::WRITE) };
+      CHECK(file.ok() and (acWrite(file.get(), { (const int8_t *)document.data(), document.size() }) IS ERR::Okay),
+         "Write SDR source");
+   }
+
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create SDR image scene");
+   scene.Scene->setCompliance(VSC::NONE);
+   auto image = objImageFX::create::local(scene.owner(), fl::Path(path));
+   OBJECTPTR bitmap = nullptr;
+   CHECK(image and (image->getBitmap(bitmap) IS ERR::Okay) and bitmap, "Retain only the SDR bitmap");
+   auto source = (objBitmap *)bitmap;
+   for (auto precision : { VFP::SDR, VFP::HDR }) {
+      CHECK(scene.Filter->setPrecision(precision) IS ERR::Okay, "Set filter precision");
+      filter_plan plan;
+      CHECK((prepare_filter_plan(scene.Filter, plan) IS ERR::Okay) and (plan.Final->Format IS RGBA8),
+         "SDR sources keep byte storage in both modes");
+      auto result = scene.Bitmap.get();
+      CHECK(scene.Filter->renderTo(result, nullptr) IS ERR::Okay, "Render SDR source");
+      CHECK((source->LineWidth IS SIZE * 4) and (result->LineWidth IS SIZE * 4) and
+         (std::memcmp(source->Data, result->Data, SIZE * SIZE * 4) IS 0), "Retain every byte of the SDR image");
+   }
+   return true;
+}
+
+bool test_svg_capture(kt::Log &Log)
+{
+   constexpr auto document = R"svg(<svg xmlns="http://www.w3.org/2000/svg"
+      xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="8" height="4">
+      <filter id="emitter" xvg:precision="hdr" x="0" y="0" width="100%" height="100%">
+         <xvg:maps diffuse="peak"/>
+         <feFlood flood-color="red" result="paint"/>
+         <xvg:feGrade in="paint" exposure="2" result="peak"/>
+         <xvg:feToneMap in="peak"/>
+      </filter>
+      <rect width="8" height="4" filter="url(#emitter)"/>
+   </svg>)svg";
+   lookup_scene host;
+   CHECK(host.ready(), "Create SVG host");
+   host.Scene->setCompliance(VSC::NONE);
+   objSVG::create svg = { fl::Statement(document) };
+   objSVG::create targeted = { fl::Target(host.Viewport), fl::Statement(document) };
+   CHECK(svg.ok() and targeted.ok(), "Parse standalone and targeted SVG documents");
+   auto scene = (extVectorScene *)svg->Scene;
+   scene->setBitmap(host.Bitmap.get());
+   scene->setPageWidth(31);
+   scene->setPageHeight(19);
+
+   scene_samples samples;
+   samples.Target.Clip.left = 1;
+   for (auto source : { svg.get(), targeted.get(), svg.get() }) {
+      CHECK((source->setOutputMode(SVGM::DIFFUSE) IS ERR::Okay) and defined(source->Flags, SVF::HDR),
+         "Select the HDR producer before the tone map");
+      samples.Data.fill(-9);
+      CHECK(render_document_hdr(source, samples.Target) IS ERR::Okay, "Render selected HDR document");
+      auto p = samples.at(8, 8);
+      CHECK((std::abs(p[0] - 4) < 1e-5f) and (p[1] IS 0) and (p[3] IS 1),
+         "Expected unclipped red, got %g %g %g %g", p[0], p[1], p[2], p[3]);
+      CHECK((samples.at(8, 3)[3] IS 0) and (samples.at(8, 4)[3] IS 1) and (samples.at(8, 12)[3] IS 0),
+         "Scale uniformly and centre without including host scene artwork");
+      CHECK((samples.at(0, 8)[0] IS -9) and (samples.at(SIZE, 8)[0] IS -9), "Respect clip and stride");
+   }
+   samples.Target.Stride = 1;
+   CHECK(render_document_hdr(svg.get(), samples.Target) IS ERR::InvalidDimension, "Report scene capture errors");
+   CHECK((scene->Bitmap IS host.Bitmap.get()) and (scene->PageWidth IS 31) and (scene->PageHeight IS 19) and
+      (not scene->FilterCapture), "Restore the original scene after success and failure");
+   CHECK((svg->setOutputMode(SVGM::FINAL) IS ERR::Okay) and (not defined(svg->Flags, SVF::HDR)) and
+      (svg->render(host.Bitmap.get(), 0, 0, SIZE, SIZE) IS ERR::Okay), "Return to the byte render path");
+   return true;
+}
+
+bool test_scene_composition(kt::Log &Log)
+{
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create mixed scene");
+   scene.Scene->setCompliance(VSC::NONE);
+   auto flood = objFloodFX::create::local(scene.owner());
+   CHECK(flood and (scene.Filter->setPrecision(VFP::HDR) IS ERR::Okay) and
+      (flood->setColour({ 8, 0, 0, 0.5f }) IS ERR::Okay), "Prepare bright red flood");
+
+   scene_samples samples;
+   samples.Target.Clip = { 1, 2, SIZE, SIZE };
+   auto p = samples.at(4, 4);
+   for (int pass = 0; pass < 2; ++pass) {
+      CHECK(samples.draw(scene) IS ERR::Okay, "Draw HDR scene");
+      CHECK((p[0] IS 8) and (p[3] IS 0.5f), "Straight output must preserve highlights and fractional alpha");
+      CHECK((samples.at(0, 4)[0] IS -9) and (samples.at(4, 1)[0] IS -9) and (samples.at(SIZE, 4)[0] IS -9),
+         "Respect the target clip and padded stride");
+   }
+   samples.Target.OriginX = -6;
+   CHECK((samples.draw(scene) IS ERR::Okay) and (p[3] IS 0) and (samples.at(10, 4)[0] IS 8),
+      "Map a negative capture origin onto the scene");
+   samples.Target.OriginX = 0;
+   samples.Target.Stride = SIZE * 4 - 1;
+   CHECK(samples.draw(scene) IS ERR::InvalidDimension, "Reject a short row before drawing");
+   samples.Target.Stride = scene_samples::STRIDE;
+   CHECK((scene.draw() IS ERR::Okay) and (scene.alpha(4, 4) IS 128), "Return to normal bitmap delivery");
+   CHECK((scene.Client->setFilter("") IS ERR::Okay) and (scene.Client->setFill("#008000") IS ERR::Okay),
+      "Paint an SDR background");
+   auto light = extVectorRectangle::create::global(fl::Owner(scene.Viewport->UID), fl::Width(SIZE), fl::Height(SIZE));
+   CHECK(light and (light->setFilter("url(#lookup)") IS ERR::Okay), "Layer the HDR flood over green");
+   CHECK(samples.draw(scene) IS ERR::Okay, "Draw on an opaque background");
+   const float green = float(filter_srgb_to_linear(128.0 / 255.0));
+   CHECK((p[0] IS 4) and (std::abs(p[1] - 0.5f * green) < 1e-6f) and (p[3] IS 1),
+      "Blend in linear light, got %g %g %g", p[0], p[1], p[3]);
+
+   auto front = extVectorRectangle::create::global(fl::Owner(scene.Viewport->UID), fl::Width(SIZE), fl::Height(SIZE),
+      kt::FieldValue("Fill", "#0000ff"), fl::Opacity(0.5));
+   CHECK(front and (samples.draw(scene) IS ERR::Okay), "Draw translucent blue over HDR");
+   CHECK((std::abs(p[2] - 0.5f) < 0.005f) and (std::abs(p[0] - 4 * (1 - p[2])) < 1e-6f) and
+      (std::abs(p[1] - green * 0.5f * (1 - p[2])) < 1e-6f), "SDR coverage attenuates HDR without clamping");
+   return true;
+}
+
+bool test_scene_layers(kt::Log &Log)
+{
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create isolated scene");
+   scene.Scene->setCompliance(VSC::NONE);
+   auto flood = objFloodFX::create::local(scene.owner());
+   CHECK(flood and (scene.Filter->setPrecision(VFP::HDR) IS ERR::Okay) and
+      (flood->setColour({ 6, 0, 0, 1 }) IS ERR::Okay), "Prepare HDR emitter");
+   CHECK(scene.Client->setVisibility(VIS::HIDDEN) IS ERR::Okay, "Hide the fixture rectangle");
+   auto group = objVectorGroup::create::global(fl::Owner(scene.Viewport->UID), fl::Flags(VF::ISOLATED),
+      fl::Opacity(0.5));
+   CHECK(group, "Create isolated group");
+   for (int i = 0; i < 2; ++i) {
+      auto light = extVectorRectangle::create::global(fl::Owner(group->UID), fl::Width(SIZE), fl::Height(SIZE));
+      CHECK(light and (light->setFilter("url(#lookup)") IS ERR::Okay), "Create overlapping emitter");
+   }
+
+   auto clip = objVectorClip::create::global(fl::Owner(scene.Scene->UID), fl::Units(VUNIT::USERSPACE));
+   CHECK(clip and extVectorRectangle::create::global(fl::Owner(clip->Viewport->UID),
+      fl::Width(8.5), fl::Height(SIZE)),
+      "Create a fractional clip edge");
+   CHECK(group->setMask(clip) IS ERR::Okay, "Mask the group");
+   scene_samples samples;
+   auto p = samples.at(4, 4);
+   auto outside = samples.at(12, 4);
+   for (int buffered : { 0, 1 }) {
+      scene.Viewport->vpBuffered = buffered;
+      CHECK(samples.draw(scene) IS ERR::Okay, "Draw isolated group, buffered=%d", buffered);
+      const auto edge = samples.at(8, 4);
+      CHECK((edge[0] IS 6) and (std::abs(edge[3] - 0.25f) < 0.005f),
+         "Apply fractional edge coverage once to overlapping children, got %g %g", edge[0], edge[3]);
+      CHECK((p[0] IS 6) and (p[3] IS 0.5f) and (outside[0] IS 0) and (outside[3] IS 0),
+         "Apply group opacity once and preserve the mask, got %g %g outside %g %g", p[0], p[3], outside[0], outside[3]);
+   }
+
+   auto outer = extVectorFilter::create::global(fl::Owner(scene.Scene->UID), fl::Units(VUNIT::USERSPACE),
+      fl::X(0), fl::Y(0), fl::Width(SIZE), fl::Height(SIZE));
+   CHECK(outer and (outer->setPrecision(VFP::HDR) IS ERR::Okay) and
+      (scene.Scene->addDef("outer", outer) IS ERR::Okay), "Create outer HDR filter");
+   auto grade = objGradeFX::create::local(fl::Owner(outer->UID));
+   CHECK(grade and (grade->setExposure(1) IS ERR::Okay) and (group->setFilter("url(#outer)") IS ERR::Okay),
+      "Grade the nested SourceGraphic");
+   for (double scale : { 1.0, 2.0 }) {
+      CHECK((grade->setResolutionScale(scale) IS ERR::Okay) and (samples.draw(scene) IS ERR::Okay),
+         "Draw nested HDR filters at %g", scale);
+      CHECK((std::abs(p[0] - 12) < 1e-5f) and (p[3] IS 0.5f) and (outside[0] IS 0) and (outside[3] IS 0),
+         "Keep nested radiance, defer root mask and opacity, got %g %g", p[0], p[3]);
+   }
+   CHECK((flood->setColour({ 6, 0, 0, 0.25f }) IS ERR::Okay) and
+      (grade->setSourceType(VSF::ALPHA) IS ERR::Okay) and (samples.draw(scene) IS ERR::Okay),
+      "Read SourceAlpha from the supersampled float capture");
+   CHECK((p[0] IS 0) and (p[3] IS 0.21875f), "Preserve unquantised source alpha, got %g", p[3]);
+   return true;
+}
+
+bool test_scene_backdrop(kt::Log &Log)
+{
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create backdrop scene");
+   scene.Scene->setCompliance(VSC::NONE);
+   auto flood = objFloodFX::create::local(scene.owner());
+   CHECK(flood and (scene.Filter->setPrecision(VFP::HDR) IS ERR::Okay) and
+      (flood->setColour({ 4, 0, 0, 0.25f }) IS ERR::Okay), "Prepare translucent HDR backdrop");
+
+   auto reader = extVectorFilter::create::global(fl::Owner(scene.Scene->UID), fl::Units(VUNIT::USERSPACE),
+      fl::X(0), fl::Y(0), fl::Width(SIZE), fl::Height(SIZE));
+   CHECK(reader and (reader->setPrecision(VFP::HDR) IS ERR::Okay) and
+      (scene.Scene->addDef("reader", reader) IS ERR::Okay), "Create backdrop reader");
+   auto grade = objGradeFX::create::local(fl::Owner(reader->UID));
+   auto front = extVectorRectangle::create::global(fl::Owner(scene.Viewport->UID), fl::Width(SIZE), fl::Height(SIZE));
+   CHECK(grade and front and (front->setFilter("url(#reader)") IS ERR::Okay), "Attach backdrop filter");
+   scene_samples samples;
+   auto p = samples.at(4, 4);
+   for (auto source : { VSF::BKGD, VSF::BKGD_ALPHA }) {
+      CHECK((grade->setSourceType(source) IS ERR::Okay) and (samples.draw(scene) IS ERR::Okay),
+         "Read HDR backdrop");
+      const float red = (source IS VSF::BKGD) ? 4.0f : 0.75f / 0.4375f;
+      CHECK((p[3] IS 0.4375f) and (std::abs(p[0] - red) < 1e-6f),
+         "Unpremultiply backdrop or extract its alpha, got %g %g", p[0], p[3]);
+   }
+
+   CHECK((reader->setPrecision(VFP::SDR) IS ERR::Okay) and (grade->setSourceType(VSF::BKGD) IS ERR::Okay) and
+      (samples.draw(scene) IS ERR::Okay), "Read backdrop from a byte filter");
+   CHECK((std::abs(p[0] - 1.0f / p[3]) < 1e-5f) and (std::abs(p[3] - 0.4382353f) < 1e-6f),
+      "Only the byte input clips, got %g %g", p[0], p[3]);
+   return true;
+}
+
 bool test_sdr_identity(kt::Log &Log)
 {
    lookup_scene scene;
@@ -510,7 +848,9 @@ void filter_hdr_unit_tests(int &Passed, int &Total)
       return;
    }
    for (auto test : { test_samples, test_resampling, test_pipeline, test_shared_conversion, test_round_trip,
-      test_bloom_energy, test_hdr_cache, test_sdr_identity, test_standard_material, test_lighting_tiles }) {
+      test_bloom_energy, test_hdr_cache, test_scene_composition, test_scene_layers, test_scene_backdrop,
+      test_svg_capture, test_image_svg, test_image_modes, test_image_sdr, test_sdr_identity,
+      test_standard_material, test_lighting_tiles }) {
       ++Total;
       if (test(log)) ++Passed;
    }

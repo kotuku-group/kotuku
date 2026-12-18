@@ -502,6 +502,8 @@ struct filter_render_context : filter_render_frame {
    extVectorViewport *ClientViewport; // The client's nearest viewport; null for an off-scene draw
    objBitmap *BkgdBitmap;             // Destination bitmap; null unless SourceGraphic or a background source is read
    const grey_layer *GreyBackdrop = nullptr;
+   const hdr_layer *HDRBackdrop = nullptr;
+   bool HDROutput = false;
    bool DeferRootComposition = false;
    int BkgdOriginX, BkgdOriginY;      // Scene device-pixel position of BkgdBitmap (0,0)
    VCS ClientColourSpace;             // The client's resolved colour space, used when capturing SourceGraphic
@@ -646,12 +648,7 @@ inline double filter_srgb_to_linear(double Value)
 
 inline const std::array<float, 256> & filter_linear_lut()
 {
-   static const auto linear = [] {
-      std::array<float, 256> table;
-      for (size_t i = 0; i < table.size(); ++i) table[i] = float(filter_srgb_to_linear(double(i) / 255.0));
-      return table;
-   }();
-   return linear;
+   return srgb_transfer::linear_lut();
 }
 
 inline double filter_linear_to_srgb(double Value)
@@ -1114,6 +1111,8 @@ const filter_step * active_filter_step(const extFilterEffect *);
 ERR copy_filter_bitmap(const objBitmap *, objBitmap *, BAF, int, int, int, int, int, int);
 ERR filter_image_transform(extFilterEffect *, int, int, ARF, agg::trans_affine &, agg::trans_affine &);
 ERR render_to_filter(extFilterEffect *, objBitmap *, ARF, VSM, const TClipRectangle<int> * = nullptr);
+ERR render_hdr_to_filter(extFilterEffect *, const filter_surface_view &, ARF, VSM);
+ERR render_document_hdr(objSVG *, hdr_target &);
 VCS effect_colour_space(const extFilterEffect *);
 TClipRectangle<int> filter_input_region(const extFilterEffect *, const filter_surface_view &, const filter_step *, FEM);
 bool filter_resolves_taps(const agg::trans_affine &, FEM);
@@ -1156,7 +1155,7 @@ ERR acquire_filter_bitmap(extVectorFilter *, filter_surface *&, objBitmap *&, CS
    bool = true);
 ERR get_filter_bitmap(extVectorFilter *, filter_surface *&, objBitmap *&);
 ERR filter_surface_size(int, int, size_t, size_t &, int &);
-ERR acquire_float_target(extVectorFilter *, filter_step &);
+ERR acquire_float_target(extVectorFilter *, filter_surface_format, filter_surface *&, filter_surface_view &);
 ERR get_numeric_target(extFilterEffect *, filter_surface_view &, float *&);
 ERR get_hdr_target(extFilterEffect *, filter_surface_view &, float *&);
 
@@ -1206,7 +1205,7 @@ ERR get_named_filter_bitmap(extFilterEffect *, std::string_view, filter_surface_
 ERR working_input(extFilterEffect *, const filter_surface_view &, CS, filter_alpha, filter_surface_view &);
 ERR premultiplied_input(extFilterEffect *, const filter_surface_view &, CS, filter_surface_view &);
 ERR draw_filter_capture(const extVectorFilter *, extVectorScene *, extVector *, objBitmap *, int, int,
-   height_target * = nullptr, const agg::trans_affine & = {});
+   height_target * = nullptr, const agg::trans_affine & = {}, hdr_target * = nullptr);
 
 // filter_links.cpp
 ERR filter_input_error(const extFilterEffect *, filter_input_role, size_t, ERR, CSTRING, OBJECTID = 0);
@@ -1315,6 +1314,7 @@ std::shared_ptr<extFilterEffect> create_lighting_terminal(extVectorFilter *, ext
 ERR draw_lighting_terminal(extFilterEffect *);
 VFM available_filter_maps(extVectorFilter *);
 ERR prepare_filter_plan(extVectorFilter *, filter_plan &, filter_output_format = filter_output_format::RGBA8);
+bool filter_has_hdr_output(extVectorFilter *);
 
 // filter.cpp
 BS::thread_pool<> * filter_thread_pool();
@@ -1705,9 +1705,28 @@ inline TClipRectangle<T> filter_producer_region(const agg::trans_affine &Transfo
    return region.valid() ? region : empty;
 }
 
+// Visit the same AGG kernel taps for height and linear colour.  The caller clamps each tap to its crop.
+
+template<class Add>
+inline void filter_image_kernel(const agg::image_filter_lut &Kernel, int X, int Y, double FX, double FY, Add Tap)
+{
+   constexpr int scale = agg::image_subpixel_scale;
+   const auto weights = Kernel.weight_array();
+   const int start = Kernel.start(), diameter = Kernel.diameter();
+   const int phase_x = agg::image_subpixel_mask - int(FX * scale);
+   const int phase_y = agg::image_subpixel_mask - int(FY * scale);
+   for (int ky = 0; ky < diameter; ky++) {
+      const double wy = weights[phase_y + ky * scale];
+      for (int kx = 0; kx < diameter; kx++) {
+         const double wx = weights[phase_x + kx * scale];
+         Tap(X + start + kx, Y + start + ky, wx * wy);
+      }
+   }
+}
+
 template<class Sample>
 inline ERR render_scalar_to_filter(extFilterEffect *Effect, int Width, int Height, ARF AspectRatio,
-   VSM Method, double Maximum, Sample Tap)
+   VSM Method, bool Bounded, Sample Tap)
 {
    agg::trans_affine forward, inverse;
    if (auto error = filter_image_transform(Effect, Width, Height, AspectRatio, forward, inverse);
@@ -1771,23 +1790,13 @@ inline ERR render_scalar_to_filter(extFilterEffect *Effect, int Width, int Heigh
          else {
             // Use the image kernel weights, accumulating the height itself without integer rounding.
 
-            const auto weights = kernel->weight_array();
-            const int start = kernel->start(), diameter = kernel->diameter();
-            constexpr int subpixel_scale = agg::image_subpixel_scale;
-            const int phase_x = agg::image_subpixel_mask - int(fx * subpixel_scale);
-            const int phase_y = agg::image_subpixel_mask - int(fy * subpixel_scale);
             double height = 0;
-
-            for (int ky = 0; ky < diameter; ky++) {
-               const double wy = weights[phase_y + ky * subpixel_scale];
-               for (int kx = 0; kx < diameter; kx++) {
-                  const double wx = weights[phase_x + kx * subpixel_scale];
-                  height += wx * wy * tap(ix + start + kx, iy + start + ky);
-               }
-            }
-
+            filter_image_kernel(*kernel, ix, iy, fx, fy, [&](int X, int Y, double Weight) {
+               height += Weight * tap(X, Y);
+            });
             constexpr double scale = agg::image_filter_scale;
-            row[x] = float(std::clamp(height / (scale * scale), 0.0, Maximum));
+            height /= scale * scale;
+            row[x] = Bounded ? float(std::clamp(height, 0.0, 1.0)) : finite_hdr(float(height));
          }
       }
    }

@@ -116,9 +116,10 @@ The `-CLASS-` doc block at the top of each class file is the best one-paragraph 
 
 Both tables are declared in `src/vector/vector.h`:
 
-- `filter_interface { render, finish_composition }`: Vector's scene renderer (`src/vector/scene/scene_draw.cpp`) calls
-  `filter->Interface->render(filter, request, result)`, composites `result.Bitmap`, then calls `finish_composition`.
-  The caller holds the filter lock for both calls.
+- `filter_interface` exposes `render`, `finish_composition` and `has_hdr_output`.  Vector's scene renderer
+  (`src/vector/scene/scene_draw.cpp`) holds the filter lock from `render` through `finish_composition`.
+  Composite the bitmap, scalar data or HDR data before releasing the result.  The format query resolves the
+  selected map without allocating pixel surfaces.
 - `vector_render_services`: Vector functions that the filter needs (boundary calculation), passed with each request.
 
 ## The draw pipeline
@@ -194,11 +195,19 @@ and inputs from other grids are adapted by `adapt_filter_surface()`.
   Byte-only consumers lose out-of-range values.  Map reads and normal data have their own channel rules.
   Resample colour with alpha-weighted taps and restore straight alpha on output.  Use `write_hdr_pixel()` to
   sanitise non-finite values, bound alpha and clear invisible RGB.  Include the format and precision in cache keys.
-- `resolve_final_output()` accepts either colour format.  Scene composition still uses bytes.  Without ToneMapFX,
-  the display conversion clips linear RGB and encodes it to sRGB.  A numerical final step is allowed only
-  off-scene with `AnyFormat` (`Evaluate`, `ExtractPaths`).
+- `resolve_final_output()` clips and encodes linear RGB for ordinary bitmap composition.  A scene request with
+  `HDROutput` keeps the float result pinned.  HDR layers accumulate premultiplied colour and return straight
+  linear RGBA.  The stride of `hdr_target` counts floats, while `filter_surface_view` counts bytes.
+  Use `AnyFormat` for numerical final steps off-scene (`Evaluate`, `ExtractPaths`).
+- For an external SVG, ImageFX sets the requested map before testing `SVF::HDR`.  A float source has no bitmap.
+  Check `has_source()` and use the source dimensions for crop validation.  The source allocation has its own
+  `MAX_FILTER_SURFACE_BYTES` cap and remains outside the parent draw's `PeakLiveBytes`.  Keep it independent of
+  parent precision so later changes to the graph can recover the original radiance.
+- In `FOM::IMAGE` an HDR source advertises `SupportsHDR`.  A byte source stays RGBA8 even under HDR precision.
+  `render_hdr_to_filter()` filters linear colour with premultiplied weights and clamps taps to the ViewBox.
+  `FOM::HEIGHT` reads the selected linear channel directly from float sources.
 - Use `Evaluate` before ToneMapFX to measure unclipped linear radiance.  Allocate four floats per colour pixel.
-  MathFX can request `FOM::HDR` explicitly.  ToneMapFX defaults to `FOM::IMAGE` even in HDR filters.  Its
+  ImageFX and MathFX can request `FOM::HDR` explicitly.  ToneMapFX defaults to `FOM::IMAGE` even in HDR filters.  Its
   `FOM::HDR` output keeps mapped values in [0, 1] as linear floats.
 - Normal maps are RGBA8 with signed components (`encode_normal_channel()`, centre 128).  They are flagged through
   `normal_map_result()` in `filter.cpp`.
@@ -412,7 +421,9 @@ Run `test_filter_hdr_benchmark.tiri` through Flute with `--log-trace` for indivi
 `peak_live_bytes`.  The SDR and HDR trace cases construct fresh graphs at 512×512 and 1024×768.  The 2560×1440
 case exercises automatic lighting tiling with an HDR environment.  Check the trace for the tile dimensions
 and compare peak live storage with `MAX_FILTER_SURFACE_BYTES`.  CTest includes this file when
-`KOTUKU_LIGHTING_MEMORY_TESTS=ON`.  The visual fixtures are `HDRToneMap` and `HDRBloomLighting`.
+`KOTUKU_LIGHTING_MEMORY_TESTS=ON`.  Use `test=HDRPanoramaTrace` for 1024×512 and 2048×1024
+external SVG reflections.  Compare the source byte count with the parent filter trace separately.  The visual
+fixtures are `HDRToneMap`, `HDRBloomLighting` and `HDRPanoramaLighting`.
 
 ### Programmatic and native tests
 

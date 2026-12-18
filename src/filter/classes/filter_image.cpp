@@ -6,10 +6,10 @@ that is distributed with this package.  Please refer to it for further informati
 **********************************************************************************************************************
 
 -CLASS-
-ImageFX: Renders a bitmap image in the effect pipeline.
+ImageFX: Renders a bitmap or SVG image in the effect pipeline.
 
 The ImageFX class will render a source image into a given rectangle within the current user coordinate system.  The
-client has the option of providing a pre-allocated @Bitmap or the path to a @Image file as the source.
+client has the option of providing a pre-allocated @Bitmap or the path to an image file as the source.
 
 A pre-allocated bitmap is assigned to the #Bitmap field, or it can be created as a child of the uninitialised ImageFX.
 The bitmap must be initialised before it is assigned, or before the ImageFX is initialised in the case of a child.
@@ -32,15 +32,22 @@ that neighbouring pixels do not bleed into the result.
 Setting #OutputMode to `HEIGHT` produces a floating-point map for effects such as @TileFX and @LightingFX.
 A `BMF::GREYSCALE` bitmap supplies its full 16-bit samples, including when loaded from a 16-bit greyscale PNG.
 For other formats, #HeightChannel selects the stored channel to read, with red as the default.  Heights are
-normalised to the range 0 to 1 and resampled without colour-space conversion.
+normalised to the range 0 to 1 for bitmap sources.  HDR SVG sources supply linear samples directly, including
+values above 1.  Luminance uses the Rec. 709 coefficients.
 
 An SVG document loaded from #Path is rendered at its native size by the @SVG class.  The path may carry document
 parameters as a query string, for example `weave.svg?seamless=1&colour=%23315e56`.  Set #SurfaceMap to use one of the
 document's surface maps, such as its unlit albedo or height field, in place of its final image.  This allows a
 procedural material to be lit by the filter that uses it.
 
+When the selected SVG output contains HDR colour, ImageFX retains straight linear floating-point samples.
+An HDR @VectorFilter receives the full range.  An SDR filter receives clamped sRGB unless #OutputMode is
+`HDR`, which preserves the full range for an individual input such as a @LightingFX.MatcapEffect environment.
+The HDR source may occupy up to 256 MiB at 16 bytes per pixel.  An SVG that ends in an ordinary tone map
+uses the same bitmap storage as other SDR images.
+
 While the SVG parser builds a filter, ImageFX objects requesting the same static SVG path and query can share
-the parsed document and its intermediate filter results.  Each selected map has a separate bitmap, crop and
+the parsed document and its intermediate filter results.  Each selected map has separate pixels, crop and
 sampling settings.  The parser releases the document after its last use.  Animated documents and filters with
 feedback are loaded afresh, as are subsequent #Reload() calls and changes to #Path or #SurfaceMap.
 
@@ -50,6 +57,13 @@ Technically the ImageFX object is represented by a new viewport, the bounds of w
 -END-
 
 *********************************************************************************************************************/
+
+struct hdr_image_buffer {
+   std::unique_ptr<float[]> Pixels;
+   int Width = 0, Height = 0;
+
+   const float * pixel(int X, int Y) const { return Pixels.get() + (Y * Width + X) * 4; }
+};
 
 class extImageFX : public extFilterEffect {
    public:
@@ -63,7 +77,8 @@ class extImageFX : public extFilterEffect {
    FOM OutputMode = FOM::IMAGE;
    MCH HeightChannel = MCH::RED;
    VFM SurfaceMap = VFM::FINAL;
-   OBJECTPTR Source = nullptr;  // Owns the loaded file: an Image, or the Bitmap that an SVG was rendered to.
+   hdr_image_buffer HDR;
+   OBJECTPTR Source = nullptr;  // Owns an Image or an SDR SVG bitmap.
    std::string SourcePath;      // Path of the loaded file, as supplied by the client.
    bool BitmapPinned = false;  // True for a pinned child or external bitmap.
    view_box ViewBox { 0, 0, 0, 0 }; // Optional crop in bitmap pixels; zero size selects the whole bitmap.
@@ -73,17 +88,23 @@ class extImageFX : public extFilterEffect {
       SourceType = VSF::PREVIOUS;
    }
 
+   bool has_hdr_source() const { return HDR.Pixels != nullptr; }
+   bool has_source() const { return Bitmap or has_hdr_source(); }
+   int source_width() const { return Bitmap ? Bitmap->Width : HDR.Width; }
+   int source_height() const { return Bitmap ? Bitmap->Height : HDR.Height; }
+
    ~extImageFX() {
       if (BitmapPinned) { Bitmap->unpin(true); BitmapPinned = false; }
       if (Source) FreeResource(Source);
    }
 };
 
-// A loaded file and the bitmap that it supplies.  The bitmap is Source itself, or belongs to it.
+// Keep the replacement separate until it passes validation.  Only bitmap sources have an owning object.
 
 struct image_file {
    OBJECTPTR Source = nullptr;
    objBitmap *Bitmap = nullptr;
+   hdr_image_buffer HDR;
 };
 
 static constexpr int MAX_SVG_SOURCE_SIZE = 16384; // Limits the native size of a rendered SVG document, in pixels.
@@ -129,7 +150,7 @@ static ERR open_filter_svg(std::string_view Path, filter_image_source &Source, e
 }
 
 //********************************************************************************************************************
-// A source can supply several maps, but each consumer owns its rendered bitmap.
+// A source can supply several maps, but each consumer owns its rendered pixels.
 
 static ERR render_filter_svg(const filter_image_source &Source, VFM Map, image_file &File)
 {
@@ -140,6 +161,25 @@ static ERR render_filter_svg(const filter_image_source &Source, VFM Map, image_f
    auto svg = Source.Document;
    if (auto error = svg->setOutputMode(mode); error != ERR::Okay) return error;
 
+   // Only the host exports normals in the application convention.
+   auto &internal = ((extVectorScene *)svg->Scene)->InternalNormalMap;
+   const auto previous = std::exchange(internal, Map IS VFM::NORMAL);
+   auto restore = kt::Defer([&] { internal = previous; });
+
+   if (defined(svg->Flags, SVF::HDR)) {
+      const size_t count = size_t(Source.Width) * Source.Height * 4;
+      if (count > MAX_FILTER_SURFACE_BYTES / sizeof(float)) return log.warning(ERR::OutOfRange);
+
+      std::unique_ptr<float[]> pixels(new (std::nothrow) float[count]);
+      if (not pixels) return log.warning(ERR::AllocMemory);
+      hdr_target target { pixels.get(), Source.Width, Source.Height, Source.Width * 4, 0, 0,
+         { 0, 0, Source.Width, Source.Height } };
+      if (auto error = render_document_hdr(svg, target); error != ERR::Okay) return log.warning(error);
+      File.HDR = { std::move(pixels), Source.Width, Source.Height };
+      log.detail("ImageFX rendered SVG #%d map=%d HDR bytes=%zu.", svg->UID, int(Map), count * sizeof(float));
+      return ERR::Okay;
+   }
+
    auto bitmap = objBitmap::create::local(fl::Width(Source.Width), fl::Height(Source.Height), fl::BitsPerPixel(32),
       fl::Flags(BMF::ALPHA_CHANNEL));
    if (not bitmap) return log.warning(ERR::CreateObject);
@@ -147,12 +187,7 @@ static ERR render_filter_svg(const filter_image_source &Source, VFM Map, image_f
    // BMF::CLEAR uses an opaque background.  Leave unpainted SVG pixels transparent.
    gfx::DrawRectangle(bitmap, 0, 0, Source.Width, Source.Height, 0, BAF::FILL);
 
-   // Only the host exports normals in the application convention.
-   auto &internal = ((extVectorScene *)svg->Scene)->InternalNormalMap;
-   const auto previous = std::exchange(internal, Map IS VFM::NORMAL);
-   auto error = svg->render(bitmap, 0, 0, Source.Width, Source.Height);
-   internal = previous;
-   if (error != ERR::Okay) {
+   if (auto error = svg->render(bitmap, 0, 0, Source.Width, Source.Height); error != ERR::Okay) {
       FreeResource(bitmap);
       return log.warning(error);
    }
@@ -206,17 +241,17 @@ static ERR load_filter_image(extVectorFilter *Filter, std::string_view Path, FOM
 }
 
 //********************************************************************************************************************
-// Converts a view box to whole pixels within Bitmap.  An unset rectangle selects the entire bitmap.
+// Converts a view box to whole pixels within the source.  An unset rectangle selects the entire image.
 
-static ERR image_crop(const view_box &Rect, const objBitmap &Bitmap, TClipRectangle<int> &Crop)
+static ERR image_crop(const view_box &Rect, int Width, int Height, TClipRectangle<int> &Crop)
 {
    if (not has_view_box(Rect)) {
-      Crop = TClipRectangle<int>(0, 0, Bitmap.Width, Bitmap.Height);
+      Crop = TClipRectangle<int>(0, 0, Width, Height);
       return ERR::Okay;
    }
 
    const double right = Rect[VB_X] + Rect[VB_WIDTH], bottom = Rect[VB_Y] + Rect[VB_HEIGHT];
-   if ((Rect[VB_X] < 0) or (Rect[VB_Y] < 0) or (right > Bitmap.Width) or (bottom > Bitmap.Height)) {
+   if ((Rect[VB_X] < 0) or (Rect[VB_Y] < 0) or (right > Width) or (bottom > Height)) {
       return ERR::OutOfRange;
    }
 
@@ -239,19 +274,25 @@ static ERR check_image_bitmap(extImageFX *Self, objBitmap *Bitmap, FOM Mode)
    }
 
    TClipRectangle<int> crop;
-   return image_crop(Self->ViewBox, *Bitmap, crop);
+   return image_crop(Self->ViewBox, Bitmap->Width, Bitmap->Height, crop);
 }
 
 //********************************************************************************************************************
-// A loaded file owns its bitmap.  Pin a client bitmap until it is replaced.  Two null pointers clear the image.
+// A loaded file owns its bitmap.  Pin a client bitmap until it is replaced.  An empty file clears the image.
 
-static void replace_image_source(extImageFX *Self, OBJECTPTR Source, objBitmap *Bitmap)
+static void replace_image_source(extImageFX *Self, image_file File)
 {
-   const bool pin = Bitmap and not Source;
-   if (pin) Bitmap->pin();
-   auto old_bitmap = std::exchange(Self->Bitmap, Bitmap);
+   const bool pin = File.Bitmap and not File.Source;
+   if (pin) File.Bitmap->pin();
+   auto old_bitmap = std::exchange(Self->Bitmap, File.Bitmap);
    auto old_pinned = std::exchange(Self->BitmapPinned, pin);
-   auto old_source = std::exchange(Self->Source, Source);
+   auto old_source = std::exchange(Self->Source, File.Source);
+
+   const bool was_hdr = Self->has_hdr_source();
+   Self->HDR = std::move(File.HDR);
+   if (Self->Filter and (Self->OutputMode IS FOM::IMAGE) and (was_hdr != Self->has_hdr_source())) {
+      Self->Filter->GraphRevision++;
+   }
 
    effect_modified(Self);
    if (old_pinned) old_bitmap->unpin(true);
@@ -268,12 +309,18 @@ static ERR replace_image_file(extImageFX *Self, std::string_view Path, FOM Mode,
    auto filter = Self->initialised() ? nullptr : Self->Filter;
    if (auto error = load_filter_image(filter, path, Mode, Map, file); error != ERR::Okay) return error;
 
-   if (auto error = check_image_bitmap(Self, file.Bitmap, Mode); error != ERR::Okay) {
+   if (file.HDR.Pixels) {
+      TClipRectangle<int> crop;
+      if (auto error = image_crop(Self->ViewBox, file.HDR.Width, file.HDR.Height, crop); error != ERR::Okay) {
+         return error;
+      }
+   }
+   else if (auto error = check_image_bitmap(Self, file.Bitmap, Mode); error != ERR::Okay) {
       FreeResource(file.Source);
       return error;
    }
 
-   replace_image_source(Self, file.Source, file.Bitmap);
+   replace_image_source(Self, std::move(file));
    Self->SourcePath = std::move(path);
    return ERR::Okay;
 }
@@ -305,7 +352,16 @@ static double image_height_sample(objBitmap &Bitmap, MCH Channel, int X, int Y)
 
 static ERR draw_image_height(extImageFX *Self, const TClipRectangle<int> &Crop)
 {
-   return render_scalar_to_filter(Self, Crop.width(), Crop.height(), Self->AspectRatio, Self->ResampleMethod, 1.0,
+   if (Self->has_hdr_source()) {
+      filter_map_view map;
+      map.Contract.XChannel = map_channel(Self->HeightChannel);
+      return render_scalar_to_filter(Self, Crop.width(), Crop.height(), Self->AspectRatio, Self->ResampleMethod,
+         false, [&](int X, int Y) {
+            return double(map.hdr_sample(Self->HDR.pixel(Crop.left + X, Crop.top + Y))[0]);
+         });
+   }
+
+   return render_scalar_to_filter(Self, Crop.width(), Crop.height(), Self->AspectRatio, Self->ResampleMethod, true,
       [&](int X, int Y) {
          return image_height_sample(*Self->Bitmap, Self->HeightChannel, Crop.left + X, Crop.top + Y);
       });
@@ -313,24 +369,37 @@ static ERR draw_image_height(extImageFX *Self, const TClipRectangle<int> &Crop)
 
 /*********************************************************************************************************************
 -ACTION-
-Draw: Render the effect to the target bitmap.
+Draw: Render the effect to the target surface.
 -END-
 *********************************************************************************************************************/
 
 static ERR IMAGEFX_Draw(extImageFX *Self, struct acDraw *Args)
 {
-   if (not active_filter_step(Self)) return ERR::InvalidState;
-   if (not Self->Bitmap) return ERR::Okay; // A missing source produces transparent pixels.
+   const auto step = active_filter_step(Self);
+   if (not step) return ERR::InvalidState;
+   if (not Self->has_source()) return ERR::Okay; // A missing source produces transparent pixels.
 
-   ScopedObjectAccess access(Self->Bitmap);
-   if (not access.granted()) return access.error;
+   std::optional<ScopedObjectAccess> access;
+   if (Self->Bitmap and (not access.emplace(Self->Bitmap).granted())) return access->error;
 
    // The bitmap can be resized after the crop was validated, so the crop is checked on every draw.
 
    TClipRectangle<int> crop;
-   if (auto error = image_crop(Self->ViewBox, *Self->Bitmap, crop); error != ERR::Okay) return error;
+   const int width = Self->source_width(), height = Self->source_height();
+   if (auto error = image_crop(Self->ViewBox, width, height, crop); error != ERR::Okay) return error;
 
    if (Self->OutputMode IS FOM::HEIGHT) return draw_image_height(Self, crop);
+   if (Self->has_hdr_source() or (step->Format IS filter_surface_format::RGBA_F32)) {
+      filter_surface_view source;
+      if (Self->Bitmap) source = filter_view(*Self->Filter->Render, Self->Bitmap);
+      else {
+         source = { .Data = (const uint8_t *)Self->HDR.Pixels.get(), .Width = width, .Height = height,
+            .Stride = width * 16, .Encoding = CS::LINEAR_RGB, .Format = filter_surface_format::RGBA_F32 };
+      }
+      source.Valid = crop;
+      return render_hdr_to_filter(Self, source, Self->AspectRatio, Self->ResampleMethod);
+   }
+
    const bool cropped = has_view_box(Self->ViewBox);
    return render_to_filter(Self, Self->Bitmap, Self->AspectRatio, Self->ResampleMethod, cropped ? &crop : nullptr);
 }
@@ -341,7 +410,7 @@ static ERR IMAGEFX_Draw(extImageFX *Self, struct acDraw *Args)
 
 static ERR IMAGEFX_Init(extImageFX *Self)
 {
-   if (not Self->Bitmap) return ERR::Okay;
+   if (not Self->Bitmap) return ERR::Okay; // Float sources are validated when the file is loaded.
 
    if (auto error = check_image_bitmap(Self, Self->Bitmap, Self->OutputMode); error != ERR::Okay) {
       if (Self->BitmapPinned) { Self->Bitmap->unpin(); Self->BitmapPinned = false; }
@@ -362,7 +431,7 @@ static ERR IMAGEFX_NewChild(extImageFX *Self, struct acNewChild *Args)
       if (Args->Object->defined(NF::LOCAL)) return ERR::Okay;
       if (Self->SurfaceMap != VFM::FINAL) return ERR::UnsupportedOwner;
 
-      if ((Self->initialised()) or (Self->Bitmap)) log.warning(ERR::AlreadyDefined);
+      if (Self->initialised() or Self->has_source()) log.warning(ERR::AlreadyDefined);
       else {
          Self->Bitmap = (objBitmap *)Args->Object;
          Self->Bitmap->pin();
@@ -397,7 +466,8 @@ static ERR IMAGEFX_SET_AspectRatio(extImageFX *Self, ARF Value)
 Bitmap: The @Bitmap being used as the image source.
 
 Reading the Bitmap field returns the @Bitmap that is being used as the image source.  If an image has been loaded
-from #Path, the Bitmap refers to the content of that image.
+from #Path, the Bitmap refers to the content of that image.  An HDR SVG source returns `NULL` because ImageFX
+keeps only its floating-point pixels.
 
 Writing to the Bitmap field replaces the current source with a client-supplied @Bitmap.  The field can be set before
 or after initialisation, and buffered viewports that use the filter are redrawn on their next draw.  Any image
@@ -417,7 +487,7 @@ static ERR IMAGEFX_SET_Bitmap(extImageFX *Self, objBitmap *Value)
    if (Self->SurfaceMap != VFM::FINAL) return ERR::NoSupport;
    if (auto error = check_image_bitmap(Self, Value, Self->OutputMode); error != ERR::Okay) return error;
 
-   replace_image_source(Self, nullptr, Value);
+   replace_image_source(Self, { nullptr, Value });
    Self->SourcePath.clear();
    Self->ImageHref.reset();
    return ERR::Okay;
@@ -454,8 +524,8 @@ static ERR IMAGEFX_GET_ImageHref(extImageFX *Self, std::string_view &Value)
 
 static ERR IMAGEFX_SET_ImageHref(extImageFX *Self, const std::string_view &Value)
 {
-   if (Value.empty() and Self->Bitmap) {
-      replace_image_source(Self, nullptr, nullptr);
+   if (Value.empty() and Self->has_source()) {
+      replace_image_source(Self, {});
       Self->SourcePath.clear();
    }
    Self->ImageHref = Value;
@@ -465,25 +535,26 @@ static ERR IMAGEFX_SET_ImageHref(extImageFX *Self, const std::string_view &Value
 /*********************************************************************************************************************
 
 -FIELD-
-OutputMode: Selects image or floating-point height output.
+OutputMode: Selects image, HDR colour or height output.
 Lookup: FOM
 
-The default `IMAGE` mode renders the source as colour.  The `HEIGHT` mode produces a floating-point map from the
-channel selected by #HeightChannel, for consumption by effects such as @LightingFX.  The mode can only be set before
-initialisation.  If an image has already been loaded from #Path, it is loaded again in the format that the new mode
-requires.
+Set this field before initialisation.  The default `IMAGE` mode follows the filter precision for HDR SVG sources.
+`HDR` always produces linear floating-point colour, decoding bitmap samples as needed.  It requires scene
+compliance `NONE`.  `HEIGHT` reads the channel selected by #HeightChannel.
 
 *********************************************************************************************************************/
 
 static ERR IMAGEFX_SET_OutputMode(extImageFX *Self, FOM Value)
 {
-   if ((Value != FOM::IMAGE) and (Value != FOM::HEIGHT)) return ERR::InvalidValue;
+   if ((Value != FOM::IMAGE) and (Value != FOM::HEIGHT) and (Value != FOM::HDR)) return ERR::InvalidValue;
    if (Self->initialised()) return ERR::Immutable;
    if (Value IS Self->OutputMode) return ERR::Okay;
 
-   // Path and OutputMode may be supplied in either order during construction.
+   // Only raster files need a different decode for height samples.  Reuse a rendered SVG in every mode.
 
-   if (Self->Source) {
+   const std::string_view path = Self->SourcePath;
+   const bool change_decode = (Value IS FOM::HEIGHT) != (Self->OutputMode IS FOM::HEIGHT);
+   if (change_decode and (not path.empty()) and (not filter_svg_file(path.substr(0, filter_file_length(path))))) {
       if (auto error = replace_image_file(Self, Self->SourcePath, Value, Self->SurfaceMap); error != ERR::Okay) {
          return error;
       }
@@ -512,7 +583,7 @@ the document folder.
 
 static ERR IMAGEFX_GET_Path(extImageFX *Self, std::string_view &Value)
 {
-   Value = Self->Source ? std::string_view(Self->SourcePath) : std::string_view{};
+   Value = Self->SourcePath;
    return ERR::Okay;
 }
 
@@ -557,7 +628,7 @@ static ERR IMAGEFX_SET_SurfaceMap(extImageFX *Self, VFM Value)
    if ((Value != VFM::FINAL) and (std::ranges::find(maps, Value) IS maps.end())) return ERR::InvalidValue;
    if (Value IS Self->SurfaceMap) return ERR::Okay;
 
-   if (Self->Source) {
+   if (not Self->SourcePath.empty()) {
       if (auto error = replace_image_file(Self, Self->SourcePath, Self->OutputMode, Value); error != ERR::Okay) {
          return error;
       }
@@ -592,7 +663,7 @@ OutOfRange: The #ViewBox does not fit inside the reloaded image.
 
 static ERR IMAGEFX_Reload(extImageFX *Self, APTR Void)
 {
-   if (not Self->Source) return ERR::FieldNotSet;
+   if (Self->SourcePath.empty()) return ERR::FieldNotSet;
    return replace_image_file(Self, Self->SourcePath, Self->OutputMode, Self->SurfaceMap);
 }
 
@@ -655,9 +726,10 @@ static ERR IMAGEFX_SET_ViewBox(extImageFX *Self, std::span<const double> &Array)
          if (std::trunc(value) != value) return ERR::OutOfRange;
       }
 
-      if (Self->Bitmap) {
+      if (Self->has_source()) {
          TClipRectangle<int> crop;
-         if (auto error = image_crop(rect, *Self->Bitmap, crop); error != ERR::Okay) return error;
+         auto error = image_crop(rect, Self->source_width(), Self->source_height(), crop);
+         if (error != ERR::Okay) return error;
       }
    }
 
@@ -714,10 +786,11 @@ ERR image_xml(const extFilterEffect &Base, filter_xml_element &Element)
    else write_filter_xml_resampling(Element, Effect.ResampleMethod);
 
    if (Effect.OutputMode IS FOM::HEIGHT) Element.attribute("xvg:outputMode", "height");
+   else if (Effect.OutputMode IS FOM::HDR) Element.attribute("xvg:outputMode", "hdr");
    write_filter_xml_channel(Element, "xvg:heightChannel", Effect.HeightChannel);
    if (Effect.SurfaceMap != VFM::FINAL) {
       std::string map = filter_xml_map_name(Effect.SurfaceMap);
-      if (not Effect.Bitmap) map += " none";
+      if (not Effect.has_source()) map += " none";
       Element.attribute("xvg:map", map);
    }
    return ERR::Okay;
@@ -763,9 +836,13 @@ ERR init_imagefx(OBJECTPTR &Class)
 
 filter_operation describe_imagefx(const extFilterEffect *Effect)
 {
+   using enum filter_surface_format;
+   const auto self = (const extImageFX *)Effect;
+   const bool hdr = self->OutputMode IS FOM::HDR;
    return {
       .Inputs = filter_inputs::GENERATOR,
-      .Format = ((const extImageFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+      .Format = hdr ? RGBA_F32 : (self->OutputMode IS FOM::HEIGHT ? SCALAR_F32 : RGBA8),
+      .SupportsHDR = (self->OutputMode IS FOM::IMAGE) and self->has_hdr_source(),
+      .ExplicitColourFormat = hdr
    };
 }

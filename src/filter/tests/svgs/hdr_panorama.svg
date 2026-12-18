@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
+  <title>Twilight studio with a tenfold key light</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#18204b"/>
+      <stop offset=".46" stop-color="#85b9eb"/>
+      <stop offset=".5" stop-color="#ffc49a"/>
+      <stop offset=".5" stop-color="#493744"/>
+      <stop offset="1" stop-color="#101421"/>
+    </linearGradient>
+    <filter id="key" x="0" y="0" width="100%" height="100%" xvg:precision="hdr">
+      <feFlood flood-color="rgb(1000% 600% 250%)"/>
+    </filter>
+    <filter id="rim" x="0" y="0" width="100%" height="100%" xvg:precision="hdr">
+      <feFlood flood-color="rgb(150% 400% 800%)"/>
+    </filter>
+  </defs>
+  <rect width="1024" height="512" fill="url(#sky)"/>
+  <path fill="#192033" d="M0 190h94v48h34v-22h42v40H0zM820 256v-58h40v31h28v-39h136v66z"/>
+  <rect x="420" y="156" width="152" height="132" fill="#282330"/>
+  <rect x="430" y="166" width="64" height="112" filter="url(#key)"/>
+  <rect x="498" y="166" width="64" height="112" filter="url(#key)"/>
+  <rect x="726" y="130" width="46" height="168" filter="url(#rim)"/>
+</svg>

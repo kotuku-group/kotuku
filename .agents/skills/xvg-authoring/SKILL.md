@@ -259,7 +259,8 @@ compliance `NONE` (see [Document Setup](#document-setup)); strict SVG 1 and SVG 
 ### Keeping highlights through the filter
 
 - Each supporting colour operation works in straight linear RGB with bounded alpha.  RGB may be negative or exceed
-  one.  Ordinary SVG source graphics still enter the graph as byte images.
+  one.  An HDR filter can capture child HDR filters through `SourceGraphic`.  Ordinary vector paints still
+  rasterise as bytes before conversion to linear colour.
 - A byte-only effect clips these values and quantises the result.  Keep such effects before lighting or after tone
   mapping when highlight detail matters.
 - Use `xvg:feLighting` for combined lighting.  Its first input supplies height and its optional `in2` supplies
@@ -288,6 +289,27 @@ the albedo, and the enlarged filter region leaves space for the blur.
   <xvg:feToneMap in="sum" operator="aces" exposure="-1"/>
 </filter>
 ```
+
+### Loading an HDR SVG environment
+
+Give the light sources in the panorama small HDR filters.  For example, a flood with
+`flood-color="rgb(1000% 600% 250%)"` in an HDR filter emits linear RGB (10, 6, 2.5).  Leave that output
+untoned.  An external `feImage` in an HDR filter preserves the active SVG output, including an HDR diffuse
+map selected with `xvg:map`.  A final byte tone map in the source removes the peaks before import.
+
+To keep just the environment in floating point inside an SDR filter, request `xvg:outputMode="hdr"` on the
+external image.  The following pair uses an earlier `height` result and a panorama beside the host SVG.
+
+```xml
+<feImage href="hdr_panorama.svg" preserveAspectRatio="none" xvg:outputMode="hdr" result="env"/>
+<xvg:feLighting in="height" in2="SourceGraphic" matcap="#env" matcapProjection="equirectangular"/>
+```
+
+Use HDR precision on the parent filter too when lighting must retain values above one for bloom.  Tone map
+after adding the halo.  A standalone bitmap render clips untoned highlights.  An SDR image promoted to HDR
+supplies decoded linear colour within its original range.  This mode applies to external files.  Fragment
+references such as `href="#shape"` use SourceFX.  The source size limit for HDR SVGs is 256 MiB at 16 bytes
+per pixel.  See `src/filter/tests/svgs/hdr_panorama_lighting.svg` for a comparison.
 
 ### Choosing a display curve
 

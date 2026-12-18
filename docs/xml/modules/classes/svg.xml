@@ -285,10 +285,11 @@
     <field>
       <name>Flags</name>
       <comment>SVG processing options and document status.</comment>
-      <access read="R" write="S">Read/Set</access>
+      <access read="G" write="S">Get/Set</access>
       <type lookup="SVF">SVF</type>
       <description>
-<p><code>STATIC</code> is a read-only status bit, set when the document has no animations or feedback filters so that every render produces the same image.  It is re-evaluated whenever the document is parsed or a symbol is instantiated.  Clients such as <class name="ImageFX">ImageFX</class> use it to decide whether a document can be cached and rendered more than once, e.g. to extract several surface maps.  Writing <fl>Flags</fl> preserves the current state of this bit.</p>
+<p><code>STATIC</code> is a read-only status bit, set when the document has no animations or feedback filters so that every render produces the same image.  It is re-evaluated whenever the document is parsed or a symbol is instantiated.  Clients such as <class name="ImageFX">ImageFX</class> use it to decide whether a document can be cached and rendered more than once, e.g. to extract several surface maps.</p>
+<p>Reading <fl>Flags</fl> refreshes <code>HDR</code> from the visible filter outputs for the current <fl>OutputMode</fl>.  For nested filters, the outer filter determines the output precision.  A filter that tone maps its final image to 8-bit colour can still supply an HDR diffuse map.  Writing <fl>Flags</fl> preserves both status bits.</p>
 <types lookup="SVF"/>
       </description>
     </field>
@@ -451,7 +452,8 @@
       <const name="ALPHA">Generate an alpha channel in the rendered image.</const>
       <const name="AUTOSCALE">In auto-resize mode, vector dimensions are scaled to the width and height of the vector page.  The <class name="VectorScene" field="PageWidth">VectorScene.PageWidth</class> and <class name="VectorScene" field="PageHeight">VectorScene.PageHeight</class> must be set for this.</const>
       <const name="ENFORCE_TRACKING">Enforce tracking of definition objects when a Target is used.</const>
-      <const name="STATIC">Read-only.  Indicates that the document has no animations or feedback filters, so every render of it produces the same image.  Updated whenever the document is parsed or a symbol is instantiated.</const>
+      <const name="HDR">Read-only.  An active filter outputs linear floating-point RGBA for the selected image.</const>
+      <const name="STATIC">Read-only.  The document has no animations or feedback filters, so repeated renders match.</const>
     </constants>
 
     <constants lookup="SVGM" comment="Images available from an SVG document.">

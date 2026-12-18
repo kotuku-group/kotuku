@@ -658,7 +658,10 @@ static bool can_render_filter_locally(filter_render_context &Render, const TClip
 
       size_t bytes;
       int stride;
-      if (filter_surface_size(int(clip.width()), int(clip.height()), 4, bytes, stride) != ERR::Okay) return false;
+      const auto pixel_bytes = filter_pixel_bytes(plan.SourceCapture.Format);
+      if (filter_surface_size(int(clip.width()), int(clip.height()), pixel_bytes, bytes, stride) != ERR::Okay) {
+         return false;
+      }
       if (bytes > MAX_FILTER_SURFACE_BYTES - total) return false;
       total += bytes;
 
@@ -669,10 +672,11 @@ static bool can_render_filter_locally(filter_render_context &Render, const TClip
    }
 
    const bool hdr = plan.Final->Format IS filter_surface_format::RGBA_F32;
-   if ((plan.Final->Scale != 1.0) or hdr) {
-      // A scaled HDR result needs a linear base-grid surface as well as the bitmap used for composition.
-      const bool scaled_hdr = hdr and (plan.Final->Scale != 1.0);
-      const size_t pixel_bytes = 4 + (scaled_hdr ? filter_pixel_bytes(plan.Final->Format) : 0);
+   const bool display = hdr and (not Render.HDROutput);
+   if ((plan.Final->Scale != 1.0) or display) {
+      // Only a bitmap destination needs a display copy in addition to the resampled float result.
+      const size_t pixel_bytes = (display ? 4 : 0) +
+         ((plan.Final->Scale != 1.0) ? filter_pixel_bytes(plan.Final->Format) : 0);
       size_t bytes;
       int stride;
       if (filter_surface_size(int(Region.width()), int(Region.height()), pixel_bytes, bytes, stride) != ERR::Okay) {

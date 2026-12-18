@@ -122,6 +122,26 @@ VFM available_filter_maps(extVectorFilter *Filter)
 }
 
 //********************************************************************************************************************
+// Only FINAL and DIFFUSE can export floating-point colour.  Skip planning ordinary SDR filters, but honour
+// explicit colour formats even at SDR precision.  The plan resolves inherited formats without drawing any pixels.
+
+bool filter_has_hdr_output(extVectorFilter *Filter)
+{
+   if (Filter->Effects.empty() or (Filter->Scene and (Filter->Scene->Compliance != VSC::NONE))) return false;
+   if ((Filter->OutputMode != VFM::FINAL) and (Filter->OutputMode != VFM::DIFFUSE)) return false;
+
+   if (Filter->Precision IS VFP::SDR) {
+      extFilterEffect *lighting;
+      auto source = Filter->OutputMode IS VFM::FINAL ? Filter->Effects.back() :
+         (extFilterEffect *)resolve_filter_maps(Filter, lighting)[VFM::DIFFUSE].Effect;
+      if ((not source) or (not describe_filter_operation(source).ExplicitColourFormat)) return false;
+   }
+
+   filter_plan plan;
+   return (prepare_filter_plan(Filter, plan) IS ERR::Okay) and (plan.Final->Format IS filter_surface_format::RGBA_F32);
+}
+
+//********************************************************************************************************************
 // Visit the same active bindings for dependency discovery and validation.  In particular, a numerical
 // producer can disable colour-only parameter maps on an effect that inherits its input format.
 
@@ -351,6 +371,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
    Plan.MapMode = Filter->OutputMode;
    const bool exporting = Plan.MapMode != VFM::FINAL;
    const bool scene = Filter->Render and Filter->Render->ClientVector;
+   if (scene and (Filter->Precision IS VFP::HDR)) Plan.SourceCapture.Format = filter_surface_format::RGBA_F32;
    size_t map_index = 0;
    size_t limit = effects.size();
    filter_map_bindings maps;

@@ -53,3 +53,38 @@ end
 @Test function HDRBloomTiles()
    renderBloom(2560, 1440, true)
 end
+
+local glPanorama
+
+@BeforeAll function setup(State)
+   glPanorama = State.folder .. 'svgs/hdr_panorama.svg'
+end
+
+@Test function HDRPanoramaTrace()
+   local source = io.readAll(glPanorama)
+   local path = f'temp:hdr_panorama_{processing.task().id}.svg'
+   defer mSys.DeleteFile(path) end
+   for width in values(array<int> { 1024, 2048 }) do
+      local height = width / 2
+      local size = f'width="{width}" height="{height}" viewBox'
+      io.writeAll(path, source.replace('width="1024" height="512" viewBox', size))
+      local scene <close> = obj<VectorScene> { pageWidth=width, pageHeight=height, compliance=VSC_NONE }
+      local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+         x=0, y=0, width=width, height=height, colourSpace=VCS_LINEAR_RGB, precision=VFP_HDR })
+      local start = mSys.PreciseTime()
+      local env = filter.new('ImageFX', { path=path })
+      local loaded = mSys.PreciseTime()
+      assert(not env.bitmap, 'Retain the native float panorama')
+      local flat = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_SCALAR, valueA={1}, valueB={0} })
+      filter.new('LightingFX', { type=LT_COMBINED, input=flat, matcapEffect=env,
+         matcapProjection=MTP_EQUIRECTANGULAR, constant=0, specularConstant=0, features=0, reflectivity=1 })
+      local count = width * height * 4
+      local samples = array<float, count>
+      local ready = mSys.PreciseTime()
+      check filter.mtEvaluate(width, height, nil, samples)
+      local drawn = mSys.PreciseTime()
+      local peak = samples[4 * ((height / 2) * width + width / 2)]
+      assert(math.abs(peak - 10) < 0.001, f'Expected the tenfold key light, got {peak}')
+      print(f'Panorama {width}x{height} load_us={loaded-start} reflect_us={drawn-ready} peak={peak}')
+   end
+end

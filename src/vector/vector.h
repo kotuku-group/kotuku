@@ -736,6 +736,10 @@ struct filter_render_result {
    int ScalarStride = 0;              // Floats per row
    TClipRectangle<int> ScalarValid = { 0 };
    std::vector<std::pair<int, int>> ScalarRows; // Half-open spans for rotated or skewed subregions
+   const float *HDRData = nullptr; // Straight linear RGBA, pinned until finish_composition()
+   int HDRStride = 0;              // Floats per row
+   TClipRectangle<int> HDRValid = { 0 };
+   std::vector<std::pair<int, int>> HDRRows;
    objBitmap *Bitmap = nullptr;
    int OriginX = 0, OriginY = 0;
    double Opacity = 0;
@@ -761,6 +765,18 @@ struct grey_layer {
    }
 };
 
+// Premultiplied linear RGBA view of the active destination.  Data starts at the inclusive clip origin.
+
+struct hdr_layer {
+   agg::rect_i Clip;
+   float *Data;
+   int Stride;
+
+   float * at(int X, int Y) const {
+      return Data + std::ptrdiff_t(Y - Clip.y1) * Stride + (X - Clip.x1) * 4;
+   }
+};
+
 struct vector_render_services {
    void (*calc_local_boundary)(extVector *, TClipRectangle<double> &);
    void (*calc_full_boundary)(extVector *, TClipRectangle<double> &, bool IncludeSiblings, bool IncludeTransforms,
@@ -778,6 +794,8 @@ struct filter_render_request {
    agg::trans_affine SceneToDevice;       // Maps scene coordinates to the capture grid for nested filters.
    bool ScalarOutput = false;             // Preserve scalar map samples for greyscale composition.
    const grey_layer *GreyBackdrop = nullptr;
+   bool HDROutput = false;
+   const hdr_layer *HDRBackdrop = nullptr;
 };
 
 // The caller holds the filter lock through rendering and composition, and must call finish_composition() after a
@@ -786,6 +804,7 @@ struct filter_render_request {
 struct filter_interface {
    ERR (*render)(extVectorFilter *, const filter_render_request &, filter_render_result &);
    void (*finish_composition)(extVectorFilter *);
+   bool (*has_hdr_output)(extVectorFilter *);
 };
 
 enum class filter_map_transfer { STORED, LINEAR };
@@ -1039,7 +1058,7 @@ inline bool TabOrderedVector::operator()(const extVector *a, const extVector *b)
    else return a->TabOrder < b->TabOrder;
 }
 
-struct height_target {
+template<int Components> struct float_target {
    float *Data = nullptr; // Float buffer addressed at (0, 0) = (OriginX, OriginY) in scene coordinates.
    int Width = 0;         // Width of the float buffer in pixels.
    int Height = 0;        // Height of the float buffer in pixels.
@@ -1050,12 +1069,16 @@ struct height_target {
    bool NeedsBackdrop = false;
 };
 
+using height_target = float_target<1>;
+using hdr_target = float_target<4>; // Straight linear RGBA on return from draw().
+
 struct filter_capture {
    const extVectorFilter *SuppressedFilter;
    extVector *Root; // Draw only this branch under the private viewport.
    ERR Error = ERR::Okay;
    height_target *HeightTarget = nullptr; // Non-null when capturing directly into a SCALAR_F32 float target.
    agg::trans_affine SceneToDevice;       // Uniform scale and translation applied during rasterisation.
+   hdr_target *HDRTarget = nullptr;
    bool DeferRootComposition = false;     // Apply the client's opacity and mask to the completed filter instead.
 };
 

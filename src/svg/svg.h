@@ -18,14 +18,17 @@ that is distributed with this package.  Please refer to it for further informati
 #include <vector>
 
 #include <kotuku/modules/filter.h>
-#include <kotuku/modules/svg.h>
 #include <kotuku/modules/vector.h>
 #include <kotuku/modules/xml.h>
 #include <kotuku/strings.hpp>
+#include "../link/svg_render.h"
 
 class extSVG;
 struct svgState;
 struct image_output;
+
+bool svg_filter_hdr(objVectorFilter *);
+ERR draw_svg_scene_hdr(objVectorScene *, hdr_target &);
 
 #include "anim.h"
 
@@ -205,7 +208,7 @@ struct svgGradientStop {
    double opacity;
 };
 
-class extSVG : public objSVG {
+class extSVG : public svg_render_source {
    public:
    FUNCTION FrameCallback;
    SVGStringLookupMap<XTag *> IDs;
@@ -213,7 +216,9 @@ class extSVG : public objSVG {
    std::map<OBJECTID, SVGStringLookupMap<OBJECTID>> FilterResults;
    struct SurfaceFilter {
       bool Explicit;
+      bool Combined;
       bool Active = false;
+      bool Direct = false; // A visible use contributes directly to the document, outside any parent filter.
       bool Selected = false;
    };
    std::map<OBJECTID, SurfaceFilter> SurfaceFilters;
