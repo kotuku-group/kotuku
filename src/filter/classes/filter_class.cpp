@@ -157,6 +157,10 @@ input and an albedo.  The first explicit binding disables that discovery for eve
 are required must then be bound by the client.  If `NORMAL` is not bound, normals are derived from the `BUMP` height
 field.
 
+Discovered material maps are the results bound to the lighting effect, read before any transfer curve or lighting is
+applied.  A uniform setting such as @LightingFX.Roughness has no map to discover, and neither the range of a parameter
+map nor the fallback for its uncovered pixels is exported.  Bind a @MathFX or @FloodFX result to export those values.
+
 Binding a map replaces any previous binding for it.  Set `Effect` to `NULL` to clear one binding while keeping
 discovery disabled.  Call BindMap with `FINAL` and a `NULL` `Effect` to clear all bindings and restore discovery.
 

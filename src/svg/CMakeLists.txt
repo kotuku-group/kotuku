@@ -72,7 +72,7 @@ target_link_libraries (${MOD} PUBLIC base64 unicode)
 
 target_link_libraries (${MOD} PRIVATE ${MATH_LINK})
 
-flute_test (svg_output "tests/test_svg.tiri" LABELS suite_graphics suite_xml)
+flute_test (svg_output "tests/test_svg.tiri" NO_HOST_FONTS LABELS suite_graphics suite_xml)
 flute_test (svg_meshgradient_roundtrip "tests/test_meshgradient_roundtrip.tiri" LABELS suite_graphics)
 flute_test (svg_diffusiongradient_roundtrip "tests/test_diffusiongradient_roundtrip.tiri" LABELS suite_graphics)
 flute_test (svg_defs_export "tests/test_defs_export.tiri" LABELS suite_graphics)
@@ -86,6 +86,7 @@ flute_test (svg_filter_primitives "tests/test_filter_primitives.tiri" LABELS sui
 flute_test (svg_filter_lighting_xml "tests/test_filter_lighting_xml.tiri" LABELS suite_graphics)
 flute_test (svg_animation "tests/test_animation.tiri" LABELS suite_graphics)
 flute_test (svg_compositing "tests/test_compositing.tiri" LABELS suite_graphics)
+flute_test (svg_target_lifetime "tests/test_target_lifetime.tiri" LABELS suite_graphics)
 
 # Manually run tests
 # flute_test (svg_anim_generator "tests/test_anim_generator.tiri")

@@ -5,6 +5,7 @@
 #include "unit_filter_check.h"
 #include "unit_filter_effect.h"
 #include "unit_filter_scene.h"
+#include <numbers>
 
 namespace {
 
@@ -340,6 +341,86 @@ bool test_sdr_identity(kt::Log &Log)
    return true;
 }
 
+bool test_standard_material(kt::Log &Log)
+{
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create material scene");
+   scene.Scene->setCompliance(VSC::NONE);
+   auto filter = scene.Filter;
+   CHECK(filter->setPrecision(VFP::HDR) IS ERR::Okay, "Select HDR material output");
+   auto white = objFloodFX::create::local(scene.owner());
+   auto map = extLookupTestFX::create::local(scene.owner());
+   auto light = objLightingFX::create::local(scene.owner());
+   CHECK(white and map and light, "Create material inputs");
+   CHECK(white->setColour({ 1, 1, 1, 1 }) IS ERR::Okay, "Set white albedo");
+   map->DrawRoutine = [](extLookupTestFX *Self) {
+      filter_surface_view view;
+      float *data;
+      if (auto error = get_hdr_target(Self, view, data); error != ERR::Okay) return error;
+      for (int y=0; y < view.Height; ++y) {
+         auto row = data + y * view.Width * 4;
+         for (int x=0; x < view.Width; ++x) write_hdr_pixel(row + x * 4, 0.25f, 0.5f, 1, 0.5f);
+         write_hdr_pixel(row + 4, 0, 0, 0, 0);
+         write_hdr_pixel(row + 8, 0, 0, 0, 1);
+      }
+      return ERR::Okay;
+   };
+
+   double value;
+   LMM model;
+   MCH channel;
+   CHECK((light->getMaterialModel(model) IS ERR::Okay) and (model IS LMM::LEGACY) and
+      (light->getReflectivity(value) IS ERR::Okay) and (value IS 1), "Legacy defaults");
+   CHECK((light->setMaterialModel(LMM::STANDARD) IS ERR::InvalidState) and
+      (light->setType(LT::COMBINED) IS ERR::Okay) and (light->setMaterialModel(LMM::STANDARD) IS ERR::Okay) and
+      (light->setType(LT::NORMAL) IS ERR::InvalidState), "Only combined lighting accepts standard materials");
+   CHECK((light->getReflectivity(value) IS ERR::Okay) and (value IS 0.5) and
+      (light->getRoughness(value) IS ERR::Okay) and (value IS 0.5) and
+      (light->getMetallicChannel(channel) IS ERR::Okay) and (channel IS MCH::RED) and
+      (light->getReflectivityChannel(channel) IS ERR::Okay) and (channel IS MCH::RED), "Standard defaults");
+   CHECK((light->setInput(white) IS ERR::Okay) and (light->setMix(white) IS ERR::Okay) and
+      (light->setFeatures(LFX::NIL) IS ERR::Okay) and (light->setDistantLight(0, 90) IS ERR::Okay) and
+      (light->setConstant(0) IS ERR::Okay), "Isolate a facing highlight");
+   std::array<float, SIZE * SIZE * 4> samples{};
+   auto evaluate = [&] { return filter->evaluate(SIZE, SIZE, nullptr, samples) IS ERR::Okay; };
+   constexpr double smooth = 2050.0 / (8 * std::numbers::pi);
+   constexpr double medium = 32.0 / (8 * std::numbers::pi);
+   CHECK(evaluate() and (std::abs(samples[0] - 0.04 * medium) < 1e-5), "Default peak %g", samples[0]);
+   CHECK((light->setRoughness(0) IS ERR::Okay) and (light->setExponent(128) IS ERR::Okay) and evaluate() and
+      (std::abs(samples[0] - 0.04 * smooth) < 1e-5), "Unclipped smooth peak %g", samples[0]);
+   CHECK((light->addDistantLight(0, 90) IS ERR::Okay) and evaluate() and
+      (std::abs(samples[0] - 0.08 * smooth) < 1e-5), "Two lights share reflectance %g", samples[0]);
+   CHECK((light->setDistantLight(0, 90) IS ERR::Okay) and (light->setRoughnessMap(map) IS ERR::Okay) and
+      (light->setRoughnessChannel(MCH::GREEN) IS ERR::Okay) and (light->setReflectivityMap(map) IS ERR::Okay) and
+      (light->setMetallicMap(map) IS ERR::Okay) and (light->setMetallicChannel(MCH::BLUE) IS ERR::Okay),
+      "Bind packed finish map");
+   CHECK(evaluate() and (std::abs(samples[0] - 0.25 * medium) < 1e-5) and
+      (std::abs(samples[4] - 0.04 * smooth) < 1e-5) and (samples[8] IS 0),
+      "Straight values, transparent fallback and opaque zero %g %g %g", samples[0], samples[4], samples[8]);
+   extFilterEffect *lighting = nullptr;
+   auto maps = resolve_filter_maps(filter, lighting);
+   CHECK((maps[VFM::METALLIC].Effect IS map) and (maps[VFM::METALLIC].Channel IS MCH::BLUE) and
+      (maps[VFM::ROUGHNESS].Channel IS MCH::GREEN) and (maps[VFM::REFLECTIVITY].Channel IS MCH::RED),
+      "Infer the original map and channels before shading");
+   CHECK((light->setReflectivityChannel(MCH::ALPHA) IS ERR::Okay) and evaluate() and (samples[4] IS 0),
+      "Alpha zero is data");
+   const auto binding = std::format("in=#{} min=0 max=1", map->UID);
+   CHECK((acSetKey(light, "Reflectivity", binding) IS ERR::InvalidState) and
+      (light->setMetallicMap(nullptr) IS ERR::Okay) and (acSetKey(light, "Metalness", binding) IS ERR::Okay) and
+      (light->setMetallicMap(map) IS ERR::InvalidState), "Reject conflicting bindings in either order");
+   CHECK((acSetKey(light, "Metalness", "none") IS ERR::Okay) and (light->setReflectivityMap(nullptr) IS ERR::Okay) and
+      (light->setReflectivity(0) IS ERR::Okay) and (light->setMatcapEffect(white) IS ERR::Okay) and evaluate() and
+      (samples[0] IS 0), "Zero strength suppresses direct and environment specular");
+   CHECK((light->setAmbient({ 1, 1, 1, 1 }) IS ERR::Okay) and (light->setMetalness(0.5) IS ERR::Okay) and
+      evaluate() and (std::abs(samples[0] - 0.5) < 1e-5), "Ambient is independent of Constant");
+   CHECK((light->setMaterialModel(LMM::LEGACY) IS ERR::Okay) and (light->setReflectivity(1) IS ERR::Okay) and
+      (light->setMaterialModel(LMM::STANDARD) IS ERR::Okay) and (light->getReflectivity(value) IS ERR::Okay) and
+      (value IS 1), "Switching models preserves an explicit legacy default");
+   return true;
+}
+
+//********************************************************************************************************************
+
 bool test_lighting_tiles(kt::Log &Log)
 {
    lookup_scene scene;
@@ -429,7 +510,7 @@ void filter_hdr_unit_tests(int &Passed, int &Total)
       return;
    }
    for (auto test : { test_samples, test_resampling, test_pipeline, test_shared_conversion, test_round_trip,
-      test_bloom_energy, test_hdr_cache, test_sdr_identity, test_lighting_tiles }) {
+      test_bloom_energy, test_hdr_cache, test_sdr_identity, test_standard_material, test_lighting_tiles }) {
       ++Total;
       if (test(log)) ++Passed;
    }

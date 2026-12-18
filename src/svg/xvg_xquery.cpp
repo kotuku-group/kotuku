@@ -1309,7 +1309,11 @@ static void prepare_xvg_datasets_and_prolog(extSVG *Self, objXML::TAGS &Tags, st
 {
    std::string prolog;
    int prolog_line = 0;
-   const auto directory = Path.empty() ? std::string_view() : folder(Self);
+   std::string directory(Path.empty() ? std::string_view() : folder(Self));
+#ifdef _WIN32
+   // Base URIs are resolved with forward slashes, but the resolved folder has native separators.
+   directory = xml::uri::normalise_uri_separators(std::move(directory));
+#endif
 
    auto collect = [&](auto &Visit, objXML::TAGS &Nodes, std::string_view Base,
                       const SVGStringLookupMap<std::string> &Namespaces, bool DocumentScope, bool Root) -> void {

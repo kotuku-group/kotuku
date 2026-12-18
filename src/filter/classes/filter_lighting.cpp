@@ -107,8 +107,8 @@ diffuse and specular types the light is limited to full strength before it is co
 enhanced pipeline.  A diffuse effect with ambient light and an active #OcclusionMap uses that pipeline at any
 Compliance setting.
 
-The `COMBINED` type computes a lit surface in a single pass.  The #Mix input is the albedo, the colour of the surface,
-and the result is
+The `COMBINED` type computes a lit surface in a single pass.  The @FilterEffect.Mix input is the albedo, the colour
+of the surface.  With the default `LEGACY` material settings the result is
 
 <pre>
 albedo * (ambient + kd * N.L * light) + ks * pow(N.H, specularExponent) * light
@@ -120,11 +120,12 @@ alpha between zero and one.  This is the result of multiplying the diffuse light
 by the albedo and adding the specular light with @CompositeFX, but the surface is analysed once and no intermediate
 result is limited to 8 bits.  Shadows and `CAVITY` reduce both light terms.  The alpha of the result is the albedo's
 alpha, raised to the brightest channel of the specular light, so that highlights can extend over transparent areas of
-the albedo.  If #Mix is not set, the albedo is opaque white and the result is the sum of the light terms.  The
-`COMBINED` type always uses the enhanced pipeline, whatever the scene's Compliance, and has no SVG equivalent.
+the albedo.  If @FilterEffect.Mix is not set, the albedo is opaque white and the result is the sum of the light terms.
+The `COMBINED` type always uses the enhanced pipeline, whatever the scene's Compliance, and has no SVG equivalent.
 
-#Anisotropy, #AnisotropyAngle and #Metalness accept parameter maps in `COMBINED` mode via @FilterEffect.SetKey()
-or `xvg:param` children.  Each map is sampled at the shaded pixel.  #RoughnessMap still controls highlight roughness.
+#Anisotropy, #AnisotropyAngle, #Metalness, #SpecularConstant, #Reflectivity and #ReflectionBlur accept parameter maps
+in `COMBINED` mode via @FilterEffect.SetKey() or `xvg:param` children.  Each map is sampled at the shaded pixel.
+Use #RoughnessMap to vary the roughness of highlights.
 
 The `NORMAL` type writes the enhanced pipeline's per-pixel unit normals before lighting.  It takes the normals
 from #NormalMap where available and derives them from the height elsewhere.  Red, green and blue store the X, Y and Z
@@ -137,7 +138,25 @@ its primary input.  Match #Scale, #UnitX, #UnitY and the slope features on both 
 refraction with the shading of the same surface.  `NORMAL` uses dequantisation, sharpening and the detail boost.
 It works under any scene compliance and is available as `xvg:feNormalMap`.
 
-The `COMBINED` type also accepts three material terms, all of which are disabled by default.  With #Metalness m,
+For `COMBINED` lighting, #MaterialModel defaults to `LEGACY`.  Set it to `STANDARD` to light normalised surface maps
+with one consistent interpretation.  #Reflectivity then sets the strength of both direct highlights and environment
+reflections.  #Roughness controls highlight width and reflection blur.  #Metalness controls the metal tint and removes
+diffuse and ambient light.  All three values range from 0 to 1 and can vary per pixel.  With #Reflectivity r,
+#Metalness m, #Roughness q and an opaque albedo, the result is
+
+<pre>
+F0 = r * lerp(base, albedo, m)
+F  = F0 + (r - F0) * pow(1 - N.z, 5)
+n  = clamp(2 / pow(q, 4) - 2, 1, 2048)
+
+albedo * (1 - m) * (1 - F) * (ambient + kd * N.L * light) +
+   F * (ks * (n + 2) / (8 * pi) * pow(N.H, n) * light + matcap)
+</pre>
+
+where base is 0.08, or #Fresnel if it is set.  Use a `LINEAR_RGB` filter for lighting in linear light.  Set
+@VectorFilter.Precision to `HDR` to retain narrow highlights, which can be many times brighter than white.
+
+The `LEGACY` model accepts three material terms, all of which are disabled by default.  With #Metalness m,
 #Fresnel f0 and #Wrap w, the result is
 
 <pre>
@@ -160,15 +179,17 @@ mean.
 A matcap adds reflections of an environment that the light model cannot produce, such as those of chrome, glass or
 glazed ceramic.  It is an image of a lit sphere, set with #MatcapPath or #Matcap or built by other effects in the
 filter and bound with #MatcapEffect, and each pixel takes the colour of the point on the sphere that faces the same
-way as the surface.  The reflection is added to the specular light as
-`matcap * F * albedo.alpha`, where F is the reflectance above, computed with the albedo's colour.  It is reduced by
+way as the surface.  The reflection is added to the specular light as `matcap * F * albedo.alpha`, where F is the
+reflectance of the material model, computed with the albedo's colour.  In the `LEGACY` model it is also multiplied by
+#Reflectivity, which F already includes in the `STANDARD` model.  It is reduced by
 `CAVITY` but not by shadows, and it is independent of the light, so it remains if #SpecularConstant is zero.  With
 #MatcapMode set to `LIGHT`, the matcap is the diffuse light instead: `albedo * kd * (1 - m) * matcap(N)` replaces the
 diffuse light of the light sources, for painted, toon and clay looks.
 
 A #RoughnessMap varies the highlight across the surface for the `SPECULAR` and `COMBINED` types.  Each pixel's
 roughness sets its own specular exponent in place of #Exponent, and smooth areas receive narrower, brighter highlights
-than rough ones.  Packed ORM maps can supply the roughness and an #OcclusionMap from different channels of one image.
+than rough ones.  In the `STANDARD` model the map also sets the blur of environment reflections.  Packed ORM maps can
+supply the roughness and an #OcclusionMap from different channels of one image.
 
 The `COMBINED` type can be lit by several lights, such as a key light and fill lights.  #SetDistantLight(),
 #SetPointLight() and #SetSpotLight() configure a single light, replacing any others, and #AddDistantLight(),
@@ -194,6 +215,7 @@ terms and several light sources; refer to the SVG class for details.
 #include "filter_resample.h"
 #include "filter_lighting_env.h"
 #include "filter_local_shadows.h"
+#include <numbers>
 
 #ifdef _MSC_VER
     #include <xmmintrin.h>
@@ -223,10 +245,13 @@ class point3 {
    point3(double X, double Y, double Z) : x(X), y(Y), z(Z) {};
    point3() {};
 
-   void normalise() {
+   template <bool Exact = false> void normalise() {
       double len_sq = dot(*this); // Compute the length squared of the vector
-      if (std::abs(len_sq - 1.0) < 1e-6) return; // Already normalised
-      double scale = fast_inv_sqrt(len_sq); //  1.0 / sqrt(len_sq);
+      if constexpr (Exact) {
+         if (len_sq <= 0) return;
+      }
+      else if (std::abs(len_sq - 1.0) < 1e-6) return; // Already normalised
+      const double scale = Exact ? 1.0 / std::sqrt(len_sq) : fast_inv_sqrt(len_sq);
       x = x * scale;
       y = y * scale;
       z = z * scale;
@@ -237,10 +262,10 @@ class point3 {
    // specular light is reflected, as in web browsers.  The limit catches only rounding error: a light a tenth of a
    // degree away has a squared length of about 3e-6 and is lit normally.
 
-   static point3 half_vector(const point3 &STL) {
+   template <bool Exact = false> static point3 half_vector(const point3 &STL) {
       point3 half(STL.x, STL.y, STL.z + 1.0);
       if (half.dot(half) < 1e-12) return { 0, 0, 0 };
-      half.normalise();
+      half.normalise<Exact>();
       return half;
    }
 
@@ -271,6 +296,12 @@ constexpr double DEFAULT_CAVITY   = 0.25; // Occlusion per unit of curvature
 constexpr double DEFAULT_DETAIL   = 1.5;  // Slope multiplier for fine detail
 constexpr double DEFAULT_PENUMBRA = 2.0;  // Degrees either side of the light's elevation
 constexpr double DEFAULT_AO_RADIUS = 16.0; // Heightfield AO ray length, in primitive units
+constexpr double DEFAULT_ROUGHNESS = 0.5;
+
+static constexpr double default_reflectivity(LMM Model)
+{
+   return (Model IS LMM::STANDARD) ? 0.5 : 1.0;
+}
 
 // Limits of the Exponent field, which also bound the exponents derived from a roughness map.
 
@@ -514,6 +545,9 @@ class extLightingFX : public extFilterEffect {
    FRGB   AmbientLight = { 0,0,0,0 };  // Ambient light in the filter's colour space, set by draw_enhanced()
    double Strength = 1.0;              // Constant x Intensity for the DIFFUSE and SPECULAR types, set per draw
    double Metalness = 0;               // COMBINED: 0 for a dielectric, 1 for a metal
+   LMM    MaterialModel = LMM::LEGACY;
+   double Roughness = DEFAULT_ROUGHNESS;
+   bool   ReflectivityProvided = false; // Preserve an explicit value when switching models
    double Fresnel = 0;                 // COMBINED: reflectance at normal incidence, or 0 to disable
    double Wrap = 0;                    // COMBINED: extends diffuse light past the terminator
    double WrapScale = 1.0;             // 1 / (1 + Wrap), set per draw
@@ -536,7 +570,7 @@ class extLightingFX : public extFilterEffect {
    MTP    MatcapProjection = MTP::SPHERE;
    point3 MatcapAxis = { 0, 1, 0 };
    double MatcapBrightness = 1.0, MatcapSaturation = 1.0, MatcapRotation = 0;
-   double Reflectivity = 1.0, ReflectionBlur = 0;
+   double Reflectivity = default_reflectivity(MaterialModel), ReflectionBlur = 0;
    lighting_env::env_pyramid MatcapCache;
    lighting_env::env_options MatcapCacheOptions;
    bool   MatcapCacheLinear = false;
@@ -545,22 +579,30 @@ class extLightingFX : public extFilterEffect {
 
    // Named input slots.  The planner keeps their order, and the members below refer to them by name.
 
-   std::array<filter_named_input, 4> MapInputs = {{
+   std::array<filter_named_input, 6> MapInputs = {{
       { "NormalMap", { .ContributesRegion = false, .Optional = true }, "xvg:normalMap", true },
       { "OcclusionMap", { .Kind = filter_input_kind::SCALAR_MAP, .ContributesRegion = false, .Optional = true,
          .XChannel = filter_map_channel::RED, .Transfer = filter_map_transfer::STORED, .Fallback = { 1.0f, 0.0f },
          .TransparentFallback = true }, "xvg:occlusionMap", true },
-      // The fallback is replaced per draw with the roughness of the Exponent field (see exponent_roughness()).
+      // Each material map uses the corresponding scalar as its fallback at draw time.
       { "RoughnessMap", { .Kind = filter_input_kind::SCALAR_MAP, .ContributesRegion = false, .Optional = true,
          .XChannel = filter_map_channel::RED, .Transfer = filter_map_transfer::STORED, .Fallback = { 0.0f, 0.0f },
          .TransparentFallback = true }, "xvg:roughnessMap", true },
       // Every output pixel can read any part of the matcap, so the producer's entire subregion must be rendered.
-      { "Matcap", { .ContributesRegion = false, .Optional = true, .WholeProducer = true } }
+      { "Matcap", { .ContributesRegion = false, .Optional = true, .WholeProducer = true } },
+      { "MetallicMap", { .Kind = filter_input_kind::SCALAR_MAP, .ContributesRegion = false, .Optional = true,
+         .XChannel = filter_map_channel::RED, .Transfer = filter_map_transfer::STORED,
+         .TransparentFallback = true }, "xvg:metallicMap", true },
+      { "ReflectivityMap", { .Kind = filter_input_kind::SCALAR_MAP, .ContributesRegion = false, .Optional = true,
+         .XChannel = filter_map_channel::RED, .Transfer = filter_map_transfer::STORED,
+         .TransparentFallback = true }, "xvg:reflectivityMap", true }
    }};
    filter_named_input &NormalMap = MapInputs[0];
    filter_named_input &OcclusionMap = MapInputs[1];
    filter_named_input &RoughnessMap = MapInputs[2];
    filter_named_input &MatcapEffect = MapInputs[3];
+   filter_named_input &MetallicMap = MapInputs[4];
+   filter_named_input &ReflectivityMap = MapInputs[5];
    filter_effect_extension Extension = {
       .Inputs = std::span(MapInputs),
       .Active = &slot_active,
@@ -568,14 +610,33 @@ class extLightingFX : public extFilterEffect {
       .ParamsActive = [](const extFilterEffect *Effect) {
          return ((const extLightingFX *)Effect)->Type IS LT::COMBINED;
       },
+      .ValidateParam = [](const extFilterEffect *Effect, uint16_t ID, const Unit &, const Unit &) {
+         const auto self = (const extLightingFX *)Effect;
+         if ((ID IS LIGHTING_PARAM_METALNESS) and self->MetallicMap.Reference) return ERR::InvalidState;
+         if ((ID IS LIGHTING_PARAM_REFLECTIVITY) and self->ReflectivityMap.Reference) return ERR::InvalidState;
+         return ERR::Okay;
+      },
       .BindXML = bind_lighting_xml
    };
 
-   // Only the COMBINED type reads the matcap, so a binding on another type is ignored when planning.
+   // Dormant bindings are retained when the material model changes, without pulling their producers into the draw.
 
    static bool slot_active(const extFilterEffect *Effect, size_t Slot) {
       const auto self = (const extLightingFX *)Effect;
-      return (&self->MapInputs[Slot] != &self->MatcapEffect) or (self->Type IS LT::COMBINED);
+      const auto input = &self->MapInputs[Slot];
+      if ((input IS &self->MetallicMap) or (input IS &self->ReflectivityMap)) {
+         return self->MaterialModel IS LMM::STANDARD;
+      }
+      return (input != &self->MatcapEffect) or (self->Type IS LT::COMBINED);
+   }
+
+   ERR bind_material_map(filter_named_input &Slot, uint16_t ID, objFilterEffect *Value) {
+      if (Value and Filter) {
+         for (const auto &binding : Filter->ParamMaps) {
+            if ((binding.Consumer IS this) and (binding.Desc->ParamID IS ID)) return ERR::InvalidState;
+         }
+      }
+      return set_named_filter_input(this, Slot.Name, Value ? VSF::REFERENCE : VSF::NONE, Value);
    }
 
    FEM    NormalEdge = FEM::CLAMP;         // Sampling for a derived surface normal
@@ -590,6 +651,8 @@ class extLightingFX : public extFilterEffect {
    MCH    OcclusionChannel = MCH::RED;    // Channel of OcclusionMap that supplies the occlusion
    double OcclusionStrength = 1.0;        // Blends the occlusion from none (0) to as supplied (1)
    MCH    RoughnessChannel = MCH::RED;    // Channel of RoughnessMap that supplies the roughness
+   MCH    MetallicChannel = MCH::RED;
+   MCH    ReflectivityChannel = MCH::RED;
 
    extLightingFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       FilterExtension = &Extension;
@@ -719,7 +782,7 @@ class extLightingFX : public extFilterEffect {
       uint8_t, double, double);
    inline void enhanced_combined(const point3 &, const point3 &, double, double, const point3 &, const FRGB &,
       const albedo_sample &, uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t, double, double);
-   inline void enhanced_material(const point3 &, const point3 &, double, double, const point3 &, const FRGB &,
+   LIGHT_INLINE void enhanced_material(const point3 &, const point3 &, double, double, const point3 &, const FRGB &,
       const albedo_sample &, uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t, double, double, double, double,
       const lighting_material &);
    LIGHT_INLINE void apply_reflectance(const point3 &, const albedo_sample &, double, const lighting_material &,
@@ -727,7 +790,8 @@ class extLightingFX : public extFilterEffect {
    inline void add_environment_diffuse(const point3 &, double, double, double &, double &, double &) const;
    LIGHT_INLINE void write_lit(const albedo_sample &, double, double, double, double, double, double, double,
       uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t);
-   inline void enhanced_lights(const struct lit_surface &, const point3 &, const point3 &, double, double,
+   template <bool Standard>
+   LIGHT_INLINE void enhanced_lights(const struct lit_surface &, const point3 &, const point3 &, double, double,
       const albedo_sample &, int, int, std::ptrdiff_t, float, float, float, uint8_t *, uint8_t, uint8_t, uint8_t,
       uint8_t, const lighting_material &);
    inline lighting_env::texel sample_matcap(const point3 &, float, bool) const;
@@ -863,7 +927,7 @@ class extLightingFX : public extFilterEffect {
       int, filter_pending_inputs *);
    ERR prepare_matcap(lighting_env::env_pyramid &, lighting_env::rgba8_view &, bool, size_t &, size_t);
    template <bool Tiled = false> void render_export_ao(int, int, const struct lit_surface &, int) const;
-   template <bool Tiled = false, class DELTA, class COLOUR, class FALLOFF>
+   template <bool Tiled = false, bool Standard = false, class DELTA, class COLOUR, class FALLOFF>
    void render_enhanced(int, int, const struct lit_surface &, int, float *, DELTA, COLOUR, FALLOFF);
 };
 
@@ -879,7 +943,9 @@ void extLightingFX::prepare_light(const light_record &Record, lit_light &Light, 
 
    if (Record.Kind IS LS::DISTANT) {
       Light.direction = Record.Direction;
-      Light.half = point3::half_vector(Record.Direction);
+      // The approximate inverse square root loses nearly 1% at a standard highlight's peak (exponent 2048).
+      Light.half = (MaterialModel IS LMM::STANDARD) ? point3::half_vector<true>(Record.Direction) :
+         point3::half_vector(Record.Direction);
       Light.elevation = Record.Elevation * DEG2RAD;
       return;
    }
@@ -1246,9 +1312,9 @@ inline void extLightingFX::enhanced_combined(const point3 &Normal, const point3 
 // A LIGHT matcap (LitSphere) is the diffuse light instead: kd x (1 - Metalness) x matcap(Normal) x Cavity x shadow,
 // where Shadow is the light's shadow alone (see lit_sphere_shadow()).  Wrap has no effect on it.
 
-inline void extLightingFX::enhanced_material(const point3 &Normal, const point3 &Mean, double Exponent, double Gain,
-   const point3 &STL, const FRGB &Light, const albedo_sample &Albedo, uint8_t *Output, uint8_t R, uint8_t G,
-   uint8_t B, uint8_t A, double Occlusion, double Cavity, double Raised, double Shadow,
+LIGHT_INLINE void extLightingFX::enhanced_material(const point3 &Normal, const point3 &Mean, double Exponent,
+   double Gain, const point3 &STL, const FRGB &Light, const albedo_sample &Albedo, uint8_t *Output, uint8_t R,
+   uint8_t G, uint8_t B, uint8_t A, double Occlusion, double Cavity, double Raised, double Shadow,
    const lighting_material &Material)
 {
    const point3 half_dir = point3::half_vector(STL);
@@ -1522,14 +1588,14 @@ ERR extLightingFX::draw()
          occlusion.Contract.XChannel = map_channel(OcclusionChannel);
       }
 
-      // Pixels that the roughness map does not cover read the roughness of the Exponent field, so that they blend
-      // into the constant highlight at the edges of the map.
+      // Uncovered samples blend into the constant finish, derived from Exponent only for legacy lighting.
 
       filter_map_view roughness;
       if (reads_roughness()) {
          if (auto error = get_filter_map(this, RoughnessMap.Name, roughness, pending); error != ERR::Okay) return error;
          roughness.Contract.XChannel = map_channel(RoughnessChannel);
-         roughness.Contract.Fallback = { float(exponent_roughness(SpecularExponent)), 0.0f };
+         roughness.Contract.Fallback[0] = float(MaterialModel IS LMM::STANDARD ? Roughness :
+            exponent_roughness(SpecularExponent));
       }
 
       const double unit_size = unit_length(unit);
@@ -1559,6 +1625,14 @@ static ERR LIGHTINGFX_Draw(extLightingFX *Self, struct acDraw *Args)
    if ((not step) or ((step->Format != filter_surface_format::RGBA_F32) and
        ((not Self->Target) or (Self->Target->BytesPerPixel != 4)))) return ERR::InvalidState;
    return Self->draw();
+}
+
+//********************************************************************************************************************
+
+static ERR LIGHTINGFX_Init(extLightingFX *Self)
+{
+   if ((Self->MaterialModel IS LMM::STANDARD) and (Self->Type != LT::COMBINED)) return ERR::InvalidState;
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -2087,9 +2161,9 @@ the brushing.
 At 0, the default, highlights are round.  At a value `a`, the specular exponent is divided by `1 - 0.9a` along the
 brush direction and multiplied by it across, so a highlight is `1 / (1 - 0.9a)` times as long as it is wide: about twice
 at 0.55 and ten times at 1.  Between the two directions the exponent blends with the squared cosine of the angle from
-the brush direction, measured in the plane of the surface.  The geometric mean of the two exponents is #Exponent, so
-the area of a highlight changes little with this field.  Exponents from a #RoughnessMap and the widening of the
-`SPECULAR_AA` feature are stretched in the same way.
+the brush direction, measured in the plane of the surface.  The geometric mean of the two exponents is #Exponent, or
+the exponent given by #Roughness in the `STANDARD` model, so the area of a highlight changes little with this field.
+Exponents from a #RoughnessMap and the widening of the `SPECULAR_AA` feature are stretched in the same way.
 
 Only the highlights of the lights are affected.  The diffuse light, the Fresnel term and the reflection of a #Matcap
 are unchanged.  For brushed metal, combine this field with #Metalness and a height that carries the brush marks, such
@@ -2285,8 +2359,8 @@ static ERR LIGHTINGFX_SET_Detail(extLightingFX *Self, double Value)
 Exponent: Exponent for specular lighting, larger is more "shiny".  Ranges from 1.0 to 128.0.
 Range: [1,128]
 
-This field defines the exponent value for specular lighting, within a range of 1.0 to 128.0.  The larger the value,
-shinier the end result.
+Larger values produce narrower highlights.  The `STANDARD` material model ignores this field and uses #Roughness.
+The following describes other lighting.
 
 If a #RoughnessMap is bound, the map supplies the exponent of each pixel and this field is the reference exponent at
 which the specular constant is calibrated.  Pixels that the map does not cover use this exponent.
@@ -2350,6 +2424,9 @@ static ERR LIGHTINGFX_SET_Features(extLightingFX *Self, LFX Value)
 -FIELD-
 Fresnel: Reflectance at normal incidence for the `COMBINED` type, which enables a Fresnel term.
 Range: [0,1]
+
+In the `STANDARD` material model a positive value replaces the dielectric coefficient of 0.08.  See #MaterialModel.
+The following describes the `LEGACY` model.
 
 Real surfaces reflect more light at grazing angles than when they are seen head on.  When this field is set, the
 specular light of the `COMBINED` type is multiplied by a reflectance that equals this value where the surface faces
@@ -2435,7 +2512,8 @@ filtering, using the same anti-aliased normal as the specular highlight.  Its al
 a translucent matcap gives a weaker reflection.  A 32-bit bitmap without an alpha channel is treated as opaque.
 
 The reflection is multiplied by the reflectance of the surface, so it takes the albedo's colour as #Metalness rises
-and, if #Fresnel is set, it is weak where the surface faces the viewer and strong at grazing angles.  It is weighted by
+and, if #Fresnel is set or #MaterialModel is `STANDARD`, it is weak where a dielectric surface faces the viewer and
+strong at grazing angles.  It is weighted by
 the albedo's alpha, reduced by the `CAVITY` feature, and is not affected by shadows or by the light.  To show the
 reflection alone, set #SpecularConstant to zero.  The diffuse and specular types ignore the matcap.
 
@@ -2626,7 +2704,9 @@ The specular light, #Fresnel and #Anisotropy are unchanged, so the light sources
 
 In `ENVIRONMENT` mode, the matcap adds both diffuse irradiance and specular reflection.  Configured light sources
 still contribute their own diffuse light and highlights.  The irradiance is reduced by #Metalness.  The reflection
-is scaled by #Reflectivity and can be softened with #ReflectionBlur.
+is scaled by #Reflectivity and can be softened with #ReflectionBlur, or with #Roughness in the `STANDARD` model.
+
+The `STANDARD` model also multiplies the diffuse light of every mode by the fraction that the surface does not reflect.
 
 *********************************************************************************************************************/
 
@@ -2802,18 +2882,132 @@ static ERR LIGHTINGFX_SET_MatcapSaturation(extLightingFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
+MaterialModel: Selects the material model for `COMBINED` lighting.
+
+The default, `LEGACY`, uses #Exponent for highlight width and #Reflectivity for matcap reflections.
+`STANDARD` uses #Roughness for highlight width and #Reflectivity for both direct and environment reflections.
+It requires #Type to be `COMBINED`.  Initialisation and field changes that would pair it with another type fail with
+`ERR::InvalidState`.
+
+In `STANDARD` mode, facing reflectance is #Reflectivity times the blend from 0.08 to the straight albedo colour
+selected by #Metalness.  A positive #Fresnel replaces 0.08.  Reflectance rises towards #Reflectivity at grazing
+angles, so a reflectivity of 0 is fully matte.  Diffuse and ambient light share the remaining fraction and fade to zero
+on metals.  #SpecularConstant scales direct highlights only.  The calculation uses the filter's colour space.  As in
+the `ENVIRONMENT` #MatcapMode, an effect that has no configured light source receives no direct light.
+
+Each material value is resolved separately for each pixel, from the first source that supplies it:
+
+<list type="bullet">
+<li>Reflectivity: #ReflectivityMap or a #Reflectivity parameter map, then #Reflectivity.</li>
+<li>Metalness: #MetallicMap or a #Metalness parameter map, then #Metalness.</li>
+<li>Roughness: #RoughnessMap, then #Roughness.</li>
+<li>Reflection blur: a #ReflectionBlur parameter map, then #ReflectionBlur if it is above 0, then the roughness.</li>
+</list>
+
+A named map and a parameter map cannot drive the same value, and the second binding fails with `ERR::InvalidState`.
+A pixel that is transparent, outside of the map's producer or not finite supplies no value.  An opaque zero is a value.
+A partly transparent pixel supplies its straight value without blending.  Values are limited to 0 - 1 and are never
+stretched to the range that a map happens to contain.
+
+Named maps read stored channel data without colour conversion.  In a filter with a @VectorFilter.Precision of `HDR`,
+colour effects such as @FloodFX produce linear values, so a grey of 33% supplies 0.089 instead of 0.33.  Use a numerical
+producer such as @MathFX for exact values.  Parameter maps read linear luminance by default.  Select the red channel and
+the stored transfer to read a surface map through one.
+
+The blur derived from roughness approximates the width of the direct highlights.  The match varies with the size of the
+#Matcap image, as larger panoramas blur over a narrower angle.
+
+-END-
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_MaterialModel(extLightingFX *Self, LMM &Value)
+{
+   Value = Self->MaterialModel;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_MaterialModel(extLightingFX *Self, LMM Value)
+{
+   if ((Value != LMM::LEGACY) and (Value != LMM::STANDARD)) return ERR::OutOfRange;
+   if ((Value IS LMM::STANDARD) and Self->initialised() and (Self->Type != LT::COMBINED)) return ERR::InvalidState;
+   if (Self->MaterialModel != Value) {
+      Self->MaterialModel = Value;
+      if (not Self->ReflectivityProvided) Self->Reflectivity = default_reflectivity(Value);
+      if (Self->Filter) Self->Filter->GraphRevision++;
+      effect_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+MetallicChannel: Selects the channel of #MetallicMap that supplies #Metalness.
+
+The default is `RED`.  See #OcclusionChannel for the available channels.  Numerical maps ignore this field.
+Select `BLUE` for a packed glTF occlusion, roughness and metalness map.
+
+-END-
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_MetallicChannel(extLightingFX *Self, MCH &Value)
+{
+   Value = Self->MetallicChannel;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_MetallicChannel(extLightingFX *Self, MCH Value)
+{
+   if ((Value < MCH::RED) or (Value > MCH::LUMINANCE)) return ERR::OutOfRange;
+   return update_effect(Self, Self->MetallicChannel, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+MetallicMap: Supplies per-pixel #Metalness for the `STANDARD` material model.
+
+Bind an earlier effect in this filter.  The selected #MetallicChannel is read as stored data, without colour
+conversion.  Numerical maps supply the value directly.  Values are limited to 0 - 1.  Missing, non-finite and
+transparent samples use #Metalness.  Partially covered pixels supply their straight value.  When reading `ALPHA`,
+zero is a valid value.  The `LEGACY` model retains the binding without using it.  Setting this field while a parameter
+map drives #Metalness returns `ERR::InvalidState`.  Removing the producer clears this binding.  See #MaterialModel for
+the order in which the sources of a value are read.
+
+-END-
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_MetallicMap(extLightingFX *Self, objFilterEffect **Value)
+{
+   *Value = Self->MetallicMap.Reference;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_MetallicMap(extLightingFX *Self, objFilterEffect *Value)
+{
+   return Self->bind_material_map(Self->MetallicMap, LIGHTING_PARAM_METALNESS, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Metalness: Blends the `COMBINED` type from a dielectric surface (0) to a metal (1).
 Range: [0,1]
 
 A dielectric surface, such as paint or plastic, scatters diffuse light in the colour of its albedo and reflects
 specular light in the colour of the light.  A metal has no diffuse light and reflects in the colour of its albedo.
 This field blends between the two: the diffuse light is multiplied by `1 - Metalness`, and the colour of the specular
-light is blended from the light's colour towards the albedo's.  Ambient light is unchanged, as it stands in for the
-reflection of the surroundings, which a metal colours with its albedo.
+light is blended from the light's colour towards the albedo's.  Ambient light is unchanged in `LEGACY` mode.
+In `STANDARD` mode it fades with the diffuse light.  #MetallicMap can override this field in that mode.
 
-As a metal's highlights take the albedo's colour, they do not extend over transparent areas of the albedo.  If
-#Fresnel is set, the reflectance at normal incidence blends from #Fresnel to the albedo's colour, and the highlights of
-a metal still turn white at grazing angles.
+As a metal's highlights take the albedo's colour, in `LEGACY` mode they do not extend over transparent areas of the
+albedo.  In `STANDARD` mode the albedo's alpha weights its colour and matcap reflections, but not direct highlights.
+If #Fresnel is set, the reflectance at normal incidence blends from #Fresnel to the albedo's colour, and the highlights
+of a metal still turn white at grazing angles.  In `STANDARD` mode they turn to a neutral colour of strength
+#Reflectivity.
 
 A metal's albedo is its reflectance at normal incidence, which is much brighter than the colour that the metal appears
 to have in shade.  A diffuse-style colour such as `#b5893a` for brass gives a dark metal with dim highlights.  The
@@ -3079,8 +3273,10 @@ static ERR LIGHTINGFX_SET_Penumbra(extLightingFX *Self, double Value)
 ReflectionBlur: Softens specular reflections from #Matcap.
 Range: [0,1]
 
-The value ranges from 0 (the default, sharp) to 1 (the greatest blur).  It can be driven by a parameter map.
-#RoughnessMap continues to control the highlights of configured light sources.
+In `LEGACY` mode, 0 (the default) is sharp and 1 gives the greatest blur.  In `STANDARD` mode, 0 derives the
+blur from the local roughness r as <code>r * (1.7 - 0.7 * r)</code>, and a positive value replaces the derived
+blur.  A parameter map overrides either setting where it supplies a value, including zero for a sharp reflection.
+This field never changes direct highlights.
 
 *********************************************************************************************************************/
 
@@ -3099,11 +3295,13 @@ static ERR LIGHTINGFX_SET_ReflectionBlur(extLightingFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Reflectivity: Scales specular reflections from #Matcap.
+Reflectivity: Sets reflection strength.
 Range: [0,)
 
-The default is 1.  The value must be finite and non-negative and can be driven by a parameter map.  A value
-of 0 suppresses the matcap reflection.
+In `LEGACY` mode the default is 1 and this field scales only specular reflections from #Matcap.  In `STANDARD`
+mode the default is 0.5 and the strength is limited to 1 for shading.  Zero removes direct highlights and
+environment reflections even at grazing angles.  Switching models preserves an explicitly set value.
+A parameter map can drive this field in either mode.  See also #ReflectivityMap.
 
 *********************************************************************************************************************/
 
@@ -3116,7 +3314,88 @@ static ERR LIGHTINGFX_GET_Reflectivity(extLightingFX *Self, double &Value)
 static ERR LIGHTINGFX_SET_Reflectivity(extLightingFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0)) return ERR::OutOfRange;
+   Self->ReflectivityProvided = true;
    return update_effect(Self, Self->Reflectivity, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ReflectivityChannel: Selects the channel of #ReflectivityMap that supplies #Reflectivity.
+
+The default is `RED`.  See #OcclusionChannel for the available channels.  Numerical maps ignore this field.
+
+-END-
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_ReflectivityChannel(extLightingFX *Self, MCH &Value)
+{
+   Value = Self->ReflectivityChannel;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_ReflectivityChannel(extLightingFX *Self, MCH Value)
+{
+   if ((Value < MCH::RED) or (Value > MCH::LUMINANCE)) return ERR::OutOfRange;
+   return update_effect(Self, Self->ReflectivityChannel, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ReflectivityMap: Supplies per-pixel #Reflectivity for the `STANDARD` material model.
+
+Bind an earlier effect in this filter.  The selected #ReflectivityChannel is read as stored data, without colour
+conversion.  Numerical maps supply the value directly.  Values are limited to 0 - 1.  Missing, non-finite and
+transparent samples use #Reflectivity.  Partially covered pixels supply their straight value.  When reading `ALPHA`,
+zero is a valid value.  The `LEGACY` model retains the binding without using it.  Setting this field while a parameter
+map drives #Reflectivity returns `ERR::InvalidState`.  Removing the producer clears this binding.  See #MaterialModel
+for the order in which the sources of a value are read.
+
+-END-
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_ReflectivityMap(extLightingFX *Self, objFilterEffect **Value)
+{
+   *Value = Self->ReflectivityMap.Reference;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_ReflectivityMap(extLightingFX *Self, objFilterEffect *Value)
+{
+   return Self->bind_material_map(Self->ReflectivityMap, LIGHTING_PARAM_REFLECTIVITY, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Roughness: Controls the width of highlights and the blur of reflections in the `STANDARD` material model.
+Range: [0,1]
+
+The default is 0.5.  Smooth surfaces (0) have sharp reflections and narrow highlights.  Rough surfaces (1) have
+soft reflections and broad highlights.  #RoughnessMap overrides this field where it supplies a value.  The
+highlight exponent is twice the inverse fourth power of roughness minus two, limited to 1 - 2048.  Highlights
+therefore stop narrowing below a roughness of about 0.18 and stop widening above 0.9, while reflections continue to
+change.  After specular antialiasing the highlight gain is <code>(n + 2) / (8 * pi)</code> for the reduced exponent n.
+
+The `LEGACY` model ignores this field, and it has no parameter map.  Use #RoughnessMap to vary it.
+
+-END-
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_Roughness(extLightingFX *Self, double &Value)
+{
+   Value = Self->Roughness;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_Roughness(extLightingFX *Self, double Value)
+{
+   if ((not std::isfinite(Value)) or (Value < 0) or (Value > 1.0)) return ERR::OutOfRange;
+   return update_effect(Self, Self->Roughness, Value);
 }
 
 /*********************************************************************************************************************
@@ -3151,11 +3430,12 @@ static ERR LIGHTINGFX_SET_RoughnessChannel(extLightingFX *Self, MCH Value)
 RoughnessMap: An optional filter result supplying surface roughness for specular highlights.
 
 Bind an earlier effect in the same filter whose result is a roughness map, in which 0 (black) is perfectly smooth and
-1 (white) is fully rough.  Each pixel's roughness r replaces the constant #Exponent with a Blinn-Phong exponent, using
+1 (white) is fully rough.  In `STANDARD` mode the map replaces #Roughness for highlights and reflection blur.
+In `LEGACY` mode each pixel's roughness r replaces the constant #Exponent with a Blinn-Phong exponent, using
 the usual approximation <code>n = 2 / r<sup>4</sup> - 2</code>, limited to the range of #Exponent: 1 to 128.  A
 roughness of 0.4 gives an exponent of about 76, 0.64 gives about 10, and roughness above 0.9 gives 1.
 
-#Exponent remains the reference exponent at which the specular constant is calibrated.  Each pixel's highlight is
+In `LEGACY` mode #Exponent remains the reference exponent for the specular constant.  Each pixel's highlight is
 scaled by <code>(n + 2) / (Exponent + 2)</code>, so smooth areas have narrow, bright highlights and rough areas broad,
 dim ones.  A map whose exponent equals #Exponent everywhere reproduces the result without a map when both renders
 use enhanced lighting.  With the `SPECULAR_AA` feature, surface variation reduces each pixel's exponent in both
@@ -3164,13 +3444,12 @@ cases.
 The value is read from the channel selected by #RoughnessChannel, red by default.  Channels are read as stored data in
 either filter colour space, without colour conversion.  A producer with a numerical result supplies the value
 directly.  Values are limited to the range 0 - 1.  Pixels outside of the producer's result, and fully transparent
-pixels unless the `ALPHA` channel is selected, use #Exponent.  The map is aligned with the scene and sampled at each
-output pixel, as for #NormalMap.
+pixels unless the `ALPHA` channel is selected, use #Roughness in `STANDARD` mode or #Exponent in `LEGACY` mode.
+The map is aligned with the scene and sampled at each output pixel, as for #NormalMap.
 
 The map applies to the `SPECULAR` and `COMBINED` types, and binding it selects enhanced lighting at any Compliance
 setting.  In an `SVG1` or `SVG2` scene, this can change the `SPECULAR` result even when every pixel uses #Exponent.
-It does not affect the matcap reflection.  The `DIFFUSE` and `NORMAL` types ignore it.  Removing the producer clears
-this binding.
+The `DIFFUSE` and `NORMAL` types ignore it.  Removing the producer clears this binding.
 
 -END-
 
@@ -3210,7 +3489,8 @@ Range: [0,)
 
 For the `COMBINED` type, this field specifies the ks value of the Phong lighting model, and #Constant specifies kd.
 It is not used by the diffuse and specular types, for which #Constant is the only constant.  The default is 1, and
-the value must be zero or greater.
+the value must be zero or greater.  It does not affect #Matcap reflections.  In the `STANDARD` #MaterialModel it trims
+direct highlights after #Reflectivity has been applied, so leave it at 1 for a consistent response to both.
 
 *********************************************************************************************************************/
 
@@ -3232,7 +3512,7 @@ static ERR LIGHTINGFX_SET_SpecularConstant(extLightingFX *Self, double Value)
 Type: Selects diffuse lighting, specular lighting, combined shading or normal map output.
 Lookup: LT
 
-The `COMBINED` type reads an albedo from the #Mix input; refer to the class description.  It is the only type that
+The `COMBINED` type reads an albedo from @FilterEffect.Mix as described above.  It is the only type that
 renders more than one light, so the type cannot be changed while the effect has more than one light.  Call
 #SetDistantLight() or one of its siblings first to reduce the lights to one.
 
@@ -3240,6 +3520,7 @@ renders more than one light, so the type cannot be changed while the effect has 
 
 static ERR LIGHTINGFX_SET_Type(extLightingFX *Self, LT Value)
 {
+   if ((Value != LT::COMBINED) and (Self->MaterialModel IS LMM::STANDARD)) return ERR::InvalidState;
    if ((Value != LT::COMBINED) and (Self->Lights.size() > 1)) {
       kt::Log log;
       log.warning("The type must be COMBINED while the effect has %d lights.", int(Self->Lights.size()));
@@ -3360,17 +3641,23 @@ attributes when they differ from their defaults.  These include `xvg:features` f
 #RoughnessChannel, and `xvg:ambient` for #Ambient.  The
 `COMBINED` type also writes `metalness`, `fresnel`, `wrap`, `anisotropy` and `anisotropyAngle` for #Metalness, #Fresnel,
 #Wrap, #Anisotropy and #AnisotropyAngle when they are not zero, `matcapMode` if #MatcapMode is not `REFLECT`, and
-`matcapProjection`, `matcapBrightness`, `matcapSaturation`, `matcapRotation`, `matcapAxis`, `reflectivity` and
+`matcapProjection`, `matcapBrightness`, `matcapSaturation`, `matcapRotation`, `matcapAxis` and
 `reflectionBlur` for #MatcapProjection, #MatcapBrightness, #MatcapSaturation, #MatcapRotation, the three
-`MatcapAxis` fields, #Reflectivity and #ReflectionBlur when they differ from their defaults.  The `matcapAxis` value
+`MatcapAxis` fields and #ReflectionBlur when they differ from their defaults.  The `matcapAxis` value
 lists the X, Y and Z components.  The standard elements carry these settings as `xvg:combinedMetalness` and similar.
 #AORadius and #AOStrength are written as `xvg:aoRadius` and `xvg:aoStrength` when they differ from their defaults.
 An SVG-loaded matcap keeps its original relative reference so the image can be reloaded from the same document folder.
 For API-loaded images #MatcapPath must be document-relative.  A matcap supplied as a #Matcap bitmap returns
 `ERR::NoSupport` during serialisation.  A #MatcapEffect binding is written by @VectorFilter.EffectXML as
-`xvg:matcap="#name"`, or `xvg:combinedMatcap` on the standard elements, where `name` is the producer's result.  The
-attributes of `xvg:feLighting` and `xvg:feNormalMap` are written without the prefix because the elements are in the
-Kōtuku namespace.  The document must declare the prefix, for example `xmlns:xvg="http://www.kotuku.dev/xmlns/svg"`.
+`xvg:matcap="#name"`, or `xvg:combinedMatcap` on the standard elements, where `name` is the producer's result.
+The document must declare the prefix, for example `xmlns:xvg="http://www.kotuku.dev/xmlns/svg"`.
+
+On `xvg:feLighting`, `materialModel="standard"` selects the `STANDARD` model.  The default `LEGACY` model is
+omitted.  The `roughness` attribute defaults to 0.5.  The default `reflectivity` is 0.5 for `STANDARD` and 1
+for `LEGACY`.  An explicit #Reflectivity is written even when it equals the default so that it survives a later
+change of model.  The `metallicMap` and `reflectivityMap` attributes name earlier results, as for `roughnessMap`.
+The writer qualifies these map references with `xvg:`.  It writes `metallicChannel` and `reflectivityChannel`
+only when they differ from `RED`.
 
 Each light is written as a child element, in the order in which the lights were added.  The options of
 #SetLightOptions() are written on the light's element as `xvg:colour`, `xvg:intensity`, `xvg:range` and
@@ -3385,6 +3672,7 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
    const auto &Effect = (const extLightingFX &)Base;
    const bool combined = Effect.Type IS LT::COMBINED;
+   const bool standard = Effect.MaterialModel IS LMM::STANDARD;
    const bool normal = Effect.Type IS LT::NORMAL;
    const std::string prefix = (combined or normal) ? "" : "xvg:";
 
@@ -3447,6 +3735,15 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
       write_filter_xml_colour(Element, prefix + "ambient", ambient);
    }
 
+   if (standard) Element.attribute("materialModel", "standard");
+   if (Effect.Roughness != DEFAULT_ROUGHNESS) {
+      Element.attribute(combined ? "roughness" : prefix + "combinedRoughness", Effect.Roughness);
+   }
+   write_filter_xml_channel(Element, combined ? "metallicChannel" : prefix + "combinedMetallicChannel",
+      Effect.MetallicChannel);
+   write_filter_xml_channel(Element, combined ? "reflectivityChannel" : prefix + "combinedReflectivityChannel",
+      Effect.ReflectivityChannel);
+
    if (Effect.Metalness != 0) {
       Element.attribute(combined ? "metalness" : prefix + "combinedMetalness", Effect.Metalness);
    }
@@ -3501,7 +3798,9 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
          Element.number(axis.x) + ' ' + Element.number(axis.y) + ' ' + Element.number(axis.z));
    }
 
-   if (Effect.Reflectivity != 1.0) combined_attribute("reflectivity", "combinedReflectivity", Effect.Reflectivity);
+   if (Effect.ReflectivityProvided) {
+      combined_attribute("reflectivity", "combinedReflectivity", Effect.Reflectivity);
+   }
 
    if (Effect.ReflectionBlur != 0) {
       combined_attribute("reflectionBlur", "combinedReflectionBlur", Effect.ReflectionBlur);
@@ -3511,7 +3810,9 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.AOStrength != 0) Element.attribute(prefix + "aoStrength", Effect.AOStrength);
 
    // A light child would become a configured light when the SVG is read back.
-   if (combined and (Effect.MatcapMode IS MTC::ENVIRONMENT) and (not Effect.Configured)) return ERR::Okay;
+   if (combined and (standard or (Effect.MatcapMode IS MTC::ENVIRONMENT)) and (not Effect.Configured)) {
+      return ERR::Okay;
+   }
 
    const auto &first_light = Effect.Lights.front();
    if (normal and (not Effect.Configured) and (first_light.Intensity IS 1.0) and
@@ -3598,6 +3899,18 @@ static const FieldArray clLightingFXFields[] = {
    { "OcclusionStrength", FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_OcclusionStrength, LIGHTINGFX_SET_OcclusionStrength },
    { "RoughnessChannel",  FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, LIGHTINGFX_GET_RoughnessChannel, LIGHTINGFX_SET_RoughnessChannel, &clLightingFXMCH },
    { "RoughnessMap",      FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, LIGHTINGFX_GET_RoughnessMap, LIGHTINGFX_SET_RoughnessMap, CLASSID::FILTEREFFECT },
+   { "MaterialModel",       FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE,
+      LIGHTINGFX_GET_MaterialModel, LIGHTINGFX_SET_MaterialModel, &clLightingFXLMM },
+   { "MetallicChannel",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE,
+      LIGHTINGFX_GET_MetallicChannel, LIGHTINGFX_SET_MetallicChannel, &clLightingFXMCH },
+   { "MetallicMap",         FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE,
+      LIGHTINGFX_GET_MetallicMap, LIGHTINGFX_SET_MetallicMap, CLASSID::FILTEREFFECT },
+   { "ReflectivityChannel", FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE,
+      LIGHTINGFX_GET_ReflectivityChannel, LIGHTINGFX_SET_ReflectivityChannel, &clLightingFXMCH },
+   { "ReflectivityMap",     FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE,
+      LIGHTINGFX_GET_ReflectivityMap, LIGHTINGFX_SET_ReflectivityMap, CLASSID::FILTEREFFECT },
+   { "Roughness",           FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE,
+      LIGHTINGFX_GET_Roughness, LIGHTINGFX_SET_Roughness },
    { "XMLDef",            FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
@@ -3648,6 +3961,10 @@ filter_map_bindings resolve_filter_maps(extVectorFilter *Filter, extFilterEffect
          maps.NormalConvention = light->NormalConvention;
          maps[VFM::AO] = { light->OcclusionMap.Reference, light->OcclusionChannel };
          maps[VFM::ROUGHNESS] = { light->RoughnessMap.Reference, light->RoughnessChannel };
+         if (light->MaterialModel IS LMM::STANDARD) {
+            maps[VFM::METALLIC] = { light->MetallicMap.Reference, light->MetallicChannel };
+            maps[VFM::REFLECTIVITY] = { light->ReflectivityMap.Reference, light->ReflectivityChannel };
+         }
 
          const bool cavity = ((light->Features & LFX::CAVITY) != LFX::NIL) and (light->Cavity > 0);
          const bool ao = (light->AOStrength > 0) and (light->AORadius > 0) and light->has_indirect_light();

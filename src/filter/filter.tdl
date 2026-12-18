@@ -23,6 +23,10 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "REFLECTIVITY: Reflection strength.",
     { FINAL = "0: The complete pipeline (default)." })
 
+  enums("LMM", { type="int", start=0, comment="Material model for combined lighting." },
+    "LEGACY: Control direct highlights and matcap reflections independently (default).",
+    "STANDARD: Share reflectivity, roughness and metalness between direct and environment lighting.")
+
   enums("LS", { type="int", comment="Light source identifiers." },
     "DISTANT: Distant light source.",
     "SPOT: Spot light source.",
@@ -925,10 +929,16 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   klass('LightingFX', {
     base='FilterEffect', src='classes/filter_lighting.cpp', output='classes/filter_lighting_def.c',
     comment='Lighting filter support class.', extended=true,
-    references={ 'LT', 'LFX', 'LOF', 'NMC', 'MCH', 'MTC', 'MTP', 'LightOptions', 'LightGeometry', 'LS' }
+    references={ 'LT', 'LFX', 'LOF', 'NMC', 'MCH', 'MTC', 'MTP', 'LightOptions', 'LightGeometry', 'LS', 'LMM' }
   }, [[
     ~struct(FRGB) Colour
     ~int(LT) Type
+    ~int(LMM) MaterialModel
+    ~double Roughness
+    ~int(MCH) MetallicChannel
+    ~int(MCH) ReflectivityChannel
+    ~obj(FilterEffect) MetallicMap
+    ~obj(FilterEffect) ReflectivityMap
     ~int(LFX) Features
     ~struct(FRGB) Ambient
     ~int(NMC) NormalConvention
