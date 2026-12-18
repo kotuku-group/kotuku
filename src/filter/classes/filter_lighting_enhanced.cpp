@@ -883,24 +883,62 @@ static LIGHT_INLINE void write_standard(extLightingFX &FX, const lighting_materi
    uint8_t *Output, uint8_t R, uint8_t G, uint8_t B, uint8_t A)
 {
    const double strength = std::clamp(Material.Reflectivity, 0.0, 1.0);
+   const double metalness = Material.Metalness;
+   const double ambient = (1.0 - metalness) * Indirect;
+   if (strength <= 0.0) {
+      FX.write_lit(Albedo, 0, DR + FX.AmbientLight.Red * ambient, DG + FX.AmbientLight.Green * ambient,
+         DB + FX.AmbientLight.Blue * ambient, 0, 0, 0, Output, R, G, B, A);
+      return;
+   }
+
    const double dielectric = FX.Fresnel > 0 ? FX.Fresnel : 0.08;
    const double q = 1.0 - std::clamp(Mean.z, 0.0, 1.0);
-   const double grazing = q * q * q * q * q;
-   auto reflectance = [&](double Channel) {
-      const double facing = strength * std::lerp(dielectric, Channel, Material.Metalness);
-      return facing + (strength - facing) * grazing;
-   };
-   const double fr = reflectance(Albedo.r), fg = reflectance(Albedo.g), fb = reflectance(Albedo.b);
-   const double ambient = (1.0 - Material.Metalness) * Indirect;
+   const double q2 = q * q;
+   const double grazing = q2 * q2 * q;
+   const double glass = strength * (dielectric + (1.0 - dielectric) * grazing);
+
+   double fr, fg, fb;
+   if (metalness <= 0.0) {
+      fr = fg = fb = glass;
+   }
+   else if (metalness >= 1.0) {
+      const double scale = strength * (1.0 - grazing);
+      const double bias = strength * grazing;
+      fr = Albedo.r * scale + bias;
+      fg = Albedo.g * scale + bias;
+      fb = Albedo.b * scale + bias;
+   }
+   else {
+      auto reflectance = [&](double Channel) {
+         const double facing = strength * (dielectric + (Channel - dielectric) * metalness);
+         return facing + (strength - facing) * grazing;
+      };
+      fr = reflectance(Albedo.r);
+      fg = reflectance(Albedo.g);
+      fb = reflectance(Albedo.b);
+   }
+
    lighting_env::texel env{};
-   if (FX.MatcapEnv and (not FX.LitSphere) and (strength > 0) and (Albedo.a > 0)) {
+   if (FX.MatcapEnv and (not FX.LitSphere) and (Albedo.a > 0)) {
       env = FX.sample_matcap(Mean, Material.ReflectionBlur, true);
    }
+
    const double coverage = Indirect * Albedo.a;
-   FX.write_lit(Albedo, 0, (DR + FX.AmbientLight.Red * ambient) * (1 - fr),
-      (DG + FX.AmbientLight.Green * ambient) * (1 - fg), (DB + FX.AmbientLight.Blue * ambient) * (1 - fb),
-      fr * (SR + env[0] * coverage), fg * (SG + env[1] * coverage), fb * (SB + env[2] * coverage),
-      Output, R, G, B, A);
+   if (Albedo.a IS 1.0) {
+      FX.write_lit(Albedo, 0, (DR + FX.AmbientLight.Red * ambient) * (1.0 - fr),
+         (DG + FX.AmbientLight.Green * ambient) * (1.0 - fg), (DB + FX.AmbientLight.Blue * ambient) * (1.0 - fb),
+         fr * (SR + env[0] * coverage), fg * (SG + env[1] * coverage), fb * (SB + env[2] * coverage),
+         Output, R, G, B, A);
+   }
+   else {
+      // Only the dielectric share can catch direct light outside the albedo's coverage.
+      const double uncovered = glass * (1.0 - metalness) * (1.0 - Albedo.a);
+      FX.write_lit(Albedo, 0, (DR + FX.AmbientLight.Red * ambient) * (1.0 - fr),
+         (DG + FX.AmbientLight.Green * ambient) * (1.0 - fg), (DB + FX.AmbientLight.Blue * ambient) * (1.0 - fb),
+         fr * (SR * Albedo.a + env[0] * coverage) + SR * uncovered,
+         fg * (SG * Albedo.a + env[1] * coverage) + SG * uncovered,
+         fb * (SB * Albedo.a + env[2] * coverage) + SB * uncovered, Output, R, G, B, A);
+   }
 }
 
 //********************************************************************************************************************
@@ -919,11 +957,12 @@ LIGHT_INLINE void extLightingFX::enhanced_lights(const lit_surface &Surface, con
    float Cavity, float Indirect,
    uint8_t *Output, uint8_t R, uint8_t G, uint8_t B, uint8_t A, const lighting_material &Material)
 {
-   const double surface_z = double(Height) * (1.0 / 255.0) * Surface.spot_height;
    const double indirect = Indirect;
    const double kd = Material.Active ? Constant * (1.0 - Material.Metalness) : Constant;
    // Standard gain follows the reduced exponent after Toksvig filtering.
-   const double ks = Material.SpecularConstant * (Standard ? (Exponent + 2.0) / (8 * std::numbers::pi) : Gain);
+   constexpr double INV_8PI = 1.0 / (8.0 * std::numbers::pi);
+   const double ks = Material.SpecularConstant * (Standard ? (Exponent + 2.0) * INV_8PI : Gain);
+   const bool need_spec = (not Standard) or ((ks > 0.0) and (Material.Reflectivity > 0.0));
    double dr = 0, dg = 0, db = 0, sr = 0, sg = 0, sb = 0;
    double key_nl = 1.0; // N.L of the key light, for a LIGHT matcap
 
@@ -938,6 +977,7 @@ LIGHT_INLINE void extLightingFX::enhanced_lights(const lit_surface &Surface, con
          colour = light.colour;
       }
       else {
+         const double surface_z = double(Height) * (1.0 / 255.0) * Surface.spot_height;
          stl = point3(light.position.x - X, light.position.y - Y, light.position.z - surface_z);
          if (light.range > 0) {
             const double d2 = stl.dot(stl);
@@ -968,19 +1008,36 @@ LIGHT_INLINE void extLightingFX::enhanced_lights(const lit_surface &Surface, con
          diffuse = 0;
       }
       else if (Material.Active) {
-         double diffuse_occlusion = occlusion;
-         if ((light.wrap_shadows) and (nl < light.wrap_blend)) {
-            const double raised = double(light.raised ? Cavity * light.raised[Offset] : Cavity) * falloff;
-            const double turned = (nl <= 0) ? 1.0 : 1.0 - (nl / light.wrap_blend);
-            diffuse_occlusion += turned * (raised - occlusion);
+         if ((not Standard) or (kd > 0.0)) {
+            double diffuse_occlusion = occlusion;
+            if ((light.wrap_shadows) and (nl < light.wrap_blend)) {
+               const double raised = double(light.raised ? Cavity * light.raised[Offset] : Cavity) * falloff;
+               const double turned = (nl <= 0) ? 1.0 : 1.0 - (nl / light.wrap_blend);
+               diffuse_occlusion += turned * (raised - occlusion);
+            }
+            diffuse = kd * std::max(0.0, (nl + Wrap) * WrapScale) * diffuse_occlusion;
          }
-         diffuse = kd * std::max(0.0, (nl + Wrap) * WrapScale) * diffuse_occlusion;
+         else diffuse = 0.0;
       }
       else diffuse = kd * std::max(0.0, nl) * occlusion;
 
-      const double exponent = Material.Anisotropic ? anisotropic_exponent(Mean, half, Exponent, Material) : Exponent;
-      const double nh = std::max(0.0, Mean.dot(half));
-      const double specular = ks * std::pow(Standard ? std::min(nh, 1.0) : nh, exponent) * occlusion;
+      double specular = 0.0;
+      if constexpr (Standard) {
+         if (need_spec and (occlusion > 0.0)) {
+            const double nh = Mean.dot(half);
+            if (nh > 0.0) {
+               const double exponent = Material.Anisotropic ? anisotropic_exponent(Mean, half, Exponent, Material) :
+                  Exponent;
+               specular = ks * ((nh >= 1.0) ? 1.0 : std::pow(nh, exponent)) * occlusion;
+            }
+            else if (Exponent <= 0.0) specular = ks * occlusion;
+         }
+      }
+      else {
+         const double exponent = Material.Anisotropic ? anisotropic_exponent(Mean, half, Exponent, Material) : Exponent;
+         const double nh = std::max(0.0, Mean.dot(half));
+         specular = ks * std::pow(nh, exponent) * occlusion;
+      }
       dr += diffuse * colour.Red;
       dg += diffuse * colour.Green;
       db += diffuse * colour.Blue;
@@ -1056,16 +1113,195 @@ static void apply_normal_map_row(const filter_surface_view &Source, int SceneX, 
 }
 
 //********************************************************************************************************************
+// Reads a row of scalar map values at integer scene pixel centres, applying the map's channel, edge mode and fallback.
+// Aligned NEAREST/TRANSPARENT maps hoist bounds, format and channel dispatch outside the pixel loop.
+
+static void sample_scalar_map_row(const filter_map_view &Map, int SceneX, int SceneY, int Width, float *__restrict Dest,
+   bool Clamp01)
+{
+   const float fallback = Map.Contract.Fallback[0];
+   if (not Map.Source.Data) {
+      std::fill_n(Dest, Width, fallback);
+      return;
+   }
+
+   if ((Map.Contract.Interpolation != filter_interpolation::NEAREST) or (Map.Contract.Edge != FEM::TRANSPARENT)) {
+      const double scene_y = double(SceneY) + 0.5;
+      for (int i = 0; i < Width; ++i) {
+         const float value = Map.sample(double(SceneX + i) + 0.5, scene_y)[0];
+         if (not std::isfinite(value)) Dest[i] = fallback;
+         else Dest[i] = Clamp01 ? std::clamp(value, 0.0f, 1.0f) : value;
+      }
+      return;
+   }
+
+   const auto &src = Map.Source;
+   const int ly = SceneY - src.OriginY;
+   if ((ly < src.Valid.top) or (ly >= src.Valid.bottom)) {
+      std::fill_n(Dest, Width, fallback);
+      return;
+   }
+
+   const int lx0 = SceneX - src.OriginX;
+   const int first = std::clamp(src.Valid.left - lx0, 0, Width);
+   const int end = std::clamp(src.Valid.right - lx0, first, Width);
+   if (first > 0) std::fill_n(Dest, first, fallback);
+   if (end < Width) std::fill_n(Dest + end, Width - end, fallback);
+   if (first >= end) return;
+
+   if (src.Format IS filter_surface_format::SCALAR_F32) {
+      const float *__restrict row = (const float *)src.row(ly) + lx0;
+      if (Clamp01) {
+         for (int i = first; i < end; ++i) {
+            const float value = row[i];
+            Dest[i] = std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : fallback;
+         }
+      }
+      else {
+         for (int i = first; i < end; ++i) {
+            const float value = row[i];
+            Dest[i] = std::isfinite(value) ? value : fallback;
+         }
+      }
+      return;
+   }
+
+   if (src.Format IS filter_surface_format::VECTOR_F32) {
+      const float *__restrict row = (const float *)src.row(ly) + std::ptrdiff_t(lx0) * 2;
+      for (int i = first; i < end; ++i) {
+         const float v0 = row[std::ptrdiff_t(i) * 2], v1 = row[std::ptrdiff_t(i) * 2 + 1];
+         if (std::isfinite(v0) and std::isfinite(v1)) Dest[i] = Clamp01 ? std::clamp(v0, 0.0f, 1.0f) : v0;
+         else Dest[i] = fallback;
+      }
+      return;
+   }
+
+   if (src.Format IS filter_surface_format::RGBA_F32) {
+      const float *__restrict row = (const float *)src.row(ly) + std::ptrdiff_t(lx0) * 4;
+      for (int i = first; i < end; ++i) {
+         const float value = Map.hdr_sample(row + std::ptrdiff_t(i) * 4)[0];
+         if (not std::isfinite(value)) Dest[i] = fallback;
+         else Dest[i] = Clamp01 ? std::clamp(value, 0.0f, 1.0f) : value;
+      }
+      return;
+   }
+
+   const uint8_t *__restrict row = src.row(ly) + std::ptrdiff_t(lx0) * 4;
+   const auto &format = *src.Bitmap->ColourFormat;
+   const int alpha_off = format.AlphaPos >> 3;
+   const bool straight_stored = (src.Alpha IS filter_alpha::STRAIGHT) and
+      ((Map.Contract.Transfer IS filter_map_transfer::STORED) or (src.Encoding != CS::SRGB));
+
+   if (straight_stored) {
+      using enum filter_map_channel;
+      const auto channel = Map.Contract.XChannel;
+      if (channel IS ALPHA) {
+         for (int i = first; i < end; ++i) {
+            Dest[i] = float(double(row[std::ptrdiff_t(i) * 4 + alpha_off]) / 255.0);
+         }
+         return;
+      }
+      if ((channel IS RED) or (channel IS GREEN) or (channel IS BLUE)) {
+         const int ch_off = (channel IS RED) ? (format.RedPos >> 3) :
+            (channel IS GREEN) ? (format.GreenPos >> 3) : (format.BluePos >> 3);
+         if (Map.Contract.TransparentFallback) {
+            for (int i = first; i < end; ++i) {
+               const uint8_t *pixel = row + std::ptrdiff_t(i) * 4;
+               Dest[i] = pixel[alpha_off] ? float(double(pixel[ch_off]) / 255.0) : fallback;
+            }
+         }
+         else {
+            for (int i = first; i < end; ++i) {
+               Dest[i] = float(double(row[std::ptrdiff_t(i) * 4 + ch_off]) / 255.0);
+            }
+         }
+         return;
+      }
+      if (channel IS LUMINANCE) {
+         const int r_off = format.RedPos >> 3, g_off = format.GreenPos >> 3, b_off = format.BluePos >> 3;
+         const bool trans_fb = Map.Contract.TransparentFallback;
+         for (int i = first; i < end; ++i) {
+            const uint8_t *pixel = row + std::ptrdiff_t(i) * 4;
+            if (trans_fb and (not pixel[alpha_off])) Dest[i] = fallback;
+            else {
+               const float value = float(0.2126 * (double(pixel[r_off]) / 255.0) +
+                  0.7152 * (double(pixel[g_off]) / 255.0) + 0.0722 * (double(pixel[b_off]) / 255.0));
+               Dest[i] = Clamp01 ? std::clamp(value, 0.0f, 1.0f) : value;
+            }
+         }
+         return;
+      }
+   }
+
+   for (int i = first; i < end; ++i) {
+      const float value = Map.rgba_sample(row + std::ptrdiff_t(i) * 4)[0];
+      if (not std::isfinite(value)) Dest[i] = fallback;
+      else Dest[i] = Clamp01 ? std::clamp(value, 0.0f, 1.0f) : value;
+   }
+}
+
+//********************************************************************************************************************
+// Reads a row of parameter-map values into Dest, hoisting bounds and format dispatch for aligned scalar maps.
+
+static void sample_param_map_row(const filter_param_sampler &Param, int SceneX, int SceneY, int Width,
+   double *__restrict Dest)
+{
+   if ((not Param.Bound) or (not Param.Map.Source.Data)) {
+      std::fill_n(Dest, Width, Param.Constant);
+      return;
+   }
+
+   const auto &map = Param.Map;
+   const auto &src = map.Source;
+   if ((map.Contract.Edge IS FEM::TRANSPARENT) and (not map.ProducerRegion) and
+       (src.Format IS filter_surface_format::SCALAR_F32)) {
+      const int64_t ly = int64_t(SceneY) - src.OriginY;
+      const int64_t top = std::max<int64_t>(src.Valid.top, map.ParameterBounds.top);
+      const int64_t bottom = std::min<int64_t>(src.Valid.bottom, map.ParameterBounds.bottom);
+      if ((ly < top) or (ly >= bottom)) {
+         std::fill_n(Dest, Width, Param.Constant);
+         return;
+      }
+
+      const int64_t lx0 = int64_t(SceneX) - src.OriginX;
+      const int64_t left = std::max<int64_t>(src.Valid.left, map.ParameterBounds.left);
+      const int64_t right = std::min<int64_t>(src.Valid.right, map.ParameterBounds.right);
+      const int first = int(std::clamp<int64_t>(left - lx0, 0, Width));
+      const int end = int(std::clamp<int64_t>(right - lx0, first, Width));
+      if (first > 0) std::fill_n(Dest, first, Param.Constant);
+      if (end < Width) std::fill_n(Dest + end, Width - end, Param.Constant);
+      if (first >= end) return;
+
+      const float *__restrict row = (const float *)src.row(int(ly)) + lx0;
+      const double constant = Param.Constant;
+      if ((Param.Min IS 0.0) and (Param.Max IS 1.0)) {
+         for (int i = first; i < end; ++i) {
+            const float value = row[i];
+            Dest[i] = std::isfinite(value) ? std::clamp(double(value), 0.0, 1.0) : constant;
+         }
+      }
+      else {
+         for (int i = first; i < end; ++i) {
+            Dest[i] = Param.eval_unit(row[i]);
+         }
+      }
+      return;
+   }
+
+   for (int i = 0; i < Width; ++i) Dest[i] = Param.sample_pixel(SceneX + i, SceneY);
+}
+
+//********************************************************************************************************************
 // Multiplies a row of cavity terms by the ambient occlusion map, for indirect light.  The map is sampled at the centre
 // of each output pixel, and its value ao is limited to 0 - 1 and applied as 1 + strength * (ao - 1).
 
-static void occlusion_row(const lit_surface &Surface, int Y, const float *Cavity, float *Indirect, int Width)
+static void occlusion_row(const lit_surface &Surface, int Y, const float *__restrict Cavity,
+   float *__restrict Indirect, int Width)
 {
-   const auto &map = *Surface.occlusion;
+   sample_scalar_map_row(*Surface.occlusion, Surface.scene_x, Surface.scene_y + Y, Width, Indirect, true);
    const double strength = Surface.occlusion_strength;
-   const double scene_y = Surface.scene_y + Y + 0.5;
    for (int x=0; x < Width; ++x) {
-      const double ao = std::clamp(double(map.sample(Surface.scene_x + x + 0.5, scene_y)[0]), 0.0, 1.0);
+      const double ao = double(Indirect[x]);
       Indirect[x] = Cavity[x] * float(std::max(0.0, 1.0 + (strength * (ao - 1.0))));
    }
 }
@@ -1073,21 +1309,32 @@ static void occlusion_row(const lit_surface &Surface, int Y, const float *Cavity
 //********************************************************************************************************************
 // Standard material maps store normalised values in the selected channel.  A missing sample uses the scalar field.
 
-static double material_sample(const filter_map_view &Map, double X, double Y)
+static LIGHT_INLINE double material_sample(const filter_map_view &Map, double X, double Y)
 {
    const float value = Map.sample(X + 0.5, Y + 0.5)[0];
    return std::isfinite(value) ? std::clamp(double(value), 0.0, 1.0) : Map.Contract.Fallback[0];
 }
 
-static double standard_exponent(double Roughness)
+static LIGHT_INLINE double standard_exponent(double Roughness)
 {
    const double r = std::max(0.045, Roughness);
    return std::clamp(2.0 / (r * r * r * r) - 2.0, 1.0, 2048.0);
 }
 
-static float standard_blur(double Roughness)
+static LIGHT_INLINE float standard_blur(double Roughness)
 {
    return float(Roughness * (1.7 - 0.7 * Roughness));
+}
+
+static void standard_roughness_row(const lit_surface &Surface, int Y, float *__restrict Exponents,
+   float *__restrict Blurs, int Width)
+{
+   sample_scalar_map_row(*Surface.roughness, Surface.scene_x, Surface.scene_y + Y, Width, Exponents, true);
+   for (int x=0; x < Width; ++x) {
+      const double r = double(Exponents[x]);
+      Exponents[x] = float(standard_exponent(r));
+      Blurs[x] = standard_blur(r);
+   }
 }
 
 //********************************************************************************************************************
@@ -1316,6 +1563,22 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
    const bool mapped_blur = Standard and rough and (ReflectionBlur <= 0);
    const float exponent   = float(reference);
 
+   // Hoist invariant standard-shading flags outside the row loop so distant lights avoid per-pixel dispatch.
+   const auto &fixed_mat = *Surface.material;
+   const auto bindings = Surface.material_maps;
+   const bool only_spec_binding = Standard and bindings and (*bindings)[LIGHTING_PARAM_SPECULAR_CONSTANT] and
+      (not (*bindings)[LIGHTING_PARAM_ANISOTROPY]) and (not (*bindings)[LIGHTING_PARAM_ANISOTROPY_ANGLE]) and
+      (not (*bindings)[LIGHTING_PARAM_METALNESS]) and (not (*bindings)[LIGHTING_PARAM_REFLECTIVITY]) and
+      (not (*bindings)[LIGHTING_PARAM_REFLECTION_BLUR]);
+   const bool all_distant = Standard and (not Surface.lights.empty()) and
+      std::ranges::all_of(Surface.lights, [](const lit_light &L) { return L.kind IS LS::DISTANT; });
+   const bool fast_standard = Standard and all_distant and (not LitSphere) and (not fixed_mat.Anisotropic) and
+      ((not bindings) or only_spec_binding);
+   const bool fast_single = fast_standard and (Surface.lights.size() IS 1);
+   const bool has_diffuse_direct = Constant > 0.0;
+   const bool has_env_diffuse = MatcapEnv and MatcapEnv->HasDiffuse and (not LitSphere);
+   constexpr double INV_8PI = 1.0 / (8.0 * std::numbers::pi);
+
    auto pixel_exponent = [rough, toksvig, exponent_row, factor, reference](int X) {
       const double base = rough ? double(exponent_row[X]) : reference;
       return toksvig ? base * double(factor[X]) : base;
@@ -1326,13 +1589,7 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
    for (int y=StartY; y < EndY; ++y) {
       const auto &cur = slots[y % 3];
       if constexpr (Standard) {
-         if (rough) {
-            for (int x=0; x < Width; ++x) {
-               const double r = material_sample(*Surface.roughness, Surface.scene_x + x, Surface.scene_y + y);
-               exponent_row[x] = float(standard_exponent(r));
-               gain_row[x] = standard_blur(r);
-            }
-         }
+         if (rough) standard_roughness_row(Surface, y, exponent_row, gain_row, Width);
       }
       else if (rough) roughness_row(Surface, y, SpecularExponent, exponent_row, gain_row, Width);
 
@@ -1421,6 +1678,157 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
             (material.SpecularConstant != fixed.SpecularConstant);
          return material;
       };
+
+      if constexpr (Standard) {
+         if (fast_standard) {
+            constexpr int STRIP = 256;
+            float metallic_buf[STRIP], refl_buf[STRIP];
+            double spec_buf[STRIP];
+            const bool has_metallic = Surface.metallic != nullptr;
+            const bool has_refl = Surface.reflectivity != nullptr;
+            const auto spec_param = only_spec_binding ? (*bindings)[LIGHTING_PARAM_SPECULAR_CONSTANT] : nullptr;
+            const int scene_y = Surface.scene_y + y;
+            const std::ptrdiff_t row_off = std::ptrdiff_t(y) * Width;
+
+            if (fast_single) {
+               const auto &light = Surface.lights[0];
+               const point3 stl = light.direction;
+               const point3 half = light.half;
+               const FRGB colour = light.colour;
+               const float *l_shadow = light.shadow ? light.shadow + row_off : nullptr;
+               const float *l_raised = light.raised ? light.raised + row_off : nullptr;
+               const bool l_wrap = light.wrap_shadows;
+               const double l_wrap_blend = light.wrap_blend;
+               const double wrap = Wrap, wrap_scale = WrapScale;
+
+               for (int x0 = 0; x0 < Width; x0 += STRIP) {
+                  const int len = std::min(STRIP, Width - x0);
+                  if (has_metallic) {
+                     sample_scalar_map_row(*Surface.metallic, Surface.scene_x + x0, scene_y, len, metallic_buf, true);
+                  }
+                  if (has_refl) {
+                     sample_scalar_map_row(*Surface.reflectivity, Surface.scene_x + x0, scene_y, len, refl_buf, true);
+                  }
+                  if (spec_param) sample_param_map_row(*spec_param, Surface.scene_x + x0, scene_y, len, spec_buf);
+
+                  for (int i = 0; i < len; ++i, dptr += bpp) {
+                     const int x = x0 + i;
+                     const point3 normal(nx[x], ny[x], nz[x]);
+                     const auto sample = read_albedo(Surface, albedo, x);
+                     const point3 mean = toksvig ? point3(mean_x[x], mean_y[x], mean_z[x]) : normal;
+                     auto mat = fixed_mat;
+                     if (has_metallic) mat.Metalness = double(metallic_buf[i]);
+                     if (has_refl) mat.Reflectivity = double(refl_buf[i]);
+                     if (mapped_blur) mat.ReflectionBlur = gain_row[x];
+                     if (spec_param) mat.SpecularConstant = spec_buf[i];
+
+                     const double cav = double(cavity[x]);
+                     const double ind = double(indirect[x]);
+                     const double occ = l_shadow ? cav * double(l_shadow[x]) : cav;
+                     const double kd = has_diffuse_direct ? Constant * (1.0 - mat.Metalness) : 0.0;
+                     double dr = 0.0, dg = 0.0, db = 0.0;
+                     if (kd > 0.0) {
+                        const double nl = normal.dot(stl);
+                        double diff_occ = occ;
+                        if (l_wrap and (nl < l_wrap_blend)) {
+                           const double lifted = l_raised ? cav * double(l_raised[x]) : cav;
+                           const double turned = (nl <= 0.0) ? 1.0 : 1.0 - (nl / l_wrap_blend);
+                           diff_occ += turned * (lifted - occ);
+                        }
+                        const double diffuse = kd * std::max(0.0, (nl + wrap) * wrap_scale) * diff_occ;
+                        dr = diffuse * colour.Red;
+                        dg = diffuse * colour.Green;
+                        db = diffuse * colour.Blue;
+                        if (has_env_diffuse) add_environment_diffuse(normal, kd, ind, dr, dg, db);
+                     }
+
+                     double sr = 0.0, sg = 0.0, sb = 0.0;
+                     if ((mat.Reflectivity > 0.0) and (mat.SpecularConstant > 0.0) and (occ > 0.0)) {
+                        const double exp_v = pixel_exponent(x);
+                        const double nh = mean.dot(half);
+                        if (nh > 0.0) {
+                           const double ks = mat.SpecularConstant * (exp_v + 2.0) * INV_8PI;
+                           const double specular = ks * ((nh >= 1.0) ? 1.0 : std::pow(nh, exp_v)) * occ;
+                           sr = specular * colour.Red;
+                           sg = specular * colour.Green;
+                           sb = specular * colour.Blue;
+                        }
+                        else if (exp_v <= 0.0) {
+                           const double specular = mat.SpecularConstant * 2.0 * INV_8PI * occ;
+                           sr = specular * colour.Red;
+                           sg = specular * colour.Green;
+                           sb = specular * colour.Blue;
+                        }
+                     }
+                     write_standard(*this, mat, mean, sample, ind, dr, dg, db, sr, sg, sb, dptr, R, G, B, A);
+                  }
+               }
+               continue;
+            }
+
+            const double wrap = Wrap, wrap_scale = WrapScale;
+            for (int x0 = 0; x0 < Width; x0 += STRIP) {
+               const int len = std::min(STRIP, Width - x0);
+               if (has_metallic) {
+                  sample_scalar_map_row(*Surface.metallic, Surface.scene_x + x0, scene_y, len, metallic_buf, true);
+               }
+               if (has_refl) {
+                  sample_scalar_map_row(*Surface.reflectivity, Surface.scene_x + x0, scene_y, len, refl_buf, true);
+               }
+               if (spec_param) sample_param_map_row(*spec_param, Surface.scene_x + x0, scene_y, len, spec_buf);
+
+               for (int i = 0; i < len; ++i, dptr += bpp) {
+                  const int x = x0 + i;
+                  const point3 normal(nx[x], ny[x], nz[x]);
+                  const auto sample = read_albedo(Surface, albedo, x);
+                  const point3 mean = toksvig ? point3(mean_x[x], mean_y[x], mean_z[x]) : normal;
+                  auto mat = fixed_mat;
+                  if (has_metallic) mat.Metalness = double(metallic_buf[i]);
+                  if (has_refl) mat.Reflectivity = double(refl_buf[i]);
+                  if (mapped_blur) mat.ReflectionBlur = gain_row[x];
+                  if (spec_param) mat.SpecularConstant = spec_buf[i];
+
+                  const double cav = double(cavity[x]);
+                  const double ind = double(indirect[x]);
+                  const double kd = has_diffuse_direct ? Constant * (1.0 - mat.Metalness) : 0.0;
+                  const double exp_v = pixel_exponent(x);
+                  const bool need_spec = (mat.Reflectivity > 0.0) and (mat.SpecularConstant > 0.0);
+                  const double ks = need_spec ? mat.SpecularConstant * (exp_v + 2.0) * INV_8PI : 0.0;
+                  const std::ptrdiff_t off = row_off + x;
+                  double dr = 0.0, dg = 0.0, db = 0.0, sr = 0.0, sg = 0.0, sb = 0.0;
+
+                  for (const auto &light : Surface.lights) {
+                     const double occ = light.shadow ? cav * double(light.shadow[off]) : cav;
+                     if (kd > 0.0) {
+                        const double nl = normal.dot(light.direction);
+                        double diff_occ = occ;
+                        if (light.wrap_shadows and (nl < light.wrap_blend)) {
+                           const double lifted = light.raised ? cav * double(light.raised[off]) : cav;
+                           const double turned = (nl <= 0.0) ? 1.0 : 1.0 - (nl / light.wrap_blend);
+                           diff_occ += turned * (lifted - occ);
+                        }
+                        const double diffuse = kd * std::max(0.0, (nl + wrap) * wrap_scale) * diff_occ;
+                        dr += diffuse * light.colour.Red;
+                        dg += diffuse * light.colour.Green;
+                        db += diffuse * light.colour.Blue;
+                     }
+                     if (need_spec and (occ > 0.0)) {
+                        const double nh = mean.dot(light.half);
+                        double specular = 0.0;
+                        if (nh > 0.0) specular = ks * ((nh >= 1.0) ? 1.0 : std::pow(nh, exp_v)) * occ;
+                        else if (exp_v <= 0.0) specular = ks * occ;
+                        sr += specular * light.colour.Red;
+                        sg += specular * light.colour.Green;
+                        sb += specular * light.colour.Blue;
+                     }
+                  }
+                  if ((kd > 0.0) and has_env_diffuse) add_environment_diffuse(normal, kd, ind, dr, dg, db);
+                  write_standard(*this, mat, mean, sample, ind, dr, dg, db, sr, sg, sb, dptr, R, G, B, A);
+               }
+            }
+            continue;
+         }
+      }
 
       if (Standard or not Surface.lights.empty()) {
          for (int x=0; x < Width; ++x, dptr += bpp) {

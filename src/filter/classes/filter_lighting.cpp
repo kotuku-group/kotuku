@@ -156,6 +156,10 @@ albedo * (1 - m) * (1 - F) * (ambient + kd * N.L * light) +
 where base is 0.08, or #Fresnel if it is set.  Use a `LINEAR_RGB` filter for lighting in linear light.  Set
 @VectorFilter.Precision to `HDR` to retain narrow highlights, which can be many times brighter than white.
 
+In `STANDARD` mode the albedo's alpha weights diffuse light, ambient light, matcap reflections and the metallic
+share of direct highlights.  A metal's highlights fade with its anti-aliased edges, even at grazing angles.
+The dielectric share of direct highlights remains visible on transparent surfaces such as glass.
+
 The `LEGACY` model accepts three material terms, all of which are disabled by default.  With #Metalness m,
 #Fresnel f0 and #Wrap w, the result is
 
@@ -795,7 +799,7 @@ class extLightingFX : public extFilterEffect {
       const albedo_sample &, int, int, std::ptrdiff_t, float, float, float, uint8_t *, uint8_t, uint8_t, uint8_t,
       uint8_t, const lighting_material &);
    inline lighting_env::texel sample_matcap(const point3 &, float, bool) const;
-   inline uint8_t encode_channel(double, bool);
+   LIGHT_INLINE uint8_t encode_channel(double, bool);
    template <bool SPECULAR, class LIGHT> void render_svg_rows(int, int, const objBitmap *, const map_height &, int,
       int, LIGHT);
    void render_svg(int, int, const objBitmap *, const lit_light &, double, const map_height &, int, int);
@@ -1152,7 +1156,7 @@ inline lighting_env::texel extLightingFX::sample_matcap(const point3 &Normal, fl
 // Encodes one channel of light, clamped to 0 - 1, for output.  Round selects rounding in sRGB filters; otherwise the
 // value is truncated as the SVG functions do.  Linear light is always rounded.
 
-inline uint8_t extLightingFX::encode_channel(double Value, bool Round)
+LIGHT_INLINE uint8_t extLightingFX::encode_channel(double Value, bool Round)
 {
    const float value = float(std::clamp(Value, 0.0, 1.0));
    if (Linear) return glLinearRGB.invert16(uint16_t((value * 65535.0f) + 0.5f));
@@ -1251,6 +1255,18 @@ LIGHT_INLINE void extLightingFX::write_lit(const albedo_sample &Albedo, double I
    double DB, double SR, double SG, double SB, uint8_t *Output, uint8_t R, uint8_t G, uint8_t B, uint8_t A)
 {
    const double coverage = Albedo.a;
+   if (coverage IS 1.0) {
+      const double red = (Albedo.r * ((AmbientLight.Red * Indirect) + DR)) + SR;
+      const double green = (Albedo.g * ((AmbientLight.Green * Indirect) + DG)) + SG;
+      const double blue = (Albedo.b * ((AmbientLight.Blue * Indirect) + DB)) + SB;
+      if (HDRData) return write_lit_hdr(Output, red, green, blue, 1.0);
+      Output[R] = encode_channel(red, true);
+      Output[G] = encode_channel(green, true);
+      Output[B] = encode_channel(blue, true);
+      Output[A] = 255;
+      return;
+   }
+
    const double alpha = std::max(coverage, std::min(1.0, std::max(std::max(SR, SG), SB)));
    if (alpha <= 0) {
       if (HDRData) write_lit_hdr(Output, 0, 0, 0, 0);
@@ -3003,11 +3019,12 @@ This field blends between the two: the diffuse light is multiplied by `1 - Metal
 light is blended from the light's colour towards the albedo's.  Ambient light is unchanged in `LEGACY` mode.
 In `STANDARD` mode it fades with the diffuse light.  #MetallicMap can override this field in that mode.
 
-As a metal's highlights take the albedo's colour, in `LEGACY` mode they do not extend over transparent areas of the
-albedo.  In `STANDARD` mode the albedo's alpha weights its colour and matcap reflections, but not direct highlights.
-If #Fresnel is set, the reflectance at normal incidence blends from #Fresnel to the albedo's colour, and the highlights
-of a metal still turn white at grazing angles.  In `STANDARD` mode they turn to a neutral colour of strength
-#Reflectivity.
+In `STANDARD` mode, a pixel with metalness m and albedo alpha a contributes `1 - m` of the dielectric highlight
+and `m * a` of the metal highlight.  This weighting applies after the reflectance of each rises towards
+#Reflectivity at grazing angles.  A fully transparent pixel therefore contributes only the dielectric share.
+
+In `LEGACY` mode the albedo's alpha weights the metal's facing reflectance.  If #Fresnel is set, a metal's
+highlights still turn white at grazing angles.
 
 A metal's albedo is its reflectance at normal incidence, which is much brighter than the colour that the metal appears
 to have in shade.  A diffuse-style colour such as `#b5893a` for brass gives a dark metal with dim highlights.  The

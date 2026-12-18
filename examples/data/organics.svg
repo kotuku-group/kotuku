@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- Created in 2026 by Paul Manias.  Inspired by the work of Vladimir Golovin.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512">
+  <title>Organics</title>
+  <desc></desc>
+
+  <xvg:let name="colourVariation" expr="xvg:clamp(xvg:num('colourVariation', 0.2), 0, 1)"/>
+  <xvg:let name="detail" expr="xvg:clamp(xvg:num('detail', 0.67), 0, 1)"/>
+  <xvg:let name="darkLight" expr="xvg:clamp(xvg:num('darkLight', 0.3), 0, 1)"/>
+  <xvg:let name="roughness" expr="xvg:clamp(xvg:num('roughness', 0.662826), 0, 1)"/>
+  <xvg:let name="frequency" expr="xvg:clamp(xvg:num('frequency', 0.39), 0, 1)"/>
+  <xvg:let name="variation" expr="xvg:num('variation', 19156)"/>
+  <xvg:let name="relief" expr="xvg:num('relief', 0.2)"/>
+  <xvg:let name="brightness" expr="xvg:num('brightness', 2.8)"/>
+  <xvg:let name="saturation" expr="xvg:num('saturation', 1)"/>
+  <xvg:let name="rotation" expr="xvg:num('rotation', 47.6774977)"/>
+  <xvg:let name="occlusion" expr="xvg:num('occlusion', 2)"/>
+  <xvg:let name="midtones" expr="xvg:num('midtones', 0)"/>
+  <xvg:let name="lightStrength" expr="xvg:num('lightStrength', 0)"/>
+  <xvg:let name="environment" expr="xvg:str('environment', 'environments:church.svg')"/>
+  <xvg:let name="origin" expr="concat(512 * (($variation * 131) mod 97), ' ', 512 * (($variation * 173) mod 89))"/>
+
+  <!-- Gain and offset match the first two moments of each source noise field at the preset seed. -->
+
+  <xvg:let name="heightGain" expr="xvg:num('heightGain', 0.4412)"/>
+  <xvg:let name="heightOffset" expr="xvg:num('heightOffset', 0.3881)"/>
+  <xvg:let name="maskGain" expr="xvg:num('maskGain', 0.6809)"/>
+  <xvg:let name="maskOffset" expr="xvg:num('maskOffset', 0.3318)"/>
+  <xvg:let name="elevation" expr="xvg:rad(16)"/>
+  <xvg:let name="rotationAxis" expr="normalize-space(translate(xvg:str('axis', '-0.05531 0.998171 0.024395'), ',', ' '))"/>
+  <xvg:let name="axisYZ" expr="substring-after($rotationAxis, ' ')"/>
+  <xvg:let name="ax" expr="xs:double(substring-before($rotationAxis, ' '))"/>
+  <xvg:let name="ay" expr="xs:double(substring-before($axisYZ, ' '))"/>
+  <xvg:let name="az" expr="xs:double(substring-after($axisYZ, ' '))"/>
+  <xvg:let name="axisLength" expr="math:sqrt($ax * $ax + $ay * $ay + $az * $az)"/>
+  <xvg:let name="ux" expr="if ($axisLength > 0) then $ax div $axisLength else 0"/>
+  <xvg:let name="uy" expr="if ($axisLength > 0) then $ay div $axisLength else 1"/>
+  <xvg:let name="uz" expr="if ($axisLength > 0) then $az div $axisLength else 0"/>
+  <xvg:let name="ca" expr="math:cos(xvg:rad($rotation))"/>
+  <xvg:let name="sa" expr="math:sin(xvg:rad($rotation))"/>
+  <xvg:let name="ey" expr="math:sin($elevation)"/>
+  <xvg:let name="ez" expr="math:cos($elevation)"/>
+  <xvg:let name="projection" expr="($uy * $ey + $uz * $ez) * (1 - $ca)"/>
+  <xvg:let name="wx" expr="($uy * $ez - $uz * $ey) * $sa + $ux * $projection"/>
+  <xvg:let name="wy" expr="$ey * $ca - $ux * $ez * $sa + $uy * $projection"/>
+  <xvg:let name="wz" expr="$ez * $ca + $ux * $ey * $sa + $uz * $projection"/>
+  <xvg:let name="windowAngle" expr="xvg:deg(math:atan2(-$wy, -$wx))"/>
+  <xvg:let name="windowElevation" expr="xvg:deg(math:asin(xvg:clamp($wz, -1, 1)))"/>
+
+  <!-- A frontal Church window produces clipped white cores in the shallow-relief presets. -->
+  <xvg:let name="facing" expr="math:pow(max((0, $wz)), 24)"/>
+  <xvg:let name="corePower" expr="max((16, 42 - 66 * $facing))"/>
+  <xvg:let name="coreGain" expr="math:sqrt($brightness div 1.5) * (0.95 + 3.4 * $facing)"/>
+
+  <xvg:let name="skyStrength" expr="math:sqrt($brightness div 1.5) *
+    (if ($lightStrength > 0) then 0.4 else (if ($occlusion > 0) then 0.85 else 0.45))"/>
+  <xvg:let name="bodyExposure" expr="if ($lightStrength > 0) then 0.98 else 1.015 - 0.13 * $facing"/>
+
+  <defs>
+    <filter id="organics" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
+      <xvg:maps diffuse="albedo" bump="height" normalScale="{512 * $relief}"
+        reflectivity="finishReflectivity" roughness="finishRoughness"/>
+
+      <!-- Export the base material before adding the window and area lights. -->
+
+      <feFlood flood-color="white" result="finishReflectivity"/>
+      <feFlood flood-color="black" result="finishRoughness"/>
+
+      <!-- One noise field drives the shape of every octave in the two correlated fold fields. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0088867187" seed="{$variation + 15853}"
+        numOctaves="1" persistence="0" origin="{$origin}" normalise="true"
+        xvg:outputMode="height" result="shapeNoise"/>
+
+      <xvg:feGrade in="shapeNoise" contrast=".7" result="waveShape"/>
+
+      <xvg:curve id="folds" expression="Wave(frequency={0.0094 + 0.0846 * $frequency}, phase=-.22,
+        avariance=.75, fvariance=.75, variation={$variation + 13170})">
+        <xvg:param target="wave.shape" in="waveShape" min="-1" max="1"/>
+      </xvg:curve>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0020507813" seed="{$variation}"
+        numOctaves="7" persistence="{0.45 * $roughness}" origin="{$origin}" normalise="true" octaveProfile="#folds"
+        xvg:outputMode="height" result="heightRaw"/>
+
+      <xvg:feMath in="heightRaw" operator="multiply" valueB="{$heightGain}" result="heightScaled"/>
+      <xvg:feMath in="heightScaled" operator="add" valueB="{$heightOffset}" result="height"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0020507813" seed="{$variation}"
+        numOctaves="7" persistence="{0.9 * $detail}" origin="{$origin}" normalise="true" octaveProfile="#folds"
+        xvg:outputMode="height" result="pigmentMaskRaw"/>
+
+      <xvg:feMath in="pigmentMaskRaw" operator="multiply" valueB="{$maskGain}" result="pigmentMaskScaled"/>
+      <xvg:feMath in="pigmentMaskScaled" operator="add" valueB="{$maskOffset}" result="pigmentMask"/>
+
+      <!-- Pigment noise mixes the two pigments, and a second field mixes this colour with black. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.00703125" seed="{$variation + 21463}"
+        numOctaves="1" persistence="0" origin="{$origin}" normalise="true"
+        xvg:outputMode="height" result="pigmentNoise"/>
+
+      <xvg:feGrade in="pigmentNoise" contrast=".7" result="pigmentMix"/>
+
+      <feFlood flood-color="param(colour1) #a7f3c0" result="pigment1"/>
+
+      <feFlood flood-color="param(colour2) #e5bd48" result="pigment2"/>
+
+      <xvg:feMath in="pigment2" in2="pigment1" in3="pigmentMix" operator="lerp" outputMode="image" result="pigment"/>
+      <xvg:feMath in="pigment" in2="pigmentMask" operator="multiply" outputMode="image" result="tissue"/>
+
+      <!-- Hue noise reverses the hue endpoints as Color Variation increases. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.00328125" seed="{$variation + 9512}"
+        numOctaves="1" persistence="0" origin="{$origin}" normalise="true"
+        xvg:outputMode="height" result="hueNoise"/>
+
+      <xvg:feGrade in="hueNoise" contrast=".76" result="hueMix"/>
+
+      <xvg:feGrade in="tissue" saturation="-.05" lightness=".04" result="tint">
+        <xvg:param target="hue" in="hueMix" min="{72 * $colourVariation}" max="{-72 * $colourVariation}"/>
+      </xvg:feGrade>
+
+      <feComponentTransfer in="tint" xvg:profile="Step(threshold=.5, smooth=1, shape={2 * $darkLight - 1})"
+        xvg:preserveColour="hsy" result="albedo"/>
+
+      <feImage href="{$environment}" x="0" y="0" width="512" height="512"
+        preserveAspectRatio="none" result="environmentMap"/>
+
+      <!-- Keep the panorama sharp. The window and area passes below supply the direct glints. -->
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="{512 * $relief}" materialModel="standard"
+        roughnessMap="finishRoughness" reflectivityMap="finishReflectivity" fresnel="0.26"
+        diffuseConstant="1.35" specularConstant="0"
+        ambient="#25292e" matcap="#environmentMap" matcapMode="environment" matcapProjection="equirectangular"
+        matcapBrightness="{0.9 * math:sqrt($brightness)}" matcapSaturation="{$saturation}"
+        matcapRotation="{$rotation}" matcapAxis="{$ux} {$uy} {$uz}"
+        aoStrength="{0.6 * $occlusion * (1 - $midtones)}" aoRadius="12" result="lit">
+
+        <feDistantLight azimuth="{220 + $rotation}" elevation="55" xvg:colour="#eff6ff"
+          xvg:intensity="{if ($lightStrength > 0) then 0.08 else 0.31}"/>
+
+        <feDistantLight azimuth="param(lightAngle) 0" elevation="param(lightElevation) 45"
+          xvg:colour="param(lightColour) white" xvg:intensity="{0.9 * $lightStrength}"/>
+      </xvg:feLighting>
+
+      <!-- Preset 2 also has a subtractive area light. Approximate its lobe with a second lighting pass. -->
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="{512 * $relief}" materialModel="standard"
+        roughness="0.549" reflectivity="0.8" diffuseConstant="1.07" specularConstant="6.2" result="subtractive">
+        <feDistantLight azimuth="218.25994" elevation="9.87121" xvg:colour="#ffcc99"
+          xvg:intensity="{xvg:num('subtractiveStrength', 0)}"/>
+      </xvg:feLighting>
+
+      <xvg:feMath in="lit" in2="subtractive" operator="subtract" outputMode="image" alphaMode="opaque" result="shaded"/>
+
+      <!-- Display response fitted to the preset’s lit reference. -->
+
+      <feComponentTransfer in="shaded" result="body">
+        <feFuncR type="gamma" amplitude="param(redGain) 1.3295" exponent="{xvg:num('toneExponent', 0.95) + 0.04}"/>
+        <feFuncG type="gamma" amplitude="param(greenGain) 1.3621" exponent="{xvg:num('toneExponent', 0.95) + 0.04}"/>
+        <feFuncB type="gamma" amplitude="param(blueGain) 1.7308" exponent="{xvg:num('toneExponent', 0.95) + 0.04}"/>
+      </feComponentTransfer>
+
+      <!-- The environment and direct-light reflections add to the calibrated body colour.
+           Keep these lobes neutral so dark pigments can still carry white glints. -->
+
+      <xvg:feLighting in="height" surfaceScale="{512 * $relief}" materialModel="standard" metalness="1"
+        roughness="0.366" reflectivity="0.224" diffuseConstant="0" result="window">
+        <feDistantLight azimuth="{$windowAngle}" elevation="{$windowElevation}" xvg:colour="white"/>
+      </xvg:feLighting>
+
+      <xvg:feLighting in="height" surfaceScale="{512 * $relief}" materialModel="standard" metalness="1"
+        roughness="0.366" reflectivity="0.224" diffuseConstant="0" result="areaLight">
+        <feDistantLight azimuth="{180 + xvg:num('lightAngle', 0)}" elevation="param(lightElevation) 45"/>
+      </xvg:feLighting>
+
+      <feComponentTransfer in="window" result="windowGlint">
+        <feFuncR type="gamma" exponent="{$corePower}" amplitude="{$coreGain}"/>
+        <feFuncG type="gamma" exponent="{$corePower}" amplitude="{$coreGain}"/>
+        <feFuncB type="gamma" exponent="{$corePower}" amplitude="{$coreGain}"/>
+      </feComponentTransfer>
+
+      <feComponentTransfer in="window" result="skyFill">
+        <feFuncR type="gamma" exponent=".38" amplitude="{0.09 * $skyStrength}"/>
+        <feFuncG type="gamma" exponent=".38" amplitude="{0.13 * $skyStrength}"/>
+        <feFuncB type="gamma" exponent=".38" amplitude="{0.19 * $skyStrength}"/>
+      </feComponentTransfer>
+
+      <feComponentTransfer in="areaLight" result="directGlint">
+        <feFuncR type="gamma" exponent="5.5" amplitude="{1.2 * $lightStrength}"/>
+        <feFuncG type="gamma" exponent="5.5" amplitude="{1.2 * $lightStrength}"/>
+        <feFuncB type="gamma" exponent="5.5" amplitude="{1.2 * $lightStrength}"/>
+      </feComponentTransfer>
+
+      <xvg:feMath in="windowGlint" in2="directGlint" operator="add" outputMode="image" result="glints"/>
+      <xvg:feMath in="body" operator="multiply" valueB="{$bodyExposure}" outputMode="image" result="exposed"/>
+      <xvg:feMath in="exposed" in2="skyFill" operator="add" outputMode="image" result="skyLit"/>
+      <xvg:feMath in="skyLit" in2="glints" operator="add" outputMode="image"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" filter="url(#organics)"/>
+</svg>

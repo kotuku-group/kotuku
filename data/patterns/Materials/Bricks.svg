@@ -72,8 +72,8 @@
       <!-- Soft matte upper-left lighting with gentle wrap and subtle mortar recession, clipped to 432 x 256. -->
 
       <xvg:feLighting in="height" in2="albedo" x="0" y="0" width="432" height="256" surfaceScale=".6"
-        diffuseConstant="0.78" specularConstant="0.04" specularExponent="8" ambient="#504c48"
-        wrap="0.35" xvg:cavity="0.30" xvg:penumbra="2.5">
+        materialModel="standard" roughness="0.669" reflectivity="0.5" diffuseConstant="0.81"
+        specularConstant="2.5" ambient="#53504b" wrap="0.35" xvg:cavity="0.30" xvg:penumbra="2.5">
         <feDistantLight azimuth="265" elevation="62"/>
       </xvg:feLighting>
     </filter>

@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+
+  <xvg:let name="seed" expr="round(xvg:num('variation', 1))"/>
+  <xvg:let name="tile" expr="xvg:num('seamless', 1)"/>
+  <xvg:let name="period" expr="if ($tile) then 31 else 0"/>
+  <xvg:let name="slime" expr="xvg:clamp(xvg:num('sliminess', 0.1), 0, 1)"/>
+  <xvg:let name="blur" expr="xvg:clamp(xvg:num('reflectionBlur', 0), 0, 1)"/>
+  <xvg:let name="forest" expr="if (xvg:str('environment', 'Bridge') = 'Forest') then 1 else 0"/>
+  <xvg:let name="rotation" expr="xvg:num('rotation', 38.5)"/>
+  <xvg:let name="brightness" expr="max((0, xvg:num('brightness', 1)))"/>
+  <xvg:let name="saturation" expr="xvg:num('saturation', 1)"/>
+  <xvg:let name="relief" expr="512 * xvg:num('height', 0.04)"/>
+  <xvg:let name="angle" expr="xvg:rad($rotation - (if ($forest) then -15 else 9))"/>
+  <xvg:let name="sunX" expr="0.92 * math:tan($angle div 2)"/>
+  <xvg:let name="sunY" expr="if ($forest) then 0.11 else 0.29"/>
+  <xvg:let name="radius" expr="0.026 + 0.057 * $blur"/>
+  <xvg:let name="gain" expr="math:sqrt($brightness)"/>
+
+  <defs>
+    <filter id="caviar" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
+      <!-- Surface map exports. The lighting below takes slopes of relief * dh/dx, and a derived normal
+        has slopes of 2 * normalScale * dh/dx, hence half the relief. -->
+
+      <xvg:maps diffuse="albedo" bump="height" normalScale="{0.5 * $relief}"
+        normalEdge="{if ($tile) then 'repeat' else 'clamp'}"
+        reflectivity="finishReflectivity" roughness="finishRoughness"/>
+      <!-- Constant surface finish: reflectivity, metallic fraction and reflection blur. -->
+      <feFlood flood-color="white" result="finishReflectivity"/>
+      <feFlood flood-color="rgb({100 * $blur}%, {100 * $blur}%, {100 * $blur}%)" result="finishRoughness"/>
+
+      <xvg:feCellular mode="f1" metric="euclidean" cellSize="{512 div 31}" period="{$period}"
+        seed="{$seed}" jitter="1" smoothness="0" xvg:outputMode="height" result="sharp"/>
+      <xvg:feCellular mode="f1" metric="euclidean" cellSize="{512 div 31}" period="{$period}"
+        seed="{$seed}" jitter="1" smoothness="0.25" xvg:outputMode="height" result="soft"/>
+      <xvg:feMath in="sharp" operator="multiply" valueB="-0.46" result="falloff"/>
+      <xvg:feMath in="falloff" operator="add" valueB="0.702" result="mask"/>
+      <xvg:feMath in="soft" operator="multiply" in2="soft" result="radius2"/>
+      <xvg:feMath in="radius2" operator="multiply" valueB="-0.35" result="depth"/>
+      <xvg:feMath in="depth" operator="add" valueB="0.574" result="dome"/>
+      <feGaussianBlur in="dome" stdDeviation="{10 * $slime}" edgeMode="wrap"
+        xvg:outputMode="height" result="height"/>
+
+      <!-- Noise varies the colour across groups of eggs. -->
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed}" baseFrequency="{3.6 div 512}"
+        period="{if ($tile) then 3.6 else 0}" blend="true" persistence="0.1" numOctaves="7"
+        normalise="true" xvg:outputMode="height" result="noise"/>
+      <feFlood flood-color="param(noise) #b4b89b" result="pigment"/>
+      <xvg:feMath in="noise" operator="multiply" valueB="1.58" result="contrast"/>
+      <xvg:feMath in="contrast" operator="subtract" valueB="0.29" result="perlin"/>
+      <xvg:feMath in="mask" operator="multiply" in2="perlin" result="amount"/>
+      <xvg:feMath in="pigment" operator="multiply" in2="amount" outputMode="image" result="albedo"/>
+
+      <!-- Wrapped differences keep the normals continuous. Fine periodic noise breaks up the reflections. -->
+      <xvg:feTransform in="height" dx="-1" edgeMode="repeat" result="xNext"/>
+      <xvg:feTransform in="height" dx="1" edgeMode="repeat" result="xPrev"/>
+      <xvg:feMath in="xNext" operator="subtract" in2="xPrev" result="xDiff"/>
+      <xvg:feMath in="xDiff" operator="multiply" valueB="{0.5 * $relief}" result="xSlope"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.25" period="{if ($tile) then 128 else 0}"
+        seed="{$seed + 1}" numOctaves="2" normalise="true" xvg:outputMode="height" result="xGrain"/>
+      <xvg:feMath in="xGrain" operator="subtract" valueB="0.5" result="xFine"/>
+      <xvg:feMath in="xFine" operator="multiply" valueB="{0.015 * $relief * (1 - $blur)}" result="xDetail"/>
+      <xvg:feMath in="xSlope" operator="add" in2="xDetail" result="sx"/>
+      <xvg:feTransform in="height" dy="-1" edgeMode="repeat" result="yNext"/>
+      <xvg:feTransform in="height" dy="1" edgeMode="repeat" result="yPrev"/>
+      <xvg:feMath in="yNext" operator="subtract" in2="yPrev" result="yDiff"/>
+      <xvg:feMath in="yDiff" operator="multiply" valueB="{0.5 * $relief}" result="ySlope"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.25" period="{if ($tile) then 128 else 0}"
+        seed="{$seed + 2}" numOctaves="2" normalise="true" xvg:outputMode="height" result="yGrain"/>
+      <xvg:feMath in="yGrain" operator="subtract" valueB="0.5" result="yFine"/>
+      <xvg:feMath in="yFine" operator="multiply" valueB="{0.015 * $relief * (1 - $blur)}" result="yDetail"/>
+      <xvg:feMath in="ySlope" operator="add" in2="yDetail" result="sy"/>
+
+      <xvg:feMath in="sx" operator="subtract" valueB="{$sunX}" result="azimuth"/>
+      <xvg:feMath in="azimuth" operator="multiply" valueB="24" result="branches"/>
+      <xvg:feMath in="branches" operator="sin" result="outline"/>
+      <xvg:feMath in="outline" operator="multiply" valueB="{0.045 * (1 - $blur)}" result="canopy"/>
+      <xvg:feMath in="sy" operator="add" in2="canopy" result="opening"/>
+      <xvg:feMath in="opening" operator="smoothstep" valueB="{0.18 - 0.1 * $blur}" valueC="{0.29 + 0.1 * $blur}"
+        result="sky"/>
+      <xvg:feMath in="sky" operator="multiply" valueB="{if ($forest) then 0.085 else 0.245 + 0.085 * ($gain - 1)}"
+        result="horizon"/>
+
+      <xvg:feMath in="sx" operator="subtract" valueB="{if ($forest) then 0.12 else 0.39 * $sunX - 0.084}"
+        result="gapx"/>
+      <xvg:feMath in="gapx" operator="divide" valueB="0.066" result="gapxNorm"/>
+      <xvg:feMath in="gapxNorm" operator="multiply" in2="gapxNorm" result="gapx2"/>
+      <xvg:feMath in="sy" operator="subtract" valueB="0.19" result="gapy"/>
+      <xvg:feMath in="gapy" operator="divide" valueB="0.08" result="gapyNorm"/>
+      <xvg:feMath in="gapyNorm" operator="multiply" in2="gapyNorm" result="gapy2"/>
+      <xvg:feMath in="gapx2" operator="add" in2="gapy2" result="gapR2"/>
+      <xvg:feMath in="gapR2" operator="multiply" valueB="-0.5" result="gapPower"/>
+      <xvg:feMath in="gapPower" operator="exp" result="gapShape"/>
+      <xvg:feMath in="gapShape" operator="multiply" valueB="{if ($forest) then 0.45 else 0.19}" result="gap"/>
+
+      <xvg:feMath in="azimuth" operator="divide" valueB="0.095" result="glowxNorm"/>
+      <xvg:feMath in="glowxNorm" operator="multiply" in2="glowxNorm" result="glowx2"/>
+      <xvg:feMath in="sy" operator="subtract" valueB="{$sunY}" result="glowy"/>
+      <xvg:feMath in="glowy" operator="divide" valueB="0.11" result="glowyNorm"/>
+      <xvg:feMath in="glowyNorm" operator="multiply" in2="glowyNorm" result="glowy2"/>
+      <xvg:feMath in="glowx2" operator="add" in2="glowy2" result="glowR2"/>
+      <xvg:feMath in="glowR2" operator="multiply" valueB="-0.5" result="glowPower"/>
+      <xvg:feMath in="glowPower" operator="exp" result="glowShape"/>
+      <xvg:feMath in="glowShape" operator="multiply" valueB="{if ($forest) then 0.18 else 0.19 div max((1, $gain))}"
+        result="glow"/>
+
+      <xvg:feMath in="azimuth" operator="divide" valueB="{$radius}" result="glintxNorm"/>
+      <xvg:feMath in="glintxNorm" operator="multiply" in2="glintxNorm" result="glintx2"/>
+      <xvg:feMath in="glowy" operator="divide" valueB="{$radius}" result="glintyNorm"/>
+      <xvg:feMath in="glintyNorm" operator="multiply" in2="glintyNorm" result="glinty2"/>
+      <xvg:feMath in="glintx2" operator="add" in2="glinty2" result="glintR2"/>
+      <xvg:feMath in="glintR2" operator="multiply" valueB="-0.5" result="glintPower"/>
+      <xvg:feMath in="glintPower" operator="exp" result="glintShape"/>
+      <xvg:feMath in="glintShape" operator="multiply" valueB="{1.05 div (1 + 3.6 * $blur)}" result="glint"/>
+      <xvg:feMath in="horizon" operator="add" in2="gap" result="skyLight"/>
+
+      <xvg:feMath in="sx" operator="subtract" valueB="{if ($forest) then -0.28 else $sunX + 0.06}"
+        result="sidex"/>
+      <xvg:feMath in="sidex" operator="divide" valueB="0.045" result="sidexNorm"/>
+      <xvg:feMath in="sidexNorm" operator="multiply" in2="sidexNorm" result="sidex2"/>
+      <xvg:feMath in="sy" operator="subtract" valueB="{if ($forest) then 0.24 else -0.04}" result="sidey"/>
+      <xvg:feMath in="sidey" operator="divide" valueB="0.11" result="sideyNorm"/>
+      <xvg:feMath in="sideyNorm" operator="multiply" in2="sideyNorm" result="sidey2"/>
+      <xvg:feMath in="sidex2" operator="add" in2="sidey2" result="sideR2"/>
+      <xvg:feMath in="sideR2" operator="multiply" valueB="-0.5" result="sidePower"/>
+      <xvg:feMath in="sidePower" operator="exp" result="sideShape"/>
+      <xvg:feMath in="sideShape" operator="multiply" valueB="{if ($forest) then 0.27 else 0.17}" result="side"/>
+
+      <xvg:feMath in="skyLight" operator="add" in2="side" result="ambient"/>
+      <xvg:feMath in="ambient" operator="add" valueB="{if ($forest) then 0.111 else 0.081}" result="shade"/>
+      <xvg:feMath in="glow" operator="add" in2="glint" result="halo"/>
+      <xvg:feMath in="shade" operator="add" in2="halo" result="reflection"/>
+      <xvg:feMath in="reflection" operator="multiply" valueB="{$gain}" result="lit"/>
+
+      <!-- Combine reflected and diffuse light in squared RGB. -->
+      <feFlood flood-color="#fffae4" result="warm"/>
+      <feColorMatrix in="warm" type="saturate" values="{$saturation}" result="tint"/>
+      <xvg:feMath in="tint" operator="multiply" in2="lit" outputMode="image" result="reflected"/>
+      <xvg:feMath in="albedo" operator="multiply" valueB="{0.87 * math:pow($brightness, 0.40)}" outputMode="image"
+        result="body"/>
+      <xvg:feMath in="body" operator="hypot" in2="reflected" outputMode="image" result="surface"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" filter="url(#caviar)"/>
+</svg>

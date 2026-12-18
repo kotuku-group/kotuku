@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+
+  <xvg:let name="variation" expr="round(xvg:num('variation', 1))"/>
+  <xvg:let name="tile" expr="if (xvg:num('seamless', 0) > 0) then 1 else 0"/>
+  <xvg:let name="factor" expr="max((0.01, xvg:num('sizeFactor', 1)))"/>
+  <xvg:let name="size" expr="if ($tile) then max((1, round($factor))) else $factor"/>
+  <xvg:let name="spines" expr="round(xvg:clamp(xvg:num('spines', 2), 1, 10))"/>
+  <xvg:let name="ribs" expr="round(xvg:clamp(xvg:num('ribs', 9), 1, 30))"/>
+  <xvg:let name="phase" expr="1 - 2 * xvg:clamp(xvg:num('spinePhase', 0.3), 0, 1)"/>
+  <xvg:let name="scale" expr="xvg:clamp(xvg:num('spineScale', 0.64), 0, 1)"/>
+  <xvg:let name="cells" expr="max((2, round(9.6 * math:pow(1.055 - $scale, 1.35))))"/>
+  <xvg:let name="amount" expr="xvg:clamp(xvg:num('distortion', 1), 0, 1)"/>
+  <xvg:let name="stretch" expr="0.5 * xvg:clamp(xvg:num('distortStretch', 0.27), 0, 1)"/>
+  <xvg:let name="angle" expr="360 * xvg:clamp(xvg:num('distortAngle', 0.28), 0, 1)"/>
+  <xvg:let name="warpScale" expr="2.25 + 0.75 * xvg:clamp(xvg:num('distortScale', 0.57), 0, 1)"/>
+  <xvg:let name="across" expr="7.8 * $size * math:pow(3.055 - $warpScale, 1.446)"/>
+  <xvg:let name="along" expr="$across * math:exp10(-2 * $stretch) * (1 - math:pow($stretch, 4.4))"/>
+  <xvg:let name="warp" expr="$amount * (if ($tile) then 1.15 else 1)"/>
+
+  <xvg:let name="sv" expr="round(xvg:clamp(xvg:num('spineVariation', 375), 1, 1000))"/>
+  <xvg:let name="dv" expr="round(xvg:clamp(xvg:num('distortVariation', 488), 1, 1000))"/>
+  <xvg:let name="curveIndex" expr="(index-of((375,388,225,72,215,337,383), $sv), 8)[1]"/>
+  <xvg:let name="warpIndex" expr="(index-of((488,817,256,123,368), $dv), 6)[1]"/>
+  <xvg:let name="curveSeed" expr="(36,1471,161,695,380,493,734,$sv)[$curveIndex] + $variation - 1"/>
+  <xvg:let name="seedX" expr="(66,137,184,71,124,$dv)[$warpIndex] + $variation - 1"/>
+  <xvg:let name="seedY" expr="(167,137,88,138,80,$dv + 917)[$warpIndex] + $variation - 1"/>
+  <xvg:let name="mixX" expr="(50,189,145,79,5,$dv + 134)[$warpIndex] + $variation - 1"/>
+  <xvg:let name="mixY" expr="(134,212,53,244,81,$dv + 719)[$warpIndex] + $variation - 1"/>
+  <xvg:let name="gainX" expr="(0.82,1.6,1.22,1.03,-0.84,1.15)[$warpIndex]"/>
+  <xvg:let name="gainY" expr="(-1.4,1.42,1.18,1.27,-1.15,1.15)[$warpIndex]"/>
+  <xvg:let name="weightX" expr="(-1.1,-0.68,-1.08,0.78,-0.76,0.75)[$warpIndex]"/>
+  <xvg:let name="weightY" expr="(-0.58,-0.62,-0.69,-0.59,-0.72,0.75)[$warpIndex]"/>
+  <xvg:let name="bias" expr="(if ($cells = 2) then -0.081 else -0.018,
+    0.111,-0.08,0.05,-0.05,-0.066,-0.015,0)[$curveIndex]"/>
+
+  <xvg:let name="blur" expr="xvg:clamp(xvg:num('reflectionBlur', 0.39), 0, 1)"/>
+  <xvg:let name="metal" expr="xvg:clamp(xvg:num('metallic', 1), 0, 1)"/>
+  <xvg:let name="shine" expr="xvg:clamp(xvg:num('reflectivity', 1), 0, 1)"/>
+  <xvg:let name="brightness" expr="max((0, xvg:num('brightness', 1.35)))"/>
+  <xvg:let name="rotation" expr="xvg:num('rotation', 24)"/>
+  <xvg:let name="relief" expr="512 * xvg:num('relief', 0.2) div $size"/>
+
+  <defs>
+    <filter id="alien" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="-3" y="-3" width="518" height="518" color-interpolation-filters="sRGB">
+      <xvg:maps diffuse="albedo" bump="height" normalScale="{0.65 * $relief}"
+        normalEdge="{if ($tile) then 'repeat' else 'clamp'}" reflectivity="finishReflectivity" metallic="finishMetallic"
+        roughness="finishRoughness"/>
+      <feFlood flood-color="rgb({100 * $shine}%, {100 * $shine}%, {100 * $shine}%)" result="finishReflectivity"/>
+      <feFlood flood-color="rgb({100 * $metal}%, {100 * $metal}%, {100 * $metal}%)" result="finishMetallic"/>
+      <feFlood flood-color="rgb({100 * $blur}%, {100 * $blur}%, {100 * $blur}%)" result="finishRoughness"/>
+      <!-- Move both gradients before evaluation to keep the rib crests smooth. -->
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seedX}" angle="{$angle}" blend="true"
+        baseFrequency="{$along div 512} {$across div 512}" period="{$tile * $along} {$tile * $across}"
+        outputMode="height" result="warpX"/>
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seedY}" angle="{$angle}" blend="true"
+        baseFrequency="{$along div 512} {$across div 512}" period="{$tile * $along} {$tile * $across}"
+        outputMode="height" result="warpY"/>
+      <xvg:feFractalNoise type="fractalNoise" seed="{$mixX}" angle="{$angle}" blend="true"
+        baseFrequency="{$along div 512} {$across div 512}" period="{$tile * $along} {$tile * $across}"
+        outputMode="height" result="otherX"/>
+      <xvg:feFractalNoise type="fractalNoise" seed="{$mixY}" angle="{$angle}" blend="true"
+        baseFrequency="{$along div 512} {$across div 512}" period="{$tile * $along} {$tile * $across}"
+        outputMode="height" result="otherY"/>
+
+      <!-- Give the lighting kernel three units of neighbouring height beyond each edge. Keep the
+        repeat distance at 512 units even though the filter now spans 518. -->
+      <xvg:feMath operator="position" outputMode="vector" result="full"/>
+      <xvg:feMath in="full" operator="multiply" valueB="{518 div 512}" outputMode="vector" result="span"/>
+      <xvg:feMath in="span" operator="subtract" valueB="{3 div 512}" outputMode="vector" result="uv"/>
+
+      <xvg:feMath in="warpX" in2="warpY" operator="pack" outputMode="vector" result="noise"/>
+      <xvg:feMath in="noise" operator="subtract" valueB="0.5" outputMode="vector" result="centred"/>
+      <xvg:feMath in="centred" operator="multiply" valueB="{$gainX} {$gainY}" outputMode="vector" result="first"/>
+      <xvg:feMath in="otherX" in2="otherY" operator="pack" outputMode="vector" result="other"/>
+      <xvg:feMath in="other" operator="subtract" valueB="0.5" outputMode="vector" result="delta"/>
+      <xvg:feMath in="delta" operator="multiply" valueB="{$weightX} {$weightY}" outputMode="vector" result="second"/>
+      <xvg:feMath in="first" operator="add" in2="second" outputMode="vector" result="displacement"/>
+      <xvg:feMath in="displacement" operator="multiply" valueB="{$warp}" outputMode="vector" result="offset"/>
+      <xvg:feMath in="uv" operator="multiply" valueB="{$size}" outputMode="vector" result="domain"/>
+      <xvg:feMath in="domain" in2="offset" operator="add" outputMode="vector" result="warped"/>
+
+      <xvg:feMath in="warped" operator="vecX" result="x"/>
+      <xvg:feMath in="x" operator="multiply" valueB="{$spines}" result="cycles"/>
+      <xvg:feMath in="cycles" operator="fract" result="local"/>
+      <xvg:feMath in="local" operator="multiply" valueB="2" result="pair"/>
+      <xvg:feMath in="pair" operator="subtract" valueB="1" result="signed"/>
+      <xvg:feMath in="signed" operator="abs" result="distance"/>
+      <xvg:feMath in="none" valueA="{1 + $phase}" operator="subtract" in2="distance" result="shift"/>
+      <xvg:feMath in="shift" operator="fract" result="u"/>
+      <feComponentTransfer in="u" result="profile" xvg:profile="Noise(scale={$cells div 4}, roughness=0.05,
+        details=0, amplitude=1, periodic=1, variation={$curveSeed}, maximum=0.89)"/>
+
+      <xvg:feMath in="profile" operator="add" valueB="{$bias}" result="adjusted"/>
+      <xvg:feMath in="adjusted" operator="clamp" valueB="0" valueC="0.89" result="spine"/>
+
+      <xvg:feMath in="warped" operator="vecY" result="y"/>
+      <xvg:feMath in="y" operator="multiply" valueB="{6.28318530718 * $ribs}" result="radians"/>
+      <xvg:feMath in="radians" operator="cos" result="wave"/>
+      <xvg:feMath in="wave" operator="multiply" valueB="-0.5" result="half"/>
+      <xvg:feMath in="half" operator="add" valueB="0.5" result="rib"/>
+      <xvg:feMath in="spine" operator="subtract" valueB="0.5" result="burn"/>
+      <xvg:feMath in="burn" operator="max" valueB="0" result="low"/>
+      <xvg:feMath in="spine" operator="lerp" in2="low" in3="rib" result="height"/>
+      <xvg:feGradientMap in="height" result="albedo"/>
+
+      <!-- Blur the panorama before reflecting it. Reconstruct the bright sky from the green channel,
+        then tint the reflected light with the metallic fraction of the surface colour. -->
+
+      <feImage href="environments:entrance.svg" width="518" height="518" preserveAspectRatio="none" result="entrance"/>
+      <feGaussianBlur in="entrance" stdDeviation="{2 + 23 * $blur * $blur}" edgeMode="wrap" result="hall"/>
+      <feFlood flood-color="white" result="white"/>
+      <xvg:feLighting in="height" in2="white" resolutionScale="2" surfaceScale="{0.65 * $relief}" features="none"
+        materialModel="standard" metalness="1" roughness="0" reflectivity="1" diffuseConstant="0" matcap="#hall"
+        matcapMode="reflect" matcapProjection="equirectangular" matcapRotation="{$rotation + 180}"
+        matcapBrightness="1" matcapSaturation="{0.68 * xvg:num('saturation', 1)}" result="reflection"/>
+      <xvg:feMath resolutionScale="2" in="reflection" channel="G" operator="multiply" valueB="1.15" result="sky"/>
+      <xvg:feMath resolutionScale="2" in="sky" operator="min" valueB="1" result="peak"/>
+      <xvg:feMath resolutionScale="2" in="peak" operator="pow" valueB="8" result="glare"/>
+      <xvg:feMath resolutionScale="2" in="none" valueA="1.016" operator="subtract" in2="glare" result="headroom"/>
+      <xvg:feMath resolutionScale="2" in="none" valueA="{1.24 * $brightness}"
+        operator="divide" in2="headroom" result="radiance"/>
+      <xvg:feMath resolutionScale="2" in="radiance" operator="sqrt" result="gain"/>
+      <xvg:feMath in="white" operator="lerp" in2="albedo" valueC="{$metal}" outputMode="image" result="tint"/>
+      <xvg:feMath resolutionScale="2" in="reflection" operator="multiply" in2="tint" outputMode="image" result="metal"/>
+      <xvg:feMath resolutionScale="2" in="metal" operator="multiply" in2="gain" outputMode="image" result="lit"/>
+      <xvg:feMath in="albedo" operator="multiply" valueB="{0.52 * math:sqrt($brightness)}"
+        outputMode="image" result="diffuse"/>
+      <xvg:feMath in="diffuse" operator="lerp" in2="lit" valueC="{$shine}" outputMode="image"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" filter="url(#alien)"/>
+</svg>

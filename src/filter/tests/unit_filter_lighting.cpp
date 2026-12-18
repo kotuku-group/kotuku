@@ -463,6 +463,63 @@ bool test_standard_transfer(kt::Log &Log)
 }
 
 //********************************************************************************************************************
+// A red metal has no facing green or blue reflection.  At grazing angles even those channels must fade with coverage.
+
+bool test_standard_coverage(kt::Log &Log)
+{
+   using namespace lookup_tests;
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create material coverage scene");
+   scene.Scene->setCompliance(VSC::NONE);
+   auto filter = scene.Filter;
+   auto normal = objFloodFX::create::local(scene.owner());
+   auto paint = objFloodFX::create::local(scene.owner());
+   auto light = objLightingFX::create::local(scene.owner());
+   CHECK(normal and paint and light and (normal->setColour({ 1, 128 / 255.0f, 1, 1 }) IS ERR::Okay) and
+      (paint->setColour({ 1, 0, 0, 1 }) IS ERR::Okay), "Create tilted normal and red albedo");
+   CHECK((light->setType(LT::COMBINED) IS ERR::Okay) and (light->setMaterialModel(LMM::STANDARD) IS ERR::Okay) and
+      (light->setInput(normal) IS ERR::Okay) and (light->setNormalMap(normal) IS ERR::Okay) and
+      (light->setMix(paint) IS ERR::Okay) and (light->setFeatures(LFX::NIL) IS ERR::Okay) and
+      (light->setConstant(0) IS ERR::Okay) and (light->setReflectivity(1) IS ERR::Okay) and
+      (light->setRoughness(1) IS ERR::Okay) and (light->setDistantLight(0, 90) IS ERR::Okay), "Isolate direct light");
+
+   std::array<float, SIZE * SIZE * 4> samples{};
+   for (auto precision : { VFP::SDR, VFP::HDR }) {
+      CHECK(filter->setPrecision(precision) IS ERR::Okay, "Set coverage precision");
+      const bool hdr = precision IS VFP::HDR;
+      const double tolerance = hdr ? 1e-6 : 0.501 / 255;
+      for (int angle : { 0, 80 }) {
+         // Equal X and Z in the map give the requested tilt when X is scaled by tan(angle).
+         const double radians = angle * std::numbers::pi / 180;
+         CHECK(light->setNormalStrength(std::tan(radians)) IS ERR::Okay, "Set normal angle");
+         const double z = std::cos(radians);
+         const double lobe = 3 * z / (8 * std::numbers::pi);
+         const double grazing = std::pow(1 - z, 5);
+         for (double m : { 0.0, 0.5, 1.0 }) {
+            CHECK(light->setMetalness(m) IS ERR::Okay, "Set coverage metalness");
+            const double glass = (1 - m) * (0.08 + 0.92 * grazing);
+            for (double a : { 0.0, 0.25, 0.5, 1.0 }) {
+               CHECK((paint->setOpacity(a) IS ERR::Okay) and
+                  (filter->evaluate(SIZE, SIZE, nullptr, samples) IS ERR::Okay), "Evaluate coverage");
+               const double coverage = hdr ? a : std::floor(a * 255) / 255;
+               const double red = lobe * (glass + m * coverage);
+               const double other = lobe * (glass + m * coverage * grazing);
+               const double alpha = std::max(coverage, red);
+               const double scale = alpha > 0 ? 1 / alpha : 0;
+               const double expected[] = { red * scale, other * scale, other * scale, alpha };
+               for (int c=0; c < 4; ++c) {
+                  CHECK(std::abs(samples[c] - expected[c]) < tolerance,
+                     "%s angle %d M %g alpha %g channel %d expected %g got %g",
+                     hdr ? "HDR" : "SDR", angle, m, a, c, expected[c], samples[c]);
+               }
+            }
+         }
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
 // A numerical map covering half the surface distinguishes an invalid sample, an absent sample and a valid zero.
 
 bool test_standard_map_range(kt::Log &Log)
@@ -719,7 +776,7 @@ void filter_lighting_ao_unit_tests(int &Passed, int &Total)
 void filter_lighting_tile_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterLightingTileTests");
-   for (auto test : { test_standard_transfer, test_standard_map_range, test_tiled_lighting,
+   for (auto test : { test_standard_transfer, test_standard_coverage, test_standard_map_range, test_tiled_lighting,
          test_repeated_export_blocks, test_rotated_tiles }) {
       ++Total;
       if (test(log)) ++Passed;

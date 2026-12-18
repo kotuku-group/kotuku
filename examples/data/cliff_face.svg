@@ -1,0 +1,272 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+  <title>Cliff</title>
+  <desc>Fractured strata with two mineral colours following the relief.</desc>
+
+  <xvg:let name="angle1" expr="xvg:num('angle1', 31.0142)"/>
+  <xvg:let name="angle2" expr="xvg:num('angle2', 53.9036)"/>
+  <xvg:let name="detailVertical" expr="xvg:num('detailVertical', 0)"/>
+  <xvg:let name="vertical1" expr="xvg:num('vertical1', 0)"/>
+  <xvg:let name="colour1" expr="xvg:num('colour1', 3)"/>
+  <xvg:let name="colour2" expr="xvg:num('colour2', 12)"/>
+  <xvg:let name="detailStretch" expr="xvg:num('detailStretch', 0.186899)"/>
+  <xvg:let name="detailScale" expr="xvg:num('detailScale', 0.768681)"/>
+  <xvg:let name="detailAmount" expr="xvg:num('detailAmount', 0.649229)"/>
+  <xvg:let name="roughness1" expr="xvg:num('roughness1', 0.410583)"/>
+  <xvg:let name="contrast1" expr="xvg:num('contrast1', 0.679463)"/>
+  <xvg:let name="stretch1" expr="xvg:num('stretch1', 0.727889)"/>
+  <xvg:let name="scale1" expr="xvg:num('scale1', 0.419963)"/>
+  <xvg:let name="scale3" expr="xvg:num('scale3', 0.901028)"/>
+  <xvg:let name="scale5" expr="xvg:num('scale5', 0.864026)"/>
+  <xvg:let name="contrast2" expr="xvg:num('contrast2', 0.487988)"/>
+  <xvg:let name="scale2" expr="xvg:num('scale2', 0.180559)"/>
+  <xvg:let name="stretch2" expr="xvg:num('stretch2', 0.852476)"/>
+  <xvg:let name="stretch3" expr="xvg:num('stretch3', 0.32014)"/>
+  <xvg:let name="scale4" expr="xvg:num('scale4', 0.551425)"/>
+  <xvg:let name="hueRange" expr="xvg:num('hueRange', 0.66309)"/>
+  <xvg:let name="lightRange" expr="xvg:num('lightRange', 0.980743)"/>
+  <xvg:let name="saturationRange" expr="xvg:num('saturationRange', 0.336851)"/>
+  <xvg:let name="distortion1" expr="xvg:num('distortion1', 0.262151)"/>
+  <xvg:let name="blend1" expr="xvg:num('blend1', 0.893157)"/>
+  <xvg:let name="finishReflect" expr="xvg:clamp(xvg:num('reflectivity', 0.367717), 0, 1)"/>
+  <xvg:let name="finishBlur" expr="xvg:clamp(xvg:num('reflectionBlur', 0.413889), 0, 1)"/>
+  <xvg:let name="variation" expr="xvg:num('variation', 12792)"/>
+  <xvg:let name="size" expr="xvg:num('size', 1)"/>
+  <xvg:let name="seamless" expr="xvg:num('seamless', 0)"/>
+  <xvg:let name="relief" expr="xvg:num('relief', 0.2)"/>
+  <xvg:let name="panorama" expr="xvg:str('panorama', 'church')"/>
+  <xvg:let name="brightness" expr="xvg:num('brightness', 1.2)"/>
+  <xvg:let name="envSaturation" expr="xvg:num('envSaturation', 1)"/>
+  <xvg:let name="rotation" expr="xvg:num('rotation', 11.4186)"/>
+  <xvg:let name="exposure" expr="xvg:num('exposure', 1.006)"/>
+
+  <xvg:let name="origin" expr="512 * (($variation * 37) mod 103)"/>
+  <xvg:let name="grain" expr="3.65 * $size"/>
+  <xvg:let name="primary" expr="8.48 * $size * math:pow(1.155 - 0.8 * $scale1, 1.446)"/>
+  <xvg:let name="secondary" expr="8.48 * $size * math:pow(0.755 - 0.3 * $scale2, 1.446)"/>
+  <xvg:let name="bed" expr="8.48 * $size * math:pow(0.755 - 0.3 * $scale3, 1.446)"/>
+  <xvg:let name="gainScale" expr="8.48 * $size * math:pow(0.855 - 0.6 * $scale5, 1.446)"/>
+  <xvg:let name="along1" expr="math:exp10(-$stretch1) * (1 - math:pow(0.5 * $stretch1, 4.4))"/>
+  <xvg:let name="along2" expr="math:exp10(-$stretch2) * (1 - math:pow(0.5 * $stretch2, 4.4))"/>
+  <xvg:let name="warp" expr="500 * (0.05 + 0.35 * $distortion1) div $size"/>
+  <xvg:let name="contrast" expr="0.93 + 1.08 * $contrast1"/>
+  <xvg:let name="chips" expr="3.8 * $size * math:exp(1.93 * (2.1 - 0.4 * $detailScale))"/>
+  <xvg:let name="chipsLong" expr="$chips * math:exp10(-0.8 * $detailStretch)"/>
+  <xvg:let name="chipsX" expr="max((1, round(if ($detailVertical) then $chips else $chipsLong)))"/>
+  <xvg:let name="chipsY" expr="max((1, round(if ($detailVertical) then $chipsLong else $chips)))"/>
+  <xvg:let name="flecks" expr="3.8 * $size * math:exp(1.93 * (1.8 - 0.9 * $detailScale))"/>
+  <xvg:let name="flecksLong" expr="$flecks * math:exp10(-1.5 * $detailStretch)"/>
+  <xvg:let name="flecksX" expr="max((1, round(if ($detailVertical) then $flecks else $flecksLong)))"/>
+  <xvg:let name="flecksY" expr="max((1, round(if ($detailVertical) then $flecksLong else $flecks)))"/>
+  <xvg:let name="dust" expr="3.8 * $size * math:exp(1.93 * (2.2 - 0.3 * $detailScale))"/>
+  <xvg:let name="dustX" expr="max((1, round($dust)))"/>
+  <xvg:let name="dustY" expr="max((1, round($dust)))"/>
+  <xvg:let name="slabs" expr="3.8 * $size * math:exp(1.93 * (0.5 - 0.6 * $scale4))"/>
+  <xvg:let name="slabsLong" expr="$slabs * math:exp10(-1 * $stretch3)"/>
+  <xvg:let name="slabsX" expr="max((1, round(if ($vertical1) then $slabs else $slabsLong)))"/>
+  <xvg:let name="slabsY" expr="max((1, round(if ($vertical1) then $slabsLong else $slabs)))"/>
+  <xvg:let name="base1" expr="('#aca5a3', '#a4998e', '#c7b79d', '#777067', '#82817c', '#897261',
+    '#c3bd9e', '#7d7e6b', '#98977c', '#94938f', '#bdbbb6', '#797a72')[xvg:clamp(round($colour1), 1, 12)]"/>
+  <xvg:let name="base2" expr="('#c6b3aa', '#857564', '#cdc9bb', '#726f5f', '#a7a896', '#ae7959',
+    '#c3c5b5', '#88886e', '#aca07b', '#adaba6', '#b7b3b1', '#83837f')[xvg:clamp(round($colour2), 1, 12)]"/>
+
+  <defs>
+    <filter id="texture" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
+      <xvg:maps diffuse="albedo" bump="surface" normalScale="{225 * $relief div $size}"
+        normalEdge="{if ($seamless) then 'repeat' else 'clamp'}" reflectivity="finishReflectivity"
+        roughness="finishRoughness"/>
+      <!-- Uniform material values are also available to other filters. -->
+      <feFlood flood-color="rgb({100 * $finishReflect}%, {100 * $finishReflect}%, {100 * $finishReflect}%)"
+        result="finishReflectivity"/>
+      <feFlood flood-color="rgb({100 * $finishBlur}%, {100 * $finishBlur}%, {100 * $finishBlur}%)"
+        result="finishRoughness"/>
+      <!-- Chips. The detail control moves opposite ends of the two ramps. -->
+      <xvg:feCellular mode="f2-f1" seed="{$variation + 8050}" cellSize="{512 div $chipsX} {512 div $chipsY}"
+        period="{$chipsX * $seamless} {$chipsY * $seamless}" numOctaves="2" persistence="0.1"
+        outputMode="height" result="chipsField"/>
+      <xvg:feGrade in="chipsField" whitePoint="0.65" outputBlack="{1 - 0.5 * $detailAmount}" outputWhite="1"
+        result="chipsTone"/>
+      <xvg:feCellular mode="f2-f1" seed="{$variation + 14147}" cellSize="{512 div $dustX} {512 div $dustY}"
+        period="{$dustX * $seamless} {$dustY * $seamless}" numOctaves="2" persistence="0"
+        outputMode="height" result="dustField"/>
+      <xvg:feGrade in="dustField" whitePoint="0.65" outputBlack="{1 - 0.5 * $detailAmount}" outputWhite="1"
+        result="dustTone"/>
+      <xvg:feCellular mode="f2-f1" seed="{$variation + 10488}" cellSize="{512 div $flecksX} {512 div $flecksY}"
+        period="{$flecksX * $seamless} {$flecksY * $seamless}" numOctaves="2" persistence="0.25"
+        outputMode="height" result="flecksField"/>
+      <xvg:feGrade in="flecksField" whitePoint="0.65" outputBlack="0.827" outputWhite="{1 - 0.5 * $detailAmount}"
+        result="flecksTone"/>
+      <xvg:feFractalNoise type="fractalNoise" seed="{$variation + 8050}" origin="{$origin}" blend="true"
+        baseFrequency="{$grain div 512}" period="{$grain * $seamless}"
+        numOctaves="8" persistence="0.5" normalise="true" outputMode="height"
+        amplitude="2.2" offset="-0.6" result="deposit"/>
+      <xvg:feMath in="chipsTone" in2="dustTone" operator="lerp" valueC="0.5" result="fine"/>
+      <xvg:feMath in="fine" in2="flecksTone" operator="lerp" in3="deposit" result="particles"/>
+      <feGaussianBlur in="particles" stdDeviation="{0.57 div $size}"
+        edgeMode="{if ($seamless) then 'wrap' else 'duplicate'}" xvg:outputMode="height" result="mineral"/>
+
+      <!-- Strata noise, using the mineral blend as its white endpoint. -->
+      <xvg:feFractalNoise type="fractalNoise" seed="{$variation + 4879}" origin="{$origin}" blend="true"
+        baseFrequency="{$bed * $along1 div 512} {$bed div 512}"
+        period="{$bed * $along1 * $seamless} {$bed * $seamless}" angle="{$angle1}"
+        numOctaves="8" persistence="0.37" normalise="true" outputMode="height"
+        amplitude="3.28" offset="-1.14" result="layers"/>
+      <xvg:feMath in="layers" operator="clamp" valueB="0" valueC="1" result="bands"/>
+      <xvg:feMath in="bands" in2="mineral" operator="multiply" result="strata"/>
+
+      <!-- A turbulence field modulates the gain curve on each strata octave. -->
+      <xvg:feFractalNoise type="turbulence" seed="{$variation + 15610}" origin="{$origin}" blend="true"
+        baseFrequency="{$gainScale div 512}" period="{$gainScale * $seamless}"
+        numOctaves="8" persistence="0.5" normalise="true" outputMode="height"
+        result="gainNoise"/>
+      <xvg:feGrade in="gainNoise" blackPoint="{0.05 + 0.04 * $contrast2}" whitePoint="{0.3 - 0.04 * $contrast2}"
+        outputBlack="0.518" outputWhite="0.949" result="gain"/>
+      <xvg:curve id="fault" expression="Gain(gain=0.4)">
+        <xvg:param target="gain.gain" in="gain" min="-0.88" max="0.88"/>
+      </xvg:curve>
+      <xvg:feFractalNoise type="fractalNoise" seed="{$variation + 1}" origin="{$origin}" blend="true"
+        baseFrequency="{$primary * $along1 div 512} {$primary div 512}"
+        period="{$primary * $along1 * $seamless} {$primary * $seamless}" angle="{$angle1}"
+        numOctaves="8" persistence="{0.5 * $roughness1}" normalise="true" outputMode="height"
+        octaveProfile="#fault" result="faults"/>
+      <xvg:feGrade in="faults" blackPoint="{0.5 - 0.5 div $contrast}" whitePoint="{0.5 + 0.5 div $contrast}"
+        result="planes"/>
+      <xvg:feFractalNoise type="fractalNoise" seed="{$variation + 12927}" origin="{$origin}" blend="true"
+        baseFrequency="{$secondary * $along2 div 512} {$secondary div 512}"
+        period="{$secondary * $along2 * $seamless} {$secondary * $seamless}" angle="{$angle2}"
+        numOctaves="8" persistence="0.46" normalise="true" outputMode="height"
+        result="cross"/>
+      <xvg:feGrade in="cross" blackPoint="0.45" whitePoint="0.532" result="crossing"/>
+      <!-- Take the absolute difference of the planes and strata, with noise as opacity. -->
+      <feBlend in="planes" in2="strata" mode="difference" xvg:amountMask="crossing"
+        xvg:outputMode="height" result="cliff"/>
+
+      <!-- Cellular slabs and distortion provide the broken relief. -->
+      <xvg:feCellular mode="f2-f1" seed="{$variation + 1}" cellSize="{512 div $slabsX} {512 div $slabsY}"
+        period="{$slabsX * $seamless} {$slabsY * $seamless}" numOctaves="4" persistence="0.44"
+        outputMode="height" result="slabField"/>
+      <xvg:feGrade in="slabField" blackPoint="0.058" whitePoint="0.565" result="rock"/>
+      <xvg:feFractalNoise type="fractalNoise" seed="{$variation + 1}" origin="{$origin}" blend="true"
+        baseFrequency="{$grain div 512}" period="{$grain * $seamless}"
+        numOctaves="8" persistence="0.5" normalise="true" outputMode="height"
+        result="dx"/>
+      <xvg:feFractalNoise type="fractalNoise" seed="{$variation + 2}" origin="{$origin}" blend="true"
+        baseFrequency="{$grain div 512}" period="{$grain * $seamless}"
+        numOctaves="8" persistence="0.5" normalise="true" outputMode="height"
+        result="dy"/>
+      <xvg:feTransform in="rock" edgeMode="{if ($seamless) then 'repeat' else 'mirror'}"
+        resampleMethod="bilinear" result="broken">
+        <xvg:param target="xOffset" in="dx" min="{-$warp}" max="{$warp}"/>
+        <xvg:param target="yOffset" in="dy" min="{-$warp}" max="{$warp}"/>
+      </xvg:feTransform>
+      <feBlend in="broken" in2="cliff" mode="overlay" xvg:amount="{0.05 + 0.5 * $blend1}"
+        xvg:outputMode="height" result="height"/>
+
+      <!-- Add grain only to the elevation used by the two colour ramps. -->
+      <xvg:feFractalNoise type="fractalNoise" seed="{$variation + 12927}" origin="{$origin}" blend="true"
+        baseFrequency="{$grain div 512}" period="{$grain * $seamless}"
+        numOctaves="9" persistence="0.75" normalise="true" outputMode="height"
+        result="grainField"/>
+      <xvg:feFractalNoise type="fractalNoise" seed="{$variation + 13415}" origin="{$origin}" blend="true"
+        baseFrequency="{$grain div 512}" period="{$grain * $seamless}"
+        numOctaves="9" persistence="0.75" normalise="true" outputMode="height"
+        result="mixField"/>
+      <xvg:feGrade in="grainField" blackPoint="0.389" whitePoint="0.611" result="grain"/>
+      <xvg:feGrade in="mixField" blackPoint="0.423" whitePoint="0.577" result="mix"/>
+      <feBlend in="grain" in2="height" mode="overlay" xvg:outputMode="height" result="elevation"/>
+
+      <!-- First mineral colour: noise curves vary its hue, saturation and lightness with elevation. -->
+      <feFlood flood-color="{$base2}" result="base1"/>
+      <feComponentTransfer in="elevation" xvg:profile="Noise(scale=1.77, roughness=0.2, details=1,
+        amplitude=1, periodic=0, variation={$variation + 9025})" result="hueNoise1"/>
+      <xvg:feMath in="none" in3="hueNoise1" operator="lerp" valueA="{-97 * $hueRange}"
+        valueB="{97 * $hueRange}" result="hueDelta1"/>
+      <xvg:feChannel in="base1" colourModel="hsl" channel="hue" result="hueBase1"/>
+      <xvg:feMath in="hueBase1" in2="hueDelta1" operator="add" result="hue1"/>
+      <feComponentTransfer in="elevation" xvg:profile="Noise(scale=1.77, roughness=0.2, details=1,
+        amplitude=1, periodic=0, variation={$variation + 9026})" result="saturationNoise1"/>
+      <xvg:feMath in="none" in3="saturationNoise1" operator="lerp" valueA="{-0.354 * $saturationRange}"
+        valueB="{0.354 * $saturationRange}" result="saturationDelta1"/>
+      <xvg:feChannel in="base1" colourModel="hsl" channel="saturation" result="saturationBase1"/>
+      <xvg:feMath in="saturationBase1" in2="saturationDelta1" operator="add" result="saturation1"/>
+      <feComponentTransfer in="elevation" xvg:profile="Noise(scale=1.77, roughness=0.2, details=1,
+        amplitude=1, periodic=0, variation={$variation + 9027})" result="lightnessNoise1"/>
+      <xvg:feMath in="none" in3="lightnessNoise1" operator="lerp" valueA="{-0.259 * $lightRange}"
+        valueB="{0.259 * $lightRange}" result="lightnessDelta1"/>
+      <xvg:feChannel in="base1" colourModel="hsl" channel="lightness" result="lightnessBase1"/>
+      <xvg:feMath in="lightnessBase1" in2="lightnessDelta1" operator="add" result="lightness1"/>
+      <xvg:feChannel operation="assemble" colourModel="hsl" first="hue1" second="saturation1"
+        third="lightness1" result="ramp1"/>
+      <xvg:feGrade in="ramp1" contrast="0.4" preserveColour="hsy" result="pigment1"/>
+
+      <!-- Second mineral colour, using independent noise curves. -->
+      <feFlood flood-color="{$base1}" result="base2"/>
+      <feComponentTransfer in="elevation" xvg:profile="Noise(scale=1.77, roughness=0.2, details=1,
+        amplitude=1, periodic=0, variation={$variation + 14635})" result="hueNoise2"/>
+      <xvg:feMath in="none" in3="hueNoise2" operator="lerp" valueA="{-97 * $hueRange}"
+        valueB="{97 * $hueRange}" result="hueDelta2"/>
+      <xvg:feChannel in="base2" colourModel="hsl" channel="hue" result="hueBase2"/>
+      <xvg:feMath in="hueBase2" in2="hueDelta2" operator="add" result="hue2"/>
+      <feComponentTransfer in="elevation" xvg:profile="Noise(scale=1.77, roughness=0.2, details=1,
+        amplitude=1, periodic=0, variation={$variation + 14636})" result="saturationNoise2"/>
+      <xvg:feMath in="none" in3="saturationNoise2" operator="lerp" valueA="{-0.354 * $saturationRange}"
+        valueB="{0.354 * $saturationRange}" result="saturationDelta2"/>
+      <xvg:feChannel in="base2" colourModel="hsl" channel="saturation" result="saturationBase2"/>
+      <xvg:feMath in="saturationBase2" in2="saturationDelta2" operator="add" result="saturation2"/>
+      <feComponentTransfer in="elevation" xvg:profile="Noise(scale=1.77, roughness=0.2, details=1,
+        amplitude=1, periodic=0, variation={$variation + 14637})" result="lightnessNoise2"/>
+      <xvg:feMath in="none" in3="lightnessNoise2" operator="lerp" valueA="{-0.259 * $lightRange}"
+        valueB="{0.259 * $lightRange}" result="lightnessDelta2"/>
+      <xvg:feChannel in="base2" colourModel="hsl" channel="lightness" result="lightnessBase2"/>
+      <xvg:feMath in="lightnessBase2" in2="lightnessDelta2" operator="add" result="lightness2"/>
+      <xvg:feChannel operation="assemble" colourModel="hsl" first="hue2" second="saturation2"
+        third="lightness2" result="ramp2"/>
+      <xvg:feGrade in="ramp2" contrast="0.4" preserveColour="hsy" result="pigment2"/>
+      <xvg:feMath in="pigment1" in2="pigment2" in3="mix" operator="lerp" outputMode="image" result="albedo"/>
+
+      <!-- Compare the height with its neighbourhood to darken the deepest crevices.
+           The wider pass adds the shadow at the base of each stratum. -->
+      <feGaussianBlur in="height" stdDeviation="{5 div $size}"
+        edgeMode="{if ($seamless) then 'wrap' else 'duplicate'}" xvg:outputMode="height" result="nearby"/>
+      <feGaussianBlur in="height" stdDeviation="{22 div $size}"
+        edgeMode="{if ($seamless) then 'wrap' else 'duplicate'}" xvg:outputMode="height" result="local"/>
+      <xvg:feMath in="height" in2="nearby" operator="subtract" result="cracks"/>
+      <xvg:feMath in="height" in2="local" operator="subtract" result="hollows"/>
+      <xvg:feMath in="cracks" in2="hollows" operator="lerp" valueC="0.21" result="depth"/>
+      <xvg:feGrade in="depth" blackPoint="-0.125" whitePoint="0.036" outputBlack="0.23" result="occlusion"/>
+      <xvg:feMath in="height" in2="nearby" operator="lerp" valueC="0.07" result="surface"/>
+
+      <!-- Approximate ambient shadowing with local occlusion. -->
+
+      <feImage href="environments:{$panorama}.svg" width="512" height="512" preserveAspectRatio="none"
+        result="sky"/>
+
+      <xvg:feLighting in="surface" in2="albedo" surfaceScale="{225 * $relief div $size}" features="none"
+        materialModel="standard" roughnessMap="finishRoughness" reflectivityMap="finishReflectivity"
+        fresnel="0.22" diffuseConstant="0.46" ambient="#4c4d4f" matcap="#sky" matcapMode="environment"
+        matcapProjection="equirectangular" matcapAxis="param(axis) -0.174341 -0.984428 -0.0225141"
+        matcapRotation="{$rotation + 180}" matcapBrightness="{$brightness}"
+        matcapSaturation="{0.26 * $envSaturation}" aoStrength="0.78" aoRadius="24" result="lit">
+        <feDistantLight azimuth="{260 + $rotation}" elevation="46"/>
+      </xvg:feLighting>
+
+      <xvg:feGrade in="lit" contrast="-0.13" brightness="-0.022" saturation="-0.23" result="body"/>
+      <xvg:feMath in="body" in2="occlusion" operator="multiply" outputMode="image" result="diffuse"/>
+
+      <!-- Reintroduce the high frequencies of the mineral blend as fine surface shading. Keeping them out of the normal
+        calculation avoids exaggerated glints on individual chips. -->
+
+      <xvg:feMath in="particles" in2="mineral" operator="subtract" result="chipsDetail"/>
+      <xvg:feMath in="chipsDetail" operator="multiply" valueB="1.65" result="textureDetail"/>
+      <xvg:feMath in="diffuse" in2="textureDetail" operator="add" outputMode="image" result="shaded"/>
+      <xvg:feMath in="shaded" operator="multiply" valueB="{$exposure}" outputMode="image" result="exposed"/>
+      <xvg:feMath in="exposed" operator="multiply" valueB="param(tint) 1.034 1 1.006" outputMode="image"/>
+    </filter>
+  </defs>
+  <rect width="512" height="512" filter="url(#texture)"/>
+</svg>

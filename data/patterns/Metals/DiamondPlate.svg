@@ -1,8 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
+
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:kotuku="http://www.kotuku.dev/namespaces/kotuku">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Diamond plate</title>
   <desc>Bright aluminium diamond plate, with raised lens-shaped lugs laid in a herringbone over a lightly brushed
-    sheet.  Lighting comes from the upper left.  Parameters: metal.</desc>
+    sheet.  Lighting comes from the upper left.</desc>
   <defs>
     <!-- Each lug is a lens, drawn in the alpha channel and blurred into a rounded relief.  The relief is
          lit twice: diffusely for the shading of the plate, and specularly for the glints on the crowns of the lugs.

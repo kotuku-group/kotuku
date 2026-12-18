@@ -105,6 +105,10 @@ foreach(TEST_NAME item_one item_two)
 endforeach()
 ```
 
+Add `NO_HOST_FONTS` before `LABELS` if a test compares rendered text with stored hashes.  It hides fonts installed on the
+host, such as Arial on Windows, so that the bundled fonts are used on every platform.  For a direct run, pass
+`--set-volume user=<build>/flute-user/<test name>/` to origo.
+
 Keep labels and names consistent with neighbouring tests so focused `ctest --preset agents -L ...` runs remain
 predictable.  Note that `flute_test()` labels each test with its name, and the standard presets exclude labels matching
 `^audio`, so only use that prefix for tests that belong to the opt-in audio suite.  Tests that override `LABELS` with

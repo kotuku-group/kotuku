@@ -2,83 +2,92 @@
 --[[
 Lighting Workbench
 
-Experiment with the SVG lighting filters on surfaces that are generated from filter primitives.  The last primitive
-supplies a bump map as image alpha or float heights, lit by feDiffuseLighting, feSpecularLighting or
-xvg:feLighting according to the controls on the left.  For example, this declaration produces the surface of a moon:
+Relight the procedural surface textures in the data folder with xvg:feLighting.  A surface texture's filter computes
+more than its final image: the SVG class can also render its unlit colour (Diffuse), its height field (Bump), its
+surface normals (Normal) and, for some textures, ambient occlusion, roughness, metallic and reflectivity masks.  The
+texture lists the outputs that it offers in SVG.AvailableMaps, and SVG.OutputMode selects the one that Render()
+produces.  See the Surface Maps section of the XVG reference manual for the <xvg:maps> declarations that provide them.
 
-   <feTurbulence type="fractalNoise" baseFrequency=".01" numOctaves="9"/>
-   <feComponentTransfer>
-     <feFuncA type="table" tableValues="0 .02 .1 .25 .2 .25 .3 .4 .5 .6 .7 .8"/>
-   </feComponentTransfer>
+The Surface combobox lists the SVG files in the data folder that provide surface maps.  Choosing one renders each of
+its outputs once, at the texture's own size.  The lit scene then feeds those images to a single xvg:feLighting
+primitive through feImage primitives whose bitmaps are supplied by the script (ImageFX.Bitmap):
 
-The declaration is inserted into a complete SVG document that ends the filter with the lighting primitive:
-
-   <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
-     <filter id="surface">
-       ...declaration...
-       <feDiffuseLighting diffuseConstant="4" surfaceScale="4" lighting-color="#ffffff"
-           xvg:features="dequantise sharpen cavity detail shadows specular-aa" xvg:cavity="0.25"
-           xvg:detail="1.5" xvg:penumbra="2">
-         <feDistantLight azimuth="0" elevation="4"/>
-       </feDiffuseLighting>
-     </filter>
-     <rect width="100%" height="100%" fill="white" filter="url(#surface)"/>
-   </svg>
-
-The 'combined' lighting mode replaces the standard primitive with xvg:feLighting, which lights a surface colour
-(the albedo) with diffuse, specular and ambient light in one pass:
-
-   <xvg:feLighting in2="SourceGraphic" diffuseConstant="1" specularConstant="0.5" specularExponent="20" ...>
-     <feDistantLight azimuth="0" elevation="4"/>
+   <feImage x="0" y="0" width="512" height="512" result="diffuse"/>
+   <feImage x="0" y="0" width="512" height="512" xvg:outputMode="height" result="bump"/>
+   <feImage x="0" y="0" width="512" height="512" result="normal"/>
+   <xvg:feLighting in="bump" in2="diffuse" normalMap="normal" materialModel="standard" ...>
+     <feDistantLight azimuth="225" elevation="40"/>
    </xvg:feLighting>
 
-The albedo is the fill of the rectangle, chosen with the Albedo combobox beneath the preview.  Unlike a chain of
-lighting and composite primitives, the light is only clamped when the result is written, so a strong light brightens the
-albedo without washing out its colour.  The Albedo and Matcap comboboxes, the specular constant and the material
-sliders apply to this mode only, and are disabled in the other modes: metalness blends the surface from a dielectric
-to a metal, whose highlights take the albedo's colour; Fresnel sets the reflectance where the surface faces the viewer
-(0 disables it, 0.04 suits most dielectrics but needs a larger specular constant); and wrap lets diffuse light reach
-past the terminator, as on wax.  The Matcap combobox adds the reflection of an environment, which is weak where the
-surface faces the viewer if Fresnel is set, and takes the albedo's colour as metalness rises.  The matcap is set on the
-effect as LightingFX.MatcapPath after the document is parsed, because the matcap attribute of a document only accepts
-paths that are relative to the document's folder.  The lit-sphere matcaps, where available, are the diffuse light
-instead of a reflection (MatcapMode LIGHT).
+The generated document is shown beneath the preview.  The diffuse map is the albedo and the bump map supplies the
+height for shadows and cavities.  The normal map supplies the slopes, and the occlusion, roughness, metallic and
+reflectivity maps vary the material from pixel to pixel.  Each map can be switched off under Surface maps, to see
+what it contributes.  Without the normal map, the slopes are derived from the 8-bit bump map.
 
-The Material combobox selects combined lighting and sets the albedo, the lighting and material sliders, the ambient
-light and the matcap together, for brushed brass, chrome, glazed ceramic, wax and clay.  Brushed brass suits the
-Brushed metal surface, and chrome the Smooth relief.  The metals use physically based albedos: a metal's albedo is its
-reflectance, which is much brighter than the colour it appears to have in shade (see LightingFX.Metalness).
+The View combobox shows the lit scene, the texture's own final image, or one of its maps.
 
-Surfaces are chosen from the presets in the Surface combobox, or entered in the editor beneath the preview.  Edits are
-applied after a short pause in typing.  Point and spot lights are positioned by clicking or dragging in the preview;
-spot lights point at the centre of the preview.
+The Environment combobox adds the reflection of a matcap or, for the panoramas, lights the surface from the directions
+that it faces as well as reflecting it (matcapMode="environment").  An feImage loads the panorama directly from the
+environments: volume.  The lit-sphere matcaps are the diffuse light instead of a reflection.
+The Albedo combobox replaces the diffuse map with a uniform colour, such as a metal.  The Material combobox sets the
+albedo, the environment and the material sliders together.
 
-Use xvg:outputMode="height" on feTurbulence or feGaussianBlur to supply float heights to enhanced lighting.
-Smooth relief uses it on both primitives.  To see the reflected horizon, choose combined lighting, the Studio matcap
-and white albedo.  Set Metalness to 1 and Surface scale to 40, and lower the Specular constant.  When the lighting
-settings select standard SVG lighting, the preview uses image output and keeps the declarations in the editor.
+The workbench uses the standard material model in linear light.  Reflectivity governs both highlights and reflections.
+Roughness controls the width of highlights and the blur of reflections.
 
-The Features toggles select the enhancements that LightingFX applies to the SVG lighting algorithm, and the sliders
-beneath them set the strength of the cavity and detail features and the width of the shadow edge.  The ambient light
-(diffuse and combined modes) and the light's intensity are also extensions.  They are written to the lighting
-primitive and its light source as xvg: attributes.  The attributes take effect because the scene of the window has a
-Compliance of NONE.  In diffuse and specular modes, disabling the features and using the default intensity and
-ambient settings selects standard SVG lighting.
+   <xvg:feLighting in="bump" in2="diffuse" materialModel="standard" metallicMap="metallic"
+       reflectivityMap="reflectivity" roughness="0.3" ...>
+
+Each active roughness, metallic or reflectivity map replaces the corresponding slider.  Switch off a map to use a
+uniform value instead.  Fresnel and Reflection blur override the material response when set above zero.
+
+The Tone mapping combobox renders the lit scene in high dynamic range.  The filter is then declared with
+xvg:precision="hdr", so that the lighting is computed in linear light and keeps the highlights that are brighter than
+white, and ends with a primitive that maps them to the display with the chosen curve:
+
+   <xvg:feMath in="lit" operator="subtract" valueB="1" outputMode="image" result="excess"/>
+   <xvg:feMath in="excess" operator="max" valueB="0" outputMode="image" result="bright"/>
+   <feGaussianBlur in="bright" stdDeviation="8" edgeMode="duplicate" result="blurred"/>
+   <xvg:feMath in="blurred" operator="multiply" valueB="0.5" outputMode="image" result="halo"/>
+   <feBlend in="halo" in2="lit" xvg:mode="plus" result="sum"/>
+   <xvg:feToneMap in="sum" operator="aces" exposure="0"/>
+
+Exposure is applied before the curve, in stops.  Bloom adds a glow around the light that exceeds the bloom threshold,
+and its primitives are omitted when the strength is zero.  Choose the Clamp curve to see which highlights the others
+recover.  Tone mapping preserves light above white from HDR panoramas through lighting and bloom.  With tone mapping
+off, the filter clips at white and requests an 8-bit panorama with ?hdr=0.  The texture's maps are always 8-bit.
+
+Point and spot lights are positioned by clicking or dragging in the lit scene; spot lights point at its centre.  The
+Features toggles select the enhancements that LightingFX applies to the SVG lighting algorithm, and the sliders beneath
+them set the strength of the cavity and detail features and the width of the shadow edge.
+
+For automated checks, snapshot=<file> renders the lit scene of a surface to an image file and exits without opening a
+window.  surface=<file name>, view=<output>, environment=<label> and material=<label> select the settings.
+tonemap=<curve> enables HDR with an operator of xvg:feToneMap.  Any slider can be set by its name in glParams.
+An explicit roughness, metalness or reflectivity argument overrides the corresponding map in the lit scene.
+
+   origo examples/lighting.tiri snapshot=temp:caviar.png surface=caviar view=normal
+   origo examples/lighting.tiri snapshot=temp:caviar.png surface=caviar tonemap=aces exposure=-1 bloom=0.5
 --]]
 
-   include 'vector', 'filter', 'svg', 'xml', 'scintilla'
-   import 'gui', 'gui/window', 'gui/combobox', 'gui/slider', 'gui/toggle', 'gui/scrollbar'
+   include 'vector', 'filter', 'xml', 'scintilla', 'image'
+   import 'gui', 'gui/window', 'gui/combobox', 'gui/slider', 'gui/toggle', 'gui/scrollbar', 'json'
+   module display as mGfx
+   module svg as mSVG -- Also creates the environments: volume
 
-   local glWindow, glViewport, glPreview, glSurfaceHost, glSurface, glMarker, glStatus, glEditor, glSVG, glEditTimer
+   local glWindow, glViewport, glPreview, glSurfaceHost, glSurface, glMarker, glStatus, glEditor, glSVG
    local glThemeXML -- Colours of the editor
    local glControls -- Scrollable page that holds the controls on the left
-   local glMatcapBox:table, glAlbedoBox:table -- Comboboxes that apply to the combined mode only
-   local glLightingBox:table, glAmbientBox:table -- Comboboxes that material presets update
+   local glAlbedoBox:table, glAmbientBox:table, glEnvironmentBox:table, glViewBox:table -- Updated by presets
+   local glTexture:table   -- The loaded surface: { label, file, width, height, maps, bitmaps, loadTime }
+   local glEditorText = '' -- The document shown in the editor
+   local glControlsBuilt = false
    EXAMPLE_FOLDER <const> = obj.find('self').workingPath
+   SURFACE_FOLDER <const> = EXAMPLE_FOLDER .. 'data/'
 
    glWidgets = array<table> -- Strong references keep the widgets alive, as their callbacks hold weak references
    glSliders = { }          -- Sliders by parameter name, so that those that do not apply can be disabled
-   glCaptions = { }         -- Functions that redraw a slider's caption, by parameter name
+   glMapToggles = { }       -- Surface map toggles by map key
 
    glY             = 0
    glRenderCount   = 0     -- Gives each render a unique filter ID
@@ -86,41 +95,72 @@ ambient settings selects standard SVG lighting.
    glPreviewWidth  = 0
    glPreviewHeight = 0
    glFeatures      = LFX_ALL
-   glSource        = '' -- The surface declaration of the last render
 
-   glParams = {
-      lighting  = 'diffuse',
+   MATERIAL_DEFAULTS <const> = {
+      constant = 1, specularConstant = 1, roughness = 0.5, metalness = 0, fresnel = 0, wrap = 0, reflectivity = 0.5,
+      reflectionBlur = 0, matcapBrightness = 1
+   }
+
+   glParams = table.merge(MATERIAL_DEFAULTS, {
+      view      = 'lit',  -- 'lit', or the key of a texture output to show
       source    = 'distant',
       colour    = '#ffffff',
-      scale     = 4,
-      constant  = 4,
-      exponent  = 20,
-      azimuth   = 0,
-      elevation = 4,
-      lightX    = 0.3, -- Position of point and spot lights, as a fraction of the preview size
+      scale     = 8,
+      normalStrength    = 1,
+      occlusionStrength = 1,
+      matcapRotation   = 0,
+      intensity = 1,
+      azimuth   = 225,
+      elevation = 40,
+      lightX    = 0.3, -- Position of point and spot lights, as a fraction of the texture size
       lightY    = 0.3,
       lightZ    = 150,
       cone      = 30,
       cavity    = 0.25, -- Strengths of the enhanced features
       detail    = 1.5,
       penumbra  = 2,
-      specularConstant = 0.5, -- Combined mode only
-      metalness = 0,          -- Material terms, combined mode only
-      fresnel   = 0,
-      wrap      = 0,
-      intensity = 1,
-      ambient   = nil,  -- Colour of the ambient light, or nil for none
-      matcap    = nil,  -- Path of the matcap image, or nil for none (combined mode only)
-      matcapLight = false, -- True if the matcap is a lit sphere (MatcapMode LIGHT) rather than a reflection
-      albedo    = 0     -- Index into ALBEDOS
+      ambient   = '#202020', -- Colour of the ambient light, or nil for none
+      environment = nil,     -- An entry of ENVIRONMENTS, or nil for none
+      toneMap   = nil,       -- An operator of xvg:feToneMap, or nil for an SDR filter
+      exposure  = 0,         -- Stops
+      whitePoint     = 4,    -- The luminance that Reinhard maps to white
+      bloom          = 0.4,  -- Strength, or zero for none
+      bloomRadius    = 8,
+      bloomThreshold = 1,
+      albedo    = 0          -- Index into ALBEDOS
+   })
+
+   -- Surface maps that the lit scene uses when the texture provides them.  The diffuse and bump maps are always used.
+
+   glUseMaps = { normal = true, ao = true, roughness = true, metallic = true, reflectivity = true }
+
+   CONTROL_WIDTH   <const> = 270
+   VIEW_WIDTH      <const> = 230
+   PREVIEW_X       <const> = 310
+   EDITOR_HEIGHT   <const> = 220
+   ROW_HEIGHT      <const> = 32
+   STATUS_HEIGHT   <const> = 24
+
+   -- The outputs of a surface texture, in the order that they are listed and rendered.
+
+   OUTPUTS <const> = array<table> {
+      { flag = SVGM_FINAL,        key = 'final',        label = 'Final' },
+      { flag = SVGM_DIFFUSE,      key = 'diffuse',      label = 'Diffuse' },
+      { flag = SVGM_BUMP,         key = 'bump',         label = 'Bump' },
+      { flag = SVGM_NORMAL,       key = 'normal',       label = 'Normal' },
+      { flag = SVGM_AO,           key = 'ao',           label = 'Ambient occlusion' },
+      { flag = SVGM_ROUGHNESS,    key = 'roughness',    label = 'Roughness' },
+      { flag = SVGM_METALLIC,     key = 'metallic',     label = 'Metallic' },
+      { flag = SVGM_REFLECTIVITY, key = 'reflectivity', label = 'Reflectivity' }
    }
 
-   CONTROL_WIDTH <const> = 270
-   ALBEDO_WIDTH  <const> = 230
-   PREVIEW_X     <const> = 310
-   EDITOR_HEIGHT <const> = 220
-   ROW_HEIGHT    <const> = 32
-   EDIT_DELAY    <const> = 0.6 -- Seconds of inactivity in the editor before the surface is rendered again
+   MAP_TOGGLES <const> = array<table> {
+      { key = 'normal',       label = 'Normal' },
+      { key = 'ao',           label = 'Occlusion' },
+      { key = 'roughness',    label = 'Roughness' },
+      { key = 'metallic',     label = 'Metallic' },
+      { key = 'reflectivity', label = 'Reflectivity' }
+   }
 
    COLOURS <const> = array<table> {
       { label = 'White', value = '#ffffff' },
@@ -139,44 +179,74 @@ ambient settings selects standard SVG lighting.
       { label = 'Bright', value = '#505050' }
    }
 
+   -- Tone curves of the HDR filter.  Off renders the scene with an ordinary SDR filter.
+
+   TONE_MAPS <const> = array<table> {
+      { label = 'Off (SDR)' },
+      { label = 'PBR neutral', value = 'pbrNeutral' },
+      { label = 'ACES',        value = 'aces' },
+      { label = 'AgX',         value = 'agx' },
+      { label = 'Reinhard',    value = 'reinhard' },
+      { label = 'Clamp',       value = 'clamp' }
+   }
+
    -- The path of a matcap in the example's data folder or the SVG tests, or nil if neither has it.
 
    function matcapPath(Name:str):str
-      local folders = array<str> { EXAMPLE_FOLDER .. 'data/', EXAMPLE_FOLDER .. '../src/filter/tests/svgs/matcaps/' }
-      for _, folder in folders do
+      local folders = array<str> { SURFACE_FOLDER, EXAMPLE_FOLDER .. '../src/filter/tests/svgs/matcaps/' }
+      for folder in values(folders) do
          local err, path = mSys.ResolvePath(folder .. Name)
          if err is ERR_Okay then return path end
       end
       return nil
    end
 
-   -- Matcaps whose images are missing are left out.  Light marks a lit sphere, which is the diffuse light.
+   -- Matcaps whose images are missing are left out.  Light marks a lit sphere, which is the diffuse light.  The
+   -- panoramas are equirectangular environments that light the surface as well as being reflected.
 
-   MATCAPS <const> = array<table> { { label = 'None' } }
-   for _, matcap in array<table> {
-      { label = 'Studio',  path = matcapPath('studio.png') },
-      { label = 'Softbox', path = matcapPath('softbox.png') },
+   ENVIRONMENTS <const> = array<table> { { label = 'None' } }
+   for matcap in values(array<table> {
+      { label = 'Studio matcap',     path = matcapPath('studio.png') },
+      { label = 'Softbox matcap',    path = matcapPath('softbox.png') },
       { label = 'Clay (lit sphere)', path = matcapPath('clay.png'), light = true },
       { label = 'Toon (lit sphere)', path = matcapPath('toon.png'), light = true }
-   } do
-      if matcap.path then MATCAPS.push(matcap) end
+   }) do
+      if matcap.path then ENVIRONMENTS.push(matcap) end
    end
 
-   -- Surface colours for the combined mode.  Gradients are defined in the document and referenced by the fill.
+   -- The panoramas are the SVG files of the environments: volume.
+
+   function discoverPanoramas():array<table>
+      local entries = array<table>
+      local err, dir = mSys.OpenDir('environments:', RDF_FILE)
+      if err != ERR_Okay then return entries end
+
+      while mSys.ScanDir(dir) is ERR_Okay do
+         local name = dir.info.name
+         if (dir.info.flags has RDF_FILE) and name.lower().endsWith('.svg') then
+            local base = name.sub(0, -4)
+            entries.push({ label = base.replace('_', ' ').cap(), panorama = base })
+         end
+      end
+
+      entries.sort((A, B) => A.label < B.label)
+      return entries
+   end
+
+   local panoramas = discoverPanoramas()
+   if #panoramas > 0 then
+      ENVIRONMENTS.push({ group = 'Panoramas' })
+      for entry in values(panoramas) do ENVIRONMENTS.push(entry) end
+   end
+
+   -- Surface colours.  Texture uses the texture's diffuse map.
 
    ALBEDOS <const> = array<table> {
-      { label = 'Amber to blue', fill = 'url(#albedo)', defs =
-         '<linearGradient id="albedo" x1="0" y1="0" x2="1" y2="1">' ..
-         '<stop offset="0" stop-color="#c8862e"/><stop offset="1" stop-color="#2f6f9a"/></linearGradient>' },
-      { label = 'Spectrum', fill = 'url(#albedo)', defs =
-         '<linearGradient id="albedo" x1="0" y1="0" x2="1" y2="0">' ..
-         '<stop offset="0" stop-color="#d04040"/><stop offset=".25" stop-color="#d0b040"/>' ..
-         '<stop offset=".5" stop-color="#40c060"/><stop offset=".75" stop-color="#4080d0"/>' ..
-         '<stop offset="1" stop-color="#a050c0"/></linearGradient>' },
-      { label = 'Copper', fill = '#b87333' },
-      { label = 'Jade',   fill = '#3f8f6f' },
-      { label = 'Slate',  fill = '#5a6670' },
-      { label = 'White',  fill = '#ffffff' },
+      { label = 'Texture', texture = true },
+      { label = 'White',   fill = '#ffffff' },
+      { label = 'Slate',   fill = '#5a6670' },
+      { label = 'Jade',    fill = '#3f8f6f' },
+      { label = 'Copper',  fill = '#b87333' },
       -- Metals, as the sRGB encoding of their linear reflectance (see LightingFX.Metalness)
       { label = 'Brass (metal)',    fill = '#f5e4ae' },
       { label = 'Gold (metal)',     fill = '#ffe59e' },
@@ -188,26 +258,27 @@ ambient settings selects standard SVG lighting.
       { label = 'Clay',    fill = '#c08a6a' }
    }
 
-   -- Material presets for the combined mode, from the material references of src/vector/tests/lighting_harness.tiri.
-   -- Each names an albedo, an ambient light and a matcap by label, and sets the sliders that it lists.  A matcap that
-   -- is not available is replaced by None.
+   -- A preset resets the material sliders to their defaults, then applies its own finish and lighting settings.
+
+   DEFAULT_MATERIAL <const> = 'Glossy'
 
    MATERIALS <const> = array<table> {
-      { label = 'Brushed brass', albedo = 'Brass (metal)', ambient = 'Dim', matcap = 'Studio', sliders = {
-         constant = 0.9, specularConstant = 0.8, exponent = 60, metalness = 1, fresnel = 0, wrap = 0,
-         elevation = 40, azimuth = 225 } },
-      { label = 'Chrome', albedo = 'Chromium (metal)', ambient = 'Dim', matcap = 'Studio', sliders = {
-         constant = 0.9, specularConstant = 0.1, exponent = 60, metalness = 1, fresnel = 0, wrap = 0,
-         elevation = 40, azimuth = 225 } },
-      { label = 'Glazed ceramic', albedo = 'Ceramic', ambient = 'Dim', matcap = 'Softbox', sliders = {
-         constant = 0.85, specularConstant = 4, exponent = 120, metalness = 0, fresnel = 0.04, wrap = 0,
-         elevation = 35, azimuth = 225 } },
-      { label = 'Wax', albedo = 'Wax', ambient = 'Dim', matcap = 'None', sliders = {
-         constant = 0.9, specularConstant = 0.15, exponent = 8, metalness = 0, fresnel = 0, wrap = 0.5,
-         elevation = 15, azimuth = 0 } },
-      { label = 'Clay', albedo = 'Clay', ambient = 'Dim', matcap = 'Clay (lit sphere)', sliders = {
-         constant = 0.9, specularConstant = 0.15, exponent = 12, metalness = 0, fresnel = 0, wrap = 0,
-         elevation = 30, azimuth = 225 } }
+      { label = 'Matte', albedo = 'Texture', ambient = 'Dim', environment = 'None',
+         sliders = { roughness = 0.85, reflectivity = 0.3 } },
+      { label = 'Glossy', albedo = 'Texture', ambient = 'None', environment = 'Bridge',
+         sliders = { roughness = 0.3, matcapBrightness = 0.85 } },
+      { label = 'Wet', albedo = 'Texture', ambient = 'None', environment = 'Church',
+         sliders = { roughness = 0.1, reflectivity = 0.7, matcapBrightness = 1 } },
+      { label = 'Brushed brass', albedo = 'Brass (metal)', ambient = 'Dim', environment = 'Church',
+         sliders = { roughness = 0.45, metalness = 1, reflectivity = 1, matcapBrightness = 1.5 } },
+      { label = 'Chrome', albedo = 'Chromium (metal)', ambient = 'Dim', environment = 'Bridge',
+         sliders = { roughness = 0.1, metalness = 1, reflectivity = 1, matcapBrightness = 1 } },
+      { label = 'Glazed ceramic', albedo = 'Ceramic', ambient = 'Dim', environment = 'Softbox matcap',
+         sliders = { roughness = 0.15, reflectivity = 0.6 } },
+      { label = 'Wax', albedo = 'Wax', ambient = 'Dim', environment = 'None',
+         sliders = { roughness = 0.6, wrap = 0.5 } },
+      { label = 'Clay', albedo = 'Clay', ambient = 'Dim', environment = 'Clay (lit sphere)',
+         sliders = { roughness = 0.8, reflectivity = 0.3 } }
    }
 
    FEATURES <const> = array<table> {
@@ -228,228 +299,407 @@ ambient settings selects standard SVG lighting.
    }
 
    LIGHT_SLIDERS <const> = array<str> { 'azimuth', 'elevation', 'lightZ', 'cone' }
-   MATERIAL_SLIDERS <const> = array<str> { 'specularConstant', 'metalness', 'fresnel', 'wrap' } -- Combined mode
+   ENVIRONMENT_SLIDERS <const> = array<str> { 'reflectionBlur', 'matcapBrightness', 'matcapRotation' }
+   HDR_SLIDERS <const> = array<str> { 'exposure', 'bloom' }
+   BLOOM_SLIDERS <const> = array<str> { 'bloomRadius', 'bloomThreshold' }
 
-   PRESETS <const> = array<table> {
-      { label = 'Moon', source = [[
-<feTurbulence type="fractalNoise" baseFrequency=".01" numOctaves="9"/>
-<feComponentTransfer>
-  <feFuncA type="table" tableValues="0 .02 .1 .25 .2 .25 .3 .4 .5 .6 .7 .8"/>
-</feComponentTransfer>]] },
+   -- The surface textures in the data folder: SVG files that declare surface maps or use combined lighting.
 
-      { label = 'Islands', source = [[
-<feTurbulence type="fractalNoise" baseFrequency=".008" numOctaves="5" seed="12"/>
-<feComponentTransfer>
-  <feFuncA type="discrete" tableValues="0 0 .15 .3 .45 .6 .8 1"/>
-</feComponentTransfer>
-<feGaussianBlur stdDeviation="2" xvg:outputMode="height"/>]] },
+   function discoverSurfaces():array<table>
+      local entries = array<table>
+      local err, dir = mSys.OpenDir(SURFACE_FOLDER, RDF_FILE)
+      if err != ERR_Okay then return entries end
 
-      { label = 'Bubbles', source = [[
-<feTurbulence type="fractalNoise" baseFrequency=".04" numOctaves="2" seed="4"/>
-<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 16 -10.5"/>
-<feMorphology operator="dilate" radius="1"/>
-<feGaussianBlur stdDeviation="4" xvg:outputMode="height"/>]] },
+      while mSys.ScanDir(dir) is ERR_Okay do
+         local name = dir.info.name
+         if (dir.info.flags has RDF_FILE) and name.lower().endsWith('.svg') then
+            local source = ''
+            try
+               source = io.readAll(SURFACE_FOLDER .. name)
+            except e
+            end
+            if source.find('xvg:maps') or source.find('xvg:feLighting') then
+               local base = name.sub(0, -4)
+               entries.push({ label = base.replace('_', ' ').cap(), file = base, path = SURFACE_FOLDER .. name })
+            end
+         end
+      end
 
-      { label = 'Stucco', source = [[
-<feTurbulence type="fractalNoise" baseFrequency=".08" numOctaves="4" seed="3"/>
-<feComponentTransfer>
-  <feFuncA type="linear" slope="1.5" intercept="-.2"/>
-</feComponentTransfer>]] },
+      entries.sort((A, B) => A.label < B.label)
+      return entries
+   end
 
-      { label = 'Water', source = [[
-<feTurbulence type="turbulence" baseFrequency=".012 .035" numOctaves="2" seed="5" xvg:outputMode="height"/>
-<feGaussianBlur stdDeviation="1.5" xvg:outputMode="height"/>]] },
-
-      { label = 'Smooth relief', source = [[
-<feTurbulence type="fractalNoise" baseFrequency=".004 .005" seed="7" xvg:outputMode="height"/>
-<feGaussianBlur stdDeviation="3.25 2.75" xvg:outputMode="height"/>]] },
-
-      { label = 'Wood grain', source = [[
-<feTurbulence type="fractalNoise" baseFrequency=".003 .04" numOctaves="4" seed="21"/>
-<feComponentTransfer>
-  <feFuncA type="table" tableValues="0 .3 .1 .4 .15 .45"/>
-</feComponentTransfer>
-<feGaussianBlur stdDeviation=".7" xvg:outputMode="height"/>]] },
-
-      { label = 'Brushed metal', source = [[
-<feTurbulence type="fractalNoise" baseFrequency=".002 .6" numOctaves="3" seed="8" xvg:outputMode="height"/>]] },
-
-      { label = 'Hammered metal', source = [[
-<feTurbulence type="turbulence" baseFrequency=".05" numOctaves="1" seed="7"/>
-<feComponentTransfer>
-  <feFuncA type="gamma" amplitude="1" exponent=".5"/>
-</feComponentTransfer>
-<feGaussianBlur stdDeviation="1.25" xvg:outputMode="height"/>]] },
-
-      { label = 'Sand', source = [[
-<feTurbulence type="fractalNoise" baseFrequency=".7" numOctaves="2" seed="1"/>]] },
-
-      { label = 'Flat', source = [[
-<!-- Without primitives, the opaque rectangle is lit, which is flat.
-     Try a point or spot light. -->]] }
-   }
+   SURFACES <const> = discoverSurfaces()
 
 ----------------------------------------------------------------------------------------------------------------------
 
 function redraw()
-   glViewport.scene.surface.mtScheduleRedraw()
+   glViewport?.scene.surface.mtScheduleRedraw()
 end
 
 function fmt(Value:num):str
    return string.format('%g', Value)
 end
 
+function setStatus(Text:str)
+   if glStatus then glStatus.string = Text ?? '' end
+   redraw()
+end
+
+function newBitmap(Width:num!, Height:num!):obj
+   local bmp = obj.new('Bitmap', { width = Width, height = Height, bitsPerPixel = 32, flags = BMF_ALPHA_CHANNEL })
+   bmp.mtDrawRectangle(0, 0, Width, Height, 0, BAF_FILL) -- New bitmap data is uninitialised
+   return bmp
+end
+
+function hasMap(Key:str!):bool
+   return (glTexture != nil) and (glTexture.bitmaps[Key] != nil)
+end
+
+function usesMap(Key:str!):bool
+   return hasMap(Key) and glUseMaps[Key]
+end
+
+function toneMapLabel():str
+   for entry in values(TONE_MAPS) do
+      if entry.value is glParams.toneMap then return entry.label end
+   end
+   return TONE_MAPS[0].label
+end
+
+function outputLabel(Key:str!):str
+   for output in values(OUTPUTS) do
+      if output.key is Key then return output.label end
+   end
+   return Key
+end
+
 ----------------------------------------------------------------------------------------------------------------------
--- Point and spot lights are positioned in the user space of the filter, which matches the preview's coordinates.
+-- Render every output of a surface texture once, at the texture's own size.  Rendering the final image first lets the
+-- maps reuse the filter results that they share with it.
+
+function readSurface(Surface:table!):table
+   local start = mSys.PreciseTime()
+   local svg <close> = obj<SVG> { path = Surface.path }
+
+   local vp = svg.viewport
+   local width:num  = (vp.width > 0) ? vp.width : vp.viewWidth
+   local height:num = (vp.height > 0) ? vp.height : vp.viewHeight
+   if (width <= 0) or (height <= 0) then width, height = 512, 512 end
+   width  = math.ceil(width)
+   height = math.ceil(height)
+
+   local texture = {
+      label = Surface.label, file = Surface.file, width = width, height = height, maps = svg.availableMaps,
+      bitmaps = { }
+   }
+
+   for output in values(OUTPUTS) do
+      if texture.maps has output.flag then
+         svg.outputMode = output.flag
+         local bmp = newBitmap(width, height)
+         check svg.mtRender(bmp, 0, 0, width, height)
+         texture.bitmaps[output.key] = bmp
+      end
+   end
+
+   texture.loadTime = (mSys.PreciseTime() - start) / 1000000
+   return texture
+end
+
+function freeTexture(Texture:table)
+   Texture ?! return
+   for _, bmp in Texture.bitmaps do bmp.free() end
+   Texture.bitmaps = { }
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Point and spot lights are positioned in the user space of the filter, which is the texture's own size.
 
 function lightSource():str
-   p = glParams
-   intensity = (p.intensity is 1) ? '' : f' xvg:intensity="{fmt(p.intensity)}"'
+   local p = glParams
+   local intensity = (p.intensity is 1) ? '' : f' xvg:intensity="{fmt(p.intensity)}"'
    if p.source is 'distant' then
       return f'<feDistantLight azimuth="{fmt(p.azimuth)}" elevation="{fmt(p.elevation)}"{intensity}/>'
    end
 
-   x = fmt(p.lightX * glPreviewWidth)
-   y = fmt(p.lightY * glPreviewHeight)
+   local x = fmt(p.lightX * glTexture.width)
+   local y = fmt(p.lightY * glTexture.height)
    if p.source is 'point' then return f'<fePointLight x="{x}" y="{y}" z="{fmt(p.lightZ)}"{intensity}/>' end
 
-   return f'<feSpotLight x="{x}" y="{y}" z="{fmt(p.lightZ)}" pointsAtX="{fmt(glPreviewWidth * 0.5)}" ' ..
-      f'pointsAtY="{fmt(glPreviewHeight * 0.5)}" pointsAtZ="0" limitingConeAngle="{fmt(p.cone)}"{intensity}/>'
+   return f'<feSpotLight x="{x}" y="{y}" z="{fmt(p.lightZ)}" pointsAtX="{fmt(glTexture.width * 0.5)}" ' ..
+      f'pointsAtY="{fmt(glTexture.height * 0.5)}" pointsAtZ="0" limitingConeAngle="{fmt(p.cone)}"{intensity}/>'
 end
 
--- The enhanced features and their strengths, as xvg: attributes of the lighting primitive.
+-- The enhanced features and their strengths.  xvg:feLighting accepts its extension attributes without a prefix.
 
 function featureAttributes():str
-   names = ''
-   for _, feature in FEATURES do
-      if (glFeatures & feature.flag) != 0 then names = (names is '') ? feature.name : f'{names} {feature.name}' end
+   local names = array<str>
+   for feature in values(FEATURES) do
+      if (glFeatures & feature.flag) != 0 then names.push(feature.name) end
    end
-   p = glParams
-   return f'xvg:features="{(names is "") ? "none" : names}" xvg:cavity="{fmt(p.cavity)}" ' ..
-      f'xvg:detail="{fmt(p.detail)}" xvg:penumbra="{fmt(p.penumbra)}"'
-end
-
--- The ambient light is ignored by specular lighting, so it is only written for the other modes.  xvg:feLighting
--- accepts its extension attributes with or without the prefix.
-
-function lightingPrimitive():str
-   p = glParams
-   common = f'surfaceScale="{fmt(p.scale)}" lighting-color="{p.colour}" {featureAttributes()}'
-   if p.lighting is 'specular' then
-      return f'<feSpecularLighting specularConstant="{fmt(p.constant)}" specularExponent="{fmt(p.exponent)}" ' ..
-         f'{common}>\n  {lightSource()}\n</feSpecularLighting>'
-   end
-
-   if p.ambient then common ..= f' xvg:ambient="{p.ambient}"' end
-   if p.lighting is 'combined' then
-      for _, name in array<str> { 'metalness', 'fresnel', 'wrap' } do
-         if p[name] > 0 then common ..= f' {name}="{fmt(p[name])}"' end
-      end
-      if p.matcap and p.matcapLight then common ..= ' matcapMode="light"' end
-      return f'<xvg:feLighting in2="SourceGraphic" diffuseConstant="{fmt(p.constant)}" ' ..
-         f'specularConstant="{fmt(p.specularConstant)}" specularExponent="{fmt(p.exponent)}" ' ..
-         f'{common}>\n  {lightSource()}\n</xvg:feLighting>'
-   end
-   return f'<feDiffuseLighting diffuseConstant="{fmt(p.constant)}" {common}>\n  {lightSource()}\n</feDiffuseLighting>'
-end
-
--- Wraps the surface declaration in a complete SVG document.  The rectangle's fill is the albedo of the combined mode;
--- the other modes use only its alpha, through SourceGraphic, when the declaration is empty.
-
-function surfaceDocument(Source:str, ID:str):str
-   albedo = ALBEDOS[glParams.albedo]
-   return '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">\n' ..
-      f'<defs>{albedo.defs ?? ""}</defs>\n' ..
-      f'<filter id="{ID}">\n{Source}\n{lightingPrimitive()}\n</filter>\n' ..
-      f'<rect width="100%" height="100%" fill="{albedo.fill}" filter="url(#{ID})"/>\n</svg>'
-end
-
-----------------------------------------------------------------------------------------------------------------------
--- Standard diffuse and specular lighting consume images, so use the same declarations with image output.
-
-function useImageHeights(Filter:obj):bool
    local p = glParams
-   if (p.lighting is 'combined') or (glFeatures != 0) or (p.intensity != 1) or
-      ((p.lighting is 'diffuse') and p.ambient) then return false end
+   return f'features="{(#names is 0) ? "none" : names.concat(" ")}" cavity="{fmt(p.cavity)}" ' ..
+      f'detail="{fmt(p.detail)}" penumbra="{fmt(p.penumbra)}"'
+end
 
-   local changed = false
-   for _, class_name in array<str> { 'TurbulenceFX', 'BlurFX' } do
-      for _, id in Filter.children(class_name) do
-         local effect = obj.find(id)
-         if effect.outputMode is FOM_HEIGHT then
-            effect.outputMode = FOM_IMAGE
-            changed = true
-         end
+-- The exported normal maps follow the application's convention, so the lighting reads them in the same one.
+
+function normalConvention():str
+   return (mGfx.NormalConvention(NMC_AUTO) is NMC_Y_UP) ? 'y-up' : 'y-down'
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- A document is { source, inputs, matcap }: the SVG source, feImage bitmaps in document order (nil for an href),
+-- and the path of a matcap image to set on the LightingFX.  The matcap attribute of a document only accepts paths
+-- that are relative to the document's folder, so the path is set on the effect after parsing.
+
+function documentHeader(ID:str!, HDR:bool, Linear:bool):str
+   local w, h = glTexture.width, glTexture.height
+   local colour = f'color-interpolation-filters="{Linear ? "linearRGB" : "sRGB"}"'
+   if HDR then colour ..= ' xvg:precision="hdr"' end
+   return '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" ' ..
+      f'viewBox="0 0 {w} {h}">\n' ..
+      f'<filter id="{ID}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="0" y="0" ' ..
+      f'width="{w}" height="{h}"\n   {colour}>\n'
+end
+
+function documentFooter(ID:str!, Fill:str!):str
+   return '</filter>\n' ..
+      f'<rect width="{glTexture.width}" height="{glTexture.height}" fill="{Fill}" filter="url(#{ID})"/>\n</svg>'
+end
+
+-- A single output of the texture, as rendered by the SVG class.
+
+function mapDocument(ID:str!, Key:str!):table
+   local area = f'x="0" y="0" width="{glTexture.width}" height="{glTexture.height}"'
+   return {
+      source = documentHeader(ID) ..
+         f'  <!-- {glTexture.file}.svg rendered with SVG.OutputMode = {outputLabel(Key).upper()} -->\n' ..
+         f'  <feImage {area}/>\n' .. documentFooter(ID, '#ffffff'),
+      inputs = array<obj> { glTexture.bitmaps[Key] }
+   }
+end
+
+-- Adds bloom to the linear result of the lighting and maps it to the display range.
+
+function toneMapping():str
+   local p = glParams
+   local lines = ''
+   local source = 'lit'
+   if p.bloom > 0 then
+      lines = f'  <xvg:feMath in="lit" operator="subtract" valueB="{fmt(p.bloomThreshold)}" outputMode="image" ' ..
+         'result="excess"/>\n' ..
+         '  <xvg:feMath in="excess" operator="max" valueB="0" outputMode="image" result="bright"/>\n' ..
+         f'  <feGaussianBlur in="bright" stdDeviation="{fmt(p.bloomRadius)}" edgeMode="duplicate" ' ..
+         'result="blurred"/>\n' ..
+         f'  <xvg:feMath in="blurred" operator="multiply" valueB="{fmt(p.bloom)}" outputMode="image" ' ..
+         'result="halo"/>\n' ..
+         '  <feBlend in="halo" in2="lit" xvg:mode="plus" result="sum"/>\n'
+      source = 'sum'
+   end
+
+   local white = (p.toneMap is 'reinhard') ? f' whitePoint="{fmt(p.whitePoint)}"' : ''
+   return f'{lines}  <xvg:feToneMap in="{source}" operator="{p.toneMap}" exposure="{fmt(p.exposure)}"{white}/>\n'
+end
+
+-- The lit scene.  The texture's maps are supplied as feImage results, which the lighting primitive references.
+
+function litDocument(ID:str!):table
+   local p = glParams
+   local area = f'x="0" y="0" width="{glTexture.width}" height="{glTexture.height}"'
+   local inputs = array<obj>
+   local lines = ''
+
+   local function addInput(Key:str!, Attributes:str!)
+      lines ..= f'  <!-- The {outputLabel(Key)} output of {glTexture.file}.svg -->\n' ..
+         f'  <feImage {area}{Attributes} result="{Key}"/>\n'
+      inputs.push(glTexture.bitmaps[Key])
+   end
+
+   local albedo = ALBEDOS[p.albedo]
+   local albedo_in = 'SourceGraphic'
+   local fill = albedo.fill ?? '#ffffff'
+   if albedo.texture and hasMap('diffuse') then
+      addInput('diffuse', '')
+      albedo_in = 'diffuse'
+   end
+
+   local attrs = array<str>
+   if hasMap('bump') then
+      addInput('bump', ' xvg:outputMode="height"')
+      attrs.push('in="bump"')
+   end
+   attrs.push(f'in2="{albedo_in}"')
+   attrs.push('materialModel="standard"')
+
+   if usesMap('normal') then
+      addInput('normal', '')
+      attrs.push(f'normalMap="normal" normalStrength="{fmt(p.normalStrength)}" ' ..
+         f'normalConvention="{normalConvention()}"')
+   end
+   if usesMap('ao') then
+      addInput('ao', '')
+      attrs.push(f'occlusionMap="ao" occlusionStrength="{fmt(p.occlusionStrength)}"')
+   end
+   for key in values(array<str> { 'roughness', 'metallic', 'reflectivity' }) do
+      if usesMap(key) then
+         addInput(key, '')
+         attrs.push(f'{key}Map="{key}"')
       end
    end
-   return changed
+
+   attrs.push(f'surfaceScale="{fmt(p.scale)}" diffuseConstant="{fmt(p.constant)}" ' ..
+      f'specularConstant="{fmt(p.specularConstant)}"')
+   attrs.push(f'lighting-color="{p.colour}" {featureAttributes()}')
+   if p.ambient then attrs.push(f'ambient="{p.ambient}"') end
+
+   local material = array<str>
+   if not usesMap('roughness') then material.push(f'roughness="{fmt(p.roughness)}"') end
+   if not usesMap('reflectivity') then material.push(f'reflectivity="{fmt(p.reflectivity)}"') end
+   if (p.metalness > 0) and not usesMap('metallic') then material.push(f'metalness="{fmt(p.metalness)}"') end
+   if p.fresnel > 0 then material.push(f'fresnel="{fmt(p.fresnel)}"') end
+   if p.wrap > 0 then material.push(f'wrap="{fmt(p.wrap)}"') end
+   if #material > 0 then attrs.push(material.concat(' ')) end
+
+   local hdr = p.toneMap != nil
+   local env = p.environment
+   local matcap:str
+   if env then
+      if env.panorama then
+         local path = f'environments:{env.panorama}.svg{hdr ? "" : "?hdr=0"}'
+         lines ..= f'  <feImage href="{path.escXML()}" {area} preserveAspectRatio="none" result="environment"/>\n'
+         inputs.push(nil)
+         attrs.push('matcap="#environment" matcapMode="environment" matcapProjection="equirectangular"')
+      else
+         matcap = env.path
+         if env.light then attrs.push('matcapMode="light"') end
+      end
+
+      local reflection = f'matcapBrightness="{fmt(p.matcapBrightness)}" matcapRotation="{fmt(p.matcapRotation)}"'
+      if p.reflectionBlur > 0 then
+         reflection ..= f' reflectionBlur="{fmt(p.reflectionBlur)}"'
+      end
+      attrs.push(reflection)
+   end
+
+   if hdr then attrs.push('result="lit"') end
+
+   local source = documentHeader(ID, hdr, true) .. lines ..
+      '  <xvg:feLighting ' .. attrs.concat('\n      ') .. '>\n' ..
+      f'    {lightSource()}\n  </xvg:feLighting>\n' .. (hdr ? toneMapping() : '') .. documentFooter(ID, fill)
+
+   return { source = source, inputs = inputs, matcap = matcap }
 end
 
-----------------------------------------------------------------------------------------------------------------------
--- Sets the matcap of the combined mode's LightingFX, which is the last primitive of the filter.
-
-function applyMatcap(Filter:obj)
-   if (glParams.lighting != 'combined') or (glParams.matcap is nil) then return end
-   effects = Filter.children('LightingFX')
-   if #effects is 0 then return end
-   obj.find(effects[#effects - 1]).matcapPath = glParams.matcap
+function buildDocument(ID:str!):table
+   if (glParams.view != 'lit') and hasMap(glParams.view) then return mapDocument(ID, glParams.view) end
+   return litDocument(ID)
 end
 
-----------------------------------------------------------------------------------------------------------------------
--- The SVG parser accepts unbalanced tags, which would silently discard primitives while the declaration is being
--- typed.  The declaration is checked first, so that the previous surface remains on display until it is well formed.
+-- Parse a document into Target and supply the bitmaps of its feImage primitives.
 
-function wellFormed(Source:str):bool
+function instantiate(Target:obj!, Doc:table!, ID:str!):obj
+   local svg = obj.new('svg', { target = Target, statement = Doc.source, flags = SVF_ENFORCE_TRACKING })
    try
-      local xml <close> = obj.new('XML', { statement = f'<filter>{Source}</filter>', flags = XMF_WELL_FORMED })
-      return true
+      local err, filter = Target.scene.mtFindDef(ID)
+      if err != ERR_Okay then raise ERR_Failed, 'No filter was created.' end
+
+      local images = filter.children('ImageFX')
+      if #images != #Doc.inputs then
+         raise ERR_Failed, f'Expected {#Doc.inputs} image primitives, found {#images}.'
+      end
+      for i, bitmap in Doc.inputs do
+         if bitmap then obj.find(images[i]).bitmap = bitmap end
+      end
+
+      if Doc.matcap then
+         local effects = filter.children('LightingFX')
+         if #effects > 0 then obj.find(effects[#effects - 1]).matcapPath = Doc.matcap end
+      end
    except e
-      return false
+      svg.free()
+      raise
+   end
+   return svg
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- The texture is drawn to fit the preview, centred.  Returns the scale and the position of its top-left corner.
+
+function textureFrame():<num, num, num>
+   if (glTexture is nil) or (glPreviewWidth <= 0) or (glPreviewHeight <= 0) then return 0, 0, 0 end
+   local scale = math.min(glPreviewWidth / glTexture.width, glPreviewHeight / glTexture.height)
+   return scale, (glPreviewWidth - (glTexture.width * scale)) * 0.5,
+      (glPreviewHeight - (glTexture.height * scale)) * 0.5
+end
+
+function updateMarker()
+   glMarker ?! return
+   local scale, x, y = textureFrame()
+   if (glParams.source is 'distant') or (glParams.view != 'lit') or (scale <= 0) then
+      glMarker.visibility = VIS_HIDDEN
+   else
+      glMarker.visibility = VIS_VISIBLE
+      glMarker.{
+         cx = x + (glParams.lightX * glTexture.width * scale),
+         cy = y + (glParams.lightY * glTexture.height * scale)
+      }
    end
 end
 
 ----------------------------------------------------------------------------------------------------------------------
--- The surface is rendered from a new document whenever a setting changes.  The vectors of the previous document are
+
+function statusText():str
+   local t = glTexture
+   local labels = array<str>
+   for output in values(OUTPUTS) do
+      if t.bitmaps[output.key] then labels.push(output.label) end
+   end
+   local summary = f'{t.label} ({t.width} x {t.height}): {labels.concat(", ")}'
+
+   if glParams.view != 'lit' then return f'{summary}.  Showing the {outputLabel(glParams.view)} output.' end
+
+   local used = array<str>
+   if hasMap('diffuse') and ALBEDOS[glParams.albedo].texture then used.push('Diffuse') end
+   for key in values(array<str> { 'bump', 'normal', 'ao', 'roughness', 'metallic', 'reflectivity' }) do
+      if ((key is 'bump') and hasMap(key)) or ((key != 'bump') and usesMap(key)) then used.push(outputLabel(key)) end
+   end
+   local modes = glParams.toneMap ? f'  HDR, {toneMapLabel()}.' : ''
+   if #used is 0 then return f'{summary}.  The lit scene uses no maps.{modes}' end
+   return f'{summary}.  Lit with {used.concat(", ")}.{modes}'
+end
+
+-- The preview is rendered from a new document whenever a setting changes.  The vectors of the previous document are
 -- freed before its SVG object, which frees the filter that they refer to.
 
-function render()
-   glSource = glEditor.string ?? ''
-   if not wellFormed(glSource) then
-      glStatus.string = 'The surface declaration is not well-formed XML.'
-      redraw()
-      return
-   end
-
+function render(LoadTime:num)
    glSurface?.free()
    glSurface = nil
    glSVG?.free()
    glSVG = nil
+   if glTexture is nil then return end
 
    glRenderCount++
-   id = f'lighting_surface_{glRenderCount}'
-   glSurface = glSurfaceHost.new('VectorViewport', { x = 0, y = 0, xOffset = 0, yOffset = 0 })
+   local id = f'lighting_{glRenderCount}'
 
    try
-      glSVG = obj.new('svg', {
-         target = glSurface, statement = surfaceDocument(glSource, id), flags = SVF_ENFORCE_TRACKING
-      })
-
-      local err, filter = glViewport.scene.mtFindDef(id)
-      if err != ERR_Okay then
-         glStatus.string = 'No filter was created.  Check the surface declaration for errors.'
-      elseif useImageHeights(filter) then
-         glStatus.string = 'Standard lighting uses 8-bit heights.'
-      else
-         applyMatcap(filter)
-         local surface_count = #filter.children() - 1 -- Excludes the lighting primitive
-         local plural = (surface_count is 1) ? '' : 's'
-         glStatus.string = f'{surface_count} surface primitive{plural}, {glParams.lighting} lighting from a ' ..
-            f'{glParams.source} light.'
+      local doc = buildDocument(id)
+      if doc.source != glEditorText then
+         glEditorText = doc.source
+         glEditor.string = doc.source
       end
+
+      glSurface = glSurfaceHost.new('VectorViewport', { x = 0, y = 0, xOffset = 0, yOffset = 0 })
+      glSVG = instantiate(glSurface, doc, id)
+      local status = statusText()
+      if LoadTime then status ..= string.format('  Rendered in %.1f seconds.', LoadTime) end
+      setStatus(status)
    except e
-      glStatus.string = f'Error: {e.message}'
+      setStatus(f'Error: {e.message}')
    end
 
+   updateMarker()
    redraw()
 end
 
@@ -464,132 +714,159 @@ function scheduleRender()
    end)
 end
 
--- The surface is rendered again once the user pauses typing.  Changes that were made by selecting a preset have been
--- rendered already.
+----------------------------------------------------------------------------------------------------------------------
+-- Controls that do not apply to the current settings are disabled.
 
-function editorChanged()
-   if glEditTimer then mSys.UpdateTimer(glEditTimer, 0) end
-   _, glEditTimer = mSys.SubscribeTimer(EDIT_DELAY, function(Subscriber, Elapsed, Current)
-      glEditTimer = nil
-      if (glEditor.string ?? '') != glSource then render() end
-      raise ERR_Terminate
+function setEnabled(Widget:table, Enabled:bool)
+   Widget ?! return
+   if Enabled then Widget.enable() else Widget.disable() end
+end
+
+function updateControls()
+   if not glControlsBuilt then return end
+
+   for name in values(LIGHT_SLIDERS) do setEnabled(glSliders[name], LIGHT_PARAMS[glParams.source][name]) end
+   for name in values(ENVIRONMENT_SLIDERS) do setEnabled(glSliders[name], glParams.environment != nil) end
+   local hdr = glParams.toneMap != nil
+   for name in values(HDR_SLIDERS) do setEnabled(glSliders[name], hdr) end
+   for name in values(BLOOM_SLIDERS) do setEnabled(glSliders[name], hdr and (glParams.bloom > 0)) end
+   setEnabled(glSliders.whitePoint, glParams.toneMap is 'reinhard')
+
+   setEnabled(glSliders.roughness, not usesMap('roughness'))
+   setEnabled(glSliders.metalness, not usesMap('metallic'))
+   setEnabled(glSliders.reflectivity, not usesMap('reflectivity'))
+   setEnabled(glSliders.normalStrength, usesMap('normal'))
+   setEnabled(glSliders.occlusionStrength, usesMap('ao'))
+
+   for _, entry in MAP_TOGGLES do
+      local toggle = glMapToggles[entry.key]
+      toggle.setState(glUseMaps[entry.key] and hasMap(entry.key))
+      setEnabled(toggle, hasMap(entry.key))
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Rendering a surface's outputs takes a moment, so the status is shown first.
+
+function updateViewItems()
+   glViewBox ?! return
+   local items = array<table> { { label = 'Lit scene' } }
+   for output in values(OUTPUTS) do
+      if hasMap(output.key) then items.push({ label = output.label }) end
+   end
+   glViewBox.setItems(items)
+
+   if (glParams.view != 'lit') and not hasMap(glParams.view) then glParams.view = 'lit' end
+   glViewBox.setText((glParams.view is 'lit') ? 'Lit scene' : outputLabel(glParams.view))
+end
+
+function loadSurface(Surface:table!)
+   setStatus(f'Rendering the outputs of {Surface.label}...')
+   processing.delayedCall(function()
+      glSurface?.free()
+      glSurface = nil
+      glSVG?.free()
+      glSVG = nil
+      freeTexture(glTexture)
+      glTexture = nil
+
+      try
+         glTexture = readSurface(Surface)
+      except e
+         setStatus(f'Failed to load {Surface.label}: {e.message}')
+         return
+      end
+
+      updateViewItems()
+      updateControls()
+      render(glTexture.loadTime)
    end)
 end
 
 ----------------------------------------------------------------------------------------------------------------------
-
-function updateMarker()
-   if glParams.source is 'distant' then
-      glMarker.visibility = VIS_HIDDEN
-   else
-      glMarker.visibility = VIS_VISIBLE
-      glMarker.{ cx = glParams.lightX * glPreviewWidth, cy = glParams.lightY * glPreviewHeight }
-   end
-end
-
--- The exponent applies to the specular and combined modes, and the specular constant, material terms, matcap and
--- albedo to the combined mode alone.
-
-function updateLightingSliders()
-   if glParams.lighting is 'diffuse' then glSliders.exponent.disable() else glSliders.exponent.enable() end
-   for _, name in MATERIAL_SLIDERS do
-      if glParams.lighting is 'combined' then glSliders[name].enable() else glSliders[name].disable() end
-   end
-   for _, box in array<table> { glMatcapBox, glAlbedoBox } do
-      if glParams.lighting is 'combined' then box.enable() else box.disable() end
-   end
-end
-
-function updateLightSliders()
-   for _, name in LIGHT_SLIDERS do
-      if LIGHT_PARAMS[glParams.source][name] then glSliders[name].enable() else glSliders[name].disable() end
-   end
-end
-
-----------------------------------------------------------------------------------------------------------------------
 -- Keep the widget range above zero where possible: the slider's default-value handling treats zero as an unset value.
+-- The label and value are drawn inside the slider, with the value shown to the given number of decimal places.
 
-function addSlider(Name:str, Label:str, Min:num, Max:num, Step:num, Places:num)
-   caption_format = f'%s: %.{Places}f'
-   local caption = glControls.new('VectorText', {
-      x = 16, y = glY + 14,
-      fontStyle = gui.fontStyle(table.merge(gui.getTheme(glControls).window.text, { size = '10pt' })),
-      string = string.format(caption_format, Label, glParams[Name])
-   })
+function addSlider(Name:str, Label:str, Min:num, Max:num, Step:num, Places:num, Changed:func)
+   local value_format = f'%.{Places}f'
 
-   slider = gui.slider({
-      target = glControls, x = 16, y = glY + 20, width = CONTROL_WIDTH, step = Step,
+   local slider = gui.slider({
+      target = glControls, x = 16, y = glY, width = CONTROL_WIDTH, step = Step,
       min = Min, max = Max, value = glParams[Name],
+      label = Label, labelPos = 'in-min', valuePos = 'in-max',
+      valueFormat = (Value => string.format(value_format, Value)),
       events = {
          activate = function(Position:num)
             glParams[Name] = Position
-            caption.string = string.format(caption_format, Label, Position)
+            if Changed then Changed() end
             scheduleRender()
          end
       }
    })
    glWidgets.push(slider)
    glSliders[Name] = slider
-   glCaptions[Name] = function(Value:num)
-      caption.string = string.format(caption_format, Label, Value)
-   end
-   glY += 52
+   glY += slider.viewport.height + gui.sizing.widget.gap
 end
 
--- Moves a slider without reporting an activate event, and stores its value.
+-- Moves a slider without reporting an activate event, and stores its value.  Before the controls are built, only the
+-- value is stored.
 
 function setSlider(Name:str!, Value:num!)
    local slider = glSliders[Name]
+   if slider is nil then
+      glParams[Name] = Value
+      return
+   end
    slider.setValue(Value, true)
    glParams[Name] = slider.value
-   glCaptions[Name](slider.value)
 end
 
--- Selects an item of a combobox by label: Items holds the item tables, and Apply receives the item that matches.
-
-function selectItem(Box:table!, Items:array<table>!, Label:str!, Apply:func!)
-   for _, item in Items do
-      if item.label is Label then
-         Box.setText(Label)
-         Apply(item)
-         return
-      end
+function findItem(Items:array<table>!, Label:str):table
+   for item in values(Items) do
+      if item.label is Label then return item end
    end
+   return nil
 end
 
--- Applies a material preset, which selects the combined mode.
+function findIndex(Items:array<table>!, Label:str):num
+   for i, item in Items do
+      if item.label is Label then return i end
+   end
+   return nil
+end
+
+function selectEnvironment(Label:str)
+   local entry = findItem(ENVIRONMENTS, Label) ?? ENVIRONMENTS[0]
+   glParams.environment = (entry.path or entry.panorama) and entry or nil
+   glEnvironmentBox?.setText(entry.label)
+end
+
+-- Applies a material preset.  The widgets are updated if they exist.
 
 function applyMaterial(Material:table!)
-   glParams.lighting = 'combined'
-   glLightingBox.setText('combined')
-
-   for i, albedo in ALBEDOS do
-      if albedo.label is Material.albedo then
-         glParams.albedo = i
-         glAlbedoBox.setText(albedo.label)
-      end
+   local index = findIndex(ALBEDOS, Material.albedo)
+   if index then
+      glParams.albedo = index
+      glAlbedoBox?.setText(ALBEDOS[index].label)
    end
 
-   selectItem(glAmbientBox, AMBIENTS, Material.ambient, function(Item:table!)
-      glParams.ambient = Item.value
-   end)
+   local ambient = findItem(AMBIENTS, Material.ambient)
+   if ambient then
+      glParams.ambient = ambient.value
+      glAmbientBox?.setText(ambient.label)
+   end
 
-   glParams.matcap = nil
-   glParams.matcapLight = false
-   glMatcapBox.setText(MATCAPS[0].label)
-   selectItem(glMatcapBox, MATCAPS, Material.matcap, function(Item:table!)
-      glParams.matcap = Item.path
-      glParams.matcapLight = Item.light ?? false
-   end)
+   selectEnvironment(Material.environment)
+   for name, value in table.merge(MATERIAL_DEFAULTS, Material.sliders) do setSlider(name, value) end
 
-   for name, value in Material.sliders do setSlider(name, value) end
-
-   updateLightingSliders()
-   scheduleRender()
+   if glControlsBuilt then
+      updateControls()
+      scheduleRender()
+   end
 end
 
 function addCombobox(Label:str, Text:str, Items:array<table>, Activate:func):table
-   combobox = gui.combobox({
+   local combobox = gui.combobox({
       target = glControls, label = Label, text = Text, x = 16, y = glY,
       width = CONTROL_WIDTH, labelWidth = 100, items = Items,
       events = { activate = Activate }
@@ -599,145 +876,180 @@ function addCombobox(Label:str, Text:str, Items:array<table>, Activate:func):tab
    return combobox
 end
 
-----------------------------------------------------------------------------------------------------------------------
+function labelItems(Entries:array<table>!):array<table>
+   local items = array<table>
+   for entry in values(Entries) do
+      if entry.group then
+         items.push({ group = entry.group })
+      else
+         items.push({ label = entry.label })
+      end
+   end
+   return items
+end
 
+function addHeading(Text:str!)
+   glY += 6
+   glControls.new('VectorText', {
+      x = 16, y = glY + 14, string = Text,
+      fontStyle = gui.fontStyle(table.merge(gui.getTheme(glControls).window.text, { size = '10pt', style = 'Bold' }))
+   })
+   glY += 24
+end
+
+-- Toggles are arranged in two columns.  Returns the toggles in the order of Entries.
+
+function addToggles(Entries:array<table>!, Value:func!, Activate:func!):array<table>
+   local toggles = array<table>
+   for i, entry in Entries do
+      local toggle
+      toggle = gui.toggle({
+         target = glControls, label = entry.label, value = Value(entry),
+         x = 16 + ((i % 2) * (CONTROL_WIDTH * 0.5)), y = glY + (math.floor(i / 2) * 30),
+         events = {
+            activate = function()
+               Activate(entry, toggle.value)
+               scheduleRender()
+            end
+         }
+      })
+      glWidgets.push(toggle)
+      toggles.push(toggle)
+   end
+   glY += (math.floor((#Entries + 1) / 2) * 30) + 8
+   return toggles
+end
+
+----------------------------------------------------------------------------------------------------------------------
 -- The controls are placed on a page in a clipped view, which scrolls vertically when the window is too short to show
 -- all of them.  The scrollbar is hidden while the page fits.
 
 function buildControls()
-   host = glViewport.new('VectorViewport', { x = 0, y = 0, width = PREVIEW_X - 8, yOffset = 0 })
-   view = host.new('VectorViewport', { x = 0, y = 0, xOffset = 0, yOffset = 0, overflow = VOF_HIDDEN })
+   local host = glViewport.new('VectorViewport', { x = 0, y = 0, width = PREVIEW_X - 8, yOffset = 0 })
+   local view = host.new('VectorViewport', { x = 0, y = 0, xOffset = 0, yOffset = 0, overflow = VOF_HIDDEN })
    glControls = view.new('VectorViewport', { x = 0, y = 0, width = PREVIEW_X - 8, height = 1 })
 
    glY = glWindow.margins.top
-
-   glLightingBox = addCombobox('Lighting:', glParams.lighting,
-      array<table> { { label = 'diffuse' }, { label = 'specular' }, { label = 'combined' } },
-      function(Item:table!)
-         glParams.lighting = Item.label
-         updateLightingSliders()
-         scheduleRender()
-      end)
 
    addCombobox('Light source:', glParams.source,
       array<table> { { label = 'distant' }, { label = 'point' }, { label = 'spot' } },
       function(Item:table!)
          glParams.source = Item.label
-         updateLightSliders()
-         updateMarker()
+         updateControls()
          scheduleRender()
       end)
 
-   colour_items = array<table>
-   for _, colour in COLOURS do colour_items.push({ label = colour.label }) end
-
-   addCombobox('Light colour:', COLOURS[0].label, colour_items, function(Item:table!)
-      for _, colour in COLOURS do
-         if colour.label is Item.label then glParams.colour = colour.value end
-      end
+   addCombobox('Light colour:', COLOURS[0].label, labelItems(COLOURS), function(Item:table!)
+      glParams.colour = findItem(COLOURS, Item.label).value
       scheduleRender()
    end)
 
-   ambient_items = array<table>
-   for _, ambient in AMBIENTS do ambient_items.push({ label = ambient.label }) end
+   local ambient_label = AMBIENTS[0].label
+   for ambient in values(AMBIENTS) do
+      if ambient.value is glParams.ambient then ambient_label = ambient.label end
+   end
 
-   glAmbientBox = addCombobox('Ambient light:', AMBIENTS[0].label, ambient_items, function(Item:table!)
-      for _, ambient in AMBIENTS do
-         if ambient.label is Item.label then glParams.ambient = ambient.value end
-      end
+   glAmbientBox = addCombobox('Ambient light:', ambient_label, labelItems(AMBIENTS), function(Item:table!)
+      glParams.ambient = findItem(AMBIENTS, Item.label).value
       scheduleRender()
    end)
 
-   matcap_items = array<table>
-   for _, matcap in MATCAPS do matcap_items.push({ label = matcap.label }) end
+   glEnvironmentBox = addCombobox('Environment:', glParams.environment?.label ?? ENVIRONMENTS[0].label,
+      labelItems(ENVIRONMENTS), function(Item:table!)
+         selectEnvironment(Item.label)
+         local env = glParams.environment
+         if env?.panorama then setStatus(f'Rendering the {env.label}...') end
+         updateControls()
+         scheduleRender()
+      end)
 
-   glMatcapBox = addCombobox('Matcap:', MATCAPS[0].label, matcap_items, function(Item:table!)
-      for _, matcap in MATCAPS do
-         if matcap.label is Item.label then
-            glParams.matcap = matcap.path
-            glParams.matcapLight = matcap.light ?? false
-         end
-      end
+   local material_items = array<table> { { label = 'Custom' } }
+   for material in values(MATERIALS) do material_items.push({ label = material.label }) end
+
+   addCombobox('Material:', findItem(MATERIALS, DEFAULT_MATERIAL) and DEFAULT_MATERIAL or 'Custom', material_items,
+      function(Item:table!)
+         local material = findItem(MATERIALS, Item.label)
+         if material then applyMaterial(material) end
+      end)
+
+   addCombobox('Tone mapping:', toneMapLabel(), labelItems(TONE_MAPS), function(Item:table!)
+      glParams.toneMap = findItem(TONE_MAPS, Item.label).value
+      updateControls()
       scheduleRender()
-   end)
-
-   material_items = array<table> { { label = 'Custom' } }
-   for _, material in MATERIALS do material_items.push({ label = material.label }) end
-
-   addCombobox('Material:', material_items[0].label, material_items, function(Item:table!)
-      for _, material in MATERIALS do
-         if material.label is Item.label then applyMaterial(material) end
-      end
    end)
 
    glY += 4
 
    addSlider('scale', 'Surface scale', 0.5, 40, nil, 1)
-   addSlider('constant', 'Lighting constant', 0.1, 10, nil, 2)
+   addSlider('normalStrength', 'Normal strength', 0, 4, nil, 2)
+   addSlider('occlusionStrength', 'Occlusion strength', 0, 2, nil, 2)
+   addSlider('constant', 'Diffuse constant', 0.1, 4, nil, 2)
    addSlider('specularConstant', 'Specular constant', 0.05, 4, nil, 2)
+   addSlider('roughness', 'Roughness', 0, 1, nil, 2)
    addSlider('metalness', 'Metalness', 0, 1, nil, 2)
    addSlider('fresnel', 'Fresnel (f0)', 0, 1, nil, 2)
    addSlider('wrap', 'Wrap', 0, 1, nil, 2)
-   addSlider('exponent', 'Specular exponent', 1, 128, 1, 0)
+   addSlider('reflectivity', 'Reflectivity', 0, 1, nil, 2)
+   addSlider('reflectionBlur', 'Reflection blur', 0, 1, nil, 2)
+   addSlider('matcapBrightness', 'Environment brightness', 0.1, 4, nil, 2)
+   addSlider('matcapRotation', 'Environment rotation', 0, 360, 1, 0)
    addSlider('intensity', 'Light intensity', 0.05, 4, nil, 2)
    addSlider('azimuth', 'Azimuth', 0, 360, 1, 0)
    addSlider('elevation', 'Elevation', 1, 90, 1, 0)
    addSlider('lightZ', 'Light height (z)', 1, 600, 1, 0)
    addSlider('cone', 'Spot cone angle', 1, 90, 1, 0)
 
-   -- The features are arranged in two columns.
+   addHeading('High dynamic range')
+   addSlider('exposure', 'Exposure (stops)', -4, 4, 0.1, 1)
+   addSlider('whitePoint', 'White point', 1, 16, nil, 1)
+   addSlider('bloom', 'Bloom strength', 0, 2, nil, 2, updateControls)
+   addSlider('bloomRadius', 'Bloom radius', 1, 40, nil, 1)
+   addSlider('bloomThreshold', 'Bloom threshold', 0, 4, nil, 2)
 
-   glControls.new('VectorText', {
-      x = 16, y = glY + 14, string = 'Enhanced lighting features',
-      fontStyle = gui.fontStyle(table.merge(gui.getTheme(glControls).window.text, { size = '10pt', style = 'Bold' }))
-   })
-   glY += 24
+   addHeading('Surface maps')
+   local toggles = addToggles(MAP_TOGGLES,
+      function(Entry:table):bool
+         return glUseMaps[Entry.key]
+      end,
+      function(Entry:table, Value:bool)
+         glUseMaps[Entry.key] = Value
+         updateControls()
+      end)
+   for i, entry in MAP_TOGGLES do glMapToggles[entry.key] = toggles[i] end
 
-   for i, feature in FEATURES do
-      local toggle
-      toggle = gui.toggle({
-         target = glControls, label = feature.label, value = true,
-         x = 16 + ((i % 2) * (CONTROL_WIDTH * 0.5)), y = glY + (math.floor(i / 2) * 30),
-         events = {
-            activate = function()
-               if toggle.value then
-                  glFeatures = glFeatures | feature.flag
-               else
-                  glFeatures = glFeatures & ~feature.flag
-               end
-               scheduleRender()
-            end
-         }
-      })
-      glWidgets.push(toggle)
-   end
-   glY += (math.floor((#FEATURES + 1) / 2) * 30) + 8
+   addHeading('Enhanced lighting features')
+   addToggles(FEATURES,
+      function(Entry:table):bool
+         return (glFeatures & Entry.flag) != 0
+      end,
+      function(Entry:table, Value:bool)
+         if Value then glFeatures = glFeatures | Entry.flag else glFeatures = glFeatures & ~Entry.flag end
+      end)
 
    addSlider('cavity', 'Cavity strength', 0.01, 1, nil, 2)
    addSlider('detail', 'Detail strength', 1, 4, nil, 2)
    addSlider('penumbra', 'Shadow penumbra (degrees)', 0.1, 15, nil, 1)
 
-   updateLightSliders()
-
    glControls.height = glY + glWindow.margins.bottom
    glWidgets.push(gui.scrollbar({ target = host, view = view, page = glControls, direction = 'vertical' }))
+   glControlsBuilt = true
 end
 
 ----------------------------------------------------------------------------------------------------------------------
--- The preview occupies the top right of the window, with the surface presets and the editor beneath it.
+-- The preview occupies the top right of the window, with the surface, view and albedo comboboxes and the generated
+-- document beneath it.
 
 function buildPreview()
-   margin = glWindow.margins.right
-   editor_bottom = glWindow.margins.bottom
-   row_bottom = editor_bottom + EDITOR_HEIGHT + 8
+   local margin = glWindow.margins.right
+   local editor_bottom = glWindow.margins.bottom
+   local row_bottom = editor_bottom + EDITOR_HEIGHT + 8
 
    glPreview = glViewport.new('VectorViewport', {
       x = PREVIEW_X, y = glWindow.margins.top, xOffset = margin, yOffset = row_bottom + ROW_HEIGHT + 8,
       overflow = 'hidden'
    })
 
-   -- Specular lighting produces a translucent result, which is shown against black.  The resize event of the
-   -- background reports the size of the preview.
+   -- The resize event of the background reports the size of the preview.
 
    glPreview.new('VectorRectangle', {
       width = '100%', height = '100%', fill = '#000000',
@@ -746,7 +1058,6 @@ function buildPreview()
          glPreviewWidth  = Width
          glPreviewHeight = Height
          updateMarker()
-         if glParams.source != 'distant' then scheduleRender() end
       end
    })
 
@@ -757,24 +1068,32 @@ function buildPreview()
       visibility = VIS_HIDDEN
    })
 
+   -- The status is shown across the bottom of the preview.
+
+   local status_vp = glPreview.new('VectorViewport', { x = 0, xOffset = 0, yOffset = 0, height = STATUS_HEIGHT })
+   status_vp.new('VectorRectangle', { width = '100%', height = '100%', fill = 'rgb(0 0 0 / .6)' })
+   glStatus = status_vp.new('VectorText', {
+      x = 8, y = 17, string = '', fill = '#ffffff',
+      fontStyle = gui.fontStyle(table.merge(gui.getTheme(glViewport).window.text, { size = '10pt' }))
+   })
+
    glPreview.new('VectorRectangle', {
       width = '100%', height = '100%', fill = 'none', stroke = 'rgb(128 128 128 / .5)', strokeWidth = 1
    })
 
    -- Point and spot lights follow the pointer while the left button is held.
 
-   held = false
+   local held = false
    glPreview.mtSubscribeInput(JTYPE_BUTTON | JTYPE_MOVEMENT, function(Viewport:obj, Events:any)
-      ev = Events
+      local ev:any = Events
       while ev do
-         if ev.type is JET_LMB then
-            held = ev.value is 1
-         end
+         if ev.type is JET_LMB then held = ev.value is 1 end
 
-         if held and glParams.source != 'distant' and glPreviewWidth > 0 and glPreviewHeight > 0 and
-            (ev.type is JET_LMB or ev.type is JET_ABS_XY) then
-            glParams.lightX = math.clamp(ev.x / glPreviewWidth, 0, 1)
-            glParams.lightY = math.clamp(ev.y / glPreviewHeight, 0, 1)
+         local scale, x, y = textureFrame()
+         if held and (glParams.source != 'distant') and (glParams.view is 'lit') and (scale > 0) and
+            ((ev.type is JET_LMB) or (ev.type is JET_ABS_XY)) then
+            glParams.lightX = math.clamp((ev.x - x) / (glTexture.width * scale), 0, 1)
+            glParams.lightY = math.clamp((ev.y - y) / (glTexture.height * scale), 0, 1)
             updateMarker()
             scheduleRender()
          end
@@ -782,95 +1101,142 @@ function buildPreview()
       end
    end)
 
-   -- Surface presets and status
+   -- Surface, view and albedo
 
-   preset_items = array<table>
-   for _, preset in PRESETS do preset_items.push({ label = preset.label }) end
+   local surface_items = labelItems(SURFACES)
+   if #surface_items is 0 then surface_items.push({ label = 'No surfaces found' }) end
 
    glWidgets.push(gui.combobox({
-      target = glViewport, label = 'Surface:', text = PRESETS[0].label,
-      x = PREVIEW_X, yOffset = row_bottom, width = CONTROL_WIDTH, labelWidth = 64, items = preset_items,
+      target = glViewport, label = 'Surface:', text = surface_items[0].label,
+      x = PREVIEW_X, yOffset = row_bottom, width = CONTROL_WIDTH, labelWidth = 64, items = surface_items,
       events = {
          activate = function(Item:table!)
-            for _, preset in PRESETS do
-               if preset.label is Item.label then glEditor.string = preset.source end
-            end
-            scheduleRender()
+            local surface = findItem(SURFACES, Item.label)
+            if surface then loadSurface(surface) end
          end
       }
    }))
 
-   -- The albedo applies to the combined mode.
-
-   albedo_items = array<table>
-   for _, albedo in ALBEDOS do albedo_items.push({ label = albedo.label }) end
-
-   glAlbedoBox = gui.combobox({
-      target = glViewport, label = 'Albedo:', text = ALBEDOS[0].label,
-      x = PREVIEW_X + CONTROL_WIDTH + 16, yOffset = row_bottom, width = ALBEDO_WIDTH, labelWidth = 64,
-      items = albedo_items,
+   glViewBox = gui.combobox({
+      target = glViewport, label = 'View:', text = 'Lit scene',
+      x = PREVIEW_X + CONTROL_WIDTH + 16, yOffset = row_bottom, width = VIEW_WIDTH, labelWidth = 48,
+      items = array<table> { { label = 'Lit scene' } },
       events = {
          activate = function(Item:table!)
-            for i, albedo in ALBEDOS do
-               if albedo.label is Item.label then glParams.albedo = i end
+            glParams.view = 'lit'
+            for output in values(OUTPUTS) do
+               if output.label is Item.label then glParams.view = output.key end
             end
+            scheduleRender()
+         end
+      }
+   })
+   glWidgets.push(glViewBox)
+
+   glAlbedoBox = gui.combobox({
+      target = glViewport, label = 'Albedo:', text = ALBEDOS[glParams.albedo].label,
+      x = PREVIEW_X + CONTROL_WIDTH + VIEW_WIDTH + 32, yOffset = row_bottom, width = VIEW_WIDTH, labelWidth = 64,
+      items = labelItems(ALBEDOS),
+      events = {
+         activate = function(Item:table!)
+            glParams.albedo = findIndex(ALBEDOS, Item.label) ?? 0
             scheduleRender()
          end
       }
    })
    glWidgets.push(glAlbedoBox)
 
-   status_vp = glViewport.new('VectorViewport', {
-      x = PREVIEW_X + CONTROL_WIDTH + ALBEDO_WIDTH + 32, xOffset = margin, yOffset = row_bottom, height = ROW_HEIGHT
-   })
+   -- The generated document.  Colours are taken from the window's palette.
 
-   glStatus = status_vp.new('VectorText', {
-      x = 0, y = 20, string = '',
-      fontStyle = gui.fontStyle(table.merge(gui.getTheme(glViewport).window.text, { size = '10pt' }))
-   })
-
-   -- Editor for the surface declaration.  Colours are taken from the window's palette.
-
-   editor_frame = glViewport.new('VectorViewport', {
+   local editor_frame = glViewport.new('VectorViewport', {
       x = PREVIEW_X, xOffset = margin, yOffset = editor_bottom, height = EDITOR_HEIGHT
    })
 
-   editor_vp = editor_frame.new('VectorViewport', { x = 1, y = 1, xOffset = 1, yOffset = 1 })
+   local editor_vp = editor_frame.new('VectorViewport', { x = 1, y = 1, xOffset = 1, yOffset = 1 })
 
-   pal = glWindow.theme.palette
+   local pal = glWindow.theme.palette
    glThemeXML = obj.new('XML', { statement=f'<theme><palette background="{pal.bkgd}" text="{pal.text}" ' ..
       f'operator="{pal.text}" keyword="{pal.prime}" comment="{pal.handle}" string="{pal.success}" ' ..
       f'type="{pal.contrast}" error="{pal.error}" margin="{pal.handle}" marginBackground="{pal.surround}" ' ..
       f'cursor="{pal.text}" selectionBackground="{pal.prime}" selectionForeground="{pal.altText}"/></theme>' })
 
    glEditor = editor_vp.new('Scintilla', {
-      flags          = SCIF_EDIT,
-      lexer          = SCLEX_XML,
-      fontStyle      = f'face=Source Code Pro; size={math.round(13 * gui.interface.dpi / 96)}px',
-      lineNumbers    = true,
-      themeXML       = glThemeXML
+      lexer       = SCLEX_XML,
+      fontStyle   = f'face=Source Code Pro; size={math.round(13 * gui.interface.dpi / 96)}px',
+      lineNumbers = true,
+      themeXML    = glThemeXML
    })
-
-   -- The string is assigned after initialisation, and the change callback after the string so that the initial text
-   -- is not reported as an edit.
-
-   glEditor.string = PRESETS[0].source
-   glEditor.changeCallback = function(Editor, Change)
-      editorChanged()
-   end
 
    editor_frame.new('VectorRectangle', {
       width = '100%', height = '100%', fill = 'none', stroke = 'rgb(128 128 128 / .5)', strokeWidth = 1
    })
 
    glWidgets.push(gui.scrollbar({ target = editor_vp, view = glEditor.view, page = glEditor.page }))
-
-   -- The Tab key is delivered to the editor rather than moving the focus between widgets.
-
-   glViewport.scene.flags = glViewport.scene.flags | VPF_IGNORE_TAB
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- Snapshot mode renders the lit scene, or another view, to an image file without opening a window.
+
+function saveSnapshot(Path:str!)
+   local name = arg('surface', SURFACES[0]?.file)
+   local surface:table
+   for entry in values(SURFACES) do
+      if (entry.file is name) or (entry.label is name) then surface = entry end
+   end
+   surface ?! raise ERR_Search, f'There is no surface "{name}" in {SURFACE_FOLDER}.'
+
+   if arg('environment') then selectEnvironment(arg('environment')) end
+
+   local tone_map = arg('tonemap')
+   if tone_map then
+      local entry = TONE_MAPS.find(Entry => Entry.value is tone_map)
+      entry ?! raise ERR_Args, f'"{tone_map}" is not a tone curve of xvg:feToneMap.'
+      glParams.toneMap = tone_map
+   end
+
+   local slider_maps = { roughness = 'roughness', metalness = 'metallic', reflectivity = 'reflectivity' }
+   for name, value in glParams do
+      if (value is <num>) and (name != 'albedo') and arg(name) then
+         local setting = tonumber(arg(name))
+         if setting is nil then raise ERR_Args, f'{name} requires a number, not "{arg(name)}".' end
+         glParams[name] = setting
+         local map = slider_maps[name]
+         if map then glUseMaps[map] = false end
+      end
+   end
+
+   glTexture = readSurface(surface)
+   glParams.view = arg('view', 'lit')
+   if (glParams.view != 'lit') and not hasMap(glParams.view) then
+      raise ERR_NoSupport, f'{surface.label} has no {glParams.view} output.'
+   end
+
+   local w, h = glTexture.width, glTexture.height
+   local scene <close> = obj<VectorScene> { pageWidth = w, pageHeight = h }
+   local vp = scene.new('VectorViewport', { x = 0, y = 0, width = '100%', height = '100%' })
+   local svg <close> = instantiate(vp, buildDocument('snapshot'), 'snapshot')
+   local bmp <close> = newBitmap(w, h)
+   scene.bitmap = bmp
+   check scene.acDraw()
+
+   local pic <close> = obj.new('image', {
+      width = w, height = h, bitsPerPixel = 32, flags = PCF_NEW | PCF_FORCE_ALPHA_32
+   })
+   check bmp.acCopyData(pic.bitmap)
+   local file <close> = obj<File> { path = Path, flags = 'NEW|WRITE' }
+   check pic.acSaveImage(file)
+   print(f'Saved the {glParams.view} view of {surface.label} to {Path}: {statusText()}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+   local material = findItem(MATERIALS, arg('material', DEFAULT_MATERIAL))
+   if material then applyMaterial(material) end
+
+   if arg('snapshot') then
+      saveSnapshot(arg('snapshot'))
+      return
+   end
 
    glWindow = gui.window({
       title = 'Lighting Workbench', insideWidth = 1200, insideHeight = 910, minWidth = 1000, minHeight = 600
@@ -879,7 +1245,13 @@ end
 
    buildControls()
    buildPreview()
-   updateLightingSliders() -- After both builds, as it also covers the albedo combobox beneath the preview
-   render()
+   updateControls()
    glWindow.show()
+
+   if #SURFACES > 0 then
+      loadSurface(SURFACES[0])
+   else
+      setStatus(f'No surface textures were found in {SURFACE_FOLDER}')
+   end
+
    processing.sleep()
