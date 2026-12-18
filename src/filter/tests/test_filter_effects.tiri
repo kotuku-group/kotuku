@@ -210,6 +210,70 @@ end
    expectRejected(blur, 'outputMode', FOM_HDR, ERR_OutOfRange)
 end
 
+@Test function StandardPackedFinish()
+   for space in values(array<int> { VCS_SRGB, VCS_LINEAR_RGB }) do
+      local scene <close>, filter = newFilter(4, 4)
+      filter.colourSpace = space
+      local flat = filter.new('FloodFX', { colour='white' })
+      local packed = filter.new('FloodFX', { colour='#669933' })
+      local lit = filter.new('LightingFX', { type=LT_COMBINED, materialModel=LMM_STANDARD, input=flat, mix=flat,
+         constant=0, features=0, reflectivity=0.4, roughness=0.6, metalness=0.2 })
+      check lit.mtSetDistantLight(0, 90)
+      local pixels = array<float, 64>
+      check filter.mtEvaluate(4, 4, nil, pixels)
+      local reference = pixels[0]
+      assert(reference > 0 and reference < 1, 'Expect a visible, unclipped highlight')
+      lit.reflectivityMap = packed
+      lit.roughnessMap = packed
+      lit.roughnessChannel = MCH_GREEN
+      lit.metallicMap = packed
+      lit.metallicChannel = MCH_BLUE
+      check filter.mtEvaluate(4, 4, nil, pixels)
+      assert(pixels[0] is reference, f'Packed channels must match scalar fields in colour space {space}')
+      for mode, expected in { [VFM_REFLECTIVITY]=0.4, [VFM_ROUGHNESS]=0.6, [VFM_METALLIC]=0.2 } do
+         filter.outputMode = mode
+         check filter.mtEvaluate(4, 4, nil, pixels)
+         assert(math.abs(pixels[0] - expected) < 0.000001, f'Map {mode} exported {pixels[0]}, expected {expected}')
+      end
+   end
+end
+
+@Test function StandardReflectionBlur()
+   local scene <close>, filter = newFilter(16, 16)
+   filter.precision = VFP_HDR
+   local flat = filter.new('FloodFX', { colour='white' })
+   local env = filter.new('TurbulenceFX', { fx=0.17, fy=0.21 })
+   local rough = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5}, valueB={0} })
+   local sharp = filter.new('FloodFX', { colour='black', width=8 })
+   local lit = filter.new('LightingFX', { materialModel=LMM_STANDARD, type=LT_COMBINED, input=flat, mix=flat,
+      matcapEffect=env, features=0, constant=0, specularConstant=0, metalness=1, reflectivity=1, roughness=0 })
+   assert(lit.materialModel is LMM_STANDARD and lit.reflectivity is 1, 'Preserve explicit strength on creation')
+   expectRejected(lit, 'roughness', NAN, ERR_OutOfRange)
+   expectRejected(lit, 'roughness', 1.1, ERR_OutOfRange)
+   local samples = array<float, 1024>
+   check filter.mtEvaluate(16, 16, nil, samples)
+   local clear = samples[0]
+   lit.roughness = 0.5
+   check filter.mtEvaluate(16, 16, nil, samples)
+   local blurred = samples[0]
+   assert(math.abs(blurred - clear) > 0.0001, 'Scalar roughness must soften the reflection')
+   lit.roughness = 0
+   lit.roughnessMap = rough
+   check filter.mtEvaluate(16, 16, nil, samples)
+   assert(math.abs(samples[0] - blurred) < 0.00001, 'A scalar map must select the same pyramid level')
+   lit.reflectionBlur = 1
+   check filter.mtEvaluate(16, 16, nil, samples)
+   local override = samples[0]
+   assert(math.abs(override - blurred) > 0.0001, 'Positive blur must override the mapped roughness')
+   check lit.acSetKey('ReflectionBlur', f'#{sharp.id} 0 1 red stored transparent')
+   check filter.mtEvaluate(16, 16, nil, samples)
+   assert(math.abs(samples[0] - clear) < 0.00001 and math.abs(samples[60] - override) < 0.00001,
+      'A covered zero must select sharp reflections and a missing sample must use scalar blur')
+   lit.reflectionBlur = 0
+   check filter.mtEvaluate(16, 16, nil, samples)
+   assert(math.abs(samples[60] - blurred) < 0.00001, 'Missing blur samples must fall through to roughness')
+end
+
 @Test function HDRBloom()
    local scene <close>, filter = newFilter(16, 16)
    filter.precision = VFP_HDR

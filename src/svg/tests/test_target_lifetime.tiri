@@ -1,0 +1,107 @@
+-- $TIRI
+-- An SVG can outlive the scene that it was given as its Target.  The SVG must release its references to the scene
+-- when it is freed, and must not touch the scene again.
+
+   include 'svg', 'vector', 'display'
+   module display as mGfx
+
+DOC <const> = [[<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30">
+<rect width="40" height="30" fill="#ff0000"/></svg>]]
+
+DOC_ANIMATED <const> = [[<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30">
+<rect width="20" height="30" fill="#ff0000"><animate attributeName="x" from="0" to="20" dur="1s"
+repeatCount="indefinite"/></rect></svg>]]
+
+function targetScene():obj
+   local scene = obj.new('VectorScene', { pageWidth=100, pageHeight=100 })
+   scene.new('VectorViewport', { width='100%', height='100%' })
+   return scene
+end
+
+@Test function FreedViewportSceneBeforeInit()
+   local scene = targetScene()
+   local svg <close> = obj.new('svg')
+   svg.target = scene.viewport
+   assert(svg.scene.id is scene.id, 'A viewport target must track its owning scene before init')
+   scene.free()
+   assert(svg.scene is nil and svg.target is nil, 'Freeing the scene before init must clear both references')
+end
+
+@Test function ReplaceTargetBeforeInit()
+   local first = targetScene()
+   local second = targetScene()
+   local svg <close> = obj.new('svg')
+   svg.target = first
+   svg.target = second.viewport
+   assert(svg.viewport is nil, 'Changing targets must discard the first scene viewport')
+   first.free()
+   assert(svg.scene.id is second.id and svg.target.id is second.viewport.id,
+      'Freeing the previous scene must preserve the replacement target')
+   second.free()
+   assert(svg.scene is nil and svg.target is nil, 'The replacement scene must be tracked before init')
+end
+
+@Test function FreedTargetClearsSceneReferences()
+   local scene = targetScene()
+   local svg <close> = obj.new('svg', { target=scene, statement=DOC })
+   assert(svg.scene != nil and svg.viewport != nil, 'The SVG must reference the target scene after parsing')
+   scene.free()
+   assert(svg.scene is nil, 'Scene must be cleared when the target scene is freed')
+   assert(svg.target is nil, 'Target must be cleared when the target scene is freed')
+   assert(svg.viewport is nil, 'Viewport must be cleared when the target scene is freed')
+end
+
+-- With the target gone, Render() still works from a private copy of the document, while operations that need the
+-- scene report that it does not exist.
+
+@Test function FreedTargetLimitsSceneOperations()
+   local scene = targetScene()
+   local svg <close> = obj.new('svg', { target=scene, statement=DOC })
+   scene.free()
+
+   local bmp <close> = obj.new('Bitmap', { width=40, height=30, bitsPerPixel=32, bkgd='0,0,0', flags='Clear' })
+   check svg.mtRender(bmp, 0, 0, 40, 30)
+   local p = mGfx.ReadRGBPixel(bmp, 10, 10)
+   assert(p.red is 255 and p.green is 0 and p.blue is 0,
+      f'Render must draw a private copy, got {p.red},{p.green},{p.blue}')
+
+   local err = svg.acDataFeed(nil, DATA_XML, DOC)
+   assert(err is ERR_DoesNotExist, f'DataFeed must fail without a scene, got {mSys.GetErrorMsg(err)}')
+end
+
+-- Animation playback stops with the scene, and cannot be restarted without one.
+
+@Test function FreedTargetStopsAnimation()
+   local scene = targetScene()
+   local svg <close> = obj.new('svg', { target=scene, statement=DOC_ANIMATED })
+   check svg.acActivate()
+   scene.free()
+   processing.sleep(0.05) -- Let the animation timer run with the scene gone
+   local err = svg.acActivate()
+   assert(err is ERR_DoesNotExist, f'Activate must fail without a scene, got {mSys.GetErrorMsg(err)}')
+   check svg.acSeek(0.5, SEEK_START)
+   check svg.acDeactivate()
+end
+
+-- A Deactivate() and Activate() cycle must not cancel the release of the scene references.
+
+@Test function PlaybackCycleKeepsSceneTracking()
+   local scene = targetScene()
+   local svg <close> = obj.new('svg', { target=scene, statement=DOC_ANIMATED })
+   check svg.acActivate()
+   check svg.acDeactivate()
+   check svg.acActivate()
+   check svg.acDeactivate()
+   scene.free()
+   assert(svg.scene is nil, 'Scene must be cleared after a playback cycle')
+end
+
+-- The SVG frees the scene that it creates for itself.
+
+@Test function OwnSceneIsFreedWithTheSVG()
+   local svg = obj.new('svg', { statement=DOC })
+   local scene = svg.scene
+   assert(scene != nil and scene.exists(), 'The SVG must create a scene when no Target is given')
+   svg.free()
+   assert(not scene.exists(), 'The scene owned by the SVG must be freed with it')
+end

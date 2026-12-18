@@ -2295,6 +2295,34 @@ function renderDifference(A:obj!, B:obj!):num
    return result
 end
 
+@Test global function LightingMaterialAttributesAnimate()
+   local svg <close> = lightDocument([[
+      <feFlood result="dark" flood-color="black"/>
+      <feFlood result="bright" flood-color="white"/>
+      <xvg:feLighting in="SourceAlpha" materialModel="standard" metallicMap="dark" reflectivityMap="bright">
+         <feDistantLight elevation="90"/>
+         <animate attributeName="roughness" from="0" to="1" dur="4s" fill="freeze"/>
+         <set attributeName="metallicMap" to="bright" begin="1s" dur="2s"/>
+         <set attributeName="reflectivityMap" to="dark" begin="1s" dur="2s"/>
+         <set attributeName="materialModel" to="legacy" begin="3s" dur="1s"/>
+      </xvg:feLighting>
+   ]])
+   local light = lightingEffect(svg)
+   local dark, bright = light.metallicMap.id, light.reflectivityMap.id
+   assert(dark != bright, 'Start with distinct finish maps')
+   for time in values(array<double> { 0.5, 2, 3.5, 5, 1.5, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(light.roughness, math.min(time / 4, 1), f'Roughness at {time}')
+      local legacy = time >= 3 and time < 4
+      assert(light.materialModel is (legacy ? LMM_LEGACY : LMM_STANDARD) and
+         light.reflectivity is (legacy ? 1 : 0.5), f'Restore the selected model and its default strength at {time}')
+      local swapped = time >= 1 and time < 3
+      assert(light.metallicMap.id is (swapped ? bright : dark) and
+         light.reflectivityMap.id is (swapped ? dark : bright),
+         f'Apply and restore both material maps at {time}')
+   end
+end
+
 SPOT_LIGHT <const> = '<feDiffuseLighting in="SourceAlpha" surfaceScale="2">' ..
    '<feSpotLight x="24" y="24" z="20" pointsAtX="{px}" pointsAtY="24" pointsAtZ="0" limitingConeAngle="25" ' ..
    'specularExponent="{exponent}">{animation}</feSpotLight></feDiffuseLighting>'

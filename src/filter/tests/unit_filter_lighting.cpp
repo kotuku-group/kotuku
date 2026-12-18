@@ -2,9 +2,11 @@
 #include "filter_cache.h"
 #include "filter_lighting_env.h"
 #include "unit_filter_check.h"
+#include "unit_filter_effect.h"
 #include "unit_filter_scene.h"
 
 #include <cstring>
+#include <numbers>
 #include <thread>
 #include <vector>
 
@@ -396,6 +398,123 @@ bool test_ao_clip_and_rows(kt::Log &Log)
 }
 
 //********************************************************************************************************************
+// At normal incidence a white surface isolates each transfer function.  Use unclipped radiance so that a
+// sharp highlight cannot pass by saturating the byte output.
+
+bool test_standard_transfer(kt::Log &Log)
+{
+   using namespace lookup_tests;
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create material transfer scene");
+   scene.Scene->setCompliance(VSC::NONE);
+   auto filter = scene.Filter;
+   auto white = objFloodFX::create::local(scene.owner());
+   auto grazing = objFloodFX::create::local(scene.owner());
+   auto light = objLightingFX::create::local(scene.owner());
+   CHECK(white and grazing and light and (filter->setPrecision(VFP::HDR) IS ERR::Okay) and
+      (white->setColour({ 1, 1, 1, 1 }) IS ERR::Okay), "Create white HDR surface");
+   CHECK((light->setType(LT::COMBINED) IS ERR::Okay) and (light->setMaterialModel(LMM::STANDARD) IS ERR::Okay) and
+      (light->setInput(white) IS ERR::Okay) and (light->setMix(white) IS ERR::Okay) and
+      (light->setFeatures(LFX::NIL) IS ERR::Okay) and (light->setConstant(0) IS ERR::Okay) and
+      (light->setDistantLight(0, 90) IS ERR::Okay), "Set facing highlight");
+
+   std::array<float, SIZE * SIZE * 4> samples{};
+   constexpr double values[] = { 0, 0.5, 1 };
+   constexpr double powers[] = { 2048, 30, 1 };
+   for (size_t i=0; i < std::size(values); ++i) {
+      CHECK(light->setRoughness(values[i]) IS ERR::Okay, "Set roughness");
+      for (double m : values) {
+         CHECK(light->setMetalness(m) IS ERR::Okay, "Set metalness");
+         for (double r : values) {
+            CHECK((light->setReflectivity(r) IS ERR::Okay) and
+               (filter->evaluate(SIZE, SIZE, nullptr, samples) IS ERR::Okay), "Evaluate peak");
+            const double expected = r * (0.08 + 0.92 * m) * (powers[i] + 2) / (8 * std::numbers::pi);
+            CHECK(std::abs(samples[0] - expected) < 0.00001, "R %g M %g roughness %g expected %g got %g",
+               r, m, values[i], expected, samples[0]);
+         }
+      }
+   }
+
+   // A uniform environment returns the diffuse and reflected shares of the same unit of light.
+   CHECK((light->setIntensity(0) IS ERR::Okay) and (light->setConstant(1) IS ERR::Okay) and
+      (light->setMatcapEffect(white) IS ERR::Okay) and (light->setMatcapMode(MTC::ENVIRONMENT) IS ERR::Okay) and
+      (light->setMatcapProjection(MTP::EQUIRECTANGULAR) IS ERR::Okay), "Create white furnace");
+   for (double roughness : { 0.0, 0.1, 0.25, 0.38, 0.5, 0.75, 1.0 }) {
+      CHECK(light->setRoughness(roughness) IS ERR::Okay, "Set furnace roughness");
+      for (double m : values) {
+         CHECK((light->setMetalness(m) IS ERR::Okay) and (light->setReflectivity(0.5) IS ERR::Okay) and
+            (filter->evaluate(SIZE, SIZE, nullptr, samples) IS ERR::Okay), "Evaluate white furnace");
+         const double expected = 1 - m * (1 - (0.04 + 0.46 * m));
+         for (float sample : std::span(samples).first<3>()) {
+            CHECK((sample <= 1.0001) and (std::abs(sample - expected) < 0.0001),
+               "Furnace M %g roughness %g expected %g got %g", m, roughness, expected, sample);
+         }
+      }
+   }
+
+   CHECK((grazing->setColour({ 1, 0.5f, 0.5f, 1 }) IS ERR::Okay) and
+      (light->setNormalMap(grazing) IS ERR::Okay) and (light->setMetalness(0) IS ERR::Okay) and
+      (light->setConstant(0) IS ERR::Okay) and (light->setReflectivity(1) IS ERR::Okay) and
+      (filter->evaluate(SIZE, SIZE, nullptr, samples) IS ERR::Okay) and (samples[0] > 0.8),
+      "A grazing dielectric must reflect the white environment, got %g", samples[0]);
+   CHECK((light->setReflectivity(0) IS ERR::Okay) and (filter->evaluate(SIZE, SIZE, nullptr, samples) IS ERR::Okay) and
+      (samples[0] IS 0) and (samples[1] IS 0) and (samples[2] IS 0), "Zero strength must remove the grazing rim");
+   return true;
+}
+
+//********************************************************************************************************************
+// A numerical map covering half the surface distinguishes an invalid sample, an absent sample and a valid zero.
+
+bool test_standard_map_range(kt::Log &Log)
+{
+   using namespace lookup_tests;
+   auto test_class = register_test_class();
+   CHECK(test_class.ok(), "Register numerical producer");
+   const filter_effect_extension scalar = { {}, filter_surface_format::SCALAR_F32 };
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create scalar material scene");
+   scene.Scene->setCompliance(VSC::NONE);
+   auto filter = scene.Filter;
+   auto white = objFloodFX::create::local(scene.owner());
+   auto map = extLookupTestFX::create::local(scene.owner(), fl::X(0), fl::Y(0), fl::Width(8), fl::Height(SIZE));
+   auto light = objLightingFX::create::local(scene.owner());
+   CHECK(white and map and light and (filter->setPrecision(VFP::HDR) IS ERR::Okay) and
+      (white->setColour({ 1, 1, 1, 1 }) IS ERR::Okay), "Create map inputs");
+   map->FilterExtension = &scalar;
+   map->DrawRoutine = [](extLookupTestFX *Self) {
+      filter_surface_view layout;
+      float *data;
+      if (auto error = get_numeric_target(Self, layout, data); error != ERR::Okay) return error;
+      constexpr float values[] = { -1, 0, 0.5f, 1, 2, std::numeric_limits<float>::quiet_NaN(), 0.25f, 0.75f };
+      for (int y=0; y < layout.Height; ++y) {
+         auto row = (float *)((uint8_t *)data + std::ptrdiff_t(y) * layout.Stride);
+         for (int x=0; x < layout.Width; ++x) row[x] = values[x % std::size(values)];
+      }
+      return ERR::Okay;
+   };
+   CHECK((light->setType(LT::COMBINED) IS ERR::Okay) and (light->setMaterialModel(LMM::STANDARD) IS ERR::Okay) and
+      (light->setInput(white) IS ERR::Okay) and (light->setMix(white) IS ERR::Okay) and
+      (light->setFeatures(LFX::NIL) IS ERR::Okay) and (light->setConstant(0) IS ERR::Okay) and
+      (light->setDistantLight(0, 90) IS ERR::Okay) and (light->setMetalness(0.5) IS ERR::Okay), "Set map fallbacks");
+   std::array<float, SIZE * SIZE * 4> samples{};
+   CHECK(filter->evaluate(SIZE, SIZE, nullptr, samples) IS ERR::Okay, "Evaluate without maps");
+   const float fallback = samples[0];
+   auto check_map = [&](auto Setter) {
+      CHECK(((light->*Setter)(map) IS ERR::Okay) and (filter->evaluate(SIZE, SIZE, nullptr, samples) IS ERR::Okay),
+         "Evaluate numerical map");
+      CHECK((samples[0] IS samples[4]) and (samples[12] IS samples[16]) and (samples[0] != samples[12]),
+         "Clamp signed and over-range map values to distinct endpoints");
+      CHECK((samples[8] IS fallback) and (samples[20] IS fallback) and (samples[40] IS fallback),
+         "Midpoint, NaN and outside must match %g, got %g %g %g", fallback, samples[8], samples[20], samples[40]);
+      return (light->*Setter)(nullptr) IS ERR::Okay;
+   };
+   CHECK(check_map(&objLightingFX::setReflectivityMap), "Reflectivity map range");
+   CHECK(check_map(&objLightingFX::setMetallicMap), "Metallic map range");
+   CHECK(check_map(&objLightingFX::setRoughnessMap), "Roughness map range");
+   return true;
+}
+
+//********************************************************************************************************************
 // Force both grid shapes on the same graph.  Discard the step cache before each render so that no comparison
 // can pass by reading an earlier lighting result.
 
@@ -486,6 +605,23 @@ bool test_tiled_lighting(kt::Log &Log)
       }
    }
    CHECK((light->setFeatures(LFX::NIL) IS ERR::Okay) and compare("mapped normals"), "Disable Toksvig");
+   CHECK((acSetKey(light, "Metalness", "none") IS ERR::Okay) and
+      (light->setMaterialModel(LMM::STANDARD) IS ERR::Okay) and (light->setFeatures(features) IS ERR::Okay) and
+      (light->setMetallicMap(colour) IS ERR::Okay) and (light->setMetallicChannel(MCH::BLUE) IS ERR::Okay) and
+      (light->setReflectivityMap(bump) IS ERR::Okay) and (light->setRoughnessChannel(MCH::GREEN) IS ERR::Okay) and
+      compare("standard packed and scalar maps"), "Standard point and spot with scaled maps");
+   CHECK((light->setDistantLight(42, 25) IS ERR::Okay) and (light->setResolutionScale(1) IS ERR::Okay) and
+      compare("standard single light"), "Standard shadow and AO");
+
+   bitmap->Clip = { 23, 17, 115, 71 };
+   if (filter->StepCache) filter->SurfaceBytes -= filter->StepCache->clear();
+   std::memset(bitmap->Data, 0, expected.size());
+   CHECK(filter->renderTo(bitmap.get(), nullptr) IS ERR::Okay, "Render clipped standard finish");
+   for (int y=bitmap->Clip.Top; y < bitmap->Clip.Bottom; ++y) {
+      const auto offset = y * bitmap->LineWidth + bitmap->Clip.Left * 4;
+      const auto bytes = (bitmap->Clip.Right - bitmap->Clip.Left) * 4;
+      CHECK(std::memcmp(expected.data() + offset, bitmap->Data + offset, bytes) IS 0, "Crop differs on row %d", y);
+   }
    return true;
 }
 
@@ -583,7 +719,8 @@ void filter_lighting_ao_unit_tests(int &Passed, int &Total)
 void filter_lighting_tile_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterLightingTileTests");
-   for (auto test : { test_tiled_lighting, test_repeated_export_blocks, test_rotated_tiles }) {
+   for (auto test : { test_standard_transfer, test_standard_map_range, test_tiled_lighting,
+         test_repeated_export_blocks, test_rotated_tiles }) {
       ++Total;
       if (test(log)) ++Passed;
    }

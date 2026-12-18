@@ -1,6 +1,10 @@
 -- $TIRI
 -- Compare each SVG rendering with its known-good hash.  Inspect the PNG in temp:svg_test_results/ before updating
 -- a baseline in svg_tests.tiri.
+--
+-- The baselines use the bundled fonts.  CTest hides host fonts such as Arial with the NO_HOST_FONTS option of
+-- flute_test(), and writes results to flute-user/svg_output/temp/ in the build tree.  To run this file directly, use the
+-- same user folder: --set-volume user=<build>/flute-user/svg_output/
 
    import './svg_tests'
 

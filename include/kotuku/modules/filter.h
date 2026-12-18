@@ -78,6 +78,14 @@ enum class VFM : uint32_t {
 
 DEFINE_ENUM_FLAG_OPERATORS(VFM)
 
+// Material model for combined lighting.
+
+enum class LMM : int {
+   NIL = 0,
+   LEGACY = 0,
+   STANDARD = 1,
+};
+
 // Light source identifiers.
 
 enum class LS : int {
@@ -4961,8 +4969,38 @@ class objLightingFX : public objFilterEffect {
       return ERR::Okay;
    }
 
+   inline ERR getMaterialModel(LMM &Value) noexcept {
+      auto field = &this->Class->Dictionary[46];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getRoughness(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[68];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getMetallicChannel(MCH &Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getReflectivityChannel(MCH &Value) noexcept {
+      auto field = &this->Class->Dictionary[56];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getMetallicMap(objFilterEffect * &Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getReflectivityMap(objFilterEffect * &Value) noexcept {
+      auto field = &this->Class->Dictionary[42];
+      return field->GetValue(this, &Value);
+   }
+
    inline ERR getFeatures(LFX &Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[22];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -4970,82 +5008,82 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR getAmbient(struct FRGB * &Value) noexcept {
-      auto field = &this->Class->Dictionary[59];
+      auto field = &this->Class->Dictionary[64];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getNormalConvention(NMC &Value) noexcept {
-      auto field = &this->Class->Dictionary[50];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getOcclusionChannel(MCH &Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getRoughnessChannel(MCH &Value) noexcept {
-      auto field = &this->Class->Dictionary[56];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getMatcapMode(MTC &Value) noexcept {
-      auto field = &this->Class->Dictionary[26];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getMatcapProjection(MTP &Value) noexcept {
       auto field = &this->Class->Dictionary[54];
       return field->GetValue(this, &Value);
    }
 
-   inline ERR getMatcapAxisX(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[35];
+   inline ERR getOcclusionChannel(MCH &Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
       return field->GetValue(this, &Value);
    }
 
-   inline ERR getMatcapAxisY(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[45];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getMatcapAxisZ(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[49];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getMatcapBrightness(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[46];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getMatcapRotation(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[36];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getMatcapSaturation(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[20];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getReflectionBlur(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[44];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getReflectivity(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[40];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getAORadius(double &Value) noexcept {
+   inline ERR getRoughnessChannel(MCH &Value) noexcept {
       auto field = &this->Class->Dictionary[61];
       return field->GetValue(this, &Value);
    }
 
+   inline ERR getMatcapMode(MTC &Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getMatcapProjection(MTP &Value) noexcept {
+      auto field = &this->Class->Dictionary[59];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getMatcapAxisX(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[37];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getMatcapAxisY(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[49];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getMatcapAxisZ(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[53];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getMatcapBrightness(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[50];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getMatcapRotation(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[38];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getMatcapSaturation(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getReflectionBlur(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[48];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getReflectivity(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[43];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getAORadius(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[66];
+      return field->GetValue(this, &Value);
+   }
+
    inline ERR getAOStrength(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[26];
       return field->GetValue(this, &Value);
    }
 
@@ -5075,92 +5113,92 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR getCavity(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[57];
+      auto field = &this->Class->Dictionary[62];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getDetail(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[52];
+      auto field = &this->Class->Dictionary[57];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getPenumbra(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[27];
+      auto field = &this->Class->Dictionary[29];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getIntensity(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[34];
+      auto field = &this->Class->Dictionary[36];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getSpecularConstant(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[37];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getMetalness(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[51];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getFresnel(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[28];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getWrap(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[32];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getAnisotropy(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getAnisotropyAngle(double &Value) noexcept {
       auto field = &this->Class->Dictionary[39];
       return field->GetValue(this, &Value);
    }
 
-   inline ERR getMatcap(OBJECTPTR &Value) noexcept {
+   inline ERR getMetalness(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[55];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getFresnel(double &Value) noexcept {
       auto field = &this->Class->Dictionary[30];
       return field->GetValue(this, &Value);
    }
 
-   inline ERR getMatcapEffect(OBJECTPTR &Value) noexcept {
-      auto field = &this->Class->Dictionary[31];
+   inline ERR getWrap(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[34];
       return field->GetValue(this, &Value);
    }
 
-   inline ERR getMatcapPath(std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[58];
+   inline ERR getAnisotropy(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
       return field->GetValue(this, &Value);
    }
 
-   inline ERR getNormalMap(OBJECTPTR &Value) noexcept {
-      auto field = &this->Class->Dictionary[53];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getNormalStrength(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[48];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getOcclusionMap(OBJECTPTR &Value) noexcept {
+   inline ERR getAnisotropyAngle(double &Value) noexcept {
       auto field = &this->Class->Dictionary[41];
       return field->GetValue(this, &Value);
    }
 
+   inline ERR getMatcap(OBJECTPTR &Value) noexcept {
+      auto field = &this->Class->Dictionary[32];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getMatcapEffect(OBJECTPTR &Value) noexcept {
+      auto field = &this->Class->Dictionary[33];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getMatcapPath(std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[63];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getNormalMap(OBJECTPTR &Value) noexcept {
+      auto field = &this->Class->Dictionary[58];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getNormalStrength(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[52];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getOcclusionMap(OBJECTPTR &Value) noexcept {
+      auto field = &this->Class->Dictionary[44];
+      return field->GetValue(this, &Value);
+   }
+
    inline ERR getOcclusionStrength(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[47];
+      auto field = &this->Class->Dictionary[51];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getRoughnessMap(OBJECTPTR &Value) noexcept {
-      auto field = &this->Class->Dictionary[60];
+      auto field = &this->Class->Dictionary[65];
       return field->GetValue(this, &Value);
    }
 
@@ -5173,212 +5211,242 @@ class objLightingFX : public objFilterEffect {
    // Customised field setting
 
    inline ERR setColour(const struct FRGB & Value) noexcept {
-      auto field = &this->Class->Dictionary[33];
+      auto field = &this->Class->Dictionary[35];
       return field->WriteValue(this, field, FD_STRUCT, &Value);
    }
 
    inline ERR setType(const LT Value) noexcept {
-      auto field = &this->Class->Dictionary[42];
+      auto field = &this->Class->Dictionary[45];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setFeatures(const LFX Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+   inline ERR setMaterialModel(const LMM Value) noexcept {
+      auto field = &this->Class->Dictionary[46];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setAmbient(const struct FRGB & Value) noexcept {
-      auto field = &this->Class->Dictionary[59];
-      return field->WriteValue(this, field, FD_STRUCT, &Value);
+   inline ERR setRoughness(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[68];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setNormalConvention(const NMC Value) noexcept {
-      auto field = &this->Class->Dictionary[50];
+   inline ERR setMetallicChannel(const MCH Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setOcclusionChannel(const MCH Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setRoughnessChannel(const MCH Value) noexcept {
+   inline ERR setReflectivityChannel(const MCH Value) noexcept {
       auto field = &this->Class->Dictionary[56];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setMatcapMode(const MTC Value) noexcept {
-      auto field = &this->Class->Dictionary[26];
+   inline ERR setMetallicMap(objFilterEffect * Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setReflectivityMap(objFilterEffect * Value) noexcept {
+      auto field = &this->Class->Dictionary[42];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setFeatures(const LFX Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setMatcapProjection(const MTP Value) noexcept {
+   inline ERR setAmbient(const struct FRGB & Value) noexcept {
+      auto field = &this->Class->Dictionary[64];
+      return field->WriteValue(this, field, FD_STRUCT, &Value);
+   }
+
+   inline ERR setNormalConvention(const NMC Value) noexcept {
       auto field = &this->Class->Dictionary[54];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setMatcapAxisX(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[35];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setMatcapAxisY(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[45];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setMatcapAxisZ(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[49];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setMatcapBrightness(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[46];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setMatcapRotation(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[36];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setMatcapSaturation(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[20];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setReflectionBlur(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[44];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setReflectivity(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[40];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setAORadius(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[61];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setAOStrength(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setConstant(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[43];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setExponent(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[62];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setScale(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[29];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setUnitX(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[55];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setUnitY(const double Value) noexcept {
+   inline ERR setOcclusionChannel(const MCH Value) noexcept {
       auto field = &this->Class->Dictionary[23];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+      return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setCavity(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[57];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   inline ERR setRoughnessChannel(const MCH Value) noexcept {
+      auto field = &this->Class->Dictionary[61];
+      return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setDetail(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[52];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   inline ERR setMatcapMode(const MTC Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
+      return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setPenumbra(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[27];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   inline ERR setMatcapProjection(const MTP Value) noexcept {
+      auto field = &this->Class->Dictionary[59];
+      return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setIntensity(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[34];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setSpecularConstant(const double Value) noexcept {
+   inline ERR setMatcapAxisX(const double Value) noexcept {
       auto field = &this->Class->Dictionary[37];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setMetalness(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[51];
+   inline ERR setMatcapAxisY(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[49];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setFresnel(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[28];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setWrap(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[32];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setAnisotropy(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setAnisotropyAngle(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[39];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setMatcap(OBJECTPTR Value) noexcept {
-      auto field = &this->Class->Dictionary[30];
-      return field->WriteValue(this, field, 0x08100309, Value);
-   }
-
-   inline ERR setMatcapEffect(OBJECTPTR Value) noexcept {
-      auto field = &this->Class->Dictionary[31];
-      return field->WriteValue(this, field, 0x08100309, Value);
-   }
-
-   inline ERR setMatcapPath(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[58];
-      return field->WriteValue(this, field, 0x00904308, &Value);
-   }
-
-   inline ERR setNormalMap(OBJECTPTR Value) noexcept {
+   inline ERR setMatcapAxisZ(const double Value) noexcept {
       auto field = &this->Class->Dictionary[53];
-      return field->WriteValue(this, field, 0x08100309, Value);
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setNormalStrength(const double Value) noexcept {
+   inline ERR setMatcapBrightness(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[50];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setMatcapRotation(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[38];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setMatcapSaturation(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setReflectionBlur(const double Value) noexcept {
       auto field = &this->Class->Dictionary[48];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setOcclusionMap(OBJECTPTR Value) noexcept {
-      auto field = &this->Class->Dictionary[41];
-      return field->WriteValue(this, field, 0x08100309, Value);
+   inline ERR setReflectivity(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[43];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setOcclusionStrength(const double Value) noexcept {
+   inline ERR setAORadius(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[66];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setAOStrength(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setConstant(const double Value) noexcept {
       auto field = &this->Class->Dictionary[47];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setRoughnessMap(OBJECTPTR Value) noexcept {
+   inline ERR setExponent(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[67];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setScale(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[31];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setUnitX(const double Value) noexcept {
       auto field = &this->Class->Dictionary[60];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setUnitY(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setCavity(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[62];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setDetail(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[57];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setPenumbra(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[29];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setIntensity(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[36];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setSpecularConstant(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[39];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setMetalness(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[55];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setFresnel(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[30];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setWrap(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[34];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setAnisotropy(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setAnisotropyAngle(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[41];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setMatcap(OBJECTPTR Value) noexcept {
+      auto field = &this->Class->Dictionary[32];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setMatcapEffect(OBJECTPTR Value) noexcept {
+      auto field = &this->Class->Dictionary[33];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setMatcapPath(const std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[63];
+      return field->WriteValue(this, field, 0x00904308, &Value);
+   }
+
+   inline ERR setNormalMap(OBJECTPTR Value) noexcept {
+      auto field = &this->Class->Dictionary[58];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setNormalStrength(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[52];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setOcclusionMap(OBJECTPTR Value) noexcept {
+      auto field = &this->Class->Dictionary[44];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setOcclusionStrength(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[51];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setRoughnessMap(OBJECTPTR Value) noexcept {
+      auto field = &this->Class->Dictionary[65];
       return field->WriteValue(this, field, 0x08100309, Value);
    }
 

@@ -938,6 +938,18 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
       }
    };
 
+   auto set_light_map = [&](CSTRING Name, const std::string &Value, auto Setter) {
+      const auto input = Self->Effects.find(Value);
+      if ((input IS Self->Effects.end()) or ((fx->*Setter)(input->second) != ERR::Okay)) {
+         log.warning("Invalid %s map result '%s' on %s.", Name, Value.c_str(), Tag.name());
+      }
+   };
+
+   auto set_light_channel = [&](CSTRING Name, const std::string &Value, auto Setter) {
+      if (auto channel = read_map_channel(Value)) (fx->*Setter)(*channel);
+      else log.warning("Invalid %s '%s' on %s.", Name, Value.c_str(), Tag.name());
+   };
+
    std::string result_name;
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
@@ -982,34 +994,29 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
             const auto local = bare ? name : kotuku_attrib(Self, Tag, name);
 
             if ((name IS "in2") and (combined)) parse_input_mix(Self, fx, val);
-            else if (local IS "normalMap") {
-               const auto input = Self->Effects.find(val);
-               if ((input IS Self->Effects.end()) or (fx->setNormalMap(input->second) != ERR::Okay)) {
-                  log.warning("Invalid normal map result '%s' on %s.", val.c_str(), Tag.name());
-               }
-            }
-            else if (local IS "occlusionMap") {
-               const auto input = Self->Effects.find(val);
-               if ((input IS Self->Effects.end()) or (fx->setOcclusionMap(input->second) != ERR::Okay)) {
-                  log.warning("Invalid occlusion map result '%s' on %s.", val.c_str(), Tag.name());
-               }
-            }
+            else if (local IS "normalMap") set_light_map("normal", val, &objLightingFX::setNormalMap);
+            else if (local IS "occlusionMap") set_light_map("occlusion", val, &objLightingFX::setOcclusionMap);
             else if (local IS "occlusionChannel") {
-               if (auto channel = read_map_channel(val)) fx->setOcclusionChannel(*channel);
-               else log.warning("Invalid occlusionChannel '%s' on %s.", val.c_str(), Tag.name());
+               set_light_channel("occlusionChannel", val, &objLightingFX::setOcclusionChannel);
             }
             else if (local IS "occlusionStrength") {
                set_light_number("occlusionStrength", val, &objLightingFX::setOcclusionStrength);
             }
-            else if (local IS "roughnessMap") {
-               const auto input = Self->Effects.find(val);
-               if ((input IS Self->Effects.end()) or (fx->setRoughnessMap(input->second) != ERR::Okay)) {
-                  log.warning("Invalid roughness map result '%s' on %s.", val.c_str(), Tag.name());
-               }
-            }
+            else if (local IS "roughnessMap") set_light_map("roughness", val, &objLightingFX::setRoughnessMap);
             else if (local IS "roughnessChannel") {
-               if (auto channel = read_map_channel(val)) fx->setRoughnessChannel(*channel);
-               else log.warning("Invalid roughnessChannel '%s' on %s.", val.c_str(), Tag.name());
+               set_light_channel("roughnessChannel", val, &objLightingFX::setRoughnessChannel);
+            }
+            else if ((local IS "metallicMap") or (local IS "combinedMetallicMap")) {
+               set_light_map("metallic", val, &objLightingFX::setMetallicMap);
+            }
+            else if ((local IS "metallicChannel") or (local IS "combinedMetallicChannel")) {
+               set_light_channel("metallicChannel", val, &objLightingFX::setMetallicChannel);
+            }
+            else if ((local IS "reflectivityMap") or (local IS "combinedReflectivityMap")) {
+               set_light_map("reflectivity", val, &objLightingFX::setReflectivityMap);
+            }
+            else if ((local IS "reflectivityChannel") or (local IS "combinedReflectivityChannel")) {
+               set_light_channel("reflectivityChannel", val, &objLightingFX::setReflectivityChannel);
             }
             else if (local IS "kernelUnitX") {
                set_light_number("kernelUnitX", val, &objLightingFX::setUnitX);
@@ -1033,6 +1040,22 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
                set_light_number("combinedSpecularConstant", val, &objLightingFX::setSpecularConstant);
             }
             else if (local IS "exponent") set_light_number("exponent", val, &objLightingFX::setExponent);
+            else if ((local IS "materialModel") or (local IS "combinedMaterialModel")) {
+               const auto model = kt::font_traits::trim(std::string_view(val));
+               if (iequals(model, "legacy")) fx->setMaterialModel(LMM::LEGACY);
+               else if (iequals(model, "standard")) {
+                  if (not combined) {
+                     log.warning("The standard material model requires xvg:feLighting, found %s.", Tag.name());
+                     FreeResource(fx);
+                     return ERR::InvalidState;
+                  }
+                  fx->setMaterialModel(LMM::STANDARD);
+               }
+               else log.warning("Invalid materialModel '%s' on %s.", val.c_str(), Tag.name());
+            }
+            else if ((combined and (local IS "roughness")) or (local IS "combinedRoughness")) {
+               set_light_number("roughness", val, &objLightingFX::setRoughness);
+            }
             else if ((combined and (local IS "metalness")) or (local IS "combinedMetalness")) {
                set_light_number("metalness", val, &objLightingFX::setMetalness);
             }

@@ -16,6 +16,136 @@ function radiance(Filter:obj):array<float>
    return samples
 end
 
+@Test function MaterialModelDefaults()
+   local function graph(Attributes:str):<obj, obj>
+      return lightingGraph('<feFlood flood-color="white" result="flat"/>' ..
+         f'<xvg:feLighting in="flat" diffuseConstant="0" features="none" {Attributes}>' ..
+         '<feDistantLight elevation="90"/></xvg:feLighting>')
+   end
+
+   local legacy <close>, original = graph('')
+   local explicit <close>, same = graph('materialModel="legacy"')
+   assert(original.effectXML is same.effectXML and not same.effectXML.find('materialModel'),
+      'Legacy defaults must leave the XML unchanged')
+   assert(not original.effectXML.find('reflectivity'), 'Leave implicit legacy reflectivity unset')
+
+   local svg <close>, filter = graph('materialModel="standard"')
+   local light = obj.find(filter.children('LightingFX')[0])
+   local xml = light.xmlDef
+   assert(light.materialModel is LMM_STANDARD and light.reflectivity is 0.5 and light.roughness is 0.5, xml)
+   assert(xml.find('materialModel="standard"') and not xml.find('reflectivity') and not xml.find('roughness') and
+      not xml.find('metallicChannel'), xml)
+   local peak = 0.04 * 32 / (8 * math.pi)
+   assert(math.abs(radiance(filter)[0] - peak) < 0.00001, 'Use standard defaults for the facing highlight')
+   local restored <close>, copy = lightingGraph(filter.effectXML)
+   assert(radiance(copy) is radiance(filter), 'Omitted defaults must reproduce the same highlight')
+
+   for attributes in values(array<str> { 'reflectivity="1" materialModel="standard"',
+         'xvg:materialModel="STANDARD" reflectivity="1"' }) do
+      local full <close>, strong = graph(attributes)
+      assert(strong.effectXML.find('reflectivity="1"'), strong.effectXML)
+      local reloaded <close>, result = lightingGraph(strong.effectXML)
+      assert(math.abs(radiance(result)[0] - 2 * peak) < 0.00001, 'Keep explicit strength in either attribute order')
+   end
+end
+
+@Test function ExplicitReflectivityDefaultsRoundTrip()
+   for model, strength in { legacy=1, standard=0.5 } do
+      local svg <close>, filter = lightingGraph('<feFlood flood-color="white" result="flat"/>' ..
+         f'<xvg:feLighting in="flat" materialModel="{model}" reflectivity="{strength}"/>')
+      local restored <close>, copy = lightingGraph(filter.effectXML)
+      local light = obj.find(copy.children('LightingFX')[0])
+      light.materialModel = model is 'legacy' ? LMM_STANDARD : LMM_LEGACY
+      assert(light.reflectivity is strength, f'Keep explicit {model} reflectivity after reload and model change')
+   end
+end
+
+@Test function PackedMaterialXMLDef()
+   local svg <close>, filter = lightingGraph([[
+      <feFlood flood-color="white" result="flat"/>
+      <feFlood flood-color="#00ffff" result="packed"/>
+      <xvg:feLighting in="flat" in2="flat" materialModel="standard" features="none" diffuseConstant="0"
+        roughness="0.75" roughnessMap="packed" metallicMap="packed" metallicChannel="green"
+        reflectivityMap="packed" reflectivityChannel="B" reflectivity="0.25">
+         <feDistantLight elevation="90"/>
+      </xvg:feLighting>
+   ]])
+   local original = radiance(filter)
+   assert(math.abs(original[0] - 2050 / (8 * math.pi)) < 0.0001, f'Unexpected smooth metal peak {original[0]}')
+   local light = obj.find(filter.children('LightingFX')[0])
+   for xml in values(array<str> { light.xmlDef, filter.effectXML }) do
+      assert(xml.find('xvg:metallicMap="effect1"') and xml.find('xvg:reflectivityMap="effect1"') and
+         xml.find('metallicChannel="G"') and xml.find('reflectivityChannel="B"') and xml.find('roughness="0.75"'), xml)
+   end
+   local restored <close>, copy = lightingGraph(filter.effectXML)
+   local fx = obj.find(copy.children('LightingFX')[0])
+   assert(fx.metallicMap.id is fx.roughnessMap.id and fx.reflectivityMap.id is fx.roughnessMap.id,
+      'Resolve the shared producer on reload')
+   assert(fx.roughness is 0.75 and fx.reflectivity is 0.25 and radiance(copy) is original,
+      'Preserve scalar fallbacks and every packed material sample')
+end
+
+@Test function StandardIndirectOnly()
+   local svg <close>, filter = lightingGraph([[
+      <feFlood flood-color="white" result="flat"/>
+      <xvg:feLighting in="flat" materialModel="standard" ambient="white" features="none"/>
+   ]])
+   local original = radiance(filter)
+   assert(math.abs(original[0] - 0.96) < 0.00001, 'Only ambient light should reach the surface')
+   assert(not filter.effectXML.find('feDistantLight'), filter.effectXML)
+   local restored <close>, copy = lightingGraph(filter.effectXML)
+   assert(radiance(copy) is original, 'Reloading must preserve the absence of direct lighting')
+end
+
+@Test function MaterialAttributeValidation()
+   local svg <close>, filter = lightingGraph([[
+      <feFlood flood-color="white" result="flat"/>
+      <xvg:feLighting in="flat" materialModel="unknown" roughness="2" metallicMap="missing"
+        reflectivityMap="absent" metallicChannel="X" reflectivityChannel="Q"/>
+   ]])
+   local light = obj.find(filter.children('LightingFX')[0])
+   assert(light.materialModel is LMM_LEGACY and light.roughness is 0.5 and not light.metallicMap and
+      not light.reflectivityMap and light.metallicChannel is MCH_RED and light.reflectivityChannel is MCH_RED,
+      'Invalid attributes must leave the defaults')
+
+   local invalid <close>, incompatible = lightingGraph([[
+      <feFlood flood-color="white" result="flat"/>
+      <feDiffuseLighting in="flat" xvg:combinedMaterialModel="standard"/>
+      <feSpecularLighting in="flat" xvg:materialModel="standard"/>
+      <xvg:feNormalMap in="flat" materialModel="standard"/>
+   ]])
+   assert(#incompatible.children('LightingFX') is 0, 'Reject the standard model on incompatible primitives')
+end
+
+@Test function DormantMaterialBindings()
+   local svg <close>, filter = lightingGraph([[
+      <feFlood flood-color="white" result="packed"/>
+      <feSpecularLighting in="packed" xvg:combinedRoughness="0.25" xvg:combinedMetallicMap="packed"
+        xvg:combinedMetallicChannel="alpha" xvg:combinedReflectivityMap="packed" xvg:combinedReflectivityChannel="G">
+         <feDistantLight elevation="90"/>
+      </feSpecularLighting>
+   ]])
+   local xml = filter.effectXML
+   assert(xml.find('xvg:combinedRoughness="0.25"') and not xml.find('materialModel'), xml)
+   local restored <close>, copy = lightingGraph(xml)
+   local light = obj.find(copy.children('LightingFX')[0])
+   assert(light.type is LT_SPECULAR and light.roughness is 0.25 and light.metallicChannel is MCH_ALPHA and
+      light.reflectivityChannel is MCH_GREEN and light.metallicMap.id is light.reflectivityMap.id, xml)
+end
+
+@Test function NamedMaterialMapConflict()
+   local svg <close>, filter = lightingGraph([[
+      <feFlood flood-color="white" result="flat"/>
+      <feFlood flood-color="black" result="zero"/>
+      <xvg:feLighting in="flat" materialModel="standard" reflectivityMap="zero" diffuseConstant="0">
+         <feDistantLight elevation="90"/>
+         <xvg:param target="reflectivity" in="flat" min="0" max="1"/>
+      </xvg:feLighting>
+   ]])
+   assert(radiance(filter)[0] is 0 and not filter.effectXML.find('xvg:param'),
+      'Reject the conflicting parameter and keep the named map')
+end
+
 @Test function HDRLightingXMLDef()
    local svg <close>, filter = lightingGraph([[
       <feFlood flood-color="white" result="base"/>

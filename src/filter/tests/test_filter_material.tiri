@@ -1,0 +1,89 @@
+-- Exercise the production material model on a hemisphere and on uniform finish maps.
+
+   include 'filter', 'svg', 'vector'
+
+@Test function DomeSweeps()
+   local svg <close> = obj.new('SVG', { statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="65" height="65">
+         <radialGradient id="profile" easing="circleIn">
+            <stop offset="0" stop-color="white"/>
+            <stop offset="1" stop-color="white" stop-opacity="0"/>
+         </radialGradient>
+         <circle id="dome" cx="32.5" cy="32.5" r="31" fill="url(#profile)"/>
+         <filter id="finish" filterUnits="userSpaceOnUse" x="0" y="0" width="65" height="65" xvg:precision="hdr">
+            <feImage href="#dome" x="0" y="0" width="65" height="65" xvg:outputMode="height" result="height"/>
+            <feFlood flood-color="white" result="white"/>
+            <xvg:feLighting in="height" in2="white" surfaceScale="31" materialModel="standard"
+               diffuseConstant="0" specularConstant="0" features="none" matcap="#white">
+               <feDistantLight elevation="90"/>
+            </xvg:feLighting>
+         </filter>
+      </svg>]] })
+   local _, filter = check svg.scene.mtFindDef('finish')
+   local light = obj.find(filter.children('LightingFX')[0])
+   local samples = array<float, 16900>
+   local centre, rim = (32 * 65 + 32) * 4, (32 * 65 + 62) * 4
+   for strength in values(array<double> { 0, 0.05, 0.15, 0.33, 0.5, 0.75, 1 }) do
+      light.reflectivity = strength
+      check filter.mtEvaluate(65, 65, nil, samples)
+      assert(math.abs(samples[centre] - 0.08 * strength) < 0.0001, f'Facing reflectance at {strength}')
+      if strength is 0 then
+         for i in {0 to 65 * 65} do
+            assert(samples[i * 4] is 0, f'Zero strength left a reflection at pixel {i}')
+         end
+      else
+         assert(samples[rim] > samples[centre] and samples[rim] <= strength,
+            f'Grazing response {samples[rim]} outside the expected range at {strength}')
+      end
+   end
+
+   -- On a white metal the facing reflectance is exactly one.  Isolate the direct lobe and its width.
+   light.matcapEffect = nil
+   light.specularConstant = 1
+   light.metalness = 1
+   local lastWidth, lastPeak = 0, math.huge
+   for roughness in values(array<double> { 0, 0.1, 0.25, 0.38, 0.5, 0.75, 1 }) do
+      light.roughness = roughness
+      check filter.mtEvaluate(65, 65, nil, samples)
+      local peak, width = samples[centre], 0
+      for x in {0 into 30} do
+         if samples[centre + x * 4] >= 0.5 * peak then width += 1 end
+      end
+      assert(peak > 0 and peak <= lastPeak and width >= lastWidth,
+         f'Unexpected peak {peak} or half-width {width} at roughness {roughness}')
+      lastWidth, lastPeak = width, peak
+   end
+   assert(lastWidth > 20, 'Rough highlights must spread over the dome')
+end
+
+@Test function UniformMaterialInputs()
+   for space in values(array<int> { VCS_SRGB, VCS_LINEAR_RGB }) do
+      local scene <close> = obj.new('VectorScene', { pageWidth=16, pageHeight=16, compliance=VSC_NONE })
+      local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+         x=0, y=0, width=16, height=16, colourSpace=space })
+      local flat = filter.new('FloodFX', { colour='white' })
+      local paint = filter.new('FloodFX', { colour='#ffe59e' })
+      local bytes = filter.new('FloodFX', { colour='#669933' })
+      local function field(Value:num):obj
+         return filter.new('MathFX', { sourceType=VSF_NONE, valueA={Value}, valueB={0} })
+      end
+      local strength, rough, metal = field(0.4), field(0.6), field(0.2)
+      local light = filter.new('LightingFX', { type=LT_COMBINED, materialModel=LMM_STANDARD, input=flat, mix=paint,
+         features=0, constant=0.25, reflectivity=0.4, roughness=0.6, metalness=0.2, roughnessChannel=MCH_GREEN,
+         metallicChannel=MCH_BLUE })
+      check light.mtSetDistantLight(0, 90)
+      local samples = array<float, 1024>
+      for colour in values(array<str> { '#ffe59e', '#992222', '#cccccc' }) do
+         paint.colour = colour
+         light.{ reflectivityMap=nil, roughnessMap=nil, metallicMap=nil }
+         check filter.mtEvaluate(16, 16, nil, samples)
+         local reference = samples.clone()
+         light.{ reflectivityMap=strength, roughnessMap=rough, metallicMap=metal }
+         check filter.mtEvaluate(16, 16, nil, samples)
+         assert(samples is reference, f'Numerical finish differs for {colour} in space {space}')
+         light.{ reflectivityMap=bytes, roughnessMap=bytes, metallicMap=bytes }
+         check filter.mtEvaluate(16, 16, nil, samples)
+         assert(samples is reference, f'Stored finish differs for {colour} in space {space}')
+      end
+   end
+end

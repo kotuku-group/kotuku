@@ -45,7 +45,8 @@ replaces the gradient stage only; normals, kernel units and the light models are
    a draw without ambient light or a matcap, does the same arithmetic as before.
 12. A roughness map replaces the constant specular exponent.  Each row is converted once into row buffers of
    exponents and highlight gains, and the Toksvig factor of SPECULAR_AA is computed with the exponent of each pixel.
-   Without a map the gain is exactly 1 and the exponent is the Exponent field, so the arithmetic is unchanged.
+   In legacy mode without a map the gain is exactly 1 and the exponent is the Exponent field.  Standard mode
+   derives the exponent and reflection blur from roughness and computes the gain after Toksvig filtering.
 13. With LOCAL_SHADOWS, point and spot lights cast shadows.  The surface is swept outwards from the light's projection
    in four regions, carrying the height of the shadow along each ray (refer to filter_local_shadows.h).  The penumbra
    is sampled with light heights fixed at the centre of the filter region, so that the shadows do not depend on the
@@ -144,7 +145,9 @@ struct lit_surface {
    bool flip_normal_y;
    const filter_map_view *occlusion; // Ambient occlusion in scene coordinates, or nullptr if no indirect light reads it
    double occlusion_strength;
-   const filter_map_view *roughness; // Roughness in scene coordinates, or nullptr to use the Exponent field
+   const filter_map_view *roughness; // Material maps in scene coordinates, or nullptr to use the scalar fields
+   const filter_map_view *metallic;
+   const filter_map_view *reflectivity;
    int scene_x, scene_y;  // Scene coordinates of the first output pixel
    const lighting_material *material;
    const std::array<const filter_param_sampler *, glLightingParams.size()> *material_maps;
@@ -872,7 +875,36 @@ static void row_toksvig(const float *__restrict X0, const float *__restrict X1, 
 }
 
 //********************************************************************************************************************
-// The combined type lit by several lights, in the order in which they were added.  Each light has its own direction,
+// Split the available light between diffuse and specular once, after summing the lights.  The grazing limit is
+// the reflection strength itself, so zero strength cannot produce a white rim.
+
+static LIGHT_INLINE void write_standard(extLightingFX &FX, const lighting_material &Material, const point3 &Mean,
+   const albedo_sample &Albedo, double Indirect, double DR, double DG, double DB, double SR, double SG, double SB,
+   uint8_t *Output, uint8_t R, uint8_t G, uint8_t B, uint8_t A)
+{
+   const double strength = std::clamp(Material.Reflectivity, 0.0, 1.0);
+   const double dielectric = FX.Fresnel > 0 ? FX.Fresnel : 0.08;
+   const double q = 1.0 - std::clamp(Mean.z, 0.0, 1.0);
+   const double grazing = q * q * q * q * q;
+   auto reflectance = [&](double Channel) {
+      const double facing = strength * std::lerp(dielectric, Channel, Material.Metalness);
+      return facing + (strength - facing) * grazing;
+   };
+   const double fr = reflectance(Albedo.r), fg = reflectance(Albedo.g), fb = reflectance(Albedo.b);
+   const double ambient = (1.0 - Material.Metalness) * Indirect;
+   lighting_env::texel env{};
+   if (FX.MatcapEnv and (not FX.LitSphere) and (strength > 0) and (Albedo.a > 0)) {
+      env = FX.sample_matcap(Mean, Material.ReflectionBlur, true);
+   }
+   const double coverage = Indirect * Albedo.a;
+   FX.write_lit(Albedo, 0, (DR + FX.AmbientLight.Red * ambient) * (1 - fr),
+      (DG + FX.AmbientLight.Green * ambient) * (1 - fg), (DB + FX.AmbientLight.Blue * ambient) * (1 - fb),
+      fr * (SR + env[0] * coverage), fg * (SG + env[1] * coverage), fb * (SB + env[2] * coverage),
+      Output, R, G, B, A);
+}
+
+//********************************************************************************************************************
+// The combined type lit by one or more lights in the order in which they were added.  Each light has its own direction,
 // spot cone, attenuation and shadows, and its diffuse and specular light are accumulated in floating point.  The terms
 // of each light are those of enhanced_combined(), or of enhanced_material() if a material term is in use.  The
 // reflectance does not depend on the light, so it is applied to the sum of the specular light.  Ambient light and the
@@ -881,7 +913,8 @@ static void row_toksvig(const float *__restrict X0, const float *__restrict X1, 
 // the ambient light and the matcap.  Gain scales the specular light of every light for a roughness map.  A LIGHT
 // matcap replaces the diffuse light of every light, and takes the shadow of the first light, the key light.
 
-inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const point3 &Normal, const point3 &Mean,
+template <bool Standard>
+LIGHT_INLINE void extLightingFX::enhanced_lights(const lit_surface &Surface, const point3 &Normal, const point3 &Mean,
    double Exponent, double Gain, const albedo_sample &Albedo, int X, int Y, std::ptrdiff_t Offset, float Height,
    float Cavity, float Indirect,
    uint8_t *Output, uint8_t R, uint8_t G, uint8_t B, uint8_t A, const lighting_material &Material)
@@ -889,7 +922,8 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
    const double surface_z = double(Height) * (1.0 / 255.0) * Surface.spot_height;
    const double indirect = Indirect;
    const double kd = Material.Active ? Constant * (1.0 - Material.Metalness) : Constant;
-   const double ks = Material.SpecularConstant * Gain;
+   // Standard gain follows the reduced exponent after Toksvig filtering.
+   const double ks = Material.SpecularConstant * (Standard ? (Exponent + 2.0) / (8 * std::numbers::pi) : Gain);
    double dr = 0, dg = 0, db = 0, sr = 0, sg = 0, sb = 0;
    double key_nl = 1.0; // N.L of the key light, for a LIGHT matcap
 
@@ -911,7 +945,7 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
             const bool matcap_key = (LitSphere) and (&light IS Surface.lights.data());
             if ((falloff <= 0) and (not matcap_key)) continue;
             if (d2 < LIGHT_COINCIDENCE_SQUARED) stl = point3(0, 0, 1);
-            else stl.normalise();
+            else stl.normalise<Standard>();
 
             // The key light's direction still fades the matcap shadow outside its direct lighting range.
             if (falloff <= 0) {
@@ -919,9 +953,9 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
                continue;
             }
          }
-         else stl.normalise();
+         else stl.normalise<Standard>();
 
-         half = point3::half_vector(stl);
+         half = point3::half_vector<Standard>(stl);
          colour = (light.kind IS LS::SPOT) ? light.spot_colour(stl) : light.colour;
       }
 
@@ -945,7 +979,8 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
       else diffuse = kd * std::max(0.0, nl) * occlusion;
 
       const double exponent = Material.Anisotropic ? anisotropic_exponent(Mean, half, Exponent, Material) : Exponent;
-      const double specular = ks * std::pow(std::max(0.0, Mean.dot(half)), exponent) * occlusion;
+      const double nh = std::max(0.0, Mean.dot(half));
+      const double specular = ks * std::pow(Standard ? std::min(nh, 1.0) : nh, exponent) * occlusion;
       dr += diffuse * colour.Red;
       dg += diffuse * colour.Green;
       db += diffuse * colour.Blue;
@@ -955,7 +990,7 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
    }
 
    if (Material.Active) {
-      apply_reflectance(Mean, Albedo, indirect, Material, sr, sg, sb);
+      if constexpr (not Standard) apply_reflectance(Mean, Albedo, indirect, Material, sr, sg, sb);
 
       if (LitSphere) {
          const auto &key = Surface.lights.front();
@@ -969,7 +1004,10 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
       else add_environment_diffuse(Normal, kd, indirect, dr, dg, db);
    }
 
-   write_lit(Albedo, indirect, dr, dg, db, sr, sg, sb, Output, R, G, B, A);
+   if constexpr (Standard) {
+      write_standard(*this, Material, Mean, Albedo, indirect, dr, dg, db, sr, sg, sb, Output, R, G, B, A);
+   }
+   else write_lit(Albedo, indirect, dr, dg, db, sr, sg, sb, Output, R, G, B, A);
 }
 
 //********************************************************************************************************************
@@ -1030,6 +1068,26 @@ static void occlusion_row(const lit_surface &Surface, int Y, const float *Cavity
       const double ao = std::clamp(double(map.sample(Surface.scene_x + x + 0.5, scene_y)[0]), 0.0, 1.0);
       Indirect[x] = Cavity[x] * float(std::max(0.0, 1.0 + (strength * (ao - 1.0))));
    }
+}
+
+//********************************************************************************************************************
+// Standard material maps store normalised values in the selected channel.  A missing sample uses the scalar field.
+
+static double material_sample(const filter_map_view &Map, double X, double Y)
+{
+   const float value = Map.sample(X + 0.5, Y + 0.5)[0];
+   return std::isfinite(value) ? std::clamp(double(value), 0.0, 1.0) : Map.Contract.Fallback[0];
+}
+
+static double standard_exponent(double Roughness)
+{
+   const double r = std::max(0.045, Roughness);
+   return std::clamp(2.0 / (r * r * r * r) - 2.0, 1.0, 2048.0);
+}
+
+static float standard_blur(double Roughness)
+{
+   return float(Roughness * (1.7 - 0.7 * Roughness));
 }
 
 //********************************************************************************************************************
@@ -1124,7 +1182,7 @@ void extLightingFX::render_export_ao(int StartY, int EndY, const lit_surface &Su
 // the attenuation of a ranged light, or exactly 1.  With several lights, the shading of each pixel is delegated to
 // enhanced_lights() and the three functions are not used.
 
-template <bool Tiled, class DELTA, class COLOUR, class FALLOFF>
+template <bool Tiled, bool Standard, class DELTA, class COLOUR, class FALLOFF>
 void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Surface, int Width, float *Buffer,
    DELTA Delta, COLOUR Tint, FALLOFF Falloff)
 {
@@ -1248,22 +1306,36 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
       }
    };
 
-   // With a roughness map, each pixel has its own exponent and gain.  Otherwise every pixel uses the Exponent field
-   // and a gain of 1.  The result of pixel_exponent() includes the Toksvig factor.  The lambdas capture by value: the
+   // With a roughness map, each pixel has its own exponent.  Standard lighting reuses the gain row for reflection
+   // blur, since its gain follows the filtered exponent.  The lambdas capture by value: the
    // output is written through a byte pointer, which would otherwise force every captured value to be reloaded for
    // each pixel.
 
-   const bool rough = Surface.roughness and (not normal_map) and (Type != LT::DIFFUSE);
-   const float exponent = float(SpecularExponent);
-   auto pixel_exponent = [rough, toksvig, exponent_row, factor, reference = SpecularExponent](int X) {
+   const bool rough       = Surface.roughness and (not normal_map) and (Type != LT::DIFFUSE);
+   const double reference = Standard ? standard_exponent(Roughness) : SpecularExponent;
+   const bool mapped_blur = Standard and rough and (ReflectionBlur <= 0);
+   const float exponent   = float(reference);
+
+   auto pixel_exponent = [rough, toksvig, exponent_row, factor, reference](int X) {
       const double base = rough ? double(exponent_row[X]) : reference;
       return toksvig ? base * double(factor[X]) : base;
    };
+
    auto pixel_gain = [rough, gain_row](int X) { return rough ? double(gain_row[X]) : 1.0; };
 
    for (int y=StartY; y < EndY; ++y) {
       const auto &cur = slots[y % 3];
-      if (rough) roughness_row(Surface, y, SpecularExponent, exponent_row, gain_row, Width);
+      if constexpr (Standard) {
+         if (rough) {
+            for (int x=0; x < Width; ++x) {
+               const double r = material_sample(*Surface.roughness, Surface.scene_x + x, Surface.scene_y + y);
+               exponent_row[x] = float(standard_exponent(r));
+               gain_row[x] = standard_blur(r);
+            }
+         }
+      }
+      else if (rough) roughness_row(Surface, y, SpecularExponent, exponent_row, gain_row, Width);
+
       if (toksvig) {
          compute_to(std::min(y + 1, last_row));
          const auto &above = slots[(std::max(y - 1, first_row) + (Tiled ? 3 : 0)) % 3];
@@ -1284,7 +1356,10 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
       else compute_to(y);
 
       const float *nx = cur.x + centre_x, *ny = cur.y + centre_x, *nz = cur.z + centre_x;
-      auto dptr = dest_base + y * pitch;
+
+      // The output row is separate from the prepared inputs and the material settings.
+
+      uint8_t *__restrict dptr = dest_base + y * pitch;
       if (normal_map) {
          auto encode = [](float Component, float Fallback) -> uint8_t {
             return encode_normal_channel(std::isfinite(Component) ? Component : Fallback);
@@ -1319,11 +1394,16 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
       const uint8_t *albedo = ((Surface.albedo) and (y < Surface.albedo_height)) ?
          Surface.albedo + (std::ptrdiff_t(y) * Surface.albedo_stride) : nullptr;
 
-      auto material_at = [&](int X) {
-         auto material = *Surface.material;
-         if (not Surface.material_maps) return material;
-         const auto &maps = *Surface.material_maps;
+      auto material_at = [&, fixed = *Surface.material, bindings = Surface.material_maps](int X) {
+         auto material = fixed;
          const auto sx = Surface.scene_x + X, sy = Surface.scene_y + y;
+         if constexpr (Standard) {
+            if (Surface.metallic) material.Metalness = material_sample(*Surface.metallic, sx, sy);
+            if (Surface.reflectivity) material.Reflectivity = material_sample(*Surface.reflectivity, sx, sy);
+            if (mapped_blur) material.ReflectionBlur = gain_row[X];
+         }
+         if (not bindings) return material;
+         const auto &maps = *bindings;
          if (const auto map = maps[LIGHTING_PARAM_METALNESS]) material.Metalness = map->sample_pixel(sx, sy);
          if (const auto map = maps[LIGHTING_PARAM_ANISOTROPY]) material.set_anisotropy(map->sample_pixel(sx, sy));
          if (const auto map = maps[LIGHTING_PARAM_ANISOTROPY_ANGLE]; map and material.Anisotropic) {
@@ -1334,19 +1414,20 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
          }
          if (const auto map = maps[LIGHTING_PARAM_REFLECTIVITY]) material.Reflectivity = map->sample_pixel(sx, sy);
          if (const auto map = maps[LIGHTING_PARAM_REFLECTION_BLUR]) {
-            material.ReflectionBlur = float(map->sample_pixel(sx, sy));
+            const float blur = float(map->sample_pixel(sx, sy));
+            if ((not Standard) or (blur >= 0)) material.ReflectionBlur = blur;
          }
          material.Active = Surface.other_material_terms or material.Anisotropic or (material.Metalness > 0.0) or
-            (material.SpecularConstant != Surface.material->SpecularConstant);
+            (material.SpecularConstant != fixed.SpecularConstant);
          return material;
       };
 
-      if (not Surface.lights.empty()) { // Several lights; only the COMBINED type accepts them
+      if (Standard or not Surface.lights.empty()) {
          for (int x=0; x < Width; ++x, dptr += bpp) {
             const point3 normal(nx[x], ny[x], nz[x]);
             const auto sample = read_albedo(Surface, albedo, x);
             const point3 mean = toksvig ? point3(mean_x[x], mean_y[x], mean_z[x]) : normal;
-            enhanced_lights(Surface, normal, mean, pixel_exponent(x), pixel_gain(x), sample, tx + x, ty + y,
+            enhanced_lights<Standard>(Surface, normal, mean, pixel_exponent(x), pixel_gain(x), sample, tx + x, ty + y,
                std::ptrdiff_t(y) * Width + x, h[x], cavity[x], indirect[x], dptr, R, G, B, A, material_at(x));
          }
          continue;
@@ -1366,6 +1447,7 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
             const point3 mean = toksvig ? point3(mean_x[x], mean_y[x], mean_z[x]) : normal;
             const double exponent = pixel_exponent(x), gain = pixel_gain(x);
             const auto material = material_at(x);
+
             if (material.Active) {
                const double lifted = double(raised ? cavity[x] * raised[x] : cavity[x]) * falloff;
                enhanced_material(normal, mean, exponent, gain, stl, Tint(stl), sample, dptr, R, G, B, A, occlusion,
@@ -1583,7 +1665,11 @@ static void shade_lighting_rows(extLightingFX &Effect, const lit_surface &Surfac
    auto colour = [&First](const point3 &) -> const FRGB & { return First.colour; };
    auto spot_colour = [&First](const point3 &STL) { return First.spot_colour(STL); };
 
-   if ((multiple) or (First.kind IS LS::DISTANT)) {
+   if (Effect.MaterialModel IS LMM::STANDARD) {
+      Effect.render_enhanced<Tiled, true>(Start, End, Surface, Width, Buffer,
+         [&First](int, int, float) { return First.direction; }, colour, unlimited);
+   }
+   else if ((multiple) or (First.kind IS LS::DISTANT)) {
       Effect.render_enhanced<Tiled>(Start, End, Surface, Width, Buffer,
          [&First](int, int, float) { return First.direction; }, colour, unlimited);
    }
@@ -1602,7 +1688,7 @@ static void shade_lighting_rows(extLightingFX &Effect, const lit_surface &Surfac
 //********************************************************************************************************************
 
 ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter_surface_view *Albedo,
-   const filter_surface_view *Normals, const filter_map_view *Occlusion, const filter_map_view *Roughness,
+   const filter_surface_view *Normals, const filter_map_view *Occlusion, const filter_map_view *RoughnessInput,
    std::span<lit_light> Prepared, double SpotHeight, const map_height &NormalHeight, double UnitSize, int Width,
    int Height, filter_pending_inputs *Pending)
 {
@@ -1621,6 +1707,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    const int rows = Height + (pad * 2);
    const size_t size = size_t(stride) * rows;
    const bool combined = Type IS LT::COMBINED;
+   const bool standard = MaterialModel IS LMM::STANDARD;
 
    // The diffuse and specular output functions expect each channel of the light in the range 0 - 1, and apply the
    // intensity to the light's strength.  A spot light only scales the colour down, so limiting it here is sufficient.
@@ -1637,7 +1724,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
          const auto channel = [&](double Value) {
             return float(std::clamp(Value * record.Intensity, -channel_limit, channel_limit));
          };
-         if ((MatcapMode IS MTC::ENVIRONMENT) and (not Configured)) light.colour = { 0, 0, 0, 1 };
+         if ((standard or (MatcapMode IS MTC::ENVIRONMENT)) and (not Configured)) light.colour = { 0, 0, 0, 1 };
          else light.colour = { channel(light.colour.Red), channel(light.colour.Green), channel(light.colour.Blue), 1 };
          light.strength = Constant;
       }
@@ -1651,12 +1738,26 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
 
    const lit_light no_light;
    const auto &first = Prepared.empty() ? no_light : Prepared.front();
+   filter_map_view metallic, reflectivity;
+   if (standard and MetallicMap.Reference) {
+      if (auto error = get_filter_map(this, MetallicMap.Name, metallic, Pending); error != ERR::Okay) return error;
+      metallic.Contract.XChannel = map_channel(MetallicChannel);
+      metallic.Contract.Fallback[0] = float(Metalness);
+   }
+   if (standard and ReflectivityMap.Reference) {
+      auto error = get_filter_map(this, ReflectivityMap.Name, reflectivity, Pending);
+      if (error != ERR::Okay) return error;
+      reflectivity.Contract.XChannel = map_channel(ReflectivityChannel);
+      reflectivity.Contract.Fallback[0] = float(Reflectivity);
+   }
+
    const bool multiple = Prepared.size() > 1;
    Strength = first.strength;
    WrapScale = 1.0 / (1.0 + Wrap);
-   const bool other_material_terms = combined and ((Fresnel != 0) or (Wrap != 0) or has_matcap());
+   const bool other_material_terms = combined and (standard or (Fresnel != 0) or (Wrap != 0) or has_matcap());
    lighting_material material(combined ? Metalness : 0.0, combined ? Anisotropy : 0.0,
       AnisotropyAngle, SpecularConstant, Reflectivity, ReflectionBlur, other_material_terms);
+   if (standard and (ReflectionBlur <= 0)) material.ReflectionBlur = standard_blur(Roughness);
    const bool mapped_material = combined and has_param_maps(this);
    std::array<filter_param_sampler, glLightingParams.size()> material_maps;
    std::array<const filter_param_sampler *, glLightingParams.size()> bound_material_maps{};
@@ -1669,6 +1770,8 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
          auto &map = material_maps[id];
          auto error = prepare_param_sampler(this, id, values[id], map, 1.0, 1.0, Pending);
          if (error != ERR::Okay) return error;
+         // Uncovered blur samples defer to the local finish.  A covered zero explicitly asks for a sharp reflection.
+         if (standard and (id IS LIGHTING_PARAM_REFLECTION_BLUR)) map.Constant = -1.0;
          if (map.Bound) bound_material_maps[id] = &map;
       }
       // An amount map can enable anisotropy even when its constant is zero.
@@ -1725,12 +1828,14 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       .albedo_stride = 0, .albedo_width = 0, .albedo_height = 0,
       .albedo_premul = false, .stride = stride, .height = Height, .normal = NormalHeight,
       .curvature = MapHeight * (1.0 / 255.0) * UnitSize * UnitSize, .sharpen = sharpen_weight(UnitSize),
-      .lights = multiple ? std::span<const lit_light>(Prepared) : std::span<const lit_light>(),
+      .lights = (multiple or standard) ? std::span<const lit_light>(Prepared) : std::span<const lit_light>(),
       .spot_height = SpotHeight, .width = Width, .normal_map = Normals,
       .normal_strength = NormalStrength, .flip_normal_y = NormalConvention IS NMC::Y_UP,
       // The map is skipped without indirect light to occlude.  With a strength of zero it would change nothing.
       .occlusion = Occlusion,
-      .occlusion_strength = OcclusionStrength, .roughness = Roughness,
+      .occlusion_strength = OcclusionStrength, .roughness = RoughnessInput,
+      .metallic = (standard and MetallicMap.Reference) ? &metallic : nullptr,
+      .reflectivity = (standard and ReflectivityMap.Reference) ? &reflectivity : nullptr,
       .scene_x = scene_x, .scene_y = scene_y,
       .material = &material, .material_maps = mapped_material ? &bound_material_maps : nullptr,
       .other_material_terms = other_material_terms
@@ -1740,16 +1845,21 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       curve_sigma, radius, pad, num_threads, chunk_size };
    if (combined and has_matcap()) {
       const bool blur = (MatcapMode != MTC::LIGHT) and ((ReflectionBlur > 0) or
+         (standard and (RoughnessInput or (Roughness > 0))) or
          active_filter_param(this, LIGHTING_PARAM_REFLECTION_BLUR));
+
       auto error = prepare_matcap(draw_env, matcap_view, blur, environment_work_bytes,
          pass.adaptation_bytes() + pass.estimate_enhanced_scratch_bytes());
+
       if (error != ERR::Okay) return error;
+
       if (MatcapEnv IS &MatcapCache) { // Scratch-owned texels are already accounted for by get_filter_scratch().
          // A retained pyramid can supply a sharp draw using only its base level.
          const auto &base = MatcapEnv->Levels[0];
          const size_t count = (blur or MatcapEnv->HasDiffuse) ?
             MatcapEnv->FloatCount : size_t(base.Width) * base.Height * 4;
          const size_t bytes = count * sizeof(float);
+
          if (bytes > MAX_FILTER_SURFACE_BYTES - render.LiveBytes) return ERR::AllocMemory;
          environment_bytes = bytes;
          render.LiveBytes += bytes;
