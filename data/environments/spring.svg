@@ -10,6 +10,7 @@ Spring hay lane for LightingFX environment reflections.  A grassy lane between t
 
 Supported parameters:
 
+hdr           Emit linear HDR light (1), or render in SDR (0)
 tint          Overall colour cast (#ffffff)
 brightness    Exposure multiplier (1)
 saturation    Saturation multiplier (1)
@@ -21,18 +22,30 @@ sunGlow       Sun and atmospheric glow opacity, 0..1 (1)
 sunColor      Sunlight colour (#fff6df)
   </desc>
 
+  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
+
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
-      color-interpolation-filters="sRGB">
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
       <feGaussianBlur in="SourceGraphic" stdDeviation="0.55" xvg:edgeMode="mirror" result="scene"/>
       <feBlend in="scene" in2="tint_fill" mode="multiply" result="tinted"/>
-      <feComponentTransfer in="tinted" result="exposed">
-        <feFuncR type="linear" slope="param(brightness) 1"/>
-        <feFuncG type="linear" slope="param(brightness) 1"/>
-        <feFuncB type="linear" slope="param(brightness) 1"/>
-      </feComponentTransfer>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <filter id="glint_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="5" outputMode="image"/>
+    </filter>
+
+    <radialGradient id="sun_core">
+      <stop offset=".36" stop-color="param(sunColor) #fff6df"/>
+      <stop offset=".54" stop-color="param(sunColor) #fff6df" stop-opacity=".15"/>
+      <stop offset="1" stop-color="param(sunColor) #fff6df" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="sun_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="16" outputMode="image"/>
     </filter>
 
     <!-- Periodic high-altitude haze.  Its opacity falls to zero at the zenith. -->
@@ -586,7 +599,9 @@ sunColor      Sunlight colour (#fff6df)
         <circle r="10" fill="#ffffff"/>
       </g>
       <ellipse cx="778" cy="151" rx="12" ry="9" fill="url(#sunlight)"/>
-      <ellipse cx="778" cy="151" rx="4.2" ry="2.8" fill="#fffff3"/>
+      <ellipse cx="778" cy="151" rx="4.2" ry="2.8" fill="#fffff3" filter="{if ($hdr) then 'url(#glint_hdr)' else ()}"/>
     </g>
+    <ellipse xvg:if="$hdr" cx="854" cy="139" rx="19" ry="18" fill="url(#sun_core)"
+      opacity="param(sunGlow) 1" filter="url(#sun_hdr)"/>
   </g>
 </svg>

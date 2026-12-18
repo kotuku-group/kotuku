@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="512" viewBox="0 0 1024 512">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
 
   <title>White Room</title>
   <desc>
@@ -10,6 +11,7 @@ The front wall faces x = 512.  The panorama wraps at x = 0 and 1024.
 
 Supported parameters:
 
+hdr           Emit linear HDR light (1), or render in SDR (0)
 tint          Overall room colour cast (#ffffff)
 brightness    Room exposure multiplier (1)
 saturation    Room saturation multiplier (1)
@@ -21,6 +23,9 @@ skyHorizon    Lower horizon colour through windows (#ebe6d7)
 lampGlow      Interior downlights and table lamp intensity, 0..1 (0.35)
 lampColor     Interior light emitter colour (#fff4d6)
   </desc>
+
+  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
+  <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <defs>
     <clipPath id="pano_bounds">
@@ -34,15 +39,21 @@ lampColor     Interior light emitter colour (#fff4d6)
         saturation  : colour saturation multiplier (default 1)
     -->
     <filter id="room_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
-      color-interpolation-filters="sRGB">
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
       <feFlood flood-color="param(tint) #ffffff" flood-opacity="1" result="tint_fill"/>
       <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
-      <feComponentTransfer in="tinted" result="exposed">
-        <feFuncR type="linear" slope="param(brightness) 1"/>
-        <feFuncG type="linear" slope="param(brightness) 1"/>
-        <feFuncB type="linear" slope="param(brightness) 1"/>
-      </feComponentTransfer>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <filter id="window_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply"
+        valueB="{1 + 4 * xvg:clamp(xvg:num('daylight', 1), 0, 1)}" outputMode="image"/>
+    </filter>
+
+    <filter id="lamp_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="8" outputMode="image"/>
     </filter>
 
     <!-- Ceiling base gradient (bright plaster, softly shaded toward far corners) -->
@@ -212,7 +223,7 @@ lampColor     Interior light emitter colour (#fff4d6)
   </defs>
 
   <g clip-path="url(#pano_bounds)">
-    <g filter="url(#room_grade)">
+    <g filter="{if ($graded) then 'url(#room_grade)' else ()}">
 
       <!-- Ceiling and floor base -->
 
@@ -291,7 +302,12 @@ lampColor     Interior light emitter colour (#fff4d6)
       <path d="M182.5 306.6L182.5 293.7L182.5 280.3L182.5 266.5L182.5 252.6L182.5 238.8L182.5 225.2L183.5 225.5L184.5 225.8L185.5 226.1L186.5 226.4L187.4 226.6L188.4 226.9L188.4 239.6L188.4 252.4L188.4 265.3L188.4 278.1L188.4 290.6L188.4 302.7L187.4 303.3L186.5 303.9L185.5 304.6L184.5 305.2L183.5 305.9Z" fill="#e6e9ee"/>
       <path d="M273.8 311.5L273.8 297.4L273.8 282.8L273.8 267.6L273.8 252.3L273.8 237.0L273.8 222.1L273.3 222.5L272.8 222.9L272.4 223.3L271.9 223.7L271.5 224.0L271.1 224.4L271.1 238.1L271.1 252.1L271.1 266.1L271.1 280.0L271.1 293.5L271.1 306.5L271.5 307.3L271.9 308.1L272.4 308.9L272.8 309.8L273.3 310.6Z" fill="#e0e4ea"/>
       <g clip-path="url(#win1_glass)">
-        <path d="M188.4 302.7L194.5 303.4L200.9 304.0L207.4 304.6L214.1 305.2L221.0 305.6L227.9 306.0L235.0 306.3L242.2 306.6L249.4 306.7L256.6 306.7L263.9 306.7L271.1 306.5L271.1 296.9L271.1 286.9L271.1 276.7L271.1 266.3L271.1 255.8L271.1 245.4L271.1 235.0L271.1 224.8L270.2 222.4L267.8 220.1L263.8 218.0L258.4 216.1L251.8 214.7L244.3 213.7L236.2 213.2L227.9 213.3L219.8 213.9L212.1 215.0L205.2 216.6L199.3 218.4L194.6 220.5L191.2 222.8L189.1 225.0L188.4 227.3L188.4 236.7L188.4 246.2L188.4 255.9L188.4 265.5L188.4 275.0L188.4 284.4L188.4 293.7Z" fill="url(#win_sky)"/>
+        <path d="M188.4 302.7L194.5 303.4L200.9 304.0L207.4 304.6L214.1 305.2L221.0 305.6L227.9 306.0L235.0 306.3
+          L242.2 306.6L249.4 306.7L256.6 306.7L263.9 306.7L271.1 306.5L271.1 296.9L271.1 286.9L271.1 276.7L271.1 266.3
+          L271.1 255.8L271.1 245.4L271.1 235.0L271.1 224.8L270.2 222.4L267.8 220.1L263.8 218.0L258.4 216.1L251.8 214.7
+          L244.3 213.7L236.2 213.2L227.9 213.3L219.8 213.9L212.1 215.0L205.2 216.6L199.3 218.4L194.6 220.5L191.2 222.8
+          L189.1 225.0L188.4 227.3L188.4 236.7L188.4 246.2L188.4 255.9L188.4 265.5L188.4 275.0L188.4 284.4L188.4 293.7Z"
+          fill="url(#win_sky)" filter="{if ($hdr) then 'url(#window_hdr)' else ()}"/>
         <path d="M187.2 303.7L187.2 302.3L187.2 300.8L187.2 299.3L187.2 297.9L187.2 296.4L187.2 294.9L190.7 295.6L194.3 296.3L197.9 297.0L201.6 297.6L205.4 298.3L209.2 298.9L213.4 299.6L217.6 300.2L221.9 300.8L226.2 301.4L230.6 302.0L235.0 302.5L238.5 302.8L242.1 303.1L245.6 303.4L249.2 303.7L252.8 303.9L256.4 304.1L259.1 304.0L261.8 303.8L264.4 303.7L267.1 303.5L269.8 303.3L272.5 303.1L272.5 303.8L272.5 304.6L272.5 305.4L272.5 306.2L272.5 307.0L272.5 307.8L257.6 308.0L242.6 307.8L227.9 307.3L213.7 306.4L200.0 305.2Z" fill="#d6ceba" fill-opacity="0.52"/>
         <path d="M187.0 228.6L193.3 228.2L199.9 227.7L206.6 227.4L213.6 227.0L220.6 226.7L227.9 226.5L235.2 226.3L242.6 226.1L250.1 226.0L257.6 226.0L265.1 226.1L272.5 226.2" fill="none" stroke="#cfd5de" stroke-width="3.4" stroke-linecap="round"/>
         <path d="M187.0 228.1L193.3 227.7L199.9 227.2L206.6 226.8L213.6 226.5L220.6 226.2L227.9 225.9L235.2 225.7L242.6 225.6L250.1 225.5L257.6 225.5L265.1 225.5L272.5 225.6" fill="none" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round"/>
@@ -310,7 +326,12 @@ lampColor     Interior light emitter colour (#fff4d6)
       <path d="M372.6 298.8L372.6 287.7L372.6 276.3L372.6 264.6L372.6 252.9L372.6 241.2L372.6 229.7L371.4 229.9L370.2 230.0L369.1 230.2L367.9 230.4L366.8 230.5L365.7 230.7L365.7 241.6L365.7 252.7L365.7 263.8L365.7 274.8L365.7 285.6L365.7 296.2L366.8 296.6L367.9 297.0L369.1 297.5L370.2 297.9L371.4 298.4Z" fill="#e0e4ea"/>
 
       <g clip-path="url(#win2_glass)">
-        <path d="M302.4 304.8L308.6 304.3L314.7 303.7L320.6 303.0L326.4 302.3L331.9 301.6L337.3 300.9L342.5 300.1L347.5 299.3L352.3 298.5L357.0 297.8L361.4 297.0L365.7 296.2L365.7 288.3L365.7 280.3L365.7 272.1L365.7 263.9L365.7 255.7L365.7 247.4L365.7 239.2L365.7 231.0L365.2 229.2L363.7 227.2L361.4 225.3L358.0 223.4L353.9 221.6L348.9 220.0L343.4 218.7L337.3 217.7L331.0 217.2L324.7 217.1L318.7 217.5L313.3 218.4L308.7 219.7L305.3 221.4L303.1 223.3L302.4 225.5L302.4 235.4L302.4 245.4L302.4 255.6L302.4 265.7L302.4 275.8L302.4 285.7L302.4 295.4Z" fill="url(#win_sky)"/>
+        <path d="M302.4 304.8L308.6 304.3L314.7 303.7L320.6 303.0L326.4 302.3L331.9 301.6L337.3 300.9L342.5 300.1
+          L347.5 299.3L352.3 298.5L357.0 297.8L361.4 297.0L365.7 296.2L365.7 288.3L365.7 280.3L365.7 272.1L365.7 263.9
+          L365.7 255.7L365.7 247.4L365.7 239.2L365.7 231.0L365.2 229.2L363.7 227.2L361.4 225.3L358.0 223.4L353.9 221.6
+          L348.9 220.0L343.4 218.7L337.3 217.7L331.0 217.2L324.7 217.1L318.7 217.5L313.3 218.4L308.7 219.7L305.3 221.4
+          L303.1 223.3L302.4 225.5L302.4 235.4L302.4 245.4L302.4 255.6L302.4 265.7L302.4 275.8L302.4 285.7L302.4 295.4Z"
+          fill="url(#win_sky)" filter="{if ($hdr) then 'url(#window_hdr)' else ()}"/>
         <path d="M301.1 306.2L301.1 304.6L301.1 303.1L301.1 301.6L301.1 300.0L301.1 298.5L301.1 296.9L304.8 297.0L308.4 297.1L311.9 297.1L315.4 297.2L318.8 297.2L322.2 297.2L325.8 297.1L329.2 297.1L332.7 297.0L336.0 296.9L339.3 296.8L342.5 296.7L345.0 296.5L347.4 296.4L349.9 296.2L352.2 296.0L354.5 295.8L356.8 295.6L358.5 295.2L360.2 294.8L361.8 294.4L363.4 294.0L365.0 293.6L366.5 293.2L366.5 293.9L366.5 294.5L366.5 295.1L366.5 295.8L366.5 296.4L366.5 297.0L357.6 298.7L347.8 300.4L337.3 302.0L326.0 303.6L313.9 305.0Z" fill="#d6ceba" fill-opacity="0.52"/>
         <path d="M301.2 226.7L307.7 227.1L314.1 227.4L320.2 227.8L326.2 228.3L331.9 228.7L337.5 229.2L342.9 229.7L348.1 230.2L353.0 230.7L357.8 231.2L362.4 231.7L366.8 232.2" fill="none" stroke="#cfd5de" stroke-width="3.4" stroke-linecap="round"/>
         <path d="M301.2 226.2L307.7 226.5L314.1 226.9L320.2 227.3L326.2 227.8L331.9 228.3L337.5 228.7L342.9 229.2L348.1 229.7L353.0 230.2L357.8 230.8L362.4 231.3L366.8 231.8" fill="none" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round"/>
@@ -548,18 +569,31 @@ lampColor     Interior light emitter colour (#fff4d6)
       <!-- Ceiling downlight emitters & warm pools -->
 
       <path d="M436.4 145.0L441.7 154.0L440.2 162.1L433.8 168.6L424.3 173.3L412.7 176.5L400.0 178.1L386.9 178.2L374.0 176.9L362.1 174.1L352.0 169.7L344.9 163.6L342.2 155.9L345.8 147.0L357.5 138.3L377.4 132.4L401.5 131.7L422.8 136.7Z" fill="url(#downlight_glow)"/>
-      <path d="M397.5 157.4L398.8 158.4L399.2 159.6L398.7 160.7L397.5 161.7L395.7 162.4L393.5 162.8L391.1 162.8L388.8 162.5L386.8 161.8L385.5 160.9L384.9 159.8L385.1 158.7L386.2 157.6L388.0 156.8L390.4 156.3L393.0 156.2L395.5 156.6Z" fill="#ffffff"/>
+      <path d="M397.5 157.4L398.8 158.4L399.2 159.6L398.7 160.7L397.5 161.7L395.7 162.4L393.5 162.8L391.1 162.8
+        L388.8 162.5L386.8 161.8L385.5 160.9L384.9 159.8L385.1 158.7L386.2 157.6L388.0 156.8L390.4 156.3L393.0 156.2
+        L395.5 156.6Z"
+        fill="#ffffff" filter="{if ($hdr) then 'url(#lamp_hdr)' else ()}"/>
       <path d="M661.9 174.1L650.0 176.9L637.1 178.2L624.0 178.1L611.3 176.5L599.7 173.3L590.2 168.6L583.8 162.1L582.3 154.0L587.6 145.0L601.2 136.7L622.5 131.7L646.6 132.4L666.5 138.3L678.2 147.0L681.8 155.9L679.1 163.6L672.0 169.7Z" fill="url(#downlight_glow)"/>
-      <path d="M637.2 161.8L635.2 162.5L632.9 162.8L630.5 162.8L628.3 162.4L626.5 161.7L625.3 160.7L624.8 159.6L625.2 158.4L626.5 157.4L628.5 156.6L631.0 156.2L633.6 156.3L636.0 156.8L637.8 157.6L638.9 158.7L639.1 159.8L638.5 160.9Z" fill="#ffffff"/>
+      <path d="M637.2 161.8L635.2 162.5L632.9 162.8L630.5 162.8L628.3 162.4L626.5 161.7L625.3 160.7L624.8 159.6
+        L625.2 158.4L626.5 157.4L628.5 156.6L631.0 156.2L633.6 156.3L636.0 156.8L637.8 157.6L638.9 158.7L639.1 159.8
+        L638.5 160.9Z"
+        fill="#ffffff" filter="{if ($hdr) then 'url(#lamp_hdr)' else ()}"/>
       <path d="M102.5 122.8L124.3 113.6L154.7 110.7L183.4 115.7L202.0 126.0L209.4 137.5L208.1 147.8L201.1 156.2L190.4 162.4L177.4 166.5L163.0 168.9L148.1 169.5L133.3 168.4L119.3 165.6L106.8 160.8L96.9 154.1L91.3 145.1L92.2 134.3Z" fill="url(#downlight_glow)"/>
-      <path d="M144.9 143.0L147.6 142.3L150.7 142.1L153.7 142.4L156.2 143.3L158.0 144.5L158.7 146.0L158.4 147.4L157.2 148.6L155.2 149.6L152.6 150.2L149.8 150.4L147.1 150.1L144.7 149.4L142.8 148.3L141.9 147.0L141.8 145.5L142.9 144.2Z" fill="#ffffff"/>
+      <path d="M144.9 143.0L147.6 142.3L150.7 142.1L153.7 142.4L156.2 143.3L158.0 144.5L158.7 146.0L158.4 147.4
+        L157.2 148.6L155.2 149.6L152.6 150.2L149.8 150.4L147.1 150.1L144.7 149.4L142.8 148.3L141.9 147.0L141.8 145.5
+        L142.9 144.2Z"
+        fill="#ffffff" filter="{if ($hdr) then 'url(#lamp_hdr)' else ()}"/>
       <path d="M846.6 166.5L833.6 162.4L822.9 156.2L815.9 147.8L814.6 137.5L822.0 126.0L840.6 115.7L869.3 110.7L899.7 113.6L921.5 122.8L931.8 134.3L932.7 145.1L927.1 154.1L917.2 160.8L904.7 165.6L890.7 168.4L875.9 169.5L861.0 168.9Z" fill="url(#downlight_glow)"/>
-      <path d="M868.8 149.6L866.8 148.6L865.6 147.4L865.3 146.0L866.0 144.5L867.8 143.3L870.3 142.4L873.3 142.1L876.4 142.3L879.1 143.0L881.1 144.2L882.2 145.5L882.1 147.0L881.2 148.3L879.3 149.4L876.9 150.1L874.2 150.4L871.4 150.2Z" fill="#ffffff"/>
+      <path d="M868.8 149.6L866.8 148.6L865.6 147.4L865.3 146.0L866.0 144.5L867.8 143.3L870.3 142.4L873.3 142.1
+        L876.4 142.3L879.1 143.0L881.1 144.2L882.2 145.5L882.1 147.0L881.2 148.3L879.3 149.4L876.9 150.1L874.2 150.4
+        L871.4 150.2Z"
+        fill="#ffffff" filter="{if ($hdr) then 'url(#lamp_hdr)' else ()}"/>
 
       <!-- Table lamp warm glow -->
 
       <ellipse cx="793.8" cy="268.5" rx="50.9" ry="41.7" fill="url(#lamp_halo)"/>
-      <path d="M787.3 275.6 L789.2 262.4 L798.4 262.4 L800.3 275.6 Z" fill="param(lampColor) #fff6dc" fill-opacity="0.88"/>
+      <path d="M787.3 275.6 L789.2 262.4 L798.4 262.4 L800.3 275.6 Z"
+        fill="param(lampColor) #fff6dc" fill-opacity="0.88" filter="{if ($hdr) then 'url(#lamp_hdr)' else ()}"/>
     </g>
   </g>
 </svg>

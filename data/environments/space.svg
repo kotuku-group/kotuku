@@ -11,6 +11,7 @@ The sun faces x = 405 and the ocean planet x = 577.  A tilted galactic plane cro
 
 Supported parameters:
 
+hdr           Emit linear HDR light (1), or render in SDR (0)
 tint          Overall colour cast (#ffffff)
 brightness    Exposure multiplier (1)
 saturation    Saturation multiplier (1)
@@ -21,24 +22,33 @@ planet        Set to 0 to hide the planet and its moon (1)
 variation     Seed for the nebula and stars (53)
   </desc>
 
+  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
   <xvg:let name="seed" expr="round(xvg:num('variation', 53))"/>
   <xvg:let name="gas" expr="xvg:clamp(xvg:num('nebula', 1), 0, 1)"/>
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
-      color-interpolation-filters="sRGB">
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
 
       <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
 
-      <feComponentTransfer in="tinted" result="exposed">
-        <feFuncR type="linear" slope="param(brightness) 1"/>
-        <feFuncG type="linear" slope="param(brightness) 1"/>
-        <feFuncB type="linear" slope="param(brightness) 1"/>
-      </feComponentTransfer>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
 
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <!-- Keep the starfield dark and lift only the bright limb of the planet. -->
+    <filter id="limb_hdr" x="0" y="0" width="100%" height="100%" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" channel="G" operator="smoothstep" valueB=".55" valueC=".9" result="cores"/>
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="1.5" outputMode="image" result="lit"/>
+      <xvg:feMath in="SourceGraphic" in2="lit" in3="cores" operator="lerp" outputMode="image"/>
+    </filter>
+
+    <filter id="sun_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="10" outputMode="image"/>
     </filter>
 
     <!-- Signed distance to an inclined plane on the unit sphere.  The same gas clouds and dust
@@ -306,7 +316,9 @@ variation     Seed for the nebula and stars (53)
     </g>
     <g xvg:if="xvg:num('planet', 1) != 0">
       <circle cx="566" cy="253" r="91" fill="url(#atmosphere)"/>
-      <rect x="509" y="188" width="136" height="136" filter="url(#world)"/>
+      <g filter="{if ($hdr) then 'url(#limb_hdr)' else ()}">
+        <rect x="509" y="188" width="136" height="136" filter="url(#world)"/>
+      </g>
       <circle cx="490" cy="301" r="12" fill="url(#moonlight)"/>
     </g>
     <g transform="translate(405 226)" opacity="param(sunGlow) 1">
@@ -314,7 +326,7 @@ variation     Seed for the nebula and stars (53)
       <ellipse rx="84" ry="1.8" fill="url(#flare)"/>
       <ellipse rx="3" ry="34" fill="url(#flare)" transform="rotate(-24)"/>
       <ellipse rx="1.5" ry="27" fill="url(#flare)" transform="rotate(43)"/>
-      <circle r="4.2" fill="#fffef9"/>
+      <circle r="4.2" fill="#fffef9" filter="{if ($hdr) then 'url(#sun_hdr)' else ()}"/>
     </g>
   </g>
 </svg>

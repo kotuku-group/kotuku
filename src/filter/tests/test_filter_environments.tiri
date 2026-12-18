@@ -1,0 +1,64 @@
+-- Exercise the installed environments: volume, including query parameters on external SVG images.
+
+local glProbe
+local glOrigo = processing.task().processPath .. 'origo'
+
+@BeforeAll function setup(State:table)
+   glProbe = State.folder .. 'environment_probe.tiri'
+   if mSys.GetSystemState().platform is 'Windows' then glOrigo ..= '.exe' end
+end
+
+-- A warning does not change Origo's exit status.  Give each load its own stderr stream so a diagnostic
+-- fails the test and identifies the exact panorama and query that produced it.
+
+function measure(Path:str, HDR:bool):num
+   local output, errors = '', ''
+   local task <close> = obj.new('task', {
+      location=glOrigo, flags=TSF_WAIT, timeout=120,
+      outputCallback=function(Task, Buffer) output ..= Buffer.getString() end,
+      errorCallback=function(Task, Buffer) errors ..= Buffer.getString() end
+   })
+   for value in values(array<str> { glProbe, '--log-warning', '--gfx-driver=headless', 'path=' .. Path }) do
+      check task.mtAddArgument(value)
+   end
+   check task.acActivate()
+   assert(task.returnCode is 0, f'{Path} failed with code {task.returnCode}: {errors}')
+   assert(errors is '', f'Unexpected diagnostics for {Path}: {errors}')
+
+   local fields = output.split(' ')
+   assert(fields[0] is tostring(HDR), f'Expected SVF_HDR={HDR} for {Path}, got {output}')
+   local peak = tonumber(fields[1])
+   assert(peak and peak > 0 and peak < math.huge, f'Invalid peak for {Path}: {output}')
+   if HDR then
+      assert(peak > 1, f'Expected unclipped light in {Path}, got {peak}')
+   else
+      assert(peak <= 1, f'Expected SDR in {Path}, got {peak}')
+   end
+   return peak
+end
+
+function checkPanorama(Name:str)
+   local path = f'environments:{Name}.svg'
+   local peak = measure(path, true)
+   local graded = measure(path .. '?brightness=1.5', true)
+   assert(graded > peak, f'Brightness did not raise the peak of {path} from {peak}, got {graded}')
+   measure(path .. '?hdr=1', true)
+   measure(path .. '?hdr=0', false)
+   measure(path .. '?hdr=0&brightness=1.5', false)
+end
+
+@Test function Studio()
+   checkPanorama('studio')
+end
+
+@Test function Church()
+   checkPanorama('church')
+end
+
+@Test function Entrance()
+   checkPanorama('entrance')
+end
+
+@Test function Fire()
+   checkPanorama('fire')
+end

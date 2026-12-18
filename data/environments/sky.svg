@@ -8,10 +8,11 @@
   <desc>
 Cloudscape for LightingFX environment reflections.
 Cumulus fill the sky above and a sunlit cloud deck covers the view below.  Gaps in the deck reveal an ocean
-far beneath, with a faint swell and the shadows of the clouds.  There is no land or sun disc.
+far beneath, with a faint swell and the shadows of the clouds.  The sun shines through the upper cloud layer in HDR.
 
 Supported parameters:
 
+hdr           Emit linear HDR light (1), or render in SDR (0)
 tint          Overall colour cast (#ffffff)
 brightness    Exposure multiplier (1)
 saturation    Saturation multiplier (1)
@@ -26,6 +27,7 @@ deckCoverage  Approximate fraction of the lower deck covered by cloud, 0..1 (0.7
 variation     Seed for the cloud shapes
   </desc>
 
+  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
   <xvg:let name="seed" expr="round(xvg:num('variation', 156))"/>
   <xvg:let name="coverage" expr="xvg:clamp(xvg:num('coverage', 0.3), 0, 1)"/>
   <xvg:let name="deckCoverage" expr="xvg:clamp(xvg:num('deckCoverage', 0.5), 0, 1)"/>
@@ -37,17 +39,32 @@ variation     Seed for the cloud shapes
   <xvg:let name="upFade" expr="min((1, 10 * $coverage))"/>
   <xvg:let name="deckFade" expr="min((1, 10 * $deckCoverage))"/>
 
+  <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
+
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
-      color-interpolation-filters="sRGB">
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
       <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
-      <feComponentTransfer in="tinted" result="exposed">
-        <feFuncR type="linear" slope="param(brightness) 1"/>
-        <feFuncG type="linear" slope="param(brightness) 1"/>
-        <feFuncB type="linear" slope="param(brightness) 1"/>
-      </feComponentTransfer>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <radialGradient id="sun_core">
+      <stop offset=".36" stop-color="#fffdf2"/>
+      <stop offset=".54" stop-color="#fffdf2" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#fffdf2" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="sun_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="22" outputMode="image"/>
+    </filter>
+
+    <!-- Extract the sunlit edges after the cloud deck has been shaded. -->
+    <filter id="rim_hdr" x="0" y="0" width="100%" height="100%" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" channel="R" operator="smoothstep" valueB=".93" valueC="1" result="cores"/>
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="2.5" outputMode="image" result="lit"/>
+      <xvg:feMath in="SourceGraphic" in2="lit" in3="cores" operator="lerp" outputMode="image"/>
     </filter>
 
     <linearGradient id="sky" color-interpolation="oklab" gradientUnits="userSpaceOnUse" x2="0" y2="512">
@@ -213,9 +230,13 @@ variation     Seed for the cloud shapes
     </filter>
   </defs>
 
-  <g filter="url(#scene_grade)">
+  <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
     <rect width="1024" height="512" fill="url(#sky)"/>
-    <rect width="1024" height="512" filter="url(#layers)"/>
+    <ellipse xvg:if="$hdr" cx="307" cy="156" rx="14" ry="11" fill="url(#sun_core)"
+      filter="url(#sun_hdr)"/>
+    <g filter="{if ($hdr) then 'url(#rim_hdr)' else ()}">
+      <rect width="1024" height="512" filter="url(#layers)"/>
+    </g>
     <rect width="1024" height="512" fill="url(#haze)"/>
   </g>
 </svg>

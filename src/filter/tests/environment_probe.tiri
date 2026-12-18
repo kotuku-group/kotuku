@@ -1,0 +1,25 @@
+-- Measure a bundled panorama before tone mapping.  The Flute test reads the flag and peak from stdout and
+-- checks stderr separately for warnings from the SVG loader and the filter pipeline.
+
+   include 'svg', 'vector', 'filter'
+
+   local path = arg('path')
+   local svg <close> = obj<SVG> { path=path }
+   local width, height = 1024, 512
+   local scene <close> = obj<VectorScene> { pageWidth=width, pageHeight=height, compliance=VSC_NONE }
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=width, height=height,
+      colourSpace=VCS_LINEAR_RGB, precision=VFP_HDR
+   })
+
+   -- Read both source formats as linear RGB at native resolution so small light sources survive sampling.
+   filter.new('ImageFX', { path=path, aspectRatio='NONE', outputMode=FOM_HDR })
+   local count = width * height * 4
+   local samples = array<float, count>
+   check filter.mtEvaluate(width, height, nil, samples)
+   local peak = 0
+   for pixel in {0 to width * height} do
+      local i = pixel * 4
+      peak = math.max(peak, samples[i], samples[i+1], samples[i+2])
+   end
+   io.write(f'{svg.flags has SVF_HDR} {peak}')

@@ -10,6 +10,7 @@ Night harbour for LightingFX environment reflections.
 
 Supported parameters:
 
+hdr           Emit linear HDR light (1), or render in SDR (0)
 tint          Overall colour cast (#ffffff)
 brightness    Exposure multiplier (1)
 saturation    Saturation multiplier (1)
@@ -19,25 +20,31 @@ roughness     Distortion of reflected light, 0..1 (0.6)
 variation     Seed for the lit windows, waterfront lights and ripples (37)
   </desc>
 
+  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
   <xvg:let name="seed" expr="round(xvg:num('variation', 37))"/>
   <xvg:let name="chop" expr="xvg:clamp(xvg:num('roughness', 0.6), 0, 1)"/>
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
-      color-interpolation-filters="sRGB">
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
 
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
 
       <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
 
-      <feComponentTransfer in="tinted" result="exposed">
-        <feFuncR type="linear" slope="param(brightness) 1"/>
-        <feFuncG type="linear" slope="param(brightness) 1"/>
-        <feFuncB type="linear" slope="param(brightness) 1"/>
-      </feComponentTransfer>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
 
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <!-- Lift the brightest channels of the windows, beacons and quay lights after bloom. -->
+    <filter id="lights_hdr" x="0" y="0" width="100%" height="100%" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="smoothstep" valueB=".93" valueC="1"
+        outputMode="image" result="cores"/>
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="8" outputMode="image" result="lit"/>
+      <xvg:feMath in="SourceGraphic" in2="lit" in3="cores" operator="lerp" outputMode="image"/>
     </filter>
 
     <linearGradient id="night" x2="0" y2="1" color-interpolation="oklab">
@@ -454,19 +461,21 @@ variation     Seed for the lit windows, waterfront lights and ripples (37)
   </defs>
 
   <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
-    <g filter="url(#bloom)">
-      <rect width="1024" height="512" fill="#071420"/>
-      <rect width="1024" height="265" fill="url(#night)"/>
-      <ellipse cx="510" cy="216" rx="368" ry="209" fill="url(#haze)"/>
-      <use href="#skyline"/>
-      <use href="#lamps"/>
-      <path d="M0 263H1024" stroke="#050c18" stroke-width="2"/>
-      <g filter="url(#ripples)">
-        <rect y="265" width="1024" height="247" fill="#04101e"/>
-        <use href="#skyline" transform="translate(0 530) scale(1 -1)" opacity=".39"/>
-        <use href="#trails"/>
+    <g filter="{if ($hdr) then 'url(#lights_hdr)' else ()}">
+      <g filter="url(#bloom)">
+        <rect width="1024" height="512" fill="#071420"/>
+        <rect width="1024" height="265" fill="url(#night)"/>
+        <ellipse cx="510" cy="216" rx="368" ry="209" fill="url(#haze)"/>
+        <use href="#skyline"/>
+        <use href="#lamps"/>
+        <path d="M0 263H1024" stroke="#050c18" stroke-width="2"/>
+        <g filter="url(#ripples)">
+          <rect y="265" width="1024" height="247" fill="#04101e"/>
+          <use href="#skyline" transform="translate(0 530) scale(1 -1)" opacity=".39"/>
+          <use href="#trails"/>
+        </g>
+        <rect y="265" width="1024" height="247" fill="url(#depth)"/>
       </g>
-      <rect y="265" width="1024" height="247" fill="url(#depth)"/>
     </g>
   </g>
 </svg>

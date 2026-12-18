@@ -10,6 +10,7 @@ Desert sand dunes for LightingFX environment reflections.
 
 Supported parameters:
 
+hdr           Emit linear HDR light (1), or render in SDR (0)
 tint          Overall colour cast (#ffffff)
 brightness    Exposure multiplier (1)
 saturation    Saturation multiplier (1)
@@ -20,21 +21,28 @@ ripples       Strength of the wind ripples, 0..1 (0.86)
 variation     Seed for the sand texture and scattered stones (29)
   </desc>
 
+  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
   <xvg:let name="seed" expr="round(xvg:num('variation', 29))"/>
   <xvg:let name="relief" expr="xvg:clamp(xvg:num('ripples', 0.86), 0, 1)"/>
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
-      color-interpolation-filters="sRGB">
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
       <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
-      <feComponentTransfer in="tinted" result="exposed">
-        <feFuncR type="linear" slope="param(brightness) 1"/>
-        <feFuncG type="linear" slope="param(brightness) 1"/>
-        <feFuncB type="linear" slope="param(brightness) 1"/>
-      </feComponentTransfer>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <radialGradient id="sun_core">
+      <stop offset=".36" stop-color="#fffaca"/>
+      <stop offset=".54" stop-color="#fffaca" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#fffaca" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="sun_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="20" outputMode="image"/>
     </filter>
     <linearGradient id="sky" x2="0" y2="1" color-interpolation="oklab">
       <stop offset="0" stop-color="param(skyTop) #001339"/>
@@ -306,6 +314,8 @@ variation     Seed for the sand texture and scattered stones (29)
       <ellipse cx="754" cy="237" rx="238" ry="173" fill="url(#dust)"/>
       <circle cx="754" cy="219" r="63" fill="url(#sun)"/>
     </g>
+    <ellipse xvg:if="$hdr" cx="754" cy="219" rx="13" ry="12" fill="url(#sun_core)"
+      opacity="param(sunGlow) 1" filter="url(#sun_hdr)"/>
     <g filter="url(#grains)">
       <use href="#distance"/>
       <use href="#west"/>

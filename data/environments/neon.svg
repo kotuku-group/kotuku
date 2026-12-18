@@ -11,6 +11,7 @@ Look down the street at x = 512.  The opposite vanishing point crosses the wrap 
 
 Supported parameters:
 
+hdr           Emit linear HDR light (1), or render in SDR (0)
 tint          Overall colour cast (#ffffff)
 brightness    Exposure multiplier (1)
 saturation    Saturation multiplier (1)
@@ -20,21 +21,31 @@ glow          Bloom around bright signs, 0..1 (0.85)
 wetness       Strength of pavement reflections, 0..1 (0.74)
   </desc>
 
+  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
   <xvg:let name="bloom" expr="xvg:clamp(xvg:num('glow', 0.85), 0, 1)"/>
   <xvg:let name="wet" expr="xvg:clamp(xvg:num('wetness', 0.74), 0, 1)"/>
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
-      color-interpolation-filters="sRGB">
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
       <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
-      <feComponentTransfer in="tinted" result="exposed">
-        <feFuncR type="linear" slope="param(brightness) 1"/>
-        <feFuncG type="linear" slope="param(brightness) 1"/>
-        <feFuncB type="linear" slope="param(brightness) 1"/>
-      </feComponentTransfer>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <!-- Select each saturated tube colour independently.  Below the kerb even the sharpest reflections
+         are attenuated by the asphalt, so use a lower threshold there. -->
+    <filter id="lights_hdr" x="0" y="0" width="100%" height="100%" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="smoothstep" valueB=".98" valueC="1"
+        outputMode="image" result="tubes"/>
+      <xvg:feMath in="SourceGraphic" y="318" height="194" operator="smoothstep" valueB=".24" valueC=".5"
+        outputMode="image" result="reflections"/>
+      <xvg:feMath in="tubes" in2="reflections" operator="max" outputMode="image" result="cores"/>
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="7" outputMode="image" result="lit"/>
+      <xvg:feMath in="SourceGraphic" in2="lit" in3="cores" operator="lerp" outputMode="image"/>
     </filter>
 
     <!-- The facades are drawn in elevation with 116 units from the viewer to each wall and 44 units
@@ -507,12 +518,14 @@ wetness       Strength of pavement reflections, 0..1 (0.74)
   </defs>
 
   <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
-    <g filter="url(#neon)">
-      <g filter="url(#pavement)">
-        <use href="#street"/>
-      </g>
+    <g filter="{if ($hdr) then 'url(#lights_hdr)' else ()}">
+      <g filter="url(#neon)">
+        <g filter="url(#pavement)">
+          <use href="#street"/>
+        </g>
 
-      <rect y="310" width="1024" height="202" fill="url(#nadir)"/>
+        <rect y="310" width="1024" height="202" fill="url(#nadir)"/>
+      </g>
     </g>
   </g>
 </svg>

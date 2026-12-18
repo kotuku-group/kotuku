@@ -136,6 +136,7 @@ endif ()
 # Spread the expensive renders across CTest's per-test time budgets.
 if (BUILD_TESTS)
    flute_test(filter_material "tests/test_filter_material.tiri" LABELS suite_graphics)
+   flute_test(filter_environments "tests/test_filter_environments.tiri" LABELS suite_graphics)
    set (FILTER_VISUAL_SHARDS 12)
    foreach (shard RANGE 1 ${FILTER_VISUAL_SHARDS})
       flute_test(filter_visual_${shard} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter.tiri"

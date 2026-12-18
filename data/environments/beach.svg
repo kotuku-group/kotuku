@@ -12,6 +12,7 @@ The sun is at (120, 156), about 35 degrees above the horizon.
 
 Supported parameters:
 
+hdr           Emit linear HDR light (1), or render in SDR (0)
 tint          Overall colour cast (#ffffff)
 brightness    Exposure multiplier (1)
 saturation    Saturation multiplier (1)
@@ -23,17 +24,34 @@ sunGlow       Sun and atmospheric glow opacity, 0..1 (1)
 sunColor      Sunlight colour (#fffef5)
   </desc>
 
+  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
+  <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
+
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
-      color-interpolation-filters="sRGB">
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
       <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
-      <feComponentTransfer in="tinted" result="exposed">
-        <feFuncR type="linear" slope="param(brightness) 1"/>
-        <feFuncG type="linear" slope="param(brightness) 1"/>
-        <feFuncB type="linear" slope="param(brightness) 1"/>
-      </feComponentTransfer>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <!-- Only the palest crests in the rippled water catch direct sunlight. -->
+    <filter id="glint_hdr" x="0" y="0" width="100%" height="100%" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" channel="R" operator="smoothstep" valueB=".38" valueC=".78" result="cores"/>
+      <xvg:feMath in="SourceGraphic" operator="multiply"
+        valueB="{1 + 4 * xvg:clamp(xvg:num('sunGlow', 1), 0, 1)}" outputMode="image" result="lit"/>
+      <xvg:feMath in="SourceGraphic" in2="lit" in3="cores" operator="lerp" outputMode="image"/>
+    </filter>
+
+    <radialGradient id="sun_core">
+      <stop offset=".36" stop-color="param(sunColor) #fffef5"/>
+      <stop offset=".54" stop-color="param(sunColor) #fffef5" stop-opacity=".15"/>
+      <stop offset="1" stop-color="param(sunColor) #fffef5" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="sun_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="20" outputMode="image"/>
     </filter>
 
     <linearGradient id="sky" easing="cubicIn" color-interpolation="oklab" gradientUnits="userSpaceOnUse"
@@ -281,12 +299,14 @@ sunColor      Sunlight colour (#fffef5)
       Q669 285 696 267 L722 261 747 257 714 256 H365 L306 257Z"/>
   </defs>
 
-  <g filter="url(#scene_grade)">
+  <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
     <rect width="1024" height="512" fill="url(#sky)"/>
     <g opacity="param(sunGlow) 1" fill="url(#aureole)">
       <ellipse cx="120" cy="156" rx="368" ry="238"/>
       <ellipse cx="1144" cy="156" rx="368" ry="238"/>
     </g>
+    <ellipse xvg:if="$hdr" cx="120" cy="156" rx="15" ry="11" fill="url(#sun_core)"
+      opacity="param(sunGlow) 1" filter="url(#sun_hdr)"/>
     <g opacity="param(cloudOpacity) 1">
       <rect width="1024" height="256" filter="url(#cirrus)"/>
       <g filter="url(#streaks)" fill="#e3f2ff" opacity=".19">
@@ -408,14 +428,16 @@ sunColor      Sunlight colour (#fffef5)
     <rect y="440" width="1024" height="72" fill="url(#nadir)"/>
 
     <!-- Still water at the horizon, then a long green swell curling into the bay. -->
-    <g filter="url(#water)">
-      <use href="#shore" fill="url(#sea)"/>
-      <path fill="#d2dde1" opacity=".35" d="M258 261 L399 266 477 272 416 279 332 280 278 271Z
-        M747 256 L723 261 692 270 659 283 616 290 Q667 280 671 265Z"/>
-      <path fill="#c0def0" opacity=".56" d="M308 260 Q416 264 520 262 L617 259 708 258 631 263
-        506 267 415 265Z"/>
-      <path fill="url(#swell)" d="M391 267 Q540 269 667 263 L639 268 Q582 274 559 278 L414 278Z"/>
-      <path fill="#eaffff" opacity=".74" d="M490 268 Q589 266 657 264 Q613 267 490 269Z"/>
+    <g filter="{if ($hdr) then 'url(#glint_hdr)' else ()}">
+      <g filter="url(#water)">
+        <use href="#shore" fill="url(#sea)"/>
+        <path fill="#d2dde1" opacity=".35" d="M258 261 L399 266 477 272 416 279 332 280 278 271Z
+          M747 256 L723 261 692 270 659 283 616 290 Q667 280 671 265Z"/>
+        <path fill="#c0def0" opacity=".56" d="M308 260 Q416 264 520 262 L617 259 708 258 631 263
+          506 267 415 265Z"/>
+        <path fill="url(#swell)" d="M391 267 Q540 269 667 263 L639 268 Q582 274 559 278 L414 278Z"/>
+        <path fill="#eaffff" opacity=".74" d="M490 268 Q589 266 657 264 Q613 267 490 269Z"/>
+      </g>
     </g>
     <g filter="url(#spray)" fill="url(#breaker)">
       <path d="M289 263 L313 261 342 264 366 263 387 267 398 265 417 267 427 264 444 266

@@ -11,6 +11,7 @@ The sun has just set behind the western hills near x = 629.  The eastern ridge c
 
 Supported parameters:
 
+hdr           Emit linear HDR light (1), or render in SDR (0)
 tint          Overall colour cast (#ffffff)
 brightness    Exposure multiplier (1)
 saturation    Saturation multiplier (1)
@@ -23,23 +24,30 @@ cloudOpacity  Opacity of the cloud layers, 0..1 (1)
 variation     Seed for the clouds (43)
   </desc>
 
+  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
   <xvg:let name="seed" expr="round(xvg:num('variation', 43))"/>
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
-      color-interpolation-filters="sRGB">
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
 
       <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
 
-      <feComponentTransfer in="tinted" result="exposed">
-        <feFuncR type="linear" slope="param(brightness) 1"/>
-        <feFuncG type="linear" slope="param(brightness) 1"/>
-        <feFuncB type="linear" slope="param(brightness) 1"/>
-      </feComponentTransfer>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
 
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <radialGradient id="sun_core">
+      <stop offset=".36" stop-color="param(sunColor) #ffdc91"/>
+      <stop offset=".54" stop-color="param(sunColor) #ffdc91" stop-opacity=".15"/>
+      <stop offset="1" stop-color="param(sunColor) #ffdc91" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="sun_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="14" outputMode="image"/>
     </filter>
 
     <linearGradient id="twilight" gradientUnits="userSpaceOnUse" x2="0" y2="260" color-interpolation="oklab">
@@ -311,6 +319,8 @@ variation     Seed for the clouds (43)
       <ellipse cx="554" cy="262" rx="390" ry="57" fill="url(#west)"/>
       <ellipse cx="629" cy="255" rx="192" ry="31" fill="url(#last_light)"/>
     </g>
+    <ellipse xvg:if="$hdr" cx="629" cy="248" rx="23" ry="7" fill="url(#sun_core)"
+      opacity="param(sunGlow) 1" filter="url(#sun_hdr)"/>
 
     <g opacity="param(cloudOpacity) 1">
       <g filter="url(#streamers)" fill="url(#veils)">

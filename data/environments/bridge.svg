@@ -12,6 +12,7 @@ The sun is at x = 30, the bridge at x = 810.  The rail continues across x = 1024
 
 Supported parameters:
 
+hdr           Emit linear HDR light (1), or render in SDR (0)
 tint          Overall colour cast (#ffffff)
 brightness    Exposure multiplier (1)
 saturation    Saturation multiplier (1)
@@ -23,18 +24,31 @@ sunGlow       Sun and atmospheric glow opacity, 0..1 (1)
 sunColor      Sunlight colour (#fff4db)
   </desc>
 
+  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
+
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
-      color-interpolation-filters="sRGB">
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
       <feGaussianBlur in="SourceGraphic" stdDeviation="0.64" xvg:edgeMode="mirror" result="scene"/>
       <feBlend in="scene" in2="tint_fill" mode="multiply" result="tinted"/>
-      <feComponentTransfer in="tinted" result="exposed">
-        <feFuncR type="linear" slope="param(brightness) 1"/>
-        <feFuncG type="linear" slope="param(brightness) 1"/>
-        <feFuncB type="linear" slope="param(brightness) 1"/>
-      </feComponentTransfer>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <filter id="glint_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply"
+        valueB="{1 + 4 * xvg:clamp(xvg:num('sunGlow', 1), 0, 1)}" outputMode="image"/>
+    </filter>
+
+    <radialGradient id="sun_core">
+      <stop offset=".36" stop-color="param(sunColor) #fff4db"/>
+      <stop offset=".54" stop-color="param(sunColor) #fff4db" stop-opacity=".15"/>
+      <stop offset="1" stop-color="param(sunColor) #fff4db" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="sun_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="20" outputMode="image"/>
     </filter>
 
     <!-- Sample a band of wind-stretched cloud on a shallow dome.  The radius falls to zero at the zenith. -->
@@ -273,6 +287,8 @@ sunColor      Sunlight colour (#fff4db)
       <ellipse cx="1054" cy="173" rx="249" ry="175" fill="url(#sunlight)"/>
       <ellipse cx="30" cy="173" rx="32" ry="29" fill="url(#corona)"/>
     </g>
+    <ellipse xvg:if="$hdr" cx="30" cy="173" rx="12" ry="10" fill="url(#sun_core)"
+      opacity="param(sunGlow) 1" filter="url(#sun_hdr)"/>
 
     <!-- Distant ridges and an old stone lookout beyond the far abutment. -->
     <path fill="#a39d91" d="M0 253L32 246 57 250 153 222 293 183 388 197 438 219 483 216 515 230
@@ -602,11 +618,13 @@ sunColor      Sunlight colour (#fff4db)
       <use href="#post" transform="translate(718 280) scale(.74 .78)"/>
       <use href="#far_rail" stroke="#514336" stroke-width="4.6" y="1"/>
       <use href="#far_rail" stroke="#bda181" stroke-width="3.3"/>
-      <use href="#far_rail" stroke="#f8d3a1" stroke-width="1.3" y="-1"/>
+      <use href="#far_rail" stroke="#f8d3a1" stroke-width="1.3" y="-1"
+        filter="{if ($hdr) then 'url(#glint_hdr)' else ()}"/>
       <use href="#near_rail" stroke="#46372b" stroke-width="9" y="1.4"/>
       <use href="#near_rail" stroke="#977e66" stroke-width="8"/>
       <use href="#near_rail" stroke="#bea486" stroke-width="5" y="-1.5"/>
-      <use href="#near_rail" stroke="#e6cfac" stroke-width="1.3" y="-3.5"/>
+      <use href="#near_rail" stroke="#e6cfac" stroke-width="1.3" y="-3.5"
+        filter="{if ($hdr) then 'url(#glint_hdr)' else ()}"/>
     </g>
     <use href="#return_rail"/>
     <use href="#return_rail" x="-1024"/>

@@ -10,6 +10,7 @@ Warehouse aisle for LightingFX environment reflections.
 
 Supported parameters:
 
+hdr           Emit linear HDR light (1), or render in SDR (0)
 tint          Overall colour cast (#ffffff)
 brightness    Exposure multiplier (1)
 saturation    Saturation multiplier (1)
@@ -19,6 +20,7 @@ lampGlow      Bloom around the lights, 0..1 (0.85)
 polish        Strength of floor reflections, 0..1 (0.55)
   </desc>
 
+  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
   <xvg:let name="glow" expr="xvg:clamp(xvg:num('lampGlow', .85), 0, 1)"/>
   <xvg:let name="shine" expr="xvg:clamp(xvg:num('polish', .55), 0, 1)"/>
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
@@ -110,15 +112,19 @@ polish        Strength of floor reflections, 0..1 (0.55)
 
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
-      color-interpolation-filters="sRGB">
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
       <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
-      <feComponentTransfer in="tinted" result="exposed">
-        <feFuncR type="linear" slope="param(brightness) 1"/>
-        <feFuncG type="linear" slope="param(brightness) 1"/>
-        <feFuncB type="linear" slope="param(brightness) 1"/>
-      </feComponentTransfer>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <!-- Isolate the clerestory panes and suspended strips after the SDR glare pass. -->
+    <filter id="lights_hdr" x="0" y="0" width="100%" height="100%" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" channel="G" operator="smoothstep" valueB=".7" valueC="1" result="cores"/>
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="5" outputMode="image" result="lit"/>
+      <xvg:feMath in="SourceGraphic" in2="lit" in3="cores" operator="lerp" outputMode="image"/>
     </filter>
 
     <linearGradient id="ceiling" x2="0" y2="1">
@@ -424,50 +430,52 @@ polish        Strength of floor reflections, 0..1 (0.55)
   </defs>
 
   <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
-    <g filter="url(#bloom)">
-      <rect width="1024" height="512" fill="#b8c7c6"/>
-      <rect width="1024" height="256" fill="url(#ceiling)" filter="url(#deck)"/>
-      <rect y="256" width="1024" height="256" fill="url(#floor)" filter="url(#concrete)"/>
+    <g filter="{if ($hdr) then 'url(#lights_hdr)' else ()}">
+      <g filter="url(#bloom)">
+        <rect width="1024" height="512" fill="#b8c7c6"/>
+        <rect width="1024" height="256" fill="url(#ceiling)" filter="url(#deck)"/>
+        <rect y="256" width="1024" height="256" fill="url(#floor)" filter="url(#concrete)"/>
 
-      <g opacity=".67">
-        <use href="#side_joints" x="256"/>
-        <use href="#side_joints" x="768"/>
-        <use href="#rear_joints"/>
-        <use href="#rear_joints" x="1024"/>
+        <g opacity=".67">
+          <use href="#side_joints" x="256"/>
+          <use href="#side_joints" x="768"/>
+          <use href="#rear_joints"/>
+          <use href="#rear_joints" x="1024"/>
 
-        <g transform="translate(512 0)">
-          <xvg:query expr="local:joints(10)"/>
+          <g transform="translate(512 0)">
+            <xvg:query expr="local:joints(10)"/>
+          </g>
         </g>
+
+        <g opacity="{$shine}" filter="url(#polished)">
+          <use href="#window_images" x="256"/>
+          <use href="#window_images" x="768"/>
+          <use href="#dock_images" x="768"/>
+          <use href="#front_images" x="512"/>
+          <use href="#rear_images"/>
+          <use href="#rear_images" x="1024"/>
+        </g>
+
+        <rect y="292" width="1024" height="220" fill="url(#underfoot)"/>
+
+        <use href="#wall" x="256"/>
+        <use href="#wall" x="768"/>
+        <use href="#loading" x="768"/>
+        <use href="#runners" x="256"/>
+        <use href="#runners" x="768"/>
+        <use href="#aisle"/>
+        <use href="#aisle" x="512"/>
+        <use href="#aisle" x="1024"/>
+        <g transform="translate(512 0)">
+          <xvg:query expr="local:columns(10, false())"/>
+        </g>
+
+        <use href="#rear_posts"/>
+        <use href="#rear_posts" x="1024"/>
+        <ellipse cx="512" cy="254" rx="86" ry="28" fill="url(#haze)" opacity=".8"/>
+        <ellipse cy="254" rx="76" ry="26" fill="url(#haze)" opacity=".6"/>
+        <ellipse cx="1024" cy="254" rx="76" ry="26" fill="url(#haze)" opacity=".6"/>
       </g>
-
-      <g opacity="{$shine}" filter="url(#polished)">
-        <use href="#window_images" x="256"/>
-        <use href="#window_images" x="768"/>
-        <use href="#dock_images" x="768"/>
-        <use href="#front_images" x="512"/>
-        <use href="#rear_images"/>
-        <use href="#rear_images" x="1024"/>
-      </g>
-
-      <rect y="292" width="1024" height="220" fill="url(#underfoot)"/>
-
-      <use href="#wall" x="256"/>
-      <use href="#wall" x="768"/>
-      <use href="#loading" x="768"/>
-      <use href="#runners" x="256"/>
-      <use href="#runners" x="768"/>
-      <use href="#aisle"/>
-      <use href="#aisle" x="512"/>
-      <use href="#aisle" x="1024"/>
-      <g transform="translate(512 0)">
-        <xvg:query expr="local:columns(10, false())"/>
-      </g>
-
-      <use href="#rear_posts"/>
-      <use href="#rear_posts" x="1024"/>
-      <ellipse cx="512" cy="254" rx="86" ry="28" fill="url(#haze)" opacity=".8"/>
-      <ellipse cy="254" rx="76" ry="26" fill="url(#haze)" opacity=".6"/>
-      <ellipse cx="1024" cy="254" rx="76" ry="26" fill="url(#haze)" opacity=".6"/>
     </g>
   </g>
 </svg>

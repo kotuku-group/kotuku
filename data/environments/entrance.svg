@@ -11,6 +11,7 @@ The stairwell faces x = 536.  The window behind the viewer crosses the seam at x
 
 Supported parameters:
 
+hdr           Emit linear HDR light (1), or render in SDR (0)
 tint          Overall colour cast (#ffffff)
 brightness    Exposure multiplier (1)
 saturation    Saturation multiplier (1)
@@ -23,18 +24,26 @@ lampGlow      Interior lighting opacity, 0..1 (1)
 lampColor     Light at the stair landing (#ffcf85)
   </desc>
 
+  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
+  <xvg:let name="lampGain" expr="1 + 11 * xvg:clamp(xvg:num('lampGlow', 1), 0, 1)"/>
+
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
-      color-interpolation-filters="sRGB">
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
       <feGaussianBlur in="SourceGraphic" stdDeviation="0.64" xvg:edgeMode="mirror" result="scene"/>
       <feBlend in="scene" in2="tint_fill" mode="multiply" result="tinted"/>
-      <feComponentTransfer in="tinted" result="exposed">
-        <feFuncR type="linear" slope="param(brightness) 1"/>
-        <feFuncG type="linear" slope="param(brightness) 1"/>
-        <feFuncB type="linear" slope="param(brightness) 1"/>
-      </feComponentTransfer>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <filter id="window_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="6" outputMode="image"/>
+    </filter>
+
+    <filter id="lamp_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="{$lampGain}" outputMode="image"/>
     </filter>
 
     <!-- Project parallel grooves onto the floor.  Their spacing depends on the viewing angle
@@ -303,6 +312,8 @@ lampColor     Light at the stair landing (#ffcf85)
     <path id="corner" d="M285 1C198 31 156 94 137 181L116 301"/>
     <path id="top_rail" d="M165 110Q298 76 408 135"/>
     <path id="base_rail" d="M114 298Q242 361 393 325"/>
+    <path id="sunlit_pane" d="M165 110Q298 76 408 135L394 158Q364 137 329 132Q267 116 201 142L151 153Z"
+      filter="url(#window_hdr)"/>
     <path id="transom" d="M201 142Q267 116 329 132Q364 137 394 158"/>
 
     <!-- Aluminium jamb and a narrow fixed pane between each door and the plaster reveal. -->
@@ -380,6 +391,12 @@ lampColor     Light at the stair landing (#ffcf85)
   <g filter="url(#scene_grade)">
     <rect width="1024" height="512" fill="url(#sky)"/>
     <rect y="255" width="1024" height="257" fill="url(#pavement)"/>
+
+    <!-- Daylight through the transoms, behind the glazing bars and door frames. -->
+    <g xvg:if="$hdr" opacity="param(daylight) 1" fill="param(windowGlow) #ebf6ff">
+      <use href="#sunlit_pane"/>
+      <use href="#sunlit_pane" transform="translate(1072 0) scale(-1 1)"/>
+    </g>
 
     <!-- A hazy low skyline, a brick office block and a lighter building opposite it. -->
     <g filter="url(#distant)">
@@ -477,7 +494,7 @@ lampColor     Light at the stair landing (#ffcf85)
     <path fill="#9d9691" d="M415 116Q533 69 661 116V120Q530 77 415 120Z"/>
     <ellipse cx="531" cy="126" rx="33" ry="12" fill="url(#shade)" opacity=".33"/>
     <ellipse cx="531" cy="125" rx="11" ry="3.4" fill="#53504d"/>
-    <ellipse cx="531" cy="126" rx="7.4" ry="1.9" fill="#938579"/>
+    <ellipse cx="531" cy="126" rx="7.4" ry="1.9" fill="#938579" filter="{if ($hdr) then 'url(#lamp_hdr)' else ()}"/>
 
     <!-- The return walls meet at the split stair. -->
     <path fill="url(#wall_left)" d="M389 199Q445 172 511 168L521 255 477 264 477 309 441 306 398 319Z"/>
@@ -492,7 +509,7 @@ lampColor     Light at the stair landing (#ffcf85)
     <path fill="#31241e" d="M536 213H558V252H536Z"/>
     <path fill="#4d3d34" d="M540 216H555V245H540Z"/>
     <path fill="#271e1b" d="M510 167L582 168 564 192H532Z"/>
-    <path fill="#b8a898" d="M511 167L536 168 537 173 514 172Z"/>
+    <path fill="#b8a898" d="M511 167L536 168 537 173 514 172Z" filter="{if ($hdr) then 'url(#lamp_hdr)' else ()}"/>
     <path fill="#827063" d="M513 174L535 175 535 177 514 176Z"/>
     <path fill="#4e443b" d="M489 255L540 239 583 240 598 258 525 264Z"/>
     <path fill="#ae8e70" d="M517 252L539 239H572L569 247Z"/>

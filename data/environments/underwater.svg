@@ -11,6 +11,7 @@ The sun shines through the surface near x = 246.  The two shoals swim towards th
 
 Supported parameters:
 
+hdr           Emit linear HDR light (1), or render in SDR (0)
 tint          Overall colour cast (#ffffff)
 brightness    Exposure multiplier (1)
 saturation    Saturation multiplier (1)
@@ -22,6 +23,7 @@ stingray      Set to 0 to hide the blue-spotted stingray (1)
 variation     Seed for waves, limestone texture and fish placement (27)
   </desc>
 
+  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
   <xvg:let name="seed" expr="round(xvg:num('variation', 27))"/>
   <xvg:let name="sun" expr="xvg:clamp(xvg:num('sunGlow', 1), 0, 1)"/>
   <xvg:let name="light" expr="xvg:clamp(xvg:num('caustics', 1), 0, 1)"/>
@@ -30,18 +32,22 @@ variation     Seed for waves, limestone texture and fish placement (27)
 
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
-      color-interpolation-filters="sRGB">
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
 
       <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
 
-      <feComponentTransfer in="tinted" result="exposed">
-        <feFuncR type="linear" slope="param(brightness) 1"/>
-        <feFuncG type="linear" slope="param(brightness) 1"/>
-        <feFuncB type="linear" slope="param(brightness) 1"/>
-      </feComponentTransfer>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
 
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <!-- Red distinguishes transmitted sunlight from the saturated blue water and distant wave crests. -->
+    <filter id="surface_hdr" x="0" y="0" width="100%" height="100%" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" channel="R" operator="smoothstep" valueB=".24" valueC=".95" result="cores"/>
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="{1 + 4 * $sun}" outputMode="image" result="lit"/>
+      <xvg:feMath in="SourceGraphic" in2="lit" in3="cores" operator="lerp" outputMode="image"/>
     </filter>
 
     <!-- Measure both polar radii from the outer pixel centres to minimise polar distortion.
@@ -540,7 +546,9 @@ variation     Seed for waves, limestone texture and fish placement (27)
   </defs>
 
   <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
-    <rect width="1024" height="288" filter="url(#water)"/>
+    <g filter="{if ($hdr) then 'url(#surface_hdr)' else ()}">
+      <rect width="1024" height="288" filter="url(#water)"/>
+    </g>
 
     <g filter="url(#shelf)">
       <path fill="#327777" d="M0 261H42Q62 249 91 252Q124 234 153 249L164 257Q207 259 256 251
