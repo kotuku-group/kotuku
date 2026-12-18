@@ -423,10 +423,14 @@ endfunction ()
 # against the target installation folder.
 #
 # The --no-crash-handler option is used because crash dump analysis is better without it.
+#
+# Use NO_HOST_FONTS for tests that compare rendered text with stored hashes.  Fonts installed on the host, such as Arial
+# on Windows, would otherwise replace the bundled fallback fonts.  The test is given its own user: folder in the build
+# tree, with an empty host font database that prevents a scan.  The temp: volume moves with it.
 
 function (flute_test name path)
    if (BUILD_TESTS)
-      cmake_parse_arguments (PARSE_ARGV 2 FLUTE "" "" "LABELS")
+      cmake_parse_arguments (PARSE_ARGV 2 FLUTE "NO_HOST_FONTS" "" "LABELS")
       if (FLUTE_UNPARSED_ARGUMENTS)
          message (FATAL_ERROR "flute_test(${name}): unexpected arguments: ${FLUTE_UNPARSED_ARGUMENTS}")
       endif ()
@@ -436,9 +440,15 @@ function (flute_test name path)
       else ()
          set (FLUTE_EXE "${CMAKE_INSTALL_PREFIX}/bin/origo")
       endif ()
+      set (FLUTE_OPTIONS "--no-crash-handler" "--log-warning" "--gfx-driver=headless")
+      if (FLUTE_NO_HOST_FONTS)
+         set (FLUTE_USER "${CMAKE_BINARY_DIR}/flute-user/${name}")
+         file (WRITE "${FLUTE_USER}/config/host_fonts.cfg" "")
+         list (APPEND FLUTE_OPTIONS "--set-volume" "user=${FLUTE_USER}/")
+      endif ()
       get_filename_component(FLUTE_FULL_PATH "${path}" ABSOLUTE)
       add_test (NAME ${name}
-         COMMAND "${FLUTE_EXE}" "--no-crash-handler" "--log-warning" "--gfx-driver=headless" "${FLUTE_SCRIPT}" "file=${FLUTE_FULL_PATH}"
+         COMMAND "${FLUTE_EXE}" ${FLUTE_OPTIONS} "${FLUTE_SCRIPT}" "file=${FLUTE_FULL_PATH}"
          WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
       set_tests_properties(${name} PROPERTIES LABELS "${FLUTE_LABELS}")
       if ("suite_network" IN_LIST FLUTE_LABELS)
