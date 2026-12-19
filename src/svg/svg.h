@@ -271,6 +271,7 @@ class extSVG : public svg_render_source {
    std::map<OBJECTID, svgHref> LiveHrefs;
    std::vector<svgInherit> Inherit;
    std::vector<OBJECTID> Resources; // Resources to terminate if ENFORCE_TRACKING was enabled.
+   OBJECTID SourceGroup = 0; // Hidden parent of the definitions created for feImage fragment references
    std::vector<svgValueAnimation> ValueAnimations;
    std::map<OBJECTID, svgLiveStyle> LiveStyles;
    std::map<int, OBJECTID> GradientParents;
@@ -389,6 +390,7 @@ public:
    ERR apply_text_properties(objVectorText *) const noexcept;
    std::vector<svgGradientStop> parse_gradient_stops(const XTag &) noexcept;
    const kt::vector<GradientStop> process_gradient_stops(const XTag &) noexcept;
+   ERR get_source_group(objVector * &) noexcept;
    ERR resolve_filter_source(XTag &, std::string_view) noexcept;
 
    void process_children(XTag &, OBJECTPTR) noexcept;

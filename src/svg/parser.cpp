@@ -1280,16 +1280,13 @@ static void track_svg_input(extSVG *SVG, const XTag &Tag, objVector *Vector, boo
 
 //********************************************************************************************************************
 
-static void register_vector_id(extSVG *SVG, objVector *Vector, XTag &Tag, const std::string &ID, bool Definition)
+static void register_vector_id(extSVG *SVG, objVector *Vector, XTag &Tag, const std::string &ID)
 {
    Vector->setSID(ID);
    SVG->AnimationTargets.try_emplace(ID, AnimTarget {
       .owner = Vector->UID, .tag_hash = svg_tag_hash(Tag), .key = {}, .tag = &Tag
    });
-   if ((SVG->Scene->addDef(ID, Vector) IS ERR::Okay) and Definition and (Vector->Owner IS SVG->Scene)) {
-      // Lazy feImage sources live outside the SVG viewport and need explicit tracking.
-      track_object(SVG, Vector);
-   }
+   SVG->Scene->addDef(ID, Vector);
    SetName(Vector, ID);
 }
 
@@ -2307,7 +2304,7 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
          if (group) track_svg_input(Self, *tagref, viewport, true);
       }
       if (Self->Cloning IS 1) {
-         if (auto id = Tag.attrib("id")) register_vector_id(Self, style_target, Tag, *id, m_processing_definition);
+         if (auto id = Tag.attrib("id")) register_vector_id(Self, style_target, Tag, *id);
       }
       state.m_style_parent = register_style(Self, style_target->UID, m_style_parent, Tag, m_param_scope);
 
@@ -2435,7 +2432,7 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
          if (&expanded != &Tag) set_vector_id(Tag, new_group->UID);
          if (not m_processing_definition) track_svg_input(Self, Tag, new_group, Self->Cloning > 1);
          if (Self->Cloning IS 1) {
-            if (auto id = Tag.attrib("id")) register_vector_id(Self, new_group, Tag, *id, m_processing_definition);
+            if (auto id = Tag.attrib("id")) register_vector_id(Self, new_group, Tag, *id);
          }
       }
    }
@@ -3556,7 +3553,7 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          break;
 
       case SVF_id:
-         if (not Self->Cloning) register_vector_id(Self, Vector, Tag, StrValue, m_processing_definition);
+         if (not Self->Cloning) register_vector_id(Self, Vector, Tag, StrValue);
          break;
 
       case SVF_pointer_events:

@@ -1707,6 +1707,14 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
          continue;
       }
 
+      // Shapes outside a viewport cannot be drawn, with or without a filter.  They may exist as definitions for other
+      // objects, e.g. as guide paths.  Continue, as a root viewport can follow them.
+
+      if ((not mView) and (shape->classID() != CLASSID::VECTORVIEWPORT) and (shape->GeneratePath or shape->Filter)) {
+         log.trace("%s: #%d, No Viewport", get_name(shape), shape->UID);
+         continue;
+      }
+
       mObjectCount++;
 
       // The blend mode is resolved before any drawing, including filter output.
@@ -2245,12 +2253,6 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
             #ifdef DBG_DRAW
                log.traceBranch("%s: #%d, Mask: %p", get_name(shape), shape->UID, shape->ClipMask);
             #endif
-
-            if (not mView) {
-               // Vector shapes not inside a viewport cannot be drawn (they may exist as definitions for other objects,
-               // e.g. as guide paths).
-               return;
-            }
 
             const auto saved_clip = mRenderBase.clip_box();
             auto paint_clip = saved_clip;
