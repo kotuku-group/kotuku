@@ -1,0 +1,753 @@
+-- Viewer constructors for Vuepoint.  Each constructor builds its display inside a target viewport and returns a
+-- viewer table:
+--
+--   { kind, path, view, page, transform, stats, free(), save(Path, ClassID), image(), activate(), deactivate() }
+--
+-- SVG viewers add `svg`, `paramNames`, `paramSchema`, `params`, `maps`, `outputMode`, `setOutputMode(Mode)`,
+-- `animated`, `playing`, `state`, `loop`, `play()`, `pause()`, `stop()`,
+-- `togglePlay()`, `restart()`, `seek(Seconds)`, `position()`, `duration()` and `setFrameRate(Rate)`.  Text viewers add
+-- `editor`, `scrollState()` and `restoreScroll(State)`.  Audio viewers add `sound`, `state`, `play()`, `pause()`,
+-- `stop()` and `togglePlay()`.
+--
+-- `view` is the clipping viewport and `page` the content viewport inside it, as the scrollbar requires.  Images and
+-- SVG documents have a `transform` for zooming, rotating and flipping (see transform.tiri).  `save()`
+-- writes the file's content in an image format, and `image()` returns an Image object at the content's native size,
+-- which the caller owns.  Members that a viewer does not support are nil.  A constructor raises an exception if the
+-- file cannot be displayed, after releasing anything that it created.
+
+   import 'gui', 'gui/button', 'gui/slider', 'gui/dialog', 'json', 'net/url'
+   import './formats', './export', './transform', './info'
+
+   include 'svg', 'image', 'vector', 'document'
+
+   @if(exists='modules:audio')
+   include 'audio'
+   @end
+
+   @if(exists='modules:scintilla')
+   include 'scintilla'
+   @end
+
+   namespace vpv { }
+
+MAX_TEXT_SIZE <const> = 10 * 1024 * 1024 -- Scintilla refuses files of 10MB or more
+
+----------------------------------------------------------------------------------------------------------------------
+-- Create the zoomable `view > page > stage > content` structure described in transform.tiri.  The content viewport
+-- is created at Width x Height, which may be zero until the native size is known.
+
+function newZoomableView(Target:obj!, Width:num!, Height:num!):<obj, obj, obj, obj>
+   view    = Target.new('VectorViewport', { x=0, y=0, width='100%', height='100%', overflow='hidden' })
+   page    = view.new('VectorViewport', { x=0, y=0, width='100%', height='100%' })
+   stage   = page.new('VectorViewport', { x=0, y=0, width='100%', height='100%' })
+   content = stage.new('VectorViewport', { x=0, y=0, width=Width, height=Height, overflow='visible' })
+   return view, page, stage, content
+end
+
+function newTransform(View:obj!, Page:obj!, Stage:obj!, Content:obj!, Width:num!, Height:num!, Upscale:bool,
+   Options:table):table
+   return vpt.new({
+      view = View, page = Page, stage = Stage, content = Content,
+      width = Width, height = Height, upscale = Upscale,
+      keys = Options?.keys, changed = Options?.transformChanged
+   })
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Images are drawn as a rectangle filled with the image.  Fit does not enlarge images beyond their native size.
+
+function newImageViewer(Target:obj!, Path:str!, Options:table):table
+   local pic:obj, img:obj, view:obj
+   try
+      pic = vpe.loadImage(Path)
+      img = Target.scene.new('VectorImage', { image = pic })
+      Target.scene.mtAddDef('Image', img)
+
+      width  = pic.bitmap.width
+      height = pic.bitmap.height
+
+      view, page, stage, content = newZoomableView(Target, width, height)
+      content.new('VectorRectangle', { x=0, y=0, width=width, height=height, fill='url(#Image)' })
+
+      return {
+         kind      = 'image',
+         path      = Path,
+         view      = view,
+         page      = page,
+         content   = content,
+         transform = newTransform(view, page, stage, content, width, height, false, Options),
+         stats     = { width = width, height = height },
+         free      = function()
+            view.free()
+            img.free()
+            pic.free()
+         end,
+         save  = function(Output:str!, ClassID:num!)
+            vpe.saveImage(pic, Output, ClassID)
+         end,
+         image = function():obj
+            return vpe.loadImage(Path)
+         end
+      }
+   except
+      view?.free()
+      img?.free()
+      pic?.free()
+      raise
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Separate URL overrides from the file name so the app can reset them, watch the file and determine its format.
+-- SVG query values use percent decoding and preserve literal plus signs.
+
+vpv.svgPath = function(Path:str!):<str, table>
+   local file = vpf.sourcePath(Path)
+   if file is Path then return Path, nil end
+   local query = { }
+   for pair in values(url.parseQueryList(Path.sub(#file + 1).replace('+', '%2B'))) do
+      local key = pair.key.startsWith('--') ? pair.key.sub(2) : pair.key
+      if key != '' then query[key] = pair.value end
+   end
+   return file, query
+end
+
+-- The SVG document is drawn into a content viewport of the document's native size, so that it zooms like an image.
+-- The content viewport starts at 0 x 0 so that relative sizes in the document (e.g. a root with only a viewBox) do not
+-- resolve against the window, giving the same size as vpe.svgSize() does when saving.  Saving and image()
+-- render a separate copy of the file with the same parameters, so the result does not depend on the window size.
+--
+-- Options.params holds the document parameters (name = value).  They are set before the document is parsed, because
+-- the SVG class does not apply parameters to an existing scene.  Only explicit overrides belong in params.
+-- GetKey() can also return declared defaults and the results of document expressions.
+--
+-- Animated documents have a `state` of 'playing', 'paused' or 'stopped', and `playing` is true while the state is
+-- 'playing'.  The SVG class keeps a pausable document clock, so Pause and Play resume where playback paused, and Stop
+-- returns to the first frame.  When `loop` is true (Options.loop, the default) playback returns to the start once the
+-- document's duration is reached; otherwise it pauses at the end and Play starts again from the beginning.  Documents
+-- with an indefinite duration (svg.duration is -1) play on without looping.
+--
+-- Options.outputMode selects an SVGM output from the document's `maps` (SVG.AvailableMaps), such as the normal map of
+-- a surface texture.  A document without that output shows its final image.  Saving and image() render the selected
+-- output.
+--
+-- Options.stateChanged(Viewer, Reason) is called after the state changes; Reason is 'end' when playback paused at the
+-- end of the document, else nil.  The viewer's `onUpdate(Viewer)` member, if set, is called after each animation
+-- frame and each state change; the animation bar uses it.
+
+DEFAULT_FRAME_RATE <const> = 60
+END_TOLERANCE      <const> = 0.001 -- Seconds before the end of a document that count as the end
+
+function newSVGViewer(Target:obj!, Path:str!, Options:table):table
+   local view:obj
+   try
+      view, page, stage, content = newZoomableView(Target, 0, 0)
+
+      local params = { } -- A copy, so that saving matches the display if the caller changes its table later
+      for name, value in pairs(Options?.params ?? { }) do params[name] = value end
+
+      -- The ENFORCE_TRACKING flag ensures that registered defs are deallocated with the svg object.
+      svg = content.new('svg')
+      svg.target = content
+      svg.path   = Path
+      svg.flags  = SVF_ENFORCE_TRACKING
+      for name, value in pairs(params) do check svg.acSetKey(name, value) end
+      check svg.init()
+      svg.frameRate = Options?.frameRate ?? DEFAULT_FRAME_RATE
+
+      local maps = svg.availableMaps
+      local mode = Options?.outputMode
+      if (mode != nil) and (mode != SVGM_FINAL) and (maps has mode) then svg.outputMode = mode end
+
+      width, height = vpe.svgSize(svg.viewport)
+      content.width  = width
+      content.height = height
+
+      local names = array<str>
+      local param_values = { }
+      local schema = svg.paramSchema
+      local _, query = vpv.svgPath(Path)
+      for name in values(svg.paramNames) do
+         names.push(name)
+         param_values[name] = params[name] or query?[name]
+      end
+
+      local viewer:table
+      local setState:func -- Defined after the viewer table, which refers to it
+      viewer = {
+         kind       = 'svg',
+         path       = Path,
+         view       = view,
+         page       = page,
+         content    = content,
+         transform  = newTransform(view, page, stage, content, width, height, true, Options),
+         svg        = svg,
+         paramNames = names,
+         paramSchema = schema?? ? json.decode(schema).params : array<any>,
+         params     = param_values,
+         maps       = maps,
+         outputMode = svg.outputMode,
+         animated   = svg.duration != 0, -- A duration of -1 means the end is indefinite.
+         playing    = false,
+         state      = 'stopped',
+         loop       = Options?.loop != false,
+         stats = { width = width, height = height },
+         free  = function()
+            view.free()
+         end,
+         save  = function(Output:str!, ClassID:num!)
+            local pic <close> = vpe.renderSVG(Path, params, viewer.outputMode)
+            vpe.saveImage(pic, Output, ClassID)
+         end,
+         image = function():obj
+            return vpe.renderSVG(Path, params, viewer.outputMode)
+         end,
+         -- Select one of `maps`.  The document is not parsed again; the caller redraws the view.
+         setOutputMode = function(Mode:num!)
+            svg.outputMode = Mode
+            viewer.outputMode = svg.outputMode
+         end,
+         position = function():num
+            return svg.position
+         end,
+         duration = function():num
+            return svg.duration
+         end,
+         -- Play from the current position.  A document that paused at its end starts again from the beginning.  The
+         -- tolerance allows for clock arithmetic, which can read the end back as slightly less than the duration.
+         play = function()
+            if viewer.state is 'playing' then return end
+            local duration = svg.duration
+            if (duration > 0) and (svg.position >= duration - END_TOLERANCE) then svg.acSeek(0, SEEK_START) end
+            svg.acActivate()
+            setState('playing')
+         end,
+         pause = function()
+            if viewer.state != 'playing' then return end
+            svg.acDeactivate()
+            setState('paused')
+         end,
+         stop = function()
+            if viewer.state is 'stopped' then return end
+            svg.acDeactivate()
+            svg.acSeek(0, SEEK_START)
+            setState('stopped')
+         end,
+         togglePlay = function()
+            if viewer.state is 'playing' then viewer.pause() else viewer.play() end
+         end,
+         restart = function()
+            svg.acSeek(0, SEEK_START)
+            viewer.play()
+         end,
+         -- Move to Seconds of document time, keeping the playing or paused state.  A stopped document is paused at
+         -- the new position unless it is the start.
+         seek = function(Seconds:num!)
+            svg.acSeek(Seconds, SEEK_START)
+            if (viewer.state is 'stopped') and (svg.position > 0) then setState('paused') end
+         end,
+         activate = function()
+            viewer.play()
+         end,
+         deactivate = function()
+            viewer.pause()
+         end,
+         -- The new rate applies at once if the animation is playing.
+         setFrameRate = function(Rate:num!)
+            svg.frameRate = Rate
+            if viewer.playing then svg.acActivate() end
+         end
+      }
+
+      setState = function(State:str!, Reason:str)
+         viewer.state = State
+         viewer.playing = (State is 'playing')
+         if Options?.stateChanged then Options.stateChanged(viewer, Reason) end
+         viewer.onUpdate?(viewer)
+      end
+
+      -- Frames are delivered after the scene is updated and before it is drawn, so a frame that passes the end of the
+      -- document is replaced by the looped frame before it is seen.  Seek renders the looped frame and calls back
+      -- again with a position inside the document.  Pausing at the end is deferred, because the animation timer is
+      -- running this callback.
+
+      if viewer.animated then
+         svg.frameCallback = function(SVG)
+            if viewer.state is 'playing' then
+               local duration = svg.duration
+               if (duration > 0) and (svg.position >= duration) then
+                  if viewer.loop then
+                     svg.acSeek(svg.position % duration, SEEK_START)
+                     return
+                  end
+
+                  processing.delayedCall(function()
+                     if (viewer.state != 'playing') or (svg.position < duration) then return end
+                     svg.acDeactivate()
+                     svg.acSeek(duration, SEEK_START)
+                     setState('paused', 'end')
+                  end)
+               end
+            end
+            viewer.onUpdate?(viewer)
+         end
+
+         if Options?.animate then
+            viewer.play()
+         else
+            svg.acSeek(0, SEEK_START) -- Show the first frame
+         end
+      end
+      return viewer
+   except
+      view?.free()
+      raise
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- RIPL documents.  There is no native size for a document, so saving copies what is on screen from the target's
+-- buffer, if it has one.
+
+function newDocumentViewer(Target:obj!, Path:str!, Options:table):table
+   doc = Target.new('document', { path = Path .. '#Index' })
+
+   function screenImage():obj
+      bmp = Target.buffer
+      bmp ?! raise ERR_NoSupport, 'The view area has no buffer to copy from.'
+      return vpe.imageFromBitmap(bmp)
+   end
+
+   return {
+      kind  = 'document',
+      path  = Path,
+      view  = doc.view,
+      page  = doc.page,
+      doc   = doc,
+      stats = { },
+      free  = function()
+         doc.free()
+      end,
+      save  = function(Output:str!, ClassID:num!)
+         local pic <close> = screenImage()
+         vpe.saveImage(pic, Output, ClassID)
+      end,
+      image = screenImage
+   }
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Text files are shown in a read-only Scintilla editor with syntax highlighting chosen from the file extension.
+-- Options.palette provides the colours; without it the editor keeps its default colours.
+
+function newTextViewer(Target:obj!, Path:str!, Options:table):table
+   @if(exists='modules:scintilla')
+   do -- The block lets the return precede the raise below
+      do
+         local file <close> = obj.new('file', { path=Path, flags=FL_READ })
+         if file.size >= MAX_TEXT_SIZE then
+            raise ERR_BufferOverflow, string.format('The file size of %.1fMB exceeds the 10MB limit.',
+               file.size / 1048576)
+         end
+      end
+
+      -- The editor reads the palette when ThemeXML is set, so the XML object is not needed afterwards.  The palette's
+      -- handle colour is too dark for comments against a dark background, so dark palettes use fixed colours for
+      -- comments and numbers.
+
+      local theme:obj
+      defer
+         theme?.free()
+      end
+
+      local p = Options.palette
+      if p then
+         local comment = p.handle
+         local number  = p.contrast
+         if p.type is 'dark' then
+            comment = 'oklch(0.68 0.02 250)'
+            number  = 'oklch(0.80 0.10 300)'
+         end
+
+         theme = obj.new('XML', { statement=f'<theme><palette background="{p.bkgd}" text="{p.text}" ' ..
+            f'operator="{p.text}" keyword="{p.prime}" comment="{comment}" number="{number}" string="{p.success}" ' ..
+            f'preprocessor="{p.success}" type="{p.contrast}" error="{p.error}" margin="{comment}" ' ..
+            f'marginBackground="{p.surround}" cursor="{p.text}" selectionBackground="{p.prime}" ' ..
+            f'selectionForeground="{p.altText}"/></theme>' })
+      end
+
+      editor = Target.new('Scintilla', {
+         path           = Path,
+         flags          = SCIF_DETECT_LEXER,
+         fontStyle      = f'face=Source Code Pro; size={math.round(14 * (Options.dpi ?? 96) / 96)}px',
+         lineNumbers    = true,
+         foldingMarkers = true,
+         themeXML       = theme
+      })
+
+      return {
+         kind   = 'text',
+         path   = Path,
+         view   = editor.view,
+         page   = editor.page,
+         editor = editor,
+         stats  = { lines = editor.lineCount },
+         free   = function()
+            editor.free() -- Also frees the editor's View, Page and image definition
+         end,
+         -- The scroll position is the editor's page offset, in the units of ScrollToPoint().
+         scrollState = function():table
+            return { x = -editor.page.x, y = -editor.page.y }
+         end,
+         -- The editor limits the position to the document, which may have become shorter.
+         restoreScroll = function(State:table)
+            State ?! return
+            editor.mtScrollToPoint(math.max(0, State.x), math.max(0, State.y))
+         end
+      }
+   end
+   @end
+   raise ERR_NoSupport, 'Text viewing requires the Scintilla module.'
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Audio files are played through the Sound class, with Play, Pause and Stop buttons and a slider that tracks and sets
+-- the playback position.  Playback does not start until Play is pressed.  The viewer's `state` is 'stopped', 'playing'
+-- or 'paused'.
+--
+-- Pause disables the sound's channel and Play enables it again, so that it resumes where it paused.  Stop deactivates
+-- the sound, which returns it to the start.  A stopped sound remembers the slider's position and plays from there.
+-- Seeks from the slider are applied once it has settled for SEEK_SETTLE seconds, so that dragging the thumb does not
+-- restart the decoder on every movement.
+
+AUDIO_TICK  <const> = 0.1  -- Seconds between updates of the position slider and time display
+SEEK_SETTLE <const> = 0.15 -- Seconds that the slider must be still before a seek is applied
+
+function newAudioViewer(Target:obj!, Path:str!, Options:table):table
+   local sound:obj, view:obj, timer:any
+   local viewer:table
+
+   try
+      sound = obj.new('sound', { path = Path })
+
+      local duration = sound.duration
+      local palette = Options?.palette
+      local text_fill = palette?.text ?? 'rgb(255 255 255)'
+      local font = gui.fonts.default
+      local margin = gui.rpixel('24px')
+      local gap = gui.sizing.widget.gap
+
+      view = Target.new('VectorViewport', { x=0, y=0, width='100%', height='100%', overflow='hidden' })
+      view.new('VectorRectangle', {
+         x=0, y=0, width='100%', height='100%', fill = palette?.bkgd ?? 'rgb(68 68 90)'
+      })
+      local page = view.new('VectorViewport', { x=0, y=0, width='100%', height=1 })
+
+      function newText(Y:num!, String:str!, Size:num!):obj
+         return page.new('VectorText', {
+            x=margin, y=Y, string=String, face=font.face, fontSize=Size, fill=text_fill
+         })
+      end
+
+      -- Title and details.  The title tag is preferred to the file name.
+
+      local _, title = sound.acGetKey('Title')
+      local _, author = sound.acGetKey('Author')
+      if not title?? then title = [_*]io.splitPath(Path) end
+
+      local y = margin
+      local title_text = newText(0, title, font.size * 1.6)
+      y += title_text.displayHeight
+      title_text.y = y - title_text.descent
+
+      local details = array<str>
+      if author?? then details.push(author) end
+      details.push(vpi.audioSummary(sound))
+      local detail_text = newText(0, details.concat('   ·   '), font.size)
+      y += gap + detail_text.displayHeight
+      detail_text.y = y - detail_text.descent
+      y += margin
+
+      -- The position slider spans the width of the viewer.
+
+      local slider:table, play_button:table, pause_button:table, stop_button:table
+      local position = 0       -- Playback position as a fraction of the duration, while stopped
+      local pending_seek:num   -- A fraction from the slider that has yet to be applied
+      local seek_time = 0      -- When pending_seek was last changed, in microseconds
+
+      slider = gui.slider({
+         target = page, x = margin, xOffset = margin, y = y, min = 0, max = 1, value = 0,
+         increment = (duration > 0) ? math.min(1, 5 / duration) : 0.05, -- Five seconds per wheel or arrow step
+         events = {
+            activate = function(Value:num!)
+               pending_seek = Value
+               seek_time = mSys.PreciseTime()
+               if viewer.state != 'playing' then viewer.applySeek() end -- Nothing is ticking to apply it later
+               viewer.updateTime()
+            end
+         }
+      })
+      y += slider.viewport.height + gap
+
+      local elapsed_text = newText(0, '', font.size)
+      local anchor = page.new('VectorViewport', { y=y, width=1, height=1, xOffset=margin, overflow='visible' })
+      local duration_text = anchor.new('VectorText', {
+         x=0, y=0, string=vpi.formatDuration(duration), face=font.face, fontSize=font.size,
+         fill=text_fill, align=ALIGN_RIGHT
+      })
+      y += elapsed_text.displayHeight
+      elapsed_text.y = y - elapsed_text.descent
+      duration_text.y = elapsed_text.y - anchor.y
+      y += margin
+
+      -- Transport buttons, left to right.
+
+      local x = margin
+      function newButton(Icon:str!, Label:str!, Tip:str!, Activate:func!):table
+         local button = gui.button({
+            target = page, x = x, y = y, icon = Icon, label = Label, tip = Tip,
+            events = { activate = function() Activate() end }
+         })
+         x += button.viewport.width + gap
+         return button
+      end
+
+      play_button  = newButton('items/player_play', 'Play', 'Play', function() viewer.play() end)
+      pause_button = newButton('items/player_pause', 'Pause', 'Pause', function() viewer.pause() end)
+      stop_button  = newButton('items/player_stop', 'Stop', 'Stop and Return to the Start', function() viewer.stop() end)
+      y += play_button.viewport.height + margin
+      page.height = y
+
+      function redraw()
+         Target.scene.surface.mtScheduleRedraw()
+      end
+
+      -- The current position as a fraction of the duration.  A pending seek is reported as the position, so that the
+      -- time display follows the slider while it is dragged.
+
+      function currentFraction():num
+         if pending_seek != nil then return pending_seek end
+         if (viewer.state is 'stopped') or (duration <= 0) then return position end
+         return math.clamp(sound.elapsed / duration, 0, 1)
+      end
+
+      function applySeek()
+         local fraction = pending_seek
+         pending_seek = nil
+         if viewer.state is 'stopped' then
+            position = fraction
+         elseif fraction >= 1 then
+            viewer.stop() -- Seeking to the end finishes playback
+         else
+            sound.acSeek(fraction, SEEK_RELATIVE)
+         end
+      end
+
+      function updateButtons()
+         if viewer.state is 'playing' then play_button.disable() else play_button.enable() end
+         if viewer.state is 'playing' then pause_button.enable() else pause_button.disable() end
+         if viewer.state is 'stopped' then stop_button.disable() else stop_button.enable() end
+         redraw()
+      end
+
+      function setState(State:str!)
+         viewer.state = State
+         if (State != 'playing') and timer then
+            mSys.UpdateTimer(timer, 0)
+            timer = nil
+         elseif (State is 'playing') and not timer then
+            _, timer = mSys.SubscribeTimer(AUDIO_TICK, function()
+               viewer.tick()
+            end)
+         end
+         updateButtons()
+         viewer.updateTime()
+      end
+
+      -- OnStop is delivered asynchronously, so a notification caused by Stop can arrive after Play has started the
+      -- sound again.  It is only treated as the end of playback if the sound is meant to be playing and its channel
+      -- has ended.
+
+      sound.onStop = function(Sound)
+         processing.delayedCall(function()
+            if (viewer.state is 'playing') and (sound.active is 0) then
+               position = 0
+               pending_seek = nil
+               setState('stopped')
+               slider.setValue(0, true)
+            end
+         end)
+      end
+
+      viewer = {
+         kind  = 'audio',
+         path  = Path,
+         view  = view,
+         page  = page,
+         sound = sound,
+         state = 'stopped',
+         stats = { duration = duration },
+         widgets = array<table> { slider, play_button, pause_button, stop_button }, -- Retained for the viewer's life
+         free  = function()
+            viewer.state = 'freed'
+            if timer then mSys.UpdateTimer(timer, 0) end
+            timer = nil
+            sound.acDeactivate()
+            sound.free()
+            view.free()
+         end,
+         play = function()
+            if viewer.state is 'playing' then return end
+            if pending_seek != nil then applySeek() end
+            if viewer.state is 'paused' then
+               sound.acEnable()
+            else
+               if position > 0 then sound.acSeek(position, SEEK_RELATIVE) end
+               if sound.acActivate() != ERR_Okay then return end
+            end
+            setState('playing')
+         end,
+         pause = function()
+            if viewer.state != 'playing' then return end
+            sound.acDisable()
+            setState('paused')
+         end,
+         stop = function()
+            if viewer.state is 'stopped' then return end
+            sound.acDeactivate()
+            position = 0
+            pending_seek = nil
+            setState('stopped')
+            slider.setValue(0, true)
+         end,
+         applySeek = applySeek,
+         togglePlay = function()
+            if viewer.state is 'playing' then viewer.pause() else viewer.play() end
+         end,
+         -- Called by the timer while playing.  A pending seek is applied once the slider has settled, and until then
+         -- the slider is left where the user put it.
+         tick = function()
+            if viewer.state != 'playing' then return end
+            if pending_seek != nil then
+               if (mSys.PreciseTime() - seek_time) < SEEK_SETTLE * 1000000 then return end
+               applySeek()
+            end
+            slider.setValue(currentFraction(), true)
+            viewer.updateTime()
+         end,
+         updateTime = function()
+            elapsed_text.string = vpi.formatDuration(currentFraction() * duration)
+            redraw()
+         end
+      }
+
+      updateButtons()
+      viewer.updateTime()
+      return viewer
+   except
+      if timer then mSys.UpdateTimer(timer, 0) end
+      view?.free()
+      sound?.free()
+      raise
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+CONSTRUCTORS <const> = {
+   image    = newImageViewer,
+   svg      = newSVGViewer,
+   document = newDocumentViewer,
+   text     = newTextViewer,
+   audio    = newAudioViewer
+}
+
+@Doc(text=[[
+@desc Create a viewer of the given Kind for Path inside Target.  Options may contain `animate` (start SVG
+animation), `frameRate`, `loop` (repeat SVG animation, true by default), `stateChanged(Viewer, Reason)` and `params`
+(SVG parameters as a name = value table), `palette` and `dpi` for the text viewer, and `keys` and `transformChanged`
+for zoomable viewers (passed to vpt.new() as `keys` and `changed`).  Raises an exception if the file cannot be
+displayed.
+]])
+vpv.create = function(Kind:str!, Target:obj!, Path:str!, Options:table):table
+   constructor = CONSTRUCTORS[Kind]
+   constructor ?! raise ERR_NoSupport, f'There is no viewer for "{Kind}".'
+   return constructor(Target, Path, Options ?? { })
+end
+
+-- Resolve the default extension before asking about replacement.  The file dialog only checks the typed name.
+
+vpv.confirmSave = function(Path:str!, Surface:obj!, Save:func!)
+   local target, class_id = vpf.outputTarget(Path)
+   local _, location = mSys.AnalysePath(target)
+   if location != LOC_FILE then
+      Save(target, class_id)
+      return
+   end
+
+   gui.dialog.message({
+      title = 'Confirm Save As', type = 'warning', modal = true, popOver = Surface,
+      message = f'Overwrite the existing file "{target}"?',
+      options = array<table> {
+         { id=0, label='Cancel', icon='items/cancel' },
+         { id=1, label='Overwrite', icon='items/checkmark' }
+      },
+      feedback = function(Dialog, Response)
+         if Response?.id is 1 then Save(target, class_id) end
+      end
+   })
+end
+
+@Doc(text=[[
+@desc Record the view state of Viewer in State, for restoreState().  State holds `path`, and `transform`, `scroll`
+and the animation `time` for the viewers that have them.  The rendered and source views of a file keep separate
+entries, so recording one leaves the other in place.  A State for another file is replaced.  Returns the updated
+State, or a new table if State is nil or for another file, or State unchanged if Viewer has no path.
+]])
+vpv.saveState = function(Viewer:table, State:table):table
+   Viewer?.path ?! return State
+   if State?.path != Viewer.path then State = { path = Viewer.path } end
+   if Viewer.transform then State.transform = Viewer.transform.state() end
+   if Viewer.scrollState then State.scroll = Viewer.scrollState() end
+   if Viewer.animated and Viewer.seek then State.time = Viewer.position() end
+   return State
+end
+
+@Doc(text=[[
+@desc Apply a State from saveState() to Viewer: the zoom, rotation, flips and position for a zoomable viewer, the
+scroll position for a text viewer, and the animation time for an animated SVG viewer.  The caller checks that State is
+for the viewer's file.
+]])
+vpv.restoreState = function(Viewer:table!, State:table)
+   State ?! return
+   if State.transform and Viewer.transform then Viewer.transform.restore(State.transform) end
+   if State.scroll and Viewer.restoreScroll then Viewer.restoreScroll(State.scroll) end
+   if (State.time != nil) and (State.time > 0) and Viewer.animated and Viewer.seek then Viewer.seek(State.time) end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Create a viewer for an inline RIPL document, used for the introduction and error pages.  Parameters are set
+as document keys before the content is fed.
+]])
+vpv.inlineDocument = function(Target:obj!, Content:str!, Parameters:table):table
+   doc = Target.new('document', { })
+   if Parameters then
+      for k, v in pairs(Parameters) do
+         doc.acSetKey(k, v)
+      end
+   end
+   doc.acDataFeed(nil, DATA_XML, Content)
+
+   return {
+      kind  = 'page',
+      view  = doc.view,
+      page  = doc.page,
+      doc   = doc,
+      stats = { },
+      free  = function()
+         doc.free()
+      end
+   }
+end

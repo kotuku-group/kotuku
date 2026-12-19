@@ -1,10 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Encaustic cloister</title>
   <desc>A dove grey cement tile framed by four white diagonal bands around a central diamond.  The bands fold at
     the tile edges into a zigzag lattice, and steel blue diamonds sit where neighbouring tiles meet.  Parameters:
     bkgd, fore and line colour the grey ground, blue diamonds and white bands.</desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Tile colours">
+        <xvg:param name="bkgd" type="colour" default="#b6b4b5" label="Ground" alpha="false"/>
+        <xvg:param name="fore" type="colour" default="#365977" label="Diamonds"/>
+        <xvg:param name="line" type="colour" default="#fbfbfb" label="Bands"/>
+      </xvg:group>
+    </xvg:params>
     <pattern id="pidEncausticCloister" patternUnits="userSpaceOnUse" width="72" height="72"
       viewBox="0 0 100 100">
       <rect width="100" height="100" fill="param(bkgd) #b6b4b5"/>

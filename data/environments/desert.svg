@@ -5,25 +5,40 @@
   width="1024" height="512" viewBox="0 0 1024 512">
 
   <title>Desert Dunes</title>
-  <desc>
-Desert sand dunes for LightingFX environment reflections.
+  <desc>Desert sand dunes for LightingFX environment reflections.</desc>
 
-Supported parameters:
+  <xvg:params>
+    <!-- Optional grading inputs keep the grade filter off until an override is supplied. -->
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
 
-hdr           Emit linear HDR light (1), or render in SDR (0)
-tint          Overall colour cast (#ffffff)
-brightness    Exposure multiplier (1)
-saturation    Saturation multiplier (1)
-skyTop        Zenith colour (#001339)
-skyHorizon    Dust haze (#e2c49e)
-sunGlow       Opacity of the sun and its halo, 0..1 (1)
-ripples       Strength of the wind ripples, 0..1 (0.86)
-variation     Seed for the sand texture and scattered stones (29)
-  </desc>
+    <xvg:group label="Colour grading">
+      <xvg:param name="tint" type="colour" alpha="false" label="Tint"
+        desc="Overall colour cast. The neutral value is #ffffff."/>
+      <xvg:param name="brightness" type="number" min="0" max="2" step="0.01" label="Brightness"
+        desc="Exposure multiplier. The neutral value is 1."/>
+      <xvg:param name="saturation" type="number" min="0" max="2" step="0.01" default="1" label="Saturation"
+        desc="Saturation multiplier. The neutral value is 1."/>
+    </xvg:group>
 
-  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
-  <xvg:let name="seed" expr="round(xvg:num('variation', 29))"/>
-  <xvg:let name="relief" expr="xvg:clamp(xvg:num('ripples', 0.86), 0, 1)"/>
+    <xvg:group label="Sky and sunlight">
+      <xvg:param name="skyHue" type="colour" default="#001339" alpha="false" label="Sky colour"
+        desc="Sets the zenith hue and shifts the entire sky gradient by the same amount."/>
+      <xvg:param name="sunGlow" type="number" default="1" min="0" step="0.01" max="1" label="Sun glow"
+        desc="Opacity of the sun and its halo, 0..1."/>
+    </xvg:group>
+
+    <xvg:group label="Scene">
+      <xvg:param name="variation" type="int" default="29" step="1" label="Variation seed"
+        desc="Seed for the sand texture and scattered stones."/>
+      <xvg:param name="ripples" type="number" default="0.47" min="0" max="1" step="0.01" clamp="true"
+        label="Sand ripples"
+        desc="Strength of the wind ripples, 0..1."/>
+    </xvg:group>
+  </xvg:params>
+
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <defs>
@@ -41,25 +56,33 @@ variation     Seed for the sand texture and scattered stones (29)
       <stop offset=".54" stop-color="#fffaca" stop-opacity=".15"/>
       <stop offset="1" stop-color="#fffaca" stop-opacity="0"/>
     </radialGradient>
+
     <filter id="sun_hdr" xvg:precision="hdr">
       <xvg:feMath in="SourceGraphic" operator="multiply" valueB="20" outputMode="image"/>
     </filter>
+
     <linearGradient id="sky" x2="0" y2="1" color-interpolation="oklab">
-      <stop offset="0" stop-color="param(skyTop) #001339"/>
-      <stop offset=".55" stop-color="#002762"/>
-      <stop offset=".72" stop-color="#003f75"/>
-      <stop offset=".79" stop-color="#005881"/>
-      <stop offset=".845" stop-color="#196d90"/>
-      <stop offset=".93" stop-color="#74a0b0"/>
-      <stop offset="1" stop-color="param(skyHorizon) #e2c49e"/>
+      <stop offset="0" stop-color="#001339"/>
+      <stop offset=".3" stop-color="#003f75"/>
+      <stop offset=".8" stop-color="#74a0b0"/>
+      <stop offset="1" stop-color="#a8cae7"/>
     </linearGradient>
-    <radialGradient id="dust">
-      <stop offset="0" stop-color="#ffbd5e" stop-opacity=".94"/>
-      <stop offset=".21" stop-color="#ffd385" stop-opacity=".74"/>
-      <stop offset=".49" stop-color="#ffd9a1" stop-opacity=".36"/>
-      <stop offset=".73" stop-color="#fff1c7" stop-opacity=".14"/>
+
+    <!-- Rotate the whole gradient by the difference from the original zenith hue (220 degrees). -->
+    <filter id="sky_hue" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feFlood flood-color="param(skyHue) #001339" result="sky_colour"/>
+      <xvg:feChannel in="sky_colour" colourModel="hsl" channel="hue" result="target_hue"/>
+      <xvg:feMath in="target_hue" operator="subtract" valueB="220" result="hue_shift"/>
+      <xvg:feChannel in="SourceGraphic" colourModel="hsl" channel="hue" result="original_hue"/>
+      <xvg:feMath in="original_hue" in2="hue_shift" operator="add" result="shifted_hue"/>
+      <xvg:feChannel in="SourceGraphic" operation="replace" colourModel="hsl" channel="hue" first="shifted_hue"/>
+    </filter>
+
+    <radialGradient id="dust" easing="inOut">
+      <stop offset="0" stop-color="#ffbd5e" stop-opacity=".44"/>
       <stop offset="1" stop-color="#fff5ce" stop-opacity="0"/>
     </radialGradient>
+
     <radialGradient id="sun">
       <stop offset="0" stop-color="#ffffff"/>
       <stop offset=".072" stop-color="#fffef2"/>
@@ -151,10 +174,13 @@ variation     Seed for the sand texture and scattered stones (29)
       <xvg:feMath in="north" operator="divide" in2="depth" result="z"/>
 
       <!-- Wind across the frame.  Long bends modulate the spacing, finer eddies scallop the edges. -->
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".009765625 .01953125" period="10 5"
-        numOctaves="5" seed="{$seed}" persistence=".53" outputMode="height" result="eddies"/>
+        numOctaves="5" seed="{$variation}" persistence=".53" outputMode="height" result="eddies"/>
+
       <xvg:feLookup in="eddies" xMap="x" yMap="z" scaleX=".16" scaleY=".64" offsetX=".4" offsetY=".5"
         edgeMode="repeat" result="warp"/>
+
       <xvg:feMath in="warp" operator="multiply" valueB="12" result="jitter"/>
       <xvg:feMath in="x" operator="multiply" valueB="56" result="crosswind"/>
       <xvg:feMath in="z" operator="multiply" valueB="-18" result="drift"/>
@@ -168,6 +194,7 @@ variation     Seed for the sand texture and scattered stones (29)
       <xvg:feMath in="bent" in2="bend" operator="add" result="phase"/>
       <xvg:feMath in="phase" operator="multiply" valueB=".15915494" result="cycles"/>
       <xvg:feMath in="cycles" operator="fract" result="ramp"/>
+
       <xvg:feGradientMap in="ramp" result="ridges">
         <stop offset="0" stop-color="#ffc876" stop-opacity=".04"/>
         <stop offset=".2" stop-color="#ffdd98" stop-opacity=".15"/>
@@ -179,11 +206,12 @@ variation     Seed for the sand texture and scattered stones (29)
         <stop offset=".91" stop-color="#da751e" stop-opacity="0"/>
         <stop offset="1" stop-color="#ffc876" stop-opacity=".04"/>
       </xvg:feGradientMap>
+
       <feGaussianBlur in="ridges" stdDeviation=".9" edgeMode="wrap" result="soft_ridges"/>
       <xvg:feMath in="v" operator="smoothstep" valueB=".071" valueC=".385" result="detail"/>
       <xvg:feMath in="v" operator="smoothstep" valueB=".998" valueC=".967" result="pole"/>
       <xvg:feMath in="detail" in2="pole" operator="multiply" result="visibility"/>
-      <feComposite in="soft_ridges" in2="SourceGraphic" operator="atop" xvg:amount="{$relief}"
+      <feComposite in="soft_ridges" in2="SourceGraphic" operator="atop" xvg:amount="{$ripples}"
         xvg:amountMask="visibility"/>
     </filter>
 
@@ -191,9 +219,9 @@ variation     Seed for the sand texture and scattered stones (29)
     <filter id="grains" filterUnits="userSpaceOnUse" x="0" y="168" width="1024" height="344"
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".416015625 .52" period="426 0" numOctaves="3"
-        seed="{$seed + 1}" outputMode="height" result="grit"/>
+        seed="{$variation + 1}" outputMode="height" result="grit"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".041015625 .116" period="42 0" numOctaves="4"
-        seed="{$seed + 2}" outputMode="height" result="patches"/>
+        seed="{$variation + 2}" outputMode="height" result="patches"/>
       <xvg:feMath in="grit" in2="patches" operator="lerp" valueC=".27" result="texture"/>
       <xvg:feGradientMap in="texture" result="specks">
         <stop offset=".08" stop-color="#1d1420"/>
@@ -275,10 +303,10 @@ variation     Seed for the sand texture and scattered stones (29)
         S521 283 559 283C640 283 704 266 773 266C857 266 956 274 1024 274V345H0Z" fill="url(#basin)"/>
       <path d="M216 286C291 288 347 269 386 269C431 269 450 290 505 297V310H216Z" fill="url(#ochre)"/>
       <path d="M216 286C291 288 347 269 386 269C364 272 360 289 324 300H216Z" fill="url(#lee)"/>
-      <xvg:query expr="local:stones(337, 273, 79, 13, 28, $seed)"/>
-      <xvg:query expr="local:stones(560, 281, 116, 10, 62, $seed)"/>
-      <xvg:query expr="local:stones(755, 274, 91, 12, 35, $seed)"/>
-      <xvg:query expr="local:stones(216, 277, 62, 12, 24, $seed)"/>
+      <xvg:query expr="local:stones(337, 273, 79, 13, 28, $variation)"/>
+      <xvg:query expr="local:stones(560, 281, 116, 10, 62, $variation)"/>
+      <xvg:query expr="local:stones(755, 274, 91, 12, 35, $variation)"/>
+      <xvg:query expr="local:stones(216, 277, 62, 12, 24, $variation)"/>
     </g>
 
     <!-- Draw the rear dune at both ends of the panorama. -->
@@ -286,11 +314,13 @@ variation     Seed for the sand texture and scattered stones (29)
       <path d="M-173 300C-121 291 -54 236 -17 236C16 236 42 265 146 269V310H-173Z" fill="url(#ochre)"/>
       <path d="M-17 236C16 236 42 265 146 269V310H-52C23 274 -53 264 -17 236Z" fill="url(#lee)"/>
     </g>
+
     <linearGradient id="rear_crest" gradientUnits="userSpaceOnUse" x2="0" y1="250" y2="301">
       <stop offset="0" stop-color="#ffd27d"/>
       <stop offset=".53" stop-color="#ffa53d"/>
       <stop offset="1" stop-color="#a54721"/>
     </linearGradient>
+
     <g id="near_dunes">
       <path d="M347 300C399 295 424 261 456 261C487 261 505 280 564 282C594 283 628 294 674 306V316H347Z"
         fill="url(#shadow)"/>
@@ -303,19 +333,24 @@ variation     Seed for the sand texture and scattered stones (29)
       <path d="M640 309C702 306 741 264 804 264C858 264 878 291 964 297V313H640Z" fill="url(#ochre)"/>
       <path d="M804 264C858 264 878 291 964 297V313H864C856 288 817 284 804 264Z" fill="url(#shadow)"/>
       <path d="M835 308C892 295 927 273 961 273S1000 279 1024 279V311H835Z" fill="url(#rear_crest)"/>
-      <xvg:query expr="local:stones(301, 281, 107, 13, 18, $seed)"/>
-      <xvg:query expr="local:stones(618, 285, 80, 10, 16, $seed)"/>
+      <xvg:query expr="local:stones(301, 281, 107, 13, 18, $variation)"/>
+      <xvg:query expr="local:stones(618, 285, 80, 10, 16, $variation)"/>
     </g>
   </defs>
 
   <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
-    <rect width="1024" height="264" fill="url(#sky)"/>
-    <g opacity="param(sunGlow) 1">
-      <ellipse cx="754" cy="237" rx="238" ry="173" fill="url(#dust)"/>
+    <rect width="1024" height="264" fill="url(#sky)"
+      filter="{if ($skyHue != '#001339') then 'url(#sky_hue)' else ()}"/>
+
+    <g opacity="param(sunGlow)">
+      <ellipse id="sun_halo" cx="754" cy="237" rx="568" ry="223" fill="url(#dust)"/>
+      <use href="#sun_halo" x="-1024"/>
       <circle cx="754" cy="219" r="63" fill="url(#sun)"/>
     </g>
+
     <ellipse xvg:if="$hdr" cx="754" cy="219" rx="13" ry="12" fill="url(#sun_core)"
-      opacity="param(sunGlow) 1" filter="url(#sun_hdr)"/>
+      opacity="param(sunGlow)" filter="url(#sun_hdr)"/>
+
     <g filter="url(#grains)">
       <use href="#distance"/>
       <use href="#west"/>

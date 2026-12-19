@@ -3,18 +3,18 @@
 A file viewer for recognised documents like SVG and RIPL
 --]]
 
-   import 'gui', 'gui/window', 'gui/divider', 'gui/fileview', 'gui/listview', 'gui/scrollbar', 'gui/filedialog'
+   import 'gui', 'gui/window', 'gui/divider', 'gui/fileview', 'gui/listview', 'gui/scrollbar', 'gui/filedialog',
+      'gui/dialog', 'gui/toolbar', 'gui/menu'
    import 'options'
+   import './vuepoint/formats', './vuepoint/export', './vuepoint/viewers', './vuepoint/browse',
+      './vuepoint/settings', './vuepoint/background', './vuepoint/info', './vuepoint/statusbar',
+      './vuepoint/reload', './vuepoint/params', './vuepoint/animation'
 
-   include 'svg', 'image'
-
-   @if(exists='modules:scintilla')
-   include 'scintilla'
-   @end
-
-CLASSID_IMAGE <const> = 'Image'.hash()
+   include 'svg', 'image', 'display'
 
 glBody = [[<body fill="rgb(68 68 90)" font-fill="white" font-face="Noto Sans" font-size="12pt" margins="2em"/>]]
+
+-- The introduction page.  [FORMATS] is replaced with the formats found at run time.
 
 glIntroduction = [[
 <template name="th">
@@ -33,19 +33,102 @@ glIntroduction = [[
 
 <p>Vuepoint is a simple file browser that supports the following file types:</p>
 
-<p indent="1em">SVG, RIPL, JPEG, PNG, plain text and source code</p>
+<p indent="1em">[FORMATS]</p>
+
+<p>Use Save As to save the current image or SVG document in any of the image formats listed above.  The format is
+chosen from the file extension, and PNG is used if there is none.  SVG documents are saved at their own size.</p>
+
+<h2>Zoom and Rotate</h2>
+
+<p>Images and SVG documents open at a size that fits the window.  Small images are shown at their actual size.  The
+toolbar and these keys change the view:</p>
+
+<p indent="1em"><table collapsed="true" cell-padding="0.2em" columns="30%,70%" width="90%">
+<row><th>Key</th><th>Action</th></row>
+<row><cell><p>Ctrl + = and Ctrl + -</p></cell><cell><p>Zoom in and out.</p></cell></row>
+<row><cell><p>Ctrl + 0</p></cell><cell><p>Actual size.</p></cell></row>
+<row><cell><p>Ctrl + 9</p></cell><cell><p>Fit to the window.</p></cell></row>
+<row><cell><p>[ and ]</p></cell><cell><p>Rotate left and right.</p></cell></row>
+<row><cell><p>Ctrl + wheel</p></cell><cell><p>Zoom around the pointer.</p></cell></row>
+<row><cell><p>Middle button, or Space + left button</p></cell><cell><p>Drag to move the view.</p></cell></row>
+</table></p>
+
+<p>Rotating and flipping change the view only.  Save As writes the original image.</p>
+
+<h2>Browsing</h2>
+
+<p indent="1em"><table collapsed="true" cell-padding="0.2em" columns="30%,70%" width="90%">
+<row><th>Key</th><th>Action</th></row>
+<row><cell><p>Page Down or Right</p></cell><cell><p>Show the next file in the folder.</p></cell></row>
+<row><cell><p>Page Up or Left</p></cell><cell><p>Show the previous file in the folder.</p></cell></row>
+<row><cell><p>F11</p></cell><cell><p>Full screen view.  Press F11 or Escape to leave it.</p></cell></row>
+</table></p>
+
+<p>The browsing keys work when the viewer has the focus; click the viewer first if the file list has it.  Files
+can also be opened by dropping them on the viewer.  The Background button chooses what is shown behind transparent
+images, and Recent Files reopens a file.  The window size, folder, background and recent files are restored when
+Vuepoint is next started.</p>
+
+<h2>Audio</h2>
+
+<p>Audio files are played with the Play, Pause and Stop buttons shown in the viewer.  Playback starts when Play is
+pressed, and stops when another file is shown.  The slider shows the playback position; drag or click it to move to
+another part of the file.</p>
+
+<h2>Information and Copying</h2>
+
+<p>The status bar at the bottom of the window shows the size, file size and format of the open file, and the zoom
+level.  Info lists further details, such as the bit depth of an image or the view box, parameters and animation of
+an SVG document.</p>
+
+<p>Copy, or Ctrl + C, places the image on the clipboard.  SVG documents are copied at their own size, and RIPL
+documents as they are shown.  In a text file, Copy places the selected text on the clipboard.</p>
+
+<h2>SVG Development</h2>
+
+<p>Live Reload shows the file again whenever it is saved, keeping the zoom and scroll position, so that an SVG
+document can be edited alongside Vuepoint.  A deleted file is shown again if it reappears.  The setting is
+remembered.</p>
+
+<p>Source, or F4, switches SVG and RIPL files between the rendered view and their source text.  Each view keeps its
+position when you switch back, and the source view stays on while you browse to other SVG and RIPL files.  It is also
+available when a file fails to load, to help find the error.</p>
+
+<p>Animated SVG documents show a bar under the viewer with Play, Pause, Stop and Repeat buttons, the playback
+position and the time.  Drag or click the slider to move to another point in the animation, which pauses it.  Pause
+keeps the position, and Stop returns to the first frame.  Animations start again from the beginning when they reach
+the end, which is shown by the highlighted Repeat button; press it to stop at the end instead.  The slider is
+unavailable for documents that have no fixed end, such as those that repeat indefinitely.  Frame Rate on the toolbar
+sets how often the animation is drawn.  Reloading a document keeps its position.</p>
+
+<p>SVG parameters appear under the file browser, or beside the viewer when the browser is hidden.  Drag the divider
+to resize the panel.  Use sliders, switches and lists, click a colour swatch, or type a value and press Enter.
+Hover over a label for its description.  The undo button beside an edited value restores its default.  Reset clears
+all edits.  Copy URL copies the file name with the current settings, e.g. <i>button.svg?colour=red</i>.
+Save As and Copy include the parameters.</p>
+
+<p>Surface textures can render maps besides the final image, such as the diffuse colour, bump and normal maps.  When a
+document offers more than one, Output on the toolbar lists them; choose one to show it.  Reloading the document keeps
+the choice, and each newly opened file starts with its final image.  Save As and Copy use the output shown.  The status bar names any output
+other than the final image.</p>
 
 <h2>Command Line</h2>
 
 <p>The following command-line parameters are supported:</p>
 
-<p indent="1em"><table collapsed="true" cell-padding="0.2em" columns="12%,88%" width="90%">
+<p indent="1em"><table collapsed="true" cell-padding="0.2em" columns="18%,82%" width="90%">
 <row><th>Parameter</th><th>Description</th></row>
-<row><cell><p>file</p></cell><cell>A source file to load and display in the application.</cell></row>
-<row><cell><p>width</p></cell><cell>Width of the application window</cell></row>
-<row><cell><p>height</p></cell><cell>Height of the application window.</cell></row>
-<row><cell><p>path</p></cell><cell>Path to use in the file selector.</cell></row>
-<row><cell><p>no-browser</p></cell><cell>Hide the file browser.</cell></row>
+<row><cell><p>file</p></cell><cell><p>A source file to load and display in the application.</p></cell></row>
+<row><cell><p>path</p></cell><cell><p>Path to use in the file selector.  The default is the folder of the
+<i>file</i>, or the last folder used.</p></cell></row>
+<row><cell><p>width</p></cell><cell><p>Width of the application window.  The default is the last width
+used.</p></cell></row>
+<row><cell><p>height</p></cell><cell><p>Height of the application window.  The default is the last height
+used.</p></cell></row>
+<row><cell><p>no-browser</p></cell><cell><p>Hide the file browser.</p></cell></row>
+<row><cell><p>no-animate</p></cell><cell><p>Do not start SVG animations automatically.</p></cell></row>
+<row><cell><p>output</p></cell><cell><p>Render the <i>file</i> to this image file and exit without opening a window.
+The format is chosen from the extension, and PNG is used if there is none.</p></cell></row>
 </table></p>
 
 </page>
@@ -53,16 +136,21 @@ glIntroduction = [[
 
    glParser = options({
       name        = 'Vuepoint',
-      description = 'A file viewer for recognised documents like SVG, RIPL, JPEG, and PNG.',
+      description = 'A file viewer for SVG and RIPL documents, images, audio and text files.',
       autoHelp    = false,
       args        = array<table> {
          { name = 'file', type = 'file', comment = 'A source file to load and display in the application.' },
-         { name = 'path', type = 'path', default = ':', comment = 'Path to use in the file selector.' },
-         { name = 'width', type = 'int', default = 1024, comment = 'Width of the application window.' },
-         { name = 'height', type = 'int', default = 800, comment = 'Height of the application window.' },
+         { name = 'path', type = 'path',
+           comment = 'Path to use in the file selector.  Defaults to the folder of the file, or the last folder ' ..
+              'used.' },
+         { name = 'width', type = 'int',
+           comment = 'Width of the application window.  Defaults to the last width used.' },
+         { name = 'height', type = 'int',
+           comment = 'Height of the application window.  Defaults to the last height used.' },
          { name = 'browser', kind = 'flag', default = true, comment = 'Show or hide the file browser panel.' },
          { name = 'animate', kind = 'flag', default = true, comment = 'Enables automated animation.' },
-         { name = 'output', type = 'file', comment = 'Save the input file to this output file, using PNG format (extension automatically applied).' },
+         { name = 'output', type = 'file',
+           comment = 'Render the input file to this image file and exit.  The format follows the extension (PNG if none).' },
          { name = 'help', kind = 'flag', hidden = true,
             exec = function(Parser:table!)
                print(Parser.getHelp())
@@ -75,72 +163,85 @@ glIntroduction = [[
    glArgs = glParser.process()
    if glArgs is nil then return end
 
-   local glWindow, glFileView, glTerminateView, glScrollbar, glViewArea:obj, glStats, glAppBar, glSaveRoutine
+   if glArgs.output?? then -- Output mode renders the file to an image and exits
+      glArgs.file ?! raise ERR_Args, 'No input file specified for output mode.'
+      out_path, out_width, out_height = vpe.convert(glArgs.file, glArgs.output)
+      print(f'Saved {out_width} x {out_height} image to {out_path}')
+      return
+   end
 
-   glOpenFilter = array<table> {
-      { name='SVG Images', ext='.svg' },
-      { name='RIPL Documents', ext=array<str> { 'ripl', 'rpl' } }
+   DEFAULT_FRAME_RATE <const> = 60
+
+   local glWindow, glFileView, glScrollbar, glViewArea:obj, glAppBar
+   local glViewport:obj    -- The window's client viewport
+   local glViewManager:obj -- Holds the toolbar and the view area, to the right of the file view
+   local glViewer:table -- The active viewer, see apps/vuepoint/viewers.tiri
+   local glKeys = { ctrl = false, space = false } -- Keys held down, for pointer input that has no qualifiers
+   local glKeyObserver:any, glZoomKeys:any, glRotateKeys:any, glWindowKeys:any -- Kept for the window's lifetime
+   local glSeparator:obj      -- The line under the toolbar
+   local glBackground:table   -- See apps/vuepoint/background.tiri
+   local glFullscreen:table   -- The layout to restore when leaving full screen, or nil
+   local glMenu:table         -- The open toolbar menu, kept until the next one opens
+   local glNotice:table       -- The message shown on entering full screen: { viewport, timer }
+   local glCurrentPath:str    -- The file most recently requested for display, even if it failed to load
+   local glStatusBar:table    -- See apps/vuepoint/statusbar.tiri
+   local glInfoDialog:table   -- The open Info dialog, kept until it closes
+   local glCopyKeys:any       -- Ctrl+C, kept for the window's lifetime
+   local glWatch:table        -- The live reload watch on glCurrentPath, see apps/vuepoint/reload.tiri
+   local glViewState:table    -- { path, transform } of the file shown last, restored when that file is reloaded
+   local glParams = { path = nil, values = { } } -- SVG parameter values set by the user for the file at path
+   local glParamPanel:table   -- See apps/vuepoint/params.tiri; nil while the panel is not shown
+   local glBottomOffset = 0   -- Space below the file view and the viewer, for the status bar and margin
+   local glShowParams = true  -- False after the user hides the parameter panel
+   local glRebuild:table      -- Debounced reload of the SVG after a parameter changes
+   local glFrameRate = DEFAULT_FRAME_RATE
+   local glPlaying = glArgs.animate is true -- SVG animations play when opened; the animation bar changes this
+   local glShowSource = false -- SVG and RIPL files are shown as source text; Source and F4 change this
+   local glRepeat = true      -- SVG animations return to the start at the end; the bar's Repeat button changes this
+   local glOutputMode = SVGM_FINAL -- The SVG output chosen with Output, kept while the same file is reloaded
+   local glAnimBar:table      -- See apps/vuepoint/animation.tiri; nil unless an animated SVG is shown
+
+   -- Defined below, and called by setViewer() and displayFile() first.
+
+   local updateViewerTools:func, updateWatch:func
+
+   glSettings = vpcfg.load()
+
+   ITEM_SAVE_AS      <const> = 2
+   ITEM_FIT          <const> = 3
+   ITEM_ACTUAL_SIZE  <const> = 4
+   ITEM_ZOOM_IN      <const> = 5
+   ITEM_ZOOM_OUT     <const> = 6
+   ITEM_ROTATE_LEFT  <const> = 7
+   ITEM_ROTATE_RIGHT <const> = 8
+   ITEM_FLIP_H       <const> = 9
+   ITEM_FLIP_V       <const> = 10
+   ITEM_BACKGROUND   <const> = 11
+   ITEM_FULLSCREEN   <const> = 12
+   ITEM_RECENT       <const> = 13
+   ITEM_COPY         <const> = 14
+   ITEM_INFO         <const> = 15
+   ITEM_LIVE_RELOAD  <const> = 16
+   ITEM_FRAME_RATE   <const> = 19
+   ITEM_PARAMS       <const> = 20
+   ITEM_SOURCE       <const> = 21
+   ITEM_OUTPUT       <const> = 22
+
+   BACKGROUND_LABELS <const> = {
+      checkerboard = 'Checkerboard', theme = 'Theme Background', black = 'Black', white = 'White'
    }
 
-   glSaveFilter = array<table> { }
+   FRAME_RATES <const> = array<int> { 20, 30, 60, 120 } -- The SVG class accepts 20 to 1000
 
-   -- Text files are displayed with Scintilla, which chooses a syntax highlighter from the file extension.  Files with
-   -- an extension that it does not recognise are shown as plain text.  SVG and RIPL files are excluded because they
-   -- are rendered.
+   PARAM_REBUILD_DELAY <const> = 0.25 -- Gather text edits before rebuilding the document
 
-   glTextExtensions = array<str> { }
-
-   @if(exists='modules:scintilla')
-   glTextExtensions = array<str> {
-      'txt', 'text', 'log', 'md', 'markdown', 'csv', 'ini', 'cfg', 'prop', 'yaml', 'yml', 'toml',
-      'tiri', 'tdl', 'lua', 'c', 'cc', 'cpp', 'cxx', 'h', 'hh', 'hpp', 'hxx', 'py', 'rb', 'pl', 'php', 'sql',
-      'sh', 'bash', 'bat', 'asm', 'pas', 'vb', 'diff', 'cmake',
-      'xml', 'json', 'jsonld', 'html', 'htm', 'xhtml', 'css'
+   TRANSFORM_ITEMS <const> = array<int> {
+      ITEM_FIT, ITEM_ACTUAL_SIZE, ITEM_ZOOM_IN, ITEM_ZOOM_OUT, ITEM_ROTATE_LEFT, ITEM_ROTATE_RIGHT, ITEM_FLIP_H,
+      ITEM_FLIP_V
    }
-   glOpenFilter.push({ name='Text Files', ext=glTextExtensions })
-   @end
 
    glScript = obj.find('self')
    mSys.SetVolume('vuepoint', glScript.workingPath, 'misc/gallery', 'Vuepoint', nil, VOLUME_HIDDEN)
-
-   picmeta = mSys.FindClass(CLASSID_IMAGE)
-   file_ext = picmeta.fileExtension
-   if file_ext then
-      local save_ext:str
-      if file_ext.find('|') then
-         file_ext = file_ext.split('|')
-         save_ext = file_ext[0]
-      else
-         save_ext = file_ext
-      end
-      desc = picmeta.fileDescription
-      if not desc then desc = picmeta.name .. ' Image' end
-      glOpenFilter.push({ name=desc, ext=file_ext })
-      glSaveFilter.push({ name=desc, ext=save_ext })
-   end
-
-   pic_classes = picmeta.subClasses
-   if pic_classes then
-      err, class_list = mSys.ClassDatabase()
-      for c in values(class_list) do
-         if c.parentID is CLASSID_IMAGE then
-            if c.name is 'RSVG' then continue end
-            file_ext = c.extension
-            if file_ext then
-               local save_ext:str
-               if file_ext.find('|') then
-                  file_ext = file_ext.split('|')
-                  save_ext = file_ext[0]
-               else
-                  save_ext = file_ext
-               end
-               glOpenFilter.push({ name=c.description ?? c.name .. ' Image', ext=file_ext, icon=c.icon })
-            else
-               print('No file extension for class ' .. c.name)
-            end
-         end
-      end
-   end
 
 ----------------------------------------------------------------------------------------------------------------------
 
@@ -158,316 +259,973 @@ function configureScrollbar(View:obj!, Page:obj!)
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- The animation bar sits below the view area for animated SVG documents, and the view area is shortened to make room
+-- for it.  It spans the view area's width, which the parameter panel reduces when there is no file view.
 
-function displayInlineDoc(Content:str!, Parameters:table!)
-   msg('displayInlineDoc()')
+function freeAnimationBar()
+   glAnimBar ?! return
+   glAnimBar.free()
+   glAnimBar = nil
+   glViewArea.yOffset = 0
+end
 
-   doc = glViewArea.new('document', { })
-   if Parameters then
-      for k, v in pairs(Parameters) do
-         doc.acSetKey(k, v)
+function updateAnimationBar()
+   freeAnimationBar()
+   if not (glViewer?.animated and glViewer.seek) then return end
+
+   glAnimBar = vpa.new(glViewManager, glViewer, {
+      theme   = glWindow.theme,
+      xOffset = glViewArea.xOffset,
+      repeatChanged = function(Loop:bool)
+         glRepeat = Loop
       end
-   end
-   doc.acDataFeed(nil, DATA_XML, Content)
-   configureScrollbar(doc.view, doc.page)
-   glTerminateView = function()
-      doc.free()
-   end
+   })
+   glViewArea.yOffset = glAnimBar.height
+end
+
+function syncAnimationBar()
+   if glAnimBar then glAnimBar.viewport.xOffset = glViewArea.xOffset end
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- Replace the active viewer.  Constructor is called to create the new one.
+
+function setViewer(Constructor:func!)
+   freeAnimationBar() -- The bar refers to the old viewer
+   glViewer?.free()
+   glViewer = Constructor()
+   updateAnimationBar()
+
+   if glViewer.view and glViewer.page then
+      configureScrollbar(glViewer.view, glViewer.page)
+   end
+
+   if glAppBar then
+      if glViewer.save then
+         glAppBar.enableItem(ITEM_SAVE_AS)
+      else
+         glAppBar.disableItem(ITEM_SAVE_AS)
+      end
+
+      if glViewer.image or (glViewer.kind is 'text') then
+         glAppBar.enableItem(ITEM_COPY)
+      else
+         glAppBar.disableItem(ITEM_COPY)
+      end
+
+      if glViewer.path then glAppBar.enableItem(ITEM_INFO) else glAppBar.disableItem(ITEM_INFO) end
+
+      for id in values(TRANSFORM_ITEMS) do
+         if glViewer.transform then glAppBar.enableItem(id) else glAppBar.disableItem(id) end
+      end
+   end
+
+   updateViewerTools()
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function displayInlineDoc(Content:str!, Parameters:table)
+   setViewer(function():table
+      return vpv.inlineDocument(glViewArea, Content, Parameters)
+   end)
+end
 
 function displayError(Message:str!)
-   page = glBody .. [[<page name="Index">]] .. Message .. [[</page>]]
-   displayInlineDoc(page, { })
+   displayInlineDoc(glBody .. [[<page name="Index">]] .. Message .. [[</page>]])
+end
+
+function displayIntroduction()
+   formats = vpf.formatNames().concat(', ')
+   displayInlineDoc(glBody .. glIntroduction.replace('[FORMATS]', formats.escXML()))
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Update the window title with the file name, the viewer's statistics and the zoom level, and the status bar with the
+-- viewer's summary.
+
+function updateStatus()
+   glStatusBar ?! return
+   glStatusBar.set(glViewer and vpi.status(glViewer))
+   glWindow.surface.mtScheduleRedraw()
+end
+
+function updateTitle(Path:str)
+   local title = 'Vuepoint'
+   if Path then
+      title = [_*]io.splitPath(Path)
+      if glViewer.stats.width and glViewer.stats.height then
+         title ..= f' [ {glViewer.stats.width} x {glViewer.stats.height} ]'
+      elseif glViewer.stats.lines then
+         title ..= f' [ {glViewer.stats.lines} lines ]'
+      elseif glViewer.stats.duration then
+         title ..= f' [ {vpi.formatDuration(glViewer.stats.duration)} ]'
+      end
+
+      if glViewer.transform then
+         title ..= ' ' .. vpi.zoomText(glViewer.transform.scale)
+      end
+   end
+   glWindow.setTitle(title)
+   updateStatus()
 end
 
 ----------------------------------------------------------------------------------------------------------------------
 
-function displaySVG(Path:str!)
-   vp = glViewArea.new('VectorViewport', { x=0, y=0, xOffset=0, yOffset=0, overflow='hidden' })
-   -- The ENFORCE_TRACKING flag ensures that registered defs are deallocated with the svg object.
-   svg = vp.new('svg', { target=vp, path=Path, flags=SVF_ENFORCE_TRACKING })
+-- Settings are saved whenever the recent files or the background change, and when the window closes.  The window
+-- size and browser width are not taken while in full screen.
 
-   if svg.frameRate < 60 then svg.frameRate = 60 end
+-- Keep the panel's share of the column, as the user may have moved the divider.
 
-   if glArgs.animate then
-      svg.acActivate()
-   end
-
-   glTerminateView = function()
-      vp.free()
-   end
+function rememberParamHeight()
+   if not (glParamPanel and glFileView) then return end
+   local available = glViewport.height - glBottomOffset
+   if available <= 0 then return end
+   glSettings.paramHeight = math.clamp(glParamPanel.viewport.height * 100 / available,
+      vpcfg.MIN_PARAM_HEIGHT, vpcfg.MAX_PARAM_HEIGHT)
 end
 
-----------------------------------------------------------------------------------------------------------------------
-
-function displayDoc(Path:str!)
-   msg(f'displayDoc() {Path}')
-
-   doc = glViewArea.new('document', { path = Path .. '#Index' })
-
-   configureScrollbar(doc.view, doc.page)
-
-   glTerminateView = function()
-      doc.free()
+function saveSettings()
+   if glWindow?.surface then
+      if glFullscreen then
+         glSettings.width  = glFullscreen.width
+         glSettings.height = glFullscreen.height
+      else
+         glSettings.width  = glWindow.surface.width
+         glSettings.height = glWindow.surface.height
+      end
    end
-end
 
-----------------------------------------------------------------------------------------------------------------------
+   if glFileView then
+      local folder = glFileView.path -- nil when the file view lists the volumes
+      if folder then
+         err, resolved = mSys.ResolvePath(folder, RSF_NO_FILE_CHECK)
+         if err is ERR_Okay then folder = resolved end
+      end
+      glSettings.folder = folder
+      if not glFullscreen then glSettings.browserWidth = glFileView.view.viewport.width end
+   end
 
-function displayImage(Path:str!)
-   msg(f'displayImage() {Path}')
+   if glBackground then glSettings.background = glBackground.name end
+   rememberParamHeight()
 
    try
-      pic = glWindow.scene.new('image', { src=Path, flags='ForceAlpha32' })
-      img = glWindow.scene.new('VectorImage', { image = pic })
-      glWindow.scene.mtAddDef('Image', img)
-
-      window = glViewArea.new('VectorViewport', { x = 0, y = 0, width='100%', height='100%', overflow='hidden' })
-      page = window.new('VectorViewport', { x=0, y=0, width=pic.bitmap.width, height=pic.bitmap.height })
-      rect = page.new('VectorRectangle', {
-         x=0, y=0, width=pic.bitmap.width, height=pic.bitmap.height, fill='url(#Image)'
-      })
-
-      glTerminateView = function()
-         window.free()
-         pic.free()
-         img.free()
-      end
-
-      glSaveRoutine = function(Path:str!)
-         pic.acSaveImage(obj.new('file', { path=Path, flags=FL_NEW|FL_WRITE }))
-      end
-
-      configureScrollbar(window, page)
-
-      glStats = { width = pic.bitmap.width, height = pic.bitmap.height }
-   except
-      displayError([[<p>Failed to process selected file.</p>]])
-   end
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
--- Displays a text file in a read-only Scintilla editor.  Scintilla refuses files of 10MB or more.
-
-MAX_TEXT_SIZE <const> = 10 * 1024 * 1024
-
-function displayText(Path:str!)
-   msg(f'displayText() {Path}')
-
-   @if(exists='modules:scintilla')
-   local editor:obj
-   try
-      do
-         local file <close> = obj.new('file', { path=Path, flags=FL_READ })
-         if file.size >= MAX_TEXT_SIZE then
-            raise ERR_BufferOverflow, string.format('The file size of %.1fMB exceeds the 10MB limit.', file.size / 1048576)
-         end
-      end
-
-      -- The editor reads the palette when ThemeXML is set, so the XML object is not needed afterwards.  The palette's
-      -- handle colour is too dark for comments against a dark background, so dark palettes use fixed colours for
-      -- comments and numbers.
-
-      local p = glWindow.theme.palette
-      local comment = p.handle
-      local number  = p.contrast
-      if p.type is 'dark' then
-         comment = 'oklch(0.68 0.02 250)'
-         number  = 'oklch(0.80 0.10 300)'
-      end
-
-      local theme <close> = obj.new('XML', { statement=f'<theme><palette background="{p.bkgd}" text="{p.text}" ' ..
-         f'operator="{p.text}" keyword="{p.prime}" comment="{comment}" number="{number}" string="{p.success}" ' ..
-         f'preprocessor="{p.success}" type="{p.contrast}" error="{p.error}" margin="{comment}" ' ..
-         f'marginBackground="{p.surround}" cursor="{p.text}" selectionBackground="{p.prime}" ' ..
-         f'selectionForeground="{p.altText}"/></theme>' })
-
-      editor = glViewArea.new('Scintilla', {
-         path           = Path,
-         flags          = SCIF_DETECT_LEXER,
-         textStyle      = f'face=Source Code Pro; size={math.round(14 * gui.interface.dpi / 96)}px',
-         lineNumbers    = true,
-         foldingMarkers = true,
-         themeXML       = theme
-      })
-
-      configureScrollbar(editor.view, editor.page)
-
-      glStats = { lines = editor.lineCount }
-
-      glTerminateView = function()
-         editor.free() -- Also frees the editor's View, Page and image definition
-      end
+      vpcfg.save(glSettings)
    except e
-      editor?.free()
-      displayError(f'<p>Failed to load "{Path}" as text: {e.message}</p>')
+      msg(f'Failed to save the settings: {e.message}')
    end
-   @end
-end
-
--- Returns the lower-case extension of a file path, or an empty string if there is none.
-
-RX_FILE_EXT <const> = r'\.([A-Za-z0-9]+)$'
-
-function fileExtension(Path:str!):str
-   return RX_FILE_EXT.extract(Path)?.lower() ?? ''
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- Paths are remembered in their resolved form, so that the same file is not listed twice under different names.
 
-function displayFile(Path:str)
+function rememberFile(Path:str!)
+   err, resolved = mSys.ResolvePath(Path, RSF_NO_FILE_CHECK)
+   vpcfg.addRecent(glSettings, (err is ERR_Okay) ? resolved : Path)
+   saveSettings()
+end
+
+-- Keep the view state of the file being shown, so that it can be restored if the file is reloaded.  The rendered
+-- view's transform and the source view's scroll position are kept side by side, so that switching between the two
+-- returns to where each was.
+
+function saveViewState()
+   glViewState = vpv.saveState(glViewer, glViewState)
+end
+
+-- Display Path.  If Browse is true, the file view moves to the file's folder and selects it; this is for files that
+-- were not chosen in the file view.  Reload is true when the file shown is loaded again, after it changed or for new
+-- SVG parameters: the zoom, rotation and scroll position are kept, and the file is not added to the recent files.
+
+function displayFile(Path:str, Browse:bool, Reload:bool)
    Path ?! return
+   local file, query = vpv.svgPath(Path)
+   Path = file
 
-   msg(f'Load file {Path}')
-
-   if glTerminateView then
-      glTerminateView()
-      glTerminateView = nil
+   msg(f'{Reload and "Reload" or "Load"} file {Path}')
+   saveViewState()
+   local state = (Reload and (glViewState?.path is Path)) ? glViewState : nil
+   if (glParams.path != Path) or query then
+      glRebuild?.cancel()
+      glParams = { path = Path, values = query or { } }
+      glOutputMode = SVGM_FINAL -- Each new file starts with its final image
    end
 
-   glStats = { } -- Status bar information
-   glSaveRoutine = nil
+   glCurrentPath = Path
+   loaded = false
 
-   lpath = Path.lower()
-   if lpath.endsWith('.png') then
-      displayImage(Path)
-   elseif lpath.endsWith('.jpeg') or lpath.endsWith('.jpg') then
-      displayImage(Path)
-   elseif lpath.endsWith('.svg') then
-      displaySVG(Path)
-   elseif lpath.endsWith('.ripl') or lpath.endsWith('.rpl') then
-      displayDoc(Path)
-   elseif fileExtension(Path) in glTextExtensions then
-      displayText(Path)
-   else -- File is unsupported
-      displayError(f'<p>Unrecognised file "{Path}"</p>')
+   name = ([_*]io.splitPath(Path)).escXML()
+
+   kind = vpf.resolveViewer(Path)
+   if glShowSource and vpf.hasSource(kind) then kind = 'text' end
+   if kind is nil then
+      displayError(f'<p>Unrecognised file "{name}"</p>')
+   else
+      try
+         setViewer(function():table
+            return vpv.create(kind, glViewArea, Path, {
+               animate   = glPlaying,
+               frameRate = glFrameRate,
+               loop      = glRepeat,
+               -- Pausing at the end of a document that does not repeat leaves glPlaying alone, so that the next
+               -- document still plays.
+               stateChanged = function(Viewer:table!, Reason:str)
+                  if Reason != 'end' then glPlaying = Viewer.playing end
+               end,
+               params    = glParams.values,
+               outputMode = glOutputMode,
+               palette   = glWindow.theme.palette,
+               dpi       = gui.interface.dpi,
+               keys      = function():table
+                  return glKeys
+               end,
+               transformChanged = function(Transform:table)
+                  if glViewer?.transform is Transform then updateTitle(glViewer.path) end
+               end
+            })
+         end)
+         loaded = true
+         vpv.restoreState(glViewer, state)
+      except e
+         displayError(f'<p>Failed to load "{name}": {(e.message ?? "Unknown error").escXML()}</p>')
+      end
    end
+
+   if glFileView and not Reload then vpb.selectInFileView(glFileView, Path, Browse) end
+   if loaded and not Reload then rememberFile(Path) end
+
+   updateTitle(glViewer.kind is 'page' ? nil : Path)
+   updateWatch()
 
    glViewArea.scene.surface.mtScheduleRedraw()
 
    processing.collect()
 end
 
+-- Load the current file again, keeping its view state.
+
+function reloadFile()
+   if glCurrentPath then displayFile(glCurrentPath, false, true) end
+end
+
 ----------------------------------------------------------------------------------------------------------------------
+-- Live reload.  The watch follows glCurrentPath while live reload is on, including while an error page is shown for
+-- the file, so that a file that failed to load, or was deleted, is shown again when it is next written.
 
-glImageClasses = array<table>
+function fileChanged(Path:str!)
+   if Path != glCurrentPath then return end
 
-function discoverImageClasses()
-   err, classdb = mSys.ClassDatabase()
-   if err is ERR_Okay then
-      for cl in values(classdb) do
-         if cl.classID is CLASSID_IMAGE or cl.parentID is CLASSID_IMAGE then
-            if cl.extension then
-               msg('Found class ' .. cl.name .. ', extension ' .. cl.extension)
-               glImageClasses.push({
-                  name = cl.name,
-                  extensions = cl.extension.split('|')
-               })
-            end
-         end
-      end
+   err, loc_type = mSys.AnalysePath(Path)
+   if (err != ERR_Okay) or (loc_type != LOC_FILE) then
+      saveViewState()
+      name = ([_*]io.splitPath(Path)).escXML()
+      displayError(f'<p>"{name}" was deleted or moved.  It will be shown again if it reappears.</p>')
+      updateTitle(nil)
+      glViewArea.scene.surface.mtScheduleRedraw()
+      return
    end
+
+   reloadFile()
+end
+
+updateWatch = function()
+   local path = glSettings.liveReload and glCurrentPath or nil
+   if glWatch?.path is path then return end
+   glWatch?.free()
+   glWatch = nil
+   if path then glWatch = vpr.watch(path, fileChanged) end
+end
+
+function toggleLiveReload()
+   glSettings.liveReload = not glSettings.liveReload
+   updateWatch()
+   saveSettings()
+   updateViewerTools()
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Toolbar menus open below the toolbar item that was clicked.
+
+function popupMenu(Item:table!, Items:array<table>!, Activate:func!)
+   glMenu?.hide()
+   glMenu = gui.menu({
+      hostScene = glAppBar.viewport.scene,
+      relative  = glAppBar.viewport,
+      x         = Item.x,
+      y         = Item.y + Item.height,
+      items     = Items,
+      popup  = true,
+      events    = { activate = Activate }
+   })
+   glMenu.show()
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Animation playback is controlled from the animation bar (see apps/vuepoint/animation.tiri).  The toolbar sets the
+-- frame rate.
+
+function frameRateMenu(Bar, Item)
+   items = array<table>
+   for rate in values(FRAME_RATES) do
+      items.push({ id=tostring(rate), label=f'{rate} frames per second', checkable=true, checked=(rate is glFrameRate) })
+   end
+
+   popupMenu(Item, items, function(Config)
+      glFrameRate = tonumber(Config.id) ?? DEFAULT_FRAME_RATE
+      glViewer?.setFrameRate(glFrameRate)
+   end)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Surface textures can render their maps (diffuse, bump, normal...) in place of the final image.  The choice is kept
+-- when the file is reloaded, and returns to the final image when another file is shown.
+
+function outputCount():num
+   if glViewer?.kind != 'svg' then return 0 end
+   return #vpi.outputMaps(glViewer.maps)
+end
+
+function hasOutputChoice():bool
+   return outputCount() > 1
+end
+
+-- The Output item is enabled when there is a choice, with a sticker showing the number of outputs.  The sticker is
+-- only rebuilt when the count changes.
+
+local glOutputSticker = 0 -- The count shown on the Output item, or 0 for none
+
+function updateOutputItem()
+   local count = outputCount()
+   if count < 2 then count = 0 end
+   if count > 0 then glAppBar.enableItem(ITEM_OUTPUT) else glAppBar.disableItem(ITEM_OUTPUT) end
+   if count is glOutputSticker then return end
+
+   glOutputSticker = count
+   if count > 0 then
+      glAppBar.applySticker(ITEM_OUTPUT, count)
+   else
+      glAppBar.removeSticker(ITEM_OUTPUT)
+   end
+end
+
+function outputMenu(Bar, Item)
+   hasOutputChoice() ?! return
+
+   items = array<table>
+   for entry in values(vpi.outputMaps(glViewer.maps)) do
+      items.push({ id=tostring(entry.flag), label=entry.label, checkable=true,
+         checked=(entry.flag is glViewer.outputMode) })
+   end
+
+   popupMenu(Item, items, function(Config)
+      local mode = tonumber(Config.id)
+      if (mode is nil) or not hasOutputChoice() then return end
+      try
+         glViewer.setOutputMode(mode)
+         glOutputMode = mode
+      except e
+         msg(f'Failed to select output {Config.id}: {e.message}')
+      end
+      updateStatus()
+      glViewArea.scene.surface.mtScheduleRedraw()
+   end)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- The parameter panel is shown on the right of the viewer for SVG documents that reference parameters.  A change
+-- rebuilds the document with every value set, because the SVG class applies parameters only when it parses.
+
+function paramChanged(Name:str!, Value:str, Immediate:bool)
+   if glParams.path != glViewer?.path then return end
+   glParams.values[Name] = Value
+   if Immediate then
+      glRebuild.cancel()
+      reloadFile()
+   else
+      glRebuild.trigger()
+   end
+end
+
+function paramsReset()
+   if glParams.path != glViewer?.path then return end
+   glParams.values = { }
+   glRebuild.trigger()
+end
+
+-- The parameter panel exists only while it is shown, and is freed when it is not needed.  With the file view shown,
+-- the panel sits under it with a divider between them, taking glSettings.paramHeight percent of the column's height
+-- when it is created.  Without the file view, the panel takes the right side of the viewer's space.
+
+PARAM_MIN_HEIGHT <const> = gui.rpixel('120px') -- The smallest height of the file view and of the panel
+
+local glParamDivider:table -- Between the file view and the parameter panel, while the panel exists
+
+function createParamPanel()
+   local options = { popOver = glWindow.surface, changed = paramChanged, reset = paramsReset }
+
+   if glFileView then
+      local file_vp = glFileView.view.viewport
+      local gap <const> = gui.sizing.widget.gap
+      local available = glViewport.height - glBottomOffset
+      local height = math.round(available * glSettings.paramHeight / 100)
+      height = math.max(PARAM_MIN_HEIGHT, math.min(height, available - PARAM_MIN_HEIGHT - gap))
+
+      -- The divider sizes the file view by its height, which a defined yOffset would override.  The yOffset is
+      -- cleared by writing NaN (the undefined unit) and restored when the panel is freed.
+
+      file_vp.yOffset = 0/0
+      file_vp.height  = available - height - gap
+
+      options.{
+         target  = glViewport,
+         x       = file_vp.x,
+         width   = file_vp.width,
+         y       = file_vp.height + gap,
+         yOffset = glBottomOffset
+      }
+
+      glParamPanel = vpp.newPanel(options)
+
+      glParamDivider = gui.divider({
+         top = file_vp, bottom = glParamPanel.viewport, proportional = true,
+         minA = PARAM_MIN_HEIGHT,  minB = PARAM_MIN_HEIGHT + glBottomOffset
+      })
+   else
+      options.{ target = glViewManager, xOffset = 0, y = glViewArea.y, yOffset = 0 }
+      glParamPanel = vpp.newPanel(options)
+      glViewArea.xOffset = glParamPanel.viewport.width + gui.sizing.widget.gap
+      syncAnimationBar()
+   end
+end
+
+function freeParamPanel()
+   rememberParamHeight()
+   local panel = glParamPanel
+   glParamPanel = nil
+
+   if glParamDivider then
+      glParamDivider.free()
+      glParamDivider = nil
+   end
+
+   panel.free()
+
+   if glFileView then
+      glFileView.view.viewport.yOffset = glBottomOffset
+   else
+      glViewArea.xOffset = 0
+      syncAnimationBar()
+   end
+end
+
+function showParamPanel(Visible:bool)
+   if Visible is (glParamPanel != nil) then return end
+   if Visible then createParamPanel() else freeParamPanel() end
+   glWindow.surface.mtScheduleRedraw()
+end
+
+function updateParamPanel()
+   local names = glViewer?.paramNames
+   local has_params = (names != nil) and (#names > 0)
+   showParamPanel(has_params and glShowParams and (glFullscreen is nil))
+   if glParamPanel then
+      glParamPanel.load(glViewer.path, glViewer.paramSchema, glViewer.params)
+   end
+end
+
+function toggleParamPanel()
+   glShowParams = (glParamPanel is nil)
+   updateViewerTools()
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Source view shows SVG and RIPL files in the text viewer.  It is a session mode that applies to each such file
+-- shown, so it stays on while browsing.  It is available for an error page too, which helps to find a parse error.
+-- Switching is a reload, which keeps the rendered view's zoom and the source view's scroll position.
+
+function currentHasSource():bool
+   return vpf.hasSource(glCurrentPath and vpf.resolveViewer(glCurrentPath))
+end
+
+function toggleSource()
+   if not currentHasSource() then return end
+   glShowSource = not glShowSource
+   reloadFile()
+end
+
+-- Toolbar states for the live reload, animation and parameter items, and the parameter panel.
+
+updateViewerTools = function()
+   updateParamPanel()
+   glAppBar ?! return
+
+   if glViewer?.animated then glAppBar.enableItem(ITEM_FRAME_RATE) else glAppBar.disableItem(ITEM_FRAME_RATE) end
+
+   if (glViewer?.paramNames != nil) and (#glViewer.paramNames > 0) then
+      glAppBar.enableItem(ITEM_PARAMS)
+   else
+      glAppBar.disableItem(ITEM_PARAMS)
+   end
+   if glParamPanel then glAppBar.selectItem(ITEM_PARAMS) else glAppBar.deselectItem(ITEM_PARAMS) end
+
+   updateOutputItem()
+
+   if currentHasSource() then
+      glAppBar.enableItem(ITEM_SOURCE)
+      if glShowSource then glAppBar.selectItem(ITEM_SOURCE) else glAppBar.deselectItem(ITEM_SOURCE) end
+   else
+      glAppBar.disableItem(ITEM_SOURCE)
+      glAppBar.deselectItem(ITEM_SOURCE)
+   end
+
+   if glSettings.liveReload then glAppBar.selectItem(ITEM_LIVE_RELOAD) else glAppBar.deselectItem(ITEM_LIVE_RELOAD) end
 end
 
 ----------------------------------------------------------------------------------------------------------------------
 
-   discoverImageClasses()
+function saveFailed(Message:str)
+   gui.dialog.message({
+      type    = 'error',
+      title   = 'Save Failed',
+      message = f'Failed to save the image: {Message ?? "Unknown error"}',
+      popOver = glWindow.surface,
+      modal   = true
+   })
+end
 
-   if glArgs.output?? then -- Output mode
-      output_path = glArgs.output
+function saveImage(Target:str!, ClassID:num!)
+   glViewer?.save ?! return
+   try
+      msg(f'Saving image to {Target}')
+      glViewer.save(Target, ClassID)
+   except e
+      saveFailed(e.message)
+   end
+end
 
-      -- Compute the correct output class to use, based on the extension
+function saveAs()
+   glViewer?.save ?! return
 
-      rx_ext = r'.*\.([a-zA-Z0-9]+)$'
-      ext = rx_ext.extract(output_path)
-      local output_class:num
-      if ext then
-         ext = ext.lower()
-         for cl in values(glImageClasses) do
-            if ext in cl.extensions then
-               output_class = cl.name.hash()
-               msg('Output class is ' .. cl.name)
-               break
-            end
+   gui.dialog.file({
+      title       = 'Save Image As...',
+      okLabel     = 'Save',
+      cancelLabel = 'Cancel',
+      modal       = true,
+      popOver     = glWindow.surface,
+      allowNew    = true,
+      filterList  = vpf.saveFilter(),
+      feedback    = function(Dialog, Path:str, Files)
+         Files ?! return
+         try
+            vpv.confirmSave(Path .. Files[0].filename, glWindow.surface, saveImage)
+         except e
+            saveFailed(e.message)
          end
-         output_class ?! raise ERR_NoSupport, f'File extension "{ext}" not supported.'
-      else
-         output_class = CLASSID_IMAGE -- PNG default for output
-         output_path ..= '.png'
+      end
+   })
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Copy the image, or the selected text in the text viewer, to the clipboard.
+
+function copyToClipboard()
+   glViewer ?! return
+   try
+      vpe.copyToClipboard(glViewer)
+   except e
+      gui.dialog.message({
+         type    = 'error',
+         title   = 'Copy Failed',
+         message = f'Failed to copy to the clipboard: {e.message ?? "Unknown error"}',
+         popOver = glWindow.surface,
+         modal   = true
+      })
+   end
+end
+
+-- The Info dialog lists vpi.collect() as two columns of text, styled like the dialog's message.
+
+INFO_COLUMN_GAP <const> = 16
+
+function showInfo()
+   glViewer?.path ?! return
+   local rows = vpi.collect(glViewer)
+   local name = [_*]io.splitPath(glViewer.path)
+
+   glInfoDialog = gui.dialog.message({
+      type    = 'info',
+      icon    = 'items/info',
+      title   = 'File Information',
+      message = name,
+      modal   = true,
+      popOver = glWindow.surface,
+      options = array<table> { { id=1, label='Close', icon='items/checkmark' } },
+      content = function(Dialog, Viewport, Width)
+         local style = Dialog.messageText
+         local font = { face=style.face, fontSize=style.fontSize, fill=style.fill }
+         local _, ascent = gui.layout.textMetrics(style)
+         local view = Viewport.new('VectorViewport', { x=0, y=0, xOffset=0, yOffset=0, overflow=VOF_HIDDEN })
+         local page = view.new('VectorViewport', { x=0, y=0, width='100%', height=1 })
+         local label_limit = math.floor(Width * 0.4)
+
+         local labels = array<obj>
+         local label_width = 0
+         for _, row in rows do
+            local label = page.new('VectorText', table.merge({
+               x=0, y=0, string=row.label .. ':', wrapMode=VTW_ANYWHERE, inlineSize=label_limit
+            }, font))
+            label_width = math.max(label_width, math.min(label_limit, label.textWidth))
+            labels.push(label)
+         end
+
+         local value_x = math.ceil(label_width + INFO_COLUMN_GAP)
+         local y = 0
+         for i, row in rows do
+            local value = page.new('VectorText', table.merge({
+               x=value_x, y=0, string=row.value, wrapMode=VTW_ANYWHERE,
+               inlineSize=math.max(50, Width - value_x - gui.rpixel('24dp'))
+            }, font))
+            local baseline = math.round(y + ascent)
+            labels[i].y = baseline
+            value.y = baseline
+            y += value.lineSpacing * math.max(1, value.wrappedLines, labels[i].wrappedLines)
+         end
+         page.height = math.ceil(y)
+         local limit = gui.rpixel('400dp')
+         if y > limit then
+            Dialog.infoScroll = gui.scrollbar({ target=Viewport, view=view, page=page, direction='vertical' })
+         end
+         return math.min(limit, math.ceil(y))
+      end,
+      feedback = function(Dialog)
+         if glInfoDialog is Dialog then glInfoDialog = nil end
+      end
+   })
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Show the next (Direction 1) or previous (-1) file in the folder, in the file view's order if it is shown.
+
+function browseFile(Direction:num!)
+   local paths:array<str>
+   if glFileView then
+      paths = vpb.fileViewPaths(glFileView)
+   else
+      folder = glCurrentPath and vpb.folderOf(glCurrentPath)
+      folder ?! return
+      paths = vpb.folderPaths(folder)
+   end
+
+   path = vpb.neighbour(paths, glCurrentPath, Direction)
+   if path then displayFile(path, true) end
+end
+
+-- Keys for the viewer, received while it or anything inside it has the focus.  The text viewer uses these keys to
+-- move the cursor, so they are left to it.
+
+function viewerKeys(Viewport, Qualifiers:num, Code:num, Unicode:num)
+   if not (Qualifiers has KQ_PRESSED) then return end
+   if Qualifiers has (KQ_CTRL | KQ_ALT | KQ_COMMAND | KQ_SHIFT) then return end
+   if glViewer?.kind is 'text' then return end
+
+   if (Code is KEY_PAGE_DOWN) or (Code is KEY_RIGHT) then
+      browseFile(1)
+   elseif (Code is KEY_PAGE_UP) or (Code is KEY_LEFT) then
+      browseFile(-1)
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- A message centred at the top of the window, removed after Seconds.  The notice viewport is placed at the window's
+-- horizontal centre and its content is drawn either side of it, so it stays centred when the window is resized.
+
+NOTICE_PADDING <const> = 10
+NOTICE_TOP     <const> = 16
+
+function hideNotice()
+   glNotice ?! return
+   if glNotice.timer then mSys.UpdateTimer(glNotice.timer, 0) end
+   glNotice.viewport.free()
+   glNotice = nil
+   glWindow.surface.mtScheduleRedraw()
+end
+
+function showNotice(Message:str!, Seconds:num!)
+   hideNotice()
+
+   local vp = glViewport.new('VectorViewport', { x='50%', y=NOTICE_TOP, width=1, height=1, overflow='visible' })
+   local text = vp.new('VectorText', {
+      string = Message, face = gui.fonts.page.face, fontSize = gui.fonts.page.size, fill = 'rgb(255 255 255)'
+   })
+
+   local width  = math.ceil(text.textWidth) + (NOTICE_PADDING * 2)
+   local height = text.displayHeight + (NOTICE_PADDING * 2)
+   text.{ x = NOTICE_PADDING - (width / 2), y = NOTICE_PADDING + text.displayHeight - text.descent }
+
+   local bkgd = vp.new('VectorRectangle', {
+      x = -(width / 2), y = 0, width = width, height = height, cornerX = 6, cornerY = 6,
+      fill = 'rgb(32 32 32)', stroke = 'rgb(128 128 128)', strokeWidth = 1, opacity = 0.85
+   })
+   bkgd.acMoveToBack()
+
+   glNotice = { viewport = vp }
+   err, glNotice.timer = mSys.SubscribeTimer(Seconds, function()
+      if glNotice then glNotice.timer = nil end
+      hideNotice()
+      raise ERR_Terminate
+   end)
+
+   glWindow.surface.mtScheduleRedraw()
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Full screen hides the file view and toolbar and maximises the window through the display, which leaves the
+-- desktop's task bar alone.  The file view is moved off the left edge rather than resized, so that the divider's own
+-- layout (file view right edge + gap) puts the viewer at x = 0 when the window is resized.
+
+function setFullscreen(Enable:bool)
+   if Enable is (glFullscreen != nil) then return end
+
+   local display = glWindow.surface.display
+
+   if Enable then
+      local state = {
+         width     = glWindow.surface.width,
+         height    = glWindow.surface.height,
+         viewAreaY = glViewArea.y,
+         managerX  = glViewManager.x,
+         managerYOffset = glViewManager.yOffset,
+         maximised = display and (display.flags has SCR_MAXIMISE)
+      }
+
+      glAppBar.viewport.visibility = VIS_HIDDEN
+      if glSeparator then glSeparator.visibility = VIS_HIDDEN end
+      showParamPanel(false)
+      glViewArea.y = 0
+      glStatusBar.show(false)
+      glViewManager.yOffset = 0
+
+      if glFileView then
+         vp = glFileView.view.viewport
+         state.browserX = vp.x
+         vp.visibility = VIS_HIDDEN
+         vp.x = -(vp.width + gui.sizing.widget.gap)
+         glViewManager.x = 0
       end
 
-      glArgs.file ?! raise ERR_Args, 'No input file specified for output mode.'
+      glFullscreen = state
+      if display and not state.maximised then display.flags = display.flags | SCR_MAXIMISE end
+      glViewArea.acFocus()
+      showNotice('Press F11 to exit fullscreen mode', 2)
+   else
+      local state = glFullscreen
+      hideNotice()
+      glFullscreen = nil
 
-      local bmp:obj, pic:obj, file:obj
-
-      src_path = glArgs.file.lower()
-      if src_path.endsWith('.png') or src_path.endsWith('.jpeg') or src_path.endsWith('.jpg') then
-         pic = obj.new('image', { src=glArgs.file, flags=PCF_FORCE_ALPHA_32 })
-      elseif src_path.endsWith('.svg') then
-         svg = obj.new('svg', { path=glArgs.file })
-
-         scene = svg.scene
-         vp_width = scene.viewport.width
-         vp_height = scene.viewport.height
-         if vp_width  <= 0 then vp_width  = scene.viewport.viewWidth end
-         if vp_height <= 0 then vp_height = scene.viewport.viewHeight end
-         if vp_width  <= 0 then vp_width  = 1920 end
-         if vp_height <= 0 then vp_height = 1080 end
-         vp_width = math.ceil(vp_width)
-         vp_height = math.ceil(vp_height)
-         scene.pageWidth = vp_width
-         scene.pageHeight = vp_height
-
-         white = struct<RGB8> { red = 255, green = 255, blue = 255, alpha = 0 }
-         bmp = obj.new('bitmap', { width=vp_width, height=vp_height, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL|BMF_CLEAR, bkgd=white })
-         scene.bitmap = bmp
-         scene.acDraw()
-
-         pic = obj.new('image', {
-            width = bmp.width, height = bmp.height, bitsPerPixel = bmp.bitsPerPixel,
-            flags = PCF_NEW|PCF_FORCE_ALPHA_32
-         })
-
-         bmp.acCopyData(pic.bitmap)
-      else
-         raise ERR_Args, f'Input file unsupported for direct rendering: :{glArgs.file}"'
+      if glFileView then
+         vp = glFileView.view.viewport
+         vp.x = state.browserX
+         vp.visibility = VIS_VISIBLE
+         glViewManager.x = state.managerX
       end
 
-      file = obj.new('file', { flags=FL_NEW|FL_WRITE, path=output_path })
-      pic.acSaveImage(file, output_class)
-      print(f'Saved {pic.bitmap.width} x {pic.bitmap.height} image to {output_path}')
-      return
+      glViewArea.y = state.viewAreaY
+      glViewManager.yOffset = state.managerYOffset
+      glStatusBar.show(true)
+      glAppBar.viewport.visibility = VIS_VISIBLE
+      if glSeparator then glSeparator.visibility = VIS_VISIBLE end
+      updateViewerTools() -- Shows the parameter panel again
+
+      if display and not state.maximised then display.flags = display.flags & ~SCR_MAXIMISE end
+   end
+
+   glWindow.surface.mtScheduleRedraw()
+end
+
+function backgroundMenu(Bar, Item)
+   items = array<table>
+   for name in values(vpcfg.BACKGROUNDS) do
+      items.push({ id=name, label=BACKGROUND_LABELS[name], checkable=true, checked=(glBackground.name is name) })
+   end
+
+   popupMenu(Item, items, function(Config)
+      glBackground.set(Config.id)
+      glViewArea.scene.surface.mtScheduleRedraw()
+      saveSettings()
+   end)
+end
+
+function recentMenu(Bar, Item)
+   items = array<table>
+   for path in values(glSettings.recent) do
+      items.push({ id=path, label=[_*]io.splitPath(path) })
+   end
+   if #items is 0 then items.push({ id='', label='No recent files', disabled=true }) end
+
+   popupMenu(Item, items, function(Config)
+      if Config.id != '' then displayFile(Config.id, true) end
+   end)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Keyboard handling.  The window is created with zoom=false so that Ctrl+=, Ctrl+- and Ctrl+0 zoom the content
+-- instead of the whole window.
+
+function viewTransform():table
+   return glViewer?.transform
+end
+
+-- Pointer events carry no qualifiers, so Ctrl (for Ctrl+wheel) and Space (for Space+drag) are tracked here.  The
+-- observer sees every key event without consuming it.
+
+function trackKeys(Handle, SurfaceID, Qualifiers:num, Code:num, Unicode:num)
+   glKeys.ctrl = Qualifiers has KQ_CTRL
+   if (Code is KEY_L_CONTROL) or (Code is KEY_R_CONTROL) then
+      glKeys.ctrl = not (Qualifiers has KQ_RELEASED)
+   elseif Code is KEY_SPACE then
+      glKeys.space = not (Qualifiers has KQ_RELEASED)
+   end
+end
+
+function zoomKeys(Handle, SurfaceID, Qualifiers:num, Code:num, Unicode:num)
+   if not (Qualifiers has KQ_PRESSED) then return end
+   tf = viewTransform()
+   tf ?! return
+
+   if (Code is KEY_EQUALS) or (Code is KEY_PLUS) or (Code is KEY_NP_PLUS) or (Unicode is 43) then
+      tf.zoomIn()
+   elseif (Code is KEY_MINUS) or (Code is KEY_NP_MINUS) or (Unicode is 45) then
+      tf.zoomOut()
+   elseif (Code is KEY_ZERO) or (Code is KEY_NP_0) then
+      tf.actualSize()
+   elseif (Code is KEY_NINE) or (Code is KEY_NP_9) then
+      tf.fitToView()
+   end
+end
+
+-- [ and ] are not reserved, so a focused text box (e.g. the file view's path) receives them first.  The same applies
+-- to Escape, which leaves full screen.
+
+function rotateKeys(Handle, SurfaceID, Qualifiers:num, Code:num, Unicode:num)
+   if not (Qualifiers has KQ_PRESSED) then return end
+   if Qualifiers has (KQ_CTRL | KQ_ALT | KQ_COMMAND) then return end
+
+   if (Code is KEY_ESCAPE) and glFullscreen then
+      setFullscreen(false)
+      return KRES_HANDLED
+   end
+
+   tf = viewTransform()
+   tf ?! return
+
+   if (Code is KEY_L_SQUARE) or (Unicode is 91) then
+      tf.rotate(-90)
+      return KRES_HANDLED
+   elseif (Code is KEY_R_SQUARE) or (Unicode is 93) then
+      tf.rotate(90)
+      return KRES_HANDLED
+   end
+end
+
+-- Ctrl+C is not reserved, so a focused text box (e.g. the file view's path) copies its own selection instead.
+
+function copyKeys(Handle, SurfaceID, Qualifiers:num, Code:num, Unicode:num)
+   if not (Qualifiers has KQ_PRESSED) then return end
+   if not (Qualifiers has KQ_CTRL) or (Qualifiers has (KQ_ALT | KQ_COMMAND | KQ_SHIFT)) then return end
+   if Code is KEY_C then
+      copyToClipboard()
+      return KRES_HANDLED
+   end
+end
+
+function subscribeKeys()
+   glKeyObserver = input.keyboard(nil, trackKeys, { observer=true })
+
+   glZoomKeys = input.keyboard(glWindow.surface, zoomKeys, { reserve=true })
+   for code in values(array<int> {
+      KEY_EQUALS, KEY_PLUS, KEY_NP_PLUS, KEY_MINUS, KEY_NP_MINUS, KEY_ZERO, KEY_NP_0, KEY_NINE, KEY_NP_9
+   }) do
+      glZoomKeys.reserve(KQ_CTRL, KQ_ALT | KQ_COMMAND, code)
+   end
+   glZoomKeys.reserve(KQ_CTRL, KQ_ALT | KQ_COMMAND, 0, 43)
+   glZoomKeys.reserve(KQ_CTRL, KQ_ALT | KQ_COMMAND, 0, 45)
+
+   glRotateKeys = input.keyboard(glWindow.surface, rotateKeys)
+   glCopyKeys = input.keyboard(glWindow.surface, copyKeys)
+
+   glWindowKeys = input.keyboard(glWindow.surface, function(Handle, SurfaceID, Qualifiers:num, Code:num, Unicode:num)
+      if Qualifiers has KQ_PRESSED then
+         if Code is KEY_F11 then
+            setFullscreen(glFullscreen is nil)
+         elseif Code is KEY_F4 then
+            toggleSource()
+         end
+      end
+      return KRES_HANDLED
+   end, { reserve=true })
+   glWindowKeys.reserve(0, KQ_CTRL | KQ_ALT | KQ_COMMAND | KQ_SHIFT, KEY_F11)
+   glWindowKeys.reserve(0, KQ_CTRL | KQ_ALT | KQ_COMMAND | KQ_SHIFT, KEY_F4) -- Alt+F4 still closes the window
+
+   glViewArea.mtSubscribeKeyboard(viewerKeys)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+   -- Command-line options take precedence over the saved settings.  The file view starts in the folder of the file
+   -- being opened, or the folder used last, if it still exists.
+
+   function startFolder():str
+      if glArgs.path?? then return glArgs.path end
+      if glArgs.file?? then
+         folder = vpb.folderOf(glArgs.file)
+         if folder then return folder end
+      end
+
+      folder = glSettings.folder
+      if folder then
+         err, loc_type = mSys.AnalysePath(folder)
+         if (err is ERR_Okay) and ((loc_type is LOC_DIRECTORY) or (loc_type is LOC_VOLUME)) then return folder end
+      end
+      return ':'
    end
 
    glWindow = gui.window({
-      width      = glArgs.width,
-      height     = glArgs.height,
+      width      = glArgs.width ?? glSettings.width,
+      height     = glArgs.height ?? glSettings.height,
       title      = 'Vuepoint',
       icon       = 'icons:programs/pictureviewer',
       minHeight  = 400,
       minWidth   = 600,
-      borderless = true
+      borderless = true,
+      zoom       = false,
+      dragDrop   = true,
+      events     = {
+         close = function()
+            saveSettings()
+         end
+      }
    })
 
    glViewport = glWindow.clientViewport({ aspectRatio = ARF_MEET })
 
-   if glArgs.browser != true then
-      glViewArea = glViewport.new('VectorViewport', {
-        x=glWindow.margins.left, y=glWindow.margins.top,
-        xOffset=glWindow.margins.right, yOffset=glWindow.margins.top
-      })
-   else
-      -- File view on the left
+   -- The status bar spans the full width of the window at the bottom, ignoring the margins.  The file view and the
+   -- viewer sit above it.
 
+   glStatusBar = vps.new(glViewport, glWindow.theme)
+   local bottom_offset = glStatusBar.height + glWindow.margins.bottom
+   glBottomOffset = bottom_offset
+
+   -- The viewer sits on the right of the file view, or fills the client area when the browser is hidden.
+
+   local viewer_x = glWindow.margins.left
+
+   if glArgs.browser then
       glFileView = gui.fileview({
          viewOptions = {
             x          = glWindow.margins.left,
             y          = 0,
-            width      = 200,
-            yOffset    = glWindow.margins.top,
+            width      = glSettings.browserWidth,
+            yOffset    = bottom_offset,
             sensitive  = true,
             borderless = true
          },
@@ -475,95 +1233,117 @@ end
          style       = 'list',
          toolbar     = { navigation=true, views=true },
          displayPath = true,
-         path        = glArgs.path,
-         filterList  = glOpenFilter,
+         path        = startFolder(),
+         filterList  = vpf.openFilter(),
          fileSelected = function(FileView:table!)
             displayFile(FileView.selectionPath())
-            title = FileView.selectionFile()
-            if glStats.width and glStats.height then
-               title ..= f' [ {glStats.width} x {glStats.height} ]'
-            elseif glStats.lines then
-               title ..= f' [ {glStats.lines} lines ]'
-            end
-            glWindow.setTitle(title)
          end
       })
 
-      -- Document viewer on the right
+      viewer_x = glFileView.view.viewport.x + glFileView.view.viewport.width + 6
+   end
 
-      glViewManager = glViewport.new('VectorViewport', {
-        x=glFileView.view.viewport.x + glFileView.view.viewport.width + 6, y=0,
-        xOffset=glWindow.margins.right, yOffset=glWindow.margins.top
-      })
+   glViewManager = glViewport.new('VectorViewport', {
+     x=viewer_x, y=0, xOffset=glWindow.margins.right, yOffset=bottom_offset
+   })
 
-      -- TODO: Copy, Save As, Info, Zoom, Rotate Left / Right
+   glAppBar = gui.toolbar({
+      target  = glViewManager,
+      x       = 0,
+      y       = 0,
+      xOffset = 0,
+      flush   = true,
+      createItems = function(Bar)
+         Bar.addItem(ITEM_SAVE_AS, 'Save As', 'Save Image As', 'items/file_saveas', saveAs)
+         Bar.addItem(ITEM_COPY, 'Copy', 'Copy to the Clipboard (Ctrl+C)', 'tools/copy', copyToClipboard)
+         Bar.addItem(ITEM_INFO, 'Info', 'File Information', 'items/info', showInfo)
+         Bar.addItem(ITEM_SOURCE, 'Source', 'Show the Source of SVG and RIPL Files (F4)', 'dev/markup', toggleSource)
+         Bar.addBreak()
+         Bar.addItem(ITEM_FIT, 'Fit', 'Fit to Window (Ctrl+9)', 'tools/magnifier_fit', function()
+            viewTransform()?.fitToView()
+         end)
+         Bar.addItem(ITEM_ACTUAL_SIZE, 'Actual Size', 'Actual Size (Ctrl+0)', 'tools/magnifier_11', function()
+            viewTransform()?.actualSize()
+         end)
+         Bar.addItem(ITEM_ZOOM_IN, 'Zoom In', 'Zoom In (Ctrl+=)', 'tools/magnifier_plus', function()
+            viewTransform()?.zoomIn()
+         end)
+         Bar.addItem(ITEM_ZOOM_OUT, 'Zoom Out', 'Zoom Out (Ctrl+-)', 'tools/magnifier_minus', function()
+            viewTransform()?.zoomOut()
+         end)
+         Bar.addBreak()
+         Bar.addItem(ITEM_ROTATE_LEFT, 'Rotate Left', 'Rotate Left ([)', 'tools/rotate_left', function()
+            viewTransform()?.rotate(-90)
+         end)
+         Bar.addItem(ITEM_ROTATE_RIGHT, 'Rotate Right', 'Rotate Right (])', 'tools/rotate_right', function()
+            viewTransform()?.rotate(90)
+         end)
+         Bar.addItem(ITEM_FLIP_H, 'Flip Horizontal', 'Flip Horizontally', 'tools/flip_horizontal', function()
+            viewTransform()?.flip(true)
+         end)
+         Bar.addItem(ITEM_FLIP_V, 'Flip Vertical', 'Flip Vertically', 'tools/flip_vertical', function()
+            viewTransform()?.flip(false)
+         end)
+         Bar.addBreak()
+         Bar.addItem(ITEM_BACKGROUND, 'Background', 'Background for Transparent Images', 'layout/grid',
+            backgroundMenu)
+         Bar.addItem(ITEM_FULLSCREEN, 'Full Screen', 'Full Screen (F11)', 'items/fullscreen', function()
+            setFullscreen(true)
+         end)
+         Bar.addItem(ITEM_RECENT, 'Recent Files', 'Recent Files', 'office/documents', recentMenu)
+         Bar.addBreak()
+         Bar.addItem(ITEM_LIVE_RELOAD, 'Live Reload', 'Reload the File When It Changes', 'items/reload',
+            toggleLiveReload)
+         Bar.addItem(ITEM_FRAME_RATE, 'Frame Rate', 'Animation Frame Rate', 'time/timer', frameRateMenu)
+         Bar.addItem(ITEM_PARAMS, 'Parameters', 'Show or Hide the SVG Parameters', 'tools/cog', toggleParamPanel)
+         Bar.addItem(ITEM_OUTPUT, 'Output', 'Choose the Rendered Output', 'layer/layers', outputMenu)
+      end
+   })
 
-      glAppBar = gui.toolbar({
-         target  = glViewManager,
-         x       = 0,
-         y       = 0,
-         xOffset = 0,
-         flush   = true,
-         createItems = function(Bar)
-            Bar.addItem(2, 'Save As', 'Save Image As', 'items/file_saveas', function()
-               gui.dialog.file({
-                  title       = 'Save Image As...',
-                  okLabel     = 'Save',
-                  cancelLabel = 'Cancel',
-                  modal       = true,
-                  popOver     = glWindow.surface,
-                  warnExists  = true,
-                  allowNew    = true,
-                  feedback = function(Dialog, Path:str!, Files)
-                     Files ?! return
+   advance, glSeparator = gui.separator(glViewManager, 'h', glAppBar.viewport.height)
 
-                     target_file = Path .. Files[0].filename
-                     print('Saving image to ' .. target_file)
+   glViewArea = glViewManager.new('VectorViewport', {
+      x = 0, xOffset = 0, y = glAppBar.viewport.height + advance, yOffset = 0,
+      buffered = true
+   })
 
-                     if glSaveRoutine then
-                        glSaveRoutine(target_file)
-                     else
-                        bmp = glViewArea.buffer
-                        if bmp then
-                           pic = obj.new('image', {
-                              width = bmp.width, height = bmp.height, bitsPerPixel = bmp.bitsPerPixel,
-                              flags = PCF_NEW|PCF_FORCE_ALPHA_32
-                           })
-                           bmp.acCopyData(pic.bitmap)
-                           file = obj.new('file', { flags=FL_NEW|FL_WRITE, path=target_file })
-                           pic.acSaveImage(file)
-                        end
-                     end
-                  end
-               })
-            end)
-         end
-      })
+   glBackground = vpbk.new(glViewArea, glWindow.theme.palette.bkgd, glSettings.background)
 
-      advance = gui.separator(glViewManager, 'h', glAppBar.viewport.height)
+   -- The parameter panel is created when an SVG with parameters is shown (see showParamPanel()).  Under the file view
+   -- it follows the file view's position and width, which the side divider and full screen change.
 
-      glViewArea = glViewManager.new('VectorViewport', {
-         x = 0, xOffset = 0, y = glAppBar.viewport.height + advance, yOffset = 0,
-         buffered = true
-      })
+   if glFileView then
+      local file_vp = glFileView.view.viewport
+      file_vp.mtSubscribeFeedback(FM_PATH_CHANGED, function()
+         if glParamPanel then glParamPanel.viewport.{ x = file_vp.x, width = file_vp.width } end
+      end)
+   end
 
+   glRebuild = vpr.debounce(PARAM_REBUILD_DELAY, function()
+      if (glViewer?.kind is 'svg') and (glViewer.path is glParams.path) then reloadFile() end
+   end)
+
+   vpb.dropTarget(glViewArea, function(Path:str!)
+      displayFile(Path, true)
+   end)
+
+   -- The divider keeps the file view's width when the window is resized; full screen relies on this.
+
+   if glFileView then
       gui.divider({
-         left = glFileView.view.viewport, right = glViewManager,
-         minA = 100, maxA = glWindow.surface.width * 0.4, minB = 100
+         left = glFileView.view.viewport, right = glViewManager, proportional = false,
+         minA = gui.rpixel('100px'), maxA = gui.rpixel('320px'), minB = 100
       })
    end
 
-   -- Display a file from the commandline, or show the application documentation.
+   subscribeKeys()
+
+   -- Display a file from the command line, or show the application documentation.
 
    if glArgs.file?? then
       displayFile(glArgs.file)
    else
-      doc = glViewArea.new('document', { })
-      doc.acDataFeed(nil, DATA_XML, glBody .. glIntroduction)
-      configureScrollbar(doc.view, doc.page)
-      glTerminateView = function()
-         doc.free()
-      end
+      displayIntroduction()
    end
 
    glWindow.show(true)

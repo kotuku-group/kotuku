@@ -98,27 +98,27 @@ std::string svgState::scoped_paint_id(const XTag &Tag, std::string_view ID) noex
    auto process_param = [&](std::string_view Name) {
       auto original = Self->ParsedParams.find(Name);
       auto document = (original != Self->ParsedParams.end()) ? &original->second.Text : nullptr;
-      const bool document_boolean = document and original->second.IsBoolean;
+      const auto document_kind = document ? original->second.Kind : XvgValueKind::AUTO;
 
       const std::string *scoped = nullptr;
-      bool scoped_boolean = false;
+      auto scoped_kind = XvgValueKind::AUTO;
       if (not Self->ParamsModified) {
          if (auto it = m_param_scope->Values.find(Name); it != m_param_scope->Values.end()) {
             scoped = it->second ? &*it->second : nullptr;
          }
          else {
             scoped = document;
-            scoped_boolean = document_boolean;
+            scoped_kind = document_kind;
          }
       }
-      else scoped = find_param(Self, m_param_scope, Name, nullptr, &scoped_boolean);
+      else scoped = find_param(Self, m_param_scope, Name, nullptr, &scoped_kind);
 
-      if (scoped_boolean != document_boolean) differs = true;
+      if (scoped_kind != document_kind) differs = true;
       if ((scoped != document) and ((not scoped) or (not document) or (*scoped != *document))) differs = true;
 
       hash = mix(hash, ankerl::unordered_dense::hash<std::string_view>{}(Name));
       if (scoped) {
-         hash = mix(hash, scoped_boolean ? 2 : 1);
+         hash = mix(hash, uint64_t(scoped_kind) + 1);
          hash = mix(hash, ankerl::unordered_dense::hash<std::string_view>{}(*scoped));
       }
       else hash = mix(hash, 0);
@@ -767,6 +767,7 @@ void svgState::process_shape_children(XTag &Tag, OBJECTPTR Vector) noexcept
          case SVF_kotuku_guidePath: proc_guide_path(child, Vector); break;
          case SVF_param: case SVF_kotuku_param: break; // Consumed by proc_image() and proc_use()
          case SVF_kotuku_let:       break; // Validated before parsing the scene.
+         case SVF_kotuku_params:    break;
          case SVF_title:
          case SVF_desc:             break; // Metadata is not rendered text.
 
@@ -1444,6 +1445,7 @@ ERR svgState::process_tag(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent, objVecto
 
       case SVF_desc: break; // Ignore descriptions
       case SVF_kotuku_let:       break; // Evaluated before parsing the scene.
+      case SVF_kotuku_params:    break;
       case SVF_param: case SVF_kotuku_param: break;
 
       case 0: break;

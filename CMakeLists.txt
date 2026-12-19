@@ -1491,6 +1491,7 @@ if (KOTUKU_INSTALL)
       "${PROJECT_SOURCE_DIR}/apps/tuku_server_cfg.json"
       "${PROJECT_SOURCE_DIR}/apps/vuepoint.tiri"
       DESTINATION "${SHARE_TARGET}/apps")
+   install (DIRECTORY "${PROJECT_SOURCE_DIR}/apps/vuepoint" DESTINATION "${SHARE_TARGET}/apps")
 
    if (INSTALL_EXAMPLES)
       install (FILES

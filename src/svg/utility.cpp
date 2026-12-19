@@ -618,6 +618,17 @@ static std::string_view param_key(std::string_view Name) noexcept
    return Name;
 }
 
+// The editor must be able to pass every declared key back through SetKey().
+
+static bool valid_param_key(std::string_view Key) noexcept
+{
+   if (Key.empty()) return false;
+   for (unsigned char ch : Key) {
+      if ((ch <= 0x20) or (ch IS '(') or (ch IS ')')) return false;
+   }
+   return true;
+}
+
 //********************************************************************************************************************
 // Locates the deferred reference that opens at Pos.  Returns the index of its PARAM_REF_CLOSE, or npos if the
 // encoding is malformed.  Name and Fallback receive the parts; HasFallback is false if no fallback was given.
@@ -683,6 +694,251 @@ static size_t parse_custom_prop_ref(std::string_view Value, size_t Pos, CustomPr
 }
 
 //********************************************************************************************************************
+// Declaration blocks are consumed by the metadata pass, before styles, queries or lets can interpret their text.
+
+static XvgParamDecl & param_entry(extSVG *Self, std::string_view Name)
+{
+   if (auto it = Self->ParamIndex.find(Name); it != Self->ParamIndex.end()) return Self->ParamDecls[it->second];
+   Self->ParamIndex.emplace(std::string(Name), Self->ParamDecls.size());
+   auto &entry = Self->ParamDecls.emplace_back();
+   entry.Name = Name;
+   return entry;
+}
+
+static bool parse_param_number(std::string_view Value, double &Number) noexcept
+{
+   auto text = trim_ws(Value);
+   if (text.empty()) return false;
+   if (text.starts_with('+') and not text.starts_with("+-")) text.remove_prefix(1);
+   auto end = text.data() + text.size();
+   auto result = std::from_chars(text.data(), end, Number);
+   return (result.ec IS std::errc()) and (result.ptr IS end) and std::isfinite(Number);
+}
+
+static bool parse_param_bool(std::string_view Value, bool &Result) noexcept
+{
+   auto text = trim_ws(Value);
+   if (iequals(text, "true") or (text IS "1") or iequals(text, "yes") or iequals(text, "on")) {
+      Result = true;
+      return true;
+   }
+   if (iequals(text, "false") or (text IS "0") or iequals(text, "no") or iequals(text, "off")) {
+      Result = false;
+      return true;
+   }
+   return false;
+}
+
+static void collect_document_params(extSVG *Self, const XTag &Block, std::string_view Group)
+{
+   kt::Log log("XVG");
+   for (auto &tag : Block.Children) {
+      if (svg_tag_is(tag, SVF_kotuku_group)) {
+         auto label = tag.attrib("label");
+         collect_document_params(Self, tag, label ? std::string_view(*label) : Group);
+         continue;
+      }
+      if (not svg_tag_is(tag, SVF_kotuku_param)) continue;
+
+      auto name = tag.attrib("name");
+      auto key = name ? param_key(trim_ws(*name)) : std::string_view();
+      if (not valid_param_key(key)) {
+         log.warning("<xvg:param> requires a valid name @ line %d.", tag.LineNo);
+         continue;
+      }
+      auto &param = param_entry(Self, key);
+      if (param.Declared) {
+         log.warning("Duplicate parameter '%s' @ line %d.", param.Name.c_str(), tag.LineNo);
+         continue;
+      }
+      param.Declared = true;
+      param.LineNo = tag.LineNo;
+      param.Group = Group;
+      if (auto type = tag.attrib("type")) {
+         if (*type IS "color") param.Type = "colour";
+         else if ((*type IS "string") or (*type IS "number") or (*type IS "int") or (*type IS "bool") or
+                  (*type IS "colour")) param.Type = *type;
+         else log.warning("Unknown parameter type '%s' @ line %d.", type->c_str(), tag.LineNo);
+      }
+      if (auto value = tag.attrib("default")) {
+         param.Default = *value;
+         if ((param.Type IS "number") or (param.Type IS "int")) {
+            double number;
+            if (not parse_param_number(*value, number)) {
+               log.warning("Invalid default '%s' for numeric parameter '%s' @ line %d.",
+                  value->c_str(), param.Name.c_str(), tag.LineNo);
+            }
+         }
+         else if (param.Type IS "bool") {
+            bool flag;
+            if (not parse_param_bool(*value, flag)) {
+               log.warning("Invalid default '%s' for boolean parameter '%s' @ line %d.",
+                  value->c_str(), param.Name.c_str(), tag.LineNo);
+            }
+         }
+      }
+      if (auto label = tag.attrib("label")) param.Label = *label;
+      if (auto desc = tag.attrib("desc")) param.Desc = *desc;
+      if (auto group = tag.attrib("group")) param.Group = *group;
+      if (auto pattern = tag.attrib("pattern")) param.Pattern = *pattern;
+      if (auto strict = tag.attrib("strict")) param.Strict = not iequals(*strict, "false");
+      if (auto alpha = tag.attrib("alpha")) param.Alpha = not iequals(*alpha, "false");
+      if (auto hidden = tag.attrib("hidden")) param.Hidden = iequals(*hidden, "true");
+      if (auto clamp = tag.attrib("clamp")) param.Clamp = iequals(*clamp, "true");
+      if (auto expr = tag.attrib("expr")) {
+         if (trim_ws(*expr).empty()) log.warning("<xvg:param> expr cannot be empty @ line %d.", tag.LineNo);
+         else param.Expr = *expr;
+      }
+
+      auto hint = [&](const char *Field, bool Positive = false) -> std::optional<double> {
+         if (auto value = tag.attrib(Field)) {
+            double number;
+            if (parse_param_number(*value, number) and (not Positive or (number > 0))) return number;
+            log.warning("Invalid parameter %s '%s' @ line %d.", Field, value->c_str(), tag.LineNo);
+         }
+         return {};
+      };
+      param.Min = hint("min");
+      param.Max = hint("max");
+      param.Step = hint("step", true);
+      if (param.Min and param.Max and (*param.Min > *param.Max)) {
+         log.warning("Parameter minimum exceeds maximum @ line %d.", tag.LineNo);
+         param.Min.reset();
+         param.Max.reset();
+      }
+
+      bool has_options = false;
+      for (auto &option : tag.Children) {
+         if (not svg_tag_is(option, SVF_kotuku_option)) continue;
+         has_options = true;
+         if (auto value = option.attrib("value")) {
+            auto label = option.attrib("label");
+            param.Options.push_back({ *value, label ? *label : *value });
+         }
+         else log.warning("<xvg:option> requires a value @ line %d.", option.LineNo);
+      }
+      auto values = tag.attrib("values");
+      if (values and not has_options) {
+         std::string_view list(*values);
+         while (not list.empty()) {
+            auto comma = list.find(',');
+            auto value = trim_ws(list.substr(0, comma));
+            if (not value.empty()) param.Options.push_back({ std::string(value), std::string(value) });
+            if (comma IS std::string_view::npos) break;
+            list.remove_prefix(comma+1);
+         }
+      }
+   }
+}
+
+//********************************************************************************************************************
+// These hints describe references only. Inferred fallbacks must never define a key or override another reference.
+
+static void infer_param(extSVG *Self, std::string_view Name, std::string_view Attribute,
+   std::optional<std::string_view> Fallback, bool Numeric)
+{
+   auto &param = param_entry(Self, Name);
+   if (param.Declared) return;
+   if (Fallback and not param.Default) param.Default = *Fallback;
+   if (Numeric) param.Type = "number";
+   if (param.Type != "string") return;
+
+   auto text = trim_ws(Fallback.value_or(""));
+   if (iequals(text, "none") or iequals(text.substr(0, 4), "url(")) return;
+   switch (strhash(Attribute)) {
+      case SVF_fill: case SVF_stroke: case SVF_stop_color: case SVF_flood_color: case SVF_lighting_color:
+         param.Type = "colour";
+         return;
+   }
+   if (text.empty() or ((text.front() != '#') and not xvg_name_start_char(text.front()))) return;
+   if (xvg_colour_literal(text)) {
+      VectorPainter painter;
+      std::string_view tail;
+      if ((!vec::ReadPainter(nullptr, text, &painter, &tail)) and tail.empty()) param.Type = "colour";
+   }
+}
+
+//********************************************************************************************************************
+
+static void append_json_string(std::string &Output, std::string_view Value)
+{
+   constexpr char hex[] = "0123456789abcdef";
+   Output += '"';
+   for (unsigned char ch : Value) {
+      if (ch < 0x20) {
+         Output += "\\u00";
+         Output += hex[ch >> 4];
+         Output += hex[ch & 15];
+      }
+      else {
+         if ((ch IS '"') or (ch IS '\\')) Output += '\\';
+         Output += char(ch);
+      }
+   }
+   Output += '"';
+}
+
+static void build_param_schema(extSVG *Self)
+{
+   if (Self->ParamNames.empty()) return;
+   auto &json = Self->ParamSchemaJSON;
+   json = R"({"version":1,"params":[)";
+   auto append = [&](const XvgParamDecl &Param) {
+      if (json.back() != '[') json += ',';
+      json += R"({"name":)";
+      append_json_string(json, Param.Name);
+      json += R"(,"type":)";
+      append_json_string(json, Param.Type);
+      json += Param.Declared ? R"(,"declared":true)" : R"(,"declared":false)";
+      auto field = [&](std::string_view Key, std::string_view Value) {
+         json += Key;
+         append_json_string(json, Value);
+      };
+      auto number = [&](std::string_view Key, const std::optional<double> &Value) {
+         if (not Value) return;
+         char buffer[64];
+         auto result = std::to_chars(buffer, buffer + sizeof(buffer), *Value);
+         json += Key;
+         json.append(buffer, result.ptr);
+      };
+      if (Param.Default) field(R"(,"default":)", *Param.Default);
+      if (not Param.Label.empty()) field(R"(,"label":)", Param.Label);
+      if (not Param.Desc.empty()) field(R"(,"desc":)", Param.Desc);
+      if (not Param.Group.empty()) field(R"(,"group":)", Param.Group);
+      if (not Param.Pattern.empty()) field(R"(,"pattern":)", Param.Pattern);
+      if (Param.Hidden) json += R"(,"hidden":true)";
+      if (Param.Type IS "colour") json += Param.Alpha ? R"(,"alpha":true)" : R"(,"alpha":false)";
+      number(R"(,"min":)", Param.Min);
+      number(R"(,"max":)", Param.Max);
+      number(R"(,"step":)", Param.Step);
+      if (Param.Clamp and ((Param.Type IS "number") or (Param.Type IS "int")) and (Param.Min or Param.Max)) {
+         json += R"(,"clamp":true)";
+      }
+      if (not Param.Options.empty()) {
+         json += Param.Strict ? R"(,"strict":true)" : R"(,"strict":false)";
+         json += R"(,"options":[)";
+         for (auto &option : Param.Options) {
+            if (json.back() != '[') json += ',';
+            field(R"({"value":)", option.Value);
+            field(R"(,"label":)", option.Label);
+            json += '}';
+         }
+         json += ']';
+      }
+      json += '}';
+   };
+
+   for (auto &param : Self->ParamDecls) {
+      if (param.Declared) append(param);
+   }
+   for (auto &name : Self->ParamNames) {
+      auto &param = param_entry(Self, name);
+      if (not param.Declared) append(param);
+   }
+   json += "]}";
+}
+
+//********************************************************************************************************************
 // Splits a param() expression into its name and fallback.  Returns false if the name is malformed, in which case the
 // fallback still applies.
 
@@ -709,35 +965,80 @@ static bool parse_param_value(std::string_view Value, std::string_view &Name, st
 }
 
 //********************************************************************************************************************
+// Restore CSS syntax for nested fallbacks so the schema never exposes the cascade's internal control bytes.
+
+static std::string param_fallback_text(std::string_view Text)
+{
+   std::string result;
+   for (size_t i = 0; i < Text.size(); ++i) {
+      if (Text[i] IS PARAM_REF_OPEN) result += "env(--";
+      else if (Text[i] IS PARAM_REF_FALLBACK) result += ", ";
+      else if (Text[i] IS PARAM_REF_CLOSE) result += ')';
+      else if (Text[i] IS CP_REF_OPEN) {
+         CustomPropRef ref;
+         auto end = parse_custom_prop_ref(Text, i, ref);
+         if (end IS std::string_view::npos) break;
+         result += "var(";
+         result += ref.name;
+         if (ref.has_fallback) result += ", " + param_fallback_text(ref.fallback);
+         result += ')';
+         i = end;
+      }
+      else if ((Text[i] IS CP_REF_CLOSE) or (Text[i] IS CP_REF_FALLBACK)) break;
+      else result += Text[i];
+   }
+   return result;
+}
+
 // Calls Function with the name of every parameter that Value references: a whole-value param() and each deferred
 // reference, including those nested in fallbacks.
 
-template <class T> static void for_each_param_name(std::string_view Value, T &&Function)
+template <class T> static void for_each_param_name(std::string_view Value, T Function, extSVG *Self = nullptr,
+   std::string_view Attribute = {})
 {
    std::string_view name, fallback;
-   if (parse_param_value(Value, name, fallback)) Function(name);
+
+   auto report = [&](bool HasFallback, bool Whole) {
+      Function(name);
+      if (not Self) return;
+      // A component such as env(--red) inside rgb() does not have the type of the enclosing paint.
+      auto attribute = Whole ? Attribute : std::string_view();
+      if (HasFallback) infer_param(Self, name, attribute, param_fallback_text(trim_ws(fallback)), false);
+      else infer_param(Self, name, attribute, {}, false);
+   };
+
+   Value = trim_ws(Value);
+   if (parse_param_value(Value, name, fallback)) report(not fallback.empty(), true);
 
    // A param() carried by a custom property or fallback becomes a whole value once its reference is substituted.
+
    for (auto pos = Value.find_first_of(std::string_view("\x02\x06\x07", 3)); pos != std::string_view::npos;
         pos = Value.find_first_of(std::string_view("\x02\x06\x07", 3), pos + 1)) {
-      if (parse_param_value(Value.substr(pos + 1), name, fallback)) Function(name);
+      auto nested = Value.substr(pos + 1);
+
+      if (parse_param_value(nested.substr(0, nested.find_first_of("\x03\x07\x08")), name, fallback)) {
+         report(not fallback.empty(), false);
+      }
    }
 
    for (auto pos = Value.find(PARAM_REF_OPEN); pos != std::string_view::npos;
         pos = Value.find(PARAM_REF_OPEN, pos + 1)) {
       bool has_fallback;
-      if ((parse_param_ref(Value, pos, name, fallback, has_fallback) != std::string_view::npos) and
-          (not name.empty())) Function(name);
+      auto end = parse_param_ref(Value, pos, name, fallback, has_fallback);
+      if ((end != std::string_view::npos) and (not name.empty())) {
+         report(has_fallback, (pos IS 0) and (end+1 IS Value.size()));
+      }
    }
 }
 
 //********************************************************************************************************************
-// Lookup order: active instance overrides, document expressions, client SetKey() values and the Path query string.
+// Lookup order: instance overrides, document expressions, SetKey(), Path query string and declared defaults.
 
 static const std::string * find_param(extSVG *Self, const ParamScope *Scope, std::string_view Name,
-   const SVGDerivedParams *Derived, bool *IsBoolean) noexcept
+   const SVGDerivedParams *Derived, XvgValueKind *Kind) noexcept
 {
-   if (IsBoolean) *IsBoolean = false;
+   if (Kind) *Kind = XvgValueKind::AUTO;
+
    if (Scope) {
       if (auto it = Scope->Values.find(Name); it != Scope->Values.end()) return it->second ? &*it->second : nullptr;
    }
@@ -745,11 +1046,18 @@ static const std::string * find_param(extSVG *Self, const ParamScope *Scope, std
    const auto &derived = Derived ? *Derived : Self->DerivedParams;
    if (auto it = derived.find(Name); it != derived.end()) {
       if (not it->second) return nullptr;
-      if (IsBoolean) *IsBoolean = it->second->IsBoolean;
+      if (Kind) *Kind = it->second->Kind;
       return &it->second->Text;
    }
+
    if (auto it = Self->Params.find(Name); it != Self->Params.end()) return &it->second;
    if (auto it = Self->QueryParams.find(Name); it != Self->QueryParams.end()) return &it->second;
+
+   if (auto it = Self->ParamIndex.find(Name); it != Self->ParamIndex.end()) {
+      auto &param = Self->ParamDecls[it->second];
+      if (param.Declared and param.Default) return &*param.Default;
+   }
+
    return nullptr;
 }
 
@@ -793,7 +1101,8 @@ static bool parse_required_params(std::string_view Value, std::vector<ParamTest>
       if (equals != std::string_view::npos) {
          auto values = word.substr(equals + 1);
          if (values.find('=') != std::string_view::npos) return false;
-         for (;;) {
+
+         while (true) {
             auto comma = values.find(',');
             test.values.push_back(percent_decode(values.substr(0, comma)));
             if (comma IS std::string_view::npos) break;
@@ -832,7 +1141,6 @@ static bool required_params_pass(extSVG *Self, const ParamScope *Scope, std::str
 }
 
 //********************************************************************************************************************
-
 // Substitutes every deferred reference in Value, appending the result to Output.  Returns false if a reference has
 // no value and no fallback, in which case the attribute must be erased.
 
@@ -892,6 +1200,7 @@ static bool resolve_param_refs(extSVG *Self, std::string_view Value, const Param
    return true;
 }
 
+//********************************************************************************************************************
 // Identifies the source of the first non-empty contribution to the expansion of Value.  A supplied value is inserted
 // once, so a leading "param(" within it must not be interpreted as a whole-value expression.  References that expand
 // to nothing (e.g. an empty fallback) are passed over.  Custom property references count as authored text, because
@@ -1048,6 +1357,7 @@ static bool is_inline_param_call(std::string_view Text, size_t Pos) noexcept
    return Text.substr(Pos).starts_with("param(") and ((Pos IS 0) or (not is_ident_char(Text[Pos-1])));
 }
 
+//********************************************************************************************************************
 // Locates the arguments of the param( call at Pos.  Returns the index of the matching parenthesis, or npos if it is
 // unbalanced.  Comma receives the first top-level comma, or npos.
 
@@ -1067,6 +1377,7 @@ static size_t inline_param_args(std::string_view Text, size_t Pos, size_t &Comma
    return std::string_view::npos;
 }
 
+//********************************************************************************************************************
 // A legacy "param(name) fallback" at the start of a value keeps whole-value semantics.  This applies to an attribute
 // value and to each value carried by a deferred CSS reference, e.g. '--t: param(t) translate(3,4)' read through
 // var(--t), because those values are substituted whole before the legacy form is interpreted.  If such a prefix
@@ -1139,6 +1450,7 @@ static bool encode_inline_params(std::string_view Text, std::string &Output, boo
    return true;
 }
 
+//********************************************************************************************************************
 // Converts the inline expressions of a supported attribute value.  Returns false if the value is malformed, in which
 // case the attribute must be erased.
 
@@ -1223,7 +1535,7 @@ static void apply_document_params(extSVG *Self, objXML::TAGS &Tags)
             if (not svg_tag_is(tag, SVF_kotuku_let)) {
                for_each_xquery_param_name(attrib.Value, [&](std::string_view Name) {
                   Self->ParamNames.emplace_back(Name);
-               });
+               }, nullptr, Self, attrib.Name);
             }
             continue;
          }
@@ -1236,7 +1548,7 @@ static void apply_document_params(extSVG *Self, objXML::TAGS &Tags)
                   if (part.Expression) {
                      for_each_xquery_param_name(part.Text, [&](std::string_view Name) {
                         Self->ParamNames.emplace_back(Name);
-                     });
+                     }, nullptr, Self, (segments.size() IS 1) ? std::string_view(attrib.Name) : std::string_view());
                   }
                }
             }
@@ -1259,7 +1571,9 @@ static void apply_document_params(extSVG *Self, objXML::TAGS &Tags)
 
          if (can_substitute_param(attrib.Name) and is_param_value(attrib.Value)) {
             keep_raw = true;
-            for_each_param_name(attrib.Value, [&](std::string_view Name) { Self->ParamNames.emplace_back(Name); });
+            for_each_param_name(attrib.Value, [&](std::string_view Name) {
+               Self->ParamNames.emplace_back(Name);
+            }, Self, attrib.Name);
          }
       }
 
@@ -1703,16 +2017,77 @@ static void read_xvg_view_size(extSVG *Self, const objXML::TAGS &Tags)
 
 static void eval_document_lets(extSVG *Self)
 {
-   SVGDerivedParams derived;
+   SVGDerivedParams param_values;
+   for (auto &param : Self->ParamDecls) {
+      if (not param.Declared) continue;
+
+      const std::string *incoming = nullptr;
+      if (auto it = Self->Params.find(param.Name); it != Self->Params.end()) incoming = &it->second;
+      else if (auto it = Self->QueryParams.find(param.Name); it != Self->QueryParams.end()) incoming = &it->second;
+
+      const bool is_string = (param.Type IS "string") or (param.Type IS "colour");
+      if (is_string) {
+         if (incoming) param_values[param.Name].emplace(*incoming, XvgValueKind::STRING);
+         else if (param.Default) param_values[param.Name].emplace(*param.Default, XvgValueKind::STRING);
+      }
+      else if ((param.Type IS "number") or (param.Type IS "int")) {
+         double number = 0;
+         bool valid = incoming and parse_param_number(*incoming, number);
+         if (not valid) valid = param.Default and parse_param_number(*param.Default, number);
+
+         if (valid) {
+            if (param.Clamp) {
+               if (param.Min and (number < *param.Min)) number = *param.Min;
+               if (param.Max and (number > *param.Max)) number = *param.Max;
+            }
+            if (param.Type IS "int") number = std::floor(number + 0.5);
+            if (auto text = format_xquery_number(number)) {
+               param_values[param.Name].emplace(std::move(*text), XvgValueKind::AUTO);
+            }
+            else param_values[param.Name].reset();
+         }
+         else param_values[param.Name].reset();
+      }
+      else if (param.Type IS "bool") {
+         bool flag = false;
+         bool valid = incoming and parse_param_bool(*incoming, flag);
+         if (not valid) valid = param.Default and parse_param_bool(*param.Default, flag);
+
+         if (valid) param_values[param.Name].emplace(flag ? "true" : "false", XvgValueKind::BOOLEAN);
+         else param_values[param.Name].reset();
+      }
+
+      if (param.Expr) {
+         bool empty;
+         auto kind = XvgValueKind::AUTO;
+         if (auto text = eval_xquery_to_string(Self, *param.Expr, nullptr, param.LineNo, empty, &param_values, &kind)) {
+            auto &value = param_values[param.Name];
+            if (not empty) {
+               auto stored = (kind IS XvgValueKind::BOOLEAN) ? XvgValueKind::BOOLEAN :
+                  ((is_string and (kind IS XvgValueKind::STRING)) ? XvgValueKind::STRING : XvgValueKind::AUTO);
+               value.emplace(std::move(*text), stored);
+            }
+            else value.reset();
+         }
+      }
+   }
+
+   SVGDerivedParams derived = param_values;
    for (auto &decl : Self->LetDecls) {
-      derived.erase(decl.Name); // A declaration reads its own incoming value, even if declared earlier.
-      bool empty, is_boolean;
-      if (auto text = eval_xquery_to_string(Self, decl.Expr, nullptr, decl.LineNo, empty, &derived, &is_boolean)) {
+      if (auto base = param_values.find(decl.Name); base != param_values.end()) derived[decl.Name] = base->second;
+      else derived.erase(decl.Name); // A declaration reads its own incoming value, even if declared earlier.
+      bool empty;
+      auto kind = XvgValueKind::AUTO;
+      if (auto text = eval_xquery_to_string(Self, decl.Expr, nullptr, decl.LineNo, empty, &derived, &kind)) {
          auto &value = derived[decl.Name];
-         if (not empty) value.emplace(std::move(*text), is_boolean);
+         if (not empty) {
+            value.emplace(std::move(*text), (kind IS XvgValueKind::BOOLEAN) ? XvgValueKind::BOOLEAN : XvgValueKind::AUTO);
+         }
+         else value.reset();
       }
    }
    Self->DerivedParams = std::move(derived);
+   Self->DerivedParamsDirty = false;
    Self->ParamsModified = true;
    Self->ParamEpoch++;
 }
@@ -1945,6 +2320,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    Self->QueryParams.clear();
    Self->XQuery.reset();
    Self->DerivedParams.clear();
+   Self->DerivedParamsDirty = false;
    Self->LetDecls.clear();
    Self->RootViewWidth.reset();
    Self->RootViewHeight.reset();
@@ -1954,6 +2330,9 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    Self->GeneratedTags.clear();
    Self->ConditionParamNames.clear();
    Self->ParamNames.clear();
+   Self->ParamDecls.clear();
+   Self->ParamIndex.clear();
+   Self->ParamSchemaJSON.clear();
    Self->ParamDeps.clear();
    Self->ScopedPaintCache.clear();
    Self->ScopedPaintCacheScopeID = 0;
@@ -2010,6 +2389,9 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
          }
 
          Self->ParsedParams.clear();
+         for (auto &param : Self->ParamDecls) {
+            if (param.Declared and param.Default) Self->ParsedParams[param.Name] = { *param.Default };
+         }
          for (auto &[name, value] : Self->QueryParams) Self->ParsedParams[name] = { value };
          for (auto &[name, value] : Self->Params) Self->ParsedParams[name] = { value };
          for (auto &[name, value] : Self->DerivedParams) {
@@ -2024,21 +2406,32 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
             Self->Scene->setCompliance(document_compliance(Self, xml->Tags));
          }
 
-         prepare_styles(Self, xml->Tags);
-         apply_document_params(Self, xml->Tags);
-         auto &names = Self->ParamNames;
-         names.insert(names.end(), Self->ConditionParamNames.begin(), Self->ConditionParamNames.end());
          // A let name is an input only if one of its declarations reads the incoming value of its own name.  The
-         // value of any other let name is always computed by the document, so SetKey() could not change it.
+         // value of any other let name is computed by the document.  Explicit declarations are included separately.
 
+         auto &names = Self->ParamNames;
          std::vector<std::string_view> computed, inputs;
+         const auto declaration_count = Self->ParamDecls.size();
+         for (size_t i = 0; i < declaration_count; ++i) {
+            const auto &param = Self->ParamDecls[i];
+            if (param.Declared and param.Expr) {
+               // Discovery can append entries to ParamDecls, so keep the source text independent of the vector.
+               const auto expr = *param.Expr;
+               for_each_xquery_param_name(expr, [&](std::string_view Name) {
+                  names.emplace_back(Name);
+               }, nullptr, Self);
+            }
+         }
          for (auto &decl : Self->LetDecls) {
             for_each_xquery_param_name(decl.Expr, [&](std::string_view Name) {
                names.emplace_back(Name);
                if (Name IS decl.Name) inputs.push_back(decl.Name);
-            });
+            }, nullptr, Self);
             computed.push_back(decl.Name);
          }
+         prepare_styles(Self, xml->Tags);
+         apply_document_params(Self, xml->Tags);
+         names.insert(names.end(), Self->ConditionParamNames.begin(), Self->ConditionParamNames.end());
          std::erase_if(names, [&](const std::string &Name) {
             return (std::ranges::find(computed, Name) != computed.end()) and
                (std::ranges::find(inputs, Name) IS inputs.end());
@@ -2050,8 +2443,12 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
                   (std::ranges::find(context.PrologVariables, Name) != context.PrologVariables.end());
             });
          }
+         for (auto &param : Self->ParamDecls) {
+            if (param.Declared) names.push_back(param.Name);
+         }
          std::ranges::sort(names);
          names.erase(std::unique(names.begin(), names.end()), names.end());
+         build_param_schema(Self);
 
          objVector *sibling = nullptr;
          for (auto &scan : xml->Tags) {

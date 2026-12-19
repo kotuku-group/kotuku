@@ -1,0 +1,195 @@
+-- File browsing for Vuepoint: stepping to the next or previous viewable file, keeping the file view's selection in
+-- step with the displayed file, and opening files that are dropped on the viewer.
+--
+-- Next and previous follow the file view's sort order when the file view is shown.  Without it, the files in the
+-- current folder are listed in name order.  Files that have no viewer are skipped.
+
+   import './formats'
+
+   include 'display'
+
+   namespace vpb { }
+
+----------------------------------------------------------------------------------------------------------------------
+-- Paths can name the same file in different forms (e.g. a volume name or a resolved system path), so a failed
+-- string comparison falls back to comparing the resolved paths.
+
+function resolvedPath(Path:str!):str
+   err, resolved = mSys.ResolvePath(Path, RSF_NO_FILE_CHECK)
+   if err is ERR_Okay then return resolved end
+   return Path
+end
+
+@Doc(text=[[
+@desc Return true if A and B refer to the same file.
+]])
+vpb.samePath = function(A:str, B:str):bool
+   if (A is nil) or (B is nil) then return false end
+   if A is B then return true end
+   return resolvedPath(A) is resolvedPath(B)
+end
+
+@Doc(text=[[
+@desc Return the folder of Path, including its trailing separator, or nil if Path has no folder.
+]])
+vpb.folderOf = function(Path:str!):str
+   folder = io.splitPath(Path)
+   if (folder is nil) or (folder is '') then return nil end
+   return folder
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the path in Paths that follows Current in Direction (1 for next, -1 for previous), skipping files that
+have no viewer.  The search wraps around at either end.  If Current is not in Paths, the first viewable path is
+returned for a positive Direction and the last for a negative one.  Returns nil if no other viewable path exists.
+]])
+vpb.neighbour = function(Paths:array<str>!, Current:str, Direction:num!):str
+   local candidates = array<str>
+   local current_index:num
+   for path in values(Paths) do
+      if vpf.resolveViewer(path) then
+         if (current_index is nil) and vpb.samePath(path, Current) then current_index = #candidates end
+         candidates.push(path)
+      end
+   end
+
+   if #candidates is 0 then return nil end
+
+   local step = (Direction < 0) ? -1 : 1
+   if current_index is nil then
+      return (step > 0) ? candidates[0] : candidates[#candidates - 1]
+   end
+
+   if #candidates is 1 then return nil end
+   return candidates[(current_index + step + #candidates) % #candidates]
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the paths of the files shown in a gui.fileview, in the view's current order.  Folders, volumes and items
+hidden by the file view's filter are excluded.
+]])
+vpb.fileViewPaths = function(FileView:table!):array<str>
+   local paths = array<str>
+   for item in values(FileView.view?.items ?? { }) do
+      if (item.type is 'file') and (not item.hidden) and item.path then paths.push(item.path) end
+   end
+   return paths
+end
+
+@Doc(text=[[
+@desc Return the paths of the files in Folder, sorted by name without regard to case.
+]])
+vpb.folderPaths = function(Folder:str!):array<str>
+   local entries = array<table>
+   err, dir = mSys.OpenDir(Folder, RDF_FILE)
+   if err != ERR_Okay then return array<str> end
+
+   while mSys.ScanDir(dir) is ERR_Okay do
+      if dir.info.flags has RDF_FILE then
+         name = dir.info.name
+         entries.push({ key = name.lower(), path = Folder .. name })
+      end
+   end
+
+   entries.sort((A, B) => A.key < B.key)
+
+   local paths = array<str>
+   for entry in values(entries) do paths.push(entry.path) end
+   return paths
+end
+
+@Doc(text=[[
+@desc Select the item for Path in a gui.fileview and scroll it into view, without activating it.  If Browse is true
+and the file view shows a different folder, the file view first browses to the folder of Path.  Returns true if the
+item was found.
+]])
+vpb.selectInFileView = function(FileView:table!, Path:str!, Browse:bool):bool
+   if Browse then
+      folder = vpb.folderOf(Path)
+      if folder and not vpb.samePath(FileView.path, folder) then
+         FileView.browse(folder)
+      end
+   end
+
+   view = FileView.view
+   view ?! return false
+
+   local target:table
+   for item in values(view.items) do
+      if (item.type is 'file') and vpb.samePath(item.path, Path) then
+         target = item
+         break
+      end
+   end
+   target ?! return false
+
+   if view.sItem != target then
+      view.selectItems(Item => Item is target)
+   end
+   view.revealItem(target)
+   return view.sItem is target
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Dropped files.  The datatypes string lists the formats that the source offers.
+
+function offersFiles(Datatypes:any):bool
+   Datatypes ?! return false
+   if Datatypes is <str> then return Datatypes.find(string.char(DATA_FILE), 0, true) != nil end
+   local i = 0
+   while Datatypes[i] do
+      if Datatypes[i] is DATA_FILE then return true end
+      i++
+   end
+   return false
+end
+
+@Doc(text=[[
+@desc Request the files of a drop from Source and return the first one that has a viewer, or nil.  Datatypes is
+the list of data types offered by the source, and the request is made only if it includes DATA_FILE.
+]])
+vpb.receiveDrop = function(Source:any, Item:num, Datatypes:any):str
+   if not offersFiles(Datatypes) then return nil end
+
+   local result:str
+   try
+      input.requestItem(Source, Item ?? 0, 'file', function(Items)
+         local i = 0
+         while Items[i] do
+            local path = Items[i].path
+            if (result is nil) and path and vpf.resolveViewer(path) then result = path end
+            i++
+         end
+      end)
+   except e
+      msg(f'The drop request failed: {e.message}')
+   end
+   return result
+end
+
+@Doc(text=[[
+@desc Register Viewport as a drop target for files.  The window that contains it must be created with
+`dragDrop=true`.  Open(Path) is called with the first dropped file that has a viewer.  Drags that offer no files are
+refused while they hover.
+]])
+vpb.dropTarget = function(Viewport:obj!, Open:func!)
+   Viewport.dropTarget = 1
+
+   Viewport.mtSubscribeInput(JTYPE_DRAG_ITEM, function(VP:obj!, Msg:any!)
+      local pointer = obj.find('SystemPointer')
+      if (Msg.type is JET_CROSSED_OUT) or not pointer?.dragSource then return end
+      pointer.dragFeedback = offersFiles(pointer.dragDatatypes) ? 1 : 0
+   end)
+
+   Viewport.subscribe('DragDrop', function(VP:obj, Args:table)
+      if VP.scene.dropTarget?.id != VP.id then return end
+      local path = vpb.receiveDrop(Args.source, Args.item, Args.datatype)
+      local pointer = obj.find('SystemPointer')
+      if pointer then pointer.dragFeedback = path ? 1 : 0 end
+      if path then Open(path) end
+   end)
+end

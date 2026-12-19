@@ -1,0 +1,78 @@
+-- The status bar at the bottom of the Vuepoint window.  It is drawn as a translucent rectangle across the full width
+-- of its target, so that it darkens the window background in a light theme and lightens it in a dark theme.  The
+-- file summary is shown on the left and the zoom level on the right.
+
+   import 'gui'
+
+   include 'vector'
+
+   namespace vps { }
+
+PAD_X <const> = 8 -- Horizontal padding, scaled by the font size
+PAD_Y <const> = 4 -- Vertical padding above and below the text
+
+SEPARATOR <const> = '   ·   '
+
+vps.DARKEN  = 'rgb(0 0 0 / 0.07)'
+vps.LIGHTEN = 'rgb(255 255 255 / 0.08)'
+
+@Doc(text=[[
+@desc Return the fill for the status bar's rectangle: a translucent white for dark themes, which lightens the window
+background, else a translucent black, which darkens it.  Theme is a `gui` theme table.
+]])
+vps.tint = function(Theme:table!):str
+   scheme = Theme.scheme ?? Theme.palette?.type
+   return (scheme is 'dark') ? vps.LIGHTEN : vps.DARKEN
+end
+
+@Doc(text=[[
+@desc Create a status bar at the bottom of Target, which is normally the window's client viewport so that the bar is
+flush with the window edges.  Theme is the window's theme.  Returns a table with the `viewport`, the `rect` that
+tints the background, the `height` of the bar, `set(Fields)` to show a table from vuepoint_info.status(), and
+`show(Visible)`.  The caller redraws after a change.
+]])
+vps.new = function(Target:obj!, Theme:table!):table
+   local font = gui.fonts.small
+   local text_fill = Theme.palette?.text ?? 'rgb(0 0 0)'
+
+   local vp = Target.new('VectorViewport', { x=0, xOffset=0, yOffset=0, height=1, overflow='hidden' })
+   local rect = vp.new('VectorRectangle', {
+      x=0, y=0, width='100%', height='100%', fill=vps.tint(Theme)
+   })
+
+   local left = vp.new('VectorText', {
+      x=PAD_X, string='', face=font.face, fontSize=font.size, fill=text_fill
+   })
+
+   -- The zoom level is right-aligned to a 1 pixel viewport anchored to the right edge.
+
+   local anchor = vp.new('VectorViewport', { y=0, width=1, xOffset=PAD_X, height='100%', overflow='visible' })
+   local right = anchor.new('VectorText', {
+      x=0, string='', face=font.face, fontSize=font.size, fill=text_fill, align=ALIGN_RIGHT
+   })
+
+   local text_height = left.displayHeight
+   local height = math.ceil(text_height + (PAD_Y * 2))
+   local baseline = PAD_Y + text_height - left.descent
+   vp.height = height
+   left.y = baseline
+   right.y = baseline
+
+   local bar = { viewport=vp, rect=rect, left=left, right=right, height=height }
+
+   bar.set = function(Fields:table)
+      Fields ??= { }
+      local parts = array<str>
+      if Fields.dimensions then parts.push(Fields.dimensions) end
+      if Fields.size then parts.push(Fields.size) end
+      if Fields.format then parts.push(Fields.format) end
+      left.string  = parts.concat(SEPARATOR)
+      right.string = Fields.zoom ?? ''
+   end
+
+   bar.show = function(Visible:bool)
+      vp.visibility = Visible ? VIS_VISIBLE : VIS_HIDDEN
+   end
+
+   return bar
+end

@@ -182,7 +182,15 @@ class objSVG : public Object {
    }
 
    inline ERR getOutputMode(SVGM &Value) noexcept {
-      auto field = &this->Class->Dictionary[17];
+      auto field = &this->Class->Dictionary[18];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getParamSchema(std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[4];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -190,12 +198,12 @@ class objSVG : public Object {
    }
 
    inline ERR getFrameCallback(FUNCTION * &Value) noexcept {
-      auto field = &this->Class->Dictionary[9];
+      auto field = &this->Class->Dictionary[10];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getParamNames(std::span<std::string> &Value) noexcept {
-      auto field = &this->Class->Dictionary[6];
+      auto field = &this->Class->Dictionary[7];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -203,7 +211,7 @@ class objSVG : public Object {
    }
 
    inline ERR getPosition(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[11];
+      auto field = &this->Class->Dictionary[12];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -211,7 +219,7 @@ class objSVG : public Object {
    }
 
    inline ERR getDuration(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[22];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -223,12 +231,12 @@ class objSVG : public Object {
 
    inline ERR setTarget(OBJECTPTR Value) noexcept {
       if (this->initialised()) return ERR::ImmutableField;
-      auto field = &this->Class->Dictionary[16];
+      auto field = &this->Class->Dictionary[17];
       return field->WriteValue(this, field, 0x08000501, Value);
    }
 
    inline ERR setPath(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[7];
+      auto field = &this->Class->Dictionary[8];
       return field->WriteValue(this, field, 0x00804300, &Value);
    }
 
@@ -263,12 +271,12 @@ class objSVG : public Object {
    }
 
    inline ERR setOutputMode(const SVGM Value) noexcept {
-      auto field = &this->Class->Dictionary[17];
+      auto field = &this->Class->Dictionary[18];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setFrameCallback(const FUNCTION Value) noexcept {
-      auto field = &this->Class->Dictionary[9];
+      auto field = &this->Class->Dictionary[10];
       return field->WriteValue(this, field, FD_FUNCTION, &Value);
    }
 

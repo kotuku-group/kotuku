@@ -1,0 +1,268 @@
+-- $TIRI
+-- SVG parameter metadata, discovery and document defaults.
+
+   include 'svg', 'vector'
+   import 'json'
+
+ROOT <const> = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">'
+FILE_NAME <const> = 'temp:svg-param-schema.svg'
+
+@AfterAll function cleanup()
+   mSys.DeleteFile(FILE_NAME)
+end
+
+@Test function DeclarationsAndReferences()
+   local svg <close> = obj<SVG> { statement=ROOT .. [[
+      <xvg:params>
+         <xvg:param name="--z" type="color" default="#abcdef" alpha="false" label="Glaze"/>
+         <xvg:group label="Bond">
+            <xvg:param name="layout" type="int" default="2" values="ignored">
+               <xvg:option value="1" label="First"/><xvg:option value="2"/>
+            </xvg:param>
+            <xvg:param name="room" group="Light" values=" A , ,B " strict="false"/>
+         </xvg:group>
+      </xvg:params>
+      <defs><xvg:params>
+         <xvg:param name="size" type="number" default="3" min="0" max="10" step=".25" hidden="true"/>
+         <xvg:param name="code" label="A &quot;quote&quot;" desc="a&#10;b&#9;c" pattern="^\d{2}$" default="a\b"/>
+      </xvg:params></defs>
+      <rect width="param(w) 20" height="param(h) 10" fill="param(z) red"/>
+   </svg>]] }
+   local schema = json.decode(svg.paramSchema)
+   local p = schema.params
+   assert(schema.version is 1 and #p is 7, svg.paramSchema)
+   assert(p[0].declared and p[0].name is 'z' and p[0].type is 'colour' and p[0].alpha is false)
+   assert(p[0].label is 'Glaze' and p[0].default is '#abcdef' and p[0].strict is nil)
+   assert(p[1].group is 'Bond' and p[1].strict and p[1].options[0].label is 'First')
+   assert(p[1].options[0].value is '1' and p[1].options[1].label is '2')
+   assert(p[2].group is 'Light' and p[2].strict is false and #p[2].options is 2 and p[2].options[1].value is 'B')
+   assert(p[3].hidden and p[3].min is 0 and p[3].max is 10 and p[3].step is 0.25)
+   assert(p[4].label is 'A "quote"' and p[4].desc is 'a\nb\tc' and p[4].pattern is [[^\d{2}$]])
+   assert(p[4].default is [[a\b]] and p[4].alpha is nil)
+   assert(p[5].name is 'h' and p[6].name is 'w' and not p[6].declared)
+   assert(svg.paramNames.concat(',') is 'code,h,layout,room,size,w,z')
+end
+
+@Test function DefaultsAndOverrides()
+   io.writeAll(FILE_NAME, ROOT .. [[
+      <xvg:let name="twice" expr="2 * xvg:num('size', 1)"/>
+      <xvg:params>
+         <xvg:param name="size" type="int" min="1" max="5" default="4"/>
+         <xvg:param name="ink" default="blue" values="blue,red" pattern="^(blue|red)$"/>
+      </xvg:params>
+      <rect id="schemaRect" width="param(twice)" height="param(size) 2" style="fill: env(--ink, red)"/>
+   </svg>]])
+   for sample in values(array<table> {
+      { query='', size=4, ink='blue' },
+      { query='?size=8&ink=green', size=8, ink='green' },
+      { query='?size=8&ink=green', keys=true, size=20, ink='orange' }
+   }) do
+      local svg <close> = obj.new('SVG')
+      svg.path = FILE_NAME .. sample.query
+      if sample.keys then
+         check svg.acSetKey('--size', '20')
+         check svg.acSetKey('ink', 'orange')
+      end
+      check svg.init()
+      local rect = obj.find('schemaRect')
+      assert(rect.width is sample.size * 2 and rect.height is sample.size and rect.fill is sample.ink, svg.paramSchema)
+      assert(json.decode(svg.paramSchema).params[0].default is '4')
+   end
+end
+
+@Test function InferredFallbacks()
+   local svg <close> = obj<SVG> { statement=ROOT .. [[
+      <xvg:let name="w" expr="xvg:num('scale', -2.5)"/>
+      <xvg:let name="s" expr="xvg:str('caption', 'Don''t')"/>
+      <rect width="param(width) 10" height="param(width) 20" fill="param(ink)" stroke="param(edge) none"/>
+      <rect width="20" height="10" style="fill:env(--glaze, #abcdef)" stroke="param(link) url(#ref)"/>
+      <text content-value="param(sample) red"/>
+   </svg>]] }
+   local p = json.decode(svg.paramSchema).params
+   assert(#p is 8 and p[0].default is "Don't" and p[0].type is 'string', svg.paramSchema)
+   assert(p[1].type is 'string' and p[2].type is 'colour' and p[2].default is '#abcdef')
+   assert(p[3].type is 'colour' and p[3].default is nil and p[3].alpha)
+   assert(p[4].type is 'string' and p[5].type is 'colour')
+   assert(p[6].type is 'number' and p[6].default is '-2.5')
+   assert(p[7].type is 'string' and p[7].default is '10' and not p[7].declared)
+   assert(svg.acGetKey('width') != ERR_Okay, 'An inferred fallback must not define a key')
+end
+
+@Test function DeclarationExpressionsDiscoverAdditionalInputs()
+   local svg <close> = obj<SVG> { statement=ROOT .. [[
+      <xvg:params>
+         <xvg:param name="a" expr="xvg:num('p', 1) + xvg:num('q', 2)"/>
+         <xvg:param name="b" expr="xvg:num('r', 3) + xvg:num('s', 4)"/>
+      </xvg:params>
+   </svg>]] }
+   assert(svg.paramNames.concat(',') is 'a,b,p,q,r,s', svg.paramSchema)
+end
+
+@Test function GetKeyRefreshesDeclaredAndDerivedValues()
+   local svg <close> = obj<SVG> { statement=ROOT .. [[
+      <xvg:params><xvg:param name="size" type="int" default="4"/></xvg:params>
+      <xvg:let name="twice" expr="$size * 2"/>
+      <rect id="getKeyRect" width="{$twice}" height="10"/>
+   </svg>]] }
+   assert(svg.getKey('size', '') is '4')
+   check svg.acSetKey('--size', '8.7')
+   assert(svg.getKey('size', '') is '9')
+   assert(svg.getKey('twice', '') is '18')
+   assert(obj.find('getKeyRect').width is 8, 'GetKey must leave the existing scene unchanged')
+   check svg.acSetKey('size', 'invalid')
+   assert(svg.getKey('twice', '') is '8')
+end
+
+@Test function BadHintsAndScope()
+   local svg <close> = obj<SVG> { statement=ROOT .. [[
+      <g><xvg:params><xvg:param name="nested"/></xvg:params></g>
+      <xvg:params>
+         <xvg:param name="abc" type="unknown" default="" min="nan" max="inf" step="0"/>
+         <xvg:param name="--abc" default="ignored"/>
+         <xvg:param name="range" type="int" min="9" max="1"/>
+      </xvg:params>
+   </svg>]] }
+   local p = json.decode(svg.paramSchema).params
+   assert(#p is 2 and p[0].type is 'string' and p[0].default is '', svg.paramSchema)
+   assert(p[0].min is nil and p[0].max is nil and p[0].step is nil)
+   assert(p[1].min is nil and p[1].max is nil)
+   check svg.acDataFeed(nil, DATA_XML, ROOT .. '</svg>')
+   assert((svg.paramSchema ?? '') is '' and #svg.paramNames is 0)
+   assert(svg.acGetKey('abc') != ERR_Okay)
+end
+
+@Test function DeclaredNamesMustBeSettable()
+   local svg <close> = obj<SVG> { statement=ROOT .. [[
+      <xvg:params>
+         <xvg:param name="tile size" default="5"/>
+         <xvg:param name="a(" default="5"/>
+         <xvg:param name="b)" default="5"/>
+         <xvg:param name="--" default="5"/>
+         <xvg:param name="--tile-size" default="6"/>
+      </xvg:params>
+   </svg>]] }
+   local params = json.decode(svg.paramSchema).params
+   assert(#params is 1 and params[0].name is 'tile-size', svg.paramSchema)
+   assert(svg.paramNames.concat(',') is 'tile-size')
+   assert(svg.acGetKey('tile size') != ERR_Okay)
+   assert(svg.acSetKey('tile size', '8') is ERR_InvalidValue)
+   check svg.acSetKey(params[0].name, '8')
+end
+
+@Test function PaintComponentsAndWholeValues()
+   local svg <close> = obj<SVG> { statement=ROOT .. [[
+      <rect width="10" height="10" style="fill:rgb(env(--red, 85) 0 0); stroke:env(--edge)"/>
+      <rect width="10" height="10" fill="rgb({xvg:str('channel', '50')} 0 0)" stroke="{xvg:str('ink')}"/>
+      <rect width="10" height="10" fill="{if (xvg:str('theme', 'dark') = 'dark') then 'black' else 'white'}"/>
+      <rect width="10" height="10" fill="{$paint}" stroke="{if ($flag) then 'black' else 'white'}"/>
+   </svg>]] }
+   local params = { }
+   for p in values(json.decode(svg.paramSchema).params) do params[p.name] = p end
+   assert(params.red.type is 'string' and params.red.default is '85', svg.paramSchema)
+   assert(params.channel.type is 'string' and params.channel.default is '50', svg.paramSchema)
+   assert(params.theme.type is 'string' and params.flag.type is 'string', svg.paramSchema)
+   assert(params.edge.type is 'colour' and params.ink.type is 'colour' and params.paint.type is 'colour')
+end
+
+@Test function PlainSVGAndNestedFallbacks()
+   local svg <close> = obj<SVG> { statement=[[<svg xmlns="http://www.w3.org/2000/svg">
+      <rect width="param(size) 5" height="param(size) 8" style="fill:env(--outer, env(--inner, red))"/>
+   </svg>]] }
+   local p = json.decode(svg.paramSchema).params
+   assert(#p is 3 and p[0].default is 'red' and p[1].default is 'env(--inner, red)', svg.paramSchema)
+   assert(p[2].name is 'size' and p[2].default is '5')
+end
+
+@Test function TypedCoercionAndFallback()
+   local xml = ROOT .. [[
+      <xvg:params>
+         <xvg:param name="seed" type="int" default="10"/>
+         <xvg:param name="gain" type="number" default="2.5"/>
+         <xvg:param name="opt" type="number"/>
+         <xvg:param name="flag" type="bool" default="0"/>
+         <xvg:param name="code" type="string" default="123"/>
+      </xvg:params>
+      <rect id="coercedRect" width="{$seed}" height="{$gain * 10}"
+         x="{if ($flag) then 1 else 0}"
+         y="{if (($flag instance of xs:boolean) and ($code instance of xs:string) and empty($opt)) then 7 else 0}"/>
+   </svg>]]
+
+   -- Valid inputs: float rounds for int, '05' parses as number, 'false' stays boolean false, '123' stays string.
+   local svg <close> = obj.new('SVG')
+   svg.statement = xml
+   check svg.acSetKey('seed', '3.6')
+   check svg.acSetKey('gain', '05')
+   check svg.acSetKey('opt', 'not-a-number')
+   check svg.acSetKey('flag', 'false')
+   check svg.acSetKey('code', '456')
+   check svg.init()
+   local rect = obj.find('coercedRect')
+   assert(rect.width is 4 and rect.height is 50 and rect.x is 0 and rect.y is 7,
+      f'Got width={rect.width} height={rect.height} x={rect.x} y={rect.y}')
+
+   -- Malformed inputs fall back to defaults; true-like booleans become boolean true.
+   local fb <close> = obj.new('SVG')
+   fb.statement = xml
+   check fb.acSetKey('seed', 'abc')
+   check fb.acSetKey('gain', 'nan')
+   check fb.acSetKey('flag', 'yes')
+   check fb.init()
+   rect = obj.find('coercedRect')
+   assert(rect.width is 10 and rect.height is 25 and rect.x is 1 and rect.y is 7,
+      f'Fallback got width={rect.width} height={rect.height} x={rect.x} y={rect.y}')
+end
+
+@Test function OptInClampExprAndParseSymbol()
+   local xml = ROOT .. [[
+      <xvg:params>
+         <xvg:param name="smooth" type="number" default="0.5" min="0" max="1" clamp="true"/>
+         <xvg:param name="free" type="number" default="1" min="0" max="1"/>
+         <xvg:param name="angle" type="number" default="90" min="-180" max="180" expr="xvg:rad($angle)"/>
+         <xvg:param name="mode" default="Chrome" expr="lower-case($mode)"/>
+         <xvg:param name="tint" type="colour"
+            expr="if ($tint) then $tint else if ($mode = 'chrome') then '#cccccc' else '#222222'"/>
+         <xvg:param name="bonus" type="number" default="1" expr="$bonus + xvg:num('extra', 2)"/>
+         <xvg:param name="relief" type="number" default="0.5" min="0" max="1" clamp="true"/>
+      </xvg:params>
+      <xvg:let name="relief" expr="$relief * 10"/>
+      <defs>
+         <symbol id="badge">
+            <rect id="symRect" width="{$smooth * 100}" height="{$free * 10}"/>
+         </symbol>
+      </defs>
+      <rect id="exprRect" width="{$smooth * 100}" height="{$free * 10}"
+         x="{round($angle * 100)}" y="{$relief + $bonus}" fill="{$tint}"/>
+   </svg>]]
+
+   local svg <close> = obj.new('SVG')
+   svg.statement = xml
+   check svg.acSetKey('smooth', '5')
+   check svg.acSetKey('free', '5')
+   check svg.acSetKey('relief', '9')
+   check svg.init()
+
+   local schema = json.decode(svg.paramSchema)
+   local by_name = { }
+   for p in values(schema.params) do by_name[p.name] = p end
+   assert(by_name.smooth.clamp is true, svg.paramSchema)
+   assert(by_name.free.clamp is nil, svg.paramSchema)
+   assert(by_name.angle.default is '90', 'Schema default must stay user-facing')
+   assert(by_name.extra and not by_name.extra.declared and by_name.extra.type is 'number', svg.paramSchema)
+
+   local rect = obj.find('exprRect')
+   assert(rect.width is 100 and rect.height is 50 and rect.x is 157 and rect.y is 13 and rect.fill is '#cccccc',
+      f'Got width={rect.width} height={rect.height} x={rect.x} y={rect.y} fill={rect.fill}')
+
+   -- ParseSymbol() re-evaluates <xvg:param> coercion, clamp, and expr even without <xvg:let>.
+   local sym_only <close> = obj<SVG> { statement=ROOT .. [[
+      <xvg:params>
+         <xvg:param name="w" type="int" default="10" min="5" max="20" clamp="true" expr="$w * 2"/>
+      </xvg:params>
+      <defs><symbol id="tile"><rect id="symOnlyRect" width="{$w}" height="10"/></symbol></defs>
+   </svg>]] }
+   check sym_only.acSetKey('w', '99')
+   local view = sym_only.scene.new('VectorViewport', { })
+   check sym_only.mtParseSymbol('tile', view)
+   local sym_rect = obj.find('symOnlyRect')
+   assert(sym_rect.width is 40, f'Expected clamped & transformed width 40, got {sym_rect.width}')
+end

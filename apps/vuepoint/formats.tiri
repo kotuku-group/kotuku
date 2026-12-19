@@ -1,0 +1,265 @@
+-- File format resolution for Vuepoint.  Image formats come from the class database, so every Image subclass that is
+-- installed can be opened and saved.  RSVG is excluded because SVG files are rendered by the SVG class.  Audio formats
+-- likewise come from the Sound class and its subclasses, and are played rather than displayed.
+
+   namespace vpf { }
+
+CLASSID_IMAGE <const> = 'Image'.hash()
+CLASSID_SOUND <const> = 'Sound'.hash()
+
+-- Text files are displayed with Scintilla, which chooses a syntax highlighter from the file extension.  SVG and RIPL
+-- files are excluded because they are rendered.
+
+vpf.TEXT_EXTENSIONS = array<str> { }
+
+@if(exists='modules:scintilla')
+vpf.TEXT_EXTENSIONS = array<str> {
+   'txt', 'text', 'log', 'md', 'markdown', 'csv', 'ini', 'cfg', 'prop', 'yaml', 'yml', 'toml',
+   'tiri', 'tdl', 'lua', 'c', 'cc', 'cpp', 'cxx', 'h', 'hh', 'hpp', 'hxx', 'py', 'rb', 'pl', 'php', 'sql',
+   'sh', 'bash', 'bat', 'asm', 'pas', 'vb', 'diff', 'cmake',
+   'xml', 'json', 'jsonld', 'html', 'htm', 'xhtml', 'css'
+}
+@end
+
+vpf.SVG_EXTENSIONS      = array<str> { 'svg' }
+vpf.DOCUMENT_EXTENSIONS = array<str> { 'ripl', 'rpl' }
+
+RX_FILE_EXT <const> = r'\.([A-Za-z0-9]+)$'
+
+image_classes = nil
+sound_classes = nil
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the lower-case extension of a file path without the dot, or an empty string if there is none.
+]])
+vpf.extension = function(Path:str!):str
+   return RX_FILE_EXT.extract(Path)?.lower() ?? ''
+end
+
+-- Only SVG accepts a parameter query.  Keep the original URL for the SVG loader.
+
+vpf.sourcePath = function(Path:str!):str
+   local start = Path.find('?', 0, true)
+   if start then
+      local file = Path.sub(0, start)
+      if vpf.extension(file) in vpf.SVG_EXTENSIONS then return file end
+   end
+   return Path
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the Image class and its subclasses that have file extensions, excluding RSVG.  Each entry holds `name`,
+`classID`, `description`, `icon` and `extensions` (lower case, without dots).  The base Image class is first.  The
+result is cached.
+]])
+vpf.imageClasses = function():array<table>
+   if image_classes then return image_classes end
+
+   image_classes = array<table>
+   err, classdb = mSys.ClassDatabase()
+   if err != ERR_Okay then return image_classes end
+
+   for cl in values(classdb) do
+      if (cl.classID is CLASSID_IMAGE) or (cl.parentID is CLASSID_IMAGE) then
+         if cl.name is 'RSVG' then continue end
+         cl.extension ?! continue
+
+         local exts = array<str>
+         for ext in values(cl.extension.split('|')) do
+            exts.push(ext.lower())
+         end
+
+         local entry = {
+            name        = cl.name,
+            classID     = cl.classID,
+            description = cl.description ?? f'{cl.name} Image',
+            icon        = cl.icon,
+            extensions  = exts
+         }
+
+         if cl.classID is CLASSID_IMAGE then
+            image_classes.insert(0, entry)
+         else
+            image_classes.push(entry)
+         end
+      end
+   end
+
+   return image_classes
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the image class entry that handles a file extension (without the dot), or nil.
+]])
+vpf.classForExtension = function(Ext:str):table
+   Ext ?! return nil
+   Ext = Ext.lower()
+   for cl in values(vpf.imageClasses()) do
+      if Ext in cl.extensions then return cl end
+   end
+   return nil
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the Sound class and its subclasses that have file extensions.  Each entry holds `name`, `classID`,
+`description`, `icon` and `extensions` (lower case, without dots).  The base Sound class is first.  The result is
+cached, and is empty if the audio module is not installed.
+]])
+vpf.soundClasses = function():array<table>
+   if sound_classes then return sound_classes end
+
+   sound_classes = array<table>
+   err, classdb = mSys.ClassDatabase()
+   if err != ERR_Okay then return sound_classes end
+
+   for cl in values(classdb) do
+      if (cl.classID is CLASSID_SOUND) or (cl.parentID is CLASSID_SOUND) then
+         cl.extension ?! continue
+
+         local exts = array<str>
+         for ext in values(cl.extension.split('|')) do
+            exts.push(ext.lower())
+         end
+
+         local entry = {
+            name        = cl.name,
+            classID     = cl.classID,
+            description = cl.description ?? f'{cl.name} Audio',
+            icon        = cl.icon,
+            extensions  = exts
+         }
+
+         if cl.classID is CLASSID_SOUND then
+            sound_classes.insert(0, entry)
+         else
+            sound_classes.push(entry)
+         end
+      end
+   end
+
+   return sound_classes
+end
+
+@Doc(text=[[
+@desc Return the sound class entry that handles a file extension (without the dot), or nil.
+]])
+vpf.soundClassForExtension = function(Ext:str):table
+   Ext ?! return nil
+   Ext = Ext.lower()
+   for cl in values(vpf.soundClasses()) do
+      if Ext in cl.extensions then return cl end
+   end
+   return nil
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the kind of viewer for a file path: `'image'`, `'svg'`, `'document'`, `'audio'`, `'text'` or nil if the
+file type is not supported.  Extensions are matched without regard to case.
+]])
+vpf.resolveViewer = function(Path:str):str
+   Path ?! return nil
+   ext = vpf.extension(vpf.sourcePath(Path))
+   if ext is '' then return nil end
+
+   if ext in vpf.SVG_EXTENSIONS then return 'svg' end
+   if ext in vpf.DOCUMENT_EXTENSIONS then return 'document' end
+   if vpf.classForExtension(ext) then return 'image' end
+   if vpf.soundClassForExtension(ext) then return 'audio' end
+   if ext in vpf.TEXT_EXTENSIONS then return 'text' end
+   return nil
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return true if files of a viewer Kind (from resolveViewer()) are rendered from text that the text viewer can
+show as source.  This is true for `'svg'` and `'document'`, and false for every kind if Scintilla is not installed.
+]])
+vpf.hasSource = function(Kind:str):bool
+   if #vpf.TEXT_EXTENSIONS is 0 then return false end
+   return (Kind is 'svg') or (Kind is 'document')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the filter list for opening files: SVG, RIPL, each image class, each sound class and text files.
+]])
+vpf.openFilter = function():array<table>
+   list = array<table> {
+      { name='SVG Images', ext=vpf.SVG_EXTENSIONS.clone() },
+      { name='RIPL Documents', ext=vpf.DOCUMENT_EXTENSIONS.clone() }
+   }
+
+   for cl in values(vpf.imageClasses()) do
+      list.push({ name=cl.description, ext=cl.extensions.clone(), icon=cl.icon })
+   end
+
+   for cl in values(vpf.soundClasses()) do
+      list.push({ name=cl.description, ext=cl.extensions.clone(), icon=cl.icon })
+   end
+
+   if #vpf.TEXT_EXTENSIONS > 0 then
+      list.push({ name='Text Files', ext=vpf.TEXT_EXTENSIONS.clone() })
+   end
+
+   return list
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the filter list for saving images, with one entry per image class.
+]])
+vpf.saveFilter = function():array<table>
+   list = array<table>
+   for cl in values(vpf.imageClasses()) do
+      list.push({ name=cl.description, ext=cl.extensions.clone(), icon=cl.icon })
+   end
+   return list
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Resolve the output path and image class for saving.  The class is chosen from the path's extension.  A path
+with no extension gets `.png` and the base Image class.  Raises `ERR_NoSupport` for an extension that no image class
+can write.
+
+@return The output path and the class ID.
+]])
+vpf.outputTarget = function(Path:str!):<str, num>
+   ext = vpf.extension(Path)
+   if ext is '' then return Path .. '.png', CLASSID_IMAGE end
+
+   cl = vpf.classForExtension(ext)
+   cl ?! raise ERR_NoSupport, f'File extension "{ext}" is not supported for saving.'
+   return Path, cl.classID
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the display names of the supported formats, for the introduction page.
+]])
+vpf.formatNames = function():array<str>
+   names = array<str> { 'SVG', 'RIPL' }
+   for cl in values(vpf.imageClasses()) do
+      names.push(cl.extensions[0].upper())
+   end
+   for cl in values(vpf.soundClasses()) do
+      names.push(cl.extensions[0].upper())
+   end
+   if #vpf.TEXT_EXTENSIONS > 0 then names.push('plain text and source code') end
+   return names
+end

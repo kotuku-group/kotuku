@@ -1,0 +1,362 @@
+-- Vuepoint's SVG parameter editor.  A row owns one control and refreshes silently after the viewer reloads.
+
+   import 'gui', 'gui/toolbar', 'gui/scrollbar', 'gui/slider', 'gui/toggle', 'gui/input', 'gui/combobox'
+   import 'gui/button', 'gui/tooltip', 'gui/colourpicker', 'gui/colourpicker/colour', 'net/url', 'json'
+
+   namespace vpp { }
+
+   include 'display', 'vector'
+
+HEIGHT <const> = gui.rpixel('26dp')
+GAP <const> = gui.rpixel('6dp')
+NUMBER_MASK <const> = [[^[+\-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+\-]?[0-9]+)?$]]
+
+function parseBool(Value:str):bool
+   local text = (Value ?? '').trim().lower()
+   if (text is '1') or (text is 'true') or (text is 'yes') or (text is 'on') then return true end
+   if (text is '0') or (text is 'false') or (text is 'no') or (text is 'off') then return false end
+   return nil
+end
+
+function colourHex(Value:str, Alpha:bool):str
+   local c = colourmath.parseColour(Value)
+   c ?! return nil
+   local r, g, b = colourmath.oklchToSrgb(c.l, c.c, c.h)
+   return colourmath.toHex(r, g, b, (Alpha != false) ? c.alpha : 1).lower()
+end
+
+-- Return the canonical value for an edit, or nil to reject it.  Reset bypasses validation.
+
+function validate(Row:table!, Value:str!):str
+   local p = Row.param
+   if p.options then
+      for item in values(p.options) do
+         if item.value is Value then return Value end
+      end
+      if p.strict != false then return nil end
+   end
+   if p.type is 'bool' then
+      local state = parseBool(Value)
+      if state is nil then return nil end
+      if (p.default is '1') or (p.default is '0') then return state ? '1' : '0' end
+      return state ? 'true' : 'false'
+   elseif (p.type is 'number') or (p.type is 'int') then
+      local number = tonumber(Value)
+      if (number is nil) or (number != number) or (math.abs(number) is math.huge) then return nil end
+      if p.type is 'int' then number = math.round(number) end
+      if p.min != nil then number = math.max(number, p.min) end
+      if p.max != nil then number = math.min(number, p.max) end
+      return tostring(number)
+   elseif p.type is 'colour' then
+      return colourHex(Value, p.alpha)
+   elseif Row.widget.inputMask and not Row.widget.inputMask.test(Value) then
+      return nil
+   end
+   return Value
+end
+
+function rowText(Target:obj!, Text:str!, Heading:bool):obj
+   local style = table.merge(gui.fonts.widget, gui.getTheme(Target).widget.text)
+   if Heading then style.weight = 700 end
+   local label = Target.new('VectorText', {
+      x=0, y=0, string=Text, lineLimit=1, fontStyle=gui.fontStyle(style)
+   })
+   local _, ascent = gui.layout.textMetrics(label)
+   label.y = math.round((HEIGHT + ascent) / 2)
+   return label
+end
+
+-- Only write controls whose displayed value changed.  In particular, leave an uncommitted edit and its caret alone
+-- when a different parameter triggered the reload.
+
+function refresh(Row:table!, Value:str)
+   local p = Row.param
+   if Value != nil then Row.reset.viewport.acShow() else Row.reset.viewport.acHide() end
+   local text = Value or p.default or ''
+   if Row.displayed is text then return end
+   Row.displayed = text
+   local widget = Row.widget
+   if Row.kind is 'toggle' then
+      local state = parseBool(text)
+      if state is nil then state = parseBool(p.default) end
+      widget.setState(state is true)
+   elseif Row.kind is 'slider' then
+      if not Row.dragging then widget.setValue(tonumber(text) or p.min, true) end
+   elseif Row.kind is 'colour' then
+      local hex = colourHex(text, p.alpha)
+      Row.swatch.fill = hex or 'transparent'
+      Row.readout.string = hex or text
+   else
+      if p.options then
+         for item in values(p.options) do
+            if item.value is text then text = item.label; break end
+         end
+      end
+      if widget.text.string != text then widget.setText(text) end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function makeSwatch(Panel:table!, Row:table!, Target:obj!)
+   Row.kind = 'colour'
+   Row.widget = gui.button({
+      target=Target, x=0, y=0, width=HEIGHT, height=HEIGHT,
+      events={ activate=function() Panel.pickColour(Row.param.name) end }
+   })
+   local button = Row.widget.viewport
+   local tile = math.floor((HEIGHT - 6) / 4)
+   local inset = (HEIGHT - tile * 4) / 2
+   for y in {0 to 4} do
+      for x in {0 to 4} do
+         button.new('VectorRectangle', {
+            x=inset + x * tile, y=inset + y * tile, width=tile, height=tile,
+            fill=((x+y) % 2 is 0) ? '#dddddd' : '#999999'
+         }).acDisable()
+      end
+   end
+   Row.swatch = button.new('VectorRectangle', { x=inset, y=inset, width=tile * 4, height=tile * 4 })
+   Row.swatch.acDisable()
+   Row.readout = rowText(Target, '', false)
+   Row.readout.x = HEIGHT + GAP
+end
+
+function makeSlider(Panel:table!, Row:table!, Config:table!)
+   local p = Row.param
+   Row.kind = 'slider'
+   Config.{
+      min=p.min, max=p.max, step=p.step or ((p.type is 'int') ? 1 : 0), valuePos='out-max',
+      events={
+         press=function() Row.dragging = true end,
+         activate=function(Value)
+            if Row.dragging then Row.pending = Value
+            else Panel.setValue(p.name, tostring(Value)) end
+         end
+      }
+   }
+   Row.widget = gui.slider(Config)
+
+   -- Both the thumb and the track can begin a gesture.  Keyboard and wheel steps have no preceding press.
+   function release(Viewport, Msg)
+      repeat
+         if (Msg.type is JET_LMB) and (Msg.value is 0) then
+            Row.dragging = false
+            if Row.pending != nil then
+               local value = Row.pending
+               Row.pending = nil
+               Panel.setValue(p.name, tostring(value))
+            end
+         end
+         Msg = Msg.next
+      until not Msg
+   end
+   Row.widget.thumbVP.mtSubscribeInput(JTYPE_BUTTON, release)
+   Row.widget.trackVP.mtSubscribeInput(JTYPE_BUTTON, release)
+end
+
+function makeControl(Panel:table!, Row:table!, Target:obj!)
+   local p = Row.param
+   local config = { target=Target, x=0, y=0, xOffset=0, height=HEIGHT }
+   local numeric = (p.type is 'number') or (p.type is 'int')
+   if p.options then
+      Row.kind = 'combobox'
+      config.{
+         items=p.options, allowCustom=(p.strict is false),
+         events={ activate=function(Item)
+            local value:str = (Item is <table>) ? Item.value : Item
+            if Item is <str> then
+               for item in values(p.options) do
+                  if item.label is Item then value = item.value; break end
+               end
+            end
+            Panel.setValue(p.name, value)
+         end }
+      }
+      Row.widget = gui.combobox(config)
+   elseif p.type is 'bool' then
+      Row.kind = 'toggle'
+      config.events = { activate=function() Panel.setValue(p.name, tostring(Row.widget.value)) end }
+      Row.widget = gui.toggle(config)
+   elseif numeric and (p.min != nil) and (p.max != nil) and (p.min < p.max) then
+      makeSlider(Panel, Row, config)
+   elseif p.type is 'colour' then
+      makeSwatch(Panel, Row, Target)
+   else
+      Row.kind = 'input'
+      config.maskMode = 'commit'
+      config.events = { activate=function(Event)
+         Panel.setValue(p.name, (Event.text != '') ? Event.text : nil)
+      end }
+      Row.widget = gui.input(config)
+      local pattern = numeric ? NUMBER_MASK : p.pattern
+      if pattern?? then
+         try
+            Row.widget.inputMask = regex.new(pattern)
+         except e
+            msg(f'Ignoring invalid pattern for {p.name}. {e.message}')
+         end
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function buildRows(Panel:table!, Schema:array<any>!)
+   Panel.colourDialog?.cancel()
+   Panel.rows = { }
+   Panel.content?.free()
+   Panel.page.y = 0
+   Panel.content = Panel.page.new('VectorViewport', { x=GAP, y=0, xOffset=GAP, height='100%' })
+   local y = GAP
+   local group:str
+   for p in values(Schema) do
+      Panel.names.push(p.name)
+      if p.hidden then continue end
+      if p.group != group then
+         group = p.group
+         if group?? then
+            local heading = rowText(Panel.content, group, true)
+            heading.y += y
+            y += HEIGHT + GAP
+         end
+      end
+
+      local line = Panel.content.new('VectorViewport', { x=0, y=y, width='100%', height=HEIGHT })
+      local row = { param=p, viewport=line }
+      Panel.rows[p.name] = row
+      local label = line.new('VectorViewport', { x=0, y=0, width='35%', height=HEIGHT, overflow=VOF_HIDDEN })
+      row.label = rowText(label, p.label ?? p.name, false)
+      row.tip = gui.hoverTip({ target=label, text=p.desc ?? p.label ?? p.name })
+
+      local control = line.new('VectorViewport', {
+         x='36%', y=0, xOffset=HEIGHT + GAP, height=HEIGHT, overflow=VOF_HIDDEN
+      })
+      makeControl(Panel, row, control)
+      row.reset = gui.button({
+         target=line, xOffset=0, y=0, width=HEIGHT, height=HEIGHT, icon='items/undo',
+         events={ activate=function() Panel.setValue(row.param.name, nil) end }
+      })
+      y += HEIGHT + GAP
+   end
+   Panel.page.height = y
+end
+
+-- The names in a copied URL follow the panel order, including any hidden overrides.
+
+vpp.queryString = function(Names:array<str>!, Values:table!):str
+   local parts = array<str>
+   for name in values(Names) do
+      local value = Values[name]
+      if value != nil then parts.push(url.encode(name) .. '=' .. url.encode(value)) end
+   end
+   return parts.concat('&')
+end
+
+vpp.url = function(Path:str!, Names:array<str>!, Values:table!):str
+   local start = Path.find('?', 0, true)
+   if start then Path = Path.sub(0, start) end
+   local _, name = io.splitPath(Path)
+   name ?= Path
+   local query = vpp.queryString(Names, Values)
+   return (query is '') ? name : name .. '?' .. query
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Create a scrollable SVG parameter form in Options.target.  load(Path, Schema, Values) accepts the decoded
+parameter array and a table of explicit overrides.  changed(Name, Value, Immediate) reports an edit or a row reset
+(nil).  reset() reports that every override has been cleared.
+]])
+vpp.newPanel = function(Options:table!):table
+   local panel = { rows={ }, names=array<str>, values={ } }
+   panel.viewport = Options.target.new('VectorViewport', {
+      x=Options.x, y=Options.y, xOffset=Options.xOffset, yOffset=Options.yOffset,
+      width=Options.width or gui.rpixel('360dp'), height=Options.height
+   })
+
+   panel.toolbar = gui.toolbar({
+      target=panel.viewport, x=0, y=0, xOffset=0, flush=true,
+      createItems=function(Bar)
+         Bar.addItem(1, 'Copy URL', 'Copy the File Name and Parameters as a URL', 'items/link',
+            function() panel.copyURL() end)
+         Bar.addItem(2, 'Reset', 'Clear Every Parameter Value', 'items/undo', function() panel.reset() end)
+      end
+   })
+   local top = panel.toolbar.viewport.height
+   top += gui.separator(panel.viewport, 'h', top)
+   local body = panel.viewport.new('VectorViewport', { x=0, y=top, xOffset=0, yOffset=0 })
+   panel.view = body.new('VectorViewport', { x=0, y=0, xOffset=0, yOffset=0, overflow=VOF_HIDDEN })
+   panel.page = panel.view.new('VectorViewport', { x=0, y=0, width='100%', height=1 })
+   panel.scrollbar = gui.scrollbar({ target=body, view=panel.view, page=panel.page, direction='vertical' })
+
+   panel.load = function(Path:str!, Schema:array<any>!, Values:table!)
+      local signature = json.encode(Schema)
+      panel.values = { }
+      for name, value in pairs(Values) do panel.values[name] = value end
+      if (Path != panel.path) or (signature != panel.signature) then
+         panel.path = Path
+         panel.signature = signature
+         panel.names.clear()
+         buildRows(panel, Schema)
+      end
+      for name, row in pairs(panel.rows) do refresh(row, panel.values[name]) end
+   end
+
+   panel.setValue = function(Name:str!, Value:str):bool
+      local row = panel.rows[Name]
+      row ?! return false
+      row.displayed = nil
+      if Value != nil then
+         Value = validate(row, Value)
+         if Value is nil then
+            refresh(row, panel.values[Name])
+            return false
+         end
+      end
+      panel.values[Name] = Value
+      refresh(row, Value)
+      Options.changed?(Name, Value, row.kind != 'input')
+      return true
+   end
+
+   panel.pickColour = function(Name:str!)
+      local row = panel.rows[Name]
+      if panel.colourDialog or (row?.kind != 'colour') then return end
+      panel.colourDialog = gui.dialog.colour({
+         colour=row.displayed ?? '#000000', title='Colour for ' .. (row.param.label ?? Name), popOver=Options.popOver,
+         feedback=function(Colour, Status)
+            if Status is 'active' then return end
+            panel.colourDialog = nil
+            if Colour and (panel.rows[Name] is row) then
+               panel.setValue(Name, colourmath.toHex(Colour.r, Colour.g, Colour.b, Colour.a))
+            end
+         end
+      })
+   end
+
+   panel.copyURL = function():str
+      panel.path ?! return nil
+      local text = vpp.url(panel.path, panel.names, panel.values)
+      local clip <close> = obj.new('clipboard', { })
+      check clip.mtAddText(text)
+      return text
+   end
+
+   panel.reset = function()
+      panel.values = { }
+      for row in values(panel.rows) do
+         row.displayed = nil
+         refresh(row, nil)
+      end
+      Options.reset?()
+   end
+
+   panel.free = function()
+      panel.colourDialog?.cancel()
+      panel.rows = { }
+      panel.viewport.free()
+   end
+
+   return panel
+end

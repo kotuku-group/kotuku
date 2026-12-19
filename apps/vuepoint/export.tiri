@@ -1,0 +1,150 @@
+-- Off-screen rendering and saving for Vuepoint, shared by Save As and the command-line output mode.
+
+   import './formats'
+
+   include 'svg', 'image', 'display'
+
+   namespace vpe { }
+
+DEFAULT_WIDTH  <const> = 1920 -- Used when an SVG declares no size
+DEFAULT_HEIGHT <const> = 1080
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the native size of an SVG document, from its root viewport's width and height, else its view box, else
+the 1920x1080 default.  Fractional sizes are rounded up.  Use the SVG object's Viewport field, not the scene's, because
+an SVG drawn into a target shares the target's scene.
+]])
+vpe.svgSize = function(Viewport:obj!):<num, num>
+   vp = Viewport
+   width  = vp.width
+   height = vp.height
+   if width  <= 0 then width  = vp.viewWidth end
+   if height <= 0 then height = vp.viewHeight end
+   if width  <= 0 then width  = DEFAULT_WIDTH end
+   if height <= 0 then height = DEFAULT_HEIGHT end
+   return math.ceil(width), math.ceil(height)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Render an SVG file at its native size and return the result as a 32-bit Image object with an alpha channel.
+The document is loaded independently of any on-screen copy, so the window size and animation state do not affect
+the output.  Params is an optional table of document parameters (name = value), set before the document is parsed.
+OutputMode optionally selects one of the document's SVGM outputs, such as `SVGM_NORMAL`, in place of the final image.
+]])
+vpe.renderSVG = function(Path:str!, Params:table, OutputMode:num):obj
+   local svg <close> = obj.new('svg')
+   svg.path = Path
+   if Params then
+      for name, value in pairs(Params) do check svg.acSetKey(name, value) end
+   end
+   check svg.init()
+   if (OutputMode != nil) and (OutputMode != SVGM_FINAL) then svg.outputMode = OutputMode end
+   scene = svg.scene
+
+   width, height = vpe.svgSize(svg.viewport)
+   scene.pageWidth  = width
+   scene.pageHeight = height
+
+   -- New bitmap data is uninitialised, and BMF_CLEAR cannot be used because it clears before the bitmap is
+   -- initialised (and Clear makes the alpha opaque anyway).  An unblended fill of 0 makes it transparent.
+
+   local bmp <close> = obj.new('bitmap', { width=width, height=height, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   bmp.mtDrawRectangle(0, 0, width, height, 0, BAF_FILL)
+   scene.bitmap = bmp
+   check scene.acDraw()
+
+   pic = obj.new('image', {
+      width = width, height = height, bitsPerPixel = 32, flags = PCF_NEW|PCF_FORCE_ALPHA_32
+   })
+   check bmp.acCopyData(pic.bitmap)
+   return pic
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Load an image file with any installed Image class and return the Image object.
+]])
+vpe.loadImage = function(Path:str!):obj
+   return obj.new('image', { src=Path, flags=PCF_FORCE_ALPHA_32 })
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Copy a bitmap into a new Image object, e.g. to save what is shown on screen.
+]])
+vpe.imageFromBitmap = function(Bitmap:obj!):obj
+   pic = obj.new('image', {
+      width = Bitmap.width, height = Bitmap.height, bitsPerPixel = Bitmap.bitsPerPixel,
+      flags = PCF_NEW|PCF_FORCE_ALPHA_32
+   })
+   check Bitmap.acCopyData(pic.bitmap)
+   return pic
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Save an Image object to Path in the format of ClassID.
+]])
+vpe.saveImage = function(Picture:obj!, Path:str!, ClassID:num!)
+   local file <close> = obj.new('file', { flags=FL_NEW|FL_WRITE, path=Path })
+   check Picture.acSaveImage(file, ClassID)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Copy the viewer's content to the clipboard.  The text viewer copies its selected text; other viewers copy
+`Viewer.image()`, which the clipboard stores as `CLIPTYPE_IMAGE`.  Returns the clipboard datatype that was added, or
+nil if there was nothing to copy (no `image()` and no text selection).  Raises an exception on failure.
+]])
+vpe.copyToClipboard = function(Viewer:table!):num
+   if Viewer.kind is 'text' then
+      text = Viewer.editor?.selectedText
+      text ?! return nil
+      local clip <close> = obj.new('clipboard', { })
+      check clip.mtAddText(text)
+      return CLIPTYPE_TEXT
+   end
+
+   Viewer.image ?! return nil
+   local pic <close> = Viewer.image()
+   local clip <close> = obj.new('clipboard', { })
+   check clip.mtAddObjects(0, array<int> { pic.id, 0 }, 0)
+   return CLIPTYPE_IMAGE
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Render a source file to an image file.  The source may be any image format or an SVG file.  The output
+format follows Output's extension, and `.png` is appended if it has none.  Raises an exception on failure.
+
+@return The output path, and the width and height of the saved image.
+]])
+vpe.convert = function(Source:str!, Output:str!):<str, num, num>
+   path, class_id = vpf.outputTarget(Output)
+
+   local pic:obj
+   kind = vpf.resolveViewer(Source)
+   if kind is 'image' then
+      pic = vpe.loadImage(Source)
+   elseif kind is 'svg' then
+      pic = vpe.renderSVG(Source)
+   else
+      raise ERR_NoSupport, f'Input file "{Source}" is not supported for direct rendering.'
+   end
+
+   defer
+      pic.free()
+   end
+
+   vpe.saveImage(pic, path, class_id)
+   return path, pic.bitmap.width, pic.bitmap.height
+end

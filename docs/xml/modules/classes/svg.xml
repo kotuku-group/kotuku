@@ -88,7 +88,7 @@
         <param type="STRING" name="Value">Pointer to a buffer space large enough to hold the retrieved value.</param>
       </input>
       <description>
-<p>GetKey() returns the document-level value of a parameter that was defined with <action>SetKey</action> or the query string of the <fl>Path</fl>.  A value defined by <action>SetKey</action> takes precedence.  A leading <code>--</code> is removed from the key.  Values declared by <code>&lt;param&gt;</code> elements are scoped to their <code>&lt;use&gt;</code> instance and cannot be retrieved.</p>
+<p>GetKey() returns the document-level value of a parameter.  Document expressions read <action>SetKey</action> values first, then the <fl>Path</fl> query string, then defaults declared in <fl>ParamSchema</fl>.  A leading <code>--</code> is removed from the key.  Values declared by <code>&lt;param&gt;</code> elements are scoped to their <code>&lt;use&gt;</code> instance and cannot be retrieved.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
@@ -356,7 +356,18 @@
       <access read="G">Get</access>
       <type>kt::vector&lt;std::string&gt;</type>
       <description>
-<p>This field returns sorted, unique names referenced by <code>param()</code>, <code>env()</code>, valid <code>xvg:requiredParams</code> tests and XVG expressions.  It includes parameters without supplied values.  XVG expressions contribute parameter variables and literal names passed to parameter helper functions.  The name of an <code>&lt;xvg:let&gt;</code> declaration is reported only if one of its declarations reads that name, as in <code>xvg:num('margin', 4)</code>, because <action>SetKey</action> cannot change the value of any other derived name.  Names are reported without a leading <code>--</code>.  An <code>env()</code> binding in a custom property is reported when it reaches an element.  The array is empty before parsing or when the document references no parameters.</p>
+<p>This field returns sorted, unique names declared in <fl>ParamSchema</fl> or referenced by <code>param()</code>, <code>env()</code>, valid <code>xvg:requiredParams</code> tests and XVG expressions.  It includes parameters without supplied values.  XVG expressions contribute parameter variables and literal names passed to parameter helper functions.  The name of an <code>&lt;xvg:let&gt;</code> is inferred as an input only if one of its declarations reads that name, as in <code>xvg:num('margin', 4)</code>.  <action>SetKey</action> cannot change the value of any other derived name.  Names are reported without a leading <code>--</code>.  An <code>env()</code> binding in a custom property is reported when it reaches an element.  The array is empty before parsing or when the document has no parameters.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ParamSchema</name>
+      <comment>Describes the document parameters as UTF-8 JSON.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>After parsing, the JSON object has a <code>version</code> of 1 and a <code>params</code> array.  Each entry has a <code>name</code>, a <code>type</code> (<code>string</code>, <code>number</code>, <code>int</code>, <code>bool</code> or <code>colour</code>) and a boolean <code>declared</code>.  Entries from <code>&lt;xvg:params&gt;</code> appear in document order, followed by other names from <fl>ParamNames</fl> in alphabetical order.  An inferred default describes a literal fallback at a reference and does not define the parameter.</p>
+<p>Entries can include a string <code>default</code>, <code>label</code>, <code>desc</code>, <code>group</code>, <code>pattern</code>, numeric <code>min</code>, <code>max</code>, <code>step</code> and a boolean <code>hidden</code>.  Colour entries include <code>alpha</code>.  An <code>options</code> array of value and label pairs includes a matching <code>strict</code> flag on the parameter.  These hints are for clients.  <action>SetKey</action> and query values take precedence over declared defaults regardless of the hints.  The field is empty before parsing or if there are no parameters.</p>
       </description>
     </field>
 

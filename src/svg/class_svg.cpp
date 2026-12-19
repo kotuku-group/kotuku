@@ -216,9 +216,9 @@ static ERR SVG_DataFeed(extSVG *Self, struct acDataFeed *Args)
 -ACTION-
 GetKey: Retrieves the value of a document parameter.
 
-GetKey() returns the document-level value of a parameter that was defined with #SetKey() or the query string of
-the #Path.  A value defined by #SetKey() takes precedence.  A leading `--` is removed from the key.  Values declared
-by `&lt;param&gt;` elements are scoped to their `&lt;use&gt;` instance and cannot be retrieved.
+GetKey() returns the document-level value of a parameter.  Document expressions read #SetKey() values first, then
+the #Path query string, then defaults declared in #ParamSchema.  A leading `--` is removed from the key.  Values
+declared by `&lt;param&gt;` elements are scoped to their `&lt;use&gt;` instance and cannot be retrieved.
 
 -ERRORS-
 Okay
@@ -230,6 +230,8 @@ UnsupportedField: The parameter is not defined.
 static ERR SVG_GetKey(extSVG *Self, struct acGetKey *Args)
 {
    if ((not Args) or (not Args->Value)) return ERR::Args;
+
+   if (Self->DerivedParamsDirty) eval_document_lets(Self);
 
    if (auto value = find_param(Self, nullptr, param_key(Args->Key))) {
       Args->Value->assign(*value);
@@ -327,7 +329,7 @@ static ERR SVG_ParseSymbol(extSVG *Self, struct svg::ParseSymbol *Args)
    if (not Self->Scene) return log.warning(ERR::DoesNotExist);
 
    if (auto tagref = find_href_tag(Self, Args->ID)) {
-      if (not Self->LetDecls.empty()) eval_document_lets(Self);
+      if ((not Self->LetDecls.empty()) or (not Self->ParamDecls.empty())) eval_document_lets(Self);
       ParamScope scope;
       scope.ScopeID = ++Self->NextParamScopeID;
       TagInstance symbol(Self, *tagref, &scope);
@@ -807,14 +809,11 @@ static ERR SVG_SetKey(extSVG *Self, struct acSetKey *Args)
    if ((not Args) or (Args->Key.empty())) return ERR::NullArgs;
 
    const auto key = param_key(Args->Key);
-   if (key.empty()) return ERR::InvalidValue;
-
-   for (auto ch : key) {
-      if ((unsigned(ch) <= 0x20) or (ch IS '(') or (ch IS ')')) return ERR::InvalidValue;
-   }
+   if (not valid_param_key(key)) return ERR::InvalidValue;
 
    if (auto it = Self->Params.find(key); it != Self->Params.end()) it->second.assign(Args->Value);
    else Self->Params.emplace(std::string(key), std::string(Args->Value));
+   Self->DerivedParamsDirty = (not Self->ParamDecls.empty()) or (not Self->LetDecls.empty());
    Self->ParamsModified = true;
    Self->ParamEpoch++;
    return ERR::Okay;
@@ -965,11 +964,13 @@ static ERR GET_FrameCallback(extSVG *Self, FUNCTION **Value)
 static ERR SET_FrameCallback(extSVG *Self, FUNCTION *Value)
 {
    if (Self->FrameCallback.defined()) Self->FrameCallback.unpin();
+
    if (Value) {
       Self->FrameCallback = *Value;
       if (Self->FrameCallback.defined()) Self->FrameCallback.pin();
    }
    else Self->FrameCallback.clear();
+
    return ERR::Okay;
 }
 
@@ -1049,18 +1050,42 @@ static ERR SET_OutputMode(extSVG *Self, SVGM Value)
 -FIELD-
 ParamNames: Lists the names of the parameters that the document references.
 
-This field returns sorted, unique names referenced by `param()`, `env()`, valid `xvg:requiredParams` tests and
-XVG expressions.  It includes parameters without supplied values.  XVG expressions contribute parameter variables and
-literal names passed to parameter helper functions.  The name of an `&lt;xvg:let&gt;` declaration is reported only if
-one of its declarations reads that name, as in `xvg:num('margin', 4)`, because #SetKey() cannot change the value of
-any other derived name.  Names are reported without a leading `--`.  An `env()` binding in a custom property is
-reported when it reaches an element.  The array is empty before parsing or when the document references no parameters.
+This field returns sorted, unique names declared in #ParamSchema or referenced by `param()`, `env()`, valid
+`xvg:requiredParams` tests and XVG expressions.  It includes parameters without supplied values.  XVG expressions
+contribute parameter variables and literal names passed to parameter helper functions.  The name of an
+`&lt;xvg:let&gt;` is inferred as an input only if one of its declarations reads that name, as in
+`xvg:num('margin', 4)`.  #SetKey() cannot change the value of any other derived name.  Names are reported
+without a leading `--`.  An `env()` binding in a custom property is reported when it reaches an element.  The
+array is empty before parsing or when the document has no parameters.
 
 *********************************************************************************************************************/
 
 static ERR GET_ParamNames(extSVG *Self, std::span<std::string> &Value)
 {
    Value = std::span<std::string>(Self->ParamNames.data(), Self->ParamNames.size());
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ParamSchema: Describes the document parameters as UTF-8 JSON.
+
+After parsing, the JSON object has a `version` of 1 and a `params` array.  Each entry has a `name`, a `type`
+(`string`, `number`, `int`, `bool` or `colour`) and a boolean `declared`.  Entries from `&lt;xvg:params&gt;`
+appear in document order, followed by other names from #ParamNames in alphabetical order.  An inferred default
+describes a literal fallback at a reference and does not define the parameter.
+
+Entries can include a string `default`, `label`, `desc`, `group`, `pattern`, numeric `min`, `max`, `step` and a
+boolean `hidden`.  Colour entries include `alpha`.  An `options` array of value and label pairs includes a matching
+`strict` flag on the parameter.  These hints are for clients.  #SetKey() and query values take precedence over
+declared defaults regardless of the hints.  The field is empty before parsing or if there are no parameters.
+
+*********************************************************************************************************************/
+
+static ERR GET_ParamSchema(extSVG *Self, std::string_view &Value)
+{
+   Value = Self->ParamSchemaJSON;
    return ERR::Okay;
 }
 
@@ -1274,6 +1299,7 @@ static const FieldArray clSVGFields[] = {
    { "FrameCallback", FDF_VIRTUAL|FDF_FUNCTION|FDF_RW|FDF_PURE, GET_FrameCallback, SET_FrameCallback },
    { "OutputMode",    FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, GET_OutputMode, SET_OutputMode, &clSVGSVGM },
    { "ParamNames",    FDF_VIRTUAL|FDF_VECTOR|FDF_CPPSTRING|FDF_R, GET_ParamNames },
+   { "ParamSchema",   FDF_VIRTUAL|FDF_CPPSTRING|FDF_R, GET_ParamSchema },
    { "Position",      FDF_VIRTUAL|FDF_DOUBLE|FDF_R, GET_Position },
    { "Duration",      FDF_VIRTUAL|FDF_DOUBLE|FDF_R, GET_Duration },
    END_FIELD
