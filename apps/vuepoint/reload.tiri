@@ -1,0 +1,103 @@
+-- Live reload for Vuepoint: a debounced call, and a watch on a file that reports changes to it.
+--
+-- The watch is placed on the file's folder rather than the file itself, because editors often save by writing a new
+-- file and renaming it over the old one, which ends a watch on the old file.  Watching the folder also reports a file
+-- that reappears after it was deleted.
+
+   namespace vpr { }
+
+vpr.DELAY = 0.2 -- Editors often write a file in several steps, so changes are gathered for this long
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return a debounced call to Function.  `trigger()` (re)starts a timer of Seconds, and Function is called when
+the timer expires without being triggered again.  `cancel()` stops a pending call, and `pending()` reports whether
+there is one.  Function may call `trigger()` itself.
+]])
+vpr.debounce = function(Seconds:num!, Function:func!):table
+   local timer:any
+   local d = { }
+
+   d.cancel = function()
+      if timer then
+         mSys.UpdateTimer(timer, 0)
+         timer = nil
+      end
+   end
+
+   d.pending = function():bool
+      return timer != nil
+   end
+
+   d.trigger = function()
+      d.cancel()
+      local err
+      err, timer = mSys.SubscribeTimer(Seconds, function()
+         timer = nil -- Function may trigger again, which must not cancel this timer while it is being called
+         try
+            Function()
+         except e
+            msg(f'Debounced call failed: {e.message}')
+         end
+         return ERR_Terminate
+      end)
+      if err != ERR_Okay then
+         timer = nil
+         msg(f'Failed to subscribe to a timer: {mSys.GetErrorMsg(err)}')
+      end
+   end
+
+   return d
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Watch the file at Path and call `Callback(Path)` after it is modified, created, deleted or renamed.  Calls are
+debounced by Delay seconds (vpr.DELAY by default), so a save that takes several steps is reported once.
+The callback should check whether the file exists, because deletion is reported in the same way.  A change of
+unknown type in the folder, which some platforms report, is also passed on.
+
+Returns a table with `path` and `free()`, or nil if the platform cannot watch the folder.
+]])
+vpr.watch = function(Path:str!, Callback:func!, Delay:num):table
+   local err, resolved = mSys.ResolvePath(Path, RSF_NO_FILE_CHECK)
+   if err != ERR_Okay then resolved = Path end
+
+   local folder, name = io.splitPath(resolved)
+   if (folder ?? '') is '' or (name ?? '') is '' then return nil end
+
+   local pending = vpr.debounce(Delay ?? vpr.DELAY, function()
+      Callback(Path)
+   end)
+
+   local file:obj
+   try
+      file = obj.new('file', { path = folder })
+   except e
+      msg(f'Unable to watch "{folder}": {e.message}')
+      return nil
+   end
+
+   -- Path is relative to the folder, and is nil for events on the folder itself.
+
+   local watch_err = file.mtWatch(function(MonitoredFile, Changed:str, Flags:num)
+      if (Flags is 0) or (Changed is name) then pending.trigger() end
+   end, MFF_MODIFY|MFF_CREATE|MFF_DELETE|MFF_MOVED)
+
+   if watch_err != ERR_Okay then
+      msg(f'File watching is not available for "{folder}": {mSys.GetErrorMsg(watch_err)}')
+      file.free()
+      return nil
+   end
+
+   return {
+      path = Path,
+      free = function()
+         pending.cancel()
+         file?.free()
+         file = nil
+      end
+   }
+end

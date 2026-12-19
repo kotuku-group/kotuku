@@ -40,5 +40,6 @@ module({ name="SVG", copyright="Paul Manias © 2010-2026", version=1.0, timestam
     int FrameRate      # Maximum frame rate to use for animation.
     ~int(SVGM) AvailableMaps
     ~int(SVGM) OutputMode
+    ~string ParamSchema
   ]])
 end)

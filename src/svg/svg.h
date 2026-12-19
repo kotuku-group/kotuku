@@ -107,10 +107,12 @@ struct SVGStringHash {
 template<typename Value> using SVGStringLookupMap =
    ankerl::unordered_dense::map<std::string, Value, SVGStringHash, std::equal_to<>>;
 
-// Text consumers share the serialised value. XQuery also distinguishes boolean results from string literals.
+enum class XvgValueKind : uint8_t { AUTO, STRING, BOOLEAN };
+
+// Text consumers share the serialised value. XQuery also distinguishes booleans and explicit strings from numbers.
 struct SVGParamValue {
    std::string Text;
-   bool IsBoolean = false;
+   XvgValueKind Kind = XvgValueKind::AUTO;
 };
 
 using SVGDerivedParams = SVGStringLookupMap<std::optional<SVGParamValue>>;
@@ -208,6 +210,19 @@ struct svgGradientStop {
    double opacity;
 };
 
+struct XvgParamOption {
+   std::string Value, Label;
+};
+
+struct XvgParamDecl {
+   std::string Name, Type = "string", Label, Desc, Group, Pattern;
+   std::optional<std::string> Default, Expr;
+   std::optional<double> Min, Max, Step;
+   std::vector<XvgParamOption> Options;
+   int LineNo = 0;
+   bool Declared = false, Strict = true, Alpha = true, Hidden = false, Clamp = false;
+};
+
 class extSVG : public svg_render_source {
    public:
    FUNCTION FrameCallback;
@@ -286,8 +301,12 @@ class extSVG : public svg_render_source {
    uint32_t ParamEpoch = 0;
    uint32_t ScopedPaintCacheEpoch = 0;
    bool ParamsModified = false; // True if Params or DerivedParams changed since ParsedParams was snapshotted
+   bool DerivedParamsDirty = false; // SetKey() changed an input since the last evaluation
    std::vector<std::string> ConditionParamNames; // Names read by valid requiredParams attributes
    std::vector<std::string> ParamNames; // Backing store for the ParamNames field
+   std::vector<XvgParamDecl> ParamDecls;
+   SVGStringLookupMap<size_t> ParamIndex;
+   std::string ParamSchemaJSON;
    ankerl::unordered_dense::map<int, std::vector<UseCustomProp>> UseCustomProps; // By the XTag.ID of each <use>
    bool HasXvgNamespace = false;
    bool HasXvgConditions = false;
@@ -787,6 +806,9 @@ inline constexpr auto SVF_kotuku_data         = kt::strhash("xvg:data");
 inline constexpr auto SVF_kotuku_query        = kt::strhash("xvg:query");
 inline constexpr auto SVF_kotuku_let          = kt::strhash("xvg:let");
 inline constexpr auto SVF_kotuku_param        = kt::strhash("xvg:param");
+inline constexpr auto SVF_kotuku_params       = kt::strhash("xvg:params");
+inline constexpr auto SVF_kotuku_group        = kt::strhash("xvg:group");
+inline constexpr auto SVF_kotuku_option       = kt::strhash("xvg:option");
 inline constexpr auto SVF_kotuku_curve        = kt::strhash("xvg:curve");
 inline constexpr auto SVF_kotuku_maps         = kt::strhash("xvg:maps");
 inline constexpr auto SVF_kotuku_pathTransition = kt::strhash("xvg:pathTransition");

@@ -1,0 +1,64 @@
+-- The background drawn behind the viewer, so that transparent areas of images and SVG documents are visible.  The
+-- choices are a checkerboard, the theme's background colour, black and white.  Text and RIPL viewers draw their own
+-- background over it.
+
+   include 'vector'
+
+   namespace vpbk { }
+
+CHECKER_SIZE  <const> = 8
+CHECKER_LIGHT <const> = 'rgb(255 255 255)'
+CHECKER_DARK  <const> = 'rgb(204 204 204)'
+
+FILLS <const> = {
+   black = 'rgb(0 0 0)',
+   white = 'rgb(255 255 255)'
+}
+
+@Doc(text=[[
+@desc Create a background that fills Target.  It is created as Target's first child, so that it is drawn behind
+everything else in Target.  ThemeFill is the fill used for the 'theme' choice.  Returns a table with the `name` of the
+current choice, the `rect` that draws it, `fill(Name)` to get the fill for a choice, and `set(Name)` to change it.
+Unknown names are ignored.  The caller redraws Target after a change.
+]])
+vpbk.new = function(Target:obj!, ThemeFill:str!, Name:str):table
+   local pattern = Target.scene.new('VectorPattern', {
+      x = 0, y = 0, width = CHECKER_SIZE * 2, height = CHECKER_SIZE * 2,
+      pageWidth = CHECKER_SIZE * 2, pageHeight = CHECKER_SIZE * 2,
+      units = VUNIT_USERSPACE, spreadMethod = VSPREAD_REPEAT
+   })
+   pattern.viewport.new('VectorRectangle', {
+      x = 0, y = 0, width = CHECKER_SIZE * 2, height = CHECKER_SIZE * 2, fill = CHECKER_LIGHT
+   })
+   pattern.viewport.new('VectorRectangle', {
+      x = 0, y = 0, width = CHECKER_SIZE, height = CHECKER_SIZE, fill = CHECKER_DARK
+   })
+   pattern.viewport.new('VectorRectangle', {
+      x = CHECKER_SIZE, y = CHECKER_SIZE, width = CHECKER_SIZE, height = CHECKER_SIZE, fill = CHECKER_DARK
+   })
+
+   local pattern_name = f'vuepoint_checker_{pattern.id}'
+   check Target.scene.mtAddDef(pattern_name, pattern)
+
+   local rect = Target.new('VectorRectangle', { x = 0, y = 0, width = '100%', height = '100%' })
+   rect.acMoveToBack()
+
+   local bkgd = { name = nil, rect = rect }
+
+   bkgd.fill = function(Choice:str!):str
+      if Choice is 'checkerboard' then return f'url(#{pattern_name})' end
+      if Choice is 'theme' then return ThemeFill end
+      return FILLS[Choice]
+   end
+
+   bkgd.set = function(Choice:str)
+      local fill = Choice and bkgd.fill(Choice)
+      fill ?! return
+      bkgd.name = Choice
+      rect.fill = fill
+   end
+
+   bkgd.set(Name ?? 'checkerboard')
+   if bkgd.name is nil then bkgd.set('checkerboard') end
+   return bkgd
+end

@@ -171,6 +171,9 @@ static uint32_t svg_tag_hash(const XTag &Tag) noexcept
          case strhash("query"):   return SVF_kotuku_query;
          case strhash("let"):     return SVF_kotuku_let;
          case SVF_param:          return SVF_kotuku_param;
+         case strhash("params"):  return SVF_kotuku_params;
+         case strhash("group"):   return SVF_kotuku_group;
+         case strhash("option"):  return SVF_kotuku_option;
          case SVF_particle:       return SVF_kotuku_particle;
          case SVF_pathTransition: return SVF_kotuku_pathTransition;
          case SVF_shape:          return SVF_kotuku_shape;

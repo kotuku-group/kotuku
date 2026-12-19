@@ -83,6 +83,7 @@ flute_test (svg_pattern_aspect_ratio "tests/test_pattern_aspect_ratio.tiri" LABE
 flute_test (svg_xvg_xquery "tests/test_xvg_xquery.tiri" LABELS suite_graphics suite_xml)
 flute_test (svg_xvg_data_query "tests/test_xvg_data_query.tiri" LABELS suite_graphics suite_xml)
 flute_test (svg_params "tests/test_svg_params.tiri" LABELS suite_graphics)
+flute_test (svg_params_schema "tests/test_svg_param_schema.tiri" LABELS suite_graphics)
 flute_test (svg_maps "tests/test_svg_maps.tiri" LABELS suite_graphics)
 flute_test (svg_filter_primitives "tests/test_filter_primitives.tiri" LABELS suite_graphics)
 flute_test (svg_filter_lighting_xml "tests/test_filter_lighting_xml.tiri" LABELS suite_graphics)

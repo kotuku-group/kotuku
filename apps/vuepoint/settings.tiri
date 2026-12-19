@@ -1,0 +1,139 @@
+-- Persisted settings for Vuepoint, stored as a config file in `user:config/vuepoint.cfg`:
+--
+--   [Window]  Width, Height, BrowserWidth, ParamHeight (percentage of the file view's column)
+--   [View]    Background, LiveReload (1 or 0)
+--   [Browser] Folder
+--   [Recent]  0, 1, 2 ...  Most recent first
+--
+-- Missing or invalid values fall back to the defaults.  Command-line options take precedence over saved values; the
+-- application applies them.
+
+   import 'config'
+
+   namespace vpcfg { }
+
+vpcfg.PATH        = 'user:config/vuepoint.cfg'
+vpcfg.MAX_RECENT  = 10
+vpcfg.BACKGROUNDS = array<str> { 'checkerboard', 'theme', 'black', 'white' }
+vpcfg.MIN_PARAM_HEIGHT = 5 -- Limits of ParamHeight, a percentage
+vpcfg.MAX_PARAM_HEIGHT = 80
+
+DEFAULT_WIDTH         <const> = 1024
+DEFAULT_HEIGHT        <const> = 800
+DEFAULT_BROWSER_WIDTH <const> = 200
+DEFAULT_PARAM_HEIGHT  <const> = 20
+MIN_SIZE              <const> = 100
+MAX_SIZE              <const> = 16384
+
+----------------------------------------------------------------------------------------------------------------------
+
+function sizeValue(Value:str, Default:num!):num
+   n = tonumber(Value ?? '')
+   if (n is nil) or (n < MIN_SIZE) or (n > MAX_SIZE) then return Default end
+   return math.floor(n)
+end
+
+@Doc(text=[[
+@desc Return a settings table holding the default values.
+]])
+vpcfg.defaults = function():table
+   return {
+      width        = DEFAULT_WIDTH,
+      height       = DEFAULT_HEIGHT,
+      browserWidth = DEFAULT_BROWSER_WIDTH,
+      paramHeight  = DEFAULT_PARAM_HEIGHT,
+      background   = 'checkerboard',
+      liveReload   = true,
+      folder       = nil,
+      recent       = array<str>
+   }
+end
+
+@Doc(text=[[
+@desc Load the settings from Path (vpcfg.PATH by default).  A missing or unreadable file gives the
+defaults.
+]])
+vpcfg.load = function(Path:str):table
+   settings = vpcfg.defaults()
+
+   local data:table
+   try
+      data = config.decode(io.readAll(Path ?? vpcfg.PATH))
+   except
+      return settings
+   end
+
+   window = data.Window ?? { }
+   settings.width        = sizeValue(window.Width, DEFAULT_WIDTH)
+   settings.height       = sizeValue(window.Height, DEFAULT_HEIGHT)
+   settings.browserWidth = sizeValue(window.BrowserWidth, DEFAULT_BROWSER_WIDTH)
+
+   param_height = tonumber(window.ParamHeight ?? '')
+   if param_height and (param_height >= vpcfg.MIN_PARAM_HEIGHT) and
+      (param_height <= vpcfg.MAX_PARAM_HEIGHT) then
+      settings.paramHeight = param_height
+   end
+
+   background = data.View?.Background
+   if background and (background in vpcfg.BACKGROUNDS) then settings.background = background end
+   if data.View?.LiveReload is '0' then settings.liveReload = false end
+
+   folder = data.Browser?.Folder
+   if folder and (folder != '') then settings.folder = folder end
+
+   recent = data.Recent ?? { }
+   for i in {0 to vpcfg.MAX_RECENT} do
+      path = recent[tostring(i)]
+      if path is nil then break end
+      if path != '' then settings.recent.push(path) end
+   end
+
+   return settings
+end
+
+@Doc(text=[[
+@desc Save Settings to Path (vpcfg.PATH by default), creating the folder if necessary.  Raises an
+exception on failure.
+]])
+vpcfg.save = function(Settings:table!, Path:str)
+   Path ?= vpcfg.PATH
+
+   data = {
+      Window = {
+         Width        = tostring(math.floor(Settings.width ?? DEFAULT_WIDTH)),
+         Height       = tostring(math.floor(Settings.height ?? DEFAULT_HEIGHT)),
+         BrowserWidth = tostring(math.floor(Settings.browserWidth ?? DEFAULT_BROWSER_WIDTH)),
+         ParamHeight  = string.format('%.1f', Settings.paramHeight ?? DEFAULT_PARAM_HEIGHT)
+      },
+      View = {
+         Background = Settings.background ?? 'checkerboard',
+         LiveReload = (Settings.liveReload is false) ? '0' : '1'
+      }
+   }
+
+   if Settings.folder then data.Browser = { Folder = Settings.folder } end
+
+   if Settings.recent and (#Settings.recent > 0) then
+      data.Recent = { }
+      for i, path in Settings.recent do
+         if i >= vpcfg.MAX_RECENT then break end
+         data.Recent[tostring(i)] = path
+      end
+   end
+
+   folder = io.splitPath(Path)
+   if (folder ?? '') != '' then mSys.CreateFolder(folder, PERMIT_USER_READ|PERMIT_USER_WRITE|PERMIT_USER_EXEC) end
+   io.writeAll(Path, config.encode(data))
+end
+
+@Doc(text=[[
+@desc Move Path to the front of the recent-files list in Settings, removing any earlier entry for it and trimming
+the list to MAX_RECENT entries.
+]])
+vpcfg.addRecent = function(Settings:table!, Path:str!)
+   local list = array<str> { Path }
+   for existing in values(Settings.recent ?? array<str>) do
+      if (existing != Path) and (#list < vpcfg.MAX_RECENT) then list.push(existing) end
+   end
+   Settings.recent = list
+end

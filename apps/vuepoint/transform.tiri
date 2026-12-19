@@ -1,0 +1,391 @@
+-- View transforms for Vuepoint: zoom, pan, rotation in steps of 90 degrees, and flipping.
+--
+-- A zoomable viewer is built as `view > page > stage > content`:
+--
+--   view     The clipping viewport that the scrollbar scrolls.
+--   page     The scrollable page.  It is sized to the transformed content, and never smaller than the view, so that
+--            small content can be centred.
+--   stage    Fills the page and receives pointer input.  Wheel events bubble up from the content and stop here, so
+--            the scrollbar's own wheel handler on the page is not used for these viewers.
+--   content  Holds the document at its native size, with the transform applied through a matrix.
+--
+-- Coordinates are in three spaces: content (native document units), page and view.  View coordinates are relative
+-- to the top left of the view, so they are the same as pointer positions relative to the view.
+
+   module vector as mVec
+
+   namespace vpt { }
+
+vpt.MIN_SCALE = 0.01
+vpt.MAX_SCALE = 32
+
+-- Zoom In and Zoom Out step through these levels.  A scale between two levels steps to the next one.
+
+ZOOM_LEVELS <const> = array<double> {
+   0.01, 0.02, 0.03, 0.05, 0.08, 0.1, 0.15, 0.2, 0.25, 1/3, 0.5, 2/3, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32
+}
+
+-- Cosine and sine for each supported rotation, kept exact to avoid rounding noise in the matrix.
+
+ROTATION_COS <const> = { [0] = 1, [90] = 0, [180] = -1, [270] = 0 }
+ROTATION_SIN <const> = { [0] = 0, [90] = 1, [180] = 0, [270] = -1 }
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the zoom level after Scale in Direction (positive for in, negative for out).  If there is no further
+level, Scale is returned unchanged.
+]])
+vpt.nextLevel = function(Scale:num!, Direction:num!):num
+   if Direction > 0 then
+      for level in values(ZOOM_LEVELS) do
+         if level > Scale * 1.001 then return level end
+      end
+   else
+      local result = Scale
+      for level in values(ZOOM_LEVELS) do
+         if level < Scale * 0.999 then result = level else break end
+      end
+      return result
+   end
+   return Scale
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Create a transform for a viewer.  Options:
+
+* `view`, `page`, `stage`, `content`: the viewports described at the top of this file.
+* `width`, `height`: the native size of the content.
+* `upscale`: if true, Fit can enlarge content that is smaller than the view.  Otherwise Fit stops at 1:1.
+* `keys`: a function returning the keys held down, as a table with the booleans `ctrl` and `space`.  Ctrl+wheel
+  zooms, and Space plus the left button pans.  Pointer events carry no qualifiers, so the application tracks them.
+* `changed`: called with the transform after the scale, rotation or flip changes.
+
+The content opens at Fit.  Returns a table with the state fields `scale`, `rotation` (0, 90, 180 or 270, clockwise),
+`flipX`, `flipY` and `fit` (true while the scale follows the view size), and the methods below.
+]])
+vpt.new = function(Options:table!):table
+   local View    = Options.view
+   local Page    = Options.page
+   local Stage   = Options.stage
+   local Content = Options.content
+   local width   = Options.width
+   local height  = Options.height
+
+   assert(View and Page and Stage and Content, 'The view, page, stage and content viewports are required.')
+   assert(width > 0 and height > 0, 'The content size must be greater than zero.')
+
+   local tf = {
+      scale    = 1,
+      rotation = 0,
+      flipX    = false,
+      flipY    = false,
+      fit      = true,
+      offsetX  = 0, -- Position of the transformed content within the page
+      offsetY  = 0,
+      extentW  = width, -- Size of the transformed content
+      extentH  = height
+   }
+
+   local _, matrix = check Content.mtNewMatrix(false)
+   local pan:table -- Set while the user drags the page
+   local busy = false
+   local again = false
+
+   function notify()
+      if Options.changed then Options.changed(tf) end
+   end
+
+   -- Drawing is only possible when the scene is hosted by a surface.
+
+   function redraw()
+      if View.scene.surface then View.acDraw() end
+   end
+
+   -- The native size after rotation.
+
+   function rotatedSize():<num, num>
+      if (tf.rotation is 90) or (tf.rotation is 270) then return height, width end
+      return width, height
+   end
+
+   function setPagePosition(X:num!, Y:num!)
+      -- The page can be briefly smaller than the view, e.g. after a scroll bar is removed and before the layout
+      -- follows the new view size, so the lower bound is limited to 0.
+      x = math.floor(math.clamp(X, math.min(View.width - Page.width, 0), 0))
+      y = math.floor(math.clamp(Y, math.min(View.height - Page.height, 0), 0))
+      if Page.x != x then Page.x = x end
+      if Page.y != y then Page.y = y end
+   end
+
+   -- Size the page for the current scale and rotation, centre the content in it and update the matrix.  The page
+   -- position is clamped, which keeps it valid after the view is resized.
+
+   function applyLayout()
+      if tf.fit then tf.scale = tf.fitScale() end
+
+      local rw, rh = rotatedSize()
+      local ew = rw * tf.scale
+      local eh = rh * tf.scale
+      local vw = View.width
+      local vh = View.height
+      local pw = math.max(math.ceil(ew), vw)
+      local ph = math.max(math.ceil(eh), vh)
+
+      tf.extentW = ew
+      tf.extentH = eh
+      tf.offsetX = math.floor((pw - ew) * 0.5)
+      tf.offsetY = math.floor((ph - eh) * 0.5)
+
+      if Page.width != pw then Page.width = pw end
+      if Page.height != ph then Page.height = ph end
+
+      local fx = tf.flipX ? -1 : 1
+      local fy = tf.flipY ? -1 : 1
+      check mVec.ParseTransform(matrix, f'translate({tf.offsetX + ew * 0.5} {tf.offsetY + eh * 0.5}) ' ..
+         f'scale({fx} {fy}) rotate({tf.rotation}) scale({tf.scale}) translate({-width * 0.5} {-height * 0.5})')
+
+      setPagePosition(Page.x, Page.y)
+   end
+
+   -- Lay out again, then move the page so that the content point (CX, CY) is at view position (VX, VY).
+
+   function relayoutAround(CX:num!, CY:num!, VX:num!, VY:num!)
+      applyLayout()
+      local px, py = tf.contentToPage(CX, CY)
+      setPagePosition(VX - px, VY - py)
+      redraw()
+      notify()
+   end
+
+   -- Lay out again, keeping the content point at the centre of the view in place.
+
+   function relayoutCentred()
+      local vx = View.width * 0.5
+      local vy = View.height * 0.5
+      local cx, cy = tf.viewToContent(vx, vy)
+      relayoutAround(cx, cy, vx, vy)
+   end
+
+   ---------------------------------------------------------------------------------------------------------------
+   -- Coordinate conversion
+
+   tf.contentToPage = function(X:num!, Y:num!):<num, num>
+      local cos = ROTATION_COS[tf.rotation]
+      local sin = ROTATION_SIN[tf.rotation]
+      local x = (X - width * 0.5) * tf.scale
+      local y = (Y - height * 0.5) * tf.scale
+      local rx = x * cos - y * sin
+      local ry = x * sin + y * cos
+      if tf.flipX then rx = -rx end
+      if tf.flipY then ry = -ry end
+      return rx + tf.offsetX + tf.extentW * 0.5, ry + tf.offsetY + tf.extentH * 0.5
+   end
+
+   tf.pageToContent = function(X:num!, Y:num!):<num, num>
+      local cos = ROTATION_COS[tf.rotation]
+      local sin = ROTATION_SIN[tf.rotation]
+      local x = X - tf.offsetX - tf.extentW * 0.5
+      local y = Y - tf.offsetY - tf.extentH * 0.5
+      if tf.flipX then x = -x end
+      if tf.flipY then y = -y end
+      local rx = x * cos + y * sin -- The inverse rotation
+      local ry = -x * sin + y * cos
+      return rx / tf.scale + width * 0.5, ry / tf.scale + height * 0.5
+   end
+
+   tf.viewToContent = function(X:num!, Y:num!):<num, num>
+      return tf.pageToContent(X - Page.x, Y - Page.y)
+   end
+
+   tf.contentToView = function(X:num!, Y:num!):<num, num>
+      local px, py = tf.contentToPage(X, Y)
+      return px + Page.x, py + Page.y
+   end
+
+   ---------------------------------------------------------------------------------------------------------------
+   -- Public operations
+
+   -- The scale at which the rotated content fits the view.
+
+   tf.fitScale = function():num
+      local vw = View.width
+      local vh = View.height
+      if (vw <= 0) or (vh <= 0) then return 1 end
+      local rw, rh = rotatedSize()
+      local scale = math.min(vw / rw, vh / rh)
+      if (not Options.upscale) and (scale > 1) then scale = 1 end
+      return scale
+   end
+
+   -- The scale is clamped to MIN_SCALE and MAX_SCALE.  The content point at view position (X, Y) stays in place,
+   -- which defaults to the centre of the view.
+
+   tf.setScale = function(Scale:num!, X:num, Y:num)
+      Scale = math.clamp(Scale, vpt.MIN_SCALE, vpt.MAX_SCALE)
+      X ?= View.width * 0.5
+      Y ?= View.height * 0.5
+      local cx, cy = tf.viewToContent(X, Y)
+      tf.fit   = false
+      tf.scale = Scale
+      relayoutAround(cx, cy, X, Y)
+   end
+
+   tf.zoomIn = function(X:num, Y:num)
+      tf.setScale(vpt.nextLevel(tf.scale, 1), X, Y)
+   end
+
+   tf.zoomOut = function(X:num, Y:num)
+      tf.setScale(vpt.nextLevel(tf.scale, -1), X, Y)
+   end
+
+   tf.actualSize = function()
+      tf.setScale(1)
+   end
+
+   -- Fit the content to the view.  The scale then follows the view size until it is changed.
+
+   tf.fitToView = function()
+      tf.fit = true
+      applyLayout()
+      setPagePosition(0, 0)
+      redraw()
+      notify()
+   end
+
+   -- Rotate clockwise by Degrees, which must be a multiple of 90.
+
+   tf.rotate = function(Degrees:num!)
+      assert(Degrees % 90 is 0, 'Rotation must be a multiple of 90 degrees.')
+      local cx, cy = tf.viewToContent(View.width * 0.5, View.height * 0.5)
+      tf.rotation = (tf.rotation + Degrees) % 360
+      if tf.rotation < 0 then tf.rotation += 360 end
+      relayoutAround(cx, cy, View.width * 0.5, View.height * 0.5)
+   end
+
+   -- Flip the content as it is displayed, so that Horizontal mirrors it left to right on screen whatever the rotation.
+
+   tf.flip = function(Horizontal:bool)
+      if Horizontal then tf.flipX = not tf.flipX else tf.flipY = not tf.flipY end
+      relayoutCentred()
+   end
+
+   tf.panBy = function(DX:num!, DY:num!)
+      local x = Page.x
+      local y = Page.y
+      setPagePosition(x + DX, y + DY)
+      if (Page.x != x) or (Page.y != y) then redraw() end
+   end
+
+   -- The extent of the transformed content, as it is displayed.
+
+   tf.extent = function():<num, num>
+      return tf.extentW, tf.extentH
+   end
+
+   -- The view state as a plain table, for restore() on a new transform of the same file, e.g. after a reload.
+
+   tf.state = function():table
+      return {
+         scale = tf.scale, rotation = tf.rotation, flipX = tf.flipX, flipY = tf.flipY, fit = tf.fit,
+         pageX = Page.x, pageY = Page.y
+      }
+   end
+
+   -- Apply a state from state().  The page position is clamped, so a state taken from content of a different size is
+   -- safe to apply.  The changed callback is not called.
+
+   tf.restore = function(State:table!)
+      tf.rotation = State.rotation ?? 0
+      tf.flipX    = State.flipX is true
+      tf.flipY    = State.flipY is true
+      tf.fit      = State.fit is true
+      if not tf.fit then
+         tf.scale = math.clamp(State.scale ?? 1, vpt.MIN_SCALE, vpt.MAX_SCALE)
+      end
+      applyLayout()
+      setPagePosition(State.pageX ?? 0, State.pageY ?? 0)
+      redraw()
+   end
+
+   ---------------------------------------------------------------------------------------------------------------
+   -- Fit follows the view size, and the page must be at least the size of the view.  Feedback can arrive while
+   -- the layout is being changed (reading a viewport's size can regenerate the tree), so nested calls are deferred
+   -- until the current layout is complete.
+
+   View.mtSubscribeFeedback(FM_PATH_CHANGED, function(Viewport, Event)
+      if busy then
+         again = true
+         return
+      end
+
+      busy = true
+      defer
+         busy = false
+      end
+
+      local old_scale = tf.scale
+      local passes = 0
+      repeat
+         again = false
+         applyLayout()
+         passes++
+      until (not again) or (passes >= 3)
+
+      if tf.scale != old_scale then notify() end
+   end)
+
+   ---------------------------------------------------------------------------------------------------------------
+   -- Pointer input.  Coordinates come from absX and absY because wheel events that bubble up from the content keep
+   -- the coordinates of the vector that received them.
+
+   function viewPosition(Event):<num, num>
+      return Event.absX - View.absX, Event.absY - View.absY
+   end
+
+   function wheelDelta(PageLength:num!, ViewLength:num!, Value:num!):num
+      local length = PageLength - ViewLength
+      if length <= 0 then return 0 end
+      if length > ViewLength then length = ViewLength end
+      return -Value * length * 0.06
+   end
+
+   Stage.mtSubscribeInput(JTYPE_EXT_MOVEMENT|JTYPE_BUTTON|JTYPE_MOVEMENT, function(Viewport, Events)
+      local keys = Options.keys ? Options.keys() : { }
+      local ev:any = Events
+      while ev do
+         if ev.type is JET_WHEEL then
+            if keys.ctrl then
+               local x, y = viewPosition(ev)
+               if ev.value < 0 then
+                  tf.zoomIn(x, y)
+               elseif ev.value > 0 then
+                  tf.zoomOut(x, y)
+               end
+            else
+               tf.panBy(0, wheelDelta(Page.height, View.height, ev.value))
+            end
+         elseif ev.type is JET_WHEEL_X then
+            tf.panBy(wheelDelta(Page.width, View.width, ev.value), 0)
+         elseif (ev.type is JET_MMB) or ((ev.type is JET_LMB) and (pan or keys.space)) then
+            if ev.value > 0 then
+               pan = { button = ev.type, x = ev.absX, y = ev.absY }
+            elseif pan and (pan.button is ev.type) then
+               pan = nil
+            end
+         elseif pan and (ev.type is JET_ABS_XY) then
+            local dx = ev.absX - pan.x
+            local dy = ev.absY - pan.y
+            pan.x = ev.absX
+            pan.y = ev.absY
+            tf.panBy(dx, dy)
+         end
+         ev = ev.next
+      end
+   end)
+
+   applyLayout()
+   return tf
+end

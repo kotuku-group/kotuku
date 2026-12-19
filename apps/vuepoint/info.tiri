@@ -1,0 +1,326 @@
+-- File information for Vuepoint: the summary shown in the status bar and the details shown by the Info dialog.  The
+-- functions take a viewer table (see viewers.tiri).  File details are read once and cached in the viewer's `stats`.
+
+   import './formats'
+
+   include 'image', 'vector', 'svg'
+
+   namespace vpi { }
+
+CLASSID_IMAGE <const> = 'Image'.hash()
+
+RX_PAGE      <const> = r'<page(\s|\/|>)'
+
+-- The outputs that an SVG document can render, in menu order (see SVG.AvailableMaps).
+
+OUTPUT_MAPS <const> = array<table> {
+   { flag = SVGM_FINAL,        label = 'Final' },
+   { flag = SVGM_DIFFUSE,      label = 'Diffuse' },
+   { flag = SVGM_BUMP,         label = 'Bump' },
+   { flag = SVGM_NORMAL,       label = 'Normal' },
+   { flag = SVGM_AO,           label = 'Ambient Occlusion' },
+   { flag = SVGM_ROUGHNESS,    label = 'Roughness' },
+   { flag = SVGM_METALLIC,     label = 'Metallic' },
+   { flag = SVGM_REFLECTIVITY, label = 'Reflectivity' }
+}
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the outputs present in Maps, an SVGM bit mask from SVG.AvailableMaps, as an array of `{ flag, label }`
+tables in menu order.
+]])
+vpi.outputMaps = function(Maps:num):array<table>
+   local result = array<table>
+   if Maps then
+      for entry in values(OUTPUT_MAPS) do
+         if Maps has entry.flag then result.push(entry) end
+      end
+   end
+   return result
+end
+
+@Doc(text=[[
+@desc Return the label of an SVGM output, e.g. `Normal`, or nil if Mode is not a single known output.
+]])
+vpi.outputLabel = function(Mode:num):str
+   for entry in values(OUTPUT_MAPS) do
+      if entry.flag is Mode then return entry.label end
+   end
+end
+
+@Doc(text=[[
+@desc Return a file size as text, e.g. `512 bytes`, `1.5 KB` or `2.25 MB`.
+]])
+vpi.formatSize = function(Bytes:num!):str
+   if Bytes < 1024 then return (Bytes is 1) ? '1 byte' : f'{Bytes} bytes' end
+   if Bytes < 1024 * 1024 then return string.format('%.1f KB', Bytes / 1024) end
+   if Bytes < 1024 * 1024 * 1024 then return string.format('%.2f MB', Bytes / (1024 * 1024)) end
+   return string.format('%.2f GB', Bytes / (1024 * 1024 * 1024))
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the size and modification date of a file as `{ size, modified }`, where `modified` is a
+`YYYY-MM-DD HH:MM:SS` string.  Returns an empty table if the file cannot be opened.
+]])
+vpi.fileDetails = function(Path:str!):table
+   try
+      local file <close> = obj.new('file', { path=Path, flags=FL_READ })
+      local date = file.date
+      return {
+         size     = file.size,
+         modified = string.format('%04d-%02d-%02d %02d:%02d:%02d',
+            date.year, date.month, date.day, date.hour, date.minute, date.second)
+      }
+   except
+      return { }
+   end
+end
+
+-- File details are cached in the viewer, so that the status bar does not reopen the file on every zoom change.
+
+function details(Viewer:table!):table
+   if Viewer.stats.file is nil then
+      Viewer.stats.file = Viewer.path and vpi.fileDetails(Viewer.path) or { }
+   end
+   return Viewer.stats.file
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the name of the viewer's file format, e.g. `PNG`, `SVG`, `RIPL` or `Text`.  The image format is the Image
+class for the file's extension.  Returns nil for the introduction and error pages.
+]])
+vpi.formatName = function(Viewer:table!):str
+   if Viewer.kind is 'image' then
+      -- The base Image class reads PNG files itself, so its name does not identify the format
+      ext = vpf.extension(Viewer.path)
+      cl = vpf.classForExtension(ext)
+      cl ?! return 'Image'
+      return (cl.classID is CLASSID_IMAGE) ? ext.upper() : cl.name
+   elseif Viewer.kind is 'svg' then
+      if Viewer.outputMode and (Viewer.outputMode != SVGM_FINAL) then
+         return f'SVG ({vpi.outputLabel(Viewer.outputMode)})'
+      end
+      return 'SVG'
+   elseif Viewer.kind is 'document' then
+      return 'RIPL'
+   elseif Viewer.kind is 'text' then
+      return 'Text'
+   elseif Viewer.kind is 'audio' then
+      -- The base Sound class reads WAV files itself, so its name does not identify the format
+      ext = vpf.extension(Viewer.path)
+      cl = vpf.soundClassForExtension(ext)
+      cl ?! return 'Audio'
+      return (cl.name is 'Sound') ? ext.upper() : cl.name
+   end
+end
+
+@Doc(text=[[
+@desc Return a duration in seconds as `M:SS`, or `H:MM:SS` from an hour.  Fractions of a second are dropped.
+]])
+vpi.formatDuration = function(Seconds:num!):str
+   total = math.floor(math.max(0, Seconds))
+   hours = math.floor(total / 3600)
+   minutes = math.floor((total % 3600) / 60)
+   if hours > 0 then return string.format('%d:%02d:%02d', hours, minutes, total % 60) end
+   return string.format('%d:%02d', minutes, total % 60)
+end
+
+@Doc(text=[[
+@desc Return a summary of a Sound object's stream, e.g. `44.1 kHz stereo`.
+]])
+vpi.audioSummary = function(Sound:obj!):str
+   rate = string.format('%g kHz', math.round(Sound.sampleRate / 100) / 10)
+   channels = Sound.channels
+   if channels is 1 then return f'{rate} mono' end
+   if channels is 2 then return f'{rate} stereo' end
+   return f'{rate} {channels} channels'
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the status bar fields for a viewer as a table of strings: `dimensions` (e.g. `640 x 480`, the line
+count for text, or the duration for audio), `size` (the file size), `format` and `zoom` (e.g. `100%`, for viewers with a transform).  Fields that
+do not apply are nil, and the table is empty for the introduction and error pages.
+]])
+vpi.status = function(Viewer:table!):table
+   local result = { }
+   Viewer.path ?! return result
+
+   stats = Viewer.stats
+   if stats.width and stats.height then
+      result.dimensions = f'{stats.width} x {stats.height}'
+   elseif stats.lines then
+      result.dimensions = (stats.lines is 1) ? '1 line' : f'{stats.lines} lines'
+   elseif stats.duration then
+      result.dimensions = vpi.formatDuration(stats.duration)
+   end
+
+   file = details(Viewer)
+   if file.size then result.size = vpi.formatSize(file.size) end
+   result.format = vpi.formatName(Viewer)
+   if Viewer.transform then result.zoom = vpi.zoomText(Viewer.transform.scale) end
+   return result
+end
+
+@Doc(text=[[
+@desc Return a zoom scale as a percentage, e.g. `100%`, or `2.5%` with one decimal place below 10%.
+]])
+vpi.zoomText = function(Scale:num!):str
+   local percent = Scale * 100
+   if percent < 10 then return string.format('%.1f%%', percent) end
+   return string.format('%.0f%%', percent)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Image details come from the file's header.  The viewer loads images with FORCE_ALPHA_32, which hides the file's
+-- own bit depth, so the header is read again here.
+
+function imageDetails(Path:str!, Rows:array<table>!)
+   try
+      local pic <close> = obj.new('image', { src=Path, flags=PCF_LAZY })
+      check pic.acQuery()
+      bpp = pic.bitmap.bitsPerPixel
+      alpha = pic.flags has PCF_ALPHA
+      if alpha and (bpp < 32) then
+         Rows.push({ label='Bits per pixel', value=f'{bpp} + 8 alpha' })
+      else
+         Rows.push({ label='Bits per pixel', value=f'{bpp}' })
+      end
+      Rows.push({ label='Alpha channel', value=alpha ? 'Yes' : 'No' })
+   except e
+      msg(f'Failed to read the image header of {Path}: {e.message}')
+   end
+end
+
+function countVectors(Parent:obj!):num
+   local count = 0
+   local scan:any = Parent.child
+   while scan do
+      count += 1 + countVectors(scan)
+      scan = scan.next
+   end
+   return count
+end
+
+function readSource(Path:str!):str
+   try
+      return io.readAll(Path)
+   except
+      return ''
+   end
+end
+
+function svgDetails(Viewer:table!, Rows:array<table>!)
+   local svg = Viewer.svg
+   local vp = svg.viewport
+
+   if vp.viewWidth > 0 and vp.viewHeight > 0 then
+      Rows.push({ label='View box', value=f'{vp.viewX} {vp.viewY} {vp.viewWidth} {vp.viewHeight}' })
+   else
+      Rows.push({ label='View box', value='None' })
+   end
+
+   Rows.push({ label='Elements', value=tostring(countVectors(vp)) })
+   Rows.push({ label='Animated', value=Viewer.animated ? 'Yes' : 'No' })
+
+   local params = Viewer.paramSchema
+   Rows.push({ label='Parameters', value=params?? ? tostring(#params) : 'None' })
+   for p in values(params ?? array<any>) do
+      local details = array<str> { p.type }
+      if p.default != nil then details.push(f'default "{p.default}"') end
+      if p.min != nil then details.push(f'min {p.min}') end
+      if p.max != nil then details.push(f'max {p.max}') end
+      if p.step then details.push(f'step {p.step}') end
+      if p.options then
+         for option in values(p.options) do
+            details.push((option.label is option.value) ? option.value : f'{option.label} ({option.value})')
+         end
+      end
+      local label = p.label?? ? f'{p.label} ({p.name})' : p.name
+      local value = details.concat(', ')
+      if p.desc?? then value ..= '. ' .. p.desc end
+      Rows.push({ label=label, value=value })
+   end
+
+   local maps = vpi.outputMaps(Viewer.maps)
+   if #maps > 1 then
+      local labels = array<str>
+      for entry in values(maps) do labels.push(entry.label) end
+      Rows.push({ label='Output maps', value=labels.concat(', ') })
+   end
+
+   title = svg.title
+   if title?? then Rows.push({ label='Title', value=title }) end
+end
+
+-- The Document class does not report a page count, so <page> elements are counted in the source.  Pages created by
+-- scripts or included files are not counted.
+
+function documentDetails(Viewer:table!, Rows:array<table>!)
+   Rows.push({ label='Pages', value=tostring(#RX_PAGE.search(readSource(Viewer.path))) })
+
+   doc = Viewer.doc
+   if doc.title?? then Rows.push({ label='Title', value=doc.title }) end
+   if doc.author?? then Rows.push({ label='Author', value=doc.author }) end
+end
+
+function audioDetails(Sound:obj!, Rows:array<table>!)
+   Rows.push({ label='Duration', value=string.format('%s (%.2f seconds)', vpi.formatDuration(Sound.duration),
+      Sound.duration) })
+   Rows.push({ label='Sample rate', value=f'{Sound.sampleRate} Hz' })
+   Rows.push({ label='Channels', value=tostring(Sound.channels) })
+   for key in values(array<str> { 'Title', 'Author', 'Description', 'Copyright', 'Software' }) do
+      local err, value = Sound.acGetKey(key)
+      if (err is ERR_Okay) and value?? then Rows.push({ label=key, value=value }) end
+   end
+end
+
+@Doc(text=[[
+@desc Return the details of the viewer's file for the Info dialog, as an array of `{ label, value }` tables with string
+values.  Every file has a folder, format, file size and modification date.  Images add their dimensions, bits per
+pixel and alpha channel.  SVG documents add their size, view box, element count, animation and parameter details.
+RIPL documents add their page count.  Audio files add their duration, sample rate, channels and tags.
+Returns an empty array for the introduction and error pages.
+]])
+vpi.collect = function(Viewer:table!):array<table>
+   local rows = array<table>
+   Viewer.path ?! return rows
+
+   folder = io.splitPath(Viewer.path)
+   rows.push({ label='Folder', value=folder ?? '' })
+   rows.push({ label='Format', value=vpi.formatName(Viewer) ?? 'Unknown' })
+
+   file = details(Viewer)
+   if file.size then
+      rows.push({ label='File size', value=f'{vpi.formatSize(file.size)} ({file.size} bytes)' })
+   end
+   if file.modified then rows.push({ label='Modified', value=file.modified }) end
+
+   stats = Viewer.stats
+   if stats.width and stats.height then
+      label = (Viewer.kind is 'svg') ? 'Document size' : 'Dimensions'
+      rows.push({ label=label, value=f'{stats.width} x {stats.height}' })
+   end
+
+   if Viewer.kind is 'image' then
+      imageDetails(Viewer.path, rows)
+   elseif Viewer.kind is 'svg' then
+      svgDetails(Viewer, rows)
+   elseif Viewer.kind is 'document' then
+      documentDetails(Viewer, rows)
+   elseif Viewer.kind is 'text' then
+      if stats.lines then rows.push({ label='Lines', value=tostring(stats.lines) }) end
+      lexer = Viewer.editor?.lexerName
+      if lexer?? then rows.push({ label='Syntax', value=lexer }) end
+   elseif Viewer.kind is 'audio' then
+      audioDetails(Viewer.sound, rows)
+   end
+
+   return rows
+end

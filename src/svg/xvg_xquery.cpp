@@ -6,12 +6,14 @@
 static std::string_view trim_ws(std::string_view) noexcept;
 static std::string_view param_key(std::string_view) noexcept;
 static const std::string * find_param(extSVG *, const ParamScope *, std::string_view,
-   const SVGDerivedParams * = nullptr, bool * = nullptr) noexcept;
+   const SVGDerivedParams * = nullptr, XvgValueKind * = nullptr) noexcept;
 
 static uint32_t svg_tag_hash(const XTag &) noexcept;
 static bool svg_tag_is(const XTag &, uint32_t) noexcept;
 static std::string_view folder(extSVG *);
 static std::string percent_decode(std::string_view);
+static void collect_document_params(extSVG *, const XTag &, std::string_view = {});
+static void infer_param(extSVG *, std::string_view, std::string_view, std::optional<std::string_view>, bool);
 
 struct svgXQueryContext {
    extSVG *SVG;
@@ -79,11 +81,15 @@ static std::optional<std::string> format_xquery_number(double Number, std::optio
    return std::string(buffer, result.ptr);
 }
 
-static void assign_xvg_param(std::string_view Value, XPathValue &Result, bool IsBoolean = false)
+static void assign_xvg_param(std::string_view Value, XPathValue &Result, XvgValueKind Kind = XvgValueKind::AUTO)
 {
-   if (IsBoolean) {
+   if (Kind IS XvgValueKind::BOOLEAN) {
       Result.Type = XPVT::Boolean;
       Result.NumberValue = Value IS "true";
+   }
+   else if (Kind IS XvgValueKind::STRING) {
+      Result.Type = XPVT::String;
+      Result.StringValue = Value;
    }
    else if (parse_strict_decimal(Value, Result.NumberValue)) Result.Type = XPVT::Number;
    else {
@@ -117,7 +123,7 @@ static ERR xvg_resolve_variable(objXQuery *, std::string_view Name, XPathValue *
       }
       const auto &derived = context.Derived ? *context.Derived : context.SVG->DerivedParams;
       if (auto entry = derived.find(name); entry != derived.end()) {
-         if (entry->second) assign_xvg_param(entry->second->Text, *Result, entry->second->IsBoolean);
+         if (entry->second) assign_xvg_param(entry->second->Text, *Result, entry->second->Kind);
       }
       else if (auto data = context.Datasets.find(name); data != context.Datasets.end()) *Result = data->second;
       else if (auto value = find_param(context.SVG, nullptr, name, &derived)) assign_xvg_param(*value, *Result);
@@ -143,9 +149,9 @@ static ERR xvg_param_function(objXQuery *, std::string_view Name, const std::vec
    const bool defined = function IS "defined";
    if (Args.empty() or (Args.size() > (defined ? 1u : 2u))) return ERR::Args;
 
-   bool is_boolean = false;
+   auto kind = XvgValueKind::AUTO;
    const auto value = (Args[0].Type IS XPVT::String) ?
-      find_param(context.SVG, context.Scope, param_key(Args[0].StringValue), context.Derived, &is_boolean) : nullptr;
+      find_param(context.SVG, context.Scope, param_key(Args[0].StringValue), context.Derived, &kind) : nullptr;
    Result.Type = XPVT::NodeSet;
 
    if (defined) {
@@ -156,7 +162,7 @@ static ERR xvg_param_function(objXQuery *, std::string_view Name, const std::vec
       Result.Type = XPVT::String;
       Result.StringValue = *value;
    }
-   else if (value and (function IS "param")) assign_xvg_param(*value, Result, is_boolean);
+   else if (value and (function IS "param")) assign_xvg_param(*value, Result, kind);
    else if (value and parse_strict_decimal(*value, Result.NumberValue)) Result.Type = XPVT::Number;
    else if (Args.size() IS 2) Result = Args[1];
 
@@ -499,10 +505,10 @@ static bool xvg_empty_sequence(const XPathValue &Value)
 // An absent result indicates an error. IsEmpty distinguishes () from a defined empty string.
 
 static std::optional<std::string> eval_xquery_to_string(extSVG *Self, std::string_view Expr, const ParamScope *Scope,
-   int Line, bool &IsEmpty, const SVGDerivedParams *Derived = nullptr, bool *IsBoolean = nullptr)
+   int Line, bool &IsEmpty, const SVGDerivedParams *Derived = nullptr, XvgValueKind *Kind = nullptr)
 {
    IsEmpty = false;
-   if (IsBoolean) *IsBoolean = false;
+   if (Kind) *Kind = XvgValueKind::AUTO;
    auto query = eval_xvg_query(Self, Scope, Expr, Line, Derived);
    XPathValue *value = nullptr;
    if (not query or (query->getResult(value) != ERR::Okay)) return std::nullopt;
@@ -517,17 +523,20 @@ static std::optional<std::string> eval_xquery_to_string(extSVG *Self, std::strin
       return text;
    }
    // A singleton atomic item can also be returned in the general sequence representation.
-   if (IsBoolean and (value->Type IS XPVT::NodeSet) and (value->node_set_composite_values.size() IS 1) and
+   if (Kind and (value->Type IS XPVT::NodeSet) and (value->node_set_composite_values.size() IS 1) and
        (value->node_set.size() <= 1) and (value->node_set_attributes.size() <= 1) and
        (value->node_set_string_values.size() <= 1)) {
       auto &item = value->node_set_composite_values.front();
-      if (item and (item->Type IS XPVT::Boolean)) value = item.get();
+      if (item and ((item->Type IS XPVT::Boolean) or (item->Type IS XPVT::String))) value = item.get();
    }
    if (value->Type IS XPVT::Boolean) {
-      if (IsBoolean) *IsBoolean = true;
+      if (Kind) *Kind = XvgValueKind::BOOLEAN;
       return value->NumberValue ? "true" : "false";
    }
-   if (value->Type IS XPVT::String) return value->StringValue;
+   if (value->Type IS XPVT::String) {
+      if (Kind) *Kind = XvgValueKind::STRING;
+      return value->StringValue;
+   }
    std::string_view text;
    if (query->getResultString(text) != ERR::Okay) return std::nullopt;
    return std::string(text);
@@ -712,8 +721,43 @@ static std::string_view next_xvg_token(std::string_view &Text)
    return {};
 }
 
+// Only a literal fallback is useful to an editor. Never evaluate an expression to populate metadata.
+
+static std::string decode_xvg_literal(std::string_view Token)
+{
+   std::string value;
+   for (size_t i=1; i+1 < Token.size(); ++i) {
+      value += Token[i];
+      if (Token[i] IS Token.front()) ++i; // Doubled quotes.
+   }
+   return value;
+}
+
+// Consume the closing parenthesis on success so the caller can detect a whole-attribute reference.
+
+static std::optional<std::string> xvg_literal_fallback(std::string_view &Text)
+{
+   auto remaining = Text;
+   auto token = next_xvg_token(remaining);
+   if (token.empty()) return {};
+   if ((token.front() IS '"') or (token.front() IS '\'')) {
+      if (next_xvg_token(remaining) != ")") return {};
+      Text = remaining;
+      return decode_xvg_literal(token);
+   }
+   Text.remove_prefix(token.data() - Text.data());
+   auto end = Text.find(')');
+   if (end IS std::string_view::npos) return {};
+   double number;
+   auto literal = trim_ws(Text.substr(0, end));
+   if (not parse_strict_decimal(literal, number)) return {};
+   Text.remove_prefix(end+1);
+   return std::string(literal);
+}
+
 template<class Callback>
-static void for_each_xquery_param_name(std::string_view Expr, Callback Report, bool *ReadsDynamicParams = nullptr)
+static void for_each_xquery_param_name(std::string_view Expr, Callback Report, bool *ReadsDynamicParams = nullptr,
+   extSVG *Self = nullptr, std::string_view Attribute = {})
 {
    struct BindingScope {
       std::vector<std::string_view> Locals;
@@ -796,7 +840,13 @@ static void for_each_xquery_param_name(std::string_view Expr, Callback Report, b
                const bool bound = std::ranges::any_of(scopes, [&](const BindingScope &Scope) {
                   return std::ranges::find(Scope.Locals, name) != Scope.Locals.end();
                });
-               if (not bound) Report(param_key(name));
+               if (not bound) {
+                  Report(param_key(name));
+                  if (Self) {
+                     const bool whole = (token.data() IS Expr.data()) and keyword.empty();
+                     infer_param(Self, param_key(name), whole ? Attribute : std::string_view(), {}, false);
+                  }
+               }
             }
          }
          else if (std::ranges::find(glXvgParamFunctions, token) != std::end(glXvgParamFunctions)) {
@@ -806,14 +856,17 @@ static void for_each_xquery_param_name(std::string_view Expr, Callback Report, b
                auto delimiter = next_xvg_token(next);
                if ((name.size() >= 2) and ((name.front() IS '\'') or (name.front() IS '"')) and
                    ((delimiter IS ")") or (delimiter IS ","))) {
-                  const char quote = name.front();
-                  name = name.substr(1, name.size()-2);
-                  std::string decoded;
-                  for (size_t i=0; i < name.size(); ++i) {
-                     decoded += name[i];
-                     if (name[i] IS quote) ++i; // The lexer has already checked the doubled quotes.
+                  auto decoded = decode_xvg_literal(name);
+                  if (auto key = param_key(decoded); not key.empty()) {
+                     Report(key);
+                     if (Self) {
+                        auto fallback = (delimiter IS ",") ? xvg_literal_fallback(next) : std::nullopt;
+                        const bool whole = (token.data() IS Expr.data()) and (token != "xvg:defined") and
+                           ((delimiter IS ")") or fallback) and trim_ws(next).empty();
+                        auto attribute = whole ? Attribute : std::string_view();
+                        infer_param(Self, key, attribute, fallback, token IS "xvg:num");
+                     }
                   }
-                  if (auto key = param_key(decoded); not key.empty()) Report(key);
                }
                else if (ReadsDynamicParams) *ReadsDynamicParams = true;
             }
@@ -829,7 +882,7 @@ static void for_each_xquery_param_name(std::string_view Expr, Callback Report, b
 
 static bool xvg_is_metadata(uint32_t Hash)
 {
-   return (Hash IS SVF_kotuku_prolog) or (Hash IS SVF_kotuku_data);
+   return (Hash IS SVF_kotuku_prolog) or (Hash IS SVF_kotuku_data) or (Hash IS SVF_kotuku_params);
 }
 
 static void xvg_append_escaped(std::string &Output, std::string_view Text, bool Attribute)
@@ -967,7 +1020,7 @@ static void xvg_compile_prolog(extSVG *Self, std::string_view Source, int Line)
          if (context.Datasets.contains(Name)) return;
          if (std::ranges::find(context.PrologVariables, Name) != context.PrologVariables.end()) return;
          context.PrologParams.emplace_back(Name);
-      }, &context.PrologReadsDynamicParams);
+      }, &context.PrologReadsDynamicParams, Self);
       auto &params = context.PrologParams;
       std::ranges::sort(params);
       params.erase(std::unique(params.begin(), params.end()), params.end());
@@ -1344,6 +1397,7 @@ static void prepare_xvg_datasets_and_prolog(extSVG *Self, objXML::TAGS &Tags, st
 
          if (xvg_is_metadata(hash)) {
             if (not DocumentScope) warn_xvg_expression(tag.LineNo, tag.name(), "Requires document scope");
+            else if (hash IS SVF_kotuku_params) collect_document_params(Self, tag);
             else {
                if (not Self->XQuery) Self->XQuery = std::make_unique<svgXQueryContext>(Self);
                if (hash IS SVF_kotuku_prolog) {
@@ -1483,7 +1537,9 @@ static void expand_xvg_queries(extSVG *Self, objXML::TAGS &Tags)
 
    auto evaluate = [&](const XTag &Tag, int Parent, uint32_t Namespace, objXML::TAGS &Output) {
       auto source = xvg_query_source(Tag);
-      for_each_xquery_param_name(source, [&](std::string_view Name) { Self->ParamNames.emplace_back(Name); });
+      for_each_xquery_param_name(source, [&](std::string_view Name) {
+         Self->ParamNames.emplace_back(Name);
+      }, nullptr, Self);
       if (warned) return;
       auto query = eval_xvg_query(Self, nullptr, source, Tag.LineNo);
       XPathValue *value = nullptr;

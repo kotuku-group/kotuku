@@ -1,0 +1,174 @@
+-- The animation bar for animated SVG documents.  It holds Play, Pause, Stop and Repeat buttons, and a slider that
+-- shows and sets the playback position, with the elapsed time and duration as its value text.  Vuepoint places the bar
+-- under the view area, outside the view area's scrollbars.
+--
+-- The bar follows an SVG viewer from viewers.tiri: it sets the viewer's `onUpdate` member, which the viewer calls
+-- after each frame and state change, and controls playback through the viewer's play(), pause(), stop() and seek().
+-- The slider's range is the document's duration; it is disabled when the duration is zero or indefinite.
+
+   import 'gui', 'gui/button', 'gui/slider'
+   import './statusbar'
+
+   include 'vector'
+
+   namespace vpa { }
+
+@Doc(text=[[
+@desc Return a document time in seconds as minutes, seconds and tenths, e.g. `0:05.0`, or with hours if it is an hour
+or more, e.g. `1:02:03.4`.  Tenths are truncated, so the time shown does not reach the end before playback does.
+]])
+vpa.formatTime = function(Seconds:num!):str
+   local tenths = math.floor(math.max(0, Seconds) * 10 + 0.000001)
+   local total = math.floor(tenths / 10)
+   local hours = math.floor(total / 3600)
+   local minutes = math.floor((total % 3600) / 60)
+   local seconds = (total % 60) + ((tenths % 10) / 10)
+   if hours > 0 then return string.format('%d:%02d:%04.1f', hours, minutes, seconds) end
+   return string.format('%d:%04.1f', minutes, seconds)
+end
+
+@Doc(text=[[
+@desc Return the text of the time display: the elapsed time and the duration, e.g. `0:01.5 / 0:05.0`, or the elapsed
+time alone if the duration is indefinite (negative).
+]])
+vpa.timeText = function(Position:num!, Duration:num!):str
+   if Duration < 0 then return vpa.formatTime(Position) end
+   return f'{vpa.formatTime(Position)} / {vpa.formatTime(Duration)}'
+end
+
+@Doc(text=[[
+@desc Create an animation bar for Viewer, an animated SVG viewer, at the bottom of Target.  Options may contain the
+window `theme`, `x` and `xOffset` for the bar's horizontal extent, and `repeatChanged(Loop)`, which is called when
+the user presses the Repeat button.  Returns a table with the bar's `viewport` and `height`, its widgets as
+`playButton`, `pauseButton`, `stopButton`, `repeatButton` and `slider`, the slider's `time` text, `update()` to
+show the viewer's state, and `free()`.  The caller redraws after creating the bar; later changes schedule their own
+redraws.
+]])
+vpa.new = function(Target:obj!, Viewer:table!, Options:table):table
+   local theme = Options?.theme ?? { }
+   local gap = gui.sizing.widget.gap
+   local pad = gap
+
+   local vp = Target.new('VectorViewport', {
+      x = Options?.x ?? 0, xOffset = Options?.xOffset ?? 0, yOffset = 0, height = 1, overflow = 'hidden'
+   })
+   vp.new('VectorRectangle', { x=0, y=0, width='100%', height='100%', fill=vps.tint(theme) })
+
+   local bar:table
+
+   -- Transport buttons, left to right.
+
+   local x:num = pad
+   function newButton(Icon:str!, Tip:str!, Activate:func!):table
+      local button = gui.button({
+         target = vp, x = x, y = pad, icon = Icon, tip = Tip,
+         events = { activate = function() Activate() end }
+      })
+      x += button.viewport.width + gap
+      return button
+   end
+
+   local play_button  = newButton('items/player_play', 'Play', function() Viewer.play() end)
+   local pause_button = newButton('items/player_pause', 'Pause', function() Viewer.pause() end)
+   local stop_button  = newButton('items/player_stop', 'Stop and Return to the Start', function() Viewer.stop() end)
+
+   -- Repeat is a toggle button, shown pressed with the theme's primary button fill while the animation repeats.  The
+   -- fill is read from the current theme each time, so that it follows theme changes.
+
+   local repeat_button:table
+
+   function styleRepeat()
+      local pressed = { bkgd = { fill = gui.getTheme(vp).button.primary.bkgd.fill } }
+      repeat_button.setTheme(Viewer.loop ? pressed : nil)
+   end
+
+   repeat_button = newButton('items/player_repeat', 'Repeat the Animation', function()
+      Viewer.loop = not Viewer.loop
+      styleRepeat()
+      if Options?.repeatChanged then Options.repeatChanged(Viewer.loop) end
+   end)
+   styleRepeat()
+
+   local height = math.ceil(play_button.viewport.height + (pad * 2))
+   vp.height = height
+
+   -- The slider extends from the buttons to the right edge of the bar.  Its value is a fraction of the duration, so
+   -- that a change of duration does not need a new range.  The time is shown as the slider's value text.  Without a
+   -- fixed end the value stays at zero, so the text follows the document's position instead.
+
+   function formatValue(Value:num):str
+      local duration = Viewer.duration()
+      if duration > 0 then return vpa.timeText(Value * duration, duration) end
+      return vpa.timeText(Viewer.position(), duration)
+   end
+
+   local slider = gui.slider({
+      target = vp, x = x + gap, xOffset = pad, y = 0,
+      min = 0, max = 1, value = 0, increment = 0.05,
+      valuePos = 'in-max', valueFormat = formatValue,
+      events = {
+         -- Taking hold of the slider pauses playback, so that the animation does not run on from the chosen point.
+         press = function()
+            if Viewer.state is 'playing' then Viewer.pause() end
+         end,
+         activate = function(Value:num!)
+            local duration = Viewer.duration()
+            if duration > 0 then Viewer.seek(Value * duration) end
+         end
+      }
+   })
+   slider.viewport.y = math.floor((height - slider.viewport.height) / 2)
+
+   local last_state:str
+   local last_duration:num
+
+   function update()
+      local duration = Viewer.duration()
+      local position = Viewer.position()
+
+      local changed = duration != last_duration
+      if changed then
+         last_duration = duration
+         if duration > 0 then slider.enable() else slider.disable() end
+      end
+
+      if duration > 0 then
+         slider.setValue(math.clamp(position / duration, 0, 1), true)
+      else
+         slider.setValue(0, true)
+      end
+
+      -- setValue() redraws the text only when the value changes.
+
+      if changed or (duration <= 0) then slider.refreshValue() end
+
+      if Viewer.state != last_state then
+         last_state = Viewer.state
+         if last_state is 'playing' then play_button.disable() else play_button.enable() end
+         if last_state is 'playing' then pause_button.enable() else pause_button.disable() end
+         if last_state is 'stopped' then stop_button.disable() else stop_button.enable() end
+      end
+
+      vp.scene?.surface?.mtScheduleRedraw()
+   end
+
+   bar = {
+      viewport     = vp,
+      height       = height,
+      playButton   = play_button,
+      pauseButton  = pause_button,
+      stopButton   = stop_button,
+      repeatButton = repeat_button,
+      slider       = slider,
+      time         = slider.valueText,
+      update       = update,
+      free = function()
+         if Viewer.onUpdate is update then Viewer.onUpdate = nil end
+         vp.free()
+      end
+   }
+
+   Viewer.onUpdate = update
+   update()
+   return bar
+end
