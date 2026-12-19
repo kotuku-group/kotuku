@@ -5813,6 +5813,31 @@ static ERR parse_filter_view_box(extSVG *Self, const XTag &Tag, Effect *FX)
 }
 
 //********************************************************************************************************************
+// The group keeps definitions out of the rendered document.  SourceFX draws a branch from its own root, so the hidden
+// parent has no effect on the filter.
+
+ERR svgState::get_source_group(objVector * &Group) noexcept
+{
+   if (Self->SourceGroup) {
+      kt::ScopedObjectLock<objVector> group(Self->SourceGroup);
+      if (group.granted() and (group->Scene IS Self->Scene)) {
+         Group = *group;
+         return ERR::Okay;
+      }
+   }
+
+   auto group = objVectorGroup::create::global(fl::Owner(Self->Scene->UID), fl::Name("SVGSources"),
+      fl::Flags(VF::DISPLAY_NONE));
+   if (not group) return ERR::CreateObject;
+
+   group->CreatorMeta = &glSourceGroupMarker;
+   Self->SourceGroup = group->UID;
+   track_object(Self, group);
+   Group = group;
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Instantiate a referenced vector in the scene's definitions when the document has not rendered it directly.
 
 ERR svgState::resolve_filter_source(XTag &Tag, std::string_view Reference) noexcept
@@ -5824,11 +5849,13 @@ ERR svgState::resolve_filter_source(XTag &Tag, std::string_view Reference) noexc
    const auto tag = find_href_tag(Self, name);
    if (not tag) return ERR::Search;
 
+   objVector *group;
+   if (auto error = get_source_group(group); error != ERR::Okay) return error;
+
    auto state = *this;
    state.m_processing_definition = true;
    objVector *vector = nullptr;
-   const auto error = state.process_tag(*tag, Tag, Self->Scene, vector);
-   if (error != ERR::Okay) return error;
+   if (auto error = state.process_tag(*tag, Tag, group, vector); error != ERR::Okay) return error;
    return Self->Scene->findDef(name, nullptr);
 }
 

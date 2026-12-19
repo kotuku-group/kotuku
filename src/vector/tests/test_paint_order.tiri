@@ -222,3 +222,32 @@ end
    px = readPixel(draw(scene), PROBE_X, PROBE_Y)
    assert(isBlue(px), f'With STROKE_FILL_MARKERS the mask fill should reveal the content (got {fmt(px)})')
 end
+
+-- Shapes without a viewport are definitions.  They must not draw, or prevent later viewports from drawing.
+
+@Test function RootShapesDoNotHideLaterViewports()
+   for _, filtered in array<any> { false, true } do
+      local scene <close> = obj.new('VectorScene', { pageWidth=48, pageHeight=16 })
+      scene.new('VectorViewport', { width=16, height=16 }).new('VectorRectangle', { width=16, height=16, fill='red' })
+
+      local shape = scene.new('VectorRectangle', { x=32, width=16, height=16, fill='lime' })
+      if filtered then
+         local filter = scene.new('VectorFilter', { name='flood' })
+         filter.new('FloodFX', { colour='lime' })
+         check scene.mtAddDef('flood', filter)
+         shape.filter = 'url(#flood)'
+      end
+
+      scene.new('VectorViewport', { x=16, width=16, height=16 }).new('VectorRectangle',
+         { width=16, height=16, fill='blue' })
+
+      local bmp <close> = obj.new('Bitmap', { width=48, height=16, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL,
+         bkgd='0,0,0,0' })
+      bmp.acClear()
+      scene.bitmap = bmp
+      check scene.acDraw()
+      assert(mGfx.ReadRGBPixel(bmp, 8, 8).red is 255, 'The first viewport must draw')
+      assert(mGfx.ReadRGBPixel(bmp, 24, 8).blue is 255, f'The second viewport must draw, filtered={filtered}')
+      assert(mGfx.ReadRGBPixel(bmp, 40, 8).green is 0, f'A root shape must not draw, filtered={filtered}')
+   end
+end

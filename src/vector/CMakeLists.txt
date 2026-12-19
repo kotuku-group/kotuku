@@ -118,6 +118,7 @@ endif()
 
 flute_test(vector_readpainter "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_readpainter.tiri" LABELS suite_graphics)
 flute_test(vector_fill_layers "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_fill_layers.tiri" LABELS suite_graphics)
+flute_test(vector_paint_order "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_paint_order.tiri" LABELS suite_graphics)
 flute_test(vector_parse_transform "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_parse_transform.tiri" LABELS suite_graphics)
 flute_test(vector_push "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_push.tiri" LABELS suite_graphics)
 flute_test(vector_apply_path "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_apply_path.tiri" LABELS suite_graphics)

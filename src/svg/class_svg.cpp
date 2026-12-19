@@ -642,6 +642,12 @@ static ERR SVG_SaveImage(extSVG *Self, struct acSaveImage *Args)
 }
 
 //********************************************************************************************************************
+// A different SVG object may export the scene.  Mark generated feImage groups with this address in CreatorMeta
+// so they remain identifiable even after the SVG that created them has been freed.
+
+static char glSourceGroupMarker;
+
+//********************************************************************************************************************
 // Scene artwork can be nested inside a group above its viewport.
 
 static bool branch_has_viewport(objVector &Vector)
@@ -714,9 +720,10 @@ static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
          int index = (tag) ? tag->ID : 0;
 
          if (!error) {
-            // Definitions without a viewport, such as lazy filter sources, are saved below in <defs>.
+            // Filter sources and definitions without a viewport are saved below in <defs>.
             std::vector<objVector *> roots;
             for (auto scan=(objVector *)Self->Scene->Viewport; scan; scan=scan->Next) {
+               if (scan->CreatorMeta IS &glSourceGroupMarker) continue;
                if ((not branch_has_viewport(*scan)) and
                    (not scene_reference_id(Self->Scene, scan).empty())) continue;
                roots.push_back(scan);

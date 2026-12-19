@@ -284,6 +284,30 @@ end
    assertContains(saved, '<rect', 'Generic vector defs should preserve child vectors')
 end
 
+@Test function HiddenGroupNamedSVGSourcesSurvivesExport()
+   local scene <close> = obj.new('VectorScene', { pageWidth=64, pageHeight=64 })
+   local svg = obj.new('svg', { target=scene, statement=[[
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
+  <defs>
+    <rect id="lamp" width="16" height="16"/>
+    <filter id="light"><feImage href="#lamp"/></filter>
+  </defs>
+  <rect width="64" height="64" filter="url(#light)"/>
+</svg>
+]] })
+   svg.free() -- The scene and its filter sources outlive the importer.
+
+   local group = scene.new('VectorGroup', { name='SVGSources', flags=VF_DISPLAY_NONE })
+   local view = group.new('VectorViewport', { width=32, height=32 })
+   view.new('VectorRectangle', { sid='hidden_artwork', width=30, height=30 })
+
+   local saved = saveScene(scene, 'temp:svg_defs_hidden_group.svg')
+   assertContains(saved, 'id="hidden_artwork"', 'The user group must retain its artwork')
+   assert(saved.count('display="none"') is 1, 'Only the user group should be exported as a hidden group')
+   assert(saved.count('id="lamp"') is 1, 'The filter source should appear once')
+   assert(saved.find('id="lamp"') < saved.find('</defs>'), 'The filter source should be inside defs')
+end
+
 @Test function GuidePathUsesExportedDefinitionID()
    local scene <close> = obj.new('VectorScene', { pageWidth=100, pageHeight=100 })
    local viewport = scene.new('VectorViewport', { width=100, height=100 })
