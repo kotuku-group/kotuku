@@ -1,20 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Deco diamonds</title>
   <desc>An art deco harlequin lattice of double gold lines on black, with a jewel at every
     crossing.
     Parameters: bkgd colours the background and dark cores; fore colours the lattice and jewels.</desc>
+  <!-- CSS colour fallbacks keep the pattern visible in browsers without XVG support. -->
   <style>
     :root {
-      --bkgd: env(--bkgd, #1d1d1f);
-      --fore: env(--fore, #bfa26a);
+      --bkgd: env(--bkgd);
+      --fore: env(--fore);
     }
-    .diamonds-bkgd-fill { fill: var(--bkgd); }
-    .diamonds-fore-stroke { stroke: var(--fore); }
-    .diamonds-bkgd-stroke { stroke: var(--bkgd); }
-    .diamonds-fore-fill { fill: var(--fore); }
+    .diamonds-bkgd-fill { fill: var(--bkgd, #1d1d1f); }
+    .diamonds-fore-stroke { stroke: var(--fore, #bfa26a); }
+    .diamonds-bkgd-stroke { stroke: var(--bkgd, #1d1d1f); }
+    .diamonds-fore-fill { fill: var(--fore, #bfa26a); }
   </style>
   <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="bkgd" type="colour" default="#1d1d1f" alpha="false" label="Background"/>
+        <xvg:param name="fore" type="colour" default="#bfa26a" alpha="false" label="Lattice and jewels"/>
+      </xvg:group>
+    </xvg:params>
+
     <pattern id="pidDecoDiamonds" patternUnits="userSpaceOnUse" width="32" height="48"
       viewBox="0 0 32 48">
       <rect width="32" height="48" class="diamonds-bkgd-fill"/>

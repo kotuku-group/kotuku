@@ -1,12 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Diamond lines</title>
   <desc>Fine charcoal lines trace nested diamonds in a continuous diagonal lattice.</desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="bkgd" type="colour" default="#eeeeea" alpha="false" label="Background"/>
+        <xvg:param name="fore" type="colour" default="#222627" alpha="false" label="Lines"/>
+      </xvg:group>
+    </xvg:params>
+
     <pattern id="pidGeometricDiamondLines" patternUnits="userSpaceOnUse" width="64" height="64"
       viewBox="0 0 128 128">
-      <rect width="128" height="128" fill="param(bkgd) #eeeeea"/>
-      <path fill="none" stroke="param(fore) #222627" stroke-width="3" d="
+      <rect width="128" height="128" fill="param(bkgd)"/>
+      <path fill="none" stroke="param(fore)" stroke-width="3" d="
         M0,-16L16,0L0,16L-16,0Z
         M0,-32L32,0L0,32L-32,0Z
         M0,-48L48,0L0,48L-48,0Z

@@ -1,0 +1,892 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
+
+  <title>Riverside Forest</title>
+  <desc>
+Riverside forest for LightingFX environment reflections.
+A riverside footpath recedes towards x = 389 and x = 911.  The shaded wood crosses the wrap at x = 0.
+Sunlight comes through a gap in the canopy at (652, 115).
+  </desc>
+
+  <xvg:params>
+    <!-- Optional grading inputs keep the grade filter off until an override is supplied. -->
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
+
+    <xvg:group label="Colour grading">
+      <xvg:param name="tint" type="colour" alpha="false" label="Tint"
+        desc="Overall colour cast. The neutral value is #ffffff."/>
+      <xvg:param name="brightness" type="number" min="0" max="5" step="0.01" label="Brightness"
+        desc="Exposure multiplier. The neutral value is 1."/>
+      <xvg:param name="saturation" type="number" min="0" max="2" step="0.01" label="Saturation"
+        desc="Saturation multiplier. The neutral value is 1."/>
+    </xvg:group>
+
+    <xvg:group label="Sky and sunlight">
+      <xvg:param name="skyTop" type="colour" default="#84adc6" alpha="false" label="Zenith colour"
+        desc="Upper sky colour."/>
+      <xvg:param name="skyMid" type="colour" default="#d7ecfb" alpha="false" label="Mid-sky colour"
+        desc="Sky and reflection colour."/>
+      <xvg:param name="skyHorizon" type="colour" default="#fffeed" alpha="false" label="Horizon colour"
+        desc="Horizon colour."/>
+      <xvg:param name="cloudOpacity" type="number" default="1" min="0" step="0.01" max="1" label="Cloud opacity"
+        desc="Cloud cover opacity, 0..1."/>
+      <xvg:param name="sunGlow" type="number" default="1" min="0" max="1" step="0.01" clamp="true" label="Sun glow"
+        desc="Sun and atmospheric glow opacity, 0..1."/>
+      <xvg:param name="sunColor" type="colour" default="#fffde6" alpha="false" label="Sun colour"
+        desc="Sunlight colour."/>
+    </xvg:group>
+  </xvg:params>
+
+  <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
+
+  <defs>
+    <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
+      <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+      <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
+      <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <filter id="glint_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply"
+        valueB="{1 + 5 * $sunGlow}" outputMode="image"/>
+    </filter>
+
+    <radialGradient id="sun_core">
+      <stop offset=".36" stop-color="param(sunColor)"/>
+      <stop offset=".54" stop-color="param(sunColor)" stop-opacity=".15"/>
+      <stop offset="1" stop-color="param(sunColor)" stop-opacity="0"/>
+    </radialGradient>
+
+    <filter id="sun_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="16" outputMode="image"/>
+    </filter>
+
+    <linearGradient id="sky" gradientUnits="userSpaceOnUse" x2="0" y2="260">
+      <stop offset="0" stop-color="param(skyTop)"/>
+      <stop offset=".54" stop-color="param(skyMid)"/>
+      <stop offset="1" stop-color="param(skyHorizon)"/>
+    </linearGradient>
+
+    <filter id="clouds" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="260"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0078125 .018" period="8 5"
+        numOctaves="4" seed="49" outputMode="height" result="mist"/>
+
+      <xvg:feGradientMap in="mist">
+        <stop offset=".32" stop-color="#ffffff" stop-opacity="0"/>
+        <stop offset=".68" stop-color="#ffffff" stop-opacity=".9"/>
+      </xvg:feGradientMap>
+    </filter>
+
+    <radialGradient id="light">
+      <stop offset="0" stop-color="param(sunColor)"/>
+      <stop offset=".17" stop-color="param(sunColor)" stop-opacity=".76"/>
+      <stop offset=".52" stop-color="param(sunColor)" stop-opacity=".22"/>
+      <stop offset="1" stop-color="param(sunColor)" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="zenith" x2="0" y2="1">
+      <stop offset=".06" stop-color="#404918"/>
+      <stop offset=".34" stop-color="#3c390d" stop-opacity=".76"/>
+      <stop offset="1" stop-color="#363413" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="nadir" x2="0" y2="1">
+      <stop offset="0" stop-color="#cdb292" stop-opacity="0"/>
+      <stop offset=".68" stop-color="#cbb091" stop-opacity=".58"/>
+      <stop offset=".98" stop-color="#beaa8f"/>
+    </linearGradient>
+
+    <!-- Open sprays like those in bridge.svg.  Successive forks share the surrounding leaf colour. -->
+    <path id="spray" d="M-36 -5l5 -6 6 2 4 -7 6 4 2 -5 5 4 -3 7 6 -4 3 5 3 -11 8 -5 4 8 6 -3 4 8
+      8 -3 5 5 -4 7 -6 -3 -6 7 -6 -3 -3 -8 -5 8 -7 -3 -3 9 -7 -5 -5 6 -8 -4 -9 1 3 -8Z
+      M-15 11l5 -4 8 4 -6 5Z M13 9l6 -2 4 4 -5 5Z M28 6l7 -3 3 5 -6 4Z M-27 10l5 -2 2 5 -8 2Z"/>
+
+    <g id="crown">
+      <use href="#spray" transform="translate(-18 7) rotate(-14) scale(.89 .86)"/>
+      <use href="#spray" transform="translate(19 8) rotate(19) scale(.75 1.1)"/>
+      <use href="#spray" transform="translate(0 -12) scale(1.12 1)"/>
+      <use href="#spray" transform="translate(-6 -17) scale(.86 .74)" fill="#b1cb45" opacity=".34"/>
+      <use href="#spray" transform="translate(-3 12) scale(.94 .84)" fill="#162809" opacity=".32"/>
+    </g>
+
+    <g id="alder">
+      <path fill="#464329" d="M-2 0L-1 -32 -10 -50 -2 -38 -4 -61 1 -40 7 -52 1 -32 3 0Z
+        M0 -18L11 -32 14 -51 14 -34 28 -43 12 -30Z M0 -26L-19 -40 -24 -53 -16 -40Z"/>
+      <use href="#crown" transform="translate(-9 -41) scale(.44 .82)"/>
+      <use href="#crown" transform="translate(12 -47) scale(.36 .84)"/>
+      <use href="#spray" transform="translate(0 -67) scale(.54 1.35)"/>
+      <use href="#spray" transform="translate(8 -58) scale(.49 .97)" fill="#cfdd74" opacity=".27"/>
+    </g>
+
+    <filter id="leaves" filterUnits="userSpaceOnUse" x="0" y="135" width="1024" height="155"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".25 .28" period="256 48" numOctaves="3"
+        seed="19" persistence=".72" outputMode="height" result="tips"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".09375 .16" period="96 30" numOctaves="4"
+        seed="58" persistence=".75" outputMode="height" result="boughs"/>
+
+      <xvg:feMath in="tips" in2="boughs" operator="pack" outputMode="vector" result="flow"/>
+      <xvg:feMath in="flow" operator="subtract" valueB=".5" outputMode="vector" result="edges"/>
+
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="edges" scale="10" xvg:edgeMode="repeat" result="trees"/>
+
+      <xvg:feGradientMap in="tips" result="flecks">
+        <stop offset=".1" stop-color="#243531"/>
+        <stop offset=".45" stop-color="#79807a"/>
+        <stop offset=".7" stop-color="#a0a578"/>
+        <stop offset=".91" stop-color="#f8fec8"/>
+      </xvg:feGradientMap>
+
+      <feBlend in="flecks" in2="trees" mode="overlay" result="dapple"/>
+      <feComposite in="dapple" in2="trees" operator="in"/>
+    </filter>
+
+    <!-- Two rows of alders and the low bank share a silhouette with their reflection. -->
+    <g id="copse">
+      <path fill="#98a651" d="M392 259 Q551 242 651 246 T910 258 L901 267 651 273 421 260Z"/>
+
+      <g opacity=".68">
+        <use href="#alder" transform="translate(427 257) scale(0.34 0.25)" fill="#83996a"/>
+        <use href="#alder" transform="translate(440 257) scale(0.44 0.3)" fill="#879e78"/>
+        <use href="#alder" transform="translate(466 258) scale(0.37 0.46)" fill="#899e52"/>
+        <use href="#alder" transform="translate(507 260) scale(0.67 0.52)" fill="#a9b569"/>
+        <use href="#alder" transform="translate(535 262) scale(0.41 0.72)" fill="#67855a"/>
+        <use href="#alder" transform="translate(563 260) scale(0.53 0.79)" fill="#859f61"/>
+        <use href="#alder" transform="translate(591 264) scale(0.45 0.63)" fill="#acb461"/>
+        <use href="#alder" transform="translate(649 263) scale(0.51 0.97)" fill="#899e71"/>
+        <use href="#alder" transform="translate(680 263) scale(0.68 0.72)" fill="#708e50"/>
+        <use href="#alder" transform="translate(717 264) scale(0.62 0.74)" fill="#6f8d46"/>
+        <use href="#alder" transform="translate(746 264) scale(0.43 0.68)" fill="#9eaf6e"/>
+        <use href="#alder" transform="translate(783 261) scale(0.49 0.57)" fill="#8eaa72"/>
+        <use href="#alder" transform="translate(816 260) scale(0.57 0.61)" fill="#719450"/>
+        <use href="#alder" transform="translate(848 259) scale(0.44 0.46)" fill="#8e954e"/>
+        <use href="#alder" transform="translate(877 260) scale(0.27 0.52)" fill="#8a9f69"/>
+        <use href="#alder" transform="translate(900 258) scale(0.5 0.21)" fill="#9d9e58"/>
+      </g>
+
+      <use href="#alder" transform="translate(455 261) scale(0.41)" fill="#6d8537"/>
+      <use href="#alder" transform="translate(485 262) scale(0.58 0.46)" fill="#7c902f"/>
+      <use href="#alder" transform="translate(523 262) scale(0.63 0.8)" fill="#48632c"/>
+      <use href="#alder" transform="translate(543 264) scale(0.65 0.59)" fill="#4d741c"/>
+      <use href="#alder" transform="translate(569 264) scale(0.58 0.53)" fill="#546621"/>
+      <use href="#alder" transform="translate(585 265) scale(0.4 0.82)" fill="#374f22"/>
+      <use href="#alder" transform="translate(607 266) scale(0.94 0.54)" fill="#778e32"/>
+      <use href="#alder" transform="translate(638 266) scale(0.48 0.52)" fill="#738328"/>
+      <use href="#alder" transform="translate(663 267) scale(0.7 0.53)" fill="#637d22"/>
+      <use href="#alder" transform="translate(694 267) scale(0.69 0.58)" fill="#506820"/>
+      <use href="#alder" transform="translate(717 265) scale(0.73 0.44)" fill="#3b5219"/>
+      <use href="#alder" transform="translate(752 264) scale(0.46 0.55)" fill="#7e9225"/>
+      <use href="#alder" transform="translate(773 264) scale(0.64 0.37)" fill="#576e23"/>
+      <use href="#alder" transform="translate(799 262) scale(0.7 0.5)" fill="#608331"/>
+      <use href="#alder" transform="translate(822 261) scale(0.77 0.57)" fill="#657f2b"/>
+      <use href="#alder" transform="translate(847 262) scale(0.59 0.36)" fill="#606d25"/>
+      <path fill="#455125" d="M425 258 Q650 270 875 260 Q826 274 669 280 Q537 277 425 258Z"/>
+      <use href="#crown" transform="translate(468 258) scale(0.62 0.33)" fill="#91a344"/>
+      <use href="#crown" transform="translate(522 261) scale(0.69 0.47)" fill="#85952c"/>
+      <use href="#crown" transform="translate(556 262) scale(0.59 0.38)" fill="#819446"/>
+      <use href="#crown" transform="translate(597 266) scale(0.8 0.29)" fill="#6d8829"/>
+      <use href="#crown" transform="translate(642 265) scale(0.53 0.4)" fill="#9ca834"/>
+      <use href="#crown" transform="translate(688 266) scale(0.72 0.37)" fill="#879630"/>
+      <use href="#crown" transform="translate(736 265) scale(0.61 0.53)" fill="#6f8f1d"/>
+      <use href="#crown" transform="translate(787 265) scale(0.75 0.45)" fill="#84a12e"/>
+      <use href="#crown" transform="translate(827 261) scale(0.54 0.3)" fill="#9dac35"/>
+      <use href="#crown" transform="translate(859 260) scale(0.52 0.21)" fill="#b1be41"/>
+    </g>
+
+    <clipPath id="channel">
+      <path d="M414 258 Q620 289 895 261 Q803 325 650 337 Q531 329 414 258Z"/>
+    </clipPath>
+
+    <linearGradient id="current" x2="0" y2="1">
+      <stop offset="0" stop-color="#afb87c"/>
+      <stop offset=".34" stop-color="#1f3125"/>
+      <stop offset=".67" stop-color="#41564f"/>
+      <stop offset="1" stop-color="#afc6c1"/>
+    </linearGradient>
+
+    <linearGradient id="bank_shadow" x2="0" y2="1">
+      <stop offset=".15" stop-color="#586023" stop-opacity=".71"/>
+      <stop offset=".38" stop-color="#22391d" stop-opacity=".29"/>
+      <stop offset=".64" stop-color="#141e18" stop-opacity="0"/>
+    </linearGradient>
+
+    <filter id="reflection" filterUnits="userSpaceOnUse" x="402" y="255" width="500" height="80"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".063 .42" numOctaves="3" seed="63"
+        outputMode="height" result="wave"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".23 .08" numOctaves="3" seed="5"
+        outputMode="height" result="eddy"/>
+
+      <xvg:feMath in="wave" in2="eddy" operator="pack" outputMode="vector" result="field"/>
+      <xvg:feMath in="field" operator="subtract" valueB=".5" outputMode="vector" result="flow"/>
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="flow" xvg:scaleX="14" xvg:scaleY="8"/>
+    </filter>
+
+    <linearGradient id="gravel" gradientUnits="userSpaceOnUse" x2="0" y1="258" y2="512">
+      <stop offset="0" stop-color="#fff9e9"/>
+      <stop offset=".2" stop-color="#e7cdae"/>
+      <stop offset=".55" stop-color="#e8cbae"/>
+      <stop offset=".72" stop-color="#ebd4b8"/>
+      <stop offset="1" stop-color="#ad9475"/>
+    </linearGradient>
+    <radialGradient id="tree_shadow">
+      <stop offset=".32" stop-color="#160f17" stop-opacity=".72"/>
+      <stop offset=".69" stop-color="#251f17" stop-opacity=".49"/>
+      <stop offset="1" stop-color="#432d19" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shingle" filterUnits="userSpaceOnUse" x="0" y="250" width="1024" height="262"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".03125 .064" period="32 18"
+        seed="8" persistence=".66" numOctaves="5" outputMode="height" result="patches"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".3125 .48" period="320 130"
+        seed="24" numOctaves="2" outputMode="height" result="grains"/>
+      <xvg:feMath in="patches" in2="grains" operator="lerp" valueC=".79" result="texture"/>
+      <xvg:feGradientMap in="texture" result="stones">
+        <stop offset=".09" stop-color="#241316" stop-opacity=".83"/>
+        <stop offset=".3" stop-color="#62422a" stop-opacity=".39"/>
+        <stop offset=".49" stop-color="#937560" stop-opacity="0"/>
+        <stop offset=".76" stop-color="#fffaf1" stop-opacity=".54"/>
+        <stop offset=".98" stop-color="#ffffff" stop-opacity=".8"/>
+      </xvg:feGradientMap>
+      <feComposite in="stones" in2="SourceGraphic" operator="atop"/>
+    </filter>
+    <linearGradient id="meadow" gradientUnits="userSpaceOnUse" x2="0" y1="258" y2="407">
+      <stop offset="0" stop-color="#c2d375"/>
+      <stop offset=".23" stop-color="#b2c83a"/>
+      <stop offset=".45" stop-color="#889c16"/>
+      <stop offset=".61" stop-color="#566c0e"/>
+      <stop offset=".83" stop-color="#859e1c"/>
+      <stop offset="1" stop-color="#404d0b"/>
+    </linearGradient>
+    <linearGradient id="woodland" gradientUnits="userSpaceOnUse" x2="0" y1="255" y2="490">
+      <stop offset="0" stop-color="#658126"/>
+      <stop offset=".12" stop-color="#2b4c0a"/>
+      <stop offset=".24" stop-color="#233b07"/>
+      <stop offset=".53" stop-color="#47630e"/>
+      <stop offset=".84" stop-color="#718920"/>
+      <stop offset="1" stop-color="#a29449"/>
+    </linearGradient>
+    <radialGradient id="opening">
+      <stop offset="0" stop-color="#cdd974" stop-opacity=".65"/>
+      <stop offset=".55" stop-color="#aabb2e" stop-opacity=".63"/>
+      <stop offset="1" stop-color="#9bbd37" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="grass" filterUnits="userSpaceOnUse" x="0" y="249" width="1024" height="263"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".029296875 .054" period="30 16" seed="16"
+        persistence=".86" numOctaves="5" outputMode="height" result="bed"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".21484375 .17" period="220 50" seed="81"
+        persistence=".71" numOctaves="3" outputMode="height" result="clumps"/>
+      <xvg:feMath in="bed" in2="clumps" operator="pack" outputMode="vector" result="field"/>
+      <xvg:feMath in="field" operator="subtract" valueB=".5" outputMode="vector" result="roughness"/>
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="roughness" xvg:scaleX="8" xvg:scaleY="10"
+        xvg:edgeMode="clamp" result="turf"/>
+      <xvg:feMath in="bed" in2="clumps" operator="lerp" valueC=".71" result="relief"/>
+      <xvg:feGradientMap in="relief" result="earth">
+        <stop offset=".11" stop-color="#1e150b"/>
+        <stop offset=".32" stop-color="#4c493a"/>
+        <stop offset=".5" stop-color="#848479"/>
+        <stop offset=".75" stop-color="#cdcc99"/>
+        <stop offset=".95" stop-color="#f9f0bd"/>
+      </xvg:feGradientMap>
+      <xvg:feFlow seed="47" fieldMode="perlinAngle" angle="-76" fieldStrength=".17" wavelengthX="32" wavelengthY="40"
+        cellWidth="2" cellHeight="3" periodX="512" steps="3" stepLength="1" density=".63" stepsJitter=".58"
+        strandWidth=".96" widthJitter=".53" bidirectional="false" taper=".7" content="colour"
+        combineMode="over" outputMode="image" result="blades">
+        <xvg:param target="angle" in="bed" min="-148" max="-25"/>
+        <stop offset="0" stop-color="#2b3021"/>
+        <stop offset=".42" stop-color="#5e682d"/>
+        <stop offset=".83" stop-color="#bfc38d"/>
+        <stop offset="1" stop-color="#fff9cd"/>
+      </xvg:feFlow>
+      <feComposite in="blades" in2="earth" operator="over" result="sward"/>
+      <feBlend in="sward" in2="turf" mode="overlay" result="grass_colour"/>
+      <feComposite in="grass_colour" in2="turf" operator="in"/>
+    </filter>
+
+    <g id="rush">
+      <path d="M-8 1 Q-11 -14 -22 -21 Q-11 -17 -7 -7 L-9 -23 -4 -6 Q-5 -19 -12 -31
+        Q-4 -22 -1 -6 L3 -32 2 -8 Q7 -26 20 -34 Q7 -19 6 -6 L15 -19 9 -4 20 -11 9 2Z"/>
+      <path fill="none" stroke="#f5df9e" stroke-width=".86"
+        d="M-4 0 Q-5 -34 -15 -39 M1 -3 Q3 -23 10 -30 M8 -3 Q17 -27 23 -25"/>
+      <path fill="#bcce52" d="M-7 2 L-14 -24 -5 -4 -3 -18 1 -2 Q6 -17 14 -20 L3 1Z"/>
+    </g>
+    <g id="reeds">
+      <use href="#rush" transform="translate(-43 1) scale(0.65 0.66)" fill="#55690e"/>
+      <use href="#rush" transform="translate(-31 2) rotate(-8) scale(0.83 1)" fill="#3b4b0d"/>
+      <use href="#rush" transform="translate(-13 2) scale(0.48 0.73)" fill="#71892a"/>
+      <use href="#rush" transform="translate(2 5) rotate(-9) scale(-0.86 1.12)" fill="#635735"/>
+      <use href="#rush" transform="translate(14 1) scale(0.62 0.63)" fill="#425815"/>
+      <use href="#rush" transform="translate(28 3) rotate(12) scale(0.72 0.87)" fill="#596d16"/>
+      <use href="#rush" transform="translate(38 5) scale(-0.44 0.53)" fill="#6b7513"/>
+    </g>
+
+    <!-- Large gaps between boughs reveal the sky.  Finer gaps let shafts of light through each spray. -->
+    <filter id="canopy" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="296"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".03125 .044" period="32 16"
+        numOctaves="5" persistence=".72" seed="69" outputMode="height" result="clusters"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".1953125 .32" period="200 98"
+        numOctaves="3" persistence=".65" seed="52" outputMode="height" result="tips"/>
+
+      <xvg:feMath in="tips" in2="clusters" operator="pack" outputMode="vector" result="field"/>
+      <xvg:feMath in="field" operator="subtract" valueB=".5" outputMode="vector" result="offsets"/>
+
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="offsets" xvg:scaleX="21" xvg:scaleY="17"
+        xvg:edgeMode="clamp" result="crowns"/>
+
+      <xvg:feMath in="clusters" in2="tips" operator="lerp" valueC=".65" result="leaves"/>
+
+      <xvg:feGradientMap in="leaves" result="tones">
+        <stop offset=".12" stop-color="#161414"/>
+        <stop offset=".36" stop-color="#585344"/>
+        <stop offset=".56" stop-color="#8e9277"/>
+        <stop offset=".69" stop-color="#bec481"/>
+        <stop offset=".86" stop-color="#f8f6cc"/>
+      </xvg:feGradientMap>
+
+      <feBlend in="tones" in2="crowns" mode="overlay" result="dapple"/>
+
+      <xvg:feGradientMap in="leaves" result="gaps">
+        <stop offset=".58" stop-color="#ffffff"/>
+        <stop offset=".72" stop-color="#ffffff" stop-opacity="0"/>
+      </xvg:feGradientMap>
+
+      <feComposite in="dapple" in2="crowns" operator="in" result="lit"/>
+      <feComposite in="lit" in2="gaps" operator="in"/>
+    </filter>
+
+    <linearGradient id="overhead" gradientUnits="userSpaceOnUse" x2="0" y2="217">
+      <stop offset="0" stop-color="#2c3208"/>
+      <stop offset=".32" stop-color="#40500a"/>
+      <stop offset=".76" stop-color="#577519"/>
+      <stop offset="1" stop-color="#31470b"/>
+    </linearGradient>
+
+    <radialGradient id="thicket">
+      <stop offset="0" stop-color="#293300" stop-opacity=".92"/>
+      <stop offset=".57" stop-color="#5c761e" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#546918" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="transmitted">
+      <stop offset="0" stop-color="#fffdd0" stop-opacity=".31"/>
+      <stop offset=".44" stop-color="#bec52c" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#afc617" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="bark" x2=".9" y2=".25">
+      <stop offset="0" stop-color="#171a08"/>
+      <stop offset=".34" stop-color="#29220c"/>
+      <stop offset=".7" stop-color="#3f2e10"/>
+      <stop offset="1" stop-color="#73612d"/>
+    </linearGradient>
+
+    <linearGradient id="bole" gradientUnits="userSpaceOnUse" x1="280" y1="222" x2="334" y2="239">
+      <stop offset="0" stop-color="#43351a"/>
+      <stop offset=".4" stop-color="#403719"/>
+      <stop offset=".73" stop-color="#53421c"/>
+      <stop offset=".91" stop-color="#756238"/>
+      <stop offset="1" stop-color="#3b3318"/>
+    </linearGradient>
+
+    <filter id="bark_texture" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="362"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".171875 .065" period="176 26"
+        numOctaves="4" persistence=".75" seed="72" outputMode="height" result="grooves"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".34375 .38" period="352 144"
+        numOctaves="2" seed="24" outputMode="height" result="moss"/>
+
+      <xvg:feMath in="grooves" in2="moss" operator="pack" outputMode="vector" result="grain"/>
+      <xvg:feMath in="grain" operator="subtract" valueB=".5" outputMode="vector" result="offsets"/>
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="offsets" scale="3" xvg:edgeMode="clamp" result="wood"/>
+      <xvg:feMath in="grooves" in2="moss" operator="lerp" valueC=".45" result="lichen"/>
+
+      <xvg:feGradientMap in="lichen" result="marks">
+        <stop offset=".19" stop-color="#070700" stop-opacity=".92"/>
+        <stop offset=".46" stop-color="#0c0b01" stop-opacity="0"/>
+        <stop offset=".62" stop-color="#676636" stop-opacity=".07"/>
+        <stop offset=".81" stop-color="#abb654" stop-opacity=".7"/>
+        <stop offset=".94" stop-color="#e5d6a2" stop-opacity=".8"/>
+      </xvg:feGradientMap>
+
+      <feComposite in="marks" in2="wood" operator="atop"/>
+    </filter>
+
+    <!-- Twigs taper towards the outside of a fork.  Mirror the fork for the lower side of a limb. -->
+    <path id="twig" d="M-2 1 Q15 -2 30 -14 Q44 -24 57 -22 L78 -35 59 -21 Q77 -25 96 -16
+      Q66 -24 50 -19 L61 -13 73 -12 60 -12 47 -18 Q37 -16 30 -11 L46 -7 69 1 91 -1 69 2
+      38 -7 Q26 -11 16 -4 L41 4 58 19 39 5 Q21 -1 14 -2 L0 4Z
+      M18 -5 Q34 -27 28 -45 L32 -32 49 -43 32 -30 30 -18Z M64 -21 L84 -27 71 -21Z"/>
+    <g id="fork">
+      <path d="M-2 3 Q26 -7 52 -3 Q80 4 91 -2 L120 -17 141 -15 121 -15
+        Q105 -9 90 2 L108 7 151 6 113 9 83 5 Q72 5 49 1 Q27 -2 -1 9Z"/>
+      <use href="#twig" transform="translate(29 -2) rotate(-29) scale(.76 .78)"/>
+      <use href="#twig" transform="translate(84 2) rotate(22) scale(.62 -.68)"/>
+      <use href="#twig" transform="translate(116 -16) rotate(-11) scale(.58 .52)"/>
+      <use href="#twig" transform="translate(53 1) rotate(48) scale(.56 .45)"/>
+    </g>
+
+    <!-- Small, partly transparent sprays in front of the twigs, and broader leaves on the forest floor. -->
+
+    <filter id="leaflets" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="503"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".201171875 .26" period="206 136"
+        seed="84" numOctaves="3" persistence=".72" outputMode="height" result="tips"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".125 .19" period="128 100"
+        seed="24" numOctaves="4" persistence=".57" outputMode="height" result="sprigs"/>
+
+      <xvg:feMath in="tips" in2="sprigs" operator="pack" outputMode="vector" result="field"/>
+      <xvg:feMath in="field" operator="subtract" valueB=".5" outputMode="vector" result="offsets"/>
+
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="offsets" scale="16" xvg:edgeMode="repeat" result="leaves"/>
+
+      <xvg:feGradientMap in="tips" result="sunspots">
+        <stop offset=".14" stop-color="#191709"/>
+        <stop offset=".43" stop-color="#676458"/>
+        <stop offset=".62" stop-color="#8d925d"/>
+        <stop offset=".9" stop-color="#e5e8a4"/>
+      </xvg:feGradientMap>
+
+      <feBlend in="sunspots" in2="leaves" mode="overlay" result="mottled"/>
+
+      <feComposite in="mottled" in2="leaves" operator="in"/>
+    </filter>
+
+    <g id="sprig">
+      <use href="#spray" transform="translate(-13 7) rotate(-11) scale(.62 .52)"/>
+      <use href="#spray" transform="translate(14 -7) rotate(19) scale(.53 .64)"/>
+      <use href="#spray" transform="translate(21 10) scale(.42 .31)"/>
+      <use href="#spray" transform="translate(-5 -6) scale(.44 .3)" fill="#b5c757" opacity=".5"/>
+    </g>
+  </defs>
+
+  <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
+    <rect width="1024" height="512" fill="url(#sky)"/>
+    <g opacity="param(cloudOpacity)">
+      <rect width="1024" height="260" filter="url(#clouds)"/>
+    </g>
+
+    <ellipse cx="716" cy="160" rx="306" ry="245" fill="url(#light)" opacity="param(sunGlow)"/>
+
+    <g filter="url(#shingle)">
+      <path fill="url(#gravel)" d="M0 257 H1024 V512 H0Z"/>
+      <ellipse cx="361" cy="315" rx="112" ry="32" fill="url(#tree_shadow)" transform="rotate(6 380 317)"/>
+      <ellipse cx="326" cy="390" rx="89" ry="106" fill="url(#tree_shadow)" opacity=".74"/>
+      <ellipse cx="358" cy="464" rx="135" ry="38" fill="url(#tree_shadow)" opacity=".66"/>
+    </g>
+
+    <g filter="url(#leaves)">
+      <path fill="#798834" d="M0 206 Q72 181 182 226 T350 221 Q378 215 417 255 L426 266 H0Z
+        M1024 206 Q951 185 907 260 L1024 268Z"/>
+
+      <use href="#alder" transform="translate(111 262) scale(1.14 0.86)" fill="#7b9436"/>
+      <use href="#alder" transform="translate(177 259) scale(1.2 1.12)" fill="#47692b"/>
+      <use href="#alder" transform="translate(203 260) scale(0.78 0.92)" fill="#518033"/>
+      <use href="#alder" transform="translate(253 259) scale(1.12 0.93)" fill="#5e852b"/>
+      <use href="#alder" transform="translate(291 260) scale(1.4 0.87)" fill="#25451e"/>
+      <use href="#alder" transform="translate(339 260) scale(0.93 0.67)" fill="#597923"/>
+      <use href="#alder" transform="translate(362 260) scale(0.76 0.47)" fill="#879e31"/>
+      <use href="#alder" transform="translate(400 260) scale(0.5 0.21)" fill="#939d4e"/>
+      <use href="#alder" transform="translate(910 261) scale(0.5 0.22)" fill="#7c8a34"/>
+      <use href="#alder" transform="translate(954 264) scale(0.7 0.71)" fill="#859c32"/>
+      <use href="#copse"/>
+    </g>
+
+    <g clip-path="url(#channel)">
+      <g filter="url(#reflection)">
+        <rect x="402" y="255" width="500" height="80" fill="param(skyMid)"/>
+        <use href="#copse" transform="translate(0 452) scale(1 -.68)"/>
+        <rect x="402" y="255" width="500" height="80" fill="url(#current)" opacity=".48"/>
+        <rect x="402" y="255" width="500" height="80" fill="url(#bank_shadow)"/>
+      </g>
+    </g>
+
+    <!-- Reflected highlights, a low bank of sedge and the taller rushes on this side. -->
+
+    <path fill="none" stroke="#e7f5e4" opacity=".65" stroke-width=".8"
+      filter="{if ($hdr) then 'url(#glint_hdr)' else ()}"
+      d="M451 273h6m2 1h8 M495 283h12 M557 291h8m14 4h6 M722 282h21m-22 2h8 M768 287h9m15 -4h5
+        M577 300h8 M606 307h5 M667 297h4 M809 280h6"/>
+
+    <g opacity=".7">
+      <use href="#reeds" transform="translate(496 268) scale(-.84 .33)"/>
+      <use href="#reeds" transform="translate(566 271) scale(-.92 .41)"/>
+      <use href="#reeds" transform="translate(631 275) scale(-.95 .36)"/>
+      <use href="#reeds" transform="translate(699 275) scale(-.79 .32)"/>
+      <use href="#reeds" transform="translate(760 272) scale(-.85 .4)"/>
+      <use href="#reeds" transform="translate(820 268) scale(-.69 .31)"/>
+      <use href="#reeds" transform="translate(469 264) scale(0.77 0.19)"/>
+      <use href="#reeds" transform="translate(535 271) scale(0.84 0.23)"/>
+      <use href="#reeds" transform="translate(599 276) scale(0.76 0.31)"/>
+      <use href="#reeds" transform="translate(661 277) scale(0.83 0.37)"/>
+      <use href="#reeds" transform="translate(723 277) scale(0.92 0.29)"/>
+      <use href="#reeds" transform="translate(790 271) scale(0.71 0.23)"/>
+      <use href="#reeds" transform="translate(844 267) scale(0.63 0.16)"/>
+    </g>
+
+    <use href="#reeds" transform="translate(515 317) scale(-.68 .89)"/>
+    <use href="#reeds" transform="translate(555 326) scale(.92 1.39)"/>
+    <use href="#reeds" transform="translate(614 341) scale(-.83 1.1)"/>
+    <use href="#reeds" transform="translate(683 345) scale(1.2 1.08)"/>
+    <use href="#reeds" transform="translate(721 331) scale(-1 1.41)"/>
+    <use href="#reeds" transform="translate(762 314) scale(-.91 .82)"/>
+    <use href="#reeds" transform="translate(454 283) scale(0.49 0.48)"/>
+    <use href="#reeds" transform="translate(494 305) scale(0.68 0.9)"/>
+    <use href="#reeds" transform="translate(532 321) scale(0.81 1.04)"/>
+    <use href="#reeds" transform="translate(582 329) scale(-0.86 0.78)"/>
+    <use href="#reeds" transform="translate(641 339) scale(1 1.19)"/>
+    <use href="#reeds" transform="translate(697 336) scale(0.94 1.29)"/>
+    <use href="#reeds" transform="translate(750 323) scale(0.76 0.95)"/>
+    <use href="#reeds" transform="translate(799 310) scale(-0.75 0.8)"/>
+    <use href="#reeds" transform="translate(851 287) scale(0.6 0.57)"/>
+
+    <!-- The path passes below the viewer.  Its two ends are half a turn apart. -->
+
+    <g filter="url(#grass)">
+      <path fill="url(#woodland)" d="M0 255 Q145 245 386 260 C397 289 410 314 389 372
+        Q367 424 403 510 L0 518Z M1024 255 L914 260 Q887 320 915 370 Q922 412 857 510 L1024 518Z"/>
+      <path fill="url(#meadow)" d="M393 259 L410 258 Q509 323 637 329 Q778 322 894 258 L911 259
+        C868 312 795 389 695 399 Q611 414 513 378 Q454 340 393 259Z"/>
+      <path fill="url(#opening)" d="M293 258 L385 259 Q397 300 396 327 L266 322Z"/>
+      <path fill="url(#opening)" d="M915 257 L1003 255 1007 370 917 389 Q887 319 915 257Z"/>
+      <path opacity=".66" fill="#355308" d="M494 331 Q545 325 591 358 L616 351 660 370 732 349
+        791 360 733 382 680 390 619 376 556 370Z"/>
+      <path fill="#556b0a" d="M0 352 Q114 382 163 353 Q78 417 0 391Z M1024 352 L981 330 969 369 1024 391Z"/>
+      <path fill="#634d24" d="M54 307 Q106 286 174 317 L130 323 115 355 89 320Z M98 357 L116 399 125 391Z"/>
+      <ellipse cx="194" cy="320" rx="199" ry="58" fill="url(#tree_shadow)" opacity=".67"/>
+      <ellipse cx="292" cy="389" rx="114" ry="82" fill="url(#tree_shadow)" opacity=".49"/>
+    </g>
+
+    <!-- The rear thicket straddles the seam.  Keep the same sprays on each side. -->
+
+    <ellipse cx="0" cy="145" rx="104" ry="184" fill="url(#thicket)"/>
+    <ellipse cx="1024" cy="145" rx="104" ry="184" fill="url(#thicket)"/>
+    <g filter="url(#canopy)">
+      <path fill="url(#overhead)" d="M0 0 H1024 V270 Q949 223 946 149 Q913 100 857 125
+        Q809 171 761 98 Q680 19 613 117 Q511 143 507 205 Q438 230 384 180
+        Q355 149 337 126 Q255 39 144 75 Q67 114 66 216 L0 270Z"/>
+
+      <use href="#crown" transform="translate(14 56) scale(2.2 1.4)" fill="#394c0a"/>
+      <use href="#crown" transform="translate(1038 56) scale(2.2 1.4)" fill="#394c0a"/>
+      <use href="#crown" transform="translate(99 48) scale(1.3 1.4)" fill="#405506"/>
+      <use href="#crown" transform="translate(179 39) scale(1.6 0.97)" fill="#29360f"/>
+      <use href="#crown" transform="translate(239 30) scale(1.55 1)" fill="#344609"/>
+      <use href="#crown" transform="translate(319 60) scale(1.86 1.65)" fill="#39490d"/>
+      <use href="#crown" transform="translate(423 43) scale(1.84 1.1)" fill="#394910"/>
+      <use href="#crown" transform="translate(498 34) scale(2 1.4)" fill="#404a07"/>
+      <use href="#crown" transform="translate(575 41) scale(1.5 1.1)" fill="#444809"/>
+      <use href="#crown" transform="translate(642 29) scale(1.44 0.9)" fill="#344111"/>
+      <use href="#crown" transform="translate(717 54) scale(1.37 1.4)" fill="#3e4a0d"/>
+      <use href="#crown" transform="translate(787 52) scale(1.5)" fill="#384408"/>
+      <use href="#crown" transform="translate(898 42) scale(1.78 1.31)" fill="#2e3a07"/>
+      <use href="#crown" transform="translate(964 67) scale(1.45 1.42)" fill="#415e0d"/>
+      <use href="#crown" transform="translate(-60 67) scale(1.45 1.42)" fill="#415e0d"/>
+
+      <use href="#spray" transform="translate(68 87) scale(1.8 1.75)" fill="#4f7012"/>
+      <use href="#spray" transform="translate(126 82) scale(1.38 0.95)" fill="#335107"/>
+      <use href="#spray" transform="translate(164 81) rotate(-21) scale(1.49 1)" fill="#485e13"/>
+      <use href="#spray" transform="translate(199 69) scale(0.87 0.73)" fill="#304c1c"/>
+      <use href="#spray" transform="translate(218 111) rotate(-13) scale(0.87 0.57)" fill="#264e18"/>
+      <use href="#spray" transform="translate(258 84) rotate(-34) scale(1.22 0.77)" fill="#486319"/>
+      <use href="#spray" transform="translate(284 124) rotate(18) scale(1.12 0.72)" fill="#314917"/>
+      <use href="#spray" transform="translate(306 101) scale(1.27 1.68)" fill="#2e4914"/>
+      <use href="#spray" transform="translate(325 146) scale(1.3 1.21)" fill="#354912"/>
+      <use href="#spray" transform="translate(350 177) scale(1.4 1.76)" fill="#49620d"/>
+      <use href="#spray" transform="translate(395 103) scale(1.16 1.51)" fill="#253b0a"/>
+      <use href="#spray" transform="translate(429 83) scale(1.32 1.24)" fill="#374a0b"/>
+      <use href="#spray" transform="translate(465 115) scale(1.32)" fill="#3f500c"/>
+      <use href="#spray" transform="translate(512 89) scale(1.41 1.53)" fill="#576712"/>
+      <use href="#spray" transform="translate(534 131) scale(1.49 1.43)" fill="#54680c"/>
+      <use href="#spray" transform="translate(548 153) scale(1.16 1.43)" fill="#6e8011"/>
+      <use href="#spray" transform="translate(584 125) scale(1.35 1.33)" fill="#93a916"/>
+      <use href="#spray" transform="translate(605 92) scale(1.1 1.42)" fill="#87981a"/>
+      <use href="#spray" transform="translate(644 77) scale(0.87 0.71)" fill="#8b9431"/>
+      <use href="#spray" transform="translate(695 90) scale(1.55 1.27)" fill="#475816"/>
+      <use href="#spray" transform="translate(733 109) scale(1.05 1.1)" fill="#445309"/>
+      <use href="#spray" transform="translate(773 130) scale(1.08 1.45)" fill="#404a0d"/>
+      <use href="#spray" transform="translate(808 155) scale(0.88 1.42)" fill="#5c7114"/>
+      <use href="#spray" transform="translate(870 151) scale(1.55 1.59)" fill="#485e0b"/>
+      <use href="#spray" transform="translate(904 163) scale(1.16 1.45)" fill="#3e5808"/>
+      <use href="#spray" transform="translate(932 136) scale(1.66)" fill="#465c0e"/>
+
+      <use href="#crown" transform="translate(0 119) scale(1.8 1.95)" fill="#607314"/>
+      <use href="#crown" transform="translate(1024 119) scale(1.8 1.95)" fill="#607314"/>
+      <use href="#crown" transform="translate(63 153) rotate(-32) scale(1.21 1.9)" fill="#4d6711"/>
+      <use href="#crown" transform="translate(72 216) scale(1.45 1.63)" fill="#334b0c"/>
+      <use href="#crown" transform="translate(1087 153) rotate(-32) scale(1.21 1.9)" fill="#4d6711"/>
+      <use href="#crown" transform="translate(10 193) scale(1.23 1.51)" fill="#3f5307"/>
+      <use href="#crown" transform="translate(1034 193) scale(1.23 1.51)" fill="#3f5307"/>
+      <use href="#crown" transform="translate(7 248) scale(1.86 1.56)" fill="#34450c"/>
+      <use href="#crown" transform="translate(1031 248) scale(1.86 1.56)" fill="#34450c"/>
+      <use href="#crown" transform="translate(132 144) scale(0.73 0.94)" fill="#3b5c1c"/>
+      <use href="#crown" transform="translate(182 184) scale(0.95 0.76)" fill="#47681f"/>
+      <use href="#crown" transform="translate(278 181) scale(1.12 1)" fill="#284818"/>
+      <use href="#crown" transform="translate(318 221) scale(1.17 1.3)" fill="#263906"/>
+      <use href="#crown" transform="translate(361 211) scale(1.38 1.1)" fill="#4c6909"/>
+      <use href="#crown" transform="translate(416 168) scale(1.18 1.45)" fill="#3a560b"/>
+      <use href="#crown" transform="translate(482 192) scale(1.33 1.26)" fill="#425b0f"/>
+      <use href="#crown" transform="translate(489 232) scale(0.87 0.91)" fill="#72850f"/>
+      <use href="#crown" transform="translate(560 193) scale(1.07 1.43)" fill="#7b9110"/>
+      <use href="#crown" transform="translate(613 157) scale(1.25 1.28)" fill="#b3c420"/>
+      <use href="#crown" transform="translate(816 116) scale(1.38 1.37)" fill="#384003"/>
+      <use href="#crown" transform="translate(859 118) scale(1.07 1.72)" fill="#3a4f09"/>
+      <use href="#crown" transform="translate(964 193) scale(0.93 2.02)" fill="#69810f"/>
+      <use href="#crown" transform="translate(984 223) scale(1.3 1.43)" fill="#687916"/>
+      <use href="#crown" transform="translate(-40 223) scale(1.3 1.43)" fill="#687916"/>
+    </g>
+
+    <!-- Branches threading through the sky behind the two main trunks. -->
+    <g fill="#20210e">
+      <use href="#fork" transform="translate(48 119) rotate(-17) scale(0.77 0.57)"/>
+      <use href="#fork" transform="translate(84 86) rotate(-5) scale(0.69 0.58)"/>
+      <use href="#fork" transform="translate(135 147) rotate(-40) scale(0.79 0.68)"/>
+      <use href="#fork" transform="translate(140 174) rotate(-32) scale(0.68 -0.58)"/>
+      <use href="#fork" transform="translate(192 143) rotate(-31) scale(0.83 0.51)"/>
+      <use href="#fork" transform="translate(202 210) rotate(-27) scale(0.68 0.52)"/>
+      <use href="#fork" transform="translate(132 230) rotate(-19) scale(0.92 0.78)"/>
+      <use href="#fork" transform="translate(310 151) rotate(35) scale(-0.62 0.74)"/>
+      <use href="#fork" transform="translate(308 201) rotate(-26) scale(0.83 0.67)"/>
+      <use href="#fork" transform="translate(343 98) rotate(18) scale(1.16 0.83)"/>
+      <use href="#fork" transform="translate(417 153) rotate(5) scale(1.08 0.76)"/>
+      <use href="#fork" transform="translate(466 157) rotate(-24) scale(0.92 0.62)"/>
+      <use href="#fork" transform="translate(533 113) rotate(-25) scale(0.68 0.56)"/>
+      <use href="#fork" transform="translate(783 60) rotate(-17) scale(-0.74 0.67)"/>
+      <use href="#fork" transform="translate(823 89) rotate(-38) scale(-0.9 0.67)"/>
+      <use href="#fork" transform="translate(918 73) rotate(-49) scale(-0.66 0.81)"/>
+      <use href="#fork" transform="translate(964 161) rotate(17) scale(-1 0.68)"/>
+      <use href="#fork" transform="translate(1005 215) rotate(6) scale(-0.68 0.73)"/>
+      <use href="#fork" transform="translate(-19 215) rotate(6) scale(-0.68 0.73)"/>
+    </g>
+
+    <g fill="#191909" opacity=".89">
+      <use href="#twig" transform="translate(59 157) rotate(-72) scale(1.3)"/>
+      <use href="#twig" transform="translate(141 94) rotate(4) scale(-1.5 1)"/>
+      <use href="#twig" transform="translate(1165 94) rotate(4) scale(-1.5 1)"/>
+      <use href="#twig" transform="translate(143 137) rotate(-48) scale(1.23 0.87)"/>
+      <use href="#twig" transform="translate(144 121) rotate(-8) scale(0.95 0.79)"/>
+      <use href="#twig" transform="translate(160 195) rotate(-53) scale(0.79 0.87)"/>
+      <use href="#twig" transform="translate(222 115) rotate(-42) scale(1.45 0.86)"/>
+      <use href="#twig" transform="translate(154 229) rotate(-4) scale(1 0.8)"/>
+      <use href="#twig" transform="translate(245 190) rotate(-75) scale(0.8 0.79)"/>
+      <use href="#twig" transform="translate(236 146) rotate(-33) scale(0.93 -0.76)"/>
+      <use href="#twig" transform="translate(308 232) rotate(-11) scale(1.2 0.93)"/>
+      <use href="#twig" transform="translate(346 141) rotate(-15) scale(1.43 1.12)"/>
+      <use href="#twig" transform="translate(391 115) rotate(-25) scale(0.94 0.88)"/>
+      <use href="#twig" transform="translate(436 143) rotate(51) scale(0.92 -1.3)"/>
+      <use href="#twig" transform="translate(457 151) rotate(19) scale(1.14 -1.03)"/>
+      <use href="#twig" transform="translate(490 53) rotate(22) scale(0.85 0.87)"/>
+      <use href="#twig" transform="translate(514 116) rotate(-5) scale(0.91 0.77)"/>
+      <use href="#twig" transform="translate(531 162) rotate(21) scale(0.94 0.69)"/>
+      <use href="#twig" transform="translate(576 81) rotate(7) scale(0.8 0.54)"/>
+      <use href="#twig" transform="translate(672 70) rotate(118) scale(0.65 0.76)"/>
+      <use href="#twig" transform="translate(727 62) rotate(74) scale(0.9 0.83)"/>
+      <use href="#twig" transform="translate(758 132) rotate(-29) scale(-0.9 0.75)"/>
+      <use href="#twig" transform="translate(809 91) rotate(81) scale(0.92 0.78)"/>
+      <use href="#twig" transform="translate(918 141) rotate(-31) scale(-0.7 0.72)"/>
+      <use href="#twig" transform="translate(944 216) rotate(35) scale(-0.78 0.61)"/>
+      <use href="#twig" transform="translate(980 241) rotate(17) scale(-0.65 0.62)"/>
+    </g>
+
+    <g filter="url(#bark_texture)">
+      <!-- The old coppice fans out from a stool just behind the path. -->
+      <path fill="url(#bark)" d="M109 302 Q94 271 54 251 Q28 238 0 234 V229 Q56 237 98 273
+        Q83 242 49 225 L0 204 V201 Q59 216 85 245 Q74 212 42 187 Q64 198 79 222
+        L48 145 60 162 Q89 238 107 262 Q103 223 78 198 L58 169 69 174 86 196
+        Q108 211 115 263 L120 279 Q133 266 139 229 Q147 208 158 199 L180 168
+        Q164 201 152 215 L141 250 Q173 211 216 212 Q185 217 170 232
+        C145 242 146 291 126 302 L149 309 126 306 114 311 88 304Z"/>
+      <path fill="#28230f" d="M115 295 C128 265 106 235 118 202 Q128 181 134 142
+        C141 119 117 114 130 94 Q146 71 136 57 L118 45 Q153 59 141 77
+        Q123 103 143 124 L156 108 Q161 104 165 105 L144 131 138 161 146 155
+        Q151 136 172 113 L151 149 Q152 162 135 176 Q118 209 123 237 L128 271Z"/>
+      <path fill="#292612" d="M118 251 Q134 222 151 209 Q180 192 193 189 Q215 185 224 161
+        C233 146 259 155 275 150 Q315 142 320 121 Q309 155 265 156 L241 154
+        Q222 151 213 184 L235 199 266 187 Q242 201 233 202 L209 191
+        Q161 201 135 241 L136 258Z M219 177 Q214 157 217 130 L231 107
+        Q215 115 212 111 Q237 105 239 99 L263 94 280 77 265 96 239 103
+        Q226 126 222 135Z"/>
+      <path fill="#211d0b" d="M136 162 C150 116 158 104 181 99 Q196 95 204 69 Q212 48 245 39
+        C216 53 219 72 201 91 Q193 98 184 100 L212 96 246 80 214 99 181 105
+        Q157 111 156 131Z M204 80 Q150 63 98 77 Q149 60 195 73 L165 48 149 21
+        Q166 51 204 74Z M205 94 Q250 124 311 106 Q251 128 207 98Z"/>
+      <path fill="#241f0c" d="M143 288 L169 270 Q190 239 197 233 L180 233 Q209 235 248 215
+        C267 204 278 210 302 198 Q285 211 263 211 L280 218 Q254 210 242 222
+        L218 231 238 241 Q267 242 290 261 L240 245 205 235 Q189 245 182 267
+        C201 256 242 270 270 254 Q250 273 210 267 Q188 266 162 291Z"/>
+      <path fill="#423016" d="M0 291 Q32 263 71 278 Q38 250 0 261 V256
+        Q45 244 95 287 Q70 249 38 245 L66 247 Q92 261 110 290 L116 305
+        Q65 270 24 285 L0 296Z M142 308 Q154 296 166 294 Q213 293 247 271
+        L263 264 244 280 Q220 288 192 296 L156 300 C165 315 156 318 150 315
+        Q160 314 156 304Z"/>
+      <path fill="#897039" d="M112 290 L93 262 71 213 91 262 65 247 94 269Z
+        M48 255 Q82 273 100 294 Q85 273 48 255Z M116 277 Q112 236 99 222 L110 258Z
+        M134 286 Q145 246 163 233 Q138 249 134 286Z M21 282 L57 271 78 276 57 268Z
+        M131 300 L143 289 138 298 158 305Z M175 295 L220 285 244 275 220 287Z"/>
+
+      <!-- One leaning trunk divides below the crown, then turns overhead across the zenith. -->
+      <path fill="#211d0c" d="M301 235 Q311 191 362 171 Q382 157 409 126
+        Q425 113 447 111 Q407 126 392 151 L426 144 Q439 147 451 164
+        Q432 144 410 152 Q378 155 363 181 Q337 192 329 228Z
+        M325 172 Q340 133 363 111 Q393 85 427 89 L486 73 449 90
+        Q477 90 504 104 Q459 89 428 95 Q397 91 377 115 Q405 108 429 119
+        C387 108 371 119 349 147Z"/>
+      <path fill="#2f250f" d="M330 151 Q320 115 350 74 Q365 55 347 40
+        Q365 45 360 65 Q382 40 433 32 L519 20 Q429 39 406 46 Q361 61 357 84
+        Q354 94 365 111 L357 120 Q353 111 348 105Z M385 157 Q426 128 448 131
+        L482 162 515 169 480 159 448 125 Q436 102 425 71
+        Q434 112 438 125 Q409 121 385 157Z"/>
+      <path fill="url(#bole)" d="M190 337 Q247 329 262 292 Q273 270 274 242
+        Q275 214 294 178 Q313 148 296 89 C283 49 243 32 174 22 Q111 14 0 28 V14
+        C125 5 229 6 292 47 Q319 67 324 103 L337 149 Q338 169 327 189
+        Q312 221 304 252 Q295 290 272 315 C242 339 222 344 190 337Z"/>
+      <path fill="#342810" d="M199 336 Q241 332 263 302 Q276 282 288 233 L288 208
+        Q278 247 271 263 L285 195 298 172 Q311 153 305 110 L314 94 324 162
+        Q307 193 301 217 Q289 251 286 275 L264 315 Q225 344 199 336Z"/>
+      <path fill="#635425" d="M219 335 Q264 323 280 289 Q269 311 249 326Z
+        M266 288 Q282 258 280 229 L286 216 284 244Z M293 272 L293 251 316 192 300 241Z
+        M289 225 Q291 199 311 174 L306 188Z M319 162 Q325 140 312 102 L327 136Z
+        M313 118 C298 64 277 45 225 29 Q295 42 313 118Z"/>
+      <path fill="#191a0b" d="M271 282 Q285 250 291 207 L290 237Z M307 223 L315 188 334 161Z
+        M288 264 L292 230 307 202 295 236Z M287 236 Q279 228 289 213 Q295 217 287 236Z
+        M320 151 Q326 123 305 89 L316 124Z"/>
+      <path fill="#909044" opacity=".64" d="M278 263 L280 245 286 229 284 247Z
+        M290 211 L296 188 298 205Z M304 225 L309 199 317 182 313 198Z M292 271 L293 250 300 240Z"/>
+
+      <!-- Limbs from the far side of the path frame the opening over the water. -->
+      <path fill="#252008" d="M1024 14 V28 Q969 34 937 58 Q906 83 918 122 Q940 113 975 80
+        Q954 110 921 128 C910 154 934 176 941 204 Q923 184 913 157 L886 185 905 157
+        Q917 138 908 109 L905 81 863 117 Q881 90 906 74 Q906 44 943 33
+        Q883 34 851 48 L879 29Z"/>
+      <path fill="#1c1a09" d="M696 0 C747 26 805 17 809 66 Q771 27 703 35
+        Q735 38 748 44 Q788 51 811 84 L828 114 Q824 72 834 49 C849 21 913 17 980 14
+        L1024 12 V0Z M773 64 Q789 92 830 94 L889 69 829 89Z
+        M1005 202 L958 191 929 204 958 187 Q985 195 1005 202Z"/>
+      <path fill="#27230b" d="M1024 201 Q987 185 959 172 Q995 185 1024 204Z
+        M1024 229 L990 207 Q975 190 961 180 L983 206 992 214 942 205 986 216 1024 234Z
+        M1024 256 Q992 234 933 222 Q992 240 1024 261Z M1024 291 L977 253 944 244
+        Q971 257 983 268 L1024 296Z M0 28 Q24 27 30 22 Q7 37 11 71 L24 101 Q6 84 7 61Z"/>
+    </g>
+
+    <g filter="url(#leaflets)">
+      <g opacity=".77">
+        <use href="#sprig" transform="translate(18 57) scale(1.32 1.22)" fill="#748c0e"/>
+        <use href="#sprig" transform="translate(1042 57) scale(1.32 1.22)" fill="#748c0e"/>
+        <use href="#sprig" transform="translate(76 44) scale(1.3 0.77)" fill="#799817"/>
+        <use href="#sprig" transform="translate(94 111) scale(1.04 0.98)" fill="#4c6f22"/>
+        <use href="#sprig" transform="translate(105 157) scale(0.94 1.1)" fill="#4a721c"/>
+        <use href="#sprig" transform="translate(137 122) scale(0.86 0.61)" fill="#3d6b1b"/>
+        <use href="#sprig" transform="translate(181 65) scale(1.55 0.76)" fill="#516a25"/>
+        <use href="#sprig" transform="translate(161 104) scale(0.71 0.66)" fill="#3a5216"/>
+        <use href="#sprig" transform="translate(208 91) scale(1.19 0.75)" fill="#437023"/>
+        <use href="#sprig" transform="translate(202 137) scale(0.65 0.41)" fill="#314e12"/>
+        <use href="#sprig" transform="translate(265 110) scale(0.84 0.63)" fill="#325215"/>
+        <use href="#sprig" transform="translate(279 60) scale(1.16 0.83)" fill="#375415"/>
+        <use href="#sprig" transform="translate(247 160) scale(1 0.86)" fill="#426c20"/>
+        <use href="#sprig" transform="translate(250 222) scale(0.81 0.57)" fill="#334909"/>
+        <use href="#sprig" transform="translate(207 243) scale(0.93 0.62)" fill="#1b3506"/>
+        <use href="#sprig" transform="translate(309 64) scale(0.91 0.77)" fill="#38460b"/>
+        <use href="#sprig" transform="translate(379 49) scale(1.15 0.6)" fill="#374c18"/>
+        <use href="#sprig" transform="translate(419 75) scale(1.19 1.3)" fill="#48541b"/>
+        <use href="#sprig" transform="translate(389 125) scale(0.84 0.74)" fill="#495711"/>
+        <use href="#sprig" transform="translate(371 212) scale(0.76 0.73)" fill="#475c15"/>
+        <use href="#sprig" transform="translate(401 188) scale(0.91 0.73)" fill="#3b5f19"/>
+        <use href="#sprig" transform="translate(444 173) scale(0.71 0.69)" fill="#385a21"/>
+        <use href="#sprig" transform="translate(488 136) scale(0.81 0.79)" fill="#424608"/>
+        <use href="#sprig" transform="translate(532 163) scale(0.72 0.8)" fill="#677708"/>
+        <use href="#sprig" transform="translate(495 212) scale(0.91 0.67)" fill="#567501"/>
+        <use href="#sprig" transform="translate(582 66) scale(1.25 0.84)" fill="#747d17"/>
+        <use href="#sprig" transform="translate(609 151) scale(0.87 1.02)" fill="#a0aa1f"/>
+        <use href="#sprig" transform="translate(638 131) scale(0.81 0.89)" fill="#b5c74e"/>
+        <use href="#sprig" transform="translate(630 98) scale(0.94 0.69)" fill="#757e12"/>
+        <use href="#sprig" transform="translate(663 99) scale(0.85 0.93)" fill="#68712d"/>
+        <use href="#sprig" transform="translate(679 133) scale(0.59 0.47)" fill="#626c1b"/>
+        <use href="#sprig" transform="translate(704 94) scale(1.08 0.86)" fill="#687c23"/>
+        <use href="#sprig" transform="translate(716 133) scale(0.85 0.79)" fill="#516b1c"/>
+        <use href="#sprig" transform="translate(753 122) scale(0.91)" fill="#495f0d"/>
+        <use href="#sprig" transform="translate(741 163) scale(0.84 0.94)" fill="#506513"/>
+        <use href="#sprig" transform="translate(761 176) scale(0.49 0.58)" fill="#4c600c"/>
+        <use href="#sprig" transform="translate(785 70) scale(1.32 0.77)" fill="#3d5810"/>
+        <use href="#sprig" transform="translate(799 157) scale(1.1 0.87)" fill="#42560f"/>
+        <use href="#sprig" transform="translate(833 182) scale(0.85 0.86)" fill="#4f680b"/>
+        <use href="#sprig" transform="translate(844 104) scale(1.05 1.35)" fill="#36530f"/>
+        <use href="#sprig" transform="translate(886 169) scale(1.28 0.85)" fill="#506a04"/>
+        <use href="#sprig" transform="translate(910 105) scale(1.06 0.75)" fill="#3a510d"/>
+        <use href="#sprig" transform="translate(935 184) scale(0.72 1.4)" fill="#5b6e08"/>
+        <use href="#sprig" transform="translate(962 205) scale(1.13 0.78)" fill="#617a0d"/>
+        <use href="#sprig" transform="translate(970 242) scale(0.86)" fill="#7a8a0b"/>
+        <use href="#sprig" transform="translate(27 247) scale(1.01 0.76)" fill="#4c5b0d"/>
+        <use href="#sprig" transform="translate(1051 247) scale(1.01 0.76)" fill="#4c5b0d"/>
+        <use href="#sprig" transform="translate(160 132) scale(.58 .64)" fill="#456131"/>
+        <use href="#sprig" transform="translate(233 132) scale(.49 .52)" fill="#47641a"/>
+        <use href="#sprig" transform="translate(696 150) scale(.66 .57)" fill="#49731d"/>
+        <use href="#sprig" transform="translate(726 154) scale(.53 .59)" fill="#4c690c"/>
+        <use href="#sprig" transform="translate(654 113) scale(.73 .62)" fill="#456010"/>
+        <use href="#sprig" transform="translate(919 216) scale(.55 .43)" fill="#749522"/>
+      </g>
+
+      <!-- Brambles hide the roots and break the outline of the towpath. -->
+      <use href="#sprig" transform="translate(6 314) scale(1.5 1.34)" fill="#385803"/>
+      <use href="#sprig" transform="translate(1030 314) scale(1.5 1.34)" fill="#385803"/>
+      <use href="#sprig" transform="translate(52 297) scale(0.79 0.95)" fill="#283d05"/>
+      <use href="#sprig" transform="translate(68 344) scale(1.41 1.12)" fill="#314f0c"/>
+      <use href="#sprig" transform="translate(61 377) scale(1.42 1.6)" fill="#4c7410"/>
+      <use href="#sprig" transform="translate(8 411) scale(1.65 1.32)" fill="#597f0b"/>
+      <use href="#sprig" transform="translate(1032 411) scale(1.65 1.32)" fill="#597f0b"/>
+      <use href="#sprig" transform="translate(94 435) scale(1.8 1.22)" fill="#788e0c"/>
+      <use href="#sprig" transform="translate(154 463) scale(1.66 1.4)" fill="#55700d"/>
+      <use href="#sprig" transform="translate(227 435) scale(1.44 0.86)" fill="#45620e"/>
+      <use href="#sprig" transform="translate(144 338) scale(1.14 0.86)" fill="#224c0a"/>
+      <use href="#sprig" transform="translate(183 309) scale(1.18 0.83)" fill="#244011"/>
+      <use href="#sprig" transform="translate(193 284) scale(0.96 0.64)" fill="#1b3b01"/>
+      <use href="#sprig" transform="translate(236 294) scale(0.87 0.71)" fill="#1d3705"/>
+      <use href="#sprig" transform="translate(239 357) scale(1.28 1)" fill="#2d4806"/>
+      <use href="#sprig" transform="translate(280 309) scale(0.76 0.77)" fill="#273807"/>
+      <use href="#sprig" transform="translate(302 346) scale(1.13 1.31)" fill="#435908"/>
+      <use href="#sprig" transform="translate(305 287) scale(1.14 0.85)" fill="#294404"/>
+      <use href="#sprig" transform="translate(349 273) scale(0.87 0.57)" fill="#5f7106"/>
+      <use href="#sprig" transform="translate(353 318) scale(0.72)" fill="#34440a"/>
+      <use href="#sprig" transform="translate(369 376) scale(0.51 0.64)" fill="#4a6102"/>
+      <use href="#sprig" transform="translate(353 428) scale(0.79 0.72)" fill="#4c6215"/>
+      <use href="#sprig" transform="translate(526 367) scale(0.65 0.74)" fill="#779e0c"/>
+      <use href="#sprig" transform="translate(567 365) scale(0.88 0.86)" fill="#415e06"/>
+      <use href="#sprig" transform="translate(607 383) scale(0.94 0.75)" fill="#476405"/>
+      <use href="#sprig" transform="translate(655 391) scale(1.12 0.97)" fill="#435d03"/>
+      <use href="#sprig" transform="translate(696 374) scale(0.87 0.91)" fill="#617807"/>
+      <use href="#sprig" transform="translate(747 366) scale(1.04 0.84)" fill="#48620b"/>
+      <use href="#sprig" transform="translate(799 349) scale(0.75 0.51)" fill="#7b9910"/>
+      <use href="#sprig" transform="translate(833 320) scale(0.63 0.47)" fill="#8da011"/>
+      <use href="#sprig" transform="translate(933 377) scale(0.72 0.53)" fill="#7f9815"/>
+      <use href="#sprig" transform="translate(953 343) scale(0.91 0.87)" fill="#527005"/>
+      <use href="#sprig" transform="translate(937 307) scale(0.74 0.56)" fill="#758b0c"/>
+      <use href="#sprig" transform="translate(994 282) scale(0.91 0.8)" fill="#31440a"/>
+      <use href="#sprig" transform="translate(-30 282) scale(.91 .8)" fill="#31440a"/>
+    </g>
+
+    <g opacity="param(sunGlow)">
+      <ellipse cx="614" cy="142" rx="117" ry="111" fill="url(#transmitted)"/>
+      <ellipse cx="652" cy="115" rx="72" ry="61" fill="url(#light)"/>
+      <ellipse cx="652" cy="115" rx="23" ry="18" fill="url(#light)"/>
+    </g>
+    <ellipse xvg:if="$hdr" cx="652" cy="115" rx="15" ry="12" fill="url(#sun_core)"
+      opacity="param(sunGlow)" filter="url(#sun_hdr)"/>
+
+    <rect width="1024" height="40" fill="url(#zenith)"/>
+    <rect y="420" width="1024" height="92" fill="url(#nadir)"/>
+  </g>
+</svg>

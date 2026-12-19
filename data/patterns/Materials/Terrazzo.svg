@@ -1,16 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="432" height="288" viewBox="0 0 432 288">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="432" height="288" viewBox="0 0 432 288">
   <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
   <title>Terrazzo Scatter</title>
-  <desc>Polished aggregate with coarse chips and fine flecks scattered from four angular motifs. Parameters: matrix, slate, clay, sage, chalk.</desc>
+  <desc>Polished aggregate with coarse chips and fine flecks scattered from four angular motifs.
+    Parameters: matrix, slate, clay, sage, chalk.</desc>
 
   <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="matrix" type="colour" default="#ded2c0" alpha="false" label="Matrix"/>
+        <xvg:param name="slate" type="colour" default="#566564" alpha="false" label="Slate"/>
+        <xvg:param name="clay" type="colour" default="#be7d6f" alpha="false" label="Clay"/>
+        <xvg:param name="sage" type="colour" default="#9aa491" alpha="false" label="Sage"/>
+        <xvg:param name="chalk" type="colour" default="#f7eee0" alpha="false" label="Chalk"/>
+      </xvg:group>
+    </xvg:params>
+
     <filter id="fxTerrazzoScatter" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
         x="0" y="0" width="144" height="144" color-interpolation-filters="sRGB">
 
       <!-- Smaller flecks in background -->
       <xvg:feScatter xvg:resolutionScale="2" resampleMethod="neighbour" seed="134" cellSize="8" period="18"
         jitter=".82" density=".39" spacing=".45" size="3" sizeJitter=".58" aspectJitter=".35" opacity=".72"
-        backgroundColour="param(matrix) #ded2c0" result="chips">
+        backgroundColour="param(matrix)" result="chips">
         <particle in="SourceGraphic" rect="0 0 32 28" weight="3"/>
         <particle in="SourceGraphic" rect="32 0 32 28" weight="2"/>
         <particle in="SourceGraphic" rect="64 0 32 28" weight="3"/>
@@ -30,11 +42,12 @@
 
     <pattern id="pidMaterialsTerrazzo" patternUnits="userSpaceOnUse" width="144" height="144" viewBox="0 0 144 144">
       <g filter="url(#fxTerrazzoScatter)">
-        <path fill="param(slate) #566564" d="M2 15 11 3 23 4 30 13 25 25 9 23Z"/>
-        <path fill="param(clay) #be7d6f" d="M34 12 43 4 57 7 62 20 56 25 40 22Z"/>
-        <path fill="param(sage) #9aa491" d="M66 16 73 6 86 2 93 10 91 20 77 25 69 24Z"/>
-        <path fill="param(chalk) #f7eee0" d="M98 9 109 3 125 7 126 19 114 25 102 21Z"/>
-        <path fill="#fff" opacity=".13" d="M2 15 11 3 23 4 17 12Z M66 16 73 6 86 2 82 10 72 18Z M98 9 109 3 125 7 114 9Z"/>
+        <path fill="param(slate)" d="M2 15 11 3 23 4 30 13 25 25 9 23Z"/>
+        <path fill="param(clay)" d="M34 12 43 4 57 7 62 20 56 25 40 22Z"/>
+        <path fill="param(sage)" d="M66 16 73 6 86 2 93 10 91 20 77 25 69 24Z"/>
+        <path fill="param(chalk)" d="M98 9 109 3 125 7 126 19 114 25 102 21Z"/>
+        <path fill="#fff" opacity=".13" d="
+          M2 15 11 3 23 4 17 12Z M66 16 73 6 86 2 82 10 72 18Z M98 9 109 3 125 7 114 9Z"/>
         <path fill="#352d29" opacity=".13" d="M34 12 40 22 56 25 52 18Z M66 16 69 24 77 25 72 18Z"/>
       </g>
     </pattern>

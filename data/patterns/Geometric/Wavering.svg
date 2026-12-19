@@ -1,37 +1,46 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/namespaces/kotuku">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Wavering</title>
   <desc></desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Waves">
+        <xvg:param name="frequency" type="number" default="4" min="1" max="32" step="1" label="Frequency"/>
+      </xvg:group>
+      <xvg:group label="Colours">
+        <xvg:param name="bkgd" type="colour" default="red" alpha="false" label="Background"/>
+      </xvg:group>
+    </xvg:params>
+
     <pattern id="pidGeometricWavering" patternUnits="userSpaceOnUse" width="132" height="32"
       viewBox="0 0 132 32">
-      <rect width="100%" height="100%" fill="param(bkgd) red"/>
+      <rect width="100%" height="100%" fill="param(bkgd)"/>
 
-      <xvg:wave fill="none" type="wave" stroke="black" frequency="param(frequency) 4" stroke-width="2"
+      <xvg:wave fill="none" type="wave" stroke="black" frequency="param(frequency)" stroke-width="2"
         x="-1" y="0" length="132" amplitude="6" stroke-linejoin="miter" stroke-linecap="miter"/>
 
-      <xvg:wave fill="none" type="wave" stroke="white" frequency="param(frequency) 4" stroke-width="2"
+      <xvg:wave fill="none" type="wave" stroke="white" frequency="param(frequency)" stroke-width="2"
         x="-1" y="4" length="132" amplitude="6" stroke-linejoin="miter" stroke-linecap="miter"/>
 
-      <xvg:wave fill="none" type="wave" stroke="black" frequency="param(frequency) 4" stroke-width="2"
+      <xvg:wave fill="none" type="wave" stroke="black" frequency="param(frequency)" stroke-width="2"
         x="-1" y="8" length="132" amplitude="6" stroke-linejoin="miter" stroke-linecap="miter"/>
 
-      <xvg:wave fill="none" type="wave" stroke="white" frequency="param(frequency) 4" stroke-width="2"
+      <xvg:wave fill="none" type="wave" stroke="white" frequency="param(frequency)" stroke-width="2"
         x="-1" y="12" length="132" amplitude="6" stroke-linejoin="miter" stroke-linecap="miter"/>
 
-      <xvg:wave fill="none" type="wave" stroke="black" frequency="param(frequency) 4" stroke-width="2"
+      <xvg:wave fill="none" type="wave" stroke="black" frequency="param(frequency)" stroke-width="2"
         x="-1" y="16" length="132" amplitude="6" stroke-linejoin="miter" stroke-linecap="miter"/>
 
-      <xvg:wave fill="none" type="wave" stroke="white" frequency="param(frequency) 4" stroke-width="2"
+      <xvg:wave fill="none" type="wave" stroke="white" frequency="param(frequency)" stroke-width="2"
         x="-1" y="20" length="132" amplitude="6" stroke-linejoin="miter" stroke-linecap="miter"/>
 
-      <xvg:wave fill="none" type="wave" stroke="black" frequency="param(frequency) 4" stroke-width="2"
+      <xvg:wave fill="none" type="wave" stroke="black" frequency="param(frequency)" stroke-width="2"
         x="-1" y="24" length="132" amplitude="6" stroke-linejoin="miter" stroke-linecap="miter"/>
 
-      <xvg:wave fill="none" type="wave" stroke="white" frequency="param(frequency) 4" stroke-width="2"
+      <xvg:wave fill="none" type="wave" stroke="white" frequency="param(frequency)" stroke-width="2"
         x="-1" y="28" length="132" amplitude="6" stroke-linejoin="miter" stroke-linecap="miter"/>
 
-      <xvg:wave fill="none" type="wave" stroke="black" frequency="param(frequency) 4" stroke-width="2"
+      <xvg:wave fill="none" type="wave" stroke="black" frequency="param(frequency)" stroke-width="2"
         x="-1" y="32" length="132" amplitude="6" stroke-linejoin="miter" stroke-linecap="miter"/>
     </pattern>
   </defs>

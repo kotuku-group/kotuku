@@ -1,13 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Triquetra knotwork</title>
   <desc>A chain of interlaced triquetra knots that alternately point up and down, with the lobes of neighbouring
     knots woven together.  Rendered as a flat fill for use as a horizontal border.  Parameters: fore.</desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Border">
+        <xvg:param name="fore" type="colour" default="#fff" alpha="false" label="Ink"/>
+      </xvg:group>
+    </xvg:params>
+
     <!-- A roller tiles seamlessly on the horizontal so that it can be run along a border of any length.  The tile
          is 220 wide and 128 high, and the artwork is a single filled outline on a transparent background. -->
     <pattern id="pidRollersTriquetra" patternUnits="userSpaceOnUse" width="220" height="128" viewBox="0 0 220 128">
-      <path fill="param(fore) #fff" d="M0,48.58L0,10.78L2.19,11.84L3.65,12.61L7.86,14.99L7.82,19.83L7.76,21.48
+      <path fill="param(fore)" d="M0,48.58L0,10.78L2.19,11.84L3.65,12.61L7.86,14.99L7.82,19.83L7.76,21.48
         L7.58,23.96L7.3,26.42L7.06,28.05L6.62,30.49L6.28,32.11L5.68,34.51L5.23,36.1L4.74,37.68L3.93,40.02L3.02,42.33
         L2.36,43.84L1.31,46.08ZM159.22,9.32L161.4,10.22L158.86,11.72L157.4,12.65L155.96,13.62L154.55,14.63
         L153.16,15.68L151.81,16.76L150.4,17.95L147.96,17.32L145.93,16.9L143.24,16.46L141.21,16.23L138.57,16.05

@@ -1,13 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Honeycomb</title>
   <desc></desc>
 
   <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="bkgd" type="colour" default="#f8d203" alpha="false" label="Background"/>
+        <xvg:param name="light" type="colour" default="#fff629" alpha="false" label="Highlights"/>
+        <xvg:param name="shade" type="colour" default="#ffe503" alpha="false" label="Shadows"/>
+      </xvg:group>
+    </xvg:params>
+
     <pattern id="pidGeometricHoneycomb" x="0" y="0" width="56" height="100" patternUnits="userSpaceOnUse">
-      <rect width="56" height="100" fill="param(bkgd) #f8d203"/>
-      <path d="M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100" fill="none" stroke="param(light) #fff629" stroke-width="2"/>
-      <path d="M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34" fill="none" stroke="param(shade) #ffe503" stroke-width="2"/>
+      <rect width="56" height="100" fill="param(bkgd)"/>
+      <path d="M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100" fill="none" stroke="param(light)" stroke-width="2"/>
+      <path d="M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34" fill="none" stroke="param(shade)" stroke-width="2"/>
     </pattern>
   </defs>
 

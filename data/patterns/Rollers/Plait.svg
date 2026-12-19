@@ -1,13 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Plait</title>
   <desc>A three-strand plait with alternating over and under crossings.  Rendered as a flat fill for use as a
     horizontal border.  Parameters: fore.</desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Border">
+        <xvg:param name="fore" type="colour" default="#fff" alpha="false" label="Ink"/>
+      </xvg:group>
+    </xvg:params>
+
     <!-- A roller tiles seamlessly on the horizontal so that it can be run along a border of any length.  The tile
          is 144 wide and 128 high, and the artwork is a single filled outline on a transparent background. -->
     <pattern id="pidRollersPlait" patternUnits="userSpaceOnUse" width="144" height="128" viewBox="0 0 144 128">
-      <path fill="param(fore) #fff" d="M0,38.31L0,10.04L1.09,11.04L2.43,12.4L3.68,13.79L4.88,15.22L6.03,16.68
+      <path fill="param(fore)" d="M0,38.31L0,10.04L1.09,11.04L2.43,12.4L3.68,13.79L4.88,15.22L6.03,16.68
         L7.15,18.17L8.79,20.46L9.96,22.16L7.61,25.8L5.53,29.13L2.96,33.36ZM41.61,31.92L39.85,29.44L38.54,27.72
         L37.32,26.23L36,24.82L35.05,25.81L33.88,27.19L32.59,28.84L31.25,30.69L29.84,32.72L28.44,34.81L25.07,40.12
         L21.65,45.74L17.2,53.26L1,81.25L0,79.57L0,45.03L5.35,35.97L7.9,31.76L9.96,28.45L12.03,25.2L14.14,22.02

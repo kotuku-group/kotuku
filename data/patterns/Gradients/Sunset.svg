@@ -1,14 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100" viewBox="0 0 160 100">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="160" height="100" viewBox="0 0 160 100">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Sunset</title>
   <desc>A native vertical linear gradient from deep violet through orange to pale gold.
     Parameters: shadow, baseColour, accent, highlight.</desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Gradient stops">
+        <xvg:param name="shadow" type="colour" default="#2d1b4e" alpha="false" label="Shadow"/>
+        <xvg:param name="baseColour" type="colour" default="#b8405e" alpha="false" label="Base colour"/>
+        <xvg:param name="accent" type="colour" default="#f08a3c" alpha="false" label="Accent"/>
+        <xvg:param name="highlight" type="colour" default="#ffd98a" alpha="false" label="Highlight"/>
+      </xvg:group>
+    </xvg:params>
+
     <linearGradient id="pidGradientsSunset" gradientUnits="objectBoundingBox" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="param(shadow) #2d1b4e"/>
-      <stop offset="0.45" stop-color="param(baseColour) #b8405e"/>
-      <stop offset="0.75" stop-color="param(accent) #f08a3c"/>
-      <stop offset="1" stop-color="param(highlight) #ffd98a"/>
+      <stop offset="0" stop-color="param(shadow)"/>
+      <stop offset="0.45" stop-color="param(baseColour)"/>
+      <stop offset="0.75" stop-color="param(accent)"/>
+      <stop offset="1" stop-color="param(highlight)"/>
     </linearGradient>
   </defs>
   <rect width="160" height="100" fill="url(#pidGradientsSunset)"/>

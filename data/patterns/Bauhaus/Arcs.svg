@@ -1,12 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
   <title>Bauhaus arcs</title>
   <desc>Concentric quarter rings in slate blue and brick red on cream, turned so that neighbouring tiles join
     into circles and waves.  Parameters: chroma, a multiplier of the colour intensity, where 1 is the original
     level and 0 is greyscale.</desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="chroma" type="number" default="1" min="0" max="2" step="0.01" label="Colour intensity"/>
+      </xvg:group>
+    </xvg:params>
+
     <filter id="fltBauhausArcsChroma" color-interpolation-filters="sRGB">
-      <feColorMatrix type="saturate" values="param(chroma) 1"/>
+      <feColorMatrix type="saturate" values="param(chroma)"/>
     </filter>
     <pattern id="pidBauhausArcs" patternUnits="userSpaceOnUse" width="256" height="256"
       viewBox="0 0 128 128">

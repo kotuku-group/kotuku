@@ -2,13 +2,20 @@
 
 <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
 
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:kotuku="http://www.kotuku.dev/namespaces/kotuku">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
   <title>Lozenge plate</title>
   <desc>Galvanised steel tread plate with a spangled zinc finish, with raised needles that swell into a lozenge at
     their centre, laid in a herringbone.  Lighting comes from the upper left.</desc>
   <defs>
-    <!-- Each lug is a needle with a lozenge at its centre, drawn in the alpha channel and blurred into a rounded relief.  The relief is
-         lit twice: diffusely for the shading of the plate, and specularly for the glints on the crowns of the lugs.
+    <xvg:params>
+      <xvg:group label="Finish">
+        <xvg:param name="metal" type="colour" default="#a3a9ad" alpha="false" label="Metal"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- Each lug is a needle with a lozenge at its centre, drawn in the alpha channel and blurred into a
+         rounded relief. The relief is lit twice: diffusely for the shading of the plate, and specularly for the
+         glints on the crowns of the lugs.
          The Kotuku namespace enables the enhanced lighting model, which casts the soft shadows of the lugs.
 
          The filter is clipped to the tile, so the relief is kept flat or smooth at the tile's edges to avoid seams:
@@ -29,7 +36,7 @@
 
       <!-- Colour: the metal is mottled by a broad sheen and streaked by the brushed grain. -->
 
-      <feFlood flood-color="param(metal) #a3a9ad" result="metal"/>
+      <feFlood flood-color="param(metal)" result="metal"/>
       <feTurbulence type="fractalNoise" baseFrequency=".0417" numOctaves="2" seed="4" stitchTiles="stitch"
         result="sheen"/>
       <feTurbulence type="fractalNoise" baseFrequency=".02 .3" numOctaves="2" seed="11" stitchTiles="stitch"

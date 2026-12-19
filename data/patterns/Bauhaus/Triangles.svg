@@ -1,12 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
   <title>Bauhaus triangles</title>
   <desc>Half-square and quarter triangles in charcoal, brick red, slate blue and mustard on cream, with a few
     larger triangles spanning four cells.  Parameters: chroma, a multiplier of the colour intensity, where 1 is
     the original level and 0 is greyscale.</desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="chroma" type="number" default="1" min="0" max="2" step="0.01" label="Colour intensity"/>
+      </xvg:group>
+    </xvg:params>
+
     <filter id="fltBauhausTrianglesChroma" color-interpolation-filters="sRGB">
-      <feColorMatrix type="saturate" values="param(chroma) 1"/>
+      <feColorMatrix type="saturate" values="param(chroma)"/>
     </filter>
     <pattern id="pidBauhausTriangles" patternUnits="userSpaceOnUse" width="320" height="320"
       viewBox="0 0 320 320">

@@ -5,6 +5,13 @@
     bevelled arrises and sandy recessed mortar.  Lighting comes from the upper left.  Parameters: brick and
     mortar.</desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="brick" type="colour" default="#a24a2e" alpha="false" label="Brick"/>
+        <xvg:param name="mortar" type="colour" default="#aaa397" alpha="false" label="Mortar"/>
+      </xvg:group>
+    </xvg:params>
+
     <!-- Procedural weathered brickwork over a 432 x 256 repeating tile (6 x 8 bricks of 72 x 32).  The filter region
          extends 16 units past all four edges so blur, surface normals, cavity darkening and cast shadows evaluate
          against periodic neighbouring bricks before clipping the lit result to the tile bounds. -->
@@ -13,7 +20,7 @@
 
       <!-- Clay albedo: opaque single-channel mottling and fine grit modulate the parametric brick colour. -->
 
-      <feFlood flood-color="param(brick) #a24a2e" result="brickBase"/>
+      <feFlood flood-color="param(brick)" result="brickBase"/>
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0625 0.125" numOctaves="3" seed="17"
         persistence="0.58" lacunarity="2" normalise="true" period="27 32" result="clayMottle">
@@ -33,7 +40,7 @@
 
       <!-- Sandy mortar albedo: fine periodic grit modulates the parametric mortar colour. -->
 
-      <feFlood flood-color="param(mortar) #aaa397" result="mortarBase"/>
+      <feFlood flood-color="param(mortar)" result="mortarBase"/>
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.5" numOctaves="2" seed="5"
         persistence="0.55" lacunarity="2" normalise="true" period="216 128" result="sandGrit">

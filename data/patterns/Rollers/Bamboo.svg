@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Bamboo</title>
   <desc>A long green bamboo cane lying on the horizontal, with uneven internodes, flared nodes and curved joint
@@ -6,10 +6,18 @@
     lower side, and both are alpha blended over the cane.  Rendered as flat fills for use as a horizontal
     border.  Parameters: fore, highlight, shade.</desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Border">
+        <xvg:param name="fore" type="colour" default="#6e9a5a" alpha="false" label="Cane"/>
+        <xvg:param name="highlight" type="colour" default="#f2ffe0" alpha="false" label="Highlight"/>
+        <xvg:param name="shade" type="colour" default="#0e2a10" alpha="false" label="Shade"/>
+      </xvg:group>
+    </xvg:params>
+
     <!-- A roller tiles seamlessly on the horizontal so that it can be run along a border of any length.  The tile
          is 1024 wide and 128 high, and the artwork is a textured green cane on a transparent background. -->
     <pattern id="pidRollersBamboo" patternUnits="userSpaceOnUse" width="1024" height="128" viewBox="0 0 1024 128">
-      <path fill="param(fore) #6e9a5a" d="M70.5,32.05L71.07,31.74L72.33,34.88L73.74,38.6L74.72,41.39L75.95,45.11
+      <path fill="param(fore)" d="M70.5,32.05L71.07,31.74L72.33,34.88L73.74,38.6L74.72,41.39L75.95,45.11
         L76.79,47.9L77.58,50.69L78.77,55.34L79.79,59.99L80.65,64.64L81.34,69.29L81.87,73.94L82.18,77.66L82.42,82.31
         L82.49,86.96L82.41,91.61L82.15,96.26L81.83,99.98L80.5,100.69L79.5,101.17L79,101.34L78.5,101.4L78,101.32
         L77.5,101.1L76.5,100.52L76,100.42L75.5,100.51L74.5,100.91L74,100.98L73.5,100.89L73,100.65L71,99.32
@@ -72,7 +80,7 @@
         L811.55,27.46L813,27.89L814.5,28.21L816,28.44L818,28.64L828.5,29.32L835,29.77L865.5,32.1L876,32.81
         L885.5,33.37L895.5,33.85L905.5,34.25L920,34.68L938.5,35.09L960,35.46L976.5,35.63L989,35.64L1000.5,35.54
         L1011.5,35.31Z"/>
-      <path fill="param(highlight) #f2ffe0" fill-opacity="0.6" d="M0,45.99L0,43.33L11.03,43.06L20.74,42.88
+      <path fill="param(highlight)" fill-opacity="0.6" d="M0,45.99L0,43.33L11.03,43.06L20.74,42.88
         L29.24,42.77L36.52,42.74L43.8,42.77L51.08,42.89L58.36,43.12L60.79,43.25L62,43.34L60.79,43.44L58.36,43.56
         L19.53,45.32L9.82,45.7ZM368.81,43.97L359.84,43.22L357.28,42.95L356,42.72L357.28,42.57L358.56,42.51
         L363.69,42.39L370.09,42.38L376.49,42.46L382.9,42.61L389.3,42.81L417.48,43.84L430.29,44.23L443.1,44.51
@@ -161,7 +169,7 @@
         L602.73,58.64L602.17,54.24L601.47,49.84ZM606.46,47.25L606.39,46.69L606.36,46.12L606.58,46.69L606.76,47.25
         L607.21,48.94L607.73,51.2L608.18,53.45L608.57,55.71L608.91,57.96L609.18,60.22L609.4,62.46L608.41,62.5
         L608.2,60.22L607.9,57.4L607.54,54.58Z"/>
-      <path fill="param(shade) #0e2a10" fill-opacity="0.5" d="M340.7,64.95L341.8,64.94L341.57,66.98L341.28,69
+      <path fill="param(shade)" fill-opacity="0.5" d="M340.7,64.95L341.8,64.94L341.57,66.98L341.28,69
         L340.66,72.38L339.88,75.76L339.33,77.78L338.93,79.14L338.27,81.16L337.78,82.51L336.97,84.54L336.63,85.21
         L336.76,84.54L337.85,80.49L338.36,78.46L338.83,76.43L339.26,74.41L339.77,71.7L340.1,69.68L340.39,67.65Z
         M351.9,64.91L353.6,64.91L353.4,66.74L353.01,69.42L352.53,72.1L351.94,74.78L351.24,77.46L350.72,79.24

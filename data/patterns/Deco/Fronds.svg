@@ -1,26 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Deco fronds</title>
   <desc>Staggered arched tiles in a glazed forest green, each moulded with a palm frond in relief and set in pale
     grout.  Parameters: glaze, shade and light colour the tile surface, rib grooves and rib highlights; grout colours
     the joints.</desc>
 
+  <!-- CSS colour fallbacks keep the pattern visible in browsers without XVG support. -->
   <style>
     :root {
-      --glaze: env(--glaze, #3f533b);
-      --shade: env(--shade, #26331f);
-      --light: env(--light, #7d9372);
-      --grout: env(--grout, #ebe8df);
+      --glaze: env(--glaze);
+      --shade: env(--shade);
+      --light: env(--light);
+      --grout: env(--grout);
     }
-    .fronds-surface { fill: var(--glaze); }
-    .fronds-groove { stroke: var(--shade); }
-    .fronds-rib { stroke: var(--glaze); }
-    .fronds-highlight { stroke: var(--light); }
-    .fronds-joint { stroke: var(--grout); }
-    .fronds-background { fill: var(--grout); }
+    .fronds-surface { fill: var(--glaze, #3f533b); }
+    .fronds-groove { stroke: var(--shade, #26331f); }
+    .fronds-rib { stroke: var(--glaze, #3f533b); }
+    .fronds-highlight { stroke: var(--light, #7d9372); }
+    .fronds-joint { stroke: var(--grout, #ebe8df); }
+    .fronds-background { fill: var(--grout, #ebe8df); }
   </style>
 
   <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="glaze" type="colour" default="#3f533b" alpha="false" label="Glaze"/>
+        <xvg:param name="shade" type="colour" default="#26331f" alpha="false" label="Grooves"/>
+        <xvg:param name="light" type="colour" default="#7d9372" alpha="false" label="Highlights"/>
+        <xvg:param name="grout" type="colour" default="#ebe8df" alpha="false" label="Grout"/>
+      </xvg:group>
+    </xvg:params>
+
     <!-- One tile: a round arch on top, with a cusped base that seats on the two arches of the row below -->
     <clipPath id="decoFrondsClip">
       <path d="M0,40A40,40 0 0 1 80,40V176A40,40 0 0 0 40,216A40,40 0 0 0 0,176Z"/>

@@ -1,9 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
   <title>Currents</title>
   <desc>Black and white bands that ripple together across the tile and swell and thin along their length, in the
     manner of op-art zebra stripes.  Parameters: fore and bkgd colour the stripes and the ground.</desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="bkgd" type="colour" default="#f6f5f1" alpha="false" label="Background"/>
+        <xvg:param name="fore" type="colour" default="#151515" alpha="false" label="Stripes"/>
+      </xvg:group>
+    </xvg:params>
+
     <!-- One tile height of stripes.  Each edge is a sum of sine waves whose frequencies repeat across the tile,
          and whose phases drift from stripe to stripe and complete whole cycles over the set, so it tiles in both
          directions. -->
@@ -200,8 +207,8 @@
         16.7,395.8C11.1,395.2 5.6,394.3 0,392.8Z"/>
     <pattern id="pidBauhausCurrents" patternUnits="userSpaceOnUse" width="320" height="320"
       viewBox="0 0 400 400">
-      <rect width="400" height="400" fill="param(bkgd) #f6f5f1"/>
-      <g fill="param(fore) #151515">
+      <rect width="400" height="400" fill="param(bkgd)"/>
+      <g fill="param(fore)">
         <use href="#bauhausCurrentsStripes" y="-400"/>
         <use href="#bauhausCurrentsStripes"/>
         <use href="#bauhausCurrentsStripes" y="400"/>

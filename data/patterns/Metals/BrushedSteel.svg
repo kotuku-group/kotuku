@@ -2,11 +2,20 @@
 
 <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
 
-<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100" viewBox="0 0 160 100">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="160" height="100" viewBox="0 0 160 100">
   <title>Brushed steel</title>
   <desc>Horizontally brushed steel with angled bands of sheen, fine streaks and polish specks that stretch to fill
     the bounds of the shape, ignoring its aspect ratio.  Parameters: baseColour, highlight, shadow.</desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Finish">
+        <xvg:param name="highlight" type="colour" alpha="false" label="Highlight"/>
+        <xvg:param name="baseColour" type="colour" alpha="false" label="Base colour"/>
+        <xvg:param name="shadow" type="colour" alpha="false" label="Shadow"/>
+      </xvg:group>
+    </xvg:params>
+
     <linearGradient id="sheen" x1="0" y1="0" x2="0.25" y2="1">
       <stop offset="0" stop-color="param(highlight) #cdd0d4"/>
       <stop offset="0.18" stop-color="param(baseColour) #bcbfc5"/>

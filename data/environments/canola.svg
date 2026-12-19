@@ -1,0 +1,562 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="512" viewBox="0 0 1024 512">
+
+  <title>Canola in Bloom</title>
+  <desc>
+A spring field of oilseed rape for equirectangular LightingFX reflections.
+Look down the grassy tramline at x = 256 or 768. The heads of the nearest plants straddle the rear seam.
+  </desc>
+
+  <xvg:params>
+    <!-- Optional grading inputs keep the grade filter off until an override is supplied. -->
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
+
+    <xvg:group label="Colour grading">
+      <xvg:param name="tint" type="colour" alpha="false" label="Tint"
+        desc="Overall colour cast. The neutral value is #ffffff."/>
+      <xvg:param name="brightness" type="number" min="0" max="2" step="0.01" label="Brightness"
+        desc="Exposure multiplier. The neutral value is 1."/>
+      <xvg:param name="saturation" type="number" min="0" max="2" step="0.01" label="Saturation"
+        desc="Saturation multiplier. The neutral value is 1."/>
+    </xvg:group>
+
+    <xvg:group label="Sky and sunlight">
+      <xvg:param name="skyTop" type="colour" default="#c1cfe3" alpha="false" label="Zenith colour"
+        desc="Blue above the clouds."/>
+      <xvg:param name="skyMid" type="colour" default="#518ed0" alpha="false" label="Mid-sky colour"
+        desc="Mid-altitude sky."/>
+      <xvg:param name="skyHorizon" type="colour" default="#e4edf3" alpha="false" label="Horizon colour"
+        desc="Haze over the hills."/>
+      <xvg:param name="cloudOpacity" type="number" default="1" min="0" max="1" step="0.01" clamp="true"
+        label="Cloud opacity"
+        desc="Cloud cover opacity, 0..1."/>
+      <xvg:param name="sunGlow" type="number" default="1" min="0" step="0.01" max="1" label="Sun glow"
+        desc="Sun and halo opacity, 0..1."/>
+    </xvg:group>
+
+    <xvg:group label="Scene">
+      <xvg:param name="variation" type="int" default="27" step="1" label="Variation seed"
+        desc="Seed for the clouds, field and flowers."/>
+    </xvg:group>
+  </xvg:params>
+
+  <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
+
+  <defs>
+    <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
+      xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
+      color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
+      <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+      <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
+
+      <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+    </filter>
+
+    <radialGradient id="sun_core" easing="inOut">
+      <stop offset=".36" stop-color="#fff7ce"/>
+      <stop offset=".54" stop-color="#fff7ce" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#fff7ce" stop-opacity="0"/>
+    </radialGradient>
+
+    <filter id="sun_hdr" xvg:precision="hdr">
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="18" outputMode="image"/>
+    </filter>
+
+    <linearGradient id="sky" x2="0" y2="1" color-interpolation="oklab">
+      <stop offset="0" stop-color="param(skyTop)"/>
+      <stop offset=".23" stop-color="#427fc2"/>
+      <stop offset=".41" stop-color="param(skyMid)"/>
+      <stop offset=".77" stop-color="#77ade2"/>
+      <stop offset=".92" stop-color="#afcde7"/>
+      <stop offset="1" stop-color="param(skyHorizon)"/>
+    </linearGradient>
+
+    <radialGradient id="glare" easing="inOut">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".028" stop-color="#fffef6"/>
+      <stop offset=".073" stop-color="#fff7ce" stop-opacity=".67"/>
+      <stop offset="1" stop-color="#fffbeb" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Cloud projection adapted from church.svg, foliage texture from harvest.svg. -->
+
+    <filter id="cumulus" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="264"
+      color-interpolation-filters="sRGB">
+      <!-- Sample the same periodic cloud field in every direction.  As the angle from the zenith increases,
+        the tangent projection compresses the billows into thin lines near the horizon. -->
+
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="vecX" result="u"/>
+      <xvg:feMath in="uv" operator="vecY" result="v"/>
+      <xvg:feMath in="u" operator="multiply" valueB="6.2831853" result="azimuth"/>
+      <xvg:feMath in="azimuth" operator="cos" result="east"/>
+      <xvg:feMath in="azimuth" operator="sin" result="north"/>
+      <xvg:feMath in="v" operator="multiply" valueB="1.439" result="angle"/>
+      <xvg:feMath in="angle" operator="tan" result="radius"/>
+      <xvg:feMath in="radius" in2="east" operator="multiply" result="cx"/>
+      <xvg:feMath in="radius" in2="north" operator="multiply" result="cy"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0087890625 .03030303" period="9 8"
+        numOctaves="7" persistence=".61" seed="{$variation}" normalise="true" outputMode="height" result="billows"/>
+
+      <xvg:feLookup in="billows" xMap="cx" yMap="cy" scaleX=".41" scaleY=".32"
+        offsetX=".12" offsetY=".32" edgeMode="repeat" result="cloud"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0205078125 .056" period="21 0"
+        numOctaves="5" persistence=".61" seed="{$variation + 1}" normalise="true" outputMode="height" result="wind"/>
+
+      <xvg:feMath in="cloud" in2="wind" operator="lerp" valueC=".34" result="texture"/>
+
+      <!-- Keep the clouds in separate banks, with the fine structure of the noise along their edges. -->
+
+      <feGaussianBlur in="SourceAlpha" stdDeviation="11 7" edgeMode="wrap" xvg:outputMode="height" result="bank"/>
+
+      <xvg:feMath in="texture" in2="bank" operator="lerp" valueC=".155" result="density"/>
+      <xvg:feMath in="density" operator="smoothstep" valueB=".41" valueC=".536" result="cover"/>
+      <xvg:feMath in="v" operator="smoothstep" valueB="0" valueC=".148" result="ceiling"/>
+      <xvg:feMath in="cover" in2="ceiling" operator="multiply" result="amount"/>
+
+      <xvg:feGradientMap in="amount" result="opacity">
+        <stop offset="0" stop-color="white" stop-opacity="0"/>
+        <stop offset="1" stop-color="white" stop-opacity="{$cloudOpacity}"/>
+      </xvg:feGradientMap>
+
+      <!-- Sample towards the sun to separate the bright tops from the shaded undersides. -->
+
+      <feGaussianBlur in="density" stdDeviation="2" edgeMode="wrap" xvg:outputMode="height" result="soft"/>
+      <xvg:feLookup in="soft" offsetX="-.006" offsetY="-.044" edgeMode="repeat" result="upwind"/>
+      <xvg:feMath in="density" in2="upwind" operator="subtract" result="slope"/>
+      <xvg:feMath in="slope" operator="add" valueB=".5" result="light"/>
+
+      <xvg:feGradientMap in="light" result="lit">
+        <stop offset=".26" stop-color="#75859e"/>
+        <stop offset=".44" stop-color="#b4bfd2"/>
+        <stop offset=".54" stop-color="#e9eff8"/>
+        <stop offset=".605" stop-color="#fffef8"/>
+      </xvg:feGradientMap>
+
+      <feComposite in="lit" in2="opacity" operator="in"/>
+    </filter>
+
+    <filter id="foliage" filterUnits="userSpaceOnUse" x="0" y="210" width="1024" height="58"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".1796875 .32" period="184 0"
+        numOctaves="4" seed="49" outputMode="height" result="shoots"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".36328125 .46" period="372 0"
+        numOctaves="3" seed="16" outputMode="height" result="leaves"/>
+
+      <xvg:feMath in="shoots" in2="leaves" operator="pack" outputMode="vector" result="pair"/>
+      <xvg:feMath in="pair" operator="subtract" valueB=".5" outputMode="vector" result="offsets"/>
+
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="offsets" scale="5" xvg:edgeMode="repeat" result="crown"/>
+
+      <xvg:feGradientMap in="leaves" result="specks">
+        <stop offset=".24" stop-color="#160e0a"/>
+        <stop offset=".5" stop-color="#727459"/>
+        <stop offset=".73" stop-color="#ffe696"/>
+      </xvg:feGradientMap>
+
+      <feBlend in="specks" in2="crown" mode="overlay" result="lit"/>
+      <feComposite in="lit" in2="crown" operator="in"/>
+    </filter>
+
+    <linearGradient id="wood" x2="0" y2="1">
+      <stop offset="0" stop-color="#77774a"/>
+      <stop offset=".52" stop-color="#404b33"/>
+      <stop offset="1" stop-color="#222f32"/>
+    </linearGradient>
+
+    <g id="oak">
+      <path d="M-1 1L-1 -6L-7 -12L-1 -8L-2 -15L1 -10L7 -15L1 -7L1 1Z" fill="#423627"/>
+      <path d="M-10 -9Q-14 -12 -9 -15Q-9 -19 -4 -18Q0 -22 4 -19Q9 -19 9 -15Q15 -11 10 -9
+        Q7 -6 3 -9Q-2 -6 -5 -9Q-8 -7 -10 -9Z" fill="url(#wood)"/>
+      <path d="M-9 -14Q-7 -19 -2 -17L-6 -15ZM-3 -18Q1 -21 5 -18L1 -16Z" fill="#868647"/>
+    </g>
+
+    <xvg:prolog><![CDATA[
+      declare function local:rand($i, $seed) {
+        abs(math:sin($i * 31.72 + $seed * 1.19) * 41923) mod 1
+      };
+      declare function local:copse($start, $end, $height) {
+        let $count := round(($end - $start) div 3)
+        let $tips := for $i in 0 to $count
+          let $x := $start + 3 * $i
+          let $h := $height * (0.39 + 0.48 * math:sin(math:pi() * $i div $count) + 0.36 * local:rand($x, 9))
+          return concat('M', $x - 6, ' 258q4 -', $h * 2, ' 12 0Z')
+        return <path d="{string-join($tips, '')}"/>
+      };
+    ]]></xvg:prolog>
+
+    <!-- The camera is one unit above the track. Divide the horizontal ray by tan(depression) to
+         find its ground coordinates. Both banks start 0.45 units to either side of the camera. -->
+
+    <filter id="field" filterUnits="userSpaceOnUse" x="0" y="248" width="1024" height="264"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="vecX" result="u"/>
+
+      <!-- Leave eight units above the ground plane for the tips of the distant flowers. -->
+
+      <xvg:feMath in="uv" operator="vecY" result="row"/>
+      <xvg:feMath in="row" operator="multiply" valueB="1.03125" result="height"/>
+      <xvg:feMath in="height" operator="subtract" valueB=".03125" result="v"/>
+      <xvg:feMath in="u" operator="multiply" valueB="6.28318531" result="azimuth"/>
+      <xvg:feMath in="v" operator="multiply" valueB="1.57079633" result="dip"/>
+      <xvg:feMath in="dip" operator="tan" result="tangent"/>
+      <xvg:feMath in="tangent" operator="max" valueB=".001" result="slope"/>
+      <xvg:feMath in="azimuth" operator="sin" result="east"/>
+      <xvg:feMath in="azimuth" operator="cos" result="north"/>
+      <xvg:feMath in="east" operator="divide" in2="slope" result="along"/>
+      <xvg:feMath in="north" operator="divide" in2="slope" result="across"/>
+      <xvg:feMath in="across" operator="abs" result="distance"/>
+
+      <!-- A tile of grass, dry stalks and dropped petals seen from above. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".033203125 .12121212" period="34 32" numOctaves="4"
+        seed="83" persistence=".68" outputMode="height" result="fibre"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".380859375 .40909091" period="390 108" numOctaves="3"
+        seed="19" outputMode="height" result="grit"/>
+
+      <xvg:feMath in="fibre" in2="grit" operator="lerp" valueC=".57" result="floor"/>
+
+      <xvg:feGradientMap in="floor" result="soil">
+        <stop offset=".21" stop-color="#182014"/>
+        <stop offset=".4" stop-color="#414524"/>
+        <stop offset=".5" stop-color="#766447"/>
+        <stop offset=".57" stop-color="#968453"/>
+        <stop offset=".71" stop-color="#dfc498"/>
+        <stop offset=".84" stop-color="#fff1ce"/>
+      </xvg:feGradientMap>
+
+      <xvg:feScatter seed="62" cellSize="8" period="128 32" size="28" sizeJitter=".55" density="1.32"
+        rotationJitter="42" flipY=".5" opacity=".86" background="soil" result="litter">
+        <xvg:particle in="SourceGraphic" rect="0 256 32 12" weight="6"/>
+        <xvg:particle in="SourceGraphic" rect="32 256 32 12" weight="4"/>
+        <xvg:particle in="SourceGraphic" rect="64 256 32 12"/>
+      </xvg:feScatter>
+
+      <xvg:feLookup in="litter" xMap="along" yMap="across" scaleX=".22" scaleY=".88" offsetX=".4" offsetY=".5"
+        edgeMode="repeat" result="track"/>
+
+      <xvg:feGradientMap in="across" inputMin="-.5" inputMax=".5" result="shadow">
+        <stop offset="0" stop-color="#16202a" stop-opacity=".8"/>
+        <stop offset=".2" stop-color="#222330" stop-opacity=".36"/>
+        <stop offset=".38" stop-color="#3f4d33" stop-opacity=".06"/>
+        <stop offset=".58" stop-color="#5a552d" stop-opacity=".13"/>
+        <stop offset=".72" stop-color="#20282e" stop-opacity=".57"/>
+        <stop offset="1" stop-color="#0f1e21" stop-opacity=".76"/>
+      </xvg:feGradientMap>
+
+      <feComposite in="shadow" in2="track" operator="over" result="path"/>
+
+      <!-- Colour the stems in broken patches of light, leaving the base of the bank in shade. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0869140625 .072" period="89 0"
+        numOctaves="5" seed="{$variation}" outputMode="height" result="clumps"/>
+      <xvg:feMath in="clumps" in2="grit" operator="lerp" valueC=".64" result="speckle"/>
+      <xvg:feMath in="north" operator="multiply" valueB="-.083" result="sun"/>
+      <xvg:feMath in="speckle" in2="sun" operator="add" result="level"/>
+
+      <xvg:feGradientMap in="level" result="leaves">
+        <stop offset=".22" stop-color="#0f1814"/>
+        <stop offset=".39" stop-color="#1c311d"/>
+        <stop offset=".54" stop-color="#475c2d"/>
+        <stop offset=".66" stop-color="#829250"/>
+        <stop offset=".78" stop-color="#bccc83"/>
+      </xvg:feGradientMap>
+
+      <xvg:feMath in="v" operator="smoothstep" valueB=".04" valueC=".55" result="near"/>
+
+      <xvg:feScatter seed="{$variation + 3}" cellSize="8" period="128 0" density="1.15" rotationJitter="32"
+        flipX=".5" sizeJitter=".47" background="leaves" result="bank">
+        <xvg:particle in="SourceGraphic" rect="0 272 18 36"/>
+        <xvg:particle in="SourceGraphic" rect="18 272 18 36"/>
+        <xvg:param target="size" in="near" min="4" max="28"/>
+      </xvg:feScatter>
+
+      <xvg:feMath in="speckle" operator="multiply" valueB=".53" result="ragged"/>
+      <xvg:feMath in="distance" in2="ragged" operator="add" result="edge"/>
+      <xvg:feMath in="edge" operator="smoothstep" valueB=".635" valueC=".79" result="wall"/>
+      <feComposite in="bank" in2="path" operator="over" xvg:amountMask="wall" result="green"/>
+
+      <!-- Let the hedge show between the first flower heads. The ground only becomes solid
+           below the horizon, while scatter particles can extend above it. -->
+
+      <xvg:feMath in="v" operator="smoothstep" valueB="0" valueC=".015" result="ground"/>
+
+      <xvg:feGradientMap in="ground" result="ground_mask">
+        <stop offset="0" stop-color="white" stop-opacity="0"/>
+        <stop offset="1" stop-color="white"/>
+      </xvg:feGradientMap>
+
+      <feComposite in="green" in2="ground_mask" operator="in" result="stems"/>
+
+      <!-- At the horizon the sprays shrink and crowd together. Vary the height of the canopy
+           with the clumps below it and sample density at each centre to keep whole petals. -->
+
+      <xvg:feMath in="distance" operator="smoothstep" valueB="1.38" valueC="3.5" result="tops"/>
+      <xvg:feMath in="clumps" operator="multiply" valueB=".035" result="rise"/>
+      <xvg:feMath in="v" in2="rise" operator="add" result="canopy"/>
+      <xvg:feMath in="canopy" operator="smoothstep" valueB=".01" valueC=".024" result="fringe"/>
+      <xvg:feMath in="fringe" in2="tops" operator="multiply" result="bloom"/>
+      <xvg:feMath in="v" operator="smoothstep" valueB="0" valueC=".23" result="scale"/>
+      <xvg:feMath in="v" operator="smoothstep" valueB=".172" valueC="0" result="far"/>
+      <xvg:feMath in="far" in2="bloom" operator="multiply" result="crowding"/>
+
+      <xvg:feScatter seed="{$variation + 7}" y="248" height="64" cellSize="2" period="512 0" flipX=".5"
+        sizeJitter=".39" rotationJitter="52" aspectJitter=".24" tint="#bf8700" lightJitter=".05" result="distant">
+        <xvg:particle in="SourceGraphic" rect="40 272 20 20"/>
+        <xvg:particle in="SourceGraphic" rect="80 272 20 20" weight="3"/>
+        <xvg:param target="size" in="scale" min="2.4" max="6"/>
+        <xvg:param target="tintAmount" in="level" min=".47" max="0"/>
+        <xvg:param target="density" in="crowding" min="0" max="5.6"/>
+      </xvg:feScatter>
+
+      <feComposite in="distant" in2="stems" operator="over" result="crop"/>
+      <xvg:feMath in="distance" operator="smoothstep" valueB=".98" valueC="2.36" result="buds"/>
+      <xvg:feMath in="buds" in2="fringe" operator="multiply" result="sprays"/>
+
+      <xvg:feScatter seed="{$variation}" cellSize="4" period="256 0" flipX=".5" sizeJitter=".5"
+        rotationJitter="37" aspectJitter=".27" background="crop" result="flowers">
+        <xvg:particle in="SourceGraphic" rect="40 272 20 20"/>
+        <xvg:particle in="SourceGraphic" rect="60 272 20 20"/>
+        <xvg:param target="size" in="scale" min="2" max="12"/>
+        <xvg:param target="density" in="sprays" min="0" max="1.46"/>
+      </xvg:feScatter>
+
+      <!-- Darken the lower foliage where little skylight reaches between the stems. -->
+
+      <xvg:feGradientMap in="distance" inputMax="1.7" result="shade">
+        <stop offset=".18" stop-color="#0b171a" stop-opacity="0"/>
+        <stop offset=".28" stop-color="#0b171a" stop-opacity=".52"/>
+        <stop offset=".65" stop-color="#0e1e12" stop-opacity=".21"/>
+        <stop offset="1" stop-color="#0e1e12" stop-opacity="0"/>
+      </xvg:feGradientMap>
+
+      <feComposite in="shade" in2="flowers" operator="atop" result="land"/>
+
+      <!-- All meridians converge on one point in the grass directly underfoot. -->
+
+      <xvg:feMath in="v" operator="smoothstep" valueB=".984" valueC=".997" result="pole"/>
+      <feFlood flood-color="#918956" result="grass"/>
+      <feComposite in="grass" in2="land" operator="over" xvg:amountMask="pole"/>
+    </filter>
+
+    <!-- Open four-petalled florets surround a compact tip of unopened buds. -->
+    <g id="floret">
+      <path d="M0 0C-6 -1 -3 -5 0 -2C2 -6 5 -2 2 0C6 2 2 5 0 2C-3 6 -5 1 0 0Z" fill="#db9100"/>
+      <path d="M0 0C-7 0 -4 -5 -2 -4Q0 -4 0 -1C1 -8 7 -3 1 0C7 -2 5 5 2 3L0 1C0 6 -6 4 -3 1Z" fill="#ffe322"/>
+      <path d="M-4 -2Q-3 -6 -1 -2ZM1 -2Q2 -6 4 -3ZM1 0Q6 -1 4 2Z" fill="#fff689"/>
+      <circle r=".89" fill="#e29b00"/>
+    </g>
+
+    <g id="spray">
+      <path d="M-7 6Q-12 3 -7 -1Q-9 -5 -4 -6Q1 -12 5 -6Q10 -5 8 -1Q13 4 6 5Q5 10 0 7Q-5 10 -7 6Z"
+        fill="#ca8b04"/>
+      <path d="M-7 1L-3 -8L5 -6L8 2L2 7L-4 5Z" fill="#efbd00"/>
+      <use href="#floret" transform="translate(-5 4) rotate(31) scale(.85 .66)"/>
+      <use href="#floret" transform="translate(1 5) scale(.92 .78)"/>
+      <use href="#floret" transform="translate(6 2) rotate(-22) scale(.88)"/>
+      <use href="#floret" transform="translate(-6 -1) rotate(37) scale(.76)"/>
+      <use href="#floret" transform="translate(-3 -6) scale(.87 .69)"/>
+      <use href="#floret" transform="translate(4 -4) rotate(24) scale(.92)"/>
+      <use href="#floret" transform="translate(-1 0) rotate(-16)"/>
+      <path d="M-2 -6Q-4 -10 0 -10L1 -8Q4 -12 5 -8L2 -6Z" fill="#c9b81a"/>
+      <path d="M-2 -9L0 -10L1 -8L-1 -7ZM2 -8L4 -10L5 -8L3 -7Z" fill="#fff477"/>
+    </g>
+
+    <linearGradient id="blade" x2=".45" y2="1">
+      <stop offset="0" stop-color="#97a871"/>
+      <stop offset=".35" stop-color="#667c43"/>
+      <stop offset=".46" stop-color="#4c6a48"/>
+      <stop offset="1" stop-color="#16281e"/>
+    </linearGradient>
+
+    <linearGradient id="stem" x2="0" y2="1">
+      <stop offset="0" stop-color="#bbc54a"/>
+      <stop offset=".41" stop-color="#778d44"/>
+      <stop offset="1" stop-color="#2c4127"/>
+    </linearGradient>
+
+    <g id="leaf">
+      <path d="M0 0Q-7 -3 -8 -6L-9 -5Q-16 -6 -15 -10Q-23 -10 -24 -15Q-30 -17 -32 -21
+        C-26 -23 -19 -23 -16 -19Q-10 -18 -11 -14Q-6 -14 -5 -8Q-4 -4 0 0Z" fill="url(#blade)"/>
+      <path d="M0 0Q-11 -13 -30 -21Q-13 -14 -9 -10L-12 -15L-7 -9L-7 -7Z" fill="#87995a"/>
+    </g>
+
+    <g id="raceme">
+      <path d="M0 32L-1 15Q-5 13 -10 5Q-4 12 0 12Q4 11 10 4Q7 11 1 14L1 21L8 15L1 23Z" fill="#9fa73a"/>
+      <path d="M0 5L0 27L-7 20M1 17L7 12L9 8M-1 12L-4 3" stroke="#525b18" stroke-width=".7" fill="none"/>
+      <use href="#floret" transform="translate(-8 19) rotate(13) scale(.93 .7)"/>
+      <use href="#floret" transform="translate(8 14) rotate(-26) scale(1.07 .84)"/>
+      <use href="#floret" transform="translate(-4 12) rotate(-36) scale(1.17)"/>
+      <use href="#floret" transform="translate(-10 6) scale(.85 .7)"/>
+      <use href="#floret" transform="translate(4 9) scale(.93 1.12)"/>
+      <use href="#spray"/>
+    </g>
+
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop offset="0" stop-color="#dede7b"/>
+      <stop offset=".54" stop-color="#9bae63"/>
+      <stop offset="1" stop-color="#344633"/>
+    </linearGradient>
+
+    <g id="tuft" opacity=".76">
+      <path d="M-23 6L3 -1L-13 -19L1 -7Q0 -22 -4 -27Q3 -22 4 -9L17 -26L8 -6L28 1L5 -2L-5 3Z"
+        fill="#1e291a"/>
+      <path d="M2 4Q-9 -15 -26 -15Q-9 -16 0 -5L-6 -26L3 -2Q12 -23 24 -21Q11 -17 6 -1L20 -10L7 1Z"
+        fill="#5a6934"/>
+      <path d="M-19 3L9 -5L5 -1ZM-9 -7L11 7L-5 -6ZM3 -2Q4 -12 19 -17Q4 -14 3 -2Z" fill="#928549"/>
+      <path d="M17 4L-18 -3L-6 1ZM-10 5L0 -1L-4 3ZM4 -12L7 -29L7 -21Z" fill="#9f915f"/>
+      <path d="M10 5Q12 2 14 4Q14 6 10 5ZM-7 -2L-8 -5L-5 -4Z" fill="#dfb917"/>
+    </g>
+
+    <g id="branch">
+      <path d="M1 128C-2 89 6 67 0 22C6 43 5 55 5 72Q17 57 19 44Q18 60 5 76L4 89
+        Q-17 69 -22 33Q-14 71 4 85L5 128Z" fill="url(#stem)"/>
+      <path d="M1 126Q2 97 3 87Q-13 72 -19 50Q-9 74 3 85Q5 44 1 29Q6 47 3 126Z" fill="url(#rim)"/>
+      <use href="#leaf" transform="translate(3 113) rotate(-21) scale(1.23 .97)"/>
+      <use href="#leaf" transform="translate(4 99) scale(-1 1) rotate(13)"/>
+      <use href="#leaf" transform="translate(-9 70) rotate(-9) scale(.77)"/>
+      <use href="#leaf" transform="translate(10 66) scale(-.73 .62)"/>
+      <path d="M3 68L-8 50L-6 50ZM4 61L10 42L11 44ZM-15 54L-24 44L-25 40Z" fill="#a2ab33"/>
+      <use href="#spray" transform="translate(19 40) rotate(11) scale(.72 .94)"/>
+      <use href="#raceme" transform="translate(-27 12) rotate(-12) scale(.73)"/>
+      <use href="#raceme"/>
+      <use href="#tuft" transform="translate(1 128) scale(1.12 .78) rotate(12)"/>
+    </g>
+
+    <g id="spike">
+      <path d="M-2 128Q-11 82 -.6 16Q-5 49 -4 72Q-15 57 -19 43Q-15 54 -6 62L-3 89
+        C4 73 13 70 12 50Q13 69 5 78Q-6 91 2 128Z" fill="url(#stem)"/>
+      <path d="M-2 125Q-10 87 0 20Q-8 90 0 124ZM-5 102Q-10 93 -25 83L-17 84Z" fill="url(#rim)"/>
+      <use href="#leaf" transform="translate(-2 120) scale(-1.22 1.3)"/>
+      <use href="#leaf" transform="translate(-4 95) rotate(24) scale(.94)"/>
+      <use href="#leaf" transform="translate(6 76) scale(-.7 1) rotate(7)"/>
+      <path d="M-18 46L-24 22L-21 28ZM-16 51L-15 32L-13 31ZM-2 47L-10 29L-10 33ZM-1 37L6 27L5 24Z"
+        fill="#94a335"/>
+      <use href="#floret" transform="translate(-20 39) rotate(30) scale(.78)"/>
+      <use href="#raceme" transform="translate(16 31) rotate(9) scale(.72)"/>
+      <use href="#raceme" transform="scale(.9 1.14)"/>
+      <use href="#tuft" transform="translate(0 128) scale(-1.2 1.14) rotate(-8)"/>
+    </g>
+
+    <!-- Project the roots and tips independently onto the sphere. Repeat only stems that can
+         cross the seam, with the same size, lean and flower arrangement on both sides. -->
+
+    <xvg:prolog><![CDATA[
+      declare function local:row($count, $offset, $seed, $first) {
+        for $i in $first to min(($first + 19, $count - 1))
+        let $x := ($i + local:rand($i, $seed)) * 1024 div $count
+        let $side := abs(math:cos($x * math:pi() div 512))
+        let $depth := $side div ($offset + 0.12 * local:rand($i + 15, $seed))
+        let $root := 256 + 163 * math:atan($depth)
+        let $top := 251 + 163 * math:atan($depth * (0.016 + 0.37 * local:rand($i + 37, $seed)))
+        let $w := math:sqrt($depth) * (0.49 + 0.37 * local:rand($i + 61, $seed))
+        let $flip := if ($i mod 2 = 0) then -1 else 1
+        let $lean := 24 * local:rand($i + 92, $seed) - 12
+        let $kind := if (local:rand($i + 75, $seed) < 0.61) then '#branch' else '#spike'
+        return if ($side < 0.09) then () else
+          for $u in ($x, if ($x < 90) then $x + 1024 else if ($x > 934) then $x - 1024 else ())
+          return <use href="{$kind}" transform="translate({$u} {$root}) skewX({$lean})
+            scale({$flip * $w} {($root - $top) div 128}) translate(0 -128)"/>
+      };
+    ]]></xvg:prolog>
+  </defs>
+
+  <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
+    <rect width="1024" height="257" fill="url(#sky)"/>
+
+    <g xvg:if="$cloudOpacity > 0" filter="url(#cumulus)">
+      <path d="M0 0H1024V68Q962 71 912 53T744 61Q620 81 567 55T393 34Q257 18 173 63T0 68Z"/>
+      <path d="M0 98Q61 65 128 111Q180 101 201 146Q218 132 267 165Q150 184 77 175L0 189Z
+        M1024 98Q976 99 941 129Q894 122 847 164Q895 182 1024 189Z"/>
+      <path d="M126 217Q146 200 175 205Q204 169 228 193Q272 165 313 205Q343 198 389 227Q256 218 126 217Z
+        M285 100Q322 63 387 75Q416 87 467 98Q412 133 285 100Z"/>
+      <path d="M336 184Q366 156 398 166Q423 120 480 145Q526 155 522 182Q568 174 592 203Q429 211 336 184Z
+        M551 96Q591 62 627 93Q677 59 701 108Q751 101 787 149Q665 145 551 96Z"/>
+      <path d="M662 217Q690 184 732 194Q774 148 803 185Q870 170 919 209Q849 231 662 217Z"/>
+    </g>
+
+    <ellipse cx="135" cy="109" rx="209" ry="126" fill="url(#glare)" opacity="param(sunGlow)"/>
+    <ellipse cx="1159" cy="109" rx="209" ry="126" fill="url(#glare)" opacity="param(sunGlow)"/>
+    <ellipse xvg:if="$hdr" cx="135" cy="109" rx="14" ry="10" fill="url(#sun_core)"
+      opacity="param(sunGlow)" filter="url(#sun_hdr)"/>
+
+    <!-- Blue ridges recede behind the sunlit hedgerow. -->
+
+    <path d="M0 246Q41 246 80 249T197 246Q231 244 262 249T341 245Q388 240 434 244T555 250
+      Q612 250 662 246T734 247Q768 251 804 245T898 243Q946 250 979 247T1024 246V257H0Z" fill="#90a6af"/>
+
+    <path d="M0 250Q66 250 95 247T191 250Q228 254 274 252Q323 246 373 248T540 246Q583 236 628 247
+      T744 252Q790 247 843 251Q889 251 927 245T996 250H1024V261H0Z" fill="#748772"/>
+
+    <g filter="url(#foliage)">
+      <path d="M0 253H1024V264H0Z" fill="#404d38"/>
+      <g fill="url(#wood)">
+        <xvg:query expr="local:copse(9, 109, 10)"/>
+        <xvg:query expr="local:copse(128, 204, 16)"/>
+        <xvg:query expr="local:copse(212, 285, 6)"/>
+        <xvg:query expr="local:copse(302, 352, 9)"/>
+        <xvg:query expr="local:copse(382, 475, 14)"/>
+        <xvg:query expr="local:copse(465, 570, 8)"/>
+        <xvg:query expr="local:copse(621, 719, 12)"/>
+        <xvg:query expr="local:copse(738, 795, 6)"/>
+        <xvg:query expr="local:copse(831, 920, 10)"/>
+        <xvg:query expr="local:copse(907, 977, 16)"/>
+      </g>
+
+      <use href="#oak" transform="translate(96 257) scale(.83)"/>
+      <use href="#oak" transform="translate(239 257) scale(.53)"/>
+      <use href="#oak" transform="translate(296 257) scale(.7)"/>
+      <use href="#oak" transform="translate(564 256) scale(-1.24 1.07)"/>
+      <use href="#oak" transform="translate(591 257) scale(.74)"/>
+      <use href="#oak" transform="translate(818 257) scale(.9)"/>
+    </g>
+
+    <!-- Source tiles for ground litter, leaves and distant flower heads. -->
+
+    <g filter="url(#field)">
+      <g transform="translate(0 256)">
+        <path d="M0 2L20 6L32 5L17 7ZM3 10L21 5L7 10Z" fill="#e5ce9d"/>
+        <path d="M0 8L18 5L20 6ZM9 1L24 9L30 9Z" fill="#473623"/>
+        <path d="M33 6Q42 1 56 6Q45 5 33 9ZM39 9Q51 4 63 9L47 8Z" fill="#80933e"/>
+        <path d="M33 4L56 10L41 8ZM38 7L60 1L49 6Z" fill="#374427"/>
+        <path d="M36 8L49 4L43 7ZM55 6L64 3L56 7Z" fill="#bcc276"/>
+        <path d="M69 9Q64 5 70 5Q74 7 69 9ZM84 3Q91 0 89 5Q86 7 84 3Z" fill="#f5cd11"/>
+      </g>
+
+      <g transform="translate(0 272)">
+        <path d="M7 34Q9 16 4 1Q10 13 9 29L14 13L10 34ZM27 35L28 1L29 31Z" fill="#182c24"/>
+        <path d="M8 32Q-3 21 2 12Q8 11 8 24Q9 10 17 6Q18 17 12 22ZM28 30Q21 23 20 15Q27 15 28 27
+          Q27 6 35 4Q37 18 28 30Z" fill="#405434"/>
+        <path d="M7 25Q6 12 16 7Q10 12 7 25ZM27 34L29 2L29 29ZM27 26Q18 23 20 15Z" fill="#88975a"/>
+        <path d="M8 36L5 4L9 30ZM29 21Q29 8 35 4Z" fill="#c6c789"/>
+        <use href="#spray" transform="translate(50 10) scale(.84)"/>
+        <use href="#spray" transform="translate(70 10) rotate(56) scale(.77)" opacity=".67"/>
+        <use href="#floret" transform="translate(90 10) scale(2)"/>
+      </g>
+    </g>
+
+    <!-- Draw the two rows in small batches to stay within the evaluation budget of each query. -->
+
+    <xvg:query expr="local:row(80, 0.82, $variation + 25, 0)"/>
+    <xvg:query expr="local:row(80, 0.82, $variation + 25, 20)"/>
+    <xvg:query expr="local:row(80, 0.82, $variation + 25, 40)"/>
+    <xvg:query expr="local:row(80, 0.82, $variation + 25, 60)"/>
+    <xvg:query expr="local:row(60, 0.43, $variation, 0)"/>
+    <xvg:query expr="local:row(60, 0.43, $variation, 20)"/>
+    <xvg:query expr="local:row(60, 0.43, $variation, 40)"/>
+  </g>
+</svg>

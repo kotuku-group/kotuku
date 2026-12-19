@@ -1,13 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Quatrefoil</title>
   <desc>Outlined quatrefoils holding four-petal flowers, separated by four-pointed stars between two rails.  Rendered
     as a flat fill for use as a horizontal border.  Parameters: fore.</desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Border">
+        <xvg:param name="fore" type="colour" default="#fff" alpha="false" label="Ink"/>
+      </xvg:group>
+    </xvg:params>
+
     <!-- A roller tiles seamlessly on the horizontal so that it can be run along a border of any length.  The tile
          is 96 wide and 128 high, and the artwork is a single filled outline on a transparent background. -->
     <pattern id="pidRollersQuatrefoil" patternUnits="userSpaceOnUse" width="96" height="128" viewBox="0 0 96 128">
-      <path fill="param(fore) #fff" fill-rule="evenodd" d="M2.71,20.72L2.22,19.99L1.54,19.43L0.73,19.09L0,19L0,25
+      <path fill="param(fore)" fill-rule="evenodd" d="M2.71,20.72L2.22,19.99L1.54,19.43L0.73,19.09L0,19L0,25
         L0.73,24.91L1.41,24.65L2.01,24.22L2.49,23.67L2.82,23.01L2.99,22.29L2.94,21.41ZM0,82L2.22,69.35L3.56,67.56
         L5.35,66.22L14.02,64.7L14.08,65.67L14.33,67.32L14.73,68.93L15.29,70.51L16.01,72.01L16.87,73.44L17.35,74.13
         L18.4,75.42L19.58,76.6L20.87,77.65L21.56,78.13L22.99,78.99L24.49,79.71L26.07,80.27L27.68,80.67L29.33,80.92L31,81

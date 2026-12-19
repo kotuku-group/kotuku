@@ -1,13 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Roundels</title>
   <desc>Ringed bosses alternating with pointed lens frames between two rails.  Rendered as a flat fill for use as a
     horizontal border.  Parameters: fore.</desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Border">
+        <xvg:param name="fore" type="colour" default="#fff" alpha="false" label="Ink"/>
+      </xvg:group>
+    </xvg:params>
+
     <!-- A roller tiles seamlessly on the horizontal so that it can be run along a border of any length.  The tile
          is 84 wide and 128 high, and the artwork is a single filled outline on a transparent background. -->
     <pattern id="pidRollersRoundels" patternUnits="userSpaceOnUse" width="84" height="128" viewBox="0 0 84 128">
-      <path fill="param(fore) #fff" fill-rule="evenodd" d="M10.96,87.59L9.57,85.67L8.55,84.05L7.61,82.38L6.74,80.67
+      <path fill="param(fore)" fill-rule="evenodd" d="M10.96,87.59L9.57,85.67L8.55,84.05L7.61,82.38L6.74,80.67
         L5.97,78.92L5.28,77.14L4.68,75.32L4.17,73.48L3.75,71.61L3.42,69.72L3.19,67.82L3.05,65.91L3,64L3.05,62.09
         L3.19,60.18L3.42,58.28L3.75,56.39L4.17,54.52L4.68,52.68L5.28,50.86L5.97,49.08L6.74,47.33L7.61,45.62L8.55,43.95
         L9.57,42.33L10.96,40.41L0,17L0,25.26L6.91,40.03L5.5,42.22L4.56,43.89L3.62,45.75L2.77,47.66L2.01,49.6L1.28,51.83

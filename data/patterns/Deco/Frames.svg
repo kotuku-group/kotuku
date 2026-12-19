@@ -1,24 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Deco frames</title>
   <desc>Concentric art deco diamond frames in antique gold on deep teal, with stepped squares where
     four frames meet.
     Parameters: bkgd, fore, highlight and shade colour the background, gold frames, highlights and dark accents.</desc>
+  <!-- CSS colour fallbacks keep the pattern visible in browsers without XVG support. -->
   <style>
     :root {
-      --bkgd: env(--bkgd, #1e3c39);
-      --fore: env(--fore, #bfa26a);
-      --highlight: env(--highlight, #d8c79e);
-      --shade: env(--shade, #8c7449);
+      --bkgd: env(--bkgd);
+      --fore: env(--fore);
+      --highlight: env(--highlight);
+      --shade: env(--shade);
     }
-    .frames-bkgd-fill { fill: var(--bkgd); }
-    .frames-fore-stroke { stroke: var(--fore); }
-    .frames-highlight-stroke { stroke: var(--highlight); }
-    .frames-shade-stroke { stroke: var(--shade); }
-    .frames-fore-fill { fill: var(--fore); }
-    .frames-shade-fill { fill: var(--shade); }
+    .frames-bkgd-fill { fill: var(--bkgd, #1e3c39); }
+    .frames-fore-stroke { stroke: var(--fore, #bfa26a); }
+    .frames-highlight-stroke { stroke: var(--highlight, #d8c79e); }
+    .frames-shade-stroke { stroke: var(--shade, #8c7449); }
+    .frames-fore-fill { fill: var(--fore, #bfa26a); }
+    .frames-shade-fill { fill: var(--shade, #8c7449); }
   </style>
   <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="bkgd" type="colour" default="#1e3c39" alpha="false" label="Background"/>
+        <xvg:param name="fore" type="colour" default="#bfa26a" alpha="false" label="Frames"/>
+        <xvg:param name="highlight" type="colour" default="#d8c79e" alpha="false" label="Highlight"/>
+        <xvg:param name="shade" type="colour" default="#8c7449" alpha="false" label="Accents"/>
+      </xvg:group>
+    </xvg:params>
+
     <pattern id="pidDecoFrames" patternUnits="userSpaceOnUse" width="48" height="48"
       viewBox="0 0 48 48">
       <rect width="48" height="48" class="frames-bkgd-fill"/>

@@ -1,13 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Saltire</title>
   <desc>Interlaced double bands crossing in a run of X shapes, with framed diamonds and bosses between the crossings.
     Rendered as a flat fill for use as a horizontal border.  Parameters: fore.</desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Border">
+        <xvg:param name="fore" type="colour" default="#fff" alpha="false" label="Ink"/>
+      </xvg:group>
+    </xvg:params>
+
     <!-- A roller tiles seamlessly on the horizontal so that it can be run along a border of any length.  The tile
          is 128 wide and 128 high, and the artwork is a single filled outline on a transparent background. -->
     <pattern id="pidRollersSaltire" patternUnits="userSpaceOnUse" width="128" height="128" viewBox="0 0 128 128">
-      <path fill="param(fore) #fff" fill-rule="evenodd" d="M3.62,24.29L3.33,23.78L2.96,23.31L2.54,22.91L2.06,22.57
+      <path fill="param(fore)" fill-rule="evenodd" d="M3.62,24.29L3.33,23.78L2.96,23.31L2.54,22.91L2.06,22.57
         L1.53,22.3L0.97,22.12L0,22L0,30L0.97,29.88L1.53,29.7L2.06,29.43L2.83,28.83L3.43,28.06L3.83,27.16L4,26.2
         L3.92,25.22ZM50.46,10L39.15,10L2.47,46.68L8.13,52.33ZM39.15,118L50.46,118L0,67.54L0,78.85ZM57.54,118L70.46,118
         L116.33,72.13L110.68,66.47L64,113.15L0,49.15L0,60.46ZM3.62,100.29L3.33,99.78L2.96,99.31L2.54,98.91L2.06,98.57

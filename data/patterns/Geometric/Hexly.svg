@@ -1,17 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Hexly</title>
   <desc>Staggered peach hexagonal rings with pale centres on a slate blue ground.</desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="bkgd" type="colour" default="#71808a" alpha="false" label="Background"/>
+        <xvg:param name="mid" type="colour" default="#f3b99e" alpha="false" label="Rings"/>
+        <xvg:param name="fore" type="colour" default="#eeece7" alpha="false" label="Centres"/>
+      </xvg:group>
+    </xvg:params>
+
     <pattern id="pidGeometricHexly" patternUnits="userSpaceOnUse" width="190" height="110"
       viewBox="0 0 380 220">
-      <rect width="380" height="220" fill="param(bkgd) #71808a"/>
-      <path fill="param(mid) #f3b99e" d="
+      <rect width="380" height="220" fill="param(bkgd)"/>
+      <path fill="param(mid)" d="
         M3,55L49,-25H141L187,55L141,135H49Z
         M3,275L49,195H141L187,275L141,355H49Z
         M193,-55L239,-135H331L377,-55L331,25H239Z
         M193,165L239,85H331L377,165L331,245H239Z"/>
-      <path fill="param(fore) #eeece7" d="
+      <path fill="param(fore)" d="
         M37,55L66,5H124L153,55L124,105H66Z
         M37,275L66,225H124L153,275L124,325H66Z
         M227,-55L256,-105H314L343,-55L314,-5H256Z

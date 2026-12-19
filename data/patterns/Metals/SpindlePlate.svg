@@ -2,14 +2,21 @@
 
 <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
 
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:kotuku="http://www.kotuku.dev/namespaces/kotuku">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
   <title>Spindle plate</title>
   <desc>Steel tread plate, with raised spindles that are pointed at both ends and ridged along the crown, laid in a
     herringbone over a satin sheet.  Lighting comes from the upper left.</desc>
 
   <defs>
-    <!-- Each lug is a spindle, shaded across its width so that it rises to a sharp ridge, drawn in the alpha channel and blurred into a rounded relief.  The relief is
-         lit twice: diffusely for the shading of the plate, and specularly for the glints on the crowns of the lugs.
+    <xvg:params>
+      <xvg:group label="Finish">
+        <xvg:param name="metal" type="colour" default="#9aa1a9" alpha="false" label="Metal"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- Each lug is a spindle, shaded across its width so that it rises to a sharp ridge, drawn in the alpha
+         channel and blurred into a rounded relief. The relief is lit twice: diffusely for the shading of the
+         plate, and specularly for the glints on the crowns of the lugs.
          The Kotuku namespace enables the enhanced lighting model, which casts the soft shadows of the lugs.
 
          The filter is clipped to the tile, so the relief is kept flat or smooth at the tile's edges to avoid seams:
@@ -32,7 +39,7 @@
 
       <!-- Colour: the metal is mottled by a broad sheen and streaked by the brushed grain. -->
 
-      <feFlood flood-color="param(metal) #9aa1a9" result="metal"/>
+      <feFlood flood-color="param(metal)" result="metal"/>
 
       <feTurbulence type="fractalNoise" baseFrequency=".0417" numOctaves="2" seed="4" stitchTiles="stitch"
         result="sheen"/>

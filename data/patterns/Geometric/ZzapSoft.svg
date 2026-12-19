@@ -1,19 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/namespaces/kotuku">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Zzap! (Soft)</title>
   <desc></desc>
   <defs>
+    <xvg:params>
+      <xvg:group label="Waves">
+        <xvg:param name="width" type="number" default="128" min="1" max="512" step="1" label="Tile width"/>
+        <xvg:param name="height" type="number" default="120" min="1" max="512" step="1" label="Tile height"/>
+        <xvg:param name="thickness" type="number" default="16" min="1" max="64" step="1" label="Thickness"/>
+        <xvg:param name="frequency" type="number" default="16" min="1" max="32" step="1" label="Frequency"/>
+      </xvg:group>
+      <xvg:group label="Colours">
+        <xvg:param name="bkgd" type="colour" default="red" alpha="false" label="Background"/>
+        <xvg:param name="foreA" type="colour" default="yellow" alpha="false" label="Upper wave"/>
+        <xvg:param name="stroke" type="colour" default="none" label="Outline"/>
+        <xvg:param name="foreB" type="colour" default="orange" alpha="false" label="Lower wave"/>
+      </xvg:group>
+    </xvg:params>
+
     <pattern id="pidGeometricZzapSoft" patternUnits="userSpaceOnUse"
-      width="param(width) 128" height="param(height) 120">
+      width="param(width)" height="param(height)">
 
-      <rect width="100%" height="100%" fill="param(bkgd) red"/>
+      <rect width="100%" height="100%" fill="param(bkgd)"/>
 
-      <xvg:wave fill="param(foreA) yellow" thickness="param(thickness) 16" type="sawtooth"
-        stroke="param(stroke) none" frequency="param(frequency) 16" stroke-width="4"
+      <xvg:wave fill="param(foreA)" thickness="param(thickness)" type="sawtooth"
+        stroke="param(stroke)" frequency="param(frequency)" stroke-width="4"
         x="-16" y="30" length="160" amplitude="32"/>
 
-      <xvg:wave fill="param(foreB) orange" thickness="param(thickness) 16" type="sawtooth"
-        stroke="param(stroke) none" frequency="param(frequency) 16" stroke-width="4"
+      <xvg:wave fill="param(foreB)" thickness="param(thickness)" type="sawtooth"
+        stroke="param(stroke)" frequency="param(frequency)" stroke-width="4"
         x="-24" y="90" length="192" amplitude="32"/>
     </pattern>
   </defs>

@@ -1,23 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="200" height="200" viewBox="0 0 200 200">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Deco sunburst (centred)</title>
   <desc>Art deco sunrays in antique gold on navy, radiating from a single stepped sun.  The square design is centred
     and scaled to cover the bounds of the shape, clipping any overflow rather than tiling.
     Parameters: bkgd colours the background and sun; rays colours the alternate rays;
     fore and highlight colour the outlines.</desc>
+  <!-- CSS colour fallbacks keep the pattern visible in browsers without XVG support. -->
   <style>
     :root {
-      --bkgd: env(--bkgd, #1f2b3b);
-      --rays: env(--rays, #2b3849);
-      --fore: env(--fore, #bfa26a);
-      --highlight: env(--highlight, #d8c79e);
+      --bkgd: env(--bkgd);
+      --rays: env(--rays);
+      --fore: env(--fore);
+      --highlight: env(--highlight);
     }
-    .sunburst-bkgd-fill { fill: var(--bkgd); }
-    .sunburst-rays-fill { fill: var(--rays); }
-    .sunburst-fore-stroke { stroke: var(--fore); }
-    .sunburst-highlight-stroke { stroke: var(--highlight); }
+    .sunburst-bkgd-fill { fill: var(--bkgd, #1f2b3b); }
+    .sunburst-rays-fill { fill: var(--rays, #2b3849); }
+    .sunburst-fore-stroke { stroke: var(--fore, #bfa26a); }
+    .sunburst-highlight-stroke { stroke: var(--highlight, #d8c79e); }
   </style>
   <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="bkgd" type="colour" default="#1f2b3b" alpha="false" label="Background"/>
+        <xvg:param name="rays" type="colour" default="#2b3849" alpha="false" label="Alternate rays"/>
+        <xvg:param name="fore" type="colour" default="#bfa26a" alpha="false" label="Outlines"/>
+        <xvg:param name="highlight" type="colour" default="#d8c79e" alpha="false" label="Highlight"/>
+      </xvg:group>
+    </xvg:params>
+
     <pattern id="pidDecoSunburst" patternUnits="objectBoundingBox" x="0" y="0" width="1" height="1"
       viewBox="0 0 128 128" preserveAspectRatio="xMidYMid slice">
       <rect width="128" height="128" class="sunburst-bkgd-fill"/>
