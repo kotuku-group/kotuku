@@ -8,24 +8,44 @@
   <desc>
 Hillside sunset for LightingFX environment reflections.
 The sun has just set behind the western hills near x = 629.  The eastern ridge crosses x = 0 and 1024.
-
-Supported parameters:
-
-hdr           Emit linear HDR light (1), or render in SDR (0)
-tint          Overall colour cast (#ffffff)
-brightness    Exposure multiplier (1)
-saturation    Saturation multiplier (1)
-skyTop        Zenith colour (#122e68)
-skyMid        Clear sky colour (#2a69ad)
-skyHorizon    Distant haze (#fa9574)
-sunColor      Light behind the ridge (#fffcd5)
-sunGlow       Opacity of the western glow, 0..1 (1)
-cloudOpacity  Opacity of the cloud layers, 0..1 (1)
-variation     Seed for the clouds (43)
   </desc>
 
-  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
-  <xvg:let name="seed" expr="round(xvg:num('variation', 43))"/>
+  <xvg:params>
+    <!-- Optional grading inputs keep the grade filter off until an override is supplied. -->
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
+
+    <xvg:group label="Colour grading">
+      <xvg:param name="tint" type="colour" alpha="false" label="Tint"
+        desc="Overall colour cast. The neutral value is #ffffff."/>
+      <xvg:param name="brightness" type="number" min="0" max="5" step="0.01" label="Brightness"
+        desc="Exposure multiplier. The neutral value is 1."/>
+      <xvg:param name="saturation" type="number" min="0" max="2" step="0.01" label="Saturation"
+        desc="Saturation multiplier. The neutral value is 1."/>
+    </xvg:group>
+
+    <xvg:group label="Sky and sunlight">
+      <xvg:param name="skyTop" type="colour" default="#122e68" alpha="false" label="Zenith colour"
+        desc="Zenith colour."/>
+      <xvg:param name="skyMid" type="colour" default="#2a69ad" alpha="false" label="Mid-sky colour"
+        desc="Clear sky colour."/>
+      <xvg:param name="skyHorizon" type="colour" default="#fa9574" alpha="false" label="Horizon colour"
+        desc="Distant haze."/>
+      <xvg:param name="cloudOpacity" type="number" default="1" min="0" step="0.01" max="1" label="Cloud opacity"
+        desc="Opacity of the cloud layers, 0..1."/>
+      <xvg:param name="sunGlow" type="number" default="1" min="0" step="0.01" max="1" label="Sun glow"
+        desc="Opacity of the western glow, 0..1."/>
+    </xvg:group>
+
+    <xvg:group label="Scene">
+      <xvg:param name="variation" type="int" default="43" step="1" label="Variation seed"
+        desc="Seed for the clouds."/>
+    </xvg:group>
+  </xvg:params>
+
+  <xvg:let name="sunColour" expr="'#ffdc91'"/>
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <defs>
@@ -42,21 +62,21 @@ variation     Seed for the clouds (43)
     </filter>
 
     <radialGradient id="sun_core">
-      <stop offset=".36" stop-color="param(sunColor) #ffdc91"/>
-      <stop offset=".54" stop-color="param(sunColor) #ffdc91" stop-opacity=".15"/>
-      <stop offset="1" stop-color="param(sunColor) #ffdc91" stop-opacity="0"/>
+      <stop offset=".36" stop-color="{$sunColour}"/>
+      <stop offset=".54" stop-color="{$sunColour}" stop-opacity=".15"/>
+      <stop offset="1" stop-color="{$sunColour}" stop-opacity="0"/>
     </radialGradient>
     <filter id="sun_hdr" xvg:precision="hdr">
       <xvg:feMath in="SourceGraphic" operator="multiply" valueB="14" outputMode="image"/>
     </filter>
 
     <linearGradient id="twilight" gradientUnits="userSpaceOnUse" x2="0" y2="260" color-interpolation="oklab">
-      <stop offset="0" stop-color="param(skyTop) #122e68"/>
-      <stop offset=".41" stop-color="param(skyMid) #2a69ad"/>
+      <stop offset="0" stop-color="param(skyTop)"/>
+      <stop offset=".41" stop-color="param(skyMid)"/>
       <stop offset=".69" stop-color="#528cca"/>
       <stop offset=".81" stop-color="#949bce"/>
       <stop offset=".9" stop-color="#ea91a1"/>
-      <stop offset="1" stop-color="param(skyHorizon) #fa9574"/>
+      <stop offset="1" stop-color="param(skyHorizon)"/>
     </linearGradient>
 
     <radialGradient id="clear">
@@ -67,7 +87,7 @@ variation     Seed for the clouds (43)
     </radialGradient>
 
     <radialGradient id="west" color-interpolation="oklab">
-      <stop offset="0" stop-color="param(sunColor) #fffcd5"/>
+      <stop offset="0" stop-color="#fffcd5"/>
       <stop offset=".34" stop-color="#ffe398" stop-opacity=".98"/>
       <stop offset=".58" stop-color="#ff934b" stop-opacity=".83"/>
       <stop offset=".79" stop-color="#fa5655" stop-opacity=".43"/>
@@ -75,7 +95,7 @@ variation     Seed for the clouds (43)
     </radialGradient>
 
     <radialGradient id="last_light">
-      <stop offset="0" stop-color="param(sunColor) #fffcd5"/>
+      <stop offset="0" stop-color="#fffcd5"/>
       <stop offset=".35" stop-color="#fff7c5" stop-opacity=".92"/>
       <stop offset=".73" stop-color="#ffb357" stop-opacity=".38"/>
       <stop offset="1" stop-color="#ff8c37" stop-opacity="0"/>
@@ -112,13 +132,13 @@ variation     Seed for the clouds (43)
       <xvg:feMath in="radius" in2="north" operator="multiply" result="cy"/>
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0107421875 .03409091" period="11 9"
-        numOctaves="7" persistence=".62" seed="{$seed}" normalise="true" outputMode="height" result="billows"/>
+        numOctaves="7" persistence=".62" seed="{$variation}" normalise="true" outputMode="height" result="billows"/>
 
       <xvg:feLookup in="billows" xMap="cx" yMap="cy" scaleX=".41" scaleY=".32"
         offsetX=".12" offsetY=".32" edgeMode="repeat" result="cloud"/>
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".015625 .087" period="16 0"
-        numOctaves="5" persistence=".61" seed="{$seed + 1}" normalise="true" outputMode="height" result="wind"/>
+        numOctaves="5" persistence=".61" seed="{$variation + 1}" normalise="true" outputMode="height" result="wind"/>
 
       <xvg:feMath in="cloud" in2="wind" operator="lerp" valueC=".32" result="texture"/>
 
@@ -152,7 +172,7 @@ variation     Seed for the clouds (43)
       <!-- Break the smooth underside into smaller rolls.  Draw them closer together near the horizon. -->
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0537109375 .142" period="55 0"
-        numOctaves="4" persistence=".66" seed="{$seed + 3}" outputMode="height" result="ripples"/>
+        numOctaves="4" persistence=".66" seed="{$variation + 3}" outputMode="height" result="ripples"/>
 
       <xvg:feMath in="v" in2="v" operator="multiply" result="depth"/>
       <xvg:feMath in="north" operator="multiply" valueB="-.048" result="tilt"/>
@@ -211,7 +231,7 @@ variation     Seed for the clouds (43)
       <feGaussianBlur in="SourceGraphic" stdDeviation="4 1.2" result="strips"/>
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0166015625 .13" period="17 0"
-        numOctaves="4" seed="{$seed + 2}" outputMode="height" result="draught"/>
+        numOctaves="4" seed="{$variation + 2}" outputMode="height" result="draught"/>
 
       <xvg:feMath in="draught" operator="subtract" valueB=".5" result="bend"/>
       <xvg:feMath in="bend" in2="bend" operator="pack" outputMode="vector" result="flow"/>
@@ -314,15 +334,15 @@ variation     Seed for the clouds (43)
   <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
     <rect width="1024" height="512" fill="url(#twilight)"/>
 
-    <g opacity="param(sunGlow) 1">
+    <g opacity="param(sunGlow)">
       <ellipse cx="654" cy="210" rx="311" ry="171" fill="url(#clear)"/>
       <ellipse cx="554" cy="262" rx="390" ry="57" fill="url(#west)"/>
       <ellipse cx="629" cy="255" rx="192" ry="31" fill="url(#last_light)"/>
     </g>
     <ellipse xvg:if="$hdr" cx="629" cy="248" rx="23" ry="7" fill="url(#sun_core)"
-      opacity="param(sunGlow) 1" filter="url(#sun_hdr)"/>
+      opacity="param(sunGlow)" filter="url(#sun_hdr)"/>
 
-    <g opacity="param(cloudOpacity) 1">
+    <g opacity="param(cloudOpacity)">
       <g filter="url(#streamers)" fill="url(#veils)">
         <path d="M262 255Q462 210 552 210T797 197Q685 210 577 217T262 255Z"/>
         <path d="M310 242Q478 218 618 219L827 226Q663 220 574 226Z" opacity=".65"/>

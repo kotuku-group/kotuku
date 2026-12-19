@@ -9,27 +9,39 @@
 Checkerboard reference panorama for LightingFX environment reflections.
 North faces x = 512 and south straddles the wrap at x = 0 and 1024.  The horizon is at y = 256.
 Each check spans 22.5 degrees in both axes at the default density.
-
-Supported parameters:
-
-tint          Overall colour cast (#ffffff)
-brightness    Exposure multiplier (1)
-saturation    Saturation multiplier (1)
-columns       Checks per turn, rounded to a multiple of four, 8..64 (16)
-lightColor    Light checks and zenith (#f0f0f0)
-darkColor     Dark checks and nadir (#101010)
-guides        Horizon, bearing ticks and compass letters, 0 or 1 (1)
-guideColor    Horizon and north marker (#ff5726)
   </desc>
 
-  <xvg:let name="columns" expr="4 * xvg:clamp(round(xvg:num('columns', 16) div 4), 2, 16)"/>
-  <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
+  <xvg:params>
+    <!-- Optional grading inputs keep the grade filter off until an override is supplied. -->
+    <xvg:group label="Colour Grading">
+      <xvg:param name="tint" type="colour" alpha="false" label="Tint"
+        desc="Overall colour cast. The neutral value is #ffffff."/>
+      <xvg:param name="brightness" type="number" min="0" max="2" step="0.01" label="Brightness"
+        desc="Exposure multiplier. The neutral value is 1."/>
+    </xvg:group>
+
+    <xvg:group label="Scene">
+      <xvg:param name="lightColor" type="colour" default="#f0f0f0" alpha="false" label="Light colour"
+        desc="Light checks and zenith."/>
+      <xvg:param name="darkColor" type="colour" default="#101010" alpha="false" label="Dark colour"
+        desc="Dark checks and nadir."/>
+      <xvg:param name="guideColor" type="colour" default="#ff5726" alpha="false" label="Guide colour"
+        desc="Horizon and north marker."/>
+      <xvg:param name="columns" type="number" default="16" min="8" max="64" step="4" label="Checks per turn"
+        expr="4 * xvg:clamp(round($columns div 4), 2, 16)"
+        desc="Checks per turn, rounded to a multiple of four, 8..64."/>
+      <xvg:param name="guides" type="bool" default="1" label="Compass guides"
+        desc="Show the horizon, bearing ticks and compass letters."/>
+    </xvg:group>
+  </xvg:params>
+
+  <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness')"/>
 
   <style>
     :root {
-      --light: env(--lightColor, #f0f0f0);
-      --dark: env(--darkColor, #101010);
-      --accent: env(--guideColor, #ff5726);
+      --light: env(--lightColor);
+      --dark: env(--darkColor);
+      --accent: env(--guideColor);
     }
     .light { fill: var(--light); }
     .dark { fill: var(--dark); }
@@ -47,8 +59,6 @@ guideColor    Horizon and north marker (#ff5726)
         <feFuncG type="linear" slope="param(brightness) 1"/>
         <feFuncB type="linear" slope="param(brightness) 1"/>
       </feComponentTransfer>
-
-      <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
     </filter>
 
     <!-- Split a column between the two edges of the tile so the wrap falls inside a check. -->
@@ -80,7 +90,7 @@ guideColor    Horizon and north marker (#ff5726)
     <rect width="1024" height="2" class="light"/>
     <rect y="510" width="1024" height="2" class="dark"/>
 
-    <g transform="translate(0 256)" xvg:if="xvg:num('guides', 1) != 0">
+    <g transform="translate(0 256)" xvg:if="$guides">
       <g class="bearings" stroke-width="2">
         <path d="M0 0H1024"/>
         <use href="#ticks"/>

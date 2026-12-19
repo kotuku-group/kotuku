@@ -4,25 +4,38 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="1024" height="512" viewBox="0 0 1024 512">
 
-  <title>Warehouse Aisle</title>
-  <desc>
-Warehouse aisle for LightingFX environment reflections.
+  <title>Warehouse</title>
+  <desc>Warehouse interior for LightingFX environment reflections.</desc>
 
-Supported parameters:
+  <xvg:params>
+    <!-- Optional grading inputs keep the grade filter off until an override is supplied. -->
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
 
-hdr           Emit linear HDR light (1), or render in SDR (0)
-tint          Overall colour cast (#ffffff)
-brightness    Exposure multiplier (1)
-saturation    Saturation multiplier (1)
-postColor     Safety paint on the columns (#df9b21)
-lampColor     Suspended strip lights (#f6fffc)
-lampGlow      Bloom around the lights, 0..1 (0.85)
-polish        Strength of floor reflections, 0..1 (0.55)
-  </desc>
+    <xvg:group label="Colour grading">
+      <xvg:param name="tint" type="colour" alpha="false" label="Tint"
+        desc="Overall colour cast. The neutral value is #ffffff."/>
+      <xvg:param name="brightness" type="number" min="0" max="4" step="0.01" label="Brightness"
+        desc="Exposure multiplier. The neutral value is 1."/>
+      <xvg:param name="saturation" type="number" min="0" max="4" step="0.01" label="Saturation"
+        desc="Saturation multiplier. The neutral value is 1."/>
+    </xvg:group>
 
-  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
-  <xvg:let name="glow" expr="xvg:clamp(xvg:num('lampGlow', .85), 0, 1)"/>
-  <xvg:let name="shine" expr="xvg:clamp(xvg:num('polish', .55), 0, 1)"/>
+    <xvg:group label="Scene">
+      <xvg:param name="postColour" type="colour" default="#df9b21" alpha="false" label="Post colour"
+        desc="Safety paint on the columns."/>
+      <xvg:param name="lampColour" type="colour" default="#f6fffc" alpha="false" label="Lamp colour"
+        desc="Suspended strip lights."/>
+      <xvg:param name="lampGlow" type="number" default="0.85" min="0" max="1" step="0.01" clamp="true" label="Lamp glow"
+        desc="Bloom around the lights, 0..1."/>
+      <xvg:param name="polish" type="number" default="0.55" min="0" max="1" step="0.01" clamp="true"
+        label="Floor polish"
+        desc="Strength of floor reflections, 0..1."/>
+    </xvg:group>
+  </xvg:params>
+
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <!-- Project a point in metres onto the panorama.  X is across the aisle, Y is above the eye and Z is
@@ -284,8 +297,8 @@ polish        Strength of floor reflections, 0..1 (0.55)
       </feComponentTransfer>
       <feGaussianBlur in="lights" stdDeviation="2" edgeMode="wrap" result="glare"/>
       <feGaussianBlur in="lights" stdDeviation="8" edgeMode="wrap" result="halo"/>
-      <feBlend in="glare" in2="SourceGraphic" mode="screen" xvg:amount="{$glow}" result="lit"/>
-      <feBlend in="halo" in2="lit" mode="screen" xvg:amount="{$glow}"/>
+      <feBlend in="glare" in2="SourceGraphic" mode="screen" xvg:amount="{$lampGlow}" result="lit"/>
+      <feBlend in="halo" in2="lit" mode="screen" xvg:amount="{$lampGlow}"/>
     </filter>
 
     <linearGradient id="shutter" x2="0" y2="1">
@@ -345,14 +358,14 @@ polish        Strength of floor reflections, 0..1 (0.55)
     <g id="column">
       <ellipse cx="1" cy="100" rx="11" ry="1.6" fill="url(#contact)"/>
       <rect x="-3" width="6" height="100" fill="url(#steel)"/>
-      <rect x="-3" y="54" width="6" height="46" fill="param(postColor) #df9b21"/>
+      <rect x="-3" y="54" width="6" height="46" fill="param(postColour)"/>
       <path d="M-3 54H-1V100H-3Z" fill="#341e09" opacity=".39"/>
       <path d="M-1 54V100" stroke="#fff3bd" stroke-width=".46" opacity=".53"/>
       <path d="M-3 54L-1 55V54ZM-3 99H3V100H-3Z" fill="#442e12" opacity=".7"/>
       <path d="M-4 0H4V2H-4ZM-4 12H4V13H-4Z" fill="#34494c"/>
     </g>
 
-    <g id="strips" stroke="param(lampColor) #f6fffc">
+    <g id="strips" stroke="param(lampColour)">
       <xvg:query><![CDATA[
         for $i in 0 to 6
         let $z := 52 - $i * 8
@@ -371,7 +384,7 @@ polish        Strength of floor reflections, 0..1 (0.55)
       ]]></xvg:query>
     </g>
 
-    <g id="lamp_images" stroke="param(lampColor) #f6fffc" fill="none">
+    <g id="lamp_images" stroke="param(lampColour)" fill="none">
       <xvg:query><![CDATA[
         for $i in 0 to 6
         let $z := 52 - $i * 8
@@ -447,7 +460,7 @@ polish        Strength of floor reflections, 0..1 (0.55)
           </g>
         </g>
 
-        <g opacity="{$shine}" filter="url(#polished)">
+        <g opacity="{$polish}" filter="url(#polished)">
           <use href="#window_images" x="256"/>
           <use href="#window_images" x="768"/>
           <use href="#dock_images" x="768"/>

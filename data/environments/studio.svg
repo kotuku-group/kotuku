@@ -8,27 +8,48 @@
   <desc>
 Photographic studio for LightingFX environment reflections.
 The seamless paper sweep faces x = 512.  The black drape behind the camera crosses the wrap at x = 0 and 1024.
-
-Supported parameters:
-
-hdr           Emit linear HDR light (1), or render in SDR (0)
-tint          Overall colour cast (#ffffff)
-brightness    Exposure multiplier (1)
-saturation    Saturation multiplier (1)
-background    Colour of the unlit studio (#20242b)
-keyColor      Left softbox and overhead silk (#fff8ed)
-fillColor     Right softbox (#d6e7ff)
-rimColor      Rear strip lights (#eff6ff)
-panelWidth    Relative width of the key, fill and strips, 0.5..1.3 (1)
-panelHeight   Relative height of the key, fill and strips, 0.5..1.2 (1)
-softness      Diffusion at the edges of the lights, 0..1 (0.15)
   </desc>
 
-  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
-  <xvg:let name="w" expr="xvg:clamp(xvg:num('panelWidth', 1), 0.5, 1.3)"/>
-  <xvg:let name="h" expr="xvg:clamp(xvg:num('panelHeight', 1), 0.5, 1.2)"/>
-  <xvg:let name="diffusion" expr="xvg:clamp(xvg:num('softness', 0.15), 0, 1)"/>
-  <xvg:let name="lampFilter" expr="if ($hdr) then 'url(#lamp_hdr)' else if ($diffusion > 0) then 'url(#diffuser)'
+  <xvg:params>
+    <!-- Optional grading inputs keep the grade filter off until an override is supplied. -->
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
+
+    <xvg:group label="Colour grading">
+      <xvg:param name="tint" type="colour" alpha="false" label="Tint"
+        desc="Overall colour cast. The neutral value is #ffffff."/>
+      <xvg:param name="brightness" type="number" min="0" max="2" step="0.01" label="Brightness"
+        desc="Exposure multiplier. The neutral value is 1."/>
+      <xvg:param name="saturation" type="number" min="0" max="2" step="0.01" label="Saturation"
+        desc="Saturation multiplier. The neutral value is 1."/>
+    </xvg:group>
+
+    <xvg:group label="Scene">
+      <xvg:param name="lamp" type="colour" default="#ffffff" alpha="false" hidden="true" label="Instance lamp colour"
+        desc="Default colour of an individual light before its instance override."/>
+      <xvg:param name="background" type="colour" default="#20242b" alpha="false" label="Background colour"
+        desc="Colour of the unlit studio."/>
+      <xvg:param name="keyColour" type="colour" default="#fff8ed" alpha="false" label="Key light colour"
+        desc="Left softbox and overhead silk."/>
+      <xvg:param name="fillColour" type="colour" default="#d6e7ff" alpha="false" label="Fill light colour"
+        desc="Right softbox."/>
+      <xvg:param name="rimColour" type="colour" default="#eff6ff" alpha="false" label="Rim light colour"
+        desc="Rear strip lights."/>
+      <xvg:param name="panelWidth" type="number" default="1" min="0.5" max="1.3" step="0.01" clamp="true"
+        label="Panel width"
+        desc="Relative width of the key, fill and strips, 0.5..1.3."/>
+      <xvg:param name="panelHeight" type="number" default="1" min="0.5" max="1.2" step="0.01" clamp="true"
+        label="Panel height"
+        desc="Relative height of the key, fill and strips, 0.5..1.2."/>
+      <xvg:param name="softness" type="number" default="0.15" min="0" max="1" step="0.01" clamp="true"
+        label="Light softness"
+        desc="Diffusion at the edges of the lights, 0..1."/>
+    </xvg:group>
+  </xvg:params>
+
+  <xvg:let name="lampFilter" expr="if ($hdr) then 'url(#lamp_hdr)' else if ($softness > 0) then 'url(#diffuser)'
     else ()"/>
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
@@ -43,12 +64,12 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
     </filter>
 
     <filter id="diffuser" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
-      <feGaussianBlur stdDeviation="{6 * $diffusion}"/>
+      <feGaussianBlur stdDeviation="{6 * $softness}"/>
     </filter>
 
     <!-- Concentrate the extra radiance at each lamp centre.  The diffuser region is twice the panel size. -->
     <filter id="lamp_hdr" x="-50%" y="-50%" width="200%" height="200%" xvg:precision="hdr">
-      <feGaussianBlur in="SourceGraphic" stdDeviation="{6 * $diffusion}" result="soft"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="{6 * $softness}" result="soft"/>
       <xvg:feMath operator="position" outputMode="vector" result="pos"/>
       <xvg:feMath in="pos" operator="subtract" valueB=".5 .5" outputMode="vector" result="offset"/>
       <xvg:feMath in="offset" operator="length" result="radius"/>
@@ -118,10 +139,10 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
     </radialGradient>
 
     <radialGradient id="spill">
-      <stop offset="0" stop-color="param(lamp) #ffffff" stop-opacity=".48"/>
-      <stop offset=".48" stop-color="param(lamp) #ffffff" stop-opacity=".19"/>
-      <stop offset=".7" stop-color="param(lamp) #ffffff" stop-opacity=".06"/>
-      <stop offset="1" stop-color="param(lamp) #ffffff" stop-opacity="0"/>
+      <stop offset="0" stop-color="param(lamp)" stop-opacity=".48"/>
+      <stop offset=".48" stop-color="param(lamp)" stop-opacity=".19"/>
+      <stop offset=".7" stop-color="param(lamp)" stop-opacity=".06"/>
+      <stop offset="1" stop-color="param(lamp)" stop-opacity="0"/>
     </radialGradient>
 
     <!-- Blackout curtains, ceiling tracks and cable loops along the sides of the stage. -->
@@ -184,7 +205,7 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
     <g id="softbox">
       <use href="#face" fill="#07080a" stroke="#41444a" stroke-width="10"/>
       <use href="#face" fill="none" stroke="#07080a" stroke-width="8"/>
-      <use href="#face" fill="param(lamp) #ffffff"/>
+      <use href="#face" fill="param(lamp)"/>
       <use href="#face" fill="url(#falloff)"/>
     </g>
 
@@ -197,12 +218,12 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
       <use href="#stand" transform="translate(0 344) scale(.8)"/>
 
       <g transform="translate(0 222)">
-        <g transform="scale({$w} {$h})">
+        <g transform="scale({$panelWidth} {$panelHeight})">
           <ellipse rx="63" ry="141" fill="url(#spill)"/>
 
           <g filter="{$lampFilter}">
             <rect x="-19" y="-83" width="38" height="166" rx="2" fill="#060709" stroke="#393b40"/>
-            <rect x="-15" y="-79" width="30" height="158" fill="param(lamp) #ffffff"/>
+            <rect x="-15" y="-79" width="30" height="158" fill="param(lamp)"/>
             <rect x="-15" y="-79" width="30" height="158" fill="url(#falloff)"/>
           </g>
         </g>
@@ -211,7 +232,7 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
 
     <g id="bounce">
       <ellipse rx="134" ry="85" fill="url(#spill)" opacity=".64"/>
-      <path d="M-64 -28Q0 -41 64 -28L52 27Q0 39 -52 27Z" fill="param(lamp) #ffffff"
+      <path d="M-64 -28Q0 -41 64 -28L52 27Q0 39 -52 27Z" fill="param(lamp)"
         filter="url(#polish)" opacity=".26"/>
     </g>
 
@@ -219,7 +240,7 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
   </defs>
 
   <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
-    <rect width="1024" height="512" fill="param(background) #20242b"/>
+    <rect width="1024" height="512" fill="param(background)"/>
     <rect width="1024" height="512" fill="url(#shade)"/>
 
     <use href="#wing"/>
@@ -230,20 +251,20 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
 
     <!-- Broad floor reflections, softened by the satin finish. -->
 
-    <use href="#bounce" transform="translate(330 386) scale({$w} {$h})">
-      <param name="lamp" value="param(keyColor) #fff8ed"/>
+    <use href="#bounce" transform="translate(330 386) scale({$panelWidth} {$panelHeight})">
+      <param name="lamp" value="param(keyColour)"/>
     </use>
 
-    <use href="#bounce" transform="translate(712 374) scale(.76 .85) scale({$w} {$h})">
-      <param name="lamp" value="param(fillColor) #d6e7ff"/>
+    <use href="#bounce" transform="translate(712 374) scale(.76 .85) scale({$panelWidth} {$panelHeight})">
+      <param name="lamp" value="param(fillColour)"/>
     </use>
 
-    <use href="#bounce" transform="translate(106 367) scale(.34 .81) scale({$w} {$h})">
-      <param name="lamp" value="param(rimColor) #eff6ff"/>
+    <use href="#bounce" transform="translate(106 367) scale(.34 .81) scale({$panelWidth} {$panelHeight})">
+      <param name="lamp" value="param(rimColour)"/>
     </use>
 
-    <use href="#bounce" transform="translate(918 367) scale(.34 .81) scale({$w} {$h})">
-      <param name="lamp" value="param(rimColor) #eff6ff"/>
+    <use href="#bounce" transform="translate(918 367) scale(.34 .81) scale({$panelWidth} {$panelHeight})">
+      <param name="lamp" value="param(rimColour)"/>
     </use>
 
     <ellipse cx="512" cy="429" rx="204" ry="71" fill="url(#pool)" opacity=".32"/>
@@ -258,11 +279,11 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
     </g>
 
     <use href="#strip" x="106">
-      <param name="lamp" value="param(rimColor) #eff6ff"/>
+      <param name="lamp" value="param(rimColour)"/>
     </use>
 
     <use href="#strip" x="918">
-      <param name="lamp" value="param(rimColor) #eff6ff"/>
+      <param name="lamp" value="param(rimColour)"/>
     </use>
 
     <!-- Suspended diffusion frame. -->
@@ -276,19 +297,19 @@ softness      Diffusion at the edges of the lights, 0..1 (0.15)
 
     <g filter="{$lampFilter}">
       <use href="#silk" stroke="#08090d" stroke-width="8"/>
-      <use href="#silk" fill="param(keyColor) #fff8ed"/>
+      <use href="#silk" fill="param(keyColour)"/>
       <use href="#silk" fill="url(#falloff)"/>
     </g>
 
     <use href="#stand" transform="translate(330 357)"/>
     <use href="#stand" transform="translate(712 348) scale(.91)"/>
 
-    <use href="#source" transform="translate(330 200) scale({$w} {$h})">
-      <param name="lamp" value="param(keyColor) #fff8ed"/>
+    <use href="#source" transform="translate(330 200) scale({$panelWidth} {$panelHeight})">
+      <param name="lamp" value="param(keyColour)"/>
     </use>
 
-    <use href="#source" transform="translate(712 217) scale(.74 .86) scale({$w} {$h})">
-      <param name="lamp" value="param(fillColor) #d6e7ff"/>
+    <use href="#source" transform="translate(712 217) scale(.74 .86) scale({$panelWidth} {$panelHeight})">
+      <param name="lamp" value="param(fillColour)"/>
     </use>
   </g>
 </svg>

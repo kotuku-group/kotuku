@@ -9,22 +9,38 @@
 Sandy bay for LightingFX environment reflections.
 The open bay faces x = 512.  The rear dunes cross the wrap at x = 0 and x = 1024.
 The sun is at (120, 156), about 35 degrees above the horizon.
-
-Supported parameters:
-
-hdr           Emit linear HDR light (1), or render in SDR (0)
-tint          Overall colour cast (#ffffff)
-brightness    Exposure multiplier (1)
-saturation    Saturation multiplier (1)
-skyTop        Zenith colour (#386fae)
-skyMid        Clear sky colour (#0d54a6)
-skyHorizon    Sea haze colour (#c3d9ef)
-cloudOpacity  Cloud cover opacity, 0..1 (1)
-sunGlow       Sun and atmospheric glow opacity, 0..1 (1)
-sunColor      Sunlight colour (#fffef5)
   </desc>
 
-  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
+  <xvg:params>
+    <!-- Optional grading inputs keep the grade filter off until an override is supplied. -->
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
+
+    <xvg:group label="Colour Grading">
+      <xvg:param name="tint" type="colour" alpha="false" label="Tint"
+        desc="Overall colour cast. The neutral value is #ffffff."/>
+      <xvg:param name="brightness" type="number" min="0" max="2" step="0.01" label="Brightness"
+        desc="Exposure multiplier. The neutral value is 1."/>
+      <xvg:param name="saturation" type="number" min="0" max="2" step="0.01" label="Saturation"
+        desc="Saturation multiplier. The neutral value is 1."/>
+    </xvg:group>
+
+    <xvg:group label="Sky and Sunlight">
+      <xvg:param name="skyTop" type="colour" default="#386fae" alpha="false" label="Zenith colour"
+        desc="Zenith colour."/>
+      <xvg:param name="skyMid" type="colour" default="#0d54a6" alpha="false" label="Mid-sky colour"
+        desc="Clear sky colour."/>
+      <xvg:param name="skyHorizon" type="colour" default="#c3d9ef" alpha="false" label="Horizon colour"
+        desc="Sea haze colour."/>
+      <xvg:param name="cloudOpacity" type="number" default="1" min="0" step="0.01" max="1" label="Cloud opacity"
+        desc="Cloud cover opacity, 0..1."/>
+      <xvg:param name="sunGlow" type="number" default="1" min="0" max="1" step="0.01" clamp="true" label="Sun glow"
+        desc="Sun and atmospheric glow opacity, 0..1."/>
+    </xvg:group>
+  </xvg:params>
+
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <defs>
@@ -39,56 +55,66 @@ sunColor      Sunlight colour (#fffef5)
 
     <!-- Only the palest crests in the rippled water catch direct sunlight. -->
     <filter id="glint_hdr" x="0" y="0" width="100%" height="100%" xvg:precision="hdr">
-      <xvg:feMath in="SourceGraphic" channel="R" operator="smoothstep" valueB=".38" valueC=".78" result="cores"/>
+      <!-- Weight the red channel by coverage so translucent washes over sand don't trigger glints. -->
+      <xvg:feMath in="SourceGraphic" channel="R" operator="multiply" valueB="1" result="red"/>
+      <xvg:feMath in="red" in2="SourceGraphic" channel="A" operator="multiply" result="covered_red"/>
+      <xvg:feMath in="covered_red" operator="smoothstep" valueB=".38" valueC=".78" result="cores"/>
       <xvg:feMath in="SourceGraphic" operator="multiply"
-        valueB="{1 + 4 * xvg:clamp(xvg:num('sunGlow', 1), 0, 1)}" outputMode="image" result="lit"/>
+        valueB="{1 + 4 * $sunGlow}" outputMode="image" result="lit"/>
       <xvg:feMath in="SourceGraphic" in2="lit" in3="cores" operator="lerp" outputMode="image"/>
     </filter>
 
     <radialGradient id="sun_core">
-      <stop offset=".36" stop-color="param(sunColor) #fffef5"/>
-      <stop offset=".54" stop-color="param(sunColor) #fffef5" stop-opacity=".15"/>
-      <stop offset="1" stop-color="param(sunColor) #fffef5" stop-opacity="0"/>
+      <stop offset=".36" stop-color="#fffef5"/>
+      <stop offset=".54" stop-color="#fffef5" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#fffef5" stop-opacity="0"/>
     </radialGradient>
+
     <filter id="sun_hdr" xvg:precision="hdr">
       <xvg:feMath in="SourceGraphic" operator="multiply" valueB="20" outputMode="image"/>
     </filter>
 
     <linearGradient id="sky" easing="cubicIn" color-interpolation="oklab" gradientUnits="userSpaceOnUse"
       x2="0" y2="256">
-      <stop offset="0" stop-color="param(skyTop) #386fae"/>
-      <stop offset=".32" stop-color="param(skyMid) #0d54a6"/>
-      <stop offset=".43" stop-color="param(skyMid) #0d54a6"/>
-      <stop offset="1" stop-color="param(skyHorizon) #c3d9ef"/>
+      <stop offset="0" stop-color="param(skyTop)"/>
+      <stop offset=".32" stop-color="param(skyMid)"/>
+      <stop offset=".43" stop-color="param(skyMid)"/>
+      <stop offset="1" stop-color="param(skyHorizon)"/>
     </linearGradient>
+
     <radialGradient id="aureole">
-      <stop offset="0" stop-color="param(sunColor) #fffef5"/>
-      <stop offset=".026" stop-color="param(sunColor) #fffef5" stop-opacity=".98"/>
+      <stop offset="0" stop-color="#fffef5"/>
+      <stop offset=".026" stop-color="#fffef5" stop-opacity=".98"/>
       <stop offset=".064" stop-color="#edf9ff" stop-opacity=".95"/>
       <stop offset=".16" stop-color="#d8ebff" stop-opacity=".86"/>
       <stop offset=".35" stop-color="#b6d7ff" stop-opacity=".76"/>
       <stop offset=".68" stop-color="#8ebbfa" stop-opacity=".42"/>
       <stop offset="1" stop-color="#84b5f4" stop-opacity="0"/>
     </radialGradient>
+
     <linearGradient id="zenith" x2="0" y2="1">
-      <stop offset="0" stop-color="param(skyTop) #386fae"/>
-      <stop offset=".04" stop-color="param(skyTop) #386fae"/>
-      <stop offset="1" stop-color="param(skyTop) #386fae" stop-opacity="0"/>
+      <stop offset="0" stop-color="param(skyTop)"/>
+      <stop offset=".04" stop-color="param(skyTop)"/>
+      <stop offset="1" stop-color="param(skyTop)" stop-opacity="0"/>
     </linearGradient>
 
     <!-- Periodic moisture field in the upper sky and wisps drawn out towards the horizon. -->
+
     <filter id="streaks" filterUnits="userSpaceOnUse" x="0" y="60" width="1024" height="205">
       <feGaussianBlur stdDeviation="4.4"/>
     </filter>
+
     <filter id="cirrus" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="256"
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".009765625 .025" period="10 8"
         numOctaves="5" seed="29" persistence=".53" normalise="true" outputMode="height" result="vapour"/>
+
       <xvg:feGradientMap in="vapour" result="haze">
         <stop offset=".3" stop-color="#bed9ff" stop-opacity="0"/>
         <stop offset=".49" stop-color="#d2e4ff" stop-opacity=".012"/>
         <stop offset=".76" stop-color="#eef7ff" stop-opacity=".18"/>
       </xvg:feGradientMap>
+
       <feComposite in="haze" in2="SourceAlpha" operator="in"/>
     </filter>
 
@@ -98,7 +124,9 @@ sunColor      Sunlight colour (#fffef5)
       <feGaussianBlur in="SourceAlpha" stdDeviation="5" edgeMode="wrap" xvg:outputMode="height" result="bank"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".05859375 .095" period="60 23"
         numOctaves="5" seed="12" persistence=".62" normalise="true" outputMode="height" result="billows"/>
+
       <xvg:feMath in="bank" in2="billows" operator="lerp" valueC=".705" result="density"/>
+
       <xvg:feGradientMap in="density">
         <stop offset=".486" stop-color="#c4defa" stop-opacity="0"/>
         <stop offset=".525" stop-color="#daeaff" stop-opacity=".21"/>
@@ -110,15 +138,21 @@ sunColor      Sunlight colour (#fffef5)
     <!-- The crags and the turf share a fractured edge.  Both noise scales repeat over one turn. -->
     <filter id="crags" filterUnits="userSpaceOnUse" x="0" y="160" width="1024" height="104"
       color-interpolation-filters="sRGB">
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".078125 .052" period="80 8" numOctaves="4"
         seed="72" persistence=".66" outputMode="height" result="faults"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".25 .31" period="256 35" numOctaves="2"
         seed="32" outputMode="height" result="scree"/>
+
       <xvg:feMath in="faults" in2="scree" operator="pack" outputMode="vector" result="rock"/>
       <xvg:feMath in="rock" operator="subtract" valueB=".5" outputMode="vector" result="offsets"/>
+
       <feDisplacementMap in="SourceGraphic" xvg:vectorMap="offsets" xvg:scaleX="7" xvg:scaleY="4"
         xvg:edgeMode="clamp" result="ridge"/>
+
       <xvg:feMath in="faults" in2="scree" operator="lerp" valueC=".46" result="relief"/>
+
       <xvg:feGradientMap in="relief" result="stone">
         <stop offset=".15" stop-color="#050e22" stop-opacity=".89"/>
         <stop offset=".41" stop-color="#121c31" stop-opacity=".34"/>
@@ -126,6 +160,7 @@ sunColor      Sunlight colour (#fffef5)
         <stop offset=".69" stop-color="#9a947e" stop-opacity=".26"/>
         <stop offset=".9" stop-color="#ead8aa" stop-opacity=".77"/>
       </xvg:feGradientMap>
+
       <feComposite in="stone" in2="ridge" operator="atop"/>
     </filter>
 
@@ -179,9 +214,12 @@ sunColor      Sunlight colour (#fffef5)
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".017578125 .056" period="18 17" numOctaves="5"
         persistence=".64" seed="72" outputMode="height" result="ripples"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".4375 .49" period="448 148" numOctaves="2"
         seed="27" outputMode="height" result="grit"/>
+
       <xvg:feMath in="ripples" in2="grit" operator="lerp" valueC=".69" result="mix"/>
+
       <xvg:feGradientMap in="mix" result="minerals">
         <stop offset=".03" stop-color="#372922" stop-opacity=".24"/>
         <stop offset=".25" stop-color="#726657" stop-opacity=".105"/>
@@ -189,6 +227,7 @@ sunColor      Sunlight colour (#fffef5)
         <stop offset=".74" stop-color="#fff6e9" stop-opacity=".14"/>
         <stop offset=".97" stop-color="#ffffff" stop-opacity=".31"/>
       </xvg:feGradientMap>
+
       <feComposite in="minerals" in2="SourceGraphic" operator="atop"/>
     </filter>
 
@@ -196,10 +235,13 @@ sunColor      Sunlight colour (#fffef5)
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".21875 .27" period="224 64" numOctaves="3"
         persistence=".67" seed="15" outputMode="height" result="ruts"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0859375 .36" period="88 90" numOctaves="3"
         persistence=".63" seed="76" outputMode="height" result="wind"/>
+
       <xvg:feMath in="ruts" in2="wind" operator="pack" outputMode="vector" result="field"/>
       <xvg:feMath in="field" operator="subtract" valueB=".5" outputMode="vector" result="loose"/>
+
       <feDisplacementMap in="SourceGraphic" xvg:vectorMap="loose" xvg:scaleX="5" xvg:scaleY="3.6"
         xvg:edgeMode="clamp"/>
     </filter>
@@ -250,6 +292,7 @@ sunColor      Sunlight colour (#fffef5)
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".056 .49" numOctaves="3" seed="78"
         persistence=".54" outputMode="height" result="ripples"/>
+
       <xvg:feGradientMap in="ripples" result="glints">
         <stop offset=".08" stop-color="#0b416a" stop-opacity=".17"/>
         <stop offset=".42" stop-color="#65829b" stop-opacity=".05"/>
@@ -257,6 +300,7 @@ sunColor      Sunlight colour (#fffef5)
         <stop offset=".77" stop-color="#dbf7ff" stop-opacity=".16"/>
         <stop offset=".94" stop-color="#ffffff" stop-opacity=".54"/>
       </xvg:feGradientMap>
+
       <feComposite in="glints" in2="SourceGraphic" operator="atop"/>
     </filter>
 
@@ -265,56 +309,72 @@ sunColor      Sunlight colour (#fffef5)
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".19 .13" numOctaves="4" seed="7"
         persistence=".64" outputMode="height" result="spindrift"/>
+
       <xvg:feMath in="spindrift" operator="subtract" valueB=".5" result="tips"/>
       <xvg:feMath in="tips" in2="tips" operator="pack" outputMode="vector" result="wind"/>
+
       <feDisplacementMap in="SourceGraphic" xvg:vectorMap="wind" xvg:scaleX="3" xvg:scaleY="6" result="crest"/>
+
       <feGaussianBlur in="crest" stdDeviation=".55"/>
     </filter>
+
     <filter id="foam" filterUnits="userSpaceOnUse" x="240" y="259" width="518" height="73"
       color-interpolation-filters="sRGB">
       <xvg:feCellular cellSize="14 8" seed="7" mode="f2-f1" numOctaves="2" persistence=".27"
         outputMode="height" result="cells"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".11 .17" numOctaves="4" seed="36"
         persistence=".63" outputMode="height" result="churn"/>
+
       <xvg:feMath in="cells" in2="churn" operator="lerp" valueC=".46" result="film"/>
+
       <xvg:feGradientMap in="film" result="bubbles">
         <stop offset=".11" stop-color="#ffffff" stop-opacity=".97"/>
         <stop offset=".26" stop-color="#f2f8ff" stop-opacity=".64"/>
         <stop offset=".33" stop-color="#e9f7ff" stop-opacity=".34"/>
         <stop offset=".5" stop-color="#fafbff" stop-opacity="0"/>
       </xvg:feGradientMap>
+
       <feComposite in="bubbles" in2="SourceAlpha" operator="in" result="froth"/>
       <xvg:feMath in="churn" operator="subtract" valueB=".5" result="eddy"/>
       <xvg:feMath in="eddy" in2="eddy" operator="pack" outputMode="vector" result="flow"/>
       <feDisplacementMap in="froth" xvg:vectorMap="flow" xvg:scaleX="11" xvg:scaleY="4"/>
     </filter>
+
     <linearGradient id="foam_line" gradientUnits="userSpaceOnUse" x2="0" y1="258" y2="273">
       <stop offset="0" stop-color="#fcffff" stop-opacity="0"/>
       <stop offset=".29" stop-color="#fcffff" stop-opacity=".48"/>
       <stop offset="1" stop-color="#fcffff" stop-opacity=".76"/>
     </linearGradient>
-    <path id="shore" d="M258 261 Q271 264 279 267 L273 271 Q297 279 316 282
-      Q322 289 341 292 L379 302 Q378 309 394 313 Q420 323 466 322 L471 319 Q482 324 509 318
+
+    <path id="shore" d="M258 261 C258 263 274 263 277 267 S286 273 296 276
+      C306 279 313 278 318 283 S331 290 341 292
+      C354 295 375 296 379 302 S384 310 394 313 Q420 323 466 322 L471 319 Q482 324 509 318
       Q534 313 542 302 Q551 304 557 301 Q578 299 602 292 Q619 289 638 290
-      Q669 285 696 267 L722 261 747 257 714 256 H365 L306 257Z"/>
+      C664 287 678 274 696 268 S714 266 723 262
+      C731 258 747 259 747 257 S725 256 714 256 H365 C321 256 258 258 258 261Z"/>
   </defs>
 
   <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
     <rect width="1024" height="512" fill="url(#sky)"/>
-    <g opacity="param(sunGlow) 1" fill="url(#aureole)">
+    <g opacity="param(sunGlow)" fill="url(#aureole)">
       <ellipse cx="120" cy="156" rx="368" ry="238"/>
       <ellipse cx="1144" cy="156" rx="368" ry="238"/>
     </g>
+
     <ellipse xvg:if="$hdr" cx="120" cy="156" rx="15" ry="11" fill="url(#sun_core)"
-      opacity="param(sunGlow) 1" filter="url(#sun_hdr)"/>
-    <g opacity="param(cloudOpacity) 1">
+      opacity="param(sunGlow)" filter="url(#sun_hdr)"/>
+
+    <g opacity="param(cloudOpacity)">
       <rect width="1024" height="256" filter="url(#cirrus)"/>
+
       <g filter="url(#streaks)" fill="#e3f2ff" opacity=".19">
         <path d="M435 252 Q405 187 260 143 Q366 178 390 208 L317 182 Q388 222 435 252Z"/>
         <path d="M453 236 Q439 167 467 100 Q449 142 447 171Z M481 225 Q510 166 576 133 Q521 168 481 246Z"/>
         <path d="M466 253 Q576 200 700 189 Q612 192 559 216 Q619 180 713 168 Q579 181 466 253Z"/>
         <path d="M517 248 Q654 205 808 207 Q640 215 517 248Z M399 245 Q358 216 260 208 Q341 211 408 238Z"/>
       </g>
+
       <g filter="url(#cumulus)" fill="#fff">
         <path d="M0 204 Q11 202 14 188 Q24 182 33 197 Q50 186 56 211 L42 224 0 226Z
           M1024 204 Q1010 187 1004 198 L1009 214 1024 226Z"/>
@@ -431,8 +491,9 @@ sunColor      Sunlight colour (#fffef5)
     <g filter="{if ($hdr) then 'url(#glint_hdr)' else ()}">
       <g filter="url(#water)">
         <use href="#shore" fill="url(#sea)"/>
-        <path fill="#d2dde1" opacity=".35" d="M258 261 L399 266 477 272 416 279 332 280 278 271Z
-          M747 256 L723 261 692 270 659 283 616 290 Q667 280 671 265Z"/>
+        <path fill="#d2dde1" opacity=".35" d="M264 261 Q399 264 477 272 Q416 281 332 280
+          C310 278 285 272 279 267 S269 263 264 261Z
+          M740 257 C717 261 696 266 678 277 Q656 289 616 289 Q667 280 671 265 Q702 258 740 257Z"/>
         <path fill="#c0def0" opacity=".56" d="M308 260 Q416 264 520 262 L617 259 708 258 631 263
           506 267 415 265Z"/>
         <path fill="url(#swell)" d="M391 267 Q540 269 667 263 L639 268 Q582 274 559 278 L414 278Z"/>
@@ -447,13 +508,13 @@ sunColor      Sunlight colour (#fffef5)
       <path d="M379 269 L398 268 410 265 428 267 440 266 452 271 432 276 392 273Z
         M470 270 L486 268 493 270 503 266 527 268 538 267 545 275 523 274 498 277Z"/>
     </g>
-    <path fill="url(#wash)" filter="url(#foam)" d="M275 267 L345 265 422 269 539 269 557 279
-      Q631 278 710 263 L683 276 Q649 293 616 290 L558 301 542 303 Q519 322 480 321
-      L427 321 Q379 313 378 302 L320 285Z"/>
+    <path fill="url(#wash)" filter="url(#foam)" d="M279 267 Q345 264 422 269 L539 269 557 279
+      Q631 278 710 265 C693 268 690 273 677 279 Q649 293 616 290 L558 301 542 303 Q519 322 480 321
+      L427 321 Q379 313 378 302 C366 296 332 295 320 284 S290 277 279 267Z"/>
     <use href="#shore" fill="none" stroke="url(#foam_line)" stroke-width="1.15" opacity=".3"/>
     <path fill="none" stroke="#fcffff" stroke-width=".87" opacity=".35"
       d="M469 321 Q477 315 468 303 L472 291 M384 309
-      Q409 314 413 306 L432 296 M276 271 Q298 275 310 272 L360 278 M652 286 L687 273 696 268
+      Q409 314 413 306 L432 296 M281 270 Q298 275 310 272 T360 278 M652 286 Q673 281 696 268
       M548 302 L556 298 571 299 M511 315 L524 311 537 304"/>
   </g>
 </svg>

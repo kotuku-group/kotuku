@@ -8,22 +8,37 @@
   <desc>
 Night street for LightingFX environment reflections.
 Look down the street at x = 512.  The opposite vanishing point crosses the wrap at x = 0 and 1024.
-
-Supported parameters:
-
-hdr           Emit linear HDR light (1), or render in SDR (0)
-tint          Overall colour cast (#ffffff)
-brightness    Exposure multiplier (1)
-saturation    Saturation multiplier (1)
-neonColor     Pink neon tubing (#ff176e)
-iceColor      Blue neon tubing (#45deff)
-glow          Bloom around bright signs, 0..1 (0.85)
-wetness       Strength of pavement reflections, 0..1 (0.74)
   </desc>
 
-  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
-  <xvg:let name="bloom" expr="xvg:clamp(xvg:num('glow', 0.85), 0, 1)"/>
-  <xvg:let name="wet" expr="xvg:clamp(xvg:num('wetness', 0.74), 0, 1)"/>
+  <xvg:params>
+    <!-- Optional grading inputs keep the grade filter off until an override is supplied. -->
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
+
+    <xvg:group label="Colour grading">
+      <xvg:param name="tint" type="colour" alpha="false" label="Tint"
+        desc="Overall colour cast. The neutral value is #ffffff."/>
+      <xvg:param name="brightness" type="number" min="0" max="5" step="0.01" label="Brightness"
+        desc="Exposure multiplier. The neutral value is 1."/>
+      <xvg:param name="saturation" type="number" min="0" max="2" step="0.01" label="Saturation"
+        desc="Saturation multiplier. The neutral value is 1."/>
+    </xvg:group>
+
+    <xvg:group label="Scene">
+      <xvg:param name="neonColor" type="colour" default="#ff176e" alpha="false" label="Pink neon colour"
+        desc="Pink neon tubing."/>
+      <xvg:param name="iceColor" type="colour" default="#45deff" alpha="false" label="Blue neon colour"
+        desc="Blue neon tubing."/>
+      <xvg:param name="glow" type="number" default="0.85" min="0" max="1" step="0.01" clamp="true" label="Neon glow"
+        desc="Bloom around bright signs, 0..1."/>
+      <xvg:param name="wetness" type="number" default="0.74" min="0" max="1" step="0.01" clamp="true"
+        label="Pavement wetness"
+        desc="Strength of pavement reflections, 0..1."/>
+    </xvg:group>
+  </xvg:params>
+
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <defs>
@@ -38,6 +53,7 @@ wetness       Strength of pavement reflections, 0..1 (0.74)
 
     <!-- Select each saturated tube colour independently.  Below the kerb even the sharpest reflections
          are attenuated by the asphalt, so use a lower threshold there. -->
+
     <filter id="lights_hdr" x="0" y="0" width="100%" height="100%" xvg:precision="hdr">
       <xvg:feMath in="SourceGraphic" operator="smoothstep" valueB=".98" valueC="1"
         outputMode="image" result="tubes"/>
@@ -50,6 +66,7 @@ wetness       Strength of pavement reflections, 0..1 (0.74)
 
     <!-- The facades are drawn in elevation with 116 units from the viewer to each wall and 44 units
       from eye level to the pavement.  The sine of the bearing gives the foreshortening down the lane. -->
+
     <filter id="walls" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
       color-interpolation-filters="sRGB">
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
@@ -68,6 +85,7 @@ wetness       Strength of pavement reflections, 0..1 (0.74)
 
     <!-- Mirror the wall about its foot at the same longitude, then break up the reflection
       with the two scales of the wet asphalt. -->
+
     <filter id="pavement" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
       color-interpolation-filters="sRGB">
       <xvg:feMath y="256" height="256" operator="position" outputMode="vector" result="uv"/>
@@ -83,25 +101,35 @@ wetness       Strength of pavement reflections, 0..1 (0.74)
       <xvg:feMath in="kerb" in2="road" operator="subtract" result="virtual"/>
       <xvg:feMath in="virtual" operator="atan" result="ray"/>
       <xvg:feLookup in="SourceGraphic" yMap="ray" scaleY=".31830989" offsetY=".5" result="mirror"/>
+
       <feGaussianBlur in="mirror" stdDeviation="1.2 5" edgeMode="duplicate" result="soft"/>
+
       <xvg:feFractalNoise y="256" height="256" type="fractalNoise" baseFrequency=".23046875 .33" period="236 0"
         seed="31" numOctaves="4" persistence=".68" outputMode="height" result="grain"/>
+
       <xvg:feFractalNoise y="256" height="256" type="fractalNoise" baseFrequency=".017578125 .028" period="18 0"
         seed="171" numOctaves="4" persistence=".61" outputMode="height" result="patches"/>
+
       <xvg:feMath in="patches" in2="grain" operator="pack" outputMode="vector" result="rough"/>
       <xvg:feMath in="rough" operator="subtract" valueB=".5" outputMode="vector" result="flow"/>
+
       <feDisplacementMap in="soft" xvg:vectorMap="flow" xvg:scaleX="10" xvg:scaleY="17"
         xvg:edgeMode="clamp" result="reflection"/>
+
       <xvg:feMath in="grain" in2="patches" operator="lerp" valueC=".59" result="stone"/>
+
       <xvg:feGradientMap in="stone" result="tar">
         <stop offset=".22" stop-color="#050316"/>
         <stop offset=".49" stop-color="#110b24"/>
         <stop offset=".7" stop-color="#211535"/>
       </xvg:feGradientMap>
+
       <xvg:feMath in="stone" operator="smoothstep" valueB=".19" valueC=".84" result="gloss"/>
-      <feBlend in="reflection" in2="tar" mode="screen" xvg:amountMask="gloss" xvg:amount="{$wet}" result="wet"/>
+
+      <feBlend in="reflection" in2="tar" mode="screen" xvg:amountMask="gloss" xvg:amount="{$wetness}" result="wet"/>
 
       <!-- Project the paving joints into the road plane and fade them out in the distance. -->
+
       <xvg:feMath in="slope" operator="max" valueB=".015" result="fall"/>
       <xvg:feMath in="none" valueA=".37931" in2="fall" operator="divide" result="radius"/>
       <xvg:feMath in="radius" in2="across" operator="multiply" result="lateral"/>
@@ -129,10 +157,12 @@ wetness       Strength of pavement reflections, 0..1 (0.74)
         <feFuncG type="linear" slope="1.62" intercept="-.36"/>
         <feFuncB type="linear" slope="1.62" intercept="-.36"/>
       </feComponentTransfer>
+
       <feGaussianBlur in="lights" stdDeviation="2" edgeMode="wrap" result="halo"/>
       <feGaussianBlur in="lights" stdDeviation="11" edgeMode="wrap" xvg:resolutionScale=".5" result="fog"/>
-      <feBlend in="halo" in2="SourceGraphic" mode="screen" xvg:amount="{$bloom}" result="lit"/>
-      <feBlend in="fog" in2="lit" mode="screen" xvg:amount="{$bloom}"/>
+
+      <feBlend in="halo" in2="SourceGraphic" mode="screen" xvg:amount="{$glow}" result="lit"/>
+      <feBlend in="fog" in2="lit" mode="screen" xvg:amount="{$glow}"/>
     </filter>
 
     <linearGradient id="midnight" x2="0" y2="1">
@@ -156,13 +186,13 @@ wetness       Strength of pavement reflections, 0..1 (0.74)
     </radialGradient>
 
     <radialGradient id="rose">
-      <stop offset="0" stop-color="param(neonColor) #ff176e" stop-opacity=".73"/>
+      <stop offset="0" stop-color="param(neonColor)" stop-opacity=".73"/>
       <stop offset=".48" stop-color="#e00561" stop-opacity=".31"/>
       <stop offset="1" stop-color="#a20055" stop-opacity="0"/>
     </radialGradient>
 
     <radialGradient id="blue">
-      <stop offset="0" stop-color="param(iceColor) #45deff" stop-opacity=".66"/>
+      <stop offset="0" stop-color="param(iceColor)" stop-opacity=".66"/>
       <stop offset=".42" stop-color="#0577c9" stop-opacity=".46"/>
       <stop offset="1" stop-color="#062490" stop-opacity="0"/>
     </radialGradient>
@@ -235,9 +265,9 @@ wetness       Strength of pavement reflections, 0..1 (0.74)
     </g>
 
     <g id="disc">
-      <circle r="23" fill="#150b28" stroke="param(neonColor) #ff176e" stroke-width="2"/>
+      <circle r="23" fill="#150b28" stroke="param(neonColor)" stroke-width="2"/>
       <circle r="17" fill="none" stroke="#fc5ca4" stroke-width=".9"/>
-      <circle r="11" fill="none" stroke="param(neonColor) #ff176e" stroke-width="2.8"/>
+      <circle r="11" fill="none" stroke="param(neonColor)" stroke-width="2.8"/>
       <circle r="5" fill="#ff9ab1"/>
     </g>
 
@@ -286,17 +316,17 @@ wetness       Strength of pavement reflections, 0..1 (0.74)
 
     <g id="marquee">
       <rect width="129" height="50" fill="#12071e" stroke="#822054" stroke-width="2"/>
-      <path d="M0 4H129M0 46H129" stroke="param(neonColor) #ff176e" stroke-width=".8"/>
+      <path d="M0 4H129M0 46H129" stroke="param(neonColor)" stroke-width=".8"/>
 
       <g transform="translate(10 10) scale(.97 .84)" stroke-linecap="round" stroke-linejoin="round" fill="none">
-        <use href="#neon_word" stroke="param(neonColor) #ff176e" stroke-width="6"/>
+        <use href="#neon_word" stroke="param(neonColor)" stroke-width="6"/>
         <use href="#neon_word" stroke="#ffafcc" stroke-width="1.35"/>
       </g>
     </g>
 
     <g id="tower_sign">
       <rect x="-1" y="-2" width="30" height="118" fill="#0a0413" stroke="#6a2e69"/>
-      <rect x="1" width="26" height="114" fill="#280930" stroke="param(neonColor) #ff176e" stroke-width="1.1"/>
+      <rect x="1" width="26" height="114" fill="#280930" stroke="param(neonColor)" stroke-width="1.1"/>
       <use href="#karaoke" x="5" y="7" fill="none" stroke="#ff4e92" stroke-width="3.2"/>
       <use href="#karaoke" x="5" y="7" fill="none" stroke="#ffd1f0" stroke-width=".8"/>
     </g>
@@ -381,7 +411,7 @@ wetness       Strength of pavement reflections, 0..1 (0.74)
         fill="none" stroke="#ff9752" stroke-width="3" stroke-linejoin="round"/>
       <use href="#marquee" transform="translate(33 192) scale(.67 .81)"/>
       <rect x="163" y="183" width="109" height="48" fill="#0b0d24" stroke="#235c7c" stroke-width="2"/>
-      <use href="#exit" transform="translate(178 193) scale(1.64 1.22)" stroke="param(iceColor) #45deff"
+      <use href="#exit" transform="translate(178 193) scale(1.64 1.22)" stroke="param(iceColor)"
         stroke-width="2" fill="none"/>
       <path d="M162 229H272M164 238H269" stroke="#80eaff" stroke-width="1.8"/>
       <use href="#disc" transform="translate(215 125) scale(1.51)"/>
@@ -408,7 +438,7 @@ wetness       Strength of pavement reflections, 0..1 (0.74)
         stroke="#b4ffff" fill="none" stroke-width="1.9"/>
       <use href="#marquee" x="641" y="180"/>
       <path d="M536 236H771M539 173H770" stroke="#ffa1e9" stroke-width="1.6"/>
-      <path d="M540 240H770M544 278H770" stroke="param(iceColor) #45deff" stroke-width="1.7" stroke-dasharray="27 2"/>
+      <path d="M540 240H770M544 278H770" stroke="param(iceColor)" stroke-width="1.7" stroke-dasharray="27 2"/>
       <use href="#awning" transform="translate(538 228) scale(2.4 1)"/>
       <use href="#lantern" transform="translate(561 244) scale(.56 1)"/>
       <use href="#lantern" transform="translate(581 244) scale(.72 1)"/>
@@ -423,19 +453,19 @@ wetness       Strength of pavement reflections, 0..1 (0.74)
       <use href="#disc" transform="translate(744 122) scale(1.4)"/>
       <rect x="790" y="35" width="105" height="138" fill="#0c061e" stroke="#602159" stroke-width="2"/>
       <path d="M841 55L849 85L876 95L849 104L841 135L832 104L806 95L832 85Z"
-        stroke="param(iceColor) #45deff" stroke-width="3.4" fill="none"/>
+        stroke="param(iceColor)" stroke-width="3.4" fill="none"/>
       <path d="M855 46L858 56L867 60L858 63L855 73L852 63L843 60L852 56Z" fill="#ff559b"/>
       <path d="M841 81L845 95L841 110L836 95Z" fill="#ffc7ef"/>
-      <path d="M804 144H880M804 150H880M804 156H880" stroke="param(neonColor) #ff176e" stroke-width="2"/>
+      <path d="M804 144H880M804 150H880M804 156H880" stroke="param(neonColor)" stroke-width="2"/>
       <path d="M779 180H849V229H779Z" fill="#1c0b35" stroke="#733173" stroke-width="1.5"/>
       <path d="M787 193H840L851 205L840 217H787L797 205Z" fill="none" stroke="#b760ff" stroke-width="2"/>
       <path d="M807 198L814 205L807 212M819 198L826 205L819 212M831 198L838 205L831 212"
         stroke="#ffd3f6" stroke-width="2.5" fill="none"/>
       <use href="#tower_sign" transform="translate(916 27) scale(1.12 1.24)"/>
       <path d="M857 177H966V230H857Z" fill="#16081f" stroke="#771848" stroke-width="2"/>
-      <use href="#bowl" transform="translate(895 203) scale(.94 .79)" stroke="param(iceColor) #45deff"/>
+      <use href="#bowl" transform="translate(895 203) scale(.94 .79)" stroke="param(iceColor)"/>
       <use href="#disc" transform="translate(944 203) scale(.76)"/>
-      <path d="M780 237H986M772 234H986" stroke="param(neonColor) #ff176e" stroke-width="1.4"/>
+      <path d="M780 237H986M772 234H986" stroke="param(neonColor)" stroke-width="1.4"/>
       <path d="M819 245V288H850V245ZM869 245V288H905V245Z" stroke="#ff5949" stroke-width="1.5" fill="none"/>
     </g>
 
@@ -506,7 +536,7 @@ wetness       Strength of pavement reflections, 0..1 (0.74)
       <use href="#fish_sign" transform="translate(390 87) scale(1.02 .87)"/>
       <use href="#tower_sign" transform="translate(394 207) scale(1.05 .48)"/>
       <rect x="91" y="122" width="26" height="105" fill="#130724" stroke="#6484b4" stroke-width="1.3"/>
-      <use href="#bowl" transform="translate(104 144) scale(.35 .56)" stroke="param(iceColor) #45deff"/>
+      <use href="#bowl" transform="translate(104 144) scale(.35 .56)" stroke="param(iceColor)"/>
       <use href="#sushi" transform="translate(96 164) scale(.66 1.02)" stroke="#ff783f" stroke-width="2.8"
         fill="none"/>
       <use href="#stack" transform="translate(949 123) scale(.63 .64)"/>

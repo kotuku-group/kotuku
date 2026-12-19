@@ -8,32 +8,54 @@
   <desc>
 Harvest field for LightingFX environment reflections.
 Rows of round bales climb the hill towards the oak at x = 539.  Low sunlight comes from x = 236.
-
-Supported parameters:
-
-hdr           Emit linear HDR light (1), or render in SDR (0)
-tint          Overall colour cast (#ffffff)
-brightness    Exposure multiplier (1)
-saturation    Saturation multiplier (1)
-skyTop        Zenith colour (#347bb5)
-skyHorizon    Haze beyond the ridge (#e2f1ed)
-sunGlow       Opacity of the sun and halo, 0..1 (1)
-stubble       Strength of the scattered cut stalks, 0..1 (1)
-variation     Seed for straw, grass and distant bales (24)
   </desc>
 
-  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
-  <xvg:let name="seed" expr="round(xvg:num('variation', 24))"/>
-  <xvg:let name="grass" expr="xvg:clamp(xvg:num('stubble', 1), 0, 1)"/>
+  <xvg:params>
+    <!-- Optional grading inputs keep the grade filter off until an override is supplied. -->
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
+
+    <xvg:group label="Colour grading">
+      <xvg:param name="tint" type="colour" alpha="false" label="Tint"
+        desc="Overall colour cast. The neutral value is #ffffff."/>
+      <xvg:param name="brightness" type="number" min="0" max="2" step="0.01" label="Brightness"
+        desc="Exposure multiplier. The neutral value is 1."/>
+      <xvg:param name="saturation" type="number" min="0" max="2" step="0.01" label="Saturation"
+        desc="Saturation multiplier. The neutral value is 1."/>
+    </xvg:group>
+
+    <xvg:group label="Sky and sunlight">
+      <xvg:param name="skyTop" type="colour" default="#347bb5" alpha="false" label="Zenith colour"
+        desc="Zenith colour."/>
+      <xvg:param name="skyHorizon" type="colour" default="#e2f1ed" alpha="false" label="Horizon colour"
+        desc="Haze beyond the ridge."/>
+      <xvg:param name="sunGlow" type="number" default="1" min="0" step="0.01" max="1" label="Sun glow"
+        desc="Opacity of the sun and halo, 0..1."/>
+    </xvg:group>
+
+    <xvg:group label="Scene">
+      <xvg:param name="variation" type="int" default="24" step="1" label="Variation seed"
+        desc="Seed for straw, grass and distant bales."/>
+      <xvg:param name="stubble" type="number" default="1" min="0" max="1" step="0.01" clamp="true" label="Stubble"
+        desc="Strength of the scattered cut stalks, 0..1."/>
+    </xvg:group>
+  </xvg:params>
+
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
       xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
       color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
+
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+
       <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+
       <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
+
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
     </filter>
 
@@ -42,15 +64,18 @@ variation     Seed for straw, grass and distant bales (24)
       <stop offset=".54" stop-color="#fff8cd" stop-opacity=".15"/>
       <stop offset="1" stop-color="#fff8cd" stop-opacity="0"/>
     </radialGradient>
+
     <filter id="sun_hdr" xvg:precision="hdr">
       <xvg:feMath in="SourceGraphic" operator="multiply" valueB="18" outputMode="image"/>
     </filter>
+
     <linearGradient id="sky" x2="0" y2="1" color-interpolation="oklab">
-      <stop offset="0" stop-color="param(skyTop) #347bb5"/>
+      <stop offset="0" stop-color="param(skyTop)"/>
       <stop offset=".57" stop-color="#78b9e5"/>
       <stop offset=".86" stop-color="#bce2f5"/>
-      <stop offset="1" stop-color="param(skyHorizon) #e2f1ed"/>
+      <stop offset="1" stop-color="param(skyHorizon)"/>
     </linearGradient>
+
     <radialGradient id="sun">
       <stop offset="0" stop-color="#ffffff"/>
       <stop offset=".034" stop-color="#fffee5"/>
@@ -59,31 +84,39 @@ variation     Seed for straw, grass and distant bales (24)
       <stop offset=".59" stop-color="#fff5dc" stop-opacity=".23"/>
       <stop offset="1" stop-color="#fff7dd" stop-opacity="0"/>
     </radialGradient>
+
     <linearGradient id="wood" x2="0" y2=".88">
       <stop offset="0" stop-color="#7d8136"/>
       <stop offset=".42" stop-color="#394526"/>
       <stop offset="1" stop-color="#172921"/>
     </linearGradient>
+
     <radialGradient id="leaf" cx=".24" cy=".17" r=".82">
       <stop offset="0" stop-color="#898033"/>
       <stop offset=".36" stop-color="#495326"/>
       <stop offset=".7" stop-color="#28341d"/>
       <stop offset="1" stop-color="#132321"/>
     </radialGradient>
+
     <filter id="foliage" filterUnits="userSpaceOnUse" x="0" y="170" width="1024" height="96"
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".1796875 .32" period="184 0"
         numOctaves="4" seed="49" outputMode="height" result="shoots"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".36328125 .46" period="372 0"
         numOctaves="3" seed="16" outputMode="height" result="leaves"/>
+
       <xvg:feMath in="shoots" in2="leaves" operator="pack" outputMode="vector" result="pair"/>
       <xvg:feMath in="pair" operator="subtract" valueB=".5" outputMode="vector" result="offsets"/>
+
       <feDisplacementMap in="SourceGraphic" xvg:vectorMap="offsets" scale="8.4" xvg:edgeMode="repeat" result="crown"/>
+
       <xvg:feGradientMap in="leaves" result="specks">
         <stop offset=".24" stop-color="#160e0a"/>
         <stop offset=".5" stop-color="#727459"/>
         <stop offset=".73" stop-color="#ffe696"/>
       </xvg:feGradientMap>
+
       <feBlend in="specks" in2="crown" mode="overlay" result="lit"/>
       <feComposite in="lit" in2="crown" operator="in"/>
     </filter>
@@ -128,17 +161,20 @@ variation     Seed for straw, grass and distant bales (24)
         </g>
       </g>
     </g>
+
     <g id="boundary">
       <path d="M0 244C41 244 83 232 130 232S186 246 257 243Q297 240 350 237L652 238Q689 231 735 234
         C809 242 821 230 877 230S967 244 1024 244V261H0Z" fill="#96b4b6"/>
       <path d="M0 248Q49 248 84 239Q114 235 177 246L232 250L369 238L642 238L747 247
         Q819 226 880 239Q970 248 1024 248V260H0Z" fill="#849879"/>
+
       <g filter="url(#foliage)" fill="url(#wood)">
         <xvg:query expr="local:hedge(29, 202, 21, 11)"/>
         <xvg:query expr="local:hedge(284, 382, 13, 45)"/>
         <xvg:query expr="local:hedge(561, 699, 14, 82)"/>
         <xvg:query expr="local:hedge(738, 944, 25, 33)"/>
       </g>
+
       <use href="#oak"/>
       <path d="M318 225Q371 220 439 206Q491 212 556 211Q609 218 668 221"
         stroke="#655b47" stroke-width=".38" opacity=".65" fill="none"/>
@@ -154,28 +190,36 @@ variation     Seed for straw, grass and distant bales (24)
       <stop offset=".54" stop-color="#ae7030"/>
       <stop offset="1" stop-color="#a67036"/>
     </linearGradient>
+
     <filter id="swaths" filterUnits="userSpaceOnUse" x="0" y="220" width="1024" height="292"
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".00390625 .147" period="4 0"
         numOctaves="3" seed="9" outputMode="height" result="rows"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".359375 .43" period="368 0"
-        numOctaves="4" persistence=".63" seed="{$seed}" outputMode="height" result="grain"/>
+        numOctaves="4" persistence=".63" seed="{$variation}" outputMode="height" result="grain"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0234375 .072" period="24 0"
-        numOctaves="4" seed="{$seed + 11}" outputMode="height" result="soil"/>
+        numOctaves="4" seed="{$variation + 11}" outputMode="height" result="soil"/>
+
       <xvg:feMath in="rows" in2="soil" operator="lerp" valueC=".31" result="base"/>
       <xvg:feMath in="base" in2="grain" operator="lerp" valueC=".47" result="field"/>
+
       <xvg:feGradientMap in="field" result="speckle">
         <stop offset=".19" stop-color="#240f0a"/>
         <stop offset=".43" stop-color="#5b5143"/>
         <stop offset=".56" stop-color="#a59780"/>
         <stop offset=".77" stop-color="#fff4bf"/>
       </xvg:feGradientMap>
+
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
       <xvg:feMath in="uv" operator="vecY" result="v"/>
       <xvg:feMath in="v" operator="smoothstep" valueB=".999" valueC=".94" result="fade"/>
       <feBlend in="speckle" in2="SourceGraphic" mode="overlay" xvg:amount=".35" xvg:amountMask="fade"
         result="mottled"/>
+
       <!-- The field extends five units past the ridge so the feather samples straw on both sides. -->
+
       <feOffset in="SourceAlpha" dy="5" result="ridge"/>
       <feGaussianBlur in="ridge" stdDeviation="1.6" edgeMode="duplicate" result="horizon"/>
       <feComposite in="mottled" in2="horizon" operator="in"/>
@@ -188,7 +232,8 @@ variation     Seed for straw, grass and distant bales (24)
       <xvg:feMath in="uv" operator="vecY" result="v"/>
       <xvg:feMath in="v" operator="smoothstep" valueB="0" valueC=".5" result="near"/>
       <xvg:feMath in="v" operator="smoothstep" valueB=".4" valueC=".95" result="fallen"/>
-      <xvg:feScatter seed="{$seed}" cellSize="4" period="256 0" density="1.65" jitter="1" sizeJitter=".41"
+
+      <xvg:feScatter seed="{$variation}" cellSize="4" period="256 0" density="1.65" jitter="1" sizeJitter=".41"
         aspectJitter=".36" flipX=".44" result="blades">
         <xvg:particle in="SourceGraphic" rect="0 256 12 16" weight="4"/>
         <xvg:particle in="SourceGraphic" rect="12 256 12 16" weight="3"/>
@@ -196,15 +241,19 @@ variation     Seed for straw, grass and distant bales (24)
         <xvg:param target="size" in="near" min="3" max="12"/>
         <xvg:param target="rotationJitter" in="fallen" min="12" max="135"/>
       </xvg:feScatter>
+
       <xvg:feMath in="v" operator="smoothstep" valueB="0" valueC=".15" result="reach"/>
       <xvg:feMath in="v" operator="smoothstep" valueB=".995" valueC=".77" result="pole"/>
       <xvg:feMath in="reach" in2="pole" operator="multiply" result="cover"/>
+
       <xvg:feGradientMap in="cover" result="fade">
         <stop offset="0" stop-color="white" stop-opacity="0"/>
-        <stop offset="1" stop-color="white" stop-opacity="{$grass * 0.74}"/>
+        <stop offset="1" stop-color="white" stop-opacity="{$stubble * 0.74}"/>
       </xvg:feGradientMap>
+
       <feComposite in="blades" in2="fade" operator="in"/>
     </filter>
+
     <g id="cut_stems" transform="translate(0 256)">
       <path d="M0 4L5 14L3 1L7 13L10 3L8 15H4ZM13 1L18 12L19 4L21 15H17Z" fill="#5a3519"/>
       <path d="M0 3L5 14L3 2L7 15H5ZM8 14L10 2L9 13ZM13 0L18 15H17ZM22 14L23 5L21 14Z
@@ -221,44 +270,56 @@ variation     Seed for straw, grass and distant bales (24)
       <stop offset=".84" stop-color="#342315"/>
       <stop offset="1" stop-color="#1a1516"/>
     </linearGradient>
+
     <linearGradient id="sunlit" x2=".14" y2="1">
       <stop offset="0" stop-color="#ffe196"/>
       <stop offset=".42" stop-color="#e8a545"/>
       <stop offset=".74" stop-color="#aa6524"/>
       <stop offset="1" stop-color="#482917"/>
     </linearGradient>
+
     <radialGradient id="end" cx=".38" cy=".45" r=".62">
       <stop offset="0" stop-color="#e5a342"/>
       <stop offset=".42" stop-color="#ffce66"/>
       <stop offset=".8" stop-color="#efb348"/>
       <stop offset="1" stop-color="#b4722d"/>
     </radialGradient>
+
     <radialGradient id="foot">
       <stop offset=".47" stop-color="#26191a" stop-opacity=".94"/>
       <stop offset="1" stop-color="#4d2915" stop-opacity="0"/>
     </radialGradient>
+
     <filter id="fibres" filterUnits="userSpaceOnUse" x="0" y="214" width="1024" height="140"
       color-interpolation-filters="sRGB">
-      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".48 .31" numOctaves="3" seed="{$seed}"
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".48 .31" numOctaves="3" seed="{$variation}"
         outputMode="height" result="straw"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".42 .6" numOctaves="2" seed="8"
         outputMode="height" result="ends"/>
+
       <xvg:feMath in="straw" in2="ends" operator="pack" outputMode="vector" result="field"/>
       <xvg:feMath in="field" operator="subtract" valueB=".5" outputMode="vector" result="shift"/>
       <feDisplacementMap in="SourceGraphic" xvg:vectorMap="shift" scale="1.75" result="ragged"/>
+
       <xvg:feGradientMap in="straw" result="tones">
         <stop offset=".2" stop-color="#1d1007"/>
         <stop offset=".47" stop-color="#77634b"/>
         <stop offset=".62" stop-color="#c8aa7b"/>
         <stop offset=".81" stop-color="#fffaca"/>
       </xvg:feGradientMap>
+
       <feBlend in="tones" in2="ragged" mode="overlay" xvg:amount=".39" result="wrapped"/>
+
       <feComposite in="wrapped" in2="ragged" operator="in"/>
     </filter>
+
     <filter id="penumbra" filterUnits="userSpaceOnUse" x="0" y="220" width="1024" height="200">
       <feGaussianBlur stdDeviation=".78" edgeMode="wrap"/>
     </filter>
+
     <path id="roll" d="M-14 -40H14C32 -40 33 -2 14 -1L-14 0Z"/>
+
     <g id="coils" fill="none">
       <xvg:query><![CDATA[
         for $k in 0 to 1
@@ -272,6 +333,7 @@ variation     Seed for straw, grass and distant bales (24)
         return <path d="{string-join($filaments, '')}" stroke-width=".61" opacity=".72"
           stroke="{if ($k = 0) then '#fff2a4' else '#b06d25'}"/>
       ]]></xvg:query>
+
       <path d="M-14 -20C-16 -23 -18 -18 -14 -17C-9 -16 -9 -25 -14 -25C-20 -25 -20 -12 -14 -12
         C-6 -12 -6 -30 -14 -30C-24 -30 -24 -8 -14 -8C-3 -8 -3 -34 -14 -34
         C-27 -34 -27 -4 -14 -4C0 -4 0 -38 -14 -38C-31 -38 -32 -3 -15 -1"
@@ -282,6 +344,7 @@ variation     Seed for straw, grass and distant bales (24)
       <path d="M-16 -39L-22 -41M-24 -31L-29 -32M-23 -5L-27 -6M-26 -13L-29 -16M-10 -37L-8 -41
         M-16 0L-22 1M-6 -3L-9 -1M-26 -23L-29 -20" stroke="#edbb5b" stroke-width=".57"/>
     </g>
+
     <g id="binding" fill="none">
       <path d="M-10 -40C5 -39 8 -4 -8 -1M-2 -40C14 -39 17 -4 0 -1M7 -40C24 -38 25 -3 9 -1"
         stroke="#f2ca83" stroke-width=".45" opacity=".24"/>
@@ -351,35 +414,41 @@ variation     Seed for straw, grass and distant bales (24)
 
   <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
     <rect width="1024" height="260" fill="url(#sky)"/>
+
     <use href="#boundary"/>
+
     <g filter="url(#swaths)">
       <path d="{local:land(-5)}" fill="url(#gold)"/>
     </g>
-    <g filter="url(#stubble)" xvg:if="$grass > 0">
+
+    <g filter="url(#stubble)" xvg:if="$stubble > 0">
       <use href="#cut_stems"/>
     </g>
+
     <g filter="url(#penumbra)">
-      <xvg:query expr="local:row(true(), $seed, 1, 64, 4, 1)"/>
-      <xvg:query expr="local:row(true(), $seed, 1, 64, 4, 23)"/>
-      <xvg:query expr="local:row(true(), $seed, 1, 64, 4, 45)"/>
-      <xvg:query expr="local:row(true(), $seed, 2, 43, 6.5, 1)"/>
-      <xvg:query expr="local:row(true(), $seed, 2, 43, 6.5, 23)"/>
-      <xvg:query expr="local:row(true(), $seed, 3, 30, 9, 1)"/>
-      <xvg:query expr="local:row(true(), $seed, 3, 30, 9, 23)"/>
+      <xvg:query expr="local:row(true(), $variation, 1, 64, 4, 1)"/>
+      <xvg:query expr="local:row(true(), $variation, 1, 64, 4, 23)"/>
+      <xvg:query expr="local:row(true(), $variation, 1, 64, 4, 45)"/>
+      <xvg:query expr="local:row(true(), $variation, 2, 43, 6.5, 1)"/>
+      <xvg:query expr="local:row(true(), $variation, 2, 43, 6.5, 23)"/>
+      <xvg:query expr="local:row(true(), $variation, 3, 30, 9, 1)"/>
+      <xvg:query expr="local:row(true(), $variation, 3, 30, 9, 23)"/>
       <xvg:query expr="local:near(true())"/>
     </g>
+
     <g filter="url(#fibres)">
-      <xvg:query expr="local:row(false(), $seed, 1, 64, 4, 1)"/>
-      <xvg:query expr="local:row(false(), $seed, 1, 64, 4, 23)"/>
-      <xvg:query expr="local:row(false(), $seed, 1, 64, 4, 45)"/>
-      <xvg:query expr="local:row(false(), $seed, 2, 43, 6.5, 1)"/>
-      <xvg:query expr="local:row(false(), $seed, 2, 43, 6.5, 23)"/>
-      <xvg:query expr="local:row(false(), $seed, 3, 30, 9, 1)"/>
-      <xvg:query expr="local:row(false(), $seed, 3, 30, 9, 23)"/>
+      <xvg:query expr="local:row(false(), $variation, 1, 64, 4, 1)"/>
+      <xvg:query expr="local:row(false(), $variation, 1, 64, 4, 23)"/>
+      <xvg:query expr="local:row(false(), $variation, 1, 64, 4, 45)"/>
+      <xvg:query expr="local:row(false(), $variation, 2, 43, 6.5, 1)"/>
+      <xvg:query expr="local:row(false(), $variation, 2, 43, 6.5, 23)"/>
+      <xvg:query expr="local:row(false(), $variation, 3, 30, 9, 1)"/>
+      <xvg:query expr="local:row(false(), $variation, 3, 30, 9, 23)"/>
       <xvg:query expr="local:near(false())"/>
     </g>
-    <ellipse cx="236" cy="218" rx="163" ry="148" fill="url(#sun)" opacity="param(sunGlow) 1"/>
+
+    <ellipse cx="236" cy="218" rx="163" ry="148" fill="url(#sun)" opacity="param(sunGlow)"/>
     <ellipse xvg:if="$hdr" cx="236" cy="218" rx="14" ry="12" fill="url(#sun_core)"
-      opacity="param(sunGlow) 1" filter="url(#sun_hdr)"/>
+      opacity="param(sunGlow)" filter="url(#sun_hdr)"/>
   </g>
 </svg>

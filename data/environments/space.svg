@@ -8,23 +8,42 @@
   <desc>
 Orbital view for LightingFX environment reflections.
 The sun faces x = 405 and the ocean planet x = 577.  A tilted galactic plane crosses the rear meridian.
-
-Supported parameters:
-
-hdr           Emit linear HDR light (1), or render in SDR (0)
-tint          Overall colour cast (#ffffff)
-brightness    Exposure multiplier (1)
-saturation    Saturation multiplier (1)
-nebula        Intensity of the gas and dust, 0..1 (1)
-stars         Star field opacity, 0..1 (1)
-sunGlow       Opacity of the sun and flare, 0..1 (1)
-planet        Set to 0 to hide the planet and its moon (1)
-variation     Seed for the nebula and stars (53)
   </desc>
 
-  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
-  <xvg:let name="seed" expr="round(xvg:num('variation', 53))"/>
-  <xvg:let name="gas" expr="xvg:clamp(xvg:num('nebula', 1), 0, 1)"/>
+  <xvg:params>
+    <!-- Optional grading inputs keep the grade filter off until an override is supplied. -->
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
+
+    <xvg:group label="Colour grading">
+      <xvg:param name="tint" type="colour" alpha="false" label="Tint"
+        desc="Overall colour cast. The neutral value is #ffffff."/>
+      <xvg:param name="brightness" type="number" min="0" max="5" step="0.01" label="Brightness"
+        desc="Exposure multiplier. The neutral value is 1."/>
+      <xvg:param name="saturation" type="number" min="0" max="2" step="0.01" label="Saturation"
+        desc="Saturation multiplier. The neutral value is 1."/>
+    </xvg:group>
+
+    <xvg:group label="Sky and sunlight">
+      <xvg:param name="sunGlow" type="number" default="1" min="0" step="0.01" max="1" label="Sun glow"
+        desc="Opacity of the sun and flare, 0..1."/>
+    </xvg:group>
+
+    <xvg:group label="Scene">
+      <xvg:param name="stars" type="number" default="1" min="0" step="0.01" max="1" label="Star opacity"
+        desc="Star field opacity, 0..1."/>
+      <xvg:param name="variation" type="int" default="53" step="1" label="Variation seed"
+        desc="Seed for the nebula and stars."/>
+      <xvg:param name="nebula" type="number" default="1" min="0" max="1" step="0.01" clamp="true"
+        label="Nebula intensity"
+        desc="Intensity of the gas and dust, 0..1."/>
+      <xvg:param name="planet" type="bool" default="1" label="Show planet"
+        desc="Show the planet and its moon."/>
+    </xvg:group>
+  </xvg:params>
+
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <defs>
@@ -71,15 +90,15 @@ variation     Seed for the nebula and stars (53)
 
       <!-- Distort the gas twice, first at the scale of the great rifts, then in fine filaments. -->
 
-      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0078125 .012" period="8 0" seed="{$seed}"
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0078125 .012" period="8 0" seed="{$variation}"
         persistence=".54" numOctaves="6" outputMode="height" result="swell"/>
-      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0146484375 .022" period="15 0" seed="{$seed + 1}"
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0146484375 .022" period="15 0" seed="{$variation + 1}"
         persistence=".63" numOctaves="6" outputMode="height" result="curl"/>
       <xvg:feMath in="swell" in2="curl" operator="pack" outputMode="vector" result="flow"/>
       <xvg:feMath in="flow" operator="subtract" valueB=".5" outputMode="vector" result="drift"/>
       <xvg:feMath in="drift" operator="multiply" valueB=".044 .072" outputMode="vector" result="warp"/>
       <xvg:feMath in="uv" in2="warp" operator="add" outputMode="vector" result="map"/>
-      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0234375 .038" period="24 0" seed="{$seed + 2}"
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0234375 .038" period="24 0" seed="{$variation + 2}"
         persistence=".61" numOctaves="6" outputMode="height" result="grain"/>
       <xvg:feLookup in="grain" coordinates="map" edgeMode="repeat" result="thread"/>
       <xvg:feLookup in="curl" coordinates="map" edgeMode="repeat" result="knots"/>
@@ -124,7 +143,7 @@ variation     Seed for the nebula and stars (53)
 
       <feFlood flood-color="#020511" result="void"/>
 
-      <feComposite in="diffuse" in2="void" xvg:operator="copy" xvg:amountMask="falloff" xvg:amount="{$gas}"/>
+      <feComposite in="diffuse" in2="void" xvg:operator="copy" xvg:amountMask="falloff" xvg:amount="{$nebula}"/>
     </filter>
 
     <!-- Uniform solid angle gives fewer stars per map pixel near the poles.  The particles are
@@ -137,7 +156,7 @@ variation     Seed for the nebula and stars (53)
       <xvg:feMath in="v" operator="multiply" valueB="3.14159265" result="polar"/>
       <xvg:feMath in="polar" operator="sin" result="area"/>
       <xvg:feMath in="area" operator="smoothstep" valueB=".045" valueC=".22" result="fade"/>
-      <xvg:feScatter seed="{$seed + 7}" cellSize="16" period="64 0" layers="2" layerScale=".5"
+      <xvg:feScatter seed="{$variation + 7}" cellSize="16" period="64 0" layers="2" layerScale=".5"
         layerOpacity=".6" size="1.35" sizeJitter=".68" jitter="1">
         <xvg:particle in="SourceGraphic" rect="0 0 8 8" weight="5"/>
         <xvg:particle in="SourceGraphic" rect="8 0 8 8" weight="3"/>
@@ -271,6 +290,7 @@ variation     Seed for the nebula and stars (53)
       <stop offset=".62" stop-color="#1470ee" stop-opacity=".31"/>
       <stop offset="1" stop-color="#105dec" stop-opacity="0"/>
     </radialGradient>
+
     <radialGradient id="moonlight" cx=".84" cy=".65" r=".96">
       <stop offset=".31" stop-color="#040710"/>
       <stop offset=".65" stop-color="#13182c"/>
@@ -278,6 +298,7 @@ variation     Seed for the nebula and stars (53)
       <stop offset=".84" stop-color="#dfaa80"/>
       <stop offset="1" stop-color="#fff4cd"/>
     </radialGradient>
+
     <radialGradient id="corona">
       <stop offset="0" stop-color="#ffffff"/>
       <stop offset=".045" stop-color="#fffef2"/>
@@ -287,6 +308,7 @@ variation     Seed for the nebula and stars (53)
       <stop offset=".52" stop-color="#ff5728" stop-opacity=".13"/>
       <stop offset="1" stop-color="#fc2825" stop-opacity="0"/>
     </radialGradient>
+
     <radialGradient id="flare">
       <stop offset="0" stop-color="white"/>
       <stop offset=".14" stop-color="#fff7ce" stop-opacity=".88"/>
@@ -297,15 +319,15 @@ variation     Seed for the nebula and stars (53)
 
   <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
     <rect width="1024" height="512" filter="url(#galaxy)"/>
-    <g opacity="param(stars) 1">
+    <g opacity="param(stars)">
       <g filter="url(#pinpoints)">
         <circle cx="4" cy="4" r="3.7" fill="#edf7ff"/>
         <circle cx="12" cy="4" r="3.6" fill="#98caff"/>
         <circle cx="20" cy="4" r="3.9" fill="#ffd4a3"/>
       </g>
-      <xvg:query expr="local:lights($seed, 1)"/>
-      <xvg:query expr="local:lights($seed, 61)"/>
-      <xvg:query expr="local:lights($seed, 121)"/>
+      <xvg:query expr="local:lights($variation, 1)"/>
+      <xvg:query expr="local:lights($variation, 61)"/>
+      <xvg:query expr="local:lights($variation, 121)"/>
       <use href="#beacon" transform="translate(148 205) scale(.72)"/>
       <use href="#beacon" transform="translate(297 374) scale(1.24)"/>
       <use href="#beacon" transform="translate(366 151) scale(.65)"/>
@@ -314,14 +336,14 @@ variation     Seed for the nebula and stars (53)
       <use href="#beacon" transform="translate(823 218) scale(1.18)"/>
       <use href="#beacon" transform="translate(953 339) scale(.54)"/>
     </g>
-    <g xvg:if="xvg:num('planet', 1) != 0">
+    <g xvg:if="$planet">
       <circle cx="566" cy="253" r="91" fill="url(#atmosphere)"/>
       <g filter="{if ($hdr) then 'url(#limb_hdr)' else ()}">
         <rect x="509" y="188" width="136" height="136" filter="url(#world)"/>
       </g>
       <circle cx="490" cy="301" r="12" fill="url(#moonlight)"/>
     </g>
-    <g transform="translate(405 226)" opacity="param(sunGlow) 1">
+    <g transform="translate(405 226)" opacity="param(sunGlow)">
       <circle r="88" fill="url(#corona)"/>
       <ellipse rx="84" ry="1.8" fill="url(#flare)"/>
       <ellipse rx="3" ry="34" fill="url(#flare)" transform="rotate(-24)"/>

@@ -8,24 +8,43 @@
   <desc>
 A brightly lit stair landing for LightingFX environment reflections.
 The glazed bay faces x = 651.  The lower flight crosses the rear meridian.
-
-Supported parameters:
-
-hdr           Emit linear HDR light (1), or render in SDR (0)
-tint          Overall colour cast (#ffffff)
-brightness    Exposure multiplier (1)
-saturation    Saturation multiplier (1)
-daylight      Sun patches, reflected light and glare, 0..1 (1)
-frameColor    Enamel on the piers and window frames (#124455)
   </desc>
 
-  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
+  <xvg:params>
+    <!-- Optional grading inputs keep the grade filter off until an override is supplied. -->
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
+
+    <xvg:group label="Colour grading">
+      <xvg:param name="tint" type="colour" alpha="false" label="Tint"
+        desc="Overall colour cast. The neutral value is #ffffff."/>
+      <xvg:param name="brightness" type="number" min="0" max="2" step="0.01" label="Brightness"
+        desc="Exposure multiplier. The neutral value is 1."/>
+      <xvg:param name="saturation" type="number" min="0" max="2" step="0.01" label="Saturation"
+        desc="Saturation multiplier. The neutral value is 1."/>
+    </xvg:group>
+
+    <xvg:group label="Scene">
+      <xvg:param name="frameColour" type="colour" alpha="false" label="Frame colour"
+        desc="Enamel on the piers and window frames. Leave unset to keep the original colours."/>
+      <xvg:param name="daylight" type="number" default="1" min="0" max="1" step="0.01" clamp="true" label="Daylight"
+        desc="Sun patches, reflected light and glare, 0..1."/>
+    </xvg:group>
+  </xvg:params>
+
   <xvg:let name="returnRail" expr="-.37"/>
   <xvg:let name="returnEdge" expr="$returnRail + .06"/>
-  <xvg:let name="sun" expr="xvg:clamp(xvg:num('daylight', 1), 0, 1)"/>
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <xvg:prolog><![CDATA[
+    (: A shade of the frame enamel.  Negative amounts mix towards black and positive amounts
+       towards white.  The original colour is kept when frameColour is unset. :)
+    declare function local:enamel($original, $shade) {
+      (xvg:mix-colour($frameColour, if ($shade < 0) then '#000000' else '#ffffff', abs($shade)), $original)[1]
+    };
+
     (: Relative to a plane facing column c, h is the height above the eye divided by
        the distance to the plane.  Horizontal lines curve most rapidly near a corner. :)
     declare function local:row($c, $x, $h) {
@@ -182,8 +201,11 @@ frameColor    Enamel on the piers and window frames (#124455)
       xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
       color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
       <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+
       <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
+
       <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
+
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
     </filter>
 
@@ -191,7 +213,9 @@ frameColor    Enamel on the piers and window frames (#124455)
     <filter id="lights_hdr" x="0" y="0" width="100%" height="100%" xvg:precision="hdr">
       <xvg:feMath in="SourceGraphic" channel="G" operator="smoothstep" valueB=".88" valueC=".98"
         result="bright"/>
+
       <!-- Fade out above the floor so its sun patches remain diffuse. -->
+
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
       <xvg:feMath in="uv" operator="vecY" result="row"/>
       <xvg:feMath in="row" operator="smoothstep" valueB=".66" valueC=".5" result="upper"/>
@@ -205,30 +229,37 @@ frameColor    Enamel on the piers and window frames (#124455)
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".1328125" seed="36" period="136 68"
         numOctaves="4" persistence=".65" outputMode="height" result="grain"/>
+
       <xvg:feGradientMap in="grain" result="stone">
         <stop offset=".16" stop-color="#0a111d"/>
         <stop offset=".82" stop-color="#fff9ee"/>
       </xvg:feGradientMap>
+
       <feBlend in="stone" in2="SourceGraphic" mode="overlay" xvg:amount=".028" result="room"/>
+
       <feComponentTransfer in="room" result="bright">
         <feFuncR type="linear" slope="5" intercept="-4"/>
         <feFuncG type="linear" slope="5" intercept="-4"/>
         <feFuncB type="linear" slope="5" intercept="-4"/>
       </feComponentTransfer>
+
       <feGaussianBlur in="bright" stdDeviation="5" edgeMode="wrap" result="bloom"/>
-      <feBlend in="bloom" in2="room" mode="screen" xvg:amount="{.34 * $sun}"/>
+      <feBlend in="bloom" in2="room" mode="screen" xvg:amount="{.34 * $daylight}"/>
     </filter>
+
     <linearGradient id="ceiling" x2="0" y2="1">
       <stop offset="0" stop-color="#bcbab6"/>
       <stop offset=".48" stop-color="#d6d3ce"/>
       <stop offset=".78" stop-color="#c1bbb2"/>
       <stop offset="1" stop-color="#989189"/>
     </linearGradient>
+
     <linearGradient id="soffit" x2="0" y2="1">
       <stop offset="0" stop-color="#646363"/>
       <stop offset=".58" stop-color="#494a4b"/>
       <stop offset="1" stop-color="#282f32"/>
     </linearGradient>
+
     <linearGradient id="plaster" x2="0" y2="1">
       <stop offset="0" stop-color="#7e8084"/>
       <stop offset=".16" stop-color="#bbbdc2"/>
@@ -236,42 +267,49 @@ frameColor    Enamel on the piers and window frames (#124455)
       <stop offset=".84" stop-color="#c7c8ce"/>
       <stop offset="1" stop-color="#999da6"/>
     </linearGradient>
+
     <linearGradient id="alcove">
       <stop offset="0" stop-color="#999698"/>
       <stop offset=".37" stop-color="#c9c2bb"/>
       <stop offset=".64" stop-color="#d7cabc"/>
       <stop offset="1" stop-color="#938e88"/>
     </linearGradient>
+
     <linearGradient id="door_glass" x2="0" y2="1">
       <stop offset="0" stop-color="#444946"/>
       <stop offset=".44" stop-color="#838d8c"/>
       <stop offset=".78" stop-color="#586363"/>
       <stop offset="1" stop-color="#303638"/>
     </linearGradient>
+
     <linearGradient id="lower_floor" gradientUnits="userSpaceOnUse" x1="0" y1="307" x2="0" y2="360">
       <stop offset="0" stop-color="#565553"/>
       <stop offset="1" stop-color="#696765"/>
     </linearGradient>
+
     <linearGradient id="fascia" x2="0" y2="1">
       <stop offset="0" stop-color="#516675"/>
       <stop offset=".27" stop-color="#7d90a2"/>
       <stop offset=".92" stop-color="#5c7287"/>
       <stop offset="1" stop-color="#384d5a"/>
     </linearGradient>
+
     <linearGradient id="pier">
-      <stop offset="0" stop-color="#062531"/>
-      <stop offset=".14" stop-color="param(frameColor) #165267"/>
-      <stop offset=".43" stop-color="#386374"/>
-      <stop offset=".72" stop-color="param(frameColor) #173f51"/>
-      <stop offset=".97" stop-color="#092935"/>
-      <stop offset="1" stop-color="#789ba4"/>
+      <stop offset="0" stop-color="{local:enamel('#062531', -.31)}"/>
+      <stop offset=".14" stop-color="{local:enamel('#165267', .08)}"/>
+      <stop offset=".43" stop-color="{local:enamel('#386374', .18)}"/>
+      <stop offset=".72" stop-color="{local:enamel('#173f51', -.04)}"/>
+      <stop offset=".97" stop-color="{local:enamel('#092935', -.27)}"/>
+      <stop offset="1" stop-color="{local:enamel('#789ba4', .48)}"/>
     </linearGradient>
+
     <linearGradient id="tread">
       <stop offset="0" stop-color="#838586"/>
       <stop offset=".24" stop-color="#c9c9c7"/>
       <stop offset=".68" stop-color="#d2cfca"/>
       <stop offset="1" stop-color="#bbb8b2"/>
     </linearGradient>
+
     <linearGradient id="riser" x2="0" y2="1">
       <stop offset="0" stop-color="#bbb9b4"/>
       <stop offset=".45" stop-color="#9c9a98"/>
@@ -353,12 +391,14 @@ frameColor    Enamel on the piers and window frames (#124455)
       <xvg:feMath in="pair" operator="subtract" valueB=".5" outputMode="vector" result="roughness"/>
       <feDisplacementMap in="SourceGraphic" xvg:vectorMap="roughness" scale="15" result="canopy"/>
       <xvg:feMath in="fine" in2="coarse" operator="lerp" valueC=".45" result="leaves"/>
+
       <xvg:feGradientMap in="leaves" result="colours">
         <stop offset=".31" stop-color="#142e35"/>
         <stop offset=".47" stop-color="#465a32"/>
         <stop offset=".55" stop-color="#748344"/>
         <stop offset=".69" stop-color="#cbd06e"/>
       </xvg:feGradientMap>
+
       <feComposite in="colours" in2="canopy" operator="atop" xvg:amount=".84"/>
     </filter>
     <g id="tree">
@@ -432,23 +472,24 @@ frameColor    Enamel on the piers and window frames (#124455)
         M422 86L489 97M421 190L489 195M421 280H489M421 357L490 358" fill="none"/>
     </g>
     <g id="frames">
-      <use href="#window_grid" stroke="#0a1e28" stroke-width="8"/>
-      <use href="#window_grid" stroke="param(frameColor) #124455" stroke-width="4.8"/>
-      <use href="#window_grid" stroke="#c9dfed" stroke-width="1.3" transform="translate(0 3)"/>
+      <use href="#window_grid" stroke="{local:enamel('#0a1e28', -.38)}" stroke-width="8"/>
+      <use href="#window_grid" stroke="param(frameColour) #124455" stroke-width="4.8"/>
+      <use href="#window_grid" stroke="{local:enamel('#c9dfed', .83)}" stroke-width="1.3"
+        transform="translate(0 3)"/>
       <xvg:query><![CDATA[
         for $x in (490, 567, 650, 739, 830)
         let $a := local:row(651, $x, 3.23)
         let $b := local:row(651, $x, -1.34)
         return <g>
-          <path d="M{$x} {$a}V{$b}" stroke="#0b202c" stroke-width="11"/>
+          <path d="M{$x} {$a}V{$b}" stroke="{local:enamel('#0b202c', -.36)}" stroke-width="11"/>
           <rect x="{$x - 2.8}" y="{$a}" width="7.3" height="{$b - $a}" fill="url(#pier)"/>
-          <path d="M{$x + 4} {$a}V{$b}" stroke="#a5c7db" stroke-width="1.2"/>
-          <path d="M{$x - 3} {$a + 3}v85m0 55v46" stroke="#91b5c8" stroke-width=".75"/>
+          <path d="M{$x + 4} {$a}V{$b}" stroke="{local:enamel('#a5c7db', .7)}" stroke-width="1.2"/>
+          <path d="M{$x - 3} {$a + 3}v85m0 55v46" stroke="{local:enamel('#91b5c8', .61)}" stroke-width=".75"/>
         </g>
       ]]></xvg:query>
       <path d="M425 193L481 197L477 274L426 273Z" fill="#c8e3f5" fill-opacity=".2"
-        stroke="#102f3b" stroke-width="5"/>
-      <path d="M428 195L479 199L475 272H428Z" stroke="#c1dbe4" fill="none" stroke-width="1.2"/>
+        stroke="{local:enamel('#102f3b', -.2)}" stroke-width="5"/>
+      <path d="M428 195L479 199L475 272H428Z" stroke="{local:enamel('#c1dbe4', .8)}" fill="none" stroke-width="1.2"/>
       <path d="M469 224L475 225V237" fill="none" stroke="#28333b" stroke-width="3"/>
     </g>
 
@@ -681,7 +722,7 @@ frameColor    Enamel on the piers and window frames (#124455)
         <xvg:query expr="local:ceil_lamp(5, 9)"/>
 
         <!-- Daylight crosses the landing in broad arcs interrupted by the mullions. -->
-        <g opacity="{$sun}" filter="url(#soft_light)">
+        <g opacity="{$daylight}" filter="url(#soft_light)">
           <path d="M-2 412Q80 456 287 445L321 432L309 442Q377 459 506 445
             C555 511 777 493 840 489Q928 475 968 428Q996 418 1026 412V513H-2Z" fill="url(#sunlit)"/>
           <path d="M358 427L415 364L479 362L489 424Q424 435 358 427Z" fill="#f9f5ec"/>
@@ -725,7 +766,7 @@ frameColor    Enamel on the piers and window frames (#124455)
         <circle cx="208" cy="225" r="1.3" fill="#645341"/>
         <path d="M815 90Q885 72 958 80V360Q939 345 907 354L833 345L815 335Z" fill="url(#plaster)"/>
         <path d="M833 336Q885 354 957 345V356Q885 365 833 346Z" fill="#8d9298"/>
-        <path d="M836 126L858 300L836 254Z" fill="#fff" opacity="{.8 * $sun}"/>
+        <path d="M836 126L858 300L836 254Z" fill="#fff" opacity="{.8 * $daylight}"/>
         <rect x="917" y="217" width="6" height="9" fill="#c0bdba"/>
         <path d="M918 225V217H924" stroke="#f0f0ea" fill="none"/>
         <circle cx="919" cy="154" r="7.5" fill="#a1a5ae"/>
@@ -741,7 +782,7 @@ frameColor    Enamel on the piers and window frames (#124455)
         <path d="M441 72C456 26 485 16 650 14C830 14 875 22 896 76L{local:arc(907, 896, 826, 1.97)}
           L830 345L422 349Z" fill="url(#soffit)"/>
         <path d="{local:band(907, 826, 962, 2.03, 1.91)}" fill="#141c21"/>
-        <path d="M932 79L962 81V357L934 361Z" fill="param(frameColor) #124455"/>
+        <path d="M932 79L962 81V357L934 361Z" fill="param(frameColour) #124455"/>
         <path d="M932 79L962 81V357L934 361Z" fill="url(#pier)" opacity=".65"/>
         <path d="M935 81L957 82V218L935 247ZM935 275L959 290V323L935 307Z" fill="#bfdbe0" opacity=".17"/>
         <use href="#outlook"/>
@@ -749,12 +790,12 @@ frameColor    Enamel on the piers and window frames (#124455)
           <use href="#frames"/>
         </g>
         <path d="M352 91L390 85V355L352 348Z" fill="url(#fascia)"/>
-        <path d="M389 85L424 86V357L389 355Z" fill="param(frameColor) #124455"/>
+        <path d="M389 85L424 86V357L389 355Z" fill="param(frameColour) #124455"/>
         <path d="M389 85L424 86V357L389 355Z" fill="url(#pier)" opacity=".63"/>
         <path d="M391 91L418 96V187L391 173ZM395 272L421 285V307L395 305Z" fill="#c3e3ea" opacity=".14"/>
-        <path d="M386 86V352M421 88V356" stroke="#728586" opacity=".76"/>
+        <path d="M386 86V352M421 88V356" stroke="{local:enamel('#728586', .38)}" opacity=".76"/>
         <path d="M352 344L389 351V355L352 348Z" fill="#888e90"/>
-        <g opacity="{$sun}">
+        <g opacity="{$daylight}">
           <ellipse cx="480" cy="97" rx="80" ry="66" fill="url(#glare)"/>
           <path d="M444 92L479 95L461 68L481 95L501 68L483 96L519 103L482 98L497 119L480 99L465 123L478 98Z"
             fill="#fff" opacity=".8"/>
@@ -762,7 +803,7 @@ frameColor    Enamel on the piers and window frames (#124455)
 
         <use href="#stairs"/>
         <use href="#stairs" x="1024"/>
-        <g opacity="{$sun}" filter="url(#soft_light)">
+        <g opacity="{$daylight}" filter="url(#soft_light)">
           <path d="M570 400Q678 429 765 402Q674 440 570 400Z" fill="#fff9ec" opacity=".43"/>
         </g>
         <xvg:query><![CDATA[
@@ -770,7 +811,7 @@ frameColor    Enamel on the piers and window frames (#124455)
           return <ellipse cx="{$x}" cy="{local:row(651, $x, -1.50)}" rx="16" ry="5" fill="url(#contact)"/>
         ]]></xvg:query>
         <use href="#balustrade"/>
-        <g fill="url(#glare)" opacity="{.85 * $sun}">
+        <g fill="url(#glare)" opacity="{.85 * $daylight}">
           <ellipse cx="73" cy="342" rx="12" ry="7"/>
           <ellipse cx="247" cy="330" rx="13" ry="6"/>
           <ellipse cx="491" cy="290" rx="11" ry="7"/>

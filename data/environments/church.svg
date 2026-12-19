@@ -8,28 +8,51 @@
   <desc>
 Roadside chapel for LightingFX environment reflections.
 The steeple faces x = 512.  The road runs towards x = 256 and 768, with a meadow across the rear seam.
-
-Supported parameters:
-
-hdr           Emit linear HDR light (1), or render in SDR (0)
-tint          Overall colour cast (#ffffff)
-brightness    Exposure multiplier (1)
-saturation    Saturation multiplier (1)
-skyTop        Clear sky at the zenith (#103769)
-skyMid        Mid-altitude sky colour (#225994)
-skyHorizon    Horizon haze (#c0e2f5)
-cloudOpacity  Opacity of the white cloud banks, 0..1 (1)
-sunGlow       Opacity of the sun and halo, 0..1 (1)
-sunColor      Colour of the sun and halo (warm white gradient)
-variation     Seed for the clouds (43)
-roadColor     Asphalt in direct sunlight (#918c88)
-paint         Opacity of the faded centre line, 0..1 (0.62)
   </desc>
 
-  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
-  <xvg:let name="seed" expr="round(xvg:num('variation', 43))"/>
-  <xvg:let name="clouds" expr="xvg:clamp(xvg:num('cloudOpacity', 1), 0, 1)"/>
-  <xvg:let name="stripe" expr="xvg:clamp(xvg:num('paint', 0.62), 0, 1)"/>
+  <xvg:params>
+    <!-- Optional grading inputs keep the grade filter off until an override is supplied. -->
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
+
+    <xvg:group label="Colour grading">
+      <xvg:param name="tint" type="colour" alpha="false" label="Tint"
+        desc="Overall colour cast. The neutral value is #ffffff."/>
+      <xvg:param name="brightness" type="number" min="0" max="2" step="0.01" label="Brightness"
+        desc="Exposure multiplier. The neutral value is 1."/>
+      <xvg:param name="saturation" type="number" min="0" max="2" step="0.01"  label="Saturation"
+        desc="Saturation multiplier. The neutral value is 1."/>
+    </xvg:group>
+
+    <xvg:group label="Sky and sunlight">
+      <xvg:param name="skyTop" type="colour" default="#103769" alpha="false" label="Zenith colour"
+        desc="Clear sky at the zenith."/>
+      <xvg:param name="skyMid" type="colour" default="#225994" alpha="false" label="Mid-sky colour"
+        desc="Mid-altitude sky colour."/>
+      <xvg:param name="skyHorizon" type="colour" default="#c0e2f5" alpha="false" label="Horizon colour"
+        desc="Horizon haze."/>
+      <xvg:param name="cloudOpacity" type="number" default="1" min="0" max="1" step="0.01" clamp="true"
+        label="Cloud opacity"
+        desc="Opacity of the white cloud banks, 0..1."/>
+      <xvg:param name="sunGlow" type="number" default="1" min="0" step="0.01" max="1" label="Sun glow"
+        desc="Opacity of the sun and halo, 0..1."/>
+      <xvg:param name="sunColor" type="colour" alpha="false" label="Sun colour"
+        desc="Colour of the sun and halo. Leave unset to keep the original colours."/>
+    </xvg:group>
+
+    <xvg:group label="Scene">
+      <xvg:param name="roadColor" type="colour" default="#918c88" alpha="false" label="Road colour"
+        desc="Asphalt in direct sunlight."/>
+      <xvg:param name="variation" type="int" default="43" step="1" label="Variation seed"
+        desc="Seed for the clouds."/>
+      <xvg:param name="paint" type="number" default="0.62" min="0" max="1" step="0.01" clamp="true"
+        label="Road marking opacity"
+        desc="Opacity of the faded centre line, 0..1."/>
+    </xvg:group>
+  </xvg:params>
+
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <defs>
@@ -43,19 +66,17 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
     </filter>
 
     <linearGradient id="sky" x2="0" y2="1" color-interpolation="oklab">
-      <stop offset="0" stop-color="param(skyTop) #103769"/>
-      <stop offset=".41" stop-color="param(skyMid) #225994"/>
+      <stop offset="0" stop-color="param(skyTop)"/>
+      <stop offset=".41" stop-color="param(skyMid)"/>
       <stop offset=".77" stop-color="#4389cb"/>
       <stop offset=".92" stop-color="#73b1e6"/>
-      <stop offset="1" stop-color="param(skyHorizon) #c0e2f5"/>
+      <stop offset="1" stop-color="param(skyHorizon)"/>
     </linearGradient>
 
-    <radialGradient id="glare">
+    <radialGradient id="glare" easing="inOut">
       <stop offset="0" stop-color="param(sunColor) #fffffb"/>
       <stop offset=".028" stop-color="param(sunColor) #fffde2"/>
-      <stop offset=".073" stop-color="param(sunColor) #fff7ce" stop-opacity=".67"/>
-      <stop offset=".17" stop-color="param(sunColor) #fffbea" stop-opacity=".35"/>
-      <stop offset=".46" stop-color="param(sunColor) #fffbdf" stop-opacity=".14"/>
+      <stop offset=".073" stop-color="param(sunColor) #fff7ce" stop-opacity=".47"/>
       <stop offset="1" stop-color="param(sunColor) #fffbeb" stop-opacity="0"/>
     </radialGradient>
 
@@ -65,6 +86,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
       <stop offset=".54" stop-color="param(sunColor) #fff7ce" stop-opacity=".15"/>
       <stop offset="1" stop-color="param(sunColor) #fff7ce" stop-opacity="0"/>
     </radialGradient>
+
     <filter id="sun_hdr" xvg:precision="hdr">
       <xvg:feMath in="SourceGraphic" operator="multiply" valueB="18" outputMode="image"/>
     </filter>
@@ -86,13 +108,13 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
       <xvg:feMath in="radius" in2="north" operator="multiply" result="cy"/>
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0107421875 .03409091" period="11 9"
-        numOctaves="7" persistence=".61" seed="{$seed}" normalise="true" outputMode="height" result="billows"/>
+        numOctaves="7" persistence=".61" seed="{$variation}" normalise="true" outputMode="height" result="billows"/>
 
       <xvg:feLookup in="billows" xMap="cx" yMap="cy" scaleX=".41" scaleY=".32"
         offsetX=".12" offsetY=".32" edgeMode="repeat" result="cloud"/>
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0205078125 .056" period="21 0"
-        numOctaves="5" persistence=".61" seed="{$seed + 1}" normalise="true" outputMode="height" result="wind"/>
+        numOctaves="5" persistence=".61" seed="{$variation + 1}" normalise="true" outputMode="height" result="wind"/>
 
       <xvg:feMath in="cloud" in2="wind" operator="lerp" valueC=".48" result="texture"/>
 
@@ -105,7 +127,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
       <xvg:feMath in="cover" in2="ceiling" operator="multiply" result="amount"/>
       <xvg:feGradientMap in="amount" result="opacity">
         <stop offset="0" stop-color="white" stop-opacity="0"/>
-        <stop offset="1" stop-color="white" stop-opacity="{$clouds}"/>
+        <stop offset="1" stop-color="white" stop-opacity="{$cloudOpacity}"/>
       </xvg:feGradientMap>
 
       <!-- Sample towards the sun to separate the bright tops from the shaded undersides. -->
@@ -142,7 +164,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
     <linearGradient id="asphalt" x2="0" y2="1">
       <stop offset="0" stop-color="#bdb5aa"/>
       <stop offset=".19" stop-color="#ada69c"/>
-      <stop offset=".49" stop-color="param(roadColor) #918c88"/>
+      <stop offset=".49" stop-color="param(roadColor)"/>
       <stop offset="1" stop-color="#69686b"/>
     </linearGradient>
 
@@ -209,7 +231,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
       <path d="{local:band(512, 0.289, 0.26)}" fill="#c2b9ad"/>
       <path d="{local:band(512, 0.295, 0.289)}" fill="#7c736c"/>
       <path d="{local:band(512, 0.57, 0.49)}" fill="#4e4751" opacity=".09"/>
-      <path d="{local:band(512, 1.48, 1.36)}" fill="#ffdb78" opacity="{$stripe}"/>
+      <path d="{local:band(512, 1.48, 1.36)}" fill="#ffdb78" opacity="{$paint}"/>
       <path d="M468 288L478 274H548L558 288Z" fill="#c5baa9"/>
       <path d="M480 283H546M477 287H550" stroke="#887c73" stroke-width=".5"/>
     </g>
@@ -569,7 +591,7 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
 
   <g filter="{if ($graded) then 'url(#scene_grade)' else ()}">
     <rect width="1024" height="257" fill="url(#sky)"/>
-    <g xvg:if="$clouds > 0" filter="url(#cumulus)">
+    <g xvg:if="$cloudOpacity > 0" filter="url(#cumulus)">
       <path d="M0 147Q29 128 47 149Q83 134 99 168Q135 157 167 190Q100 204 0 187Z
         M1024 147Q1003 160 977 142Q960 120 937 151Q885 136 871 173Q941 198 1024 187Z"/>
       <path d="M66 99Q101 96 119 69Q156 39 192 87Q226 79 248 111Q132 123 66 99Z
@@ -582,9 +604,9 @@ paint         Opacity of the faded centre line, 0..1 (0.62)
         M770 94Q817 80 844 47Q857 33 882 68Q913 61 959 82Q897 99 770 94Z"/>
     </g>
 
-    <ellipse cx="290" cy="136" rx="165" ry="135" fill="url(#glare)" opacity="param(sunGlow) 1"/>
+    <ellipse cx="290" cy="136" rx="165" ry="135" fill="url(#glare)" opacity="param(sunGlow)"/>
     <ellipse xvg:if="$hdr" cx="290" cy="136" rx="12" ry="10" fill="url(#sun_core)"
-      opacity="param(sunGlow) 1" filter="url(#sun_hdr)"/>
+      opacity="param(sunGlow)" filter="url(#sun_hdr)"/>
 
     <g filter="url(#aggregate)">
       <use href="#street"/>

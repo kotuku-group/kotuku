@@ -5,24 +5,40 @@
   width="1024" height="512" viewBox="0 0 1024 512">
 
   <title>City at Night</title>
-  <desc>
-Night harbour for LightingFX environment reflections.
+  <desc>Night harbour for LightingFX environment reflections.</desc>
 
-Supported parameters:
+  <xvg:params>
+    <!-- Optional grading inputs keep the grade filter off until an override is supplied. -->
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
 
-hdr           Emit linear HDR light (1), or render in SDR (0)
-tint          Overall colour cast (#ffffff)
-brightness    Exposure multiplier (1)
-saturation    Saturation multiplier (1)
-skyTop        Zenith colour (#060e19)
-skyHorizon    Sky glow above the harbour (#15547b)
-roughness     Distortion of reflected light, 0..1 (0.6)
-variation     Seed for the lit windows, waterfront lights and ripples (37)
-  </desc>
+    <xvg:group label="Colour grading">
+      <xvg:param name="tint" type="colour" alpha="false" label="Tint"
+        desc="Overall colour cast. The neutral value is #ffffff."/>
+      <xvg:param name="brightness" type="number" min="0" max="2" step="0.01" label="Brightness"
+        desc="Exposure multiplier. The neutral value is 1."/>
+      <xvg:param name="saturation" type="number" min="0" max="2" step="0.01" label="Saturation"
+        desc="Saturation multiplier. The neutral value is 1."/>
+    </xvg:group>
 
-  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
-  <xvg:let name="seed" expr="round(xvg:num('variation', 37))"/>
-  <xvg:let name="chop" expr="xvg:clamp(xvg:num('roughness', 0.6), 0, 1)"/>
+    <xvg:group label="Sky and sunlight">
+      <xvg:param name="skyTop" type="colour" default="#060e19" alpha="false" label="Zenith colour"
+        desc="Zenith colour."/>
+      <xvg:param name="skyHorizon" type="colour" default="#15547b" alpha="false" label="Horizon colour"
+        desc="Sky glow above the harbour."/>
+    </xvg:group>
+
+    <xvg:group label="Scene">
+      <xvg:param name="variation" type="int" default="37" step="1" label="Variation seed"
+        desc="Seed for the lit windows, waterfront lights and ripples."/>
+      <xvg:param name="roughness" type="number" default="0.6" min="0" max="1" step="0.01" clamp="true"
+        label="Reflection roughness"
+        desc="Distortion of reflected light, 0..1."/>
+    </xvg:group>
+  </xvg:params>
+
   <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <defs>
@@ -40,6 +56,7 @@ variation     Seed for the lit windows, waterfront lights and ripples (37)
     </filter>
 
     <!-- Lift the brightest channels of the windows, beacons and quay lights after bloom. -->
+
     <filter id="lights_hdr" x="0" y="0" width="100%" height="100%" xvg:precision="hdr">
       <xvg:feMath in="SourceGraphic" operator="smoothstep" valueB=".93" valueC="1"
         outputMode="image" result="cores"/>
@@ -48,34 +65,39 @@ variation     Seed for the lit windows, waterfront lights and ripples (37)
     </filter>
 
     <linearGradient id="night" x2="0" y2="1" color-interpolation="oklab">
-      <stop offset="0" stop-color="param(skyTop) #060e19"/>
+      <stop offset="0" stop-color="param(skyTop)"/>
       <stop offset=".52" stop-color="#071d32"/>
       <stop offset=".83" stop-color="#093457"/>
-      <stop offset="1" stop-color="param(skyHorizon) #15547b"/>
+      <stop offset="1" stop-color="param(skyHorizon)"/>
     </linearGradient>
+
     <radialGradient id="haze">
       <stop offset="0" stop-color="#19b3db" stop-opacity=".46"/>
       <stop offset=".45" stop-color="#007bba" stop-opacity=".17"/>
       <stop offset="1" stop-color="#0077ce" stop-opacity="0"/>
     </radialGradient>
+
     <radialGradient id="gold">
       <stop offset="0" stop-color="#fff9e6"/>
       <stop offset=".12" stop-color="#ffbb7c" stop-opacity=".9"/>
       <stop offset=".33" stop-color="#ff6528" stop-opacity=".31"/>
       <stop offset="1" stop-color="#fd4916" stop-opacity="0"/>
     </radialGradient>
+
     <radialGradient id="ice">
       <stop offset="0" stop-color="#ffffff"/>
       <stop offset=".13" stop-color="#a5faff" stop-opacity=".97"/>
       <stop offset=".42" stop-color="#2acaff" stop-opacity=".31"/>
       <stop offset="1" stop-color="#0088ff" stop-opacity="0"/>
     </radialGradient>
+
     <linearGradient id="glass" x2="0" y2="1">
       <stop offset="0" stop-color="#081423"/>
       <stop offset=".36" stop-color="#061932"/>
       <stop offset=".8" stop-color="#073457"/>
       <stop offset="1" stop-color="#176089"/>
     </linearGradient>
+
     <linearGradient id="shadow">
       <stop offset="0" stop-color="#030b16"/>
       <stop offset=".18" stop-color="#091c34"/>
@@ -83,12 +105,14 @@ variation     Seed for the lit windows, waterfront lights and ripples (37)
       <stop offset=".8" stop-color="#061425"/>
       <stop offset="1" stop-color="#0c2d49"/>
     </linearGradient>
+
     <linearGradient id="crown" x2=".2" y2="1">
       <stop offset="0" stop-color="#1885c2"/>
       <stop offset=".5" stop-color="#6adeff"/>
       <stop offset=".84" stop-color="#ffffff"/>
       <stop offset="1" stop-color="#b5eaff"/>
     </linearGradient>
+
     <linearGradient id="bronze" x2=".34" y2="1">
       <stop offset="0" stop-color="#ffe0ae"/>
       <stop offset=".52" stop-color="#fffce5"/>
@@ -114,9 +138,9 @@ variation     Seed for the lit windows, waterfront lights and ripples (37)
       };
     ]]></xvg:prolog>
 
-    <g id="windows1"><xvg:query expr="local:windows(1, $seed)"/></g>
-    <g id="windows2"><xvg:query expr="local:windows(2, $seed)"/></g>
-    <g id="windows3"><xvg:query expr="local:windows(3, $seed)"/></g>
+    <g id="windows1"><xvg:query expr="local:windows(1, $variation)"/></g>
+    <g id="windows2"><xvg:query expr="local:windows(2, $variation)"/></g>
+    <g id="windows3"><xvg:query expr="local:windows(3, $variation)"/></g>
 
     <g id="grid" fill="none">
       <path stroke="#6fb9df" stroke-opacity=".35" stroke-width=".32"
@@ -260,18 +284,21 @@ variation     Seed for the lit windows, waterfront lights and ripples (37)
       <!-- Crowns behind mirrored offices bend at the corner to follow both faces. -->
 
       <g clip-path="url(#crown1_west)">
-        <use href="#terrace_roof" transform="translate(146.91 134) skewY(-10.33) translate(-146.91 -134) translate(127 132) scale(.92 .92)"/>
+        <use href="#terrace_roof" transform="translate(146.91 134) skewY(-10.33) translate(-146.91 -134)
+          translate(127 132) scale(.92 .92)"/>
       </g>
 
       <g clip-path="url(#crown1_east)">
-        <use href="#terrace_roof" transform="translate(146.91 134) skewY(16.01) translate(-146.91 -134) translate(127 132) scale(.92 .92)"/>
+        <use href="#terrace_roof" transform="translate(146.91 134) skewY(16.01) translate(-146.91 -134)
+          translate(127 132) scale(.92 .92)"/>
       </g>
 
       <use href="#office_tower" transform="translate(159 134) scale(-.93 1.07)"/>
       <use href="#office" transform="translate(158 184) scale(.82 .66)"/>
       <use href="#lofts" transform="translate(212 110) scale(1.28 1.28)"/>
       <path d="M215.5 110.5V102H243.2V110.5Z" fill="#06182b"/>
-      <path d="M216.99 110V102M220.06 110V102M223.14 110V102M226.21 110V102M229.28 110V102M232.35 110V102M235.42 110V102M238.50 110V102M241.57 110V102" stroke="#3d86ad" stroke-width=".45" opacity=".75"/>
+      <path d="M216.99 110V102M220.06 110V102M223.14 110V102M226.21 110V102M229.28 110V102M232.35 110V102M235.42 110
+        V102M238.50 110V102M241.57 110V102" stroke="#3d86ad" stroke-width=".45" opacity=".75" />
       <path d="M218.5 106H222.5M229.5 104H232.4M235.6 107.5H238.6" stroke="#8edefc" stroke-width="1.2" opacity=".8"/>
       <path d="M225 102V98.5H234V102Z" fill="#040d19"/>
       <path d="M231.5 98.5V90" stroke="#2a668b" stroke-width=".6"/>
@@ -300,11 +327,13 @@ variation     Seed for the lit windows, waterfront lights and ripples (37)
       <path d="M680 160.5V151M685 160.5V150M692 158.9V154M698 161.3V147" stroke="#8bdeff" stroke-width=".6"/>
 
       <g clip-path="url(#crown2_west)">
-        <use href="#terrace_roof" transform="translate(818.66 123) skewY(-8.85) translate(-818.66 -123) translate(835 124) scale(-1.12 .82)"/>
+        <use href="#terrace_roof" transform="translate(818.66 123) skewY(-8.85) translate(-818.66 -123)
+          translate(835 124) scale(-1.12 .82)"/>
       </g>
 
       <g clip-path="url(#crown2_east)">
-        <use href="#terrace_roof" transform="translate(818.66 123) skewY(13.77) translate(-818.66 -123) translate(835 124) scale(-1.12 .82)"/>
+        <use href="#terrace_roof" transform="translate(818.66 123) skewY(13.77) translate(-818.66 -123)
+          translate(835 124) scale(-1.12 .82)"/>
       </g>
 
       <use href="#office_tower" transform="translate(834 123) scale(-1.18 1.16)"/>
@@ -410,13 +439,13 @@ variation     Seed for the lit windows, waterfront lights and ripples (37)
     ]]></xvg:prolog>
 
     <g id="lamps">
-      <xvg:query expr="local:quay(true(), $seed, 1, 97)"/>
-      <xvg:query expr="local:quay(true(), $seed, 98, 194)"/>
+      <xvg:query expr="local:quay(true(), $variation, 1, 97)"/>
+      <xvg:query expr="local:quay(true(), $variation, 98, 194)"/>
     </g>
 
     <g id="trails">
-      <xvg:query expr="local:quay(false(), $seed, 1, 97)"/>
-      <xvg:query expr="local:quay(false(), $seed, 98, 194)"/>
+      <xvg:query expr="local:quay(false(), $variation, 1, 97)"/>
+      <xvg:query expr="local:quay(false(), $variation, 98, 194)"/>
     </g>
 
     <linearGradient id="depth" x2="0" y2="1">
@@ -434,14 +463,14 @@ variation     Seed for the lit windows, waterfront lights and ripples (37)
       <xvg:feMath in="uv" operator="vecY" result="distance"/>
       <xvg:feMath in="distance" operator="add" valueB=".005" result="reach"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".04296875 .94" period="44 0"
-        numOctaves="3" seed="{$seed}" outputMode="height" result="waves"/>
+        numOctaves="3" seed="{$variation}" outputMode="height" result="waves"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency=".0234375 .41" period="24 0"
-        numOctaves="3" seed="{$seed + 3}" outputMode="height" result="swell"/>
+        numOctaves="3" seed="{$variation + 3}" outputMode="height" result="swell"/>
       <xvg:feMath in="waves" in2="swell" operator="pack" outputMode="vector" result="field"/>
       <xvg:feMath in="field" operator="subtract" valueB=".5" outputMode="vector" result="centred"/>
       <xvg:feMath in="centred" in2="reach" operator="multiply" outputMode="vector" result="shift"/>
-      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="shift" xvg:scaleX="{84 * $chop}"
-        xvg:scaleY="{284 * $chop}" xvg:edgeMode="clamp" result="broken"/>
+      <feDisplacementMap in="SourceGraphic" xvg:vectorMap="shift" xvg:scaleX="{84 * $roughness}"
+        xvg:scaleY="{284 * $roughness}" xvg:edgeMode="clamp" result="broken"/>
       <feGaussianBlur in="broken" stdDeviation="1.4 .55" result="diffused"/>
       <feBlend in="diffused" in2="broken" mode="screen" xvg:amount=".41"/>
     </filter>
@@ -453,6 +482,7 @@ variation     Seed for the lit windows, waterfront lights and ripples (37)
         <feFuncG type="linear" slope="1.65" intercept="-.43"/>
         <feFuncB type="linear" slope="1.65" intercept="-.43"/>
       </feComponentTransfer>
+
       <feGaussianBlur in="lights" stdDeviation="1.4" edgeMode="duplicate" result="glare"/>
       <feGaussianBlur in="lights" stdDeviation="7" edgeMode="duplicate" result="aura"/>
       <feBlend in="glare" in2="SourceGraphic" mode="screen" xvg:amount=".76" result="lit"/>
@@ -466,14 +496,17 @@ variation     Seed for the lit windows, waterfront lights and ripples (37)
         <rect width="1024" height="512" fill="#071420"/>
         <rect width="1024" height="265" fill="url(#night)"/>
         <ellipse cx="510" cy="216" rx="368" ry="209" fill="url(#haze)"/>
+
         <use href="#skyline"/>
         <use href="#lamps"/>
         <path d="M0 263H1024" stroke="#050c18" stroke-width="2"/>
+
         <g filter="url(#ripples)">
           <rect y="265" width="1024" height="247" fill="#04101e"/>
           <use href="#skyline" transform="translate(0 530) scale(1 -1)" opacity=".39"/>
           <use href="#trails"/>
         </g>
+
         <rect y="265" width="1024" height="247" fill="url(#depth)"/>
       </g>
     </g>

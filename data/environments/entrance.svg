@@ -8,34 +8,53 @@
   <desc>
 Glass entrance for LightingFX environment reflections.
 The stairwell faces x = 536.  The window behind the viewer crosses the seam at x = 0 and x = 1024.
-
-Supported parameters:
-
-hdr           Emit linear HDR light (1), or render in SDR (0)
-tint          Overall colour cast (#ffffff)
-brightness    Exposure multiplier (1)
-saturation    Saturation multiplier (1)
-skyTop        Overhead daylight (#e2e8e6)
-skyMid        Sky through the doors (#eeeae5)
-skyHorizon    Distant haze (#d2c9bd)
-daylight      Reflections of daylight on glass and metal, 0..1 (1)
-windowGlow    Colour of reflected daylight (#ebf6ff)
-lampGlow      Interior lighting opacity, 0..1 (1)
-lampColor     Light at the stair landing (#ffcf85)
   </desc>
 
-  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
-  <xvg:let name="lampGain" expr="1 + 11 * xvg:clamp(xvg:num('lampGlow', 1), 0, 1)"/>
+  <xvg:params>
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
+
+    <xvg:group label="Colour grading">
+      <xvg:param name="tint" type="colour" default="#ffffff" alpha="false" label="Tint"
+        desc="Overall colour cast."/>
+      <xvg:param name="brightness" type="number" default="1" min="0" max="2" step="0.01" label="Brightness"
+        desc="Exposure multiplier."/>
+      <xvg:param name="saturation" type="number" default="1" min="0" max="2" step="0.01" label="Saturation"
+        desc="Saturation multiplier."/>
+    </xvg:group>
+
+    <xvg:group label="Sky and sunlight">
+      <xvg:param name="skyTop" type="colour" default="#e2e8e6" alpha="false" label="Zenith colour"
+        desc="Overhead daylight."/>
+      <xvg:param name="skyMid" type="colour" default="#eeeae5" alpha="false" label="Mid-sky colour"
+        desc="Sky through the doors."/>
+      <xvg:param name="skyHorizon" type="colour" default="#d2c9bd" alpha="false" label="Horizon colour"
+        desc="Distant haze."/>
+    </xvg:group>
+
+    <xvg:group label="Scene">
+      <xvg:param name="windowGlow" type="colour" default="#ebf6ff" alpha="false" label="Window glow colour"
+        desc="Colour of reflected daylight."/>
+      <xvg:param name="lampColor" type="colour" default="#ffcf85" alpha="false" label="Lamp colour"
+        desc="Light at the stair landing."/>
+      <xvg:param name="daylight" type="number" default="1" min="0" step="0.01" max="1" label="Daylight"
+        desc="Reflections of daylight on glass and metal, 0..1."/>
+      <xvg:param name="lampGlow" type="number" default="1" min="0" max="1" step="0.01" clamp="true" label="Lamp glow"
+        desc="Interior lighting opacity, 0..1."/>
+    </xvg:group>
+  </xvg:params>
 
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
       xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
       color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
-      <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+      <feFlood flood-color="param(tint)" result="tint_fill"/>
       <feGaussianBlur in="SourceGraphic" stdDeviation="0.64" xvg:edgeMode="mirror" result="scene"/>
       <feBlend in="scene" in2="tint_fill" mode="multiply" result="tinted"/>
-      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
-      <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness)" outputMode="image" result="exposed"/>
+      <feColorMatrix in="exposed" type="saturate" values="param(saturation)"/>
     </filter>
 
     <filter id="window_hdr" xvg:precision="hdr">
@@ -43,11 +62,12 @@ lampColor     Light at the stair landing (#ffcf85)
     </filter>
 
     <filter id="lamp_hdr" xvg:precision="hdr">
-      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="{$lampGain}" outputMode="image"/>
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="{1 + 11 * $lampGlow}" outputMode="image"/>
     </filter>
 
     <!-- Project parallel grooves onto the floor.  Their spacing depends on the viewing angle
          and the distance from the observer.  The mask fades them out at the far edge. -->
+
     <filter id="ribbing" filterUnits="userSpaceOnUse" x="0" y="256" width="1024" height="256"
       color-interpolation-filters="sRGB">
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
@@ -61,12 +81,14 @@ lampColor     Light at the stair landing (#ffcf85)
       <xvg:feMath in="direction" in2="slope" operator="divide" result="distance"/>
       <xvg:feMath in="distance" operator="multiply" valueB="86" result="phase"/>
       <xvg:feMath in="phase" operator="cos" result="grooves"/>
+
       <xvg:feGradientMap in="grooves" inputMin="-1" inputMax="1" result="ribs">
         <stop offset="0" stop-color="#1b1715" stop-opacity="0.35"/>
         <stop offset="0.44" stop-color="#241e1b" stop-opacity="0.14"/>
         <stop offset="0.62" stop-color="#807970" stop-opacity="0"/>
         <stop offset="1" stop-color="#aeaaa0" stop-opacity="0.09"/>
       </xvg:feGradientMap>
+
       <feComposite in="ribs" in2="SourceAlpha" operator="in"/>
     </filter>
 
@@ -74,11 +96,13 @@ lampColor     Light at the stair landing (#ffcf85)
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.015625 0.03125" period="16 7"
         seed="14" persistence="0.7" numOctaves="6" outputMode="height" result="mottle"/>
+
       <xvg:feGradientMap in="mottle" result="flecks">
         <stop offset="0.15" stop-color="#727273"/>
         <stop offset="0.5" stop-color="#808080"/>
         <stop offset="0.85" stop-color="#8d8b89"/>
       </xvg:feGradientMap>
+
       <feBlend in="flecks" in2="SourceGraphic" mode="overlay" result="finish"/>
       <feComposite in="finish" in2="SourceAlpha" operator="in"/>
     </filter>
@@ -91,30 +115,35 @@ lampColor     Light at the stair landing (#ffcf85)
     </filter>
 
     <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="255">
-      <stop offset="0" stop-color="param(skyTop) #e2e8e6"/>
-      <stop offset="0.53" stop-color="param(skyMid) #eeeae5"/>
-      <stop offset="1" stop-color="param(skyHorizon) #d2c9bd"/>
+      <stop offset="0" stop-color="param(skyTop)"/>
+      <stop offset="0.53" stop-color="param(skyMid)"/>
+      <stop offset="1" stop-color="param(skyHorizon)"/>
     </linearGradient>
+
     <linearGradient id="pavement" x2="0" y2="1">
       <stop offset="0" stop-color="#968e82"/>
       <stop offset="0.63" stop-color="#beb2a2"/>
       <stop offset="1" stop-color="#706862"/>
     </linearGradient>
+
     <linearGradient id="brick" x2="0" y2="1">
       <stop offset="0" stop-color="#c49472"/>
       <stop offset="0.56" stop-color="#b17d5c"/>
       <stop offset="1" stop-color="#8c6f5b"/>
     </linearGradient>
+
     <linearGradient id="glass" x2="0" y2="1">
       <stop offset="0" stop-color="#aec2c7" stop-opacity="0.18"/>
       <stop offset="0.38" stop-color="#fbf9f4" stop-opacity="0.04"/>
       <stop offset="0.65" stop-color="#95a4a6" stop-opacity="0.21"/>
       <stop offset="1" stop-color="#584f4c" stop-opacity="0.7"/>
     </linearGradient>
+
     <radialGradient id="daylight">
-      <stop offset="0" stop-color="param(windowGlow) #ebf6ff" stop-opacity="0.8"/>
-      <stop offset="1" stop-color="param(windowGlow) #ebf6ff" stop-opacity="0"/>
+      <stop offset="0" stop-color="param(windowGlow)" stop-opacity="0.8"/>
+      <stop offset="1" stop-color="param(windowGlow)" stop-opacity="0"/>
     </radialGradient>
+
     <radialGradient id="shade">
       <stop offset="0" stop-color="#161312" stop-opacity="0.76"/>
       <stop offset="1" stop-color="#1b1514" stop-opacity="0"/>
@@ -126,11 +155,13 @@ lampColor     Light at the stair landing (#ffcf85)
       <stop offset="0.66" stop-color="#544e4b"/>
       <stop offset="1" stop-color="#635c55"/>
     </linearGradient>
+
     <radialGradient id="reflected_light">
       <stop offset="0" stop-color="#8c7c6b" stop-opacity="0.56"/>
       <stop offset="0.6" stop-color="#91816e" stop-opacity="0.16"/>
       <stop offset="1" stop-color="#867668" stop-opacity="0"/>
     </radialGradient>
+
     <linearGradient id="rib_fade" x2="0" y2="1">
       <stop offset="0" stop-color="#ffffff" stop-opacity="0"/>
       <stop offset="0.34" stop-color="#ffffff" stop-opacity="0"/>
@@ -138,6 +169,7 @@ lampColor     Light at the stair landing (#ffcf85)
       <stop offset="0.76" stop-color="#ffffff" stop-opacity="0.45"/>
       <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
     </linearGradient>
+
     <linearGradient id="nadir" x2="0" y2="1">
       <stop offset="0" stop-color="#605952" stop-opacity="0"/>
       <stop offset="1" stop-color="#605952"/>
@@ -150,16 +182,19 @@ lampColor     Light at the stair landing (#ffcf85)
       <stop offset="0.82" stop-color="#7e726d"/>
       <stop offset="1" stop-color="#544d49"/>
     </linearGradient>
+
     <linearGradient id="wall_left" x1="0" y1=".83" x2=".98" y2=".2">
       <stop offset="0" stop-color="#817b78"/>
       <stop offset="0.48" stop-color="#756e6b"/>
       <stop offset="1" stop-color="#463c35"/>
     </linearGradient>
+
     <linearGradient id="wall_right" x1="0" y1="0" x2=".94" y2=".65">
       <stop offset="0" stop-color="#47382e"/>
       <stop offset="0.57" stop-color="#756c66"/>
       <stop offset="1" stop-color="#87807c"/>
     </linearGradient>
+
     <linearGradient id="vault" x2="0" y2="1">
       <stop offset="0" stop-color="#413938"/>
       <stop offset="0.3" stop-color="#655b59"/>
@@ -167,17 +202,20 @@ lampColor     Light at the stair landing (#ffcf85)
       <stop offset="0.92" stop-color="#59514d"/>
       <stop offset="1" stop-color="#483e36"/>
     </linearGradient>
+
     <linearGradient id="soffit" x2="0" y2="1">
       <stop offset="0" stop-color="#514944"/>
       <stop offset="0.29" stop-color="#655e59"/>
       <stop offset="0.68" stop-color="#746b64"/>
       <stop offset="1" stop-color="#534a44"/>
     </linearGradient>
+
     <linearGradient id="passage" x2="0" y2="1">
       <stop offset="0" stop-color="#291d17"/>
       <stop offset="0.55" stop-color="#473326"/>
       <stop offset="1" stop-color="#77634e"/>
     </linearGradient>
+
     <linearGradient id="tile" x2="0" y2="1">
       <stop offset="0" stop-color="#675e56"/>
       <stop offset="0.45" stop-color="#938272"/>
@@ -187,26 +225,30 @@ lampColor     Light at the stair landing (#ffcf85)
       <stop offset="0" stop-color="#4d4741"/>
       <stop offset="1" stop-color="#72675c"/>
     </linearGradient>
+
     <linearGradient id="stair" x2="0" y2="1">
       <stop offset="0" stop-color="#877460"/>
       <stop offset="0.15" stop-color="#5c5147"/>
       <stop offset="0.37" stop-color="#5c5047"/>
       <stop offset="1" stop-color="#413934"/>
     </linearGradient>
+
     <linearGradient id="handrail" x2="0" y2="1">
       <stop offset="0" stop-color="#a89885"/>
       <stop offset="0.42" stop-color="#746758"/>
       <stop offset="1" stop-color="#2f2825"/>
     </linearGradient>
+
     <radialGradient id="lamp">
-      <stop offset="0" stop-color="param(lampColor) #ffcf85" stop-opacity="0.95"/>
-      <stop offset="0.29" stop-color="param(lampColor) #ffcf85" stop-opacity="0.38"/>
-      <stop offset="1" stop-color="param(lampColor) #ffcf85" stop-opacity="0"/>
+      <stop offset="0" stop-color="param(lampColor)" stop-opacity="0.95"/>
+      <stop offset="0.29" stop-color="param(lampColor)" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="param(lampColor)" stop-opacity="0"/>
     </radialGradient>
+
     <radialGradient id="pool">
-      <stop offset="0" stop-color="param(lampColor) #ffcf85" stop-opacity="0.46"/>
-      <stop offset="0.6" stop-color="param(lampColor) #ffcf85" stop-opacity="0.19"/>
-      <stop offset="1" stop-color="param(lampColor) #ffcf85" stop-opacity="0"/>
+      <stop offset="0" stop-color="param(lampColor)" stop-opacity="0.46"/>
+      <stop offset="0.6" stop-color="param(lampColor)" stop-opacity="0.19"/>
+      <stop offset="1" stop-color="param(lampColor)" stop-opacity="0"/>
     </radialGradient>
 
     <linearGradient id="canopy" x2="0" y2="1">
@@ -216,6 +258,7 @@ lampColor     Light at the stair landing (#ffcf85)
       <stop offset="0.83" stop-color="#908779"/>
       <stop offset="1" stop-color="#524d49"/>
     </linearGradient>
+
     <linearGradient id="arch">
       <stop offset="0" stop-color="#878e8b"/>
       <stop offset="0.13" stop-color="#555858"/>
@@ -225,6 +268,7 @@ lampColor     Light at the stair landing (#ffcf85)
       <stop offset="0.87" stop-color="#575959"/>
       <stop offset="1" stop-color="#818886"/>
     </linearGradient>
+
     <linearGradient id="reveal">
       <stop offset="0" stop-color="#424744"/>
       <stop offset="0.15" stop-color="#837d77"/>
@@ -239,6 +283,7 @@ lampColor     Light at the stair landing (#ffcf85)
       <stop offset="0.86" stop-color="#646b68"/>
       <stop offset="1" stop-color="#41494a"/>
     </linearGradient>
+
     <linearGradient id="lintel" x2="0" y2="1">
       <stop offset="0" stop-color="#d9d8d0"/>
       <stop offset="0.15" stop-color="#858988"/>
@@ -312,6 +357,8 @@ lampColor     Light at the stair landing (#ffcf85)
     <path id="corner" d="M285 1C198 31 156 94 137 181L116 301"/>
     <path id="top_rail" d="M165 110Q298 76 408 135"/>
     <path id="base_rail" d="M114 298Q242 361 393 325"/>
+    <path id="wall_rails" d="M588 231L632 271M439 272L477 291"/>
+    <path id="guard_bars" d="M477 258V312M493 258V312M509 258V312M525 258V312M541 258V312M557 258V312"/>
     <path id="sunlit_pane" d="M165 110Q298 76 408 135L394 158Q364 137 329 132Q267 116 201 142L151 153Z"
       filter="url(#window_hdr)"/>
     <path id="transom" d="M201 142Q267 116 329 132Q364 137 394 158"/>
@@ -393,7 +440,7 @@ lampColor     Light at the stair landing (#ffcf85)
     <rect y="255" width="1024" height="257" fill="url(#pavement)"/>
 
     <!-- Daylight through the transoms, behind the glazing bars and door frames. -->
-    <g xvg:if="$hdr" opacity="param(daylight) 1" fill="param(windowGlow) #ebf6ff">
+    <g xvg:if="$hdr" opacity="param(daylight)" fill="param(windowGlow)">
       <use href="#sunlit_pane"/>
       <use href="#sunlit_pane" transform="translate(1072 0) scale(-1 1)"/>
     </g>
@@ -450,14 +497,7 @@ lampColor     Light at the stair landing (#ffcf85)
     </g>
     <rect y="180" width="1024" height="167" fill="url(#glass)" opacity=".47"/>
 
-    <!-- Glass curtain wall and the waist-high steel rail outside it. -->
-    <g fill="none">
-      <path stroke="#514f48" stroke-width="6" d="M110 300L180 252 197 249M966 301L893 251 872 248"/>
-      <path stroke="#ced2cc" stroke-width="3" d="M110 298L180 250 197 247M966 299L893 249 872 246"/>
-      <path stroke="#888d85" stroke-width="5" d="M148 274V310M170 257V316M928 274V308M905 258V316"/>
-      <path stroke="#5b6260" stroke-width="4" d="M121 254L175 289 195 302M951 254L898 289 877 302"/>
-      <path stroke="#e4e3dd" stroke-width="2" d="M121 252L175 287 195 300M951 252L898 287 877 300"/>
-    </g>
+    <!-- Glass curtain wall. -->
     <path fill="url(#glass)" d="M0 81Q100 77 190 110V332L114 304 0 314Z
       M881 110Q967 78 1024 81V314L963 304 881 332Z"/>
     <path fill="#565958" d="M0 307Q63 308 115 296L194 326V337L114 307Q58 316 0 315Z
@@ -498,62 +538,58 @@ lampColor     Light at the stair landing (#ffcf85)
 
     <!-- The return walls meet at the split stair. -->
     <path fill="url(#wall_left)" d="M389 199Q445 172 511 168L521 255 477 264 477 309 441 306 398 319Z"/>
-    <path fill="url(#wall_right)" d="M581 169Q636 176 686 195L679 320 633 306 578 239Z"/>
+    <path fill="url(#wall_right)" d="M581 169Q636 176 686 195L679 320 633 306 578 252Z"/>
     <path fill="#4d443f" d="M392 309L438 299 480 305V312L440 306 390 321Z M621 294L680 309V320L629 306Z"/>
     <path fill="#50443b" d="M391 197Q467 155 544 160Q631 162 682 196L681 202Q627 171 551 169
       463 167 391 201Z"/>
     <ellipse cx="540" cy="213" rx="124" ry="63" fill="url(#shade)" opacity=".46"/>
     <path fill="url(#passage)" d="M510 165L582 168V260H522Z"/>
-    <path fill="#594337" d="M510 165L533 191 535 240 524 258Z M582 168L564 194V242L581 250Z"/>
+    <path fill="#594337" d="M510 165L533 191 535 240 524 258Z M582 168L564 194V242L583 252Z"/>
     <path fill="#705542" d="M531 207H563V255H531Z"/>
     <path fill="#31241e" d="M536 213H558V252H536Z"/>
     <path fill="#4d3d34" d="M540 216H555V245H540Z"/>
     <path fill="#271e1b" d="M510 167L582 168 564 192H532Z"/>
     <path fill="#b8a898" d="M511 167L536 168 537 173 514 172Z" filter="{if ($hdr) then 'url(#lamp_hdr)' else ()}"/>
     <path fill="#827063" d="M513 174L535 175 535 177 514 176Z"/>
-    <path fill="#4e443b" d="M489 255L540 239 583 240 598 258 525 264Z"/>
-    <path fill="#ae8e70" d="M517 252L539 239H572L569 247Z"/>
+    <path fill="#4e443b" d="M489 255L540 239H564L583 252H550V258H489Z"/>
+    <path fill="#ae8e70" d="M517 252L539 239H564L574 248Z"/>
 
     <!-- The stairs rise on the right.  Each tread shortens towards the upper landing. -->
-    <path fill="#37302c" d="M549 234H582L649 308H556Z"/>
+    <path fill="#37302c" d="M550 252H583L649 312H560Z"/>
     <g fill="url(#stair)">
-      <path d="M552 237L580 237 583.3 240.6 552.6 240.6Z"/>
-      <path d="M552.6 240.6L583.3 240.6 587.2 244.9 553.2 244.9Z"/>
-      <path d="M553.2 244.9L587.2 244.9 591.7 249.9 554 249.9Z"/>
-      <path d="M554 249.9L591.7 249.9 596.8 255.5 554.8 255.5Z"/>
-      <path d="M554.8 255.5L596.8 255.5 602.5 261.8 555.8 261.8Z"/>
-      <path d="M555.8 261.8L602.5 261.8 608.8 268.7 556.8 268.7Z"/>
-      <path d="M556.8 268.7L608.8 268.7 615.7 276.3 558 276.3Z"/>
-      <path d="M558 276.3L615.7 276.3 623.2 284.5 559.2 284.5Z"/>
-      <path d="M559.2 284.5L623.2 284.5 631.3 293.4 560.6 293.4Z"/>
-      <path d="M560.6 293.4L631.3 293.4 640 303 562 303Z"/>
-      <path d="M562 303L640 303 649.3 313.2 563.6 313.2Z"/>
+      <path d="M554 252H580L583.6 255.3H554.6Z"/>
+      <path d="M554.6 255.3H583.6L587.9 259.2H555.2Z"/>
+      <path d="M555.2 259.2H587.9L592.9 263.7H556Z"/>
+      <path d="M556 263.7H592.9L598.5 268.8H556.8Z"/>
+      <path d="M556.8 268.8H598.5L604.8 274.5H557.8Z"/>
+      <path d="M557.8 274.5H604.8L611.7 280.8H558.8Z"/>
+      <path d="M558.8 280.8H611.7L619.3 287.7H560Z"/>
+      <path d="M560 287.7H619.3L627.5 295.2H561.2Z"/>
+      <path d="M561.2 295.2H627.5L636.4 303.3H562.6Z"/>
+      <path d="M562.6 303.3H636.4L646 312H564Z"/>
     </g>
-    <path fill="#423731" d="M555 237L563 307H551V240Z"/>
-    <path fill="none" stroke="#473d37" stroke-width="3" d="M597 233V242M620 255V264M447 284V292M469 301V309"/>
+    <path fill="#423731" d="M550 252H554L564 312H560Z"/>
+    <path fill="none" stroke="#473d37" stroke-width="3" d="M599 241V249M621 261V269M447 276V284M467 286V294"/>
     <g fill="none" stroke-linecap="round">
-      <path stroke="#302a26" stroke-width="5" d="M588 227L629 269M439 276L475 306"/>
-      <path stroke="#998575" stroke-width="1.6" d="M587 225L629 267M439 274L475 304"/>
+      <use href="#wall_rails" stroke="#302a26" stroke-width="5"/>
+      <use href="#wall_rails" stroke="#998575" stroke-width="1.6" y="-2"/>
     </g>
 
     <!-- Downward flight behind the brushed steel balustrade. -->
-    <path fill="#302b28" d="M473 257H554L563 312H475Z"/>
+    <path fill="#302b28" d="M475 257H559V312H475Z"/>
     <path fill="#655a50" d="M475 259L531 266 535 309H476Z"/>
     <path fill="#393431" d="M476 260H532L533 282H487Z"/>
     <path fill="#221f1e" d="M478 260H533V263H478Z"/>
     <path fill="#524c48" d="M480 271H496V293H480Z"/>
-    <path fill="none" stroke="#927e69" stroke-width="2" d="M486 298L532 300M485 305L533 306"/>
-    <g fill="none" stroke="#282625" stroke-width="5">
-      <path d="M477 259L478 311M494 261L495 312M511 261L512 312M528 261L530 312M546 260L551 311"/>
+    <path fill="none" stroke="#927e69" stroke-width="2" d="M485 299H533M485 306H533"/>
+    <g fill="none">
+      <use href="#guard_bars" stroke="#282625" stroke-width="5"/>
+      <use href="#guard_bars" stroke="#afa08d" stroke-width="2.2" x="1"/>
     </g>
-    <g fill="none" stroke="#afa08d" stroke-width="2.2">
-      <path d="M478 258L479 309M495 260L496 311M512 260L513 311M529 260L531 311M547 259L552 310"/>
-    </g>
-    <path fill="url(#handrail)" d="M471 253L550 255 553 262 473 260Z"/>
-    <path fill="none" stroke="#392e26" stroke-width="5" d="M550 259L561 311M474 311L561 312"/>
-    <path fill="none" stroke="#c4aa85" stroke-width="2" d="M551 258L561 309M474 313L562 314"/>
-    <rect x="482" y="269" width="12" height="8" fill="#7d1814"/>
-    <path stroke="#de6651" stroke-width="1.5" d="M484 273H492"/>
+    <rect x="472" y="253" width="90" height="7" rx="1" fill="url(#handrail)"/>
+    <rect x="473" y="309" width="88" height="5" fill="url(#handrail)"/>
+    <rect x="479" y="269" width="12" height="8" fill="#7d1814"/>
+    <path stroke="#de6651" stroke-width="1.5" d="M481 273H489"/>
 
     <!-- Wraparound glass roof.  The steel canopy curves away on either side of the foyer. -->
     <path fill="url(#canopy)" d="M222 0H850Q785 15 774 116L732 164 671 147 657 60
@@ -588,10 +624,10 @@ lampColor     Light at the stair landing (#ffcf85)
     <use href="#door" transform="translate(1072 0) scale(-1 1)"/>
 
     <!-- Cool skylight on the door glass, the soffit and the brushed aluminium. -->
-    <g opacity="param(daylight) 1">
-      <path fill="param(windowGlow) #ebf6ff" opacity=".075" d="M215 155L276 146 212 277Z
+    <g opacity="param(daylight)">
+      <path fill="param(windowGlow)" opacity=".075" d="M215 155L276 146 212 277Z
         M251 327L311 164 316 222 270 332Z M762 150L808 148 768 259Z M801 324L859 157 859 211 829 331Z"/>
-      <path fill="none" stroke="param(windowGlow) #ebf6ff" stroke-width="2.3" opacity=".47"
+      <path fill="none" stroke="param(windowGlow)" stroke-width="2.3" opacity=".47"
         d="M214 173Q250 163 310 165M213 231Q261 229 316 231M761 166Q817 163 857 175M759 231Q810 228 859 231"/>
       <ellipse cx="225" cy="119" rx="124" ry="120" fill="url(#daylight)" opacity=".19"/>
       <ellipse cx="843" cy="117" rx="120" ry="115" fill="url(#daylight)" opacity=".19"/>
@@ -609,18 +645,17 @@ lampColor     Light at the stair landing (#ffcf85)
     </g>
 
     <!-- Warm light from the landing, reflected in the stone and the polished rail. -->
-    <g opacity="param(lampGlow) 1">
+    <g opacity="param(lampGlow)">
       <ellipse cx="545" cy="223" rx="56" ry="74" fill="url(#pool)" opacity=".25"/>
       <ellipse cx="533" cy="226" rx="18" ry="22" fill="url(#lamp)" opacity=".6"/>
       <ellipse cx="532" cy="211" rx="13" ry="11" fill="url(#lamp)" opacity=".4"/>
       <ellipse cx="540" cy="249" rx="40" ry="10" fill="url(#pool)"/>
       <ellipse cx="546" cy="267" rx="20" ry="21" fill="url(#lamp)" opacity=".29"/>
       <ellipse cx="529" cy="346" rx="155" ry="41" fill="url(#pool)" opacity=".3"/>
-      <path fill="param(lampColor) #ffcf85" d="M527 210H535V213H527Z M529 221H536V232H529Z
+      <path fill="param(lampColor)" d="M527 210H535V213H527Z M529 221H536V232H529Z
         M561 221H565V224H561Z M534 246L550 244 546 248 532 249Z"/>
       <path fill="#fff5d8" d="M531 222H534V229H531Z M529 211H534V212H529Z"/>
-      <path stroke="param(lampColor) #ffcf85" fill="none" stroke-width="2"
-        d="M546 261L551 278M531 269L532 289M546 233H555"/>
+      <path stroke="param(lampColor)" fill="none" stroke-width="2" d="M546 233H555"/>
     </g>
   </g>
 </svg>

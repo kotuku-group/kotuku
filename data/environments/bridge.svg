@@ -9,49 +9,68 @@
 Wooded ravine footbridge for LightingFX environment reflections.
 An old footbridge crosses a wooded ravine opposite a sandstone terrace.
 The sun is at x = 30, the bridge at x = 810.  The rail continues across x = 1024 to x = 0.
-
-Supported parameters:
-
-hdr           Emit linear HDR light (1), or render in SDR (0)
-tint          Overall colour cast (#ffffff)
-brightness    Exposure multiplier (1)
-saturation    Saturation multiplier (1)
-skyTop        Zenith colour (#929eac)
-skyMid        Mid-altitude colour (#a5b4c3)
-skyHorizon    Haze at the horizon (#efe4d1)
-cloudOpacity  Cloud cover opacity, 0..1 (1)
-sunGlow       Sun and atmospheric glow opacity, 0..1 (1)
-sunColor      Sunlight colour (#fff4db)
   </desc>
 
-  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
+  <xvg:params>
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
+
+    <xvg:group label="Colour grading">
+      <xvg:param name="tint" type="colour" default="#ffffff" alpha="false" label="Tint"
+        desc="Overall colour cast."/>
+      <xvg:param name="brightness" type="number" default="1" min="0" max="2" step="0.01" label="Brightness"
+        desc="Exposure multiplier."/>
+      <xvg:param name="saturation" type="number" default="1" min="0" max="2" step="0.01" label="Saturation"
+        desc="Saturation multiplier."/>
+    </xvg:group>
+
+    <xvg:group label="Sky and sunlight">
+      <xvg:param name="skyTop" type="colour" default="#929eac" alpha="false" label="Zenith colour"
+        desc="Zenith colour."/>
+      <xvg:param name="skyMid" type="colour" default="#a5b4c3" alpha="false" label="Mid-sky colour"
+        desc="Mid-altitude colour."/>
+      <xvg:param name="skyHorizon" type="colour" default="#efe4d1" alpha="false" label="Horizon colour"
+        desc="Haze at the horizon."/>
+      <xvg:param name="cloudOpacity" type="number" default="1" min="0" step="0.01" max="1" label="Cloud opacity"
+        desc="Cloud cover opacity, 0..1."/>
+      <xvg:param name="sunGlow" type="number" default="1" min="0" max="1" step="0.01" clamp="true" label="Sun glow"
+        desc="Sun and atmospheric glow opacity, 0..1."/>
+      <xvg:param name="sunColour" type="colour" default="#fff4db" alpha="false" label="Sun colour"
+        desc="Sunlight colour."/>
+    </xvg:group>
+  </xvg:params>
+
 
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
       xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
       color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
-      <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
+      <feFlood flood-color="param(tint)" result="tint_fill"/>
       <feGaussianBlur in="SourceGraphic" stdDeviation="0.64" xvg:edgeMode="mirror" result="scene"/>
       <feBlend in="scene" in2="tint_fill" mode="multiply" result="tinted"/>
-      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
-      <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
+      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness)" outputMode="image" result="exposed"/>
+      <feColorMatrix in="exposed" type="saturate" values="param(saturation)"/>
     </filter>
 
     <filter id="glint_hdr" xvg:precision="hdr">
       <xvg:feMath in="SourceGraphic" operator="multiply"
-        valueB="{1 + 4 * xvg:clamp(xvg:num('sunGlow', 1), 0, 1)}" outputMode="image"/>
+        valueB="{1 + 0.25 * $sunGlow}" outputMode="image"/>
     </filter>
 
     <radialGradient id="sun_core">
-      <stop offset=".36" stop-color="param(sunColor) #fff4db"/>
-      <stop offset=".54" stop-color="param(sunColor) #fff4db" stop-opacity=".15"/>
-      <stop offset="1" stop-color="param(sunColor) #fff4db" stop-opacity="0"/>
+      <stop offset=".36" stop-color="param(sunColour)"/>
+      <stop offset=".54" stop-color="param(sunColour)" stop-opacity=".15"/>
+      <stop offset="1" stop-color="param(sunColour)" stop-opacity="0"/>
     </radialGradient>
+
     <filter id="sun_hdr" xvg:precision="hdr">
       <xvg:feMath in="SourceGraphic" operator="multiply" valueB="20" outputMode="image"/>
     </filter>
 
     <!-- Sample a band of wind-stretched cloud on a shallow dome.  The radius falls to zero at the zenith. -->
+
     <filter id="clouds" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="256"
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise width="256" height="256" type="fractalNoise" baseFrequency="0.01171875 0.046875"
@@ -68,6 +87,7 @@ sunColor      Sunlight colour (#fff4db)
       <xvg:feMath in="radius" in2="north" operator="multiply" result="cy"/>
       <xvg:feLookup in="mist" xMap="cy" yMap="cx" scaleX="0.43" scaleY="0.24"
         offsetX="0.31" offsetY="0.71" edgeMode="repeat" result="dome"/>
+
       <xvg:feGradientMap in="dome" result="vapour">
         <stop offset="0.28" stop-color="#69778c" stop-opacity="0.76"/>
         <stop offset="0.43" stop-color="#8c97a6" stop-opacity="0.5"/>
@@ -99,13 +119,17 @@ sunColor      Sunlight colour (#fff4db)
     </filter>
 
     <!-- Mottled sandstone and loose grit.  Periods span a full turn around the panorama. -->
+
     <filter id="stone" filterUnits="userSpaceOnUse" x="0" y="160" width="1024" height="352"
       color-interpolation-filters="sRGB">
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.015625 0.0625" period="16 22"
         numOctaves="5" persistence="0.66" seed="48" outputMode="height" result="strata"/>
+
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.25 0.375" period="256 132"
         numOctaves="2" seed="7" outputMode="height" result="grit"/>
+
       <xvg:feMath in="strata" in2="grit" operator="lerp" valueC="0.48" result="surface"/>
+
       <xvg:feGradientMap in="surface" result="sand">
         <stop offset="0.12" stop-color="#625e59"/>
         <stop offset="0.31" stop-color="#726e6c"/>
@@ -113,30 +137,35 @@ sunColor      Sunlight colour (#fff4db)
         <stop offset="0.76" stop-color="#93908b"/>
         <stop offset="0.92" stop-color="#b7ab99"/>
       </xvg:feGradientMap>
+
       <feBlend in="sand" in2="SourceGraphic" mode="overlay" result="weathered"/>
       <feComposite in="weathered" in2="SourceAlpha" operator="in"/>
     </filter>
+
     <filter id="soft_shadow" filterUnits="userSpaceOnUse" x="0" y="255" width="1024" height="220">
       <feGaussianBlur stdDeviation="3.8"/>
     </filter>
 
     <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="260">
-      <stop offset="0" stop-color="param(skyTop) #929eac"/>
-      <stop offset="0.52" stop-color="param(skyMid) #a5b4c3"/>
-      <stop offset="1" stop-color="param(skyHorizon) #efe4d1"/>
+      <stop offset="0" stop-color="param(skyTop)"/>
+      <stop offset="0.52" stop-color="param(skyMid)"/>
+      <stop offset="1" stop-color="param(skyHorizon)"/>
     </linearGradient>
+
     <linearGradient id="cloud_fade" x2="0" y2="1">
       <stop offset="0" stop-color="#ffffff" stop-opacity="0.08"/>
       <stop offset="0.38" stop-color="#ffffff"/>
       <stop offset="0.69" stop-color="#ffffff" stop-opacity="0.65"/>
       <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
     </linearGradient>
+
     <radialGradient id="sunlight">
-      <stop offset="0" stop-color="param(sunColor) #fff4db"/>
-      <stop offset="0.28" stop-color="param(sunColor) #fff4db" stop-opacity="0.84"/>
-      <stop offset="0.62" stop-color="param(sunColor) #fff4db" stop-opacity="0.31"/>
-      <stop offset="1" stop-color="param(sunColor) #fff4db" stop-opacity="0"/>
+      <stop offset="0" stop-color="param(sunColour)"/>
+      <stop offset="0.28" stop-color="param(sunColour)" stop-opacity="0.84"/>
+      <stop offset="0.62" stop-color="param(sunColour)" stop-opacity="0.31"/>
+      <stop offset="1" stop-color="param(sunColour)" stop-opacity="0"/>
     </radialGradient>
+
     <radialGradient id="corona">
       <stop offset="0.39" stop-color="#ffffff"/>
       <stop offset="0.54" stop-color="#fffef2" stop-opacity="0.97"/>
@@ -149,12 +178,14 @@ sunColor      Sunlight colour (#fff4db)
       <stop offset="0.4" stop-color="#41483a"/>
       <stop offset="1" stop-color="#222926"/>
     </linearGradient>
+
     <linearGradient id="gorge" x2="0" y2="1">
       <stop offset="0" stop-color="#545448"/>
       <stop offset="0.35" stop-color="#34362a"/>
       <stop offset="0.75" stop-color="#181e1a"/>
       <stop offset="1" stop-color="#161516"/>
     </linearGradient>
+
     <linearGradient id="bark">
       <stop offset="0" stop-color="#302c26"/>
       <stop offset="0.62" stop-color="#5d4d3e"/>
@@ -168,27 +199,32 @@ sunColor      Sunlight colour (#fff4db)
       <stop offset="0.78" stop-color="#817264"/>
       <stop offset="1" stop-color="#8b7c71"/>
     </linearGradient>
+
     <linearGradient id="cliff" x1="0.1" y1="0" x2="0.87" y2="0.24">
       <stop offset="0" stop-color="#65594d"/>
       <stop offset="0.3" stop-color="#9e866c"/>
       <stop offset="0.56" stop-color="#ad8c69"/>
       <stop offset="1" stop-color="#786452"/>
     </linearGradient>
+
     <linearGradient id="ledge" x1="0" y1="0.4" x2="1" y2="0.25">
       <stop offset="0" stop-color="#5c5248"/>
       <stop offset="0.34" stop-color="#847769"/>
       <stop offset="0.72" stop-color="#a3927e"/>
       <stop offset="1" stop-color="#be9f7b"/>
     </linearGradient>
+
     <linearGradient id="riser" x2="0" y2="1">
       <stop offset="0" stop-color="#7d6953"/>
       <stop offset="0.48" stop-color="#574b3f"/>
       <stop offset="1" stop-color="#3d362f"/>
     </linearGradient>
+
     <radialGradient id="warmth">
       <stop offset="0" stop-color="#ffcf97" stop-opacity="0.68"/>
       <stop offset="1" stop-color="#ffba78" stop-opacity="0"/>
     </radialGradient>
+
     <radialGradient id="shade">
       <stop offset="0" stop-color="#201d1c" stop-opacity="0.65"/>
       <stop offset="1" stop-color="#211e1e" stop-opacity="0"/>
@@ -200,6 +236,7 @@ sunColor      Sunlight colour (#fff4db)
       <stop offset="0.77" stop-color="#a4886e"/>
       <stop offset="1" stop-color="#796354"/>
     </linearGradient>
+
     <linearGradient id="timber" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="#483a32"/>
       <stop offset="0.29" stop-color="#786251"/>
@@ -207,6 +244,7 @@ sunColor      Sunlight colour (#fff4db)
       <stop offset="0.89" stop-color="#b19879"/>
       <stop offset="1" stop-color="#726052"/>
     </linearGradient>
+
     <linearGradient id="nadir" x2="0" y2="1">
       <stop offset="0" stop-color="#887666" stop-opacity="0"/>
       <stop offset="0.64" stop-color="#88776b" stop-opacity="0.45"/>
@@ -214,8 +252,10 @@ sunColor      Sunlight colour (#fff4db)
     </linearGradient>
 
     <!-- Reusable sprays have open centres so the sky and branches show through. -->
+
     <path id="spray" d="M-31 -6l5 -6 6 1 3 -8 10 2 4 6 6 -9 10 4 -1 8 10 -3 9 8 -3 6 -10 -3
       -5 8 -6 -4 1 -7 -7 4 -6 -6 -7 10 -8 -7 -8 2z M-15 9l6 -3 5 4 -9 5z M20 8l5 -5 6 4 -7 6z"/>
+
     <g id="pine">
       <path fill="#403932" d="M-5 0Q1 -29 -8 -64L-4 -76 -5 -59 2 -37Q6 -65 16 -81L7 -53 4 -24 5 0Z"/>
       <path fill="#665545" d="M1 -31L-16 -56 -29 -62 -13 -54 -14 -68 -11 -54 2 -38
@@ -231,6 +271,7 @@ sunColor      Sunlight colour (#fff4db)
       <path fill="#957662" d="M1 -1L3 -4 11 -5 15 -2 13 1 6 1Z"/>
       <path fill="#d1af86" d="M3 -4L11 -5 15 -2 8 -2Z"/>
     </g>
+
     <g id="grass">
       <path fill="#574f2c" d="M0 0Q-8 -8 -15 -8L-5 -6 -9 -13 -1 -5 -5 -18 1 -6 4 -21 3 -6 9 -15 5 -4 14 -8 5 0Z"/>
       <path fill="#ab964d" d="M1 0Q-1 -10 -9 -17L0 -7 0 -17 2 -5 10 -10Z"/>
@@ -279,16 +320,18 @@ sunColor      Sunlight colour (#fff4db)
 
   <g filter="url(#scene_grade)">
     <rect width="1024" height="512" fill="url(#sky)"/>
-    <g opacity="param(cloudOpacity) 1">
+    <g opacity="param(cloudOpacity)">
       <rect width="1024" height="256" fill="url(#cloud_fade)" filter="url(#clouds)"/>
     </g>
-    <g opacity="param(sunGlow) 1">
+
+    <g opacity="param(sunGlow)">
       <ellipse cx="30" cy="173" rx="249" ry="175" fill="url(#sunlight)"/>
       <ellipse cx="1054" cy="173" rx="249" ry="175" fill="url(#sunlight)"/>
       <ellipse cx="30" cy="173" rx="32" ry="29" fill="url(#corona)"/>
     </g>
+
     <ellipse xvg:if="$hdr" cx="30" cy="173" rx="12" ry="10" fill="url(#sun_core)"
-      opacity="param(sunGlow) 1" filter="url(#sun_hdr)"/>
+      opacity="param(sunGlow)" filter="url(#sun_hdr)"/>
 
     <!-- Distant ridges and an old stone lookout beyond the far abutment. -->
     <path fill="#a39d91" d="M0 253L32 246 57 250 153 222 293 183 388 197 438 219 483 216 515 230
@@ -351,6 +394,7 @@ sunColor      Sunlight colour (#fff4db)
     </g>
 
     <!-- Backlit trees frame the sun and the far end of the crossing. -->
+
     <g fill="url(#bark)" opacity=".79">
       <path d="M52 304Q55 272 42 251L21 235 7 235 22 232 37 243 29 222 12 209 31 219 27 201
         34 218 48 244 51 219 45 185 54 208 64 194 55 217 52 254 72 233 76 210 76 229 95 209
@@ -365,12 +409,14 @@ sunColor      Sunlight colour (#fff4db)
       <path d="M849 296Q856 245 842 229L825 217 806 214 823 214 814 192 828 213 846 227
         842 207 852 190 846 207 854 231 868 215 872 199 871 217 857 232 858 244 857 296Z"/>
     </g>
+
     <g fill="none" stroke="#484031" stroke-width="1.25">
       <path d="M52 253L65 217 61 188M50 241L41 208 26 199M23 231L12 218 9 209M69 241L94 230 105 209"/>
       <path d="M546 240L519 197 515 184M556 256L572 226 589 219M579 245L594 219 592 191
         M553 215L550 179 540 156M550 188L562 165M595 215L614 205M698 215L679 190 678 175"/>
       <path d="M852 231L853 209 869 202M838 222L834 194M852 225L844 198 827 191M847 236L828 226 810 226"/>
     </g>
+
     <g filter="url(#leaves)">
       <use href="#spray" transform="translate(22 229) scale(0.39 0.38)" fill="#736a53"/>
       <use href="#spray" transform="translate(31 216) scale(0.79 0.63)" fill="#605e4e"/>
@@ -422,17 +468,19 @@ sunColor      Sunlight colour (#fff4db)
       <path fill="#27261c" d="M0 295L52 291 42 361H0Z M1024 295L966 298 980 364H1024Z"/>
     </g>
 
-    <g opacity="param(sunGlow) 1">
+    <g opacity="param(sunGlow)">
       <ellipse cx="30" cy="173" rx="115" ry="96" fill="url(#sunlight)" opacity=".26"/>
       <ellipse cx="1054" cy="173" rx="115" ry="96" fill="url(#sunlight)" opacity=".26"/>
     </g>
 
     <!-- The trail continues up the opposite bank. -->
+
     <path fill="#78634c" d="M795 277L812 253 861 241 896 234 912 236 887 237 875 244 842 251 822 273Z"/>
     <path fill="#c0996b" d="M798 270L817 253 841 249 818 256 812 264 824 259 817 267Z"/>
     <path fill="#463d30" d="M814 252L836 246 857 245 839 248 825 248 819 253Z"/>
 
     <!-- Warm rock outcrop, eroded strata and the dusty track up to the ridge. -->
+
     <g filter="url(#stone)">
       <path fill="url(#dust)" d="M0 395Q74 380 118 310L141 252 217 224 382 208 454 229
         481 240 493 267 501 296 528 325 536 339 552 344 563 364 598 379 635 390
@@ -470,10 +518,12 @@ sunColor      Sunlight colour (#fff4db)
       <ellipse cx="594" cy="396" rx="90" ry="56" fill="url(#warmth)" opacity=".26"/>
 
       <!-- Three broad worn steps.  The nosings bow down towards the viewer. -->
+
       <g filter="url(#soft_shadow)" fill="#281f1c" opacity=".68">
         <path d="M70 354L123 308 310 331 382 361Q251 447 70 354Z"/>
         <path d="M117 291L280 300 301 316Q223 337 124 309Z"/>
       </g>
+
       <path fill="url(#riser)" d="M93 342Q196 395 308 369L373 352 378 361 342 379
         304 388 292 387 248 395 209 391 196 393 163 386 112 367 98 357Z"/>
       <path fill="url(#ledge)" d="M93 341L117 306 140 292 257 293 289 311 335 320 358 342 373 352
@@ -507,6 +557,7 @@ sunColor      Sunlight colour (#fff4db)
         <path stroke-width="1.6" d="M724 343Q781 340 844 325M709 355Q782 351 847 335
           M693 368Q770 365 850 345M673 386Q764 380 853 357"/>
       </g>
+
       <path fill="none" stroke="#f6d3a1" opacity=".59" d="M784 288L829 284M763 306L799 304
         M757 314Q798 313 836 304M738 333Q786 332 841 318M725 345Q781 342 844 327M711 357L773 351
         M694 371Q770 367 850 347M674 388Q764 382 853 360"/>
@@ -518,6 +569,7 @@ sunColor      Sunlight colour (#fff4db)
       <path fill="#927962" d="M645 401L670 392 682 394 706 387 714 390 753 381 759 385 802 373
         814 376 848 361 863 356 860 370 824 378 794 382 764 391 720 397 704 402 672 411 648 409Z"/>
       <ellipse fill="url(#warmth)" cx="759" cy="387" rx="100" ry="28" opacity=".29"/>
+
       <g fill="#271f1c" opacity=".53" filter="url(#soft_shadow)">
         <path d="M644 410L582 421 554 414 619 410 613 395 556 403 546 397 622 385 642 396Z"/>
         <path d="M856 365L798 376 805 373 853 356 930 374 916 382Z"/>
@@ -577,6 +629,7 @@ sunColor      Sunlight colour (#fff4db)
       <use href="#grass" transform="translate(980 397) scale(0.97)"/>
       <use href="#grass" transform="translate(77 377) scale(0.82)"/>
     </g>
+
     <g filter="url(#leaves)">
       <use href="#spray" transform="translate(295 251) scale(0.51 0.31)" fill="#7f683d"/>
       <use href="#spray" transform="translate(377 213) scale(0.56 0.47)" fill="#50492e"/>
@@ -618,26 +671,29 @@ sunColor      Sunlight colour (#fff4db)
       <use href="#post" transform="translate(718 280) scale(.74 .78)"/>
       <use href="#far_rail" stroke="#514336" stroke-width="4.6" y="1"/>
       <use href="#far_rail" stroke="#bda181" stroke-width="3.3"/>
-      <use href="#far_rail" stroke="#f8d3a1" stroke-width="1.3" y="-1"
+      <use href="#far_rail" stroke="#f8d3a180" stroke-width="1.3" y="-1"
         filter="{if ($hdr) then 'url(#glint_hdr)' else ()}"/>
       <use href="#near_rail" stroke="#46372b" stroke-width="9" y="1.4"/>
       <use href="#near_rail" stroke="#977e66" stroke-width="8"/>
       <use href="#near_rail" stroke="#bea486" stroke-width="5" y="-1.5"/>
-      <use href="#near_rail" stroke="#e6cfac" stroke-width="1.3" y="-3.5"
+      <use href="#near_rail" stroke="#e6cfac80" stroke-width="1.3" y="-3.5"
         filter="{if ($hdr) then 'url(#glint_hdr)' else ()}"/>
     </g>
+
     <use href="#return_rail"/>
     <use href="#return_rail" x="-1024"/>
     <use href="#post" transform="translate(855 276) scale(.94 .89)"/>
     <use href="#post" transform="translate(641 310) scale(1.21 1)"/>
 
     <!-- End grain and the lashings on the nearest post. -->
+
     <path fill="#58402c" d="M630 321L643 314 650 320 648 343 634 348 628 343Z"/>
     <path fill="#966340" d="M628 322L640 318 646 325 645 341 633 346 629 341Z"/>
     <path fill="#c7915d" d="M628 322L635 319 642 324 641 337 634 343 630 340Z"/>
     <path stroke="#ebc289" stroke-width="1.5" fill="none" d="M629 326L634 322 639 324 640 334 636 340"/>
     <path stroke="#534336" stroke-width="2.1" fill="none" d="M633 352L648 347M633 355L649 350
       M633 359L648 354M713 293L723 296M712 296L723 299M849 292L861 290M849 295L861 293"/>
+
     <g fill="#35291e">
       <circle cx="636" cy="332" r="2.1"/>
       <circle cx="719" cy="286" r="1.6"/>

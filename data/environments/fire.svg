@@ -5,34 +5,43 @@
   width="1024" height="512" viewBox="0 0 1024 512">
 
   <title>Burning Oil Slick</title>
-  <desc>
-Burning oil slicks on open water for LightingFX environment reflections.
+  <desc>Burning oil slicks on open water for LightingFX environment reflections.</desc>
 
-Supported parameters:
+  <xvg:params>
+    <!-- Optional grading inputs keep the grade filter off until an override is supplied. -->
+    <xvg:group label="Rendering">
+      <xvg:param name="hdr" type="bool" default="1" label="HDR lighting"
+        desc="Emit linear HDR light for reflections and bloom."/>
+    </xvg:group>
 
-hdr           Emit linear HDR light (1), or render in SDR (0)
-tint          Overall colour cast (#ffffff)
-brightness    Exposure multiplier (1)
-saturation    Saturation multiplier (1)
-flameHeight   Relative height of the flames, 0.5..1.5 (1)
-roughness     Distortion of the reflection, 0..1 (0.65)
-variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
-  </desc>
+    <xvg:group label="Colour grading">
+      <xvg:param name="brightness" type="number" min="0" max="2" step="0.01" label="Brightness"
+        desc="Exposure multiplier. The neutral value is 1."/>
+      <xvg:param name="saturation" type="number" min="0" max="2" step="0.01" label="Saturation"
+        desc="Saturation multiplier. The neutral value is 1."/>
+    </xvg:group>
 
-  <xvg:let name="hdr" expr="xvg:num('hdr', 1) != 0"/>
-  <xvg:let name="seed" expr="round(xvg:num('variation', 147))"/>
-  <xvg:let name="flameHeight" expr="xvg:clamp(xvg:num('flameHeight', 1), 0.5, 1.5)"/>
-  <xvg:let name="roughness" expr="xvg:clamp(xvg:num('roughness', 0.65), 0, 1)"/>
+    <xvg:group label="Scene">
+      <xvg:param name="variation" type="int" default="147" step="1" label="Variation seed"
+        desc="Seed for the flames, smoke, haze, oil, water and sparks."/>
+      <xvg:param name="flameHeight" type="number" default="1" min="0.5" max="1.5" step="0.01" clamp="true"
+        label="Flame height"
+        desc="Relative height of the flames, 0.5..1.5."/>
+      <xvg:param name="roughness" type="number" default="0.65" min="0" max="1" step="0.01" clamp="true"
+        label="Reflection roughness"
+        desc="Distortion of the reflection, 0..1."/>
+    </xvg:group>
+  </xvg:params>
+
   <xvg:let name="waterScale" expr="if ($roughness > 0.25) then 0.5 else 1"/>
-  <xvg:let name="graded" expr="xvg:defined('tint') or xvg:defined('brightness') or xvg:defined('saturation')"/>
+  <xvg:let name="graded" expr="xvg:defined('brightness') or xvg:defined('saturation')"/>
 
   <defs>
     <filter id="scene_grade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="512"
       xvg:precision="{if ($hdr) then 'hdr' else 'sdr'}"
       color-interpolation-filters="{if ($hdr) then 'linearRGB' else 'sRGB'}">
-      <feFlood flood-color="param(tint) #ffffff" result="tint_fill"/>
-      <feBlend in="SourceGraphic" in2="tint_fill" mode="multiply" result="tinted"/>
-      <xvg:feMath in="tinted" operator="multiply" valueB="param(brightness) 1" outputMode="image" result="exposed"/>
+      <xvg:feMath in="SourceGraphic" operator="multiply" valueB="param(brightness) 1" outputMode="image"
+        result="exposed"/>
       <feColorMatrix in="exposed" type="saturate" values="param(saturation) 1"/>
     </filter>
 
@@ -91,10 +100,10 @@ variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
         result="vortex_ramp"/>
 
       <xvg:feFractalNoise y="0" height="256" type="fractalNoise" baseFrequency=".0068359375 .0025" period="7 2"
-        seed="{$seed + 2}" numOctaves="3" persistence=".52" normalise="true" outputMode="height"
+        seed="{$variation + 2}" numOctaves="3" persistence=".52" normalise="true" outputMode="height"
         resolutionScale=".25" result="clusters"/>
       <xvg:feFractalNoise y="0" height="256" type="fractalNoise" baseFrequency=".015625 .006" period="16 3"
-        seed="{$seed + 3}" numOctaves="3" persistence=".52" normalise="true" outputMode="height"
+        seed="{$variation + 3}" numOctaves="3" persistence=".52" normalise="true" outputMode="height"
         resolutionScale=".25" result="sub_clusters"/>
       <xvg:feMath in="clusters" in2="sub_clusters" operator="lerp" valueC=".36" resolutionScale=".25"
         result="plume_field"/>
@@ -120,10 +129,10 @@ variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
       <!-- Bold directional macro vortex streamfunction (90+ px sweeping eddies) coupled to fire intensity
         via feEdge parameter map, paired with a coherent crosswind shear and buoyant updraft. -->
       <xvg:feFractalNoise y="0" height="256" type="fractalNoise" baseFrequency=".009765625 .0078125" period="10 2"
-        seed="{$seed + 1}" numOctaves="2" persistence=".38" normalise="true" outputMode="height"
+        seed="{$variation + 1}" numOctaves="2" persistence=".38" normalise="true" outputMode="height"
         resolutionScale=".5" result="psi_macro"/>
       <xvg:feFractalNoise y="0" height="256" type="fractalNoise" baseFrequency=".021484375 .01953125" period="22 5"
-        seed="{$seed + 4}" numOctaves="2" persistence=".36" normalise="true" outputMode="height"
+        seed="{$variation + 4}" numOctaves="2" persistence=".36" normalise="true" outputMode="height"
         resolutionScale=".5" result="psi_roll"/>
       <xvg:feMath in="psi_macro" in2="psi_roll" operator="lerp" valueC=".26" resolutionScale=".5" result="psi"/>
       <xvg:feEdge y="0" height="256" in="psi" method="scharr" outputMode="gradient" edgeMode="repeat"
@@ -159,10 +168,10 @@ variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
 
       <!-- Crisp billowing flame volumes whose fine detail scales with fire intensity via parameter map. -->
       <xvg:feFractalNoise y="0" height="256" type="billow" baseFrequency=".021484375 .015625" period="22 4"
-        seed="{$seed + 7}" numOctaves="4" persistence=".54" normalise="true" outputMode="height"
+        seed="{$variation + 7}" numOctaves="4" persistence=".54" normalise="true" outputMode="height"
         resolutionScale=".5" result="billows"/>
       <xvg:feFractalNoise y="0" height="256" type="billow" baseFrequency=".046875 .03515625" period="48 9"
-        seed="{$seed + 13}" numOctaves="4" persistence=".54" normalise="true" outputMode="height" result="licks">
+        seed="{$variation + 13}" numOctaves="4" persistence=".54" normalise="true" outputMode="height" result="licks">
         <xvg:param target="persistence" in="vortex_drive" min=".40" max=".64"/>
       </xvg:feFractalNoise>
       <xvg:feMath in="altitude" operator="smoothstep" valueB="0" valueC=".32" resolutionScale=".25"
@@ -177,7 +186,7 @@ variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
 
       <!-- Break the distant slick into blazing banks and cooler openings along the horizon. -->
       <xvg:feFractalNoise y="0" height="256" type="fractalNoise" baseFrequency=".005859375 .001" period="6 1"
-        seed="{$seed + 11}" numOctaves="4" persistence=".48" outputMode="height" resolutionScale=".25"
+        seed="{$variation + 11}" numOctaves="4" persistence=".48" outputMode="height" resolutionScale=".25"
         result="horizon_oil"/>
       <xvg:feMath in="horizon_oil" operator="smoothstep" valueB=".44" valueC=".23" resolutionScale=".25"
         result="horizon_thin"/>
@@ -207,7 +216,7 @@ variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
 
       <!-- Carry the smoke in the same eddies as the flames. -->
       <xvg:feFractalNoise y="0" height="256" type="billow" baseFrequency=".009765625 .01171875" period="10 3"
-        seed="{$seed + 20}" numOctaves="6" persistence=".56" normalise="true" outputMode="height"
+        seed="{$variation + 20}" numOctaves="6" persistence=".56" normalise="true" outputMode="height"
         resolutionScale=".5" result="soot"/>
       <xvg:feLookup in="soot" coordinates="curl_map" edgeMode="repeat" resolutionScale=".5" result="smoke"/>
 
@@ -242,12 +251,12 @@ variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
 
       <!-- Keep the distant fog continuous with broad, soft variations and fine atmospheric grain. -->
       <xvg:feFractalNoise y="0" height="256" type="billow" baseFrequency=".0029296875 .00390625" period="3 1"
-        seed="{$seed + 21}" numOctaves="2" persistence=".4" normalise="true" outputMode="height"
+        seed="{$variation + 21}" numOctaves="2" persistence=".4" normalise="true" outputMode="height"
         resolutionScale=".25" result="haze_banks"/>
       <feGaussianBlur in="haze_banks" stdDeviation="18" edgeMode="wrap" xvg:outputMode="height"
         xvg:resolutionScale=".25" result="soft_haze"/>
       <xvg:feFractalNoise y="0" height="256" type="fractalNoise" baseFrequency=".6875" period="704 176"
-        seed="{$seed + 22}" numOctaves="1" amplitude=".52" outputMode="height" result="haze_grain"/>
+        seed="{$variation + 22}" numOctaves="1" amplitude=".52" outputMode="height" result="haze_grain"/>
       <xvg:feMath in="soft_haze" in2="haze_grain" operator="add" result="haze_density"/>
       <xvg:feGradientMap in="haze_density" result="red_haze">
         <stop offset=".22" stop-color="#110102"/>
@@ -261,7 +270,7 @@ variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
       <feBlend in="red_haze" in2="near_sky" mode="screen" xvg:amountMask="haze_mask" result="flames"/>
 
       <!-- Scatter glowing sparks seamlessly across 360 degrees, fading out toward the zenith. -->
-      <xvg:feScatter y="0" height="256" background="flames" blendMode="screen" seed="{$seed + 19}"
+      <xvg:feScatter y="0" height="256" background="flames" blendMode="screen" seed="{$variation + 19}"
         cellSize="32" period="32 0" density=".5" size="5.6" sizeJitter=".45" aspectJitter=".35"
         rotationJitter="22" layers="2" layerScale=".5" layerOpacity=".75" opacity=".95" result="blaze">
         <xvg:particle in="SourceGraphic" rect="0 0 16 16" weight="1"/>
@@ -279,12 +288,12 @@ variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
       <!-- Feather the horizon edge safely below y = 256 with gentle undulation and interleaved horizontal
         water streaks so flames and ripples weave together without distorting the sky above. -->
       <xvg:feFractalNoise y="0" height="280" type="fractalNoise" baseFrequency=".009765625 .002" period="10 2"
-        seed="{$seed + 12}" numOctaves="4" persistence=".5" outputMode="height" resolutionScale=".5"
+        seed="{$variation + 12}" numOctaves="4" persistence=".5" outputMode="height" resolutionScale=".5"
         result="far_edge"/>
       <xvg:feMath in="far_edge" operator="multiply" valueB=".026" resolutionScale=".5" result="far_undulate"/>
       <xvg:feMath in="far_undulate" operator="add" valueB=".028" resolutionScale=".5" result="far_drop"/>
       <xvg:feFractalNoise y="250" height="30" type="fractalNoise" baseFrequency=".021484375 .16" period="22 45"
-        seed="{$seed + 5}" numOctaves="3" persistence=".52" outputMode="height" resolutionScale=".5"
+        seed="{$variation + 5}" numOctaves="3" persistence=".52" outputMode="height" resolutionScale=".5"
         result="far_ripples"/>
       <xvg:feMath in="far_ripples" operator="subtract" valueB=".5" resolutionScale=".5" result="far_wave"/>
       <xvg:feMath in="far_wave" operator="multiply" valueB="{0.006 + 0.042 * $roughness}" resolutionScale=".5"
@@ -304,9 +313,10 @@ variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
       <xvg:feMath in="raw_dist" operator="max" valueB="0" resolutionScale=".25" result="water_dist"/>
 
       <xvg:feFractalNoise y="256" height="256" type="fractalNoise" baseFrequency=".04296875 .42" period="44 110"
-        seed="{$seed + 5}" numOctaves="3" persistence=".55" outputMode="height" result="ripples"/>
+        seed="{$variation + 5}" numOctaves="3" persistence=".55" outputMode="height" result="ripples"/>
       <xvg:feFractalNoise y="256" height="256" type="fractalNoise" baseFrequency=".01953125 .16" period="20 42"
-        seed="{$seed + 6}" numOctaves="3" persistence=".5" outputMode="height" resolutionScale=".5" result="swell"/>
+        seed="{$variation + 6}" numOctaves="3" persistence=".5" outputMode="height" resolutionScale=".5" result="swell"
+          />
       <xvg:feMath in="depth" operator="smoothstep" valueB=".04" valueC=".62" resolutionScale=".25" result="near"/>
       <xvg:feMath in="water_dist" operator="smoothstep" valueB="0" valueC=".09" resolutionScale=".25"
         result="persp_x"/>
@@ -412,7 +422,7 @@ variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
 
       <!-- Distant slicks burn across y = 261..283, interleaving flames and water just below the horizon. -->
       <xvg:feFractalNoise y="160" height="192" type="fractalNoise" baseFrequency=".0107421875 .003" period="11 2"
-        seed="{$seed + 14}" numOctaves="4" persistence=".48" outputMode="height" resolutionScale=".5"
+        seed="{$variation + 14}" numOctaves="4" persistence=".48" outputMode="height" resolutionScale=".5"
         result="back_edge"/>
       <xvg:feMath in="back_edge" operator="multiply" valueB=".13" resolutionScale=".5" result="back_curve"/>
       <xvg:feMath y="160" height="192" in="latitude" in2="back_curve" operator="add" resolutionScale=".5"
@@ -429,7 +439,7 @@ variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
         edgeMode="repeat" resolutionScale=".5" result="back_fire"/>
 
       <xvg:feFractalNoise y="160" height="192" type="fractalNoise" baseFrequency=".009765625 .001" period="10 1"
-        seed="{$seed + 15}" numOctaves="4" persistence=".45" outputMode="height" resolutionScale=".5"
+        seed="{$variation + 15}" numOctaves="4" persistence=".45" outputMode="height" resolutionScale=".5"
         result="back_oil"/>
       <xvg:feMath in="back_oil" operator="smoothstep" valueB=".495" valueC=".28" resolutionScale=".5"
         result="back_thin"/>
@@ -455,7 +465,7 @@ variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
       <!-- The middle patches burn around y = 301.  Fold the flame field about the local waterline,
         ramping wave deflection and trough cooling smoothly with distance below the flame base. -->
       <xvg:feFractalNoise y="160" height="264" type="fractalNoise" baseFrequency=".0068359375 .003" period="7 2"
-        seed="{$seed + 8}" numOctaves="4" persistence=".48" outputMode="height" resolutionScale=".5"
+        seed="{$variation + 8}" numOctaves="4" persistence=".48" outputMode="height" resolutionScale=".5"
         result="mid_edge"/>
       <xvg:feMath in="mid_edge" operator="multiply" valueB=".22" resolutionScale=".5" result="mid_curve"/>
       <xvg:feMath y="160" height="264" in="latitude" in2="mid_curve" operator="add" resolutionScale=".5"
@@ -472,7 +482,7 @@ variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
 
       <!-- Cool the flames where the oil thins and warm-cool reflections across wave troughs. -->
       <xvg:feFractalNoise y="160" height="264" type="fractalNoise" baseFrequency=".0087890625 .001" period="9 1"
-        seed="{$seed + 9}" numOctaves="4" persistence=".42" outputMode="height" resolutionScale=".5"
+        seed="{$variation + 9}" numOctaves="4" persistence=".42" outputMode="height" resolutionScale=".5"
         result="mid_oil"/>
       <xvg:feMath in="mid_oil" operator="smoothstep" valueB=".564" valueC=".33" resolutionScale=".5"
         result="mid_thin"/>
@@ -493,7 +503,7 @@ variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
 
       <!-- The nearest slick burns around y = 355.  Sample a different longitude at a larger scale. -->
       <xvg:feFractalNoise y="224" height="240" type="fractalNoise" baseFrequency=".0068359375 .003" period="7 2"
-        seed="{$seed + 17}" numOctaves="4" persistence=".48" outputMode="height" resolutionScale=".5"
+        seed="{$variation + 17}" numOctaves="4" persistence=".48" outputMode="height" resolutionScale=".5"
         result="front_edge"/>
       <xvg:feMath in="front_edge" operator="multiply" valueB=".27" resolutionScale=".5" result="front_curve"/>
       <xvg:feMath y="224" height="240" in="latitude" in2="front_curve" operator="add" resolutionScale=".5"
@@ -509,7 +519,7 @@ variation     Seed for the flames, smoke, haze, oil, water and sparks (147)
         edgeMode="repeat" result="front_fire"/>
 
       <xvg:feFractalNoise y="224" height="240" type="fractalNoise" baseFrequency=".0078125 .001" period="8 1"
-        seed="{$seed + 18}" numOctaves="4" persistence=".42" outputMode="height" resolutionScale=".5"
+        seed="{$variation + 18}" numOctaves="4" persistence=".42" outputMode="height" resolutionScale=".5"
         result="front_oil"/>
       <xvg:feMath in="front_oil" operator="smoothstep" valueB=".573" valueC=".35" resolutionScale=".5"
         result="front_thin"/>
