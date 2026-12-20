@@ -1496,13 +1496,13 @@ if (KOTUKU_INSTALL)
       #install (FILES "${PROJECT_SOURCE_DIR}/data/logos/kotuku-badge-ext.svg"
       #   DESTINATION "share/icons/hicolor/scalable/apps"
       #   RENAME "origo.svg")
-      install (FILES "${PROJECT_SOURCE_DIR}/data/logos/kotuku-badge-16.png"
+      install (FILES "${PROJECT_SOURCE_DIR}/data/logos/kotuku_badge_16.png"
          DESTINATION "share/icons/hicolor/16x16/apps"
          RENAME "origo.png")
-      install (FILES "${PROJECT_SOURCE_DIR}/data/logos/kotuku-badge-32.png"
+      install (FILES "${PROJECT_SOURCE_DIR}/data/logos/kotuku_badge_32.png"
          DESTINATION "share/icons/hicolor/32x32/apps"
          RENAME "origo.png")
-      install (FILES "${PROJECT_SOURCE_DIR}/data/logos/kotuku-badge-256.png"
+      install (FILES "${PROJECT_SOURCE_DIR}/data/logos/kotuku_badge_256.png"
          DESTINATION "share/icons/hicolor/256x256/apps"
          RENAME "origo.png")
    endif ()

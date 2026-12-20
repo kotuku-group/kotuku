@@ -47,7 +47,7 @@ Examples:
   origo examples/ripple.tiri warp frames=60 save=ripple.png
 ]],
       args        = array<table> {
-         { name = 'image', type = 'str', default = 'data/logos/kotuku-square.png', comment = 'Image to display.' },
+         { name = 'image', type = 'str', default = 'data/logos/kotuku_square.png', comment = 'Image to display.' },
          { name = 'detail', type = 'int', default = 2,
            comment = 'Divisor of the image size that gives the simulation resolution.  Higher values are faster.' },
          { name = 'strength', type = 'int', default = 15, comment = 'Size of new drops, 2 - 200.' },

@@ -11,6 +11,7 @@
     <xvg:param name="tintAmount" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
                label="Tint Amount" desc="Blend from artwork colour (0) to Tint colour (1)."/>
   </xvg:params>
+
   <defs>
     <filter id="eidStyliseSoftGlow" filterUnits="objectBoundingBox" x="0" y="0" width="100%" height="100%"
             xvg:pad="{ceiling($radius * 3)}" color-interpolation-filters="sRGB">

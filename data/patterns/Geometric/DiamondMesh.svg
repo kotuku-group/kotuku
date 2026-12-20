@@ -1,8 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Diamond mesh</title>
   <desc>A white mesh perforated with rounded diamond holes that alternate between large and small, each small hole
     set between four large ones.  The holes are transparent.  Parameters: fore.</desc>
+
   <defs>
     <xvg:params>
       <xvg:group label="Colours">
@@ -13,6 +16,7 @@
     <!-- The tile is filled and the holes are cut from it by the even-odd rule.  Each hole is a square with 5 unit
          corner radii, turned 45 degrees.  The large holes (25.5 unit sides) sit on the corners of the tile and the
          small hole (19.5 unit sides) sits at its centre.  The mesh between neighbouring holes is 5.78 units wide. -->
+
     <pattern id="pidGeometricDiamondMesh" patternUnits="userSpaceOnUse" width="36" height="36"
       viewBox="0 0 40 40">
       <path fill="param(fore)" fill-rule="evenodd" d="M0,0H40V40H0Z
@@ -28,5 +32,6 @@
           a5,5 0 0 1 0,-7.07Z"/>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidGeometricDiamondMesh)"/>
 </svg>
