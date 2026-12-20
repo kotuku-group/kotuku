@@ -1,8 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Canvas</title>
   <desc>A heavy cotton duck canvas in natural khaki, woven in a tight, even plain weave.
     Parameters: baseColour, shadow.</desc>
+
   <defs>
     <xvg:params>
       <xvg:group label="Fabric">
@@ -13,6 +16,7 @@
 
     <pattern id="pidTextilesCanvas" patternUnits="userSpaceOnUse" width="100" height="100" viewBox="0 0 100 100">
       <rect width="100" height="100" fill="param(baseColour)"/>
+
       <g fill="none">
       <!-- Plain weave: each thread rounds over alternate crossings -->
       <path stroke="param(shadow)" stroke-opacity=".1" stroke-width="0.6" d="
@@ -68,5 +72,6 @@
       </g>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidTextilesCanvas)"/>
 </svg>

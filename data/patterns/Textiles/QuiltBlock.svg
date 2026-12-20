@@ -1,8 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Quilt block</title>
   <desc>A repeating patchwork quilt block in cream, blue and rust linen, with stitched seams and a coarse plain
     weave.</desc>
+
   <defs>
     <pattern id="pidTextilesQuiltBlock" patternUnits="userSpaceOnUse" width="100" height="100" viewBox="0 0 100 100">
       <rect width="100" height="100" fill="#efe2c4"/>
@@ -10,6 +13,7 @@
       <path fill="#c8553d" d="M50,10L90,50L50,90L10,50Z"/>
       <rect x="35" y="35" width="30" height="30" fill="#efe2c4"/>
       <circle cx="50" cy="50" r="8" fill="#3e6b8a"/>
+
       <!-- Linen weave -->
       <g fill="none">
       <path stroke="#000" stroke-opacity=".07" stroke-width=".5" d="
@@ -72,6 +76,7 @@
         M21,0.36v5.2M93,14.07v4.39M43,0.17v6.63M25,71.3v7.46M9,39.29v7.99M75.57,55h7.2M85,28.56v7.65M71,12.73v5.1
         M33,73.9v7.87M31,30.08v5.57M83,16.17v3.64M57,90.63v7.98M71,19.24v3M41,23.91v3.92M75.21,43h5.24"/>
       </g>
+
       <!-- Seams pressed into the wadding, then quilted with running stitches -->
       <path fill="none" stroke="#000" stroke-opacity=".22" stroke-width="1.2"
         d="M50,0L0,50L50,100L100,50Z M50,10L90,50L50,90L10,50Z M35,35h30v30h-30Z"/>
@@ -81,5 +86,6 @@
         stroke-dasharray="1.8 1.34"/>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidTextilesQuiltBlock)"/>
 </svg>

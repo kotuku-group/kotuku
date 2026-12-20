@@ -1,8 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>NavyPlaid</title>
   <desc>A repeating navy plaid with ochre bands and a pale grey overcheck, woven in a 2/2 twill so that the
     colours mix wherever the warp and weft differ.</desc>
+
   <defs>
     <clipPath id="clipTextilesNavyPlaidTwill">
       <path d="

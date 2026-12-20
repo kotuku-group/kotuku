@@ -1,7 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Corduroy</title>
   <desc>A camel corduroy with rounded wales every 6 pixels and a fine cut pile.</desc>
+
   <defs>
     <linearGradient id="gradTextilesCorduroyWale" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="#000" stop-opacity="0.45"/>
@@ -10,8 +13,10 @@
       <stop offset="0.7" stop-color="#000" stop-opacity="0"/>
       <stop offset="1" stop-color="#000" stop-opacity="0.45"/>
     </linearGradient>
+
     <pattern id="pidTextilesCorduroy" patternUnits="userSpaceOnUse" width="96" height="96" viewBox="0 0 96 96">
       <rect width="96" height="96" fill="#9a6a3a"/>
+
       <g fill="none">
       <!-- Wales of uneven tone, each rounded by a shading gradient -->
       <path stroke="#000" stroke-opacity=".08" stroke-width="6" d="M3,0v96M21,0v96M27,0v96M33,0v96"/>
@@ -35,6 +40,7 @@
       <path stroke="#2a1a0c" stroke-opacity=".5" stroke-width="0.6" d="
         M0,0v96M6,0v96M12,0v96M18,0v96M24,0v96M30,0v96M36,0v96M42,0v96M48,0v96M54,0v96M60,0v96M66,0v96M72,0v96
         M78,0v96M84,0v96M90,0v96"/>
+
       <!-- Cut pile -->
       <path stroke="#000" stroke-opacity=".18" stroke-width="0.5" d="
         M63.31,34.58v1.6M69.42,35.25v1.39M19.83,94.68v1.06M33.32,-0.97v1.1M33.32,95.03v1.1M21.09,78.13v1.53
@@ -93,5 +99,6 @@
       </g>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidTextilesCorduroy)"/>
 </svg>

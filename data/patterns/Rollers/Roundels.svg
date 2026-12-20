@@ -1,8 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Roundels</title>
   <desc>Ringed bosses alternating with pointed lens frames between two rails.  Rendered as a flat fill for use as a
     horizontal border.  Parameters: fore.</desc>
+
   <defs>
     <xvg:params>
       <xvg:group label="Border">
@@ -69,5 +72,6 @@
         L75.45,43.95L76.39,45.62L77.26,47.33L78.03,49.08ZM84,124L84,120L0,120L0,124Z"/>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidRollersRoundels)"/>
 </svg>

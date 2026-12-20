@@ -1,7 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>BuffaloCheck</title>
   <desc>A bold red and black buffalo check of equal squares, with a 2/2 twill where red and black cross.</desc>
+
   <defs>
     <clipPath id="clipTextilesBuffaloCheckTwill">
       <path d="
@@ -12,10 +15,13 @@
         M48,0h1l-32,32h-1ZM50,0h1l-32,32h-1ZM52,0h1l-32,32h-1ZM54,0h1l-32,32h-1ZM56,0h1l-32,32h-1ZM58,0h1l-32,32h-1Z
         M60,0h1l-32,32h-1ZM62,0h1l-32,32h-1Z"/>
     </clipPath>
+
     <pattern id="pidTextilesBuffaloCheck" patternUnits="userSpaceOnUse" width="64" height="64" viewBox="0 0 32 32">
       <rect width="32" height="32" fill="#b5202d"/>
+
       <!-- Warp -->
       <path fill="#1b1516" d="M16,0h16v32h-16Z"/>
+
       <!-- Weft, woven through the warp -->
       <g clip-path="url(#clipTextilesBuffaloCheckTwill)">
         <path fill="#b5202d" d="M0,0h32v16h-32Z"/>
@@ -23,5 +29,6 @@
       </g>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidTextilesBuffaloCheck)"/>
 </svg>

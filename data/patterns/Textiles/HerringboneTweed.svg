@@ -1,5 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>HerringboneTweed</title>
   <desc>A grey herringbone tweed: a dark warp and light weft woven in a twill that reverses direction every
     twelve units to form the chevron columns.</desc>
@@ -28,7 +30,6 @@
 
     <pattern id="pidTextilesHerringboneTweed" patternUnits="userSpaceOnUse" width="48" height="48" viewBox="0 0 24 24">
       <rect width="24" height="24" fill="#3e3a35"/>
-      <!-- Warp -->
       <!-- Weft, woven through the warp -->
       <g clip-path="url(#clipTextilesHerringboneTweedTwill)">
         <path fill="#a9a294" d="M0,0h24v24h-24Z"/>

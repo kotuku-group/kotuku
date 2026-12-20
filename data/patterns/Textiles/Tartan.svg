@@ -1,8 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Tartan</title>
   <desc>A repeating red tartan with black, blue, yellow and white overchecks.  The weft is clipped to diagonal
     bands so that it shows through the warp in a 2/2 twill.</desc>
+
   <defs>
     <clipPath id="clipTextilesTartanTwill">
       <path d="
@@ -25,8 +28,10 @@
         M176,0h1l-94,94h-1ZM178,0h1l-94,94h-1ZM180,0h1l-94,94h-1ZM182,0h1l-94,94h-1ZM184,0h1l-94,94h-1Z
         M186,0h1l-94,94h-1Z"/>
     </clipPath>
+
     <pattern id="pidTextilesTartan" patternUnits="userSpaceOnUse" width="188" height="188" viewBox="0 0 94 94">
       <rect width="94" height="94" fill="#d6151b"/>
+
       <!-- Warp -->
       <path fill="#2f619f" d="M24,0h2v94h-2Z M92,0h2v94h-2Z"/>
       <path fill="#130b07" d="
@@ -34,6 +39,7 @@
         M86,0h6v94h-6Z"/>
       <path fill="#fbdf2c" d="M32,0h2v94h-2Z M84,0h2v94h-2Z"/>
       <path fill="#fef8f1" d="M36,0h2v94h-2Z M58,0h2v94h-2Z M80,0h2v94h-2Z"/>
+
       <!-- Weft, woven through the warp -->
       <g clip-path="url(#clipTextilesTartanTwill)">
         <path fill="#d6151b" d="M0,0h94v24h-94Z M0,48h94v6h-94Z M0,56h94v2h-94Z M0,60h94v2h-94Z M0,64h94v6h-94Z"/>
@@ -46,5 +52,6 @@
       </g>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidTextilesTartan)"/>
 </svg>

@@ -1,8 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>GlenCheck</title>
   <desc>A charcoal and cream Glen check, alternating blocks of houndstooth with blocks of fine two-and-two
     hairline check.</desc>
+
   <defs>
     <clipPath id="clipTextilesGlenCheckTwill">
       <path d="
@@ -13,12 +16,15 @@
         M48,0h1l-32,32h-1ZM50,0h1l-32,32h-1ZM52,0h1l-32,32h-1ZM54,0h1l-32,32h-1ZM56,0h1l-32,32h-1ZM58,0h1l-32,32h-1Z
         M60,0h1l-32,32h-1ZM62,0h1l-32,32h-1Z"/>
     </clipPath>
+
     <pattern id="pidTextilesGlenCheck" patternUnits="userSpaceOnUse" width="64" height="64" viewBox="0 0 32 32">
       <rect width="32" height="32" fill="#2d2c2e"/>
+
       <!-- Warp -->
       <path fill="#dcd8cf" d="
         M2,0h2v32h-2Z M6,0h2v32h-2Z M10,0h2v32h-2Z M14,0h2v32h-2Z M17,0h1v32h-1Z M19,0h1v32h-1Z M21,0h1v32h-1Z
         M23,0h1v32h-1Z M25,0h1v32h-1Z M27,0h1v32h-1Z M29,0h1v32h-1Z M31,0h1v32h-1Z"/>
+
       <!-- Weft, woven through the warp -->
       <g clip-path="url(#clipTextilesGlenCheckTwill)">
         <path fill="#2d2c2e" d="
@@ -30,5 +36,6 @@
       </g>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidTextilesGlenCheck)"/>
 </svg>

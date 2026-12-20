@@ -1,18 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Argyle</title>
   <desc>A navy and green argyle on a pale blue ground, with dashed white lines crossing through the green
     diamonds.</desc>
+
   <defs>
     <pattern id="pidTextilesArgyle" patternUnits="userSpaceOnUse" width="48" height="75" viewBox="0 0 96 150">
       <rect width="96" height="150" fill="#d0e0fd"/>
+
       <path fill="#314061" d="
         M0,-37.5l24,37.5l-24,37.5l-24,-37.5Z M96,-37.5l24,37.5l-24,37.5l-24,-37.5Z
         M48,37.5l24,37.5l-24,37.5l-24,-37.5Z M0,112.5l24,37.5l-24,37.5l-24,-37.5Z
         M96,112.5l24,37.5l-24,37.5l-24,-37.5Z"/>
+
       <path fill="#42805f" d="
         M48,-37.5l24,37.5l-24,37.5l-24,-37.5Z M0,37.5l24,37.5l-24,37.5l-24,-37.5Z
         M96,37.5l24,37.5l-24,37.5l-24,-37.5Z M48,112.5l24,37.5l-24,37.5l-24,-37.5Z"/>
+
       <path fill="none" stroke="#f4fff8" stroke-width="1.6" d="
         M46.5,-2.344l3,4.688 M50.5,3.906l3,4.688 M54.5,10.156l3,4.688 M58.5,16.406l3,4.688 M62.5,22.656l3,4.688
         M66.5,28.906l3,4.688 M70.5,35.156l3,4.688 M74.5,41.406l3,4.688 M78.5,47.656l3,4.688 M82.5,53.906l3,4.688
@@ -28,5 +34,6 @@
         M49.5,147.656l-3,4.688"/>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidTextilesArgyle)"/>
 </svg>

@@ -1,10 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Bamboo</title>
   <desc>A long green bamboo cane lying on the horizontal, with uneven internodes, flared nodes and curved joint
     lines.  Linocut gouges and joint rings are highlighted on the upper side of the cane and shaded on the
     lower side, and both are alpha blended over the cane.  Rendered as flat fills for use as a horizontal
     border.  Parameters: fore, highlight, shade.</desc>
+
   <defs>
     <xvg:params>
       <xvg:group label="Border">

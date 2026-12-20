@@ -1,7 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Madras</title>
   <desc>A bright summer madras plaid in red, yellow, green, blue and orange, with fine white overchecks.</desc>
+
   <defs>
     <clipPath id="clipTextilesMadrasTwill">
       <path d="
@@ -19,6 +22,7 @@
         M126,0h1l-70,70h-1ZM128,0h1l-70,70h-1ZM130,0h1l-70,70h-1ZM132,0h1l-70,70h-1ZM134,0h1l-70,70h-1Z
         M136,0h1l-70,70h-1ZM138,0h1l-70,70h-1Z"/>
     </clipPath>
+
     <pattern id="pidTextilesMadras" patternUnits="userSpaceOnUse" width="140" height="140" viewBox="0 0 70 70">
       <rect width="70" height="70" fill="#c8323c"/>
       <!-- Warp -->
@@ -27,6 +31,7 @@
       <path fill="#3f8f5a" d="M28,0h10v70h-10Z M40,0h4v70h-4Z"/>
       <path fill="#2d5fa0" d="M44,0h12v70h-12Z M58,0h4v70h-4Z"/>
       <path fill="#e8823a" d="M62,0h6v70h-6Z"/>
+
       <!-- Weft, woven through the warp -->
       <g clip-path="url(#clipTextilesMadrasTwill)">
         <path fill="#c8323c" d="M0,0h70v16h-70Z M0,18h70v4h-70Z"/>
@@ -38,5 +43,6 @@
       </g>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidTextilesMadras)"/>
 </svg>

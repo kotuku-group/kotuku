@@ -90,7 +90,7 @@ An effect file defines a filter and draws nothing itself:
     <xvg:param name="radius" type="number" default="6" min="0" max="40" label="Radius"/>
   </xvg:params>
   <defs>
-    <filter id="eidPhotoSoftGlow" x="-20%" y="-20%" width="140%" height="140%">
+    <filter id="eidStyliseSoftGlow" x="-20%" y="-20%" width="140%" height="140%">
       <feGaussianBlur in="SourceGraphic" stdDeviation="{$radius}" result="glow"/>
       <feMerge>
         <feMergeNode in="glow"/>
@@ -109,7 +109,7 @@ An effect file defines a filter and draws nothing itself:
 
 ### Public filter ID
 
-Name the filter `eid<Category><Name>`, e.g. `eidPhotoSoftGlow` for `Stylise/SoftGlow.svg`.  Bundled effects must follow
+Name the filter `eid<Category><Name>`, e.g. `eidStyliseSoftGlow` for `Stylise/SoftGlow.svg`.  Bundled effects must follow
 this convention, because it keeps IDs unique when effects are embedded in exported documents.
 
 The public filter is the first of these that exists:

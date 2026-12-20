@@ -1,5 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
   <title>Triquetra knotwork</title>
   <desc>A chain of interlaced triquetra knots that alternately point up and down, with the lobes of neighbouring
     knots woven together.  Rendered as a flat fill for use as a horizontal border.  Parameters: fore.</desc>
@@ -136,5 +137,6 @@
         L92.36,59.29L94.37,60.83L96.27,62.42L98.1,64.09Z"/>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidRollersTriquetra)"/>
 </svg>

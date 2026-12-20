@@ -1,10 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Chalk stripe</title>
   <desc>A charcoal flannel suiting with soft, fuzzy chalk stripes every 32 pixels.</desc>
+
   <defs>
     <pattern id="pidTextilesChalkStripe" patternUnits="userSpaceOnUse" width="96" height="96" viewBox="0 0 96 96">
       <rect width="96" height="96" fill="#45484e"/>
+
       <g fill="none">
       <!-- Charcoal flannel, brushed to a soft nap -->
       <path stroke="#000" stroke-opacity=".06" stroke-width="1.6" d="
@@ -125,5 +129,6 @@
       </g>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidTextilesChalkStripe)"/>
 </svg>

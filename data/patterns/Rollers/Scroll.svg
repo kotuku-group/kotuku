@@ -1,9 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Scroll</title>
   <desc>An ornamental border of lens shapes whose arcs cross at the tips and curl into scrolls, separated by
     bracketed ring pairs and accented with dots.  Rendered as a flat fill for use as a horizontal border.
     Parameters: fore.</desc>
+
   <defs>
     <xvg:params>
       <xvg:group label="Border">
@@ -208,5 +211,6 @@
         L236.82,104.82L237.15,104.52L237.5,104.26L237.88,104.03L238.28,103.84L238.98,103.62L239.41,103.54Z"/>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidRollersScroll)"/>
 </svg>

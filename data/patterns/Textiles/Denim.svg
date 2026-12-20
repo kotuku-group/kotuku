@@ -1,13 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Denim</title>
   <desc>A repeating indigo denim in a 3/1 twill, with white weft ribs, streaky ring-dyed warp, slubs and faint
     stonewashed fading.</desc>
+
   <defs>
     <radialGradient id="gradTextilesDenimFade">
       <stop offset="0" stop-color="#fff" stop-opacity=".1"/>
       <stop offset="1" stop-color="#fff" stop-opacity="0"/>
     </radialGradient>
+
     <pattern id="pidTextilesDenim" patternUnits="userSpaceOnUse" width="96" height="96" viewBox="0 0 96 96">
       <rect width="96" height="96" fill="#2f4c78"/>
       <circle cx="60.23" cy="72.96" r="9.83" fill="url(#gradTextilesDenimFade)"/>
@@ -31,6 +35,7 @@
       <circle cx="2.44" cy="107.05" r="11.34" fill="url(#gradTextilesDenimFade)"/>
       <circle cx="98.44" cy="11.05" r="11.34" fill="url(#gradTextilesDenimFade)"/>
       <circle cx="98.44" cy="107.05" r="11.34" fill="url(#gradTextilesDenimFade)"/>
+
       <g fill="none">
       <path stroke="#000" stroke-opacity=".1" stroke-width="1.4" d="
         M1,0v96M7,0v96M31,0v96M33,0v96M49,0v96M51,0v96M55,0v96M69,0v96"/>
@@ -71,5 +76,6 @@
       </g>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidTextilesDenim)"/>
 </svg>
