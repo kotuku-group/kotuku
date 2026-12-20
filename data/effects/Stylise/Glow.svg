@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+  <title>Glow</title>
+  <desc>Adds a soft light behind the artwork. The blur scales with the artwork.</desc>
+  <xvg:params>
+    <xvg:param name="colour" type="colour" default="#ffffff"
+      label="Colour" desc="Colour of the light."/>
+    <xvg:param name="radius" type="number" default="0.04" min="0" max="0.5" step="0.001"
+      label="Radius" expr="abs($radius)" desc="Blur as a fraction of the artwork's size."/>
+    <xvg:param name="strength" type="number" default="2" min="0" max="8" step="0.05"
+      label="Strength" desc="Multiplier for the blurred alpha."/>
+  </xvg:params>
+  <xvg:let name="margin" expr="max((10, 200 * $radius))"/>
+
+  <defs>
+    <filter id="eidStyliseGlow" x="{-$margin}%" y="{-$margin}%"
+      width="{100 + 2 * $margin}%" height="{100 + 2 * $margin}%"
+      primitiveUnits="objectBoundingBox" xvg:aspectRatio="none" color-interpolation-filters="linearRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="{$radius}" result="blur"/>
+      <feComposite in="blur" in2="blur" operator="arithmetic" k2="{$strength}" result="boost"/>
+      <feFlood flood-color="{$colour}" result="light"/>
+      <feComposite in="light" in2="boost" operator="in" result="glow"/>
+      <feComposite in="SourceGraphic" in2="glow" operator="over"/>
+    </filter>
+  </defs>
+</svg>

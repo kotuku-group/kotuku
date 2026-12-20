@@ -1,3 +1,4 @@
+#include "../link/filter_list.h"
 
 [[maybe_unused]] static HSV rgb_to_hsl(FRGB Colour);
 [[maybe_unused]] static FRGB hsl_to_rgb(HSV Colour);
@@ -350,7 +351,7 @@ static double read_time(std::string_view Value)
 //********************************************************************************************************************
 // Designed for reading unit values such as '50%' and '6px'.  The returned value is scaled to pixels.
 
-static double read_unit(std::string_view &Value)
+static std::optional<double> try_read_unit(std::string_view &Value)
 {
    const double dpi = 96.0; // TODO: Needs to be derived from the display
 
@@ -380,7 +381,12 @@ static double read_unit(std::string_view &Value)
       return fv; // Default to 'px' / pixel
    }
    Value = std::string_view();
-   return DBL_MIN;
+   return std::nullopt;
+}
+
+static double read_unit(std::string_view &Value)
+{
+   return try_read_unit(Value).value_or(DBL_MIN);
 }
 
 //********************************************************************************************************************
@@ -2093,6 +2099,14 @@ static void eval_document_lets(extSVG *Self)
 }
 
 //********************************************************************************************************************
+// Returns the vector that the document is drawn with, or null if there isn't one.  An effect is drawn with its target.
+
+static objVector * root_vector(extSVG *Self)
+{
+   return Self->IsEffect ? (objVector *)Self->Target : (objVector *)Self->Viewport;
+}
+
+//********************************************************************************************************************
 // Only filters used by the artwork participate.  The scene may also contain unused definitions or host filters.
 
 static bool find_surface_filters(extSVG *Self, objVector *Vector, VIS Visibility = VIS::VISIBLE, bool Direct = true)
@@ -2105,12 +2119,14 @@ static bool find_surface_filters(extSVG *Self, objVector *Vector, VIS Visibility
    std::string_view name;
    OBJECTPTR filter = nullptr;
    extSVG::SurfaceFilter *surface = nullptr;
-   if ((!Vector->getFilter(name)) and (not name.empty()) and (!Self->Scene->findDef(name, &filter))) {
-      auto found = Self->SurfaceFilters.find(filter->UID);
-      if (found != Self->SurfaceFilters.end()) {
-         surface = &found->second;
-         surface->Active = true;
-      }
+   if ((!Vector->getFilter(name)) and (not name.empty())) {
+      visit_filter_list(name, [&](std::string_view, std::string_view ID) {
+         if (Vector->Scene->findDef(ID, &filter) != ERR::Okay) return false;
+         auto found = Self->SurfaceFilters.find(filter->UID);
+         surface = found != Self->SurfaceFilters.end() ? &found->second : nullptr;
+         if (surface) surface->Active = true;
+         return true;
+      });
    }
 
    // Nested filters still participate in map selection, but only the outer filter determines the output
@@ -2130,7 +2146,7 @@ static void scan_surface_filters(extSVG *Self)
 {
    auto &filters = Self->SurfaceFilters;
    for (auto &[id, surface] : filters) surface.Active = surface.Direct = false;
-   if (Self->Viewport and not filters.empty()) find_surface_filters(Self, Self->Viewport);
+   if (auto root = root_vector(Self); root and not filters.empty()) find_surface_filters(Self, root);
 }
 
 //********************************************************************************************************************
@@ -2163,7 +2179,7 @@ static ERR update_surface_maps(extSVG *Self, SVGM Requested = SVGM::NIL)
       SVGM(VFM::REFLECTIVITY) IS SVGM::REFLECTIVITY);
 
    // A freed target can still be rendered from a private copy using the last known maps.
-   auto available = Self->Scene ? (Self->Viewport ? SVGM::FINAL : SVGM::NIL) : Self->AvailableMaps;
+   auto available = Self->Scene ? (root_vector(Self) ? SVGM::FINAL : SVGM::NIL) : Self->AvailableMaps;
    auto &filters = Self->SurfaceFilters;
    scan_surface_filters(Self);
 
@@ -2247,6 +2263,153 @@ static void prepare_animations(extSVG *Self)
 }
 
 //********************************************************************************************************************
+// An effect draws nothing.  Prefer the conventional ID, then the root filter list, then a sole filter definition.
+// Keep the list in document order, including repeated references.  An empty result means an ordinary document.
+
+static std::vector<std::string> find_effect_filters(extSVG *Self, const objXML::TAGS &Tags, std::string_view Path)
+{
+   const XTag *root = nullptr;
+   for (const auto &tag : Tags) {
+      if (not svg_tag_is(tag, SVF_svg)) continue;
+      if (root) return {};
+      root = &tag;
+   }
+   if (not root) return {};
+
+   std::vector<std::string> filters;
+   auto add_filter = [&](const XTag &Tag) {
+      if (not passes_xvg_condition(Self, Tag, nullptr)) return;
+      if (auto id = Tag.attrib("id"); id and (not id->empty())) filters.push_back(*id);
+   };
+
+   for (const auto &tag : root->Children) {
+      if (not tag.isTag()) continue;
+
+      switch (svg_tag_hash(tag)) {
+         case SVF_filter: add_filter(tag); break;
+
+         case SVF_defs:
+            for (const auto &child : tag.Children) {
+               if (child.isTag() and svg_tag_is(child, SVF_filter)) add_filter(child);
+            }
+            break;
+
+         case 0: // Elements from other namespaces are ignored by the parser
+         case SVF_title: case SVF_desc: case strhash("metadata"): case SVF_style:
+         case SVF_kotuku_params: case SVF_kotuku_let: case SVF_kotuku_prolog: case SVF_kotuku_data:
+         case SVF_animate: case SVF_animateColor: case SVF_animateColour: case SVF_animateMotion:
+         case SVF_animateTransform: case SVF_set:
+            break;
+
+         default: return {};
+      }
+   }
+
+   if (not Path.empty()) {
+      if (auto id = asset_id("eid", Path); std::ranges::find(filters, id) != filters.end()) return { id };
+   }
+
+   if (auto filter = root->attrib("filter"); filter and (not filter->empty()) and (*filter != "none")) {
+      std::vector<std::string> ids;
+      if (not visit_filter_list(*filter, [&](std::string_view, std::string_view ID) {
+         if ((not kt::startswith("effect:", ID)) and (std::ranges::find(filters, ID) IS filters.end())) return false;
+         ids.emplace_back(ID);
+         return true;
+      })) return {};
+      return ids;
+   }
+
+   if (filters.size() IS 1) return filters;
+
+   if (not filters.empty()) kt::Log(__FUNCTION__).msg("The document does not identify a public filter.");
+   return {};
+}
+
+//********************************************************************************************************************
+// Discards the effect that was created by an earlier parse, which also removes it from the target, and reverts to the
+// scene of the target.
+
+static void release_effect(extSVG *Self)
+{
+   if (not Self->IsEffect) return;
+
+   auto scene = Self->Scene;
+   if (scene) UnsubscribeAction(scene, AC::Free);
+
+   Self->IsEffect = false;
+   Self->Viewport = nullptr;
+   Self->Scene    = nullptr;
+
+   if (Self->Target) {
+      UnsubscribeAction(Self->Target, AC::Free);
+      Self->Scene = ((objVector *)Self->Target)->Scene;
+      SubscribeAction(Self->Scene, AC::Free, C_FUNCTION(notify_free_scene));
+   }
+
+   if (scene) {
+      std::erase(Self->Resources, scene->UID);
+      FreeResource(scene);
+   }
+}
+
+//********************************************************************************************************************
+// Creates a private scene for the definitions of an effect, so that their names and compliance are independent of the
+// target's scene.  The private scene belongs to the target's scene and takes its place as the scene of the document.
+
+static ERR create_effect_scene(extSVG *Self, VSC Compliance)
+{
+   auto scene = objVectorScene::create::global(fl::Owner(Self->Scene->UID), fl::Name("SVGEffect"));
+   if (not scene) return ERR::CreateObject;
+   scene->setCompliance(Compliance);
+
+   UnsubscribeAction(Self->Scene, AC::Free);
+   SubscribeAction(scene, AC::Free, C_FUNCTION(notify_free_scene));
+   SubscribeAction(Self->Target, AC::Free, C_FUNCTION(notify_free_target));
+
+   Self->Scene    = scene;
+   Self->Viewport = nullptr;
+   Self->IsEffect = true;
+   track_object(Self, scene);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Register each private definition once in the target's scene.  Replace the target's filter list only after
+// every reference has resolved.  On failure the caller releases the private scene and its definitions.
+
+static ERR apply_effect(extSVG *Self, const std::vector<std::string> &FilterIDs)
+{
+   kt::Log log(__FUNCTION__);
+
+   auto target = (objVector *)Self->Target;
+   const auto prefix = "svg_effect_" + std::to_string(Self->Scene->UID);
+   std::unordered_map<OBJECTID, std::string> aliases;
+   std::string list;
+   for (const auto &id : FilterIDs) {
+      OBJECTPTR filter;
+      if (auto error = Self->Scene->findDef(id, &filter); error != ERR::Okay) {
+         log.warning("Failed to create filter '%s'.", id.c_str());
+         return error;
+      }
+      if (filter->baseClassID() != CLASSID::VECTORFILTER) return log.warning(ERR::NoSupport);
+
+      auto [it, added] = aliases.try_emplace(filter->UID);
+      if (added) {
+         auto &name = it->second;
+         name = prefix;
+         if (aliases.size() > 1) name += "_" + std::to_string(aliases.size());
+         if (auto error = target->Scene->addDef(name, filter); error != ERR::Okay) return log.warning(error);
+      }
+      if (not list.empty()) list += ' ';
+      list += "url(#" + it->second + ")";
+   }
+   if (auto error = target->setFilter(list); error != ERR::Okay) return log.warning(error);
+
+   Self->Viewport = (target->classID() IS CLASSID::VECTORVIEWPORT) ? (objVectorViewport *)target : nullptr;
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Parse SVG from a file or string buffer.
 
 static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffer)
@@ -2255,6 +2418,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
 
    if ((Path.empty()) and (Buffer.empty())) return ERR::NullArgs;
    if (not Self->Scene) return log.warning(ERR::DoesNotExist); // The target scene has been freed
+   if (Self->IsEffect and (not Self->Target)) return log.warning(ERR::DoesNotExist); // The target has been freed
 
    if (not Path.empty()) log.branch("Path: %.*s [Log-level reduced]", int(Path.size()), Path.data());
    else log.branch("Path: <xml-statement> [Log-level reduced]");
@@ -2450,6 +2614,21 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
          names.erase(std::unique(names.begin(), names.end()), names.end());
          build_param_schema(Self);
 
+         // An effect is applied to a target vector directly instead of being drawn inside it.
+
+         release_effect(Self);
+
+         std::vector<std::string> effect_filters;
+         if (Self->Target and (Self->Target->baseClassID() IS CLASSID::VECTOR)) {
+            effect_filters = find_effect_filters(Self, xml->Tags, Path);
+            if (not effect_filters.empty()) {
+               error = create_effect_scene(Self, document_compliance(Self, xml->Tags));
+               if (error != ERR::Okay) goto end;
+            }
+         }
+
+         OBJECTPTR parent = (Self->Target and (not Self->IsEffect)) ? Self->Target : Self->Scene;
+
          objVector *sibling = nullptr;
          for (auto &scan : xml->Tags) {
             if (svg_tag_is(scan, SVF_svg)) {
@@ -2461,7 +2640,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
                parse_ids(Self, scan);
                collect_href_choices(Self, scan);
 
-               state.process_tag(scan, scan, Self->Target ? Self->Target : Self->Scene, sibling);
+               state.process_tag(scan, scan, parent, sibling);
             }
          }
 
@@ -2485,7 +2664,14 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
             else log.warning("Failed to resolve ID %s for inheritance.", inherit.ID.c_str());
          }
 
-         error = update_surface_maps(Self, Self->Viewport ? SVGM::FINAL : SVGM::NIL);
+         if (Self->IsEffect) {
+            if (error = apply_effect(Self, effect_filters); error != ERR::Okay) {
+               release_effect(Self);
+               goto end;
+            }
+         }
+
+         error = update_surface_maps(Self, root_vector(Self) ? SVGM::FINAL : SVGM::NIL);
 
          if ((Self->Flags & SVF::AUTOSCALE) != SVF::NIL) {
             // If auto-scale is enabled, access the top-level viewport and set the Width and Height to 100%

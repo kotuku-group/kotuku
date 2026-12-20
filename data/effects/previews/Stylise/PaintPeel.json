@@ -1,0 +1,10 @@
+{
+  "input": "source",
+  "presets": [
+    { "title": "Default", "params": {} },
+    { "title": "Rust", "params": {
+      "coverage": "0.32", "colour": "#bf7432", "shade": "#411a0c", "size": "0.18", "seed": "4" } },
+    { "title": "Flaking", "params": {
+      "coverage": "0.18", "background": "0", "depth": "1.5", "azimuth": "315", "seed": "8" } }
+  ]
+}

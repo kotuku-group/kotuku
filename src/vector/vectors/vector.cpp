@@ -27,6 +27,7 @@ unless otherwise documented.
 *********************************************************************************************************************/
 
 #include "../trace_options.h"
+#include "../../link/filter_list.h"
 
 static ankerl::unordered_dense::map<extVector *, FUNCTION> glResizeSubscriptions; // Temporary cache for holding subscriptions.
 static std::mutex glResizeLock;
@@ -91,6 +92,78 @@ static void validate_tree(extVector *Vector)
          validate_tree((extVector *)v->Child);
       }
    }
+}
+
+//********************************************************************************************************************
+// Subscribe once per definition, even when several passes share it.  Free notifications already remove their
+// own subscription, so do not unsubscribe the object that is being destroyed.
+
+static void notify_filter_free(OBJECTPTR, ACTIONID, ERR, APTR);
+
+static void assign_filters(extVector *Self, std::span<extVectorFilter *const> Filters,
+   extVectorFilter *Freed = nullptr)
+{
+   if ((not Self->Filter) and Filters.empty()) return;
+   kt::SwitchContext context(Self);
+   if ((Self->filter_count() <= 1) and (Filters.size() <= 1)) {
+      auto filter = Filters.empty() ? nullptr : Filters.front();
+      if (Self->Filter IS filter) return;
+      if (Self->Filter and (Self->Filter != Freed)) UnsubscribeAction(Self->Filter, AC::Free);
+      Self->Filter = filter;
+      if (filter) SubscribeAction(filter, AC::Free, C_FUNCTION(notify_filter_free));
+      return;
+   }
+
+   std::unordered_set<extVectorFilter *> old;
+   for (size_t i = 0; i < Self->filter_count(); ++i) old.insert(Self->filter_at(i));
+   std::unordered_set<extVectorFilter *> current(Filters.begin(), Filters.end());
+   for (auto filter : old) {
+      if ((filter != Freed) and (not current.contains(filter))) UnsubscribeAction(filter, AC::Free);
+   }
+   for (auto filter : current) {
+      if (not old.contains(filter)) SubscribeAction(filter, AC::Free, C_FUNCTION(notify_filter_free));
+   }
+
+   Self->Filter = Filters.empty() ? nullptr : Filters.front();
+   if (Filters.size() > 1) {
+      if (not Self->Composition) Self->Composition = std::make_unique<vector_composition>();
+      Self->Composition->ExtFilters.assign(Filters.begin() + 1, Filters.end());
+   }
+   else if (Self->Composition) {
+      Self->Composition->ExtFilters.clear();
+      if ((not Self->Composition->IsolatedBuffer) and (Self->Composition->FilterError IS ERR::Okay)) {
+         Self->Composition.reset();
+      }
+   }
+}
+
+//********************************************************************************************************************
+// A definition can disappear with its owning SVG.  Preserve the spelling and order of every surviving reference.
+
+static void notify_filter_free(OBJECTPTR Object, ACTIONID ActionID, ERR Result, APTR Args)
+{
+   auto self = (extVector *)CurrentContext();
+   auto freed = (extVectorFilter *)Object;
+   std::vector<extVectorFilter *> remaining;
+   std::string value;
+   if (self->filter_count() > 1) {
+      size_t index = 0;
+      visit_filter_list(self->FilterString, [&](std::string_view Token, std::string_view) {
+         auto filter = self->filter_at(index++);
+         if (filter != freed) {
+            if (not value.empty()) value += ' ';
+            value += Token;
+            remaining.push_back(filter);
+         }
+         return true;
+      });
+      if (remaining.size() IS self->filter_count()) return;
+   }
+   else if (self->Filter != freed) return;
+
+   assign_filters(self, remaining, freed);
+   self->FilterString = std::move(value);
+   if (self->Scene and (not self->Scene->collecting())) mark_buffers_for_refresh(self);
 }
 
 //********************************************************************************************************************
@@ -427,8 +500,9 @@ static ERR VECTOR_Init(extVector *Self)
 
    // Reapply the filter if it couldn't be set prior to initialisation.
 
-   if ((!Self->Filter) and (not Self->FilterString.empty())) {
-      Self->setFilter(Self->FilterString);
+   if ((not Self->Filter) and (not Self->FilterString.empty())) {
+      auto pending = std::exchange(Self->FilterString, {});
+      Self->setFilter(pending);
    }
 
    {
@@ -1593,14 +1667,24 @@ static ERR VECTOR_SET_FillOpacity(extVector *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Filter: Assign a post-effects filter to a vector.
+Filter: Apply one or more filters to a vector.
 
-This field assigns a graphics filter to the rendering pipeline of the vector.  The filter must initially be created
-using the @VectorFilter class and added to a VectorScene using @VectorScene.AddDef().  The filter can
-then be referenced by ID in the Filter field of any vector object.  Please refer to the @VectorFilter class
-for further details on filter configuration.
+Register a @VectorFilter with @VectorScene.AddDef() and refer to it by `ID`, `#ID` or `url(#ID)`.  To apply several
+filters in order, separate the references with whitespace, e.g. `url(#emboss) url(#glow)`.  Each filter receives
+the preceding result as `SourceGraphic` and its alpha as `SourceAlpha`.  A repeated reference runs another pass.
+Each filter retains its own units, precision and colour space.
 
-The Filter value can be in the format `ID` or `url(#SID)` according to client preference.
+Filters from the installed effect collection do not need to be created beforehand.  Use the format
+`url(#effect:Name)`, where `Name` is the basename of an SVG file in the `effects:` volume.  The name can be qualified
+with a category and can include parameters, e.g. `url(#effect:Stylise/SoftGlow?radius=12)`.  In this format the
+characters `(`, `)`, `&` and whitespace must be percent-encoded in parameter values.  See @VectorScene.FindDef() for
+further details.
+
+An effect can also be assigned by creating an @SVG object with its @SVG.Target set to the vector, which permits further
+control over the parameters, outputs and animation of the effect.
+
+Set Filter to an empty string or `none` to remove all filters.  An invalid reference leaves the existing list
+unchanged.  Freeing a filter removes all its occurrences and keeps the other filters in order.
 
 *********************************************************************************************************************/
 
@@ -1608,32 +1692,43 @@ static ERR VECTOR_SET_Filter(extVector *Self, const std::string_view &Value)
 {
    kt::Log log;
 
+   std::vector<extVectorFilter *> filters;
+   ERR error = ERR::InvalidValue;
+   bool pending = false;
+   const bool valid = visit_filter_list(Value, [&](std::string_view, std::string_view Name) {
+      if (not Self->Scene) {
+         pending = true;
+         return true;
+      }
+      OBJECTPTR def = nullptr;
+      if (auto find_err = Self->Scene->findDef(Name, &def); find_err != ERR::Okay) {
+         error = find_err;
+         return false;
+      }
+      if (def->baseClassID() != CLASSID::VECTORFILTER) return false;
+      filters.push_back((extVectorFilter *)def);
+      return true;
+   });
+
+   if (not valid) {
+      if (not Self->Composition) Self->Composition = std::make_unique<vector_composition>();
+      Self->Composition->FilterError = error;
+      log.warning("Invalid filter list '%.*s'.", int(Value.size()), Value.data());
+      return error;
+   }
+
+   if (Self->Composition) {
+      Self->Composition->FilterError = ERR::Okay;
+      if ((not Self->Composition->IsolatedBuffer) and Self->Composition->ExtFilters.empty()) {
+         Self->Composition.reset();
+      }
+   }
+   // Before initialisation the scene may be unknown.  VECTOR_Init resolves the stored references.
+   if ((not pending) and filters.empty()) Self->FilterString.clear();
+   else Self->FilterString = Value;
+   assign_filters(Self, filters);
    mark_buffers_for_refresh(Self);
-
-   if (Value.empty()) {
-      Self->FilterString.clear();
-      Self->Filter = nullptr;
-      return ERR::Okay;
-   }
-
-   if (not Self->Scene) { // Vector is not yet initialised, so store the filter string for later.
-      Self->FilterString = Value;
-      return ERR::Okay;
-   }
-
-   std::string value(Value);
-   OBJECTPTR def = nullptr;
-   if (Self->Scene->findDef(value.c_str(), &def) != ERR::Okay) {
-      log.warning("Failed to resolve filter '%.*s'", int(Value.size()), Value.data());
-      return ERR::Search;
-   }
-
-   if (def->Class->BaseClassID IS CLASSID::VECTORFILTER) {
-      Self->FilterString = Value;
-      Self->Filter = (extVectorFilter *)def;
-      return ERR::Okay;
-   }
-   else return log.warning(ERR::InvalidValue);
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -2606,6 +2701,8 @@ extVector::~extVector() {
       for (auto &[code, owner] : *KeyboardOwners) owner.unpin();
    }
    ClipCache.reset();
+
+   assign_filters(this, {});
 
    if (FeedbackSubscriptions) {
       for (auto &sub : *FeedbackSubscriptions) release_callback(sub.Callback);

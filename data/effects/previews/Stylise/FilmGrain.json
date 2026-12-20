@@ -1,0 +1,9 @@
+{
+  "input": "source",
+  "presets": [
+    { "title": "Default",      "params": {} },
+    { "title": "Subtle Dust",  "params": { "scale": "0.5", "opacity": "0.18" } },
+    { "title": "Warm Paper",   "params": { "scale": "0.18", "opacity": "1", "dark": "#d8ccb4", "light": "#f7f1e3" } },
+    { "title": "Coarse Grain", "params": { "scale": "0.12", "opacity": "0.6", "seed": "29" } }
+  ]
+}

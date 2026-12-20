@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+  <title>Inset</title>
+  <desc>Shades the inside edge of the silhouette. Offset the shadow to suggest depth.</desc>
+  <xvg:params>
+    <xvg:param name="colour" type="colour" default="#000000"
+      label="Colour" desc="Colour of the shadow."/>
+    <xvg:param name="depth" type="number" default="0.05" min="0" max="0.5" step="0.001"
+      label="Depth" expr="abs($depth)" desc="Reach as a fraction of the artwork's size."/>
+    <xvg:param name="x" type="number" default="0" min="-0.5" max="0.5" step="0.001"
+      label="Horizontal offset" desc="Positive values move the shadow right."/>
+    <xvg:param name="y" type="number" default="0" min="-0.5" max="0.5" step="0.001"
+      label="Vertical offset" desc="Positive values move the shadow down."/>
+    <xvg:param name="opacity" type="number" default="0.6" min="0" max="1" step="0.01" clamp="true"
+      label="Opacity" desc="Opacity at the edge."/>
+  </xvg:params>
+
+  <defs>
+    <filter id="eidStyliseInset" x="-10%" y="-10%" width="120%" height="120%"
+      primitiveUnits="objectBoundingBox" xvg:aspectRatio="none" color-interpolation-filters="linearRGB">
+      <feOffset in="SourceAlpha" dx="{$x}" dy="{$y}" result="cast"/>
+      <xvg:feContour in="cast" mode="inside" range="{max((0.000001, $depth))}" units="normalised"
+        result="distance"/>
+      <xvg:feGradientMap in="distance" easing="out" result="shade">
+        <stop offset="0" stop-color="{$colour}" stop-opacity="{$opacity}"/>
+        <stop offset="1" stop-color="{$colour}" stop-opacity="0"/>
+      </xvg:feGradientMap>
+      <feComposite in="shade" in2="SourceGraphic" operator="atop"/>
+    </filter>
+  </defs>
+</svg>

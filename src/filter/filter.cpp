@@ -986,13 +986,19 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
       render.BkgdOriginY       = Request->BkgdOriginY;
       render.SceneToDevice     = Request->SceneToDevice;
       render.ClientColourSpace = Request->ColourSpace;
-      render.DeferRootComposition = Request->ScalarOutput or Request->HDROutput;
+      render.ChainSource       = Request->ChainSource;
+      render.DeferRootComposition = Request->ScalarOutput or Request->HDRBackdrop or
+         (Request->HDROutput and (not Request->Intermediate));
       render.HDROutput         = Request->HDROutput;
       render.HDRBackdrop       = Request->HDRBackdrop;
       render.GreyBackdrop      = Request->GreyBackdrop;
       render.Services          = Request->Services;
       render.PageWidth         = Request->Viewport->Scene->PageWidth;
       render.PageHeight        = Request->Viewport->Scene->PageHeight;
+      if (Request->OutputBounds) {
+         render.OutputBounds = *Request->OutputBounds;
+         render.HasOutputBounds = true;
+      }
    }
    else {
       render.ClientColourSpace = VCS::SRGB;
@@ -1036,7 +1042,7 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
    if (Self->Effects.empty()) return log.warning(ERR::FieldNotSet);
    auto &plan = render.Plan;
    auto format = OffScene ? OffScene->Output : filter_output_format::RGBA8;
-   if (Request and Request->ScalarOutput and is_scalar_map(Self->OutputMode)) {
+   if (Request and (not Request->Intermediate) and Request->ScalarOutput and is_scalar_map(Self->OutputMode)) {
       format = filter_output_format::SCALAR_F32;
    }
    if (auto error = prepare_filter_plan(Self, plan, format); error != ERR::Okay) return error;
@@ -1127,7 +1133,37 @@ static ERR render_filter(extVectorFilter *Self, const filter_render_request &Req
    if ((not Request.Vector) or (not Request.Viewport) or (not Request.Services)) return log.warning(ERR::NullArgs);
 
    if (Self->collecting()) return ERR::MarkedForDeletion;
-   if (Self->Render or Self->Composing) return ERR::Recursion;
+   if (Self->Composing) return ERR::Recursion;
+
+   // A descendant can reuse this definition directly in its parent's SourceGraphic capture.  An intervening
+   // filter or image starts another capture, even when the requesting vector belongs to the same branch.
+   auto parent = Self->Render;
+   extVectorScene *scene = nullptr;
+   std::vector<objBitmap *> targets;
+   if (parent) {
+      auto capture = Self->SourceScene ? Self->SourceScene->FilterCapture : nullptr;
+      if ((not capture) or (capture != Request.Capture) or (capture->Root != parent->ClientVector)) {
+         return ERR::Recursion;
+      }
+      auto ancestor = Request.Vector->Parent;
+      while (ancestor and (ancestor != capture->Root) and (ancestor->baseClassID() IS CLASSID::VECTOR)) {
+         ancestor = ((extVector *)ancestor)->Parent;
+      }
+      if (ancestor != capture->Root) return ERR::Recursion;
+
+      for (auto effect : Self->Effects) targets.push_back(effect->Target);
+      scene = std::exchange(Self->SourceScene, nullptr);
+      Self->Render = nullptr;
+   }
+
+   auto restore = kt::Defer([&]() {
+      if (not parent) return;
+      if (auto nested = std::exchange(Self->SourceScene, scene)) FreeResource(nested);
+      Self->Render = parent;
+      if (Self->GraphRevision IS parent->Revision) {
+         for (size_t i = 0; i < targets.size(); ++i) Self->Effects[i]->Target = targets[i];
+      }
+   });
 
    kt::SwitchContext context(Self);
 
@@ -1185,6 +1221,16 @@ ERR render_filter_offscene(extVectorFilter *Self, const filter_offscene_request 
 
 static void finish_filter_composition(extVectorFilter *Self)
 {
+   // A nested draw has already restored the parent context and its effect targets.  Its output and cache
+   // pin were never charged to the parent, and must be released before the parent produces its own output.
+   if (auto parent = std::exchange(Self->Render, nullptr)) {
+      unpin_cached_result(Self, Self->ComposingCacheEntry);
+      release_filter_surface(Self, Self->LastOutput);
+      Self->Render = parent;
+      Self->Composing = false;
+      return;
+   }
+
    unpin_cached_result(Self, Self->ComposingCacheEntry);
    if (Self->LastOutput and (Self->LastOutput->Bytes > MAX_RETAINED_FILTER_BYTES - Self->FeedbackBytes)) {
       for (auto effect : Self->Effects) effect->Target = nullptr;
@@ -1195,4 +1241,112 @@ static void finish_filter_composition(extVectorFilter *Self)
    Self->Composing = false;
 }
 
-const filter_interface glFilterInterface = { render_filter, finish_filter_composition, filter_has_hdr_output };
+//********************************************************************************************************************
+// Computes the filter's device-pixel region and, when Demand is true, the SourceGraphic coverage required to produce
+// Request.OutputBounds (or the page if null).  Used by multi-filter chains before drawing so intermediate passes keep
+// every pixel read by downstream passes.
+
+static ERR measure_filter_chain(extVectorFilter *Self, const filter_render_request &Request, bool Demand,
+   filter_chain_metrics &Metrics)
+{
+   Metrics = {};
+   if ((not Request.Vector) or (not Request.Viewport) or (not Request.Services)) return ERR::NullArgs;
+   if (Self->collecting()) return ERR::MarkedForDeletion;
+   if (Self->Composing) return ERR::Recursion;
+   if (Self->Effects.empty()) return ERR::FieldNotSet;
+
+   auto parent = Self->Render;
+   if (parent) {
+      auto capture = Self->SourceScene ? Self->SourceScene->FilterCapture : nullptr;
+      if ((not capture) or (capture != Request.Capture) or (capture->Root != parent->ClientVector)) {
+         return ERR::Recursion;
+      }
+      auto ancestor = Request.Vector->Parent;
+      while (ancestor and (ancestor != capture->Root) and (ancestor->baseClassID() IS CLASSID::VECTOR)) {
+         ancestor = ((extVector *)ancestor)->Parent;
+      }
+      if (ancestor != capture->Root) return ERR::Recursion;
+      Self->Render = nullptr;
+   }
+
+   auto restore = kt::Defer([&]() { Self->Render = parent; });
+   kt::SwitchContext context(Self);
+
+   const uint64_t revision = Self->GraphRevision;
+   auto format = filter_output_format::RGBA8;
+   if ((not Request.Intermediate) and Request.ScalarOutput and is_scalar_map(Self->OutputMode)) {
+      format = filter_output_format::SCALAR_F32;
+   }
+
+   auto run_probe = [&](filter_pass_mode Mode, bool &WasLocal, bool &WasExpanded) -> ERR {
+      filter_render_context render = {};
+      render.ClientVector           = Request.Vector;
+      render.ClientViewport         = Request.Viewport;
+      render.BkgdOriginX            = Request.BkgdOriginX;
+      render.BkgdOriginY            = Request.BkgdOriginY;
+      render.SceneToDevice          = Request.SceneToDevice;
+      render.ClientColourSpace      = Request.ColourSpace;
+      render.ChainSource            = Request.ChainSource;
+      render.DeferRootComposition   = Request.ScalarOutput or Request.HDRBackdrop or
+         (Request.HDROutput and (not Request.Intermediate));
+      render.HDROutput              = Request.HDROutput;
+      render.HDRBackdrop            = Request.HDRBackdrop;
+      render.GreyBackdrop           = Request.GreyBackdrop;
+      render.Services               = Request.Services;
+      render.PageWidth              = Request.Viewport->Scene->PageWidth;
+      render.PageHeight             = Request.Viewport->Scene->PageHeight;
+      if (Request.OutputBounds) {
+         render.OutputBounds = *Request.OutputBounds;
+         render.HasOutputBounds = true;
+      }
+      render.Revision               = revision;
+      render.Bounded                = (Mode IS filter_pass_mode::BOUNDED);
+      render.PreferLocalCoordinates = (Mode IS filter_pass_mode::LOCAL);
+
+      Self->Render = &render;
+      auto clear = kt::Defer([&]() { Self->Render = nullptr; });
+
+      if (auto error = prepare_filter_plan(Self, render.Plan, format); error != ERR::Okay) return error;
+      Metrics.ReadsSource = render.Plan.standard_source(VSF::GRAPHIC).Consumers > 0;
+
+      if (auto error = prepare_filter_geometry(Self); error != ERR::Okay) return error;
+      if (filter_graph_changed(Self, render)) return ERR::InvalidState;
+
+      if (not Demand) return resolve_device_filter_region(Self, Metrics.Region);
+
+      auto error = set_clip_region(Self);
+      WasLocal = render.LocalCoordinates;
+      WasExpanded = render.Expanded;
+      if (error != ERR::Okay) return error;
+      if (filter_graph_changed(Self, render)) return ERR::InvalidState;
+
+      Metrics.Region = {
+         render.FilterClip.left + render.OutputOffsetX, render.FilterClip.top + render.OutputOffsetY,
+         render.FilterClip.right + render.OutputOffsetX, render.FilterClip.bottom + render.OutputOffsetY
+      };
+      Metrics.SourceDemand = {
+         double(render.VectorClip.left + render.OutputOffsetX), double(render.VectorClip.top + render.OutputOffsetY),
+         double(render.VectorClip.right + render.OutputOffsetX), double(render.VectorClip.bottom + render.OutputOffsetY)
+      };
+      return ERR::Okay;
+   };
+
+   bool was_local = false, was_expanded = false;
+   if (not Demand) return run_probe(filter_pass_mode::SCENE, was_local, was_expanded);
+
+   auto same_graph = [&]() { return (Self->GraphRevision IS revision) and (not Self->collecting()); };
+   auto error = run_probe(filter_pass_mode::LOCAL, was_local, was_expanded);
+   if (was_local and same_graph() and
+       ((error IS ERR::AllocMemory) or (error IS ERR::OutOfRange) or (error IS ERR::InvalidValue))) {
+      was_local = was_expanded = false;
+      error = run_probe(filter_pass_mode::SCENE, was_local, was_expanded);
+   }
+   if ((error IS ERR::AllocMemory) and was_expanded and same_graph()) {
+      error = run_probe(filter_pass_mode::BOUNDED, was_local, was_expanded);
+   }
+   return error;
+}
+
+const filter_interface glFilterInterface = {
+   render_filter, finish_filter_composition, filter_has_hdr_output, measure_filter_chain
+};

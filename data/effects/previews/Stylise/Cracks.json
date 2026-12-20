@@ -1,0 +1,11 @@
+{
+  "input": "source",
+  "presets": [
+    { "title": "Default", "params": {} },
+    { "title": "Porcelain", "params": {
+      "pattern": "regular", "size": "0.17", "width": "0.006", "warp": "0.03",
+      "colour": "#294377", "opacity": "0.8" } },
+    { "title": "Rift", "params": {
+      "pattern": "mixed", "width": "0.028", "depth": "1.6", "seed": "5", "azimuth": "125" } }
+  ]
+}

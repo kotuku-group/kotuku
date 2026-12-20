@@ -503,6 +503,7 @@ struct filter_render_context : filter_render_frame {
    objBitmap *BkgdBitmap;             // Destination bitmap; null unless SourceGraphic or a background source is read
    const grey_layer *GreyBackdrop = nullptr;
    const hdr_layer *HDRBackdrop = nullptr;
+   const filter_chain_source *ChainSource = nullptr;
    bool HDROutput = false;
    bool DeferRootComposition = false;
    int BkgdOriginX, BkgdOriginY;      // Scene device-pixel position of BkgdBitmap (0,0)
@@ -510,10 +511,13 @@ struct filter_render_context : filter_render_frame {
    const vector_render_services *Services; // Vector module functions, supplied with the render request
    uint64_t Revision;                 // Filter GraphRevision when the draw started.  A mismatch aborts the draw.
    int PageWidth = 0, PageHeight = 0; // Visible area in scene pixels: the client's page or the off-scene output
+   TClipRectangle<double> OutputBounds = { 0.0 }; // Required output in scene device pixels; defaults to page_bounds()
+   bool HasOutputBounds = false;
    agg::trans_affine SceneToDevice; // The enclosing capture grid, identity for a normal draw.
    const objBitmap *SourceBitmap = nullptr; // Off-scene SourceGraphic content at scene (0,0), or null if transparent
    bool Bounded = false;  // Limit processing to the page and margin, and tiles, even where effects need more
    bool Expanded = false; // True if processing includes extra input coverage that a bounded retry can omit
+   bool Padded = false; // FilterRegion includes padding or the preceding pass's coverage.
    bool PreferLocalCoordinates = false; // Allow a whole-region draw for reuse across pans
    bool LocalCoordinates = false; // This pass uses the filter region as the device-pixel origin
    bool CacheFinalOnly = false; // The full result fits the cache, but the full graph does not
@@ -547,6 +551,8 @@ struct filter_render_context : filter_render_frame {
    }
 
    TClipRectangle<double> page_bounds() const { return device_bounds({ 0, 0, double(PageWidth), double(PageHeight) }); }
+
+   TClipRectangle<double> output_bounds() const { return HasOutputBounds ? OutputBounds : page_bounds(); }
 
    TClipRectangle<int> scratch_clip() const { return { 0, 0, VectorClip.width(), VectorClip.height() }; }
 
@@ -1191,7 +1197,7 @@ ERR prepare_normal_height(extVectorFilter *, const filter_step &, VSM, FEM, filt
 ERR read_filter_input(extFilterEffect *, const filter_input &, filter_surface_view &,
    filter_pending_inputs * = nullptr, bool MapSampler = false);
 ERR adapt_filter_surface(extVectorFilter *, const filter_surface_view &, VSM, VCS, filter_surface *&,
-   filter_surface_view &);
+   filter_surface_view &, FEM = FEM::CLAMP);
 ERR standard_source_digest(extVectorFilter *, VSF, filter_cache_key &);
 ERR get_source_view(extFilterEffect *, filter_surface_view &, filter_input_role, size_t = 0);
 ERR get_source_bitmap(extFilterEffect *, const objBitmap **, filter_input_role, size_t = 0);
@@ -1332,6 +1338,7 @@ ERR render_filter_offscene(extVectorFilter *, const filter_offscene_request &);
 
 // filter_regions.cpp
 bool transform_filter_region(TClipRectangle<double> &, const agg::trans_affine &);
+ERR resolve_device_filter_region(extVectorFilter *, TClipRectangle<double> &);
 ERR set_clip_region(extVectorFilter *);
 ERR compute_subregion(const filter_render_context &, filter_step &);
 void intersect_filter_axis(double, double, double, double, double, int &, int &);

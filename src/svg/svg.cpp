@@ -39,6 +39,7 @@ https://www.w3.org/Graphics/SVG/Test/Overview.html
 #include "../link/composite_modes.h"
 #include "../link/unicode.h"
 #include "../link/filter_resource.h"
+#include "../link/asset_id.h"
 #include "../xml/uri_utils.h"
 
 using namespace kt;
@@ -89,6 +90,8 @@ svgState::svgState(extSVG *SVG) :
 
 //********************************************************************************************************************
 
+static void notify_free_scene(OBJECTPTR, ACTIONID, ERR, APTR);
+static void notify_free_target(OBJECTPTR, ACTIONID, ERR, APTR);
 static ERR  animation_timer(extSVG *, int64_t, int64_t);
 static void collect_href_choices(extSVG *, XTag &);
 static std::optional<std::set<std::string>> href_choices(extSVG *, const XTag &);
@@ -111,7 +114,7 @@ static bool split_svg_query(std::string_view, std::string_view &, std::string_vi
 
 static ERR  save_svg_scan(extSVG *, objXML *, objVector *, int);
 static ERR  save_svg_defs(extSVG *, objXML *, objVectorScene *, int, int * = nullptr);
-static ERR  embed_collection_paints(extSVG *, objXML *, int);
+static ERR  embed_collection_assets(extSVG *, objXML *, int);
 static ERR  save_svg_scan_std(extSVG *, objXML *, objVector *, int);
 static ERR  save_svg_transform(VectorMatrix *, std::stringstream &);
 static ERR  save_svg_scan_def(extSVG *, objXML *, objVector *, int, std::string_view);

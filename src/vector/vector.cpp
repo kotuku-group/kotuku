@@ -31,6 +31,7 @@ OBJECTPTR clVectorSpiral = nullptr, clVectorShape = nullptr, clVectorTransition 
 static OBJECTPTR modDisplay = nullptr;
 static OBJECTPTR modFont = nullptr;
 static objCompression *glPatternArchive = nullptr;
+static objCompression *glEffectArchive = nullptr;
 OBJECTPTR glVectorModule = nullptr;
 FT_Library glFTLibrary = nullptr;
 
@@ -57,6 +58,59 @@ static ERR init_viewport(void);
 static ERR init_wave(void);
 
 #include "utility.cpp"
+
+//********************************************************************************************************************
+// Mount a bundled asset collection, e.g. "patterns", from a ZIP archive of the same name.  The archive is sourced from
+// the Source volume if the client has defined it, otherwise from styles:.  Caller-owned mappings are preserved, even
+// when their destination is currently unavailable.  Collections are optional, so failure is limited to a warning.
+//
+// Returns the archive if it was mounted, in which case it must be released with unmount_collection().
+
+static objCompression * mount_collection(const std::string &Name, const std::string &Source)
+{
+   kt::Log log(__FUNCTION__);
+
+   std::string path;
+   if (ResolvePath(Name + ":", RSF::NO_FILE_CHECK, &path) IS ERR::Okay) return nullptr;
+
+   if (ResolvePath(Source + ":", RSF::NO_FILE_CHECK, &path) != ERR::Okay) path = "styles:";
+
+   if ((not path.ends_with('/')) and (not path.ends_with('\\')) and (not path.ends_with(':'))) path += '/';
+   path += Name + ".zip";
+
+   auto archive = objCompression::create::local(fl::Path(path), fl::ArchiveName(Name), fl::Flags(CMF::READ_ONLY));
+   if (not archive) {
+      log.warning("Optional %s: collection could not be opened: %s", Name.c_str(), path.c_str());
+      return nullptr;
+   }
+
+   auto error = SetVolume(Name, "archive:" + Name + "/", "misc/picture", "", "", VOLUME::HIDDEN);
+   if (error != ERR::Okay) {
+      log.warning("Optional %s: collection is unavailable: %s", Name.c_str(), GetErrorMsg(error));
+      FreeResource(archive);
+      return nullptr;
+   }
+
+   return archive;
+}
+
+//********************************************************************************************************************
+// Reverses mount_collection().  The volume is retained if the client has since redirected it.
+
+static void unmount_collection(const std::string &Name, objCompression *&Archive)
+{
+   if (not Archive) return;
+
+   std::string path;
+   if ((ResolvePath(Name + ":", RSF::NO_FILE_CHECK, &path) IS ERR::Okay) and (path IS "archive:" + Name + "/")) {
+      DeleteVolume(Name);
+   }
+
+   FreeResource(Archive);
+   Archive = nullptr;
+}
+
+//********************************************************************************************************************
 
 static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
 {
@@ -95,31 +149,10 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
    if ((error = init_viewport()) != ERR::Okay) return error;
    if ((error = init_wave()) != ERR::Okay) return error;
 
-   // Mount the pattern collection used by url(#pattern:Name) paint references.  Caller-owned mappings are preserved,
-   // even when their destination is currently unavailable.
+   // Mount the bundled collections.  Patterns are used by url(#pattern:Name) paint references.
 
-   std::string pattern_path;
-   if (ResolvePath("patterns:", RSF::NO_FILE_CHECK, &pattern_path) != ERR::Okay) {
-      if (ResolvePath("patternsource:", RSF::NO_FILE_CHECK, &pattern_path) != ERR::Okay) {
-         pattern_path = "styles:";
-      }
-
-      if ((not pattern_path.ends_with('/')) and (not pattern_path.ends_with(':'))) pattern_path += '/';
-      pattern_path += "patterns.zip";
-
-      auto archive = objCompression::create::local(fl::Path(pattern_path), fl::ArchiveName("patterns"),
-         fl::Flags(CMF::READ_ONLY));
-
-      if (archive) {
-         auto error = SetVolume("patterns", "archive:patterns/", "misc/picture", "", "", VOLUME::HIDDEN);
-         if (error IS ERR::Okay) glPatternArchive = archive;
-         else {
-            log.warning("Optional pattern collection is unavailable: %s", GetErrorMsg(error));
-            FreeResource(archive);
-         }
-      }
-      else log.warning("Optional pattern collection could not be opened: %s", pattern_path.c_str());
-   }
+   glPatternArchive = mount_collection("patterns", "patternsource");
+   glEffectArchive  = mount_collection("effects", "effectsource");
 
    update_dpi();
    return error;
@@ -136,14 +169,8 @@ static ERR MODExpunge(void)
       glHintOverrides.clear();
    }
 
-   if (glPatternArchive) {
-      std::string path;
-      if (ResolvePath("patterns:", RSF::NO_FILE_CHECK, &path) IS ERR::Okay and path IS "archive:patterns/") {
-         DeleteVolume("patterns");
-      }
-      FreeResource(glPatternArchive);
-      glPatternArchive = nullptr;
-   }
+   unmount_collection("effects", glEffectArchive);
+   unmount_collection("patterns", glPatternArchive);
 
    if (glFTLibrary) { FT_Done_FreeType(glFTLibrary); glFTLibrary = nullptr; }
 

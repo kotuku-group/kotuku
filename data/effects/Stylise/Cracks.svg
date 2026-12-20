@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+  <title>Cracks</title>
+  <desc>Cuts rounded, lit grooves into the artwork while preserving its alpha.</desc>
+  <xvg:params>
+    <xvg:group label="Pattern">
+      <xvg:param name="size" type="number" default="0.3" min="0.001" max="1" step="0.001"
+        label="Size" expr="max((0.001, $size))" desc="Approximate cell width relative to the artwork."/>
+      <xvg:param name="pattern" type="string" default="irregular" values="irregular,regular,mixed"
+        label="Pattern" desc="Arrangement of the cells between cracks."/>
+      <xvg:param name="warp" type="number" default="0.15" min="0" max="16" step="0.01" clamp="true"
+        label="Warp" desc="Distortion as a fraction of a cell."/>
+      <xvg:param name="seed" type="number" default="0" min="0" max="100" step="1"
+        label="Seed" desc="Position in the pattern."/>
+    </xvg:group>
+
+    <xvg:group label="Grooves">
+      <xvg:param name="width" type="number" default="0.008" min="0" max="0.2" step="0.001"
+        label="Width" expr="max((0, $width))" desc="Approximate crack width relative to the artwork."/>
+      <xvg:param name="depth" type="number" default="1" min="0" max="5" step="0.05"
+        label="Depth" expr="max((0, $depth))" desc="Strength of the relief."/>
+      <xvg:param name="colour" type="colour" default="#000000"
+        label="Colour" desc="Tint along the floor of each crack."/>
+      <xvg:param name="opacity" type="number" default="0.4" min="0" max="1" step="0.01" clamp="true"
+        label="Opacity" desc="Strength of the tint."/>
+      <xvg:param name="azimuth" type="number" default="225" min="0" max="360" step="1"
+        label="Azimuth" desc="Light direction in degrees clockwise from the right."/>
+    </xvg:group>
+  </xvg:params>
+  <!-- Calibrate the lattice to the mean cell width of each tiling. -->
+  <xvg:let name="tiling" expr="if ($pattern = 'mixed') then 'irregular-subdivided'
+    else if ($pattern = 'regular') then 'regular' else 'irregular'"/>
+  <xvg:let name="cellSize" expr="$size div (if ($pattern = 'mixed') then 0.7
+    else if ($pattern = 'regular') then 0.9 else 0.915)"/>
+  <xvg:let name="shiftX" expr="($seed * 0.618034) mod 1"/>
+  <xvg:let name="shiftY" expr="($seed * 0.414214) mod 1"/>
+
+  <defs>
+    <filter id="eidStyliseCracks" x="-10%" y="-10%" width="120%" height="120%"
+      primitiveUnits="objectBoundingBox" xvg:aspectRatio="none" color-interpolation-filters="linearRGB">
+      <!-- The distance field rounds the groove. Edges between cell IDs keep subpixel cracks continuous. -->
+      <xvg:feCellStructure mode="cell-distance" tiling="{$tiling}" cellSize="{$cellSize}" jitter="0.9"
+        smoothness="0" windowArity="8" warpAmplitude="{$warp}" warpFrequency="1.5"
+        shiftX="{$shiftX}" shiftY="{$shiftY}" outputMode="height" result="cells"/>
+      <xvg:feMath in="cells" operator="smoothstep" valueB="{xvg:clamp($width div $size, 0.001, 1)}"
+        valueC="0" result="profile"/>
+      <xvg:feCellStructure mode="cell-id" tiling="{$tiling}" cellSize="{$cellSize}" jitter="0.9"
+        smoothness="0" windowArity="8" warpAmplitude="{$warp}" warpFrequency="1.5"
+        shiftX="{$shiftX}" shiftY="{$shiftY}" outputMode="height" result="ids"/>
+      <xvg:feEdge in="ids" method="sobel" result="edges"/>
+      <xvg:feMath in="edges" operator="clamp" valueB="0" valueC="1" result="line"/>
+      <xvg:feMath in="line" operator="multiply" valueB="0.6" result="minimum"/>
+      <xvg:feMath in="profile" in2="minimum" operator="max" result="groove"/>
+      <xvg:feMath in="groove" operator="multiply" valueB="{-$depth * $width}" result="height"/>
+
+      <!-- Normalise the light plus ambient term so that flat areas keep their original brightness. -->
+      <feDiffuseLighting in="height" surfaceScale="48" kernelUnitLength="{1 div 24}" diffuseConstant="0.5"
+        result="light">
+        <feDistantLight azimuth="{$azimuth}" elevation="45"/>
+      </feDiffuseLighting>
+      <xvg:feMath in="light" operator="add" valueB="0.15" result="ambient"/>
+      <xvg:feMath in="ambient" operator="multiply" valueB="{1 div (0.15 + 0.5 * math:sin(xvg:rad(45)))}"
+        result="shade"/>
+
+      <feFlood flood-color="{$colour}" result="tint"/>
+      <xvg:feMath in="tint" channel="A" operator="multiply" valueB="{$opacity}" result="strength"/>
+      <xvg:feMath in="groove" in2="strength" operator="multiply" result="amount"/>
+      <xvg:feMath in="SourceGraphic" in2="tint" in3="amount" operator="lerp" outputMode="image" result="paint"/>
+      <xvg:feMath in="paint" in2="shade" operator="multiply" outputMode="image"/>
+    </filter>
+  </defs>
+</svg>

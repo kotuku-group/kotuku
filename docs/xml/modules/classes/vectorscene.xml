@@ -178,13 +178,20 @@
       <description>
 <p>Use the FindDef method to search for a vector definition by name.  A reference to the definition will be returned if the search is successful.</p>
 <p>Definitions are created with the <method>AddDef</method> method.</p>
+<p>The name can be in the format <code>ID</code>, <code>#ID</code> or <code>url(#ID)</code>.</p>
+<p>To obtain a filter from the installed effect collection, use the format <code>effect:Name</code>, where <code>Name</code> is the basename of an SVG file in the <code>effects:</code> volume, without its category folder or <code>.svg</code> extension.  For example, <code>effect:SoftGlow</code> selects <code>effects:Photo/SoftGlow.svg</code>.  Names are matched case-insensitively, and can be qualified with a category, e.g. <code>effect:Photo/SoftGlow</code>.  The category is required if several effects share a name.  The returned object is a <class name="VectorFilter">VectorFilter</class> that can be rendered independently with <class name="VectorFilter" method="RenderTo">VectorFilter.RenderTo()</class>.  The collection asset must identify one public filter.  To apply a document's entire root filter list to a vector, use <class name="SVG" field="Target">SVG.Target</class>.</p>
+<p>Parameters are passed to an effect by appending a query, e.g. <code>effect:SoftGlow?radius=12&amp;tint=#88aaff</code>.  The encoding rules are the same as those for patterns in <function module="Vector">ReadPainter</function>.  A key that names no parameter is ignored and a warning is logged.</p>
+<p>An effect is loaded into a private scene on first use, and is reused by later references that have the same parameters. Every distinct set of parameters is loaded as a separate filter that is retained until the scene is destroyed, so parameter values should not be animated.  The <code>effect:</code> namespace is reserved, so scene definitions cannot shadow the effects in the collection.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
+        <error code="NotFound">The effect is not in the collection, or does not define a filter.</error>
         <error code="Search">A definition with the given Name was not found.</error>
+        <error code="ResourceExists">The effect name is ambiguous, or the effect does not identify which of its filters is public.</error>
         <error code="NullArgs">Function call missing argument value(s)</error>
+        <error code="Recursion">The effect refers to itself.</error>
       </result>
-      <tags>pure-query, object-owns-result</tags>
+      <tags>object-owns-result</tags>
     </method>
 
   </methods>

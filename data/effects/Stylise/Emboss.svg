@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+  <title>Emboss</title>
+  <desc>Lights the edges of artwork so that it appears raised.  The relief scales with the artwork.</desc>
+  <xvg:params>
+    <xvg:group label="Relief">
+      <xvg:param name="blur" type="number" default="0.0292" min="0" max="0.15" step="0.0001" clamp="true"
+        label="Softness" desc="Width of the bevel, as a fraction of the artwork's size."/>
+      <xvg:param name="scale" type="number" default="1.131" min="0" max="10" step="0.001" clamp="true"
+        label="Height" desc="Height of the relief, where 24 is the size of the artwork."/>
+    </xvg:group>
+
+    <xvg:group label="Light">
+      <xvg:param name="azimuth" type="number" default="218" min="0" max="360" step="1"
+        label="Azimuth" desc="Direction of the light in degrees, clockwise from the right."/>
+      <xvg:param name="elevation" type="number" default="23" min="0" max="90" step="1" clamp="true"
+        label="Elevation" desc="Height of the light above the surface in degrees."/>
+      <xvg:param name="ambient" type="number" default="0.552" min="0" max="1" step="0.001" clamp="true"
+        label="Ambient" desc="Brightness of the artwork where no light falls on it."/>
+      <xvg:param name="diffuse" type="number" default="0" min="0" max="3" step="0.01" clamp="true"
+        label="Diffuse" desc="Strength of matte shading.  Metalness reduces it."/>
+      <xvg:param name="specular" type="number" default="1.93" min="0" max="4" step="0.01" clamp="true"
+        label="Specular" desc="Strength of highlights."/>
+    </xvg:group>
+
+    <xvg:group label="Material">
+      <xvg:param name="exponent" type="number" default="4" min="1" max="128" step="1" clamp="true"
+        label="Shininess" desc="Higher values give tighter highlights."/>
+      <xvg:param name="metalness" type="number" default="0.81" min="0" max="1" step="0.01" clamp="true"
+        label="Metalness" desc="Tints highlights with the colour of the artwork (1) or leaves them white (0)."/>
+    </xvg:group>
+  </xvg:params>
+
+  <defs>
+    <!-- Lengths are fractions of the normalised diagonal, so the relief is even on both axes.  An opaque copy of the
+         artwork is lit and then clipped to SourceAlpha, which keeps the original coverage at anti-aliased edges. -->
+
+    <filter id="eidStyliseEmboss" x="-10%" y="-10%" width="120%" height="120%" primitiveUnits="objectBoundingBox"
+      xvg:aspectRatio="none" color-interpolation-filters="linearRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="{$blur}" result="height"/>
+
+      <feComponentTransfer in="SourceGraphic" result="paint">
+        <feFuncA type="linear" slope="255"/>
+      </feComponentTransfer>
+
+      <xvg:feLighting in="height" in2="paint" surfaceScale="{$scale}" kernelUnitLength="{1 div 24}"
+        ambient="rgba(255,255,255,{$ambient})" diffuseConstant="{$diffuse}"
+        specularConstant="{$specular}" specularExponent="{$exponent}" metalness="{$metalness}"
+        result="lit">
+        <feDistantLight azimuth="{$azimuth}" elevation="{$elevation}"/>
+      </xvg:feLighting>
+
+      <feComposite in="lit" in2="SourceAlpha" operator="in"/>
+    </filter>
+  </defs>
+</svg>

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+  <title>Shadow</title>
+  <desc>Casts a blurred shadow behind the artwork. Distances scale with the artwork.</desc>
+  <xvg:params>
+    <xvg:param name="colour" type="colour" default="#000000"
+      label="Colour" desc="Colour of the shadow."/>
+    <xvg:param name="x" type="number" default="0.03" min="-0.5" max="0.5" step="0.001"
+      label="Horizontal offset" desc="Positive values move the shadow right."/>
+    <xvg:param name="y" type="number" default="0.04" min="-0.5" max="0.5" step="0.001"
+      label="Vertical offset" desc="Positive values move the shadow down."/>
+    <xvg:param name="radius" type="number" default="0.03" min="0" max="0.5" step="0.001"
+      label="Radius" expr="max((0, $radius))" desc="Blur as a fraction of the artwork's size."/>
+    <xvg:param name="opacity" type="number" default="0.85" min="0" max="1" step="0.01" clamp="true"
+      label="Opacity" desc="Opacity of the shadow."/>
+  </xvg:params>
+  <xvg:let name="margin" expr="100 * max((0.1, max((abs($x), abs($y))) + 2 * $radius))"/>
+
+  <defs>
+    <filter id="eidStyliseShadow" x="{-$margin}%" y="{-$margin}%"
+      width="{100 + 2 * $margin}%" height="{100 + 2 * $margin}%"
+      primitiveUnits="objectBoundingBox" xvg:aspectRatio="none" color-interpolation-filters="linearRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="{$radius}" result="blur"/>
+      <feOffset in="blur" dx="{$x}" dy="{$y}" result="offset"/>
+      <feFlood flood-color="{$colour}" flood-opacity="{$opacity}" result="ink"/>
+      <feComposite in="ink" in2="offset" operator="in" result="shadow"/>
+      <feComposite in="SourceGraphic" in2="shadow" operator="over"/>
+    </filter>
+  </defs>
+</svg>

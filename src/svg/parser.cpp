@@ -2772,6 +2772,8 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
             break;
          }
 
+         case SVF_filter: break; // Applied after the child tags, as they can define the filter.
+
          case SVF_display: set_svg_display(*viewport, val); break;
          case SVF_pointer_events:
          case SVF_visibility: state.set_property(viewport, hash, Tag, val); break;
@@ -2808,13 +2810,42 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
    // Process child tags
 
    objVector *sibling = nullptr;
+   bool has_artwork = false;
    for (auto &child : Tag.Children) {
       if (child.isTag()) {
          log.traceBranch("Processing <%s/>", child.name());
 
          switch(svg_tag_hash(child)) {
             case SVF_defs: state.proc_defs(child, viewport); break;
-            default:       state.process_tag(child, Tag, viewport, sibling);  break;
+            default: {
+               auto *prev_sibling = sibling;
+               objVector *prev_tail = viewport->Child;
+               while (prev_tail and prev_tail->Next) prev_tail = prev_tail->Next;
+               state.process_tag(child, Tag, viewport, sibling);
+               if ((sibling != prev_sibling) or
+                   (prev_tail ? (prev_tail->Next != nullptr) : (viewport->Child != nullptr))) {
+                  has_artwork = true;
+               }
+               break;
+            }
+         }
+      }
+   }
+
+   // Loading a definitions-only document with a VectorScene target imports its definitions without applying the
+   // document's public root filter to the host scene.
+
+   const bool importing_defs = is_targeted(Self) and (Parent IS Self->Target) and
+      (Parent->classID() IS CLASSID::VECTORSCENE) and (not has_artwork);
+   if (not importing_defs) {
+      bool has_filter = false;
+      for (size_t a = 1; a < Tag.Attribs.size(); ++a) {
+         if (strhash(Tag.Attribs[a].Name) IS SVF_filter) {
+            const auto &filter = Tag.Attribs[a].Value;
+            if ((not filter.empty()) and ((filter != "none") or has_filter)) {
+               viewport->setFilter(filter);
+               has_filter = true;
+            }
          }
       }
    }

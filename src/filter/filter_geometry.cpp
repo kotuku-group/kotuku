@@ -57,10 +57,26 @@ ERR prepare_filter_geometry(extVectorFilter *Self)
 {
    auto &render = *Self->Render;
    if (const auto viewport = render.ClientViewport) {
-      render.ContainerWidth  = viewport->vpFixedWidth;
-      render.ContainerHeight = viewport->vpFixedHeight;
-      render.ViewportWidth   = viewport_coordinate_width(viewport);
-      render.ViewportHeight  = viewport_coordinate_height(viewport);
+      const bool target_viewport = render.ClientVector and
+         (render.ClientVector->classID() IS CLASSID::VECTORVIEWPORT) and
+         ((viewport->Scene->Compliance IS VSC::NONE) or
+          (Self->Scene and (Self->Scene->Compliance IS VSC::NONE)));
+      if (target_viewport) {
+         auto target = (extVectorViewport *)render.ClientVector;
+         // A viewport's Transform maps [0, vpFixedWidth] x [0, vpFixedHeight] into scene space (excluding its own
+         // viewBox), so resolving scaled userSpaceOnUse lengths against its own fixed dimensions matches its origin
+         // and lets margins such as -20%..120% overflow symmetrically for glows and shadows.
+         if ((viewport->vpFixedWidth < 1) or (viewport->vpFixedHeight < 1)) return ERR::NothingDone;
+         render.ClientViewport  = target;
+         render.ContainerWidth  = render.ViewportWidth  = target->vpFixedWidth;
+         render.ContainerHeight = render.ViewportHeight = target->vpFixedHeight;
+      }
+      else {
+         render.ContainerWidth  = viewport->vpFixedWidth;
+         render.ContainerHeight = viewport->vpFixedHeight;
+         render.ViewportWidth   = viewport_coordinate_width(viewport);
+         render.ViewportHeight  = viewport_coordinate_height(viewport);
+      }
    }
    else {
       render.ContainerWidth = render.ViewportWidth = render.PageWidth;
@@ -76,7 +92,12 @@ ERR prepare_filter_geometry(extVectorFilter *Self)
       return ERR::InvalidValue;
    }
 
-   if ((render.ContainerWidth < 1) or (render.ContainerHeight < 1)) return ERR::NothingDone;
+   const bool target_is_viewport = render.ClientVector and
+      (render.ClientViewport IS (const extVectorViewport *)render.ClientVector);
+   if (target_is_viewport) {
+      if ((render.ContainerWidth <= 0) or (render.ContainerHeight <= 0)) return ERR::NothingDone;
+   }
+   else if ((render.ContainerWidth < 1) or (render.ContainerHeight < 1)) return ERR::NothingDone;
 
    for (const auto &length : { Self->X, Self->Y, Self->Width, Self->Height }) {
       if (length.defined() and (not std::isfinite(double(length)))) return ERR::InvalidValue;
@@ -138,6 +159,33 @@ ERR prepare_filter_geometry(extVectorFilter *Self)
       const double height = Self->Height.scaled() ? std::round(Self->Height * render.ContainerHeight) :
          filter_length(Self->Height, render.ContainerHeight, render.ContainerHeight);
       render.FilterRegion = { x, y, x + width, y + height };
+   }
+
+   // Resolve primitive percentages against the original client bounds, even when the filter extends past them.
+
+   const bool extend = Self->Scene and (Self->Scene->Compliance IS VSC::NONE);
+   if (extend and render.ChainSource and render.ChainSource->Bounds.valid() and
+       (render.ClientVector->Scene->Compliance IS VSC::NONE) and
+       render.Plan.standard_source(VSF::GRAPHIC).Consumers) {
+      // SourceAlpha also holds a consumer on SourceGraphic.  Background-only passes keep their own region.
+      const auto &bounds = render.ChainSource->Bounds;
+      TClipRectangle<double> source { double(bounds.left), double(bounds.top),
+         double(bounds.right), double(bounds.bottom) };
+      auto inverse = render.ToScene;
+      if ((not invert_filter_transform(inverse)) or (not transform_filter_region(source, inverse))) {
+         return ERR::InvalidValue;
+      }
+      render.FilterRegion.expanding(source);
+      render.Padded = true;
+   }
+
+   if (extend and
+      ((Self->PadTop > 0) or (Self->PadRight > 0) or (Self->PadBottom > 0) or (Self->PadLeft > 0))) {
+      render.Padded = true;
+      render.FilterRegion.left   -= Self->PadLeft;
+      render.FilterRegion.top    -= Self->PadTop;
+      render.FilterRegion.right  += Self->PadRight;
+      render.FilterRegion.bottom += Self->PadBottom;
    }
 
    return finite_region(render.FilterRegion) ? ERR::Okay : ERR::InvalidValue;

@@ -1,0 +1,8 @@
+{
+  "input": "source",
+  "presets": [
+    { "title": "Default", "params": {} },
+    { "title": "Gold", "params": { "colour": "#ffba29", "radius": "0.12", "opacity": "1" } },
+    { "title": "Ice", "params": { "colour": "#72ddff", "radius": "0.18", "opacity": "0.6" } }
+  ]
+}

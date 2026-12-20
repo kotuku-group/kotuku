@@ -1349,31 +1349,76 @@ add_custom_command (
 
 add_custom_target (icon_package ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/icons/Default.zip")
 
-# Patterns are installed as a zip file
+# --------------------------------------------------------------------------------------------------------------------
+# Archive category folders to include directory entries and exclude documentation in the root of data/patterns.
+# Visual Studio can run the previous command line after CMake regenerates the project.  Have tar read the current
+# folders at build time, and track the file list so additions and removals within a category also rebuild the ZIP.
 
-# Only the category folders are archived, so documentation in the root of data/patterns is excluded.  Folders are
-# passed to tar rather than individual files so that the archive includes directory entries.
-
-file (GLOB_RECURSE pattern_files CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/data/patterns/*/*")
-file (GLOB pattern_entries LIST_DIRECTORIES true RELATIVE "${PROJECT_SOURCE_DIR}/data/patterns"
-   "${PROJECT_SOURCE_DIR}/data/patterns/*")
+set (pattern_dir "${PROJECT_SOURCE_DIR}/data/patterns")
+set (pattern_zip "${CMAKE_CURRENT_BINARY_DIR}/patterns.zip")
+set (pattern_folder_list "${CMAKE_CURRENT_BINARY_DIR}/pattern_folders.txt")
+set (pattern_manifest "${CMAKE_CURRENT_BINARY_DIR}/pattern_manifest.txt")
+file (GLOB_RECURSE pattern_files CONFIGURE_DEPENDS "${pattern_dir}/*/*")
+file (GLOB pattern_entries CONFIGURE_DEPENDS LIST_DIRECTORIES true RELATIVE "${pattern_dir}" "${pattern_dir}/*")
 set (pattern_categories)
 foreach (entry IN LISTS pattern_entries)
-   if (IS_DIRECTORY "${PROJECT_SOURCE_DIR}/data/patterns/${entry}")
+   if (IS_DIRECTORY "${pattern_dir}/${entry}")
       list (APPEND pattern_categories "${entry}")
    endif ()
 endforeach ()
 list (SORT pattern_categories)
+list (JOIN pattern_categories "\n" pattern_categories)
+list (JOIN pattern_files "\n" pattern_assets)
+file (CONFIGURE OUTPUT "${pattern_folder_list}" CONTENT "@pattern_categories@\n" @ONLY NEWLINE_STYLE LF)
+file (CONFIGURE OUTPUT "${pattern_manifest}" CONTENT "@pattern_assets@\n" @ONLY NEWLINE_STYLE LF)
 
 add_custom_command (
-   OUTPUT  "${CMAKE_CURRENT_BINARY_DIR}/patterns.zip"
-   COMMAND ${CMAKE_COMMAND} -E tar "cf" "${CMAKE_CURRENT_BINARY_DIR}/patterns.zip" --format=zip -- ${pattern_categories}
-   DEPENDS ${pattern_files}
-   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/data/patterns"
+   OUTPUT  "${pattern_zip}"
+   COMMAND ${CMAKE_COMMAND} -E tar "cf" "${pattern_zip}" --format=zip "--files-from=${pattern_folder_list}"
+   DEPENDS "${pattern_folder_list}" "${pattern_manifest}" ${pattern_files}
+   WORKING_DIRECTORY "${pattern_dir}"
    COMMENT "Zipping patterns"
    VERBATIM)
 
-add_custom_target (pattern_package ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/patterns.zip")
+add_custom_target (pattern_package ALL DEPENDS "${pattern_zip}")
+
+# --------------------------------------------------------------------------------------------------------------------
+# Filter effects are installed as a zip file.  As with patterns, only the folders in data/effects are archived: the
+# effect categories, and previews/ for preset metadata.
+#
+# Visual Studio runs the previous command line in the build that detects an added or removed folder, so the folder names
+# are read from a file.  The manifest lists every asset so that additions and removals also trigger a rebuild.
+#
+# An archive without entries can't be mounted, so data/effects/previews must be present even if it has no metadata.
+
+set (effect_dir "${PROJECT_SOURCE_DIR}/data/effects")
+set (effect_zip "${CMAKE_CURRENT_BINARY_DIR}/effects.zip")
+set (effect_folder_list "${CMAKE_CURRENT_BINARY_DIR}/effect_folders.txt")
+set (effect_manifest "${CMAKE_CURRENT_BINARY_DIR}/effect_manifest.txt")
+file (GLOB_RECURSE effect_files CONFIGURE_DEPENDS RELATIVE "${effect_dir}" "${effect_dir}/*/*")
+set (effect_folders)
+set (effect_depends)
+foreach (entry IN LISTS effect_files)
+   string (REGEX REPLACE "/.*" "" folder "${entry}")
+   list (APPEND effect_folders "${folder}")
+   list (APPEND effect_depends "${effect_dir}/${entry}")
+endforeach ()
+list (REMOVE_DUPLICATES effect_folders)
+list (SORT effect_folders)
+list (JOIN effect_folders "\n" effect_folders)
+list (JOIN effect_files "\n" effect_files)
+file (CONFIGURE OUTPUT "${effect_folder_list}" CONTENT "@effect_folders@\n" @ONLY NEWLINE_STYLE LF)
+file (CONFIGURE OUTPUT "${effect_manifest}" CONTENT "@effect_files@\n" @ONLY NEWLINE_STYLE LF)
+
+add_custom_command (
+   OUTPUT  "${effect_zip}"
+   COMMAND ${CMAKE_COMMAND} -E tar "cf" "${effect_zip}" --format=zip "--files-from=${effect_folder_list}"
+   DEPENDS "${effect_folder_list}" "${effect_manifest}" ${effect_depends}
+   WORKING_DIRECTORY "${effect_dir}"
+   COMMENT "Zipping effects"
+   VERBATIM)
+
+add_custom_target (effect_package ALL DEPENDS "${effect_zip}")
 
 # --------------------------------------------------------------------------------------------------------------------
 # Bundle the SVG lighting environments.  Track the file list so removals also trigger a rebuild.
@@ -1479,7 +1524,8 @@ if (KOTUKU_INSTALL)
    endif ()
 
    install (FILES "${CMAKE_BINARY_DIR}/icons/Default.zip" DESTINATION "${CONFIG_TARGET}/styles/icons")
-   install (FILES "${CMAKE_BINARY_DIR}/patterns.zip" DESTINATION "${CONFIG_TARGET}/styles")
+   install (FILES "${pattern_zip}" DESTINATION "${CONFIG_TARGET}/styles")
+   install (FILES "${effect_zip}" DESTINATION "${CONFIG_TARGET}/styles")
    install (FILES "${environment_zip}" DESTINATION "${CONFIG_TARGET}/styles")
 
    install (DIRECTORY "${PROJECT_SOURCE_DIR}/apps/data" DESTINATION "${SHARE_TARGET}/apps")

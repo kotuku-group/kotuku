@@ -71,6 +71,7 @@ endif ()
 set (vector_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/vector.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/vector_functions.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/vector_collection.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/kerning.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/mark_positioning.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/gsub.cpp"

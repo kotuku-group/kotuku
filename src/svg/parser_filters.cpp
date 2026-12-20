@@ -988,6 +988,8 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
          case SVF_in:     parse_input_source(Self, fx, val); break;
          case SVF_result: result_name = val; break;
 
+         case SVF_color_interpolation_filters: break; // Read by apply_primitive_attributes()
+
          default: { // Kōtuku extensions
             const std::string_view name = Tag.Attribs[a].Name;
             const bool bare = (combined or normal_map) and (name.find(':') IS std::string_view::npos);
@@ -6342,6 +6344,43 @@ static void bind_surface_maps(extSVG *Self, objVectorFilter *Filter, const XTag 
 }
 
 //********************************************************************************************************************
+// Validate the entire shorthand before setting any edge.  A comma may replace or accompany whitespace.
+
+static bool parse_filter_padding(objVectorFilter *Filter, std::string_view Value) noexcept
+{
+   Value = trim_ws(Value);
+   if (Value.empty() or (Value.find('%') != std::string_view::npos)) return false;
+
+   double lengths[4];
+   int count = 0;
+   while (not Value.empty()) {
+      if (count IS 4) return false;
+      auto token = Value.substr(0, Value.find_first_of(" ,\t\r\n"));
+      Value = trim_ws(Value.substr(token.size()));
+      if (Value.starts_with(',')) {
+         Value = trim_ws(Value.substr(1));
+         if (Value.empty()) return false;
+      }
+
+      if (token.starts_with('+')) {
+         token.remove_prefix(1);
+         if (token.starts_with('-')) return false;
+      }
+      if (token.empty()) return false;
+      const auto length = try_read_unit(token);
+      if ((not length) or (not token.empty()) or (not std::isfinite(*length)) or (*length < 0)) return false;
+      lengths[count++] = *length;
+   }
+
+   const double right = (count > 1) ? lengths[1] : lengths[0];
+   Filter->setPadTop(lengths[0]);
+   Filter->setPadRight(right);
+   Filter->setPadBottom((count > 2) ? lengths[2] : lengths[0]);
+   Filter->setPadLeft((count > 3) ? lengths[3] : right);
+   return true;
+}
+
+//********************************************************************************************************************
 
 void svgState::proc_filter(XTag &Tag) noexcept
 {
@@ -6358,13 +6397,22 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
       for (int a=1; a < std::ssize(Tag.Attribs); a++) {
          auto &val = Tag.Attribs[a].Value;
-         if (val.empty()) continue;
 
          int j;
          for (j=0; Tag.Attribs[a].Name[j] and (Tag.Attribs[a].Name[j] != ':'); j++);
          if (Tag.Attribs[a].Name[j] IS ':') {
             const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
-            if (local IS "opacity") filter->setOpacity(svtonum<double>(val));
+            if (local IS "pad") {
+               if (Self->Scene->Compliance != VSC::NONE) {
+                  log.warning("Ignoring xvg:pad at line %d.  Filter padding requires Compliance NONE.", Tag.LineNo);
+               }
+               else if (not parse_filter_padding(filter, val)) {
+                  log.warning("Invalid xvg:pad '%s' at line %d.  Expected one to four non-negative lengths.",
+                     val.c_str(), Tag.LineNo);
+               }
+            }
+            else if (val.empty()) continue;
+            else if (local IS "opacity") filter->setOpacity(svtonum<double>(val));
             else if ((local IS "aspectRatio") and (val IS "none")) filter->setAspectRatio(VFA::NONE);
             else if (local IS "precision") {
                if (iequals(val, "hdr")) filter->setPrecision(VFP::HDR);
@@ -6374,6 +6422,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
             continue;
          }
 
+         if (val.empty()) continue;
          switch(strhash(Tag.Attribs[a].Name)) {
             case SVF_filterUnits:
                if (iequals("userSpaceOnUse", val)) filter->Units = VUNIT::USERSPACE;

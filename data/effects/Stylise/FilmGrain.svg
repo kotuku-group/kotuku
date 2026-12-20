@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+  <title>Film Grain</title>
+  <desc>Applies a deterministic fine-grain texture over the target, masked to its alpha channel.</desc>
+
+  <xvg:params>
+    <xvg:param name="scale" type="number" default="0.35" min="0.02" max="1" step="0.02" clamp="true"
+      label="Frequency" desc="Base spatial frequency of the noise grain."/>
+    <xvg:param name="opacity" type="number" default="0.35" min="0" max="1" step="0.05" clamp="true"
+      label="Opacity" desc="Strength of the grain blended onto the target."/>
+    <xvg:param name="seed" type="int" default="7" min="1" max="9999" step="1" clamp="true"
+      label="Seed" desc="Deterministic random seed."/>
+    <xvg:param name="dark" type="colour" default="#141210" alpha="false"
+      label="Shadow Tone" desc="Dark end of the grain tonal ramp."/>
+    <xvg:param name="light" type="colour" default="#f4f0e8" alpha="false"
+      label="Highlight Tone" desc="Light end of the grain tonal ramp."/>
+  </xvg:params>
+
+  <defs>
+    <filter id="eidStyliseFilmGrain" filterUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$scale}" numOctaves="2" seed="{$seed}"
+        normalise="true" outputMode="height" result="grain"/>
+
+      <xvg:feGradientMap in="grain" result="toned">
+        <stop offset="0" stop-color="{$dark}"/>
+        <stop offset="1" stop-color="{$light}"/>
+      </xvg:feGradientMap>
+
+      <feComponentTransfer in="toned" result="grain_layer">
+        <feFuncA type="linear" slope="{$opacity}"/>
+      </feComponentTransfer>
+
+      <feComposite in="grain_layer" in2="SourceGraphic" operator="atop"/>
+    </filter>
+  </defs>
+</svg>

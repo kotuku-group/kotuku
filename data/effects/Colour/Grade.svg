@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+  <title>Colour Grade</title>
+  <desc>Adjusts exposure, contrast, saturation, hue, and gamma across the target viewport in one pass.</desc>
+  <xvg:params>
+    <xvg:param name="exposure" type="number" default="0" min="-3" max="3" step="0.05" clamp="true"
+               label="Exposure" desc="Exposure shift in stops."/>
+    <xvg:param name="contrast" type="number" default="0" min="-1" max="1" step="0.05" clamp="true"
+               label="Contrast" desc="Slope adjustment around mid-grey."/>
+    <xvg:param name="saturation" type="number" default="0" min="-1" max="1" step="0.05" clamp="true"
+               label="Saturation" desc="Proportional saturation change (-1 is monochrome)."/>
+    <xvg:param name="hue" type="number" default="0" min="-180" max="180" step="1" clamp="true"
+               label="Hue" desc="Hue rotation in degrees."/>
+    <xvg:param name="gamma" type="number" default="1" min="0.2" max="3" step="0.05" clamp="true"
+               label="Gamma" desc="Midtone gamma exponent."/>
+  </xvg:params>
+  <defs>
+    <filter id="eidColourGrade" filterUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%"
+            color-interpolation-filters="sRGB">
+      <xvg:feGrade in="SourceGraphic" exposure="{$exposure}" contrast="{$contrast}"
+                   saturation="{$saturation}" hue="{$hue}" gamma="{$gamma}"/>
+    </filter>
+  </defs>
+</svg>

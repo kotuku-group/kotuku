@@ -201,6 +201,41 @@ end
 
 ----------------------------------------------------------------------------------------------------------------------
 
+function environmentFiles():array<str>
+   local files = array<str>
+   local err, dir = mSys.OpenDir('environments:', RDF_FILES)
+   if err != ERR_Okay then return files end
+
+   while mSys.ScanDir(dir) is ERR_Okay do
+      local name = dir.info.name
+      if (#name > 4) and name.lower().endsWith('.svg') then files.push(name) end
+   end
+   files.sort()
+   return files
+end
+
+-- Most patterns take a short name, but some pass a volume path straight to an image.  Keep the document's
+-- spelling and labels for matching choices without changing the schema used to detect reloads.
+
+function environmentParam(Param:table!, Files:array<str>!):table
+   if #Files is 0 then return Param end
+   local paths:bool = Param.default?.startsWith('environments:')
+   local declared = { }
+   for item in values(Param.options ?? array<table>) do
+      if item.value.startsWith('environments:') then paths = true end
+      declared[item.value.lower()] = item
+   end
+
+   local options = array<table>
+   for file in values(Files) do
+      local name = file.sub(0, -4)
+      local value = paths ? 'environments:' .. file : name
+      options.push(declared[value.lower()] or { value=value, label=name })
+   end
+   if declared.none then options.push(declared.none) end
+   return table.merge(Param, { options=options, strict=(Param.strict is true) })
+end
+
 function buildRows(Panel:table!, Schema:array<any>!)
    Panel.colourDialog?.cancel()
    Panel.rows = { }
@@ -209,6 +244,7 @@ function buildRows(Panel:table!, Schema:array<any>!)
    Panel.content = Panel.page.new('VectorViewport', { x=GAP, y=0, xOffset=GAP, height='100%' })
    local y = GAP
    local group:str
+   local environments:array<str>
    for p in values(Schema) do
       Panel.names.push(p.name)
       if p.hidden then continue end
@@ -223,6 +259,10 @@ function buildRows(Panel:table!, Schema:array<any>!)
 
       local line = Panel.content.new('VectorViewport', { x=0, y=y, width='100%', height=HEIGHT })
       local row = { param=p, viewport=line }
+      if (p.label is 'Environment') and (p.type is 'string') then
+         environments ?= environmentFiles()
+         row.param = environmentParam(p, environments)
+      end
       Panel.rows[p.name] = row
       local label = line.new('VectorViewport', { x=0, y=0, width='35%', height=HEIGHT, overflow=VOF_HIDDEN })
       row.label = rowText(label, p.label ?? p.name, false)

@@ -103,6 +103,7 @@ sets how often the animation is drawn.  Reloading a document keeps its position.
 
 <p>SVG parameters appear under the file browser, or beside the viewer when the browser is hidden.  Drag the divider
 to resize the panel.  Use sliders, switches and lists, click a colour swatch, or type a value and press Enter.
+String parameters labelled <i>Environment</i> list the SVG panoramas available on the <i>environments:</i> volume.
 Hover over a label for its description.  The undo button beside an edited value restores its default.  Reset clears
 all edits.  Copy URL copies the file name with the current settings, e.g. <i>button.svg?colour=red</i>.
 Save As and Copy include the parameters.</p>

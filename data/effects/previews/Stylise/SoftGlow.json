@@ -1,0 +1,9 @@
+{
+  "input": "source",
+  "presets": [
+    { "title": "Default",   "params": {} },
+    { "title": "Subtle",    "params": { "radius": "3", "strength": "0.5" } },
+    { "title": "Warm Halo", "params": { "radius": "10", "strength": "1", "tint": "#ffaa44", "tintAmount": "1" } },
+    { "title": "Intense",   "params": { "radius": "14", "strength": "1.5" } }
+  ]
+}

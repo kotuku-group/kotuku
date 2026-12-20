@@ -1,0 +1,9 @@
+{
+  "input": "background",
+  "presets": [
+    { "title": "Default",     "params": {} },
+    { "title": "Light Frost", "params": { "radius": "6", "tint": "#f4f8ff", "tintOpacity": "0.35" } },
+    { "title": "Dark Smoked", "params": { "radius": "10", "tint": "#10141c", "tintOpacity": "0.45", "saturation": "-0.2" } },
+    { "title": "Heavy Blur",  "params": { "radius": "20", "tintOpacity": "0.18", "saturation": "0.25" } }
+  ]
+}

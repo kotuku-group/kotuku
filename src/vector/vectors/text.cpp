@@ -423,7 +423,10 @@ class extVectorText : public extVector {
       }
 
       if (txDragTimer) UpdateTimer(txDragTimer, 0);
-      if (txEffects) FreeResource(txEffects);
+      if (txEffects) {
+         if (Filter IS (extVectorFilter *)txEffects) assign_filters(this, {});
+         FreeResource(txEffects);
+      }
       if (txSelection) FreeResource(txSelection);
       if (txBitmapImage)  FreeResource(txBitmapImage);
       if (txAlphaBitmap)  FreeResource(txAlphaBitmap);
@@ -2970,7 +2973,7 @@ static ERR update_text_effects(extVectorText *Self)
    Self->txEffectsPending = false;
 
    if (Self->txEffects) {
-      if (Self->Filter IS (extVectorFilter *)Self->txEffects) Self->Filter = nullptr;
+      if (Self->Filter IS (extVectorFilter *)Self->txEffects) assign_filters(Self, {});
       FreeResource(Self->txEffects);
       Self->txEffects = nullptr;
    }
@@ -3052,7 +3055,9 @@ static ERR update_text_effects(extVectorText *Self)
       return log.warning(ERR::CreateObject);
    }
 
-   Self->Filter = (extVectorFilter *)filter;
+   extVectorFilter *effects[] = { (extVectorFilter *)filter };
+   Self->FilterString.clear();
+   assign_filters(Self, effects);
    update_text_effect_region(Self);
    mark_buffers_for_refresh(Self);
    return ERR::Okay;

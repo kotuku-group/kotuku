@@ -406,7 +406,7 @@
       <description>
 <p>This read-only field provides direct access to the <class name="VectorScene">VectorScene</class> object that manages the complete SVG scene graph structure.  The scene object serves as the root container for all generated vector elements and provides essential rendering coordination.</p>
 <p>The scene reference remains valid throughout the SVG object's lifetime and enables direct manipulation of scene-wide properties including page dimensions, rendering settings, and global definitions.  This field simplifies access to the scene graph for applications requiring programmatic control over the complete document structure.</p>
-<p><b>Scene relationship:</b> When a <fl>Target</fl> is specified, the Scene field references the <class name="VectorScene">VectorScene</class> that owns the target object.  For automatically generated scenes, this field references the internally created scene object.</p>
+<p><b>Scene relationship:</b> When a <fl>Target</fl> is specified, the Scene field references the <class name="VectorScene">VectorScene</class> that owns the target object.  For automatically generated scenes, this field references the internally created scene object.  If the document is an effect that is applied to the target, Scene references a private scene that contains the definitions of the effect.</p>
       </description>
     </field>
 
@@ -431,8 +431,10 @@
 <p><b>Default behaviour:</b> When no target is specified, the SVG object creates and manages a dedicated <class name="VectorViewport">VectorViewport</class> to contain the generated content.  This viewport and its children remain under direct SVG object ownership.</p>
 <p><b>Target requirements:</b> The target object must be part of an existing scene graph owned by a <class name="VectorScene">VectorScene</class> object. While any vector object can serve as a target, <class name="VectorViewport">VectorViewport</class> objects are recommended for optimal compatibility and performance.</p>
 <p><b>Standards compliance:</b> The <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> of the target's scene is not modified, because it applies to all content in that scene.  Set it to <code>SVG2</code> before parsing if the document must be rendered to the SVG standard. For the same reason, if the target is a <class name="VectorScene">VectorScene</class> with an existing viewport, the document reuses that viewport and its <class name="Vector" field="ColourSpace">Vector.ColourSpace</class> is not reset to <code>SRGB</code>, so the document composites in the host's colour space.  Attributes declared on the root <code>svg</code> tag, including <code>color-interpolation</code>, are still applied to the reused viewport.</p>
+<p><b>Effects:</b> If the target is a vector and the document defines filters without containing any artwork, the effect replaces the target's current <class name="Vector" field="Filter">Vector.Filter</class>.  A filter whose ID is <code>eid</code> followed by the folder and name of the file (e.g. <code>eidPhotoSoftGlow</code> for <code>Photo/SoftGlow.svg</code>) takes precedence.  Otherwise the <code>filter</code> attribute of the root <code>svg</code> tag selects one or more filters in order, including repeated references.  Neither is required if the document has only one filter.  A document with no identifiable effect is loaded normally.  To load filters as definitions without applying them, set the target to the <class name="VectorScene">VectorScene</class>.</p>
+<p>The definitions of an effect are kept in a private <fl>Scene</fl> with its own <class name="VectorScene" field="Compliance">VectorScene.Compliance</class>, so their names do not conflict with those in the target's scene.  The <fl>Viewport</fl> refers to the target if it is a <class name="VectorViewport">VectorViewport</class>. Because <method>Render</method> and <action>SaveImage</action> draw the document without its target, they produce an empty image for an effect.</p>
 <p><b>Ownership implications:</b> Specifying a target makes the generated scene graph independent of the SVG object lifecycle.  The SVG object can be terminated without affecting the created vector elements, enabling flexible resource management patterns.</p>
-<p><b>Resource tracking:</b> When independent operation is not desired, enable the <code>ENFORCE_TRACKING</code> flag to maintain resource tracking relationships between the SVG object and generated definitions, ensuring proper cleanup on object destruction.</p>
+<p><b>Resource tracking:</b> When independent operation is not desired, enable the <code>ENFORCE_TRACKING</code> flag to maintain resource tracking relationships between the SVG object and generated definitions, ensuring proper cleanup on object destruction.  An effect is also removed from its target.</p>
       </description>
     </field>
 
@@ -452,7 +454,7 @@
       <access read="R">Read</access>
       <type class="VectorViewport">*VectorViewport</type>
       <description>
-<p>This read-only field provides direct access to the main <class name="VectorViewport">VectorViewport</class> object that contains the root-level SVG content.</p>
+<p>This read-only field provides direct access to the main <class name="VectorViewport">VectorViewport</class> object that contains the root-level SVG content.  If the document is an effect, this is the <fl>Target</fl>, or <code>NULL</code> if the target is not a viewport.</p>
       </description>
     </field>
 

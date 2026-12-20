@@ -1,0 +1,8 @@
+{
+  "input": "source",
+  "presets": [
+    { "title": "Default", "params": {} },
+    { "title": "Long", "params": { "x": "-0.12", "y": "0.14", "radius": "0.055", "opacity": "0.6" } },
+    { "title": "Print", "params": { "colour": "#98275e", "x": "0.05", "y": "0.05", "radius": "0", "opacity": "1" } }
+  ]
+}

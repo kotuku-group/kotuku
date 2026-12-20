@@ -201,14 +201,14 @@ ERR standard_source_digest(extVectorFilter *Self, VSF Type, filter_cache_key &Di
 // surface.  Scratch used by the separable resampler shares the draw's storage limit.
 
 ERR adapt_filter_surface(extVectorFilter *Self, const filter_surface_view &Source, VSM Method, VCS ColourSpace,
-   filter_surface *&Surface, filter_surface_view &Output)
+   filter_surface *&Surface, filter_surface_view &Output, FEM Edge)
 {
    auto &render = *Self->Render;
    const auto &clip = render.VectorClip;
    filter_surface *surface = nullptr;
    auto release = kt::Defer([&]() { release_filter_surface(Self, surface); });
    filter_resample::options options{
-      .Method = Method, .ColourSpace = (ColourSpace IS VCS::LINEAR_RGB) ? CS::LINEAR_RGB : CS::SRGB
+      .Method = Method, .ColourSpace = (ColourSpace IS VCS::LINEAR_RGB) ? CS::LINEAR_RGB : CS::SRGB, .Edge = Edge
    };
 
    size_t bytes = render.BitmapBytes;
@@ -1068,6 +1068,47 @@ static void copy_offscene_source(const filter_render_context &Render, objBitmap 
 }
 
 //********************************************************************************************************************
+// Place the previous pass on this capture grid.  Decode before scaling and encode afterwards to keep HDR
+// highlights intact.  The usual standard_source_digest() hashes the resulting pixels for every cache lookup.
+
+static ERR read_chain_source(extVectorFilter *Self, filter_standard_source &Source)
+{
+   auto &render = *Self->Render;
+   const auto &chain = *render.ChainSource;
+   const auto &bounds = chain.Bounds;
+   filter_surface_view input {
+      .Bitmap = chain.Bitmap,
+      .Data = chain.Bitmap ? chain.Bitmap->Data : (const uint8_t *)chain.HDRData,
+      .Width = bounds.width(), .Height = bounds.height(),
+      .Stride = chain.Bitmap ? chain.Bitmap->LineWidth : bounds.width() * 4 * int(sizeof(float)),
+      .OriginX = bounds.left - render.OutputOffsetX,
+      .OriginY = bounds.top - render.OutputOffsetY,
+      .Encoding = chain.Bitmap ? CS::SRGB : CS::LINEAR_RGB,
+      .Valid = { 0, 0, bounds.width(), bounds.height() },
+      .Format = chain.Bitmap ? filter_surface_format::RGBA8 : filter_surface_format::RGBA_F32
+   };
+
+   const auto format = render.Plan.SourceCapture.Format;
+   filter_surface *temporary = nullptr;
+   auto release = kt::Defer([&]() { release_filter_surface(Self, temporary); });
+   if (chain.Bitmap and (format IS filter_surface_format::RGBA_F32)) {
+      filter_surface_view decoded;
+      if (auto error = convert_filter_colour(Self, input, temporary, decoded); error != ERR::Okay) return error;
+      input = decoded;
+   }
+
+   const auto method = render.Scale IS 1.0 ? VSM::NEIGHBOUR : VSM::AUTO;
+   const bool encode = input.Format != format;
+   filter_surface_view adapted;
+   auto error = adapt_filter_surface(Self, input, method, Self->ColourSpace, encode ? temporary : Source.Surface,
+      adapted, FEM::TRANSPARENT);
+   if (error != ERR::Okay) return error;
+   if (encode) return convert_filter_colour(Self, adapted, Source.Surface, Source.View);
+   Source.View = adapted;
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Render the client once per draw for SourceGraphic and SourceAlpha.  A failed capture is never published.  An
 // off-scene draw copies its source bitmap instead.
 
@@ -1082,6 +1123,12 @@ static ERR get_source_graphic(extVectorFilter *Self, filter_surface_view &Output
    }
 
    kt::SwitchContext ctx(Self);
+   if (render.ChainSource and render.ChainSource->Bounds.valid()) {
+      if (auto error = read_chain_source(Self, source); error != ERR::Okay) return error;
+      Output = source.View;
+      return ERR::Okay;
+   }
+
    objBitmap *sg = nullptr;
    filter_surface_view view;
    const auto format = render.Plan.SourceCapture.Format;
@@ -1093,6 +1140,13 @@ static ERR get_source_graphic(extVectorFilter *Self, filter_surface_view &Output
    }
 
    if ((Self->GraphRevision != render.Revision) or Self->collecting()) return ERR::InvalidState;
+
+   // An empty preceding pass supplies transparent pixels on the receiving grid.  Bitmaps are already cleared.
+   if (render.ChainSource) {
+      if (not sg) std::memset(source.Surface->Data.get(), 0, source.Surface->Bytes);
+      Output = source.View = sg ? filter_view(render, sg) : view;
+      return ERR::Okay;
+   }
 
    if (not render.ClientVector) {
       copy_offscene_source(render, sg);
