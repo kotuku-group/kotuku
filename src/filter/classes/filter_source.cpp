@@ -22,6 +22,14 @@ Set #ViewBox to render a section of the branch, such as one cell of a vector atl
 user coordinates of the source vector, becomes the view box of the viewport and is fitted to the subregion according
 to #AspectRatio.  Artwork outside the section is clipped.
 
+In the default `IMAGE` mode, an HDR filter captures the branch in straight, linear `RGBA_F32` when a visible
+filter in the branch produces HDR colour.  This preserves highlights above white.  A filter on a group determines
+the output of the whole group, so a final byte tone map removes those highlights.  SDR branches and SDR parent
+filters use `RGBA8`.
+
+Set #OutputMode to `HDR` to capture linear floating-point colour even in an SDR filter.  This requires scene
+compliance `NONE`.  In SVG, use `&lt;feImage href="#lamp" xvg:outputMode="hdr"/&gt;`.
+
 Set #OutputMode to `HEIGHT` to capture branch alpha in a floating-point `SCALAR_F32` height surface.  Coverage,
 paint alpha, opacity and clip masks contribute to each sample, which is composited source-over from `0.0`.
 Uncovered pixels inside the primitive subregion hold `0.0`.  Analytic gradients use continuous coordinates and
@@ -117,20 +125,24 @@ static ERR SOURCEFX_Draw(extSourceFX *Self, struct acDraw *Args)
    const auto step = active_filter_step(Self);
    if (not step) return ERR::InvalidState;
 
-   const bool height_mode = Self->OutputMode IS FOM::HEIGHT;
+   const bool height_mode = step->Format IS filter_surface_format::SCALAR_F32;
+   const bool hdr_mode = step->Format IS filter_surface_format::RGBA_F32;
    height_target target;
-   if (height_mode) {
+   hdr_target hdr;
+   if (height_mode or hdr_mode) {
       filter_surface_view layout;
       float *data;
-      if (auto error = get_numeric_target(Self, layout, data); error != ERR::Okay) return error;
+      if (auto error = get_filter_float_target(Self, step->Format, layout, data); error != ERR::Okay) return error;
 
       const int float_stride = layout.Stride / int(sizeof(float));
-      for (int y = layout.Valid.top; y < layout.Valid.bottom; y++) {
-         std::fill_n(data + (std::ptrdiff_t(y) * float_stride) + layout.Valid.left,
-            layout.Valid.width(), 0.0f);
+      if (hdr_mode) hdr = { data, layout.Width, layout.Height, float_stride, 0, 0, layout.Valid };
+      else {
+         // Colour targets are already transparent.  Heights start as invalid samples and need zero coverage.
+         for (int y = layout.Valid.top; y < layout.Valid.bottom; y++) {
+            std::fill_n(data + (std::ptrdiff_t(y) * float_stride) + layout.Valid.left, layout.Valid.width(), 0.0f);
+         }
+         target = { data, layout.Width, layout.Height, float_stride, 0, 0, layout.Valid };
       }
-
-      target = { data, layout.Width, layout.Height, float_stride, 0, 0, layout.Valid };
    }
 
    validate_object_link(Self->Source);
@@ -227,12 +239,11 @@ static ERR SOURCEFX_Draw(extSourceFX *Self, struct acDraw *Args)
    set_source_parent_view(source, viewport);
    mark_children(source, RC::DIRTY);
 
-   auto error = height_mode ?
-      draw_filter_capture(nullptr, scene, source, nullptr, 0, 0, &target) :
-      draw_filter_capture(nullptr, scene, source, Self->Target, 0, 0);
+   auto error = draw_filter_capture(nullptr, scene, source, Self->Target, 0, 0,
+      height_mode ? &target : nullptr, {}, hdr_mode ? &hdr : nullptr);
    if (error != ERR::Okay) return error;
 
-   if (target.NeedsBackdrop) {
+   if (height_mode and target.NeedsBackdrop) {
       if (source->collecting() or (not active_filter_step(Self))) return ERR::InvalidState;
 
       auto &working = render.WorkingSurfaces;
@@ -304,15 +315,12 @@ static ERR SOURCEFX_SET_AspectRatio(extSourceFX *Self, ARF Value)
 /*********************************************************************************************************************
 
 -FIELD-
-OutputMode: Selects image or floating-point height output.
+OutputMode: Selects image, HDR colour or height output.
 Lookup: FOM
 
-The default `IMAGE` mode renders the source vector branch into an RGBA8 colour bitmap.  Setting `HEIGHT` (also known
-as `SCALAR`) captures its alpha in a floating-point `SCALAR_F32` surface for numerical filter inputs
-such as @LightingFX, @BlurFX, @CompositeFX and @MathFX.  `NATIVE` and `VECTOR` are rejected with `ERR::OutOfRange`.
-
-The field can be changed after initialisation; switching modes increments the filter's graph revision so the draw plan
-is rebuilt on the next draw.  In SVG, set `xvg:outputMode="height"` on a fragment-referencing `feImage` element.
+The default `IMAGE` mode preserves HDR colour when both the branch and the parent filter use HDR.  `HDR` always
+requests linear floating-point colour and requires scene compliance `NONE`.  `HEIGHT` captures branch alpha as
+`SCALAR_F32`.  You can change the mode after initialisation.  `NATIVE` and `VECTOR` return `ERR::OutOfRange`.
 
 *********************************************************************************************************************/
 
@@ -324,7 +332,7 @@ static ERR SOURCEFX_GET_OutputMode(extSourceFX *Self, FOM &Value)
 
 static ERR SOURCEFX_SET_OutputMode(extSourceFX *Self, FOM Value)
 {
-   if ((Value != FOM::IMAGE) and (Value != FOM::HEIGHT)) return ERR::OutOfRange;
+   if ((Value != FOM::IMAGE) and (Value != FOM::HEIGHT) and (Value != FOM::HDR)) return ERR::OutOfRange;
    if (Self->OutputMode != Value) {
       Self->OutputMode = Value;
       if (Self->Filter) Self->Filter->GraphRevision++;
@@ -486,6 +494,7 @@ ERR source_xml(const extFilterEffect &Base, filter_xml_element &Element)
    write_filter_xml_aspect(Element, Effect.AspectRatio);
    write_filter_xml_view_box(Element, Effect.ViewBox);
    if (Effect.OutputMode IS FOM::HEIGHT) Element.attribute("xvg:outputMode", "height");
+   else if (Effect.OutputMode IS FOM::HDR) Element.attribute("xvg:outputMode", "hdr");
    return ERR::Okay;
 }
 
@@ -521,13 +530,46 @@ ERR init_sourcefx(OBJECTPTR &Class)
 }
 
 //********************************************************************************************************************
+// Start at the referenced vector, ignoring any hidden definition container.  A filtered subtree contributes
+// only the output of its last filter.  Paint servers are rendered separately in byte colour.
 
-filter_operation describe_sourcefx(const extFilterEffect *Effect)
+static bool branch_has_hdr_output(extVector *Vector, filter_hdr_query &Query, VIS Visibility = VIS::VISIBLE)
 {
+   if (((Vector->Flags & VF::DISPLAY_NONE) != VF::NIL) or (Vector->Opacity <= 0)) return false;
+   if (Vector->Visibility != VIS::INHERIT) Visibility = Vector->Visibility;
+   if ((Visibility != VIS::VISIBLE) and (not Vector->traverse_when_hidden())) return false;
+
+   if (Vector->Filter) {
+      auto filter = Vector->filter_at(Vector->filter_count() - 1);
+      ScopedObjectAccess access(filter);
+      return access.granted() and Query.has_hdr_output(filter);
+   }
+
+   for (auto child = (extVector *)Vector->Child; child; child = (extVector *)child->Next) {
+      if (branch_has_hdr_output(child, Query, Visibility)) return true;
+   }
+   return false;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_sourcefx(const extFilterEffect *Effect, filter_hdr_query *Query)
+{
+   using enum filter_surface_format;
+   const auto self = (const extSourceFX *)Effect;
+   const bool hdr = self->OutputMode IS FOM::HDR;
+   bool supports_hdr = false;
+   if (Query and (self->OutputMode IS FOM::IMAGE) and self->Filter and (self->Filter->Precision IS VFP::HDR) and
+       self->Source and (not self->Source->collecting())) {
+      SharedObjectAccess access(self->Source);
+      supports_hdr = access.granted() and branch_has_hdr_output((extVector *)self->Source, *Query);
+   }
+
    return {
       .Inputs = filter_inputs::GENERATOR,
-      .Format = ((const extSourceFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .Format = hdr ? RGBA_F32 : (self->OutputMode IS FOM::HEIGHT ? SCALAR_F32 : RGBA8),
+      .SupportsHDR = supports_hdr,
+      .ExplicitColourFormat = hdr,
       // The source branch can change without notifying the filter, so it is drawn on every pass.  Consumers are
       // keyed by a digest of the output and still benefit from the step cache.
       .ContentKeyed = true

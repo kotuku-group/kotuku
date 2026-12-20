@@ -125,10 +125,15 @@ VFM available_filter_maps(extVectorFilter *Filter)
 // Only FINAL and DIFFUSE can export floating-point colour.  Skip planning ordinary SDR filters, but honour
 // explicit colour formats even at SDR precision.  The plan resolves inherited formats without drawing any pixels.
 
-bool filter_has_hdr_output(extVectorFilter *Filter)
+bool filter_hdr_query::has_hdr_output(extVectorFilter *Filter)
 {
    if (Filter->Effects.empty() or (Filter->Scene and (Filter->Scene->Compliance != VSC::NONE))) return false;
    if ((Filter->OutputMode != VFM::FINAL) and (Filter->OutputMode != VFM::DIFFUSE)) return false;
+
+   // A back edge sees false while this filter is being planned.  Later references reuse the completed result.
+   auto [entry, inserted] = Results.try_emplace(Filter, false);
+   if (not inserted) return entry->second;
+   auto &hdr = entry->second; // References survive rehashing during nested queries.
 
    if (Filter->Precision IS VFP::SDR) {
       extFilterEffect *lighting;
@@ -138,7 +143,15 @@ bool filter_has_hdr_output(extVectorFilter *Filter)
    }
 
    filter_plan plan;
-   return (prepare_filter_plan(Filter, plan) IS ERR::Okay) and (plan.Final->Format IS filter_surface_format::RGBA_F32);
+   hdr = (prepare_filter_plan(Filter, plan, filter_output_format::RGBA8, this) IS ERR::Okay) and
+      (plan.Final->Format IS filter_surface_format::RGBA_F32);
+   return hdr;
+}
+
+bool filter_has_hdr_output(extVectorFilter *Filter)
+{
+   filter_hdr_query query;
+   return query.has_hdr_output(Filter);
 }
 
 //********************************************************************************************************************
@@ -354,7 +367,8 @@ static ERR prepare_map_terminal(extVectorFilter *Filter, filter_plan &Plan, filt
 // Resolve formats in authored order, then select the dependencies of a requested map.  Validate and size only
 // the retained steps before binding their inputs and counting consumers.
 
-ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_output_format Output)
+ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_output_format Output,
+   filter_hdr_query *Query)
 {
    kt::Log log(__FUNCTION__);
 
@@ -386,6 +400,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
       if (not scene) limit = map_index + 1;
    }
 
+   std::optional<filter_hdr_query> local_query;
    filter_positions positions;
    positions.reserve(limit);
    Plan.Steps.reserve(limit + exporting);
@@ -405,7 +420,13 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
          return ERR::InvalidState;
       }
 
-      auto operation = describe_filter_operation(effect);
+      // Only HDR plans with fragment sources need a query.  Mark the outer filter before following any back edge.
+      if ((not Query) and (Filter->Precision IS VFP::HDR) and (effect->classID() IS CLASSID::SOURCEFX)) {
+         Query = &local_query.emplace();
+         Query->Results.emplace(Filter, false);
+      }
+
+      auto operation = describe_filter_operation(effect, Query);
       if (operation.NormalMap) {
          // Intermediate maps feed lighting and displacement in image axes.  Only export uses the application setting.
          if ((i + 1 < effects.size()) or exporting) operation.NormalOutput = NMC::Y_DOWN;

@@ -1222,8 +1222,15 @@ void clear_filter_references(extFilterEffect *, objFilterEffect * = nullptr);
 void update_filter_links(extVectorFilter *);
 void unlink_filter_effect(extFilterEffect *);
 
+// One traversal of the filters reachable through SourceFX.  Results expire with the outer plan or format query.
+struct filter_hdr_query {
+   std::unordered_map<extVectorFilter *, bool> Results;
+
+   bool has_hdr_output(extVectorFilter *);
+};
+
 // filter_operations.cpp
-filter_operation describe_filter_operation(const extFilterEffect *);
+filter_operation describe_filter_operation(const extFilterEffect *, filter_hdr_query * = nullptr);
 filter_input_kind filter_input_kind_of(filter_surface_format);
 bool supports_filter_input(filter_surface_format, const filter_input_contract &);
 ERR validate_filter_input_format(const extFilterEffect *, const filter_input_contract &, objFilterEffect *);
@@ -1319,7 +1326,8 @@ filter_map_bindings resolve_filter_maps(extVectorFilter *, extFilterEffect *&);
 std::shared_ptr<extFilterEffect> create_lighting_terminal(extVectorFilter *, extFilterEffect *, VFM, bool);
 ERR draw_lighting_terminal(extFilterEffect *);
 VFM available_filter_maps(extVectorFilter *);
-ERR prepare_filter_plan(extVectorFilter *, filter_plan &, filter_output_format = filter_output_format::RGBA8);
+ERR prepare_filter_plan(extVectorFilter *, filter_plan &, filter_output_format = filter_output_format::RGBA8,
+   filter_hdr_query * = nullptr);
 bool filter_has_hdr_output(extVectorFilter *);
 
 // filter.cpp
@@ -1381,7 +1389,7 @@ filter_operation describe_radialblurfx(const extFilterEffect *);
 filter_operation describe_refractionfx(const extFilterEffect *);
 filter_operation describe_remapfx(const extFilterEffect *);
 filter_operation describe_scatterfx(const extFilterEffect *);
-filter_operation describe_sourcefx(const extFilterEffect *);
+filter_operation describe_sourcefx(const extFilterEffect *, filter_hdr_query *);
 filter_operation describe_symmetryfx(const extFilterEffect *);
 filter_operation describe_turbulencefx(const extFilterEffect *);
 filter_operation describe_weavefx(const extFilterEffect *);

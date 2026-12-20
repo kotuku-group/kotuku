@@ -1,0 +1,447 @@
+-- SVG filter source replacement and crop regressions.
+
+   include 'svg', 'vector', 'filter', 'display', 'image'
+   module display as mGfx
+
+function draw(SVG:obj, Size:num):obj
+   local bmp = obj.new('bitmap', { width=Size, height=Size, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, blendMode=BLM_NONE, bkgd='0,0,0,0' })
+   bmp.acClear()
+   SVG.scene.{ pageWidth=Size, pageHeight=Size, bitmap=bmp }
+   check SVG.scene.acDraw()
+   return bmp
+end
+
+KOTUKU_NS <const> = 'xmlns:xvg="http://www.kotuku.dev/xmlns/svg"'
+XLINK_NS <const> = 'xmlns:xlink="http://www.w3.org/1999/xlink"'
+
+function document(Effects:str!, Content:str):obj
+   Content ??= '<rect width="64" height="64" filter="url(#f)"/>'
+   return obj.new('svg', { statement=f'<svg xmlns="http://www.w3.org/2000/svg" {KOTUKU_NS} {XLINK_NS} ' ..
+      'width="64" height="64"><filter id="f" x="0" y="0" width="100%" height="100%" ' ..
+      f'color-interpolation-filters="sRGB">{Effects}</filter>{Content}</svg>' })
+end
+
+function addBufferedClient(Scene:obj!)
+   local view = Scene.viewport.new('VectorViewport', { width=64, height=64, buffered=true })
+   view.new('VectorRectangle', { width=64, height=64, filter='url(#f)' })
+end
+
+function assertSame(Actual:obj!, Expected:obj!, X:num!, Y:num!)
+   local p = mGfx.ReadRGBPixel(Actual, X, Y)
+   local r, g, b, a = p.red, p.green, p.blue, p.alpha
+   local q = mGfx.ReadRGBPixel(Expected, X, Y)
+   assert((r is q.red) and (g is q.green) and (b is q.blue) and (a is q.alpha),
+      f'Pixel differs at {X},{Y}: {r},{g},{b},{a} vs {q.red},{q.green},{q.blue},{q.alpha}')
+end
+
+@Test function VectorSourceCropAndReplacementRedrawBufferedClients()
+   local content = [[<defs>
+      <g id="atlas"><rect width="48" height="48" fill="red"/>
+         <rect x="16" width="16" height="48" fill="blue"/></g>
+      <rect id="replacement" x="16" width="16" height="48" fill="lime"/>
+      </defs>]]
+   local svg <close> = document([[<feImage href="#replacement"/>
+      <feImage href="#atlas" xvg:viewBox="16 0 16 48"/>]], content)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx
+   for _, id in filter.children('SourceFX') do
+      local source_fx = obj.find(id)
+      if #source_fx.viewBox > 0 then fx = source_fx
+      else source_fx.free() end
+   end
+   addBufferedClient(svg.scene)
+   local bmp <close> = draw(svg, 64)
+
+   local function sample(X:num!, Y:num!):any
+      check bmp.acClear()
+      check svg.scene.acDraw()
+      return mGfx.ReadRGBPixel(bmp, X, Y)
+   end
+
+   assert((fx.viewBox[0] is 16) and (fx.viewBox[3] is 48), 'SVG must restore the vector crop')
+   assert(sample(32, 32).blue is 255, 'Meet must scale the selected blue strip')
+   assert(sample(16, 32).alpha is 0, 'Neighbouring artwork must stay out of the meet margins')
+   assert(fx.set('sourceName', 'missing_atlas') is ERR_Search, 'Unknown names must fail')
+   assert(sample(32, 32).blue is 255, 'A failed edit must preserve the previous branch')
+   try
+      fx.viewBox = array<double> { 1, 0, -1, 1 }
+   except e when ERR_OutOfRange
+   success
+      raise 'A negative crop size must be rejected'
+   end
+
+   fx.sourceName = 'replacement'
+   assert(sample(32, 32).green is 255, 'A name replacement must redraw the buffered client')
+   fx.source.fill = 'red'
+   assert(sample(32, 32).red is 255, 'Editing a referenced definition must redraw the client')
+   assert(filter.effectXML.find('xvg:viewBox="16 0 16 48"'), 'EffectXML must retain the crop')
+   assert(filter.effectXML.find('xlink:href="#replacement"'), 'EffectXML must retain the replacement definition')
+   local restored <close> = document(filter.effectXML,
+      content .. '<rect width="64" height="64" filter="url(#f)"/>')
+   local restored_bmp <close> = draw(restored, 64)
+   assert(mGfx.ReadRGBPixel(restored_bmp, 32, 32).green is 255, 'The exported definition and crop must render')
+
+   local _, atlas = check svg.scene.mtFindDef('atlas')
+   fx.source = atlas
+   assert(sample(32, 32).blue is 255, 'The source object field must support replacement')
+   fx.viewBox = array<double> {}
+   assert(#fx.viewBox is 0, 'A cleared crop must read as empty')
+   assert(sample(8, 8).red is 255, 'Clearing the crop must restore original vector placement')
+   fx.source = nil
+   assert(sample(32, 32).alpha is 0, 'Clearing the vector source must render transparent')
+
+   fx.sourceName = 'replacement'
+   local replacement = fx.source
+   replacement.free()
+   assert(sample(18, 8).alpha is 0, 'Destroying a weak source must invalidate buffered output')
+end
+
+@Test function VectorSourceCropFollowsClientTransform()
+   local content = [[<defs><g id="source_rotated_atlas">
+      <rect width="48" height="48" fill="red"/>
+      <rect x="16" width="16" height="48" fill="blue"/>
+      </g></defs><rect width="64" height="64" transform="translate(64 0) rotate(90)" filter="url(#f)"/>]]
+   local svg <close> = document([[<feImage href="#source_rotated_atlas" x="4" y="8" width="40" height="48"
+      xvg:viewBox="16 0 16 48"/>]], content)
+   local bmp <close> = draw(svg, 64)
+   assert(mGfx.ReadRGBPixel(bmp, 32, 24).blue is 255, 'The fitted crop must follow the client transform')
+   assert(mGfx.ReadRGBPixel(bmp, 32, 12).alpha is 0, 'Transformed margins must stay transparent')
+end
+
+-- The subregion origin is a user-space offset, so it must scale with the client like the subregion itself.
+
+@Test function VectorSourceOffsetFollowsClientScale()
+   local content = [[<defs><rect id="source_offset_square" width="32" height="32" fill="red"/></defs>
+      <g transform="scale(0.5)"><rect width="128" height="128" filter="url(#f)"/></g>]]
+   local svg <close> = document('<feImage href="#source_offset_square" x="64" y="32" width="64" height="96"/>',
+      content)
+   local bmp <close> = draw(svg, 64)
+   assert(mGfx.ReadRGBPixel(bmp, 40, 24).alpha is 255, 'The source must start at the scaled subregion origin')
+   assert(mGfx.ReadRGBPixel(bmp, 52, 24).alpha is 0, 'The source must keep its scaled width')
+   assert(mGfx.ReadRGBPixel(bmp, 40, 36).alpha is 0, 'The source must keep its scaled height')
+end
+
+@Test function RecursiveVectorSourceLeavesTheFilterReusable()
+   local svg <close> = document('<feImage href="#asset"/>',
+      '<defs><rect id="asset" width="64" height="64" fill="blue"/></defs>')
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('SourceFX')[0])
+   local client = svg.scene.viewport.new('VectorRectangle', { width=64, height=64, filter='url(#f)' })
+
+   fx.source = client
+   local recursive <close> = draw(svg, 64)
+   mGfx.DrawRGBPixel(recursive, 32, 32, struct<RGB8> { red=96, green=17, alpha=255 })
+   check svg.scene.acDraw()
+   local p = mGfx.ReadRGBPixel(recursive, 32, 32)
+   assert((p.red is 96) and (p.green is 17), 'A recursive source must leave the destination pixel intact')
+   fx.sourceName = 'asset'
+   local restored <close> = draw(svg, 64)
+   assert(mGfx.ReadRGBPixel(restored, 32, 32).blue is 255, 'The filter must render after replacing a recursive source')
+end
+
+@Test function BitmapSourceCropClampsTapsAndReplacementPreservesState()
+   local svg <close> = document('<feFlood/>', '<defs/>')
+   addBufferedClient(svg.scene)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = filter.new('ImageFX')
+   local bitmap <close> = obj.new('Bitmap', { width=4, height=2, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   local red = struct<RGB8> { red=255, alpha=255 }
+   local blue = struct<RGB8> { blue=255, alpha=128 }
+   local green = struct<RGB8> { green=255, alpha=255 }
+   for y in {0 to 2} do
+      for x in {0 to 4} do
+         mGfx.DrawRGBPixel(bitmap, x, y, x is 2 ? blue : red)
+      end
+   end
+   fx.bitmap = bitmap
+   fx.viewBox = array<double> { 2, 0, 1, 2 }
+   check fx.init()
+
+   local bmp <close> = draw(svg, 64)
+   local function sample(X:num!, Y:num!):any
+      check bmp.acClear()
+      check svg.scene.acDraw()
+      return mGfx.ReadRGBPixel(bmp, X, Y)
+   end
+
+   for x in values(array<int> { 16, 32, 47 }) do
+      local p = sample(x, 32)
+      assert((p.red is 0) and (p.blue is 255) and (p.alpha is 128),
+         f'Atlas edges must clamp within the translucent selected cell at x={x}, got {p.red},{p.blue},{p.alpha}')
+   end
+   assert(sample(15, 32).alpha is 0, 'The selected cell aspect ratio must determine the margins')
+   try
+      fx.viewBox = array<double> { 2.5, 0, 1, 2 }
+   except e when ERR_OutOfRange
+   success
+      raise 'Bitmap crops must use whole pixels'
+   end
+
+   local small <close> = obj.new('Bitmap', { width=1, height=2, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   try
+      fx.bitmap = small
+   except e when ERR_OutOfRange
+   success
+      raise 'A replacement must contain the current crop'
+   end
+   assert(fx.set('path', 'temp:missing_filter_atlas.png') is ERR_CreateObject, 'An unreadable file must fail')
+   assert(sample(32, 32).blue is 255, 'Failed replacements must preserve the bitmap and crop')
+
+   for y in {0 to 2} do mGfx.DrawRGBPixel(bitmap, 2, y, green) end
+   check fx.acRefresh()
+   assert(sample(32, 32).green is 255, 'Refresh must redraw buffered clients after pixel edits')
+
+   fx.viewBox = array<double> {}
+   for y in {0 to 2} do mGfx.DrawRGBPixel(small, 0, y, red) end
+   fx.bitmap = small
+   assert(sample(32, 32).red is 255, 'A compatible runtime bitmap replacement must redraw the client')
+end
+
+@Test function BitmapSourceReloadAndSVGCropRoundTrip()
+   local name = f'svg_source_crop_{processing.task().id}'
+   local first, second, svg_path = f'temp:{name}.png', f'temp:{name}_second.png', f'temp:{name}.svg'
+   defer
+      mSys.DeleteFile(first)
+      mSys.DeleteFile(second)
+      mSys.DeleteFile(svg_path)
+   end
+
+   local function write_atlas(Path:str!, Red:num!, Blue:num!)
+      local image <close> = obj.new('Image')
+      image.flags = PCF_NEW|PCF_FORCE_ALPHA_32
+      image.bitmap.{ width=2, height=2, bitsPerPixel=32 }
+      check image.init()
+      local selected = struct<RGB8> { red=Red, blue=Blue, alpha=255 }
+      local neighbour = struct<RGB8> { green=255, alpha=255 }
+      for y in {0 to 2} do
+         mGfx.DrawRGBPixel(image.bitmap, 0, y, neighbour)
+         mGfx.DrawRGBPixel(image.bitmap, 1, y, selected)
+      end
+      local file <close> = obj.new('File', { path=Path, flags=FL_NEW|FL_WRITE })
+      check image.acSaveImage(file)
+   end
+
+   local function write_svg(Effects:str!)
+      io.writeAll(svg_path, '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" ' ..
+         f'{KOTUKU_NS} width="64" height="64">' ..
+         f'<filter id="f" x="0" y="0" width="100%" height="100%">{Effects}</filter>' ..
+         '<rect width="64" height="64" filter="url(#f)"/></svg>')
+   end
+
+   write_atlas(first, 255, 0)
+   write_atlas(second, 0, 255)
+   write_svg(f'<feImage href="{name}.png" xvg:viewBox="1 0 1 2"/>')
+   local svg <close> = obj.new('SVG', { path=svg_path })
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('ImageFX')[0])
+   assert((fx.viewBox[0] is 1) and (fx.viewBox[3] is 2), 'SVG must restore the bitmap crop')
+   local initial <close> = draw(svg, 64)
+   assert(mGfx.ReadRGBPixel(initial, 32, 32).red is 255, 'The original crop must render red')
+
+   write_atlas(first, 0, 255)
+   check fx.mtReload()
+   assert(filter.effectXML.find(f'xlink:href="{name}.png"'), 'Reload must preserve the SVG-relative reference')
+   write_svg(filter.effectXML)
+   local restored <close> = obj.new('SVG', { path=svg_path })
+   local reloaded <close> = draw(restored, 64)
+   local updated <close> = draw(svg, 64)
+   assert(mGfx.ReadRGBPixel(updated, 32, 32).blue is 255, 'Reload must read the revised source file')
+   assertSame(reloaded, updated, 32, 32)
+
+   write_atlas(second, 255, 0)
+   fx.path = second
+   local replaced <close> = draw(svg, 64)
+   assert(mGfx.ReadRGBPixel(replaced, 32, 32).red is 255, 'Path replacement must use the new image')
+   check mSys.DeleteFile(second)
+   assert(fx.mtReload() is ERR_CreateObject, 'A deleted file must fail to reload')
+   local preserved <close> = draw(svg, 64)
+   assertSame(preserved, replaced, 32, 32)
+end
+
+@Test function MissingBitmapSourceIsTransparent()
+   local svg <close> = document('<feImage/><feOffset in="SourceGraphic"/>',
+      '<rect width="64" height="64" fill="red" filter="url(#f)"/>')
+   local _, filter = check svg.scene.mtFindDef('f')
+   assert(#filter.children('ImageFX') is 1, 'An feImage without a source must still be created')
+   local bmp <close> = draw(svg, 64)
+   local p = mGfx.ReadRGBPixel(bmp, 32, 32)
+   assert((p.red is 255) and (p.alpha is 255), f'A source-less feImage must not skip the filter, got {p.red},{p.alpha}')
+end
+
+function saveScene(Scene:obj!):str
+   local exporter <close> = obj.new('SVG', { target=Scene })
+   local file <close> = obj.new('File', { flags=FL_READ|FL_WRITE|FL_NEW|FL_BUFFER })
+   check exporter.acSaveToObject(file, 0)
+   check file.acSeek(SEEK_START, 0)
+   local saved = string.alloc(file.size)
+   local _, size = check file.acRead(saved)
+   assert(size is file.size, 'Saved SVG must be readable')
+   return saved
+end
+
+@Test function FragmentImageOutputModeParseRoundTripAndCompliance()
+   local content = '<defs><rect id="tile" width="64" height="64" fill="white" fill-opacity="0.5"/></defs>' ..
+      '<rect width="64" height="64" filter="url(#f)"/>'
+   local effects = '<feImage href="#tile" x="0" y="0" width="64" height="64" xvg:outputMode="height" result="h"/>' ..
+      '<xvg:feMath in="h" operator="add" valueB="0" outputMode="image" alphaMode="opaque"/>'
+
+   local svg <close> = document(effects, content)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('SourceFX')[0])
+   assert(fx.outputMode is FOM_HEIGHT, 'xvg:outputMode="height" must set SourceFX.OutputMode to HEIGHT')
+   assert(filter.effectXML.find('xvg:outputMode="height"'), 'XMLDef must preserve xvg:outputMode="height"')
+
+   local initial <close> = draw(svg, 64)
+   assert(math.abs(mGfx.ReadRGBPixel(initial, 32, 32).red - 128) <= 1, 'Height mode render must output ~128')
+
+   -- Save and reload round trip.
+   local saved = saveScene(svg.scene)
+   assert(saved.find('xvg:outputMode="height"'), 'Saved SVG must retain xvg:outputMode="height"')
+
+   local reloaded <close> = obj.new('SVG', { statement=saved })
+   local _, r_filter = check reloaded.scene.mtFindDef('f')
+   local r_fx = obj.find(r_filter.children('SourceFX')[0])
+   assert(r_fx.outputMode is FOM_HEIGHT, 'Reloaded SourceFX must retain HEIGHT outputMode')
+   local reloaded_bmp <close> = draw(reloaded, 64)
+   assertSame(reloaded_bmp, initial, 32, 32)
+
+   -- Explicit "image" mode and unknown value (ignored with warning) both leave OutputMode at IMAGE.
+   for _, val in array<str> { 'image', 'bogus' } do
+      local doc <close> = document(f'<feImage href="#tile" xvg:outputMode="{val}"/>', content)
+      local _, f = check doc.scene.mtFindDef('f')
+      local s = obj.find(f.children('SourceFX')[0])
+      assert(s.outputMode is FOM_IMAGE, f'xvg:outputMode="{val}" must leave OutputMode at IMAGE')
+      assert(not f.effectXML.find('xvg:outputMode'), f'IMAGE mode must omit xvg:outputMode from XMLDef')
+   end
+
+   -- Compliance affects presentation.  The document keeps its requested mode even in a strict scene.
+   for _, mode in array<str> { 'svg1', 'svg2' } do
+      for _, output in array<str> { 'height', 'hdr' } do
+         local attr = f'xvg:outputMode="{output}"'
+         local doc <close> = obj<SVG> { statement=
+            f'<svg xmlns="http://www.w3.org/2000/svg" {KOTUKU_NS} xvg:compliance="{mode}" width="64" height="64">' ..
+            '<filter id="f" x="0" y="0" width="100%" height="100%">' ..
+            f'<feImage href="#tile" {attr}/></filter>' .. content .. '</svg>' }
+         assert(doc.scene.compliance is (mode is 'svg1' ? VSC_SVG1 : VSC_SVG2), f'Expected {mode}')
+         local _, f = check doc.scene.mtFindDef('f')
+         local s = obj.find(f.children('SourceFX')[0])
+         local expected = output is 'hdr' ? FOM_HDR : FOM_HEIGHT
+         assert((s.outputMode is expected) and f.effectXML.find(attr), f'{mode} must preserve {attr}')
+         local restored <close> = obj<SVG> { statement=saveScene(doc.scene) }
+         assert(restored.scene.compliance is doc.scene.compliance, f'Preserve {mode} on reload')
+         local _, loaded = check restored.scene.mtFindDef('f')
+         assert(obj.find(loaded.children('SourceFX')[0]).outputMode is expected, f'Reload {attr} under {mode}')
+      end
+   end
+end
+
+@Test function FragmentHDRMatchesExternalImageAndSourceGraphic()
+   local name = f'svg_fragment_hdr_{processing.task().id}'
+   local path, host = f'temp:{name}.svg', f'temp:{name}_host.svg'
+   defer
+      mSys.DeleteFile(host)
+      mSys.DeleteFile(path)
+   end
+   local root = f'<svg xmlns="http://www.w3.org/2000/svg" {KOTUKU_NS} {XLINK_NS} width="64" height="64">'
+   local bounds = 'x="0" y="0" width="100%" height="100%"'
+   local emitter = f'<filter id="emitter" {bounds} xvg:precision="hdr">' ..
+      '<feFlood flood-color="rgb(1000% 600% 250%)"/></filter>'
+   local lamp = '<rect id="lamp" width="64" height="64" filter="url(#emitter)"/>'
+   io.writeAll(path, root .. emitter .. lamp .. '</svg>')
+
+   for _, route in array<str> { 'fragment', 'external', 'graphic', 'explicit' } do
+      local graphic = route is 'graphic'
+      local image = '<feImage href="#lamp"/>'
+      if graphic then image = ''
+      elseif route is 'external' then image = f'<feImage href="{name}.svg"/>'
+      elseif route is 'explicit' then image = '<feImage href="#lamp" xvg:outputMode="hdr"/>' end
+      local defs = graphic ? emitter : (route is 'external' ? '' : emitter .. lamp)
+      local client = graphic ? '<g filter="url(#f)">' .. lamp .. '</g>' :
+         '<rect width="64" height="64" filter="url(#f)"/>'
+      io.writeAll(host, root .. '<defs>' .. defs .. f'<filter id="f" {bounds} xvg:precision="hdr">' .. image ..
+         '<xvg:feMath operator="multiply" valueB="0.1" outputMode="image"/></filter></defs>' .. client .. '</svg>')
+      local svg <close> = obj<SVG> { path=host }
+      local bmp <close> = draw(svg, 64)
+      local p = mGfx.ReadRGBPixel(bmp, 32, 32)
+      assert((p.red is 255) and (p.green is 203) and (p.blue is 137) and (p.alpha is 255),
+         f'{route} must retain linear RGB (10, 6, 2.5), got {p.red},{p.green},{p.blue},{p.alpha}')
+      if route is 'explicit' then
+         local saved = saveScene(svg.scene)
+         assert(saved.find('xvg:outputMode="hdr"'), 'Export the explicit HDR fragment mode')
+         local restored <close> = obj<SVG> { statement=saved }
+         local result <close> = draw(restored, 64)
+         assertSame(result, bmp, 32, 32)
+      end
+   end
+end
+
+@Test function FragmentOutputIgnoresHDRInsidePatternPaint()
+   local lamp = '<rect width="16" height="16" filter="url(#light)"/>'
+   local function capture(Branch:str!):obj
+      return obj<SVG> { statement=f'<svg xmlns="http://www.w3.org/2000/svg" {KOTUKU_NS} width="16" height="16">' ..
+         '<defs><filter id="light" xvg:precision="hdr"><feFlood flood-color="rgb(200% 0% 0%)"/></filter>' ..
+         '<pattern id="paint" width="16" height="16" patternUnits="userSpaceOnUse">' .. lamp .. '</pattern>' ..
+         f'<g id="branch">{Branch}</g><filter id="f" xvg:precision="hdr"><feImage href="#branch"/></filter>' ..
+         '</defs><rect width="16" height="16" filter="url(#f)"/></svg>' }
+   end
+   local direct <close> = capture(lamp)
+   local patterned <close> = capture('<rect width="16" height="16" fill="url(#paint)"/>')
+   assert(direct.flags has SVF_HDR, 'A filtered child supplies HDR colour through the fragment')
+   assert(not (patterned.flags has SVF_HDR), 'A pattern supplies byte colour even when its tile contains an HDR filter')
+   local bmp <close> = draw(patterned, 16)
+   assert(mGfx.ReadRGBPixel(bmp, 8, 8).red is 255, 'The byte pattern must still render')
+end
+
+-- A definition that exists only for feImage must never render on the page or take over the root viewport.
+
+@Test function DefinitionSourcesStayOutOfTheDocument()
+   local symbol = '<symbol id="s" viewBox="0 0 16 16"><rect width="16" height="16" fill="lime"/></symbol>'
+   local sources = array<str> {
+      '<rect id="lamp" width="16" height="16" fill="lime"/>',
+      '<g id="lamp"><rect width="16" height="16" filter="url(#emitter)"/></g>',
+      '<use id="lamp" href="#s" width="16" height="16"/>',
+      '<g id="lamp"><use href="#s" width="16" height="16"/></g>',
+      '<svg id="lamp" width="16" height="16"><rect width="16" height="16" fill="lime"/></svg>'
+   }
+
+   for _, source in sources do
+      -- The emitter is declared first because filter references are resolved in document order.
+      local svg <close> = obj.new('SVG', { statement=
+         '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
+         f'<defs>{symbol}<filter id="emitter" x="0" y="0" width="100%" height="100%">' ..
+         f'<feFlood flood-color="lime"/></filter>{source}<filter id="f" x="0" y="0" width="100%" height="100%">' ..
+         '<feImage href="#lamp"/></filter></defs>' ..
+         '<g transform="translate(40 40)"><rect width="16" height="16" filter="url(#f)"/></g></svg>' })
+      local bmp <close> = draw(svg, 64)
+      local p = mGfx.ReadRGBPixel(bmp, 48, 48)
+      assert((p.green is 255) and (p.alpha is 255), f'The filter must draw its source: {source}')
+      assert(mGfx.ReadRGBPixel(bmp, 8, 8).green is 0, f'The source must not render on the page: {source}')
+
+      local saved = saveScene(svg.scene)
+      assert(saved.count('id="lamp"') is 1, f'The source must be exported once: {source}')
+      assert(saved.find('id="lamp"') < saved.find('</defs>'), f'The source must be exported in defs: {source}')
+
+      local reloaded <close> = obj.new('SVG', { statement=saved })
+      local reloaded_bmp <close> = draw(reloaded, 64)
+      assertSame(reloaded_bmp, bmp, 48, 48)
+      assertSame(reloaded_bmp, bmp, 8, 8)
+   end
+end
+
+@Test function TrackedDefinitionSourcesAreFreedWithTheDocument()
+   local scene <close> = obj.new('VectorScene', { pageWidth=64, pageHeight=64 })
+   scene.new('VectorViewport', { width=64, height=64 })
+   local svg = obj.new('SVG', { target=scene, flags=SVF_ENFORCE_TRACKING,
+      statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><defs>' ..
+         '<rect id="lamp" width="16" height="16" fill="lime"/>' ..
+         '<filter id="f"><feImage href="#lamp"/></filter></defs>' ..
+         '<rect width="64" height="64" filter="url(#f)"/></svg>' })
+   local err, source = scene.mtFindDef('lamp')
+   assert((err is ERR_Okay) and source, 'The source must be registered with the scene')
+   local id = source.id
+   source = nil
+   svg.free()
+   assert(scene.mtFindDef('lamp') != ERR_Okay, 'The source must be removed with its document')
+   assert(not obj.find(id), 'The source must be freed')
+end

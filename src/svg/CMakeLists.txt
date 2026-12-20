@@ -87,6 +87,7 @@ flute_test (svg_params_schema "tests/test_svg_param_schema.tiri" LABELS suite_gr
 flute_test (svg_maps "tests/test_svg_maps.tiri" LABELS suite_graphics)
 flute_test (svg_filter_primitives "tests/test_filter_primitives.tiri" LABELS suite_graphics)
 flute_test (svg_filter_lighting_xml "tests/test_filter_lighting_xml.tiri" LABELS suite_graphics)
+flute_test (svg_filter_sources "tests/test_filter_sources.tiri" LABELS suite_graphics)
 flute_test (svg_animation "tests/test_animation.tiri" LABELS suite_graphics)
 flute_test (svg_compositing "tests/test_compositing.tiri" LABELS suite_graphics)
 flute_test (svg_target_lifetime "tests/test_target_lifetime.tiri" LABELS suite_graphics)

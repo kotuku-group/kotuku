@@ -1135,11 +1135,12 @@ static ERR SET_Bitmap(extVectorScene *Self, objBitmap *Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Compliance: Selects the standard that the scene complies with, where it differs from the default behaviour.
+Compliance: Selects the presentation standard that the scene complies with.
 
-Compliance declares the standard that the content of the scene was written for.  The default is `NONE`, which
+Compliance declares the presentation rules that are used for the scene.  The default is `NONE`, which
 permits Kōtuku's extensions where they differ from the standards.  The @SVG class sets `SVG2` on the scenes that it
-creates.
+creates.  Compliance affects presentation only, and is not intended to restrict parsing behaviour or gate changes to
+field values.
 
 Features that extend a standard by default consult this setting, so that the standard behaviour can be restored for
 the scene.  Currently affected:

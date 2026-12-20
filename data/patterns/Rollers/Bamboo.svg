@@ -260,5 +260,6 @@
         L980.47,88.47L964.83,88.18L957.01,87.98L949.19,87.75L941.37,87.45Z"/>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidRollersBamboo)"/>
 </svg>

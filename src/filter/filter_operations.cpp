@@ -5,7 +5,7 @@
 // effects that may read the whole of their input.  LightingFX reads a second input only for its combined type, and
 // only if a mix input has been set, as the albedo is optional.
 
-filter_operation describe_filter_operation(const extFilterEffect *Effect)
+filter_operation describe_filter_operation(const extFilterEffect *Effect, filter_hdr_query *Query)
 {
    using enum filter_inputs;
    const auto class_id = ((extFilterEffect *)Effect)->classID();
@@ -68,7 +68,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::REFRACTIONFX:   return describe_refractionfx(Effect);
       case CLASSID::REMAPFX:        return describe_remapfx(Effect);
       case CLASSID::SCATTERFX:      return describe_scatterfx(Effect);
-      case CLASSID::SOURCEFX:       return describe_sourcefx(Effect);
+      case CLASSID::SOURCEFX:       return describe_sourcefx(Effect, Query);
       case CLASSID::SYMMETRYFX:     return describe_symmetryfx(Effect);
       case CLASSID::TILEFX:
          return {

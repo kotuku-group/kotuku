@@ -16,6 +16,8 @@
 <p>SourceFX renders a vector branch into the filter primitive subregion.  The branch is selected with <fl>Source</fl>, or with <fl>SourceName</fl> for a definition registered in the scene.  The vector must belong to the same <class name="VectorScene">VectorScene</class> as the filter.  Either field can be set at any time, including after initialisation, to replace the branch.</p>
 <p>Technically the SourceFX object is represented by a new viewport, the bounds of which are defined by the primitive subregion set by the <code>X</code>, <code>Y</code>, <code>Width</code> and <code>Height</code> fields.  By default the branch is drawn at its original size with its origin at the top-left corner of the subregion, and it is clipped to the subregion.  The viewport has no view box in this case, so the <fl>AspectRatio</fl> field does not scale the vector.  This is how web browsers place an element referenced by the SVG <code>feImage</code> primitive.</p>
 <p>Set <fl>ViewBox</fl> to render a section of the branch, such as one cell of a vector atlas.  The section, given in the user coordinates of the source vector, becomes the view box of the viewport and is fitted to the subregion according to <fl>AspectRatio</fl>.  Artwork outside the section is clipped.</p>
+<p>In the default <code>IMAGE</code> mode, an HDR filter captures the branch in straight, linear <code>RGBA_F32</code> when a visible filter in the branch produces HDR colour.  This preserves highlights above white.  A filter on a group determines the output of the whole group, so a final byte tone map removes those highlights.  SDR branches and SDR parent filters use <code>RGBA8</code>.</p>
+<p>Set <fl>OutputMode</fl> to <code>HDR</code> to capture linear floating-point colour even in an SDR filter.  This requires scene compliance <code>NONE</code>.  In SVG, use <code>&lt;feImage href=&quot;#lamp&quot; xvg:outputMode=&quot;hdr&quot;/&gt;</code>.</p>
 <p>Set <fl>OutputMode</fl> to <code>HEIGHT</code> to capture branch alpha in a floating-point <code>SCALAR_F32</code> height surface.  Coverage, paint alpha, opacity and clip masks contribute to each sample, which is composited source-over from <code>0.0</code>. Uncovered pixels inside the primitive subregion hold <code>0.0</code>.  Analytic gradients use continuous coordinates and interpolate stop alpha at floating-point precision.  Their values can differ from <code>IMAGE</code> alpha, especially near hard stops and steep easing curves.  Coverage and compositing can also produce differences, for example along shared mesh edges.</p>
 <p>Images, patterns, bitmap fonts, nested filters, isolated groups and buffered viewports can use 8-bit rendering paths.  If a nested filter needs <code>BackgroundImage</code> or <code>BackgroundAlpha</code> from the height target, the branch is redrawn in RGBA8 to provide the backdrop.  The resulting alpha is then copied to the height surface.</p>
 <p>In SVG, a dome drawn with a hemispherical gradient can be lit directly with the captured height:</p>
@@ -74,12 +76,11 @@
 
     <field>
       <name>OutputMode</name>
-      <comment>Selects image or floating-point height output.</comment>
+      <comment>Selects image, HDR colour or height output.</comment>
       <access read="G" write="S">Get/Set</access>
       <type lookup="FOM">FOM</type>
       <description>
-<p>The default <code>IMAGE</code> mode renders the source vector branch into an RGBA8 colour bitmap.  Setting <code>HEIGHT</code> (also known as <code>SCALAR</code>) captures its alpha in a floating-point <code>SCALAR_F32</code> surface for numerical filter inputs such as <class name="LightingFX">LightingFX</class>, <class name="BlurFX">BlurFX</class>, <class name="CompositeFX">CompositeFX</class> and <class name="MathFX">MathFX</class>.  <code>NATIVE</code> and <code>VECTOR</code> are rejected with <code>ERR::OutOfRange</code>.</p>
-<p>The field can be changed after initialisation; switching modes increments the filter's graph revision so the draw plan is rebuilt on the next draw.  In SVG, set <code>xvg:outputMode=&quot;height&quot;</code> on a fragment-referencing <code>feImage</code> element.</p>
+<p>The default <code>IMAGE</code> mode preserves HDR colour when both the branch and the parent filter use HDR.  <code>HDR</code> always requests linear floating-point colour and requires scene compliance <code>NONE</code>.  <code>HEIGHT</code> captures branch alpha as <code>SCALAR_F32</code>.  You can change the mode after initialisation.  <code>NATIVE</code> and <code>VECTOR</code> return <code>ERR::OutOfRange</code>.</p>
 <types lookup="FOM"/>
       </description>
     </field>
@@ -142,7 +143,7 @@
     </constants>
 
     <constants lookup="FOM" comment="Output modes for filter effects.">
-      <const name="HDR">ImageFX, MathFX and ToneMapFX store straight, linear RGBA_F32 colour.</const>
+      <const name="HDR">ImageFX, SourceFX, MathFX and ToneMapFX store straight, linear RGBA_F32 colour.</const>
       <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
       <const name="IMAGE">Produce a colour image using the precision supported by the effect and filter.</const>
       <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>

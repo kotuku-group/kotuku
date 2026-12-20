@@ -4063,8 +4063,10 @@ end
    local _, filter = check ignored.scene.mtFindDef('f')
    local fx = obj.find(filter.children('CompositeFX')[0])
    assert((fx.operator is OP_MULTIPLY) and (fx.amount is 1) and (fx.amountMask is nil) and
-      (fx.alphaMode is CAM_STANDARD) and (fx.maskChannel is MCH_ALPHA) and (fx.outputMode is FOM_IMAGE),
-      'Strict SVG2 must ignore namespaced CompositeFX controls')
+      (fx.alphaMode is CAM_STANDARD) and (fx.maskChannel is MCH_ALPHA),
+      'Strict SVG2 must ignore extended blending controls')
+   assert((fx.outputMode is FOM_HEIGHT) and fx.xmlDef.find('xvg:outputMode="height"'),
+      'Strict SVG2 must retain the requested output mode')
 
    local unbound <close> = document(inputs ..
       '<feBlend xmlns:other="http://example.com/svg" mode="multiply" other:mode="plus"/>', nil, 64, KOTUKU_NS)
