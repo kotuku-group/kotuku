@@ -1225,7 +1225,7 @@ declared on the root `svg` tag, including `color-interpolation`, are still appli
 
 <b>Effects:</b> If the target is a vector and the document defines filters without containing any artwork, the effect
 replaces the target's current @Vector.Filter.  A filter whose ID is `eid` followed by the folder and name of the file
-(e.g. `eidPhotoSoftGlow` for `Photo/SoftGlow.svg`) takes precedence.  Otherwise the `filter` attribute of the root
+(e.g. `eidStyliseSoftGlow` for `Stylise/SoftGlow.svg`) takes precedence.  Otherwise the `filter` attribute of the root
 `svg` tag selects one or more filters in order, including repeated references.  Neither is required if the document
 has only one filter.  A document with no identifiable effect is loaded normally.  To load filters as definitions
 without applying them, set the target to the @VectorScene.

@@ -126,7 +126,6 @@ static void assign_filters(extVector *Self, std::span<extVectorFilter *const> Fi
 
    Self->Filter = Filters.empty() ? nullptr : Filters.front();
    if (Filters.size() > 1) {
-      if (not Self->Composition) Self->Composition = std::make_unique<vector_composition>();
       Self->Composition->ExtFilters.assign(Filters.begin() + 1, Filters.end());
    }
    else if (Self->Composition) {
@@ -502,7 +501,10 @@ static ERR VECTOR_Init(extVector *Self)
 
    if ((not Self->Filter) and (not Self->FilterString.empty())) {
       auto pending = std::exchange(Self->FilterString, {});
-      Self->setFilter(pending);
+      if (Self->setFilter(pending) IS ERR::AllocMemory) {
+         Self->FilterString = std::move(pending);
+         return ERR::AllocMemory;
+      }
    }
 
    {
@@ -1710,8 +1712,14 @@ static ERR VECTOR_SET_Filter(extVector *Self, const std::string_view &Value)
       return true;
    });
 
+   // Allocate before changing the filter string or subscriptions.  Only this setter can grow the chain.
+
+   if (((not valid) or (filters.size() > 1)) and (not Self->Composition)) {
+      Self->Composition.reset(new (std::nothrow) vector_composition);
+      if (not Self->Composition) return log.warning(ERR::AllocMemory);
+   }
+
    if (not valid) {
-      if (not Self->Composition) Self->Composition = std::make_unique<vector_composition>();
       Self->Composition->FilterError = error;
       log.warning("Invalid filter list '%.*s'.", int(Value.size()), Value.data());
       return error;
@@ -1719,7 +1727,8 @@ static ERR VECTOR_SET_Filter(extVector *Self, const std::string_view &Value)
 
    if (Self->Composition) {
       Self->Composition->FilterError = ERR::Okay;
-      if ((not Self->Composition->IsolatedBuffer) and Self->Composition->ExtFilters.empty()) {
+      if ((filters.size() <= 1) and (not Self->Composition->IsolatedBuffer) and
+          Self->Composition->ExtFilters.empty()) {
          Self->Composition.reset();
       }
    }

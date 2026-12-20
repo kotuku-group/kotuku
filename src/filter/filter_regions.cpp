@@ -742,13 +742,8 @@ ERR resolve_device_filter_region(extVectorFilter *Self, TClipRectangle<double> &
          std::ceil(region.right), std::ceil(region.bottom) };
    }
    else {
-      const double x = std::round(filter_length(Self->X, render.ContainerWidth, 0));
-      const double y = std::round(filter_length(Self->Y, render.ContainerHeight, 0));
-      const double width = std::round(filter_length(Self->Width, render.ContainerWidth, render.ContainerWidth));
-      const double height = std::round(filter_length(Self->Height, render.ContainerHeight, render.ContainerHeight));
-
-      if ((width <= 0) or (height <= 0)) return ERR::NothingDone;
-      region = { x, y, x + width, y + height };
+      region.right = region.left + std::round(region.width());
+      region.bottom = region.top + std::round(region.height());
 
       if ((not finite_region(region)) or (not transform_filter_region(region, render.ToScene))) {
          return ERR::InvalidValue;

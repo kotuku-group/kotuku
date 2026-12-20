@@ -2807,8 +2807,12 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
       }
    }
 
-   // Process child tags
+   // Some tags append children without updating sibling.  Advance the tail before each potential artwork tag
+   // so that a scene import skips both existing children and style groups created by preceding definitions.
 
+   const bool scene_target = is_targeted(Self) and (Parent IS Self->Target) and
+      (Parent->classID() IS CLASSID::VECTORSCENE);
+   objVector *tail = nullptr;
    objVector *sibling = nullptr;
    bool has_artwork = false;
    for (auto &child : Tag.Children) {
@@ -2818,13 +2822,13 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
          switch(svg_tag_hash(child)) {
             case SVF_defs: state.proc_defs(child, viewport); break;
             default: {
-               auto *prev_sibling = sibling;
-               objVector *prev_tail = viewport->Child;
-               while (prev_tail and prev_tail->Next) prev_tail = prev_tail->Next;
+               if (scene_target and (not has_artwork)) {
+                  if (not tail) tail = viewport->Child;
+                  while (tail and tail->Next) tail = tail->Next;
+               }
                state.process_tag(child, Tag, viewport, sibling);
-               if ((sibling != prev_sibling) or
-                   (prev_tail ? (prev_tail->Next != nullptr) : (viewport->Child != nullptr))) {
-                  has_artwork = true;
+               if (scene_target and (not has_artwork)) {
+                  has_artwork = sibling or (tail ? tail->Next : viewport->Child);
                }
                break;
             }
@@ -2835,8 +2839,7 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
    // Loading a definitions-only document with a VectorScene target imports its definitions without applying the
    // document's public root filter to the host scene.
 
-   const bool importing_defs = is_targeted(Self) and (Parent IS Self->Target) and
-      (Parent->classID() IS CLASSID::VECTORSCENE) and (not has_artwork);
+   const bool importing_defs = scene_target and (not has_artwork);
    if (not importing_defs) {
       bool has_filter = false;
       for (size_t a = 1; a < Tag.Attribs.size(); ++a) {

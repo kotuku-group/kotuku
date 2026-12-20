@@ -962,6 +962,49 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
 }
 
 //********************************************************************************************************************
+// A chain pass lends its validated plan to each probe, then transfers it to the draw.  Moving the vectors keeps
+// producer pointers and input spans intact.  A callback can replace a filter or edit its effects between passes.
+
+struct filter_chain_plan {
+   OBJECTID FilterID;
+   uint64_t Revision;
+   uint64_t ShareVersion;
+   filter_output_format Format;
+   VSC Compliance;
+   bool InternalNormalMap;
+   filter_plan Plan;
+};
+
+static ERR prepare_pass_plan(extVectorFilter *Self, const filter_render_request *Request, filter_output_format Format,
+   bool Probe)
+{
+   auto &render = *Self->Render;
+   if ((not Request) or (not Request->ChainPlan)) return prepare_filter_plan(Self, render.Plan, Format);
+
+   auto &saved = *Request->ChainPlan;
+   auto scene = Self->Scene;
+   auto host = (scene and scene->HostScene) ? (extVectorScene *)scene->HostScene : scene;
+   const auto version = host ? host->ShareVersion.load() : 0;
+   const auto compliance = scene ? scene->Compliance : VSC::NONE;
+   const bool internal_normal = scene and scene->InternalNormalMap;
+   if (saved and (saved->FilterID IS Self->UID) and (saved->Revision IS render.Revision) and
+       (saved->ShareVersion IS version) and (saved->Format IS Format) and (saved->Compliance IS compliance) and
+       (saved->InternalNormalMap IS internal_normal) and (saved->Plan.MapMode IS Self->OutputMode)) {
+      render.Plan = std::move(saved->Plan);
+      if (not Probe) saved.reset();
+      return ERR::Okay;
+   }
+
+   saved.reset();
+   auto error = prepare_filter_plan(Self, render.Plan, Format);
+   if (Probe and (error IS ERR::Okay)) {
+      saved = std::make_shared<filter_chain_plan>(Self->UID, render.Revision, version, Format, compliance,
+         internal_normal);
+   }
+   return error;
+}
+
+//********************************************************************************************************************
 // A single attempt at the draw. A local pass can retry with scene geometry. A bounded pass limits processing to the
 // page, margin and source tiles.
 //
@@ -1019,6 +1062,9 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
    bool completed = false;
 
    auto cleanup = kt::Defer([&]() {
+      // A draw subscriber or CustomFX can change the client's geometry before the next pass.
+      if (render.InvokedCallback and Request and Request->ChainBounds) *Request->ChainBounds = {};
+
       if (not completed) {
          if (not render.InvokedCallback) {
             if (render.LocalCoordinates) Retry = filter_pass_mode::SCENE;
@@ -1045,7 +1091,7 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
    if (Request and (not Request->Intermediate) and Request->ScalarOutput and is_scalar_map(Self->OutputMode)) {
       format = filter_output_format::SCALAR_F32;
    }
-   if (auto error = prepare_filter_plan(Self, plan, format); error != ERR::Okay) return error;
+   if (auto error = prepare_pass_plan(Self, Request, format, false); error != ERR::Okay) return error;
 
    CSTRING filter_name = Self->Name;
    if ((not filter_name) or (not filter_name[0])) filter_name = "Unnamed";
@@ -1078,7 +1124,8 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
       return OffScene->Deliver(*plan.Final);
    };
 
-   if (auto error = prepare_filter_geometry(Self); error != ERR::Okay) return nothing_done(error);
+   auto geometry = prepare_filter_geometry(Self, Request ? Request->ChainBounds : nullptr);
+   if (geometry != ERR::Okay) return nothing_done(geometry);
    if (filter_graph_changed(Self, render)) return log.warning(ERR::InvalidState);
    if (auto error = set_clip_region(Self); error != ERR::Okay) return nothing_done(error);
    if (filter_graph_changed(Self, render)) return log.warning(ERR::InvalidState);
@@ -1306,10 +1353,26 @@ static ERR measure_filter_chain(extVectorFilter *Self, const filter_render_reque
       Self->Render = &render;
       auto clear = kt::Defer([&]() { Self->Render = nullptr; });
 
-      if (auto error = prepare_filter_plan(Self, render.Plan, format); error != ERR::Okay) return error;
+      if (auto error = prepare_pass_plan(Self, &Request, format, true); error != ERR::Okay) return error;
+      auto save_plan = kt::Defer([&]() {
+         if (not Request.ChainPlan) return;
+
+         // Only the demand probe writes clip state.  The actual source extent can differ at draw time.
+
+         if (Demand) {
+            for (auto &step : render.Plan.Steps) {
+               step.StepClip = { 0 };
+               step.Subregion = { 0.0 };
+               step.RequiredOutput = { 0.0 };
+               step.CaptureInputs = false;
+            }
+            render.Plan.SourceCapture.StepClip = { 0 };
+         }
+         (*Request.ChainPlan)->Plan = std::move(render.Plan);
+      });
       Metrics.ReadsSource = render.Plan.standard_source(VSF::GRAPHIC).Consumers > 0;
 
-      if (auto error = prepare_filter_geometry(Self); error != ERR::Okay) return error;
+      if (auto error = prepare_filter_geometry(Self, Request.ChainBounds); error != ERR::Okay) return error;
       if (filter_graph_changed(Self, render)) return ERR::InvalidState;
 
       if (not Demand) return resolve_device_filter_region(Self, Metrics.Region);

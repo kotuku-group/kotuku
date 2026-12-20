@@ -71,6 +71,24 @@ end
    assert(not target.filter??, 'Releasing the tracked effect should detach every pass')
 end
 
+@Test function AnimatedDefinitionsPreserveHostFilter()
+   local scene <close> = targetScene()
+   scene.viewport.new('VectorRectangle', { width=32, height=32, fill='red' })
+   local svg <close> = obj.new('svg', { target=scene, statement=[[<svg filter="url(#blue)">
+      <defs>
+         <linearGradient id="gradient">
+            <stop offset="0" stop-color="red">
+               <animate attributeName="stop-color" values="red;blue" dur="1s"/>
+            </stop>
+         </linearGradient>
+         <filter id="blue"><feFlood flood-color="blue"/></filter>
+      </defs>
+      <title>Animated definitions</title>
+   </svg>]] })
+   check scene.mtFindDef('blue')
+   assert(not scene.viewport.filter??, 'A gradient style group must not count as imported artwork')
+end
+
 @Test function FreedViewportSceneBeforeInit()
    local scene = targetScene()
    local svg <close> = obj.new('svg')

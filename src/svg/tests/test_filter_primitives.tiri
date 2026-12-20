@@ -1388,6 +1388,45 @@ end
    verify('matrix(1 0 0.5 1 0 0)', 5, 10, 21, 22, 0.5)
 end
 
+@Test global function UserSpacePaddingUsesViewportOrigin()
+   local svg <close> = obj.new('svg', { statement=f'<svg width="32" height="32" {KOTUKU_NS}>' .. [[
+      <filter id="paint" filterUnits="userSpaceOnUse" width="8" height="8">
+         <feFlood flood-color="red"/>
+      </filter>
+      <rect x="16" y="16" width="8" height="8" filter="url(#paint)"/>
+   </svg>]] })
+   local _, paint = check svg.scene.mtFindDef('paint')
+   -- An undefined Unit is represented by NaN.  Omitted SVG attributes would retain the filter's -10% defaults.
+   paint.{ x=0 / 0, y=0 / 0 }
+   for pad in values(array<int> { 0, 2 }) do
+      paint.{ padRight=pad, padBottom=pad }
+      local bmp <close> = draw(svg, 32)
+      assert(mGfx.ReadRGBPixel(bmp, 0, 0).red is 255, 'An undefined user-space origin must start at the viewport')
+      assert(mGfx.ReadRGBPixel(bmp, 7 + pad, 7 + pad).red is 255, 'Padding must extend the original region')
+      assert(mGfx.ReadRGBPixel(bmp, 16, 16).red is 0, 'The client bounds must not shift the filter')
+   end
+end
+
+@Test global function EmptyUserSpaceRegionStaysEmpty()
+   for size in values(array<str> { 'width="1%" height="8"', 'width="8" height="0.25"' }) do
+      local svg <close> = obj.new('svg', { statement=f'<svg width="32" height="32" {KOTUKU_NS}>' ..
+         '<filter id="paint"><feFlood flood-color="red"/></filter>' ..
+         f'<filter id="copy" filterUnits="userSpaceOnUse" x="8" y="8" {size}>' ..
+         '<feOffset in="SourceGraphic"/></filter>' ..
+         '<rect width="32" height="32" fill="red" filter="url(#copy)"/></svg>' })
+      local _, copy = check svg.scene.mtFindDef('copy')
+      for pad in values(array<int> { 0, 4 }) do
+         copy.{ padRight=pad, padBottom=pad }
+         local bmp <close> = draw(svg, 32)
+         assert(mGfx.ReadRGBPixel(bmp, 9, 9).red is 0, f'Padding {pad} must leave {size} empty')
+      end
+      copy.{ padRight=0, padBottom=0 }
+      svg.viewport.child.filter = 'url(#paint) url(#copy)'
+      local bmp <close> = draw(svg, 32)
+      assert(mGfx.ReadRGBPixel(bmp, 9, 9).red is 0, f'Chain expansion must leave {size} empty')
+   end
+end
+
 @Test global function PaddingPreservesPrimitiveBoundingBox()
    local svg <close> = document('<feFlood x="50%" width="50%"/>',
       '<rect x="16" y="16" width="16" height="16" filter="url(#f)"/>', 64, KOTUKU_NS,
@@ -8534,10 +8573,16 @@ end
       </defs>
       <rect width="32" height="32" fill="white" filter="url(#copy) url(#bright) url(#tone) url(#copy)"/>
    </svg>]] })
-   local bmp <close> = draw(svg, 32)
-   local p = mGfx.ReadRGBPixel(bmp, 16, 16)
-   assert(math.abs(p.red - 188) <= 1 and p.alpha is 255,
-      f'Linear 4 reduced by three stops should encode as sRGB 188, got {p.red},{p.alpha}')
+   for width in values(array<int> { 32, 8, 32 }) do
+      svg.viewport.child.width = width
+      local bmp <close> = draw(svg, 32)
+      local p = mGfx.ReadRGBPixel(bmp, 4, 16)
+      assert(math.abs(p.red - 188) <= 1 and p.alpha is 255,
+         f'Linear 4 reduced by three stops should encode as sRGB 188, got {p.red},{p.alpha}')
+      local edge = mGfx.ReadRGBPixel(bmp, 16, 16)
+      local expected = width > 16 ? 188 : 0
+      assert(math.abs(edge.red - expected) <= 1, f'Expected red {expected} for width {width}, got {edge.red}')
+   end
 end
 
 @Test global function FilterChainCacheAndScaling()
@@ -8558,6 +8603,25 @@ end
       local outside = mGfx.ReadRGBPixel(bmp, 3, 12)
       assert(outside.red is 0 and outside.blue is 0, 'Scaled input must retain its translated origin')
    end
+end
+
+@Test global function FilterChainUpdatesLaterBindings()
+   local svg <close> = obj.new('svg', { statement=[[<svg width="32" height="32">
+      <filter id="paint"><feFlood flood-color="red"/></filter>
+      <filter id="copy"><feFlood flood-color="blue"/><feOffset/></filter>
+      <rect width="32" height="32" filter="url(#paint) url(#copy)"/>
+   </svg>]] })
+   local _, paint = check svg.scene.mtFindDef('paint')
+   local _, copy = check svg.scene.mtFindDef('copy')
+   local flood = obj.find(paint.children('FloodFX')[0])
+   local offset = obj.find(copy.children('TransformFX')[0])
+   local initial <close> = draw(svg, 32)
+   assert(mGfx.ReadRGBPixel(initial, 16, 16).blue is 255, 'The offset should initially read its own flood')
+
+   check flood.subscribe('Draw', function() offset.sourceType = VSF_GRAPHIC end)
+   defer flood.unsubscribe('Draw') end
+   local changed <close> = draw(svg, 32)
+   assert(mGfx.ReadRGBPixel(changed, 16, 16).red is 255, 'The offset should read the new binding on this draw')
 end
 
 @Test global function FilterChainRegions()

@@ -1646,11 +1646,21 @@ void SceneRenderer::copy_filter_bitmap(const filter_render_result &Result, BLM B
 // reading this copy, so even long chains can reuse one staging buffer of each format.
 
 struct filter_chain_buffer {
+   struct pass {
+      filter_chain_source Available;
+      std::optional<TClipRectangle<double>> Demand;
+      std::shared_ptr<filter_chain_plan> Plan;
+      bool ReadsSource = false;
+      bool HDR = false;
+   };
+
+   std::vector<pass> Passes;
+   filter_chain_bounds Bounds;
    filter_bitmap SDR;
    std::vector<float> HDR;
    filter_chain_source Source;
 
-   ERR store(const filter_render_result &Result) {
+   ERR store(const filter_render_result &Result, OBJECTID Owner) {
       const auto bitmap = Result.Bitmap;
       const auto valid = bitmap ? TClipRectangle<int>(bitmap->Clip.Left, bitmap->Clip.Top,
          bitmap->Clip.Right, bitmap->Clip.Bottom) : Result.HDRValid;
@@ -1663,7 +1673,7 @@ struct filter_chain_buffer {
       const int width = valid.width(), height = valid.height();
       if (bitmap) {
          TClipRectangle<int> clip { 0, 0, width, height };
-         auto copy = SDR.get_bitmap(width, height, clip, false);
+         auto copy = SDR.get_bitmap(width, height, clip, false, Owner, "filter_chain");
          if (not copy) return ERR::AllocMemory;
          const int alpha = copy->ColourFormat->AlphaPos >> 3;
          for (int y = 0; y < height; ++y) {
@@ -1677,7 +1687,8 @@ struct filter_chain_buffer {
          Source.Bitmap = copy;
       }
       else {
-         HDR.resize(size_t(width) * height * 4);
+         const size_t samples = size_t(width) * height * 4;
+         if (HDR.size() < samples) HDR.resize(samples);
          for (int y = 0; y < height; ++y) {
             auto dst = HDR.data() + size_t(y) * width * 4;
             const auto src = Result.HDRData + std::ptrdiff_t(y + valid.top) * Result.HDRStride;
@@ -1794,45 +1805,83 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
          static const vector_render_services services = { calc_local_boundary, calc_full_boundary };
          const size_t count = shape->filter_count();
-         std::optional<filter_chain_buffer> chain;
-         std::vector<TClipRectangle<double>> demand;
-         std::vector<bool> has_demand;
+
+         // A renderer lives for one draw.  Borrow scene storage for the whole chain so recursive draws cannot
+         // overwrite a still-live source.  Keep pixel storage and pass capacity, but no plans or borrowed views.
+
+         std::shared_ptr<filter_chain_buffer> chain;
+         auto release_chain = kt::Defer([&]() {
+            if (chain) {
+               chain->Source = {};
+               chain->Bounds = {};
+               chain->Passes.clear();
+               Scene->ChainBuffers.push_back(std::move(chain));
+            }
+         });
+
+         // Read the receiver's precision before locking the producer.  Check again at draw time because an
+         // earlier pass can change the receiving filter.
+
+         OBJECTID filter_id = 0;
+         auto resolve_hdr = [&](size_t Index, bool &HDR) {
+            HDR = mHDRLayer != nullptr;
+            if ((Index + 1 < count) and (not HDR)) {
+               auto next = shape->filter_at(Index + 1);
+               filter_id = next->UID;
+               ScopedObjectAccess receiver(next);
+               if (not receiver.granted()) return receiver.error;
+               HDR = next->Precision IS VFP::HDR;
+            }
+            return ERR::Okay;
+         };
+
+         auto make_request = [&](size_t Index, bool HDR, bool Probe) {
+            auto pass = chain ? &chain->Passes[Index] : nullptr;
+            return filter_render_request {
+               container, shape, mBitmap, state.mColourSpace, mBitmapOriginX, mBitmapOriginY, &services,
+               ((not Probe) and mHeightTarget) ? &mHeightTarget->NeedsBackdrop : nullptr,
+               mSceneToDevice, mGrey16Target != nullptr, mGreyLayer, HDR, mHDRLayer,
+               Index ? (Probe ? &chain->Passes[Index - 1].Available : &chain->Source) : nullptr,
+               Index + 1 < count, capture, (pass and pass->Demand) ? &*pass->Demand : nullptr,
+               chain ? &chain->Bounds : nullptr, pass ? &pass->Plan : nullptr
+            };
+         };
+
          if (count > 1) {
-            chain.emplace();
+            if (Scene->ChainBuffers.empty()) chain = std::make_shared<filter_chain_buffer>();
+            else {
+               chain = std::move(Scene->ChainBuffers.back());
+               Scene->ChainBuffers.pop_back();
+            }
+            auto &passes = chain->Passes;
+            passes.resize(count);
             if (container) {
                // Propagate each pass's filter region forward (for compliance-NONE expansion) and its required
                // SourceGraphic footprint backward so intermediate passes do not discard off-page pixels read later.
-               std::vector<filter_chain_source> available(count);
-               std::vector<bool> reads_source(count, false);
-               std::vector<bool> pass_hdr(count, mHDRLayer != nullptr);
-               demand.resize(count);
-               has_demand.assign(count, false);
-
                bool planned = true;
                for (size_t i = 0; i < count; ++i) {
+                  auto &pass = passes[i];
+                  if (resolve_hdr(i, pass.HDR) != ERR::Okay) {
+                     planned = false;
+                     break;
+                  }
                   auto filter = shape->filter_at(i);
                   ScopedObjectAccess access(filter);
                   if (not access.granted()) {
                      planned = false;
                      break;
                   }
-                  if (i and (not pass_hdr[i - 1])) pass_hdr[i - 1] = filter->Precision IS VFP::HDR;
-                  const bool intermediate = i + 1 < count;
-                  const filter_render_request probe = {
-                     container, shape, mBitmap, state.mColourSpace, mBitmapOriginX, mBitmapOriginY, &services,
-                     nullptr, mSceneToDevice, mGrey16Target != nullptr, mGreyLayer, pass_hdr[i], mHDRLayer,
-                     i ? &available[i - 1] : nullptr, intermediate, capture, nullptr
-                  };
+                  const auto probe = make_request(i, pass.HDR, true);
                   filter_chain_metrics metrics;
                   auto probe_err = filter->Interface->measure_chain(filter, probe, false, metrics);
                   if (probe_err IS ERR::Okay) {
-                     reads_source[i] = metrics.ReadsSource;
+                     pass.ReadsSource = metrics.ReadsSource;
                      if (metrics.Region.valid()) {
                         const auto clamped = [](double Value) {
                            return int(std::clamp(Value, double(std::numeric_limits<int>::min()),
                               double(std::numeric_limits<int>::max())));
                         };
-                        available[i].Bounds = { clamped(std::floor(metrics.Region.left)),
+                        pass.Available.Bounds = { clamped(std::floor(metrics.Region.left)),
                            clamped(std::floor(metrics.Region.top)), clamped(std::ceil(metrics.Region.right)),
                            clamped(std::ceil(metrics.Region.bottom)) };
                      }
@@ -1845,26 +1894,15 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
                if (planned) {
                   for (size_t i = count - 1; i > 0; --i) {
-                     if (not reads_source[i]) continue;
+                     if (not passes[i].ReadsSource) continue;
                      auto filter = shape->filter_at(i);
                      ScopedObjectAccess access(filter);
                      if (not access.granted()) break;
-                     const bool intermediate = i + 1 < count;
-                     const filter_render_request probe = {
-                        container, shape, mBitmap, state.mColourSpace, mBitmapOriginX, mBitmapOriginY, &services,
-                        nullptr, mSceneToDevice, mGrey16Target != nullptr, mGreyLayer, pass_hdr[i], mHDRLayer,
-                        &available[i - 1], intermediate, capture, has_demand[i] ? &demand[i] : nullptr
-                     };
+                     const auto probe = make_request(i, passes[i].HDR, true);
                      filter_chain_metrics metrics;
                      auto probe_err = filter->Interface->measure_chain(filter, probe, true, metrics);
-                     if (probe_err IS ERR::Okay) {
-                        demand[i - 1] = metrics.SourceDemand;
-                        has_demand[i - 1] = true;
-                     }
-                     else if (probe_err IS ERR::NothingDone) {
-                        demand[i - 1] = { 0.0 };
-                        has_demand[i - 1] = true;
-                     }
+                     if (probe_err IS ERR::Okay) passes[i - 1].Demand = metrics.SourceDemand;
+                     else if (probe_err IS ERR::NothingDone) passes[i - 1].Demand.emplace(0.0);
                      else break;
                   }
                }
@@ -1872,7 +1910,6 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
          }
 
          ERR error = ERR::Okay;
-         OBJECTID filter_id = 0;
          for (size_t i = 0; i < count; ++i) {
             // A callback during an earlier pass can remove a definition.
             if (shape->filter_count() != count) {
@@ -1880,20 +1917,10 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                break;
             }
 
-            // Select the receiving precision before locking the producer.  The producer's final step already
-            // resolves its native output format, so an SDR result never needs an extra HDR planning pass.
+            bool hdr;
+            error = resolve_hdr(i, hdr);
+            if (error != ERR::Okay) break;
             const bool intermediate = i + 1 < count;
-            bool hdr = mHDRLayer != nullptr;
-            if (intermediate and (not hdr)) {
-               auto next = shape->filter_at(i + 1);
-               filter_id = next->UID;
-               ScopedObjectAccess receiver(next);
-               if (not receiver.granted()) {
-                  error = receiver.error;
-                  break;
-               }
-               hdr = next->Precision IS VFP::HDR;
-            }
 
             auto filter = shape->filter_at(i);
             filter_id = filter->UID;
@@ -1903,24 +1930,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                break;
             }
 
-            const filter_render_request request = {
-               container,
-               shape,
-               mBitmap,
-               state.mColourSpace,
-               mBitmapOriginX, mBitmapOriginY,
-               &services,
-               mHeightTarget ? &mHeightTarget->NeedsBackdrop : nullptr,
-               mSceneToDevice,
-               mGrey16Target != nullptr,
-               mGreyLayer,
-               hdr,
-               mHDRLayer,
-               i ? &chain->Source : nullptr,
-               intermediate,
-               capture,
-               ((i < has_demand.size()) and has_demand[i]) ? &demand[i] : nullptr
-            };
+            const auto request = make_request(i, hdr, false);
 
             filter_render_result output;
             error = container ? filter->Interface->render(filter, request, output) : ERR::InvalidState;
@@ -1933,7 +1943,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
             if (error != ERR::Okay) break;
             auto finish = kt::Defer([&]() { filter->Interface->finish_composition(filter); });
             if (intermediate) {
-               error = chain->store(output);
+               error = chain->store(output, Scene->UID);
                if (error != ERR::Okay) break;
                continue;
             }

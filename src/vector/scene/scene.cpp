@@ -814,8 +814,8 @@ The name can be in the format `ID`, `#ID` or `url(#ID)`.
 
 To obtain a filter from the installed effect collection, use the format `effect:Name`, where `Name` is the basename of
 an SVG file in the `effects:` volume, without its category folder or `.svg` extension.  For example, `effect:SoftGlow`
-selects `effects:Photo/SoftGlow.svg`.  Names are matched case-insensitively, and can be qualified with a category, e.g.
-`effect:Photo/SoftGlow`.  The category is required if several effects share a name.  The returned object is a
+selects `effects:Stylise/SoftGlow.svg`.  Names are case-insensitive and can include a category, e.g.
+`effect:Stylise/SoftGlow`.  The category is required if several effects share a name.  The returned object is a
 @VectorFilter that can be rendered independently with @VectorFilter.RenderTo().  The collection asset must identify
 one public filter.  To apply a document's entire root filter list to a vector, use @SVG.Target.
 
@@ -1079,6 +1079,7 @@ Reset: Clears all registered definitions and resets field values.  Child vectors
 static ERR VECTORSCENE_Reset(extVectorScene *Self)
 {
    if (Self->Buffer)  { delete Self->Buffer; Self->Buffer = nullptr; }
+   Self->ChainBuffers.clear();
    clear_defs(Self);
    Self->Gamma = 1.0;
    return ERR::Okay;

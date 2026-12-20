@@ -793,6 +793,13 @@ struct filter_chain_source {
    TClipRectangle<int> Bounds = { 0 };
 };
 
+// One client subtree per chain.  Only bounding-box filters with an aspect ratio need the scene bounds.
+
+struct filter_chain_bounds {
+   std::optional<TClipRectangle<double>> Client;
+   std::optional<TClipRectangle<double>> Scene;
+};
+
 struct filter_render_request {
    extVectorViewport *Viewport = nullptr; // The client's nearest viewport
    extVector *Vector = nullptr;           // The vector that the filter is applied to
@@ -810,6 +817,8 @@ struct filter_render_request {
    bool Intermediate = false;
    const struct filter_capture *Capture = nullptr; // The capture that requested this draw, if any.
    const TClipRectangle<double> *OutputBounds = nullptr; // Required output in scene device pixels; null uses the page.
+   filter_chain_bounds *ChainBounds = nullptr;
+   std::shared_ptr<struct filter_chain_plan> *ChainPlan = nullptr; // Per pass, consumed by render().
 };
 
 struct filter_chain_metrics {
@@ -1171,6 +1180,7 @@ class extVectorScene : public objVectorScene {
    uint8_t BufferCount; // Active tally of viewports that are buffered.
    bool InternalNormalMap = false; // Render normal maps in image axes for use by another filter.
    filter_capture *FilterCapture = nullptr; // Set only while drawing the raw content for a filter.
+   std::vector<std::shared_ptr<struct filter_chain_buffer>> ChainBuffers; // Idle staging buffers for nested draws
    int RenderOriginX = 0, RenderOriginY = 0; // Scene coordinates that map to (0,0) of the target bitmap.
 
    extVectorScene(objMetaClass *ClassPtr, OBJECTID ObjectID) :

@@ -1147,7 +1147,7 @@ void write_filter_xml_resample_keyword(filter_xml_element &, VSM, VSM = VSM::BIL
 // filter_geometry.cpp
 TClipRectangle<double> box_filter_region(const extVectorFilter *, const TClipRectangle<double> &);
 double filter_length(const Unit &, double, double);
-ERR prepare_filter_geometry(extVectorFilter *);
+ERR prepare_filter_geometry(extVectorFilter *, filter_chain_bounds *);
 
 // filter_surfaces.cpp
 void trim_filter_surfaces(extVectorFilter *, size_t);
