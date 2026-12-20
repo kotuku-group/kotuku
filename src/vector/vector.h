@@ -1093,6 +1093,12 @@ class extVector : public objVector {
 
    inline VPE pointer_events() const { return VPE(InputPointerEvents); }
 
+   // Descendants can restore visibility inside hidden groups and inheriting or SVG viewports.
+   bool traverse_when_hidden() {
+      return (classID() IS CLASSID::VECTORGROUP) or ((classID() IS CLASSID::VECTORVIEWPORT) and
+         ((Visibility IS VIS::INHERIT) or (pointer_events() != VPE::AUTO)));
+   }
+
    inline VectorMatrix * matrices() { return Matrices.empty() ? nullptr : &Matrices.front(); }
 
    inline const std::array<PAINT_STAGE, 3> & paint_stages() const { return glPaintStages[PaintOrder]; }

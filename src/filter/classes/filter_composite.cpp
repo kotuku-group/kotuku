@@ -698,7 +698,7 @@ ERR composite_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
    if (compliance != VSC::NONE) {
       if ((compliance IS VSC::SVG1) and (operation.Kind IS BLEND_SVG2)) return ERR::NoSupport;
-      if (extended_operator or has_strength or has_height or has_channel or has_alpha_mode or
+      if (extended_operator or has_strength or has_channel or has_alpha_mode or
           extended_coefficients or (Effect.AmountMask.Source != VSF::NONE)) return ERR::NoSupport;
    }
 

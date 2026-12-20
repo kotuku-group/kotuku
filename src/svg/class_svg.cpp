@@ -1218,7 +1218,7 @@ While any vector object can serve as a target, @VectorViewport objects are recom
 performance.
 
 <b>Standards compliance:</b> The @VectorScene.Compliance of the target's scene is not modified, because it applies to
-all content in that scene.  Set it to `SVG2` before parsing if the document must be rendered to the SVG standard.
+all content in that scene.  Set it to `SVG2` if the document must be presented according to the SVG standard.
 For the same reason, if the target is a @VectorScene with an existing viewport, the document reuses that viewport
 and its @Vector.ColourSpace is not reset to `SRGB`, so the document composites in the host's colour space.  Attributes
 declared on the root `svg` tag, including `color-interpolation`, are still applied to the reused viewport.

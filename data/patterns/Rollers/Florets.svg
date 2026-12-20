@@ -51,5 +51,6 @@
       L 52.99 70.89 Z M 89 100 L 96 109 L 96 91 Z M 0 122 L 0 125 L 96 125 L 96 122 Z"/>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidRollersFlorets)"/>
 </svg>

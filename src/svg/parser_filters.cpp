@@ -5379,15 +5379,15 @@ ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
+   if (const auto output = find_kotuku_attrib(Self, Tag, "outputMode")) {
+      if (iequals(*output, "height")) fx->setOutputMode(FOM::HEIGHT);
+      else if (not iequals(*output, "image")) log.warning("Invalid composite outputMode '%s'.", output->c_str());
+   }
+
    if (extended) {
       if (const auto amount = find_kotuku_attrib(Self, Tag, "amount")) {
          const auto number = kt::font_traits::parse_number(*amount);
          if ((not number) or (fx->setAmount(*number) != ERR::Okay)) return log.warning(ERR::InvalidValue);
-      }
-
-      if (const auto output = find_kotuku_attrib(Self, Tag, "outputMode")) {
-         if (iequals(*output, "height")) fx->setOutputMode(FOM::HEIGHT);
-         else if (not iequals(*output, "image")) log.warning("Invalid composite outputMode '%s'.", output->c_str());
       }
 
       if (const auto mask = find_kotuku_attrib(Self, Tag, "amountMask")) {
@@ -5888,13 +5888,11 @@ ERR svgState::parse_fe_source(objVectorFilter *Filter, XTag &Tag, std::string_vi
          case SVF_externalResourcesRequired: required = iequals("true", val); break;
          case SVF_result: result_name = val; break;
          default: {
-            if ((not Self->Scene) or (Self->Scene->Compliance IS VSC::NONE)) {
-               const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
-               if (local IS "outputMode") {
-                  if (iequals("height", val)) fx->setOutputMode(FOM::HEIGHT);
-                  else if (iequals("image", val)) fx->setOutputMode(FOM::IMAGE);
-                  else log.warning("Invalid outputMode '%s' on %s.", val.c_str(), Tag.name());
-               }
+            if (kotuku_attrib(Self, Tag, Tag.Attribs[a].Name) IS "outputMode") {
+               if (iequals("height", val)) fx->setOutputMode(FOM::HEIGHT);
+               else if (iequals("hdr", val)) fx->setOutputMode(FOM::HDR);
+               else if (iequals("image", val)) fx->setOutputMode(FOM::IMAGE);
+               else log.warning("Invalid outputMode '%s' on %s.", val.c_str(), Tag.name());
             }
             break;
          }

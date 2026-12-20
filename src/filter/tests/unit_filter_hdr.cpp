@@ -478,6 +478,173 @@ bool test_image_sdr(kt::Log &Log)
    return true;
 }
 
+bool test_fragment_capture(kt::Log &Log)
+{
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create fragment scene");
+   scene.Scene->setCompliance(VSC::NONE);
+   auto emitter = objFloodFX::create::local(scene.owner());
+   CHECK(emitter and (scene.Filter->setPrecision(VFP::HDR) IS ERR::Okay) and
+      (emitter->setColour({ 10, 6, 2.5f, 1 }) IS ERR::Okay), "Create HDR fragment");
+
+   auto clip = objVectorClip::create::global(fl::Owner(scene.Scene->UID), fl::Units(VUNIT::USERSPACE));
+   CHECK(clip and extVectorRectangle::create::global(fl::Owner(clip->Viewport->UID),
+      fl::Width(8.5), fl::Height(SIZE)) and (scene.Client->setMask(clip) IS ERR::Okay), "Clip the emitter");
+
+   auto filter = extVectorFilter::create::global(fl::Owner(scene.Scene->UID), fl::Units(VUNIT::USERSPACE),
+      fl::X(0), fl::Y(0), fl::Width(SIZE), fl::Height(SIZE));
+   CHECK(filter, "Create source filter");
+   auto source = objSourceFX::create::local(fl::Owner(filter->UID));
+   CHECK(source and (source->setSource(scene.Client) IS ERR::Okay), "Reference the emitter");
+   std::array<float, SIZE * SIZE * 4> samples;
+   auto evaluate = [&] { return filter->evaluate(SIZE, SIZE, nullptr, samples); };
+   auto at = [&](int X) { return samples.data() + 4 * (SIZE * 8 + X); };
+   CHECK((evaluate() IS ERR::Okay) and (at(4)[0] IS 1) and (not filter_has_hdr_output(filter)),
+      "An SDR parent clamps the fragment in IMAGE mode");
+   CHECK((source->setOutputMode(FOM::HDR) IS ERR::Okay) and filter_has_hdr_output(filter) and
+      (evaluate() IS ERR::Okay) and (at(4)[0] IS 10), "Explicit HDR overrides SDR precision");
+   for (auto mode : { VSC::SVG1, VSC::SVG2 }) {
+      scene.Scene->setCompliance(mode);
+      CHECK(evaluate() IS ERR::NoSupport, "Strict scenes cannot present HDR colour");
+   }
+   scene.Scene->setCompliance(VSC::NONE);
+   CHECK((source->setOutputMode(FOM::IMAGE) IS ERR::Okay) and (filter->setPrecision(VFP::HDR) IS ERR::Okay) and
+      (evaluate() IS ERR::Okay), "Capture the branch in automatic mode");
+   const auto edge = at(8);
+   CHECK((edge[0] IS 10) and (edge[1] IS 6) and (edge[2] IS 2.5f) and (std::abs(edge[3] - 0.5f) < 0.005f),
+      "Preserve straight radiance at the clipped edge, got %g %g %g %g", edge[0], edge[1], edge[2], edge[3]);
+   CHECK(source->setViewBox(std::array{ 6., 4., 8., 8. }) IS ERR::Okay, "Crop the fragment");
+   for (double scale : { 1.0, 2.0 }) {
+      CHECK((source->setResolutionScale(scale) IS ERR::Okay) and (evaluate() IS ERR::Okay),
+         "Capture the crop at scale %g", scale);
+      CHECK((at(2)[0] IS 10) and (at(2)[3] IS 1) and (at(7)[3] IS 0),
+         "The crop moves the edge to x=5 at scale %g", scale);
+   }
+   CHECK((source->setOutputMode(FOM::HDR) IS ERR::Okay) and (source->setSource(nullptr) IS ERR::Okay) and
+      (evaluate() IS ERR::Okay) and std::ranges::all_of(samples, [](float V) { return V IS 0; }),
+      "An absent fragment clears all four float channels");
+   return true;
+}
+
+bool test_fragment_detection(kt::Log &Log)
+{
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create fragment detection scene");
+   scene.Scene->setCompliance(VSC::NONE);
+   auto source = objSourceFX::create::local(scene.owner());
+   auto defs = objVectorGroup::create::global(fl::Owner(scene.Viewport->UID), fl::Flags(VF::DISPLAY_NONE));
+   CHECK(defs, "Create a hidden definition container");
+   auto group = objVectorGroup::create::global(fl::Owner(defs->UID));
+   CHECK(source and group and (source->setSource(group) IS ERR::Okay) and
+      (scene.Filter->setPrecision(VFP::HDR) IS ERR::Okay), "Capture a group");
+   auto light = extVectorRectangle::create::global(fl::Owner(group->UID), fl::Width(SIZE), fl::Height(SIZE),
+      kt::FieldValue("Fill", "white"));
+   auto inner = extVectorFilter::create::global(fl::Owner(scene.Scene->UID), fl::Units(VUNIT::USERSPACE),
+      fl::X(0), fl::Y(0), fl::Width(SIZE), fl::Height(SIZE));
+   CHECK(light and inner and (inner->setPrecision(VFP::HDR) IS ERR::Okay) and
+      (scene.Scene->addDef("light", inner) IS ERR::Okay), "Create a nested filter");
+   auto flood = objFloodFX::create::local(fl::Owner(inner->UID));
+   auto grade = objGradeFX::create::local(scene.owner());
+   CHECK(flood and grade and (flood->setColour({ 10, 6, 2.5f, 1 }) IS ERR::Okay), "Create an emitter and consumer");
+   auto format = [&](filter_surface_format Expected) {
+      filter_plan plan;
+      return (prepare_filter_plan(scene.Filter, plan) IS ERR::Okay) and (plan.Steps.front().Format IS Expected);
+   };
+   std::array<float, SIZE * SIZE * 4> samples;
+   auto evaluate = [&] { return scene.Filter->evaluate(SIZE, SIZE, nullptr, samples) IS ERR::Okay; };
+   CHECK(format(RGBA8) and evaluate() and (samples[0] IS 1), "An SDR branch keeps its byte path");
+   CHECK((light->setFilter("url(#light)") IS ERR::Okay) and format(RGBA_F32) and evaluate() and
+      (samples[0] IS 10) and evaluate(), "Replan after adding a nested filter");
+   CHECK((scene.Filter->Effects.front()->TestDrawCount IS 3) and (scene.Filter->Effects.back()->TestDrawCount IS 2),
+      "Redraw the consumer on a format change and reuse it for identical float content");
+   CHECK((light->setVisibility(VIS::HIDDEN) IS ERR::Okay) and format(RGBA8), "Ignore a hidden emitter");
+   CHECK((group->setVisibility(VIS::HIDDEN) IS ERR::Okay) and (light->setVisibility(VIS::INHERIT) IS ERR::Okay) and
+      format(RGBA8), "Inherit hidden visibility");
+   CHECK((light->setVisibility(VIS::VISIBLE) IS ERR::Okay) and format(RGBA_F32), "A child can restore visibility");
+   CHECK((light->setFilter("") IS ERR::Okay) and (group->setFilter("url(#light)") IS ERR::Okay) and
+      format(RGBA_F32) and evaluate() and (samples[0] IS 10),
+      "A hidden group's filter preserves highlights when a child restores visibility");
+   CHECK((group->setFilter("") IS ERR::Okay) and (light->setFilter("url(#light)") IS ERR::Okay),
+      "Restore the child filter");
+   CHECK((group->setOpacity(0) IS ERR::Okay) and format(RGBA8), "Skip a fully transparent group");
+   CHECK((group->setOpacity(1) IS ERR::Okay) and (group->setVisibility(VIS::VISIBLE) IS ERR::Okay) and
+      (source->setSource(defs) IS ERR::Okay) and format(RGBA8), "Skip display:none subtrees");
+   CHECK((source->setSource(group) IS ERR::Okay) and format(RGBA_F32), "Ignore ancestors above the branch");
+   auto tone = objToneMapFX::create::local(fl::Owner(inner->UID));
+   CHECK(tone and format(RGBA8), "Byte tone mapping ends HDR output");
+   CHECK((tone->setOutputMode(FOM::HDR) IS ERR::Okay) and format(RGBA_F32), "Follow explicit float output");
+   auto outer = extVectorFilter::create::global(fl::Owner(scene.Scene->UID));
+   CHECK(outer and (scene.Scene->addDef("outer", outer) IS ERR::Okay) and
+      objFloodFX::create::local(fl::Owner(outer->UID)), "Create a byte filter");
+   CHECK((group->setFilter("url(#outer)") IS ERR::Okay) and format(RGBA8), "Stop at a filtered group");
+   CHECK((group->setFilter("") IS ERR::Okay) and (light->setFilter("url(#light) url(#outer)") IS ERR::Okay) and
+      format(RGBA8), "Only the last filter in a chain determines its output");
+   return true;
+}
+
+bool test_shared_fragment_plans(kt::Log &Log)
+{
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create a scene with shared fragments");
+   scene.Scene->setCompliance(VSC::NONE);
+   auto leaf = scene.Filter;
+   CHECK((leaf->setPrecision(VFP::HDR) IS ERR::Okay) and objFloodFX::create::local(scene.owner()),
+      "Create the shared HDR emitter");
+
+   // Each level references the previous one twice.  Probe formats without rendering the repeated artwork.
+   auto branch = scene.Client;
+   auto filter = leaf;
+   constexpr int depth = 8;
+   for (int i = 0; i < depth; ++i) {
+      filter = extVectorFilter::create::global(fl::Owner(scene.Scene->UID));
+      const auto name = "shared" + std::to_string(i);
+      CHECK(filter and (filter->setPrecision(VFP::HDR) IS ERR::Okay) and
+         (scene.Scene->addDef(name, filter) IS ERR::Okay), "Create shared filter %d", i);
+      for (int j = 0; j < 2; ++j) {
+         auto source = objSourceFX::create::local(fl::Owner(filter->UID));
+         CHECK(source and (source->setSource(branch) IS ERR::Okay), "Reference shared branch %d", i);
+      }
+      branch = extVectorRectangle::create::global(fl::Owner(scene.Viewport->UID), fl::Width(SIZE), fl::Height(SIZE));
+      CHECK(branch and (branch->setFilter("url(#" + name + ")") IS ERR::Okay), "Bind shared filter %d", i);
+   }
+
+   filter_hdr_query query;
+   CHECK(query.has_hdr_output(filter) and (query.Results.size() IS depth + 1),
+      "Share one HDR query across all references to each filter");
+   CHECK(objToneMapFX::create::local(scene.owner()) and (not filter_has_hdr_output(filter)),
+      "A new query must see the shared emitter's byte tone map");
+   return true;
+}
+
+bool test_fragment_cycles(kt::Log &Log)
+{
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create recursive fragment scene");
+   scene.Scene->setCompliance(VSC::NONE);
+   auto filter = scene.Filter;
+   auto source = objSourceFX::create::local(scene.owner());
+   CHECK(source and (filter->setPrecision(VFP::HDR) IS ERR::Okay) and
+      (source->setSource(scene.Client) IS ERR::Okay), "Create a direct cycle");
+   auto draw = [&](extVectorFilter *Filter) { return Filter->renderTo(scene.Bitmap.get(), nullptr); };
+   CHECK((not filter_has_hdr_output(filter)) and (draw(filter) IS ERR::Recursion), "Stop a direct cycle");
+
+   auto other = extVectorFilter::create::global(fl::Owner(scene.Scene->UID), fl::Units(VUNIT::USERSPACE),
+      fl::X(0), fl::Y(0), fl::Width(SIZE), fl::Height(SIZE));
+   CHECK(other and (other->setPrecision(VFP::HDR) IS ERR::Okay) and
+      (scene.Scene->addDef("other", other) IS ERR::Okay), "Create a second filter");
+   auto branch = extVectorRectangle::create::global(fl::Owner(scene.Viewport->UID), fl::Width(SIZE), fl::Height(SIZE));
+   auto nested = objSourceFX::create::local(fl::Owner(other->UID));
+   CHECK(branch and nested and (branch->setFilter("url(#other)") IS ERR::Okay) and
+      (nested->setSource(scene.Client) IS ERR::Okay) and (source->setSource(branch) IS ERR::Okay),
+      "Create an indirect cycle");
+   CHECK((not filter_has_hdr_output(filter)) and (not filter_has_hdr_output(other)) and
+      (draw(filter) IS ERR::Recursion), "Stop an indirect cycle");
+   CHECK((branch->setFilter("") IS ERR::Okay) and (source->setOutputMode(FOM::HDR) IS ERR::Okay) and
+      filter_has_hdr_output(filter) and filter_has_hdr_output(other) and
+      (draw(filter) IS ERR::Okay) and (draw(other) IS ERR::Okay), "Reuse both filters after breaking the cycle");
+   return true;
+}
+
 bool test_svg_capture(kt::Log &Log)
 {
    constexpr auto document = R"svg(<svg xmlns="http://www.w3.org/2000/svg"
@@ -850,6 +1017,7 @@ void filter_hdr_unit_tests(int &Passed, int &Total)
    for (auto test : { test_samples, test_resampling, test_pipeline, test_shared_conversion, test_round_trip,
       test_bloom_energy, test_hdr_cache, test_scene_composition, test_scene_layers, test_scene_backdrop,
       test_svg_capture, test_image_svg, test_image_modes, test_image_sdr, test_sdr_identity,
+      test_fragment_capture, test_fragment_detection, test_shared_fragment_plans, test_fragment_cycles,
       test_standard_material, test_lighting_tiles }) {
       ++Total;
       if (test(log)) ++Passed;

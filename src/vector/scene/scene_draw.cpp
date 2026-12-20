@@ -1758,16 +1758,11 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
          if (not scaled_capture()) shape->RequiresRedraw = false;
       }
 
-      // Groups and inheriting viewports must still be traversed when hidden so that a descendant can explicitly
-      // restore visibility.  Explicitly hidden viewports retain their subtree-hiding behaviour.
-
       if (shape->Visibility != VIS::INHERIT) state.mVisible = shape->Visibility;
 
       const bool svg_input = shape->pointer_events() != VPE::AUTO;
-      const bool inherited_viewport = (shape->classID() IS CLASSID::VECTORVIEWPORT) and
-         ((shape->Visibility IS VIS::INHERIT) or svg_input);
-      if ((shape->classID() != CLASSID::VECTORGROUP) and
-          ((not shape->ValidState) or ((state.mVisible != VIS::VISIBLE) and (not inherited_viewport)))) {
+      if (((shape->classID() != CLASSID::VECTORGROUP) and (not shape->ValidState)) or
+          ((state.mVisible != VIS::VISIBLE) and (not shape->traverse_when_hidden()))) {
          log.trace("%s: #%d, Not Visible", get_name(shape), shape->UID);
          if ((not scaled_capture()) and svg_input and mView and shape->ValidState and shape->GeneratePath) {
             validate_clip_mask(shape);

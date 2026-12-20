@@ -15,6 +15,7 @@
 
     <!-- A roller tiles seamlessly on the horizontal so that it can be run along a border of any length.  The tile
          is 144 wide and 128 high, and the artwork is a single filled outline on a transparent background. -->
+
     <pattern id="pidRollersPlait" patternUnits="userSpaceOnUse" width="144" height="128" viewBox="0 0 144 128">
       <path fill="param(fore)" d="M0,38.31L0,10.04L1.09,11.04L2.43,12.4L3.68,13.79L4.88,15.22L6.03,16.68
         L7.15,18.17L8.79,20.46L9.96,22.16L7.61,25.8L5.53,29.13L2.96,33.36ZM41.61,31.92L39.85,29.44L38.54,27.72
@@ -65,5 +66,6 @@
         L135.75,108.31L134.14,105.98L132.56,103.6L130.99,101.18L128.93,97.9L124.34,90.34L119.29,81.75Z"/>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidRollersPlait)"/>
 </svg>

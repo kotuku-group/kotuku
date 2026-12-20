@@ -36,7 +36,7 @@ Declare the Kōtuku namespace on the root element.  The manual uses the `xvg` pr
 Declaring the namespace:
 
 - sets scene compliance to `NONE`, which enables Kōtuku rendering behaviour.  Several features (parameter maps,
-  resolution control, shared curves, `xvg:feGrade`, `xvg:feTransform`, `xvg:outputMode` on `feImage`, HDR filters)
+  resolution control, shared curves, `xvg:feGrade`, `xvg:feTransform`, HDR filters)
   only work under `NONE`; in Tiri this is `VSC_NONE`.  Root `xvg:compliance="svg1"|"svg2"` forces standard rendering;
 - enables XVG expressions (attribute templates, `xvg:if`, `xvg:let`, `xvg:data`, `xvg:query`);
 - makes the enhanced LightingFX lighting the default for `feDiffuseLighting` and `feSpecularLighting`.
@@ -307,9 +307,14 @@ external image.  The following pair uses an earlier `height` result and a panora
 
 Use HDR precision on the parent filter too when lighting must retain values above one for bloom.  Tone map
 after adding the halo.  A standalone bitmap render clips untoned highlights.  An SDR image promoted to HDR
-supplies decoded linear colour within its original range.  This mode applies to external files.  Fragment
-references such as `href="#shape"` use SourceFX.  The source size limit for HDR SVGs is 256 MiB at 16 bytes
-per pixel.  See `src/filter/tests/svgs/hdr_panorama_lighting.svg` for a comparison.
+supplies decoded linear colour within its original range.  External HDR SVGs have a source size limit of
+256 MiB at 16 bytes per pixel.  See `src/filter/tests/svgs/hdr_panorama_lighting.svg` for a comparison.
+
+Fragment references such as `<feImage href="#lamp"/>` use SourceFX.  In an HDR filter the default image
+mode preserves visible HDR filter output in the referenced branch.  SDR branches stay in byte colour.
+Set `xvg:outputMode="hdr"` on the fragment to force linear floating-point capture in either filter precision.
+All compliance modes preserve `xvg:outputMode` when parsing.  Rendering HDR colour requires compliance `NONE`.
+An outer filter that ends in a byte tone map has already removed the highlights.
 
 ### Choosing a display curve
 
