@@ -64,6 +64,41 @@ function isNaN(Value:num):bool
    return Value != Value
 end
 
+@Test function PaddingRespectsComplianceAndOutputOrigin()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 3, 2)
+   filter.new('FloodFX', { colour='red' })
+   filter.{ padLeft=4, padTop=3, padRight=2, padBottom=1 }
+   try
+      filter.padRight = -1
+      raise 'Negative padding must be rejected'
+   except e when ERR_OutOfRange
+   end
+   for invalid in values(array<double> { 0 / 0, math.huge }) do
+      try
+         filter.padRight = invalid
+         raise 'Non-finite padding must be rejected'
+      except e when ERR_InvalidValue
+      end
+   end
+   assert(filter.padRight is 2, 'Invalid padding must leave the last valid value intact')
+
+   local target <close> = makeTarget()
+   local samples = floats(WIDTH * HEIGHT * 4)
+   for mode in values(array<int> { VSC_SVG1, VSC_SVG2, VSC_NONE }) do
+      scene.compliance = mode
+      check filter.mtRenderTo(target, nil)
+      check filter.mtEvaluate(WIDTH, HEIGHT, nil, samples)
+      for y in {0 to HEIGHT} do
+         for x in {0 to WIDTH} do
+            local inside = (mode is VSC_NONE) ? (x < 5 and y < 3) : (x < 3 and y < 2)
+            assert(pixel(target, x, y).alpha is (inside ? 255 : 0), f'RenderTo at {x},{y} in mode {mode}')
+            assert(samples[(y * WIDTH + x) * 4 + 3] is (inside ? 1 : 0), f'Evaluate at {x},{y} in mode {mode}')
+         end
+      end
+   end
+end
+
 @Test function PrecisionRespectsCompliance()
    local scene <close> = makeScene()
    local filter = makeFilter(scene)

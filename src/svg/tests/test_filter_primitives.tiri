@@ -1335,6 +1335,108 @@ function saveFilterDocument(SVG:obj!):str
    return content
 end
 
+@Test global function FilterPaddingLengths()
+   local function verify(Value:str, Top:num, Right:num, Bottom:num, Left:num, Attributes:str)
+      local svg <close> = document('<feFlood/>', nil, 64, Attributes ?? KOTUKU_NS, f'xvg:pad="{Value}"')
+      local _, filter = check svg.scene.mtFindDef('f')
+      assert(filter.padTop is Top and filter.padRight is Right and filter.padBottom is Bottom and
+         filter.padLeft is Left, f'Unexpected padding for "{Value}" with {Attributes}')
+   end
+
+   verify('3.5', 3.5, 3.5, 3.5, 3.5)
+   verify('1px, 2', 1, 2, 1, 2)
+   verify(' 1in  3pt,6 ', 96, 4, 6, 4)
+   verify('1 2 3 4', 1, 2, 3, 4)
+   verify('2.2250738585072014e-308 0 0 0', 2.2250738585072014e-308, 0, 0, 0)
+   for value in values(array<str> { '', '-1', '2 -1', '1 2 3%', '1 2 3 4 5', '2emx', '2px3', 'bogus', 'NaN',
+         'inf', '1e999', '1,,2', '1,' }) do
+      verify(value, 0, 0, 0, 0)
+   end
+   verify('5', 0, 0, 0, 0, 'xmlns:xvg="urn:foreign"')
+   for mode in values(array<str> { 'svg1', 'svg2' }) do
+      verify('5', 0, 0, 0, 0, KOTUKU_NS .. f' xvg:compliance="{mode}"')
+   end
+end
+
+-- The padded local rectangle spans [5,21) x [10,22).  Check every pixel so a missing or reversed edge is visible.
+
+@Test global function FilterPaddingTransforms()
+   local function verify(Transform:str, Left:num, Top:num, Right:num, Bottom:num, Shear:num)
+      local bounds = 'x="10" y="12" width="8" height="6"'
+      local box = 'filterUnits="objectBoundingBox" x="0" y="0" width="100%" height="100%"'
+      for region in values(array<str> { box, box .. ' xvg:aspectRatio="none"', 'filterUnits="userSpaceOnUse" ' ..
+            bounds }) do
+         local svg <close> = obj.new('svg', { statement=f'<svg xmlns="http://www.w3.org/2000/svg" {KOTUKU_NS} ' ..
+            f'width="64" height="64"><filter id="p" {region} xvg:pad="2 3 4 5">' ..
+            '<feFlood flood-color="red"/></filter>' ..
+            f'<rect {bounds} transform="{Transform}" filter="url(#p)"/></svg>' })
+         local bmp <close> = draw(svg, 64)
+         for y in {0 to 64} do
+            for x in {0 to 64} do
+               local sample = x + 0.5 - (Shear ?? 0) * (y + 0.5)
+               local inside = sample >= Left and sample < Right and y >= Top and y < Bottom
+               assert(mGfx.ReadRGBPixel(bmp, x, y).red is (inside ? 255 : 0),
+                  f'Wrong coverage at {x},{y} for {Transform} with {region}')
+            end
+         end
+      end
+   end
+
+   verify('scale(2)', 10, 20, 42, 44)
+   verify('rotate(90 20 20)', 18, 5, 30, 21)
+   verify('matrix(-1 0 0 1 40 0)', 19, 10, 35, 22)
+   verify('matrix(1 0 0.5 1 0 0)', 5, 10, 21, 22, 0.5)
+end
+
+@Test global function UserSpacePaddingUsesViewportOrigin()
+   local svg <close> = obj.new('svg', { statement=f'<svg width="32" height="32" {KOTUKU_NS}>' .. [[
+      <filter id="paint" filterUnits="userSpaceOnUse" width="8" height="8">
+         <feFlood flood-color="red"/>
+      </filter>
+      <rect x="16" y="16" width="8" height="8" filter="url(#paint)"/>
+   </svg>]] })
+   local _, paint = check svg.scene.mtFindDef('paint')
+   -- An undefined Unit is represented by NaN.  Omitted SVG attributes would retain the filter's -10% defaults.
+   paint.{ x=0 / 0, y=0 / 0 }
+   for pad in values(array<int> { 0, 2 }) do
+      paint.{ padRight=pad, padBottom=pad }
+      local bmp <close> = draw(svg, 32)
+      assert(mGfx.ReadRGBPixel(bmp, 0, 0).red is 255, 'An undefined user-space origin must start at the viewport')
+      assert(mGfx.ReadRGBPixel(bmp, 7 + pad, 7 + pad).red is 255, 'Padding must extend the original region')
+      assert(mGfx.ReadRGBPixel(bmp, 16, 16).red is 0, 'The client bounds must not shift the filter')
+   end
+end
+
+@Test global function EmptyUserSpaceRegionStaysEmpty()
+   for size in values(array<str> { 'width="1%" height="8"', 'width="8" height="0.25"' }) do
+      local svg <close> = obj.new('svg', { statement=f'<svg width="32" height="32" {KOTUKU_NS}>' ..
+         '<filter id="paint"><feFlood flood-color="red"/></filter>' ..
+         f'<filter id="copy" filterUnits="userSpaceOnUse" x="8" y="8" {size}>' ..
+         '<feOffset in="SourceGraphic"/></filter>' ..
+         '<rect width="32" height="32" fill="red" filter="url(#copy)"/></svg>' })
+      local _, copy = check svg.scene.mtFindDef('copy')
+      for pad in values(array<int> { 0, 4 }) do
+         copy.{ padRight=pad, padBottom=pad }
+         local bmp <close> = draw(svg, 32)
+         assert(mGfx.ReadRGBPixel(bmp, 9, 9).red is 0, f'Padding {pad} must leave {size} empty')
+      end
+      copy.{ padRight=0, padBottom=0 }
+      svg.viewport.child.filter = 'url(#paint) url(#copy)'
+      local bmp <close> = draw(svg, 32)
+      assert(mGfx.ReadRGBPixel(bmp, 9, 9).red is 0, f'Chain expansion must leave {size} empty')
+   end
+end
+
+@Test global function PaddingPreservesPrimitiveBoundingBox()
+   local svg <close> = document('<feFlood x="50%" width="50%"/>',
+      '<rect x="16" y="16" width="16" height="16" filter="url(#f)"/>', 64, KOTUKU_NS,
+      'primitiveUnits="objectBoundingBox" xvg:pad="4"')
+   local bmp <close> = draw(svg, 64)
+   assert(mGfx.ReadRGBPixel(bmp, 23, 12).alpha is 0 and mGfx.ReadRGBPixel(bmp, 24, 12).alpha is 255 and
+      mGfx.ReadRGBPixel(bmp, 31, 35).alpha is 255 and mGfx.ReadRGBPixel(bmp, 32, 35).alpha is 0,
+      'Only the unspecified vertical extent should inherit padding')
+end
+
 @Test global function FilterPrecisionRoundTrip()
    local svg <close> = document('<feFlood/>', nil, 64, KOTUKU_NS, 'xvg:precision="hdr"')
    local _, filter = check svg.scene.mtFindDef('f')
@@ -8434,6 +8536,139 @@ end
    assert(fx.exposure is 1 and fx.whitePoint is 5, 'Interpolate exposure and white point')
    check svg.acSeek(3, SEEK_START)
    assert(fx.exposure is 0 and fx.whitePoint is 4, 'Restore authored defaults after animation')
+end
+
+-- Separate filters must exchange the rendered pixels, including their coverage and HDR colour.
+
+@Test global function FilterChainEmptyIntermediate()
+   for precision in values(array<str> { 'sdr', 'hdr' }) do
+      local svg <close> = obj.new('svg', { statement=f'<svg width="32" height="32" {KOTUKU_NS}>' .. [[
+         <filter id="paint"><feFlood flood-color="red"/></filter>
+         <filter id="off" filterUnits="userSpaceOnUse" x="40" y="0" width="8" height="8"><feFlood/></filter>
+         <filter id="blue"><feFlood flood-color="blue"/></filter>]] ..
+         f'<filter id="invert" xvg:precision="{precision}">' .. [[
+            <feColorMatrix in="SourceGraphic" values="0 0 0 0 0  0 0 0 0 1  0 0 0 0 0  0 0 0 -1 1"/>
+         </filter>
+         <rect width="32" height="32" filter="url(#paint) url(#off) url(#blue)"/>
+      </svg>]] })
+      local blue <close> = draw(svg, 32)
+      assert(mGfx.ReadRGBPixel(blue, 16, 16).blue is 255, 'An independent flood must run after an empty pass')
+      svg.viewport.child.filter = 'url(#paint) url(#off) url(#invert)'
+      local inverted <close> = draw(svg, 32)
+      local p = mGfx.ReadRGBPixel(inverted, 16, 16)
+      assert(p.green is 255 and p.alpha is 255, f'{precision} must receive transparent input after an empty pass')
+   end
+end
+
+@Test global function FilterChainHDR()
+   local svg <close> = obj.new('svg', { statement=f'<svg width="32" height="32" {KOTUKU_NS}>' .. [[
+      <defs>
+         <filter id="bright" xvg:precision="hdr">
+            <xvg:feGrade in="SourceGraphic" exposure="2"/>
+         </filter>
+         <filter id="tone" xvg:precision="hdr">
+            <xvg:feToneMap in="SourceGraphic" operator="clamp" exposure="-3"/>
+         </filter>
+         <filter id="copy"><feOffset in="SourceGraphic"/></filter>
+      </defs>
+      <rect width="32" height="32" fill="white" filter="url(#copy) url(#bright) url(#tone) url(#copy)"/>
+   </svg>]] })
+   for width in values(array<int> { 32, 8, 32 }) do
+      svg.viewport.child.width = width
+      local bmp <close> = draw(svg, 32)
+      local p = mGfx.ReadRGBPixel(bmp, 4, 16)
+      assert(math.abs(p.red - 188) <= 1 and p.alpha is 255,
+         f'Linear 4 reduced by three stops should encode as sRGB 188, got {p.red},{p.alpha}')
+      local edge = mGfx.ReadRGBPixel(bmp, 16, 16)
+      local expected = width > 16 ? 188 : 0
+      assert(math.abs(edge.red - expected) <= 1, f'Expected red {expected} for width {width}, got {edge.red}')
+   end
+end
+
+@Test global function FilterChainCacheAndScaling()
+   local svg <close> = obj.new('svg', { statement=f'<svg width="32" height="32" {KOTUKU_NS}>' .. [[
+      <defs>
+         <filter id="paint"><feFlood flood-color="red"/></filter>
+         <filter id="copy"><feOffset in="SourceGraphic" xvg:resolutionScale="2"/></filter>
+      </defs>
+      <rect x="12" y="8" width="12" height="12" filter="url(#paint) url(#copy)"/>
+   </svg>]] })
+   local _, paint = check svg.scene.mtFindDef('paint')
+   local flood = obj.find(paint.children('FloodFX')[0])
+   for colour in values(array<str> { 'red', 'red', 'blue' }) do
+      flood.colour = colour
+      local bmp <close> = draw(svg, 32)
+      local p = mGfx.ReadRGBPixel(bmp, 16, 12)
+      assert((colour is 'red' ? p.red : p.blue) is 255, f'Expected current {colour} pixels, got {p.red},{p.blue}')
+      local outside = mGfx.ReadRGBPixel(bmp, 3, 12)
+      assert(outside.red is 0 and outside.blue is 0, 'Scaled input must retain its translated origin')
+   end
+end
+
+@Test global function FilterChainUpdatesLaterBindings()
+   local svg <close> = obj.new('svg', { statement=[[<svg width="32" height="32">
+      <filter id="paint"><feFlood flood-color="red"/></filter>
+      <filter id="copy"><feFlood flood-color="blue"/><feOffset/></filter>
+      <rect width="32" height="32" filter="url(#paint) url(#copy)"/>
+   </svg>]] })
+   local _, paint = check svg.scene.mtFindDef('paint')
+   local _, copy = check svg.scene.mtFindDef('copy')
+   local flood = obj.find(paint.children('FloodFX')[0])
+   local offset = obj.find(copy.children('TransformFX')[0])
+   local initial <close> = draw(svg, 32)
+   assert(mGfx.ReadRGBPixel(initial, 16, 16).blue is 255, 'The offset should initially read its own flood')
+
+   check flood.subscribe('Draw', function() offset.sourceType = VSF_GRAPHIC end)
+   defer flood.unsubscribe('Draw') end
+   local changed <close> = draw(svg, 32)
+   assert(mGfx.ReadRGBPixel(changed, 16, 16).red is 255, 'The offset should read the new binding on this draw')
+end
+
+@Test global function FilterChainRegions()
+   for mode in values(array<str> { 'none', 'svg1', 'svg2' }) do
+      local svg <close> = obj.new('svg', { statement=f'<svg width="32" height="32" {KOTUKU_NS} ' ..
+         f'xvg:compliance="{mode}">' .. [[
+         <defs>
+            <filter id="wide" x="-50%" y="-50%" width="200%" height="200%"><feFlood flood-color="red"/></filter>
+            <filter id="alpha" x="0" y="0" width="100%" height="100%">
+               <feFlood flood-color="white"/>
+               <feComposite in2="SourceAlpha" operator="in"/>
+            </filter>
+         </defs>
+         <rect x="10" y="10" width="12" height="12" filter="url(#wide) url(#alpha)"/>
+      </svg>]] })
+      local bmp <close> = draw(svg, 32)
+      local p = mGfx.ReadRGBPixel(bmp, 8, 16)
+      assert(p.red is (mode is 'none' ? 255 : 0), f'Unexpected {mode} coverage outside the box: {p.red}')
+      assert(mGfx.ReadRGBPixel(bmp, 16, 16).red is 255, f'{mode} lost the interior')
+   end
+end
+
+@Test global function FilterChainDuplicateBlur()
+   local svg <close> = obj.new('svg', { statement=f'<svg width="32" height="32" {KOTUKU_NS}>' .. [[
+      <filter id="blur" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+         <feGaussianBlur stdDeviation="2"/>
+      </filter>
+      <rect x="8" y="8" width="16" height="16" fill="red" filter="url(#blur) url(#blur)"/>
+   </svg>]] })
+   local twice <close> = draw(svg, 32)
+   svg.viewport.child.filter = 'url(#blur)'
+   local once <close> = draw(svg, 32)
+   local halo = mGfx.ReadRGBPixel(twice, 5, 16).alpha
+   assert(halo > mGfx.ReadRGBPixel(once, 5, 16).alpha, 'The second blur must spread the halo farther')
+end
+
+@Test global function FilterChainRepeatedDefinition()
+   for nested in values(array<str> { '', 'filter="url(#shift)"' }) do
+      local svg <close> = obj.new('svg', { statement=f'<svg width="32" height="32" {KOTUKU_NS}>' ..
+         '<filter id="shift" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">' ..
+         '<feOffset dx="3"/></filter><g filter="url(#shift) url(#shift)">' ..
+         f'<rect x="2" y="8" width="2" height="8" fill="red" {nested}/></g></svg>' })
+      local bmp <close> = draw(svg, 32)
+      local x = nested?? ? 11 : 8
+      assert(mGfx.ReadRGBPixel(bmp, x, 10).red is 255, f'Expected repeated offset at {x}')
+      assert(mGfx.ReadRGBPixel(bmp, x - 3, 10).alpha is 0, 'A pass was skipped')
+   end
 end
 
 @Test global function HDRMathRoundTrip()

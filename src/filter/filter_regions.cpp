@@ -396,7 +396,7 @@ static ERR include_required_inputs(filter_render_context &Render, TClipRectangle
    if (not Render.LocalCoordinates) {
       const auto final = Render.Plan.Final;
       const double margin = resampling_reach(final->Scale, 1.0, final->ScaleFilter);
-      required.shrinking(expand_filter_clip(Render.page_bounds(), margin));
+      required.shrinking(expand_filter_clip(Render.output_bounds(), margin));
    }
 
    auto require_output = [](filter_step &Step, const TClipRectangle<double> &Area) {
@@ -616,7 +616,7 @@ static bool can_render_filter_locally(filter_render_context &Render, const TClip
        (not surface_clip_in_range(Region))) return false;
 
    auto visible = Region;
-   visible.shrinking(Render.page_bounds());
+   visible.shrinking(Render.output_bounds());
    if (not visible.valid()) return false;
 
    const auto &plan = Render.Plan;
@@ -690,20 +690,17 @@ static bool can_render_filter_locally(filter_render_context &Render, const TClip
 }
 
 //********************************************************************************************************************
-// Computes the processing rectangle in scene device pixels.  The filter region is extended by the pipeline's
-// sampling reach.  Effects that need the whole filter region use it directly when its processing surface fits.
-// Otherwise the processing rectangle is limited to the visible page plus a bounded margin, the source tiles and the
-// subregions of whole inputs that fit.  Off-centre parameter reads can extend the page margin when space allows.
-// The output area of an off-scene draw stands in for the page.
+// Resolves the filter region in scene device pixels.
 
-ERR set_clip_region(extVectorFilter *Self)
+ERR resolve_device_filter_region(extVectorFilter *Self, TClipRectangle<double> &Region)
 {
    auto &render = *Self->Render;
    const auto viewport = render.ClientViewport;
-   TClipRectangle<double> region;
+   auto region = render.FilterRegion;
+   bool transform = true;
 
    if (render.FilterUnits IS VUNIT::BOUNDING_BOX) {
-      bool transform = render.AspectRatio IS VFA::NONE;
+      transform = render.AspectRatio IS VFA::NONE;
       auto bounds = transform ? render.ClientBounds : render.SceneBounds;
 
       if (not finite_region(bounds)) return ERR::InvalidValue;
@@ -718,21 +715,35 @@ ERR set_clip_region(extVectorFilter *Self)
          bounds = { left, top, left + std::round(bounds.width()), top + std::round(bounds.height()) };
       }
 
-      region = box_filter_region(Self, bounds);
-      if (transform and region.valid()) {
-         if (not transform_filter_region(region, render.ToScene)) return ERR::InvalidValue;
-         region = { std::floor(region.left), std::floor(region.top),
-            std::ceil(region.right), std::ceil(region.bottom) };
+      if ((not transform) or (not render.Padded)) region = box_filter_region(Self, bounds);
+      if (render.Padded and (not transform)) {
+         // Scene bounds already include the client transform.  Map just the offsets, without translation.
+         auto linear = render.ToScene;
+         linear.tx = linear.ty = 0;
+         TClipRectangle<double> offsets { -Self->PadLeft, -Self->PadTop, Self->PadRight, Self->PadBottom };
+         if (not transform_filter_region(offsets, linear)) return ERR::InvalidValue;
+         region.left   += offsets.left;
+         region.top    += offsets.top;
+         region.right  += offsets.right;
+         region.bottom += offsets.bottom;
+
+         // Device bounds and rounded local bounds can differ, particularly on rotated or reflected clients.
+         auto local = render.FilterRegion;
+         if (not transform_filter_region(local, render.ToScene)) return ERR::InvalidValue;
+         region.expanding(local);
       }
    }
-   else {
-      const double x = std::round(filter_length(Self->X, render.ContainerWidth, 0));
-      const double y = std::round(filter_length(Self->Y, render.ContainerHeight, 0));
-      const double width = std::round(filter_length(Self->Width, render.ContainerWidth, render.ContainerWidth));
-      const double height = std::round(filter_length(Self->Height, render.ContainerHeight, render.ContainerHeight));
 
-      if ((width <= 0) or (height <= 0)) return ERR::NothingDone;
-      region = { x, y, x + width, y + height };
+   if (render.Padded or (render.FilterUnits IS VUNIT::BOUNDING_BOX)) {
+      if (transform and region.valid() and (not transform_filter_region(region, render.ToScene))) {
+         return ERR::InvalidValue;
+      }
+      region = { std::floor(region.left), std::floor(region.top),
+         std::ceil(region.right), std::ceil(region.bottom) };
+   }
+   else {
+      region.right = region.left + std::round(region.width());
+      region.bottom = region.top + std::round(region.height());
 
       if ((not finite_region(region)) or (not transform_filter_region(region, render.ToScene))) {
          return ERR::InvalidValue;
@@ -745,8 +756,27 @@ ERR set_clip_region(extVectorFilter *Self)
    if (not finite_region(region)) return ERR::InvalidValue;
    if (not region.valid()) return ERR::NothingDone;
 
+   Region = region;
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Computes the processing rectangle in scene device pixels.  The filter region is extended by the pipeline's
+// sampling reach.  Effects that need the whole filter region use it directly when its processing surface fits.
+// Otherwise the processing rectangle is limited to the visible output plus a bounded margin, the source tiles and the
+// subregions of whole inputs that fit.  Off-centre parameter reads can extend the margin when space allows.
+// The output area of an off-scene draw stands in for the page.
+
+ERR set_clip_region(extVectorFilter *Self)
+{
+   auto &render = *Self->Render;
+   const auto viewport = render.ClientViewport;
+   TClipRectangle<double> region;
+   if (auto error = resolve_device_filter_region(Self, region); error != ERR::Okay) return error;
+
    const auto page = render.page_bounds();
-   if (not page.valid()) return ERR::NothingDone;
+   const auto output = render.output_bounds();
+   if ((not page.valid()) or (not output.valid())) return ERR::NothingDone;
 
    auto &plan = render.Plan;
    if (render.ClientVector and plan.Scaled) {
@@ -789,20 +819,20 @@ ERR set_clip_region(extVectorFilter *Self)
       (cached_frame.BaseToScene.shx IS base_to_scene.shx) and (cached_frame.BaseToScene.sy IS base_to_scene.sy) and
       (cached_frame.BaseToScene.tx IS base_to_scene.tx) and (cached_frame.BaseToScene.ty IS base_to_scene.ty) and
       (cached_frame.Region.as_array() IS region.as_array()) and
-      (cached_frame.Page.as_array() IS page.as_array());
+      (cached_frame.Page.as_array() IS output.as_array());
 
    render.LocalCoordinates = ((not reuse_final) or cached_frame.LocalCoordinates) and
       can_render_filter_locally(render, region);
    const bool whole_region = render.LocalCoordinates or (entire_region and fits_expansion(region));
-   const double max_margin = std::max(page.width(), page.height());
+   const double max_margin = std::max({ page.width(), page.height(), output.width(), output.height() });
    const double margin_x = std::ceil(std::min(reach_x, max_margin));
    const double margin_y = std::ceil(std::min(reach_y, max_margin));
    auto clip = region;
    render.Expanded = whole_region;
 
    if (not whole_region) {
-      clip.shrinking({ std::floor(page.left - margin_x), std::floor(page.top - margin_y),
-         std::ceil(page.right + margin_x), std::ceil(page.bottom + margin_y) });
+      clip.shrinking({ std::floor(output.left - margin_x), std::floor(output.top - margin_y),
+         std::ceil(output.right + margin_x), std::ceil(output.bottom + margin_y) });
       if (not clip.valid()) return ERR::NothingDone;
       if (include_whole_inputs(render, region, margin_x, margin_y, clip, fits_expansion)) render.Expanded = true;
    }
@@ -839,8 +869,8 @@ ERR set_clip_region(extVectorFilter *Self)
    if ((not whole_region) and ((point_reach_x > 0) or (point_reach_y > 0))) {
       const double map_x = margin_x + std::ceil(point_reach_x), map_y = margin_y + std::ceil(point_reach_y);
       auto map_clip = region;
-      map_clip.shrinking({ std::floor(page.left - map_x), std::floor(page.top - map_y),
-         std::ceil(page.right + map_x), std::ceil(page.bottom + map_y) });
+      map_clip.shrinking({ std::floor(output.left - map_x), std::floor(output.top - map_y),
+         std::ceil(output.right + map_x), std::ceil(output.bottom + map_y) });
       map_clip.expanding(clip);
 
       if ((map_clip.as_array() != clip.as_array()) and fits_expansion(map_clip)) {
@@ -853,7 +883,7 @@ ERR set_clip_region(extVectorFilter *Self)
 
    if ((plan.MapMode IS VFM::FINAL) and (not render.Bounded)) {
       render.FinalFrame = { Self->GraphRevision.load(), render.ClientVector != nullptr, render.LocalCoordinates,
-         base_to_scene, region, page, render.LocalCoordinates ? region : clip, true };
+         base_to_scene, region, output, render.LocalCoordinates ? region : clip, true };
    }
 
    render.VectorClip = { int(clip.left), int(clip.top), int(clip.right), int(clip.bottom) };

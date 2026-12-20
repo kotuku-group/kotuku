@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+  <title>Paint Peel</title>
+  <desc>Curls and chips away the painted surface to reveal a streaked layer beneath it.</desc>
+  <xvg:params>
+    <xvg:group label="Paint">
+      <xvg:param name="coverage" type="number" default="0.8" min="0" max="1" step="0.01" clamp="true"
+        label="Coverage" desc="Higher values leave more paint intact."/>
+      <xvg:param name="size" type="number" default="0.12" min="0.01" max="1" step="0.01"
+        label="Size" expr="max((0.01, $size))" desc="Crack cell width relative to the artwork."/>
+      <xvg:param name="depth" type="number" default="1" min="0" max="5" step="0.05"
+        label="Depth" expr="max((0, $depth))" desc="Strength of the relief."/>
+      <xvg:param name="azimuth" type="number" default="225" min="0" max="360" step="1"
+        label="Azimuth" desc="Light direction in degrees clockwise from the right."/>
+      <xvg:param name="seed" type="number" default="1" min="0" max="100" step="1"
+        label="Seed" desc="Arrangement of the flakes."/>
+    </xvg:group>
+
+    <xvg:group label="Exposed layer">
+      <xvg:param name="colour" type="colour" default="#9baa97"
+        label="Colour" desc="Light end of the streaks."/>
+      <xvg:param name="shade" type="colour" default="#45514a"
+        label="Shade" desc="Dark end of the streaks."/>
+      <xvg:param name="background" type="number" default="1" min="0" max="1" step="0.01" clamp="true"
+        label="Opacity" desc="Set to zero to leave holes with shaded edges."/>
+    </xvg:group>
+  </xvg:params>
+  <xvg:let name="zoom" expr="$size div 0.12"/>
+  <xvg:let name="baseSeed" expr="floor(abs($seed) * 7919) mod 2147483647"/>
+  <xvg:let name="limit" expr="0.03 + 0.07 * $coverage"/>
+  <xvg:let name="reach" expr="0.05 * $zoom"/>
+
+  <defs>
+    <filter id="eidStylisePaintPeel" x="-10%" y="-10%" width="120%" height="120%"
+      primitiveUnits="objectBoundingBox" xvg:aspectRatio="none" color-interpolation-filters="linearRGB">
+      <!-- Peaks and ridges share a lattice. A slower noise field lifts whole groups of flakes. -->
+      <xvg:feCellular mode="f1" cellSize="{$size}" seed="{$baseSeed}" numOctaves="3" persistence="0.5"
+        octaveProfile="Linear(start=0.5, end=0.62)" outputMode="height" result="cells"/>
+      <xvg:feMath in="cells" operator="pow" valueB="3" result="peaks"/>
+      <xvg:feMath in="peaks" operator="multiply" valueB="0.0675" result="stars"/>
+      <xvg:feCellular mode="edge" cellSize="{$size}" seed="{$baseSeed}" numOctaves="3" persistence="0.5"
+        octaveProfile="Linear(end=0.04)" outputMode="height" result="edges"/>
+      <xvg:feMath in="none" valueA="1" in2="edges" operator="subtract" result="inverse"/>
+      <xvg:feMath in="inverse" operator="pow" valueB="2" result="profile"/>
+      <xvg:feMath in="profile" operator="multiply" valueB="0.02" result="ridges"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{3 div $zoom}" seed="{$baseSeed + 1}"
+        amplitude="1.1" offset="-0.05" outputMode="height" result="noise"/>
+      <xvg:feMath in="noise" operator="multiply" valueB="0.08" result="ground"/>
+      <xvg:feMath in="stars" in2="ground" operator="add" result="raised"/>
+      <xvg:feMath in="raised" in2="ridges" operator="add" result="lattice"/>
+
+      <!-- Warp both axes before cutting the openings so the lifted edges follow the cracks. -->
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{6 div $zoom}" seed="{$baseSeed + 2}"
+        numOctaves="2" persistence="0.5" normalise="true" outputMode="height" result="wanderX"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{6 div $zoom}" seed="{$baseSeed + 3}"
+        numOctaves="2" persistence="0.5" normalise="true" outputMode="height" result="wanderY"/>
+      <xvg:feTransform in="lattice" edgeMode="clamp" resampleMethod="bilinear" result="cracks">
+        <xvg:param target="xOffset" in="wanderX" min="{-$reach}" max="{$reach}"/>
+        <xvg:param target="yOffset" in="wanderY" min="{-$reach}" max="{$reach}"/>
+      </xvg:feTransform>
+      <xvg:feMath in="cracks" operator="negate" result="recess"/>
+      <xvg:feMath in="recess" operator="smoothstep" valueB="{-$limit - 0.003}" valueC="{-$limit + 0.003}"
+        result="paint"/>
+      <xvg:feMath in="cracks" in2="paint" operator="multiply" result="height"/>
+
+      <!-- Shadow the exposed streaks, apply the paint and light the combined surface. -->
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{10 div $zoom} {1.5 div $zoom}" seed="{$baseSeed + 4}"
+        numOctaves="8" persistence="0.85" normalise="true" amplitude="8" offset="-3.5" result="layer">
+        <stop offset="0" stop-color="{$shade}" stop-opacity="{$background}"/>
+        <stop offset="1" stop-color="{$colour}" stop-opacity="{$background}"/>
+      </xvg:feFractalNoise>
+      <feGaussianBlur in="paint" stdDeviation="{0.012 * $zoom}" xvg:outputMode="height" result="shadow"/>
+      <feFlood flood-color="black" result="black"/>
+      <feComposite in="black" in2="layer" operator="over" xvg:amountMask="shadow" result="under"/>
+      <feComposite in="SourceGraphic" in2="under" operator="over" xvg:amountMask="paint" result="albedo"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="{6 * $depth}" kernelUnitLength="{1 div 24}"
+        diffuseConstant="1" specularConstant="0" ambient="rgb(50% 50% 50%)" result="lit">
+        <feDistantLight azimuth="{$azimuth}" elevation="40"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in"/>
+    </filter>
+  </defs>
+</svg>

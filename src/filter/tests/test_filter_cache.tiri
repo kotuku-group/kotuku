@@ -105,6 +105,26 @@ function heightFilter(Scene:obj, Settings:table):<obj, array<obj>>
    return filter, array<obj> { map, noise, maths, ramp }
 end
 
+@Test function PaddingInvalidatesCachedOutput()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 12, 12)
+   local flood = filter.new('FloodFX', { colour='red' })
+   local expect = watch(array<obj> { flood })
+   local cold <close> = render(filter)
+   expect(array<int> { 1 }, 'Cold flood')
+   local warm <close> = render(filter)
+   expect(array<int> { 0 }, 'Cached flood')
+   assert(pixel(warm, 14, 6) is 0, 'The original region ends at x=12')
+
+   filter.padRight = 3
+   local padded <close> = render(filter)
+   expect(array<int> { 1 }, 'Padding changed')
+   assert(pixel(padded, 14, 6) is 0xff0000ff and pixel(padded, 15, 6) is 0, 'Only three columns should be added')
+   filter.padRight = 3
+   local repeated <close> = render(filter)
+   expect(array<int> { 0 }, 'Unchanged padding')
+end
+
 @Test function ScaledSceneOutputsCacheNativeResults()
    local scene <close> = makeScene()
    local page = makeViewport(scene)

@@ -74,6 +74,36 @@ end
 
 ----------------------------------------------------------------------------------------------------------------------
 
+@Test function CompactFilterPaddingRoundTrip()
+   local scene <close> = obj.new('VectorScene', { pageWidth=32, pageHeight=32, compliance=VSC_NONE })
+   local page = scene.new('VectorViewport', { width=32, height=32 })
+   local filter = scene.new('VectorFilter', {})
+   filter.new('FloodFX', { colour='red' })
+   check scene.mtAddDef('padded', filter)
+   page.new('VectorRectangle', { width=16, height=16, filter='url(#padded)' })
+
+   local function verify(Top:num, Right:num, Bottom:num, Left:num, Expected:str)
+      filter.{ padTop=Top, padRight=Right, padBottom=Bottom, padLeft=Left }
+      local saved = saveScene(scene, 'temp:svg_defs_padding.svg')
+      if Expected then
+         assertContains(saved, 'xmlns:xvg="http://www.kotuku.dev/xmlns/svg"', 'Padding needs the XVG namespace')
+         assertContains(saved, f'xvg:pad="{Expected}"', f'Expected compact padding {Expected}')
+      else
+         assert(not saved.find('xvg:pad='), 'Zero padding should be omitted')
+      end
+      local svg <close> = obj.new('svg', { statement=saved })
+      local _, loaded = check svg.scene.mtFindDef('padded')
+      assert(loaded.padTop is Top and loaded.padRight is Right and loaded.padBottom is Bottom and
+         loaded.padLeft is Left, f'Padding changed after reloading {Expected}')
+   end
+
+   verify(1.25, 1.25, 1.25, 1.25, '1.25')
+   verify(1, 2, 1, 2, '1 2')
+   verify(1, 2, 3, 2, '1 2 3')
+   verify(1, 2, 3, 4, '1 2 3 4')
+   verify(0, 0, 0, 0)
+end
+
 @Test function GradientInterpolationSurvivesInheritanceAndExport()
    local scene = obj.new('VectorScene', { pageWidth=100, pageHeight=100 })
    scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%' })

@@ -1,0 +1,10 @@
+{
+  "input": "source",
+  "presets": [
+    { "title": "Default",       "params": {} },
+    { "title": "Vivid",         "params": { "contrast": "0.2", "saturation": "0.45" } },
+    { "title": "Monochrome",    "params": { "contrast": "0.15", "saturation": "-1" } },
+    { "title": "High Contrast", "params": { "exposure": "0.15", "contrast": "0.45", "gamma": "0.9" } },
+    { "title": "Warm Shift",    "params": { "hue": "-18", "saturation": "0.25", "exposure": "0.1" } }
+  ]
+}

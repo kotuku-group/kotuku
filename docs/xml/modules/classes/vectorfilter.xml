@@ -352,6 +352,50 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
     </field>
 
     <field>
+      <name>PadBottom</name>
+      <comment>Extends the bottom edge of the filter region in local user units.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
+      <description>
+<p>The default is zero.  The value must be finite.  See <fl>PadTop</fl> for how <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> affects padding.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>PadLeft</name>
+      <comment>Extends the left edge of the filter region in local user units.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
+      <description>
+<p>The default is zero.  The value must be finite.  See <fl>PadTop</fl> for how <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> affects padding.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>PadRight</name>
+      <comment>Extends the right edge of the filter region in local user units.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
+      <description>
+<p>The default is zero.  The value must be finite.  See <fl>PadTop</fl> for how <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> affects padding.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>PadTop</name>
+      <comment>Extends the top edge of the filter region in local user units.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
+      <description>
+<p>Padding defaults to zero.  With <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> set to <code>NONE</code>, the filter applies <fl>PadTop</fl>, <fl>PadRight</fl>, <fl>PadBottom</fl> and <fl>PadLeft</fl> after resolving <fl>X</fl>, <fl>Y</fl>, <fl>Width</fl> and <fl>Height</fl>.  The padding transforms with the client and leaves its bounding box unchanged.  Each value must be finite.</p>
+      </description>
+    </field>
+
+    <field>
       <name>Precision</name>
       <comment>Selects the colour precision of effects that support floating-point images.</comment>
       <access read="G" write="S">Get/Set</access>
@@ -398,7 +442,7 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
       <access read="R" write="S">Read/Set</access>
       <type lookup="VUNIT">VUNIT</type>
       <description>
-<p>The default coordinate system is <code>BOUNDING_BOX</code>, which positions the filter within the client vector. The alternative is <code>USERSPACE</code>, which positions the filter relative to the client vector's nearest viewport.</p>
+<p>The default coordinate system is <code>BOUNDING_BOX</code>, which positions the filter within the client vector. The alternative is <code>USERSPACE</code>, which positions the filter relative to the client vector's nearest viewport.  When the client is itself a <class name="VectorViewport">VectorViewport</class> and either its scene or the filter's scene has a <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> of <code>NONE</code>, scaled <code>USERSPACE</code> coordinates resolve against that viewport's own dimensions rather than its parent's; negative offsets and sizes above 100% can still extend past the viewport into its parent.  Under strict SVG compliance (<code>SVG1</code> or <code>SVG2</code>), scaled coordinates remain relative to the parent viewport.</p>
 <types lookup="VUNIT"/>
       </description>
     </field>

@@ -559,7 +559,10 @@ static void render_frame(extSVG *SVG, double Time)
       }
    }
 
-   if (SVG->Scene and SVG->Scene->SurfaceID and SVG->Scene->Viewport) SVG->Scene->Viewport->draw();
+   if (SVG->IsEffect) {
+      if (auto target = (objVector *)SVG->Target; target and target->Scene->SurfaceID) acDraw(target);
+   }
+   else if (SVG->Scene and SVG->Scene->SurfaceID and SVG->Scene->Viewport) SVG->Scene->Viewport->draw();
 
    // Inline input from a frame callback can update the sample immediately. Suppress recursive notification.
    if (SVG->InFrameCallback) return;

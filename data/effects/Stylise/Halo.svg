@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+  <title>Halo</title>
+  <desc>Fades outwards from the silhouette, following sharp corners and fine strokes.</desc>
+  <xvg:params>
+    <xvg:param name="colour" type="colour" default="#ffffff"
+      label="Colour" desc="Colour of the light."/>
+    <xvg:param name="radius" type="number" default="0.06" min="0" max="0.5" step="0.001"
+      label="Radius" expr="abs($radius)" desc="Reach as a fraction of the artwork's size."/>
+    <xvg:param name="opacity" type="number" default="0.9" min="0" max="1" step="0.01" clamp="true"
+      label="Opacity" desc="Opacity at the edge."/>
+  </xvg:params>
+  <xvg:let name="margin" expr="max((10, 100 * $radius))"/>
+
+  <defs>
+    <filter id="eidStyliseHalo" x="{-$margin}%" y="{-$margin}%"
+      width="{100 + 2 * $margin}%" height="{100 + 2 * $margin}%"
+      primitiveUnits="objectBoundingBox" xvg:aspectRatio="none" color-interpolation-filters="linearRGB">
+      <xvg:feContour in="SourceAlpha" mode="outside" range="{max((0.000001, $radius))}" units="normalised"
+        result="distance"/>
+      <xvg:feGradientMap in="distance" easing="inOut" result="halo">
+        <stop offset="0" stop-color="{$colour}" stop-opacity="{$opacity}"/>
+        <stop offset="1" stop-color="{$colour}" stop-opacity="0"/>
+      </xvg:feGradientMap>
+      <feComposite in="SourceGraphic" in2="halo" operator="over"/>
+    </filter>
+  </defs>
+</svg>

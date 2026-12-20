@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+  <title>Border</title>
+  <desc>Draws a single anti-aliased border around the whole silhouette.</desc>
+  <xvg:params>
+    <xvg:param name="colour" type="colour" default="#000000"
+      label="Colour" desc="Colour of the border."/>
+    <xvg:param name="width" type="number" default="0.02" min="0" max="0.5" step="0.001"
+      label="Width" expr="abs($width)" desc="Thickness relative to the artwork."/>
+  </xvg:params>
+  <xvg:let name="radius" expr="max((0.000001, $width))"/>
+  <xvg:let name="margin" expr="max((10, 150 * $width))"/>
+
+  <defs>
+    <filter id="eidStyliseBorder" x="{-$margin}%" y="{-$margin}%"
+      width="{100 + 2 * $margin}%" height="{100 + 2 * $margin}%"
+      primitiveUnits="objectBoundingBox" xvg:aspectRatio="none" color-interpolation-filters="linearRGB">
+      <!-- Subtract two clamped distances to measure the overshoot. Fade over at most one device pixel. -->
+      <xvg:feContour in="SourceAlpha" mode="outside" range="{$radius}" result="near"/>
+      <xvg:feContour in="SourceAlpha" mode="outside" range="{$radius + 0.25}" result="far"/>
+      <xvg:feMath in="far" in2="near" operator="subtract" result="beyond"/>
+      <xvg:feMath in="near" operator="multiply" valueB="{0.25 div $radius}" result="marginPixels"/>
+      <xvg:feMath in="marginPixels" operator="min" valueB="1" result="fadeWidth"/>
+      <xvg:feMath in="beyond" in2="fadeWidth" operator="divide" domainPolicy="zero" result="fade"/>
+      <xvg:feGradientMap in="fade" result="border">
+        <stop offset="0" stop-color="{$colour}"/>
+        <stop offset="1" stop-color="{$colour}" stop-opacity="0"/>
+      </xvg:feGradientMap>
+      <feComposite in="SourceGraphic" in2="border" operator="over"/>
+    </filter>
+  </defs>
+</svg>

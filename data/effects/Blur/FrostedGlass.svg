@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+  <title>Frosted Glass</title>
+  <desc>Blurs and subtly grades the painted backdrop behind the viewport beneath a translucent tint, masked to the backdrop's alpha channel.</desc>
+  <xvg:params>
+    <xvg:param name="radius" type="number" default="8" min="0" max="40" step="0.5" clamp="true"
+               label="Blur Radius" desc="Gaussian blur radius applied to the backdrop."/>
+    <xvg:param name="tint" type="colour" default="#ffffff" alpha="false"
+               label="Tint Colour" desc="Overlay tint colour blended across the frosted surface."/>
+    <xvg:param name="tintOpacity" type="number" default="0.22" min="0" max="1" step="0.02" clamp="true"
+               label="Tint Opacity" desc="Opacity of the overlay tint."/>
+    <xvg:param name="saturation" type="number" default="0.15" min="-1" max="1" step="0.05" clamp="true"
+               label="Saturation" desc="Saturation adjustment applied to the blurred backdrop."/>
+  </xvg:params>
+  <defs>
+    <filter id="eidBlurFrostedGlass" filterUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%"
+            color-interpolation-filters="sRGB">
+      <feGaussianBlur in="BackgroundImage" stdDeviation="{$radius}" xvg:edgeMode="mirror" result="blurred"/>
+      <xvg:feGrade in="blurred" saturation="{$saturation}" result="graded"/>
+      <feFlood flood-color="{$tint}" flood-opacity="{$tintOpacity}" result="frost"/>
+      <feComposite in="frost" in2="graded" operator="atop" result="frosted"/>
+      <feComposite in="frosted" in2="BackgroundAlpha" operator="in"/>
+    </filter>
+  </defs>
+</svg>

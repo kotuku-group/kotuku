@@ -1,0 +1,9 @@
+{
+  "input": "source",
+  "presets": [
+    { "title": "Default", "params": {} },
+    { "title": "Glossy",  "params": { "blur": "0.0328", "scale": "1.5", "elevation": "45", "ambient": "0.45", "diffuse": "0.75", "specular": "0.9", "exponent": "32", "metalness": "0" } },
+    { "title": "Crisp",   "params": { "blur": "0.006", "scale": "0.5", "azimuth": "270", "elevation": "65", "ambient": "0.56", "specular": "1.7", "exponent": "42", "metalness": "0.79" } },
+    { "title": "Matte",   "params": { "scale": "1.5", "elevation": "50", "ambient": "0.35", "diffuse": "0.85", "specular": "0", "metalness": "0" } }
+  ]
+}

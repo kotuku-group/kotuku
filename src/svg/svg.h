@@ -238,6 +238,7 @@ class extSVG : public svg_render_source {
    };
    std::map<OBJECTID, SurfaceFilter> SurfaceFilters;
    bool HasFeedback = false; // A second render may read the first render's retained frame.
+   bool IsEffect = false; // The document is an effect on Target.  Scene is private and Target can be freed before it.
    SVGM AvailableMaps = SVGM::NIL;
    SVGM OutputMode = SVGM::FINAL;
    std::map<OBJECTID, SVGStringLookupMap<OBJECTID>> EffectInputs;

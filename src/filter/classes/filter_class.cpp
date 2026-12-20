@@ -1351,6 +1351,106 @@ static ERR VECTORFILTER_SET_OutputMode(extVectorFilter *Self, VFM Value)
    return ERR::Okay;
 }
 
+//********************************************************************************************************************
+
+static ERR set_filter_padding(extVectorFilter *Self, double &Edge, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   if (Value < 0) return ERR::OutOfRange;
+   if (Edge != Value) {
+      Edge = Value;
+      Self->GraphRevision++;
+      filter_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+PadBottom: Extends the bottom edge of the filter region in local user units.
+Range: [0,)
+
+The default is zero.  The value must be finite.  See #PadTop for how @VectorScene.Compliance affects padding.
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_GET_PadBottom(extVectorFilter *Self, double &Value)
+{
+   Value = Self->PadBottom;
+   return ERR::Okay;
+}
+
+static ERR VECTORFILTER_SET_PadBottom(extVectorFilter *Self, double Value)
+{
+   return set_filter_padding(Self, Self->PadBottom, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+PadLeft: Extends the left edge of the filter region in local user units.
+Range: [0,)
+
+The default is zero.  The value must be finite.  See #PadTop for how @VectorScene.Compliance affects padding.
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_GET_PadLeft(extVectorFilter *Self, double &Value)
+{
+   Value = Self->PadLeft;
+   return ERR::Okay;
+}
+
+static ERR VECTORFILTER_SET_PadLeft(extVectorFilter *Self, double Value)
+{
+   return set_filter_padding(Self, Self->PadLeft, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+PadRight: Extends the right edge of the filter region in local user units.
+Range: [0,)
+
+The default is zero.  The value must be finite.  See #PadTop for how @VectorScene.Compliance affects padding.
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_GET_PadRight(extVectorFilter *Self, double &Value)
+{
+   Value = Self->PadRight;
+   return ERR::Okay;
+}
+
+static ERR VECTORFILTER_SET_PadRight(extVectorFilter *Self, double Value)
+{
+   return set_filter_padding(Self, Self->PadRight, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+PadTop: Extends the top edge of the filter region in local user units.
+Range: [0,)
+
+Padding defaults to zero.  With @VectorScene.Compliance set to `NONE`, the filter applies #PadTop, #PadRight,
+#PadBottom and #PadLeft after resolving #X, #Y, #Width and #Height.  The padding transforms with the client and
+leaves its bounding box unchanged.  Each value must be finite.
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_GET_PadTop(extVectorFilter *Self, double &Value)
+{
+   Value = Self->PadTop;
+   return ERR::Okay;
+}
+
+static ERR VECTORFILTER_SET_PadTop(extVectorFilter *Self, double Value)
+{
+   return set_filter_padding(Self, Self->PadTop, Value);
+}
+
 /*********************************************************************************************************************
 
 -FIELD-
@@ -1410,7 +1510,11 @@ Filter surfaces are sized in scene device pixels.  This field and #ResX have no 
 Units: Defines the coordinate system for #X, #Y, #Width and #Height.
 
 The default coordinate system is `BOUNDING_BOX`, which positions the filter within the client vector.
-The alternative is `USERSPACE`, which positions the filter relative to the client vector's nearest viewport.
+The alternative is `USERSPACE`, which positions the filter relative to the client vector's nearest viewport.  When
+the client is itself a @VectorViewport and either its scene or the filter's scene has a @VectorScene.Compliance of
+`NONE`, scaled `USERSPACE` coordinates resolve against that viewport's own dimensions rather than its parent's;
+negative offsets and sizes above 100% can still extend past the viewport into its parent.  Under strict SVG
+compliance (`SVG1` or `SVG2`), scaled coordinates remain relative to the parent viewport.
 
 *********************************************************************************************************************/
 
@@ -1764,6 +1868,10 @@ static const FieldArray clFilterFields[] = {
    { "NormalEdge",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, VECTORFILTER_GET_NormalEdge, VECTORFILTER_SET_NormalEdge, &clVectorFilterFEM },
    { "NormalScale",    FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, VECTORFILTER_GET_NormalScale, VECTORFILTER_SET_NormalScale },
    { "OutputMode",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, VECTORFILTER_GET_OutputMode, VECTORFILTER_SET_OutputMode, &clVectorFilterVFM },
+   { "PadBottom",      FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, VECTORFILTER_GET_PadBottom, VECTORFILTER_SET_PadBottom },
+   { "PadLeft",        FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, VECTORFILTER_GET_PadLeft, VECTORFILTER_SET_PadLeft },
+   { "PadRight",       FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, VECTORFILTER_GET_PadRight, VECTORFILTER_SET_PadRight },
+   { "PadTop",         FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, VECTORFILTER_GET_PadTop, VECTORFILTER_SET_PadTop },
    { "Precision",      FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, VECTORFILTER_GET_Precision,
                        VECTORFILTER_SET_Precision, &clVectorFilterVFP },
    { "ShareImages",    FDF_VIRTUAL|FDF_SYSTEM|FDF_INT|FDF_W|FDF_PURE, nullptr, VECTORFILTER_SET_ShareImages },

@@ -1,3 +1,4 @@
+#include "../link/filter_list.h"
 // Exporting a vector scene graph to SVG is handled here.
 //
 // Note on round-tripping: we don't save unnecessary metadata from the source, so a true round-trip isn't possible.
@@ -97,6 +98,14 @@ static void set_vector_visibility(XTag *Tag, objVector *Vector)
 
 //*********************************************************************************************************************
 
+static void set_vector_filter(XTag *Tag, objVector *Vector)
+{
+   std::string_view filter;
+   if ((!Vector->getFilter(filter)) and (not filter.empty())) xml::NewAttrib(Tag, "filter", filter);
+}
+
+//*********************************************************************************************************************
+
 static ERR save_svg_scan_def(extSVG *Self, objXML *XML, objVector *Vector, int Parent, std::string_view DefID)
 {
    XTag *parent_tag;
@@ -138,6 +147,26 @@ static std::string_view scene_reference_id(objVectorScene *Scene, OBJECTPTR Refe
       if (alias.empty() or (name < alias)) alias = name;
    }
    return alias.empty() ? PreferredID : alias;
+}
+
+//*********************************************************************************************************************
+// Returns the nearest scene that owns an object.
+
+static objVectorScene * owning_scene(OBJECTPTR Object)
+{
+   auto owner = Object->Owner;
+   while (owner and (owner->classID() != CLASSID::VECTORSCENE)) owner = owner->Owner;
+   return (objVectorScene *)owner;
+}
+
+//*********************************************************************************************************************
+// Returns true if a definition belongs to a private scene within Scene, as effects do.  Such a definition depends on
+// others that can't be found in Scene, so they have to be exported together.
+
+static bool is_private_def(objVectorScene *Scene, OBJECTPTR Def)
+{
+   auto owner = owning_scene(Def);
+   return owner and (owner != Scene) and owner->hasOwner(Scene->UID);
 }
 
 //*********************************************************************************************************************
@@ -628,6 +657,9 @@ static ERR save_svg_defs(extSVG *Self, objXML *XML, objVectorScene *Scene, int P
       ERR error = ERR::Okay;
       int def_index = 0;
       for (auto & [ key, def ] : *defs) {
+         // Effects assigned by SVG.Target are exported by embed_collection_assets()
+         if ((def->classID() IS CLASSID::VECTORFILTER) and is_private_def(Scene, def)) continue;
+
          if (!def_index) {
             if ((error = XML->insertXML(Parent, Index ? XMI::CHILD : XMI::CHILD_END, "<defs/>", &def_index)) != ERR::Okay) return error;
             if (Index) *Index = def_index;
@@ -792,6 +824,18 @@ static ERR save_svg_defs(extSVG *Self, objXML *XML, objVectorScene *Scene, int P
                }
                if (filter->Opacity != 1.0) xml::NewAttrib(tag, "xvg:opacity", filter->Opacity);
                if (filter->AspectRatio IS VFA::NONE) xml::NewAttrib(tag, "xvg:aspectRatio", "none");
+
+               double top, right, bottom, left;
+               if (auto err = filter->getPadTop(top); err != ERR::Okay) return err;
+               if (auto err = filter->getPadRight(right); err != ERR::Okay) return err;
+               if (auto err = filter->getPadBottom(bottom); err != ERR::Okay) return err;
+               if (auto err = filter->getPadLeft(left); err != ERR::Okay) return err;
+
+               if (left != right) xml::NewAttrib(tag, "xvg:pad", std::format("{} {} {} {}", top, right, bottom, left));
+               else if (top != bottom) xml::NewAttrib(tag, "xvg:pad", std::format("{} {} {}", top, right, bottom));
+               else if (top != right) xml::NewAttrib(tag, "xvg:pad", std::format("{} {}", top, right));
+               else if (top > 0) xml::NewAttrib(tag, "xvg:pad", std::format("{}", top));
+
                if (filter->ResX or filter->ResY) {
                   xml::NewAttrib(tag, "filterRes", std::to_string(filter->ResX) + ' ' + std::to_string(filter->ResY));
                }
@@ -874,7 +918,7 @@ static void collect_export_attributes(const XTag &Tag, std::vector<collection_ex
    }
 }
 
-static ERR embed_collection_paints(extSVG *Self, objXML *XML, int Root)
+static ERR embed_collection_assets(extSVG *Self, objXML *XML, int Root)
 {
    XTag *root;
    if (auto error = XML->getTag(Root, &root); error != ERR::Okay) return error;
@@ -882,6 +926,49 @@ static ERR embed_collection_paints(extSVG *Self, objXML *XML, int Root)
    std::vector<collection_export_scope> scopes { { Self->Scene, Root, {} } };
    std::unordered_map<std::string, std::string> used_ids;
    collect_export_ids(*root, used_ids);
+
+   // Copies the definitions that accompany Asset into the document, if that has not been done already.  Returns the ID
+   // under which Asset was exported.
+
+   auto import_asset = [&](OBJECTPTR Asset, std::string &ExportID) -> ERR {
+      auto source = owning_scene(Asset);
+      if (not source) return ERR::UnsupportedOwner;
+
+      size_t scope = 0;
+      for (; scope < scopes.size(); scope++) {
+         if (scopes[scope].Scene IS source) break;
+      }
+
+      if (scope IS scopes.size()) {
+         int index = 0;
+         if (auto error = save_svg_defs(Self, XML, source, Root, &index); error != ERR::Okay) return error;
+         if (not index) return ERR::NoData;
+
+         XTag *defs_tag;
+         if (auto error = XML->getTag(index, &defs_tag); error != ERR::Okay) return error;
+         collection_export_scope imported { source, index, {} };
+         collect_export_ids(*defs_tag, imported.IDs);
+         for (auto &[original, exported] : imported.IDs) {
+            unsigned suffix = 0;
+            while (used_ids.contains(exported)) {
+               exported = original + "_collection_" + std::to_string(++suffix);
+            }
+            used_ids.emplace(exported, exported);
+         }
+         scopes.push_back(std::move(imported));
+      }
+
+      ankerl::unordered_dense::map<std::string, OBJECTPTR> *defs;
+      if (auto error = source->get(kt::strhash("defs"), defs); error != ERR::Okay) return error;
+      for (auto &[id, def] : *defs) {
+         if (def != Asset) continue;
+         auto found = scopes[scope].IDs.find(id);
+         if (found IS scopes[scope].IDs.end()) break;
+         ExportID = found->second;
+         return ERR::Okay;
+      }
+      return ERR::NotFound;
+   };
 
    for (size_t i=0; i < scopes.size(); i++) {
       // Appending definitions can relocate XML tags and the scope array.  Retain IDs and copied attribute values
@@ -898,7 +985,30 @@ static ERR embed_collection_paints(extSVG *Self, objXML *XML, int Root)
          auto &value = attribute.Value;
          if (auto error = XML->getTag(attribute.TagID, &tag); error != ERR::Okay) return error;
          const auto name = tag->Attribs[attribute.Index].Name;
-         if (name IS "id") {
+
+         if (name IS "filter") {
+            std::string list;
+            ERR error = ERR::Okay;
+            const bool valid = visit_filter_list(value, [&](std::string_view, std::string_view ID) {
+               OBJECTPTR filter;
+               error = scene->findDef(ID, &filter);
+               if (error != ERR::Okay) return false;
+
+               std::string id(ID);
+               if (is_private_def(scene, filter)) {
+                  error = import_asset(filter, id);
+                  if (error != ERR::Okay) return false;
+               }
+               else if (auto found = ids.find(id); found != ids.end()) id = found->second;
+
+               if (not list.empty()) list += ' ';
+               list += "url(#" + id + ")";
+               return true;
+            });
+            if (not valid) return error IS ERR::Okay ? ERR::InvalidValue : error;
+            value = std::move(list);
+         }
+         else if (name IS "id") {
             if (auto id = ids.find(value); id != ids.end()) value = id->second;
          }
          else if (attribute.FragmentReference) {
@@ -917,43 +1027,7 @@ static ERR embed_collection_paints(extSVG *Self, objXML *XML, int Root)
                   if (auto error = vec::ReadPainter(scene, iri, &painter, nullptr); error != ERR::Okay) return error;
                   OBJECTPTR paint = painter.Gradient ? (OBJECTPTR)painter.Gradient : (OBJECTPTR)painter.Pattern;
                   if (not paint) return ERR::InvalidObject;
-                  auto owner = paint->Owner;
-                  while (owner and (owner->classID() != CLASSID::VECTORSCENE)) owner = owner->Owner;
-                  if (not owner) return ERR::UnsupportedOwner;
-                  auto source = (objVectorScene *)owner;
-
-                  size_t scope = 0;
-                  for (; scope < scopes.size(); scope++) {
-                     if (scopes[scope].Scene IS source) break;
-                  }
-                  if (scope IS scopes.size()) {
-                     int index = 0;
-                     if (auto error = save_svg_defs(Self, XML, source, Root, &index); error != ERR::Okay) return error;
-                     if (not index) return ERR::NoData;
-                     if (auto error = XML->getTag(index, &tag); error != ERR::Okay) return error;
-                     collection_export_scope imported { source, index, {} };
-                     collect_export_ids(*tag, imported.IDs);
-                     for (auto &[original, exported] : imported.IDs) {
-                        unsigned suffix = 0;
-                        while (used_ids.contains(exported)) {
-                           exported = original + "_collection_" + std::to_string(++suffix);
-                        }
-                        used_ids.emplace(exported, exported);
-                     }
-                     scopes.push_back(std::move(imported));
-                  }
-
-                  ankerl::unordered_dense::map<std::string, OBJECTPTR> *defs;
-                  if (auto error = source->get(kt::strhash("defs"), defs); error != ERR::Okay) return error;
-                  for (auto &[id, def] : *defs) {
-                     if (def IS paint) {
-                        if (auto found = scopes[scope].IDs.find(id); found != scopes[scope].IDs.end()) {
-                           replacement = found->second;
-                        }
-                        break;
-                     }
-                  }
-                  if (replacement.empty()) return ERR::NotFound;
+                  if (auto error = import_asset(paint, replacement); error != ERR::Okay) return error;
                }
                else if (auto id = ids.find(lookup); id != ids.end()) replacement = id->second;
 
@@ -991,7 +1065,7 @@ static bool uses_kotuku_markup(const XTag &Tag)
 
 static ERR save_svg_document(extSVG *Self, objXML *XML, int Root, OBJECTPTR Dest)
 {
-   if (auto error = embed_collection_paints(Self, XML, Root); error != ERR::Okay) return error;
+   if (auto error = embed_collection_assets(Self, XML, Root); error != ERR::Okay) return error;
 
    XTag *root;
    if (auto error = XML->getTag(Root, &root); error != ERR::Okay) return error;
@@ -1168,7 +1242,7 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
 
    if ((!error) and (!(error = Vector->getSID(sv))) and not sv.empty()) xml::NewAttrib(tag, "id", sv);
 
-   if ((!error) and (!(error = Vector->getFilter(sv))) and not sv.empty()) xml::NewAttrib(tag, "filter", sv);
+   if (!error) set_vector_filter(tag, Vector);
 
    OBJECTPTR mask;
    if ((!error) and (!Vector->getMask(mask)) and mask and (mask->classID() IS CLASSID::VECTORCLIP)) {
@@ -1740,6 +1814,7 @@ static ERR save_svg_scan_viewport(extSVG *Self, objXML *XML, objVector *Vector, 
    if (!error) {
       set_vector_colour_space(tag, Vector);
       set_vector_visibility(tag, Vector);
+      set_vector_filter(tag, Vector);
    }
 
    if (!error) ChildIndex = tag->ID;

@@ -1,0 +1,8 @@
+{
+  "input": "source",
+  "presets": [
+    { "title": "Default", "params": {} },
+    { "title": "Sticker", "params": { "colour": "#ffffff", "width": "0.06" } },
+    { "title": "Ink", "params": { "colour": "#182145", "width": "0.035" } }
+  ]
+}

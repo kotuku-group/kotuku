@@ -810,6 +810,24 @@ the search is successful.
 
 Definitions are created with the #AddDef() method.
 
+The name can be in the format `ID`, `#ID` or `url(#ID)`.
+
+To obtain a filter from the installed effect collection, use the format `effect:Name`, where `Name` is the basename of
+an SVG file in the `effects:` volume, without its category folder or `.svg` extension.  For example, `effect:SoftGlow`
+selects `effects:Stylise/SoftGlow.svg`.  Names are case-insensitive and can include a category, e.g.
+`effect:Stylise/SoftGlow`.  The category is required if several effects share a name.  The returned object is a
+@VectorFilter that can be rendered independently with @VectorFilter.RenderTo().  The collection asset must identify
+one public filter.  To apply a document's entire root filter list to a vector, use @SVG.Target.
+
+Parameters are passed to an effect by appending a query, e.g. `effect:SoftGlow?radius=12&tint=#88aaff`.  The encoding
+rules are the same as those for patterns in ~Vector.ReadPainter().  A key that names no parameter is ignored and a
+warning is logged.
+
+An effect is loaded into a private scene on first use, and is reused by later references that have the same parameters.
+Every distinct set of parameters is loaded as a separate filter that is retained until the scene is destroyed, so
+parameter values should not be animated.  The `effect:` namespace is reserved, so scene definitions cannot shadow the
+effects in the collection.
+
 -INPUT-
 strview Name: The name of the definition.
 &obj Def: A pointer to the definition object is returned here if discovered.
@@ -818,9 +836,12 @@ strview Name: The name of the definition.
 Okay
 NullArgs
 Search: A definition with the given Name was not found.
+NotFound: The effect is not in the collection, or does not define a filter.
+ResourceExists: The effect name is ambiguous, or the effect does not identify which of its filters is public.
+Recursion: The effect refers to itself.
 
 -TAGS-
-pure-query, object-owns-result
+object-owns-result
 -END-
 
 *********************************************************************************************************************/
@@ -835,21 +856,15 @@ static ERR VECTORSCENE_FindDef(extVectorScene *Self, struct sc::FindDef *Args)
 
    std::string_view name = Args->Name;
 
-   if ((!name.empty()) and (name.front() IS '#')) name.remove_prefix(1);
+   if (name.starts_with('#')) name.remove_prefix(1);
    else if (name.starts_with("url(#")) {
-      auto end = name.find(')', 5);
-      if (end IS std::string_view::npos) end = name.size();
-      std::string lookup(name.substr(5, end - 5));
-
-      if (auto def = Self->Defs.find(lookup); def != Self->Defs.end()) {
-         Args->Def = def->second;
-         return ERR::Okay;
-      }
-      else return ERR::Search;
+      name.remove_prefix(5);
+      name = name.substr(0, name.find(')'));
    }
 
-   std::string lookup(name);
-   if (auto def = Self->Defs.find(lookup); def != Self->Defs.end()) {
+   if (kt::startswith("effect:", name)) return resolve_database_effect(Self, name.substr(7), Args->Def);
+
+   if (auto def = Self->Defs.find(std::string(name)); def != Self->Defs.end()) {
       Args->Def = def->second;
       return ERR::Okay;
    }
@@ -1064,6 +1079,7 @@ Reset: Clears all registered definitions and resets field values.  Child vectors
 static ERR VECTORSCENE_Reset(extVectorScene *Self)
 {
    if (Self->Buffer)  { delete Self->Buffer; Self->Buffer = nullptr; }
+   Self->ChainBuffers.clear();
    clear_defs(Self);
    Self->Gamma = 1.0;
    return ERR::Okay;

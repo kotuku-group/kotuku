@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+  <title>Soft Glow</title>
+  <desc>Adds a coloured or self-lit halo around artwork that extends smoothly beyond its bounds.</desc>
+  <xvg:params>
+    <xvg:param name="radius" type="number" default="6" min="0" max="40" step="0.5" clamp="true"
+               label="Radius" desc="Gaussian blur radius of the glow halo."/>
+    <xvg:param name="strength" type="number" default="0.85" min="0" max="2" step="0.05" clamp="true"
+               label="Strength" desc="Opacity multiplier applied to the glow halo."/>
+    <xvg:param name="tint" type="colour" default="#ffffff" alpha="false"
+               label="Tint" desc="Optional colour mixed into the glow halo."/>
+    <xvg:param name="tintAmount" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+               label="Tint Amount" desc="Blend from artwork colour (0) to Tint colour (1)."/>
+  </xvg:params>
+  <defs>
+    <filter id="eidStyliseSoftGlow" filterUnits="objectBoundingBox" x="0" y="0" width="100%" height="100%"
+            xvg:pad="{ceiling($radius * 3)}" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="{$radius}" result="blur"/>
+      <feFlood flood-color="{$tint}" result="tint_fill"/>
+      <feComposite in="tint_fill" in2="blur" operator="in" xvg:amount="{$tintAmount}" result="tinted"/>
+      <feComponentTransfer in="tinted" result="glow">
+        <feFuncA type="linear" slope="{$strength}"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="glow"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+</svg>

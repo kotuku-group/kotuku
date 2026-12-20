@@ -18,6 +18,77 @@ function targetScene():obj
    return scene
 end
 
+@Test function FreedCollectionEffectReloads()
+   local scene <close> = obj.new('VectorScene', { pageWidth=32, pageHeight=32 })
+   local _, temp = check mSys.ResolvePath('temp:', 0)
+   local root = temp .. f'filter_assets_{processing.task().id}_{mSys.PreciseTime()}/'
+   do
+      local folder <close> = obj.new('File', { path=root, flags=FL_NEW|FL_FOLDER })
+   end
+   defer check mSys.DeleteFile(root) end
+
+   local err, original = mSys.ResolvePath('effects:', RSF_NO_FILE_CHECK)
+   check mSys.SetVolume('effects', root, '', '', '', VOLUME_REPLACE)
+   defer
+      if err is ERR_Okay then check mSys.SetVolume('effects', original, '', '', '', VOLUME_REPLACE)
+      else check mSys.DeleteVolume('effects') end
+   end
+
+   io.writeAll(root .. 'Paint.svg', '<svg><filter id="paint"><feFlood flood-color="red"/></filter></svg>')
+   io.writeAll(root .. 'Chain.svg', [[<svg filter="url(#a) url(#b)">
+      <filter id="a"><feFlood/></filter><filter id="b"><feOffset dx="2"/></filter></svg>]])
+   local _, first = check scene.mtFindDef('effect:Paint')
+   local id = first.id
+   local view = scene.new('VectorViewport', { width=32, height=32, filter='url(#effect:Paint)' })
+   first.free()
+   assert(not view.filter??, 'Freeing a collection filter should detach it from its clients')
+   local _, second = check scene.mtFindDef('effect:Paint')
+   assert(second.id != id and second.exists(), 'Lookup should reload a freed collection filter')
+   local _, cached = check scene.mtFindDef('effect:Paint')
+   assert(cached.id is second.id, 'The replacement should be cached')
+   assert(scene.mtFindDef('effect:Chain') is ERR_NoSupport, 'A single definition cannot represent a whole chain')
+end
+
+@Test function TargetEffectKeepsRootChain()
+   local host <close> = obj.new('svg', { statement=[[<svg width="32" height="32">
+      <rect x="2" y="8" width="2" height="8" fill="red"/></svg>]] })
+   local target = host.viewport.child
+   local effect = obj.new('svg', { target=target, flags=SVF_ENFORCE_TRACKING, statement=[[
+      <svg filter="url(#shift) url(#colour) url(#shift)">
+         <filter id="shift" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+            <feOffset dx="3"/>
+         </filter>
+         <filter id="colour" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+            <feFlood flood-color="blue"/><feComposite operator="in" in2="SourceAlpha"/>
+         </filter>
+      </svg>]] })
+   local bmp <close> = obj.new('Bitmap', { width=32, height=32, bitsPerPixel=32, bkgd='0,0,0', flags='Clear' })
+   host.scene.{ pageWidth=32, pageHeight=32, bitmap=bmp }
+   check host.scene.acDraw()
+   assert(mGfx.ReadRGBPixel(bmp, 8, 10).blue is 255, 'Both offsets and the colour pass must run in order')
+   assert(mGfx.ReadRGBPixel(bmp, 5, 10).blue is 0, 'The repeated offset must move the coloured pixels')
+   effect.free()
+   assert(not target.filter??, 'Releasing the tracked effect should detach every pass')
+end
+
+@Test function AnimatedDefinitionsPreserveHostFilter()
+   local scene <close> = targetScene()
+   scene.viewport.new('VectorRectangle', { width=32, height=32, fill='red' })
+   local svg <close> = obj.new('svg', { target=scene, statement=[[<svg filter="url(#blue)">
+      <defs>
+         <linearGradient id="gradient">
+            <stop offset="0" stop-color="red">
+               <animate attributeName="stop-color" values="red;blue" dur="1s"/>
+            </stop>
+         </linearGradient>
+         <filter id="blue"><feFlood flood-color="blue"/></filter>
+      </defs>
+      <title>Animated definitions</title>
+   </svg>]] })
+   check scene.mtFindDef('blue')
+   assert(not scene.viewport.filter??, 'A gradient style group must not count as imported artwork')
+end
+
 @Test function FreedViewportSceneBeforeInit()
    local scene = targetScene()
    local svg <close> = obj.new('svg')

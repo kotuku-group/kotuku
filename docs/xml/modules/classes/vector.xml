@@ -495,12 +495,14 @@ hatch pattern over a solid fill.  This format is a Kōtuku extension and is not 
 
     <field>
       <name>Filter</name>
-      <comment>Assign a post-effects filter to a vector.</comment>
+      <comment>Apply one or more filters to a vector.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>STRING</type>
       <description>
-<p>This field assigns a graphics filter to the rendering pipeline of the vector.  The filter must initially be created using the <class name="VectorFilter">VectorFilter</class> class and added to a VectorScene using <class name="VectorScene" method="AddDef">VectorScene.AddDef()</class>.  The filter can then be referenced by ID in the Filter field of any vector object.  Please refer to the <class name="VectorFilter">VectorFilter</class> class for further details on filter configuration.</p>
-<p>The Filter value can be in the format <code>ID</code> or <code>url(<fl>SID</fl>)</code> according to client preference.</p>
+<p>Register a <class name="VectorFilter">VectorFilter</class> with <class name="VectorScene" method="AddDef">VectorScene.AddDef()</class> and refer to it by <code>ID</code>, <code>#ID</code> or <code>url(#ID)</code>.  To apply several filters in order, separate the references with whitespace, e.g. <code>url(#emboss) url(#glow)</code>.  Each filter receives the preceding result as <code>SourceGraphic</code> and its alpha as <code>SourceAlpha</code>.  A repeated reference runs another pass. Each filter retains its own units, precision and colour space.</p>
+<p>Filters from the installed effect collection do not need to be created beforehand.  Use the format <code>url(#effect:Name)</code>, where <code>Name</code> is the basename of an SVG file in the <code>effects:</code> volume.  The name can be qualified with a category and can include parameters, e.g. <code>url(#effect:Stylise/SoftGlow?radius=12)</code>.  In this format the characters <code>(</code>, <code>)</code>, <code>&amp;</code> and whitespace must be percent-encoded in parameter values.  See <class name="VectorScene" method="FindDef">VectorScene.FindDef()</class> for further details.</p>
+<p>An effect can also be assigned by creating an <class name="SVG">SVG</class> object with its <class name="SVG" field="Target">SVG.Target</class> set to the vector, which permits further control over the parameters, outputs and animation of the effect.</p>
+<p>Set Filter to an empty string or <code>none</code> to remove all filters.  An invalid reference leaves the existing list unchanged.  Freeing a filter removes all its occurrences and keeps the other filters in order.</p>
       </description>
     </field>
 

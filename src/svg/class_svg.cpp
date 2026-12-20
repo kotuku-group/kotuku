@@ -66,10 +66,29 @@ static void notify_free_scene(OBJECTPTR Object, ACTIONID ActionID, ERR Result, A
 
    pause_animation(Self);
 
+   if (Self->IsEffect) {
+      if (Self->Target) UnsubscribeAction(Self->Target, AC::Free);
+      Self->IsEffect = false;
+   }
+
    Self->Scene    = nullptr;
    Self->Target   = nullptr;
    Self->Viewport = nullptr;
    Self->SurfaceFilters.clear();
+}
+
+//********************************************************************************************************************
+// The target of an effect can be freed before the private scene that defines the effect.
+
+static void notify_free_target(OBJECTPTR Object, ACTIONID ActionID, ERR Result, APTR Args)
+{
+   auto Self = (extSVG *)CurrentContext();
+   if (Object != Self->Target) return;
+
+   pause_animation(Self);
+
+   Self->Target   = nullptr;
+   Self->Viewport = nullptr;
 }
 
 /*********************************************************************************************************************
@@ -314,6 +333,7 @@ obj(VectorViewport) Viewport: The target viewport.
 Okay: Symbol successfully parsed and instantiated.
 NullArgs: Required parameters were not provided.
 NotFound: The specified symbol ID does not exist in the document.
+NoSupport: The document is an effect that is applied to the #Target.
 
 -TAGS-
 mutates-input
@@ -327,6 +347,7 @@ static ERR SVG_ParseSymbol(extSVG *Self, struct svg::ParseSymbol *Args)
 
    if ((!Args) or (Args->ID.empty()) or (!Args->Viewport)) return log.warning(ERR::NullArgs);
    if (not Self->Scene) return log.warning(ERR::DoesNotExist);
+   if (Self->IsEffect) return log.warning(ERR::NoSupport); // The definitions aren't available to the client's scene
 
    if (auto tagref = find_href_tag(Self, Args->ID)) {
       if ((not Self->LetDecls.empty()) or (not Self->ParamDecls.empty())) eval_document_lets(Self);
@@ -695,6 +716,12 @@ static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
       else return log.warning(ERR::GetField);
    }
    else {
+      // The artwork that uses an effect is in the scene of the target.
+
+      auto saved_scene = Self->Scene;
+      if (Self->IsEffect) Self->Scene = ((objVector *)Self->Target)->Scene;
+      auto restore_scene = kt::Defer([&] { Self->Scene = saved_scene; });
+
       // Seed the document with the XML header and root <svg> element in a single statement.  The XML API requires
       // an existing anchor tag for InsertXML(), so an empty document cannot be populated incrementally - the initial
       // tree must be supplied via the Statement field at creation time.
@@ -763,7 +790,10 @@ static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
                   if ((!error) and (!Self->Viewport->getHeight(unit))) set_dimension(tag, "height", unit);
                }
 
-               if (!error) set_vector_visibility(tag, Self->Viewport);
+               if (!error) {
+                  set_vector_visibility(tag, Self->Viewport);
+                  set_vector_filter(tag, Self->Viewport);
+               }
 
                // The root composites in sRGB by default when the document is parsed, so only linearRGB is written.
 
@@ -1162,7 +1192,7 @@ This read-only field provides direct access to the @VectorScene object that mana
 
 The scene reference remains valid throughout the SVG object's lifetime and enables direct manipulation of scene-wide properties including page dimensions, rendering settings, and global definitions.  This field simplifies access to the scene graph for applications requiring programmatic control over the complete document structure.
 
-<b>Scene relationship:</b> When a #Target is specified, the Scene field references the @VectorScene that owns the target object.  For automatically generated scenes, this field references the internally created scene object.
+<b>Scene relationship:</b> When a #Target is specified, the Scene field references the @VectorScene that owns the target object.  For automatically generated scenes, this field references the internally created scene object.  If the document is an effect that is applied to the target, Scene references a private scene that contains the definitions of the effect.
 
 -FIELD-
 Statement: String containing complete SVG document markup.
@@ -1193,13 +1223,24 @@ For the same reason, if the target is a @VectorScene with an existing viewport, 
 and its @Vector.ColourSpace is not reset to `SRGB`, so the document composites in the host's colour space.  Attributes
 declared on the root `svg` tag, including `color-interpolation`, are still applied to the reused viewport.
 
+<b>Effects:</b> If the target is a vector and the document defines filters without containing any artwork, the effect
+replaces the target's current @Vector.Filter.  A filter whose ID is `eid` followed by the folder and name of the file
+(e.g. `eidStyliseSoftGlow` for `Stylise/SoftGlow.svg`) takes precedence.  Otherwise the `filter` attribute of the root
+`svg` tag selects one or more filters in order, including repeated references.  Neither is required if the document
+has only one filter.  A document with no identifiable effect is loaded normally.  To load filters as definitions
+without applying them, set the target to the @VectorScene.
+
+The definitions of an effect are kept in a private #Scene with its own @VectorScene.Compliance, so their names
+do not conflict with those in the target's scene.  The #Viewport refers to the target if it is a @VectorViewport.
+Because #Render() and #SaveImage() draw the document without its target, they produce an empty image for an effect.
+
 <b>Ownership implications:</b> Specifying a target makes the generated scene graph independent of the SVG object
 lifecycle.  The SVG object can be terminated without affecting the created vector elements, enabling flexible
 resource management patterns.
 
 <b>Resource tracking:</b> When independent operation is not desired, enable the `ENFORCE_TRACKING` flag to maintain
 resource tracking relationships between the SVG object and generated definitions, ensuring proper cleanup on object
-destruction.
+destruction.  An effect is also removed from its target.
 
 *********************************************************************************************************************/
 
@@ -1235,7 +1276,7 @@ where a title has been specified, it will be possible to read it from this field
 Viewport: Reference to the primary @VectorViewport containing the SVG document content.
 
 This read-only field provides direct access to the main @VectorViewport object that contains the root-level SVG
-content.
+content.  If the document is an effect, this is the #Target, or `NULL` if the target is not a viewport.
 
 -END-
 
@@ -1272,6 +1313,8 @@ extSVG::~extSVG()
    }
 
    // Scene is cleared by notify_free_scene() if the scene is freed first, so a non-null Scene is safe to access.
+
+   if (IsEffect and Target) UnsubscribeAction(Target, AC::Free);
 
    if (Scene) {
       UnsubscribeAction(Scene, AC::Free);

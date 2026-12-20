@@ -783,6 +783,23 @@ struct vector_render_services {
       bool IncludeStrokes);
 };
 
+// The renderer owns the previous pass until render() returns.  Both formats use straight alpha, as in the
+// filter pipeline.  Bounds are half-open device coordinates, including the previous pass's padding.  Empty
+// bounds supply transparent black.  Only a null ChainSource requests a capture of the original vector.
+
+struct filter_chain_source {
+   const objBitmap *Bitmap = nullptr;
+   const float *HDRData = nullptr;
+   TClipRectangle<int> Bounds = { 0 };
+};
+
+// One client subtree per chain.  Only bounding-box filters with an aspect ratio need the scene bounds.
+
+struct filter_chain_bounds {
+   std::optional<TClipRectangle<double>> Client;
+   std::optional<TClipRectangle<double>> Scene;
+};
+
 struct filter_render_request {
    extVectorViewport *Viewport = nullptr; // The client's nearest viewport
    extVector *Vector = nullptr;           // The vector that the filter is applied to
@@ -796,6 +813,18 @@ struct filter_render_request {
    const grey_layer *GreyBackdrop = nullptr;
    bool HDROutput = false;
    const hdr_layer *HDRBackdrop = nullptr;
+   const filter_chain_source *ChainSource = nullptr;
+   bool Intermediate = false;
+   const struct filter_capture *Capture = nullptr; // The capture that requested this draw, if any.
+   const TClipRectangle<double> *OutputBounds = nullptr; // Required output in scene device pixels; null uses the page.
+   filter_chain_bounds *ChainBounds = nullptr;
+   std::shared_ptr<struct filter_chain_plan> *ChainPlan = nullptr; // Per pass, consumed by render().
+};
+
+struct filter_chain_metrics {
+   TClipRectangle<double> Region = { 0.0 };       // Filter region in scene device pixels
+   TClipRectangle<double> SourceDemand = { 0.0 }; // Required SourceGraphic area in scene device pixels
+   bool ReadsSource = false;                      // True if the filter reads SourceGraphic or SourceAlpha
 };
 
 // The caller holds the filter lock through rendering and composition, and must call finish_composition() after a
@@ -805,6 +834,7 @@ struct filter_interface {
    ERR (*render)(extVectorFilter *, const filter_render_request &, filter_render_result &);
    void (*finish_composition)(extVectorFilter *);
    bool (*has_hdr_output)(extVectorFilter *);
+   ERR (*measure_chain)(extVectorFilter *, const filter_render_request &, bool Demand, filter_chain_metrics &);
 };
 
 enum class filter_map_transfer { STORED, LINEAR };
@@ -875,6 +905,10 @@ class extVectorFilter : public objVectorFilter {
    std::unique_ptr<filter_image_sources> ImageSources; // Only during SVG filter construction
    filter_map_bindings SurfaceMaps;
    filter_final_frame LastFinalFrame; // Geometry of the last completed FINAL draw, for cache reuse by map exports
+   double PadTop = 0;
+   double PadRight = 0;
+   double PadBottom = 0;
+   double PadLeft = 0;
    VFM OutputMode = VFM::FINAL;
    VFP Precision = VFP::SDR;
    uint64_t CacheNonce = 0; // Source of unique keys for volatile steps
@@ -943,6 +977,15 @@ constexpr std::array<std::array<PAINT_STAGE, 3>, int(VPO::END)> glPaintStages = 
 
 static_assert(glPaintStages.size() IS size_t(VPO::END), "glPaintStages must have an entry for every VPO value");
 
+// Only isolated vectors, vectors with multiple filters, and failed filter assignments need extra composition state.
+// Share one optional allocation to keep the field offsets of derived Vector classes unchanged.
+
+struct vector_composition {
+   std::unique_ptr<filter_bitmap> IsolatedBuffer;
+   std::vector<extVectorFilter *> ExtFilters;
+   ERR FilterError = ERR::Okay;
+};
+
 class extVector : public objVector {
    public:
    using create = kt::Create<extVector>;
@@ -980,7 +1023,7 @@ class extVector : public objVector {
    std::unique_ptr<std::unordered_map<int, FUNCTION>> KeyboardOwners; // Key codes owned by a handler.  Null if unused.
    std::unique_ptr<DashedStroke> DashArray;
    std::unique_ptr<ClipMaskCache> ClipCache;
-   std::unique_ptr<filter_bitmap> IsolatedBuffer;
+   std::unique_ptr<vector_composition> Composition;
    extVectorFilter     *Filter;
    extVectorViewport   *ParentView;
    JTYPE InputMask;
@@ -1023,6 +1066,18 @@ class extVector : public objVector {
    }
 
    ~extVector();
+
+   size_t filter_count() const {
+      return Filter ? (Composition ? 1 + Composition->ExtFilters.size() : 1) : 0;
+   }
+
+   extVectorFilter * filter_at(size_t Index) const {
+      return Index ? Composition->ExtFilters[Index - 1] : Filter;
+   }
+
+   ERR filter_error() const {
+      return Composition ? Composition->FilterError : ERR::Okay;
+   }
 
    void reset_fill() {
       Fill.reset();
@@ -1082,6 +1137,14 @@ struct filter_capture {
    bool DeferRootComposition = false;     // Apply the client's opacity and mask to the completed filter instead.
 };
 
+// Scene cache for a collection of SVG assets.  See vector_collection.cpp
+
+struct asset_collection {
+   std::unordered_map<std::string, OBJECTID> Assets;        // Public definitions, keyed by path and parameters
+   std::unordered_multimap<std::string, std::string> Paths; // All available assets, keyed by lower-case basename
+   bool Indexed = false;                                    // True if Paths has been populated
+};
+
 class extVectorScene : public objVectorScene {
    public:
    using create = kt::Create<extVectorScene>;
@@ -1091,9 +1154,7 @@ class extVectorScene : public objVectorScene {
    int KeyHandle;                       // Keyboard focus adapter
    int KeyDefaultHandle = 0;
    ankerl::unordered_dense::map<std::string, OBJECTPTR> Defs;
-   std::unordered_map<std::string, OBJECTPTR> DatabasePaints;
-   std::unordered_multimap<std::string, std::string> DatabasePaths;
-   bool DatabaseIndexed = false;
+   asset_collection Patterns, Effects;  // Assets loaded from the patterns: and effects: volumes
    std::unordered_set<extVectorViewport *> PendingResizeMsgs;
    ankerl::unordered_dense::map<extVector *, JTYPE> InputSubscriptions;
    std::set<extVector *, TabOrderedVector> KeyboardSubscriptions;
@@ -1119,6 +1180,7 @@ class extVectorScene : public objVectorScene {
    uint8_t BufferCount; // Active tally of viewports that are buffered.
    bool InternalNormalMap = false; // Render normal maps in image axes for use by another filter.
    filter_capture *FilterCapture = nullptr; // Set only while drawing the raw content for a filter.
+   std::vector<std::shared_ptr<struct filter_chain_buffer>> ChainBuffers; // Idle staging buffers for nested draws
    int RenderOriginX = 0, RenderOriginY = 0; // Scene coordinates that map to (0,0) of the target bitmap.
 
    extVectorScene(objMetaClass *ClassPtr, OBJECTID ObjectID) :
@@ -1409,6 +1471,8 @@ extern void gen_vector_path(extVector *);
 extern void gen_vector_tree(extVector *);
 extern GRADIENT_TABLE * get_gradient_table(extPainter &, double);
 extern ERR read_path(std::vector<PathCommand> &, std::string_view, bool EdgeOffsets);
+extern ERR resolve_database_effect(extVectorScene *, std::string_view, OBJECTPTR &);
+extern ERR resolve_database_paint(extVectorScene *, std::string_view, OBJECTPTR &, std::string &);
 extern bool valid_path_commands(std::span<const PathCommand>);
 extern ERR scene_input_events(const InputEvent *, int);
 extern void send_feedback(extVector *, FM, OBJECTPTR = nullptr);
@@ -1451,13 +1515,28 @@ TClipRectangle<T> get_bounds(VertexSource &vs, const unsigned path_id = 0)
 }
 
 //********************************************************************************************************************
+// Reports a change to the shared content of a scene.  Effects and other collection assets are defined in a private
+// scene that belongs to the scene of their clients, so the change is also reported to each scene that encloses it.
+
+inline static void share_modified(extVectorScene *Scene)
+{
+   while (Scene) {
+      if (Scene->HostScene) Scene = (extVectorScene *)Scene->HostScene;
+      Scene->ShareVersion++;
+
+      if (Scene->collecting()) break;
+      auto owner = Scene->Owner;
+      Scene = (owner and (owner->classID() IS CLASSID::VECTORSCENE)) ? (extVectorScene *)owner : nullptr;
+   }
+}
+
+//********************************************************************************************************************
 // If a scene contains buffered viewports, they must be marked for refresh when the state of one or more of their
 // children is changed.
 
 inline static void invalidate_filter_source_clients(extVectorScene *Scene)
 {
-   auto host = Scene->HostScene ? (extVectorScene *)Scene->HostScene : Scene;
-   host->ShareVersion++;
+   share_modified(Scene);
 }
 
 static void mark_buffers_for_refresh(extVector *Vector, bool NotifyFilterSources = true)
@@ -1597,11 +1676,7 @@ inline static void mark_dirty(objVector *Vector, RC Flags)
 
 inline static void filter_modified(extVectorFilter *Filter)
 {
-   if (Filter->initialised()) {
-      auto scene = Filter->Scene;
-      if (scene->HostScene) ((extVectorScene *)scene->HostScene)->ShareVersion++;
-      else scene->ShareVersion++;
-   }
+   if (Filter->initialised()) share_modified(Filter->Scene);
 }
 
 //********************************************************************************************************************
@@ -1613,11 +1688,7 @@ inline static void filter_modified(extVectorFilter *Filter)
 inline static void effect_modified(extFilterEffect *Effect)
 {
    Effect->EditRevision++;
-   if (Effect->initialised()) {
-      auto scene = Effect->Filter->Scene;
-      if (scene->HostScene) ((extVectorScene *)scene->HostScene)->ShareVersion++;
-      else scene->ShareVersion++;
-   }
+   if (Effect->initialised()) share_modified(Effect->Filter->Scene);
 }
 
 //********************************************************************************************************************
@@ -2296,5 +2367,5 @@ template <class T> TClipRectangle<T>::TClipRectangle(const class extVectorViewpo
 }
 
 inline void SceneDef::modified() {
-   if (HostScene) HostScene->ShareVersion++;
+   if (HostScene) share_modified(HostScene);
 }
