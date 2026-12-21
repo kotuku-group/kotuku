@@ -136,6 +136,10 @@ filter_cache_key compute_step_cache_key(const filter_render_context &Render, con
       if (Step.Effect->Class and (Step.Effect->classID() IS CLASSID::FEEDBACKFX)) {
          hasher.mix_u64(feedbackfx_state_revision(Step.Effect));
       }
+      // Scene lighting changes without an edit to the effect.  Upstream steps keep their keys.
+      if (Step.Effect->Class and (Step.Effect->classID() IS CLASSID::LIGHTINGFX)) {
+         mix_lightingfx_scene(Step.Effect, hasher);
+      }
    }
    else {
       hasher.mix_i32(0);

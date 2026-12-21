@@ -652,18 +652,36 @@ static ERR save_svg_defs(extSVG *Self, objXML *XML, objVectorScene *Scene, int P
 {
    kt::Log log(__FUNCTION__);
    ankerl::unordered_dense::map<std::string, OBJECTPTR> *defs;
+   int def_index = 0;
+
+   auto open_defs = [&]() -> ERR {
+      if (def_index) return ERR::Okay;
+      if (auto error = XML->insertXML(Parent, Index ? XMI::CHILD : XMI::CHILD_END, "<defs/>", &def_index);
+          error != ERR::Okay) return error;
+      if (Index) *Index = def_index;
+      return ERR::Okay;
+   };
+
+   // The lighting of the document's scene is written whatever its compliance level; SVG renderers ignore it and use
+   // the fallback lights of each effect.  Collection scenes are private, so their lighting is not exported.
+
+   if ((Scene IS Self->Scene) and Scene->Lighting) {
+      std::string lighting;
+      if (auto error = Scene->Lighting->get(kt::fieldhash("XMLDef"), lighting); error != ERR::Okay) {
+         log.warning("Failed to serialise the scene lighting: %s", GetErrorMsg(error));
+         return error;
+      }
+      if (auto error = open_defs(); error != ERR::Okay) return error;
+      if (auto error = XML->insertXML(def_index, XMI::CHILD_END, lighting, nullptr); error != ERR::Okay) return error;
+   }
 
    if (!Scene->get(strhash("defs"), defs)) {
       ERR error = ERR::Okay;
-      int def_index = 0;
       for (auto & [ key, def ] : *defs) {
          // Effects assigned by SVG.Target are exported by embed_collection_assets()
          if ((def->classID() IS CLASSID::VECTORFILTER) and is_private_def(Scene, def)) continue;
 
-         if (!def_index) {
-            if ((error = XML->insertXML(Parent, Index ? XMI::CHILD : XMI::CHILD_END, "<defs/>", &def_index)) != ERR::Okay) return error;
-            if (Index) *Index = def_index;
-         }
+         if ((error = open_defs()) != ERR::Okay) return error;
 
          log.msg("Processing definition %s (%x)", def->Class->ClassName.c_str(), uint32_t(def->classID()));
 

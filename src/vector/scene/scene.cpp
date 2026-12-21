@@ -722,10 +722,14 @@ returned.
 
 The #RenderTime field will be updated if the `RENDER_TIME` flag is defined.
 
+Clients and drawing callbacks must treat the scene graph and its input resources as immutable during rendering.
+Apply changes to vectors, filter definitions and scene lighting, including matcap replacements, after rendering
+completes.
+
 With `MANUAL_RENDER`, Draw locks and clears the entire target bitmap before rasterising, and does not dispatch
-resize or pointer callbacks.  The client must keep the scene graph unchanged until Draw completes.  For direct
-window rendering, use the surface's independently owned buffer as #Bitmap and enable `Surface` `MANUAL_RENDER`
-to preserve it across automatic redraws.  Call Flush and expose the completed buffer from the main thread.
+resize or pointer callbacks.  For direct window rendering, use the surface's independently owned buffer as #Bitmap and
+enable `Surface` `MANUAL_RENDER` to preserve it across automatic redraws.  Call Flush and expose the completed buffer
+from the main thread.
 
 -ERRORS-
 Okay
@@ -906,6 +910,13 @@ extVectorScene::~extVectorScene()
    if (KeyDefaultHandle) gfx::UnsubscribeKeyboard(KeyDefaultHandle);
    if (SurfaceID) gfx::SetKeyboardFocus(SurfaceID, nullptr, 0);
    clear_defs(this);
+
+   // The lighting is a child of the scene and may be freed after it, so it must not refer back to the scene.
+
+   if (Lighting) {
+      ((extVectorLighting *)Lighting)->Scene = nullptr;
+      Lighting = nullptr;
+   }
 
    // Child vectors skip releasing their resize subscription pins when the scene is collecting, so any records
    // remaining at this point still hold a weak pin on the callback context and must be released here.
@@ -1252,6 +1263,14 @@ some traits such as vector definitions to be automatically inherited from the ho
 
 This feature is useful in circumstances where a hidden group of vectors need to be managed separately, while retaining
 access to established definitions and vectors in the main.
+
+-FIELD-
+Lighting: Refers to the scene-wide lighting, if a VectorLighting object has been attached.
+
+The Lighting field refers to the @VectorLighting object that defines the lighting of the scene, or is `NULL` if the
+scene has no lighting.  It is set when a VectorLighting object is created as a child of the scene, and cleared when
+that object is freed.  Lit effects that opt into scene lighting follow the configuration of this object, and use
+their own lights if the field is `NULL`.
 
 -FIELD-
 PageHeight: The height of the page that contains the vector.
@@ -1708,6 +1727,7 @@ static const FieldArray clSceneFields[] = {
    { "PageHeight",   FDF_INT|FDF_RW,      nullptr, SET_PageHeight },
    { "SampleMethod", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, SET_SampleMethod, &clVectorSceneSampleMethod },
    { "Compliance",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, nullptr, &clVectorSceneCompliance },
+   { "Lighting",     FDF_OBJECT|FDF_R,    nullptr, nullptr, CLASSID::VECTORLIGHTING },
    { "RootScene",    FDF_OBJECT|FDF_R,    GET_RootScene, nullptr, CLASSID::VECTORSCENE },
    // Virtual fields
    { "Defs",         FDF_PTR|FDF_SYSTEM|FDF_R|FDF_PURE, GET_Defs, nullptr },

@@ -47,9 +47,15 @@ bool test_lens_and_steep_slopes(kt::Log &Log)
    CHECK(std::hypot(3 + tx, 4 + ty) > 5, "A concave surface must sample further from its centre");
 
    const double limit = 4 * std::sqrt(1 - ray.Eta * ray.Eta) / ray.Eta;
-   for (double slope : { 1e-8, 1.0, 1e5, 1e308 }) {
+   for (double slope : { 1e-8, 1.0, 1e5, 1e200, 1e308 }) {
       const filter_derivative cliff { 0, slope, -slope, true };
       const auto [cx, cy] = ray.offset(cliff, 1, 4);
+      const double nz = 0.5 / std::hypot(0.5 * slope, -0.5 * slope, 0.5);
+      const double cosine = ray.Eta * nz;
+      const double bend = (std::sqrt(ray.Complement + cosine * cosine) - cosine) * nz;
+      const double expected = 4 * (slope * (bend / (ray.Eta + bend)));
+      CHECK((std::abs(cx - expected) < 1e-12) and (std::abs(cy + expected) < 1e-12),
+         "Slope %g should agree with the scaled hypot normal", slope);
       CHECK(std::isfinite(cx) and std::isfinite(cy) and (std::hypot(cx, cy) <= limit + 1e-12),
          "Slope %g must stay within the steep-slope bound", slope);
       if (slope > 1e4) CHECK(std::abs(std::hypot(cx, cy) - limit) < 1e-4, "Steep slopes must approach the bound");

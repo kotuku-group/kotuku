@@ -161,10 +161,11 @@ struct refraction_ray {
 
       const double gx = HeightScale * Surface.DX, gy = HeightScale * Surface.DY;
 
-      // Halve the components so that the length of the unnormalised normal fits even for steep finite slopes.
+      // Use a scaled length only when squaring the slopes overflows.
       // Rationalise the change in ray direction to keep it accurate as the indices approach each other.
 
-      const double nz = 0.5 / std::hypot(0.5 * gx, 0.5 * gy, 0.5);
+      const double len2 = std::fma(gx, gx, std::fma(gy, gy, 1.0));
+      const double nz = std::isfinite(len2) ? 1.0 / std::sqrt(len2) : 0.5 / std::hypot(0.5 * gx, 0.5 * gy, 0.5);
       const double cosine = Eta * nz;
       const double q = Complement / (std::sqrt(Complement + cosine * cosine) + cosine);
       const double bend = q * nz;
@@ -285,24 +286,33 @@ static ERR REFRACTIONFX_Draw(extRefractionFX *Self, struct acDraw *Args)
       const int alpha = format.AlphaPos >> 3;
       const refraction_ray ray(Self->OutsideIOR, Self->InsideIOR);
 
+      const bool has_param_maps = height_scale_map.Bound or thickness_map.Bound or ior_map.Bound;
+      const double const_height_scale = lengths.HeightScale * lengths.ScaleZ;
+      const double const_thickness = lengths.Thickness * lengths.ScaleZ;
+      auto constant_offset = [&](const filter_derivative &Surface, int, int) {
+         return ray.offset(Surface, const_height_scale, const_thickness);
+      };
+      auto mapped_offset = [&](const filter_derivative &Surface, int X, int Y) {
+         const int64_t scene_x = int64_t(render.VectorClip.left) + X;
+         const int64_t scene_y = int64_t(render.VectorClip.top) + Y;
+         const double height_scale = height_scale_map.sample_pixel(scene_x, scene_y) * lengths.ScaleZ;
+         const double thickness = thickness_map.sample_pixel(scene_x, scene_y) * lengths.ScaleZ;
+         const auto local_ray = ior_map.Bound ?
+            refraction_ray(Self->OutsideIOR, ior_map.sample_pixel(scene_x, scene_y)) : ray;
+         return local_ray.offset(Surface, height_scale, thickness);
+      };
+
       constexpr auto kernel = FDM::SOBEL;
-      auto render_rows = [&](int StartY, int EndY) {
+      auto render_rows = [&](int StartY, int EndY, auto Offset) {
          for (int y = StartY; y < EndY; y++) {
             const auto row = target->Data + std::ptrdiff_t(y) * target->LineWidth;
-            const int64_t scene_y = int64_t(render.VectorClip.top) + y;
-            for (int x = output.left; x < output.right; x++) {
-               const int64_t scene_x = int64_t(render.VectorClip.left) + x;
-               const double height_scale = height_scale_map.sample_pixel(scene_x, scene_y) * lengths.ScaleZ;
-               const double thickness = thickness_map.sample_pixel(scene_x, scene_y) * lengths.ScaleZ;
-               const auto surface = stencil.sample(heights, x + height_x, y + height_y, kernel);
-               const auto [dx, dy] = ior_map.Bound ?
-                  refraction_ray(Self->OutsideIOR, ior_map.sample_pixel(scene_x, scene_y))
-                     .offset(surface, height_scale, thickness) :
-                  ray.offset(surface, height_scale, thickness);
+            auto draw_pixel = [&](int Index, const filter_derivative &Surface) {
+               const int x = output.left + Index;
+               const auto [dx, dy] = Offset(Surface, x, y);
                const auto dest = row + std::ptrdiff_t(x) * 4;
                if ((dx IS 0.0) and (dy IS 0.0)) {
                   if (auto pixel = original.pixel(x + input_x, y + input_y)) std::copy_n(pixel, 4, dest);
-                  continue;
+                  return;
                }
 
                const double sx = lookup_snap(double(x + input_x) + transform.sx * dx + transform.shx * dy);
@@ -319,13 +329,17 @@ static ERR REFRACTIONFX_Draw(extRefractionFX *Self, struct acDraw *Args)
                   dest[format.GreenPos >> 3] = glLinearRGB.invert(dest[format.GreenPos >> 3]);
                   dest[format.BluePos >> 3] = glLinearRGB.invert(dest[format.BluePos >> 3]);
                }
-            }
+            };
+            stencil.sample_row(heights, output.left + height_x, y + height_y, output.width(), kernel, draw_pixel);
          }
       };
 
       // Each worker reads the same prepared sources and writes a separate band of the target.
 
-      filter_rows(output.width(), output.top, output.bottom, render_rows);
+      filter_rows(output.width(), output.top, output.bottom, [&](int Start, int End) {
+         if (has_param_maps) render_rows(Start, End, mapped_offset);
+         else render_rows(Start, End, constant_offset);
+      }, 4);
    }
 
    return ERR::Okay;

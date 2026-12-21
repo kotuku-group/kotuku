@@ -422,6 +422,7 @@ private:
    void proc_link(XTag &, OBJECTPTR, objVector * &Vector) noexcept;
    void proc_mask(XTag &) noexcept;
    void proc_pathtransition(XTag &) noexcept;
+   void proc_lighting(XTag &) noexcept;
    void proc_pattern(XTag &) noexcept;
    ERR  proc_shape(CLASSID, XTag &, OBJECTPTR, objVector * &) noexcept;
    bool conditions_pass(const XTag &) const noexcept;
@@ -790,6 +791,7 @@ inline constexpr auto SVF_kotuku_feMath       = kt::strhash("xvg:feMath");
 inline constexpr auto SVF_kotuku_feMotionBlur = kt::strhash("xvg:feMotionBlur");
 inline constexpr auto SVF_kotuku_feLookup     = kt::strhash("xvg:feLookup");
 inline constexpr auto SVF_kotuku_feLighting   = kt::strhash("xvg:feLighting");
+inline constexpr auto SVF_kotuku_lighting     = kt::strhash("xvg:lighting");
 inline constexpr auto SVF_kotuku_feNormalMap  = kt::strhash("xvg:feNormalMap");
 inline constexpr auto SVF_kotuku_fePaving     = kt::strhash("xvg:fePaving");
 inline constexpr auto SVF_kotuku_feHalftone   = kt::strhash("xvg:feHalftone");

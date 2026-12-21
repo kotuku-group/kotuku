@@ -885,7 +885,8 @@ static LFX read_lighting_features(std::string_view Value) noexcept
    return result;
 }
 
-// Resolve existing document-relative paths before checking containment so that symlinks are followed.
+// Resolve existing document-relative paths before checking containment so that symlinks are followed.  The parameter
+// query of an SVG document is not part of the file name, so it is appended after resolution.
 
 static ERR resolve_matcap_path(extSVG *Self, std::string_view Reference, std::string &Path)
 {
@@ -901,10 +902,139 @@ static ERR resolve_matcap_path(extSVG *Self, std::string_view Reference, std::st
        error != ERR::Okay) return error;
    if ((not base.ends_with('/')) and (not base.ends_with('\\'))) return ERR::InvalidPath;
 
-   if (auto error = ResolvePath(base + std::string(Reference), RSF::NIL, &Path); error != ERR::Okay) return error;
-   return Path.starts_with(base) ? ERR::Okay : ERR::InvalidPath;
+   const auto file = Reference.substr(0, filter_file_length(Reference));
+   if (auto error = ResolvePath(base + std::string(file), RSF::NIL, &Path); error != ERR::Okay) return error;
+   if (not Path.starts_with(base)) return ERR::InvalidPath;
+   Path += Reference.substr(file.size());
+   return ERR::Okay;
 }
 
+//********************************************************************************************************************
+// Configures a light of Target, which is a LightingFX or VectorLighting, from a light source element.  Append adds
+// the light after any that are configured; otherwise it replaces them.
+
+template <class T> static ERR parse_light_geometry(XTag &Child, T *Target, bool Append, const XTag &Parent) noexcept
+{
+   kt::Log log(__FUNCTION__);
+
+   if (svg_tag_is(Child, SVF_feDistantLight)) {
+      double azimuth = 0, elevation = 0;
+
+      for (int a=1; a < std::ssize(Child.Attribs); a++) {
+         switch(strhash(Child.Attribs[a].Name)) {
+            case SVF_azimuth:   svtonum(Child.Attribs[a].Value, azimuth); break;
+            case SVF_elevation: svtonum(Child.Attribs[a].Value, elevation); break;
+         }
+      }
+
+      return Append ? Target->addDistantLight(azimuth, elevation) : Target->setDistantLight(azimuth, elevation);
+   }
+   else if (svg_tag_is(Child, SVF_fePointLight)) {
+      double x = 0, y = 0, z = 0;
+
+      for (int a=1; a < std::ssize(Child.Attribs); a++) {
+         switch(strhash(Child.Attribs[a].Name)) {
+            case SVF_x: svtonum(Child.Attribs[a].Value, x); break;
+            case SVF_y: svtonum(Child.Attribs[a].Value, y); break;
+            case SVF_z: svtonum(Child.Attribs[a].Value, z); break;
+         }
+      }
+
+      return Append ? Target->addPointLight(x, y, z) : Target->setPointLight(x, y, z);
+   }
+   else if (svg_tag_is(Child, SVF_feSpotLight)) {
+      double x = 0, y = 0, z = 0, px = 0, py = 0, pz = 0;
+      double exponent = 1, cone_angle = 0;
+
+      for (int a=1; a < std::ssize(Child.Attribs); a++) {
+         auto &val = Child.Attribs[a].Value;
+         switch(strhash(Child.Attribs[a].Name)) {
+            case SVF_x:                 svtonum(val, x); break;
+            case SVF_y:                 svtonum(val, y); break;
+            case SVF_z:                 svtonum(val, z); break;
+            case SVF_pointsAtX:         svtonum(val, px); break;
+            case SVF_pointsAtY:         svtonum(val, py); break;
+            case SVF_pointsAtZ:         svtonum(val, pz); break;
+            case SVF_specularExponent:  svtonum(val, exponent); break;
+            case SVF_limitingConeAngle: svtonum(val, cone_angle); break;
+         }
+      }
+
+      return Append ? Target->addSpotLight(x, y, z, px, py, pz, exponent, cone_angle) :
+         Target->setSpotLight(x, y, z, px, py, pz, exponent, cone_angle);
+   }
+
+   log.warning("Unrecognised %s child node '%s'", Parent.name(), Child.name());
+   return ERR::NoSupport;
+}
+
+// Reads the extension attributes of a light source element into Options, which holds the light's current options on
+// entry.  A malformed value is reported and the option keeps its value.  Returns true if any option was set.
+
+static bool parse_light_options(extSVG *Self, XTag &Child, const auto &ReadColour, LightOptions &Options) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   bool extended = false;
+   const bool distant = svg_tag_is(Child, SVF_feDistantLight);
+
+   for (int a=1; a < std::ssize(Child.Attribs); a++) {
+      const auto local = kotuku_attrib(Self, Child, Child.Attribs[a].Name);
+      if (local.empty()) continue;
+
+      const auto &val = Child.Attribs[a].Value;
+      auto invalid = [&]() {
+         log.warning("Invalid %s value for 'xvg:%.*s': '%s'", Child.name(), int(local.size()), local.data(),
+            val.c_str());
+      };
+
+      if (local IS "colour") {
+         FRGB rgb;
+         if (ReadColour(val, rgb)) {
+            Options.Colour = rgb;
+            Options.Flags |= LOF::COLOUR;
+            extended = true;
+         }
+         else invalid();
+      }
+      else if (local IS "intensity") {
+         auto number = kt::font_traits::parse_number(val);
+         if ((number) and (std::isfinite(*number)) and (*number >= 0)) {
+            Options.Intensity = *number;
+            extended = true;
+         }
+         else invalid();
+      }
+      else if (local IS "range") {
+         auto number = iequals("none", val) ? std::optional<double>(0.0) : kt::font_traits::parse_number(val);
+         if ((not number) or (not std::isfinite(*number)) or (*number < 0)) invalid();
+         else if ((distant) and (*number > 0)) {
+            log.warning("A distant light cannot have a range; 'xvg:range' is ignored.");
+         }
+         else {
+            Options.Range = *number;
+            extended = true;
+         }
+      }
+      else if (local IS "shadows") {
+         if (iequals("false", val)) {
+            Options.Flags |= LOF::NO_SHADOWS;
+            extended = true;
+         }
+         else if (iequals("true", val)) {
+            if ((Options.Flags & LOF::NO_SHADOWS) != LOF::NIL) {
+               Options.Flags &= ~LOF::NO_SHADOWS;
+               extended = true;
+            }
+         }
+         else invalid();
+      }
+      else log.warning("Unknown %s attribute %s", Child.name(), Child.Attribs[a].Name.c_str());
+   }
+
+   return extended;
+}
+
+//********************************************************************************************************************
 // Parses the standard lighting elements and the Kōtuku combined lighting and normal map extensions.
 // Extension attributes can omit their prefix on elements in the Kōtuku namespace.
 
@@ -1144,6 +1274,14 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
                else if (read_light_colour(val, rgb)) fx->setAmbient(rgb);
                else log.warning("Invalid ambient colour '%s'", val.c_str());
             }
+            else if (local IS "light") {
+               // Scene lighting replaces the light children, which remain as the fallback.
+               const auto source = kt::font_traits::trim(std::string_view(val));
+               if (normal_map) log.warning("%s does not support scene lighting.", Tag.name());
+               else if (iequals(source, "scene")) fx->setLightSource(LLS::SCENE);
+               else if (iequals(source, "local")) fx->setLightSource(LLS::LOCAL);
+               else log.warning("Invalid light '%s' on %s.", val.c_str(), Tag.name());
+            }
             else if ((local IS "resolutionScale") or (local IS "scaleFilter")) { } // Shared primitive attributes
             else log.warning("Unknown %s attribute %s", Tag.name(), Tag.Attribs[a].Name.c_str());
          }
@@ -1151,118 +1289,14 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
    }
 
    // Configures a light from a light source element.  Append is true for xvg:feLighting, which renders every
-   // light child in document order.  Extension attributes in the Kōtuku namespace set the light's options; a malformed
-   // value is reported and the option keeps its default.
+   // light child in document order.
 
    int light_index = 0;
    auto parse_light = [&](XTag &Child, bool Append) -> ERR {
-      ERR error;
-      if (svg_tag_is(Child, SVF_feDistantLight)) {
-         double azimuth = 0, elevation = 0;
-
-         for (int a=1; a < std::ssize(Child.Attribs); a++) {
-            switch(strhash(Child.Attribs[a].Name)) {
-               case SVF_azimuth:   svtonum(Child.Attribs[a].Value, azimuth); break;
-               case SVF_elevation: svtonum(Child.Attribs[a].Value, elevation); break;
-            }
-         }
-
-         error = Append ? fx->addDistantLight(azimuth, elevation) : fx->setDistantLight(azimuth, elevation);
-      }
-      else if (svg_tag_is(Child, SVF_fePointLight)) {
-         double x = 0, y = 0, z = 0;
-
-         for (int a=1; a < std::ssize(Child.Attribs); a++) {
-            switch(strhash(Child.Attribs[a].Name)) {
-               case SVF_x: svtonum(Child.Attribs[a].Value, x); break;
-               case SVF_y: svtonum(Child.Attribs[a].Value, y); break;
-               case SVF_z: svtonum(Child.Attribs[a].Value, z); break;
-            }
-         }
-
-         error = Append ? fx->addPointLight(x, y, z) : fx->setPointLight(x, y, z);
-      }
-      else if (svg_tag_is(Child, SVF_feSpotLight)) {
-         double x = 0, y = 0, z = 0, px = 0, py = 0, pz = 0;
-         double exponent = 1, cone_angle = 0;
-
-         for (int a=1; a < std::ssize(Child.Attribs); a++) {
-            auto &val = Child.Attribs[a].Value;
-            switch(strhash(Child.Attribs[a].Name)) {
-               case SVF_x:                 svtonum(val, x); break;
-               case SVF_y:                 svtonum(val, y); break;
-               case SVF_z:                 svtonum(val, z); break;
-               case SVF_pointsAtX:         svtonum(val, px); break;
-               case SVF_pointsAtY:         svtonum(val, py); break;
-               case SVF_pointsAtZ:         svtonum(val, pz); break;
-               case SVF_specularExponent:  svtonum(val, exponent); break;
-               case SVF_limitingConeAngle: svtonum(val, cone_angle); break;
-            }
-         }
-
-         error = Append ? fx->addSpotLight(x, y, z, px, py, pz, exponent, cone_angle) :
-            fx->setSpotLight(x, y, z, px, py, pz, exponent, cone_angle);
-      }
-      else {
-         log.warning("Unrecognised %s child node '%s'", Tag.name(), Child.name());
-         return ERR::NoSupport;
-      }
-
-      if (error != ERR::Okay) return error;
+      if (auto error = parse_light_geometry(Child, fx, Append, Tag); error != ERR::Okay) return error;
 
       LightOptions options = { .Colour = { 1, 1, 1, 1 }, .Intensity = 1.0, .Range = 0, .Flags = LOF::NIL };
-      bool extended = false;
-      const bool distant = svg_tag_is(Child, SVF_feDistantLight);
-
-      for (int a=1; a < std::ssize(Child.Attribs); a++) {
-         const auto local = kotuku_attrib(Self, Child, Child.Attribs[a].Name);
-         if (local.empty()) continue;
-
-         const auto &val = Child.Attribs[a].Value;
-         auto invalid = [&]() {
-            log.warning("Invalid %s value for 'xvg:%.*s': '%s'", Child.name(), int(local.size()), local.data(),
-               val.c_str());
-         };
-
-         if (local IS "colour") {
-            FRGB rgb;
-            if (read_light_colour(val, rgb)) {
-               options.Colour = rgb;
-               options.Flags |= LOF::COLOUR;
-               extended = true;
-            }
-            else invalid();
-         }
-         else if (local IS "intensity") {
-            auto number = kt::font_traits::parse_number(val);
-            if ((number) and (std::isfinite(*number)) and (*number >= 0)) {
-               options.Intensity = *number;
-               extended = true;
-            }
-            else invalid();
-         }
-         else if (local IS "range") {
-            auto number = iequals("none", val) ? std::optional<double>(0.0) : kt::font_traits::parse_number(val);
-            if ((not number) or (not std::isfinite(*number)) or (*number < 0)) invalid();
-            else if ((distant) and (*number > 0)) {
-               log.warning("A distant light cannot have a range; 'xvg:range' is ignored.");
-            }
-            else {
-               options.Range = *number;
-               extended = true;
-            }
-         }
-         else if (local IS "shadows") {
-            if (iequals("false", val)) {
-               options.Flags |= LOF::NO_SHADOWS;
-               extended = true;
-            }
-            else if (not iequals("true", val)) invalid();
-         }
-         else log.warning("Unknown %s attribute %s", Child.name(), Child.Attribs[a].Name.c_str());
-      }
-
-      if (extended) {
+      if (parse_light_options(Self, Child, read_light_colour, options)) {
          if (auto error = fx->setLightOptions(light_index, &options); error != ERR::Okay) {
             log.warning("Failed to set the options of light %d: %s", light_index, GetErrorMsg(error));
          }
@@ -1316,6 +1350,166 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
       FreeResource(fx);
       return ERR::Init;
    }
+}
+
+//********************************************************************************************************************
+// Creates the VectorLighting of the scene from an xvg:lighting element.  Its attributes can omit their prefix because
+// the element is in the Kōtuku namespace.  Light children are added in document order; without any, effects keep their
+// own lights unless lights="none" is given.  A scene that already has lighting, such as lighting provided by the
+// application, keeps it.
+
+void svgState::proc_lighting(XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+
+   if (Self->Cloning) return;
+
+   if (Self->Scene->Compliance != VSC::NONE) {
+      log.warning("<%s> at line %d requires scene Compliance NONE.", Tag.name(), Tag.LineNo);
+      return;
+   }
+
+   if (Self->Scene->Lighting) {
+      log.warning("Ignoring <%s> at line %d; the scene already has lighting.", Tag.name(), Tag.LineNo);
+      return;
+   }
+
+   objVectorLighting *lighting;
+   if (NewObject(CLASSID::VECTORLIGHTING, &lighting) != ERR::Okay) return;
+   SetOwner(lighting, Self->Scene);
+
+   auto read_colour = [this](std::string_view Value, FRGB &Colour) -> bool {
+      if (iequals("currentColor", Value)) return current_colour(Self->Scene->Viewport, Colour);
+
+      VectorPainter painter;
+      if (vec::ReadPainter(nullptr, Value, &painter, nullptr) != ERR::Okay) return false;
+      Colour = painter.Colour;
+      return true;
+   };
+
+   auto set_number = [&](std::string_view Name, std::string_view Value, auto Setter) {
+      auto number = kt::font_traits::parse_number(Value);
+      if ((not number) or ((lighting->*Setter)(*number) != ERR::Okay)) {
+         log.warning("Invalid %s value for '%.*s': '%.*s'", Tag.name(), int(Name.size()), Name.data(),
+            int(Value.size()), Value.data());
+      }
+   };
+
+   bool no_lights = false;
+   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
+      const std::string_view name = Tag.Attribs[a].Name;
+      const auto &val = Tag.Attribs[a].Value;
+      if (name.starts_with("xmlns") or (name IS "id")) continue;
+      // Attributes in other namespaces are ignored.
+      const auto local = (name.find(':') IS std::string_view::npos) ? name : kotuku_attrib(Self, Tag, name);
+      if (local.empty()) continue;
+
+      if (local IS "units") {
+         if (iequals(val, "userSpaceOnUse")) lighting->setUnits(VUNIT::USERSPACE);
+         else if (iequals(val, "objectBoundingBox")) lighting->setUnits(VUNIT::BOUNDING_BOX);
+         else log.warning("Invalid units '%s' on %s.", val.c_str(), Tag.name());
+      }
+      else if ((local IS "colour") or (local IS "color") or (local IS "lighting-color") or
+               (local IS "lighting-colour")) {
+         FRGB rgb;
+         if (read_colour(val, rgb)) lighting->setColour(rgb);
+         else log.warning("Invalid colour '%s' on %s.", val.c_str(), Tag.name());
+      }
+      else if (local IS "intensity") set_number(local, val, &objVectorLighting::setIntensity);
+      else if (local IS "ambient") {
+         FRGB rgb;
+         if (iequals("none", val)) lighting->setAmbient(FRGB { 0, 0, 0, 0 });
+         else if (read_colour(val, rgb)) lighting->setAmbient(rgb);
+         else log.warning("Invalid ambient colour '%s' on %s.", val.c_str(), Tag.name());
+      }
+      else if (local IS "lights") {
+         if (iequals(kt::font_traits::trim(std::string_view(val)), "none")) no_lights = true;
+         else log.warning("Invalid lights '%s' on %s.", val.c_str(), Tag.name());
+      }
+      else if (local IS "matcap") {
+         std::string path;
+         auto error = resolve_matcap_path(Self, val, path);
+         if (error IS ERR::Okay) error = lighting->setMatcapPath(path);
+         if (error IS ERR::Okay) {
+            const auto field = FindField(lighting, kt::fieldhash("MatcapRef"), nullptr);
+            error = field ? lighting->set(field, val) : ERR::UnsupportedField;
+         }
+         if (error != ERR::Okay) log.warning("Failed to load matcap '%s': %s", val.c_str(), GetErrorMsg(error));
+      }
+      else if (local IS "matcapMode") {
+         const auto mode = kt::font_traits::trim(std::string_view(val));
+         if (iequals(mode, "reflect")) lighting->setMatcapMode(MTC::REFLECT);
+         else if (iequals(mode, "light")) lighting->setMatcapMode(MTC::LIGHT);
+         else if (iequals(mode, "environment")) lighting->setMatcapMode(MTC::ENVIRONMENT);
+         else log.warning("Invalid matcapMode '%s' on %s.", val.c_str(), Tag.name());
+      }
+      else if (local IS "matcapProjection") {
+         const auto projection = kt::font_traits::trim(std::string_view(val));
+         if (iequals(projection, "sphere")) lighting->setMatcapProjection(MTP::SPHERE);
+         else if (iequals(projection, "equirectangular")) lighting->setMatcapProjection(MTP::EQUIRECTANGULAR);
+         else log.warning("Invalid matcapProjection '%s' on %s.", val.c_str(), Tag.name());
+      }
+      else if (local IS "matcapBrightness") set_number(local, val, &objVectorLighting::setMatcapBrightness);
+      else if (local IS "matcapSaturation") set_number(local, val, &objVectorLighting::setMatcapSaturation);
+      else if (local IS "matcapRotation") set_number(local, val, &objVectorLighting::setMatcapRotation);
+      else if (local IS "matcapAxis") {
+         // The non-zero components are set first, because the axis can never pass through a zero vector.
+         if (auto axis = read_matcap_axis(val)) {
+            const auto [ x, y, z ] = *axis;
+            for (const bool zeros : { false, true }) {
+               if ((x IS 0) IS zeros) lighting->setMatcapAxisX(x);
+               if ((y IS 0) IS zeros) lighting->setMatcapAxisY(y);
+               if ((z IS 0) IS zeros) lighting->setMatcapAxisZ(z);
+            }
+         }
+         else log.warning("Invalid matcapAxis '%s' on %s.", val.c_str(), Tag.name());
+      }
+      else log.warning("Unknown %s attribute %s", Tag.name(), Tag.Attribs[a].Name.c_str());
+   }
+
+   // ClearLights() marks the lights as configured, so that effects are left without direct light.
+
+   if (no_lights) lighting->clearLights();
+
+   int light_index = 0;
+   for (auto &child : Tag.Children) {
+      if (not child.isTag()) continue;
+      if (svg_tag_is(child, SVF_desc) or svg_tag_is(child, SVF_title) or iequals("metadata", child.name())) continue;
+
+      if (svg_tag_is(child, SVF_feDistantLight) or svg_tag_is(child, SVF_fePointLight) or
+          svg_tag_is(child, SVF_feSpotLight)) {
+         if (no_lights) {
+            log.warning("<%s> at line %d declares lights=\"none\" and light children.", Tag.name(), Tag.LineNo);
+            no_lights = false;
+         }
+
+         if (auto error = parse_light_geometry(child, lighting, true, Tag); error != ERR::Okay) {
+            log.warning("Failed to add light %d of <%s> at line %d: %s", light_index, Tag.name(), Tag.LineNo,
+               GetErrorMsg(error));
+            FreeResource(lighting);
+            return;
+         }
+
+         LightOptions options;
+         if ((lighting->getLightOptions(light_index, &options) IS ERR::Okay) and
+             (parse_light_options(Self, child, read_colour, options))) {
+            if (auto error = lighting->setLightOptions(light_index, &options); error != ERR::Okay) {
+               log.warning("Failed to set the options of light %d: %s", light_index, GetErrorMsg(error));
+            }
+         }
+         light_index++;
+      }
+      else log.warning("Unrecognised %s child node '%s'", Tag.name(), child.name());
+   }
+
+   if (auto error = lighting->init(); error != ERR::Okay) {
+      log.warning("Failed to create the scene lighting of <%s> at line %d: %s", Tag.name(), Tag.LineNo,
+         GetErrorMsg(error));
+      FreeResource(lighting);
+      return;
+   }
+
+   track_object(Self, lighting);
 }
 
 //********************************************************************************************************************

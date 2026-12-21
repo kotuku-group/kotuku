@@ -1054,8 +1054,6 @@ static ERR SET_FrameRate(extSVG *Self, int Value)
 OutputMode: Selects one image from #AvailableMaps for scene draws, #Render() and #SaveImage().  Defaults to `FINAL`.
 Lookup: SVGM
 
-If the selected map becomes unavailable, the selection reverts to `FINAL`.
-
 *********************************************************************************************************************/
 
 static ERR GET_OutputMode(extSVG *Self, SVGM *Value)
@@ -1085,15 +1083,27 @@ static ERR SET_OutputMode(extSVG *Self, SVGM Value)
 /*********************************************************************************************************************
 
 -FIELD-
-ParamNames: Lists the names of the parameters that the document references.
+ParamNames: Lists the names of the parameters that the document declares or references.
 
-This field returns sorted, unique names declared in #ParamSchema or referenced by `param()`, `env()`, valid
-`xvg:requiredParams` tests and XVG expressions.  It includes parameters without supplied values.  XVG expressions
-contribute parameter variables and literal names passed to parameter helper functions.  The name of an
-`&lt;xvg:let&gt;` is inferred as an input only if one of its declarations reads that name, as in
-`xvg:num('margin', 4)`.  #SetKey() cannot change the value of any other derived name.  Names are reported
-without a leading `--`.  An `env()` binding in a custom property is reported when it reaches an element.  The
-array is empty before parsing or when the document has no parameters.
+ParamNames lists every parameter that the document accepts as input, sorted and without duplicates.  The list is
+rebuilt each time a document is parsed and is empty before the first parse.  A name is included if it is:
+
+<list type="bullet">
+<li>Declared by an `&lt;xvg:param&gt;` element.</li>
+<li>Referenced by `param()` or `env()` in an attribute or style, including references nested in fallbacks.  An
+`env()` binding in a CSS custom property is listed only if the property reaches an element.</li>
+<li>Tested by a valid `xvg:requiredParams` condition.</li>
+<li>Read by an XVG expression, either as a `$name` variable or as a literal name passed to a parameter helper such as
+`xvg:num('margin', 4)`.  This includes `xvg:if`, `&lt;xvg:let&gt;` and the `expr` of an `&lt;xvg:param&gt;`.</li>
+</list>
+
+Names are listed whether or not a value has been supplied for them.  Names whose values are computed by the document
+are excluded.  An `&lt;xvg:let&gt;` name is listed only if one of its
+declarations reads the incoming value of its own name.  XQuery dataset names and prolog variables are not listed.  A
+leading `--` is removed from each name.
+
+Values for these names can be supplied with #SetKey() or the #Path query string.  Use #ParamSchema to obtain the type,
+default value and editing hints for each parameter.
 
 *********************************************************************************************************************/
 
@@ -1108,15 +1118,47 @@ static ERR GET_ParamNames(extSVG *Self, std::span<std::string> &Value)
 -FIELD-
 ParamSchema: Describes the document parameters as UTF-8 JSON.
 
-After parsing, the JSON object has a `version` of 1 and a `params` array.  Each entry has a `name`, a `type`
-(`string`, `number`, `int`, `bool` or `colour`) and a boolean `declared`.  Entries from `&lt;xvg:params&gt;`
-appear in document order, followed by other names from #ParamNames in alphabetical order.  An inferred default
-describes a literal fallback at a reference and does not define the parameter.
+ParamSchema describes each parameter in #ParamNames so that clients such as editors can present typed controls for
+them.  The schema is rebuilt each time a document is parsed.  It is empty before the first parse and for documents
+that have no parameters.  Otherwise it is a JSON object such as the following:
 
-Entries can include a string `default`, `label`, `desc`, `group`, `pattern`, numeric `min`, `max`, `step` and a
-boolean `hidden`.  Colour entries include `alpha`.  An `options` array of value and label pairs includes a matching
-`strict` flag on the parameter.  These hints are for clients.  #SetKey() and query values take precedence over
-declared defaults regardless of the hints.  The field is empty before parsing or if there are no parameters.
+<pre>{"version":1,"params":[
+  {"name":"edge","type":"string","declared":true,"default":"black","strict":true,
+   "options":[{"value":"black","label":"Dark"},{"value":"white","label":"Light"}]},
+  {"name":"ink","type":"colour","declared":false,"default":"navy","alpha":true}
+]}</pre>
+
+In version `1` of the schema, the `params` array lists parameters declared by `&lt;xvg:param&gt;` in document order,
+followed by the remaining names in alphabetical order.  Every entry has the following members:
+
+<list type="bullet">
+<li>`name`: The parameter name, without a leading `--`.</li>
+<li>`type`: One of `string`, `number`, `int`, `bool` or `colour`.</li>
+<li>`declared`: `true` if the parameter is declared by `&lt;xvg:param&gt;`.</li>
+</list>
+
+The following members are optional and are omitted when unset:
+
+<list type="bullet">
+<li>`default`, `label`, `desc`, `group`, `pattern`: Strings.  The `default` is a string even for numeric and boolean
+types.  For a declared parameter it reports the `default` attribute as written, before any `expr` is applied.</li>
+<li>`min`, `max`, `step`: JSON numbers.</li>
+<li>`hidden`: `true` if editors can omit the parameter.</li>
+<li>`alpha`: Present for `colour` parameters only, indicating whether the colour can be translucent.</li>
+<li>`clamp`: `true` if resolved values of a bounded `number` or `int` parameter are clamped to `min` and `max`.
+Otherwise the bounds are hints for clients.</li>
+<li>`options`: An array of objects with string `value` and `label` members.  It is accompanied by `strict`, which is
+`false` if custom input is permitted alongside the listed choices.</li>
+</list>
+
+The schema describes the document and does not reflect supplied values.  Values set with #SetKey() or the #Path query
+string take precedence over the declared `default`, and only `clamp` causes the bounds to be enforced.
+
+The parser infers the entries of undeclared parameters from their references.  The `default` is the first literal
+fallback observed, e.g. `16` in `param(size) 16`.  The `type` is `number` for `xvg:num()` references, `colour` for
+colour fallbacks and paint references without a `none` or `url()` fallback, and `string` otherwise.  An inferred
+default describes one reference only and is not applied to other references of the same name.  Declare the parameter
+with `&lt;xvg:param&gt;` if different references suggest different controls.
 
 *********************************************************************************************************************/
 

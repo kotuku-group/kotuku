@@ -164,4 +164,6 @@ flute_test(filter_curve "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_curve.tir
 flute_test(filter_effects "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_effects.tiri" LABELS suite_graphics)
 if (UNIT_TESTS)
    flute_test(filter_cache "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_cache.tiri" LABELS suite_graphics)
+   flute_test(filter_scene_lighting "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_scene_lighting.tiri"
+      LABELS suite_graphics)
 endif ()

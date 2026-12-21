@@ -27,6 +27,7 @@ OBJECTPTR clGradientDiamond = nullptr, clGradientContour = nullptr, clGradientGo
 OBJECTPTR clGradientDiffusion = nullptr, clGradientDistal = nullptr;
 OBJECTPTR clVectorImage = nullptr, clVectorPattern = nullptr, clVector = nullptr;
 OBJECTPTR clVectorSpiral = nullptr, clVectorShape = nullptr, clVectorTransition = nullptr;
+OBJECTPTR clVectorLighting = nullptr;
 
 static OBJECTPTR modDisplay = nullptr;
 static OBJECTPTR modFont = nullptr;
@@ -136,6 +137,7 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
    if ((error = init_gradient()) != ERR::Okay) return error;
    if ((error = init_group()) != ERR::Okay) return error;
    if ((error = init_image()) != ERR::Okay) return error;
+   if ((error = init_lighting()) != ERR::Okay) return error;
    // Shapes
    if ((error = init_path()) != ERR::Okay) return error;
    if ((error = init_ellipse()) != ERR::Okay) return error;
@@ -205,6 +207,7 @@ static ERR MODExpunge(void)
    if (clVectorImage)      { FreeResource(clVectorImage);      clVectorImage = nullptr; }
    if (clVectorWave)       { FreeResource(clVectorWave);       clVectorWave = nullptr; }
    if (clVectorTransition) { FreeResource(clVectorTransition); clVectorTransition = nullptr; }
+   if (clVectorLighting)   { FreeResource(clVectorLighting);   clVectorLighting = nullptr; }
 
    // Base-classes
 

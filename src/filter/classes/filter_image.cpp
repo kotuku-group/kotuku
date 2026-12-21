@@ -361,10 +361,12 @@ static ERR draw_image_height(extImageFX *Self, const TClipRectangle<int> &Crop)
          });
    }
 
+   // Greyscale taps read the locked bitmap's memory directly.  Keep driver pixel callbacks on the calling thread.
+   const bool parallel = (Self->Bitmap->Flags & BMF::GREYSCALE) != BMF::NIL;
    return render_scalar_to_filter(Self, Crop.width(), Crop.height(), Self->AspectRatio, Self->ResampleMethod, true,
       [&](int X, int Y) {
          return image_height_sample(*Self->Bitmap, Self->HeightChannel, Crop.left + X, Crop.top + Y);
-      });
+      }, parallel);
 }
 
 /*********************************************************************************************************************

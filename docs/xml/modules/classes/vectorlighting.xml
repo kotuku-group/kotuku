@@ -1,0 +1,478 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>VectorLighting</name>
+    <type>class</type>
+    <module>Vector</module>
+    <comment>Defines the lighting of a VectorScene for the effects that opt into it.</comment>
+    <version>1</version>
+    <id>d73672f4</id>
+    <idstring>VECTORLIGHTING</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>VectorLighting holds a lighting configuration that is shared by every vector in a <class name="VectorScene">VectorScene</class>.  An application or theme defines its preferred lights once, and the lit effects of the scene follow them, so that highlights and shading are consistent across all widgets.  Changes to the lighting at run-time are reflected by every vector that relies on it.</p>
+<p>A VectorLighting object must be created as a child of the <class name="VectorScene">VectorScene</class> that it serves, and each scene can have no more than one.  Once initialised it is permanently bound to its scene, which refers to it through the <class name="VectorScene" field="Lighting">VectorScene.Lighting</class> field.  Freeing the object detaches it from the scene.</p>
+<pre>local lighting = scene.new('VectorLighting', { azimuth=225, elevation=40 })
+</pre>
+<p>The class supports every lighting configuration of <class name="LightingFX">LightingFX</class>:</p>
+<list type="bullet">
+<li>Direct lights, which are configured with <method>SetDistantLight</method>, <method>SetPointLight</method>, <method>SetSpotLight</method> and their <code>Add</code>
+siblings.  Each light can have its own colour, intensity, range and shadow setting; refer to <method>SetLightOptions</method>.
+The <fl>Azimuth</fl> and <fl>Elevation</fl> fields offer a simple means of configuring a single distant light.</li>
+<li>Ambient light, which is set with <fl>Ambient</fl>.</li>
+<li>Image based lighting from a matcap or an environment panorama, which is set with <fl>Matcap</fl> or <fl>MatcapPath</fl>.  SVG
+environments such as <code>environments:studio.svg</code> retain their high dynamic range.</li>
+</list>
+<p>Only the light sources are defined here.  The response of a surface to the light, such as its roughness and metalness, remains a property of each effect.  Effects that do not opt into scene lighting are unaffected by this class.</p>
+<p>Every change to the lighting is reported to the scene, which invalidates the content of buffered viewports and the cached results of the effects that rely on it.  The scene is not redrawn automatically, so that several fields can be changed before a single redraw is scheduled.</p></description>
+    <source>
+      <file path="scene/">lighting.cpp</file>
+    </source>
+  </info>
+
+  <methods>
+    <method>
+      <name>AddDistantLight</name>
+      <comment>Add a distant light source.</comment>
+      <prototype>ERR vl::AddDistantLight(OBJECTPTR Object, DOUBLE Azimuth, DOUBLE Elevation)</prototype>
+      <tiriPrototype>err = AddDistantLight(Azimuth:num, Elevation:num)</tiriPrototype>
+      <input>
+        <param type="DOUBLE" name="Azimuth">Direction angle for the light source on the XY plane (clockwise), in degrees from the X axis.</param>
+        <param type="DOUBLE" name="Elevation">Direction angle for the light source from the XY plane towards the Z axis, in degrees.  A positive value points towards the viewer of the content.</param>
+      </input>
+      <description>
+<p>This method adds a distant light after any lights that are already configured.  The arguments are those of <method>SetDistantLight</method>.  The new light uses the default <fl>Colour</fl>, an intensity of 1, an unlimited range and shadows, except that the first light takes the value of <fl>Intensity</fl>.  Use <method>SetLightOptions</method> to change them.</p>
+      </description>
+      <tags>mutates-object</tags>
+    </method>
+
+    <method>
+      <name>AddPointLight</name>
+      <comment>Add a point light source.</comment>
+      <prototype>ERR vl::AddPointLight(OBJECTPTR Object, DOUBLE X, DOUBLE Y, DOUBLE Z)</prototype>
+      <tiriPrototype>err = AddPointLight(X:num, Y:num, Z:num)</tiriPrototype>
+      <input>
+        <param type="DOUBLE" name="X">X location for the light source.</param>
+        <param type="DOUBLE" name="Y">Y location for the light source.</param>
+        <param type="DOUBLE" name="Z">Z location for the light source.</param>
+      </input>
+      <description>
+<p>This method adds a point light after any lights that are already configured.  The arguments are those of <method>SetPointLight</method>, and the rules of <method>AddDistantLight</method> apply.</p>
+      </description>
+      <tags>mutates-object</tags>
+    </method>
+
+    <method>
+      <name>AddSpotLight</name>
+      <comment>Add a spot light source.</comment>
+      <prototype>ERR vl::AddSpotLight(OBJECTPTR Object, DOUBLE X, DOUBLE Y, DOUBLE Z, DOUBLE PX, DOUBLE PY, DOUBLE PZ, DOUBLE Exponent, DOUBLE ConeAngle)</prototype>
+      <tiriPrototype>err = AddSpotLight(X:num, Y:num, Z:num, PX:num, PY:num, PZ:num, Exponent:num, ConeAngle:num)</tiriPrototype>
+      <input>
+        <param type="DOUBLE" name="X">X location for the light source.</param>
+        <param type="DOUBLE" name="Y">Y location for the light source.</param>
+        <param type="DOUBLE" name="Z">Z location for the light source.</param>
+        <param type="DOUBLE" name="PX">X location of the light source's target.</param>
+        <param type="DOUBLE" name="PY">Y location of the light source's target.</param>
+        <param type="DOUBLE" name="PZ">Z location of the light source's target.</param>
+        <param type="DOUBLE" name="Exponent">Exponent value controlling the focus for the light source.</param>
+        <param type="DOUBLE" name="ConeAngle">A limiting cone which restricts the region where the light is projected, or 0 to disable.  Specified in degrees.</param>
+      </input>
+      <description>
+<p>This method adds a spot light after any lights that are already configured.  The arguments are those of <method>SetSpotLight</method>, and the rules of <method>AddDistantLight</method> apply.</p>
+      </description>
+      <tags>mutates-object</tags>
+    </method>
+
+    <method>
+      <name>ClearLights</name>
+      <comment>Remove all direct light sources.</comment>
+      <prototype>ERR vl::ClearLights(OBJECTPTR Object)</prototype>
+      <tiriPrototype>err = ClearLights()</tiriPrototype>
+      <description>
+<p>This method removes every light that was configured by the light methods, leaving <fl>LightCount</fl> at zero.  Use it for a scene that is lit only by <fl>Ambient</fl> light or by an environment from <fl>Matcap</fl>.  The value of <fl>Intensity</fl> is kept and is given to the next light to be configured.</p>
+      </description>
+      <tags>mutates-object</tags>
+    </method>
+
+    <method>
+      <name>GetLight</name>
+      <comment>Read the type, position and direction of a light.</comment>
+      <prototype>ERR vl::GetLight(OBJECTPTR Object, INT Index, struct LightGeometry * Light)</prototype>
+      <tiriPrototype>err = GetLight(Index:num, Light:any)</tiriPrototype>
+      <input>
+        <param type="INT" name="Index">Index of the light, from zero.</param>
+        <param type="struct LightGeometry *" name="Light">Receives the geometry of the light.</param>
+      </input>
+      <description>
+<p>This method copies the geometry of the light at Index into a <st>LightGeometry</st> structure, where 0 is the first light that was configured.  <code>Type</code> is always set.  The members that do not apply to the type are set to zero, such as <code>Azimuth</code> and <code>Elevation</code> for a point light.</p>
+      </description>
+    </method>
+
+    <method>
+      <name>GetLightOptions</name>
+      <comment>Read the colour, intensity, range and shadow setting of a light.</comment>
+      <prototype>ERR vl::GetLightOptions(OBJECTPTR Object, INT Index, struct LightOptions * Options)</prototype>
+      <tiriPrototype>err = GetLightOptions(Index:num, Options:any)</tiriPrototype>
+      <input>
+        <param type="INT" name="Index">Index of the light, from zero.</param>
+        <param type="struct LightOptions *" name="Options">Receives the options of the light.</param>
+      </input>
+      <description>
+<p>This method copies the options of the light at Index into a <st>LightOptions</st> structure, in the form accepted by <method>SetLightOptions</method>.  If the light uses the default <fl>Colour</fl>, the <code>COLOUR</code> flag is not set and <code>Colour</code> is white.</p>
+      </description>
+    </method>
+
+    <method>
+      <name>SetDistantLight</name>
+      <comment>Configure the lighting with a distant light source.</comment>
+      <prototype>ERR vl::SetDistantLight(OBJECTPTR Object, DOUBLE Azimuth, DOUBLE Elevation)</prototype>
+      <tiriPrototype>err = SetDistantLight(Azimuth:num, Elevation:num)</tiriPrototype>
+      <input>
+        <param type="DOUBLE" name="Azimuth">Direction angle for the light source on the XY plane (clockwise), in degrees from the X axis.</param>
+        <param type="DOUBLE" name="Elevation">Direction angle for the light source from the XY plane towards the Z axis, in degrees.  A positive value points towards the viewer of the content.</param>
+      </input>
+      <description>
+<p>This method replaces every configured light with a distant light.  The new light takes the value of <fl>Intensity</fl> and uses the default <fl>Colour</fl>, an unlimited range and shadows.</p>
+<p>A distant light can be thought of as like the light from the sun.  An infinite number of parallel light rays travel in the direction that the distant light points to, so a distant light illuminates every vector in the scene from the same direction, regardless of its position.</p>
+      </description>
+      <tags>mutates-object</tags>
+    </method>
+
+    <method>
+      <name>SetLight</name>
+      <comment>Change the position and direction of a light.</comment>
+      <prototype>ERR vl::SetLight(OBJECTPTR Object, INT Index, struct LightGeometry * Light)</prototype>
+      <tiriPrototype>err = SetLight(Index:num, Light:any)</tiriPrototype>
+      <input>
+        <param type="INT" name="Index">Index of the light, from zero.</param>
+        <param type="struct LightGeometry *" name="Light">The new geometry of the light.</param>
+      </input>
+      <description>
+<p>This method changes the geometry of the light at Index, where 0 is the first light that was configured.  It is intended for moving a light that is already configured, for example to animate it, so the light keeps its place in the list and the options set by <method>SetLightOptions</method>.  Read the light with <method>GetLight</method>, change the members of interest and pass the structure back.</p>
+<p><code>Type</code> must be the light's current type; a light cannot be changed into a different kind of light.  The members that apply to the type are used as the arguments of <method>SetDistantLight</method>, <method>SetPointLight</method> or <method>SetSpotLight</method>, and the others are ignored.  The light is unchanged if an error is returned.</p>
+      </description>
+      <tags>mutates-object</tags>
+    </method>
+
+    <method>
+      <name>SetLightOptions</name>
+      <comment>Set the colour, intensity, range and shadows of a light.</comment>
+      <prototype>ERR vl::SetLightOptions(OBJECTPTR Object, INT Index, struct LightOptions * Options)</prototype>
+      <tiriPrototype>err = SetLightOptions(Index:num, Options:any)</tiriPrototype>
+      <input>
+        <param type="INT" name="Index">Index of the light, from zero.</param>
+        <param type="struct LightOptions *" name="Options">The options to apply.</param>
+      </input>
+      <description>
+<p>This method sets the options of the light at Index, where 0 is the first light that was configured.  All of the options in the <st>LightOptions</st> structure are applied together.  The options are validated before the light is changed, so the light is unchanged if an error is returned.</p>
+<list type="bullet">
+<li><code>Colour</code> replaces the default <fl>Colour</fl> for this light if <code>Flags</code> includes <code>COLOUR</code>.  Its alpha is ignored.  Without
+the flag the light uses the default <fl>Colour</fl>.</li>
+<li><code>Intensity</code> multiplies the light's colour.  It must be zero or greater.  Setting the intensity of the first light
+also sets <fl>Intensity</fl>.</li>
+<li><code>Range</code> is the distance at which a point or spot light fades to nothing, in the units of its z coordinate.  Zero
+means that the light is unlimited.  A distant light cannot have a range.</li>
+<li>The <code>NO_SHADOWS</code> flag stops the light from casting shadows.</li>
+</list>
+<p>The options follow the rules of <class name="LightingFX" method="SetLightOptions">LightingFX.SetLightOptions()</class>.  <method>SetDistantLight</method> and its siblings reset the options of the light they configure.</p>
+      </description>
+      <tags>mutates-object</tags>
+    </method>
+
+    <method>
+      <name>SetPointLight</name>
+      <comment>Configure the lighting with a point light source.</comment>
+      <prototype>ERR vl::SetPointLight(OBJECTPTR Object, DOUBLE X, DOUBLE Y, DOUBLE Z)</prototype>
+      <tiriPrototype>err = SetPointLight(X:num, Y:num, Z:num)</tiriPrototype>
+      <input>
+        <param type="DOUBLE" name="X">X location for the light source.</param>
+        <param type="DOUBLE" name="Y">Y location for the light source.</param>
+        <param type="DOUBLE" name="Z">Z location for the light source.</param>
+      </input>
+      <description>
+<p>This method replaces every configured light with a point light.  The new light takes the value of <fl>Intensity</fl> and uses the default <fl>Colour</fl> and an unlimited range.</p>
+<p>A point light sends light out from the specified (X, Y, Z) location equally in all directions.  A light bulb or open flame is a good example of a point light.  The location is interpreted according to <fl>Units</fl>.</p>
+      </description>
+      <tags>mutates-object</tags>
+    </method>
+
+    <method>
+      <name>SetSpotLight</name>
+      <comment>Configure the lighting with a spot light source.</comment>
+      <prototype>ERR vl::SetSpotLight(OBJECTPTR Object, DOUBLE X, DOUBLE Y, DOUBLE Z, DOUBLE PX, DOUBLE PY, DOUBLE PZ, DOUBLE Exponent, DOUBLE ConeAngle)</prototype>
+      <tiriPrototype>err = SetSpotLight(X:num, Y:num, Z:num, PX:num, PY:num, PZ:num, Exponent:num, ConeAngle:num)</tiriPrototype>
+      <input>
+        <param type="DOUBLE" name="X">X location for the light source.</param>
+        <param type="DOUBLE" name="Y">Y location for the light source.</param>
+        <param type="DOUBLE" name="Z">Z location for the light source.  The positive Z-axis comes out towards the person viewing the content and assuming that one unit along the Z-axis equals one unit in X and Y.</param>
+        <param type="DOUBLE" name="PX">X location of the light source's target.</param>
+        <param type="DOUBLE" name="PY">Y location of the light source's target.</param>
+        <param type="DOUBLE" name="PZ">Z location of the light source's target.</param>
+        <param type="DOUBLE" name="Exponent">Exponent value controlling the focus for the light source.</param>
+        <param type="DOUBLE" name="ConeAngle">A limiting cone which restricts the region where the light is projected, or 0 to disable.  Specified in degrees.</param>
+      </input>
+      <description>
+<p>This method replaces every configured light with a spot light.  The new light takes the value of <fl>Intensity</fl> and uses the default <fl>Colour</fl> and an unlimited range.</p>
+<p>A spot light beams light rays from the defined (X, Y, Z) position to the (PX, PY, PZ) position.  The Exponent and ConeAngle work together to constrain the edge of the light projection.  The positions are interpreted according to <fl>Units</fl>.</p>
+      </description>
+      <tags>mutates-object</tags>
+    </method>
+
+  </methods>
+
+  <fields>
+    <field>
+      <name>Ambient</name>
+      <comment>Ambient light that reaches every surface equally.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>struct FRGB</type>
+      <description>
+<p>Ambient light reaches every point of a surface equally, from no particular direction, so that areas facing away from the light or lying in shadow are not black.  The light is the RGB value of the colour multiplied by its alpha.</p>
+<p>An effect that opts into scene lighting keeps its own ambient light until this field is set.  Once it is set, the scene's value replaces the ambient light of those effects, and this includes transparent black, which removes their ambient light.  Setting the field to <code>NULL</code> restores the ambient light of each effect.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Azimuth</name>
+      <comment>The direction of the primary distant light on the XY plane, in degrees.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Azimuth and <fl>Elevation</fl> offer a simple means of configuring the lighting with a single distant light, without calling <method>SetDistantLight</method>.  Azimuth is the direction angle of the light on the XY plane (clockwise), in degrees from the X axis.</p>
+<p>If no light is configured, writing this field configures a distant light with an <fl>Elevation</fl> of zero.  If the first light is a distant light, its azimuth is changed and its options are kept.  If the first light is a point or spot light, <code>ERR::InvalidState</code> is returned.  Reading the field returns zero if the first light is not a distant light.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Colour</name>
+      <comment>The default colour of the light sources.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>struct FRGB</type>
+      <description>
+<p>The colour of every light that does not define its own colour with <method>SetLightOptions</method>.  The alpha component is not used; the strength of a light is set by its intensity.  The default colour is pure white.  Setting the field to <code>NULL</code> restores the default.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Elevation</name>
+      <comment>The direction of the primary distant light from the XY plane, in degrees.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Elevation is the direction angle of the primary distant light from the XY plane towards the Z axis, in degrees.  A positive value points towards the viewer of the content.</p>
+<p>If no light is configured, writing this field configures a distant light with an <fl>Azimuth</fl> of zero.  The other rules of <fl>Azimuth</fl> apply.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Intensity</name>
+      <comment>Multiplies the colour of the primary light.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
+      <description>
+<p>The colour of the first light is multiplied by this value.  The default is 1, and the value must be zero or greater. Use <method>SetLightOptions</method> to set the intensity of other lights.</p>
+<p>The value can be set before or after the light is configured, as <method>SetDistantLight</method> and its siblings give the new light this intensity.  It is retained when the lights are cleared.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>LightCount</name>
+      <comment>The number of configured light sources.</comment>
+      <access read="G">Get</access>
+      <type>INT</type>
+      <description>
+<p>The number of direct lights that have been configured.  It is zero until a light is configured, and after <method>ClearLights</method> is called.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Matcap</name>
+      <comment>A matcap or environment image, supplied as a bitmap.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="Bitmap">*Bitmap</type>
+      <description>
+<p>A matcap ('material capture') is an image of a sphere that reflects an environment.  Alternatively, an equirectangular panorama can be used if <fl>MatcapProjection</fl> is <code>EQUIRECTANGULAR</code>.  Effects that opt into scene lighting use it for reflections and image based lighting, according to <fl>MatcapMode</fl>.  Refer to <class name="LightingFX" field="Matcap">LightingFX.Matcap</class> for details of how the image is used.</p>
+<p>Setting this field to a bitmap replaces any image that was loaded from <fl>MatcapPath</fl>, and clears that field.  The bitmap must be initialised and use 32 bits per pixel; otherwise <code>ERR::InvalidValue</code> is returned and the field is unchanged.  The bitmap is pinned until it is replaced or the lighting is freed, so an attempt to free it earlier is deferred.  Set the field to <code>NULL</code>, or <fl>MatcapPath</fl> to an empty string, to remove the image.</p>
+<p>When the image was loaded from <fl>MatcapPath</fl>, reading this field returns the loaded bitmap.  It returns <code>NULL</code> if the environment is an HDR SVG document, as its pixels are retained in floating point.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapAxisX</name>
+      <comment>X component of the rotation axis for an equirectangular environment.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The component must be finite and defaults to 0.  When changing the axis, set a new non-zero component before clearing the last non-zero component.  The axis is normalised when used.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapAxisY</name>
+      <comment>Y component of the rotation axis for an equirectangular environment.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The component must be finite and defaults to 1.  When changing the axis, set a new non-zero component before clearing the last non-zero component.  The axis is normalised when used.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapAxisZ</name>
+      <comment>Z component of the rotation axis for an equirectangular environment.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The component must be finite and defaults to 0.  When changing the axis, set a new non-zero component before clearing the last non-zero component.  The axis is normalised when used.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapBrightness</name>
+      <comment>Scales the brightness of the environment.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
+      <description>
+<p>The value must be finite and non-negative.  The default is 1.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapMode</name>
+      <comment>Selects how the environment lights a surface.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="MTC">MTC</type>
+      <description>
+<p>Refer to <class name="LightingFX" field="MatcapMode">LightingFX.MatcapMode</class> for a description of the modes.  The default is <code>REFLECT</code>.</p>
+<types lookup="MTC"/>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapPath</name>
+      <comment>Loads a matcap or environment from a file.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Set this field to the path of an image file that the <class name="Image">Image</class> class supports, or of an SVG document, to use it as the <fl>Matcap</fl>.  The file is loaded immediately.  If it cannot be loaded, the error is returned and the current image, if any, is kept.  Setting the field to an empty string removes the image, and setting <fl>Matcap</fl> clears the field.</p>
+<p>SVG documents such as the panoramas of the <code>environments:</code> volume are rendered at their native size, and parameters can be passed in a query string, as in <code>environments:bridge.svg?brightness=1.2</code>.  If the document produces HDR content, as most of the bundled environments do by default, it is rendered in linear floating point so that its highlights are retained for reflections and bloom.  Pass <code>?hdr=0</code> to render it as a 32-bit image instead.</p>
+<p>Panoramas require a <fl>MatcapProjection</fl> of <code>EQUIRECTANGULAR</code>, which is not selected automatically.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapProjection</name>
+      <comment>Selects the projection of the environment image.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="MTP">MTP</type>
+      <description>
+<p>Use <code>SPHERE</code>, the default, for a matcap and <code>EQUIRECTANGULAR</code> for a panorama.</p>
+<types lookup="MTP"/>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapRotation</name>
+      <comment>Rotates the environment lookup direction by an angle in degrees.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Sphere matcaps rotate around the view axis.  Equirectangular environments rotate around <fl>MatcapAxisX</fl>, <fl>MatcapAxisY</fl> and <fl>MatcapAxisZ</fl>, which default to rotation around the Y axis.  The angle must be finite and defaults to 0.</p>
+<p>Rotation does not change the pixels of the environment, so data that effects have prepared from them remains valid.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapSaturation</name>
+      <comment>Scales the colour saturation of the environment.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
+      <description>
+<p>The value must be finite and non-negative.  The default is 1.  A value of 0 gives greyscale, and values above 1 increase saturation.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Units</name>
+      <comment>The coordinate system of point and spot lights.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VUNIT">VUNIT</type>
+      <description>
+<p><code>USERSPACE</code>, the default, places point and spot lights in the coordinates of the scene, so that a single light illuminates every vector from its own position in the window.  <code>BOUNDING_BOX</code> places them in the bounding box of each lit vector, so that each vector is lit as if it had its own copy of the light.  Distant lights are not affected.</p>
+<types lookup="VUNIT"/>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Returns an <code>xvg:lighting</code> element that describes the lighting.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>The result is a complete element that the SVG parser can read back to recreate the lighting.  The SVG class writes it in the <code>defs</code> of a saved document whose scene has lighting.  The attributes <code>units</code>, <code>colour</code>, <code>intensity</code>, <code>ambient</code>, <code>matcap</code>, <code>matcapMode</code>, <code>matcapProjection</code>, <code>matcapBrightness</code>, <code>matcapSaturation</code>, <code>matcapRotation</code> and <code>matcapAxis</code> are written when they differ from their defaults, except that <code>ambient</code> is written whenever <fl>Ambient</fl> has been set, as <code>none</code> if it is fully transparent.  Each light is written as an <code>feDistantLight</code>, <code>fePointLight</code> or <code>feSpotLight</code> child in order, with its options as <code>xvg:colour</code>, <code>xvg:intensity</code>, <code>xvg:range</code> and <code>xvg:shadows</code>.  The intensity of the first light is written only if it differs from <fl>Intensity</fl>.  If <method>ClearLights</method> has removed all lights, the element has a <code>lights=&quot;none&quot;</code> attribute.  Without one or the other, opted-in effects keep their own lights.</p>
+<p>An environment loaded from an SVG document keeps its original reference, so it can be reloaded from the same document folder.  A <fl>MatcapPath</fl> set through the API must be relative to the document or refer to a volume such as <code>environments:</code>.  An environment supplied as a <fl>Matcap</fl> bitmap cannot be written, and <code>ERR::NoSupport</code> is returned.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="LOF" comment="Options for a light of LightingFX or VectorLighting; refer to LightOptions.">
+      <const name="COLOUR">The light uses its own Colour in place of the default Colour of its owner.</const>
+      <const name="NO_SHADOWS">The light casts no shadows.</const>
+    </constants>
+
+    <constants lookup="LS" comment="Light source identifiers.">
+      <const name="DISTANT">Distant light source.</const>
+      <const name="POINT">Point light source.</const>
+      <const name="SPOT">Spot light source.</const>
+    </constants>
+
+    <constants lookup="MTC" comment="Uses of a matcap or environment by LightingFX's COMBINED type; refer to LightingFX.MatcapMode.">
+      <const name="ENVIRONMENT">Add diffuse irradiance and specular reflection from the environment alongside the light sources.</const>
+      <const name="LIGHT">Use the matcap as the diffuse light, in place of the diffuse light of the light sources.</const>
+      <const name="REFLECT">Add the matcap to the specular light as a reflection of the environment.  This is the default.</const>
+    </constants>
+
+    <constants lookup="MTP" comment="Projection of an image supplied as a matcap or environment.">
+      <const name="EQUIRECTANGULAR">A 360 by 180 degree longitude-latitude panorama.</const>
+      <const name="SPHERE">An orthographic image of a lit sphere.  This is the default.</const>
+    </constants>
+
+    <constants lookup="VUNIT">
+      <const name="BOUNDING_BOX">Coordinates are scaled to the object's bounding box.</const>
+      <const name="UNDEFINED">Either the default setting will be applied or the setting will be inherited from a parent object.</const>
+      <const name="USERSPACE">Coordinates are scaled to the current viewport.</const>
+    </constants>
+
+  </types>
+  <structs>
+    <struct name="LightGeometry" comment="Type, position and direction of one light of LightingFX or VectorLighting, read by GetLight() and applied by SetLight().">
+      <field name="Type" type="LS" lookup="LS">The kind of light.  SetLight() requires the light's current type.</field>
+      <field name="Azimuth" type="DOUBLE">Distant lights: direction angle on the XY plane (clockwise), in degrees from the X axis.</field>
+      <field name="Elevation" type="DOUBLE">Distant lights: direction angle from the XY plane towards the Z axis, in degrees.</field>
+      <field name="X" type="DOUBLE">Point and spot lights: X location of the light source.</field>
+      <field name="Y" type="DOUBLE">Point and spot lights: Y location of the light source.</field>
+      <field name="Z" type="DOUBLE">Point and spot lights: Z location of the light source.</field>
+      <field name="PX" type="DOUBLE">Spot lights: X location of the light source's target.</field>
+      <field name="PY" type="DOUBLE">Spot lights: Y location of the light source's target.</field>
+      <field name="PZ" type="DOUBLE">Spot lights: Z location of the light source's target.</field>
+      <field name="Exponent" type="DOUBLE">Spot lights: exponent controlling the focus of the light.</field>
+      <field name="ConeAngle" type="DOUBLE">Spot lights: limiting cone angle in degrees, or 0 for no cone.</field>
+    </struct>
+
+    <struct name="LightOptions" comment="Options for one light of LightingFX or VectorLighting, applied by SetLightOptions().">
+      <field name="Colour" type="struct FRGB">Colour of the light if Flags includes COLOUR, in the colour space of the owner's Colour.  Alpha is ignored.</field>
+      <field name="Intensity" type="DOUBLE">Multiplies the colour of the light.  Zero or greater; 1 leaves the light unchanged.</field>
+      <field name="Range" type="DOUBLE">Distance at which a point or spot light reaches zero, in the units of its z coordinate, or 0 for an unlimited light.</field>
+      <field name="Flags" type="LOF" lookup="LOF">Optional settings.</field>
+    </struct>
+
+  </structs>
+</book>

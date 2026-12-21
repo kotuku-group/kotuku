@@ -285,6 +285,41 @@ end
    end
 end
 
+-- A shallow ramp confined to the low byte of a greyscale map.  Enlarge it enough to span multiple worker bands.
+
+@Test function GreyscaleHeightsRetainSubpixelGradients()
+   local scene <close> = makeScene()
+   local w, h = 320, 240
+   local filter = makeFilter(scene, w, h)
+   local map = filter.new('ImageFX')
+   local grey = map.new('Bitmap', { width=2, height=2, bitsPerPixel=16, flags=BMF_GREYSCALE })
+   local pixels = array<byte, grey.size>
+   pixels.fill(128)
+   pixels[0], pixels[2] = 0, 64
+   pixels[grey.lineWidth], pixels[grey.lineWidth + 2] = 128, 192
+   check grey.acWrite(pixels)
+   map.{ aspectRatio=ARF_NONE, outputMode=FOM_HEIGHT }
+   check map.init()
+
+   local heights = floats(w * h)
+   check filter.mtEvaluate(w, h, nil, heights)
+   for y in {0 to h} do
+      local v = math.clamp((y + 0.5) * 2 / h - 0.5, 0, 1)
+      for x in {0 to w by 31} do
+         local u = math.clamp((x + 0.5) * 2 / w - 0.5, 0, 1)
+         local expected = (32768 + 64 * u + 128 * v) / 65535
+         assert(math.abs(heights[y * w + x] - expected) < 1e-7, f'Greyscale height at {x},{y}')
+      end
+   end
+
+   filter.new('EdgeFX', { input=map, method=FDM_CENTRAL, outputMode=EOM_GRADIENT, unitX=2, unitY=2 })
+   local slopes = floats(w * h * 2)
+   check filter.mtEvaluate(w, h, nil, slopes)
+   local centre = (h / 2 * w + w / 2) * 2
+   assert(math.abs(slopes[centre] - 128 / w / 65535) < 1e-7 and
+      math.abs(slopes[centre + 1] - 256 / h / 65535) < 1e-7, 'Keep both fractional displacement components')
+end
+
 -- RenderTo selects the target precision independently of Evaluate's four-channel map interface.
 
 @Test function GreyMapPreservesEvaluationFormat()

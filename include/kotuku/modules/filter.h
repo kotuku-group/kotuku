@@ -86,13 +86,12 @@ enum class LMM : int {
    STANDARD = 1,
 };
 
-// Light source identifiers.
+// Sources of the light configuration of a LightingFX effect.
 
-enum class LS : int {
+enum class LLS : int {
    NIL = 0,
-   DISTANT = 0,
-   SPOT = 1,
-   POINT = 2,
+   LOCAL = 0,
+   SCENE = 1,
 };
 
 // Lighting algorithm for the LightingFX class.
@@ -116,23 +115,6 @@ enum class MCH : int {
    LUMINANCE = 4,
 };
 
-// Uses of the matcap of LightingFX's COMBINED type; refer to LightingFX.MatcapMode.
-
-enum class MTC : int {
-   NIL = 0,
-   REFLECT = 0,
-   LIGHT = 1,
-   ENVIRONMENT = 2,
-};
-
-// Projection of the image supplied to LightingFX as a matcap.
-
-enum class MTP : int {
-   NIL = 0,
-   SPHERE = 0,
-   EQUIRECTANGULAR = 1,
-};
-
 // Enhanced lighting features for the LightingFX class.  These apply only when the enhanced pipeline is in use; refer to LightingFX.Features.
 
 enum class LFX : uint32_t {
@@ -149,16 +131,6 @@ enum class LFX : uint32_t {
 };
 
 DEFINE_ENUM_FLAG_OPERATORS(LFX)
-
-// Options for a light of the LightingFX class; refer to LightOptions.
-
-enum class LOF : uint32_t {
-   NIL = 0,
-   COLOUR = 0x00000001,
-   NO_SHADOWS = 0x00000002,
-};
-
-DEFINE_ENUM_FLAG_OPERATORS(LOF)
 
 enum class EM : int {
    NIL = 0,
@@ -1142,27 +1114,6 @@ struct RemapTransfer {
    double Exponent;        // GAMMA exponent.
    double Offset;          // GAMMA offset.
    int    Mask;            // MASK bit mask in [0, 255].
-};
-
-struct LightOptions {
-   struct FRGB Colour;    // Colour of the light if Flags includes COLOUR, in the colour space of LightingFX.Colour.  Alpha is ignored.
-   double Intensity;      // Multiplies the colour of the light.  Zero or greater; 1 leaves the light unchanged.
-   double Range;          // Distance at which a point or spot light reaches zero, in the units of its z coordinate, or 0 for an unlimited light.
-   LOF    Flags;          // Optional settings.
-};
-
-struct LightGeometry {
-   LS     Type;       // The kind of light.  SetLight() requires the light's current type.
-   double Azimuth;    // Distant lights: direction angle on the XY plane (clockwise), in degrees from the X axis.
-   double Elevation;  // Distant lights: direction angle from the XY plane towards the Z axis, in degrees.
-   double X;          // Point and spot lights: X location of the light source.
-   double Y;          // Point and spot lights: Y location of the light source.
-   double Z;          // Point and spot lights: Z location of the light source.
-   double PX;         // Spot lights: X location of the light source's target.
-   double PY;         // Spot lights: Y location of the light source's target.
-   double PZ;         // Spot lights: Z location of the light source's target.
-   double Exponent;   // Spot lights: exponent controlling the focus of the light.
-   double ConeAngle;  // Spot lights: limiting cone angle in degrees, or 0 for no cone.
 };
 
 // ImageFX class definition
@@ -4969,13 +4920,18 @@ class objLightingFX : public objFilterEffect {
       return ERR::Okay;
    }
 
+   inline ERR getLightSource(LLS &Value) noexcept {
+      auto field = &this->Class->Dictionary[47];
+      return field->GetValue(this, &Value);
+   }
+
    inline ERR getMaterialModel(LMM &Value) noexcept {
       auto field = &this->Class->Dictionary[46];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getRoughness(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[68];
+      auto field = &this->Class->Dictionary[69];
       return field->GetValue(this, &Value);
    }
 
@@ -4985,7 +4941,7 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR getReflectivityChannel(MCH &Value) noexcept {
-      auto field = &this->Class->Dictionary[56];
+      auto field = &this->Class->Dictionary[57];
       return field->GetValue(this, &Value);
    }
 
@@ -5008,12 +4964,12 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR getAmbient(struct FRGB * &Value) noexcept {
-      auto field = &this->Class->Dictionary[64];
+      auto field = &this->Class->Dictionary[65];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getNormalConvention(NMC &Value) noexcept {
-      auto field = &this->Class->Dictionary[54];
+      auto field = &this->Class->Dictionary[55];
       return field->GetValue(this, &Value);
    }
 
@@ -5023,7 +4979,7 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR getRoughnessChannel(MCH &Value) noexcept {
-      auto field = &this->Class->Dictionary[61];
+      auto field = &this->Class->Dictionary[62];
       return field->GetValue(this, &Value);
    }
 
@@ -5033,7 +4989,7 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR getMatcapProjection(MTP &Value) noexcept {
-      auto field = &this->Class->Dictionary[59];
+      auto field = &this->Class->Dictionary[60];
       return field->GetValue(this, &Value);
    }
 
@@ -5043,17 +4999,17 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR getMatcapAxisY(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[49];
+      auto field = &this->Class->Dictionary[50];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getMatcapAxisZ(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[53];
+      auto field = &this->Class->Dictionary[54];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getMatcapBrightness(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[50];
+      auto field = &this->Class->Dictionary[51];
       return field->GetValue(this, &Value);
    }
 
@@ -5068,7 +5024,7 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR getReflectionBlur(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[48];
+      auto field = &this->Class->Dictionary[49];
       return field->GetValue(this, &Value);
    }
 
@@ -5078,7 +5034,7 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR getAORadius(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[66];
+      auto field = &this->Class->Dictionary[67];
       return field->GetValue(this, &Value);
    }
 
@@ -5113,12 +5069,12 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR getCavity(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[62];
+      auto field = &this->Class->Dictionary[63];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getDetail(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[57];
+      auto field = &this->Class->Dictionary[58];
       return field->GetValue(this, &Value);
    }
 
@@ -5138,7 +5094,7 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR getMetalness(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[55];
+      auto field = &this->Class->Dictionary[56];
       return field->GetValue(this, &Value);
    }
 
@@ -5173,17 +5129,17 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR getMatcapPath(std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[63];
+      auto field = &this->Class->Dictionary[64];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getNormalMap(OBJECTPTR &Value) noexcept {
-      auto field = &this->Class->Dictionary[58];
+      auto field = &this->Class->Dictionary[59];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getNormalStrength(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[52];
+      auto field = &this->Class->Dictionary[53];
       return field->GetValue(this, &Value);
    }
 
@@ -5193,12 +5149,12 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR getOcclusionStrength(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[51];
+      auto field = &this->Class->Dictionary[52];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getRoughnessMap(OBJECTPTR &Value) noexcept {
-      auto field = &this->Class->Dictionary[65];
+      auto field = &this->Class->Dictionary[66];
       return field->GetValue(this, &Value);
    }
 
@@ -5220,13 +5176,18 @@ class objLightingFX : public objFilterEffect {
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
+   inline ERR setLightSource(const LLS Value) noexcept {
+      auto field = &this->Class->Dictionary[47];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
    inline ERR setMaterialModel(const LMM Value) noexcept {
       auto field = &this->Class->Dictionary[46];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setRoughness(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[68];
+      auto field = &this->Class->Dictionary[69];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -5236,7 +5197,7 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR setReflectivityChannel(const MCH Value) noexcept {
-      auto field = &this->Class->Dictionary[56];
+      auto field = &this->Class->Dictionary[57];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -5256,12 +5217,12 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR setAmbient(const struct FRGB & Value) noexcept {
-      auto field = &this->Class->Dictionary[64];
+      auto field = &this->Class->Dictionary[65];
       return field->WriteValue(this, field, FD_STRUCT, &Value);
    }
 
    inline ERR setNormalConvention(const NMC Value) noexcept {
-      auto field = &this->Class->Dictionary[54];
+      auto field = &this->Class->Dictionary[55];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -5271,7 +5232,7 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR setRoughnessChannel(const MCH Value) noexcept {
-      auto field = &this->Class->Dictionary[61];
+      auto field = &this->Class->Dictionary[62];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -5281,7 +5242,7 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR setMatcapProjection(const MTP Value) noexcept {
-      auto field = &this->Class->Dictionary[59];
+      auto field = &this->Class->Dictionary[60];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -5291,17 +5252,17 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR setMatcapAxisY(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[49];
+      auto field = &this->Class->Dictionary[50];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setMatcapAxisZ(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[53];
+      auto field = &this->Class->Dictionary[54];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setMatcapBrightness(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[50];
+      auto field = &this->Class->Dictionary[51];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -5316,7 +5277,7 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR setReflectionBlur(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[48];
+      auto field = &this->Class->Dictionary[49];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -5326,7 +5287,7 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR setAORadius(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[66];
+      auto field = &this->Class->Dictionary[67];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -5336,12 +5297,12 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR setConstant(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[47];
+      auto field = &this->Class->Dictionary[48];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setExponent(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[67];
+      auto field = &this->Class->Dictionary[68];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -5351,7 +5312,7 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR setUnitX(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[60];
+      auto field = &this->Class->Dictionary[61];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -5361,12 +5322,12 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR setCavity(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[62];
+      auto field = &this->Class->Dictionary[63];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setDetail(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[57];
+      auto field = &this->Class->Dictionary[58];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -5386,7 +5347,7 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR setMetalness(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[55];
+      auto field = &this->Class->Dictionary[56];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -5421,17 +5382,17 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR setMatcapPath(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[63];
+      auto field = &this->Class->Dictionary[64];
       return field->WriteValue(this, field, 0x00904308, &Value);
    }
 
    inline ERR setNormalMap(OBJECTPTR Value) noexcept {
-      auto field = &this->Class->Dictionary[58];
+      auto field = &this->Class->Dictionary[59];
       return field->WriteValue(this, field, 0x08100309, Value);
    }
 
    inline ERR setNormalStrength(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[52];
+      auto field = &this->Class->Dictionary[53];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -5441,12 +5402,12 @@ class objLightingFX : public objFilterEffect {
    }
 
    inline ERR setOcclusionStrength(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[51];
+      auto field = &this->Class->Dictionary[52];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setRoughnessMap(OBJECTPTR Value) noexcept {
-      auto field = &this->Class->Dictionary[65];
+      auto field = &this->Class->Dictionary[66];
       return field->WriteValue(this, field, 0x08100309, Value);
    }
 

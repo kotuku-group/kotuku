@@ -1,0 +1,334 @@
+-- Tests for the ownership, configuration and invalidation behaviour of VectorLighting.
+
+   include 'vector', 'display'
+
+function newScene()
+   local scene = obj.new('VectorScene', { pageWidth=120, pageHeight=80 })
+   scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%' })
+   return scene
+end
+
+-- Calls Function and expects it to raise Code.  A failure to initialise an object is raised as ERR_Init, with the
+-- original error described in the message.
+
+function expectError(Code, Message, Function)
+   local raised = false
+   try
+      Function()
+   except e
+      raised = true
+      local matched = (e.code is Code) or
+         ((e.code is ERR_Init) and (e.message.find(mSys.GetErrorMsg(Code)) != nil))
+      assert(matched, f'{Message}: expected error {Code}, received {e.code} ({e.message})')
+   end
+   assert(raised, Message)
+end
+
+-- A buffered viewport shows a VectorImage of a bitmap.  Changing the bitmap's pixels is not detected by the scene, so
+-- the buffer keeps its cached content until the shared content of the scene is reported as modified.  This exposes
+-- whether a change to the lighting increments the scene's ShareVersion.
+
+function bufferedProbe()
+   local probe = { }
+   probe.scene = obj.new('VectorScene', { pageWidth=120, pageHeight=80 })
+   local viewport = probe.scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%' })
+   probe.source = obj.new('bitmap', { width=40, height=30, bitsPerPixel=32, bkgd='255,0,0,255' })
+   probe.source.acClear()
+   local image = probe.scene.new('VectorImage', {
+      bitmap=probe.source, units=VUNIT_BOUNDING_BOX, spreadMethod=VSPREAD_CLIP
+   })
+   check probe.scene.mtAddDef('probe_image', image)
+   local buffered = viewport.new('VectorViewport', { x=20, y=20, width=50, height=40, buffered=true })
+   buffered.new('VectorRectangle', { x=0, y=0, width=40, height=30, fill='url(#probe_image)' })
+   probe.bitmap = obj.new('bitmap', { width=120, height=80, bitsPerPixel=32, bkgd='0,0,0,255' })
+   probe.lighting = probe.scene.new('VectorLighting', { })
+   probe.colour = 0
+
+   probe.draw = function()
+      probe.bitmap.acClear()
+      probe.scene.bitmap = probe.bitmap
+      probe.scene.acDraw()
+      return mSys.GenCRC32(0, probe.bitmap.data, probe.bitmap.size)
+   end
+
+   -- Change the source pixels and confirm that the buffer is stale, then apply Change and confirm that the buffer is
+   -- refreshed.
+
+   probe.expectRefresh = function(Name, Change)
+      local stale = probe.draw()
+      probe.colour = (probe.colour + 85) % 256
+      probe.source.bkgd = f'0,{probe.colour},255,255'
+      probe.source.acClear()
+      assert(probe.draw() is stale, f'{Name}: the buffer is expected to retain its content before the change')
+      Change(probe.lighting)
+      assert(probe.draw() != stale, f'{Name}: a change to the lighting must refresh buffered viewports')
+   end
+
+   return probe
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function AttachesToScene()
+   local scene <close> = newScene()
+   assert(scene.lighting is nil, 'A new scene has no lighting')
+
+   local lighting = scene.new('VectorLighting', { })
+   assert(scene.lighting?.id is lighting.id, 'VectorScene.Lighting refers to the attached lighting')
+   assert(lighting.lightCount is 0, 'No lights are configured by default')
+   assert(lighting.intensity is 1, 'The default intensity is 1')
+   assert(lighting.units is VUNIT_USERSPACE, 'The default units are USERSPACE')
+   assert(lighting.matcapMode is MTC_REFLECT, 'The default matcap mode is REFLECT')
+   assert(lighting.matcapProjection is MTP_SPHERE, 'The default projection is SPHERE')
+   assert(lighting.matcapAxisY is 1 and lighting.matcapAxisX is 0 and lighting.matcapAxisZ is 0,
+      'The default axis is Y')
+   assert(lighting.matcap is nil and lighting.matcapPath is nil, 'No environment is loaded by default')
+
+   local colour = lighting.colour
+   assert(colour.red is 1 and colour.green is 1 and colour.blue is 1, 'The default colour is white')
+end
+
+@Test function RejectsNonSceneOwner()
+   local scene <close> = newScene()
+   local viewport = scene.viewport
+   expectError(ERR_UnsupportedOwner, 'A viewport cannot own a VectorLighting object', function()
+      viewport.new('VectorLighting', { })
+   end)
+   expectError(ERR_UnsupportedOwner, 'The script cannot own a VectorLighting object', function()
+      obj.new('VectorLighting', { })
+   end)
+   assert(scene.lighting is nil, 'A rejected object does not attach to the scene')
+end
+
+@Test function RejectsSecondLighting()
+   local scene <close> = newScene()
+   local first = scene.new('VectorLighting', { })
+   expectError(ERR_ResourceExists, 'A scene can have only one VectorLighting object', function()
+      scene.new('VectorLighting', { })
+   end)
+   assert(scene.lighting?.id is first.id, 'The first lighting remains attached')
+end
+
+@Test function CannotChangeOwner()
+   local scene <close> = newScene()
+   local other <close> = newScene()
+   local lighting = scene.new('VectorLighting', { })
+   expectError(ERR_Immutable, 'The lighting is permanently bound to its scene', function()
+      check mSys.SetOwner(lighting, other)
+   end)
+   assert(lighting.owner?.id is scene.id, 'The owner is unchanged')
+   assert(scene.lighting?.id is lighting.id and other.lighting is nil, 'The scenes are unchanged')
+end
+
+@Test function FreeDetachesFromScene()
+   local scene <close> = newScene()
+   local lighting = scene.new('VectorLighting', { })
+   lighting.free()
+   assert(scene.lighting is nil, 'Freeing the lighting detaches it from the scene')
+
+   local replacement = scene.new('VectorLighting', { })
+   assert(scene.lighting?.id is replacement.id, 'A new lighting can be attached after the first is freed')
+end
+
+@Test function SceneFreeReleasesLighting()
+   local scene = newScene()
+   local lighting = scene.new('VectorLighting', { azimuth=45 })
+   local uid = lighting.id
+   scene.free()
+   assert(obj.find(uid) is nil, 'The lighting is freed with its scene')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function DistantLightMethods()
+   local scene <close> = newScene()
+   local lighting = scene.new('VectorLighting', { })
+
+   check lighting.mtSetDistantLight(135, 30)
+   assert(lighting.lightCount is 1, 'SetDistantLight configures one light')
+   assert(lighting.azimuth is 135 and lighting.elevation is 30, 'The primary angles are readable')
+
+   check lighting.mtAddDistantLight(300, 10)
+   check lighting.mtAddPointLight(10, 20, 30)
+   check lighting.mtAddSpotLight(1, 2, 3, 4, 5, 6, 7, 8)
+   assert(lighting.lightCount is 4, 'Lights can be appended without restriction')
+
+   local geometry = struct.new('LightGeometry')
+   check lighting.mtGetLight(1, geometry)
+   assert(geometry.type is LS_DISTANT and geometry.azimuth is 300 and geometry.elevation is 10, 'Second light')
+   check lighting.mtGetLight(2, geometry)
+   assert(geometry.type is LS_POINT and geometry.x is 10 and geometry.y is 20 and geometry.z is 30, 'Third light')
+   assert(geometry.azimuth is 0, 'Members that do not apply to the type are zero')
+   check lighting.mtGetLight(3, geometry)
+   assert(geometry.type is LS_SPOT and geometry.pz is 6 and geometry.exponent is 7 and geometry.coneAngle is 8,
+      'Fourth light')
+
+   geometry.x = 50
+   check lighting.mtSetLight(3, geometry)
+   check lighting.mtGetLight(3, geometry)
+   assert(geometry.x is 50, 'SetLight moves a light')
+
+   geometry.type = LS_POINT
+   expectError(ERR_Mismatch, 'SetLight cannot change the type of a light', function()
+      check lighting.mtSetLight(3, geometry)
+   end)
+   expectError(ERR_OutOfRange, 'GetLight rejects an invalid index', function()
+      check lighting.mtGetLight(4, geometry)
+   end)
+
+   check lighting.mtSetPointLight(1, 2, 3)
+   assert(lighting.lightCount is 1, 'SetPointLight replaces every light')
+
+   check lighting.mtClearLights()
+   assert(lighting.lightCount is 0, 'ClearLights removes every light')
+end
+
+@Test function PrimaryAngleFields()
+   local scene <close> = newScene()
+   local lighting = scene.new('VectorLighting', { elevation=40 })
+   assert(lighting.lightCount is 1, 'Writing an angle configures a distant light')
+   assert(lighting.azimuth is 0 and lighting.elevation is 40, 'The other angle defaults to zero')
+
+   lighting.azimuth = 225
+   assert(lighting.lightCount is 1 and lighting.azimuth is 225 and lighting.elevation is 40,
+      'Writing an angle updates the primary distant light')
+
+   check lighting.mtSetPointLight(1, 2, 3)
+   assert(lighting.azimuth is 0, 'The azimuth reads zero when the primary light is not distant')
+   expectError(ERR_InvalidState, 'The angles cannot be written to a point light', function()
+      lighting.azimuth = 90
+   end)
+end
+
+@Test function IntensityFollowsPrimaryLight()
+   local scene <close> = newScene()
+   local lighting = scene.new('VectorLighting', { intensity=0.5 })
+
+   check lighting.mtSetDistantLight(90, 45)
+   local options = struct.new('LightOptions')
+   check lighting.mtGetLightOptions(0, options)
+   assert(options.intensity is 0.5, 'A new primary light takes the value of Intensity')
+   assert(not (options.flags has LOF_COLOUR), 'A new light uses the default colour')
+
+   options.intensity = 2
+   options.range     = 0
+   options.flags     = LOF_COLOUR | LOF_NO_SHADOWS
+   options.colour.red, options.colour.green, options.colour.blue = 1, 0.5, 0.25
+   check lighting.mtSetLightOptions(0, options)
+   assert(lighting.intensity is 2, 'Setting the options of the first light updates Intensity')
+
+   local read = struct.new('LightOptions')
+   check lighting.mtGetLightOptions(0, read)
+   assert(read.flags is (LOF_COLOUR | LOF_NO_SHADOWS), 'The flags are retained')
+   assert(read.colour.green is 0.5, 'The colour is retained')
+
+   options.range = 10
+   expectError(ERR_InvalidValue, 'A distant light cannot have a range', function()
+      check lighting.mtSetLightOptions(0, options)
+   end)
+
+   check lighting.mtClearLights()
+   assert(lighting.intensity is 2, 'Intensity is retained when the lights are cleared')
+   check lighting.mtAddPointLight(0, 0, 10)
+   check lighting.mtGetLightOptions(0, read)
+   assert(read.intensity is 2, 'The next primary light takes the retained intensity')
+end
+
+@Test function FieldValidation()
+   local scene <close> = newScene()
+   local lighting = scene.new('VectorLighting', { })
+
+   expectError(ERR_OutOfRange, 'Only BOUNDING_BOX and USERSPACE units are supported', function()
+      lighting.units = VUNIT_UNDEFINED
+   end)
+   lighting.units = VUNIT_BOUNDING_BOX
+   assert(lighting.units is VUNIT_BOUNDING_BOX, 'Units can be changed')
+
+   expectError(ERR_OutOfRange, 'Intensity cannot be negative', function()
+      lighting.intensity = -1
+   end)
+   expectError(ERR_OutOfRange, 'The matcap axis cannot be zero', function()
+      lighting.matcapAxisY = 0
+   end)
+   expectError(ERR_OutOfRange, 'Brightness cannot be negative', function()
+      lighting.matcapBrightness = -0.5
+   end)
+
+   lighting.matcapMode = MTC_ENVIRONMENT
+   lighting.matcapProjection = MTP_EQUIRECTANGULAR
+   assert(lighting.matcapMode is MTC_ENVIRONMENT and lighting.matcapProjection is MTP_EQUIRECTANGULAR,
+      'The matcap mode and projection can be changed')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function MatcapPathLoadsImagesAndEnvironments()
+   local scene <close> = newScene()
+   local lighting = scene.new('VectorLighting', { })
+
+   lighting.matcapPath = 'environments:studio.svg?hdr=0'
+   local bitmap = lighting.matcap
+   assert(bitmap != nil, 'An SDR environment is rendered to a bitmap')
+   assert(bitmap.width is 1024 and bitmap.height is 512, 'The environment is rendered at its native size')
+   assert(lighting.matcapPath is 'environments:studio.svg?hdr=0', 'The path is retained')
+
+   lighting.matcapPath = 'environments:studio.svg'
+   assert(lighting.matcap is nil, 'An HDR environment is not exposed as an 8-bit bitmap')
+   assert(lighting.matcapPath is 'environments:studio.svg', 'The HDR path is retained')
+
+   local failed = false
+   try
+      lighting.matcapPath = 'environments:missing_file.svg'
+   except e
+      failed = true
+   end
+   assert(failed, 'A missing file is reported')
+   assert(lighting.matcapPath is 'environments:studio.svg', 'A failed load keeps the current environment')
+
+   lighting.matcapPath = ''
+   assert(lighting.matcapPath is nil and lighting.matcap is nil, 'An empty path removes the environment')
+end
+
+@Test function MatcapAcceptsClientBitmap()
+   local scene <close> = newScene()
+   local lighting = scene.new('VectorLighting', { })
+   local bitmap = obj.new('bitmap', { width=32, height=32, bitsPerPixel=32, bkgd='128,128,128,255' })
+   bitmap.acClear()
+
+   lighting.matcap = bitmap
+   assert(lighting.matcap?.id is bitmap.id, 'The client bitmap is used as the matcap')
+
+   local grey = obj.new('bitmap', { width=32, height=32, bitsPerPixel=8 })
+   expectError(ERR_InvalidValue, 'A matcap requires 32 bits per pixel', function()
+      lighting.matcap = grey
+   end)
+   assert(lighting.matcap?.id is bitmap.id, 'A rejected bitmap keeps the current matcap')
+
+   lighting.matcap = nil
+   assert(lighting.matcap is nil, 'The matcap can be removed')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function ChangesRefreshBufferedViewports()
+   local probe = bufferedProbe()
+   defer probe.scene.free() end
+
+   probe.expectRefresh('SetDistantLight', function(Lighting) check Lighting.mtSetDistantLight(45, 60) end)
+   probe.expectRefresh('Azimuth', function(Lighting) Lighting.azimuth = 90 end)
+   probe.expectRefresh('Intensity', function(Lighting) Lighting.intensity = 0.75 end)
+   probe.expectRefresh('Ambient', function(Lighting) Lighting.ambient = '#404040' end)
+   probe.expectRefresh('Units', function(Lighting) Lighting.units = VUNIT_BOUNDING_BOX end)
+   probe.expectRefresh('MatcapRotation', function(Lighting) Lighting.matcapRotation = 30 end)
+   probe.expectRefresh('MatcapPath', function(Lighting) Lighting.matcapPath = 'environments:studio.svg?hdr=0' end)
+   probe.expectRefresh('ClearLights', function(Lighting) check Lighting.mtClearLights() end)
+end
+
+@Test function AttachAndFreeRefreshBufferedViewports()
+   local probe = bufferedProbe()
+   defer probe.scene.free() end
+
+   probe.expectRefresh('Free', function(Lighting) Lighting.free() end)
+   assert(probe.scene.lighting is nil, 'The lighting is detached')
+   probe.expectRefresh('Attach', function() probe.scene.new('VectorLighting', { }) end)
+end

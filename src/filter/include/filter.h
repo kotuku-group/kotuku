@@ -1376,6 +1376,8 @@ filter_operation describe_flowfx(const extFilterEffect *);
 filter_operation describe_imagefx(const extFilterEffect *);
 filter_operation describe_isolinefx(const extFilterEffect *);
 filter_operation describe_lightingfx(const extFilterEffect *);
+void resolve_lightingfx_scene(extFilterEffect *);
+void mix_lightingfx_scene(const extFilterEffect *, class filter_cache_hasher &);
 filter_operation describe_lookupfx(const extFilterEffect *);
 filter_operation describe_mathfx(const extFilterEffect *);
 filter_operation describe_morphfx(const extFilterEffect *);
@@ -1741,7 +1743,7 @@ inline void filter_image_kernel(const agg::image_filter_lut &Kernel, int X, int 
 
 template<class Sample>
 inline ERR render_scalar_to_filter(extFilterEffect *Effect, int Width, int Height, ARF AspectRatio,
-   VSM Method, bool Bounded, Sample Tap)
+   VSM Method, bool Bounded, Sample Tap, bool Parallel = false)
 {
    agg::trans_affine forward, inverse;
    if (auto error = filter_image_transform(Effect, Width, Height, AspectRatio, forward, inverse);
@@ -1772,11 +1774,11 @@ inline ERR render_scalar_to_filter(extFilterEffect *Effect, int Width, int Heigh
       return Tap(std::clamp(X, 0, Width - 1), std::clamp(Y, 0, Height - 1));
    };
 
-   for (int y = top; y < bottom; y++) {
-      auto row = data + std::ptrdiff_t(y) * (layout.Stride / sizeof(float));
+   auto render_row = [&](int Y) {
+      auto row = data + std::ptrdiff_t(Y) * (layout.Stride / sizeof(float));
       for (int x = left; x < right; x++) {
          double sx, sy;
-         map_filter_pixel_centre(inverse, x, y, sx, sy);
+         map_filter_pixel_centre(inverse, x, Y, sx, sy);
 
          // Pixels outside the image (including letterboxing) retain the surface's invalid sample.
 
@@ -1814,7 +1816,12 @@ inline ERR render_scalar_to_filter(extFilterEffect *Effect, int Width, int Heigh
             row[x] = Bounded ? float(std::clamp(height, 0.0, 1.0)) : finite_hdr(float(height));
          }
       }
-   }
+   };
+
+   const int workers = Parallel ? filter_row_workers(right - left, bottom - top) : 1;
+   filter_rows_limited(right - left, top, bottom, [&](int Start, int End) {
+      for (int y = Start; y < End; y++) render_row(y);
+   }, workers);
 
    return ERR::Okay;
 }
