@@ -299,18 +299,13 @@ static ERR allocate_percentile_tree_scratch(extPercentileFX *Self, size_t Sample
 template <class Draw>
 static void draw_percentile_bands(const TClipRectangle<int> &Output, int Workers, Draw DrawBand)
 {
-   if (Workers IS 1) DrawBand(percentile_rank::area { Output.left, Output.top, Output.width(), Output.height() }, 0);
-   else {
-      BS::thread_pool pool(Workers);
-      for (int i=0; i < Workers; ++i) {
+   filter_rows_limited(Output.width(), 0, Workers, [&](int First, int Last) {
+      for (int i = First; i < Last; ++i) {
          const int start = Output.top + int(int64_t(Output.height()) * i / Workers);
          const int end = Output.top + int(int64_t(Output.height()) * (i + 1) / Workers);
-         pool.detach_task([&, i, band = percentile_rank::area { Output.left, start, Output.width(), end - start }]() {
-            DrawBand(band, i);
-         });
+         DrawBand(percentile_rank::area { Output.left, start, Output.width(), end - start }, i);
       }
-      pool.wait();
-   }
+   }, Workers);
 }
 
 //********************************************************************************************************************

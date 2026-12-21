@@ -771,12 +771,7 @@ static ERR halftone_rasterise(extHalftoneFX *Self, const halftone_geometry &Geom
       }
    };
 
-   if (workers IS 1) process(0, 1);
-   else {
-      BS::thread_pool pool(workers);
-      pool.detach_blocks(0, workers, process);
-      pool.wait();
-   }
+   filter_rows_limited(width, 0, workers, process, workers);
 
    return ERR::Okay;
 }

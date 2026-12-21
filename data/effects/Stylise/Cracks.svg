@@ -22,8 +22,10 @@
         label="Colour" desc="Tint along the floor of each crack."/>
       <xvg:param name="opacity" type="number" default="0.4" min="0" max="1" step="0.01" clamp="true"
         label="Opacity" desc="Strength of the tint."/>
+      <xvg:param name="light" type="string" default="scene" values="scene,local"
+        label="Light" desc="scene follows the scene's lighting if it has any; local always uses the azimuth."/>
       <xvg:param name="azimuth" type="number" default="225" min="0" max="360" step="1"
-        label="Azimuth" desc="Light direction in degrees clockwise from the right."/>
+        label="Azimuth" desc="Light direction in degrees clockwise from the right, when the scene has no light."/>
     </xvg:group>
   </xvg:params>
   <!-- Calibrate the lattice to the mean cell width of each tiling. -->
@@ -52,14 +54,20 @@
       <xvg:feMath in="profile" in2="minimum" operator="max" result="groove"/>
       <xvg:feMath in="groove" operator="multiply" valueB="{-$depth * $width}" result="height"/>
 
-      <!-- Normalise the light plus ambient term so that flat areas keep their original brightness. -->
+      <!-- Divide the light plus an ambient term by the same lighting of a flat surface, so that flat areas keep their
+           original brightness whatever the elevation, colour and intensity of the scene's lights. -->
       <feDiffuseLighting in="height" surfaceScale="48" kernelUnitLength="{1 div 24}" diffuseConstant="0.5"
-        result="light">
+        xvg:light="{$light}" result="light">
+        <feDistantLight azimuth="{$azimuth}" elevation="45"/>
+      </feDiffuseLighting>
+      <xvg:feMath in="height" operator="multiply" valueB="0" result="flat"/>
+      <feDiffuseLighting in="flat" surfaceScale="48" kernelUnitLength="{1 div 24}" diffuseConstant="0.5"
+        xvg:light="{$light}" result="flatLight">
         <feDistantLight azimuth="{$azimuth}" elevation="45"/>
       </feDiffuseLighting>
       <xvg:feMath in="light" operator="add" valueB="0.15" result="ambient"/>
-      <xvg:feMath in="ambient" operator="multiply" valueB="{1 div (0.15 + 0.5 * math:sin(xvg:rad(45)))}"
-        result="shade"/>
+      <xvg:feMath in="flatLight" operator="add" valueB="0.15" result="level"/>
+      <xvg:feMath in="ambient" in2="level" operator="divide" result="shade"/>
 
       <feFlood flood-color="{$colour}" result="tint"/>
       <xvg:feMath in="tint" channel="A" operator="multiply" valueB="{$opacity}" result="strength"/>

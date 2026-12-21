@@ -274,21 +274,10 @@ static void motion_blur_bands(const motion_blur::rect &Area, bool Columns, size_
    if ((Area.left >= Area.right) or (Area.top >= Area.bottom)) return;
    const int span = Columns ? Area.width() : Area.height();
    const int length = Columns ? Area.height() : Area.width();
-   const int workers = filter_row_workers(length, span, std::max(Cost, size_t(1)));
-   if (workers < 2) {
-      Function(Area);
-      return;
-   }
-
-   BS::thread_pool pool(workers);
-   for (int i = 0; i < workers; ++i) {
-      const int start = int(int64_t(span) * i / workers), end = int(int64_t(span) * (i + 1) / workers);
-      motion_blur::rect band = Columns ?
-         motion_blur::rect { Area.left + start, Area.top, Area.left + end, Area.bottom } :
-         motion_blur::rect { Area.left, Area.top + start, Area.right, Area.top + end };
-      pool.detach_task([&, band]() { Function(band); });
-   }
-   pool.wait();
+   filter_rows(length, 0, span, [&](int Start, int End) {
+      Function(Columns ? motion_blur::rect { Area.left + Start, Area.top, Area.left + End, Area.bottom } :
+         motion_blur::rect { Area.left, Area.top + Start, Area.right, Area.top + End });
+   }, std::max(Cost, size_t(1)));
 }
 
 //********************************************************************************************************************

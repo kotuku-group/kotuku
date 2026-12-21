@@ -653,14 +653,144 @@ private:
 
 //********************************************************************************************************************
 
+// Shared by mesh preparation and raster bands, and joined when the vector module is expunged.
+
+static std::mutex glGouraudPoolLock;
+static std::unique_ptr<BS::thread_pool<>> glGouraudPool;
+
+void shutdown_gouraud_pool()
+{
+   std::lock_guard lock(glGouraudPoolLock);
+   glGouraudPool.reset();
+}
+
+static BS::thread_pool<> * gouraud_pool()
+{
+   std::lock_guard lock(glGouraudPoolLock);
+   if (not glGouraudPool) {
+      const auto threads = std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
+      if (threads IS 1) return nullptr;
+      glGouraudPool.reset(new (std::nothrow) BS::thread_pool<>(threads));
+   }
+   return glGouraudPool.get();
+}
+
+// Bin in painter's order. The bevel around an edge extends at most half a pixel from its vertices.
+// Include a pixel for subpixel rounding. Bound replication for tall, heavily overlapping triangles.
+
+constexpr int GOURAUD_BAND_HEIGHT = 32;
+
+static bool bin_gouraud_triangles(const std::vector<GouraudTriangle> &Triangles, const agg::rect_i &Clip,
+   std::vector<std::vector<size_t>> &Bands)
+{
+   const int height = Clip.y2 - Clip.y1 + 1;
+   if ((Triangles.size() < 256) or (height < 64)) return false;
+   Bands.resize(1 + (height - 1) / GOURAUD_BAND_HEIGHT);
+   size_t entries = 0;
+   for (size_t i = 0; i < Triangles.size(); i++) {
+      const auto &y = Triangles[i].y;
+      // Clip against inclusive pixel rows, including partial coverage of the last row.
+      const double top = std::max(double(Clip.y1), std::floor(std::min({ y[0], y[1], y[2] }) - 1.0));
+      const double bottom = std::min(double(Clip.y2), std::floor(std::max({ y[0], y[1], y[2] }) + 1.0));
+      if (top > bottom) continue;
+      const int first = int(top - Clip.y1) / GOURAUD_BAND_HEIGHT;
+      const int last = int(bottom - Clip.y1) / GOURAUD_BAND_HEIGHT;
+      entries += size_t(last - first + 1);
+      if (entries > 4 * Triangles.size()) return false;
+      for (int b = first; b <= last; b++) Bands[b].push_back(i);
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+
+// For small opaque triangles the general rasteriser's sort and scanline setup cost more than shading.
+// Accumulate the six bevel edges into a small grid and shade the covered interval directly. The same
+// subpixel edge integrals and Gouraud span preserve AA, colour rounding and compositing at the boundary.
+
+template<class SpanGen>
+static bool draw_small_gouraud(SpanGen &Span, const GouraudTriangle &Triangle,
+   agg::renderer_base<agg::pixfmt_psl> &Base, const agg::rendering_buffer &Mask,
+   agg::rasterizer_cells_aa<agg::cell_aa> &Edges)
+{
+   constexpr int max_width = 32, max_cells = 256;
+   const auto &x = Triangle.x, &y = Triangle.y;
+   constexpr double limit = double(agg::poly_max_coord) / agg::poly_subpixel_scale - 1;
+   for (int i = 0; i < 3; i++) {
+      if (not ((std::abs(x[i]) < limit) and (std::abs(y[i]) < limit))) return false;
+   }
+   const double w = std::max({ x[0], x[1], x[2] }) - std::min({ x[0], x[1], x[2] });
+   const double h = std::max({ y[0], y[1], y[2] }) - std::min({ y[0], y[1], y[2] });
+   if (not ((w + 3 <= max_width) and ((w + 3) * (h + 3) <= max_cells))) return false;
+
+   Edges.reset();
+   Span.rewind(0);
+   double vx, vy;
+   Span.vertex(&vx, &vy);
+   const int x0 = agg::ras_conv_dbl::xi(vx), y0 = agg::ras_conv_dbl::yi(vy);
+   int ax = x0, ay = y0;
+   for (int i = 1; i < 6; i++) {
+      Span.vertex(&vx, &vy);
+      const int bx = agg::ras_conv_dbl::xi(vx), by = agg::ras_conv_dbl::yi(vy);
+      Edges.line(ax, ay, bx, by);
+      ax = bx;
+      ay = by;
+   }
+   Edges.line(ax, ay, x0, y0);
+
+   const int width = Edges.max_x() - Edges.min_x() + 1, height = Edges.max_y() - Edges.min_y() + 1;
+   if ((width > max_width) or (int64_t(width) * height > max_cells)) return false;
+   struct Cell { int area, cover; };
+   Cell cells[max_cells];
+   std::fill_n(cells, width * height, Cell{});
+   Edges.visit_unsorted([&](const agg::cell_aa &C) {
+      auto &cell = cells[(C.y - Edges.min_y()) * width + C.x - Edges.min_x()];
+      cell.area += C.area;
+      cell.cover += C.cover;
+   });
+
+   const auto &clip = Base.clip_box();
+   const int x1 = std::max({ Edges.min_x(), clip.x1, 0 });
+   const int x2 = std::min({ Edges.max_x(), clip.x2, int(Mask.width()) - 1 });
+   if (x1 > x2) return true;
+   Span.prepare();
+   for (int py = std::max({ Edges.min_y(), clip.y1, 0 });
+        py <= std::min({ Edges.max_y(), clip.y2, int(Mask.height()) - 1 }); py++) {
+      const auto row = cells + (py - Edges.min_y()) * width;
+      int cover = 0;
+      uint8_t covers[max_width];
+      const auto *mask = Mask.row_ptr(py);
+      int first = x2 + 1, last = x1 - 1;
+      for (int px = Edges.min_x(); px <= x2; px++) {
+         const auto &cell = row[px - Edges.min_x()];
+         cover += cell.cover;
+         if (px < x1) continue;
+         const int area = cover * (2 * agg::poly_subpixel_scale) - cell.area;
+         const int alpha = std::min(255, std::abs(area >> (agg::poly_subpixel_shift + 1)));
+         covers[px - x1] = uint8_t((255 + alpha * mask[px]) >> 8);
+         if (alpha) {
+            first = std::min(first, px);
+            last = px;
+         }
+      }
+      if (last >= first) {
+         agg::rgba8 colours[max_width];
+         const int len = last - first + 1;
+         Span.generate(colours, first, py, len);
+         Base.ren().blend_color_hspan(first, py, len, colours, covers + (first - x1), 255);
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+
 static void render_gouraud_triangles(const GouraudCache &Cache, double Resolution, VCS ColourSpace,
    agg::renderer_base<agg::pixfmt_psl> &RenderBase, agg::rendering_buffer &PathMaskBuffer)
 {
    typedef agg::span_allocator<agg::rgba8> span_allocator_type;
    span_allocator_type span_allocator;
-   agg::rasterizer_scanline_aa<> triangle_raster;
    agg::alpha_mask_gray8 alpha_mask(PathMaskBuffer);
-   agg::scanline_u8_am<agg::alpha_mask_gray8> masked_scanline(alpha_mask);
 
    // The Resolution field reduces the gradient's colour resolution, mirroring the field gradients.  It maps to a
    // count of 1/(1-Resolution) distinct colours; for a Gouraud fill that becomes the number of discrete levels each
@@ -680,15 +810,38 @@ static void render_gouraud_triangles(const GouraudCache &Cache, double Resolutio
    // identical colours on both sides, the overlap blends invisibly and seals the seam.  The cache stores colours in
    // the encoding the generator expects (sRGB-encoded for the plain generator, linear-decoded for the linear one).
 
+   const auto &clip = RenderBase.clip_box();
    auto render_triangles = [&]<typename SpanGen>() {
-      constexpr double DILATION = 0.5; // px; ~half a pixel of overlap is enough to cover the AA gap
-      for (auto &tri : Cache.Triangles) {
-         SpanGen span_gen(tri, DILATION, levels);
-
-         triangle_raster.reset();
-         triangle_raster.add_path(span_gen);
-         agg::render_scanlines_clipped(triangle_raster, masked_scanline, RenderBase, span_allocator, span_gen);
+      std::vector<std::vector<size_t>> bands;
+      auto draw = [&](auto &Base, const std::vector<size_t> *Indices) {
+         agg::rasterizer_scanline_aa<> raster;
+         agg::scanline_u8_am<agg::alpha_mask_gray8> scanline(alpha_mask);
+         span_allocator_type allocator;
+         agg::rasterizer_cells_aa<agg::cell_aa> edges;
+         const size_t count = Indices ? Indices->size() : Cache.Triangles.size();
+         for (size_t i = 0; i < count; i++) {
+            const auto &tri = Cache.Triangles[Indices ? (*Indices)[i] : i];
+            SpanGen span(tri, 0.5, levels);
+            if (not Cache.Translucent and draw_small_gouraud(span, tri, Base, PathMaskBuffer, edges)) continue;
+            raster.reset();
+            raster.add_path(span);
+            agg::render_scanlines_clipped(raster, scanline, Base, allocator, span);
+         }
+      };
+      if (bin_gouraud_triangles(Cache.Triangles, clip, bands)) {
+         if (auto pool = gouraud_pool(); pool and (BS::this_thread::get_pool() != pool)) {
+            pool->submit_sequence(size_t(0), bands.size(), [&](size_t B) {
+               // The pixel format owns mutable blending tables. Only its destination pixels are shared.
+               auto pixels = RenderBase.ren();
+               agg::renderer_base<agg::pixfmt_psl> base(pixels);
+               const int y = clip.y1 + int(B) * GOURAUD_BAND_HEIGHT;
+               base.clip_box_naked(clip.x1, y, clip.x2, std::min(y + GOURAUD_BAND_HEIGHT - 1, clip.y2));
+               draw(base, &bands[B]);
+            }).wait();
+            return;
+         }
       }
+      draw(RenderBase, nullptr);
    };
 
    // Slow (translucent) path: the dilation trick fails when vertices are translucent because the ~1px overlap band is
@@ -698,8 +851,6 @@ static void render_gouraud_triangles(const GouraudCache &Cache, double Resolutio
    // exactly once, so no dilation is required and any alpha renders correctly.  Overlapping triangles retain the
    // ordered path above because their translucent layers must source-over composite.  The compound pass writes
    // directly to the destination through an alpha-mask adaptor over the existing path mask.
-
-   const auto &clip = RenderBase.clip_box();
 
    auto render_compound = [&]<typename SpanGen>() {
       GouraudStyleHandler<SpanGen> handler(Cache.Triangles, levels);
@@ -807,33 +958,35 @@ static agg::point_d mesh_point_mul(const agg::point_d &A, double Scale)
    return agg::point_d(A.x * Scale, A.y * Scale);
 }
 
-static agg::point_d mesh_edge_eval(const MeshPatchEdge &Edge, double T)
-{
-   const double mt = 1.0 - T;
-   const double b0 = mt * mt * mt;
-   const double b1 = 3.0 * mt * mt * T;
-   const double b2 = 3.0 * mt * T * T;
-   const double b3 = T * T * T;
+struct MeshBasis {
+   double t;
+   std::array<double, 4> bernstein, hermite;
 
-   return agg::point_d((Edge.p0.x * b0) + (Edge.c0.x * b1) + (Edge.c1.x * b2) + (Edge.p1.x * b3),
-      (Edge.p0.y * b0) + (Edge.c0.y * b1) + (Edge.c1.y * b2) + (Edge.p1.y * b3));
+   explicit MeshBasis(double T = 0) : t(T) {
+      const double s = 1.0 - T, t2 = T * T, t3 = t2 * T;
+      bernstein = { s * s * s, 3.0 * s * s * T, 3.0 * s * t2, t3 };
+      hermite = { 2.0 * t3 - 3.0 * t2 + 1.0, 3.0 * t2 - 2.0 * t3, t3 - 2.0 * t2 + T, t3 - t2 };
+   }
+};
+
+static agg::point_d mesh_edge_eval(const MeshPatchEdge &Edge, const MeshBasis &Basis)
+{
+   const auto &b = Basis.bernstein;
+   return { Edge.p0.x * b[0] + Edge.c0.x * b[1] + Edge.c1.x * b[2] + Edge.p1.x * b[3],
+      Edge.p0.y * b[0] + Edge.c0.y * b[1] + Edge.c1.y * b[2] + Edge.p1.y * b[3] };
 }
 
-static agg::point_d mesh_coons_eval(const MeshPatch &Patch, double U, double V)
+static agg::point_d mesh_coons_eval(const MeshPatch &Patch, double U, double V, const agg::point_d &Top,
+   const agg::point_d &Right, const agg::point_d &Bottom, const agg::point_d &Left)
 {
-   const auto top = mesh_edge_eval(Patch.edge[0], U);
-   const auto right = mesh_edge_eval(Patch.edge[1], V);
-   const auto bottom = mesh_edge_eval(Patch.edge[2], 1.0 - U);
-   const auto left = mesh_edge_eval(Patch.edge[3], 1.0 - V);
-
    const auto p00 = Patch.edge[0].p0;
    const auto p10 = Patch.edge[0].p1;
    const auto p11 = Patch.edge[1].p1;
    const auto p01 = Patch.edge[3].p0;
 
-   auto boundary = mesh_point_add(mesh_point_mul(top, 1.0 - V), mesh_point_mul(bottom, V));
-   boundary = mesh_point_add(boundary, mesh_point_mul(left, 1.0 - U));
-   boundary = mesh_point_add(boundary, mesh_point_mul(right, U));
+   auto boundary = mesh_point_add(mesh_point_mul(Top, 1.0 - V), mesh_point_mul(Bottom, V));
+   boundary = mesh_point_add(boundary, mesh_point_mul(Left, 1.0 - U));
+   boundary = mesh_point_add(boundary, mesh_point_mul(Right, U));
 
    auto bilinear = mesh_point_add(mesh_point_mul(p00, (1.0 - U) * (1.0 - V)),
       mesh_point_mul(p10, U * (1.0 - V)));
@@ -940,22 +1093,10 @@ static bool build_mesh_colour_grid(const MeshGradient &Mesh, bool Linear, MeshCo
    return true;
 }
 
-static agg::rgba16 mesh_colour_eval_bicubic(const MeshColourGrid &Grid, int Row, int Col, double U, double V,
-   double Opacity)
+static agg::rgba16 mesh_colour_eval_bicubic(const MeshColourGrid &Grid, int Row, int Col, const MeshBasis &U,
+   const MeshBasis &V, double Opacity)
 {
-   auto hermite = [](double T, double (&H)[4]) {
-      const double t2 = T * T;
-      const double t3 = t2 * T;
-      H[0] = (2.0 * t3) - (3.0 * t2) + 1.0; // Weight of the value at 0
-      H[1] = (3.0 * t2) - (2.0 * t3);       // Weight of the value at 1
-      H[2] = t3 - (2.0 * t2) + T;           // Weight of the derivative at 0
-      H[3] = t3 - t2;                       // Weight of the derivative at 1
-   };
-
-   double hu[4], hv[4];
-   hermite(U, hu);
-   hermite(V, hv);
-
+   const auto &hu = U.hermite, &hv = V.hermite;
    const FRGB &c00 = Grid.at(Grid.value, Row, Col),     &c10 = Grid.at(Grid.value, Row, Col + 1);
    const FRGB &c01 = Grid.at(Grid.value, Row + 1, Col), &c11 = Grid.at(Grid.value, Row + 1, Col + 1);
    const FRGB &u00 = Grid.at(Grid.du, Row, Col),        &u10 = Grid.at(Grid.du, Row, Col + 1);
@@ -982,28 +1123,76 @@ struct MeshPreparedVertex {
    agg::rgba16 colour;
 };
 
-static void mesh_push_triangle(GouraudCache &Cache, const MeshPreparedVertex &A, const MeshPreparedVertex &B,
-   const MeshPreparedVertex &C)
+static void mesh_push_triangle(GouraudTriangle *&Out, bool &Translucent, const MeshPreparedVertex &A,
+   const MeshPreparedVertex &B, const MeshPreparedVertex &C)
 {
    const double area = (B.x - A.x) * (C.y - A.y) - (C.x - A.x) * (B.y - A.y);
    if (std::abs(area) < 1e-6) return;
 
-   GouraudTriangle tri;
-   tri.x[0] = A.x; tri.y[0] = A.y; tri.colour[0] = A.colour;
-   tri.x[1] = B.x; tri.y[1] = B.y; tri.colour[1] = B.colour;
-   tri.x[2] = C.x; tri.y[2] = C.y; tri.colour[2] = C.colour;
-   Cache.Triangles.push_back(tri);
-
+   *Out = { { A.x, B.x, C.x }, { A.y, B.y, C.y }, { A.colour, B.colour, C.colour } };
+   Out++;
    if ((gradient_byte(A.colour.a) < 255) or (gradient_byte(B.colour.a) < 255) or
-       (gradient_byte(C.colour.a) < 255)) Cache.Translucent = true;
+       (gradient_byte(C.colour.a) < 255)) Translucent = true;
+}
+
+// The maximum second difference bounds cubic chord error by 3/4 of that difference divided by n squared.
+// Limit screen-space step length as well: even straight edges can bound a twisting Coons patch.
+
+static int mesh_edge_segments(const MeshPatchEdge &Edge, const agg::trans_affine &Transform, double ColourCurvature,
+   int Limit)
+{
+   const auto a = Transform.transform(Edge.p0), b = Transform.transform(Edge.c0);
+   const auto c = Transform.transform(Edge.c1), d = Transform.transform(Edge.p1);
+   const double length = std::hypot(b.x - a.x, b.y - a.y) + std::hypot(c.x - b.x, c.y - b.y) +
+      std::hypot(d.x - c.x, d.y - c.y);
+   const double bend = std::max(std::hypot(a.x - 2 * b.x + c.x, a.y - 2 * b.y + c.y),
+      std::hypot(b.x - 2 * c.x + d.x, b.y - 2 * c.y + d.y));
+   const double n = std::max({ length / 12.0, std::sqrt(1.5 * bend), std::sqrt(255.0 * ColourCurvature) });
+   return std::isfinite(n) ? int(std::clamp(std::ceil(n), 1.0, double(Limit))) : Limit;
+}
+
+// Opposite edges use the maximum for their whole column or row. Adjacent patches consequently share both
+// the parameter samples and the vertex count along their common edge.
+
+static void mesh_strip_segments(const MeshGradient &Mesh, const MeshColourGrid &Grid,
+   const agg::trans_affine &Transform, int Limit, std::vector<int> &Columns, std::vector<int> &Rows)
+{
+   for (int r = 0; r < Mesh.rows; r++) {
+      for (int c = 0; c < Mesh.cols; c++) {
+         const auto &patch = Mesh.patches[size_t(r) * Mesh.cols + c];
+         for (int edge = 0; edge < 4; edge++) {
+            const bool horizontal = (edge % 2) IS 0;
+            const int y = r + (edge IS 2), x = c + (edge IS 1);
+            const int ny = y + (not horizontal), nx = x + horizontal;
+            double curvature = 0, delta = 0;
+            for (auto ch : { &FRGB::Red, &FRGB::Green, &FRGB::Blue, &FRGB::Alpha }) {
+               delta = std::max(delta, double(std::abs(patch.corner[edge].*ch - patch.corner[(edge + 1) % 4].*ch)));
+               // Mixed variation controls the error from cutting a bilinear cell along its diagonal.
+               const double twist = patch.corner[0].*ch - patch.corner[1].*ch + patch.corner[2].*ch -
+                  patch.corner[3].*ch;
+               curvature = std::max(curvature, 0.25 * std::abs(twist));
+               if (not Grid.value.empty()) {
+                  const auto &derivative = horizontal ? Grid.du : Grid.dv;
+                  const double chord = Grid.at(Grid.value, ny, nx).*ch - Grid.at(Grid.value, y, x).*ch;
+                  const double a = Grid.at(derivative, y, x).*ch - chord;
+                  const double b = Grid.at(derivative, ny, nx).*ch - chord;
+                  curvature = std::max({ curvature, std::abs(2 * a + b) * 0.25, std::abs(a + 2 * b) * 0.25 });
+               }
+            }
+            auto &n = horizontal ? Columns[c] : Rows[r];
+            // The bevel blends neighbouring triangle colours over half a pixel. Bound their endpoint
+            // variation to one byte per segment, up to the requested resolution.
+            n = std::max(n, int(std::min(double(Limit), std::ceil(255.0 * delta))));
+            n = std::max(n, mesh_edge_segments(patch.edge[edge], Transform, curvature, Limit));
+         }
+      }
+   }
 }
 
 static void rebuild_mesh_cache(GouraudCache &Cache, const MeshGradient &Mesh, const agg::trans_affine &Transform,
    double Opacity, VCS ColourSpace, uint64_t MeshHash, int Segments)
 {
    const bool linear = (ColourSpace IS VCS::LINEAR_RGB);
-   const int stride = Segments + 1;
-   std::vector<MeshPreparedVertex> vertices(size_t(stride) * size_t(stride));
 
    // Bicubic colour interpolation requires valid row/column metadata to locate each patch's neighbours.  Without
    // it, each patch would smooth in isolation, which is exactly the bilinear result - so fall back to bilinear.
@@ -1011,43 +1200,95 @@ static void rebuild_mesh_cache(GouraudCache &Cache, const MeshGradient &Mesh, co
    MeshColourGrid colour_grid;
    const bool bicubic = (Mesh.mode IS GMT::BICUBIC) and (build_mesh_colour_grid(Mesh, linear, colour_grid));
 
-   Cache.Triangles.clear();
-   Cache.Triangles.reserve(Mesh.patches.size() * size_t(Segments) * size_t(Segments) * 2);
-   Cache.Translucent = false;
+   const bool grid = (Mesh.rows > 0) and (Mesh.cols > 0) and
+      (size_t(Mesh.rows) * size_t(Mesh.cols) IS Mesh.patches.size());
+   std::vector<int> columns(grid ? Mesh.cols : 1, 1), rows(grid ? Mesh.rows : 1, 1);
+   if (grid) mesh_strip_segments(Mesh, colour_grid, Transform, Segments, columns, rows);
+   else columns[0] = rows[0] = Segments;
 
-   for (size_t p=0; p < Mesh.patches.size(); p++) {
-      const auto &patch = Mesh.patches[p];
-      const int patch_row = bicubic ? int(p / size_t(colour_grid.cols)) : 0;
-      const int patch_col = bicubic ? int(p % size_t(colour_grid.cols)) : 0;
-
-      for (int y=0; y <= Segments; y++) {
-         const double v = double(y) / double(Segments);
-         for (int x=0; x <= Segments; x++) {
-            const double u = double(x) / double(Segments);
-            auto point = mesh_coons_eval(patch, u, v);
-            Transform.transform(&point.x, &point.y);
-
-            auto &vertex = vertices[size_t(y * stride + x)];
-            vertex.x = point.x;
-            vertex.y = point.y;
-            vertex.colour = bicubic ? mesh_colour_eval_bicubic(colour_grid, patch_row, patch_col, u, v, Opacity)
-               : mesh_colour_eval(patch, u, v, Opacity, linear);
-         }
+   std::vector<std::vector<MeshBasis>> basis(Segments + 1);
+   auto prepare_basis = [&](int N) {
+      if (basis[N].empty()) {
+         for (int i = 0; i <= N; i++) basis[N].emplace_back(double(i) / N);
       }
+   };
+   for (int n : columns) prepare_basis(n);
+   for (int n : rows) prepare_basis(n);
 
-      for (int y=0; y < Segments; y++) {
-         for (int x=0; x < Segments; x++) {
-            const auto &p00 = vertices[size_t(y * stride + x)];
-            const auto &p10 = vertices[size_t(y * stride + x + 1)];
-            const auto &p01 = vertices[size_t((y + 1) * stride + x)];
-            const auto &p11 = vertices[size_t((y + 1) * stride + x + 1)];
-
-            mesh_push_triangle(Cache, p00, p10, p11);
-            mesh_push_triangle(Cache, p00, p11, p01);
-         }
-      }
+   // Assign each patch a disjoint interval. Compact only if degenerate cells were dropped.
+   struct PatchRange { size_t start, count; bool translucent = false; };
+   std::vector<PatchRange> ranges(Mesh.patches.size());
+   size_t total = 0;
+   for (size_t p = 0; p < ranges.size(); p++) {
+      ranges[p].start = total;
+      total += 2 * columns[grid ? p % Mesh.cols : 0] * rows[grid ? p / Mesh.cols : 0];
    }
+   Cache.Triangles.resize(total);
+   auto build = [&](size_t Start, size_t End) {
+      std::vector<MeshPreparedVertex> vertices;
+      std::vector<agg::point_d> top, bottom, left, right;
+      for (size_t p = Start; p < End; p++) {
+         const auto &patch = Mesh.patches[p];
+         const int patch_row = grid ? int(p / Mesh.cols) : 0, patch_col = grid ? int(p % Mesh.cols) : 0;
+         const int nu = columns[patch_col], nv = rows[patch_row], stride = nu + 1;
+         const auto &u = basis[nu], &v = basis[nv];
+         top.resize(nu + 1);
+         bottom.resize(nu + 1);
+         left.resize(nv + 1);
+         right.resize(nv + 1);
+         for (int x = 0; x <= nu; x++) {
+            top[x] = mesh_edge_eval(patch.edge[0], u[x]);
+            bottom[x] = mesh_edge_eval(patch.edge[2], u[nu - x]);
+         }
+         for (int y = 0; y <= nv; y++) {
+            right[y] = mesh_edge_eval(patch.edge[1], v[y]);
+            left[y] = mesh_edge_eval(patch.edge[3], v[nv - y]);
+         }
+         vertices.resize(size_t(stride) * (nv + 1));
+         for (int y = 0; y <= nv; y++) {
+            for (int x = 0; x <= nu; x++) {
+               auto point = mesh_coons_eval(patch, u[x].t, v[y].t, top[x], right[y], bottom[x], left[y]);
+               Transform.transform(&point.x, &point.y);
 
+               auto &vertex = vertices[size_t(y * stride + x)];
+               vertex.x = point.x;
+               vertex.y = point.y;
+               vertex.colour = bicubic ?
+                  mesh_colour_eval_bicubic(colour_grid, patch_row, patch_col, u[x], v[y], Opacity) :
+                  mesh_colour_eval(patch, u[x].t, v[y].t, Opacity, linear);
+            }
+         }
+
+         auto &range = ranges[p];
+         auto out = Cache.Triangles.data() + range.start;
+         for (int y=0; y < nv; y++) {
+            for (int x=0; x < nu; x++) {
+               const auto &p00 = vertices[size_t(y * stride + x)];
+               const auto &p10 = vertices[size_t(y * stride + x + 1)];
+               const auto &p01 = vertices[size_t((y + 1) * stride + x)];
+               const auto &p11 = vertices[size_t((y + 1) * stride + x + 1)];
+
+               mesh_push_triangle(out, range.translucent, p00, p10, p11);
+               mesh_push_triangle(out, range.translucent, p00, p11, p01);
+            }
+         }
+         range.count = size_t(out - (Cache.Triangles.data() + range.start));
+      }
+   };
+   auto pool = ((total >= 8192) and (ranges.size() > 1)) ? gouraud_pool() : nullptr;
+   if (pool and (BS::this_thread::get_pool() != pool)) pool->submit_blocks(size_t(0), ranges.size(), build).wait();
+   else build(0, ranges.size());
+   Cache.Translucent = false;
+   size_t used = 0;
+   for (const auto &range : ranges) {
+      if (range.start != used) {
+         std::memmove(Cache.Triangles.data() + used, Cache.Triangles.data() + range.start,
+            range.count * sizeof(GouraudTriangle));
+      }
+      Cache.Translucent |= range.translucent;
+      used += range.count;
+   }
+   Cache.Triangles.resize(used);
    Cache.Overlapping = Cache.Translucent and gouraud_triangles_overlap(Cache.Triangles);
 
    Cache.Transform   = Transform;

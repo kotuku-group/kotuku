@@ -540,6 +540,12 @@ static ERR VECTORFILTER_GetKey(extVectorFilter *Self, struct acGetKey *Args)
          value = std::to_string(Self->StepCache ? Self->StepCache->bytes() : 0);
          return ERR::Okay;
       }
+      if ((key IS "@test-cache-hits") or (key IS "@test-cache-misses")) {
+         const auto cache = Self->StepCache.get();
+         const auto hits = key IS "@test-cache-hits";
+         value = std::to_string(cache ? (hits ? cache->TestLastHits : cache->TestLastMisses) : 0);
+         return ERR::Okay;
+      }
       if (key IS "@test-feedback-bytes") {
          value = std::to_string(Self->FeedbackBytes);
          return ERR::Okay;

@@ -1,5 +1,5 @@
 // Copyright Paul Manias (c) 2026.  SPDX-License-Identifier: LGPL-3.0-or-later
-// Pipeline-level DAG step cache: deterministic 128-bit step keys, pixel-buffer content hashing, and LRU storage.
+// Pipeline-level DAG step cache: deterministic 128-bit step keys, content hashing and cost-aware retention.
 
 #pragma once
 
@@ -123,11 +123,13 @@ struct filter_cache_entry {
    filter_surface *Surface = nullptr; // Owned by the cache while resident
    filter_surface_view View = {};     // Valid, OriginX/Y, Format, NormalMap, Encoding, Alpha
    size_t PinCount = 0;               // > 0 while referenced by an active draw or LastOutput
+   int64_t ElapsedUS = 0;             // Time to produce this result
+   bool Final = false;                // A hit can skip the entire draw
    filter_cache_entry *Prev = nullptr, *Next = nullptr; // Intrusive LRU list (Head = MRU, Tail = LRU)
 };
 
 //********************************************************************************************************************
-// Per-filter LRU cache for intermediate filter_step surfaces.  Pinned entries are never evicted.
+// Per-filter cache for filter_step surfaces.  Pinned entries are never evicted.
 
 class filter_step_cache {
    public:
@@ -147,13 +149,14 @@ class filter_step_cache {
    // MAX_CACHED_STEP_BYTES, allocation fails, or a pinned entry already occupies Key.
    filter_cache_entry * insert(const filter_cache_key &Key, OBJECTID EffectUID, const TClipRectangle<int> &VectorClip,
       filter_surface *Surface, const filter_surface_view &View, size_t InitialPins = 0,
-      filter_surface **EvictedFreeList = nullptr, VFM MapMode = VFM::FINAL) noexcept;
+      filter_surface **EvictedFreeList = nullptr, VFM MapMode = VFM::FINAL, int64_t ElapsedUS = 0,
+      bool Final = false) noexcept;
 
    void unpin(filter_cache_entry *Entry) noexcept {
       if (Entry and (Entry->PinCount > 0)) Entry->PinCount--;
    }
 
-   // Evicts unpinned LRU entries until at least TargetBytes have been moved onto FreeList.  Returns bytes moved.
+   // Recycles unpinned entries, preferring cheap and then older results.  Returns bytes moved.
    size_t evict_to_free_list(size_t TargetBytes, filter_surface *&FreeList) noexcept;
 
    // Recycles unpinned entries of EffectUID that share Format, MapMode and VectorClip but not Key onto FreeList.
@@ -166,7 +169,7 @@ class filter_step_cache {
    size_t evict_effect(OBJECTID EffectUID, filter_surface **FreeList = nullptr,
       size_t *DeletedBytes = nullptr) noexcept;
 
-   // Deletes unpinned LRU entries until CachedBytes <= MaxBytes.  Returns total bytes deleted.
+   // Deletes unpinned entries until CachedBytes <= MaxBytes.  Returns total bytes deleted.
    size_t trim_to(size_t MaxBytes) noexcept;
 
    // Deletes all entries and their surfaces unconditionally.  Returns total bytes deleted.
@@ -178,10 +181,15 @@ class filter_step_cache {
    bool empty() const noexcept { return Entries.empty(); }
    void reset_evictions() noexcept { Evictions = 0; }
 
+   #ifdef UNIT_TESTS
+      size_t TestLastHits = 0, TestLastMisses = 0;
+   #endif
+
    private:
    void link_front(filter_cache_entry *Entry) noexcept;
    void unlink(filter_cache_entry *Entry) noexcept;
    void move_to_front(filter_cache_entry *Entry) noexcept;
+   filter_cache_entry * eviction_candidate() const noexcept;
    size_t remove_entry(filter_cache_entry *Entry, filter_surface **FreeList) noexcept;
 
    std::unordered_map<filter_cache_key, filter_cache_entry *, filter_cache_key_hash> Entries;

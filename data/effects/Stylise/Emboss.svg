@@ -10,10 +10,12 @@
     </xvg:group>
 
     <xvg:group label="Light">
+      <xvg:param name="light" type="string" default="scene" values="scene,local"
+        label="Source" desc="scene follows the scene's lighting if it has any; local always uses the angles."/>
       <xvg:param name="azimuth" type="number" default="218" min="0" max="360" step="1"
-        label="Azimuth" desc="Direction of the light in degrees, clockwise from the right."/>
+        label="Azimuth" desc="Light direction in degrees clockwise from the right, when the scene has no light."/>
       <xvg:param name="elevation" type="number" default="23" min="0" max="90" step="1" clamp="true"
-        label="Elevation" desc="Height of the light above the surface in degrees."/>
+        label="Elevation" desc="Height of the light above the surface in degrees, when the scene has no light."/>
       <xvg:param name="ambient" type="number" default="0.552" min="0" max="1" step="0.001" clamp="true"
         label="Ambient" desc="Brightness of the artwork where no light falls on it."/>
       <xvg:param name="diffuse" type="number" default="0" min="0" max="3" step="0.01" clamp="true"
@@ -45,7 +47,7 @@
       <xvg:feLighting in="height" in2="paint" surfaceScale="{$scale}" kernelUnitLength="{1 div 24}"
         ambient="rgba(255,255,255,{$ambient})" diffuseConstant="{$diffuse}"
         specularConstant="{$specular}" specularExponent="{$exponent}" metalness="{$metalness}"
-        result="lit">
+        light="{$light}" result="lit">
         <feDistantLight azimuth="{$azimuth}" elevation="{$elevation}"/>
       </xvg:feLighting>
 

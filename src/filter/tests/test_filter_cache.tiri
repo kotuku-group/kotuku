@@ -239,6 +239,26 @@ end
    assert(not samePixels(edited, before), 'The light edit must change the result')
 end
 
+@Test function RelightingReusesTheSourceFlowAndBlur()
+   local scene <close> = makeScene()
+   local root = makeViewport(scene)
+   local rect = root.new('VectorRectangle', { x=4, y=4, width=24, height=24, fill='#a04020' })
+   local filter = makeFilter(scene)
+   local capture = filter.new('SourceFX', { source=rect })
+   local flow = filter.new('FlowFX', { mode=FLM_FOLDS, outputMode=FOM_HEIGHT, strandWidth=5, fieldStrength=0.5 })
+   local blur = filter.new('BlurFX', { input=flow, sx=1.5, sy=1.5, outputMode=FOM_HEIGHT })
+   local light = filter.new('LightingFX', { input=blur, mix=capture, type=LT_COMBINED, scale=5 })
+   check light.mtSetDistantLight(225, 52)
+   local expect = watch(array<obj> { capture, flow, blur, light })
+
+   local before <close> = render(filter)
+   expect(array<int> {1, 1, 1, 1}, 'Cold render')
+   check light.mtSetDistantLight(180, 52)
+   local after <close> = render(filter)
+   expect(array<int> {0, 0, 0, 1}, 'Azimuth edit')
+   assert(not samePixels(before, after), 'The azimuth edit must change the lighting')
+end
+
 function assertGreenInverted(Down:obj, Up:obj)
    for y in {0 to SIZE} do
       for x in {0 to SIZE} do
@@ -503,7 +523,61 @@ end
    filter.outputMode = VFM_BUMP
    local samples = evaluate(filter, 4)
    assert(math.abs(samples[0] * 255 - 128) < 0.001 and samples[3] is 1, 'Evaluate returns the opaque height')
-   assert(drawCount(height) is 1 and drawCount(tint) is 1, 'Retain explicitly mapped results within a MathFX run')
+   assert(drawCount(height) is 2 and drawCount(tint) is 1, 'Export materialises the internal map on demand')
+end
+
+@Test function FinalPrunesUnusedMapBranches()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local seed = filter.new('FloodFX', { colour='red' })
+   local blur = filter.new('BlurFX', { input=seed })
+   filter.new('FloodFX', { colour='blue' })
+   check filter.mtBindMap(VFM_DIFFUSE, blur, MCH_RED)
+
+   local final <close> = render(filter)
+   assert(pixel(final, 4, 4) is 0x0000ffff, 'FINAL renders the colour output')
+   assert(drawCount(seed) is 0 and drawCount(blur) is 0, 'FINAL skips the unused map branch')
+
+   filter.outputMode = VFM_DIFFUSE
+   local map <close> = render(filter)
+   assert(pixel(map, 4, 4) is 0xff0000ff, 'The map is computed when requested')
+   assert(drawCount(seed) is 1 and drawCount(blur) is 1, 'Export draws the whole map branch')
+
+   filter.outputMode = VFM_FINAL
+   local calls = 0
+   check blur.subscribe('Draw', function() calls++ end)
+   defer blur.unsubscribe('Draw') end
+   local observed <close> = render(filter)
+   assert(calls is 1 and samePixels(observed, final), 'A subscribed map effect runs before FINAL delivery')
+end
+
+@Test function FinalKeepsNestedClientCallbacks()
+   for source in values(array<int> { VSF_GRAPHIC, VSF_ALPHA }) do
+      local scene <close> = makeScene()
+      local root = makeViewport(scene)
+      local filter = makeFilter(scene)
+      local capture = filter.new('TransformFX', { sourceType=source })
+      local final = filter.new('FloodFX', { colour='blue' })
+      check filter.mtBindMap(VFM_DIFFUSE, capture, MCH_RED)
+      check scene.mtAddDef('outer', filter)
+
+      local inner = makeFilter(scene)
+      local calls = 0
+      inner.new('CustomFX', { drawCallback=function(Effect, Source, Target)
+         calls++
+         final.colour = calls is 1 ? 'red' : 'blue'
+         fill(Target, 255, 255, 255, 255)
+      end })
+      check scene.mtAddDef('inner', inner)
+      local group = root.new('VectorGroup', { filter='url(#outer)' })
+      group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#inner)' })
+
+      for pass in {1 into 2} do
+         local result <close> = draw(scene)
+         assert(calls is pass, f'Source {source} must capture the child on draw {pass}')
+         assert(pixel(result, 4, 4) is (pass is 1 ? 0xff0000ff : 0x0000ffff), 'Capture must precede the flood')
+      end
+   end
 end
 
 @Test function SurfaceMapsLeaveFeedbackUntouched()
@@ -1082,10 +1156,24 @@ end
    end
 end
 
-@Test function SourceFXLetsConsumersReuseUnchangedCaptures()
+@Test function SourceFXTracksVectorAndGradientEdits()
    local scene <close> = makeScene()
    local root = makeViewport(scene)
-   local source = root.new('VectorRectangle', { x=2, y=6, width=4, height=8, fill='red' })
+   local function stop(Offset, Red, Blue)
+      local value = struct<GradientStop>
+      value.offset = Offset
+      value.rgb.red = Red
+      value.rgb.blue = Blue
+      value.rgb.alpha = 1
+      return value
+   end
+   local paint = scene.new('GradientLinear', {
+      x1=0, x2='100%', y1=0, y2=0,
+      stops=array<struct<GradientStop>> { stop(0, 1, 0), stop(1, 1, 0) }
+   })
+   check scene.mtAddDef('source-paint', paint)
+   local source = root.new('VectorGroup', {})
+   local rect = source.new('VectorRectangle', { x=2, y=6, width=4, height=8, fill='url(#source-paint)' })
    local filter = makeFilter(scene)
    check scene.mtAddDef('fx', filter)
    root.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#fx)' })
@@ -1096,13 +1184,50 @@ end
    local before <close> = draw(scene)
    expect(array<int> {1, 1}, 'Cold draw')
    local warm <close> = draw(scene)
-   expect(array<int> {1, 0}, 'Unchanged SourceFX capture')
-   assert(samePixels(warm, before) and pixel(warm, 15, 8) is 0xff0000ff, 'Cached capture must remain red')
+   expect(array<int> {0, 0}, 'Unchanged SourceFX capture')
+   assert(samePixels(warm, before), 'The cached capture must preserve every pixel')
+   local red = mGfx.ReadRGBPixel(warm, 15, 8)
+   assert(red.red >= 254 and red.green is 0 and red.blue is 0 and red.alpha is 255,
+      f'Cached capture must remain red, got {red.red},{red.green},{red.blue},{red.alpha}')
 
-   source.fill = 'blue'
+   paint.stops = array<struct<GradientStop>> { stop(0, 0, 1), stop(1, 0, 1) }
    local edited <close> = draw(scene)
-   expect(array<int> {1, 1}, 'SourceFX capture edit')
-   assert(pixel(edited, 15, 8) is 0x0000ffff, 'SourceFX consumers must see the edited branch')
+   expect(array<int> {1, 1}, 'SourceFX gradient edit')
+   local blue = mGfx.ReadRGBPixel(edited, 15, 8)
+   assert(blue.red is 0 and blue.green is 0 and blue.blue >= 254 and blue.alpha is 255,
+      'SourceFX consumers see the new gradient stops')
+
+   rect.x = 5
+   local moved <close> = draw(scene)
+   expect(array<int> {1, 1}, 'SourceFX descendant edit')
+   assert(pixel(moved, 15, 8) is 0 and pixel(moved, 18, 8) is pixel(edited, 15, 8),
+      'SourceFX consumers see the moved rect')
+end
+
+@Test function SourceFXKeepsNestedDrawCallbacksLive()
+   local scene <close> = makeScene()
+   local root = makeViewport(scene)
+   local inner = makeFilter(scene)
+   local calls = 0
+   inner.new('CustomFX', { drawCallback=function(Effect, Source, Target)
+      calls++
+      fill(Target, 0, calls * 40, 0, 255)
+   end })
+   check scene.mtAddDef('inner', inner)
+   local rect = root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#inner)' })
+   local filter = makeFilter(scene)
+   local capture = filter.new('SourceFX', { source=rect })
+   filter.new('FloodFX', { colour='blue' })
+   check filter.mtBindMap(VFM_DIFFUSE, capture, MCH_RED)
+
+   for pass in {1 to 3} do
+      local final <close> = render(filter)
+      assert(calls is pass and pixel(final, 4, 4) is 0x0000ffff, 'FINAL still invokes the nested callback')
+   end
+
+   filter.outputMode = VFM_DIFFUSE
+   local exported <close> = render(filter)
+   assert(calls is 3 and pixel(exported, 4, 4) is 0x007800ff, 'The export must capture the latest callback result')
 end
 
 @Test function ImageRefreshInvalidatesTheCachedBitmap()
@@ -1177,16 +1302,19 @@ end
 end
 
 ----------------------------------------------------------------------------------------------------------------------
--- Six 16 MiB results compete for four retained slots. After a pass, the newest four should still be cached.
+-- Six 16 MiB results compete for four retained slots. A matching tail can stop evaluation before the evicted head.
 
-@Test function RetainedBudgetEvictsTheOldestStep()
+@Test function LargeGraphReusesTheFinalAndItsFrontier()
    local scene <close> = makeScene()
    local filter = makeFilter(scene, 2048, 2048)
-   local effects = array<obj>
-   for i in {0 to 5} do
-      effects.push(filter.new('FloodFX', { colour='red' }))
+   local first = filter.new('FloodFX', { colour='red' })
+   local effects = array<obj> { first }
+   local last = first
+   for i in {0 to 4} do
+      last = filter.new('CompositeFX', { input=first, mix=last, operator=OP_OVER })
+      effects.push(last)
    end
-   local tail = filter.new('LookupFX', { input=effects[4] })
+   local tail = filter.new('LookupFX', { input=last })
    effects.push(tail)
    local expect = watch(effects)
    local before <close> = render(filter)
@@ -1194,15 +1322,16 @@ end
    assert(pixel(before, 4, 4) is 0xff0000ff, 'The large pipeline must render')
 
    local warm <close> = render(filter)
-   expect(array<int> {1, 1, 1, 1, 1, 1}, 'LRU rotation through six surfaces and four slots')
-   assert(samePixels(warm, before), 'Eviction and recycling must preserve the output')
+   expect(array<int> {0, 0, 0, 0, 0, 0}, 'The cached terminal skips the whole graph')
+   local _, hits = check filter.acGetKey('@test-cache-hits')
+   local _, misses = check filter.acGetKey('@test-cache-misses')
+   assert(tonumber(hits) >= 1 and tonumber(misses) is 0, 'The terminal is pinned before any forward miss')
+   assert(samePixels(warm, before), 'Reusing the terminal preserves the output')
 
-   effects[0].free()
-   effects[1].free()
-   local expect_retained = watch(array<obj> { effects[2], effects[3], effects[4], effects[5] })
-   local retained <close> = render(filter)
-   expect_retained(array<int> {0, 0, 0, 0}, 'Four newest results survive')
-   assert(samePixels(retained, before), 'The retained result must remain intact after removing unused effects')
+   tail.offsetX = 0.001
+   local edited <close> = render(filter)
+   expect(array<int> {0, 0, 0, 0, 0, 1}, 'The cached input skips its evicted ancestors')
+   assert(pixel(edited, 4, 4) is 0xff0000ff, 'The edit uses the retained input')
 end
 
 -- LookupFX asks for the whole 2048 x 4096 region on the first pass. Eight 32 MiB producer surfaces
@@ -1232,6 +1361,8 @@ end
    assert(pixel(before, 4, 4) is 0xff0000ff, 'The bounded retry must render correctly')
 
    local warm <close> = render(filter)
-   expect(draws, 'A second expanded pass recomputes the discarded large results')
+   assert(drawCount(merge) <= 2 and drawCount(lookup) <= 2, 'Only the bounded passes can draw the final steps')
+   local _, bytes = check filter.acGetKey('@test-surface-bytes')
+   assert(tonumber(bytes) <= 64 * 1024 * 1024, 'The retry must release live storage before retaining cache entries')
    assert(samePixels(warm, before), 'Both bounded retries must reproduce the same output')
 end

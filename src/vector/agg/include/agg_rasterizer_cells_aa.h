@@ -67,6 +67,17 @@ namespace agg
             return m_sorted_cells.data() + m_sorted_y[y - m_min_y].start;
         }
 
+        // Visit the unsorted edge contributions of a closed outline. Small convex fills can accumulate
+        // these directly into a bounded pixel grid without building the scanline sort tables.
+        template<class Fn> void visit_unsorted(const Fn &Visit) const {
+            for (unsigned start = 0; start < m_num_cells; start += cell_block_size) {
+                const auto *block = m_cells[start >> cell_block_shift].get();
+                const unsigned count = std::min(unsigned(cell_block_size), m_num_cells - start);
+                for (unsigned i = 0; i < count; i++) Visit(block[i]);
+            }
+            if (m_curr_cell.area or m_curr_cell.cover) Visit(m_curr_cell);
+        }
+
         bool sorted() const { return m_sorted; }
 
     private:

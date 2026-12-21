@@ -219,6 +219,7 @@ terms and several light sources; refer to the SVG class for details.
 #include "filter_resample.h"
 #include "filter_lighting_env.h"
 #include "filter_local_shadows.h"
+#include "filter_simd.h"
 #include <numbers>
 
 #ifdef _MSC_VER

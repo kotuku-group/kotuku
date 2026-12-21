@@ -1178,6 +1178,7 @@ class extVectorScene : public objVectorScene {
    PTC Cursor; // Current cursor image
    // Definitions and effects are permitted to access ShareVersion without a prior object lock.
    std::atomic_uint64_t ShareVersion; // Version of the shared content used by buffered viewports.
+   std::atomic_uint64_t FilterSourceRevision { 1 }; // Vector branches and paint definitions captured by SourceFX.
    bool RefreshCursor;
    bool SubtreeDirty; // True if any vector in this scene's tree has been marked dirty since the last completed draw.
    bool ProcessingMessages;
@@ -1525,10 +1526,14 @@ TClipRectangle<T> get_bounds(VertexSource &vs, const unsigned path_id = 0)
 // Reports a change to the shared content of a scene.  Effects and other collection assets are defined in a private
 // scene that belongs to the scene of their clients, so the change is also reported to each scene that encloses it.
 
-inline static void share_modified(extVectorScene *Scene)
+inline static void share_modified(extVectorScene *Scene, bool SourceContent = false)
 {
    while (Scene) {
-      if (Scene->HostScene) Scene = (extVectorScene *)Scene->HostScene;
+      if (Scene->HostScene) {
+         if (SourceContent) Scene->FilterSourceRevision++;
+         Scene = (extVectorScene *)Scene->HostScene;
+      }
+      if (SourceContent) Scene->FilterSourceRevision++;
       Scene->ShareVersion++;
 
       if (Scene->collecting()) break;
@@ -1543,7 +1548,7 @@ inline static void share_modified(extVectorScene *Scene)
 
 inline static void invalidate_filter_source_clients(extVectorScene *Scene)
 {
-   share_modified(Scene);
+   share_modified(Scene, true);
 }
 
 static void mark_buffers_for_refresh(extVector *Vector, bool NotifyFilterSources = true)
@@ -2429,5 +2434,5 @@ template <class T> TClipRectangle<T>::TClipRectangle(const class extVectorViewpo
 }
 
 inline void SceneDef::modified() {
-   if (HostScene) share_modified(HostScene);
+   if (HostScene) share_modified(HostScene, true);
 }

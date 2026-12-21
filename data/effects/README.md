@@ -50,8 +50,8 @@ icon, `radius=0.06` reaches six units.  Use `%23` for the leading `#` of a hex c
 | `halo()` | `Stylise/Halo` | `colour`, `radius`, `opacity` |
 | `inset()` | `Stylise/Inset` | `colour`, `depth`, `x`, `y`, `opacity` |
 | `border()` | `Stylise/Border` | `colour`, `width` |
-| `paintPeel()` | `Stylise/PaintPeel` | `coverage`, `colour`, `shade`, `background`, `size`, `depth`, `azimuth`, `seed` |
-| `cracks()` | `Stylise/Cracks` | `size`, `width`, `depth`, `colour`, `opacity`, `pattern`, `warp`, `azimuth`, `seed` |
+| `paintPeel()` | `Stylise/PaintPeel` | `coverage`, `colour`, `shade`, `background`, `size`, `depth`, `azimuth`, `seed`, `light` |
+| `cracks()` | `Stylise/Cracks` | `size`, `width`, `depth`, `colour`, `opacity`, `pattern`, `warp`, `azimuth`, `seed`, `light` |
 
 For example, apply a mixed pattern of cracks and a gold halo to an icon with
 
@@ -62,7 +62,20 @@ viewport.filter = 'url(#effect:Stylise/Cracks?pattern=mixed&seed=5) url(#effect:
 In a filter list, Halo, Inset and Border follow the alpha of the preceding pass.  In a GUI theme they always
 follow the original silhouette.  Apply these effects before a shadow or glow to keep them on the artwork's edge.
 Glow uses a relative blur radius, while SoftGlow takes a radius in user units.  The existing Stylise/Emboss
-effect has its own lighting controls.
+effect has its own lighting controls.  The `light` parameter has no `gui.effects` equivalent; see below.
+
+## Scene lighting
+
+Stylise/Emboss, Stylise/PaintPeel and Stylise/Cracks are lit by the scene's `VectorLighting` when it has one, so
+that every lit effect in a window shares the same light.  Their `azimuth` and `elevation` parameters describe the
+light that is used when the scene has no lighting, or when the scene's lighting declares no light sources.  Pass
+`light=local` to always use those parameters:
+
+```lua
+viewport.filter = 'url(#effect:Stylise/Emboss?light=local&azimuth=90)'
+```
+
+Cracks keeps flat areas at their original brightness under any scene light, so only the grooves are shaded.
 
 ## Layout
 

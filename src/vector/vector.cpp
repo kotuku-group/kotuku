@@ -45,6 +45,8 @@ ankerl::unordered_dense::map<uint32_t, std::unique_ptr<bmp_font>> glBitmapFonts;
 ankerl::unordered_dense::map<uint32_t, std::unique_ptr<freetype_font>> glFreetypeFonts;
 ankerl::unordered_dense::map<uint32_t, HINT> glHintOverrides;
 
+void shutdown_gouraud_pool();
+
 static ERR init_clip(void);
 static ERR init_ellipse(void);
 static ERR init_group(void);
@@ -162,6 +164,7 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
 
 static ERR MODExpunge(void)
 {
+   shutdown_gouraud_pool();
 
    {
       const std::lock_guard lock(glFontMutex);

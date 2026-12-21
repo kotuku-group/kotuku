@@ -20,7 +20,6 @@ independent patches, but the original row structure is not retained.
 
 TODO:
 - Add tensor-product patch geometry (the four internal control points from PDF type 7 shadings).
-- Replace the current uniform tessellation with adaptive subdivision driven by patch flatness and screen size.
 - Add a richer structured authoring API once mesh patch editing needs per-edge or per-corner mutation without
   replacing the full #Patches array.
 
