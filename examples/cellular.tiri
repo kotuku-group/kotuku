@@ -37,8 +37,8 @@ DEFS <const> = [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.k
 <filter id="cellular_relief" x="0" y="0" width="1" height="1">
   <xvg:feMath operator="position" xvg:outputMode="image" alphaMode="opaque" result="ramp"/>
   <xvg:feCellular seed="1" cellSize="64" xvg:outputMode="height" result="height"/>
-  <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="40" diffuseConstant="1" specularConstant="0.4"
-      specularExponent="16" ambient="#303030">
+  <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="40" materialModel="standard"
+      diffuseConstant="1.07" roughness="0.577" reflectivity="0.9" specularConstant="7.75" ambient="#303030">
     <feDistantLight azimuth="225" elevation="35"/>
   </xvg:feLighting>
 </filter>

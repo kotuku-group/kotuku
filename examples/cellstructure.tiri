@@ -3,9 +3,9 @@
 CellStructureFX Explorer
 
 CellStructureFX combines a point process, a cellular window and stringed Gabor kernels, and it has more settings
-than can be explored comfortably by hand.  This example draws nine tiles with random settings.  Press Generate for a
-new set, and click a tile to make it active.  The controls on the left show the settings of the active tile, and
-changing them redraws it.  Press Copy SVG to copy the filter of the active tile to the clipboard.
+than can be explored comfortably by hand.  This example draws nine tiles with random settings.  Press Randomise for
+a new set, and click a tile to make it active.  The controls on the left edit the active tile.  Lock a control to
+keep each tile's own value when randomising.  Press Copy SVG to copy the filter of the active tile to the clipboard.
 
 The effect has no seed.  ShiftX and ShiftY move the sampling position through the lattice instead, so they act as
 the seed for each tile.  Some tiles are drawn as a height field under LightingFX, using the tile fill as the albedo.
@@ -21,6 +21,7 @@ local glLastUpdate = 0
 
 glTiles    = array<table> -- One table per tile, holding its vectors, effects and current settings
 glControls = { }          -- Controls keyed by setting name.  Held here so that they are not collected.
+glLocked   = { }          -- Locks apply to every tile, but do not prevent manual edits.
 
 TILE_SIZE   <const> = 200
 TILE_GAP    <const> = 16
@@ -32,11 +33,13 @@ CONTENT_Y   <const> = 16 + BAR_HEIGHT
 UPDATE_GAP  <const> = 0.1 -- Minimum seconds between updates of the active tile, which limits redraws during a drag
 ACTIVE_STROKE <const> = '#ffb000'
 
-COLUMN_WIDTH = gui.rpixel('380dp')
-COLUMN_GAP   = gui.rpixel('16dp')
-LABEL_WIDTH  = gui.rpixel('100dp')
+COLUMN_WIDTH  = gui.rpixel('380dp')
+COLUMN_GAP    = gui.rpixel('16dp')
+LOCK_WIDTH    = gui.rpixel('30dp')
+CONTROL_WIDTH = COLUMN_WIDTH - LOCK_WIDTH - gui.rpixel('4dp')
+LABEL_WIDTH   = gui.rpixel('100dp')
 STATUS_HEIGHT = gui.rpixel('36dp')
-GRID_X       = PANEL_X + (COLUMN_WIDTH * 2) + COLUMN_GAP + gui.rpixel('24dp')
+GRID_X        = PANEL_X + (COLUMN_WIDTH * 2) + COLUMN_GAP + gui.rpixel('24dp')
 
 -- Candidate settings are re-rolled when their output is flat, or when its detail is confined to part of the tile.
 -- The raw field is clamped to [0, 1] and measured by its standard deviation, over the whole tile and in each of
@@ -183,12 +186,11 @@ function makeStops(Colours:array<int>):array<struct<GradientStop>>
 end
 
 ----------------------------------------------------------------------------------------------------------------------
--- Every field that the randomiser touches is assigned on each generation, so that nothing is left over from the
--- previous settings of a tile.  The setting values are biased towards the defaults where an extreme value tends to
--- produce a flat or noisy tile.
+-- The setting values are biased towards the defaults where an extreme value tends to produce a flat or noisy tile.
+-- Restore locked fields before scoring each candidate, including when an option is temporarily disabled.
 
-function randomSettings():table
-   local tiling = math.random(#TILINGS)
+function randomSettings(Previous:table):table
+   local tiling = glLocked.tiling ? Previous.fields.tiling : math.random(#TILINGS)
    local subdivided = TILINGS[tiling].endsWith('subdivided') or TILINGS[tiling].endsWith('relaxed')
 
    local fields = {
@@ -211,7 +213,7 @@ function randomSettings():table
       warpGain      = between(0.2, 0.6),
 
       featureMinKernels     = math.random(1, 4),
-      featureCycles         = chance(0.15) ? 0 : between(0.5, 8),
+      featureCycles         = chance(0.8) ? 0 : between(0.5, 8),
       featureCurvature      = between(0, 1),
       featureThickness      = between(0.1, 1),
       featureAnisotropy     = chance(0.4) ? 0 : between(0, 3),
@@ -227,8 +229,6 @@ function randomSettings():table
       thresholdSoftness     = chance(0.5) ? 0 : between(0, 0.1, 3)
    }
 
-   fields.featureMaxKernels = math.min(fields.featureMinKernels + math.random(0, 4), 8)
-
    -- The Gabor mixtures are weighted above the others because they show the kernels.
 
    local roll = math.random()
@@ -239,24 +239,56 @@ function randomSettings():table
    elseif roll < 0.95 then fields.featureMixture = CSF_CONSTANT
    else fields.featureMixture = CSF_MARKOV_PLACEHOLDER end
 
-   -- The constant mixture is only the window, which is flat when the window is regular.
-
-   if fields.featureMixture is CSF_CONSTANT then fields.cellularBlend = math.max(fields.cellularBlend, 0.5) end
-
    roll = math.random()
    if roll < 0.7 then fields.mode = CSM_INTENSITY
    elseif roll < 0.85 then fields.mode = CSM_STRUCTURE
    elseif roll < 0.93 then fields.mode = CSM_CELL_DISTANCE
    else fields.mode = CSM_CELL_ID end
 
-   -- Settings that have no effect are returned to their defaults, which keeps them out of the copied XML.
-
-   if fields.mode != CSM_STRUCTURE then fields.{ threshold = 0.5, thresholdSoftness = 0 } end
-   if fields.warpAmplitude is 0 then fields.{ warpFrequency = 0.75, warpGain = 0.4 } end
-   if fields.cellularBlend is 0 then fields.{ smoothness = 0.5, windowArity = 3, windowDecay = 1 } end
-   if fields.featureMixture is CSF_PRIORITY or fields.featureMixture is CSF_NEIGHBOUR_MAX then
-      fields.featureInversion = 0 -- These mixtures bypass inversion
+   for field, locked in glLocked do
+      if locked and field != 'palette' then fields[field] = Previous.fields[field] end
    end
+
+   -- Keep the kernel range ordered even when a locked bound is outside the usual random range.
+
+   if glLocked.featureMaxKernels then
+      fields.featureMinKernels = math.min(fields.featureMinKernels, fields.featureMaxKernels)
+   else
+      fields.featureMaxKernels = math.min(fields.featureMinKernels + math.random(0, 4), 20)
+   end
+
+   -- The constant mixture is only the window, which is flat when the window is regular.
+
+   if fields.featureMixture is CSF_CONSTANT and not glLocked.cellularBlend then
+      fields.cellularBlend = math.max(fields.cellularBlend, 0.5)
+   end
+
+   -- Omit unused settings from the copied XML by restoring their defaults unless locked.
+
+   function resetField(Field:str!, Default:num!)
+      if not glLocked[Field] then fields[Field] = Default end
+   end
+
+   if fields.mode != CSM_STRUCTURE then
+      resetField('threshold', 0.5)
+      resetField('thresholdSoftness', 0)
+   end
+   if fields.warpAmplitude is 0 then
+      resetField('warpFrequency', 0.75)
+      resetField('warpGain', 0.4)
+   end
+   if fields.cellularBlend is 0 then
+      resetField('smoothness', 0.5)
+      resetField('windowArity', 3)
+      resetField('windowDecay', 1)
+   end
+   if fields.featureMixture is CSF_PRIORITY or fields.featureMixture is CSF_NEIGHBOUR_MAX then
+      resetField('featureInversion', 0) -- These mixtures bypass inversion
+   end
+
+   -- Locking Colours also preserves the relief fill or gradient stops.
+
+   if glLocked.palette then return table.merge(Previous, { fields = fields }) end
 
    local settings = { fields = fields, relief = (fields.mode is CSM_INTENSITY) and chance(0.2) }
 
@@ -293,8 +325,9 @@ function filterDefs():str
       defs.push('</filter>')
       defs.push(f'<filter id="tile{i}_relief" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">')
       defs.push('  <xvg:feCellStructure xvg:outputMode="height" result="height"/>')
-      defs.push('  <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="3" diffuseConstant="0.8"')
-      defs.push('    specularConstant="0.4" specularExponent="30" ambient="#303030">')
+      defs.push('  <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="3" materialModel="standard"')
+      defs.push('    diffuseConstant="0.85" roughness="0.5" reflectivity="0.8"')
+      defs.push('    specularConstant="4.9" ambient="#303030">')
       defs.push('    <feDistantLight azimuth="225" elevation="50"/>')
       defs.push('  </xvg:feLighting>')
       defs.push('</filter>')
@@ -349,10 +382,10 @@ function score(Settings:table!):num
    return (fraction >= MIN_DETAILED) ? overall : overall * fraction
 end
 
-function chooseSettings():table
+function chooseSettings(Previous:table):table
    local best:table, best_contrast = nil, -1
    for _ in {0 to MAX_ATTEMPTS} do
-      local settings = randomSettings()
+      local settings = randomSettings(Previous)
       local value = score(settings)
       if value >= MIN_CONTRAST then return settings end
       if value > best_contrast then best, best_contrast = settings, value end
@@ -522,7 +555,7 @@ end
 
 function generate()
    cancelUpdate() -- The settings of the active tile are about to be replaced
-   for _, tile in glTiles do applySettings(tile, chooseSettings()) end
+   for _, tile in glTiles do applySettings(tile, chooseSettings(tile.settings)) end
    if glActive then syncControls() end
    glStatus.string = 'Click a tile to edit its settings.'
    redraw()
@@ -590,7 +623,27 @@ end
 
 glX, glY, glPanelBottom = PANEL_X, CONTENT_Y, CONTENT_Y
 
-function placeControl(Control:table!)
+function placeControl(Def:table!, Control:table!)
+   glControls[Def.field] = Control
+   local lock_tip = f"Keep each tile's {Def.label} value when randomising"
+   Control.lockButton = gui.button({
+      target = glViewport,
+      icon   = 'items/unlock',
+      tip    = lock_tip,
+      x      = glX + COLUMN_WIDTH - LOCK_WIDTH,
+      y      = glY,
+      width  = LOCK_WIDTH,
+      height = Control.viewport.height,
+      events = {
+         activate = function(Button:table!)
+            local locked = not glLocked[Def.field]
+            Button.setIcon(locked ? 'items/lock' : 'items/unlock')
+            Button.tip = locked ? f'Allow Randomise to change {Def.label}' : lock_tip
+            glLocked[Def.field] = locked
+         end
+      }
+   })
+
    glY += Control.viewport.height + gui.sizing.widget.gap
    glPanelBottom = math.max(glPanelBottom, glY)
 end
@@ -616,15 +669,14 @@ function addSlider(Def:table!)
       value    = Def.min,
       x        = glX,
       y        = glY,
-      width    = COLUMN_WIDTH,
+      width    = CONTROL_WIDTH,
       events   = {
          activate = function(Value:num!)
             setField(Def.field, round(Value, places))
          end
       }
    })
-   glControls[Def.field] = slider
-   placeControl(slider)
+   placeControl(Def, slider)
 end
 
 function addChoice(Def:table!, Items:array<table>!, Activate:func!)
@@ -634,12 +686,11 @@ function addChoice(Def:table!, Items:array<table>!, Activate:func!)
       labelWidth = LABEL_WIDTH,
       x          = glX,
       y          = glY,
-      width      = COLUMN_WIDTH,
+      width      = CONTROL_WIDTH,
       items      = Items,
       events     = { activate = Activate }
    })
-   glControls[Def.field] = combobox
-   placeControl(combobox)
+   placeControl(Def, combobox)
 end
 
 function nameItems(Names:array<str>!):array<table>
@@ -688,7 +739,7 @@ function buildScene()
    local btn_generate = gui.button({
       target = glViewport,
       label  = 'Randomise',
-      tip    = 'Randomise the settings of every tile',
+      tip    = 'Randomise unlocked settings on every tile',
       x      = PANEL_X,
       y      = 16,
       events = { activate = function() generate() end }
