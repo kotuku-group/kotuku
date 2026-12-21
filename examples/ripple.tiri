@@ -4,7 +4,7 @@ Water Ripples
 
 Produces an animated water ripple effect over an image.  Click on the image to drop new ripples, or drag to stir the
 water.  The right mouse button cycles the drop style between ripple, punch and warp.
-Use punch or warp to select the starting style.
+The ripple profile tapers smoothly to zero at its edge.  Use punch or warp to select a different starting style.
 The surfer, rain, splashes and swirl flags add independent sources of motion.
 
 The window includes a controls panel at the bottom for adjusting the options in real time.  Drag the strip at the
@@ -15,35 +15,37 @@ The water is a height map that is simulated in Tiri with the classic two-page wa
 is the average of its neighbours minus its previous height, then damped by the density.  The simulation runs at a
 reduced resolution (see 'detail'), which keeps it cheap and gives the ripples a soft profile once upscaled.
 
-Rendering is delegated to the vector filter pipeline.  Each frame the height map is converted into a 'map' bitmap:
+Each frame ImageFX expands a 16-bit greyscale height map to floating point.  By default EdgeFX measures the slope
+over one simulation cell and DisplacementFX uses the resulting vector field to sample the image at subpixel
+positions.  With renderer=refraction, RefractionFX bends rays through water using the same heights.  The Renderer
+control can switch between them while the water is moving.
 
-   Red   = 128 + horizontal slope   (displacement X)
-   Green = 128 + vertical slope     (displacement Y)
-   Alpha = 128 + height             (bump map for lighting)
+Enable Caustics to project overhead light through the waves onto the image below.  Converging rays brighten the
+image and diverging rays darken it.  This works with either renderer, independently of the surface lighting.
 
-The bitmap is fed into the filter through an ImageFX effect and then processed as follows:
-
-   ImageFX(logo), ImageFX(map) --> DisplacementFX(map red, green) --> displaced
-   ImageFX(map) --> LightingFX(specular) --> CompositeFX(in displaced) --> highlights
-   CompositeFX(displaced + highlights)
-
-Using the slope rather than the height for displacement approximates refraction through the water surface, which is
-the same technique as the original C++ implementation.  Use light to add specular highlights.
+Use light to add specular highlights.  Choose an Environment to reflect a panorama with either renderer.  Fresnel
+reflection keeps the image visible through calm water and strengthens the reflection on steep wave faces.
+Adjust reflectivity (percent), reflectionBlur (0 to 1), rotationX and rotationY (degrees) without interrupting the
+waves.  The X axis tilts the panorama and the Y axis turns it horizontally.  Command-line angles override the
+selected environment's preset independently.
 --]]
 
    import 'gui', 'gui/window', 'gui/slider', 'gui/combobox', 'gui/toggle', 'options'
 
-   include 'display', 'vector', 'filter'
+   include 'display', 'vector', 'filter', 'svg' -- SVG provides the environments: volume
+
+   RENDERERS <const> = array<str> { 'displacement', 'refraction' }
 
    parser = options({
       name        = 'Ripple',
       cmdName     = 'ripple',
-      description = 'Animated water ripples rendered with the vector displacement and lighting filters.',
+      description = 'Animated water ripples rendered with displacement or refraction and optional lighting.',
       autoHelp    = false,
       epilog      = [[
 Examples:
   origo examples/ripple.tiri
-  origo examples/ripple.tiri punch surfer rain splashes swirl
+  origo examples/ripple.tiri environment=Bridge reflectivity=85 reflectionBlur=0.2 rotationX=15 rotationY=90 rain
+  origo examples/ripple.tiri renderer=refraction caustics punch surfer rain splashes swirl
   origo examples/ripple.tiri warp frames=60 save=ripple.png
 ]],
       args        = array<table> {
@@ -54,8 +56,21 @@ Examples:
          { name = 'density', type = 'int', default = 50,
            comment = 'Damping of the water, 0 - 100.  High values calm it quickly.' },
          { name = 'drop', type = 'int', default = 400, comment = 'Height of new drops, 10 - 1000.' },
-         { name = 'refraction', type = 'num', default = 1, comment = 'Multiplier for the displacement strength.' },
+         { name = 'renderer', type = 'enum', choices = RENDERERS, default = 'displacement',
+           comment = 'Renderer for the water surface (displacement or refraction).' },
+         { name = 'refraction', type = 'num', default = 1, comment = 'Multiplier for the distortion strength.' },
          { name = 'light', kind = 'flag', comment = 'Enables lighting at an additional performance cost.' },
+         { name = 'caustics', kind = 'flag', comment = 'Focus light through the waves onto the image below.' },
+         { name = 'environment', type = 'str', default = 'None',
+           comment = 'Panorama to reflect in the water, e.g. Bridge, Sky or None.' },
+         { name = 'reflectivity', type = 'num', default = 100,
+           comment = 'Strength of Fresnel reflections and highlights with an environment, 0 - 100 percent.' },
+         { name = 'reflectionBlur', type = 'num', default = 0.06,
+           comment = 'Blur of the reflected panorama, 0 (sharp) to 1 (soft).' },
+         { name = 'rotationX', type = 'num',
+           comment = 'Tilt the panorama around the X axis in degrees, 0 - 360.' },
+         { names = array<str> { 'rotationY', 'rotation' }, type = 'num',
+           comment = 'Turn the panorama around the Y axis in degrees, 0 - 360.' },
          { name = 'mode', type = 'str', default = 'ripple',
            comment = 'Initial style (ripple, punch or warp). An enabled punch or warp flag takes precedence.' },
          { name = 'punch', kind = 'flag', comment = 'Start with a dent that creates both a ripple and distortion.' },
@@ -81,13 +96,80 @@ Examples:
    if glArgs is nil then return end
    if glArgs.punch and glArgs.warp then raise ERR_Args, 'Choose either punch or warp.' end
 
+   glArgs.reflectivity = math.clamp(glArgs.reflectivity, 0, 100)
+   glArgs.reflectionBlur = math.clamp(glArgs.reflectionBlur, 0, 1)
+
+   -- Key rotation presets by the label in the Environment menu.  Both angles are in degrees.
+
+   ENVIRONMENT_ROTATIONS <const> = {
+      Bridge = { x = 20, y = 0 },
+      Beach  = { x = 35, y = 200 },
+      Canola = { x = 35, y = 90 },
+      Church = { x = 35, y = 90 },
+      City   = { x = 40, y = 114 },
+      Desert = { x = 30, y = 130 },
+      Entrance = { x = 90, y = 180 },
+      Fire     = { x = 30, y = 260 },
+      Forest   = { x = 55, y = 90 },
+      Harvest  = { x = 30, y = 50 },
+      ['Lake bridge'] = { x = 30, y = 0 },
+      Neon     = { x = 66, y = 0 },
+      Sky      = { x = 53, y = 314 },
+      Space    = { x = 43, y = 286 },
+      Studio   = { x = 28, y = 180 },
+      Sunset   = { x = 38, y = 319 },
+      Underwater = { x = 38, y = 319 },
+      Warehouse  = { x = 30, y = 319 },
+      ['White room']  = { x = 150, y = 90 }
+   }
+
+   -- Use the same panorama labels as lighting.tiri.  Also accept the file stem on the command line.
+
+   ENVIRONMENTS <const> = array<table>
+   local glPanorama:obj
+   local glManualRotation = { x = 0, y = 0 }
+
+-- Keep the selected image across filter rebuilds so changing renderer or detail does not render the SVG again.
+
+function selectEnvironment(Item:table!, X:num, Y:num)
+   glPanorama = Item.path ? obj<Image> { path = Item.path, bitsPerPixel = 32 } : nil
+   glArgs.environment = Item.label
+
+   local rotation = ENVIRONMENT_ROTATIONS[Item.label] ?? glManualRotation
+   X ?= rotation.x
+   Y ?= rotation.y
+   glArgs.rotationX = math.clamp(X, 0, 360)
+   glArgs.rotationY = math.clamp(Y, 0, 360)
+end
+
+   do
+      local err, dir = mSys.OpenDir('environments:', RDF_FILE)
+      if err is ERR_Okay then
+         while mSys.ScanDir(dir) is ERR_Okay do
+            local name = dir.info.name
+            if name.lower().endsWith('.svg') then
+               local label = name.sub(0, -4).replace('_', ' ').cap()
+               ENVIRONMENTS.push({ label = label, path = 'environments:' .. name })
+            end
+         end
+      end
+      ENVIRONMENTS.sort((A, B) => A.label < B.label)
+      ENVIRONMENTS.insert(0, { label = 'None' })
+      local selected = glArgs.environment.replace('_', ' ').lower()
+      local entry = ENVIRONMENTS.find(Item => Item.label.lower() is selected)
+      if not entry then raise ERR_Args, f'Unknown environment "{glArgs.environment}".' end
+      selectEnvironment(entry, glArgs.rotationX, glArgs.rotationY)
+   end
+
    FRAME_RATE <const> = 50
    ANGLE_STEP <const> = 2 * math.pi / 2048
 
-   -- Encoding of the map bitmap.  A slope of 256 (or a height of 1024) uses the full range of a channel.
+   -- Preserve the original height range of eight simulation units per 8-bit level, now with 257 steps per level.
 
-   SLOPE_ENC  <const> = 0.5
-   HEIGHT_ENC <const> = 0.125
+   HEIGHT_ENC   <const> = 257 / 8
+   HEIGHT_SCALE <const> = 64
+   WATER_IOR    <const> = 1.33
+   WATER_DEPTH  <const> = 24
 
    MODES <const> = array<str> { 'ripple', 'punch', 'warp' }
 
@@ -142,15 +224,13 @@ function setDetail(Detail:num!)
    surfer_x, surfer_y = nil, nil
 end
 
-   -- The map bitmap is created by buildFilter() as a child of an ImageFX.  glPixels is the byte buffer that is
-   -- written to it each frame.
+   -- The height map and optional caustics map share the simulation grid.
 
-   local glMapBitmap:obj, glPixels:array<byte>
-   local LINE_WIDTH:num, R_POS:num, G_POS:num, A_POS:num
+   local glHeights:table, glCaustics:table
 
-   -- The active filter and its displacement effect, which are replaced when the lighting or detail changes.
+   -- Keep the active effects so sliders can update the filter in place.
 
-   local glFilter:obj, glDisplacement:obj
+   local glFilter:obj, glDistortion:obj, glLighting:obj
    local glFilterCount = 0
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -165,7 +245,7 @@ function blobBounds(X:num!, Y:num!, Radius:num!):<num, num, num, num>
    return left, top, right, bottom
 end
 
--- A flat-topped column of water; the default ripple
+-- A rounded drop.  Both the height and its slope go to zero at the rim, avoiding a sharp initial wavefront.
 
 function heightBlob(X:num!, Y:num!, Radius:num!, Height:num!)
    local left, top, right, bottom = blobBounds(X, Y, Radius)
@@ -174,7 +254,11 @@ function heightBlob(X:num!, Y:num!, Radius:num!, Height:num!)
    for cy in {top to bottom} do
       local row = (cy + Y) * MAP_W + X
       for cx in {left to right} do
-         if cx * cx + cy * cy < rquad then map[row + cx] += Height end
+         local square = cx * cx + cy * cy
+         if square < rquad then
+            local weight = 1 - square / rquad
+            map[row + cx] += Height * weight * weight
+         end
       end
    end
 end
@@ -260,7 +344,8 @@ function animateWater()
    if glArgs.rain then
       local x = math.random(1, MAP_W - 2)
       local y = math.random(1, MAP_H - 2)
-      glOld[y * MAP_W + x] = math.random(0, glDrop * 4)
+      -- With radius two the weights sum to 4.25, close to the original single-cell impulse of four times glDrop.
+      heightBlob(x, y, 2, math.random(0, glDrop))
    end
 
    if glArgs.splashes and (math.random(1, 20) is 1) then
@@ -316,33 +401,167 @@ function stepWater()
 end
 
 ----------------------------------------------------------------------------------------------------------------------
--- Convert the height map into the map bitmap.  The original measured slopes with the forward difference
--- h(x) - h(x+1).  The wave kernel sustains a checkerboard pattern that the damping is slow to remove, and forward
--- differences turn it into large, jagged displacements.  Central differences are blind to that pattern.
+-- Both maps use the full 16-bit grey sample.  Attach the bitmap before initialising the ImageFX.
 
-function renderMap()
-   local map = glOld
-   local px = glPixels
-   local w = MAP_W
-   local enc = SLOPE_ENC * 0.5 -- Central differences span two cells
-   for y in {1 to MAP_H - 1} do
+function newHeightMap(Filter:obj!):table
+   local effect = Filter.new('ImageFX')
+   local bitmap = effect.new('Bitmap', { width = MAP_W, height = MAP_H, bitsPerPixel = 16, flags = BMF_GREYSCALE })
+   effect.{ aspectRatio = ARF_NONE, outputMode = FOM_HEIGHT }
+   check effect.init()
+   return { effect = effect, bitmap = bitmap, pixels = array<byte, bitmap.size>, stride = bitmap.lineWidth }
+end
+
+function uploadMap(Map:table!)
+   check Map.bitmap.acSeek(0, SEEK_START)
+   check Map.bitmap.acWrite(Map.pixels)
+   check Map.effect.acRefresh()
+end
+
+function readHeightSample(Pixels:array<byte>!, Offset:num!):num
+   return Pixels[Offset] + 256 * Pixels[Offset + 1]
+end
+
+function refractionHeightScale():num
+   return HEIGHT_SCALE * math.max(0, glArgs.refraction)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Send one vertical ray through each water cell.  Snell's law gives the horizontal travel per unit of depth
+-- from the surface gradient and the refractive index.  Split each ray over the four nearest floor cells so that
+-- a moving focus crosses cell boundaries smoothly.
+
+function renderCaustics()
+   local w, h = MAP_W, MAP_H
+   -- Use the encoded surface so clipped heights bend rays consistently with the refraction renderer.
+   local heights:array<byte> = glHeights.pixels
+   local height_stride = glHeights.stride
+   local flux:array<float> = glCaustics.flux
+   local height_unit = refractionHeightScale() / 65535
+   local dx, dy = w / IMG_W, h / IMG_H
+   local slope_x = height_unit * dx * 0.5
+   local slope_y = height_unit * dy * 0.5
+   local n2 = WATER_IOR * WATER_IOR
+
+   -- Start with one ray per cell and move only those that bend.  The fixed border stays at rest.
+
+   flux.fill(1)
+   for y in {1 to h - 1} do
       local i = y * w + 1
-      local p = y * LINE_WIDTH + 4
-      for _ in {1 to w - 1} do
-         -- The extra 0.5 rounds the values, as byte stores truncate
-         local r = 128.5 + (map[i - 1] - map[i + 1]) * enc
-         local g = 128.5 + (map[i - w] - map[i + w]) * enc
-         local a = 128.5 + map[i] * HEIGHT_ENC
-         px[p + R_POS] = (r < 0) ? 0 : ((r > 255) ? 255 : r)
-         px[p + G_POS] = (g < 0) ? 0 : ((g > 255) ? 255 : g)
-         px[p + A_POS] = (a < 0) ? 0 : ((a > 255) ? 255 : a)
+      local offset = y * height_stride + 2
+      for x in {1 to w - 1} do
+         local gx = (readHeightSample(heights, offset + 2) - readHeightSample(heights, offset - 2)) * slope_x
+         local gy = (readHeightSample(heights, offset + height_stride) -
+            readHeightSample(heights, offset - height_stride)) * slope_y
+         if gx != 0 or gy != 0 then
+            local depth = WATER_DEPTH + readHeightSample(heights, offset) * height_unit
+            local travel = depth * (n2 - 1) / (n2 + math.sqrt(n2 + (n2 - 1) * (gx * gx + gy * gy)))
+            local tx, ty = x + travel * gx * dx, y + travel * gy * dy
+            flux[i] -= 1
+            if tx >= 0 and ty >= 0 and tx < w - 1 and ty < h - 1 then
+               local ix, iy = math.floor(tx), math.floor(ty)
+               local fx, fy = tx - ix, ty - iy
+               local p = iy * w + ix
+               flux[p]         += (1 - fx) * (1 - fy)
+               flux[p + 1]     += fx * (1 - fy)
+               flux[p + w]     += (1 - fx) * fy
+               flux[p + w + 1] += fx * fy
+            end
+         end
          i++
-         p += 4
+         offset += 2
       end
    end
 
-   check glMapBitmap.acSeek(0, SEEK_START)
-   check glMapBitmap.acWrite(px)
+   -- Soften the ray footprints with a separable 1:2:1 kernel.  Leave some ambient light in shadows.
+   -- One third of the range (0x5555) is unit gain, leaving room for bright spots up to three times as intense.
+
+   local pixels:array<byte> = glCaustics.pixels
+   local stride = glCaustics.stride
+   for y in {1 to h - 1} do
+      local i = y * w + 1
+      local p = y * stride + 2
+      for _ in {1 to w - 1} do
+         local light = (4 * flux[i] + 2 * (flux[i - 1] + flux[i + 1] + flux[i - w] + flux[i + w]) +
+            flux[i - w - 1] + flux[i - w + 1] + flux[i + w - 1] + flux[i + w + 1]) / 16
+         local value = math.min(65535, (0.45 + 0.55 * light) * 0x5555 + 0.5)
+         pixels[p] = value
+         pixels[p + 1] = value / 256
+         p += 2
+         i++
+      end
+   end
+   uploadMap(glCaustics)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+   local glReflection:table
+   local glView:array<float>
+   local glRange:num
+
+-- Approximate a perspective view for the environment lookup only.  At distance r from the
+-- centre, tilt the normal by half the view angle so the reflected ray turns by the full angle.
+-- Store the integral of tan(atan(r / focal) / 2) as a static offset to the lighting height map.
+
+function prepareView(Filter:obj!)
+   glReflection = newHeightMap(Filter)
+   glView = array<float, MAP_CELLS>
+   local focal = IMG_W * 0.48
+   local radius = math.sqrt(IMG_W * IMG_W + IMG_H * IMG_H) / 2
+   local far = math.sqrt(focal * focal + radius * radius)
+   glRange = HEIGHT_SCALE + far - focal - focal * math.log((far + focal) / (2 * focal))
+   for y in {0 to MAP_H} do
+      local dy = ((y + 0.5) / MAP_H - 0.5) * IMG_H
+      for x in {0 to MAP_W} do
+         local dx = ((x + 0.5) / MAP_W - 0.5) * IMG_W
+         local d = math.sqrt(focal * focal + dx * dx + dy * dy)
+         glView[y * MAP_W + x] = far - d - focal * math.log((far + focal) / (d + focal))
+      end
+   end
+end
+
+function updateView()
+   local px:array<byte> = glReflection.pixels
+   local stride = glReflection.stride
+   local factor = 65535 / glRange
+   for y in {0 to MAP_H} do
+      local i, p = y * MAP_W, y * stride
+      for _ in {0 to MAP_W} do
+         local h = math.clamp((0x8080 + glOld[i] * HEIGHT_ENC) / 65535, 0, 1)
+         local v = (glView[i] + h * HEIGHT_SCALE) * factor + 0.5
+         px[p] = v
+         px[p + 1] = v / 256
+         p += 2
+         i++
+      end
+   end
+   uploadMap(glReflection)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Encode the floating-point waves as 16-bit greyscale.  The resting height is 0x8080, including the fixed
+-- border.  Byte stores truncate, so add half a step before writing the low and high bytes.
+
+function renderMap()
+   local map = glOld
+   local px:array<byte> = glHeights.pixels
+   local stride = glHeights.stride
+   local w = MAP_W
+   for y in {1 to MAP_H - 1} do
+      local i = y * w + 1
+      local p = y * stride + 2
+      for _ in {1 to w - 1} do
+         local h = 0x8080 + 0.5 + map[i] * HEIGHT_ENC
+         h = (h < 0) ? 0 : ((h > 65535) ? 65535 : h)
+         px[p] = h
+         px[p + 1] = h / 256
+         i++
+         p += 2
+      end
+   end
+
+   uploadMap(glHeights)
+   if glReflection then updateView() end
+   if glCaustics then renderCaustics() end
 end
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -360,7 +579,6 @@ function frame()
    local t1 = mSys.PreciseTime()
    renderMap()
    local t2 = mSys.PreciseTime()
-   check glWater.acRefresh() -- The map bitmap changed without the vector's knowledge
 
    glTimes.sim += t1 - t0
    glTimes.map += t2 - t1
@@ -379,50 +597,125 @@ end
 ----------------------------------------------------------------------------------------------------------------------
 -- Build the filter pipeline described at the top of this file.
 
-function displacementScale():num
-   return 255 / SLOPE_ENC / 8 * (IMG_W / MAP_W) * glArgs.refraction
+-- EdgeFX gives the rise in simulation height per image unit.  Convert to the fall per simulation cell, then
+-- move by one eighth of that many cells, as in the original displacement renderer.
+
+function displacementScale(Cell:num!):num
+   return -Cell * Cell * glArgs.refraction / 8
+end
+
+-- The standard material treats zero as automatic blur from roughness.  Use a negligible positive override
+-- at the sharp end of the slider so the highlight width stays independent of the reflection blur.
+
+function reflectionBlur():num
+   return math.max(0.000001, glArgs.reflectionBlur)
+end
+
+-- LightingFX takes one axis and angle.  As in environment_view.tiri, combine the two turns as a quaternion
+-- so the panorama tilts about the horizontal axis of the view regardless of its heading.
+
+function updateRotation()
+   if not glLighting then return end
+
+   local pitch = glArgs.rotationX * math.pi / 360
+   local yaw = glArgs.rotationY * math.pi / 360
+   local cp, sp = math.cos(pitch), math.sin(pitch)
+   local cy, sy = math.cos(yaw), math.sin(yaw)
+   local w = cp * cy
+   local ax, ay, az = sp * cy, cp * sy, -sp * sy
+   local s = math.sqrt(ax * ax + ay * ay + az * az)
+   if s < 1e-12 then
+      glLighting.matcapRotation = 0
+      return
+   end
+
+   -- Set the largest component first so the axis never passes through zero.
+
+   local axis = array<table> {
+      { field = 'matcapAxisX', value = ax / s }, { field = 'matcapAxisY', value = ay / s },
+      { field = 'matcapAxisZ', value = az / s }
+   }
+   axis.sort((A, B) => math.abs(A.value) > math.abs(B.value))
+   for _, component in axis do glLighting[component.field] = component.value end
+   glLighting.matcapRotation = math.deg(2 * math.atan2(s, w))
 end
 
 function buildFilter(Scene:obj!):obj
+   glLighting = nil
    local filter = Scene.new('VectorFilter', {
       units = VUNIT_BOUNDING_BOX, primitiveUnits = VUNIT_USERSPACE, x = 0, y = 0, width = 1, height = 1,
-      colourSpace = VCS_SRGB -- The map channels are linear values and must not be gamma converted
+      colourSpace = VCS_SRGB
    })
 
    local logo = filter.new('ImageFX', { path = glArgs.image, aspectRatio = ARF_NONE })
 
-   -- A custom bitmap is attached to an ImageFX by creating it as a child before the ImageFX is initialised
+   glHeights = newHeightMap(filter)
+   glReflection, glView = nil, nil
+   if glPanorama then prepareView(filter) end
+   glHeights.pixels.fill(128)
+   local map = glHeights.effect
 
-   local map = filter.new('ImageFX')
-   glMapBitmap = map.new('Bitmap', { width = MAP_W, height = MAP_H, bitsPerPixel = 32, flags = BMF_ALPHA_CHANNEL })
-   map.aspectRatio = ARF_NONE
-   map.init()
+   -- Illuminate the floor before distorting it.  Reflections and highlights are added above the water later.
 
-   glPixels   = array<byte, glMapBitmap.size>
-   LINE_WIDTH = glMapBitmap.lineWidth
-   R_POS = glMapBitmap.colourFormat.redPos >> 3
-   G_POS = glMapBitmap.colourFormat.greenPos >> 3
-   A_POS = glMapBitmap.colourFormat.alphaPos >> 3
+   glCaustics = nil
+   if glArgs.caustics then
+      glCaustics = newHeightMap(filter)
+      glCaustics.pixels.fill(0x55)
+      glCaustics.flux = array<float, MAP_CELLS>
+      local gain = filter.new('MathFX', { input = glCaustics.effect, operator = MTH_MULTIPLY, valueB = { 3 } })
+      logo = filter.new('MathFX', {
+         input = logo, mix = gain, operator = MTH_MULTIPLY, outputMode = FOM_IMAGE, colourSpace = VCS_LINEAR_RGB
+      })
+   end
+   renderMap()
 
-   -- The unsimulated border keeps zero slope and zero height, both encoded as 128.
+   local cell_x, cell_y = IMG_W / MAP_W, IMG_H / MAP_H
+   if glArgs.renderer is 'refraction' then
+      glDistortion = filter.new('RefractionFX', {
+         input = logo, heightMap = map, insideIOR = WATER_IOR, edgeMode = FEM_CLAMP,
+         heightScale = refractionHeightScale(), thickness = WATER_DEPTH, unitX = cell_x, unitY = cell_y
+      })
+   else
+      -- Central differences cancel the checkerboard component of the wave simulation.  Undo ImageFX's height
+      -- normalisation and retain the old slope limit of 256 per cell when large drops overlap.
+      local slopes = filter.new('EdgeFX', {
+         input = map, outputMode = EOM_GRADIENT, method = FDM_CENTRAL, strength = 65535 / HEIGHT_ENC,
+         unitX = cell_x, unitY = cell_y
+      })
+      local bounded = filter.new('MathFX', {
+         input = slopes, operator = MTH_CLAMP, outputMode = FOM_VECTOR,
+         valueB = { -256 / cell_x, -256 / cell_y }, valueC = { 256 / cell_x, 256 / cell_y }
+      })
+      glDistortion = filter.new('DisplacementFX', {
+         input = logo, vectorMap = bounded, scaleX = displacementScale(cell_x), scaleY = displacementScale(cell_y),
+         resampleMethod = VSM_BILINEAR, edgeMode = FEM_CLAMP
+      })
+   end
 
-   glPixels.fill(128)
-
-   -- The slope encoding offsets by SLOPE_ENC * slope / 255 of the scale.  The original moved each pixel by
-   -- slope / 8 of a map cell.
-
-   local displaced = filter.new('DisplacementFX', {
-      input = logo, mix = map, xChannel = CMP_RED, yChannel = CMP_GREEN, scale = displacementScale()
-   })
-   glDisplacement = displaced
+   if glPanorama then
+      -- Boost facing reflectance for visibility.  Compensate the direct light to keep highlights in range.
+      -- LightingFX doubles the gradient, so halve the range of the combined view and wave map.
+      local fresnel = 0.35
+      glLighting = filter.new('LightingFX', {
+         type = LT_COMBINED, input = glReflection.effect, mix = glDistortion, colourSpace = VCS_LINEAR_RGB,
+         scale = glRange / 2, features = LFX_SPECULAR_AA,
+         materialModel = LMM_STANDARD, constant = 0, ambient = '#ffffff', fresnel = fresnel,
+         matcap = glPanorama.bitmap, matcapProjection = MTP_EQUIRECTANGULAR,
+         reflectivity = glArgs.reflectivity / 100, reflectionBlur = reflectionBlur(),
+         roughness = 0.35, specularConstant = glArgs.light ? 0.23 : 0
+      })
+      updateRotation()
+      if glArgs.light then check glLighting.mtSetDistantLight(225, 35) end
+      return filter
+   end
 
    if not glArgs.light then return filter end
 
    local specular = filter.new('LightingFX', { input = map, type = LT_SPECULAR, scale = 6, constant = 1.2,
       exponent = 24 })
    check specular.mtSetDistantLight(225, 35)
-   local highlights = filter.new('CompositeFX', { input = specular, mix = displaced, operator = OP_IN })
-   filter.new('CompositeFX', { input = displaced, mix = highlights, operator = OP_ARITHMETIC, k2 = 1, k3 = 1 })
+   local highlights = filter.new('CompositeFX', { input = specular, mix = glDistortion, operator = OP_IN })
+   filter.new('CompositeFX', { input = glDistortion, mix = highlights, operator = OP_ARITHMETIC, k2 = 1, k3 = 1 })
 
    return filter
 end
@@ -482,7 +775,8 @@ end
    ROW_H       <const> = 34
    LABEL_W     <const> = 92
    PANEL_PAD   <const> = 8
-   PANEL_H     <const> = STRIP_H   + ROW_H * 4
+   PANEL_ROWS  <const> = 6
+   PANEL_H     <const> = STRIP_H + ROW_H * PANEL_ROWS
    MAX_SLIDE   <const> = PANEL_H - STRIP_H
    CLICK_SLOP  <const> = 3
 
@@ -505,6 +799,29 @@ function addSlider(Column:obj!, Row:num!, Label:str!, Min:num!, Max:num!, Step:n
       valuePos = 'out-max', valueWidth = 34, min = Min, max = Max, step = Step, value = Value,
       events = { activate = function(Position:num) Apply(Position) end }
    })
+end
+
+-- The panorama controls share a row.  Keep their values when the environment is switched off.
+
+function addReflectionSlider(Body:obj!, Column:num!, Label:str!, Max:num!, Step:num!, Value:num!, Apply:func!):table
+   local slot = Body.new('VectorViewport', {
+      x = f'{Column * 25}%', y = 4 * ROW_H, width = '25%', height = ROW_H
+   })
+   return gui.slider({
+      target = slot, x = glWindow.margins.left, xOffset = glWindow.margins.right, y = 0,
+      label = Label, labelPos = 'in-min', valuePos = 'in-max', min = 0, max = Max, step = Step, value = Value,
+      events = { activate = Apply }
+   })
+end
+
+function updateReflectionControls()
+   local sliders = array<table> {
+      glControls.reflectivity, glControls.reflectionBlur, glControls.rotationX, glControls.rotationY
+   }
+   for _, slider in sliders do
+      slider.viewport.opacity = glLighting ? 1 : 0.45
+      if glLighting then slider.enable() else slider.disable() end
+   end
 end
 
 function createControls()
@@ -552,7 +869,7 @@ function createControls()
    end)
 
    local body = glPanel.new('VectorViewport', { x = 0, y = STRIP_H + PANEL_PAD, width = '100%',
-      height = ROW_H * 4 })
+      height = ROW_H * PANEL_ROWS })
    local left  = body.new('VectorViewport', { x = 0, y = 0, width = '50%', height = '100%' })
    local right = body.new('VectorViewport', { x = '50%', y = 0, width = '50%', height = '100%' })
 
@@ -570,7 +887,11 @@ function createControls()
 
    glControls.refraction = addSlider(right, 1, 'Refraction:', 0, 4, 0.1, glArgs.refraction, function(Value:num)
       glArgs.refraction = Value
-      glDisplacement.scale = displacementScale()
+      if glArgs.renderer is 'refraction' then
+         glDistortion.heightScale = refractionHeightScale()
+      else
+         glDistortion.{ scaleX = displacementScale(IMG_W / MAP_W), scaleY = displacementScale(IMG_H / MAP_H) }
+      end
    end)
 
    glControls.detail = addSlider(left, 2, 'Detail:', 1, 8, 1, detail, function(Value:num)
@@ -594,17 +915,77 @@ function createControls()
       }
    })
 
+   local renderer_items = array<table>
+   for _, renderer in RENDERERS do
+      renderer_items.push({ label = renderer.cap(), value = renderer })
+   end
+
+   glControls.renderer = gui.combobox({
+      target = left, x = glWindow.margins.left, xOffset = glWindow.margins.right, y = 3 * ROW_H,
+      label = 'Renderer:', labelWidth = LABEL_W, text = glArgs.renderer.cap(), items = renderer_items,
+      events = {
+         activate = function(Item:table!)
+            if Item.value is glArgs.renderer then return end
+            glArgs.renderer = Item.value
+            replaceFilter()
+         end
+      }
+   })
+
+   glControls.environment = gui.combobox({
+      target = right, x = glWindow.margins.left, xOffset = glWindow.margins.right, y = 3 * ROW_H,
+      label = 'Environment:', labelWidth = LABEL_W, text = glArgs.environment, items = ENVIRONMENTS,
+      events = {
+         activate = function(Item:table!)
+            if Item.label is glArgs.environment then return end
+            -- Environments without a preset share the last manual angles.
+            if not ENVIRONMENT_ROTATIONS[glArgs.environment] then
+               glManualRotation.x, glManualRotation.y = glArgs.rotationX, glArgs.rotationY
+            end
+            selectEnvironment(Item)
+            glControls.rotationX.setValue(glArgs.rotationX, true)
+            glControls.rotationY.setValue(glArgs.rotationY, true)
+            replaceFilter()
+            updateReflectionControls()
+         end
+      }
+   })
+
+   glControls.reflectivity = addReflectionSlider(body, 0, 'Reflectivity (%)', 100, 1, glArgs.reflectivity,
+      function(Value:num)
+         glArgs.reflectivity = Value
+         if glLighting then glLighting.reflectivity = Value / 100 end
+      end)
+
+   glControls.reflectionBlur = addReflectionSlider(body, 1, 'Reflection blur', 1, 0.01, glArgs.reflectionBlur,
+      function(Value:num)
+         glArgs.reflectionBlur = Value
+         if glLighting then glLighting.reflectionBlur = reflectionBlur() end
+      end)
+
+   glControls.rotationX = addReflectionSlider(body, 2, 'X Axis (°)', 360, 1, glArgs.rotationX,
+      function(Value:num)
+         glArgs.rotationX = Value
+         updateRotation()
+      end)
+   glControls.rotationY = addReflectionSlider(body, 3, 'Y Axis (°)', 360, 1, glArgs.rotationY,
+      function(Value:num)
+         glArgs.rotationY = Value
+         updateRotation()
+      end)
+   updateReflectionControls()
+
    -- The toggles are packed from left to right on the last row.
 
    local x = glWindow.margins.left
-   for _, name in array<str> { 'light', 'surfer', 'rain', 'splashes', 'swirl' } do
+   for _, name in array<str> { 'light', 'caustics', 'surfer', 'rain', 'splashes', 'swirl' } do
       local toggle:table
       toggle = gui.toggle({
-         target = body, x = x, y = 3 * ROW_H, label = name.cap(), value = glArgs[name] ?? false,
+         target = body, x = x, y = (PANEL_ROWS - 1) * ROW_H, label = name.cap(), value = glArgs[name] ?? false,
          events = {
             activate = function()
                glArgs[name] = toggle.value
-               if name is 'light' then replaceFilter() end
+               if name is 'light' or name is 'caustics' then replaceFilter() end
             end
          }
       })
