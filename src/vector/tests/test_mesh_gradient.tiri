@@ -420,3 +420,20 @@ end
       assert(levels[20], f'Expected mode {mode} to reach the right corner colour')
    end
 end
+
+@Test function ClippedBandsMatchFullMesh()
+   local scene, gradient = newMeshScene()
+   gradient.transform = 'rotate(7 50 50)'
+   local full <close> = newBitmap(100, 100)
+   local strips <close> = newBitmap(100, 100)
+   local expected = drawHash(scene, full)
+
+   scene.bitmap = strips
+   local top = 0
+   for bottom in values({ 37, 79, 100 }) do
+      check strips.mtSetClipRegion(0, top, 100, bottom)
+      check scene.acDraw()
+      top = bottom
+   end
+   assert(mSys.GenCRC32(0, strips.data, strips.size) is expected, 'Band clips must reproduce the full mesh')
+end

@@ -34,6 +34,8 @@ conditions.
 
 *********************************************************************************************************************/
 
+#include "../../link/simd.h"
+
 static constexpr uint16_t glStackBlurMul[255] =
 {
   512,512,456,512,328,456,335,512,405,328,271,456,388,335,292,512,
@@ -402,137 +404,303 @@ static ERR blur_axis(extBlurFX *Effect, const uint8_t *InData, uint8_t *OutData,
 // Each half of the native float kernel has weights that change by one across the window. Keep cumulative sums
 // on two stacks so expiring a sample drops its contribution without subtracting it from a running total.
 
-template<bool Ascending> class blur_weighted_window {
+template<bool Ascending, int Lanes> class blur_weighted_window {
+   using block = std::array<float, Lanes>;
+   using sums = std::array<double, Lanes>;
    struct entry {
-      float Sample;
-      double Sum, Weighted;
+      block Sample;
+      sums Sum, Weighted;
    };
 
    std::array<entry, MAX_BLUR_RADIUS + 1> Front;
-   std::array<float, MAX_BLUR_RADIUS + 1> Back;
+   std::array<block, MAX_BLUR_RADIUS + 1> Back;
    int FrontCount = 0, BackCount = 0;
-   double BackSum = 0, BackWeighted = 0;
+   sums BackSum = {}, BackWeighted = {};
 
    public:
-   void push(float Sample) {
-      BackSum += Sample;
-      BackWeighted += Ascending ? double(BackCount + 1) * Sample : BackSum;
-      Back[BackCount++] = Sample;
+   void push(const block &Samples) {
+      for (int k=0; k < Lanes; ++k) {
+         BackSum[k] += Samples[k];
+         BackWeighted[k] += Ascending ? double(BackCount + 1) * Samples[k] : BackSum[k];
+      }
+      Back[BackCount++] = Samples;
    }
 
-   float pop() {
+   const block & pop() {
       if (not FrontCount) {
-         double sum = 0, weighted = 0;
+         sums sum = {}, weighted = {};
          while (BackCount) {
-            const float sample = Back[--BackCount];
-            sum += sample;
-            weighted += Ascending ? sum : double(FrontCount + 1) * sample;
+            const auto &sample = Back[--BackCount];
+            for (int k=0; k < Lanes; ++k) {
+               sum[k] += sample[k];
+               weighted[k] += Ascending ? sum[k] : double(FrontCount + 1) * sample[k];
+            }
             Front[FrontCount++] = { sample, sum, weighted };
          }
-         BackSum = BackWeighted = 0;
+         BackSum = BackWeighted = {};
       }
-
       return Front[--FrontCount].Sample;
    }
 
-   double weighted_sum() const {
-      if (not FrontCount) return BackWeighted;
+   double weighted_sum(int Lane) const {
+      if (not FrontCount) return BackWeighted[Lane];
       const auto &front = Front[FrontCount - 1];
       // Appending the second stack increases the weights on one side by the length of the other side.
-      const double offset = Ascending ? FrontCount * BackSum : BackCount * front.Sum;
-      return front.Weighted + BackWeighted + offset;
+      const double offset = Ascending ? FrontCount * BackSum[Lane] : BackCount * front.Sum[Lane];
+      return front.Weighted[Lane] + BackWeighted[Lane] + offset;
+   }
+};
+
+template<int Lanes> struct blur_native_window {
+   using block = std::array<float, Lanes>;
+   blur_weighted_window<true, Lanes> Left;
+   blur_weighted_window<false, Lanes> Right;
+
+   void insert(const block &Samples, int Offset, int) {
+      if (Offset <= 0) Left.push(Samples);
+      else Right.push(Samples);
+   }
+
+   void advance(const block &, const block &, const block &Samples, int Radius) {
+      Left.pop();
+      if (Radius) {
+         Left.push(Right.pop());
+         Right.push(Samples);
+      }
+      else Left.push(Samples);
+   }
+
+   double value(int Lane, double Scale) const {
+      return (Left.weighted_sum(Lane) + Right.weighted_sum(Lane)) * Scale;
    }
 };
 
 //********************************************************************************************************************
 
-template<class Read, class Write>
-static void blur_native_line(Read Sample, Write Store, int Count, int Radius)
+constexpr int BLUR_STRIP_WIDTH = 8;
+
+#ifdef KOTUKU_AVX2
+KOTUKU_TARGET_AVX2 static inline void advance_height_strip(double *Sum, double *Left, double *Right,
+   const float *Old, const float *Middle, const float *Next)
 {
-   // The caller handles radius zero, so both halves always contain a sample.
+   for (int k=0; k < BLUR_STRIP_WIDTH; k += 4) {
+      auto left = _mm256_loadu_pd(Left + k);
+      auto right = _mm256_add_pd(_mm256_loadu_pd(Right + k), _mm256_cvtps_pd(_mm_loadu_ps(Next + k)));
+      auto sum = _mm256_sub_pd(_mm256_loadu_pd(Sum + k), left);
+      auto middle = _mm256_cvtps_pd(_mm_loadu_ps(Middle + k));
+      left = _mm256_sub_pd(left, _mm256_cvtps_pd(_mm_loadu_ps(Old + k)));
+      _mm256_storeu_pd(Sum + k, _mm256_add_pd(sum, right));
+      _mm256_storeu_pd(Left + k, _mm256_add_pd(left, middle));
+      _mm256_storeu_pd(Right + k, _mm256_sub_pd(right, middle));
+   }
+}
+#endif
 
-   blur_weighted_window<true> left;
-   blur_weighted_window<false> right;
-   for (int i=-Radius; i <= 0; ++i) left.push(Sample(i));
-   for (int i=1; i <= Radius; ++i) right.push(Sample(i));
+template<int Lanes, bool AVX2 = false> struct blur_height_window {
+   using block = std::array<float, Lanes>;
+   double Sum[Lanes] = {}, Left[Lanes] = {}, Right[Lanes] = {};
 
-   for (int i=0; i < Count; ++i) {
-      Store(i, left.weighted_sum() + right.weighted_sum());
-      if (i + 1 >= Count) break;
-      left.pop();
-      left.push(right.pop());
-      right.push(Sample(int64_t(i) + Radius + 1));
+   void insert(const block &Samples, int Offset, int Radius) {
+      for (int k=0; k < Lanes; ++k) {
+         Sum[k] += double(Samples[k]) * (Radius + 1 - std::abs(Offset));
+         if (Offset <= 0) Left[k] += Samples[k];
+         else Right[k] += Samples[k];
+      }
+   }
+
+   void advance(const block &Old, const block &Middle, const block &Samples, int) {
+#ifdef KOTUKU_AVX2
+      if constexpr (AVX2) advance_height_strip(Sum, Left, Right, Old.data(), Middle.data(), Samples.data());
+      else
+#endif
+      for (int k=0; k < Lanes; ++k) {
+         Sum[k] -= Left[k];
+         Left[k] -= Old[k];
+         Right[k] += Samples[k];
+         Sum[k] += Right[k];
+         Left[k] += Middle[k];
+         Right[k] -= Middle[k];
+      }
+   }
+
+   double value(int Lane, double Scale) const { return std::clamp(Sum[Lane] * Scale, 0.0, 1.0); }
+};
+
+//********************************************************************************************************************
+// Read one new sample per lane and position.  The smaller triangle consumes the larger triangle's previous
+// incoming sample.  Round its normalised result to float before interpolating, as for two separate passes.
+
+template<class Window, bool Fractional, class READ, class WRITE>
+static void blur_numeric_strip(const READ &Read, const WRITE &Write, int Count, int Radius, double Blend)
+{
+   Window lower;
+   std::conditional_t<Fractional, Window, std::nullptr_t> upper;
+   constexpr int extra = Fractional ? 1 : 0;
+   const int reach = Radius + extra;
+   const double scale = 1.0 / ((Radius + 1) * (Radius + 1));
+   const double upper_scale = 1.0 / ((reach + 1) * (reach + 1));
+   constexpr int batch = 128;
+   using block = typename Window::block;
+   block samples[2 * MAX_BLUR_RADIUS + 1 + batch];
+   const int window = 2 * reach + 1;
+   Read(-reach, samples, window);
+   for (int i=-reach; i <= reach; ++i) {
+      const auto &next = samples[i + reach];
+      if (std::abs(i) <= Radius) lower.insert(next, i, Radius);
+      if constexpr (Fractional) upper.insert(next, i, reach);
+   }
+
+   auto store = [&](int I) {
+      block output;
+      for (size_t k=0; k < output.size(); ++k) {
+         output[k] = float(lower.value(k, scale));
+         if constexpr (Fractional) output[k] = float(std::lerp(double(output[k]), upper.value(k, upper_scale), Blend));
+      }
+      Write(I, output);
+   };
+   store(0);
+
+   // The lower and upper triangles share this window.  Sliding it one batch at a time keeps individual taps
+   // contiguous and moves only the overlap needed by the next batch.
+   for (int pos=1; pos < Count;) {
+      const int n = std::min(batch, Count - pos);
+      Read(int64_t(pos) + reach, samples + window, n);
+      for (int i=0; i < n; ++i) {
+         const auto &middle = samples[i + reach + 1];
+         lower.advance(samples[i + extra], middle, samples[i + window - extra], Radius);
+         if constexpr (Fractional) upper.advance(samples[i], middle, samples[i + window], reach);
+         store(pos + i);
+      }
+      pos += n;
+      if (pos < Count) std::memmove(samples, samples + n, window * sizeof(block));
    }
 }
 
 //********************************************************************************************************************
 
-template<class READ>
-static void blur_numeric_axis(READ Read, float *Dest, int Width, int Height, int Stride, int Components,
-   bool Vertical, double Radius, const blur_edge &Edge, bool HeightMode)
+template<class Window, class READ, class WRITE>
+static void blur_numeric_line(const READ &Read, const WRITE &Write, int Count, double Radius)
 {
-   const int lines = Vertical ? Width : Height;
-   const int count = Vertical ? Height : Width;
-   const int line_step = Vertical ? Components : Stride;
-   const int pixel_step = Vertical ? Stride : Components;
    Radius = std::clamp(Radius, 0.0, double(MAX_BLUR_RADIUS));
    const int lower = int(Radius);
    const double blend = Radius - lower;
+   if (blend > 0) blur_numeric_strip<Window, true>(Read, Write, Count, lower, blend);
+   else blur_numeric_strip<Window, false>(Read, Write, Count, lower, blend);
+}
 
-   auto pass = [&](int R, double Blend, bool BlendOutput) {
-      const double normalise = 1.0 / ((R + 1) * (R + 1));
-      const int window = 2 * R + 1;
-      std::array<float, 2 * MAX_BLUR_RADIUS + 1> stack;
-      for (int line=0; line < lines; ++line) {
-         auto sample = [&](int64_t Index) -> float {
-            const int i = Edge.address(Index);
-            if (i < 0) return 0.0f;
-            return Vertical ? Read(line, i) : Read(i, line);
+#ifdef KOTUKU_AVX2
+template<class READ, class WRITE>
+#if defined(__GNUC__)
+__attribute__((flatten))
+#endif
+KOTUKU_TARGET_AVX2 static void blur_columns_avx2(const READ &Read, const WRITE &Write, int Count,
+   double Radius, bool HeightMode)
+{
+   constexpr int lanes = BLUR_STRIP_WIDTH;
+   if (HeightMode) blur_numeric_line<blur_height_window<lanes, true>>(Read, Write, Count, Radius);
+   else blur_numeric_line<blur_native_window<lanes>>(Read, Write, Count, Radius);
+}
+#endif
+
+//********************************************************************************************************************
+
+template<class READ>
+static void blur_numeric_rows(const READ &Read, float *Dest, int Width, int Rows, int Stride, int Components,
+   double Radius, const blur_edge &Edge, bool HeightMode)
+{
+   filter_rows(Width, 0, Rows, [&](int Start, int End) {
+      for (int y=Start; y < End; ++y) {
+         auto row = Dest + std::ptrdiff_t(y) * Stride;
+         auto sample = [&](int64_t X, std::array<float, 1> *Out, int Count) {
+            for (int i=0; i < Count;) {
+               const int64_t pos = X + i;
+               if ((pos >= std::max(0, Edge.Start)) and (pos < Edge.End)) {
+                  const int n = std::min(Count - i, Edge.End - int(pos));
+                  Read(int(pos), y, n, [&](int K, float V) { Out[i + K][0] = V; });
+                  i += n;
+               }
+               else {
+                  const int x = Edge.address(pos);
+                  if (x < 0) Out[i][0] = 0;
+                  else Read(x, y, 1, [&](int, float V) { Out[i][0] = V; });
+                  ++i;
+               }
+            }
          };
+         auto store = [&](int X, const std::array<float, 1> &Block) { row[std::ptrdiff_t(X) * Components] = Block[0]; };
+         if (HeightMode) blur_numeric_line<blur_height_window<1>>(sample, store, Width, Radius);
+         else blur_numeric_line<blur_native_window<1>>(sample, store, Width, Radius);
+      }
+   });
+}
 
-         auto dest = Dest + std::ptrdiff_t(line) * line_step;
-         auto store = [&](int Index, double Sum) {
-            auto &out = dest[std::ptrdiff_t(Index) * pixel_step];
-            const double value = HeightMode ? std::clamp(Sum * normalise, 0.0, 1.0) : Sum * normalise;
-            out = BlendOutput ? float(std::lerp(double(out), value, Blend)) : float(value);
+//********************************************************************************************************************
+
+template<class READ>
+static void blur_numeric_columns(const READ &Read, float *Dest, int Width, int Height, int Stride, int Components,
+   double Radius, const blur_edge &Edge, bool HeightMode)
+{
+   constexpr int lanes = BLUR_STRIP_WIDTH;
+   const int strips = Width / lanes + (Width % lanes != 0);
+   filter_rows_limited(Height, 0, strips, [&](int Start, int End) {
+      for (int strip=Start; strip < End; ++strip) {
+         const int x = strip * lanes;
+         const int count = std::min(lanes, Width - x);
+         auto sample = [&](int64_t Y, std::array<float, lanes> *Out, int Rows) {
+            for (int i=0; i < Rows; ++i) {
+               const int y = Edge.address(Y + i);
+               if (y < 0) Out[i].fill(0);
+               else if (count IS lanes) Read(x, y, lanes, Out[i]);
+               else Read(x, y, count, Out[i]);
+            }
          };
-
-         if (not HeightMode) {
-            if (R) blur_native_line(sample, store, count, R);
-            else for (int i=0; i < count; ++i) store(i, sample(i));
+         auto store = [&](int Y, const std::array<float, lanes> &Block) {
+            auto row = Dest + std::ptrdiff_t(Y) * Stride + std::ptrdiff_t(x) * Components;
+            if (Components IS 1) {
+               if (count IS lanes) std::copy(Block.begin(), Block.end(), row);
+               else std::copy_n(Block.begin(), count, row);
+            }
+            else for (int k=0; k < count; ++k) row[k * Components] = Block[k];
+         };
+#ifdef KOTUKU_AVX2
+         if (simd_has_avx2()) {
+            blur_columns_avx2(sample, store, Height, Radius, HeightMode);
             continue;
          }
-
-         // Height data has a limited range and uses the original rolling triangular kernel.
-         double sum = 0, left = 0, right = 0;
-         for (int i=-R; i <= R; ++i) {
-            const float height = sample(i);
-            stack[i + R] = height;
-            sum += double(height) * (R + 1 - std::abs(i));
-            if (i <= 0) left += height;
-            else right += height;
-         }
-
-         int first = 0, middle = R;
-         for (int i=0; i < count; ++i) {
-            store(i, sum);
-            if (i + 1 >= count) break;
-
-            sum -= left;
-            left -= stack[first];
-            stack[first] = sample(int64_t(i) + R + 1);
-            right += stack[first];
-            sum += right;
-            if (++first IS window) first = 0;
-            if (++middle IS window) middle = 0;
-            left += stack[middle];
-            right -= stack[middle];
-         }
+#endif
+         if (HeightMode) blur_numeric_line<blur_height_window<lanes>>(sample, store, Height, Radius);
+         else blur_numeric_line<blur_native_window<lanes>>(sample, store, Height, Radius);
       }
-   };
+   }, filter_row_workers(Height, strips, lanes));
+}
 
-   pass(lower, 0.0, false);
-   if (blend > 0.0) pass(lower + 1, blend, true);
+//********************************************************************************************************************
+// Convert the in-bounds part of a row together so alpha extraction and finite checks can be vectorised.
+
+template<class STORE>
+static void read_blur_row(const filter_surface_view &Source, int64_t X, int64_t Y, int Count, int Channel,
+   int Alpha, const STORE &Store)
+{
+   if ((Y < Source.Valid.top) or (Y >= Source.Valid.bottom)) {
+      for (int k=0; k < Count; ++k) Store(k, 0.0f);
+      return;
+   }
+
+   const int first = int(std::clamp<int64_t>(Source.Valid.left - X, 0, Count));
+   const int end = int(std::clamp<int64_t>(Source.Valid.right - X, first, Count));
+   for (int k=0; k < first; ++k) Store(k, 0.0f);
+   const auto row = Source.row(int(Y));
+   if (Source.Format IS filter_surface_format::RGBA8) {
+      for (int k=first; k < end; ++k) Store(k, filter_height_sample<false>(row, int(X + k), Alpha));
+   }
+   else if (Source.Format IS filter_surface_format::SCALAR_F32) {
+      for (int k=first; k < end; ++k) Store(k, filter_height_sample<true>(row, int(X + k), 0));
+   }
+   else for (int k=first; k < end; ++k) {
+      filter_map_value value;
+      Store(k, read_numeric_sample(Source, int(X + k), int(Y), value) ? value[Channel] : 0.0f);
+   }
+   for (int k=end; k < Count; ++k) Store(k, 0.0f);
 }
 
 //********************************************************************************************************************
@@ -551,9 +719,8 @@ static ERR draw_numeric_blur(extBlurFX *Self, const filter_surface_view &Source,
    dest += std::ptrdiff_t(clip.top) * stride + std::ptrdiff_t(clip.left) * components;
    const int x_shift = target.OriginX + clip.left - Source.OriginX;
    const int y_shift = target.OriginY + clip.top - Source.OriginY;
-   const bool bitmap = Source.Format IS filter_surface_format::RGBA8;
    int alpha = 0;
-   if (bitmap) {
+   if (Source.Format IS filter_surface_format::RGBA8) {
       if ((not Source.Bitmap) or (Source.Bitmap->BytesPerPixel != 4)) return ERR::NoSupport;
       alpha = Source.Bitmap->ColourFormat->AlphaPos >> 3;
    }
@@ -571,34 +738,31 @@ static ERR draw_numeric_blur(extBlurFX *Self, const filter_surface_view &Source,
    }
 
    for (int c=0; c < components; ++c) {
-      auto read = [&](int X, int Y) -> float {
-         const int x = X + x_shift, y = Y + y_shift;
-         if ((x < Source.Valid.left) or (x >= Source.Valid.right) or
-             (y < Source.Valid.top) or (y >= Source.Valid.bottom)) return 0.0f;
-         if (bitmap) return filter_height_sample<false>(Source.row(y), x, alpha);
-         filter_map_value value;
-         return read_numeric_sample(Source, x, y, value) ? value[c] : 0.0f;
+      auto read = [&](int X, int Y, int Count, const auto &Store) {
+         read_blur_row(Source, int64_t(x_shift) + X, int64_t(y_shift) + Y, Count, c, alpha, Store);
       };
 
-      if (blur_x and blur_y) {
-         if (horizontal) {
-            auto read_row = [&](int X, int Y) { return read(X, Y + edge_y.Start); };
-            blur_numeric_axis(read_row, horizontal, width, rows, width, 1, false, RadiusX, edge_x, height_mode);
-         }
-         auto read_horizontal = [&](int X, int Y) {
-            return horizontal ? horizontal[std::ptrdiff_t(Y - edge_y.Start) * width + X] : 0.0f;
+      if (blur_x and (horizontal or (not blur_y))) {
+         const int first_row = horizontal ? edge_y.Start : 0;
+         auto read_row = [&](int X, int Y, int Count, const auto &Store) { read(X, Y + first_row, Count, Store); };
+         blur_numeric_rows(read_row, horizontal ? horizontal : dest + c, width, horizontal ? rows : height,
+            horizontal ? width : stride, horizontal ? 1 : components, RadiusX, edge_x, height_mode);
+      }
+      if (blur_y) {
+         auto read_strip = [&](int X, int Y, int Count, auto &Block) {
+            if (horizontal) {
+               const auto row = horizontal + std::ptrdiff_t(Y - edge_y.Start) * width + X;
+               std::copy_n(row, Count, Block.begin());
+            }
+            else read(X, Y, Count, [&](int K, float V) { Block[K] = V; });
+            std::fill(Block.begin() + Count, Block.end(), 0.0f);
          };
-         blur_numeric_axis(read_horizontal, dest + c, width, height, stride, components, true,
-            RadiusY, edge_y, height_mode);
+         blur_numeric_columns(read_strip, dest + c, width, height, stride, components, RadiusY, edge_y, height_mode);
       }
-      else if (blur_x or blur_y) {
-         blur_numeric_axis(read, dest + c, width, height, stride, components, blur_y,
-            blur_y ? RadiusY : RadiusX, blur_y ? edge_y : edge_x, height_mode);
-      }
-      else {
+      else if (not blur_x) {
          for (int y=0; y < height; ++y) {
             auto row = dest + std::ptrdiff_t(y) * stride + c;
-            for (int x=0; x < width; ++x) row[std::ptrdiff_t(x) * components] = read(x, y);
+            read(0, y, width, [&](int K, float V) { row[std::ptrdiff_t(K) * components] = V; });
          }
       }
    }

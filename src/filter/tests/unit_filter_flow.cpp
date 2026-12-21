@@ -1067,6 +1067,79 @@ bool test_region_clip(kt::Log &Log)
    return true;
 }
 
+#ifdef KOTUKU_AVX2
+//********************************************************************************************************************
+// Compare the eight seeded streamlines with the scalar RK2 sampler, including clamped source borders, rotations,
+// periodic grain on one axis, a uniform field and both the full-step and sub-step Hann kernels.
+
+bool test_lic_simd(kt::Log &Log)
+{
+   if (not simd_has_avx2()) return true;
+   using namespace flow_lic_simd;
+   constexpr int width = 11, height = 7;
+   std::array<flow_angle_pixel, width * height> pixels;
+   filter_map_view map;
+   map.Source = { .Data = (const uint8_t *)pixels.data(), .Width = width, .Height = height,
+      .Stride = int(width * sizeof(flow_angle_pixel)), .OriginX = -3, .OriginY = -2,
+      .Valid = { 0, 0, width, height }, .Format = filter_surface_format::VECTOR_F32 };
+   set_flow_field_contract(map.Contract, false, MCH::BLUE);
+   const flow_angle_table angles { .Pixels = pixels.data(), .Valid = map.Source.Valid, .OriginX = -3, .OriginY = -2 };
+   flow_direction_field field { .Map = &map, .Angles = &angles, .ToScene = { 0.7, 0.1, -0.1, 0.7, 1, -1 } };
+   auto inverse = field.ToScene;
+   inverse.invert();
+   const flow_region_clip clip(inverse, { -100, -100, 100, 100 }, width, height, -4, 0);
+   const flow_base_direction base(0.72);
+   const flow_grain_noise grain { .Seed = flow_seed_base(-7305), .OriginX = -1.75, .OriginY = 2,
+      .InvSpacingX = 0.75, .InvSpacingY = 0.9, .PeriodX = 11 };
+   constexpr double step = 1.3;
+   tile cache;
+   for (bool uniform : { false, true }) {
+      for (int i = 0; i < width * height; i++) {
+         const auto v = flow_angle_unit(uniform ? 0.4 : double(i) / (width * height * 2));
+         pixels[i] = { float(v.X), float(v.Y) };
+      }
+      for (const auto &[angle, encoded] : { std::pair{ true, false }, { false, true }, { false, false } }) {
+         field.Angle = angle;
+         field.Encoded = encoded;
+         for (double spacing : { 0.65, 2.25 }) {
+            flow_lic_kernel kernel(6);
+            kernel.set_grain(spacing, spacing);
+            const double reach = step * std::ceil(kernel.taps() * kernel.TapStep);
+            CHECK(not cache.prepare(clip, 0, 0, width, height, grain, field, FLOW_LATTICE_LIMIT),
+               "Extreme streamline reach must use scalar sampling");
+            CHECK(cache.prepare(clip, 0, 0, width, height, grain, field, reach), "Small LIC tile must fit");
+            CHECK(cache.Uniform IS uniform, "Uniform field detection");
+            seeds g, f;
+            std::array<flow_vec2, 8> starts;
+            bool valid = true;
+            clip.sample_row(1, { 0, 8 }, [&](int Lane, double X, double Y) {
+               starts[Lane] = { X, Y };
+               valid = valid and g.set(Lane, (X - grain.OriginX) * grain.InvSpacingX,
+                  (Y - grain.OriginY) * grain.InvSpacingY, cache.Grain);
+               field.ToScene.transform(&X, &Y);
+               valid = valid and f.set(Lane, X - 0.5, Y - 0.5, cache.Field);
+            });
+            CHECK(valid, "All seeds must lie within the prepared lattice");
+            g.fill_tail(5);
+            f.fill_tail(5);
+            for (double strength : { 0.35, 1.0 }) {
+               float values[8];
+               sample(cache, g, f, grain, kernel, field, base.Unit, strength, step, values);
+               for (int i = 0; i < 8; i++) {
+                  const auto p = starts[(i < 5) ? i : 0];
+                  const double expected = flow_lic_sample(p.X, p.Y, step, kernel, grain,
+                     [&](double X, double Y) { return field(X, Y, base, strength); });
+                  CHECK(std::abs(values[i] - expected) < 2.e-5, "LIC lane %d: expected %g, got %g", i,
+                     expected, double(values[i]));
+               }
+            }
+         }
+      }
+   }
+   return true;
+}
+#endif
+
 #undef CHECK
 
 } // namespace flow_tests
@@ -1099,6 +1172,9 @@ void filter_flow_unit_tests(int &Passed, int &Total)
       { "lic_step_aliasing", flow_tests::test_lic_step_aliasing },
       { "lic_width_continuity", flow_tests::test_lic_width_continuity },
       { "lic_grain_kernel", flow_tests::test_lic_grain_kernel },
+#ifdef KOTUKU_AVX2
+      { "lic_simd", flow_tests::test_lic_simd },
+#endif
       { "capsule_row_span", flow_tests::test_capsule_row_span },
       { "fold_stream", flow_tests::test_fold_stream },
       { "fold_shaper", flow_tests::test_fold_shaper },

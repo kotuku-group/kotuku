@@ -60,7 +60,7 @@ In SVG, the effect is declared with the `xvg:feFlow` element and its parameter m
 
 *********************************************************************************************************************/
 
-#include "flow_direction_field.h"
+#include "flow_lic_simd.h"
 #include "filter_colour_ramp.h"
 #include <atomic>
 #include <numeric>
@@ -767,26 +767,6 @@ static double flow_min_width_for_ss(const filter_step &Step, const filter_param_
 }
 
 //********************************************************************************************************************
-// Runs Work(Y0, Y1) over row ranges of the target, in parallel when worthwhile.
-
-template <class Fn> static void flow_parallel_rows(int Height, Fn &&Work)
-{
-   constexpr int ROWS = 16;
-   const int chunks = (Height + ROWS - 1) / ROWS;
-   const int threads = std::clamp(int(std::thread::hardware_concurrency()), 1, std::max(1, chunks));
-   if (threads <= 1) {
-      Work(0, Height);
-      return;
-   }
-
-   BS::thread_pool pool(threads);
-   for (int c = 0; c < chunks; c++) {
-      pool.detach_task([&, c]() { Work(c * ROWS, std::min(Height, (c + 1) * ROWS)); });
-   }
-   pool.wait();
-}
-
-//********************************************************************************************************************
 // Prepares Table to decode the INPUT_ANGLE map without trigonometry.  Straight RGBA8 channels use a 256-entry table
 // and are always prepared.  Other maps are decoded per pixel, which is done only when Evaluations, the expected
 // number of field samples, exceeds a quarter of the map's pixels and the storage fits comfortably in the budget.
@@ -848,25 +828,26 @@ static void prepare_flow_angles(extFlowFX *Self, const filter_map_view &Map, siz
    const size_t pixels = size_t(width) * size_t(height);
    if (Evaluations < pixels / 4) return;
 
-   const size_t bytes = pixels * sizeof(flow_vec2);
+   const size_t bytes = pixels * sizeof(flow_angle_pixel);
    const size_t live = Self->Filter->Render->LiveBytes;
    if ((live > MAX_FILTER_SURFACE_BYTES) or (bytes > (MAX_FILTER_SURFACE_BYTES - live) / 4)) return;
 
    if (acquire_filter_surface(Self->Filter, bytes, Table.Storage) != ERR::Okay) return;
-   auto *units = (flow_vec2 *)Table.Storage->Data.get();
+   auto *units = (flow_angle_pixel *)Table.Storage->Data.get();
 
    // Pixel centres map to whole local indices in the view, so each tap reads exactly one source pixel.
 
-   flow_parallel_rows(height, [&](int Y0, int Y1) {
+   filter_rows(width, 0, height, [&](int Y0, int Y1) {
       for (int y = Y0; y < Y1; y++) {
          const double sy = double(int64_t(source.OriginY) + source.Valid.top + y) + 0.5;
          auto *row = units + (std::ptrdiff_t(y) * width);
          for (int x = 0; x < width; x++) {
             const double sx = double(int64_t(source.OriginX) + source.Valid.left + x) + 0.5;
-            row[x] = flow_angle_unit(Map.sample(sx, sy)[0]);
+            const auto unit = flow_angle_unit(Map.sample(sx, sy)[0]);
+            row[x] = { float(unit.X), float(unit.Y) };
          }
       }
-   });
+   }, PROCEDURAL_PIXEL_COST);
    Table.Pixels = units;
 }
 
@@ -962,7 +943,7 @@ static ERR draw_flow_folds(flow_draw_context &Ctx)
    const auto &field_params = Ctx.FieldParams;
    const auto &to_scene = Ctx.ToScene;
    const auto &to_primitive = Ctx.ToPrimitive;
-   const int height = Ctx.Height;
+   const int width = Ctx.Width, height = Ctx.Height;
    const double domain_diag = Ctx.DomainDiag;
 
    const double fold_length = filter_length(Self->FoldLength, domain_diag, Self->FoldLength.Value);
@@ -994,7 +975,7 @@ static ERR draw_flow_folds(flow_draw_context &Ctx)
 
    writer.dispatch([&]<flow_output Output>() {
       if constexpr (Output != flow_output::COLOUR) {
-         flow_parallel_rows(height, [&](int Y0, int Y1) {
+         filter_rows(width, 0, height, [&](int Y0, int Y1) {
             for (int y = Y0; y < Y1; y++) {
                auto *row = writer.row<Output>(y);
                const auto span = region_clip.span(y);
@@ -1065,11 +1046,62 @@ static ERR draw_flow_folds(flow_draw_context &Ctx)
                   }
                });
             }
-         });
+         }, PROCEDURAL_PIXEL_COST);
       }
    });
    return ERR::Okay;
 }
+
+#ifdef KOTUKU_AVX2
+//********************************************************************************************************************
+// Returns false if the transform or the kernel would require a larger tile. The caller then renders the
+// band with the scalar sampler, including any tiles that have already been written.
+
+template <flow_output Output>
+static bool draw_flow_lic_band(const flow_draw_context &Ctx, int Top, int Bottom, const flow_grain_noise &Grain,
+   const flow_lic_kernel &Kernel)
+{
+   using namespace flow_lic_simd;
+   tile cache;
+   const double reach = Ctx.StepLength * std::ceil(double(Kernel.taps()) * Kernel.TapStep);
+   const double peak = Ctx.Maps[FLOW_PARAM_PEAK_HEIGHT].Constant;
+   for (int y = Top; y < Bottom; y++) {
+      Ctx.clear_outside<Output>(Ctx.Writer.row<Output>(y), Ctx.RegionClip.span(y));
+   }
+   for (int left = 0; left < Ctx.Width; left += TILE_WIDTH) {
+      const int right = std::min(left + TILE_WIDTH, Ctx.Width);
+      if (not cache.prepare(Ctx.RegionClip, left, Top, right - left, Bottom - Top, Grain, Ctx.Field, reach)) {
+         return false;
+      }
+      for (int y = Top; y < Bottom; y++) {
+         const auto span = Ctx.RegionClip.span(y);
+         auto *row = Ctx.Writer.row<Output>(y);
+         const int last = std::min(right, span.Right);
+         for (int x = std::max(left, span.Left); x < last; x += 8) {
+            seeds g, f;
+            const int count = std::min(last - x, 8);
+            bool valid = true;
+            Ctx.RegionClip.sample_row(y, { x, x + count }, [&](int X, double PX, double PY) {
+               valid = valid and g.set(X - x, (PX - Grain.OriginX) * Grain.InvSpacingX,
+                  (PY - Grain.OriginY) * Grain.InvSpacingY, cache.Grain);
+               Ctx.Field.ToScene.transform(&PX, &PY);
+               valid = valid and f.set(X - x, PX - 0.5, PY - 0.5, cache.Field);
+            });
+            if (not valid) return false;
+            g.fill_tail(count);
+            f.fill_tail(count);
+            float values[8];
+            sample(cache, g, f, Grain, Kernel, Ctx.Field, Ctx.BaseDirection.Unit,
+               Ctx.Maps[FLOW_PARAM_FIELD_STRENGTH].Constant, Ctx.StepLength, values);
+            for (int i = 0; i < count; i++) {
+               Ctx.Writer.scalar<Output>(row, x + i, float(flow_lic_height(values[i], peak)));
+            }
+         }
+      }
+   }
+   return true;
+}
+#endif
 
 //********************************************************************************************************************
 // LIC: convolve a seeded grain along the field at every pixel.  The grain lattice spacing is StrandWidth.
@@ -1135,35 +1167,14 @@ static ERR draw_flow_lic(flow_draw_context &Ctx)
       }
    };
 
-   constexpr int ROWS_PER_CHUNK = 16;
-   constexpr size_t MIN_PIXELS_PER_WORKER = 1024;
-   constexpr size_t MIN_PIXEL_STEPS_PER_WORKER = 32 * 1024;
-   const int chunks = 1 + ((height - 1) / ROWS_PER_CHUNK);
-   const size_t steps = size_t(std::max(1, base_kernel.Steps));
-   const size_t pixels_per_worker = std::max(MIN_PIXELS_PER_WORKER, MIN_PIXEL_STEPS_PER_WORKER / steps);
-   const size_t threads = std::min({ size_t(std::thread::hardware_concurrency()), size_t(chunks),
-      (size_t(width) * size_t(height)) / pixels_per_worker });
-   std::atomic<int> next_chunk{0};
-
-   auto render_chunks = [&]<flow_output Output>(const auto &SampleHeight) {
-      if (threads < 2) render_rows.template operator()<Output>(0, height, SampleHeight);
-      else {
-         for (int c = next_chunk.fetch_add(1, std::memory_order_relaxed); c < chunks;
-              c = next_chunk.fetch_add(1, std::memory_order_relaxed)) {
-            const int y = c * ROWS_PER_CHUNK;
-            render_rows.template operator()<Output>(y, y + std::min(ROWS_PER_CHUNK, height - y), SampleHeight);
-         }
-      }
-   };
-
    writer.dispatch([&]<flow_output Output>() {
       if constexpr (Output != flow_output::COLOUR) {
-         auto render_worker = [&]() {
+         filter_rows(width, 0, height, [&](int Start, int End) {
             if (mapped_width) {
                auto grain = base_grain;
                auto kernel = base_kernel;
                double last_width = 0.0;
-               render_chunks.template operator()<Output>(
+               render_rows.template operator()<Output>(Start, End,
                   [&](double PX, double PY, int64_t SceneX, int64_t SceneY, double Peak, const auto &DirectionAt) {
                      const double grain_width = width_map.sample_pixel(SceneX, SceneY);
                      if (grain_width <= 0.0) return 0.0f;
@@ -1171,25 +1182,33 @@ static ERR draw_flow_lic(flow_draw_context &Ctx)
                         configure_grain(grain_width, grain, kernel);
                         last_width = grain_width;
                      }
-                     return float(flow_lic_height(
-                        flow_lic_sample(PX, PY, step_len, kernel, grain, DirectionAt), Peak));
+                     const double sample = flow_lic_sample(PX, PY, step_len, kernel, grain, DirectionAt);
+                     return float(flow_lic_height(sample, Peak));
                   });
             }
             else {
-               render_chunks.template operator()<Output>(
-                  [&](double PX, double PY, int64_t, int64_t, double Peak, const auto &DirectionAt) {
-                     return float(flow_lic_height(
-                        flow_lic_sample(PX, PY, step_len, base_kernel, base_grain, DirectionAt), Peak));
-                  });
+               auto scalar = [&](int Y0, int Y1) {
+                  render_rows.template operator()<Output>(Y0, Y1,
+                     [&](double PX, double PY, int64_t, int64_t, double Peak, const auto &DirectionAt) {
+                        const double sample = flow_lic_sample(PX, PY, step_len, base_kernel, base_grain, DirectionAt);
+                        return float(flow_lic_height(sample, Peak));
+                     });
+               };
+#ifdef KOTUKU_AVX2
+               if constexpr (Output != flow_output::VECTOR) {
+                  if (not Ctx.Mapped and not direction and field.Map and (not field.Angle or field.Angles) and
+                      (maps[FLOW_PARAM_FIELD_STRENGTH].Constant > 0.0) and simd_has_avx2()) {
+                     for (int y = Start; y < End; y += flow_lic_simd::TILE_HEIGHT) {
+                        const int bottom = std::min(y + flow_lic_simd::TILE_HEIGHT, End);
+                        if (not draw_flow_lic_band<Output>(Ctx, y, bottom, base_grain, base_kernel)) scalar(y, bottom);
+                     }
+                     return;
+                  }
+               }
+#endif
+               scalar(Start, End);
             }
-         };
-
-         if (threads < 2) render_worker();
-         else {
-            BS::thread_pool pool(threads);
-            for (size_t worker = 0; worker < threads; worker++) pool.detach_task(render_worker);
-            pool.wait();
-         }
+         }, PROCEDURAL_PIXEL_COST);
       }
    });
    return ERR::Okay;

@@ -752,6 +752,91 @@ bool test_rotated_tiles(kt::Log &Log)
    return true;
 }
 
+//********************************************************************************************************************
+
+bool test_lighting_simd_parity(kt::Log &Log)
+{
+   constexpr int width = 37, height = 23;
+   objBitmap::create bitmap({ fl::Width(width), fl::Height(height), fl::BitsPerPixel(32),
+      fl::Flags(BMF::ALPHA_CHANNEL) });
+   extVectorScene::create scene({ fl::PageWidth(width), fl::PageHeight(height) });
+   CHECK(scene.ok() and bitmap.ok(), "Create SIMD lighting parity scene");
+   auto filter = extVectorFilter::create::local(fl::Owner(scene->UID), fl::Units(VUNIT::USERSPACE),
+      fl::ColourSpace(VCS::LINEAR_RGB), fl::X(0), fl::Y(0), fl::Width(width), fl::Height(height));
+   CHECK(filter, "Create SIMD lighting parity filter");
+   const auto release = kt::Defer([&] { FreeResource(filter); });
+   filter->PrimitiveUnits = VUNIT::USERSPACE;
+
+   auto bump = objTurbulenceFX::create::local(fl::Owner(filter->UID));
+   auto albedo = objTurbulenceFX::create::local(fl::Owner(filter->UID));
+   auto rough = objTurbulenceFX::create::local(fl::Owner(filter->UID));
+   auto refl = objTurbulenceFX::create::local(fl::Owner(filter->UID));
+   auto light = objLightingFX::create::local(fl::Owner(filter->UID));
+   CHECK(bump and albedo and rough and refl and light, "Create SIMD parity effects");
+
+   CHECK((bump->setFX(0.09) IS ERR::Okay) and (bump->setFY(0.07) IS ERR::Okay) and
+      (bump->setOutputMode(FOM::HEIGHT) IS ERR::Okay), "Configure bump");
+   CHECK((albedo->setFX(0.06) IS ERR::Okay) and (albedo->setFY(0.11) IS ERR::Okay), "Configure albedo");
+   CHECK((rough->setFX(0.13) IS ERR::Okay) and (rough->setFY(0.08) IS ERR::Okay) and
+      (rough->setOutputMode(FOM::HEIGHT) IS ERR::Okay), "Configure roughness");
+   CHECK((refl->setFX(0.05) IS ERR::Okay) and (refl->setFY(0.09) IS ERR::Okay) and
+      (refl->setOutputMode(FOM::HEIGHT) IS ERR::Okay), "Configure reflectivity");
+
+   CHECK((light->setType(LT::COMBINED) IS ERR::Okay) and (light->setMaterialModel(LMM::STANDARD) IS ERR::Okay) and
+      (light->setScale(42) IS ERR::Okay) and (light->setInput(bump) IS ERR::Okay) and
+      (light->setMix(albedo) IS ERR::Okay) and (light->setRoughnessMap(rough) IS ERR::Okay) and
+      (light->setReflectivityMap(refl) IS ERR::Okay) and (light->setWrap(0.12) IS ERR::Okay) and
+      (light->setAmbient({ 0.2f, 0.25f, 0.15f, 1.0f }) IS ERR::Okay), "Configure standard lighting");
+
+   CHECK((light->setDistantLight(348, 63) IS ERR::Okay) and
+      (light->addDistantLight(224, 58) IS ERR::Okay) and
+      (light->addPointLight(29.5, 11.25, 22.0) IS ERR::Okay), "Configure three-light rig");
+   LightOptions fill_opts{ .Intensity = 0.25, .Range = 0 };
+   LightOptions point_opts{ .Intensity = 0.65, .Range = 28.0 };
+   CHECK((light->setLightOptions(1, &fill_opts) IS ERR::Okay) and
+      (light->setLightOptions(2, &point_opts) IS ERR::Okay), "Configure light options");
+
+   const auto reset = kt::Defer([] {
+      glLightingTileWidth = glLightingTileHeight = 0;
+      glLightingDisableSIMD.store(false, std::memory_order_relaxed);
+   });
+
+   const size_t bytes = size_t(bitmap->LineWidth) * height;
+   std::vector<uint8_t> scalar_buf(bytes), simd_buf(bytes), tiled_buf(bytes);
+
+   for (auto space : { VCS::LINEAR_RGB, VCS::SRGB }) {
+      CHECK(filter->setColourSpace(space) IS ERR::Okay, "Set colour space %d", int(space));
+      for (int tiled : { 0, 1 }) {
+         glLightingTileWidth = tiled ? 11 : 0;
+         glLightingTileHeight = tiled ? 9 : 0;
+
+         glLightingDisableSIMD.store(true, std::memory_order_relaxed);
+         if (filter->StepCache) filter->SurfaceBytes -= filter->StepCache->clear();
+         std::memset(bitmap->Data, 0, bytes);
+         CHECK(filter->renderTo(bitmap.get(), nullptr) IS ERR::Okay, "Scalar draw");
+         std::memcpy(scalar_buf.data(), bitmap->Data, bytes);
+
+         glLightingDisableSIMD.store(false, std::memory_order_relaxed);
+         if (filter->StepCache) filter->SurfaceBytes -= filter->StepCache->clear();
+         std::memset(bitmap->Data, 0, bytes);
+         CHECK(filter->renderTo(bitmap.get(), nullptr) IS ERR::Okay, "SIMD draw");
+         std::memcpy(simd_buf.data(), bitmap->Data, bytes);
+
+         for (size_t i = 0; i < bytes; ++i) {
+            const int delta = std::abs(int(scalar_buf[i]) - int(simd_buf[i]));
+            CHECK(delta <= 1, "SIMD parity space=%d tiled=%d at %d,%d ch %d: scalar=%d simd=%d",
+               int(space), tiled, int((i % bitmap->LineWidth) / 4), int(i / bitmap->LineWidth), int(i % 4),
+               scalar_buf[i], simd_buf[i]);
+         }
+
+         if (not tiled) tiled_buf = simd_buf;
+         else CHECK(std::memcmp(tiled_buf.data(), simd_buf.data(), bytes) IS 0,
+            "SIMD tiled vs full mismatch in space=%d", int(space));
+      }
+   }
+   return true;
+}
+
 } // namespace
 
 void filter_lighting_env_unit_tests(int &Passed, int &Total)
@@ -777,7 +862,7 @@ void filter_lighting_tile_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterLightingTileTests");
    for (auto test : { test_standard_transfer, test_standard_coverage, test_standard_map_range, test_tiled_lighting,
-         test_repeated_export_blocks, test_rotated_tiles }) {
+         test_repeated_export_blocks, test_rotated_tiles, test_lighting_simd_parity }) {
       ++Total;
       if (test(log)) ++Passed;
    }

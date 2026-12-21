@@ -24,6 +24,7 @@ Vector definitions can be saved and loaded from permanent storage by using the @
 
 *********************************************************************************************************************/
 
+#include <bs_thread_pool.h>
 #include "agg_rasterizer_outline_aa.h"
 #include "agg_curves.h"
 #include "agg_image_accessors.h"

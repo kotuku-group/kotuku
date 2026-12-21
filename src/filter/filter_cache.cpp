@@ -147,6 +147,7 @@ filter_cache_key compute_step_cache_key(const filter_render_context &Render, con
    }
 
    if (Step.Effect and (Step.Effect IS Render.Plan.Terminal.get())) hasher.mix_enum(Render.Plan.MapMode);
+   if (Step.ExternalKey.valid()) hasher.mix_key(Step.ExternalKey);
    hasher.mix_enum(Step.Format);
    if (Step.Effect and Step.Effect->Filter and (Step.Effect->Filter->Precision IS VFP::HDR)) {
       hasher.mix_enum(VFP::HDR);
@@ -309,7 +310,7 @@ filter_cache_entry * filter_step_cache::find(const filter_cache_key &Key, OBJECT
 
 filter_cache_entry * filter_step_cache::insert(const filter_cache_key &Key, OBJECTID EffectUID,
    const TClipRectangle<int> &VectorClip, filter_surface *Surface, const filter_surface_view &View,
-   size_t InitialPins, filter_surface **EvictedFreeList, VFM MapMode) noexcept
+   size_t InitialPins, filter_surface **EvictedFreeList, VFM MapMode, int64_t ElapsedUS, bool Final) noexcept
 {
    if ((not Surface) or (not Key.valid()) or (Surface->Bytes > MAX_CACHED_STEP_BYTES)) return nullptr;
 
@@ -326,7 +327,9 @@ filter_cache_entry * filter_step_cache::insert(const filter_cache_key &Key, OBJE
       .VectorClip = VectorClip,
       .Surface = Surface,
       .View = View,
-      .PinCount = InitialPins
+      .PinCount = InitialPins,
+      .ElapsedUS = ElapsedUS,
+      .Final = Final
    };
    if (not entry) return nullptr;
 
@@ -338,14 +341,30 @@ filter_cache_entry * filter_step_cache::insert(const filter_cache_key &Key, OBJE
 
 //********************************************************************************************************************
 
+filter_cache_entry * filter_step_cache::eviction_candidate() const noexcept
+{
+   filter_cache_entry *candidate = nullptr;
+   int lowest = 4;
+   for (auto entry = Tail; entry; entry = entry->Prev) {
+      if (entry->PinCount) continue;
+      const int priority = entry->Final ? 3 : ((entry->ElapsedUS >= 10000) ? 2 : (entry->ElapsedUS >= 1000));
+      if (priority >= lowest) continue;
+      candidate = entry;
+      lowest = priority;
+      if (not lowest) break;
+   }
+   return candidate;
+}
+
+//********************************************************************************************************************
+
 size_t filter_step_cache::evict_to_free_list(size_t TargetBytes, filter_surface *&FreeList) noexcept
 {
    size_t freed = 0;
-   auto *entry = Tail;
-   while (entry and (freed < TargetBytes)) {
-      auto *prev = entry->Prev;
-      if (entry->PinCount IS 0) freed += remove_entry(entry, &FreeList);
-      entry = prev;
+   while (freed < TargetBytes) {
+      const auto entry = eviction_candidate();
+      if (not entry) break;
+      freed += remove_entry(entry, &FreeList);
    }
    return freed;
 }
@@ -392,11 +411,10 @@ size_t filter_step_cache::evict_effect(OBJECTID EffectUID, filter_surface **Free
 size_t filter_step_cache::trim_to(size_t MaxBytes) noexcept
 {
    size_t deleted = 0;
-   auto *entry = Tail;
-   while (entry and (CachedBytes > MaxBytes)) {
-      auto *prev = entry->Prev;
-      if (entry->PinCount IS 0) deleted += remove_entry(entry, nullptr);
-      entry = prev;
+   while (CachedBytes > MaxBytes) {
+      const auto entry = eviction_candidate();
+      if (not entry) break;
+      deleted += remove_entry(entry, nullptr);
    }
    return deleted;
 }

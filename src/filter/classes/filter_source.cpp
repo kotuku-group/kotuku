@@ -164,8 +164,7 @@ static ERR SOURCEFX_Draw(extSourceFX *Self, struct acDraw *Args)
       if (auto error = acResize(scene, width_px, height_px, 0); error != ERR::Okay) return error;
    }
 
-   // Use the current primitive subregion and filter transform to place the source.  A source subtree may contain
-   // live paint servers or filters, so render it on every draw with the current parameters.
+   // Use the current primitive subregion and filter transform to place the source.
 
    auto viewport      = (extVectorViewport *)scene->Viewport;
    const auto &sub    = step->Subregion;
@@ -552,6 +551,85 @@ static bool branch_has_hdr_output(extVector *Vector, filter_hdr_query &Query, VI
 }
 
 //********************************************************************************************************************
+// This subset draws only tracked geometry and scene-owned gradients.  Other branches may sample mutable pixels,
+// capture nested filters or invoke client code.
+
+static bool inspect_capture_branch(const extVector *Vector, const extVectorScene *Scene,
+   const extVectorFilter *Suppressed, filter_cache_hasher *Hasher)
+{
+   if ((not Scene) or Vector->collecting() or (not Vector->initialised()) or (Vector->Scene != Scene) or
+       Vector->ClipMask or Vector->GuidePath or Vector->AppendPath or Vector->Transition or
+       (Vector->NotifyFlags.load(std::memory_order_relaxed) & (1ULL << int(AC::Draw)))) return false;
+
+   if (Vector->filter_count() and ((Vector->filter_count() != 1) or (Vector->Filter != Suppressed))) return false;
+
+   switch (Vector->Class->ClassID) {
+      case CLASSID::VECTORGROUP:
+      case CLASSID::VECTORRECTANGLE:
+      case CLASSID::VECTORELLIPSE:
+      case CLASSID::VECTORPATH:
+      case CLASSID::VECTORPOLYGON:
+         break;
+      default:
+         return false;
+   }
+
+   const auto host = Scene->HostScene ? (const extVectorScene *)Scene->HostScene : Scene;
+   const auto trackable_painter = [Scene, host, Hasher](const extPainter &Paint) {
+      if (Paint.Pattern or Paint.Image) return false;
+      if (Hasher) Hasher->mix_i32(Paint.Gradient ? Paint.Gradient->UID : 0);
+      if (not Paint.Gradient) return true;
+      const auto gradient = (const extGradient *)Paint.Gradient;
+      return (not gradient->collecting()) and ((gradient->HostScene IS Scene) or (gradient->HostScene IS host));
+   };
+
+   if ((not trackable_painter(Vector->Fill)) or (not trackable_painter(Vector->Stroke))) return false;
+   if (Vector->ExtFill and (not std::ranges::all_of(*Vector->ExtFill, trackable_painter))) return false;
+
+   // PathQuality is a directly writable field and does not go through the vector's dirty notification.
+   if (Hasher) {
+      Hasher->mix_i32(Vector->UID);
+      Hasher->mix_enum(Vector->PathQuality);
+   }
+   for (auto child = (extVector *)Vector->Child; child; child = (extVector *)child->Next) {
+      if (not inspect_capture_branch(child, Scene, nullptr, Hasher)) return false;
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+
+bool trackable_capture_branch(const extVector *Vector, const extVectorScene *Scene, const extVectorFilter *Suppressed)
+{
+   return inspect_capture_branch(Vector, Scene, Suppressed, nullptr);
+}
+
+//********************************************************************************************************************
+
+filter_cache_key sourcefx_revision_key(const extFilterEffect *Effect)
+{
+   const auto self = (const extSourceFX *)Effect;
+   filter_cache_hasher hasher;
+   if (const auto source = (const extVector *)self->Source) {
+      SharedObjectAccess access(self->Source);
+      if (not access.granted()) return {};
+      const auto scene = (const extVectorScene *)source->Scene;
+      if (not inspect_capture_branch(source, scene, nullptr, &hasher)) return {};
+
+      hasher.mix_u64(scene->FilterSourceRevision.load());
+      if (auto host = (const extVectorScene *)scene->HostScene) {
+         hasher.mix_u64(host->FilterSourceRevision.load());
+      }
+   }
+   else hasher.mix_i32(0);
+
+   for (auto value : self->ViewBox) hasher.mix_double(value);
+   hasher.mix_enum(self->AspectRatio);
+   hasher.mix_enum(self->OutputMode);
+   return hasher.finish();
+}
+
+//********************************************************************************************************************
 
 filter_operation describe_sourcefx(const extFilterEffect *Effect, filter_hdr_query *Query)
 {
@@ -570,8 +648,6 @@ filter_operation describe_sourcefx(const extFilterEffect *Effect, filter_hdr_que
       .Format = hdr ? RGBA_F32 : (self->OutputMode IS FOM::HEIGHT ? SCALAR_F32 : RGBA8),
       .SupportsHDR = supports_hdr,
       .ExplicitColourFormat = hdr,
-      // The source branch can change without notifying the filter, so it is drawn on every pass.  Consumers are
-      // keyed by a digest of the output and still benefit from the step cache.
-      .ContentKeyed = true
+      .ContentKeyed = not sourcefx_revision_key(Effect).valid()
    };
 }

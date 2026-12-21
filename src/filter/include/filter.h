@@ -147,6 +147,7 @@ struct filter_operation {
    bool ViewportOffsetKeyed = false; // Include the viewport offset when caching in local coordinates
    bool PointReachIncludesSampling = false; // Samples can contribute to output at a distance of Sampling
    bool WritesFullTarget = false; // Draw initialises every pixel, including those outside the primitive subregion
+   bool StrictErrors = false;     // An unused result can still report an error
    bool (*ClampsInput)(const extFilterEffect *) = nullptr; // Primary input can read its nearest edge off-page
    // Additional reach on the step grid for bilinear point maps or named bindings to standard sources.
    std::pair<double, double> (*PointReach)(const extFilterEffect *, const filter_render_context &,
@@ -371,8 +372,11 @@ struct filter_step {
    filter_surface *Surface = nullptr;  // Storage for Result while it is live, unless the step cache owns it
    filter_surface_view Result = {};    // Output of the step, valid after it has drawn
    filter_cache_key CacheKey = {};     // Identifies Result for consumers' keys; a nonce if the step is volatile
+   filter_cache_key ExternalKey = {};  // Revision key of a SourceFX branch
    filter_cache_entry *CacheEntry = nullptr; // Pinned cache entry that holds Result, otherwise null
+   int64_t ElapsedUS = 0;              // Execution cost for cache retention
    bool Volatile = false;              // Not cacheable, or reads a result that is not; never looked up or cached
+   bool Required = true;               // False if no consumer needs this step after cache frontier lookup
 };
 
 //********************************************************************************************************************
@@ -1392,6 +1396,8 @@ filter_operation describe_refractionfx(const extFilterEffect *);
 filter_operation describe_remapfx(const extFilterEffect *);
 filter_operation describe_scatterfx(const extFilterEffect *);
 filter_operation describe_sourcefx(const extFilterEffect *, filter_hdr_query *);
+filter_cache_key sourcefx_revision_key(const extFilterEffect *);
+bool trackable_capture_branch(const extVector *, const extVectorScene *, const extVectorFilter * = nullptr);
 filter_operation describe_symmetryfx(const extFilterEffect *);
 filter_operation describe_turbulencefx(const extFilterEffect *);
 filter_operation describe_weavefx(const extFilterEffect *);
@@ -1487,6 +1493,9 @@ void filter_lighting_ao_unit_tests(int &, int &);
 void filter_lighting_tile_unit_tests(int &, int &);
 extern thread_local int glLightingTileWidth, glLightingTileHeight;
 extern thread_local size_t glLightingExportBlocks;
+#ifdef UNIT_TESTS
+extern std::atomic<bool> glLightingDisableSIMD;
+#endif
 void filter_derivative_unit_tests(int &, int &);
 void filter_lookup_unit_tests(int &, int &);
 void filter_refraction_unit_tests(int &, int &);

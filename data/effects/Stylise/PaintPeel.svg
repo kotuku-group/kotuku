@@ -9,8 +9,10 @@
         label="Size" expr="max((0.01, $size))" desc="Crack cell width relative to the artwork."/>
       <xvg:param name="depth" type="number" default="1" min="0" max="5" step="0.05"
         label="Depth" expr="max((0, $depth))" desc="Strength of the relief."/>
+      <xvg:param name="light" type="string" default="scene" values="scene,local"
+        label="Light" desc="scene follows the scene's lighting if it has any; local always uses the azimuth."/>
       <xvg:param name="azimuth" type="number" default="225" min="0" max="360" step="1"
-        label="Azimuth" desc="Light direction in degrees clockwise from the right."/>
+        label="Azimuth" desc="Light direction in degrees clockwise from the right, when the scene has no light."/>
       <xvg:param name="seed" type="number" default="1" min="0" max="100" step="1"
         label="Seed" desc="Arrangement of the flakes."/>
     </xvg:group>
@@ -73,7 +75,8 @@
       <feComposite in="black" in2="layer" operator="over" xvg:amountMask="shadow" result="under"/>
       <feComposite in="SourceGraphic" in2="under" operator="over" xvg:amountMask="paint" result="albedo"/>
       <xvg:feLighting in="height" in2="albedo" surfaceScale="{6 * $depth}" kernelUnitLength="{1 div 24}"
-        diffuseConstant="1" specularConstant="0" ambient="rgb(50% 50% 50%)" result="lit">
+        diffuseConstant="1" specularConstant="0" ambient="rgb(50% 50% 50%)" light="{$light}"
+        result="lit">
         <feDistantLight azimuth="{$azimuth}" elevation="40"/>
       </xvg:feLighting>
       <feComposite in="lit" in2="SourceAlpha" operator="in"/>

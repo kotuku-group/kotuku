@@ -566,8 +566,9 @@ bool test_grey16_render(kt::Log &Log)
    for (auto mode : { VFM::BUMP, VFM::AO, VFM::ROUGHNESS, VFM::METALLIC, VFM::REFLECTIVITY }) {
       CHECK(filter->bindMap(mode, height, MCH::RED) IS ERR::Okay, "Bind scalar map");
    }
-   CHECK(filter->renderTo(scene.Bitmap.get(), nullptr) IS ERR::Okay, "Cache the authored graph");
    const auto count = ((extFilterEffect *)height)->TestDrawCount;
+   CHECK(filter->renderTo(scene.Bitmap.get(), nullptr) IS ERR::Okay, "Render FINAL colour without its scalar maps");
+   CHECK(((extFilterEffect *)height)->TestDrawCount IS count, "FINAL skips the unused height field");
    for (auto mode : { VFM::BUMP, VFM::AO, VFM::ROUGHNESS, VFM::METALLIC, VFM::REFLECTIVITY }) {
       CHECK(filter->setOutputMode(mode) IS ERR::Okay, "Select scalar map");
       const auto entries = filter->StepCache->size();
@@ -576,7 +577,7 @@ bool test_grey16_render(kt::Log &Log)
       CHECK(filter->StepCache->size() IS entries, "Native scalar export needs no extra terminal");
       CHECK(filter->renderTo(scene.Bitmap.get(), nullptr) IS ERR::Okay, "Cache an 8-bit terminal");
       CHECK(filter->StepCache->size() IS entries + 1, "Keep the 8-bit terminal alongside the native scalar");
-      CHECK(((extFilterEffect *)height)->TestDrawCount IS count, "Do not redraw the height field");
+      CHECK(((extFilterEffect *)height)->TestDrawCount IS count + 1, "Compute the height once, on demand");
    }
    for (auto mode : { VFM::NORMAL, VFM::DIFFUSE }) {
       CHECK(filter->setOutputMode(mode) IS ERR::Okay, "Select a colour map");

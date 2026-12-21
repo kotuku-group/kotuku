@@ -221,42 +221,6 @@ static const TClipRectangle<int> & filter_cache_clip(const filter_render_context
 }
 
 //********************************************************************************************************************
-// For graphs without standard sources or content-keyed steps, resolve the final key without drawing intermediates.
-// A hit leaves the final result pinned for delivery.
-
-static ERR try_cached_final_step(extVectorFilter *Self, filter_pass_cache &Caching, bool Diagnostics, kt::Log &Log)
-{
-   auto &render = *Self->Render;
-   auto cache = Caching.Cache;
-   if ((not cache) or (not render.CacheFinalOnly) or (not cache->bytes()) or
-       std::ranges::any_of(render.Plan.Steps, [](const filter_step &Step) {
-          return has_filter_draw_subscribers(Step.Effect);
-       })) return ERR::Okay;
-
-   for (auto &step : render.Plan.Steps) {
-      step_render_frame frame(render, &step);
-      if (frame.Error != ERR::Okay) return frame.Error;
-      if (auto error = compute_subregion(render, step); error != ERR::Okay) return error;
-      if (auto error = compute_filter_step_key(Self, step, Caching, false); error != ERR::Okay) return error;
-   }
-
-   auto &final = *render.Plan.Final;
-   if (not final.Subregion.valid()) return ERR::Okay;
-   const auto entry = cache->find(final.CacheKey, final.Effect->UID, final.Format, filter_cache_clip(render, final));
-   if (not entry) return ERR::Okay;
-   if (auto error = track_cached_result(render, entry); error != ERR::Okay) {
-      cache->unpin(entry);
-      return Log.warning(error);
-   }
-
-   final.CacheEntry = entry;
-   final.Result = entry->View;
-   render.CacheHits++;
-   if (Diagnostics) Log.detail("Filter effect: %s #%u cached", final.Effect->className(), final.Effect->UID);
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
 // A final-only pass retains just the last result.  Volatile and content-keyed steps always draw.
 
 static bool step_cacheable(extVectorFilter *Self, const filter_step &Step, const filter_pass_cache &Caching)
@@ -267,11 +231,116 @@ static bool step_cacheable(extVectorFilter *Self, const filter_step &Step, const
 }
 
 //********************************************************************************************************************
+
+static void refresh_step_external_key(filter_step &Step)
+{
+   if (Step.Effect->classID() IS CLASSID::SOURCEFX) {
+      Step.ExternalKey = sourcefx_revision_key(Step.Effect);
+      Step.Operation.ContentKeyed = not Step.ExternalKey.valid();
+   }
+}
+
+//********************************************************************************************************************
+// Publish a pinned result only after charging it against the draw's live budget.
+
+static ERR pin_step_result(extVectorFilter *Self, filter_step &Step, filter_cache_entry *Entry)
+{
+   auto &render = *Self->Render;
+   if (auto error = track_cached_result(render, Entry); error != ERR::Okay) {
+      Self->StepCache->unpin(Entry);
+      return error;
+   }
+
+   Step.CacheEntry = Entry;
+   Step.Result = Entry->View;
+   if ((Step.Format IS filter_surface_format::RGBA8) and ((&Step != render.Plan.Final) or (not render.ClientVector))) {
+      Step.Effect->Target = (objBitmap *)Entry->View.Bitmap;
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Resolve keys in producer order, then pin hits before any forward miss can evict them.  Leave capture and
+// callback ordering to the forward pass when arbitrary client code could run.
+
+static ERR pin_cache_frontier(extVectorFilter *Self, filter_pass_cache &Caching, bool &Attempted,
+   filter_step *&LastPin)
+{
+   auto &render = *Self->Render;
+   auto &plan = render.Plan;
+   const auto cache = Caching.Cache;
+   if ((not cache) or cache->empty() or
+       (Self->NotifyFlags.load(std::memory_order_relaxed) & (1ULL << int(AC::NewChild)))) return ERR::Okay;
+
+   for (auto &step : plan.Steps) {
+      refresh_step_external_key(step);
+      const auto id = step.Effect->classID();
+      if (has_filter_draw_subscribers(step.Effect) or (id IS CLASSID::CUSTOMFX) or
+          ((id IS CLASSID::SOURCEFX) and step.Operation.ContentKeyed)) return ERR::Okay;
+   }
+
+   if (const auto client = render.ClientVector; client and (not render.ChainSource) and
+       plan.standard_source(VSF::GRAPHIC).Consumers and
+       (not trackable_capture_branch(client, (const extVectorScene *)client->Scene, Self))) return ERR::Okay;
+
+   for (auto &step : plan.Steps) {
+      step_render_frame frame(render, &step);
+      if (frame.Error != ERR::Okay) return frame.Error;
+      if (auto error = compute_subregion(render, step); error != ERR::Okay) return error;
+      if (step.Operation.ContentKeyed or (not step.Operation.Cacheable) or
+          (step.Effect->classID() IS CLASSID::FEEDBACKFX) or
+          std::ranges::any_of(step.Inputs, [](const filter_input &Input) {
+             return Input.Producer and (not Input.Producer->CacheKey.valid());
+          })) continue;
+
+      Attempted |= step.Subregion.valid() and std::ranges::any_of(step.Inputs, [](const filter_input &Input) {
+         return (not Input.Producer) and (Input.Source != VSF::NONE);
+      });
+      if (auto error = compute_filter_step_key(Self, step, Caching, step.Subregion.valid()); error != ERR::Okay) {
+         return error;
+      }
+   }
+
+   // The final result, retained feedback frames and independent authored sinks are the roots of this pass.
+   for (auto &step : plan.Steps) step.Required = (&step IS plan.Final) or (not step.Consumers);
+   for (const auto &capture : plan.FeedbackCaptures) {
+      capture.FeedbackStep->Required = capture.SourceStep->Required = true;
+   }
+
+   auto hits = size_t(0);
+   for (auto &step : plan.Steps | std::views::reverse) {
+      if (not step.Required) continue;
+      if (step.Subregion.valid() and step_cacheable(Self, step, Caching)) {
+         auto entry = cache->find(step.CacheKey, step.Effect->UID, step.Format, filter_cache_clip(render, step));
+         if (entry) {
+            Attempted = true;
+            if (auto error = pin_step_result(Self, step, entry); error != ERR::Okay) return error;
+            if (not LastPin) LastPin = &step;
+            ++hits;
+            continue;
+         }
+      }
+
+      for (const auto &input : step.Inputs) {
+         if (input.Producer) input.Producer->Required = true;
+      }
+   }
+
+   // Retire the bindings of steps that will never read them.  A pin stays live until its last required consumer.
+   render.CacheHits += hits;
+   for (auto &step : plan.Steps) {
+      if ((not step.Required) or step.CacheEntry) consume_filter_inputs(Self, step);
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Propagate volatility through the inputs before computing the key.  A fresh nonce forces consumers of a volatile
 // step to miss the cache.  Content-keyed steps complete their keys after drawing.
 
 static ERR prepare_step_key(extVectorFilter *Self, filter_step &Step, filter_pass_cache &Caching, bool ReadsInputs)
 {
+   refresh_step_external_key(Step);
    Step.Volatile = (not Step.Operation.Cacheable) or has_filter_draw_subscribers(Step.Effect) or
       (ReadsInputs and std::ranges::any_of(Step.Inputs, [](const filter_input &Input) {
          return Input.Producer and Input.Producer->Volatile;
@@ -308,19 +377,8 @@ static ERR lookup_step(extVectorFilter *Self, filter_step &Step, filter_pass_cac
    const auto &lookup_clip = filter_cache_clip(render, Step);
 
    if (auto entry = cache->find(Step.CacheKey, effect->UID, Step.Format, lookup_clip)) {
-      if (auto error = track_cached_result(render, entry); error != ERR::Okay) {
-         cache->unpin(entry);
-         return error;
-      }
-
+      if (auto error = pin_step_result(Self, Step, entry); error != ERR::Okay) return error;
       render.CacheHits++;
-      Step.CacheEntry = entry;
-      Step.Result = entry->View;
-
-      if ((Step.Format IS filter_surface_format::RGBA8) and
-          ((&Step != render.Plan.Final) or (not render.ClientVector))) {
-         effect->Target = (objBitmap *)entry->View.Bitmap;
-      }
       return ERR::Okay;
    }
 
@@ -369,14 +427,16 @@ static void save_step(extVectorFilter *Self, filter_step &Step, filter_pass_cach
    const bool scene_output = final and render.ClientVector and (not render.Plan.CacheNativeFinal);
 
    if (step_cacheable(Self, Step, Caching) and Step.Subregion.valid()) {
-      // Leave expensive results in the cache when a cheap arithmetic step would displace them.
-
-      if ((not final) and (effect->classID() IS CLASSID::MATHFX) and cheap_math_step(effect) and
+      const auto id = effect->classID();
+      const bool trivial = (Step.ElapsedUS < 1000) and ((id IS CLASSID::FLOODFX) or (id IS CLASSID::CHANNELFX) or
+         ((id IS CLASSID::TRANSFORMFX) and transformfx_svg_compatible(effect)) or
+         ((id IS CLASSID::MATHFX) and cheap_math_step(effect)));
+      if ((not final) and (Step.Consumers < 2) and trivial and
           (cache->bytes() + Step.Surface->Bytes > MAX_RETAINED_FILTER_BYTES)) return;
 
       if (scene_output) Caching.SaveSceneOutput = true;
       else if (auto entry = cache->insert(Step.CacheKey, effect->UID, Step.StepClip, Step.Surface, Step.Result,
-            needed ? 1 : 0, &Self->FreeSurfaces, step_cache_mode(render, Step))) {
+            needed ? 1 : 0, &Self->FreeSurfaces, step_cache_mode(render, Step), Step.ElapsedUS, final)) {
          Step.Surface = nullptr;
          if (needed) Step.CacheEntry = entry;
          else {
@@ -455,7 +515,7 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
    step_render_frame frame(render, &Step);
    if (frame.Error != ERR::Okay) return frame.Error;
    const auto effect = Step.Effect;
-   const auto started = Diagnostics ? PreciseTime() : 0;
+   const auto started = (cache or Diagnostics) ? PreciseTime() : 0;
    const bool final = &Step IS render.Plan.Final;
    const bool needed = final or Step.Consumers;
 
@@ -497,6 +557,7 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
    effect->Target = target;
 
    if (subscribers) Step.Volatile = true;
+   refresh_step_external_key(Step);
    if (cache and (not Step.Volatile)) {
       if (auto error = compute_filter_step_key(Self, Step, Caching,
             step_cacheable(Self, Step, Caching) and Step.Subregion.valid(), reads_inputs);
@@ -536,6 +597,9 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
       Step.Result.NormalMap = normal_map_result(Step);
    }
 
+   if (Step.ExternalKey.valid() and (Step.ExternalKey != sourcefx_revision_key(effect))) {
+      Step.Operation.ContentKeyed = true;
+   }
    if (cache and Step.Operation.ContentKeyed and (not Step.Volatile) and Step.Consumers) {
       filter_cache_hasher hasher;
       hasher.mix_key(Step.CacheKey);
@@ -543,6 +607,7 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
       Step.CacheKey = hasher.finish();
    }
 
+   Step.ElapsedUS = started ? PreciseTime() - started : 0;
    save_step(Self, Step, Caching);
    if (not needed) release_filter_result(Self, Step);
 
@@ -551,7 +616,7 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
    release_filter_surfaces(Self, render.WorkingSurfaces);
    if (Diagnostics) {
       Log.detail("Filter effect: %s #%u elapsed_us=%" PRId64, effect->className(), effect->UID,
-         PreciseTime() - started);
+         Step.ElapsedUS);
    }
 
    if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
@@ -574,7 +639,7 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
    step_render_frame frame(render, &first);
    if (frame.Error != ERR::Okay) return frame.Error;
 
-   const auto started = Diagnostics ? PreciseTime() : 0;
+   const auto started = (Caching.Cache or Diagnostics) ? PreciseTime() : 0;
    const auto colour = effect_colour_space(first.Effect);
    std::vector<math_cluster_step> state;
 
@@ -585,7 +650,8 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
    };
 
    for (auto &step : Steps.first(std::min(Steps.size(), MAX_MATH_CLUSTER))) {
-      if ((step.Format IS filter_surface_format::RGBA_F32) or (step.Effect->classID() != CLASSID::MATHFX) or
+      if ((not step.Required) or step.CacheEntry or (step.Format IS filter_surface_format::RGBA_F32) or
+          (step.Effect->classID() != CLASSID::MATHFX) or
           has_filter_draw_subscribers(step.Effect) or
           (step.Scale != first.Scale) or (step.StepClip.as_array() != first.StepClip.as_array()) or
           (effect_colour_space(step.Effect) != colour)) break;
@@ -656,8 +722,7 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
          }
       }
 
-      // Explicit maps may end inside a fused run.  Keep their results for subsequent exports as well as
-      // the results that leave the cluster.
+      // An export can end inside a fused run.  In FINAL, only keep outputs read by the retained plan.
 
       ERR error = ERR::Okay;
       size_t outputs = 0;
@@ -665,7 +730,7 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
       for (size_t i = 0; i < count; i++) {
          auto &step = run[i];
          auto &node = state[i];
-         const bool mapped = Self->SurfaceMaps.Explicit and
+         const bool mapped = (render.Plan.MapMode != VFM::FINAL) and Self->SurfaceMaps.Explicit and
             (std::ranges::find(Self->SurfaceMaps.Maps, step.Effect, &filter_map_binding::Effect) !=
                Self->SurfaceMaps.Maps.end());
          node.Output = mapped or (&step IS render.Plan.Final) or (step.Consumers > node.Internal) or
@@ -744,9 +809,13 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
 
       // Retire bindings in plan order, including those skipped because their consumer was cached.
 
+      const auto elapsed = started ? PreciseTime() - started : 0;
       for (size_t i = 0; i < count; i++) {
          auto &step = run[i];
-         if (state[i].Output and (not step.CacheEntry)) save_step(Self, step, Caching);
+         if (state[i].Output and (not step.CacheEntry)) {
+            step.ElapsedUS = elapsed / std::max(size_t(1), evaluated);
+            save_step(Self, step, Caching);
+         }
          if ((not step.Consumers) and (&step != render.Plan.Final)) release_filter_result(Self, step);
          consume_filter_inputs(Self, step);
       }
@@ -835,7 +904,7 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
          view.Data = snapshot->Data.get();
          std::memcpy(snapshot->Data.get(), final.Result.Data, snapshot->Bytes);
          if (auto entry = cache->insert(final.CacheKey, final.Effect->UID, filter_cache_clip(render, final),
-               snapshot, view, 0, &Self->FreeSurfaces, step_cache_mode(render, final))) {
+               snapshot, view, 0, &Self->FreeSurfaces, step_cache_mode(render, final), final.ElapsedUS, true)) {
             snapshot = nullptr;
             render.LiveBytes -= entry->Surface->Bytes;
             render.LiveSurfaces--;
@@ -888,6 +957,12 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
    }
 
    if (captures_feedback) commit_filter_feedback(Self, feedback_frames);
+   #ifdef UNIT_TESTS
+      if (cache) {
+         cache->TestLastHits = render.CacheHits;
+         cache->TestLastMisses = render.CacheMisses;
+      }
+   #endif
    if ((plan.MapMode IS VFM::FINAL) and render.FinalFrame.Valid) Self->LastFinalFrame = render.FinalFrame;
 
    if (OffScene) {
@@ -1013,9 +1088,9 @@ static ERR prepare_pass_plan(extVectorFilter *Self, const filter_render_request 
 
 enum class filter_pass_mode { LOCAL, SCENE, BOUNDED, NONE };
 
-static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request *Request,
+static ERR execute_filter_pass(extVectorFilter *Self, const filter_render_request *Request,
    const filter_offscene_request *OffScene, filter_render_result &Output, filter_pass_mode Mode,
-   filter_pass_mode &Retry)
+   filter_pass_mode &Retry, bool UseFrontier, bool &FrontierAttempted)
 {
    kt::Log log(__FUNCTION__);
    Retry = filter_pass_mode::NONE;
@@ -1066,6 +1141,7 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
       if (render.InvokedCallback and Request and Request->ChainBounds) *Request->ChainBounds = {};
 
       if (not completed) {
+         if (render.InvokedCallback) FrontierAttempted = false;
          if (not render.InvokedCallback) {
             if (render.LocalCoordinates) Retry = filter_pass_mode::SCENE;
             else if (render.Expanded and (not render.Bounded)) Retry = filter_pass_mode::BOUNDED;
@@ -1137,29 +1213,58 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
 
    filter_pass_cache caching { step_cache(Self), {} };
    if (caching.Cache) caching.Cache->reset_evictions();
-   if (auto error = try_cached_final_step(Self, caching, diagnostics, log); error != ERR::Okay) return error;
-
-   if (not plan.Final->CacheEntry) {
-      for (size_t i = 0; i < plan.Steps.size();) {
-         size_t completed = 0;
-         auto steps = std::span(plan.Steps).subspan(i);
-
-         if (auto error = try_math_cluster(Self, steps, caching, diagnostics, log, completed); error != ERR::Okay) {
-            return error;
-         }
-
-         if (not completed) {
-            auto error = execute_filter_step(Self, steps.front(), caching, diagnostics, log);
-            if (error != ERR::Okay) return error;
-            completed = 1;
-         }
-
-         i += completed;
-      }
+   filter_step *last_pin = nullptr;
+   if (UseFrontier) {
+      if (auto error = pin_cache_frontier(Self, caching, FrontierAttempted, last_pin); error != ERR::Okay) return error;
    }
 
+   const auto any_capture = [&]() {
+      return std::ranges::any_of(plan.StandardSources, [](const auto &Source) { return Source.View.Data; });
+   };
+   const bool early_capture = any_capture();
+   for (size_t i = 0; i < plan.Steps.size();) {
+      auto &step = plan.Steps[i];
+      if ((not step.Required) or step.CacheEntry) {
+         if (step.CacheEntry) {
+            if (diagnostics) log.detail("Filter effect: %s #%u cached", step.Effect->className(), step.Effect->UID);
+            if ((not step.Consumers) and (&step != plan.Final)) release_filter_result(Self, step);
+         }
+         ++i;
+         continue;
+      }
+
+      FrontierAttempted = (last_pin and (last_pin > &step)) or (early_capture and any_capture());
+      size_t count = 0;
+      auto steps = std::span(plan.Steps).subspan(i);
+      if (auto error = try_math_cluster(Self, steps, caching, diagnostics, log, count); error != ERR::Okay) {
+         return error;
+      }
+      if (not count) {
+         if (auto error = execute_filter_step(Self, step, caching, diagnostics, log); error != ERR::Okay) return error;
+         count = 1;
+      }
+      i += count;
+   }
+
+   FrontierAttempted = false;
    const auto error = resolve_final_output(Self, OffScene, Output, caching, diagnostics, log);
    completed = error IS ERR::Okay;
+   return error;
+}
+
+//********************************************************************************************************************
+// Frontier pins and early captures can raise peak live storage.  Retry in the same geometry with forward lookup
+// before requesting a bounded pass.
+
+static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request *Request,
+   const filter_offscene_request *OffScene, filter_render_result &Output, filter_pass_mode Mode,
+   filter_pass_mode &Retry)
+{
+   bool attempted = false;
+   const auto error = execute_filter_pass(Self, Request, OffScene, Output, Mode, Retry, true, attempted);
+   if ((error IS ERR::AllocMemory) and attempted) {
+      return execute_filter_pass(Self, Request, OffScene, Output, Mode, Retry, false, attempted);
+   }
    return error;
 }
 

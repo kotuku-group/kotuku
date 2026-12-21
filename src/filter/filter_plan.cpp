@@ -254,13 +254,13 @@ static ERR visit_filter_inputs(const filter_step &Step, Visit AddInput)
 // Mark the requested producer and its ancestors before validating the graph.  Following references in either
 // direction leaves invalid ordering and cycles for the usual binding checks and diagnostics.
 
-static ERR select_map_steps(filter_plan &Plan, const filter_positions &Positions, size_t Source,
-   std::vector<bool> &Selected, bool Scene)
+static ERR select_filter_dependencies(filter_plan &Plan, const filter_positions &Positions,
+   std::vector<bool> &Selected, bool &ReadsClient)
 {
-   Selected.resize(Plan.Steps.size());
-   std::vector<size_t> pending { Source };
-   Selected[Source] = true;
-   bool reads_client = false;
+   std::vector<size_t> pending;
+   for (size_t i = 0; i < Selected.size(); ++i) {
+      if (Selected[i]) pending.push_back(i);
+   }
    auto select = [&](VSF Type, objFilterEffect *Reference, filter_input_role, size_t,
                      const filter_input_contract & = {}) -> ERR {
       if (Type IS VSF::REFERENCE) {
@@ -270,7 +270,7 @@ static ERR select_map_steps(filter_plan &Plan, const filter_positions &Positions
             pending.push_back(pos->second);
          }
       }
-      else if (is_client_source(Type)) reads_client = true;
+      else if (is_client_source(Type)) ReadsClient = true;
 
       return ERR::Okay;
    };
@@ -281,11 +281,60 @@ static ERR select_map_steps(filter_plan &Plan, const filter_positions &Positions
       if (not step.Effect) return ERR::InvalidState;
       if (auto error = visit_filter_inputs(step, select); error != ERR::Okay) return error;
    }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+static ERR select_filter_steps(filter_plan &Plan, const filter_positions &Positions, size_t Final,
+   const filter_map_bindings &Maps, std::vector<bool> &Selected, const extVectorFilter *Filter)
+{
+   const auto client = Filter->Render ? Filter->Render->ClientVector : nullptr;
+   Selected.resize(Plan.Steps.size());
+   if (Plan.MapMode IS VFM::FINAL) {
+      // Only prune branches introduced for map exports.  Keep independent authored steps and anything that can
+      // call back, retain feedback state or report a strict numerical error.
+      for (const auto &map : Maps.Maps) {
+         if (auto pos = Positions.find(map.Effect); pos != Positions.end()) Selected[pos->second] = true;
+      }
+      bool reads_client = false;
+      if (auto error = select_filter_dependencies(Plan, Positions, Selected, reads_client); error != ERR::Okay) {
+         return error;
+      }
+      Selected.flip();
+
+      // Capturing SourceGraphic or SourceAlpha can run a nested filter.  Keep the original readers in
+      // draw order when the client can invoke callbacks or update feedback during capture.
+      const bool keep_capture = reads_client and client and (not Filter->Render->ChainSource) and
+         (not trackable_capture_branch(client, (const extVectorScene *)client->Scene, Filter));
+      for (size_t i = 0; i < Plan.Steps.size(); ++i) {
+         const auto &step = Plan.Steps[i];
+         const auto effect = step.Effect;
+         const auto id = effect->classID();
+         Selected[i] = Selected[i] or step.Operation.StrictErrors or has_filter_draw_subscribers(effect) or
+            (id IS CLASSID::CUSTOMFX) or (id IS CLASSID::FEEDBACKFX) or
+            ((id IS CLASSID::SOURCEFX) and step.Operation.ContentKeyed) or
+            (keep_capture and std::ranges::any_of(step.Inputs, [](const filter_input &Input) {
+               return is_client_source(Input.Source);
+            }));
+         if (id IS CLASSID::FEEDBACKFX) {
+            objFilterEffect *source;
+            bool paused;
+            feedbackfx_capture_settings(effect, source, paused);
+            if (auto pos = Positions.find(source); pos != Positions.end()) Selected[pos->second] = true;
+         }
+      }
+   }
+   Selected[Final] = true;
+   bool reads_client = false;
+   if (auto error = select_filter_dependencies(Plan, Positions, Selected, reads_client); error != ERR::Okay) {
+      return error;
+   }
 
    // SourceGraphic and SourceAlpha share one capture at the highest reader density.  A pruned reader can
    // still determine that density, even when it follows the selected producer in the authored graph.
 
-   if (Scene and reads_client) {
+   if (client and reads_client) {
       auto &scale = Plan.SourceCapture.Scale;
       for (size_t i = 0; i < Plan.Steps.size(); ++i) {
          const auto &step = Plan.Steps[i];
@@ -300,6 +349,49 @@ static ERR select_map_steps(filter_plan &Plan, const filter_positions &Positions
       Plan.Scaled = scale > 1.0;
    }
    return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// FINAL validates the authored graph before discarding unneeded map outputs, so invalid authored bindings still
+// report their usual errors.  Input spans remain in place while their producer pointers follow the compacted steps.
+
+static void prune_filter_steps(filter_plan &Plan, const std::vector<bool> &Selected)
+{
+   const auto first = Plan.Steps.data();
+   std::vector<filter_step *> retained(Plan.Steps.size());
+   auto next = first;
+   for (size_t i = 0; i < Plan.Steps.size(); ++i) {
+      if (Selected[i]) retained[i] = next++;
+      else {
+         for (const auto &input : first[i].Inputs) {
+            if (input.Producer) input.Producer->Consumers--;
+            else if (input.Source != VSF::NONE) {
+               auto &source = Plan.standard_source(input.Source);
+               if ((not --source.Consumers) and (input.Source IS VSF::ALPHA)) {
+                  Plan.standard_source(VSF::GRAPHIC).Consumers--;
+               }
+            }
+         }
+      }
+   }
+
+   Plan.Scaled = Plan.SourceCapture.Scale > 1.0;
+   for (size_t i = 0; i < Plan.Steps.size(); ++i) {
+      if (auto step = retained[i]) {
+         if (step != first + i) *step = first[i];
+         Plan.Scaled |= step->Scale != 1.0;
+      }
+   }
+
+   for (auto &input : Plan.Inputs) {
+      if (input.Producer) input.Producer = retained[input.Producer - first];
+   }
+   for (auto &capture : Plan.FeedbackCaptures) {
+      capture.FeedbackStep = retained[capture.FeedbackStep - first];
+      capture.SourceStep = retained[capture.SourceStep - first];
+   }
+   Plan.Final = retained[Plan.Final - first];
+   Plan.Steps.resize(size_t(next - first));
 }
 
 //********************************************************************************************************************
@@ -474,9 +566,12 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
          .Scale = effect->ResolutionScale, .ScaleFilter = effect->ScaleFilter });
    }
 
+   if (Plan.Steps.empty()) return ERR::FieldNotSet;
    std::vector<bool> selected;
    if (exporting) {
-      if (auto error = select_map_steps(Plan, positions, map_index, selected, scene); error != ERR::Okay) return error;
+      if (auto error = select_filter_steps(Plan, positions, map_index, maps, selected, Filter); error != ERR::Okay) {
+         return error;
+      }
       positions.clear();
    }
 
@@ -484,12 +579,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
    for (size_t i = 0; i < limit; i++) {
       if (exporting and (not selected[i])) continue;
       const auto effect = effects[i];
-      if (exporting) {
-         positions.emplace(effect, retained);
-         if (retained != i) Plan.Steps[retained] = Plan.Steps[i];
-      }
-
-      const auto &step = Plan.Steps[retained++];
+      const auto &step = Plan.Steps[i];
       const auto &operation = step.Operation;
       const auto format = step.Format;
       const auto extension = effect->FilterExtension;
@@ -512,7 +602,6 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
                effect->UID);
             return ERR::NoSupport;
          }
-         Plan.Scaled = true;
       }
 
       const auto prev = i ? effects[i - 1] : nullptr;
@@ -534,6 +623,14 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
          log.warning("Floating-point filter effect #%d requires a Draw action.", effect->UID);
          return ERR::NoSupport;
       }
+
+      if ((not selected.empty()) and (not selected[i])) continue;
+      if (not selected.empty()) {
+         positions.emplace(effect, retained);
+         if (retained != i) Plan.Steps[retained] = step;
+      }
+      ++retained;
+      Plan.Scaled |= effect->ResolutionScale != 1.0;
 
       size_t count = 0;
       switch (operation.Inputs) {
@@ -664,5 +761,12 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
 
    if (forward_input) return diagnose_filter_order(Plan, forward_consumer, *forward_input);
    if (exporting) return prepare_map_terminal(Filter, Plan, maps, lighting, Output);
-   return plan_feedback_captures(Plan, positions);
+   if (auto error = plan_feedback_captures(Plan, positions); error != ERR::Okay) return error;
+
+   if (Filter->SurfaceMaps.Explicit) {
+      if (auto error = select_filter_steps(Plan, positions, limit - 1, Filter->SurfaceMaps, selected, Filter);
+          error != ERR::Okay) return error;
+      prune_filter_steps(Plan, selected);
+   }
+   return ERR::Okay;
 }

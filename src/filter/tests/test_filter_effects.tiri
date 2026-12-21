@@ -262,6 +262,31 @@ end
    end
 end
 
+@Test function StandardPointLightDirections()
+   -- Exercise the same pixel in a scalar row and in an eight-pixel SIMD strip.
+   for width in values(array<int> { 7, 8 }) do
+      local scene <close>, filter = newFilter(width, 8)
+      local height = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_SCALAR, valueA={0}, valueB={0} })
+      local white = filter.new('FloodFX', { colour='white' })
+      local lit = filter.new('LightingFX', { type=LT_COMBINED, materialModel=LMM_STANDARD, input=height, mix=white,
+         constant=0, features=0, reflectivity=1, roughness=0.3, metalness=1, specularConstant=1 })
+      local bitmap <close> = newBitmap(width, 8)
+      local function red()
+         check filter.mtRenderTo(bitmap, nil)
+         return mGfx.ReadRGBPixel(bitmap, 3, 3).red
+      end
+
+      check lit.mtSetPointLight(3, 3, -5)
+      assert(red() is 0, f'A point light behind the surface must produce no highlight at width {width}')
+
+      lit.{ metalness=0, specularConstant=0, constant=1 }
+      check lit.mtSetPointLight(3, 3, 0)
+      assert(red() is 0, f'An unlimited coincident light has no diffuse direction at width {width}')
+      check lit.mtSetLightOptions(0, struct<LightOptions> { intensity=1, range=8 })
+      assert(red() > 0, f'A ranged coincident light faces the surface at width {width}')
+   end
+end
+
 @Test function StandardReflectionBlur()
    local scene <close>, filter = newFilter(16, 16)
    filter.precision = VFP_HDR
@@ -361,6 +386,34 @@ end
    assert(samples[0] is 0 and samples[3] is 0, 'Invalid components must produce transparent black')
    b.domainPolicy = MDP_ERROR
    assert(filter.mtEvaluate(4, 4, nil, samples) is ERR_OutOfRange, 'Strict math must report invalid HDR results')
+end
+
+@Test function FractionalNumericBlur()
+   -- The impulse crosses a strip boundary in X and a batch boundary in Y.
+   local width, height = 13, 133
+   for mode in values(array<int> { FOM_HEIGHT, FOM_NATIVE }) do
+      local scene <close>, filter = newFilter(width, height)
+      local vector = mode is FOM_NATIVE
+      local dot = filter.new('MathFX', { sourceType=VSF_NONE, x=8, y=129, width=1, height=1,
+         outputMode=vector ? FOM_VECTOR : FOM_SCALAR, valueA={1, -2}, valueB={0} })
+      filter.new('BlurFX', { input=dot, sx=0.75, sy=0.25, outputMode=mode,
+         x=0, y=0, width=width, height=height })
+      local components = vector ? 2 : 1
+      local samples = array<float, (width * height * components)>
+      check filter.mtEvaluate(width, height, nil, samples)
+      for y in {0 to height} do
+         for x in {0 to width} do
+            local dx, dy = math.abs(x - 8), math.abs(y - 129)
+            -- Halfway between radii 1 and 2 horizontally, and between 0 and 1 vertically.
+            local wx = 0.5 * (math.max(0, 2 - dx) / 4 + math.max(0, 3 - dx) / 9)
+            local wy = 0.5 * (math.max(0, 1 - dy) + math.max(0, 2 - dy) / 4)
+            local expected = wx * wy
+            local i = (y * width + x) * components
+            assert(math.abs(samples[i] - expected) <= 1e-6, f'Blur mode {mode} at {x},{y}: {samples[i]}')
+            if vector then assert(math.abs(samples[i + 1] + 2 * expected) <= 1e-6, 'Signed second component') end
+         end
+      end
+   end
 end
 
 @Test function HDRBlurEdges()

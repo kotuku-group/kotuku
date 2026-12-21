@@ -336,6 +336,29 @@ end
       'No translucent seam should appear along the shared edge (worst adjacent brightness drop ' .. worst_drop .. ')')
 end
 
+@Test function ClippedBandKeepsPartialLastRow()
+   -- Enough small triangles to enable band rendering.  The first row's bevel reaches into pixel row 63.
+   local scene <close>, gradient = newTriangleScene()
+   local vertices = {}
+   for row in {0 to 16} do
+      for col in {0 to 16} do
+         local x, y = col * 6, 64.2 + row * 2
+         vertices.insert(vertex(x, y, 1, 0, 0))
+         vertices.insert(vertex(x + 5, y, 1, 0, 0))
+         vertices.insert(vertex(x, y + 1, 1, 0, 0))
+      end
+   end
+   gradient.vertices = vertices
+   local full <close> = newBitmap(100, 100)
+   local clipped <close> = newBitmap(100, 100)
+   drawScene(scene, full)
+   check clipped.mtSetClipRegion(0, 0, 100, 64)
+   drawScene(scene, clipped)
+   local expected = mGfx.ReadRGBPixel(full, 62, 63).red
+   assert(expected > 0, 'The triangle must partially cover row 63')
+   assert(mGfx.ReadRGBPixel(clipped, 62, 63).red is expected, 'Clipping must preserve the last covered row')
+end
+
 @Test function GouraudFillRespectsVectorPath()
    local scene = newEllipseScene()
    local bmp = newBitmap(100, 100)

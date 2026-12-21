@@ -392,7 +392,7 @@ static void shadow_fall(double Penumbra, double Elevation, double Offset, double
 // neighbour publishes as it goes, so the bands run concurrently as a wavefront.
 
 static ERR cast_shadows(extLightingFX *Effect, const float *Heights, int Stride, int Width, int Height,
-   float *Output, const point3 &Direction, double Elevation, double LevelSlope, BS::thread_pool<> &Pool)
+   float *Output, const point3 &Direction, double Elevation, double LevelSlope, int Workers, const auto &Launch)
 {
    const bool x_major = std::abs(Direction.x) >= std::abs(Direction.y);
    const int along_n = x_major ? Width : Height;
@@ -409,7 +409,7 @@ static ERR cast_shadows(extLightingFX *Effect, const float *Heights, int Stride,
    float fall[SHADOW_LEVELS];
    shadow_fall(Effect->Penumbra, Elevation, offset, LevelSlope, fall);
 
-   const int bands = std::clamp(cross_n / 16, 1, int(Pool.get_thread_count()));
+   const int bands = std::clamp(cross_n / 16, 1, Workers);
    auto filter = Effect->Filter;
    auto &working = filter->Render->WorkingSurfaces;
    auto mark = working;
@@ -502,11 +502,7 @@ static ERR cast_shadows(extLightingFX *Effect, const float *Heights, int Stride,
 
    // Upstream bands are queued first, so that a band never waits on one that cannot start.
 
-   for (int n=0; n < bands; ++n) {
-      const int band = (side > 0) ? bands - 1 - n : n;
-      Pool.detach_task([&sweep_band, band]() { sweep_band(band); });
-   }
-   Pool.wait();
+   Launch(bands, [&](int Index) { sweep_band((side > 0) ? bands - 1 - Index : Index); });
    return ERR::Okay;
 }
 
@@ -516,10 +512,122 @@ static ERR cast_shadows(extLightingFX *Effect, const float *Heights, int Stride,
 // the row (Y, including the pixel either side).  The differences are smoothed across their axis with weights
 // [1, Centre, 1] * Scale.  The parameters are restricted so that the loop can be vectorised.
 
+#ifdef UNIT_TESTS
+std::atomic<bool> glLightingDisableSIMD{ false };
+#endif
+
+#ifdef KOTUKU_AVX2
+
+static inline bool lighting_use_avx2()
+{
+#ifdef UNIT_TESTS
+   if (glLightingDisableSIMD.load(std::memory_order_relaxed)) return false;
+#endif
+   return simd_has_avx2();
+}
+
+//********************************************************************************************************************
+// AVX2 height-to-normal and Toksvig kernels, processing eight adjacent pixels per iteration and falling back to the
+// scalar tail for the remaining lanes.
+
+KOTUKU_TARGET_AVX2 static void row_slopes_avx2(const float *__restrict H, int Stride, const float *__restrict X0,
+   const float *__restrict X1, const float *__restrict X2, const float *__restrict Y, const map_height &Normal,
+   float Centre, float Scale, float Cavity, float *__restrict SX, float *__restrict SY, float *__restrict Occlusion,
+   int Width)
+{
+   const __m256 mx = _mm256_set1_ps(float(Normal.x));
+   const __m256 my = _mm256_set1_ps(float(Normal.y));
+   const __m256 mxy = _mm256_set1_ps(float(Normal.xy));
+   const __m256 centre_v = _mm256_set1_ps(Centre);
+   const __m256 scale_v = _mm256_set1_ps(Scale);
+   const __m256 cavity_v = _mm256_set1_ps(Cavity);
+   const __m256 floor_v = _mm256_set1_ps(float(CAVITY_FLOOR));
+   const __m256 zero = _mm256_setzero_ps();
+   const __m256 one = _mm256_set1_ps(1.0f);
+   const __m256 four = _mm256_set1_ps(4.0f);
+   const __m256 twenty = _mm256_set1_ps(20.0f);
+   const __m256 inv6 = _mm256_set1_ps(1.0f / 6.0f);
+   const float *__restrict up = H - Stride;
+   const float *__restrict down = H + Stride;
+
+   int x = 0;
+   for (; x + 8 <= Width; x += 8) {
+      const __m256 gx = _mm256_mul_ps(_mm256_add_ps(_mm256_add_ps(_mm256_loadu_ps(X0 + x),
+         _mm256_mul_ps(centre_v, _mm256_loadu_ps(X1 + x))), _mm256_loadu_ps(X2 + x)), scale_v);
+      const __m256 gy = _mm256_mul_ps(_mm256_add_ps(_mm256_add_ps(_mm256_loadu_ps(Y + x - 1),
+         _mm256_mul_ps(centre_v, _mm256_loadu_ps(Y + x))), _mm256_loadu_ps(Y + x + 1)), scale_v);
+      _mm256_storeu_ps(SX + x, _mm256_add_ps(_mm256_mul_ps(gx, mx), _mm256_mul_ps(gy, mxy)));
+      _mm256_storeu_ps(SY + x, _mm256_add_ps(_mm256_mul_ps(gx, mxy), _mm256_mul_ps(gy, my)));
+
+      const __m256 corners = _mm256_add_ps(_mm256_add_ps(_mm256_add_ps(_mm256_loadu_ps(up + x - 1),
+         _mm256_loadu_ps(up + x + 1)), _mm256_loadu_ps(down + x - 1)), _mm256_loadu_ps(down + x + 1));
+      const __m256 cardinals = _mm256_add_ps(_mm256_add_ps(_mm256_add_ps(_mm256_loadu_ps(up + x),
+         _mm256_loadu_ps(down + x)), _mm256_loadu_ps(H + x - 1)), _mm256_loadu_ps(H + x + 1));
+      const __m256 lap = _mm256_mul_ps(_mm256_sub_ps(_mm256_add_ps(corners, _mm256_mul_ps(four, cardinals)),
+         _mm256_mul_ps(twenty, _mm256_loadu_ps(H + x))), inv6);
+      const __m256 occ = _mm256_max_ps(floor_v, _mm256_sub_ps(one, _mm256_mul_ps(cavity_v, _mm256_max_ps(lap, zero))));
+      _mm256_storeu_ps(Occlusion + x, occ);
+   }
+
+   const float mx_s = float(Normal.x), my_s = float(Normal.y), mxy_s = float(Normal.xy);
+   const float floor_s = float(CAVITY_FLOOR);
+   for (; x < Width; ++x) {
+      const float gx = (X0[x] + Centre * X1[x] + X2[x]) * Scale;
+      const float gy = (Y[x - 1] + Centre * Y[x] + Y[x + 1]) * Scale;
+      SX[x] = (gx * mx_s) + (gy * mxy_s);
+      SY[x] = (gx * mxy_s) + (gy * my_s);
+      const float laplacian = ((up[x - 1] + up[x + 1] + down[x - 1] + down[x + 1])
+         + 4.0f * (up[x] + down[x] + H[x - 1] + H[x + 1]) - 20.0f * H[x]) * (1.0f / 6.0f);
+      Occlusion[x] = std::max(floor_s, 1.0f - (Cavity * std::max(laplacian, 0.0f)));
+   }
+}
+
+KOTUKU_TARGET_AVX2 static void row_normals_avx2(float *__restrict NX, float *__restrict NY, float *__restrict NZ,
+   int Width)
+{
+   const __m256 one = _mm256_set1_ps(1.0f);
+   const __m256 zero = _mm256_setzero_ps();
+   const __m256 sign = _mm256_set1_ps(-0.0f);
+
+   int x = 0;
+   for (; x + 8 <= Width; x += 8) {
+      const __m256 sx = _mm256_loadu_ps(NX + x);
+      const __m256 sy = _mm256_loadu_ps(NY + x);
+      const __m256 len = _mm256_sqrt_ps(_mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(sx, sx), _mm256_mul_ps(sy, sy)), one));
+      const __m256 scale = _mm256_div_ps(one, len);
+      const __m256 ok = _mm256_cmp_ps(scale, zero, _CMP_GT_OQ);
+      _mm256_storeu_ps(NX + x, _mm256_blendv_ps(zero, _mm256_xor_ps(_mm256_mul_ps(sx, scale), sign), ok));
+      _mm256_storeu_ps(NY + x, _mm256_blendv_ps(zero, _mm256_xor_ps(_mm256_mul_ps(sy, scale), sign), ok));
+      _mm256_storeu_ps(NZ + x, _mm256_blendv_ps(one, scale, ok));
+   }
+
+   for (; x < Width; ++x) {
+      const float sx = NX[x], sy = NY[x];
+      const float scale = 1.0f / std::sqrt((sx * sx) + (sy * sy) + 1.0f);
+      if (scale > 0.0f) {
+         NX[x] = -sx * scale;
+         NY[x] = -sy * scale;
+         NZ[x] = scale;
+      }
+      else {
+         NX[x] = NY[x] = 0.0f;
+         NZ[x] = 1.0f;
+      }
+   }
+}
+
+#endif
+
 static void row_slopes(const float *__restrict H, int Stride, const float *__restrict X0, const float *__restrict X1,
    const float *__restrict X2, const float *__restrict Y, const map_height &Normal, float Centre, float Scale,
    float Cavity, float *__restrict SX, float *__restrict SY, float *__restrict Occlusion, int Width)
 {
+#ifdef KOTUKU_AVX2
+   if ((Width >= 8) and lighting_use_avx2()) {
+      row_slopes_avx2(H, Stride, X0, X1, X2, Y, Normal, Centre, Scale, Cavity, SX, SY, Occlusion, Width);
+      return;
+   }
+#endif
    const float mx = float(Normal.x), my = float(Normal.y), mxy = float(Normal.xy);
    const float floor = float(CAVITY_FLOOR);
    const float *__restrict up = H - Stride, *__restrict down = H + Stride;
@@ -570,6 +678,12 @@ static void row_boost(const float *__restrict X0, const float *__restrict X1, co
 
 static void row_normals(float *__restrict NX, float *__restrict NY, float *__restrict NZ, int Width)
 {
+#ifdef KOTUKU_AVX2
+   if ((Width >= 8) and lighting_use_avx2()) {
+      row_normals_avx2(NX, NY, NZ, Width);
+      return;
+   }
+#endif
    for (int x=0; x < Width; ++x) {
       const float sx = NX[x], sy = NY[x];
       const float scale = 1.0f / std::sqrt((sx * sx) + (sy * sy) + 1.0f);
@@ -1051,6 +1165,78 @@ static inline albedo_sample read_albedo(const lit_surface &Surface, const uint8_
 // Exponents is the exponent of each pixel if VARYING is true, as given by a roughness map, and otherwise a single
 // value for the row.
 
+#ifdef KOTUKU_AVX2
+
+KOTUKU_TARGET_AVX2 static inline __m256 toksvig_sum3x3_avx2(const float *__restrict R0, const float *__restrict R1,
+   const float *__restrict R2, int X, __m256 Two)
+{
+   const __m256 a = _mm256_add_ps(_mm256_add_ps(_mm256_loadu_ps(R0 + X - 1),
+      _mm256_mul_ps(Two, _mm256_loadu_ps(R0 + X))), _mm256_loadu_ps(R0 + X + 1));
+   const __m256 b = _mm256_add_ps(_mm256_add_ps(_mm256_loadu_ps(R1 + X - 1),
+      _mm256_mul_ps(Two, _mm256_loadu_ps(R1 + X))), _mm256_loadu_ps(R1 + X + 1));
+   const __m256 c = _mm256_add_ps(_mm256_add_ps(_mm256_loadu_ps(R2 + X - 1),
+      _mm256_mul_ps(Two, _mm256_loadu_ps(R2 + X))), _mm256_loadu_ps(R2 + X + 1));
+   return _mm256_add_ps(_mm256_add_ps(a, _mm256_mul_ps(Two, b)), c);
+}
+
+template <bool VARYING>
+KOTUKU_TARGET_AVX2 static void row_toksvig_avx2(const float *__restrict X0, const float *__restrict X1,
+   const float *__restrict X2, const float *__restrict Y0, const float *__restrict Y1, const float *__restrict Y2,
+   const float *__restrict Z0, const float *__restrict Z1, const float *__restrict Z2,
+   const float *__restrict Exponents, float *__restrict MX, float *__restrict MY, float *__restrict MZ,
+   float *__restrict Factor, int Width)
+{
+   const __m256 two = _mm256_set1_ps(2.0f);
+   const __m256 inv16 = _mm256_set1_ps(1.0f / 16.0f);
+   const __m256 one = _mm256_set1_ps(1.0f);
+   const __m256 zero = _mm256_setzero_ps();
+   const __m256 fixed_exp = VARYING ? zero : _mm256_set1_ps(Exponents[0]);
+
+   int x = 0;
+   for (; x + 8 <= Width; x += 8) {
+      const __m256 exp_v = VARYING ? _mm256_loadu_ps(Exponents + x) : fixed_exp;
+      const __m256 sx = toksvig_sum3x3_avx2(X0, X1, X2, x, two);
+      const __m256 sy = toksvig_sum3x3_avx2(Y0, Y1, Y2, x, two);
+      const __m256 sz = toksvig_sum3x3_avx2(Z0, Z1, Z2, x, two);
+      const __m256 sum = _mm256_sqrt_ps(_mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(sx, sx), _mm256_mul_ps(sy, sy)),
+         _mm256_mul_ps(sz, sz)));
+      const __m256 length = _mm256_min_ps(_mm256_mul_ps(sum, inv16), one);
+      const __m256 denom = _mm256_add_ps(length, _mm256_mul_ps(exp_v, _mm256_sub_ps(one, length)));
+      _mm256_storeu_ps(Factor + x, _mm256_div_ps(length, denom));
+
+      const __m256 ok = _mm256_cmp_ps(sum, zero, _CMP_GT_OQ);
+      const __m256 safe_sum = _mm256_blendv_ps(one, sum, ok);
+      _mm256_storeu_ps(MX + x, _mm256_blendv_ps(_mm256_loadu_ps(X1 + x), _mm256_div_ps(sx, safe_sum), ok));
+      _mm256_storeu_ps(MY + x, _mm256_blendv_ps(_mm256_loadu_ps(Y1 + x), _mm256_div_ps(sy, safe_sum), ok));
+      _mm256_storeu_ps(MZ + x, _mm256_blendv_ps(_mm256_loadu_ps(Z1 + x), _mm256_div_ps(sz, safe_sum), ok));
+   }
+
+   for (; x < Width; ++x) {
+      const float exponent = VARYING ? Exponents[x] : Exponents[0];
+      const float sx = (X0[x - 1] + 2.0f * X0[x] + X0[x + 1]) + 2.0f * (X1[x - 1] + 2.0f * X1[x] + X1[x + 1])
+         + (X2[x - 1] + 2.0f * X2[x] + X2[x + 1]);
+      const float sy = (Y0[x - 1] + 2.0f * Y0[x] + Y0[x + 1]) + 2.0f * (Y1[x - 1] + 2.0f * Y1[x] + Y1[x + 1])
+         + (Y2[x - 1] + 2.0f * Y2[x] + Y2[x + 1]);
+      const float sz = (Z0[x - 1] + 2.0f * Z0[x] + Z0[x + 1]) + 2.0f * (Z1[x - 1] + 2.0f * Z1[x] + Z1[x + 1])
+         + (Z2[x - 1] + 2.0f * Z2[x] + Z2[x + 1]);
+      const float sum = std::sqrt((sx * sx) + (sy * sy) + (sz * sz));
+      const float length = std::min(sum / 16.0f, 1.0f);
+      Factor[x] = length / (length + (exponent * (1.0f - length)));
+      if (sum > 0.0f) {
+         MX[x] = sx / sum;
+         MY[x] = sy / sum;
+         MZ[x] = sz / sum;
+      }
+      else {
+         MX[x] = X1[x];
+         MY[x] = Y1[x];
+         MZ[x] = Z1[x];
+      }
+   }
+}
+
+#endif
+
 template <bool VARYING>
 static void row_toksvig(const float *__restrict X0, const float *__restrict X1, const float *__restrict X2,
    const float *__restrict Y0, const float *__restrict Y1, const float *__restrict Y2,
@@ -1058,6 +1244,12 @@ static void row_toksvig(const float *__restrict X0, const float *__restrict X1, 
    const float *__restrict Exponents, float *__restrict MX, float *__restrict MY, float *__restrict MZ,
    float *__restrict Factor, int Width)
 {
+#ifdef KOTUKU_AVX2
+   if ((Width >= 8) and lighting_use_avx2()) {
+      row_toksvig_avx2<VARYING>(X0, X1, X2, Y0, Y1, Y2, Z0, Z1, Z2, Exponents, MX, MY, MZ, Factor, Width);
+      return;
+   }
+#endif
    for (int x=0; x < Width; ++x) {
       const float exponent = VARYING ? Exponents[x] : Exponents[0];
       const float sx = (X0[x - 1] + 2.0f * X0[x] + X0[x + 1]) + 2.0f * (X1[x - 1] + 2.0f * X1[x] + X1[x + 1])
@@ -1637,6 +1829,350 @@ void extLightingFX::render_export_ao(int StartY, int EndY, const lit_surface &Su
 // the attenuation of a ranged light, or exactly 1.  With several lights, the shading of each pixel is delegated to
 // enhanced_lights() and the three functions are not used.
 
+#ifdef KOTUKU_AVX2
+
+//********************************************************************************************************************
+// Fast single-precision AVX2 power for unit-interval specular highlights: NH^Exp with NH in (0, 1) and Exp >= 0.
+// Uses range-reduced log2(m) = 2u(1 + u^2/3 + u^4/5 + u^6/7) and degree-6 Taylor exp2(r) (~2e-7 relative error).
+
+KOTUKU_TARGET_AVX2 static inline __m256 avx2_pow_unit_ps(__m256 NH, __m256 Exp)
+{
+   const __m256 zero = _mm256_setzero_ps();
+   const __m256 one = _mm256_set1_ps(1.0f);
+   const __m256 pos = _mm256_cmp_ps(NH, zero, _CMP_GT_OQ);
+   const __m256 ge_one = _mm256_cmp_ps(NH, one, _CMP_GE_OQ);
+   const __m256 le_zero_exp = _mm256_cmp_ps(Exp, zero, _CMP_LE_OQ);
+
+   // Clamp NH into (0, 1) for the polynomial; out-of-range lanes are masked back at the end.
+   const __m256 safe_x = _mm256_max_ps(_mm256_min_ps(NH, one), _mm256_set1_ps(1.17549435e-38f));
+
+   // Extract IEEE-754 exponent e and mantissa m in [1, 2), then shift m into [sqrt(0.5), sqrt(2)].
+   const __m256i bits = _mm256_castps_si256(safe_x);
+   const __m256i exp_i = _mm256_sub_epi32(_mm256_srli_epi32(bits, 23), _mm256_set1_epi32(127));
+   __m256 e = _mm256_cvtepi32_ps(exp_i);
+   const __m256i mant_bits = _mm256_or_si256(_mm256_and_si256(bits, _mm256_set1_epi32(0x007fffff)),
+      _mm256_set1_epi32(0x3f800000));
+   __m256 m = _mm256_castsi256_ps(mant_bits);
+
+   const __m256 hi = _mm256_cmp_ps(m, _mm256_set1_ps(1.41421356237f), _CMP_GE_OQ);
+   m = _mm256_blendv_ps(m, _mm256_mul_ps(m, _mm256_set1_ps(0.5f)), hi);
+   e = _mm256_add_ps(e, _mm256_and_ps(hi, one));
+
+   const __m256 u = _mm256_div_ps(_mm256_sub_ps(m, one), _mm256_add_ps(m, one));
+   const __m256 u2 = _mm256_mul_ps(u, u);
+   __m256 poly = _mm256_set1_ps(1.0f / 7.0f);
+   poly = _mm256_add_ps(_mm256_mul_ps(poly, u2), _mm256_set1_ps(1.0f / 5.0f));
+   poly = _mm256_add_ps(_mm256_mul_ps(poly, u2), _mm256_set1_ps(1.0f / 3.0f));
+   poly = _mm256_add_ps(_mm256_mul_ps(poly, u2), one);
+   const __m256 log2_m = _mm256_mul_ps(_mm256_mul_ps(u, poly), _mm256_set1_ps(2.88539008178f)); // 2 / ln(2)
+   const __m256 log2_x = _mm256_add_ps(e, log2_m);
+
+   const __m256 y = _mm256_mul_ps(Exp, log2_x);
+   const __m256 underflow = _mm256_cmp_ps(y, _mm256_set1_ps(-126.0f), _CMP_LE_OQ);
+   const __m256 yc = _mm256_max_ps(_mm256_min_ps(y, zero), _mm256_set1_ps(-126.0f));
+
+   const __m256 k = _mm256_round_ps(yc, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+   const __m256 t = _mm256_mul_ps(_mm256_sub_ps(yc, k), _mm256_set1_ps(0.69314718056f));
+   __m256 ep = _mm256_set1_ps(1.0f / 720.0f);
+   ep = _mm256_add_ps(_mm256_mul_ps(ep, t), _mm256_set1_ps(1.0f / 120.0f));
+   ep = _mm256_add_ps(_mm256_mul_ps(ep, t), _mm256_set1_ps(1.0f / 24.0f));
+   ep = _mm256_add_ps(_mm256_mul_ps(ep, t), _mm256_set1_ps(1.0f / 6.0f));
+   ep = _mm256_add_ps(_mm256_mul_ps(ep, t), _mm256_set1_ps(0.5f));
+   ep = _mm256_add_ps(_mm256_mul_ps(ep, t), one);
+   ep = _mm256_add_ps(_mm256_mul_ps(ep, t), one);
+
+   const __m256i pow2k_bits = _mm256_slli_epi32(_mm256_add_epi32(_mm256_cvtps_epi32(k), _mm256_set1_epi32(127)), 23);
+   __m256 res = _mm256_mul_ps(ep, _mm256_castsi256_ps(pow2k_bits));
+   res = _mm256_andnot_ps(underflow, res);
+   res = _mm256_blendv_ps(res, one, ge_one);
+   res = _mm256_and_ps(res, pos);
+   res = _mm256_blendv_ps(res, one, le_zero_exp);
+   return res;
+}
+
+KOTUKU_TARGET_AVX2 static inline __m256 avx2_fresnel_ch(__m256 AlbedoCh, __m256 Strength, __m256 Dielectric,
+   __m256 Metal, __m256 Grazing)
+{
+   const __m256 facing = _mm256_mul_ps(Strength,
+      _mm256_add_ps(Dielectric, _mm256_mul_ps(_mm256_sub_ps(AlbedoCh, Dielectric), Metal)));
+   return _mm256_add_ps(facing, _mm256_mul_ps(_mm256_sub_ps(Strength, facing), Grazing));
+}
+
+//********************************************************************************************************************
+// AVX2 standard-material shading over a strip of up to 256 pixels for distant and point lights (including ranged
+// point lights).  Processes eight adjacent pixels per iteration and returns the count shaded.
+
+KOTUKU_TARGET_AVX2 static int shade_standard_strip_avx2(extLightingFX &FX, const lit_surface &Surface,
+   const lighting_material &FixedMat, const float *__restrict NX, const float *__restrict NY,
+   const float *__restrict NZ, const float *__restrict MX, const float *__restrict MY, const float *__restrict MZ,
+   const float *__restrict H, const float *__restrict Cavity, const float *__restrict Indirect,
+   const float *__restrict ExponentRow, const float *__restrict Factor, const float *__restrict MetallicBuf,
+   const float *__restrict ReflBuf, const double *__restrict SpecBuf, const uint8_t *AlbedoRow,
+   int X0, int Len, int TX, int TY, int Y, std::ptrdiff_t RowOff, double ReferenceExp, bool Rough, bool Toksvig,
+   bool HasDiffuseDirect, uint8_t *__restrict Dptr, uint8_t R, uint8_t G, uint8_t B, uint8_t A)
+{
+   const int simd_len = Len & ~7;
+   if (simd_len <= 0) return 0;
+
+   const __m256 zero = _mm256_setzero_ps();
+   const __m256 one = _mm256_set1_ps(1.0f);
+   const __m256 two = _mm256_set1_ps(2.0f);
+   const __m256 inv_8pi = _mm256_set1_ps(float(1.0 / (8.0 * std::numbers::pi)));
+   const __m256 constant_v = _mm256_set1_ps(float(FX.Constant));
+   const __m256 wrap_v = _mm256_set1_ps(float(FX.Wrap));
+   const __m256 wrap_scale_v = _mm256_set1_ps(float(FX.WrapScale));
+   const __m256 amb_r = _mm256_set1_ps(FX.AmbientLight.Red);
+   const __m256 amb_g = _mm256_set1_ps(FX.AmbientLight.Green);
+   const __m256 amb_b = _mm256_set1_ps(FX.AmbientLight.Blue);
+   const __m256 dielectric = _mm256_set1_ps(float((FX.Fresnel > 0) ? FX.Fresnel : 0.08));
+   const __m256 inv_dielectric = _mm256_sub_ps(one, dielectric);
+   const __m256 fixed_metal = _mm256_set1_ps(float(FixedMat.Metalness));
+   const __m256 fixed_refl = _mm256_set1_ps(float(FixedMat.Reflectivity));
+   const __m256 fixed_spec = _mm256_set1_ps(float(FixedMat.SpecularConstant));
+   const __m256 fixed_exp = _mm256_set1_ps(float(ReferenceExp));
+   const __m256 spot_h_scale = _mm256_set1_ps(float(Surface.spot_height * (1.0 / 255.0)));
+   const __m256 coinc2 = _mm256_set1_ps(float(LIGHT_COINCIDENCE_SQUARED));
+   const __m256 lane_offsets = _mm256_setr_ps(0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f);
+   const __m256 py_v = _mm256_set1_ps(float(TY + Y));
+   const bool linear = FX.Linear;
+   const __m256 scale_out = _mm256_set1_ps(linear ? 65535.0f : 255.0f);
+   const __m256 half_f = _mm256_set1_ps(0.5f);
+   const __m256 scale_alpha = _mm256_set1_ps(255.0f);
+
+   for (int i = 0; i < simd_len; i += 8, Dptr += 32) {
+      const int x = X0 + i;
+      const __m256 nx_v = _mm256_loadu_ps(NX + x);
+      const __m256 ny_v = _mm256_loadu_ps(NY + x);
+      const __m256 nz_v = _mm256_loadu_ps(NZ + x);
+      const __m256 mx_v = Toksvig ? _mm256_loadu_ps(MX + x) : nx_v;
+      const __m256 my_v = Toksvig ? _mm256_loadu_ps(MY + x) : ny_v;
+      const __m256 mz_v = Toksvig ? _mm256_loadu_ps(MZ + x) : nz_v;
+      const __m256 cav_v = _mm256_loadu_ps(Cavity + x);
+      const __m256 ind_v = _mm256_loadu_ps(Indirect + x);
+
+      __m256 exp_v = Rough ? _mm256_loadu_ps(ExponentRow + x) : fixed_exp;
+      if (Toksvig) exp_v = _mm256_mul_ps(exp_v, _mm256_loadu_ps(Factor + x));
+
+      const __m256 metal_v = MetallicBuf ? _mm256_loadu_ps(MetallicBuf + i) : fixed_metal;
+      const __m256 refl_v = ReflBuf ? _mm256_loadu_ps(ReflBuf + i) : fixed_refl;
+      __m256 spec_c_v = fixed_spec;
+      if (SpecBuf) {
+         alignas(32) float tmp[8];
+         for (int k = 0; k < 8; ++k) tmp[k] = float(SpecBuf[i + k]);
+         spec_c_v = _mm256_load_ps(tmp);
+      }
+
+      const __m256 one_minus_metal = _mm256_sub_ps(one, metal_v);
+      const __m256 kd_v = HasDiffuseDirect ? _mm256_mul_ps(constant_v, one_minus_metal) : zero;
+      const __m256 spec_on = _mm256_and_ps(_mm256_cmp_ps(refl_v, zero, _CMP_GT_OQ),
+         _mm256_cmp_ps(spec_c_v, zero, _CMP_GT_OQ));
+      const __m256 ks_v = _mm256_and_ps(spec_on,
+         _mm256_mul_ps(_mm256_mul_ps(spec_c_v, _mm256_add_ps(exp_v, two)), inv_8pi));
+      const bool any_spec = _mm256_movemask_ps(spec_on) != 0;
+
+      const __m256 px_v = _mm256_add_ps(_mm256_set1_ps(float(TX + x)), lane_offsets);
+      const __m256 pz_v = _mm256_mul_ps(_mm256_loadu_ps(H + x), spot_h_scale);
+
+      __m256 dr = zero, dg = zero, db = zero;
+      __m256 sr = zero, sg = zero, sb = zero;
+      const std::ptrdiff_t off = RowOff + x;
+
+      for (const auto &light : Surface.lights) {
+         __m256 stlx, stly, stlz, hx_v, hy_v, hz_v;
+         __m256 falloff = one;
+
+         if (light.kind IS LS::DISTANT) {
+            stlx = _mm256_set1_ps(float(light.direction.x));
+            stly = _mm256_set1_ps(float(light.direction.y));
+            stlz = _mm256_set1_ps(float(light.direction.z));
+            hx_v = _mm256_set1_ps(float(light.half.x));
+            hy_v = _mm256_set1_ps(float(light.half.y));
+            hz_v = _mm256_set1_ps(float(light.half.z));
+         }
+         else {
+            if ((light.range > 0) and (not light.reaches)) continue;
+            const __m256 dx = _mm256_sub_ps(_mm256_set1_ps(float(light.position.x)), px_v);
+            const __m256 dy = _mm256_sub_ps(_mm256_set1_ps(float(light.position.y)), py_v);
+            const __m256 dz = _mm256_sub_ps(_mm256_set1_ps(float(light.position.z)), pz_v);
+            const __m256 d2 = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(dx, dx), _mm256_mul_ps(dy, dy)),
+               _mm256_mul_ps(dz, dz));
+            const __m256 dist = _mm256_sqrt_ps(d2);
+
+            if (light.range > 0) {
+               const __m256 range_v = _mm256_set1_ps(float(light.range));
+               const __m256 in_range = _mm256_cmp_ps(dist, range_v, _CMP_LT_OQ);
+               if (not _mm256_movemask_ps(in_range)) continue;
+
+               const __m256 near_v = _mm256_set1_ps(float(light.nearest));
+               const __m256 inv_span = _mm256_set1_ps(float(1.0 / (light.range - light.nearest)));
+               const __m256 t = _mm256_max_ps(zero, _mm256_min_ps(one,
+                  _mm256_mul_ps(_mm256_sub_ps(dist, near_v), inv_span)));
+               const __m256 om_t = _mm256_sub_ps(one, t);
+               const __m256 win = _mm256_mul_ps(_mm256_mul_ps(om_t, om_t),
+                  _mm256_add_ps(one, _mm256_mul_ps(two, t)));
+               const __m256 atten = _mm256_mul_ps(win,
+                  _mm256_div_ps(_mm256_set1_ps(float(light.nearest_term)), _mm256_max_ps(d2, coinc2)));
+               falloff = _mm256_and_ps(in_range, atten);
+            }
+
+            // Only ranged lights substitute +Z at coincidence.  An unlimited light keeps a zero direction.
+            const __m256 far_enough = light.range > 0 ? _mm256_cmp_ps(d2, coinc2, _CMP_GE_OQ) :
+               _mm256_cmp_ps(d2, zero, _CMP_GT_OQ);
+            const __m256 inv_d = _mm256_div_ps(one, _mm256_blendv_ps(one, dist, far_enough));
+            stlx = _mm256_and_ps(far_enough, _mm256_mul_ps(dx, inv_d));
+            stly = _mm256_and_ps(far_enough, _mm256_mul_ps(dy, inv_d));
+            stlz = _mm256_blendv_ps(light.range > 0 ? one : zero, _mm256_mul_ps(dz, inv_d), far_enough);
+
+            // Match point3::half_vector() for lights directly behind the surface.
+            const __m256 hzr = _mm256_add_ps(stlz, one);
+            const __m256 h2 = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(stlx, stlx), _mm256_mul_ps(stly, stly)),
+               _mm256_mul_ps(hzr, hzr));
+            const __m256 h_ok = _mm256_cmp_ps(h2, _mm256_set1_ps(1.e-12f), _CMP_GE_OQ);
+            const __m256 hlen = _mm256_sqrt_ps(_mm256_blendv_ps(one, h2, h_ok));
+            const __m256 inv_h = _mm256_and_ps(h_ok, _mm256_div_ps(one, hlen));
+            hx_v = _mm256_mul_ps(stlx, inv_h);
+            hy_v = _mm256_mul_ps(stly, inv_h);
+            hz_v = _mm256_mul_ps(hzr, inv_h);
+         }
+
+         __m256 occ = light.shadow ? _mm256_mul_ps(cav_v, _mm256_loadu_ps(light.shadow + off)) : cav_v;
+         occ = _mm256_mul_ps(occ, falloff);
+
+         const __m256 lr = _mm256_set1_ps(light.colour.Red);
+         const __m256 lg = _mm256_set1_ps(light.colour.Green);
+         const __m256 lb = _mm256_set1_ps(light.colour.Blue);
+
+         if (HasDiffuseDirect) {
+            const __m256 nl = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(nx_v, stlx), _mm256_mul_ps(ny_v, stly)),
+               _mm256_mul_ps(nz_v, stlz));
+            __m256 diff_occ = occ;
+            if (light.wrap_shadows) {
+               const __m256 wb = _mm256_set1_ps(float(light.wrap_blend));
+               const __m256 need_wrap = _mm256_cmp_ps(nl, wb, _CMP_LT_OQ);
+               if (_mm256_movemask_ps(need_wrap)) {
+                  __m256 lifted = light.raised ? _mm256_mul_ps(cav_v, _mm256_loadu_ps(light.raised + off)) : cav_v;
+                  lifted = _mm256_mul_ps(lifted, falloff);
+                  const __m256 inv_wb = _mm256_set1_ps(float(1.0 / light.wrap_blend));
+                  const __m256 turned = _mm256_max_ps(zero, _mm256_min_ps(one,
+                     _mm256_sub_ps(one, _mm256_mul_ps(nl, inv_wb))));
+                  const __m256 wrapped_occ = _mm256_add_ps(occ, _mm256_mul_ps(turned, _mm256_sub_ps(lifted, occ)));
+                  diff_occ = _mm256_blendv_ps(occ, wrapped_occ, need_wrap);
+               }
+            }
+            const __m256 lambert = _mm256_max_ps(zero, _mm256_mul_ps(_mm256_add_ps(nl, wrap_v), wrap_scale_v));
+            const __m256 diff = _mm256_mul_ps(_mm256_mul_ps(kd_v, lambert), diff_occ);
+            dr = _mm256_add_ps(dr, _mm256_mul_ps(diff, lr));
+            dg = _mm256_add_ps(dg, _mm256_mul_ps(diff, lg));
+            db = _mm256_add_ps(db, _mm256_mul_ps(diff, lb));
+         }
+
+         if (any_spec) {
+            const __m256 occ_pos = _mm256_cmp_ps(occ, zero, _CMP_GT_OQ);
+            if (_mm256_movemask_ps(occ_pos)) {
+               const __m256 nh = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(mx_v, hx_v), _mm256_mul_ps(my_v, hy_v)),
+                  _mm256_mul_ps(mz_v, hz_v));
+               const __m256 pow_val = avx2_pow_unit_ps(nh, exp_v);
+               const __m256 spec = _mm256_and_ps(occ_pos, _mm256_mul_ps(_mm256_mul_ps(ks_v, pow_val), occ));
+               sr = _mm256_add_ps(sr, _mm256_mul_ps(spec, lr));
+               sg = _mm256_add_ps(sg, _mm256_mul_ps(spec, lg));
+               sb = _mm256_add_ps(sb, _mm256_mul_ps(spec, lb));
+            }
+         }
+      }
+
+      // Load 8 albedo samples.
+      alignas(32) float ar_a[8], ag_a[8], ab_a[8], aa_a[8];
+      for (int k = 0; k < 8; ++k) {
+         const auto sample = read_albedo(Surface, AlbedoRow, x + k);
+         ar_a[k] = sample.r;
+         ag_a[k] = sample.g;
+         ab_a[k] = sample.b;
+         aa_a[k] = sample.a;
+      }
+      const __m256 ar = _mm256_load_ps(ar_a);
+      const __m256 ag = _mm256_load_ps(ag_a);
+      const __m256 ab = _mm256_load_ps(ab_a);
+      const __m256 aa = _mm256_load_ps(aa_a);
+
+      // Schlick Fresnel and standard energy split (write_standard + write_lit).
+      const __m256 strength = _mm256_max_ps(zero, _mm256_min_ps(one, refl_v));
+      const __m256 q = _mm256_sub_ps(one, _mm256_max_ps(zero, _mm256_min_ps(one, mz_v)));
+      const __m256 q2 = _mm256_mul_ps(q, q);
+      const __m256 grazing = _mm256_mul_ps(_mm256_mul_ps(q2, q2), q);
+      const __m256 glass = _mm256_mul_ps(strength, _mm256_add_ps(dielectric, _mm256_mul_ps(inv_dielectric, grazing)));
+
+      const __m256 fr = avx2_fresnel_ch(ar, strength, dielectric, metal_v, grazing);
+      const __m256 fg = avx2_fresnel_ch(ag, strength, dielectric, metal_v, grazing);
+      const __m256 fb = avx2_fresnel_ch(ab, strength, dielectric, metal_v, grazing);
+
+      const __m256 amb_term = _mm256_mul_ps(one_minus_metal, ind_v);
+      const __m256 diff_r = _mm256_mul_ps(_mm256_add_ps(dr, _mm256_mul_ps(amb_r, amb_term)), _mm256_sub_ps(one, fr));
+      const __m256 diff_g = _mm256_mul_ps(_mm256_add_ps(dg, _mm256_mul_ps(amb_g, amb_term)), _mm256_sub_ps(one, fg));
+      const __m256 diff_b = _mm256_mul_ps(_mm256_add_ps(db, _mm256_mul_ps(amb_b, amb_term)), _mm256_sub_ps(one, fb));
+
+      const __m256 opaque_mask = _mm256_cmp_ps(aa, one, _CMP_EQ_OQ);
+      __m256 out_r, out_g, out_b, out_a;
+
+      if (_mm256_movemask_ps(opaque_mask) IS 0xff) {
+         out_r = _mm256_add_ps(_mm256_mul_ps(ar, diff_r), _mm256_mul_ps(fr, sr));
+         out_g = _mm256_add_ps(_mm256_mul_ps(ag, diff_g), _mm256_mul_ps(fg, sg));
+         out_b = _mm256_add_ps(_mm256_mul_ps(ab, diff_b), _mm256_mul_ps(fb, sb));
+         out_a = one;
+      }
+      else {
+         const __m256 uncovered = _mm256_mul_ps(_mm256_mul_ps(glass, one_minus_metal), _mm256_sub_ps(one, aa));
+         const __m256 spec_r = _mm256_add_ps(_mm256_mul_ps(fr, _mm256_mul_ps(sr, aa)), _mm256_mul_ps(sr, uncovered));
+         const __m256 spec_g = _mm256_add_ps(_mm256_mul_ps(fg, _mm256_mul_ps(sg, aa)), _mm256_mul_ps(sg, uncovered));
+         const __m256 spec_b = _mm256_add_ps(_mm256_mul_ps(fb, _mm256_mul_ps(sb, aa)), _mm256_mul_ps(sb, uncovered));
+         const __m256 max_spec = _mm256_min_ps(one, _mm256_max_ps(spec_r, _mm256_max_ps(spec_g, spec_b)));
+         out_a = _mm256_max_ps(aa, max_spec);
+         const __m256 a_pos = _mm256_cmp_ps(out_a, zero, _CMP_GT_OQ);
+         const __m256 demul = _mm256_and_ps(a_pos, _mm256_div_ps(one, _mm256_blendv_ps(one, out_a, a_pos)));
+         out_r = _mm256_mul_ps(_mm256_add_ps(_mm256_mul_ps(_mm256_mul_ps(ar, aa), diff_r), spec_r), demul);
+         out_g = _mm256_mul_ps(_mm256_add_ps(_mm256_mul_ps(_mm256_mul_ps(ag, aa), diff_g), spec_g), demul);
+         out_b = _mm256_mul_ps(_mm256_add_ps(_mm256_mul_ps(_mm256_mul_ps(ab, aa), diff_b), spec_b), demul);
+         out_a = _mm256_and_ps(a_pos, out_a);
+      }
+
+      const __m256i qr = _mm256_cvttps_epi32(_mm256_add_ps(_mm256_mul_ps(_mm256_max_ps(zero, _mm256_min_ps(one, out_r)),
+         scale_out), half_f));
+      const __m256i qg = _mm256_cvttps_epi32(_mm256_add_ps(_mm256_mul_ps(_mm256_max_ps(zero, _mm256_min_ps(one, out_g)),
+         scale_out), half_f));
+      const __m256i qb = _mm256_cvttps_epi32(_mm256_add_ps(_mm256_mul_ps(_mm256_max_ps(zero, _mm256_min_ps(one, out_b)),
+         scale_out), half_f));
+      const __m256i qa = _mm256_cvttps_epi32(_mm256_add_ps(_mm256_mul_ps(out_a, scale_alpha), half_f));
+
+      alignas(32) int32_t ir[8], ig[8], ib[8], ia[8];
+      _mm256_store_si256((__m256i *)ir, qr);
+      _mm256_store_si256((__m256i *)ig, qg);
+      _mm256_store_si256((__m256i *)ib, qb);
+      _mm256_store_si256((__m256i *)ia, qa);
+
+      if (linear) {
+         for (int k = 0; k < 8; ++k) {
+            uint8_t *p = Dptr + (k * 4);
+            p[R] = glLinearRGB.invert16(uint16_t(ir[k]));
+            p[G] = glLinearRGB.invert16(uint16_t(ig[k]));
+            p[B] = glLinearRGB.invert16(uint16_t(ib[k]));
+            p[A] = uint8_t(ia[k]);
+         }
+      }
+      else {
+         for (int k = 0; k < 8; ++k) {
+            uint8_t *p = Dptr + (k * 4);
+            p[R] = uint8_t(ir[k]);
+            p[G] = uint8_t(ig[k]);
+            p[B] = uint8_t(ib[k]);
+            p[A] = uint8_t(ia[k]);
+         }
+      }
+   }
+
+   return simd_len;
+}
+
+#endif
+
 template <bool Tiled, bool Standard, class DELTA, class COLOUR, class FALLOFF>
 void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Surface, int Width, float *Buffer,
    DELTA Delta, COLOUR Tint, FALLOFF Falloff)
@@ -1780,9 +2316,17 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
       (not (*bindings)[LIGHTING_PARAM_REFLECTION_BLUR]);
    const bool all_distant = Standard and (not Surface.lights.empty()) and
       std::ranges::all_of(Surface.lights, [](const lit_light &L) { return L.kind IS LS::DISTANT; });
+   const bool all_distant_or_point = Standard and (not Surface.lights.empty()) and
+      std::ranges::all_of(Surface.lights, [](const lit_light &L) {
+         return (L.kind IS LS::DISTANT) or (L.kind IS LS::POINT);
+      });
    const bool fast_standard = Standard and all_distant and (not LitSphere) and (not fixed_mat.Anisotropic) and
       ((not bindings) or only_spec_binding);
    const bool fast_single = fast_standard and (Surface.lights.size() IS 1);
+#ifdef KOTUKU_AVX2
+   const bool avx2_standard = Standard and all_distant_or_point and (not HDRData) and (bpp IS 4) and (not LitSphere) and
+      (not MatcapEnv) and (not fixed_mat.Anisotropic) and ((not bindings) or only_spec_binding) and lighting_use_avx2();
+#endif
    const bool has_diffuse_direct = Constant > 0.0;
    const bool has_env_diffuse = MatcapEnv and MatcapEnv->HasDiffuse and (not LitSphere);
    constexpr double INV_8PI = 1.0 / (8.0 * std::numbers::pi);
@@ -1888,6 +2432,50 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
       };
 
       if constexpr (Standard) {
+#ifdef KOTUKU_AVX2
+         if (avx2_standard) {
+            constexpr int STRIP = 256;
+            alignas(32) float metallic_buf[STRIP], refl_buf[STRIP];
+            double spec_buf[STRIP];
+            const bool has_metallic = Surface.metallic != nullptr;
+            const bool has_refl = Surface.reflectivity != nullptr;
+            const auto spec_param = only_spec_binding ? (*bindings)[LIGHTING_PARAM_SPECULAR_CONSTANT] : nullptr;
+            const int scene_y = Surface.scene_y + y;
+            const std::ptrdiff_t row_off = std::ptrdiff_t(y) * Width;
+
+            for (int x0 = 0; x0 < Width; x0 += STRIP) {
+               const int len = std::min(STRIP, Width - x0);
+               if (has_metallic) {
+                  sample_scalar_map_row(*Surface.metallic, Surface.scene_x + x0, scene_y, len, metallic_buf, true);
+               }
+               if (has_refl) {
+                  sample_scalar_map_row(*Surface.reflectivity, Surface.scene_x + x0, scene_y, len, refl_buf, true);
+               }
+               if (spec_param) sample_param_map_row(*spec_param, Surface.scene_x + x0, scene_y, len, spec_buf);
+
+               const int done = shade_standard_strip_avx2(*this, Surface, fixed_mat, nx, ny, nz, mean_x, mean_y,
+                  mean_z, h, cavity, indirect, exponent_row, factor, has_metallic ? metallic_buf : nullptr,
+                  has_refl ? refl_buf : nullptr, spec_param ? spec_buf : nullptr, albedo, x0, len, tx, ty, y,
+                  row_off, reference, rough, toksvig, has_diffuse_direct, dptr, R, G, B, A);
+               dptr += done * bpp;
+
+               for (int i = done; i < len; ++i, dptr += bpp) {
+                  const int x = x0 + i;
+                  const point3 normal(nx[x], ny[x], nz[x]);
+                  const auto sample = read_albedo(Surface, albedo, x);
+                  const point3 mean = toksvig ? point3(mean_x[x], mean_y[x], mean_z[x]) : normal;
+                  auto mat = fixed_mat;
+                  if (has_metallic) mat.Metalness = double(metallic_buf[i]);
+                  if (has_refl) mat.Reflectivity = double(refl_buf[i]);
+                  if (mapped_blur) mat.ReflectionBlur = gain_row[x];
+                  if (spec_param) mat.SpecularConstant = spec_buf[i];
+                  enhanced_lights<Standard>(Surface, normal, mean, pixel_exponent(x), pixel_gain(x), sample, tx + x,
+                     ty + y, row_off + x, h[x], cavity[x], indirect[x], dptr, R, G, B, A, mat);
+               }
+            }
+            continue;
+         }
+#endif
          if (fast_standard) {
             constexpr int STRIP = 256;
             float metallic_buf[STRIP], refl_buf[STRIP];
@@ -2433,8 +3021,9 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    const int scene_x = origin.left + (not Target ? 0 : Target->Clip.Left);
    const int scene_y = origin.top + (not Target ? 0 : Target->Clip.Top);
 
-   int num_threads = std::min(int(std::thread::hardware_concurrency()), Height);
-   if (num_threads < 1) num_threads = 1;
+   const int workers = tlFilterWorker ? 1 : filter_row_workers(Width, Height, PROCEDURAL_PIXEL_COST);
+   auto pool = (workers > 1) ? filter_thread_pool() : nullptr;
+   const int num_threads = pool ? std::min(workers, int(pool->get_thread_count())) : 1;
    const int chunk_size = std::max(4, Height / num_threads);
    const bool boost = boost_detail(detail_sigma);
    const double curve_sigma = cavity_sigma(UnitSize);
@@ -2501,13 +3090,21 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    }
 
    const auto bitmap = Source.Bitmap;
-   BS::thread_pool pool(num_threads);
 
-   auto for_rows = [&](int Total, auto Function) {
-      for (int start=0; start < Total; start += chunk_size) {
-         pool.detach_task([&Function, start, end = std::min(start + chunk_size, Total)]() { Function(start, end); });
-      }
-      pool.wait();
+   // Submit each sweep as one FIFO batch.  Local-shadow tasks can wait on any peer, so their count must fit
+   // the pool.  A draw inside a filter worker plans a single task and runs it on the caller.
+
+   auto launch = [&](int Count, const auto &Function) {
+      filter_rows_limited(Width, 0, Count, [&](int First, int Last) {
+         for (int i = First; i < Last; ++i) Function(i);
+      }, num_threads);
+   };
+
+   auto for_rows = [&](int Total, const auto &Function) {
+      launch((Total + chunk_size - 1) / chunk_size, [&](int Chunk) {
+         const int start = Chunk * chunk_size;
+         Function(start, std::min(start + chunk_size, Total));
+      });
    };
 
    // Only derived normal exports extend the height producer at its own edges.  A rotated or skewed producer
@@ -2624,7 +3221,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       float *shadow;
       if (auto error = get_filter_scratch(this, size_t(Width) * Height, shadow); error != ERR::Okay) return error;
       auto error = cast_shadows(this, surface_heights, stride, Width, Height, shadow, light.direction, elevation,
-         SpotHeight * (1.0 / 255.0), pool);
+         SpotHeight * (1.0 / 255.0), num_threads, launch);
       if (error != ERR::Okay) return error;
       light.shadow = shadow;
       light.wrap_blend = sin(std::min(Penumbra * DEG2RAD, elevation * 0.5));
@@ -2639,7 +3236,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
             if (auto error = get_filter_scratch(this, size_t(Width) * Height, raised); error != ERR::Okay) return error;
 
             auto error = cast_shadows(this, surface_heights, stride, Width, Height, raised, light.direction, lifted,
-               SpotHeight * (1.0 / 255.0), pool);
+               SpotHeight * (1.0 / 255.0), num_threads, launch);
             if (error != ERR::Okay) return error;
             light.raised = raised;
          }
@@ -2662,18 +3259,13 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       }
       const double to_levels = 255.0 / SpotHeight;
 
-      auto launch = [&pool](int Count, auto &&Function) {
-         for (int t=0; t < Count; ++t) pool.detach_task([&Function, t]() { Function(t); });
-         pool.wait();
-      };
-
       // Sweeps one map for Source, which is in client units on the vertical axis
 
       auto sweep = [&](local_shadows::light Source, float *&Map) -> ERR {
          for (auto &z : Source.z) z = float(z * to_levels);
          if (auto error = get_filter_scratch(this, size_t(Width) * Height, Map); error != ERR::Okay) return error;
          const local_shadows::field field { surface_heights, stride, Width, Height, Map };
-         if (not local_shadows::sweep_parallel(field, Source, int(pool.get_thread_count()), launch)) {
+         if (not local_shadows::sweep_parallel(field, Source, num_threads, launch)) {
             return ERR::AllocMemory;
          }
          return ERR::Okay;

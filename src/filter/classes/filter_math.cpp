@@ -1148,7 +1148,8 @@ filter_operation describe_mathfx(const extFilterEffect *Effect)
       .PrimaryOptional = true,
       .SecondaryOptional = true,
       .LocalCoordinates = (math->DomainPolicy != MDP::ERROR),
-      .WritesFullTarget = true
+      .WritesFullTarget = true,
+      .StrictErrors = math->DomainPolicy IS MDP::ERROR
    };
 }
 
