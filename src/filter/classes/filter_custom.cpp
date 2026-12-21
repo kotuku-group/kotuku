@@ -464,7 +464,10 @@ Return `ERR::Okay` from a C++ callback to commit the result or return an error t
 runs synchronously on the rendering thread with the object context captured at registration.  A Tiri callback
 signals failure by returning or raising an error.
 
-Changes to the filter's structure made by the callback, such as freeing an effect, cancel the current draw.
+The callback must treat the scene graph and its input resources as immutable.  Defer changes to vectors, filters and
+scene lighting until rendering completes.  The callback can still update its own instance parameters through #SetKey().
+
+If the callback changes the filter's structure, such as by freeing an effect, the current draw is cancelled.
 The new structure is used on the next draw.  Calling Draw() on the effect or its scene from within the callback
 fails with `ERR::Recursion`.
 

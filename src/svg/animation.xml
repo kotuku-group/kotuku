@@ -935,7 +935,7 @@
     <element name="feLighting" class="LightingFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
       <include group="filter-primitive"/>
       <include group="filter-in"/>
-      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance,Type,MatcapPath"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance,Type,MatcapPath,LightSource"/>
       <attr name="kernelUnitLength" codec="number-opt-pair" ns="any">
         <bind slot="0" field="UnitX"/>
         <bind slot="1" field="UnitY" fallback-slot="0"/>
@@ -955,7 +955,7 @@
       <include group="filter-in"/>
       <auto-fields ns="any" unit-context="primitive-diag"
         exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance,Type,MatcapPath,MaterialModel,Roughness,
-                 MetallicChannel,MetallicMap,ReflectivityChannel,ReflectivityMap"/>
+                 MetallicChannel,MetallicMap,ReflectivityChannel,ReflectivityMap,LightSource"/>
       <attr name="kernelUnitLength" codec="number-opt-pair" ns="any">
         <bind slot="0" field="UnitX"/>
         <bind slot="1" field="UnitY" fallback-slot="0"/>

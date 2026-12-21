@@ -83,7 +83,7 @@ extern OBJECTPTR clVectorPolygon, clVectorText, clVectorClip;
 extern OBJECTPTR clGradient, clGradientLinear, clGradientRadial, clGradientConic, clGradientDiamond, clGradientContour;
 extern OBJECTPTR clGradientGouraud, clGradientMesh, clGradientDiffusion, clGradientDistal;
 extern OBJECTPTR clVectorImage, clVectorPattern, clVector;
-extern OBJECTPTR clVectorSpiral, clVectorShape, clVectorTransition;
+extern OBJECTPTR clVectorSpiral, clVectorShape, clVectorTransition, clVectorLighting;
 extern OBJECTPTR glVectorModule;
 
 struct GRADIENT_TABLE : agg::pod_auto_array<agg::rgba8, 256> {
@@ -1459,6 +1459,7 @@ extern bool read_transform_unit(std::string_view &, double &);
 extern ERR init_colour(void);
 extern ERR init_gradient(void);
 extern ERR init_image(void);
+extern ERR init_lighting(void);
 extern ERR init_pattern(void);
 extern ERR init_transition(void);
 extern ERR init_vectorscene(void);
@@ -2090,6 +2091,61 @@ inline double fast_inv_sqrt(double x) {
     y *= 1.5 - (x * 0.5 * y * y);    // Second iteration for better accuracy
     return y;
 }
+
+//********************************************************************************************************************
+// Scene-wide lighting, implemented in scene/lighting.cpp.  The Filter module reads the configuration directly for the
+// LightingFX effects that opt into it.
+
+#include "../link/lighting_record.h"
+
+class extVectorLighting : public objVectorLighting {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::VECTORLIGHTING;
+   static constexpr CSTRING CLASS_NAME = "VectorLighting";
+   using create = kt::Create<extVectorLighting>;
+
+   extVectorScene *Scene = nullptr;   // The owning scene, permanently bound on initialisation
+   std::vector<light_record> Lights;  // Configured lights in order; empty if there are none
+   FRGB   Colour = { 1, 1, 1, 1 };       // Default colour of lights that do not set LOF::COLOUR
+   FRGB   LinearColour = { 1, 1, 1, 1 }; // Colour in linear RGB
+   FRGB   Ambient = { 0, 0, 0, 0 };      // Ambient light, scaled by its alpha
+   double Intensity = 1.0;               // Intensity of the first light, given to the next light to be configured
+   VUNIT  Units = VUNIT::USERSPACE;      // Coordinate space of point and spot lights
+   bool   Configured = false;            // True once a light method has been called, including ClearLights()
+   bool   AmbientConfigured = false;     // True if Ambient overrides the ambient light of effects
+
+   // Environment.  At most one source is active: a client bitmap (MatcapPinned), a bitmap owned by MatcapSource, or
+   // the HDR pixels of an SVG document in MatcapHDR.
+
+   objBitmap *Matcap = nullptr;          // Matcap image, from MatcapSource or the client
+   OBJECTPTR MatcapSource = nullptr;     // Owns Matcap if it was loaded from MatcapPath
+   std::unique_ptr<float[]> MatcapHDR;   // Straight linear RGBA of an HDR environment
+   int    MatcapWidth = 0, MatcapHeight = 0; // Dimensions of MatcapHDR
+   std::string MatcapPath;
+   std::string MatcapRef;                // Document-relative reference to MatcapPath, supplied by the SVG parser
+   bool   MatcapPinned = false;          // True if Matcap is a client bitmap that holds our strong pin
+   std::atomic_bool MatcapExposed = false; // Reading the loaded bitmap gives the client access to change it
+   MTC    MatcapMode = MTC::REFLECT;
+   MTP    MatcapProjection = MTP::SPHERE;
+   double MatcapAxisX = 0, MatcapAxisY = 1, MatcapAxisZ = 0;
+   double MatcapBrightness = 1.0, MatcapSaturation = 1.0, MatcapRotation = 0;
+
+   std::atomic_uint64_t EditRevision { 1 }; // Incremented by every change to the lighting
+   uint64_t EnvDataRevision = 1;            // Incremented only when the pixels of the environment change
+
+   // Data prepared from the environment by the Filter module, such as a prefiltered pyramid.  It is shared by every
+   // effect in the scene and released by EnvCacheFree() when the environment changes.
+
+   std::mutex EnvCacheMutex; // Serialises cache creation and use across concurrent filter draws
+   void *EnvCache = nullptr;
+   void (*EnvCacheFree)(void *) = nullptr;
+
+   extVectorLighting(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : objVectorLighting(ClassPtr, ObjectID) { }
+   ~extVectorLighting();
+
+   void release_env_cache();
+   void release_matcap();
+};
 
 //********************************************************************************************************************
 

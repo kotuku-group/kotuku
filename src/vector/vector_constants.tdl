@@ -108,3 +108,42 @@
     "SQUARE: Similar to butt, the line is sharply squared off but will extend past the end point by `StrokeWidth / 2`.",
     "ROUND: The line cap is a half-circle and the line's end-point forms the center point.",
     "INHERIT: The cap type is inherited from the parent (defaults to butt if unspecified).")
+
+  enums("LS", { type="int", comment="Light source identifiers." },
+    "DISTANT: Distant light source.",
+    "SPOT: Spot light source.",
+    "POINT: Point light source.")
+
+  flags("LOF", { comment="Options for a light of LightingFX or VectorLighting; refer to LightOptions." },
+    "COLOUR: The light uses its own Colour in place of the default Colour of its owner.",
+    "NO_SHADOWS: The light casts no shadows.")
+
+  enums("MTC", { type="int", start=0, comment="Uses of a matcap or environment by LightingFX's COMBINED type; refer to LightingFX.MatcapMode." },
+    "REFLECT: Add the matcap to the specular light as a reflection of the environment.  This is the default.",
+    "LIGHT: Use the matcap as the diffuse light, in place of the diffuse light of the light sources.",
+    "ENVIRONMENT: Add diffuse irradiance and specular reflection from the environment alongside the light sources.")
+
+  enums("MTP", { type="int", start=0, comment="Projection of an image supplied as a matcap or environment." },
+    "SPHERE: An orthographic image of a lit sphere.  This is the default.",
+    "EQUIRECTANGULAR: A 360 by 180 degree longitude-latitude panorama.")
+
+  structdef('LightOptions', { comment='Options for one light of LightingFX or VectorLighting, applied by SetLightOptions().' }, [[
+    struct(FRGB) Colour  # Colour of the light if Flags includes COLOUR, in the colour space of the owner's Colour.  Alpha is ignored.
+    double Intensity     # Multiplies the colour of the light.  Zero or greater; 1 leaves the light unchanged.
+    double Range         # Distance at which a point or spot light reaches zero, in the units of its z coordinate, or 0 for an unlimited light.
+    int(LOF) Flags       # Optional settings.
+  ]])
+
+  structdef('LightGeometry', { comment='Type, position and direction of one light of LightingFX or VectorLighting, read by GetLight() and applied by SetLight().' }, [[
+    int(LS) Type      # The kind of light.  SetLight() requires the light's current type.
+    double Azimuth    # Distant lights: direction angle on the XY plane (clockwise), in degrees from the X axis.
+    double Elevation  # Distant lights: direction angle from the XY plane towards the Z axis, in degrees.
+    double X          # Point and spot lights: X location of the light source.
+    double Y          # Point and spot lights: Y location of the light source.
+    double Z          # Point and spot lights: Z location of the light source.
+    double PX         # Spot lights: X location of the light source's target.
+    double PY         # Spot lights: Y location of the light source's target.
+    double PZ         # Spot lights: Z location of the light source's target.
+    double Exponent   # Spot lights: exponent controlling the focus of the light.
+    double ConeAngle  # Spot lights: limiting cone angle in degrees, or 0 for no cone.
+  ]])

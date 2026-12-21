@@ -37,7 +37,8 @@
       <description>
 <p>The Draw action will render the scene to the target <fl>Bitmap</fl> immediately.  If <fl>Bitmap</fl> is NULL, an error will be returned.</p>
 <p>The <fl>RenderTime</fl> field will be updated if the <code>RENDER_TIME</code> flag is defined.</p>
-<p>With <code>MANUAL_RENDER</code>, Draw locks and clears the entire target bitmap before rasterising, and does not dispatch resize or pointer callbacks.  The client must keep the scene graph unchanged until Draw completes.  For direct window rendering, use the surface's independently owned buffer as <fl>Bitmap</fl> and enable <code>Surface</code> <code>MANUAL_RENDER</code> to preserve it across automatic redraws.  Call Flush and expose the completed buffer from the main thread.</p>
+<p>Clients and drawing callbacks must treat the scene graph and its input resources as immutable during rendering. Apply changes to vectors, filter definitions and scene lighting, including matcap replacements, after rendering completes.</p>
+<p>With <code>MANUAL_RENDER</code>, Draw locks and clears the entire target bitmap before rasterising, and does not dispatch resize or pointer callbacks.  For direct window rendering, use the surface's independently owned buffer as <fl>Bitmap</fl> and enable <code>Surface</code> <code>MANUAL_RENDER</code> to preserve it across automatic redraws.  Call Flush and expose the completed buffer from the main thread.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
@@ -209,11 +210,11 @@
 
     <field>
       <name>Compliance</name>
-      <comment>Selects the standard that the scene complies with, where it differs from the default behaviour.</comment>
+      <comment>Selects the presentation standard that the scene complies with.</comment>
       <access read="R" write="W">Read/Write</access>
       <type lookup="VSC">VSC</type>
       <description>
-<p>Compliance declares the standard that the content of the scene was written for.  The default is <code>NONE</code>, which permits Kōtuku's extensions where they differ from the standards.  The <class name="SVG">SVG</class> class sets <code>SVG2</code> on the scenes that it creates.</p>
+<p>Compliance declares the presentation rules that are used for the scene.  The default is <code>NONE</code>, which permits Kōtuku's extensions where they differ from the standards.  The <class name="SVG">SVG</class> class sets <code>SVG2</code> on the scenes that it creates.  Compliance affects presentation only, and is not intended to restrict parsing behaviour or gate changes to field values.</p>
 <p>Features that extend a standard by default consult this setting, so that the standard behaviour can be restored for the scene.  Currently affected:</p>
 <list type="bullet">
 <li><class name="LightingFX">LightingFX</class> resolves finer surface detail in <code>NONE</code> scenes.  It uses float heights, removes 8-bit terracing, uses
@@ -273,6 +274,16 @@ distant lights.  <code>SVG1</code> and <code>SVG2</code> use the exact algorithm
       <description>
 <p>Set HostScene to another VectorScene object if it is intended that this scene is a child of the other.  This allows some traits such as vector definitions to be automatically inherited from the host scene.</p>
 <p>This feature is useful in circumstances where a hidden group of vectors need to be managed separately, while retaining access to established definitions and vectors in the main.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Lighting</name>
+      <comment>Refers to the scene-wide lighting, if a VectorLighting object has been attached.</comment>
+      <access read="R">Read</access>
+      <type class="VectorLighting">*VectorLighting</type>
+      <description>
+<p>The Lighting field refers to the <class name="VectorLighting">VectorLighting</class> object that defines the lighting of the scene, or is <code>NULL</code> if the scene has no lighting.  It is set when a VectorLighting object is created as a child of the scene, and cleared when that object is freed.  Lit effects that opt into scene lighting follow the configuration of this object, and use their own lights if the field is <code>NULL</code>.</p>
       </description>
     </field>
 

@@ -449,6 +449,31 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
     </field>
 
     <field>
+      <name>LightSource</name>
+      <comment>Selects the effect's own lighting or the lighting of the scene.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="LLS">LLS</type>
+      <description>
+<p>By default (<code>LOCAL</code>) the effect is lit by its own light sources, <fl>Ambient</fl> light and matcap.  In <code>SCENE</code> mode it follows the <class name="VectorLighting">VectorLighting</class> of the client's <class name="VectorScene">VectorScene</class>, which is found through <class name="VectorScene" field="Lighting">VectorScene.Lighting</class>.  A draw that has no client, such as <class name="VectorFilter" method="RenderTo">VectorFilter.RenderTo()</class>, uses the lighting of the filter's scene.  Scenes that hold collection assets defer to the scene of their clients, and a scene without lighting defers to the scene that owns it.</p>
+<p>The VectorLighting replaces only the parts of the configuration that it defines:</p>
+<list type="bullet">
+<li>Its light sources, with its <class name="VectorLighting" field="Colour">VectorLighting.Colour</class> and the options of each light, replace the effect's lights
+once any light method of the VectorLighting has been called.  A VectorLighting whose lights were removed with
+<class name="VectorLighting" method="ClearLights">VectorLighting.ClearLights()</class> leaves the effect without direct light.  The <code>DIFFUSE</code> and <code>SPECULAR</code> types use the first
+light only.</li>
+<li>Its <class name="VectorLighting" field="Ambient">VectorLighting.Ambient</class> replaces the effect's <fl>Ambient</fl> once it has been set.</li>
+<li>Its environment, set with <class name="VectorLighting" field="Matcap">VectorLighting.Matcap</class> or <class name="VectorLighting" field="MatcapPath">VectorLighting.MatcapPath</class>, is used by the <code>COMBINED</code> type
+together with its matcap settings, unless the effect has a matcap of its own from <fl>Matcap</fl>, <fl>MatcapPath</fl> or
+<fl>MatcapEffect</fl>.</li>
+</list>
+<p>The response of the surface, such as <fl>Type</fl>, <fl>Constant</fl>, <fl>Roughness</fl> and <fl>Metalness</fl>, is always that of the effect.</p>
+<p>Point and spot lights of a VectorLighting in <code>USERSPACE</code> units are positioned in scene coordinates, so every client of the scene is lit from the same point regardless of the client's own transform.  In <code>BOUNDING_BOX</code> units they are relative to the bounds of each client's path.</p>
+<p>If the scene has no VectorLighting, the effect's own configuration applies, so an effect in <code>SCENE</code> mode should define fallback lights.  The scene lighting is resolved on each draw, and changes to the VectorLighting are reflected on the next draw of the scene.</p>
+<types lookup="LLS"/>
+      </description>
+    </field>
+
+    <field>
       <name>Matcap</name>
       <comment>A matcap image for the <code>COMBINED</code> type, supplied as a bitmap.</comment>
       <access read="G" write="S">Get/Set</access>
@@ -910,13 +935,18 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <const name="SPECULAR_AA">Widen specular highlights where the surface varies within a pixel, preventing sparkle at high exponents.</const>
     </constants>
 
+    <constants lookup="LLS" comment="Sources of the light configuration of a LightingFX effect.">
+      <const name="LOCAL">Use the lights, ambient light and matcap of the effect (default).</const>
+      <const name="SCENE">Use the VectorLighting of the client's VectorScene, falling back to the effect's own settings if the scene has none.</const>
+    </constants>
+
     <constants lookup="LMM" comment="Material model for combined lighting.">
       <const name="LEGACY">Control direct highlights and matcap reflections independently (default).</const>
       <const name="STANDARD">Share reflectivity, roughness and metalness between direct and environment lighting.</const>
     </constants>
 
-    <constants lookup="LOF" comment="Options for a light of the LightingFX class; refer to LightOptions.">
-      <const name="COLOUR">The light uses its own Colour in place of the colour of the effect.</const>
+    <constants lookup="LOF" comment="Options for a light of LightingFX or VectorLighting; refer to LightOptions.">
+      <const name="COLOUR">The light uses its own Colour in place of the default Colour of its owner.</const>
       <const name="NO_SHADOWS">The light casts no shadows.</const>
     </constants>
 
@@ -941,13 +971,13 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
     </constants>
 
-    <constants lookup="MTC" comment="Uses of the matcap of LightingFX's COMBINED type; refer to LightingFX.MatcapMode.">
+    <constants lookup="MTC" comment="Uses of a matcap or environment by LightingFX's COMBINED type; refer to LightingFX.MatcapMode.">
       <const name="ENVIRONMENT">Add diffuse irradiance and specular reflection from the environment alongside the light sources.</const>
       <const name="LIGHT">Use the matcap as the diffuse light, in place of the diffuse light of the light sources.</const>
       <const name="REFLECT">Add the matcap to the specular light as a reflection of the environment.  This is the default.</const>
     </constants>
 
-    <constants lookup="MTP" comment="Projection of the image supplied to LightingFX as a matcap.">
+    <constants lookup="MTP" comment="Projection of an image supplied as a matcap or environment.">
       <const name="EQUIRECTANGULAR">A 360 by 180 degree longitude-latitude panorama.</const>
       <const name="SPHERE">An orthographic image of a lit sphere.  This is the default.</const>
     </constants>
@@ -960,7 +990,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
 
   </types>
   <structs>
-    <struct name="LightGeometry" comment="Type, position and direction of one light of LightingFX, read by GetLight() and applied by SetLight().">
+    <struct name="LightGeometry" comment="Type, position and direction of one light of LightingFX or VectorLighting, read by GetLight() and applied by SetLight().">
       <field name="Type" type="LS" lookup="LS">The kind of light.  SetLight() requires the light's current type.</field>
       <field name="Azimuth" type="DOUBLE">Distant lights: direction angle on the XY plane (clockwise), in degrees from the X axis.</field>
       <field name="Elevation" type="DOUBLE">Distant lights: direction angle from the XY plane towards the Z axis, in degrees.</field>
@@ -974,8 +1004,8 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <field name="ConeAngle" type="DOUBLE">Spot lights: limiting cone angle in degrees, or 0 for no cone.</field>
     </struct>
 
-    <struct name="LightOptions" comment="Options for one light of LightingFX, applied by SetLightOptions().">
-      <field name="Colour" type="struct FRGB">Colour of the light if Flags includes COLOUR, in the colour space of LightingFX.Colour.  Alpha is ignored.</field>
+    <struct name="LightOptions" comment="Options for one light of LightingFX or VectorLighting, applied by SetLightOptions().">
+      <field name="Colour" type="struct FRGB">Colour of the light if Flags includes COLOUR, in the colour space of the owner's Colour.  Alpha is ignored.</field>
       <field name="Intensity" type="DOUBLE">Multiplies the colour of the light.  Zero or greater; 1 leaves the light unchanged.</field>
       <field name="Range" type="DOUBLE">Distance at which a point or spot light reaches zero, in the units of its z coordinate, or 0 for an unlimited light.</field>
       <field name="Flags" type="LOF" lookup="LOF">Optional settings.</field>

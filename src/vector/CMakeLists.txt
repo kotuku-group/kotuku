@@ -79,6 +79,7 @@ set (vector_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/font_style.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/font_def.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/scene/lighting.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/painters/painters.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/transformers/transformers.cpp")
 
@@ -139,6 +140,7 @@ flute_test(vector_spread_reflect "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_spread_
 flute_test(vector_pattern_scale "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pattern_scale.tiri" LABELS suite_graphics)
 flute_test(vector_viewport_pattern "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_viewport_pattern.tiri" LABELS suite_graphics)
 flute_test(vector_callback_lifetimes "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_callback_lifetimes.tiri" LABELS suite_graphics)
+flute_test(vector_lighting "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_vector_lighting.tiri" LABELS suite_graphics)
 flute_test(vector_viewport_input_free "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_viewport_input_free.tiri" LABELS suite_graphics)
 if (UNIT_TESTS)
    target_compile_definitions (${MOD} PRIVATE UNIT_TESTS)

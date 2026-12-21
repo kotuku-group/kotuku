@@ -380,6 +380,14 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
    const auto &effects = Filter->Effects;
    if (effects.size() > MAX_FILTER_EFFECTS) return log.warning(ERR::ArrayFull);
 
+   // Lighting effects that follow the scene's lighting resolve it before anything reads their settings.
+
+   for (auto effect : effects) {
+      if ((effect->classID() IS CLASSID::LIGHTINGFX) and effect->initialised() and (not effect->collecting())) {
+         resolve_lightingfx_scene(effect);
+      }
+   }
+
    // A map draw is a read of the surface.  It does not capture a replacement frame for FeedbackFX.
 
    Plan.MapMode = Filter->OutputMode;

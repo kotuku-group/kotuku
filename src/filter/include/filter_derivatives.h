@@ -357,6 +357,7 @@ struct filter_scalar_source {
    std::optional<filter_tap_resolver> Resolver;
    FEM Edge = FEM::TRANSPARENT;
    int Left = 0, Top = 0;
+   bool AllFinite = false; // Only extracted RGBA8 channels are guaranteed to have no missing samples.
 
    ERR prepare(extFilterEffect *Effect, const filter_surface_view &Source, const filter_step *Producer,
       MCH Channel, FEM EdgeMode)
@@ -516,6 +517,7 @@ struct filter_scalar_source {
       }
 
       Pixels = { (const uint8_t *)data, int(width * sizeof(float)), 1, 0, 0, width, height };
+      AllFinite = true;
       return ERR::Okay;
    }
 
@@ -546,10 +548,10 @@ struct filter_scalar_source {
       const double tx = X - double(x), ty = Y - double(y);
       auto row = [&](int64_t Row) {
          const auto left = tap(x, Row, Fallback);
-         return tx ? std::lerp(left, tap(x + 1, Row, Fallback), tx) : left;
+         return tx ? std::fma(tx, tap(x + 1, Row, Fallback) - left, left) : left;
       };
       const auto top = row(y);
-      return ty ? std::lerp(top, row(y + 1), ty) : top;
+      return ty ? std::fma(ty, row(y + 1) - top, top) : top;
    }
 };
 
@@ -566,10 +568,26 @@ struct filter_derivative {
 // in user units, with NaN selecting the default spacing.  sample() returns the gradient in client user coordinates.
 
 struct filter_derivatives {
+   struct axis_step {
+      int Pos = 1, Neg = -1, Margin = 1;
+      double FracPos = 0, FracNeg = 0;
+
+      void prepare(double Step) {
+         Pos = int(std::floor(Step));
+         Neg = int(std::floor(-Step));
+         FracPos = Step - Pos;
+         FracNeg = -Step - Neg;
+         Margin = std::max(std::abs(Pos), std::abs(Neg));
+      }
+   };
+
    agg::trans_affine Transform;
    double StepXX = 1, StepXY = 0, StepYX = 0, StepYY = 1;
    double SpacingX = 1, SpacingY = 1;
+   double InvSpacingX = 1, InvSpacingY = 1;
+   axis_step Horizontal, Vertical;
    bool IntegerGrid = true;
+   bool AxisAligned = false, IntegerStep = false;
 
    ERR prepare(const agg::trans_affine &Matrix, double UnitX, double UnitY)
    {
@@ -581,6 +599,9 @@ struct filter_derivatives {
           ((not default_y) and ((not std::isfinite(UnitY)) or (UnitY <= 0)))) return ERR::OutOfRange;
 
       Transform = Matrix;
+      Horizontal = {};
+      Vertical = {};
+      AxisAligned = IntegerStep = false;
       IntegerGrid = default_x and default_y;
       if (IntegerGrid) return ERR::Okay;
 
@@ -597,6 +618,24 @@ struct filter_derivatives {
       // Reflected or exchanged unit axes use the same device stencil because the kernels are symmetric.
       IntegerGrid = (((std::abs(StepXX) IS 1) and (StepXY IS 0) and (StepYX IS 0) and (std::abs(StepYY) IS 1)) or
                      ((std::abs(StepXY) IS 1) and (StepXX IS 0) and (StepYY IS 0) and (std::abs(StepYX) IS 1)));
+      if (IntegerGrid) return ERR::Okay;
+
+      InvSpacingX = 1.0 / SpacingX;
+      InvSpacingY = 1.0 / SpacingY;
+
+      // Larger steps are addressable by the general sampler but cannot fit inside a row or column.
+      constexpr double limit = std::numeric_limits<int>::max() - 1;
+      AxisAligned = (StepXY IS 0) and (StepYX IS 0) and (std::abs(StepXX) <= limit) and (std::abs(StepYY) <= limit);
+      if (AxisAligned) {
+         Horizontal.prepare(StepXX);
+         Vertical.prepare(StepYY);
+         IntegerStep = (Horizontal.FracPos IS 0) and (Vertical.FracPos IS 0);
+         if (not IntegerStep) {
+            // Both rows and columns can read the next sample, even when only one axis is fractional.
+            Horizontal.Margin++;
+            Vertical.Margin++;
+         }
+      }
       return ERR::Okay;
    }
 
@@ -606,6 +645,39 @@ struct filter_derivatives {
       const double xx = std::abs(StepXX), xy = std::abs(StepXY), yx = std::abs(StepYX), yy = std::abs(StepYY);
       if (Kernel IS FDM::CENTRAL) return { std::ceil(std::max(xx, yx)) + 1.0, std::ceil(std::max(xy, yy)) + 1.0 };
       return { std::ceil(xx + yx) + 1.0, std::ceil(xy + yy) + 1.0 };
+   }
+
+   static std::array<double, 2> gradient(FDM Kernel, auto Tap)
+   {
+      const double dx = Tap(1, 0) - Tap(-1, 0);
+      const double dy = Tap(0, 1) - Tap(0, -1);
+      if (Kernel IS FDM::CENTRAL) return { dx * 0.5, dy * 0.5 };
+
+      const double tl = Tap(-1, -1), tr = Tap(1, -1), bl = Tap(-1, 1), br = Tap(1, 1);
+      const double outer = (Kernel IS FDM::SOBEL) ? 1.0 / 8.0 : 3.0 / 32.0;
+      const double middle = (Kernel IS FDM::SOBEL) ? 2.0 / 8.0 : 10.0 / 32.0;
+      return { middle * dx + outer * ((tr - tl) + (br - bl)), middle * dy + outer * ((bl - tl) + (br - tr)) };
+   }
+
+   // Interpolate only along the displaced axes.  Replace missing values before applying any weights.
+
+   std::array<double, 2> fractional(const float *Centre, int Stride, FDM Kernel, auto Read, auto Mix) const
+   {
+      auto row = [&](int DY) {
+         return (const float *)((const uint8_t *)Centre + std::ptrdiff_t(DY) * Stride);
+      };
+      return gradient(Kernel, [&](int DX, int DY) {
+         auto horizontal = [&](const float *Row) {
+            if (not DX) return Read(*Row);
+            const int offset = (DX > 0) ? Horizontal.Pos : Horizontal.Neg;
+            const double tx = (DX > 0) ? Horizontal.FracPos : Horizontal.FracNeg;
+            return Mix(Read(Row[offset]), Read(Row[offset + 1]), tx);
+         };
+         if (not DY) return horizontal(Centre);
+         const int offset = (DY > 0) ? Vertical.Pos : Vertical.Neg;
+         const double ty = (DY > 0) ? Vertical.FracPos : Vertical.FracNeg;
+         return Mix(horizontal(row(offset)), horizontal(row(offset + 1)), ty);
+      });
    }
 
    // ResolveCentre applies edge addressing to the centre as well as to the neighbours.  Sample neighbours
@@ -622,41 +694,77 @@ struct filter_derivatives {
       const double height = centre ? *centre + 0.0 : 0.0;
       const double fallback = zero_boundary ? 0.0 : height;
 
-      auto gradient = [&](auto Tap) -> std::array<double, 2> {
-         const double dx = Tap(1, 0) - Tap(-1, 0);
-         const double dy = Tap(0, 1) - Tap(0, -1);
-         if (Kernel IS FDM::CENTRAL) return { dx * 0.5, dy * 0.5 };
-
-         const double tl = Tap(-1, -1), tr = Tap(1, -1), bl = Tap(-1, 1), br = Tap(1, 1);
-         const double outer = (Kernel IS FDM::SOBEL) ? 1.0 / 8.0 : 3.0 / 32.0;
-         const double middle = (Kernel IS FDM::SOBEL) ? 2.0 / 8.0 : 10.0 / 32.0;
-         return { middle * dx + outer * ((tr - tl) + (br - bl)), middle * dy + outer * ((bl - tl) + (br - tr)) };
+      auto result = [&](const std::array<double, 2> &Slope) -> filter_derivative {
+         const auto [dx, dy] = Slope;
+         if (IntegerGrid) {
+            // The transpose of the user-to-device transform converts the device gradient to user space.
+            return { height, Transform.sx * dx + Transform.shy * dy, Transform.shx * dx + Transform.sy * dy, true };
+         }
+         // A subnormal spacing can have an infinite reciprocal even for a flat surface.
+         return { height, std::isfinite(InvSpacingX) ? dx * InvSpacingX : dx / SpacingX,
+            std::isfinite(InvSpacingY) ? dy * InvSpacingY : dy / SpacingY, true };
       };
 
-      if (IntegerGrid) {
-         // The transpose of the user-to-device transform converts the device gradient to user space.
-         auto device = [&](const std::array<double, 2> &Slope) -> filter_derivative {
-            const auto [dx, dy] = Slope;
-            return { height, Transform.sx * dx + Transform.shy * dy, Transform.shx * dx + Transform.sy * dy, true };
+      const auto &pixels = Source.Pixels;
+      if ((IntegerGrid or AxisAligned) and centre and (not Source.Resolver) and (pixels.Components IS 1) and
+          (x - Horizontal.Margin >= pixels.Left) and (x + Horizontal.Margin < pixels.Right) and
+          (y - Vertical.Margin >= pixels.Top) and (y + Vertical.Margin < pixels.Bottom)) {
+         auto row = [&](int DY) {
+            return (const float *)((const uint8_t *)centre + std::ptrdiff_t(DY) * pixels.Stride);
          };
+         auto interior = [&](auto Read) {
+            if (IntegerGrid or IntegerStep) {
+               return gradient(Kernel, [&](int DX, int DY) {
+                  return Read(row(DY * Vertical.Pos)[DX * Horizontal.Pos]);
+               });
+            }
 
-         // Read the three adjacent rows directly inside a scalar grid.  Missing or invalid neighbours retain
-         // the same boundary treatment as addressed taps.
-         const auto &pixels = Source.Pixels;
-         if (centre and (not Source.Resolver) and (pixels.Components IS 1) and (x > pixels.Left) and
-             (x + 1 < pixels.Right) and (y > pixels.Top) and (y + 1 < pixels.Bottom)) {
-            return device(gradient([&](int DX, int DY) {
-               const auto row = (const float *)((const uint8_t *)centre + std::ptrdiff_t(DY) * pixels.Stride);
-               return std::isfinite(row[DX]) ? double(row[DX]) : fallback;
-            }));
-         }
-         return device(gradient([&](int DX, int DY) { return Source.tap(x + DX, y + DY, fallback); }));
+            return fractional(centre, pixels.Stride, Kernel, Read, [](double A, double B, double T) {
+               return std::fma(T, B - A, A);
+            });
+         };
+         if (Source.AllFinite) return result(interior([](float Value) { return double(Value); }));
+         return result(interior([&](float Value) { return std::isfinite(Value) ? double(Value) : fallback; }));
       }
 
-      const auto [dx, dy] = gradient([&](int DX, int DY) {
+      if (IntegerGrid) {
+         return result(gradient(Kernel, [&](int DX, int DY) { return Source.tap(x + DX, y + DY, fallback); }));
+      }
+      return result(gradient(Kernel, [&](int DX, int DY) {
          return Source.bilinear(double(x) + DX * StepXX + DY * StepYX, double(y) + DX * StepXY + DY * StepYY,
             fallback);
-      });
-      return { height, dx / SpacingX, dy / SpacingY, true };
+      }));
+   }
+
+   // Batch finite fractional stencils so the compiler can vectorise the independent interpolations.  Keep
+   // double precision through the gradient as even small slope errors can move a refracted ray by a pixel.
+
+   void sample_row(const filter_scalar_source &Source, int X, int Y, int Count, FDM Kernel, auto Emit) const
+   {
+      const auto &pixels = Source.Pixels;
+      const int64_t x = int64_t(X) - Source.Left, y = int64_t(Y) - Source.Top;
+      int i = 0;
+      if (AxisAligned and (not IntegerStep) and Source.AllFinite and (not Source.Resolver) and
+          (pixels.Components IS 1) and (y - Vertical.Margin >= pixels.Top) and (y + Vertical.Margin < pixels.Bottom) and
+          std::isfinite(InvSpacingX) and std::isfinite(InvSpacingY)) {
+         const int64_t first = int64_t(pixels.Left) + Horizontal.Margin - x;
+         const int64_t end = std::min<int64_t>(Count, int64_t(pixels.Right) - Horizontal.Margin - x);
+         for (; (i < first) and (i < Count); i++) Emit(i, sample(Source, X + i, Y, Kernel));
+
+         constexpr int batch = 32;
+         for (; i <= end - batch; i += batch) {
+            const auto centre = (const float *)(pixels.Data + y * pixels.Stride) + (x + i);
+            double dx[batch], dy[batch];
+            for (int j = 0; j < batch; j++) {
+               const auto slope = fractional(centre + j, pixels.Stride, Kernel,
+                  [](float Value) { return double(Value); },
+                  [](double A, double B, double T) { return A + T * (B - A); });
+               dx[j] = slope[0] * InvSpacingX;
+               dy[j] = slope[1] * InvSpacingY;
+            }
+            for (int j = 0; j < batch; j++) Emit(i + j, filter_derivative { centre[j], dx[j], dy[j], true });
+         }
+      }
+      for (; i < Count; i++) Emit(i, sample(Source, X + i, Y, Kernel));
    }
 };

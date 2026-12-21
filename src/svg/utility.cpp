@@ -2298,7 +2298,7 @@ static std::vector<std::string> find_effect_filters(extSVG *Self, const objXML::
          case SVF_title: case SVF_desc: case strhash("metadata"): case SVF_style:
          case SVF_kotuku_params: case SVF_kotuku_let: case SVF_kotuku_prolog: case SVF_kotuku_data:
          case SVF_animate: case SVF_animateColor: case SVF_animateColour: case SVF_animateMotion:
-         case SVF_animateTransform: case SVF_set:
+         case SVF_animateTransform: case SVF_set: case SVF_kotuku_lighting:
             break;
 
          default: return {};

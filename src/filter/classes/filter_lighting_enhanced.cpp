@@ -600,12 +600,220 @@ static void colour_table(std::array<float, 256> &Table, bool LinearSource, bool 
 }
 
 //********************************************************************************************************************
+// Environment data prepared from the matcap of a VectorLighting.  It is held by the VectorLighting so that every
+// effect in the scene shares one prefiltered pyramid, and freed by the Vector module through free_scene_env() when
+// the pixels of the environment change.  Rotation is applied to each draw's copy of the pyramid's header, so changing
+// MatcapRotation or MatcapAxis does not rebuild it.
+
+struct scene_env_cache {
+   struct slot {
+      std::shared_ptr<lighting_env::env_pyramid> Env;
+      lighting_env::env_options Options;
+   };
+
+   std::array<slot, 2> Slots; // Indexed by the linearity of the working colour space
+};
+
+static void free_scene_env(void *Cache)
+{
+   delete (scene_env_cache *)Cache;
+}
+
+// Copies the header of Source to Target, which refers to the texels of Source without owning them.
+
+static void share_env(lighting_env::env_pyramid &Target, const lighting_env::env_pyramid &Source)
+{
+   Target.OwnedTexels.reset();
+   Target.Texels = Source.Texels;
+   Target.Source = Source.Source;
+   Target.Levels = Source.Levels;
+   Target.FloatCount = Source.FloatCount;
+   Target.LevelCount = Source.LevelCount;
+   Target.HasDiffuse = Source.HasDiffuse;
+   Target.DiffusePeak = Source.DiffusePeak;
+   Target.Diffuse = Source.Diffuse;
+   Target.DrawDiffuse = Source.DrawDiffuse;
+   Target.Equirectangular = Source.Equirectangular;
+   Target.Rotated = Source.Rotated;
+   Target.Rotation = Source.Rotation;
+}
+
+//********************************************************************************************************************
+// Builds the environment of the scene's VectorLighting in the filter's working colour space.  An environment that
+// was loaded from a file, including the floating point pixels of an HDR SVG, is retained by the VectorLighting and
+// shared with the other effects of the scene.  A client bitmap, or a loaded bitmap that the client has read, is
+// built afresh on every draw as its pixels can change.
+
+ERR extLightingFX::prepare_scene_matcap(lighting_env::env_pyramid &DrawEnv, bool Blur, size_t &WorkBytes)
+{
+   const auto lighting = SceneLighting;
+   if (not lighting) return ERR::Okay;
+
+   const lighting_env::env_options options {
+      .Equirectangular = matcap_projection() IS MTP::EQUIRECTANGULAR,
+      .NeedsPyramid = Blur or (matcap_mode() IS MTC::ENVIRONMENT),
+      .NeedsDiffuse = matcap_mode() IS MTC::ENVIRONMENT,
+      .Brightness = matcap_brightness(),
+      .Saturation = matcap_saturation()
+   };
+
+   const auto finish = [&](const lighting_env::env_pyramid &Env) {
+      if (&Env != &DrawEnv) share_env(DrawEnv, Env);
+      const auto &axis = matcap_axis();
+      lighting_env::set_rotation(DrawEnv, matcap_rotation(), axis.x, axis.y, axis.z);
+      MatcapEnv = &DrawEnv;
+   };
+
+   // Select the pixels.  HDR pixels are straight linear RGBA.
+
+   const uint8_t *data;
+   int stride, width, height;
+   bool linear = true, has_alpha = true, premul = false;
+   const bool hdr = lighting->MatcapHDR != nullptr;
+   const ColourFormat *fmt = nullptr;
+
+   if (hdr) {
+      if ((lighting->MatcapWidth < 1) or (lighting->MatcapHeight < 1)) return ERR::Okay;
+      data   = (const uint8_t *)lighting->MatcapHDR.get();
+      width  = lighting->MatcapWidth;
+      height = lighting->MatcapHeight;
+      stride = width * 4 * int(sizeof(float));
+   }
+   else {
+      const auto bmp = lighting->Matcap;
+      if ((not bmp) or (bmp->BytesPerPixel != 4) or (bmp->Width < 1) or (bmp->Height < 1) or (not bmp->Data)) {
+         return ERR::Okay;
+      }
+      data      = bmp->Data;
+      stride    = bmp->LineWidth;
+      width     = bmp->Width;
+      height    = bmp->Height;
+      linear    = bmp->ColourSpace IS CS::LINEAR_RGB;
+      has_alpha = (bmp->Flags & BMF::ALPHA_CHANNEL) != BMF::NIL;
+      premul    = (bmp->Flags & BMF::PREMUL) != BMF::NIL;
+      fmt       = bmp->ColourFormat;
+   }
+
+   const bool cache = hdr or (lighting->MatcapSource and (not lighting->MatcapExposed.load(std::memory_order_relaxed)));
+
+   scene_env_cache *shared = nullptr;
+   std::unique_lock<std::mutex> cache_lock;
+   if (cache) {
+      cache_lock = std::unique_lock(lighting->EnvCacheMutex);
+      if (not lighting->EnvCache) {
+         lighting->EnvCache = new (std::nothrow) scene_env_cache;
+         if (not lighting->EnvCache) return ERR::AllocMemory;
+         lighting->EnvCacheFree = free_scene_env;
+      }
+      shared = (scene_env_cache *)lighting->EnvCache;
+      auto &slot = shared->Slots[Linear ? 1 : 0];
+      if (slot.Env and slot.Env->Texels and slot.Options.satisfies(options)) {
+         SceneEnvHold = slot.Env;
+         finish(*slot.Env);
+         return ERR::Okay;
+      }
+   }
+
+   std::array<float, 256> lut;
+   colour_table(lut, linear, Linear);
+   const uint8_t R = hdr ? 0 : fmt->RedPos>>3, G = hdr ? 1 : fmt->GreenPos>>3;
+   const uint8_t B = hdr ? 2 : fmt->BluePos>>3, A = hdr ? 3 : fmt->AlphaPos>>3;
+   const size_t limit = (MAX_FILTER_SURFACE_BYTES - Filter->Render->LiveBytes) / sizeof(float);
+
+   const auto upload = [&](std::span<float> Rows, int Start, int End) {
+      float *out = Rows.data();
+      for (int y=Start; y < End; ++y) {
+         const uint8_t *pixel = data + (std::ptrdiff_t(y) * stride);
+         if (hdr) {
+            // Unclipped linear light is encoded with the extended sRGB curve if the filter does not work in linear RGB.
+            auto rgba = (const float *)pixel;
+            for (int x=0; x < width; ++x, rgba += 4, out += 4) {
+               const float alpha = std::clamp(rgba[3], 0.0f, 1.0f);
+               for (int c=0; c < 3; ++c) {
+                  float value = std::isfinite(rgba[c]) ? std::max(0.0f, rgba[c]) : 0.0f;
+                  if (not Linear) value = float(filter_linear_to_srgb_unclamped(value));
+                  out[c] = value * alpha;
+               }
+               out[3] = 0;
+            }
+            continue;
+         }
+         for (int x=0; x < width; x++, pixel += 4, out += 4) {
+            const int alpha = has_alpha ? pixel[A] : 255;
+            out[3] = 0;
+            if (not alpha) {
+               out[0] = out[1] = out[2] = 0;
+               continue;
+            }
+
+            int r = pixel[R], g = pixel[G], b = pixel[B];
+            if ((premul) and (alpha < 255)) {
+               r = filter_unpremultiply(r, alpha);
+               g = filter_unpremultiply(g, alpha);
+               b = filter_unpremultiply(b, alpha);
+            }
+            const float level = float(alpha) * (1.0f / 255.0f);
+            out[0] = lut[r] * level;
+            out[1] = lut[g] * level;
+            out[2] = lut[b] * level;
+         }
+      }
+   };
+
+   auto built = cache ? std::make_shared<lighting_env::env_pyramid>() : nullptr;
+   auto &env = cache ? *built : DrawEnv;
+
+   filter_surface *work_surface = nullptr;
+   const auto release_work = kt::Defer([&] { release_filter_surface(Filter, work_surface); });
+   ERR allocation_error = ERR::AllocMemory;
+   const auto allocate = [&](lighting_env::env_pyramid &Next, size_t Count, float *&Work, size_t WorkSize) {
+      if (cache) {
+         if (not Next.allocate_texels(Count)) return false;
+      }
+      else if (auto error = get_filter_scratch(this, Count, Next.Texels); error != ERR::Okay) {
+         allocation_error = error;
+         return false;
+      }
+      if (WorkSize) {
+         if (auto error = acquire_filter_surface(Filter, WorkSize * sizeof(float), work_surface); error != ERR::Okay) {
+            allocation_error = error;
+            return false;
+         }
+         Work = (float *)work_surface->Data.get();
+      }
+      return true;
+   };
+   const auto for_rows = [](int Width, int Height, const auto &Work) { filter_rows(Width, 0, Height, Work); };
+   if (not lighting_env::build_env_pyramid(env, width, height, options, limit, allocate, upload, for_rows)) {
+      kt::Log(__FUNCTION__).warning("Cannot prepare %dx%d scene environment with %zu bytes available for filter "
+         "storage.", width, height, limit * sizeof(float));
+      return allocation_error;
+   }
+
+   if (cache) {
+      auto &slot = shared->Slots[Linear ? 1 : 0];
+      slot.Env = built;
+      slot.Options = options;
+      SceneEnvHold = std::move(built);
+      finish(*SceneEnvHold);
+   }
+   else {
+      if (work_surface) WorkBytes = work_surface->Bytes;
+      finish(DrawEnv);
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Builds the environment in the filter's working colour space.  A file-backed image can be retained until its
-// source or prefilter settings change.  Client bitmaps and effect results are read afresh on every draw.
+// source or prefilter settings change.  Client bitmaps and effect results are read afresh on every draw.  The
+// environment of the scene's VectorLighting is prepared by prepare_scene_matcap().
 
 ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, lighting_env::rgba8_view &View,
    bool Blur, size_t &WorkBytes, size_t Reserved)
 {
+   if (SceneEnvActive) return prepare_scene_matcap(DrawEnv, Blur, WorkBytes);
+
    const lighting_env::env_options options {
       .Equirectangular = MatcapProjection IS MTP::EQUIRECTANGULAR,
       .NeedsPyramid = Blur or (MatcapMode IS MTC::ENVIRONMENT),
@@ -1927,8 +2135,9 @@ double extLightingFX::reach(filter_surface_format PrimaryFormat) const
 
    double shadow_reach = 0, range_reach = 0;
    const bool shadows = (Features & LFX::SHADOWS) != LFX::NIL;
+   const auto &active = lights();
    for (size_t i=0; i < light_count(); i++) {
-      const auto &light = Lights[i];
+      const auto &light = active[i];
       if (light.Kind IS LS::DISTANT) {
          if ((not shadows) or (not light.Shadows)) continue;
          const double elevation = light.Elevation * DEG2RAD;
@@ -2122,8 +2331,9 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    // The combined type takes the light at full intensity and clamps only byte output.  A light without a colour of its
    // own uses the effect's colour.
 
+   const auto &records = lights();
    for (size_t i=0; i < Prepared.size(); i++) {
-      const auto &record = Lights[i];
+      const auto &record = records[i];
       auto &light = Prepared[i];
       light.colour = record.HasColour ? (Linear ? record.LinearColour : record.Colour) : LightColour;
 
@@ -2132,7 +2342,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
          const auto channel = [&](double Value) {
             return float(std::clamp(Value * record.Intensity, -channel_limit, channel_limit));
          };
-         if ((standard or (MatcapMode IS MTC::ENVIRONMENT)) and (not Configured)) light.colour = { 0, 0, 0, 1 };
+         if ((standard or (matcap_mode() IS MTC::ENVIRONMENT)) and (not configured())) light.colour = { 0, 0, 0, 1 };
          else light.colour = { channel(light.colour.Red), channel(light.colour.Green), channel(light.colour.Blue), 1 };
          light.strength = Constant;
       }
@@ -2193,9 +2403,10 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
 
    AmbientLight = { 0, 0, 0, 0 };
    if (has_ambient()) {
-      FRGB ambient = { std::max(0.0f, Ambient.Red), std::max(0.0f, Ambient.Green), std::max(0.0f, Ambient.Blue), 1 };
+      const auto &source = this->ambient();
+      FRGB ambient = { std::max(0.0f, source.Red), std::max(0.0f, source.Green), std::max(0.0f, source.Blue), 1 };
       if (Linear) glLinearRGB.convert(ambient);
-      const float level = std::min(Ambient.Alpha, 1.0f);
+      const float level = std::min(source.Alpha, 1.0f);
       AmbientLight = { ambient.Red * level, ambient.Green * level, ambient.Blue * level, 1 };
    }
 
@@ -2216,6 +2427,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    const auto reset_env = kt::Defer([&]() {
       render.LiveBytes -= environment_bytes;
       MatcapEnv = nullptr;
+      SceneEnvHold.reset();
    });
    const auto &origin = render.VectorClip;
    const int scene_x = origin.left + (not Target ? 0 : Target->Clip.Left);
@@ -2252,7 +2464,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    lighting_pass pass{ *this, Source, Albedo, Prepared, surface, Pending, wide, legacy, boost, detail_sigma,
       curve_sigma, radius, pad, num_threads, chunk_size };
    if (combined and has_matcap()) {
-      const bool blur = (MatcapMode != MTC::LIGHT) and ((ReflectionBlur > 0) or
+      const bool blur = (matcap_mode() != MTC::LIGHT) and ((ReflectionBlur > 0) or
          (standard and (RoughnessInput or (Roughness > 0))) or
          active_filter_param(this, LIGHTING_PARAM_REFLECTION_BLUR));
 
@@ -2261,7 +2473,8 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
 
       if (error != ERR::Okay) return error;
 
-      if (MatcapEnv IS &MatcapCache) { // Scratch-owned texels are already accounted for by get_filter_scratch().
+      // Scratch-owned texels are already accounted for by get_filter_scratch().
+      if ((MatcapEnv IS &MatcapCache) or SceneEnvHold) {
          // A retained pyramid can supply a sharp draw using only its base level.
          const auto &base = MatcapEnv->Levels[0];
          const size_t count = (blur or MatcapEnv->HasDiffuse) ?
@@ -2274,7 +2487,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
          render.PeakLiveBytes = std::max(render.PeakLiveBytes, render.LiveBytes);
       }
    }
-   LitSphere = MatcapEnv and (MatcapMode IS MTC::LIGHT);
+   LitSphere = MatcapEnv and (matcap_mode() IS MTC::LIGHT);
 
    if (not (has_ambient() or MatcapEnv)) surface.occlusion = nullptr;
    if (auto result = pass.dispatch(); result != ERR::Continue) return result;
@@ -2405,7 +2618,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    for (size_t i=0; i < Prepared.size(); i++) {
       auto &light = Prepared[i];
       const double elevation = light.elevation;
-      if ((light.kind != LS::DISTANT) or (not shadows) or (not Lights[i].Shadows) or (elevation <= 0) or
+      if ((light.kind != LS::DISTANT) or (not shadows) or (not records[i].Shadows) or (elevation <= 0) or
           (elevation >= 89.0 * DEG2RAD)) continue;
 
       float *shadow;
@@ -2468,7 +2681,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
 
       for (size_t i=0; i < Prepared.size(); i++) {
          auto &light = Prepared[i];
-         if ((light.kind IS LS::DISTANT) or (not Lights[i].Shadows)) continue;
+         if ((light.kind IS LS::DISTANT) or (not records[i].Shadows)) continue;
 
          bool shared = false;
          for (size_t j=0; j < i; j++) {

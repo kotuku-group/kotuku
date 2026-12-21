@@ -125,6 +125,7 @@ bool test_rgba_channels(kt::Log &Log)
    for (const auto &channel : channels) {
       CHECK(source.prepare(fixture.Effect, view, &producer, channel.Channel, FEM::TRANSPARENT) IS ERR::Okay,
          "Prepare RGBA channel %d", int(channel.Channel));
+      CHECK(source.AllFinite, "Extracted channels should contain only finite heights");
       CHECK((fixture.Render.LiveBytes IS 2 * sizeof(float)) and (source.Pixels.Stride IS 2 * sizeof(float)),
          "Only the producer rectangle should be extracted");
       const auto value = derivative.sample(source, 1, 1, KERNELS[0]);
@@ -348,6 +349,88 @@ bool test_transformed_spacing(kt::Log &Log)
 
 //********************************************************************************************************************
 
+bool check_axis_samples(kt::Log &Log, const filter_derivatives &Stencil, const filter_scalar_source &Source, int Width)
+{
+   auto matches = [](const filter_derivative &A, const filter_derivative &B) {
+      return (A.Valid IS B.Valid) and (A.Height IS B.Height) and near(A.DX, B.DX, 1e-12) and near(A.DY, B.DY, 1e-12);
+   };
+   auto reference = Stencil;
+   reference.AxisAligned = false; // Force addressed bilinear taps throughout the field.
+   for (auto kernel : KERNELS) {
+      for (int y : { 0, 1, 5, 7, 8, 10, 14, 15 }) {
+         std::vector<filter_derivative> row(Width);
+         int count = 0;
+         Stencil.sample_row(Source, 0, y, Width, kernel, [&](int X, const filter_derivative &Value) {
+            row[X] = Value;
+            count++;
+         });
+         CHECK(count IS Width, "Row sampling must cover the requested span");
+         for (int x = 0; x < Width; x++) {
+            for (auto boundary : { filter_derivative_boundary::FLAT, filter_derivative_boundary::ZERO }) {
+               const auto expected = reference.sample(Source, x, y, kernel, boundary);
+               const auto actual = Stencil.sample(Source, x, y, kernel, boundary);
+               CHECK(matches(actual, expected), "Kernel %d at (%d, %d), steps (%g, %g), boundary %d",
+                  int(kernel), x, y, Stencil.StepXX, Stencil.StepYY, int(boundary));
+               if (boundary IS filter_derivative_boundary::FLAT) {
+                  CHECK(matches(row[x], expected), "Row mismatch for kernel %d at (%d, %d)", int(kernel), x, y);
+               }
+            }
+         }
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+
+bool test_axis_aligned_sampling(kt::Log &Log)
+{
+   derivative_fixture fixture;
+   CHECK(fixture.Effect, "Filter creation failed");
+
+   // Use a cropped field with a padded stride, two full batches and a partial batch.
+   constexpr int width = 83, height = 16;
+   fixture.Render.FilterRegion = { 0, 0, width, height };
+   float data[height][width];
+   auto view = scalar_view(&data[0][0], width, height);
+   view.Valid = { 2, 1, width - 1, height - 1 };
+   filter_scalar_source source;
+   CHECK(source.prepare(fixture.Effect, view, nullptr, MCH::ALPHA, FEM::TRANSPARENT) IS ERR::Okay,
+      "Prepare cropped floating-point heights");
+   CHECK(not source.AllFinite, "Borrowed scalar data may have missing samples");
+
+   const double spacings[][2] = { { 2, 3 }, { 3, 2 }, { 1.37, 2.00336 }, { 2.00336, 1.37 }, { 2, 0.75 } };
+   filter_derivatives stencil;
+   for (bool finite : { true, false }) {
+      for (int y = 0; y < height; y++) {
+         for (int x = 0; x < width; x++) data[y][x] = float((x * x + 7 * x * y + y * y) % 256) / 255;
+      }
+      source.AllFinite = finite;
+      if (not finite) {
+         data[6][9] = INVALID_FILTER_SAMPLE;
+         data[8][22] = std::numeric_limits<float>::infinity();
+         data[9][25] = -std::numeric_limits<float>::infinity();
+      }
+
+      for (const auto &spacing : spacings) {
+         for (const auto &matrix : { agg::trans_affine(), agg::trans_affine(-1, 0, 0, 1, 0, 0),
+            agg::trans_affine(-1, 0, 0, -1, 0, 0) }) {
+            CHECK(stencil.prepare(matrix, spacing[0], spacing[1]) IS ERR::Okay, "Prepare axis-aligned steps");
+            const bool integral = (std::floor(spacing[0]) IS spacing[0]) and (std::floor(spacing[1]) IS spacing[1]);
+            CHECK(stencil.AxisAligned and (stencil.IntegerStep IS integral), "Unexpected stencil classification");
+            if (not check_axis_samples(Log, stencil, source, width)) return false;
+         }
+      }
+   }
+   CHECK((stencil.prepare({}, 0x1p36, 2) IS ERR::Okay) and (not stencil.AxisAligned),
+      "Steps too large for integer offsets should use addressed taps");
+   CHECK((stencil.prepare({}, DEFAULT_SPACING, DEFAULT_SPACING) IS ERR::Okay) and stencil.IntegerGrid and
+      (stencil.Horizontal.Pos IS 1) and (stencil.Vertical.Pos IS 1), "Reusing a stencil should restore unit offsets");
+   return true;
+}
+
+//********************************************************************************************************************
+
 bool test_rotated_edges(kt::Log &Log)
 {
    derivative_fixture fixture;
@@ -539,6 +622,7 @@ void filter_derivative_unit_tests(int &Passed, int &Total)
       { "extended_edges", test_extended_edges },
       { "reach", test_reach },
       { "transformed_spacing", test_transformed_spacing },
+      { "axis_aligned_sampling", test_axis_aligned_sampling },
       { "rotated_edges", test_rotated_edges },
       { "missing_taps", test_missing_taps },
       { "required_named_inputs", test_required_named_inputs }

@@ -1412,6 +1412,7 @@ ERR svgState::process_tag(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent, objVecto
       case SVF_mask:             proc_mask(Tag); break;
       case SVF_style:            proc_style(Tag); break;
       case SVF_pattern:          proc_pattern(Tag); break;
+      case SVF_kotuku_lighting:  proc_lighting(Tag); break;
 
       case SVF_title:
          Self->Title.clear();
@@ -1971,6 +1972,7 @@ ERR svgState::proc_defs(XTag &Tag, OBJECTPTR Parent) noexcept
          case SVF_clipPath:        state.proc_clippath(child); break;
          case SVF_mask:            state.proc_mask(child); break;
          case SVF_kotuku_pathTransition: case SVF_kotuku_transition: state.proc_pathtransition(child); break;
+         case SVF_kotuku_lighting: state.proc_lighting(child); break;
       }
    }
 

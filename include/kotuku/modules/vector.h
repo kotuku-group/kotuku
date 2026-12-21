@@ -25,6 +25,7 @@ class objGradientMesh;
 class objGradientDiffusion;
 class objGradientDistal;
 class objVectorScene;
+class objVectorLighting;
 class objVectorImage;
 class objVectorPattern;
 class objVectorClip;
@@ -185,6 +186,42 @@ enum class VLC : int {
    SQUARE = 2,
    ROUND = 3,
    INHERIT = 4,
+};
+
+// Light source identifiers.
+
+enum class LS : int {
+   NIL = 0,
+   DISTANT = 0,
+   SPOT = 1,
+   POINT = 2,
+};
+
+// Options for a light of LightingFX or VectorLighting; refer to LightOptions.
+
+enum class LOF : uint32_t {
+   NIL = 0,
+   COLOUR = 0x00000001,
+   NO_SHADOWS = 0x00000002,
+};
+
+DEFINE_ENUM_FLAG_OPERATORS(LOF)
+
+// Uses of a matcap or environment by LightingFX's COMBINED type; refer to LightingFX.MatcapMode.
+
+enum class MTC : int {
+   NIL = 0,
+   REFLECT = 0,
+   LIGHT = 1,
+   ENVIRONMENT = 2,
+};
+
+// Projection of an image supplied as a matcap or environment.
+
+enum class MTP : int {
+   NIL = 0,
+   SPHERE = 0,
+   EQUIRECTANGULAR = 1,
 };
 
 // Options for drawing arcs.
@@ -564,6 +601,27 @@ struct KeyValue;
 struct GradientStop {
    double Offset;    // An offset in the range of 0 - 1.0
    struct FRGB RGB;  // A floating point RGB value.
+};
+
+struct LightOptions {
+   struct FRGB Colour;    // Colour of the light if Flags includes COLOUR, in the colour space of the owner's Colour.  Alpha is ignored.
+   double Intensity;      // Multiplies the colour of the light.  Zero or greater; 1 leaves the light unchanged.
+   double Range;          // Distance at which a point or spot light reaches zero, in the units of its z coordinate, or 0 for an unlimited light.
+   LOF    Flags;          // Optional settings.
+};
+
+struct LightGeometry {
+   LS     Type;       // The kind of light.  SetLight() requires the light's current type.
+   double Azimuth;    // Distant lights: direction angle on the XY plane (clockwise), in degrees from the X axis.
+   double Elevation;  // Distant lights: direction angle from the XY plane towards the Z axis, in degrees.
+   double X;          // Point and spot lights: X location of the light source.
+   double Y;          // Point and spot lights: Y location of the light source.
+   double Z;          // Point and spot lights: Z location of the light source.
+   double PX;         // Spot lights: X location of the light source's target.
+   double PY;         // Spot lights: Y location of the light source's target.
+   double PZ;         // Spot lights: Z location of the light source's target.
+   double Exponent;   // Spot lights: exponent controlling the focus of the light.
+   double ConeAngle;  // Spot lights: limiting cone angle in degrees, or 0 for no cone.
 };
 
 struct Transition {
@@ -1608,7 +1666,8 @@ class objVectorScene : public Object {
    int      PageWidth;            // The width of the page that contains the vector.
    int      PageHeight;           // The height of the page that contains the vector.
    VSM      SampleMethod;         // The sampling method to use when interpolating images and patterns.
-   VSC      Compliance;           // Selects the standard that the scene complies with, where it differs from the default behaviour.
+   VSC      Compliance;           // Selects the presentation standard that the scene complies with.
+   objVectorLighting * Lighting;  // Refers to the scene-wide lighting, if a VectorLighting object has been attached.
 
    // Action stubs
 
@@ -1700,6 +1759,11 @@ class objVectorScene : public Object {
       return ERR::Okay;
    }
 
+   inline ERR getLighting(objVectorLighting * &Value) noexcept {
+      Value = this->Lighting;
+      return ERR::Okay;
+   }
+
    inline ERR getRootScene(OBJECTPTR &Value) noexcept {
       auto field = &this->Class->Dictionary[7];
       SetObjectContext(this, field, AC::NIL);
@@ -1733,7 +1797,7 @@ class objVectorScene : public Object {
    }
 
    inline ERR setBitmap(objBitmap * Value) noexcept {
-      auto field = &this->Class->Dictionary[20];
+      auto field = &this->Class->Dictionary[21];
       return field->WriteValue(this, field, 0x08000301, Value);
    }
 
@@ -1766,6 +1830,310 @@ class objVectorScene : public Object {
    inline ERR setCompliance(const VSC Value) noexcept {
       this->Compliance = Value;
       return ERR::Okay;
+   }
+
+};
+
+// VectorLighting class definition
+
+#define VER_VECTORLIGHTING (1.000000)
+
+// VectorLighting methods
+
+namespace vl {
+struct SetDistantLight { double Azimuth; double Elevation; static const AC id = AC(-1); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+struct SetPointLight { double X; double Y; double Z; static const AC id = AC(-2); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+struct SetSpotLight { double X; double Y; double Z; double PX; double PY; double PZ; double Exponent; double ConeAngle; static const AC id = AC(-3); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+struct AddDistantLight { double Azimuth; double Elevation; static const AC id = AC(-4); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+struct AddPointLight { double X; double Y; double Z; static const AC id = AC(-5); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+struct AddSpotLight { double X; double Y; double Z; double PX; double PY; double PZ; double Exponent; double ConeAngle; static const AC id = AC(-6); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+struct SetLight { int Index; struct LightGeometry *Light; static const AC id = AC(-7); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+struct GetLight { int Index; struct LightGeometry *Light; static const AC id = AC(-8); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+struct SetLightOptions { int Index; struct LightOptions *Options; static const AC id = AC(-9); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+struct GetLightOptions { int Index; struct LightOptions *Options; static const AC id = AC(-10); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+struct ClearLights { static const AC id = AC(-11); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+
+} // namespace
+
+class objVectorLighting : public Object {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::VECTORLIGHTING;
+   static constexpr CSTRING CLASS_NAME = "VectorLighting";
+
+   using create = kt::Create<objVectorLighting>;
+   objVectorLighting(objMetaClass *pClass, OBJECTID pUID) noexcept : Object(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR init() noexcept { return InitObject(this); }
+   inline ERR setDistantLight(double Azimuth, double Elevation) noexcept {
+      struct vl::SetDistantLight args = { Azimuth, Elevation };
+      return Action(AC(-1), this, &args);
+   }
+   inline ERR setPointLight(double X, double Y, double Z) noexcept {
+      struct vl::SetPointLight args = { X, Y, Z };
+      return Action(AC(-2), this, &args);
+   }
+   inline ERR setSpotLight(double X, double Y, double Z, double PX, double PY, double PZ, double Exponent, double ConeAngle) noexcept {
+      struct vl::SetSpotLight args = { X, Y, Z, PX, PY, PZ, Exponent, ConeAngle };
+      return Action(AC(-3), this, &args);
+   }
+   inline ERR addDistantLight(double Azimuth, double Elevation) noexcept {
+      struct vl::AddDistantLight args = { Azimuth, Elevation };
+      return Action(AC(-4), this, &args);
+   }
+   inline ERR addPointLight(double X, double Y, double Z) noexcept {
+      struct vl::AddPointLight args = { X, Y, Z };
+      return Action(AC(-5), this, &args);
+   }
+   inline ERR addSpotLight(double X, double Y, double Z, double PX, double PY, double PZ, double Exponent, double ConeAngle) noexcept {
+      struct vl::AddSpotLight args = { X, Y, Z, PX, PY, PZ, Exponent, ConeAngle };
+      return Action(AC(-6), this, &args);
+   }
+   inline ERR setLight(int Index, struct LightGeometry * Light) noexcept {
+      struct vl::SetLight args = { Index, Light };
+      return Action(AC(-7), this, &args);
+   }
+   inline ERR getLight(int Index, struct LightGeometry * Light) noexcept {
+      struct vl::GetLight args = { Index, Light };
+      return Action(AC(-8), this, &args);
+   }
+   inline ERR setLightOptions(int Index, struct LightOptions * Options) noexcept {
+      struct vl::SetLightOptions args = { Index, Options };
+      return Action(AC(-9), this, &args);
+   }
+   inline ERR getLightOptions(int Index, struct LightOptions * Options) noexcept {
+      struct vl::GetLightOptions args = { Index, Options };
+      return Action(AC(-10), this, &args);
+   }
+   inline ERR clearLights() noexcept {
+      return Action(AC(-11), this, nullptr);
+   }
+
+   // Customised field getting
+
+   inline ERR getColour(struct FRGB * &Value) noexcept {
+      auto field = &this->Class->Dictionary[4];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getIntensity(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[5];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getAzimuth(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getElevation(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[14];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getLightCount(int &Value) noexcept {
+      auto field = &this->Class->Dictionary[12];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getUnits(VUNIT &Value) noexcept {
+      auto field = &this->Class->Dictionary[7];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getAmbient(struct FRGB * &Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getMatcap(objBitmap * &Value) noexcept {
+      auto field = &this->Class->Dictionary[3];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getMatcapPath(std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getMatcapMode(MTC &Value) noexcept {
+      auto field = &this->Class->Dictionary[2];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getMatcapProjection(MTP &Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getMatcapAxisX(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[6];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getMatcapAxisY(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[15];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getMatcapAxisZ(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getMatcapBrightness(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[16];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getMatcapSaturation(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[1];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getMatcapRotation(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[9];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getXMLDef(std::string &Value) noexcept {
+      auto field = &this->Class->Dictionary[11];
+      return field->GetValue(this, &Value);
+   }
+
+
+   // Customised field setting
+
+   inline ERR setColour(const struct FRGB & Value) noexcept {
+      auto field = &this->Class->Dictionary[4];
+      return field->WriteValue(this, field, FD_STRUCT, &Value);
+   }
+
+   inline ERR setIntensity(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[5];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setAzimuth(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setElevation(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[14];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setUnits(const VUNIT Value) noexcept {
+      auto field = &this->Class->Dictionary[7];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setAmbient(const struct FRGB & Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, FD_STRUCT, &Value);
+   }
+
+   inline ERR setMatcap(objBitmap * Value) noexcept {
+      auto field = &this->Class->Dictionary[3];
+      return field->WriteValue(this, field, 0x08000309, Value);
+   }
+
+   inline ERR setMatcapPath(const std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, 0x00804308, &Value);
+   }
+
+   inline ERR setMatcapMode(const MTC Value) noexcept {
+      auto field = &this->Class->Dictionary[2];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setMatcapProjection(const MTP Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setMatcapAxisX(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[6];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setMatcapAxisY(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[15];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setMatcapAxisZ(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setMatcapBrightness(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[16];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setMatcapSaturation(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[1];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setMatcapRotation(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[9];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
 };

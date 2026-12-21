@@ -141,6 +141,7 @@ static uint32_t svg_tag_hash(const XTag &Tag) noexcept
          case strhash("curve"):   return SVF_kotuku_curve;
          case strhash("maps"):    return SVF_kotuku_maps;
          case SVF_feLighting:     return SVF_kotuku_feLighting;
+         case strhash("lighting"): return SVF_kotuku_lighting;
          case SVF_feNormalMap:    return SVF_kotuku_feNormalMap;
          case SVF_feCellStructure: return SVF_kotuku_feCellStructure;
          case SVF_feCellular:     return SVF_kotuku_feCellular;

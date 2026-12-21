@@ -344,6 +344,46 @@ struct KeyValue;
    int      PageHeight           # Fixed page height - vector viewport height will be sized to fit this if resizing is enabled.
    int(VSM) SampleMethod         # Method to use for resampling images and patterns.
    int(VSC) Compliance           # Standards that the scene complies with where they differ from the defaults.
+   obj(VectorLighting) Lighting  # Scene-wide lighting, if a VectorLighting object has been attached.
+  ]])
+
+  methods('VectorLighting', 'VL', {
+    { id=1, name='SetDistantLight' },
+    { id=2, name='SetPointLight' },
+    { id=3, name='SetSpotLight' },
+    { id=4, name='AddDistantLight' },
+    { id=5, name='AddPointLight' },
+    { id=6, name='AddSpotLight' },
+    { id=7, name='SetLight' },
+    { id=8, name='GetLight' },
+    { id=9, name='SetLightOptions' },
+    { id=10, name='GetLightOptions' },
+    { id=11, name='ClearLights' }
+  })
+
+  klass('VectorLighting', {
+    src='scene/lighting.cpp', output='scene/lighting_def.c', extended=true,
+    comment='Defines the lighting of a VectorScene for the effects that opt into it.',
+    references={ 'LS', 'LOF', 'MTC', 'MTP', 'VUNIT', 'LightOptions', 'LightGeometry' }
+  }, [[
+    ~struct(FRGB) Colour
+    ~double Intensity
+    ~double Azimuth
+    ~double Elevation
+    ~int LightCount
+    ~int(VUNIT) Units
+    ~struct(FRGB) Ambient
+    ~obj(Bitmap) Matcap
+    ~string MatcapPath
+    ~int(MTC) MatcapMode
+    ~int(MTP) MatcapProjection
+    ~double MatcapAxisX
+    ~double MatcapAxisY
+    ~double MatcapAxisZ
+    ~double MatcapBrightness
+    ~double MatcapSaturation
+    ~double MatcapRotation
+    ~string XMLDef
   ]])
 
   klass('VectorImage', { src='painters/image.cpp', extended=true, output='painters/image_def.cpp' }, [[

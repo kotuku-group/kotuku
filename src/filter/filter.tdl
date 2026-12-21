@@ -27,10 +27,9 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "LEGACY: Control direct highlights and matcap reflections independently (default).",
     "STANDARD: Share reflectivity, roughness and metalness between direct and environment lighting.")
 
-  enums("LS", { type="int", comment="Light source identifiers." },
-    "DISTANT: Distant light source.",
-    "SPOT: Spot light source.",
-    "POINT: Point light source.")
+  enums("LLS", { type="int", start=0, comment="Sources of the light configuration of a LightingFX effect." },
+    "LOCAL: Use the lights, ambient light and matcap of the effect (default).",
+    "SCENE: Use the VectorLighting of the client's VectorScene, falling back to the effect's own settings if the scene has none.")
 
   enums("LT", { type="int", start=0, comment="Lighting algorithm for the LightingFX class." },
     "DIFFUSE: Select diffuse lighting.",
@@ -45,15 +44,6 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "ALPHA: The alpha channel.",
     "LUMINANCE: The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.")
 
-  enums("MTC", { type="int", start=0, comment="Uses of the matcap of LightingFX's COMBINED type; refer to LightingFX.MatcapMode." },
-    "REFLECT: Add the matcap to the specular light as a reflection of the environment.  This is the default.",
-    "LIGHT: Use the matcap as the diffuse light, in place of the diffuse light of the light sources.",
-    "ENVIRONMENT: Add diffuse irradiance and specular reflection from the environment alongside the light sources.")
-
-  enums("MTP", { type="int", start=0, comment="Projection of the image supplied to LightingFX as a matcap." },
-    "SPHERE: An orthographic image of a lit sphere.  This is the default.",
-    "EQUIRECTANGULAR: A 360 by 180 degree longitude-latitude panorama.")
-
   flags("LFX", { comment="Enhanced lighting features for the LightingFX class.  These apply only when the enhanced pipeline is in use; refer to LightingFX.Features." },
     "DEQUANTISE: Smooth areas that vary by no more than one alpha level, removing the terraces of 8-bit heights.",
     "SHARPEN: Measure slopes with a 4th-order gradient that keeps more of the detail in narrow features.  If not set, the SVG Sobel kernel is used.",
@@ -64,10 +54,6 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "DEQUANTISE_WIDE: Reconstruct gently sloping terraces in 8-bit heights before DEQUANTISE smooths other samples.",
     "LOCAL_SHADOWS: Point and spot lights cast shadows from raised areas of the surface.",
     { ALL = "DEQUANTISE|SHARPEN|CAVITY|DETAIL|SHADOWS|SPECULAR_AA|DEQUANTISE_WIDE|LOCAL_SHADOWS" })
-
-  flags("LOF", { comment="Options for a light of the LightingFX class; refer to LightOptions." },
-    "COLOUR: The light uses its own Colour in place of the colour of the effect.",
-    "NO_SHADOWS: The light casts no shadows.")
 
   enums("EM", { type="int", start=1, "Edge mode options for the convolve effect." },
     "DUPLICATE: The input image is extended along its borders by duplicating the colour values at its edges.",
@@ -317,27 +303,6 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     double   Exponent         # GAMMA exponent.
     double   Offset           # GAMMA offset.
     int      Mask             # MASK bit mask in [0, 255].
-  ]])
-
-  structdef('LightOptions', { comment='Options for one light of LightingFX, applied by SetLightOptions().' }, [[
-    struct(FRGB) Colour  # Colour of the light if Flags includes COLOUR, in the colour space of LightingFX.Colour.  Alpha is ignored.
-    double Intensity     # Multiplies the colour of the light.  Zero or greater; 1 leaves the light unchanged.
-    double Range         # Distance at which a point or spot light reaches zero, in the units of its z coordinate, or 0 for an unlimited light.
-    int(LOF) Flags       # Optional settings.
-  ]])
-
-  structdef('LightGeometry', { comment='Type, position and direction of one light of LightingFX, read by GetLight() and applied by SetLight().' }, [[
-    int(LS) Type      # The kind of light.  SetLight() requires the light's current type.
-    double Azimuth    # Distant lights: direction angle on the XY plane (clockwise), in degrees from the X axis.
-    double Elevation  # Distant lights: direction angle from the XY plane towards the Z axis, in degrees.
-    double X          # Point and spot lights: X location of the light source.
-    double Y          # Point and spot lights: Y location of the light source.
-    double Z          # Point and spot lights: Z location of the light source.
-    double PX         # Spot lights: X location of the light source's target.
-    double PY         # Spot lights: Y location of the light source's target.
-    double PZ         # Spot lights: Z location of the light source's target.
-    double Exponent   # Spot lights: exponent controlling the focus of the light.
-    double ConeAngle  # Spot lights: limiting cone angle in degrees, or 0 for no cone.
   ]])
 
   enums('CDM', { type='int', start=0, comment='Convolution divisor policy.' },
@@ -929,10 +894,11 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   klass('LightingFX', {
     base='FilterEffect', src='classes/filter_lighting.cpp', output='classes/filter_lighting_def.c',
     comment='Lighting filter support class.', extended=true,
-    references={ 'LT', 'LFX', 'LOF', 'NMC', 'MCH', 'MTC', 'MTP', 'LightOptions', 'LightGeometry', 'LS', 'LMM' }
+    references={ 'LT', 'LFX', 'LOF', 'NMC', 'MCH', 'MTC', 'MTP', 'LightOptions', 'LightGeometry', 'LS', 'LMM', 'LLS' }
   }, [[
     ~struct(FRGB) Colour
     ~int(LT) Type
+    ~int(LLS) LightSource
     ~int(LMM) MaterialModel
     ~double Roughness
     ~int(MCH) MetallicChannel

@@ -1,0 +1,434 @@
+-- Tests for LightingFX effects that follow the VectorLighting of their scene (LightingFX.LightSource = SCENE).
+
+   include 'vector', 'filter'
+   module display as mGfx
+
+SIZE <const> = 64
+
+function makeScene():obj
+   return obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+end
+
+function makeBitmap():obj
+   return obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL,
+      bkgd='0,0,0,0', blendMode=BLM_NONE })
+end
+
+-- A soft-edged block whose blurred alpha gives the lighting slopes in every direction.
+
+function makeSource():obj
+   local source = makeBitmap()
+   check source.acClear()
+   local _, colour = check source.mtGetColour(255, 255, 255, 255)
+   check source.mtDrawRectangle(16, 16, 32, 32, colour, BAF_FILL)
+   return source
+end
+
+-- A filter whose lighting effect reads a blurred height.  Type defaults to DIFFUSE.
+
+function makeFilter(Scene:obj, Source:num, Type:num):<obj, obj, obj>
+   local filter = Scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local blur = filter.new('BlurFX', { sourceType=VSF_ALPHA, sx=3, sy=3 })
+   -- LLS_LOCAL and LT_DIFFUSE are zero, which ?? would replace.
+   local light = filter.new('LightingFX', { input=blur, type=(Type is nil) ? LT_DIFFUSE : Type, scale=5,
+      lightSource=(Source is nil) ? LLS_SCENE : Source })
+   return filter, blur, light
+end
+
+function render(Filter:obj, Source:obj):obj
+   local target = makeBitmap()
+   check Filter.mtRenderTo(target, Source)
+   return target
+end
+
+function draw(Scene:obj):obj
+   local target = makeBitmap()
+   check target.acClear()
+   Scene.bitmap = target
+   defer Scene.bitmap = nil end
+   check Scene.acDraw()
+   return target
+end
+
+function pixel(Bitmap:obj, X:num, Y:num):num
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return p.red * 0x1000000 + p.green * 0x10000 + p.blue * 0x100 + p.alpha
+end
+
+function samePixels(A:obj, B:obj):bool
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         if pixel(A, x, y) != pixel(B, x, y) then return false end
+      end
+   end
+   return true
+end
+
+-- Allows a difference of one level per channel, for light positions that are derived through different transforms.
+
+function closePixels(A:obj, B:obj):bool
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local a = mGfx.ReadRGBPixel(A, x, y)
+         local ar, ag, ab, aa = a.red, a.green, a.blue, a.alpha
+         local b = mGfx.ReadRGBPixel(B, x, y)
+         if (math.abs(ar - b.red) > 1) or (math.abs(ag - b.green) > 1) or (math.abs(ab - b.blue) > 1) or
+            (math.abs(aa - b.alpha) > 1) then return false end
+      end
+   end
+   return true
+end
+
+function blackRGB(Bitmap:obj):bool
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local p = mGfx.ReadRGBPixel(Bitmap, x, y)
+         if (p.red != 0) or (p.green != 0) or (p.blue != 0) then return false end
+      end
+   end
+   return true
+end
+
+-- Renders a filter in its own scene, lit only by its local configuration.
+
+function localReference(Source:obj, Configure:func, Type:num):obj
+   local scene <close> = makeScene()
+   local filter, _, light = makeFilter(scene, LLS_LOCAL, Type)
+   Configure(light)
+   return render(filter, Source)
+end
+
+-- Read the test-only Draw counters without subscribing, so the effects remain eligible for caching.
+
+function drawCount(Effect:obj):num
+   local _, count = check Effect.acGetKey('@test-draw-count')
+   return tonumber(count)
+end
+
+-- A small gradient image, usable as a matcap.
+
+function makeMatcap():obj
+   local bitmap = obj.new('Bitmap', { width=32, height=32, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL,
+      bkgd='0,0,0,255', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   for y in {0 to 32} do
+      local _, colour = check bitmap.mtGetColour(y * 8, 255 - y * 8, 128, 255)
+      check bitmap.mtDrawRectangle(0, y, 32, 1, colour, BAF_FILL)
+   end
+   return bitmap
+end
+
+-- A scene that draws an ellipse with a scene-lit filter inside a viewport at (X, Y).  The viewport's view box is
+-- scaled by Zoom.  The lighting is configured by Configure(Lighting, Light).
+
+function pointLightScene(X:num, Y:num, Zoom:num, Configure:func):<obj, obj>
+   local scene = makeScene()
+   local page = scene.new('VectorViewport', { x=0, y=0, width=SIZE, height=SIZE })
+   local filter, _, light = makeFilter(scene)
+   check scene.mtAddDef('lit', filter)
+   local inner = page.new('VectorViewport', { x=X, y=Y, width=32 * Zoom, height=32 * Zoom,
+      viewX=0, viewY=0, viewWidth=32, viewHeight=32 })
+   inner.new('VectorEllipse', { cx=16, cy=16, rx=10, ry=10, fill='white', filter='url(#lit)' })
+   Configure(scene, light)
+   return scene, inner
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function LightSourceDefaultsToLocal()
+   local scene <close> = makeScene()
+   local filter = scene.new('VectorFilter', { })
+   local light = filter.new('LightingFX', { sourceType=VSF_ALPHA })
+   assert(light.lightSource is LLS_LOCAL, 'LightSource defaults to LOCAL')
+   light.lightSource = LLS_SCENE
+   assert(light.lightSource is LLS_SCENE, 'LightSource can be set to SCENE')
+   local raised = false
+   try
+      light.lightSource = 7
+   except e
+      raised = true
+   end
+   assert(raised and (light.lightSource is LLS_SCENE), 'An invalid LightSource is rejected')
+end
+
+@Test function FallsBackWithoutSceneLighting()
+   local source <close> = makeSource()
+   local scene <close> = makeScene()
+   local filter, _, light = makeFilter(scene)
+   check light.mtSetDistantLight(225, 40)
+   local scene_lit <close> = render(filter, source)
+   local reference <close> = localReference(source, function(Light) check Light.mtSetDistantLight(225, 40) end)
+   assert(samePixels(scene_lit, reference), 'Without a VectorLighting the effect must use its own light')
+end
+
+@Test function SceneLightsReplaceLocalLights()
+   local source <close> = makeSource()
+   local scene <close> = makeScene()
+   local filter, _, light = makeFilter(scene)
+   check light.mtSetDistantLight(225, 40)
+   local lighting = scene.new('VectorLighting', { colour='#ffc080' })
+   check lighting.mtSetDistantLight(45, 30)
+
+   local scene_lit <close> = render(filter, source)
+   local reference <close> = localReference(source, function(Light)
+      Light.colour = '#ffc080'
+      check Light.mtSetDistantLight(45, 30)
+   end)
+   assert(samePixels(scene_lit, reference), 'The scene light and colour must replace the local light')
+
+   local fallback <close> = localReference(source, function(Light) check Light.mtSetDistantLight(225, 40) end)
+   assert(not samePixels(scene_lit, fallback), 'The local light must no longer apply')
+end
+
+@Test function LocalModeIgnoresSceneLighting()
+   local source <close> = makeSource()
+   local scene <close> = makeScene()
+   local filter, _, light = makeFilter(scene, LLS_LOCAL)
+   check light.mtSetDistantLight(225, 40)
+   local lighting = scene.new('VectorLighting', { ambient='#808080' })
+   check lighting.mtSetDistantLight(45, 30)
+   local result <close> = render(filter, source)
+   local reference <close> = localReference(source, function(Light) check Light.mtSetDistantLight(225, 40) end)
+   assert(samePixels(result, reference), 'An effect in LOCAL mode must ignore the scene lighting')
+end
+
+@Test function UnconfiguredSceneLightsKeepLocalLights()
+   local source <close> = makeSource()
+   local scene <close> = makeScene()
+   local filter, _, light = makeFilter(scene)
+   check light.mtSetDistantLight(225, 40)
+   scene.new('VectorLighting', { ambient='#303030' })
+
+   local scene_lit <close> = render(filter, source)
+   local reference <close> = localReference(source, function(Light)
+      Light.ambient = '#303030'
+      check Light.mtSetDistantLight(225, 40)
+   end)
+   assert(samePixels(scene_lit, reference), 'Ambient-only scene lighting must keep the local light')
+end
+
+@Test function SceneAmbientOverridesOnlyWhenSet()
+   local source <close> = makeSource()
+   local scene <close> = makeScene()
+   local filter, _, light = makeFilter(scene)
+   light.ambient = '#404040'
+   check light.mtSetDistantLight(225, 40)
+   local lighting = scene.new('VectorLighting', { })
+   check lighting.mtSetDistantLight(45, 30)
+
+   local kept <close> = render(filter, source)
+   local reference <close> = localReference(source, function(Light)
+      Light.ambient = '#404040'
+      check Light.mtSetDistantLight(45, 30)
+   end)
+   assert(samePixels(kept, reference), 'The local ambient applies while the scene leaves Ambient unset')
+
+   lighting.ambient = '#000000'
+   local cleared <close> = render(filter, source)
+   local unlit_ambient <close> = localReference(source, function(Light) check Light.mtSetDistantLight(45, 30) end)
+   assert(samePixels(cleared, unlit_ambient), 'An explicit scene ambient of black overrides the local ambient')
+end
+
+@Test function ClearedSceneLightsLeaveTheEffectUnlit()
+   local source <close> = makeSource()
+   for _, type in array<int> { LT_DIFFUSE, LT_SPECULAR, LT_COMBINED } do
+      local scene <close> = makeScene()
+      local filter, _, light = makeFilter(scene, LLS_SCENE, type)
+      check light.mtSetDistantLight(225, 40)
+      local lighting = scene.new('VectorLighting', { })
+      check lighting.mtClearLights()
+      local result <close> = render(filter, source)
+      assert(blackRGB(result), f'Type {type}: a scene without lights must leave the effect unlit')
+   end
+end
+
+@Test function TracksAttachMutationAndDetach()
+   local source <close> = makeSource()
+   local scene <close> = makeScene()
+   local filter, _, light = makeFilter(scene)
+   check light.mtSetDistantLight(225, 40)
+   local fallback <close> = render(filter, source)
+
+   local lighting = scene.new('VectorLighting', { })
+   check lighting.mtSetDistantLight(45, 30)
+   local attached <close> = render(filter, source)
+   assert(not samePixels(attached, fallback), 'Attaching scene lighting must change the result')
+
+   check lighting.mtSetDistantLight(135, 60)
+   local moved <close> = render(filter, source)
+   local reference <close> = localReference(source, function(Light) check Light.mtSetDistantLight(135, 60) end)
+   assert(samePixels(moved, reference), 'Moving the scene light must be reflected on the next draw')
+
+   lighting.free()
+   local detached <close> = render(filter, source)
+   assert(samePixels(detached, fallback), 'Freeing the scene lighting must restore the local light')
+end
+
+@Test function MovingTheSceneLightKeepsUpstreamCache()
+   local source <close> = makeSource()
+   local scene <close> = makeScene()
+   local filter, blur, light = makeFilter(scene)
+   local lighting = scene.new('VectorLighting', { })
+   check lighting.mtSetDistantLight(45, 30)
+
+   local cold <close> = render(filter, source)
+   local blur_draws, light_draws = drawCount(blur), drawCount(light)
+   local warm <close> = render(filter, source)
+   assert((drawCount(blur) is blur_draws) and (drawCount(light) is light_draws), 'A warm draw must be cached')
+   assert(samePixels(cold, warm), 'Cached lighting must reproduce the cold pixels')
+
+   check lighting.mtSetDistantLight(135, 60)
+   local moved <close> = render(filter, source)
+   assert(drawCount(blur) is blur_draws, 'Moving the scene light must not redraw the height')
+   assert(drawCount(light) is light_draws + 1, 'Moving the scene light must redraw the lighting')
+   assert(not samePixels(moved, cold), 'The result must follow the light')
+end
+
+@Test function InSceneDrawsUseTheClientScene()
+   local scene <close>, inner = pointLightScene(0, 0, 1, function(Scene, Light)
+      check Light.mtSetDistantLight(225, 40)
+   end)
+   local fallback <close> = draw(scene)
+
+   local lighting = scene.new('VectorLighting', { })
+   check lighting.mtSetDistantLight(45, 30)
+   local attached <close> = draw(scene)
+   assert(not samePixels(attached, fallback), 'An in-scene draw must use the lighting of the client scene')
+
+   local reference <close>, _ = pointLightScene(0, 0, 1, function(Scene, Light)
+      Light.lightSource = LLS_LOCAL
+      check Light.mtSetDistantLight(45, 30)
+   end)
+   local expected <close> = draw(reference)
+   assert(samePixels(attached, expected), 'The scene light must match an equivalent local light')
+end
+
+@Test function UserSpacePointLightsUseSceneCoordinates()
+   -- The scene light at (40, 26, 20) is (24, 16, 20) relative to a client at (16, 10).  At a zoom of 2 the client's
+   -- units are halved, including the height of the light.
+   for _, zoom in array<double> { 1, 2 } do
+      local x, y = 16, 10
+      local scene <close>, _ = pointLightScene(x, y, zoom, function(Scene, Light)
+         check Light.mtSetDistantLight(225, 40)
+         local lighting = Scene.new('VectorLighting', { })
+         check lighting.mtSetPointLight(40, 26, 20)
+      end)
+      local scene_lit <close> = draw(scene)
+
+      local reference <close>, _ = pointLightScene(x, y, zoom, function(Scene, Light)
+         Light.lightSource = LLS_LOCAL
+         check Light.mtSetPointLight((40 - x) / zoom, (26 - y) / zoom, 20 / zoom)
+      end)
+      local expected <close> = draw(reference)
+      assert(closePixels(scene_lit, expected), f'Zoom {zoom}: the point light must be fixed in scene coordinates')
+   end
+end
+
+@Test function MovingAClientUnderAScenePointLight()
+   local configure = function(Scene, Light)
+      local lighting = Scene.new('VectorLighting', { })
+      check lighting.mtSetPointLight(32, 20, 15)
+   end
+   local scene <close>, inner = pointLightScene(4, 16, 1, configure)
+   local before <close> = draw(scene)
+   inner.x = 28
+   local moved <close> = draw(scene)
+
+   local reference <close>, _ = pointLightScene(28, 16, 1, configure)
+   local expected <close> = draw(reference)
+   assert(samePixels(moved, expected), 'A moved client must be relit from the fixed scene light')
+end
+
+@Test function BoundingBoxSceneLightsFollowTheClient()
+   local source <close> = makeSource()
+   local scene <close> = makeScene()
+   local filter, _, light = makeFilter(scene)
+   local lighting = scene.new('VectorLighting', { units=VUNIT_BOUNDING_BOX })
+   check lighting.mtSetPointLight(0.25, 0.25, 0.5)
+   local scene_lit <close> = render(filter, source)
+
+   -- An off-scene draw's client is the whole output area.
+   local diagonal = math.sqrt(SIZE * SIZE * 2) / math.sqrt(2)
+   local reference <close> = localReference(source, function(Light)
+      check Light.mtSetPointLight(SIZE * 0.25, SIZE * 0.25, 0.5 * diagonal)
+   end)
+   assert(closePixels(scene_lit, reference), 'BOUNDING_BOX scene lights are relative to the client bounds')
+end
+
+@Test function SceneMatcapLightsCombinedEffects()
+   local source <close> = makeSource()
+   local matcap <close> = makeMatcap()
+   local scene <close> = makeScene()
+   local filter, _, light = makeFilter(scene, LLS_SCENE, LT_COMBINED)
+   light.specularConstant = 0
+   local lighting = scene.new('VectorLighting', { matcap=matcap, matcapMode=MTC_LIGHT })
+   check lighting.mtSetDistantLight(45, 30)
+   local scene_lit <close> = render(filter, source)
+
+   local reference <close> = localReference(source, function(Light)
+      Light.specularConstant = 0
+      Light.matcap = matcap
+      Light.matcapMode = MTC_LIGHT
+      check Light.mtSetDistantLight(45, 30)
+   end, LT_COMBINED)
+   assert(samePixels(scene_lit, reference), 'The scene matcap and its settings must replace the local matcap')
+
+   -- A matcap of the effect's own takes precedence over the scene's.
+   local own <close> = makeBitmap()
+   check own.acClear()
+   light.matcap = own
+   local overridden <close> = render(filter, source)
+   assert(not samePixels(overridden, scene_lit), 'A local matcap must override the scene environment')
+end
+
+@Test function SceneEnvironmentFromHDRSVG()
+   local source <close> = makeSource()
+   local scene <close> = makeScene()
+   local filter, _, light = makeFilter(scene, LLS_SCENE, LT_COMBINED)
+   check light.mtSetDistantLight(45, 30)
+   local plain <close> = render(filter, source)
+
+   local lighting = scene.new('VectorLighting', { matcapPath='environments:studio.svg',
+      matcapProjection=MTP_EQUIRECTANGULAR, matcapMode=MTC_ENVIRONMENT })
+   local lit <close> = render(filter, source)
+   assert(not samePixels(lit, plain), 'An HDR scene environment must light the surface')
+
+   local again <close> = render(filter, source)
+   assert(samePixels(lit, again), 'The shared environment must give a repeatable result')
+
+   lighting.matcapRotation = 90
+   local rotated <close> = render(filter, source)
+   assert(not samePixels(rotated, lit), 'Rotating the scene environment must change the reflection')
+
+   -- A second effect in the same scene shares the environment and sees the same rotation.
+   local filter2, _, light2 = makeFilter(scene, LLS_SCENE, LT_COMBINED)
+   check light2.mtSetDistantLight(45, 30)
+   local shared <close> = render(filter2, source)
+   assert(samePixels(shared, rotated), 'Effects in one scene must share the environment and its settings')
+end
+
+@Test function ConcurrentFiltersShareSceneEnvironment()
+   local scene <close> = makeScene()
+   scene.new('VectorLighting', { matcapPath='environments:studio.svg',
+      matcapProjection=MTP_EQUIRECTANGULAR, matcapMode=MTC_ENVIRONMENT })
+   local first, _, _ = makeFilter(scene, LLS_SCENE, LT_COMBINED)
+   local second, _, _ = makeFilter(scene, LLS_SCENE, LT_COMBINED)
+   local source_a <close> = makeSource()
+   local source_b <close> = makeSource()
+   local target_a <close> = makeBitmap()
+   local target_b <close> = makeBitmap()
+   local errors = array<int> { ERR_Failed, ERR_Failed }
+
+   function finished(ActionID, Filter, Error, Key)
+      errors[Key] = Error
+   end
+
+   local render_to <const> = -1 -- VectorFilter.RenderTo method ID
+   async.method(first, render_to, finished, 0, target_a, source_a)
+   async.method(second, render_to, finished, 1, target_b, source_b)
+   check async.wait(array<obj> { first, second }, 10)
+   assert(errors[0] is ERR_Okay and errors[1] is ERR_Okay, f'Concurrent renders returned {errors[0]} and {errors[1]}')
+   assert(not blackRGB(target_a), 'The environment must contribute light to the rendered surface')
+   assert(samePixels(target_a, target_b), 'Concurrent filters must produce the same scene lighting')
+end

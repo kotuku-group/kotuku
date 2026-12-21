@@ -27,7 +27,7 @@ size_t lighting_pass::adaptation_bytes() const
 static bool distant_shadow(const lighting_pass &Pass, size_t Index)
 {
    const auto &light = Pass.Lights[Index];
-   return (light.kind IS LS::DISTANT) and (Pass.Surface.spot_height > 0) and Pass.Effect.Lights[Index].Shadows and
+   return (light.kind IS LS::DISTANT) and (Pass.Surface.spot_height > 0) and Pass.Effect.lights()[Index].Shadows and
       ((Pass.Effect.Features & LFX::SHADOWS) != LFX::NIL) and
       (light.elevation > 0) and (light.elevation < 89 * DEG2RAD);
 }
@@ -35,7 +35,7 @@ static bool distant_shadow(const lighting_pass &Pass, size_t Index)
 static bool local_shadow(const lighting_pass &Pass, size_t Index)
 {
    return (Pass.Lights[Index].kind != LS::DISTANT) and (Pass.Surface.spot_height > 0) and
-      Pass.Effect.Lights[Index].Shadows and ((Pass.Effect.Features & LFX::LOCAL_SHADOWS) != LFX::NIL);
+      Pass.Effect.lights()[Index].Shadows and ((Pass.Effect.Features & LFX::LOCAL_SHADOWS) != LFX::NIL);
 }
 
 static int padded_layers(const lighting_pass &Pass)

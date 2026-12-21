@@ -242,46 +242,6 @@ terms and several light sources; refer to the SVG class for details.
    #define LIGHT_INLINE inline
 #endif
 
-class point3 {
-   public:
-   double  x, y, z;
-
-   point3(double X, double Y, double Z) : x(X), y(Y), z(Z) {};
-   point3() {};
-
-   template <bool Exact = false> void normalise() {
-      double len_sq = dot(*this); // Compute the length squared of the vector
-      if constexpr (Exact) {
-         if (len_sq <= 0) return;
-      }
-      else if (std::abs(len_sq - 1.0) < 1e-6) return; // Already normalised
-      const double scale = Exact ? 1.0 / std::sqrt(len_sq) : fast_inv_sqrt(len_sq);
-      x = x * scale;
-      y = y * scale;
-      z = z * scale;
-   }
-
-   // Returns the unit vector halfway between the light, unit vector STL, and the eye at (0, 0, 1).  It is undefined
-   // for a light directly behind the surface, opposite the eye.  A zero vector is returned in that case so that no
-   // specular light is reflected, as in web browsers.  The limit catches only rounding error: a light a tenth of a
-   // degree away has a squared length of about 3e-6 and is lit normally.
-
-   template <bool Exact = false> static point3 half_vector(const point3 &STL) {
-      point3 half(STL.x, STL.y, STL.z + 1.0);
-      if (half.dot(half) < 1e-12) return { 0, 0, 0 };
-      half.normalise<Exact>();
-      return half;
-   }
-
-   friend point3 operator-(const point3 &a, const point3 &b) {
-      return { a.x - b.x, a.y - b.y, a.z - b.z };
-   }
-
-   double dot(const point3 &vec) const { // Compute the dot product between vectors
-      return (this->x * vec.x) + (this->y * vec.y) + (this->z * vec.z);
-   }
-};
-
 constexpr double ONE_THIRD   = 1.0 / 3.0;
 constexpr double ONE_HALF    = 0.5;
 constexpr double ONE_QUARTER = 0.25;
@@ -337,67 +297,7 @@ struct albedo_sample {
    float r, g, b, a;
 };
 
-// Reuse the sRGB transfer function on magnitudes so subtractive lights use the same curve as positive lights.
-
-static inline float signed_srgb_to_linear(float Value)
-{
-   const float magnitude = glLinearRGB.f_convert(std::abs(Value));
-   return std::copysign(std::min(magnitude, std::numeric_limits<float>::max()), Value);
-}
-
-static inline FRGB linear_light_colour(FRGB Colour)
-{
-   Colour.Red = signed_srgb_to_linear(Colour.Red);
-   Colour.Green = signed_srgb_to_linear(Colour.Green);
-   Colour.Blue = signed_srgb_to_linear(Colour.Blue);
-   return Colour;
-}
-
-// A configured light source.  Geometry is in the filter's primitive units.  The first light of an effect also holds the
-// value of the Intensity field.  An effect that has no configured light uses the implicit light, a distant light whose
-// direction is zero, which lights nothing.
-
-struct light_record {
-   LS     Kind = LS::DISTANT;
-   double Azimuth = 0, Elevation = 0;     // DISTANT, in degrees
-   point3 Direction = { 0, 0, 0 };        // DISTANT: unit vector from the surface to the light
-   point3 Position = { 0, 0, 0 };         // POINT and SPOT
-   point3 Target = { 0, 0, 0 };           // SPOT: the point that the light is aimed at
-   double SpotExponent = 1, ConeAngle = 0; // SPOT
-   FRGB   Colour = { 1, 1, 1, 1 };        // Overrides the effect's Colour if HasColour is set
-   FRGB   LinearColour = { 1, 1, 1, 1 };  // Colour in linear RGB
-   double Intensity = 1.0;                // Multiplier of the light's colour
-   double Range = 0;                      // POINT and SPOT: distance at which the light reaches zero, or 0
-   bool   HasColour = false;
-   bool   Shadows = true;                 // Distant lights cast shadows if the SHADOWS feature is enabled
-
-   static light_record distant(double Azimuth, double Elevation) {
-      light_record result;
-      result.Azimuth   = Azimuth;
-      result.Elevation = Elevation;
-      result.Direction = point3(cos(Azimuth * DEG2RAD) * cos(Elevation * DEG2RAD),
-         sin(Azimuth * DEG2RAD) * cos(Elevation * DEG2RAD), sin(Elevation * DEG2RAD));
-      return result;
-   }
-
-   static light_record point(double X, double Y, double Z) {
-      light_record result;
-      result.Kind = LS::POINT;
-      result.Position = point3(X, Y, Z);
-      return result;
-   }
-
-   static light_record spot(double X, double Y, double Z, double PX, double PY, double PZ, double Exponent,
-      double ConeAngle) {
-      light_record result;
-      result.Kind = LS::SPOT;
-      result.Position = point3(X, Y, Z);
-      result.Target = point3(PX, PY, PZ);
-      result.SpotExponent = Exponent;
-      result.ConeAngle = ConeAngle;
-      return result;
-   }
-};
+// point3, light_record and the light option helpers are shared with VectorLighting; see src/link/lighting_record.h
 
 // Squared distance in pixels below which a sample is treated as coincident with a ranged light.
 
@@ -580,6 +480,26 @@ class extLightingFX : public extFilterEffect {
    bool   MatcapCacheLinear = false;
    const lighting_env::env_pyramid *MatcapEnv = nullptr; // Prepared environment for this draw
    bool   LitSphere = false;                            // True if MatcapEnv replaces direct diffuse light
+
+   // SCENE LIGHTING.  If LightSource is SCENE, resolve_scene_lighting() takes a copy of the client scene's
+   // VectorLighting when the filter is planned.  Each part of it replaces the effect's own setting only if the
+   // VectorLighting configures that part.  The draw reads the active settings through lights(), colour(), ambient()
+   // and the matcap accessors.
+
+   LLS    LightSource = LLS::LOCAL;
+   extVectorLighting *SceneLighting = nullptr; // Resolved lighting, or nullptr; valid for the plan and draw
+   uint64_t SceneRevision = 0;                 // EditRevision of SceneLighting when it was resolved
+   std::vector<light_record> SceneLights;      // The scene's lights if it supplies them, otherwise empty
+   FRGB   SceneColour = { 1, 1, 1, 1 }, SceneLinearColour = { 1, 1, 1, 1 };
+   FRGB   SceneAmbient = { 0, 0, 0, 0 };
+   VUNIT  SceneUnits = VUNIT::USERSPACE;       // Coordinate space of the scene's point and spot lights
+   bool   SceneAmbientActive = false;          // True if SceneAmbient replaces Ambient
+   bool   SceneEnvActive = false;              // True if the scene's environment replaces the effect's matcap
+   MTC    SceneMatcapMode = MTC::REFLECT;
+   MTP    SceneMatcapProjection = MTP::SPHERE;
+   point3 SceneMatcapAxis = { 0, 1, 0 };
+   double SceneMatcapBrightness = 1.0, SceneMatcapSaturation = 1.0, SceneMatcapRotation = 0;
+   std::shared_ptr<lighting_env::env_pyramid> SceneEnvHold; // Keeps a shared environment alive during a draw
 
    // Named input slots.  The planner keeps their order, and the members below refer to them by name.
 
@@ -770,8 +690,10 @@ class extLightingFX : public extFilterEffect {
    }
 
    ERR draw();
+   void resolve_scene_lighting();
    void prepare_light(const light_record &, lit_light &, double) const;
    double scaled_range(double) const;
+   agg::trans_affine scene_transform(const agg::trans_affine &) const;
    inline void diffuse_light(const point3 &, const point3 &, const FRGB &, uint8_t *, uint8_t, uint8_t, uint8_t,
       uint8_t);
    inline void specular_light(const point3 &, const point3 &, const FRGB &, uint8_t *, uint8_t, uint8_t, uint8_t,
@@ -806,17 +728,57 @@ class extLightingFX : public extFilterEffect {
    double reach(filter_surface_format) const;
    double ao_radius() const;
 
+   // The active light configuration: the scene's if resolve_scene_lighting() found one that supplies it, otherwise
+   // the effect's own.  The light list is never empty.
+
+   const std::vector<light_record> & lights() const { return SceneLights.empty() ? Lights : SceneLights; }
+   bool configured() const { return SceneLights.empty() ? Configured : true; }
+   const FRGB & colour() const { return SceneLights.empty() ? Colour : SceneColour; }
+   const FRGB & linear_colour() const { return SceneLights.empty() ? LinearColour : SceneLinearColour; }
+   const FRGB & ambient() const { return SceneAmbientActive ? SceneAmbient : Ambient; }
+
+   MTC matcap_mode() const { return SceneEnvActive ? SceneMatcapMode : MatcapMode; }
+   MTP matcap_projection() const { return SceneEnvActive ? SceneMatcapProjection : MatcapProjection; }
+   const point3 & matcap_axis() const { return SceneEnvActive ? SceneMatcapAxis : MatcapAxis; }
+   double matcap_brightness() const { return SceneEnvActive ? SceneMatcapBrightness : MatcapBrightness; }
+   double matcap_saturation() const { return SceneEnvActive ? SceneMatcapSaturation : MatcapSaturation; }
+   double matcap_rotation() const { return SceneEnvActive ? SceneMatcapRotation : MatcapRotation; }
+
+   // True if the active point and spot lights are positioned in scene coordinates rather than relative to the client.
+
+   bool scene_space_lights() const {
+      return (not SceneLights.empty()) and (SceneUnits IS VUNIT::USERSPACE);
+   }
+
+   // True if a point or spot light is fixed in the scene, so that the result changes when the client moves.
+
+   bool scene_positioned() const {
+      if (not scene_space_lights()) return false;
+      for (size_t i=0; i < light_count(); i++) {
+         if (SceneLights[i].Kind != LS::DISTANT) return true;
+      }
+      return false;
+   }
+
+   // True if the scene's environment is a bitmap whose pixels can change without notice: one supplied by the client,
+   // or a loaded bitmap that the client has read.
+
+   bool scene_env_volatile() const {
+      return SceneEnvActive and SceneLighting and SceneLighting->Matcap and ((SceneLighting->MatcapPinned) or
+         SceneLighting->MatcapExposed.load(std::memory_order_relaxed));
+   }
+
    // The number of lights that a draw renders.  Only the COMBINED type accepts more than one; the guard covers a
    // type that was changed by direct access to the field.
 
    size_t light_count() const {
-      return (Type IS LT::COMBINED) ? Lights.size() : 1;
+      return (Type IS LT::COMBINED) ? lights().size() : 1;
    }
 
    // True if the first light uses an extension that only the enhanced pipeline supports.
 
    bool extended_light() const {
-      const auto &first = Lights.front();
+      const auto &first = lights().front();
       return (first.Intensity != 1.0) or (first.HasColour) or ((first.Range > 0) and (first.Kind != LS::DISTANT));
    }
 
@@ -838,8 +800,9 @@ class extLightingFX : public extFilterEffect {
    bool local_shadows(filter_surface_format PrimaryFormat) const {
       if (((Features & LFX::LOCAL_SHADOWS) IS LFX::NIL) or (Type IS LT::NORMAL) or (MapHeight IS 0)) return false;
       if (not enhanced(PrimaryFormat)) return false;
+      const auto &active = lights();
       for (size_t i=0; i < light_count(); i++) {
-         if ((Lights[i].Kind != LS::DISTANT) and (Lights[i].Shadows)) return true;
+         if ((active[i].Kind != LS::DISTANT) and (active[i].Shadows)) return true;
       }
       return false;
    }
@@ -847,8 +810,9 @@ class extLightingFX : public extFilterEffect {
    // True if ambient light is added to the result.  The specular type ignores it.
 
    bool has_ambient() const {
-      return ((Type IS LT::DIFFUSE) or (Type IS LT::COMBINED)) and (Ambient.Alpha > 0) and
-         ((Ambient.Red > 0) or (Ambient.Green > 0) or (Ambient.Blue > 0));
+      const auto &light = ambient();
+      return ((Type IS LT::DIFFUSE) or (Type IS LT::COMBINED)) and (light.Alpha > 0) and
+         ((light.Red > 0) or (light.Green > 0) or (light.Blue > 0));
    }
 
    // Combined shading, normal maps, active occlusion maps and roughness maps opt in under any compliance.
@@ -878,10 +842,15 @@ class extLightingFX : public extFilterEffect {
       return RoughnessMap.Reference and ((Type IS LT::SPECULAR) or (Type IS LT::COMBINED));
    }
 
-   // True if a matcap bitmap is set or an effect is bound to supply one.
+   // True if a matcap bitmap is set or an effect is bound to supply one.  The scene's environment applies only in
+   // the absence of both.
+
+   bool has_local_matcap() const {
+      return Matcap or MatcapEffect.Reference;
+   }
 
    bool has_matcap() const {
-      return Matcap or MatcapEffect.Reference;
+      return has_local_matcap() or SceneEnvActive;
    }
 
    // True if the effect reads an albedo from its Mix input.
@@ -930,15 +899,135 @@ class extLightingFX : public extFilterEffect {
       const filter_map_view *, const filter_map_view *, std::span<lit_light>, double, const map_height &, double, int,
       int, filter_pending_inputs *);
    ERR prepare_matcap(lighting_env::env_pyramid &, lighting_env::rgba8_view &, bool, size_t &, size_t);
+   ERR prepare_scene_matcap(lighting_env::env_pyramid &, bool, size_t &);
    template <bool Tiled = false> void render_export_ao(int, int, const struct lit_surface &, int) const;
    template <bool Tiled = false, bool Standard = false, class DELTA, class COLOUR, class FALLOFF>
    void render_enhanced(int, int, const struct lit_surface &, int, float *, DELTA, COLOUR, FALLOFF);
 };
 
 //********************************************************************************************************************
+// Returns the first VectorLighting found in Scene or the scenes that enclose it.  Collection assets are defined in a
+// private scene, so the search follows HostScene to the scene of the clients as share_modified() does.
+
+static extVectorLighting * find_scene_lighting(objVectorScene *Scene)
+{
+   auto scene = (extVectorScene *)Scene;
+   for (int depth=0; scene and (depth < 32); depth++) {
+      if (scene->collecting()) return nullptr;
+      if (auto lighting = (extVectorLighting *)scene->Lighting; lighting and (not lighting->collecting())) {
+         return lighting;
+      }
+
+      if (scene->HostScene) scene = (extVectorScene *)scene->HostScene;
+      else {
+         auto owner = scene->Owner;
+         scene = (owner and (owner->classID() IS CLASSID::VECTORSCENE)) ? (extVectorScene *)owner : nullptr;
+      }
+   }
+   return nullptr;
+}
+
+//********************************************************************************************************************
+// Resolves the scene lighting for the next draw.  It is called for every LightingFX when its filter is planned, so
+// that the plan and the draw see the same configuration.  A draw in a scene uses the lighting of the client's scene;
+// an off-scene draw uses that of the filter's scene.  The effect's own settings apply if LightSource is LOCAL or no
+// VectorLighting is found.
+//
+// The VectorLighting configures each part independently: its lights once a light method has been called, its ambient
+// light once Ambient has been set, and its environment if the COMBINED effect has no matcap of its own.
+
+void extLightingFX::resolve_scene_lighting()
+{
+   SceneLighting = nullptr;
+   SceneRevision = 0;
+   SceneLights.clear();
+   SceneAmbientActive = false;
+   SceneEnvActive = false;
+
+   if ((LightSource != LLS::SCENE) or (not Filter)) return;
+
+   const auto render = Filter->Render;
+   objVectorScene *scene = (render and render->ClientViewport) ? render->ClientViewport->Scene :
+      (objVectorScene *)Filter->Scene;
+   auto lighting = find_scene_lighting(scene);
+   if (not lighting) return;
+
+   SceneLighting = lighting;
+   SceneRevision = lighting->EditRevision.load(std::memory_order_relaxed);
+
+   if (lighting->Configured) {
+      SceneUnits = lighting->Units;
+      if (lighting->Lights.empty()) {
+         // A scene that has cleared its lights leaves the effect unlit, including the highlight that the implicit
+         // light of a LightingFX would give a flat surface.
+         light_record unlit;
+         unlit.Intensity = 0;
+         unlit.HasColour = true;
+         unlit.Colour = unlit.LinearColour = { 0, 0, 0, 1 };
+         SceneLights.assign(1, unlit);
+         SceneColour = SceneLinearColour = { 0, 0, 0, 1 };
+      }
+      else {
+         SceneLights = lighting->Lights;
+         SceneColour = lighting->Colour;
+         SceneLinearColour = lighting->LinearColour;
+      }
+   }
+
+   if (lighting->AmbientConfigured) {
+      SceneAmbient = lighting->Ambient;
+      SceneAmbientActive = true;
+   }
+
+   if ((Type IS LT::COMBINED) and (not has_local_matcap()) and (lighting->Matcap or lighting->MatcapHDR)) {
+      SceneEnvActive = true;
+      SceneMatcapMode = lighting->MatcapMode;
+      SceneMatcapProjection = lighting->MatcapProjection;
+      SceneMatcapAxis = point3(lighting->MatcapAxisX, lighting->MatcapAxisY, lighting->MatcapAxisZ);
+      SceneMatcapBrightness = lighting->MatcapBrightness;
+      SceneMatcapSaturation = lighting->MatcapSaturation;
+      SceneMatcapRotation = lighting->MatcapRotation;
+   }
+}
+
+void resolve_lightingfx_scene(extFilterEffect *Effect)
+{
+   ((extLightingFX *)Effect)->resolve_scene_lighting();
+}
+
+// Mixes the identity and revision of the resolved scene lighting into a cache key.
+
+void mix_lightingfx_scene(const extFilterEffect *Effect, filter_cache_hasher &Hasher)
+{
+   const auto lighting = (const extLightingFX *)Effect;
+   Hasher.mix_i32(lighting->SceneLighting ? lighting->SceneLighting->UID : 0);
+   Hasher.mix_u64(lighting->SceneRevision);
+}
+
+//********************************************************************************************************************
+// Returns the transform from scene coordinates to the grid of Transform, which maps the client's coordinates.  An
+// off-scene draw's user space is already in scene coordinates.
+
+agg::trans_affine extLightingFX::scene_transform(const agg::trans_affine &Transform) const
+{
+   const auto &render = *Filter->Render;
+   agg::trans_affine result;
+   if (render.ClientVector) {
+      result = render.ClientVector->Transform;
+      if (not invert_filter_transform(result)) result.reset();
+   }
+   result.multiply(Transform);
+   return result;
+}
+
+//********************************************************************************************************************
 // Prepares a light for a draw.  Positions are converted to pixels relative to the target's clip region, and ranges
-// use the lengths of the transformed axes.  Scale is the z-coordinate scale.  The colour, strength, shadows and
-// the nearest distance of a ranged light are set by the caller.
+// use the lengths of the transformed axes.  Scale is the z-coordinate scale of the client's coordinates.  The colour,
+// strength, shadows and the nearest distance of a ranged light are set by the caller.
+//
+// Point and spot lights of a VectorLighting in USERSPACE units are positioned in scene coordinates, so that every
+// client in the scene is lit from the same place.  In BOUNDING_BOX units they are relative to the client's path bounds
+// whatever the PrimitiveUnits of the filter.
 
 void extLightingFX::prepare_light(const light_record &Record, lit_light &Light, double Scale) const
 {
@@ -956,8 +1045,16 @@ void extLightingFX::prepare_light(const light_record &Record, lit_light &Light, 
 
    auto lt = Record.Position; // Light source
    auto pt = Record.Target;   // Target for the light source, used by LS::SPOT only.
+   const bool scene_space = scene_space_lights();
+   const bool box_units = SceneLights.empty() ? (render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) :
+      (SceneUnits IS VUNIT::BOUNDING_BOX);
 
-   if (render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
+   agg::trans_affine t = render.Transform;
+   if (scene_space) {
+      t = scene_transform(render.Transform);
+      Scale = filter_render_context::uniform_scale(t);
+   }
+   else if (box_units) {
       // Light positions are relative to the client's own path bounds.
       const auto &bounds = render.ClientPathBounds;
       const double width = bounds.width(), height = bounds.height();
@@ -974,7 +1071,6 @@ void extLightingFX::prepare_light(const light_record &Record, lit_light &Light, 
       }
    }
 
-   const auto &t = render.Transform;
    lt.z *= Scale;
    t.transform(&lt.x, &lt.y);
    if (Record.Range > 0) Light.range = scaled_range(Record.Range);
@@ -1016,7 +1112,11 @@ void extLightingFX::prepare_light(const light_record &Record, lit_light &Light, 
 double extLightingFX::scaled_range(double Range) const
 {
    const auto &render = *Filter->Render;
-   if (render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
+   if (scene_space_lights()) return Range * filter_render_context::uniform_scale(scene_transform(render.ToScene));
+
+   const bool box_units = SceneLights.empty() ? (render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) :
+      (SceneUnits IS VUNIT::BOUNDING_BOX);
+   if (box_units) {
       const auto &bounds = render.ClientPathBounds;
       Range *= filter_render_context::normalised_diagonal(bounds.width(), bounds.height());
    }
@@ -1525,9 +1625,10 @@ ERR extLightingFX::draw()
    // on output.
 
    Linear = HDRData or (effect_colour_space(this) IS VCS::LINEAR_RGB);
-   LightColour = Linear ? LinearColour : Colour;
-   if (Linear and (Type != LT::COMBINED) and ((Colour.Red < 0) or (Colour.Green < 0) or (Colour.Blue < 0))) {
-      LightColour = Colour;
+   const auto &colour = this->colour();
+   LightColour = Linear ? linear_colour() : colour;
+   if (Linear and (Type != LT::COMBINED) and ((colour.Red < 0) or (colour.Green < 0) or (colour.Blue < 0))) {
+      LightColour = colour;
       glLinearRGB.convert(LightColour);
    }
 
@@ -1537,7 +1638,7 @@ ERR extLightingFX::draw()
 
    std::vector<lit_light> lights(((Type IS LT::NORMAL) or ExportAO) ? 0 : light_count());
    for (size_t i=0; i < lights.size(); i++) {
-      prepare_light(Lights[i], lights[i], scale);
+      prepare_light(this->lights()[i], lights[i], scale);
       lights[i].colour = LightColour;
    }
 
@@ -1882,32 +1983,7 @@ static ERR LIGHTINGFX_SetLightOptions(extLightingFX *Self, struct lt::SetLightOp
 
    if ((Args->Index < 0) or (size_t(Args->Index) >= Self->Lights.size())) return log.warning(ERR::OutOfRange);
 
-   const auto &options = *Args->Options;
-   auto &light = Self->Lights[Args->Index];
-
-   if ((not std::isfinite(options.Intensity)) or (options.Intensity < 0)) return log.warning(ERR::OutOfRange);
-   if ((not std::isfinite(options.Range)) or (options.Range < 0)) return log.warning(ERR::OutOfRange);
-   if ((options.Flags & ~(LOF::COLOUR | LOF::NO_SHADOWS)) != LOF::NIL) return log.warning(ERR::InvalidValue);
-
-   const bool has_colour = (options.Flags & LOF::COLOUR) != LOF::NIL;
-   if ((has_colour) and ((not std::isfinite(options.Colour.Red)) or (not std::isfinite(options.Colour.Green)) or
-       (not std::isfinite(options.Colour.Blue)))) return log.warning(ERR::InvalidValue);
-
-   if ((options.Range > 0) and (light.Kind IS LS::DISTANT)) {
-      log.warning("A distant light cannot have a range.");
-      return ERR::InvalidValue;
-   }
-
-   light.HasColour = has_colour;
-   if (has_colour) {
-      light.Colour = { options.Colour.Red, options.Colour.Green, options.Colour.Blue, 1.0f };
-      light.LinearColour = linear_light_colour(light.Colour);
-   }
-   else light.Colour = light.LinearColour = { 1.0f, 1.0f, 1.0f, 1.0f };
-
-   light.Intensity = options.Intensity;
-   light.Range = options.Range;
-   light.Shadows = (options.Flags & LOF::NO_SHADOWS) IS LOF::NIL;
+   if (auto error = apply_light_options(Self->Lights[Args->Index], *Args->Options); error != ERR::Okay) return error;
    effect_modified(Self);
    return ERR::Okay;
 }
@@ -1942,27 +2018,7 @@ static ERR LIGHTINGFX_GetLight(extLightingFX *Self, struct lt::GetLight *Args)
    if ((not Args) or (not Args->Light)) return log.warning(ERR::NullArgs);
    if ((Args->Index < 0) or (size_t(Args->Index) >= Self->Lights.size())) return log.warning(ERR::OutOfRange);
 
-   const auto &light = Self->Lights[Args->Index];
-   auto &geometry = *Args->Light;
-   geometry = LightGeometry { };
-   geometry.Type = light.Kind;
-
-   if (light.Kind IS LS::DISTANT) {
-      geometry.Azimuth   = light.Azimuth;
-      geometry.Elevation = light.Elevation;
-   }
-   else {
-      geometry.X = light.Position.x;
-      geometry.Y = light.Position.y;
-      geometry.Z = light.Position.z;
-      if (light.Kind IS LS::SPOT) {
-         geometry.PX        = light.Target.x;
-         geometry.PY        = light.Target.y;
-         geometry.PZ        = light.Target.z;
-         geometry.Exponent  = light.SpotExponent;
-         geometry.ConeAngle = light.ConeAngle;
-      }
-   }
+   read_light_geometry(Self->Lights[Args->Index], *Args->Light);
    return ERR::Okay;
 }
 
@@ -2005,38 +2061,7 @@ static ERR LIGHTINGFX_SetLight(extLightingFX *Self, struct lt::SetLight *Args)
    if ((not Args) or (not Args->Light)) return log.warning(ERR::NullArgs);
    if ((Args->Index < 0) or (size_t(Args->Index) >= Self->Lights.size())) return log.warning(ERR::OutOfRange);
 
-   auto &light = Self->Lights[Args->Index];
-   const auto &geometry = *Args->Light;
-   if (geometry.Type != light.Kind) return log.warning(ERR::Mismatch);
-
-   if (light.Kind IS LS::DISTANT) {
-      if ((not std::isfinite(geometry.Azimuth)) or (not std::isfinite(geometry.Elevation))) {
-         return log.warning(ERR::InvalidValue);
-      }
-      const auto update = light_record::distant(geometry.Azimuth, geometry.Elevation);
-      light.Azimuth   = update.Azimuth;
-      light.Elevation = update.Elevation;
-      light.Direction = update.Direction;
-      effect_modified(Self);
-      return ERR::Okay;
-   }
-
-   if ((not std::isfinite(geometry.X)) or (not std::isfinite(geometry.Y)) or (not std::isfinite(geometry.Z))) {
-      return log.warning(ERR::InvalidValue);
-   }
-
-   if ((light.Kind IS LS::SPOT) and ((not std::isfinite(geometry.PX)) or (not std::isfinite(geometry.PY)) or
-       (not std::isfinite(geometry.PZ)) or (not std::isfinite(geometry.Exponent)) or
-       (not std::isfinite(geometry.ConeAngle)))) {
-      return log.warning(ERR::InvalidValue);
-   }
-
-   light.Position = point3(geometry.X, geometry.Y, geometry.Z);
-   if (light.Kind IS LS::SPOT) {
-      light.Target       = point3(geometry.PX, geometry.PY, geometry.PZ);
-      light.SpotExponent = geometry.Exponent;
-      light.ConeAngle    = geometry.ConeAngle;
-   }
+   if (auto error = apply_light_geometry(Self->Lights[Args->Index], *Args->Light); error != ERR::Okay) return error;
    effect_modified(Self);
    return ERR::Okay;
 }
@@ -2509,6 +2534,66 @@ static ERR LIGHTINGFX_SET_Intensity(extLightingFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0)) return ERR::OutOfRange;
    return update_effect(Self, Self->Lights.front().Intensity, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+LightSource: Selects the effect's own lighting or the lighting of the scene.
+Lookup: LLS
+
+By default (`LOCAL`) the effect is lit by its own light sources, #Ambient light and matcap.  In `SCENE` mode it
+follows the @VectorLighting of the client's @VectorScene, which is found through @VectorScene.Lighting.  A draw that
+has no client, such as @VectorFilter.RenderTo(), uses the lighting of the filter's scene.  Scenes that hold
+collection assets defer to the scene of their clients, and a scene without lighting defers to the scene that owns it.
+
+The VectorLighting replaces only the parts of the configuration that it defines:
+
+<list type="bullet">
+<li>Its light sources, with its @VectorLighting.Colour and the options of each light, replace the effect's lights
+once any light method of the VectorLighting has been called.  A VectorLighting whose lights were removed with
+@VectorLighting.ClearLights() leaves the effect without direct light.  The `DIFFUSE` and `SPECULAR` types use the first
+light only.</li>
+<li>Its @VectorLighting.Ambient replaces the effect's #Ambient once it has been set.</li>
+<li>Its environment, set with @VectorLighting.Matcap or @VectorLighting.MatcapPath, is used by the `COMBINED` type
+together with its matcap settings, unless the effect has a matcap of its own from #Matcap, #MatcapPath or
+#MatcapEffect.</li>
+</list>
+
+The response of the surface, such as #Type, #Constant, #Roughness and #Metalness, is always that of the effect.
+
+Point and spot lights of a VectorLighting in `USERSPACE` units are positioned in scene coordinates, so every client
+of the scene is lit from the same point regardless of the client's own transform.  In `BOUNDING_BOX` units they are
+relative to the bounds of each client's path.
+
+If the scene has no VectorLighting, the effect's own configuration applies, so an effect in `SCENE` mode should
+define fallback lights.  In SVG, `SCENE` is selected with `light="scene"` on `xvg:feLighting` or `xvg:light="scene"` on
+`feDiffuseLighting` and `feSpecularLighting`, and the light children of the element serve as the fallback:
+
+<pre>
+&lt;feDiffuseLighting xvg:light="scene" surfaceScale="3"&gt;
+  &lt;feDistantLight azimuth="225" elevation="40"/&gt;
+&lt;/feDiffuseLighting&gt;
+</pre>
+  The scene lighting is resolved on each draw, and changes to the VectorLighting are reflected
+on the next draw of the scene.
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_LightSource(extLightingFX *Self, LLS &Value)
+{
+   Value = Self->LightSource;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_LightSource(extLightingFX *Self, LLS Value)
+{
+   if ((Value != LLS::LOCAL) and (Value != LLS::SCENE)) return ERR::OutOfRange;
+   if (Self->LightSource IS Value) return ERR::Okay;
+   Self->LightSource = Value;
+   if (Self->Filter) Self->Filter->GraphRevision++; // The plan can change, as it does for Type.
+   effect_modified(Self);
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -3676,6 +3761,10 @@ change of model.  The `metallicMap` and `reflectivityMap` attributes name earlie
 The writer qualifies these map references with `xvg:`.  It writes `metallicChannel` and `reflectivityChannel`
 only when they differ from `RED`.
 
+If #LightSource is `SCENE`, the element has a `light="scene"` attribute, or `xvg:light="scene"` on the standard
+elements.  The effect's own lights are still written so that they remain the fallback for scenes without
+@VectorLighting, and the attribute is written whatever the compliance level of the scene.
+
 Each light is written as a child element, in the order in which the lights were added.  The options of
 #SetLightOptions() are written on the light's element as `xvg:colour`, `xvg:intensity`, `xvg:range` and
 `xvg:shadows`, when they differ from their defaults.  A colour with negative channels is written as `rgb()` with
@@ -3703,6 +3792,9 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
    Element.Complete = true;
    Element.attribute("surfaceScale", Effect.MapHeight);
+
+   // The light children are still written, because they are the fallback when the scene has no lighting.
+   if ((Effect.LightSource IS LLS::SCENE) and (not normal)) Element.attribute(prefix + "light", "scene");
 
    if (Effect.UnitXProvided and Effect.UnitYProvided) {
       Element.attribute("kernelUnitLength", Element.number(Effect.UnitX) + ' ' + Element.number(Effect.UnitY));
@@ -3880,6 +3972,7 @@ static const FieldArray clLightingFXFields[] = {
    { "UnitX",             FDF_DOUBLE|FDF_RW, nullptr, LIGHTINGFX_SET_UnitX },
    { "UnitY",             FDF_DOUBLE|FDF_RW, nullptr, LIGHTINGFX_SET_UnitY },
    { "Type",              FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, LIGHTINGFX_SET_Type, &clLightingFXLT },
+   { "LightSource",       FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, LIGHTINGFX_GET_LightSource, LIGHTINGFX_SET_LightSource, &clLightingFXLLS },
    { "Features",          FDF_VIRTUAL|FDF_INTFLAGS|FDF_RW, LIGHTINGFX_GET_Features, LIGHTINGFX_SET_Features, &clLightingFXLFX },
    { "Cavity",            FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Cavity, LIGHTINGFX_SET_Cavity },
    { "Detail",            FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Detail, LIGHTINGFX_SET_Detail },
@@ -4071,6 +4164,7 @@ std::shared_ptr<extFilterEffect> create_lighting_terminal(extVectorFilter *Filte
    if (Lighting) {
       settings.mix_i32(Lighting->UID);
       settings.mix_u64(Lighting->EditRevision);
+      mix_lightingfx_scene(Lighting, settings);
    }
    terminal->EditRevision = settings.finish().Lo;
    return terminal;
@@ -4099,8 +4193,10 @@ filter_operation describe_lightingfx(const extFilterEffect *Effect)
       .SupportsHDR = (lighting->Type IS LT::COMBINED) and (not lighting->ExportAO),
       .NormalMap = (lighting->Type IS LT::NORMAL),
       .NormalOutput = (lighting->Type IS LT::NORMAL) ? lighting->NormalConvention : NMC::Y_DOWN,
-      .ContentKeyed = (lighting->Type IS LT::COMBINED) and lighting->Matcap,
-      .LocalCoordinates = true
+      .ContentKeyed = (lighting->Type IS LT::COMBINED) and (lighting->Matcap or lighting->scene_env_volatile()),
+      // A light that is fixed in the scene moves relative to the client, so a local result cannot be reused at
+      // another position.
+      .LocalCoordinates = not lighting->scene_positioned()
    };
 }
 
