@@ -110,24 +110,23 @@ struct image_file {
 static constexpr int MAX_SVG_SOURCE_SIZE = 16384; // Limits the native size of a rendered SVG document, in pixels.
 
 //********************************************************************************************************************
-// Resolve native dimensions once per document, using the same defaults as SVG.SaveImage().
+// Populate native dimensions and available maps from an opened SVG document, using the same defaults as SVG.SaveImage().
 
-static ERR open_filter_svg(std::string_view Path, filter_image_source &Source, extVectorFilter *Owner)
+static ERR populate_filter_svg_source(objSVG *Document, std::string_view Path, filter_image_source &Source,
+   extVectorFilter *Owner)
 {
    kt::Log log(__FUNCTION__);
 
-   auto svg = objSVG::create::local(fl::Path(Path));
-   if (not svg) return log.warning(ERR::CreateObject);
-   Source.Document = svg;
+   Source.Document = Document;
 
    // A failed crop or a missing required map may destroy the first consumer before the next request.
    if (Owner) {
-      if (auto error = svg->setOwner(Owner); error != ERR::Okay) return error;
+      if (auto error = Document->setOwner(Owner); error != ERR::Okay) return error;
    }
-   if (auto error = svg->getAvailableMaps(Source.Available); error != ERR::Okay) return error;
+   if (auto error = Document->getAvailableMaps(Source.Available); error != ERR::Okay) return error;
 
    objVectorViewport *view = nullptr;
-   if ((svg->getViewport(view) != ERR::Okay) or (not view)) return log.warning(ERR::NoData);
+   if ((Document->getViewport(view) != ERR::Okay) or (not view)) return log.warning(ERR::NoData);
 
    double width = 0, height = 0;
    Unit view_width(0), view_height(0);
@@ -145,7 +144,43 @@ static ERR open_filter_svg(std::string_view Path, filter_image_source &Source, e
 
    Source.Width = int(std::ceil(width));
    Source.Height = int(std::ceil(height));
+   return ERR::Okay;
+}
+
+static ERR open_filter_svg(std::string_view Path, filter_image_source &Source, extVectorFilter *Owner)
+{
+   kt::Log log(__FUNCTION__);
+
+   auto svg = objSVG::create::local(fl::Path(Path));
+   if (not svg) return log.warning(ERR::CreateObject);
+   if (auto error = populate_filter_svg_source(svg, Path, Source, Owner); error != ERR::Okay) return error;
+
    log.detail("ImageFX opened SVG #%d '%.*s'.", svg->UID, int(Path.size()), Path.data());
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Registers an SVG document already opened by the SVG parser so feImage reuses it without re-parsing.
+
+ERR share_filter_svg(extVectorFilter *Filter, objSVG *Document)
+{
+   if ((not Filter) or (not Filter->ImageSources) or (not Document)) return ERR::Args;
+   if ((Document->Flags & SVF::STATIC) IS SVF::NIL) return ERR::NoSupport;
+
+   std::string_view doc_path;
+   if ((Document->getPath(doc_path) != ERR::Okay) or doc_path.empty()) return ERR::FieldNotSet;
+
+   auto &documents = Filter->ImageSources->Documents;
+   if (documents.find(doc_path) != documents.end()) return ERR::Okay;
+
+   auto source = std::make_unique<filter_image_source>();
+   if (auto error = populate_filter_svg_source(Document, doc_path, *source, Filter); error != ERR::Okay) {
+      source->Document = nullptr; // Caller retains ownership on failure
+      return error;
+   }
+
+   if (documents.size() >= 4) documents.erase(documents.begin());
+   documents.emplace(doc_path, std::move(source));
    return ERR::Okay;
 }
 

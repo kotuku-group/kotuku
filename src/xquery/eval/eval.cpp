@@ -63,7 +63,7 @@ void XPathEvaluator::fail_sandbox(CSTRING Message)
 
 bool XPathEvaluator::charge_sandbox_steps(size_t Steps)
 {
-   constexpr size_t max_steps = 10000;
+   constexpr size_t max_steps = 100000;
    if (not sandboxed()) return true;
    if (sandbox_error) return false;
    if (Steps <= max_steps - eval_steps) {
@@ -76,7 +76,7 @@ bool XPathEvaluator::charge_sandbox_steps(size_t Steps)
 
 bool XPathEvaluator::charge_sandbox_constructed_node()
 {
-   constexpr size_t max_constructed_nodes = 4096;
+   constexpr size_t max_constructed_nodes = 8192;
    if (not sandboxed()) return true;
    if (sandbox_error) return false;
    if (++constructed_node_count <= max_constructed_nodes) return true;

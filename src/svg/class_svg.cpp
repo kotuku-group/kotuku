@@ -250,7 +250,10 @@ static ERR SVG_GetKey(extSVG *Self, struct acGetKey *Args)
 {
    if ((not Args) or (not Args->Value)) return ERR::Args;
 
-   if (Self->DerivedParamsDirty) eval_document_lets(Self);
+   if (Self->DerivedParamsDirty) {
+      auto materials = cache_material_docs(Self);
+      eval_document_lets(Self);
+   }
 
    if (auto value = find_param(Self, nullptr, param_key(Args->Key))) {
       Args->Value->assign(*value);
@@ -350,6 +353,7 @@ static ERR SVG_ParseSymbol(extSVG *Self, struct svg::ParseSymbol *Args)
    if (Self->IsEffect) return log.warning(ERR::NoSupport); // The definitions aren't available to the client's scene
 
    if (auto tagref = find_href_tag(Self, Args->ID)) {
+      auto materials = cache_material_docs(Self);
       if ((not Self->LetDecls.empty()) or (not Self->ParamDecls.empty())) eval_document_lets(Self);
       ParamScope scope;
       scope.ScopeID = ++Self->NextParamScopeID;
@@ -877,6 +881,25 @@ static ERR GET_AvailableMaps(extSVG *Self, SVGM *Value)
 /*********************************************************************************************************************
 
 -FIELD-
+BumpDepth: Physical height range of the document's bump map, as a fraction of the tile width.
+
+Reports the active surface filter's physical bump scale divided by its reference width, so that an importing document
+can match cast shadows and displacement to the material's authored normals.  Returns `0` for a flat material, or
+`ERR::FieldNotSet` if the document has no bump map or no known height scale.
+
+*********************************************************************************************************************/
+
+static ERR GET_BumpDepth(extSVG *Self, double *Value)
+{
+   if (auto error = update_surface_maps(Self); error != ERR::Okay) return error;
+   if (not Self->BumpDepth) return ERR::FieldNotSet;
+   *Value = *Self->BumpDepth;
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Colour: Defines the default fill to use for `currentColor` references.
 
 Set the Colour value to alter the default fill that is used for `currentColor` references.  Typically a standard RGB
@@ -1388,6 +1411,7 @@ static const FieldArray clSVGFields[] = {
    { "FrameRate", FDF_INT|FDF_RW, nullptr, SET_FrameRate },
    // Virtual Fields
    { "AvailableMaps", FDF_VIRTUAL|FDF_INTFLAGS|FDF_R, GET_AvailableMaps, nullptr, &clSVGSVGM },
+   { "BumpDepth",     FDF_VIRTUAL|FDF_DOUBLE|FDF_R, GET_BumpDepth, nullptr },
    { "FrameCallback", FDF_VIRTUAL|FDF_FUNCTION|FDF_RW|FDF_PURE, GET_FrameCallback, SET_FrameCallback },
    { "OutputMode",    FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, GET_OutputMode, SET_OutputMode, &clSVGSVGM },
    { "ParamNames",    FDF_VIRTUAL|FDF_VECTOR|FDF_CPPSTRING|FDF_R, GET_ParamNames },

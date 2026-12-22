@@ -6135,11 +6135,13 @@ static std::string filter_image_path(extSVG *Self, std::string_view Reference)
 struct filter_image_scope {
    objVectorFilter *Filter;
    const Field *Share;
+   const Field *ShareDoc;
    const Field *Release;
    std::map<std::string_view, const XTag *> Last;
 
-   filter_image_scope(objVectorFilter *Owner, const XTag &Tag) : Filter(Owner),
+   filter_image_scope(extSVG *Self, objVectorFilter *Owner, const XTag &Tag) : Filter(Owner),
       Share(FindField(Owner, kt::fieldhash("ShareImages"), nullptr)),
+      ShareDoc(FindField(Owner, kt::fieldhash("ShareDocument"), nullptr)),
       Release(FindField(Owner, kt::fieldhash("ReleaseImage"), nullptr))
    {
       for (const auto &child : Tag.Children) {
@@ -6148,7 +6150,17 @@ struct filter_image_scope {
          if (ref.starts_with('#') or not filter_svg_file(ref.substr(0, filter_file_length(ref)))) continue;
          if (safe_filter_path(ref)) Last[ref] = &child;
       }
-      if (Share and not Last.empty()) Filter->set(Share, 1);
+      if (Share and not Last.empty()) {
+         Filter->set(Share, 1);
+         if (ShareDoc and not Self->MaterialDocs.empty()) {
+            for (const auto &[ref, tag] : Last) {
+               const auto path = filter_image_path(Self, ref);
+               if (auto it = Self->MaterialDocs.find(path); it != Self->MaterialDocs.end()) {
+                  if (Filter->set(ShareDoc, it->second) IS ERR::Okay) Self->MaterialDocs.erase(it);
+               }
+            }
+         }
+      }
    }
 
    ~filter_image_scope() {
@@ -6478,9 +6490,9 @@ static objFilterCurve * parse_filter_curve(objVectorFilter *Filter, const XTag &
 }
 
 //********************************************************************************************************************
-// Resolve declarations against the completed filter, so they may precede the effects they name.
+// Resolve declarations against the completed filter.  Return true when the declaration replaces lighting inference.
 
-static void bind_surface_maps(extSVG *Self, objVectorFilter *Filter, const XTag &Tag)
+static bool bind_surface_maps(extSVG *Self, objVectorFilter *Filter, const XTag &Tag)
 {
    kt::Log log(__FUNCTION__);
 
@@ -6489,12 +6501,19 @@ static void bind_surface_maps(extSVG *Self, objVectorFilter *Filter, const XTag 
    kt::LogLevel level(-1);
 #endif
 
-   // Even an empty declaration replaces lighting inference.
-   Filter->bindMap(VFM::DIFFUSE, nullptr, MCH::RED);
+   // EffectXML uses infer="true" to carry a bump scale without fixing the lighting inputs.  An ordinary empty
+   // declaration still suppresses inference, as does any named map, even if its producer cannot be resolved.
+   const auto infer = Tag.attrib("infer");
+   bool explicit_maps = not (infer and iequals(*infer, "true"));
+   if (explicit_maps) Filter->bindMap(VFM::DIFFUSE, nullptr, MCH::RED);
 
    auto bind = [&](CSTRING Name, VFM Mode) {
       const auto result = Tag.attrib(Name);
       if (not result) return;
+      if (not explicit_maps) {
+         Filter->bindMap(VFM::DIFFUSE, nullptr, MCH::RED);
+         explicit_maps = true;
+      }
       const auto producer = Self->Effects.find(*result);
       if (producer IS Self->Effects.end()) {
          log.warning("Unknown %s result '%s' at line %d.", Name, result->c_str(), Tag.LineNo);
@@ -6521,6 +6540,22 @@ static void bind_surface_maps(extSVG *Self, objVectorFilter *Filter, const XTag 
    bind("metallic", VFM::METALLIC);
    bind("reflectivity", VFM::REFLECTIVITY);
 
+   if (const auto value = Tag.attrib("bumpScale")) {
+      auto text = trim_ws(*value);
+      bool ok = false;
+      if (text.ends_with('%')) {
+         text.remove_suffix(1);
+         if (const auto pct = kt::font_traits::parse_number(text); pct and (*pct >= 0.0)) {
+            if (const double ref_width = surface_filter_width(Self, Filter); ref_width > 0.0) {
+               ok = Filter->setBumpScale((*pct * 0.01) * ref_width) IS ERR::Okay;
+            }
+         }
+      }
+      else if (const auto scale = kt::font_traits::parse_number(text); scale) {
+         ok = Filter->setBumpScale(*scale) IS ERR::Okay;
+      }
+      if (not ok) log.warning("Invalid bumpScale '%s' at line %d.", value->c_str(), Tag.LineNo);
+   }
    if (const auto value = Tag.attrib("normalScale")) {
       const auto scale = kt::font_traits::parse_number(*value);
       if ((not scale) or (Filter->setNormalScale(*scale) != ERR::Okay)) {
@@ -6533,6 +6568,7 @@ static void bind_surface_maps(extSVG *Self, objVectorFilter *Filter, const XTag 
          log.warning("Invalid normalEdge '%s' at line %d.", edge->c_str(), Tag.LineNo);
       }
    }
+   return explicit_maps;
 }
 
 //********************************************************************************************************************
@@ -6694,7 +6730,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
             }
          }
 
-         filter_image_scope images(filter, Tag);
+         filter_image_scope images(Self, filter, Tag);
          feedback_sources feedback;
          const XTag *maps = nullptr;
          bool combined = false;
@@ -6963,7 +6999,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
          }
 
          for (const auto &[tag, curve] : curves) parse_fe_param_maps(filter, curve, *tag);
-         if (maps) bind_surface_maps(Self, filter, *maps);
+         const bool explicit_maps = maps and bind_surface_maps(Self, filter, *maps);
 
          auto &results = Self->FilterResults[filter->UID];
          for (const auto &[name, effect] : Self->Effects) results.emplace(name, effect->UID);
@@ -6973,7 +7009,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
          if (not Self->Cloning) {
             const auto added = Self->Scene->addDef(id, filter);
             if (added IS ERR::Okay) {
-               Self->SurfaceFilters.emplace(filter->UID, extSVG::SurfaceFilter { maps != nullptr, combined });
+               Self->SurfaceFilters.emplace(filter->UID, extSVG::SurfaceFilter { explicit_maps, combined });
             }
          }
 

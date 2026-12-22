@@ -2168,6 +2168,45 @@ static void update_hdr_flag(extSVG *Self)
 }
 
 //********************************************************************************************************************
+// Share static materials across expressions and feImage within one evaluation.  Only the outer scope releases
+// documents that were not transferred to a filter.
+
+static auto cache_material_docs(extSVG *Self)
+{
+   const bool nested = std::exchange(Self->CacheMaterialDocs, true);
+   return kt::Defer([Self, nested] {
+      if (nested) return;
+      Self->CacheMaterialDocs = false;
+      for (auto &[path, doc] : Self->MaterialDocs) FreeResource(doc);
+      Self->MaterialDocs.clear();
+   });
+}
+
+//********************************************************************************************************************
+// Reference width used to normalise a surface filter's BumpScale into a dimensionless tile-width fraction.
+
+static double surface_filter_width(extSVG *Self, objVectorFilter *Filter)
+{
+   VUNIT units = VUNIT::BOUNDING_BOX;
+   Unit filter_width(0);
+   if ((Filter->getUnits(units) IS ERR::Okay) and (units IS VUNIT::USERSPACE) and
+       (Filter->getWidth(filter_width) IS ERR::Okay) and (not filter_width.scaled()) and (filter_width.Value > 0.0)) {
+      return filter_width.Value;
+   }
+
+   // Heights are in user units.  Without a viewBox, retain the original width when AUTOSCALE resizes the viewport.
+   if (auto view = Self->Viewport) {
+      double view_width = 0.0;
+      if ((view->getViewWidth(view_width) IS ERR::Okay) and (view_width > 0.0)) return view_width;
+      if (Self->AutoscaleWidth.Value > 0.0) return Self->AutoscaleWidth.Value;
+
+      Unit width;
+      if ((view->getWidth(width) IS ERR::Okay) and (width.Value > 0.0)) return width.Value;
+   }
+   return 0.0;
+}
+
+//********************************************************************************************************************
 // Keep all declarations for later DataFeed() and ParseSymbol() calls.  A NIL request reconciles the current
 // selection with the live bindings.  The two APIs share the map bits, but only SVG has a bit for the final image.
 
@@ -2180,6 +2219,8 @@ static ERR update_surface_maps(extSVG *Self, SVGM Requested = SVGM::NIL)
 
    // A freed target can still be rendered from a private copy using the last known maps.
    auto available = Self->Scene ? (root_vector(Self) ? SVGM::FINAL : SVGM::NIL) : Self->AvailableMaps;
+   std::optional<double> bump_depth = Self->Scene ? std::nullopt : Self->BumpDepth;
+   bool bump_depth_explicit = false;
    auto &filters = Self->SurfaceFilters;
    scan_surface_filters(Self);
 
@@ -2212,6 +2253,16 @@ static ERR update_surface_maps(extSVG *Self, SVGM Requested = SVGM::NIL)
       if (eligible) {
          if (auto error = filter->getAvailableMaps(maps); error != ERR::Okay) return error;
          available |= SVGM(maps);
+
+         if (((maps & VFM::BUMP) != VFM::NIL) and ((not bump_depth) or (surface.Explicit and not bump_depth_explicit))) {
+            double bump_scale = 0.0;
+            if (filter->getBumpScale(bump_scale) IS ERR::Okay) {
+               if (const double ref_width = surface_filter_width(Self, *filter); ref_width > 0.0) {
+                  bump_depth = bump_scale / ref_width;
+                  bump_depth_explicit = surface.Explicit;
+               }
+            }
+         }
       }
 
       if ((Requested IS SVGM::NIL) and (mode IS SVGM::FINAL)) continue;
@@ -2244,6 +2295,7 @@ static ERR update_surface_maps(extSVG *Self, SVGM Requested = SVGM::NIL)
    for (const auto &change : changes) filters.at(change.ID).Selected = change.Next != VFM::FINAL;
 
    Self->AvailableMaps = available;
+   Self->BumpDepth = bump_depth;
    Self->OutputMode = mode;
    update_hdr_flag(Self);
    return ERR::Okay;
@@ -2445,6 +2497,8 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
       std::vector<std::string> &Paths;
       ~PopActivePath() { Paths.pop_back(); }
    } pop_active_path{ glActivePaths };
+
+   auto materials = cache_material_docs(Self);
 
 #ifndef DEBUG
    AdjustLogLevel(1);

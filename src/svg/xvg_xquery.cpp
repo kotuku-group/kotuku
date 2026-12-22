@@ -202,6 +202,60 @@ static std::string_view xvg_text_arg(const XPathValue &Arg, std::string &Content
    return {};
 }
 
+//********************************************************************************************************************
+// Reads the normalised bump height scale (height / tile width) of a referenced SVG material, or returns the empty
+// sequence for raster images, missing files or materials without a known height scale.  Static SVG documents are
+// cached during parsing or parameter evaluation so that a following feImage can reuse the parsed document.
+
+static ERR xvg_bump_depth_function(objXQuery *, std::string_view, const std::vector<XPathValue> &Args,
+   XPathValue &Result, APTR Meta)
+{
+   if (Args.size() != 1) return ERR::Args;
+   Result.Type = XPVT::NodeSet;
+
+   std::string content;
+   const auto href = trim_ws(xvg_text_arg(Args.front(), content));
+   if (href.empty() or href.starts_with('#') or (not safe_filter_path(href))) return ERR::Okay;
+   if (not filter_svg_file(href.substr(0, filter_file_length(href)))) return ERR::Okay;
+
+   auto self = ((svgXQueryContext *)Meta)->SVG;
+   std::string path;
+   if (not filter_volume_prefix(href)) path = folder(self);
+   path += href;
+
+   static thread_local int recursion_depth = 0;
+   if (recursion_depth >= 4) return ERR::Okay;
+   recursion_depth++;
+   auto pop = kt::Defer([&] { recursion_depth--; });
+
+   double depth = 0.0;
+   ERR err = ERR::FieldNotSet;
+
+   if (auto it = self->MaterialDocs.find(path); it != self->MaterialDocs.end()) {
+      err = it->second->getBumpDepth(depth);
+   }
+   else {
+      if (auto doc = objSVG::create::local(fl::Path(path))) {
+         err = doc->getBumpDepth(depth);
+         if (self->CacheMaterialDocs and ((doc->Flags & SVF::STATIC) != SVF::NIL)) {
+            if (self->MaterialDocs.size() >= 4) {
+               auto oldest = self->MaterialDocs.begin();
+               if (oldest->second) FreeResource(oldest->second);
+               self->MaterialDocs.erase(oldest);
+            }
+            self->MaterialDocs.emplace(std::move(path), doc);
+         }
+         else FreeResource(doc);
+      }
+   }
+
+   if (err IS ERR::Okay) {
+      Result.Type = XPVT::Number;
+      Result.NumberValue = depth;
+   }
+   return ERR::Okay;
+}
+
 static bool xvg_numeric_arg(const XPathValue &Arg, double &Number)
 {
    if (Arg.Type IS XPVT::Number) {
@@ -452,6 +506,7 @@ static objXQuery * compile_xvg_query(extSVG *Self, std::string_view Expr, int Li
    }
 
    if (error IS ERR::Okay) error = query->registerFunction("xvg:data", C_FUNCTION(xvg_data_function, &context));
+   if (error IS ERR::Okay) error = query->registerFunction("xvg:bumpDepth", C_FUNCTION(xvg_bump_depth_function, &context));
    for (auto document : context.DatasetDocuments) {
       if (error IS ERR::Okay) error = query->registerDocument(document);
    }

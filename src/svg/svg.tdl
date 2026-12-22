@@ -39,6 +39,7 @@ module({ name="SVG", copyright="Paul Manias © 2010-2026", version=1.0, timestam
     int(SVF) Flags     # SVG processing options and document status.
     int FrameRate      # Maximum frame rate to use for animation.
     ~int(SVGM) AvailableMaps
+    ~double BumpDepth
     ~int(SVGM) OutputMode
     ~string ParamSchema
   ]])

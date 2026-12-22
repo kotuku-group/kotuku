@@ -320,6 +320,38 @@ end
       math.abs(slopes[centre + 1] - 256 / h / 65535) < 1e-7, 'Keep both fractional displacement components')
 end
 
+@Test function EdgeBumpScaleUsesClientBounds()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local height = filter.new('FloodFX', { colour='white' })
+   local edge = filter.new('EdgeFX', { input=height, channel=MCH_ALPHA, outputMode=EOM_NORMAL, heightScale=0.25 })
+   check filter.mtBindMap(VFM_BUMP, height, MCH_ALPHA)
+   check filter.mtBindMap(VFM_NORMAL, edge, MCH_RED)
+   assert(filter.bumpScale is 0.25, 'User-space heights are independent of the client')
+
+   filter.primitiveUnits = VUNIT_BOUNDING_BOX
+   local scale = 0
+   filter.new('CustomFX', { input=edge, drawCallback=function()
+      scale = filter.bumpScale
+   end })
+   for width in values(array<int> { WIDTH, WIDTH * 2 }) do
+      local target <close> = makeTarget(width, HEIGHT)
+      check filter.mtRenderTo(target, nil)
+      local expected = 0.25 * math.sqrt((width * width + HEIGHT * HEIGHT) / 2)
+      assert(math.abs(scale - expected) < 1e-10, f'Expected a height of {expected} for width {width}, got {scale}')
+      try
+         local _ = filter.bumpScale
+         raise 'A shared filter must not retain the previous client bounds'
+      except e when ERR_FieldNotSet
+      end
+   end
+
+   edge.heightScale = 0
+   assert(filter.bumpScale is 0, 'Zero height is flat for every bounding box')
+   filter.bumpScale = 3
+   assert(filter.bumpScale is 3, 'An explicit bump scale is already in user units')
+end
+
 -- RenderTo selects the target precision independently of Evaluate's four-channel map interface.
 
 @Test function GreyMapPreservesEvaluationFormat()

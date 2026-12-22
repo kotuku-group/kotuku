@@ -4098,6 +4098,36 @@ filter_map_bindings resolve_filter_maps(extVectorFilter *Filter, extFilterEffect
 }
 
 //********************************************************************************************************************
+// Resolves the physical height scale of the filter's bump map in filter user units.  An explicit BumpScale takes
+// precedence (including 0 for flat surfaces).  Otherwise infer from an EdgeFX normal producer reading the same bump
+// map, or twice the derived LightingFX normal scale (which uses a 2x Sobel slope factor).
+
+std::optional<double> resolve_filter_bump_scale(extVectorFilter *Filter)
+{
+   if (Filter->SurfaceMaps.BumpScale) return *Filter->SurfaceMaps.BumpScale;
+
+   extFilterEffect *lighting = nullptr;
+   auto maps = resolve_filter_maps(Filter, lighting);
+   const auto bump = (extFilterEffect *)maps[VFM::BUMP].Effect;
+   if (not bump) return std::nullopt;
+
+   const auto &normal = maps[VFM::NORMAL];
+   if (normal.Effect and not normal.Derived) {
+      if (normal.Effect->classID() IS CLASSID::EDGEFX) {
+         return edge_normal_height_scale((const extFilterEffect *)normal.Effect, bump);
+      }
+      return std::nullopt;
+   }
+
+   if (normal.Derived) {
+      if (Filter->SurfaceMaps.Explicit) return 2.0 * std::abs(Filter->SurfaceMaps.NormalScale);
+      if (lighting) return 2.0 * std::abs(((extLightingFX *)lighting)->MapHeight);
+   }
+
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
 // Returns the first lighting effect that differentiates the explicitly declared bump map, or nullptr if no lighting
 // effect reads it.
 
