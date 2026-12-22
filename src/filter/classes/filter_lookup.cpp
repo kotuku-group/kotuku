@@ -61,16 +61,16 @@ space does not affect the result.  Numerical input is interpolated from its vali
 A normal map produced by @LightingFX is still recognised as such after the lookup, but its normals are not rotated, so
 lookups that rotate the input, such as swirls and polar remaps, leave them pointing the wrong way.
 
-With `BILINEAR` or `AUTO`, lookups that compress the source average several bilinear samples over the estimated
-source area covered by the output pixel.  LookupFX estimates that area from the scale and neighbouring map values.
+By default, `BILINEAR` and `AUTO` average several bilinear samples where the lookup compresses the source.  With
+#Antialias enabled, LookupFX estimates the source area of each pixel from the scale and neighbouring map values.
 This reduces aliasing in swirls, polar remaps and repeated textures.  Sampling is capped, so extreme compression
 and abrupt changes in the coordinate maps can still produce artefacts.  `NEIGHBOUR` samples a single point.
 
 The input is sampled at its producer's own @FilterEffect.ResolutionScale rather than being resampled to the
 LookupFX's density first.  A lookup that magnifies its source, such as a lens or the projection of a panorama onto a
 sphere, can therefore draw on extra detail from a producer with a higher ResolutionScale, while the lookup itself
-runs at the composition's density.  The footprint is measured in the producer's pixels, so a denser producer is also
-averaged over more samples where the lookup compresses it.
+runs at the composition's density.  With #Antialias enabled, the footprint is measured in the producer's pixels,
+so a denser producer is averaged over more samples where the lookup compresses it.
 
 When the client is rotated or skewed, the `CLAMP`, `REPEAT` and `MIRROR` edge modes address samples in the source
 region's own coordinates, so interpolation continues across its transformed edges as it does for @TileFX.
@@ -96,6 +96,7 @@ class extLookupFX : public extFilterEffect {
    MCH XChannel = MCH::RED, YChannel = MCH::GREEN;
    FEM EdgeMode = FEM::TRANSPARENT;
    VSM ResampleMethod = VSM::BILINEAR;
+   int Antialias = 1;
 
    // Coordinate maps.  Colour channels are read as stored.  Invalid, out-of-bounds and transparent map samples
    // read as NaN, which the InvalidFallback flag permits.
@@ -310,6 +311,8 @@ struct lookup_footprint_axis {
    int Samples = 1;
    bool Capped = false;
 
+   lookup_footprint_axis() = default;
+
    lookup_footprint_axis(lookup_point Delta, const lookup_axes &Axes) {
       if ((not std::isfinite(Delta.X)) or (not std::isfinite(Delta.Y))) return;
       const double dx = Axes.SampleX.XX * Delta.X + Axes.SampleX.XY * Delta.Y;
@@ -462,6 +465,7 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
    const auto edge = Self->EdgeMode;
    const bool wrap = (edge IS FEM::REPEAT) or (edge IS FEM::MIRROR);
    const bool nearest = Self->ResampleMethod IS VSM::NEIGHBOUR;
+   const bool supersample = Self->Antialias and (not nearest);
    const bool resolve_taps = filter_resolves_taps(source_transform, edge);
    auto sample_region = source.Valid;
    if ((edge != FEM::TRANSPARENT) and input.Producer) {
@@ -517,8 +521,12 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
    // Estimate the footprint before wrapping so a repeat or mirror seam does not change the sample count.
    const lookup_point affine_x = { axes.IdentityX.XX, axes.IdentityY.XX };
    const lookup_point affine_y = { axes.IdentityX.XY, axes.IdentityY.XY };
-   const lookup_footprint_axis fixed_x(nearest ? lookup_point{} : affine_x, axes);
-   const lookup_footprint_axis fixed_y(nearest ? lookup_point{} : affine_y, axes);
+   const bool use_neighbours = supersample and mapped;
+   lookup_footprint_axis fixed_x, fixed_y;
+   if (supersample and (not mapped)) {
+      fixed_x = lookup_footprint_axis(affine_x, axes);
+      fixed_y = lookup_footprint_axis(affine_y, axes);
+   }
    auto derivative = [&](lookup_point Before, lookup_point Centre, lookup_point After, lookup_point Affine) {
       return lookup_point{
          mapped_x ? axes.ScaleX * lookup_difference(Before.X, Centre.X, After.X) : Affine.X,
@@ -573,21 +581,23 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
          for (int y = StartY; y < EndY; y++) {
             auto row = data + std::ptrdiff_t(y) * stride;
             const auto current = map_row(y);
-            const auto above = map_row(y - 1), below = map_row(y + 1);
             auto read = [&](const lookup_map_row &Row, int X, int Y) {
                if (direct and valid.hit_test(X, Y)) return Row.read(X);
                return read_maps(X, Y);
             };
 
             // Advance the window even when the centre is invalid.  Border taps use the map's edge contract.
+            lookup_map_row above, below;
             lookup_point left, map_centre, right;
-            if (mapped and (not point)) {
+            if (use_neighbours) {
+               above = map_row(y - 1);
+               below = map_row(y + 1);
                map_centre = read(current, output.left - 1, y);
                right = read(current, output.left, y);
             }
 
             for (int x = output.left; x < output.right; x++) {
-               if (mapped and (not point)) {
+               if (use_neighbours) {
                   left = map_centre;
                   map_centre = right;
                   right = read(current, x + 1, y);
@@ -602,7 +612,7 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
                if ((not std::isfinite(centre.X)) or (not std::isfinite(centre.Y))) continue;
 
                auto across = fixed_x, down = fixed_y;
-               if (mapped and (not point)) {
+               if (use_neighbours) {
                   across = lookup_footprint_axis(derivative(left, map_centre, right, affine_x), axes);
                   down = lookup_footprint_axis(
                      derivative(read(above, x, y - 1), map_centre, read(below, x, y + 1), affine_y), axes);
@@ -727,7 +737,7 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
       };
 
       const bool multiple = (fixed_x.Samples > 1) or (fixed_y.Samples > 1);
-      const auto cost = ((mapped and (not point)) or multiple) ? PROCEDURAL_PIXEL_COST : 1;
+      const auto cost = (use_neighbours or multiple) ? PROCEDURAL_PIXEL_COST : 1;
       filter_rows(output.width(), output.top, output.bottom, render_rows, cost);
    };
 
@@ -747,6 +757,22 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
       if (source.Encoding IS CS::LINEAR_RGB) return Self->Target->convertToRGB();
    }
    return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Antialias: Enables extra bilinear samples where the lookup compresses the source.
+
+Enabled by default.  Set to 0 to take one bilinear sample at the mapped pixel centre without consulting neighbouring
+coordinates.  This is useful for intermediate height or mask lookups where adjacent pixels can follow unrelated
+paths.  #ResampleMethod values of `BILINEAR` and `AUTO` honour this setting.  `NEIGHBOUR` always takes one sample.
+
+*********************************************************************************************************************/
+
+static ERR LOOKUPFX_SET_Antialias(extLookupFX *Self, int Value)
+{
+   return update_effect(Self, Self->Antialias, Value ? 1 : 0);
 }
 
 /*********************************************************************************************************************
@@ -830,8 +856,8 @@ The offset is in the units of #CoordinateMode, and must be finite.  The default 
 ResampleMethod: Selects the method used to sample the input between pixel centres.
 Lookup: VSM
 
-`NEIGHBOUR` and `BILINEAR` are supported, and `AUTO` selects `BILINEAR`.  Bilinear sampling uses multiple samples
-where the lookup compresses the source.  Other values return `ERR::NoSupport`.
+`NEIGHBOUR` and `BILINEAR` are supported, and `AUTO` selects `BILINEAR`.  Other values return `ERR::NoSupport`.
+See #Antialias for control over the number of bilinear samples.
 
 *********************************************************************************************************************/
 
@@ -978,6 +1004,7 @@ ERR lookup_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
    if (Effect.ResampleMethod IS VSM::NEIGHBOUR) Element.attribute("image-rendering", "optimizeSpeed");
    else write_filter_xml_resampling(Element, Effect.ResampleMethod);
+   if (not Effect.Antialias) Element.attribute("antialias", "false");
    return ERR::Okay;
 }
 
@@ -995,6 +1022,7 @@ static const FieldArray clLookupFXFields[] = {
    { "YChannel",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, LOOKUPFX_SET_YChannel, &clLookupFXMCH },
    { "EdgeMode",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, LOOKUPFX_SET_EdgeMode, &clLookupFXFEM },
    { "ResampleMethod", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, LOOKUPFX_SET_ResampleMethod, &clLookupFXVSM },
+   { "Antialias",      FDF_INT|FDF_RW, nullptr, LOOKUPFX_SET_Antialias },
    // Virtual fields
    { "XMap",           FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, LOOKUPFX_GET_XMap, LOOKUPFX_SET_XMap, CLASSID::FILTEREFFECT },
    { "YMap",           FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, LOOKUPFX_GET_YMap, LOOKUPFX_SET_YMap, CLASSID::FILTEREFFECT },

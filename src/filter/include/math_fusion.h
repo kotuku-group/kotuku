@@ -14,6 +14,10 @@ using namespace math_kernels;
 
 constexpr int MAX_REGS = 48;
 
+#ifdef UNIT_TESTS
+inline thread_local size_t glFusedSteps = 0;
+#endif
+
 struct operand {
    int ID = -1;
    double Value = 0;
@@ -25,13 +29,13 @@ struct operand {
 
 using lanes = std::array<operand, 4>;
 
-enum class opcode { EVAL, POSITION, STORE_SCALAR, STORE_VECTOR, STORE_IMAGE };
+enum class opcode { EVAL, POSITION, LUMINANCE, STORE_SCALAR, STORE_VECTOR, STORE_IMAGE, STORE_HDR };
 
 struct instruction {
    opcode Code;
    lanes Args;
    kernel Run = nullptr;
-   int X = -1, Y = -1;
+   std::array<int, 4> Dest = { -1, -1, -1, -1 };
    int Target = -1;
    bool Round = false;
    bool Strict = false;
@@ -78,14 +82,34 @@ struct program {
       const int x = new_value(), y = Second ? new_value() : -1;
       if (Second) Second->ID = y;
       const auto code = (Operator IS MTH::POSITION) ? opcode::POSITION : opcode::EVAL;
-      Ops.push_back({ code, Args, run, x, y, -1, round, Check });
+      Ops.push_back({ code, Args, run, { x, y, -1, -1 }, -1, round, Check });
       Strict |= Check;
       return { x };
    }
 
+   operand luminance(lanes Args) {
+      read(Args);
+      const int id = new_value();
+      Ops.push_back({ opcode::LUMINANCE, Args, nullptr, { id, -1, -1, -1 } });
+      return { id };
+   }
+
+   // Even a register-only result must pass through the float store before its next reader.  Separate
+   // destinations keep the original operands intact when a branch shares a channel or preserved alpha.
+
+   void store_hdr(lanes &Args, int Target, bool Internal, bool Check) {
+      read(Args);
+      instruction op = { .Code = opcode::STORE_HDR, .Args = Args, .Target = Target, .Strict = Check };
+      if (Internal) {
+         for (int i = 0; i < 4; i++) Args[i].ID = op.Dest[i] = new_value();
+      }
+      Ops.push_back(op);
+      Strict |= Check;
+   }
+
    void store(opcode Code, lanes Args, int Target, bool Check = false) {
       read(Args);
-      Ops.push_back({ Code, Args, nullptr, -1, -1, Target, false, Check });
+      Ops.push_back({ .Code = Code, .Args = Args, .Target = Target, .Strict = Check });
       Strict |= Check;
    }
 
@@ -117,7 +141,9 @@ struct program {
 
       for (int i = 0; i < int(Ops.size()); i++) {
          auto &op = Ops[i];
-         if ((not assign(op.X)) or (not assign(op.Y))) return false;
+         for (auto &id : op.Dest) {
+            if (not assign(id)) return false;
+         }
          for (auto &arg : op.Args) {
             if (arg.ID >= 0) arg.ID = Physical[arg.ID];
          }
@@ -129,7 +155,8 @@ struct program {
 
 //********************************************************************************************************************
 // Numeric instructions round immediately, including those whose only observable effect is a domain error.
-// IMAGE arithmetic keeps double precision until the encoder.  The last image instruction ends the program.
+// HDR stores apply float precision and coverage before later instructions can read the result.
+// Only the byte encoder ends the program.
 
 template<class Ops, bool Strict, class Encode>
 inline bool run_strip(const program &Program, strip *Regs, uint8_t *const *Rows, int X, int Count,
@@ -140,6 +167,28 @@ inline bool run_strip(const program &Program, strip *Regs, uint8_t *const *Rows,
       auto data = [&](int I) { return Regs[args[I].ID].Data; };
       bool error = false;
       switch (op.Code) {
+         case opcode::LUMINANCE: {
+            auto out = Regs[op.Dest[0]].Data;
+            for (int i = 0; i < Count; ++i) {
+               out[i] = 0.2126 * data(0)[i] + 0.7152 * data(1)[i] + 0.0722 * data(2)[i];
+            }
+            break;
+         }
+         case opcode::STORE_HDR: {
+            const auto r = args[0].bind(Regs), g = args[1].bind(Regs);
+            const auto b = args[2].bind(Regs), a = args[3].bind(Regs);
+            auto row = op.Target < 0 ? nullptr : (float *)Rows[op.Target] + 4 * X;
+            for (int i = 0; i < Count; ++i) {
+               float pixel[4];
+               auto dst = row ? row + 4 * i : pixel;
+               store_hdr_f32(dst, r[i], g[i], b[i], a[i], error);
+               if (op.Dest[0] >= 0) {
+                  for (int j = 0; j < 4; ++j) Regs[op.Dest[j]].Data[i] = dst[j];
+               }
+            }
+            if (Strict and op.Strict and error) return false;
+            break;
+         }
          case opcode::STORE_SCALAR:
             store_scalar_f32<false, Ops>(data(0), (float *)Rows[op.Target] + X, Count, error);
             break;
@@ -154,8 +203,8 @@ inline bool run_strip(const program &Program, strip *Regs, uint8_t *const *Rows,
                in.A.Value = CentreX;
                in.C.Value *= CentreY;
             }
-            auto out = Regs[op.X].Data;
-            auto second = (op.Y < 0) ? nullptr : Regs[op.Y].Data;
+            auto out = Regs[op.Dest[0]].Data;
+            auto second = (op.Dest[1] < 0) ? nullptr : Regs[op.Dest[1]].Data;
             op.Run(in, out, second, Count);
             if (op.Round) {
                auto round = [&](double *V) {

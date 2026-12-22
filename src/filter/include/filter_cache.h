@@ -124,6 +124,8 @@ struct filter_cache_entry {
    filter_surface_view View = {};     // Valid, OriginX/Y, Format, NormalMap, Encoding, Alpha
    size_t PinCount = 0;               // > 0 while referenced by an active draw or LastOutput
    int64_t ElapsedUS = 0;             // Time to produce this result
+   uint16_t ConsumerCount = 0;        // Planned reads, including bindings retired by a cache hit
+   bool Root = false;                 // Generator or external input
    bool Final = false;                // A hit can skip the entire draw
    filter_cache_entry *Prev = nullptr, *Next = nullptr; // Intrusive LRU list (Head = MRU, Tail = LRU)
 };
@@ -146,17 +148,17 @@ class filter_step_cache {
 
    // Transfers ownership of Surface into the cache and returns the new entry.  Returns nullptr (leaving Surface
    // untouched for the caller to manage) if Surface is null, Key is invalid, Surface->Bytes exceeds
-   // MAX_CACHED_STEP_BYTES, allocation fails, or a pinned entry already occupies Key.
+   // MAX_CACHED_STEP_BYTES, a transient result would exceed the budget, allocation fails, or Key is pinned.
    filter_cache_entry * insert(const filter_cache_key &Key, OBJECTID EffectUID, const TClipRectangle<int> &VectorClip,
       filter_surface *Surface, const filter_surface_view &View, size_t InitialPins = 0,
-      filter_surface **EvictedFreeList = nullptr, VFM MapMode = VFM::FINAL, int64_t ElapsedUS = 0,
+      filter_surface **EvictedFreeList = nullptr, VFM MapMode = VFM::FINAL, const filter_step *Step = nullptr,
       bool Final = false) noexcept;
 
    void unpin(filter_cache_entry *Entry) noexcept {
       if (Entry and (Entry->PinCount > 0)) Entry->PinCount--;
    }
 
-   // Recycles unpinned entries, preferring cheap and then older results.  Returns bytes moved.
+   // Recycles unpinned entries, preferring transient results and then the oldest in each tier.  Returns bytes moved.
    size_t evict_to_free_list(size_t TargetBytes, filter_surface *&FreeList) noexcept;
 
    // Recycles unpinned entries of EffectUID that share Format, MapMode and VectorClip but not Key onto FreeList.

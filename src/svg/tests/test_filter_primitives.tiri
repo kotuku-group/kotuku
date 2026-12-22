@@ -5396,6 +5396,29 @@ end
       f'Aliases must export canonical values: {xml}')
 end
 
+@Test global function LookupAntialiasRoundTrip()
+   -- Pixel 10 spans two red columns and one lime column.  Its centre is red.
+   local svg <close> = lookupDocument('<xvg:feLookup in="SourceGraphic" scaleX="3" edgeMode="repeat"/>')
+   local fx = lookupFX(svg)
+   assert(fx.antialias is 1, 'Lookup must antialias by default')
+   assert(lookupPixel(svg, 10, 30) is '170,85,0,255', 'The default must average all three columns')
+   fx.antialias = 0
+   assert(lookupPixel(svg, 10, 30) is '255,0,0,255', 'Disabling antialiasing must redraw from the centre')
+   fx.antialias = 1
+   assert(lookupPixel(svg, 10, 30) is '170,85,0,255', 'Re-enabling antialiasing must restore the average')
+
+   for _, value in array<str> { 'true', '1', 'false', '0' } do
+      local enabled = (value is 'true') or (value is '1')
+      local effects = f'<xvg:feLookup in="SourceGraphic" scaleX="3" edgeMode="repeat" antialias="{value}"/>'
+      local xml = lookupRoundTrip(effects, f'Antialias {value}')
+      if enabled then
+         assert(not xml.find('antialias'), f'Default antialias must be omitted in {xml}')
+      else
+         assert(xml.find('antialias="false"'), f'Disabled antialias must be preserved in {xml}')
+      end
+   end
+end
+
 @Test global function LookupFlipRenders()
    local svg <close> = lookupDocument('<xvg:feLookup in="SourceGraphic" scaleX="-1" offsetX="1"/>')
    assert(lookupPixel(svg, 5, 30) is '0,255,0,255', 'The left half must read the right half')
@@ -5460,7 +5483,7 @@ end
 @Test global function LookupInvalidAttributesKeepDefaults()
    local svg <close> = lookupDocument('<xvg:feLookup in="SourceGraphic" xChannelSelector="purple" ' ..
       'coordinateMode="pixels" scaleX="abc" offsetY="inf" edgeMode="wobble" image-rendering="crisp" xMap="missing" ' ..
-      'xvg:resampleMethod="7"/>')
+      'antialias="invalid" xvg:resampleMethod="7"/>')
    local xml = effectXML(svg)
    assert(xml is '<xvg:feLookup in="SourceGraphic"/>', f'Invalid attributes must keep the defaults: {xml}')
    assert(lookupPixel(svg, 5, 30) is '255,0,0,255', 'The filter must still draw as an identity lookup')

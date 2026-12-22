@@ -328,7 +328,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'HSL: Hue (degrees), saturation and lightness in encoded sRGB.',
     'HSV: Hue (degrees), saturation and value in encoded sRGB.',
     'LAB: CIE 1976 L* (0 to 100), a* and b* referenced to D65 sRGB.',
-    'HSY: Hue (degrees), relative saturation and Rec. 601 luma in encoded sRGB.')
+    'HSY: Hue (degrees), relative saturation and Rec. 601 luma in encoded sRGB.',
+    'NORMAL: Signed X, Y and Z components from -1 to 1, stored as normal map bytes even in HDR filters.')
 
   enums('PCM', { type='int', start=0, comment='Tonal colour preservation in GradeFX and RemapFX.' },
     'NONE: Apply tonal adjustments independently to each RGB channel.  This is the default.',
@@ -937,6 +938,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(MCH) YChannel
     ~int(FEM) EdgeMode
     ~int(VSM) ResampleMethod
+    ~int Antialias
     ~obj(FilterEffect) XMap
     ~obj(FilterEffect) YMap
     ~obj(FilterEffect) Coordinates

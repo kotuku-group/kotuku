@@ -6,7 +6,7 @@
     <name>ChannelFX</name>
     <type>class</type>
     <module>Filter</module>
-    <comment>Extracts, assembles or replaces the channels of RGB, HSL, HSV, HSY and CIE Lab colour models.</comment>
+    <comment>Extracts, assembles or replaces colour channels and signed normal components.</comment>
     <version>1</version>
     <id>50654649</id>
     <idstring>CHANNELFX</idstring>
@@ -30,7 +30,12 @@ replaces the output alpha when <fl>Channel</fl> is not <code>ALPHA</code>.</type
 <p><fl>ColourModel</fl> selects the channels that <fl>Channel</fl>, <fl>First</fl>, <fl>Second</fl> and <fl>Third</fl> refer to:</p>
 <types type="ColourModel">
 <type name="RGB">Red, green and blue in the range 0 to 1, in the effect's colour space.  With a
-<code>color-interpolation-filters</code> of <code>linearRGB</code> the values are linear light, otherwise they are encoded sRGB.</type>
+<code>color-interpolation-filters</code> of <code>linearRGB</code> the values are linear light, otherwise they are encoded sRGB.
+When extracting RGB from a normal map, each value is the stored byte divided by 255 in every colour space.</type>
+<type name="NORMAL">Signed X, Y and Z components in the range -1 to 1.  Each byte stores 128 plus 127 times
+the component, with Y increasing downwards.  <code>ASSEMBLE</code> and <code>REPLACE</code> write normal map bytes directly, even in HDR
+filters.  Supply unit normals for <class name="LightingFX">LightingFX</class>.  Components are quantised independently and alpha remains in the
+range 0 to 1.</type>
 <type name="HSL">Hue in degrees from 0 up to 360, then saturation and lightness from 0 to 1, computed from encoded
 sRGB.</type>
 <type name="HSV">Hue in degrees from 0 up to 360, then saturation and value from 0 to 1, computed from encoded
@@ -132,7 +137,7 @@ exactly zero a* and b*.</type>
       <access read="R" write="S">Read/Set</access>
       <type lookup="CHM">CHM</type>
       <description>
-<p>The default is <code>RGB</code>.  Refer to the class description for the units of each model's channels.  <code>RGB</code> follows the effect's colour space, whereas <code>HSL</code>, <code>HSV</code>, <code>HSY</code> and <code>LAB</code> always convert from and to encoded sRGB.</p>
+<p>The default is <code>RGB</code>.  Refer to the class description for the units of each model's channels.</p>
 <types lookup="CHM"/>
       </description>
     </field>
@@ -316,6 +321,7 @@ exactly zero a* and b*.</type>
       <const name="HSV">Hue (degrees), saturation and value in encoded sRGB.</const>
       <const name="HSY">Hue (degrees), relative saturation and Rec. 601 luma in encoded sRGB.</const>
       <const name="LAB">CIE 1976 L* (0 to 100), a* and b* referenced to D65 sRGB.</const>
+      <const name="NORMAL">Signed X, Y and Z components from -1 to 1, stored as normal map bytes even in HDR filters.</const>
       <const name="RGB">Red, green and blue channels in the effect colour space.  This is the default.</const>
     </constants>
 

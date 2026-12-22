@@ -647,7 +647,8 @@ apply its own lighting to the material, rather than receiving an image that has 
 
 The default, `FINAL`, renders the complete document.  Scalar maps such as `BUMP`, `AO` and `ROUGHNESS` are rendered
 as opaque greyscale.  Combine them with an #OutputMode of `HEIGHT` to use them as floating-point fields; their
-precision is limited to 8 bits per sample.
+precision is limited to 8 bits per sample.  With #OutputMode set to `IMAGE`, a `NORMAL` map keeps its signed
+byte encoding and downward Y axis through @LookupFX and @TileFX, including in HDR filters.
 
 The field can be set before or after #Path.  If a source has already been loaded from #Path, it is rendered again
 with the new map.  A map other than `FINAL` is rejected with `ERR::NoSupport` if the source is not an SVG document,
@@ -671,7 +672,10 @@ static ERR IMAGEFX_SET_SurfaceMap(extImageFX *Self, VFM Value)
       }
    }
    else if (Self->Bitmap and (Value != VFM::FINAL)) return ERR::NoSupport; // A client bitmap has no maps
+   else effect_modified(Self);
 
+   if (Self->Filter and (Self->OutputMode IS FOM::IMAGE) and
+       ((Self->SurfaceMap IS VFM::NORMAL) != (Value IS VFM::NORMAL))) Self->Filter->GraphRevision++;
    Self->SurfaceMap = Value;
    return ERR::Okay;
 }
@@ -876,10 +880,12 @@ filter_operation describe_imagefx(const extFilterEffect *Effect)
    using enum filter_surface_format;
    const auto self = (const extImageFX *)Effect;
    const bool hdr = self->OutputMode IS FOM::HDR;
+   const bool normal = (self->SurfaceMap IS VFM::NORMAL) and (self->OutputMode IS FOM::IMAGE);
    return {
       .Inputs = filter_inputs::GENERATOR,
       .Format = hdr ? RGBA_F32 : (self->OutputMode IS FOM::HEIGHT ? SCALAR_F32 : RGBA8),
-      .SupportsHDR = (self->OutputMode IS FOM::IMAGE) and self->has_hdr_source(),
-      .ExplicitColourFormat = hdr
+      .SupportsHDR = (self->OutputMode IS FOM::IMAGE) and (not normal) and self->has_hdr_source(),
+      .ExplicitColourFormat = hdr,
+      .NormalMap = normal
    };
 }

@@ -293,6 +293,83 @@ bool test_lru_cache_operations(kt::Log &Log)
    return true;
 }
 
+// Fill the cache with descriptors only.  Even an expensive single-use result must yield to a cheap generator,
+// a shared input or the final output.
+
+bool test_cache_retention(kt::Log &Log)
+{
+   filter_step_cache cache;
+   constexpr size_t bytes = MAX_RETAINED_FILTER_BYTES / 4;
+   const TClipRectangle<int> clip = { 0, 0, 2048, 2048 };
+   filter_step source = {};
+   const filter_input input = { .Source = VSF::REFERENCE, .Producer = &source };
+   auto insert = [&](int ID, uint16_t Consumers, bool Root = false, bool Final = false) {
+      filter_step step = {};
+      if (not Root) step.Inputs = std::span(&input, 1);
+      step.CacheConsumers = Consumers;
+      step.ElapsedUS = ((Consumers IS 1) and (not Root)) ? 35000 : 100;
+      auto surface = std::make_unique<filter_surface>();
+      surface->Bytes = bytes;
+      auto entry = cache.insert(filter_cache_key::nonce(ID), ID, clip, surface.get(), {}, 0, nullptr,
+         VFM::FINAL, &step, Final);
+      if (entry) surface.release();
+      return entry;
+   };
+
+   auto final = insert(1, 0, false, true);
+   auto root = insert(2, 1, true);
+   auto shared = insert(3, 2);
+   auto transient = insert(4, 1);
+   CHECK(final and final->Final and root and root->Root and shared and (shared->ConsumerCount IS 2) and transient,
+      "Record the planned roles of all four results");
+   CHECK(cache.bytes() IS MAX_RETAINED_FILTER_BYTES, "Admit the last result that fits exactly");
+
+   for (int id = 5; id < 517; ++id) {
+      CHECK(not insert(id, 1), "Refuse transient %d without transferring ownership", id);
+   }
+   CHECK((cache.evictions() IS 0) and (cache.size() IS 4), "Rejected results must not churn the cache");
+   CHECK((cache.trim_to(3 * bytes) IS bytes) and (not cache.evict_effect(4)), "Reclaim the transient first");
+   CHECK((cache.trim_to(bytes) IS 2 * bytes) and (cache.evict_effect(1) IS bytes), "Retain the final result last");
+   return true;
+}
+
+// A long chain between a fork and a join needs only a few live surfaces.  An edit at the join must reuse both
+// branches even when the full set of intermediates would exceed the retained storage limit.
+
+bool test_deep_cache_chain(kt::Log &Log)
+{
+   constexpr int size = 512;
+   constexpr size_t bytes = size * size * 4;
+   lookup_tests::lookup_scene scene(nullptr, size);
+   objBitmap::create target({ fl::Width(size), fl::Height(size), fl::BitsPerPixel(32), fl::Flags(BMF::ALPHA_CHANNEL) });
+   CHECK(scene.ready() and target.ok(), "Create cache pressure fixture");
+   const auto filter = scene.Filter;
+   CHECK(filter->setHeight(Unit(size)) IS ERR::Okay, "Use full-sized intermediates");
+   auto root = objFloodFX::create::local(scene.owner());
+   auto shared = objTransformFX::create::local(scene.owner());
+   CHECK(root and shared and (root->setColour({ 1, 0, 0 }) IS ERR::Okay), "Create a shared red input");
+   for (size_t i = 0; i < 2 * MAX_RETAINED_FILTER_BYTES / bytes; ++i) {
+      CHECK(objTransformFX::create::local(scene.owner()), "Create chain step %zu", i);
+   }
+   auto final = objCompositeFX::create::local(scene.owner(), kt::FieldValue("MixType", int(VSF::GRAPHIC)));
+   CHECK(final and (final->setMix(shared) IS ERR::Okay), "Combine the chain with its original input");
+   CHECK(filter->renderTo(target.get(), nullptr) IS ERR::Okay, "Render the chain");
+   const auto cache = filter->StepCache.get();
+   CHECK(cache and (cache->bytes() IS MAX_RETAINED_FILTER_BYTES) and (cache->evictions() IS 0),
+      "Fill the budget without evicting results on the cold draw");
+   CHECK((filter->renderTo(target.get(), nullptr) IS ERR::Okay) and (cache->TestLastHits IS 1) and
+      (cache->TestLastMisses IS 0), "A warm draw should hit the final result");
+
+   CHECK((final->setOperator(OP::OUT) IS ERR::Okay) and (filter->renderTo(target.get(), nullptr) IS ERR::Okay),
+      "Edit only the final composite");
+   CHECK((cache->TestLastHits IS 2) and (cache->TestLastMisses IS 1) and (cache->evictions() IS 1),
+      "Reuse both inputs and evict only the superseded composite");
+   CHECK((shared->setXOffset(1) IS ERR::Okay) and (filter->renderTo(target.get(), nullptr) IS ERR::Okay),
+      "Rebuild the chain after a change to the shared input");
+   CHECK(((extFilterEffect *)root)->TestDrawCount IS 1, "The generator must survive both edits");
+   return true;
+}
+
 bool test_surface_view_hashing(kt::Log &Log)
 {
    // 1. RGBA8: tightly packed vs padded stride + garbage outside Valid rectangle
@@ -657,8 +734,8 @@ void filter_cache_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterCacheTests");
    for (auto test : { test_hasher_canonicalisation, test_step_key_sensitivity, test_normal_output_key,
-         test_lru_cache_operations, test_surface_view_hashing, test_surface_map_plan, test_surface_map_normals,
-         test_grey16_render, test_grey16_occlusion }) {
+         test_lru_cache_operations, test_cache_retention, test_deep_cache_chain, test_surface_view_hashing,
+         test_surface_map_plan, test_surface_map_normals, test_grey16_render, test_grey16_occlusion }) {
       ++Total;
       if (test(log)) ++Passed;
    }

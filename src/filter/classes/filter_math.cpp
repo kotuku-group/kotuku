@@ -658,14 +658,8 @@ static bool math_draw_rows(const math_evaluator &Eval, const filter_render_conte
             bool error = false;
             if (Eval.Mode IS FOM::HDR) {
                for (int i=0; i < n; ++i) {
-                  const auto channel = [&](double Value) {
-                     if (std::abs(Value) <= FLOAT_LIMIT) return float(Value);
-                     error = true;
-                     return 0.0f;
-                  };
                   const double opacity = preserve ? alpha.Data[i] : (mode IS MAM::OPAQUE ? 1.0 : output[3][i]);
-                  write_hdr_pixel(frow + 4 * (x + i), channel(output[0][i]), channel(output[1][i]),
-                     channel(output[2][i]), channel(opacity));
+                  store_hdr_f32(frow + 4 * (x + i), output[0][i], output[1][i], output[2][i], opacity, error);
                }
             }
             else if (image) encode(output, alpha.Data, brow + 4 * x, n, Eval.Offset, error);

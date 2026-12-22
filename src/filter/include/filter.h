@@ -136,6 +136,7 @@ struct filter_operation {
    bool PrimaryOptional = false;      // Allow SourceType == VSF::NONE on Input
    bool PrimaryNativeOnly = false;    // A numerical Input requires a native producer rather than RGBA8 map channels
    bool PrimaryNativeGrid = false;    // Input is read at its producer's own pixel density (see NativeGrid)
+   bool PrimaryNormalMap = false;     // Interpret the primary RGBA8 input as signed normals when resampling
    bool SecondaryOptional = false;    // Allow MixType == VSF::NONE on Mix
    float NumericClipValue = INVALID_FILTER_SAMPLE; // Fill value for unrendered or clipped numerical pixels
    bool NormalMap = false;                         // True if an RGBA8 result stores signed normal components as data
@@ -377,6 +378,13 @@ struct filter_step {
    int64_t ElapsedUS = 0;              // Execution cost for cache retention
    bool Volatile = false;              // Not cacheable, or reads a result that is not; never looked up or cached
    bool Required = true;               // False if no consumer needs this step after cache frontier lookup
+   bool Retain = false;                // A place was budgeted for this result before drawing
+   uint16_t CacheConsumers = 0;        // Planned bindings before a cache hit can retire any of them
+
+   // A generator can still read earlier steps through named inputs or parameter maps.
+   bool cache_root() const {
+      return std::ranges::none_of(Inputs, [](const filter_input &Input) { return Input.Producer; });
+   }
 };
 
 //********************************************************************************************************************
@@ -393,7 +401,6 @@ struct math_cluster_step {
 constexpr size_t MAX_MATH_CLUSTER = 192;
 
 bool can_fuse_math(const filter_render_context &, const filter_step &, bool &);
-bool cheap_math_step(const extFilterEffect *);
 ERR draw_math_cluster(filter_render_context &, std::span<filter_step>, std::span<const math_cluster_step>);
 
 //********************************************************************************************************************

@@ -310,9 +310,15 @@ filter_cache_entry * filter_step_cache::find(const filter_cache_key &Key, OBJECT
 
 filter_cache_entry * filter_step_cache::insert(const filter_cache_key &Key, OBJECTID EffectUID,
    const TClipRectangle<int> &VectorClip, filter_surface *Surface, const filter_surface_view &View,
-   size_t InitialPins, filter_surface **EvictedFreeList, VFM MapMode, int64_t ElapsedUS, bool Final) noexcept
+   size_t InitialPins, filter_surface **EvictedFreeList, VFM MapMode, const filter_step *Step, bool Final) noexcept
 {
    if ((not Surface) or (not Key.valid()) or (Surface->Bytes > MAX_CACHED_STEP_BYTES)) return nullptr;
+
+   // A chain link cannot displace another link or any more valuable result.  Reject it before touching the LRU.
+   const bool root = Step and Step->cache_root();
+   const uint16_t consumers = Step ? Step->CacheConsumers : 0;
+   if ((not Final) and (not root) and (consumers <= 1) and
+       (CachedBytes + Surface->Bytes > MAX_RETAINED_FILTER_BYTES)) return nullptr;
 
    if (auto it = Entries.find(Key); it != Entries.end()) {
       if (it->second->PinCount > 0) return nullptr;
@@ -328,7 +334,9 @@ filter_cache_entry * filter_step_cache::insert(const filter_cache_key &Key, OBJE
       .Surface = Surface,
       .View = View,
       .PinCount = InitialPins,
-      .ElapsedUS = ElapsedUS,
+      .ElapsedUS = Step ? Step->ElapsedUS : 0,
+      .ConsumerCount = consumers,
+      .Root = root,
       .Final = Final
    };
    if (not entry) return nullptr;
@@ -344,10 +352,13 @@ filter_cache_entry * filter_step_cache::insert(const filter_cache_key &Key, OBJE
 filter_cache_entry * filter_step_cache::eviction_candidate() const noexcept
 {
    filter_cache_entry *candidate = nullptr;
-   int lowest = 4;
+   int lowest = 5;
    for (auto entry = Tail; entry; entry = entry->Prev) {
       if (entry->PinCount) continue;
-      const int priority = entry->Final ? 3 : ((entry->ElapsedUS >= 10000) ? 2 : (entry->ElapsedUS >= 1000));
+      int priority = 0;
+      if (entry->Final) priority = 4;
+      else if (entry->Root) priority = 3;
+      else if (entry->ConsumerCount > 1) priority = (entry->ElapsedUS >= 10000) ? 2 : 1;
       if (priority >= lowest) continue;
       candidate = entry;
       lowest = priority;

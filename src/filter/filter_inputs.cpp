@@ -514,16 +514,20 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
    const bool lighting = Effect->classID() IS CLASSID::LIGHTINGFX;
    const bool normal = lighting and (Input.Role IS filter_input_role::NAMED);
 
-   // A normal map stays byte data at a normal binding.  A colour operation can use its displayed image.
+   // The same bitmap can supply both colour and signed normals.  Set the interpretation on this binding only.
 
-   if ((not MapSampler) and (not normal) and (step->Format IS RGBA_F32)) Output.NormalMap = false;
+   if (step->Operation.PrimaryNormalMap and (Input.Role IS filter_input_role::INPUT) and (format IS RGBA8)) {
+      Output.NormalMap = true;
+   }
+   else if ((not MapSampler) and (not normal) and (step->Format IS RGBA_F32)) Output.NormalMap = false;
 
    if (is_colour_format(format) and (not MapSampler) and (not Output.NormalMap)) {
       const auto &op = step->Operation;
 
       // Display transforms decode byte inputs inline, except when a grid change needs linear resampling.
+      // A normal map replacement always needs a byte image for its base, even on a different grid.
 
-      if (op.ExplicitColourFormat) {
+      if (op.ExplicitColourFormat and (not op.NormalMap)) {
          if (scale) format = RGBA_F32;
       }
       else if ((filter->Precision IS VFP::HDR) or (format IS RGBA_F32)) {
@@ -602,7 +606,7 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
    for (const auto &entry : adapted) {
       if ((entry.Data IS Output.Data) and (entry.Format IS Output.Format) and (entry.View.Format IS format) and
           (entry.ColourSpace IS colour_space) and (entry.Method IS method) and (entry.TargetScale IS render.Scale) and
-          (entry.TargetClip.as_array() IS clip.as_array())) {
+          (entry.View.NormalMap IS Output.NormalMap) and (entry.TargetClip.as_array() IS clip.as_array())) {
          Output = entry.View;
          return ERR::Okay;
       }

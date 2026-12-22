@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include "filter_sampling.h"
 #include "../../link/linear_rgb.h"
 #include "../../link/simd.h"
 
@@ -668,6 +669,18 @@ template<bool Strict, class Ops = scalar>
 inline void store_vector_f32(const double *X, const double *Y, float *Dst, int Count, bool &Failed)
 {
    Ops::template store<Strict, true>(X, Y, Dst, Count, Failed);
+}
+
+// Match the precision and coverage of a materialised HDR surface at every MathFX boundary.
+
+inline void store_hdr_f32(float *Pixel, double R, double G, double B, double A, bool &Error)
+{
+   auto channel = [&](double Value) {
+      if (std::abs(Value) <= FLOAT_LIMIT) return float(Value);
+      Error = true;
+      return 0.0f;
+   };
+   write_hdr_pixel(Pixel, channel(R), channel(G), channel(B), channel(A));
 }
 
 //********************************************************************************************************************
