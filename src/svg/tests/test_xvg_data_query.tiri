@@ -1,5 +1,5 @@
 -- $TIRI
-   include 'svg', 'vector', 'display'
+   include 'svg', 'vector', 'display', 'filter'
    module display as mGfx
 
 local glRoot = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" ' ..
@@ -87,6 +87,107 @@ end
    local names = ''
    for name in values(svg.paramNames) do names ..= name .. ' ' end
    assert(names is 'offset paint ', f'Unexpected parameter names: {names}')
+end
+
+@Test function GeneratedSceneLightingUsesSVGChildren()
+   local scene <close>, svg <close> = openChart([=[
+      <defs><xvg:query><![CDATA[
+         <xvg:lighting><fePointLight x="10" y="20" z="30"/></xvg:lighting>
+      ]]></xvg:query></defs>
+   ]=])
+   assert(scene.lighting.lightCount is 1, 'The generated point light must reach the scene')
+end
+
+@Test function GeneratedFilterLightingUsesSVGChildren()
+   local scene <close>, svg <close> = openChart([=[
+      <filter id="lit"><xvg:query><![CDATA[
+         <xvg:feLighting><feDistantLight azimuth="10" elevation="20"/></xvg:feLighting>
+      ]]></xvg:query></filter>
+   ]=])
+   local _, filter = check scene.mtFindDef('lit')
+   local light = obj.find(filter.children('LightingFX')[0])
+   local geometry = struct.new('LightGeometry')
+   check light.mtGetLight(0, geometry)
+   assert(geometry.azimuth is 10 and geometry.elevation is 20, 'The generated distant light must keep its angles')
+end
+
+@Test function GeneratedShapeAnimation()
+   local scene <close>, svg <close> = openChart([=[
+      <xvg:query><![CDATA[
+         <xvg:shape><animate attributeName="opacity" from="0" to="1" dur="1s"/></xvg:shape>
+      ]]></xvg:query>
+   ]=])
+   assert(svg.duration is 1, 'The generated shape must contribute its animation to the timeline')
+end
+
+@Test function GeneratedTransformOriginAnimation()
+   local scene <close>, svg <close> = openChart([=[
+      <filter id="post"><xvg:query><![CDATA[
+         <xvg:feTransform transform="scale(1.01)">
+            <animate attributeName="originX" values="350;300;250" dur="2s"/>
+            <animate attributeName="originY" values="300;350;300" dur="2s"/>
+         </xvg:feTransform>
+      ]]></xvg:query></filter>
+   ]=])
+   local _, filter = check scene.mtFindDef('post')
+   local effect = obj.find(filter.children('TransformFX')[0])
+   check svg.acSeek(0, SEEK_START)
+   assert(effect.originX is 350 and effect.originY is 300, 'The transform must start at the first pivot')
+   check svg.acSeek(1, SEEK_START)
+   assert(effect.originX is 300 and effect.originY is 350, 'The transform must follow the animated pivot')
+end
+
+@Test function QueryInsidePrefixedElement()
+   local scene <close>, svg <close> = openChart([[
+      <defs><xvg:lighting>
+         <xvg:query><fePointLight x="10" y="20" z="30"/></xvg:query>
+      </xvg:lighting></defs>
+   ]])
+   assert(scene.lighting.lightCount is 1, 'A query inside xvg:lighting must inherit the SVG default namespace')
+end
+
+@Test function QueryRespectsDefaultNamespaceOverrides()
+   local scene <close>, svg <close> = openChart([=[
+      <defs><xvg:lighting xmlns="urn:other">
+         <xvg:query xmlns="http://www.w3.org/2000/svg"><![CDATA[<fePointLight x="1"/>]]></xvg:query>
+         <xvg:query><![CDATA[
+            (<fePointLight x="2"/>, <fePointLight xmlns="http://www.w3.org/2000/svg" x="3"/>)
+         ]]></xvg:query>
+      </xvg:lighting></defs>
+   ]=])
+   assert(scene.lighting.lightCount is 2, 'The first query must restore SVG without changing its sibling')
+   local geometry = struct.new('LightGeometry')
+   check scene.lighting.mtGetLight(0, geometry)
+   assert(geometry.x is 1, 'The first query must use its own default namespace')
+   check scene.lighting.mtGetLight(1, geometry)
+   assert(geometry.x is 3, 'The explicit SVG namespace must be preserved')
+end
+
+@Test function GeneratedElementClearsDefaultNamespace()
+   local scene <close>, svg <close> = openChart([=[
+      <defs><xvg:query xmlns="urn:other"><![CDATA[
+         let $light := <fePointLight x="10" y="20" z="30"/>
+         return <xvg:lighting xmlns="">{$light}</xvg:lighting>
+      ]]></xvg:query></defs>
+   ]=])
+   assert(scene.lighting.lightCount is 1, 'An empty xmlns must clear the foreign default for the inserted light')
+end
+
+@Test function RejectsGeneratedXVGDeclarations()
+   local body = [=[
+      <xvg:query xmlns="http://www.kotuku.dev/xmlns/svg"><![CDATA[
+         <wrapper>
+            <xvg:shape id="hiddenShape">
+               <animate xmlns="http://www.w3.org/2000/svg" attributeName="opacity" from="0" to="1" dur="1s"/>
+            </xvg:shape>
+         </wrapper>
+      ]]></xvg:query>
+      <use href="#hiddenShape"/>
+   ]=]
+   for name in values(array<str> { 'xvg:data', 'data', 'prolog', 'params', 'query', 'let' }) do
+      local scene <close>, svg <close> = openChart(body.replace('wrapper', name))
+      assert(svg.duration is 0, f'Generated <{name}> must not expose its children to <use>')
+   end
 end
 
 @Test function GeneratesJSONBarsAndKeepsDataLiteral()

@@ -9,6 +9,7 @@ static const std::string * find_param(extSVG *, const ParamScope *, std::string_
    const SVGDerivedParams * = nullptr, XvgValueKind * = nullptr) noexcept;
 
 static uint32_t svg_tag_hash(const XTag &) noexcept;
+static uint32_t svg_tag_hash(const XTag &, uint32_t) noexcept;
 static bool svg_tag_is(const XTag &, uint32_t) noexcept;
 static std::string_view folder(extSVG *);
 static std::string percent_decode(std::string_view);
@@ -1549,15 +1550,33 @@ static void expand_xvg_queries(extSVG *Self, objXML::TAGS &Tags)
       for (const auto &[prefix, uri] : Self->XQuery->ConstructorNamespaces) register_uri(uri);
    }
 
-   auto imported = [&](auto &Visit, const XTag &Source, int Parent, uint32_t Namespace, int Line,
+   // A prefix selects the element's own namespace.  Only xmlns changes the default for unprefixed names.
+   auto default_namespace = [](const XTag &Tag, uint32_t Inherited) -> uint32_t {
+      for (size_t i=1; i < Tag.Attribs.size(); ++i) {
+         const auto &attribute = Tag.Attribs[i];
+         if (attribute.Name IS "xmlns") return attribute.Value.empty() ? 0 : strhash(attribute.Value);
+      }
+      return Inherited;
+   };
+
+   auto imported = [&](auto &Visit, const XTag &Source, int Parent, uint32_t DefaultNamespace, int Line,
                        objXML::TAGS &Output) -> void {
       if (Source.Attribs.empty() or ((Source.Flags & (XTF::COMMENT|XTF::INSTRUCTION)) != XTF::NIL)) return;
 
       if (Source.Attribs.front().Name IS "#document") {
-         for (const auto &child : Source.Children) Visit(Visit, child, Parent, Namespace, Line, Output);
+         for (const auto &child : Source.Children) Visit(Visit, child, Parent, DefaultNamespace, Line, Output);
          return;
       }
-      const auto hash = svg_tag_hash(Source);
+
+      // Validate the same namespace that the scene parser will see after insertion.
+      auto namespace_id = Source.NamespaceID;
+      if (Source.isTag()) {
+         DefaultNamespace = default_namespace(Source, DefaultNamespace);
+         if (not namespace_id and (Source.Attribs.front().Name.find(':') IS std::string::npos)) {
+            namespace_id = DefaultNamespace;
+         }
+      }
+      const auto hash = svg_tag_hash(Source, namespace_id);
       if (xvg_is_metadata(hash) or (hash IS SVF_kotuku_query) or (hash IS SVF_kotuku_let)) {
          warn_xvg_expression(Line, Source.name(), "<xvg:query> cannot emit this element");
          return;
@@ -1568,13 +1587,12 @@ static void expand_xvg_queries(extSVG *Self, objXML::TAGS &Tags)
       auto &tag = Output.emplace_back(id, Line, Source.Attribs);
       tag.ParentID = Parent;
       tag.Flags = Source.Flags;
-      tag.NamespaceID = Source.NamespaceID;
+      tag.NamespaceID = namespace_id;
       if (tag.isTag()) {
          for (size_t i=1; i < tag.Attribs.size(); ++i) {
             auto &attribute = tag.Attribs[i];
             if ((attribute.Name IS "xmlns") or attribute.Name.starts_with("xmlns:")) register_uri(attribute.Value);
          }
-         if (not tag.NamespaceID and not tag.attrib("xmlns")) tag.NamespaceID = Namespace;
          if (tag.NamespaceID) {
             std::string uri;
             if (Self->XML->getNamespaceURI(tag.NamespaceID, uri) != ERR::Okay) {
@@ -1587,10 +1605,10 @@ static void expand_xvg_queries(extSVG *Self, objXML::TAGS &Tags)
             }
          }
       }
-      for (const auto &child : Source.Children) Visit(Visit, child, id, tag.NamespaceID, Line, tag.Children);
+      for (const auto &child : Source.Children) Visit(Visit, child, id, DefaultNamespace, Line, tag.Children);
    };
 
-   auto evaluate = [&](const XTag &Tag, int Parent, uint32_t Namespace, objXML::TAGS &Output) {
+   auto evaluate = [&](const XTag &Tag, int Parent, uint32_t DefaultNamespace, objXML::TAGS &Output) {
       auto source = xvg_query_source(Tag);
       for_each_xquery_param_name(source, [&](std::string_view Name) {
          Self->ParamNames.emplace_back(Name);
@@ -1613,7 +1631,7 @@ static void expand_xvg_queries(extSVG *Self, objXML::TAGS &Tags)
             const auto attribute = i < value->node_set_attributes.size() ? value->node_set_attributes[i] : nullptr;
             if (attribute) text(attribute->Value);
             else if ((i < value->node_set.size()) and value->node_set[i]) {
-               imported(imported, *value->node_set[i], Parent, Namespace, Tag.LineNo, Output);
+               imported(imported, *value->node_set[i], Parent, DefaultNamespace, Tag.LineNo, Output);
             }
             else if (i < value->node_set_string_values.size()) text(value->node_set_string_values[i]);
          }
@@ -1628,11 +1646,13 @@ static void expand_xvg_queries(extSVG *Self, objXML::TAGS &Tags)
       else warn_xvg_expression(Tag.LineNo, source, "Expected elements or atomic values");
    };
 
-   auto expand = [&](auto &Visit, objXML::TAGS &Nodes, int Parent, uint32_t Namespace) -> void {
+   auto expand = [&](auto &Visit, objXML::TAGS &Nodes, int Parent, uint32_t DefaultNamespace) -> void {
       auto first = std::ranges::find_if(Nodes, [](const XTag &Tag) { return svg_tag_is(Tag, SVF_kotuku_query); });
       if ((first != Nodes.end()) and not next_id) max_id(max_id, Tags, next_id);
       auto visit_children = [&](XTag &tag) {
-         if (tag.isTag() and not svg_tag_is(tag, SVF_style)) Visit(Visit, tag.Children, tag.ID, tag.NamespaceID);
+         if (not tag.Children.empty() and tag.isTag() and not svg_tag_is(tag, SVF_style)) {
+            Visit(Visit, tag.Children, tag.ID, default_namespace(tag, DefaultNamespace));
+         }
       };
       if (first IS Nodes.end()) {
          for (auto &tag : Nodes) visit_children(tag);
@@ -1641,7 +1661,9 @@ static void expand_xvg_queries(extSVG *Self, objXML::TAGS &Tags)
          objXML::TAGS rebuilt;
          rebuilt.reserve(Nodes.size());
          for (auto &tag : Nodes) {
-            if (svg_tag_is(tag, SVF_kotuku_query)) evaluate(tag, Parent, Namespace, rebuilt);
+            if (svg_tag_is(tag, SVF_kotuku_query)) {
+               evaluate(tag, Parent, default_namespace(tag, DefaultNamespace), rebuilt);
+            }
             else {
                visit_children(tag);
                rebuilt.push_back(std::move(tag));
