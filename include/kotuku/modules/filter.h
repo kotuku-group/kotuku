@@ -485,6 +485,7 @@ enum class CHM : int {
    HSV = 2,
    LAB = 3,
    HSY = 4,
+   NORMAL = 5,
 };
 
 // Tonal colour preservation in GradeFX and RemapFX.
@@ -5481,18 +5482,23 @@ class objLookupFX : public objFilterEffect {
       return ERR::Okay;
    }
 
+   inline ERR getAntialias(int &Value) noexcept {
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 52));
+      return ERR::Okay;
+   }
+
    inline ERR getXMap(objFilterEffect * &Value) noexcept {
       auto field = &this->Class->Dictionary[20];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getYMap(objFilterEffect * &Value) noexcept {
-      auto field = &this->Class->Dictionary[30];
+      auto field = &this->Class->Dictionary[31];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getCoordinates(objFilterEffect * &Value) noexcept {
-      auto field = &this->Class->Dictionary[29];
+      auto field = &this->Class->Dictionary[30];
       return field->GetValue(this, &Value);
    }
 
@@ -5505,12 +5511,12 @@ class objLookupFX : public objFilterEffect {
    // Customised field setting
 
    inline ERR setScaleX(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[26];
+      auto field = &this->Class->Dictionary[27];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setScaleY(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[27];
+      auto field = &this->Class->Dictionary[28];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -5520,7 +5526,7 @@ class objLookupFX : public objFilterEffect {
    }
 
    inline ERR setOffsetY(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[28];
+      auto field = &this->Class->Dictionary[29];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -5535,17 +5541,22 @@ class objLookupFX : public objFilterEffect {
    }
 
    inline ERR setYChannel(const MCH Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
+      auto field = &this->Class->Dictionary[26];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setEdgeMode(const FEM Value) noexcept {
-      auto field = &this->Class->Dictionary[31];
+      auto field = &this->Class->Dictionary[32];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setResampleMethod(const VSM Value) noexcept {
       auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setAntialias(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -5555,12 +5566,12 @@ class objLookupFX : public objFilterEffect {
    }
 
    inline ERR setYMap(objFilterEffect * Value) noexcept {
-      auto field = &this->Class->Dictionary[30];
+      auto field = &this->Class->Dictionary[31];
       return field->WriteValue(this, field, 0x08100309, Value);
    }
 
    inline ERR setCoordinates(objFilterEffect * Value) noexcept {
-      auto field = &this->Class->Dictionary[29];
+      auto field = &this->Class->Dictionary[30];
       return field->WriteValue(this, field, 0x08100309, Value);
    }
 

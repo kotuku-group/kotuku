@@ -37,7 +37,7 @@ bool same_sample(float A, float B)
 }
 
 //********************************************************************************************************************
-// A numerical producer that writes Value(SceneX, SceneY, Component) to every pixel of its target.  Subregion
+// A float producer that writes Value(SceneX, SceneY, Component) to every pixel of its target.  Subregion
 // optionally sets the primitive subregion in user coordinates.
 
 using field_function = std::function<float(int, int, int)>;
@@ -54,7 +54,8 @@ extLookupTestFX * field_producer(lookup_scene &Scene, const filter_effect_extens
    effect->DrawRoutine = [Value](extLookupTestFX *Self) -> ERR {
       filter_surface_view layout;
       float *data;
-      if (auto error = get_numeric_target(Self, layout, data); error != ERR::Okay) return error;
+      const auto format = active_filter_step(Self)->Format;
+      if (auto error = get_filter_float_target(Self, format, layout, data); error != ERR::Okay) return error;
       const int components = filter_components(layout.Format);
       for (int y = 0; y < layout.Height; y++) {
          auto row = (float *)((uint8_t *)data + std::ptrdiff_t(y) * layout.Stride);
@@ -571,6 +572,96 @@ bool test_numeric_minification(kt::Log &Log)
 }
 
 //********************************************************************************************************************
+// A two-pixel footprint averages alternating columns equally.  Its centre lies a quarter of the way from an even
+// column to an odd one, so single-tap bilinear, nearest and supersampled results are all distinct.
+
+bool test_float_antialias(kt::Log &Log)
+{
+   using enum filter_surface_format;
+   for (auto format : { SCALAR_F32, VECTOR_F32, RGBA_F32 }) {
+      const filter_effect_extension extension = { {}, format };
+      lookup_scene scene;
+      CHECK(scene.ready(), "Scene setup failed");
+      scene.Scene->setCompliance(VSC::NONE);
+      if (format IS RGBA_F32) CHECK(scene.Filter->setPrecision(VFP::HDR) IS ERR::Okay, "Set HDR precision");
+      auto source = field_producer(scene, extension, [](int X, int Y, int Component) {
+         if (Component IS 3) return 1.0f;
+         return ((X & 1) ? 20.0f : -4.0f) + Component;
+      });
+      auto map = field_producer(scene, glVectorField, [](int X, int Y, int Component) {
+         return (Component ? Y + 0.5f : X * 2 + 0.75f) / SIZE;
+      });
+      auto lookup = create_lookup(scene, source);
+      CHECK(source and map and lookup, "Effect creation failed");
+      CHECK(LOOKUPFX_SET_Coordinates(lookup, map) IS ERR::Okay, "Bind coordinates");
+      CHECK(lookup->Antialias IS 1, "Antialias must default to enabled");
+      const int channels = filter_components(format);
+      std::vector<float> samples(SIZE * SIZE * channels);
+      for (auto method : { VSM::BILINEAR, VSM::AUTO, VSM::NEIGHBOUR }) {
+         CHECK(LOOKUPFX_SET_ResampleMethod(lookup, method) IS ERR::Okay, "Set resampling method");
+         for (int enabled : { 1, 0, 1 }) {
+            const auto revision = lookup->EditRevision;
+            const bool changed = lookup->Antialias != enabled;
+            CHECK(LOOKUPFX_SET_Antialias(lookup, enabled) IS ERR::Okay, "Set antialias");
+            CHECK((lookup->EditRevision != revision) IS changed, "Only a change should invalidate the step");
+            CHECK(scene.Filter->evaluate(SIZE, SIZE, nullptr, samples) IS ERR::Okay, "Evaluate lookup");
+            const float value = (method IS VSM::NEIGHBOUR) ? -4.0f : (enabled ? 8.0f : 2.0f);
+            for (int c = 0; c < channels; c++) {
+               const auto actual = samples[(SIZE * 3 + 3) * channels + c];
+               const float expected = (c IS 3) ? 1.0f : value + c;
+               CHECK(actual IS expected, "Format %d method %d antialias %d channel %d gave %g, expected %g",
+                  int(format), int(method), enabled, c, actual, expected);
+            }
+         }
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+// Apply the same compression without a coordinate map.  The two colours also encode unit X and Z normals, which
+// must be normalised after interpolation even when the footprint contains only one bilinear sample.
+
+bool test_byte_antialias(kt::Log &Log)
+{
+   for (bool normal : { false, true }) {
+      lookup_scene scene;
+      CHECK(scene.ready(), "Scene setup failed");
+      auto source = extLookupTestFX::create::local(scene.owner());
+      auto lookup = create_lookup(scene, source);
+      CHECK(source and lookup, "Effect creation failed");
+      source->DrawRoutine = [normal](extLookupTestFX *Self) {
+         Self->Filter->Render->Plan.Steps.front().Operation.NormalMap = normal;
+         const auto target = Self->Target;
+         const auto &format = *target->ColourFormat;
+         for (int y = 0; y < target->Height; y++) {
+            auto pixel = target->Data + y * target->LineWidth;
+            for (int x = 0; x < target->Width; x++, pixel += 4) {
+               pixel[format.RedPos >> 3] = (x & 1) ? 128 : 255;
+               pixel[format.GreenPos >> 3] = 128;
+               pixel[format.BluePos >> 3] = (x & 1) ? 255 : 128;
+               pixel[format.AlphaPos >> 3] = 255;
+            }
+         }
+         return ERR::Okay;
+      };
+      lookup->ScaleX = 2;
+      lookup->OffsetX = -0.25 / SIZE;
+      std::array<float, SIZE * SIZE * 4> samples;
+      for (int enabled : { 1, 0 }) {
+         CHECK(LOOKUPFX_SET_Antialias(lookup, enabled) IS ERR::Okay, "Set antialias");
+         CHECK(scene.Filter->evaluate(SIZE, SIZE, nullptr, samples) IS ERR::Okay, "Evaluate lookup");
+         const auto pixel = samples.data() + (SIZE * 3 + 3) * 4;
+         const int red = normal ? (enabled ? 218 : 248) : (enabled ? 192 : 223);
+         const int blue = normal ? (enabled ? 218 : 168) : (enabled ? 192 : 160);
+         CHECK((std::lround(pixel[0] * 255) IS red) and (std::lround(pixel[2] * 255) IS blue) and (pixel[3] IS 1),
+            "Normal %d antialias %d gave red %g and blue %g", normal, enabled, pixel[0] * 255, pixel[2] * 255);
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
 // Edge modes under rotation.  The input is a constant tile surrounded by a poison value, which marks pixels inside
 // the tile's device bounding box but outside the rotated tile.  Lookups beyond the tile must wrap, mirror or clamp
 // into the rotated tile, so every output pixel whose centre is inside the rotated filter region reads the constant.
@@ -683,6 +774,8 @@ void filter_lookup_unit_tests(int &Passed, int &Total)
       { "fractional_period", lookup_tests::test_fractional_period },
       { "coordinate_maps", lookup_tests::test_coordinate_maps },
       { "numeric_minification", lookup_tests::test_numeric_minification },
+      { "float_antialias", lookup_tests::test_float_antialias },
+      { "byte_antialias", lookup_tests::test_byte_antialias },
       { "rotated_edges", lookup_tests::test_rotated_edges },
       { "conflicting_maps", lookup_tests::test_conflicting_maps }
    };

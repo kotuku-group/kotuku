@@ -37,21 +37,6 @@ bool can_fuse_math(const filter_render_context &Render, const filter_step &Step,
 }
 
 //********************************************************************************************************************
-// The direct scalar kernels are cheap enough to recompute when the cache is full.
-
-bool cheap_math_step(const extFilterEffect *Effect)
-{
-   const auto math = (const extMathFX *)Effect;
-   if ((math->OutputMode != FOM::SCALAR) or (math->DomainPolicy IS MDP::ERROR)) return false;
-
-#ifdef KOTUKU_SSE42
-   return math_kernels::select_row<math_kernels::sse42>(math->Operator) != nullptr;
-#else
-   return false;
-#endif
-}
-
-//********************************************************************************************************************
 
 namespace math_fusion {
 
@@ -78,7 +63,7 @@ struct cluster {
    bool Linear;
 
    // Reuse a load for scalar broadcasts and vector projections.  For an image, distinguish a single channel
-   // from the four colour components required by a trailing image operation.
+   // from the four colour components required by an image operation.
 
    ERR external(filter_step &Step, const filter_input &Binding, math_read Read, bool Preserve, lanes &Values,
       operand &Alpha)
@@ -93,7 +78,7 @@ struct cluster {
       if (auto error = read_filter_input(effect, Binding, view); error != ERR::Okay) return error;
       if (not active_filter_step(effect)) return ERR::InvalidState;
 
-      const bool image = view.Format IS filter_surface_format::RGBA8;
+      const bool image = is_colour_format(view.Format);
       const bool vector = view.Format IS filter_surface_format::VECTOR_F32;
       const bool colour = image and (Read IS math_read::RGBA);
 
@@ -106,7 +91,7 @@ struct cluster {
          if (Loads.size() >= MAX_REGS) return ERR::Continue;
 
          auto &load = Loads.emplace_back();
-         if (image) {
+         if (view.Format IS filter_surface_format::RGBA8) {
             if ((not view.Bitmap) or (view.Bitmap->BytesPerPixel != 4)) return ERR::NoSupport;
             if (auto error = working_input(effect, view, CS::SRGB, filter_alpha::STRAIGHT, load.View);
                 error != ERR::Okay) return error;
@@ -155,7 +140,8 @@ struct cluster {
    ERR compile(filter_render_context &Render, std::span<filter_step> Steps,
       std::span<const math_cluster_step> State)
    {
-      Linear = effect_colour_space(Steps.front().Effect) IS VCS::LINEAR_RGB;
+      const bool hdr = Steps.front().Format IS filter_surface_format::RGBA_F32;
+      Linear = hdr or (effect_colour_space(Steps.front().Effect) IS VCS::LINEAR_RGB);
       Loads.reserve(MAX_REGS); // Input.View points into this array.
       Code.Ops.reserve(Steps.size() * 2);
       std::vector<lanes> results(Steps.size());
@@ -167,7 +153,7 @@ struct cluster {
          auto effect = (extMathFX *)step.Effect;
          const auto eval = make_math_evaluator(effect, step, Render);
          const auto op = eval.Operator;
-         const bool numeric = eval.Mode != FOM::IMAGE;
+         const bool numeric = is_numeric_format(step.Format);
          const bool strict = State[i].Strict;
 
          const bool pair = (eval.Kind IS math_kind::PACK) or (eval.Kind IS math_kind::POSITION) or
@@ -199,7 +185,14 @@ struct cluster {
             internal[j] = producer and (producer >= Steps.data()) and (not producer->CacheEntry);
             if (internal[j]) {
                value = results[producer - Steps.data()];
-               if (producer->Format IS filter_surface_format::VECTOR_F32) value[3].Value = 1;
+               if (hdr) {
+                  if (preserve and (not j)) alpha = value[3];
+                  if (eval.Read != math_read::RGBA) {
+                     const auto channel = unsigned(effect->Channel);
+                     value = { channel < value.size() ? value[channel] : Code.luminance(value) };
+                  }
+               }
+               else if (producer->Format IS filter_surface_format::VECTOR_F32) value[3].Value = 1;
             }
             else if (auto error = external(step, binding, eval.Read, preserve and (not j), value, alpha);
                      error != ERR::Okay) return error;
@@ -251,12 +244,16 @@ struct cluster {
             else if (not numeric) out.fill(result);
          }
 
-         if (not State[i].Output) continue;
+         const int target = State[i].Output ? int(Targets.size()) : -1;
+         if (State[i].Output) Targets.push_back(&step);
 
-         const int target = int(Targets.size());
-         Targets.push_back(&step);
-
-         if (numeric) {
+         if (hdr) {
+            if (preserve) out[3] = alpha;
+            else if (mode IS MAM::OPAQUE) out[3] = { -1, 1 };
+            Code.store_hdr(out, target, State[i].Internal != 0, strict);
+         }
+         else if (not State[i].Output) continue;
+         else if (numeric) {
             Code.store((eval.Mode IS FOM::VECTOR) ? opcode::STORE_VECTOR : opcode::STORE_SCALAR, out, target);
          }
          else {
@@ -354,6 +351,7 @@ ERR draw_math_cluster(filter_render_context &Render, std::span<filter_step> Step
       if (auto error = cluster.compile<Ops>(Render, Steps, State); error != ERR::Okay) return error;
 
       #ifdef UNIT_TESTS
+         math_fusion::glFusedSteps += Steps.size();
          for (size_t i = 0; i < Steps.size(); i++) {
             if (State[i].Evaluate) Steps[i].Effect->TestDrawCount++;
          }

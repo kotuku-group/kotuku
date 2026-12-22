@@ -2,6 +2,7 @@
 
 #include "filter_cache.h"
 #include "filter_resample.h"
+#include "math_fusion.h"
 #include "unit_filter_check.h"
 #include "unit_filter_effect.h"
 #include "unit_filter_scene.h"
@@ -162,6 +163,109 @@ bool test_pipeline(kt::Log &Log)
    CHECK((filter->evaluate(SIZE, SIZE, nullptr, samples) IS ERR::Okay) and (samples[offset] IS 4) and
       (samples[offset + 1] IS 0.5f) and (samples[offset + 2] IS -1) and (samples[offset + 3] IS 0.25f),
       "Flood preserves floating point radiance and coverage");
+   return true;
+}
+
+bool test_normal_plan(kt::Log &Log)
+{
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create HDR normal fixture");
+   scene.Scene->setCompliance(VSC::NONE);
+   CHECK(scene.Filter->setPrecision(VFP::HDR) IS ERR::Okay, "Select HDR");
+   auto image = objImageFX::create::local(scene.owner());
+   auto tile = objTileFX::create::local(scene.owner());
+   auto lookup = objLookupFX::create::local(scene.owner());
+   auto extract = objChannelFX::create::local(scene.owner());
+   CHECK(image and tile and lookup and extract, "Create normal map pipeline");
+
+   for (auto mode : { VFM::NORMAL, VFM::DIFFUSE }) {
+      const auto revision = scene.Filter->GraphRevision.load();
+      CHECK((image->setSurfaceMap(mode) IS ERR::Okay) and (scene.Filter->GraphRevision != revision),
+         "Changing the image data kind must invalidate the plan");
+      filter_plan plan;
+      CHECK((prepare_filter_plan(scene.Filter, plan, filter_output_format::ANY) IS ERR::Okay) and
+         (plan.Steps.size() IS 4), "Plan the image through tile and lookup");
+      const bool normal = mode IS VFM::NORMAL;
+      for (size_t i = 0; i < 3; ++i) {
+         const auto &step = plan.Steps[i];
+         const auto format = (normal or (i IS 0)) ? RGBA8 : RGBA_F32;
+         CHECK((step.Operation.NormalMap IS normal) and (step.Format IS format),
+            "Preserve byte normals and promote ordinary colour at step %zu", i);
+      }
+      CHECK((plan.Final->Format IS SCALAR_F32) and (not plan.Final->Operation.NormalMap),
+         "Extraction terminates normal propagation");
+   }
+   return true;
+}
+
+// Alternating the working colour space forces separate draws without changing linear HDR arithmetic.
+// Cross a strip boundary and vary coverage so that both alpha clamping and hidden RGB affect later steps.
+
+bool test_math_fusion(kt::Log &Log)
+{
+   constexpr int WIDTH = math_kernels::STRIP_WIDTH + 3;
+   using samples = std::array<float, WIDTH * SIZE * 4>;
+   samples reference, fused;
+
+   for (bool fuse : { false, true }) {
+      lookup_scene scene(nullptr, WIDTH);
+      CHECK(scene.ready(), "Create HDR MathFX scene");
+      scene.Scene->setCompliance(VSC::NONE);
+      CHECK(scene.Filter->setPrecision(VFP::HDR) IS ERR::Okay, "Enable HDR arithmetic");
+      auto source = extLookupTestFX::create::local(scene.owner());
+      CHECK(source, "Create a float colour input");
+      source->DrawRoutine = [](extLookupTestFX *Self) {
+         filter_surface_view view;
+         float *data;
+         if (auto error = get_hdr_target(Self, view, data); error != ERR::Okay) return error;
+         for (int y = 0; y < view.Height; ++y) {
+            for (int x = 0; x < view.Width; ++x) {
+               write_hdr_pixel(data + (y * view.Width + x) * 4, 1, -0.1f * x, 2.3f + y, (x % 4 + 1) * 0.25f);
+            }
+         }
+         return ERR::Okay;
+      };
+
+      std::array<objMathFX *, 5> steps;
+      for (size_t i = 0; i < steps.size(); ++i) {
+         auto &step = steps[i];
+         step = objMathFX::create::local(scene.owner());
+         const auto colour = (fuse or (i % 2 IS 0)) ? VCS::SRGB : VCS::LINEAR_RGB;
+         CHECK(step and (step->setOutputMode(i IS 1 ? FOM::HDR : FOM::IMAGE) IS ERR::Okay) and
+            (step->setColourSpace(colour) IS ERR::Okay), "Create MathFX step %zu", i);
+      }
+      CHECK((steps[0]->setValueB(std::array{ 16777216., 0.1, -0.3, -0.25 }) IS ERR::Okay) and
+         (steps[0]->setAlphaMode(MAM::COMPONENT) IS ERR::Okay) and
+         (steps[1]->setOperator(MTH::SUBTRACT) IS ERR::Okay) and
+         (steps[1]->setValueB(std::array{ 16777216., 0.2, 0.3 }) IS ERR::Okay) and
+         (steps[2]->setOperator(MTH::MULTIPLY) IS ERR::Okay) and
+         (steps[2]->setAlphaMode(MAM::COMPONENT) IS ERR::Okay) and
+         (steps[2]->setValueB(std::array{ 0.75, 0.3, 1.1, 3. }) IS ERR::Okay) and
+         (steps[3]->setOperator(MTH::VEC_X) IS ERR::Okay) and
+         (steps[4]->setMix(steps[2]) IS ERR::Okay) and (steps[4]->setAlphaMode(MAM::OPAQUE) IS ERR::Okay),
+         "Set up float cancellation, luminance and a shared input");
+
+      auto &result = fuse ? fused : reference;
+      const auto before = math_fusion::glFusedSteps;
+      CHECK(scene.Filter->evaluate(WIDTH, SIZE, nullptr, result) IS ERR::Okay, "Evaluate the HDR chain");
+      const auto count = math_fusion::glFusedSteps - before;
+      CHECK(count IS (fuse ? steps.size() : 0), "Unexpected fused step count %zu", count);
+      CHECK((result[0] IS 0) and (result[3] IS 1) and (result[6] > 1), "Restore opacity after clearing RGB");
+
+      samples invalid;
+      for (auto channel : { MCH(-1), MCH(5) }) {
+         CHECK((steps[3]->setChannel(channel) IS ERR::Okay) and
+            (scene.Filter->evaluate(WIDTH, SIZE, nullptr, invalid) IS ERR::Okay) and (invalid IS result),
+            "Out-of-range channel %d must fall back to luminance", int(channel));
+      }
+
+      CHECK((steps[1]->setOperator(MTH::DIVIDE) IS ERR::Okay) and
+         (steps[1]->setValueB(std::array{ 0. }) IS ERR::Okay) and
+         (steps[1]->setDomainPolicy(MDP::ERROR) IS ERR::Okay) and
+         (scene.Filter->evaluate(WIDTH, SIZE, nullptr, invalid) IS ERR::OutOfRange),
+         "Report a strict domain error at an intermediate HDR step");
+   }
+   CHECK(std::memcmp(fused.data(), reference.data(), sizeof(fused)) IS 0, "HDR fusion changed float bits");
    return true;
 }
 
@@ -1015,10 +1119,10 @@ void filter_hdr_unit_tests(int &Passed, int &Total)
       return;
    }
    for (auto test : { test_samples, test_resampling, test_pipeline, test_shared_conversion, test_round_trip,
-      test_bloom_energy, test_hdr_cache, test_scene_composition, test_scene_layers, test_scene_backdrop,
-      test_svg_capture, test_image_svg, test_image_modes, test_image_sdr, test_sdr_identity,
-      test_fragment_capture, test_fragment_detection, test_shared_fragment_plans, test_fragment_cycles,
-      test_standard_material, test_lighting_tiles }) {
+      test_normal_plan, test_math_fusion, test_bloom_energy, test_hdr_cache, test_scene_composition,
+      test_scene_layers, test_scene_backdrop, test_svg_capture, test_image_svg, test_image_modes, test_image_sdr,
+      test_sdr_identity, test_fragment_capture, test_fragment_detection, test_shared_fragment_plans,
+      test_fragment_cycles, test_standard_material, test_lighting_tiles }) {
       ++Total;
       if (test(log)) ++Passed;
    }

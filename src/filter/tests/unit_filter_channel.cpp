@@ -232,6 +232,103 @@ bool test_gamut(kt::Log &Log)
 //********************************************************************************************************************
 // Exercise the input and output contracts through the registered effect classes.
 
+bool test_normal_channels(kt::Log &Log)
+{
+   using namespace lookup_tests;
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create normal map fixture");
+   scene.Scene->setCompliance(VSC::NONE);
+   auto filter = scene.Filter;
+   CHECK(filter->setColourSpace(VCS::LINEAR_RGB) IS ERR::Okay, "Use linear RGB");
+   auto pack = objChannelFX::create::local(scene.owner());
+   CHECK(pack and (pack->setOperation(CHO::ASSEMBLE) IS ERR::Okay) and
+      (pack->setColourModel(CHM::NORMAL) IS ERR::Okay) and (pack->setFirstValue(-1) IS ERR::Okay) and
+      (pack->setThirdValue(1) IS ERR::Okay) and (pack->setAlphaValue(0.5) IS ERR::Okay), "Pack signed XYZ");
+
+   auto replace = objChannelFX::create::local(scene.owner());
+   CHECK(replace and (replace->setOperation(CHO::REPLACE) IS ERR::Okay) and
+      (replace->setColourModel(CHM::NORMAL) IS ERR::Okay) and (replace->setChannel(CHC::SECOND) IS ERR::Okay) and
+      (replace->setFirstValue(-0.5) IS ERR::Okay), "Replace Y");
+   for (auto precision : { VFP::SDR, VFP::HDR }) {
+      CHECK(filter->setPrecision(precision) IS ERR::Okay, "Set precision");
+      filter_plan plan;
+      CHECK(prepare_filter_plan(filter, plan) IS ERR::Okay, "Plan normal map");
+      for (const auto &step : plan.Steps) {
+         CHECK((step.Format IS filter_surface_format::RGBA8) and step.Operation.NormalMap,
+            "Both normal operations must produce byte data");
+      }
+      CHECK(filter->renderTo(scene.Bitmap.get(), nullptr) IS ERR::Okay, "Draw signed bytes");
+      const auto p = scene.Bitmap->Data;
+      const auto f = scene.Bitmap->ColourFormat;
+      CHECK((p[f->RedPos >> 3] IS 1) and (p[f->GreenPos >> 3] IS 65) and
+         (p[f->BluePos >> 3] IS 255) and (p[f->AlphaPos >> 3] IS 128), "Replace only Y and retain coverage");
+   }
+
+   auto extract = objChannelFX::create::local(scene.owner());
+   CHECK(extract and (extract->setChannel(CHC::SECOND) IS ERR::Okay), "Select the green channel");
+   std::array<float, SIZE * SIZE> samples;
+   auto evaluate = [&] { return filter->evaluate(SIZE, SIZE, nullptr, samples); };
+   CHECK((evaluate() IS ERR::Okay) and (samples[0] IS 65 / 255.0f), "RGB reads the stored normal byte");
+   CHECK((extract->setColourModel(CHM::NORMAL) IS ERR::Okay) and (evaluate() IS ERR::Okay) and
+      (samples[0] IS -63 / 127.0f), "NORMAL decodes signed Y");
+   CHECK((replace->setFirstValue(-2) IS ERR::Okay) and (evaluate() IS ERR::Okay) and (samples[0] IS -1),
+      "Clip out-of-range signed samples");
+   CHECK((replace->setGamutMode(CGM::ERROR) IS ERR::Okay) and (evaluate() IS ERR::OutOfRange),
+      "Reject out-of-range signed samples in strict mode");
+   const auto revision = filter->GraphRevision.load();
+   CHECK((pack->setColourModel(CHM::RGB) IS ERR::Okay) and (filter->GraphRevision != revision),
+      "Changing a normal output to colour must invalidate the plan");
+   return true;
+}
+
+//********************************************************************************************************************
+// Opposing X normals cancel at half resolution.  The same bitmap also supplies an ordinary colour channel.
+
+bool test_normal_resampling(kt::Log &Log)
+{
+   using namespace lookup_tests;
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create normal resampling fixture");
+   scene.Scene->setCompliance(VSC::NONE);
+   const auto bitmap = scene.Bitmap.get();
+   const auto offsets = channel_offsets(*bitmap);
+   for (int y = 0; y < SIZE; ++y) {
+      auto pixel = bitmap->Data + y * bitmap->LineWidth;
+      for (int x = 0; x < SIZE; ++x, pixel += 4) {
+         pixel[offsets[0]] = (x & 1) ? 255 : 1;
+         pixel[offsets[1]] = pixel[offsets[2]] = 128;
+         pixel[offsets[3]] = 255;
+      }
+   }
+
+   auto source = objImageFX::create::local(scene.owner());
+   auto channel = objChannelFX::create::local(scene.owner());
+   CHECK(source and channel and (source->setBitmap(bitmap) IS ERR::Okay) and
+      (channel->setColourModel(CHM::NORMAL) IS ERR::Okay) and (channel->setResolutionScale(0.5) IS ERR::Okay),
+      "Read untagged normal bytes at half resolution");
+
+   std::array<float, SIZE * SIZE> field;
+   for (auto precision : { VFP::SDR, VFP::HDR }) {
+      CHECK(scene.Filter->setPrecision(precision) IS ERR::Okay, "Set precision");
+      for (auto space : { VCS::SRGB, VCS::LINEAR_RGB }) {
+         CHECK((channel->setColourSpace(space) IS ERR::Okay) and
+            (scene.Filter->evaluate(SIZE, SIZE, nullptr, field) IS ERR::Okay) and (field[0] IS 0),
+            "Signed X must cancel in colour space %d at precision %d", int(space), int(precision));
+      }
+   }
+
+   CHECK((channel->setOperation(CHO::REPLACE) IS ERR::Okay) and (channel->setChannel(CHC::ALPHA) IS ERR::Okay) and
+      (channel->setFirst(source) IS ERR::Okay) and (channel->setFirstChannel(MCH::BLUE) IS ERR::Okay),
+      "Replace alpha with the original blue channel");
+   std::array<float, SIZE * SIZE * 4> pixels;
+   CHECK((scene.Filter->evaluate(SIZE, SIZE, nullptr, pixels) IS ERR::Okay) and
+      (std::lround(pixels[0] * 255) IS 128) and (pixels[2] IS 1) and (std::lround(pixels[3] * 255) IS 128),
+      "Resample the base as normals and the alpha source as colour");
+   return true;
+}
+
+//********************************************************************************************************************
+
 bool test_planner(kt::Log &Log)
 {
    lookup_tests::lookup_scene scene;
@@ -293,6 +390,8 @@ void filter_channel_unit_tests(int &Passed, int &Total)
       { "round_trip", test_round_trip },
       { "hue_wrap", test_hue_wrap },
       { "gamut", test_gamut },
+      { "normal_channels", test_normal_channels },
+      { "normal_resampling", test_normal_resampling },
       { "planner", test_planner }
    };
 

@@ -1,7 +1,7 @@
 /*********************************************************************************************************************
 
 -CLASS-
-ChannelFX: Extracts, assembles or replaces the channels of RGB, HSL, HSV, HSY and CIE Lab colour models.
+ChannelFX: Extracts, assembles or replaces colour channels and signed normal components.
 
 ChannelFX separates a colour image into the channels of a colour model, builds a colour image from separate channels,
 or replaces one channel of an image.  Channels are exchanged as floating-point scalar fields (`SCALAR_F32`) in the
@@ -32,7 +32,12 @@ replaces the output alpha when #Channel is not `ALPHA`.</type>
 
 <types type="ColourModel">
 <type name="RGB">Red, green and blue in the range 0 to 1, in the effect's colour space.  With a
-`color-interpolation-filters` of `linearRGB` the values are linear light, otherwise they are encoded sRGB.</type>
+`color-interpolation-filters` of `linearRGB` the values are linear light, otherwise they are encoded sRGB.
+When extracting RGB from a normal map, each value is the stored byte divided by 255 in every colour space.</type>
+<type name="NORMAL">Signed X, Y and Z components in the range -1 to 1.  Each byte stores 128 plus 127 times
+the component, with Y increasing downwards.  `ASSEMBLE` and `REPLACE` write normal map bytes directly, even in HDR
+filters.  Supply unit normals for @LightingFX.  Components are quantised independently and alpha remains in the
+range 0 to 1.</type>
 <type name="HSL">Hue in degrees from 0 up to 360, then saturation and lightness from 0 to 1, computed from encoded
 sRGB.</type>
 <type name="HSV">Hue in degrees from 0 up to 360, then saturation and value from 0 to 1, computed from encoded
@@ -304,6 +309,7 @@ static ERR CHANNELFX_Draw(extChannelFX *Self, struct acDraw *Args)
    const auto operation = Self->Operation;
    const bool extract   = operation IS CHO::EXTRACT;
    const bool replace   = operation IS CHO::REPLACE;
+   const bool normal    = Self->ColourModel IS CHM::NORMAL;
    const auto bitmap    = Self->Target;
    const bool hdr       = step->Format IS filter_surface_format::RGBA_F32;
    if (replace and (Self->Channel IS CHC::LUMINANCE)) return ERR::InvalidValue;
@@ -328,7 +334,7 @@ static ERR CHANNELFX_Draw(extChannelFX *Self, struct acDraw *Args)
       if (input->Source IS VSF::NONE) continue;
 
       filter_surface_view raw;
-      if (auto error = read_filter_input(Self, *input, raw); error != ERR::Okay) return error;
+      if (auto error = read_filter_input(Self, *input, raw, nullptr, normal); error != ERR::Okay) return error;
       if (not active_filter_step(Self)) return ERR::InvalidState;
       const auto earlier = std::span(sources).first(slot + 1);
       if (auto error = prepare_channel_source(Self, raw, sources[slot + 1], earlier); error != ERR::Okay) return error;
@@ -362,7 +368,8 @@ static ERR CHANNELFX_Draw(extChannelFX *Self, struct acDraw *Args)
    const bool linear        = (model IS CHM::RGB) and (effect_colour_space(Self) IS VCS::LINEAR_RGB);
    const bool byte_replace  = replace and (alpha_channel or ((model IS CHM::RGB) and (not linear)));
    const bool alpha_bound   = sources[CHANNEL_ALPHA + 1].Raw != nullptr;
-   const auto &decode       = linear ? channel_colour::glSRGBDecode : channel_colour::glSRGBUnit;
+   const auto &decode       = (linear and (not base.View.NormalMap)) ?
+      channel_colour::glSRGBDecode : channel_colour::glSRGBUnit;
    const auto offsets       = (extract or hdr) ? std::array<int, 4>{} : channel_offsets(*bitmap);
    const auto stride        = std::ptrdiff_t(target.Stride / sizeof(float));
 
@@ -449,6 +456,9 @@ static ERR CHANNELFX_Draw(extChannelFX *Self, struct acDraw *Args)
                float sample = 0.0f;
                if (rgba[3]) {
                   if (alpha_channel) sample = float(rgba[3] / 255.0);
+                  else if (normal) {
+                     sample = std::max(-1.0f, float(rgba[channel] - NORMAL_MAP_CENTRE) / NORMAL_MAP_RANGE);
+                  }
                   else if (model IS CHM::RGB) sample = float(decode[rgba[channel]]);
                   else sample = float(channel_components(model, false, rgba)[channel]);
                }
@@ -470,6 +480,18 @@ static ERR CHANNELFX_Draw(extChannelFX *Self, struct acDraw *Args)
 
             rgba[3] = channel_byte(alpha);
             if (not rgba[3]) rgba = {};
+            else if (normal) {
+               for (size_t i = 0; i < 3; i++) {
+                  if (replace and (i != channel)) continue;
+                  double value = read(replace ? size_t(CHANNEL_FIRST) : i, sx, sy);
+                  if ((not channel_colour::finite_sample(value, gamut)) or
+                      ((gamut IS CGM::ERROR) and (std::abs(value) > 1.0 + channel_colour::GAMUT_EPSILON))) {
+                     failed.store(true, std::memory_order_relaxed);
+                     return;
+                  }
+                  rgba[i] = encode_normal_channel(value);
+               }
+            }
             else if (byte_replace) {
                if (not alpha_channel) {
                   double value = read(CHANNEL_FIRST, sx, sy);
@@ -583,8 +605,18 @@ static ERR CHANNELFX_SET_Channel(extChannelFX *Self, CHC Value)
 ColourModel: Selects the colour model of the channels.
 Lookup: CHM
 
-The default is `RGB`.  Refer to the class description for the units of each model's channels.  `RGB` follows the
-effect's colour space, whereas `HSL`, `HSV`, `HSY` and `LAB` always convert from and to encoded sRGB.
+The default is `RGB`.  Refer to the class description for the units of each model's channels.
+
+*********************************************************************************************************************/
+
+static ERR CHANNELFX_SET_ColourModel(extChannelFX *Self, CHM Value)
+{
+   if ((Value < CHM::RGB) or (Value > CHM::NORMAL)) return ERR::OutOfRange;
+   const bool graph_changed = (Self->ColourModel IS CHM::NORMAL) != (Value IS CHM::NORMAL);
+   return update_channel(Self, Self->ColourModel, Value, graph_changed);
+}
+
+/*********************************************************************************************************************
 
 -FIELD-
 First: Optional upstream effect supplying the first component, or the value of the replaced channel.
@@ -760,7 +792,7 @@ ERR channel_xml(const extFilterEffect &Base, filter_xml_element &Element)
    const auto &Effect = (const extChannelFX &)Base;
    Element.Name = "xvg:feChannel";
 
-   static constexpr std::string_view models[] = { "rgb", "hsl", "hsv", "lab", "hsy" };
+   static constexpr std::string_view models[] = { "rgb", "hsl", "hsv", "lab", "hsy", "normal" };
    static constexpr std::string_view components[] = { "first", "second", "third", "alpha", "luminance" };
 
    if (Effect.Operation IS CHO::ASSEMBLE) Element.attribute("operation", "assemble");
@@ -794,8 +826,7 @@ static const FieldArray clChannelFXFields[] = {
    { "ThirdValue",    FDF_DOUBLE|FDF_RW, nullptr, CHANNELFX_SET_Value<&extChannelFX::ThirdValue> },
    { "AlphaValue",    FDF_DOUBLE|FDF_RW, nullptr, CHANNELFX_SET_Value<&extChannelFX::AlphaValue> },
    { "Operation",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CHANNELFX_SET_Operation, &clChannelFXCHO },
-   { "ColourModel",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr,
-      CHANNELFX_SET_Lookup<&extChannelFX::ColourModel, CHM::RGB, CHM::HSY, CHM>, &clChannelFXCHM },
+   { "ColourModel",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CHANNELFX_SET_ColourModel, &clChannelFXCHM },
    { "Channel",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CHANNELFX_SET_Channel, &clChannelFXCHC },
    { "GamutMode",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CHANNELFX_SET_Lookup<&extChannelFX::GamutMode, CGM::CLIP, CGM::ERROR, CGM>, &clChannelFXCGM },
    { "FirstChannel",  FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CHANNELFX_SET_Lookup<&extChannelFX::FirstChannel, MCH::RED, MCH::LUMINANCE, MCH>, &clChannelFXMCH },
@@ -837,10 +868,15 @@ ERR init_channelfx(OBJECTPTR &Class)
 filter_operation describe_channelfx(const extFilterEffect *Effect)
 {
    const auto channel = (const extChannelFX *)Effect;
+   const bool normal = channel->ColourModel IS CHM::NORMAL;
+   const bool pack = normal and (channel->Operation != CHO::EXTRACT);
    return {
       .Inputs = (channel->Operation IS CHO::ASSEMBLE) ? filter_inputs::GENERATOR : filter_inputs::SINGLE,
       .Format = channel_output_format(channel->Operation),
-      .SupportsHDR = true
+      .SupportsHDR = not normal,
+      .ExplicitColourFormat = pack,
+      .PrimaryNormalMap = normal and (channel->Operation != CHO::ASSEMBLE),
+      .NormalMap = pack
    };
 }
 

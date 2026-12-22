@@ -128,8 +128,8 @@ static void unpin_cached_result(extVectorFilter *Self, filter_cache_entry *&Entr
 //********************************************************************************************************************
 // Applies the retention policy at the end of a draw.  Idle slots are limited to the larger of Live (storage the
 // caller still holds) and Retain, as cached results and feedback frames are retained in addition.  The idle slots
-// and the cache then share what feedback frames leave of MAX_RETAINED_FILTER_BYTES, with the least recently used
-// cache entries evicted after the idle slots.  Feedback frames are live state and are never evicted.
+// and the cache then share what feedback frames leave of MAX_RETAINED_FILTER_BYTES.  Idle slots go first, then
+// cached results in retention order.  Feedback frames are live state and are never evicted.
 
 static void trim_retained_storage(extVectorFilter *Self, size_t Live, size_t Retain)
 {
@@ -184,6 +184,7 @@ struct filter_pass_cache {
    filter_step_cache *Cache;
    std::vector<filter_cache_key> InputKeys;
    bool SaveSceneOutput = false;
+   bool Cold = false;
 };
 
 // Keys include geometry, the edit revision and the keys of bound inputs.  If Digests is set, standard sources
@@ -218,6 +219,55 @@ static const TClipRectangle<int> & filter_cache_clip(const filter_render_context
    return (Render.ClientVector and (not Render.Plan.CacheNativeFinal) and (&Step IS Render.Plan.Final) and
       (Step.Scale != 1.0)) ?
       Render.BaseFrame.VectorClip : Step.StepClip;
+}
+
+//********************************************************************************************************************
+// Budget results before the forward pass.  Otherwise a long chain can fill the cache before we reach the inputs
+// of the final effect.  Keep roots and the inputs of independent sinks, then favour the latest joins and shared
+// inputs.  Fusion can remove a planned surface, so this estimate is conservative.  It never prevents a lookup.
+
+static void plan_cache_retention(filter_render_context &Render)
+{
+   auto &plan = Render.Plan;
+   size_t remaining = MAX_RETAINED_FILTER_BYTES;
+   auto reserve = [&](filter_step &Step) {
+      if (Step.Retain or (not Step.Operation.Cacheable) or Step.Operation.ContentKeyed) return;
+
+      const auto &clip = filter_cache_clip(Render, Step);
+      const size_t bytes = size_t(clip.width()) * clip.height() * filter_pixel_bytes(Step.Format);
+      if ((bytes > MAX_CACHED_STEP_BYTES) or (bytes > remaining)) return;
+      Step.Retain = true;
+      remaining -= bytes;
+   };
+
+   reserve(*plan.Final);
+   if (Render.CacheFinalOnly) return;
+
+   for (auto &step : plan.Steps) {
+      step.CacheConsumers = uint16_t(std::min<size_t>(step.Consumers, UINT16_MAX));
+      if (step.cache_root()) reserve(step);
+   }
+
+   // The frontier walk starts at every sink, even when the final result hits.
+   for (const auto &step : plan.Steps | std::views::reverse) {
+      if (step.Consumers and (&step != plan.Final)) continue;
+      for (const auto &input : step.Inputs) {
+         if (input.Producer) reserve(*input.Producer);
+      }
+   }
+
+   for (const auto &step : plan.Steps | std::views::reverse) {
+      if (not remaining) break;
+      const bool join = step.Inputs.size() > 1;
+      for (const auto &input : step.Inputs) {
+         if (input.Producer and (join or (input.Producer->Consumers > 1))) reserve(*input.Producer);
+      }
+   }
+
+   for (auto &step : plan.Steps | std::views::reverse) {
+      if (not remaining) break;
+      reserve(step);
+   }
 }
 
 //********************************************************************************************************************
@@ -383,8 +433,11 @@ static ERR lookup_step(extVectorFilter *Self, filter_step &Step, filter_pass_cac
    }
 
    render.CacheMisses++;
-   cache->evict_superseded(Step.CacheKey, effect->UID, Step.Format, lookup_clip, Self->FreeSurfaces,
-      step_cache_mode(render, Step));
+   // Each effect runs once per pass.  On a cold draw there are no older versions to search for.
+   if (not Caching.Cold) {
+      cache->evict_superseded(Step.CacheKey, effect->UID, Step.Format, lookup_clip, Self->FreeSurfaces,
+         step_cache_mode(render, Step));
+   }
 
    return ERR::Okay;
 }
@@ -426,17 +479,10 @@ static void save_step(extVectorFilter *Self, filter_step &Step, filter_pass_cach
    const bool needed = final or Step.Consumers;
    const bool scene_output = final and render.ClientVector and (not render.Plan.CacheNativeFinal);
 
-   if (step_cacheable(Self, Step, Caching) and Step.Subregion.valid()) {
-      const auto id = effect->classID();
-      const bool trivial = (Step.ElapsedUS < 1000) and ((id IS CLASSID::FLOODFX) or (id IS CLASSID::CHANNELFX) or
-         ((id IS CLASSID::TRANSFORMFX) and transformfx_svg_compatible(effect)) or
-         ((id IS CLASSID::MATHFX) and cheap_math_step(effect)));
-      if ((not final) and (Step.Consumers < 2) and trivial and
-          (cache->bytes() + Step.Surface->Bytes > MAX_RETAINED_FILTER_BYTES)) return;
-
+   if (Step.Retain and step_cacheable(Self, Step, Caching) and Step.Subregion.valid()) {
       if (scene_output) Caching.SaveSceneOutput = true;
       else if (auto entry = cache->insert(Step.CacheKey, effect->UID, Step.StepClip, Step.Surface, Step.Result,
-            needed ? 1 : 0, &Self->FreeSurfaces, step_cache_mode(render, Step), Step.ElapsedUS, final)) {
+            needed ? 1 : 0, &Self->FreeSurfaces, step_cache_mode(render, Step), &Step, final)) {
          Step.Surface = nullptr;
          if (needed) Step.CacheEntry = entry;
          else {
@@ -444,7 +490,7 @@ static void save_step(extVectorFilter *Self, filter_step &Step, filter_pass_cach
             render.LiveSurfaces--;
          }
 
-         // Hold the cache to the retained budget during the draw, recycling the oldest results for later steps.
+         // Recycle lower-priority results if earlier draws still occupy part of this pass's budget.
          if (cache->bytes() > MAX_RETAINED_FILTER_BYTES) {
             cache->evict_to_free_list(cache->bytes() - MAX_RETAINED_FILTER_BYTES, Self->FreeSurfaces);
          }
@@ -625,7 +671,8 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
 
 //********************************************************************************************************************
 // Try a contiguous run of pointwise operations.  The planner has already rejected forward references, so an
-// input from this run is always an earlier numerical result.  The first image ends the run at its byte boundary.
+// input from this run is always an earlier result.  Keep linear HDR runs separate from numerical runs that
+// can end in a byte image.
 
 static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps, filter_pass_cache &Caching,
    bool Diagnostics, kt::Log &Log, size_t &Completed)
@@ -633,7 +680,8 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
    auto &render = *Self->Render;
    auto &first = Steps.front();
 
-   if ((Steps.size() < 2) or is_colour_format(first.Format) or
+   const bool hdr = first.Format IS filter_surface_format::RGBA_F32;
+   if ((Steps.size() < 2) or (first.Format IS filter_surface_format::RGBA8) or
        (first.Effect->classID() != CLASSID::MATHFX)) return ERR::Okay;
 
    step_render_frame frame(render, &first);
@@ -650,19 +698,11 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
    };
 
    for (auto &step : Steps.first(std::min(Steps.size(), MAX_MATH_CLUSTER))) {
-      if ((not step.Required) or step.CacheEntry or (step.Format IS filter_surface_format::RGBA_F32) or
+      if ((not step.Required) or step.CacheEntry or ((step.Format IS filter_surface_format::RGBA_F32) != hdr) or
           (step.Effect->classID() != CLASSID::MATHFX) or
           has_filter_draw_subscribers(step.Effect) or
           (step.Scale != first.Scale) or (step.StepClip.as_array() != first.StepClip.as_array()) or
           (effect_colour_space(step.Effect) != colour)) break;
-
-      // Float colour operands use the unfused strip reader, even for a scalar result.
-      if (std::ranges::any_of(step.Inputs, [&](const filter_input &Input) {
-         if (Input.Source IS VSF::NONE) return false;
-         const auto format = Input.Producer ? Input.Producer->Format : filter_surface_format::RGBA8;
-         return (format IS filter_surface_format::RGBA_F32) or
-            ((Self->Precision IS VFP::HDR) and is_colour_format(format));
-      })) break;
 
       // Keep a caller-supplied bitmap's numerical conversion independently reusable across Evaluate edits.
       // A new standard source can run client code or need storage still held by an earlier step's inputs.
@@ -680,7 +720,7 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
       if (not eligible(step, strict)) break;
 
       state.push_back({ .Strict = strict });
-      if (is_colour_format(step.Format)) break;
+      if (step.Format IS filter_surface_format::RGBA8) break;
    }
 
    size_t count = state.size();
@@ -734,7 +774,7 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
             (std::ranges::find(Self->SurfaceMaps.Maps, step.Effect, &filter_map_binding::Effect) !=
                Self->SurfaceMaps.Maps.end());
          node.Output = mapped or (&step IS render.Plan.Final) or (step.Consumers > node.Internal) or
-            is_colour_format(step.Format);
+            (step.Format IS filter_surface_format::RGBA8);
          if (not node.Output) continue;
 
          ++outputs;
@@ -813,7 +853,7 @@ static ERR try_math_cluster(extVectorFilter *Self, std::span<filter_step> Steps,
       for (size_t i = 0; i < count; i++) {
          auto &step = run[i];
          if (state[i].Output and (not step.CacheEntry)) {
-            step.ElapsedUS = elapsed / std::max(size_t(1), evaluated);
+            step.ElapsedUS = elapsed / std::max(outputs, evaluated);
             save_step(Self, step, Caching);
          }
          if ((not step.Consumers) and (&step != render.Plan.Final)) release_filter_result(Self, step);
@@ -904,7 +944,7 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
          view.Data = snapshot->Data.get();
          std::memcpy(snapshot->Data.get(), final.Result.Data, snapshot->Bytes);
          if (auto entry = cache->insert(final.CacheKey, final.Effect->UID, filter_cache_clip(render, final),
-               snapshot, view, 0, &Self->FreeSurfaces, step_cache_mode(render, final), final.ElapsedUS, true)) {
+               snapshot, view, 0, &Self->FreeSurfaces, step_cache_mode(render, final), &final, true)) {
             snapshot = nullptr;
             render.LiveBytes -= entry->Surface->Bytes;
             render.LiveSurfaces--;
@@ -1212,7 +1252,11 @@ static ERR execute_filter_pass(extVectorFilter *Self, const filter_render_reques
    }
 
    filter_pass_cache caching { step_cache(Self), {} };
-   if (caching.Cache) caching.Cache->reset_evictions();
+   if (caching.Cache) {
+      caching.Cold = caching.Cache->empty();
+      caching.Cache->reset_evictions();
+      plan_cache_retention(render);
+   }
    filter_step *last_pin = nullptr;
    if (UseFrontier) {
       if (auto error = pin_cache_frontier(Self, caching, FrontierAttempted, last_pin); error != ERR::Okay) return error;

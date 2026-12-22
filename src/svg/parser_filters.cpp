@@ -3807,6 +3807,12 @@ static std::optional<CHC> read_channel_component(CHM Model, std::string_view Val
    else if (iequals(Value, "luminance")) return CHC::LUMINANCE;
 
    switch (Model) {
+      case CHM::NORMAL:
+         if (iequals(Value, "x")) return CHC::FIRST;
+         if (iequals(Value, "y")) return CHC::SECOND;
+         if (iequals(Value, "z")) return CHC::THIRD;
+         break;
+
       case CHM::RGB:
          if (iequals(Value, "r") or iequals(Value, "red")) return CHC::FIRST;
          else if (iequals(Value, "g") or iequals(Value, "green")) return CHC::SECOND;
@@ -3917,6 +3923,7 @@ ERR svgState::parse_fe_channel(objVectorFilter *Filter, XTag &Tag) noexcept
             else if (iequals("hsv", text)) model = CHM::HSV;
             else if (iequals("hsy", text)) model = CHM::HSY;
             else if (iequals("lab", text)) model = CHM::LAB;
+            else if (iequals("normal", text)) model = CHM::NORMAL;
             else valid = false;
             if (valid) fx->setColourModel(model);
             break;
@@ -4026,6 +4033,14 @@ ERR svgState::parse_fe_lookup(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_scaleY:  valid = set_number(val, &objLookupFX::setScaleY); break;
          case SVF_offsetX: valid = set_number(val, &objLookupFX::setOffsetX); break;
          case SVF_offsetY: valid = set_number(val, &objLookupFX::setOffsetY); break;
+
+         case strhash("antialias"): {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("true", text) or (text IS "1")) fx->setAntialias(1);
+            else if (iequals("false", text) or (text IS "0")) fx->setAntialias(0);
+            else valid = false;
+            break;
+         }
 
          // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
 

@@ -27,8 +27,8 @@
 <p>A map sample that is not finite, that falls outside the map producer's valid pixels, or that is a fully transparent <code>RGBA8</code> pixel is invalid.  The output pixel is then transparent black, or invalid for a numerical result.  An <code>ALPHA</code> channel selection is the exception: the alpha value is the coordinate, so a transparent pixel gives the coordinate 0.</p>
 <header>Sampling</header>
 <p><code>RGBA8</code> input is sampled in its own colour encoding with alpha-weighted bilinear interpolation, so the filter's colour space does not affect the result.  Numerical input is interpolated from its valid samples alone, and is not clamped. A normal map produced by <class name="LightingFX">LightingFX</class> is still recognised as such after the lookup, but its normals are not rotated, so lookups that rotate the input, such as swirls and polar remaps, leave them pointing the wrong way.</p>
-<p>With <code>BILINEAR</code> or <code>AUTO</code>, lookups that compress the source average several bilinear samples over the estimated source area covered by the output pixel.  LookupFX estimates that area from the scale and neighbouring map values. This reduces aliasing in swirls, polar remaps and repeated textures.  Sampling is capped, so extreme compression and abrupt changes in the coordinate maps can still produce artefacts.  <code>NEIGHBOUR</code> samples a single point.</p>
-<p>The input is sampled at its producer's own <class name="FilterEffect" field="ResolutionScale">FilterEffect.ResolutionScale</class> rather than being resampled to the LookupFX's density first.  A lookup that magnifies its source, such as a lens or the projection of a panorama onto a sphere, can therefore draw on extra detail from a producer with a higher ResolutionScale, while the lookup itself runs at the composition's density.  The footprint is measured in the producer's pixels, so a denser producer is also averaged over more samples where the lookup compresses it.</p>
+<p>By default, <code>BILINEAR</code> and <code>AUTO</code> average several bilinear samples where the lookup compresses the source.  With <fl>Antialias</fl> enabled, LookupFX estimates the source area of each pixel from the scale and neighbouring map values. This reduces aliasing in swirls, polar remaps and repeated textures.  Sampling is capped, so extreme compression and abrupt changes in the coordinate maps can still produce artefacts.  <code>NEIGHBOUR</code> samples a single point.</p>
+<p>The input is sampled at its producer's own <class name="FilterEffect" field="ResolutionScale">FilterEffect.ResolutionScale</class> rather than being resampled to the LookupFX's density first.  A lookup that magnifies its source, such as a lens or the projection of a panorama onto a sphere, can therefore draw on extra detail from a producer with a higher ResolutionScale, while the lookup itself runs at the composition's density.  With <fl>Antialias</fl> enabled, the footprint is measured in the producer's pixels, so a denser producer is averaged over more samples where the lookup compresses it.</p>
 <p>When the client is rotated or skewed, the <code>CLAMP</code>, <code>REPEAT</code> and <code>MIRROR</code> edge modes address samples in the source region's own coordinates, so interpolation continues across its transformed edges as it does for <class name="TileFX">TileFX</class>. The output is clipped to the intersection of the primitive subregion and the filter region in the client's user space.</p>
 <p>Any output pixel can read any part of the input, so the full filter region is processed when it can be allocated. Otherwise processing is limited to the visible page and a margin, and lookups that land beyond it read as empty.</p></description>
     <source>
@@ -53,6 +53,16 @@
   </actions>
 
   <fields>
+    <field>
+      <name>Antialias</name>
+      <comment>Enables extra bilinear samples where the lookup compresses the source.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>Enabled by default.  Set to 0 to take one bilinear sample at the mapped pixel centre without consulting neighbouring coordinates.  This is useful for intermediate height or mask lookups where adjacent pixels can follow unrelated paths.  <fl>ResampleMethod</fl> values of <code>BILINEAR</code> and <code>AUTO</code> honour this setting.  <code>NEIGHBOUR</code> always takes one sample.</p>
+      </description>
+    </field>
+
     <field>
       <name>CoordinateMode</name>
       <comment>Defines how map coordinates, <fl>OffsetX</fl> and <fl>OffsetY</fl> are interpreted.</comment>
@@ -111,7 +121,7 @@
       <access read="R" write="S">Read/Set</access>
       <type lookup="VSM">VSM</type>
       <description>
-<p><code>NEIGHBOUR</code> and <code>BILINEAR</code> are supported, and <code>AUTO</code> selects <code>BILINEAR</code>.  Bilinear sampling uses multiple samples where the lookup compresses the source.  Other values return <code>ERR::NoSupport</code>.</p>
+<p><code>NEIGHBOUR</code> and <code>BILINEAR</code> are supported, and <code>AUTO</code> selects <code>BILINEAR</code>.  Other values return <code>ERR::NoSupport</code>. See <fl>Antialias</fl> for control over the number of bilinear samples.</p>
 <types lookup="VSM"/>
       </description>
     </field>
