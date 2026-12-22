@@ -404,11 +404,12 @@ static ERR SYMMETRYFX_Draw(extSymmetryFX *Self, struct acDraw *Args)
                auto dest = (float *)row + std::ptrdiff_t(x) * components;
                if (count IS 1) sample_float(dest, px, py);
                else {
-                  double sum[2] = {};
+                  // Allow for the full output width of filter_float_sampler, including its four-channel path.
+                  double sum[4] = {};
                   int valid_samples = 0;
                   for (int j = 0; j < samples; j++) {
                      for (int i = 0; i < samples; i++) {
-                        float value[2];
+                        float value[4];
                         if (not sample_float(value, px + offsets[i], py + offsets[j])) continue;
                         valid_samples++;
                         for (int c = 0; c < components; c++) sum[c] += value[c];

@@ -711,6 +711,36 @@ filter_operation describe_edgefx(const extFilterEffect *Effect)
    };
 }
 
+//********************************************************************************************************************
+// Returns the physical height scale of an EdgeFX normal map derived directly from Bump, when constant and unscaled.
+
+std::optional<double> edge_normal_height_scale(const extFilterEffect *Effect, const extFilterEffect *Bump)
+{
+   const auto edge = (const extEdgeFX *)Effect;
+   if ((edge->OutputMode != EOM::NORMAL) or (edge->SourceType != VSF::REFERENCE) or (edge->Input != Bump)) {
+      return std::nullopt;
+   }
+   if (edge->HeightScale.scaled() or active_filter_param(Effect, EDGE_PARAM_HEIGHT_SCALE)) return std::nullopt;
+   if (not std::isfinite(edge->HeightScale.Value)) return std::nullopt;
+
+   // BUMP reads alpha from images.  Only a native scalar field ignores the EdgeFX channel selector.
+   if (edge->Channel != MCH::ALPHA) {
+      const filter_input_contract scalar { .Kind = filter_input_kind::SCALAR_MAP, .NativeOnly = true };
+      if (validate_filter_input_format(Effect, scalar, edge->Input) != ERR::Okay) return std::nullopt;
+   }
+
+   // A filter can serve clients of different sizes.  Only the current draw supplies the bounding box needed
+   // to convert a non-zero height to user units.
+   if ((edge->Filter->PrimitiveUnits IS VUNIT::BOUNDING_BOX) and (edge->HeightScale.Value > 0.0)) {
+      const auto render = edge->Filter->Render;
+      if (not render) return std::nullopt;
+      edge_lengths lengths;
+      if (resolve_edge_lengths(*edge, *render, lengths) != ERR::Okay) return std::nullopt;
+      return lengths.HeightScale * lengths.ScaleZ;
+   }
+   return std::max(0.0, edge->HeightScale.Value);
+}
+
 #ifdef UNIT_TESTS
 #include "unit_filter_scene.h"
 #include "../tests/unit_filter_edge.cpp"

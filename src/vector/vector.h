@@ -862,6 +862,7 @@ struct filter_map_bindings {
       VFM::METALLIC, VFM::REFLECTIVITY };
    std::array<filter_map_binding, Modes.size()> Maps = {};
    double NormalScale = 1.0;
+   std::optional<double> BumpScale;
    FEM NormalEdge = FEM::CLAMP;
    NMC NormalConvention = NMC::Y_DOWN;
    bool Explicit = false;

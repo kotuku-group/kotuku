@@ -253,6 +253,16 @@
     </field>
 
     <field>
+      <name>BumpDepth</name>
+      <comment>Physical height range of the document's bump map, as a fraction of the tile width.</comment>
+      <access read="G">Get</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Reports the active surface filter's physical bump scale divided by its reference width, so that an importing document can match cast shadows and displacement to the material's authored normals.  Returns <code>0</code> for a flat material, or <code>ERR::FieldNotSet</code> if the document has no bump map or no known height scale.</p>
+      </description>
+    </field>
+
+    <field>
       <name>Colour</name>
       <comment>Defines the default fill to use for <code>currentColor</code> references.</comment>
       <access read="R" write="W">Read/Write</access>
@@ -345,18 +355,27 @@
       <access read="G" write="S">Get/Set</access>
       <type lookup="SVGM">SVGM</type>
       <description>
-<p>If the selected map becomes unavailable, the selection reverts to <code>FINAL</code>.</p>
 <types lookup="SVGM"/>
       </description>
     </field>
 
     <field>
       <name>ParamNames</name>
-      <comment>Lists the names of the parameters that the document references.</comment>
+      <comment>Lists the names of the parameters that the document declares or references.</comment>
       <access read="G">Get</access>
       <type>kt::vector&lt;std::string&gt;</type>
       <description>
-<p>This field returns sorted, unique names declared in <fl>ParamSchema</fl> or referenced by <code>param()</code>, <code>env()</code>, valid <code>xvg:requiredParams</code> tests and XVG expressions.  It includes parameters without supplied values.  XVG expressions contribute parameter variables and literal names passed to parameter helper functions.  The name of an <code>&lt;xvg:let&gt;</code> is inferred as an input only if one of its declarations reads that name, as in <code>xvg:num('margin', 4)</code>.  <action>SetKey</action> cannot change the value of any other derived name.  Names are reported without a leading <code>--</code>.  An <code>env()</code> binding in a custom property is reported when it reaches an element.  The array is empty before parsing or when the document has no parameters.</p>
+<p>ParamNames lists every parameter that the document accepts as input, sorted and without duplicates.  The list is rebuilt each time a document is parsed and is empty before the first parse.  A name is included if it is:</p>
+<list type="bullet">
+<li>Declared by an <code>&lt;xvg:param&gt;</code> element.</li>
+<li>Referenced by <code>param()</code> or <code>env()</code> in an attribute or style, including references nested in fallbacks.  An
+<code>env()</code> binding in a CSS custom property is listed only if the property reaches an element.</li>
+<li>Tested by a valid <code>xvg:requiredParams</code> condition.</li>
+<li>Read by an XVG expression, either as a <code>$name</code> variable or as a literal name passed to a parameter helper such as
+<code>xvg:num('margin', 4)</code>.  This includes <code>xvg:if</code>, <code>&lt;xvg:let&gt;</code> and the <code>expr</code> of an <code>&lt;xvg:param&gt;</code>.</li>
+</list>
+<p>Names are listed whether or not a value has been supplied for them.  Names whose values are computed by the document are excluded.  An <code>&lt;xvg:let&gt;</code> name is listed only if one of its declarations reads the incoming value of its own name.  XQuery dataset names and prolog variables are not listed.  A leading <code>--</code> is removed from each name.</p>
+<p>Values for these names can be supplied with <action>SetKey</action> or the <fl>Path</fl> query string.  Use <fl>ParamSchema</fl> to obtain the type, default value and editing hints for each parameter.</p>
       </description>
     </field>
 
@@ -366,8 +385,32 @@
       <access read="G">Get</access>
       <type>STRING</type>
       <description>
-<p>After parsing, the JSON object has a <code>version</code> of 1 and a <code>params</code> array.  Each entry has a <code>name</code>, a <code>type</code> (<code>string</code>, <code>number</code>, <code>int</code>, <code>bool</code> or <code>colour</code>) and a boolean <code>declared</code>.  Entries from <code>&lt;xvg:params&gt;</code> appear in document order, followed by other names from <fl>ParamNames</fl> in alphabetical order.  An inferred default describes a literal fallback at a reference and does not define the parameter.</p>
-<p>Entries can include a string <code>default</code>, <code>label</code>, <code>desc</code>, <code>group</code>, <code>pattern</code>, numeric <code>min</code>, <code>max</code>, <code>step</code> and a boolean <code>hidden</code>.  Colour entries include <code>alpha</code>.  An <code>options</code> array of value and label pairs includes a matching <code>strict</code> flag on the parameter.  These hints are for clients.  <action>SetKey</action> and query values take precedence over declared defaults regardless of the hints.  The field is empty before parsing or if there are no parameters.</p>
+<p>ParamSchema describes each parameter in <fl>ParamNames</fl> so that clients such as editors can present typed controls for them.  The schema is rebuilt each time a document is parsed.  It is empty before the first parse and for documents that have no parameters.  Otherwise it is a JSON object such as the following:</p>
+<pre>{&quot;version&quot;:1,&quot;params&quot;:[
+  {&quot;name&quot;:&quot;edge&quot;,&quot;type&quot;:&quot;string&quot;,&quot;declared&quot;:true,&quot;default&quot;:&quot;black&quot;,&quot;strict&quot;:true,
+   &quot;options&quot;:[{&quot;value&quot;:&quot;black&quot;,&quot;label&quot;:&quot;Dark&quot;},{&quot;value&quot;:&quot;white&quot;,&quot;label&quot;:&quot;Light&quot;}]},
+  {&quot;name&quot;:&quot;ink&quot;,&quot;type&quot;:&quot;colour&quot;,&quot;declared&quot;:false,&quot;default&quot;:&quot;navy&quot;,&quot;alpha&quot;:true}
+]}</pre>
+<p>In version <code>1</code> of the schema, the <code>params</code> array lists parameters declared by <code>&lt;xvg:param&gt;</code> in document order, followed by the remaining names in alphabetical order.  Every entry has the following members:</p>
+<list type="bullet">
+<li><code>name</code>: The parameter name, without a leading <code>--</code>.</li>
+<li><code>type</code>: One of <code>string</code>, <code>number</code>, <code>int</code>, <code>bool</code> or <code>colour</code>.</li>
+<li><code>declared</code>: <code>true</code> if the parameter is declared by <code>&lt;xvg:param&gt;</code>.</li>
+</list>
+<p>The following members are optional and are omitted when unset:</p>
+<list type="bullet">
+<li><code>default</code>, <code>label</code>, <code>desc</code>, <code>group</code>, <code>pattern</code>: Strings.  The <code>default</code> is a string even for numeric and boolean
+types.  For a declared parameter it reports the <code>default</code> attribute as written, before any <code>expr</code> is applied.</li>
+<li><code>min</code>, <code>max</code>, <code>step</code>: JSON numbers.</li>
+<li><code>hidden</code>: <code>true</code> if editors can omit the parameter.</li>
+<li><code>alpha</code>: Present for <code>colour</code> parameters only, indicating whether the colour can be translucent.</li>
+<li><code>clamp</code>: <code>true</code> if resolved values of a bounded <code>number</code> or <code>int</code> parameter are clamped to <code>min</code> and <code>max</code>.
+Otherwise the bounds are hints for clients.</li>
+<li><code>options</code>: An array of objects with string <code>value</code> and <code>label</code> members.  It is accompanied by <code>strict</code>, which is
+<code>false</code> if custom input is permitted alongside the listed choices.</li>
+</list>
+<p>The schema describes the document and does not reflect supplied values.  Values set with <action>SetKey</action> or the <fl>Path</fl> query string take precedence over the declared <code>default</code>, and only <code>clamp</code> causes the bounds to be enforced.</p>
+<p>The parser infers the entries of undeclared parameters from their references.  The <code>default</code> is the first literal fallback observed, e.g. <code>16</code> in <code>param(size) 16</code>.  The <code>type</code> is <code>number</code> for <code>xvg:num()</code> references, <code>colour</code> for colour fallbacks and paint references without a <code>none</code> or <code>url()</code> fallback, and <code>string</code> otherwise.  An inferred default describes one reference only and is not applied to other references of the same name.  Declare the parameter with <code>&lt;xvg:param&gt;</code> if different references suggest different controls.</p>
       </description>
     </field>
 
@@ -430,7 +473,7 @@
 <p>This field redirects the generated SVG scene graph to an existing container object instead of creating an independent scene structure.  The target approach enables seamless integration of SVG content into established UI hierarchies and composite scene graphs.</p>
 <p><b>Default behaviour:</b> When no target is specified, the SVG object creates and manages a dedicated <class name="VectorViewport">VectorViewport</class> to contain the generated content.  This viewport and its children remain under direct SVG object ownership.</p>
 <p><b>Target requirements:</b> The target object must be part of an existing scene graph owned by a <class name="VectorScene">VectorScene</class> object. While any vector object can serve as a target, <class name="VectorViewport">VectorViewport</class> objects are recommended for optimal compatibility and performance.</p>
-<p><b>Standards compliance:</b> The <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> of the target's scene is not modified, because it applies to all content in that scene.  Set it to <code>SVG2</code> before parsing if the document must be rendered to the SVG standard. For the same reason, if the target is a <class name="VectorScene">VectorScene</class> with an existing viewport, the document reuses that viewport and its <class name="Vector" field="ColourSpace">Vector.ColourSpace</class> is not reset to <code>SRGB</code>, so the document composites in the host's colour space.  Attributes declared on the root <code>svg</code> tag, including <code>color-interpolation</code>, are still applied to the reused viewport.</p>
+<p><b>Standards compliance:</b> The <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> of the target's scene is not modified, because it applies to all content in that scene.  Set it to <code>SVG2</code> if the document must be presented according to the SVG standard. For the same reason, if the target is a <class name="VectorScene">VectorScene</class> with an existing viewport, the document reuses that viewport and its <class name="Vector" field="ColourSpace">Vector.ColourSpace</class> is not reset to <code>SRGB</code>, so the document composites in the host's colour space.  Attributes declared on the root <code>svg</code> tag, including <code>color-interpolation</code>, are still applied to the reused viewport.</p>
 <p><b>Effects:</b> If the target is a vector and the document defines filters without containing any artwork, the effect replaces the target's current <class name="Vector" field="Filter">Vector.Filter</class>.  A filter whose ID is <code>eid</code> followed by the folder and name of the file (e.g. <code>eidStyliseSoftGlow</code> for <code>Stylise/SoftGlow.svg</code>) takes precedence.  Otherwise the <code>filter</code> attribute of the root <code>svg</code> tag selects one or more filters in order, including repeated references.  Neither is required if the document has only one filter.  A document with no identifiable effect is loaded normally.  To load filters as definitions without applying them, set the target to the <class name="VectorScene">VectorScene</class>.</p>
 <p>The definitions of an effect are kept in a private <fl>Scene</fl> with its own <class name="VectorScene" field="Compliance">VectorScene.Compliance</class>, so their names do not conflict with those in the target's scene.  The <fl>Viewport</fl> refers to the target if it is a <class name="VectorViewport">VectorViewport</class>. Because <method>Render</method> and <action>SaveImage</action> draw the document without its target, they produce an empty image for an effect.</p>
 <p><b>Ownership implications:</b> Specifying a target makes the generated scene graph independent of the SVG object lifecycle.  The SVG object can be terminated without affecting the created vector elements, enabling flexible resource management patterns.</p>

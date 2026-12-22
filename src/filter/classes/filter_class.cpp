@@ -1199,7 +1199,7 @@ static ERR VECTORFILTER_GET_EffectXML(extVectorFilter *Self, std::string &Value)
    if (auto error = bind_filter_xml(Self->Effects, elements, positions); error != ERR::Okay) return error;
 
    std::string xml;
-   if (Self->SurfaceMaps.Explicit) {
+   if (Self->SurfaceMaps.Explicit or Self->SurfaceMaps.BumpScale) {
       if (auto error = write_filter_xml_maps(xml, Self->SurfaceMaps, positions, elements); error != ERR::Okay) {
          return error;
       }
@@ -1263,6 +1263,40 @@ static ERR VECTORFILTER_SET_Inherit(extVectorFilter *Self, extVectorFilter *Valu
       else return ERR::InvalidValue;
    }
    else Self->Inherit = nullptr;
+   filter_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+BumpScale: Physical height range of the exported bump map, in filter user units.
+
+Declares the physical elevation range corresponding to the full 0 to 1 span of the filter's exported bump map.
+Setting this to 0 marks the material as flat.  Assigning NaN clears the explicit value so that reading BumpScale
+falls back to inference from an @EdgeFX normal producer or twice the derived normal scale, or returns
+`ERR::FieldNotSet` when no bump scale can be determined.
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_GET_BumpScale(extVectorFilter *Self, double &Value)
+{
+   if (const auto scale = resolve_filter_bump_scale(Self)) {
+      Value = *scale;
+      return ERR::Okay;
+   }
+   return ERR::FieldNotSet;
+}
+
+static ERR VECTORFILTER_SET_BumpScale(extVectorFilter *Self, double Value)
+{
+   if (std::isnan(Value)) {
+      Self->SurfaceMaps.BumpScale.reset();
+      filter_modified(Self);
+      return ERR::Okay;
+   }
+   if ((not std::isfinite(Value)) or (Value < 0.0)) return ERR::InvalidValue;
+   Self->SurfaceMaps.BumpScale = Value;
    filter_modified(Self);
    return ERR::Okay;
 }
@@ -1851,6 +1885,12 @@ static ERR VECTORFILTER_SET_ReleaseImage(extVectorFilter *Self, const std::strin
    return ERR::Okay;
 }
 
+static ERR VECTORFILTER_SET_ShareDocument(extVectorFilter *Self, OBJECTPTR Value)
+{
+   if ((not Value) or (Value->classID() != CLASSID::SVG)) return ERR::InvalidValue;
+   return share_filter_svg(Self, (objSVG *)Value);
+}
+
 //********************************************************************************************************************
 
 #include "filter_def.c"
@@ -1870,6 +1910,7 @@ static const FieldArray clFilterFields[] = {
    { "AspectRatio",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, VECTORFILTER_SET_AspectRatio, &clVectorFilterAspectRatio },
    // Virtual fields
    { "AvailableMaps",  FDF_VIRTUAL|FDF_INTFLAGS|FDF_R|FDF_PURE, VECTORFILTER_GET_AvailableMaps, nullptr, &clVectorFilterVFM },
+   { "BumpScale",      FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, VECTORFILTER_GET_BumpScale, VECTORFILTER_SET_BumpScale },
    { "EffectXML",      FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, VECTORFILTER_GET_EffectXML },
    { "NormalEdge",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, VECTORFILTER_GET_NormalEdge, VECTORFILTER_SET_NormalEdge, &clVectorFilterFEM },
    { "NormalScale",    FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, VECTORFILTER_GET_NormalScale, VECTORFILTER_SET_NormalScale },
@@ -1881,6 +1922,7 @@ static const FieldArray clFilterFields[] = {
    { "Precision",      FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, VECTORFILTER_GET_Precision,
                        VECTORFILTER_SET_Precision, &clVectorFilterVFP },
    { "ShareImages",    FDF_VIRTUAL|FDF_SYSTEM|FDF_INT|FDF_W|FDF_PURE, nullptr, VECTORFILTER_SET_ShareImages },
+   { "ShareDocument",  FDF_VIRTUAL|FDF_SYSTEM|FDF_OBJECT|FDF_W|FDF_PURE, nullptr, VECTORFILTER_SET_ShareDocument },
    { "ReleaseImage",   FDF_VIRTUAL|FDF_SYSTEM|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, VECTORFILTER_SET_ReleaseImage },
    END_FIELD
 };

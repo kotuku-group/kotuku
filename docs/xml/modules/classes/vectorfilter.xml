@@ -258,6 +258,16 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
     </field>
 
     <field>
+      <name>BumpScale</name>
+      <comment>Physical height range of the exported bump map, in filter user units.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Declares the physical elevation range corresponding to the full 0 to 1 span of the filter's exported bump map. Setting this to 0 marks the material as flat.  Assigning NaN clears the explicit value so that reading BumpScale falls back to inference from an <class name="EdgeFX">EdgeFX</class> normal producer or twice the derived normal scale, or returns <code>ERR::FieldNotSet</code> when no bump scale can be determined.</p>
+      </description>
+    </field>
+
+    <field>
       <name>ColourSpace</name>
       <comment>The colour space of the filter graphics (SRGB or linear RGB).</comment>
       <access read="R" write="S">Read/Set</access>

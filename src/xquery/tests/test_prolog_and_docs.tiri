@@ -64,7 +64,13 @@ end
 end
 
 @Test function ConstructorBudget()
-   local query <close> = obj.new('xquery', { statement='for $i in 1 to 3000 return <g><child/></g>' })
+   -- Two elements per iteration reach the 8192-node budget within the 4096-item range limit.
+   local nodes = 'for $i in 1 to 4096 return <g><child/></g>'
+   local query <close> = obj.new('xquery', { statement=f'count({nodes})' })
+   check query.mtEvaluate(nil, 0, XEF_SANDBOX)
+   assert(query.resultString is '4096', 'Expected all groups to be constructed at the node limit')
+
+   query.statement = f'({nodes}), <extra/>'
    assert(query.mtEvaluate(nil, 0, XEF_SANDBOX) is ERR_Syntax, 'Expected the node budget to terminate construction')
    assert(query.errorMsg.find('Constructed node limit') != nil, query.errorMsg)
 end

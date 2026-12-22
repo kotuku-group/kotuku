@@ -186,10 +186,11 @@ end
 end
 
 @Test function InvalidPrologAndOversizedQueryKeepStaticContent()
+   -- Three elements per iteration exceed the 8192-node sandbox budget without exceeding the range limit.
    local scene <close>, svg <close> = openChart([=[
       <xvg:prolog>declare function local:broken( { 1 };</xvg:prolog>
       <g><xvg:prolog>declare variable $hidden := 1;</xvg:prolog></g>
-      <xvg:query><![CDATA[for $i in 1 to 3000 return <g><rect width="120" height="60"/></g>]]></xvg:query>
+      <xvg:query><![CDATA[for $i in 1 to 3000 return <g><g><rect width="120" height="60"/></g></g>]]></xvg:query>
       <rect width="8" height="8" fill="blue"/>
    ]=])
    local bmp <close> = drawChart(scene)

@@ -144,6 +144,7 @@ ERR write_filter_xml_maps(std::string &XML, const filter_map_bindings &Maps, con
    const auto &names = glMapNames;
    filter_xml_element element;
    element.Name = "xvg:maps";
+   if (not Maps.Explicit) element.attribute("infer", "true");
    for (size_t i = 0; i < Maps.Maps.size(); i++) {
       const auto &map = Maps.Maps[i];
       if (not map.Effect) continue;
@@ -153,6 +154,7 @@ ERR write_filter_xml_maps(std::string &XML, const filter_map_bindings &Maps, con
          write_filter_xml_channel(element, std::string(names[i]) + "Channel", map.Channel);
       }
    }
+   if (Maps.BumpScale) element.attribute("bumpScale", *Maps.BumpScale);
    if (Maps.NormalScale != 1.0) element.attribute("normalScale", Maps.NormalScale);
    if (Maps.NormalEdge != FEM::CLAMP) element.attribute("normalEdge", filter_xml_edge_name(Maps.NormalEdge));
    return element.write(XML);

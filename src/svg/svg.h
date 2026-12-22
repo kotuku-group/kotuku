@@ -241,6 +241,9 @@ class extSVG : public svg_render_source {
    bool IsEffect = false; // The document is an effect on Target.  Scene is private and Target can be freed before it.
    SVGM AvailableMaps = SVGM::NIL;
    SVGM OutputMode = SVGM::FINAL;
+   std::optional<double> BumpDepth;
+   std::map<std::string, objSVG *, std::less<>> MaterialDocs; // Parse-time cache shared by xvg:bumpDepth() and feImage
+   bool CacheMaterialDocs = false;
    std::map<OBJECTID, SVGStringLookupMap<OBJECTID>> EffectInputs;
    std::map<std::pair<OBJECTID, int>, LightOptions> LightSettings;
    std::map<OBJECTID, std::vector<Transition>> TransitionStops;
