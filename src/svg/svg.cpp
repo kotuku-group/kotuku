@@ -131,12 +131,12 @@ static std::string_view svg_local_name(const XTag &Tag) noexcept
 
 //********************************************************************************************************************
 
-static uint32_t svg_tag_hash(const XTag &Tag) noexcept
+static uint32_t svg_tag_hash(const XTag &Tag, uint32_t NamespaceID) noexcept
 {
-   if ((Tag.NamespaceID) and (Tag.NamespaceID != glSVGNamespace) and (Tag.NamespaceID != glKotukuNamespace) and
-       (Tag.NamespaceID != glKotukuSVGNamespace)) return 0;
+   if (NamespaceID and (NamespaceID != glSVGNamespace) and (NamespaceID != glKotukuNamespace) and
+       (NamespaceID != glKotukuSVGNamespace)) return 0;
 
-   if ((Tag.NamespaceID IS glKotukuNamespace) or (Tag.NamespaceID IS glKotukuSVGNamespace)) {
+   if ((NamespaceID IS glKotukuNamespace) or (NamespaceID IS glKotukuSVGNamespace)) {
       switch (strhash(svg_local_name(Tag))) {
          case strhash("curve"):   return SVF_kotuku_curve;
          case strhash("maps"):    return SVF_kotuku_maps;
@@ -188,8 +188,15 @@ static uint32_t svg_tag_hash(const XTag &Tag) noexcept
       }
    }
 
-   if (!Tag.NamespaceID) return strhash(Tag.name());
+   if (not NamespaceID) return strhash(Tag.name());
    else return strhash(svg_local_name(Tag));
+}
+
+//********************************************************************************************************************
+
+static uint32_t svg_tag_hash(const XTag &Tag) noexcept
+{
+   return svg_tag_hash(Tag, Tag.NamespaceID);
 }
 
 //********************************************************************************************************************
