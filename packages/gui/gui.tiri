@@ -712,7 +712,8 @@ glStyleDefaults <const> = {
       flashTime = 1.5,       -- Default duration of flashed messages, in seconds
       tabPing   = 0.3,       -- Seconds that the tab ping stays visible in a window; 0 disables it
       pingSize  = 30,
-      tabPingDistance = 40 -- Tabs within this distance of the last ping don't ping (px at 96 DPI); 0 always pings
+      tabPingDistance = 40, -- Tabs within this distance of the last ping don't ping (px at 96 DPI); 0 always pings
+      lighting  = true       -- Windows adopt the lighting of their theme (theme.lighting); false disables it
    },
    sizing = {
       window = {
@@ -730,15 +731,15 @@ glStyleDefaults <const> = {
 }
 
 -- The value types accepted in each section of the style configuration.  'str' is a non-empty string, 'num' a number
--- of at least zero, 'size' a number greater than zero and 'fontSize' a size or a percentage string such as '120%'.
--- An 'object' is validated by its own reader.
+-- of at least zero, 'size' a number greater than zero, 'bool' true or false, and 'fontSize' a size or a percentage
+-- string such as '120%'.  An 'object' is validated by its own reader.
 
 SCHEMA_STYLE <const> = {
    theme = 'str', palette = 'str', paletteTheme = 'str', fill = 'str', effects = 'str', paletteColours = 'object'
 }
 SCHEMA_INTERFACE <const> = {
    fontSize = 'size', dpi = 'size', iconTheme = 'str', flashTime = 'num', tabPing = 'num', pingSize = 'size',
-   tabPingDistance = 'num'
+   tabPingDistance = 'num', lighting = 'bool'
 }
 SCHEMA_WINDOW <const> = { gap = 'num' }
 SCHEMA_WIDGET <const> = {
@@ -753,6 +754,8 @@ function validStyleValue(Kind:str!, Value:any):bool
       return Value is <num> and Value >= 0
    elseif Kind is 'size' then
       return Value is <num> and Value > 0
+   elseif Kind is 'bool' then
+      return Value is <bool>
    elseif Kind is 'fontSize' then
       if Value is <str> then return r[[^\d+(?:\.\d+)?%$]].test(Value) end
       return Value is <num> and Value > 0

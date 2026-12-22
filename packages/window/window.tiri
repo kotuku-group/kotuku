@@ -34,6 +34,40 @@ function completeTheme(Theme:table!, Base:table!):table
    return result
 end
 
+-- Frees the scene's lighting if it was created from a theme (LightingID), and returns 0.  Lighting that the client or
+-- the theme's own init() attached to the scene is left in place.
+
+function releaseThemeLighting(Scene:obj!, LightingID:num):num
+   local lighting = Scene.lighting
+   if lighting and LightingID and (lighting.id is LightingID) then lighting.free() end
+   return 0
+end
+
+-- Gives Scene the lighting described by Theme.lighting, unless the user has disabled interface.lighting or the scene
+-- already has lighting.  The value is either a table of VectorLighting field values, e.g.
+-- { azimuth=135, elevation=40 }, or a function that receives a new VectorLighting and configures it with methods such
+-- as mtAddPointLight().  Returns the ID of the new VectorLighting, or 0.
+
+function applyThemeLighting(Scene:obj!, Theme:table!):num
+   local spec = Theme.lighting
+   if (not spec) or (not gui.interface.lighting) or Scene.lighting then return 0 end
+
+   local lighting:obj
+   try
+      if spec is <func> then
+         lighting = Scene.new('VectorLighting', { })
+         spec(lighting)
+      else
+         lighting = Scene.new('VectorLighting', spec)
+      end
+      return lighting.id
+   except ex
+      msg(2, f'The lighting of the theme could not be applied: {ex.message}')
+      lighting?.free()
+   end
+   return 0
+end
+
 -- The host window icon is represented in the desktop taskbar and task switcher.  Icon names in the format
 -- 'category/name' are resolved to the icons: volume, while paths that include a volume are used as-is.
 --
@@ -278,7 +312,7 @@ gui.window = function(Options:table!)
          end
       end
 
-      -- If a modal surface is already active, the window surface must be promoted or 
+      -- If a modal surface is already active, the window surface must be promoted or
       -- the user can't interact with it
 
       if &surface.modal is 0 then
@@ -315,7 +349,9 @@ gui.window = function(Options:table!)
       local installed = completeTheme(Theme, &theme)
       gui.themes[&_themeName] = installed
       &theme = installed
+      &_lightingID = releaseThemeLighting(&scene, &_lightingID) -- Before init(), which can attach its own lighting
       installed.init?(&scene)
+      &_lightingID = applyThemeLighting(&scene, installed)
 
       if installed.window?.bkgd is <table> then gui.applyStyle(&bkgd, installed.window.bkgd) end
       if &_tabPingRing then gui.applyStyle(&_tabPingRing, installed.window?.tabPing) end
@@ -451,9 +487,10 @@ gui.window = function(Options:table!)
       &scene.state().theme = &_themeName -- The scene was already initialised with the base theme
 
       gui.configureScene(&&, &scene) -- Support GUI customisation
+      &_lightingID = applyThemeLighting(&scene, &theme) -- After configureScene(), which can attach its own lighting
 
       &viewport = &scene.new('VectorViewport', {
-         x = 0, y = 0, width = '100%', height = '100%', aspectRatio = ARF_X_MID|ARF_Y_MID|ARF_MEET
+         width = '100%', height = '100%', aspectRatio = ARF_X_MID|ARF_Y_MID|ARF_MEET
       })
 
       &bkgd = &viewport.new('VectorRectangle', table.merge({

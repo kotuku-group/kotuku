@@ -1,22 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
   <title>Cracks</title>
-  <desc>Cuts rounded, lit grooves into the artwork while preserving its alpha.</desc>
+  <desc>Adds fine, branching cracks like those in a ceramic glaze while preserving transparency.</desc>
+
   <xvg:params>
     <xvg:group label="Pattern">
-      <xvg:param name="size" type="number" default="0.3" min="0.001" max="1" step="0.001"
+      <xvg:param name="size" type="number" default="0.15" min="0.001" max="1" step="0.001"
         label="Size" expr="max((0.001, $size))" desc="Approximate cell width relative to the artwork."/>
       <xvg:param name="pattern" type="string" default="irregular" values="irregular,regular,mixed"
         label="Pattern" desc="Arrangement of the cells between cracks."/>
       <xvg:param name="warp" type="number" default="0.15" min="0" max="16" step="0.01" clamp="true"
-        label="Warp" desc="Distortion as a fraction of a cell."/>
+        label="Warp" desc="Distortion of the cracks relative to the cell size."/>
       <xvg:param name="seed" type="number" default="0" min="0" max="100" step="1"
         label="Seed" desc="Position in the pattern."/>
     </xvg:group>
 
     <xvg:group label="Grooves">
-      <xvg:param name="width" type="number" default="0.008" min="0" max="0.2" step="0.001"
+      <xvg:param name="width" type="number" default="0.02" min="0" max="0.2" step="0.001"
         label="Width" expr="max((0, $width))" desc="Approximate crack width relative to the artwork."/>
-      <xvg:param name="depth" type="number" default="1" min="0" max="5" step="0.05"
+      <xvg:param name="depth" type="number" default="1.5" min="0" max="5" step="0.05"
         label="Depth" expr="max((0, $depth))" desc="Strength of the relief."/>
       <xvg:param name="colour" type="colour" default="#000000"
         label="Colour" desc="Tint along the floor of each crack."/>
@@ -28,31 +29,43 @@
         label="Azimuth" desc="Light direction in degrees clockwise from the right, when the scene has no light."/>
     </xvg:group>
   </xvg:params>
-  <!-- Calibrate the lattice to the mean cell width of each tiling. -->
+
   <xvg:let name="tiling" expr="if ($pattern = 'mixed') then 'irregular-subdivided'
     else if ($pattern = 'regular') then 'regular' else 'irregular'"/>
-  <xvg:let name="cellSize" expr="$size div (if ($pattern = 'mixed') then 0.7
-    else if ($pattern = 'regular') then 0.9 else 0.915)"/>
-  <xvg:let name="shiftX" expr="($seed * 0.618034) mod 1"/>
-  <xvg:let name="shiftY" expr="($seed * 0.414214) mod 1"/>
+  <xvg:let name="variation" expr="10469 + $seed"/>
+  <xvg:let name="cellSize" expr="($size div 0.3) * (150 div 512)"/>
+  <xvg:let name="amplitude" expr="($warp div 0.15) * (0.03 * 512 div 150)"/>
+  <xvg:let name="threshold" expr="min((1, 0.075 * $width div $size))"/>
 
   <defs>
     <filter id="eidStyliseCracks" x="-10%" y="-10%" width="120%" height="120%"
       primitiveUnits="objectBoundingBox" xvg:aspectRatio="none" color-interpolation-filters="linearRGB">
-      <!-- The distance field rounds the groove. Edges between cell IDs keep subpixel cracks continuous. -->
-      <xvg:feCellStructure mode="cell-distance" tiling="{$tiling}" cellSize="{$cellSize}" jitter="0.9"
-        smoothness="0" windowArity="8" warpAmplitude="{$warp}" warpFrequency="1.5"
-        shiftX="{$shiftX}" shiftY="{$shiftY}" outputMode="height" result="cells"/>
-      <xvg:feMath in="cells" operator="smoothstep" valueB="{xvg:clamp($width div $size, 0.001, 1)}"
-        valueC="0" result="profile"/>
-      <xvg:feCellStructure mode="cell-id" tiling="{$tiling}" cellSize="{$cellSize}" jitter="0.9"
-        smoothness="0" windowArity="8" warpAmplitude="{$warp}" warpFrequency="1.5"
-        shiftX="{$shiftX}" shiftY="{$shiftY}" outputMode="height" result="ids"/>
-      <xvg:feEdge in="ids" method="sobel" result="edges"/>
-      <xvg:feMath in="edges" operator="clamp" valueB="0" valueC="1" result="line"/>
-      <xvg:feMath in="line" operator="multiply" valueB="0.6" result="minimum"/>
-      <xvg:feMath in="profile" in2="minimum" operator="max" result="groove"/>
-      <xvg:feMath in="groove" operator="multiply" valueB="{-$depth * $width}" result="height"/>
+      <!-- Both profiles fall to zero on intact areas so the noise only affects the cracks. -->
+      <xvg:feCellStructure tiling="{$tiling}" cellSize="{$cellSize}" jitter="1" smoothness="0.1" windowArity="8.33"
+        period="20" shiftX="{($variation * 0.173) mod 1}" shiftY="{($variation * 0.257) mod 1}"
+        windowNorm="3" windowDecay="0" featureNorm="1" featureCurvature="0.38" featureAngle="129.9"
+        carrierPhaseJitter="0.51" warpAmplitude="{$amplitude}" warpGain="0.38" warpFrequency="3.85"
+        threshold="{$threshold}" featureMinKernels="0" featureMaxKernels="2"
+        featureMixture="signed-gabor" mode="structure" result="stones"/>
+      <xvg:feMath in="stones" operator="smoothstep" valueB="1" valueC="0.15" resolutionScale="2" result="hairline"/>
+      <xvg:feMath in="stones" operator="smoothstep" valueB="1" valueC="0.3" result="sides"/>
+
+      <!-- Smaller fractures taper away from the main cracks. -->
+      <xvg:feLookup in="hairline" scaleX="2" scaleY="-2" edgeMode="repeat" result="branches"/>
+      <xvg:feMath in="sides" operator="lerp" valueB="1" valueC="0.44" result="spread"/>
+      <xvg:feMath in="branches" operator="multiply" in2="spread" result="fissures"/>
+      <xvg:feMath in="hairline" operator="max" in2="fissures" result="network"/>
+
+      <!-- Vary the depth and tint together as the surface roughness changes. -->
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="32" seed="{$variation + 16984}"
+        numOctaves="4" persistence="0.78" normalise="true" outputMode="height" result="pore"/>
+      <xvg:feMath in="pore" operator="smoothstep" valueB="0.36" valueC="0.58" result="roughness"/>
+      <xvg:feMath in="roughness" operator="lerp" valueB="1" valueC="0.22" result="wear"/>
+      <xvg:feMath in="sides" operator="multiply" valueB="0.0045" result="bevel"/>
+      <xvg:feMath in="network" operator="multiply" valueB="0.003" result="cut"/>
+      <xvg:feMath in="bevel" operator="add" in2="cut" result="profile"/>
+      <xvg:feMath in="profile" operator="multiply" in2="wear" result="relief"/>
+      <xvg:feMath in="relief" operator="multiply" valueB="{-0.36 * $depth}" result="height"/>
 
       <!-- Divide the light plus an ambient term by the same lighting of a flat surface, so that flat areas keep their
            original brightness whatever the elevation, colour and intensity of the scene's lights. -->
@@ -69,6 +82,15 @@
       <xvg:feMath in="flatLight" operator="add" valueB="0.15" result="level"/>
       <xvg:feMath in="ambient" in2="level" operator="divide" result="shade"/>
 
+      <!-- Vary the amount of pigment caught in the cracks. -->
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="5" seed="{$variation + 18224}"
+        numOctaves="8" persistence="0.84" normalise="true" outputMode="height" result="dirt"/>
+      <xvg:feMath in="dirt" operator="smoothstep" valueB="0.41" valueC="0.63" result="grain"/>
+      <xvg:feMath in="grain" operator="multiply" valueB="0.6" result="dust"/>
+      <xvg:feMath in="dust" operator="add" valueB="1.04" result="deposit"/>
+      <xvg:feMath in="network" operator="multiply" in2="wear" result="cracks"/>
+      <xvg:feMath in="cracks" operator="multiply" in2="deposit" result="debris"/>
+      <xvg:feMath in="debris" operator="min" valueB="0.92" result="groove"/>
       <feFlood flood-color="{$colour}" result="tint"/>
       <xvg:feMath in="tint" channel="A" operator="multiply" valueB="{$opacity}" result="strength"/>
       <xvg:feMath in="groove" in2="strength" operator="multiply" result="amount"/>
