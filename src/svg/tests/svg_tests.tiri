@@ -242,14 +242,14 @@ glFiles.push(
    { name='PatTransformOrigin', path='patterns/pattern-transform-origin.svg', hash=0x8eaaf414 },
    { name='PatBBoxScaled', path='patterns/pattern-bbox-scaled.svg', hash=0x08b9ff71 },
    { name='W3Patterns01', path='patterns/w3-pservers-grad-03-b.svg', hash=0x0d16ad51 },
-   { name='W3Patterns02', path='patterns/w3-pservers-pattern-01-b.svg', hash=0x807b95c4 },
+   { name='W3Patterns02', path='patterns/w3-pservers-pattern-01-b.svg', hash=0x126099e1 },
    { name='W3Patterns03', path='patterns/w3-pservers-pattern-02-f.svg', hash=0x583c3ec0 }
 )
 
 glFiles.push(
    { name='W3Coords01', path='coords/w3-coords-coord-01-t.svg', hash=0x97d1cf74 },
    { name='W3Coords02', path='coords/w3-coords-coord-02-t.svg', hash=0x97d1cf74 },
-   { name='W3Coords03', path='coords/w3-coords-units-01-b.svg', hash=0xf790ae88 },
+   { name='W3Coords03', path='coords/w3-coords-units-01-b.svg', hash=0x0a508387 },
    { name='W3Coords04', path='coords/w3-coords-units-02-b.svg', hash=0x55f241d2 },
    { name='W3Coords05', path='coords/w3-coords-units-03-b.svg', hash=0x0ebd9b16 },
    { name='W3Coords06', path='coords/w3-coords-viewattr-01-b.svg', disabled=true },
@@ -476,7 +476,7 @@ glFiles.push(
    { name='ClipViewBox', path='masks/clip-viewbox.svg', hash=0xd2cd7e56 },
    { name='ClipViaUse', path='masks/clip-via-use.svg', hash=0x56a4a9ac },
    { name='SplitCircles', path='masks/split-circles.svg', hash=0xbf725ff5 },
-   { name='InheritClip', path='masks/inherit-clip-path.svg', hash=0x231c302a },
+   { name='InheritClip', path='masks/inherit-clip-path.svg', hash=0xfec15885 },
    { name='AddClip', path='masks/venn-additive-clip.svg', hash=0xfd82e522 },
    { name='DiagramClip', path='masks/venn-diagram-triple.svg', hash=0x5606a5b4 },
    { name='W3MasksFilter', path='masks/w3-masking-filter-01-f.svg', hash=0x8cb644c2 },
