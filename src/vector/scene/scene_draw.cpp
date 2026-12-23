@@ -6,6 +6,13 @@
 
 class VectorState;
 
+// Nested scenes draw synchronously on the same thread.  A change during a tile or viewport draw means that
+// its pixels depend on the clock, including dependencies reached through a filter's private capture scene.
+
+thread_local uint64_t glTimeSamples = 0;
+thread_local uint64_t glFeedbackSamples = 0;
+thread_local uint64_t glDrawID = 0;
+
 //********************************************************************************************************************
 // A forward reference can reach a branch before draw_vectors() has visited it.  Refresh its ancestors first so
 // Transform includes the current animation matrices, viewport alignment and viewBox scaling.
@@ -188,6 +195,7 @@ public:
       std::vector<uint8_t> m_bitmap;
       int m_width, m_height;
       extVector *m_shape;
+      uint64_t m_time_samples = glTimeSamples;
 
       std::unique_ptr<ClipMaskCache> &cache_slot() {
          return m_clip ? m_shape->ClipCache : ((extVectorViewport *)m_shape)->vpBoundaryClipCache;
@@ -483,7 +491,8 @@ public:
 //
 // WrapClip: When supplied, wrap filter samples to the opposite edge and limit painting to this bitmap-space clip.
 
-template <class T> void drawBitmap(T &Scanline, VSM SampleMethod, agg::renderer_base<agg::pixfmt_psl> &RenderBase,
+template <bool LimitRGBToAlpha = true, class T>
+void drawBitmap(T &Scanline, VSM SampleMethod, agg::renderer_base<agg::pixfmt_psl> &RenderBase,
    agg::rasterizer_scanline_aa<> &Raster, objBitmap *SrcBitmap, VSPREAD SpreadMethod, double Opacity,
    agg::trans_affine *Transform = nullptr, double XOffset = 0, double YOffset = 0,
    const TClipRectangle<double> *WrapClip = nullptr)
@@ -513,7 +522,8 @@ template <class T> void drawBitmap(T &Scanline, VSM SampleMethod, agg::renderer_
          }
          else {
             auto filter = (const agg::image_filter_lut *)vec::GetFilter(SampleMethod, Transform->sx, Transform->sy, 0);
-            agg::span_image_filter_rgba<source_t, agg::span_interpolator_linear<>> spangen(source, interpolator, *filter, true);
+            agg::span_image_filter_rgba<source_t, agg::span_interpolator_linear<>> spangen(source, interpolator,
+               *filter, LimitRGBToAlpha);
             render_spans(spangen);
          }
       };
@@ -1089,6 +1099,7 @@ void SceneRenderer::render_bitmap_fallback(const char *Reason, extVector &Vector
 void SceneRenderer::draw(objBitmap *Bitmap, objVectorViewport *Viewport)
 {
    kt::Log log;
+   auto draw = begin_vector_draw();
 
    mObjectCount = 0;
    mHeightTarget = nullptr;
@@ -1964,6 +1975,8 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                continue;
             }
             if (error != ERR::Okay) break;
+            if (output.UsesTime or output.CapturesFeedback) ++glTimeSamples;
+            if (output.CapturesFeedback) ++glFeedbackSamples;
             auto finish = kt::Defer([&]() { filter->Interface->finish_composition(filter); });
             if (intermediate) {
                error = chain->store(output, Scene->UID);
@@ -2193,6 +2206,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                   // vector fills.  The viewport serves as both the bounding box and the user space of the fill.
 
                   auto draw_pattern = [&](extVectorPattern *Pattern) {
+                     if (Pattern->Opacity <= 0) return;
                      if (not pattern_covers_viewport(*Pattern)) {
                         auto render_tiled = [&]() {
                            const TClipRectangle<double> bounds(0, 0, view->vpFixedWidth, view->vpFixedHeight);
@@ -2358,7 +2372,9 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                         save_clip_stack.swap(mClipStack);
                         const auto saved_buffer_clip_base = std::exchange(mClipStackBase, 0);
 
+                        const auto samples = glTimeSamples;
                         draw_vectors(child, child_state, not capture_root);
+                        if ((not capture) and (samples != glTimeSamples)) view->vpRefreshBuffer = true;
 
                         mClipStack.swap(save_clip_stack);
                         mClipStackBase = saved_buffer_clip_base;
@@ -2535,6 +2551,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 void SimpleVector::DrawPath(objBitmap *Bitmap, double StrokeWidth, OBJECTPTR StrokeStyle, OBJECTPTR FillStyle)
 {
    kt::Log log("draw_path");
+   auto draw = begin_vector_draw();
 
    agg::scanline_u8  scanline;
    agg::pixfmt_psl   format;

@@ -998,12 +998,17 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
 
    if (captures_feedback) commit_filter_feedback(Self, feedback_frames);
 
+   // Feedback advances per draw even when the logical clock has not changed.
+   Output.CapturesFeedback = captures_feedback;
+   Output.UsesTime = std::ranges::any_of(plan.Steps, [](const filter_step &Step) {
+      return Step.Operation.TimeKey != nullptr;
+   });
+
    // Buffered ancestors must revisit clock and history consumers, external pivots and unresolved names.
    if (auto client = render.ClientVector; client and client->Scene and ((extVectorScene *)client->Scene)->BufferCount) {
-      if (captures_feedback or std::ranges::any_of(plan.Steps, [](const filter_step &Step) {
+      if (captures_feedback or Output.UsesTime or std::ranges::any_of(plan.Steps, [](const filter_step &Step) {
          const auto origin = Step.Operation.Origin;
-         return Step.Operation.TimeKey or (origin and origin->configured() and
-            (Step.Operation.ContentKeyed or (not Step.Pivot)));
+         return origin and origin->configured() and (Step.Operation.ContentKeyed or (not Step.Pivot));
       })) mark_buffers_for_refresh(client);
    }
 
@@ -1576,6 +1581,43 @@ static ERR measure_filter_chain(extVectorFilter *Self, const filter_render_reque
    return error;
 }
 
+//********************************************************************************************************************
+// A draw may execute independent branches for their side effects.  Playback only follows bindings that feed the
+// selected output.  Producers precede their consumers in a validated plan, so a single reverse pass suffices.
+
+static ERR query_filter_dependencies(extVectorFilter *Self, filter_dependencies &Result)
+{
+   filter_plan plan;
+   if (auto error = prepare_filter_plan(Self, plan, filter_output_format::ANY); error != ERR::Okay) return error;
+
+   for (auto &step : plan.Steps) step.Required = false;
+   plan.Final->Required = true;
+   for (auto &step : std::views::reverse(plan.Steps)) {
+      if (not step.Required) continue;
+      if (step.Operation.TimeKey) Result.Dynamic = true;
+      if ((step.Effect != plan.Terminal.get()) and (step.Effect->classID() IS CLASSID::SOURCEFX)) {
+         ScopedObjectAccess access(step.Effect);
+         if (not access.granted()) return access.error;
+         OBJECTPTR source = nullptr;
+         if ((((objSourceFX *)step.Effect)->getSource(source) IS ERR::Okay) and source) {
+            Result.Sources.push_back(source->UID);
+         }
+      }
+
+      for (const auto &input : step.Inputs) {
+         if (input.Producer) input.Producer->Required = true;
+         else if (is_client_source(input.Source)) Result.ReadsSource = true;
+      }
+   }
+
+   for (const auto &capture : plan.FeedbackCaptures) {
+      if (capture.FeedbackStep->Required) Result.Dynamic = true;
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
 const filter_interface glFilterInterface = {
-   render_filter, finish_filter_composition, filter_has_hdr_output, measure_filter_chain
+   render_filter, finish_filter_composition, filter_has_hdr_output, measure_filter_chain, query_filter_dependencies
 };

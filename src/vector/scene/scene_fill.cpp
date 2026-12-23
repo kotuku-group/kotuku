@@ -2718,10 +2718,80 @@ static void fill_gradient(VectorState &State, const TClipRectangle<double> &Boun
 }
 
 //********************************************************************************************************************
+// Feedback belongs to the draw.  The first consumer sets the raster resolution and blend mode for that frame.
+// Later consumers sample the same pixels at their own tile pitch, without changing the pattern's viewport.
+
+static ERR update_pattern_tile(extVectorPattern &Pattern, const VectorState &State,
+   const TClipRectangle<double> &Bounds, const agg::trans_affine &DisplayMatrix,
+   double TargetWidth, double TargetHeight)
+{
+   if (Pattern.FeedbackDraw and (Pattern.FeedbackDraw IS glDrawID) and Pattern.Bitmap) {
+      ++glTimeSamples;
+      ++glFeedbackSamples;
+      return ERR::Okay;
+   }
+
+   constexpr double MAX_PAGE_SIZE = 8192;
+
+   // Use the largest singular value of the combined display and pattern transforms to preserve detail under
+   // nonuniform scaling and shear.  Limit the resolution to the maximum page size.
+
+   double content_scale = 0.5 * (std::hypot(DisplayMatrix.sx + DisplayMatrix.sy,
+      DisplayMatrix.shy - DisplayMatrix.shx) + std::hypot(DisplayMatrix.sx - DisplayMatrix.sy,
+      DisplayMatrix.shy + DisplayMatrix.shx));
+   if ((content_scale <= 0) or (not std::isfinite(content_scale))) content_scale = 1.0;
+
+   const double max_scale = MAX_PAGE_SIZE / std::max(TargetWidth, TargetHeight);
+   if (content_scale > max_scale) content_scale = max_scale;
+
+   // A small tolerance prevents floating point error from truncating an integral page size, e.g. 3.9999999 to 3.
+
+   const int page_width  = std::clamp(int(TargetWidth * content_scale + 1e-6), 1, int(MAX_PAGE_SIZE));
+   const int page_height = std::clamp(int(TargetHeight * content_scale + 1e-6), 1, int(MAX_PAGE_SIZE));
+
+   // Mark the bitmap for recomputation if needed.
+
+   if ((page_width != Pattern.Scene->PageWidth) or (page_height != Pattern.Scene->PageHeight)) {
+      Pattern.Scene->PageWidth  = page_width;
+      Pattern.Scene->PageHeight = page_height;
+      mark_dirty(Pattern.Scene->Viewport, RC::DIRTY);
+   }
+
+   // The content is laid out over the exact tile area at content_scale, then squeezed on each axis to fit the
+   // truncated page size.  The final transform reverses the squeeze, so content keeps its dimensions while the tile
+   // pitch stays exact.  This also replaces any lingering transform and size from consumption as a viewport fill
+   // (see draw_vectors()) before checking for a redraw.
+
+   const double layout_width  = TargetWidth * content_scale;
+   const double layout_height = TargetHeight * content_scale;
+   agg::trans_affine page_fit;
+
+   page_fit.scale(page_width / layout_width, page_height / layout_height);
+
+   set_render_transform(Pattern.Scene->Viewport, page_fit);
+   set_viewport_fixed_size(Pattern.Viewport, layout_width, layout_height);
+
+   // Bounding-box content units are always relative to the consumer, independently of the tile units.
+   prepare_pattern(&Pattern, Bounds.width(), Bounds.height(), content_scale);
+
+   // Unset clocks compare alike.  Reusing a timed tile still makes any enclosing tile or buffer depend on time.
+
+   const BLM tile_mode = intermediate_blend_mode(State);
+   const auto time = Pattern.scene_time();
+   const bool changed = Pattern.TileTime and (*Pattern.TileTime != time) and
+      (std::isfinite(*Pattern.TileTime) or std::isfinite(time));
+   if (changed or Pattern.FeedbackDraw or ((extVectorScene *)Pattern.Scene)->SubtreeDirty or (not Pattern.Bitmap) or
+       (Pattern.Bitmap->BlendMode != tile_mode)) {
+      return render_pattern(&Pattern, tile_mode);
+   }
+   if (Pattern.TileTime) ++glTimeSamples;
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Patterns are rendered to a tile bitmap that is copied to the target with the necessary transforms applied.  The
 // bitmap is rendered at the display scale of the tile, i.e. the scale of patternTransform combined with the target's
-// fill transform, so that magnified tiles are not blurred.  The bitmap is only redrawn when the definition changes or
-// when the tile's size on the display changes, so a pattern that is shared by consumers at different scales will be
+// fill transform, so that magnified tiles are not blurred.  Stateless tiles shared by consumers at different scales are
 // redrawn on each switch.  If the client needs a USERSPACE pattern to maintain a fixed alignment with the associated
 // vector, they must set the X,Y field values manually when that vector changes position.
 //
@@ -2732,8 +2802,8 @@ static void fill_pattern(VectorState &State, const TClipRectangle<double> &Bound
    extVectorPattern &Pattern, agg::renderer_base<agg::pixfmt_psl> &RenderBase,
    agg::rasterizer_scanline_aa<> &Raster, double Alpha, SceneRenderer *Render)
 {
-   constexpr bool SCALE_BITMAP = true; // Should always be true for fidelity, but switch to false if debugging coordinate issues.
-   constexpr double MAX_PAGE_SIZE = 8192;
+   if (Pattern.Opacity <= 0) return;
+
    const double elem_width  = (Pattern.Units IS VUNIT::USERSPACE) ? ViewWidth : Bounds.width();
    const double elem_height = (Pattern.Units IS VUNIT::USERSPACE) ? ViewHeight : Bounds.height();
    const double x_offset = (Pattern.Units IS VUNIT::USERSPACE) ? 0 : Bounds.left;
@@ -2787,63 +2857,8 @@ static void fill_pattern(VectorState &State, const TClipRectangle<double> &Bound
       pattern_matrix = agg::trans_affine(m.ScaleX, m.ShearY, m.ShearX, m.ScaleY, m.TranslateX, m.TranslateY);
    }
 
-   // Render the bitmap at the scale that it will be displayed at, which includes any scaling by patternTransform.
-   // This requires a matching inverse adjustment when computing the final transform.  The content scale is reduced
-   // if necessary to keep the bitmap within the maximum page size.
-
-   double content_scale = 1.0;
-   if (SCALE_BITMAP) {
-      // The largest singular value preserves detail in every direction under nonuniform scaling and shear.
-      // Measuring only the transformed diagonal can underestimate an unchanged or magnified axis.
-
-      const auto display_matrix = pattern_matrix * Transform;
-      content_scale = 0.5 * (std::hypot(display_matrix.sx + display_matrix.sy,
-         display_matrix.shy - display_matrix.shx) + std::hypot(display_matrix.sx - display_matrix.sy,
-         display_matrix.shy + display_matrix.shx));
-      if ((content_scale <= 0) or (not std::isfinite(content_scale))) content_scale = 1.0;
-   }
-
-   const double max_scale = MAX_PAGE_SIZE / std::max(target_width, target_height);
-   if (content_scale > max_scale) content_scale = max_scale;
-
-   // A small tolerance prevents floating point error from truncating an integral page size, e.g. 3.9999999 to 3.
-
-   const int page_width  = std::clamp(int(target_width * content_scale + 1e-6), 1, int(MAX_PAGE_SIZE));
-   const int page_height = std::clamp(int(target_height * content_scale + 1e-6), 1, int(MAX_PAGE_SIZE));
-
-   // Mark the bitmap for recomputation if needed.
-
-   if ((page_width != Pattern.Scene->PageWidth) or (page_height != Pattern.Scene->PageHeight)) {
-      Pattern.Scene->PageWidth  = page_width;
-      Pattern.Scene->PageHeight = page_height;
-      mark_dirty(Pattern.Scene->Viewport, RC::DIRTY);
-   }
-
-   // The content is laid out over the exact tile area at content_scale, then squeezed on each axis to fit the
-   // truncated page size.  The final transform reverses the squeeze, so content keeps its dimensions while the tile
-   // pitch stays exact.  This also replaces any lingering transform and size from consumption as a viewport fill
-   // (see draw_vectors()) before checking for a redraw.
-
-   const double layout_width  = target_width * content_scale;
-   const double layout_height = target_height * content_scale;
-   agg::trans_affine page_fit;
-
-   page_fit.scale(page_width / layout_width, page_height / layout_height);
-
-   set_render_transform(Pattern.Scene->Viewport, page_fit);
-   set_viewport_fixed_size(Pattern.Viewport, layout_width, layout_height);
-
-   // Bounding-box content units are always relative to the consumer, independently of the tile units.
-   prepare_pattern(&Pattern, Bounds.width(), Bounds.height(), content_scale);
-
-   // Redraw the pattern source if any part of the definition has been marked dirty, or if a consumer with a different
-   // blend mode last rendered it.
-
-   const BLM tile_mode = intermediate_blend_mode(State);
-   if ((((extVectorScene *)Pattern.Scene)->SubtreeDirty) or (!Pattern.Bitmap) or
-       (Pattern.Bitmap->BlendMode != tile_mode)) {
-      if (render_pattern(&Pattern, tile_mode) != ERR::Okay) return;
-   }
+   if (update_pattern_tile(Pattern, State, Bounds, pattern_matrix * Transform, target_width, target_height)
+       != ERR::Okay) return;
 
    // Map bitmap pixels to the target's user space, in order: bitmap pixels to tile units (inverting the bitmap
    // scale and any truncation of the page size), tile units to the pattern coordinate system by offsetting with the
@@ -2851,7 +2866,7 @@ static void fill_pattern(VectorState &State, const TClipRectangle<double> &Bound
    // with the tile, per SVG.
 
    agg::trans_affine transform;
-   transform.scale(target_width / page_width, target_height / page_height);
+   transform.scale(target_width / Pattern.Bitmap->Width, target_height / Pattern.Bitmap->Height);
    transform.translate(dx, dy);
    transform *= pattern_matrix;
 
@@ -2868,15 +2883,19 @@ static void fill_pattern(VectorState &State, const TClipRectangle<double> &Bound
       SampleMethod = VSM::BILINEAR;
    }
 
+   // Tiles store straight colour.  Clamping RGB to alpha during interpolation would apply feedback decay
+   // twice when a later consumer scales the tile and the compositor blends it.
+
+   constexpr bool limit_rgb_to_alpha = false;
    if ((Render) and (!Render->clip_stack_empty())) {
       auto alpha_mask = Render->clip_stack_top().mask();
       agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
-      drawBitmap(masked_scanline, SampleMethod, RenderBase, Raster, Pattern.Bitmap, Pattern.SpreadMethod,
-         Pattern.Opacity * Alpha, &transform);
+      drawBitmap<limit_rgb_to_alpha>(masked_scanline, SampleMethod, RenderBase, Raster, Pattern.Bitmap,
+         Pattern.SpreadMethod, Pattern.Opacity * Alpha, &transform);
    }
    else {
       agg::scanline_u8 scanline;
-      drawBitmap(scanline, SampleMethod, RenderBase, Raster, Pattern.Bitmap, Pattern.SpreadMethod,
-         Pattern.Opacity * Alpha, &transform);
+      drawBitmap<limit_rgb_to_alpha>(scanline, SampleMethod, RenderBase, Raster, Pattern.Bitmap,
+         Pattern.SpreadMethod, Pattern.Opacity * Alpha, &transform);
    }
 }

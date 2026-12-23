@@ -696,11 +696,34 @@ class extVectorImage : public objVectorImage, public SceneDef {
    extVectorImage(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : objVectorImage(ClassPtr, ObjectID) { }
 };
 
+// Nested scenes, filter captures and pattern tiles share one draw.  Repeated consumers of a feedback tile
+// must see the same frame even if the next draw will use exactly the same logical time.
+
+extern thread_local uint64_t glTimeSamples;
+extern thread_local uint64_t glFeedbackSamples;
+extern thread_local uint64_t glDrawID;
+
+inline auto begin_vector_draw()
+{
+   static std::atomic_uint64_t glNextDrawID = 1;
+   const auto previous = glDrawID;
+   if (not previous) glDrawID = glNextDrawID.fetch_add(1, std::memory_order_relaxed);
+   return kt::Defer([previous] { glDrawID = previous; });
+}
+
+//********************************************************************************************************************
+
 class extVectorPattern : public objVectorPattern, public SceneDef {
    public:
    using create = kt::Create<extVectorPattern>;
 
    objBitmap *Bitmap;
+   std::optional<double> TileTime; // Empty for a tile that does not depend on the clock.
+   uint64_t FeedbackDraw = 0; // Feedback tiles can only be shared within the draw that produced them.
+
+   double scene_time() const {
+      return Scene->HostScene ? Scene->HostScene->Time : Scene->Time;
+   }
 
    extVectorPattern(objMetaClass *ClassPtr, OBJECTID ObjectID) : objVectorPattern(ClassPtr, ObjectID) {
       if (!NewLocalObject(CLASSID::VECTORSCENE, &Scene)) {
@@ -743,6 +766,8 @@ struct filter_render_result {
    objBitmap *Bitmap = nullptr;
    int OriginX = 0, OriginY = 0;
    double Opacity = 0;
+   bool UsesTime = false;
+   bool CapturesFeedback = false;
 };
 
 // Isolated groups and buffered viewports need coverage as well as luminance until they are composited.
@@ -829,6 +854,14 @@ struct filter_chain_metrics {
    bool ReadsSource = false;                      // True if the filter reads SourceGraphic or SourceAlpha
 };
 
+// Dependencies of the selected output, excluding disconnected effects that still run during a draw.
+
+struct filter_dependencies {
+   std::vector<OBJECTID> Sources; // Fragment references reached through SourceFX
+   bool ReadsSource = false;     // SourceGraphic or SourceAlpha
+   bool Dynamic = false;         // A clock or feedback contributes to the result
+};
+
 // The caller holds the filter lock through rendering and composition, and must call finish_composition() after a
 // successful render.
 
@@ -837,6 +870,7 @@ struct filter_interface {
    void (*finish_composition)(extVectorFilter *);
    bool (*has_hdr_output)(extVectorFilter *);
    ERR (*measure_chain)(extVectorFilter *, const filter_render_request &, bool Demand, filter_chain_metrics &);
+   ERR (*dependencies)(extVectorFilter *, filter_dependencies &);
 };
 
 enum class filter_map_transfer { STORED, LINEAR };

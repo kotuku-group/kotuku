@@ -89,7 +89,18 @@ ERR render_pattern(extVectorPattern *Self, BLM BlendMode)
    Self->Bitmap->BlendMode = BlendMode;
    clearmem(Self->Bitmap->Data, Self->Bitmap->LineWidth * Self->Bitmap->Height);
    Self->Scene->Bitmap = Self->Bitmap;
-   return acDraw(Self->Scene);
+   const auto time = Self->scene_time();
+   Self->Scene->Time = time;
+   const auto samples = glTimeSamples;
+   const auto feedback = glFeedbackSamples;
+   if (auto error = acDraw(Self->Scene); error != ERR::Okay) {
+      ((extVectorScene *)Self->Scene)->SubtreeDirty = true;
+      return error;
+   }
+   if (samples != glTimeSamples) Self->TileTime = time;
+   else Self->TileTime.reset();
+   Self->FeedbackDraw = feedback != glFeedbackSamples ? glDrawID : 0;
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -98,6 +109,7 @@ ERR render_pattern(extVectorPattern *Self, BLM BlendMode)
 
 static ERR VECTORPATTERN_Draw(extVectorPattern *Self, struct acDraw *Args)
 {
+   auto draw = begin_vector_draw();
    prepare_pattern(Self, Self->Scene->PageWidth, Self->Scene->PageHeight, 1.0);
    return render_pattern(Self);
 }

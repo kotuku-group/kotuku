@@ -1239,6 +1239,179 @@ end
    end
 end
 
+local CLOCK_DEFINITIONS = [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+   width="16" height="8">
+   <defs>
+      <filter id="clock"><xvg:feMath operator="time" outputMode="image"/></filter>
+      <g id="source"><rect width="8" height="8" filter="url(#clock)"/></g>
+      <filter id="capture" x="0" y="0" width="100%" height="100%"><feImage href="#source"/></filter>
+      <pattern id="tile" width="4" height="4" patternUnits="userSpaceOnUse">
+         <rect width="4" height="4" filter="url(#clock)"/>
+      </pattern>
+      <pattern id="nested" width="8" height="8" patternUnits="userSpaceOnUse">
+         <rect width="8" height="8" filter="url(#capture)"/>
+      </pattern>
+      <pattern id="fixed" width="4" height="4" patternUnits="userSpaceOnUse">
+         <rect width="4" height="4" fill="blue"/>
+      </pattern>
+   </defs>]]
+
+local function checkClockPlayback(Document:str, Label:str)
+   local svg <close> = obj.new('svg', { statement=Document })
+   assert(svg.duration is -1 and not (svg.flags has SVF_STATIC), f'Playback must follow {Label}')
+   local bitmap <close> = obj.new('Bitmap', { width=16, height=8, bitsPerPixel=32 })
+   svg.scene.{ pageWidth=16, pageHeight=8, bitmap=bitmap }
+   local function sample(Time:num):num
+      check svg.acSeek(Time, SEEK_START)
+      check bitmap.acClear()
+      check svg.scene.acDraw()
+      return mGfx.ReadRGBPixel(bitmap, 6, 6).red
+   end
+   local first = sample(0.25)
+   assert(first > 0 and sample(0.75) > first, f'Seeking must advance {Label}')
+   assert(sample(0.25) is first, f'Seeking back must restore {Label}')
+end
+
+@Test global function ReferencedFilterPlaybackWithoutSMIL()
+   for paint in values(array<str> { 'filter="url(#capture)"', 'fill="url(#tile)"', 'fill="url(#nested)"' }) do
+      local document = CLOCK_DEFINITIONS .. f'<rect width="8" height="8" {paint}/></svg>'
+      checkClockPlayback(document, paint)
+   end
+
+   local unused <close> = obj.new('svg', { statement=CLOCK_DEFINITIONS .. [[
+      <g display="none"><rect width="8" height="8" filter="url(#capture)" fill="url(#tile)"/></g>
+      <rect width="8" height="8" fill="url(#fixed)"/></svg>]] })
+   assert(unused.duration is 0 and (unused.flags has SVF_STATIC), 'Hidden references must stay inactive')
+end
+
+@Test global function PatternMaskPlaybackWithoutSMIL()
+   for units in values(array<str> { 'userSpaceOnUse', 'objectBoundingBox' }) do
+      local mask = f'<mask id="shade" maskUnits="{units}"><rect width="8" height="8" fill="url(#tile)"/></mask>'
+      local document = CLOCK_DEFINITIONS.replace('</defs>', mask .. '</defs>') ..
+         '<rect width="8" height="8" fill="white" mask="url(#shade)"/></svg>'
+      checkClockPlayback(document, f'mask with {units}')
+   end
+end
+
+@Test global function InactivePaintReferencesStayStatic()
+   for paint in values(array<str> {
+      'visibility="hidden" fill="url(#tile)"', 'visibility="hidden" filter="url(#capture)"',
+      'stroke-width="0" stroke="url(#tile)"', 'stroke-opacity="0" stroke="url(#tile)"',
+      'fill-opacity="0" fill="url(#tile)"', 'visibility="hidden" filter="url(#clock)"'
+   }) do
+      local document = CLOCK_DEFINITIONS .. f'<rect width="8" height="8" {paint}/></svg>'
+      local svg <close> = obj.new('svg', { statement=document })
+      assert(svg.duration is 0 and (svg.flags has SVF_STATIC), f'Inactive paint must stay static for {paint}')
+   end
+
+   local hidden = CLOCK_DEFINITIONS .. [[
+      <g visibility="hidden"><rect width="8" height="8" stroke="url(#tile)"/></g></svg>]]
+   local inherited <close> = obj.new('svg', { statement=hidden })
+   assert(inherited.duration is 0, 'A hidden parent must suppress playback for an inherited stroke')
+   local restored <close> = obj.new('svg', { statement=hidden.replace('stroke=', 'visibility="visible" stroke=') })
+   assert(restored.duration is -1, 'A visible child must restore playback for a painted stroke')
+end
+
+@Test global function GeneratorPlaybackIgnoresSourceOpacity()
+   for filter in values(array<str> { 'clock', 'capture' }) do
+      local document = CLOCK_DEFINITIONS ..
+         f'<rect width="8" height="8" opacity="0" filter="url(#{filter})"/></svg>'
+      checkClockPlayback(document, filter)
+   end
+end
+
+@Test global function PlaybackFollowsSelectedFilterInputs()
+   local definitions = CLOCK_DEFINITIONS.replace('</defs>', [[
+      <pattern id="invisible" href="#tile" opacity="0"/>
+      <filter id="flood"><feFlood flood-color="blue"/></filter>
+      <filter id="unused"><feImage href="#source" result="dead"/><feFlood flood-color="blue"/></filter>
+      <filter id="disconnected"><xvg:feMath operator="time" outputMode="image"/><feFlood/></filter>
+      <filter id="copy"><feOffset in="SourceGraphic"/></filter>
+      <filter id="selected">
+         <feImage href="#source" result="live"/><feFlood/><feOffset in="live"/>
+      </filter>
+   </defs>]])
+   for paint in values(array<str> {
+      'fill="url(#invisible)"', 'stroke="url(#invisible)"', 'fill="url(#tile)" filter="url(#flood)"',
+      'filter="url(#unused)"', 'filter="url(#disconnected)"', 'filter="url(#clock) url(#flood)"',
+      'opacity="0" fill="url(#tile)" filter="url(#copy)"'
+   }) do
+      local document = definitions .. f'<rect width="8" height="8" {paint}/></svg>'
+      local svg <close> = obj.new('svg', { statement=document })
+      assert(svg.duration is 0 and (svg.flags has SVF_STATIC), f'Unused dependency activated playback for {paint}')
+   end
+
+   for paint in values(array<str> {
+      'fill="url(#tile)" filter="url(#copy)"', 'filter="url(#selected)"', 'filter="url(#clock) url(#copy)"'
+   }) do
+      checkClockPlayback(definitions .. f'<rect width="8" height="8" {paint}/></svg>', paint)
+   end
+end
+
+local function checkFeedbackPattern(Attributes:str)
+   local document = [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+      width="16" height="8">
+      <defs>
+         <filter id="clock"><xvg:feFeedback in="SourceGraphic" decay="0.5"/></filter>
+         <pattern id="tile" width="4" height="4" patternUnits="userSpaceOnUse">
+            <rect width="4" height="4" fill="white" filter="url(#clock)"/>
+         </pattern>
+         <pattern id="outer" width="8" height="8" patternUnits="userSpaceOnUse">
+            <rect width="8" height="8" fill="url(#tile)" ]] .. Attributes .. [[/>
+         </pattern>
+      </defs>
+      <rect width="8" height="8" fill="url(#tile)"/>
+      <rect x="8" width="8" height="8" fill="url(#outer)"/>
+   </svg>]]
+   local svg <close> = obj.new('svg', { statement=document })
+   local bitmap <close> = obj.new('Bitmap', { width=16, height=8, bitsPerPixel=32 })
+   svg.scene.{ pageWidth=16, pageHeight=8, bitmap=bitmap }
+   local _, filter = check svg.scene.mtFindDef('clock')
+   local feedback = obj.find(filter.children('FeedbackFX')[0])
+   local previous = 256
+   for frame in {1 into 4} do
+      if frame > 2 then check svg.acSeek(0.25, SEEK_START) end
+      check bitmap.acClear()
+      check svg.scene.acDraw()
+      assert(feedback.frameCount is frame, f'Expected one feedback update at frame {frame} with {Attributes}')
+      local direct = mGfx.ReadRGBPixel(bitmap, 6, 6).red
+      local nested = mGfx.ReadRGBPixel(bitmap, 14, 6).red
+      assert(direct < previous and nested is direct, f'Consumers must share feedback frame {frame} with {Attributes}')
+      previous = direct
+   end
+end
+
+@Test global function FeedbackPatternAdvancesOncePerDraw()
+   checkFeedbackPattern('')
+   checkFeedbackPattern('color-interpolation="linearRGB"')
+   checkFeedbackPattern('transform="scale(2)"')
+end
+
+@Test global function BufferedPatternClockAndTileReuse()
+   local bitmap <close> = obj.new('Bitmap', { width=16, height=8, bitsPerPixel=32 })
+   local scene <close> = obj.new('VectorScene', { pageWidth=16, pageHeight=8, bitmap=bitmap })
+   local viewport = scene.new('VectorViewport', { width=16, height=8 })
+   local area = viewport.new('VectorViewport', { width=16, height=8, buffered=true })
+   local svg <close> = obj.new('svg', { target=area, statement=CLOCK_DEFINITIONS .. [[
+      <rect width="8" height="8" fill="url(#tile)"/>
+      <rect x="8" width="8" height="8" fill="url(#fixed)"/></svg>]] })
+   local _, tile = check scene.mtFindDef('tile')
+   local _, fixed = check scene.mtFindDef('fixed')
+   local timed_scene, static_scene = tile.scene, fixed.scene
+   local timed_draws, static_draws = 0, 0
+   check timed_scene.subscribe('Draw', function() timed_draws++ end)
+   check static_scene.subscribe('Draw', function() static_draws++ end)
+
+   for time in values(array<double> { 0.25, 0.25, 0.75 }) do
+      check svg.acSeek(time, SEEK_START)
+      check scene.acDraw()
+   end
+   timed_scene.unsubscribe('Draw')
+   static_scene.unsubscribe('Draw')
+   assert(timed_draws is 2, f'Only a changed time should redraw the timed tile, got {timed_draws} draws')
+   assert(static_draws is 1, f'The static tile must be reused, got {static_draws} draws')
+end
+
 @Test global function InactiveProceduralFiltersStayStatic()
    for primitive in values(array<str> {
       '<xvg:feFractalNoise phaseRate="0"/>', '<xvg:feGabor phaseRate="invalid"/>',
