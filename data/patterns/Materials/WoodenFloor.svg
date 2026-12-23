@@ -10,7 +10,7 @@
   <defs>
     <xvg:params>
       <xvg:group label="Colours">
-        <xvg:param name="baseColour" type="colour" default="#c39b6a" alpha="false" label="Base colour"/>
+        <xvg:param name="baseColour" type="colour" default="#c39b6a" alpha="false" label="Base Colour"/>
         <xvg:param name="grain" type="colour" alpha="false" label="Grain"/>
         <xvg:param name="highlight" type="colour" default="#d0b18b" alpha="false" label="Highlight"/>
         <xvg:param name="gap" type="colour" default="#4a3220" alpha="false" label="Joints"/>

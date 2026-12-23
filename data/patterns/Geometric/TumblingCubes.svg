@@ -5,9 +5,9 @@
   <defs>
     <xvg:params>
       <xvg:group label="Colours">
-        <xvg:param name="shade" type="colour" default="#242628" alpha="false" label="Dark faces"/>
-        <xvg:param name="fore" type="colour" default="#e8dfc9" alpha="false" label="Light faces"/>
-        <xvg:param name="mid" type="colour" default="#92908c" alpha="false" label="Middle faces"/>
+        <xvg:param name="shade" type="colour" default="#242628" alpha="false" label="Dark Faces"/>
+        <xvg:param name="fore" type="colour" default="#e8dfc9" alpha="false" label="Light Faces"/>
+        <xvg:param name="mid" type="colour" default="#92908c" alpha="false" label="Middle Faces"/>
       </xvg:group>
     </xvg:params>
 

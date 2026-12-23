@@ -23,7 +23,7 @@
     <xvg:params>
       <xvg:group label="Colours">
         <xvg:param name="bkgd" type="colour" default="#1f2b3b" alpha="false" label="Background"/>
-        <xvg:param name="rays" type="colour" default="#2b3849" alpha="false" label="Alternate rays"/>
+        <xvg:param name="rays" type="colour" default="#2b3849" alpha="false" label="Alternate Rays"/>
         <xvg:param name="fore" type="colour" default="#bfa26a" alpha="false" label="Outlines"/>
         <xvg:param name="highlight" type="colour" default="#d8c79e" alpha="false" label="Highlight"/>
       </xvg:group>

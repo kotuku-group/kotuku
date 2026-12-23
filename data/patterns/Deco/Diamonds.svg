@@ -19,7 +19,7 @@
     <xvg:params>
       <xvg:group label="Colours">
         <xvg:param name="bkgd" type="colour" default="#1d1d1f" alpha="false" label="Background"/>
-        <xvg:param name="fore" type="colour" default="#bfa26a" alpha="false" label="Lattice and jewels"/>
+        <xvg:param name="fore" type="colour" default="#bfa26a" alpha="false" label="Lattice and Jewels"/>
       </xvg:group>
     </xvg:params>
 

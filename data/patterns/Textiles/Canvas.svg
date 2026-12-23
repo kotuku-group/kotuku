@@ -9,7 +9,7 @@
   <defs>
     <xvg:params>
       <xvg:group label="Fabric">
-        <xvg:param name="baseColour" type="colour" default="#d3c4a1" alpha="false" label="Base colour"/>
+        <xvg:param name="baseColour" type="colour" default="#d3c4a1" alpha="false" label="Base Colour"/>
         <xvg:param name="shadow" type="colour" default="#3a2e18" alpha="false" label="Shadow"/>
       </xvg:group>
     </xvg:params>

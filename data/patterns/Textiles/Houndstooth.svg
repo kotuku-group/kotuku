@@ -9,8 +9,8 @@
   <defs>
     <xvg:params>
       <xvg:group label="Fabric">
-        <xvg:param name="light" type="colour" default="#f9f9f9" alpha="false" label="Light threads"/>
-        <xvg:param name="dark" type="colour" default="#060606" alpha="false" label="Dark threads"/>
+        <xvg:param name="light" type="colour" default="#f9f9f9" alpha="false" label="Light Threads"/>
+        <xvg:param name="dark" type="colour" default="#060606" alpha="false" label="Dark Threads"/>
       </xvg:group>
     </xvg:params>
 

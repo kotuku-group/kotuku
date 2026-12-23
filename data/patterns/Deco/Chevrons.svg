@@ -23,7 +23,7 @@
       <xvg:group label="Colours">
         <xvg:param name="bkgd" type="colour" default="#1f2b3b" alpha="false" label="Background"/>
         <xvg:param name="fore" type="colour" default="#bfa26a" alpha="false" label="Chevrons"/>
-        <xvg:param name="highlight" type="colour" default="#d8c79e" alpha="false" label="Fine lines"/>
+        <xvg:param name="highlight" type="colour" default="#d8c79e" alpha="false" label="Fine Lines"/>
         <xvg:param name="shade" type="colour" default="#8c7449" alpha="false" label="Accents"/>
       </xvg:group>
     </xvg:params>

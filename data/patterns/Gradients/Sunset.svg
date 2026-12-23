@@ -9,9 +9,9 @@
 
   <defs>
     <xvg:params>
-      <xvg:group label="Gradient stops">
+      <xvg:group label="Gradient Stops">
         <xvg:param name="shadow" type="colour" default="#2d1b4e" alpha="false" label="Shadow"/>
-        <xvg:param name="baseColour" type="colour" default="#b8405e" alpha="false" label="Base colour"/>
+        <xvg:param name="baseColour" type="colour" default="#b8405e" alpha="false" label="Base Colour"/>
         <xvg:param name="accent" type="colour" default="#f08a3c" alpha="false" label="Accent"/>
         <xvg:param name="highlight" type="colour" default="#ffd98a" alpha="false" label="Highlight"/>
       </xvg:group>

@@ -4,9 +4,9 @@
   <desc>A charcoal cement tile divided into four curved chalk frames, each holding an eight-point star.</desc>
   <defs>
     <xvg:params>
-      <xvg:group label="Tile colours">
+      <xvg:group label="Tile Colours">
         <xvg:param name="bkgd" type="colour" default="#4a4a4d" alpha="false" label="Background"/>
-        <xvg:param name="fore" type="colour" default="#ecebe6" alpha="false" label="Frames and stars"/>
+        <xvg:param name="fore" type="colour" default="#ecebe6" alpha="false" label="Frames and Stars"/>
       </xvg:group>
     </xvg:params>
 

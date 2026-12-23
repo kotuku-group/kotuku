@@ -10,7 +10,7 @@
     <xvg:params>
       <xvg:group label="Finish">
         <xvg:param name="highlight" type="colour" alpha="false" label="Highlight"/>
-        <xvg:param name="baseColour" type="colour" alpha="false" label="Base colour"/>
+        <xvg:param name="baseColour" type="colour" alpha="false" label="Base Colour"/>
         <xvg:param name="shadow" type="colour" alpha="false" label="Shadow"/>
       </xvg:group>
     </xvg:params>

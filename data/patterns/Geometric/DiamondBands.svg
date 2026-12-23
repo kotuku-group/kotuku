@@ -8,9 +8,9 @@
   <defs>
     <xvg:params>
       <xvg:group label="Colours">
-        <xvg:param name="shade" type="colour" default="#17191a" alpha="false" label="Dark bands"/>
-        <xvg:param name="mid" type="colour" default="#929392" alpha="false" label="Middle bands"/>
-        <xvg:param name="fore" type="colour" default="#f1f0ed" alpha="false" label="Light bands"/>
+        <xvg:param name="shade" type="colour" default="#17191a" alpha="false" label="Dark Bands"/>
+        <xvg:param name="mid" type="colour" default="#929392" alpha="false" label="Middle Bands"/>
+        <xvg:param name="fore" type="colour" default="#f1f0ed" alpha="false" label="Light Bands"/>
       </xvg:group>
     </xvg:params>
 

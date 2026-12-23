@@ -5,16 +5,16 @@
   <defs>
     <xvg:params>
       <xvg:group label="Waves">
-        <xvg:param name="width" type="number" default="128" min="1" max="512" step="1" label="Tile width"/>
-        <xvg:param name="height" type="number" default="120" min="1" max="512" step="1" label="Tile height"/>
+        <xvg:param name="width" type="number" default="128" min="1" max="512" step="1" label="Tile Width"/>
+        <xvg:param name="height" type="number" default="120" min="1" max="512" step="1" label="Tile Height"/>
         <xvg:param name="thickness" type="number" default="16" min="1" max="64" step="1" label="Thickness"/>
         <xvg:param name="frequency" type="number" default="16" min="1" max="32" step="1" label="Frequency"/>
       </xvg:group>
       <xvg:group label="Colours">
         <xvg:param name="bkgd" type="colour" default="red" alpha="false" label="Background"/>
-        <xvg:param name="foreA" type="colour" default="yellow" alpha="false" label="Upper wave"/>
+        <xvg:param name="foreA" type="colour" default="yellow" alpha="false" label="Upper Wave"/>
         <xvg:param name="stroke" type="colour" default="none" label="Outline"/>
-        <xvg:param name="foreB" type="colour" default="orange" alpha="false" label="Lower wave"/>
+        <xvg:param name="foreB" type="colour" default="orange" alpha="false" label="Lower Wave"/>
       </xvg:group>
     </xvg:params>
 

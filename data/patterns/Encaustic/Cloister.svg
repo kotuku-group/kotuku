@@ -6,7 +6,7 @@
     bkgd, fore and line colour the grey ground, blue diamonds and white bands.</desc>
   <defs>
     <xvg:params>
-      <xvg:group label="Tile colours">
+      <xvg:group label="Tile Colours">
         <xvg:param name="bkgd" type="colour" default="#b6b4b5" label="Ground" alpha="false"/>
         <xvg:param name="fore" type="colour" default="#365977" label="Diamonds"/>
         <xvg:param name="line" type="colour" default="#fbfbfb" label="Bands"/>

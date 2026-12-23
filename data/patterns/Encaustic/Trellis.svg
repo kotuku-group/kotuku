@@ -4,7 +4,7 @@
   <desc>A charcoal cement tile of framed chalk diamonds in rows, with small crosses where the rows meet.</desc>
   <defs>
     <xvg:params>
-      <xvg:group label="Tile colours">
+      <xvg:group label="Tile Colours">
         <xvg:param name="bkgd" type="colour" default="#4a4a4d" alpha="false" label="Background"/>
         <xvg:param name="fore" type="colour" default="#ecebe6" alpha="false" label="Trellis"/>
       </xvg:group>

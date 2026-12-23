@@ -4,7 +4,7 @@
   <desc>A cement tile of chalk bands on a diagonal grid, with a jewel set in every charcoal cell.</desc>
   <defs>
     <xvg:params>
-      <xvg:group label="Tile colours">
+      <xvg:group label="Tile Colours">
         <xvg:param name="mid" type="colour" default="#4a4a4d" alpha="false" label="Ground"/>
         <xvg:param name="bkgd" type="colour" default="#ecebe6" alpha="false" label="Bands"/>
         <xvg:param name="fore" type="colour" default="#ecebe6" alpha="false" label="Jewels"/>
