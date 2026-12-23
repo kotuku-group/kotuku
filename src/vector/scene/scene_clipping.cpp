@@ -60,7 +60,8 @@ void SceneRenderer::ClipBuffer::store_cached_mask(const agg::trans_affine &Trans
    if ((m_width <= 0) or (m_height <= 0)) return;
 
    auto &slot = cache_slot();
-   if (uint64_t(m_width) * uint64_t(m_height) > CLIP_MASK_CACHE_LIMIT) {
+   // A timed pattern must be sampled again on the next draw.  Its own tile cache handles repeated times.
+   if ((m_time_samples != glTimeSamples) or (uint64_t(m_width) * uint64_t(m_height) > CLIP_MASK_CACHE_LIMIT)) {
       slot.reset();
       return;
    }

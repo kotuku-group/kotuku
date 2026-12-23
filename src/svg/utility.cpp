@@ -2163,19 +2163,30 @@ static bool find_surface_filters(extSVG *Self, objVector *Vector, VIS Visibility
 static void scan_surface_filters(extSVG *Self)
 {
    auto &filters = Self->SurfaceFilters;
-   for (auto &[id, surface] : filters) surface.Active = surface.Direct = false;
+   std::set<OBJECTID> dynamic;
+   for (auto &[id, surface] : filters) {
+      surface.Active = surface.Direct = false;
+      if (surface.Dynamic) dynamic.insert(id);
+   }
+
+   // Map discovery follows artwork bindings.  Playback follows the selected outputs, including fragment sources
+   // and paint servers whose own maps and HDR formats are private to their consumers.
+   Self->HasDynamicFilters = false;
+   auto scan = [&](objVector *Root) {
+      find_surface_filters(Self, Root);
+      if (not Self->HasDynamicFilters and not dynamic.empty()) {
+         Self->HasDynamicFilters = svg_uses_dynamic_filter(Root, dynamic);
+      }
+   };
+
    if (auto root = root_vector(Self); root and not filters.empty()) {
-      find_surface_filters(Self, root);
+      scan(root);
       if (not Self->IsEffect and not Self->FeedViewports.empty()) {
          for (auto sibling = root->Next; sibling; sibling = sibling->Next) {
-            if (Self->FeedViewports.contains(sibling->UID)) find_surface_filters(Self, sibling);
+            if (Self->FeedViewports.contains(sibling->UID)) scan(sibling);
          }
       }
    }
-
-   Self->HasDynamicFilters = std::ranges::any_of(filters, [](const auto &Entry) {
-      return Entry.second.Active and Entry.second.Dynamic;
-   });
 
    if (Self->has_playback() or Self->HasFeedback) Self->Flags &= ~SVF::STATIC;
    else Self->Flags |= SVF::STATIC;
@@ -2338,6 +2349,7 @@ static ERR update_surface_maps(extSVG *Self, SVGM Requested = SVGM::NIL)
    Self->AvailableMaps = available;
    Self->BumpDepth = bump_depth;
    Self->OutputMode = mode;
+   if (not changes.empty()) scan_surface_filters(Self);
    update_hdr_flag(Self);
    return ERR::Okay;
 }

@@ -11,6 +11,7 @@ that is distributed with this package.  Please refer to it for further informati
 #include <list>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -28,6 +29,7 @@ struct svgState;
 struct image_output;
 
 bool svg_filter_hdr(objVectorFilter *);
+bool svg_uses_dynamic_filter(objVector *, const std::set<OBJECTID> &);
 ERR draw_svg_scene_hdr(objVectorScene *, hdr_target &);
 
 #include "anim.h"
