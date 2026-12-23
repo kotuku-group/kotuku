@@ -60,18 +60,26 @@ size_t anim_motion::distance_interval(double Fraction, double &Progress)
 }
 
 //********************************************************************************************************************
+// Matrix contains the lower priority motions in their order of application.
 
-void anim_motion::perform()
+void anim_motion::perform(objVector &Vector, VectorMatrix &Matrix)
 {
    POINT<float> a, b;
    double angle = -1;
    double seek_to = seek;
 
-   kt::ScopedObjectLock<objVector> vector(target_vector, 1000);
-   if (!vector.granted()) return;
-
    const bool keyed = (not key_points.empty()) and (calc_mode != CMODE::PACED);
-   const bool by_distance = keyed or (calc_mode IS CMODE::PACED);
+   const bool on_path = mpath or (not path.empty());
+   // Paths are followed at a rate set by the distance travelled, not by the spacing of their traced points.  Only
+   // discrete animations step between the points.
+   const bool by_distance = keyed or (calc_mode IS CMODE::PACED) or (on_path and (calc_mode != CMODE::DISCRETE));
+   const bool to_animation = to_only();
+   const bool by_only = (not on_path) and (values.size() < 2) and from.empty() and to.empty() and (not by.empty());
+   // By-only animations are additive by definition, and to-only animations take over from the underlying position.
+   const bool replaces = to_animation or ((additive IS ADD::REPLACE) and (not by_only));
+   // Each completed iteration contributes its final position.  To-only animations do not accumulate.
+   const bool accumulating = accumulate and (repeat_index > 0) and (not to_animation);
+   kt::POINT<double> end_point; // Position at the end of the simple duration, required for accumulation
    if (keyed) {
       if (calc_mode IS CMODE::DISCRETE) seek_to = key_points[discrete_index(key_points.size())];
       else {
@@ -80,14 +88,32 @@ void anim_motion::perform()
          seek_to = std::lerp(key_points[index], key_points[index + 1], seek_to);
       }
    }
+   else if (on_path and by_distance) seek_to = range_progress();
    const double distance_fraction = seek_to;
+
+   auto value_point = [this](size_t Index) {
+      kt::POINT<float> point;
+      read_numseq(values[Index], { &point.x, &point.y });
+      return point;
+   };
+
+   // The position at a fraction of the total distance along the path or 'values' list.
+
+   auto point_at = [&](double Fraction) {
+      double progress;
+      const auto index = distance_interval(Fraction, progress);
+      const auto start = on_path ? points[index] : value_point(index);
+      const auto finish = on_path ? points[index + 1] : value_point(index + 1);
+      return kt::POINT<double> { std::lerp(double(start.x), double(finish.x), progress),
+         std::lerp(double(start.y), double(finish.y), progress) };
+   };
 
    // Note that the order of processing here is important, and matches the priorities documented for SVG's
    // animateMotion property.
 
-   if ((mpath) or (not path.empty())) {
+   if (on_path) {
       int new_timestamp;
-      vector->getPathTimestamp(new_timestamp);
+      Vector.getPathTimestamp(new_timestamp);
 
       if ((points.size() < 2) or (path_timestamp != new_timestamp)) {
          // Trace the path and store its points.  Transforms are completely ignored when pulling the path from
@@ -100,13 +126,13 @@ void anim_motion::perform()
          const int trace_options = by_distance ? vector_trace::UNTRANSFORMED_WITH_CLOSE : 0;
          if (mpath) {
             double display_scale;
-            vector->getDisplayScale(display_scale);
+            Vector.getDisplayScale(display_scale);
             if (mpath->trace(call, display_scale, trace_options) != ERR::Okay) return;
          }
          else if (path->trace(call, 1.0, trace_options) != ERR::Okay) return;
          if (points.size() < 2) return;
 
-         vector->getPathTimestamp(path_timestamp);
+         Vector.getPathTimestamp(path_timestamp);
          total_dist = 0;
          distances.clear();
 
@@ -119,7 +145,7 @@ void anim_motion::perform()
       if (by_distance) {
          index = distance_interval(distance_fraction, seek_to);
       }
-      else { // CMODE::LINEAR: Interpolate between the two values
+      else { // CMODE::DISCRETE: Step between the traced points
          index = std::min(size_t((points.size() - 1) * seek), points.size() - 2);
          seek_to = mod_seek(seek, points.size());
       }
@@ -130,83 +156,73 @@ void anim_motion::perform()
          angle = (angles[index] * (1.0 - seek_to)) + (angles[index + 1] * seek_to);
          if (auto_rotate IS ART::AUTO_REVERSE) angle += 180.0;
       }
+
+      if (accumulating) {
+         if (keyed) end_point = point_at(key_points.back());
+         else end_point = { points.back().x, points.back().y };
+      }
    }
    else if (values.size() >= 2) {
       // Values are x,y coordinate pairs.
 
-      int i;
+      size_t first, second;
       if (by_distance) {
-         i = int(distance_interval(distance_fraction, seek_to));
+         first  = distance_interval(distance_fraction, seek_to);
+         second = first + 1;
       }
-      else if (calc_mode IS CMODE::SPLINE) {
-         if (spline_paths.empty()) return;
+      else { // Paced animations are handled by distance, so no measure is required here
+         select_values([](size_t, size_t) { return 0.0; }, first, second, seek_to);
+      }
 
-         i = 0;
-         if (timing.size() IS spline_paths.size()) {
-            for (i=0; (i < std::ssize(timing)-1) and (timing[i+1] < seek); i++);
-            i = std::clamp<int>(i, 0, timing.size() - 1);
-         }
+      a = value_point(first);
+      b = value_point(second);
+
+      if (accumulating) {
+         if (keyed) end_point = point_at(key_points.back());
          else {
-            // When no timing is specified, the 'values' are distributed evenly.  This determines
-            // what spline-path we are going to use.
-
-            i = std::clamp<int>(int(seek * std::ssize(spline_paths)), 0, std::ssize(spline_paths) - 1);
+            const auto last = value_point(values.size() - 1);
+            end_point = { last.x, last.y };
          }
-
-         auto &sp = spline_paths[i]; // sp = The spline we're going to use
-
-         // Rather than use distance, we're going to use the 'x' position as a lookup on the horizontal axis.
-         // The paired y value then gives us the 'real' seek_to value.
-         // The spline points are already sorted by the x value to make this easier.
-
-         const double x = (seek >= 1.0) ? 1.0 : fmod(seek, 1.0 / double(std::ssize(spline_paths))) * std::ssize(spline_paths);
-
-         seek_to = spline_seek(sp, x);
       }
-      else { // CMODE::LINEAR: Interpolate between the two values
-         i = int((std::ssize(values)-1) * seek);
-         if (i >= std::ssize(values)-1) i = values.size() - 2;
-         seek_to = mod_seek(seek, values.size());
-      }
-
-      read_numseq(values[i], { &a.x, &a.y });
-      read_numseq(values[i+1], { &b.x, &b.y });
    }
-   else if (not from.empty()) {
-      if (not to.empty()) {
-         read_numseq(from, { &a.x, &a.y });
-         read_numseq(to, { &b.x, &b.y } );
-      }
+   else {
+      // A to-only animation moves from the underlying position.  Otherwise a missing 'from' is the origin.
+
+      if (not from.empty()) read_numseq(from, { &a.x, &a.y });
+      else if (to_animation) a = { float(Matrix.TranslateX), float(Matrix.TranslateY) };
+      else a = { 0, 0 };
+
+      if (not to.empty()) read_numseq(to, { &b.x, &b.y });
       else if (not by.empty()) {
-         read_numseq(from, { &a.x, &a.y });
-         read_numseq(by, { &b.x, &b.y } );
+         read_numseq(by, { &b.x, &b.y });
          b.x += a.x;
          b.y += a.y;
       }
       else return;
+
+      if (not keyed) seek_to = range_progress();
+
+      if (accumulating) {
+         const double fraction = keyed ? key_points.back() : 1.0;
+         end_point = { std::lerp(double(a.x), double(b.x), fraction), std::lerp(double(a.y), double(b.y), fraction) };
+      }
    }
-   else return;
-
-   // Note how the matrix is assigned to the end of the transform list so that it is executed last.  This is a
-   // requirement of the SVG standard.  It is important that the matrix is managed independently and not
-   // intermixed with other transforms.
-
-   if (not matrix) {
-      if (vector->newMatrix(&matrix, true) != ERR::Okay) return;
-      matrix->Tag = MTAG_ANIMATE_MOTION;
-   }
-   vec::ResetMatrix(matrix);
-
-   if (angle != -1) vec::Rotate(matrix, angle, 0, 0);
-   else if (auto_rotate IS ART::FIXED) vec::Rotate(matrix, rotate, 0, 0);
 
    // For keyed discrete motion the distance fraction has already been selected.  Sample that position on the path.
+   kt::POINT<double> offset;
    if ((calc_mode IS CMODE::DISCRETE) and (not keyed)) {
-      if (seek_to < 0.5) vec::Translate(matrix, a.x, a.y);
-      else vec::Translate(matrix, b.x, b.y);
+      if (seek_to < 0.5) offset = { a.x, a.y };
+      else offset = { b.x, b.y };
    }
-   else { // CMODE::LINEAR
-      kt::POINT<double> final { a.x + ((b.x - a.x) * seek_to), a.y + ((b.y - a.y) * seek_to) };
-      vec::Translate(matrix, final.x, final.y);
+   else offset = { a.x + ((b.x - a.x) * seek_to), a.y + ((b.y - a.y) * seek_to) };
+
+   if (accumulating) {
+      offset.x += end_point.x * repeat_index;
+      offset.y += end_point.y * repeat_index;
    }
+
+   if (replaces) vec::ResetMatrix(&Matrix);
+   if (angle != -1) vec::Rotate(&Matrix, angle, 0, 0);
+   else if (auto_rotate IS ART::FIXED) vec::Rotate(&Matrix, rotate, 0, 0);
+   vec::Translate(&Matrix, offset.x, offset.y);
 }

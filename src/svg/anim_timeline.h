@@ -85,6 +85,7 @@ struct anim_timeline {
    RST restart = RST::ALWAYS;
    ANIM_STATE state = ANIM_STATE::BEFORE;
    bool freeze = false;
+   bool no_effect = false; // The timing runs as normal, but no value is applied
    bool cyclic = false;
    bool effect_ended = false;
 
@@ -179,7 +180,7 @@ struct anim_timeline {
    }
 
    bool contributes() const {
-      return (state != ANIM_STATE::BEFORE) and (!effect_ended or freeze);
+      return (not no_effect) and (state != ANIM_STATE::BEFORE) and (!effect_ended or freeze);
    }
 
    void record_event(double Time, double Offset = 0, bool Begin = true) {

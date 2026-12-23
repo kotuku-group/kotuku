@@ -330,6 +330,7 @@ static ERR set_anim_property(anim_base &Anim, const XTag &Tag, uint32_t Hash, co
          int s, v = 0;
          while (v < std::ssize(Value)) {
             while (v < std::ssize(Value) and (Value[v] <= 0x20)) v++;
+            if (v >= std::ssize(Value)) break; // Trailing whitespace after the final ';'
             for (s=v; s < std::ssize(Value) and (Value[s] != ';'); s++);
             auto quad = std::string_view(Value.substr(v, s-v));
 

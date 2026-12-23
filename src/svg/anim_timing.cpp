@@ -126,6 +126,13 @@ static void prepare_value_animations(extSVG *SVG)
                if (not Anim.is_valid()) return true;
             }
          }
+         if (not Anim.has_valid_splines()) {
+            Anim.no_effect = true;
+            kt::Log log("prepare_value_animations");
+            log.warning("Animation of '%s' has no effect; calcMode 'spline' requires %d keySplines, not %d.",
+               Anim.target_attrib.c_str(), int(Anim.spline_intervals()), int(Anim.spline_paths.size()));
+         }
+
          if (Anim.target_vector) return false;
          if (Anim.target_ref.empty()) return true;
          if (auto entry = SVG->AnimationTargets.find(Anim.target_ref); entry != SVG->AnimationTargets.end()) {
@@ -317,21 +324,68 @@ static void reset_animation_matrices(extSVG *SVG)
 {
    for (auto &[id, record] : SVG->Animatrix) {
       record.transforms.clear();
+      record.motions.clear();
       kt::ScopedObjectLock<objVector> vector(id, 1000);
-      if (vector.granted() and record.matrix) {
-         vec::ResetMatrix(record.matrix);
-         vec::FlushMatrix(record.matrix);
+      if (not vector.granted()) continue;
+      for (auto matrix : { record.matrix, record.motion_matrix }) {
+         if (not matrix) continue;
+         vec::ResetMatrix(matrix);
+         vec::FlushMatrix(matrix);
       }
    }
+}
 
-   for (auto &record : SVG->Animations) {
-      if (auto motion = std::get_if<anim_motion>(&record); motion and motion->matrix) {
-         kt::ScopedObjectLock<objVector> vector(motion->target_vector, 1000);
-         if (vector.granted()) {
-            vec::ResetMatrix(motion->matrix);
-            vec::FlushMatrix(motion->matrix);
-         }
-      }
+//********************************************************************************************************************
+// Apply motions to one matrix at the end of the target's transform list.  A restart can change the order in
+// which translations and rotations compose, even when the set of contributing animations stays the same.
+
+static void apply_motion_animations(objVector &Vector, svgAnimState &State, double Time)
+{
+   if (std::ranges::none_of(State.motions, &anim_motion::contributes)) return;
+
+   if (not State.motion_matrix) {
+      if (Vector.newMatrix(&State.motion_matrix, true) != ERR::Okay) return;
+      State.motion_matrix->Tag = MTAG_ANIMATE_MOTION;
+   }
+
+   if (State.motions.size() IS 1) {
+      State.motions.front()->perform(Vector, *State.motion_matrix);
+      return;
+   }
+
+   auto ordered = State.motions;
+   std::ranges::stable_sort(ordered, {}, &anim_motion::start_time);
+
+   // A frozen to-only motion needs the underlying position at its endpoint.  Defer it and higher layers while
+   // sampling earlier times.  Include motions which have since ended or restarted, preserving document order
+   // for tied starts at each sample.
+
+   struct Pending { anim_motion *motion; double time; };
+   std::vector<Pending> pending;
+   pending.reserve(ordered.size());
+   double time = Time;
+   while (not ordered.empty()) {
+      auto motion = ordered.back();
+      ordered.pop_back();
+      if (not motion->contributes()) continue;
+      pending.push_back({ motion, time });
+      if (not motion->effect_ended or not motion->to_only()) continue;
+      const double endpoint = motion->start_time + motion->sampled_duration;
+      if (endpoint >= time) continue;
+
+      time = endpoint;
+      ordered = State.motions;
+      for (auto lower : ordered) lower->evaluate(time);
+      std::ranges::stable_sort(ordered, {}, &anim_motion::start_time);
+      ordered.erase(std::ranges::find(ordered, motion), ordered.end());
+   }
+
+   for (const auto &sample : pending | std::views::reverse) {
+      if (sample.time != time) sample.motion->evaluate(sample.time);
+      sample.motion->perform(Vector, *State.motion_matrix);
+   }
+   if (time != Time) {
+      for (auto motion : State.motions) motion->evaluate(Time);
    }
 }
 
@@ -500,7 +554,7 @@ static void render_frame(extSVG *SVG, double Time)
 
    for (auto &record : SVG->Animations) {
       if (auto motion = std::get_if<anim_motion>(&record)) {
-         if (motion->contributes()) motion->perform();
+         SVG->Animatrix[motion->target_vector].motions.push_back(motion);
       }
       else if (auto transform = std::get_if<anim_transform>(&record)) {
          if (transform->contributes()) transform->perform();
@@ -511,9 +565,11 @@ static void render_frame(extSVG *SVG, double Time)
 
    for (auto &record : SVG->Animatrix) {
       kt::ScopedObjectLock<objVector> vector(record.first, 1000);
-      if (!vector.granted() or record.second.transforms.empty()) continue;
+      if (not vector.granted()) continue;
 
       auto &vt = record.second;
+      if (not vt.motions.empty()) apply_motion_animations(**vector, vt, Time);
+      if (vt.transforms.empty()) continue;
 
       // SVG rules state that only one transformation matrix is active at any time, irrespective of however many
       // <animateTransform> elements are active for a vector.  Multiple transformations are multiplicative by default.
