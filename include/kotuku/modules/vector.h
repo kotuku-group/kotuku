@@ -1668,6 +1668,7 @@ class objVectorScene : public Object {
    VSM      SampleMethod;         // The sampling method to use when interpolating images and patterns.
    VSC      Compliance;           // Selects the presentation standard that the scene complies with.
    objVectorLighting * Lighting;  // Refers to the scene-wide lighting, if a VectorLighting object has been attached.
+   double   Time;                 // The logical time of the scene in seconds.
 
    // Action stubs
 
@@ -1710,7 +1711,7 @@ class objVectorScene : public Object {
    // Customised field getting
 
    inline ERR getRenderTime(int64_t &Value) noexcept {
-      auto field = &this->Class->Dictionary[4];
+      auto field = &this->Class->Dictionary[5];
       return field->GetValue(this, &Value);
    }
 
@@ -1764,8 +1765,13 @@ class objVectorScene : public Object {
       return ERR::Okay;
    }
 
+   inline ERR getTime(double &Value) noexcept {
+      Value = this->Time;
+      return ERR::Okay;
+   }
+
    inline ERR getRootScene(OBJECTPTR &Value) noexcept {
-      auto field = &this->Class->Dictionary[7];
+      auto field = &this->Class->Dictionary[8];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -1773,17 +1779,17 @@ class objVectorScene : public Object {
    }
 
    inline ERR getDropTarget(OBJECTPTR &Value) noexcept {
-      auto field = &this->Class->Dictionary[3];
+      auto field = &this->Class->Dictionary[4];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getDropX(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[11];
+      auto field = &this->Class->Dictionary[12];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getDropY(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[6];
+      auto field = &this->Class->Dictionary[7];
       return field->GetValue(this, &Value);
    }
 
@@ -1797,7 +1803,7 @@ class objVectorScene : public Object {
    }
 
    inline ERR setBitmap(objBitmap * Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[22];
       return field->WriteValue(this, field, 0x08000301, Value);
    }
 
@@ -1813,22 +1819,27 @@ class objVectorScene : public Object {
    }
 
    inline ERR setPageWidth(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[15];
+      auto field = &this->Class->Dictionary[16];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setPageHeight(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[17];
+      auto field = &this->Class->Dictionary[18];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setSampleMethod(const VSM Value) noexcept {
-      auto field = &this->Class->Dictionary[10];
+      auto field = &this->Class->Dictionary[11];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setCompliance(const VSC Value) noexcept {
       this->Compliance = Value;
+      return ERR::Okay;
+   }
+
+   inline ERR setTime(const double Value) noexcept {
+      this->Time = Value;
       return ERR::Okay;
    }
 

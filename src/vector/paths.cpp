@@ -329,6 +329,8 @@ void gen_vector_path(extVector *Vector)
             }
          }
 
+         if (Vector->classID() IS CLASSID::VECTORTEXT) update_text_paint_bounds((extVectorText *)Vector);
+
          Vector->Dirty = (Vector->Dirty & (~RC::BASE_PATH)) | RC::FINAL_PATH;
       }
 

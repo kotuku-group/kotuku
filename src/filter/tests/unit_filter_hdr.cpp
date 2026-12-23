@@ -539,7 +539,7 @@ bool test_image_modes(kt::Log &Log)
       else {
          CHECK((evaluate() IS ERR::Okay) and (samples[20] IS 4.125f), "Explicit HDR in an SDR filter");
          scene.Scene->setCompliance(VSC::SVG2);
-         CHECK(evaluate() IS ERR::NoSupport, "Reject explicit HDR under SVG 2");
+         CHECK((evaluate() IS ERR::Okay) and (samples[20] IS 4.125f), "Preserve explicit HDR under SVG 2");
          scene.Scene->setCompliance(VSC::NONE);
          gfx::DrawRectangle(scene.Bitmap.get(), 0, 0, SIZE, SIZE, 0xff804020, BAF::FILL);
          CHECK((image->setBitmap(scene.Bitmap.get()) IS ERR::Okay) and (evaluate() IS ERR::Okay) and
@@ -609,7 +609,8 @@ bool test_fragment_capture(kt::Log &Log)
       (evaluate() IS ERR::Okay) and (at(4)[0] IS 10), "Explicit HDR overrides SDR precision");
    for (auto mode : { VSC::SVG1, VSC::SVG2 }) {
       scene.Scene->setCompliance(mode);
-      CHECK(evaluate() IS ERR::NoSupport, "Strict scenes cannot present HDR colour");
+      CHECK(filter_has_hdr_output(filter) and (evaluate() IS ERR::Okay) and (at(4)[0] IS 10),
+         "An SVG scene must preserve the HDR fragment");
    }
    scene.Scene->setCompliance(VSC::NONE);
    CHECK((source->setOutputMode(FOM::IMAGE) IS ERR::Okay) and (filter->setPrecision(VFP::HDR) IS ERR::Okay) and

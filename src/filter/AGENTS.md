@@ -27,7 +27,7 @@ below.
 | `filter.tdl` | Interface definition: enums, flags, structs, `klass()` field lists and method IDs for every class |
 | `filter_module.cpp` | Module init/expunge, the `glEffectClasses` registration list, `MODTest` hook |
 | `filter.cpp` | Draw entry points: `render_filter()`, `render_filter_pass()`, `execute_filter_step()`, `render_filter_offscene()`, composition, step-cache use, thread pool, unit-test dispatcher `filter_unit_tests()`, `glFilterInterface` |
-| `filter_plan.cpp` | `prepare_filter_plan()`: validates effects, binds inputs, counts consumers, enforces limits and compliance gates, plans FeedbackFX captures |
+| `filter_plan.cpp` | `prepare_filter_plan()`: validates effects, binds inputs, counts consumers, enforces resource limits, plans FeedbackFX captures |
 | `filter_operations.cpp` | `describe_filter_operation()` switch (class → `filter_operation`), producer/consumer format compatibility |
 | `filter_regions.cpp` | Sampling reach, processing clip (`set_clip_region()`), primitive subregions, off-page input reservation |
 | `filter_geometry.cpp` | Filter region and unit resolution (`prepare_filter_geometry()`, `filter_length()`) |
@@ -187,7 +187,7 @@ and inputs from other grids are adapted by `adapt_filter_surface()`.
   it, then encode the output back to straight sRGB.
 - Invalid or unrendered numerical samples are NaN (`INVALID_FILTER_SAMPLE`).  A numerical target is pre-filled with
   `filter_operation::NumericClipValue`.  `read_numeric_sample()` returns false for non-finite samples.
-- `VectorFilter.Precision` defaults to `VFP::SDR`.  `VFP::HDR` requires scene compliance `VSC::NONE` and selects
+- `VectorFilter.Precision` defaults to `VFP::SDR`.  `VFP::HDR` selects
   `RGBA_F32` for colour operations with `SupportsHDR`.  Mark an effect as supporting HDR only after implementing
   a float draw path.  Use `is_colour_format()` for either image representation, `is_numeric_format()` for scalar
   and vector fields, and `is_float_format()` for storage shared by all three float formats.
@@ -326,21 +326,16 @@ There are two counters with different purposes.  Using the wrong one causes stal
   calling `set_named_filter_input()`.  Named inputs occupy the end of the step's input span.
 - **Curve slots**: `make_filter_curve_slot<extFX, &extFX::ProfileCurve>("Profile", "profile", ID)` with
   `filter_curve_fields<ID>` getters and setters for the `ProfileCurve` and `Profile` (expression string) fields.
-  Curves require scene compliance `NONE`.
 
-## Compliance gates
+## Presentation and compliance
 
-`VectorScene.Compliance` (VSC) limits Kōtuku extensions.  Some effects also have their own `Compliance` field (FXC,
-for example TurbulenceFX), where `INHERIT` follows the scene.  `prepare_filter_plan()` rejects the following with
-`NoSupport` unless the scene's Compliance is `NONE`:
+`VectorScene.Compliance` selects the presentation rules for standard SVG features.  For example, LightingFX uses
+the SVG lighting algorithm for standard lights in SVG1 and SVG2 scenes.  Effects with their own `Compliance`
+field can inherit the scene setting through `FXC::INHERIT`.
 
-- FeedbackFX and IsoLineFX
-- `ResolutionScale != 1`
-- any bound curve
-- extended TransformFX
-
-Tests that use extensions should create their scene with `compliance=VSC_NONE`.  A new effect with no SVG equivalent
-should be added to the compliance check in `filter_plan.cpp`.
+Accept valid fields and bindings at every compliance level.  Keep presentation decisions in the renderer so that
+switching compliance preserves the authored filter.  The planner validates graph structure, input formats and
+resource limits.  A Kōtuku extension can participate in a filter even when it has no SVG equivalent.
 
 ## Limits and threading
 
@@ -362,8 +357,7 @@ Model the change on the IsoLineFX commit (`git show f114430a5 --stat`).  The hea
 5. `filter_module.cpp`: declare `init_namefx` and append it to `glEffectClasses`.
 6. `filter_operations.cpp`: add a case to `describe_filter_operation()`.
 7. `classes/filter_class.cpp`: add a case to `describe_filter_xml()`.
-8. `filter_plan.cpp`: add a compliance gate if the effect is not in the SVG spec.  If the effect writes normal maps,
-   also update `normal_map_result()` in `filter.cpp`.
+8. If the effect writes normal maps, update `normal_map_result()` in `filter.cpp`.
 9. Add the source to `CMakeLists.txt`.  Register visual coverage in `tests/filter_tests.tiri` for the
    `filter_visual` suite.
 10. Regenerate the headers and docs as described in "Build facts".  This updates `include/kotuku/modules/filter.h`,
@@ -466,6 +460,4 @@ fixtures are `HDRToneMap`, `HDRBloomLighting` and `HDRPanoramaLighting`.
 - In a clipped scene draw, pixels outside the clip but inside the filter area read back as transparent (0,0,0,0), not
   as the background colour.
 - `mGfx.ReadRGBPixel()` reuses its result buffer, so copy the channels before the next read.
-- Pipelines that use Kōtuku extensions fail planning (and the filter is skipped) unless the scene is created with
-  `compliance=VSC_NONE`.  A test that "draws nothing" may be hitting this; run with `--log-warning` to see the planner's
-  reason.
+- If a filter unexpectedly draws nothing, use `--log-warning` to check for invalid inputs and unsupported formats.

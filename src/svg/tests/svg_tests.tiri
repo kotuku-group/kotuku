@@ -364,7 +364,7 @@ glFiles.push(
    { name='W3Gauss2', path='filters/w3-filters-gauss-02-f.svg', hash=0x6cfe6032 },
    { name='W3Gauss3', path='filters/w3-filters-gauss-03-f.svg', hash=0xd4cc8f68 },
    { name='W3Image', path='filters/w3-image.svg', hash=0x39cfd334 },
-   { name='W3Morphology', path='filters/w3-morphology.svg', hash=0xb5d2cfa3 },
+   { name='W3Morphology', path='filters/w3-morphology.svg', hash=0xee875086 },
    { name='W3Offset', path='filters/w3-offset.svg', hash=0x7f976610 },
    { name='W3Tile', path='filters/w3-filters-tile-01-b.svg', hash=0xa2c30052 },
    { name='W3Lighting1', path='filters/w3-filters-light-01-f.svg', hash=0x5ef70508 },

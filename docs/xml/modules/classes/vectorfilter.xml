@@ -22,7 +22,7 @@
 <p>For effects that support parameter maps, use <code>SetKey</code> with <code>effect.parameter</code>.  Identify the effect by its unique object name or by its numeric object ID prefixed with <code>#</code>. <code>GetKey</code> returns the canonical binding.  Pass an empty key to list configured bindings by effect ID.</p>
 <p><class name="FilterCurve">FilterCurve</class> objects owned by the filter define reusable curve profiles that effects can share.  Their parameters are addressed through the filter with <code>curve.path</code>, and through an effect's curve slot with <code>effect.slot.path</code>, e.g. <code>noise.OctaveProfile.rings.frequency</code>.</p>
 <p>The filter's output is composited into the target with the blend mode resolved for the client vector, as described for <class name="Vector" field="ColourSpace">Vector.ColourSpace</class>, and the filter's <fl>Opacity</fl> is applied at the same time.  The filter's own <fl>ColourSpace</fl> governs effect processing only and does not affect how the output is composited.</p>
-<p><fl>Precision</fl> defaults to <code>SDR</code>.  Set it to <code>HDR</code> with <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> set to <code>NONE</code> to enable floating-point colour on effects that support it.  Other colour effects continue to use 8-bit images.  Before an 8-bit effect or scene composition, linear RGB is clamped to the range 0 to 1 and encoded as sRGB.  Use <method>Evaluate</method> to read the unclipped values of a floating-point result.</p>
+<p><fl>Precision</fl> defaults to <code>SDR</code>.  Set it to <code>HDR</code> to enable floating-point colour on effects that support it. Other colour effects continue to use 8-bit images.  Before an 8-bit effect or scene composition, linear RGB is clamped to the range 0 to 1 and encoded as sRGB.  Use <method>Evaluate</method> to read the unclipped values of a floating-point result.</p>
 <p>Effects can read content that lies beyond the edges of the page, within the filter region, so a filtered vector that touches or crosses a page edge is processed as if the page were larger.  Samples outside of the filter region are transparent black.  The output is clipped to the page and any clipping imposed by container viewports.</p>
 <p>If the processing region or the pipeline exceeds an internal resource limit, the renderer logs the failure and omits the filter output.  Processing margins are preserved for successful renders.</p>
 <p>A pipeline can also be drawn independently of any vector.  <method>RenderTo</method> draws the result into a bitmap, and <method>Evaluate</method> reads it as floating point samples, which includes the scalar fields and vector maps produced by numerical effects.  <method>ExtractPaths</method> converts scalar fields into vector contour paths at selected levels.  These methods allow a filter to serve as a general purpose image and field processor, for instance to bake textures, height maps and distance fields in advance.</p>
@@ -532,7 +532,7 @@ check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0
     </constants>
 
     <constants lookup="VFP" comment="Colour precision for VectorFilter effects.">
-      <const name="HDR">Use straight linear floating-point colour where supported.  Requires scene compliance NONE.</const>
+      <const name="HDR">Use straight linear floating-point colour where supported.</const>
       <const name="SDR">Use 8-bit sRGB images (default).</const>
     </constants>
 

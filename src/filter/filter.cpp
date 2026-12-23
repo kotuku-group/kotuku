@@ -997,6 +997,16 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
    }
 
    if (captures_feedback) commit_filter_feedback(Self, feedback_frames);
+
+   // Buffered ancestors must revisit clock and history consumers, external pivots and unresolved names.
+   if (auto client = render.ClientVector; client and client->Scene and ((extVectorScene *)client->Scene)->BufferCount) {
+      if (captures_feedback or std::ranges::any_of(plan.Steps, [](const filter_step &Step) {
+         const auto origin = Step.Operation.Origin;
+         return Step.Operation.TimeKey or (origin and origin->configured() and
+            (Step.Operation.ContentKeyed or (not Step.Pivot)));
+      })) mark_buffers_for_refresh(client);
+   }
+
    #ifdef UNIT_TESTS
       if (cache) {
          cache->TestLastHits = render.CacheHits;
@@ -1151,6 +1161,7 @@ static ERR execute_filter_pass(extVectorFilter *Self, const filter_render_reques
       render.HDRBackdrop       = Request->HDRBackdrop;
       render.GreyBackdrop      = Request->GreyBackdrop;
       render.Services          = Request->Services;
+      render.Time              = Request->Time;
       render.PageWidth         = Request->Viewport->Scene->PageWidth;
       render.PageHeight        = Request->Viewport->Scene->PageHeight;
       if (Request->OutputBounds) {
@@ -1163,6 +1174,7 @@ static ERR execute_filter_pass(extVectorFilter *Self, const filter_render_reques
       render.PageWidth         = OffScene->Width;
       render.PageHeight        = OffScene->Height;
       render.SourceBitmap      = OffScene->Source;
+      render.Time              = OffScene->Time;
    }
    render.Revision = Self->GraphRevision;
    render.Bounded = (Mode IS filter_pass_mode::BOUNDED);
@@ -1208,6 +1220,10 @@ static ERR execute_filter_pass(extVectorFilter *Self, const filter_render_reques
       format = filter_output_format::SCALAR_F32;
    }
    if (auto error = prepare_pass_plan(Self, Request, format, false); error != ERR::Okay) return error;
+
+   if (not plan.FeedbackCaptures.empty()) {
+      render.FeedbackTime = std::isfinite(render.Time) ? render.Time : PreciseTime() * 1e-6;
+   }
 
    CSTRING filter_name = Self->Name;
    if ((not filter_name) or (not filter_name[0])) filter_name = "Unnamed";
@@ -1489,6 +1505,7 @@ static ERR measure_filter_chain(extVectorFilter *Self, const filter_render_reque
       render.HDRBackdrop            = Request.HDRBackdrop;
       render.GreyBackdrop           = Request.GreyBackdrop;
       render.Services               = Request.Services;
+      render.Time                   = Request.Time;
       render.PageWidth              = Request.Viewport->Scene->PageWidth;
       render.PageHeight             = Request.Viewport->Scene->PageHeight;
       if (Request.OutputBounds) {

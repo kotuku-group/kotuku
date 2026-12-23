@@ -27,8 +27,8 @@ filter in the branch produces HDR colour.  This preserves highlights above white
 the output of the whole group, so a final byte tone map removes those highlights.  SDR branches and SDR parent
 filters use `RGBA8`.
 
-Set #OutputMode to `HDR` to capture linear floating-point colour even in an SDR filter.  This requires scene
-compliance `NONE`.  In SVG, use `&lt;feImage href="#lamp" xvg:outputMode="hdr"/&gt;`.
+Set #OutputMode to `HDR` to capture linear floating-point colour even in an SDR filter.
+In SVG, use `&lt;feImage href="#lamp" xvg:outputMode="hdr"/&gt;`.
 
 Set #OutputMode to `HEIGHT` to capture branch alpha in a floating-point `SCALAR_F32` height surface.  Coverage,
 paint alpha, opacity and clip masks contribute to each sample, which is composited source-over from `0.0`.
@@ -156,6 +156,7 @@ static ERR SOURCEFX_Draw(extSourceFX *Self, struct acDraw *Args)
    if (source->Scene != filter->Scene) return ERR::Mismatch;
 
    auto scene = Self->Scene;
+   scene->Time = render.Time;
    // The capture transform and target are already relative to the step's bitmap origin.
    const bool scaled = (step->Scale != 1.0) or (render.SceneToDevice.sx != 1.0);
    const int width_px = scaled ? render.VectorClip.width() : render.PageWidth;
@@ -318,7 +319,7 @@ OutputMode: Selects image, HDR colour or height output.
 Lookup: FOM
 
 The default `IMAGE` mode preserves HDR colour when both the branch and the parent filter use HDR.  `HDR` always
-requests linear floating-point colour and requires scene compliance `NONE`.  `HEIGHT` captures branch alpha as
+requests linear floating-point colour.  `HEIGHT` captures branch alpha as
 `SCALAR_F32`.  You can change the mode after initialisation.  `NATIVE` and `VECTOR` return `ERR::OutOfRange`.
 
 *********************************************************************************************************************/

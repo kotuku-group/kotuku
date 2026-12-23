@@ -372,6 +372,7 @@ void calc_full_boundary(extVector *Vector, TClipRectangle<double> &Bounds, bool 
 
       if (Vector->classID() != CLASSID::VECTORVIEWPORT) { // Don't consider viewport sizes when determining content dimensions.
          if (Vector->BasePath.total_vertices()) {
+            const auto &area = paint_bounds(*Vector);
             double stroke = 0;
             if (IncludeTransforms) {
                if ((IncludeStrokes) and (Vector->Stroked)) {
@@ -379,7 +380,6 @@ void calc_full_boundary(extVector *Vector, TClipRectangle<double> &Bounds, bool 
                }
 
                if (Vector->Transform.is_complex()) {
-                  auto simple_path = Vector->Bounds.as_path();
                   agg::conv_transform<agg::path_storage, agg::trans_affine> path(Vector->BasePath, Vector->Transform);
                   auto pb = get_bounds(path);
                   if (pb.left   - stroke < Bounds.left)   Bounds.left   = pb.left - stroke;
@@ -388,19 +388,20 @@ void calc_full_boundary(extVector *Vector, TClipRectangle<double> &Bounds, bool 
                   if (pb.bottom + stroke > Bounds.bottom) Bounds.bottom = pb.bottom + stroke;
                }
                else {
-                  if (Vector->Bounds.left   - stroke + Vector->Transform.tx < Bounds.left)   Bounds.left   = Vector->Bounds.left + Vector->Transform.tx - stroke;
-                  if (Vector->Bounds.top    - stroke + Vector->Transform.ty < Bounds.top)    Bounds.top    = Vector->Bounds.top + Vector->Transform.ty - stroke;
-                  if (Vector->Bounds.right  + stroke + Vector->Transform.tx > Bounds.right)  Bounds.right  = Vector->Bounds.right + Vector->Transform.tx + stroke;
-                  if (Vector->Bounds.bottom + stroke + Vector->Transform.ty > Bounds.bottom) Bounds.bottom = Vector->Bounds.bottom + Vector->Transform.ty + stroke;
+                  const double tx = Vector->Transform.tx, ty = Vector->Transform.ty;
+                  if (area.left   - stroke + tx < Bounds.left)   Bounds.left   = area.left + tx - stroke;
+                  if (area.top    - stroke + ty < Bounds.top)    Bounds.top    = area.top + ty - stroke;
+                  if (area.right  + stroke + tx > Bounds.right)  Bounds.right  = area.right + tx + stroke;
+                  if (area.bottom + stroke + ty > Bounds.bottom) Bounds.bottom = area.bottom + ty + stroke;
                }
             }
             else {
                if ((IncludeStrokes) and (Vector->Stroked)) stroke = Vector->fixed_stroke_width() * 0.5;
 
-               if (Vector->Bounds.left   - stroke < Bounds.left)   Bounds.left   = Vector->Bounds.left - stroke;
-               if (Vector->Bounds.top    - stroke < Bounds.top)    Bounds.top    = Vector->Bounds.top - stroke;
-               if (Vector->Bounds.right  + stroke > Bounds.right)  Bounds.right  = Vector->Bounds.right + stroke;
-               if (Vector->Bounds.bottom + stroke > Bounds.bottom) Bounds.bottom = Vector->Bounds.bottom + stroke;
+               if (area.left   - stroke < Bounds.left)   Bounds.left   = area.left - stroke;
+               if (area.top    - stroke < Bounds.top)    Bounds.top    = area.top - stroke;
+               if (area.right  + stroke > Bounds.right)  Bounds.right  = area.right + stroke;
+               if (area.bottom + stroke > Bounds.bottom) Bounds.bottom = area.bottom + stroke;
             }
          }
       }
@@ -428,10 +429,11 @@ static void extend_local_boundary(extVector *Vector, const agg::trans_affine &Ba
 
       if ((Vector->classID() != CLASSID::VECTORVIEWPORT) and (Vector->BasePath.total_vertices())) {
          if (Vector->Transform.is_equal(Base)) {
-            if (Vector->Bounds.left   < Bounds.left)   Bounds.left   = Vector->Bounds.left;
-            if (Vector->Bounds.top    < Bounds.top)    Bounds.top    = Vector->Bounds.top;
-            if (Vector->Bounds.right  > Bounds.right)  Bounds.right  = Vector->Bounds.right;
-            if (Vector->Bounds.bottom > Bounds.bottom) Bounds.bottom = Vector->Bounds.bottom;
+            const auto &area = paint_bounds(*Vector);
+            if (area.left   < Bounds.left)   Bounds.left   = area.left;
+            if (area.top    < Bounds.top)    Bounds.top    = area.top;
+            if (area.right  > Bounds.right)  Bounds.right  = area.right;
+            if (area.bottom > Bounds.bottom) Bounds.bottom = area.bottom;
          }
          else {
             auto relative = Vector->Transform;

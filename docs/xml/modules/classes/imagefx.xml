@@ -110,7 +110,7 @@
       <access read="R" write="I">Read/Init</access>
       <type lookup="FOM">FOM</type>
       <description>
-<p>Set this field before initialisation.  The default <code>IMAGE</code> mode follows the filter precision for HDR SVG sources. <code>HDR</code> always produces linear floating-point colour, decoding bitmap samples as needed.  It requires scene compliance <code>NONE</code>.  <code>HEIGHT</code> reads the channel selected by <fl>HeightChannel</fl>.</p>
+<p>Set this field before initialisation.  The default <code>IMAGE</code> mode follows the filter precision for HDR SVG sources. <code>HDR</code> always produces linear floating-point colour, decoding bitmap samples as needed. <code>HEIGHT</code> reads the channel selected by <fl>HeightChannel</fl>.</p>
 <types lookup="FOM"/>
       </description>
     </field>

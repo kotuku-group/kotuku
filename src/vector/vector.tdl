@@ -345,6 +345,7 @@ struct KeyValue;
    int(VSM) SampleMethod         # Method to use for resampling images and patterns.
    int(VSC) Compliance           # Standards that the scene complies with where they differ from the defaults.
    obj(VectorLighting) Lighting  # Scene-wide lighting, if a VectorLighting object has been attached.
+   double   Time                 # Logical scene time in seconds, or NaN when unset.
   ]])
 
   methods('VectorLighting', 'VL', {

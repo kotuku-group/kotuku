@@ -232,12 +232,15 @@ class extSVG : public svg_render_source {
    struct SurfaceFilter {
       bool Explicit;
       bool Combined;
+      bool Dynamic = false; // An unpaused primitive needs a frame even without SMIL.
       bool Active = false;
       bool Direct = false; // A visible use contributes directly to the document, outside any parent filter.
       bool Selected = false;
    };
    std::map<OBJECTID, SurfaceFilter> SurfaceFilters;
+   std::set<OBJECTID> FeedViewports; // Additional root viewports created by DataFeed on a vector target.
    bool HasFeedback = false; // A second render may read the first render's retained frame.
+   bool HasDynamicFilters = false; // A dynamic filter is bound to the document's artwork.
    bool IsEffect = false; // The document is an effect on Target.  Scene is private and Target can be freed before it.
    SVGM AvailableMaps = SVGM::NIL;
    SVGM OutputMode = SVGM::FINAL;
@@ -327,6 +330,7 @@ class extSVG : public svg_render_source {
    ~extSVG();
 
    double anim_position(int64_t Now) const;
+   bool has_playback() const { return HasDynamicFilters or (not Animations.empty()); }
 };
 
 // Each xvg:feFeedback with a 'source' attribute, resolved once the filter's results are known.
@@ -472,7 +476,7 @@ private:
    ERR  parse_fe_grade(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_tonemap(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_channel(objVectorFilter *, XTag &) noexcept;
-   ERR  parse_fe_fractal_noise(objVectorFilter *, XTag &) noexcept;
+   ERR  parse_fe_fractal_noise(objVectorFilter *, XTag &, bool &) noexcept;
    ERR  parse_fe_colour_matrix(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_component_xfer(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_composite(objVectorFilter *, XTag &) noexcept;
@@ -482,18 +486,18 @@ private:
    ERR  parse_fe_contour(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_isoline(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_edge(objVectorFilter *, XTag &) noexcept;
-   ERR  parse_fe_feedback(objVectorFilter *, XTag &, feedback_sources &) noexcept;
+   ERR  parse_fe_feedback(objVectorFilter *, XTag &, feedback_sources &, bool &) noexcept;
    ERR  parse_fe_flood(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_flow(objVectorFilter *, XTag &) noexcept;
    void bind_direction_field(objFilterEffect *, XTag &, std::string_view) noexcept;
-   ERR  parse_fe_gabor(objVectorFilter *, XTag &) noexcept;
+   ERR  parse_fe_gabor(objVectorFilter *, XTag &, bool &) noexcept;
    ERR  parse_fe_gradient_map(objVectorFilter *, XTag &) noexcept;
    bool resolve_gradient_map_href(const std::string &, objGradientMapFX *, kt::Log &) noexcept;
    ERR  parse_fe_image(objVectorFilter *, XTag &) noexcept;
    ERR  configure_filter_image(const XTag &, image_output &, std::string_view, std::string_view, bool) noexcept;
    ERR  parse_fe_lighting(objVectorFilter *, XTag &, LT) noexcept;
    ERR  parse_fe_lookup(objVectorFilter *, XTag &) noexcept;
-   ERR  parse_fe_math(objVectorFilter *, XTag &) noexcept;
+   ERR  parse_fe_math(objVectorFilter *, XTag &, bool &) noexcept;
    ERR  parse_fe_merge(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_morphology(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_motion_blur(objVectorFilter *, XTag &) noexcept;
@@ -510,7 +514,7 @@ private:
    ERR  parse_fe_symmetry(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_tile(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_transform(objVectorFilter *, XTag &) noexcept;
-   ERR  parse_fe_turbulence(objVectorFilter *, XTag &) noexcept;
+   ERR  parse_fe_turbulence(objVectorFilter *, XTag &, bool &) noexcept;
    ERR  parse_fe_weave(objVectorFilter *, XTag &) noexcept;
 };
 

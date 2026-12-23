@@ -116,8 +116,6 @@ value that varies by pixel.  The map is defined in the same form as for @FilterE
 that reads the curve then depends on the producer, which must precede it.  Pixels without a map sample use the
 constant value.
 
-Curves are a Kōtuku extension, and filters that use them require a @VectorScene.Compliance of `NONE`.
-
 -END-
 
 *********************************************************************************************************************/
@@ -913,21 +911,12 @@ static ERR FILTERCURVE_SET_Expression(extFilterCurve *Self, const std::string_vi
 
 //********************************************************************************************************************
 
-static bool effect_curves_allowed(const extFilterEffect *Effect)
-{
-   const auto filter = Effect->Filter;
-   if (filter and filter->Scene and (filter->Scene->Compliance != VSC::NONE)) return false;
-   const auto allowed = Effect->FilterExtension->CurvesAllowed;
-   return (not allowed) or allowed(Effect);
-}
-
 ERR set_effect_curve(extFilterEffect *Effect, uint16_t Slot, objFilterCurve *Value)
 {
    return with_filter_lock(Effect->Filter, true, [&]() {
       if (Value) {
          if (Value->classID() != CLASSID::FILTERCURVE) return ERR::InvalidValue;
          if (Value->collecting()) return ERR::MarkedForDeletion;
-         if (not effect_curves_allowed(Effect)) return ERR::NoSupport;
       }
 
       return attach_filter_curve(Effect, Slot, (extFilterCurve *)Value);
@@ -939,7 +928,6 @@ ERR set_effect_curve_expression(extFilterEffect *Effect, uint16_t Slot, std::str
    Value = trim_curve_whitespace(Value);
    return with_filter_lock(Effect->Filter, true, [&]() {
       if (Value.empty()) return attach_filter_curve(Effect, Slot, nullptr);
-      if (not effect_curves_allowed(Effect)) return ERR::NoSupport;
 
       if (Value.starts_with('#')) {
          if (not Effect->Filter) return ERR::InvalidState;

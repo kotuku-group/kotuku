@@ -627,7 +627,7 @@ OctaveProfile: Shapes each cellular noise octave before weighted accumulation.
 
 The curve receives the octave value clamped to the unit interval.  Assign an expression, preset or a
 `#name` reference to a filter-owned @FilterCurve.  Reading returns the canonical expression.  Assign an
-empty string to restore the original octave values.  Requires scene compliance `NONE`.
+empty string to restore the original octave values.
 
 -FIELD-
 OriginX: The horizontal origin of the lattice, relative to the left edge of the filter region.

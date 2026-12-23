@@ -124,10 +124,7 @@ class extRemapFX : public extFilterEffect {
    enum : uint16_t { PROFILE };
    static const std::array<filter_curve_slot, 1> CurveSlots;
    filter_effect_extension Extension = {
-      .Curves = CurveSlots,
-      .CurvesAllowed = [](const extFilterEffect *Effect) {
-         return ((const extRemapFX *)Effect)->Compliance <= FXC::NONE;
-      }
+      .Curves = CurveSlots
    };
 
    extRemapFX(objMetaClass *ClassPtr, OBJECTID ObjectID) :
@@ -175,12 +172,6 @@ static ERR select_remap_table(extRemapFX *Self, CMP Channel, RFT Type, const kt:
 }
 
 //********************************************************************************************************************
-
-static bool remap_extensions_allowed(const extRemapFX *Self)
-{
-   const auto scene = Self->Filter ? Self->Filter->Scene : nullptr;
-   return (Self->Compliance <= FXC::NONE) and ((not scene) or (scene->Compliance IS VSC::NONE));
-}
 
 static ERR draw_remap_profile(extRemapFX *Self, extFilterCurve *Profile)
 {
@@ -314,11 +305,8 @@ Draw: Render the effect to the target bitmap.
 
 static ERR REMAPFX_Draw(extRemapFX *Self, struct acDraw *Args)
 {
-   const auto profile = live_filter_curve(Self->ProfileCurve);
-   if (profile or (Self->PreserveColour != PCM::NONE)) {
-      if (not remap_extensions_allowed(Self)) return ERR::NoSupport;
-      if (profile) return draw_remap_profile(Self, profile);
-   }
+   if (auto profile = live_filter_curve(Self->ProfileCurve)) return draw_remap_profile(Self, profile);
+
    if ((not Self->Target) or (Self->Target->BytesPerPixel != 4)) return ERR::InvalidState;
 
    const objBitmap *bmp;
@@ -700,8 +688,7 @@ static ERR REMAPFX_SET_Transfer(extRemapFX *Self, const RemapTransfer *Value)
 Compliance: Selects the effect's SVG compliance mode.
 Lookup: FXC
 
-`INHERIT` uses the scene's compliance.  Profiles and #PreserveColour require `NONE` on both the effect and its scene.
-Clear those fields before setting `SVG1` or `SVG2`.
+`INHERIT` uses the scene's compliance.  Changing compliance preserves #Profile and #PreserveColour.
 
 *********************************************************************************************************************/
 
@@ -714,8 +701,6 @@ static ERR REMAPFX_GET_Compliance(extRemapFX *Self, FXC *Value)
 static ERR REMAPFX_SET_Compliance(extRemapFX *Self, FXC Value)
 {
    if ((Value < FXC::INHERIT) or (Value > FXC::SVG2)) return ERR::OutOfRange;
-   if ((Value >= FXC::SVG1) and
-       (live_filter_curve(Self->ProfileCurve) or (Self->PreserveColour != PCM::NONE))) return ERR::InvalidState;
    if (filter_assign(Self->Compliance, Value)) effect_modified(Self);
    return ERR::Okay;
 }
@@ -742,7 +727,6 @@ static ERR REMAPFX_GET_PreserveColour(extRemapFX *Self, PCM *Value)
 static ERR REMAPFX_SET_PreserveColour(extRemapFX *Self, PCM Value)
 {
    if ((Value < PCM::NONE) or (Value > PCM::HSY)) return ERR::OutOfRange;
-   if ((Value != PCM::NONE) and (not remap_extensions_allowed(Self))) return ERR::NoSupport;
    if (filter_assign(Self->PreserveColour, Value)) effect_modified(Self);
    return ERR::Okay;
 }

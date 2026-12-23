@@ -247,6 +247,7 @@ class extVectorText : public extVector {
    std::vector<TextLine> txLines;
    std::vector<std::array<agg::point_d, 4>> txPointerCells;
    TClipRectangle<double> txPointerBounds = TCR_EXPANDING;
+   TClipRectangle<double> txPaintBounds = { 0, 0, 0, 0 }; // Bounds extended to the descent and every contour
    FUNCTION txOnChange;
    FUNCTION txOnCursorMove;
    int txCursorUpdateDepth = 0;
@@ -289,6 +290,7 @@ class extVectorText : public extVector {
    font_def txDefinition;    // Current font definition.  Sole store for line height and spacing
    objVectorFilter *txEffects = nullptr; // Built from the shadow, glow and blend keys
    double txEffectMargin = 0; // The reach of the effects beyond the text's bounds
+   double txDescent = 0; // Distance from the last baseline to the end of its cells.  Zero for bitmap fonts
    bool txEffectsPending = false;
    int     txKeyEvent;
    OBJECTID txFocusID;
@@ -2955,13 +2957,31 @@ static objFilterEffect * add_text_effect_layer(objVectorFilter *Filter, double X
 static void update_text_effect_region(extVectorText *Self)
 {
    if (not Self->txEffects) return;
-   const double width  = std::max(1.0, Self->Bounds.width());
-   const double height = std::max(1.0, Self->Bounds.height());
+   const double width  = std::max(1.0, Self->txPaintBounds.width());
+   const double height = std::max(1.0, Self->txPaintBounds.height());
    const double margin = Self->txEffectMargin + 1.0;
    Self->txEffects->X = Unit(-margin / width, FD_SCALED);
    Self->txEffects->Y = Unit(-margin / height, FD_SCALED);
    Self->txEffects->Width  = Unit(1.0 + (margin * 2.0 / width), FD_SCALED);
    Self->txEffects->Height = Unit(1.0 + (margin * 2.0 / height), FD_SCALED);
+}
+
+//********************************************************************************************************************
+// The Bounds of scalable text stop at the last baseline because clients align text with them.  Painting, clipping and
+// filtering need the descenders too, and any contours that a guide path or transition has moved out of the line box.
+
+void update_text_paint_bounds(extVectorText *Self)
+{
+   auto bounds = Self->Bounds;
+   bounds.bottom += Self->txDescent;
+   if (Self->BasePath.total_vertices()) bounds.expanding(get_bounds(Self->BasePath));
+   Self->txPaintBounds = bounds;
+   update_text_effect_region(Self);
+}
+
+const TClipRectangle<double> & text_paint_bounds(const extVectorText *Self)
+{
+   return Self->txPaintBounds;
 }
 
 //********************************************************************************************************************
@@ -3909,7 +3929,6 @@ void morph_text_geometry(extVectorText *Self, const agg::trans_single_path &Tran
 {
    if (((Self->txFlags & glTextDecorationFlags) != VTXF::NIL) and Self->BasePath.total_vertices()) {
       Self->Bounds.expanding(get_bounds(Self->BasePath));
-      update_text_effect_region(Self);
    }
 
    for (auto &line : Self->txLines) {

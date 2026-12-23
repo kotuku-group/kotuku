@@ -756,3 +756,37 @@ end
    local loaded_svg = obj.new('svg', { target=loaded_scene, statement=saved })
    assert(loaded_svg.viewport != nil, 'Numeric path snapshot must be readable by the SVG parser')
 end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Plain 'href' and 'xlink:href' are both accepted, and SVG 2 gives 'href' precedence when both are present.
+
+function referenceCases(Valid:str!, Missing:str!):table
+   return {
+      href = f'href="{Valid}"',
+      xlink = f'xlink:href="{Valid}"',
+      href_first = f'href="{Valid}" xlink:href="{Missing}"',
+      href_last = f'xlink:href="{Missing}" href="{Valid}"'
+   }
+end
+
+function parseReferences(Body:str!):obj
+   return obj.new('svg', { statement=f'<svg xmlns="http://www.w3.org/2000/svg" ' ..
+      f'xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">{Body}</svg>' })
+end
+
+@Test function DefinitionImageAcceptsHref()
+   for name, reference in referenceCases(glImagePath, 'temp:absent.png') do
+      local svg <close> = parseReferences(f'<defs><image id="definition_image" {reference}/></defs>')
+      local err = svg.scene.mtFindDef('definition_image')
+      assert(err is ERR_Okay, f'The definition image was not registered for case "{name}"')
+   end
+end
+
+@Test function GuidePathElementAcceptsHref()
+   for name, reference in referenceCases('#guide', '#absent') do
+      local svg <close> = parseReferences('<defs><path id="guide" d="M0 50 L90 50"/></defs>' ..
+         f'<rect id="guided" width="10" height="10"><xvg:guidePath {reference}/></rect>')
+      local _, shape = check svg.scene.mtFindDef('guided')
+      assert(shape.guidePath, f'The guide path was not applied for case "{name}"')
+   end
+end

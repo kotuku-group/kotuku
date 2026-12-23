@@ -177,7 +177,7 @@
       <access read="G" write="S">Get/Set</access>
       <type lookup="FXC">FXC</type>
       <description>
-<p><code>INHERIT</code> uses the scene's compliance.  Profiles and <fl>PreserveColour</fl> require <code>NONE</code> on both the effect and its scene. Clear those fields before setting <code>SVG1</code> or <code>SVG2</code>.</p>
+<p><code>INHERIT</code> uses the scene's compliance.  Changing compliance preserves <fl>Profile</fl> and <fl>PreserveColour</fl>.</p>
 <types lookup="FXC"/>
       </description>
     </field>

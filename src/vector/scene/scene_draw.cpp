@@ -7,6 +7,29 @@
 class VectorState;
 
 //********************************************************************************************************************
+// A forward reference can reach a branch before draw_vectors() has visited it.  Refresh its ancestors first so
+// Transform includes the current animation matrices, viewport alignment and viewBox scaling.
+
+static bool resolve_vector_point(extVector *Target, Unit X, Unit Y, agg::point_d &ScenePoint)
+{
+   if (not Target->initialised()) return false;
+   auto root = Target;
+   while (auto parent = get_parent(root)) root = parent;
+   if (root->classID() != CLASSID::VECTORVIEWPORT) return false;
+
+   gen_vector_tree(Target);
+   ScenePoint = { X.Value, Y.Value };
+   if (X.scaled() or Y.scaled()) {
+      TClipRectangle<double> bounds { DBL_MAX, DBL_MAX, -DBL_MAX, -DBL_MAX };
+      calc_local_boundary(Target, bounds);
+      if (X.scaled()) ScenePoint.x = bounds.valid() ? bounds.left + X.Value * bounds.width() : 0.0;
+      if (Y.scaled()) ScenePoint.y = bounds.valid() ? bounds.top + Y.Value * bounds.height() : 0.0;
+   }
+   Target->Transform.transform(&ScenePoint.x, &ScenePoint.y);
+   return std::isfinite(ScenePoint.x) and std::isfinite(ScenePoint.y);
+}
+
+//********************************************************************************************************************
 
 static bool render_matrix_matches(const VectorMatrix &Matrix, const agg::trans_affine &Transform)
 {
@@ -1414,11 +1437,10 @@ bool SceneRenderer::shape_intersects_clip(extVector *Shape, agg::rect_i &PaintCl
 {
    if (Shape->BasePath.empty()) return false;
 
-   TClipRectangle<double> bounds;
+   auto bounds = paint_bounds(*Shape);
 
-   if (Shape->Transform.is_normal()) bounds = Shape;
-   else {
-      auto path = Shape->Bounds.as_path(Shape->Transform);
+   if (not Shape->Transform.is_normal()) {
+      auto path = bounds.as_path(Shape->Transform);
       bounds = get_bounds(path);
    }
 
@@ -1798,7 +1820,9 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
          auto container = mView;
          if ((not container) and (shape->classID() IS CLASSID::VECTORVIEWPORT)) container = (extVectorViewport *)shape;
 
-         static const vector_render_services services = { calc_local_boundary, calc_full_boundary };
+         static const vector_render_services services = {
+            calc_local_boundary, calc_full_boundary, resolve_vector_point
+         };
          const size_t count = shape->filter_count();
 
          // A renderer lives for one draw.  Borrow scene storage for the whole chain so recursive draws cannot
@@ -1832,13 +1856,17 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
          auto make_request = [&](size_t Index, bool HDR, bool Probe) {
             auto pass = chain ? &chain->Passes[Index] : nullptr;
+            // An SVG effect can have its own playback clock in a private scene owned by the client's scene.
+            const auto owner = shape->filter_at(Index)->Scene;
+            const double time = (owner and (owner->Owner IS shape->Scene) and std::isfinite(owner->Time)) ?
+               owner->Time : Scene->Time;
             return filter_render_request {
                container, shape, mBitmap, state.mColourSpace, mBitmapOriginX, mBitmapOriginY, &services,
                ((not Probe) and mHeightTarget) ? &mHeightTarget->NeedsBackdrop : nullptr,
                mSceneToDevice, mGrey16Target != nullptr, mGreyLayer, HDR, mHDRLayer,
                Index ? (Probe ? &chain->Passes[Index - 1].Available : &chain->Source) : nullptr,
                Index + 1 < count, capture, (pass and pass->Demand) ? &*pass->Demand : nullptr,
-               chain ? &chain->Bounds : nullptr, pass ? &pass->Plan : nullptr
+               chain ? &chain->Bounds : nullptr, pass ? &pass->Plan : nullptr, time
             };
          };
 

@@ -99,7 +99,7 @@ end
    end
 end
 
-@Test function PrecisionRespectsCompliance()
+@Test function PrecisionSurvivesComplianceChanges()
    local scene <close> = makeScene()
    local filter = makeFilter(scene)
    assert(filter.precision is VFP_SDR, 'SDR must be the default')
@@ -109,14 +109,12 @@ end
    local original = samples.clone()
    filter.precision = VFP_HDR
    assert(filter.precision is VFP_HDR, 'Precision must be writable')
-   for mode in values(array<int> { VSC_SVG1, VSC_SVG2 }) do
+   for mode in values(array<int> { VSC_SVG1, VSC_SVG2, VSC_NONE }) do
       scene.compliance = mode
-      assert(filter.mtEvaluate(WIDTH, HEIGHT, nil, samples) is ERR_NoSupport, 'Strict SVG must reject HDR')
+      check filter.mtEvaluate(WIDTH, HEIGHT, nil, samples)
+      assert(math.abs(samples[0] - 0.05126946) < 0.000001 and math.abs(samples[1] - 0.21586050) < 0.000001 and
+         samples[2] is 1 and samples[3] is 1, 'An HDR flood decodes the authored sRGB colour to linear RGB')
    end
-   scene.compliance = VSC_NONE
-   check filter.mtEvaluate(WIDTH, HEIGHT, nil, samples)
-   assert(math.abs(samples[0] - 0.05126946) < 0.000001 and math.abs(samples[1] - 0.21586050) < 0.000001 and
-      samples[2] is 1 and samples[3] is 1, 'An HDR flood decodes the authored sRGB colour to linear RGB')
    filter.new('MorphologyFX', { radiusX=1, radiusY=1, operator=MOP_DILATE })
    check filter.mtEvaluate(WIDTH, HEIGHT, nil, samples)
    assert(samples is original, 'A legacy effect retains its sRGB byte output')
@@ -126,7 +124,7 @@ end
    assert(samples is original, 'Returning to SDR must restore strict rendering')
 end
 
-@Test function ResolutionFieldsValidateAndRespectCompliance()
+@Test function ResolutionFieldsValidateAndSurviveComplianceChanges()
    local scene <close> = makeScene()
    local filter = makeFilter(scene)
    local flood = filter.new('FloodFX', { colour='red' })
@@ -152,13 +150,13 @@ end
 
    flood.resolutionScale = 0.5
    local target <close> = makeTarget()
-   for mode in values(array<int> { VSC_SVG1, VSC_SVG2 }) do
+   for mode in values(array<int> { VSC_SVG1, VSC_SVG2, VSC_NONE }) do
       scene.compliance = mode
-      assert(filter.mtRenderTo(target, nil) is ERR_NoSupport, 'Strict SVG compliance rejects scaled rendering')
+      check target.acClear()
+      check filter.mtRenderTo(target, nil)
+      assert(flood.resolutionScale is 0.5 and rgba(pixel(target, 1, 1)) is '255,0,0,255',
+         'Changing compliance must preserve the scaled flood')
    end
-   scene.compliance = VSC_NONE
-   check filter.mtRenderTo(target, nil)
-   assert(rgba(pixel(target, 1, 1)) is '255,0,0,255', 'The same filter renders with compliance NONE')
 end
 
 @Test function OversizedScaledSurfacesFailCleanly()
@@ -668,6 +666,7 @@ end
 
 @Test function GradeSignedScalarAndRejectVector()
    local scene <close> = makeScene()
+   scene.compliance = VSC_SVG2
    local filter = makeFilter(scene)
    local source = filter.new('MathFX', { sourceType=VSF_NONE, valueA={-0.5}, valueB={0}, width=4 })
    local fx = filter.new('GradeFX', { input=source, width=WIDTH })
@@ -726,6 +725,7 @@ end
 
 @Test function SlopeBlurClampsOffScene()
    local scene <close> = makeScene()
+   scene.compliance = VSC_SVG1
    local filter = makeFilter(scene)
    local pos = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
    local ramp = filter.new('MathFX', { input=pos, operator=MTH_VEC_X })

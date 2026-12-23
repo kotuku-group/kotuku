@@ -167,7 +167,7 @@
       <access read="G" write="S">Get/Set</access>
       <type>STRING</type>
       <description>
-<p>Assign an expression, preset, or <code>#name</code> reference to a <class name="FilterCurve">FilterCurve</class> owned by this filter.  Reading returns the canonical expression.  Assign an empty string to clear it.  Profiles require scene compliance <code>NONE</code>.</p>
+<p>Assign an expression, preset, or <code>#name</code> reference to a <class name="FilterCurve">FilterCurve</class> owned by this filter.  Reading returns the canonical expression.  Assign an empty string to clear it.</p>
       </description>
     </field>
 

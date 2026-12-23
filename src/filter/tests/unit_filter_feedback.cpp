@@ -30,15 +30,95 @@ bool test_geometry(kt::Log &Log)
    state.OriginX = -10;
    state.FilterOriginY = 5;
    state.Scale = 0.5;
-   CHECK(feedback_geometry_matches(state, 2, 3, state.Format, 0.5, { 1, -5e-7, 5e-7, 1 }),
+   CHECK(feedback_geometry_matches(state, FBC::LOCAL, 2, 3, state.Format, 0.5, { 1, -5e-7, 5e-7, 1 }),
       "Geometry ignores translation and allows small linear transform differences");
-   CHECK((not feedback_geometry_matches(state, 3, 3, state.Format, 0.5, state.Linear)), "Changed width");
-   CHECK((not feedback_geometry_matches(state, 2, 4, state.Format, 0.5, state.Linear)), "Changed height");
-   CHECK((not feedback_geometry_matches(state, 2, 3, format::VECTOR_F32, 0.5, state.Linear)), "Changed format");
-   CHECK((not feedback_geometry_matches(state, 2, 3, state.Format, 1.0, state.Linear)), "Changed density");
-   CHECK((not feedback_linear_matches(state.Linear, { 1, 0, 0.01, 1 })), "Changed shear");
+   CHECK((not feedback_geometry_matches(state, FBC::LOCAL, 3, 3, state.Format, 0.5, state.Linear)), "Changed width");
+   CHECK((not feedback_geometry_matches(state, FBC::LOCAL, 2, 4, state.Format, 0.5, state.Linear)), "Changed height");
+   CHECK(feedback_geometry_matches(state, FBC::SCENE, 4, 3, state.Format, 0.5, state.Linear),
+      "Increasing horizontal reach by one pixel on each side keeps the scene grid");
+   CHECK(feedback_geometry_matches(state, FBC::SCENE, 2, 1, state.Format, 0.5, state.Linear),
+      "Reducing vertical reach by one pixel on each side keeps the scene grid");
+   for (auto space : { FBC::LOCAL, FBC::SCENE }) {
+      CHECK((not feedback_geometry_matches(state, space, 2, 3, format::VECTOR_F32, 0.5, state.Linear)),
+         "Changed format");
+      CHECK((not feedback_geometry_matches(state, space, 2, 3, state.Format, 1.0, state.Linear)),
+         "Changed density");
+      CHECK((not feedback_geometry_matches(state, space, 2, 3, state.Format, 0.5, { 1, 0, 0.01, 1 })),
+         "Changed shear");
+   }
    const auto nan = std::numeric_limits<double>::quiet_NaN();
    CHECK((not feedback_linear_matches(state.Linear, { 1, 0, 0, nan })), "Non-finite transform");
+   return true;
+}
+
+//********************************************************************************************************************
+
+bool test_elapsed_time(kt::Log &Log)
+{
+   filter_feedback_state state;
+   const double unset = std::numeric_limits<double>::quiet_NaN();
+   CHECK(elapsed(state, 5.0, unset, 0.1) IS 0.0, "The first sample has no elapsed interval");
+   state.HasTime = true;
+   state.LastTime = 5.0;
+   CHECK(elapsed(state, 5.0, unset, 0.1) IS 0.0, "Identical sample times");
+   CHECK(retention(0.0, 0.0, 60.0) IS 1.0, "A zero interval keeps even a zero-decay frame");
+   CHECK(elapsed(state, 4.0, unset, 0.1) < 0.0, "A backwards clock must reseed");
+   CHECK(elapsed(state, 6.0, unset, 0.1) IS 0.1, "Clamp a stall");
+   CHECK(elapsed(state, 4.0, 0.025, 0.1) IS 0.025, "A fixed delta replaces the clock");
+   CHECK(elapsed(state, 4.0, 0.5, 0.1) IS 0.1, "The limit also applies to a fixed delta");
+   return true;
+}
+
+// A dim trail is especially sensitive to rounding.  Its mean coverage should halve in one second at every rate.
+
+bool test_decay_rates(kt::Log &Log)
+{
+   constexpr int width = 128, height = 64, pixels = width * height;
+   for (int rate : { 30, 60, 120, 240 }) {
+      auto image = make_state(format::RGBA8, width, height);
+      auto hdr = make_state(format::RGBA_F32, 1, 1);
+      std::memset(image.Data.get(), 4, image.Bytes);
+      std::array<rgba, pixels> output;
+      std::array<float, 4> colour{ 3, 2, 1, 1 };
+      std::memcpy(hdr.Data.get(), colour.data(), sizeof(colour));
+      const target_view linear{ { (uint8_t *)colour.data(), sizeof(colour) }, 1, 1, int(sizeof(colour)) };
+      options settings{ .Decay = retention(std::pow(0.5, 1.0 / 60), 1.0 / rate, 60), .Dither = true };
+      for (int frame = 1; frame <= rate; ++frame) {
+         settings.Frame = frame;
+         CHECK(copy_overlap(image, target(output, width, height), 0, 0, settings), "Dither at %d Hz", rate);
+         CHECK(copy_overlap(hdr, linear, 0, 0, settings), "HDR at %d Hz", rate);
+         std::memcpy(image.Data.get(), output.data(), image.Bytes);
+         std::memcpy(hdr.Data.get(), colour.data(), sizeof(colour));
+      }
+      int total = 0;
+      for (const auto &pixel : output) total += pixel[3];
+      const double mean = double(total) / pixels;
+      CHECK(std::abs(mean - 2.0) < 0.05, "Mean coverage %.6f at %d Hz", mean, rate);
+      CHECK((colour[0] IS 3) and (std::abs(colour[3] - 0.5) < 1e-5), "Linear HDR coverage at %d Hz", rate);
+   }
+   return true;
+}
+
+bool test_shifted_decay(kt::Log &Log)
+{
+   auto state = make_state(format::RGBA8, 2, 1);
+   constexpr std::array<rgba, 2> source{ rgba{ 32, 64, 127, 128 }, rgba{ 4, 12, 20, 32 } };
+   std::memcpy(state.Data.get(), source.data(), state.Bytes);
+   transform_geometry shift;
+   shift.Inverse.translate(-1, 0);
+   for (bool dither : { false, true }) {
+      const options settings{ .Decay = 0.75, .Dither = dither, .Frame = 17 };
+      for (int mode = 0; mode < 3; ++mode) {
+         state.NormalMap = mode IS 2;
+         state.Alpha = mode IS 1 ? filter_alpha::PREMULTIPLIED : filter_alpha::STRAIGHT;
+         std::array<rgba, 4> result{}, expected{};
+         CHECK(copy_overlap(state, target(expected, 4, 1), 2, 0, settings), "Decay the shifted overlap");
+         CHECK(filter_feedback::transform(state, target(result, 4, 1), settings, shift, FEM::TRANSPARENT,
+            { -30, 20, -26, 21 }, { 0, 0, 4, 1 }, 1, 0, false),
+            "Combine a one-pixel transform and a one-pixel origin shift");
+         CHECK(result IS expected, "Transformed decay mismatch for mode %d and dither %d", mode, int(dither));
+      }
+   }
    return true;
 }
 
@@ -381,9 +461,9 @@ bool test_resize_matches_sampler(kt::Log &Log)
 void filter_feedback_unit_tests(int &Passed, int &Total)
 {
    kt::Log log(__FUNCTION__);
-   for (auto test : { test_geometry, test_exact_copy, test_premultiplied_decay,
-         test_decay_lookup_rounding, test_numeric_decay, test_overlap, test_vertical_overlap, test_parallel_decay,
-         test_colour_resize, test_numeric_resize, test_resize_matches_sampler }) {
+   for (auto test : { test_geometry, test_elapsed_time, test_decay_rates, test_shifted_decay, test_exact_copy,
+         test_premultiplied_decay, test_decay_lookup_rounding, test_numeric_decay, test_overlap, test_vertical_overlap,
+         test_parallel_decay, test_colour_resize, test_numeric_resize, test_resize_matches_sampler }) {
       ++Total;
       if (test(log)) ++Passed;
    }

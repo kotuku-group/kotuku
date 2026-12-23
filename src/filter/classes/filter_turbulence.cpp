@@ -13,9 +13,9 @@ It is possible to create bandwidth-limited noise by synthesizing only one octave
 The effect implements the SVG `feTurbulence` primitive.  Kōtuku extends it with control over the octave stack
 (#Persistence, #Lacunarity and #Normalise), the mapping of the result (#Amplitude and #Offset), the noise domain
 (#OriginX, #OriginY and #Angle), seamless repetition (#PeriodX and #PeriodY, optionally blended at the tile edges
-with the `BLEND` flag of #Flags), animation (#Phase and #PhasePeriod), colour ramps (#ColourMap and #Stops) and two
-further #Type functions, `BILLOW` and `RIDGED`.  Each extension field defaults to the value that reproduces SVG output
-exactly.  #Persistence and #Phase can also be varied per pixel through
+with the `BLEND` flag of #Flags), animation (#Phase, #PhaseRate and #PhasePeriod), colour ramps (#ColourMap and #Stops)
+and two further #Type functions, `BILLOW` and `RIDGED`.  Each extension field defaults to the value that reproduces SVG
+output exactly.  #Persistence and #Phase can also be varied per pixel through
 parameter maps configured with @FilterEffect.SetKey() or `xvg:param` child elements.
 
 The following order is used for applying the pseudo random numbers.  An initial seed value is computed based on
@@ -129,6 +129,7 @@ class extTurbulenceFX : public extFilterEffect {
    double PeriodX = 0;
    double PeriodY = 0;
    double Phase = 0;
+   double PhaseRate = 0;
    TBF    Flags = TBF::NIL;
    extFilterCurve *OctaveCurve = nullptr;
    enum : uint16_t { OCTAVE_PROFILE };
@@ -137,10 +138,7 @@ class extTurbulenceFX : public extFilterEffect {
       .Params = glTurbulenceParams,
       .ParamsActive = &params_active,
       .ParamActive = &param_active,
-      .Curves = CurveSlots,
-      .CurvesAllowed = [](const extFilterEffect *Effect) {
-         return ((const extTurbulenceFX *)Effect)->Compliance <= FXC::NONE;
-      }
+      .Curves = CurveSlots
    };
    std::unique_ptr<GradientColours> Colours;
 
@@ -156,6 +154,11 @@ class extTurbulenceFX : public extFilterEffect {
       const auto self = (const extTurbulenceFX *)Effect;
       return (self->Octaves > 1) and (not self->Stitch) and
          (self->PeriodX IS 0) and (self->PeriodY IS 0) and (not self->PhasePeriod);
+   }
+
+   double effective_phase(double Advance) const {
+      const double phase = Phase + Advance;
+      return PhasePeriod ? std::fmod(phase, double(PhasePeriod)) : phase;
    }
 
    double Gradient[GSIZE][LSIZE][GSUBSIZE];
@@ -502,6 +505,7 @@ static CSTRING turbulence_extension(const extTurbulenceFX *Self, bool IncludePro
    if (Self->PeriodY != 0) return "PeriodY";
    if (Self->Phase != 0) return "Phase";
    if (Self->PhasePeriod) return "PhasePeriod";
+   if (Self->PhaseRate != 0) return "PhaseRate";
    if (not Self->ColourMap.empty()) return "ColourMap";
    if (not Self->Stops.empty()) return "Stops";
    if (IncludeProfile and live_filter_curve(Self->OctaveCurve)) return "OctaveProfile";
@@ -526,8 +530,7 @@ static VSC turbulence_compliance(const extTurbulenceFX *Self)
 }
 
 //********************************************************************************************************************
-// Checks the combinations of fields that individual setters cannot, because fields may be set in any order or the
-// compliance is inherited from the scene.
+// Checks combinations of fields that can be set in any order.
 
 static ERR validate_turbulence(const extTurbulenceFX *Self)
 {
@@ -1142,13 +1145,14 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    // the 2-D noise, so a phase of zero takes the 2-D path.
 
    const int phase_period = Self->PhasePeriod;
-   const double phase = phase_period ? std::fmod(Self->Phase, double(phase_period)) : Self->Phase;
+   const double advance = render.scene_time() * Self->PhaseRate;
+   const double phase = Self->effective_phase(advance);
    const bool animated = phase != 0;
    double max_abs_phase = std::abs(phase);
-   if (phase_map.Bound and (not phase_period)) {
-      double phase_min, phase_max;
-      param_range_bounds(Self, TURB_PARAM_PHASE, Self->Phase, phase_min, phase_max);
-      max_abs_phase = std::max(std::abs(phase_min), std::abs(phase_max));
+   if (phase_map.Bound) {
+      const double extent = std::max(std::abs(phase_map.Min + advance), std::abs(phase_map.Max + advance));
+      if (not std::isfinite(extent)) return ERR::OutOfRange;
+      if (not phase_period) max_abs_phase = std::max(max_abs_phase, extent);
    }
    if ((not (max_abs_phase * finest < limit)) or (double(phase_period) * finest >= limit)) return ERR::OutOfRange;
 
@@ -1316,7 +1320,7 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
                   }
                   if (lacunarity_map.Bound) pixel_lacunarity = lacunarity_map.sample_pixel(sx, sy);
                   if (phase_map.Bound) {
-                     const double raw_phase = phase_map.sample_pixel(sx, sy);
+                     const double raw_phase = phase_map.sample_pixel(sx, sy) + advance;
                      pixel_phase = phase_period ? std::fmod(raw_phase, double(phase_period)) : raw_phase;
                      pixel_animated = pixel_phase != 0.0;
                   }
@@ -1556,8 +1560,8 @@ The default, `INHERIT`, uses the @VectorScene.Compliance of the scene that owns 
 no scene.  An explicit value always overrides the scene.
 
 The extension fields are #Persistence, #Lacunarity, #Normalise, #Amplitude, #Offset, #OriginX, #OriginY, #Angle,
-#PeriodX, #PeriodY, #Phase, #PhasePeriod, #ColourMap, #Stops, #OctaveProfile, #Flags, and the `BILLOW` and `RIDGED`
-values of #Type.
+#PeriodX, #PeriodY, #Phase, #PhasePeriod, #PhaseRate, #ColourMap, #Stops, #OctaveProfile, #Flags, and the
+`BILLOW` and `RIDGED` values of #Type.
 
 *********************************************************************************************************************/
 
@@ -1835,6 +1839,22 @@ static ERR TURBULENCEFX_SET_PhasePeriod(extTurbulenceFX *Self, int Value)
 /*********************************************************************************************************************
 
 -FIELD-
+PhaseRate: Advances #Phase in lattice cells per second.
+
+Each draw adds `PhaseRate * Time` to the constant or mapped #Phase before applying #PhasePeriod.  An unset
+@VectorScene.Time counts as zero.  The default rate is zero.  Negative rates reverse the motion.
+
+*********************************************************************************************************************/
+
+static ERR TURBULENCEFX_SET_PhaseRate(extTurbulenceFX *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   return update_extension(Self, Self->PhaseRate, Value, 0.0);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Persistence: The weight of each octave relative to the previous one.
 Range: [0,1]
 
@@ -2028,6 +2048,7 @@ ERR turbulence_xml(const extFilterEffect &Base, filter_xml_element &Element)
    }
 
    if (Effect.Phase != 0) Element.attribute("phase", Effect.Phase);
+   if (Effect.PhaseRate != 0) Element.attribute("phaseRate", Effect.PhaseRate);
    if (Effect.PhasePeriod) Element.attribute("phasePeriod", Effect.PhasePeriod);
 
    if (Effect.OutputMode IS FOM::HEIGHT) Element.attribute("xvg:outputMode", "height");
@@ -2061,6 +2082,7 @@ static const FieldArray clTurbulenceFXFields[] = {
    { "PeriodX",       FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_PeriodX },
    { "PeriodY",       FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_PeriodY },
    { "Phase",         FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_Phase },
+   { "PhaseRate",     FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_PhaseRate },
    { "Flags",         FDF_INTFLAGS|FDF_RW, nullptr, TURBULENCEFX_SET_Flags, &clTurbulenceFXTBF },
    // Virtual fields
    { "OctaveProfile", FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, TURBULENCEFX_Profile::get_expression, TURBULENCEFX_Profile::set_expression },
@@ -2088,12 +2110,23 @@ ERR init_turbulencefx(OBJECTPTR &Class)
 
 //********************************************************************************************************************
 
+static double turbulence_time_key(const extFilterEffect *Effect, double Time)
+{
+   const auto fx = (const extTurbulenceFX *)Effect;
+   const double advance = Time * fx->PhaseRate;
+   // A map supplies different base phases per pixel.  Its input key already identifies those values.
+   return active_filter_param(fx, TURB_PARAM_PHASE) ? advance : fx->effective_phase(advance);
+}
+
+//********************************************************************************************************************
+
 filter_operation describe_turbulencefx(const extFilterEffect *Effect)
 {
+   const auto fx = (const extTurbulenceFX *)Effect;
    return {
       .Inputs = filter_inputs::GENERATOR,
-      .Format = ((const extTurbulenceFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .Format = fx->OutputMode IS FOM::HEIGHT ? filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .TimeKey = fx->PhaseRate != 0 ? turbulence_time_key : nullptr,
       .LocalCoordinates = true
    };
 }

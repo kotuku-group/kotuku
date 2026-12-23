@@ -74,16 +74,149 @@ end
       feedback.coordinateSpace is FBC_LOCAL and feedback.feedbackSource is nil, 'Invalid writes preserve settings')
 
    local target <close> = makeTarget()
-   for compliance in values(array<int> { VSC_SVG1, VSC_SVG2 }) do
+   for i, compliance in array<int> { VSC_SVG1, VSC_SVG2, VSC_NONE } do
       scene.compliance = compliance
-      assert(filter.mtRenderTo(target, nil) is ERR_NoSupport, f'Compliance {compliance} must reject FeedbackFX')
-      expectFrame(feedback, 0)
+      check filter.mtRenderTo(target, nil)
+      assert(rgba(target, 1, 0) is '0,0,0,0', 'An absent image seed must be transparent black')
+      expectFrame(feedback, i + 1)
+   end
+end
+
+@Test function FeedbackTimingFields()
+   local scene <close> = makeScene()
+   local fx = makeFilter(scene).new('FeedbackFX', {})
+   assert(fx.timeMode is FBT_FRAME and fx.referenceRate is 60 and fx.maxDeltaTime is 0.1,
+      'Per-frame decay is the default')
+   assert(fx.deltaTime != fx.deltaTime, 'The default interval must follow the clock')
+   assert(fx.scaleX is 1 and fx.scaleY is 1 and fx.rotate is 0 and fx.xOffset is 0 and fx.yOffset is 0,
+      'The default transform is identity')
+   assert(fx.resampleMethod is VSM_BILINEAR and fx.edgeMode is FEM_TRANSPARENT, 'Unexpected sampling defaults')
+   expectError(function() fx.timeMode = -1 end, ERR_OutOfRange, 'Timing mode')
+   expectError(function() fx.referenceRate = 0 end, ERR_OutOfRange, 'Zero rate')
+   expectError(function() fx.maxDeltaTime = -1 end, ERR_OutOfRange, 'Negative cap')
+   expectError(function() fx.deltaTime = -1 end, ERR_OutOfRange, 'Negative interval')
+   expectError(function() fx.deltaTime = 1.0 / 0.0 end, ERR_InvalidValue, 'Infinite interval')
+   expectError(function() fx.resampleMethod = VSM_BICUBIC end, ERR_NoSupport, 'Unsupported interpolation')
+   expectError(function() fx.edgeMode = -1 end, ERR_OutOfRange, 'Edge mode')
+   fx.scaleX = -1
+   expectError(function() fx.timeMode = FBT_DELTA_TIME end, ERR_OutOfRange, 'Negative initial scale')
+   fx.scaleX = 1
+   fx.timeMode = FBT_DELTA_TIME
+   expectError(function() fx.scaleX = 0 end, ERR_OutOfRange, 'Zero scale')
+   expectError(function() fx.scaleY = -1 end, ERR_OutOfRange, 'Negative scale')
+end
+
+@Test function ElapsedFeedbackUsesSuccessfulSamples()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local seed = filter.new('MathFX', { sourceType=VSF_NONE, valueA={1}, valueB={0}, outputMode=FOM_SCALAR })
+   local fx = filter.new('FeedbackFX', { input=seed, timeMode=FBT_DELTA_TIME, referenceRate=2,
+      maxDeltaTime=0.5, decay=0.5 })
+
+   function sample(Time:num, Expected:num, Count:num)
+      scene.time = Time
+      local value = evaluate(filter, 2, 1, 1)[0]
+      assert(math.abs(value - Expected) < 1e-6, f'At {Time} expected {Expected}, got {value}')
+      expectFrame(fx, Count)
    end
 
-   scene.compliance = VSC_NONE
-   check filter.mtRenderTo(target, nil)
-   assert(rgba(target, 1, 0) is '0,0,0,0', 'An absent image seed must be transparent black')
-   expectFrame(feedback, 1)
+   sample(2, 1, 1)
+   seed.valueA = {0.75}
+   sample(2, 1, 2)
+   sample(2.5, 0.5, 3)
+   sample(9, 0.25, 4)
+   sample(9.25, 0.25 * math.sqrt(0.5), 5)
+   sample(1, 0.75, 1)
+   fx.deltaTime = 0.5
+   sample(0, 0.375, 2)
+   fx.deltaTime = 0.0 / 0.0
+   sample(0.5, 0.1875, 3)
+   fx.paused = 1
+   sample(1, 0.1875, 3)
+   fx.paused = 0
+   check fx.acReset()
+   sample(0, 0.75, 1)
+end
+
+-- The impulse spreads under repeated bilinear sampling.  Its total weight and centre follow the same rates.
+
+@Test function FeedbackMotionAcrossFrameRates()
+   for rate in values(array<int> { 30, 60, 120, 240 }) do
+      local scene <close> = makeScene(64, 1)
+      local filter = makeFilter(scene)
+      local seed = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_SCALAR,
+         x=24, width=1, valueA={1}, valueB={0} })
+      local fx = filter.new('FeedbackFX', { input=seed, timeMode=FBT_DELTA_TIME,
+         referenceRate=1, decay=0.5, xOffset=12 })
+      local samples = array<float, 64>
+      for frame in {0 into rate} do
+         scene.time = frame / rate
+         check filter.mtEvaluate(64, 1, nil, samples)
+      end
+      local total, moment = 0.0, 0.0
+      for x, value in samples do
+         total += value
+         moment += x * value
+      end
+      assert(math.abs(total - 0.5) < 1e-5, f'At {rate} Hz the weight was {total}')
+      assert(math.abs(moment / total - 36) < 1e-4, f'At {rate} Hz the centre was {moment / total}')
+      expectFrame(fx, rate + 1)
+   end
+end
+
+-- Half a second at the configured rates gives a 90 degree turn, 2 by 0.5 scale and a (1,-1) translation.
+
+@Test function FeedbackMotionMatchesTransform()
+   for edge in values(array<int> { FEM_TRANSPARENT, FEM_CLAMP, FEM_REPEAT, FEM_MIRROR }) do
+      local scene <close> = makeScene(8, 8)
+      local filter = makeFilter(scene)
+      local stripe = filter.new('FloodFX', { x=0, width=3, y=1, height=4, colour='#f08040' })
+      local fx = filter.new('FeedbackFX', { input=stripe, timeMode=FBT_DELTA_TIME, deltaTime=0, maxDeltaTime=1,
+         xOffset='25%', yOffset=-2, originX='50%', originY='50%', rotate=180, scaleX=4, scaleY=0.25, edgeMode=edge })
+      local reference = makeFilter(scene)
+      local source = reference.new('FloodFX', { x=0, width=3, y=1, height=4, colour='#f08040' })
+      local history = reference.new('FeedbackFX', { input=source })
+      reference.new('TransformFX', { input=history, matrix={0, 2, -0.5, 0, 1, -1}, originX=4, originY=4,
+         resampleMethod=VSM_BILINEAR, edgeMode=edge })
+      local target <close> = makeTarget(8, 8)
+      local expected <close> = makeTarget(8, 8)
+      check filter.mtRenderTo(target, nil)
+      check filter.mtRenderTo(target, nil)
+      assert(rgba(target, 0, 1) is '240,128,64,255', 'A zero interval leaves the stripe in place')
+      fx.deltaTime = 0.5
+      check filter.mtRenderTo(target, nil)
+      check reference.mtRenderTo(expected, nil)
+      for y in {0 to 8} do
+         for x in {0 to 8} do
+            local a, b = rgba(target, x, y), rgba(expected, x, y)
+            assert(a is b, f'Edge {edge}, pixel ({x},{y}) returned {a}, expected {b}')
+         end
+      end
+      expectFrame(fx, 3)
+   end
+end
+
+@Test function FeedbackMovesFloatFieldsAndHDR()
+   for mode in values(array<int> { FOM_SCALAR, FOM_VECTOR, FOM_IMAGE }) do
+      local scene <close> = makeScene()
+      local filter = makeFilter(scene)
+      if mode is FOM_IMAGE then filter.precision = VFP_HDR end
+      local seed = filter.new('MathFX', { sourceType=VSF_NONE, x=0, width=1, valueA={4, -1, 0.25, 1},
+         valueB={0}, outputMode=mode })
+      local fx = filter.new('FeedbackFX', { input=seed, xOffset=1, decay=0.5 })
+      local components = (mode is FOM_IMAGE) ? 4 : ((mode is FOM_VECTOR) ? 2 : 1)
+      evaluate(filter, 4, 2, components)
+      local moved = evaluate(filter, 4, 2, components)
+      assert(moved[0] is 0, 'Translation must expose a zero column')
+      if mode is FOM_IMAGE then
+         assert(moved[4] is 4 and moved[5] is -1 and moved[6] is 0.25 and moved[7] is 0.5,
+            'HDR transforms preserve straight colour above one and decay only alpha')
+      else
+         assert(moved[components] is 2, 'A translated field must decay once')
+         if mode is FOM_VECTOR then assert(moved[3] is -0.5, 'Both vector components must decay') end
+      end
+      expectFrame(fx, 2)
+   end
 end
 
 @Test function ImageFramesPauseResetAndDecay()
@@ -384,6 +517,47 @@ end
    end
 end
 
+@Test function MotionPreservesNewlyExposedSeed()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local seed = filter.new('MathFX', { sourceType=VSF_NONE, valueA={1}, valueB={0}, outputMode=FOM_SCALAR })
+   local feedback = filter.new('FeedbackFX', { input=seed, resizeMode=FBR_PRESERVE, xOffset=1, decay=0.25 })
+   evaluate(filter, 2, 1, 1)
+   seed.valueA = {0.5}
+   local grown = evaluate(filter, 5, 1, 1)
+   assert(grown is array<float> { 0, 0.25, 0.5, 0.5, 0.5 }, 'Only the overlap should move and decay')
+   expectFrame(feedback, 2)
+
+   feedback.scaleX = 0
+   seed.valueA = {0.75}
+   local collapsed = evaluate(filter, 5, 2, 1)
+   for x in {0 to 5} do
+      assert(collapsed[x] is 0 and collapsed[5 + x] is 0.75, 'A singular transform must clear only the overlap')
+   end
+end
+
+@Test function SceneMotionSeedsOutsideTheOverlap()
+   local scene <close> = makeScene(8, 4)
+   local viewport = scene.new('VectorViewport', { width=8, height=4, colourSpace=VCS_SRGB })
+   local filter = makeFilter(scene)
+   check scene.mtAddDef('trail', filter)
+   local rect = viewport.new('VectorRectangle', { x=2, width=4, height=4, filter='url(#trail)' })
+   local seed = filter.new('FloodFX', { colour='red' })
+   local feedback = filter.new('FeedbackFX', { input=seed, coordinateSpace=FBC_SCENE, xOffset=1, edgeMode=FEM_CLAMP })
+   local bitmap <close> = makeTarget(8, 4)
+   drawScene(scene, bitmap)
+   seed.colour = 'blue'
+   rect.x = 0
+   drawScene(scene, bitmap)
+   assert(rgba(bitmap, 1, 1) is '0,0,255,255' and rgba(bitmap, 2, 1) is '255,0,0,255',
+      'Clamping must preserve the seed to the left of the retained scene pixels')
+   rect.x = 4
+   seed.colour = 'lime'
+   drawScene(scene, bitmap)
+   assert(rgba(bitmap, 4, 1) is '0,255,0,255', 'A disjoint scene clip must use only the new seed')
+   expectFrame(feedback, 3)
+end
+
 @Test function UncoveredAndSkippedFramesAreCleared()
    for format in values(array<int> { FOM_IMAGE, FOM_SCALAR, FOM_VECTOR }) do
       local scene <close> = makeScene()
@@ -453,6 +627,61 @@ end
    end
 end
 
+@Test function FeedbackRotatesAroundALiveOrigin()
+   local scene <close> = makeScene(12, 8)
+   local viewport = scene.new('VectorViewport', { width=12, height=8, colourSpace=VCS_SRGB })
+   local filter = makeFilter(scene)
+   filter.{ units=VUNIT_USERSPACE, width=12, height=8 }
+   check scene.mtAddDef('history', filter)
+   viewport.new('VectorRectangle', { width=12, height=8, filter='url(#history)' })
+   local anchor = viewport.new('VectorGroup', {})
+   local _, matrix = check anchor.mtNewMatrix(false)
+   check mVec.ParseTransform(matrix, 'translate(4 4)')
+   local seed = filter.new('FloodFX', { colour='red', x=2, y=2, width=2, height=2 })
+   local feedback = filter.new('FeedbackFX', { input=seed, timeMode=FBT_DELTA_TIME, maxDeltaTime=1,
+      deltaTime=0.5, rotate=360, originRef=anchor })
+   local bitmap <close> = makeTarget(12, 8)
+   drawScene(scene, bitmap)
+   assert(rgba(bitmap, 2, 2) is '255,0,0,255', 'Seed the top left of the orbit')
+   drawScene(scene, bitmap)
+   assert(rgba(bitmap, 4, 4) is '255,0,0,255', 'Rotate the seed half a turn around (4,4)')
+   check mVec.ParseTransform(matrix, 'translate(6 4)')
+   drawScene(scene, bitmap)
+   assert(rgba(bitmap, 6, 2) is '255,0,0,255', 'Rotate the retained result around the new point (6,4)')
+   expectFrame(feedback, 3)
+end
+
+@Test function SceneHistorySurvivesChangingTransformReach()
+   local scene <close> = makeScene(8, 4)
+   local viewport = scene.new('VectorViewport', { width=8, height=4, colourSpace=VCS_SRGB })
+   local filter = makeFilter(scene)
+   filter.{ units=VUNIT_USERSPACE, x=-2, width=12, height=4 }
+   check scene.mtAddDef('trail', filter)
+   local rect = viewport.new('VectorRectangle', { width=8, height=4, fill='white', filter='url(#trail)' })
+   local seed = filter.new('FloodFX', { colour='red' })
+   local feedback = filter.new('FeedbackFX', { input=seed, coordinateSpace=FBC_SCENE })
+   local shift = filter.new('TransformFX', { input=feedback })
+   local bitmap <close> = makeTarget(8, 4)
+
+   drawScene(scene, bitmap)
+   expectFrame(feedback, 1)
+
+   -- The filter extends past the page.  Shifting right exposes the new off-page seed at x=0.
+   seed.colour = 'blue'
+   shift.xOffset = 1
+   drawScene(scene, bitmap)
+   assert(rgba(bitmap, 0, 1) is '0,0,255,255', 'The newly exposed column must use the blue seed')
+   assert(rgba(bitmap, 1, 1) is '255,0,0,255', 'Growing the clip must retain the red history')
+   expectFrame(feedback, 2)
+
+   seed.colour = 'lime'
+   shift.xOffset = 0
+   drawScene(scene, bitmap)
+   assert(rgba(bitmap, 0, 1) is '0,0,255,255' and rgba(bitmap, 1, 1) is '255,0,0,255',
+      'Shrinking the clip must keep both colours at their scene positions')
+   expectFrame(feedback, 3)
+end
+
 @Test function TransformChangesUseTheResizePolicy()
    for mode in values(array<int> { FBR_RESET, FBR_PRESERVE, FBR_RESAMPLE }) do
       local scene <close> = makeScene()
@@ -509,6 +738,32 @@ end
    check filter.mtRenderTo(target, nil)
    assert(rgba(target, 1, 0) is '0,0,255,128', 'The next successful draw must capture the new source')
    expectFrame(feedback, 3)
+end
+
+@Test function FailedDrawKeepsFeedbackTimestamp()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local seed = filter.new('FloodFX', { colour='red' })
+   local fx = filter.new('FeedbackFX', { input=seed, timeMode=FBT_DELTA_TIME, decay=0.5,
+      referenceRate=1, maxDeltaTime=4 })
+   local fail = false
+   filter.new('CustomFX', { input=fx, drawCallback=function(Effect, Source, Target, Left, Top, Right, Bottom)
+      if fail then return ERR_AllocMemory end
+      return mGfx.CopyArea(Source, Target, 0, Left, Top, Right - Left, Bottom - Top, Left, Top)
+   end })
+   local target <close> = makeTarget()
+   scene.time = 0
+   check filter.mtRenderTo(target, nil)
+   scene.time = 1
+   fail = true
+   assert(filter.mtRenderTo(target, nil) is ERR_AllocMemory, 'The failed draw must propagate its error')
+   expectFrame(fx, 1)
+   fail = false
+   scene.time = 2
+   check filter.mtRenderTo(target, nil)
+   local alpha = mGfx.ReadRGBPixel(target, 0, 0).alpha
+   assert(alpha is 63 or alpha is 64, f'Two seconds must elapse since the last capture, got alpha {alpha}')
+   expectFrame(fx, 2)
 end
 
 @Test function BoundedRetryAdvancesOnce()

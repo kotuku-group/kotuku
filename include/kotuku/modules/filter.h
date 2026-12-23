@@ -189,6 +189,14 @@ enum class TMO : int {
    PBR_NEUTRAL = 4,
 };
 
+// Timing modes for FeedbackFX.
+
+enum class FBT : int {
+   NIL = 0,
+   FRAME = 0,
+   DELTA_TIME = 1,
+};
+
 // Geometry change policies for FeedbackFX.
 
 enum class FBR : int {
@@ -571,6 +579,7 @@ enum class MTH : int {
    DOT = 40,
    NORMALISE = 41,
    POSITION = 42,
+   TIME = 43,
 };
 
 // Alpha handling modes for MathFX image output.
@@ -1420,6 +1429,11 @@ class objGaborFX : public objFilterEffect {
 
    // Customised field getting
 
+   inline ERR getPhaseRate(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 192));
+      return ERR::Okay;
+   }
+
    inline ERR getStops(std::span<GradientStop> &Value) noexcept {
       auto ktv = (kt::vector<GradientStop> *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32);
       Value = std::span<GradientStop>(ktv->data(), ktv->size());
@@ -1427,17 +1441,17 @@ class objGaborFX : public objFilterEffect {
    }
 
    inline ERR getFieldMode(GBF &Value) noexcept {
-      Value = *((GBF *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 208));
+      Value = *((GBF *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 216));
       return ERR::Okay;
    }
 
    inline ERR getFieldChannel(MCH &Value) noexcept {
-      Value = *((MCH *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 212));
+      Value = *((MCH *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 220));
       return ERR::Okay;
    }
 
    inline ERR getFieldFilter(objFilterEffect * &Value) noexcept {
-      auto field = &this->Class->Dictionary[39];
+      auto field = &this->Class->Dictionary[40];
       return field->GetValue(this, &Value);
    }
 
@@ -1447,17 +1461,17 @@ class objGaborFX : public objFilterEffect {
    }
 
    inline ERR getMode(GBM &Value) noexcept {
-      Value = *((GBM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 220));
+      Value = *((GBM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 228));
       return ERR::Okay;
    }
 
    inline ERR getProfile(FLP &Value) noexcept {
-      Value = *((FLP *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 216));
+      Value = *((FLP *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 224));
       return ERR::Okay;
    }
 
    inline ERR getOutputMode(FOM &Value) noexcept {
-      Value = *((FOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 224));
+      Value = *((FOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 232));
       return ERR::Okay;
    }
 
@@ -1527,12 +1541,12 @@ class objGaborFX : public objFilterEffect {
    }
 
    inline ERR getStripeWidth(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 192));
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 200));
       return ERR::Okay;
    }
 
    inline ERR getFieldStrength(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 200));
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 208));
       return ERR::Okay;
    }
 
@@ -1544,8 +1558,13 @@ class objGaborFX : public objFilterEffect {
 
    // Customised field setting
 
+   inline ERR setPhaseRate(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[39];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
    inline ERR setStops(const std::span<const GradientStop> Value) noexcept {
-      auto field = &this->Class->Dictionary[40];
+      auto field = &this->Class->Dictionary[41];
       return field->WriteValue(this, field, 0x00001310, &Value);
    }
 
@@ -1560,7 +1579,7 @@ class objGaborFX : public objFilterEffect {
    }
 
    inline ERR setFieldFilter(objFilterEffect * Value) noexcept {
-      auto field = &this->Class->Dictionary[39];
+      auto field = &this->Class->Dictionary[40];
       return field->WriteValue(this, field, 0x08100309, Value);
    }
 
@@ -1595,7 +1614,7 @@ class objGaborFX : public objFilterEffect {
    }
 
    inline ERR setWavelength(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[41];
+      auto field = &this->Class->Dictionary[42];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -1640,7 +1659,7 @@ class objGaborFX : public objFilterEffect {
    }
 
    inline ERR setWavelengthJitter(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[42];
+      auto field = &this->Class->Dictionary[43];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -3781,23 +3800,71 @@ class objFeedbackFX : public objFilterEffect {
    // Customised field getting
 
    inline ERR getOutputMode(FOM &Value) noexcept {
-      Value = *((FOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 8));
+      Value = *((FOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 120));
       return ERR::Okay;
    }
 
    inline ERR getResizeMode(FBR &Value) noexcept {
-      Value = *((FBR *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 12));
+      Value = *((FBR *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 124));
       return ERR::Okay;
    }
 
    inline ERR getCoordinateSpace(FBC &Value) noexcept {
-      Value = *((FBC *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 16));
+      Value = *((FBC *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 128));
+      return ERR::Okay;
+   }
+
+   inline ERR getTimeMode(FBT &Value) noexcept {
+      Value = *((FBT *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 136));
+      return ERR::Okay;
+   }
+
+   inline ERR getResampleMethod(VSM &Value) noexcept {
+      Value = *((VSM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 140));
+      return ERR::Okay;
+   }
+
+   inline ERR getEdgeMode(FEM &Value) noexcept {
+      Value = *((FEM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 144));
+      return ERR::Okay;
+   }
+
+   inline ERR getXOffset(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 56));
+      return ERR::Okay;
+   }
+
+   inline ERR getYOffset(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 72));
+      return ERR::Okay;
+   }
+
+   inline ERR getOriginX(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 88));
+      return ERR::Okay;
+   }
+
+   inline ERR getOriginY(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 104));
       return ERR::Okay;
    }
 
    inline ERR getFeedbackSource(objFilterEffect * &Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[36];
       return field->GetValue(this, &Value);
+   }
+
+   inline ERR getOriginRef(objVector * &Value) noexcept {
+      auto field = &this->Class->Dictionary[30];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getOriginRefName(std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[38];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
    }
 
    inline ERR getDecay(double &Value) noexcept {
@@ -3805,13 +3872,43 @@ class objFeedbackFX : public objFilterEffect {
       return ERR::Okay;
    }
 
+   inline ERR getReferenceRate(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 8));
+      return ERR::Okay;
+   }
+
+   inline ERR getMaxDeltaTime(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 16));
+      return ERR::Okay;
+   }
+
+   inline ERR getDeltaTime(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 24));
+      return ERR::Okay;
+   }
+
+   inline ERR getRotate(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32));
+      return ERR::Okay;
+   }
+
+   inline ERR getScaleX(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 40));
+      return ERR::Okay;
+   }
+
+   inline ERR getScaleY(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 48));
+      return ERR::Okay;
+   }
+
    inline ERR getPaused(int &Value) noexcept {
-      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 20));
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 132));
       return ERR::Okay;
    }
 
    inline ERR getFrameCount(int64_t &Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
+      auto field = &this->Class->Dictionary[37];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -3819,7 +3916,7 @@ class objFeedbackFX : public objFilterEffect {
    }
 
    inline ERR getHasState(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+      auto field = &this->Class->Dictionary[35];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -3835,12 +3932,12 @@ class objFeedbackFX : public objFilterEffect {
    // Customised field setting
 
    inline ERR setOutputMode(const FOM Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
+      auto field = &this->Class->Dictionary[34];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setResizeMode(const FBR Value) noexcept {
-      auto field = &this->Class->Dictionary[26];
+      auto field = &this->Class->Dictionary[40];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -3849,9 +3946,54 @@ class objFeedbackFX : public objFilterEffect {
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setFeedbackSource(objFilterEffect * Value) noexcept {
+   inline ERR setTimeMode(const FBT Value) noexcept {
       auto field = &this->Class->Dictionary[24];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setResampleMethod(const VSM Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setEdgeMode(const FEM Value) noexcept {
+      auto field = &this->Class->Dictionary[39];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setXOffset(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setYOffset(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[31];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setOriginX(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[33];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setOriginY(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[29];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setFeedbackSource(objFilterEffect * Value) noexcept {
+      auto field = &this->Class->Dictionary[36];
       return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setOriginRef(objVector * Value) noexcept {
+      auto field = &this->Class->Dictionary[30];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setOriginRefName(const std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[38];
+      return field->WriteValue(this, field, 0x00804308, &Value);
    }
 
    inline ERR setDecay(const double Value) noexcept {
@@ -3859,8 +4001,38 @@ class objFeedbackFX : public objFilterEffect {
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setPaused(const int Value) noexcept {
+   inline ERR setReferenceRate(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setMaxDeltaTime(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setDeltaTime(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[41];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setRotate(const double Value) noexcept {
       auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setScaleX(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setScaleY(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[32];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setPaused(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[42];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -6160,8 +6332,21 @@ class objTransformFX : public objFilterEffect {
       return field->GetValue(this, &Value);
    }
 
-   inline ERR getMatrix(std::span<double> &Value) noexcept {
+   inline ERR getOriginRef(objVector * &Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getOriginRefName(std::string_view &Value) noexcept {
       auto field = &this->Class->Dictionary[26];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getMatrix(std::span<double> &Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
       return field->GetValue(this, &Value);
    }
 
@@ -6171,7 +6356,7 @@ class objTransformFX : public objFilterEffect {
    }
 
    inline ERR getYOffset(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+      auto field = &this->Class->Dictionary[24];
       return field->GetValue(this, &Value);
    }
 
@@ -6179,7 +6364,7 @@ class objTransformFX : public objFilterEffect {
    // Customised field setting
 
    inline ERR setOriginX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[25];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -6189,7 +6374,7 @@ class objTransformFX : public objFilterEffect {
    }
 
    inline ERR setEdgeMode(const FEM Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
+      auto field = &this->Class->Dictionary[27];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -6198,13 +6383,23 @@ class objTransformFX : public objFilterEffect {
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setMatrix(std::span<const double> Value) noexcept {
+   inline ERR setOriginRef(objVector * Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setOriginRefName(const std::string_view &Value) noexcept {
       auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, 0x00804308, &Value);
+   }
+
+   inline ERR setMatrix(std::span<const double> Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
       return field->WriteValue(this, field, 0x80101308, &Value);
    }
 
    inline ERR setTransform(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[27];
+      auto field = &this->Class->Dictionary[29];
       return field->WriteValue(this, field, 0x00804208, &Value);
    }
 
@@ -6214,7 +6409,7 @@ class objTransformFX : public objFilterEffect {
    }
 
    inline ERR setYOffset(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -7124,11 +7319,24 @@ class objRadialBlurFX : public objFilterEffect {
       return field->GetValue(this, &Value);
    }
 
+   inline ERR getOriginRef(objVector * &Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getOriginRefName(std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
 
    // Customised field setting
 
    inline ERR setCX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[25];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -7148,13 +7356,23 @@ class objRadialBlurFX : public objFilterEffect {
    }
 
    inline ERR setMode(const RBM Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setEdgeMode(const FEM Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
+      auto field = &this->Class->Dictionary[27];
       return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setOriginRef(objVector * Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setOriginRefName(const std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, 0x00804308, &Value);
    }
 
 };
@@ -8131,6 +8349,11 @@ class objTurbulenceFX : public objFilterEffect {
 
    // Customised field getting
 
+   inline ERR getPhaseRate(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 200));
+      return ERR::Okay;
+   }
+
    inline ERR getStops(std::span<GradientStop> &Value) noexcept {
       auto ktv = (kt::vector<GradientStop> *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 144);
       Value = std::span<GradientStop>(ktv->data(), ktv->size());
@@ -8153,7 +8376,7 @@ class objTurbulenceFX : public objFilterEffect {
    }
 
    inline ERR getFlags(TBF &Value) noexcept {
-      Value = *((TBF *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 200));
+      Value = *((TBF *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 208));
       return ERR::Okay;
    }
 
@@ -8268,8 +8491,13 @@ class objTurbulenceFX : public objFilterEffect {
 
    // Customised field setting
 
+   inline ERR setPhaseRate(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[42];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
    inline ERR setStops(const std::span<const GradientStop> Value) noexcept {
-      auto field = &this->Class->Dictionary[44];
+      auto field = &this->Class->Dictionary[45];
       return field->WriteValue(this, field, 0x00001310, &Value);
    }
 
@@ -8304,7 +8532,7 @@ class objTurbulenceFX : public objFilterEffect {
    }
 
    inline ERR setFX(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[42];
+      auto field = &this->Class->Dictionary[43];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -8344,7 +8572,7 @@ class objTurbulenceFX : public objFilterEffect {
    }
 
    inline ERR setOffset(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[43];
+      auto field = &this->Class->Dictionary[44];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 

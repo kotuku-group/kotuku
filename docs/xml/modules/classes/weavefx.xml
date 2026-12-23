@@ -325,7 +325,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <type>STRING</type>
       <description>
 <p>Maps distance from the yarn edge (0) to its centre (1) to a height fraction.  <code>Cylinder</code> gives round yarns, <code>Parabola</code> and <code>Cosine</code> give smooth arches, <code>Linear</code> gives pointed crests, and <code>Flat</code> gives tape-like yarns.</p>
-<p>Assign a preset, expression or <code>#name</code> reference to a filter-owned <class name="FilterCurve">FilterCurve</class>.  Reading returns the canonical expression.  An empty string selects the default cylinder.  Requires scene compliance <code>NONE</code>.</p>
+<p>Assign a preset, expression or <code>#name</code> reference to a filter-owned <class name="FilterCurve">FilterCurve</class>.  Reading returns the canonical expression.  An empty string selects the default cylinder.</p>
       </description>
     </field>
 

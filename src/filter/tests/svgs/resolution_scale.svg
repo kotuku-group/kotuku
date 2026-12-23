@@ -10,7 +10,7 @@
        on a grid with half the width and height (a quarter of the pixels), and 2 supersamples it.  Inputs are
        converted between grids automatically, and a scaled final primitive is resolved to the page's grid with the
        kernel named by scaleFilter.  Use the xvg: prefix for these attributes on standard SVG primitives and bare
-       names on Kōtuku primitives.  Strict SVG compliance disables both attributes.
+       names on Kōtuku primitives.
 
        Every panel's filter region is the panel itself (userSpaceOnUse, 0 0 340 150), so the regions line up with
        the translated groups below.  Measured release frame times at 1024 x 768 are recorded in

@@ -105,6 +105,72 @@ function heightFilter(Scene:obj, Settings:table):<obj, array<obj>>
    return filter, array<obj> { map, noise, maths, ramp }
 end
 
+@Test function TimeKeysFollowTheSceneClock()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   scene.compliance = VSC_SVG1
+   local clock = filter.new('MathFX', { operator=MTH_TIME })
+   local ramp = filter.new('MathFX', { input=clock, operator=MTH_MULTIPLY, valueB={2} })
+   local expect = watch(array<obj> { clock, ramp })
+
+   assert(evaluate(filter, 1)[0] is 0, 'An unset clock yields zero seconds')
+   expect(array<int> {1, 1}, 'Initial draw')
+   scene.time = 0
+   assert(evaluate(filter, 1)[0] is 0, 'Explicit zero matches an unset clock')
+   expect(array<int> {0, 0}, 'Equivalent clock')
+   scene.time = 1.25
+   assert(evaluate(filter, 1)[0] is 2.5, 'The clock reaches the fused consumer')
+   expect(array<int> {1, 1}, 'Advanced clock')
+   assert(evaluate(filter, 1)[0] is 2.5, 'The paused frame is unchanged')
+   expect(array<int> {0, 0}, 'Paused clock')
+   scene.time = 0.25
+   assert(evaluate(filter, 1)[0] is 0.5, 'A backwards seek recomputes the result')
+   expect(array<int> {1, 1}, 'Backwards seek')
+end
+
+@Test function NoiseCacheUsesEffectivePhase()
+   for name in values(array<str> { 'TurbulenceFX', 'GaborFX' }) do
+      local scene <close> = makeScene()
+      local filter = makeFilter(scene)
+      local noise = filter.new(name, { outputMode=FOM_HEIGHT, phase=0.125, phaseRate=-0.25 })
+      if name is 'TurbulenceFX' then
+         noise.{ fx=0.12, fy=0.19, phasePeriod=2 }
+      else
+         noise.wavelength = 6
+      end
+      local expect = watch(array<obj> { noise })
+      local first = evaluate(filter, 1)
+      expect(array<int> {1}, name .. ' initial draw')
+      scene.time = 1
+      local moved = evaluate(filter, 1)
+      assert(moved != first, name .. ' must advance with the clock')
+      expect(array<int> {1}, name .. ' moving')
+      assertSamples(evaluate(filter, 1), moved)
+      expect(array<int> {0}, name .. ' paused')
+      scene.time = 9
+      assertSamples(evaluate(filter, 1), moved)
+      expect(array<int> {0}, name .. ' whole periods')
+      assert(noise.phase is 0.125, 'Drawing must preserve the base phase')
+
+      noise.phaseRate = 0
+      noise.phase = -0.125
+      assertSamples(evaluate(filter, 1), moved)
+      expect(array<int> {1}, name .. ' manual phase')
+      scene.time = 2
+      assertSamples(evaluate(filter, 1), moved)
+      expect(array<int> {0}, name .. ' static phase')
+
+      scene.compliance = VSC_SVG2
+      noise.phaseRate = 1
+      scene.time = 2.25
+      assertSamples(evaluate(filter, 1), first)
+      if name is 'TurbulenceFX' then noise.compliance = FXC_NONE end
+      scene.time = 2
+      assertSamples(evaluate(filter, 1), moved)
+      assert(noise.phaseRate is 1 and noise.phase is -0.125, name .. ' must retain the authored phase and rate')
+   end
+end
+
 @Test function PaddingInvalidatesCachedOutput()
    local scene <close> = makeScene()
    local filter = makeFilter(scene, 12, 12)
@@ -992,6 +1058,80 @@ end
       assert(samePixels(updated, cached), f'{edit.field} must cache the updated pixels')
       previous = updated
    end
+end
+
+@Test function OriginRefTracksDescendantsAndSiblings()
+   for _, sibling in array<int> { 0, 1 } do
+      local scene <close> = makeScene()
+      local root = makeViewport(scene)
+      local filter = makeFilter(scene)
+      check scene.mtAddDef('pivot', filter)
+      local client = root.new('VectorGroup', { filter='url(#pivot)' })
+      client.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white' })
+      local parent = sibling is 1 ? root : client
+      local anchor = parent.new('VectorRectangle', { x=6, y=6, width=4, height=4, fill='none' })
+      check scene.mtAddDef('anchor', anchor)
+
+      -- Keep both the input and the client bounds fixed.  Only the tracked point moves.
+      local stripe = filter.new('FloodFX', { x=4, y=4, width=2, height=8, colour='red', resolutionScale=2 })
+      local flip = filter.new('TransformFX', { input=stripe, matrix={-1, 0, 0, 1, 0, 0}, originRef=anchor,
+         originX='50%', x=0, y=0, width=SIZE, height=SIZE, resolutionScale=2 })
+      local tail = filter.new('TransformFX', { input=flip })
+      local expect = watch(array<obj> { stripe, flip, tail })
+      assert(filter.effectXML.find('originRef="#anchor"'), 'Use the registered ID for a direct reference')
+      local first <close> = draw(scene)
+      expect(array<int> {1, 1, 1}, 'Initial reflection')
+      assert(pixel(first, 10, 6) is 0xff0000ff, 'Reflect the stripe around the centre of the anchor at x=8')
+      local warm <close> = draw(scene)
+      expect(array<int> {0, sibling, 0}, 'Unchanged reflection')
+      assert(samePixels(first, warm), 'The reflection must be stable')
+
+      anchor.x = 10
+      local moved <close> = draw(scene)
+      expect(array<int> {0, 1, 1}, 'Moving only the anchor')
+      assert(pixel(moved, 10, 6) is 0 and pixel(moved, 18, 6) is 0xff0000ff, 'The pivot must move to x=12')
+      local offscreen <close> = render(filter)
+      assert(pixel(offscreen, 26, 6) is 0xff0000ff, 'RenderTo has no client and must use the filter region')
+      anchor.free()
+      local fallback <close> = draw(scene)
+      assert(flip.originRef is nil and pixel(fallback, 26, 6) is 0xff0000ff,
+         'A freed vector restores the filter-region percentage')
+   end
+end
+
+@Test function RadialOriginRefUsesLocalBoundsAndFallsBack()
+   local scene <close> = makeScene()
+   local root = makeViewport(scene)
+   local filter = makeFilter(scene)
+   check scene.mtAddDef('blur', filter)
+   local buffer = root.new('VectorViewport', { width=SIZE, height=SIZE, buffered=true })
+   local group = buffer.new('VectorGroup', { filter='url(#blur)' })
+   group.new('VectorRectangle', { x=12, y=6, width=4, height=9, fill='red' })
+   local blur = filter.new('RadialBlurFX', { sourceType=VSF_GRAPHIC, zoom=0.9, originRefName='centre' })
+   local missing <close> = draw(scene)
+   local anchor = root.new('VectorRectangle', { x=2, y=4, width=8, height=4, fill='none' })
+   check scene.mtAddDef('centre', anchor)
+   local tracked <close> = draw(scene)
+   assert(not samePixels(missing, tracked), 'A definition added after the first draw must resolve')
+   anchor.x = 10
+   local moved <close> = draw(scene)
+   assert(not samePixels(moved, tracked), 'A moving sibling must refresh a buffered client')
+   anchor.free()
+   local released <close> = draw(scene)
+   assert(samePixels(missing, released), 'A dead named target restores the original centre')
+   local replacement = root.new('VectorRectangle', { x=2, y=4, width=8, height=4, fill='none' })
+   check scene.mtAddDef('centre', replacement)
+   local rebound <close> = draw(scene)
+   assert(samePixels(tracked, rebound), 'A replacement definition must be picked up')
+   blur.originRefName = ''
+   blur.{ cx=6, cy=6 }
+   local explicit <close> = draw(scene)
+   assert(samePixels(explicit, tracked), 'Default percentages must select the centre of the target shape')
+
+   local other <close> = makeScene()
+   blur.originRef = makeViewport(other)
+   local foreign <close> = draw(scene)
+   assert(samePixels(explicit, foreign), 'A target from another scene must use the ordinary centre')
 end
 
 @Test function MovingTheBackdropInvalidatesItsConsumers()

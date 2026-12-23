@@ -576,6 +576,9 @@ inline kernel select(MTH Op)
       case MTH::DOT:           return Ops::template eval<MTH::DOT>;
       case MTH::NORMALISE:     return Ops::template eval<MTH::NORMALISE>;
       case MTH::POSITION:      return Ops::template eval<MTH::POSITION>;
+      case MTH::TIME:          return [](const inputs &In, double *Out, double *, int N) {
+         std::fill_n(Out, N, In.A.Value);
+      };
       default:                 return nullptr;
    }
 }

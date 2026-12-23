@@ -221,6 +221,9 @@ struct cluster {
                out[j] = emit(op, { a[j], b[j], c[j] });
             }
          }
+         else if (op IS MTH::TIME) {
+            for (int j = 0; j < eval.Lanes; j++) out[j] = emit(op, { operand { -1, eval.Time[j] } });
+         }
          else if (op IS MTH::POSITION) {
             auto position = [&](const std::array<double, 3> &P) {
                return emit(op, { operand{}, { -1, P[0] }, { -1, P[1] }, { -1, P[2] } });

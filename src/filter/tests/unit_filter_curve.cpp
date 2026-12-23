@@ -467,7 +467,7 @@ bool test_map_binding(kt::Log &Log)
 }
 
 //********************************************************************************************************************
-// The planner rejects forward references, self references and non-NONE compliance.
+// The planner rejects forward and self references at every compliance level.
 
 bool test_graph_rules(kt::Log &Log)
 {
@@ -506,15 +506,12 @@ bool test_graph_rules(kt::Log &Log)
    CHECK(scene.draw() IS ERR::Okay, "The repaired filter must draw");
    CHECK(capture.Draws IS 2, "The repaired filter must reach the consumer");
 
-   // Curves are an extension, so a compliant scene rejects them.
-
    scene.Scene->Compliance = VSC::SVG2;
    scene.Filter->GraphRevision++;
-   scene.draw();
-   CHECK(capture.Draws IS 2, "A curve must not draw in an SVG2 scene");
+   CHECK((scene.draw() IS ERR::Okay) and (capture.Draws IS 3), "A curve must draw in an SVG2 scene");
    CHECK(attach_filter_curve(consumer, PROFILE_SLOT, nullptr) IS ERR::Okay, "Detaching the curve failed");
    CHECK(scene.draw() IS ERR::Okay, "The filter without a curve must draw in an SVG2 scene");
-   CHECK(capture.Draws IS 3, "The detached consumer must draw in an SVG2 scene");
+   CHECK(capture.Draws IS 4, "The detached consumer must draw in an SVG2 scene");
    CHECK(std::ranges::find(curve->Consumers, consumer->UID) IS curve->Consumers.end(),
       "Detaching must remove the consumer from the curve");
    return true;

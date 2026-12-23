@@ -23,6 +23,37 @@ static const struct FieldDef clFeedbackFXFBC[] = {
    { nullptr, 0 }
 };
 
+static const struct FieldDef clFeedbackFXFBT[] = {
+   { "Frame", 0x00000000 },
+   { "DeltaTime", 0x00000001 },
+   { nullptr, 0 }
+};
+
+static const struct FieldDef clFeedbackFXVSM[] = {
+   { "Auto", 0x00000000 },
+   { "Neighbour", 0x00000001 },
+   { "Bilinear", 0x00000002 },
+   { "Bicubic", 0x00000003 },
+   { "Spline16", 0x00000004 },
+   { "Kaiser", 0x00000005 },
+   { "Quadric", 0x00000006 },
+   { "Gaussian", 0x00000007 },
+   { "Bessel", 0x00000008 },
+   { "Mitchell", 0x00000009 },
+   { "Sinc", 0x0000000a },
+   { "Lanczos", 0x0000000b },
+   { "Blackman", 0x0000000c },
+   { nullptr, 0 }
+};
+
+static const struct FieldDef clFeedbackFXFEM[] = {
+   { "Transparent", 0x00000000 },
+   { "Clamp", 0x00000001 },
+   { "Repeat", 0x00000002 },
+   { "Mirror", 0x00000003 },
+   { nullptr, 0 }
+};
+
 static ERR FEEDBACKFX_New(extFeedbackFX *Self) {
    new (Self) extFeedbackFX(Self->Class, Self->UID);
    return ERR::Okay;

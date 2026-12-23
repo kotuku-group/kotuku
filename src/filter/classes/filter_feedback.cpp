@@ -11,6 +11,11 @@ The frame retained is the result of the #FeedbackSource effect, or the final res
 #FeedbackSource is not set.  The source can follow the FeedbackFX in the pipeline, because it is read only once the
 draw has completed.  A draw that fails or is repeated by the renderer leaves the retained frame unchanged.
 
+The default #TimeMode applies #Decay and motion once per draw.  Set it to `DELTA_TIME` to use elapsed seconds
+from @VectorScene.Time or the system clock.  The effect scales the retained frame by #ScaleX and #ScaleY about
+(#OriginX, #OriginY), rotates it clockwise by #Rotate, then translates it by #XOffset and #YOffset in primitive
+units.  Use #OriginRef to follow a moving vector.  The seed is drawn without decay or motion.
+
 Until a frame has been retained, the effect outputs its @FilterEffect.Input, which seeds the first frame.
 If @FilterEffect.SourceType is `NONE`, the first frame is transparent for images and zero for numerical surfaces.
 A frame is also seeded from the @FilterEffect.Input after #Reset() or a change of format.  #CoordinateSpace
@@ -22,8 +27,7 @@ that limit causes the draw to fail with `ERR::AllocMemory`, leaving the previous
 Each animated vector should use its own @VectorFilter, because a FeedbackFX holds a single frame regardless of how
 many vectors use the filter.
 
-FeedbackFX is a Kōtuku extension that requires a @VectorScene.Compliance of `NONE`.  SVG documents can use the effect
-with the `xvg:feFeedback` element.  Refer to the XVG Reference Manual for its attributes.
+SVG documents can use the `xvg:feFeedback` element.  Refer to the XVG Reference Manual for its attributes.
 
 -END-
 
@@ -35,9 +39,6 @@ Future work:
 
 - Direct buffer seeding / snapshot readback API: Methods on `FeedbackFX` to upload an initial `objBitmap` /
   `array<float>` state directly or snapshot the retained buffer without triggering a full filter draw.
-
-- Per-frame `DeltaTime` / `FrameIndex` exposure:** optional built-in uniforms or parameter bindings for time-varying
-  forces and framerate-independent decay ($d^{\Delta t}$).
 
 *********************************************************************************************************************/
 
@@ -51,13 +52,27 @@ class extFeedbackFX : public extFilterEffect {
    using create = kt::Create<extFeedbackFX>;
 
    double Decay = 1.0;
+   double ReferenceRate = 60.0;
+   double MaxDeltaTime = 0.1;
+   double DeltaTime = std::numeric_limits<double>::quiet_NaN();
+   double Rotate = 0.0;
+   double ScaleX = 1.0;
+   double ScaleY = 1.0;
+   Unit XOffset = Unit(0, 0);
+   Unit YOffset = Unit(0, 0);
+   Unit OriginX = Unit(0, 0);
+   Unit OriginY = Unit(0, 0);
    FOM OutputMode = FOM::NATIVE;
    FBR ResizeMode = FBR::RESET;
    FBC CoordinateSpace = FBC::LOCAL;
    int Paused = 0;
+   FBT TimeMode = FBT::FRAME;
+   VSM ResampleMethod = VSM::BILINEAR;
+   FEM EdgeMode = FEM::TRANSPARENT;
 
    // The field table follows the storage order above.  Private state starts here.
 
+   filter_origin_ref OriginRef { OriginX, OriginY };
    objFilterEffect *FeedbackSource = nullptr;
    filter_feedback_state State;  // The frame retained by the last successful draw
    uint64_t StateRevision = 0; // Retained pixels and metadata used by the step cache while paused
@@ -69,6 +84,11 @@ class extFeedbackFX : public extFilterEffect {
    // Unlinking here releases the retained frame while the filter is still charged for it.
 
    ~extFeedbackFX() { unlink_filter_effect(this); }
+
+   double interval(const filter_render_context &Render) const {
+      if (TimeMode IS FBT::FRAME) return 1.0;
+      return Paused ? 0.0 : filter_feedback::elapsed(State, Render.FeedbackTime, DeltaTime, MaxDeltaTime);
+   }
 
    // The format of the effect's result.  NATIVE inherits the format of the Input, which the planner resolves.
 
@@ -102,7 +122,9 @@ static feedback_transfer feedback_frame_transfer(const extFeedbackFX &Effect, in
 {
    const auto &state = Effect.State;
    if ((not state.Data) or (state.Format != Format)) return feedback_transfer::SEED;
-   if (feedback_geometry_matches(state, Width, Height, Format, Scale, Linear)) return feedback_transfer::COPY;
+   if (feedback_geometry_matches(state, Effect.CoordinateSpace, Width, Height, Format, Scale, Linear)) {
+      return feedback_transfer::COPY;
+   }
    if (Effect.ResizeMode IS FBR::RESAMPLE) return feedback_transfer::RESAMPLE;
    if ((Effect.ResizeMode IS FBR::PRESERVE) and (state.Scale IS Scale) and
        feedback_linear_matches(state.Linear, Linear)) return feedback_transfer::COPY;
@@ -131,6 +153,7 @@ static feedback_draw_layout feedback_layout(const extFeedbackFX &Effect, const f
    const auto &clip = Render.VectorClip;
    feedback_draw_layout layout{ feedback_frame_transfer(Effect, clip.width(), clip.height(), Step.Format,
       Render.Scale, feedback_linear(Render)) };
+   if (layout.Transfer IS feedback_transfer::RESAMPLE) layout.Retained = Render.scratch_clip();
    if (layout.Transfer != feedback_transfer::COPY) return layout;
 
    layout.OffsetX = int64_t(state.OriginX) - clip.left;
@@ -142,7 +165,7 @@ static feedback_draw_layout feedback_layout(const extFeedbackFX &Effect, const f
 
    const auto right = layout.OffsetX + state.Width, bottom = layout.OffsetY + state.Height;
    if ((right <= 0) or (bottom <= 0) or (layout.OffsetX >= clip.width()) or (layout.OffsetY >= clip.height())) {
-      return { feedback_transfer::SEED };
+      return layout;
    }
    layout.Retained = {
       int(std::max<int64_t>(0, layout.OffsetX)), int(std::max<int64_t>(0, layout.OffsetY)),
@@ -253,6 +276,37 @@ static ERR seed_feedback_frame(extFeedbackFX *Self, const filter_step &Step,
 }
 
 //********************************************************************************************************************
+// Use TransformFX's primitive units, pivot and pixel centres.  Convert percentage distances to primitive units
+// before composing translation, so that the bounding-box scale is applied exactly once.
+
+static ERR transform_feedback_frame(const extFeedbackFX &Effect, const filter_render_context &Render,
+   const filter_step &Step, const feedback_draw_layout &Layout, const filter_feedback::target_view &Target,
+   const filter_feedback::options &Options, double Interval)
+{
+   const auto [ux, uy] = Render.primitive_scales(true);
+   auto distance = [Interval](const Unit &Value, double Size, double Scale) {
+      if (Value.scaled() and (Scale != 0)) return Value.Value * Size / Scale * Interval;
+      return Value.Value * Interval;
+   };
+   const double dx = distance(Effect.XOffset, Render.FilterRegion.width(), ux);
+   const double dy = distance(Effect.YOffset, Render.FilterRegion.height(), uy);
+   const double sx = (Interval IS 1.0) ? Effect.ScaleX : std::pow(Effect.ScaleX, Interval);
+   const double sy = (Interval IS 1.0) ? Effect.ScaleY : std::pow(Effect.ScaleY, Interval);
+   const double angle = std::fmod(Effect.Rotate * Interval, 360.0) * DEG2RAD;
+   const double c = std::cos(angle), s = std::sin(angle);
+   const std::array matrix{ c * sx, s * sx, -s * sy, c * sy, dx, dy };
+   transform_geometry geometry;
+   if (not geometry.init(Render, Render.ToScene, matrix, Step.pivot(Render), Effect.ResampleMethod)) {
+      clear_feedback_rect(Target, filter_pixel_bytes(Effect.State.Format), Layout.Retained);
+      return ERR::Okay;
+   }
+
+   return filter_feedback::transform(Effect.State, Target, Options, geometry, Effect.EdgeMode, Render.VectorClip,
+      Layout.Retained, Layout.OffsetX, Layout.OffsetY, Layout.Transfer IS feedback_transfer::RESAMPLE) ?
+      ERR::Okay : ERR::InvalidState;
+}
+
+//********************************************************************************************************************
 // Outputs the retained frame, or the seed if there is none that suits the draw.  Retained pixels are aligned to the
 // filter region in LOCAL coordinates and to the scene in SCENE coordinates, and pixels that the retained frame does
 // not cover are seeded.
@@ -285,18 +339,33 @@ static ERR FEEDBACKFX_Draw(extFeedbackFX *Self, struct acDraw *Args)
 
    const auto &state = Self->State;
    const auto layout = feedback_layout(*Self, *step, render);
-   if (layout.Transfer IS feedback_transfer::RESAMPLE) {
-      Self->OutputNormalMap = state.NormalMap;
-      return filter_feedback::resample(state, target, options) ? ERR::Okay : ERR::InvalidState;
+   const double interval = Self->interval(render);
+   if ((layout.Transfer IS feedback_transfer::SEED) or (interval < 0.0)) {
+      return seed_feedback_frame(Self, *step, target, render.VectorClip.left, render.VectorClip.top, { 0 });
    }
 
+   // Seed exposed strips before applying motion and decay to the retained area.
    if (layout.needs_seed(target.Width, target.Height)) {
       const auto error = seed_feedback_frame(Self, *step, target, render.VectorClip.left, render.VectorClip.top,
          layout.Retained);
-      if ((error != ERR::Okay) or (layout.Transfer IS feedback_transfer::SEED)) return error;
+      if ((error != ERR::Okay) or (not layout.Retained.valid())) return error;
    }
 
    Self->OutputNormalMap = state.NormalMap;
+   if (Self->TimeMode IS FBT::DELTA_TIME) {
+      options.Decay = filter_feedback::retention(Self->Decay, interval, Self->ReferenceRate);
+      options.Dither = true;
+      options.Frame = uint32_t(Self->FrameCount.load(std::memory_order_relaxed));
+   }
+   if ((interval > 0.0) and ((Self->XOffset.Value != 0.0) or (Self->YOffset.Value != 0.0) or
+       (Self->ScaleX != 1.0) or (Self->ScaleY != 1.0) or (std::fmod(Self->Rotate * interval, 360.0) != 0.0))) {
+      return transform_feedback_frame(*Self, render, *step, layout, target, options, interval);
+   }
+
+   if (layout.Transfer IS feedback_transfer::RESAMPLE) {
+      return filter_feedback::resample(state, target, options) ? ERR::Okay : ERR::InvalidState;
+   }
+
    return filter_feedback::copy_overlap(state, target, layout.OffsetX, layout.OffsetY, options) ?
       ERR::Okay : ERR::InvalidState;
 }
@@ -374,7 +443,8 @@ Range: [0,1]
 Decay is applied to the retained frame each time that it is output, in the range `[0, 1]`.  The default of `1.0`
 outputs the frame unaltered.  Images fade towards transparency without darkening their colour, and normal maps fade
 towards a flat surface.  Numerical surfaces are multiplied by the Decay, so a value repeatedly fed back decays
-geometrically.
+geometrically.  In `DELTA_TIME` mode, the factor is `pow(Decay, seconds * ReferenceRate)`.  For example, set
+#ReferenceRate to `1` and Decay to `0.5` to halve coverage each second.
 
 *********************************************************************************************************************/
 
@@ -382,6 +452,38 @@ static ERR FEEDBACKFX_SET_Decay(extFeedbackFX *Self, double Value)
 {
    if (auto error = filter_check_range(Value, 0.0, 1.0); error != ERR::Okay) return error;
    return update_effect(Self, Self->Decay, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+DeltaTime: Overrides elapsed time in seconds for deterministic draws.
+Range: [0,)
+
+A finite value in `DELTA_TIME` mode supplies the interval for each draw, subject to #MaxDeltaTime.  Zero leaves
+the retained pixels unchanged.  Assign `NaN`, the default, to resume clock sampling.
+
+*********************************************************************************************************************/
+
+static ERR FEEDBACKFX_SET_DeltaTime(extFeedbackFX *Self, double Value)
+{
+   if (std::isinf(Value)) return ERR::InvalidValue;
+   if (Value < 0.0) return ERR::OutOfRange;
+   return update_effect(Self, Self->DeltaTime, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+EdgeMode: Resolves transform samples beyond the retained frame.  Defaults to `TRANSPARENT`.
+Lookup: FEM
+
+*********************************************************************************************************************/
+
+static ERR FEEDBACKFX_SET_EdgeMode(extFeedbackFX *Self, FEM Value)
+{
+   if ((Value < FEM::TRANSPARENT) or (Value > FEM::MIRROR)) return ERR::OutOfRange;
+   return update_effect(Self, Self->EdgeMode, Value);
 }
 
 /*********************************************************************************************************************
@@ -424,8 +526,8 @@ static ERR FEEDBACKFX_SET_FeedbackSource(extFeedbackFX *Self, objFilterEffect *V
 FrameCount: The number of frames retained since the effect was created or reset.
 
 FrameCount is zero until a draw has retained a frame.  It increases by one with each successful draw.  A change
-of format or a geometry change that resets the frame restarts the count at one.  The count stays fixed while
-the effect is #Paused.
+of format, a geometry reset or a backwards clock step in `DELTA_TIME` mode restarts the count at one.
+The count stays fixed while the effect is #Paused.
 
 *********************************************************************************************************************/
 
@@ -446,6 +548,69 @@ static ERR FEEDBACKFX_GET_HasState(extFeedbackFX *Self, int *Value)
 {
    *Value = Self->FrameCount.load(std::memory_order_relaxed) > 0;
    return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+MaxDeltaTime: Limits the time advanced per draw in seconds.
+Range: (0,)
+
+The default of `0.1` caps progress after a stall.  The next interval starts at the actual time of the draw.
+
+*********************************************************************************************************************/
+
+static ERR FEEDBACKFX_SET_MaxDeltaTime(extFeedbackFX *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   if (Value <= 0.0) return ERR::OutOfRange;
+   return update_effect(Self, Self->MaxDeltaTime, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+OriginRef: Tracks a point on a @Vector in the client's scene.
+
+With a live reference, #OriginX and #OriginY are local coordinates on the target.  Percentages select positions
+within its local bounds.  A percentage resolves to zero on an empty group.  The default of
+(0,0) selects the local origin.
+
+The reference is weak.  If the target is missing, freed or outside the scene, the ordinary field values apply
+in the filter's coordinate system.  Assigning a vector or NULL clears #OriginRefName.
+
+-FIELD-
+OriginRefName: The scene definition name of the vector to track.
+
+Set this field to an element ID without the leading hash.  The name is resolved at draw time, so the element
+may appear later in the document.  An empty string clears #OriginRef.
+
+-FIELD-
+OriginX: The horizontal pivot for rotation and scaling.
+
+The default is zero in primitive units.  Percentages refer to the left edge and width of the filter region.
+
+*********************************************************************************************************************/
+
+static ERR FEEDBACKFX_SET_OriginX(extFeedbackFX *Self, Unit &Value)
+{
+   if (not std::isfinite(Value.Value)) return ERR::InvalidValue;
+   return update_effect(Self, Self->OriginX, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+OriginY: The vertical pivot for rotation and scaling.
+
+The default is zero in primitive units.  Percentages refer to the top edge and height of the filter region.
+
+*********************************************************************************************************************/
+
+static ERR FEEDBACKFX_SET_OriginY(extFeedbackFX *Self, Unit &Value)
+{
+   if (not std::isfinite(Value.Value)) return ERR::InvalidValue;
+   return update_effect(Self, Self->OriginY, Value);
 }
 
 /*********************************************************************************************************************
@@ -477,7 +642,8 @@ static ERR FEEDBACKFX_SET_OutputMode(extFeedbackFX *Self, FOM Value)
 Paused: Outputs the retained frame without retaining a new one.
 
 While Paused is true, the effect outputs the retained frame on every draw, subject to #Decay, and #FrameCount does
-not change.  If no frame has been retained, the @FilterEffect.Input is output.
+not change.  In `DELTA_TIME` mode the elapsed interval is zero while paused.  If no frame has been retained,
+the @FilterEffect.Input is output.
 
 *********************************************************************************************************************/
 
@@ -489,10 +655,44 @@ static ERR FEEDBACKFX_SET_Paused(extFeedbackFX *Self, int Value)
 /*********************************************************************************************************************
 
 -FIELD-
+ReferenceRate: Number of reference frames per second for #Decay.
+Range: (0,)
+
+The default of `60` reproduces the per-draw decay of a 60 Hz animation in `DELTA_TIME` mode.
+
+*********************************************************************************************************************/
+
+static ERR FEEDBACKFX_SET_ReferenceRate(extFeedbackFX *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   if (Value <= 0.0) return ERR::OutOfRange;
+   return update_effect(Self, Self->ReferenceRate, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ResampleMethod: Selects `BILINEAR` (default), `NEIGHBOUR` or `AUTO` interpolation for motion.
+Lookup: VSM
+
+*********************************************************************************************************************/
+
+static ERR FEEDBACKFX_SET_ResampleMethod(extFeedbackFX *Self, VSM Value)
+{
+   if ((Value != VSM::AUTO) and (Value != VSM::NEIGHBOUR) and (Value != VSM::BILINEAR)) return ERR::NoSupport;
+   return update_effect(Self, Self->ResampleMethod, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 ResizeMode: Selects how the retained frame adapts to a change of geometry.
 Lookup: FBR
 
-ResizeMode applies when the dimensions of the draw, or the scale or rotation of the client, change between draws.
+ResizeMode applies when the grid scale or the client's linear transform changes, or when the filter region changes
+size in `LOCAL` coordinates.  In `SCENE` coordinates, changes to the processing area alone keep overlapping pixels
+in place and seed newly exposed pixels from the @FilterEffect.Input, regardless of ResizeMode.
+
 `RESET`, the default, seeds a new frame from the @FilterEffect.Input.  `PRESERVE` copies overlapping pixels in
 the chosen #CoordinateSpace and seeds newly exposed pixels.  If the grid scale or linear transform changes,
 `PRESERVE` seeds a new frame.  `RESAMPLE` bilinearly maps the retained frame across the new dimensions.
@@ -505,6 +705,106 @@ static ERR FEEDBACKFX_SET_ResizeMode(extFeedbackFX *Self, FBR Value)
 {
    if ((Value != FBR::RESET) and (Value != FBR::PRESERVE) and (Value != FBR::RESAMPLE)) return ERR::OutOfRange;
    return update_feedback_plan(Self, Self->ResizeMode, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Rotate: Clockwise rotation about the pivot, in degrees.
+
+The default is zero.  In `DELTA_TIME` mode this is an angular velocity in degrees per second.
+
+*********************************************************************************************************************/
+
+static ERR FEEDBACKFX_SET_Rotate(extFeedbackFX *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   return update_effect(Self, Self->Rotate, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ScaleX: Horizontal scale about the pivot.
+
+The default is `1`.  In `DELTA_TIME` mode the value must be positive and specifies the scale over one second.
+The factor for a draw is `pow(ScaleX, seconds)`.
+
+*********************************************************************************************************************/
+
+static ERR FEEDBACKFX_SET_ScaleX(extFeedbackFX *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   if ((Self->TimeMode IS FBT::DELTA_TIME) and (Value <= 0.0)) return ERR::OutOfRange;
+   return update_effect(Self, Self->ScaleX, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ScaleY: Vertical scale about the pivot.
+
+The default is `1`.  In `DELTA_TIME` mode the value must be positive and specifies the scale over one second.
+The factor for a draw is `pow(ScaleY, seconds)`.
+
+*********************************************************************************************************************/
+
+static ERR FEEDBACKFX_SET_ScaleY(extFeedbackFX *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   if ((Self->TimeMode IS FBT::DELTA_TIME) and (Value <= 0.0)) return ERR::OutOfRange;
+   return update_effect(Self, Self->ScaleY, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+TimeMode: Selects per-draw or elapsed-time updates.
+Lookup: FBT
+
+`FRAME` is the default.  In `DELTA_TIME` mode the interval runs from the last successful capture to the current
+@VectorScene.Time.  An unset scene clock uses system time.  A backwards step reseeds the frame and a zero step
+applies neither decay nor motion.  Both scales must be positive to select this mode.
+
+*********************************************************************************************************************/
+
+static ERR FEEDBACKFX_SET_TimeMode(extFeedbackFX *Self, FBT Value)
+{
+   if ((Value != FBT::FRAME) and (Value != FBT::DELTA_TIME)) return ERR::OutOfRange;
+   if ((Value IS FBT::DELTA_TIME) and ((Self->ScaleX <= 0.0) or (Self->ScaleY <= 0.0))) return ERR::OutOfRange;
+   return update_feedback_plan(Self, Self->TimeMode, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+XOffset: Horizontal translation after scaling and rotation.
+
+The default is zero.  Values are in primitive units or percentages of the filter region's width.
+In `DELTA_TIME` mode the distance is per second.
+
+*********************************************************************************************************************/
+
+static ERR FEEDBACKFX_SET_XOffset(extFeedbackFX *Self, Unit &Value)
+{
+   if (not std::isfinite(Value.Value)) return ERR::InvalidValue;
+   return update_effect(Self, Self->XOffset, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+YOffset: Vertical translation after scaling and rotation.
+
+The default is zero.  Values are in primitive units or percentages of the filter region's height.
+In `DELTA_TIME` mode the distance is per second.
+
+*********************************************************************************************************************/
+
+static ERR FEEDBACKFX_SET_YOffset(extFeedbackFX *Self, Unit &Value)
+{
+   if (not std::isfinite(Value.Value)) return ERR::InvalidValue;
+   return update_effect(Self, Self->YOffset, Value);
 }
 
 /*********************************************************************************************************************
@@ -523,6 +823,7 @@ ERR feedback_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
    const auto &effect = (const extFeedbackFX &)Base;
    Element.Name = "xvg:feFeedback";
+   if (auto error = effect.OriginRef.write_xml(Base, Element); error != ERR::Okay) return error;
 
    switch (effect.OutputMode) {
       case FOM::IMAGE:  Element.attribute("outputMode", "image"); break;
@@ -532,6 +833,23 @@ ERR feedback_xml(const extFilterEffect &Base, filter_xml_element &Element)
    }
 
    if (effect.Decay != 1.0) Element.attribute("decay", effect.Decay);
+   if (effect.TimeMode IS FBT::DELTA_TIME) Element.attribute("timeMode", "deltaTime");
+   if (effect.ReferenceRate != 60.0) Element.attribute("referenceRate", effect.ReferenceRate);
+   if (effect.MaxDeltaTime != 0.1) Element.attribute("maxDeltaTime", effect.MaxDeltaTime);
+   if (std::isfinite(effect.DeltaTime)) Element.attribute("deltaTime", effect.DeltaTime);
+   if (effect.XOffset.Value != 0.0) write_filter_xml_unit(Element, "dx", effect.XOffset);
+   if (effect.YOffset.Value != 0.0) write_filter_xml_unit(Element, "dy", effect.YOffset);
+   if (effect.Rotate != 0.0) Element.attribute("rotate", effect.Rotate);
+   if ((effect.ScaleX != 1.0) or (effect.ScaleY != 1.0)) {
+      if (effect.ScaleX IS effect.ScaleY) Element.attribute("scale", effect.ScaleX);
+      else Element.attribute("scale", Element.number(effect.ScaleX) + ' ' + Element.number(effect.ScaleY));
+   }
+   if (effect.OriginX.scaled() or effect.OriginY.scaled() or
+       (effect.OriginX.Value != 0) or (effect.OriginY.Value != 0)) {
+      Element.attribute("origin", format_filter_xml_units(Element, effect.OriginX, effect.OriginY));
+   }
+   write_filter_xml_resample_keyword(Element, effect.ResampleMethod, VSM::BILINEAR);
+   if (effect.EdgeMode != FEM::TRANSPARENT) Element.attribute("edgeMode", filter_xml_edge_name(effect.EdgeMode));
    if (effect.Paused) Element.attribute("paused", "true");
    if (effect.ResizeMode IS FBR::PRESERVE) Element.attribute("resizeMode", "preserve");
    else if (effect.ResizeMode IS FBR::RESAMPLE) Element.attribute("resizeMode", "resample");
@@ -543,16 +861,36 @@ ERR feedback_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
 #include "filter_feedback_def.c"
 
+using FEEDBACKFX_Origin = filter_origin_fields<extFeedbackFX>;
+
 static const FieldArray clFeedbackFXFields[] = {
-   { "Decay",           FDF_DOUBLE|FDF_RW, nullptr, FEEDBACKFX_SET_Decay },
+   { "Decay",           FDF_DOUBLE|FDF_RW,         nullptr, FEEDBACKFX_SET_Decay },
+   { "ReferenceRate",   FDF_DOUBLE|FDF_RW,         nullptr, FEEDBACKFX_SET_ReferenceRate },
+   { "MaxDeltaTime",    FDF_DOUBLE|FDF_RW,         nullptr, FEEDBACKFX_SET_MaxDeltaTime },
+   { "DeltaTime",       FDF_DOUBLE|FDF_RW,         nullptr, FEEDBACKFX_SET_DeltaTime },
+   { "Rotate",          FDF_DOUBLE|FDF_RW,         nullptr, FEEDBACKFX_SET_Rotate },
+   { "ScaleX",          FDF_DOUBLE|FDF_RW,         nullptr, FEEDBACKFX_SET_ScaleX },
+   { "ScaleY",          FDF_DOUBLE|FDF_RW,         nullptr, FEEDBACKFX_SET_ScaleY },
+   { "XOffset",         FDF_UNIT|FDF_RW,           nullptr, FEEDBACKFX_SET_XOffset },
+   { "YOffset",         FDF_UNIT|FDF_RW,           nullptr, FEEDBACKFX_SET_YOffset },
+   { "OriginX",         FDF_UNIT|FDF_RW,           nullptr, FEEDBACKFX_SET_OriginX },
+   { "OriginY",         FDF_UNIT|FDF_RW,           nullptr, FEEDBACKFX_SET_OriginY },
    { "OutputMode",      FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FEEDBACKFX_SET_OutputMode, &clFeedbackFXFOM },
    { "ResizeMode",      FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FEEDBACKFX_SET_ResizeMode, &clFeedbackFXFBR },
    { "CoordinateSpace", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FEEDBACKFX_SET_CoordinateSpace, &clFeedbackFXFBC },
-   { "Paused",          FDF_INT|FDF_RW, nullptr, FEEDBACKFX_SET_Paused },
+   { "Paused",          FDF_INT|FDF_RW,            nullptr, FEEDBACKFX_SET_Paused },
+   { "TimeMode",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FEEDBACKFX_SET_TimeMode, &clFeedbackFXFBT },
+   { "ResampleMethod",  FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FEEDBACKFX_SET_ResampleMethod, &clFeedbackFXVSM },
+   { "EdgeMode",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FEEDBACKFX_SET_EdgeMode, &clFeedbackFXFEM },
    // Virtual fields
-   { "FeedbackSource",  FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, FEEDBACKFX_GET_FeedbackSource, FEEDBACKFX_SET_FeedbackSource, CLASSID::FILTEREFFECT },
+   { "FeedbackSource",  FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, FEEDBACKFX_GET_FeedbackSource,
+      FEEDBACKFX_SET_FeedbackSource, CLASSID::FILTEREFFECT },
    { "FrameCount",      FDF_VIRTUAL|FDF_INT64|FDF_R, FEEDBACKFX_GET_FrameCount },
    { "HasState",        FDF_VIRTUAL|FDF_INT|FDF_R, FEEDBACKFX_GET_HasState },
+   { "OriginRef",       FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, FEEDBACKFX_Origin::get_target,
+      FEEDBACKFX_Origin::set_target, CLASSID::VECTOR },
+   { "OriginRefName",   FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, FEEDBACKFX_Origin::get_name,
+      FEEDBACKFX_Origin::set_name },
    { "XMLDef",          FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
@@ -595,6 +933,7 @@ filter_operation describe_feedbackfx(const extFilterEffect *Effect)
       .PrimaryNativeOnly = true,
       .NumericClipValue = 0.0f,
       .Cacheable = bool(self->Paused),
+      .Origin = &self->OriginRef,
       .PropagatesNormalMap = native,
       .WritesFullTarget = true
    };
@@ -729,8 +1068,8 @@ void commit_feedbackfx_captures(extVectorFilter *Filter, std::span<filter_feedba
       const auto step = frame.Capture.SourceStep;
       auto &source = frame.Converted.Data ? frame.Converted : step->Result;
       const auto surface = step->Surface;
-      const bool continued = feedback_frame_transfer(*effect, source.Width, source.Height, source.Format,
-         source.Scale, frame.Linear) != feedback_transfer::SEED;
+      const bool continued = (effect->interval(render) >= 0.0) and (feedback_frame_transfer(*effect,
+         source.Width, source.Height, source.Format, source.Scale, frame.Linear) != feedback_transfer::SEED);
       const bool swap_storage = (not frame.Data) and (not step->CacheEntry) and (step->Consumers IS 1) and
          ((step != render.Plan.Final) or (not render.ClientVector)) and surface and (surface->Bytes IS frame.Bytes) and
          (source.Stride IS frame.Stride) and (source.Data IS surface->Data.get());
@@ -771,6 +1110,8 @@ void commit_feedbackfx_captures(extVectorFilter *Filter, std::span<filter_feedba
       state.NormalMap     = source.NormalMap;
       state.Scale         = source.Scale;
       state.Linear        = frame.Linear;
+      state.LastTime      = render.FeedbackTime;
+      state.HasTime       = true;
       ++effect->StateRevision;
 
       const auto count = continued ? effect->FrameCount.load(std::memory_order_relaxed) : 0;

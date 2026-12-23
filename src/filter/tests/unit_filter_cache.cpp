@@ -1,5 +1,6 @@
 #include "filter_cache.h"
 #include "unit_filter_check.h"
+#include "unit_filter_effect.h"
 #include "unit_filter_scene.h"
 
 #include <array>
@@ -172,6 +173,40 @@ bool test_step_key_sensitivity(kt::Log &Log)
       if (not check_diff(compute_step_cache_key(render, step, VCS::SRGB, upstream_mod), "UpstreamKey")) return false;
    }
 
+   return true;
+}
+
+// The clock is sampled for each draw.  Advancing it must leave the keys of static steps unchanged.
+
+bool test_scene_time(kt::Log &Log)
+{
+   auto test_class = lookup_tests::register_test_class();
+   CHECK(test_class.ok(), "Register the clock probe");
+   lookup_tests::lookup_scene scene;
+   CHECK(scene.ready() and std::isnan(scene.Scene->Time), "A new scene has no clock");
+   auto flood = objFloodFX::create::local(scene.owner());
+   auto probe = lookup_tests::extLookupTestFX::create::local(scene.owner());
+   auto composite = objCompositeFX::create::local(scene.owner(), kt::FieldValue("MixType", int(VSF::GRAPHIC)));
+   CHECK(flood and probe and composite and (composite->setMix(flood) IS ERR::Okay),
+      "Combine a static step with the clock probe");
+
+   double sampled = 0;
+   probe->DrawRoutine = [&](lookup_tests::extLookupTestFX *Self) {
+      sampled = Self->Filter->Render->Time;
+      return ERR::Okay;
+   };
+   CHECK((scene.draw() IS ERR::Okay) and std::isnan(sampled), "An unset clock reaches the effect as NaN");
+   scene.Scene->Time = 1.25;
+   CHECK((scene.draw() IS ERR::Okay) and (sampled IS 1.25), "Sample the clock during scene rendering");
+   CHECK(((extFilterEffect *)flood)->TestDrawCount IS 1, "A clock change must reuse static results");
+
+   scene.Scene->Time = 3.5;
+   CHECK((scene.Filter->renderTo(scene.Bitmap.get(), nullptr) IS ERR::Okay) and (sampled IS 3.5),
+      "RenderTo samples the owning scene");
+   scene.Scene->Time = 0.5;
+   std::array<float, 4> pixel;
+   CHECK((scene.Filter->evaluate(1, 1, nullptr, pixel) IS ERR::Okay) and (sampled IS 0.5),
+      "Evaluate follows a backwards seek");
    return true;
 }
 
@@ -733,7 +768,7 @@ bool test_grey16_occlusion(kt::Log &Log)
 void filter_cache_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterCacheTests");
-   for (auto test : { test_hasher_canonicalisation, test_step_key_sensitivity, test_normal_output_key,
+   for (auto test : { test_hasher_canonicalisation, test_step_key_sensitivity, test_scene_time, test_normal_output_key,
          test_lru_cache_operations, test_cache_retention, test_deep_cache_chain, test_surface_view_hashing,
          test_surface_map_plan, test_surface_map_normals, test_grey16_render, test_grey16_occlusion }) {
       ++Total;

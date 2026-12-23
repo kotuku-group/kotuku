@@ -353,6 +353,17 @@ distant lights.  <code>SVG1</code> and <code>SVG2</code> use the exact algorithm
     </field>
 
     <field>
+      <name>Time</name>
+      <comment>The logical time of the scene in seconds.</comment>
+      <access read="R" write="W">Read/Write</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Time supplies the clock for filter draws.  It defaults to <code>NaN</code> when no clock is set.  Set it before drawing to select a frame time, or assign <code>NaN</code> to clear it.  Changing Time alone does not redraw the scene.</p>
+<p><class name="SVG">SVG</class> updates Time when it prepares a playback frame or processes an <class name="SVG" method="Seek">SVG.Seek()</class> request.</p>
+      </description>
+    </field>
+
+    <field>
       <name>Viewport</name>
       <comment>References the first object in the scene, which must be a <class name="VectorViewport">VectorViewport</class> object.</comment>
       <access read="R">Read</access>

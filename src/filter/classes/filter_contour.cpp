@@ -854,7 +854,7 @@ Profile: Reshapes the normalised distance before encoding the result.
 The curve receives the magnitude divided by #Range, with signed distances mapped from −1 to 1 into 0 to 1.
 Scalar output converts the result back to the requested #Units and sign convention.  Image output uses
 the result as its ramp position.  Vector output uses the unshaped gradient.  Assign an expression, preset
-or a `#name` reference to a filter-owned @FilterCurve.  Requires scene compliance `NONE`.
+or a `#name` reference to a filter-owned @FilterCurve.
 
 -FIELD-
 ProfileCurve: Provides direct access to the @FilterCurve used by #Profile.

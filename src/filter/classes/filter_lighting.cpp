@@ -1014,7 +1014,7 @@ agg::trans_affine extLightingFX::scene_transform(const agg::trans_affine &Transf
    const auto &render = *Filter->Render;
    agg::trans_affine result;
    if (render.ClientVector) {
-      result = render.ClientVector->Transform;
+      result = render.client_transform();
       if (not invert_filter_transform(result)) result.reset();
    }
    result.multiply(Transform);

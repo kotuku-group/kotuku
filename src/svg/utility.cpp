@@ -2146,7 +2146,21 @@ static void scan_surface_filters(extSVG *Self)
 {
    auto &filters = Self->SurfaceFilters;
    for (auto &[id, surface] : filters) surface.Active = surface.Direct = false;
-   if (auto root = root_vector(Self); root and not filters.empty()) find_surface_filters(Self, root);
+   if (auto root = root_vector(Self); root and not filters.empty()) {
+      find_surface_filters(Self, root);
+      if (not Self->IsEffect and not Self->FeedViewports.empty()) {
+         for (auto sibling = root->Next; sibling; sibling = sibling->Next) {
+            if (Self->FeedViewports.contains(sibling->UID)) find_surface_filters(Self, sibling);
+         }
+      }
+   }
+
+   Self->HasDynamicFilters = std::ranges::any_of(filters, [](const auto &Entry) {
+      return Entry.second.Active and Entry.second.Dynamic;
+   });
+
+   if (Self->has_playback() or Self->HasFeedback) Self->Flags &= ~SVF::STATIC;
+   else Self->Flags |= SVF::STATIC;
 }
 
 //********************************************************************************************************************
@@ -2309,9 +2323,6 @@ static void prepare_animations(extSVG *Self)
    prepare_value_animations(Self);
    prepare_animation_input(Self);
    resolve_animations(Self);
-
-   if (Self->Animations.empty() and not Self->HasFeedback) Self->Flags |= SVF::STATIC;
-   else Self->Flags &= ~SVF::STATIC;
 }
 
 //********************************************************************************************************************
@@ -2520,6 +2531,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    Self->TrackStyles = Self->PaintsDirty = false;
    Self->ValueAnimations.clear();
    Self->Animations.clear();
+   Self->HasDynamicFilters = false;
    Self->Flags &= ~(SVF::STATIC|SVF::HDR);
    Self->Animatrix.clear();
    Self->AnimationTargets.clear();
@@ -2621,6 +2633,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
 
          // Only change the compliance of a scene owned by this document.
          if ((Self->Scene) and (Self->Scene->ownerID() IS Self->UID)) {
+            Self->Scene->Time = std::numeric_limits<double>::quiet_NaN();
             Self->Scene->setCompliance(document_compliance(Self, xml->Tags));
          }
 
@@ -2695,6 +2708,10 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
                collect_href_choices(Self, scan);
 
                state.process_tag(scan, scan, parent, sibling);
+               // A scene reuses its viewport, whereas a vector target gets one viewport per root SVG.
+               if ((parent != Self->Scene) and sibling and (sibling != Self->Viewport)) {
+                  Self->FeedViewports.insert(sibling->UID);
+               }
             }
          }
 

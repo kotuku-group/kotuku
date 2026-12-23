@@ -15,7 +15,6 @@ A scalar input produces a scalar field, skipping colour adjustments and preservi
 
 All numeric controls accept per-pixel parameter maps through @FilterEffect.SetKey() or `xvg:param` children
 of `xvg:feGrade`.  Map values replace the corresponding constants.  All adjustments default to identity.
-Use this effect in a @VectorScene with compliance set to `NONE`.
 
 -END-
 

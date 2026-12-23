@@ -14,7 +14,7 @@
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
 <p>MathFX evaluates mathematical operators pointwise across up to three operands (<code>Input</code>, <code>Mix</code>, and <code>Third</code>, with constant fallbacks <fl>ValueA</fl>, <fl>ValueB</fl>, and <fl>ValueC</fl>).  Operands may be scalar fields (<code>SCALAR_F32</code>), 2D vector fields (<code>VECTOR_F32</code>), or colour images (<code>RGBA8</code> or <code>RGBA_F32</code>).  <fl>OutputMode</fl> selects a scalar field (<code>SCALAR_F32</code>), a vector field (<code>VECTOR_F32</code>) or a colour image.</p>
-<p>Operand A is read from the ordinary <code>Input</code> binding, operand B from <code>Mix</code> and operand C from <fl>Third</fl>.  Setting a binding to <code>NONE</code> selects the matching constant, so a MathFX with <code>SourceType</code> of <code>NONE</code> acts as a generator. Unary operators read A only, and binary operators read A and B.  <code>POSITION</code> reads no operands, so its default subregion is the filter region.  Bindings that the <fl>Operator</fl> does not read are ignored, including when they are unset or refer to a removed effect.</p>
+<p>Operand A is read from the ordinary <code>Input</code> binding, operand B from <code>Mix</code> and operand C from <fl>Third</fl>.  Setting a binding to <code>NONE</code> selects the matching constant, so a MathFX with <code>SourceType</code> of <code>NONE</code> acts as a generator. Unary operators read A only, and binary operators read A and B.  <code>POSITION</code> and <code>TIME</code> read no inputs and default to the filter region.  Bindings that the <fl>Operator</fl> does not read are ignored, including when they are unset or refer to a removed effect.</p>
 <header>Operators</header>
 <p>All angles are in radians.  Arithmetic uses double precision.</p>
 <types type="Operator">
@@ -38,6 +38,10 @@
 <type name="POSITION">The position of each pixel centre as a 2D vector, normalised to the primitive subregion so that
 (0, 0) is its top-left corner and (1, 1) its bottom-right corner.  The position is measured in the client's user
 space, so it follows the client's transform.  No operands are read.</type>
+<type name="TIME">Returns <code>Time * ValueA + ValueB</code> using <class name="VectorScene" field="Time">VectorScene.Time</class> in seconds, or zero seconds for an unset
+clock.  The scale defaults to 1 and the offset to 0.  In <code>VECTOR</code> mode each component has its own scale and offset,
+with single values broadcast to both components.  Colour output follows the componentwise constant rules below.
+Preserved alpha is opaque.</type>
 </types>
 <header>Reading operands</header>
 <p>Samples outside of an input's valid region, and non-finite numerical samples, read as zero.  Scalars are read from <code>SCALAR_F32</code> directly, from the X component of <code>VECTOR_F32</code>, and from colour images through <fl>Channel</fl>.  Constants supply their first value.</p>
@@ -149,7 +153,7 @@ space, so it follows the client's transform.  No operands are read.</type>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE []</type>
       <description>
-<p>Accepts between one and four finite double values; defaults to <code>{ 0.0 }</code>.</p>
+<p>Accepts one to four finite doubles.  Defaults to <code>{ 0.0 }</code>, or <code>{ 1.0 }</code> for <code>TIME</code>.</p>
       </description>
     </field>
 
@@ -159,7 +163,7 @@ space, so it follows the client's transform.  No operands are read.</type>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE []</type>
       <description>
-<p>Accepts between one and four finite double values; defaults to <code>{ 1.0 }</code>.</p>
+<p>Accepts one to four finite doubles.  Defaults to <code>{ 1.0 }</code>, or <code>{ 0.0 }</code> for <code>TIME</code>.</p>
       </description>
     </field>
 
@@ -242,7 +246,7 @@ space, so it follows the client's transform.  No operands are read.</type>
       <const name="NORMALISE">Normalise 2D vector A to unit length.</const>
       <const name="NOT_EQUAL">Componentwise comparison ((A != B) ? 1 : 0).</const>
       <const name="PACK">Assemble scalar inputs A and B into a 2D vector (scalar(A), scalar(B)).</const>
-      <const name="POSITION">Generate the position of each pixel as a 2D vector, where (0, 0) is the top-left corner of the primitive subregion and (1, 1) the bottom-right corner.</const>
+      <const name="POSITION">Generate the 2D position of each pixel centre normalised to the primitive subregion.</const>
       <const name="POW">Componentwise exponentiation (pow(A, B)).</const>
       <const name="ROUND">Componentwise rounding halfway away from zero (round(A)).</const>
       <const name="SELECT">Componentwise conditional selection ((A != 0) ? B : C).</const>
@@ -252,6 +256,7 @@ space, so it follows the client's transform.  No operands are read.</type>
       <const name="SQRT">Componentwise square root (sqrt(A)).</const>
       <const name="SUBTRACT">Componentwise subtraction (A - B).</const>
       <const name="TAN">Componentwise tangent in radians (tan(A)).</const>
+      <const name="TIME">Generate scene time in seconds scaled by ValueA and offset by ValueB.</const>
       <const name="VEC_X">Extract the X component of 2D vector A.</const>
       <const name="VEC_Y">Extract the Y component of 2D vector A.</const>
     </constants>

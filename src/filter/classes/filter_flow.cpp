@@ -2914,7 +2914,7 @@ Maps distance from the edge (0) to the crest (1) to a height fraction in `STREAM
 and `Flat` gives a constant height.
 
 Assign a preset, expression or `#name` reference to a filter-owned @FilterCurve.  Reading returns the canonical
-expression.  An empty string selects the default cylinder.  Requires scene compliance `NONE`.
+expression.  An empty string selects the default cylinder.
 
 -FIELD-
 ProfileCurve: Provides direct access to the @FilterCurve used by #Profile.
