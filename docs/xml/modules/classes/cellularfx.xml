@@ -164,7 +164,7 @@
       <access read="G" write="S">Get/Set</access>
       <type>STRING</type>
       <description>
-<p>The curve receives the octave value clamped to the unit interval.  Assign an expression, preset or a <code>#name</code> reference to a filter-owned <class name="FilterCurve">FilterCurve</class>.  Reading returns the canonical expression.  Assign an empty string to restore the original octave values.  Requires scene compliance <code>NONE</code>.</p>
+<p>The curve receives the octave value clamped to the unit interval.  Assign an expression, preset or a <code>#name</code> reference to a filter-owned <class name="FilterCurve">FilterCurve</class>.  Reading returns the canonical expression.  Assign an empty string to restore the original octave values.</p>
       </description>
     </field>
 

@@ -44,6 +44,7 @@ static const struct FieldDef clMathFXMTH[] = {
    { "Dot", 0x00000028 },
    { "Normalise", 0x00000029 },
    { "Position", 0x0000002a },
+   { "Time", 0x0000002b },
    { nullptr, 0 }
 };
 

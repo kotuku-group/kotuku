@@ -21,7 +21,7 @@ of scale factors.</li>
 sweep of rotation in degrees.</li>
 </list>
 <p>In both modes the path grows with the distance from the centre, so content near the centre stays sharp while content further away is blurred more strongly.  A pixel at the centre is not blurred.  The centre can lie outside the filter region.  Every sample along the path has the same weight, so the streaks have hard ends.</p>
-<p>The blur follows the client's transform.  The centre is defined in the client's coordinate system, and a <code>SPIN</code> blur follows elliptical arcs when the client is scaled unevenly or skewed.</p>
+<p>The blur follows the client's transform.  The centre is defined in the client's coordinate system, and a <code>SPIN</code> blur follows elliptical arcs when the client is scaled unevenly or skewed.  Use <fl>OriginRef</fl> to track a moving centre.</p>
 <p>The output has the same format as the input.  Colour images are blurred with premultiplied alpha in the filter's colour space, so that transparent areas do not darken the edges of shapes.  An input that is a normal map is blurred as ordinary colour, and the result is no longer treated as a normal map.  Floating-point scalar and vector inputs are averaged per component at full precision.  Vector components are averaged in their existing basis and are not rotated by a <code>SPIN</code> blur.  Non-finite samples are left out of the average, and a pixel whose samples are all invalid is invalid in the output.</p>
 <p>Samples beyond the input's region are addressed by <fl>EdgeMode</fl>.  When the client is rotated or skewed, samples beyond the input's transformed boundary are addressed against that boundary.</p>
 <p><fl>Zoom</fl> and <fl>Angle</fl> accept parameter maps via <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or xvg:param children.  Only the map for the active mode is sampled, once per output pixel.  The centre is shared across all pixels.</p>
@@ -104,12 +104,33 @@ sweep of rotation in degrees.</li>
     </field>
 
     <field>
+      <name>OriginRef</name>
+      <comment>Tracks a point on a <class name="Vector">Vector</class> in the client's scene.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="Vector">*Vector</type>
+      <description>
+<p>With a live reference, <fl>CX</fl> and <fl>CY</fl> are local coordinates on the target.  Percentages select positions within its local bounds.  A percentage resolves to zero on an empty group.  The default of 50% on both axes selects the centre of the target.</p>
+<p>The reference is weak.  If the target is missing, freed or outside the scene, the ordinary field values apply in the filter's coordinate system.  Assigning a vector or NULL clears <fl>OriginRefName</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginRefName</name>
+      <comment>The scene definition name of the vector to track.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Set this field to an element ID without the leading hash.  The name is resolved at draw time, so the element may appear later in the document.  An empty string clears <fl>OriginRef</fl>.</p>
+      </description>
+    </field>
+
+    <field>
       <name>XMLDef</name>
       <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
       <access read="G">Get</access>
       <type>STRING</type>
       <description>
-<p>The element is <code>xvg:feRadialBlur</code>.  Attributes are named after the fields in lower case, except for <code>edgeMode</code>, and <code>mode</code> is written as <code>zoom</code> or <code>spin</code>.  Fields at their default values are omitted.  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> to include the <code>in</code> reference.</p>
+<p>The element is <code>xvg:feRadialBlur</code>.  Attributes are named after the fields in lower case, except for <code>edgeMode</code> and <code>originRef</code>.  The <code>mode</code> is written as <code>zoom</code> or <code>spin</code>.  Fields at their default values are omitted.  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> to include the <code>in</code> reference.</p>
       </description>
       <tags>caller-owns-result</tags>
     </field>

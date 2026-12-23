@@ -96,22 +96,21 @@ static void notify_free_target(OBJECTPTR Object, ACTIONID ActionID, ERR Result, 
 -ACTION-
 Activate: Initiates playback of SVG animations.
 
-SVG documents containing SMIL animation features will remain static until activated through this action.  Upon
-activation, the animation system begins processing animation sequences in the background according to the configured
-#FrameRate.  The #Scene will be automatically redrawn as each frame is computed, ensuring smooth visual transitions.
+Activate starts playback at the configured #FrameRate for documents with SMIL animations or active dynamic filters
+such as an unpaused @FeedbackFX, a @MathFX using `TIME`, or a non-zero @TurbulenceFX.PhaseRate or @GaborFX.PhaseRate.
+Each frame sets @VectorScene.Time before redrawing a surface or invoking the frame callback.
 
 To integrate custom rendering logic with the animation cycle, configure the #FrameCallback field with an appropriate
 function.  This callback will be triggered after each frame preparation, enabling applications to implement custom
 rendering workflows or capture animation frames.
 
-<b>Note:</b> If the SVG document contains no animation elements, this action completes successfully but has no visual
-effect.
+If the document has neither animations nor dynamic filters, Activate succeeds without starting a timer.
 
 *********************************************************************************************************************/
 
 static ERR SVG_Activate(extSVG *Self)
 {
-   if (!Self->Animations.empty()) {
+   if (Self->has_playback()) {
       if (not Self->Scene) return kt::Log(__FUNCTION__).warning(ERR::DoesNotExist);
 
       if (!Self->AnimationTimer) {
@@ -157,7 +156,8 @@ position until #Activate() is called.
 The document duration is the latest resolved animation end, as reported by #Duration.  If any animation has an
 unresolved or indefinite end, `SEEK::END` and `SEEK::RELATIVE` return `ERR::NoSupport`.  Start and current positions
 remain available.  Seeking backwards discards event-triggered begin and end instances whose input occurred after
-the new position.  Documents without animations return success without rendering or invoking the callback.
+the new position.  Documents without animations or dynamic filters return success without rendering or invoking
+the callback.
 Read #Position to obtain the selected time.
 
 -ERRORS-
@@ -177,7 +177,7 @@ static ERR SVG_Seek(extSVG *Self, struct acSeek *Args)
    if (!std::isfinite(Args->Offset)) return ERR::Args;
    if ((Args->Position != SEEK::START) and (Args->Position != SEEK::CURRENT) and
        (Args->Position != SEEK::END) and (Args->Position != SEEK::RELATIVE)) return ERR::Args;
-   if (Self->Animations.empty()) return ERR::Okay;
+   if (not Self->has_playback()) return ERR::Okay;
 
    const auto now = PreciseTime();
    double time = Args->Offset;
@@ -733,7 +733,7 @@ static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
       static const std::string root_doc =
          "<?xml version=\"1.0\" standalone=\"no\"?>\n"
          "<svg version=\"1.2\" xmlns=\"http://www.w3.org/2000/svg\" "
-         "xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:xvg=\"http://www.kotuku.dev/xmlns/svg\"/>";
+         "xmlns:xvg=\"http://www.kotuku.dev/xmlns/svg\"/>";
 
       auto xml = objXML::create { fl::Flags(XMF::NEW|XMF::READABLE), fl::Statement(root_doc) };
 
@@ -920,8 +920,8 @@ Duration: The resolved length of the document's animations, measured in seconds.
 
 Duration reports the latest resolved end of all animations in the document.  It is the same duration that #Seek()
 uses for `SEEK::END` and `SEEK::RELATIVE`, accounting for begin offsets, multiple begin instances, repeat counts,
-`repeatDur`, `min` and `max` bounds, restart interruptions and syncbase chains.  Documents without animations, and
-documents whose animations all end at or before zero, report `0`.
+`repeatDur`, `min` and `max` bounds, restart interruptions and syncbase chains.  Without SMIL animations, a document
+with active dynamic filters has an indefinite duration.  A static document reports `0`.
 
 A value of `-1` indicates that at least one animation has an indefinite or unresolved end, for instance an indefinite
 repeat without a finite bound, an interval that waits on user input, a missing syncbase reference or a timing cycle.  In
@@ -950,8 +950,8 @@ static ERR GET_Duration(extSVG *Self, double *Value)
 Flags: SVG processing options and document status.
 Lookup: SVF
 
-`STATIC` is a read-only status bit, set when the document has no animations or feedback filters so that every render
-produces the same image.  It is re-evaluated whenever the document is parsed or a symbol is instantiated.  Clients
+The read-only `STATIC` flag indicates that the document has no animations, active time-driven filters or feedback
+filters.  It is re-evaluated whenever the document is parsed or a symbol is instantiated.  Clients
 such as @ImageFX use it to decide whether a document can be cached and rendered more than once, e.g. to extract
 several surface maps.
 
@@ -999,14 +999,11 @@ The callback function receives a pointer to the SVG object, enabling access to t
 control.  This is commonly used for rendering the animated SVG content to target bitmaps, implementing video capture,
 or synchronising with external animation systems.
 
-<b>Timing behaviour:</b> The callback executes immediately after frame preparation but before automatic scene
-redrawing, ensuring that custom logic can modify or capture the scene state at the optimal moment.
+Documents with SMIL animations or active dynamic filters invoke the callback after preparing the frame and
+requesting any automatic surface redraw.  Static documents do not invoke it.
 
-<b>Animation dependency:</b> Callbacks are only triggered for SVG documents containing SMIL animation features.
-Static documents will not invoke the callback function.
-
-<b>Playback position:</b> Read #Position for the current document time and #Duration for the resolved length of the
-animation.  #Position follows the animation clock and can be marginally ahead of the frame being delivered.
+Read @VectorScene.Time for the exact time of the frame, #Position for the current document time and #Duration for
+the resolved length of the animation.  The playback clock can be slightly ahead of the frame being delivered.
 
 <b>Function prototype:</b> `void Function(*SVG)`
 
@@ -1057,8 +1054,7 @@ thermal characteristics.
 <b>Valid range:</b> 20-1000 FPS, though values above 120 FPS rarely provide perceptible improvements on standard
 displays.
 
-The frame rate only affects animated SVG documents containing SMIL features.  Static documents are unaffected by
-this setting.
+The frame rate applies to both SMIL animations and dynamic filters.  Static documents are unaffected.
 
 *********************************************************************************************************************/
 
@@ -1226,17 +1222,16 @@ static ERR SET_Path(extSVG *Self, const std::string_view &Value)
 -FIELD-
 Position: The current animation time of the document, measured in seconds.
 
-Position reports the document time of the animation clock.  It is `0` for documents without animations, and for an
-animated document until the first playback frame or a successful #Seek() establishes the clock.  The value is never
-negative.
+Position reports the document clock for SMIL animations and dynamic filters.  It is `0` for static documents and
+until the first playback frame or a successful #Seek() establishes the clock.  The value is never negative.
 
 The Position advances while playback is active and remains constant while playback is paused through #Deactivate().
 Time spent paused is excluded, so #Activate() continues from the paused position.  A successful #Seek() sets the
 Position to the selected time, which is not clamped to the #Duration.  Parsing a new document returns the Position to
 `0`, while instantiating a symbol with #ParseSymbol() leaves it unchanged.
 
-The value describes the document clock rather than the most recently rendered frame.  During playback it advances
-between frames and can be slightly ahead of the scene state observed by #FrameCallback.
+During playback the clock advances between frames and can be slightly ahead of @VectorScene.Time, which records
+the exact time sampled for the last frame.
 
 Reading this field does not start playback, render a frame or alter the animation state.
 
@@ -1244,7 +1239,7 @@ Reading this field does not start playback, render a frame or alter the animatio
 
 static ERR GET_Position(extSVG *Self, double *Value)
 {
-   *Value = Self->Animations.empty() ? 0 : Self->anim_position(PreciseTime());
+   *Value = Self->has_playback() ? Self->anim_position(PreciseTime()) : 0;
    return ERR::Okay;
 }
 

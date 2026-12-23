@@ -116,7 +116,7 @@
       <access read="G" write="S">Get/Set</access>
       <type>STRING</type>
       <description>
-<p>The curve receives the magnitude divided by <fl>Range</fl>, with signed distances mapped from −1 to 1 into 0 to 1. Scalar output converts the result back to the requested <fl>Units</fl> and sign convention.  Image output uses the result as its ramp position.  Vector output uses the unshaped gradient.  Assign an expression, preset or a <code>#name</code> reference to a filter-owned <class name="FilterCurve">FilterCurve</class>.  Requires scene compliance <code>NONE</code>.</p>
+<p>The curve receives the magnitude divided by <fl>Range</fl>, with signed distances mapped from −1 to 1 into 0 to 1. Scalar output converts the result back to the requested <fl>Units</fl> and sign convention.  Image output uses the result as its ramp position.  Vector output uses the unshaped gradient.  Assign an expression, preset or a <code>#name</code> reference to a filter-owned <class name="FilterCurve">FilterCurve</class>.</p>
       </description>
     </field>
 

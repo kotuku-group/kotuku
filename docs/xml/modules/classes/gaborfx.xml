@@ -13,8 +13,8 @@
     <category>Graphics</category>
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
-<p>GaborFX is a source effect that takes no input.  It scatters random impulses across the primitive and places a Gabor kernel at each one: a sinusoid of a set wavelength and direction inside a Gaussian window.  The sum of the kernels is band-limited noise with a controlled frequency and orientation.  Every sample depends only on its position in primitive units and on <fl>Seed</fl>, so clipped, partial and full redraws produce identical values.</p>
-<p><fl>Wavelength</fl> sets the spacing between crests and <fl>Angle</fl> sets the direction along the stripes, in degrees clockwise from the positive X axis.  <fl>KernelCycles</fl> sets the radius of each window in wavelengths: low values give short, broken grain and high values give long, coherent stripes.  <fl>Density</fl> is the mean number of kernels that overlap each point.  <fl>AngleJitter</fl> and <fl>WavelengthJitter</fl> vary the direction and frequency of each impulse, and <fl>Phase</fl> shifts every crest along its wave.  The impulses are positioned relative to <fl>OriginX</fl> and <fl>OriginY</fl>, and <fl>PeriodX</fl> and <fl>PeriodY</fl> make the pattern tile seamlessly.</p>
+<p>GaborFX is a source effect that takes no input.  It scatters random impulses across the primitive and places a Gabor kernel at each one: a sinusoid of a set wavelength and direction inside a Gaussian window.  The sum of the kernels is band-limited noise with a controlled frequency and orientation.  For a given <fl>Seed</fl> and scene time, clipped, partial and full redraws produce identical samples at the same position in primitive units.</p>
+<p><fl>Wavelength</fl> sets the spacing between crests and <fl>Angle</fl> sets the direction along the stripes, in degrees clockwise from the positive X axis.  <fl>KernelCycles</fl> sets the radius of each window in wavelengths: low values give short, broken grain and high values give long, coherent stripes.  <fl>Density</fl> is the mean number of kernels that overlap each point.  <fl>AngleJitter</fl> and <fl>WavelengthJitter</fl> vary the direction and frequency of each impulse, and <fl>Phase</fl> shifts every crest along its wave.  Set <fl>PhaseRate</fl> to move the crests as scene time advances.  The impulses are positioned relative to <fl>OriginX</fl> and <fl>OriginY</fl>, and <fl>PeriodX</fl> and <fl>PeriodY</fl> make the pattern tile seamlessly.</p>
 <p><fl>Mode</fl> selects the value that is derived from the sum.  <code>GABOR</code>, the default, produces signed noise with a mean of zero.  <code>PHASOR</code> follows the phase of the sum instead, which gives stripes of full contrast that fork and end where the kernels cancel.  <fl>Profile</fl> and <fl>StripeWidth</fl> shape the cross-section of each <code>PHASOR</code> stripe.  <code>PHASE</code> outputs the phase itself and <code>AMPLITUDE</code> outputs the strength of the local envelope.  The range of each mode is described in <fl>Mode</fl>.</p>
 <p>To steer the stripes, set <fl>FieldMode</fl> to <code>VECTOR</code> or <code>ANGLE</code> and supply a direction field through <fl>FieldFilter</fl> or <fl>FieldType</fl>.  The field is sampled once at the centre of each impulse, so the stripes bend smoothly between impulses. <fl>FieldStrength</fl> blends the field with the base <fl>Angle</fl>.</p>
 <p>In <code>IMAGE</code> mode, values are clamped to [0, 1] and drawn as opaque greyscale, or through the colour ramp of <fl>ColourMap</fl> or <fl>Stops</fl>.  Set <fl>OutputMode</fl> to <code>HEIGHT</code> to produce an unclamped floating-point scalar field for numerical inputs, such as the height map of an enhanced <class name="LightingFX">LightingFX</class> or the amount mask of a <class name="CompositeFX">CompositeFX</class>.  Prefer <code>HEIGHT</code> for lighting, because the 8-bit greyscale of <code>IMAGE</code> output produces visible terraces.</p>
@@ -235,6 +235,16 @@
       <description>
 <p>The value must be finite and defaults to 0.  A change of one turn reproduces the same pattern, so animating the phase makes the stripes travel continuously across the texture.  It affects the <code>GABOR</code>, <code>PHASOR</code> and <code>PHASE</code> modes, and has no effect on <code>AMPLITUDE</code>.</p>
 <p>This field accepts a parameter map, which is sampled at every pixel.  In <code>PHASOR</code> mode, the gradient of a mapped phase is included when the stripe profile is filtered against the pixel size.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>PhaseRate</name>
+      <comment>Advances <fl>Phase</fl> in turns per second.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each draw adds <code>PhaseRate * Time</code> to the constant or mapped <fl>Phase</fl>.  An unset <class name="VectorScene" field="Time">VectorScene.Time</class> counts as zero. The default rate is zero.  Negative rates reverse the motion.</p>
       </description>
     </field>
 

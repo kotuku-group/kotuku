@@ -18,7 +18,7 @@
 <p>The transform is applied in the filter's primitive units, about the pivot given by <fl>OriginX</fl> and <fl>OriginY</fl>.  A source point <code>P</code> is drawn at <code>Pivot + L(P - Pivot) + Offset</code>, where <code>L</code> is the linear part of the matrix.  With the default pivot of <code>(0,0)</code> this is the standard SVG matrix transform.  If <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class> is <code>BOUNDING_BOX</code>, the offsets are fractions of the client's bounding box, and so are pivot values that are not percentages.  If <class name="VectorFilter" field="AspectRatio">VectorFilter.AspectRatio</class> is also <code>NONE</code>, both offsets are scaled by the normalised diagonal of the bounding box so that their direction is the same for any shape, which suits drop shadows.</p>
 <p>Each output pixel is sampled from the input with the interpolation selected by <fl>ResampleMethod</fl>.  Pixels that map outside the input's subregion are resolved by <fl>EdgeMode</fl>.  The output has the same format as the input, including floating-point scalar and vector fields.  A matrix whose linear part cannot be inverted produces transparent black, or zero for floating-point inputs.  Normal-map metadata is preserved only by a translation that has no parameter maps.</p>
 <p>Parameter maps can be bound to <code>XOffset</code>, <code>YOffset</code>, <code>Angle</code>, <code>ScaleX</code> and <code>ScaleY</code> through <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> children, giving each pixel its own transform.  Mapped offsets replace <fl>XOffset</fl> and <fl>YOffset</fl>, and their endpoints are in primitive units or percentages of the filter region along their axis.  <code>Angle</code>, clockwise in degrees, and the <code>ScaleX</code> and <code>ScaleY</code> factors have no field equivalents.  They are applied about the pivot after the linear part of <fl>Matrix</fl>, scaling first and then rotating.  Pixels that a map does not cover use the matrix's translation, no rotation and a scale of <code>1</code>.  A pixel whose mapped scale is zero is transparent.</p>
-<p>The effect accepts colour and floating-point inputs.  Anything beyond what <code>feOffset</code> can express is an extension: a linear transform, a non-zero pivot, an <fl>EdgeMode</fl> other than <code>TRANSPARENT</code>, a parameter map or a floating-point input. Extensions require a <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> of <code>NONE</code>, and the filter otherwise fails to render.</p>
+<p>The effect accepts colour and floating-point inputs.  Anything beyond what <code>feOffset</code> can express is an extension: a linear transform, a non-zero pivot, an <fl>OriginRef</fl>, an <fl>EdgeMode</fl> other than <code>TRANSPARENT</code>, a parameter map or a floating-point input.</p>
 <p>SVG documents can use the effect with the <code>feOffset</code> element, or with the <code>xvg:feTransform</code> element for the extended features.  Refer to the XVG Reference Manual for their attributes.</p></description>
     <source>
       <file path="classes/">filter_transform.cpp</file>
@@ -61,6 +61,27 @@
       <description>
 <p>The matrix is an array of six numbers <code>(a,b,c,d,e,f)</code> that maps a point <code>(x,y)</code> to <code>(ax + cy + e, bx + dy + f)</code>, relative to the pivot set by <fl>OriginX</fl> and <fl>OriginY</fl>.  The <code>e</code> and <code>f</code> translation coefficients are the <fl>XOffset</fl> and <fl>YOffset</fl> values.  The default is the identity matrix <code>(1,0,0,1,0,0)</code>.</p>
 <p>Writing an empty array restores the identity matrix.  Arrays with one to five values return <code>ERR::Mismatch</code>, those with more than six return <code>ERR::BufferOverflow</code> and non-finite coefficients return <code>ERR::InvalidValue</code>.  If the <code>(a,b,c,d)</code> coefficients form a singular matrix, the effect renders a transparent result.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginRef</name>
+      <comment>Tracks a point on a <class name="Vector">Vector</class> in the client's scene.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="Vector">*Vector</type>
+      <description>
+<p>With a live reference, <fl>OriginX</fl> and <fl>OriginY</fl> are local coordinates on the target.  Percentages select positions within its local bounds.  A percentage resolves to zero on an empty group.  The default of (0,0) selects the local origin.</p>
+<p>The reference is weak.  If the target is missing, freed or outside the scene, the ordinary field values apply in the filter's coordinate system.  Assigning a vector or NULL clears <fl>OriginRefName</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginRefName</name>
+      <comment>The scene definition name of the vector to track.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Set this field to an element ID without the leading hash.  The name is resolved at draw time, so the element may appear later in the document.  An empty string clears <fl>OriginRef</fl>.</p>
       </description>
     </field>
 

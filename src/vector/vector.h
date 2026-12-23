@@ -781,6 +781,7 @@ struct vector_render_services {
    void (*calc_local_boundary)(extVector *, TClipRectangle<double> &);
    void (*calc_full_boundary)(extVector *, TClipRectangle<double> &, bool IncludeSiblings, bool IncludeTransforms,
       bool IncludeStrokes);
+   bool (*resolve_vector_point)(extVector *, Unit, Unit, agg::point_d &);
 };
 
 // The renderer owns the previous pass until render() returns.  Both formats use straight alpha, as in the
@@ -819,6 +820,7 @@ struct filter_render_request {
    const TClipRectangle<double> *OutputBounds = nullptr; // Required output in scene device pixels; null uses the page.
    filter_chain_bounds *ChainBounds = nullptr;
    std::shared_ptr<struct filter_chain_plan> *ChainPlan = nullptr; // Per pass, consumed by render().
+   double Time = std::numeric_limits<double>::quiet_NaN(); // Logical scene time in seconds
 };
 
 struct filter_chain_metrics {
@@ -1194,6 +1196,7 @@ class extVectorScene : public objVectorScene {
    extVectorScene(objMetaClass *ClassPtr, OBJECTID ObjectID) :
       objVectorScene(ClassPtr, ObjectID), ShareVersion(1), SubtreeDirty(true) {
       Gamma = 1;
+      Time = std::numeric_limits<double>::quiet_NaN();
       SampleMethod = VSM::AUTO;
    }
 
@@ -2391,6 +2394,16 @@ extern void align_raster_text(extVectorText *);
 extern void sync_text_pointer_cells(extVector *, bool);
 extern TClipRectangle<double> text_cell_bounds(extVectorText *);
 extern bool text_cell_hit(const extVectorText *, double, double);
+extern void update_text_paint_bounds(extVectorText *);
+extern const TClipRectangle<double> & text_paint_bounds(const extVectorText *);
+
+// The area that a vector's path can paint, excluding its stroke, in the coordinates of its Bounds.
+
+inline const TClipRectangle<double> & paint_bounds(extVector &Vector)
+{
+   if (Vector.classID() IS CLASSID::VECTORTEXT) return text_paint_bounds((const extVectorText *)&Vector);
+   else return Vector.Bounds;
+}
 
 namespace vec {
 extern ERR DrawPath(objBitmap * Bitmap, APTR Path, double StrokeWidth, OBJECTPTR StrokeStyle, OBJECTPTR FillStyle);

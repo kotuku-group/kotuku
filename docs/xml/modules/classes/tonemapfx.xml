@@ -14,7 +14,7 @@
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
 <p>ToneMapFX decodes sRGB input or reads linear floating-point input directly.  It applies <fl>Exposure</fl> before the selected <fl>Operator</fl>.  Negative and non-finite input components become zero.  Pixels with zero alpha are transparent black.  The filter's colour interpolation setting has no effect on this calculation.</p>
-<p>The default <fl>OutputMode</fl> writes an 8-bit sRGB image.  Select <code>HDR</code> to keep the mapped values in a linear floating-point image for further processing or inspection with <class name="VectorFilter" method="Evaluate">VectorFilter.Evaluate()</class>.  Both modes produce RGB in the range 0 to 1.  Use this effect with <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> set to <code>NONE</code>.</p>
+<p>The default <fl>OutputMode</fl> writes an 8-bit sRGB image.  Select <code>HDR</code> to keep the mapped values in a linear floating-point image for further processing or inspection with <class name="VectorFilter" method="Evaluate">VectorFilter.Evaluate()</class>.  Both modes produce RGB in the range 0 to 1.</p>
 <p>In an SVG document, use <code>xvg:feToneMap</code> with the Kōtuku namespace.  For example, <code>&lt;xvg:feToneMap in=&quot;lit&quot; operator=&quot;reinhard&quot; exposure=&quot;0.5&quot; whitePoint=&quot;4&quot;/&gt;</code> adds half a stop before mapping.</p></description>
     <source>
       <file path="classes/">filter_tonemap.cpp</file>

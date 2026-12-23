@@ -1094,6 +1094,7 @@ static ERR VECTORSCENE_Reset(extVectorScene *Self)
    Self->ChainBuffers.clear();
    clear_defs(Self);
    Self->Gamma = 1.0;
+   Self->Time = std::numeric_limits<double>::quiet_NaN();
    return ERR::Okay;
 }
 
@@ -1392,6 +1393,14 @@ Surface: May refer to a @Surface object for enabling automatic rendering.
 
 Setting the Surface field will enable automatic rendering to a display @Surface.  The use of features such as input
 event handling and user focus management will also require an associated surface as a pre-requisite.
+
+-FIELD-
+Time: The logical time of the scene in seconds.
+
+Time supplies the clock for filter draws.  It defaults to `NaN` when no clock is set.  Set it before drawing to
+select a frame time, or assign `NaN` to clear it.  Changing Time alone does not redraw the scene.
+
+@SVG updates Time when it prepares a playback frame or processes an @SVG.Seek() request.
 
 -FIELD-
 Viewport: References the first object in the scene, which must be a @VectorViewport object.
@@ -1729,6 +1738,7 @@ static const FieldArray clSceneFields[] = {
    { "SampleMethod", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, SET_SampleMethod, &clVectorSceneSampleMethod },
    { "Compliance",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, nullptr, &clVectorSceneCompliance },
    { "Lighting",     FDF_OBJECT|FDF_R,    nullptr, nullptr, CLASSID::VECTORLIGHTING },
+   { "Time",         FDF_DOUBLE|FDF_RW },
    { "RootScene",    FDF_OBJECT|FDF_R,    GET_RootScene, nullptr, CLASSID::VECTORSCENE },
    // Virtual fields
    { "Defs",         FDF_PTR|FDF_SYSTEM|FDF_R|FDF_PURE, GET_Defs, nullptr },

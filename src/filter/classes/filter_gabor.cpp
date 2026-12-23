@@ -5,15 +5,15 @@ GaborFX: Generates sparse-convolution Gabor noise for grain, brushed metal, wood
 
 GaborFX is a source effect that takes no input.  It scatters random impulses across the primitive and places a Gabor
 kernel at each one: a sinusoid of a set wavelength and direction inside a Gaussian window.  The sum of the kernels is
-band-limited noise with a controlled frequency and orientation.  Every sample depends only on its position in
-primitive units and on #Seed, so clipped, partial and full redraws produce identical values.
+band-limited noise with a controlled frequency and orientation.  For a given #Seed and scene time, clipped,
+partial and full redraws produce identical samples at the same position in primitive units.
 
 #Wavelength sets the spacing between crests and #Angle sets the direction along the stripes, in degrees clockwise
 from the positive X axis.  #KernelCycles sets the radius of each window in wavelengths: low values give short,
 broken grain and high values give long, coherent stripes.  #Density is the mean number of kernels that overlap each
 point.  #AngleJitter and #WavelengthJitter vary the direction and frequency of each impulse, and #Phase shifts every
-crest along its wave.  The impulses are positioned relative to #OriginX and #OriginY, and #PeriodX and #PeriodY make
-the pattern tile seamlessly.
+crest along its wave.  Set #PhaseRate to move the crests as scene time advances.  The impulses are positioned
+relative to #OriginX and #OriginY, and #PeriodX and #PeriodY make the pattern tile seamlessly.
 
 #Mode selects the value that is derived from the sum.  `GABOR`, the default, produces signed noise with a mean of
 zero.  `PHASOR` follows the phase of the sum instead, which gives stripes of full contrast that fork and end where the
@@ -100,6 +100,7 @@ class extGaborFX : public extFilterEffect {
    double AngleJitter = 0;
    double WavelengthJitter = 0;
    double Phase = 0;
+   double PhaseRate = 0;
    double StripeWidth = 1;
    double FieldStrength = 1;
    GBF FieldMode = GBF::NONE;
@@ -123,6 +124,8 @@ class extGaborFX : public extFilterEffect {
    };
 
    std::unique_ptr<GradientColours> Colours;
+
+   double effective_phase(double Advance) const { return std::remainder(Phase + Advance, 1.0); }
 
    extGaborFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::NONE;
@@ -276,7 +279,12 @@ static ERR GABORFX_Draw(extGaborFX *Self, struct acDraw *Args)
 
    const auto &phase_map = maps[GABOR_PHASE];
    const int scene_x = render.VectorClip.left, scene_y = render.VectorClip.top;
-   const auto rotation = std::polar(1.0, gabor::TAU * std::remainder(Self->Phase, 1.0));
+   const double advance = render.scene_time() * Self->PhaseRate;
+   const double phase = Self->effective_phase(advance);
+   if (not std::isfinite(phase)) return ERR::OutOfRange;
+   if (phase_map.Bound and (not std::isfinite(phase_map.Min + advance) or
+       not std::isfinite(phase_map.Max + advance))) return ERR::OutOfRange;
+   const auto rotation = std::polar(1.0, gabor::TAU * phase);
    const double scale = 1 / (3 * gabor::sigma(Self->Density));
    const auto target = Self->Target;
    const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
@@ -296,7 +304,7 @@ static ERR GABORFX_Draw(extGaborFX *Self, struct acDraw *Args)
                if (covered) {
                   const int64_t sx = int64_t(scene_x) + x, sy = int64_t(scene_y) + y;
                   const auto pixel_rotation = phase_map.Bound ?
-                     std::polar(1.0, gabor::TAU * std::remainder(phase_map.sample_pixel(sx, sy), 1.0)) :
+                     std::polar(1.0, gabor::TAU * std::remainder(phase_map.sample_pixel(sx, sy) + advance, 1.0)) :
                      rotation;
                   px -= origin_x;
                   py -= origin_y;
@@ -773,6 +781,22 @@ static ERR GABORFX_SET_Phase(extGaborFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
+PhaseRate: Advances #Phase in turns per second.
+
+Each draw adds `PhaseRate * Time` to the constant or mapped #Phase.  An unset @VectorScene.Time counts as zero.
+The default rate is zero.  Negative rates reverse the motion.
+
+*********************************************************************************************************************/
+
+static ERR GABORFX_SET_PhaseRate(extGaborFX *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   return update_gabor(Self, Self->PhaseRate, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Profile: Selects the cross-section of each `PHASOR` stripe.
 Lookup: FLP
 
@@ -936,6 +960,7 @@ ERR gabor_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.AngleJitter != 0) Element.attribute("angleJitter", Effect.AngleJitter);
    if (Effect.WavelengthJitter != 0) Element.attribute("wavelengthJitter", Effect.WavelengthJitter);
    if (Effect.Phase != 0) Element.attribute("phase", Effect.Phase);
+   if (Effect.PhaseRate != 0) Element.attribute("phaseRate", Effect.PhaseRate);
    if (Effect.StripeWidth != 1) Element.attribute("stripeWidth", Effect.StripeWidth);
    if (Effect.FieldStrength != 1) Element.attribute("fieldStrength", Effect.FieldStrength);
 
@@ -959,6 +984,7 @@ static const FieldArray clGaborFXFields[] = {
    { "AngleJitter",      FDF_DOUBLE|FDF_RW, nullptr, GABORFX_SET_AngleJitter },
    { "WavelengthJitter", FDF_DOUBLE|FDF_RW, nullptr, GABORFX_SET_WavelengthJitter },
    { "Phase",            FDF_DOUBLE|FDF_RW, nullptr, GABORFX_SET_Phase },
+   { "PhaseRate",        FDF_DOUBLE|FDF_RW, nullptr, GABORFX_SET_PhaseRate },
    { "StripeWidth",      FDF_DOUBLE|FDF_RW, nullptr, GABORFX_SET_StripeWidth },
    { "FieldStrength",    FDF_DOUBLE|FDF_RW, nullptr, GABORFX_SET_FieldStrength },
    { "FieldMode",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GABORFX_SET_FieldMode, &clGaborFXGBF },
@@ -1009,6 +1035,15 @@ static std::pair<double, double> gabor_map_reach(const extFilterEffect *Base,
 
 //********************************************************************************************************************
 
+static double gabor_time_key(const extFilterEffect *Effect, double Time)
+{
+   const auto fx = (const extGaborFX *)Effect;
+   const double advance = Time * fx->PhaseRate;
+   return active_filter_param(fx, GABOR_PHASE) ? advance : fx->effective_phase(advance);
+}
+
+//********************************************************************************************************************
+
 filter_operation describe_gaborfx(const extFilterEffect *Effect)
 {
    return {
@@ -1029,6 +1064,7 @@ filter_operation describe_gaborfx(const extFilterEffect *Effect)
       },
       .Format = ((const extGaborFX *)Effect)->OutputMode IS FOM::HEIGHT ?
                 filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .TimeKey = ((const extGaborFX *)Effect)->PhaseRate != 0 ? gabor_time_key : nullptr,
       .LocalCoordinates = true,
       .PointReach = gabor_map_reach
    };

@@ -1354,7 +1354,7 @@ end
    end
    verify('5', 0, 0, 0, 0, 'xmlns:xvg="urn:foreign"')
    for mode in values(array<str> { 'svg1', 'svg2' }) do
-      verify('5', 0, 0, 0, 0, KOTUKU_NS .. f' xvg:compliance="{mode}"')
+      verify('5', 5, 5, 5, 5, KOTUKU_NS .. f' xvg:compliance="{mode}"')
    end
 end
 
@@ -4437,7 +4437,7 @@ end
    check fx.set('compliance', FXC_SVG1)
    assert(effectXML(svg).startsWith('<feTurbulence '), 'An explicit SVG1 must write feTurbulence')
 
-   -- A scene that is SVG2 resolves INHERIT to SVG2, so XMLDef is standard even with an extension (which cannot draw).
+   -- A scene that is SVG2 resolves INHERIT to SVG2, so XMLDef is standard even with an extension.
 
    local standard <close> = document('<feTurbulence baseFrequency="0.05" seed="3"/>', nil, 64)
    local strict = turbulenceFX(standard)
@@ -5035,14 +5035,19 @@ end
    assert(imageDifference(bmp_long, draw(saved, 32)) is 0, 'Saved SVG OKLCH xvg:feGradientMap must render identically')
 end
 
-@Test global function StrictSVGIgnoresFilterParameterMaps()
-   local parameter = '<xvg:param target="persistence" in="SourceAlpha" min="0.2" max="0.8"/>'
+@Test global function SVGCompliancePreservesFilterParameterMaps()
    for version in values(array<str> { 'svg1', 'svg2' }) do
       local attributes = KOTUKU_NS .. f' xvg:compliance="{version}"'
       for primitive in values(array<str> { 'feTurbulence', 'xvg:feFractalNoise', 'xvg:feCellular', 'xvg:fePaving' }) do
-         local plain <close> = document(f'<{primitive}/>', nil, 64, attributes)
+         local target = primitive is 'xvg:fePaving' ? 'jointWidth' : 'persistence'
+         local parameter = f'<xvg:param target="{target}" in="SourceAlpha" min="0.2" max="0.8"/>'
          local mapped <close> = document(f'<{primitive}>{parameter}</{primitive}>', nil, 64, attributes)
-         assert(effectXML(mapped) is effectXML(plain), f'{version} must ignore parameter maps on {primitive}')
+         if primitive is 'feTurbulence' then
+            local _, binding = check turbulenceFX(mapped).acGetKey(target)
+            assert(binding.find('SourceAlpha'), 'The standard kernel must retain its dormant map')
+            mapped.scene.compliance = VSC_NONE
+         end
+         assert(effectXML(mapped).find('xvg:param'), f'{version} must keep parameter maps on {primitive}')
       end
    end
 end
@@ -5753,7 +5758,7 @@ end
       f'The dormant particle must be written with in="none": {effectXML(svg)}')
 end
 
--- Parameter maps on xvg:feScatter round-trip, and strict scenes parse the element but ignore its maps.
+-- Parameter maps on xvg:feScatter round-trip in every compliance mode.
 
 @Test global function ScatterParameterMapsRoundTripInSVG()
    local content = '<rect width="64" height="64" fill="white" filter="url(#f)"/>'
@@ -5791,11 +5796,9 @@ end
 
    for version in values(array<str> { 'svg1', 'svg2' }) do
       local attrs = KOTUKU_NS .. f' xvg:compliance="{version}"'
-      local strict_plain <close> = document(mask .. scatter.replace('{params}', ''), content, 64, attrs,
-         'filterUnits="userSpaceOnUse"')
       local strict_mapped <close> = document(mask .. scatter.replace('{params}', params), content, 64, attrs,
          'filterUnits="userSpaceOnUse"')
-      assert(effectXML(strict_mapped) is effectXML(strict_plain), f'{version} must ignore the scatter maps')
+      assert(effectXML(strict_mapped) is xml, f'{version} must retain the scatter maps')
       assert(scatterFX(strict_mapped), f'{version} must still parse xvg:feScatter')
    end
 end
@@ -6833,8 +6836,7 @@ end
    end
 end
 
--- The element is a Kotuku extension.  Without the namespace it is not recognised, and a compliant scene skips a
--- filter that contains it.
+-- The namespace identifies the extension at every compliance level.
 
 @Test global function IsoLineRequiresKotukuExtensions()
    local plain <close> = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
@@ -6846,7 +6848,7 @@ end
    assert(isolinePixel(relaxed, 4, 4) is '255,0,0,255', 'The extension draws in a NONE scene')
    local strict <close> = contourDocument(effects, 'xvg:compliance="svg2"')
    assert(strict.scene.compliance is VSC_SVG2, 'The document must request SVG2 compliance')
-   assert(isolinePixel(strict, 4, 4) != '255,0,0,255', 'An SVG2 scene must not draw the extension')
+   assert(isolinePixel(strict, 4, 4) is '255,0,0,255', 'An SVG2 scene must draw the extension')
 end
 
 @Test global function IsoLineAttributesAnimate()
@@ -7095,10 +7097,7 @@ end
    assert(percentileFX(plain) is nil, 'fePercentile without the Kotuku namespace must be ignored')
 end
 
--- Like the other xvg: filter elements, xvg:fePercentile draws in a document that declares strict compliance, but the
--- parser ignores its xvg:param children there.
-
-@Test global function PercentileStrictComplianceIgnoresParameterMaps()
+@Test global function PercentileStrictComplianceRetainsParameterMaps()
    for mode in values(array<str> { 'svg1', 'svg2' }) do
       local svg <close> = percentileDocument('<feFlood flood-color="white" result="mask"/>' ..
          '<xvg:fePercentile in="SourceGraphic" radius="2" percentile="0" alphaMode="ranked">' ..
@@ -7106,9 +7105,9 @@ end
          f'xvg:compliance="{mode}"')
       local fx = percentileFX(svg)
       assert(fx, f'xvg:fePercentile must be created under {mode}')
-      local _, binding = fx.acGetKey('percentile')
-      assert((binding ?? '') is '', f'The parameter map must be ignored under {mode}')
-      assert(percentilePixel(svg, 17, 17) is '0,0,0,0', f'The constant erosion must draw under {mode}')
+      local _, binding = check fx.acGetKey('percentile')
+      assert(binding.find('max=100'), f'The parameter map must be retained under {mode}')
+      assert(percentilePixel(svg, 17, 17) is '0,255,0,255', f'The mapped dilation must draw under {mode}')
    end
 end
 
@@ -7240,8 +7239,8 @@ end
    for mode in values(array<str> { 'svg1', 'svg2' }) do
       local strict <close> = percentileDocument(effects, nil, f'xvg:compliance="{mode}"')
       local alpha = mGfx.ReadRGBPixel(draw(strict, 64), 32, 12).alpha
-      assert(alpha is 0, f'{mode} must use the length field')
-      assert(not effectXML(strict).find('xvg:param', 0, true), f'{mode} must ignore parameter map children')
+      assert(alpha > 0, f'{mode} must use the mapped length')
+      assert(effectXML(strict) is xml, f'{mode} must preserve parameter map children')
    end
 end
 
@@ -7503,7 +7502,7 @@ end
    assert(fx.xmlDef is 'feOffset dx="3" dy="0"', 'Map rejection must preserve the base offset')
 end
 
-@Test global function TransformRequiresKotukuNamespaceAndComplianceNone()
+@Test global function TransformRequiresKotukuNamespace()
    local content = '<rect x="16" y="16" width="16" height="16" fill="lime" filter="url(#f)"/>'
    local alternative <close> = percentileDocument('<t:feTransform xmlns:t="http://www.kotuku.dev/xmlns/svg" ' ..
       'transform="translate(2 3) scale(2)" edgeMode="duplicate" resampleMethod="nearest"/>', content)
@@ -7516,14 +7515,14 @@ end
    for mode in values(array<str> { 'svg1', 'svg2' }) do
       local strict <close> = percentileDocument('<feOffset dx="3"/><xvg:feTransform matrix="2 0 0 2 0 0"/>',
          content, f'xvg:compliance="{mode}"')
-      assert(effectXML(strict) is '<feOffset in="SourceGraphic" dx="3" dy="0"/>',
-         f'{mode} must retain feOffset and skip xvg:feTransform')
+      local xml = effectXML(strict)
+      assert(xml.find('<feOffset') and xml.find('<xvg:feTransform'), f'{mode} must retain both transforms')
       local original <close> = draw(strict, 64)
-      assert(mGfx.ReadRGBPixel(original, 17, 24).alpha is 0, f'{mode}: the original left edge must shift')
-      assert(mGfx.ReadRGBPixel(original, 33, 24).green is 255, f'{mode}: the translated rectangle must draw')
+      assert(mGfx.ReadRGBPixel(original, 33, 24).alpha is 0, f'{mode} must scale the translated rectangle')
+      assert(mGfx.ReadRGBPixel(original, 42, 40).green is 255, f'{mode} must draw the transformed rectangle')
       local reloaded <close> = obj.new('SVG', { statement=saveFilterDocument(strict) })
       local restored <close> = draw(reloaded, 64)
-      assert(imageDifference(original, restored) is 0, f'{mode}: feOffset must render identically after export')
+      assert(imageDifference(original, restored) is 0, f'{mode} must render both transforms identically after export')
    end
 end
 
@@ -8117,17 +8116,17 @@ end
    end
 end
 
-@Test global function StrictScenesIgnoreResolutionAttributes()
+@Test global function StrictScenesPreserveResolutionAttributes()
    for compliance in values(array<str> { 'svg1', 'svg2' }) do
       local svg <close> = document(RESOLUTION_BLUR, RESOLUTION_CONTENT, 64,
          KOTUKU_NS .. f' xvg:compliance="{compliance}"', RESOLUTION_UNITS)
       assert(svg.scene.compliance != VSC_NONE, f'The {compliance} scene must remain strict')
       local blur = scaledFX(svg, 'BlurFX')
-      assert((blur.resolutionScale is 1) and (blur.scaleFilter is VSM_AUTO),
-         f'A {compliance} scene must ignore the resolution attributes')
+      assert((blur.resolutionScale is 0.5) and (blur.scaleFilter is VSM_BICUBIC),
+         f'A {compliance} scene must retain the resolution attributes')
       local bmp <close> = draw(svg, 64)
       assert(mGfx.ReadRGBPixel(bmp, 30, 25).alpha is 255, f'The {compliance} scene must still draw the filter')
-      assert(not effectXML(svg).find('xvg:', 0, true), f'A {compliance} export must not gain resolution attributes')
+      assert(effectXML(svg).find('xvg:resolutionScale'), f'A {compliance} export must retain the resolution scale')
    end
 end
 
@@ -8227,7 +8226,9 @@ end
    assert(#filter.children('FilterCurve') is 1, 'Only the Kotuku namespace can declare shared curves')
    for mode in values(array<str> { 'svg1', 'svg2' }) do
       local strict <close> = document(effects, nil, 32, xmlns .. f' xvg:compliance="{mode}"')
-      assert(not effectXML(strict).find('xvg:', 0, true), f'{mode} must omit the curve definitions and profiles')
+      assert(turbulenceFX(strict).compliance is (mode is 'svg1' ? FXC_SVG1 : FXC_SVG2),
+         f'Binding a curve must preserve the {mode} presentation mode')
+      assert(effectXML(strict) is effectXML(svg), f'{mode} must retain the curve definition and profile')
    end
 
    local curves = [[
@@ -8383,8 +8384,7 @@ end
    assert(actual is expected, f'The reloaded filter must render the same frames: {actual} vs {expected}')
 end
 
--- The element is a Kotuku extension.  Without the namespace it is not recognised, and a compliant scene does not
--- draw a filter that contains it.
+-- Only the Kōtuku namespace identifies feedback, regardless of scene compliance.
 
 @Test global function FeedbackRequiresKotukuExtensions()
    local plain <close> = feedbackDocument('<feFeedback in="none"/><feFlood flood-color="red"/>')
@@ -8392,9 +8392,56 @@ end
    assert(#filter.children('FeedbackFX') is 0, 'feFeedback in the SVG namespace must not create a FeedbackFX')
 
    local strict <close> = feedbackDocument(FEEDBACK_ACCUMULATOR, 'xvg:compliance="svg2"')
-   local bmp <close> = draw(strict, 16)
+   assert(strict.duration is -1, 'Feedback must drive playback in an SVG2 scene')
+   assert(feedbackFrames(strict, 2) is '64,128', 'An SVG2 scene must accumulate feedback')
    local feedback = feedbackEffect(strict)
-   assert((feedback.frameCount is 0) and (feedback.hasState is 0), 'An SVG2 scene must not retain a frame')
+   assert((feedback.frameCount is 2) and (feedback.hasState is 1), 'An SVG2 scene must retain the last frame')
+end
+
+@Test global function FeedbackTimingAndMotionRoundTrip()
+   local svg <close> = feedbackDocument([[
+      <xvg:feFeedback in="none" scale="4 0.25" timeMode="deltaTime" referenceRate="1" maxDeltaTime="2"
+         deltaTime="0.5" xOffset="25%" dy="-2" rotate="180" origin="50%, 3" resampleMethod="nearest" edgeMode="mirror"/>
+   ]])
+   local fx = feedbackEffect(svg)
+   assert(fx.timeMode is FBT_DELTA_TIME and fx.referenceRate is 1 and fx.maxDeltaTime is 2 and fx.deltaTime is 0.5,
+      'Timing values must be read independently of attribute order')
+   assert(fx.scaleX is 4 and fx.scaleY is 0.25 and fx.rotate is 180 and fx.xOffset is 0.25 and fx.yOffset is -2,
+      'The feedback transform must retain each rate')
+   assert(fx.originX is 0.5 and fx.originY is 3 and fx.resampleMethod is VSM_NEIGHBOUR and fx.edgeMode is FEM_MIRROR,
+      'The pivot and sampling options must be retained')
+   local xml = effectXML(svg)
+   local loaded <close> = feedbackDocument(xml)
+   assert(xml.find('dx="25%"') and xml.find('50%') and effectXML(loaded) is xml,
+      f'Expected percentage units and stable XML, got {xml}')
+   local invalid <close> = feedbackDocument([[
+      <xvg:feFeedback in="none" scale="2 -1" timeMode="deltaTime" referenceRate="0" maxDeltaTime="-1" deltaTime="-1"/>
+   ]])
+   fx = feedbackEffect(invalid)
+   assert(fx.timeMode is FBT_DELTA_TIME and fx.scaleX is 1 and fx.scaleY is 1 and fx.referenceRate is 60 and
+      fx.maxDeltaTime is 0.1 and fx.deltaTime != fx.deltaTime, 'Invalid rates must leave defaults intact')
+end
+
+@Test global function FeedbackSeekReseedsHistory()
+   local svg <close> = feedbackDocument([[
+      <xvg:feFeedback in="SourceGraphic" timeMode="deltaTime" decay="0.5" maxDeltaTime="1" referenceRate="1"
+         scale="1" originX="5" originY="4">
+         <animate attributeName="originX" from="5" to="9" dur="2s"/>
+      </xvg:feFeedback>
+   ]])
+   local fx = feedbackEffect(svg)
+   function sample(Time:num, Count:num, Alpha:num)
+      check svg.acSeek(Time, SEEK_START)
+      local bmp <close> = draw(svg, 16)
+      local value = mGfx.ReadRGBPixel(bmp, 8, 8).alpha
+      assert(fx.frameCount is Count and math.abs(value - Alpha) <= 1,
+         f'At {Time} expected frame {Count} with alpha {Alpha}, got {fx.frameCount} and {value}')
+   end
+   sample(0, 1, 255)
+   sample(1, 2, 128)
+   assert(fx.originX is 7 and fx.originY is 4, 'Feedback must follow an animated pivot')
+   sample(1, 3, 128)
+   sample(0.5, 1, 255)
 end
 
 @Test global function FeedbackAttributesAnimate()

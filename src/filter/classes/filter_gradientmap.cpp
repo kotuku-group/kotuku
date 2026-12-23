@@ -1135,7 +1135,7 @@ static ERR GRADIENTMAPFX_SET_Offset(extGradientMapFX *Self, double Value)
 Profile: Remaps the normalised input position before the colour ramp is sampled.
 
 Assign an expression, preset, or `#name` reference to a @FilterCurve owned by this filter.  Reading returns the
-canonical expression.  Assign an empty string to clear it.  Profiles require scene compliance `NONE`.
+canonical expression.  Assign an empty string to clear it.
 
 -FIELD-
 ProfileCurve: Provides direct access to the @FilterCurve used by #Profile.

@@ -911,8 +911,7 @@ BevelProfile: Shapes the bevel of each element in `HEIGHT` mode.
 
 Assign an expression, preset, or `#name` reference to a @FilterCurve owned by this filter.  The curve maps the
 normalised distance into the bevel to the fraction of the element height above the joint height.  Reading returns
-the canonical expression.  Assign an empty string to restore the default linear bevel.  Requires scene compliance
-`NONE`.
+the canonical expression.  Assign an empty string to restore the default linear bevel.
 
 -FIELD-
 BevelWidth: Width of the bevel transition inside each element edge, in pattern units.
@@ -991,8 +990,7 @@ EdgeProfile: Shapes partial element coverage in `MASK` and `COLOUR` modes.
 
 Assign an expression, preset, or `#name` reference to a @FilterCurve owned by this filter.  The curve is applied
 to the coverage between a fully covered element and a joint, including antialiased edges.  Reading returns the
-canonical expression.  Assign an empty string to restore the default linear coverage.  Requires scene compliance
-`NONE`.
+canonical expression.  Assign an empty string to restore the default linear coverage.
 
 Where a thin joint is covered by more than one element, the curve shapes their combined coverage and each element
 keeps its share of the result.  When #EdgeSoftness is narrower than an output pixel, the curve shapes the one-pixel

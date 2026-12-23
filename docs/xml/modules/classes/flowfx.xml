@@ -412,7 +412,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <type>STRING</type>
       <description>
 <p>Maps distance from the edge (0) to the crest (1) to a height fraction in <code>STREAMLINES</code> and <code>FOLDS</code> modes.  In <code>STREAMLINES</code> the height can also determine which overlapping strand supplies the ID or direction. <code>Cylinder</code> gives a semicircular ridge, <code>Parabola</code> and <code>Cosine</code> give smooth arches, <code>Linear</code> gives a triangular ridge, and <code>Flat</code> gives a constant height.</p>
-<p>Assign a preset, expression or <code>#name</code> reference to a filter-owned <class name="FilterCurve">FilterCurve</class>.  Reading returns the canonical expression.  An empty string selects the default cylinder.  Requires scene compliance <code>NONE</code>.</p>
+<p>Assign a preset, expression or <code>#name</code> reference to a filter-owned <class name="FilterCurve">FilterCurve</class>.  Reading returns the canonical expression.  An empty string selects the default cylinder.</p>
       </description>
     </field>
 

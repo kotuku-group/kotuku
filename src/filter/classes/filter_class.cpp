@@ -40,8 +40,8 @@ The filter's output is composited into the target with the blend mode resolved f
 for @Vector.ColourSpace, and the filter's #Opacity is applied at the same time.  The filter's own #ColourSpace
 governs effect processing only and does not affect how the output is composited.
 
-#Precision defaults to `SDR`.  Set it to `HDR` with @VectorScene.Compliance set to `NONE` to enable floating-point
-colour on effects that support it.  Other colour effects continue to use 8-bit images.  Before an 8-bit effect
+#Precision defaults to `SDR`.  Set it to `HDR` to enable floating-point colour on effects that support it.
+Other colour effects continue to use 8-bit images.  Before an 8-bit effect
 or scene composition, linear RGB is clamped to the range 0 to 1 and encoded as sRGB.  Use #Evaluate() to read the
 unclipped values of a floating-point result.
 
@@ -309,6 +309,7 @@ static ERR VECTORFILTER_Evaluate(extVectorFilter *Self, struct vf::Evaluate *Arg
 
    filter_offscene_request request = {
       .Width = width, .Height = height, .Source = Args->Source, .Output = filter_output_format::ANY,
+      .Time = Self->Scene->Time,
       .Deliver = [&](const filter_step &Step) -> ERR {
          const auto components = offscene_components(Step.Format);
          if (samples.size() != pixels * components) return log.warning(ERR::InvalidState);
@@ -457,6 +458,7 @@ static ERR VECTORFILTER_ExtractPaths(extVectorFilter *Self, struct vf::ExtractPa
    std::vector<size_t> offsets;
    filter_offscene_request request = {
       .Width = Args->Width, .Height = Args->Height, .Source = Args->Source, .Output = filter_output_format::ANY,
+      .Time = Self->Scene->Time,
       .Deliver = [&](const filter_step &Step) -> ERR {
          if (Step.Format != filter_surface_format::SCALAR_F32) return ERR::InvalidState;
          return extract_offscene_paths(Step.Result, Args->Width, Args->Height, levels, Args->Tolerance,
@@ -766,6 +768,7 @@ static ERR VECTORFILTER_RenderTo(extVectorFilter *Self, struct vf::RenderTo *Arg
    filter_offscene_request request = {
       .Width = target->Width, .Height = target->Height, .Source = Args->Source,
       .Output = grey16 ? filter_output_format::SCALAR_F32 : filter_output_format::RGBA8,
+      .Time = Self->Scene->Time,
       .Deliver = [&](const filter_step &Step) -> ERR {
          if (grey16) write_offscene_grey16(Step.Result, target);
          else if (Step.Format IS filter_surface_format::RGBA_F32) write_hdr_bitmap(Step.Result, target);

@@ -117,6 +117,47 @@ struct filter_sampling {
 };
 
 //********************************************************************************************************************
+// A weak vector link and the two fields that locate the anchor in its local coordinates.
+
+struct filter_xml_element;
+
+struct filter_origin_ref {
+   const Unit &X, &Y;
+   mutable objVector *Target = nullptr;
+   std::string TargetName;
+
+   filter_origin_ref(const Unit &AnchorX, const Unit &AnchorY) : X(AnchorX), Y(AnchorY) { }
+   filter_origin_ref(const filter_origin_ref &) = delete;
+   ~filter_origin_ref() { if (Target) Target->unpinWeak(); }
+
+   bool configured() const { return Target or (not TargetName.empty()); }
+   ERR set_target(extFilterEffect *, objVector *);
+   ERR set_name(extFilterEffect *, std::string_view);
+   ERR write_xml(const extFilterEffect &, filter_xml_element &) const;
+};
+
+template<class T> struct filter_origin_fields {
+   static ERR get_target(T *Self, objVector **Value) {
+      validate_object_link(Self->OriginRef.Target);
+      *Value = Self->OriginRef.Target;
+      return ERR::Okay;
+   }
+
+   static ERR set_target(T *Self, objVector *Value) {
+      return Self->OriginRef.set_target(Self, Value);
+   }
+
+   static ERR get_name(T *Self, std::string_view &Value) {
+      Value = Self->OriginRef.TargetName;
+      return ERR::Okay;
+   }
+
+   static ERR set_name(T *Self, const std::string_view &Value) {
+      return Self->OriginRef.set_name(Self, Value);
+   }
+};
+
+//********************************************************************************************************************
 // The input arrangement and sampling reach of an effect class.  See describe_filter_operation().
 
 struct filter_step;
@@ -143,6 +184,8 @@ struct filter_operation {
    NMC NormalOutput = NMC::Y_DOWN; // Export convention.  Resampling, cache entries and feedback use image axes.
    bool Cacheable = true;    // False for stateful or arbitrary-callback effects (e.g. CustomFX)
    bool ContentKeyed = false; // Drawn on every pass because it reads external state; its key digests the output
+   double (*TimeKey)(const extFilterEffect *, double) = nullptr; // Clock-dependent part of the step key
+   const filter_origin_ref *Origin = nullptr; // Pivot fields sampled before reach and cache lookup
    bool LocalCoordinates = false; // Can render with the full filter region as the device-pixel origin
    bool PropagatesNormalMap = false; // Preserve normal-map data from the primary producer
    bool ViewportOffsetKeyed = false; // Include the viewport offset when caching in local coordinates
@@ -232,7 +275,6 @@ struct filter_curve_slot {
 
 //********************************************************************************************************************
 
-struct filter_xml_element;
 using filter_positions = std::unordered_map<objFilterEffect *, size_t>;
 
 // Optional extension for effects that declare named inputs or parameter maps, or produce numerical output.
@@ -250,7 +292,6 @@ struct filter_effect_extension {
    std::span<const filter_curve_slot> Curves = {}; // FilterCurve slots read by the effect
    // Optional.  Returns false for a curve slot that the effect's current settings do not read.
    bool (*CurveActive)(const extFilterEffect *, uint16_t CurveSlotID) = nullptr;
-   bool (*CurvesAllowed)(const extFilterEffect *) = nullptr; // Optional effect-level compliance check
    void (*ParamSampling)(const extFilterEffect *, uint16_t ParamID, filter_sampling &) = nullptr;
    bool XMLActiveOnly = false; // Omit dormant named bindings when the effect's syntax depends on its active inputs
    ERR (*BindXML)(const extFilterEffect &, filter_xml_element &, const filter_positions &, size_t Consumer,
@@ -368,6 +409,8 @@ struct filter_step {
    TClipRectangle<int> StepClip = { 0 };       // Processing rectangle on this step's pixel grid
    TClipRectangle<double> Subregion = { 0.0 }; // Client user coordinates.
    TClipRectangle<double> RequiredOutput = { 0.0 }; // Scene pixels needed by consumers during source-read planning
+   std::optional<agg::point_d> Pivot;  // Tracked point in client coordinates, independent of the step grid
+   std::optional<agg::point_d> pivot(const filter_render_context &) const;
    bool CaptureInputs = false;         // This step supplies a consumer that requires off-page input pixels
    size_t Consumers = 0;               // Remaining bindings that read Result
    filter_surface *Surface = nullptr;  // Storage for Result while it is live, unless the step cache owns it
@@ -521,6 +564,8 @@ struct filter_render_context : filter_render_frame {
    VCS ClientColourSpace;             // The client's resolved colour space, used when capturing SourceGraphic
    const vector_render_services *Services; // Vector module functions, supplied with the render request
    uint64_t Revision;                 // Filter GraphRevision when the draw started.  A mismatch aborts the draw.
+   double Time = std::numeric_limits<double>::quiet_NaN(); // Scene seconds sampled for this draw
+   double FeedbackTime = 0.0; // Shared sample for feedback, including the fallback when Time is unset
    int PageWidth = 0, PageHeight = 0; // Visible area in scene pixels: the client's page or the off-scene output
    TClipRectangle<double> OutputBounds = { 0.0 }; // Required output in scene device pixels; defaults to page_bounds()
    bool HasOutputBounds = false;
@@ -555,6 +600,23 @@ struct filter_render_context : filter_render_frame {
    size_t LiveSurfaces = 0, PeakLiveSurfaces = 0; // Checked-out surface count
    size_t Allocations = 0, AllocatedBytes = 0, Reuses = 0; // Storage statistics for diagnostic logging
    size_t CacheHits = 0, CacheMisses = 0;         // Step cache statistics for diagnostic logging
+
+   double scene_time() const { return std::isfinite(Time) ? Time : 0.0; }
+
+   // Text generates its path around the first baseline and applies its position through Transform.  Other shapes
+   // build the position into their path.  This is the text's position in its own user space, or zero otherwise.
+
+   agg::point_d client_origin() const {
+      if (ClientVector->classID() != CLASSID::VECTORTEXT) return { 0, 0 };
+      return { ClientVector->FinalX, ClientVector->FinalY };
+   }
+
+   // Maps the client's user space, in which its filter coordinates are given, to the scene.
+
+   agg::trans_affine client_transform() const {
+      const auto origin = client_origin();
+      return agg::trans_affine_translation(-origin.x, -origin.y) * ClientVector->Transform;
+   }
 
    TClipRectangle<double> device_bounds(const TClipRectangle<double> &Bounds) const {
       return { Bounds.left * SceneToDevice.sx + SceneToDevice.tx, Bounds.top * SceneToDevice.sy + SceneToDevice.ty,
@@ -1349,6 +1411,7 @@ struct filter_offscene_request {
    int Width = 0, Height = 0;         // Output area in pixels, which is also the user space of the draw
    const objBitmap *Source = nullptr; // Optional SourceGraphic content, aligned to the output's (0,0)
    filter_output_format Output = filter_output_format::RGBA8;
+   double Time = std::numeric_limits<double>::quiet_NaN();
    // Receives the final step after a successful draw, before its storage is released.
    std::function<ERR(const filter_step &)> Deliver;
 };

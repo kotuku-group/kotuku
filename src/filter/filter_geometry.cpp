@@ -1,6 +1,120 @@
 // Filter region and primitive geometry.
 
 //********************************************************************************************************************
+
+ERR filter_origin_ref::set_target(extFilterEffect *Effect, objVector *Value)
+{
+   if (Value) {
+      if (Value->Class->BaseClassID != CLASSID::VECTOR) return ERR::WrongClass;
+      if (Value->collecting()) return ERR::MarkedForDeletion;
+   }
+   if ((Target IS Value) and TargetName.empty()) return ERR::Okay;
+
+   if (Value) Value->pinWeak();
+   if (Target) Target->unpinWeak();
+   Target = Value;
+   TargetName.clear();
+   if (Effect->Filter) Effect->Filter->GraphRevision++;
+   effect_modified(Effect);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+ERR filter_origin_ref::set_name(extFilterEffect *Effect, std::string_view Name)
+{
+   if (Name.starts_with('#')) Name.remove_prefix(1);
+   if ((Name IS TargetName) and (not Name.empty() or (not Target))) return ERR::Okay;
+
+   if (Target) Target->unpinWeak();
+   Target = nullptr;
+   TargetName = Name;
+   if (Effect->Filter) Effect->Filter->GraphRevision++;
+   effect_modified(Effect);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Keep a forward reference intact even if its definition has not been created.  For direct references, use the
+// first name in lexical order, as SourceFX does.
+
+ERR filter_origin_ref::write_xml(const extFilterEffect &Effect, filter_xml_element &Element) const
+{
+   validate_object_link(Target);
+   std::string_view name = TargetName;
+   if (name.empty()) {
+      if (not Target) return ERR::Okay;
+      if ((not Effect.Filter) or (not Effect.Filter->Scene)) return ERR::NoSupport;
+      for (const auto &[id, def] : Effect.Filter->Scene->Defs) {
+         if ((def IS Target) and (not id.empty()) and (name.empty() or (id < name))) name = id;
+      }
+      if (name.empty()) return ERR::NoSupport;
+   }
+   Element.attribute("originRef", "#" + std::string(name));
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Resolve before the planner shifts the origin for local rendering or scales an individual step.  An enclosing
+// capture can already be on a different grid, so map the scene point to that grid before undoing ToScene.
+
+static bool resolve_origin_ref(const filter_origin_ref &Ref, const filter_render_context &Render,
+   agg::point_d &ClientPoint, bool &External)
+{
+   validate_object_link(Ref.Target);
+   auto client = Render.ClientVector;
+   if ((not client) or (not client->Scene) or (not Render.Services) or (not Render.Services->resolve_vector_point)) {
+      return false;
+   }
+
+   if ((not Ref.Target) and (not Ref.TargetName.empty())) {
+      OBJECTPTR def;
+      if ((client->Scene->findDef(Ref.TargetName, &def) != ERR::Okay) or
+          (def->Class->BaseClassID != CLASSID::VECTOR) or def->collecting()) return false;
+      def->pinWeak();
+      Ref.Target = (objVector *)def;
+   }
+
+   auto target = (extVector *)Ref.Target;
+   if (not target) return false;
+   SharedObjectAccess access(target);
+   if ((not access.granted()) or (target->Scene != client->Scene)) return false;
+   if (not Render.Services->resolve_vector_point(target, Ref.X, Ref.Y, ClientPoint)) return false;
+
+   auto inverse = Render.ToScene;
+   if (not invert_filter_transform(inverse)) return false;
+   Render.SceneToDevice.transform(&ClientPoint.x, &ClientPoint.y);
+   inverse.transform(&ClientPoint.x, &ClientPoint.y);
+   if ((not std::isfinite(ClientPoint.x)) or (not std::isfinite(ClientPoint.y))) return false;
+
+   // The client's own revision cannot report motion on another branch.
+   auto node = target;
+   while (node and (node != client)) node = get_parent(node);
+   External = not node;
+   return true;
+}
+
+//********************************************************************************************************************
+// Use the ordinary primitive coordinates when there is no live anchor.  Percentages refer to the filter region.
+
+std::optional<agg::point_d> filter_step::pivot(const filter_render_context &Render) const
+{
+   if (Pivot) return Pivot;
+   const auto &origin = *Operation.Origin;
+   const auto &region = Render.FilterRegion;
+   const auto &bounds = Render.ClientBounds;
+   const bool box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
+   if (box and ((not origin.X.scaled()) or (not origin.Y.scaled())) and (not bounds.valid())) return {};
+
+   auto resolve = [box](const Unit &Value, double Start, double Size, double BoundsStart, double BoundsSize) {
+      if (Value.scaled()) return Start + Value.Value * Size;
+      return box ? BoundsStart + Value.Value * BoundsSize : Value.Value;
+   };
+   return agg::point_d { resolve(origin.X, region.left, region.width(), bounds.left, bounds.width()),
+      resolve(origin.Y, region.top, region.height(), bounds.top, bounds.height()) };
+}
+
+//********************************************************************************************************************
 // Compute a bounding box region when the AspectRatio is NONE.  The region extends from the bounds by distances
 // measured against the normalised diagonal, so that the margin around the content is the same on every side for any
 // shape.  The default region of (-10%, -10%, 120%, 120%) adds 10% of the diagonal to each side.
@@ -105,7 +219,7 @@ ERR prepare_filter_geometry(extVectorFilter *Self, filter_chain_bounds *Chain)
 
    TClipRectangle<double> bounds;
    if (const auto client = render.ClientVector) {
-      render.ToScene = client->Transform * render.SceneToDevice;
+      render.ToScene = render.client_transform() * render.SceneToDevice;
       auto inverse = render.ToScene;
       if (not invert_filter_transform(inverse)) {
          // A finite transform can collapse a client to zero area during a zoom animation.
@@ -120,6 +234,11 @@ ERR prepare_filter_geometry(extVectorFilter *Self, filter_chain_bounds *Chain)
       else {
          bounds = initial_bounds;
          render.Services->calc_local_boundary(client, bounds);
+         const auto origin = render.client_origin();
+         bounds.left   += origin.x;
+         bounds.top    += origin.y;
+         bounds.right  += origin.x;
+         bounds.bottom += origin.y;
       }
 
       if ((Self->GraphRevision != render.Revision) or Self->collecting() or client->collecting()) {
@@ -133,7 +252,8 @@ ERR prepare_filter_geometry(extVectorFilter *Self, filter_chain_bounds *Chain)
       if ((bounds.right < bounds.left) or (bounds.bottom < bounds.top)) bounds = { 0.0 };
       if (Chain) Chain->Client = bounds;
       render.ClientBounds = bounds;
-      render.ClientPathBounds = client->Bounds;
+      // Text has no children to measure and its Bounds omit the descent.
+      render.ClientPathBounds = (client->classID() IS CLASSID::VECTORTEXT) ? bounds : client->Bounds;
 
       if ((render.FilterUnits IS VUNIT::BOUNDING_BOX) and (render.AspectRatio != VFA::NONE)) {
          if (Chain and Chain->Scene) render.SceneBounds = *Chain->Scene;
@@ -198,6 +318,17 @@ ERR prepare_filter_geometry(extVectorFilter *Self, filter_chain_bounds *Chain)
       render.FilterRegion.top    -= Self->PadTop;
       render.FilterRegion.right  += Self->PadRight;
       render.FilterRegion.bottom += Self->PadBottom;
+   }
+
+   for (auto &step : render.Plan.Steps) {
+      auto origin = step.Operation.Origin;
+      if (not origin) continue;
+      step.Pivot.reset();
+      step.Operation.ContentKeyed = false;
+      if (not origin->configured()) continue;
+
+      agg::point_d point;
+      if (resolve_origin_ref(*origin, render, point, step.Operation.ContentKeyed)) step.Pivot = point;
    }
 
    return finite_region(render.FilterRegion) ? ERR::Okay : ERR::InvalidValue;

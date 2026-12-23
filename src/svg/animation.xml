@@ -777,7 +777,20 @@
     <element name="feFeedback" class="FeedbackFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
       <include group="filter-primitive"/>
       <include group="filter-in"/>
-      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance,FeedbackSource,Paused"/>
+      <auto-fields ns="any" unit-context="primitive-diag"
+        exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance,FeedbackSource,Paused,XOffset,YOffset,OriginX,OriginY"/>
+      <attr name="dx" field="XOffset" aliases="xOffset" unit-context="primitive-x" ns="any"/>
+      <attr name="dy" field="YOffset" aliases="yOffset" unit-context="primitive-y" ns="any"/>
+      <attr name="originX" field="OriginX" unit-context="primitive-x" ns="any"/>
+      <attr name="originY" field="OriginY" unit-context="primitive-y" ns="any"/>
+      <attr name="origin" codec="length-opt-pair" ns="any">
+        <bind slot="0" field="OriginX" unit-context="primitive-x"/>
+        <bind slot="1" field="OriginY" unit-context="primitive-y" fallback-slot="0"/>
+      </attr>
+      <attr name="scale" codec="number-opt-pair" ns="any">
+        <bind slot="0" field="ScaleX"/>
+        <bind slot="1" field="ScaleY" fallback-slot="0"/>
+      </attr>
       <attr name="paused" field="Paused" codec="bool" ns="any"/>
     </element>
 

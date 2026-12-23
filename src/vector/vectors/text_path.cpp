@@ -304,6 +304,7 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
    }
 
    Vector->txWrappedLines = 0;
+   Vector->txDescent = 0;
 
    auto &lines = Vector->txLines;
    if (lines.empty()) return;
@@ -961,6 +962,7 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
    auto total_lines = std::ssize(Vector->txLines) + wrapped_lines;
    if (total_lines > 1) Vector->Bounds.bottom += (total_lines - 1) * line_pitch;
    if (not guide) Vector->Bounds.bottom += (std::ssize(Vector->txLines) - 1) * Vector->paragraph_spacing();
+   Vector->txDescent = pt.descent;
 
    if (decorated) {
       Vector->Bounds.left = std::min(Vector->Bounds.left, decoration_bounds.left);
@@ -976,8 +978,6 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
       Vector->Bounds.right = std::max(Vector->Bounds.right, ink.right);
       Vector->Bounds.bottom = std::max(Vector->Bounds.bottom, ink.bottom);
    }
-
-   update_text_effect_region(Vector);
 
    // If debugging the above boundary calculation, use this for verification of the true values (bear in
    // mind it will provide tighter numbers, which is normal).

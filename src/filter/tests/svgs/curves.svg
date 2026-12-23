@@ -12,7 +12,6 @@
        edgeProfile).  Standard SVG primitives need the xvg: prefix: xvg:profile on feComponentTransfer and
        xvg:octaveProfile on feTurbulence.  A <xvg:curve> element inside a filter defines a named curve that any of its
        primitives can reference as #name, and <xvg:param> children map curve parameters to an upstream result.
-       Curves are a Kōtuku extension and are ignored when the scene enforces SVG1 or SVG2 compliance.
 
        Every gallery plot is drawn by the same four primitives.  The plotted rectangle is filled with a horizontal
        black-to-white ramp, so each pixel's channels hold t.  feComponentTransfer applies the curve to give f(t).  An

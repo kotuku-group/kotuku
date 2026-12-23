@@ -1681,7 +1681,9 @@ void svgState::proc_def_image(XTag &Tag) noexcept
                else log.warning("Unknown <image> units reference '%s'", val.c_str());
                break;
 
-            case SVF_xlink_href: src = val; break;
+            // SVG 2 gives href precedence over xlink:href
+            case SVF_xlink_href: if (src.empty()) src = val; break;
+            case SVF_href:       src = val; break;
             case SVF_id:     id = val; break;
             case SVF_preserveAspectRatio: image->setAspectRatio(parse_aspect_ratio(val)); break;
             // Applying (x,y) values as a texture offset here appears to be a mistake because <use> will deep-clone
@@ -2013,7 +2015,8 @@ void svgState::proc_guide_path(XTag &Tag, OBJECTPTR Parent) noexcept
 
       switch(strhash(Tag.Attribs[a].Name)) {
          case SVF_path:
-         case SVF_xlink_href:  ref = val; break;
+         case SVF_xlink_href:  if (ref.empty()) ref = val; break;
+         case SVF_href:        ref = val; break; // SVG 2 gives href precedence over xlink:href
          case SVF_transition:  transition = val; break;
          case SVF_startOffset:
             log.warning("Guide startOffset is not supported by text layout.");
@@ -2038,7 +2041,7 @@ void svgState::proc_guide_path(XTag &Tag, OBJECTPTR Parent) noexcept
    }
 
    if (ref.empty()) {
-      log.warning("<guidePath> element @ line %d is missing a valid xlink:href attribute.", Tag.LineNo);
+      log.warning("<guidePath> element @ line %d is missing a valid href attribute.", Tag.LineNo);
       return;
    }
 

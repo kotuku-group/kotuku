@@ -9,7 +9,7 @@ black.  The filter's colour interpolation setting has no effect on this calculat
 
 The default #OutputMode writes an 8-bit sRGB image.  Select `HDR` to keep the mapped values in a linear
 floating-point image for further processing or inspection with @VectorFilter.Evaluate().  Both modes produce RGB
-in the range 0 to 1.  Use this effect with @VectorScene.Compliance set to `NONE`.
+in the range 0 to 1.
 
 In an SVG document, use `xvg:feToneMap` with the Kōtuku namespace.  For example,
 `<xvg:feToneMap in="lit" operator="reinhard" exposure="0.5" whitePoint="4"/>` adds half a stop before mapping.

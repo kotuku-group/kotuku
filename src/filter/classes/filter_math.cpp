@@ -15,9 +15,9 @@ a vector field (`VECTOR_F32`) or a colour image.
 
 Operand A is read from the ordinary `Input` binding, operand B from `Mix` and operand C from #Third.  Setting a
 binding to `NONE` selects the matching constant, so a MathFX with `SourceType` of `NONE` acts as a generator.
-Unary operators read A only, and binary operators read A and B.  `POSITION` reads no operands, so its default
-subregion is the filter region.  Bindings that the #Operator does not read are ignored, including when they are unset
-or refer to a removed effect.
+Unary operators read A only, and binary operators read A and B.  `POSITION` and `TIME` read no inputs and
+default to the filter region.  Bindings that the #Operator does not read are ignored, including when they are
+unset or refer to a removed effect.
 
 <header>Operators</header>
 
@@ -44,6 +44,10 @@ All angles are in radians.  Arithmetic uses double precision.
 <type name="POSITION">The position of each pixel centre as a 2D vector, normalised to the primitive subregion so that
 (0, 0) is its top-left corner and (1, 1) its bottom-right corner.  The position is measured in the client's user
 space, so it follows the client's transform.  No operands are read.</type>
+<type name="TIME">Returns `Time * ValueA + ValueB` using @VectorScene.Time in seconds, or zero seconds for an unset
+clock.  The scale defaults to 1 and the offset to 0.  In `VECTOR` mode each component has its own scale and offset,
+with single values broadcast to both components.  Colour output follows the componentwise constant rules below.
+Preserved alpha is opaque.</type>
 </types>
 
 <header>Reading operands</header>
@@ -80,6 +84,7 @@ static int math_operator_arity(MTH Operator)
 {
    switch (Operator) {
       case MTH::POSITION:
+      case MTH::TIME:
          return 0;
 
       case MTH::SQRT:
@@ -147,6 +152,7 @@ class extMathFX : public extFilterEffect {
    std::array<double, 4> ValueB = { 1.0, 0.0, 0.0, 0.0 };
    std::array<double, 4> ValueC = { 0.5, 0.0, 0.0, 0.0 };
    uint8_t ValueACount = 1, ValueBCount = 1, ValueCCount = 1;
+   bool ValueASet = false, ValueBSet = false;
 
    std::array<filter_named_input, 1> MapInputs = {{
       { "Third", {
@@ -202,10 +208,10 @@ static constexpr std::string_view glMathOperatorNames[] = {
    "add", "subtract", "multiply", "divide", "modulo", "min", "max", "pow", "hypot", "sqrt", "exp", "log", "negate",
    "abs", "sign", "floor", "ceil", "round", "fract", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "less",
    "lessEqual", "greater", "greaterEqual", "equal", "notEqual", "lerp", "clamp", "smoothstep", "select", "pack",
-   "vecX", "vecY", "length", "dot", "normalise", "position"
+   "vecX", "vecY", "length", "dot", "normalise", "position", "time"
 };
 
-static_assert(std::size(glMathOperatorNames) IS size_t(MTH::POSITION) + 1);
+static_assert(std::size(glMathOperatorNames) IS size_t(MTH::TIME) + 1);
 
 //********************************************************************************************************************
 // How an operand is read for the current operator and output mode.  See the -CLASS- documentation for the rules.
@@ -219,7 +225,7 @@ enum class math_read {
 
 // Operators are grouped by how they consume and produce vectors.
 
-enum class math_kind { COMPONENTWISE, PACK, STRUCTURAL, NORMALISE, POSITION };
+enum class math_kind { COMPONENTWISE, PACK, STRUCTURAL, NORMALISE, POSITION, TIME };
 
 static math_kind math_operator_kind(MTH Operator)
 {
@@ -227,6 +233,7 @@ static math_kind math_operator_kind(MTH Operator)
       case MTH::PACK:      return math_kind::PACK;
       case MTH::NORMALISE: return math_kind::NORMALISE;
       case MTH::POSITION:  return math_kind::POSITION;
+      case MTH::TIME:      return math_kind::TIME;
       case MTH::VEC_X:
       case MTH::VEC_Y:
       case MTH::LENGTH:
@@ -309,6 +316,7 @@ struct math_evaluator {
    int Lanes;
    std::array<math_operand, 3> Operands;
    std::array<double, 3> PositionX = {}, PositionY = {};
+   std::array<double, 4> Time = {};
    math_kernels::channels Offset = {};
    bool AllInBounds = true;
    bool Linear = false;
@@ -328,6 +336,7 @@ static math_evaluator make_math_evaluator(const extMathFX *Self, const filter_st
    };
 
    switch (kind) {
+      case math_kind::TIME:
       case math_kind::COMPONENTWISE:
          if ((eval.Mode IS FOM::IMAGE) or (eval.Mode IS FOM::HDR)) eval.Read = math_read::RGBA;
          else eval.Read = (Self->OutputMode IS FOM::VECTOR) ? math_read::BROADCAST : math_read::SCALAR;
@@ -354,6 +363,14 @@ static math_evaluator make_math_evaluator(const extMathFX *Self, const filter_st
       case FOM::HDR:
       case FOM::IMAGE:  eval.Lanes = (Self->AlphaMode IS MAM::COMPONENT) ? 4 : 3; break;
       default:          eval.Lanes = 1; break;
+   }
+
+   if (kind IS math_kind::TIME) {
+      const auto scale = resolve_math_constant(eval.Read, Self->ValueA, Self->ValueACount);
+      const auto offset = resolve_math_constant(eval.Read, Self->ValueB, Self->ValueBCount);
+      for (int j = 0; j < eval.Lanes; j++) {
+         eval.Time[j] = Render.scene_time() * scale.Values[j] + offset.Values[j];
+      }
    }
 
    return eval;
@@ -585,6 +602,13 @@ static bool math_draw_rows(const math_evaluator &Eval, const filter_render_conte
          }
          for (int j = 0; j < lanes; j++) {
             args[j] = { a[j], b[j], c[j] };
+            output[j] = result[j].Data;
+         }
+      }
+      else if (Eval.Kind IS math_kind::TIME) {
+         lanes = Eval.Lanes;
+         for (int j = 0; j < lanes; j++) {
+            args[j] = { { nullptr, Eval.Time[j] } };
             output[j] = result[j].Data;
          }
       }
@@ -895,6 +919,10 @@ static ERR MATHFX_SET_Operator(extMathFX *Self, MTH Value)
 {
    if (Self->Operator != Value) {
       const bool arity_changed = math_operator_arity(Self->Operator) != math_operator_arity(Value);
+
+      // Keep explicit constants even when they were assigned before Operator.
+      if (not Self->ValueASet) Self->ValueA[0] = (Value IS MTH::TIME) ? 1.0 : 0.0;
+      if (not Self->ValueBSet) Self->ValueB[0] = (Value IS MTH::TIME) ? 0.0 : 1.0;
       Self->Operator = Value;
       if (arity_changed and Self->Filter) Self->Filter->GraphRevision++;
       effect_modified(Self);
@@ -996,7 +1024,7 @@ static ERR MATHFX_SET_ThirdType(extMathFX *Self, VSF Value)
 -FIELD-
 ValueA: Constant fallback for operand A when `SourceType` is `NONE`.
 
-Accepts between one and four finite double values; defaults to `{ 0.0 }`.
+Accepts one to four finite doubles.  Defaults to `{ 0.0 }`, or `{ 1.0 }` for `TIME`.
 
 *********************************************************************************************************************/
 
@@ -1008,7 +1036,9 @@ static ERR MATHFX_GET_ValueA(extMathFX *Self, std::span<double> &Array)
 
 static ERR MATHFX_SET_ValueA(extMathFX *Self, std::span<const double> &Array)
 {
-   return math_set_constant(Self, Array, Self->ValueA, Self->ValueACount);
+   auto error = math_set_constant(Self, Array, Self->ValueA, Self->ValueACount);
+   if (error IS ERR::Okay) Self->ValueASet = true;
+   return error;
 }
 
 /*********************************************************************************************************************
@@ -1016,7 +1046,7 @@ static ERR MATHFX_SET_ValueA(extMathFX *Self, std::span<const double> &Array)
 -FIELD-
 ValueB: Constant fallback for operand B when `MixType` is `NONE`.
 
-Accepts between one and four finite double values; defaults to `{ 1.0 }`.
+Accepts one to four finite doubles.  Defaults to `{ 1.0 }`, or `{ 0.0 }` for `TIME`.
 
 *********************************************************************************************************************/
 
@@ -1028,7 +1058,9 @@ static ERR MATHFX_GET_ValueB(extMathFX *Self, std::span<double> &Array)
 
 static ERR MATHFX_SET_ValueB(extMathFX *Self, std::span<const double> &Array)
 {
-   return math_set_constant(Self, Array, Self->ValueB, Self->ValueBCount);
+   auto error = math_set_constant(Self, Array, Self->ValueB, Self->ValueBCount);
+   if (error IS ERR::Okay) Self->ValueBSet = true;
+   return error;
 }
 
 /*********************************************************************************************************************
@@ -1072,8 +1104,8 @@ ERR math_xml(const extFilterEffect &Base, filter_xml_element &Element)
       Element.list(Name, std::span<const double>(Value.data(), Count));
    };
 
-   write_value("valueA", Effect.ValueA, Effect.ValueACount, 0.0);
-   write_value("valueB", Effect.ValueB, Effect.ValueBCount, 1.0);
+   write_value("valueA", Effect.ValueA, Effect.ValueACount, Effect.Operator IS MTH::TIME ? 1.0 : 0.0);
+   write_value("valueB", Effect.ValueB, Effect.ValueBCount, Effect.Operator IS MTH::TIME ? 0.0 : 1.0);
    write_value("valueC", Effect.ValueC, Effect.ValueCCount, 0.5);
 
    if (Effect.OutputMode IS FOM::VECTOR) Element.attribute("xvg:outputMode", "vector");
@@ -1141,6 +1173,7 @@ filter_operation describe_mathfx(const extFilterEffect *Effect)
       .Secondary = filter_input_kind::ANY,
       .PrimaryOptional = true,
       .SecondaryOptional = true,
+      .TimeKey = (math->Operator IS MTH::TIME) ? +[](const extFilterEffect *, double Time) { return Time; } : nullptr,
       .LocalCoordinates = (math->DomainPolicy != MDP::ERROR),
       .WritesFullTarget = true,
       .StrictErrors = math->DomainPolicy IS MDP::ERROR

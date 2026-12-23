@@ -15,7 +15,7 @@
     <description>
 <p>This filter effect creates an image using the Perlin turbulence function. It allows the synthesis of artificial textures like clouds or marble.  For a detailed description the of the Perlin turbulence function, see &quot;Texturing and Modeling&quot;, Ebert et al, AP Professional, 1994. The resulting image will fill the entire filter primitive subregion for this filter primitive.</p>
 <p>It is possible to create bandwidth-limited noise by synthesizing only one octave.</p>
-<p>The effect implements the SVG <code>feTurbulence</code> primitive.  Kōtuku extends it with control over the octave stack (<fl>Persistence</fl>, <fl>Lacunarity</fl> and <fl>Normalise</fl>), the mapping of the result (<fl>Amplitude</fl> and <fl>Offset</fl>), the noise domain (<fl>OriginX</fl>, <fl>OriginY</fl> and <fl>Angle</fl>), seamless repetition (<fl>PeriodX</fl> and <fl>PeriodY</fl>, optionally blended at the tile edges with the <code>BLEND</code> flag of <fl>Flags</fl>), animation (<fl>Phase</fl> and <fl>PhasePeriod</fl>), colour ramps (<fl>ColourMap</fl> and <fl>Stops</fl>) and two further <fl>Type</fl> functions, <code>BILLOW</code> and <code>RIDGED</code>.  Each extension field defaults to the value that reproduces SVG output exactly.  <fl>Persistence</fl> and <fl>Phase</fl> can also be varied per pixel through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.</p>
+<p>The effect implements the SVG <code>feTurbulence</code> primitive.  Kōtuku extends it with control over the octave stack (<fl>Persistence</fl>, <fl>Lacunarity</fl> and <fl>Normalise</fl>), the mapping of the result (<fl>Amplitude</fl> and <fl>Offset</fl>), the noise domain (<fl>OriginX</fl>, <fl>OriginY</fl> and <fl>Angle</fl>), seamless repetition (<fl>PeriodX</fl> and <fl>PeriodY</fl>, optionally blended at the tile edges with the <code>BLEND</code> flag of <fl>Flags</fl>), animation (<fl>Phase</fl>, <fl>PhaseRate</fl> and <fl>PhasePeriod</fl>), colour ramps (<fl>ColourMap</fl> and <fl>Stops</fl>) and two further <fl>Type</fl> functions, <code>BILLOW</code> and <code>RIDGED</code>.  Each extension field defaults to the value that reproduces SVG output exactly.  <fl>Persistence</fl> and <fl>Phase</fl> can also be varied per pixel through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.</p>
 <p>The following order is used for applying the pseudo random numbers.  An initial seed value is computed based on <fl>Seed</fl>.  Then the implementation computes the lattice points for R, then continues getting additional pseudo random numbers relative to the last generated pseudo random number and computes the lattice points for G, and so on for B and A.</p></description>
     <source>
       <file path="classes/">filter_turbulence.cpp</file>
@@ -81,7 +81,7 @@
       <type lookup="FXC">FXC</type>
       <description>
 <p>The default, <code>INHERIT</code>, uses the <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> of the scene that owns the filter, or <code>NONE</code> if there is no scene.  An explicit value always overrides the scene.</p>
-<p>The extension fields are <fl>Persistence</fl>, <fl>Lacunarity</fl>, <fl>Normalise</fl>, <fl>Amplitude</fl>, <fl>Offset</fl>, <fl>OriginX</fl>, <fl>OriginY</fl>, <fl>Angle</fl>, <fl>PeriodX</fl>, <fl>PeriodY</fl>, <fl>Phase</fl>, <fl>PhasePeriod</fl>, <fl>ColourMap</fl>, <fl>Stops</fl>, <fl>OctaveProfile</fl>, <fl>Flags</fl>, and the <code>BILLOW</code> and <code>RIDGED</code> values of <fl>Type</fl>.</p>
+<p>The extension fields are <fl>Persistence</fl>, <fl>Lacunarity</fl>, <fl>Normalise</fl>, <fl>Amplitude</fl>, <fl>Offset</fl>, <fl>OriginX</fl>, <fl>OriginY</fl>, <fl>Angle</fl>, <fl>PeriodX</fl>, <fl>PeriodY</fl>, <fl>Phase</fl>, <fl>PhasePeriod</fl>, <fl>PhaseRate</fl>, <fl>ColourMap</fl>, <fl>Stops</fl>, <fl>OctaveProfile</fl>, <fl>Flags</fl>, and the <code>BILLOW</code> and <code>RIDGED</code> values of <fl>Type</fl>.</p>
 <types lookup="FXC"/>
       </description>
     </field>
@@ -267,6 +267,16 @@
       <description>
 <p>If set, the noise at <code>Phase + PhasePeriod</code> is identical to the noise at <fl>Phase</fl>, so an animation that advances <fl>Phase</fl> from 0 to PhasePeriod loops without a seam.  Octave <code>k</code> repeats after <code>PhasePeriod * Lacunarity^k</code> cells of its own lattice.  Small periods give short loops with less variety: a period of 1 returns to its starting pattern after a single cell.</p>
 <p>A value of 0 disables looping.  A period with several octaves requires an integer <fl>Lacunarity</fl>; <code>Draw</code> fails with <code>ERR::InvalidValue</code> otherwise.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>PhaseRate</name>
+      <comment>Advances <fl>Phase</fl> in lattice cells per second.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each draw adds <code>PhaseRate * Time</code> to the constant or mapped <fl>Phase</fl> before applying <fl>PhasePeriod</fl>.  An unset <class name="VectorScene" field="Time">VectorScene.Time</class> counts as zero.  The default rate is zero.  Negative rates reverse the motion.</p>
       </description>
     </field>
 

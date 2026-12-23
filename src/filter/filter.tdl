@@ -11,7 +11,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
 
   enums("VFP", { type="int", start=0, comment="Colour precision for VectorFilter effects." },
     "SDR: Use 8-bit sRGB images (default).",
-    "HDR: Use straight linear floating-point colour where supported.  Requires scene compliance NONE.")
+    "HDR: Use straight linear floating-point colour where supported.")
 
   flags("VFM", { comment="Surface maps available from a VectorFilter." },
     "DIFFUSE: The unlit albedo image.",
@@ -94,6 +94,10 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "ACES: Apply the fitted ACES filmic curve to each channel.",
     "AGX: Apply the AgX contrast curve in a reduced gamut.",
     "PBR_NEUTRAL: Keep midtones linear and gently compress and desaturate highlights (default).")
+
+  enums("FBT", { type="int", start=0, comment="Timing modes for FeedbackFX." },
+    "FRAME: Apply decay and motion once per draw.",
+    "DELTA_TIME: Scale decay and motion by elapsed seconds.")
 
   enums("FBR", { type="int", start=0, comment="Geometry change policies for FeedbackFX." },
     "RESET: Discard the retained frame and seed the next frame from the input.",
@@ -394,7 +398,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'LENGTH:     Compute the Euclidean length of 2D vector A (hypot(Ax, Ay)).',
     'DOT:        Compute the 2D dot product of vectors A and B (Ax * Bx + Ay * By).',
     'NORMALISE:  Normalise 2D vector A to unit length.',
-    'POSITION:   Generate the position of each pixel as a 2D vector, where (0, 0) is the top-left corner of the primitive subregion and (1, 1) the bottom-right corner.')
+    'POSITION:   Generate the 2D position of each pixel centre normalised to the primitive subregion.',
+    'TIME:       Generate scene time in seconds scaled by ValueA and offset by ValueB.')
 
   enums('MAM', { type='int', start=0, comment='Alpha handling modes for MathFX image output.' },
     'PRESERVE: Evaluate RGB through the operator and preserve operand A alpha.',
@@ -570,6 +575,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     base='FilterEffect', src='classes/filter_gabor.cpp', output='classes/filter_gabor_def.c',
     comment='Sparse-convolution Gabor noise generator.', extended=true, references={ 'GBM', 'GBF', 'FLP', 'MCH', 'VSF', 'FOM' }
   }, [[
+    ~double PhaseRate
     ~vector(struct(GradientStop)) Stops
     ~int(GBF) FieldMode
     ~int(MCH) FieldChannel
@@ -810,12 +816,21 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   klass('FeedbackFX', {
     base='FilterEffect', src='classes/filter_feedback.cpp', output='classes/filter_feedback_def.c',
     comment='Retains a frame of the pipeline for use by the next draw.', extended=true,
-    references={ 'FOM', 'FBR', 'FBC' }
+    references={ 'FOM', 'FBR', 'FBC', 'FBT', 'VSM', 'FEM' }
   }, [[
     ~int(FOM) OutputMode
     ~int(FBR) ResizeMode
     ~int(FBC) CoordinateSpace
+    ~int(FBT) TimeMode
+    ~int(VSM) ResampleMethod
+    ~int(FEM) EdgeMode
+    ~unit XOffset
+    ~unit YOffset
+    ~unit OriginX
+    ~unit OriginY
     ~obj(FilterEffect) FeedbackSource
+    ~obj(Vector) OriginRef
+    ~string OriginRefName
   ]])
 
   enums('ILM', { type='int', start=0, comment='Rendering modes for IsoLineFX.' },
@@ -1019,6 +1034,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(FEM) EdgeMode
     ~int(VSM) ResampleMethod
     ~string XMLDef
+    ~obj(Vector) OriginRef
+    ~string OriginRefName
   ]])
 
   klass('HalftoneFX', {
@@ -1119,6 +1136,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(RBM) Mode        # Selects a ZOOM or SPIN sampling path.
     ~int(FEM) EdgeMode    # How to address samples outside the input.
     ~string XMLDef        # XML description of the xvg:feRadialBlur primitive.
+    ~obj(Vector) OriginRef
+    ~string OriginRefName
   ]])
 
   klass('RefractionFX', {
@@ -1195,6 +1214,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     base='FilterEffect', src='classes/filter_turbulence.cpp', output='classes/filter_turbulence_def.c',
     comment='Turbulence filter support class.', references={ 'TB', 'TBF', 'FOM', 'FXC' }, extended=true
   }, [[
+    ~double PhaseRate
     ~vector(struct(GradientStop)) Stops
     ~int(TB) Type
     ~int(FXC) Compliance

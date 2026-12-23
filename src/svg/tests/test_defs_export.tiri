@@ -383,8 +383,8 @@ end
    local saved = saveScene(scene, 'temp:svg_defs_image_path.svg')
    assertContains(saved, '<image', 'Saved SVG should contain the image definition')
    assertContains(saved, 'id="sign_image"', 'VectorImage should use the scene def key')
-   assertContains(saved, 'xmlns:xlink="http://www.w3.org/1999/xlink"', 'Saved SVG should declare the xlink namespace')
-   assertContains(saved, 'xlink:href=', 'VectorImage should export a source reference')
+   assert(saved.find('xlink', 0, true) is nil, 'Saved SVG should not use the xlink namespace')
+   assertContains(saved, ' href=', 'VectorImage should export a source reference')
    assertContains(saved, 'sign.png', 'VectorImage should preserve an existing source path')
    assert(saved.find('data:image/png;base64,', 0, true) is nil, 'Existing image paths should not be embedded')
 end
@@ -403,7 +403,7 @@ end
    local saved = saveScene(scene, 'temp:svg_defs_image_embedded.svg')
    assertContains(saved, '<image', 'Saved SVG should contain the image definition')
    assertContains(saved, 'id="embedded_image"', 'Embedded VectorImage should use the scene def key')
-   assertContains(saved, 'xlink:href="data:image/png;base64,', 'VectorImage without a valid path should embed PNG data')
+   assertContains(saved, ' href="data:image/png;base64,', 'VectorImage without a valid path should embed PNG data')
    assertContains(saved, 'xvg:spreadMethod="repeat"', 'The image should export repeat sampling')
    assertContains(saved, 'xvg:edgeMode="wrap"', 'The image should export wrapped edge sampling')
 
@@ -755,4 +755,38 @@ end
    local loaded_scene <close> = obj.new('VectorScene', { pageWidth=200, pageHeight=100 })
    local loaded_svg = obj.new('svg', { target=loaded_scene, statement=saved })
    assert(loaded_svg.viewport != nil, 'Numeric path snapshot must be readable by the SVG parser')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Plain 'href' and 'xlink:href' are both accepted, and SVG 2 gives 'href' precedence when both are present.
+
+function referenceCases(Valid:str!, Missing:str!):table
+   return {
+      href = f'href="{Valid}"',
+      xlink = f'xlink:href="{Valid}"',
+      href_first = f'href="{Valid}" xlink:href="{Missing}"',
+      href_last = f'xlink:href="{Missing}" href="{Valid}"'
+   }
+end
+
+function parseReferences(Body:str!):obj
+   return obj.new('svg', { statement=f'<svg xmlns="http://www.w3.org/2000/svg" ' ..
+      f'xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">{Body}</svg>' })
+end
+
+@Test function DefinitionImageAcceptsHref()
+   for name, reference in referenceCases(glImagePath, 'temp:absent.png') do
+      local svg <close> = parseReferences(f'<defs><image id="definition_image" {reference}/></defs>')
+      local err = svg.scene.mtFindDef('definition_image')
+      assert(err is ERR_Okay, f'The definition image was not registered for case "{name}"')
+   end
+end
+
+@Test function GuidePathElementAcceptsHref()
+   for name, reference in referenceCases('#guide', '#absent') do
+      local svg <close> = parseReferences('<defs><path id="guide" d="M0 50 L90 50"/></defs>' ..
+         f'<rect id="guided" width="10" height="10"><xvg:guidePath {reference}/></rect>')
+      local _, shape = check svg.scene.mtFindDef('guided')
+      assert(shape.guidePath, f'The guide path was not applied for case "{name}"')
+   end
 end

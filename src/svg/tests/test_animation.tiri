@@ -1,7 +1,7 @@
 -- $TIRI
 -- Flute tests for SVG animation playback control.
 
-   include 'vector', 'filter', 'display'
+   include 'vector', 'filter', 'display', 'svg'
    module display as mGfx
 
 glWhite = struct<RGB8> { red = 255, green = 255, blue = 255, alpha = 255 }
@@ -1153,6 +1153,224 @@ end
    assert(frames is 0, 'A static document must not render animation frames')
 end
 
+@Test global function SceneClockDefaultsAndReset()
+   local scene <close> = obj.new('VectorScene', {})
+   local unset = scene.time
+   assert(unset != unset, 'A new scene must leave the clock unset')
+   scene.time = 1.125
+   assert(scene.time is 1.125, 'A caller can set logical time independently of playback')
+   check scene.acReset()
+   unset = scene.time
+   assert(unset != unset, 'Reset must clear the clock')
+end
+
+local FEEDBACK_DOCUMENT = [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+   width="8" height="8">
+   <defs><filter id="history"><xvg:feFeedback in="SourceGraphic"/></filter></defs>
+   <rect width="8" height="8" filter="url(#history)"/>
+</svg>]]
+
+@Test global function ProceduralPlaybackWithoutSMIL()
+   for primitive in values(array<str> {
+      '<xvg:feMath valueB="0.125" operator="time" outputMode="image"/>',
+      '<xvg:feFractalNoise baseFrequency="0.22" phaseRate="0.5"/>',
+      '<feTurbulence baseFrequency="0.22" xvg:phaseRate="0.5"/>',
+      '<feTurbulence baseFrequency="0.22" phaseRate="0.5"/>',
+      '<xvg:feGabor wavelength="4" phaseRate="0.5"/>'
+   }) do
+      local document = FEEDBACK_DOCUMENT.replace('<xvg:feFeedback in="SourceGraphic"/>', primitive)
+      local bitmap <close> = obj.new('Bitmap', { width=8, height=8, bitsPerPixel=32 })
+      local scene <close> = obj.new('VectorScene', { pageWidth=8, pageHeight=8, bitmap=bitmap, compliance=VSC_NONE })
+      local viewport = scene.new('VectorViewport', { width=8, height=8 })
+      local area = viewport.new('VectorViewport', { width=8, height=8, buffered=true })
+      local svg <close> = obj.new('svg', { statement=document, target=area })
+      local _, filter = check scene.mtFindDef('history')
+      local xml = filter.effectXML
+      if primitive.find('feMath') then
+         assert(xml.find('operator="time"') and xml.find('valueB="0.125"'), xml)
+      else
+         assert(xml.find('phaseRate="0.5"'), xml)
+      end
+
+      local frames = 0
+      svg.frameCallback = function(SVG)
+         check bitmap.acClear()
+         check SVG.scene.acDraw()
+         frames += 1
+      end
+      assert(svg.duration is -1 and not (svg.flags has SVF_STATIC), primitive)
+      check svg.acSeek(0.25, SEEK_START)
+      local first = bitmap.data
+      check svg.acSeek(0.75, SEEK_START)
+      assert(frames is 2 and bitmap.data != first, 'Buffered output must advance for ' .. primitive)
+      check svg.acSeek(0.25, SEEK_START)
+      assert(bitmap.data is first, 'Seeking back must restore the original frame for ' .. primitive)
+
+      check svg.acActivate()
+      waitFrames(() => frames, 5)
+      check svg.acDeactivate()
+      assert(frames >= 5 and scene.time > 0.25, 'Playback must tick for ' .. primitive)
+   end
+end
+
+@Test global function ProceduralPlaybackWithSVGCompliance()
+   for primitive in values(array<str> {
+      '<xvg:feMath operator="time" outputMode="image"/>',
+      '<xvg:feFractalNoise baseFrequency="0.22" phaseRate="0.5"/>',
+      '<feTurbulence baseFrequency="0.22" xvg:phaseRate="0.5"/>',
+      '<xvg:feGabor wavelength="4" phaseRate="0.5"/>'
+   }) do
+      local document = FEEDBACK_DOCUMENT.replace('<xvg:feFeedback in="SourceGraphic"/>', primitive)
+      for mode in values(array<str> { 'svg1', 'svg2' }) do
+         local svg <close> = obj.new('svg', { statement=document.replace('<svg ', f'<svg xvg:compliance="{mode}" ') })
+         assert(svg.scene.compliance is (mode is 'svg1' ? VSC_SVG1 : VSC_SVG2), mode)
+         assert(svg.duration is -1 and not (svg.flags has SVF_STATIC), primitive)
+         local bitmap <close> = obj.new('Bitmap', { width=8, height=8, bitsPerPixel=32 })
+         svg.scene.{ pageWidth=8, pageHeight=8, bitmap=bitmap }
+         check bitmap.acClear()
+         check svg.acSeek(0.25, SEEK_START)
+         check svg.scene.acDraw()
+         local first = bitmap.data
+         check bitmap.acClear()
+         check svg.acSeek(0.75, SEEK_START)
+         check svg.scene.acDraw()
+         assert(bitmap.data != first, f'{mode} must advance {primitive}')
+      end
+   end
+end
+
+@Test global function InactiveProceduralFiltersStayStatic()
+   for primitive in values(array<str> {
+      '<xvg:feFractalNoise phaseRate="0"/>', '<xvg:feGabor phaseRate="invalid"/>',
+      '<xvg:feMath operator="time" outputMode="image"/>'
+   }) do
+      local document = FEEDBACK_DOCUMENT.replace('<xvg:feFeedback in="SourceGraphic"/>', primitive)
+      if primitive.find('feMath') then document = document.replace('filter="url(#history)"', '') end
+      local svg <close> = obj.new('svg', { statement=document })
+      check svg.acSeek(1, SEEK_START)
+      assert(svg.position is 0 and svg.duration is 0 and (svg.flags has SVF_STATIC), primitive)
+   end
+end
+
+@Test global function IncrementalFeedActivatesRetainedFilter()
+   local root = [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+      width="8" height="8">]]
+   local svg <close> = obj.new('svg', { statement=root .. [[
+      <defs><filter id="grain"><xvg:feGabor wavelength="4" phaseRate="0.5"/></filter></defs>
+   </svg>]] })
+   assert(svg.duration is 0 and (svg.flags has SVF_STATIC), 'An unused definition must stay inactive')
+
+   check svg.acDataFeed(nil, DATA_XML, root .. '<rect width="8" height="8" filter="url(#grain)"/></svg>')
+   assert(svg.duration is -1 and not (svg.flags has SVF_STATIC), 'The new artwork must activate the retained filter')
+   local bitmap <close> = obj.new('Bitmap', { width=8, height=8, bitsPerPixel=32 })
+   svg.scene.{ pageWidth=8, pageHeight=8, bitmap=bitmap }
+   check svg.acSeek(0.25, SEEK_START)
+   check svg.scene.acDraw()
+   local first = bitmap.data
+   check svg.acSeek(0.75, SEEK_START)
+   check svg.scene.acDraw()
+   assert(svg.scene.time is 0.75 and bitmap.data != first, 'Seeking must advance the retained noise')
+
+   check svg.acDataFeed(nil, DATA_XML, '<svg xmlns="http://www.w3.org/2000/svg"/>')
+   assert(svg.scene.compliance is VSC_SVG2, 'The new feed must select SVG2 presentation')
+   assert(svg.duration is -1 and not (svg.flags has SVF_STATIC), 'The retained noise must keep its clock')
+end
+
+@Test global function IncrementalFeedTracksTargetViewports()
+   local scene <close> = obj.new('VectorScene', { pageWidth=8, pageHeight=8, compliance=VSC_NONE })
+   local host = scene.new('VectorViewport', { width=8, height=8 })
+   local svg <close> = obj.new('svg', { target=host, statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+         <defs><filter id="clock"><xvg:feMath operator="time" outputMode="image"/></filter></defs>
+         <rect width="1" height="1"/>
+      </svg>]] })
+   host.new('VectorRectangle', { width=1, height=1, filter='url(#clock)' })
+   assert(svg.flags has SVF_STATIC, 'A host sibling must not activate the document clock')
+
+   check svg.acDataFeed(nil, DATA_XML, [[<svg xmlns="http://www.w3.org/2000/svg">
+      <rect width="8" height="8" filter="url(#clock)"/></svg>]])
+   check svg.acSeek(0.5, SEEK_START)
+   assert(svg.duration is -1 and scene.time is 0.5, 'A later viewport must activate the retained clock')
+   check svg.acDataFeed(nil, DATA_XML, '<svg xmlns="http://www.w3.org/2000/svg"/>')
+   assert(not (svg.flags has SVF_STATIC), 'A subsequent feed must retain the earlier viewport bindings')
+end
+
+@Test global function FeedbackPlaybackWithoutSMIL()
+   local bitmap <close> = obj.new('Bitmap', { width=8, height=8, bitsPerPixel=32 })
+   local scene <close> = obj.new('VectorScene', { pageWidth=8, pageHeight=8, bitmap=bitmap, compliance=VSC_NONE })
+   local viewport = scene.new('VectorViewport', { width=8, height=8 })
+   local area = viewport.new('VectorViewport', { width=8, height=8, buffered=true })
+   local svg <close> = obj.new('svg', { statement=FEEDBACK_DOCUMENT, target=area })
+   local _, filter = check scene.mtFindDef('history')
+   local feedback = obj.find(filter.children('FeedbackFX')[0])
+   local frames, sampled = 0, 0
+   svg.frameCallback = function(SVG)
+      sampled = SVG.scene.time
+      check SVG.scene.acDraw()
+      frames += 1
+   end
+
+   assert(svg.position is 0 and svg.duration is -1, 'Feedback alone has no fixed end')
+   check svg.acSeek(3.125, SEEK_START)
+   assert(frames is 1 and sampled is 3.125 and svg.position is sampled, 'Seek sets the clock before the callback')
+   check svg.acSeek(-1, SEEK_CURRENT)
+   assert(frames is 2 and sampled is 2.125 and scene.time is sampled, 'A backwards seek must sample the exact time')
+   assert(svg.acSeek(0, SEEK_END) is ERR_NoSupport, 'Feedback has no end to seek from')
+   assert(svg.acSeek(0.5, SEEK_RELATIVE) is ERR_NoSupport, 'Feedback has no duration to scale')
+   assert(frames is 2 and svg.position is sampled, 'Unsupported seeks must leave playback unchanged')
+
+   check svg.acActivate()
+   waitFrames(() => frames, 4)
+   check svg.acDeactivate()
+   assert(frames >= 4 and sampled > 2.125 and svg.position >= sampled, 'The timer must advance without SMIL')
+   assert(feedback.frameCount is frames, 'The buffered viewport must draw the feedback filter once per callback')
+   local frozen, count = sampled, frames
+   processing.sleep(0.05)
+   assert(scene.time is frozen and frames is count, 'Pausing must leave the last frame time intact')
+
+   local addition = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>'
+   check svg.acDataFeed(nil, DATA_XML, addition)
+   assert(svg.position is 0 and svg.duration is -1, 'A new feed resets the clock and keeps bound feedback active')
+   check svg.acSeek(1, SEEK_START)
+   assert(frames is count + 1 and sampled is 1, 'Retained feedback must continue to receive frames')
+
+   svg.viewport.child.filter = 'none'
+   check svg.acDataFeed(nil, DATA_XML, addition)
+   check svg.acSeek(1, SEEK_START)
+   assert(frames is count + 1 and svg.position is 0 and svg.duration is 0, 'Unbound feedback must stop playback')
+end
+
+@Test global function InactiveFeedbackDoesNotStartPlayback()
+   for document in values(array<str> {
+      FEEDBACK_DOCUMENT.replace('in="SourceGraphic"', 'paused="true"'),
+      (FEEDBACK_DOCUMENT.replace('filter="url(#history)"', ''))
+   }) do
+      local svg <close> = obj.new('svg', { statement=document })
+      local frames = 0
+      svg.frameCallback = function(SVG) frames += 1 end
+      check svg.acSeek(1, SEEK_START)
+      check svg.acActivate()
+      processing.sleep(0.05)
+      check svg.acDeactivate()
+      assert(frames is 0 and svg.position is 0, 'Inactive feedback must not drive playback')
+   end
+end
+
+@Test global function FeedbackSharesTheSMILClock()
+   local document = FEEDBACK_DOCUMENT.replace('</svg>', [[
+      <rect width="1" height="1"><animate attributeName="x" from="0" to="4" dur="4s"/></rect>
+   </svg>]])
+   local svg <close> = obj.new('svg', { statement=document })
+   assert(svg.duration is 4, 'Feedback must preserve a finite SMIL duration')
+   check svg.acSeek(0.25, SEEK_RELATIVE)
+   assert(svg.position is 1 and svg.scene.time is 1, 'Relative seeks must set the shared frame time')
+
+   check svg.acDataFeed(nil, DATA_XML, '<svg xmlns="http://www.w3.org/2000/svg"/>')
+   local unset = svg.scene.time
+   assert(unset != unset, 'Replacing the document must clear its previous frame time')
+   assert(svg.scene.compliance is VSC_SVG2 and svg.duration is -1, 'Bound feedback must keep driving playback')
+end
+
 @Test global function AnimationFieldsDoNotStartPlayback()
    local svg <close> = seekDocument([[<rect id="unstarted" x="7" width="1" height="1">
       <animate attributeName="x" from="10" to="20" begin="1s" dur="4s"/></rect>]])
@@ -1192,6 +1410,7 @@ end
    for _, step in steps do
       check svg.acSeek(step[0], step[1])
       nearValue(svg.position, step[2], f'Position after Seek({step[0]}, {step[1]})')
+      nearValue(svg.scene.time, step[2], 'SMIL and filters must sample the same document time')
       nearValue(obj.find('field_clock').x, math.min(10, step[2]), f'Scene after Seek({step[0]}, {step[1]})')
       assert(svg.duration is 12, 'Seeking must not change a duration without event instances')
    end
@@ -3830,6 +4049,60 @@ end
    for time in values(array<double> { 1, 3, 1, 3 }) do
       check animated.acSeek(time, SEEK_START)
       nearValue(renderDifference(animated, time is 1 and halfway or base), 0, f'Transform animation at {time}')
+   end
+end
+
+@Test global function ForwardOriginRefFollowsAnimatedAncestors()
+   local function document(Primitive:str!):obj
+      return layoutDocument([[
+         <defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+            <filter id="tracking" filterUnits="userSpaceOnUse" x="0" y="0" width="40" height="40">
+               ]] .. Primitive .. [[
+            </filter>
+         </defs>
+         <g transform="translate(4 6)" filter="url(#tracking)">
+            <rect x="8" y="10" width="5" height="4" fill="red"/>
+         </g>
+         <g transform="translate(20 22)">
+            <g>
+               <animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="4s"/>
+               <g id="focus" transform="translate(4 0)"/>
+            </g>
+         </g>]])
+   end
+
+   for _, primitive in array<str> {
+      '<xvg:feTransform matrix="-1 0 0 -1 0 0" originRef="#focus"/>',
+      '<xvg:feRadialBlur zoom="0.8" originRef="#focus"/>'
+   } do
+      local tracked <close> = document(primitive)
+      local _, filter = check tracked.scene.mtFindDef('tracking')
+      assert(filter.effectXML.find('originRef="#focus"'), 'Preserve the forward reference in EffectXML')
+      local fields = primitive.find('RadialBlur') ? 'cx="{x}" cy="{y}"' : 'originX="{x}" originY="{y}"'
+      local control = primitive.replace('originRef="#focus"', fields)
+      local right <close> = document(control.replace('{x}', '20').replace('{y}', '16'))
+      local below <close> = document(control.replace('{x}', '16').replace('{y}', '20'))
+      assert(renderDifference(right, below) > 0, 'The controls must distinguish the two pivots')
+      for _, time in array<double> { 0, 1, 0, 1 } do
+         check tracked.acSeek(time, SEEK_START)
+         nearValue(renderDifference(tracked, time is 0 ? right : below), 0, f'{primitive} at {time}')
+      end
+   end
+end
+
+@Test global function OriginRefSurvivesFilterXML()
+   local primitives = [[<xvg:feFeedback originRef="#later"/>
+      <xvg:feTransform originRef="#later"/><xvg:feRadialBlur originRef="#later"/>]]
+   for pass in {1 into 2} do
+      local svg <close> = layoutDocument('<defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg">' ..
+         '<filter id="pivots">' .. primitives .. '</filter></defs><g id="later"/>')
+      local _, filter = check svg.scene.mtFindDef('pivots')
+      for _, name in array<str> { 'FeedbackFX', 'TransformFX', 'RadialBlurFX' } do
+         local fx = obj.find(filter.children(name)[0])
+         assert(fx.originRefName is 'later', f'{name} must store the bare ID on pass {pass}')
+      end
+      primitives = filter.effectXML
+      assert(primitives.count('originRef="#later"') is 3, primitives)
    end
 end
 

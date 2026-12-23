@@ -8,7 +8,7 @@ module({ name="SVG", copyright="Paul Manias © 2010-2026", version=1.0, timestam
     "ALPHA: Generate an alpha channel in the rendered image.",
     "ENFORCE_TRACKING: Enforce tracking of definition objects when a Target is used.",
     "ALLOW_EXTERNAL_DATA: Permit XVG datasets to load local files outside the SVG folder or from statements.",
-    "STATIC: Read-only.  The document has no animations or feedback filters, so repeated renders match.",
+    "STATIC: Read-only.  The document has no animations, active time-driven filters or feedback filters.",
     "HDR: Read-only.  An active filter outputs linear floating-point RGBA for the selected image.")
 
   -- Keep the surface bits aligned with VFM.  SVG also reports the final image as a selectable bit.

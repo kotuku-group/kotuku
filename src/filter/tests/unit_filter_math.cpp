@@ -18,6 +18,59 @@ static bool same(T A, T B)
 }
 
 //********************************************************************************************************************
+// A clock is uniform across the draw.  Fusing it must retain float rounding and the two independent rates.
+
+static bool test_time(kt::Log &Log)
+{
+   lookup_tests::lookup_scene scene;
+   CHECK(scene.ready(), "Create clock fixture");
+   scene.Scene->setCompliance(VSC::NONE);
+   auto clock = objMathFX::create::local(scene.owner(), kt::FieldValue("Operator", int(MTH::TIME)));
+   CHECK(clock, "Create a time generator");
+
+   constexpr int size = lookup_tests::SIZE;
+   std::array<float, size * size> scalar;
+   auto evaluate = [&](auto &Samples) { return scene.Filter->evaluate(size, size, nullptr, Samples); };
+   CHECK((evaluate(scalar) IS ERR::Okay) and (scalar.front() IS 0), "An unset clock starts at zero");
+   scene.Scene->Time = 0.75;
+   CHECK((evaluate(scalar) IS ERR::Okay) and std::ranges::all_of(scalar, [](float V) { return V IS 0.75f; }),
+      "TIME defaults to unscaled scene seconds");
+
+   std::array<float, size * size * 2> samples;
+   CHECK((clock->setValueA(std::array { 2.0, -3.0 }) IS ERR::Okay) and
+      (clock->setValueB(std::array { 0.25 }) IS ERR::Okay) and (clock->setOutputMode(FOM::VECTOR) IS ERR::Okay),
+      "Set two rates and a shared offset");
+   CHECK((evaluate(samples) IS ERR::Okay) and (samples[0] IS 1.75f) and (samples[1] IS -2.0f),
+      "Standalone vector clock");
+
+   auto vector_op = [&](MTH Op) {
+      return objMathFX::create::local(scene.owner(), kt::FieldValue("Operator", int(Op)),
+         kt::FieldValue("OutputMode", int(FOM::VECTOR)));
+   };
+   auto position = vector_op(MTH::POSITION);
+   auto add = vector_op(MTH::ADD);
+   auto wave = vector_op(MTH::SIN);
+   CHECK(position and add and wave and (add->setMix(clock) IS ERR::Okay), "Build the plasma graph");
+
+   for (double time : { 1.1, 0.5 }) {
+      scene.Scene->Time = time;
+      const auto before = math_fusion::glFusedSteps;
+      CHECK(evaluate(samples) IS ERR::Okay, "Evaluate the plasma graph");
+      CHECK(math_fusion::glFusedSteps IS before + 4, "Fuse TIME, POSITION, ADD and SIN");
+      for (int y = 0; y < size; ++y) {
+         for (int x = 0; x < size; ++x) {
+            const float px = (x + 0.5f) / size + float(time * 2 + 0.25);
+            const float py = (y + 0.5f) / size + float(time * -3 + 0.25);
+            const auto i = 2 * (y * size + x);
+            CHECK((samples[i] IS float(std::sin(double(px)))) and (samples[i+1] IS float(std::sin(double(py)))),
+               "Fused sample at %d,%d for time %g", x, y, time);
+         }
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
 // Compare span clipping with the original pixel-centre predicate, including untouched pixels outside Valid.
 
 static bool test_clipping(kt::Log &Log)
@@ -47,7 +100,7 @@ static bool test_clipping(kt::Log &Log)
    using enum filter_surface_format;
    for (auto format : { RGBA8, SCALAR_F32, VECTOR_F32 }) {
       const bool image = format IS RGBA8;
-      const int components = filter_components(format);
+      const int components = int(filter_pixel_bytes(format) / sizeof(uint32_t));
       const int stride = image ? scene.Bitmap->LineWidth : (16 * components + 3) * sizeof(float);
       surface.Bytes = stride * 16;
       surface.Data = std::make_unique<uint8_t[]>(surface.Bytes);
@@ -163,11 +216,12 @@ static bool test_operators(kt::Log &Log)
       d[i] = edges[(i + 3) % std::size(edges)];
    }
 
-   for (int op = 0; op <= int(MTH::POSITION); op++) {
+   for (int op = 0; op <= int(MTH::TIME); op++) {
       const auto code = MTH(op);
       for (int n : glLengths) {
          for (inputs in : { inputs{ {a}, {b}, {c}, {d} }, inputs{ {a}, {nullptr, 2}, {nullptr, -1} },
                inputs{ {nullptr, -0.75}, {b}, {c} }, inputs{ {a}, {nullptr, 0}, {nullptr, 0} } }) {
+            if (code IS MTH::TIME) in = { { nullptr, -2.75 } };
             if (code IS MTH::POSITION) in = { {nullptr, -17.5}, {nullptr, 0.03}, {nullptr, 0.17}, {nullptr, 0.8} };
             double x[SIZE + 1], y[SIZE + 1], ref_x[SIZE], ref_y[SIZE];
             x[n] = y[n] = 13;
@@ -226,7 +280,7 @@ static bool test_rows(kt::Log &Log)
       load_scalar_f32(values[j], clean[j], SIZE);
    }
 
-   for (int code = 0; code <= int(MTH::POSITION); code++) {
+   for (int code = 0; code <= int(MTH::TIME); code++) {
       const auto op = MTH(code);
       const auto direct = select_row<Ops>(op);
       if (not direct) continue;
@@ -456,6 +510,8 @@ void filter_math_unit_tests(int &Passed, int &Total)
    kt::Log log("FilterMathTests");
    Total++;
    if (math_tests::test_clipping(log)) Passed++;
+   Total++;
+   if (math_tests::test_time(log)) Passed++;
    math_tests::run<math_kernels::scalar>(log, Passed, Total);
 #ifdef KOTUKU_SSE42
    math_tests::run<math_kernels::sse42>(log, Passed, Total);

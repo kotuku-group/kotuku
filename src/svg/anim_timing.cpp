@@ -3,6 +3,10 @@
 
 static void resolve_animations(extSVG *SVG)
 {
+   if (SVG->Animations.empty()) {
+      SVG->AnimationDuration = SVG->HasDynamicFilters ? std::numeric_limits<double>::infinity() : 0;
+      return;
+   }
    if (not SVG->AnimTimingDirty and SVG->LastAnimTime <= SVG->AnimResolvedUntil) return;
 
    std::vector<anim_timeline *> timelines;
@@ -436,6 +440,7 @@ static void render_frame(extSVG *SVG, double Time)
    }
 
    SVG->LastAnimTime = Time;
+   SVG->Scene->Time = Time;
    resolve_animations(SVG);
 
    reset_animation_matrices(SVG);
@@ -591,7 +596,7 @@ static ERR animation_timer(extSVG *SVG, int64_t TimeElapsed, int64_t CurrentTime
 {
    kt::Log log(__FUNCTION__);
 
-   if (SVG->Animations.empty()) {
+   if (not SVG->has_playback()) {
       log.msg("All animations processed, timer suspended.");
       SVG->AnimationTimer = nullptr;
       return ERR::Terminate;

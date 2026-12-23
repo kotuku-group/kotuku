@@ -1224,7 +1224,7 @@ Maps distance from the yarn edge (0) to its centre (1) to a height fraction.  `C
 `Parabola` and `Cosine` give smooth arches, `Linear` gives pointed crests, and `Flat` gives tape-like yarns.
 
 Assign a preset, expression or `#name` reference to a filter-owned @FilterCurve.  Reading returns the canonical
-expression.  An empty string selects the default cylinder.  Requires scene compliance `NONE`.
+expression.  An empty string selects the default cylinder.
 
 -FIELD-
 ProfileCurve: Provides direct access to the @FilterCurve used by #Profile.

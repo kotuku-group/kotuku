@@ -576,8 +576,8 @@ OutputMode: Selects image, HDR colour or height output.
 Lookup: FOM
 
 Set this field before initialisation.  The default `IMAGE` mode follows the filter precision for HDR SVG sources.
-`HDR` always produces linear floating-point colour, decoding bitmap samples as needed.  It requires scene
-compliance `NONE`.  `HEIGHT` reads the channel selected by #HeightChannel.
+`HDR` always produces linear floating-point colour, decoding bitmap samples as needed.
+`HEIGHT` reads the channel selected by #HeightChannel.
 
 *********************************************************************************************************************/
 
@@ -819,7 +819,7 @@ ERR image_xml(const extFilterEffect &Base, filter_xml_element &Element)
    }
 
    Element.Name = "feImage";
-   Element.attribute("xlink:href", reference);
+   Element.attribute("href", reference);
    write_filter_xml_aspect(Element, Effect.AspectRatio);
    write_filter_xml_view_box(Element, Effect.ViewBox);
 

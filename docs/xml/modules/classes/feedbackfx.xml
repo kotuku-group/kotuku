@@ -15,10 +15,11 @@
     <description>
 <p>FeedbackFX retains a frame of the filter pipeline at the end of each successful draw and outputs it on the next one. This allows stateful effects that evolve over successive draws, such as motion trails, ink diffusion, ripple simulations and progressive reaction-diffusion.</p>
 <p>The frame retained is the result of the <fl>FeedbackSource</fl> effect, or the final result of the filter if <fl>FeedbackSource</fl> is not set.  The source can follow the FeedbackFX in the pipeline, because it is read only once the draw has completed.  A draw that fails or is repeated by the renderer leaves the retained frame unchanged.</p>
+<p>The default <fl>TimeMode</fl> applies <fl>Decay</fl> and motion once per draw.  Set it to <code>DELTA_TIME</code> to use elapsed seconds from <class name="VectorScene" field="Time">VectorScene.Time</class> or the system clock.  The effect scales the retained frame by <fl>ScaleX</fl> and <fl>ScaleY</fl> about (<fl>OriginX</fl>, <fl>OriginY</fl>), rotates it clockwise by <fl>Rotate</fl>, then translates it by <fl>XOffset</fl> and <fl>YOffset</fl> in primitive units.  Use <fl>OriginRef</fl> to follow a moving vector.  The seed is drawn without decay or motion.</p>
 <p>Until a frame has been retained, the effect outputs its <class name="FilterEffect" field="Input">FilterEffect.Input</class>, which seeds the first frame. If <class name="FilterEffect" field="SourceType">FilterEffect.SourceType</class> is <code>NONE</code>, the first frame is transparent for images and zero for numerical surfaces. A frame is also seeded from the <class name="FilterEffect" field="Input">FilterEffect.Input</class> after <action>Reset</action> or a change of format.  <fl>CoordinateSpace</fl> controls alignment and <fl>ResizeMode</fl> controls how the frame adapts to a change in dimensions or transform.</p>
 <p>Retained frames count towards the storage that a <class name="VectorFilter">VectorFilter</class> may hold between draws.  A frame that would exceed that limit causes the draw to fail with <code>ERR::AllocMemory</code>, leaving the previous frame in place.</p>
 <p>Each animated vector should use its own <class name="VectorFilter">VectorFilter</class>, because a FeedbackFX holds a single frame regardless of how many vectors use the filter.</p>
-<p>FeedbackFX is a Kōtuku extension that requires a <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> of <code>NONE</code>.  SVG documents can use the effect with the <code>xvg:feFeedback</code> element.  Refer to the XVG Reference Manual for its attributes.</p></description>
+<p>SVG documents can use the <code>xvg:feFeedback</code> element.  Refer to the XVG Reference Manual for its attributes.</p></description>
     <source>
       <file path="classes/">filter_feedback.cpp</file>
     </source>
@@ -75,7 +76,28 @@
       <type>DOUBLE</type>
       <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
-<p>Decay is applied to the retained frame each time that it is output, in the range <code>[0, 1]</code>.  The default of <code>1.0</code> outputs the frame unaltered.  Images fade towards transparency without darkening their colour, and normal maps fade towards a flat surface.  Numerical surfaces are multiplied by the Decay, so a value repeatedly fed back decays geometrically.</p>
+<p>Decay is applied to the retained frame each time that it is output, in the range <code>[0, 1]</code>.  The default of <code>1.0</code> outputs the frame unaltered.  Images fade towards transparency without darkening their colour, and normal maps fade towards a flat surface.  Numerical surfaces are multiplied by the Decay, so a value repeatedly fed back decays geometrically.  In <code>DELTA_TIME</code> mode, the factor is <code>pow(Decay, seconds * ReferenceRate)</code>.  For example, set <fl>ReferenceRate</fl> to <code>1</code> and Decay to <code>0.5</code> to halve coverage each second.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>DeltaTime</name>
+      <comment>Overrides elapsed time in seconds for deterministic draws.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
+      <description>
+<p>A finite value in <code>DELTA_TIME</code> mode supplies the interval for each draw, subject to <fl>MaxDeltaTime</fl>.  Zero leaves the retained pixels unchanged.  Assign <code>NaN</code>, the default, to resume clock sampling.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>EdgeMode</name>
+      <comment>Resolves transform samples beyond the retained frame.  Defaults to <code>TRANSPARENT</code>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FEM">FEM</type>
+      <description>
+<types lookup="FEM"/>
       </description>
     </field>
 
@@ -96,7 +118,7 @@
       <access read="G">Get</access>
       <type>INT64</type>
       <description>
-<p>FrameCount is zero until a draw has retained a frame.  It increases by one with each successful draw.  A change of format or a geometry change that resets the frame restarts the count at one.  The count stays fixed while the effect is <fl>Paused</fl>.</p>
+<p>FrameCount is zero until a draw has retained a frame.  It increases by one with each successful draw.  A change of format, a geometry reset or a backwards clock step in <code>DELTA_TIME</code> mode restarts the count at one. The count stays fixed while the effect is <fl>Paused</fl>.</p>
       </description>
     </field>
 
@@ -105,6 +127,58 @@
       <comment>True if a retained frame is resident.</comment>
       <access read="G">Get</access>
       <type>INT</type>
+    </field>
+
+    <field>
+      <name>MaxDeltaTime</name>
+      <comment>Limits the time advanced per draw in seconds.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="0">(0,)</range>
+      <description>
+<p>The default of <code>0.1</code> caps progress after a stall.  The next interval starts at the actual time of the draw.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginRef</name>
+      <comment>Tracks a point on a <class name="Vector">Vector</class> in the client's scene.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="Vector">*Vector</type>
+      <description>
+<p>With a live reference, <fl>OriginX</fl> and <fl>OriginY</fl> are local coordinates on the target.  Percentages select positions within its local bounds.  A percentage resolves to zero on an empty group.  The default of (0,0) selects the local origin.</p>
+<p>The reference is weak.  If the target is missing, freed or outside the scene, the ordinary field values apply in the filter's coordinate system.  Assigning a vector or NULL clears <fl>OriginRefName</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginRefName</name>
+      <comment>The scene definition name of the vector to track.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Set this field to an element ID without the leading hash.  The name is resolved at draw time, so the element may appear later in the document.  An empty string clears <fl>OriginRef</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginX</name>
+      <comment>The horizontal pivot for rotation and scaling.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The default is zero in primitive units.  Percentages refer to the left edge and width of the filter region.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginY</name>
+      <comment>The vertical pivot for rotation and scaling.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The default is zero in primitive units.  Percentages refer to the top edge and height of the filter region.</p>
+      </description>
     </field>
 
     <field>
@@ -124,7 +198,28 @@
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
       <description>
-<p>While Paused is true, the effect outputs the retained frame on every draw, subject to <fl>Decay</fl>, and <fl>FrameCount</fl> does not change.  If no frame has been retained, the <class name="FilterEffect" field="Input">FilterEffect.Input</class> is output.</p>
+<p>While Paused is true, the effect outputs the retained frame on every draw, subject to <fl>Decay</fl>, and <fl>FrameCount</fl> does not change.  In <code>DELTA_TIME</code> mode the elapsed interval is zero while paused.  If no frame has been retained, the <class name="FilterEffect" field="Input">FilterEffect.Input</class> is output.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ReferenceRate</name>
+      <comment>Number of reference frames per second for <fl>Decay</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="0">(0,)</range>
+      <description>
+<p>The default of <code>60</code> reproduces the per-draw decay of a 60 Hz animation in <code>DELTA_TIME</code> mode.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ResampleMethod</name>
+      <comment>Selects <code>BILINEAR</code> (default), <code>NEIGHBOUR</code> or <code>AUTO</code> interpolation for motion.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="VSM">VSM</type>
+      <description>
+<types lookup="VSM"/>
       </description>
     </field>
 
@@ -134,9 +229,51 @@
       <access read="R" write="S">Read/Set</access>
       <type lookup="FBR">FBR</type>
       <description>
-<p>ResizeMode applies when the dimensions of the draw, or the scale or rotation of the client, change between draws. <code>RESET</code>, the default, seeds a new frame from the <class name="FilterEffect" field="Input">FilterEffect.Input</class>.  <code>PRESERVE</code> copies overlapping pixels in the chosen <fl>CoordinateSpace</fl> and seeds newly exposed pixels.  If the grid scale or linear transform changes, <code>PRESERVE</code> seeds a new frame.  <code>RESAMPLE</code> bilinearly maps the retained frame across the new dimensions.</p>
+<p>ResizeMode applies when the grid scale or the client's linear transform changes, or when the filter region changes size in <code>LOCAL</code> coordinates.  In <code>SCENE</code> coordinates, changes to the processing area alone keep overlapping pixels in place and seed newly exposed pixels from the <class name="FilterEffect" field="Input">FilterEffect.Input</class>, regardless of ResizeMode.</p>
+<p><code>RESET</code>, the default, seeds a new frame from the <class name="FilterEffect" field="Input">FilterEffect.Input</class>.  <code>PRESERVE</code> copies overlapping pixels in the chosen <fl>CoordinateSpace</fl> and seeds newly exposed pixels.  If the grid scale or linear transform changes, <code>PRESERVE</code> seeds a new frame.  <code>RESAMPLE</code> bilinearly maps the retained frame across the new dimensions.</p>
 <p>The preserved or resampled frame is subject to <fl>Decay</fl>.  A change of format always reseeds the frame.</p>
 <types lookup="FBR"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Rotate</name>
+      <comment>Clockwise rotation about the pivot, in degrees.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The default is zero.  In <code>DELTA_TIME</code> mode this is an angular velocity in degrees per second.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ScaleX</name>
+      <comment>Horizontal scale about the pivot.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The default is <code>1</code>.  In <code>DELTA_TIME</code> mode the value must be positive and specifies the scale over one second. The factor for a draw is <code>pow(ScaleX, seconds)</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ScaleY</name>
+      <comment>Vertical scale about the pivot.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The default is <code>1</code>.  In <code>DELTA_TIME</code> mode the value must be positive and specifies the scale over one second. The factor for a draw is <code>pow(ScaleY, seconds)</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>TimeMode</name>
+      <comment>Selects per-draw or elapsed-time updates.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FBT">FBT</type>
+      <description>
+<p><code>FRAME</code> is the default.  In <code>DELTA_TIME</code> mode the interval runs from the last successful capture to the current <class name="VectorScene" field="Time">VectorScene.Time</class>.  An unset scene clock uses system time.  A backwards step reseeds the frame and a zero step applies neither decay nor motion.  Both scales must be positive to select this mode.</p>
+<types lookup="FBT"/>
       </description>
     </field>
 
@@ -149,6 +286,26 @@
 <p>The element is <code>xvg:feFeedback</code>, with unprefixed attributes named after the fields.  Fields at their default values are omitted.  <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> writes the <fl>FeedbackSource</fl> as a <code>source</code> reference, which may name a later primitive.  The retained frame is not serialised.</p>
       </description>
       <tags>caller-owns-result</tags>
+    </field>
+
+    <field>
+      <name>XOffset</name>
+      <comment>Horizontal translation after scaling and rotation.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The default is zero.  Values are in primitive units or percentages of the filter region's width. In <code>DELTA_TIME</code> mode the distance is per second.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>YOffset</name>
+      <comment>Vertical translation after scaling and rotation.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The default is zero.  Values are in primitive units or percentages of the filter region's height. In <code>DELTA_TIME</code> mode the distance is per second.</p>
+      </description>
     </field>
 
   </fields>
@@ -164,12 +321,40 @@
       <const name="RESET">Discard the retained frame and seed the next frame from the input.</const>
     </constants>
 
+    <constants lookup="FBT" comment="Timing modes for FeedbackFX.">
+      <const name="DELTA_TIME">Scale decay and motion by elapsed seconds.</const>
+      <const name="FRAME">Apply decay and motion once per draw.</const>
+    </constants>
+
+    <constants lookup="FEM" comment="Filter input edge addressing modes.">
+      <const name="CLAMP">Extend the nearest edge sample.</const>
+      <const name="MIRROR">Reflect alternating copies of the input, repeating the edge sample at each join.</const>
+      <const name="REPEAT">Wrap samples to the opposite edge.</const>
+      <const name="TRANSPARENT">Sample transparent black outside the input.</const>
+    </constants>
+
     <constants lookup="FOM" comment="Output modes for filter effects.">
       <const name="HDR">ImageFX, SourceFX, MathFX and ToneMapFX store straight, linear RGBA_F32 colour.</const>
       <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
       <const name="IMAGE">Produce a colour image using the precision supported by the effect and filter.</const>
       <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
       <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
+    </constants>
+
+    <constants lookup="VSM">
+      <const name="AUTO">Selects a resampling method automatically.  The choice depends on the operation.</const>
+      <const name="BESSEL">Uses a broad Bessel filter that can preserve detail during resampling, but is slower than the smaller-kernel methods.</const>
+      <const name="BICUBIC">Produces a similar result to <code>BILINEAR</code> at a slightly higher CPU cost and a marginally sharper after-effect.</const>
+      <const name="BILINEAR">Bilinear is a common algorithm that produces a reasonable quality image quickly.</const>
+      <const name="BLACKMAN">Five times slower than <code>BILINEAR</code>, the final result will be less sharp than SINC.</const>
+      <const name="GAUSSIAN">Uses a Gaussian filter that softens the result, reducing aliasing at the cost of sharp edge detail.</const>
+      <const name="KAISER">Uses a Kaiser-windowed filter, giving smooth interpolation with low ringing and a cost close to <code>BILINEAR</code>.</const>
+      <const name="LANCZOS">This well known algorithm may serve as a point of comparison for evaluating the results of other methods.  It shares characteristics with <code>SINC</code> and <code>BLACKMAN</code>.</const>
+      <const name="MITCHELL">Uses a Mitchell-Netravali filter, balancing sharpness and smoothness at a cost similar to <code>BICUBIC</code>.</const>
+      <const name="NEIGHBOUR">Nearest neighbour is the fastest sampler at the cost of poor quality.</const>
+      <const name="QUADRIC">Uses a quadratic filter with a modest kernel, giving smoother results than <code>BILINEAR</code> with limited extra cost.</const>
+      <const name="SINC">Five times slower than <code>BILINEAR</code>, the final result is of very good quality.</const>
+      <const name="SPLINE16">About twice as slow as <code>BILINEAR</code>, this method samples a 4x4 area and produces a considerably better result, and is a good choice for enlarging images without producing artifacts when contrasting colours are present.</const>
     </constants>
 
   </types>

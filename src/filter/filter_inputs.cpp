@@ -1187,6 +1187,7 @@ static ERR get_source_graphic(extVectorFilter *Self, filter_surface_view &Output
       sg->BlendMode = preference;
    }
 
+   Self->SourceScene->Time = render.Time;
    auto viewport = (extVectorViewport *)Self->SourceScene->Viewport;
    auto client = render.ClientVector;
    SharedObjectAccess access(client);

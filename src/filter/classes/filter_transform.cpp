@@ -30,8 +30,8 @@ linear part of #Matrix, scaling first and then rotating.  Pixels that a map does
 translation, no rotation and a scale of `1`.  A pixel whose mapped scale is zero is transparent.
 
 The effect accepts colour and floating-point inputs.  Anything beyond what `feOffset` can express is an extension:
-a linear transform, a non-zero pivot, an #EdgeMode other than `TRANSPARENT`, a parameter map or a floating-point input.
-Extensions require a @VectorScene.Compliance of `NONE`, and the filter otherwise fails to render.
+a linear transform, a non-zero pivot, an #OriginRef, an #EdgeMode other than `TRANSPARENT`, a parameter map or a
+floating-point input.
 
 SVG documents can use the effect with the `feOffset` element, or with the `xvg:feTransform` element for the extended
 features.  Refer to the XVG Reference Manual for their attributes.
@@ -41,6 +41,7 @@ features.  Refer to the XVG Reference Manual for their attributes.
 *********************************************************************************************************************/
 
 #include "filter_resample.h"
+#include "filter_transform.h"
 
 static constexpr std::array<double, 6> glTransformIdentity { 1, 0, 0, 1, 0, 0 };
 static constexpr double glTransformParamLimit = std::numeric_limits<double>::infinity();
@@ -78,6 +79,7 @@ class extTransformFX : public extFilterEffect {
    FEM EdgeMode = FEM::TRANSPARENT;
    VSM ResampleMethod = VSM::NEIGHBOUR;
 
+   filter_origin_ref OriginRef { OriginX, OriginY };
    std::array<double, 6> Matrix = glTransformIdentity;
    filter_effect_extension Extension { .Params = glTransformParams };
 
@@ -93,7 +95,7 @@ class extTransformFX : public extFilterEffect {
       return (EdgeMode IS FEM::REPEAT) or (EdgeMode IS FEM::MIRROR);
    }
 
-   filter_sampling sampling(bool Mapped) const;
+   filter_sampling sampling(const filter_step &) const;
 };
 
 //********************************************************************************************************************
@@ -101,33 +103,21 @@ class extTransformFX : public extFilterEffect {
 bool transformfx_svg_compatible(const extFilterEffect *Effect)
 {
    const auto self = (const extTransformFX *)Effect;
-   return self->is_pure_translation() and
+   return self->is_pure_translation() and (not self->OriginRef.configured()) and
       (self->OriginX.Value IS 0) and (not self->OriginX.scaled()) and
       (self->OriginY.Value IS 0) and (not self->OriginY.scaled()) and
       (self->EdgeMode IS FEM::TRANSPARENT) and (not has_param_maps(Effect));
 }
 
 //********************************************************************************************************************
-// AGG composes transforms in application order.  Inverse maps absolute scene sample indices, whose pixel centres
-// are integers.  ToUser and FromUser map the same indices to and from continuous client coordinates.
 
-struct transform_geometry {
-   agg::trans_affine Inverse, ToUser, FromUser, InverseLinear;
-   agg::point_d Pivot{}, Offset{}, DeviceOffset{};
-   double UnitX = 1, UnitY = 1;
-   bool Translation = false, Nearest = false;
-
-   bool init(const extTransformFX &, const filter_render_context &, const agg::trans_affine &, bool Mapped);
-};
-
-bool transform_geometry::init(const extTransformFX &Effect, const filter_render_context &Render,
-   const agg::trans_affine &ToScene, bool Mapped)
+bool transform_geometry::init(const filter_render_context &Render, const agg::trans_affine &ToScene,
+   const std::array<double, 6> &Matrix, const std::optional<agg::point_d> &Origin, VSM Method, bool Mapped)
 {
-   const auto &matrix = Effect.Matrix;
    std::tie(UnitX, UnitY) = Render.primitive_scales(true);
-   Offset = { matrix[4] * UnitX, matrix[5] * UnitY };
-   Translation = Effect.is_pure_translation() and (not Mapped);
-   Nearest = Effect.ResampleMethod IS VSM::NEIGHBOUR;
+   Offset = { Matrix[4] * UnitX, Matrix[5] * UnitY };
+   Translation = (not Mapped) and std::equal(Matrix.begin(), Matrix.begin() + 4, glTransformIdentity.begin());
+   Nearest = Method IS VSM::NEIGHBOUR;
 
    if (Translation) {
       if (ToScene.determinant() IS 0) return false;
@@ -139,24 +129,15 @@ bool transform_geometry::init(const extTransformFX &Effect, const filter_render_
       }
       const bool integer = (DeviceOffset.x IS std::trunc(DeviceOffset.x)) and
          (DeviceOffset.y IS std::trunc(DeviceOffset.y));
-      Nearest = Nearest or ((Effect.ResampleMethod IS VSM::AUTO) and integer);
+      Nearest = Nearest or ((Method IS VSM::AUTO) and integer);
       Inverse.translate(-DeviceOffset.x, -DeviceOffset.y);
       return finite_transform(Inverse);
    }
 
-   const auto &region = Render.FilterRegion;
-   const auto &bounds = Render.ClientBounds;
-   const bool box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
-   if (box and ((UnitX IS 0) or (UnitY IS 0) or (not bounds.valid()))) return false;
-   auto resolve = [&](const Unit &Value, double RegionStart, double RegionSize, double BoundsStart,
-      double BoundsSize) {
-      if (Value.scaled()) return RegionStart + Value.Value * RegionSize;
-      return box ? BoundsStart + Value.Value * BoundsSize : Value.Value;
-   };
-   Pivot = { resolve(Effect.OriginX, region.left, region.width(), bounds.left, bounds.width()),
-      resolve(Effect.OriginY, region.top, region.height(), bounds.top, bounds.height()) };
+   if ((not Origin) or (UnitX IS 0) or (UnitY IS 0)) return false;
+   Pivot = *Origin;
 
-   InverseLinear = { matrix[0], matrix[1] * (UnitY / UnitX), matrix[2] * (UnitX / UnitY), matrix[3], 0, 0 };
+   InverseLinear = { Matrix[0], Matrix[1] * (UnitY / UnitX), Matrix[2] * (UnitX / UnitY), Matrix[3], 0, 0 };
    if ((std::abs(InverseLinear.determinant()) < glTransformSingularLimit) or
        (not invert_filter_transform(InverseLinear))) return false;
 
@@ -174,15 +155,17 @@ bool transform_geometry::init(const extTransformFX &Effect, const filter_render_
 
 //********************************************************************************************************************
 
-filter_sampling extTransformFX::sampling(bool Mapped) const
+filter_sampling extTransformFX::sampling(const filter_step &Step) const
 {
-   if (wraps() or Mapped) {
+   if (wraps() or (Step.Inputs.size() > 1)) {
       return { filter_access::FULL_INPUT, filter_sampling::UNBOUNDED, filter_sampling::UNBOUNDED, true };
    }
 
    const auto &render = *Filter->Render;
    transform_geometry geometry;
-   if (not geometry.init(*this, render, render.ToScene, false)) return { filter_access::FULL_INPUT };
+   if (not geometry.init(render, render.ToScene, Matrix, Step.pivot(render), ResampleMethod)) {
+      return { filter_access::FULL_INPUT };
+   }
    if (geometry.Translation) {
       return { filter_access::BOUNDED,
          std::ceil(std::abs(geometry.DeviceOffset.x)), std::ceil(std::abs(geometry.DeviceOffset.y)) };
@@ -222,35 +205,6 @@ struct transform_maps {
          Params[TRANSFORM_PARAM_SCALE_Y].Bound;
    }
 };
-
-//********************************************************************************************************************
-// Re-anchor the scanline at fixed scene positions, so a smaller capture rectangle gives the same sample
-// coordinates.  Each block advances by two additions per pixel.
-
-template<class WRITE>
-static void draw_static_transform(const filter_surface_view &Target, const TClipRectangle<int> &Output,
-   const transform_geometry &Geometry, const filter_tap_scan_budget &Budget, const WRITE &Write)
-{
-   const auto &inverse = Geometry.Inverse;
-   filter_rows(Output.width(), Output.top, Output.bottom, [&](int Start, int End) {
-      for (int y = Start; y < End; y++) {
-         if (Budget.exhausted()) break;
-         for (int x = Output.left; x < Output.right;) {
-            constexpr int block = 64;
-            const int scene_x = Target.OriginX + x;
-            const int phase = int(uint32_t(scene_x) % block);
-            double sx = double(scene_x) - phase, sy = double(Target.OriginY + y);
-            inverse.transform(&sx, &sy);
-            for (int i = 0; i < phase; i++) {
-               sx += inverse.sx;
-               sy += inverse.shy;
-            }
-            const int end = std::min(Output.right, x + block - phase);
-            for (; x < end; x++, sx += inverse.sx, sy += inverse.shy) Write(x, y, sx, sy);
-         }
-      }
-   }, Geometry.Nearest ? 1 : 4);
-}
 
 //********************************************************************************************************************
 // Offset maps alone change the sampling point by a linear displacement.  Angle and scale maps apply their inverse
@@ -333,7 +287,7 @@ static ERR TRANSFORMFX_Draw(extTransformFX *Self, struct acDraw *Args)
 
    transform_geometry geometry;
    const bool mapped = step->Inputs.size() > 1;
-   if (not geometry.init(*Self, render, render.ToScene, mapped)) {
+   if (not geometry.init(render, render.ToScene, Self->Matrix, step->pivot(render), Self->ResampleMethod, mapped)) {
       clear();
       return ERR::Okay;
    }
@@ -392,7 +346,7 @@ static ERR TRANSFORMFX_Draw(extTransformFX *Self, struct acDraw *Args)
    }
 
    auto draw = [&](const auto &Write) -> ERR {
-      if (not mapped) draw_static_transform(target, output, geometry, budget, Write);
+      if (not mapped) draw_static_transform(target.OriginX, target.OriginY, output, geometry, &budget, Write);
       else {
          transform_maps maps;
          if (auto error = maps.init(Self, render, geometry); error != ERR::Okay) return error;
@@ -499,6 +453,22 @@ static ERR TRANSFORMFX_SET_Matrix(extTransformFX *Self, std::span<const double> 
 }
 
 /*********************************************************************************************************************
+
+-FIELD-
+OriginRef: Tracks a point on a @Vector in the client's scene.
+
+With a live reference, #OriginX and #OriginY are local coordinates on the target.  Percentages select positions
+within its local bounds.  A percentage resolves to zero on an empty group.  The default of
+(0,0) selects the local origin.
+
+The reference is weak.  If the target is missing, freed or outside the scene, the ordinary field values apply
+in the filter's coordinate system.  Assigning a vector or NULL clears #OriginRefName.
+
+-FIELD-
+OriginRefName: The scene definition name of the vector to track.
+
+Set this field to an element ID without the leading hash.  The name is resolved at draw time, so the element
+may appear later in the document.  An empty string clears #OriginRef.
 
 -FIELD-
 OriginX: The horizontal transform pivot, in primitive units or as a filter-region percentage.
@@ -645,6 +615,7 @@ ERR transform_xml(const extFilterEffect &Base, filter_xml_element &Element)
    }
 
    Element.Name = "xvg:feTransform";
+   if (auto error = effect.OriginRef.write_xml(Base, Element); error != ERR::Okay) return error;
    if (not effect.is_pure_translation()) Element.list<double>("matrix", effect.Matrix);
    else {
       if (effect.Matrix[4] != 0.0) Element.attribute("dx", effect.Matrix[4]);
@@ -665,6 +636,8 @@ ERR transform_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
 #include "filter_transform_def.c"
 
+using TRANSFORMFX_Origin = filter_origin_fields<extTransformFX>;
+
 static const FieldArray clTransformFXFields[] = {
    { "OriginX",        FDF_UNIT|FDF_RW,           nullptr, TRANSFORMFX_SET_OriginX },
    { "OriginY",        FDF_UNIT|FDF_RW,           nullptr, TRANSFORMFX_SET_OriginY },
@@ -675,6 +648,10 @@ static const FieldArray clTransformFXFields[] = {
    { "Transform",      FDF_VIRTUAL|FDF_CPPSTRING|FDF_W,        nullptr, TRANSFORMFX_SET_Transform },
    { "XOffset",        FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, TRANSFORMFX_GET_XOffset, TRANSFORMFX_SET_XOffset },
    { "YOffset",        FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, TRANSFORMFX_GET_YOffset, TRANSFORMFX_SET_YOffset },
+   { "OriginRef",      FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, TRANSFORMFX_Origin::get_target,
+      TRANSFORMFX_Origin::set_target, CLASSID::VECTOR },
+   { "OriginRefName",  FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, TRANSFORMFX_Origin::get_name,
+      TRANSFORMFX_Origin::set_name },
    { "XMLDef",         FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
@@ -717,7 +694,9 @@ TClipRectangle<double> transformfx_source_read(const filter_render_context &Rend
    if ((not source.valid()) or (not output.valid())) return { 0.0 };
 
    transform_geometry geometry;
-   if (not geometry.init(effect, Render, to_scene, mapped)) return { 0.0 };
+   if (not geometry.init(Render, to_scene, effect.Matrix, Step.pivot(Render), effect.ResampleMethod, mapped)) {
+      return { 0.0 };
+   }
    auto read = source;
    if ((not mapped) and (not effect.wraps())) {
       auto bounds = output;
@@ -756,12 +735,13 @@ filter_operation describe_transformfx(const extFilterEffect *Effect)
    return {
       .Inputs = filter_inputs::SINGLE,
       .Sampling = [](const filter_step &Step) {
-         return ((const extTransformFX *)Step.Effect)->sampling(Step.Inputs.size() > 1);
+         return ((const extTransformFX *)Step.Effect)->sampling(Step);
       },
       .Primary = filter_input_kind::ANY,
       .SupportsHDR = true,
       .InputFormat = true,
       .NumericClipValue = 0.0f,
+      .Origin = &self->OriginRef,
       .PropagatesNormalMap = self->is_pure_translation() and (not has_param_maps(Effect)),
       .WritesFullTarget = true,
       .ClampsInput = [](const extFilterEffect *Effect) {

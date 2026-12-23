@@ -44,9 +44,9 @@
       <prototype>ERR acActivate(*Object)</prototype>
       <tiriPrototype>err = Object.acActivate()</tiriPrototype>
       <description>
-<p>SVG documents containing SMIL animation features will remain static until activated through this action.  Upon activation, the animation system begins processing animation sequences in the background according to the configured <fl>FrameRate</fl>.  The <fl>Scene</fl> will be automatically redrawn as each frame is computed, ensuring smooth visual transitions.</p>
+<p>Activate starts playback at the configured <fl>FrameRate</fl> for documents with SMIL animations or active dynamic filters such as an unpaused <class name="FeedbackFX">FeedbackFX</class>, a <class name="MathFX">MathFX</class> using <code>TIME</code>, or a non-zero <class name="TurbulenceFX" field="PhaseRate">TurbulenceFX.PhaseRate</class> or <class name="GaborFX" field="PhaseRate">GaborFX.PhaseRate</class>. Each frame sets <class name="VectorScene" field="Time">VectorScene.Time</class> before redrawing a surface or invoking the frame callback.</p>
 <p>To integrate custom rendering logic with the animation cycle, configure the <fl>FrameCallback</fl> field with an appropriate function.  This callback will be triggered after each frame preparation, enabling applications to implement custom rendering workflows or capture animation frames.</p>
-<p><b>Note:</b> If the SVG document contains no animation elements, this action completes successfully but has no visual effect.</p>
+<p>If the document has neither animations nor dynamic filters, Activate succeeds without starting a timer.</p>
       </description>
     </action>
 
@@ -166,7 +166,7 @@
       <description>
 <p>Seek updates the scene immediately and invokes <fl>FrameCallback</fl>, including while playback is paused or before the first <action>Activate</action>.  It preserves the playing or paused state.  Seeking before activation leaves playback paused at the new position until <action>Activate</action> is called.</p>
 <p><code>SEEK::START</code> uses <code>Offset</code> as the document time.  <code>SEEK::CURRENT</code> adds <code>Offset</code> to the current document time. <code>SEEK::END</code> subtracts <code>Offset</code> from the document duration, and <code>SEEK::RELATIVE</code> multiplies that duration by <code>Offset</code> (e.g. <code>0.5</code> selects the midpoint).  Negative results are clamped to zero; positions beyond the end are allowed.</p>
-<p>The document duration is the latest resolved animation end, as reported by <fl>Duration</fl>.  If any animation has an unresolved or indefinite end, <code>SEEK::END</code> and <code>SEEK::RELATIVE</code> return <code>ERR::NoSupport</code>.  Start and current positions remain available.  Seeking backwards discards event-triggered begin and end instances whose input occurred after the new position.  Documents without animations return success without rendering or invoking the callback. Read <fl>Position</fl> to obtain the selected time.</p>
+<p>The document duration is the latest resolved animation end, as reported by <fl>Duration</fl>.  If any animation has an unresolved or indefinite end, <code>SEEK::END</code> and <code>SEEK::RELATIVE</code> return <code>ERR::NoSupport</code>.  Start and current positions remain available.  Seeking backwards discards event-triggered begin and end instances whose input occurred after the new position.  Documents without animations or dynamic filters return success without rendering or invoking the callback. Read <fl>Position</fl> to obtain the selected time.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
@@ -285,7 +285,7 @@
       <access read="G">Get</access>
       <type>DOUBLE</type>
       <description>
-<p>Duration reports the latest resolved end of all animations in the document.  It is the same duration that <action>Seek</action> uses for <code>SEEK::END</code> and <code>SEEK::RELATIVE</code>, accounting for begin offsets, multiple begin instances, repeat counts, <code>repeatDur</code>, <code>min</code> and <code>max</code> bounds, restart interruptions and syncbase chains.  Documents without animations, and documents whose animations all end at or before zero, report <code>0</code>.</p>
+<p>Duration reports the latest resolved end of all animations in the document.  It is the same duration that <action>Seek</action> uses for <code>SEEK::END</code> and <code>SEEK::RELATIVE</code>, accounting for begin offsets, multiple begin instances, repeat counts, <code>repeatDur</code>, <code>min</code> and <code>max</code> bounds, restart interruptions and syncbase chains.  Without SMIL animations, a document with active dynamic filters has an indefinite duration.  A static document reports <code>0</code>.</p>
 <p>A value of <code>-1</code> indicates that at least one animation has an indefinite or unresolved end, for instance an indefinite repeat without a finite bound, an interval that waits on user input, a missing syncbase reference or a timing cycle.  In this state <code>SEEK::END</code> and <code>SEEK::RELATIVE</code> are unavailable, while absolute and current seeking remain supported. Clients should only enable a proportional scrubber when the duration is greater than zero.</p>
 <p>The value is a snapshot of the resolved timing and does not count down during playback.  It can change when a symbol is instantiated through <method>ParseSymbol</method>, when user input records a begin or end instance, when a seek backwards discards a recorded event instance, and when a new document is parsed.  Future event instances are not predicted.</p>
 <p>Reading this field does not start playback, render a frame or alter the <fl>Position</fl>.</p>
@@ -298,7 +298,7 @@
       <access read="G" write="S">Get/Set</access>
       <type lookup="SVF">SVF</type>
       <description>
-<p><code>STATIC</code> is a read-only status bit, set when the document has no animations or feedback filters so that every render produces the same image.  It is re-evaluated whenever the document is parsed or a symbol is instantiated.  Clients such as <class name="ImageFX">ImageFX</class> use it to decide whether a document can be cached and rendered more than once, e.g. to extract several surface maps.</p>
+<p>The read-only <code>STATIC</code> flag indicates that the document has no animations, active time-driven filters or feedback filters.  It is re-evaluated whenever the document is parsed or a symbol is instantiated.  Clients such as <class name="ImageFX">ImageFX</class> use it to decide whether a document can be cached and rendered more than once, e.g. to extract several surface maps.</p>
 <p>Reading <fl>Flags</fl> refreshes <code>HDR</code> from the visible filter outputs for the current <fl>OutputMode</fl>.  For nested filters, the outer filter determines the output precision.  A filter that tone maps its final image to 8-bit colour can still supply an HDR diffuse map.  Writing <fl>Flags</fl> preserves both status bits.</p>
 <types lookup="SVF"/>
       </description>
@@ -323,9 +323,8 @@
       <description>
 <p>This field enables integration of custom logic into the animation processing pipeline by specifying a callback function that executes after each animation frame is computed.  The callback mechanism provides precise timing for implementing custom rendering workflows, frame capture systems, or animation synchronisation logic.</p>
 <p>The callback function receives a pointer to the SVG object, enabling access to the current scene state and rendering control.  This is commonly used for rendering the animated SVG content to target bitmaps, implementing video capture, or synchronising with external animation systems.</p>
-<p><b>Timing behaviour:</b> The callback executes immediately after frame preparation but before automatic scene redrawing, ensuring that custom logic can modify or capture the scene state at the optimal moment.</p>
-<p><b>Animation dependency:</b> Callbacks are only triggered for SVG documents containing SMIL animation features. Static documents will not invoke the callback function.</p>
-<p><b>Playback position:</b> Read <fl>Position</fl> for the current document time and <fl>Duration</fl> for the resolved length of the animation.  <fl>Position</fl> follows the animation clock and can be marginally ahead of the frame being delivered.</p>
+<p>Documents with SMIL animations or active dynamic filters invoke the callback after preparing the frame and requesting any automatic surface redraw.  Static documents do not invoke it.</p>
+<p>Read <class name="VectorScene" field="Time">VectorScene.Time</class> for the exact time of the frame, <fl>Position</fl> for the current document time and <fl>Duration</fl> for the resolved length of the animation.  The playback clock can be slightly ahead of the frame being delivered.</p>
 <p><b>Function prototype:</b> <code>void Function(*SVG)</code></p>
       </description>
     </field>
@@ -345,7 +344,7 @@
 </list>
 <p><b>Performance considerations:</b> Higher frame rates increase CPU usage proportionately.  A frame rate of 100 FPS consumes approximately twice the processing power of 50 FPS, with corresponding impact on power consumption and thermal characteristics.</p>
 <p><b>Valid range:</b> 20-1000 FPS, though values above 120 FPS rarely provide perceptible improvements on standard displays.</p>
-<p>The frame rate only affects animated SVG documents containing SMIL features.  Static documents are unaffected by this setting.</p>
+<p>The frame rate applies to both SMIL animations and dynamic filters.  Static documents are unaffected.</p>
       </description>
     </field>
 
@@ -434,9 +433,9 @@ Otherwise the bounds are hints for clients.</li>
       <access read="G">Get</access>
       <type>DOUBLE</type>
       <description>
-<p>Position reports the document time of the animation clock.  It is <code>0</code> for documents without animations, and for an animated document until the first playback frame or a successful <action>Seek</action> establishes the clock.  The value is never negative.</p>
+<p>Position reports the document clock for SMIL animations and dynamic filters.  It is <code>0</code> for static documents and until the first playback frame or a successful <action>Seek</action> establishes the clock.  The value is never negative.</p>
 <p>The Position advances while playback is active and remains constant while playback is paused through <action>Deactivate</action>. Time spent paused is excluded, so <action>Activate</action> continues from the paused position.  A successful <action>Seek</action> sets the Position to the selected time, which is not clamped to the <fl>Duration</fl>.  Parsing a new document returns the Position to <code>0</code>, while instantiating a symbol with <method>ParseSymbol</method> leaves it unchanged.</p>
-<p>The value describes the document clock rather than the most recently rendered frame.  During playback it advances between frames and can be slightly ahead of the scene state observed by <fl>FrameCallback</fl>.</p>
+<p>During playback the clock advances between frames and can be slightly ahead of <class name="VectorScene" field="Time">VectorScene.Time</class>, which records the exact time sampled for the last frame.</p>
 <p>Reading this field does not start playback, render a frame or alter the animation state.</p>
       </description>
     </field>
@@ -509,7 +508,7 @@ Otherwise the bounds are hints for clients.</li>
       <const name="AUTOSCALE">In auto-resize mode, vector dimensions are scaled to the width and height of the vector page.  The <class name="VectorScene" field="PageWidth">VectorScene.PageWidth</class> and <class name="VectorScene" field="PageHeight">VectorScene.PageHeight</class> must be set for this.</const>
       <const name="ENFORCE_TRACKING">Enforce tracking of definition objects when a Target is used.</const>
       <const name="HDR">Read-only.  An active filter outputs linear floating-point RGBA for the selected image.</const>
-      <const name="STATIC">Read-only.  The document has no animations or feedback filters, so repeated renders match.</const>
+      <const name="STATIC">Read-only.  The document has no animations, active time-driven filters or feedback filters.</const>
     </constants>
 
     <constants lookup="SVGM" comment="Images available from an SVG document.">

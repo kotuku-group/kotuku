@@ -127,7 +127,7 @@ VFM available_filter_maps(extVectorFilter *Filter)
 
 bool filter_hdr_query::has_hdr_output(extVectorFilter *Filter)
 {
-   if (Filter->Effects.empty() or (Filter->Scene and (Filter->Scene->Compliance != VSC::NONE))) return false;
+   if (Filter->Effects.empty()) return false;
    if ((Filter->OutputMode != VFM::FINAL) and (Filter->OutputMode != VFM::DIFFUSE)) return false;
 
    // A back edge sees false while this filter is being planned.  Later references reuse the completed result.
@@ -464,11 +464,6 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
 {
    kt::Log log(__FUNCTION__);
 
-   if ((Filter->Precision IS VFP::HDR) and Filter->Scene and (Filter->Scene->Compliance != VSC::NONE)) {
-      log.warning("HDR filter precision requires scene Compliance NONE.");
-      return ERR::NoSupport;
-   }
-
    const auto &effects = Filter->Effects;
    if (effects.size() > MAX_FILTER_EFFECTS) return log.warning(ERR::ArrayFull);
 
@@ -584,39 +579,12 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
       const auto format = step.Format;
       const auto extension = effect->FilterExtension;
 
-      // Effects without an SVG equivalent are rejected by strict scenes.
-
-      const auto class_id = effect->classID();
-      if (((format IS filter_surface_format::RGBA_F32) or (class_id IS CLASSID::FEEDBACKFX) or
-           (class_id IS CLASSID::ISOLINEFX) or
-           (class_id IS CLASSID::GRADEFX) or (class_id IS CLASSID::TONEMAPFX) or
-           (class_id IS CLASSID::SLOPEBLURFX)) and Filter->Scene and
-          (Filter->Scene->Compliance != VSC::NONE)) {
-         log.warning("%s #%d requires scene Compliance NONE.", effect->className(), effect->UID);
-         return ERR::NoSupport;
-      }
-
-      if (effect->ResolutionScale != 1.0) {
-         if (Filter->Scene and (Filter->Scene->Compliance != VSC::NONE)) {
-            log.warning("%s #%d requires scene Compliance NONE for ResolutionScale.", effect->className(),
-               effect->UID);
-            return ERR::NoSupport;
-         }
-      }
-
       const auto prev = i ? effects[i - 1] : nullptr;
       const auto next = (i + 1 < effects.size()) ? effects[i + 1] : nullptr;
       if ((effect->Prev != prev) or (effect->Next != next)) {
          log.warning("%s #%d has an invalid %s link.", effect->className(), effect->UID,
             (effect->Prev != prev) ? "Prev" : "Next");
          return ERR::InvalidState;
-      }
-
-      if ((effect->classID() IS CLASSID::TRANSFORMFX) and Filter->Scene and (Filter->Scene->Compliance != VSC::NONE) and
-          ((format != filter_surface_format::RGBA8) or (not transformfx_svg_compatible(effect)))) {
-         log.warning("%s #%d requires scene Compliance NONE for extended transforms.", effect->className(),
-            effect->UID);
-         return ERR::NoSupport;
       }
 
       if (is_float_format(format) and (CheckAction(effect, AC::Draw) != ERR::True)) {
@@ -655,12 +623,6 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
          for (const auto &slot : extension->Curves) {
             const auto curve = slot.Get(effect);
             if (not curve) continue;
-            if ((Filter->Scene and (Filter->Scene->Compliance != VSC::NONE)) or
-                (extension->CurvesAllowed and (not extension->CurvesAllowed(effect)))) {
-               log.warning("%s #%d %s requires Compliance NONE.", effect->className(), effect->UID, slot.Name);
-               return ERR::NoSupport;
-            }
-
             if (auto owner = curve_filter(curve); owner and (owner != Filter)) return ERR::InvalidValue;
             if (extension->CurveActive and (not extension->CurveActive(effect, slot.CurveSlotID))) continue;
             if (curve->MapBindings.size() > MAX_FILTER_INPUTS - input_count) return log.warning(ERR::ArrayFull);

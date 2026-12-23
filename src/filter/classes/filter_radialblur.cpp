@@ -18,7 +18,7 @@ further away is blurred more strongly.  A pixel at the centre is not blurred.  T
 region.  Every sample along the path has the same weight, so the streaks have hard ends.
 
 The blur follows the client's transform.  The centre is defined in the client's coordinate system, and a `SPIN` blur
-follows elliptical arcs when the client is scaled unevenly or skewed.
+follows elliptical arcs when the client is scaled unevenly or skewed.  Use #OriginRef to track a moving centre.
 
 The output has the same format as the input.  Colour images are blurred with premultiplied alpha in the filter's
 colour space, so that transparent areas do not darken the edges of shapes.  An input that is a normal map is blurred
@@ -73,6 +73,7 @@ class extRadialBlurFX : public extFilterEffect {
    RBM Mode = RBM::ZOOM;
    FEM EdgeMode = FEM::TRANSPARENT;
 
+   filter_origin_ref OriginRef { CX, CY };
    filter_effect_extension Extension {
       .Params = glRadialBlurParams,
       .ParamActive = [](const extFilterEffect *Effect, uint16_t ParamID) {
@@ -93,50 +94,27 @@ class extRadialBlurFX : public extFilterEffect {
 
    double sweep() const { return (Mode IS RBM::SPIN) ? Angle : Zoom; }
 
-   ERR kernel(radial_blur::kernel &, const agg::trans_affine &, radial_blur::geometry &) const;
-   filter_sampling sampling() const;
+   ERR kernel(const filter_step &, radial_blur::kernel &, const agg::trans_affine &, radial_blur::geometry &) const;
+   filter_sampling sampling(const filter_step &) const;
 };
-
-//********************************************************************************************************************
-// Percentages refer to the filter region.  Unscaled values are client user coordinates, or fractions of the client
-// bounds in bounding box units.  Returns false if the client has no bounds to resolve against.
-
-static bool radial_blur_centre(const extRadialBlurFX &Effect, const filter_render_context &Render,
-   agg::point_d &Centre)
-{
-   const auto &region = Render.FilterRegion;
-   const auto &bounds = Render.ClientBounds;
-   const bool box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
-   if (box and ((not Effect.CX.scaled()) or (not Effect.CY.scaled())) and (not bounds.valid())) return false;
-
-   auto resolve = [&](const Unit &Value, double RegionOrigin, double RegionSize, double BoundsOrigin,
-      double BoundsSize) {
-      if (Value.scaled()) return RegionOrigin + Value.Value * RegionSize;
-      return box ? BoundsOrigin + Value.Value * BoundsSize : Value.Value;
-   };
-
-   Centre = { resolve(Effect.CX, region.left, region.width(), bounds.left, bounds.width()),
-      resolve(Effect.CY, region.top, region.height(), bounds.top, bounds.height()) };
-   return true;
-}
 
 //********************************************************************************************************************
 // Builds the sample schedule from the logical filter region, so that every clip and worker band uses the same taps.
 // Transform maps client user coordinates to the sample indices of the caller.  Returns ERR::NothingDone if there is
 // nothing to draw.
 
-ERR extRadialBlurFX::kernel(radial_blur::kernel &Result, const agg::trans_affine &Transform,
+ERR extRadialBlurFX::kernel(const filter_step &Step, radial_blur::kernel &Result, const agg::trans_affine &Transform,
    radial_blur::geometry &Geometry) const
 {
    const auto &render = *Filter->Render;
-   agg::point_d centre;
-   if (not radial_blur_centre(*this, render, centre)) return ERR::NothingDone;
+   const auto centre = Step.pivot(render);
+   if (not centre) return ERR::NothingDone;
 
    const auto mode = (Mode IS RBM::SPIN) ? radial_blur::mode::SPIN : radial_blur::mode::ZOOM;
    if (not active_filter_param(this, sweep_param())) {
-      return radial_blur::build_kernel(Result, mode, sweep(), centre, render.FilterRegion, Transform);
+      return radial_blur::build_kernel(Result, mode, sweep(), *centre, render.FilterRegion, Transform);
    }
-   if (auto error = radial_blur::prepare(Geometry, mode, centre, render.FilterRegion, Transform);
+   if (auto error = radial_blur::prepare(Geometry, mode, *centre, render.FilterRegion, Transform);
        error != ERR::Okay) return error;
    double min_sweep, max_sweep;
    param_range_bounds(this, sweep_param(), sweep(), min_sweep, max_sweep);
@@ -147,7 +125,7 @@ ERR extRadialBlurFX::kernel(radial_blur::kernel &Result, const agg::trans_affine
 // The reach covers the bilinear corners of every tap over the filter region.  The planner separately reserves any
 // part of the input that must be captured off-page.
 
-filter_sampling extRadialBlurFX::sampling() const
+filter_sampling extRadialBlurFX::sampling(const filter_step &Step) const
 {
    constexpr double invalid = std::numeric_limits<double>::quiet_NaN();
    if ((not Filter) or (not Filter->Render)) {
@@ -157,7 +135,7 @@ filter_sampling extRadialBlurFX::sampling() const
    std::unique_ptr<radial_blur::kernel> taps(new (std::nothrow) radial_blur::kernel);
    if (not taps) return { filter_access::BOUNDED, invalid, invalid, false, ERR::AllocMemory };
    radial_blur::geometry geometry;
-   const auto error = kernel(*taps, Filter->Render->ToScene, geometry);
+   const auto error = kernel(Step, *taps, Filter->Render->ToScene, geometry);
    if (error IS ERR::NothingDone) return {};
    if (error != ERR::Okay) return { filter_access::BOUNDED, invalid, invalid, false, error };
 
@@ -257,7 +235,7 @@ ERR radialblurfx_source_read(const filter_render_context &Render, const filter_s
       frame.FilterClip = filter_resample::scaled_grid_bounds(Render.FilterClip, Step.Scale);
       output = filter_resample::scaled_grid_bounds(output, Step.Scale);
    }
-   if (auto error = effect.kernel(*taps, frame.ToScene, geometry); error != ERR::Okay) {
+   if (auto error = effect.kernel(Step, *taps, frame.ToScene, geometry); error != ERR::Okay) {
       return (error IS ERR::NothingDone) ? ERR::Okay : error;
    }
    Read = radial_blur_read(Render, frame, Step, *taps, output);
@@ -484,7 +462,7 @@ static ERR RADIALBLURFX_Draw(extRadialBlurFX *Self, struct acDraw *Args)
    std::unique_ptr<radial_blur::kernel> kernel(new (std::nothrow) radial_blur::kernel);
    if (not kernel) return ERR::AllocMemory;
    radial_blur::geometry geometry;
-   if (auto error = Self->kernel(*kernel, render.ToScene, geometry); error != ERR::Okay) {
+   if (auto error = Self->kernel(*step, *kernel, render.ToScene, geometry); error != ERR::Okay) {
       return (error IS ERR::NothingDone) ? ERR::Okay : error;
    }
 
@@ -680,11 +658,27 @@ static ERR RADIALBLURFX_SET_Mode(extRadialBlurFX *Self, RBM Value)
 /*********************************************************************************************************************
 
 -FIELD-
+OriginRef: Tracks a point on a @Vector in the client's scene.
+
+With a live reference, #CX and #CY are local coordinates on the target.  Percentages select positions
+within its local bounds.  A percentage resolves to zero on an empty group.  The default of
+50% on both axes selects the centre of the target.
+
+The reference is weak.  If the target is missing, freed or outside the scene, the ordinary field values apply
+in the filter's coordinate system.  Assigning a vector or NULL clears #OriginRefName.
+
+-FIELD-
+OriginRefName: The scene definition name of the vector to track.
+
+Set this field to an element ID without the leading hash.  The name is resolved at draw time, so the element
+may appear later in the document.  An empty string clears #OriginRef.
+
+-FIELD-
 XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
-The element is `xvg:feRadialBlur`.  Attributes are named after the fields in lower case, except for `edgeMode`, and
-`mode` is written as `zoom` or `spin`.  Fields at their default values are omitted.  Use @VectorFilter.EffectXML to
-include the `in` reference.
+The element is `xvg:feRadialBlur`.  Attributes are named after the fields in lower case, except for `edgeMode` and
+`originRef`.  The `mode` is written as `zoom` or `spin`.  Fields at their default values are omitted.  Use
+@VectorFilter.EffectXML to include the `in` reference.
 
 -END-
 
@@ -695,6 +689,7 @@ ERR radialblur_xml(const extFilterEffect &Base, filter_xml_element &Element)
    const auto &Effect = (const extRadialBlurFX &)Base;
 
    Element.Name = "xvg:feRadialBlur";
+   if (auto error = Effect.OriginRef.write_xml(Base, Element); error != ERR::Okay) return error;
    if (Effect.Mode IS RBM::SPIN) Element.attribute("mode", "spin");
    for (auto [name, field] : { std::pair { "cx", &Effect.CX }, std::pair { "cy", &Effect.CY } }) {
       if ((not field->scaled()) or (field->Value != 0.5)) write_filter_xml_unit(Element, name, *field);
@@ -730,14 +725,21 @@ static ERR RADIALBLURFX_SET_Zoom(extRadialBlurFX *Self, double Value)
 
 #include "filter_radialblur_def.c"
 
+using RADIALBLURFX_Origin = filter_origin_fields<extRadialBlurFX>;
+
 static const FieldArray clRadialBlurFXFields[] = {
-   { "CX",       FDF_UNIT|FDF_RW, nullptr, RADIALBLURFX_SET_CX },
-   { "CY",       FDF_UNIT|FDF_RW, nullptr, RADIALBLURFX_SET_CY },
-   { "Zoom",     FDF_DOUBLE|FDF_RW, nullptr, RADIALBLURFX_SET_Zoom },
-   { "Angle",    FDF_DOUBLE|FDF_RW, nullptr, RADIALBLURFX_SET_Angle },
-   { "Mode",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, RADIALBLURFX_SET_Mode, &clRadialBlurFXRBM },
-   { "EdgeMode", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, RADIALBLURFX_SET_EdgeMode, &clRadialBlurFXFEM },
-   { "XMLDef",   FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
+   { "CX",            FDF_UNIT|FDF_RW, nullptr, RADIALBLURFX_SET_CX },
+   { "CY",            FDF_UNIT|FDF_RW, nullptr, RADIALBLURFX_SET_CY },
+   { "Zoom",          FDF_DOUBLE|FDF_RW, nullptr, RADIALBLURFX_SET_Zoom },
+   { "Angle",         FDF_DOUBLE|FDF_RW, nullptr, RADIALBLURFX_SET_Angle },
+   { "Mode",          FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, RADIALBLURFX_SET_Mode, &clRadialBlurFXRBM },
+   { "EdgeMode",      FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, RADIALBLURFX_SET_EdgeMode, &clRadialBlurFXFEM },
+   // Virtual fields
+   { "OriginRef",     FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, RADIALBLURFX_Origin::get_target,
+      RADIALBLURFX_Origin::set_target, CLASSID::VECTOR },
+   { "OriginRefName", FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, RADIALBLURFX_Origin::get_name,
+      RADIALBLURFX_Origin::set_name },
+   { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
 
@@ -762,10 +764,12 @@ ERR init_radialblurfx(OBJECTPTR &Class)
 
 filter_operation describe_radialblurfx(const extFilterEffect *Effect)
 {
+   const auto self = (const extRadialBlurFX *)Effect;
    return {
       .Inputs = filter_inputs::SINGLE,
-      .Sampling = [](const filter_step &Step) { return ((const extRadialBlurFX *)Step.Effect)->sampling(); },
+      .Sampling = [](const filter_step &Step) { return ((const extRadialBlurFX *)Step.Effect)->sampling(Step); },
       .InputFormat = true,
+      .Origin = &self->OriginRef,
       .LocalCoordinates = true
    };
 }
