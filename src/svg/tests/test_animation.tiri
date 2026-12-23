@@ -709,6 +709,309 @@ end
    end
 end
 
+-- Motion moves along the X axis and Scalar animates the same positions, so the two must agree under the same Timing.
+-- A nil expectation leaves the scalar unchecked.
+
+global function assertMotionTimeline(Label:str!, Motion:str!, Scalar:str!, Timing:str!, Samples:array<table>)
+   local svg <close> = seekDocument(
+      f'<rect id="motion" width="1" height="1"><animateMotion {Motion} {Timing} dur="10s" fill="freeze"/></rect>' ..
+      f'<rect id="reference" width="1" height="1"><animate attributeName="x" {Scalar} {Timing} dur="10s" ' ..
+      'fill="freeze"/></rect>')
+
+   for sample in values(Samples) do
+      check svg.acSeek(sample[0], SEEK_START)
+      local reference = obj.find('reference').x
+      if sample[1] != nil then nearValue(reference, sample[1], f'{Label}: scalar reference at {sample[0]}') end
+      local _, x, y = check obj.find('motion').mtGetBoundary(0)
+      nearValue(x, reference, f'{Label}: motion x at {sample[0]}')
+      nearValue(y, 0, f'{Label}: motion y at {sample[0]}')
+   end
+end
+
+@Test global function MotionValuesFollowKeyTiming()
+   local function timeline(Label:str, Timing:str, Samples:array<table>)
+      assertMotionTimeline(Label, 'values="0 0;100 0;20 0"', 'values="0;100;20"', Timing, Samples)
+   end
+
+   timeline('linear', 'calcMode="linear"', array<table> { {2.5, 50}, {5, 100}, {7.5, 60} })
+   timeline('keyTimes', 'calcMode="linear" keyTimes="0;0.1;1"',
+      array<table> { {0.5, 50}, {1, 100}, {5.5, 60}, {10, 20}, {0.5, 50} })
+   timeline('discrete', 'calcMode="discrete"', array<table> { {3, 0}, {5, 100}, {8, 20} })
+   timeline('discrete keyTimes', 'calcMode="discrete" keyTimes="0;0.1;0.5"',
+      array<table> { {0.99, 0}, {1, 100}, {4.99, 100}, {5, 20} })
+   timeline('spline', 'calcMode="spline" keySplines="0.9 0 1 0.1;0 0 1 1"',
+      array<table> { {2.5, nil}, {5, 100}, {7.5, 60} })
+   timeline('spline keyTimes', 'calcMode="spline" keyTimes="0;0.8;1" keySplines="0.9 0 1 0.1;0 0 1 1"',
+      array<table> { {4, nil}, {8, 100}, {9, 60}, {10, 20} })
+end
+
+@Test global function MotionRangesAndPathsFollowKeyTiming()
+   local forms = array<table> {
+      { motion = 'from="0 0" to="110 0"',        scalar = 'from="0" to="110"' },
+      { motion = 'from="10 0" by="100 0"',       scalar = 'from="10" by="100"' },
+      -- Unequal segments: a path is eased by the distance travelled, not by the spacing of its points.
+      { motion = 'path="M0 0 H10 H110"',         scalar = 'from="0" to="110"' }
+   }
+
+   for form in values(forms) do
+      local function timeline(Label:str, Timing:str, Samples:array<table>)
+         assertMotionTimeline(Label .. ' ' .. form.motion, form.motion, form.scalar, Timing, Samples)
+      end
+
+      timeline('spline', 'calcMode="spline" keySplines="0.9 0 1 0.1"',
+         array<table> { {1, nil}, {5, nil}, {9, nil}, {10, 110}, {1, nil} })
+      timeline('spline keyTimes', 'calcMode="spline" keyTimes="0;1" keySplines="0.9 0 1 0.1"',
+         array<table> { {1, nil}, {5, nil} })
+   end
+
+   for form in values(forms) do
+      if not form.motion.startsWith('path') then
+         assertMotionTimeline('discrete ' .. form.motion, form.motion, form.scalar,
+            'calcMode="discrete" keyTimes="0;0.25"', array<table> { {2.49, nil}, {2.5, 110}, {2.49, nil} })
+      end
+   end
+
+   local svg <close> = seekDocument([[
+      <defs><path id="eased_path" d="M0 0 H10 H110"/></defs>
+      <rect id="eased_mpath" width="1" height="1">
+         <animateMotion calcMode="spline" keySplines="0.9 0 1 0.1" dur="10s"><mpath href="#eased_path"/></animateMotion>
+      </rect>
+      <rect id="eased_reference" width="1" height="1">
+         <animate attributeName="x" from="0" to="110" calcMode="spline" keySplines="0.9 0 1 0.1" dur="10s"/>
+      </rect>
+   ]])
+   check svg.acSeek(5, SEEK_START)
+   local _, x = check obj.find('eased_mpath').mtGetBoundary(0)
+   nearValue(x, obj.find('eased_reference').x, 'Eased mpath position')
+end
+
+global function assertMotionAt(Name:str!, X:num!, Y:num!, Time:num!)
+   local _, x, y = check obj.find(Name).mtGetBoundary(0)
+   nearValue(x, X, f'{Name} x at {Time}')
+   nearValue(y, Y, f'{Name} y at {Time}')
+end
+
+@Test global function ToOnlyMotionStartsFromTheUnderlyingPosition()
+   -- The later start of 'layered' gives it priority, although it comes first in the document.
+   local svg <close> = seekDocument([[
+      <rect id="to_alone" width="1" height="1">
+         <animateMotion to="100 40" dur="10s" fill="freeze"/>
+      </rect>
+      <rect id="to_layered" width="1" height="1">
+         <animateMotion to="200 40" begin="2s" dur="4s" fill="freeze"/>
+         <animateMotion from="0 0" to="100 0" dur="10s" fill="freeze"/>
+      </rect>
+      <rect id="to_tied" width="1" height="1">
+         <animateMotion from="0 0" to="100 0" dur="10s"/>
+         <animateMotion to="200 0" dur="10s"/>
+      </rect>
+      <rect id="to_removed" width="1" height="1">
+         <animateMotion from="0 0" to="100 0" dur="2s"/>
+         <animateMotion to="100 0" dur="10s"/>
+      </rect>
+      <rect id="to_discrete" width="1" height="1">
+         <animateMotion to="100 0" calcMode="discrete" keyTimes="0;0.25" dur="10s" fill="freeze"/>
+      </rect>
+      <rect id="to_repeated" width="1" height="1">
+         <animateMotion to="100 0" dur="10s" repeatCount="2" accumulate="sum" fill="freeze"/>
+      </rect>
+   ]])
+
+   local frames = array<table> {
+      -- time, layered x, layered y, tied x, removed x, discrete x, repeated x
+      { 1,  10,  0,  29,  55, 0,   10 },
+      { 4,  120, 20, 104, 40, 100, 40 },
+      { 8,  200, 40, 176, 80, 100, 80 },
+      { 1,  10,  0,  29,  55, 0,   10 }
+   }
+   for frame in values(frames) do
+      local time = frame[0]
+      check svg.acSeek(time, SEEK_START)
+      assertMotionAt('to_alone', time * 10, time * 4, time)
+      assertMotionAt('to_layered', frame[1], frame[2], time)
+      assertMotionAt('to_tied', frame[3], 0, time)
+      assertMotionAt('to_removed', frame[4], 0, time)
+      assertMotionAt('to_discrete', frame[5], 0, time)
+      assertMotionAt('to_repeated', frame[6], 0, time)
+   end
+
+   -- To-only motion does not accumulate over its repeats.
+   check svg.acSeek(15, SEEK_START)
+   assertMotionAt('to_repeated', 50, 0, 15)
+end
+
+@Test global function FrozenToOnlyMotionSamplesUnderlyingEndpoints()
+   local svg <close> = seekDocument([[
+      <rect id="frozen_motion" width="1" height="1">
+         <animateMotion from="0 0" to="100 0" dur="10s"/>
+         <animateMotion to="100 0" begin="1s" dur="4s" max="2s" fill="freeze"/>
+      </rect>
+      <rect id="frozen_chain" width="1" height="1">
+         <animateMotion from="0 0" to="100 0" dur="10s"/>
+         <animateMotion to="100 0" begin="1s" dur="4s" max="2s" fill="freeze"/>
+         <animateMotion to="200 0" begin="3s" dur="4s" max="1s" fill="freeze"/>
+      </rect>
+      <rect id="frozen_restart" width="1" height="1">
+         <animateMotion from="0 0" to="100 0" begin="0s;6s" dur="5s" additive="sum"/>
+         <animateMotion to="100 0" begin="1s" dur="4s" max="2s" fill="freeze"/>
+      </rect>
+   ]])
+
+   -- The first to-only motion stops halfway at 3s. The second freezes a quarter of the way from 65 to 200.
+   -- A restarted additive motion contributes both at the frozen endpoint and at its current position.
+   for frame in values(array<table> {
+      { 8, 65, 98.75, 120 }, { 2, 40, 40, 55 }, { 3, 65, 65, 80 }, { 4, 65, 98.75, 80 },
+      { 12, 65, 98.75, 80 }, { 1, 10, 10, 20 }, { 8, 65, 98.75, 120 }
+   }) do
+      check svg.acSeek(frame[0], SEEK_START)
+      assertMotionAt('frozen_motion', frame[1], 0, frame[0])
+      assertMotionAt('frozen_chain', frame[2], 0, frame[0])
+      assertMotionAt('frozen_restart', frame[3], 0, frame[0])
+   end
+end
+
+@Test global function MotionMatrixOrderFollowsRestarts()
+   local svg <close> = seekDocument([[
+      <rect id="motion_order" width="1" height="1">
+         <animateMotion from="10 0" to="10 0" dur="4s" begin="0s;8s" additive="sum"/>
+         <animateMotion from="0 0" to="0 0" rotate="90" dur="10s" begin="2s" additive="sum"/>
+      </rect>
+   ]])
+
+   -- The rotation follows the first translation and precedes the restarted one, in either seek direction.
+   for frame in values(array<table> { {9, 9, 0}, {3, -1, 10}, {1, 10, 0}, {9, 9, 0}, {13, 0, 0}, {3, -1, 10} }) do
+      check svg.acSeek(frame[0], SEEK_START)
+      assertMotionAt('motion_order', frame[1], frame[2], frame[0])
+   end
+end
+
+@Test global function ToOnlyMotionUsesTheRotatedPosition()
+   local svg <close> = seekDocument([[
+      <rect id="rotated_start" width="1" height="1">
+         <animateMotion from="10 0" to="10 0" dur="10s"/>
+         <animateMotion from="0 0" to="0 0" rotate="90" dur="10s" additive="sum"/>
+         <animateMotion to="100 0" begin="2s" dur="4s"/>
+      </rect>
+   ]])
+   -- The rotated origin is (0, 10). The to-only motion replaces the rotation itself.
+   for frame in values(array<table> { {1, -1, 10}, {2, 0, 10}, {4, 50, 5}, {6, -1, 10}, {2, 0, 10} }) do
+      check svg.acSeek(frame[0], SEEK_START)
+      assertMotionAt('rotated_start', frame[1], frame[2], frame[0])
+   end
+end
+
+@Test global function ByOnlyMotionAddsToTheUnderlyingPosition()
+   local svg <close> = seekDocument([[
+      <rect id="by_alone" width="1" height="1">
+         <animateMotion by="100 40" dur="10s" fill="freeze"/>
+      </rect>
+      <rect id="by_summed" width="1" height="1">
+         <animateMotion from="0 0" to="100 0" dur="10s" fill="freeze"/>
+         <animateMotion by="0 60" dur="10s" fill="freeze"/>
+      </rect>
+      <rect id="by_eased" width="1" height="1">
+         <animateMotion by="100 0" calcMode="spline" keySplines="0.9 0 1 0.1" dur="10s"/>
+      </rect>
+      <rect id="by_reference" width="1" height="1">
+         <animate attributeName="x" from="0" to="100" calcMode="spline" keySplines="0.9 0 1 0.1" dur="10s"/>
+      </rect>
+   ]])
+   for time in values(array<double> { 0, 2, 5, 9, 2 }) do
+      check svg.acSeek(time, SEEK_START)
+      assertMotionAt('by_alone', time * 10, time * 4, time)
+      assertMotionAt('by_summed', time * 10, time * 6, time)
+      assertMotionAt('by_eased', obj.find('by_reference').x, 0, time)
+   end
+end
+
+@Test global function AccumulatedMotionBuildsOnItsFinalPosition()
+   local function rect(Name:str, Motion:str):str
+      return f'<rect id="{Name}" width="1" height="1"><animateMotion {Motion} dur="10s" repeatCount="3" ' ..
+         'fill="freeze"/></rect>'
+   end
+   local sum = 'accumulate="sum"'
+   local svg <close> = seekDocument(
+      rect('sum_range', f'from="0 0" to="100 0" {sum}') ..
+      rect('sum_from_by', f'from="10 0" by="100 0" {sum}') ..
+      rect('sum_by', f'by="100 0" {sum}') ..
+      rect('sum_values', f'values="0 0;100 0;20 0" calcMode="linear" {sum}') ..
+      rect('sum_path', f'path="M0 0 H100" {sum}') ..
+      rect('sum_keypoints', f'path="M0 0 H100" keyPoints="0;0.5" keyTimes="0;1" calcMode="linear" {sum}') ..
+      rect('sum_discrete', f'values="0 0;100 0" calcMode="discrete" {sum}') ..
+      rect('sum_none', 'from="0 0" to="100 0"'))
+
+   local frames = array<table> {
+      -- time, range, from-by, by, values, path, keyPoints, discrete, none
+      { 5,  50,  60,  50,  100, 50,  25,  100, 50 },
+      { 12, 120, 140, 120, 60,  120, 60,  100, 20 },
+      { 18, 180, 200, 180, 72,  180, 90,  200, 80 },
+      { 30, 300, 330, 300, 60,  300, 150, 300, 100 },
+      { 5,  50,  60,  50,  100, 50,  25,  100, 50 }
+   }
+   local names = array<str> { 'range', 'from_by', 'by', 'values', 'path', 'keypoints', 'discrete', 'none' }
+   for frame in values(frames) do
+      local time = frame[0]
+      check svg.acSeek(time, SEEK_START)
+      for i in {0 to #names} do
+         assertMotionAt('sum_' .. names[i], frame[i + 1], 0, time)
+      end
+   end
+end
+
+@Test global function LinearPathMotionMovesAtConstantSpeed()
+   -- Unequal segments, including the one that closes the triangle.
+   local svg <close> = seekDocument([[
+      <defs><path id="closed_speed" d="M0 0 H30 V40 Z"/></defs>
+      <rect id="speed_line" width="1" height="1">
+         <animateMotion path="M0 0 H10 H110" calcMode="linear" dur="10s"/>
+      </rect>
+      <rect id="speed_closed" width="1" height="1">
+         <animateMotion calcMode="linear" dur="12s" fill="freeze"><mpath href="#closed_speed"/></animateMotion>
+      </rect>
+   ]])
+   for frame in values(array<table> { {1, 10, 0}, {5, 30, 20}, {9, 18, 24}, {1, 10, 0} }) do
+      local time = frame[0]
+      check svg.acSeek(time, SEEK_START)
+      assertMotionAt('speed_line', time * 11, 0, time)
+      assertMotionAt('speed_closed', frame[1], frame[2], time)
+   end
+end
+
+@Test global function MultipleMotionsFollowAdditiveMode()
+   local function motion(To:str, Attributes:str):str
+      return f'<animateMotion from="0 0" to="{To}" {Attributes} dur="10s"/>'
+   end
+   local function rect(Name:str, Motions:str):str
+      return f'<rect id="{Name}" width="1" height="1">{Motions}</rect>'
+   end
+   local frozen = 'fill="freeze"'
+   local sum = 'additive="sum" fill="freeze"'
+   local svg <close> = seekDocument(
+      rect('replace_later', motion('100 0', frozen) .. motion('0 200', frozen)) ..
+      rect('replace_sum', motion('100 0', frozen) .. motion('0 200', sum)) ..
+      rect('replace_middle', motion('100 0', frozen) .. motion('0 200', 'additive="replace" fill="freeze"') ..
+         motion('40 0', sum)) ..
+      rect('replace_by', motion('100 0', frozen) ..
+         '<animateMotion by="0 200" additive="replace" dur="10s" fill="freeze"/>') ..
+      -- The later start gives priority to the first animation, but only while it is active.
+      rect('replace_start', '<animateMotion from="0 50" to="0 50" begin="2s" dur="4s"/>' ..
+         motion('100 0', frozen)) ..
+      -- A replaced rotation must not survive.
+      '<rect id="replace_rotate" width="10" height="2">' .. motion('100 0', 'rotate="90" fill="freeze"') ..
+         motion('0 200', frozen) .. '</rect>')
+
+   for time in values(array<double> { 1, 5, 8, 1, 4 }) do
+      check svg.acSeek(time, SEEK_START)
+      assertMotionAt('replace_later', 0, time * 20, time)
+      assertMotionAt('replace_sum', time * 10, time * 20, time)
+      assertMotionAt('replace_middle', time * 4, time * 20, time)
+      assertMotionAt('replace_by', time * 10, time * 20, time)
+      assertMotionAt('replace_rotate', 0, time * 20, time)
+      local active = time >= 2 and time < 6
+      assertMotionAt('replace_start', active ? 0 : time * 10, active ? 50 : 0, time)
+   end
+end
+
 @Test global function SeekPreservesPlaybackState()
    local svg <close> = seekDocument([[
       <rect id="seek_playing" width="1" height="1">
@@ -3062,6 +3365,391 @@ end
    end
 end
 
+----------------------------------------------------------------------------------------------------------------------
+-- animateTransform timing.  Each transform type is driven by the same numbers as a reference <animate>, so that its
+-- leading component must follow the scalar timeline.
+
+global function transformFrame(Type:str!, Value:num!):str
+   if Type is 'translate' then return f'{Value} {Value * 2}' end
+   return f'{Value}'
+end
+
+global function transformValue(Type:str!, Name:str!):num
+   local matrix:any = obj.find(Name).matrices
+   if Type is 'translate' then
+      nearValue(matrix.translateY, matrix.translateX * 2, f'{Name} translate Y')
+      return matrix.translateX
+   elseif Type is 'scale' then
+      nearValue(matrix.scaleY, matrix.scaleX, f'{Name} scale Y')
+      return matrix.scaleX
+   elseif Type is 'rotate' then return math.deg(math.atan2(matrix.shearY, matrix.scaleX))
+   elseif Type is 'skewX' then return math.deg(math.atan(matrix.shearX))
+   end
+   return math.deg(math.atan(matrix.shearY))
+end
+
+-- Source returns the value attributes of an animateTransform, formatting each number with the function it is given.
+-- Each sample is a { time, expected value } pair; all of them are also compared against the reference.
+
+global function assertTransformTimeline(Label:str!, Source:func!, Reference:str!, Timing:str!, Samples:array<table>)
+   local types = array<str> { 'translate', 'scale', 'rotate', 'skewX', 'skewY' }
+   local body = f'<rect id="reference" width="1" height="1"><animate attributeName="x" {Reference} {Timing}' ..
+      ' dur="10s" fill="freeze"/></rect>'
+   for type in values(types) do
+      local source = Source(Value => transformFrame(type, Value))
+      body ..= f'<rect id="timed_{type}" width="1" height="1">' ..
+         f'<animateTransform attributeName="transform" type="{type}" {source} {Timing} dur="10s" fill="freeze"/></rect>'
+   end
+
+   local svg <close> = seekDocument(body)
+   local function verify(Time:num, Expected:any)
+      check svg.acSeek(Time, SEEK_START)
+      local reference = obj.find('reference').x
+      if Expected != nil then nearValue(reference, Expected, f'{Label}: scalar reference at {Time}') end
+      for type in values(types) do
+         nearValue(transformValue(type, 'timed_' .. type), reference, f'{Label}: {type} at {Time}')
+      end
+   end
+
+   for time in values(array<double> { 0, 0.5, 1, 2.5, 3, 5, 6, 8, 9.99, 10, 13, 20, 1 }) do verify(time, nil) end
+   for sample in values(Samples) do verify(sample[0], sample[1]) end
+end
+
+@Test global function TransformValuesFollowScalarTiming()
+   local source = Format => f'values="{Format(10)};{Format(40)};{Format(20)}"'
+   local function timeline(Label:str, Timing:str, Samples:array<table>)
+      assertTransformTimeline(Label, source, 'values="10;40;20"', Timing, Samples)
+   end
+
+   timeline('linear', '', array<table> { {2.5, 25}, {5, 40}, {7.5, 30} })
+   timeline('keyTimes', 'keyTimes="0;0.1;1"', array<table> { {0.5, 25}, {1, 40}, {5.5, 30}, {10, 20} })
+   timeline('discrete', 'calcMode="discrete"', array<table> { {3, 10}, {5, 40}, {8, 20} })
+   timeline('discrete keyTimes', 'calcMode="discrete" keyTimes="0;0.1;0.5"',
+      array<table> { {0.99, 10}, {1, 40}, {4.99, 40}, {5, 20} })
+   timeline('paced', 'calcMode="paced"', array<table> { {3, 25}, {6, 40}, {8, 30} })
+   timeline('paced ignores keys', 'calcMode="paced" keyTimes="0;0.9;1" keySplines="1 0 1 1;1 0 1 1"',
+      array<table> { {3, 25}, {6, 40} })
+   timeline('spline', 'calcMode="spline" keySplines="0.9 0 1 0.1;0 0 1 1"', array<table> { {5, 40}, {7.5, 30} })
+   timeline('spline keyTimes', 'calcMode="spline" keyTimes="0;0.8;1" keySplines="0.9 0 1 0.1;0 0 1 1"',
+      array<table> { {8, 40}, {9, 30} })
+   timeline('accumulate', 'keyTimes="0;0.1;1" repeatCount="2" accumulate="sum"',
+      array<table> { {1, 40}, {10, 30}, {11, 60}, {20, 40} })
+   timeline('accumulate discrete', 'calcMode="discrete" repeatCount="2" accumulate="sum"',
+      array<table> { {5, 40}, {13, 30}, {20, 40} })
+end
+
+@Test global function TransformRangesFollowScalarTiming()
+   local forms = array<table> {
+      { source = Format => f'from="{Format(10)}" to="{Format(40)}"', reference = 'from="10" to="40"' },
+      { source = Format => f'from="{Format(10)}" by="{Format(30)}"', reference = 'from="10" by="30"' }
+   }
+
+   for form in values(forms) do
+      local function timeline(Label:str, Timing:str, Samples:array<table>)
+         assertTransformTimeline(Label, form.source, form.reference, Timing, Samples)
+      end
+
+      timeline('range linear', '', array<table> { {5, 25} })
+      timeline('range paced', 'calcMode="paced"', array<table> { {5, 25} })
+      timeline('range discrete', 'calcMode="discrete"', array<table> { {4.99, 10}, {5, 40} })
+      timeline('range discrete keyTimes', 'calcMode="discrete" keyTimes="0;0.25"',
+         array<table> { {2.49, 10}, {2.5, 40} })
+   end
+
+   -- A spline applies to a range exactly as it does to the equivalent two-value list.
+   local spline = 'calcMode="spline" keyTimes="0;1" keySplines="0.9 0 1 0.1"'
+   for form in values(forms) do
+      assertTransformTimeline('range spline', form.source, 'values="10;40"', spline, array<table> { {10, 40} })
+   end
+   local svg <close> = seekDocument(f'<rect id="eased" width="1" height="1"><animateTransform ' ..
+      f'attributeName="transform" type="skewX" from="0" to="40" dur="10s" {spline}/></rect>')
+   check svg.acSeek(5, SEEK_START)
+   local angle = transformValue('skewX', 'eased')
+   assert(angle > 0 and angle < 10, f'An ease-in spline must lag the linear midpoint of 20, got {angle}')
+end
+
+@Test global function PacedTransformsMeasureEveryComponent()
+   local function transform(Name:str, Type:str, Values:str):str
+      return f'<rect id="{Name}" width="1" height="1"><animateTransform attributeName="transform" ' ..
+         f'type="{Type}" calcMode="paced" values="{Values}" dur="10s" fill="freeze"/></rect>'
+   end
+   local svg <close> = seekDocument(
+      transform('paced_translate', 'translate', '0 0;30 40;30 100') ..
+      transform('paced_scale', 'scale', '1 1;4 5;4 17') ..
+      transform('paced_rotate', 'rotate', '0 0 0;30 100 0;90 0 0'))
+
+   -- Translation covers 50 then 60 units.
+   check svg.acSeek(10 * 50 / 110, SEEK_START)
+   local matrix:any = obj.find('paced_translate').matrices
+   nearValue(matrix.translateX, 30, 'Paced translate X')
+   nearValue(matrix.translateY, 40, 'Paced translate Y')
+   check svg.acSeek(10 * 80 / 110, SEEK_START)
+   nearValue(obj.find('paced_translate').matrices.translateY, 70, 'Paced translate Y in the second interval')
+
+   -- Scaling covers 5 then 12 units.
+   check svg.acSeek(10 * 5 / 17, SEEK_START)
+   matrix = obj.find('paced_scale').matrices
+   nearValue(matrix.scaleX, 4, 'Paced scale X')
+   nearValue(matrix.scaleY, 5, 'Paced scale Y')
+
+   -- Rotation is paced by angle alone, and the pivot follows.
+   check svg.acSeek(10 / 3, SEEK_START)
+   matrix = obj.find('paced_rotate').matrices
+   nearValue(transformValue('rotate', 'paced_rotate'), 30, 'Paced rotation angle')
+   nearValue(matrix.translateX, 100 - 100 * math.cos(math.rad(30)), 'Paced rotation pivot X')
+   nearValue(matrix.translateY, -100 * math.sin(math.rad(30)), 'Paced rotation pivot Y')
+end
+
+@Test global function TransformsHandleSingleValuesAndInvalidSplines()
+   local types = array<str> { 'translate', 'scale', 'rotate', 'skewX', 'skewY' }
+   local body = ''
+   for type in values(types) do
+      -- A one-entry list is only accepted when 'to' is also present, which the list overrides.
+      body ..= f'<rect id="single_{type}" width="1" height="1"><animateTransform attributeName="transform" ' ..
+         f'type="{type}" values="{transformFrame(type, 25)}" to="{transformFrame(type, 0)}" dur="10s"/></rect>'
+      -- One keySpline cannot describe two intervals, so the animation has no effect.
+      local frames = f'{transformFrame(type, 10)};{transformFrame(type, 40)};{transformFrame(type, 20)}'
+      body ..= f'<rect id="invalid_{type}" x="7" width="1" height="1" transform="translate(5 0)">' ..
+         f'<animateTransform attributeName="transform" type="{type}" values="{frames}" calcMode="spline" ' ..
+         'keySplines="0 0 1 1" dur="10s"/></rect>'
+   end
+
+   local svg <close> = seekDocument(body)
+   for time in values(array<double> { 0, 5, 9 }) do
+      check svg.acSeek(time, SEEK_START)
+      for type in values(types) do
+         nearValue(transformValue(type, 'single_' .. type), 25, f'Single {type} value at {time}')
+         local _, x = check obj.find('invalid_' .. type).mtGetBoundary(0)
+         nearValue(x, 12, f'Invalid {type} spline at {time}')
+      end
+   end
+end
+
+-- Colours interpolate in linear RGB, so a linear fraction between 0 and 1 is read back through the sRGB curve.
+
+global function srgbChannel(Linear:num!):num
+   return Linear <= 0.0031308 ? Linear * 12.92 : 1.055 * Linear ** (1 / 2.4) - 0.055
+end
+
+-- Colour animates from black to red, and Scalar from 0 to 1 through the matching keyframes.  The red channel must
+-- follow the scalar under the same Timing.  A nil expectation leaves the scalar unchecked.
+
+global function assertColourTimeline(Label:str!, Colour:str!, Scalar:str!, Timing:str!, Samples:array<table>)
+   local svg <close> = seekDocument(
+      f'<rect id="colour" width="1" height="1" fill="black"><animate attributeName="fill" {Colour} {Timing} ' ..
+      'dur="10s" fill="freeze"/></rect>' ..
+      f'<rect id="reference" x="0" width="1" height="1"><animate attributeName="x" {Scalar} {Timing} ' ..
+      'dur="10s" fill="freeze"/></rect>')
+
+   for sample in values(Samples) do
+      check svg.acSeek(sample[0], SEEK_START)
+      local reference = obj.find('reference').x
+      if sample[1] != nil then nearValue(reference, sample[1], f'{Label}: scalar reference at {sample[0]}') end
+      local colour:any = obj.find('colour').fillColour
+      nearValue(colour.red, srgbChannel(reference), f'{Label}: red at {sample[0]}')
+      nearValue(colour.green, 0, f'{Label}: green at {sample[0]}')
+      nearValue(colour.alpha, 1, f'{Label}: alpha at {sample[0]}')
+   end
+end
+
+@Test global function ColourValueListsFollowKeyTiming()
+   local function timeline(Label:str, Timing:str, Samples:array<table>)
+      assertColourTimeline(Label, 'values="black;red;black"', 'values="0;1;0"', Timing, Samples)
+   end
+
+   timeline('linear', '', array<table> { {2.5, 0.5}, {5, 1}, {7.5, 0.5} })
+   timeline('keyTimes', 'keyTimes="0;0.1;1"', array<table> { {0.5, 0.5}, {1, 1}, {5.5, 0.5}, {10, 0} })
+   timeline('discrete keyTimes', 'calcMode="discrete" keyTimes="0;0.1;0.5"',
+      array<table> { {0.99, 0}, {1, 1}, {5, 0} })
+   timeline('paced ignores keys', 'calcMode="paced" keyTimes="0;0.9;1" keySplines="1 0 1 1;1 0 1 1"',
+      array<table> { {2.5, 0.5}, {5, 1} })
+   timeline('spline', 'calcMode="spline" keySplines="0.9 0 1 0.1;0 0 1 1"',
+      array<table> { {2.5, nil}, {5, 1}, {7.5, 0.5} })
+   timeline('spline keyTimes', 'calcMode="spline" keyTimes="0;0.8;1" keySplines="0.9 0 1 0.1;0 0 1 1"',
+      array<table> { {4, nil}, {8, 1}, {9, 0.5} })
+   timeline('accumulate keyTimes', 'keyTimes="0;0.1;1" repeatCount="2"', array<table> { {11, 1}, {20, 0} })
+end
+
+@Test global function PacedColoursMeasureEveryChannel()
+   local function rect(Name:str, Values:str):str
+      return f'<rect id="{Name}" width="1" height="1"><animate attributeName="fill" calcMode="paced" ' ..
+         f'values="{Values}" dur="10s" fill="freeze"/></rect>'
+   end
+   local svg <close> = seekDocument(
+      rect('paced_channels', 'black;red;white') .. rect('paced_alpha', 'rgba(255,0,0,0);red;black'))
+
+   -- In linear RGB, black to red covers a distance of 1 and red to white covers the square root of 2.
+   local total = 1 + math.sqrt(2)
+   check svg.acSeek(10 / total, SEEK_START)
+   local colour:any = obj.find('paced_channels').fillColour
+   nearValue(colour.red, 1, 'Paced colour reaches red')
+   nearValue(colour.green, 0, 'Paced colour has not left red')
+   check svg.acSeek(10 * (1 + math.sqrt(2) / 2) / total, SEEK_START)
+   nearValue(obj.find('paced_channels').fillColour.green, srgbChannel(0.5), 'Paced colour midway to white')
+
+   -- A change of alpha alone takes its share of the duration.
+   check svg.acSeek(2.5, SEEK_START)
+   nearValue(obj.find('paced_alpha').fillColour.alpha, 0.5, 'Paced alpha')
+   check svg.acSeek(5, SEEK_START)
+   colour = obj.find('paced_alpha').fillColour
+   nearValue(colour.red, 1, 'Paced alpha interval ends on red')
+   nearValue(colour.alpha, 1, 'Paced alpha interval ends opaque')
+end
+
+@Test global function ColourRangesFollowScalarTiming()
+   local forms = array<table> {
+      { colour = 'from="black" to="red"', scalar = 'from="0" to="1"' },
+      { colour = 'from="black" by="red"', scalar = 'from="0" by="1"' },
+      { colour = 'to="red"',              scalar = 'to="1"' },
+      { colour = 'by="red"',              scalar = 'by="1"' }
+   }
+
+   for form in values(forms) do
+      local function timeline(Label:str, Timing:str, Samples:array<table>)
+         assertColourTimeline(Label .. ' ' .. form.colour, form.colour, form.scalar, Timing, Samples)
+      end
+
+      timeline('range linear', '', array<table> { {5, 0.5}, {10, 1} })
+      timeline('range paced', 'calcMode="paced" keySplines="1 0 1 1"', array<table> { {5, 0.5} })
+      timeline('range spline', 'calcMode="spline" keyTimes="0;1" keySplines="0.9 0 1 0.1"',
+         array<table> { {1, nil}, {5, nil}, {10, 1} })
+   end
+end
+
+@Test global function ScalarRangesFollowValueListTiming()
+   local forms = array<str> { 'from="10" to="40"', 'from="10" by="30"', 'to="40"', 'by="30"' }
+   local timings = array<str> {
+      'calcMode="spline" keySplines="0.9 0 1 0.1"',
+      'calcMode="spline" keyTimes="0;1" keySplines="0.9 0 1 0.1"',
+      'calcMode="paced" keySplines="0.9 0 1 0.1"'
+   }
+
+   for timing in values(timings) do
+      local body = f'<rect id="reference" x="10" width="1" height="1"><animate attributeName="x" ' ..
+         f'values="10;40" {timing} dur="10s" fill="freeze"/></rect>'
+      for i in {0 to #forms} do
+         body ..= f'<rect id="range_{i}" x="10" width="1" height="1"><animate attributeName="x" {forms[i]} ' ..
+            f'{timing} dur="10s" fill="freeze"/></rect>'
+      end
+
+      local svg <close> = seekDocument(body)
+      for time in values(array<double> { 0, 1, 5, 9, 10, 1 }) do
+         check svg.acSeek(time, SEEK_START)
+         local expected = obj.find('reference').x
+         for i in {0 to #forms} do
+            nearValue(obj.find(f'range_{i}').x, expected, f'{forms[i]} with {timing} at {time}')
+         end
+      end
+   end
+
+   local svg <close> = seekDocument([[
+      <rect id="eased_range" width="1" height="1">
+         <animate attributeName="x" from="0" to="100" calcMode="spline" keySplines="0.9 0 1 0.1" dur="10s"/>
+      </rect>
+   ]])
+   check svg.acSeek(1, SEEK_START)
+   local x = obj.find('eased_range').x
+   assert(x > 0 and x < 1, f'An ease-in spline must lag the linear position of 10, got {x}')
+end
+
+@Test global function InvalidColourSplinesHaveNoEffect()
+   -- One keySpline cannot describe two intervals, so the value beneath the animation applies.
+   local invalid = '<animate attributeName="fill" values="red;lime;blue" calcMode="spline" ' ..
+      'keySplines="0 0 1 1" dur="10s"/>'
+   local svg <close> = seekDocument(
+      f'<rect id="invalid_base" width="1" height="1" fill="white">{invalid}</rect>' ..
+      '<rect id="invalid_lower" width="1" height="1" fill="white">' ..
+      f'<animate attributeName="fill" from="lime" to="lime" dur="10s"/>{invalid}</rect>')
+
+   for time in values(array<double> { 0, 5, 9 }) do
+      check svg.acSeek(time, SEEK_START)
+      local colour:any = obj.find('invalid_base').fillColour
+      nearValue(colour.red, 1, f'Base red at {time}')
+      nearValue(colour.blue, 1, f'Base blue at {time}')
+      colour = obj.find('invalid_lower').fillColour
+      nearValue(colour.red, 0, f'Lower red at {time}')
+      nearValue(colour.green, 1, f'Lower green at {time}')
+   end
+end
+
+@Test global function WrongKeySplineCountsHaveNoEffect()
+   -- Each animation needs one keySpline per interval; otherwise it is ignored and the base value applies.
+   local one = 'keySplines="0 0 1 1"'
+   local two = 'keySplines="0 0 1 1;0 0 1 1"'
+   local cases = array<str> {
+      f'values="10;40;20" {one}',
+      f'values="10;40" {two}',
+      f'from="10" to="40" {two}',
+      f'from="10" by="30" {two}',
+      f'to="40" {two}',
+      f'by="30" {two}',
+      'from="10" to="40"',
+      'values="10;40"',
+      'from="10" to="40" keySplines="0 0 2 1"'
+   }
+
+   local body = ''
+   for i in {0 to #cases} do
+      body ..= f'<rect id="scalar_{i}" x="7" width="1" height="1"><animate attributeName="x" {cases[i]} ' ..
+         'calcMode="spline" dur="10s" fill="freeze"/></rect>'
+   end
+
+   body ..= '<rect id="colour_range" width="1" height="1" fill="white"><animate attributeName="fill" from="red" ' ..
+      f'to="blue" calcMode="spline" {two} dur="10s" fill="freeze"/></rect>'
+   body ..= '<rect id="transform_range" x="7" width="1" height="1" transform="translate(5 0)">' ..
+      f'<animateTransform attributeName="transform" type="translate" from="0" to="40" calcMode="spline" {two} ' ..
+      'dur="10s" fill="freeze"/></rect>'
+
+   -- Motion with more keySplines than intervals must not read beyond its values.
+   local motions = array<str> { 'values="0 0;100 0"', 'from="0 0" to="100 0"', 'path="M0 0 H100"' }
+   for i in {0 to #motions} do
+      body ..= f'<rect id="motion_{i}" x="5" width="1" height="1"><animateMotion {motions[i]} calcMode="spline" ' ..
+         'keySplines="0 0 1 1;0 0 1 1;0 0 1 1" dur="10s" fill="freeze"/></rect>'
+   end
+
+   -- The timing of an ignored animation still runs.
+   body ..= f'<rect id="follower" x="7" width="1" height="1"><animate id="ignored" attributeName="y" from="0" ' ..
+      f'to="1" calcMode="spline" {two} dur="2s"/><animate attributeName="x" from="50" to="50" ' ..
+      'begin="ignored.end" dur="20s"/></rect>'
+
+   local svg <close> = seekDocument(body)
+   for time in values(array<double> { 0, 5, 9.5, 10, 5 }) do
+      check svg.acSeek(time, SEEK_START)
+      for i in {0 to #cases} do
+         nearValue(obj.find(f'scalar_{i}').x, 7, f'{cases[i]} at {time}')
+      end
+
+      local colour:any = obj.find('colour_range').fillColour
+      nearValue(colour.red, 1, f'Colour range red at {time}')
+      nearValue(colour.green, 1, f'Colour range green at {time}')
+
+      local _, x = check obj.find('transform_range').mtGetBoundary(0)
+      nearValue(x, 12, f'Transform range at {time}')
+      for i in {0 to #motions} do
+         local _, motion_x = check obj.find(f'motion_{i}').mtGetBoundary(0)
+         nearValue(motion_x, 5, f'Motion {motions[i]} at {time}')
+      end
+
+      nearValue(obj.find('follower').x, time < 2 ? 7 : 50, f'Animation following an ignored one at {time}')
+   end
+end
+
+@Test global function KeySplinesAllowATrailingSeparator()
+   local body = ''
+   local lists = array<str> { '0 0 1 1', '0 0 1 1;', '0 0 1 1; ', '0 0 1 1 ;\n   ' }
+   for i in {0 to #lists} do
+      body ..= f'<rect id="separator_{i}" width="1" height="1"><animate attributeName="x" from="0" to="100" ' ..
+         f'calcMode="spline" keySplines="{lists[i]}" dur="10s"/></rect>'
+   end
+
+   local svg <close> = seekDocument(body)
+   check svg.acSeek(5, SEEK_START)
+   for i in {0 to #lists} do
+      local x = obj.find(f'separator_{i}').x
+      assert(math.abs(x - 50) < 0.1, f'keySplines list {i} must play linearly, got {x}')
+   end
+end
+
 @Test global function FiniteSetsApplyAtBegin()
    local svg <close> = seekDocument([[
       <rect id="set_target" x="7" width="5" height="5" fill="red" stroke="blue">
@@ -4458,6 +5146,49 @@ end
    end, array<double> { 0, 1, 3, 4, 3, 0 }, 'Frozen additive gradient transform')
 end
 
+@Test global function FilterColourAnimationsFollowKeyTiming()
+   local body = [[<defs><filter id="timed_flood" x="0" y="0" width="48" height="48" filterUnits="userSpaceOnUse">
+      <feFlood flood-color="blue">{animation}</feFlood>
+   </filter></defs><rect width="48" height="48" filter="url(#timed_flood)"/>]]
+   local function document(Animation:str!):str
+      return body.replace('{animation}', Animation)
+   end
+   local function flood(Colour:str!):str
+      return document('').replace('flood-color="blue"', f'flood-color="{Colour}"')
+   end
+
+   checkStaticSamples(document('<animate attributeName="flood-color" values="black;red;black" ' ..
+      'keyTimes="0;0.1;1" dur="10s"/>'), (Time => flood(Time is 1 ? 'red' : 'black')),
+      array<double> { 1, 0, 1 }, 'Flood colour keyTimes')
+
+   checkStaticSamples(document('<animate attributeName="flood-color" values="red;lime;black" ' ..
+      'calcMode="spline" keySplines="0 0 1 1" dur="10s"/>'), (Time => flood('blue')),
+      array<double> { 0, 5, 9 }, 'Flood colour with invalid keySplines')
+end
+
+@Test global function DefinitionTransformDeltasFollowKeySplines()
+   local body = [[<defs><linearGradient id="eased_delta" gradientTransform="translate(.25 0)">
+      <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>
+      <animateTransform attributeName="gradientTransform" type="translate" {values} additive="sum" {timing}
+         dur="10s"/>
+   </linearGradient></defs><rect width="48" height="48" fill="url(#eased_delta)"/>]]
+   local function document(Values:str!, Timing:str!):obj
+      return layoutDocument(body.replace('{values}', Values).replace('{timing}', Timing))
+   end
+   local spline = 'calcMode="spline" keySplines="0.9 0 1 0.1"'
+   local delta <close> = document('by=".5 0"', spline)
+   local list <close> = document('values="0 0;.5 0"', spline)
+   local linear <close> = document('by=".5 0"', '')
+
+   for time in values(array<double> { 2, 8, 2 }) do
+      check delta.acSeek(time, SEEK_START)
+      check list.acSeek(time, SEEK_START)
+      check linear.acSeek(time, SEEK_START)
+      nearValue(renderDifference(delta, list), 0, f'Eased gradient delta at {time}')
+      assert(renderDifference(delta, linear) > 0, f'The gradient delta must not play linearly at {time}')
+   end
+end
+
 @Test global function StopAnimationsFollowDocumentOrder()
    local body = [[<defs><linearGradient id="ordered">
       {before}<stop id="first" offset="0" stop-color="{colour}">{nested}</stop>{after}
@@ -4492,6 +5223,26 @@ end
       local opacity = Time < .5 or Time >= 4 ? '.25' : Time < 2 ? '.5' : '.75'
       return document(opacity, '', '')
    end, array<double> { 0, .75, 1.5, 2.5, 4, 2.5, 1.5 }, 'Inherited stop opacity')
+end
+
+@Test global function InheritedStopOpacityFollowsCalcMode()
+   local body = [[<defs><g stop-opacity=".25">{ancestor}
+      <linearGradient id="timed_inherited" stop-opacity="inherit">
+         <stop offset="0" stop-color="red" stop-opacity="{opacity}"/>
+         <stop offset="1" stop-color="blue"/>
+      </linearGradient></g></defs><rect width="48" height="48" fill="url(#timed_inherited)"/>]]
+   local function document(Opacity:str!, Ancestor:str!):str
+      return body.replace('{opacity}', Opacity).replace('{ancestor}', Ancestor)
+   end
+   local function check_mode(Label:str, Animation:str, Time:num, Expected:str)
+      checkStaticSamples(document('inherit', f'<animate attributeName="stop-opacity" {Animation} dur="4s"/>'),
+         (_ => document(Expected, '')), array<double> { Time }, Label)
+   end
+
+   -- Paced distances are 0.25 and 0.75, so the first key is reached after a quarter of the duration.
+   check_mode('Paced stop opacity', 'calcMode="paced" values="0;.25;1"', 1, '.25')
+   check_mode('Spline stop opacity', 'calcMode="spline" from="0" to="1" keySplines="0.9 0 1 0.1"', 0.4, '0')
+   check_mode('Ignored stop opacity', 'calcMode="spline" from="0" to="1"', 1, '.25')
 end
 
 @Test global function AnimatedStopOffsetsClampAgainstTheSampledRamp()

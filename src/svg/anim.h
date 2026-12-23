@@ -45,33 +45,6 @@ enum class CMODE : char { // Specifies the interpolation mode for the animation.
 
 //********************************************************************************************************************
 
-struct ROTATE {
-   double angle = 0, cx = 0, cy = 0;
-
-   constexpr ROTATE & operator += (const ROTATE &Other) {
-      angle += Other.angle;
-      cx += Other.cx;
-      cy += Other.cy;
-      return *this;
-   }
-
-   constexpr ROTATE & operator += (const double &Angle) {
-      angle += Angle;
-      return *this;
-   }
-
-   constexpr ROTATE & operator *= (const double &Angle) {
-      angle *= Angle;
-      return *this;
-   }
-};
-
-constexpr ROTATE operator * (const ROTATE &lhs, const double &Num) {
-   return ROTATE { lhs.angle * Num, lhs.cx, lhs.cy };
-}
-
-//********************************************************************************************************************
-
 template <class T = double> double dist(const kt::POINT<T> &A, const kt::POINT<T> &B)
 {
    if (A == B) return 0;
@@ -93,7 +66,7 @@ public:
       spline_point(kt::POINT<float> pPoint, float pAngle) : point(pPoint), angle(pAngle) { }
    };
 
-   using DISTANCES = std::vector<float>;
+   using DISTANCES = std::vector<double>;
    using SPLINE_POINTS = std::vector<spline_point>;
 
    class spline_path {
@@ -128,18 +101,17 @@ public:
 
    anim_base(extSVG *pSVG, OBJECTID pTarget) : svg(pSVG), target_vector(pTarget) { }
 
-   double get_paired_dist();
-   double get_total_dist();
    double get_dimension(objVector &, FIELD);
-   double get_numeric_value(objVector &, FIELD);
    template <class PARSE> double sample_scalar(PARSE &&, bool = true);
-   double interpolate_numeric(double, double, double) const;
    double interpolate_numeric(double, double, double, double, bool = true) const;
    static double interval_seek(double, double, double) noexcept;
    static double mod_seek(double, int) noexcept;
    static double spline_seek(const spline_path &, double) noexcept;
    size_t value_interval(size_t Count, double &Progress) const noexcept;
    size_t discrete_index(size_t Count) const noexcept;
+   double range_progress() const noexcept;
+   template <class DISTANCE> void select_values(DISTANCE &&, size_t &From, size_t &To, double &Progress,
+      bool CacheDistances = false);
    std::string get_string();
    FRGB get_colour_value(Object &);
 
@@ -147,6 +119,18 @@ public:
       if (values.size() >= 2) return true;
       if ((!to.empty()) or (!by.empty())) return true;
       return false;
+   }
+
+   // The number of intervals that keySplines must describe, or zero if they are not used.
+   virtual size_t spline_intervals() const {
+      return values.empty() ? 1 : values.size() - 1;
+   }
+
+   // calcMode 'spline' requires exactly one keySpline for each interval.
+   bool has_valid_splines() const {
+      if (calc_mode != CMODE::SPLINE) return true;
+      const auto intervals = spline_intervals();
+      return (not intervals) or (spline_paths.size() IS intervals);
    }
 };
 
@@ -181,7 +165,6 @@ public:
    double rotate = 0; // Fixed angle rotation
    std::string mpath_ref; // Resolved after the drawable tree has been built
    objVector *mpath = nullptr; // External vector path (untracked)
-   VectorMatrix *matrix = nullptr;
    kt::GuardedObject<objVector> path; // Client provided path sequence
    std::vector<kt::POINT<float>> points;
    std::vector<size_t> subpath_starts;
@@ -192,7 +175,17 @@ public:
       calc_mode = CMODE::PACED;
    }
 
-   void perform();
+   size_t spline_intervals() const override {
+      if (not key_points.empty()) return key_points.size() - 1;
+      if (mpath or path.id) return 1; // A path is a single interval unless divided by keyPoints
+      return anim_base::spline_intervals();
+   }
+
+   bool to_only() const {
+      return (not mpath) and (not path.id) and (values.size() < 2) and from.empty() and (not to.empty());
+   }
+
+   void perform(objVector &, VectorMatrix &);
    void precalc_angles(bool SeparateSubpaths);
    double get_total_dist();
    size_t distance_interval(double Fraction, double &Progress);

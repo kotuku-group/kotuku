@@ -422,8 +422,7 @@ static bool sample_definition_transform(const AnimSample &Sample, VectorMatrix &
       if (not by_only) return animation.sample_scalar(Parse, false);
       const auto value = Parse(animation.by).value_or(Neutral);
       const auto offset = function.empty() ? value - Neutral : value;
-      const double progress = (animation.calc_mode IS CMODE::DISCRETE) ? animation.discrete_index(2) : animation.seek;
-      return animation.interpolate_numeric(Neutral, Neutral + offset, progress, offset, false);
+      return animation.interpolate_numeric(Neutral, Neutral + offset, animation.range_progress(), offset, false);
    };
 
    if ((animation.calc_mode IS CMODE::DISCRETE) and (not by_only)) {

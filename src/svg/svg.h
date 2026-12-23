@@ -172,7 +172,9 @@ inline constexpr char CP_REF_CLOSE    = '\x08';
 
 struct svgAnimState {
    VectorMatrix *matrix = nullptr;
+   VectorMatrix *motion_matrix = nullptr;
    std::vector<anim_transform *> transforms;
+   std::vector<anim_motion *> motions;
 };
 
 // One animated attribute of one target.  Aliases that write the same field share an entry, keyed by the

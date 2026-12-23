@@ -528,7 +528,7 @@ static bool apply_live_paint(extSVG *SVG, Object *Target, const AnimTarget &, co
    const auto property = paint_property(strhash(Attr.name));
    std::string value;
    if (anim.non_interpolating or (anim.calc_mode IS CMODE::DISCRETE)) value = anim.get_string();
-   else if (property IS SVF_stop_opacity) value = animation_number(anim.get_numeric_value((objVector &)*Target, 0));
+   else if (property IS SVF_stop_opacity) value = animation_number(anim.sample_scalar(anim_leading_number));
    else {
       const auto rgb = anim.get_colour_value((objVector &)*Target);
       value = std::format("rgba({},{},{},{})", rgb.Red * 255, rgb.Green * 255, rgb.Blue * 255, rgb.Alpha);

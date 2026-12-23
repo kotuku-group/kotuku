@@ -167,151 +167,6 @@ double anim_motion::get_total_dist()
 }
 
 //********************************************************************************************************************
-// The default for get_total_dist() is to use the first value in any series and not to include pairings.
-
-double anim_base::get_total_dist()
-{
-   if (total_dist != 0) return total_dist;
-
-   distances.clear();
-   total_dist = 0;
-   if (not values.empty()) {
-      double prev, val;
-      read_numseq(values[0], { &prev });
-      distances.push_back(0);
-      for (int i=1; i < std::ssize(values); i++) {
-         read_numseq(values[i], { &val });
-         total_dist += std::abs(val - prev);
-         distances.push_back(total_dist);
-         prev = val;
-      }
-   }
-   else if (not from.empty()) {
-      if (not to.empty()) {
-         double a, b;
-         read_numseq(from, { &a });
-         read_numseq(to, { &b } );
-         total_dist = std::abs(a - b);
-      }
-      else if (not by.empty()) {
-         read_numseq(by, { &total_dist } );
-         total_dist = std::abs(total_dist);
-      }
-   }
-   else return 0;
-
-   return total_dist;
-}
-
-//********************************************************************************************************************
-
-double anim_base::get_paired_dist()
-{
-   if (total_dist != 0) return total_dist;
-
-   distances.clear();
-   if (not values.empty()) {
-      POINT<double> a, b;
-      read_numseq(values[0], { &b.x, &b.y });
-      distances.push_back(0);
-      for (int i=1; i < std::ssize(values); i++) {
-         read_numseq(values[i], { &a.x, &a.y });
-         total_dist += a - b;
-         distances.push_back(total_dist);
-         b = a;
-      }
-   }
-   else if (not from.empty()) {
-      POINT<double> a, b;
-      if (not to.empty()) {
-         read_numseq(from, { &a.x, &a.y });
-         read_numseq(to, { &b.x, &b.y } );
-         total_dist = a - b;
-      }
-      else if (not by.empty()) {
-         read_numseq(by, { &a.x, &a.y } );
-         b = { 0, 0 };
-         total_dist = a - b;
-      }
-   }
-
-   return total_dist;
-}
-
-//********************************************************************************************************************
-// Return a value based on the values or from/to/by settings; interpolates if necessary.
-
-double anim_base::get_numeric_value(objVector &, FIELD)
-{
-   double from_val = std::numeric_limits<double>::quiet_NaN();
-   double to_val = from_val;
-   double seek_to = seek;
-
-   if (non_interpolating) {
-      auto value = get_string();
-      return svtonum<double>(value);
-   }
-
-   if (values.size() IS 1) {
-      read_numseq(values.front(), { &from_val });
-      to_val = from_val;
-   }
-   else if (not values.empty()) {
-      int i;
-      if (timing.size() IS values.size()) {
-         seek_to = seek * timing.back(); // In discrete mode the last time doesn't have to be 1.0
-         for (i=0; (i < std::ssize(timing)-1) and (timing[i+1] < seek_to); i++);
-         i = std::min(i, int(timing.size()) - 2);
-         seek_to = interval_seek(seek_to, timing[i], timing[i+1]);
-      }
-      else {
-         i = std::clamp<int>(int((values.size()-1) * seek), 0, values.size() - 2);
-         seek_to = mod_seek(seek, values.size());
-      }
-
-      read_numseq(values[i], { &from_val });
-      read_numseq(values[i+1], { &to_val } );
-   }
-   else if (not from.empty()) {
-      if (not to.empty()) {
-         read_numseq(from, { &from_val });
-         read_numseq(to, { &to_val } );
-      }
-      else if (not by.empty()) {
-         read_numseq(from, { &from_val });
-         read_numseq(by, { &to_val } );
-         to_val += from_val;
-      }
-      else return 0;
-   }
-   else if (not to.empty()) {
-      const Unit original(target_attrib_orig);
-      from_val = original.defined() ? original.Value : 0;
-      read_numseq(to, { &to_val } );
-   }
-   else if (not by.empty()) {
-      const Unit original(target_attrib_orig);
-      from_val = original.defined() ? original.Value : 0;
-      read_numseq(by, { &to_val } );
-      to_val += from_val;
-   }
-   else return 0;
-
-   if (std::isfinite(from_val) and std::isfinite(to_val)) return interpolate_numeric(from_val, to_val, seek_to);
-
-   const Unit original(target_attrib_orig);
-   return std::isfinite(original.Value) ? original.Value : 0.0;
-}
-
-//********************************************************************************************************************
-
-double anim_base::interpolate_numeric(double From, double To, double Progress) const
-{
-   double repeat_offset = To;
-   if (not values.empty()) read_numseq(values.back(), { &repeat_offset });
-   return interpolate_numeric(From, To, Progress, repeat_offset);
-}
-
 // RepeatOffset is the value contributed by each completed iteration when accumulating.
 
 double anim_base::interpolate_numeric(double From, double To, double Progress, double RepeatOffset,
@@ -379,6 +234,22 @@ size_t anim_base::discrete_index(size_t Count) const noexcept
 }
 
 //********************************************************************************************************************
+// A from/to/by animation is a single interval between two implied keyframes, so it follows the same timing rules as a
+// list of two values.
+
+double anim_base::range_progress() const noexcept
+{
+   if (calc_mode IS CMODE::DISCRETE) return discrete_index(2);
+
+   double progress;
+   value_interval(2, progress);
+   if ((calc_mode IS CMODE::SPLINE) and (spline_paths.size() IS 1)) {
+      progress = spline_seek(spline_paths.front(), progress);
+   }
+   return progress;
+}
+
+//********************************************************************************************************************
 
 std::string anim_base::get_string()
 {
@@ -386,6 +257,46 @@ std::string anim_base::get_string()
    if (not values.empty()) return values[discrete_index(values.size())];
    if (discrete_index(2) IS 0) return from.empty() ? target_attrib_orig : from;
    return to.empty() ? target_attrib_orig : to;
+}
+
+//********************************************************************************************************************
+// Select the keyframes of a 'values' list that apply at the current seek position and the progress between them,
+// according to calcMode, keyTimes and keySplines.  Distance(A, B) measures the gap between two keyframes for paced
+// animations.  From and To are the same keyframe when no interpolation is required.
+
+template <class DISTANCE> void anim_base::select_values(DISTANCE &&Distance, size_t &From, size_t &To,
+   double &Progress, bool CacheDistances)
+{
+   const auto count = values.size();
+   Progress = seek;
+
+   if ((calc_mode IS CMODE::DISCRETE) or (count IS 1)) {
+      From = To = discrete_index(count);
+      return;
+   }
+
+   size_t index = 0;
+   if (calc_mode IS CMODE::PACED) { // keyTimes and keySplines are ignored
+      // Transform keyframes are fixed, but colours and lengths can depend on the current style or viewport.
+      if ((not CacheDistances) or distances.empty()) {
+         distances.resize(count);
+         distances[0] = 0;
+         for (size_t i=1; i < count; i++) distances[i] = distances[i-1] + Distance(i-1, i);
+      }
+      const double position = seek * distances.back();
+      const auto end = std::lower_bound(distances.begin() + 1, distances.end(), position);
+      index = std::min(size_t(end - distances.begin() - 1), count - 2);
+      Progress = interval_seek(position, distances[index], distances[index+1]);
+   }
+   else {
+      index = value_interval(count, Progress);
+      if ((calc_mode IS CMODE::SPLINE) and (index < spline_paths.size())) {
+         Progress = spline_seek(spline_paths[index], Progress);
+      }
+   }
+
+   From = index;
+   To   = index + 1;
 }
 
 //********************************************************************************************************************
@@ -406,32 +317,11 @@ template <class PARSE> double anim_base::sample_scalar(PARSE &&Parse, bool Apply
    double seek_to = seek;
 
    if (not values.empty()) {
-      const auto count = values.size();
-      if ((calc_mode IS CMODE::DISCRETE) or (count IS 1)) {
-         from_val = to_val = read(values[discrete_index(count)]);
-      }
-      else {
-         size_t i = 0;
-         if (calc_mode IS CMODE::PACED) {
-            std::vector<double> paced(1, 0.0);
-            for (size_t v=1; v < count; v++) {
-               paced.push_back(paced.back() + std::abs(read(values[v]) - read(values[v-1])));
-            }
-            const auto position = seek * paced.back();
-            while ((i + 2 < count) and (paced[i+1] < position)) i++;
-            seek_to = interval_seek(position, paced[i], paced[i+1]);
-         }
-         else {
-            i = value_interval(count, seek_to);
-
-            if (calc_mode IS CMODE::SPLINE) {
-               if (spline_paths.size() != count - 1) return 0;
-               seek_to = spline_seek(spline_paths[i], seek_to);
-            }
-         }
-         from_val = read(values[i]);
-         to_val = read(values[i+1]);
-      }
+      size_t first, second;
+      auto distance = [&](size_t A, size_t B) { return std::abs(read(values[B]) - read(values[A])); };
+      select_values(distance, first, second, seek_to);
+      from_val = read(values[first]);
+      to_val = read(values[second]);
    }
    else if (not from.empty()) {
       if (not to.empty()) {
@@ -454,7 +344,7 @@ template <class PARSE> double anim_base::sample_scalar(PARSE &&Parse, bool Apply
    }
    else return 0;
 
-   if (values.empty() and (calc_mode IS CMODE::DISCRETE)) seek_to = discrete_index(2);
+   if (values.empty()) seek_to = range_progress();
    const double repeat_offset = values.empty() ? to_val : read(values.back());
    return interpolate_numeric(from_val, to_val, seek_to, repeat_offset, ApplyAdditive);
 }
@@ -480,7 +370,7 @@ double anim_base::get_dimension(objVector &, FIELD)
 FRGB anim_base::get_colour_value(Object &Target)
 {
    const auto property = paint_property(strhash(target_attrib));
-   auto read = [&](const std::string &Value, VectorPainter &Painter) {
+   auto read = [&](const std::string &Value) {
       std::string value = Value;
       if ((value IS "inherit") or ((property IS SVF_color) and is_current_colour(value))) {
          auto it = svg->LiveStyles.find(Target.UID);
@@ -489,59 +379,66 @@ FRGB anim_base::get_colour_value(Object &Target)
       else if (is_current_colour(value)) {
          value = style_value(svg, Target.UID, SVF_color);
       }
-      vec::ReadPainter(nullptr, value, &Painter, nullptr);
+      VectorPainter painter {};
+      vec::ReadPainter(nullptr, value, &painter, nullptr);
+      return painter.Colour;
    };
-   VectorPainter from_col {}, to_col {};
 
+   // Colours are interpolated in linear RGB space.
+
+   auto linear = [](FRGB Colour) {
+      glLinearRGB.convert(Colour);
+      return Colour;
+   };
+
+   FRGB from_col {}, to_col {};
    double seek_to = seek;
 
-   if (not values.empty()) {
-      if (values.size() >= 2) {
-         int vi = int((values.size()-1) * seek);
-         if (vi >= int(values.size())-1) vi = values.size() - 2;
-         read(values[vi], from_col);
-         read(values[vi+1], to_col);
+   if (values.size() >= 2) {
+      auto distance = [&](size_t A, size_t B) {
+         const auto a = linear(read(values[A])), b = linear(read(values[B]));
+         return std::hypot(std::hypot(b.Red - a.Red, b.Green - a.Green, b.Blue - a.Blue), b.Alpha - a.Alpha);
+      };
 
-         seek_to = mod_seek(seek, values.size());
-      }
-      else if (values.size() IS 1) { // Equivalent to a single 'to'
-         read(target_attrib_orig, from_col);
-         read(values[0], to_col);
-      }
-      else return { 0, 0, 0, 0 };
+      size_t first, second;
+      select_values(distance, first, second, seek_to);
+      from_col = read(values[first]);
+      to_col   = read(values[second]);
    }
-   else if (not from.empty()) {
-      if (not to.empty()) {
-         read(from, from_col);
-         read(to, to_col);
+   else {
+      // The original value is the 'from' if none is given.  A single entry in 'values' is equivalent to 'to'.
+
+      const std::string &start = (values.empty() and not from.empty()) ? from : target_attrib_orig;
+
+      if (not values.empty()) {
+         from_col = read(start);
+         to_col   = read(values.front());
+      }
+      else if (not to.empty()) {
+         from_col = read(start);
+         to_col   = read(to);
       }
       else if (not by.empty()) {
-         return { 0, 0, 0, 0 };
+         from_col = read(start);
+         to_col   = read(by);
+         to_col.Red   = std::clamp<float>(to_col.Red   + from_col.Red, 0.0, 1.0);
+         to_col.Green = std::clamp<float>(to_col.Green + from_col.Green, 0.0, 1.0);
+         to_col.Blue  = std::clamp<float>(to_col.Blue  + from_col.Blue, 0.0, 1.0);
+         to_col.Alpha = std::clamp<float>(to_col.Alpha + from_col.Alpha, 0.0, 1.0);
       }
-   }
-   else if (not to.empty()) {
-      // The original value will be the 'from' in this situation
-      read(target_attrib_orig, from_col);
-      read(to, to_col);
-   }
-   else if (not by.empty()) {
-      read(target_attrib_orig, from_col);
-      read(by, to_col);
-      to_col.Colour.Red   = std::clamp<float>(to_col.Colour.Red   + from_col.Colour.Red, 0.0, 1.0);
-      to_col.Colour.Green = std::clamp<float>(to_col.Colour.Green + from_col.Colour.Green, 0.0, 1.0);
-      to_col.Colour.Blue  = std::clamp<float>(to_col.Colour.Blue  + from_col.Colour.Blue, 0.0, 1.0);
-      to_col.Colour.Alpha = std::clamp<float>(to_col.Colour.Alpha + from_col.Colour.Alpha, 0.0, 1.0);
-   }
-   else return { 0, 0, 0, 0 };
+      else return { 0, 0, 0, 0 };
 
-   glLinearRGB.convert(from_col.Colour);
-   glLinearRGB.convert(to_col.Colour);
+      seek_to = range_progress();
+   }
+
+   from_col = linear(from_col);
+   to_col   = linear(to_col);
 
    auto result = FRGB {
-      float(from_col.Colour.Red   + ((to_col.Colour.Red   - from_col.Colour.Red) * seek_to)),
-      float(from_col.Colour.Green + ((to_col.Colour.Green - from_col.Colour.Green) * seek_to)),
-      float(from_col.Colour.Blue  + ((to_col.Colour.Blue  - from_col.Colour.Blue) * seek_to)),
-      float(from_col.Colour.Alpha + ((to_col.Colour.Alpha - from_col.Colour.Alpha) * seek_to))
+      float(from_col.Red   + ((to_col.Red   - from_col.Red) * seek_to)),
+      float(from_col.Green + ((to_col.Green - from_col.Green) * seek_to)),
+      float(from_col.Blue  + ((to_col.Blue  - from_col.Blue) * seek_to)),
+      float(from_col.Alpha + ((to_col.Alpha - from_col.Alpha) * seek_to))
    };
 
    glLinearRGB.invert(result);
