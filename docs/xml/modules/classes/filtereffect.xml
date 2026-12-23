@@ -257,7 +257,7 @@ SourceGraphic 2 12 red stored clamp</pre>
       <description>
 <p>For most primitives the string contains the element name and attributes, without angle brackets.  Lighting, component transfer and primitives with child nodes return complete elements.</p>
 <p>Named inputs, merge layers and parameter maps use the same result names as <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class>.  Use that field to export the complete pipeline with its primary and secondary inputs and result declarations.</p>
-<p>Expressions specific to Kōtuku use the Kōtuku XML namespace.  Declare the <code>kotuku</code> prefix and, for image references, the <code>xlink</code> prefix on the enclosing document.  Unsupported effects and resources return <code>ERR::NoSupport</code>.</p>
+<p>Expressions specific to Kōtuku use the Kōtuku XML namespace.  Declare the <code>xvg</code> prefix on the enclosing document. Unsupported effects and resources return <code>ERR::NoSupport</code>.</p>
       </description>
       <tags>caller-owns-result</tags>
     </field>

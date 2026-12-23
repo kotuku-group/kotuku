@@ -1,6 +1,14 @@
 #pragma once
 
+#include <string>
 #include <string_view>
+
+// An SVG image keeps its ID as a paint.  The rectangle that draws it for feImage needs a separate scene key.
+
+inline std::string filter_source_alias(std::string_view Name)
+{
+   return std::string(Name) + "~source";
+}
 
 // Only the two bundled artwork volumes may bypass the SVG document folder.
 

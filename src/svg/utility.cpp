@@ -297,6 +297,17 @@ static XTag * find_href_tag(extSVG *Self, std::string_view Ref)
    return nullptr;
 }
 
+//********************************************************************************************************************
+// Returns the definition name under which a filter can draw the element with the ID of Name.  An <image> may already
+// hold its own ID as a paint, in which case the vector that draws it is registered under an alias.
+
+static std::string filter_source_name(extSVG *Self, std::string_view Name)
+{
+   auto alias = filter_source_alias(Name);
+   if (Self->Scene->findDef(alias, nullptr) IS ERR::Okay) return alias;
+   return std::string(Name);
+}
+
 /*********************************************************************************************************************
 ** Converts a SVG time string into seconds.
 **
@@ -2046,7 +2057,9 @@ static void eval_document_lets(extSVG *Self)
                if (param.Min and (number < *param.Min)) number = *param.Min;
                if (param.Max and (number > *param.Max)) number = *param.Max;
             }
+
             if (param.Type IS "int") number = std::floor(number + 0.5);
+
             if (auto text = format_xquery_number(number)) {
                param_values[param.Name].emplace(std::move(*text), XvgValueKind::AUTO);
             }
@@ -2082,8 +2095,10 @@ static void eval_document_lets(extSVG *Self)
    for (auto &decl : Self->LetDecls) {
       if (auto base = param_values.find(decl.Name); base != param_values.end()) derived[decl.Name] = base->second;
       else derived.erase(decl.Name); // A declaration reads its own incoming value, even if declared earlier.
+
       bool empty;
       auto kind = XvgValueKind::AUTO;
+
       if (auto text = eval_xquery_to_string(Self, decl.Expr, nullptr, decl.LineNo, empty, &derived, &kind)) {
          auto &value = derived[decl.Name];
          if (not empty) {
@@ -2092,6 +2107,7 @@ static void eval_document_lets(extSVG *Self)
          else value.reset();
       }
    }
+
    Self->DerivedParams = std::move(derived);
    Self->DerivedParamsDirty = false;
    Self->ParamsModified = true;
@@ -2131,10 +2147,12 @@ static bool find_surface_filters(extSVG *Self, objVector *Vector, VIS Visibility
 
    // Nested filters still participate in map selection, but only the outer filter determines the output
    // format.  A child can explicitly restore visibility inside a hidden group.
+
    bool visible = Visibility IS VIS::VISIBLE;
    for (auto child = Vector->Child; child; child = child->Next) {
       if (find_surface_filters(Self, child, Visibility, Direct and (not transparent) and (not filter))) visible = true;
    }
+
    if (transparent) return false;
    if (surface and Direct and visible) surface->Direct = true;
    return visible;
@@ -2209,6 +2227,7 @@ static double surface_filter_width(extSVG *Self, objVectorFilter *Filter)
    }
 
    // Heights are in user units.  Without a viewBox, retain the original width when AUTOSCALE resizes the viewport.
+
    if (auto view = Self->Viewport) {
       double view_width = 0.0;
       if ((view->getViewWidth(view_width) IS ERR::Okay) and (view_width > 0.0)) return view_width;
@@ -2217,6 +2236,7 @@ static double surface_filter_width(extSVG *Self, objVectorFilter *Filter)
       Unit width;
       if ((view->getWidth(width) IS ERR::Okay) and (width.Value > 0.0)) return width.Value;
    }
+
    return 0.0;
 }
 
@@ -2239,17 +2259,20 @@ static ERR update_surface_maps(extSVG *Self, SVGM Requested = SVGM::NIL)
    scan_surface_filters(Self);
 
    // Explicit maps take precedence.  Inference requires a single active lighting filter.
+
    const auto active = std::ranges::count_if(filters, [](const auto &Entry) {
       const auto &surface = Entry.second;
       return surface.Active and (surface.Explicit or surface.Combined);
    });
 
    auto mode = Requested IS SVGM::NIL ? Self->OutputMode : Requested;
+
    struct Change {
       OBJECTID ID;
       VFM Previous;
       VFM Next;
    };
+
    std::vector<Change> changes;
 
    for (auto &[id, surface] : filters) {
@@ -2280,8 +2303,10 @@ static ERR update_surface_maps(extSVG *Self, SVGM Requested = SVGM::NIL)
       }
 
       if ((Requested IS SVGM::NIL) and (mode IS SVGM::FINAL)) continue;
+
       VFM previous;
       if (auto error = filter->getOutputMode(previous); error != ERR::Okay) return error;
+
       const auto next = (SVGM(maps) & mode) != SVGM::NIL ? VFM(mode) : VFM::FINAL;
       surface.Selected = previous != VFM::FINAL;
       if (next != previous) changes.push_back({ id, previous, next });
@@ -2297,6 +2322,7 @@ static ERR update_surface_maps(extSVG *Self, SVGM Requested = SVGM::NIL)
       kt::ScopedObjectLock<objVectorFilter> filter(ID);
       return filter.granted() ? filter->setOutputMode(Mode) : filter.error;
    };
+
    for (auto it = changes.begin(); it != changes.end(); ++it) {
       if (auto error = select(it->ID, it->Next); error != ERR::Okay) {
          while (it != changes.begin()) {
@@ -2306,6 +2332,7 @@ static ERR update_surface_maps(extSVG *Self, SVGM Requested = SVGM::NIL)
          return error;
       }
    }
+
    for (const auto &change : changes) filters.at(change.ID).Selected = change.Next != VFM::FINAL;
 
    Self->AvailableMaps = available;
@@ -2454,6 +2481,7 @@ static ERR apply_effect(extSVG *Self, const std::vector<std::string> &FilterIDs)
          log.warning("Failed to create filter '%s'.", id.c_str());
          return error;
       }
+
       if (filter->baseClassID() != CLASSID::VECTORFILTER) return log.warning(ERR::NoSupport);
 
       auto [it, added] = aliases.try_emplace(filter->UID);
@@ -2463,9 +2491,11 @@ static ERR apply_effect(extSVG *Self, const std::vector<std::string> &FilterIDs)
          if (aliases.size() > 1) name += "_" + std::to_string(aliases.size());
          if (auto error = target->Scene->addDef(name, filter); error != ERR::Okay) return log.warning(error);
       }
+
       if (not list.empty()) list += ' ';
       list += "url(#" + it->second + ")";
    }
+
    if (auto error = target->setFilter(list); error != ERR::Okay) return log.warning(error);
 
    Self->Viewport = (target->classID() IS CLASSID::VECTORVIEWPORT) ? (objVectorViewport *)target : nullptr;
@@ -2622,16 +2652,19 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
          for (auto &param : Self->ParamDecls) {
             if (param.Declared and param.Default) Self->ParsedParams[param.Name] = { *param.Default };
          }
+
          for (auto &[name, value] : Self->QueryParams) Self->ParsedParams[name] = { value };
          for (auto &[name, value] : Self->Params) Self->ParsedParams[name] = { value };
          for (auto &[name, value] : Self->DerivedParams) {
             if (value) Self->ParsedParams[name] = *value;
             else Self->ParsedParams.erase(name);
          }
+
          Self->ParamsModified = false;
          Self->ParamEpoch++;
 
          // Only change the compliance of a scene owned by this document.
+
          if ((Self->Scene) and (Self->Scene->ownerID() IS Self->UID)) {
             Self->Scene->Time = std::numeric_limits<double>::quiet_NaN();
             Self->Scene->setCompliance(document_compliance(Self, xml->Tags));
@@ -2643,6 +2676,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
          auto &names = Self->ParamNames;
          std::vector<std::string_view> computed, inputs;
          const auto declaration_count = Self->ParamDecls.size();
+
          for (size_t i = 0; i < declaration_count; ++i) {
             const auto &param = Self->ParamDecls[i];
             if (param.Declared and param.Expr) {
@@ -2653,6 +2687,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
                }, nullptr, Self);
             }
          }
+
          for (auto &decl : Self->LetDecls) {
             for_each_xquery_param_name(decl.Expr, [&](std::string_view Name) {
                names.emplace_back(Name);
@@ -2660,13 +2695,16 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
             }, nullptr, Self);
             computed.push_back(decl.Name);
          }
+
          prepare_styles(Self, xml->Tags);
          apply_document_params(Self, xml->Tags);
          names.insert(names.end(), Self->ConditionParamNames.begin(), Self->ConditionParamNames.end());
+
          std::erase_if(names, [&](const std::string &Name) {
             return (std::ranges::find(computed, Name) != computed.end()) and
                (std::ranges::find(inputs, Name) IS inputs.end());
          });
+
          if (Self->XQuery) {
             const auto &context = *Self->XQuery;
             std::erase_if(names, [&](const std::string &Name) {
@@ -2674,9 +2712,11 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
                   (std::ranges::find(context.PrologVariables, Name) != context.PrologVariables.end());
             });
          }
+
          for (auto &param : Self->ParamDecls) {
             if (param.Declared) names.push_back(param.Name);
          }
+
          std::ranges::sort(names);
          names.erase(std::unique(names.begin(), names.end()), names.end());
          build_param_schema(Self);

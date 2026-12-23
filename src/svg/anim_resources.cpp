@@ -966,8 +966,9 @@ static bool apply_filter_image(extSVG *SVG, Object *Target, const AnimTarget &, 
    const AnimSample &Sample) noexcept
 {
    auto text = anim_sample_text(Sample);
-   if (Target->classID() IS CLASSID::SOURCEFX) return ((objSourceFX *)Target)->setSourceName(uri_name(text))
-      IS ERR::Okay;
+   if (Target->classID() IS CLASSID::SOURCEFX) {
+      return ((objSourceFX *)Target)->setSourceName(filter_source_name(SVG, uri_name(text))) IS ERR::Okay;
+   }
    if (Target->classID() != CLASSID::IMAGEFX) return false;
 
    auto image = (objImageFX *)Target;

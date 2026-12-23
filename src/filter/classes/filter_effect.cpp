@@ -555,9 +555,8 @@ component transfer and primitives with child nodes return complete elements.
 Named inputs, merge layers and parameter maps use the same result names as @VectorFilter.EffectXML.  Use that field to
 export the complete pipeline with its primary and secondary inputs and result declarations.
 
-Expressions specific to Kōtuku use the Kōtuku XML namespace.  Declare the `kotuku` prefix and, for image
-references, the `xlink` prefix on the enclosing document.  Unsupported effects and resources return
-`ERR::NoSupport`.
+Expressions specific to Kōtuku use the Kōtuku XML namespace.  Declare the `xvg` prefix on the enclosing document.
+Unsupported effects and resources return `ERR::NoSupport`.
 
 -FIELD-
 Y: Primitive Y coordinate for the effect.

@@ -3,6 +3,12 @@
    include 'svg', 'vector', 'filter', 'display', 'image'
    module display as mGfx
 
+local glSVGFolder
+
+@BeforeAll function setup(State:table)
+   glSVGFolder = State.folder
+end
+
 function draw(SVG:obj, Size:num):obj
    local bmp = obj.new('bitmap', { width=Size, height=Size, bitsPerPixel=32,
       flags=BMF_ALPHA_CHANNEL, blendMode=BLM_NONE, bkgd='0,0,0,0' })
@@ -76,7 +82,7 @@ end
    fx.source.fill = 'red'
    assert(sample(32, 32).red is 255, 'Editing a referenced definition must redraw the client')
    assert(filter.effectXML.find('xvg:viewBox="16 0 16 48"'), 'EffectXML must retain the crop')
-   assert(filter.effectXML.find('xlink:href="#replacement"'), 'EffectXML must retain the replacement definition')
+   assert(filter.effectXML.find(' href="#replacement"'), 'EffectXML must retain the replacement definition')
    local restored <close> = document(filter.effectXML,
       content .. '<rect width="64" height="64" filter="url(#f)"/>')
    local restored_bmp <close> = draw(restored, 64)
@@ -241,7 +247,7 @@ end
 
    write_atlas(first, 0, 255)
    check fx.mtReload()
-   assert(filter.effectXML.find(f'xlink:href="{name}.png"'), 'Reload must preserve the SVG-relative reference')
+   assert(filter.effectXML.find(f' href="{name}.png"'), 'Reload must preserve the SVG-relative reference')
    write_svg(filter.effectXML)
    local restored <close> = obj.new('SVG', { path=svg_path })
    local reloaded <close> = draw(restored, 64)
@@ -444,4 +450,49 @@ end
    svg.free()
    assert(scene.mtFindDef('lamp') != ERR_Okay, 'The source must be removed with its document')
    assert(not obj.find(id), 'The source must be freed')
+end
+
+-- An <image> in <defs> is also registered as a paint under its ID.  feImage must still draw the element.
+
+function checkImageSource(Path:str!, Params:str!, Expected:obj!)
+   local head = f'<svg xmlns="http://www.w3.org/2000/svg" {XLINK_NS} width="64" height="64">'
+   for attribute in values(array<str> { 'href', 'xlink:href' }) do
+      local defs = f'<defs><image id="picture" {attribute}="{Path}" width="64" height="64">{Params}</image></defs>'
+      local function loadFilter(Effects:str!):obj
+         return obj<SVG> { statement=head .. defs ..
+            '<filter id="f" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">' ..
+            Effects .. '</filter><rect width="64" height="64" fill="lime" filter="url(#f)"/></svg>' }
+      end
+
+      local svg <close> = loadFilter('<feImage href="#picture"/>')
+      local _, filter = check svg.scene.mtFindDef('f')
+      local effects = filter.effectXML
+      assert(effects.find(' href="#picture"'), f'EffectXML must retain the original image ID for {attribute}')
+      local fragment <close> = loadFilter(effects)
+      local restored <close> = obj<SVG> { statement=saveScene(svg.scene) }
+      for source in values(array<obj> { svg, fragment, restored }) do
+         local bmp <close> = draw(source, 64)
+         assertSame(bmp, Expected, 32, 32)
+         assertSame(bmp, Expected, 8, 40)
+      end
+   end
+end
+
+@Test function DefinitionImageSourcesAreDrawn()
+   local path = f'{glSVGFolder}basics/sign.png'
+   local reference <close> = obj<SVG> { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
+      f'<image href="{path}" width="64" height="64"/></svg>' }
+   local expected <close> = draw(reference, 64)
+   checkImageSource(path, '', expected)
+end
+
+@Test function DefinitionImageSourcesApplyParameters()
+   local path = f'{glSVGFolder}xvg/image_params_child.svg'
+   local reference <close> = obj<SVG> { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
+      f'<image href="{path}?paint=red" width="64" height="64"/></svg>' }
+   local expected <close> = draw(reference, 64)
+   local p = mGfx.ReadRGBPixel(expected, 32, 32)
+   assert((p.red is 255) and (p.green is 0) and (p.blue is 0) and (p.alpha is 255),
+      'The reference bar must be red instead of the default teal')
+   checkImageSource(path, '<param name="paint" value="red"/>', expected)
 end

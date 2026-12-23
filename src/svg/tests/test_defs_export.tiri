@@ -383,8 +383,8 @@ end
    local saved = saveScene(scene, 'temp:svg_defs_image_path.svg')
    assertContains(saved, '<image', 'Saved SVG should contain the image definition')
    assertContains(saved, 'id="sign_image"', 'VectorImage should use the scene def key')
-   assertContains(saved, 'xmlns:xlink="http://www.w3.org/1999/xlink"', 'Saved SVG should declare the xlink namespace')
-   assertContains(saved, 'xlink:href=', 'VectorImage should export a source reference')
+   assert(saved.find('xlink', 0, true) is nil, 'Saved SVG should not use the xlink namespace')
+   assertContains(saved, ' href=', 'VectorImage should export a source reference')
    assertContains(saved, 'sign.png', 'VectorImage should preserve an existing source path')
    assert(saved.find('data:image/png;base64,', 0, true) is nil, 'Existing image paths should not be embedded')
 end
@@ -403,7 +403,7 @@ end
    local saved = saveScene(scene, 'temp:svg_defs_image_embedded.svg')
    assertContains(saved, '<image', 'Saved SVG should contain the image definition')
    assertContains(saved, 'id="embedded_image"', 'Embedded VectorImage should use the scene def key')
-   assertContains(saved, 'xlink:href="data:image/png;base64,', 'VectorImage without a valid path should embed PNG data')
+   assertContains(saved, ' href="data:image/png;base64,', 'VectorImage without a valid path should embed PNG data')
    assertContains(saved, 'xvg:spreadMethod="repeat"', 'The image should export repeat sampling')
    assertContains(saved, 'xvg:edgeMode="wrap"', 'The image should export wrapped edge sampling')
 

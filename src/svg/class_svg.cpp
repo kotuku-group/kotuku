@@ -733,7 +733,7 @@ static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
       static const std::string root_doc =
          "<?xml version=\"1.0\" standalone=\"no\"?>\n"
          "<svg version=\"1.2\" xmlns=\"http://www.w3.org/2000/svg\" "
-         "xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:xvg=\"http://www.kotuku.dev/xmlns/svg\"/>";
+         "xmlns:xvg=\"http://www.kotuku.dev/xmlns/svg\"/>";
 
       auto xml = objXML::create { fl::Flags(XMF::NEW|XMF::READABLE), fl::Statement(root_doc) };
 

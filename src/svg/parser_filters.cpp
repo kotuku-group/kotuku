@@ -6118,10 +6118,12 @@ ERR svgState::resolve_filter_source(XTag &Tag, std::string_view Reference) noexc
 {
    const auto name = uri_name(Reference);
    if (name.empty()) return ERR::FieldNotSet;
-   if (Self->Scene->findDef(name, nullptr) IS ERR::Okay) return ERR::Okay;
+   OBJECTPTR def = nullptr;
+   const auto found = Self->Scene->findDef(filter_source_name(Self, name), &def);
+   if ((found IS ERR::Okay) and (def->classID() != CLASSID::VECTORIMAGE)) return ERR::Okay;
 
    const auto tag = find_href_tag(Self, name);
-   if (not tag) return ERR::Search;
+   if (not tag) return found;
 
    objVector *group;
    if (auto error = get_source_group(group); error != ERR::Okay) return error;
@@ -6130,7 +6132,13 @@ ERR svgState::resolve_filter_source(XTag &Tag, std::string_view Reference) noexc
    state.m_processing_definition = true;
    objVector *vector = nullptr;
    if (auto error = state.process_tag(*tag, Tag, group, vector); error != ERR::Okay) return error;
-   return Self->Scene->findDef(name, nullptr);
+
+   // A paint cannot be drawn as a filter source, so give the element's vector a name of its own.
+   if (auto error = Self->Scene->findDef(name, &def); error != ERR::Okay) return error;
+   if (vector and (def->classID() IS CLASSID::VECTORIMAGE)) {
+      return Self->Scene->addDef(filter_source_alias(name), vector);
+   }
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -6173,7 +6181,7 @@ ERR svgState::parse_fe_source(objVectorFilter *Filter, XTag &Tag, std::string_vi
 
    auto error = parse_filter_view_box(Self, Tag, fx);
    if (error IS ERR::Okay) error = resolve_filter_source(Tag, Reference);
-   if (error IS ERR::Okay) error = fx->setSourceName(uri_name(Reference));
+   if (error IS ERR::Okay) error = fx->setSourceName(filter_source_name(Self, uri_name(Reference)));
    if (error IS ERR::Okay) {
       apply_primitive_attributes(Self, fx, Tag);
       error = fx->init();

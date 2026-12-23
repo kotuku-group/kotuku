@@ -819,7 +819,7 @@ ERR image_xml(const extFilterEffect &Base, filter_xml_element &Element)
    }
 
    Element.Name = "feImage";
-   Element.attribute("xlink:href", reference);
+   Element.attribute("href", reference);
    write_filter_xml_aspect(Element, Effect.AspectRatio);
    write_filter_xml_view_box(Element, Effect.ViewBox);
 

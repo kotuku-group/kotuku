@@ -481,16 +481,27 @@ ERR source_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
    // Select a stable ID when the source has multiple aliases in the scene.
 
+   const auto &defs = Effect.Filter->Scene->Defs;
    std::string_view reference;
-   for (const auto &[name, def] : Effect.Filter->Scene->Defs) {
+   for (const auto &[name, def] : defs) {
       if ((def IS Effect.Source) and (not name.empty()) and (reference.empty() or (name < reference))) {
          reference = name;
       }
    }
 
    if (reference.empty()) return ERR::NoSupport;
+
+   // A standalone fragment must resolve against the original <image> in the caller's definitions.
+
+   const auto &id = ((const extVector *)Effect.Source)->SID;
+   if ((not id.empty()) and (reference IS filter_source_alias(id))) {
+      if (auto paint = defs.find(id); (paint != defs.end()) and (paint->second->classID() IS CLASSID::VECTORIMAGE)) {
+         reference = id;
+      }
+   }
+
    Element.Name = "feImage";
-   Element.attribute("xlink:href", "#" + std::string(reference));
+   Element.attribute("href", "#" + std::string(reference));
    write_filter_xml_aspect(Element, Effect.AspectRatio);
    write_filter_xml_view_box(Element, Effect.ViewBox);
    if (Effect.OutputMode IS FOM::HEIGHT) Element.attribute("xvg:outputMode", "height");

@@ -459,13 +459,13 @@ static ERR save_svg_image(objXML *XML, objVectorImage *Image, int Parent, std::s
    if ((!error) and (!Image->getImage(source_image)) and source_image) {
       std::string_view path;
       if ((!source_image->getPath(path)) and external_image_path(path, href)) {
-         xml::NewAttrib(tag, "xlink:href", href);
+         xml::NewAttrib(tag, "href", href);
          return ERR::Okay;
       }
    }
 
    if ((error = encode_bitmap_png(bitmap, href)) != ERR::Okay) return error;
-   xml::NewAttrib(tag, "xlink:href", href);
+   xml::NewAttrib(tag, "href", href);
 
    return ERR::Okay;
 }
@@ -1030,7 +1030,18 @@ static ERR embed_collection_assets(extSVG *Self, objXML *XML, int Root)
             if (auto id = ids.find(value); id != ids.end()) value = id->second;
          }
          else if (attribute.FragmentReference) {
-            if (auto id = ids.find(value.substr(1)); id != ids.end()) value = "#" + id->second;
+            // EffectXML refers to the authored image.  A saved scene includes its drawable rectangle, which
+            // preserves the element's geometry independently of the bitmap dimensions.
+
+            auto reference = value.substr(1);
+            if (svg_tag_is(*tag, SVF_feImage)) {
+               OBJECTPTR def;
+               if ((scene->findDef(reference, &def) IS ERR::Okay) and (def->classID() IS CLASSID::VECTORIMAGE)) {
+                  reference = filter_source_alias(reference);
+               }
+            }
+            if (auto id = ids.find(reference); id != ids.end()) reference = id->second;
+            value = "#" + reference;
          }
          else {
             for (size_t offset=0; offset + 5 < value.size(); offset++) {
@@ -1297,7 +1308,7 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
       shape->getSID(sid);
       if (const auto shape_id = scene_reference_id(shape->Scene, shape, sid); (!error) and (not shape_id.empty())) {
          auto shape_ref = std::format("url(#{})", shape_id);
-         xml::NewAttrib(guide_tag, "xlink:href", shape_ref);
+         xml::NewAttrib(guide_tag, "href", shape_ref);
       }
 
       if (!error) error = Vector->getGuideFlags(guide_flags);
