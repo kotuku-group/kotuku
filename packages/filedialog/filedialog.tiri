@@ -28,7 +28,7 @@ gui.dialog.file = function(Options)
    closed = false
    completing = false
    ready = false
-   local confirm:table -- An open overwrite confirmation
+   local confirm:table -- An open confirmation or validation message
 
    self = setmetatable(entity { -- Public variables
       windowID    = nil,
@@ -37,7 +37,7 @@ gui.dialog.file = function(Options)
       warnExists  = not select_folder and (Options.warnExists ?? false),
       feedback    = Options.feedback,
       target      = Options.target,
-      allowNew    = not select_folder and Options.allowNew,
+      allowNew    = Options.allowNew,
       selectFolder = select_folder
    }, {
       -- Freeing the surface frees the file view's vectors and releases its file system subscriptions.  The window
@@ -95,7 +95,41 @@ gui.dialog.file = function(Options)
 
          local path = &fileview.path
          if #list > 0 and (list[0].type is 'folder' or list[0].type is 'volume') then path = list[0].path end
-         path ?! return true
+         if not path?? or path is ':' then return true end
+
+         -- As with a new filename, return the proposed path. The caller can still cancel before creating it.
+
+         if &folderbox then
+            local name = &folderbox.getText().trim()
+            if name?? then
+               local problem:str
+               if name is '.' or name is '..' or r'[\\\/:\x00-\x1f]'.test(name) then
+                  problem = 'Enter a single folder name without a path.'
+               else
+                  local _, kind = mSys.AnalysePath(path .. name)
+                  if kind is LOC_FILE then problem = f'A file named "{name}" already exists in this folder.' end
+               end
+               if problem then
+                  -- Freeing the message surface directly bypasses its feedback callback.
+
+                  local message:table
+                  function[<weak> &&] dismissValidation()
+                     if confirm != message then return end
+                     confirm = nil
+                     accepting = false
+                  end
+
+                  accepting = true
+                  message = gui.dialog.error('Invalid folder name', problem, {
+                     modal=true, popOver=&windowID, feedback=dismissValidation
+                  })
+                  confirm = message
+                  message.window?.surface?.subscribe('free', dismissValidation)
+                  return true
+               end
+               path ..= name .. '/'
+            end
+         end
          accepting = true
          completing = true
          defer closeDialog() end
@@ -244,18 +278,18 @@ gui.dialog.file = function(Options)
       footer += lOkayButton.viewport.height + GAP
 
       if &allowNew then
-         &filebox = gui.input({
+         local name_box = gui.input({
             target      = &viewport,
             x           = 0,
             yOffset     = footer,
             xOffset     = 0,
-            placeholder = 'Enter file name',
+            placeholder = &selectFolder ? 'New folder name (optional)' : 'Enter file name',
             theme       = {
                path = gui.paths.plain,
                bkgd = { fill = 'none', stroke = 'none' },
                text = { face = gui.fonts.filesys.face }
             },
-            text = target_file,
+            text = &selectFolder ? '' : target_file,
             events = {
                activate = function(Event:table!)
                   if Event.state is 'activated' then
@@ -265,9 +299,9 @@ gui.dialog.file = function(Options)
             }
          })
 
-         advance = gui.separator(&filebox.viewport, 'H', '100%', nil, nil)
-
-         footer += &filebox.viewport.height + advance
+         if &selectFolder then &folderbox = name_box else &filebox = name_box end
+         advance = gui.separator(name_box.viewport, 'H', '100%', nil, nil)
+         footer += name_box.viewport.height + advance
       end
 
       -- Populate filter selection.  The file view records its state in the filter tables, so it receives copies
