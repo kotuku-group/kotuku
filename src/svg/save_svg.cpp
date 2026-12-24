@@ -5,8 +5,7 @@
 // However, the client should be able to rely on the output creating a scene that renders identically to the original
 // input, as long as the SVG and Vector modules provide sufficient features for generating the original scene.
 //
-// With respect to SVG optimisation commands like <use>, these are a second-pass detail that can be taken up after
-// the initial generation of the XML document [TODO]
+// Repeated drawables are factored into <defs> and <use> after all scene and collection assets have been exported.
 
 //*********************************************************************************************************************
 // Format a floating point value for SVG output without trailing zeros, e.g. "10" rather than "10.000000".  Required
@@ -681,6 +680,13 @@ static ERR save_svg_defs(extSVG *Self, objXML *XML, objVectorScene *Scene, int P
          // Effects assigned by SVG.Target are exported by embed_collection_assets()
          if ((def->classID() IS CLASSID::VECTORFILTER) and is_private_def(Scene, def)) continue;
 
+         // A named instance is registered for input and animation. Its ID is already exported with the artwork.
+         if ((def->CreatorMeta IS &glUseGroupMarker) and (Scene IS Self->Scene)) {
+            auto group = (objVector *)def;
+            std::string_view id;
+            if ((!group->getSID(id)) and (id IS key) and group->Parent) continue;
+         }
+
          if ((error = open_defs()) != ERR::Okay) return error;
 
          log.msg("Processing definition %s (%x)", def->Class->ClassName.c_str(), uint32_t(def->classID()));
@@ -1076,6 +1082,189 @@ static ERR embed_collection_assets(extSVG *Self, objXML *XML, int Root)
 }
 
 //*********************************************************************************************************************
+// A reference can precede its target or come from a definition (e.g. feImage).  Reserve even unresolved fragments so
+// that a generated definition cannot accidentally give one a target.
+
+static void collect_svg_references(const XTag &Tag, std::set<std::string> &IDs, std::set<std::string> &References)
+{
+   for (size_t i=1; i < Tag.Attribs.size(); i++) {
+      const auto &[name, value] = Tag.Attribs[i];
+      if (name IS "id") IDs.insert(value);
+      if (((name IS "href") or (name IS "xlink:href") or is_filter_profile_attribute(name)) and
+          value.starts_with('#')) References.insert(value.substr(1));
+
+      for (auto pos = value.find('#'); pos != std::string::npos; pos = value.find('#', pos + 1)) {
+         if ((pos < 4) or not iequals(std::string_view(value).substr(pos - 4, 4), "url(")) continue;
+         auto end = value.find(')', pos + 1);
+         if (end IS std::string::npos) break;
+         References.insert(value.substr(pos + 1, end - pos - 1));
+         pos = end;
+      }
+   }
+   for (const auto &child : Tag.Children) collect_svg_references(child, IDs, References);
+}
+
+//*********************************************************************************************************************
+// Intern each distinct subtree once, in child-before-parent order.  A child contributes its exact key index AND its
+// placement to the parent.  Only the placement of the candidate itself can be supplied by a <use> instance.
+
+struct svg_occurrence {
+   int TagID;
+   size_t End; // Exclusive end of this subtree in document order
+};
+
+struct svg_subtree {
+   size_t Size;
+   std::vector<size_t> Instances;
+};
+
+struct svg_candidates {
+   std::unordered_map<std::string, size_t> Keys;
+   std::vector<svg_subtree> Subtrees;
+   std::vector<svg_occurrence> Order;
+};
+
+static bool index_svg_subtree(const XTag &Tag, const std::set<std::string> &References, svg_candidates &Index,
+   std::string &ParentKey, size_t &ParentSize)
+{
+   const auto &name = Tag.Attribs[0].Name;
+   if (name IS "defs") return false;
+
+   const auto pos = Index.Order.size();
+   Index.Order.push_back({ Tag.ID, 0 });
+
+   // XML names and values cannot contain NUL.  Keep the tag (including text content) and sorted attributes separate
+   // from the ordered child indices, without depending on XML escaping or attribute insertion order.
+
+   std::string key = name + '\0' + Tag.Attribs[0].Value + '\0';
+   size_t size = name.size() + 3 + Tag.Attribs[0].Value.size();
+   std::vector<std::pair<std::string_view, std::string_view>> attributes;
+   attributes.reserve(Tag.Attribs.size() - 1);
+   for (size_t i=1; i < Tag.Attribs.size(); i++) attributes.emplace_back(Tag.Attribs[i].Name, Tag.Attribs[i].Value);
+   std::ranges::sort(attributes);
+
+   const auto id = Tag.attrib("id");
+   bool movable = not id or not References.contains(*id);
+   for (const auto &[field, value] : attributes) {
+      if (svg_instance_attribute(field)) continue;
+      key.append(field) += '\0';
+      key.append(value) += '\0';
+      size += field.size() + value.size() + 4;
+   }
+   key += '\0';
+   if (not Tag.Children.empty()) size += name.size() + 2;
+   for (const auto &child : Tag.Children) {
+      if (not index_svg_subtree(child, References, Index, key, size)) movable = false;
+   }
+   Index.Order[pos].End = Index.Order.size();
+   if (not movable) return false;
+
+   auto [entry, inserted] = Index.Keys.try_emplace(std::move(key), Index.Subtrees.size());
+   if (inserted) Index.Subtrees.push_back({ size, {} });
+   const auto index = entry->second;
+   if ((name IS "g") or svg_instance_shape(Tag)) {
+      Index.Subtrees[index].Instances.push_back(pos);
+   }
+
+   ParentSize += size;
+   ParentKey += std::to_string(index) + '\0';
+   for (const auto &[field, value] : attributes) {
+      if (not svg_instance_attribute(field)) continue;
+      ParentKey.append(field) += '\0';
+      ParentKey.append(value) += '\0';
+      ParentSize += field.size() + value.size() + 4;
+   }
+   ParentKey += '\0';
+   return true;
+}
+
+//*********************************************************************************************************************
+
+static ERR save_svg_optimise(extSVG *, objXML *XML, int Root)
+{
+   XTag *root;
+   if (auto error = XML->getTag(Root, &root); error != ERR::Okay) return error;
+
+   std::set<std::string> ids, references;
+   collect_svg_references(*root, ids, references);
+
+   svg_candidates candidates;
+   int defs = 0;
+   for (const auto &child : root->Children) {
+      if (child.Attribs[0].Name IS "defs") {
+         if (not defs) defs = child.ID;
+         continue;
+      }
+      std::string key;
+      size_t size = 0;
+      index_svg_subtree(child, references, candidates, key, size);
+   }
+
+   // Reverse the intern order so that every enclosing group is considered before its descendants, even when
+   // another copy of a descendant appears earlier in the document.  Count only instances still outside a definition.
+
+   constexpr size_t use_overhead = 24; // <use href="#def-12345"/>
+   constexpr size_t definition_overhead = 28; // Generated id and a possible <defs> wrapper
+   std::vector<const svg_subtree *> selected;
+   for (auto it = candidates.Subtrees.rbegin(); it != candidates.Subtrees.rend(); ++it) {
+      auto &instances = it->Instances;
+      if (instances.size() < 2) continue;
+      std::erase_if(instances, [&](size_t Pos) { return not candidates.Order[Pos].TagID; });
+      const auto count = instances.size();
+      if ((count < 2) or ((count - 1) * it->Size <= count * use_overhead + definition_overhead)) continue;
+
+      selected.push_back(&*it);
+      for (auto pos : instances) {
+         for (auto i=pos+1; i < candidates.Order[pos].End; i++) candidates.Order[i].TagID = 0;
+      }
+   }
+   if (selected.empty()) return ERR::Okay;
+
+   // Allocate the definition tags in one XML insertion.  Inserting <defs> can relocate every root child, so look
+   // up the original tags by ID only after the tree has stopped growing.
+
+   if (not defs) {
+      if (auto error = XML->insertXML(Root, XMI::CHILD, "<defs/>", &defs); error != ERR::Okay) return error;
+   }
+   std::string slots;
+   slots.reserve(selected.size() * 4);
+   for (size_t i=0; i < selected.size(); i++) slots += "<g/>";
+   if (auto error = XML->insertXML(defs, XMI::CHILD_END, slots, nullptr); error != ERR::Okay) return error;
+   XTag *container;
+   if (auto error = XML->getTag(defs, &container); error != ERR::Okay) return error;
+   auto target = container->Children.end() - selected.size();
+
+   unsigned serial = 0;
+   for (const auto *subtree : selected) {
+      std::string id;
+      do { id = "def-" + std::to_string(++serial); } while (ids.contains(id) or references.contains(id));
+
+      for (auto pos : subtree->Instances) {
+         XTag *tag;
+         if (auto error = XML->getTag(candidates.Order[pos].TagID, &tag); error != ERR::Okay) return error;
+         kt::vector<XMLAttrib> use { { "use" }, { "href", "#" + id } };
+         const bool first = pos IS subtree->Instances.front();
+         if (first) {
+            target->Attribs[0] = std::move(tag->Attribs[0]);
+            xml::NewAttrib(*target, "id", id);
+            target->Children = std::move(tag->Children);
+            for (auto &child : target->Children) child.ParentID = target->ID;
+         }
+         for (size_t i=1; i < tag->Attribs.size(); i++) {
+            auto &attribute = tag->Attribs[i];
+            if (svg_instance_attribute(attribute.Name)) use.push_back(std::move(attribute));
+            else if (first) target->Attribs.push_back(std::move(attribute));
+         }
+         tag->Attribs = std::move(use);
+         tag->Children.clear();
+      }
+      ++target;
+   }
+
+   return ERR::Okay;
+}
+
+//*********************************************************************************************************************
 
 static bool uses_kotuku_markup(const XTag &Tag)
 {
@@ -1095,6 +1284,7 @@ static bool uses_kotuku_markup(const XTag &Tag)
 static ERR save_svg_document(extSVG *Self, objXML *XML, int Root, OBJECTPTR Dest)
 {
    if (auto error = embed_collection_assets(Self, XML, Root); error != ERR::Okay) return error;
+   if (auto error = save_svg_optimise(Self, XML, Root); error != ERR::Okay) return error;
 
    XTag *root;
    if (auto error = XML->getTag(Root, &root); error != ERR::Okay) return error;
@@ -1649,6 +1839,39 @@ static ERR save_svg_scan_group(extSVG *Self, objXML *XML, objVector *Vector, int
 }
 
 //*********************************************************************************************************************
+// Re-export the clone without its generated <use> wrapper. Keep the wrapper if the client has added style, children
+// or conflicting placement. A transform can move onto an untransformed group without changing its children's space.
+
+static ERR collapse_use_group(objXML *XML, int GroupID)
+{
+   XTag *group;
+   if (auto error = XML->getTag(GroupID, &group); error != ERR::Okay) return error;
+   if (group->Children.size() != 1) return ERR::Okay;
+
+   auto &child = group->Children.front();
+   const bool is_group = child.Attribs[0].Name IS "g";
+   if (not is_group and not svg_instance_shape(child)) return ERR::Okay;
+   for (size_t i=1; i < group->Attribs.size(); i++) {
+      const auto &[name, value] = group->Attribs[i];
+      if ((name IS "visibility") and (value IS "inherit")) continue;
+      if ((name IS "id") and not child.attrib("id")) continue;
+      if ((name IS "transform") and is_group and not child.attrib("transform")) continue;
+      return ERR::Okay;
+   }
+
+   for (size_t i=1; i < group->Attribs.size(); i++) {
+      auto &attrib = group->Attribs[i];
+      if (attrib.Name != "visibility") child.Attribs.push_back(std::move(attrib));
+   }
+   group->Attribs = std::move(child.Attribs);
+   auto children = std::move(child.Children);
+   if (auto error = XML->removeTag(child.ID, 1); error != ERR::Okay) return error;
+   group->Children = std::move(children);
+   for (auto &nested : group->Children) nested.ParentID = group->ID;
+   return ERR::Okay;
+}
+
+//*********************************************************************************************************************
 
 static ERR save_svg_scan_clip(extSVG *Self, objXML *XML, objVector *Vector, int Parent, int &ChildIndex)
 {
@@ -1887,6 +2110,7 @@ static ERR save_svg_scan(extSVG *Self, objXML *XML, objVector *Vector, int Paren
       for (auto scan=Vector->Child; scan; scan=scan->Next) {
          save_svg_scan(Self, XML, scan, child_index);
       }
+      if (Vector->CreatorMeta IS &glUseGroupMarker) return collapse_use_group(XML, child_index);
    }
 
    return error;

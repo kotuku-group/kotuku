@@ -790,3 +790,272 @@ end
       assert(shape.guidePath, f'The guide path was not applied for case "{name}"')
    end
 end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Repeated drawable subtrees are shared on export.  All placement belongs to the individual instances.
+
+glOutline <const> = 'M2 2 L6 1 L10 2 L14 1 L18 2 L20 8 L17 15 L13 18 L9 16 L5 19 L1 12 Z'
+
+function place(Vector:obj, X:num, Y:num)
+   local _, matrix = check Vector.mtNewMatrix(false)
+   matrix.translateX = X
+   matrix.translateY = Y
+end
+
+function assertShared(Saved:str, Kind:str, Count:num)
+   assert(Saved.count('<defs>') is 1, 'Expected one shared definitions block')
+   local id = r'<use [^>]*href="#([^"]+)"'.extract(Saved)
+   assert(id and not Saved.find('xlink:href'), 'Expected SVG 2 fragment references')
+   assert(Saved.count('<use ') is Count and Saved.count(f'href="#{id}"') is Count, 'Wrong number of instances')
+   local defs = Saved.sub(Saved.find('<defs>'), Saved.find('</defs>'))
+   assert(defs.count(f'id="{id}"') is 1 and defs.count(f'<{Kind} ') is 1, f'Expected one shared {Kind}')
+   assert(not defs.find('<use ') and not Saved.find('<symbol'), 'Expected an intact drawable definition')
+end
+
+function renderCRC(Scene:obj):num
+   local bitmap <close> = obj.new('Bitmap', { width=96, height=64, bitsPerPixel=32, bkgd='255,255,255,255' })
+   check bitmap.acClear()
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   return mSys.GenCRC32(0, bitmap.data, bitmap.size)
+end
+
+function assertRenderRoundTrip(Scene:obj, Saved:str)
+   local original = renderCRC(Scene)
+   local loaded <close> = obj.new('VectorScene', { pageWidth=96, pageHeight=64, flags=VPF_STABLE_RENDER })
+   loaded.new('VectorViewport', { width=96, height=64, colourSpace=VCS_SRGB })
+   local svg <close> = obj.new('svg', { target=loaded, statement=Saved })
+   local restored = renderCRC(loaded)
+   assert(restored is original, f'Optimised SVG changed the rendered pixels from CRC {original} to {restored}')
+end
+
+@Test function SharedPathsKeepPlacementAndStacking()
+   local scene <close> = obj.new('VectorScene', { pageWidth=96, pageHeight=64, flags=VPF_STABLE_RENDER })
+   local page = scene.new('VectorViewport', { width=96, height=64, viewWidth=96, viewHeight=64, colourSpace=VCS_SRGB })
+   place(page.new('VectorPath', { sequence=glOutline, fill='red', sid='def-1' }), 4, 5)
+   page.new('VectorRectangle', { x=12, y=10, width=30, height=20, fill='blue' })
+   place(page.new('VectorPath', { sequence=glOutline, fill='red', sid='front' }), 26, 7)
+
+   local saved = saveScene(scene, 'temp:svg_shared_paths.svg')
+   assertShared(saved, 'path', 2)
+   assert(saved.count('<path ') is 1 and saved.count('id="def-1"') is 1, 'Generated IDs must avoid existing IDs')
+   assert(saved.find('<defs>') < saved.find('<path ') and saved.find('</defs>') < saved.find('<use '),
+      'Definitions must precede instances')
+   local first = saved.find('<use ')
+   local middle = saved.find('<rect ')
+   local last = saved.find('<use ', first + 1)
+   assert(first < middle and middle < last, 'The rectangle must stay between the instances')
+   local back = saved.sub(first, middle)
+   local front = saved.sub(last)
+   assert(back.find('id="def-1"') and back.find('transform="matrix(1 0 0 1 4 5)"'), 'Lost back placement')
+   assert(front.find('id="front"') and front.find('transform="matrix(1 0 0 1 26 7)"'), 'Lost front placement')
+   assert(saved.count('transform=') is 2, 'The definition must have no instance transform')
+   assertRenderRoundTrip(scene, saved)
+end
+
+@Test function SharedGroupsKeepTheirChildrenIntact()
+   local scene <close> = obj.new('VectorScene', { pageWidth=96, pageHeight=64, flags=VPF_STABLE_RENDER })
+   local page = scene.new('VectorViewport', { width=96, height=64, viewWidth=96, viewHeight=64, colourSpace=VCS_SRGB })
+
+   -- An earlier standalone copy must not cause the paths inside the group to be hoisted first.
+   page.new('VectorPath', { sequence=glOutline, fill='green' })
+   for x in values({ 6, 32, 58 }) do
+      local group = page.new('VectorGroup')
+      place(group, x, 21)
+      group.new('VectorPath', { sequence=glOutline, fill='green' })
+      place(group.new('VectorPath', { sequence=glOutline, fill='green' }), 7, 14)
+   end
+
+   local saved = saveScene(scene, 'temp:svg_shared_groups.svg')
+   assertShared(saved, 'g', 3)
+   assert(saved.count('<g ') is 1 and saved.count('<path ') is 3, 'Only the outer group should be shared')
+   local defs = saved.sub(0, saved.find('</defs>'))
+   assert(defs.count('<path ') is 2 and defs.count('transform=') is 1, 'Keep the two paths and their relative layout')
+   assertRenderRoundTrip(scene, saved)
+end
+
+@Test function SharedRectanglesReuseDefsAndSkipTinyDuplicates()
+   local scene <close> = obj.new('VectorScene', { pageWidth=96, pageHeight=64, flags=VPF_STABLE_RENDER })
+   local page = scene.new('VectorViewport', { width=96, height=64, viewWidth=96, viewHeight=64, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {})
+   filter.new('FloodFX', { colour='red' })
+   check scene.mtAddDef('existing', filter)
+   for x in values({ 4, 32 }) do
+      page.new('VectorRectangle', { x=x, y=1, width=1, height=1, fill='black' })
+      local rect = page.new('VectorRectangle', {
+         x=f'{x}%', y=x+2, width=20, height=16, cornerX=3, cornerY=4, fill='blue', stroke='red', strokeWidth=2
+      })
+      local _, matrix = check rect.mtNewMatrix(false)
+      matrix.scaleX = 1.5
+      matrix.scaleY = 0.75
+   end
+
+   local saved = saveScene(scene, 'temp:svg_shared_rects.svg')
+   assertShared(saved, 'rect', 2)
+   assertContains(saved, 'id="existing"', 'Original definition must survive')
+   assert(saved.count('<rect ') is 3 and saved.count('width="1"') is 2, 'Tiny rectangles should stay inline')
+   local body = saved.sub(saved.find('</defs>'), #saved)
+   assert(body.find('x="4%" y="6"') and body.find('x="32%" y="34"'), 'Expected both rectangle offsets')
+   assertRenderRoundTrip(scene, saved)
+end
+
+@Test function DistinctPathAttributesStayInline()
+   local scene <close> = obj.new('VectorScene', { pageWidth=96, pageHeight=64 })
+   local page = scene.new('VectorViewport', { width=96, height=64 })
+   local filter = scene.new('VectorFilter', {})
+   filter.new('FloodFX', { colour='red' })
+   check scene.mtAddDef('paint', filter)
+
+   page.new('VectorPath', { sequence=glOutline, fill='red' })
+   page.new('VectorPath', { sequence=glOutline, fill='blue' })
+   page.new('VectorPath', { sequence=glOutline, fill='red', stroke='blue' })
+   page.new('VectorPath', { sequence=glOutline, fill='red', filter='url(#paint)' })
+   page.new('VectorPath', { sequence=glOutline, fill='red', opacity=0.5 })
+   page.new('VectorPath', { sequence=glOutline, fill='red', fillRule=VFR_EVEN_ODD })
+   page.new('VectorPath', { sequence=glOutline, fill='red', visibility=VIS_HIDDEN })
+   page.new('VectorPath', { sequence=glOutline .. ' M20 20 H21 V21 Z', fill='red' })
+
+   local saved = saveScene(scene, 'temp:svg_distinct_paths.svg')
+   assert(saved.count('<path ') is 8 and not saved.find('<use '), 'Different styles or geometry must remain distinct')
+end
+
+@Test function ChildPlacementDistinguishesGroups()
+   local scene <close> = obj.new('VectorScene', { pageWidth=96, pageHeight=64 })
+   local page = scene.new('VectorViewport', { width=96, height=64 })
+   for x in values({ 4, 32 }) do
+      local group = page.new('VectorGroup')
+      group.new('VectorRectangle', { x=x, width=8, height=8, fill='red' })
+      group.new('VectorRectangle', { x=10, width=8, height=8, fill='blue' })
+   end
+   local saved = saveScene(scene, 'temp:svg_distinct_groups.svg')
+   assert(saved.count('<g ') is 2 and not saved.find('<defs'), 'Child offsets are part of the group geometry')
+end
+
+@Test function ReferencedPathsStayAtTheirOriginalPositions()
+   local scene <close> = obj.new('VectorScene', { pageWidth=96, pageHeight=64 })
+   local page = scene.new('VectorViewport', { width=96, height=64 })
+   local guide = page.new('VectorPath', { sequence=glOutline, sid='guide' })
+   local source = page.new('VectorPath', { sequence=glOutline, sid='source' })
+   page.new('VectorPath', { sequence=glOutline, sid='other' })
+   page.new('VectorRectangle', { width=12, height=8, guidePath=guide })
+
+   check scene.mtAddDef('source', source)
+   local filter = scene.new('VectorFilter', {})
+   filter.new('SourceFX', { source=source })
+   check scene.mtAddDef('sample', filter)
+
+   local saved = saveScene(scene, 'temp:svg_referenced_paths.svg')
+   assertContains(saved, 'href="#source"', 'Expected a filter source reference inside defs')
+   assertContains(saved, 'href="url(#guide)"', 'Expected a guide reference after its target')
+   local body = saved.sub(saved.find('</defs>'), #saved)
+   assert(body.count('<path ') is 3 and not saved.find('<use '), 'Referenced paths must stay inline')
+   assert(body.find('id="guide"') < body.find('id="source"') and body.find('id="source"') < body.find('id="other"'),
+      'References must preserve both anchors and their order')
+end
+
+@Test function ViewportsShareShapesButSkipDefinitionContents()
+   local scene <close> = obj.new('VectorScene', { pageWidth=96, pageHeight=64 })
+   local clip = scene.new('VectorClip', { units=VUNIT_USERSPACE })
+   check scene.mtAddDef('window', clip)
+   for x in values({ 0, 48 }) do
+      local page = scene.new('VectorViewport', { x=x, width=48, height=64, viewWidth=48, viewHeight=64 })
+      page.new('VectorPath', { sequence=glOutline, fill='red' })
+      clip.viewport.new('VectorPath', { sequence=glOutline, fill='red' })
+   end
+
+   local saved = saveScene(scene, 'temp:svg_shared_viewports.svg')
+   assert(saved.count('<svg ') is 3, 'The root and both viewport wrappers should stay inline')
+   local defs = saved.sub(0, saved.find('</defs>'))
+   assert(defs.count('<path ') is 3 and not defs.find('<use '), 'The clip should retain both original paths')
+   local body = saved.sub(saved.find('</defs>'), #saved)
+   assert(body.count('<use ') is 2 and not body.find('<path '), 'The two viewports should share one definition')
+end
+
+@Test function PositionedRectanglesKeepUserSpaceClips()
+   local scene <close> = obj.new('VectorScene', { pageWidth=96, pageHeight=64, flags=VPF_STABLE_RENDER })
+   local page = scene.new('VectorViewport', { width=96, height=64, viewWidth=96, viewHeight=64, colourSpace=VCS_SRGB })
+   local clip = scene.new('VectorClip', { units=VUNIT_USERSPACE })
+   clip.viewport.new('VectorRectangle', { x=12, width=42, height=32 })
+   check scene.mtAddDef('window', clip)
+   for x in values({ 4, 40 }) do
+      page.new('VectorRectangle', { x=x, width=32, height=32, fill='red', mask=clip })
+   end
+
+   local saved = saveScene(scene, 'temp:svg_shared_clip.svg')
+   assert(saved.count('clip-path="url(#window)"') is 2, 'A use translation would move the user-space clip')
+   assertRenderRoundTrip(scene, saved)
+end
+
+@Test function PositionedUsesKeepInheritedPaintCoordinates()
+   local defs = [[<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64">
+      <defs><linearGradient id="paint" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="40" y2="0">
+         <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>
+      </linearGradient><rect id="box" width="40" height="32"/></defs>]]
+   for paint in values({ 'fill="url(#paint)"', 'stroke="url(#paint)" stroke-width="4"' }) do
+      local start = defs .. f'<g {paint}>'
+      local instance <close> = obj.new('svg', { statement=start .. '<use href="#box" x="48" y="8"/></g></svg>' })
+      local expected <close> = obj.new('svg', { statement=start ..
+         '<g transform="translate(48 8)"><rect width="40" height="32"/></g></g></svg>' })
+      assert(renderCRC(instance.scene) is renderCRC(expected.scene), f'Instance shifted inherited {paint}')
+   end
+end
+
+@Test function GuidedRectanglesKeepPercentagePlacement()
+   local scene <close> = obj.new('VectorScene', { pageWidth=96, pageHeight=64, flags=VPF_STABLE_RENDER })
+   local page = scene.new('VectorViewport', { width=96, height=64, viewWidth=96, viewHeight=64, colourSpace=VCS_SRGB })
+   local guide = scene.new('VectorPath', { sequence='M0 20 L96 20' })
+   check scene.mtAddDef('guide', guide)
+   for x in values({ '10%', '50%' }) do
+      page.new('VectorRectangle', {
+         x=x, y=5, width=20, height=20, fill='red', guidePath=guide, guideFlags=VMF_Y_MID
+      })
+   end
+   local saved = saveScene(scene, 'temp:svg_guided_rectangles.svg')
+   assert(saved.count('<xvg:guidePath ') is 2, 'Each rectangle needs its own guide and coordinates')
+   assertRenderRoundTrip(scene, saved)
+end
+
+@Test function RepeatedExportsKeepInstanceDepthStable()
+   local saved = [[<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64" viewBox="0 0 96 64">
+      <defs>
+         <rect id="box" rx="5" width="20" height="20" stroke="blue" stroke-width="2" fill="red"/>
+         <g id="pair"><rect width="8" height="8"/><rect x="10" width="8" height="8"/></g>
+      </defs>
+      <g><use id="first" href="#box" x="5"/><use href="#box" x="40"/></g>
+      <use href="#pair" transform="translate(12 32)"/><use href="#pair" transform="translate(42 32)"/>
+   </svg>]]
+   for i in {0 to 4} do
+      local svg <close> = obj.new('svg', { statement=saved })
+      saved = saveScene(svg.scene, f'temp:svg_instance_depth_{i}.svg')
+      assert(saved.count('<g ') is 2, f'Expected the authored group and one shared group at iteration {i}')
+      assert(saved.count('<use ') is 4 and saved.count('id="first"') is 1, 'Keep instances and their IDs')
+      assertRenderRoundTrip(svg.scene, saved)
+   end
+end
+
+@Test function EditedInstanceKeepsItsWrapper()
+   local svg <close> = obj.new('svg', { statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" width="96" height="64" viewBox="0 0 96 64">
+         <defs><rect id="box" width="20" height="20" fill="red"/></defs>
+         <use href="#box" x="10"/>
+      </svg>]] })
+   svg.viewport.child.opacity = 0.5
+   local saved = saveScene(svg.scene, 'temp:svg_edited_instance.svg')
+   assert(saved.find('<g ') and saved.find('opacity="0.5"'), 'Keep opacity applied to the instance group')
+   assertRenderRoundTrip(svg.scene, saved)
+end
+
+@Test function DefinitionOnlyInstanceRemainsAFilterSource()
+   local svg <close> = obj.new('svg', { statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" width="96" height="64" viewBox="0 0 96 64">
+         <defs>
+            <rect id="box" width="20" height="20" fill="red"/>
+            <use id="sample" href="#box" x="10"/>
+            <filter id="paint"><feImage href="#sample"/></filter>
+         </defs>
+         <rect width="96" height="64" filter="url(#paint)"/>
+      </svg>]] })
+   local saved = saveScene(svg.scene, 'temp:svg_instance_source.svg')
+   local defs = saved.sub(0, saved.find('</defs>'))
+   assert(defs.count('id="sample"') is 1 and defs.find('href="#sample"'), 'Keep the hidden filter source in defs')
+end

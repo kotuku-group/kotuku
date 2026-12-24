@@ -4459,6 +4459,20 @@ end
    end
 end
 
+@Test global function ExternalTransformReplacesUsePlacement()
+   local svg <close> = layoutDocument([[
+      <defs><rect id="tile" width="8" height="8" fill="red"/></defs>
+      <use id="moving_tile" href="#tile" transform="translate(30 0)"/>
+      <animateTransform href="#moving_tile" attributeName="transform" type="translate" from="0 0" to="20 0" dur="2s"/>
+   ]])
+   for time in values(array<double> { 1, 3, 1 }) do
+      local x = time is 1 ? 10 : 30
+      local expected <close> = layoutDocument(f'<rect x="{x}" width="8" height="8" fill="red"/>')
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, expected), 0, f'External transform on a use instance at {time}')
+   end
+end
+
 @Test global function AnimatedUseHrefMatchesStaticInstances()
    -- 39-t switches between two shapes. 91-t starts from the underlying href and freezes the destination.
    local defs = [[<defs><g id="left"><rect width="12" height="22"/></g>

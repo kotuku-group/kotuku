@@ -266,6 +266,34 @@ static void parse_transform(objVector *Vector, std::string_view Value, int Tag)
 
 //********************************************************************************************************************
 
+// Placement shared by the exporter and the parser's expansion of simple <use> instances.
+
+static char glUseGroupMarker; // Identifies instance wrappers even when a different SVG exports the scene.
+
+static bool svg_instance_attribute(std::string_view Name)
+{
+   return (Name IS "transform") or (Name IS "x") or (Name IS "y") or (Name IS "id");
+}
+
+static bool svg_instance_shape(const XTag &Tag)
+{
+   // A guide path, for example, consumes the geometry's own coordinates before any group translation.
+   if (not Tag.Children.empty()) return false;
+
+   const auto &name = Tag.Attribs[0].Name;
+   if (name IS "rect") {
+      // Translating the coordinate system instead of moving the rectangle can shift a user-space paint, clip or
+      // filter.  Such rectangles can still be shared as part of a group that preserves their local coordinates.
+      return std::ranges::none_of(Tag.Attribs, [](const auto &Attribute) {
+         return Attribute.Value.find("url(") != std::string::npos;
+      });
+   }
+   return (name IS "path") or (name IS "ellipse") or (name IS "circle") or (name IS "polygon") or
+      (name IS "polyline") or (name IS "line");
+}
+
+//********************************************************************************************************************
+
 static std::string_view uri_name(const std::string_view Ref)
 {
    std::size_t skip = 0;
@@ -2567,6 +2595,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    Self->GradientParents.clear();
    Self->LiveStyles.clear();
    Self->HrefChoices.clear();
+   Self->AnimatedUses.clear();
    Self->LiveHrefs.clear();
    Self->StyleSources.clear();
    Self->StyleSource.clear();
@@ -2757,7 +2786,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
                // are out-of-order.
 
                parse_ids(Self, scan);
-               collect_href_choices(Self, scan);
+               collect_external_animations(Self, scan);
 
                state.process_tag(scan, scan, parent, sibling);
                // A scene reuses its viewport, whereas a vector target gets one viewport per root SVG.
