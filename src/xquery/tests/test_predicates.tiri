@@ -167,6 +167,156 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+-- A predicate that starts with a number can be a complete expression rather than a plain index.
+
+@Test function NumberFirstPredicates()
+   local expressions = {
+      ['string-join((1, 2, 3, 4, 5, 6)[2], ",")']      = '2',
+      ['string-join((1, 2, 3, 4, 5, 6)[2 * 3], ",")']  = '6',
+      ['string-join((1, 2, 3, 4, 5, 6)[1 + 1], ",")']  = '2',
+      ['string-join((1, 2, 3, 4, 5, 6)[7 - 2], ",")']  = '5',
+      ['string-join((1, 2, 3, 4, 5, 6)[6 div 2], ",")'] = '3',
+      ['string-join((1, 2, 3, 4, 5, 6)[2 * 4], ",")']  = '',
+      ['string-join((1, 2, 3)[1 = 1], ",")']           = '1,2,3',
+      ['string-join((1, 2, 3)[2 < position()], ",")']  = '3',
+      ['string-join((1, 2, 3)[1 + 1][1], ",")']        = '2'
+   }
+
+   for expression, expected in pairs(expressions) do
+      local xq <close> = obj.new('xquery', { statement = expression })
+      check xq.acActivate()
+      local result = xq.resultString ?? ''
+      assert(result is expected, f"{expression} should return '{expected}', got '{result}'")
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function NumberFirstFunctionPredicates()
+   local xq <close> = obj.new('xquery', { statement = [[
+      declare function local:scale($e, $l) { $e[5 * $l] };
+      declare function local:cell($e, $j, $l) { $e[5 * $j + $l] };
+      let $e := (11 to 30)
+      return string-join((local:scale($e, 2), local:cell($e, 2, 3), $e[1 + 1], $e[1]), ',')
+   ]] })
+   check xq.acActivate()
+   assert(xq.resultString is '20,23,12,11', 'Unexpected number-first predicate results ' .. xq.resultString)
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function NumberFirstNodePredicates()
+   local xml <close> = obj.new('xml', { statement = '<root><item>A</item><item>B</item><item>C</item></root>' })
+
+   local _, result = check xml.mtEvaluate('string(/root/item[1 + 1])')
+   assert(result is 'B', 'Expected the second item, got ' .. result)
+
+   _, result = check xml.mtEvaluate('string(/root/item[3])')
+   assert(result is 'C', 'Expected the third item, got ' .. result)
+
+   _, result = check xml.mtEvaluate('count(/root/item[2 <= position()])')
+   assert(result is '2', 'Expected the last two items, got ' .. result)
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Attribute comparisons accept any operand, not only literals and variables.
+
+@Test function AttributeExpressionPredicates()
+   local xml <close> = obj.new('xml', { statement = [[
+      <root><item n="2" m="2">2</item><item n="5" m="3">9</item><item n="-1" m="4">7</item></root>
+   ]] })
+
+   local expressions = {
+      ['count(/root/item[@n = 5])']       = '1',
+      ['count(/root/item[@n = @m])']      = '1',
+      ['count(/root/item[@n = (2, 5)])']  = '2',
+      ['count(/root/item[@n = -1])']      = '1',
+      ['count(/root/item[@n = .])']       = '1',
+      ['count(/root/item[@n = 2 + 3])']   = '1'
+   }
+
+   for expression, expected in pairs(expressions) do
+      local _, result = check xml.mtEvaluate(expression)
+      assert(result is expected, f"{expression} should return {expected}, got {result}")
+   end
+
+   local err = xml.mtEvaluate('count(/root/item[@n = ])')
+   assert(err != ERR_Okay, 'An attribute comparison without an operand should be rejected')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- An unclosed predicate would otherwise absorb the remainder of the expression and change its meaning.
+
+@Test function UnclosedPredicates()
+   local expressions = array<str> {
+      '(1, 2, 3)[2',
+      '(1, 2, 3)[1 + 1',
+      'count((1, 2, 3)[2)',
+      '/root/item[@n',
+      '/root/item[@n="2"',
+      '/root/item[@n="2"[1]',
+      '/root/item[="A"',
+      '/root/item[2/text()',
+      '/root[item[2]',
+      'let $x := (4, 5)[2 return $x'
+   }
+
+   local xml <close> = obj.new('xml', { statement = '<root><item n="1">A</item><item n="2">B</item></root>' })
+
+   for _, expression in expressions do
+      local err = xml.mtEvaluate(expression)
+      assert(err is ERR_Syntax, f"{expression} should be a syntax error, got {mSys.GetErrorMsg(err)}")
+   end
+
+   assert(xml.mtSearch('/root/item[@n="2"') is ERR_Syntax, 'Search() should reject an unclosed predicate')
+
+   local _, result = check xml.mtEvaluate('string(/root[item[2]]/item[@n="2"][1])')
+   assert(result is 'B', 'Closed nested and chained predicates should evaluate, got ' .. result)
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function UnclosedParentheses()
+   local expressions = array<str> {
+      '(',
+      '(1, 2',
+      '((1, 2)',
+      '(1 + 2',
+      'count((1, 2)',
+      'count(/root/item',
+      'concat("a", "b"',
+      'concat("a", string(2)',
+      'true(',
+      'not(true()',
+      'not(/root/item',
+      '/root/item[(position() = 2]',
+      '/root/item[not(@n]',
+      'let $x := (4, 5 return $x'
+   }
+
+   local xml <close> = obj.new('xml', { statement = '<root><item n="1">A</item><item n="2">B</item></root>' })
+
+   for _, expression in expressions do
+      local err = xml.mtEvaluate(expression)
+      assert(err is ERR_Syntax, f"{expression} should be a syntax error, got {mSys.GetErrorMsg(err)}")
+   end
+
+   local closed = {
+      ['count(())']                                       = '0',
+      ['count(((1, 2), (3)))']                            = '3',
+      ['string(not(true()))']                             = 'false',
+      ['string(not((1, 2) = 3) and true())']              = 'true',
+      ['string(/root/item[not(@n = "1")])']               = 'B',
+      ['concat("(", string((1 + 2) * 3), ")")']           = '(9)'
+   }
+
+   for expression, expected in pairs(closed) do
+      local _, result = check xml.mtEvaluate(expression)
+      assert(result is expected, f"{expression} should return '{expected}', got '{result}'")
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Test complex nested predicates
 
 @Test function ComplexNestedPredicates()

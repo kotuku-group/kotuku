@@ -47,7 +47,7 @@ XPathVal XPathFunctionLibrary::function_math_pi(const std::vector<XPathVal> &Arg
 
 XPathVal XPathFunctionLibrary::function_math_sin(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal();
+   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal(kt::vector<XTag *>{});
 
    double value = Args[0].to_number();
    if (std::isnan(value)) return math_nan();
@@ -59,7 +59,7 @@ XPathVal XPathFunctionLibrary::function_math_sin(const std::vector<XPathVal> &Ar
 
 XPathVal XPathFunctionLibrary::function_math_cos(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal();
+   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal(kt::vector<XTag *>{});
 
    double value = Args[0].to_number();
    if (std::isnan(value)) return math_nan();
@@ -71,7 +71,7 @@ XPathVal XPathFunctionLibrary::function_math_cos(const std::vector<XPathVal> &Ar
 
 XPathVal XPathFunctionLibrary::function_math_tan(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal();
+   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal(kt::vector<XTag *>{});
 
    double value = Args[0].to_number();
    if (std::isnan(value)) return math_nan();
@@ -83,7 +83,7 @@ XPathVal XPathFunctionLibrary::function_math_tan(const std::vector<XPathVal> &Ar
 
 XPathVal XPathFunctionLibrary::function_math_asin(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal();
+   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal(kt::vector<XTag *>{});
 
    double value = Args[0].to_number();
    if (std::isnan(value)) return math_nan();
@@ -94,7 +94,7 @@ XPathVal XPathFunctionLibrary::function_math_asin(const std::vector<XPathVal> &A
 
 XPathVal XPathFunctionLibrary::function_math_acos(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal();
+   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal(kt::vector<XTag *>{});
 
    double value = Args[0].to_number();
    if (std::isnan(value)) return math_nan();
@@ -105,7 +105,7 @@ XPathVal XPathFunctionLibrary::function_math_acos(const std::vector<XPathVal> &A
 
 XPathVal XPathFunctionLibrary::function_math_atan(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal();
+   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal(kt::vector<XTag *>{});
 
    double value = Args[0].to_number();
    if (std::isnan(value)) return math_nan();
@@ -116,7 +116,7 @@ XPathVal XPathFunctionLibrary::function_math_atan(const std::vector<XPathVal> &A
 
 XPathVal XPathFunctionLibrary::function_math_atan2(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (math_argument_is_empty_sequence(Args, 0) or math_argument_is_empty_sequence(Args, 1)) return XPathVal();
+   if (math_argument_is_empty_sequence(Args, 0) or math_argument_is_empty_sequence(Args, 1)) return XPathVal(kt::vector<XTag *>{});
 
    double y = Args[0].to_number();
    double x = Args[1].to_number();
@@ -130,7 +130,7 @@ XPathVal XPathFunctionLibrary::function_math_atan2(const std::vector<XPathVal> &
 
 XPathVal XPathFunctionLibrary::function_math_exp(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal();
+   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal(kt::vector<XTag *>{});
 
    double value = Args[0].to_number();
    if (std::isnan(value)) return math_nan();
@@ -141,7 +141,7 @@ XPathVal XPathFunctionLibrary::function_math_exp(const std::vector<XPathVal> &Ar
 
 XPathVal XPathFunctionLibrary::function_math_exp10(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal();
+   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal(kt::vector<XTag *>{});
 
    double value = Args[0].to_number();
    if (std::isnan(value)) return math_nan();
@@ -152,7 +152,7 @@ XPathVal XPathFunctionLibrary::function_math_exp10(const std::vector<XPathVal> &
 
 XPathVal XPathFunctionLibrary::function_math_log(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal();
+   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal(kt::vector<XTag *>{});
 
    double value = Args[0].to_number();
    if (std::isnan(value)) return math_nan();
@@ -163,7 +163,7 @@ XPathVal XPathFunctionLibrary::function_math_log(const std::vector<XPathVal> &Ar
 
 XPathVal XPathFunctionLibrary::function_math_log10(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal();
+   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal(kt::vector<XTag *>{});
 
    double value = Args[0].to_number();
    if (std::isnan(value)) return math_nan();
@@ -174,7 +174,7 @@ XPathVal XPathFunctionLibrary::function_math_log10(const std::vector<XPathVal> &
 
 XPathVal XPathFunctionLibrary::function_math_pow(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (math_argument_is_empty_sequence(Args, 0) or math_argument_is_empty_sequence(Args, 1)) return XPathVal();
+   if (math_argument_is_empty_sequence(Args, 0) or math_argument_is_empty_sequence(Args, 1)) return XPathVal(kt::vector<XTag *>{});
 
    double base = Args[0].to_number();
    double exponent = Args[1].to_number();
@@ -185,7 +185,7 @@ XPathVal XPathFunctionLibrary::function_math_pow(const std::vector<XPathVal> &Ar
 
 XPathVal XPathFunctionLibrary::function_math_sqrt(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal();
+   if (math_argument_is_empty_sequence(Args, 0)) return XPathVal(kt::vector<XTag *>{});
 
    double value = Args[0].to_number();
    if (std::isnan(value)) return math_nan();

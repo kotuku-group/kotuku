@@ -66,11 +66,15 @@ XPathVal XPathFunctionLibrary::function_data(const std::vector<XPathVal> &Args, 
       XPathVal item = extract_sequence_item(*sequence_value, index);
 
       if (item.Type IS XPVT::NodeSet) {
+         if (not item.node_set_composite_values.empty() and item.node_set_composite_values.front()) {
+            append_value_to_sequence(atomise_sequence_item(item, 0), builder);
+            continue;
+         }
          XTag *node = item.node_set.empty() ? nullptr : item.node_set[0];
          const XMLAttrib *attribute = item.node_set_attributes.empty() ? nullptr : item.node_set_attributes[0];
 
          if (attribute) {
-            append_value_to_sequence(XPathVal(attribute->Value), builder);
+            append_value_to_sequence(atomise_sequence_item(item, 0), builder);
             continue;
          }
 
@@ -83,7 +87,7 @@ XPathVal XPathFunctionLibrary::function_data(const std::vector<XPathVal> &Args, 
                XPathVal coerced = descriptor->coerce_value(base_value, descriptor->schema_type);
                append_value_to_sequence(coerced, builder);
             }
-            else append_value_to_sequence(XPathVal(node_value), builder);
+            else append_value_to_sequence(atomise_sequence_item(item, 0), builder);
 
             continue;
          }
@@ -144,17 +148,17 @@ XPathVal XPathFunctionLibrary::function_node_name(const std::vector<XPathVal> &A
    }
    else return XPathVal(kt::vector<XTag *>());
 
-   if (target_attribute) {
-      if (target_attribute->Name.empty()) return XPathVal(kt::vector<XTag *>());
-      return XPathVal(target_attribute->Name);
-   }
+   if (not target_attribute and (not target_node or target_node->Attribs.empty())) return XPathVal(NODES{});
+   const auto &name = target_attribute ? target_attribute->Name : target_node->Attribs[0].Name;
+   if (name.empty() or (name IS "#document")) return XPathVal(NODES{});
 
-   if ((!target_node) or target_node->Attribs.empty()) return XPathVal(kt::vector<XTag *>());
-
-   std::string name = target_node->Attribs[0].Name;
-   if (name.empty()) return XPathVal(kt::vector<XTag *>());
-
-   return XPathVal(name);
+   std::string prefix, local;
+   if (not parse_qname_lexical_value(name, prefix, local)) return XPathVal(NODES{});
+   std::string uri;
+   if (not prefix.empty() or not target_attribute) uri = find_in_scope_namespace(target_node, Context.xml, prefix);
+   XPathVal result(canonicalise_qname_value(uri, prefix, local));
+   result.set_schema_type(xml::schema::registry().find_descriptor(xml::schema::SchemaType::XSQName));
+   return result;
 }
 
 //********************************************************************************************************************
@@ -184,6 +188,10 @@ XPathVal XPathFunctionLibrary::function_nilled(const std::vector<XPathVal> &Args
 
 XPathVal XPathFunctionLibrary::function_static_base_uri(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
+   if (Context.prolog and not Context.prolog->static_base_uri.empty()) {
+      return XPathVal(Context.prolog->static_base_uri);
+   }
+
    XTag *target_node = Context.context_node;
 
    if (!target_node and Context.xml) {

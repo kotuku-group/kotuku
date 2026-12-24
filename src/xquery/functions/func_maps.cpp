@@ -72,7 +72,7 @@ XPathVal XPathFunctionLibrary::function_map_entry(const std::vector<XPathVal> &A
    auto storage = std::make_shared<XPathMapStorage>();
    XPathMapEntry entry;
    entry.key = std::move(canonical_key);
-   sequence_from_xpath_value(Args[1], entry.value);
+   store_value_in_sequence(Args[1], entry.value);
    storage->entries.push_back(std::move(entry));
    return make_map_result(std::move(storage));
 }
@@ -91,11 +91,11 @@ XPathVal XPathFunctionLibrary::function_map_put(const std::vector<XPathVal> &Arg
    if (!existing) {
       XPathMapEntry entry;
       entry.key = canonical_key;
-      sequence_from_xpath_value(Args[2], entry.value);
+      store_value_in_sequence(Args[2], entry.value);
       storage->entries.push_back(std::move(entry));
    }
    else {
-      sequence_from_xpath_value(Args[2], existing->value);
+      store_value_in_sequence(Args[2], existing->value);
    }
 
    return make_map_result(std::move(storage));

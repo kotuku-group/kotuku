@@ -106,6 +106,36 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+-- String results must expose the lexical QName without losing its namespace in subsequent expressions.
+
+@Test function QNameStringResult()
+   local query <close> = obj.new('xquery', { statement='declare namespace p = "urn:test"; "p:name" cast as xs:QName' })
+   check query.acActivate()
+   assert(query.resultString is 'p:name', f'Unexpected QName result {query.resultString}')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Check the Base64 encoder's line boundary and both padding lengths.
+
+@Test function BinaryCasts()
+   local xml <close> = obj.new('xml', { statement = '<root/>' })
+   local hex = ''
+   local encoded = ''
+   for i in {0 to 18} do
+      hex ..= '000102'
+      encoded ..= 'AAEC'
+   end
+
+   for tail, padding in pairs({ [''] = '', ['FF'] = '/w==', ['FF00'] = '/wA=' }) do
+      local source = hex .. tail
+      local err, result = xml.mtEvaluate(f'xs:hexBinary("{source}") cast as xs:base64Binary')
+      assert(err is ERR_Okay and result is (encoded .. padding), f'Unexpected Base64 result {result}')
+      local err2, decoded = xml.mtEvaluate(f'xs:base64Binary("{result}") cast as xs:hexBinary')
+      assert(err2 is ERR_Okay and decoded is source, f'Unexpected hexBinary result {decoded}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Error coverage for invalid lexical inputs and arity
 
 @Test function ConstructorLexicalFailures()
@@ -125,25 +155,12 @@ end
       'Invalid constructor lexemes should report FORG0001, got: ' .. message)
 end
 
-@Test function ConstructorArityValidation()
-   local xml = obj.new('xml', { statement = '<root/>' })
+@Test function ConstructorSignatures()
+   local xml <close> = obj.new('xml', { statement = '<root/>' })
 
-   local err = xml.mtEvaluate('xs:double()')
-   assert(err != ERR_Okay, 'Constructors invoked with zero arguments should raise XPTY0004')
-
-   local err2 = xml.mtEvaluate('xs:int(1, 2)')
-   assert(err2 != ERR_Okay, 'Constructors invoked with more than one argument should raise XPTY0004')
-
-   local message = string.lower(xml.errorMsg ?? '')
-   assert(message.find('xpty0004', 0, true), 'Constructor arity errors should include XPTY0004, got: ' .. message)
-end
-
-@Test function ConstructorUnsupportedType()
-   local xml = obj.new('xml', { statement = '<root/>' })
-
-   local err = xml.mtEvaluate("xs:notARealType('5')")
-   assert(err != ERR_Okay, 'Constructors targeting unknown schema types should fail at compile time')
-
-   local message = string.lower(xml.errorMsg ?? '')
-   assert(message.find('xpst0051', 0, true), 'Unknown schema constructors should report XPST0051, got: ' .. message)
+   for source in values(array<str> { 'xs:double()', 'xs:int(1, 2)', 'xs:notARealType("5")', 'xs:anyAtomicType(1)' }) do
+      local err = xml.mtEvaluate(source)
+      assert(err != ERR_Okay, f'Expected a missing constructor signature for {source}')
+      assert(xml.errorMsg.find('XPST0017') != nil, f'{source} returned {xml.errorMsg}')
+   end
 end

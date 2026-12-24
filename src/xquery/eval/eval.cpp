@@ -110,6 +110,7 @@ void XPathEvaluator::set_absolute_root_node(XTag *Node)
 void XPathEvaluator::initialise_query_context(const XPathNode *Root)
 {
    query_date_time.reset();
+   eval_depth = 0;
    context.prolog = nullptr;
    context.module_cache = nullptr;
    prolog_variable_cache.clear();
@@ -278,6 +279,45 @@ void XPathEvaluator::record_error(std::string_view Message, const XPathNode *Nod
 }
 
 //********************************************************************************************************************
+// A variable outside lexical scope may still be provided by a host or an imported module. Do not invoke a
+// resolver speculatively, since callbacks are lazy and may have side effects.
+
+static bool check_variable_references(XPathEvaluator &Evaluator)
+{
+   auto compiled = Evaluator.parse_context;
+   auto query = Evaluator.query;
+   if (not compiled or not query or query->ResolveVariable.defined()) return true;
+
+   const auto &context = Evaluator.context;
+   for (const auto &[name, clause] : compiled->free_variables) {
+      // Standalone XML path predicates support optional host parameters. A missing parameter gives no match.
+      if (context.xml and (clause IS XQueryNodeType::PREDICATE) and
+          (Evaluator.query_root->type IS XQueryNodeType::LOCATION_PATH)) continue;
+      if (query->Variables.contains(name)) continue;
+      std::string module;
+      if (name.starts_with("Q{")) {
+         auto end = name.find('}');
+         auto uri = std::string_view(name).substr(2, end - 2);
+         if (context.prolog->find_import_owner(kt::strhash(uri), module)) continue;
+      }
+      else if (auto colon = name.find(':'); colon != std::string::npos) {
+         auto prefix = std::string_view(name).substr(0, colon);
+         auto hash = context.prolog->resolve_prefix(prefix, context.xml);
+         if (context.prolog->find_import_owner(hash, module)) continue;
+         if (not hash and not resolve_namespace_uri(context, prefix)) {
+            Evaluator.record_error(std::format("XPST0081: Unknown namespace prefix '{}' in ${}.", prefix, name), true);
+            return false;
+         }
+      }
+      auto message = std::format("XPST0008: Variable ${} is not in scope.", name);
+      if (clause IS XQueryNodeType::GROUP_KEY) message += " Group key expression could not be evaluated.";
+      Evaluator.record_error(message, true);
+      return false;
+   }
+   return true;
+}
+
+//********************************************************************************************************************
 // Public method for AST Evaluation
 
 ERR XPathEvaluator::find_tag(const XPathNode &XPath, uint32_t CurrentPrefix)
@@ -288,7 +328,7 @@ ERR XPathEvaluator::find_tag(const XPathNode &XPath, uint32_t CurrentPrefix)
 
    initialise_query_context(&XPath);
 
-   if (reject_sandbox_imports()) return ERR::Syntax;
+   if (reject_sandbox_imports() or not check_variable_references(*this)) return ERR::Syntax;
    auto error = evaluate_ast(&XPath, CurrentPrefix);
    if (sandbox_error) {
       parse_context->error_msg = sandbox_error;
@@ -323,7 +363,7 @@ ERR XPathEvaluator::evaluate_xpath_expression(const XPathNode &XPath, XPathVal *
 
    initialise_query_context(&XPath);
 
-   if (reject_sandbox_imports()) return ERR::Syntax;
+   if (reject_sandbox_imports() or not check_variable_references(*this)) return ERR::Syntax;
 
    const XPathNode *node = &XPath;
    if (node->type IS XQueryNodeType::EXPRESSION) {

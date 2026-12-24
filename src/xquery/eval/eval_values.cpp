@@ -166,6 +166,9 @@ struct ConstructorLookupResult
 
    switch (Descriptor->schema_type) {
       case xml::schema::SchemaType::XPathNodeSet:
+      case xml::schema::SchemaType::XSAnySimpleType:
+      case xml::schema::SchemaType::XSAnyAtomicType:
+      case xml::schema::SchemaType::XSUntyped:
       case xml::schema::SchemaType::XSAnyType:
          return false;
       default:
@@ -318,6 +321,17 @@ bool parse_qname_lexical_value(std::string_view Value, std::string &Prefix, std:
    return true;
 }
 
+// Keep the expanded name for namespace-aware operations, exposing only the lexical QName to string consumers.
+
+std::string xpath_lexical_string(const XPathVal &Value)
+{
+   if ((Value.get_schema_type() IS xml::schema::SchemaType::XSQName) and Value.StringValue.starts_with("Q{")) {
+      auto end = Value.StringValue.find('}');
+      if (end != std::string::npos) return Value.StringValue.substr(end + 1);
+   }
+   return Value.to_string();
+}
+
 std::string canonicalise_qname_value(std::string_view NamespaceURI, std::string_view Prefix,
    std::string_view Local)
 {
@@ -411,7 +425,7 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
    }
 
    if (arity_mismatch) {
-      auto message = std::format("Function '{}' does not accept {} {}.",
+      auto message = std::format("XPST0017: Function '{}' does not accept {} {}.",
          canonical_name, Args.size(), Args.size() IS 1 ? "argument" : "arguments");
       record_error(message, FuncNode, true);
       return XPathVal();
@@ -465,7 +479,8 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
    }
 
    if (!module_function) {
-      auto message = std::format("Module function '{}' is not exported by namespace '{}'.", canonical_name, module_uri);
+      auto message = std::format("XPST0017: Module function '{}' is not exported by namespace '{}'.",
+         canonical_name, module_uri);
       record_error(message, FuncNode, true);
       return XPathVal();
    }
@@ -572,17 +587,26 @@ XPathVal XPathEvaluator::evaluate_user_defined_function(const XQueryFunction &Fu
       return XPathVal();
    }
 
-   std::vector<VariableBindingGuard> parameter_guards;
-   parameter_guards.reserve(Function.parameter_names.size());
+   // Named functions see their own parameters and the prolog, independently of the caller's local bindings.
+   decltype(variable_storage) parameters;
+   parameters.reserve(Function.parameter_names.size());
+   auto caller = std::exchange(context.variables, &parameters);
+   auto restore = kt::Defer([&] { context.variables = caller; });
 
    for (size_t index = 0; index < Function.parameter_names.size(); ++index) {
-      parameter_guards.emplace_back(context, Function.parameter_names[index], Args[index]);
+      auto value = Args[index];
+      if ((index < Function.parameter_types.size()) and
+          not convert_function_value(*this, value, Function.parameter_types[index], FuncNode)) return XPathVal();
+      parameters.emplace(Function.parameter_names[index], std::move(value));
    }
 
    auto result = evaluate_expression(Function.body.get(), CurrentPrefix);
    if (expression_unsupported) {
       auto message = std::format("Function '{}' evaluation failed.", Function.qname);
       record_error(message, FuncNode);
+   }
+   else if (Function.return_type and not convert_function_value(*this, result, *Function.return_type, FuncNode)) {
+      return XPathVal();
    }
 
    return result;
@@ -636,6 +660,14 @@ XPathVal XPathEvaluator::evaluate_path_expression_value(const XPathNode *PathNod
       synthetic_steps.push_back(std::move(descendant_step));
    }
 
+   // The document context is represented by the XML declaration when it is the first top-level entry.
+   if (not has_root and (steps.size() > 1) and context.context_node and not context.context_node->Attribs.empty() and
+       (context.context_node->Attribs.front().Name IS "?xml") and (steps.front()->child_count() IS 2) and
+       (steps.front()->get_child(0)->value IS "self") and (steps.front()->get_child(1)->value IS "node")) {
+      has_root = true;
+      steps.erase(steps.begin());
+   }
+
    NODES initial_context;
 
    if (has_root) initial_context.push_back(nullptr);
@@ -644,7 +676,15 @@ XPathVal XPathEvaluator::evaluate_path_expression_value(const XPathNode *PathNod
       else initial_context.push_back(nullptr);
    }
 
-   if (steps.empty()) return XPathVal(initial_context);
+   if (steps.empty()) {
+      if (has_root and context.context_node and not context.context_node->Attribs.empty() and
+          (context.context_node->Attribs[0].Name IS "#document")) return XPathVal(NODES{context.context_node});
+      if (has_root and not context.xml and not context.context_node) {
+         record_error("XPDY0002: Root path requires a context item.", PathNode, true);
+         return XPathVal();
+      }
+      return XPathVal(initial_context);
+   }
 
    const XPathNode *attribute_step = nullptr;
    const XPathNode *attribute_test = nullptr;
@@ -665,6 +705,8 @@ XPathVal XPathEvaluator::evaluate_path_expression_value(const XPathNode *PathNod
       }
 
       AxisType axis = axis_node ? AxisEvaluator::parse_axis_name(axis_node->value) : AxisType::CHILD;
+      if (context.atomic_item and not has_root and (steps.size() IS 1) and (axis IS AxisType::SELF) and
+          node_test and (node_test->value IS "node")) return *context.atomic_item;
       if (axis IS AxisType::ATTRIBUTE) {
          attribute_step = last_step;
          attribute_test = node_test;
@@ -1397,7 +1439,15 @@ bool XPathEvaluator::append_constructor_sequence(XTag &Parent, const XPathVal &V
 
       for (size_t index = 0; index < Value.node_set.size(); ++index) {
          XTag *node = Value.node_set[index];
-         if (not node) continue;
+         if (not node) {
+            if ((index < Value.node_set_composite_values.size()) and Value.node_set_composite_values[index]) {
+               auto item = atomise_sequence_item(Value, index);
+               if (not append_constructor_sequence(Parent, item, CurrentPrefix, Scope, PreserveConstruction)) {
+                  return false;
+               }
+            }
+            continue;
+         }
 
          const XMLAttrib *attribute = nullptr;
          if (index < Value.node_set_attributes.size()) attribute = Value.node_set_attributes[index];
@@ -1572,25 +1622,9 @@ std::optional<std::string> XPathEvaluator::evaluate_constructor_content_string(c
    std::string result;
 
    if (value.Type IS XPVT::NodeSet) {
-      if (value.node_set_string_override.has_value()) result += *value.node_set_string_override;
-      else {
-         for (size_t index = 0; index < value.node_set.size(); ++index) {
-            const XMLAttrib *attribute = nullptr;
-            if (index < value.node_set_attributes.size()) attribute = value.node_set_attributes[index];
-            if (attribute) {
-               result += attribute->Value;
-               continue;
-            }
-
-            if (not value.node_set_string_values.empty() and (index < value.node_set_string_values.size())) {
-               result += value.node_set_string_values[index];
-               continue;
-            }
-
-            XTag *node = value.node_set[index];
-            if (not node) continue;
-            result += XPathVal::node_string_value(node);
-         }
+      for (size_t index = 0; index < for_sequence_length(value); ++index) {
+         if (index) result.push_back(' ');
+         result += xpath_lexical_string(atomise_sequence_item(value, index));
       }
    }
    else result = value.to_string();
@@ -2580,7 +2614,7 @@ XPathVal XPathEvaluator::evaluate_function_call(const XPathNode *FuncNode, uint3
    }
 
    if (constructor_lookup.status IS ConstructorLookupStatus::UnknownType) {
-      auto message = std::format("XPST0051: Constructor type '{}' is not defined in the in-scope schema types.",
+      auto message = std::format("XPST0017: No constructor function is defined for '{}'.",
          constructor_lookup.display_name);
       record_error(message, FuncNode, true);
       return XPathVal();
@@ -2616,9 +2650,11 @@ XPathVal XPathEvaluator::evaluate_function_call(const XPathNode *FuncNode, uint3
          builtin_lookup_name = std::string("array:") + builtin_local;
       }
       else {
-         if (library.has_function(function_name)) builtin_lookup_name = function_name;
-         else if ((not builtin_local.empty()) and library.has_function(builtin_local)) {
-            builtin_lookup_name = builtin_local;
+         // Preserve the existing built-in fallback for a declared default function namespace.
+         for (auto scope = context.prolog.get(); scope; scope = scope->parent_prolog.get()) {
+            if (not scope->default_function_namespace_uri) continue;
+            if (*scope->default_function_namespace_uri IS builtin_namespace) builtin_lookup_name = builtin_local;
+            break;
          }
       }
    }

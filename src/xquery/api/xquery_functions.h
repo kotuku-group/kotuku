@@ -34,9 +34,33 @@ using XPathFunction = std::function<XPathVal(const std::vector<XPathVal> &, cons
 
 class XPathFunctionLibrary {
    private:
-   ankerl::unordered_dense::map<std::string, XPathFunction, TransparentStringHash, TransparentStringEqual> functions;
-   void register_function(std::string_view Name, XPathFunction Func);
-   const XPathFunction * find_function(std::string_view Name) const;
+   struct Arity {
+      size_t minimum;
+      size_t maximum = minimum;
+      bool endpoints_only = false;
+
+      bool accepts(size_t Count) const {
+         if (endpoints_only) return (Count IS minimum) or (Count IS maximum);
+         return (Count >= minimum) and (Count <= maximum);
+      }
+   };
+
+   enum class Parameter {
+      Any, ItemOpt, Atomic, AtomicOpt, String, StringOpt, Number, NumberOpt, Integer, Integers,
+      Node, NodeOpt, Element, QNameOpt
+   };
+
+   struct Signature {
+      XPathFunction invoke;
+      Arity arity;
+      std::vector<Parameter> parameters;
+   };
+
+   ankerl::unordered_dense::map<std::string, Signature, TransparentStringHash, TransparentStringEqual> functions;
+   void register_function(std::string_view Name, XPathFunction Func, Arity Counts,
+      std::vector<Parameter> Parameters = {});
+   static bool accepts_argument(Parameter Expected, XPathVal &Value, std::string &Error);
+   const Signature * find_function(std::string_view Name) const;
 
    // Size estimation helpers for string operations
    static size_t estimate_concat_size(const std::vector<XPathVal> &Args);
@@ -51,7 +75,7 @@ class XPathFunctionLibrary {
    ~XPathFunctionLibrary() = default;
 
    bool has_function(std::string_view Name) const;
-   XPathVal call_function(std::string_view Name, const std::vector<XPathVal> &Args, const XPathContext &Context) const;
+   XPathVal call_function(std::string_view Name, std::vector<XPathVal> &Args, const XPathContext &Context) const;
 
    // Core XPath 1.0 functions
    static XPathVal function_last(const std::vector<XPathVal> &Args, const XPathContext &Context);

@@ -46,6 +46,7 @@ enum class BinaryOperationKind {
 };
 
 enum class UnaryOperationKind {
+   PLUS,
    NEGATE,
    LOGICAL_NOT,
    UNKNOWN
@@ -332,6 +333,7 @@ struct FunctionKeyHash {
 struct XQueryVariable {
    std::string qname;
    std::unique_ptr<XPathNode> initializer;
+   std::optional<std::string> declared_type;
    bool is_external = false;
 };
 
@@ -733,6 +735,7 @@ struct XQueryProlog;
 struct XQueryModuleCache;
 
 struct CompiledXQuery {
+   std::vector<std::pair<std::string, XQueryNodeType>> free_variables;
    std::unique_ptr<XPathNode> expression;
    std::shared_ptr<XQueryProlog> prolog;
    std::weak_ptr<XQueryModuleCache> module_cache;  // weak_ptr to break circular reference with XQueryModuleCache::modules
@@ -748,11 +751,12 @@ struct CompiledXQuery {
 
       clear_xml_cache();
 
-      expression   = std::move(Source.expression);
-      prolog       = std::move(Source.prolog);
-      module_cache = std::move(Source.module_cache);
-      error_msg    = std::move(Source.error_msg);
-      XMLCache     = std::move(Source.XMLCache);
+      free_variables = std::move(Source.free_variables);
+      expression     = std::move(Source.expression);
+      prolog         = std::move(Source.prolog);
+      module_cache   = std::move(Source.module_cache);
+      error_msg      = std::move(Source.error_msg);
+      XMLCache       = std::move(Source.XMLCache);
       Source.XMLCache.clear();
 
       return *this;
@@ -832,6 +836,8 @@ class XPathParser {
    std::unique_ptr<XPathNode> parse_step();
    std::unique_ptr<XPathNode> parse_axis_specifier();
    std::unique_ptr<XPathNode> parse_node_test();
+   [[nodiscard]] bool kind_test_ahead() const;
+   std::optional<std::string> parse_kind_test();
    std::unique_ptr<XPathNode> parse_predicate();
    std::unique_ptr<XPathNode> parse_predicate_value();
    std::unique_ptr<XPathNode> parse_abbreviated_step();
@@ -893,7 +899,10 @@ class XPathParser {
       return consumed;
    }
 
-   std::optional<std::string> collect_sequence_type(bool StopAtReturnKeyword = false);
+   enum class TypeContext { Expression, Declaration, Typeswitch };
+   std::optional<std::string> collect_sequence_type(TypeContext Context = TypeContext::Expression);
+   std::optional<std::string> parse_declared_type();
+   std::optional<std::string> type_namespace_uri(std::string_view Name);
 
    // Utility methods
    [[nodiscard]] inline bool check(XPathTokenType type) const {
@@ -1387,6 +1396,7 @@ class XPathEvaluator;
 struct XPathContext {
    mutable XPathEvaluator *eval = nullptr;
    XTag *context_node = nullptr;
+   const XPathVal *atomic_item = nullptr;
    const XMLAttrib * attribute_node = nullptr;
    size_t position = 1;
    size_t size = 1;
@@ -1648,6 +1658,7 @@ struct SequenceEntry {
    const XMLAttrib * attribute = nullptr;
    std::string string_value;
    std::shared_ptr<XPathValue> composite_value;
+   XPathVal::Descriptor item_type;
 };
 
 struct ForBindingDefinition {
@@ -1684,6 +1695,8 @@ struct SequenceTypeInfo {
       return (occurrence IS SequenceCardinality::OneOrMore) or (occurrence IS SequenceCardinality::ZeroOrMore);
    }
 };
+
+std::optional<SequenceTypeInfo> parse_sequence_type_literal(std::string_view Literal);
 
 //********************************************************************************************************************
 

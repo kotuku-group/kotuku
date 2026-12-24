@@ -158,7 +158,7 @@
       "filter": {
         "exclude": {
           "name": "(audio|http|network_udp_broadcast_multicast)",
-          "label": "^desktop$"
+          "label": "^(desktop|qt3)$"
         }
       }
     },
@@ -202,7 +202,7 @@
       },
       "filter": {
         "exclude": {
-          "label": "^(audio|desktop)"
+          "label": "^(audio|desktop|qt3)"
         }
       }
     },
@@ -271,6 +271,40 @@
       "name": "agents-platform-desktop",
       "inherits": "agents-desktop",
       "configurePreset": "agents-platform"
+    },
+    {
+      "name": "qt3-base",
+      "hidden": true,
+      "description": "Run the generated W3C QT3 XQuery conformance tests excluded from the standard presets.",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "label": "^qt3$"
+        }
+      }
+    },
+    {
+      "name": "agents-qt3",
+      "inherits": "qt3-base",
+      "configurePreset": "agents"
+    },
+    {
+      "name": "agents-platform-qt3",
+      "inherits": "agents-qt3",
+      "configurePreset": "agents-platform"
+    },
+    {
+      "name": "debug-qt3",
+      "inherits": "qt3-base",
+      "configurePreset": "debug"
+    },
+    {
+      "name": "debug-static-qt3",
+      "inherits": "qt3-base",
+      "configurePreset": "debug-static"
     }
   ],
   "packagePresets": [

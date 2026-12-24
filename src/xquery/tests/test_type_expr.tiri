@@ -12,6 +12,103 @@
 -----------------------------------------------------------------------------------------------------------------------
 -- CAST EXPRESSION TESTS
 
+@Test function AtomicCastCompatibility()
+   local xml <close> = obj.new('xml', { statement = '<root/>' })
+   local cases = {
+      ['6789'] = 'xs:hexBinary',
+      ['xs:anyURI("123")'] = 'xs:integer',
+      ['xs:date("2000-01-01")'] = 'xs:time',
+      ['xs:duration("P1Y")'] = 'xs:boolean',
+      ['xs:gYear("2025")'] = 'xs:decimal'
+   }
+
+   for operand, target in pairs(cases) do
+      for source in values(array<str> { f'{operand} cast as {target}', f'{target}({operand})' }) do
+         local err = xml.mtEvaluate(source)
+         assert(err != ERR_Okay, f'Expected a type error for {source}')
+         assert(xml.errorMsg.find('XPTY0004') != nil, f'{source} returned {xml.errorMsg}')
+      end
+
+      local source = f'{operand} castable as {target}'
+      local err, result = xml.mtEvaluate(source)
+      assert(err is ERR_Okay and result is 'false', f'{source} returned {result} with {xml.errorMsg}')
+   end
+end
+
+@Test function FilteredAtomicCasts()
+   local xml <close> = obj.new('xml', { statement = '<root/>' })
+   for source, expected in pairs({
+      ['(12.5, 3)[1] cast as xs:integer'] = '12',
+      ['xs:integer((false(), true())[2])'] = '1',
+      ['(6789, 1)[1] castable as xs:hexBinary'] = 'false',
+      ['(1, xs:anyURI("123"))[2] castable as xs:integer'] = 'false',
+      ['xs:string((xs:QName("xml:space"), 1)[1])'] = 'xml:space'
+   }) do
+      local err, result = xml.mtEvaluate(source)
+      assert(err is ERR_Okay and result is expected, f'{source} returned {result} with {xml.errorMsg}')
+   end
+end
+
+@Test function CastConversionRules()
+   local xml <close> = obj.new('xml', { statement = '<root/>' })
+   local cases = {
+      ['"6789" cast as xs:hexBinary'] = '6789',
+      ['"+-1" castable as xs:integer'] = 'false',
+      ['xs:integer("+1")'] = '1',
+      ['xs:integer("-1")'] = '-1',
+      ['"a b" castable as xs:Name'] = 'false',
+      ['"a b" castable as xs:NMTOKEN'] = 'false',
+      ['"1.a" castable as xs:Name'] = 'false',
+      ['xs:NMTOKEN(" 1.a ")'] = '1.a',
+      ['xs:Name(" ā:名-1 ")'] = 'ā:名-1',
+      ['"" castable as xs:NMTOKEN'] = 'false',
+      ['"12.5" castable as xs:integer'] = 'false',
+      ['12.5 cast as xs:integer'] = '12',
+      ['true() cast as xs:integer'] = '1',
+      ['xs:boolean(2)'] = 'true',
+      ['xs:anyURI("123") cast as xs:string'] = '123',
+      ['"NaN" castable as xs:double'] = 'true',
+      ['"nan" castable as xs:double'] = 'false',
+      ['"en-GB" castable as xs:language'] = 'true',
+      ['"en--GB" castable as xs:language'] = 'false',
+      ['"Ay==" castable as xs:base64Binary'] = 'false',
+      ['xs:hexBinary("00FF") cast as xs:base64Binary'] = 'AP8=',
+      ['xs:base64Binary("AP8=") cast as xs:hexBinary'] = '00FF',
+      ['xs:date("-0012-03-04Z") cast as xs:gMonthDay'] = '--03-04Z',
+      ['xs:date("2004-01-31-03:00") cast as xs:dateTime'] = '2004-01-31T00:00:00-03:00',
+      ['xs:dateTime("2004-01-31T20:05:00Z") cast as xs:gYearMonth'] = '2004-01Z',
+      ['xs:yearMonthDuration("P1Y12M") cast as xs:yearMonthDuration'] = 'P2Y',
+      ['xs:duration("-P1Y3DT2.25S") cast as xs:dayTimeDuration'] = '-P3DT2.25S',
+      ['xs:dayTimeDuration("P3D") cast as xs:yearMonthDuration'] = 'P0M',
+      ['"P1Y3D" castable as xs:dayTimeDuration'] = 'false',
+      ['string("xml:space" cast as xs:QName)'] = 'xml:space',
+      ['namespace-uri-from-QName("xml:space" cast as xs:QName)'] = 'http://www.w3.org/XML/1998/namespace',
+      ['"" castable as xs:integer'] = 'false',
+      ['() castable as xs:integer?'] = 'true',
+      ['(1, 2) castable as xs:integer'] = 'false'
+   }
+
+   for source, expected in pairs(cases) do
+      local err, result = xml.mtEvaluate(source)
+      assert(err is ERR_Okay, f'{source} returned {xml.errorMsg}')
+      assert(result is expected, f'{source} returned {result}, expected {expected}')
+   end
+
+   for source, code in pairs({
+      ['xs:integer("+-1")'] = 'FORG0001',
+      ['xs:Name("a b")'] = 'FORG0001',
+      ['xs:NMTOKEN("a/b")'] = 'FORG0001',
+      ['"12.5" cast as xs:integer'] = 'FORG0001',
+      ['xs:double("INF") cast as xs:decimal'] = 'FOCA0002',
+      ['1 castable as xs:NOTATION'] = 'XPST0080',
+      ['xs:integer("bad") castable as xs:string'] = 'FORG0001'
+   }) do
+      local err = xml.mtEvaluate(source)
+      assert(err != ERR_Okay and xml.errorMsg.find(code) != nil, f'{source} expected {code}, got {xml.errorMsg}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Test basic cast to string
 @Test function CastToString()
    local xml = obj.new("xml", { statement = '<root/>' })
@@ -260,6 +357,44 @@ end
 
    local err, result = xml.mtEvaluate('/root/child treat as element()')
    assert(err is ERR_Okay, "Treat as element should succeed: " .. mSys.GetErrorMsg(err))
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Named kind tests resolve names and schema types even in branches that are never evaluated.
+
+@Test function NamedKindTests()
+   local xml <close> = obj.new('xml', { statement='<root><a n="3"/><b/></root>' })
+   for source, code in pairs({
+      ['schema-element(missing)'] = 'XPST0008',
+      ['document-node(schema-element(missing))'] = 'XPST0008',
+      ['/root/a/attribute(n, xs:missing)'] = 'XPST0008',
+      ['if (false()) then /root/element(*, missing) else 1'] = 'XPST0008',
+      ['/root instance of element(*, xs:missing)'] = 'XPST0008',
+      ['schema-attribute(unbound:n)'] = 'XPST0081',
+      ['/root/element(unbound:a)'] = 'XPST0081',
+      ['schema-element(*)'] = 'XPST0003',
+      ['document-node(attribute(n))'] = 'XPST0003',
+      ['/root/a treat as element(b)'] = 'XPTY0004'
+   }) do
+      local err = xml.mtEvaluate(source)
+      assert(err != ERR_Okay and xml.errorMsg.find(code) != nil, f'{source} expected {code}, got {xml.errorMsg}')
+   end
+   for source, expected in pairs({
+      ['count(/root/element())'] = '2',
+      ['count(/root/element(a, xs:anyType))'] = '1',
+      ['/root/a/attribute(n, xs:untypedAtomic)'] = '3',
+      ['empty(/root/a/attribute(n, xs:integer))'] = 'true',
+      ['/root/a instance of element(a)'] = 'true',
+      ['/root/a instance of element(b)'] = 'false',
+      ['/root/a instance of element(A)'] = 'false',
+      ['declare namespace a = "urn:test"; <a:e/> instance of element(a:e)'] = 'true',
+      ['declare namespace a = "urn:test"; <a:e/> instance of element(e)'] = 'false',
+      ['/root/a/@n instance of attribute(n)'] = 'true',
+      ['document { <e/> } instance of document-node(element(e))'] = 'true'
+   }) do
+      local err, result = xml.mtEvaluate(source)
+      assert(err is ERR_Okay and result is expected, f'{source} expected {expected}, got {result} with {xml.errorMsg}')
+   end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
@@ -716,15 +851,14 @@ end
 -----------------------------------------------------------------------------------------------------------------------
 -- Constructor error tests
 
-@Test function ConstructorUnknownType()
-   local xml = obj.new('xml', { statement = '<root/>' })
+@Test function UnknownCastTarget()
+   local xml <close> = obj.new('xml', { statement = '<root/>' })
 
-   local err = xml.mtEvaluate('xs:notAType("42")')
-   assert(err != ERR_Okay, 'Unknown constructor type should raise XPST0051')
-
-   local message = string.lower(tostring(xml.errorMsg))
-   assert(message.find('xpst0051', 0, true),
-      'Error message should include XPST0051 for unknown constructor types, got ' .. message)
+   for source in values(array<str> { '42 cast as xs:notAType', '42 castable as xs:notAType' }) do
+      local err = xml.mtEvaluate(source)
+      assert(err != ERR_Okay, f'Expected an unknown target type for {source}')
+      assert(xml.errorMsg.find('XPST0051') != nil, f'{source} returned {xml.errorMsg}')
+   end
 end
 
 @Test function ConstructorUnboundPrefix()

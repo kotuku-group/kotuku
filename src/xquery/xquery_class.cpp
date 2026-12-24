@@ -110,6 +110,8 @@ TODO:
 
 *********************************************************************************************************************/
 
+#include "eval/eval_detail.h"
+
 #ifdef ANALYSE_MEMORY_USAGE
 #include <kotuku/memtracker.h>
 #endif
@@ -1101,7 +1103,7 @@ static ERR GET_ResultString(extXQuery *Self, std::string_view &Value)
       return ERR::Okay;
    }
    else {
-      Self->ResultString = Self->Result.to_string();  // Cache the result
+      Self->ResultString = xpath_lexical_string(Self->Result);
       Value = Self->ResultString;
       return ERR::Okay;
    }

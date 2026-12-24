@@ -33,18 +33,15 @@ XPathVal XPathFunctionLibrary::function_error(const std::vector<XPathVal> &Args,
       log.warning("XPath error (%s): %s [%s]", error_code.c_str(), description.c_str(), detail.c_str());
    }
 
-   if (Context.expression_unsupported) {
-      *Context.expression_unsupported = true;
-   }
+   std::string formatted = detail.empty()
+      ? std::format("XPath error {}: {}", error_code, description)
+      : std::format("XPath error {}: {} [{}]", error_code, description, detail);
+
+   record_function_error(Context, formatted);
 
    if (Context.xml) {
       if (not Context.xml->ErrorMsg.empty()) Context.xml->ErrorMsg.append("\n");
-      if (detail.empty()) {
-         Context.xml->ErrorMsg.append(std::format("XPath error {}: {}", error_code, description));
-      }
-      else {
-         Context.xml->ErrorMsg.append(std::format("XPath error {}: {} [{}]", error_code, description, detail));
-      }
+      Context.xml->ErrorMsg.append(formatted);
    }
 
    return XPathVal();

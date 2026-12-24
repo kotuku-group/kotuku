@@ -100,24 +100,6 @@ bool numeric_equal(double Left, double Right)
 }
 
 //********************************************************************************************************************
-// Performs relational comparisons (less than, greater than, etc.) between two numeric values. Returns false
-// if either value is NaN, otherwise applies the specified comparison operator.
-
-bool numeric_compare(double Left, double Right, RelationalOperator Operation)
-{
-   if (std::isnan(Left) or std::isnan(Right)) return false;
-
-   switch (Operation) {
-      case RelationalOperator::LESS: return Left < Right;
-      case RelationalOperator::LESS_OR_EQUAL: return Left <= Right;
-      case RelationalOperator::GREATER: return Left > Right;
-      case RelationalOperator::GREATER_OR_EQUAL: return Left >= Right;
-   }
-
-   return false;
-}
-
-//********************************************************************************************************************
 // Determines if the specified collation URI is supported by the XPath evaluator.
 
 bool xpath_collation_supported(const std::string &Uri)
@@ -161,6 +143,17 @@ static int compare_numeric_values(double Left, double Right)
 }
 
 //********************************************************************************************************************
+// Canonical base64 has zero unused bits, so the first differing six-bit digit determines octet order.
+// Padding sorts before every digit, placing a strict prefix before a longer value even when the next bits are zero.
+
+std::strong_ordering compare_base64_binary(std::string_view Left, std::string_view Right)
+{
+   auto [left, right] = std::mismatch(Left.begin(), Left.end(), Right.begin(), Right.end());
+   if ((left IS Left.end()) or (right IS Right.end())) return Left.size() <=> Right.size();
+   return base64_digit(*left) <=> base64_digit(*right);
+}
+
+//********************************************************************************************************************
 // Compares two atomic XPath values for ordering, using the specified collation URI for string comparisons.
 
 int xpath_compare_order_atomic(const XPathVal &LeftValue, const XPathVal &RightValue,
@@ -179,6 +172,12 @@ int xpath_compare_order_atomic(const XPathVal &LeftValue, const XPathVal &RightV
 
    std::string left_string = LeftValue.to_string();
    std::string right_string = RightValue.to_string();
+
+   if ((LeftValue.get_schema_type() IS xml::schema::SchemaType::XSBase64Binary) and
+       (RightValue.get_schema_type() IS xml::schema::SchemaType::XSBase64Binary)) {
+      auto order = compare_base64_binary(left_string, right_string);
+      return order < 0 ? -1 : (order > 0 ? 1 : 0);
+   }
 
    if ((!CollationUri.empty()) and !(CollationUri IS "http://www.w3.org/2005/xpath-functions/collation/codepoint") and
       !(CollationUri IS "unicode")) {
@@ -208,4 +207,17 @@ int xpath_compare_order_keys(const XPathVal &LeftValue, bool LeftEmpty, const XP
    int comparison = xpath_compare_order_atomic(LeftValue, RightValue, collation);
    if (Options.descending) comparison = -comparison;
    return comparison;
+}
+
+//********************************************************************************************************************
+// Numeric promotion is independent of the schema derivation hierarchy. Integer subtypes add as integers.
+
+xml::schema::SchemaType promoted_numeric_type(xml::schema::SchemaType Left, xml::schema::SchemaType Right)
+{
+   using Type = xml::schema::SchemaType;
+   if ((Left IS Type::XSDouble) or (Right IS Type::XSDouble) or
+       (Left IS Type::XPathNumber) or (Right IS Type::XPathNumber)) return Type::XSDouble;
+   if ((Left IS Type::XSFloat) or (Right IS Type::XSFloat)) return Type::XSFloat;
+   if ((Left IS Type::XSDecimal) or (Right IS Type::XSDecimal)) return Type::XSDecimal;
+   return Type::XSInteger;
 }

@@ -114,7 +114,7 @@ XPathVal XPathFunctionLibrary::function_array_append(const std::vector<XPathVal>
 
    auto storage = clone_array_storage(Args[0]);
    XPathValueSequence member;
-   sequence_from_xpath_value(Args[1], member);
+   store_value_in_sequence(Args[1], member);
    storage->members.push_back(std::move(member));
    return make_array_result(std::move(storage));
 }
@@ -129,7 +129,7 @@ XPathVal XPathFunctionLibrary::function_array_insert_before(const std::vector<XP
    if (insert_index > length) insert_index = length;
 
    XPathValueSequence member;
-   sequence_from_xpath_value(Args[2], member);
+   store_value_in_sequence(Args[2], member);
    storage->members.insert(storage->members.begin() + insert_index, std::move(member));
    return make_array_result(std::move(storage));
 }

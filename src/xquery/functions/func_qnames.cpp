@@ -157,7 +157,7 @@ static std::vector<std::string> collect_in_scope_prefixes(XTag *Node, extXML *Do
          }
          else if (attrib.Name.compare("xmlns") IS 0) {
             default_found = true;
-            if (seen.insert(std::string()).second) prefixes.push_back(std::string());
+            if (seen.insert(std::string()).second and not attrib.Value.empty()) prefixes.emplace_back();
          }
       }
 
@@ -194,17 +194,19 @@ XPathVal XPathFunctionLibrary::function_QName(const std::vector<XPathVal> &Args,
    std::string prefix;
    std::string local;
    if (not parse_lexical_qname(lexical, prefix, local)) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
+      record_function_error(Context, "FOCA0002: Invalid lexical QName.");
       return XPathVal(kt::vector<XTag *>());
    }
 
    if ((not prefix.empty()) and namespace_uri.empty()) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
+      record_function_error(Context, "FOCA0002: QName with prefix requires a non-empty namespace URI.");
       return XPathVal(kt::vector<XTag *>());
    }
 
    std::string encoded = encode_canonical_qname(namespace_uri, prefix, local);
-   return XPathVal(std::move(encoded));
+   XPathVal result(std::move(encoded));
+   result.set_schema_type(xml::schema::registry().find_descriptor(xml::schema::SchemaType::XSQName));
+   return result;
 }
 
 XPathVal XPathFunctionLibrary::function_resolve_QName(const std::vector<XPathVal> &Args, const XPathContext &Context)
@@ -216,7 +218,7 @@ XPathVal XPathFunctionLibrary::function_resolve_QName(const std::vector<XPathVal
    std::string prefix;
    std::string local;
    if (not parse_lexical_qname(lexical, prefix, local)) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
+      record_function_error(Context, "FOCA0002: Invalid lexical QName.");
       return XPathVal(kt::vector<XTag *>());
    }
 
@@ -238,7 +240,9 @@ XPathVal XPathFunctionLibrary::function_resolve_QName(const std::vector<XPathVal
    }
 
    std::string encoded = encode_canonical_qname(namespace_uri, prefix, local);
-   return XPathVal(std::move(encoded));
+   XPathVal result(std::move(encoded));
+   result.set_schema_type(xml::schema::registry().find_descriptor(xml::schema::SchemaType::XSQName));
+   return result;
 }
 
 XPathVal XPathFunctionLibrary::function_prefix_from_QName(const std::vector<XPathVal> &Args, const XPathContext &Context)

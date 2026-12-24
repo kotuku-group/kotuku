@@ -3,6 +3,229 @@
    include 'xml'
 
 -----------------------------------------------------------------------------------------------------------------------
+-- Check fixed, optional, disjoint and variadic built-in signatures through the public evaluator.
+
+@Test function BuiltinFunctionSignatures()
+   local invalid = array<str> {
+      'count()', 'fn:count(1, 2)', 'true(1)', 'substring("abc")', 'concat(1)', 'format-date((), "Y", "en")',
+      'math:pow(2)', 'array:size()', 'map:get(map {})', 'fn:no-such-function(1)',
+      'not()', 'not(1, 2)', 'declare namespace other = "urn:other"; other:count(1)',
+      'declare function local:echo($x) { $x }; local:echo()'
+   }
+   for source in values(invalid) do
+      local query <close> = obj.new('xquery', { statement=source })
+      assert(query.acActivate() != ERR_Okay, f'Expected a missing signature for {source}')
+      assert(query.errorMsg.find('XPST0017') != nil, f'{source} returned {query.errorMsg}')
+   end
+
+   for source, expected in pairs({
+      ['count(())'] = '0',
+      ['substring("abc", 2)'] = 'bc',
+      ['substring("abc", 2, 1)'] = 'b',
+      ['concat("a", "b", "c", "d", "e", "f")'] = 'abcdef',
+      ['declare function local:count() { 7 }; local:count()'] = '7'
+   }) do
+      local query <close> = obj.new('xquery', { statement=source })
+      check query.acActivate()
+      assert(query.resultString is expected, f'{source} expected {expected}, got {query.resultString}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Check type errors through both expression dispatch and the function library.
+
+@Test function OperandTypeErrors()
+   local invalid = array<str> {
+      'true() + 1', '1 + 2 + "3"', '2 * "3" * 4', '-"5"', '(1, 2) div 3', '1 mod false()',
+      'xs:duration("P1D") + xs:date("2020-02-29")', 'xs:time("12:00:00") - xs:yearMonthDuration("P1M")',
+      'xs:yearMonthDuration("P1M") div xs:dayTimeDuration("P1D")',
+      'xs:duration("P1D") lt xs:duration("P2D")', 'xs:date("2024-01-01") = xs:time("01:00:00")',
+      'xs:untypedAtomic("1") eq 1', '3 ne (1, 2)', '(1, 2) lt 4', '1 = "1"',
+      '1e3 to 4', 'matches("a", ())', 'codepoints-to-string((65, "66"))',
+      'abs("1")', 'floor(true())', 'concat("a", "b", ("c", "d"))', 'translate("abc", (), "abc")',
+      'node-name(1)', 'name((<a/>, <b/>))', 'local-name-from-QName("name")', 'in-scope-prefixes(text {"x"})',
+      'declare function local:f($x as xs:unsignedByte) { $x }; local:f(-xs:unsignedByte(1))',
+      'declare function local:f($x as xs:integer) { $x }; local:f("2")',
+      'declare function local:f() as xs:integer { "2" }; local:f()',
+      'declare function local:f($x as item()) { $x }; local:f(())'
+   }
+   for source in values(invalid) do
+      local query <close> = obj.new('xquery', { statement=source })
+      assert(query.acActivate() != ERR_Okay, f'Expected a type error for {source}')
+      assert(query.errorMsg.find('XPTY0004') != nil, f'{source} returned {query.errorMsg}')
+   end
+end
+
+@Test function TemporalArithmeticGrouping()
+   local month = 'xs:yearMonthDuration("P1M")'
+   local date = 'xs:date("2024-01-31")'
+   for source, expected in pairs({
+      [f'({date} + {month}) instance of xs:date'] = 'true',
+      [f'({date} + {month}) instance of xs:dateTime'] = 'false',
+      [f'({date} + {month}, {date}) instance of xs:date+'] = 'true',
+      ['(xs:time("00:30:00") - xs:dayTimeDuration("PT1H")) instance of xs:time'] = 'true',
+      ['(xs:time("00:30:00") - xs:dayTimeDuration("PT1H"), 0)[1] instance of xs:time'] = 'true',
+      [f'{date} + ({month} + {month})'] = '2024-03-31',
+      [f'{date} + {month} + {month}'] = '2024-03-29',
+      [f'{month} * (0.5 * 2)'] = 'P1M',
+      [f'{month} * 0.5 * 2'] = 'P2M'
+   }) do
+      local query <close> = obj.new('xquery', { statement=source })
+      assert(query.acActivate() is ERR_Okay, f'{source} failed with {query.errorMsg}')
+      assert(query.resultString is expected, f'{source} expected {expected}, got {query.resultString}')
+   end
+end
+
+@Test function BinaryOrdering()
+   local low = 'xs:base64Binary("AA==")'
+   local high = 'xs:base64Binary("/w==")'
+   for source, expected in pairs({
+      [f'{low} lt {high}'] = 'true',
+      [f'{low} lt xs:base64Binary("AAA=")'] = 'true',
+      [f'min(({high}, {low}))'] = 'AA==',
+      [f'max(({low}, {high}))'] = '/w==',
+      [f'string-join(for $x in ({high}, {low}) order by $x return $x, ",")'] = 'AA==,/w==',
+      ['xs:hexBinary("00") lt xs:hexBinary("ff")'] = 'true'
+   }) do
+      local query <close> = obj.new('xquery', { statement=source })
+      assert(query.acActivate() is ERR_Okay, f'{source} failed with {query.errorMsg}')
+      assert(query.resultString is expected, f'{source} expected {expected}, got {query.resultString}')
+   end
+end
+
+@Test function OperandConversions()
+   for source, expected in pairs({
+      ['(-xs:unsignedByte(1)) instance of xs:unsignedByte'] = 'false',
+      ['(-xs:unsignedByte(1), 0)[1] instance of xs:unsignedByte'] = 'false',
+      ['(-xs:unsignedByte(1)) instance of xs:integer'] = 'true',
+      ['(+xs:short(2)) instance of xs:short'] = 'false',
+      ['(-xs:float(1)) instance of xs:float'] = 'true',
+      ['(-xs:double(1)) instance of xs:double'] = 'true',
+      ['(-xs:decimal(1.5)) instance of xs:decimal'] = 'true',
+      ['empty(() eq 1)'] = 'true',
+      ['() != 1'] = 'false',
+      ['(1, 2) != 1'] = 'true',
+      ['(1, 2) = (3, 2)'] = 'true',
+      ['(1, 2, 3)[. eq 2]'] = '2',
+      ['xs:untypedAtomic("2") = 2'] = 'true',
+      ['xs:anyURI("abc") eq "abc"'] = 'true',
+      ['1 + xs:untypedAtomic("2") + 3'] = '6',
+      ['abs(<n>-2</n>)'] = '2',
+      ['empty(abs(()))'] = 'true',
+      ['empty(ceiling(()))'] = 'true',
+      ['(xs:untypedAtomic("2"), "a")[1] = 2'] = 'true',
+      ['local-name-from-QName((xs:QName("a"), xs:QName("b"))[2])'] = 'b',
+      ['declare function local:f($x as xs:integer*) { max($x) }; local:f((<n>2</n>, <n>12</n>, <n>3</n>))'] = '12',
+      ['string-to-codepoints("A") eq 65'] = 'true',
+      ['local-name-from-QName(node-name(<example/>))'] = 'example',
+      ['xs:dayTimeDuration("P1D") eq xs:duration("PT24H")'] = 'true',
+      ['xs:dayTimeDuration("PT2H") * 2 div xs:dayTimeDuration("PT30M")'] = '8',
+      ['xs:date("2024-01-31Z") + xs:yearMonthDuration("P1M")'] = '2024-02-29Z',
+      ['xs:time("23:30:00Z") + xs:dayTimeDuration("PT45M")'] = '00:15:00Z',
+      ['xs:date("2024-03-01Z") - xs:date("2024-02-28Z")'] = 'P2D',
+      ['declare function local:f($x as xs:integer) { $x + 1 }; local:f(<n>2</n>)'] = '3'
+   }) do
+      local query <close> = obj.new('xquery', { statement=source })
+      assert(query.acActivate() is ERR_Okay, f'{source} failed with {query.errorMsg}')
+      assert(query.resultString is expected, f'{source} expected {expected}, got {query.resultString}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Aggregate functions and boolean contexts must distinguish nodes from typed sequence members.
+
+@Test function InvalidAggregateAndBooleanArguments()
+   for source in values(array<str> {
+      'avg("2")', 'sum(true())', 'sum([1, "2"])', 'avg((xs:yearMonthDuration("P1Y"), 3))',
+      'sum((xs:dayTimeDuration("P1D"), xs:yearMonthDuration("P1M")))',
+      'max((xs:double("NaN"), 1, "2"))', 'min(xs:QName("name"))', 'max(xs:duration("P1D"))',
+      'boolean((1, <n/>))', 'not((true(), false()))', 'fn:not(xs:time("12:00:00"))',
+      'boolean(map {})', 'boolean([])', 'if (xs:date("2000-01-01")) then 1 else 0',
+      'false() or (1, 2)', 'xs:hexBinary("FF") and true()', '(1, 2)[1, 2]',
+      'every $x in (true(), xs:QName("name")) satisfies $x',
+      'for $x in 1 where (1, 2) return $x', 'boolean(tokenize("a,b", ","))'
+   }) do
+      local query <close> = obj.new('xquery', { statement=source })
+      assert(query.acActivate() != ERR_Okay, f'Expected an argument error for {source}')
+      assert(query.errorMsg.find('FORG0006') != nil, f'{source} returned {query.errorMsg}')
+   end
+
+   for source, code in pairs({
+      ['sum(<n>invalid</n>)'] = 'FORG0001',
+      ['max(xs:untypedAtomic("x"))'] = 'FORG0001',
+      ['sum((1, 2), (3, 4))'] = 'XPTY0004',
+      ['min(("a", "b"), "urn:unknown")'] = 'FOCH0002',
+      ['avg(map {})'] = 'FOTY0013'
+   }) do
+      local query <close> = obj.new('xquery', { statement=source })
+      assert(query.acActivate() != ERR_Okay, f'Expected an error for {source}')
+      assert(query.errorMsg.find(code) != nil, f'{source} returned {query.errorMsg}')
+   end
+end
+
+@Test function AggregateAndBooleanValues()
+   for source, expected in pairs({
+      ['sum(7)'] = '7',
+      ['sum(xs:unsignedShort(1)) instance of xs:unsignedShort'] = 'true',
+      ['(days-from-duration(xs:dayTimeDuration("P2D")) + 1) instance of xs:integer'] = 'true',
+      ['(xs:dayTimeDuration("PT1H") div xs:dayTimeDuration("PT2H")) instance of xs:decimal'] = 'true',
+      ['(3 treat as xs:decimal) instance of xs:integer'] = 'true',
+      ['sum(1 to 3) instance of xs:integer'] = 'true',
+      ['avg((1, 3)) instance of xs:integer'] = 'false',
+      ['max((3, xs:float(2))) instance of xs:float'] = 'true',
+      ['min((xs:double(4), xs:float(2))) instance of xs:float'] = 'false',
+      ['max((count(()), string-length("a"))) instance of xs:integer'] = 'true',
+      ['string-join(tokenize(",a,,b", ","), "|")'] = '|a||b',
+      ['sum(())'] = '0',
+      ['sum((), "none")'] = 'none',
+      ['empty(sum((), ()))'] = 'true',
+      ['sum((2, 5), "unused")'] = '7',
+      ['sum([1, 2]) instance of xs:integer'] = 'true',
+      ['sum([xs:dayTimeDuration("P1D"), xs:dayTimeDuration("P2D")])'] = 'P3D',
+      ['sum(array:join(([xs:dayTimeDuration("P1D")], [xs:dayTimeDuration("P2D")])))'] = 'P3D',
+      ['sum([(1, xs:untypedAtomic("2")), [3]])'] = '6',
+      ['sum(array:append([1], xs:untypedAtomic("2")))'] = '3',
+      ['sum([map:put(map { "n": "old" }, "n", xs:untypedAtomic("2"))?n, 1])'] = '3',
+      ['sum([1, [2, 3]])'] = '6',
+      ['avg((<n>2</n>, xs:untypedAtomic("4")))'] = '3',
+      ['avg((xs:yearMonthDuration("P1Y"), xs:yearMonthDuration("P1M")))'] = 'P7M',
+      ['sum((xs:dayTimeDuration("P1D"), xs:dayTimeDuration("-PT1H")))'] = 'PT23H',
+      ['empty(avg(())) and empty(min(())) and empty(max(()))'] = 'true',
+      ['max(("2", "10"))'] = '2',
+      ['min((xs:anyURI("b"), "a"))'] = 'a',
+      ['max((false(), true()))'] = 'true',
+      ['min((xs:date("2024-02-01"), xs:date("2024-01-31")))'] = '2024-01-31',
+      ['string(max((1, xs:float("NaN"), 2)))'] = 'NaN',
+      ['boolean((<n/>, 0))'] = 'true',
+      ['boolean((0, 1)[1])'] = 'false',
+      ['boolean(("", "a")[1])'] = 'false',
+      ['boolean(xs:double("NaN"))'] = 'false',
+      ['true() or (1, 2)'] = 'true',
+      ['false() and (1, 2)'] = 'false',
+      ['(10, 20)[(1, 2)[2]]'] = '20'
+   }) do
+      local query <close> = obj.new('xquery', { statement=source })
+      assert(query.acActivate() is ERR_Okay, f'{source} failed with {query.errorMsg}')
+      assert(query.resultString is expected, f'{source} expected {expected}, got {query.resultString}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Host text variables keep their numeric behaviour alongside explicitly typed XQuery arguments.
+
+@Test function ExternalNumericOperands()
+   for source in values(array<str> {
+      'declare variable $n external; let $x := $n return $x eq 12',
+      'declare variable $n as xs:integer external; $n + 1 eq 13'
+   }) do
+      local query <close> = obj.new('xquery', { statement=source })
+      check query.acSetKey('n', '12')
+      check query.acActivate()
+      assert(query.resultString is 'true', f'{source} returned {query.resultString}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Verify string casing helpers
 
 @Test function StringCaseFunctions()

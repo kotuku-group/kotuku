@@ -486,6 +486,7 @@ class objXML : public Object {
 
 };
 
+struct XPathSequenceTypes;
 struct XPathValueSequence;
 struct XPathMapEntry;
 struct XPathMapStorage;
@@ -522,8 +523,9 @@ typedef struct XPathValue {
 struct XPathValueSequence
 {
    std::vector<XPathValue> items;
+   std::shared_ptr<const XPathSequenceTypes> types; // Schema annotations for an evaluator-stored value
 
-   inline void reset() { items.clear(); }
+   inline void reset() { items.clear(); types.reset(); }
    inline bool empty() const noexcept { return items.empty(); }
    inline size_t size() const noexcept { return items.size(); }
 };
