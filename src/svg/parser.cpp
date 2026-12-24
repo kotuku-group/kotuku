@@ -1757,16 +1757,20 @@ static void append_href_choices(extSVG *Self, const XTag &Tag, std::set<std::str
    }
 }
 
-static void collect_href_choices(extSVG *Self, XTag &Parent)
+static void collect_external_animations(extSVG *Self, XTag &Parent)
 {
    for (auto &tag : Parent.Children) {
       if (not tag.isTag()) continue;
-      if (is_href_animation(tag)) {
+      const auto kind = svg_tag_hash(tag);
+      if (is_value_animation(kind) or (kind IS SVF_animateTransform) or (kind IS SVF_animateMotion)) {
          if (auto ref = animation_href(tag)) {
-            if (auto target = find_href_tag(Self, *ref)) append_href_choices(Self, tag, Self->HrefChoices[target->ID]);
+            if (auto target = find_href_tag(Self, *ref)) {
+               if (svg_tag_is(*target, SVF_use)) Self->AnimatedUses.insert(target->ID);
+               if (is_href_animation(tag)) append_href_choices(Self, tag, Self->HrefChoices[target->ID]);
+            }
          }
       }
-      collect_href_choices(Self, tag);
+      collect_external_animations(Self, tag);
    }
 }
 
@@ -2164,6 +2168,31 @@ void svgState::proc_animated_use(XTag &Tag, OBJECTPTR Parent, objVector * &Vecto
 
 //********************************************************************************************************************
 
+// Keep simple instance placement on the cloned geometry.  A separate group translation loses percentage units
+// and changes the bounds seen by enclosing clips.  Curve tessellation also depends on the shape's own matrix.
+// Retain group composition for styled instances and targets with their own transforms or children.
+
+static bool place_on_clone(const svgState &State, const XTag &Use, const XTag &Shape)
+{
+   if (not svg_instance_shape(Shape) or Shape.attrib("transform")) return false;
+   if (Use.attrib("x") or Use.attrib("y")) {
+      if ((Shape.Attribs[0].Name != "rect") or Shape.attrib("x") or Shape.attrib("y")) return false;
+
+      // Inherited user-space paints need the instance translation as much as explicit ones do.
+      auto inherits_paint = [&](std::string_view Name, std::string_view Paint) {
+         const auto value = Shape.attrib(Name);
+         return (not value or (*value IS "inherit")) and (Paint.find("url(") != Paint.npos);
+      };
+      if (inherits_paint("fill", State.m_fill) or inherits_paint("stroke", State.m_stroke)) return false;
+   }
+   for (size_t i=1; i < Use.Attribs.size(); i++) {
+      const auto &field = Use.Attribs[i].Name;
+      if ((field != "href") and (field != "xlink:href") and not svg_instance_attribute(field)) return false;
+   }
+   return true;
+}
+
+//********************************************************************************************************************
 // Duplicates a referenced area of the SVG definition.
 //
 // "The effect of a 'use' element is as if the contents of the referenced element were deeply cloned into a separate
@@ -2388,6 +2417,12 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
       TagInstance instance(Self, Tag, m_processing_definition or Self->HasXvgConditions or
          (not Self->ConditionParamNames.empty()));
       auto &expanded = *instance.tag;
+
+      // Keep the instance's matrix on the animation target so a replacement animation can override it.
+      const bool direct = not has_content and not has_scope and not Self->TrackStyles and
+         not Self->AnimatedUses.contains(Tag.ID) and place_on_clone(*this, expanded, *tagref);
+      const bool wrapper = not m_processing_definition and (direct or svg_tag_is(*tagref, SVF_g));
+
       auto use_attribs = expanded.Attribs;
       expanded.Attribs[0].Name = "g";
       expanded.Attribs.resize(1);
@@ -2409,6 +2444,10 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
       for (int t=1; t < std::ssize(use_attribs); t++) {
          auto &attrib = use_attribs[t];
          if (is_conditional_attrib(attrib.Name)) continue;
+         if (direct and (attrib.Name != "id") and svg_instance_attribute(attrib.Name)) {
+            group->Children[0].Attribs.push_back(attrib);
+            continue;
+         }
 
          switch (strhash(attrib.Name)) {
             case SVF_x: tx = SVGUnit(attrib.Value); break;
@@ -2434,6 +2473,7 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
       objVector *new_group = nullptr;
       proc_group(expanded, Parent, new_group);
       if (new_group) {
+         if (wrapper) new_group->CreatorMeta = &glUseGroupMarker;
          if (&expanded != &Tag) set_vector_id(Tag, new_group->UID);
          if (not m_processing_definition) track_svg_input(Self, Tag, new_group, Self->Cloning > 1);
          if (Self->Cloning IS 1) {

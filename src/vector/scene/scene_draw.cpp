@@ -491,7 +491,7 @@ public:
 //
 // WrapClip: When supplied, wrap filter samples to the opposite edge and limit painting to this bitmap-space clip.
 
-template <bool LimitRGBToAlpha = true, class T>
+template <class T>
 void drawBitmap(T &Scanline, VSM SampleMethod, agg::renderer_base<agg::pixfmt_psl> &RenderBase,
    agg::rasterizer_scanline_aa<> &Raster, objBitmap *SrcBitmap, VSPREAD SpreadMethod, double Opacity,
    agg::trans_affine *Transform = nullptr, double XOffset = 0, double YOffset = 0,
@@ -522,8 +522,10 @@ void drawBitmap(T &Scanline, VSM SampleMethod, agg::renderer_base<agg::pixfmt_ps
          }
          else {
             auto filter = (const agg::image_filter_lut *)vec::GetFilter(SampleMethod, Transform->sx, Transform->sy, 0);
+            // Only premultiplied channels are bounded by alpha.  Straight colours are blended after sampling.
+            const bool premultiplied = (SrcBitmap->Flags & BMF::PREMUL) != BMF::NIL;
             agg::span_image_filter_rgba<source_t, agg::span_interpolator_linear<>> spangen(source, interpolator,
-               *filter, LimitRGBToAlpha);
+               *filter, premultiplied);
             render_spans(spangen);
          }
       };

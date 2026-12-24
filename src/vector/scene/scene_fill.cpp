@@ -2883,19 +2883,15 @@ static void fill_pattern(VectorState &State, const TClipRectangle<double> &Bound
       SampleMethod = VSM::BILINEAR;
    }
 
-   // Tiles store straight colour.  Clamping RGB to alpha during interpolation would apply feedback decay
-   // twice when a later consumer scales the tile and the compositor blends it.
-
-   constexpr bool limit_rgb_to_alpha = false;
    if ((Render) and (!Render->clip_stack_empty())) {
       auto alpha_mask = Render->clip_stack_top().mask();
       agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
-      drawBitmap<limit_rgb_to_alpha>(masked_scanline, SampleMethod, RenderBase, Raster, Pattern.Bitmap,
+      drawBitmap(masked_scanline, SampleMethod, RenderBase, Raster, Pattern.Bitmap,
          Pattern.SpreadMethod, Pattern.Opacity * Alpha, &transform);
    }
    else {
       agg::scanline_u8 scanline;
-      drawBitmap<limit_rgb_to_alpha>(scanline, SampleMethod, RenderBase, Raster, Pattern.Bitmap,
+      drawBitmap(scanline, SampleMethod, RenderBase, Raster, Pattern.Bitmap,
          Pattern.SpreadMethod, Pattern.Opacity * Alpha, &transform);
    }
 }

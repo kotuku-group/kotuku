@@ -93,7 +93,7 @@ svgState::svgState(extSVG *SVG) :
 static void notify_free_scene(OBJECTPTR, ACTIONID, ERR, APTR);
 static void notify_free_target(OBJECTPTR, ACTIONID, ERR, APTR);
 static ERR  animation_timer(extSVG *, int64_t, int64_t);
-static void collect_href_choices(extSVG *, XTag &);
+static void collect_external_animations(extSVG *, XTag &);
 static std::optional<std::set<std::string>> href_choices(extSVG *, const XTag &);
 static bool is_value_animation(uint32_t);
 static void prepare_value_animations(extSVG *);

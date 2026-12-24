@@ -279,6 +279,7 @@ class extSVG : public svg_render_source {
    int AccessKeyHandle = 0;
    bool InFrameCallback = false;
    std::map<int, std::set<std::string>> HrefChoices; // Source tag ID to externally declared animation endpoints
+   std::set<int> AnimatedUses; // Instance groups targeted by animations outside the <use> element
    std::map<OBJECTID, svgHref> LiveHrefs;
    std::vector<svgInherit> Inherit;
    std::vector<OBJECTID> Resources; // Resources to terminate if ENFORCE_TRACKING was enabled.
