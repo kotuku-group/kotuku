@@ -2,17 +2,15 @@
 // XPath Node Set Functions
 
 XPathVal XPathFunctionLibrary::function_last(const std::vector<XPathVal> &Args, const XPathContext &Context) {
-   return XPathVal((double)Context.size);
+   return integer_result(double(Context.size));
 }
 
 XPathVal XPathFunctionLibrary::function_position(const std::vector<XPathVal> &Args, const XPathContext &Context) {
-   return XPathVal((double)Context.position);
+   return integer_result(double(Context.position));
 }
 
 XPathVal XPathFunctionLibrary::function_count(const std::vector<XPathVal> &Args, const XPathContext &Context) {
-   if (Args.size() != 1) return XPathVal(0.0);
-   if (Args[0].Type != XPVT::NodeSet) return XPathVal(0.0);
-   return XPathVal((double)Args[0].node_set.size());
+   return integer_result(Args.empty() ? 0 : double(for_sequence_length(Args[0])));
 }
 
 XPathVal XPathFunctionLibrary::function_id(const std::vector<XPathVal> &Args, const XPathContext &Context) {

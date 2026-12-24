@@ -149,7 +149,8 @@ end
    err = xq.acActivate()
    message = tostring(xq.errorMsg)
    assert(err != ERR_Okay, 'External variable declaration should fail during activation')
-   assert(message is "External variable 'local:missing' is not supported.", 'External variable access should report a descriptive error, got ' .. message)
+   assert(message is 'XPDY0002: No value was supplied for external variable $local:missing.',
+      f'Expected a missing external value diagnostic, got {message}')
 end
 
 -----------------------------------------------------------------------------------------------------------------------
@@ -786,12 +787,103 @@ end
 -- Accessing undeclared variable should report an error
 
 @Test function UndeclaredVariableAccess()
-   try -- Compilation failure expected
-      xq = obj.new('xquery', { statement = '$undeclared' })
-      xq.acActivate()
-   except e
-      assert(e.code is ERR_Syntax, 'Accessing undeclared variable should report a static error')
+   for source in values(array<str> {
+      '$missing', '$xs:missing', 'let $v := $v return $v', 'for $x in () return $missing',
+      'for $x at $p in 1 return $x, $p', 'some $x in 1, $y in $y satisfies true()',
+      'for $x in 1 where $missing return $x', 'if (true()) then 1 else $missing',
+      'typeswitch (1) case $x as xs:string return $x default return $x',
+      'typeswitch (1) case xs:string return $x default $x return $x',
+      'declare function local:f($x) { $x }; declare function local:g() { $x }; 1',
+      'declare function local:f() { $x }; let $x := 1 return local:f()',
+      'declare variable $x := $x; 1', 'declare variable $x external := $missing; 1',
+      'if (true()) then 1 else <a attr="{$missing}"/>',
+      'if (false()) then map {"k": [$missing]} else 1'
+   }) do
+      local query <close> = obj.new('xquery', { statement=source })
+      assert(query.acActivate() is ERR_Syntax, f'Expected an out-of-scope variable in {source}')
+      assert(query.errorMsg.find('XPST0008') != nil, f'{source} returned {query.errorMsg}')
    end
+end
+
+@Test function LexicalVariableScopes()
+   for source, expected in pairs({
+      ['declare variable $v := 1; declare function local:f() { $v }; let $v := 2 return local:f()'] = '1',
+      ['declare variable $a := $b; declare variable $b := 3; let $b := 4 return $a'] = '3',
+      ['declare variable $v := let $v := 3 return $v; $v'] = '3',
+      ['declare variable $a := 5; declare variable $b external := $a + 2; $b'] = '7',
+      ['declare function local:f($x) { $x }; let $x := 3 return string-join((local:f(1), $x), " ")'] = '1 3',
+      ['let $x := 1 return string-join((let $x := $x + 1 return $x, $x), " ")'] = '2 1',
+      ['let $x := 1 return string-join((let $x := 2, $x := 3 return $x, $x), " ")'] = '3 1',
+      ['string-join((for $x at $pos in (3,4), $y in $x return $y + $pos), " ")'] = '4 6',
+      ['every $x in (1,2), $y in $x satisfies $x eq $y'] = 'true',
+      ['typeswitch (3) case $v as xs:integer return $v default $v return $v'] = '3'
+   }) do
+      local query <close> = obj.new('xquery', { statement=source })
+      assert(query.acActivate() is ERR_Okay, f'{source} failed with {query.errorMsg}')
+      assert(query.resultString is expected, f'{source} expected {expected}, got {query.resultString}')
+   end
+end
+
+@Test function VariableNamespaceAliases()
+   local namespaces = 'declare namespace a = "urn:test"; declare namespace b = "urn:test"; '
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   for source, code in pairs({
+      ['declare variable $a:x := 1; declare variable $b:x := 2; $a:x'] = 'XQST0049',
+      ['declare function local:f($a:x, $b:x) { $a:x }; 1'] = 'XQST0039',
+      ['for $a:x at $b:x in 1 return $a:x'] = 'XQST0089'
+   }) do
+      local err = xml.mtEvaluate(namespaces .. source)
+      assert(err != ERR_Okay and xml.errorMsg.find(code) != nil, f'{source} expected {code}, got {xml.errorMsg}')
+   end
+
+   for source, expected in pairs({
+      ['declare variable $a:n := 5; $b:n'] = '5',
+      ['let $a:n := 2 return $b:n'] = '2',
+      ['let $a:n := 2 return (let $b:n := 3 return $a:n)'] = '3',
+      ['declare function local:f($a:n) { $b:n }; local:f(4)'] = '4'
+   }) do
+      local query <close> = obj.new('xquery', { statement=namespaces .. source })
+      assert(query.acActivate() is ERR_Okay, f'{source} failed with {query.errorMsg}')
+      assert(query.resultString is expected, f'{source} expected {expected}, got {query.resultString}')
+   end
+end
+
+@Test function DeclaredTypeNamespaces()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   local prefix = 'declare namespace s = "http://www.w3.org/2001/XMLSchema"; '
+   for source, code in pairs({
+      ['declare function local:f($x as s:integer) { $x }; local:f("2")'] = 'XPTY0004',
+      ['declare function local:f() as s:integer { "2" }; local:f()'] = 'XPTY0004',
+      ['declare variable $x as s:integer := "2"; $x'] = 'XPTY0004',
+      ['declare variable $x as s:missing? := (); 1'] = 'XPST0051',
+      ['declare function local:f($x as missing:integer) { $x }; 1'] = 'XPST0081',
+      ['declare function local:f() as xs:missing { 1 }; 1'] = 'XPST0051',
+      ['declare variable $x as array(s:missing) := []; 1'] = 'XPST0051',
+      ['declare variable $x as map(xs:string) := map {}; 1'] = 'XPST0003'
+   }) do
+      local err = xml.mtEvaluate(prefix .. source)
+      assert(err != ERR_Okay and xml.errorMsg.find(code) != nil, f'{source} expected {code}, got {xml.errorMsg}')
+   end
+
+   local source = 'declare function local:f($x as s:integer+) as s:integer { sum($x) }; local:f((<n>2</n>, 3))'
+   local err, result = xml.mtEvaluate(prefix .. source)
+   assert(err is ERR_Okay and result is '5', f'{source} returned {result} with {xml.errorMsg}')
+end
+
+@Test function LateVariableBindings()
+   local query <close> = obj.new('xquery', { statement='$value' })
+   assert(query.acActivate() is ERR_Syntax, 'Expected an unresolved variable before SetKey')
+   assert(query.errorMsg.find('XPST0008') != nil, query.errorMsg)
+   check query.acSetKey('value', 'supplied')
+   check query.acActivate()
+   assert(query.resultString is 'supplied', 'SetKey should bind a previously unresolved variable')
+
+   local fallback <close> = obj.new('xquery', { statement='declare variable $n as xs:integer external := 3; $n' })
+   check fallback.acActivate()
+   assert(fallback.resultString is '3', 'Expected the declared default')
+   check fallback.acSetKey('n', '7')
+   check fallback.acActivate()
+   assert(fallback.resultString is '7', 'A supplied value should override the declared default')
 end
 
 -----------------------------------------------------------------------------------------------------------------------

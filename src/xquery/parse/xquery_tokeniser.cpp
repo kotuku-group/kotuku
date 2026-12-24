@@ -692,6 +692,16 @@ XPathToken XPathTokeniser::scan_number()
       break;
    }
 
+   // Consume optional scientific-notation exponent: [eE][+-]?[0-9]+
+   if ((position < length) and ((input[position] IS 'e') or (input[position] IS 'E'))) {
+      size_t exp_pos = position + 1;
+      if ((exp_pos < length) and ((input[exp_pos] IS '+') or (input[exp_pos] IS '-'))) exp_pos++;
+      if ((exp_pos < length) and is_digit(input[exp_pos])) {
+         position = exp_pos;
+         while ((position < length) and is_digit(input[position])) position++;
+      }
+   }
+
    auto number_view = input.substr(start, position - start);
    return XPathToken(XPathTokenType::NUMBER, number_view, start, position - start);
 }

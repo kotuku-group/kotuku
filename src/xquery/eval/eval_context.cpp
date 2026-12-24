@@ -161,6 +161,7 @@ void XPathEvaluator::push_context(XTag *Node, size_t Position, size_t Size, cons
    context_stack.push_back(context); // Save frame
    // Set new frame details
    context.context_node = Node;
+   context.atomic_item = nullptr;
    context.attribute_node = Attribute;
    context.position = Position;
    context.size = Size;
@@ -826,18 +827,11 @@ XPathEvaluator::PredicateResult XPathEvaluator::evaluate_predicate(const XPathNo
           (for_sequence_length(result_value) IS 1)) {
          return match_position(items.front()->NumberValue);
       }
-      return result_value.node_set.empty() ? PredicateResult::NO_MATCH : PredicateResult::MATCH;
    }
 
-   if (result_value.Type IS XPVT::Boolean) {
-      return result_value.to_boolean() ? PredicateResult::MATCH : PredicateResult::NO_MATCH;
-   }
-
-   if (result_value.Type IS XPVT::String) {
-      return result_value.to_string().empty() ? PredicateResult::NO_MATCH : PredicateResult::MATCH;
-   }
-
-   return PredicateResult::UNSUPPORTED;
+   bool matches = effective_boolean_value(result_value, context);
+   if (expression_unsupported) return PredicateResult::UNSUPPORTED;
+   return matches ? PredicateResult::MATCH : PredicateResult::NO_MATCH;
 }
 
 //********************************************************************************************************************

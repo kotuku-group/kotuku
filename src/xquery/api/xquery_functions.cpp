@@ -19,6 +19,7 @@
 #include "../../xml/schema/type_checker.h"
 #include "../../xml/uri_utils.h"
 #include "../eval/date_time_utils.h"
+#include "../eval/eval_detail.h"
 
 #include <chrono>
 #include <ctime>
@@ -412,24 +413,39 @@ static bool parse_time_value(std::string_view Text, DateTimeComponents &Componen
 static bool parse_date_value(std::string_view Text, DateTimeComponents &Components)
 {
    if (Text.length() < 10u) return false;
-   if ((Text[4] != '-') or (Text[7] != '-')) return false;
+
+   size_t pos = 0u;
+   bool negative_year = false;
+   if (Text[pos] IS '-') {
+      negative_year = true;
+      pos++;
+   }
+
+   size_t year_start = pos;
+   while ((pos < Text.length()) and (Text[pos] >= '0') and (Text[pos] <= '9')) pos++;
+   size_t year_digits = pos - year_start;
+   if (year_digits < 4u) return false;
+   if ((year_digits > 4u) and (Text[year_start] IS '0')) return false;
+   if ((pos + 6u) > Text.length()) return false;
+   if ((Text[pos] != '-') or (Text[pos + 3u] != '-')) return false;
 
    int year = 0;
    int month = 0;
    int day = 0;
 
-   if (not parse_fixed_number(Text.substr(0u, 4u), year)) return false;
-   if (not parse_fixed_number(Text.substr(5u, 2u), month)) return false;
-   if (not parse_fixed_number(Text.substr(8u, 2u), day)) return false;
+   if (not parse_fixed_number(Text.substr(year_start, year_digits), year)) return false;
+   if (not parse_fixed_number(Text.substr(pos + 1u, 2u), month)) return false;
+   if (not parse_fixed_number(Text.substr(pos + 4u, 2u), day)) return false;
 
-   Components.year = year;
+   Components.year = negative_year ? -year : year;
    Components.month = month;
    Components.day = day;
    Components.has_date = true;
 
-   if (Text.length() IS 10u) return true;
+   size_t tz_start = pos + 6u;
+   if (tz_start IS Text.length()) return true;
 
-   std::string_view tz_section = Text.substr(10u);
+   std::string_view tz_section = Text.substr(tz_start);
    return parse_timezone(tz_section, Components);
 }
 
@@ -976,16 +992,23 @@ static REGEX build_regex_options(const std::string &Flags, bool *UnsupportedFlag
    REGEX options = REGEX::NIL;
 
    for (char flag : Flags) {
-      unsigned char code = (unsigned char)flag;
-      char normalised = (char)std::tolower(code);
-
-      if (normalised IS 'i') options |= REGEX::ICASE;
-      else if (normalised IS 'm') options |= REGEX::MULTILINE;
-      else if (normalised IS 's') options |= REGEX::DOT_ALL;
+      if (flag IS 'i') options |= REGEX::ICASE;
+      else if (flag IS 'm') options |= REGEX::MULTILINE;
+      else if (flag IS 's') options |= REGEX::DOT_ALL;
       else if (UnsupportedFlag) *UnsupportedFlag = true;
    }
 
    return options;
+}
+
+//********************************************************************************************************************
+// Mark integer results before they are combined with other numeric types.
+
+static XPathVal integer_result(double Number)
+{
+   XPathVal result(Number);
+   result.set_schema_type(xml::schema::registry().find_descriptor(xml::schema::SchemaType::XSInteger));
+   return result;
 }
 
 //********************************************************************************************************************
@@ -997,6 +1020,7 @@ struct SequenceBuilder
    std::vector<const XMLAttrib *> attributes;
    std::vector<std::string> strings;
    std::vector<std::shared_ptr<XPathValue>> typed_items;
+   std::vector<XPathVal::Descriptor> item_types;
 };
 
 //********************************************************************************************************************
@@ -1058,40 +1082,6 @@ static std::string sequence_item_string(const XPathVal &Value, size_t Index)
 }
 
 //********************************************************************************************************************
-// The string override can cache the first item of a longer sequence. Visit every item for numeric aggregates.
-
-static void append_numbers_from_value(const XPathVal &Value, std::vector<double> &Numbers)
-{
-   switch (Value.Type) {
-      case XPVT::Number:
-         if (not std::isnan(Value.NumberValue)) Numbers.push_back(Value.NumberValue);
-         break;
-      case XPVT::String:
-      case XPVT::Date:
-      case XPVT::Time:
-      case XPVT::DateTime: {
-         double number = XPathVal::string_to_number(Value.StringValue);
-         if (not std::isnan(number)) Numbers.push_back(number);
-         break;
-      }
-      case XPVT::Boolean:
-         Numbers.push_back(Value.NumberValue);
-         break;
-      case XPVT::NodeSet:
-         for (size_t index = 0, length = sequence_length(Value); index < length; ++index) {
-            double number = XPathVal::string_to_number(sequence_item_string(Value, index));
-            if (not std::isnan(number)) Numbers.push_back(number);
-         }
-         break;
-      case XPVT::Map:
-      case XPVT::Array:
-         // Function items cannot be coerced into numeric values. They are intentionally ignored
-         // so that mixed sequences can still contribute their numeric members.
-         break;
-   }
-}
-
-//********************************************************************************************************************
 // Appends a single sequence item (at the specified index) to the SequenceBuilder, accumulating nodes, attributes,
 // and string values simultaneously to maintain parallel structures.
 
@@ -1110,12 +1100,15 @@ static void append_sequence_item(const XPathVal &Value, size_t Index, SequenceBu
    if ((Index < Value.node_set_composite_values.size()) and Value.node_set_composite_values[Index]) {
       Builder.typed_items.resize(Builder.nodes.size());
       Builder.typed_items.back() = Value.node_set_composite_values[Index];
+      if (auto type = Value.item_type(Index)) {
+         Builder.item_types.resize(Builder.nodes.size());
+         Builder.item_types.back() = type;
+      }
    }
 }
 
 //********************************************************************************************************************
-// Adds an entire XPathVal to the sequence builder. For node sets, appends each item; for empty scalars, does
-// nothing; for non-empty scalars, appends as a string value with null node and attribute.
+// Append every item, including zero-length strings. Only an empty sequence contributes no items.
 
 static void append_value_to_sequence(const XPathVal &Value, SequenceBuilder &Builder)
 {
@@ -1125,13 +1118,15 @@ static void append_value_to_sequence(const XPathVal &Value, SequenceBuilder &Bui
       return;
    }
 
-   if (Value.is_empty()) return;
-
    Builder.nodes.push_back(nullptr);
    Builder.attributes.push_back(nullptr);
    Builder.strings.push_back(Value.to_string());
    Builder.typed_items.resize(Builder.nodes.size());
    Builder.typed_items.back() = std::make_shared<XPathValue>(Value);
+   if (Value.has_schema_info()) {
+      Builder.item_types.resize(Builder.nodes.size());
+      Builder.item_types.back() = Value.schema_type_info;
+   }
 }
 
 //********************************************************************************************************************
@@ -1148,6 +1143,7 @@ static XPathVal make_sequence_value(SequenceBuilder &&Builder)
    if (not Builder.typed_items.empty()) {
       Builder.typed_items.resize(result.node_set.size());
       result.node_set_composite_values = std::move(Builder.typed_items);
+      result.item_types = std::move(Builder.item_types);
    }
 
    if ((result.node_set_string_values.size() IS 1) and result.node_set.empty() and
@@ -1183,6 +1179,7 @@ static XPathVal extract_sequence_item(const XPathVal &Value, size_t Index)
       result.node_set_string_values.push_back(entry);
       if ((Index < Value.node_set_composite_values.size()) and Value.node_set_composite_values[Index]) {
          result.node_set_composite_values.push_back(Value.node_set_composite_values[Index]);
+         result.set_schema_type(Value.item_type(Index));
       }
 
       bool use_override = Value.node_set_string_override.has_value() and (Index IS 0) and
@@ -1276,21 +1273,34 @@ static bool xpath_values_equal(const XPathVal &Left, const XPathVal &Right)
 // Records a function argument cardinality error by setting the unsupported flag and appending a diagnostic message
 // to the document's error log. Used for reporting violations of function parameter constraints.
 
+static void record_function_error(const XPathContext &Context, std::string_view Message)
+{
+   if (Context.eval) Context.eval->record_error(Message, nullptr, true);
+   else if (Context.expression_unsupported) *Context.expression_unsupported = true;
+}
+
+static bool arg_is_empty_sequence(const XPathVal &Value)
+{
+   if (Value.Type != XPVT::NodeSet) return false;
+   return Value.node_set.empty() and Value.node_set_string_values.empty() and
+      not Value.node_set_string_override.has_value();
+}
+
 static void flag_cardinality_error(const XPathContext &Context, std::string_view FunctionName,
    std::string_view Message)
 {
-   if (Context.expression_unsupported) *Context.expression_unsupported = true;
+   std::string error_code;
+   if (FunctionName IS "zero-or-one") error_code = "FORG0003";
+   else if (FunctionName IS "one-or-more") error_code = "FORG0004";
+   else if (FunctionName IS "exactly-one") error_code = "FORG0005";
+   else error_code = "FORG0006";
+
+   std::string formatted = std::format("{}: XPath function {}: {}", error_code, FunctionName, Message);
+   record_function_error(Context, formatted);
 
    if (Context.xml) {
-      // Determine the appropriate XQuery error code based on the function name
-      std::string error_code;
-      if (FunctionName IS "zero-or-one") error_code = "FORG0003";
-      else if (FunctionName IS "one-or-more") error_code = "FORG0004";
-      else if (FunctionName IS "exactly-one") error_code = "FORG0005";
-      else error_code = "FORG0006"; // General invalid argument type
-
       if (not Context.xml->ErrorMsg.empty()) Context.xml->ErrorMsg.append("\n");
-      Context.xml->ErrorMsg.append(std::format("{}: XPath function {}: {}", error_code, FunctionName, Message));
+      Context.xml->ErrorMsg.append(formatted);
    }
 }
 
@@ -1384,5 +1394,5 @@ static bool language_matches(const std::string &Candidate, const std::string &Re
 #include "../functions/func_sequences.cpp"
 #include "../functions/func_maps.cpp"
 #include "../functions/func_arrays.cpp"
-#include "../functions/func_numbers.cpp"
 #include "../functions/func_datetimes.cpp"
+#include "../functions/func_numbers.cpp"

@@ -4,26 +4,36 @@
 
 #include "../../xml/xpath_value.h"
 
+#include <compare>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 
 struct XPathContext;
-
-enum class RelationalOperator {
-   LESS,
-   LESS_OR_EQUAL,
-   GREATER,
-   GREATER_OR_EQUAL
-};
+struct XPathNode;
+class XPathEvaluator;
+enum class BinaryOperationKind;
 
 std::shared_ptr<xml::schema::SchemaTypeDescriptor> schema_descriptor_for_value(const XPathVal &Value);
 bool should_compare_as_boolean(const XPathVal &Left, const XPathVal &Right);
 bool should_compare_as_numeric(const XPathVal &Left, const XPathVal &Right);
 
 bool numeric_equal(double Left, double Right);
-bool numeric_compare(double Left, double Right, RelationalOperator Operation);
+std::strong_ordering compare_base64_binary(std::string_view Left, std::string_view Right);
+
+inline int base64_digit(char Ch)
+{
+   if ((Ch >= 'A') and (Ch <= 'Z')) return Ch - 'A';
+   if ((Ch >= 'a') and (Ch <= 'z')) return Ch - 'a' + 26;
+   if ((Ch >= '0') and (Ch <= '9')) return Ch - '0' + 52;
+   if (Ch IS '+') return 62;
+   if (Ch IS '/') return 63;
+   return -1;
+}
+
+void store_value_in_sequence(const XPathVal &Value, XPathValueSequence &Sequence);
+XPathVal restore_sequence_item(const XPathValueSequence &Sequence);
 
 struct XPathOrderComparatorOptions {
    bool descending = false;
@@ -40,21 +50,32 @@ int xpath_compare_order_keys(const XPathVal &LeftValue, bool LeftEmpty, const XP
    bool RightEmpty, const XPathOrderComparatorOptions &Options);
 
 // String and whitespace utilities
+std::optional<double> parse_ieee_lexical_double(std::string_view Value);
 bool is_space_character(char Ch) noexcept;
 std::string_view trim_view(std::string_view Text);
 
 // QName construction and namespace resolution
+std::string xpath_lexical_string(const XPathVal &Value);
 [[nodiscard]] std::optional<std::string> resolve_namespace_uri(const XPathContext &Context, std::string_view Prefix);
 std::optional<std::string> resolve_default_element_namespace(const XPathContext &Context);
 bool parse_qname_lexical_value(std::string_view Value, std::string &Prefix, std::string &Local);
 std::string canonicalise_qname_value(std::string_view NamespaceURI, std::string_view Prefix, std::string_view Local);
 
-// Predicate value extraction and comparison (implemented in xpath_evaluator_predicates.cpp)
+// Function conversion and operator argument handling
+bool convert_function_value(XPathEvaluator &Evaluator, XPathVal &Value, std::string_view Declaration,
+   const XPathNode *Node);
 std::string node_set_string_value(const XPathVal &Value, size_t Index);
 double node_set_number_value(const XPathVal &Value, size_t Index);
-std::optional<XPathVal> promote_value_comparison_operand(const XPathVal &Value);
+xml::schema::SchemaType promoted_numeric_type(xml::schema::SchemaType Left, xml::schema::SchemaType Right);
+xml::schema::SchemaType atomic_type(const XPathVal &Value);
+std::pair<int64_t, double> duration_magnitude(const std::string &Text);
+XPathVal temporal_arithmetic(const XPathVal &Left, const XPathVal &Right, BinaryOperationKind OpKind,
+   const XPathContext &Context);
+XPathVal atomise_sequence_item(const XPathVal &Value, size_t Index);
+std::optional<std::partial_ordering> compare_atomic_values(const XPathVal &Left, const XPathVal &Right,
+   bool Equality, int ImplicitOffset);
+bool effective_boolean_value(const XPathVal &Value, const XPathContext &Context);
 bool compare_xpath_values(const XPathVal &LeftValue, const XPathVal &RightValue);
-bool compare_xpath_relational(const XPathVal &LeftValue, const XPathVal &RightValue, RelationalOperator Operation);
 
 size_t for_sequence_length(const XPathVal &Value);
 XPathVal for_sequence_item(const XPathVal &Value, size_t Index);

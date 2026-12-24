@@ -7,10 +7,10 @@
 //   - Node-set to scalar conversions for predicate contexts
 //   - Schema-aware type coercion during comparisons
 //
-// The comparison routines consume shared utilities from xpath_evaluator_detail.h (numeric_equal, numeric_compare,
-// schema helpers) to ensure consistent behaviour across the XPath evaluation pipeline.
+// Scalar operator comparisons use the dynamic schema type after atomisation and promotion.
 
 #include "eval_detail.h"
+#include "date_time_utils.h"
 #include "../../xml/schema/schema_types.h"
 
 //********************************************************************************************************************
@@ -40,20 +40,6 @@ double node_set_number_value(const XPathVal &Value, size_t Index)
    if (str.empty()) return std::numeric_limits<double>::quiet_NaN();
 
    return XPathVal::string_to_number(str);
-}
-
-//********************************************************************************************************************
-// Promotes a value for comparison context by converting empty node-sets to empty optional or returning the value as-is.
-
-std::optional<XPathVal> promote_value_comparison_operand(const XPathVal &Value)
-{
-   if (Value.Type IS XPVT::NodeSet) {
-      if (Value.node_set.empty()) return std::nullopt;
-      auto str = Value.to_string();
-      return std::make_optional<XPathVal>(str);
-   }
-
-   return Value;
 }
 
 //********************************************************************************************************************
@@ -168,71 +154,90 @@ bool compare_xpath_values(const XPathVal &LeftValue, const XPathVal &RightValue)
 }
 
 //********************************************************************************************************************
-// Relational Comparison Logic
+// Map the evaluator's storage types to the atomic families used by the operator tables.
 
-bool compare_xpath_relational(const XPathVal &LeftValue, const XPathVal &RightValue, RelationalOperator Operation)
+xml::schema::SchemaType atomic_type(const XPathVal &Value)
 {
-   auto left_type = LeftValue.Type;
-   auto right_type = RightValue.Type;
-   bool schema_numeric = should_compare_as_numeric(LeftValue, RightValue);
+   using Type = xml::schema::SchemaType;
+   auto type = Value.get_schema_type();
+   if (xml::schema::is_numeric(type)) return Type::XSDouble;
+   if (type IS Type::XPathBoolean) return Type::XSBoolean;
+   if ((type != Type::XSUntypedAtomic) and xml::schema::is_string_like(type)) return Type::XSString;
+   return type;
+}
 
-   if ((left_type IS XPVT::NodeSet) or (right_type IS XPVT::NodeSet)) {
-      if ((left_type IS XPVT::NodeSet) and (right_type IS XPVT::NodeSet)) {
-         for (size_t left_index = 0; left_index < LeftValue.node_set.size(); ++left_index) {
-            double left_number = node_set_number_value(LeftValue, left_index);
-            if (std::isnan(left_number)) continue;
+//********************************************************************************************************************
+// Compare duration components in their two independent units.  Only like subtypes support ordering.
 
-            for (size_t right_index = 0; right_index < RightValue.node_set.size(); ++right_index) {
-               double right_number = node_set_number_value(RightValue, right_index);
-               if (std::isnan(right_number)) continue;
-               if (numeric_compare(left_number, right_number, Operation)) return true;
+std::pair<int64_t, double> duration_magnitude(const std::string &Text)
+{
+   DurationComponents parts;
+   parse_xs_duration(Text, parts);
+   int64_t months = int64_t(parts.years.count()) * 12 + parts.months.count();
+   double seconds = ((parts.days.count() * 24.0 + parts.hours.count()) * 60 + parts.minutes.count()) * 60;
+   seconds += parts.seconds.count();
+   if (parts.negative) return std::pair(-months, -seconds);
+   return std::pair(months, seconds);
+}
+
+//********************************************************************************************************************
+// Compare compatible atomic values.  An absent ordering denotes incompatible types, distinct from an unordered NaN.
+
+std::optional<std::partial_ordering> compare_atomic_values(const XPathVal &Left, const XPathVal &Right,
+   bool Equality, int ImplicitOffset)
+{
+   using Type = xml::schema::SchemaType;
+   auto left = atomic_type(Left);
+   auto right = atomic_type(Right);
+
+   if (xml::schema::is_duration(left) and xml::schema::is_duration(right)) {
+      if (not Equality and ((left != right) or (left IS Type::XSDuration))) return std::nullopt;
+      return duration_magnitude(Left.StringValue) <=> duration_magnitude(Right.StringValue);
+   }
+   if (left != right) return std::nullopt;
+
+   switch (left) {
+      case Type::XSDouble:
+         if (Equality and numeric_equal(Left.NumberValue, Right.NumberValue)) return std::partial_ordering::equivalent;
+         return Left.NumberValue <=> Right.NumberValue;
+      case Type::XSBoolean:
+         return Left.to_boolean() <=> Right.to_boolean();
+      case Type::XSDateTime:
+      case Type::XSDate:
+      case Type::XSTime: {
+         auto as_datetime = [left](const std::string &Value) {
+            if (left IS Type::XSTime) return "1972-12-31T" + Value;
+            if (left IS Type::XSDate) {
+               size_t zone;
+               long long year;
+               int month, day;
+               if (parse_xs_date_components(Value, year, month, day, zone)) {
+                  return Value.substr(0, zone) + "T00:00:00" + Value.substr(zone);
+               }
             }
-         }
-
-         return false;
+            return Value;
+         };
+         auto order = compare_xs_datetimes(as_datetime(Left.StringValue), as_datetime(Right.StringValue),
+            ImplicitOffset);
+         if (order) return *order <=> 0;
+         break;
       }
-
-      const XPathVal &node_value = (left_type IS XPVT::NodeSet) ? LeftValue : RightValue;
-      const XPathVal &other_value = (left_type IS XPVT::NodeSet) ? RightValue : LeftValue;
-
-      if (other_value.Type IS XPVT::Boolean) {
-         bool node_boolean = node_value.to_boolean();
-         bool other_boolean = other_value.to_boolean();
-         double node_number = node_boolean ? 1.0 : 0.0;
-         double other_number = other_boolean ? 1.0 : 0.0;
-         return numeric_compare(node_number, other_number, Operation);
+      case Type::XSBase64Binary:
+         return compare_base64_binary(Left.StringValue, Right.StringValue);
+      case Type::XSHexBinary:
+      case Type::XSString:
+         break;
+      case Type::XSQName: {
+         if (not Equality) return std::nullopt;
+         auto expanded_name = [](std::string_view Name) {
+            auto local = Name.find('}') + 1;
+            auto prefix = Name.find(':', local);
+            return std::pair(Name.substr(0, local), Name.substr(prefix IS Name.npos ? local : prefix + 1));
+         };
+         return expanded_name(Left.StringValue) <=> expanded_name(Right.StringValue);
       }
-
-      double other_number = other_value.to_number();
-      if (schema_numeric) {
-         if (auto descriptor = schema_descriptor_for_value(other_value)) {
-            auto coerced = descriptor->coerce_value(other_value, xml::schema::SchemaType::XPathNumber);
-            other_number = coerced.to_number();
-         }
-      }
-      if (std::isnan(other_number)) return false;
-
-      for (size_t index = 0; index < node_value.node_set.size(); ++index) {
-         double node_number = node_set_number_value(node_value, index);
-         if (std::isnan(node_number)) continue;
-         if (numeric_compare(node_number, other_number, Operation)) return true;
-      }
-
-      return false;
+      default:
+         if (not Equality or not xml::schema::is_date_or_time(left)) return std::nullopt;
    }
-
-   double left_number = LeftValue.to_number();
-   double right_number = RightValue.to_number();
-   if (schema_numeric) {
-      if (auto descriptor = schema_descriptor_for_value(LeftValue)) {
-         auto coerced = descriptor->coerce_value(LeftValue, xml::schema::SchemaType::XPathNumber);
-         left_number = coerced.to_number();
-      }
-
-      if (auto descriptor = schema_descriptor_for_value(RightValue)) {
-         auto coerced = descriptor->coerce_value(RightValue, xml::schema::SchemaType::XPathNumber);
-         right_number = coerced.to_number();
-      }
-   }
-   return numeric_compare(left_number, right_number, Operation);
+   return Left.StringValue <=> Right.StringValue;
 }

@@ -583,7 +583,8 @@ XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t
             return XPathVal();
          }
 
-         if (predicate_value.to_boolean()) filtered.push_back(tuple);
+         if (effective_boolean_value(predicate_value, context)) filtered.push_back(tuple);
+         if (expression_unsupported) return XPathVal();
       }
 
       tuples = std::move(filtered);

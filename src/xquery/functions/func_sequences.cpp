@@ -18,9 +18,7 @@ XPathVal XPathFunctionLibrary::function_index_of(const std::vector<XPathVal> &Ar
    for (size_t index = 0; index < length; ++index) {
       XPathVal item = extract_sequence_item(sequence, index);
       if (xpath_values_equal(item, target)) {
-         builder.nodes.push_back(nullptr);
-         builder.attributes.push_back(nullptr);
-         builder.strings.push_back(format_xpath_number(double(index + 1)));
+         append_value_to_sequence(integer_result(double(index + 1)), builder);
       }
    }
 

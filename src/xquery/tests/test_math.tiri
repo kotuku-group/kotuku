@@ -198,7 +198,7 @@ end
 @Test function MathSpecialValues()
    local empty_query, err = executeMath('math:sin(())')
    assert(err is ERR_Okay, 'math:sin(()) should evaluate successfully: ' .. describeError(empty_query, err))
-   assert(empty_query.resultString is '' or empty_query.resultString is 'false',
+   assert(not empty_query.resultString??,
       'math:sin(()) should return empty sequence, got ' .. tostring(empty_query.resultString))
 
    local domain_query

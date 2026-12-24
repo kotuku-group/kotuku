@@ -55,6 +55,8 @@ static std::string xp_resolve_hint_to_path(const std::string &Hint, const XQuery
    std::string normalised = xp_normalise_cache_key(Hint);
    if (normalised.empty()) return std::string();
 
+   if (normalised[0] IS '/') return normalised;
+
    if (xml::uri::is_absolute_uri(normalised)) {
       if (not normalised.rfind("file:", 0)) {
          return xp_normalise_cache_key(xp_strip_file_scheme(normalised));

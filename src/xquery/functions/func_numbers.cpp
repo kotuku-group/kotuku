@@ -13,47 +13,10 @@ XPathVal XPathFunctionLibrary::function_number(const std::vector<XPathVal> &Args
    return XPathVal(Args[0].to_number());
 }
 
-XPathVal XPathFunctionLibrary::function_sum(const std::vector<XPathVal> &Args, const XPathContext &Context)
-{
-   if (Args.size() != 1) return XPathVal(0.0);
-   if (Args[0].Type != XPVT::NodeSet) {
-      return XPathVal(0.0);
-   }
-
-   const auto &nodeset = Args[0];
-   double sum = 0.0;
-
-   size_t length = nodeset.node_set.size();
-   if (length < nodeset.node_set_attributes.size()) length = nodeset.node_set_attributes.size();
-   if (length < nodeset.node_set_string_values.size()) length = nodeset.node_set_string_values.size();
-   if ((length IS 0) and nodeset.node_set_string_override.has_value()) length = 1;
-
-   bool use_override = nodeset.node_set_string_override.has_value() and nodeset.node_set_string_values.empty();
-
-   for (size_t index = 0; index < length; ++index) {
-      const XMLAttrib *attribute = nullptr;
-      if (index < nodeset.node_set_attributes.size()) attribute = nodeset.node_set_attributes[index];
-
-      std::string value_string;
-      if (attribute) value_string = attribute->Value;
-      else if (index < nodeset.node_set_string_values.size()) value_string = nodeset.node_set_string_values[index];
-      else if (use_override and (index IS 0)) value_string = *nodeset.node_set_string_override;
-      else if ((index < nodeset.node_set.size()) and nodeset.node_set[index]) {
-         value_string = XPathVal::node_string_value(nodeset.node_set[index]);
-      }
-      else continue;
-
-      double value = XPathVal::string_to_number(value_string);
-      if (std::isnan(value)) continue;
-      sum += value;
-   }
-
-   return XPathVal(sum);
-}
-
 XPathVal XPathFunctionLibrary::function_floor(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
    if (Args.size() != 1) return XPathVal(std::numeric_limits<double>::quiet_NaN());
+   if (arg_is_empty_sequence(Args[0])) return XPathVal(NODES{});
    double value = Args[0].to_number();
    if (std::isnan(value) or std::isinf(value)) return XPathVal(value);
    return XPathVal(std::floor(value));
@@ -62,6 +25,7 @@ XPathVal XPathFunctionLibrary::function_floor(const std::vector<XPathVal> &Args,
 XPathVal XPathFunctionLibrary::function_ceiling(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
    if (Args.size() != 1) return XPathVal(std::numeric_limits<double>::quiet_NaN());
+   if (arg_is_empty_sequence(Args[0])) return XPathVal(NODES{});
    double value = Args[0].to_number();
    if (std::isnan(value) or std::isinf(value)) return XPathVal(value);
    return XPathVal(std::ceil(value));
@@ -70,6 +34,7 @@ XPathVal XPathFunctionLibrary::function_ceiling(const std::vector<XPathVal> &Arg
 XPathVal XPathFunctionLibrary::function_round(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
    if (Args.size() != 1) return XPathVal(std::numeric_limits<double>::quiet_NaN());
+   if (arg_is_empty_sequence(Args[0])) return XPathVal(NODES{});
    double value = Args[0].to_number();
    if (std::isnan(value) or std::isinf(value)) return XPathVal(value);
    return XPathVal(std::round(value));
@@ -80,6 +45,7 @@ XPathVal XPathFunctionLibrary::function_round_half_to_even(const std::vector<XPa
 {
    if (Args.empty() or Args.size() > 2) return XPathVal(std::numeric_limits<double>::quiet_NaN());
 
+   if (arg_is_empty_sequence(Args[0])) return XPathVal(NODES{});
    double value = Args[0].to_number();
    if (std::isnan(value) or std::isinf(value)) return XPathVal(value);
 
@@ -121,65 +87,155 @@ XPathVal XPathFunctionLibrary::function_round_half_to_even(const std::vector<XPa
 XPathVal XPathFunctionLibrary::function_abs(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
    if (Args.size() != 1) return XPathVal(std::numeric_limits<double>::quiet_NaN());
+   if (arg_is_empty_sequence(Args[0])) return XPathVal(kt::vector<XTag *>{});
 
    double value = Args[0].to_number();
-   if (std::isnan(value) or std::isinf(value)) return XPathVal(value);
+   if (std::isnan(value)) return XPathVal(value);
 
    return XPathVal(std::fabs(value));
 }
 
-XPathVal XPathFunctionLibrary::function_min(const std::vector<XPathVal> &Args, const XPathContext &Context)
+//********************************************************************************************************************
+// Atomise array members recursively.  A map has no typed value, even when it occurs inside an array.
+
+template<typename Visitor>
+static bool visit_aggregate_items(const XPathVal &Value, const XPathContext &Context, const Visitor &Visit)
 {
-   if (Args.empty()) return XPathVal(std::numeric_limits<double>::quiet_NaN());
+   for (size_t i = 0, count = for_sequence_length(Value); i < count; ++i) {
+      auto item = atomise_sequence_item(Value, i);
+      if (item.Type IS XPVT::Array) {
+         if (item.array_storage) {
+            for (const auto &member : item.array_storage->members) {
+               auto sequence = materialise_sequence_with_context(member, Context);
+               if (not visit_aggregate_items(sequence, Context, Visit)) return false;
+            }
+         }
+         continue;
+      }
+      if (item.Type IS XPVT::Map) {
+         record_function_error(Context, "FOTY0013: Cannot atomise a map.");
+         return false;
+      }
+      if (item.get_schema_type() IS xml::schema::SchemaType::XSUntypedAtomic) {
+         auto number = parse_ieee_lexical_double(item.StringValue);
+         if (not number) {
+            record_function_error(Context, "FORG0001: Invalid numeric value in aggregate.");
+            return false;
+         }
+         item = XPathVal(*number);
+      }
+      if (not Visit(std::move(item))) return false;
+   }
+   return true;
+}
 
-   std::vector<double> numbers;
-   numbers.reserve(Args.size());
+//********************************************************************************************************************
+// Numeric promotion applies to the entire sequence, including values after a NaN.
 
-   for (const auto &arg : Args) append_numbers_from_value(arg, numbers);
+enum class Aggregate { Sum, Average, Minimum, Maximum };
 
-   if (numbers.empty()) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   double minimum = numbers[0];
-   for (size_t index = 1; index < numbers.size(); ++index) {
-      if (numbers[index] < minimum) minimum = numbers[index];
+static XPathVal aggregate_values(const std::vector<XPathVal> &Args, const XPathContext &Context, Aggregate Operation)
+{
+   using Type = xml::schema::SchemaType;
+   const bool ordered = (Operation IS Aggregate::Minimum) or (Operation IS Aggregate::Maximum);
+   if (ordered and (Args.size() > 1) and not xpath_collation_supported(Args[1].StringValue)) {
+      record_function_error(Context, "FOCH0002: Unsupported collation for min or max.");
+      return XPathVal();
    }
 
-   return XPathVal(minimum);
+   auto incompatible = [&Context]() {
+      record_function_error(Context, "FORG0006: Incompatible argument types in aggregate.");
+      return false;
+   };
+
+   size_t count = 0;
+   Type family = Type::XSAnyAtomicType;
+   Type numeric_type = Type::XSInteger;
+   bool has_uri = false, has_string = false;
+   int offset = 0;
+   XPathVal result;
+   double total = 0;
+
+   auto visit = [&](XPathVal Item) {
+      auto type = atomic_type(Item);
+      if (not count) {
+         family = type;
+         if (Context.eval and xml::schema::is_date_or_time(type)) {
+            offset = Context.eval->current_date_time().timezone_offset_minutes;
+         }
+      }
+      else if (type != family) return incompatible();
+
+      if (type IS Type::XSDouble) {
+         numeric_type = promoted_numeric_type(numeric_type, Item.get_schema_type());
+      }
+      else if (type IS Type::XSString) {
+         if (Item.get_schema_type() IS Type::XSAnyURI) has_uri = true;
+         else has_string = true;
+      }
+
+      if (ordered) {
+         auto order = compare_atomic_values(Item, count ? result : Item, false, offset);
+         if (not order) return incompatible();
+         if (not count or ((type IS Type::XSDouble) and std::isnan(Item.NumberValue)) or
+             ((Operation IS Aggregate::Minimum) ? (*order < 0) : (*order > 0))) result = std::move(Item);
+      }
+      else if (type IS Type::XSDouble) {
+         if (not count) result = Item;
+         total += Item.NumberValue;
+      }
+      else if ((type IS Type::XSYearMonthDuration) or (type IS Type::XSDayTimeDuration)) {
+         auto [months, seconds] = duration_magnitude(Item.StringValue);
+         total += type IS Type::XSYearMonthDuration ? double(months) : seconds;
+      }
+      else return incompatible();
+
+      ++count;
+      return true;
+   };
+
+   if (not visit_aggregate_items(Args[0], Context, visit)) return XPathVal();
+   if (not count) {
+      if (Operation != Aggregate::Sum) return XPathVal(NODES{});
+      if (Args.size() > 1) return Args[1];
+      return integer_result(0);
+   }
+
+   // A singleton sum or extremum retains the selected value's derived type.
+   if ((count IS 1) and (family IS Type::XSDouble) and (Operation != Aggregate::Average) and
+       result.has_schema_info()) return result;
+
+   if (not ordered) {
+      if (Operation IS Aggregate::Average) {
+         total /= double(count);
+         if (numeric_type IS Type::XSInteger) numeric_type = Type::XSDecimal;
+      }
+      if (family != Type::XSDouble) return duration_result(total, family IS Type::XSYearMonthDuration, Context);
+      result = XPathVal(total);
+   }
+   if (family IS Type::XSDouble) result.set_schema_type(xml::schema::registry().find_descriptor(numeric_type));
+   if (has_string and has_uri) result.set_schema_type(xml::schema::registry().find_descriptor(Type::XSString));
+   return result;
+}
+
+//********************************************************************************************************************
+
+XPathVal XPathFunctionLibrary::function_sum(const std::vector<XPathVal> &Args, const XPathContext &Context)
+{
+   return aggregate_values(Args, Context, Aggregate::Sum);
+}
+
+XPathVal XPathFunctionLibrary::function_min(const std::vector<XPathVal> &Args, const XPathContext &Context)
+{
+   return aggregate_values(Args, Context, Aggregate::Minimum);
 }
 
 XPathVal XPathFunctionLibrary::function_max(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   std::vector<double> numbers;
-   numbers.reserve(Args.size());
-
-   for (const auto &arg : Args) append_numbers_from_value(arg, numbers);
-
-   if (numbers.empty()) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   double maximum = numbers[0];
-   for (size_t index = 1; index < numbers.size(); ++index) {
-      if (numbers[index] > maximum) maximum = numbers[index];
-   }
-
-   return XPathVal(maximum);
+   return aggregate_values(Args, Context, Aggregate::Maximum);
 }
 
 XPathVal XPathFunctionLibrary::function_avg(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   std::vector<double> numbers;
-   numbers.reserve(Args.size());
-
-   for (const auto &arg : Args) append_numbers_from_value(arg, numbers);
-
-   if (numbers.empty()) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   double total = 0.0;
-   for (double value : numbers) total += value;
-
-   return XPathVal(total / (double)numbers.size());
+   return aggregate_values(Args, Context, Aggregate::Average);
 }
-

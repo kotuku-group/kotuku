@@ -36,7 +36,8 @@ static bool is_xml_name_start(uint32_t Codepoint)
       ((Codepoint >= 0x10000) and (Codepoint <= 0xeffff));
 }
 
-std::string_view read_xml_name(std::string_view &Text)
+// XML NMTOKEN allows any NameChar in the first position.
+std::string_view read_xml_name(std::string_view &Text, bool AllowTokenStart)
 {
    size_t length = 0;
    while (length < Text.size()) {
@@ -44,7 +45,7 @@ std::string_view read_xml_name(std::string_view &Text)
       uint32_t codepoint = uint8_t(Text[length]);
       if (codepoint >= 0x80) codepoint = UTF8ReadValue(Text.substr(length), &width);
       if (not is_xml_name_start(codepoint)) {
-         if (not length) break;
+         if (not length and not AllowTokenStart) break;
          if (codepoint < 0x80) {
             if (not is_name_char(char(codepoint))) break;
          }

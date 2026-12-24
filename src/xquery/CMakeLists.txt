@@ -15,7 +15,7 @@ idl_gen ("${MOD}.tdl"
    APPEND_IDL "${MOD}_def.cpp")
 
 add_library (${MOD})
-target_link_libraries (${MOD} PUBLIC unicode)
+target_link_libraries (${MOD} PUBLIC base64 unicode)
 set_module_defaults (${MOD} "Xq")
 
 # XQuery Support Library
@@ -115,8 +115,15 @@ flute_test (${MOD}_type_constructors "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_typ
 flute_test (${MOD}_sequence_cardinality "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sequence_cardinality.tiri"
    LABELS suite_xml)
 flute_test (${MOD}_math "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_math.tiri" LABELS suite_xml)
-flute_test (${MOD}_qt_math "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_qt_math.tiri" LABELS suite_xml)
 flute_test (${MOD}_qt_maps_arrays "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_qt_maps_arrays.tiri" LABELS suite_xml)
+
+file (GLOB QT3_TEST_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/qt/test_*.tiri")
+list (SORT QT3_TEST_FILES)
+foreach (QT3_TEST_FILE IN LISTS QT3_TEST_FILES)
+   get_filename_component (QT3_TEST_STEM "${QT3_TEST_FILE}" NAME_WE)
+   string (REGEX REPLACE "^test_" "" QT3_TEST_NAME "${QT3_TEST_STEM}")
+   flute_test (${MOD}_qt_${QT3_TEST_NAME} "${QT3_TEST_FILE}" LABELS qt3 xquery)
+endforeach ()
 
 if (UNIT_TESTS)
    flute_test (${MOD}_unit_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_unit_tests.tiri" LABELS suite_xml)

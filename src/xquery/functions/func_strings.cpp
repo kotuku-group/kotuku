@@ -20,7 +20,7 @@ XPathVal XPathFunctionLibrary::function_string(const std::vector<XPathVal> &Args
       }
       return XPathVal(std::string());
    }
-   return XPathVal(Args[0].to_string());
+   return XPathVal(xpath_lexical_string(Args[0]));
 }
 
 //********************************************************************************************************************
@@ -35,7 +35,7 @@ XPathVal XPathFunctionLibrary::function_concat(const std::vector<XPathVal> &Args
    arg_strings.reserve(Args.size());
 
    for (const auto &arg : Args) {
-      arg_strings.emplace_back(arg.to_string());
+      arg_strings.emplace_back(xpath_lexical_string(arg));
       total_length += arg_strings.back().length();
    }
 
@@ -65,21 +65,27 @@ XPathVal XPathFunctionLibrary::function_codepoints_to_string(const std::vector<X
    std::string output;
    output.reserve(length * 4u);
 
+   auto is_valid_xml_char = [](int64_t Code) -> bool {
+      return (Code IS 0x9) or (Code IS 0xA) or (Code IS 0xD) or
+         ((Code >= 0x20) and (Code <= 0xD7FF)) or
+         ((Code >= 0xE000) and (Code <= 0xFFFD)) or
+         ((Code >= 0x10000) and (Code <= 0x10FFFF));
+   };
+
    for (size_t index = 0; index < length; ++index) {
       XPathVal item = extract_sequence_item(sequence, index);
       double numeric = item.to_number();
       if (std::isnan(numeric)) continue;
 
-      auto rounded = (int64_t)std::llround(numeric);
-      if (rounded < 0) {
-         append_codepoint_utf8(output, 0xFFFDu);
-         continue;
+      auto rounded = int64_t(std::llround(numeric));
+      if (not is_valid_xml_char(rounded)) {
+         record_function_error(Context, std::format("FOCH0001: Invalid XML codepoint {}.", rounded));
+         return XPathVal(std::string());
       }
 
-      append_codepoint_utf8(output, (uint32_t)rounded);
+      append_codepoint_utf8(output, uint32_t(rounded));
    }
 
-   (void)Context;
    return XPathVal(output);
 }
 
@@ -105,9 +111,7 @@ XPathVal XPathFunctionLibrary::function_string_to_codepoints(const std::vector<X
          length = 1;
       }
 
-      builder.nodes.push_back(nullptr);
-      builder.attributes.push_back(nullptr);
-      builder.strings.push_back(std::to_string(code));
+      append_value_to_sequence(integer_result(code), builder);
 
       offset += (size_t)length;
    }
@@ -122,15 +126,15 @@ XPathVal XPathFunctionLibrary::function_string_to_codepoints(const std::vector<X
 
 XPathVal XPathFunctionLibrary::function_compare(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal();
-   if (Args[0].is_empty() or Args[1].is_empty()) return XPathVal();
+   if (Args.size() < 2) return XPathVal(kt::vector<XTag *>{});
+   if (arg_is_empty_sequence(Args[0]) or arg_is_empty_sequence(Args[1])) return XPathVal(kt::vector<XTag *>{});
 
    std::string left = Args[0].to_string();
    std::string right = Args[1].to_string();
    std::string collation = (Args.size() > 2) ? Args[2].to_string() : std::string();
 
-   if (!collation.empty() and !xpath_collation_supported(collation)) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
+   if (not collation.empty() and not xpath_collation_supported(collation)) {
+      record_function_error(Context, std::format("FOCH0002: Unsupported collation '{}'.", collation));
       return XPathVal();
    }
 
@@ -248,33 +252,39 @@ XPathVal XPathFunctionLibrary::function_substring(const std::vector<XPathVal> &A
    if (str.empty()) return XPathVal(std::string());
 
    double start_pos = Args[1].to_number();
-   if (std::isnan(start_pos) or std::isinf(start_pos)) return XPathVal(std::string());
+   if (std::isnan(start_pos)) return XPathVal(std::string());
 
-   // XPath uses 1-based indexing
-   int start_index = (int)std::round(start_pos) - 1;
-   if (start_index < 0) start_index = 0;
-   if (start_index >= (int)str.length()) return XPathVal(std::string());
+   auto codepoints = decode_codepoints(str);
+   int64_t total = int64_t(codepoints.size());
+
+   double rounded_start = std::floor(start_pos + 0.5);
+   double rounded_end = double(total) + 1.0;
 
    if (Args.size() IS 3) {
       double length = Args[2].to_number();
-      if (std::isnan(length) or std::isinf(length) or length <= 0) return XPathVal(std::string());
-
-      int len = (int)std::round(length);
-      int remaining = (int)str.length() - start_index;
-      if (len > remaining) len = remaining;
-
-      // For small substrings, avoid extra allocation overhead
-      if (len <= 0) return XPathVal(std::string());
-
-      return XPathVal(str.substr(start_index, len));
+      if (std::isnan(length)) return XPathVal(std::string());
+      double rounded_len = std::floor(length + 0.5);
+      rounded_end = rounded_start + rounded_len;
+      if (std::isnan(rounded_end)) return XPathVal(std::string());
    }
 
-   // Return substring from start_index to end
-   return XPathVal(str.substr(start_index));
+   int64_t start_idx = (rounded_start <= 1.0) ? 0 : (std::isinf(rounded_start) ? total : int64_t(rounded_start) - 1);
+   int64_t end_idx = (rounded_end <= 1.0) ? 0 :
+      ((std::isinf(rounded_end) or (rounded_end > double(total) + 1.0)) ? total : int64_t(rounded_end) - 1);
+
+   if (start_idx < 0) start_idx = 0;
+   if (end_idx > total) end_idx = total;
+   if (start_idx >= end_idx) return XPathVal(std::string());
+
+   std::string output;
+   for (int64_t idx = start_idx; idx < end_idx; ++idx) {
+      append_codepoint_utf8(output, codepoints[size_t(idx)]);
+   }
+   return XPathVal(output);
 }
 
 //********************************************************************************************************************
-// Returns the length of a string in characters.
+// Returns the length of a string in Unicode codepoints.
 // Example: string-length("Hello") returns 5
 
 XPathVal XPathFunctionLibrary::function_string_length(const std::vector<XPathVal> &Args, const XPathContext &Context)
@@ -288,7 +298,16 @@ XPathVal XPathFunctionLibrary::function_string_length(const std::vector<XPathVal
       }
    }
    else str = Args[0].to_string();
-   return XPathVal((double)str.length());
+
+   size_t count = 0;
+   size_t offset = 0;
+   while (offset < str.length()) {
+      int len = 0;
+      (void)UTF8ReadValue(std::string_view(str).substr(offset), &len);
+      offset += (len > 0) ? size_t(len) : 1u;
+      count++;
+   }
+   return integer_result(double(count));
 }
 
 //********************************************************************************************************************
@@ -348,7 +367,10 @@ XPathVal XPathFunctionLibrary::function_normalize_unicode(const std::vector<XPat
 
    bool unsupported = false;
    std::string normalised = simple_normalise_unicode(input, form, &unsupported);
-   if (unsupported and Context.expression_unsupported) *Context.expression_unsupported = true;
+   if (unsupported) {
+      record_function_error(Context, std::format("FOCH0003: Unsupported Unicode normalisation form '{}'.", form));
+      return XPathVal();
+   }
 
    return XPathVal(normalised);
 }
@@ -566,9 +588,17 @@ XPathVal XPathFunctionLibrary::function_matches(const std::vector<XPathVal> &Arg
 
    if (load_regex() != ERR::Okay) return XPathVal(false);
 
+   bool bad_flags = false;
+   REGEX options = build_regex_options(flags, &bad_flags);
+   if (bad_flags) {
+      record_function_error(Context, std::format("FORX0001: Invalid regular expression flags '{}'.", flags));
+      return XPathVal(false);
+   }
+
    std::string error_msg;
    Regex *compiled;
-   if (rx::Compile(pattern, build_regex_options(flags, Context.expression_unsupported), &error_msg, &compiled) != ERR::Okay) {
+   if (rx::Compile(pattern, options, &error_msg, &compiled) != ERR::Okay) {
+      record_function_error(Context, std::format("FORX0002: Invalid regular expression '{}': {}", pattern, error_msg));
       return XPathVal(false);
    }
 
@@ -592,9 +622,17 @@ XPathVal XPathFunctionLibrary::function_replace(const std::vector<XPathVal> &Arg
 
    if (load_regex() != ERR::Okay) return XPathVal(input);
 
+   bool bad_flags = false;
+   REGEX options = build_regex_options(flags, &bad_flags);
+   if (bad_flags) {
+      record_function_error(Context, std::format("FORX0001: Invalid regular expression flags '{}'.", flags));
+      return XPathVal(input);
+   }
+
    std::string error_msg;
    Regex *compiled;
-   if (rx::Compile(pattern, build_regex_options(flags, Context.expression_unsupported), &error_msg, &compiled) != ERR::Okay) {
+   if (rx::Compile(pattern, options, &error_msg, &compiled) != ERR::Okay) {
+      record_function_error(Context, std::format("FORX0002: Invalid regular expression '{}': {}", pattern, error_msg));
       return XPathVal(input);
    }
 
@@ -631,9 +669,17 @@ XPathVal XPathFunctionLibrary::function_tokenize(const std::vector<XPathVal> &Ar
       }
    }
    else {
+      bool bad_flags = false;
+      REGEX options = build_regex_options(flags, &bad_flags);
+      if (bad_flags) {
+         record_function_error(Context, std::format("FORX0001: Invalid regular expression flags '{}'.", flags));
+         return XPathVal(kt::vector<XTag *>());
+      }
+
       std::string error_msg;
       Regex *compiled;
-      if (rx::Compile(pattern, build_regex_options(flags, Context.expression_unsupported), &error_msg, &compiled) != ERR::Okay) {
+      if (rx::Compile(pattern, options, &error_msg, &compiled) != ERR::Okay) {
+         record_function_error(Context, std::format("FORX0002: Invalid regular expression '{}': {}", pattern, error_msg));
          return XPathVal(kt::vector<XTag *>());
       }
 
@@ -646,9 +692,9 @@ XPathVal XPathFunctionLibrary::function_tokenize(const std::vector<XPathVal> &Ar
       FreeResource(compiled);
    }
 
-   kt::vector<XTag *> placeholders;
-   for (size_t i = 0; i < tokens.size(); ++i) placeholders.push_back(nullptr);
-   return XPathVal(placeholders, std::nullopt, tokens);
+   SequenceBuilder builder;
+   for (auto &token : tokens) append_value_to_sequence(XPathVal(std::move(token)), builder);
+   return make_sequence_value(std::move(builder));
 }
 
 //********************************************************************************************************************
@@ -754,18 +800,17 @@ XPathVal XPathFunctionLibrary::function_resolve_uri(const std::vector<XPathVal> 
    std::string base;
 
    if ((Args.size() > 1) and (not Args[1].is_empty())) base = Args[1].to_string();
+   else if (Context.prolog and not Context.prolog->static_base_uri.empty()) base = Context.prolog->static_base_uri;
    else if (Context.xml) base = Context.xml->Path;
 
-   if (relative.empty()) {
-      if (base.empty()) return XPathVal();
-      return XPathVal(base);
+   if (arg_is_empty_sequence(Args[0])) return XPathVal(NODES{});
+   if ((Args.size() IS 1) and base.empty()) {
+      record_function_error(Context, "FONS0005: No static base URI is available.");
+      return XPathVal();
    }
-
+   if (relative.empty()) return XPathVal(base);
    if (is_absolute_uri(relative)) return XPathVal(relative);
-   if (base.empty()) return XPathVal();
-
-   std::string resolved = resolve_relative_uri(relative, base);
-   return XPathVal(resolved);
+   return XPathVal(resolve_relative_uri(relative, base));
 }
 
 //********************************************************************************************************************

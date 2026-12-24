@@ -43,6 +43,21 @@ class XPathVal : public XPathValue
    public:
    mutable std::shared_ptr<xml::schema::SchemaTypeDescriptor> schema_type_info;
    mutable bool schema_validated = false;
+   bool host_parameter = false; // Host variables can carry lexical numbers without an XQuery type annotation.
+
+   // Public XPathValue items retain their storage kind only.  Keep schema annotations alongside them internally.
+   using Descriptor = std::shared_ptr<xml::schema::SchemaTypeDescriptor>;
+   std::vector<Descriptor> item_types;
+
+   Descriptor item_type(size_t Index) const {
+      return Index < item_types.size() ? item_types[Index] : schema_type_info;
+   }
+
+   void set_item_type(size_t Index, const Descriptor &TypeInfo) {
+      if (not TypeInfo) return;
+      if (item_types.size() <= Index) item_types.resize(Index + 1);
+      item_types[Index] = TypeInfo;
+   }
 
    // Constructors
 

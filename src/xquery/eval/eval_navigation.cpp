@@ -16,6 +16,9 @@
 // and handles both relative and absolute location paths.  By separating navigation concerns from
 // expression evaluation, the code remains modular and testable.
 
+#include "../functions/accessor_support.h"
+#include "../../xml/schema/schema_types.h"
+
 //********************************************************************************************************************
 // Axis Navigation Helpers
 //
@@ -316,6 +319,79 @@ bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, X
       return Candidate != nullptr;
    }
 
+   if (NodeTest->type IS XQueryNodeType::NODE_TYPE_TEST) {
+      std::string_view test = NodeTest->value;
+      constexpr std::string_view document_test = "document-node(";
+      if (test.starts_with(document_test) and test.ends_with(')')) {
+         if (attribute_axis) return false;
+         if (Candidate and (Candidate->Attribs.empty() or (Candidate->Attribs.front().Name != "#document"))) {
+            return false;
+         }
+         if (test IS "document-node()") return true;
+         if (not Candidate and not xml) return false;
+         auto &children = Candidate ? Candidate->Children : xml->Tags;
+         XTag *element = nullptr;
+         for (auto &child : children) {
+            if ((child.Flags & (XTF::INSTRUCTION | XTF::COMMENT)) != XTF::NIL) continue;
+            if (element or child.Attribs.empty() or not child.isTag()) return false;
+            element = &child;
+         }
+         if (not element) return false;
+         Candidate = element;
+         test.remove_prefix(document_test.size());
+         test.remove_suffix(1);
+      }
+
+      if (test.starts_with("element(") or test.starts_with("attribute(")) {
+         if (attribute_axis != test.starts_with("attribute(")) return false;
+         if (not test.ends_with(')') or not Candidate or Candidate->Attribs.empty()) return false;
+         if (attribute_axis and not Attribute) return false;
+         if (not attribute_axis and (not Candidate->isTag() or (Candidate->Attribs[0].Name IS "#document") or
+             ((Candidate->Flags & (XTF::INSTRUCTION | XTF::COMMENT)) != XTF::NIL))) return false;
+
+         test.remove_prefix(test.find('(') + 1);
+         test.remove_suffix(1);
+         auto comma = test.find(',');
+         auto name = test.substr(0, comma);
+         if (not name.empty() and (name != "*")) {
+            std::string_view actual = attribute_axis ? Attribute->Name : Candidate->Attribs.front().Name;
+            auto colon = name.find(':');
+            auto actual_colon = actual.find(':');
+            if (name.substr(colon + 1) != actual.substr(actual_colon + 1)) return false;
+
+            std::optional<std::string> uri;
+            if (colon != name.npos) uri = resolve_namespace_uri(context, name.substr(0, colon));
+            else if (not attribute_axis) uri = resolve_default_element_namespace(context);
+            auto expected_id = uri and not uri->empty() ? kt::strhash(*uri) : 0;
+            auto actual_id = Candidate->NamespaceID;
+            if (attribute_axis) {
+               actual_id = 0;
+               if (actual_colon != actual.npos) {
+                  auto prefix = actual.substr(0, actual_colon);
+                  if (auto id = resolve_namespace(prefix, Candidate)) actual_id = *id;
+                  else if (auto ns = resolve_namespace_uri(context, prefix)) actual_id = kt::strhash(*ns);
+                  else return false;
+               }
+            }
+            if (actual_id != expected_id) return false;
+         }
+         if (comma IS test.npos) return true;
+
+         auto annotation = test.substr(comma + 1);
+         if (annotation.ends_with('?')) annotation.remove_suffix(1);
+         else if (not attribute_axis and xpath::accessor::is_element_explicitly_nilled(context, Candidate)) {
+            return false;
+         }
+
+         using Type = xml::schema::SchemaType;
+         auto &registry = xml::schema::registry();
+         auto expected = registry.find_descriptor(annotation);
+         auto actual = xpath::accessor::infer_schema_type(context, Candidate, Attribute);
+         if (not actual) actual = registry.find_descriptor(attribute_axis ? Type::XSUntypedAtomic : Type::XSUntyped);
+         return expected and actual and actual->is_derived_from(expected->schema_type);
+      }
+   }
+
    if (attribute_axis) {
       if (not Attribute) return false;
       if (NodeTest->type IS XQueryNodeType::NODE_TYPE_TEST) return NodeTest->value IS "node";
@@ -404,7 +480,9 @@ bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, X
 
    if (not Candidate) return false;
 
-   if (NodeTest->type IS XQueryNodeType::WILDCARD) return Candidate->isTag();
+   if (NodeTest->type IS XQueryNodeType::WILDCARD) {
+      return Candidate->isTag() and ((Candidate->Flags & (XTF::INSTRUCTION | XTF::COMMENT)) IS XTF::NIL);
+   }
 
    if (NodeTest->type IS XQueryNodeType::NAME_TEST) {
       std::string_view test_name = NodeTest->value;
