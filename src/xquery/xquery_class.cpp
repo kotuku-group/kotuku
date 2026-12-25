@@ -1028,6 +1028,9 @@ XQuery expression or XQuery module.  Variable resolution precedence is:
 The C++ prototype is `ERR ResolveVariable(objXQuery *Query, std::string_view Name, XPathValue *Result, APTR Meta)`.
 Script callbacks are not supported.
 
+A number is untyped by default, so arithmetic promotes it to `xs:double`.  Set `is_integer` in the `Result` to declare a
+whole number as an `xs:integer`.
+
 Return `ERR::Okay` when the variable is recognised and `Result` has been populated, `ERR::Search` when the name is
 unknown, or another error code to abort evaluation.
 

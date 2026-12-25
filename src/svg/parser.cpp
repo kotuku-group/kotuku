@@ -105,6 +105,7 @@ std::string svgState::scoped_paint_id(const XTag &Tag, std::string_view ID) noex
       if (not Self->ParamsModified) {
          if (auto it = m_param_scope->Values.find(Name); it != m_param_scope->Values.end()) {
             scoped = it->second ? &*it->second : nullptr;
+            if (scoped) scoped_kind = declared_value_kind(Self, Name, *scoped);
          }
          else {
             scoped = document;

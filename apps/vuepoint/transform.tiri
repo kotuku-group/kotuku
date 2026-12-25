@@ -62,6 +62,8 @@ end
 * `keys`: a function returning the keys held down, as a table with the booleans `ctrl` and `space`.  Ctrl+wheel
   zooms, and Space plus the left button pans.  Pointer events carry no qualifiers, so the application tracks them.
 * `changed`: called with the transform after the scale, rotation or flip changes.
+* `tileMode`: repeat the image while it fits the view and leaves space on either axis.
+* `tileBounds`: receives the rectangle to fill in content coordinates, or no arguments to stop tiling.
 
 Content opens at actual size.  Returns a table with the fields `scale`, `rotation` (0, 90, 180 or 270, clockwise),
 `flipX`, `flipY` and `fit` (true while the scale follows the view size), and the methods below.
@@ -93,6 +95,8 @@ vpt.new = function(Options:table!):table
    local pan:table -- Set while the user drags the page
    local busy = false
    local again = false
+   local tile_mode = Options.tileMode is true
+   local tiling = false
 
    function notify()
       if Options.changed then Options.changed(tf) end
@@ -118,6 +122,23 @@ vpt.new = function(Options:table!):table
       y = math.floor(math.clamp(Y, math.min(View.height - Page.height, 0), 0))
       if Page.x != x then Page.x = x end
       if Page.y != y then Page.y = y end
+   end
+
+   -- Opposite corners suffice for quarter turns and flips.  Keep the fill anchored at the native origin even
+   -- when an odd number of spare pixels leaves a larger margin on one side.
+
+   function updateTiles(ViewWidth:num!, ViewHeight:num!)
+      if not Options.tileBounds or not (tile_mode or tiling) then return end
+      local ew, eh = math.ceil(tf.extentW), math.ceil(tf.extentH)
+      if tile_mode and (ew <= ViewWidth) and (eh <= ViewHeight) and ((ew < ViewWidth) or (eh < ViewHeight)) then
+         local x1, y1 = tf.pageToContent(0, 0)
+         local x2, y2 = tf.pageToContent(ViewWidth, ViewHeight)
+         tiling = true
+         Options.tileBounds(math.min(x1, x2), math.min(y1, y2), math.abs(x2 - x1), math.abs(y2 - y1))
+      elseif tiling then
+         tiling = false
+         Options.tileBounds()
+      end
    end
 
    -- Size the page for the current scale and rotation, centre the content in it and update the matrix.  The page
@@ -148,6 +169,7 @@ vpt.new = function(Options:table!):table
          f'scale({fx} {fy}) rotate({tf.rotation}) scale({tf.scale}) translate({-width * 0.5} {-height * 0.5})')
 
       setPagePosition(Page.x, Page.y)
+      updateTiles(vw, vh)
    end
 
    -- Lay out again, then move the page so that the content point (CX, CY) is at view position (VX, VY).
@@ -207,6 +229,12 @@ vpt.new = function(Options:table!):table
 
    ---------------------------------------------------------------------------------------------------------------
    -- Public operations
+
+   tf.setTileMode = function(Enabled:bool!)
+      tile_mode = Enabled
+      updateTiles(View.width, View.height)
+      redraw()
+   end
 
    -- The scale at which the rotated content fits the view.
 

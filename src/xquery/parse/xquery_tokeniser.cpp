@@ -186,8 +186,6 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
    input = XPath;
    position = 0;
    length = input.size();
-   previous_token_type = XPathTokenType::UNKNOWN;
-   prior_token_type = XPathTokenType::UNKNOWN;
    block.ensure_storage();
    if (block.storage) block.storage->reset();
    auto &tokens = block.tokens;
@@ -531,8 +529,6 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
          }
 
          tokens.emplace_back(type, input.substr(start, 1), start, 1);
-         prior_token_type = previous_token_type;
-         previous_token_type = tokens.back().type;
       }
       else {
          XPathToken token = scan_operator();
@@ -544,7 +540,7 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
                token = scan_number();
             }
             else if (is_name_start_char(current())) {
-               token = scan_identifier();
+               token = scan_identifier(tokens);
             }
             else {
                size_t start = position;
@@ -559,14 +555,11 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
          else if (token.type IS XPathTokenType::LPAREN) paren_depth++;
          else if (token.type IS XPathTokenType::RPAREN and paren_depth > 0) paren_depth--;
 
-         prior_token_type = previous_token_type;
-         previous_token_type = token.type;
          tokens.push_back(std::move(token));
       }
    }
 
    tokens.emplace_back(XPathTokenType::END_OF_INPUT, std::string_view(), position, 0);
-   previous_token_type = XPathTokenType::END_OF_INPUT;
    return block;
 }
 
@@ -574,7 +567,7 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
 // Scans and tokenizes an identifier or keyword from the current position. Checks the scanned name against
 // the keyword mappings to determine if it's a reserved word (like 'and', 'or', 'if') or a regular identifier.
 
-XPathToken XPathTokeniser::scan_identifier()
+XPathToken XPathTokeniser::scan_identifier(const std::vector<XPathToken> &Tokens)
 {
    size_t start = position;
 
@@ -609,13 +602,40 @@ XPathToken XPathTokeniser::scan_identifier()
 
    XPathTokenType type = XPathTokenType::IDENTIFIER;
 
-   auto peek_non_whitespace_char = [&]() -> char {
+   auto remaining_input = [&]() -> std::string_view {
       size_t lookahead = position;
       while (lookahead < length and is_whitespace(input[lookahead])) lookahead++;
-      return lookahead < length ? input[lookahead] : '\0';
+      return input.substr(lookahead);
    };
 
-   if (match != keyword_mappings.end()) {
+   auto previous_token_type = Tokens.empty() ? XPathTokenType::UNKNOWN : Tokens.back().type;
+   auto prior_token_type = Tokens.size() < 2 ? XPathTokenType::UNKNOWN : Tokens[Tokens.size() - 2].type;
+
+   // Variable names and path name tests are operands even when they match keywords.  Look past a QName
+   // prefix so that $n:count and /r/@n:count also allow a following '*' or '<' operator.
+
+   auto is_operand_name = [&]() -> bool {
+      auto before_name = previous_token_type;
+      if ((before_name IS XPathTokenType::COLON) and (Tokens.size() >= 3) and
+          ((prior_token_type IS XPathTokenType::IDENTIFIER) or (prior_token_type IS XPathTokenType::WILDCARD))) {
+         const auto &prefix = Tokens[Tokens.size() - 2];
+         if ((prefix.position + prefix.length != Tokens.back().position) or (Tokens.back().position + 1 != start)) {
+            return false;
+         }
+         before_name = Tokens[Tokens.size() - 3].type;
+      }
+
+      if (before_name IS XPathTokenType::DOLLAR) return true;
+      if ((before_name IS XPathTokenType::AT) or (before_name IS XPathTokenType::AXIS_SEPARATOR) or
+          (before_name IS XPathTokenType::SLASH) or (before_name IS XPathTokenType::DOUBLE_SLASH)) {
+         // Preserve calls, kind tests and constructors.  '(:' starts a comment, not an argument list.
+         auto next = remaining_input();
+         return next.starts_with("(:") or (not next.starts_with('(') and not next.starts_with('{'));
+      }
+      return false;
+   };
+
+   if ((match != keyword_mappings.end()) and not is_operand_name()) {
       bool treat_as_keyword = true;
 
       switch (match->type) {
@@ -628,7 +648,7 @@ XPathToken XPathTokeniser::scan_identifier()
             break;
          case XPathTokenType::MAP:
          case XPathTokenType::ARRAY:
-            treat_as_keyword = (peek_non_whitespace_char() IS '{');
+            treat_as_keyword = remaining_input().starts_with('{');
             break;
          case XPathTokenType::NAMESPACE:
             treat_as_keyword = (previous_token_type IS XPathTokenType::DECLARE) or

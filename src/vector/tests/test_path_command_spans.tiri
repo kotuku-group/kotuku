@@ -20,6 +20,18 @@ function assertCommand(Path, Index, Type, X, Y)
    assert(command.x ≈ X and command.y ≈ Y, f'Command {Index} has the wrong coordinates.')
 end
 
+@Test function LargeCompoundPath()
+   local scene, viewport, path = newPath('M0 0' .. string.rep('L1 1L2 2', 5000) .. 'ZM3 4L5 6Z')
+   assert(path.totalCommands is 10005, 'Keep all subpaths beyond 8192 commands in one winding group.')
+   assertCommand(path, 10003, PE_Line, 5, 6)
+   try
+      path.sequence = 'M0 0L1 1 +'
+   except e when ERR_Syntax
+   success
+      assert(false, 'Reject a malformed implicit repeat that consumes no input.')
+   end
+end
+
 @Test function TypedCommandArrays()
    commands = array<struct<PathCommand>> {
       struct.new('PathCommand', { type=PE_Move, x=10, y=20 }),

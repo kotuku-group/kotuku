@@ -52,7 +52,8 @@ chosen from the file extension, and PNG is used if there is none.  SVG documents
 <row><cell><p>Middle button, or Space + left button</p></cell><cell><p>Drag to move the view.</p></cell></row>
 </table></p>
 
-<p>Rotating and flipping change the view only.  Save As writes the original image.</p>
+<p>Turn on Tile Mode to repeat a centred image or SVG into the empty space around it.  Tiling pauses when the
+image is too large to fit.  Tiling, rotating and flipping change the view only.  Save As writes the original image.</p>
 
 <h2>Browsing</h2>
 
@@ -223,6 +224,7 @@ ffmpeg -f image2pipe -framerate 60 -c:v png -i pipe:0 -c:v libx264 -pix_fmt yuv4
    local glFrameRate = DEFAULT_FRAME_RATE
    local glPlaying = glArgs.animate is true -- SVG animations play when opened; the animation bar changes this
    local glShowSource = false -- SVG and RIPL files are shown as source text; Source and F4 change this
+   local glTileMode = false   -- Keep the choice while browsing and reloading files
    local glRepeat = true      -- SVG animations return to the start at the end; the bar's Repeat button changes this
    local glOutputMode = SVGM_FINAL -- The SVG output chosen with Output, kept while the same file is reloaded
    local glAnimBar:table      -- See apps/vuepoint/animation.tiri; nil unless an animated SVG is shown
@@ -252,6 +254,7 @@ ffmpeg -f image2pipe -framerate 60 -c:v png -i pipe:0 -c:v libx264 -pix_fmt yuv4
    ITEM_PARAMS       <const> = 20
    ITEM_SOURCE       <const> = 21
    ITEM_OUTPUT       <const> = 22
+   ITEM_TILE_MODE    <const> = 23
 
    BACKGROUND_LABELS <const> = {
       checkerboard = 'Checkerboard', theme = 'Theme Background', black = 'Black', white = 'White'
@@ -263,7 +266,7 @@ ffmpeg -f image2pipe -framerate 60 -c:v png -i pipe:0 -c:v libx264 -pix_fmt yuv4
 
    TRANSFORM_ITEMS <const> = array<int> {
       ITEM_FIT, ITEM_ACTUAL_SIZE, ITEM_ZOOM_IN, ITEM_ZOOM_OUT, ITEM_ROTATE_LEFT, ITEM_ROTATE_RIGHT, ITEM_FLIP_H,
-      ITEM_FLIP_V
+      ITEM_FLIP_V, ITEM_TILE_MODE
    }
 
    glScript = obj.find('self')
@@ -314,6 +317,24 @@ function syncAnimationBar()
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- Keep Tile Mode selected while zooming, even when the image temporarily fills the view.
+
+function updateTileItem()
+   if glTileMode and glViewer.transform then
+      glAppBar.selectItem(ITEM_TILE_MODE)
+   else
+      glAppBar.deselectItem(ITEM_TILE_MODE)
+   end
+end
+
+function toggleTileMode()
+   glViewer.transform ?! return
+   glTileMode = not glTileMode
+   glViewer.transform.setTileMode(glTileMode)
+   updateTileItem()
+end
+
+----------------------------------------------------------------------------------------------------------------------
 -- Replace the active viewer.  Constructor is called to create the new one.
 
 function setViewer(Constructor:func!)
@@ -344,6 +365,7 @@ function setViewer(Constructor:func!)
       for id in values(TRANSFORM_ITEMS) do
          if glViewer.transform then glAppBar.enableItem(id) else glAppBar.disableItem(id) end
       end
+      updateTileItem()
    end
 
    updateViewerTools()
@@ -493,6 +515,7 @@ function displayFile(Path:str, Browse:bool, Reload:bool)
                animate   = glPlaying,
                frameRate = glFrameRate,
                loop      = glRepeat,
+               tileMode  = glTileMode,
                -- Pausing at the end of a document that does not repeat leaves glPlaying alone, so that the next
                -- document still plays.
                stateChanged = function(Viewer:table!, Reason:str)
@@ -1311,6 +1334,8 @@ end
             viewTransform()?.flip(false)
          end)
          Bar.addBreak()
+         Bar.addItem(ITEM_TILE_MODE, 'Tile Mode', 'Tile Mode - Repeat the Centred Image', 'layout/tiles_nine',
+            toggleTileMode)
          Bar.addItem(ITEM_BACKGROUND, 'Background', 'Background for Transparent Images', 'layout/grid',
             backgroundMenu)
          Bar.addItem(ITEM_FULLSCREEN, 'Full Screen', 'Full Screen (F11)', 'items/fullscreen', function()
