@@ -389,7 +389,7 @@ end
    check light.mtSetDistantLight(45, 30)
    local plain <close> = render(filter, source)
 
-   local lighting = scene.new('VectorLighting', { matcapPath='environments:studio.svg',
+   local lighting = scene.new('VectorLighting', { matcapPath='environments:Studio.svg',
       matcapProjection=MTP_EQUIRECTANGULAR, matcapMode=MTC_ENVIRONMENT })
    local lit <close> = render(filter, source)
    assert(not samePixels(lit, plain), 'An HDR scene environment must light the surface')
@@ -410,7 +410,7 @@ end
 
 @Test function ConcurrentFiltersShareSceneEnvironment()
    local scene <close> = makeScene()
-   scene.new('VectorLighting', { matcapPath='environments:studio.svg',
+   scene.new('VectorLighting', { matcapPath='environments:Studio.svg',
       matcapProjection=MTP_EQUIRECTANGULAR, matcapMode=MTC_ENVIRONMENT })
    local first, _, _ = makeFilter(scene, LLS_SCENE, LT_COMBINED)
    local second, _, _ = makeFilter(scene, LLS_SCENE, LT_COMBINED)

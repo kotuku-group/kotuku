@@ -45,12 +45,12 @@ function newZoomableView(Target:obj!, Width:num!, Height:num!):<obj, obj, obj, o
 end
 
 function newTransform(View:obj!, Page:obj!, Stage:obj!, Content:obj!, Width:num!, Height:num!, Upscale:bool,
-   Options:table, TileBounds:func!):table
+   Options:table, TileBounds:func!, InputViewport:obj):table
    return vpt.new({
       view = View, page = Page, stage = Stage, content = Content,
       width = Width, height = Height, upscale = Upscale,
       keys = Options?.keys, changed = Options?.transformChanged,
-      tileMode = Options?.tileMode, tileBounds = TileBounds
+      tileMode = Options?.tileMode, tileBounds = TileBounds, inputViewport = InputViewport
    })
 end
 
@@ -228,7 +228,8 @@ function newSVGViewer(Target:obj!, Path:str!, Options:table):table
          view       = view,
          page       = page,
          content    = content,
-         transform  = newTransform(view, page, stage, content, width, height, true, Options, tileBounds),
+         -- Wheel events over interactive SVG shapes bubble only as far as the pattern's own scene.
+         transform  = newTransform(view, page, stage, content, width, height, true, Options, tileBounds, target),
          svg        = svg,
          paramNames = names,
          paramSchema = schema?? ? json.decode(schema).params : array<any>,

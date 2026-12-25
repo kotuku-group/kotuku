@@ -24,7 +24,7 @@ siblings.  Each light can have its own colour, intensity, range and shadow setti
 The <fl>Azimuth</fl> and <fl>Elevation</fl> fields offer a simple means of configuring a single distant light.</li>
 <li>Ambient light, which is set with <fl>Ambient</fl>.</li>
 <li>Image based lighting from a matcap or an environment panorama, which is set with <fl>Matcap</fl> or <fl>MatcapPath</fl>.  SVG
-environments such as <code>environments:studio.svg</code> retain their high dynamic range.</li>
+environments such as <code>environments:Studio.svg</code> retain their high dynamic range.</li>
 </list>
 <p>Only the light sources are defined here.  The response of a surface to the light, such as its roughness and metalness, remains a property of each effect.  Effects that do not opt into scene lighting are unaffected by this class.</p>
 <p>Every change to the lighting is reported to the scene, which invalidates the content of buffered viewports and the cached results of the effects that rely on it.  The scene is not redrawn automatically, so that several fields can be changed before a single redraw is scheduled.</p></description>
@@ -360,7 +360,7 @@ means that the light is unlimited.  A distant light cannot have a range.</li>
       <type>STRING</type>
       <description>
 <p>Set this field to the path of an image file that the <class name="Image">Image</class> class supports, or of an SVG document, to use it as the <fl>Matcap</fl>.  The file is loaded immediately.  If it cannot be loaded, the error is returned and the current image, if any, is kept.  Setting the field to an empty string removes the image, and setting <fl>Matcap</fl> clears the field.</p>
-<p>SVG documents such as the panoramas of the <code>environments:</code> volume are rendered at their native size, and parameters can be passed in a query string, as in <code>environments:bridge.svg?brightness=1.2</code>.  If the document produces HDR content, as most of the bundled environments do by default, it is rendered in linear floating point so that its highlights are retained for reflections and bloom.  Pass <code>?hdr=0</code> to render it as a 32-bit image instead.</p>
+<p>SVG documents such as the panoramas of the <code>environments:</code> volume are rendered at their native size, and parameters can be passed in a query string, as in <code>environments:Bridge.svg?brightness=1.2</code>.  If the document produces HDR content, as most of the bundled environments do by default, it is rendered in linear floating point so that its highlights are retained for reflections and bloom.  Pass <code>?hdr=0</code> to render it as a 32-bit image instead.</p>
 <p>Panoramas require a <fl>MatcapProjection</fl> of <code>EQUIRECTANGULAR</code>, which is not selected automatically.</p>
       </description>
     </field>

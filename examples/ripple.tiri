@@ -145,18 +145,20 @@ end
    do
       local err, dir = mSys.OpenDir('environments:', RDF_FILE)
       if err is ERR_Okay then
+         local word_break = r'([a-z])([A-Z])'
          while mSys.ScanDir(dir) is ERR_Okay do
             local name = dir.info.name
             if name.lower().endsWith('.svg') then
-               local label = name.sub(0, -4).replace('_', ' ').cap()
-               ENVIRONMENTS.push({ label = label, path = 'environments:' .. name })
+               local stem = name.sub(0, -4)
+               local label = word_break.replace(stem, '$1 $2').lower().cap()
+               ENVIRONMENTS.push({ label = label, stem = stem, path = 'environments:' .. name })
             end
          end
       end
       ENVIRONMENTS.sort((A, B) => A.label < B.label)
       ENVIRONMENTS.insert(0, { label = 'None' })
-      local selected = glArgs.environment.replace('_', ' ').lower()
-      local entry = ENVIRONMENTS.find(Item => Item.label.lower() is selected)
+      local selected = glArgs.environment.lower()
+      local entry = ENVIRONMENTS.find(Item => (Item.label.lower() is selected) or (Item.stem?.lower() is selected))
       if not entry then raise ERR_Args, f'Unknown environment "{glArgs.environment}".' end
       selectEnvironment(entry, glArgs.rotationX, glArgs.rotationY)
    end

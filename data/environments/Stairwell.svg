@@ -52,7 +52,7 @@ The glazed bay faces x = 651.  The lower flight crosses the rear meridian.
     };
     declare function local:arc($c, $l, $r, $h) {
       let $n := max((2, ceiling(abs($r - $l) div 13)))
-      return string-join(for $i in 0 to $n
+      return string-join(for $i in 0 to xs:integer($n)
         let $x := $l + ($r - $l) * $i div $n
         return concat(xvg:fmt($x, 2), ' ', xvg:fmt(local:row($c, $x, $h), 2)), ' ')
     };

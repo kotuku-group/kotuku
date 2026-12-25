@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg"
+  width="475" height="475" viewBox="0 0 475 475" preserveAspectRatio="xMidYMid slice">
   <title>HerringboneCheck</title>
   <desc>A red and black check with fine lines through each block, woven in a herringbone twill that reverses
     direction at each fine line.</desc>

@@ -62,7 +62,7 @@ Features toggles select the enhancements that LightingFX applies to the SVG ligh
 them set the strength of the cavity and detail features and the width of the shadow edge.
 
 For automated checks, snapshot=<file> renders the lit scene of a surface to an image file and exits without opening a
-window.  surface=<file name>, view=<output>, environment=<label> and material=<label> select the settings.
+window.  surface=<file name>, view=<output>, environment=<label or filename stem> and material=<label> select the settings.
 tonemap=<curve> enables HDR with an operator of xvg:feToneMap.  Any slider can be set by its name in glParams.
 An explicit roughness, metalness or reflectivity argument overrides the corresponding map in the lit scene.
 
@@ -221,11 +221,13 @@ An explicit roughness, metalness or reflectivity argument overrides the correspo
       local err, dir = mSys.OpenDir('environments:', RDF_FILE)
       if err != ERR_Okay then return entries end
 
+      local word_break = r'([a-z])([A-Z])'
       while mSys.ScanDir(dir) is ERR_Okay do
          local name = dir.info.name
          if (dir.info.flags has RDF_FILE) and name.lower().endsWith('.svg') then
             local base = name.sub(0, -4)
-            entries.push({ label = base.replace('_', ' ').cap(), panorama = base })
+            local label = word_break.replace(base, '$1 $2').lower().cap()
+            entries.push({ label = label, panorama = base })
          end
       end
 
@@ -836,7 +838,7 @@ function findIndex(Items:array<table>!, Label:str):num
 end
 
 function selectEnvironment(Label:str)
-   local entry = findItem(ENVIRONMENTS, Label) ?? ENVIRONMENTS[0]
+   local entry = findItem(ENVIRONMENTS, Label) ?? ENVIRONMENTS.find(Item => Item.panorama is Label) ?? ENVIRONMENTS[0]
    glParams.environment = (entry.path or entry.panorama) and entry or nil
    glEnvironmentBox?.setText(entry.label)
 end

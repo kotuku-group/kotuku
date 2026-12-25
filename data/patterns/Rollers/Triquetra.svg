@@ -1,6 +1,7 @@
   <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
 
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="440" height="512" viewBox="0 0 440 512" preserveAspectRatio="xMidYMid slice">
   <title>Triquetra knotwork</title>
   <desc>A chain of interlaced triquetra knots that alternately point up and down, with the lobes of neighbouring
     knots woven together.  Rendered as a flat fill for use as a horizontal border.  Parameters: fore.</desc>

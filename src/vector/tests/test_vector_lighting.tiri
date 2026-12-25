@@ -266,15 +266,15 @@ end
    local scene <close> = newScene()
    local lighting = scene.new('VectorLighting', { })
 
-   lighting.matcapPath = 'environments:studio.svg?hdr=0'
+   lighting.matcapPath = 'environments:Studio.svg?hdr=0'
    local bitmap = lighting.matcap
    assert(bitmap != nil, 'An SDR environment is rendered to a bitmap')
    assert(bitmap.width is 1024 and bitmap.height is 512, 'The environment is rendered at its native size')
-   assert(lighting.matcapPath is 'environments:studio.svg?hdr=0', 'The path is retained')
+   assert(lighting.matcapPath is 'environments:Studio.svg?hdr=0', 'The path is retained')
 
-   lighting.matcapPath = 'environments:studio.svg'
+   lighting.matcapPath = 'environments:Studio.svg'
    assert(lighting.matcap is nil, 'An HDR environment is not exposed as an 8-bit bitmap')
-   assert(lighting.matcapPath is 'environments:studio.svg', 'The HDR path is retained')
+   assert(lighting.matcapPath is 'environments:Studio.svg', 'The HDR path is retained')
 
    local failed = false
    try
@@ -283,7 +283,7 @@ end
       failed = true
    end
    assert(failed, 'A missing file is reported')
-   assert(lighting.matcapPath is 'environments:studio.svg', 'A failed load keeps the current environment')
+   assert(lighting.matcapPath is 'environments:Studio.svg', 'A failed load keeps the current environment')
 
    lighting.matcapPath = ''
    assert(lighting.matcapPath is nil and lighting.matcap is nil, 'An empty path removes the environment')
@@ -320,7 +320,7 @@ end
    probe.expectRefresh('Ambient', function(Lighting) Lighting.ambient = '#404040' end)
    probe.expectRefresh('Units', function(Lighting) Lighting.units = VUNIT_BOUNDING_BOX end)
    probe.expectRefresh('MatcapRotation', function(Lighting) Lighting.matcapRotation = 30 end)
-   probe.expectRefresh('MatcapPath', function(Lighting) Lighting.matcapPath = 'environments:studio.svg?hdr=0' end)
+   probe.expectRefresh('MatcapPath', function(Lighting) Lighting.matcapPath = 'environments:Studio.svg?hdr=0' end)
    probe.expectRefresh('ClearLights', function(Lighting) check Lighting.mtClearLights() end)
 end
 

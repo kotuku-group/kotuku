@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg"
+  width="500" height="500" viewBox="0 0 500 500" preserveAspectRatio="xMidYMid slice">
   <title>Quilt block</title>
   <desc>A repeating patchwork quilt block in cream, blue and rust linen, with stitched seams and a coarse plain
     weave.</desc>

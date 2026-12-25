@@ -48,17 +48,17 @@ function checkPanorama(Name:str)
 end
 
 @Test function Studio()
-   checkPanorama('studio')
+   checkPanorama('Studio')
 end
 
 @Test function Church()
-   checkPanorama('church')
+   checkPanorama('Church')
 end
 
 @Test function Entrance()
-   checkPanorama('entrance')
+   checkPanorama('Entrance')
 end
 
 @Test function Fire()
-   checkPanorama('fire')
+   checkPanorama('Fire')
 end

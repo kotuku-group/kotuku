@@ -20,6 +20,7 @@
         <xvg:param name="reflectivity" type="number" default="0.9" min="0" max="1" step="0.05" clamp="true"
           label="Reflectivity"/>
       </xvg:group>
+
       <xvg:group label="Brushing">
         <xvg:param name="grain" type="number" default="1" min="0" max="3" step="0.05" clamp="true" label="Grain"/>
         <xvg:param name="direction" type="string" default="vertical" label="Direction">
@@ -28,8 +29,9 @@
         </xvg:param>
         <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
       </xvg:group>
+
       <xvg:group label="Lighting">
-        <xvg:param name="environment" type="string" default="none" strict="false" label="Environment"
+        <xvg:param name="environment" type="string" default="Studio" strict="false" label="Environment"
           desc="Bundled environment name or path, or none for the built-in lights."/>
         <xvg:param name="brightness" type="number" default="1" min="0" max="4" step="0.05" clamp="true"
           label="Brightness"/>
@@ -47,7 +49,7 @@
     <xvg:let name="metal" expr="if ($tint = ('', 'none')) then '#ffffff' else $tint"/>
     <xvg:let name="scene" expr="if (lower-case($environment) = ('', 'none')) then 'none'
       else if (contains($environment, ':') or contains($environment, '.')) then $environment
-      else concat('environments:', lower-case($environment), '.svg')"/>
+      else concat('environments:', $environment, '.svg')"/>
 
     <!-- The filter extends 6 units beyond every edge, because rounding would otherwise leave a blank row or column of
          pixels at some sizes.  'Along' and 'across' are relative to the brushed lines. -->

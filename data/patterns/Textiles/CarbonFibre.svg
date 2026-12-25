@@ -1,59 +1,392 @@
-<svg xmlns="http://www.w3.org/2000/svg">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
-  <title>Carbon fibre</title>
-  <desc>A woven carbon fibre in a 2/2 twill, with each tow shaded to catch the light and the warp
-    and weft reflecting differently.</desc>
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="640" height="640" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice">
+  <title>Carbon Fibre</title>
+  <desc>Woven carbon fibre, made of flat tows that are each a ribbon of fine filaments.  A filament reflects light to
+    all sides but not along its length, so the warp and the weft catch different parts of the room, and each tow fades
+    to black where it dives under another.  Parameters: baseColour is the colour of the fibres where they catch the
+    light; accent colours the weft, for cloth that is woven with a second fibre; weave selects twill, plain, satin or
+    unidirectional cloth; direction lays the tows straight or on the bias; tows sets the number of tows across the
+    tile, rounded to suit the weave; crimp scales how steeply the tows bend over one another; gap scales the space
+    between them; filament scales the contrast of the fine lines along the tows; drape scales the gentle waves in the
+    cloth; irregularity scales the differences between tows; variation selects another piece of cloth; reflectivity
+    is the strength of the reflections; polish sharpens them; coat adds a layer of clear, glossy resin; environment
+    names the bundled panorama that is reflected, or none for a built-in studio light; and brightness, saturation and
+    rotation adjust its light.</desc>
+
   <defs>
-    <linearGradient id="gradTextilesCarbonFibreWarp" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#0f1012"/>
-      <stop offset="0.45" stop-color="#3d3f44"/>
-      <stop offset="0.6" stop-color="#33353a"/>
-      <stop offset="1" stop-color="#0d0e10"/>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#b9ada3" alpha="false" label="Fibre Colour"/>
+        <xvg:param name="accent" type="colour" default="none" alpha="false" label="Weft Colour"/>
+      </xvg:group>
+      <xvg:group label="Weave">
+        <xvg:param name="weave" type="string" default="twill" label="Weave">
+          <xvg:option value="twill" label="Twill"/>
+          <xvg:option value="plain" label="Plain"/>
+          <xvg:option value="satin" label="Satin"/>
+          <xvg:option value="unidirectional" label="Unidirectional"/>
+        </xvg:param>
+        <xvg:param name="direction" type="string" default="straight" label="Direction">
+          <xvg:option value="straight" label="Straight"/>
+          <xvg:option value="bias" label="Bias"/>
+        </xvg:param>
+        <xvg:param name="tows" type="int" default="20" min="8" max="64" step="4" clamp="true" label="Tows"/>
+        <xvg:param name="crimp" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Crimp"/>
+        <xvg:param name="gap" type="number" default="1" min="0" max="3" step="0.05" clamp="true" label="Gaps"/>
+        <xvg:param name="filament" type="number" default="1" min="0" max="2" step="0.05" clamp="true"
+          label="Filaments"/>
+        <xvg:param name="drape" type="number" default="0.5" min="0" max="2" step="0.05" clamp="true" label="Drape"/>
+        <xvg:param name="irregularity" type="number" default="1" min="0" max="2" step="0.05" clamp="true"
+          label="Irregularity"/>
+        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+      </xvg:group>
+      <xvg:group label="Finish">
+        <xvg:param name="reflectivity" type="number" default="0.8" min="0" max="1" step="0.05" clamp="true"
+          label="Reflectivity"/>
+        <xvg:param name="polish" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true" label="Polish"/>
+        <xvg:param name="coat" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Resin Coat"/>
+      </xvg:group>
+      <xvg:group label="Lighting">
+        <xvg:param name="environment" type="string" default="none" strict="false" label="Environment"
+          desc="Bundled environment name or path, or none for the built-in studio light."/>
+        <xvg:param name="brightness" type="number" default="1" min="0" max="4" step="0.05" clamp="true"
+          label="Brightness"/>
+        <xvg:param name="saturation" type="number" default="1" min="0" max="2" step="0.05" clamp="true"
+          label="Saturation" desc="Colour of the environment."/>
+        <xvg:param name="rotation" type="number" default="0" min="0" max="360" step="1" label="Rotation"
+          desc="Turns the environment."/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- Each weave repeats after a number of tows.  The warp floats over the first few of them, and the weft over the
+         rest.  Each column of the weave is offset from the last by a step. -->
+
+    <xvg:let name="w" expr="(index-of(('twill', 'plain', 'satin', 'unidirectional'), $weave), 1)[1]"/>
+    <xvg:let name="repeat" expr="(4, 2, 8, 1)[$w]"/>
+    <xvg:let name="float" expr="(2, 1, 7, 1)[$w]"/>
+    <xvg:let name="step" expr="(1, 1, 3, 0)[$w]"/>
+    <xvg:let name="under" expr="max((1, $repeat - $float))"/>
+    <xvg:let name="bent" expr="(1, 1.2, 0.8, 0)[$w]"/>
+    <xvg:let name="bias" expr="if ($direction = 'bias') then 1 else 0"/>
+    <xvg:let name="columns" expr="$repeat * max((1, round($tows * (if ($bias = 1) then 0.7071 else 1) div $repeat)))"/>
+    <xvg:let name="pitch" expr="640 div $columns * (if ($bias = 1) then 0.7071 else 1)"/>
+    <xvg:let name="salt" expr="($variation * 7.139) mod 100"/>
+    <xvg:let name="width" expr="1 - 0.02 * $gap"/>
+    <xvg:let name="tilt" expr="0.3 * $crimp * $bent"/>
+    <xvg:let name="sway" expr="0.2 * $drape"/>
+    <xvg:let name="weft" expr="if ($accent = ('', 'none')) then $baseColour else $accent"/>
+    <xvg:let name="depth" expr="0.13 * $pitch * (0.25 + 0.75 * $crimp)"/>
+    <xvg:let name="builtIn" expr="if (lower-case($environment) = ('', 'none')) then 1 else 0"/>
+    <xvg:let name="scene" expr="if ($builtIn = 1) then '#carbonStudio'
+      else if (contains($environment, ':') or contains($environment, '.')) then $environment
+      else concat('environments:', $environment, '.svg')"/>
+
+    <!-- The built-in light: a dark room with a broad softbox overhead and a weak light low on one side. -->
+
+    <linearGradient id="carbonSoftbox" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset="1" stop-color="#d8d8d8"/>
     </linearGradient>
-    <linearGradient id="gradTextilesCarbonFibreWeft" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#0c0d0f"/>
-      <stop offset="0.45" stop-color="#2a2c30"/>
-      <stop offset="0.6" stop-color="#24262a"/>
-      <stop offset="1" stop-color="#0b0c0e"/>
-    </linearGradient>
-    <linearGradient id="gradTextilesCarbonFibreEndsV" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#000" stop-opacity="0.6"/>
-      <stop offset="0.22" stop-color="#000" stop-opacity="0"/>
-      <stop offset="0.78" stop-color="#000" stop-opacity="0"/>
-      <stop offset="1" stop-color="#000" stop-opacity="0.6"/>
-    </linearGradient>
-    <linearGradient id="gradTextilesCarbonFibreEndsH" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#000" stop-opacity="0.6"/>
-      <stop offset="0.22" stop-color="#000" stop-opacity="0"/>
-      <stop offset="0.78" stop-color="#000" stop-opacity="0"/>
-      <stop offset="1" stop-color="#000" stop-opacity="0.6"/>
-    </linearGradient>
-    <pattern id="pidTextilesCarbonFibre" patternUnits="userSpaceOnUse" width="24" height="24" viewBox="0 0 24 24">
-      <rect width="24" height="24" fill="#060607"/>
-      <g fill="none">
-      <!-- Each tow floats over two crossings, curving under at its ends -->
-      <rect x="0.4" y="0.4" width="5.2" height="11.2" fill="url(#gradTextilesCarbonFibreWarp)"/>
-      <rect x="0.4" y="0.4" width="5.2" height="11.2" fill="url(#gradTextilesCarbonFibreEndsV)"/>
-      <rect x="6.4" y="18.4" width="5.2" height="11.2" fill="url(#gradTextilesCarbonFibreWarp)"/>
-      <rect x="6.4" y="18.4" width="5.2" height="11.2" fill="url(#gradTextilesCarbonFibreEndsV)"/>
-      <rect x="6.4" y="-5.6" width="5.2" height="11.2" fill="url(#gradTextilesCarbonFibreWarp)"/>
-      <rect x="6.4" y="-5.6" width="5.2" height="11.2" fill="url(#gradTextilesCarbonFibreEndsV)"/>
-      <rect x="12.4" y="12.4" width="5.2" height="11.2" fill="url(#gradTextilesCarbonFibreWarp)"/>
-      <rect x="12.4" y="12.4" width="5.2" height="11.2" fill="url(#gradTextilesCarbonFibreEndsV)"/>
-      <rect x="18.4" y="6.4" width="5.2" height="11.2" fill="url(#gradTextilesCarbonFibreWarp)"/>
-      <rect x="18.4" y="6.4" width="5.2" height="11.2" fill="url(#gradTextilesCarbonFibreEndsV)"/>
-      <rect x="12.4" y="0.4" width="11.2" height="5.2" fill="url(#gradTextilesCarbonFibreWeft)"/>
-      <rect x="12.4" y="0.4" width="11.2" height="5.2" fill="url(#gradTextilesCarbonFibreEndsH)"/>
-      <rect x="6.4" y="6.4" width="11.2" height="5.2" fill="url(#gradTextilesCarbonFibreWeft)"/>
-      <rect x="6.4" y="6.4" width="11.2" height="5.2" fill="url(#gradTextilesCarbonFibreEndsH)"/>
-      <rect x="0.4" y="12.4" width="11.2" height="5.2" fill="url(#gradTextilesCarbonFibreWeft)"/>
-      <rect x="0.4" y="12.4" width="11.2" height="5.2" fill="url(#gradTextilesCarbonFibreEndsH)"/>
-      <rect x="18.4" y="18.4" width="11.2" height="5.2" fill="url(#gradTextilesCarbonFibreWeft)"/>
-      <rect x="18.4" y="18.4" width="11.2" height="5.2" fill="url(#gradTextilesCarbonFibreEndsH)"/>
-      <rect x="-5.6" y="18.4" width="11.2" height="5.2" fill="url(#gradTextilesCarbonFibreWeft)"/>
-      <rect x="-5.6" y="18.4" width="11.2" height="5.2" fill="url(#gradTextilesCarbonFibreEndsH)"/>
-      </g>
+    <g id="carbonStudio">
+      <rect width="640" height="320" fill="#0e0e0e"/>
+      <rect x="190" y="30" width="260" height="126" fill="url(#carbonSoftbox)"/>
+      <rect x="500" y="190" width="90" height="70" fill="#8c8c8c"/>
+    </g>
+
+    <!-- The filter region extends 16 units beyond the tile on every side, so that the blurs see the tows of the
+         neighbouring tiles.  Every generator repeats after 640 units. -->
+
+    <filter id="textilesCarbonFibreFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="-16" y="-16" width="672" height="672" color-interpolation-filters="sRGB">
+
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$depth}" normalScale="{0.5 * $depth}" normalEdge="repeat"
+        ao="exposure" roughness="finishRoughness" metallic="finishMetallic" reflectivity="finishReflectivity"/>
+
+      <!-- Reflections: the room as the warp sees it above, smeared from side to side, and as the weft sees it below,
+           smeared up and down.  Tone mapping keeps the lamps of a bright panorama within range. -->
+
+      <feImage href="{$scene}" x="0" y="0" width="640" height="320" preserveAspectRatio="none" xvg:outputMode="hdr"
+        xvg:resolutionScale="0.5" result="scene"/>
+      <feGaussianBlur in="scene" x="0" y="0" width="640" height="320" edgeMode="wrap" xvg:outputMode="native"
+        xvg:resolutionScale="0.5" stdDeviation="{concat(110, ' ', 26 - 20 * $polish)}" result="warpSmear"/>
+      <!-- Resin: a smooth surface that follows only the drape, so half of the resolution is enough.  It comes first
+           because little else needs to be held in memory yet. -->
+
+      <xvg:query>
+        if ($coat = 0) then () else (
+          <feGaussianBlur in="scene" x="0" y="0" width="640" height="320" edgeMode="wrap" xvg:outputMode="native"
+            xvg:resolutionScale="0.5" stdDeviation="{9 - 7 * $polish}" result="coatSmear"/>,
+          <xvg:feToneMap in="coatSmear" x="0" y="0" width="640" height="320" operator="pbrNeutral"
+            exposure="{math:log(max((0.001, $brightness))) div math:log(2)}" result="coatRoom"/>,
+          <xvg:feMath operator="position" outputMode="vector" resolutionScale="0.5" result="ct0"/>,
+          <xvg:feMath in="ct0" operator="dot" valueB="6.5973446 13.1946891" resolutionScale="0.5" result="ct1"/>,
+          <xvg:feMath in="ct1" operator="add" valueB="{0.31 * $salt - 0.4712}" resolutionScale="0.5" result="ct2"/>,
+          <xvg:feMath in="ct2" operator="cos" resolutionScale="0.5" result="ct3"/>,
+          <xvg:feMath in="ct0" operator="dot" valueB="13.1946891 -6.5973446" resolutionScale="0.5" result="ct4"/>,
+          <xvg:feMath in="ct4" operator="add" valueB="{0.77 * $salt - 0.1571}" resolutionScale="0.5" result="ct5"/>,
+          <xvg:feMath in="ct5" operator="cos" resolutionScale="0.5" result="ct6"/>
+        )
+      </xvg:query>
+      <xvg:query>
+        if ($coat = 0) then () else (
+          <xvg:feMath in="ct3" operator="multiply" valueB="{$sway * 0.1432} {$sway * 0.573}" outputMode="vector"
+            resolutionScale="0.5" result="ct7"/>,
+          <xvg:feMath in="ct6" operator="multiply" valueB="{$sway * 0.2228} {$sway * -0.2228}" outputMode="vector"
+            resolutionScale="0.5" result="ct8"/>,
+          <xvg:feMath in="ct7" operator="add" in2="ct8" outputMode="vector" resolutionScale="0.5" result="ct9"/>,
+          <xvg:feMath in="ct9" operator="add" valueB="{0.5 + $rotation div 360} 0.47" outputMode="vector"
+            resolutionScale="0.5" result="coatAt"/>,
+          <xvg:feLookup in="coatRoom" coordinates="coatAt" edgeMode="repeat" antialias="false" resolutionScale="0.5"
+            result="gloss0"/>,
+          <feColorMatrix in="gloss0" type="saturate" values="{$saturation}" xvg:resolutionScale="0.5"
+            result="gloss1"/>,
+          <xvg:feMath in="gloss1" operator="multiply" valueB="{0.06 * $coat * $reflectivity}"
+            color-interpolation-filters="linearRGB" outputMode="image" alphaMode="opaque" resolutionScale="0.5"
+            result="gloss"/>
+        )
+      </xvg:query>
+      <xvg:feToneMap in="warpSmear" x="0" y="0" width="640" height="320" operator="pbrNeutral"
+        exposure="{math:log(max((0.001, 1.3 * $brightness))) div math:log(2)}" result="warpRoom"/>
+      <feGaussianBlur in="scene" x="0" y="0" width="640" height="320" edgeMode="wrap" xvg:outputMode="native"
+        xvg:resolutionScale="0.5" stdDeviation="{concat(52 - 40 * $polish, ' ', 40)}" result="weftSmear"/>
+      <xvg:feToneMap in="weftSmear" x="0" y="0" width="640" height="320" operator="pbrNeutral"
+        exposure="{math:log(max((0.001, 1.3 * $brightness))) div math:log(2)}" result="weftRoom0"/>
+      <feOffset in="weftRoom0" dx="0" dy="320" x="0" y="320" width="640" height="320" result="weftRoom"/>
+      <feMerge x="0" y="0" width="640" height="640" result="rooms">
+        <feMergeNode in="warpRoom"/>
+        <feMergeNode in="weftRoom"/>
+      </feMerge>
+
+      <!-- Tows: X counts the warp from left to right and Y counts the weft from top to bottom.  The
+           offsets keep the centres of the pixels off the edges of the tows, where rounding could go either way. -->
+
+      <xvg:feMath operator="position" outputMode="vector" result="spot"/>
+      <xvg:feMath in="spot" operator="multiply" valueB="672" outputMode="vector" result="place"/>
+      <xvg:feMath in="place" operator="subtract" valueB="16.21 16.13" outputMode="vector" result="point"/>
+      <xvg:feMath in="point" operator="dot" valueB="{concat($columns div 640, ' ', $bias * $columns div 640)}"
+        result="X"/>
+      <xvg:feMath in="point" operator="dot" valueB="{concat(-$bias * $columns div 640, ' ', $columns div 640)}"
+        result="Y"/>
+      <xvg:feMath in="X" operator="floor" result="i"/>
+      <xvg:feMath in="Y" operator="floor" result="j"/>
+      <xvg:feMath in="X" operator="subtract" in2="i" result="fx"/>
+      <xvg:feMath in="Y" operator="subtract" in2="j" result="fy"/>
+      <xvg:feMath in="i" operator="multiply" valueB="{$step}" result="q0"/>
+      <xvg:feMath in="q0" operator="add" in2="j" result="q1"/>
+      <xvg:feMath in="q1" operator="add" valueB="{8 * $columns}" result="q2"/>
+      <xvg:feMath in="q2" operator="modulo" valueB="{$repeat}" result="q"/>
+      <xvg:feMath in="q" operator="less" valueB="{$float - 0.5}" result="warp"/>
+
+      <!-- Whichever tow is on top: its number, where its float starts, and the positions across the
+           tow and along the float.  Both
+           positions run from -1 to 1. -->
+
+      <xvg:feMath in="i" operator="add" valueB="{4 * $columns}" result="iw0"/>
+      <xvg:feMath in="iw0" operator="modulo" valueB="{$columns}" result="iw"/>
+      <xvg:feMath in="j" operator="add" valueB="{4 * $columns}" result="jw0"/>
+      <xvg:feMath in="jw0" operator="modulo" valueB="{$columns}" result="jw1"/>
+      <xvg:feMath in="jw1" operator="add" valueB="131" result="jw"/>
+      <xvg:feMath in="warp" operator="select" in2="iw" in3="jw" result="tow"/>
+      <xvg:feMath in="q" operator="subtract" valueB="{$float}" result="tf0"/>
+      <xvg:feMath in="warp" operator="select" in2="jw0" in3="iw0" result="cr0"/>
+      <xvg:feMath in="warp" operator="select" in2="q" in3="tf0" result="cr1"/>
+      <xvg:feMath in="cr0" operator="subtract" in2="cr1" result="cr2"/>
+      <xvg:feMath in="cr2" operator="modulo" valueB="{$columns}" result="start"/>
+      <xvg:feMath in="warp" operator="select" in2="fx" in3="fy" result="ac0"/>
+      <xvg:feMath in="ac0" operator="multiply" valueB="2" result="ac1"/>
+      <xvg:feMath in="ac1" operator="subtract" valueB="1" result="across"/>
+      <xvg:feMath in="q" operator="add" in2="fy" result="tw0"/>
+      <xvg:feMath in="tw0" operator="divide" valueB="{$float}" result="tw"/>
+      <xvg:feMath in="tf0" operator="add" in2="fx" result="tf1"/>
+      <xvg:feMath in="tf1" operator="divide" valueB="{$under}" result="tf"/>
+      <xvg:feMath in="warp" operator="select" in2="tw" in3="tf" result="t0"/>
+      <xvg:feMath in="t0" operator="multiply" valueB="2" result="t1"/>
+      <xvg:feMath in="t1" operator="subtract" valueB="1" result="s"/>
+
+      <!-- Each tow has random numbers, taken from the sine of its place in the tile. -->
+
+      <xvg:feMath in="tow" operator="multiply" valueB="78.233" result="k0"/>
+      <xvg:feMath in="k0" operator="add" valueB="{$salt}" result="k1"/>
+      <xvg:feMath in="k1" operator="sin" result="k2"/>
+      <xvg:feMath in="k2" operator="multiply" valueB="4375.85" result="k3"/>
+      <xvg:feMath in="k3" operator="fract" result="r1"/>
+      <xvg:feMath in="r1" operator="multiply" valueB="61.7" result="r2a"/>
+      <xvg:feMath in="r2a" operator="fract" result="r2"/>
+      <xvg:feMath in="start" operator="multiply" valueB="12.9898" result="k4"/>
+      <xvg:feMath in="k4" operator="add" in2="k1" result="k5"/>
+      <xvg:feMath in="k5" operator="sin" result="k6"/>
+      <xvg:feMath in="k6" operator="multiply" valueB="4375.85" result="k7"/>
+      <xvg:feMath in="k7" operator="fract" result="r3"/>
+
+      <!-- Tilt: a float is nearly level in the middle and dives at its ends. -->
+
+      <xvg:feMath in="s" operator="multiply" in2="s" result="s2"/>
+      <xvg:feMath in="s2" operator="multiply" in2="s2" result="s4"/>
+      <xvg:feMath in="s4" operator="multiply" valueB="0.55" result="b0"/>
+      <xvg:feMath in="b0" operator="add" valueB="0.45" result="b1"/>
+      <xvg:feMath in="b1" operator="multiply" in2="s" result="b2"/>
+      <xvg:feMath in="b2" operator="multiply" valueB="{$tilt}" result="b3"/>
+      <xvg:feMath in="r2" operator="subtract" valueB="0.5" result="b4"/>
+      <xvg:feMath in="b4" operator="multiply" valueB="{0.09 * $irregularity}" result="b5"/>
+      <xvg:feMath in="b3" operator="add" in2="b5" result="bend"/>
+
+      <!-- Relief: the crown of each float, with rounded sides that narrow a little at the ends. -->
+
+      <xvg:feMath in="across" operator="abs" result="a0"/>
+      <xvg:feMath in="s2" operator="multiply" valueB="{-0.03 * min((1, $gap)) * $bent}" result="e0"/>
+      <xvg:feMath in="r1" operator="multiply" valueB="{-0.03 * $irregularity * min((1, $gap))}" result="e1"/>
+      <xvg:feMath in="e0" operator="add" in2="e1" result="e2"/>
+      <xvg:feMath in="e2" operator="add" valueB="{$width}" result="edge"/>
+      <xvg:feMath in="edge" operator="subtract" in2="a0" result="e3"/>
+      <xvg:feMath in="e3" operator="multiply" valueB="{$pitch div 2}" result="inset"/>
+      <xvg:feMath in="inset" operator="smoothstep" valueB="-0.5" valueC="0.5" result="solid"/>
+      <xvg:feMath in="inset" operator="smoothstep" valueB="-1" valueC="{0.16 * $pitch}" result="round"/>
+      <xvg:feMath in="s2" operator="multiply" valueB="{0.3 * min((1, $crimp)) * $bent}" result="c0"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="c0" result="c1"/>
+      <xvg:feMath in="round" operator="multiply" valueB="0.35" result="c2"/>
+      <xvg:feMath in="c2" operator="add" valueB="0.6" result="c3"/>
+      <xvg:feMath in="c1" operator="multiply" in2="c3" result="c4"/>
+      <xvg:feMath in="c4" operator="multiply" in2="solid" result="crown"/>
+
+      <!-- Little light reaches the gaps, or the ends of a float beside the tow that crosses it. -->
+
+      <xvg:feMath in="s" operator="abs" result="d0"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="d0" result="d1"/>
+      <xvg:feMath in="warp" operator="select" valueB="{$float * $pitch div 2}" valueC="{$under * $pitch div 2}"
+        result="d2"/>
+      <xvg:feMath in="d1" operator="multiply" in2="d2" result="d3"/>
+      <xvg:feMath in="d3" operator="smoothstep" valueB="-1" valueC="{0.14 * $pitch}" result="d4"/>
+      <xvg:feMath in="d4" operator="lerp" valueB="1" valueC="{1 - 0.4 * min((1, $bent)) * min((1, $crimp))}"
+        result="d5a"/>
+      <xvg:feMath in="d3" operator="smoothstep" valueB="-0.3" valueC="0.9" result="d5b"/>
+      <xvg:feMath in="d5b" operator="lerp" valueB="1" valueC="{1 - 0.85 * min((1, $bent))}" result="d5c"/>
+      <xvg:feMath in="d5a" operator="multiply" in2="d5c" result="d5"/>
+      <xvg:feMath in="round" operator="multiply" valueB="0.22" result="d6"/>
+      <xvg:feMath in="d6" operator="add" valueB="0.78" result="d7"/>
+      <xvg:feMath in="d5" operator="multiply" in2="d7" result="d8"/>
+      <xvg:feMath in="solid" operator="multiply" valueB="0.9" result="d9"/>
+      <xvg:feMath in="d9" operator="add" valueB="0.1" result="d10"/>
+      <xvg:feMath in="d8" operator="multiply" in2="d10" result="exposure"/>
+      <xvg:feMath in="r3" operator="subtract" valueB="0.5" result="v0"/>
+      <xvg:feMath in="v0" operator="multiply" valueB="{0.16 * $irregularity * min((1, $bent))}" result="v1"/>
+      <xvg:feMath in="b4" operator="multiply" valueB="{0.12 * $irregularity}" result="v2"/>
+      <xvg:feMath in="v1" operator="add" in2="v2" result="towTone"/>
+
+      <!-- Filaments: one sheet of fine lines, which each tow samples along its own length from its own place. -->
+
+      <xvg:feMath in="X" operator="divide" valueB="{$columns}" result="X1"/>
+      <xvg:feMath in="Y" operator="divide" valueB="{$columns}" result="Y1"/>
+      <xvg:feMath in="warp" operator="select" in2="Y1" in3="X1" result="g0"/>
+      <xvg:feMath in="warp" operator="select" in2="X1" in3="Y1" result="g1"/>
+      <xvg:feMath in="g0" operator="add" in2="r2" result="g2"/>
+      <xvg:feMath in="g1" operator="add" in2="r1" result="g3"/>
+      <xvg:feMath in="s2" operator="multiply" in2="across" result="g4"/>
+      <xvg:feMath in="g4" operator="multiply" valueB="{-0.05 * $bent * $pitch div 640}" result="g5"/>
+      <xvg:feMath in="g3" operator="subtract" in2="g5" result="g6"/>
+      <xvg:feMath in="g2" operator="pack" in2="g6" outputMode="vector" result="lineAt"/>
+      <xvg:feFractalNoise type="fractalNoise" x="0" y="0" width="640" height="640" seed="{$variation + 3}"
+        baseFrequency="{if ($bias = 1) then '0.0125 0.2625' else '0.0171875 0.35'}"
+        period="{if ($bias = 1) then '8 168' else '11 224'}" numOctaves="3" persistence="0.85" normalise="true"
+        outputMode="height" result="sheet"/>
+      <xvg:feLookup in="sheet" coordinates="lineAt" edgeMode="repeat" result="lines"/>
+      <xvg:feMath in="lines" operator="subtract" valueB="0.5" result="line"/>
+
+      <!-- Drape: the slope of gentle waves that each fit the tile a whole number of times. -->
+
+      <xvg:feMath operator="position" outputMode="vector" result="m0"/>
+      <xvg:feMath in="m0" operator="dot" valueB="6.5973446 13.1946891" result="m1"/>
+      <xvg:feMath in="m1" operator="add" valueB="{0.31 * $salt - 0.4712}" result="m2"/>
+      <xvg:feMath in="m2" operator="cos" result="m3"/>
+      <xvg:feMath in="m0" operator="dot" valueB="13.1946891 -6.5973446" result="m4"/>
+      <xvg:feMath in="m4" operator="add" valueB="{0.77 * $salt - 0.1571}" result="m5"/>
+      <xvg:feMath in="m5" operator="cos" result="m6"/>
+      <xvg:feMath in="m3" operator="multiply" valueB="{$sway * 0.45} {$sway * 0.9}" outputMode="vector" result="m7"/>
+      <xvg:feMath in="m6" operator="multiply" valueB="{$sway * 0.7} {$sway * -0.35}" outputMode="vector" result="m8"/>
+      <xvg:feMath in="m7" operator="add" in2="m8" outputMode="vector" result="slope"/>
+      <xvg:feMath in="slope" operator="dot" valueB="{if ($bias = 1) then '0.7071 0.7071' else '1 0'}" result="slopeX"/>
+      <xvg:feMath in="slope" operator="dot" valueB="{if ($bias = 1) then '-0.7071 0.7071' else '0 1'}"
+        result="slopeY"/>
+
+      <!-- The direction that each filament reflects, as a place in the pair of rooms. -->
+
+      <xvg:feMath in="line" operator="multiply" valueB="{0.22 * $filament}" result="n0"/>
+      <xvg:feMath in="bend" operator="add" in2="n0" result="lean"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="warp" result="isWeft"/>
+      <xvg:feMath in="lean" operator="multiply" in2="isWeft" result="n1"/>
+      <xvg:feMath in="lean" operator="multiply" in2="warp" result="n2"/>
+      <xvg:feMath in="n1" operator="add" in2="slopeX" result="n3"/>
+      <xvg:feMath in="n2" operator="add" in2="slopeY" result="n4"/>
+      <xvg:feMath in="n3" operator="multiply" valueB="0.3183" result="n5"/>
+      <xvg:feMath in="n5" operator="add" valueB="{0.5 + $rotation div 360}" result="roomX"/>
+      <xvg:feMath in="n4" operator="multiply" valueB="0.6366" result="n6"/>
+      <xvg:feMath in="n6" operator="add" valueB="0.47" result="n7"/>
+      <xvg:feMath in="n7" operator="clamp" valueB="0.02" valueC="0.98" result="n8"/>
+      <xvg:feMath in="isWeft" operator="multiply" valueB="0.89" result="n8a"/>
+      <xvg:feMath in="n8" operator="add" in2="n8a" result="n9"/>
+      <xvg:feMath in="n9" operator="multiply" valueB="0.5" result="roomY"/>
+      <xvg:feMath in="roomX" operator="pack" in2="roomY" outputMode="vector" result="seenAt"/>
+
+      <!-- Most filaments are faint, and a few catch the light. -->
+
+      <xvg:feMath in="lines" operator="smoothstep" valueB="0.55" valueC="0.95" result="h0"/>
+      <xvg:feMath in="h0" operator="multiply" valueB="{0.4 * $filament}" result="h1"/>
+      <xvg:feMath in="line" operator="multiply" valueB="{1.25 * $filament}" result="h2"/>
+      <xvg:feMath in="h1" operator="add" in2="h2" result="h3"/>
+      <xvg:feMath in="h3" operator="add" in2="towTone" result="h4"/>
+      <xvg:feMath in="h4" operator="add" valueB="1" result="gain"/>
+      <xvg:feMath in="line" operator="multiply" valueB="{0.12 * $filament * (1 - 0.8 * $coat)}" result="h5"/>
+      <xvg:feMath in="h5" operator="multiply" in2="solid" result="h6"/>
+      <xvg:feMath in="crown" operator="add" in2="h6" result="h7"/>
+      <xvg:feMath in="h7" operator="clamp" valueB="0" valueC="1" result="height"/>
+
+      <xvg:feLookup in="rooms" coordinates="seenAt" edgeMode="repeat" antialias="false" result="mirror"/>
+      <feColorMatrix in="mirror" type="saturate" values="{$saturation}" result="mirrored"/>
+
+      <!-- Colour: the fibres reflect the room in their own colour, and scatter hardly any light. -->
+
+      <feFlood flood-color="{$baseColour}" xvg:resolutionScale="0.125" result="warpInk"/>
+      <feFlood flood-color="{$weft}" xvg:resolutionScale="0.125" result="weftInk"/>
+      <xvg:feMath in="weftInk" operator="lerp" in2="warpInk" in3="warp" outputMode="image" result="ink"/>
+      <xvg:feMath in="ink" operator="multiply" in2="gain" outputMode="image" result="albedo"/>
+      <xvg:feMath in="mirrored" operator="multiply" valueB="{$reflectivity div 0.8}"
+        color-interpolation-filters="linearRGB" outputMode="image" result="shine0"/>
+      <xvg:feMath in="shine0" operator="add" valueB="{0.012 * $brightness}" color-interpolation-filters="linearRGB"
+        outputMode="image" alphaMode="opaque" result="shine1"/>
+      <xvg:feMath in="shine1" operator="multiply" in2="albedo" color-interpolation-filters="linearRGB"
+        outputMode="image" result="shine2"/>
+      <xvg:feMath in="shine2" operator="multiply" in2="exposure" outputMode="image" result="lit"/>
+
+
+      <!-- Exported for documents that light the maps themselves.  Common lighting models have no fibres, which reflect
+           in a wide fan, so half of the light is left to scatter in its place. -->
+
+      <xvg:feMath in="none" valueA="{(0.55 - 0.3 * $polish) * (1 - 0.7 * $coat)}" operator="add" valueB="0"
+        result="finishRoughness"/>
+      <xvg:feMath in="none" valueA="0.5" operator="add" valueB="0" result="finishMetallic"/>
+      <xvg:feMath in="none" valueA="{$reflectivity}" operator="add" valueB="0" result="finishReflectivity"/>
+
+      <!-- The resin adds its faint reflection, and leaves the fibres beneath it a little darker. -->
+
+      <xvg:query>
+        if ($coat = 0) then <feMerge><feMergeNode in="lit"/></feMerge> else (
+          <xvg:feMath in="lit" operator="multiply" valueB="{1 - 0.12 * $coat}" outputMode="image" alphaMode="opaque"
+            result="deep"/>,
+          <xvg:feMath in="deep" operator="add" in2="gloss" color-interpolation-filters="linearRGB" outputMode="image"
+            alphaMode="opaque"/>
+        )
+      </xvg:query>
+    </filter>
+
+    <pattern id="pidTextilesCarbonFibre" patternUnits="userSpaceOnUse" width="640" height="640" viewBox="0 0 640 640">
+      <rect x="-16" y="-16" width="672" height="672" fill="#fff" filter="url(#textilesCarbonFibreFX)"/>
     </pattern>
   </defs>
-  <rect width="100%" height="100%" fill="url(#pidTextilesCarbonFibre)"/>
+
+  <!-- Drawn with the filter itself, because surface maps are not available from within a pattern. -->
+
+  <rect x="-16" y="-16" width="672" height="672" fill="#fff" filter="url(#textilesCarbonFibreFX)"/>
 </svg>
