@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg"
+  width="528" height="525" viewBox="0 0 528 525" preserveAspectRatio="xMidYMid slice">
   <title>Argyle</title>
   <desc>A navy and green argyle on a pale blue ground, with dashed white lines crossing through the green
     diamonds.</desc>

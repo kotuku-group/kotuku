@@ -20,6 +20,7 @@
         <xvg:param name="reflectivity" type="number" default="0.9" min="0" max="1" step="0.05" clamp="true"
           label="Reflectivity"/>
       </xvg:group>
+
       <xvg:group label="Brushing">
         <xvg:param name="grain" type="number" default="1" min="0" max="3" step="0.05" clamp="true" label="Grain"/>
         <xvg:param name="direction" type="string" default="vertical" label="Direction">
@@ -28,8 +29,9 @@
         </xvg:param>
         <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
       </xvg:group>
+
       <xvg:group label="Lighting">
-        <xvg:param name="environment" type="string" default="none" strict="false" label="Environment"
+        <xvg:param name="environment" type="string" default="Studio" strict="false" label="Environment"
           desc="Bundled environment name or path, or none for the built-in lights."/>
         <xvg:param name="brightness" type="number" default="1" min="0" max="4" step="0.05" clamp="true"
           label="Brightness"/>

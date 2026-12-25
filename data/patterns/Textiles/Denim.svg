@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg"
+  width="480" height="480" viewBox="0 0 480 480" preserveAspectRatio="xMidYMid slice">
   <title>Denim</title>
   <desc>A repeating indigo denim in a 3/1 twill, with white weft ribs, streaky ring-dyed warp, slubs and faint
     stonewashed fading.</desc>

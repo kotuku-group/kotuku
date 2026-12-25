@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="520" height="520" viewBox="0 0 520 520" preserveAspectRatio="xMidYMid slice">
   <title>Houndstooth</title>
   <desc>A black and white houndstooth, formed by weaving four dark and four light threads in a 2/2 twill.
     The diagonal edges of the twill give the broken check its pointed shape.</desc>

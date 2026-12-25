@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="384" height="384" viewBox="0 0 384 384" preserveAspectRatio="xMidYMid slice">
   <title>Quatrefoil</title>
   <desc>Outlined quatrefoils holding four-petal flowers, separated by four-pointed stars between two rails.  Rendered
     as a flat fill for use as a horizontal border.  Parameters: fore.</desc>

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="480" height="512" viewBox="0 0 480 512" preserveAspectRatio="xMidYMid slice">
   <title>Deltas</title>
   <desc>A zig-zag running between two rails divides the band into alternating upward and downward triangles, each
     holding a triangular ring.  Rendered as a flat fill for use as a horizontal border.  Parameters: fore.</desc>

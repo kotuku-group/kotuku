@@ -1,104 +1,371 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
-<svg xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="640" height="640" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice">
   <title>Corduroy</title>
-  <desc>A camel corduroy with rounded wales every 6 pixels and a fine cut pile.</desc>
+  <desc>Cotton corduroy with upright wales of cut pile.  Lighting comes from above and slightly to the left.
+    Parameters: baseColour colours the pile; ground colours the woven cloth that shows between the wales, which
+    otherwise is a shade of the pile; cut selects how the pile is finished, from tufted for wales that part into short
+    tufts, brushed for a smooth nap with fine stitched channels, and corded for deep pile between broad cords of
+    twisted yarn; wales sets the number of wales across the tile; gap scales the width of the channels between them;
+    alternate makes the wales wide and narrow in turn, rounding wales to an even number; relief scales the depth of
+    the pile; breaks scales the parting of the pile into tufts; nap scales the patches where the pile has been
+    stroked one way or the other; fibre scales the contrast of the fibres; sheen scales the light caught by the sides
+    of the wales; wear rubs the pile away from their crowns; fuzz scales the number of loose hairs; irregularity
+    scales the unevenness of the wales; and variation selects another piece of cloth.</desc>
 
   <defs>
-    <linearGradient id="gradTextilesCorduroyWale" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#000" stop-opacity="0.45"/>
-      <stop offset="0.3" stop-color="#000" stop-opacity="0"/>
-      <stop offset="0.5" stop-color="#fff" stop-opacity="0.14"/>
-      <stop offset="0.7" stop-color="#000" stop-opacity="0"/>
-      <stop offset="1" stop-color="#000" stop-opacity="0.45"/>
-    </linearGradient>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#9a6a3a" alpha="false" label="Base Colour"/>
+        <xvg:param name="ground" type="colour" alpha="false" label="Ground Cloth"/>
+      </xvg:group>
 
-    <pattern id="pidTextilesCorduroy" patternUnits="userSpaceOnUse" width="96" height="96" viewBox="0 0 96 96">
-      <rect width="96" height="96" fill="#9a6a3a"/>
+      <xvg:group label="Wales">
+        <xvg:param name="cut" type="string" default="tufted" label="Cut">
+          <xvg:option value="tufted" label="Tufted"/>
+          <xvg:option value="brushed" label="Brushed"/>
+          <xvg:option value="corded" label="Corded"/>
+        </xvg:param>
+        <xvg:param name="wales" type="int" default="40" min="8" max="80" step="1" clamp="true" label="Wales"/>
+        <xvg:param name="gap" type="number" default="1" min="0.3" max="2" step="0.05" clamp="true"
+          label="Channel Width"/>
+        <xvg:param name="alternate" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Wide and Narrow"/>
+        <xvg:param name="relief" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Relief"/>
+        <xvg:param name="irregularity" type="number" default="1" min="0" max="2" step="0.05" clamp="true"
+          label="Irregularity"/>
+      </xvg:group>
 
-      <g fill="none">
-      <!-- Wales of uneven tone, each rounded by a shading gradient -->
-      <path stroke="#000" stroke-opacity=".08" stroke-width="6" d="M3,0v96M21,0v96M27,0v96M33,0v96"/>
-      <path stroke="#fff" stroke-opacity=".06" stroke-width="6" d="M45,0v96M51,0v96M63,0v96"/>
-      <rect x="0" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <rect x="6" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <rect x="12" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <rect x="18" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <rect x="24" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <rect x="30" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <rect x="36" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <rect x="42" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <rect x="48" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <rect x="54" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <rect x="60" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <rect x="66" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <rect x="72" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <rect x="78" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <rect x="84" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <rect x="90" width="6" height="96" fill="url(#gradTextilesCorduroyWale)"/>
-      <path stroke="#2a1a0c" stroke-opacity=".5" stroke-width="0.6" d="
-        M0,0v96M6,0v96M12,0v96M18,0v96M24,0v96M30,0v96M36,0v96M42,0v96M48,0v96M54,0v96M60,0v96M66,0v96M72,0v96
-        M78,0v96M84,0v96M90,0v96"/>
+      <xvg:group label="Pile">
+        <xvg:param name="breaks" type="number" default="1" min="0" max="2" step="0.05" clamp="true"
+          label="Tuft Breaks"/>
+        <xvg:param name="nap" type="number" default="1" min="0" max="2" step="0.05" clamp="true"
+          label="Brushed Patches"/>
+        <xvg:param name="fibre" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Fibres"/>
+        <xvg:param name="sheen" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Sheen"/>
+        <xvg:param name="wear" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Wear"/>
+        <xvg:param name="fuzz" type="number" default="1" min="0" max="3" step="0.05" clamp="true" label="Fuzz"/>
+        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+      </xvg:group>
+    </xvg:params>
 
-      <!-- Cut pile -->
-      <path stroke="#000" stroke-opacity=".18" stroke-width="0.5" d="
-        M63.31,34.58v1.6M69.42,35.25v1.39M19.83,94.68v1.06M33.32,-0.97v1.1M33.32,95.03v1.1M21.09,78.13v1.53
-        M50.01,69.97v1.19M70.39,28.27v1.08M3.61,15.05v1.02M86.92,1.61v1.38M62.65,-1.4v1.57M62.65,94.6v1.57
-        M76.32,20.69v1.01M58.63,6.94v1.08M79.87,77.21v1.5M25.76,50.24v1.01M15.23,82.12v1.26M37.81,36.76v1.15
-        M37.26,79.8v0.9M61.5,73.05v1.28M2.29,31.39v1.31M80.96,85.56v1.44M15.93,71.76v0.9M87.53,5.66v0.7
-        M70.77,64.88v0.8M32.38,10.07v1.13M82.28,68.39v0.93M50.27,53.21v1.49M63.19,16.58v0.81M80.31,86.22v1.57
-        M49.68,7.5v1.02M46.66,89.65v1.51M21.3,76.36v1.07M26.81,26.08v0.69M64.06,51.26v1.17M52.33,94.3v0.61
-        M9.35,70.87v0.83M87.77,56.32v0.82M2.02,73.14v0.84M57.23,2.32v1.56M9.49,-0.31v0.66M9.49,95.69v0.66
-        M16.16,35.04v0.98M32.59,24.35v1.57M91.31,10.75v1.19M56.69,18.4v1.43M74.54,34.59v1.56M3.43,1.49v0.95
-        M40.76,54.12v1.27M81.03,89.69v1.14M85.38,92.69v0.94M93.22,6.98v1.15M51.77,93.13v1.47M70.2,67.46v0.61
-        M51.45,82.49v0.81M52.05,7.26v0.64M56.11,36.52v1.48M85.9,76.92v1.48M49.67,23.17v1.05M70.1,66.39v1.18
-        M32.95,63.6v1.37M82.62,45.02v1.2M74.9,4.19v0.93M81.35,39.77v1.56M91.32,41.02v0.91M20.18,-0.54v0.68
-        M20.18,95.46v0.68M7.35,37.17v1.25M63.65,25.8v1.03M86.29,67.45v1.56M32.77,7.7v0.74M16.74,42.21v1.18
-        M79.66,54.53v0.75M32,6.71v0.78M4.56,79.18v0.96M88.49,55.19v0.89M13.54,74.09v0.9M22.4,47.94v0.85
-        M56.18,50.3v0.68M79.86,49.53v1.34M56.94,75.33v0.84M9.33,95.11v0.73M81.96,89.93v1.33M38.66,75.94v0.89
-        M-1.23,9.15v1.26M94.77,9.15v1.26M76.09,91.14v1.12M2.36,87.63v1.41M26.69,77.28v1.23M20.33,18.55v0.62
-        M43.61,48.96v0.7M28.33,50.7v1.19M27.53,70.99v1.33M51.2,16.18v1.56M87.93,2.85v1.03M82.7,27.52v0.8
-        M37.38,29.46v1.28M88.18,2.5v1.38M70.15,87.61v0.97M21.88,24.2v1.18M40.46,59.71v1.22M55.34,57.8v0.66
-        M39.82,22.67v1.32M3.34,56.33v0.77M55.45,60.27v1.46"/>
-      <path stroke="#fff" stroke-opacity=".18" stroke-width="0.5" d="
-        M75.71,0.73v0.71M49.32,64.89v1.54M39.95,2.83v1.56M32.89,87.04v1.59M3.66,89.49v1.51M67.6,86.8v1.15
-        M87.55,94.3v1.43M10.79,89.46v1.24M88.22,2.63v1.02M16.37,82.86v1.01M40.12,51.88v0.92M57.13,57.17v1.58
-        M27.18,84.89v1.49M31.6,44.57v1.56M15.21,48.07v1.56M57.28,56.94v1.04M49.7,65.89v1.57M74.65,82.29v0.99
-        M63.19,39.24v1.34M62.92,11.96v1.54M8.61,53.87v1.42M49.32,31.12v1.53M26.45,87.33v0.68M94.54,56.65v0.6
-        M3.41,59.03v1.37M34.77,73.88v1.08M38.96,5.2v1.06M73.47,94.44v0.72M40.72,78.71v0.96M92.03,64.32v1.08
-        M19.78,78.28v0.69M93.84,45.2v0.62M13.78,83.24v1.33M19.68,17.82v1.07M74.24,60.9v1.43M63.64,5.98v0.77
-        M8.77,31.75v0.79M62.93,9.81v1.18M37.29,38.62v1.11M31.83,46.35v1.41M19.29,38.38v0.91M86.03,73.75v1.38
-        M79.79,3.53v0.95M37.8,66.58v0.9M79.53,60.3v1.38M55.31,21.37v0.82M92.23,44.42v1.21M22.21,80.89v0.87
-        M3.96,45.16v1.15M10.53,25.72v1.33M56.21,68.94v1.45M76.2,62.64v1.25M79.68,35.85v1.35M21.25,26.28v1.16
-        M7.25,83.1v1.21M57.63,34.22v0.89M86.28,81.52v0.94M44.53,51.81v1.17M21.95,31.41v0.93M20.53,71.59v1.12
-        M88.51,84.18v0.8M62.65,30.21v0.92M15.93,89.54v1.15M46.59,48.54v1.53M55.92,44.78v1.57M45.08,0.59v1.06
-        M45.08,96.59v1.06M74.19,3.32v1.11M46.11,91.52v0.79M9.98,34.06v0.83M4.74,94.35v1.07M31.99,54.89v1.09
-        M26.6,83.79v1.43M70.49,75.98v1.27M74.09,28.17v1.51M22.58,70.92v1.33M14.17,80.04v1.21M50.77,81.95v1.32
-        M80.64,27.32v0.69M40.33,11.04v0.65M92.17,45.48v0.92M45.47,31.21v1.47M56.7,27.97v1.48M73.48,73.84v0.67
-        M39.95,85.3v1.21M57.27,85.73v1.02M27.94,15.1v0.92M16.4,21.91v1.04M67.67,43.25v0.97M76,23.37v0.78
-        M40.03,89.95v0.82M50.82,21.16v1.23M8.46,9.42v1.15M10.01,41.51v1.45M92.76,19.44v1.1M43.38,65.74v0.85
-        M81.92,11.27v0.83M7.82,88.86v1.01M88.51,22.28v1.01M55.25,7.2v1.19M49.39,39.38v1.16M32.42,68.78v1.01
-        M38.2,31.85v1.4M43.78,68.25v0.9M79.55,51.05v1.5M45.66,46.01v1.39M33.21,22.76v0.61M33.65,53.97v0.62
-        M70.23,1.41v1.47M70.23,97.41v1.47M57.72,20.9v1.5M25.39,18.05v1.55M21.36,41.02v0.92M52.39,45.36v1.32
-        M28.59,48.38v1.14M76.02,34.18v1.59M14.27,84.04v1.1M56.79,20.94v1.15M32.21,50.64v0.96M62.03,1.67v1.5
-        M92.31,-0.8v1.18M92.31,95.2v1.18M19.69,17.94v0.78M4.37,23.22v0.63M86.98,92.33v1.51M55.43,38.46v0.62
-        M10.69,24.41v0.72M3.12,61.13v0.74M82.54,74.44v1.04M55.91,91.19v0.65M28.32,32.26v1.5M21.91,83.2v1.59
-        M57.16,40.33v1.41M21.98,72.32v0.85M26.14,35.95v1.4M79.3,41.52v1.19M50.69,32.01v0.76M56.86,62.78v1.29
-        M2.5,53.4v0.68M9.91,53.49v1.4M20.31,86.9v1.12M75.95,29.59v1.45M87.87,10.97v0.86M38.07,18.29v1.15
-        M8.2,94.19v1.42M46.49,38.24v1.51M9.12,33.16v1.16M67.63,91.16v1.13M88.45,33.27v0.91M68.57,48.59v0.91
-        M49.69,16.87v0.96M25.24,23.83v1.18M50.98,93.67v1M86.51,84.73v1.57M74.08,75.89v1.49M14.37,38.43v0.79
-        M43.82,94.38v1.32M3.34,69.67v1.16M86.65,21.58v1.45M64.46,53.78v1.23M9.43,42.29v0.88M81.54,6.69v1.29
-        M81.19,73.23v1.11M88.63,91.29v0.93M25.41,56.36v1.07M51.23,23.79v0.91M56.47,27.08v1.02M52.25,84.47v0.8
-        M91.78,48.16v1.12M4.61,79.95v0.73M1.38,83.6v1.48M97.38,83.6v1.48M62.32,60.27v0.61M14.78,13.58v0.89
-        M21.27,80.89v1.39M22.42,16.89v0.86M56.06,39.02v1.47M91.43,77.1v0.74M45.99,16.03v1.16M20.98,54.1v0.73
-        M87.8,33.05v1.51M43.44,54.76v1.02M38.41,56.04v0.98M76.14,16.57v1.06M57.78,33.92v1.29M3.27,54.55v1.23
-        M33.09,63.9v1.31M92.3,75.62v1.13M92.83,27.82v0.87M32.9,75.75v1.13M32.26,42.73v1.16M20.23,10.33v1.24
-        M31.5,88.78v1.46M82.45,16.25v0.98M26.35,21.46v1.22M32.75,67.15v0.96M28.37,13.15v0.93M49.76,72.56v0.62
-        M74.44,63.03v1.44M57.99,12.82v0.94M4.18,16.31v1.17M87.56,8.04v0.74M70.29,18.22v0.9M81.02,59.36v1.09"/>
-      </g>
+    <!-- The proportions of each cut, listed in the order tufted, brushed and corded.  The tile holds a whole number of
+         wales, and a whole number of tufts and of ground threads along each. -->
+
+    <xvg:let name="c" expr="(index-of(('tufted', 'brushed', 'corded'), $cut), 1)[1]"/>
+    <xvg:let name="salt" expr="($variation * 7.139) mod 100"/>
+    <xvg:let name="columns" expr="if ($alternate gt 0) then 2 * round($wales div 2) else $wales"/>
+    <xvg:let name="pitch" expr="640 div $columns"/>
+    <xvg:let name="tufts" expr="round(640 div (0.42 * $pitch + 6))"/>
+    <xvg:let name="tuft" expr="640 div $tufts"/>
+    <xvg:let name="threads" expr="(256, 180, 200)[$c]"/>
+
+    <!-- Broad wales are rounder, and the channels between them take up less of the cloth. -->
+
+    <xvg:let name="fine" expr="min((1, 0.4 + 12 div $pitch))"/>
+    <xvg:let name="channel" expr="min((0.8, (0.24, 0.15, 0.42)[$c] * $gap * $fine))"/>
+    <xvg:let name="square" expr="(0.6, 0.85, 0.3)[$c] * $fine * $fine"/>
+    <xvg:let name="parting" expr="(1.15, 0.12, 0.25)[$c] * $breaks"/>
+    <xvg:let name="slope" expr="(0.15, 1.2, 1.5)[$c]"/>
+    <xvg:let name="cord" expr="(0.06, 0.3, 0.8)[$c]"/>
+    <xvg:let name="threadDepth" expr="(0.12, 0.13, 0.4)[$c]"/>
+    <xvg:let name="pileGain" expr="(1.0, 1.0, 0.44)[$c]"/>
+    <xvg:let name="mottle" expr="(0.25, 0.3, 0.5)[$c]"/>
+    <xvg:let name="strokes" expr="(0.4, 0.75, 0.5)[$c]"/>
+    <xvg:let name="glint" expr="(0.1, 0.25, 2.3)[$c]"/>
+    <xvg:let name="gloom" expr="(0.35, 0.35, 0.75)[$c]"/>
+    <xvg:let name="pile" expr="(0.14, 0.14, 0.22)[$c] * $pitch"/>
+    <xvg:let name="depth" expr="$pile * $relief"/>
+
+    <!-- The filter region extends 16 units beyond the tile on every side, so that the blurs and the lighting see the
+         wales of the neighbouring tiles.  Every generator repeats after 640 units. -->
+
+    <filter id="textilesCorduroyFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="-16" y="-16" width="672" height="672" color-interpolation-filters="sRGB">
+
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$depth}" normalScale="{0.5 * $depth}" normalEdge="repeat"
+        ao="exposure" roughness="finishRoughness" metallic="finishMetallic" reflectivity="finishReflectivity"/>
+
+      <!-- Wales: s runs from -1 to 1 across each wale, which wander a little from side to side.
+           The wander is a sum of waves that each fit the tile a whole number of times. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.1" period="64" numOctaves="3" persistence="0.6"
+        seed="{$variation + 13}" outputMode="height" result="rough"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125 0.0078125" period="8 5" numOctaves="4"
+        persistence="0.55" seed="{$variation + 19}" outputMode="height" resolutionScale="0.5" result="stroke"/>
+      <xvg:feMath operator="position" outputMode="vector" result="spot"/>
+      <xvg:feMath in="spot" operator="multiply" valueB="672" outputMode="vector" result="place"/>
+      <xvg:feMath in="place" operator="subtract" valueB="16" outputMode="vector" result="point"/>
+      <xvg:feMath in="point" operator="vecX" result="px"/>
+      <xvg:feMath in="point" operator="vecY" result="py"/>
+      <xvg:feMath in="rough" operator="subtract" valueB="0.5" result="rg"/>
+      <xvg:feMath in="point" operator="dot" valueB="0.0098175 0.0196350" result="w1a"/>
+      <xvg:feMath in="w1a" operator="add" valueB="{0.31 * $salt}" result="w1b"/>
+      <xvg:feMath in="w1b" operator="sin" result="w1c"/>
+      <xvg:feMath in="w1c" operator="multiply" valueB="0.09" result="w1"/>
+      <xvg:feMath in="point" operator="dot" valueB="-0.0196350 0.0490874" result="w2a"/>
+      <xvg:feMath in="w2a" operator="add" valueB="{0.77 * $salt}" result="w2b"/>
+      <xvg:feMath in="w2b" operator="sin" result="w2c"/>
+      <xvg:feMath in="w2c" operator="multiply" valueB="0.06" result="w2"/>
+      <xvg:feMath in="point" operator="dot" valueB="0.0294524 0.0883573" result="w3a"/>
+      <xvg:feMath in="w3a" operator="add" valueB="{0.53 * $salt}" result="w3b"/>
+      <xvg:feMath in="w3b" operator="sin" result="w3c"/>
+      <xvg:feMath in="w3c" operator="multiply" valueB="0.035" result="w3"/>
+      <xvg:feMath in="w1" operator="add" in2="w2" result="w12"/>
+      <xvg:feMath in="w12" operator="add" in2="w3" result="sw"/>
+      <xvg:feMath in="sw" operator="multiply" valueB="{(0.25 * $pitch + 5) * $irregularity}" result="sw2"/>
+      <xvg:feMath in="px" operator="add" in2="sw2" result="ax"/>
+      <xvg:feMath in="ax" operator="divide" valueB="{$pitch}" result="u0"/>
+      <xvg:feMath in="u0" operator="multiply" valueB="3.14159265" result="altPhase"/>
+      <xvg:feMath in="altPhase" operator="cos" result="altWave"/>
+      <xvg:feMath in="altWave" operator="multiply" valueB="{0.75 * $alternate div 3.14159265}" result="altShift"/>
+      <xvg:feMath in="u0" operator="add" in2="altShift" result="u"/>
+      <xvg:feMath in="u" operator="floor" result="wale"/>
+      <xvg:feMath in="u" operator="subtract" in2="wale" result="wf"/>
+      <xvg:feMath in="wf" operator="multiply" valueB="2" result="wf2"/>
+      <xvg:feMath in="wf2" operator="subtract" valueB="1" result="s"/>
+      <xvg:feMath in="s" operator="abs" result="a"/>
+
+      <!-- Each wale and each tuft has random numbers, taken from the sine of its place in the tile. -->
+
+      <xvg:feMath in="wale" operator="add" valueB="{2 * $columns}" result="waleUp"/>
+      <xvg:feMath in="waleUp" operator="modulo" valueB="{$columns}" result="waleWrap"/>
+      <xvg:feMath in="waleWrap" operator="multiply" valueB="78.233" result="waleKeyA"/>
+      <xvg:feMath in="waleKeyA" operator="add" valueB="{$salt}" result="waleKey"/>
+      <xvg:feMath in="waleKey" operator="sin" result="waleSine"/>
+      <xvg:feMath in="waleSine" operator="multiply" valueB="4375.85" result="waleMany"/>
+      <xvg:feMath in="waleMany" operator="fract" result="waleRandom"/>
+
+      <!-- Tufts: the pile parts at uneven intervals along each wale.  Some partings are deep and some faint. -->
+
+      <xvg:feMath in="py" operator="divide" valueB="{$tuft}" result="v0"/>
+      <xvg:feMath in="rg" operator="multiply" valueB="{10 * $irregularity div $tuft}" result="ragged"/>
+      <xvg:feMath in="v0" operator="add" in2="waleRandom" result="v1"/>
+      <xvg:feMath in="v1" operator="add" in2="ragged" result="v"/>
+      <xvg:feMath in="v" operator="round" result="part"/>
+      <xvg:feMath in="v" operator="subtract" in2="part" result="pd0"/>
+      <xvg:feMath in="part" operator="add" valueB="{$tufts * 2}" result="partUp"/>
+      <xvg:feMath in="partUp" operator="modulo" valueB="{$tufts}" result="partWrap"/>
+      <xvg:feMath in="partWrap" operator="multiply" valueB="12.9898" result="partKeyA"/>
+      <xvg:feMath in="partKeyA" operator="add" in2="waleKey" result="partKey"/>
+      <xvg:feMath in="partKey" operator="sin" result="partSine"/>
+      <xvg:feMath in="partSine" operator="multiply" valueB="4375.85" result="partMany"/>
+      <xvg:feMath in="partMany" operator="fract" result="partRandom"/>
+      <xvg:feMath in="partRandom" operator="multiply" valueB="61.7" result="placeMany"/>
+      <xvg:feMath in="placeMany" operator="fract" result="placeRandom"/>
+      <xvg:feMath in="placeRandom" operator="subtract" valueB="0.5" result="placeA"/>
+      <xvg:feMath in="placeA" operator="multiply" valueB="{min((0.6, 0.45 * $irregularity))}" result="placeB"/>
+      <xvg:feMath in="pd0" operator="subtract" in2="placeB" result="pd1"/>
+      <xvg:feMath in="pd1" operator="multiply" valueB="{$tuft}" result="pd2"/>
+      <xvg:feMath in="pd2" operator="abs" result="pd"/>
+      <xvg:feMath in="partRandom" operator="smoothstep" valueB="0" valueC="0.8" result="partForce0"/>
+      <xvg:feMath in="partForce0" operator="multiply" valueB="{$parting}" result="partForce"/>
+      <xvg:feMath in="pd" operator="smoothstep" valueB="0" valueC="2.2" result="crack0"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="crack0" result="crack1"/>
+      <xvg:feMath in="rough" operator="smoothstep" valueB="0.36" valueC="0.6" result="crackGate"/>
+      <xvg:feMath in="crack1" operator="multiply" in2="crackGate" result="crack2"/>
+      <xvg:feMath in="crack2" operator="multiply" in2="partForce" result="crack"/>
+      <xvg:feMath in="pd" operator="smoothstep" valueB="0" valueC="{0.3 * $tuft}" result="dip0"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="dip0" result="dip1"/>
+      <xvg:feMath in="dip1" operator="multiply" in2="partForce" result="dip"/>
+
+      <!-- Pile: a rounded wale with ragged edges, pinched where the pile parts. -->
+
+      <xvg:feMath in="rg" operator="multiply" valueB="{(4.5, 4.5, 7)[$c] * $irregularity div $pitch}" result="edgeA"/>
+      <xvg:feMath in="dip" operator="multiply" valueB="-0.12" result="edgeB"/>
+      <xvg:feMath in="edgeA" operator="add" in2="edgeB" result="edgeC"/>
+      <xvg:feMath in="edgeC" operator="add" valueB="{1 - $channel}" result="edge"/>
+      <xvg:feMath in="edge" operator="max" valueB="0.001" result="pileWidth"/>
+      <xvg:feMath in="a" operator="divide" in2="pileWidth" result="r"/>
+      <xvg:feMath in="r" operator="multiply" in2="r" result="r2"/>
+      <xvg:feMath in="r2" operator="multiply" in2="r2" result="r4"/>
+      <xvg:feMath in="r4" operator="multiply" in2="r2" result="r6"/>
+      <xvg:feMath in="r2" operator="lerp" in2="r6" valueC="{$square}" result="fall"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="fall" result="inside0"/>
+      <xvg:feMath in="inside0" operator="max" valueB="0" result="inside"/>
+      <xvg:feMath in="inside" operator="sqrt" result="dome0"/>
+      <xvg:feMath in="dip" operator="multiply" valueB="0.12" result="low1"/>
+      <xvg:feMath in="crack" operator="multiply" valueB="0.45" result="low2"/>
+      <xvg:feMath in="low1" operator="add" in2="low2" result="low"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="low" result="stand"/>
+      <xvg:feMath in="dome0" operator="multiply" in2="stand" result="dome"/>
+
+      <!-- Ground: the threads of the backing cloth cross each channel. -->
+
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="a" result="mid"/>
+      <xvg:feMath in="mid" operator="divide" valueB="{$channel}" result="q0"/>
+      <xvg:feMath in="q0" operator="multiply" in2="q0" result="q2"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="q2" result="cord0"/>
+      <xvg:feMath in="cord0" operator="max" valueB="0" result="cord1"/>
+      <xvg:feMath in="cord1" operator="sqrt" result="cordDome"/>
+      <xvg:feMath in="py" operator="multiply" valueB="{3.14159265 * $threads div 640}" result="th0"/>
+      <xvg:feMath in="s" operator="sign" result="side"/>
+      <xvg:feMath in="q0" operator="multiply" in2="side" result="qs"/>
+      <xvg:feMath in="qs" operator="multiply" valueB="{$slope}" result="th1"/>
+      <xvg:feMath in="rg" operator="multiply" valueB="{(2.4, 2.4, 6)[$c] * $irregularity}" result="th2"/>
+      <xvg:feMath in="th0" operator="add" in2="th1" result="th3"/>
+      <xvg:feMath in="th3" operator="add" in2="th2" result="th4"/>
+      <xvg:feMath in="th4" operator="sin" result="th5"/>
+      <xvg:feMath in="th5" operator="abs" result="thread"/>
+      <xvg:feMath in="thread" operator="multiply" valueB="{$threadDepth}" result="threadRise"/>
+      <xvg:feMath in="th4" operator="divide" valueB="3.14159265" result="tn0"/>
+      <xvg:feMath in="tn0" operator="floor" result="tn1"/>
+      <xvg:feMath in="tn1" operator="add" valueB="{$threads * 2}" result="tn2"/>
+      <xvg:feMath in="tn2" operator="modulo" valueB="{$threads}" result="tn3"/>
+      <xvg:feMath in="tn3" operator="multiply" valueB="37.719" result="tn4"/>
+      <xvg:feMath in="tn4" operator="add" in2="waleKey" result="tn5"/>
+      <xvg:feMath in="tn5" operator="sin" result="tn6"/>
+      <xvg:feMath in="tn6" operator="multiply" valueB="4375.85" result="tn7"/>
+      <xvg:feMath in="tn7" operator="fract" result="tn8"/>
+      <xvg:feMath in="tn8" operator="subtract" valueB="0.5" result="threadRandom"/>
+      <xvg:feMath in="cordDome" operator="multiply" valueB="{$cord}" result="cordRise"/>
+      <xvg:feMath in="threadRise" operator="add" valueB="{1 - $threadDepth}" result="threadLift"/>
+      <xvg:feMath in="cordRise" operator="multiply" in2="threadLift" result="groundRise"/>
+      <xvg:feMath in="dome" operator="max" in2="groundRise" result="body"/>
+      <xvg:feMath in="dome" operator="subtract" in2="groundRise" result="over"/>
+      <xvg:feMath in="over" operator="smoothstep" valueB="{(-0.1, -0.05, -0.2)[$c]}" valueC="{(0.55, 0.45, 0.4)[$c]}"
+        result="pileMask"/>
+
+      <!-- Nap: strokes and patches where the pile leans one way or the other. -->
+
+      <xvg:feMath in="stroke" operator="subtract" valueB="0.5" result="st"/>
+      <xvg:feMath in="st" operator="multiply" valueB="{(0.45, 0.45, 0.6)[$c] * $nap}" result="napTone"/>
+      <xvg:feMath in="waleRandom" operator="subtract" valueB="0.5" result="wt"/>
+      <xvg:feMath in="wt" operator="multiply" valueB="{0.09 * $irregularity}" result="waleTone"/>
+      <xvg:feMath in="placeA" operator="multiply" valueB="{0.1 * $parting}" result="tuftTone"/>
+      <xvg:feMath in="r2" operator="min" valueB="1" result="rim0"/>
+      <xvg:feMath in="rim0" operator="multiply" valueB="{0.22 * $sheen}" result="rim"/>
+      <xvg:feMath in="crack" operator="multiply" valueB="-0.26" result="crackTone"/>
+      <xvg:feMath in="rg" operator="multiply" valueB="{$mottle * $fibre}" result="mottleTone"/>
+      <xvg:feMath in="napTone" operator="add" in2="waleTone" result="pt1"/>
+      <xvg:feMath in="pt1" operator="add" in2="tuftTone" result="pt2"/>
+      <xvg:feMath in="pt2" operator="add" in2="rim" result="pt3"/>
+      <xvg:feMath in="pt3" operator="add" in2="crackTone" result="pt4"/>
+      <xvg:feMath in="pt4" operator="add" in2="mottleTone" result="pt5"/>
+
+      <!-- Wear: the crowns are rubbed thin, most of all in patches. -->
+
+      <xvg:feMath in="inside" operator="add" in2="st" result="wr1"/>
+      <xvg:feMath in="wr1" operator="add" in2="rg" result="wr2"/>
+      <xvg:feMath in="wr2" operator="smoothstep" valueB="{1.15 - 0.75 * $wear}" valueC="{1.6 - 0.75 * $wear}"
+        result="wr3"/>
+      <xvg:feMath in="wr3" operator="multiply" valueB="{min((0.85, 1.4 * $wear))}" result="worn"/>
+
+      <!-- The tone of the ground threads, and then of the whole cloth without its fibres. -->
+
+      <xvg:feMath in="thread" operator="multiply" valueB="{0.35 + 1.4 * $threadDepth}" result="gt1"/>
+      <xvg:feMath in="threadRandom" operator="multiply" valueB="{1.4 * $threadDepth * $irregularity}" result="gt3"/>
+      <xvg:feMath in="qs" operator="multiply" valueB="{0.2 * $cord}" result="gt6"/>
+      <xvg:feMath in="gt1" operator="add" in2="gt3" result="gt4"/>
+      <xvg:feMath in="gt4" operator="subtract" in2="gt6" result="gt5"/>
+      <xvg:feMath in="gt5" operator="add" valueB="{0.75 - 0.9 * $threadDepth}" result="groundBase"/>
+      <xvg:feMath in="pt5" operator="add" valueB="0.95" result="pt6"/>
+      <xvg:feMath in="pt6" operator="multiply" valueB="{$pileGain}" result="pileBase"/>
+      <xvg:feMath in="groundBase" operator="lerp" in2="pileBase" in3="pileMask" result="baseTone"/>
+
+      <!-- Thin places, where dark flecks gather.  Most are beside the partings. -->
+
+      <xvg:feMath in="dip" operator="multiply" valueB="-0.28" result="thin0"/>
+      <xvg:feMath in="rg" operator="add" in2="thin0" result="thin"/>
+
+      <!-- Fibres: the cut ends of the pile, as short strokes and fine specks.  The steps are ordered so that few layers
+           need to be held in memory at once, which matters when the cloth is enlarged. -->
+
+      <feGaussianBlur in="body" stdDeviation="0.7" edgeMode="duplicate" xvg:outputMode="height" result="rounded"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.4" period="256" numOctaves="2" persistence="0.7"
+        seed="{$variation + 17}" outputMode="height" result="grain"/>
+      <xvg:feFlow mode="lic" fieldMode="perlinAngle" angle="80" fieldStrength="1" wavelengthX="8" wavelengthY="8"
+        octaves="2" seed="{$variation + 31}" cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16"
+        originY="16" steps="3" stepLength="0.7" strandWidth="1" result="fibres"/>
+      <xvg:feMath in="grain" operator="subtract" valueB="0.5" result="g1"/>
+      <xvg:feMath in="fibres" operator="subtract" valueB="0.5" result="f1"/>
+      <xvg:feMath in="g1" operator="multiply" valueB="{(0.6, 0.7, 0.7)[$c]}" result="g2"/>
+      <xvg:feMath in="f1" operator="multiply" valueB="{$strokes}" result="f2"/>
+      <xvg:feMath in="g2" operator="add" in2="f2" result="tips"/>
+      <xvg:feMath in="tips" operator="smoothstep" valueB="0.1" valueC="0.42" result="gl1"/>
+      <xvg:feMath in="gl1" operator="multiply" valueB="{$glint * min(($sheen, $fibre))}" result="gl2"/>
+      <xvg:feMath in="thin" operator="add" in2="tips" result="fl1"/>
+      <xvg:feMath in="fl1" operator="smoothstep" valueB="-0.5" valueC="-0.16" result="fl2"/>
+      <xvg:feMath in="fl2" operator="subtract" valueB="1" result="fl3"/>
+      <xvg:feMath in="fl3" operator="multiply" valueB="{(0.2, 0.08, 0.15)[$c] * $fibre}" result="flecks"/>
+      <xvg:feMath in="tips" operator="multiply" valueB="{0.8 * $fibre}" result="tipTone"/>
+      <xvg:feMath in="tipTone" operator="add" in2="gl2" result="tipShine"/>
+      <xvg:feMath in="tipShine" operator="add" in2="flecks" result="tipSum"/>
+      <xvg:feMath in="tipSum" operator="multiply" valueB="{$pileGain}" result="pileFine"/>
+      <xvg:feMath in="g1" operator="multiply" valueB="{(0.6, 0.6, 1.6)[$c] * $fibre}" result="gt2"/>
+      <xvg:feMath in="gt2" operator="lerp" in2="pileFine" in3="pileMask" result="fineTone"/>
+      <xvg:feMath in="baseTone" operator="add" in2="fineTone" result="tone0"/>
+      <xvg:feMath in="pileMask" operator="multiply" valueB="{0.5 * $pileGain}" result="toneFloor"/>
+      <xvg:feMath in="tone0" operator="max" in2="toneFloor" result="tone"/>
+
+      <!-- Fuzz: loose hairs that lie over the cloth. -->
+
+      <xvg:feFlow seed="{$variation + 53}" fieldMode="perlinAngle" angle="70" wavelengthX="20" wavelengthY="20"
+        octaves="2" cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16" originY="16"
+        density="{0.35 * $fuzz}" steps="12" stepLength="1" stepsJitter="0.7" strandWidth="0.6" widthJitter="0.3"
+        heightJitter="0.8" peakHeight="0.5" taper="0.4" result="hairs"/>
+
+      <!-- Relief: the pile is as deep as a height of 1. -->
+
+      <xvg:feMath in="tips" operator="multiply" valueB="{0.45 * $fibre div $pile}" result="h1"/>
+      <xvg:feMath in="h1" operator="multiply" in2="pileMask" result="h2"/>
+      <xvg:feMath in="rounded" operator="add" in2="h2" result="h3"/>
+      <xvg:feMath in="worn" operator="multiply" valueB="-0.12" result="h4"/>
+      <xvg:feMath in="h3" operator="add" in2="h4" result="h5"/>
+      <xvg:feMath in="h5" operator="multiply" valueB="0.8" result="h6"/>
+      <xvg:feMath in="h6" operator="add" valueB="0.05" result="h7"/>
+      <xvg:feMath in="h7" operator="clamp" valueB="0" valueC="1" result="height"/>
+
+      <!-- Light reaches the crowns of the wales and fades between them. -->
+
+      <feGaussianBlur in="height" stdDeviation="{0.1 * $pitch + 0.6}" edgeMode="duplicate" xvg:outputMode="height"
+        result="around"/>
+      <xvg:feMath in="around" operator="subtract" in2="height" result="o1"/>
+      <xvg:feMath in="o1" operator="multiply" valueB="{1.5 * $relief}" result="o2"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="o2" result="o3"/>
+      <xvg:feMath in="o3" operator="clamp" valueB="0.15" valueC="1" result="exposure"/>
+      <xvg:feMath in="none" valueA="1" operator="lerp" in2="exposure" valueC="{$gloom}" result="dim"/>
+      <xvg:feMath in="hairs" operator="multiply" valueB="0.8" result="hairMix"/>
+
+      <!-- Colour. -->
+
+      <feFlood flood-color="{$baseColour}" xvg:resolutionScale="0.125" result="cotton"/>
+      <xvg:feMath in="cotton" operator="multiply" valueB="{('0.78 0.77 0.72 1', '1.2 1.2 1.2 1', '1.12 1.02 1 1')[$c]}"
+        outputMode="image" resolutionScale="0.125" result="shade0"/>
+      <xvg:feMath in="shade0" operator="add" valueB="{('0 0 0 0', '0.08 0.08 0.08 0', '0.08 0.05 0.04 0')[$c]}"
+        outputMode="image" resolutionScale="0.125" result="shade"/>
+      <feFlood flood-color="param(ground) none" xvg:resolutionScale="0.125" result="chosen"/>
+      <xvg:feMath in="cotton" operator="multiply" valueB="1.15" outputMode="image" resolutionScale="0.125"
+        result="pale0"/>
+      <xvg:feMath in="pale0" operator="add" valueB="0.12 0.12 0.12 0" outputMode="image" resolutionScale="0.125"
+        result="pale"/>
+      <xvg:feMath in="{if (xvg:defined('ground')) then 'chosen' else 'shade'}" operator="lerp" in2="cotton"
+        in3="pileMask" outputMode="image" result="cloth"/>
+      <xvg:feMath in="cloth" operator="lerp" in2="pale" in3="worn" outputMode="image" result="rubbed"/>
+      <xvg:feMath in="rubbed" operator="multiply" in2="tone" outputMode="image" result="toned"/>
+      <xvg:feMath in="toned" operator="lerp" in2="pale" in3="hairMix" outputMode="image" result="albedo"/>
+      <xvg:feMath in="albedo" operator="multiply" in2="dim" outputMode="image" result="shaded"/>
+
+      <!-- Cotton scatters light evenly, with no gloss. -->
+
+      <feFlood flood-color="#f0f0f0" result="finishRoughness"/>
+      <feFlood flood-color="#000" result="finishMetallic"/>
+      <feFlood flood-color="#404040" result="finishReflectivity"/>
+
+      <xvg:feLighting in="height" in2="shaded" surfaceScale="{0.5 * $depth}" diffuseConstant="0.98" ambient="#202020"
+        specularConstant="0" features="none">
+        <feDistantLight azimuth="235" elevation="58"/>
+      </xvg:feLighting>
+    </filter>
+
+    <pattern id="pidTextilesCorduroy" patternUnits="userSpaceOnUse" width="640" height="640" viewBox="0 0 640 640">
+      <rect x="-16" y="-16" width="672" height="672" fill="#fff" filter="url(#textilesCorduroyFX)"/>
     </pattern>
   </defs>
 
-  <rect width="100%" height="100%" fill="url(#pidTextilesCorduroy)"/>
+  <!-- Drawn with the filter itself, because surface maps are not available from within a pattern. -->
+
+  <rect x="-16" y="-16" width="672" height="672" fill="#fff" filter="url(#textilesCorduroyFX)"/>
 </svg>
