@@ -32,10 +32,11 @@ bool svg_uses_dynamic_filter(objVector *Root, const std::set<OBJECTID> &Dynamic)
       if (not visited[inherited][mask].insert(id).second) continue;
       ScopedObjectLock<extVector> vector(id);
       if (not vector.granted() or ((vector->Flags & VF::DISPLAY_NONE) != VF::NIL)) continue;
+      if (vector->Opacity <= 0) continue;
       const bool visible = (vector->Visibility IS VIS::INHERIT) ? inherited : (vector->Visibility IS VIS::VISIBLE);
       if (not visible and not mask and not vector->traverse_when_hidden()) continue;
 
-      // A generator can produce visible pixels even when its client's source graphic is transparent.  Follow
+      // A generator can produce visible pixels even when its client's fill is transparent.  Follow
       // the chain backwards until a pass replaces its input, visiting each filter's fragment sources only once.
 
       bool reads_paint = true;
@@ -56,7 +57,6 @@ bool svg_uses_dynamic_filter(objVector *Root, const std::set<OBJECTID> &Dynamic)
          reads_source.emplace(filter->UID, reads_paint);
       }
 
-      if (vector->Opacity <= 0) continue;
       if (not mask) {
          if (auto clip = vector->ClipMask; clip and not clip->terminating() and clip->Viewport and
              ((clip->Flags & VCLF::APPLY_FILLS) != VCLF::NIL)) {

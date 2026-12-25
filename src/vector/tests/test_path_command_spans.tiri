@@ -173,3 +173,37 @@ end
       end
    end
 end
+
+-- Every move starts a new subpath, and a close returns to the start of the current subpath even if earlier subpaths
+-- were left open.
+
+@Test function CloseReturnsToTheCurrentSubpath()
+   for case in values(array<table> {
+      { 'M10,10 l50,0 M200,200 l50,0 0,50 z m0,80 l50,0', 'M200,280L250,280' },
+      { 'M10,10 l50,0 m140,190 l50,0 0,50 z m0,80 l50,0', 'M200,280L250,280' }, -- Relative move
+      { 'M10,10 l50,0 M200,200 z m0,80 l50,0', 'M200,280L250,280' }, -- Closed without drawing
+      { 'M200,200 l50,0 0,50 z l20,0 0,20 z m0,80 l50,0', 'M200,280L250,280' }, -- Consecutive closes share a start
+      { 'M200,200 l50,0 0,50 z m0,80 l50,0', 'M200,280L250,280' } -- No open subpath
+   }) do
+      local scene, viewport, path = newPath(case[0])
+      local result = path.sequence
+      assert(result.endsWith(case[1]), f'"{case[0]}" generated "{result}", expected it to end with "{case[1]}"')
+   end
+end
+
+@Test function MoveAfterCloseIsDrawnInPlace()
+   local scene <close> = obj.new('VectorScene', { pageWidth=300, pageHeight=300 })
+   local viewport = scene.new('VectorViewport', { width='100%', height='100%' })
+   viewport.new('VectorPath', {
+      sequence='M10,10 l50,0 M200,200 l50,0 0,50 z m0,80 l50,0', stroke='white', strokeWidth=4
+   })
+   local bitmap <close> = obj.new('Bitmap', { width=300, height=300, bitsPerPixel=32, bkgd='0,0,0,255' })
+   scene.bitmap = bitmap
+   bitmap.acClear()
+   check scene.acDraw()
+
+   local expected = mGfx.ReadRGBPixel(bitmap, 225, 280).red
+   assert(expected is 255, f'The last line must be drawn at 200,280, red is {expected}')
+   local stray = mGfx.ReadRGBPixel(bitmap, 35, 90).red
+   assert(stray is 0, f'Nothing must be drawn at 10,90, red is {stray}')
+end

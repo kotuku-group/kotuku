@@ -6,11 +6,12 @@
 
 COMPOSITE_SIZE <const> = 40
 
-function renderStatementPixel(Statement:str):table
+function renderStatementPixel(Statement:str, BlendMode:num):table
    local scene <close> = obj.new('VectorScene', { pageWidth=COMPOSITE_SIZE, pageHeight=COMPOSITE_SIZE })
    local svg <close> = obj.new('svg', { target=scene, statement=Statement })
    local bmp <close> = obj.new('bitmap', {
-      width=COMPOSITE_SIZE, height=COMPOSITE_SIZE, bitsPerPixel=32, bkgd='255,255,255,255'
+      width=COMPOSITE_SIZE, height=COMPOSITE_SIZE, bitsPerPixel=32, bkgd='255,255,255,255',
+      blendMode=BlendMode, flags=BlendMode is BLM_NONE ? BMF_ALPHA_CHANNEL : nil
    })
    bmp.acClear()
    scene.bitmap = bmp
@@ -95,6 +96,50 @@ end
 <filter id="f" x="0" y="0" width="1" height="1"><feFlood flood-color="black" flood-opacity="0.5"/></filter>
 <rect width="40" height="40" fill="red" filter="url(#f)"/>]]))
    assertRed(px, 127, 128, 'Filter output of 50% black over white')
+end
+
+@Test function ElementOpacityAppliesToGeneratedFilterOutput()
+   local flood = '<filter id="f"><feFlood flood-color="black"/></filter>'
+   local px = renderStatementPixel(compositeDocument(flood ..
+      '<rect width="40" height="40" filter="url(#f)" fill-opacity="0" opacity="0.5"/>'))
+   assertRed(px, 127, 128, 'Only element opacity should attenuate a generated flood')
+
+   px = renderStatementPixel(compositeDocument(flood ..
+      '<rect width="40" height="40" filter="url(#f)" opacity="0"/>'))
+   assertRed(px, 255, 255, 'Zero element opacity must hide a generated flood')
+end
+
+@Test function CopyModeWritesTransparentFilterOutput()
+   local px = renderStatementPixel(compositeDocument([[
+<filter id="copy"><feOffset in="SourceGraphic"/></filter>
+<rect width="40" height="40" fill="black" filter="url(#copy)" opacity="0"/>]]), BLM_NONE)
+   assert(px.alpha is 0, f'Copy mode must replace the opaque background with zero alpha, got {px.alpha}')
+   assertRed(px, 0, 0, 'Copy mode must preserve the colour of transparent filter output')
+end
+
+@Test function ElementOpacityFollowsTheEntireFilterChain()
+   -- Squaring SourceAlpha distinguishes paint opacity before filtering from element opacity after filtering.
+   local filters = [[<filter id="copy"><feOffset in="SourceGraphic"/></filter>
+      <filter id="square"><feComposite in="SourceAlpha" in2="SourceAlpha" operator="in"/></filter>]]
+   for chain in values(array<str> { 'url(#square)', 'url(#copy) url(#square)' }) do
+      local px = renderStatementPixel(compositeDocument(filters ..
+         f'<rect width="40" height="40" filter="{chain}" opacity="0.5"/>'))
+      assertRed(px, 127, 128, f'{chain} must apply element opacity once after filtering')
+
+      px = renderStatementPixel(compositeDocument(filters ..
+         f'<rect width="40" height="40" filter="{chain}" fill-opacity="0.5"/>'))
+      assertRed(px, 190, 192, f'{chain} must include fill opacity in SourceAlpha')
+   end
+end
+
+@Test function FilteredGroupRetainsChildOpacity()
+   local px = renderStatementPixel(compositeDocument([[
+<filter id="f"><feFlood flood-color="black"/></filter>
+<filter id="copy"><feOffset in="SourceGraphic"/></filter>
+<g opacity="0.5" filter="url(#copy)">
+   <rect width="40" height="40" opacity="0.5" filter="url(#f)"/>
+</g>]]))
+   assertRed(px, 190, 192, 'The filtered child and its filtered group must each apply opacity once')
 end
 
 @Test function LinearRGBInterpolationUsesGammaBlend()

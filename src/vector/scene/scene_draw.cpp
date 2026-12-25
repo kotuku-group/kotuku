@@ -1617,8 +1617,8 @@ void SceneRenderer::copy_filter_bitmap(const filter_render_result &Result, BLM B
 
    if ((width <= 0) or (height <= 0)) return;
 
-   // The source graphic already includes the client's opacity; only ancestor and filter opacity remain.
    const double opacity = std::clamp(Result.Opacity * Opacity, 0.0, 1.0);
+   if ((opacity <= 0.0) and (BlendMode != BLM::NONE)) return; // Copy mode writes transparent pixels too.
 
    // Fast path: CopyArea() blends sRGB with SIMD and is pixel-identical to the pixel format's SRGB blend.  Its
    // BAF::COPY mode ignores the source opacity, so it is limited to fully opaque, unmasked output.
@@ -1822,7 +1822,8 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
       state.mBlendMode = mBitmap ? resolve_blend_mode(*mBitmap, state.mColourSpace) : BLM::SRGB;
 
       const auto capture = Scene->FilterCapture;
-      if (shape->Filter and not (capture and capture->SuppressedFilter and (capture->Root IS shape))) {
+      const bool source_root = capture and capture->SuppressedFilter and (capture->Root IS shape);
+      if (shape->Filter and (not source_root)) {
          if (svg_input and Scene->SurfaceID) collect_svg_input_branch(shape, state, mView != nullptr);
          #ifdef DBG_DRAW
             log.traceBranch("Rendering filter for %s.", get_name(shape));
@@ -1986,22 +1987,23 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                continue;
             }
 
+            // Element opacity applies once to the completed chain, even when no pass reads SourceGraphic.
+            const auto opacity = state.mOpacity * shape->Opacity;
             if (mHeightTarget) {
                log.detail("8-bit fallback (nested filter #%d) for %s #%d.", filter_id,
                   get_name(shape), shape->UID);
                composite_bitmap_to_height(*output.Bitmap, output.OriginX, output.OriginY,
-                  output.Opacity * state.mOpacity, true);
+                  output.Opacity * opacity, true);
             }
             else if (mGrey16Target or mHDRLayer) {
                validate_clip_mask(shape);
                if (shape->ClipMask) push_clip(state, shape->ClipMask, shape);
-               const auto opacity = state.mOpacity * shape->Opacity;
                if (output.ScalarData or output.HDRData) copy_float_filter(output, opacity);
                else composite_bitmap_to_layer(*output.Bitmap, output.OriginX, output.OriginY,
                   output.Opacity * opacity, true);
                if (shape->ClipMask) mClipStack.pop();
             }
-            else copy_filter_bitmap(output, state.mBlendMode, state.mOpacity);
+            else copy_filter_bitmap(output, state.mBlendMode, opacity);
          }
 
          if ((error != ERR::Okay) and (error != ERR::NothingDone)) {
@@ -2021,13 +2023,11 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
       if (shape->LineJoin  != VLJ::INHERIT) state.mLineJoin  = shape->LineJoin;
       if (shape->InnerJoin != VIJ::INHERIT) state.mInnerJoin = shape->InnerJoin;
       if (shape->LineCap   != VLC::INHERIT) state.mLineCap   = shape->LineCap;
-      // A float or grey destination defers root composition.  Keep descendants' own masks and opacity
-      // in SourceGraphic, even when the client itself is a group or buffered viewport.
-      const auto source_capture = Scene->FilterCapture;
-      const bool defer_root = source_capture and source_capture->DeferRootComposition and
-         (source_capture->Root IS shape);
-      const bool defer_composition = defer_root or (InsideIsolation and mHDRLayer);
-      if (not defer_composition) state.mOpacity *= shape->Opacity;
+
+      // SourceGraphic retains paint and descendant opacity.  Float and grey destinations also defer the root mask.
+      const bool isolated_hdr = InsideIsolation and mHDRLayer;
+      const bool defer_mask = (source_root and capture->DeferRootComposition) or isolated_hdr;
+      if (not source_root and not isolated_hdr) state.mOpacity *= shape->Opacity;
 
       // Support for isolated vectors.  A vector will be isolated if it has children using a filter that uses BackgroundImage
       // or BackgroundAlpha as an input.  This feature requires the bitmap to have an alpha channel so that
@@ -2046,13 +2046,13 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
       // Overlapping children of a translucent group must share one opacity application, even without
       // an explicit isolation flag.  A captured filter root already defers this to filter composition.
-      const bool group_opacity = mHDRLayer and (not defer_root) and (shape->classID() IS CLASSID::VECTORGROUP) and
+      const bool group_opacity = mHDRLayer and (not source_root) and (shape->classID() IS CLASSID::VECTORGROUP) and
          (shape->Opacity < 1.0);
       if ((not InsideIsolation) and (group_opacity or ((shape->Flags & VF::ISOLATED) != VF::NIL))) {
          if (mHDRLayer) {
             // A partially covered group edge must attenuate the finished layer only once.
             validate_clip_mask(shape);
-            const bool masked = shape->ClipMask and (not defer_root);
+            const bool masked = shape->ClipMask and (not defer_mask);
             if (masked) push_clip(state, shape->ClipMask, shape);
             render_hdr_layer(mRenderBase.clip_box(), state.mOpacity, [&]() {
                VectorState children = ParentState;
@@ -2144,7 +2144,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                if (view->vpClip) push_clip(state, nullptr, view);
 
                validate_clip_mask(view); // Drop the mask link lazily if its target has been terminated.
-               const bool masked = view->ClipMask and (not defer_composition);
+               const bool masked = view->ClipMask and (not defer_mask);
                if (masked) push_clip(state, view->ClipMask, view);
 
                // The clip region's right and bottom edges are exclusive, while the render base's clip box is
@@ -2423,7 +2423,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
                      mFormat.setBlendMode(composite_blend_mode(state.mBlendMode));
 
-                     const double opacity = defer_root ? 1.0 : view->Opacity;
+                     const double opacity = source_root ? 1.0 : view->Opacity;
                      if (not clip_stack_empty()) {
                         auto alpha_mask = mClipStack.top().mask();
                         agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
@@ -2475,7 +2475,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
       }
       else {
          validate_clip_mask(shape); // Drop the mask link lazily if its target has been terminated.
-         const bool masked = shape->ClipMask and (not defer_composition);
+         const bool masked = shape->ClipMask and (not defer_mask);
          if (masked) push_clip(state, shape->ClipMask, shape);
 
          if (shape->GeneratePath) { // A vector that generates a path is one that can be drawn

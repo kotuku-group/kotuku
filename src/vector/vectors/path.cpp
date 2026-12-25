@@ -730,9 +730,8 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
    BasePath.reserve(BasePath.total_vertices() + estimate);
 
    bool lp_curved = false;
-   bool poly_started = false;
    agg::point_d lp = { 0, 0 }; // Previous point in the path
-   agg::point_d start = { 0, 0 }; // Starting point of the current polygon
+   agg::point_d start = { 0, 0 }; // Starting point of the current subpath.  Set by every move and retained by a close
 
    // check_point() Checks for equality between lines and adjusts according to SVG rules.  A zero length subpath with
    // 'stroke-linecap' set to 'square' or 'round' is stroked, but not stroked when 'stroke-linecap' is set to 'butt'.
@@ -758,6 +757,7 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::Move:
             path.AbsX = path.X;
             path.AbsY = path.Y;
+            start = { path.AbsX, path.AbsY };
             BasePath.move_to(path.AbsX, path.AbsY);
             lp_curved = false;
             break;
@@ -765,12 +765,12 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::MoveRel:
             path.AbsX = path.X + lp.x;
             path.AbsY = path.Y + lp.y;
+            start = { path.AbsX, path.AbsY };
             BasePath.move_to(path.AbsX, path.AbsY);
             lp_curved = false;
             break;
 
          case PE::Line:
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = path.X;
             path.AbsY = path.Y;
             check_point(path);
@@ -779,7 +779,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             break;
 
          case PE::LineRel:
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = path.X + lp.x;
             path.AbsY = path.Y + lp.y;
             check_point(path);
@@ -788,7 +787,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             break;
 
          case PE::HLine:
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = path.X;
             path.AbsY = lp.y;
             check_point(path);
@@ -797,7 +795,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             break;
 
          case PE::HLineRel:
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = path.X + lp.x;
             path.AbsY = lp.y;
             check_point(path);
@@ -806,7 +803,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             break;
 
          case PE::VLine:
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = lp.x;
             path.AbsY = path.Y;
             check_point(path);
@@ -815,7 +811,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             break;
 
          case PE::VLineRel:
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = lp.x;
             path.AbsY = path.Y + lp.y;
             check_point(path);
@@ -824,7 +819,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             break;
 
          case PE::Curve: // curve4()
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = path.X;
             path.AbsY = path.Y;
             check_point(path);
@@ -833,7 +827,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             break;
 
          case PE::CurveRel:
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = lp.x + path.X;
             path.AbsY = lp.y + path.Y;
             check_point(path);
@@ -843,7 +836,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
 
          case PE::Smooth:
             // Simplified curve3/4 with one control inherited from the previous vertex
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = path.X;
             path.AbsY = path.Y;
             check_point(path);
@@ -853,7 +845,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             break;
 
          case PE::SmoothRel:
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = lp.x + path.X;
             path.AbsY = lp.y + path.Y;
             check_point(path);
@@ -863,7 +854,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             break;
 
          case PE::QuadCurve:
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = path.X;
             path.AbsY = path.Y;
             check_point(path);
@@ -872,7 +862,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             break;
 
          case PE::QuadCurveRel:
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = lp.x + path.X;
             path.AbsY = lp.y + path.Y;
             check_point(path);
@@ -881,7 +870,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             break;
 
          case PE::QuadSmooth: // Inherits a control from previous vertex 'T'
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = path.X;
             path.AbsY = path.Y;
             check_point(path);
@@ -890,7 +878,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             break;
 
          case PE::QuadSmoothRel: // Inherits a control from previous vertex 't'
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = lp.x + path.X;
             path.AbsY = lp.y + path.Y;
             check_point(path);
@@ -899,7 +886,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             break;
 
          case PE::Arc:
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = path.X;
             path.AbsY = path.Y;
             check_point(path);
@@ -908,7 +894,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             break;
 
          case PE::ArcRel:
-            if (not poly_started) { poly_started = true; start = lp; };
             path.AbsX = lp.x + path.X;
             path.AbsY = lp.y + path.Y;
             check_point(path);
@@ -920,7 +905,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             path.AbsX = start.x;
             path.AbsY = start.y;
             BasePath.close_polygon();
-            poly_started = false;
             break;
          }
 
