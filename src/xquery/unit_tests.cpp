@@ -552,6 +552,28 @@ static void test_resolve_variable_callback()
    {
       extXQuery query;
       resolve_variable_test_context context;
+      auto count = make_number_value(4);
+      count.is_integer = true;
+      context.values.insert_or_assign("count", count);
+      context.values.insert_or_assign("ratio", make_number_value(4));
+
+      XPathVal result;
+      bool ok = evaluate_query_text(query, "$count * 2 - 1", result, &context);
+      test_assert(ok and result.is_integer and (result.to_number() IS 7.0), "ResolveVariable integer result",
+         "Arithmetic on an integer callback value should return an xs:integer");
+
+      ok = evaluate_query_text(query, "count(1 to 2 * $count)", result, &context);
+      test_assert(ok and (result.to_number() IS 8.0), "ResolveVariable integer range",
+         "Integer callback values should be usable in computed range bounds");
+
+      ok = evaluate_query_text(query, "$ratio * 2", result, &context);
+      test_assert(ok and not result.is_integer, "ResolveVariable untyped number",
+         "Numbers without the integer flag should be promoted to xs:double");
+   }
+
+   {
+      extXQuery query;
+      resolve_variable_test_context context;
       context.values.insert_or_assign("enabled", make_boolean_value(true));
 
       XPathVal result;

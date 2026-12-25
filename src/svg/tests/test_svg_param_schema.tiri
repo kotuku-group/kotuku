@@ -212,6 +212,91 @@ end
       f'Fallback got width={rect.width} height={rect.height} x={rect.x} y={rect.y}')
 end
 
+@Test function IntParamsAreIntegers()
+   -- An error in an expression leaves the attribute absent, so each width also proves that its query was accepted.
+   local xml = ROOT .. [[
+      <xvg:params>
+         <xvg:param name="n" type="int" default="4" min="1" max="10" clamp="true"/>
+         <xvg:param name="twice" type="int" default="3" expr="xvg:clamp($twice * 2, 0, 100)"/>
+         <xvg:param name="d" type="number" default="4"/>
+      </xvg:params>
+      <xvg:let name="area" expr="$n * $n"/>
+      <xvg:let name="half" expr="$n div 8"/>
+      <xvg:prolog>declare function local:next($i as xs:integer) as xs:integer { $i + 1 };</xvg:prolog>
+      <rect id="intRange" width="{count(1 to 2 * $n)}" height="{count(0 to $n - 1)}"
+         x="{count(1 to min(($n, 3)))}" y="{local:next($n - 1)}"/>
+      <rect id="intLet" width="{count(1 to $area - 1)}" height="{$half * 10}"
+         x="{count(1 to $twice - 1)}" y="{count(1 to xvg:num('n') * 2)}"/>
+      <rect id="intType" width="{if ($n instance of xs:integer) then 1 else 2}"
+         height="{if (xvg:param('n') * 2 instance of xs:integer) then 1 else 2}"
+         x="{if ($d * 2 instance of xs:integer) then 1 else 2}"
+         y="{if ($n = '4' and string($n) = '4') then 1 else 2}"/>
+   </svg>]]
+
+   local svg <close> = obj.new('SVG')
+   svg.statement = xml
+   check svg.init()
+
+   local rect = obj.find('intRange')
+   assert(rect.width is 8 and rect.height is 4 and rect.x is 3 and rect.y is 4,
+      f'Ranges: width={rect.width} height={rect.height} x={rect.x} y={rect.y}')
+   rect = obj.find('intLet')
+   assert(rect.width is 15 and rect.height is 5 and rect.x is 5 and rect.y is 8,
+      f'Lets: width={rect.width} height={rect.height} x={rect.x} y={rect.y}')
+   rect = obj.find('intType')
+   assert(rect.width is 1 and rect.height is 1 and rect.x is 2 and rect.y is 1,
+      f'Types: width={rect.width} height={rect.height} x={rect.x} y={rect.y}')
+
+   -- Client values are clamped and rounded before they become integers.
+   local keyed <close> = obj.new('SVG')
+   keyed.statement = xml
+   check keyed.acSetKey('n', '99.7')
+   check keyed.init()
+   rect = obj.find('intRange')
+   assert(rect.width is 20 and rect.height is 10, f'SetKey: width={rect.width} height={rect.height}')
+end
+
+@Test function IntegerFallbackArguments()
+   local svg <close> = obj<SVG> { statement=ROOT .. [[
+      <xvg:params>
+         <xvg:param name="n" type="int" default="4"/>
+         <xvg:param name="d" type="number" default="4"/>
+      </xvg:params>
+      <rect id="fallbackTypes" width="{count(1 to 2 * xvg:num('missing', $n))}"
+         height="{count(1 to xvg:param('missing', $n + 1) * 2)}"
+         x="{if (xvg:num('missing', $d) * 2 instance of xs:integer) then 1 else 2}"
+         y="{count(1 to 2 * xvg:num('missing', (4 to 4)))}"/>
+   </svg>]] }
+   local rect = obj.find('fallbackTypes')
+   assert(rect.width is 8 and rect.height is 10, f'Integer defaults: {rect.width} x {rect.height}')
+   assert(rect.x is 2, 'A whole untyped default must remain untyped')
+   assert(rect.y is 8, 'A singleton integer sequence must retain its type')
+end
+
+@Test function IntParamsInUseInstances()
+   local svg <close> = obj<SVG> { statement=ROOT .. [[
+      <xvg:params><xvg:param name="n" type="int" default="4"/></xvg:params>
+      <defs><g id="shape"><rect width="{count(1 to 2 * $n)}" height="{$n * 10}"/></g></defs>
+      <g id="useWhole"><use href="#shape"><param name="n" value="6"/></use></g>
+      <g id="useExpr"><use href="#shape"><xvg:param name="n" expr="$n + 1"/></use></g>
+      <g id="useFraction"><use href="#shape"><param name="n" value="2.5"/></use></g>
+   </svg>]] }
+
+   local function instanceRect(Name:str):obj
+      local vector:obj = obj.find(Name).child
+      while vector.class.className != 'VectorRectangle' do vector = vector.child end
+      return vector
+   end
+
+   local rect:obj = instanceRect('useWhole')
+   assert(rect.width is 12 and rect.height is 60, f'Whole override: {rect.width} x {rect.height}')
+   rect = instanceRect('useExpr')
+   assert(rect.width is 10 and rect.height is 50, f'Computed override: {rect.width} x {rect.height}')
+   -- Instance values are not rounded, so a fraction stays an ordinary number.
+   rect = instanceRect('useFraction')
+   assert(rect.height is 25, f'Fractional override height: {rect.height}')
+end
+
 @Test function OptInClampExprAndParseSymbol()
    local xml = ROOT .. [[
       <xvg:params>

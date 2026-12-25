@@ -297,6 +297,87 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+-- A keyword used as a path step ends an operand, just like an ordinary XML name.
+
+local function checkPath(XML, Expression, Expected)
+   local err, result = XML.mtEvaluate(Expression)
+   assert(err is ERR_Okay, f"'{Expression}' failed: {mSys.GetErrorMsg(err)}")
+   assert(result is Expected, f"Expected {Expected} from '{Expression}', got '{result}'")
+end
+
+@Test function ReservedWordPathOperators()
+   local xml = obj.new('xml', { statement = '<r count="3"><count>5</count></r>' })
+   checkPath(xml, '/r/@count * 2', '6')
+   checkPath(xml, '/r/count * 2', '10')
+   checkPath(xml, '//count*2', '10')
+   checkPath(xml, '/r/attribute::count (: attribute value :) * 2', '6')
+   checkPath(xml, '/r/child::count * /r/attribute::count', '15')
+   checkPath(xml, '/r/@count < /r/count', 'true')
+end
+
+@Test function ReservedWordQualifiedPaths()
+   local xml = obj.new('xml', { statement = '<r xmlns:n="urn:n" n:by="3"><n:div>5</n:div></r>' })
+   checkPath(xml, '/r/@n:by*2', '6')
+   checkPath(xml, '/r/n:div * 2', '10')
+   checkPath(xml, '/r/*:div * 2', '10')
+end
+
+@Test function ReservedWordPathWildcards()
+   local xml = obj.new('xml', { statement = '<r count="3"><count>5</count></r>' })
+   checkPath(xml, '/r/@attribute(count) * 2', '6')
+   checkPath(xml, '/r/element(count) * 2', '10')
+   checkPath(xml, 'count(/r/*)', '1')
+   checkPath(xml, '/r[count(*) = 1 and count(@*) = 1]/count', '5')
+   checkPath(xml, '/r[let $a := 10 return $a div * + 1 = 3]/count', '5')
+   checkPath(xml, '/r[let $a := 6 return * + 1 = $a]/count', '5')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Variables named after keywords must be read as operands, so that a following '*' multiplies and '<' compares
+
+local function evalQuery(Statement)
+   local xq = obj.new('xquery', { statement = Statement })
+   local err = xq.acActivate()
+   assert(err is ERR_Okay, f"'{Statement}' failed: {xq.errorMsg}")
+   return xq.resultString
+end
+
+@Test function ReservedWordVariableOperators()
+   for _, name in ipairs({ 'count', 'by', 'order', 'group', 'div', 'mod', 'if', 'return', 'to', 'map', 'empty' }) do
+      for _, expr in ipairs({ f'${name} * 2', f'${name}*2', f'2 * ${name}', f'${name} * ${name} - 3' }) do
+         local result = evalQuery(f'let ${name} := 3 return {expr}')
+         assert(result is '6', f"Expected 6 from '{expr}', got '{result}'")
+      end
+
+      local result = evalQuery(f'let ${name} := 3, $limit := 4 return ${name} <$limit')
+      assert(result is 'true', f"Expected '${name} <$limit' to be true, got '{result}'")
+   end
+end
+
+@Test function ReservedWordVariableForms()
+   local result = evalQuery('declare function local:f($count, $by) { $count * $by }; local:f(3, 4)')
+   assert(result is '12', f"Keyword parameters should multiply, got '{result}'")
+
+   result = evalQuery('string-join(for $order in (1, 2) return string($order * 2), " ")')
+   assert(result is '2 4', f"Keyword loop variables should multiply, got '{result}'")
+
+   result = evalQuery('declare namespace n = "urn:n"; declare variable $n:count := 3; $n:count * 2')
+   assert(result is '6', f"Prefixed keyword variables should multiply, got '{result}'")
+end
+
+@Test function KeywordsAfterVariables()
+   local result = evalQuery('string-join(for $count in (3, 1, 2) ' ..
+      'order by $count descending return string($count), " ")')
+   assert(result is '3 2 1', f"'order by' should remain a clause after a keyword variable, got '{result}'")
+
+   result = evalQuery('string-join(for $n in (5, 6) count $count return string($count * $n), " ")')
+   assert(result is '5 12', f"The count clause should bind $count, got '{result}'")
+
+   result = evalQuery('let $div := 6, $mod := 4 return concat($div div 2, " ", $div mod $mod)')
+   assert(result is '3 2', f"Arithmetic keywords should remain operators, got '{result}'")
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Test the GetAttrib() method
 
 @Test function GetAttrib()

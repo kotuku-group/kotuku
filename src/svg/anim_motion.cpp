@@ -11,7 +11,12 @@ void anim_motion::precalc_angles(bool SeparateSubpaths)
    auto smooth = [&](size_t Start, size_t End) {
       if (End - Start < 2) return;
       tangents[Start] = get_angle(points[Start], points[Start + 1]);
-      for (size_t i = Start + 1; i + 1 < End; ++i) tangents[i] = get_angle(points[i - 1], points[i]);
+      // Unwrap each turn before smoothing so that both averaging and interpolation take the short way across ±180°.
+      for (size_t i = Start + 1; i + 1 < End; ++i) {
+         const double angle = get_angle(points[i - 1], points[i]);
+         const double previous = tangents[i - 1];
+         tangents[i] = previous + std::remainder(angle - previous, 360.0);
+      }
       tangents[End - 1] = tangents[End - 2];
 
       angles[Start] = float(tangents[Start]);

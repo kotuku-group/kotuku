@@ -227,6 +227,33 @@ end
    checkOutside(bmp, 'Full tile')
 end
 
+@Test function LivePatternClockIsLocal()
+   local scene, viewport = newScene(PAGE)
+   local pattern = scene.new('VectorPattern', { })
+   check scene.mtAddDef('pat', pattern)
+   newFilledViewport(viewport)
+
+   function addClock(Parent:obj!, X:num!)
+      local filter = Parent.scene.new('VectorFilter')
+      filter.new('MathFX', { operator=MTH_TIME, outputMode=FOM_IMAGE })
+      check Parent.scene.mtAddDef('clock', filter)
+      Parent.new('VectorRectangle', { x=X, width=TILE, height=TILE, filter='url(#clock)' })
+   end
+
+   addClock(pattern.viewport, 0)
+   addClock(viewport, 0)
+   local bmp <close> = newBitmap(PAGE, PAGE)
+   scene.time = 0.25
+   drawScene(scene, bmp)
+   local host = readPixel(bmp, 10, 10).red
+   assert(host > 0 and readPixel(bmp, 30, 30).red is host, 'A pattern without a clock inherits the scene time')
+
+   pattern.scene.time = 0.75
+   drawScene(scene, bmp)
+   assert(readPixel(bmp, 30, 30).red > host, 'A live pattern must use its own clock when set')
+   assert(readPixel(bmp, 10, 10).red is host, 'The next sibling must still use the scene clock')
+end
+
 -- Registers a filter that floods the alpha coverage of its target with blue.
 
 function newBlueFilter(Scene):str

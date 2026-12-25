@@ -531,7 +531,10 @@ static std::optional<XPathVal> resolve_registered_function(XPathEvaluator &Evalu
 
    std::vector<XPathValue> public_args;
    public_args.reserve(Args.size());
-   for (const auto &arg : Args) public_args.push_back((const XPathValue &)arg);
+   for (const auto &arg : Args) {
+      auto &value = public_args.emplace_back((const XPathValue &)arg);
+      value.is_integer = is_single_integer(arg);
+   }
 
    XPathValue public_result(XPVT::Boolean);
    public_result.reset();
@@ -560,6 +563,7 @@ static std::optional<XPathVal> resolve_registered_function(XPathEvaluator &Evalu
    result.preserve_node_order       = public_result.preserve_node_order;
    result.map_storage               = public_result.map_storage;
    result.array_storage             = public_result.array_storage;
+   apply_host_type(public_result, result);
    return result;
 }
 

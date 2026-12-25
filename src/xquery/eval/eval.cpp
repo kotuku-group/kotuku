@@ -372,6 +372,7 @@ ERR XPathEvaluator::evaluate_xpath_expression(const XPathNode &XPath, XPathVal *
    }
 
    *Result = std::move(evaluate_expression(node, CurrentPrefix));
+   Result->is_integer = is_single_integer(*Result);
 
    if (sandbox_error) {
       parse_context->error_msg = sandbox_error;

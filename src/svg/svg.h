@@ -109,9 +109,10 @@ struct SVGStringHash {
 template<typename Value> using SVGStringLookupMap =
    ankerl::unordered_dense::map<std::string, Value, SVGStringHash, std::equal_to<>>;
 
-enum class XvgValueKind : uint8_t { AUTO, STRING, BOOLEAN };
+enum class XvgValueKind : uint8_t { AUTO, STRING, BOOLEAN, INTEGER };
 
-// Text consumers share the serialised value. XQuery also distinguishes booleans and explicit strings from numbers.
+// Text consumers share the serialised value. XQuery also distinguishes booleans, integers and explicit strings from
+// untyped numbers.
 struct SVGParamValue {
    std::string Text;
    XvgValueKind Kind = XvgValueKind::AUTO;

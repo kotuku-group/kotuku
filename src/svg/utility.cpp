@@ -1085,7 +1085,11 @@ static const std::string * find_param(extSVG *Self, const ParamScope *Scope, std
    if (Kind) *Kind = XvgValueKind::AUTO;
 
    if (Scope) {
-      if (auto it = Scope->Values.find(Name); it != Scope->Values.end()) return it->second ? &*it->second : nullptr;
+      if (auto it = Scope->Values.find(Name); it != Scope->Values.end()) {
+         if (not it->second) return nullptr;
+         if (Kind) *Kind = declared_value_kind(Self, Name, *it->second);
+         return &*it->second;
+      }
    }
 
    const auto &derived = Derived ? *Derived : Self->DerivedParams;
@@ -2089,7 +2093,8 @@ static void eval_document_lets(extSVG *Self)
             if (param.Type IS "int") number = std::floor(number + 0.5);
 
             if (auto text = format_xquery_number(number)) {
-               param_values[param.Name].emplace(std::move(*text), XvgValueKind::AUTO);
+               const auto kind = (param.Type IS "int") ? XvgValueKind::INTEGER : XvgValueKind::AUTO;
+               param_values[param.Name].emplace(std::move(*text), kind);
             }
             else param_values[param.Name].reset();
          }
@@ -2110,9 +2115,9 @@ static void eval_document_lets(extSVG *Self)
          if (auto text = eval_xquery_to_string(Self, *param.Expr, nullptr, param.LineNo, empty, &param_values, &kind)) {
             auto &value = param_values[param.Name];
             if (not empty) {
-               auto stored = (kind IS XvgValueKind::BOOLEAN) ? XvgValueKind::BOOLEAN :
-                  ((is_string and (kind IS XvgValueKind::STRING)) ? XvgValueKind::STRING : XvgValueKind::AUTO);
-               value.emplace(std::move(*text), stored);
+               if (not is_string and (kind IS XvgValueKind::STRING)) kind = XvgValueKind::AUTO;
+               if (kind IS XvgValueKind::AUTO) kind = declared_value_kind(Self, param.Name, *text);
+               value.emplace(std::move(*text), kind);
             }
             else value.reset();
          }
@@ -2130,7 +2135,8 @@ static void eval_document_lets(extSVG *Self)
       if (auto text = eval_xquery_to_string(Self, decl.Expr, nullptr, decl.LineNo, empty, &derived, &kind)) {
          auto &value = derived[decl.Name];
          if (not empty) {
-            value.emplace(std::move(*text), (kind IS XvgValueKind::BOOLEAN) ? XvgValueKind::BOOLEAN : XvgValueKind::AUTO);
+            if (kind IS XvgValueKind::STRING) kind = XvgValueKind::AUTO;
+            value.emplace(std::move(*text), kind);
          }
          else value.reset();
       }

@@ -283,6 +283,30 @@ size_t for_sequence_length(const XPathVal &Value)
    return length;
 }
 
+//********************************************************************************************************************
+// Public values carry xs:integer as a flag.  Convert it to and from the evaluator's schema annotations.
+
+void apply_host_type(const XPathValue &Source, XPathVal &Value)
+{
+   if (not Source.is_integer) return;
+
+   // A callback may forward a singleton range or filtered sequence without unpacking its numeric item.
+   const auto &items = Source.node_set_composite_values;
+   if ((Source.Type IS XPVT::Number) or ((Source.Type IS XPVT::NodeSet) and (for_sequence_length(Value) IS 1) and
+       (not items.empty()) and items.front() and (items.front()->Type IS XPVT::Number))) {
+      Value.set_schema_type(xml::schema::registry().find_descriptor(xml::schema::SchemaType::XSInteger));
+   }
+}
+
+bool is_single_integer(const XPathVal &Value)
+{
+   if (for_sequence_length(Value) != 1) return false;
+
+   auto type = (Value.Type IS XPVT::NodeSet) ? Value.item_type(0) : Value.schema_type_info;
+   return type and ((type->schema_type IS xml::schema::SchemaType::XSInteger) or
+      type->is_derived_from(xml::schema::SchemaType::XSInteger));
+}
+
 XPathVal for_sequence_item(const XPathVal &Value, size_t Index)
 {
    if (Value.Type != XPVT::NodeSet) return Value;
@@ -343,6 +367,7 @@ static ERR resolve_variable_callback(XPathEvaluator &Evaluator, std::string_view
 
    XPathVal resolved_value = clone_xpath_value(resolved_public);
    resolved_value.host_parameter = true;
+   apply_host_type(resolved_public, resolved_value);
    auto inserted = Evaluator.resolved_callback_variables.insert_or_assign(cache_key, std::move(resolved_value));
    OutValue = inserted.first->second;
    return ERR::Okay;

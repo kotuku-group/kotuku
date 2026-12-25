@@ -635,6 +635,27 @@ end
    end
 end
 
+@Test global function MotionRotationCrossesHalfTurn()
+   local svg <close> = seekDocument([[
+      <rect id="forward_turn" width="1" height="1">
+         <animateMotion dur="2s" path="M180 90 Q100 110 20 90" rotate="auto"/>
+      </rect>
+      <rect id="reverse_turn" width="1" height="1">
+         <animateMotion dur="2s" path="M180 110 Q100 90 20 110" rotate="auto-reverse"/>
+      </rect>
+   ]])
+   local forward = obj.find('forward_turn')
+   local reverse = obj.find('reverse_turn')
+
+   -- Both tangents stay within 15 degrees of due left, crossing the +/-180 degree boundary in opposite directions.
+   local limit = math.cos(math.rad(15))
+   for frame in {1 to 40} do
+      check svg.acSeek(frame / 20, SEEK_START)
+      assert(forward.matrices.scaleX < -limit, f'Auto rotation should face left at frame {frame}')
+      assert(reverse.matrices.scaleX > limit, f'Reverse rotation should face right at frame {frame}')
+   end
+end
+
 @Test global function MotionKeyPointsFollowDrawnSubpaths()
    local svg <close> = seekDocument([[
       <defs><path id="closed_keypoint_path" d="M0 0 H10 V10 Z"/></defs>
@@ -2134,14 +2155,21 @@ end
 ----------------------------------------------------------------------------------------------------------------------
 -- Exercise SVG event timing on a surface with the document clock stopped.
 
-local function inputDocument(Body:str, Fixture:str):<obj, obj>
+local function inputDocument(Body:str, Fixture:str, LivePattern:bool):<obj, obj>
    local surface = obj.new('Surface', { x=50, y=50, width=480, height=360 })
    local scene = surface.new('VectorScene', { surface=surface })
+   local target = scene
+   if LivePattern then
+      local pattern = scene.new('VectorPattern', { })
+      check scene.mtAddDef('interactive', pattern)
+      scene.new('VectorViewport', { width='100%', height='100%', fill='url(#interactive)' })
+      target = pattern.viewport
+   end
    local svg
    if Fixture then
-      svg = obj.new('svg', { target=scene, path=glAnimationFolder .. 'w3-animate-' .. Fixture .. '-t.svg' })
+      svg = obj.new('svg', { target=target, path=glAnimationFolder .. 'w3-animate-' .. Fixture .. '-t.svg' })
    else
-      svg = obj.new('svg', { target=scene, statement=
+      svg = obj.new('svg', { target=target, statement=
          '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360">' .. Body .. '</svg>' })
    end
    check surface.acShow()
@@ -2184,6 +2212,21 @@ local function drawInputDocument(SVG:obj!, Bitmap:obj!)
    SVG.scene.bitmap = Bitmap
    check Bitmap.acClear()
    check SVG.scene.acDraw()
+end
+
+@Test global function LivePatternAnimationInput()
+   local surface <close>, svg <close> = inputDocument([[
+      <rect id="pattern_button" width="100" height="100" fill="red">
+         <set attributeName="opacity" to="0.5" begin="click"/>
+         <set attributeName="x" to="120" begin="accessKey(a)"/>
+      </rect>
+   ]], nil, true)
+   local button = obj.find('pattern_button')
+   assert(not svg.scene.surface, 'A live pattern must not render independently to the surface')
+   clickAt(surface, 30, 30)
+   assert(button.opacity is 0.5, 'Clicking a live pattern should start its animation')
+   typeAnimationKey(KEY_A, 97)
+   assert(button.x is 120, 'Access keys should use the owning scene’s surface')
 end
 
 @Test global function ClickFadesGroupAndStandaloneShape()

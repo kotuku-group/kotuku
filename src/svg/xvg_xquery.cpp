@@ -92,12 +92,31 @@ static void assign_xvg_param(std::string_view Value, XPathValue &Result, XvgValu
       Result.Type = XPVT::String;
       Result.StringValue = Value;
    }
-   else if (parse_strict_decimal(Value, Result.NumberValue)) Result.Type = XPVT::Number;
+   else if (parse_strict_decimal(Value, Result.NumberValue)) {
+      Result.Type = XPVT::Number;
+      Result.is_integer = Kind IS XvgValueKind::INTEGER;
+   }
    else {
       Result.Type = XPVT::String;
       Result.StringValue = Value;
    }
 }
+
+//********************************************************************************************************************
+// A whole number assigned to a parameter declared as type="int" is an integer, including one computed by an expression
+// or supplied by a <use> instance.
+
+static XvgValueKind declared_value_kind(extSVG *Self, std::string_view Name, std::string_view Value) noexcept
+{
+   auto it = Self->ParamIndex.find(Name);
+   if ((it IS Self->ParamIndex.end()) or (Self->ParamDecls[it->second].Type != "int")) return XvgValueKind::AUTO;
+
+   double number;
+   const bool whole = parse_strict_decimal(Value, number) and (std::trunc(number) IS number);
+   return whole ? XvgValueKind::INTEGER : XvgValueKind::AUTO;
+}
+
+//********************************************************************************************************************
 
 static ERR xvg_resolve_variable(objXQuery *, std::string_view Name, XPathValue *Result, APTR Meta)
 {
@@ -118,7 +137,10 @@ static ERR xvg_resolve_variable(objXQuery *, std::string_view Name, XPathValue *
       if (context.Scope) {
          auto entry = context.Scope->Values.find(name);
          if (entry != context.Scope->Values.end()) {
-            if (entry->second) assign_xvg_param(*entry->second, *Result);
+            if (entry->second) {
+               const auto kind = declared_value_kind(context.SVG, name, *entry->second);
+               assign_xvg_param(*entry->second, *Result, kind);
+            }
             return ERR::Okay;
          }
       }
@@ -164,7 +186,10 @@ static ERR xvg_param_function(objXQuery *, std::string_view Name, const std::vec
       Result.StringValue = *value;
    }
    else if (value and (function IS "param")) assign_xvg_param(*value, Result, kind);
-   else if (value and parse_strict_decimal(*value, Result.NumberValue)) Result.Type = XPVT::Number;
+   else if (value and parse_strict_decimal(*value, Result.NumberValue)) {
+      Result.Type = XPVT::Number;
+      Result.is_integer = kind IS XvgValueKind::INTEGER;
+   }
    else if (Args.size() IS 2) Result = Args[1];
 
    return ERR::Okay;
@@ -573,6 +598,7 @@ static std::optional<std::string> eval_xquery_to_string(extSVG *Self, std::strin
       return std::string();
    }
 
+   if (Kind and value->is_integer) *Kind = XvgValueKind::INTEGER;
    if (value->Type IS XPVT::Number) {
       auto text = format_xquery_number(value->NumberValue);
       if (not text) warn_xvg_expression(Line, Expr, "Expected a finite number");

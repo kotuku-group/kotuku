@@ -211,9 +211,9 @@ ERR read_path(std::vector<PathCommand> &Path, std::string_view Value, bool EdgeO
       return ERR::Okay;
    };
 
-   int max_cmds = 8192; // Maximum commands per path - this acts as a safety net in case the parser gets stuck.
    uint8_t cmd = 0;
    while (not Value.empty()) {
+      const auto before = Value.size();
       const auto current = Value.front();
       const bool use_previous_cmd = std::isdigit((uint8_t)current) or (current IS '-') or (current IS '+') or
          (current IS '.') or (current IS '~');
@@ -342,7 +342,13 @@ ERR read_path(std::vector<PathCommand> &Path, std::string_view Value, bool EdgeO
          }
       }
 
-      if (--max_cmds IS 0) {
+      // Implicit repeats with malformed operands can consume no input. Detect those independently
+      // of the VectorPath command limit so large compound fills keep their winding and holes.
+      if (Value.size() IS before) {
+         Path.clear();
+         return ERR::Syntax;
+      }
+      if (Path.size() >= 1000000) {
          Path.clear();
          return log.warning(ERR::BufferOverflow);
       }

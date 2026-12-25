@@ -359,6 +359,7 @@ if (query.ok()) {
 <li>This callback for otherwise unresolved names</li>
 </list>
 <p>The C++ prototype is <code>ERR ResolveVariable(objXQuery *Query, std::string_view Name, XPathValue *Result, APTR Meta)</code>. Script callbacks are not supported.</p>
+<p>A number is untyped by default, so arithmetic promotes it to <code>xs:double</code>.  Set <code>is_integer</code> in the <code>Result</code> to declare a whole number as an <code>xs:integer</code>.</p>
 <p>Return <code>ERR::Okay</code> when the variable is recognised and <code>Result</code> has been populated, <code>ERR::Search</code> when the name is unknown, or another error code to abort evaluation.</p>
       </description>
     </field>

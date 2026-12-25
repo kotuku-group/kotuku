@@ -78,6 +78,8 @@ bool effective_boolean_value(const XPathVal &Value, const XPathContext &Context)
 bool compare_xpath_values(const XPathVal &LeftValue, const XPathVal &RightValue);
 
 size_t for_sequence_length(const XPathVal &Value);
+void apply_host_type(const XPathValue &Source, XPathVal &Value);
+bool is_single_integer(const XPathVal &Value);
 XPathVal for_sequence_item(const XPathVal &Value, size_t Index);
 void append_for_result(XPathVal &Result, const XPathVal &Value);
 XPathVal finish_for_result(XPathVal Result);

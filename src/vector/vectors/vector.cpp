@@ -27,6 +27,7 @@ unless otherwise documented.
 *********************************************************************************************************************/
 
 #include "../trace_options.h"
+#include "../input_surface.h"
 #include "../../link/filter_list.h"
 
 static ankerl::unordered_dense::map<extVector *, FUNCTION> glResizeSubscriptions; // Temporary cache for holding subscriptions.
@@ -931,7 +932,7 @@ static ERR VECTOR_SubscribeInput(extVector *Self, struct vec::SubscribeInput *Ar
 
    const bool had_pointer_cells = needs_text_pointer_cells(Self);
    if (Args->Mask != JTYPE::NIL) {
-      if ((!Self->Scene) or (!Self->Scene->SurfaceID)) return ERR::FieldNotSet;
+      if (not vector_input_surface(Self->Scene)) return ERR::FieldNotSet;
 
       if (!Self->InputSubscriptions) {
          Self->InputSubscriptions.reset(new (std::nothrow) std::vector<InputSubscription>);

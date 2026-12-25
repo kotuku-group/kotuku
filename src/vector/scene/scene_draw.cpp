@@ -177,6 +177,7 @@ private:
    hdr_layer          *mHDRLayer = nullptr;
    filter_bitmap       mPaintScratch;
    int mBitmapOriginX, mBitmapOriginY;
+   double mFilterTime;
    agg::trans_affine mSceneToDevice;
    std::vector<class InputBoundary> mInputBounds; // Records boundaries for input events and cursor changes.
 
@@ -1105,6 +1106,7 @@ void SceneRenderer::draw(objBitmap *Bitmap, objVectorViewport *Viewport)
 
    mObjectCount = 0;
    mHeightTarget = nullptr;
+   mFilterTime = Scene->Time;
    mSceneToDevice = Scene->FilterCapture ? Scene->FilterCapture->SceneToDevice : agg::trans_affine();
    while (not mClipStack.empty()) mClipStack.pop();
    mClipStackBase = 0;
@@ -1873,7 +1875,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
             // An SVG effect can have its own playback clock in a private scene owned by the client's scene.
             const auto owner = shape->filter_at(Index)->Scene;
             const double time = (owner and (owner->Owner IS shape->Scene) and std::isfinite(owner->Time)) ?
-               owner->Time : Scene->Time;
+               owner->Time : mFilterTime;
             return filter_render_request {
                container, shape, mBitmap, state.mColourSpace, mBitmapOriginX, mBitmapOriginY, &services,
                ((not Probe) and mHeightTarget) ? &mHeightTarget->NeedsBackdrop : nullptr,
@@ -2236,7 +2238,14 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                      }
 
                      prepare_pattern(Pattern, view->vpFixedWidth, view->vpFixedHeight, 1.0);
+
+                     // A live pattern shares this renderer, but its SVG may have its own playback clock.
+                     // Use the same clock as a cached tile, inheriting the current time if none is set.
+
+                     const auto saved_time = mFilterTime;
+                     if (const auto time = Pattern->scene_time(); std::isfinite(time)) mFilterTime = time;
                      draw_vectors((extVectorViewport *)Pattern->Viewport, state);
+                     mFilterTime = saved_time;
                   };
 
                   if (view->Fill.Pattern) draw_pattern((extVectorPattern *)view->Fill.Pattern);

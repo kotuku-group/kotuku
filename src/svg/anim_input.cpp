@@ -1,3 +1,5 @@
+#include "../vector/input_surface.h"
+
 //********************************************************************************************************************
 
 static std::vector<OBJECTID> animation_input_path(const extSVG *SVG, OBJECTID Target)
@@ -151,7 +153,8 @@ static void clear_animation_input(extSVG *SVG)
 
 static void prepare_animation_input(extSVG *SVG)
 {
-   if (not SVG->Scene or not SVG->Scene->SurfaceID) return;
+   const auto surface = vector_input_surface(SVG->Scene);
+   if (not surface) return;
 
    std::erase_if(SVG->InputNodes, [](const auto &Entry) {
       return CheckResourceExists(Entry.first) != ERR::True;
@@ -197,7 +200,7 @@ static void prepare_animation_input(extSVG *SVG)
    kt::SwitchContext context(SVG);
    if (not SVG->AccessKeys.empty()) {
       auto callback = C_FUNCTION(animation_key_event);
-      gfx::SubscribeKeyboard(SVG->Scene->SurfaceID, 0, KBF::DEFAULT | KBF::NO_REPEAT, &callback, &SVG->AccessKeyHandle);
+      gfx::SubscribeKeyboard(surface, 0, KBF::DEFAULT | KBF::NO_REPEAT, &callback, &SVG->AccessKeyHandle);
    }
 
    // Hit eligible siblings can occlude an event target even when they have no animations of their own.

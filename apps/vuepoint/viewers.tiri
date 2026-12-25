@@ -10,7 +10,7 @@
 -- `stop()` and `togglePlay()`.
 --
 -- `view` is the clipping viewport and `page` the content viewport inside it, as the scrollbar requires.  Images and
--- SVG documents have a `transform` for zooming, rotating and flipping (see transform.tiri).  `save()`
+-- SVG documents have a `transform` for zooming, rotating, flipping and tiling (see transform.tiri).  `save()`
 -- writes the file's content in an image format, and `image()` returns an Image object at the content's native size,
 -- which the caller owns.  Members that a viewer does not support are nil.  A constructor raises an exception if the
 -- file cannot be displayed, after releasing anything that it created.
@@ -45,11 +45,12 @@ function newZoomableView(Target:obj!, Width:num!, Height:num!):<obj, obj, obj, o
 end
 
 function newTransform(View:obj!, Page:obj!, Stage:obj!, Content:obj!, Width:num!, Height:num!, Upscale:bool,
-   Options:table):table
+   Options:table, TileBounds:func!):table
    return vpt.new({
       view = View, page = Page, stage = Stage, content = Content,
       width = Width, height = Height, upscale = Upscale,
-      keys = Options?.keys, changed = Options?.transformChanged
+      keys = Options?.keys, changed = Options?.transformChanged,
+      tileMode = Options?.tileMode, tileBounds = TileBounds
    })
 end
 
@@ -60,14 +61,26 @@ function newImageViewer(Target:obj!, Path:str!, Options:table):table
    local pic:obj, img:obj, view:obj
    try
       pic = vpe.loadImage(Path)
-      img = Target.scene.new('VectorImage', { image = pic })
+      img = Target.scene.new('VectorImage', { image = pic, units = VUNIT_USERSPACE })
       Target.scene.mtAddDef('Image', img)
 
       width  = pic.bitmap.width
       height = pic.bitmap.height
 
       view, page, stage, content = newZoomableView(Target, width, height)
-      content.new('VectorRectangle', { x=0, y=0, width=width, height=height, fill='url(#Image)' })
+      local rect = content.new('VectorRectangle', { x=0, y=0, width=width, height=height, fill='url(#Image)' })
+
+      -- User space stays the size of the decoded bitmap.  The image offset is relative to the rectangle.
+
+      function tileBounds(X:num, Y:num, W:num, H:num)
+         if X != nil then
+            img.{ spreadMethod=VSPREAD_REPEAT, x=-X, y=-Y }
+            rect.{ x=X, y=Y, width=W, height=H }
+         else
+            img.{ spreadMethod=VSPREAD_CLIP, x=0, y=0 }
+            rect.{ x=0, y=0, width=width, height=height }
+         end
+      end
 
       return {
          kind      = 'image',
@@ -75,7 +88,7 @@ function newImageViewer(Target:obj!, Path:str!, Options:table):table
          view      = view,
          page      = page,
          content   = content,
-         transform = newTransform(view, page, stage, content, width, height, false, Options),
+         transform = newTransform(view, page, stage, content, width, height, false, Options, tileBounds),
          stats     = { width = width, height = height },
          free      = function()
             view.free()
@@ -112,8 +125,8 @@ vpv.svgPath = function(Path:str!):<str, table>
    return file, query
 end
 
--- The SVG document is drawn into a content viewport of the document's native size, so that it zooms like an image.
--- The content viewport starts at 0 x 0 so that relative sizes in the document (e.g. a root with only a viewBox) do not
+-- The SVG document is drawn into a target viewport of the document's native size, so that it zooms like an image.
+-- The target viewport starts at 0 x 0 so that relative sizes in the document (e.g. a root with only a viewBox) do not
 -- resolve against the window, giving the same size as vpe.svgSize() does when saving.  Saving and image()
 -- render a separate copy of the file with the same parameters, so the result does not depend on the window size.
 --
@@ -139,16 +152,26 @@ DEFAULT_FRAME_RATE <const> = 60
 END_TOLERANCE      <const> = 0.001 -- Seconds before the end of a document that count as the end
 
 function newSVGViewer(Target:obj!, Path:str!, Options:table):table
-   local view:obj
+   local view:obj, pattern:obj
    try
       view, page, stage, content = newZoomableView(Target, 0, 0)
 
       local params = { } -- A copy, so that saving matches the display if the caller changes its table later
       for name, value in pairs(Options?.params ?? { }) do params[name] = value end
 
-      -- The ENFORCE_TRACKING flag ensures that registered defs are deallocated with the svg object.
-      svg = content.new('svg')
-      svg.target = content
+      -- A single 100% pattern on a viewport renders its vectors directly.  Switching the same pattern to a
+      -- repeating rectangle lets the renderer cache one display-sized tile without parsing another document.
+
+      pattern = Target.scene.new('VectorPattern', { spreadMethod=VSPREAD_REPEAT })
+      local name = f'vuepoint_tile_{pattern.id}'
+      check Target.scene.mtAddDef(name, pattern)
+      local fill = f'url(#{name})'
+      content.fill = fill
+      local target = pattern.viewport.new('VectorViewport', { width=0, height=0, overflow='visible' })
+      local tiles:obj
+
+      svg = target.new('svg')
+      svg.target = target
       svg.path   = Path
       svg.flags  = SVF_ENFORCE_TRACKING
       for name, value in pairs(params) do check svg.acSetKey(name, value) end
@@ -162,6 +185,31 @@ function newSVGViewer(Target:obj!, Path:str!, Options:table):table
       width, height = vpe.svgSize(svg.viewport)
       content.width  = width
       content.height = height
+      target.{ width=width, height=height }
+
+      -- The pattern scene has no surface of its own.  Changes must refresh both the tile and the view buffer.
+
+      function refreshContent()
+         target.acRefresh()
+         content.acRefresh()
+      end
+
+      function tileBounds(X:num, Y:num, W:num, H:num)
+         if X is nil then
+            tiles.free()
+            tiles = nil
+            pattern.{ units=VUNIT_BOUNDING_BOX, width='100%', height='100%' }
+            content.fill = fill
+            return
+         end
+
+         if not tiles then
+            content.fill = 'none'
+            pattern.{ units=VUNIT_USERSPACE, width=width, height=height }
+            tiles = content.new('VectorRectangle', { fill=fill })
+         end
+         tiles.{ x=X, y=Y, width=W, height=H }
+      end
 
       local names = array<str>
       local param_values = { }
@@ -180,7 +228,7 @@ function newSVGViewer(Target:obj!, Path:str!, Options:table):table
          view       = view,
          page       = page,
          content    = content,
-         transform  = newTransform(view, page, stage, content, width, height, true, Options),
+         transform  = newTransform(view, page, stage, content, width, height, true, Options, tileBounds),
          svg        = svg,
          paramNames = names,
          paramSchema = schema?? ? json.decode(schema).params : array<any>,
@@ -194,6 +242,7 @@ function newSVGViewer(Target:obj!, Path:str!, Options:table):table
          stats = { width = width, height = height },
          free  = function()
             view.free()
+            pattern.free()
          end,
          save  = function(Output:str!, ClassID:num!)
             local pic <close> = vpe.renderSVG(Path, params, viewer.outputMode)
@@ -206,6 +255,7 @@ function newSVGViewer(Target:obj!, Path:str!, Options:table):table
          setOutputMode = function(Mode:num!)
             svg.outputMode = Mode
             viewer.outputMode = svg.outputMode
+            refreshContent()
          end,
          position = function():num
             return svg.position
@@ -273,6 +323,8 @@ function newSVGViewer(Target:obj!, Path:str!, Options:table):table
 
       if viewer.animated then
          svg.frameCallback = function(SVG)
+            refreshContent()
+            if view.scene.surface then view.acDraw() end
             if viewer.state is 'playing' then
                local duration = svg.duration
                if (duration > 0) and (svg.position >= duration) then
@@ -301,6 +353,7 @@ function newSVGViewer(Target:obj!, Path:str!, Options:table):table
       return viewer
    except
       view?.free()
+      pattern?.free()
       raise
    end
 end
@@ -665,9 +718,9 @@ CONSTRUCTORS <const> = {
 @Doc(text=[[
 @desc Create a viewer of the given Kind for Path inside Target.  Options may contain `animate` (start SVG
 animation), `frameRate`, `loop` (repeat SVG animation, true by default), `stateChanged(Viewer, Reason)` and `params`
-(SVG parameters as a name = value table), `palette` and `dpi` for the text viewer, and `keys` and `transformChanged`
-for zoomable viewers (passed to vpt.new() as `keys` and `changed`).  Raises an exception if the file cannot be
-displayed.
+(SVG parameters as a name = value table), `palette` and `dpi` for the text viewer, and `tileMode`, `keys` and
+`transformChanged` for zoomable viewers (passed to vpt.new() as `tileMode`, `keys` and `changed`).  Raises an
+exception if the file cannot be displayed.
 ]])
 vpv.create = function(Kind:str!, Target:obj!, Path:str!, Options:table):table
    constructor = CONSTRUCTORS[Kind]
