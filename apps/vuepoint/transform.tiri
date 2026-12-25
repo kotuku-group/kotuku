@@ -64,6 +64,7 @@ end
 * `changed`: called with the transform after the scale, rotation or flip changes.
 * `tileMode`: repeat the image while it fits the view and leaves space on either axis.
 * `tileBounds`: receives the rectangle to fill in content coordinates, or no arguments to stop tiling.
+* `inputViewport`: an additional viewport for content whose input events cannot bubble up to the stage.
 
 Content opens at actual size.  Returns a table with the fields `scale`, `rotation` (0, 90, 180 or 270, clockwise),
 `flipX`, `flipY` and `fit` (true while the scale follows the view size), and the methods below.
@@ -152,6 +153,14 @@ vpt.new = function(Options:table!):table
       local eh = rh * tf.scale
       local vw = View.width
       local vh = View.height
+
+      -- Fit cannot exceed the view.  A division followed by a multiplication can put the limiting extent just
+      -- above a whole pixel, adding a scrollbar and suppressing tiles when the extent is rounded up.
+      if tf.fit and (vw > 0) and (vh > 0) then
+         ew = math.min(ew, vw)
+         eh = math.min(eh, vh)
+      end
+
       local pw = math.max(math.ceil(ew), vw)
       local ph = math.max(math.ceil(eh), vh)
 
@@ -380,7 +389,7 @@ vpt.new = function(Options:table!):table
       return -Value * length * 0.06
    end
 
-   Stage.mtSubscribeInput(JTYPE_EXT_MOVEMENT|JTYPE_BUTTON|JTYPE_MOVEMENT, function(Viewport, Events)
+   function handleInput(Viewport, Events)
       local keys = Options.keys ? Options.keys() : { }
       local ev:any = Events
       while ev do
@@ -412,7 +421,11 @@ vpt.new = function(Options:table!):table
          end
          ev = ev.next
       end
-   end)
+   end
+
+   local mask = JTYPE_EXT_MOVEMENT|JTYPE_BUTTON|JTYPE_MOVEMENT
+   Stage.mtSubscribeInput(mask, handleInput)
+   if Options.inputViewport then Options.inputViewport.mtSubscribeInput(mask, handleInput) end
 
    applyLayout()
    return tf

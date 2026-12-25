@@ -83,7 +83,7 @@
     <xvg:let name="builtIn" expr="if (lower-case($environment) = ('', 'none')) then 1 else 0"/>
     <xvg:let name="scene" expr="if ($builtIn = 1) then '#carbonStudio'
       else if (contains($environment, ':') or contains($environment, '.')) then $environment
-      else concat('environments:', lower-case($environment), '.svg')"/>
+      else concat('environments:', $environment, '.svg')"/>
 
     <!-- The built-in light: a dark room with a broad softbox overhead and a weak light low on one side. -->
 

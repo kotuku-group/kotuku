@@ -49,7 +49,7 @@
     <xvg:let name="metal" expr="if ($tint = ('', 'none')) then '#ffffff' else $tint"/>
     <xvg:let name="scene" expr="if (lower-case($environment) = ('', 'none')) then 'none'
       else if (contains($environment, ':') or contains($environment, '.')) then $environment
-      else concat('environments:', lower-case($environment), '.svg')"/>
+      else concat('environments:', $environment, '.svg')"/>
 
     <!-- The filter extends 6 units beyond every edge, because rounding would otherwise leave a blank row or column of
          pixels at some sizes.  'Along' and 'across' are relative to the brushed lines. -->

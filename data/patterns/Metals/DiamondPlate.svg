@@ -33,7 +33,7 @@
     </xvg:group>
 
     <xvg:group label="Lighting">
-      <xvg:param name="environment" type="string" default="studio" strict="false"
+      <xvg:param name="environment" type="string" default="Studio" strict="false"
         label="Environment" desc="Bundled environment name or path, or none for neutral lighting."/>
       <xvg:param name="rotation" type="number" default="42.5407" min="-180" max="180" step="1" label="Rotation"/>
       <xvg:param name="brightness" type="number" default="1" min="0" max="4" step="0.05" label="Brightness"
@@ -53,7 +53,7 @@
 
   <xvg:let name="scene" expr="if (lower-case($environment) = ('', 'none')) then '#metalsDiamondPlateNeutralEnvironment'
     else if (contains($environment, ':') or contains($environment, '.')) then $environment
-    else concat('environments:', lower-case($environment), '.svg')"/>
+    else concat('environments:', $environment, '.svg')"/>
 
   <defs>
     <rect id="metalsDiamondPlateNeutralEnvironment" width="512" height="256" fill="#777"/>

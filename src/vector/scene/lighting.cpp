@@ -29,7 +29,7 @@ siblings.  Each light can have its own colour, intensity, range and shadow setti
 The #Azimuth and #Elevation fields offer a simple means of configuring a single distant light.</li>
 <li>Ambient light, which is set with #Ambient.</li>
 <li>Image based lighting from a matcap or an environment panorama, which is set with #Matcap or #MatcapPath.  SVG
-environments such as `environments:studio.svg` retain their high dynamic range.</li>
+environments such as `environments:Studio.svg` retain their high dynamic range.</li>
 </list>
 
 Only the light sources are defined here.  The response of a surface to the light, such as its roughness and
@@ -1079,7 +1079,7 @@ Set this field to the path of an image file that the @Image class supports, or o
 any, is kept.  Setting the field to an empty string removes the image, and setting #Matcap clears the field.
 
 SVG documents such as the panoramas of the `environments:` volume are rendered at their native size, and parameters
-can be passed in a query string, as in `environments:bridge.svg?brightness=1.2`.  If the document produces HDR
+can be passed in a query string, as in `environments:Bridge.svg?brightness=1.2`.  If the document produces HDR
 content, as most of the bundled environments do by default, it is rendered in linear floating point so that its
 highlights are retained for reflections and bloom.  Pass `?hdr=0` to render it as a 32-bit image instead.
 
