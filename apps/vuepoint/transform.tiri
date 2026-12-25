@@ -63,7 +63,7 @@ end
   zooms, and Space plus the left button pans.  Pointer events carry no qualifiers, so the application tracks them.
 * `changed`: called with the transform after the scale, rotation or flip changes.
 
-The content opens at Fit.  Returns a table with the state fields `scale`, `rotation` (0, 90, 180 or 270, clockwise),
+Content opens at actual size.  Returns a table with the fields `scale`, `rotation` (0, 90, 180 or 270, clockwise),
 `flipX`, `flipY` and `fit` (true while the scale follows the view size), and the methods below.
 ]])
 vpt.new = function(Options:table!):table
@@ -82,7 +82,7 @@ vpt.new = function(Options:table!):table
       rotation = 0,
       flipX    = false,
       flipY    = false,
-      fit      = true,
+      fit      = false,
       offsetX  = 0, -- Position of the transformed content within the page
       offsetY  = 0,
       extentW  = width, -- Size of the transformed content

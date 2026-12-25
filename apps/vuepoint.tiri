@@ -3,12 +3,12 @@
 A file viewer for recognised documents like SVG and RIPL
 --]]
 
-   import 'gui', 'gui/window', 'gui/divider', 'gui/fileview', 'gui/listview', 'gui/scrollbar', 'gui/filedialog',
-      'gui/dialog', 'gui/toolbar', 'gui/menu'
+   import 'gui', 'gui/window', 'gui/divider', 'gui/fileview', 'gui/listview', 'gui/scrollbar', 'gui/filedialog'
+   import 'gui/dialog', 'gui/toolbar', 'gui/menu'
    import 'options'
-   import './vuepoint/formats', './vuepoint/export', './vuepoint/viewers', './vuepoint/browse',
-      './vuepoint/settings', './vuepoint/background', './vuepoint/info', './vuepoint/statusbar',
-      './vuepoint/reload', './vuepoint/params', './vuepoint/animation'
+   import './vuepoint/formats', './vuepoint/export', './vuepoint/viewers', './vuepoint/browse'
+   import './vuepoint/settings', './vuepoint/background', './vuepoint/info', './vuepoint/statusbar'
+   import './vuepoint/reload', './vuepoint/params', './vuepoint/animation'
 
    include 'svg', 'image', 'display'
 
@@ -40,8 +40,7 @@ chosen from the file extension, and PNG is used if there is none.  SVG documents
 
 <h2>Zoom and Rotate</h2>
 
-<p>Images and SVG documents open at a size that fits the window.  Small images are shown at their actual size.  The
-toolbar and these keys change the view:</p>
+<p>Images and SVG documents open at their actual size (100%).  Use the toolbar or these keys to change the view:</p>
 
 <p indent="1em"><table collapsed="true" cell-padding="0.2em" columns="30%,70%" width="90%">
 <row><th>Key</th><th>Action</th></row>
