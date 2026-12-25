@@ -1,4 +1,4 @@
--- Off-screen rendering and saving for Vuepoint, shared by Save As and the command-line output mode.
+-- Off-screen rendering and saving for Vuepoint, shared by Save As and the command-line export modes.
 
    import './formats'
 
@@ -147,4 +147,37 @@ vpe.convert = function(Source:str!, Output:str!):<str, num, num>
 
    vpe.saveImage(pic, path, class_id)
    return path, pic.bitmap.width, pic.bitmap.height
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Stream native-size SVG animation frames to stdout in PNG format for an image2pipe reader. Specify either a
+frame count or a duration in seconds. If both are omitted the document must have a finite, positive duration.
+]])
+vpe.streamAnimation = function(Source:str!, FPS:num!, Frames:num, Duration:num)
+   if vpf.resolveViewer(Source) != 'svg' then raise ERR_NoSupport, 'Stream mode requires an SVG or XVG file.' end
+   if not (FPS > 0 and FPS < math.huge) then raise ERR_Args, 'fps must be a positive finite number.' end
+   if Frames != nil and Duration != nil then raise ERR_Args, 'Choose either frames or duration.' end
+
+   local svg <close> = obj.new('svg', { path=Source })
+   if Frames is nil then
+      Duration ?= svg.duration
+      if not (Duration > 0 and Duration < math.huge) then
+         raise ERR_Args, 'Specify a positive duration in seconds or a frame count for this document.'
+      end
+      -- Sample [0, Duration). Allow for rounding in the resolved end time (e.g. 0.1s + 0.2s) and frame time.
+      Frames = math.floor(Duration * FPS)
+      if Duration - Frames / FPS > Duration * 1e-15 then Frames++ end
+   end
+   if not (Frames > 0 and Frames < math.huge and Frames is math.floor(Frames)) then
+      raise ERR_Args, 'frames must be a positive integer.'
+   end
+
+   local output <close> = obj.new('file', { path='std:out', flags=FL_WRITE })
+   for i in {0 to Frames} do
+      check svg.acSeek(i / FPS, SEEK_START)
+      check svg.acSaveImage(output)
+   end
+   check output.acFlush()
 end

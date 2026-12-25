@@ -130,10 +130,23 @@ used.</p></cell></row>
 <row><cell><p>no-animate</p></cell><cell><p>Do not start SVG animations automatically.</p></cell></row>
 <row><cell><p>output</p></cell><cell><p>Render the <i>file</i> to this image file and exit without opening a window.
 The format is chosen from the extension, and PNG is used if there is none.</p></cell></row>
+<row><cell><p>stream</p></cell><cell><p>Write an SVG or XVG animation to standard output as consecutive PNG frames
+and exit. Use this instead of <i>output</i> to pipe frames to a video encoder.</p></cell></row>
+<row><cell><p>fps</p></cell><cell><p>Frames per second for <i>stream</i>. Defaults to 60.</p></cell></row>
+<row><cell><p>frames</p></cell><cell><p>Stream exactly this many frames, starting at time zero.</p></cell></row>
+<row><cell><p>duration</p></cell><cell><p>Stream this many seconds instead of specifying <i>frames</i>.
+The default is the document's duration. For indefinite loops supply either <i>duration</i> or
+<i>frames</i>.</p></cell></row>
 </table></p>
+
+<p>For example, to encode eight seconds with FFmpeg, use the same frame rate on both sides of the pipe:</p>
+<p indent="1em">origo apps/vuepoint.tiri file=scene.svg stream fps=60 duration=8 --gfx-driver=headless |
+ffmpeg -f image2pipe -framerate 60 -c:v png -i pipe:0 -c:v libx264 -pix_fmt yuv420p scene.mp4</p>
 
 </page>
 ]]
+
+   DEFAULT_FRAME_RATE <const> = 60
 
    glParser = options({
       name        = 'Vuepoint',
@@ -151,7 +164,14 @@ The format is chosen from the extension, and PNG is used if there is none.</p></
          { name = 'browser', kind = 'flag', default = true, comment = 'Show or hide the file browser panel.' },
          { name = 'animate', kind = 'flag', default = true, comment = 'Enables automated animation.' },
          { name = 'output', type = 'file',
-           comment = 'Render the input file to this image file and exit.  The format follows the extension (PNG if none).' },
+           comment = 'Render an image and exit. The format follows the extension (PNG if none).' },
+         { name = 'stream', kind = 'flag',
+           comment = 'Stream SVG/XVG animation to stdout as PNG frames for FFmpeg (image2pipe) and exit.' },
+         { name = 'fps', type = 'num',
+           comment = f'Stream frame rate in frames per second (default {DEFAULT_FRAME_RATE}).' },
+         { name = 'frames', type = 'int', comment = 'Stream this many frames instead of specifying duration.' },
+         { name = 'duration', type = 'num',
+           comment = 'Seconds to stream. Defaults to the document duration. For loops, supply duration or frames.' },
          { name = 'help', kind = 'flag', hidden = true,
             exec = function(Parser:table!)
                print(Parser.getHelp())
@@ -164,14 +184,20 @@ The format is chosen from the extension, and PNG is used if there is none.</p></
    glArgs = glParser.process()
    if glArgs is nil then return end
 
-   if glArgs.output?? then -- Output mode renders the file to an image and exits
+   if glArgs.stream then
+      glArgs.file ?! raise ERR_Args, 'No input file specified for stream mode.'
+      if glArgs.output != nil then raise ERR_Args, 'Choose either stream or output.' end
+      glArgs.fps ?= DEFAULT_FRAME_RATE
+      vpe.streamAnimation(glArgs.file, glArgs.fps, glArgs.frames, glArgs.duration)
+      return
+   elseif glArgs.fps != nil or glArgs.frames != nil or glArgs.duration != nil then
+      raise ERR_Args, 'The fps, frames and duration options require stream mode.'
+   elseif glArgs.output?? then -- Output mode renders the file to an image and exits
       glArgs.file ?! raise ERR_Args, 'No input file specified for output mode.'
       out_path, out_width, out_height = vpe.convert(glArgs.file, glArgs.output)
       print(f'Saved {out_width} x {out_height} image to {out_path}')
       return
    end
-
-   DEFAULT_FRAME_RATE <const> = 60
 
    local glWindow, glFileView, glScrollbar, glViewArea:obj, glAppBar
    local glViewport:obj    -- The window's client viewport

@@ -345,6 +345,77 @@ Rendering to PNG (see [Workflow](#workflow)) shows only the tone-mapped result. 
 - Compare against the sheets in `src/filter/tests/svgs/hdr_tonemap.svg` and `hdr_bloom_lighting.svg`.  The
   calibration graphs in `src/svg/tests/test_filter_lighting_xml.tiri` isolate direct and reflected light.
 
+## Performance and Filter Design
+
+Complex procedural documents and filter graphs are usually bottlenecked by memory traffic, broken `xvg:feMath`
+fusion, antialiased `xvg:feLookup` explosions, or oversized filter surfaces rather than vector rasterisation.
+
+### Profiling filters
+
+Pass `--log-xapi` (log level 6) to `origo` to inspect per-step timings (`Filter effect: ... elapsed_us=...`),
+how `xvg:feMath` primitives fused (`fused N steps, M live-outs`), and per-filter memory totals (`Filter storage:`).
+Profile on a Release build when tuning performance; Debug builds exaggerate per-pixel scalar overhead.
+
+### `xvg:feMath` fusion and numeric pipelines
+
+Consecutive `xvg:feMath` steps with the same subregion, `resolutionScale` and colour space can fuse into a single
+strip program (up to 192 steps, 48 virtual registers).  Fusion keeps intermediate values in cache and avoids
+allocating surfaces for results used only within the program.  At default precision, `outputMode="image"` produces
+`RGBA8`, which can end a numeric run but cannot start one.  In an HDR filter, `image` produces `RGBA_F32` and can
+fuse with other HDR steps.  Check the profiling log to see which steps fused.
+
+- **Group numeric and HDR steps separately.**  Fusion breaks whenever the output format switches between
+  `RGBA_F32` and numeric (`scalar`/`vector`) fields.  Compute all geometry, coordinates,
+  masks and blend weights in numeric steps first, then switch to `hdr` for colour blending.
+- **Keep vectors in `vector` (`VECTOR_F32`) and `scalar` (`SCALAR_F32`) fields, not `hdr` colours.**  Numeric
+  clusters run full SIMD without per-step HDR float-store conversion, allocate 1–2 registers per value instead of
+  4, alias `vecX`/`vecY`/`pack` at zero cost inside a cluster, and support native SIMD `dot`, `length` and
+  `normalise`.  For 3D math, pair a `VECTOR_F32` `(x, y)` with a `SCALAR_F32` `z` rather than storing triples in
+  `RGBA_F32` with luminance-weighted dot hacks.
+- **Prefer SIMD operators over scalar libm calls.**  Arithmetic, comparisons, `select`, `lerp`, `clamp`,
+  `smoothstep`, `min`, `max`, `abs`, `sqrt`, `dot`, `length`, `normalise` and `position` vectorise.  Transcendental
+  operators (`pow`, `exp`, `sin`, `cos`, `atan2`, `acos`) fall back to scalar libm calls—replace small integer
+  powers such as Fresnel `pow(x, 5)` with repeated multiplies (`x²·x²·x`), and avoid recomputing shared dot
+  products or constant expressions per pixel.
+- **Keep live registers and live-outs low.**  Consume temporaries soon after producing them so registers retire
+  within the 48-register budget; otherwise the cluster splits in half and spills live-outs to memory.
+
+### `xvg:feLookup`
+
+- **Pack coordinates into one `VECTOR_F32` `coordinates` map** instead of separate `xMap` and `yMap` scalars, and
+  fold linear transforms into `scaleX`, `offsetX`, `scaleY` and `offsetY` rather than adding extra `feMath` steps.
+- **Guard `antialias="true"` against unused or singular pixels.**  With antialiasing enabled, `LookupFX` estimates
+  the local Jacobian from neighbouring map samples and takes up to 8×8 = 64 bilinear taps per pixel wherever
+  coordinates compress or jump steeply (such as perspective horizons, `1/z` divisions or masked-out background).
+  Give the lookup a tight subregion, clamp divisors away from zero, and `select` unused pixels to a constant
+  coordinate (e.g. `0 0`) so discarded pixels drop to 1×1 sampling.
+- **Disable `antialias` when it adds no detail.**  Use `antialias="false"` for already-blurred inputs, soft
+  low-Fresnel reflections, 1:1 remaps and intermediate mask/height lookups.  Keep `antialias="true"` for crisp
+  minified textures.
+
+### Filter regions, resolution scale and textures
+
+- **Bound supersampled (`resolutionScale > 1`) filters tightly.**  Intermediate surfaces are sized to the
+  **filter region** scaled by `resolutionScale` and share a 256 MiB per-filter `FilterStorage` budget.  Give
+  supersampled elements their own tight `<filter>` rather than placing them inside a full-canvas filter.
+- **Use tight primitive subregions for partial bands or columns** (such as a table below a horizon, a water band
+  inside a bowl, or a narrow stem).  Samples read outside a producer's subregion evaluate to zero in `xvg:feMath`.
+- **Match `resolutionScale` to frequency content.**  Run wide `feGaussianBlur` passes, low-frequency procedural
+  noise (`xvg:feFractalNoise`), and intermediate layers that are only ever viewed through a downstream blur at
+  `0.5` or `0.25`.
+- **HDR `feGaussianBlur` horizontal-pass caveat.**  In HDR filters, `feGaussianBlur` runs its horizontal pass
+  across the full height of its input's subregion while choosing worker count from its own output height.
+  Lowering `xvg:resolutionScale` reduces both passes; narrowing only the blur's output height without scaling may
+  run fewer workers on the same horizontal work.
+- **Use single-channel noise for monochrome textures.**  When only one channel of noise is needed, prefer
+  `<xvg:feFractalNoise outputMode="height"/>` over 4-channel `feTurbulence` + `feColorMatrix`.
+- **Size diffuse-only panoramas modestly.**  `xvg:feLighting` with `reflectivity="0"` and `matcapMode="environment"`
+  integrates diffuse irradiance over the sphere, so a coarse environment image (e.g. `256×128`) matches a full
+  panorama at a fraction of the image and lighting cost.
+- **Keep `xvg:query` AST depth shallow.**  Long flat comma lists `(a, b, c, ...)` build deep left-associative
+  trees that can hit the XQuery sandbox evaluation depth limit.  Split large generated graphs across multiple
+  `<xvg:query>` elements or balance them with grouped parentheses `((a, b, ...), (c, d, ...))`.
+
 ## Workflow
 
 1. Pick features from the tables above, then read the matching sections of `docs/wiki/XVG-Reference-Manual.md`.
@@ -370,6 +441,20 @@ Rendering to PNG (see [Workflow](#workflow)) shows only the tone-mapped result. 
    plausibly while ignoring an attribute.  Some SVG attribute warnings are only shown with `--log-api`.
 6. Test parameterised documents with and without each parameter so that the fallbacks are exercised.
 
+### Exporting an animation to MP4
+
+Vuepoint's command-line `stream` mode pipes PNG frames directly to FFmpeg.  From the repository root, run
+the following with `origo` and `ffmpeg` on your path.
+
+```bash
+origo apps/vuepoint.tiri file=src/svg/tests/animation/rotate.svg stream fps=24 duration=8 \
+  --gfx-driver=headless --log-warning |
+  ffmpeg -f image2pipe -framerate 24 -c:v png -i pipe:0 -c:v libx264 -pix_fmt yuv420p /tmp/rotate.mp4
+```
+
+Match FFmpeg's `-framerate` to Vuepoint's `fps` (default 60).  For indefinite loops, specify either a duration in
+seconds (`duration=8`) or a frame count (`frames=192` at 24 fps).  Omit both to render a finite animation in full.
+
 ## Common Mistakes
 
 - Missing namespace declaration: every `xvg:` element and template is then ignored.
@@ -387,3 +472,11 @@ Rendering to PNG (see [Workflow](#workflow)) shows only the tone-mapped result. 
 - Setting `xvg:precision="hdr"` under `svg1`/`svg2` compliance, where the filter is rejected.
 - Setting `SVG.SetKey()` values after initialisation and expecting the existing scene to change.  They apply at the
   next parse.
+- Interleaving `hdr` and `scalar`/`vector` `xvg:feMath` primitives, which breaks math fusion into tiny memory-bound
+  passes.
+- Placing `resolutionScale > 1` primitives inside a full-canvas `<filter>`, inflating intermediate surfaces and
+  risking the 256 MiB per-filter storage cap.
+- Leaving `antialias="true"` on an `xvg:feLookup` whose discarded or horizon pixels produce huge coordinate jumps
+  (up to 64 taps per wasted pixel).
+- Emitting dozens of filter primitives from one flat comma sequence in `<xvg:query>`, which can exceed the XQuery
+  sandbox evaluation depth limit.
