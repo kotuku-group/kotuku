@@ -464,7 +464,7 @@ glFiles.push(
 
 glFiles.push(
    { name='BottleTree', path='images/bottletree.svg', hash=0xad0b2562 },
-   { name='Button', path='images/button.svg', hash=0xceb85ecc },
+   { name='Button', path='images/button.svg', hash=0x04349718 },
    { name='Clock', path='images/clock.svg', hash=0x734070c3 },
    { name='IceCube', path='images/icecube.svg', hash=0x944c6678 },
    { name='Tiger', path='images/tiger.svg', hash=0x91002efa },

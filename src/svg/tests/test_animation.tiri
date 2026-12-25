@@ -1600,7 +1600,8 @@ end
    for paint in values(array<str> {
       'visibility="hidden" fill="url(#tile)"', 'visibility="hidden" filter="url(#capture)"',
       'stroke-width="0" stroke="url(#tile)"', 'stroke-opacity="0" stroke="url(#tile)"',
-      'fill-opacity="0" fill="url(#tile)"', 'visibility="hidden" filter="url(#clock)"'
+      'fill-opacity="0" fill="url(#tile)"', 'visibility="hidden" filter="url(#clock)"',
+      'opacity="0" filter="url(#clock)"', 'opacity="0" filter="url(#capture)"'
    }) do
       local document = CLOCK_DEFINITIONS .. f'<rect width="8" height="8" {paint}/></svg>'
       local svg <close> = obj.new('svg', { statement=document })
@@ -1615,10 +1616,10 @@ end
    assert(restored.duration is -1, 'A visible child must restore playback for a painted stroke')
 end
 
-@Test global function GeneratorPlaybackIgnoresSourceOpacity()
+@Test global function GeneratorPlaybackIgnoresFillOpacity()
    for filter in values(array<str> { 'clock', 'capture' }) do
       local document = CLOCK_DEFINITIONS ..
-         f'<rect width="8" height="8" opacity="0" filter="url(#{filter})"/></svg>'
+         f'<rect width="8" height="8" fill-opacity="0" filter="url(#{filter})"/></svg>'
       checkClockPlayback(document, filter)
    end
 end
