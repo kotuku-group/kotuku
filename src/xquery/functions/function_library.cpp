@@ -275,14 +275,16 @@ bool XPathFunctionLibrary::accepts_argument(Parameter Expected, XPathVal &Value,
 // Check the signature before dispatch so individual functions cannot turn an invalid call into a default value.
 
 XPathVal XPathFunctionLibrary::call_function(std::string_view Name, std::vector<XPathVal> &Args,
-   const XPathContext &Context) const
+   const XPathContext &Context, const XPathNode *FuncNode, uint32_t CurrentPrefix) const
 {
    auto signature = find_function(Name);
+   auto arity = FuncNode ? FuncNode->child_count() : Args.size();
    std::string message;
-   if (not signature or not signature->arity.accepts(Args.size())) {
-      message = std::format("XPST0017: Unknown function signature '{}#{}'.", Name, Args.size());
+   if (not signature or not signature->arity.accepts(arity)) {
+      message = std::format("XPST0017: Unknown function signature '{}#{}'.", Name, arity);
    }
    else {
+      if (FuncNode and not Context.eval->evaluate_arguments(FuncNode, CurrentPrefix, Args)) return XPathVal();
       const auto &parameters = signature->parameters;
       bool variadic = not parameters.empty() and (signature->arity.maximum IS std::numeric_limits<size_t>::max());
       if (Context.atomic_item and (Args.size() < parameters.size())) {

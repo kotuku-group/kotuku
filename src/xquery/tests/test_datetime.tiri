@@ -225,3 +225,25 @@ end
    assert(query.acActivate() != ERR_Okay and query.errorMsg.find('FODT0001') != nil,
       f'Expected a date arithmetic overflow, got {query.errorMsg}')
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function MidnightNormalisation()
+   local query <close> = obj.new('xquery', { statement='1' })
+   for source, expected in pairs({
+      ['xs:time("24:00:00") eq xs:time("00:00:00")'] = 'true',
+      ['hours-from-time(xs:time("24:00:00.000-03:30"))'] = '0',
+      ['xs:date(xs:dateTime("2004-03-31T24:00:00Z"))'] = '2004-04-01Z',
+      ['xs:dateTime("2004-02-28T24:00:00.00+05:30")'] = '2004-02-29T00:00:00+05:30',
+      ['xs:dateTime("2004-02-29T24:00:00-01:00")'] = '2004-03-01T00:00:00-01:00',
+      ['xs:dateTime("-10000-12-31T24:00:00Z")'] = '-9999-01-01T00:00:00Z',
+      ['xs:dateTime("1999-12-31T24:00:00")'] = '2000-01-01T00:00:00',
+      ['xs:dateTime("999999999999-12-31T24:00:00Z")'] = '1000000000000-01-01T00:00:00Z',
+      ['dateTime(xs:date("1999-12-31"), xs:time("24:00:00"))'] = '1999-12-31T00:00:00',
+      ['"2004-12-31T24:00:00.1" castable as xs:dateTime'] = 'false'
+   }) do
+      query.statement = source
+      check query.acActivate()
+      assert(query.resultString is expected, f'{source} returned {query.resultString}, expected {expected}')
+   end
+end

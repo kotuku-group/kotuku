@@ -68,6 +68,7 @@ function init(State)
    writeFile(glCollectionFolder .. 'beta.xml', beta_lines.concat())
 
    writeFile(glTextFolder .. 'sample.txt', 'First line\r\nSecond line\nThird line')
+   writeFile(glTextFolder .. 'empty.txt', '')
 
    glPrimaryXML = obj.new('xml', { path = glBaseFolder .. 'primary.xml' })
 end
@@ -149,4 +150,61 @@ end
 @Test function IdrefResolvesReferencingElements()
    err, refName = glPrimaryXML.mtEvaluate('name(idref("B")[1])')
    assert(refName is 'section', 'idref() should return the referencing section element, got ' .. tostring(refName))
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function TextReaderContexts()
+   local query <close> = obj.new('xquery', { statement='1' })
+   for source, expected in pairs({
+      [f'unparsed-text("{glTextFolder}sample.txt")'] = 'First line\nSecond line\nThird line',
+      [f'string-join(unparsed-text-lines("{glTextFolder}sample.txt"), "|")'] = 'First line|Second line|Third line',
+      [f'let $u := "{glTextFolder}empty.txt" return concat(unparsed-text-available($u), "|", '
+         .. 'count(unparsed-text($u)), "|", string-length(unparsed-text($u)), "|", count(unparsed-text-lines($u)))']
+         = 'true|1|0|0',
+      ['concat(count(unparsed-text(())), "|", count(unparsed-text-lines(())), "|", unparsed-text-available(()))']
+         = '0|0|false'
+   }) do
+      query.statement = source
+      check query.acActivate()
+      assert(query.resultString is expected, f'{source} activation returned {query.resultString}')
+      check query.mtEvaluate(glPrimaryXML, 0, 0)
+      assert(query.resultString is expected, f'{source} with XML returned {query.resultString}')
+      check query.mtEvaluate(nil, 0, 0)
+      assert(query.resultString is expected, f'{source} without XML returned {query.resultString}')
+   end
+end
+
+@Test function TextReaderFailures()
+   local query <close> = obj.new('xquery', { statement='1' })
+   local cached = f'let $u := "{glTextFolder}sample.txt" return concat(unparsed-text($u), unparsed-text($u), '
+   for _, reader in array<str> { 'unparsed-text', 'unparsed-text-lines', 'unparsed-text-available' } do
+      for source, code in pairs({
+         [f'{reader}("{glTextFolder}missing.txt")'] = 'FOUT1170',
+         [cached .. reader .. '($u, "123"))'] = 'FOUT1190'
+      }) do
+         query.statement = source
+         local function verify(Err)
+            if reader is 'unparsed-text-available' then
+               assert(Err is ERR_Okay and query.resultString.endsWith('false'), f'{source} should be unavailable')
+            else
+               assert(Err != ERR_Okay and query.errorMsg.find(code) != nil,
+                  f'{source} expected {code}, got {query.errorMsg}')
+            end
+         end
+         verify(query.acActivate())
+         verify(query.mtEvaluate(glPrimaryXML, 0, 0))
+         verify(query.mtEvaluate(nil, 0, 0))
+      end
+   end
+end
+
+@Test function TextReaderArgumentErrors()
+   -- Resolving a function signature precedes reading any resources passed to it.
+   local query <close> = obj.new('xquery', { statement='1' })
+   for _, name in array<str> { 'parse-xml', 'fn:parse-xml-fragment', 'true', 'xs:integer' } do
+      query.statement = f'{name}(unparsed-text("{glTextFolder}missing.txt"), "extra")'
+      assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPST0017') != nil,
+         f'{name} should report an unknown signature before evaluating arguments, got {query.errorMsg}')
+   end
 end

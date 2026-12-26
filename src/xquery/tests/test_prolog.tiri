@@ -1043,3 +1043,52 @@ end
    assert(err != ERR_Okay and xq.errorMsg and xq.errorMsg != '',
       'Variable initializer with syntax error should report an error')
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function DecimalFormatProperties()
+   for _, declaration in array<str> {
+      'declare default decimal-format digit="#"',
+      'declare decimal-format local:df minus-sign="-" percent="%"',
+      'declare decimal-format digit decimal-separator="," grouping-separator="."',
+      'declare default decimal-format zero-digit="٠" digit="💠" infinity="infinite" NaN="nan"',
+      'declare decimal-format d zero-digit="&#x30;" digit="&#35;" percent="&amp;"',
+      'declare decimal-format df; declare default decimal-format'
+   } do
+      local query <close> = obj.new('xquery', { statement=declaration .. '; 1' })
+      check query.acActivate()
+      assert(query.resultString is '1', f'{declaration} returned {query.resultString}')
+   end
+end
+
+@Test function DecimalFormatErrors()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   local aliases = 'declare namespace a="urn:one"; declare namespace b="urn:one"; '
+   for declaration, code in pairs({
+      ['declare default decimal-format digit="#"; declare default decimal-format percent="%"'] = 'XQST0111',
+      [aliases .. 'declare decimal-format a:d digit="#"; declare decimal-format b:d digit="#"'] = 'XQST0111',
+      ['declare decimal-format d digit="#" digit="?"'] = 'XQST0114',
+      ['declare decimal-format d digit="one"'] = 'XQST0097',
+      ['declare decimal-format d zero-digit="1"'] = 'XQST0097',
+      ['declare default decimal-format zero-digit="a"'] = 'XQST0097',
+      ['declare default decimal-format minus-sign="--"'] = 'XQST0097',
+      ['declare decimal-format d digit="#"percent="%"'] = 'XPST0003',
+      ['declare decimal-format d exponent-separator=","'] = 'XQST0098',
+      ['declare decimal-format d digit=","'] = 'XQST0098',
+      ['declare decimal-format d digit="&#x2C;"'] = 'XQST0098',
+      ['declare decimal-format d digit="&#0;"'] = 'XQST0090',
+      ['declare decimal-format d infinity="&amp;&#x110000;"'] = 'XQST0090',
+      ['declare decimal-format d digit="&lte;"'] = 'XPST0003',
+      ['declare decimal-format d digit="&#xZZ;"'] = 'XPST0003',
+      ['declare decimal-format d NaN="&#65;&bad;"'] = 'XPST0003',
+      ['declare decimal-format d digit="&"'] = 'XPST0003',
+      ['declare decimal-format d decimal-separator="!" grouping-separator="!"'] = 'XQST0098',
+      ['declare decimal-format d zero-digit="٠" digit="٣"'] = 'XQST0098',
+      ['declare decimal-format d digit="#", percent="%"'] = 'XPST0003',
+      ['declare decimal-format digit="#"'] = 'XPST0003',
+      ['declare decimal-format missing:d digit="#"'] = 'XPST0081'
+   }) do
+      local err = xml.mtEvaluate(declaration .. '; 1')
+      assert(err != ERR_Okay and xml.errorMsg.find(code) != nil, f'{declaration} expected {code}, got {xml.errorMsg}')
+   end
+end

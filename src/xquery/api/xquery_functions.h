@@ -21,8 +21,7 @@
 //********************************************************************************************************************
 // XPath Function Library
 
-bool read_text_resource(XPathEvaluator &Eval, const std::string &URI, const std::optional<std::string> &Encoding,
-   std::string * &Result);
+const std::string * read_text_resource(XPathEvaluator &Eval, const std::string &URI);
 
 using XPathFunction = std::function<XPathVal(const std::vector<XPathVal> &, const XPathContext &)>;
 
@@ -64,7 +63,8 @@ class XPathFunctionLibrary {
    ~XPathFunctionLibrary() = default;
 
    bool has_function(std::string_view Name) const;
-   XPathVal call_function(std::string_view Name, std::vector<XPathVal> &Args, const XPathContext &Context) const;
+   XPathVal call_function(std::string_view Name, std::vector<XPathVal> &Args, const XPathContext &Context,
+      const XPathNode *FuncNode = nullptr, uint32_t CurrentPrefix = 0) const;
 
    private:
    // Only call_function() may invoke these after checking the registered signature.

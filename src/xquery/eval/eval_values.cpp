@@ -207,6 +207,10 @@ std::optional<std::string> resolve_namespace_uri(const XPathContext &Context, st
 {
    if (Prefix.empty()) return std::nullopt;
 
+   if (Context.eval and Context.eval->constructor_scope) {
+      if (auto binding = Context.eval->constructor_scope->find(Prefix)) return binding->uri;
+   }
+
    if (Context.prolog) {
       if (auto uri = Context.prolog->find_namespace_uri(Prefix)) return *uri;
    }
@@ -288,6 +292,10 @@ std::string canonicalise_qname_value(std::string_view NamespaceURI, std::string_
 
 std::optional<std::string> resolve_default_element_namespace(const XPathContext &Context)
 {
+   if (Context.eval and Context.eval->constructor_scope) {
+      if (auto binding = Context.eval->constructor_scope->find({})) return binding->uri;
+   }
+
    for (auto prolog = Context.prolog.get(); prolog; prolog = prolog->parent_prolog.get()) {
       if (prolog->default_element_namespace_uri) return prolog->default_element_namespace_uri;
    }
@@ -326,15 +334,30 @@ std::optional<std::string> XPathEvaluator::prepare_constructor_text(std::string_
 }
 
 //********************************************************************************************************************
+// Resolve the signature before evaluating arguments, which can raise dynamic errors or read resources.
+
+bool XPathEvaluator::evaluate_arguments(const XPathNode *FuncNode, uint32_t CurrentPrefix, std::vector<XPathVal> &Args)
+{
+   Args.clear();
+   Args.reserve(FuncNode->child_count());
+   for (size_t index = 0; index < FuncNode->child_count(); ++index) {
+      Args.push_back(evaluate_expression(FuncNode->get_child(index), CurrentPrefix));
+      if (expression_unsupported) return false;
+   }
+   return true;
+}
+
+//********************************************************************************************************************
 // Attempts to resolve a function call against the prolog before consulting the built-in library.
 
 std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::string_view FunctionName,
-   const std::vector<XPathVal> &Args, uint32_t CurrentPrefix, const XPathNode *FuncNode)
+   uint32_t CurrentPrefix, const XPathNode *FuncNode)
 {
    auto prolog = context.prolog;
    if (not prolog) return std::nullopt;
 
-   const XQueryFunction *function = prolog->find_function(FunctionName, Args.size());
+   auto arity = FuncNode->child_count();
+   const XQueryFunction *function = prolog->find_function(FunctionName, arity);
    if (function) {
       if (function->is_external) {
          auto message = std::format("External function '{}' is not supported.", function->qname);
@@ -342,7 +365,9 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
          return XPathVal();
       }
 
-      return evaluate_user_defined_function(*function, Args, CurrentPrefix, FuncNode);
+      std::vector<XPathVal> args;
+      if (not evaluate_arguments(FuncNode, CurrentPrefix, args)) return XPathVal();
+      return evaluate_user_defined_function(*function, args, CurrentPrefix, FuncNode);
    }
 
    bool arity_mismatch = false;
@@ -354,7 +379,7 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
 
    if (arity_mismatch) {
       auto message = std::format("XPST0017: Function '{}' does not accept {} {}.",
-         FunctionName, Args.size(), Args.size() IS 1 ? "argument" : "arguments");
+         FunctionName, arity, arity IS 1 ? "argument" : "arguments");
       record_error(message, FuncNode, true);
       return XPathVal();
    }
@@ -398,11 +423,11 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
       return XPathVal();
    }
 
-   auto module_function = module_prolog->find_function(FunctionName, Args.size());
+   auto module_function = module_prolog->find_function(FunctionName, arity);
    if (!module_function) {
       auto alternative_name = module_prolog->normalise_function_qname(FunctionName);
       if (alternative_name != FunctionName) {
-         module_function = module_prolog->find_function(alternative_name, Args.size());
+         module_function = module_prolog->find_function(alternative_name, arity);
       }
    }
 
@@ -413,13 +438,17 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
       return XPathVal();
    }
 
+   // Arguments belong to the caller's prolog, even when the function lives in an imported module.
+   std::vector<XPathVal> args;
+   if (not evaluate_arguments(FuncNode, CurrentPrefix, args)) return XPathVal();
+
    auto previous_prolog = context.prolog;
    auto previous_cache = context.module_cache;
 
    context.prolog = module_prolog;
    context.module_cache = module_cache;
 
-   XPathVal resolved_value = evaluate_user_defined_function(*module_function, Args, CurrentPrefix, FuncNode);
+   XPathVal resolved_value = evaluate_user_defined_function(*module_function, args, CurrentPrefix, FuncNode);
 
    context.prolog = previous_prolog;
    context.module_cache = previous_cache;
@@ -431,7 +460,7 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
 // Invokes a function registered directly on the XQuery object instance.
 
 static std::optional<XPathVal> resolve_registered_function(XPathEvaluator &Evaluator,
-   std::string_view FunctionName, const std::vector<XPathVal> &Args, const XPathNode *FuncNode)
+   std::string_view FunctionName, uint32_t CurrentPrefix, const XPathNode *FuncNode)
 {
    if ((not Evaluator.query) or (Evaluator.query->RegisteredFunctions.empty())) return std::nullopt;
 
@@ -441,7 +470,8 @@ static std::optional<XPathVal> resolve_registered_function(XPathEvaluator &Evalu
    if (callback IS Evaluator.query->RegisteredFunctions.end()) {
       std::string_view canonical_view(canonical_name);
 
-      for (auto iter = Evaluator.query->RegisteredFunctions.begin(); iter != Evaluator.query->RegisteredFunctions.end(); ++iter) {
+      auto &functions = Evaluator.query->RegisteredFunctions;
+      for (auto iter = functions.begin(); iter != functions.end(); ++iter) {
          auto registered_name = canonicalise_registered_function_qname(iter->first, Evaluator.context);
          if (std::string_view(registered_name) IS canonical_view) {
             callback = iter;
@@ -457,9 +487,19 @@ static std::optional<XPathVal> resolve_registered_function(XPathEvaluator &Evalu
       return std::nullopt;
    }
 
+   // A callback in an argument may change the registration table and invalidate the iterator.
+   auto key = callback->first;
+   std::vector<XPathVal> args;
+   if (not Evaluator.evaluate_arguments(FuncNode, CurrentPrefix, args)) return XPathVal();
+   callback = Evaluator.query->RegisteredFunctions.find(key);
+   if ((callback IS Evaluator.query->RegisteredFunctions.end()) or callback->second.stale()) {
+      Evaluator.record_error("Registered function is no longer available.", FuncNode, true);
+      return XPathVal();
+   }
+
    std::vector<XPathValue> public_args;
-   public_args.reserve(Args.size());
-   for (const auto &arg : Args) {
+   public_args.reserve(args.size());
+   for (const auto &arg : args) {
       auto &value = public_args.emplace_back((const XPathValue &)arg);
       value.is_integer = is_single_integer(arg);
    }
@@ -512,7 +552,11 @@ XPathVal XPathEvaluator::evaluate_user_defined_function(const XQueryFunction &Fu
    decltype(variable_storage) parameters;
    parameters.reserve(Function.parameter_names.size());
    auto caller = std::exchange(context.variables, &parameters);
-   auto restore = kt::Defer([&] { context.variables = caller; });
+   auto caller_scope = std::exchange(constructor_scope, nullptr);
+   auto restore = kt::Defer([&] {
+      context.variables = caller;
+      constructor_scope = caller_scope;
+   });
 
    for (size_t index = 0; index < Function.parameter_names.size(); ++index) {
       auto value = Args[index];
@@ -1236,7 +1280,7 @@ std::optional<std::string> XPathEvaluator::evaluate_constructor_name_string(cons
 // expressions.
 
 std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *Node, uint32_t CurrentPrefix,
-   ConstructorNamespaceScope *ParentScope, int ParentID)
+   int ParentID)
 {
    kt::Log log("XPath");
 
@@ -1252,45 +1296,23 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
    }
 
    ConstructorNamespaceScope element_scope;
-   element_scope.parent = ParentScope;
-   if (ParentScope and ParentScope->default_namespace.has_value()) {
-      element_scope.default_namespace = ParentScope->default_namespace;
-   }
-
-   struct EvaluatedAttribute {
-      const XPathConstructorAttribute *definition = nullptr;
-      std::string value;
-   };
-
-   std::vector<EvaluatedAttribute> evaluated_attributes;
-   evaluated_attributes.reserve(info->attributes.size());
-
-   for (const auto &attribute : info->attributes) {
-      auto value = evaluate_attribute_value_template(attribute, CurrentPrefix);
-      if (not value) return std::nullopt;
-
-      EvaluatedAttribute evaluated;
-      evaluated.definition = &attribute;
-      evaluated.value = std::move(*value);
-      evaluated_attributes.push_back(std::move(evaluated));
-   }
+   element_scope.parent = constructor_scope;
 
    kt::vector<XMLAttrib> element_attributes;
-
    element_attributes.emplace_back(format_qname(info->prefix, info->name), "");
 
-   for (const auto &entry : evaluated_attributes) {
-      const auto *attribute = entry.definition;
-      const std::string &value = entry.value;
+   // Namespace declarations apply to all enclosed expressions, even in earlier attribute templates.
+   for (const auto &attribute : info->attributes) {
+      if (not attribute.is_namespace_declaration) continue;
+      auto evaluated = evaluate_attribute_value_template(attribute, CurrentPrefix);
+      if (not evaluated) return std::nullopt;
+      const auto &value = *evaluated;
 
-      if (not attribute->is_namespace_declaration) continue;
-
-      if (attribute->prefix.empty() and (attribute->name IS "xmlns")) {
-         if (value.empty()) element_scope.default_namespace = uint32_t{0};
-         else element_scope.default_namespace = register_constructor_namespace(value);
+      if (attribute.prefix.empty() and (attribute.name IS "xmlns")) {
+         element_scope.default_namespace.emplace(register_constructor_namespace(value), value);
       }
-      else if (attribute->prefix IS "xmlns") {
-         if (attribute->name IS "xml") {
+      else if (attribute.prefix IS "xmlns") {
+         if (attribute.name IS "xml") {
             record_error("Cannot redeclare the xml prefix in constructor scope.", Node, true);
             return std::nullopt;
          }
@@ -1300,13 +1322,16 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
             return std::nullopt;
          }
 
-         element_scope.prefix_bindings[attribute->name] = { register_constructor_namespace(value), value };
+         element_scope.prefix_bindings[attribute.name] = { register_constructor_namespace(value), value };
       }
 
-      auto attribute_name = format_qname(attribute->prefix, attribute->name);
+      auto attribute_name = format_qname(attribute.prefix, attribute.name);
 
       element_attributes.emplace_back(attribute_name, value);
    }
+
+   constructor_scope = &element_scope;
+   auto restore = kt::Defer([&] { constructor_scope = element_scope.parent; });
 
    // Keep bindings used by this element and its attributes on the tag itself.  When copying computed attributes
    // we can only inspect local declarations, even when the query has an XML document.
@@ -1314,16 +1339,8 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
    auto retain_prefix = [&](const std::string &Prefix) -> std::optional<uint32_t> {
       if (Prefix IS "xml") return register_constructor_namespace(std::string(xml_namespace_uri));
 
-      for (const auto *scope = &element_scope; scope; scope = scope->parent) {
-         auto it = scope->prefix_bindings.find(Prefix);
-         if (it IS scope->prefix_bindings.end()) continue;
-
-         if (scope != &element_scope) {
-            element_scope.prefix_bindings.emplace(Prefix, it->second);
-            element_attributes.emplace_back("xmlns:" + Prefix, it->second.uri);
-         }
-         return it->second.id;
-      }
+      auto local = element_scope.prefix_bindings.find(Prefix);
+      if (local != element_scope.prefix_bindings.end()) return local->second.id;
 
       auto uri = resolve_namespace_uri(context, Prefix);
       if (not uri) return std::nullopt;
@@ -1334,21 +1351,19 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
       return id;
    };
 
-   for (const auto &entry : evaluated_attributes) {
-      const auto *attribute = entry.definition;
-      const std::string &value = entry.value;
+   for (const auto &attribute : info->attributes) {
+      if (attribute.is_namespace_declaration) continue;
+      auto value = evaluate_attribute_value_template(attribute, CurrentPrefix);
+      if (not value) return std::nullopt;
 
-      if (attribute->is_namespace_declaration) continue;
-
-      if (not attribute->prefix.empty() and not retain_prefix(attribute->prefix)) {
+      if (not attribute.prefix.empty() and not retain_prefix(attribute.prefix)) {
          record_error("XQDY0064: Attribute prefix is not bound in constructor scope.", Node, true);
          return std::nullopt;
       }
 
-      auto attribute_name = format_qname(attribute->prefix, attribute->name);
-
-      log.trace("Adding attribute '%s' with value '%s'", attribute_name.c_str(), value.c_str());
-      element_attributes.emplace_back(attribute_name, value);
+      auto attribute_name = format_qname(attribute.prefix, attribute.name);
+      log.trace("Adding attribute '%s' with value '%s'", attribute_name.c_str(), value->c_str());
+      element_attributes.emplace_back(attribute_name, *value);
    }
 
    uint32_t namespace_id = 0;
@@ -1361,11 +1376,12 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
       }
       namespace_id = *resolved;
    }
-   else if (element_scope.default_namespace.has_value()) namespace_id = *element_scope.default_namespace;
+   else if (element_scope.default_namespace.has_value()) namespace_id = element_scope.default_namespace->id;
    else if (auto uri = resolve_default_element_namespace(context)) {
       namespace_id = register_constructor_namespace(*uri);
-      element_scope.default_namespace = namespace_id;
-      if (not xml) element_attributes.emplace_back("xmlns", *uri);
+      element_scope.default_namespace = ConstructorNamespaceScope::Binding{ namespace_id, *uri };
+      // Detached nodes cannot consult the declaring ancestor to recover the URI from the namespace ID.
+      if (not uri->empty()) element_attributes.emplace_back("xmlns", *uri);
    }
 
    if (not charge_sandbox_constructed_node()) return std::nullopt;
@@ -1384,7 +1400,7 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
 
       if (child->type IS XQueryNodeType::DIRECT_ELEMENT_CONSTRUCTOR)
       {
-         auto nested = build_direct_element_node(child, CurrentPrefix, &element_scope, element.ID);
+         auto nested = build_direct_element_node(child, CurrentPrefix, element.ID);
          if (not nested) return std::nullopt;
          element.Children.push_back(std::move(*nested));
          continue;
@@ -1431,7 +1447,7 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
 
 XPathVal XPathEvaluator::evaluate_direct_element_constructor(const XPathNode *Node, uint32_t CurrentPrefix)
 {
-   auto element = build_direct_element_node(Node, CurrentPrefix, nullptr, 0);
+   auto element = build_direct_element_node(Node, CurrentPrefix, 0);
    if (not element) {
       if (xml and xml->ErrorMsg.empty()) record_error("Direct element constructor could not be evaluated.", Node, true);
       return XPathVal();
@@ -1464,7 +1480,7 @@ static std::optional<ParsedQName> resolve_computed_constructor_qname(XPathEvalua
    else name = { true, info->prefix, info->name, info->namespace_uri };
 
    if (not name.valid or name.local.empty()) {
-      Evaluator.record_error("Computed constructor name must resolve to a QName.", Node, true);
+      Evaluator.record_error("XQDY0074: Computed constructor name must resolve to a QName.", Node, true);
       return std::nullopt;
    }
 
@@ -1472,15 +1488,14 @@ static std::optional<ParsedQName> resolve_computed_constructor_qname(XPathEvalua
    if (not attribute and not expanded and name.prefix.empty() and name.namespace_uri.empty()) {
       if (auto uri = resolve_default_element_namespace(Evaluator.context)) name.namespace_uri = *uri;
    }
-   else if (name.namespace_uri.empty() and not name.prefix.empty()) {
+   else if (not expanded and name.namespace_uri.empty() and not name.prefix.empty()) {
       if (auto uri = resolve_namespace_uri(Evaluator.context, name.prefix)) name.namespace_uri = *uri;
-      else name.namespace_uri = find_in_scope_namespace(Evaluator.context.context_node, Evaluator.xml, name.prefix);
       if (not Node->has_name_expression() and (name.namespace_uri.empty() or (name.prefix IS "xmlns"))) {
          Evaluator.record_error("XPST0081: Constructor prefix is not bound in the static context.", Node, true);
          return std::nullopt;
       }
       if (name.namespace_uri.empty()) {
-         Evaluator.record_error("XQDY0064: Constructor prefix is not bound in scope.", Node, true);
+         Evaluator.record_error("XQDY0074: Constructor prefix is not bound in scope.", Node, true);
          return std::nullopt;
       }
    }
@@ -1592,7 +1607,7 @@ XPathVal XPathEvaluator::evaluate_computed_attribute_constructor(const XPathNode
    if (not value_string) return XPathVal();
 
    kt::vector<XMLAttrib> attribute_attribs;
-   attribute_attribs.emplace_back("$attribute", "");
+   attribute_attribs.emplace_back(DetachedAttributeTag, "");
    attribute_attribs.emplace_back(format_qname(name->prefix, name->local), *value_string);
    retain_computed_namespace(attribute_attribs, *name);
 
@@ -1907,15 +1922,6 @@ XPathVal XPathEvaluator::evaluate_function_call(const XPathNode *FuncNode, uint3
 
    std::string function_name = FuncNode->value;
 
-   std::vector<XPathVal> args;
-   args.reserve(FuncNode->child_count());
-
-   for (size_t index = 0; index < FuncNode->child_count(); ++index) {
-      auto *argument_node = FuncNode->get_child(index);
-      args.push_back(evaluate_expression(argument_node, CurrentPrefix));
-      if (expression_unsupported) return XPathVal();
-   }
-
    // Canonicalise function QName using prolog/document mappings so built-ins and module functions resolve
    if (auto prolog = context.prolog) {
       std::string canonical = prolog->normalise_function_qname(function_name);
@@ -1943,11 +1949,13 @@ XPathVal XPathEvaluator::evaluate_function_call(const XPathNode *FuncNode, uint3
    auto constructor_lookup = resolve_constructor_descriptor(function_name, context);
 
    if (constructor_lookup.status IS ConstructorLookupStatus::Resolved) {
-      return evaluate_type_constructor(constructor_lookup.descriptor, args, FuncNode);
+      return evaluate_type_constructor(constructor_lookup.descriptor, FuncNode, CurrentPrefix);
    }
 
    if (constructor_lookup.status IS ConstructorLookupStatus::UnknownNamespace) {
-      if (auto registered = resolve_registered_function(*this, function_name, args, FuncNode)) return *registered;
+      if (auto registered = resolve_registered_function(*this, function_name, CurrentPrefix, FuncNode)) {
+         return *registered;
+      }
 
       auto message = std::format("XPST0081: QName '{}' references a namespace prefix that is not in scope.",
          constructor_lookup.display_name);
@@ -1962,11 +1970,11 @@ XPathVal XPathEvaluator::evaluate_function_call(const XPathNode *FuncNode, uint3
       return XPathVal();
    }
 
-   if (auto user_result = resolve_user_defined_function(function_name, args, CurrentPrefix, FuncNode)) {
+   if (auto user_result = resolve_user_defined_function(function_name, CurrentPrefix, FuncNode)) {
       return *user_result;
    }
 
-   if (auto registered_result = resolve_registered_function(*this, function_name, args, FuncNode)) {
+   if (auto registered_result = resolve_registered_function(*this, function_name, CurrentPrefix, FuncNode)) {
       return *registered_result;
    }
 
@@ -2000,5 +2008,6 @@ XPathVal XPathEvaluator::evaluate_function_call(const XPathNode *FuncNode, uint3
       }
    }
 
-   return library.call_function(builtin_lookup_name, args, context);
+   std::vector<XPathVal> args;
+   return library.call_function(builtin_lookup_name, args, context, FuncNode, CurrentPrefix);
 }

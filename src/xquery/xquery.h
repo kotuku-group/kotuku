@@ -253,6 +253,7 @@ struct DecimalFormat {
    std::string name;
    std::string decimal_separator = ".";
    std::string grouping_separator = ",";
+   std::string exponent_separator = "e";
    std::string infinity = "INF";
    std::string minus_sign = "-";
    std::string nan = "NaN";
@@ -696,6 +697,7 @@ class XPathParser {
    private:
    std::vector<XPathToken> tokens;
    size_t current_token;
+   void prepare_tokens(TokenBlock TokenList);
 
    // Grammar rule methods
    std::unique_ptr<XPathNode> parse_expr();
@@ -739,7 +741,7 @@ class XPathParser {
    std::unique_ptr<XPathNode> parse_map_constructor();
    std::unique_ptr<XPathNode> parse_array_constructor();
    std::unique_ptr<XPathNode> parse_lookup_expression(std::unique_ptr<XPathNode> Base);
-   std::unique_ptr<XPathNode> parse_enclosed_expr();
+   std::unique_ptr<XPathNode> parse_enclosed_expr(bool AllowEmpty = false);
    std::unique_ptr<XPathNode> parse_embedded_expr(std::string_view Source);
 
    // Prolog parsing helpers
@@ -757,7 +759,7 @@ class XPathParser {
    bool parse_ordering_decl(XQueryProlog &prolog);
    bool parse_empty_order_decl(XQueryProlog &prolog);
    bool parse_copy_namespaces_decl(XQueryProlog &prolog);
-   bool parse_decimal_format_decl(XQueryProlog &prolog);
+   bool parse_decimal_format_decl(XQueryProlog &Prolog, bool Default);
    bool parse_option_decl(XQueryProlog &prolog);
    bool parse_import_statement(XQueryProlog &prolog);
    bool parse_import_module_decl(XQueryProlog &prolog);
@@ -878,7 +880,7 @@ class XPathParser {
 
    private:
    std::vector<std::string> errors;
-   XQueryProlog *active_prolog = nullptr;
+   std::shared_ptr<XQueryProlog> active_prolog;
    std::shared_ptr<TokenBuffer> token_storage;
 };
 
@@ -1229,10 +1231,26 @@ class XPathEvaluator : public XPathErrorReporter {
       };
 
       const ConstructorNamespaceScope * parent = nullptr;
-      ankerl::unordered_dense::map<std::string, Binding> prefix_bindings;
-      std::optional<uint32_t> default_namespace;
+      ankerl::unordered_dense::map<std::string, Binding, TransparentStringHash, TransparentStringEqual> prefix_bindings;
+      std::optional<Binding> default_namespace;
+
+      const Binding *find(std::string_view Prefix) const {
+         for (auto scope = this; scope; scope = scope->parent) {
+            if (Prefix.empty()) {
+               if (scope->default_namespace) return &*scope->default_namespace;
+            }
+            else {
+               auto it = scope->prefix_bindings.find(Prefix);
+               if (it != scope->prefix_bindings.end()) return &it->second;
+            }
+         }
+         return nullptr;
+      }
    };
 
+   const ConstructorNamespaceScope *constructor_scope = nullptr;
+
+   static constexpr auto DetachedAttributeTag = "$attribute";
    std::vector<std::unique_ptr<XTag>> constructed_nodes;
    size_t retained_constructed_nodes = 0; // Leading entries that must be kept for prolog_variable_cache
    int next_constructed_node_id = -1;
@@ -1290,8 +1308,7 @@ class XPathEvaluator : public XPathErrorReporter {
    bool prolog_construction_preserve() const;
    bool prolog_ordering_is_ordered() const;
    bool prolog_empty_is_greatest() const;
-   std::optional<XTag> build_direct_element_node(const XPathNode *Node, uint32_t CurrentPrefix,
-      ConstructorNamespaceScope *ParentScope, int ParentID);
+   std::optional<XTag> build_direct_element_node(const XPathNode *Node, uint32_t CurrentPrefix, int ParentID);
    XPathVal evaluate_direct_element_constructor(const XPathNode *Node, uint32_t CurrentPrefix);
    XPathVal evaluate_computed_element_constructor(const XPathNode *Node, uint32_t CurrentPrefix);
    XPathVal evaluate_computed_attribute_constructor(const XPathNode *Node, uint32_t CurrentPrefix);
@@ -1373,8 +1390,9 @@ class XPathEvaluator : public XPathErrorReporter {
 
    void record_error(std::string_view Message, bool Force = false) override;
    void record_error(std::string_view Message, const XPathNode *Node, bool Force = false) override;
+   bool evaluate_arguments(const XPathNode *FuncNode, uint32_t CurrentPrefix, std::vector<XPathVal> &Args);
    std::optional<XPathVal> resolve_user_defined_function(std::string_view FunctionName,
-      const std::vector<XPathVal> &Args, uint32_t CurrentPrefix, const XPathNode *FuncNode);
+      uint32_t CurrentPrefix, const XPathNode *FuncNode);
    XPathVal evaluate_user_defined_function(const XQueryFunction &Function,
       const std::vector<XPathVal> &Args, uint32_t CurrentPrefix, const XPathNode *FuncNode);
    ERR resolve_variable_value(std::string_view QName, uint32_t CurrentPrefix,
@@ -1394,7 +1412,7 @@ class XPathEvaluator : public XPathErrorReporter {
    XPathVal evaluate_expression(const XPathNode *ExprNode, uint32_t CurrentPrefix);
    XPathVal evaluate_function_call(const XPathNode *FuncNode, uint32_t CurrentPrefix);
    XPathVal evaluate_type_constructor(const std::shared_ptr<xml::schema::SchemaTypeDescriptor> &TargetDescriptor,
-      const std::vector<XPathVal> &Args, const XPathNode *CallSite);
+      const XPathNode *CallSite, uint32_t CurrentPrefix);
 
    // Entry point for compiled XPath evaluation
    ERR find_tag(const XPathNode &, uint32_t);

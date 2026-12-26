@@ -54,6 +54,10 @@ std::vector<XPathEvaluator::AxisMatch> XPathEvaluator::dispatch_axis(AxisType Ax
    bool attribute_context = ContextAttribute != nullptr;
    bool context_in_scope = is_within_root_scope(ContextNode);
 
+   // A computed attribute has a storage tag until copied onto an element. It has no parent in the data model.
+   bool detached = attribute_context and ContextNode and (ContextNode->ID < 0) and
+      (ContextNode->Attribs[0].Name IS DetachedAttributeTag);
+
    switch (Axis) {
       case AxisType::CHILD:
       case AxisType::DESCENDANT:
@@ -90,7 +94,7 @@ std::vector<XPathEvaluator::AxisMatch> XPathEvaluator::dispatch_axis(AxisType Ax
 
       case AxisType::PARENT:
          if (attribute_context) {
-            if (ContextNode and context_in_scope) matches.push_back({ ContextNode, nullptr });
+            if (ContextNode and context_in_scope and not detached) matches.push_back({ ContextNode, nullptr });
          }
          else if (ContextNode) append_axis(Axis, ContextNode);
          break;
@@ -104,7 +108,7 @@ std::vector<XPathEvaluator::AxisMatch> XPathEvaluator::dispatch_axis(AxisType Ax
             }
             matches.push_back({ ContextNode, ContextAttribute });
          }
-         if (not ContextNode or (attribute_context and not context_in_scope)) break;
+         if (not ContextNode or detached or (attribute_context and not context_in_scope)) break;
          if (attribute_context) matches.push_back({ ContextNode, nullptr });
          append_axis(AxisType::ANCESTOR, ContextNode);
          break;
@@ -182,6 +186,9 @@ bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, X
 
    // A name test uses the query's binding even when a constructed node reuses the prefix for another URI.
    auto test_namespace = [&](std::string_view Prefix) -> std::optional<uint32_t> {
+      if (constructor_scope) {
+         if (auto binding = constructor_scope->find(Prefix)) return binding->id;
+      }
       if (Candidate and (Candidate->ID < 0)) {
          if (Prefix.empty()) {
             auto uri = resolve_default_element_namespace(context);

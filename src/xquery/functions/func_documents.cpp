@@ -1,49 +1,36 @@
 //********************************************************************************************************************
 // XPath Document and Text Retrieval Functions
 
-#include "../api/xquery_functions.h"
+#include "func_common.h"
 #include "accessor_support.h"
 #include <filesystem>
 #include <kotuku/modules/filesystem.h>
 
 //*********************************************************************************************************************
-// Load (or retrieve from cache) a text resource.  Returns true if successful.
-// TODO: Support Encoding parameters other than UTF-8 (converts the source to UTF-8).
+// Only cache complete UTF-8 reads. A successful empty file has a cache entry of its own.
 
-bool read_text_resource(XPathEvaluator &Eval, const std::string &URI, const std::optional<std::string> &Encoding,
-   std::string * &Result)
+const std::string * read_text_resource(XPathEvaluator &Eval, const std::string &URI)
 {
-   kt::Log log(__FUNCTION__);
+   if (auto entry = Eval.text_cache.find(URI); entry != Eval.text_cache.end()) return &entry->second;
 
+   kt::Log log(__FUNCTION__);
    log.branch("Loading: %s", URI.c_str());
 
-   if (Encoding.has_value()) {
-      std::string lowered = lowercase_copy(*Encoding);
-      if ((lowered != "utf-8") and (lowered != "utf8")) return false;
-   }
-
-   if (auto entry = Eval.text_cache.find(URI); entry != Eval.text_cache.end()) {
-      Result = &entry->second;
-      return true;
-   }
-
-   // TODO: File class needs to support URI locations (http://, file:// etc).
-
    objFile::create file { fl::Path(URI), fl::Flags(FL::READ) };
-   if (file.ok()) {
-      std::string buffer;
-      int64_t file_size;
-      file->getSize(file_size);
-      buffer.resize(file_size);
-      if (not buffer.empty()) {
-         size_t bytes_read = 0;
-         if ((file->read(std::span<int8_t>((int8_t *)buffer.data(), buffer.size()), &bytes_read) != ERR::Okay) or
-             (bytes_read != buffer.size())) return false;
-      }
-      Result = &Eval.text_cache.emplace(URI, normalise_newlines(buffer)).first->second;
-      return true;
+   if (not file.ok()) return nullptr;
+
+   int64_t file_size;
+   std::string buffer;
+   if ((file->getSize(file_size) != ERR::Okay) or (file_size < 0) or (size_t(file_size) > buffer.max_size())) {
+      return nullptr;
    }
-   else return false;
+   if (file_size) {
+      buffer.resize(file_size);
+      size_t bytes_read = 0;
+      if ((file->read(std::span<int8_t>((int8_t *)buffer.data(), buffer.size()), &bytes_read) != ERR::Okay) or
+          (bytes_read != buffer.size())) return nullptr;
+   }
+   return &Eval.text_cache.emplace(URI, normalise_newlines(buffer)).first->second;
 }
 
 //*********************************************************************************************************************
@@ -419,20 +406,26 @@ XPathVal XPathFunctionLibrary::function_uri_collection(const std::vector<XPathVa
 }
 
 //*********************************************************************************************************************
-static const std::string * load_unparsed_text(const std::vector<XPathVal> &Args, const XPathContext &Context)
+static const std::string * load_unparsed_text(const std::vector<XPathVal> &Args, const XPathContext &Context,
+   bool ReportErrors = true)
 {
-   std::string resolved;
-   if (not resolve_resource_location(Args[0].to_string(), resolved)) return nullptr;
+   if (not for_sequence_length(Args[0])) return nullptr;
 
-   std::optional<std::string> encoding;
    if (Args.size() > 1) {
-      auto value = Args[1].to_string();
-      if (not value.empty()) encoding = std::move(value);
+      auto encoding = lowercase_copy(Args[1].to_string());
+      if ((encoding != "utf-8") and (encoding != "utf8")) {
+         if (ReportErrors) record_function_error(Context, "FOUT1190: Unsupported text encoding.");
+         return nullptr;
+      }
    }
 
-   std::string *text = nullptr;
-   if (not read_text_resource(*Context.eval, resolved, encoding, text)) return nullptr;
-   return text;
+   auto uri = Args[0].to_string();
+   std::string resolved;
+   if (resolve_resource_location(uri, resolved)) {
+      if (auto text = read_text_resource(*Context.eval, resolved)) return text;
+   }
+   if (ReportErrors) record_function_error(Context, std::format("FOUT1170: Cannot read text resource '{}'.", uri));
+   return nullptr;
 }
 
 //********************************************************************************************************************
@@ -442,9 +435,8 @@ XPathVal XPathFunctionLibrary::function_unparsed_text(const std::vector<XPathVal
 {
    if (not allow_external_resource(Context)) return XPathVal();
 
-   if (not Context.xml) return XPathVal(std::string());
-   auto *text = load_unparsed_text(Args, Context);
-   return XPathVal(text ? *text : std::string());
+   if (auto text = load_unparsed_text(Args, Context)) return XPathVal(*text);
+   return XPathVal(NODES{});
 }
 
 //*********************************************************************************************************************
@@ -455,7 +447,7 @@ XPathVal XPathFunctionLibrary::function_unparsed_text_available(const std::vecto
 {
    if (Context.eval->sandboxed()) return XPathVal(false);
 
-   return XPathVal(load_unparsed_text(Args, Context) != nullptr);
+   return XPathVal(load_unparsed_text(Args, Context, false) != nullptr);
 }
 
 //*********************************************************************************************************************
@@ -472,7 +464,7 @@ XPathVal XPathFunctionLibrary::function_unparsed_text_lines(const std::vector<XP
    std::vector<std::string> lines;
 
    size_t start = 0;
-   while (start <= text->length()) {
+   while (start < text->length()) {
       size_t end = text->find('\n', start);
       if (end IS std::string::npos) {
          lines.emplace_back(text->substr(start));
@@ -481,7 +473,6 @@ XPathVal XPathFunctionLibrary::function_unparsed_text_lines(const std::vector<XP
 
       lines.emplace_back(text->substr(start, end - start));
       start = end + 1;
-      if (start > text->length()) lines.emplace_back(std::string());
    }
 
    kt::vector<XTag *> nodes;
