@@ -114,9 +114,7 @@ namespace agg
         const unsigned count = segment_count();
         if (count <= 1) return 0;
 
-        const double scale = m_base_length > 1e-10 ?
-            m_base_length / m_src_vertices[count].dist : 1.0;
-        const double target = X * scale;
+        const double target = X * distance_scale();
         unsigned lo = 0, hi = count - 1;
         while (lo < hi) {
             const unsigned mid = lo + (hi - lo) / 2;
@@ -134,8 +132,7 @@ namespace agg
         const double distance = finish.dist - start.dist;
         const double dx = (finish.x - start.x) / distance;
         const double dy = (finish.y - start.y) / distance;
-        const double scale = m_base_length > 1e-10 ?
-            m_base_length / m_src_vertices[m_src_vertices.size() - 1].dist : 1.0;
+        const double scale = distance_scale();
         const double start_edge = Index IS 0 ?
             -std::numeric_limits<double>::infinity() : start.dist / scale;
         const double end_edge = Index + 1 IS segment_count() ?
@@ -149,11 +146,7 @@ namespace agg
     {
         if(m_status == ready)
         {
-            if(m_base_length > 1e-10)
-            {
-                *x *= m_base_length / m_src_vertices[m_src_vertices.size() - 1].dist
-                      ;
-            }
+            *x *= distance_scale();
 
             double x1 = 0.0;
             double y1 = 0.0;

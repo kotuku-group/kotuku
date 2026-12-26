@@ -57,3 +57,77 @@ end
    end
    assert(short_max > long_max + 5, 'Shorter declared length should spread glyph advances farther')
 end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Shapes and stretched text are morphed along the guide.  SVG defines pathLength as the author's length for the whole
+-- path, so a distance of D is found at D * (real length / pathLength).
+
+BENT_GUIDE <const> = 'M 0 100 L 100 100 L 100 0' -- 200 units long, with a corner at the half-way point
+
+function endPoint(Points:table):table
+   assert(#Points > 1, 'The guided shape must have vertices')
+   return Points[#Points - 1]
+end
+
+function traceGuided(Class:str, Fields:table, PathLength:num):table
+   local scene <close> = obj.new('VectorScene', { pageWidth=300, pageHeight=300 })
+   local viewport = scene.new('VectorViewport', { x=0, y=0, width=300, height=300 })
+   Fields.guidePath = viewport.new('VectorPath', { sequence=BENT_GUIDE, pathLength=PathLength })
+   local vector = viewport.new(Class, Fields)
+   glPoints = { }
+   check vector.mtTrace(tracePoint, 1.0, false)
+   return glPoints
+end
+
+@Test function PathLengthCalibratesGuidedShapes()
+   for _, case in array<table> {
+      { length=0, distance=50, x=50, y=100 },    -- No calibration
+      { length=200, distance=50, x=50, y=100 },  -- Equal to the real length
+      { length=100, distance=25, x=50, y=100 },
+      { length=100, distance=75, x=100, y=50 },  -- Beyond the corner
+      { length=100, distance=100, x=100, y=0 },  -- The declared length reaches the end of the guide
+      { length=400, distance=100, x=50, y=100 },
+      { length=400, distance=300, x=100, y=50 },
+      { length=400, distance=400, x=100, y=0 }
+   } do
+      for name, fields in {
+         VectorPath = { sequence=f'M 0 0 L {case.distance} 0' },
+         VectorWave = { x=0, y=0, length=case.distance, amplitude=0, frequency=1 }
+      } do
+         local finish = endPoint(traceGuided(name, fields, case.length))
+         assert(math.abs(finish.x - case.x) < 0.001 and math.abs(finish.y - case.y) < 0.001,
+            f'{name} of length {case.distance} with pathLength {case.length}: expected {case.x},{case.y}, ' ..
+            f'got {finish.x},{finish.y}')
+      end
+   end
+end
+
+@Test function PathLengthCalibratesStretchedText()
+   local function extent(PathLength:num):<num, num>
+      local scene <close> = obj.new('VectorScene', { pageWidth=600, pageHeight=100 })
+      local viewport = scene.new('VectorViewport', { x=0, y=0, width=600, height=100 })
+      local text = viewport.new('VectorText', { string='HH', fontSize=20, face='Noto Sans',
+         textFlags=VTXF_EDITABLE | VTXF_NO_AUTO_OFFSET,
+         guidePath=viewport.new('VectorPath', { sequence='M 0 50 L 200 50', pathLength=PathLength }),
+         guideFlags=VMF_STRETCH | VMF_Y_MIN })
+      glPoints = { }
+      check text.mtTrace(tracePoint, 1.0, false)
+      local furthest = 0
+      for i in {0 to #glPoints} do furthest = math.max(furthest, glPoints[i].x) end
+      local cursor:obj = text.child
+      while cursor and cursor.name != 'vtcaret' do cursor = cursor.next end
+      assert(cursor, 'Editable text maintains a caret child')
+      text.cursorColumn = 2
+      return furthest, cursor.x1 - 0.5 -- The caret is drawn half a pixel to the right of its position
+   end
+
+   local glyphs, caret = extent(200)
+   assert(glyphs > 10 and caret >= glyphs, 'The reference text must end with its caret')
+   for length, scale in { [100]=2, [400]=0.5 } do
+      local scaled_glyphs, scaled_caret = extent(length)
+      assert(math.abs(scaled_glyphs - glyphs * scale) < 0.01,
+         f'pathLength {length} must scale glyphs by {scale}: {glyphs} became {scaled_glyphs}')
+      assert(math.abs(scaled_caret - caret * scale) < 0.01,
+         f'pathLength {length} must scale carets by {scale}: {caret} became {scaled_caret}')
+   end
+end

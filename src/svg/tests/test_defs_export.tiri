@@ -824,6 +824,117 @@ end
    end
 end
 
+-- Waves default to round joins and caps, unlike other shapes, so an export must not omit the SVG defaults.
+
+@Test function StrokeStylesSurviveExport()
+   local shapes = {
+      path = '<path id="shape" d="M0 0 L10 10" {attrib}/>',
+      spiral = '<xvg:spiral id="shape" cx="50" cy="50" r="40" {attrib}/>',
+      wave = '<xvg:wave id="shape" length="90" amplitude="9" {attrib}/>'
+   }
+
+   for _, style in array<table> {
+      { attrib='stroke-linejoin', field='lineJoin', values={ miter=VLJ_MITER, round=VLJ_ROUND, bevel=VLJ_BEVEL,
+         ['miter-clip']=VLJ_MITER_SMART, ['miter-round']=VLJ_MITER_ROUND } },
+      { attrib='stroke-innerjoin', field='innerJoin', values={ miter=VIJ_MITER, round=VIJ_ROUND, bevel=VIJ_BEVEL,
+         jag=VIJ_JAG } },
+      { attrib='stroke-linecap', field='lineCap', values={ butt=VLC_BUTT, round=VLC_ROUND, square=VLC_SQUARE } }
+   } do
+      for name, tag in shapes do
+         for value, expected in style.values do
+            local svg <close> = parseReferences(tag.replace('{attrib}', f'{style.attrib}="{value}"'))
+            local saved = saveScene(svg.scene, 'temp:svg_stroke_styles.svg')
+            local restored <close> = obj.new('svg', { statement=saved })
+            local _, shape = check restored.scene.mtFindDef('shape')
+            assert(shape[style.field] is expected,
+               f'{name}: {style.attrib}="{value}" reloaded as {shape[style.field]}, expected {expected}')
+         end
+      end
+   end
+end
+
+-- A default value has to be written if it overrides a value that the shape would inherit from its exported ancestors.
+
+@Test function DefaultsOverridingAGroupSurviveExport()
+   local function reload(Body:str, Field:str):<any, any, str>
+      local svg <close> = parseReferences(Body)
+      local _, before = check svg.scene.mtFindDef('shape')
+      local original = before[Field]
+      local saved = saveScene(svg.scene, 'temp:svg_group_defaults.svg')
+      local restored <close> = obj.new('svg', { statement=saved })
+      local _, after = check restored.scene.mtFindDef('shape')
+      return original, after[Field], saved
+   end
+
+   for _, style in array<table> {
+      { attrib='stroke-linejoin', field='lineJoin', group='round', value='miter' },
+      { attrib='stroke-innerjoin', field='innerJoin', group='round', value='miter' },
+      { attrib='stroke-linecap', field='lineCap', group='square', value='butt' },
+      { attrib='stroke-width', field='strokeWidth', group='5', value='1' },
+      { attrib='fill-opacity', field='fillOpacity', group='0.5', value='1' },
+      { attrib='fill', field='fill', group='red', value='rgb(0,0,0)' },
+      { attrib='stroke-opacity', field='strokeOpacity', group='0.5', value='1' },
+      { attrib='stroke-miterlimit', field='miterLimit', group='9', value='4' },
+      { attrib='paint-order', field='paintOrder', group='stroke', value='normal' }
+   } do
+      local outer, reset = f'{style.attrib}="{style.group}"', f'{style.attrib}="{style.value}"'
+      for _, tag in array<str> {
+         '<path id="shape" d="M0 0 L10 10" stroke="red" {attrib}/>',
+         '<rect id="shape" width="10" height="10" stroke="red" {attrib}/>',
+         '<text id="shape" y="20" stroke="red" {attrib}>A</text>'
+      } do
+         local own, plain = tag.replace('{attrib}', reset), tag.replace('{attrib}', '')
+         for _, body in array<str> {
+            f'<g {outer}>{own}</g>',
+            f'<g {outer}><g><g>{own}</g></g></g>',
+            f'<g {outer}><g {reset}>{plain}</g></g>'
+         } do
+            local original:any, reloaded:any, saved = reload(body, style.field)
+            assert(reloaded is original, f'{style.field} changed from {original} to {reloaded} for {body}')
+            assert(saved.count(reset) > 0, f'{reset} must be exported for {body}')
+         end
+
+         -- An inherited value is retained, and defaults that override nothing are not written.
+
+         local original:any, reloaded:any, saved = reload(f'<g {outer}><g>{plain}</g></g>', style.field)
+         assert(reloaded is original, f'Inherited {style.field} changed from {original} to {reloaded}')
+         assert(saved.count(reset) is 0, f'{reset} must not be exported if the group value is in use')
+         original, reloaded, saved = reload(f'<g><g>{own}</g></g>', style.field)
+         assert(reloaded is original, f'Default {style.field} changed from {original} to {reloaded}')
+         assert(saved.count(reset) is 0, f'{reset} must not be exported if there is nothing to override')
+      end
+   end
+end
+
+@Test function DashesAndFillRulesSurviveExport()
+   local svg <close> = parseReferences([[
+      <g stroke="red" stroke-dasharray="4 2" stroke-dashoffset="3" fill-rule="evenodd">
+         <path id="plain" d="M0 0 L50 0"/>
+         <path id="solid" d="M0 0 L50 0" stroke-dasharray="none"/>
+         <path id="shifted" d="M0 0 L50 0" stroke-dashoffset="0"/>
+         <path id="other" d="M0 0 L50 0" stroke-dasharray="7 3"/>
+         <path id="nonzero" d="M0 0 L50 0" fill-rule="nonzero"/>
+      </g>]])
+   local saved = saveScene(svg.scene, 'temp:svg_dashes.svg')
+   local restored <close> = obj.new('svg', { statement=saved })
+   for id, expected in {
+      plain   = { dash='4 2', offset=3, rule=VFR_EVEN_ODD },
+      solid   = { dash='', rule=VFR_EVEN_ODD },
+      shifted = { dash='4 2', offset=0, rule=VFR_EVEN_ODD },
+      other   = { dash='7 3', offset=3, rule=VFR_EVEN_ODD },
+      nonzero = { dash='4 2', offset=3, rule=VFR_NON_ZERO }
+   } do
+      for stage, scene in { loaded=svg.scene, reloaded=restored.scene } do
+         local _, shape = check scene.mtFindDef(id)
+         local dash = (shape.dashArray ?? array<double>).concat(' ', '%g')
+         assert(dash is expected.dash, f'{id} {stage}: expected dashes "{expected.dash}", got "{dash}"')
+         assert(not expected.offset or shape.dashOffset is expected.offset,
+            f'{id} {stage}: expected offset {expected.offset}, got {shape.dashOffset}')
+         assert(shape.fillRule is expected.rule, f'{id} {stage}: expected rule {expected.rule}, got {shape.fillRule}')
+      end
+   end
+end
+
 -- Returns the first and last rows painted by a 96x64 scene.
 
 function paintedRows(Scene:obj!):<num, num>

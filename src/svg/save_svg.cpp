@@ -1323,6 +1323,25 @@ static ERR save_svg_transform(VectorMatrix *Transform, std::stringstream &Buffer
 }
 
 //*********************************************************************************************************************
+// Default values are normally omitted, but must be written if the shape would otherwise inherit a different value from
+// its exported ancestors.  Groups are skipped because they don't paint, and their fields can't differentiate between a
+// default and an undefined value.  Shapes always hold the resolved value.
+
+static void reset_inherited(objXML *XML, objVector *Vector, XTag *Tag, const std::string Attrib,
+   const std::string Default)
+{
+   if (Vector->classID() IS CLASSID::VECTORGROUP) return;
+
+   XTag *ancestor;
+   for (int id = Tag->ParentID; id and !XML->getTag(id, &ancestor); id = ancestor->ParentID) {
+      if (auto value = ancestor->attrib(Attrib)) {
+         if (*value != Default) xml::NewAttrib(Tag, Attrib, Default);
+         return;
+      }
+   }
+}
+
+//*********************************************************************************************************************
 
 static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int TagID)
 {
@@ -1338,7 +1357,9 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
 
    if (Vector->Opacity != 1.0) xml::NewAttrib(tag, "opacity", (Vector->Opacity));
    if (Vector->FillOpacity != 1.0) xml::NewAttrib(tag, "fill-opacity", (Vector->FillOpacity));
+   else reset_inherited(XML, Vector, tag, "fill-opacity", "1");
    if (Vector->StrokeOpacity != 1.0) xml::NewAttrib(tag, "stroke-opacity", (Vector->StrokeOpacity));
+   else reset_inherited(XML, Vector, tag, "stroke-opacity", "1");
 
    set_vector_colour_space(tag, Vector);
 
@@ -1350,29 +1371,37 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
       xml::NewAttrib(tag, "stroke-color", buffer);
    }
 
+   // VectorWave defaults to round joins and caps, so the SVG defaults must be explicit if they are to survive a reload.
+
+   const auto save_stroke_default = [&](const std::string Attrib, const std::string Default) {
+      if (Vector->classID() IS CLASSID::VECTORWAVE) xml::NewAttrib(tag, Attrib, Default);
+      else reset_inherited(XML, Vector, tag, Attrib, Default);
+   };
+
    VLJ line_join;
    if ((!error) and (Vector->getLineJoin(line_join) IS ERR::Okay)) {
       switch (line_join) {
          default:
-         case VLJ::MITER:        break; // Default
+         case VLJ::MITER:        save_stroke_default("stroke-linejoin", "miter"); break;
          case VLJ::MITER_SMART:  xml::NewAttrib(tag, "stroke-linejoin", "miter-clip"); break; // Kōtuku
          case VLJ::ROUND:        xml::NewAttrib(tag, "stroke-linejoin", "round"); break;
          case VLJ::BEVEL:        xml::NewAttrib(tag, "stroke-linejoin", "bevel"); break;
-         case VLJ::MITER_ROUND:  xml::NewAttrib(tag, "stroke-linejoin", "arcs"); break; // (SVG2) Not sure if compliant
+         case VLJ::MITER_ROUND:  xml::NewAttrib(tag, "stroke-linejoin", "miter-round"); break; // Kōtuku
          case VLJ::INHERIT:      xml::NewAttrib(tag, "stroke-linejoin", "inherit"); break;
       } // "miter-clip" SVG2
    }
 
    double miter_limit;
-   if ((!error) and (!Vector->getMiterLimit(miter_limit)) and (miter_limit != 4.0)) {
-      xml::NewAttrib(tag, "stroke-miterlimit", miter_limit);
+   if ((!error) and (!Vector->getMiterLimit(miter_limit))) {
+      if (miter_limit != 4.0) xml::NewAttrib(tag, "stroke-miterlimit", miter_limit);
+      else reset_inherited(XML, Vector, tag, "stroke-miterlimit", "4");
    }
 
    VIJ inner_join;
    if ((!error) and (Vector->getInnerJoin(inner_join) IS ERR::Okay)) { // Kōtuku only
       switch (inner_join) {
          default:
-         case VIJ::MITER:   break; // Default
+         case VIJ::MITER:   save_stroke_default("stroke-innerjoin", "miter"); break;
          case VIJ::BEVEL:   xml::NewAttrib(tag, "stroke-innerjoin", "bevel"); break;
          case VIJ::JAG:     xml::NewAttrib(tag, "stroke-innerjoin", "jag"); break;
          case VIJ::ROUND:   xml::NewAttrib(tag, "stroke-innerjoin", "round"); break;
@@ -1381,10 +1410,14 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
    }
 
    std::span<double> dash_array;
-   if ((!error) and (!Vector->getDashArray(dash_array)) and (not dash_array.empty())) {
+   if ((!error) and ((Vector->getDashArray(dash_array) != ERR::Okay) or dash_array.empty())) {
+      reset_inherited(XML, Vector, tag, "stroke-dasharray", "none");
+   }
+   else if (!error) {
       double dash_offset;
-      if ((!Vector->getDashOffset(dash_offset)) and (dash_offset != 0)) {
-         xml::NewAttrib(tag, "stroke-dashoffset", (Vector->DashOffset));
+      if (!Vector->getDashOffset(dash_offset)) {
+         if (dash_offset != 0) xml::NewAttrib(tag, "stroke-dashoffset", (Vector->DashOffset));
+         else reset_inherited(XML, Vector, tag, "stroke-dashoffset", "0");
       }
 
       int pos = 0;
@@ -1400,7 +1433,7 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
    if ((!error) and (Vector->getLineCap(linecap) IS ERR::Okay)) {
       switch (linecap) {
          default:
-         case VLC::BUTT:    break; // Default
+         case VLC::BUTT:    save_stroke_default("stroke-linecap", "butt"); break;
          case VLC::SQUARE:  xml::NewAttrib(tag, "stroke-linecap", "square"); break;
          case VLC::ROUND:   xml::NewAttrib(tag, "stroke-linecap", "round"); break;
          case VLC::INHERIT: xml::NewAttrib(tag, "stroke-linecap", "inherit"); break;
@@ -1419,10 +1452,12 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
       else if (stroke_width != 1) {
          xml::NewAttrib(tag, "stroke-width", fmt_num(double(stroke_width)));
       }
+      else reset_inherited(XML, Vector, tag, "stroke-width", "1");
    }
 
    if ((!error) and (!Vector->getFill(sv)) and not sv.empty()) {
       if (!iequals("rgb(0,0,0)", sv)) xml::NewAttrib(tag, "fill", sv);
+      else reset_inherited(XML, Vector, tag, "fill", "rgb(0,0,0)");
    }
    else if ((!error) and (!Vector->getFillColour(colour)) and colour->Alpha) {
       snprintf(buffer, sizeof(buffer), "rgb(%g,%g,%g,%g)", colour->Red, colour->Green, colour->Blue, colour->Alpha);
@@ -1432,6 +1467,7 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
    VFR fill_rule;
    if ((!error) and (!Vector->getFillRule(fill_rule))) {
       if (fill_rule IS VFR::EVEN_ODD) xml::NewAttrib(tag, "fill-rule", "evenodd");
+      else if (Vector->classID() != CLASSID::VECTORTEXT) reset_inherited(XML, Vector, tag, "fill-rule", "nonzero");
    }
 
    // Paint orders are written in their shortest form; omitted keywords follow in their default order.
@@ -1444,17 +1480,7 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
          case VPO::STROKE_MARKERS_FILL: xml::NewAttrib(tag, "paint-order", "stroke markers"); break;
          case VPO::MARKERS_FILL_STROKE: xml::NewAttrib(tag, "paint-order", "markers"); break;
          case VPO::MARKERS_STROKE_FILL: xml::NewAttrib(tag, "paint-order", "markers stroke"); break;
-         case VPO::NORMAL: {
-            // Reset a non-default order inherited from the exported XML ancestors.
-            XTag *ancestor;
-            for (int id = tag->ParentID; id and !XML->getTag(id, &ancestor); id = ancestor->ParentID) {
-               if (auto order = ancestor->attrib("paint-order")) {
-                  if (*order != "normal") xml::NewAttrib(tag, "paint-order", "normal");
-                  break;
-               }
-            }
-            break;
-         }
+         case VPO::NORMAL:              reset_inherited(XML, Vector, tag, "paint-order", "normal"); break;
          default: break;
       }
    }

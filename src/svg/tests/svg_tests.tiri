@@ -195,7 +195,7 @@ glFiles.push(
 
 glFiles.push(
    { name='Circles', path='paths/circles.svg', hash=0x1f05f326 },
-   { name='GuidePath', path='paths/guidepath.svg', hash=0x5ff691af },
+   { name='GuidePath', path='paths/guidepath.svg', hash=0xdd793418 },
    { name='EllipseVertices', path='paths/ellipse_vertices.svg', hash=0x00d2264b },
    { name='Polygons', path='paths/polygons.svg', hash=0x44793bb7 },
    { name='Rough', path='paths/rough_js.svg', hash=0x3b80407f },

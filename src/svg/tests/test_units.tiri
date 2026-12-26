@@ -302,6 +302,245 @@ end
       'Resetting variation-settings must restore the inherited optical mode in either order')
 end
 
+-- XVG shapes can have their own stroke defaults, which any inherited value must replace.
+
+@Test function StrokeStylesAreInheritedByEveryShape()
+   local shapes = {
+      path = '<path id="shape" d="M0 0 L10 10"{attrib}/>',
+      spiral = '<xvg:spiral id="shape" cx="50" cy="50" r="40"{attrib}/>',
+      wave = '<xvg:wave id="shape" length="100" amplitude="10"{attrib}/>'
+   }
+
+   local function check_styles(Shape:str, Body:str, Field:str, Expected:num)
+      local scene <close> = loadScene(Body)
+      local _, vector = check scene.mtFindDef('shape')
+      assert(vector[Field] is Expected, f'{Shape}: expected {Field} {Expected}, got {vector[Field]} for {Body}')
+   end
+
+   for _, style in array<table> {
+      { attrib='stroke-linejoin', field='lineJoin', initial=VLJ_MITER, wave=VLJ_ROUND, values={
+         miter=VLJ_MITER, round=VLJ_ROUND, bevel=VLJ_BEVEL, ['miter-clip']=VLJ_MITER_SMART,
+         ['miter-round']=VLJ_MITER_ROUND } },
+      { attrib='stroke-innerjoin', field='innerJoin', initial=VIJ_MITER, wave=VIJ_ROUND, values={
+         miter=VIJ_MITER, round=VIJ_ROUND, bevel=VIJ_BEVEL, jag=VIJ_JAG } },
+      { attrib='stroke-linecap', field='lineCap', initial=VLC_BUTT, wave=VLC_ROUND, values={
+         butt=VLC_BUTT, round=VLC_ROUND, square=VLC_SQUARE } }
+   } do
+      for name, tag in shapes do
+         local plain = tag.replace('{attrib}', '')
+         local inherit = tag.replace('{attrib}', f' {style.attrib}="inherit"')
+         local initial = name is 'wave' ? style.wave : style.initial
+         check_styles(name, f'<g stroke="black">{plain}</g>', style.field, initial)
+         check_styles(name, inherit, style.field, initial)
+         check_styles(name, f'<g {style.attrib}="inherit">{inherit}</g>', style.field, initial)
+         local override = style.field is 'lineCap' ? 'square' : 'bevel'
+         local reset = tag.replace('{attrib}', f' {style.attrib}="{override}" style="{style.attrib}:inherit"')
+         check_styles(name, reset, style.field, initial)
+
+         for value, expected in style.values do
+            local attrib = f'{style.attrib}="{value}"'
+            local own = tag.replace('{attrib}', ' ' .. attrib)
+            check_styles(name, f'<g {attrib}>{plain}</g>', style.field, expected)
+            check_styles(name, f'<g style="{style.attrib}:{value}"><g>{plain}</g></g>', style.field, expected)
+            check_styles(name, f'<g {style.attrib}="round"><g {attrib}>{plain}</g></g>', style.field, expected)
+            check_styles(name, f'<g {style.attrib}="round">{own}</g>', style.field, expected)
+
+            -- An explicit 'inherit' has the same result as an omitted attribute, and replaces the element's own value.
+
+            check_styles(name, f'<g {attrib}>{inherit}</g>', style.field, expected)
+            check_styles(name, f'<g {attrib}><g {style.attrib}="inherit">{plain}</g></g>', style.field, expected)
+            check_styles(name, f'<g {attrib}><g {style.attrib}="inherit">{inherit}</g></g>', style.field, expected)
+
+            local styled = tag.replace('{attrib}', f' {style.attrib}="round" style="{style.attrib}:inherit"')
+            check_styles(name, f'<g {attrib}>{styled}</g>', style.field, expected)
+
+            -- Elements with children are parsed differently to those without.
+
+            local parent_tag = inherit.replace('/>', '><title>Shape</title></' .. inherit.split(' ')[0].sub(1) .. '>')
+            check_styles(name, f'<g {attrib}>{parent_tag}</g>', style.field, expected)
+         end
+      end
+   end
+end
+
+-- The initial stroke-width is 1 for every shape, including text.  Zero is a valid width that can be inherited.
+
+@Test function StrokeWidthDefaultsAndInheritance()
+   for name, tag in {
+      path = '<path id="shape" d="M0 0 L10 10" {attrib}/>',
+      text = '<text id="shape" y="20" font-size="20" {attrib}>A</text>'
+   } do
+      local red, plain = tag.replace('{attrib}', 'stroke="red"'), tag.replace('{attrib}', '')
+      for _, case in array<table> {
+         { body=plain, width=1 },
+         { body=red, width=1 },
+         { body=tag.replace('{attrib}', 'style="stroke:red"'), width=1 },
+         { body=tag.replace('{attrib}', 'stroke="red" stroke-width="0"'), width=0 },
+         { body=tag.replace('{attrib}', 'stroke-width="3" stroke="red"'), width=3 },
+         { body=tag.replace('{attrib}', 'stroke-width="3" style="stroke-width:inherit"'), width=1 },
+         { body=f'<g stroke-width="5"><g stroke-width="2" style="stroke-width:inherit">{plain}</g></g>', width=5 },
+         { body=f'<g stroke="red">{plain}</g>', width=1 },
+         { body=f'<g stroke-width="3">{red}</g>', width=3 },
+         { body=f'<g stroke-width="0">{red}</g>', width=0 },
+         { body=f'<g stroke-width="0" stroke="red">{plain}</g>', width=0 },
+         { body=f'<g stroke-width="3"><g stroke-width="0">{red}</g></g>', width=0 },
+         { body=f'<g stroke-width="0"><g stroke-width="3">{red}</g></g>', width=3 },
+         { body=f'<g stroke-width="3"><g stroke-width="inherit">{red}</g></g>', width=3 },
+         { body=f'<g stroke-width="3"><g stroke-width="junk">{red}</g></g>', width=3 },
+         { body=f'<g stroke-width="junk">{red}</g>', width=1 },
+         { body=f'<g stroke-width="0.25in">{red}</g>', width=24 }
+      } do
+         local scene <close> = loadScene(case.body)
+         local _, vector = check scene.mtFindDef('shape')
+         local width:num = vector.strokeWidth
+         assert(math.abs(width - case.width) < 0.001, f'{name}: expected width {case.width}, got {width}: {case.body}')
+      end
+   end
+end
+
+@Test function PaintPropertiesAreInheritedFromGroups()
+   local function read(Body:str, Field:str):str
+      local scene <close> = loadScene(Body)
+      local _, vector = check scene.mtFindDef('shape')
+      local value:any = vector[Field]
+      if Field is 'dashArray' then return (value ?? array<double>).concat(' ', '%g') end
+      return tostring(value)
+   end
+
+   for _, style in array<table> {
+      { attrib='stroke-opacity', field='strokeOpacity', group='0.5', own='0.25', initial='1' },
+      { attrib='fill-opacity', field='fillOpacity', group='0.5', own='0.25', initial='1' },
+      { attrib='stroke-miterlimit', field='miterLimit', group='9', own='2', initial='4' },
+      { attrib='stroke-dashoffset', field='dashOffset', group='3', own='5', initial='0' },
+      { attrib='stroke-dasharray', field='dashArray', group='4 2', own='7 3', initial='' },
+      { attrib='fill-rule', field='fillRule', group='evenodd', own='nonzero', initial=tostring(VFR_NON_ZERO),
+        expect_group=tostring(VFR_EVEN_ODD), expect_own=tostring(VFR_NON_ZERO) }
+   } do
+      local group, own = f'{style.attrib}="{style.group}"', f'{style.attrib}="{style.own}"'
+      local from_group, from_own = style.expect_group ?? style.group, style.expect_own ?? style.own
+      local inherit = f'{style.attrib}="inherit"'
+
+      for _, tag in array<str> {
+         '<path id="shape" d="M0 0 L10 10" {attrib}/>',
+         '<rect id="shape" width="10" height="10" {attrib}><title>A</title></rect>', -- Children affect the parser state
+         '<xvg:spiral id="shape" cx="50" cy="50" r="40" {attrib}/>',
+         '<xvg:wave id="shape" length="100" amplitude="10" {attrib}/>',
+         '<text id="shape" y="20" {attrib}>A</text>'
+      } do
+         if tag.startsWith('<text') and style.attrib is 'fill-rule' then continue end
+         local plain = tag.replace('{attrib}', '')
+         local reset = tag.replace('{attrib}', f'{group} style="{style.attrib}:inherit"')
+         for _, case in array<table> {
+            { body=plain, value=style.initial },
+            { body=tag.replace('{attrib}', inherit), value=style.initial },
+            { body=reset, value=style.initial },
+            { body=f'<g {own}>{reset}</g>', value=from_own },
+            { body=f'<g {group}>{plain}</g>', value=from_group },
+            { body=f'<g style="{style.attrib}:{style.group}"><g>{plain}</g></g>', value=from_group },
+            { body=f'<svg {group}>{plain}</svg>', value=from_group },
+            { body=f'<g {group}><g {own}>{plain}</g></g>', value=from_own },
+            { body=f'<g {group}><g {inherit}>{plain}</g></g>', value=from_group },
+            { body=f'<g {group}>{tag.replace("{attrib}", own)}</g>', value=from_own },
+            { body=f'<g {group}>{tag.replace("{attrib}", inherit)}</g>', value=from_group }
+         } do
+            local value = read(case.body, style.field)
+            assert(value is case.value, f'Expected {style.field} "{case.value}", got "{value}" for {case.body}')
+         end
+      end
+   end
+
+   -- Browsers ignore fill-rule when painting text.
+
+   for _, attrib in array<str> { '', 'fill-rule="inherit"', 'fill-rule="evenodd"', 'style="fill-rule:inherit"' } do
+      local rule = read(f'<g fill-rule="evenodd"><text id="shape" y="20" {attrib}>A</text></g>', 'fillRule')
+      assert(rule is tostring(VFR_NON_ZERO), f'Text must use nonzero filling with {attrib}, got {rule}')
+   end
+end
+
+@Test function StrokeOpacityRejectsInvalidValues()
+   local path = '<path id="shape" d="M0 0 L10 10" stroke="red" {attrib}/>'
+   for _, case in array<table> {
+      { attrib='stroke-opacity="junk"', expected=0.5 },
+      { attrib='stroke-opacity="0.2px"', expected=0.5 },
+      { attrib='stroke-opacity="NaN"', expected=0.5 },
+      { attrib='stroke-opacity="initial"', expected=1 },
+      { attrib='stroke-opacity="0.25" style="stroke-opacity:unset"', expected=0.5 },
+      { attrib='stroke-opacity="0.25" style="stroke-opacity:invalid"', expected=0.25 },
+      { attrib='stroke-opacity="25%"', expected=0.25 },
+      { attrib='stroke-opacity="0"', expected=0 },
+      { attrib='stroke-opacity="2"', expected=1 }
+   } do
+      for _, body in array<str> {
+         path.replace('{attrib}', case.attrib),
+         f'<g {case.attrib}>{path.replace("{attrib}", "")}</g>'
+      } do
+         local scene <close> = loadScene(f'<g stroke-opacity="0.5">{body}</g>')
+         local _, shape = check scene.mtFindDef('shape')
+         assert(shape.strokeOpacity is case.expected,
+            f'Expected stroke opacity {case.expected}, got {shape.strokeOpacity} for {body}')
+      end
+   end
+end
+
+@Test function GroupDashesArePainted()
+   local function count_painted(Group:str, Shape:str):num
+      local scene <close> = loadScene(f'<g stroke="black" stroke-width="4" {Group}><path d="M0 10 H100" {Shape}/></g>')
+      local bitmap <close> = obj.new('Bitmap', { width=100, height=20, bitsPerPixel=32, bkgd='255,255,255,255' })
+      check bitmap.acClear()
+      scene.bitmap = bitmap
+      check scene.acDraw()
+      local total = 0
+      for x in {0 to 100} do
+         if mGfx.ReadRGBPixel(bitmap, x, 10).green < 128 then total++ end
+      end
+      return total
+   end
+
+   assert(count_painted('', '') is 100, 'The undashed line should be solid')
+   local dashes = 'stroke-dasharray="10 10"'
+   assert(count_painted(dashes, '') is 50, 'A dash array on the group should leave gaps in the line')
+   assert(count_painted(dashes, 'stroke-dasharray="none"') is 100, 'A value of none should restore a solid line')
+end
+
+@Test function InheritedStrokeWidthPercentage()
+   local function drawn_width(Body:str):num
+      local scene <close> = loadScene(Body)
+      local bitmap <close> = obj.new('Bitmap', { width=400, height=400, bitsPerPixel=32 })
+      scene.bitmap = bitmap
+      check scene.acDraw() -- A percentage can't be resolved until the viewport size is known
+      local _, vector = check scene.mtFindDef('shape')
+      return vector.strokeWidth
+   end
+
+   local direct = drawn_width('<path id="shape" d="M0 0 L10 10" stroke="red" stroke-width="5%"/>')
+   local inherited = drawn_width('<g stroke-width="5%"><path id="shape" d="M0 0 L10 10" stroke="red"/></g>')
+   assert(math.abs(direct - 20) < 0.5, f'5% of a 400x400 viewport should be close to 20, got {direct}')
+   assert(inherited is direct, f'An inherited percentage should resolve to {direct}, got {inherited}')
+end
+
+@Test function StrokedTextIsPaintedWithoutAWidth()
+   local function count_red(Attribs:str):num
+      local scene <close> = loadScene(f'<text x="10" y="80" font-size="80" fill="none" {Attribs}>H</text>')
+      local bitmap <close> = obj.new('Bitmap', { width=100, height=100, bitsPerPixel=32, bkgd='255,255,255,255' })
+      check bitmap.acClear()
+      scene.bitmap = bitmap
+      check scene.acDraw()
+      local total = 0
+      for y in {0 to 100} do
+         for x in {0 to 100} do
+            if mGfx.ReadRGBPixel(bitmap, x, y).green < 200 then total++ end
+         end
+      end
+      return total
+   end
+
+   local implied = count_red('stroke="red"')
+   assert(implied > 50, f'Stroked text must be drawn if there is no stroke-width, got {implied} pixels')
+   assert(implied is count_red('stroke="red" stroke-width="1"'), 'The implied width must match an explicit width of 1')
+   assert(count_red('stroke="red" stroke-width="0"') is 0, 'A width of zero must disable the stroke')
+   assert(count_red('') is 0, 'Text without a stroke must not be painted')
+end
+
 function saveFontScene(Scene:obj!):str
    local path = 'temp:svg_font_roundtrip.svg'
    defer mSys.DeleteFile(path) end
