@@ -953,35 +953,6 @@ uint32_t XPathEvaluator::register_constructor_namespace(const std::string &URI) 
 }
 
 //********************************************************************************************************************
-// Resolves a prefix within the chained constructor namespace scopes, honouring the nearest declaration and falling
-// back to the default namespace when the prefix is empty.
-
-std::optional<uint32_t> XPathEvaluator::resolve_constructor_prefix(const ConstructorNamespaceScope &Scope,
-   std::string_view Prefix) const
-{
-   std::string prefix_key(Prefix);
-   const ConstructorNamespaceScope *ns_scope = &Scope;
-
-   if (prefix_key.empty()) {
-      while (ns_scope) {
-         if (ns_scope->default_namespace.has_value()) return ns_scope->default_namespace;
-         ns_scope = ns_scope->parent;
-      }
-      return uint32_t{0};
-   }
-
-   while (ns_scope) {
-      auto iter = ns_scope->prefix_bindings.find(prefix_key);
-      if (iter != ns_scope->prefix_bindings.end()) return iter->second;
-      ns_scope = ns_scope->parent;
-   }
-
-   if (Prefix IS "xml") return register_constructor_namespace(std::string(xml_namespace_uri));
-   if (auto uri = resolve_namespace_uri(context, Prefix)) return register_constructor_namespace(*uri);
-   return std::nullopt;
-}
-
-//********************************************************************************************************************
 // Discards the temporary nodes that were constructed since the list held Count entries.  Nodes that a cached prolog
 // variable may refer to are kept, because the variable can be read again at any point in the query.
 //
@@ -1406,7 +1377,7 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
             return std::nullopt;
          }
 
-         element_scope.prefix_bindings[attribute->name] = register_constructor_namespace(value);
+         element_scope.prefix_bindings[attribute->name] = { register_constructor_namespace(value), value };
       }
 
       auto attribute_name = format_qname(attribute->prefix, attribute->name);
@@ -1414,17 +1385,30 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
       element_attributes.emplace_back(attribute_name, value);
    }
 
-   // Retain inherited prefix bindings on detached constructors so consumers can import the namespace URIs.
-   auto retain_prefix = [&](std::string_view Prefix, uint32_t Namespace) {
-      if (xml or Prefix.empty() or (Prefix IS "xml")) return;
-      const std::string prefix(Prefix);
+   // Keep bindings used by this element and its attributes on the tag itself.  When copying computed attributes
+   // we can only inspect local declarations, even when the query has an XML document.
+
+   auto retain_prefix = [&](const std::string &Prefix) -> std::optional<uint32_t> {
+      if (Prefix IS "xml") return register_constructor_namespace(std::string(xml_namespace_uri));
+
       for (const auto *scope = &element_scope; scope; scope = scope->parent) {
-         if (scope->prefix_bindings.contains(prefix)) return;
+         auto it = scope->prefix_bindings.find(Prefix);
+         if (it IS scope->prefix_bindings.end()) continue;
+
+         if (scope != &element_scope) {
+            element_scope.prefix_bindings.emplace(Prefix, it->second);
+            element_attributes.emplace_back("xmlns:" + Prefix, it->second.uri);
+         }
+         return it->second.id;
       }
-      if (auto uri = resolve_namespace_uri(context, Prefix)) {
-         element_scope.prefix_bindings.emplace(prefix, Namespace);
-         element_attributes.emplace_back("xmlns:" + prefix, *uri);
-      }
+
+      auto uri = resolve_namespace_uri(context, Prefix);
+      if (not uri) return std::nullopt;
+
+      auto id = register_constructor_namespace(*uri);
+      element_scope.prefix_bindings.emplace(Prefix, ConstructorNamespaceScope::Binding{ id, *uri });
+      element_attributes.emplace_back("xmlns:" + Prefix, *uri);
+      return id;
    };
 
    for (const auto &entry : evaluated_attributes) {
@@ -1433,14 +1417,9 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
 
       if (attribute->is_namespace_declaration) continue;
 
-      if (not attribute->prefix.empty()) {
-         auto resolved = resolve_constructor_prefix(element_scope, attribute->prefix);
-         if (not resolved.has_value())
-         {
-            record_error("XQDY0064: Attribute prefix is not bound in constructor scope.", Node, true);
-            return std::nullopt;
-         }
-         retain_prefix(attribute->prefix, *resolved);
+      if (not attribute->prefix.empty() and not retain_prefix(attribute->prefix)) {
+         record_error("XQDY0064: Attribute prefix is not bound in constructor scope.", Node, true);
+         return std::nullopt;
       }
 
       auto attribute_name = format_qname(attribute->prefix, attribute->name);
@@ -1452,13 +1431,12 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
    uint32_t namespace_id = 0;
    if (not info->namespace_uri.empty()) namespace_id = register_constructor_namespace(info->namespace_uri);
    else if (not info->prefix.empty()) {
-      auto resolved = resolve_constructor_prefix(element_scope, info->prefix);
+      auto resolved = retain_prefix(info->prefix);
       if (not resolved.has_value()) {
          record_error("XQDY0064: Element prefix is not declared within constructor scope.", Node, true);
          return std::nullopt;
       }
       namespace_id = *resolved;
-      retain_prefix(info->prefix, namespace_id);
    }
    else if (element_scope.default_namespace.has_value()) namespace_id = *element_scope.default_namespace;
    else if (auto uri = resolve_default_element_namespace(context)) {

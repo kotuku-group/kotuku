@@ -1215,8 +1215,13 @@ class XPathEvaluator : public XPathErrorReporter {
    // Tracks in-scope namespace declarations while building constructed nodes so nested
    // constructors inherit and override prefixes correctly.
    struct ConstructorNamespaceScope {
+      struct Binding {
+         uint32_t id;
+         std::string uri;
+      };
+
       const ConstructorNamespaceScope * parent = nullptr;
-      ankerl::unordered_dense::map<std::string, uint32_t> prefix_bindings;
+      ankerl::unordered_dense::map<std::string, Binding> prefix_bindings;
       std::optional<uint32_t> default_namespace;
    };
 
@@ -1264,8 +1269,6 @@ class XPathEvaluator : public XPathErrorReporter {
    XPathVal evaluate_flwor_pipeline(const XPathNode *Node, uint32_t CurrentPrefix);
    void initialise_query_context(const XPathNode *Root);
 
-   std::optional<uint32_t> resolve_constructor_prefix(const ConstructorNamespaceScope &Scope,
-      std::string_view Prefix) const;
    uint32_t register_constructor_namespace(const std::string &URI) const;
    bool release_constructed_nodes(size_t Count);
    std::optional<XTag> clone_node_subtree(const XTag &Source, int ParentID);

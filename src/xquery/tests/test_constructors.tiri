@@ -131,6 +131,32 @@ end
 
 -----------------------------------------------------------------------------------------------------------------------
 
+@Test function DirectConstructorAttributeBindings()
+   local xml <close> = obj.new('xml', { statement='<root xmlns:p="urn:document"/>', flags=XMF_NAMESPACE_AWARE })
+   local query <close> = obj.new('xquery', { statement='1' })
+   local attribute = '{attribute {QName("urn:attribute", "p:code")} {"value"}}'
+   local expected = 'urn:element/urn:element/urn:attribute'
+
+   for _, expression in array<str> {
+      'declare namespace p = "urn:element"; let $e := <p:item>' .. attribute .. '</p:item> return '
+         .. 'concat(namespace-uri($e), "/", namespace-uri-for-prefix("p", $e), "/", namespace-uri($e/@*))',
+      'declare namespace p = "urn:outer"; let $e := <outer xmlns:p="urn:element"><p:item>'
+         .. attribute .. '</p:item></outer>/* return '
+         .. 'concat(namespace-uri($e), "/", namespace-uri-for-prefix("p", $e), "/", namespace-uri($e/@*))',
+      'declare namespace p = "urn:element"; let $e := <item p:old="original">' .. attribute .. '</item> return '
+         .. 'concat(namespace-uri($e/@p:old), "/", namespace-uri-for-prefix("p", $e), "/", '
+         .. 'namespace-uri($e/@*[local-name() = "code"]))'
+   } do
+      query.statement = expression
+      check query.acActivate()
+      assert(query.resultString is expected, f'{expression} returned {query.resultString} without a document')
+      local _, result = check xml.mtEvaluate(expression)
+      assert(result is expected, f'{expression} returned {result} with a document')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
 @Test function ReservedConstructorNames()
    local query <close> = obj.new('xquery', { statement='1' })
    for kind, code in pairs({ element='XQDY0096', attribute='XQDY0044' }) do
