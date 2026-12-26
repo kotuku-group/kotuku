@@ -126,6 +126,181 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+-- Adjacent atomic values from one enclosed expression are separated by a single space and form one text node
+
+@Test function AdjacentAtomicValues()
+   local xq = obj.new('xquery')
+
+   function check_result(Statement, Expected)
+      xq.statement = Statement
+      assert(xq.acActivate() is ERR_Okay, f'Failed to evaluate {Statement}')
+      assert(xq.resultString is Expected, f"{Statement} should return '{Expected}', got '{xq.resultString}'")
+   end
+
+   check_result('string(<a>{(1,2)}</a>)', '1 2')
+   check_result('string(<a>{for $x in (1,2) return $x}</a>)', '1 2')
+   check_result('string(<a>{1 to 3}</a>)', '1 2 3')
+   check_result('string(<a>{tokenize("x,y", ",")}</a>)', 'x y')
+   check_result('string(element a { 1, 2 })', '1 2')
+   check_result('string(document { (1, 2) })', '1 2')
+   check_result('count(<a>{(1,2)}</a>/text())', '1')
+
+   -- Zero-length strings still count as items
+
+   check_result('string(<a>{("x","","y")}</a>)', 'x  y')
+
+   -- Separate enclosed expressions and literal text do not gain a space
+
+   check_result('string(<a>{1}{2}</a>)', '12')
+   check_result('string(<a>{(1,2)}{(3,4)}</a>)', '1 23 4')
+   check_result('string(<a>{(1,2)}x{3}</a>)', '1 2x3')
+
+   -- Nodes interrupt a run of atomic values, and adjacent nodes are not separated
+
+   check_result('string(<a>{(1,<b>x</b>,2,3)}</a>)', '1x2 3')
+   check_result('string(<a>{(1,text { "t" },2)}</a>)', '1t2')
+   check_result('string(<a>{(<b>x</b>,<b>y</b>)}</a>)', 'xy')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Sequence items follow the same whitespace rules as scalar content, including runs interrupted by a node.
+
+@Test function AtomicSequenceWhitespace()
+   for source, expected in pairs({
+      ['declare construction strip; count(<a>{for $n in 1 return "   "}</a>/text())'] = '0',
+      ['declare construction strip; count(<a>{for $n in 1 to 2 return "   "}</a>/text())'] = '0',
+      ['declare construction strip; string(<a>{(" a ", " b ")}</a>)'] = 'a   b',
+      ['declare construction strip; string(<a>{for $n in 1 return "  padded  "}</a>)'] = 'padded',
+      ['declare construction strip; string(element a { " x ", <b>y</b>, " z " })'] = 'xyz',
+      ['declare construction preserve; string(<a>{for $n in 1 return "   "}</a>)'] = '   ',
+      ['declare boundary-space preserve; string(document { for $n in 1 return " x " })'] = ' x ',
+      ['declare construction preserve; string(<a>{("", "x", "")}</a>)'] = ' x '
+   }) do
+      local query <close> = obj.new('xquery', { statement=source })
+      assert(query.acActivate() is ERR_Okay, f'{source} failed with {query.errorMsg}')
+      assert(query.resultString is expected, f"{source} expected '{expected}', got '{query.resultString}'")
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Array boundaries neither separate adjacent atomic runs nor turn nodes into strings in element content.
+
+@Test function ConstructorArrays()
+   for source, expected in pairs({
+      ['string(<a>{(1,[2,3],4)}</a>)'] = '1 2 3 4',
+      ['count(<a>{(1,[2,3],4)}</a>/text())'] = '1',
+      ['string(element a { [1, [], [(2,3), 4]] })'] = '1 2 3 4',
+      ['string(document { [1, <b>x</b>, [2,3]] })'] = '1x2 3',
+      ['name(<a>{[1, [<b/>], 2]}</a>/b/..)'] = 'a',
+      ['string(<a z="{for $i in 1 to 2 return [$i]}"/>/@z)'] = '1 2',
+      ['string(<a z="{(1,[],[<b>x</b>,[2,3]])}"/>/@z)'] = '1 x 2 3',
+      ['string(attribute z { [1, [2,3]] })'] = '1 2 3',
+      ['string(text { [1, [2,3]] })'] = '1 2 3'
+   }) do
+      local query <close> = obj.new('xquery', { statement=source })
+      assert(query.acActivate() is ERR_Okay, f'{source} failed with {query.errorMsg}')
+      assert(query.resultString is expected, f'{source} expected {expected}, got {query.resultString}')
+   end
+end
+
+@Test function ConstructorMapErrors()
+   for source, code in pairs({
+      ['<a>{map {}}</a>'] = 'XQTY0105',
+      ['element a { 1, [map {}], 2 }'] = 'XQTY0105',
+      ['document { map {} }'] = 'XQTY0105',
+      ['<a z="{(1,[map {}],2)}"/>'] = 'FOTY0013',
+      ['attribute z { map {} }'] = 'FOTY0013',
+      ['text { [1,[map {}]] }'] = 'FOTY0013'
+   }) do
+      local query <close> = obj.new('xquery', { statement=source })
+      assert(query.acActivate() != ERR_Okay, f'Expected {code} for {source}')
+      assert(query.errorMsg.find(code) != nil, f'{source} returned {query.errorMsg}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Each enclosed expression in an attribute value template is atomised and its items are joined by single spaces
+
+@Test function AttributeTemplateSequences()
+   local xq = obj.new('xquery')
+
+   function check_result(Statement, Expected)
+      xq.statement = Statement
+      assert(xq.acActivate() is ERR_Okay, f'Failed to evaluate {Statement}')
+      assert(xq.resultString is Expected, f"{Statement} should return '{Expected}', got '{xq.resultString}'")
+   end
+
+   check_result('string(<a z="{(1,2)}"/>/@z)', '1 2')
+   check_result('string(<a z="{for $x in (1,2) return $x}"/>/@z)', '1 2')
+   check_result('string(<a z="{1 to 3}"/>/@z)', '1 2 3')
+   check_result('string(<a z="{tokenize(\'x,y\', \',\')}"/>/@z)', 'x y')
+
+   -- Nodes are atomised, so they are separated in the same way as atomic values
+
+   check_result('string(<a z="{(1,<b>2</b>,3)}"/>/@z)', '1 2 3')
+   check_result('string(<a z="{(<b>x</b>,<b>y</b>)}"/>/@z)', 'x y')
+   check_result('string(<a z="{<b i=\'1\' j=\'2\'/>/@*}"/>/@z)', '1 2')
+
+   -- Zero-length strings still count as items
+
+   check_result('string(<a z="{(\'x\',\'\',\'y\')}"/>/@z)', 'x  y')
+
+   -- Separate enclosed expressions and literal text do not gain a space
+
+   check_result('string(<a z="{1}{2}"/>/@z)', '12')
+   check_result('string(<a z="{(1,2)}{(3,4)}"/>/@z)', '1 23 4')
+   check_result('string(<a z="p{(1,2)}q"/>/@z)', 'p1 2q')
+
+   -- An empty sequence contributes nothing
+
+   check_result('concat("[", <a z="{()}"/>/@z, "]")', '[]')
+   check_result('concat("[", <a z="x{()}y"/>/@z, "]")', '[xy]')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Paths over constructed nodes must return their results in document order
+
+@Test function ConstructedDocumentOrder()
+   local xq = obj.new('xquery')
+
+   function check_result(Statement, Expected)
+      xq.statement = Statement
+      assert(xq.acActivate() is ERR_Okay, f'Failed to evaluate {Statement}')
+      assert(xq.resultString is Expected, f"{Statement} should return '{Expected}', got '{xq.resultString}'")
+   end
+
+   check_result('string-join(<b><c>1</c><c>2</c></b>/c, " ")', '1 2')
+   check_result('string-join(<b><c i="1"/><c i="2"/></b>/c/@i, " ")', '1 2')
+   check_result('let $b := <b><c i="1"/><c i="2"/></b> return string-join($b/c/@i, " ")', '1 2')
+   check_result('let $b := <b><c>1</c><c>2</c></b> return string(($b/c)[1])', '1')
+
+   -- Ancestors precede their descendants, and each subtree precedes the next sibling
+
+   check_result('string-join(<b><c n="1"><d n="2"/></c><c n="3"><d n="4"/></c></b>//*/@n, " ")', '1 2 3 4')
+   check_result('string-join(<b><c>1<d>2</d></c><c>3<d>4</d></c></b>//text(), " ")', '1 2 3 4')
+
+   -- Nodes copied from enclosed expressions are ordered with their literal siblings
+
+   check_result('string-join(<b>{<c>1</c>}{<c>2</c>}<c>3</c>{<c>4</c>}</b>/c, " ")', '1 2 3 4')
+   check_result('string-join(<b>{for $i in 1 to 4 return <c><d>{$i}</d></c>}</b>/c/d, " ")', '1 2 3 4')
+   check_result('string-join(element b { <c>1</c>, element c { 2 }, <c>3</c> }/c, " ")', '1 2 3')
+   check_result('string-join(document { (<c>1</c>, <c>2</c>) }/c, " ")', '1 2')
+   check_result('let $x := <c>1</c>, $y := <b>{$x}<c>2</c></b> return string-join($y/c | $x, " ")', '1 1 2')
+
+   -- Set operators
+
+   check_result('let $b := <b><c>1</c><c>2</c></b> return string-join($b/c[2] | $b/c[1], " ")', '1 2')
+   check_result('let $b := <b><c>1</c><c>2</c></b> return string-join($b/c intersect $b/c, " ")', '1 2')
+   check_result('let $b := <b><c>1</c><c>2</c></b> return string-join($b/c except $b/d, " ")', '1 2')
+
+   -- Trees that are built and discarded in a loop must not influence the order of later trees
+
+   check_result([[string-join(for $i in 1 to 20 return
+      string(<x>{string-join(<b>{for $j in 1 to 4 return <c>{$j}</c>}</b>/c, "")}</x>), " ")]],
+      string.rep('1234 ', 19) .. '1234')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Map, array, and lookup constructors should evaluate and chain correctly
 
 @Test function MapArrayLookup()

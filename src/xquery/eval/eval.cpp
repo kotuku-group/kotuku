@@ -26,7 +26,7 @@
 
 XPathEvaluator::XPathEvaluator(extXQuery *Query, extXML *XML, const XPathNode *QueryRoot, CompiledXQuery *ParseContext)
    : xml(XML), query_root(QueryRoot), parse_context(ParseContext),
-     axis_evaluator(ParseContext, XML, arena, &external_documents)
+     axis_evaluator(ParseContext, XML, arena, &external_documents, &constructed_nodes)
 {
    trace_xpath_enabled = GetResource(RES::LOG_DEPTH) >= 8;
    query = Query;
@@ -114,6 +114,7 @@ void XPathEvaluator::initialise_query_context(const XPathNode *Root)
    context.prolog = nullptr;
    context.module_cache = nullptr;
    prolog_variable_cache.clear();
+   retained_constructed_nodes = 0;
    resolved_callback_variables.clear();
    missing_callback_variables.clear();
    variables_in_evaluation.clear();

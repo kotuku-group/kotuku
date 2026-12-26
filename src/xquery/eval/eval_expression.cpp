@@ -1422,6 +1422,9 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
       return ERR::InvalidType;
    }
 
+   // The first use can be inside a constructor that discards its temporary nodes, so keep those in the cached value.
+   retained_constructed_nodes = constructed_nodes.size();
+
    auto inserted = prolog_variable_cache.insert_or_assign(normalised_name, computed_value);
    OutValue = inserted.first->second;
 

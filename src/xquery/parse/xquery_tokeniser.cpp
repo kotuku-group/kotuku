@@ -172,8 +172,7 @@ bool XPathTokeniser::has_more() const
 //********************************************************************************************************************
 // Main tokenization function that converts an XPath query string into a vector of tokens. Handles operators,
 // literals, identifiers, keywords, and special XPath syntax. Resolves ambiguities such as differentiating
-// between the multiply operator and wildcard based on context. Tracks bracket and parenthesis depth to
-// inform operator disambiguation logic.
+// between the multiply operator and wildcard based on the neighbouring tokens.
 
 TokenBlock XPathTokeniser::tokenize(std::string_view XPath)
 {
@@ -191,8 +190,6 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
    auto &tokens = block.tokens;
    tokens.clear();
    tokens.reserve(XPath.size() / 6);  // Empirical analysis shows typical 1:6 char-to-token ratio
-   int bracket_depth = 0;
-   int paren_depth = 0;
    int direct_constructor_depth = 0;
    bool inside_direct_tag = false;
    bool pending_close_tag = false;
@@ -443,88 +440,12 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
          };
 
          size_t operand_index = next_operand_index();
-         bool inside_structural_context = (bracket_depth > 0) or (paren_depth > 0);
 
-         // Detect if we're in an expression context where numeric/string literals should enable
-         // multiplication. This is necessary because expressions like "return 2 * 3" are valid
-         // arithmetic but occur outside parentheses/brackets. Expression contexts include positions
-         // after keywords like RETURN, ASSIGN (:=), comparison operators, and arithmetic operators.
-         // This heuristic complements the structural context check and resolves the ambiguity
-         // between wildcard (*) and multiply (*) for top-level arithmetic expressions.
-         //
-         // When the previous token is a NUMBER or STRING, we look at the token before that to
-         // determine if we entered an expression context. For other operand types, we check the
-         // immediate previous token. If we're at the start of input (tokens is empty), we also
-         // treat it as an expression context to handle top-level arithmetic.
+         // A wildcard name test can never follow an operand directly, so the previous token is sufficient to identify a
+         // multiply operator, irrespective of the enclosing expression.  The right-hand side is also checked because an
+         // identifier can precede '*' in an occurrence indicator, e.g. xs:string*, or in a predicate's content pattern.
 
-         // TODO: Could be optimised by building a boolean table.
-
-         auto is_expr_context_introducer = [](XPathTokenType Type) -> bool {
-            return (Type IS XPathTokenType::RETURN) or
-                   (Type IS XPathTokenType::ASSIGN) or
-                   (Type IS XPathTokenType::COMMA) or
-                   (Type IS XPathTokenType::THEN) or
-                   (Type IS XPathTokenType::ELSE) or
-                   (Type IS XPathTokenType::EQUALS) or
-                   (Type IS XPathTokenType::NOT_EQUALS) or
-                   (Type IS XPathTokenType::LESS_THAN) or
-                   (Type IS XPathTokenType::LESS_EQUAL) or
-                   (Type IS XPathTokenType::GREATER_THAN) or
-                   (Type IS XPathTokenType::GREATER_EQUAL) or
-                   (Type IS XPathTokenType::EQ) or
-                   (Type IS XPathTokenType::NE) or
-                   (Type IS XPathTokenType::LT) or
-                   (Type IS XPathTokenType::LE) or
-                   (Type IS XPathTokenType::GT) or
-                   (Type IS XPathTokenType::GE) or
-                   (Type IS XPathTokenType::PLUS) or
-                   (Type IS XPathTokenType::MINUS) or
-                   (Type IS XPathTokenType::MULTIPLY) or
-                   (Type IS XPathTokenType::DIVIDE) or (Type IS XPathTokenType::INTEGER_DIVIDE) or
-                   (Type IS XPathTokenType::MODULO);
-         };
-
-         bool in_expression_context = tokens.empty();  // Start-of-input is expression context
-         if (not tokens.empty()) {
-            auto prev_type = tokens.back().type;
-
-            if ((prev_type IS XPathTokenType::NUMBER) or (prev_type IS XPathTokenType::STRING)) {
-               if (tokens.size() >= 2) {
-                  auto before_operand_type = tokens[tokens.size() - 2].type;
-                  in_expression_context = is_expr_context_introducer(before_operand_type);
-               }
-               else {
-                  // If we have exactly one token (a NUMBER or STRING at start of input),
-                  // treat it as expression context to allow "2 * 3" at the top level
-                  in_expression_context = true;
-               }
-            }
-            else {
-               // For other operand types (identifiers, closing parens/brackets), check immediate prev
-               in_expression_context = is_expr_context_introducer(prev_type);
-            }
-         }
-
-         bool prev_allows_binary = false;
-         if (not tokens.empty()) {
-            auto prev_type = tokens.back().type;
-
-            if ((prev_type IS XPathTokenType::IDENTIFIER) or
-                (prev_type IS XPathTokenType::RPAREN) or
-                (prev_type IS XPathTokenType::RBRACKET) or
-                (prev_type IS XPathTokenType::WILDCARD)) {
-               prev_allows_binary = true;
-            }
-            else if ((prev_type IS XPathTokenType::NUMBER) or (prev_type IS XPathTokenType::STRING)) {
-               // Allow multiplication after numeric/string literals when either:
-               // 1. Inside structural delimiters (parentheses/brackets), or
-               // 2. In an expression context (after keywords/operators that introduce expressions)
-               // This enables "return 2 * 3" while still preserving wildcard semantics in "/root/*"
-               if (inside_structural_context or in_expression_context) prev_allows_binary = true;
-            }
-         }
-
-         if (prev_is_operand and prev_allows_binary and !prev_forces_wild and operand_index != std::string_view::npos) {
+         if (prev_is_operand and !prev_forces_wild and operand_index != std::string_view::npos) {
             type = XPathTokenType::MULTIPLY;
          }
 
@@ -549,11 +470,6 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
                token = XPathToken(XPathTokenType::UNKNOWN, unknown_char, start, 1);
             }
          }
-
-         if (token.type IS XPathTokenType::LBRACKET) bracket_depth++;
-         else if (token.type IS XPathTokenType::RBRACKET and bracket_depth > 0) bracket_depth--;
-         else if (token.type IS XPathTokenType::LPAREN) paren_depth++;
-         else if (token.type IS XPathTokenType::RPAREN and paren_depth > 0) paren_depth--;
 
          tokens.push_back(std::move(token));
       }

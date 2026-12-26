@@ -1409,6 +1409,19 @@ std::optional<uint32_t> XPathEvaluator::resolve_constructor_prefix(const Constru
 }
 
 //********************************************************************************************************************
+// Discards the temporary nodes that were constructed since the list held Count entries.  Nodes that a cached prolog
+// variable may refer to are kept, because the variable can be read again at any point in the query.
+//
+// Returns true if every node was discarded.  Otherwise the caller must not rewind next_constructed_node_id, because the
+// IDs of the kept nodes would be issued again.
+
+bool XPathEvaluator::release_constructed_nodes(size_t Count)
+{
+   constructed_nodes.resize(std::max(Count, retained_constructed_nodes));
+   return constructed_nodes.size() IS Count;
+}
+
+//********************************************************************************************************************
 // Recursively clones an XML node subtree so constructor operations can duplicate existing content without mutating
 // the original document tree.
 
@@ -1432,80 +1445,142 @@ std::optional<XTag> XPathEvaluator::clone_node_subtree(const XTag &Source, int P
 }
 
 //********************************************************************************************************************
-// Appends a sequence value produced by constructor content into the target element, handling node cloning, attribute
-// creation, and text concatenation according to the XPath constructor rules.
+// A lazy prolog variable may have added a complete tree while this tree was under construction.  In that case give
+// the enclosing tree a fresh range of IDs before publishing it, so document order never interleaves the two trees.
 
-bool XPathEvaluator::append_constructor_sequence(XTag &Parent, const XPathVal &Value, uint32_t CurrentPrefix,
-   const ConstructorNamespaceScope &Scope, bool PreserveConstruction)
+XPathVal XPathEvaluator::store_constructed_tree(XTag &&Tree)
 {
-   if (Value.Type IS XPVT::NodeSet) {
-      Parent.Children.reserve(Parent.Children.size() + Value.node_set.size());
+   if ((not constructed_nodes.empty()) and (constructed_nodes.back()->ID < Tree.ID)) {
+      auto renumber = [this](auto &Self, XTag &Node, int ParentID) -> void {
+         Node.ID = next_constructed_node_id--;
+         Node.ParentID = ParentID;
+         for (auto &child : Node.Children) Self(Self, child, Node.ID);
+      };
+      renumber(renumber, Tree, 0);
+   }
 
-      for (size_t index = 0; index < Value.node_set.size(); ++index) {
-         XTag *node = Value.node_set[index];
-         if (not node) {
-            if ((index < Value.node_set_composite_values.size()) and Value.node_set_composite_values[index]) {
-               auto item = atomise_sequence_item(Value, index);
-               if (not append_constructor_sequence(Parent, item, CurrentPrefix, Scope, PreserveConstruction)) {
-                  return false;
-               }
-            }
-            continue;
+   auto *root = constructed_nodes.emplace_back(std::make_unique<XTag>(std::move(Tree))).get();
+   auto text = XPathVal::node_string_value(root);
+   return XPathVal(NODES{root}, text, {text});
+}
+
+//********************************************************************************************************************
+// Visit array members in order so adjacent atomic items can span array boundaries.  The visitor receives the source
+// sequence and index to preserve node identity, attributes and type annotations until the constructor processes them.
+
+template<typename Visitor>
+static bool visit_constructor_items(XPathEvaluator &Evaluator, const XPathVal &Value, std::string_view MapError,
+   const Visitor &Visit)
+{
+   for (size_t index = 0, length = for_sequence_length(Value); index < length; ++index) {
+      const XPathValue *item = &Value;
+      if ((index < Value.node_set_composite_values.size()) and Value.node_set_composite_values[index]) {
+         item = Value.node_set_composite_values[index].get();
+      }
+
+      if (item->Type IS XPVT::Map) {
+         Evaluator.record_error(MapError, true);
+         return false;
+      }
+      if (item->Type IS XPVT::Array) {
+         if (not item->array_storage) continue;
+         const auto &members = item->array_storage->members;
+         if (not Evaluator.charge_sandbox_steps(members.size())) return false;
+         for (const auto &member : members) {
+            auto sequence = Evaluator.materialise_sequence_value(member);
+            if (not visit_constructor_items(Evaluator, sequence, MapError, Visit)) return false;
          }
+      }
+      else if (not Visit(Value, index)) return false;
+   }
+   return true;
+}
 
-         const XMLAttrib *attribute = nullptr;
-         if (index < Value.node_set_attributes.size()) attribute = Value.node_set_attributes[index];
-         if (attribute) {
-            std::string_view attribute_name = attribute->Name;
-            if (attribute_name.empty()) continue;
+//********************************************************************************************************************
+// Append one enclosed expression at a time.  Separate adjacent atomic values within the expression with spaces, but
+// never insert a separator across a node or expression boundary.  Cloned nodes keep their newly allocated IDs.
 
-            bool duplicate = false;
-            for (size_t attrib_index = 1; attrib_index < Parent.Attribs.size(); ++attrib_index) {
-               if (Parent.Attribs[attrib_index].Name IS attribute_name) {
-                  duplicate = true;
-                  break;
-               }
-            }
+bool XPathEvaluator::append_constructor_sequence(XTag &Parent, const XPathVal &Value)
+{
+   // Apply whitespace rules to the complete run.  Only the outer edges are boundaries and a run consisting entirely
+   // of whitespace includes the separators between its items.
 
-            if (duplicate) {
+   std::optional<std::string> atomic_text;
+   auto flush_text = [&]() {
+      if (not atomic_text) return true;
+      auto text = prepare_constructor_text(*atomic_text, false);
+      atomic_text.reset();
+      if ((not text) or text->empty()) return true;
+
+      if (not charge_sandbox_constructed_node()) return false;
+      kt::vector<XMLAttrib> text_attribs;
+      text_attribs.emplace_back("", *text);
+      XTag text_node(next_constructed_node_id--, 0, text_attribs);
+      text_node.ParentID = Parent.ID;
+      Parent.Children.push_back(std::move(text_node));
+      return true;
+   };
+
+   auto append_item = [&](const XPathVal &Sequence, size_t Index) {
+      // Typed atomic items can carry placeholder text nodes.  Empty strings still count towards separator placement.
+
+      auto *node = Index < Sequence.node_set.size() ? Sequence.node_set[Index] : nullptr;
+      const auto &items = Sequence.node_set_composite_values;
+      if ((not node) or ((Index < items.size()) and items[Index])) {
+         if (atomic_text) atomic_text->push_back(' ');
+         else atomic_text.emplace();
+         *atomic_text += xpath_lexical_string(atomise_sequence_item(Sequence, Index));
+         return true;
+      }
+
+      if (not flush_text()) return false;
+      auto *attribute = Index < Sequence.node_set_attributes.size() ? Sequence.node_set_attributes[Index] : nullptr;
+      if (attribute) {
+         if (attribute->Name.empty()) return true;
+         for (size_t i = 1; i < Parent.Attribs.size(); ++i) {
+            if (Parent.Attribs[i].Name IS attribute->Name) {
                record_error("XQDY0025: Duplicate attribute name in constructor content.", nullptr, true);
                return false;
             }
-
-            Parent.Attribs.emplace_back(std::string(attribute_name), attribute->Value);
-            continue;
          }
-
-         auto clone = clone_node_subtree(*node, Parent.ID);
-         if (not clone) return false;
-         Parent.Children.push_back(std::move(*clone));
+         Parent.Attribs.emplace_back(attribute->Name, attribute->Value);
+         return true;
       }
 
+      auto clone = clone_node_subtree(*node, Parent.ID);
+      if (not clone) return false;
+      Parent.Children.push_back(std::move(*clone));
       return true;
+   };
+
+   return visit_constructor_items(*this, Value, "XQTY0105: Constructor content contains a map.", append_item)
+      and flush_text();
+}
+
+//********************************************************************************************************************
+// Atomise one enclosed expression, separating its items with spaces even when an item has an empty string value.
+
+static std::optional<std::string> join_atomised_sequence(XPathEvaluator &Evaluator, const XPathVal &Value)
+{
+   std::string result;
+   bool first = true;
+   auto append_item = [&](const XPathVal &Sequence, size_t Index) {
+      if (not first) result.push_back(' ');
+      first = false;
+      result += xpath_lexical_string(atomise_sequence_item(Sequence, Index));
+      return true;
+   };
+
+   if (not visit_constructor_items(Evaluator, Value, "FOTY0013: Cannot atomise a map.", append_item)) {
+      return std::nullopt;
    }
-
-   std::string text = Value.to_string();
-
-   std::optional<std::string> prepared;
-   if (PreserveConstruction) prepared = std::string(text);
-   else prepared = prepare_constructor_text(text, false);
-   if (not prepared.has_value()) return true;
-   text = std::move(*prepared);
-   if (text.empty()) return true;
-
-   kt::vector<XMLAttrib> text_attribs;
-   text_attribs.emplace_back("", text);
-
-   if (not charge_sandbox_constructed_node()) return false;
-   XTag text_node(next_constructed_node_id--, 0, text_attribs);
-   text_node.ParentID = Parent.ID;
-   Parent.Children.push_back(std::move(text_node));
-   return true;
+   return result;
 }
 
 //********************************************************************************************************************
 // Evaluates an attribute value template (AVT) collected during parsing.  The template parts alternate between literal
 // text and embedded expressions, and the resolved string is returned for assignment to the constructed attribute.
+// Items within one expression are separated by spaces; neighbouring expressions are not.
 
 std::optional<std::string> XPathEvaluator::evaluate_attribute_value_template(const XPathConstructorAttribute &Attribute,
    uint32_t CurrentPrefix)
@@ -1570,16 +1645,16 @@ std::optional<std::string> XPathEvaluator::evaluate_attribute_value_template(con
          record_error("Attribute value template expression could not be evaluated.", expr);
          if (xml and xml->ErrorMsg.empty()) xml->ErrorMsg.assign("Attribute value template expression could not be evaluated.");
 
-         constructed_nodes.resize(previous_constructed);
-         next_constructed_node_id = saved_id;
+         if (release_constructed_nodes(previous_constructed)) next_constructed_node_id = saved_id;
          return std::nullopt;
       }
 
       if ((xml) and (xml->ErrorMsg != previous_xml_error)) xml->ErrorMsg = previous_xml_error;
-      result += value.to_string();
+      auto text = join_atomised_sequence(*this, value);
+      if (release_constructed_nodes(previous_constructed)) next_constructed_node_id = saved_id;
+      if (not text) return std::nullopt;
+      result += *text;
       expression_unsupported = previous_flag;
-      constructed_nodes.resize(previous_constructed);
-      next_constructed_node_id = saved_id;
    }
 
    return result;
@@ -1618,28 +1693,18 @@ std::optional<std::string> XPathEvaluator::evaluate_constructor_content_string(c
       }
       record_error("Constructor content expression could not be evaluated.", expr);
       if (xml and xml->ErrorMsg.empty()) xml->ErrorMsg.assign("Constructor content expression could not be evaluated.");
-      constructed_nodes.resize(previous_constructed);
-      next_constructed_node_id = saved_id;
+      if (release_constructed_nodes(previous_constructed)) next_constructed_node_id = saved_id;
       return std::nullopt;
    }
 
-   std::string result;
-
-   if (value.Type IS XPVT::NodeSet) {
-      for (size_t index = 0; index < for_sequence_length(value); ++index) {
-         if (index) result.push_back(' ');
-         result += xpath_lexical_string(atomise_sequence_item(value, index));
-      }
-   }
-   else result = value.to_string();
-
-   constructed_nodes.resize(previous_constructed);
-   next_constructed_node_id = saved_id;
+   auto result = join_atomised_sequence(*this, value);
+   if (release_constructed_nodes(previous_constructed)) next_constructed_node_id = saved_id;
+   if (not result) return std::nullopt;
 
    if (not ApplyWhitespaceRules) return result;
    if (PreserveConstruction) return result;
 
-   auto prepared = prepare_constructor_text(result, false);
+   auto prepared = prepare_constructor_text(*result, false);
    if (prepared.has_value()) return *prepared;
    return std::string();
 }
@@ -1665,14 +1730,12 @@ std::optional<std::string> XPathEvaluator::evaluate_constructor_name_string(cons
       }
       record_error("Constructor name expression could not be evaluated.", Node);
       if (xml and xml->ErrorMsg.empty()) xml->ErrorMsg.assign("Constructor name expression could not be evaluated.");
-      constructed_nodes.resize(previous_constructed);
-      next_constructed_node_id = saved_id;
+      if (release_constructed_nodes(previous_constructed)) next_constructed_node_id = saved_id;
       return std::nullopt;
    }
 
    std::string raw = value.to_string();
-   constructed_nodes.resize(previous_constructed);
-   next_constructed_node_id = saved_id;
+   if (release_constructed_nodes(previous_constructed)) next_constructed_node_id = saved_id;
    return trim_constructor_whitespace(raw);
 }
 
@@ -1835,7 +1898,6 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
    element.Attribs = element_attributes;
 
    element.Children.reserve(Node->child_count());
-   bool preserve_construction = prolog_construction_preserve();
 
    for (const auto &child_ptr : Node->children)
    {
@@ -1871,13 +1933,10 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
          if (not expr) continue;
 
          size_t previous_constructed = constructed_nodes.size();
-         auto saved_id = next_constructed_node_id;
          XPathVal value = evaluate_expression(expr, CurrentPrefix);
          if (expression_unsupported) return std::nullopt;
-         if (not append_constructor_sequence(element, value, CurrentPrefix, element_scope, preserve_construction))
-            return std::nullopt;
-         constructed_nodes.resize(previous_constructed);
-         next_constructed_node_id = saved_id;
+         if (not append_constructor_sequence(element, value)) return std::nullopt;
+         release_constructed_nodes(previous_constructed);
          continue;
       }
 
@@ -1900,18 +1959,7 @@ XPathVal XPathEvaluator::evaluate_direct_element_constructor(const XPathNode *No
       return XPathVal();
    }
 
-   auto stored = std::make_unique<XTag>(*element);
-   XTag *root = stored.get();
-   constructed_nodes.push_back(std::move(stored));
-
-   NODES nodes;
-   nodes.push_back(root);
-
-   std::vector<std::string> string_values;
-   std::string node_string = XPathVal::node_string_value(root);
-   string_values.push_back(node_string);
-
-   return XPathVal(nodes, node_string, std::move(string_values));
+   return store_constructed_tree(std::move(*element));
 }
 
 //********************************************************************************************************************
@@ -1996,10 +2044,6 @@ XPathVal XPathEvaluator::evaluate_computed_element_constructor(const XPathNode *
    element.Flags = XTF::NIL;
    element.NamespaceID = namespace_id;
 
-   ConstructorNamespaceScope scope;
-   scope.parent = nullptr;
-   bool preserve_construction = prolog_construction_preserve();
-
    if (const auto *content_node = Node->get_child_safe(0)) {
       if (not content_node->value.empty()) {
          auto text_value = prepare_constructor_text(content_node->value, true);
@@ -2014,28 +2058,14 @@ XPathVal XPathEvaluator::evaluate_computed_element_constructor(const XPathNode *
       }
       else if (const auto *expr = content_node->get_child_safe(0)) {
          size_t previous_constructed = constructed_nodes.size();
-         auto saved_id = next_constructed_node_id;
          XPathVal value = evaluate_expression(expr, CurrentPrefix);
          if (expression_unsupported) return XPathVal();
-         if (not append_constructor_sequence(element, value, CurrentPrefix, scope, preserve_construction))
-            return XPathVal();
-         constructed_nodes.resize(previous_constructed);
-         next_constructed_node_id = saved_id;
+         if (not append_constructor_sequence(element, value)) return XPathVal();
+         release_constructed_nodes(previous_constructed);
       }
    }
 
-   auto stored = std::make_unique<XTag>(std::move(element));
-   XTag *root = stored.get();
-   constructed_nodes.push_back(std::move(stored));
-
-   NODES nodes;
-   nodes.push_back(root);
-
-   std::vector<std::string> string_values;
-   std::string node_string = XPathVal::node_string_value(root);
-   string_values.push_back(node_string);
-
-   return XPathVal(nodes, node_string, std::move(string_values));
+   return store_constructed_tree(std::move(element));
 }
 
 //********************************************************************************************************************
@@ -2314,10 +2344,6 @@ XPathVal XPathEvaluator::evaluate_document_constructor(const XPathNode *Node, ui
    document_node.Flags = XTF::NIL;
    document_node.NamespaceID = 0;
 
-   ConstructorNamespaceScope scope;
-   scope.parent = nullptr;
-   bool preserve_construction = prolog_construction_preserve();
-
    if (const auto *content_node = Node->get_child_safe(0)) {
       if (not content_node->value.empty()) {
          auto text_value = prepare_constructor_text(content_node->value, true);
@@ -2332,28 +2358,14 @@ XPathVal XPathEvaluator::evaluate_document_constructor(const XPathNode *Node, ui
       }
       else if (const auto *expr = content_node->get_child_safe(0)) {
          size_t previous_constructed = constructed_nodes.size();
-         auto saved_id = next_constructed_node_id;
          XPathVal value = evaluate_expression(expr, CurrentPrefix);
          if (expression_unsupported) return XPathVal();
-         if (not append_constructor_sequence(document_node, value, CurrentPrefix, scope, preserve_construction))
-            return XPathVal();
-         constructed_nodes.resize(previous_constructed);
-         next_constructed_node_id = saved_id;
+         if (not append_constructor_sequence(document_node, value)) return XPathVal();
+         release_constructed_nodes(previous_constructed);
       }
    }
 
-   auto stored = std::make_unique<XTag>(std::move(document_node));
-   XTag *root = stored.get();
-   constructed_nodes.push_back(std::move(stored));
-
-   NODES nodes;
-   nodes.push_back(root);
-
-   std::vector<std::string> string_values;
-   std::string node_string = XPathVal::node_string_value(root);
-   string_values.push_back(node_string);
-
-   return XPathVal(nodes, node_string, std::move(string_values));
+   return store_constructed_tree(std::move(document_node));
 }
 
 //********************************************************************************************************************

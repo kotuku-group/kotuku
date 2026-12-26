@@ -134,6 +134,43 @@ bool AxisEvaluator::is_reverse_axis(AxisType Axis) {
 }
 
 //********************************************************************************************************************
+// Find the parent of a node in a constructed tree.  These trees are not in any document's tag map, but their negative
+// IDs descend in document order, so a node can be reached from its root with a binary search at each level.
+//
+// IDs only guide the search; a match requires the address of the reference node.  An ID can be issued again after
+// temporary trees are discarded, and a node from another query can have the same ID.  Nothing is cached, because trees
+// can be freed and their addresses reused during a query.
+
+XTag * AxisEvaluator::find_constructed_parent(XTag *ReferenceNode)
+{
+   if ((not constructed_nodes) or (constructed_nodes->empty())) return nullptr;
+
+   const auto id = ReferenceNode->ID;
+
+   // Each completed tree occupies a separate range of IDs, including trees kept for prolog variables.
+
+   auto next_tree = std::partition_point(constructed_nodes->begin(), constructed_nodes->end(), [id](const auto &Root) {
+      return Root->ID > id;
+   });
+   if (next_tree IS constructed_nodes->begin()) return nullptr;
+
+   XTag *parent = std::prev(next_tree)->get();
+   while (parent->ID > id) {
+      // The branch to follow is the last child that does not come after the reference node.
+      auto next = std::partition_point(parent->Children.begin(), parent->Children.end(), [id](const XTag &Child) {
+         return Child.ID >= id;
+      });
+      if (next IS parent->Children.begin()) return nullptr;
+
+      XTag *child = &(*std::prev(next));
+      if (child IS ReferenceNode) return parent;
+      parent = child;
+   }
+
+   return nullptr;
+}
+
+//********************************************************************************************************************
 // Perform an ID-based lookup with caching to avoid repeated depth-first scans.
 //
 XTag * AxisEvaluator::find_parent(XTag *ReferenceNode)
@@ -142,6 +179,7 @@ XTag * AxisEvaluator::find_parent(XTag *ReferenceNode)
 
    auto parent_id = ReferenceNode->ParentID;
    if (parent_id IS 0) return nullptr;
+   if (parent_id < 0) return find_constructed_parent(ReferenceNode);
 
    auto resolve_in_document = [ReferenceNode, parent_id](extXML *Document) -> XTag * {
       if (!Document) return nullptr;
@@ -237,32 +275,44 @@ void AxisEvaluator::evaluate_child_axis(XTag *Node, NODES &Output)
 
 //********************************************************************************************************************
 // Depth-first walk that flattens all descendant tags beneath the context node.
+//
+// Nodes must be output in document order because positional predicates are applied to the results before they are
+// sorted.  The stack holds the unvisited siblings of each open branch as a pair of pointers, so its size is limited by
+// the depth of the tree.
 
 void AxisEvaluator::evaluate_descendant_axis(XTag *Node, NODES &Output)
 {
    Output.clear();
-   if (!Node) return;
+   if ((!Node) or (Node->Children.empty())) return;
 
-   size_t estimated_size = Node->Children.size() * 4;
-   Output.reserve(estimated_size);
+   Output.reserve(Node->Children.size() * 4);
 
-   auto &stack = arena.acquire_node_vector(Node->Children.size());
+   auto &stack = arena.acquire_node_vector();
 
-   for (auto &child : Node->Children) {
-      auto *child_ptr = &child;
-      Output.push_back(child_ptr);
-      if (child.isTag()) stack.push_back(child_ptr);
-   }
+   XTag *current = Node->Children.data();
+   XTag *end = current + Node->Children.size();
 
-   while (!stack.empty()) {
-      XTag *current = stack.back();
-      stack.pop_back();
+   while (true) {
+      Output.push_back(current);
 
-      for (auto &grandchild : current->Children) {
-         auto *grandchild_ptr = &grandchild;
-         Output.push_back(grandchild_ptr);
-         if (grandchild.isTag()) stack.push_back(grandchild_ptr);
+      XTag *next = current + 1;
+      if ((current->isTag()) and (!current->Children.empty())) {
+         if (next != end) {
+            stack.push_back(next);
+            stack.push_back(end);
+         }
+         next = current->Children.data();
+         end = next + current->Children.size();
       }
+      else if (next IS end) {
+         if (stack.empty()) break;
+         end = stack.back();
+         stack.pop_back();
+         next = stack.back();
+         stack.pop_back();
+      }
+
+      current = next;
    }
 
    arena.release_node_vector(stack);
@@ -618,13 +668,17 @@ void AxisEvaluator::sort_document_order(NODES &Nodes)
 {
    if (Nodes.size() < 2) return;
 
-   std::sort(Nodes.begin(), Nodes.end(), [this](XTag *Left, XTag *Right) {
+   auto before = [this](XTag *Left, XTag *Right) {
       // Ordering lambda delegates to the document order helper so XPath stability is preserved.
       if (Left IS Right) return false;
       if (!Left) return false;
       if (!Right) return true;
       return is_before_in_document_order(Left, Right);
-   });
+   };
+
+   // Forward axes output their nodes in document order, so many node sets are already sorted.
+
+   if (not std::is_sorted(Nodes.begin(), Nodes.end(), before)) std::sort(Nodes.begin(), Nodes.end(), before);
 }
 
 //********************************************************************************************************************
@@ -682,6 +736,11 @@ void AxisEvaluator::release_ancestor_path(AncestorPathView &View)
 
 //********************************************************************************************************************
 // Evaluate whether Node1 precedes Node2 in document order, handling synthetic nodes gracefully.
+//
+// Constructed nodes have negative IDs, allocated in descending order as each tree is built in document order.  They do
+// not appear in any document's tag map, so their ancestor paths cannot be resolved and the IDs are compared directly.
+// The caches are avoided because they are keyed by address, and temporary constructed nodes can be freed and their
+// addresses reused during a query.
 
 bool AxisEvaluator::is_before_in_document_order(XTag *Node1, XTag *Node2) {
    if ((!Node1) or (!Node2) or (Node1 IS Node2)) return false;
@@ -689,6 +748,12 @@ bool AxisEvaluator::is_before_in_document_order(XTag *Node1, XTag *Node2) {
    if ((Node1->ID IS 0) or (Node2->ID IS 0)) {
       if (Node1->ID IS Node2->ID) return Node1 < Node2;
       return Node1->ID < Node2->ID;
+   }
+
+   if ((Node1->ID < 0) or (Node2->ID < 0)) {
+      if (Node1->ID IS Node2->ID) return std::less<XTag *>{}(Node1, Node2); // Trees from separate queries
+      if ((Node1->ID < 0) and (Node2->ID < 0)) return Node1->ID > Node2->ID;
+      return Node1->ID < Node2->ID; // Constructed nodes precede document nodes
    }
 
    auto cache_key = std::pair(Node1, Node2);
@@ -724,21 +789,16 @@ bool AxisEvaluator::is_before_in_document_order(XTag *Node1, XTag *Node2) {
          XTag *branch1 = path1[index];
          XTag *branch2 = path2[index];
 
-         bool resolved = false;
-         for (auto &child : parent->Children) {
-            if (&child IS branch1) {
-               result = true;
-               resolved = true;
-               break;
-            }
-            else if (&child IS branch2) {
-               result = false;
-               resolved = true;
-               break;
-            }
-         }
+         // Siblings share a contiguous array, so their addresses give their order without a search.
 
-         if (!resolved) result = branch1->ID < branch2->ID;
+         auto is_child = [parent](XTag *Branch) {
+            auto first = parent->Children.data();
+            return (not std::less<XTag *>{}(Branch, first)) and
+               (std::less<XTag *>{}(Branch, first + parent->Children.size()));
+         };
+
+         if (is_child(branch1) and is_child(branch2)) result = std::less<XTag *>{}(branch1, branch2);
+         else result = branch1->ID < branch2->ID;
       }
    }
 
