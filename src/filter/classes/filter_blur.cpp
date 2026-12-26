@@ -34,7 +34,7 @@ conditions.
 
 *********************************************************************************************************************/
 
-#include "../../link/simd.h"
+#include "../../link/simd_avx2.h"
 
 static constexpr uint16_t glStackBlurMul[255] =
 {

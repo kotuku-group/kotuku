@@ -61,6 +61,12 @@ include (lexer_config.cmake)
 file (GLOB LEXILLA_SUPPORT CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/lexilla/lexlib/*.cxx")
 add_library (scintilla_v5_lexilla STATIC "${CMAKE_CURRENT_BINARY_DIR}/Lexilla.cxx" ${LEXILLA_SUPPORT} ${LEXILLA_LEXERS})
 set_target_properties (scintilla_v5_lexilla PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if (KOTUKU_UNITY_BUILD)
+   # Upstream lexers reuse file-local names such as lexicalClasses.  Batch only the Lexilla support code.
+   set_source_files_properties (${LEXILLA_LEXERS} lexilla/lexlib/DefaultLexer.cxx
+      PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+   set_target_properties (scintilla_v5_engine scintilla_v5_lexilla PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 8)
+endif ()
 target_compile_features (scintilla_v5_lexilla PRIVATE cxx_std_20)
 target_compile_definitions (scintilla_v5_lexilla PRIVATE LEXILLA_NO_EXPORT)
 scintilla_disable_exceptions (scintilla_v5_lexilla)

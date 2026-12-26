@@ -52,10 +52,12 @@
     {
       "name": "ci",
       "displayName": "CI modular FastBuild",
-      "generator": "Unix Makefiles",
+      "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/ci",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "FastBuild",
+        "CMAKE_CXX_SCAN_FOR_MODULES": false,
+        "KOTUKU_PCH": false,
         "CMAKE_INSTALL_PREFIX": "${sourceDir}/install/ci",
         "RUN_ANYWHERE": true,
         "KOTUKU_STATIC": false,
@@ -122,18 +124,21 @@
     },
     {
       "name": "debug-install",
+      "jobs": 0,
       "configurePreset": "debug",
       "configuration": "Debug",
       "targets": ["install"]
     },
     {
       "name": "debug-static-install",
+      "jobs": 0,
       "configurePreset": "debug-static",
       "configuration": "Debug",
       "targets": ["install"]
     },
     {
       "name": "release-build",
+      "jobs": 0,
       "configurePreset": "release-package",
       "condition": {
         "type": "equals",

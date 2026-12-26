@@ -60,6 +60,7 @@ In SVG, the effect is declared with the `xvg:feFlow` element and its parameter m
 
 *********************************************************************************************************************/
 
+#include "../../link/simd_avx2.h"
 #include "flow_lic_simd.h"
 #include "filter_colour_ramp.h"
 #include <atomic>

@@ -49,8 +49,9 @@ if (KOTUKU_DEFS_AVAILABLE) # Customised idl_c() equivalent, this is for defining
    list (APPEND COMMAND_LIST COMMAND ${CMAKE_COMMAND} -E echo "[idl_c] ${ORIGO_CMD} ${IDL_C_SCRIPT} --log-warning src=${MOD}.tdl sdk=${PROJECT_SOURCE_DIR} output-proto=prototypes.h output-defs=module_def.c")
    list (APPEND COMMAND_LIST COMMAND ${CMAKE_COMMAND} -E echo "[idl_comp] ${ORIGO_CMD} ${IDL_COMPILE_SCRIPT} --log-warning src=${MOD}.tdl output=${CMAKE_CURRENT_SOURCE_DIR}/idl.h sdk=${PROJECT_SOURCE_DIR} format=c")
 
+   definition_byproducts (OUTPUTS ${DISPLAY_OUTPUTS})
    add_custom_command (OUTPUT "${DISPLAY_STAMP}"
-      BYPRODUCTS ${DISPLAY_OUTPUTS}
+      ${OUTPUTS}
       ${COMMAND_LIST}
       COMMAND ${ORIGO_CMD} ${IDL_C_SCRIPT} "--log-warning" "src=${MOD}.tdl" "sdk=${PROJECT_SOURCE_DIR}"
               "output-proto=prototypes.h" "output-defs=module_def.c"
@@ -121,7 +122,6 @@ if (WIN32)
    add_library (display-windows)
    target_include_directories (display-windows PRIVATE "${PROJECT_SOURCE_DIR}/include")
    set_target_properties (display-windows PROPERTIES CXX_STANDARD 20)
-   add_dependencies (display-windows ${REQUIRED_MODS})
    target_sources (display-windows PRIVATE
       "drivers/win32/module.cpp"
       "drivers/win32/win32_driver.cpp"
@@ -221,7 +221,6 @@ elseif (ANDROID)
    target_include_directories (display-android PRIVATE "${PROJECT_SOURCE_DIR}/include")
    set_target_properties (display-android PROPERTIES CXX_STANDARD 20)
    set_target_properties (display-android PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-   add_dependencies (display-android ${REQUIRED_MODS})
    target_sources (display-android PRIVATE
       "drivers/android/module.cpp"
       "drivers/android/android_driver.cpp"
@@ -376,8 +375,6 @@ else ()
          set_target_properties (display-wayland PROPERTIES CXX_STANDARD 20
             CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
-         add_dependencies (display-wayland ${REQUIRED_MODS})
-
          target_sources (display-wayland PRIVATE "drivers/wayland/module.cpp"
             "drivers/wayland/wayland_driver.cpp"
             "${XDG_SHELL_SOURCE}" "${XDG_SHELL_HEADER}"
@@ -452,7 +449,6 @@ else ()
          endif ()
       endif ()
 
-      add_dependencies (display-x11 ${REQUIRED_MODS})
       target_sources (display-x11 PRIVATE
          "drivers/x11/module.cpp"
          "drivers/x11/x11_driver.cpp"

@@ -1,29 +1,16 @@
-# Regenerates version.h with the current git commit/branch at BUILD time.
-#
-# This script is invoked by a custom build step (not at configure time) so that
-# `origo --version` always reports the git commit the binary was actually built
-# against, rather than whatever HEAD happened to be when CMake last configured.
-#
-# Required inputs (passed via -D):
-#   SRC_DIR            - project source directory (the git working tree root)
-#   VERSION_IN         - path to version.h.in template
-#   VERSION_OUT        - path to the generated version.h
-#   KOTUKU_VERSION_MAJOR / MINOR / PATCH - date-based version components
-#   KOTUKU_BUILD_TYPE  - CMake build type string
+# Called by git_version_refresh.  Both outputs must describe the same checkout.
 
-find_package(Git QUIET)
-
-if (GIT_FOUND AND EXISTS "${SRC_DIR}/.git")
+if (GIT_EXECUTABLE AND EXISTS "${SRC_DIR}/.git")
    execute_process(
-      COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD
-      WORKING_DIRECTORY ${SRC_DIR}
+      COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+      WORKING_DIRECTORY "${SRC_DIR}"
       OUTPUT_VARIABLE GIT_COMMIT_HASH
       OUTPUT_STRIP_TRAILING_WHITESPACE
       ERROR_QUIET
    )
    execute_process(
-      COMMAND ${GIT_EXECUTABLE} rev-parse --abbrev-ref HEAD
-      WORKING_DIRECTORY ${SRC_DIR}
+      COMMAND "${GIT_EXECUTABLE}" rev-parse --abbrev-ref HEAD
+      WORKING_DIRECTORY "${SRC_DIR}"
       OUTPUT_VARIABLE GIT_BRANCH
       OUTPUT_STRIP_TRAILING_WHITESPACE
       ERROR_QUIET
@@ -39,4 +26,5 @@ endif ()
 
 # configure_file() only rewrites the output when its content changes, so this is
 # a no-op (and triggers no recompilation) when the git state is unchanged.
-configure_file("${VERSION_IN}" "${VERSION_OUT}" @ONLY)
+configure_file("${SRC_DIR}/src/origo/version.h.in" "${VERSION_OUT}" @ONLY)
+configure_file("${SRC_DIR}/src/tiri/tiri_build_identity.cpp.in" "${IDENTITY_OUT}" @ONLY)

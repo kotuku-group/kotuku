@@ -14,7 +14,7 @@ set_module_defaults (${MOD} "Doc")
 target_sources (${MOD} PRIVATE "${MOD}.cpp")
 
 # Enable precompiled headers for the document module to speed up compilation
-target_precompile_headers(${MOD} PRIVATE
+kotuku_module_headers (${MOD} KOTUKU_SMALL_TARGET_PCH
    <kotuku/main.h>
    <kotuku/modules/xml.h>
    <kotuku/modules/document.h>

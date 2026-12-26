@@ -8,7 +8,7 @@
 
 #if LJ_TARGET_X64
 
-#include <immintrin.h>
+#include "../../../../link/simd_avx2.h"
 
 extern "C" void lj_bulk_avx2_nil_tvalue(TValue *Dst, MSize Count)
 {

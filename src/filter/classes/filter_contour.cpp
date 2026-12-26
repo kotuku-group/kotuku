@@ -41,6 +41,7 @@ Future work:
 
 *********************************************************************************************************************/
 
+#include "../../link/simd_avx2.h"
 #include "signed_distance.h"
 #include "filter_derivatives.h"
 #include "filter_colour_ramp.h"

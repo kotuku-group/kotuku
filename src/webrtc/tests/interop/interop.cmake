@@ -35,16 +35,6 @@ endif ()
 # The package is located through `npm root -g` unless WEBRTC_INTEROP_NODE_PATH names another node_modules folder.
 # Run with: ctest -L webrtc_interop
 
-if (BUILD_TESTS AND TARGET network)
-   add_executable (webrtc_native_sctp_probe tests/native_sctp_probe.cpp ${WEBRTC_TRANSPORT_SOURCES} sdp/sdp.cpp
-      ${WEBRTC_SCTP_SOURCES})
-   set_target_properties (webrtc_native_sctp_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
-   target_link_libraries (webrtc_native_sctp_probe PRIVATE ${INIT_LINK} ${WEBRTC_PROTOCOL_LIBS} Threads::Threads
-      network_mdns)
-   add_dependencies (webrtc_native_sctp_probe network)
-   webrtc_native_program (webrtc_native_sctp_probe SCTP_PROBE_PROGRAM)
-endif ()
-
 set (WEBRTC_BROWSER_AVAILABLE FALSE)
 if (BUILD_TESTS)
    find_program (NODE_EXECUTABLE node)
@@ -60,15 +50,33 @@ if (BUILD_TESTS)
    endif ()
 
    if (NODE_EXECUTABLE AND WEBRTC_INTEROP_NODE_PATH)
-      execute_process (
-         COMMAND "${CMAKE_COMMAND}" -E env "NODE_PATH=${WEBRTC_INTEROP_NODE_PATH}"
-            "${NODE_EXECUTABLE}" -e "require.resolve('playwright')"
-         RESULT_VARIABLE PLAYWRIGHT_RESULT OUTPUT_QUIET ERROR_QUIET)
+      # Recheck after installing or removing Playwright, even when node_modules stays in the same place.
+      file (TIMESTAMP "${WEBRTC_INTEROP_NODE_PATH}/playwright/package.json" PLAYWRIGHT_TIMESTAMP "%s")
+      set (PROBE_KEY "${NODE_EXECUTABLE}|${WEBRTC_INTEROP_NODE_PATH}|${PLAYWRIGHT_TIMESTAMP}")
+      if (NOT WEBRTC_PLAYWRIGHT_KEY STREQUAL PROBE_KEY)
+         execute_process (
+            COMMAND "${CMAKE_COMMAND}" -E env "NODE_PATH=${WEBRTC_INTEROP_NODE_PATH}"
+               "${NODE_EXECUTABLE}" -e "require.resolve('playwright')"
+            RESULT_VARIABLE PROBE_RESULT OUTPUT_QUIET ERROR_QUIET)
+         set (WEBRTC_PLAYWRIGHT_KEY "${PROBE_KEY}" CACHE INTERNAL "Playwright probe inputs")
+         set (WEBRTC_PLAYWRIGHT_RESULT "${PROBE_RESULT}" CACHE INTERNAL "Playwright resolution status")
+      endif ()
+      if (WEBRTC_PLAYWRIGHT_RESULT EQUAL 0)
+         find_program (WEBRTC_CHROME_EXECUTABLE NAMES google-chrome chromium chromium-browser)
+         if (EXISTS "${WEBRTC_CHROME_EXECUTABLE}")
+            set (WEBRTC_BROWSER_AVAILABLE TRUE)
+         endif ()
+      endif ()
    endif ()
 
-   if (NODE_EXECUTABLE AND WEBRTC_INTEROP_NODE_PATH AND (PLAYWRIGHT_RESULT EQUAL 0))
-      find_program (WEBRTC_CHROME_EXECUTABLE NAMES google-chrome chromium chromium-browser)
-      if (WEBRTC_CHROME_EXECUTABLE AND TARGET webrtc_native_sctp_probe)
+   if (WEBRTC_BROWSER_AVAILABLE)
+      if (TARGET network)
+         add_executable (webrtc_native_sctp_probe tests/native_sctp_probe.cpp)
+         set_target_properties (webrtc_native_sctp_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+         target_link_libraries (webrtc_native_sctp_probe PRIVATE ${INIT_LINK} webrtc_peer)
+         add_generated_header_dependencies (webrtc_native_sctp_probe core_defs network_defs)
+         webrtc_native_program (webrtc_native_sctp_probe SCTP_PROBE_PROGRAM)
+
          foreach (DTLS_ROLE client server)
             add_test (NAME webrtc_native_sctp_${DTLS_ROLE}
                COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/native_sctp.cjs"
@@ -91,13 +99,9 @@ if (BUILD_TESTS)
          LABELS "webrtc_interop;suite_network" TIMEOUT 180 RUN_SERIAL TRUE
          ENVIRONMENT "NODE_PATH=${WEBRTC_INTEROP_NODE_PATH}")
 
-      if (WEBRTC_CHROME_EXECUTABLE)
-         set (WEBRTC_BROWSER_AVAILABLE TRUE)
-      endif ()
-
       message (STATUS "WebRTC browser interop test enabled (playwright found in ${WEBRTC_INTEROP_NODE_PATH}).")
    else ()
-      message (STATUS "WebRTC browser interop test disabled: Node.js with the playwright package was not found.")
+      message (STATUS "WebRTC browser interop test disabled: requires Node.js, Playwright and Chromium.")
    endif ()
 endif ()
 
@@ -139,7 +143,7 @@ if (BUILD_TESTS AND TARGET test_webrtc_public_turn AND WEBRTC_TURN_SERVER AND WE
    if (WIN32 AND WEBRTC_WINDOWS_TRUST_FIXTURE_CA)
       list (APPEND TURN_FIXTURE_ARGS --windows-trust-ca --windows-trust-scope "${WEBRTC_WINDOWS_TRUST_SCOPE}")
    endif ()
-   if (WEBRTC_CHROME_EXECUTABLE AND NODE_EXECUTABLE AND (PLAYWRIGHT_RESULT EQUAL 0))
+   if (WEBRTC_BROWSER_AVAILABLE)
       list (APPEND TURN_FIXTURE_ARGS --browser-turn "${WEBRTC_CHROME_EXECUTABLE}")
    endif ()
    add_test (NAME webrtc_turn_integration COMMAND "${Python3_EXECUTABLE}"
@@ -166,8 +170,7 @@ endif ()
 
 if (WEBRTC_TEST_RELAY_NAMESPACE)
    if (NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT TEST webrtc_turn_integration OR
-       NOT WEBRTC_CHROME_EXECUTABLE OR NOT NODE_EXECUTABLE OR
-       NOT (PLAYWRIGHT_RESULT EQUAL 0))
+       NOT WEBRTC_BROWSER_AVAILABLE)
       message (FATAL_ERROR "Relay namespace fixtures require Linux, coturn, Chromium, Node.js and Playwright.")
    endif ()
    find_program (WEBRTC_NFT_EXECUTABLE NAMES nft PATHS /usr/sbin /sbin REQUIRED)
@@ -271,7 +274,7 @@ if (WEBRTC_REQUIRE_TURN)
        NOT EXISTS "${WEBRTC_TURN_UCLIENT}")
       message (FATAL_ERROR "Required TURN fixture needs BUILD_TESTS, UNIT_TESTS and pinned coturn executables.")
    endif ()
-   if (NOT WEBRTC_CHROME_EXECUTABLE OR NOT NODE_EXECUTABLE OR NOT (PLAYWRIGHT_RESULT EQUAL 0))
+   if (NOT WEBRTC_BROWSER_AVAILABLE)
       message (FATAL_ERROR "Required TURN fixture needs Chromium, Node.js and Playwright.")
    endif ()
 endif ()

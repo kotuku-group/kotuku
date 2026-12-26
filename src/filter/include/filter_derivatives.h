@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "../../link/simd_avx2.h"
 #include "filter.h"
 
 #include <cstring>

@@ -7,7 +7,7 @@ Name: Bitmap
 *********************************************************************************************************************/
 
 #include "defs.h"
-#include "../link/simd.h"
+#include "../link/simd_avx2.h"
 #include "blit_stats.h"
 
 #include <algorithm>

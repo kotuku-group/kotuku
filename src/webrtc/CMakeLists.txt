@@ -147,19 +147,40 @@ if (WIN32)
 endif ()
 
 # --------------------------------------------------------------------------------------------------------------------
-# Protocol layers.  Each list includes the layers it depends on, so that unit tests can compile a single layer
-# without the framework.  Host candidate parsing and resolution also require the network_mdns library.
+# Share each protocol layer between the module and native tests.  Static archives allow e.g. the TURN
+# codec tests to use turn.cpp without pulling in the socket adapters.  Fuzz targets still instrument sources directly.
+
+function (webrtc_layer Name)
+   add_library (${Name} STATIC ${ARGN})
+   set_target_properties (${Name} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
+   add_generated_header_dependencies (${Name} core_defs network_defs)
+endfunction ()
 
 set (WEBRTC_STUN_SOURCES stun/stun.cpp)
-set (WEBRTC_ICE_SOURCES ice/ice.cpp ice/ice_agent.cpp ${WEBRTC_STUN_SOURCES})
-set (WEBRTC_DTLS_SOURCES dtls/dtls_transport.cpp ${WEBRTC_DTLS_SOURCE})
-set (WEBRTC_ICE_DTLS_SOURCES ice/ice_dtls.cpp ${WEBRTC_DTLS_SOURCES} ${WEBRTC_ICE_SOURCES})
-set (WEBRTC_TRANSPORT_SOURCES ice/ice_socket.cpp ice/ice_candidates.cpp ice/ice_servers.cpp turn/turn.cpp
-   turn/turn_socket.cpp ${WEBRTC_ICE_DTLS_SOURCES})
 set (WEBRTC_SCTP_SOURCES sctp/sctp_packet.cpp sctp/sctp_association.cpp sctp/sctp_transfer.cpp sctp/sctp_streams.cpp
    sctp/dcep.cpp)
-set (WEBRTC_PEER_SOURCES peerconnection/peer_engine.cpp sdp/sdp.cpp ${WEBRTC_TRANSPORT_SOURCES}
-   ${WEBRTC_SCTP_SOURCES})
+
+webrtc_layer (webrtc_stun ${WEBRTC_STUN_SOURCES})
+target_link_libraries (webrtc_stun PUBLIC ${WEBRTC_PROTOCOL_LIBS})
+
+webrtc_layer (webrtc_ice_core ice/ice.cpp ice/ice_agent.cpp)
+target_link_libraries (webrtc_ice_core PUBLIC webrtc_stun)
+
+webrtc_layer (webrtc_dtls dtls/dtls_transport.cpp ${WEBRTC_DTLS_SOURCE})
+target_link_libraries (webrtc_dtls PUBLIC ${WEBRTC_PROTOCOL_LIBS} ${CMAKE_DL_LIBS} Threads::Threads)
+
+webrtc_layer (webrtc_ice_dtls ice/ice_dtls.cpp)
+target_link_libraries (webrtc_ice_dtls PUBLIC webrtc_ice_core webrtc_dtls)
+
+webrtc_layer (webrtc_transport ice/ice_socket.cpp ice/ice_candidates.cpp ice/ice_servers.cpp
+   turn/turn.cpp turn/turn_socket.cpp)
+target_link_libraries (webrtc_transport PUBLIC webrtc_ice_dtls network_mdns)
+
+webrtc_layer (webrtc_sctp ${WEBRTC_SCTP_SOURCES})
+target_link_libraries (webrtc_sctp PUBLIC crypto_protocol unicode)
+
+webrtc_layer (webrtc_peer peerconnection/peer_engine.cpp sdp/sdp.cpp)
+target_link_libraries (webrtc_peer PUBLIC webrtc_transport webrtc_sctp webrtc_interfaces)
 
 # --------------------------------------------------------------------------------------------------------------------
 # Module
@@ -172,12 +193,12 @@ idl_gen ("${MOD}.tdl" NAME ${MOD}_defs OUTPUT "${INCLUDE_OUTPUT}/modules/${MOD}.
 
 add_library (${MOD})
 set_module_defaults (${MOD} "WebRTC")
-target_sources (${MOD} PRIVATE webrtc.cpp ${WEBRTC_PEER_SOURCES})
+target_sources (${MOD} PRIVATE webrtc.cpp)
 if (WIN32)
    target_sources (${MOD} PRIVATE windows_support.cpp)
 endif ()
-target_link_libraries (${MOD} PRIVATE ${WEBRTC_PROTOCOL_LIBS} network_mdns webrtc_interfaces Threads::Threads)
-add_dependencies (${MOD} network)
+target_link_libraries (${MOD} PRIVATE webrtc_peer)
+add_generated_header_dependencies (${MOD} core_defs network_defs)
 
 # --------------------------------------------------------------------------------------------------------------------
 # Flute tests
@@ -214,15 +235,16 @@ function (webrtc_native_program Target Output)
    endif ()
 endfunction ()
 
-# webrtc_unit_test (Name [FIXTURES] [NATIVE] [PROGRAM Variable] [SOURCES ...] [LIBS ...])
+# webrtc_unit_test (Name [FIXTURES] [NATIVE] [PROGRAM Variable] [LIBS ...])
 #
-# Builds tests/test_<Name>.cpp with the listed protocol sources and registers it as webrtc_<Name>.  FIXTURES defines
+# Builds tests/test_<Name>.cpp with the listed protocol libraries and registers it as webrtc_<Name>.  FIXTURES defines
 # WEBRTC_FIXTURE_DIR.  NATIVE links Core and runs the test from the install folder; PROGRAM receives its path.
 
 function (webrtc_unit_test Name)
-   cmake_parse_arguments (PARSE_ARGV 1 ARG "FIXTURES;NATIVE" "PROGRAM" "SOURCES;LIBS")
+   cmake_parse_arguments (PARSE_ARGV 1 ARG "FIXTURES;NATIVE" "PROGRAM" "LIBS")
    set (TARGET_NAME test_webrtc_${Name})
-   add_executable (${TARGET_NAME} tests/test_${Name}.cpp ${ARG_SOURCES})
+   add_executable (${TARGET_NAME} tests/test_${Name}.cpp)
+   add_generated_header_dependencies (${TARGET_NAME} core_defs network_defs)
    set_target_properties (${TARGET_NAME} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
    if (ARG_NATIVE)
       target_link_libraries (${TARGET_NAME} PRIVATE ${INIT_LINK} ${ARG_LIBS})
@@ -234,7 +256,6 @@ function (webrtc_unit_test Name)
          WEBRTC_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
    endif ()
    if (ARG_NATIVE)
-      add_dependencies (${TARGET_NAME} network)
       webrtc_native_program (${TARGET_NAME} PROGRAM_PATH)
       add_test (NAME webrtc_${Name} COMMAND "${PROGRAM_PATH}" WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
       if (ARG_PROGRAM)
@@ -247,47 +268,40 @@ function (webrtc_unit_test Name)
 endfunction ()
 
 if (UNIT_TESTS)
-   set (DTLS_LIBS ${WEBRTC_PROTOCOL_LIBS} ${CMAKE_DL_LIBS} Threads::Threads)
-
    # STUN, TURN and PRECIS
 
    webrtc_unit_test (opaque_string LIBS webrtc_precis)
-   webrtc_unit_test (stun SOURCES ${WEBRTC_STUN_SOURCES} LIBS ${WEBRTC_PROTOCOL_LIBS})
-   webrtc_unit_test (stun_long_term SOURCES ${WEBRTC_STUN_SOURCES} LIBS ${WEBRTC_PROTOCOL_LIBS})
-   webrtc_unit_test (turn FIXTURES SOURCES turn/turn.cpp ${WEBRTC_STUN_SOURCES} LIBS ${WEBRTC_PROTOCOL_LIBS})
+   webrtc_unit_test (stun LIBS webrtc_stun)
+   webrtc_unit_test (stun_long_term LIBS webrtc_stun)
+   webrtc_unit_test (turn FIXTURES LIBS webrtc_transport)
 
    # ICE and DTLS
 
-   webrtc_unit_test (ice SOURCES ice/ice.cpp ${WEBRTC_STUN_SOURCES} LIBS ${WEBRTC_PROTOCOL_LIBS})
-   webrtc_unit_test (ice_agent SOURCES ${WEBRTC_ICE_SOURCES} LIBS ${WEBRTC_PROTOCOL_LIBS})
-   webrtc_unit_test (ice_candidates SOURCES ice/ice_candidates.cpp ${WEBRTC_STUN_SOURCES}
-      LIBS ${WEBRTC_PROTOCOL_LIBS} network_mdns)
-   webrtc_unit_test (ice_servers SOURCES ice/ice_servers.cpp ice/ice_candidates.cpp ${WEBRTC_STUN_SOURCES}
-      LIBS ${WEBRTC_PROTOCOL_LIBS} network_mdns)
-   webrtc_unit_test (dtls SOURCES ${WEBRTC_DTLS_SOURCES} LIBS ${DTLS_LIBS})
-   webrtc_unit_test (ice_dtls SOURCES ${WEBRTC_ICE_DTLS_SOURCES} LIBS ${DTLS_LIBS})
-   webrtc_unit_test (full_ice_dtls SOURCES ${WEBRTC_ICE_DTLS_SOURCES} LIBS ${DTLS_LIBS})
-   webrtc_unit_test (ice_socket NATIVE SOURCES ${WEBRTC_TRANSPORT_SOURCES}
-      LIBS ${WEBRTC_PROTOCOL_LIBS} network_mdns Threads::Threads)
-   webrtc_unit_test (full_ice_socket NATIVE SOURCES ${WEBRTC_TRANSPORT_SOURCES}
-      LIBS ${WEBRTC_PROTOCOL_LIBS} network_mdns Threads::Threads)
+   webrtc_unit_test (ice LIBS webrtc_ice_core)
+   webrtc_unit_test (ice_agent LIBS webrtc_ice_core)
+   webrtc_unit_test (ice_candidates LIBS webrtc_transport)
+   webrtc_unit_test (ice_servers LIBS webrtc_transport)
+   webrtc_unit_test (dtls LIBS webrtc_dtls)
+   webrtc_unit_test (ice_dtls LIBS webrtc_ice_dtls)
+   webrtc_unit_test (full_ice_dtls LIBS webrtc_ice_dtls)
+   webrtc_unit_test (ice_socket NATIVE LIBS webrtc_transport)
+   webrtc_unit_test (full_ice_socket NATIVE LIBS webrtc_transport)
 
    webrtc_unit_test (interface_monitor LIBS webrtc_interfaces)
    set_tests_properties (webrtc_interface_monitor PROPERTIES TIMEOUT 30)
 
    # SDP and SCTP
 
-   webrtc_unit_test (sdp FIXTURES SOURCES sdp/sdp.cpp)
-   webrtc_unit_test (sctp_packet FIXTURES SOURCES sctp/sctp_packet.cpp)
+   webrtc_unit_test (sdp FIXTURES LIBS webrtc_peer)
+   webrtc_unit_test (sctp_packet FIXTURES LIBS webrtc_sctp)
    foreach (SCTP_TEST association transfer streams)
-      webrtc_unit_test (sctp_${SCTP_TEST} FIXTURES SOURCES ${WEBRTC_SCTP_SOURCES} LIBS crypto_protocol unicode)
+      webrtc_unit_test (sctp_${SCTP_TEST} FIXTURES LIBS webrtc_sctp)
    endforeach ()
-   webrtc_unit_test (sctp_dtls SOURCES ${WEBRTC_SCTP_SOURCES} ${WEBRTC_DTLS_SOURCES} LIBS ${DTLS_LIBS})
+   webrtc_unit_test (sctp_dtls LIBS webrtc_sctp webrtc_dtls)
 
    # PeerConnection
 
-   webrtc_unit_test (peer_connection NATIVE PROGRAM PEER_CONNECTION_PROGRAM SOURCES ${WEBRTC_PEER_SOURCES}
-      LIBS ${WEBRTC_PROTOCOL_LIBS} network_mdns webrtc_interfaces Threads::Threads)
+   webrtc_unit_test (peer_connection NATIVE PROGRAM PEER_CONNECTION_PROGRAM LIBS webrtc_peer)
 
    # Keep the fixture's raw-socket stall controls. Only its TLS server needs optional OpenSSL.
    if (WIN32 AND WEBRTC_DTLS_BACKEND STREQUAL "SCHANNEL")
@@ -311,13 +325,13 @@ if (UNIT_TESTS)
    add_executable (test_webrtc_public_turn tests/test_public_turn.cpp)
    set_target_properties (test_webrtc_public_turn PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
    target_link_libraries (test_webrtc_public_turn PRIVATE ${INIT_LINK})
-   add_dependencies (test_webrtc_public_turn ${MOD})
+   add_generated_header_dependencies (test_webrtc_public_turn core_defs network_defs webrtc_defs)
    webrtc_native_program (test_webrtc_public_turn PUBLIC_TURN_PROGRAM)
 
    add_executable (test_webrtc_public_webchannel tests/test_public_webchannel.cpp)
    set_target_properties (test_webrtc_public_webchannel PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
    target_link_libraries (test_webrtc_public_webchannel PRIVATE ${INIT_LINK})
-   add_dependencies (test_webrtc_public_webchannel ${MOD})
+   add_generated_header_dependencies (test_webrtc_public_webchannel core_defs network_defs webrtc_defs)
    webrtc_native_program (test_webrtc_public_webchannel PUBLIC_WEBCHANNEL_PROGRAM)
    add_test (NAME webrtc_public_webchannel COMMAND "${PUBLIC_WEBCHANNEL_PROGRAM}" --log-warning
       WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")

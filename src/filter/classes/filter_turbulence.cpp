@@ -27,6 +27,7 @@ and A.
 
 *********************************************************************************************************************/
 
+#include "../../link/simd_avx2.h"
 #include "filter_colour_ramp.h"
 #include "periodic_lattice.h"
 #include "filter_simd.h"

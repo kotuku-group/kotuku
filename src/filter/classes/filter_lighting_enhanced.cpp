@@ -56,6 +56,8 @@ replaces the gradient stage only; normals, kernel units and the light models are
 
 *********************************************************************************************************************/
 
+#include "../../link/simd_avx2.h"
+
 constexpr int LIGHT_PAD = 3; // Padding on each side of the height buffer; the gradient stencil reaches 2 px.
 constexpr int MAX_TERRACE = 16;
 

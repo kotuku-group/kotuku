@@ -24,6 +24,22 @@ This selects `build/agents-${hostSystemName}` (for example, `build/agents-Linux`
 Use the corresponding `agents-platform`, `agents-platform-install`, and `agents-platform-headers` build presets,
 and the `agents-platform` test or workflow preset for that tree.
 
+**Build performance:**
+
+- Individual module targets build their link and generated-header dependencies.  For a fresh runtime use
+  `cmake --build --preset agents-install`, or build the essential modules alongside a specific target with
+  `cmake --build --preset agents --target required_mods filter`.  Install before running the framework.
+- For a fresh local tree, use `cmake --preset agents -G Ninja` and optionally add
+  `-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache` (`sccache` on Windows).
+  With GCC and precompiled headers set `CCACHE_SLOPPINESS=pch_defines,time_macros`.  Existing Makefile trees
+  remain supported.  Use a different build directory when changing generators.
+- Debug and FastBuild prefer mold, lld and gold in that order on supported Unix hosts.  Use
+  `-DKOTUKU_FAST_LINKER=OFF` for the default linker or `-DKOTUKU_SPLIT_DWARF=ON` for separate Debug symbols.
+- Use `-DKOTUKU_UNITY_BUILD=OFF` to compile Filter and Scintilla sources separately.  Use `-DKOTUKU_PCH=OFF`
+  to skip precompilation, or `-DKOTUKU_SMALL_TARGET_PCH=ON` to precompile Document and XQuery headers too.
+- Configure with `-DKOTUKU_TIRI_DOCS=ON` to enable manual targets in the `docs/tiri` submodule.
+  Reconfigure after adding or removing XML files for the Tiri LSP plugin.
+
 **Build and install:**
 
 - Preferred: `cmake --build --preset agents-install` (parallel Debug build and install).

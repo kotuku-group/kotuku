@@ -9,6 +9,7 @@ Included by classes/filter_flow.cpp and run through MODTest() with the option "f
 
 *********************************************************************************************************************/
 
+#include "../../link/simd_avx2.h"
 #include "unit_filter_check.h"
 
 namespace flow_tests {

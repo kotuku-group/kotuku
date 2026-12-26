@@ -1,5 +1,6 @@
 // Differential tests for the MathFX strip kernels and surface conversions.
 
+#include "../../link/simd_avx2.h"
 #include "math_fusion.h"
 #include "unit_filter_check.h"
 #include "unit_filter_scene.h"
