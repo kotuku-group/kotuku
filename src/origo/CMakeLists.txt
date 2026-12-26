@@ -8,41 +8,6 @@ string(TIMESTAMP KOTUKU_COPYRIGHT_YEAR "%Y")
 
 message(STATUS "Kotuku version: ${KOTUKU_VERSION_MAJOR}.${KOTUKU_VERSION_MINOR}.${KOTUKU_VERSION_PATCH}")
 
-# Generate version.h with git commit/branch information.
-#
-# The git query runs at BUILD time (via generate_version.cmake driven by a custom
-# target below) rather than at configure time, so that `origo --version` always
-# reports the commit the binary was actually built against.  We invoke the same
-# script once here to guarantee version.h exists before the first compile.
-
-set(KOTUKU_VERSION_H "${CMAKE_CURRENT_BINARY_DIR}/version.h")
-
-set(KOTUKU_VERSION_ARGS
-   "-DSRC_DIR=${PROJECT_SOURCE_DIR}"
-   "-DVERSION_IN=${CMAKE_CURRENT_SOURCE_DIR}/version.h.in"
-   "-DVERSION_OUT=${KOTUKU_VERSION_H}"
-   "-DKOTUKU_VERSION_MAJOR=${KOTUKU_VERSION_MAJOR}"
-   "-DKOTUKU_VERSION_MINOR=${KOTUKU_VERSION_MINOR}"
-   "-DKOTUKU_VERSION_PATCH=${KOTUKU_VERSION_PATCH}"
-   "-DKOTUKU_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
-)
-
-execute_process(
-   COMMAND ${CMAKE_COMMAND} ${KOTUKU_VERSION_ARGS}
-      -P "${CMAKE_CURRENT_SOURCE_DIR}/generate_version.cmake"
-)
-
-# Refresh version.h on every build so the git commit is never stale.  The script
-# only rewrites the file when its content changes, so this does not force a
-# needless recompile when the git state is unchanged.
-add_custom_target(origo_version ALL
-   COMMAND ${CMAKE_COMMAND} ${KOTUKU_VERSION_ARGS}
-      -P "${CMAKE_CURRENT_SOURCE_DIR}/generate_version.cmake"
-   BYPRODUCTS "${KOTUKU_VERSION_H}"
-   COMMENT "Refreshing version.h with current git commit"
-   VERBATIM
-)
-
 # Generate versioned manifest and resource files
 set (KOTUKU_ICON_PATH "${PROJECT_SOURCE_DIR}/src/link/kotuku.ico")
 set (TIRI_ICON_PATH "${PROJECT_SOURCE_DIR}/src/link/tiri.ico")
@@ -111,7 +76,7 @@ set_target_properties (origo_cmd PROPERTIES OUTPUT_NAME "origo")
 add_dependencies (origo_cmd icon_package)
 
 # Ensure version.h is refreshed with the current git commit before origo compiles
-add_dependencies (origo_cmd origo_version)
+add_dependencies (origo_cmd git_version_refresh)
 
 if (KOTUKU_STATIC)
    add_dependencies (origo_cmd kotuku_static)

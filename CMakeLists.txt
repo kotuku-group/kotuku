@@ -59,7 +59,10 @@ string(STRIP "${KOTUKU_VERSION_STRING}" KOTUKU_VERSION_STRING)
 project (Kotuku VERSION ${KOTUKU_VERSION_STRING} LANGUAGES C CXX)
 
 if (PROJECT_IS_TOP_LEVEL)
-   include (CTest)
+   option (BUILD_TESTING "Enable test registration" ON)
+   if (BUILD_TESTING)
+      enable_testing ()
+   endif ()
 else ()
    set (BUILD_TESTING OFF)
 endif ()
@@ -84,6 +87,35 @@ if(POLICY CMP0177)
 endif()
 
 # To switch on a custom option use -D, e.g. -DKOTUKU_VLOG=ON
+
+option (KOTUKU_UNITY_BUILD "Batch Filter and Scintilla sources for faster builds" ON)
+option (KOTUKU_PCH "Precompile common C++ headers" ON)
+option (KOTUKU_SMALL_TARGET_PCH "Precompile headers for Document and XQuery" OFF)
+
+# Some modules rely on CMake to include their common headers before any source code.  Preserve that
+# include order even when skipping precompilation, using one wrapper for compilers such as GCC and MSVC.
+function (kotuku_module_headers Target EnablePCH)
+   if (KOTUKU_PCH AND ${EnablePCH} AND NOT CMAKE_DISABLE_PRECOMPILE_HEADERS)
+      target_precompile_headers (${Target} PRIVATE ${ARGN})
+      return ()
+   endif ()
+
+   set (HEADER_CONTENT "")
+   foreach (HEADER IN LISTS ARGN)
+      if (NOT HEADER MATCHES "^<")
+         cmake_path (ABSOLUTE_PATH HEADER NORMALIZE)
+         set (HEADER "\"${HEADER}\"")
+      endif ()
+      string (APPEND HEADER_CONTENT "#include ${HEADER}\n")
+   endforeach ()
+   set (WRAPPER "${CMAKE_CURRENT_BINARY_DIR}/${Target}_includes.h")
+   file (CONFIGURE OUTPUT "${WRAPPER}" CONTENT "${HEADER_CONTENT}" @ONLY)
+   if (MSVC)
+      target_compile_options (${Target} PRIVATE "/FI${WRAPPER}")
+   else ()
+      target_compile_options (${Target} PRIVATE -include "${WRAPPER}")
+   endif ()
+endfunction ()
 
 option (KOTUKU_STATIC            "Build as a set of static libraries instead of the default modular build." OFF)
 option (KOTUKU_INSTALL           "Create installation targets" ON)
@@ -387,6 +419,17 @@ function (register_generated_header_target ARG_TARGET)
 endfunction ()
 
 # --------------------------------------------------------------------------------------------------------------------
+# With on-demand generation, only the stamp belongs to the build tree.  Declaring checked-in headers as
+# BYPRODUCTS lets Ninja follow compiler depfiles back to the generators even with BUILD_DEFS disabled.
+function (definition_byproducts Result)
+   if (BUILD_DEFS)
+      set (${Result} BYPRODUCTS ${ARGN} PARENT_SCOPE)
+   else ()
+      set (${Result} "" PARENT_SCOPE)
+   endif ()
+endfunction ()
+
+# --------------------------------------------------------------------------------------------------------------------
 # Add generated header dependencies immediately when possible, otherwise queue them until all subdirectories have
 # declared their targets.  This keeps normal builds parallel while avoiding missing generated headers in BUILD_DEFS
 # configurations.
@@ -511,8 +554,9 @@ function (idl_gen)
 
       list (REMOVE_DUPLICATES IDLC_BYPRODUCTS)
 
+      definition_byproducts (OUTPUTS ${IDLC_BYPRODUCTS})
       add_custom_command (OUTPUT "${IDLC_STAMP}"
-         BYPRODUCTS ${IDLC_BYPRODUCTS}
+         ${OUTPUTS}
          ${COMMAND_LIST}
          COMMAND ${CMAKE_COMMAND} -E touch "${IDLC_STAMP}"
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
@@ -544,8 +588,9 @@ function (idl_compile)
 
       set (IDLC_STAMP "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${OUTPUT_NAME}.stamp")
 
+      definition_byproducts (OUTPUTS ${IDLC_OUTPUT})
       add_custom_command (OUTPUT "${IDLC_STAMP}"
-         BYPRODUCTS ${IDLC_OUTPUT}
+         ${OUTPUTS}
          COMMAND ${CMAKE_COMMAND} -E echo
             "[idl_compile] ${ORIGO_CMD} ${IDL_COMPILE_SCRIPT} --log-warning src=${ARGV0} output=${IDLC_OUTPUT} sdk=${PROJECT_SOURCE_DIR} format=c ${IDLC_ARGS}"
          COMMAND "${ORIGO_CMD}" "${IDL_COMPILE_SCRIPT}" "--log-warning" "src=${ARGV0}" "output=${IDLC_OUTPUT}" "sdk=${PROJECT_SOURCE_DIR}" "format=c" ${IDLC_ARGS}
@@ -607,21 +652,10 @@ function (set_module_defaults ARG_TARGET ARG_NAMESPACE)
       endif ()
    endif ()
 
+   add_generated_header_dependencies (${ARG_TARGET} core_defs module_defs)
    get_property (KOTUKU_LOCAL_HEADER_TARGETS DIRECTORY PROPERTY KOTUKU_GENERATED_HEADER_TARGETS)
    if (BUILD_DEFS AND KOTUKU_LOCAL_HEADER_TARGETS)
       add_dependencies (${ARG_TARGET} ${KOTUKU_LOCAL_HEADER_TARGETS})
-   endif ()
-
-   # Ensure all modules have a minimum level of dependencies, this ensures a minimally
-   # functioning environment is created when building individual targets with --target
-
-   # Create a list of required modules excluding the current target to avoid circular dependencies
-   if (NOT (ARG_TARGET STREQUAL core))
-      if (ARG_TARGET IN_LIST REQUIRED_MODS)
-         add_dependencies (${ARG_TARGET} core)
-      else ()
-         add_dependencies (${ARG_TARGET} ${REQUIRED_MODS})
-      endif ()
    endif ()
 endfunction ()
 
@@ -765,22 +799,29 @@ if (KOTUKU_FASTBUILD_ENABLED)
       add_compile_definitions ("$<$<CONFIG:FastBuild>:_HAS_EXCEPTIONS=0>")
    else ()
       # GCC/Clang: Use -O0 for no optimisation, -g1 for minimal debug info
-      add_compile_options ("$<$<CONFIG:FastBuild>:-O0;-g1;-fno-var-tracking;-fno-var-tracking-assignments>"
+      add_compile_options ("$<$<CONFIG:FastBuild>:-O0;-g1>"
+         "$<$<AND:$<CONFIG:FastBuild>,$<CXX_COMPILER_ID:GNU>>:-fno-var-tracking;-fno-var-tracking-assignments>"
          "$<$<AND:$<CONFIG:FastBuild>,$<COMPILE_LANGUAGE:CXX>>:-fno-exceptions>")
+   endif ()
+endif ()
 
-      # Try to use faster linkers if available
-      include(CheckLinkerFlag)
-      check_linker_flag(CXX "-fuse-ld=lld" HAVE_LLD_LINKER)
-      if (HAVE_LLD_LINKER)
-         add_link_options ("$<$<CONFIG:FastBuild>:-fuse-ld=lld>")
-         message (STATUS "Using LLD linker for faster linking")
-      else ()
-         check_linker_flag(CXX "-fuse-ld=gold" HAVE_GOLD_LINKER)
-         if (HAVE_GOLD_LINKER)
-            add_link_options ("$<$<CONFIG:FastBuild>:-fuse-ld=gold>")
-            message (STATUS "Using Gold linker for faster linking")
+if (UNIX AND NOT APPLE AND NOT ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+   option (KOTUKU_FAST_LINKER "Prefer mold, lld or gold for Debug and FastBuild" ON)
+   if (KOTUKU_FAST_LINKER AND (KOTUKU_MULTI_CONFIG OR CMAKE_BUILD_TYPE MATCHES "^(Debug|FastBuild)$"))
+      include (CheckLinkerFlag)
+      foreach (LINKER mold lld gold)
+         check_linker_flag (CXX "-fuse-ld=${LINKER}" KOTUKU_HAVE_${LINKER})
+         if (KOTUKU_HAVE_${LINKER})
+            add_link_options ("$<$<AND:$<CONFIG:Debug,FastBuild>,$<LINK_LANGUAGE:CXX>>:-fuse-ld=${LINKER}>")
+            message (STATUS "Using ${LINKER} for Debug and FastBuild C++ links")
+            break ()
          endif ()
-      endif ()
+      endforeach ()
+   endif ()
+
+   option (KOTUKU_SPLIT_DWARF "Emit separate .dwo debug information in Debug builds" OFF)
+   if (KOTUKU_SPLIT_DWARF)
+      add_compile_options ("$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-gsplit-dwarf>")
    endif ()
 endif ()
 
@@ -812,6 +853,16 @@ endif ()
 set(CMAKE_INSTALL_RPATH "$ORIGIN/lib")
 
 include(ExternalProject)
+
+# Propagate toolchain paths and list-valued launchers through ExternalProject's argument lists.
+set (KOTUKU_EXTERNAL_TOOLCHAIN "")
+foreach (LANG C CXX)
+   list (APPEND KOTUKU_EXTERNAL_TOOLCHAIN "-DCMAKE_${LANG}_COMPILER:FILEPATH=${CMAKE_${LANG}_COMPILER}")
+   if (DEFINED CMAKE_${LANG}_COMPILER_LAUNCHER)
+      string (REPLACE ";" "|" LAUNCHER "${CMAKE_${LANG}_COMPILER_LAUNCHER}")
+      list (APPEND KOTUKU_EXTERNAL_TOOLCHAIN "-DCMAKE_${LANG}_COMPILER_LAUNCHER:STRING=${LAUNCHER}")
+   endif ()
+endforeach ()
 
 # Build zlib as an external project so the source archive is downloaded only when required.
 if (KOTUKU_STATIC)
@@ -909,6 +960,8 @@ ExternalProject_Add(zlib-project
    INSTALL_DIR "${CMAKE_CURRENT_BINARY_DIR}/zlib"
    BUILD_BYPRODUCTS
       ${ZLIB_BUILD_BYPRODUCTS}
+   LIST_SEPARATOR "|"
+   CMAKE_CACHE_ARGS ${KOTUKU_EXTERNAL_TOOLCHAIN}
    CMAKE_ARGS
       ${ZLIB_CMAKE_ARGS}
    BUILD_ALWAYS FALSE
@@ -1110,6 +1163,8 @@ if (NOT DISABLE_JPEG AND NOT DISABLE_IMAGE)
       PREFIX "${CMAKE_CURRENT_BINARY_DIR}/libjpeg-turbo"
       INSTALL_DIR "${CMAKE_CURRENT_BINARY_DIR}/libjpeg-turbo"
       BUILD_BYPRODUCTS ${LIBJPEG_TURBO_LIB_PATH}
+      LIST_SEPARATOR "|"
+      CMAKE_CACHE_ARGS ${KOTUKU_EXTERNAL_TOOLCHAIN}
       CMAKE_ARGS
          ${LIBJPEG_TURBO_CMAKE_ARGS}
       BUILD_ALWAYS FALSE
@@ -1246,32 +1301,48 @@ endif ()
 if (NOT DISABLE_FILTERS AND NOT DISABLE_VECTOR AND NOT DISABLE_DISPLAY AND NOT DISABLE_FONT)
    add_subdirectory (src/filter)
    list (APPEND LIB_LIST filter)
-
-   if (TARGET svg)
-      add_dependencies (svg filter) # SVG documents use the filter classes
-   endif ()
 endif ()
 
 list (APPEND LIB_LIST ${REQUIRED_MODS})
 
 add_subdirectory (src/link)
 add_subdirectory (src/core)
+
+# Keep the executable and the bytecode producer on the same commit even when building just one target.
+find_package (Git QUIET)
+set (TIRI_BUILD_IDENTITY_CPP "${CMAKE_CURRENT_BINARY_DIR}/src/tiri/jitlib-generated/tiri_build_identity.cpp")
+set (KOTUKU_VERSION_H "${CMAKE_CURRENT_BINARY_DIR}/src/origo/version.h")
+add_custom_target (git_version_refresh
+   COMMAND "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" "-DSRC_DIR=${PROJECT_SOURCE_DIR}"
+      "-DVERSION_OUT=${KOTUKU_VERSION_H}" "-DIDENTITY_OUT=${TIRI_BUILD_IDENTITY_CPP}"
+      "-DKOTUKU_VERSION=${PROJECT_VERSION}" "-DKOTUKU_BUILD_TYPE=$<CONFIG>"
+      -P "${PROJECT_SOURCE_DIR}/src/origo/generate_version.cmake"
+   BYPRODUCTS "${KOTUKU_VERSION_H}" "${TIRI_BUILD_IDENTITY_CPP}"
+   COMMENT "Refreshing Origo and Tiri build identity"
+   VERBATIM)
+
 add_subdirectory (src/tiri)
 add_subdirectory (src/xml)
 add_subdirectory (src/xquery)
 add_subdirectory (src/json)
 add_subdirectory (src/regex)
 
+add_custom_target (required_mods DEPENDS ${REQUIRED_MODS})
+
 add_subdirectory (src/origo)
 add_subdirectory (packages)
 
-if (EXISTS "${PROJECT_SOURCE_DIR}/docs/tiri/CMakeLists.txt")
+option (KOTUKU_TIRI_DOCS "Configure the manual Tiri documentation targets" OFF)
+if (KOTUKU_TIRI_DOCS AND EXISTS "${PROJECT_SOURCE_DIR}/docs/tiri/CMakeLists.txt")
    add_subdirectory (docs/tiri)
 endif ()
 
 add_subdirectory (apps)
 add_subdirectory (tools/tiri_lsp)
 
+foreach (DRIVER display-windows display-android display-wayland display-x11)
+   add_generated_header_dependencies (${DRIVER} core_defs module_defs display_defs)
+endforeach ()
 add_generated_header_dependencies (display xml_defs regex_defs image_defs)
 add_generated_header_dependencies (document display_defs font_defs svg_defs xml_defs xquery_defs)
 add_generated_header_dependencies (filter display_defs font_defs image_defs vector_defs xml_defs)
@@ -1632,7 +1703,6 @@ if (GENERATE_DEBIAN_PKG)
 
    # Generate debian changelog
    # Try to get recent git commits for changelog entries
-   find_package(Git QUIET)
    if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
       execute_process(
          COMMAND ${GIT_EXECUTABLE} log --oneline -n 5 --pretty=format:"  * %s"

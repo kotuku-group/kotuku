@@ -27,9 +27,9 @@ if (KOTUKU_DEFS_AVAILABLE)
       "${INCLUDE_OUTPUT}/modules/core.h" "${INCLUDE_OUTPUT}/system/errors.h" "${INCLUDE_OUTPUT}/system/registry.h"
       "${CMAKE_CURRENT_SOURCE_DIR}/data_functions.c" "${CMAKE_CURRENT_SOURCE_DIR}/idl.h" "${CMAKE_CURRENT_SOURCE_DIR}/prototypes.h")
 
-      add_custom_command (
-      OUTPUT "${CORE_STAMP}"
-      BYPRODUCTS ${CORE_OUTPUTS}
+   definition_byproducts (OUTPUTS ${CORE_OUTPUTS})
+   add_custom_command (OUTPUT "${CORE_STAMP}"
+      ${OUTPUTS}
       COMMAND ${ORIGO_CMD} ${IDL_C_SCRIPT} "--log-warning" "src=defs/errors.tdl" "output=${INCLUDE_OUTPUT}/system/errors.h" "sdk=${PROJECT_SOURCE_DIR}"
       COMMAND ${ORIGO_CMD} ${IDL_C_SCRIPT} "--log-warning" "src=defs/registry.tdl" "output=${INCLUDE_OUTPUT}/system/registry.h" "sdk=${PROJECT_SOURCE_DIR}"
       COMMAND ${ORIGO_CMD} ${IDL_C_SCRIPT} "--log-warning" "src=defs/core.tdl" "sdk=${PROJECT_SOURCE_DIR}" "output-proto=prototypes.h" "output-defs=data_functions.c"
@@ -183,6 +183,14 @@ else ()
 endif ()
 
 set_module_defaults (core "Sys")
+
+if (KOTUKU_PCH)
+   # Several sources select private class layouts via macros before including defs.h.
+   target_precompile_headers (core PRIVATE defs.h)
+   set_source_files_properties (data.cpp data_actionlist.cpp lib_filesystem.cpp classes/class_file.cpp
+      classes/class_script.cpp classes/class_storagedevice.cpp classes/class_task.cpp compression/class_compression.cpp
+      microsoft/windows.cpp classes/class_assets.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+endif ()
 
 target_sources (core PRIVATE
    "core.cpp"

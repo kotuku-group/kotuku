@@ -101,7 +101,7 @@ target_include_directories (${MOD} PRIVATE
 
 # Pre-compiling the main header speeds up compilation and eliminates the need to include it in source files.
 
-target_precompile_headers(${MOD} PRIVATE
+kotuku_module_headers (${MOD} KOTUKU_PCH
    "vector.h" "font.h")
 
 # Batch the AGG sources and keep module implementations separate for incremental builds.

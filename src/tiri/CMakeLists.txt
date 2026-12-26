@@ -81,9 +81,9 @@ ExternalProject_Add(${FFI_PROJECT}
       COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FFI_WRAPPER_OPTIONS}" <SOURCE_DIR>/configure_options.cmake
       COMMAND ${CMAKE_COMMAND} -E make_directory <SOURCE_DIR>/include
       COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FFI_WRAPPER_CONFIG}" <SOURCE_DIR>/include/fficonfig.cmake.in
+   LIST_SEPARATOR "|"
+   CMAKE_CACHE_ARGS ${KOTUKU_EXTERNAL_TOOLCHAIN}
    CMAKE_ARGS
-      ${GLOBAL_DEFAULT_ARGS}
-      ${GLOBAL_THIRDPARTY_LIB_ARGS}
       -DCMAKE_BUILD_TYPE=Release
       -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>
    INSTALL_DIR "${FFI_INSTALL_DIR}"
@@ -112,7 +112,6 @@ set (JIT_GENERATED_HEADERS
 
 set (JIT_VMDEF_LUA "${JIT_BUILD_DIR}/jit/vmdef.lua")
 set (JIT_COMMON_DEFS PRV_METACLASS)
-set (JIT_NON_MSVC_DEFS -DLUAJIT_DISABLE_BUFFER -DPRV_METACLASS)
 set (JIT_LAYOUT_HEADERS
    "${JIT_SRC}/runtime/lj_obj.h"
    "${JIT_SRC}/debug/lj_jit.h"
@@ -128,71 +127,24 @@ set (JIT_KOTUKU_HEADER_DEPENDENCIES
    "${INCLUDE_OUTPUT}/system/registry.h"
 )
 
-set (JIT_TIRI_HEADER_DEPENDENCIES
-   "${CMAKE_CURRENT_SOURCE_DIR}/packaging/cache_manifest.h"
-   "${CMAKE_CURRENT_SOURCE_DIR}/defs.h"
-   "${CMAKE_CURRENT_SOURCE_DIR}/struct_def.h"
-   "${JIT_SRC}/runtime/lj_contract.h"
-)
-
-# The non-MSVC JIT build compiles each source with a hand-written custom command, so CMake cannot infer header
-# dependencies the way it does for ordinary targets.  Compiler-generated depfiles restore that tracking; without them
-# an edit to a JIT header such as lj_asm_x86.h does not rebuild the objects that include it.  Makefile generators
-# gained depfile support in CMake 3.20 and Xcode in 3.21; unsupported combinations fall back to a glob of every JIT
-# header.  The explicit dependency lists above are still required either way, because they order the first build
-# against headers that are themselves generated.
-
-if (CMAKE_GENERATOR MATCHES "Ninja"
-    OR CMAKE_GENERATOR MATCHES "Makefiles"
-    OR CMAKE_GENERATOR STREQUAL "Xcode")
-   set (JIT_USE_DEPFILES TRUE)
-   set (JIT_HEADER_DEPENDENCIES "")
-else ()
-   set (JIT_USE_DEPFILES FALSE)
-   file (GLOB JIT_HEADER_DEPENDENCIES CONFIGURE_DEPENDS
-      "${JIT_SRC}/*.h"
-      "${JIT_SRC}/bytecode/*.h"
-      "${JIT_SRC}/debug/*.h"
-      "${JIT_SRC}/host/*.h"
-      "${JIT_SRC}/jit/*.h"
-      "${JIT_SRC}/lib/*.h"
-      "${JIT_SRC}/parser/*.h"
-      "${JIT_SRC}/runtime/*.h"
-   )
-endif ()
-
 option(KOTUKU_PARSER_TRACE "Emit parser token and expectation traces" OFF)
 option(INCLUDE_TIPS "Include the parser tips system for code analysis" ON)
 
 if (KOTUKU_PARSER_TRACE)
    list(APPEND JIT_COMMON_DEFS KOTUKU_PARSER_TRACE)
-   list(APPEND JIT_NON_MSVC_DEFS -DKOTUKU_PARSER_TRACE)
 endif ()
 
 if (INCLUDE_TIPS)
    list(APPEND JIT_COMMON_DEFS INCLUDE_TIPS)
-   list(APPEND JIT_NON_MSVC_DEFS -DINCLUDE_TIPS)
 endif ()
 
 if (UNIT_TESTS)
    list(APPEND JIT_COMMON_DEFS UNIT_TESTS)
-   list(APPEND JIT_NON_MSVC_DEFS -DUNIT_TESTS)
 endif ()
 
-# LUA_USE_ASSERT enables runtime assertions for early detection of VM state issues.
-# This catches problems like invalid stack state (L->top < L->base) in gc_traverse_frames.
-# See VMHelperGuard in stack_helpers.h for context on the issues this helps catch.
-#
-# IMPORTANT: LUA_USE_ASSERT is NOT added to JIT_COMMON_DEFS or JIT_NON_MSVC_DEFS
-# because host tools (minilua, buildvm) use those lists but don't link with the runtime
-# that provides lj_assert_fail(). Instead, we use:
-#   - Generator expressions for MSVC multi-config builds (in target_compile_definitions)
-#   - JIT_LIBRARY_DEFS for non-MSVC single-config builds (in custom commands)
-
-set(JIT_LIBRARY_DEFS "")
-if (CMAKE_BUILD_TYPE STREQUAL "Debug")
-   set(JIT_LIBRARY_DEFS -DLUA_USE_ASSERT)
-endif ()
+# Keep LUA_USE_ASSERT on the runtime targets only.  The host tools do not link lj_assert_fail().
+set (JIT_NON_MSVC_DEFS LUAJIT_DISABLE_BUFFER ${JIT_COMMON_DEFS})
+list (TRANSFORM JIT_NON_MSVC_DEFS PREPEND "-D")
 
 if (WIN32)
    # Convert paths to forward slashes for safe use in C string literals.
@@ -231,41 +183,16 @@ set (BUILDVM_SOURCES
    "${JIT_HOST_DIR}/buildvm_fold.cpp"
 )
 
-# Common compiler flags and paths (use lists instead of strings for proper handling)
-# The host tools (minilua, buildvm) only run during the build, so they stay optimised in every configuration.
-set (JIT_HOST_CFLAGS -O2 -Wall)
-set (JIT_INCLUDE_DIRS -I${PROJECT_SOURCE_DIR}/include -I${CMAKE_BINARY_DIR} -I${JIT_SRC} -I${JIT_BUILD_DIR} -I${JIT_SRC}/bytecode -I${JIT_SRC}/debug -I${JIT_SRC}/jit -I${JIT_SRC}/lib -I${JIT_SRC}/parser -I${JIT_SRC}/runtime)
+set (JIT_INCLUDE_DIRS "${JIT_SRC}" "${JIT_BUILD_DIR}" "${JIT_SRC}/bytecode" "${JIT_SRC}/debug"
+   "${JIT_SRC}/jit" "${JIT_SRC}/lib" "${JIT_SRC}/parser" "${JIT_SRC}/runtime")
 
-# The JIT sources are compiled by bespoke custom commands rather than a CMake target, so the per-configuration flags
-# that CMake would normally supply (CMAKE_CXX_FLAGS_<CONFIG>) never reach them. Select the optimisation and debug
-# flags explicitly from the build type instead, otherwise every configuration silently compiles as -O2 with frame
-# pointers omitted, which makes the JIT effectively undebuggable in a Debug build.
-
-if (KOTUKU_MULTI_CONFIG)
-   # Multi-config generators resolve the configuration at build time, not configure time. Custom commands cannot
-   # vary their optimisation flags per configuration here, so keep the optimised defaults. Both branches of this
-   # expression must produce an argument: an empty one is passed to the compiler as an input file in Debug builds.
-   set (JIT_BUILD_TYPE_CXXFLAGS -O2 -fomit-frame-pointer $<IF:$<CONFIG:Debug>,-O2,-DNDEBUG>)
-elseif (CMAKE_BUILD_TYPE STREQUAL "Debug")
-   # Unoptimised with full debug info. Frame pointers are retained so that the interpreter and JIT-generated frames
-   # remain walkable in gdb, which matters when diagnosing trace and VM faults.
-   set (JIT_BUILD_TYPE_CXXFLAGS -O0 -g -fno-omit-frame-pointer)
-elseif (CMAKE_BUILD_TYPE STREQUAL "FastBuild")
-   # Optimised for compilation speed rather than runtime performance, matching the top-level FastBuild settings.
-   set (JIT_BUILD_TYPE_CXXFLAGS -O0 -g1 -fno-var-tracking -fno-var-tracking-assignments)
-elseif (CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
-   set (JIT_BUILD_TYPE_CXXFLAGS -O2 -g -fno-omit-frame-pointer -DNDEBUG)
-elseif (CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
-   set (JIT_BUILD_TYPE_CXXFLAGS -Os -fomit-frame-pointer -DNDEBUG)
-else ()
-   # Release and any unrecognised configuration.  NDEBUG must be supplied here because CMAKE_CXX_FLAGS_RELEASE is
-   # not applied to custom commands, and without it Log::trace() and assert() remain active in release builds.
-   set (JIT_BUILD_TYPE_CXXFLAGS -O2 -fomit-frame-pointer -DNDEBUG)
-endif ()
-
-message (STATUS "Tiri JIT build flags (${CMAKE_BUILD_TYPE}): ${JIT_BUILD_TYPE_CXXFLAGS}")
-
-set (JIT_COMMON_CXXFLAGS -fPIC ${JIT_BUILD_TYPE_CXXFLAGS} -Wall -std=c++20 -Wno-invalid-offsetof)
+# The Tiri module compiles the library, parser and array search sources directly.
+file (GLOB JIT_CORE_SOURCES CONFIGURE_DEPENDS
+   "${JIT_SRC}/debug/lj_*.cpp"
+   "${JIT_SRC}/debug/try_except.cpp"
+   "${JIT_SRC}/runtime/lj_*.cpp"
+   "${JIT_SRC}/lj_*.cpp")
+list (FILTER JIT_CORE_SOURCES EXCLUDE REGEX "/(lj_parse|lj_lex|lj_array_search)\\.cpp$")
 
 # Platform-specific math library (empty on Windows, -lm on Unix)
 if (WIN32)
@@ -276,31 +203,11 @@ endif ()
 
 if (MSVC)
    # JIT build for MSVC - separated into code generation and library compilation
-   # Code generation creates headers and lj_vm.obj via custom batch script
+   # Code generation creates headers and lj_vm.obj using the host tools.
 
    set (JIT_VM_OBJ "${JIT_BUILD_DIR}/lj_vm.obj")
 
-   # Expand glob patterns for dependencies (only source headers, not generated ones)
-
-   file(GLOB JIT_CORE_SOURCES CONFIGURE_DEPENDS
-      "${JIT_SRC}/debug/lj_*.cpp"
-      "${JIT_SRC}/debug/try_except.cpp"
-      "${JIT_SRC}/runtime/lj_*.cpp"
-      "${JIT_SRC}/lj_*.cpp")
-
-   file(GLOB JIT_LIB_SOURCES CONFIGURE_DEPENDS "${JIT_SRC}/lib/lib_*.cpp")
-
-   # Exclude library and parser files that are compiled into the Tiri module instead
-   list(FILTER JIT_LIB_SOURCES EXCLUDE REGEX "lib_.*\\.cpp$")
-   list(FILTER JIT_CORE_SOURCES EXCLUDE REGEX "lib\\.cpp$|load\\.cpp$|lj_parse\\.cpp$|lj_lex\\.cpp$|parser_unit_tests\\.cpp$")
-
    set_source_files_properties("${JIT_SRC}/runtime/lj_bulk_avx2.cpp" PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
-
-   file(GLOB JIT_DEP_LJ_H
-      "${JIT_SRC}/bytecode/lj_*.h"
-      "${JIT_SRC}/debug/lj_*.h"
-      "${JIT_SRC}/runtime/lj_*.h"
-      "${JIT_SRC}/lj_*.h")
 
    # Platform-specific paths
    set (MINILUA_TARGET "${JIT_BUILD_DIR}/minilua.exe")
@@ -383,18 +290,12 @@ if (MSVC)
    add_custom_target(jit_codegen DEPENDS ${JIT_GENERATED_HEADERS} ${JIT_VM_OBJ})
 
    # Create JIT static library
-   add_library(jit_lib STATIC ${JIT_CORE_SOURCES} ${JIT_LIB_SOURCES} ${JIT_VM_OBJ})
-
-   add_dependencies(jit_lib jit_codegen)
+   add_library(jit_lib STATIC ${JIT_CORE_SOURCES} ${JIT_VM_OBJ})
 
    set_target_properties(jit_lib PROPERTIES
       OUTPUT_NAME "lua51"
       ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/jit/lib"
    )
-   # Convert paths to forward slashes for safe use in C string literals
-   cmake_path (CONVERT "${CMAKE_BINARY_DIR}" TO_CMAKE_PATH_LIST LJ_PDB_BUILD_PATH NORMALIZE)
-   cmake_path (CONVERT "${CMAKE_INSTALL_PREFIX}" TO_CMAKE_PATH_LIST LJ_PDB_INSTALL_PATH NORMALIZE)
-
    target_compile_definitions(jit_lib PRIVATE
       ${JIT_COMMON_DEFS}
       _CRT_SECURE_NO_DEPRECATE
@@ -402,67 +303,32 @@ if (MSVC)
       LJ_PDB_BUILD_DIR="${LJ_PDB_BUILD_PATH}"
       LJ_PDB_INSTALL_DIR="${LJ_PDB_INSTALL_PATH}")
 
-   target_include_directories(jit_lib PRIVATE
-      "${JIT_SRC}"
-      "${JIT_SRC}/bytecode"
-      "${JIT_SRC}/debug"
-      "${JIT_SRC}/jit"
-      "${JIT_SRC}/lib"
-      "${JIT_SRC}/parser"
-      "${JIT_SRC}/runtime"
-      "${JIT_BUILD_DIR}"  # Include generated headers from build dir
-   )
-
    # Disable specific warnings from JIT and disable GS security checks for performance
    # /MP enables multi-processor compilation for parallel builds within this target
    target_compile_options(jit_lib PRIVATE /MP /wd4244 /wd5287 /GS-)
 
-   # Use generator expression for configuration-specific paths in MSVC multi-config builds
-   # Check if using a multi-config generator (Visual Studio) vs single-config (Ninja)
-   get_property(MULTICONFIG_GENERATOR GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
-   if (MULTICONFIG_GENERATOR)
-      set (JIT_LINK "${CMAKE_BINARY_DIR}/jit/lib/$<CONFIG>/lua51.lib")
-   else()
-      set (JIT_LINK "${CMAKE_BINARY_DIR}/jit/lib/lua51.lib")
-   endif()
-
-   # Create INTERFACE library to encapsulate JIT usage requirements
-   add_library(jit_interface INTERFACE)
-   target_include_directories(jit_interface INTERFACE "${JIT_SRC}")
-   target_compile_definitions(jit_interface INTERFACE ${JIT_COMMON_DEFS})
-
-   # Create an alias for backward compatibility
-   add_custom_target(jitlib DEPENDS jit_lib)
-
 else ()
-   # Non-MSVC build (Linux, MinGW, etc.) - JIT build using CMake
-   # Separated into code generation and library compilation
-   # On Windows (MinGW), use peobj like MSVC; on Unix, use assembly
-   # Library compilation is handled by CMake for proper incremental builds
-
    if (WIN32)
-      # MinGW uses PE object format like MSVC
       set (JIT_VM_OBJ "${JIT_BUILD_DIR}/lj_vm.obj")
    else ()
-      # Unix platforms use assembly source
       set (JIT_VM_S "${JIT_BUILD_DIR}/lj_vm.S")
-      set (JIT_VM_O "${JIT_BUILD_DIR}/lj_vm.o")
+      set (JIT_VM_OBJ "${JIT_BUILD_DIR}/lj_vm.o")
    endif ()
 
-   # Platform-specific paths
-   set (MINILUA_TARGET "${JIT_BUILD_DIR}/minilua${CMAKE_EXECUTABLE_SUFFIX}")
-   set (BUILDVM_TARGET "${JIT_BUILD_DIR}/buildvm${CMAKE_EXECUTABLE_SUFFIX}")
    set (BUILDVM_ARCH_H "${JIT_BUILD_DIR}/buildvm_arch.h")
 
-   # Build minilua host tool first
-
-   add_custom_command(
-      OUTPUT ${MINILUA_TARGET}
-      COMMAND ${CMAKE_CXX_COMPILER} ${JIT_HOST_CFLAGS} -o ${MINILUA_TARGET} ${MINILUA_SRC} ${JIT_MATH_LIB}
-      DEPENDS ${MINILUA_SRC}
-      COMMENT "Building minilua host tool"
-      VERBATIM
-   )
+   # Both host generators run at build time.  Keep them optimised even in Debug and FastBuild.
+   add_executable (minilua "${MINILUA_SRC}")
+   add_executable (buildvm ${BUILDVM_SOURCES} "${BUILDVM_ARCH_H}")
+   foreach (tool minilua buildvm)
+      set_target_properties (${tool} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${JIT_BUILD_DIR}")
+      target_compile_options (${tool} PRIVATE -O2)
+      target_link_libraries (${tool} PRIVATE ${JIT_MATH_LIB})
+   endforeach ()
+   target_include_directories (buildvm PRIVATE ${JIT_INCLUDE_DIRS})
+   target_compile_definitions (buildvm PRIVATE ${JIT_COMMON_DEFS} LUAJIT_DISABLE_BUFFER)
+   target_compile_options (buildvm PRIVATE -Wno-invalid-offsetof)
+   add_generated_header_dependencies (buildvm core_defs)
 
    # Enforce 64-bit only architecture
    if (NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -506,8 +372,9 @@ else ()
          "endif()\n"
          "# Detect architecture flags by preprocessing lj_arch.h\n"
          "execute_process(\n"
-         "   COMMAND ${CMAKE_CXX_COMPILER} ${JIT_NON_MSVC_DEFS} -I${JIT_SRC} -E -dM ${JIT_BUILD_DIR}/test_arch.c\n"
-         "   WORKING_DIRECTORY ${JIT_SRC}\n"
+         "   COMMAND \"${CMAKE_CXX_COMPILER}\" ${JIT_NON_MSVC_DEFS} \"-I${JIT_SRC}\" -E -dM\n"
+         "      \"${JIT_BUILD_DIR}/test_arch.c\"\n"
+         "   WORKING_DIRECTORY \"${JIT_SRC}\"\n"
          "   OUTPUT_VARIABLE ARCH_DEFS\n"
          "   OUTPUT_STRIP_TRAILING_WHITESPACE\n"
          "   ERROR_QUIET\n"
@@ -553,7 +420,8 @@ else ()
          "endif()\n"
          "# Run dynasm\n"
          "execute_process(\n"
-         "   COMMAND \"${MINILUA_TARGET}\" \"${JIT_DYNASM_DIR}/dynasm.lua\" \${DASM_AFLAGS} -o \"${BUILDVM_ARCH_H}\" \"\${DASM_DASC}\"\n"
+         "   COMMAND \${EMULATOR} \"\${MINILUA_TARGET}\" \"${JIT_DYNASM_DIR}/dynasm.lua\""
+         "      \${DASM_AFLAGS} -o \"${BUILDVM_ARCH_H}\" \"\${DASM_DASC}\"\n"
          "   WORKING_DIRECTORY \"${JIT_SRC}\"\n"
          "   RESULT_VARIABLE DYNASM_RESULT\n"
          "   OUTPUT_QUIET ERROR_QUIET\n"
@@ -567,58 +435,12 @@ else ()
 
    add_custom_command(
       OUTPUT ${BUILDVM_ARCH_H}
-      COMMAND ${CMAKE_COMMAND} -E env TARGET_GENDIR=${JIT_BUILD_DIR} ${CMAKE_COMMAND} -P ${DYNASM_SCRIPT}
-      DEPENDS ${MINILUA_TARGET} ${JIT_DYNASM_DIR}/dynasm.lua ${DYNASM_SCRIPT}
+      COMMAND ${CMAKE_COMMAND} -E env "TARGET_GENDIR=${JIT_BUILD_DIR}" ${CMAKE_COMMAND}
+         "-DMINILUA_TARGET=$<TARGET_FILE:minilua>" "-DEMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR}" -P ${DYNASM_SCRIPT}
+      DEPENDS minilua ${JIT_DYNASM_DIR}/dynasm.lua ${DYNASM_SCRIPT}
          "${JIT_SRC}/lj_arch.h" "${JIT_SRC}/lua.h" "${JIT_SRC}/luaconf.h"
          "${JIT_SRC}/jit/vm_x64.dasc" "${JIT_SRC}/jit/vm_arm64.dasc" "${JIT_SRC}/jit/vm_ppc.dasc" "${JIT_BUILD_DIR}/test_arch.c"
       COMMENT "Generating buildvm_arch.h via dynasm"
-      VERBATIM
-   )
-
-   # Build buildvm host tool.  Compile each source with a separate custom command so parallel builds can schedule the
-   # objects independently instead of making one compiler driver process compile every source in sequence.
-   # Note: lj_obj.h contains MMDEF which defines metamethod tables used by buildvm.
-
-   set (BUILDVM_OBJECTS "")
-   foreach (BUILDVM_SOURCE ${BUILDVM_SOURCES})
-      get_filename_component(BUILDVM_FILENAME ${BUILDVM_SOURCE} NAME_WE)
-      set (BUILDVM_OBJECT "${JIT_BUILD_DIR}/host_${BUILDVM_FILENAME}.o")
-      list (APPEND BUILDVM_OBJECTS ${BUILDVM_OBJECT})
-
-      set (BUILDVM_SOURCE_DEPENDENCIES "")
-      if (BUILDVM_FILENAME STREQUAL "buildvm")
-         list (APPEND BUILDVM_SOURCE_DEPENDENCIES "${JIT_SRC}/lj_ircall.h")
-      endif ()
-
-      set (BUILDVM_DEPFILE_FLAGS "")
-      set (BUILDVM_DEPFILE_ARGS "")
-      if (JIT_USE_DEPFILES)
-         set (BUILDVM_DEPFILE_FLAGS -MD -MP -MF "${BUILDVM_OBJECT}.d")
-         set (BUILDVM_DEPFILE_ARGS DEPFILE "${BUILDVM_OBJECT}.d")
-      endif ()
-
-      add_custom_command(
-         OUTPUT ${BUILDVM_OBJECT}
-         COMMAND ${CMAKE_CXX_COMPILER} ${JIT_COMMON_CXXFLAGS}
-            ${JIT_NON_MSVC_DEFS}
-            ${JIT_INCLUDE_DIRS}
-            ${BUILDVM_DEPFILE_FLAGS}
-            -c ${BUILDVM_SOURCE} -o ${BUILDVM_OBJECT}
-         DEPENDS ${BUILDVM_SOURCE} ${BUILDVM_ARCH_H} ${JIT_LAYOUT_HEADERS}
-            ${BUILDVM_SOURCE_DEPENDENCIES} ${JIT_KOTUKU_HEADER_DEPENDENCIES}
-            ${JIT_HEADER_DEPENDENCIES}
-         ${BUILDVM_DEPFILE_ARGS}
-         COMMENT "Compiling host/${BUILDVM_FILENAME}.cpp"
-         VERBATIM
-      )
-   endforeach ()
-
-   add_custom_command(
-      OUTPUT ${BUILDVM_TARGET}
-      COMMAND ${CMAKE_CXX_COMPILER} ${JIT_COMMON_CXXFLAGS}
-         -o ${BUILDVM_TARGET} ${BUILDVM_OBJECTS} ${JIT_MATH_LIB}
-      DEPENDS ${BUILDVM_OBJECTS}
-      COMMENT "Linking buildvm host tool"
       VERBATIM
    )
 
@@ -641,13 +463,14 @@ else ()
       set(JIT_VM_COMMENT "Generating JIT headers and VM assembly via buildvm")
    endif ()
 
+   set (BUILDVM_COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} "$<TARGET_FILE:buildvm>")
    set (JIT_LIB_GENERATORS bcdef ffdef libdef recdef)
    foreach (JIT_GENERATOR ${JIT_LIB_GENERATORS})
       set (JIT_GENERATOR_OUTPUT "${JIT_BUILD_DIR}/lj_${JIT_GENERATOR}.h")
       add_custom_command(
          OUTPUT ${JIT_GENERATOR_OUTPUT}
-         COMMAND ${BUILDVM_TARGET} -m ${JIT_GENERATOR} -o ${JIT_GENERATOR_OUTPUT} ${LJLIB_C}
-         DEPENDS ${BUILDVM_TARGET} ${LJLIB_C}
+         COMMAND ${BUILDVM_COMMAND} -m ${JIT_GENERATOR} -o ${JIT_GENERATOR_OUTPUT} ${LJLIB_C}
+         DEPENDS buildvm ${LJLIB_C}
          WORKING_DIRECTORY ${JIT_SRC}
          COMMENT "Generating lj_${JIT_GENERATOR}.h"
          VERBATIM
@@ -656,8 +479,8 @@ else ()
 
    add_custom_command(
       OUTPUT "${JIT_BUILD_DIR}/lj_folddef.h"
-      COMMAND ${BUILDVM_TARGET} -m folddef -o "${JIT_BUILD_DIR}/lj_folddef.h" "${JIT_SRC}/lj_opt_fold.cpp"
-      DEPENDS ${BUILDVM_TARGET} "${JIT_SRC}/lj_opt_fold.cpp"
+      COMMAND ${BUILDVM_COMMAND} -m folddef -o "${JIT_BUILD_DIR}/lj_folddef.h" "${JIT_SRC}/lj_opt_fold.cpp"
+      DEPENDS buildvm "${JIT_SRC}/lj_opt_fold.cpp"
       WORKING_DIRECTORY ${JIT_SRC}
       COMMENT "Generating lj_folddef.h"
       VERBATIM
@@ -665,8 +488,8 @@ else ()
 
    add_custom_command(
       OUTPUT ${JIT_VMDEF_LUA}
-      COMMAND ${BUILDVM_TARGET} -m vmdef -o ${JIT_VMDEF_LUA} ${LJLIB_C}
-      DEPENDS ${BUILDVM_TARGET} ${LJLIB_C}
+      COMMAND ${BUILDVM_COMMAND} -m vmdef -o ${JIT_VMDEF_LUA} ${LJLIB_C}
+      DEPENDS buildvm ${LJLIB_C}
       WORKING_DIRECTORY ${JIT_SRC}
       COMMENT "Generating jit/vmdef.lua"
       VERBATIM
@@ -674,132 +497,53 @@ else ()
 
    add_custom_command(
       OUTPUT ${JIT_VM_OUTPUT}
-      COMMAND ${BUILDVM_TARGET} -m ${JIT_VM_MODE} -o ${JIT_VM_OUTPUT}
-      DEPENDS ${BUILDVM_TARGET} ${JIT_LAYOUT_HEADERS}
+      COMMAND ${BUILDVM_COMMAND} -m ${JIT_VM_MODE} -o ${JIT_VM_OUTPUT}
+      DEPENDS buildvm ${JIT_LAYOUT_HEADERS}
       WORKING_DIRECTORY ${JIT_SRC}
       COMMENT ${JIT_VM_COMMENT}
       VERBATIM
    )
 
-   if (WIN32)
-      # MinGW: VM object file is already generated by buildvm, no compilation needed
-      add_custom_target(jit_codegen
-         DEPENDS ${JIT_GENERATED_HEADERS} ${JIT_VM_OBJ} ${JIT_VMDEF_LUA}
-      )
-   else ()
-      # Unix: Generate assembly source (compilation happens in library target)
-      add_custom_target(jit_codegen
-         DEPENDS ${JIT_GENERATED_HEADERS} ${JIT_VM_S} ${JIT_VMDEF_LUA}
-      )
-   endif ()
+   add_custom_target (jit_codegen DEPENDS ${JIT_GENERATED_HEADERS} ${JIT_VM_OUTPUT} ${JIT_VMDEF_LUA})
 
-   # Expand glob patterns for source files (mirrors MSVC approach)
-
-   file(GLOB JIT_CORE_SOURCES CONFIGURE_DEPENDS
-      "${JIT_SRC}/debug/lj_*.cpp"
-      "${JIT_SRC}/debug/try_except.cpp"
-      "${JIT_SRC}/runtime/lj_*.cpp"
-      "${JIT_SRC}/lj_*.cpp")
-
-   file(GLOB JIT_LIB_SOURCES CONFIGURE_DEPENDS "${JIT_SRC}/lib/lib_*.cpp")
-
-   # Exclude library and parser files that are compiled into the Tiri module instead
-   list(FILTER JIT_LIB_SOURCES EXCLUDE REGEX "lib_.*\\.cpp$")
-   list(FILTER JIT_CORE_SOURCES EXCLUDE REGEX "lib\\.cpp$|load\\.cpp$|lj_parse\\.cpp$|lj_lex\\.cpp$|parser_unit_tests\\.cpp$")
-
-   if (WIN32)
-      list(APPEND JIT_LIBRARY_DEFS
-         -DLJ_PDB_BUILD_DIR=\"${LJ_PDB_BUILD_PATH}\"
-         -DLJ_PDB_INSTALL_DIR=\"${LJ_PDB_INSTALL_PATH}\")
-   endif ()
-
-   # Generate list of object files from source files
-   set(JIT_OBJECT_FILES "")
-   foreach(SOURCE_FILE ${JIT_CORE_SOURCES} ${JIT_LIB_SOURCES})
-      get_filename_component(FILENAME ${SOURCE_FILE} NAME_WE)
-      set(OBJECT_FILE "${JIT_BUILD_DIR}/${FILENAME}.o")
-      list(APPEND JIT_OBJECT_FILES ${OBJECT_FILE})
-
-      set(JIT_SOURCE_CXXFLAGS ${JIT_COMMON_CXXFLAGS})
-      if (JIT_TARGET_ARCH STREQUAL "x64" AND FILENAME STREQUAL "lj_bulk_avx2")
-         list(APPEND JIT_SOURCE_CXXFLAGS -mavx2)
-      endif ()
-
-      # Emit a depfile alongside the object so that edits to any included header rebuild it.  -MP adds phony targets
-      # for each header, which keeps the build working after a header is renamed or deleted.
-      set (JIT_SOURCE_DEPFILE_FLAGS "")
-      set (JIT_SOURCE_DEPFILE_ARGS "")
-      if (JIT_USE_DEPFILES)
-         set (JIT_SOURCE_DEPFILE_FLAGS -MD -MP -MF "${OBJECT_FILE}.d")
-         set (JIT_SOURCE_DEPFILE_ARGS DEPFILE "${OBJECT_FILE}.d")
-      endif ()
-
-      # Create custom command to compile each source file with explicit flags
-      add_custom_command(
-         OUTPUT ${OBJECT_FILE}
-         COMMAND ${CMAKE_CXX_COMPILER} ${JIT_SOURCE_CXXFLAGS}
-            -funwind-tables -DLUAJIT_UNWIND_EXTERNAL
-            ${JIT_NON_MSVC_DEFS}
-            ${JIT_LIBRARY_DEFS}
-            -DLUA_ROOT=\"${CMAKE_INSTALL_PREFIX}\"
-            ${JIT_INCLUDE_DIRS}
-            -Wno-trigraphs
-            ${JIT_SOURCE_DEPFILE_FLAGS}
-            -c ${SOURCE_FILE} -o ${OBJECT_FILE}
-         DEPENDS ${SOURCE_FILE} ${JIT_GENERATED_HEADERS} "${JIT_SRC}/lj_ircall.h"
-            ${JIT_KOTUKU_HEADER_DEPENDENCIES} ${JIT_TIRI_HEADER_DEPENDENCIES}
-            ${JIT_HEADER_DEPENDENCIES}
-         ${JIT_SOURCE_DEPFILE_ARGS}
-         COMMENT "Compiling ${FILENAME}.cpp"
-         VERBATIM
-      )
-   endforeach()
-
-   if (WIN32)
-      # MinGW: Create library from individual object files
-      add_library(jit_lib STATIC)
-      target_sources(jit_lib PRIVATE ${JIT_OBJECT_FILES} ${JIT_VM_OBJ})
-      set_target_properties(jit_lib PROPERTIES LINKER_LANGUAGE C)
-   else ()
-      # Unix: Compile VM assembly with explicit flags, then create library
-
-      # Compile VM assembly file
-      add_custom_command(
-         OUTPUT ${JIT_VM_O}
-         COMMAND ${CMAKE_CXX_COMPILER} ${JIT_COMMON_CXXFLAGS}
-            -funwind-tables -DLUAJIT_UNWIND_EXTERNAL
-            ${JIT_NON_MSVC_DEFS}
-            ${JIT_LIBRARY_DEFS}
-            ${JIT_INCLUDE_DIRS}
-            -c ${JIT_VM_S} -o ${JIT_VM_O}
-         DEPENDS ${JIT_VM_S}
+   if (NOT WIN32)
+      # Only the generated assembly needs a custom compiler invocation.
+      add_custom_command (
+         OUTPUT "${JIT_VM_OBJ}"
+         COMMAND "${CMAKE_CXX_COMPILER}" -fPIC -funwind-tables -DLUAJIT_UNWIND_EXTERNAL
+            ${JIT_NON_MSVC_DEFS} "$<$<CONFIG:Debug>:-DLUA_USE_ASSERT>"
+            "$<$<CONFIG:Debug,RelWithDebInfo>:-g>"
+            -c "${JIT_VM_S}" -o "${JIT_VM_OBJ}"
+         DEPENDS "${JIT_VM_S}"
+         COMMAND_EXPAND_LISTS
          COMMENT "Compiling JIT VM assembly"
-         VERBATIM
-      )
-
-      # Create library from individual object files
-      add_library(jit_lib STATIC)
-      target_sources(jit_lib PRIVATE ${JIT_OBJECT_FILES} ${JIT_VM_O})
-      set_target_properties(jit_lib PROPERTIES LINKER_LANGUAGE C)
+         VERBATIM)
    endif ()
 
-   add_dependencies(jit_lib jit_codegen)
-
-   set_target_properties(jit_lib PROPERTIES
-      OUTPUT_NAME "jitlib"
-      ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/jit/lib"
-   )
-
-   # Set link path for tiri module
-   set (JIT_LINK "${CMAKE_BINARY_DIR}/jit/lib/${CMAKE_STATIC_LIBRARY_PREFIX}jitlib${CMAKE_STATIC_LIBRARY_SUFFIX}")
-
-   # Create INTERFACE library to encapsulate JIT usage requirements
-   add_library(jit_interface INTERFACE)
-   target_include_directories(jit_interface INTERFACE "${JIT_SRC}")
-   target_compile_definitions(jit_interface INTERFACE ${JIT_COMMON_DEFS})
-
-   add_custom_target(jitlib DEPENDS jit_lib)  # Create an alias for backward compatibility
+   add_library (jit_lib STATIC ${JIT_CORE_SOURCES} "${JIT_VM_OBJ}")
+   set_target_properties (jit_lib PROPERTIES OUTPUT_NAME jitlib POSITION_INDEPENDENT_CODE ON
+      ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/jit/lib")
+   target_compile_options (jit_lib PRIVATE -funwind-tables -Wno-invalid-offsetof -Wno-trigraphs
+      "$<$<CONFIG:Debug,RelWithDebInfo>:-fno-omit-frame-pointer>"
+      "$<$<CONFIG:Release,MinSizeRel>:-fomit-frame-pointer>")
+   target_compile_definitions (jit_lib PRIVATE ${JIT_COMMON_DEFS} LUAJIT_DISABLE_BUFFER LUAJIT_UNWIND_EXTERNAL
+      LUA_ROOT="${CMAKE_INSTALL_PREFIX}" "$<$<CONFIG:Debug>:LUA_USE_ASSERT>")
+   if (WIN32)
+      target_compile_definitions (jit_lib PRIVATE LJ_PDB_BUILD_DIR="${LJ_PDB_BUILD_PATH}"
+         LJ_PDB_INSTALL_DIR="${LJ_PDB_INSTALL_PATH}")
+   endif ()
+   if (JIT_TARGET_ARCH STREQUAL "x64")
+      set_source_files_properties ("${JIT_SRC}/runtime/lj_bulk_avx2.cpp" PROPERTIES COMPILE_OPTIONS -mavx2)
+   endif ()
 endif ()
+
+target_include_directories (jit_lib PRIVATE ${JIT_INCLUDE_DIRS})
+add_dependencies (jit_lib jit_codegen)
+add_custom_target (jitlib DEPENDS jit_lib)
+
+add_library (jit_interface INTERFACE)
+target_include_directories (jit_interface INTERFACE "${JIT_SRC}")
+target_compile_definitions (jit_interface INTERFACE ${JIT_COMMON_DEFS})
 
 # Tiri library build
 
@@ -815,11 +559,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT KOTUKU_STATIC)
    set_property (TARGET ${MOD} APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.map")
 endif ()
 
-if (TARGET ${MOD}_defs)
-   add_dependencies (${MOD} ${MOD}_defs)
-endif ()
-
-add_dependencies (${MOD} ${FFI_PROJECT} jitlib jit_codegen)
+add_dependencies (${MOD} ${FFI_PROJECT} jit_codegen git_version_refresh)
 
 if (BUILD_DEFS)
    add_dependencies (jit_codegen core_defs)
@@ -863,13 +603,14 @@ set (TIRI_SOURCES "${MOD}.cpp" "bytecode_storage.cpp" "packaging/cache_manifest.
    "${JIT_SRC}/parser/parser.cpp"
    "${JIT_SRC}/parser/import_interface.cpp"
    "${JIT_SRC}/parser/lexer.cpp"
-   "${JIT_SRC}/parser/parser_unit_tests.cpp")
+   "${TIRI_BUILD_IDENTITY_CPP}")
 
 if (INCLUDE_TIPS)
    list (APPEND TIRI_SOURCES "${JIT_SRC}/parser/parser_tips.cpp")
 endif ()
 
 if (UNIT_TESTS)
+   list (APPEND TIRI_SOURCES "${JIT_SRC}/parser/parser_unit_tests.cpp")
    list (APPEND TIRI_SOURCES "tests/unit_cache_manifest.cpp")
    list (APPEND TIRI_SOURCES "tests/unit_import_module_format.cpp")
    list (APPEND TIRI_SOURCES "tests/unit_import_module_cache.cpp")
@@ -896,27 +637,17 @@ if (NOT DISABLE_DISPLAY)
    list (APPEND TIRI_SOURCES "tiri_input.cpp")
 endif ()
 
-# Generate the same current-commit build marker used by `origo --version`.  Refreshing at build time prevents an
-# existing build tree from retaining the commit that was current when CMake was last configured.
-
-set (TIRI_BUILD_IDENTITY_H "${JIT_BUILD_DIR}/tiri_build_identity.h")
-set (TIRI_BUILD_IDENTITY_ARGS
-   "-DSRC_DIR=${PROJECT_SOURCE_DIR}"
-   "-DVERSION_IN=${CMAKE_CURRENT_SOURCE_DIR}/tiri_build_identity.h.in"
-   "-DVERSION_OUT=${TIRI_BUILD_IDENTITY_H}")
-
-execute_process (
-   COMMAND ${CMAKE_COMMAND} ${TIRI_BUILD_IDENTITY_ARGS}
-      -P "${PROJECT_SOURCE_DIR}/src/origo/generate_version.cmake")
-
-add_custom_target (tiri_build_identity ALL
-   COMMAND ${CMAKE_COMMAND} ${TIRI_BUILD_IDENTITY_ARGS}
-      -P "${PROJECT_SOURCE_DIR}/src/origo/generate_version.cmake"
-   BYPRODUCTS "${TIRI_BUILD_IDENTITY_H}"
-   COMMENT "Refreshing Tiri bytecode build identity"
-   VERBATIM)
-
-add_dependencies (${MOD} tiri_build_identity)
+# Source-specific PRV_TIRI, LUA_CORE and LUA_LIB definitions must precede the module and VM headers.
+if (KOTUKU_PCH)
+   target_precompile_headers (${MOD} PRIVATE
+      "$<$<COMPILE_LANGUAGE:CXX>:<kotuku/strings.hpp$<ANGLE-R>>"
+      "$<$<COMPILE_LANGUAGE:CXX>:<ankerl/unordered_dense.h$<ANGLE-R>>"
+      "$<$<COMPILE_LANGUAGE:CXX>:<format$<ANGLE-R>>"
+      "$<$<COMPILE_LANGUAGE:CXX>:<memory$<ANGLE-R>>"
+      "$<$<COMPILE_LANGUAGE:CXX>:<unordered_map$<ANGLE-R>>"
+      "$<$<COMPILE_LANGUAGE:CXX>:<unordered_set$<ANGLE-R>>")
+   set_source_files_properties ("${TIRI_BUILD_IDENTITY_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+endif ()
 
 target_sources (${MOD} PRIVATE ${TIRI_SOURCES})
 
@@ -927,13 +658,14 @@ target_include_directories (${MOD} PRIVATE
    "${JIT_SRC}/lib"
    "${JIT_SRC}/parser"
    "${JIT_SRC}/runtime"
+   "${CMAKE_CURRENT_SOURCE_DIR}"
    "${JIT_BUILD_DIR}"
    "${FFI_INSTALL_DIR}/include")
 
 target_link_libraries (${MOD} PRIVATE
    jit_interface
    ${FFI_LINK}
-   ${JIT_LINK}
+   jit_lib
    ${MATH_LINK}) # The link order matters, math must come last
 
 if (WIN32 AND NOT MSVC)

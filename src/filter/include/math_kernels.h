@@ -9,7 +9,7 @@
 #include <limits>
 #include "filter_sampling.h"
 #include "../../link/linear_rgb.h"
-#include "../../link/simd.h"
+#include "../../link/simd_avx2.h"
 
 namespace math_kernels {
 

@@ -21,7 +21,7 @@
 #define IS ==
 #endif
 
-#include "../../link/simd.h"
+#include "../../link/simd_avx2.h"
 
 namespace signed_distance {
 

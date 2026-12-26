@@ -14,7 +14,7 @@ add_library (${MOD})
 set_module_defaults (${MOD} "Flt")
 
 if (MSVC)
-   target_compile_options (${MOD} PRIVATE /GS- /MP)
+   target_compile_options (${MOD} PRIVATE /GS- /MP /bigobj)
 else ()
    target_compile_options (${MOD} PRIVATE
      "$<${GCC_COMPAT}:$<BUILD_INTERFACE:-Wno-narrowing;-Wno-uninitialized>>")
@@ -110,14 +110,34 @@ endif ()
 
 target_sources (${MOD} PRIVATE ${filter_sources})
 
+if (KOTUKU_UNITY_BUILD)
+   # Keep the module infrastructure and large lighting implementation separate.  Batch classes and tests
+   # independently so enabling tests never changes a production batch.
+   set_target_properties (${MOD} PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
+   # Generated maEvaluate tables and anonymous test helpers collide within a translation unit.
+   set_source_files_properties (classes/filter_curve.cpp tests/unit_filter_motionblur.cpp
+      tests/unit_filter_slopeblur.cpp tests/unit_filter_radialblur.cpp tests/unit_filter_resample.cpp
+      PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+   foreach (group classes tests)
+      set (index 0)
+      foreach (source IN LISTS filter_sources)
+         if (source MATCHES "/${group}/" AND NOT source MATCHES "/filter_lighting.cpp$")
+            math (EXPR batch "${index} / 6")
+            set_source_files_properties ("${source}" PROPERTIES UNITY_GROUP "${group}_${batch}")
+            math (EXPR index "${index} + 1")
+         endif ()
+      endforeach ()
+   endforeach ()
+endif ()
+
 target_include_directories (${MOD} PRIVATE
    "${CMAKE_CURRENT_SOURCE_DIR}/include"
    "${PROJECT_SOURCE_DIR}/src/vector"
    "${PROJECT_SOURCE_DIR}/src/vector/agg/include")
 
-# vector.h has no include guard and the filter sources do not include it, so it is always the precompiled header.
+# The filter sources expect the private vector and filter layouts before any other includes.
 
-target_precompile_headers (${MOD} PRIVATE
+kotuku_module_headers (${MOD} KOTUKU_PCH
    "${PROJECT_SOURCE_DIR}/src/vector/vector.h" "include/filter.h")
 
 target_link_libraries (${MOD} PRIVATE vector_common linear_rgb unicode ${MATH_LINK})

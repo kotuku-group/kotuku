@@ -1,0 +1,45 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: windows-2022
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: ilammy/setup-nasm@v1
+      - uses: mozilla-actions/sccache-action@v0.0.9
+
+      # Ninja honours compiler launchers.  Avoid MSVC /Yc and /Yu compilations that bypass sccache.
+      - name: Configure MSVC with Ninja
+        run: >-
+          cmake --preset ci -DCMAKE_BUILD_TYPE=Release -DORIGO_CONSOLE=ON
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+
+      - name: Build and install
+        run: cmake --build build/ci --target install --parallel
+
+      - name: Report compiler cache statistics
+        if: always()
+        run: sccache --show-stats
+
+      - name: Smoke test the installed modules
+        run: ctest --preset ci -C Release --no-tests=error -R "^(tiri_bytecode_files|filter_pipeline|webrtc_peer_loopback)$"

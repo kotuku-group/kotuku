@@ -984,7 +984,8 @@ cmake --build build/agents --config [BuildType] --target xquery --parallel
 ```
 
 **Dependency Note:**
-The XQuery module depends on the XML module for document structures and the schema system. Always build XML before XQuery in dependency order.
+XQuery shares the XML unescape and schema objects.  CMake builds these and orders generated headers automatically.
+Install both XML and XQuery for runtime tests.
 
 ## Integration Points
 

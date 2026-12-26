@@ -1,3 +1,4 @@
+#include "../../link/simd_avx2.h"
 #include "signed_distance.h"
 #include "filter_derivatives.h"
 #include "unit_filter_check.h"

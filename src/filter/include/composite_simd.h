@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "../../link/simd_avx2.h"
 #include "filter.h"
 #include "composite_blend.h"
 #include "filter_simd.h"

@@ -1,5 +1,6 @@
 // Included by filter_turbulence.cpp so the scalar and SIMD kernels use the same seeded tables.
 
+#include "../../link/simd_avx2.h"
 #include "unit_filter_check.h"
 #include <bit>
 

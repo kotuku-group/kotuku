@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include "../../link/simd.h"
+#include "../../link/simd_avx2.h"
 
 inline bool filter_simd_lerp_available()
 {

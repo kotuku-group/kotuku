@@ -78,6 +78,7 @@ within the output format is handled by #DomainPolicy.  Only pixels within the pr
 
 *********************************************************************************************************************/
 
+#include "../../link/simd_avx2.h"
 #include "math_kernels.h"
 
 static int math_operator_arity(MTH Operator)

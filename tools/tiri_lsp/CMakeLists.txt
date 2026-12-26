@@ -8,7 +8,7 @@ set(TIRI_LSP_API_DOCS_ZIP "${TIRI_LSP_VSCODE_PLUGIN_DIR}/api-docs.zip")
 
 # The VSIX packages the XML API documentation as api-docs.zip, which is created by the plugin's prepublish script.
 
-file(GLOB_RECURSE TIRI_LSP_API_DOCS CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/docs/xml/modules/*.xml")
+file(GLOB_RECURSE TIRI_LSP_API_DOCS "${PROJECT_SOURCE_DIR}/docs/xml/modules/*.xml")
 
 find_program(NPM_EXECUTABLE NAMES npm.cmd npm)
 

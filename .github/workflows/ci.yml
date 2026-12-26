@@ -17,6 +17,10 @@ jobs:
     name: ${{ matrix.os }} - ${{ matrix.build_type }}
     runs-on: ${{ matrix.os }}
 
+    env:
+      CCACHE_COMPRESS: "true"
+      CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+
     strategy:
       fail-fast: false
       matrix:
@@ -39,6 +43,8 @@ jobs:
       run: |
         bash .github/scripts/apt_install.sh \
           ccache \
+          ninja-build \
+          lld \
           libx11-dev \
           libxext-dev \
           libxfixes-dev \
@@ -54,7 +60,7 @@ jobs:
       uses: hendrikmuhs/ccache-action@v1.2
       with:
         key: ${{ runner.os }}-${{ matrix.build_type }}
-        max-size: 500M
+        max-size: 2G
         variant: ${{ 'ccache' }}
 
     - name: Configure CMake (FastBuild)
@@ -67,6 +73,10 @@ jobs:
 
     - name: Build
       run: cmake --build build/ci --config ${{ matrix.build_type }} --parallel
+
+    - name: Report compiler cache statistics
+      if: always()
+      run: ccache -s
 
     - name: Install
       run: cmake --install build/ci --config ${{ matrix.build_type }}

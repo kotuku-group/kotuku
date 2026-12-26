@@ -4,7 +4,7 @@
 #pragma once
 
 #include "flow_direction_field.h"
-#include "../../link/simd.h"
+#include "../../link/simd_avx2.h"
 
 #ifdef KOTUKU_AVX2
 

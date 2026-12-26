@@ -17,8 +17,8 @@ Points to remember:
   such as `ERR` but no objects or Core calls, so that unit tests and fuzz targets can compile a single layer without
   the framework.  Only the socket adapters (`ice/ice_socket`, `turn/turn_socket`) and `peer_engine` create Network
   objects; their unit tests are registered as `NATIVE` and link Core.
-* CMake defines a source list for each layer (`WEBRTC_STUN_SOURCES`, `WEBRTC_SCTP_SOURCES` and so on).  Add new files
-  to the matching list rather than to individual test targets.
+* Add protocol sources to their shared `webrtc_layer` in CMake.  Keep STUN and SCTP source lists shared with
+  the fuzz targets, which compile those files directly with instrumentation.
 * Use relative includes between folders, e.g. `#include "../stun/stun.h"`.
 * The module IDL is generated into `module_def.c`, and class definitions into each class folder's `*_def.c`.  Run the
   `build_headers` target after changing `webrtc.tdl` or embedded class documentation.

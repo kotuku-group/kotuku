@@ -294,6 +294,43 @@ inline void resample_numeric(const filter_feedback_state &State, const target_vi
    });
 }
 
+// MSVC 19.44 crashes when the nested pixel callbacks are inside a templated lambda.
+
+template<filter_interpolation Interpolation>
+inline void draw_transform(const filter_feedback_state &State, const target_view &Target, const options &Options,
+   const transform_geometry &Geometry, FEM Edge, const TClipRectangle<int> &Clip, const TClipRectangle<int> &Output)
+{
+   if (State.Format IS filter_surface_format::RGBA8) {
+      const filter_rgba_sampler input{ State.Data.get(), State.Stride, 0, 0, State.Width, State.Height };
+      const int alpha = ((State.Alpha IS filter_alpha::STRAIGHT) and (not State.NormalMap)) ?
+         Options.AlphaByte : -1;
+      auto sample = [&](const auto &FinishPixel) {
+         auto write = [&](int X, int Y, double SX, double SY) {
+            auto dest = Target.row(Y) + X * 4;
+            input.sample<Interpolation>(dest, SX, SY, Edge, alpha);
+            FinishPixel(dest, dest, X, Y);
+         };
+         draw_static_transform(Clip.left, Clip.top, Output, Geometry, nullptr, write);
+      };
+      if (Options.Decay IS 1.0) sample([](uint8_t *, const uint8_t *, int, int) { });
+      else with_rgba_decay(State, Options, sample);
+   }
+   else {
+      const int components = filter_components(State.Format);
+      const filter_float_sampler input{ State.Data.get(), State.Stride, components,
+         0, 0, State.Width, State.Height };
+      auto write = [&](int X, int Y, double SX, double SY) {
+         auto dest = (float *)Target.row(Y) + X * components;
+         if (not input.sample<Interpolation>(dest, SX, SY, Edge)) std::fill_n(dest, components, 0.0f);
+         else if (components IS 4) write_hdr_pixel(dest, dest[0], dest[1], dest[2], float(dest[3] * Options.Decay));
+         else {
+            for (int c = 0; c < components; ++c) dest[c] *= float(Options.Decay);
+         }
+      };
+      draw_static_transform(Clip.left, Clip.top, Output, Geometry, nullptr, write);
+   }
+}
+
 } // namespace detail
 
 //********************************************************************************************************************
@@ -439,39 +476,10 @@ inline bool transform(const filter_feedback_state &State, const target_view &Tar
       Geometry.Inverse.translate(-0.5, -0.5);
    }
 
-   auto draw = [&]<filter_interpolation Interpolation>() {
-      if (State.Format IS filter_surface_format::RGBA8) {
-         const filter_rgba_sampler input{ State.Data.get(), State.Stride, 0, 0, State.Width, State.Height };
-         const int alpha = ((State.Alpha IS filter_alpha::STRAIGHT) and (not State.NormalMap)) ?
-            Options.AlphaByte : -1;
-         auto sample = [&](const auto &FinishPixel) {
-            auto write = [&](int X, int Y, double SX, double SY) {
-               auto dest = Target.row(Y) + X * 4;
-               input.sample<Interpolation>(dest, SX, SY, Edge, alpha);
-               FinishPixel(dest, dest, X, Y);
-            };
-            draw_static_transform(Clip.left, Clip.top, Output, Geometry, nullptr, write);
-         };
-         if (Options.Decay IS 1.0) sample([](uint8_t *, const uint8_t *, int, int) { });
-         else detail::with_rgba_decay(State, Options, sample);
-      }
-      else {
-         const int components = filter_components(State.Format);
-         const filter_float_sampler input{ State.Data.get(), State.Stride, components,
-            0, 0, State.Width, State.Height };
-         auto write = [&](int X, int Y, double SX, double SY) {
-            auto dest = (float *)Target.row(Y) + X * components;
-            if (not input.sample<Interpolation>(dest, SX, SY, Edge)) std::fill_n(dest, components, 0.0f);
-            else if (components IS 4) write_hdr_pixel(dest, dest[0], dest[1], dest[2], float(dest[3] * Options.Decay));
-            else {
-               for (int c = 0; c < components; ++c) dest[c] *= float(Options.Decay);
-            }
-         };
-         draw_static_transform(Clip.left, Clip.top, Output, Geometry, nullptr, write);
-      }
-   };
-   if (Geometry.Nearest) draw.operator()<filter_interpolation::NEAREST>();
-   else draw.operator()<filter_interpolation::BILINEAR>();
+   if (Geometry.Nearest) {
+      detail::draw_transform<filter_interpolation::NEAREST>(State, Target, Options, Geometry, Edge, Clip, Output);
+   }
+   else detail::draw_transform<filter_interpolation::BILINEAR>(State, Target, Options, Geometry, Edge, Clip, Output);
    return true;
 }
 
