@@ -38,7 +38,7 @@ module({ name="XML", src="xml.cpp", copyright="Paul Manias © 2001-2026", versio
       Attribs(std::move(pAttribs))
       { }
 
-   XTag() { XTag(0); }
+   XTag() : XTag(0) { }
 
    inline CSTRING name() const { return Attribs[0].Name.c_str(); }
    inline bool hasContent() const { return (!Children.empty()) and (Children[0].Attribs[0].Name.empty()); }
@@ -304,12 +304,7 @@ inline void NewAttrib(XTag *Tag, const std::string_view Name, const T Value) {
 }
 
 inline std::string GetContent(const XTag &Tag) {
-   std::string value;
-   for (auto &scan : Tag.Children) {
-      if (scan.Attribs.empty()) continue;
-      if (scan.Attribs[0].isContent()) value.append(scan.Attribs[0].Value);
-   }
-   return value;
+   return Tag.getContent();
 }
 
 //********************************************************************************************************************

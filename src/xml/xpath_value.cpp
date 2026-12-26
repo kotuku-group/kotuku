@@ -9,7 +9,7 @@
 //   - Type conversion methods (to_boolean, to_number, to_string, to_node_set)
 //   - Node-set string value extraction
 //   - Numeric conversion with NaN and infinity handling
-//   - Schema type integration and validation
+//   - Schema type integration
 //   - String normalisation and formatting for XPath numeric output
 //
 // The implementation ensures consistent type coercion semantics across all XPath operations, integrating with
@@ -19,13 +19,9 @@
 
 #include <kotuku/modules/xml.h>
 
-#include "../xml/schema/schema_types.h"
-#include "../xml/schema/type_checker.h"
-#include "../xml/xml.h"
+#include "schema/schema_types.h"
 
-#include <algorithm>
 #include <cmath>
-#include <cctype>
 #include <cstdlib>
 #include <limits>
 #include <optional>
@@ -96,20 +92,11 @@ std::string format_xpath_number(double Value)
    return result;
 }
 
-std::optional<bool> parse_schema_boolean(std::string_view Value)
+std::optional<bool> parse_schema_boolean(std::string_view Value, bool Trim)
 {
-   auto trimmed = trim_view(Value);
-   if (trimmed.empty()) return std::nullopt;
-
-   if ((trimmed.length() IS 1) and (trimmed[0] IS '1')) return true;
-   if ((trimmed.length() IS 1) and (trimmed[0] IS '0')) return false;
-
-   std::string lowered(trimmed);
-   std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char Ch) { return char(std::tolower(Ch)); });
-
-   if (lowered.compare("true") IS 0) return true;
-   if (lowered.compare("false") IS 0) return false;
-
+   if (Trim) Value = trim_view(Value);
+   if ((Value IS "1") or kt::iequals(Value, "true")) return true;
+   if ((Value IS "0") or kt::iequals(Value, "false")) return false;
    return std::nullopt;
 }
 
@@ -173,6 +160,17 @@ std::string XPathVal::node_string_value(XTag *Node)
    return value;
 }
 
+double XPathVal::node_set_number(const XPathValue &Value)
+{
+   if (Value.node_set.empty()) return std::numeric_limits<double>::quiet_NaN();
+   if (Value.node_set_string_override.has_value()) return string_to_number(*Value.node_set_string_override);
+   if (not Value.node_set_attributes.empty()) {
+      if (auto attribute = Value.node_set_attributes[0]) return string_to_number(attribute->Value);
+   }
+   if (not Value.node_set_string_values.empty()) return string_to_number(Value.node_set_string_values[0]);
+   return string_to_number(node_string_value(Value.node_set[0]));
+}
+
 double XPathVal::to_number() const
 {
    auto schema_type = get_schema_type();
@@ -193,16 +191,7 @@ double XPathVal::to_number() const
       case XPVT::DateTime: {
          return string_to_number(StringValue);
       }
-      case XPVT::NodeSet: {
-         if (node_set.empty()) return std::numeric_limits<double>::quiet_NaN();
-         if (node_set_string_override.has_value()) return string_to_number(*node_set_string_override);
-         if (not node_set_attributes.empty()) {
-            const XMLAttrib *attribute = node_set_attributes[0];
-            if (attribute) return string_to_number(attribute->Value);
-         }
-         if (not node_set_string_values.empty()) return string_to_number(node_set_string_values[0]);
-         return string_to_number(node_string_value(node_set[0]));
-      }
+      case XPVT::NodeSet: return node_set_number(*this);
       case XPVT::Map:
       case XPVT::Array:
          return std::numeric_limits<double>::quiet_NaN();
@@ -322,26 +311,7 @@ bool XPathVal::has_schema_info() const
 
 void XPathVal::set_schema_type(std::shared_ptr<xml::schema::SchemaTypeDescriptor> TypeInfo)
 {
-   schema_type_info = TypeInfo;
-   schema_validated = false;
-}
-
-bool XPathVal::validate_against_schema() const
-{
-   if (schema_validated and schema_type_info) return true;
-
-   auto descriptor = schema_type_info;
-   auto &registry_ref = xml::schema::registry();
-   if (not descriptor) {
-      auto inferred_type = xml::schema::schema_type_for_xpath(Type);
-      descriptor = registry_ref.find_descriptor(inferred_type);
-      if (not descriptor) return false;
-      schema_type_info = descriptor;
-   }
-
-   xml::schema::TypeChecker checker(registry_ref);
-   schema_validated = checker.validate_value(*this, *descriptor);
-   return schema_validated;
+   schema_type_info = std::move(TypeInfo);
 }
 
 xml::schema::SchemaType XPathVal::get_schema_type() const

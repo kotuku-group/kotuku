@@ -1,250 +1,222 @@
--- Comprehensive error handling and edge case tests
+-- XML error handling and parser boundary cases
 
    include 'xml'
 
------------------------------------------------------------------------------------------------------------------------
--- Test malformed XML handling
-
 @Test function MalformedXML()
-   -- Test unclosed tags
-   xml = obj.new("xml", { flags = XMF_WELL_FORMED })
-   err = xml.setKey("Statement", "<root><unclosed></root>")
-   assert(err != ERR_Okay, "Should reject unclosed tags in well-formed mode")
+   local xml <close> = obj.new('xml', { statement = '<old/>', flags = XMF_WELL_FORMED })
+   local old_id = xml.tags[0].id
+   check xml.mtGetTag(old_id)
+   try
+      xml.statement = '<root><unclosed></root>'
+   except e
+      assert(e.code is ERR_UnbalancedXML, 'Expected a mismatched closing tag error')
+   success
+      assert(false, 'Well-formed mode should reject an unclosed tag')
+   end
 
-   -- Test invalid characters in tag names
-   xml2 = obj.new("xml")
-   err = xml2.setKey("Statement", "<123invalid>content</123invalid>")
-   -- Should still parse in loose mode but may generate warnings
+   assert(xml.parseError is ERR_UnbalancedXML, 'Keep the parse error after discarding an invalid document')
+   assert(#xml.tags is 0, 'A failed replacement should discard partial tags')
+   assert(xml.mtGetTag(old_id) is ERR_NotFound, 'A failed replacement should invalidate old tag IDs')
+   try
+      local statement = xml.statement
+   except e
+      assert(e.code is ERR_FieldNotSet, 'An empty document should have no statement')
+   success
+      assert(false, 'Do not serialise a partially parsed document')
+   end
+
+   xml.statement = '<root/>'
+   assert(#xml.tags is 1, 'A valid statement should parse after an error')
+   assert(xml.acDataFeed(nil, DATA_XML, '<broken>') is ERR_UnbalancedXML, 'Reject an incomplete append')
+   assert(xml.statement is '<root/>', 'A failed append should preserve the existing document')
+
+   local loose <close> = obj.new('xml', {})
+   loose.statement = '<123invalid>content</123invalid>'
+   assert(loose.tags[0].attribs[0].name is '123invalid', 'Relaxed mode should retain the name')
 end
-
------------------------------------------------------------------------------------------------------------------------
--- Test empty XML document
 
 @Test function EmptyDocument()
-   xml = obj.new("xml", { statement = "" })
-   assert(not xml.tags or #xml.tags is 0, "Empty document should have no tags")
-
-   -- Test whitespace-only document
+   local xml <close> = obj.new('xml', { statement = '' })
+   assert(not xml.tags or #xml.tags is 0, 'An empty document should have no tags')
    try
-      xml2 = obj.new("xml", { statement = "   \n\t  " })
-      assert(not xml2.tags or #xml2.tags is 0, "Whitespace-only document should have no tags")
-   end -- Raising an exception because there is no data to parse is acceptable
+      xml.statement = '   \n\t  '
+   except e
+      assert(e.code is ERR_InvalidData, 'Whitespace alone contains no XML')
+   success
+      assert(false, 'A non-empty statement must contain a tag')
+   end
 end
-
------------------------------------------------------------------------------------------------------------------------
--- Test very large XML documents
 
 @Test function LargeDocument()
-   -- Generate a large XML document
-   parts = {'<root>'}
+   local parts = array<str> { '<root>' }
    for i in {1 into 1000} do
-      parts.insert('<item id="' .. i .. '">Content ' .. i .. '</item>')
+      parts.push(f'<item id="{i}">Content {i}</item>')
    end
-   parts.insert('</root>')
-   largeXML = parts.concat()
+   parts.push('</root>')
 
-   xml = obj.new("xml", { statement = largeXML })
-   assert(xml.tags, "Large document should parse successfully")
-   assert(#xml.tags[1].children is 1000, "All 1000 items should be parsed")
+   local xml <close> = obj.new('xml', { statement = parts.concat() })
+   assert(#xml.tags[0].children is 1000, 'All 1000 items should be parsed')
 end
-
------------------------------------------------------------------------------------------------------------------------
--- Test invalid method parameters
 
 @Test function InvalidParameters()
-   xml = obj.new("xml", {
-      statement = '<root><child id="test"/></root>'
-   })
-
-   -- Test invalid tag ID
-   err, value = xml.mtGetAttrib(99999, 'id')
-   assert(err is ERR_NotFound, "Should return NotFound for invalid tag ID")
-
-   -- Test nil XPath
-   err, result = xml.mtSearch(nil)
-   assert(err is ERR_NullArgs, "Should return NullArgs for nil XPath")
-
-   -- Test empty XPath
-   err, result = xml.mtSearch("")
-   assert(err != ERR_Okay, "Should fail for empty XPath")
+   local xml <close> = obj.new('xml', { statement = '<root><child id="test"/></root>' })
+   assert(xml.mtGetAttrib(-1, 'id') is ERR_NotFound, 'A missing tag should return NotFound')
+   assert(xml.mtSearch(nil) is ERR_NullArgs, 'A missing expression should return NullArgs')
+   assert(xml.mtSearch('') is ERR_NullArgs, 'An empty expression should return NullArgs')
 end
 
------------------------------------------------------------------------------------------------------------------------
--- Test readonly mode
-
 @Test function ReadOnlyMode()
-   xml = obj.new("xml", {
-      statement = '<root><child/></root>',
+   local xml <close> = obj.new('xml', { statement = '<root><child/></root>', flags = XMF_READ_ONLY })
+   local root_id = xml.tags[0].id
+   assert(xml.mtSetAttrib(root_id, XMS_NEW, 'newattr', 'value') is ERR_ReadOnly, 'Expected read-only attributes')
+   assert(xml.mtInsertXML(root_id, XMI_CHILD, '<newchild/>') is ERR_ReadOnly, 'Expected insertion to fail')
+   assert(xml.mtRemoveTag(root_id, 1) is ERR_ReadOnly, 'Expected removal to fail')
+end
+
+@Test function NamespaceHandling()
+   local xml <close> = obj.new('xml', {
+      statement = '<root xmlns:ns="http://example.com"><ns:child ns:attr="value"/></root>',
+      flags = XMF_NAMESPACE_AWARE
+   })
+
+   local _, id = check xml.mtSearch('/root/ns:child')
+   local _, value = check xml.mtGetAttrib(id, 'ns:attr')
+   assert(value is 'value', 'The namespace-qualified attribute should be preserved')
+end
+
+@Test function SpecialCharacters()
+   local source = '<root attr="&lt;&gt;&amp;&quot;">&lt;special&gt; &amp; content</root>'
+   local xml <close> = obj.new('xml', { statement = source })
+   local _, attr = check xml.mtGetAttrib(xml.tags[0].id, 'attr')
+   assert(attr is '<>&"', 'Attribute references should be decoded')
+   local _, result = check xml.mtSerialise(0, 0)
+   assert(result is source, 'Serialisation should escape text and attribute values')
+end
+
+@Test function RepeatedSearches()
+   local xml <close> = obj.new('xml', {
+      statement = '<root><item>1</item><item>2</item><item>3</item></root>',
       flags = XMF_READ_ONLY
    })
 
-   rootId = xml.tags[1].id
-
-   -- Attempt to modify readonly XML
-   err = xml.mtSetAttrib(rootId, XMS_NEW, 'newattr', 'value')
-   assert(err is ERR_ReadOnly, "Should reject modifications in readonly mode")
-
-   err, newId = xml.mtInsertXML(rootId, XMI_CHILD, '<newchild/>')
-   assert(err is ERR_ReadOnly, "Should reject insertions in readonly mode")
-
-   err = xml.mtRemoveTag(rootId, 1)
-   assert(err is ERR_ReadOnly, "Should reject removals in readonly mode")
-end
-
------------------------------------------------------------------------------------------------------------------------
--- Test namespace handling
-
-@Test function NamespaceHandling()
-   xml = obj.new("xml", {
-      statement = '<root xmlns:ns="http://example.com"><ns:child ns:attr="value"/></root>'
-   })
-
-   -- Namespaces should be preserved as part of tag/attribute names
-   assert(xml.tags, "Namespace XML should parse")
-
-   err, nsId = xml.mtSearch('/root/ns:child')
-   if err is ERR_Okay then
-      err, value = xml.mtGetAttrib(nsId, 'ns:attr')
-      assert(err is ERR_Okay and value is "value", "Namespace attribute not preserved")
+   for _, path in array<str> { '/root/item', '//item' } do
+      local count = 0
+      check xml.mtSearch(path, function(XML, TagID, Attrib)
+         count++
+      end)
+      assert(count is 3, f'Expected three matches for {path}')
    end
 end
-
------------------------------------------------------------------------------------------------------------------------
--- Test special characters and encoding
-
-@Test function SpecialCharacters()
-   xml = obj.new("xml", {
-      statement = '<root attr="&lt;&gt;&amp;&quot;">&lt;special&gt; &amp; content</root>'
-   })
-
-   assert(xml.tags, "XML with escaped characters should parse")
-
-   rootId = xml.tags[1].id
-   err, attrValue = xml.mtGetAttrib(rootId, 'attr')
-   assert(err is ERR_Okay, "Should retrieve escaped attribute")
-   -- Note: Values should be unescaped after parsing
-end
-
------------------------------------------------------------------------------------------------------------------------
--- Test concurrent access (if supported)
-
-@Test function ConcurrentAccess()
-   xml = obj.new("xml", {
-      statement = '<root><item>1</item><item>2</item><item>3</item></root>',
-      flags = XMF_READ_ONLY  -- Read-only for safe concurrent access
-   })
-
-   -- Multiple FindTag operations should work safely
-   count1 = 0
-   err1, result1 = xml.mtSearch('/root/item', function(XML, TagID, Attrib)
-      count1 = count1 + 1
-   end)
-
-   count2 = 0
-   err2, result2 = xml.mtSearch('//item', function(XML, TagID, Attrib)
-      count2 = count2 + 1
-   end)
-
-   assert(count1 is 3 and count2 is 3, "Concurrent access should work correctly")
-end
-
------------------------------------------------------------------------------------------------------------------------
--- Test memory limits and cleanup
 
 @Test function MemoryHandling()
-   -- Test creating and destroying many XML objects
-   for i in {1 into 100} do
-      xml = obj.new("xml", {
-         statement = '<root><data>' .. "x".rep(1000) .. '</data></root>'
-      })
+   local statement = '<root><data>' .. string.rep('x', 1000) .. '</data></root>'
+   for i in {0 to 100} do
+      local xml <close> = obj.new('xml', { statement = statement })
+      assert(#xml.tags is 1, f'Failed to parse document {i}')
    end
 end
 
------------------------------------------------------------------------------------------------------------------------
--- Test XPath edge cases
-
 @Test function XPathEdgeCases()
-   xml = obj.new("xml", {
+   local xml <close> = obj.new('xml', {
       statement = '<root><item name="test[1]"/><item name="test@attr"/></root>'
    })
 
-   -- Test escaping special XPath characters in attribute values
-   err, id = xml.mtSearch('/root/item[@name="test[1]"]')
-   -- This may or may not work depending on XPath implementation
-
-   -- Test very long XPath expressions
-   longPath = '/root' .. '/item'.rep(50)
-   err, result = xml.mtSearch(longPath)
-   assert(err is ERR_Search, "Should fail gracefully for invalid long paths")
+   check xml.mtSearch('/root/item[@name="test[1]"]')
+   assert(xml.mtSearch('/root' .. string.rep('/item', 50)) is ERR_Search, 'Expected no match for a long path')
+   assert(xml.mtSearch('/root[') != ERR_Okay, 'Expected a compilation error for an incomplete predicate')
+   assert(xml.errorMsg??, 'A compilation failure should include a diagnostic')
+   check xml.mtSearch('/root/item[@name="test@attr"]')
+   assert(not xml.errorMsg??, 'A successful search should clear the previous diagnostic')
 end
 
------------------------------------------------------------------------------------------------------------------------
--- Test serialization edge cases
+@Test function SerialisationEdgeCases()
+   local source = '<root><empty/><cdata><![CDATA[Special <content>]]></cdata></root>'
+   local xml <close> = obj.new('xml', { statement = source })
+   local _, result = check xml.mtSerialise(0, XMF_INCLUDE_SIBLINGS)
+   assert(result is source, 'The document should retain the CDATA section')
 
-@Test function SerializationEdgeCases()
-   xml = obj.new("xml", {
-      statement = '<root><empty/><cdata><![CDATA[Special <content>]]></cdata></root>'
-   })
-
-   -- Test serialization of various node types
-   err, serialized = xml.mtSerialise(0, XMF_INCLUDE_SIBLINGS)
-   assert(err is ERR_Okay, "Serialization should succeed")
-   assert(#serialized > 0, "Serialized string should not be empty")
-
-   -- Test partial serialization
-   childId = xml.tags[1].children[1].id
-   err, partialSerialized = xml.mtSerialise(childId, 0)
-   assert(err is ERR_Okay, "Partial serialization should succeed")
+   local child_id = xml.tags[0].children[0].id
+   local _, partial = check xml.mtSerialise(child_id, 0)
+   assert(partial is '<empty/>', 'Expected only the first child')
+   local _, siblings = check xml.mtSerialise(child_id, XMF_INCLUDE_SIBLINGS)
+   assert(result is '<root>' .. siblings .. '</root>', 'Expected both children in document order')
 end
-
------------------------------------------------------------------------------------------------------------------------
--- Test performance with deep nesting
 
 @Test function DeepNesting()
-   -- Create deeply nested XML
-   parts = {}
-   depth = 100
-
+   local depth = 100
+   local parts = array<str> {}
+   local path = ''
    for i in {1 into depth} do
-      parts.insert('<level' .. i .. '>')
+      parts.push(f'<level{i}>')
+      path ..= f'/level{i}'
    end
-   parts.insert('Deep content')
+   parts.push('Deep content')
    for i in {depth into 1 by -1} do
-      parts.insert('</level' .. i .. '>')
+      parts.push(f'</level{i}>')
    end
 
-   deepXML = parts.concat()
-   xml = obj.new("xml", { statement = deepXML })
-
-   assert(xml.tags, "Deep nesting should parse successfully")
-
-   -- Test deep XPath navigation
-   deepPath = '/level1'
-   for i in {2 into depth} do
-      deepPath = deepPath .. '/level' .. i
-   end
-
-   err, deepId = xml.mtSearch(deepPath)
-   assert(err is ERR_Okay, "Deep XPath should succeed")
+   local xml <close> = obj.new('xml', { statement = parts.concat() })
+   local _, id = check xml.mtSearch(path)
+   local _, content = check xml.mtGetContent(id)
+   assert(content is 'Deep content', 'Expected to find the innermost element')
 end
 
------------------------------------------------------------------------------------------------------------------------
--- Test attribute limits
-
 @Test function AttributeLimits()
-   -- Create element with many attributes
-   parts = {'<root'}
+   local parts = array<str> { '<root' }
    for i in {1 into 100} do
-      parts.insert(' attr' .. i .. '="value' .. i .. '"')
+      parts.push(f' attr{i}="value{i}"')
    end
-   parts.insert('/>')
+   parts.push('/>')
 
-   manyAttrsXML = parts.concat()
-   xml = obj.new("xml", { statement = manyAttrsXML })
+   local xml <close> = obj.new('xml', { statement = parts.concat() })
+   local _, value = check xml.mtGetAttrib(xml.tags[0].id, 'attr50')
+   assert(value is 'value50', 'The middle attribute should be accessible')
+end
 
-   assert(xml.tags, "Many attributes should parse successfully")
+@Test function MissingXPathTarget()
+   local xml <close> = obj.new('xml', { statement = '<root><child/></root>' })
+   assert(xml.mtFilter('/missing') is ERR_Search, 'Filtering requires a matching tag')
+   assert(xml.errorMsg is 'No matching tag found', 'Expected the filter diagnostic')
+   assert(xml.mtInsertXPath('/missing', XMI_CHILD, '<new/>') is ERR_Search, 'Insertion requires a target')
+   assert(xml.errorMsg is 'XPath did not resolve to a valid location.', 'Expected the insertion diagnostic')
+   check xml.mtRemoveXPath('/missing', 1)
+   local _, result = check xml.mtSerialise(0, 0)
+   assert(result is '<root><child/></root>', 'Missing targets should leave the tree unchanged')
+end
 
-   rootId = xml.tags[1].id
-   err, value = xml.mtGetAttrib(rootId, 'attr50')
-   assert(err is ERR_Okay and value is 'value50', "Middle attribute should be accessible")
+@Test function SaveFilteredSubtree()
+   local xml <close> = obj.new('xml', { statement = '<root><keep><child/></keep><discard/></root>' })
+   local output <close> = obj.new('file', { flags = FL_READ|FL_WRITE|FL_NEW|FL_BUFFER })
+
+   check xml.mtFilter('/root/keep')
+   check xml.acSaveToObject(output, 0)
+
+   check output.acSeek(0, SEEK_START)
+   local saved <close> = obj.new('xml', { source = output })
+   local _, result = check saved.mtSerialise(0, XMF_INCLUDE_SIBLINGS)
+   assert(result is '<keep><child/></keep>', 'The first save after filtering should contain only the selected subtree')
+end
+
+@Test function RemoveAdjacentMatches()
+   local xml <close> = obj.new('xml', { statement = '<root><item/><item/><last/></root>' })
+   check xml.mtRemoveXPath('/root/item', 2)
+   local _, result = check xml.mtSerialise(0, 0)
+   assert(result is '<root><last/></root>', 'Removing adjacent matches should preserve the following sibling')
+end
+
+@Test function StrippedDeclaration()
+   local xml <close> = obj.new('xml', {
+      flags = XMF_WELL_FORMED|XMF_STRIP_HEADERS,
+      statement = '<?xml version="1.0" standalone="yes"?><root/>'
+   })
+   assert(xml.flags has XMF_STANDALONE, 'Stripping the declaration should preserve standalone')
+   local tags = xml.tags
+   assert(#tags is 1 and tags[0].attribs[0].name is 'root', 'Only the root element should remain')
+   try
+      xml.statement = '<?xml version=unquoted?><root/>'
+   except e
+      assert(e.code is ERR_InvalidData, 'Expected an invalid declaration error')
+   success
+      assert(false, 'Stripped declarations should still be checked for well-formedness')
+   end
 end

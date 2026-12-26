@@ -1,15 +1,12 @@
 
 #pragma once
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
 #include <string_view>
-#include <unordered_map>
-#include <deque>
-#include <unordered_set>
 #include <functional>
-#include <map>
 #include <optional>
 #include <ankerl/unordered_dense.h>
 
@@ -17,19 +14,11 @@
 #include "../link/simd.h"
 #include <kotuku/modules/xquery.h>
 
-#include <concepts>
 #include <ranges>
 #include <algorithm>
 #include <bit>
 
-// XML entity escape sequences
-constexpr std::string_view xml_entities[] = {
-   "&amp;", "&lt;", "&gt;", "&quot;"
-};
-
-constexpr char xml_chars[] = { '&', '<', '>', '"' };
-
-// Optimized lookup table for XML character escaping
+// Lookup table for XML character escaping
 constexpr std::array<const char*, 256> xml_escape_table = []() {
    std::array<const char*, 256> table{};
    for (int i = 0; i < 256; ++i) {
@@ -42,24 +31,7 @@ constexpr std::array<const char*, 256> xml_escape_table = []() {
    return table;
 }();
 
-struct XMLStringHash {
-   using is_avalanching = void;
-   using is_transparent = void;
-
-   [[nodiscard]] size_t operator()(std::string_view Value) const noexcept {
-      return ankerl::unordered_dense::hash<std::string_view>{}(Value);
-   }
-
-   [[nodiscard]] size_t operator()(const std::string &Value) const noexcept {
-      return (*this)(std::string_view(Value));
-   }
-
-   [[nodiscard]] size_t operator()(CSTRING Value) const noexcept {
-      return (*this)(std::string_view(Value));
-   }
-};
-
-template<typename Value> using XMLStringLookupMap = ankerl::unordered_dense::map<std::string, Value, XMLStringHash, std::equal_to<>>;
+template<typename Value> using XMLStringLookupMap = xml::schema::SchemaStringMap<Value>;
 using XMLStringMap = XMLStringLookupMap<std::string>;
 
 enum class XMLEntityKind { INTERNAL, EXTERNAL, UNPARSED };
@@ -178,12 +150,6 @@ struct ParseState {
                                           PrefixMap(parent.PrefixMap), DefaultNamespace(parent.DefaultNamespace),
                                           CurrentBase(parent.CurrentBase) { }
 
-   inline bool operator!=(ParseState const &rhs) const {return !(*this == rhs);}
-
-   inline bool operator==(ParseState const &rhs) const {
-      return (cursor.data() == rhs.cursor.data());
-   }
-
    inline size_t operator-(ParseState const &rhs) const {
       return (cursor.data() - rhs.cursor.data());
    }
@@ -193,17 +159,6 @@ using TAGS = objXML::TAGS;
 using CURSOR = kt::vector<XTag>::iterator;
 
 //********************************************************************************************************************
-// Generic lookup templates with concepts
-
-template<typename Key>
-concept MapKey = std::equality_comparable<Key> and std::default_initializable<Key>;
-
-template<typename Map, typename SearchKey>
-[[nodiscard]] inline auto find_in_map(const Map &SourceMap, const SearchKey &Key) noexcept -> const typename Map::mapped_type *
-{
-   auto it = SourceMap.find(Key);
-   return (it != SourceMap.end()) ? &it->second : nullptr;
-}
 
 template<typename Map, typename SearchKey>
 [[nodiscard]] inline auto find_in_map(Map &SourceMap, const SearchKey &Key) noexcept -> typename Map::mapped_type *
@@ -215,7 +170,6 @@ template<typename Map, typename SearchKey>
 //********************************************************************************************************************
 
 using URI_STR = std::string;
-using PREFIX = std::string;
 
 class extXML : public objXML {
    public:
@@ -238,9 +192,6 @@ class extXML : public objXML {
    extXML(objMetaClass *ClassPtr, OBJECTID ObjectID) : objXML(ClassPtr, ObjectID), StaleMap(true) {
       LineNo = 1;
       ParseError = ERR::Okay;
-   }
-
-   ~extXML() {
    }
 
    [[nodiscard]] ankerl::unordered_dense::map<int, XTag *> & getMap() {
@@ -280,14 +231,8 @@ class extXML : public objXML {
    // For a given tag, return its vector array and cursor position.
 
    [[nodiscard]] TAGS * getInsert(XTag *Tag, CURSOR &Iterator) {
-      TAGS *tags;
-
-      if (Tag->ParentID) {
-         auto parent = getTag(Tag->ParentID);
-         if (parent) tags = &parent->Children;
-         else return nullptr;
-      }
-      else tags = &Tags;
+      auto tags = getTags(Tag);
+      if (not tags) return nullptr;
 
       for (auto it = tags->begin(); it != tags->end(); it++) {
          if (it->ID IS Tag->ID) {
@@ -317,28 +262,32 @@ class extXML : public objXML {
       return find_in_map(NSRegistry, Hash);
    }
 
-   // Fast implementation of ResolvePrefix() for internal use,
+   // The schema validator also needs the URI text when namespace tracking is disabled.
 
-   [[nodiscard]] inline ERR resolvePrefix(const std::string_view Prefix, int TagID, uint32_t &Result) {
+   [[nodiscard]] static const std::string * resolvePrefix(std::string_view Prefix, const XTag &Tag, bool CaseSensitive)
+   {
+      auto matches = [CaseSensitive](std::string_view Name, std::string_view Expected) {
+         return CaseSensitive ? (Name IS Expected) : kt::iequals(Name, Expected);
+      };
+
+      for (const auto &attrib : Tag.Attribs | std::views::drop(1)) {
+         std::string_view name = attrib.Name;
+         if (Prefix.empty()) {
+            if (matches(name, "xmlns")) return &attrib.Value;
+         }
+         else if (matches(name.substr(0, 6), "xmlns:") and matches(name.substr(6), Prefix)) return &attrib.Value;
+      }
+
+      return nullptr;
+   }
+
+   [[nodiscard]] inline ERR resolvePrefix(std::string_view Prefix, int TagID, uint32_t &Result) {
       for (auto tag = getTag(TagID); tag; tag = getTag(tag->ParentID)) {
-         // Check this tag's attributes for namespace declarations using ranges
-         auto attribs_view = tag->Attribs | std::views::drop(1);
-
-         auto it = std::ranges::find_if(attribs_view, [&](const auto& attrib) {
-            // Check for xmlns:prefix="uri" declarations
-            if (attrib.Name.starts_with("xmlns:") and attrib.Name.size() > 6) {
-               return attrib.Name.substr(6) IS Prefix;
-            }
-            // Check for default namespace if looking for empty prefix
-            return (attrib.Name IS "xmlns") and Prefix.empty();
-         });
-
-         if (it != attribs_view.end()) {
-            Result = kt::strhash(it->Value);
+         if (auto uri = resolvePrefix(Prefix, *tag, true)) {
+            Result = kt::strhash(*uri);
             return ERR::Okay;
          }
-
-         if (!tag->ParentID) break; // Reached root
+         if (not tag->ParentID) break;
       }
 
       return ERR::Search;
@@ -378,16 +327,6 @@ class extXML : public objXML {
       if (it != BaseURIMap.end()) return &it->second;
       return nullptr;
    }
-};
-
-template<typename F>
-concept XMLCallback = requires(F f, extXML* xml, XTag& tag, const char* attrib) {
-   { f(xml, tag, attrib) } -> std::same_as<ERR>;
-};
-
-template<typename F>
-concept XTagPredicate = requires(F f, const XTag& tag) {
-   { f(tag) } -> std::convertible_to<bool>;
 };
 
 constexpr std::array<uint64_t, 4> name_char_table = []() {

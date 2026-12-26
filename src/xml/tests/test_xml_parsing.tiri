@@ -363,3 +363,30 @@ end
    assert(children[0].attribs[0].name is "empty", "First empty element name incorrect")
    assert(children[1].attribs[0].name is "empty-self", "Second empty element name incorrect")
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Nested raw sections retain their inner delimiters and count newlines once.
+
+@Test function NestedRawData()
+   local raw = 'before\n<![CDATA[inner]]>\n<![NDATA[more]]>after'
+   local xml <close> = obj<XML> { statement='<r><![NDATA[' .. raw .. ']]><tail/></r>' }
+   local children = xml.tags[0].children
+   assert(#children is 2 and children[0].attribs[0].value is raw, 'Preserve nested raw data verbatim')
+   assert(children[1].attribs[0].name is 'tail' and children[1].lineNo is 3, 'Resume after the outer delimiter')
+
+   local copy <close> = obj<XML> { statement=xml.statement, flags=XMF_WELL_FORMED }
+   local _, content = check copy.mtGetContent(copy.tags[0].id)
+   assert(content is raw, 'Embedded CDATA terminators should survive serialisation and reparsing')
+   check copy.mtSearch('/r/tail')
+end
+
+@Test function UnterminatedRawData()
+   local xml <close> = obj<XML> { flags=XMF_STRIP_CONTENT }
+   try
+      xml.statement = '<r><![NDATA[missing end'
+   except e
+      assert(e.code is ERR_InvalidData, 'Expected a missing raw section terminator')
+   success
+      assert(false, 'An unterminated raw section should fail even when content is stripped')
+   end
+end

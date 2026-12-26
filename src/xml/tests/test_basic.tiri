@@ -1,6 +1,6 @@
 -- Flute tests for XML
 
-   include 'xml'
+   module xml as mXML
 
 @BeforeAll function init(State)
    global glXML = obj.new("xml", { path = State.folder .. "test.xml" })
@@ -24,7 +24,7 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
--- Test the FindTag() callbacks and GetTag() method.
+-- Test the Search() callbacks and GetTag() method.
 
 @Test function Indexing()
    totalFunctions = 0
@@ -102,8 +102,49 @@ end
       if (not first) then first = func.children[0].attribs[0].value end
       last = func.children[0].attribs[0].value
    end)
-   assert(err is ERR_Okay, "FindTag() failed.")
+   assert(err is ERR_Okay, "Search() failed.")
 
    assert(first is "A.FirstFunction", "List not sorted as expected.")
    assert(last is "Z.LastFunction", "List not sorted as expected.")
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- NodeSet and NIL share the same type number.  A populated query result must be convertible.
+
+@Test function NodeSetConversions()
+   local xml <close> = obj<XML> { statement='<r><n value="8">12.5</n><n>3</n></r>' }
+   local query <close> = obj<XQuery> { statement='/r/n' }
+   check query.mtEvaluate(xml)
+   local _, number = check mXML.XValueToNumber(query.result)
+   assert(number is 12.5, 'Use the first node for numeric conversion')
+
+   local _, nodes = check mXML.XValueNodes(query.result)
+   local children = xml.tags[0].children
+   assert(#nodes is 2 and nodes[0].id is children[0].id and nodes[1].id is children[1].id,
+      'Return the original node pointers in document order')
+
+   query.statement = '/r/n/@value'
+   check query.mtEvaluate(xml)
+   local _, value = check mXML.XValueToNumber(query.result)
+   assert(value is 8, 'An attribute result must use the attribute value')
+
+   query.statement = 'count(/r/n)'
+   check query.mtEvaluate(xml)
+   assert(mXML.XValueNodes(query.result) is ERR_Mismatch, 'A scalar cannot be returned as a node set')
+end
+
+@Test function SequenceNodeConversions()
+   local xml <close> = obj<XML> { statement='<r><n>12</n></r>' }
+   local query <close> = obj<XQuery> { statement='(/r/n, /r/n/text())' }
+   check query.mtEvaluate(xml)
+   local _, nodes = check mXML.XValueNodes(query.result)
+   local n = xml.tags[0].children[0]
+   assert(#nodes is 2 and nodes[0].id is n.id and nodes[1].id is n.children[0].id,
+      'A sequence of elements and text nodes should retain both nodes')
+
+   for _, expression in array<str> { '1 to 3', '(/r/n, 7)', '(/r/n, 1 to 3)' } do
+      query.statement = expression
+      check query.mtEvaluate(xml)
+      assert(mXML.XValueNodes(query.result) is ERR_Mismatch, f'Reject non-node items in {expression}')
+   end
 end

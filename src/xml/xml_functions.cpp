@@ -13,19 +13,11 @@
 //
 // This module ensures consistent XML output formatting and provides the building blocks for safe XML generation.
 
-#include <ankerl/unordered_dense.h>
-#include <format>
-#include <vector>
-#include <utility>
-
-#include "unescape.h"
-#include "uri_utils.h"
-
 static void output_attribvalue(std::string_view String, std::ostringstream &Output)
 {
    size_t last_pos = 0;
    for (size_t i = 0; i < String.size(); ++i) {
-      auto escape = xml_escape_table[static_cast<unsigned char>(String[i])];
+      auto escape = xml_escape_table[uint8_t(String[i])];
       if (escape) {
          // Output any unescaped characters before this one
          if (i > last_pos) {
@@ -391,7 +383,7 @@ static ERR extract_content(extXML *Self, TAGS &Tags, ParseState &State, const XM
 }
 
 //********************************************************************************************************************
-// Called by txt_to_xml() to extract the next tag from an XML string.  This function also recurses into itself.
+// Restore inherited namespace bindings and base URIs when leaving a tag.
 
 class NamespaceScopeGuard {
    private:
@@ -447,206 +439,215 @@ class BaseScopeGuard {
    }
 };
 
-static ERR parse_tag(extXML *Self, TAGS &Tags, ParseState &State, XMLReferenceContext &References)
+//********************************************************************************************************************
+
+static ERR parse_comment(extXML *Self, TAGS &Tags, ParseState &State)
 {
-   enum { RAW_NONE=0, RAW_CDATA, RAW_NDATA };
-
    kt::Log log(__FUNCTION__);
+   const auto line_no = Self->LineNo;
 
-   log.traceBranch("%.*s", int(State.cursor.size()), State.cursor.data());
-   const bool well_formed = References.Strict;
-
-   NamespaceScopeGuard namespace_guard(State);
-   BaseScopeGuard base_guard(State);
-
-   if (State.current() != '<') {
-      log.warning("Malformed XML statement detected.");
-      return ERR::InvalidData;
-   }
-
-   State.next(); // Skip '<'
-
-   auto line_no = Self->LineNo;
-
-   if (State.startsWith("!--")) {
-      if ((Self->Flags & XMF::INCLUDE_COMMENTS) IS XMF::NIL) {
-         if (auto i = State.cursor.find("-->"); i != State.cursor.npos) {
-            State.next(i + 3);
-            return ERR::NothingDone;
-         }
-         else {
-            log.warning("Detected malformed comment (missing --> terminator).");
-            return ERR::InvalidData;
-         }
+   if ((Self->Flags & XMF::INCLUDE_COMMENTS) IS XMF::NIL) {
+      if (auto i = State.cursor.find("-->"); i != State.cursor.npos) {
+         State.next(i + 3);
+         return ERR::NothingDone;
       }
-
-      State.next(3);
-      auto comment = State;
-      comment.skipTo("-->", Self->LineNo);
-
-      if (comment.done()) {
+      else {
          log.warning("Detected malformed comment (missing --> terminator).");
          return ERR::InvalidData;
       }
-
-      std::string comment_text(State.cursor.data(), comment - State);
-      auto &comment_tag = Tags.emplace_back(XTag(glTagID++, line_no, { { "", comment_text } }));
-      comment_tag.Flags |= XTF::COMMENT;
-      Self->BaseURIMap[comment_tag.ID] = State.CurrentBase;
-      State = comment;
-      State.next(3);
-      return ERR::Okay;
    }
 
-   line_no = Self->LineNo;
-   int8_t raw_content;
+   State.next(3);
+   auto text = State.cursor;
+   State.skipTo("-->", Self->LineNo);
 
-   if (State.startsWith("![CDATA[")) { raw_content = RAW_CDATA; State.next(8); }
-   else if (State.startsWith("![NDATA[")) { raw_content = RAW_NDATA; State.next(8); }
-   else raw_content = RAW_NONE;
+   if (State.done()) {
+      log.warning("Detected malformed comment (missing --> terminator).");
+      return ERR::InvalidData;
+   }
 
-   if (raw_content) {
-      // CDATA handler
+   auto comment_text = text.substr(0, text.size() - State.cursor.size());
+   auto &comment_tag = Tags.emplace_back(XTag(glTagID++, line_no, { { "", comment_text } }));
+   comment_tag.Flags |= XTF::COMMENT;
+   Self->BaseURIMap[comment_tag.ID] = State.CurrentBase;
+   State.next(3);
+   return ERR::Okay;
+}
 
-      auto content = State; // Save start of content
-      if (raw_content IS RAW_CDATA) {
-         State.skipTo("]]>", Self->LineNo);
-      }
-      else if (raw_content IS RAW_NDATA) {
-         int nest = 1;
-         while (not State.done()) {
-            if (State.startsWith("]]>")) {
-               nest--;
-               if (not nest) break;
-            }
-            else if ((State.startsWith("![CDATA[")) or (State.startsWith("![NDATA[")))  {
-               nest++;
-               State.next(8);
-            }
-            else if (State.current() IS '\n') Self->LineNo++;
+//********************************************************************************************************************
+
+static ERR parse_cdata(extXML *Self, TAGS &Tags, ParseState &State)
+{
+   kt::Log log(__FUNCTION__);
+   const auto line_no = Self->LineNo;
+   const bool nested = State.startsWith("![NDATA[");
+   State.next(8);
+   auto content = State.cursor;
+   if (not nested) {
+      State.skipTo("]]>", Self->LineNo);
+   }
+   else {
+      int nest = 1;
+      while (not State.done()) {
+         if (State.startsWith("]]>")) {
+            nest--;
+            if (not nest) break;
+            State.next(3);
          }
-      }
-
-      // CDATA counts as content and therefore can be stripped out if desired
-
-      if (((Self->Flags & XMF::STRIP_CONTENT) != XMF::NIL) or (State - content IS 0)) {
-         State.next(3);
-         return ERR::NothingDone;
-      }
-
-      if (State.done()) {
-         log.warning("Malformed XML:  A CDATA section is missing its closing string.");
-         return ERR::InvalidData;
-      }
-
-      // CDATA sections are assimilated into the parent tag as content
-
-      auto &cdata_tag = Tags.emplace_back(XTag(glTagID++, line_no, {
-         { "", std::string(content.cursor.data(), State - content) }
-      }));
-      cdata_tag.Flags |= XTF::CDATA;
-      Self->BaseURIMap[cdata_tag.ID] = State.CurrentBase;
-      State.next(3); // Skip "]]>"
-      return ERR::Okay;
-   }
-
-   if (State.startsWith("!DOCTYPE")) {
-      if (well_formed and State.Balance) return log.warning(ERR::InvalidData);
-      State.next(8);
-
-      if (well_formed or ((Self->Flags & XMF::PARSE_ENTITY) != XMF::NIL)) {
-         parse_doctype(Self, State, References);
-      }
-      else {
-         int depth = 0;
-         while (not State.done()) {
-            char ch = State.current();
-            if (ch IS '[') depth++;
-            else if ((ch IS ']') and depth) depth--;
-            else if ((ch IS '>') and (depth IS 0)) break;
-            if (ch IS '\n') Self->LineNo++;
+         else if (State.startsWith("<![CDATA[") or State.startsWith("<![NDATA[")) {
+            nest++;
+            State.next(9);
+         }
+         else {
+            if (State.current() IS '\n') Self->LineNo++;
             State.next();
          }
       }
+   }
 
-      if (State.current() IS '>') State.next();
-      else if (well_formed) return log.warning(ERR::UnbalancedXML);
+   if (State.done()) {
+      log.warning("Malformed XML:  A CDATA section is missing its closing string.");
+      return ERR::InvalidData;
+   }
+
+   // CDATA counts as content and therefore can be stripped out if desired
+
+   if (((Self->Flags & XMF::STRIP_CONTENT) != XMF::NIL) or (State.cursor.size() IS content.size())) {
+      State.next(3);
       return ERR::NothingDone;
    }
 
-   const bool strip_headers = (Self->Flags & XMF::STRIP_HEADERS) != XMF::NIL;
-   bool strip_declaration = false;
-   if (well_formed and (State.current() IS '?')) {
-      auto tail = State.cursor.substr(1);
-      const auto target = read_xml_name(tail);
-      if (target.empty()) return log.warning(ERR::InvalidData);
+   // CDATA sections are assimilated into the parent tag as content
 
-      if (not kt::iequals(target, "xml")) {
-         State.next(1 + target.size());
-         if ((not State.startsWith("?>")) and (uint8_t(State.current()) > 0x20)) {
-            return log.warning(ERR::InvalidData);
-         }
-         State.skipWhitespace(Self->LineNo);
-         const auto body = State.cursor;
-         State.skipTo("?>", Self->LineNo);
-         if (State.done()) return log.warning(ERR::UnbalancedXML);
-         const auto payload = body.substr(0, body.size() - State.cursor.size());
-         State.next(2);
-         if (strip_headers) return ERR::NothingDone;
+   auto &cdata_tag = Tags.emplace_back(XTag(glTagID++, line_no, {
+      { "", content.substr(0, content.size() - State.cursor.size()) }
+   }));
+   cdata_tag.Flags |= XTF::CDATA;
+   Self->BaseURIMap[cdata_tag.ID] = State.CurrentBase;
+   State.next(3); // Skip "]]>"
+   return ERR::Okay;
+}
 
-         auto &tag = Tags.emplace_back(XTag(glTagID++, line_no, {
-            { std::string("?").append(target), payload }
-         }));
-         tag.Flags |= XTF::INSTRUCTION;
-         Self->BaseURIMap[tag.ID] = State.CurrentBase;
-         return ERR::Okay;
+//********************************************************************************************************************
+
+static ERR parse_doctype_declaration(extXML *Self, ParseState &State, XMLReferenceContext &References)
+{
+   kt::Log log(__FUNCTION__);
+
+   if (References.Strict and State.Balance) return log.warning(ERR::InvalidData);
+   State.next(8);
+
+   if (References.Strict or ((Self->Flags & XMF::PARSE_ENTITY) != XMF::NIL)) {
+      parse_doctype(Self, State, References);
+   }
+   else {
+      int depth = 0;
+      while (not State.done()) {
+         char ch = State.current();
+         if (ch IS '[') depth++;
+         else if ((ch IS ']') and depth) depth--;
+         else if ((ch IS '>') and (depth IS 0)) break;
+         if (ch IS '\n') Self->LineNo++;
+         State.next();
       }
-      strip_declaration = strip_headers;
-   }
-   else if (strip_headers and ((State.current() IS '?') or (State.current() IS '!'))) {
-      State.skipTo('>', Self->LineNo);
-      if (State.current() IS '>') State.next();
-      return ERR::NothingDone;
    }
 
-   State.Balance++;
+   if (State.current() IS '>') State.next();
+   else if (References.Strict) return log.warning(ERR::UnbalancedXML);
+   return ERR::NothingDone;
+}
 
-   auto &tag = Tags.emplace_back(XTag(glTagID++, line_no));
-   std::string node_base = State.CurrentBase;
-   std::string inherited_base = State.CurrentBase;
+//********************************************************************************************************************
 
-   if (State.current() IS '?') tag.Flags |= XTF::INSTRUCTION; // Detect <?xml ?> style instruction elements.
-   else if ((State.current() IS '!') and (State.cursor.size() > 1) and (State.cursor[1] >= 'A') and (State.cursor[1] <= 'Z')) tag.Flags |= XTF::NOTATION;
+static ERR parse_processing_instruction(extXML *Self, TAGS &Tags, ParseState &State, std::string_view Target)
+{
+   kt::Log log(__FUNCTION__);
+   const auto line_no = Self->LineNo;
+   State.next(1 + Target.size());
+   if ((not State.startsWith("?>")) and (uint8_t(State.current()) > 0x20)) {
+      return log.warning(ERR::InvalidData);
+   }
+   State.skipWhitespace(Self->LineNo);
+   const auto body = State.cursor;
+   State.skipTo("?>", Self->LineNo);
+   if (State.done()) return log.warning(ERR::UnbalancedXML);
+   const auto payload = body.substr(0, body.size() - State.cursor.size());
+   State.next(2);
+   if ((Self->Flags & XMF::STRIP_HEADERS) != XMF::NIL) return ERR::NothingDone;
 
-   bool xml_instruction = ((tag.Flags & XTF::INSTRUCTION) != XTF::NIL);
-   bool is_xml_declaration = false;
+   auto &tag = Tags.emplace_back(XTag(glTagID++, line_no, {
+      { std::string("?").append(Target), payload }
+   }));
+   tag.Flags |= XTF::INSTRUCTION;
+   Self->BaseURIMap[tag.ID] = State.CurrentBase;
+   return ERR::Okay;
+}
 
-   // Extract all attributes within the tag
-   tag.Attribs.reserve(8); // Reserve space for typical attribute count
+//********************************************************************************************************************
 
+static void parse_namespace(extXML *Self, ParseState &State, NamespaceScopeGuard &Guard,
+   std::string_view Name, std::string_view Value)
+{
+   auto ns_hash = Self->registerNamespace(Value);
+   if (Name IS "xmlns") State.DefaultNamespace = ns_hash;
+   else if ((Name.size() > 6) and (Name[5] IS ':')) {
+      std::string prefix(Name.substr(6));
+      Self->Prefixes[prefix] = ns_hash;
+      auto [it, inserted] = State.PrefixMap.try_emplace(prefix, ns_hash);
+      Guard.registerInsertion(prefix, inserted, it->second);
+      it->second = ns_hash;
+   }
+}
+
+//********************************************************************************************************************
+
+static std::string_view read_attribute_value(ParseState &State, int &LineNo)
+{
+   const auto quote = State.current();
+   if ((quote IS '"') or (quote IS '\'')) {
+      State.next();
+      auto text = State.cursor;
+      State.skipTo(quote, LineNo);
+      auto value = text.substr(0, text.size() - State.cursor.size());
+      if (State.current() IS quote) State.next();
+      return value;
+   }
+
+   auto text = State.cursor;
+   while ((not State.done()) and (State.current() > 0x20) and (State.current() != '>')) {
+      if (State.startsWith("/>") or State.startsWith("?>")) break;
+      State.next();
+   }
+   return text.substr(0, text.size() - State.cursor.size());
+}
+
+//********************************************************************************************************************
+
+static ERR parse_tag_attributes(extXML *Self, XTag &Tag, ParseState &State, NamespaceScopeGuard &Guard, bool Strict)
+{
+   kt::Log log(__FUNCTION__);
+   const bool instruction = (Tag.Flags & XTF::INSTRUCTION) != XTF::NIL;
+   bool declaration = false;
+
+   Tag.Attribs.reserve(8);
    State.skipWhitespace(Self->LineNo);
    while ((not State.done()) and (State.current() != '>')) {
-      if (State.startsWith("/>")) break; // Termination checks
-      if (State.startsWith("?>")) break;
-
+      if (State.startsWith("/>") or State.startsWith("?>")) break;
       if (State.current() IS '=') return log.warning(ERR::InvalidData);
 
-      const bool check_attributes = well_formed and ((tag.Flags IS XTF::NIL) or is_xml_declaration);
+      const bool check_attributes = Strict and ((Tag.Flags IS XTF::NIL) or declaration);
       std::string_view name;
-
       if (check_attributes) {
          name = read_xml_name(State.cursor);
          if (name.empty()) return log.warning(ERR::InvalidData);
       }
-      else if (State.current() IS '"') {
-         // Quoted notation attributes are parsed as content values
-      }
-      else {
+      else if (State.current() != '"') {
          size_t length = 0;
-         while ((length < State.cursor.size()) and (uint8_t(State.cursor[length]) > 0x20) and
-                (State.cursor[length] != '>') and (State.cursor[length] != '=')) {
-            if ((State.cursor[length] IS '/') and (length + 1 < State.cursor.size()) and (State.cursor[length+1] IS '>')) break;
-            if ((State.cursor[length] IS '?') and (length + 1 < State.cursor.size()) and (State.cursor[length+1] IS '>')) break;
+         while (length < State.cursor.size()) {
+            const auto ch = State.cursor[length];
+            if ((uint8_t(ch) <= 0x20) or (ch IS '>') or (ch IS '=')) break;
+            if (((ch IS '/') or (ch IS '?')) and (length + 1 < State.cursor.size()) and
+                (State.cursor[length+1] IS '>')) break;
             length++;
          }
          name = State.cursor.substr(0, length);
@@ -655,143 +656,109 @@ static ERR parse_tag(extXML *Self, TAGS &Tags, ParseState &State, XMLReferenceCo
 
       State.skipWhitespace(Self->LineNo);
 
-      std::string name_string(name);
-      bool has_value = false;
-      std::string value_string;
-
       if (State.current() IS '=') {
          State.next();
          State.skipWhitespace(Self->LineNo);
-         if (check_attributes and ((tag.Attribs.empty()) or ((State.current() != '"') and (State.current() != '\'')))) {
+         if (check_attributes and (Tag.Attribs.empty() or ((State.current() != '"') and (State.current() != '\'')))) {
             return log.warning(ERR::InvalidData);
          }
 
-         std::string val;
-         val.reserve(64); // Reserve space for typical attribute value
+         auto value = read_attribute_value(State, Self->LineNo);
+         if (check_attributes) {
+            if (State.done() or (value.find('<') != value.npos)) return log.warning(ERR::InvalidData);
+            if (declaration and (value.find('&') != value.npos)) return log.warning(ERR::InvalidData);
+            if ((uint8_t(State.current()) > 0x20) and (State.current() != '>') and
+                (not State.startsWith("/>")) and (not State.startsWith("?>"))) return log.warning(ERR::InvalidData);
+         }
+         Tag.Attribs.emplace_back(name, value);
 
-         if (State.current() IS '"') {
-            State.next();
-            auto value_start = State.cursor.data();
-            State.skipTo('"', Self->LineNo); // SSE4.2-accelerated scan to the closing quote
-            val.assign(value_start, State.cursor.data() - value_start);
-            if (State.current() IS '"') State.next();
+         if (((Self->Flags & XMF::NAMESPACE_AWARE) != XMF::NIL) and name.starts_with("xmlns")) {
+            parse_namespace(Self, State, Guard, name, value);
          }
-         else if (State.current() IS '\'') {
-            State.next();
-            auto value_start = State.cursor.data();
-            State.skipTo('\'', Self->LineNo);
-            val.assign(value_start, State.cursor.data() - value_start);
-            if (State.current() IS '\'') State.next();
-         }
-         else {
-            auto value_start = State.cursor.data();
-            while ((not State.done()) and (State.current() > 0x20) and (State.current() != '>')) {
-               if ((State.current() IS '/') and (State.cursor.size() > 1) and (State.cursor[1] IS '>')) break;
-               if ((State.current() IS '?') and (State.cursor.size() > 1) and (State.cursor[1] IS '>')) break;
-               State.next();
-            }
-            val.assign(value_start, State.cursor.data() - value_start);
-         }
-
-         if (check_attributes and (State.done() or (val.find('<') != std::string::npos))) {
-            return log.warning(ERR::InvalidData);
-         }
-         if (well_formed and is_xml_declaration and (val.find('&') != std::string::npos)) {
-            return log.warning(ERR::InvalidData);
-         }
-         if (check_attributes and (uint8_t(State.current()) > 0x20) and (State.current() != '>') and
-             (not State.startsWith("/>")) and (not State.startsWith("?>"))) return log.warning(ERR::InvalidData);
-         value_string = val;
-         has_value = true;
-         tag.Attribs.emplace_back(name_string, val);
-
-         if ((Self->Flags & XMF::NAMESPACE_AWARE) != XMF::NIL) {
-            if (name.starts_with("xmlns")) {
-               auto ns_hash = Self->registerNamespace(val);
-
-               if (name IS "xmlns") {
-                  State.DefaultNamespace = ns_hash;
-               }
-               else if ((name.size() > 6) and (name[5] IS ':')) {
-                  std::string prefix(name.substr(6));
-                  Self->Prefixes[prefix] = ns_hash;
-                  auto result = State.PrefixMap.try_emplace(prefix, ns_hash);
-                  if (result.second) {
-                     namespace_guard.registerInsertion(prefix, true);
-                  }
-                  else {
-                     auto &existing = result.first->second;
-                     auto previous = existing;
-                     namespace_guard.registerInsertion(prefix, false, previous);
-                     existing = ns_hash;
-                  }
-               }
-            }
-         }
-      }
-      else if ((name.empty()) and (State.current() IS '"')) {
-         State.next();
-         auto value_state = State;
-         while ((not State.done()) and (State.current() != '"')) {
-            if (State.current() IS '\n') Self->LineNo++;
-            State.next();
-         }
-         tag.Attribs.emplace_back(name_string, std::string(value_state.cursor.data(), State - value_state));
-         if (State.current() IS '"') State.next();
-      }
-      else {
-         if (check_attributes and (not tag.Attribs.empty())) return log.warning(ERR::InvalidData);
-         tag.Attribs.emplace_back(name_string, std::string{});
-      }
-
-      if (has_value and kt::iequals(name_string, "xml:base")) {
-         std::string resolved;
-
-         if (value_string.empty()) {
-            resolved = inherited_base;
-         }
-         else if (inherited_base.empty()) {
-            resolved = value_string;
-         }
-         else {
-            resolved = xml::uri::resolve_relative_uri(value_string, inherited_base);
-         }
-
-         resolved = xml::uri::normalise_uri_separators(std::move(resolved));
-         node_base = resolved;
-         State.CurrentBase = resolved;
-         inherited_base = resolved;
-     }
-
-      if (xml_instruction) {
-         if (tag.Attribs.size() IS 1) {
-            is_xml_declaration = kt::iequals(tag.Attribs[0].Name, "?xml");
-         }
-         else if (is_xml_declaration and has_value and kt::iequals(name_string, "standalone")) {
-            if (kt::iequals(value_string, "yes")) Self->Flags |= XMF::STANDALONE;
+         if (kt::iequals(name, "xml:base")) State.CurrentBase = resolve_xml_base(value, State.CurrentBase);
+         if (declaration and kt::iequals(name, "standalone")) {
+            if (kt::iequals(value, "yes")) Self->Flags |= XMF::STANDALONE;
             else Self->Flags &= ~XMF::STANDALONE;
          }
       }
+      else if (name.empty() and (State.current() IS '"')) {
+         // Quoted notation attributes are parsed as content values.
+         Tag.Attribs.emplace_back(name, read_attribute_value(State, Self->LineNo));
+      }
+      else {
+         if (check_attributes and (not Tag.Attribs.empty())) return log.warning(ERR::InvalidData);
+         Tag.Attribs.emplace_back(name);
+      }
 
+      if (instruction and (Tag.Attribs.size() IS 1)) declaration = kt::iequals(name, "?xml");
       State.skipWhitespace(Self->LineNo);
    }
 
-   if (tag.Attribs.empty()) {
+   if (Tag.Attribs.empty()) {
       log.warning("No attributes parsed for tag at line %d", Self->LineNo);
       return ERR::Syntax;
    }
-   if (well_formed and (State.done() or (xml_instruction and (not State.startsWith("?>"))))) {
+   if (Strict and (State.done() or (instruction and (not State.startsWith("?>"))))) {
       return log.warning(ERR::UnbalancedXML);
    }
-   if (well_formed and (tag.Flags IS XTF::NIL) and State.startsWith("?>")) return log.warning(ERR::InvalidData);
+   if (Strict and (Tag.Flags IS XTF::NIL) and State.startsWith("?>")) return log.warning(ERR::InvalidData);
+   return ERR::Okay;
+}
 
-   if (strip_declaration) {
-      State.next(2);
-      State.Balance--;
-      Tags.pop_back();
+//********************************************************************************************************************
+// Parse one tag and recurse into its children with the current namespace and base URI scope.
+
+static ERR parse_tag(extXML *Self, TAGS &Tags, ParseState &State, XMLReferenceContext &References)
+{
+   kt::Log log(__FUNCTION__);
+   log.traceBranch("%.*s", int(State.cursor.size()), State.cursor.data());
+
+   if (State.current() != '<') {
+      log.warning("Malformed XML statement detected.");
+      return ERR::InvalidData;
+   }
+   State.next();
+
+   if (State.startsWith("!--")) return parse_comment(Self, Tags, State);
+   if (State.startsWith("![CDATA[") or State.startsWith("![NDATA[")) return parse_cdata(Self, Tags, State);
+   if (State.startsWith("!DOCTYPE")) return parse_doctype_declaration(Self, State, References);
+
+   const bool well_formed = References.Strict;
+   const bool strip_headers = (Self->Flags & XMF::STRIP_HEADERS) != XMF::NIL;
+   NamespaceScopeGuard namespace_guard(State);
+   BaseScopeGuard base_guard(State);
+
+   if (well_formed and (State.current() IS '?')) {
+      auto tail = State.cursor.substr(1);
+      const auto target = read_xml_name(tail);
+      if (target.empty()) return log.warning(ERR::InvalidData);
+      if (not kt::iequals(target, "xml")) return parse_processing_instruction(Self, Tags, State, target);
+
+      // Validate a stripped declaration and apply standalone without inserting a tag into the tree.
+      if (strip_headers) {
+         XTag declaration(glTagID++, Self->LineNo);
+         declaration.Flags = XTF::INSTRUCTION;
+         auto error = parse_tag_attributes(Self, declaration, State, namespace_guard, well_formed);
+         if (error != ERR::Okay) return error;
+         State.next(2);
+         return ERR::NothingDone;
+      }
+   }
+   else if (strip_headers and ((State.current() IS '?') or (State.current() IS '!'))) {
+      State.skipTo('>', Self->LineNo);
+      if (State.current() IS '>') State.next();
       return ERR::NothingDone;
    }
-   Self->BaseURIMap[tag.ID] = node_base;
+
+   State.Balance++;
+   auto &tag = Tags.emplace_back(XTag(glTagID++, Self->LineNo));
+   if (State.current() IS '?') tag.Flags |= XTF::INSTRUCTION;
+   else if ((State.current() IS '!') and (State.cursor.size() > 1) and
+            (State.cursor[1] >= 'A') and (State.cursor[1] <= 'Z')) tag.Flags |= XTF::NOTATION;
+
+   auto attribute_error = parse_tag_attributes(Self, tag, State, namespace_guard, well_formed);
+   if (attribute_error != ERR::Okay) return attribute_error;
+   Self->BaseURIMap[tag.ID] = State.CurrentBase;
 
    // Resolve prefixed tag names to namespace IDs
 
@@ -860,18 +827,9 @@ static ERR parse_tag(extXML *Self, TAGS &Tags, ParseState &State, XMLReferenceCo
 //********************************************************************************************************************
 // Parse a text string into XML tags.
 
-static ERR txt_to_xml(extXML *Self, TAGS &Tags, std::string_view Text)
+static ERR parse_tags(extXML *Self, TAGS &Tags, std::string_view Text)
 {
    kt::Log log(__FUNCTION__);
-
-   if (&Tags IS &Self->Tags) {
-      Self->DocType.clear();
-      Self->PublicID.clear();
-      Self->SystemID.clear();
-      Self->Declarations = {};
-      Self->BaseURIMap.clear();
-      Self->Flags &= ~XMF::STANDALONE;
-   }
 
    // Extract the tag information.  This loop will extract the top-level tags.  The parse_tag() function is recursive
    // to extract the child tags.
@@ -936,10 +894,35 @@ static ERR txt_to_xml(extXML *Self, TAGS &Tags, std::string_view Text)
       }
    }
 
-   Self->modified();
-
    log.trace("XML parsing complete.");
    return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// A failed document parse leaves the object empty.  Fragments are parsed into a separate list for insertion.
+
+static ERR txt_to_xml(extXML *Self, TAGS &Tags, std::string_view Text)
+{
+   const bool document = &Tags IS &Self->Tags;
+   if (document) {
+      Self->DocType.clear();
+      Self->PublicID.clear();
+      Self->SystemID.clear();
+      Self->Declarations = {};
+      Self->BaseURIMap.clear();
+      Self->Flags &= ~XMF::STANDALONE;
+   }
+
+   auto error = parse_tags(Self, Tags, Text);
+   if (error != ERR::Okay) {
+      if (not document) return error;
+      Tags.clear();
+      Self->BaseURIMap.clear();
+      Self->Flags &= ~XMF::STANDALONE;
+   }
+
+   Self->modified();
+   return error;
 }
 
 //********************************************************************************************************************
@@ -971,21 +954,16 @@ static void serialise_xml(XTag &Tag, std::ostringstream &Buffer, XMF Flags, size
    else if (Tag.Attribs[0].isContent()) {
       if (not Tag.Attribs[0].Value.empty()) {
          if ((Tag.Flags & XTF::CDATA) != XTF::NIL) {
-            Buffer << "<![CDATA[" << Tag.Attribs[0].Value << "]]>";
-         }
-         else {
-            // Use lookup table for efficient escaping (matching output_attribvalue)
-            const auto &str = Tag.Attribs[0].Value;
-            size_t last_pos = 0;
-            for (size_t j = 0; j < str.size(); ++j) {
-               if (auto escape = xml_escape_table[uint8_t(str[j])]; escape) {
-                  if (j > last_pos) Buffer.write(str.data() + last_pos, j - last_pos);
-                  Buffer << escape;
-                  last_pos = j + 1;
-               }
+            // Split embedded terminators between the brackets and the '>' to preserve nested raw text.
+            std::string_view text = Tag.Attribs[0].Value;
+            Buffer << "<![CDATA[";
+            for (auto end = text.find("]]>"); end != text.npos; end = text.find("]]>")) {
+               Buffer << text.substr(0, end + 2) << "]]><![CDATA[";
+               text.remove_prefix(end + 2);
             }
-            if (last_pos < str.size()) Buffer.write(str.data() + last_pos, str.size() - last_pos);
+            Buffer << text << "]]>";
          }
+         else output_attribvalue(Tag.Attribs[0].Value, Buffer);
       }
       if (readable) Buffer << '\n';
    }

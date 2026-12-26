@@ -9,7 +9,7 @@
     <version>1</version>
     <copyright>Paul Manias © 2001-2026</copyright>
     <description>
-<p>The XML module provides comprehensive support for XML 1.0 document parsing, manipulation, and querying.  It integrates with the XPath module to deliver a standards-compliant XML processing environment with extensive querying capabilities.</p>
+<p>The XML module provides comprehensive support for XML 1.0 document parsing, manipulation, and querying.  It integrates with the XQuery module to deliver a standards-compliant XML processing environment with extensive querying capabilities.</p>
 <header>XML Processing</header>
 <p>The module implements full XML 1.0 parsing and serialisation, including support for namespaces, attributes, CDATA sections, processing instructions, and DOCTYPE declarations.  Documents can be loaded from files, strings, or streams, and modified programmatically through a tree-based API.  The parser validates well-formedness and provides detailed error reporting for malformed documents.</p>
 <header>XPath 2.0+ Support</header>
@@ -44,7 +44,7 @@
       <param type="kt::vector&lt;XTag *&gt; *" name="Result">The node-set is returned here as an array of <st>XTag</st> structures.</param>
     </input>
     <description>
-<p>If an XPathValue represents a node-set (type <code>XPVT::NODE_SET</code>) then XValueToNodes() will return a direct pointer to the node-set array.</p>
+<p>For an XPathValue of type <code>XPVT::NodeSet</code>, XValueNodes() copies the node pointers into the result array.</p>
 <p>Note: The integrity of the array is not guaranteed if the original XML document is modified or freed.</p>
     </description>
     <result type="ERR">

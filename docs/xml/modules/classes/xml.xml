@@ -131,7 +131,7 @@ local err = xml.acDataFeed(nil, DATA_XML, '<first>First element</first>')
         <param type="STRING *" name="Result">The evaluation result is returned here.</param>
       </input>
       <description>
-<p>The Evaluate method allows the execution of XPath 2.0+ and XQuery 1.0+ expressions against the data contained within the XML object.  This is a lazy execution method that compiles and evaluates the provided expression in a single step, returning the result as a string.  For more complex scenarios or repeated evaluations, consider using the Compile and Evaluate functions in the XPath module.</p>
+<p>The Evaluate method allows the execution of XPath 2.0+ and XQuery 1.0+ expressions against the data contained within the XML object.  This is a lazy execution method that compiles and evaluates the provided expression in a single step, returning the result as a string.  For repeated evaluations, create an <class name="XQuery">XQuery</class> object and reuse its compiled statement.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
@@ -418,7 +418,7 @@ local err = xml.acDataFeed(nil, DATA_XML, '<first>First element</first>')
         <param type="XMI" name="Where" lookup="XMI">Use <code>PREV</code> or <code>NEXT</code> to insert behind or ahead of the target tag.  Use <code>CHILD</code> or <code>CHILD_END</code> for a child insert.</param>
       </input>
       <description>
-<p>This method is used to move XML tags within the XML tree structure.  It supports the movement of single and groups of tags from one index to another.  The client must supply the index of the tag that will be moved and the index of the target tag.  All child tags of the source will be included in the move.</p>
+<p>This method is used to move XML tags within the XML tree structure.  It supports the movement of single and groups of tags from one index to another.  The client must supply the index of the tag that will be moved and the index of the target tag.  All child tags of the source will be included in the move.  The range ends at the last available sibling if fewer than <code>Total</code> remain.  A destination inside a moved subtree is invalid.</p>
 <p>An insertion point relative to the target index must be specified in the <code>Where</code> parameter.  The source tag can be inserted as a child of the destination by using <code>XMI::CHILD</code> or <code>XMI::CHILD_END</code>.  To insert behind or after the target, use <code>XMI::PREV</code> or <code>XMI::NEXT</code>.</p>
       </description>
       <result>
@@ -459,11 +459,11 @@ local err = xml.acDataFeed(nil, DATA_XML, '<first>First element</first>')
       <tiriPrototype>err = RemoveTag(Index:num, Total:num)</tiriPrototype>
       <input>
         <param type="INT" name="Index">Reference to the tag that will be removed.</param>
-        <param type="INT" name="Total">The total number of sibling tags to delete, including the indicated tag.  A value of one or less removes only the indicated tag and its children.  The requested range should stay within the available sibling sequence.</param>
+        <param type="INT" name="Total">Number of siblings to delete, including the indicated tag.  Values below one are treated as one.</param>
       </input>
       <description>
 <p>The RemoveTag method is used to remove one or more tags from an XML structure.  Child tags will automatically be discarded as a consequence of using this method, in order to maintain a valid XML structure.</p>
-<p>This method can delete multiple sibling tags when the <code>Total</code> parameter is greater than 1.  Each selected tag and its children are removed.  The requested range should stay within the available sibling sequence.</p>
+<p>This method can delete multiple sibling tags when the <code>Total</code> parameter is greater than 1.  Each selected tag and its children are removed.  Removal stops at the last available sibling.</p>
 <p>Note: Removing tags will destabilise all cached address pointers that have been acquired from the XML object.</p>
       </description>
       <result>
@@ -734,8 +734,7 @@ local err = xml.acDataFeed(nil, DATA_XML, '<first>First element</first>')
       <access read="R" write="I">Read/Init</access>
       <type>OBJECTPTR</type>
       <description>
-<p>An XML document can be loaded from another object by referencing it here, on the condition that the object's class supports the Read action.</p>
-<p>If set post-initialisation, all currently loaded data will be cleared and the source object will be parsed automatically.</p>
+<p>Set Source before initialisation to read XML from an object that supports the Read action.  To replace the document after initialisation, set <fl>Path</fl> or <fl>Statement</fl>.</p>
       </description>
     </field>
 
@@ -778,7 +777,7 @@ local err = xml.acDataFeed(nil, DATA_XML, '<first>First element</first>')
     <constants lookup="XMF" comment="Standard flags for the XML class.">
       <const name="HAS_SCHEMA">Automatically defined when a schema has been loaded into the XML object.</const>
       <const name="INCLUDE_COMMENTS">By default, comments are stripped when parsing XML input unless this flag is specified.</const>
-      <const name="INCLUDE_SIBLINGS">Include siblings when building an XML string (<action>GetXMLString</action> only)</const>
+      <const name="INCLUDE_SIBLINGS">Include following siblings in <code>Serialise()</code>.</const>
       <const name="INCLUDE_WHITESPACE">By default the XML parser will skip content between tags when they contain pure whitespace.  Setting this flag will retain all whitespace.</const>
       <const name="INDENT">Indent the output of serialised XML to improve readability.</const>
       <const name="LOCK_REMOVE">Prevents removal of tags from the XML tree.  This specifically affects the RemoveTag and RemoveXPath methods.</const>

@@ -9,7 +9,7 @@ that is distributed with this package.  Please refer to it for further informati
 XML: Provides an interface for the management of structured data.
 
 The XML module provides comprehensive support for XML 1.0 document parsing, manipulation, and querying.  It integrates
-with the XPath module to deliver a standards-compliant XML processing environment with extensive querying capabilities.
+with the XQuery module to deliver a standards-compliant XML processing environment with extensive querying capabilities.
 
 <header>XML Processing</header>
 
@@ -53,6 +53,7 @@ document access.  XQuery support excludes the following:
 #include <format>
 #include <functional>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 #include "../link/unicode.h"
@@ -66,12 +67,17 @@ document access.  XQuery support excludes the following:
 JUMPTABLE_CORE
 
 static OBJECTPTR clXML = nullptr;
-static OBJECTPTR modContext = nullptr;
 static std::atomic<uint32_t> glTagID = 1;
 
 #include "xml_def.c"
 
 //*********************************************************************************************************************
+
+static std::string resolve_xml_base(std::string_view Value, std::string_view Inherited)
+{
+   auto resolved = Inherited.empty() ? std::string(Value) : xml::uri::resolve_relative_uri(Value, Inherited);
+   return xml::uri::normalise_uri_separators(std::move(resolved));
+}
 
 #include "xml_functions.cpp"
 
@@ -107,9 +113,7 @@ static std::atomic<uint32_t> glTagID = 1;
 
    std::string base = document_base(Document);
    for (auto iterator = chain.rbegin(); iterator != chain.rend(); ++iterator) {
-      if (base.empty()) base = *iterator;
-      else base = xml::uri::resolve_relative_uri(*iterator, base);
-      base = xml::uri::normalise_uri_separators(std::move(base));
+      base = resolve_xml_base(*iterator, base);
    }
 
    return base;
@@ -121,14 +125,7 @@ static void refresh_base_uris(extXML *Document, XTag &Node, const std::string &I
 
    for (size_t index = 1; index < Node.Attribs.size(); ++index) {
       const XMLAttrib &attrib = Node.Attribs[index];
-      if (!attribute_is_xml_base(attrib)) continue;
-
-      std::string resolved;
-      if (attrib.Value.empty()) resolved = InheritedBase;
-      else if (InheritedBase.empty()) resolved = attrib.Value;
-      else resolved = xml::uri::resolve_relative_uri(attrib.Value, InheritedBase);
-
-      node_base = xml::uri::normalise_uri_separators(std::move(resolved));
+      if (attribute_is_xml_base(attrib)) node_base = resolve_xml_base(attrib.Value, InheritedBase);
    }
 
    Document->BaseURIMap[Node.ID] = node_base;
@@ -146,14 +143,12 @@ static void refresh_base_uris_for_insert(extXML *Document, TAGS &Inserted, XTag 
 
 static ERR add_xml_class(void);
 static ERR SET_Statement(extXML *, const std::string_view &);
-static ERR SET_Source(extXML *, OBJECTPTR);
 
 //********************************************************************************************************************
 
 static ERR MODInit(OBJECTPTR pModule, struct CoreBase *pCore)
 {
    CoreBase = pCore;
-   modContext = CurrentContext();
    return add_xml_class();
 }
 
@@ -199,10 +194,11 @@ ERR XValueToNumber(XPathValue *Value, double *Result)
    kt::Log log(__FUNCTION__);
 
    if ((not Value) or (not Result)) return log.warning(ERR::NullArgs);
-   if (Value->Type IS XPVT::NIL) return log.warning(ERR::NoData);
-
-   auto val = (XPathVal *)Value;
-   *Result = val->to_number();
+   if (Value->Type IS XPVT::NodeSet) {
+      if (Value->node_set.empty()) return log.warning(ERR::NoData);
+      *Result = XPathVal::node_set_number(*Value);
+   }
+   else *Result = ((const XPathVal *)Value)->to_number();
    return ERR::Okay;
 }
 
@@ -211,8 +207,7 @@ ERR XValueToNumber(XPathValue *Value, double *Result)
 -FUNCTION-
 XValueNodes: For node-set XPathValue objects, returns the node-set as an array.
 
-If an XPathValue represents a node-set (type `XPVT::NODE_SET`) then XValueToNodes() will return a direct pointer to
-the node-set array.
+For an XPathValue of type `XPVT::NodeSet`, XValueNodes() copies the node pointers into the result array.
 
 Note: The integrity of the array is not guaranteed if the original XML document is modified or freed.
 
@@ -236,10 +231,18 @@ ERR XValueNodes(XPathValue *Value, kt::vector<XTag *> *Result)
 {
    kt::Log log(__FUNCTION__);
    if ((not Value) or (not Result)) return log.warning(ERR::NullArgs);
-   if (Value->Type IS XPVT::NIL) return log.warning(ERR::NoData);
    if (Value->Type != XPVT::NodeSet) return log.warning(ERR::Mismatch);
-   auto val = (XPathVal *)Value;
-   *Result = val->to_node_set(); // kt::vector<XTag *>
+   if (Value->node_set.empty()) return log.warning(ERR::NoData);
+
+   // General sequences can store atomic items as null pointers or as text nodes with a separate typed value.
+   for (auto node : Value->node_set) {
+      if (not node) return log.warning(ERR::Mismatch);
+   }
+   for (const auto &item : Value->node_set_composite_values) {
+      if (item) return log.warning(ERR::Mismatch);
+   }
+
+   *Result = Value->node_set;
    return ERR::Okay;
 }
 

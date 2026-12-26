@@ -326,3 +326,81 @@ end
    assert(err is ERR_Okay, "Failed to get target tag")
    assert(#targetTag.children is 2, "Expected 2 children after XPath insertion")
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Content and statement reads must reflect the current order of all top-level tags.
+
+@Test function InsertContentSiblings()
+   local xml <close> = obj<XML> { statement='<first/><middle/><last/>' }
+   local middle = xml.tags[1].id
+   check xml.mtInsertContent(middle, XMI_PREV, 'before')
+   check xml.mtInsertContent(middle, XMI_NEXT, 'after')
+   assert(xml.statement is '<first/>before<middle/>after<last/>', 'Expected text directly beside the middle tag')
+end
+
+@Test function RemovePastLastSibling()
+   local xml <close> = obj<XML> { statement='<root><a/><b/><c/></root><tail/>' }
+   check xml.mtRemoveTag(xml.tags[0].children[1].id, 2147483647)
+   assert(xml.statement is '<root><a/></root><tail/>', 'Removal must stop at the last child')
+   check xml.mtRemoveTag(xml.tags[1].id, 30)
+   assert(xml.statement is '<root><a/></root>', 'Removal must stop at the last root')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Exercise both directions, including a move back to the end of the same parent.
+
+@Test function ReorderSiblings()
+   local xml <close> = obj<XML> { statement='<r><a/><b/><c/><d/></r>' }
+   local root = xml.tags[0]
+   local children = root.children
+   local a, b, c, d = children[0].id, children[1].id, children[2].id, children[3].id
+
+   check xml.mtMoveTags(c, 20, a, XMI_PREV)
+   assert(xml.statement is '<r><c/><d/><a/><b/></r>', 'Move the remaining siblings before the first')
+   check xml.mtMoveTags(d, 2, b, XMI_NEXT)
+   assert(xml.statement is '<r><c/><b/><d/><a/></r>', 'Preserve the order of a block moved forwards')
+   check xml.mtMoveTags(c, 1, root.id, XMI_CHILD_END)
+   assert(xml.statement is '<r><b/><d/><a/><c/></r>', 'Move the first child to the end of its own parent')
+end
+
+@Test function MoveAcrossLevels()
+   local xml <close> = obj<XML> { statement='<r><a/><b><child/></b><c/></r>' }
+   local children = xml.tags[0].children
+   local a, b, c = children[0].id, children[1].id, children[2].id
+   local child = children[1].children[0].id
+
+   assert(xml.mtMoveTags(a, 2, child, XMI_CHILD) is ERR_Args, 'Reject a destination inside a moved subtree')
+   assert(xml.mtMoveTags(a, 2, b, XMI_NEXT) is ERR_Args, 'Reject a destination inside the sibling range')
+   assert(xml.statement is '<r><a/><b><child/></b><c/></r>', 'Rejected moves must preserve the document')
+
+   check xml.mtMoveTags(a, 1, child, XMI_NEXT)
+   assert(xml.statement is '<r><b><child/><a/></b><c/></r>', 'The destination may shift on removal')
+   assert(xml.tags[0].children[0].children[1].parentID is b, 'The moved tag must identify its new parent')
+   check xml.mtMoveTags(child, 2147483647, c, XMI_NEXT)
+   assert(xml.statement is '<r><b/><c/><child/><a/></r>', 'Move children into an ancestor sibling list')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function SortBranchAndRoots()
+   local xml <close> = obj<XML> { flags=XMF_NEW }
+   check xml.mtSort('', '*')
+   xml.statement = '<r rank="b"><n>2</n><n>1</n></r><other rank="a"/>'
+   local original = xml.tags[0].children
+   check xml.mtSort('/r', 'n')
+   local sorted = xml.tags[0].children
+   assert(#sorted is 2 and sorted[0].id is original[1].id and sorted[1].id is original[0].id,
+      'Sorting must preserve the original tags and their IDs')
+   check xml.mtSort('', '*:rank')
+   assert(xml.statement is '<other rank="a"/><r rank="b"><n>1</n><n>2</n></r>', 'Sort roots with their subtrees')
+   assert(xml.mtSort('/missing', '*') is ERR_Search, 'A missing branch should return Search')
+end
+
+@Test function SetKeyNoMatch()
+   local xml <close> = obj<XML> { statement='<r><n>old</n></r>' }
+   local initial = #xml.children()
+   assert(xml.acSetKey('/r/missing', 'ignored') is ERR_Search, 'A missing key should return Search')
+   assert(#xml.children() is initial, 'SetKey must release its temporary query after a miss')
+   check xml.acSetKey('/r/n', 'new')
+   assert(xml.statement is '<r><n>new</n></r>', 'A subsequent SetKey should still update the matched tag')
+end

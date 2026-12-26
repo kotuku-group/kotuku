@@ -6,7 +6,7 @@
 //
 // This class provides:
 //   - Type conversion methods for XPath's four basic types (node-set, string, number, boolean)
-//   - Schema-aware type information and validation
+//   - Schema-aware type information
 //   - Node-set string and numeric value extraction
 //   - Format functions for XPath numeric output
 //
@@ -41,8 +41,7 @@ SchemaTypeRegistry & registry();
 class XPathVal : public XPathValue
 {
    public:
-   mutable std::shared_ptr<xml::schema::SchemaTypeDescriptor> schema_type_info;
-   mutable bool schema_validated = false;
+   std::shared_ptr<xml::schema::SchemaTypeDescriptor> schema_type_info;
    bool host_parameter = false; // Host variables can carry lexical numbers without an XQuery type annotation.
 
    // Public XPathValue items retain their storage kind only.  Keep schema annotations alongside them internally.
@@ -81,15 +80,15 @@ class XPathVal : public XPathValue
    size_t size() const;
    bool has_schema_info() const;
    void set_schema_type(std::shared_ptr<xml::schema::SchemaTypeDescriptor> TypeInfo);
-   bool validate_against_schema() const;
    xml::schema::SchemaType get_schema_type() const;
 
+   static double node_set_number(const XPathValue &Value);
    static std::string node_string_value(XTag *Node);
    static double string_to_number(const std::string &Value);
 };
 
 std::string format_xpath_number(double Value);
-std::optional<bool> parse_schema_boolean(std::string_view);
+std::optional<bool> parse_schema_boolean(std::string_view Value, bool Trim = true);
 XPathVal xpath_nodeset_from_components(kt::vector<XTag *>, std::vector<const XMLAttrib *> Attributes = {},
    std::vector<std::string> Strings = {}, std::optional<std::string> Override = std::nullopt);
 XPathVal xpath_nodeset_singleton(XTag *, const XMLAttrib *, std::string);

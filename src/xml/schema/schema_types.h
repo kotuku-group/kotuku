@@ -98,9 +98,6 @@ namespace xml::schema
    {
       private:
       std::weak_ptr<SchemaTypeDescriptor> base_type;
-      bool builtin_type;
-      uint32_t constructor_arity;
-      bool namespace_sensitive;
 
       public:
       SchemaType schema_type;
@@ -109,13 +106,9 @@ namespace xml::schema
       std::string local_name;
 
       SchemaTypeDescriptor(SchemaType Type, std::string Name, std::string NamespaceURI, std::string LocalName,
-                           std::shared_ptr<SchemaTypeDescriptor> Base = nullptr, bool Builtin = false,
-                           uint32_t ConstructorArity = 1u, bool NamespaceSensitive = false);
+         std::shared_ptr<SchemaTypeDescriptor> Base = nullptr);
 
       [[nodiscard]] std::shared_ptr<SchemaTypeDescriptor> base() const;
-      [[nodiscard]] bool is_builtin() const noexcept;
-      [[nodiscard]] uint32_t arity() const noexcept;
-      [[nodiscard]] bool is_namespace_sensitive() const noexcept;
       [[nodiscard]] bool is_derived_from(SchemaType Target) const;
       [[nodiscard]] bool can_coerce_to(SchemaType Target) const;
       [[nodiscard]] XPathVal coerce_value(const XPathVal &Value, SchemaType Target) const;
@@ -134,8 +127,7 @@ namespace xml::schema
       SchemaTypeRegistry();
 
       std::shared_ptr<SchemaTypeDescriptor> register_descriptor(SchemaType Type, std::string Name,
-         std::string NamespaceURI, std::string LocalName, std::shared_ptr<SchemaTypeDescriptor> Base = nullptr,
-         bool Builtin = false, uint32_t ConstructorArity = 1u, bool NamespaceSensitive = false);
+         std::string NamespaceURI, std::string LocalName, std::shared_ptr<SchemaTypeDescriptor> Base = nullptr);
       [[nodiscard]] std::shared_ptr<SchemaTypeDescriptor> find_descriptor(SchemaType Type) const;
       [[nodiscard]] std::shared_ptr<SchemaTypeDescriptor> find_descriptor(std::string_view Name) const;
       [[nodiscard]] std::shared_ptr<SchemaTypeDescriptor> find_descriptor(std::string_view NamespaceURI,
@@ -150,6 +142,5 @@ namespace xml::schema
    [[nodiscard]] bool is_string_like(SchemaType Type) noexcept;
    [[nodiscard]] bool is_duration(SchemaType Type) noexcept;
    [[nodiscard]] bool is_date_or_time(SchemaType Type) noexcept;
-   [[nodiscard]] bool is_namespace_sensitive(SchemaType Type) noexcept;
    [[nodiscard]] SchemaType schema_type_for_xpath(XPVT Type) noexcept;
 }

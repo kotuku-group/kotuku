@@ -18,11 +18,7 @@
 #include <charconv>
 #include <span>
 #include <stdint.h>
-#include <string.h>
-#include "xml.h"
 #include "../link/unicode.h"
-
-#define IS ==
 
 static bool is_xml_name_start(uint32_t Codepoint)
 {
