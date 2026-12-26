@@ -40,6 +40,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:grade")) filter_grade_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:tonemap")) filter_tonemap_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:math")) filter_math_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:merge")) filter_merge_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:symmetry")) filter_symmetry_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:cache")) filter_cache_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:curve")) filter_curve_unit_tests(Passed, Total);
@@ -594,8 +595,7 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
 
    // An empty primitive still produces a cleared result.  Draw subscribers can also inspect a failed draw.
    const bool subscribers = has_filter_draw_subscribers(effect);
-   if ((Step.Format IS filter_surface_format::RGBA_F32) or (not Step.Operation.WritesFullTarget) or
-       (not Step.Subregion.valid()) or subscribers) {
+   if ((not Step.Operation.WritesFullTarget) or (not Step.Subregion.valid()) or subscribers) {
       const auto &surface = *Step.Surface;
       if (is_colour_format(Step.Format)) std::memset(surface.Data.get(), 0, surface.Bytes);
       else std::fill_n((float *)surface.Data.get(), surface.Bytes / sizeof(float), Step.Operation.NumericClipValue);
@@ -632,7 +632,10 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
    }
 
    effect->Target = target;
-   if (Step.Subregion.valid()) clip_to_subregion(render, Step);
+   // MergeFX clears its axis-aligned margins in parallel.  Subscribers may write outside them after Draw.
+   const bool clipped = (effect->classID() IS CLASSID::MERGEFX) and (not subscribers) and
+      (render.Inverse.shx IS 0) and (render.Inverse.shy IS 0);
+   if (Step.Subregion.valid() and (not clipped)) clip_to_subregion(render, Step);
 
    if (target and ((target->ColourSpace != CS::SRGB) or ((target->Flags & BMF::PREMUL) != BMF::NIL))) {
       return Log.warning(ERR::InvalidState);

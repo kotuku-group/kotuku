@@ -30,6 +30,8 @@ its vector description on top.
 
 *********************************************************************************************************************/
 
+#include "filter_merge_kernels.h"
+
 static ERR bind_merge_xml(const extFilterEffect &Effect, filter_xml_element &Element,
    const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph);
 
@@ -50,44 +52,14 @@ class extMergeFX : public extFilterEffect {
    }
 };
 
-// All filter bitmaps share the same RGBA layout. Keep the alpha weights unrounded until the pixel is written.
+struct merge_layer {
+   const uint8_t *Data;
+   int Stride;
+   TClipRectangle<int> Bounds;
+   double Opacity;
 
-template<bool Linear>
-static void merge_weighted_layer(const objBitmap &Source, objBitmap &Target, double Opacity)
-{
-   const int a = Target.ColourFormat->AlphaPos >> 3;
-   const int r = Target.ColourFormat->RedPos >> 3;
-   const int g = Target.ColourFormat->GreenPos >> 3;
-   const int b = Target.ColourFormat->BluePos >> 3;
-   const int left = std::max(Source.Clip.Left, Target.Clip.Left);
-   const int top = std::max(Source.Clip.Top, Target.Clip.Top);
-   const int right = std::min(Source.Clip.Right, Target.Clip.Right);
-   const int bottom = std::min(Source.Clip.Bottom, Target.Clip.Bottom);
-   if ((left >= right) or (top >= bottom)) return;
-
-   for (int y = top; y < bottom; y++) {
-      auto source = Source.Data + std::ptrdiff_t(y) * Source.LineWidth + left * 4;
-      auto dest = Target.Data + std::ptrdiff_t(y) * Target.LineWidth + left * 4;
-      for (int x = left; x < right; x++, source += 4, dest += 4) {
-         const double source_alpha = source[a] * Opacity;
-         if (source_alpha IS 0) continue;
-         const double dest_alpha = dest[a] * (1.0 - source_alpha / 255.0);
-         const double out_alpha = source_alpha + dest_alpha;
-         const auto alpha = uint8_t(std::lround(out_alpha));
-         if (not alpha) continue;
-
-         auto blend = [&](int Channel) {
-            const double source_colour = composite_decode<Linear>(source[Channel]) * source_alpha;
-            const double dest_colour = composite_decode<Linear>(dest[Channel]) * dest_alpha;
-            return composite_encode<Linear>(uint16_t(std::lround((source_colour + dest_colour) / out_alpha)));
-         };
-         dest[r] = blend(r);
-         dest[g] = blend(g);
-         dest[b] = blend(b);
-         dest[a] = alpha;
-      }
-   }
-}
+   const uint8_t * row(int Y) const { return Data + std::ptrdiff_t(Y) * Stride; }
+};
 
 /*********************************************************************************************************************
 -ACTION-
@@ -97,59 +69,117 @@ Draw: Render the effect to the target bitmap.
 
 static ERR MERGEFX_Draw(extMergeFX *Self, struct acDraw *Args)
 {
-   auto step = active_filter_step(Self);
+   const auto step = active_filter_step(Self);
    if (not step) return ERR::InvalidState;
+   const auto &render = *Self->Filter->Render;
+   const bool hdr = step->Format IS filter_surface_format::RGBA_F32;
+   filter_surface_view target;
+   uint8_t *data;
+   int alpha = 3;
+   if (hdr) {
+      float *pixels;
+      if (auto error = get_hdr_target(Self, target, pixels); error != ERR::Okay) return error;
+      data = (uint8_t *)pixels;
+   }
+   else {
+      if (not Self->Target) return ERR::InvalidState;
+      target = filter_view(render, Self->Target);
+      data = Self->Target->Data;
+      alpha = Self->Target->ColourFormat->AlphaPos >> 3;
+   }
 
-   if (step->Format IS filter_surface_format::RGBA_F32) {
-      filter_surface_view target;
-      float *data;
-      if (auto error = get_hdr_target(Self, target, data); error != ERR::Okay) return error;
-      for (size_t i=0; i < step->Inputs.size(); ++i) {
-         filter_surface_view source;
-         auto error = get_source_view(Self, source, filter_input_role::MERGE, i);
-         if (error IS ERR::Continue) continue;
-         if (error != ERR::Okay) return error;
-         const double opacity = Self->Layers[i].Opacity;
-         auto clip = target.Valid;
-         clip.shrinking(source.Valid);
-         filter_rows(clip.width(), clip.top, clip.bottom, [&](int Start, int End) {
-            for (int y=Start; y < End; ++y) {
-               const auto row = (const float *)source.row(y);
-               auto out = data + y * (target.Stride / sizeof(float));
-               for (int x=clip.left; x < clip.right; ++x) {
-                  const auto p = row + 4 * x;
-                  auto dest = out + 4 * x;
-                  filter_hdr_sum sum;
-                  sum.add(p, opacity);
-                  sum.add(dest, 1.0 - p[3] * opacity);
-                  sum.store(dest);
-               }
-            }
-         });
+   // Resolve bindings in document order before starting workers.  Capturing SourceGraphic can edit the graph.
+   const auto &valid = target.Valid;
+   // Unlike RGBA8, float targets can have padding even when the primitive covers the full filter region.
+   const bool aligned = (render.Inverse.shx IS 0) and (render.Inverse.shy IS 0);
+   auto clip = (hdr and aligned) ? intersect_subregion_box(render.Inverse, step->Subregion, valid) :
+      filter_image_clip(render, step->Subregion, valid);
+   std::vector<merge_layer> layers;
+   layers.reserve(step->Inputs.size());
+   for (size_t i = 0; i < step->Inputs.size(); ++i) {
+      filter_surface_view source;
+      const auto error = get_source_view(Self, source, filter_input_role::MERGE, i);
+      if (error IS ERR::Continue) continue;
+      if (error != ERR::Okay) return error;
+      if (not active_filter_step(Self)) return ERR::InvalidState;
+      if (source.Format != target.Format) return ERR::InvalidState;
+
+      auto bounds = source.Valid;
+      bounds.shrinking(clip);
+      // A resampling kernel can extend coverage beyond the original primitive.
+      if (auto producer = step->Inputs[i].Producer; producer and (producer->Scale IS render.Scale)) {
+         bounds = filter_producer_region(render.Transform, producer->Subregion, bounds);
       }
+      if (bounds.valid()) layers.push_back({ source.Data, source.Stride, bounds, Self->Layers[i].Opacity });
+   }
+
+   const int bytes = int(filter_pixel_bytes(step->Format));
+   // An empty byte image costs less to clear directly than to dispatch to the pool.
+   if ((not hdr) and layers.empty()) {
+      if ((valid.left IS 0) and (valid.width() * bytes IS target.Stride) and valid.valid()) {
+         std::memset(data + std::ptrdiff_t(valid.top) * target.Stride, 0, size_t(valid.height()) * target.Stride);
+      }
+      else clear_filter_margins(*step, { 0 });
       return ERR::Okay;
    }
 
-   const bool linear = effect_colour_space(Self) IS VCS::LINEAR_RGB;
-   BAF copy_flags = linear ? BAF::LINEAR : BAF::NIL;
-
-   for (size_t i = 0; i < step->Inputs.size(); i++) {
-      const objBitmap *bmp;
-      auto error = get_source_bitmap(Self, &bmp, filter_input_role::MERGE, i);
-      if ((error != ERR::Okay) and (error != ERR::Continue)) return error;
-      if (!bmp) continue;
-
-      const auto opacity = Self->Layers[i].Opacity;
-      if (opacity IS 1.0) {
-         if (error = copy_filter_bitmap(bmp, Self->Target, copy_flags, 0, 0, bmp->Width, bmp->Height, 0, 0);
-             error != ERR::Okay) return error;
-      }
-      else if (linear) merge_weighted_layer<true>(*bmp, *Self->Target, opacity);
-      else merge_weighted_layer<false>(*bmp, *Self->Target, opacity);
-
-      copy_flags |= BAF::BLEND|BAF::COPY; // Any subsequent copies are to be blended
+   const auto kernels = merge_kernels::select(hdr, effect_colour_space(Self) IS VCS::LINEAR_RGB);
+   merge_kernels::alpha_table table;
+   if (layers.empty() or (not clip.valid())) clip = { 0 };
+   else if (layers.size() IS 1) {
+      const auto &layer = layers.front();
+      clip = layer.Bounds;
+      if ((not hdr) and (layer.Opacity != 1)) table = merge_kernels::alpha_weights(layer.Opacity);
    }
+   else std::ranges::reverse(layers);
 
+   // Clear margins in the same worker bands as the merge.  Only transformed scanlines need further clipping.
+   filter_rows(valid.width(), valid.top, valid.bottom, [&](int Start, int End) {
+      // Reuse one list per worker.  The usual small stack needs no heap allocation.
+      std::array<merge_kernels::row, merge_kernels::BATCH> local;
+      std::vector<merge_kernels::row> extra;
+      if (layers.size() > local.size()) extra.resize(layers.size());
+      auto rows = extra.empty() ? local.data() : extra.data();
+      for (int y = Start; y < End; ++y) {
+         auto dest = data + std::ptrdiff_t(y) * target.Stride;
+         if ((y < clip.top) or (y >= clip.bottom)) {
+            std::memset(dest + valid.left * bytes, 0, size_t(valid.width()) * bytes);
+            continue;
+         }
+         if (clip.left > valid.left) std::memset(dest + valid.left * bytes, 0, size_t(clip.left - valid.left) * bytes);
+         if (clip.right < valid.right) {
+            std::memset(dest + clip.right * bytes, 0, size_t(valid.right - clip.right) * bytes);
+         }
+
+         if (layers.size() IS 1) {
+            const auto &layer = layers.front();
+            const auto src = layer.row(y) + clip.left * bytes;
+            auto dst = dest + clip.left * bytes;
+            // Inter-step HDR surfaces, including converted and resampled inputs, already hold straight colour.
+            if (layer.Opacity IS 1) std::memcpy(dst, src, size_t(clip.width()) * bytes);
+            else if (hdr) kernels.Scale((float *)dst, (const float *)src, clip.width(), float(layer.Opacity));
+            else merge_kernels::scale_bytes(dst, src, clip.width(), alpha, table);
+            continue;
+         }
+
+         for (int x = clip.left; x < clip.right;) {
+            size_t count = 0;
+            int end = clip.right;
+            for (const auto &layer : layers) {
+               const auto &bounds = layer.Bounds;
+               if ((y < bounds.top) or (y >= bounds.bottom) or (x >= bounds.right)) continue;
+               if (x < bounds.left) end = std::min(end, bounds.left);
+               else {
+                  end = std::min(end, bounds.right);
+                  rows[count++] = { layer.row(y), float(layer.Opacity) };
+               }
+            }
+            if (count) kernels.Merge({ rows, count }, dest, x, end, alpha);
+            else std::memset(dest + x * bytes, 0, size_t(end - x) * bytes);
+            x = end;
+         }
+      }
+   }, std::max(size_t(1), layers.size()));
    return ERR::Okay;
 }
 

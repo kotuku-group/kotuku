@@ -36,6 +36,11 @@ end
    assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:math unit tests.')
 end
 
+@Test function MergeUnitTests()
+   local passed, total = mod.test('filter', 'filter:merge')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:merge unit tests.')
+end
+
 @Test function HDRUnitTests()
    local passed, total = mod.test('filter', 'filter:hdr')
    assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:hdr unit tests.')

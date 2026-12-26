@@ -183,7 +183,7 @@ glFixtures.push(
    { name='SourceHeight', path='source_height.svg', pageWidth=656, pageHeight=424, hash=0x0492bc02 },
    { name='Transform', path='transform.svg', pageWidth=656, pageHeight=424, hash=0x4cd20fc5 },
    { name='Blur', path='blur.svg', pageWidth=656, pageHeight=424, hash=0xddd5eb6b },
-   { name='FloodAndRemap', path='flood_and_remap.svg', pageWidth=656, pageHeight=424, hash=0x118ba858 },
+   { name='FloodAndRemap', path='flood_and_remap.svg', pageWidth=656, pageHeight=424, hash=0x0fb09be9 },
    { name='TurbulenceModes', path='turbulence_modes.svg', pageWidth=656, pageHeight=424, hash=0x38f461e2 }
 )
 
