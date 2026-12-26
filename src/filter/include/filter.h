@@ -1582,6 +1582,7 @@ void filter_channel_unit_tests(int &, int &);
 void filter_grade_unit_tests(int &, int &);
 void filter_tonemap_unit_tests(int &, int &);
 void filter_math_unit_tests(int &, int &);
+void filter_merge_unit_tests(int &, int &);
 void filter_symmetry_unit_tests(int &, int &);
 void filter_cache_unit_tests(int &, int &);
 void filter_curve_unit_tests(int &, int &);

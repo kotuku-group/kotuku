@@ -4281,7 +4281,8 @@ end
       <feMerge xmlns:k="http://www.kotuku.dev/xmlns/svg">
          <feMergeNode in="red" k:opacity=".004"/><feMergeNode in="blue" k:opacity=".004"/>
       </feMerge>]])
-   assertRGBA(p, 126, 0, 129, 2, 'Low-alpha layers must use unrounded weights when mixing colours')
+   -- Red contributes 0.004 * 0.996 and blue contributes 0.004.  Normalise by 0.007984 before rounding.
+   assertRGBA(p, 127, 0, 128, 2, 'Low-alpha layers must use unrounded weights when mixing colours')
 end
 
 @Test function SVGMergeWithAnUnknownActiveInputRejectsTheFilter()

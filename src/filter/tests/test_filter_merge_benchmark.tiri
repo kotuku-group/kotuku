@@ -1,0 +1,57 @@
+-- Opt-in MergeFX workload. Use --log-trace and count=N, then group "Filter effect" elapsed_us by object ID.
+-- Reassign only the final primitive so the same FloodFX surfaces remain eligible for the step cache.
+
+   include 'vector', 'filter'
+   module display as mGfx
+
+function measureMerge(Size:num, Mode:str, Count:num, Opacity:num, Alpha:num, Clipped:bool)
+   local scene <close> = obj.new('VectorScene', { pageWidth=Size, pageHeight=Size, compliance=VSC_NONE })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=Size, height=Size, colourSpace=Mode is 'linear' ? VCS_LINEAR_RGB : VCS_SRGB })
+   if Mode is 'hdr' then filter.precision = VFP_HDR end
+   local colours = array<str> { '#4488ff', '#ef7320', '#ffe011', '#006655' }
+   local layers = {}
+   local floods = array<obj>
+   for i in {0 to Count} do
+      local paint = filter.new('FloodFX', { colour=colours[i], opacity=Alpha })
+      floods.push(paint)
+      layers[i] = struct<MergeLayer> { sourceType=VSF_REFERENCE, effectID=paint.id, opacity=Opacity, enabled=1 }
+   end
+   local fx
+   if Mode is 'composite' then
+      fx = filter.new('CompositeFX', { operator=OP_OVER, input=floods[1], mix=floods[0] })
+   else
+      fx = filter.new('MergeFX', { width=Clipped ? Size / 4 : Size, height=Clipped ? Size / 4 : Size })
+   end
+   local bitmap <close> = obj.new('Bitmap', { width=Size, height=Size, flags=BMF_ALPHA_CHANNEL, bitsPerPixel=32,
+      blendMode=BLM_NONE })
+   print(f'MergeBench {fx.id} {Size} {Mode} {Count} {Opacity} {Alpha} {Clipped}')
+   for i in {0 to tonumber(arg('count') ?? '12')} do
+      if Mode is 'composite' then fx.width = Size
+      elseif Count > 0 then fx.layers = layers
+      else fx.width = Size end
+      check filter.mtRenderTo(bitmap, nil)
+   end
+end
+
+@Test function MergeTrace()
+   measureMerge(1024, 'srgb', 0, 1, 0.5, false)
+   measureMerge(1024, 'hdr', 0, 1, 0.5, false)
+   measureMerge(1024, 'srgb', 1, 1, 0.5, false)
+   measureMerge(1024, 'srgb', 1, 0.5, 0.5, false)
+   measureMerge(1024, 'hdr', 1, 1, 0.5, false)
+   measureMerge(1024, 'srgb', 2, 1, 0.5, false)
+   measureMerge(1024, 'composite', 2, 1, 0.5, false)
+   for mode in values(array<str> { 'srgb', 'linear' }) do
+      measureMerge(1024, mode, 4, 1, 0.5, false)
+      measureMerge(1024, mode, 4, 1, 1, false)
+      measureMerge(1024, mode, 4, 0.5, 0.5, false)
+   end
+   measureMerge(1024, 'srgb', 4, 0.5, 0.5, true)
+   measureMerge(1024, 'hdr', 2, 1, 0.5, false)
+   measureMerge(1024, 'hdr', 4, 1, 0.5, false)
+   measureMerge(1024, 'hdr', 4, 1, 1, false)
+   measureMerge(1024, 'hdr', 4, 0.5, 0.5, false)
+   measureMerge(1024, 'hdr', 4, 1, 0.5, true)
+   measureMerge(512, 'hdr', 4, 1, 0.5, false)
+end

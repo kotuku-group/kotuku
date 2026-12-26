@@ -91,6 +91,7 @@ if (UNIT_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_grade.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_tonemap.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_math.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_merge.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_sampling.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_composite.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_halftone.cpp"
