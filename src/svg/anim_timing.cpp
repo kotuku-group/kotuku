@@ -177,12 +177,14 @@ static void prepare_value_animations(extSVG *SVG)
          if (not desc) return;
          if (Loc.kind IS AnimTargetKind::SUBELEMENT and element->kind != AnimTargetKind::SUBELEMENT) return;
          switch (desc->codec) {
-            case AnimCodec::POINTS: case AnimCodec::VIEWBOX: case AnimCodec::NUMBER_LIST:
+            case AnimCodec::POINTS: case AnimCodec::VIEWBOX:
                if (not anim->prepare_list(strhash(desc->name))) return;
                break;
-            case AnimCodec::LENGTH_LIST: {
-               auto text = (target->classID() IS CLASSID::VECTORTEXT) ? (objVectorText *)*target : nullptr;
-               if (not anim->prepare_list(strhash(desc->name), text)) return;
+            case AnimCodec::NUMBER_LIST: case AnimCodec::LENGTH_LIST: {
+               const auto hash = strhash(desc->name);
+               auto text = ((target->classID() IS CLASSID::VECTORTEXT) and (hash != SVF_stroke_dasharray)) ?
+                  (objVectorText *)*target : nullptr;
+               if (not anim->prepare_list(hash, text)) return;
                break;
             }
             default: break;
@@ -311,9 +313,11 @@ static void prepare_value_animations(extSVG *SVG)
       return strhash(Value.desc->name) IS SVF_gradientUnits;
    });
 
-   // Text percentages depend on viewport geometry, even when the text animation appears first in the XML.
-   std::stable_partition(SVG->ValueAnimations.begin(), SVG->ValueAnimations.end(), [](const auto &Value) {
-      return Value.desc->eval_order IS AnimEvalOrder::VIEWPORT;
+   // Resolve viewport and font sizes before dependent text lengths, regardless of their order in the XML.
+   auto after_viewports = std::stable_partition(SVG->ValueAnimations.begin(), SVG->ValueAnimations.end(),
+      [](const auto &Value) { return Value.desc->eval_order IS AnimEvalOrder::VIEWPORT; });
+   std::stable_partition(after_viewports, SVG->ValueAnimations.end(), [](const auto &Value) {
+      return strhash(Value.desc->name) IS SVF_font_size;
    });
 }
 

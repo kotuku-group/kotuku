@@ -79,6 +79,7 @@ flute_test (svg_meshgradient_roundtrip "tests/test_meshgradient_roundtrip.tiri" 
 flute_test (svg_diffusiongradient_roundtrip "tests/test_diffusiongradient_roundtrip.tiri" LABELS suite_graphics)
 flute_test (svg_defs_export "tests/test_defs_export.tiri" LABELS suite_graphics)
 flute_test (svg_units "tests/test_units.tiri" LABELS suite_graphics)
+flute_test (svg_text_positioning "tests/test_text_positioning.tiri" LABELS suite_graphics)
 flute_test (svg_pattern_aspect_ratio "tests/test_pattern_aspect_ratio.tiri" LABELS suite_graphics)
 flute_test (svg_xvg_xquery "tests/test_xvg_xquery.tiri" LABELS suite_graphics suite_xml)
 flute_test (svg_xvg_data_query "tests/test_xvg_data_query.tiri" LABELS suite_graphics suite_xml)

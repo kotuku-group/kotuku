@@ -12,16 +12,29 @@ static void set_animated_font_style(objVectorText &Text, std::string_view Value)
 }
 
 //********************************************************************************************************************
+// Return the font size of a text target in pixels, or the CSS default.
+
+static double anim_font_size(Object &Target) noexcept
+{
+   if (Target.classID() IS CLASSID::VECTORTEXT) {
+      std::string_view size;
+      if (((objVectorText &)Target).getFontSize(size) IS ERR::Okay) {
+         const double pixels = svtonum<double>(size);
+         if (pixels > 0) return pixels;
+      }
+   }
+   return 16.0;
+}
+
+//********************************************************************************************************************
 // Parse the entire frame before accepting any component. Lengths use the same units as static SVG lists.
 
 static bool parse_animation_list(std::string_view Value, uint32_t Attribute, std::vector<double> &Result,
-   objVectorText *Text, double RootSize)
+   objVectorText *Text, double RootSize, text_position_metrics *Metrics = nullptr, double FontSize = 0)
 {
    if (Text) {
-      std::string_view size;
-      double pixels = 16;
-      if (!Text->getFontSize(size)) pixels = svtonum<double>(size);
-      return read_text_positions(*Text, Attribute, Value, pixels, RootSize, Result);
+      const double font_size = (FontSize > 0) ? FontSize : anim_font_size(*Text);
+      return read_text_positions(*Text, Attribute, Value, font_size, RootSize, Result, Metrics);
    }
    if (Attribute IS SVF_matrix) {
       std::array<double, 6> matrix;
@@ -65,24 +78,26 @@ static bool parse_animation_list(std::string_view Value, uint32_t Attribute, std
 
 bool anim_value::prepare_list(uint32_t Attribute, objVectorText *Text)
 {
-   if (Text and not list_prepared) {
-      auto percent = [](std::string_view Value) { return Value.find('%') != Value.npos; };
-      if (percent(from) or percent(to) or percent(by) or std::ranges::any_of(values, percent)) {
-         list_percent_extent = text_position_extent(Text->Owner, Attribute IS SVF_x);
-      }
-   }
+   double font_size = 0;
    if (list_prepared) {
-      if (not list_percent_extent) return not list_frames.empty();
-      const double extent = text_position_extent(Text->Owner, Attribute IS SVF_x);
-      if (extent IS *list_percent_extent) return not list_frames.empty();
-      list_percent_extent = extent;
+      const bool resized = Text and list_metrics.extent and
+         (text_position_extent(Text->Owner, horizontal_text_position(Attribute)) != *list_metrics.extent);
+      bool font_changed = false;
+      if (Text and list_metrics.font_size) {
+         font_size = anim_font_size(*Text);
+         font_changed = font_size != *list_metrics.font_size;
+      }
+      if (not resized and not font_changed) return not list_frames.empty();
       list_frames.clear();
       list_distances.clear();
    }
    list_prepared = true;
+   list_metrics = {};
+   if (Text and (font_size <= 0)) font_size = anim_font_size(*Text);
    std::vector<number_list> frames;
    auto append = [&](const std::string &Value) {
-      return parse_animation_list(Value, Attribute, frames.emplace_back(), Text, root_font_size);
+      return parse_animation_list(Value, Attribute, frames.emplace_back(), Text, root_font_size, &list_metrics,
+         font_size);
    };
    if (not values.empty()) {
       for (const auto &value : values) {

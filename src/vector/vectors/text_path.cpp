@@ -291,6 +291,56 @@ static void append_decoration_rectangle(agg::path_storage &Path, FT_Orientation 
 }
 
 //********************************************************************************************************************
+// Shaping merges substituted glyphs and attached marks.  Even when a font has no mark positioning, a combining
+// mark still belongs to its base for SVG displacement and rotation.
+
+static size_t text_cluster_end(std::span<const shaped_glyph> Glyphs, size_t Start, bool Positioned)
+{
+   size_t end = Start + 1;
+   while (end < Glyphs.size()) {
+      const auto &next = Glyphs[end];
+      if ((next.cluster != Glyphs[end - 1].cluster) and
+          (not Positioned or (next.unicode < 0x300) or not text_in_ranges(next.unicode, glTextMarkRanges))) break;
+      end++;
+   }
+   return end;
+}
+
+//********************************************************************************************************************
+// A displacement inside a ligature or combining sequence applies before the next cluster.
+
+static double text_displacement(std::span<const double> Values, size_t Index, uint32_t Count, double &Pending)
+{
+   double delta = Pending;
+   Pending = 0;
+   if (Index >= Values.size()) return delta;
+   delta += Values[Index];
+   const auto end = std::min(Values.size(), Index + Count);
+   for (auto i=Index + 1; i < end; i++) Pending += Values[i];
+   return delta;
+}
+
+//********************************************************************************************************************
+// Anchor at the first pen position, including when subsequent advances move backwards.  A transition can change
+// the drawn advances, so measure TextWidth with the same anchoring rules in untransformed coordinates.
+
+struct TextChunk {
+   double origin = 0, left = DBL_MAX, right = -DBL_MAX;
+
+   void include(double X, double Width) {
+      if (left > right) origin = X;
+      left = std::min({ left, X, X + Width });
+      right = std::max({ right, X, X + Width });
+   }
+
+   double shift(ALIGN Align) const {
+      if ((Align & ALIGN::RIGHT) != ALIGN::NIL) return origin - right;
+      if ((Align & ALIGN::HORIZONTAL) != ALIGN::NIL) return origin - (left + right) * 0.5;
+      return origin - left;
+   }
+};
+
+//********************************************************************************************************************
 // Scalable text is a single path containing the glyph outlines and any supported decoration contours.
 
 static void generate_text(extVectorText *Vector, agg::path_storage &Path)
@@ -306,8 +356,29 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
    Vector->txWrappedLines = 0;
    Vector->txDescent = 0;
 
+   if (not Vector->txRelativeDX.empty()) {
+      const double parent_width = get_parent_width(Vector);
+      for (auto [index, fraction] : Vector->txRelativeDX) Vector->txDX[index] = fraction * parent_width;
+   }
+   if (not Vector->txRelativeDY.empty()) {
+      const double parent_height = get_parent_height(Vector);
+      for (auto [index, fraction] : Vector->txRelativeDY) Vector->txDY[index] = fraction * parent_height;
+   }
+
    auto &lines = Vector->txLines;
-   if (lines.empty()) return;
+   if (lines.empty()) {
+      Vector->txWidth = 0;
+      return;
+   }
+
+   const bool positioned = Vector->positioned_text();
+   const bool excluded = Vector->has_positions() and not positioned;
+   if (excluded and not Vector->txPositionWarning) {
+      log.warning("Ignoring character positions on %s text.",
+         Vector->txBitmapFont ? "bitmap" : Vector->GuidePath ? "guide path" : "wrapped");
+   }
+
+   Vector->txPositionWarning = excluded;
 
    if (Vector->txBitmapFont) {
       raster_text_to_bitmap(Vector);
@@ -352,14 +423,20 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
    // Both layout paths, measurement and transition counting consume the cached shaped hard lines.
 
    int total_chars = 0;
+   size_t total_glyphs = 0;
    for (auto &line : lines) {
       const auto &shaped = Vector->shaped_line(line);
+      total_glyphs += shaped.size();
       if (Vector->Transition) {
          for (const auto &glyph : shaped) {
             if (glyph.unicode > 0x20) total_chars += glyph.codepoints;
          }
       }
    }
+   const bool pointer_cells = Vector->needs_pointer_cells();
+   const bool track_cell_bounds = positioned and not pointer_cells;
+   if (pointer_cells) Vector->txPointerCells.reserve(total_glyphs);
+   TClipRectangle<double> positioned_bounds = TCR_EXPANDING;
 
    // Freetype seems to be happier when the DPI is maintained at its native 72, and we get font results
    // that match Chrome's output.  It also means that 1:1 metrics don't need to be converted to 96 DPI
@@ -369,10 +446,7 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
    const double letter_spacing = Vector->letter_spacing();
    const double word_spacing = Vector->word_spacing();
    const double line_pitch = Vector->line_pitch(pt.line_spacing);
-   const bool align_rows = needs_row_alignment(Vector);
-
-   const bool positioned = (not guide) and (not Vector->txInlineSize) and
-      (not Vector->txCharX.empty() or not Vector->txCharY.empty());
+   const bool align_rows = not positioned and needs_row_alignment(Vector);
    const bool character_lines = decorate and (guide or Vector->Transition or positioned);
    const double decoration_step = Vector->GuidePath and ((Vector->GuideFlags & VMF::STRETCH) != VMF::NIL) ?
       std::max(1.0, Vector->txFontSize * 0.25) : 0;
@@ -399,9 +473,6 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
       double angle = 0;
       for (auto &line : lines) {
          const auto &shaped = Vector->shaped_line(line);
-         if (Vector->needs_pointer_cells()) {
-            Vector->txPointerCells.reserve(Vector->txPointerCells.size() + shaped.size());
-         }
          size_t visible_decorations = character_decorations.size();
          const bool attached_marks = std::ranges::any_of(shaped, [](const auto &Glyph) {
             return Glyph.attachment != shaped_glyph::INVISIBLE;
@@ -409,6 +480,7 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
          positioned_marks = positioned_marks or attached_marks;
          std::vector<agg::trans_affine> origins(attached_marks ? shaped.size() : 0);
          line.chars.clear();
+         line.advances.clear();
          line.wrapOffsets.clear(); // Guide paths do not wrap
          prev_glyph_index = 0; // Kerning does not apply across lines
 
@@ -576,12 +648,11 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
       const auto wrap_mode = Vector->effective_wrap_mode();
       const bool justify = needs_justification(Vector);
       const double paragraph_spacing = Vector->paragraph_spacing();
+      agg::trans_affine rotation;
+      double rotation_angle = 0;
 
       for (auto &line : lines) {
          const auto &shaped = Vector->shaped_line(line);
-         if (Vector->needs_pointer_cells()) {
-            Vector->txPointerCells.reserve(Vector->txPointerCells.size() + shaped.size());
-         }
          const bool attached_marks = std::ranges::any_of(shaped, [](const auto &Glyph) {
             return Glyph.attachment != shaped_glyph::INVISIBLE;
          });
@@ -589,6 +660,7 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
          std::vector<agg::trans_affine> origins(attached_marks ? shaped.size() : 0);
          size_t previous_index = 0;
          line.chars.clear();
+         line.advances.clear();
          line.wrapOffsets.clear();
          bool in_word = false;
          bool char_break = false; // ANYWHERE mode: break between characters until segment_end is reached
@@ -597,7 +669,20 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
          const char *segment_end = nullptr; // End of the current wrapping segment
          unsigned previous_start = Path.total_vertices(), previous_end = previous_start;
          double previous_sx = 1, previous_shy = 0;
-         double chunk_x = 0;
+         TextChunk chunk, measured;
+         TClipRectangle<double> chunk_bounds = TCR_EXPANDING;
+         std::array<agg::point_d, 4> pending_cell;
+         bool has_pending_cell = false;
+         auto flush_pending_cell = [&]() {
+            if (not has_pending_cell) return;
+            for (const auto &point : pending_cell) {
+               chunk_bounds.expanding({ point.x, point.y, point.x, point.y });
+            }
+            has_pending_cell = false;
+         };
+         double measure_x = 0;
+         double line_min = DBL_MAX, line_max = -DBL_MAX;
+         size_t first_decoration = character_decorations.size();
          double visible_dx = 0; // Position after the last non-whitespace character of the visual line
          double ink_dx = 0; // Decorations stop at the last character that actually has an outline
          size_t row_first_char = 0;
@@ -609,8 +694,35 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
 
          auto finish_row = [&](double Width, bool SoftWrapped) {
             if (character_lines) character_decorations.resize(visible_decorations);
+            if (positioned and (chunk.left <= chunk.right)) {
+               const double shift = chunk.shift(Vector->txAlignFlags);
+               if (shift != 0) {
+                  shift_text_range(&Path, row_first_vertex, Path.total_vertices(), line, row_first_char,
+                     line.chars.size(), shift);
+                  shift_text_cells(Vector, row_first_cell, Vector->txPointerCells.size(), shift);
+                  for (auto j=first_decoration; j < character_decorations.size(); j++) {
+                     character_decorations[j].transform.tx += shift;
+                  }
+               }
+               if (track_cell_bounds) {
+                  flush_pending_cell();
+                  if (chunk_bounds.valid()) {
+                     chunk_bounds.left += shift;
+                     chunk_bounds.right += shift;
+                     positioned_bounds.expanding(chunk_bounds);
+                     chunk_bounds = TCR_EXPANDING;
+                  }
+               }
+               const double measure_shift = measured.shift(Vector->txAlignFlags);
+               line_min = std::min(line_min, measured.left + measure_shift);
+               line_max = std::max(line_max, measured.right + measure_shift);
+               Width = line_max - line_min;
+               chunk = {};
+               measured = {};
+               first_decoration = character_decorations.size();
+            }
             if (Width > longest_line_width) longest_line_width = Width;
-            if (align_rows or decorate) {
+            if (align_rows or (decorate and not positioned)) {
                rows.push_back({ &line, row_first_char, line.chars.size(), row_first_vertex,
                   Path.total_vertices(), Width, SoftWrapped, std::move(row_gaps), dy, ink_dx,
                   row_first_cell, Vector->txPointerCells.size() });
@@ -636,7 +748,8 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
          size_t cluster_end = 0;
          uint32_t cluster_codepoints = 0;
          agg::trans_affine cluster_transform;
-         double cluster_x = 0;
+         double cluster_x = 0, cluster_offset = 0;
+         double pending_x = 0, pending_y = 0;
          bool cluster_has_advance = false;
          if ((line.empty()) and (Vector->needs_caret_geometry())) {
             agg::trans_affine transform;
@@ -649,21 +762,34 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
             const auto str = line.c_str() + current.cluster;
             const bool cluster_start = (i IS cluster_end);
             if (cluster_start) {
+               cluster_end = text_cluster_end(shaped, i, positioned);
+               cluster_codepoints = 0;
+               for (auto j=i; j < cluster_end; j++) cluster_codepoints += shaped[j].codepoints;
+
                if (positioned) {
-                  const bool set_x = (codepoint < Vector->txCharX.size()) and std::isfinite(Vector->txCharX[codepoint]);
-                  const bool set_y = (codepoint < Vector->txCharY.size()) and std::isfinite(Vector->txCharY[codepoint]);
+                  const auto &xs = Vector->txCharX, &ys = Vector->txCharY;
+                  const bool set_x = (codepoint < xs.size()) and std::isfinite(xs[codepoint]);
+                  const bool set_y = (codepoint < ys.size()) and std::isfinite(ys[codepoint]);
                   if (set_x or set_y) {
-                     if (i) finish_row(dx - chunk_x, false);
-                     if (set_x) dx = Vector->txCharX[codepoint] - origin_x;
-                     if (set_y) dy = Vector->txCharY[codepoint] - origin_y;
-                     chunk_x = dx;
+                     if (i) finish_row(dx, false);
+                     if (set_x) measure_x = dx = xs[codepoint] - origin_x;
+                     if (set_y) dy = ys[codepoint] - origin_y;
                      prev_glyph_index = 0;
                      line_started = false;
                   }
+
+                  const double delta = text_displacement(Vector->txDX, codepoint, cluster_codepoints, pending_x);
+                  measure_x += delta;
+                  dx += delta;
+                  dy += text_displacement(Vector->txDY, codepoint, cluster_codepoints, pending_y);
+                  if (not Vector->txRotate.empty()) {
+                     const double angle = Vector->txRotate[std::min(codepoint, Vector->txRotate.size() - 1)];
+                     if (angle != rotation_angle) {
+                        rotation_angle = angle;
+                        rotation = (angle != 0) ? agg::trans_affine_rotation(angle * DEG2RAD) : agg::trans_affine();
+                     }
+                  }
                }
-               cluster_codepoints = 0;
-               do { cluster_codepoints += shaped[cluster_end++].codepoints; }
-               while ((cluster_end < shaped.size()) and (shaped[cluster_end].cluster IS current.cluster));
                codepoint += cluster_codepoints;
             }
             const bool cluster_last = (i + 1 IS cluster_end);
@@ -781,6 +907,12 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
                      point.y += adjustment.first_placement * previous_shy;
                   }
                }
+               else if (has_pending_cell) {
+                  for (auto &point : pending_cell) {
+                     point.x += adjustment.first_placement * previous_sx;
+                     point.y += adjustment.first_placement * previous_shy;
+                  }
+               }
                for (auto vertex=previous_start; vertex < previous_end; vertex++) {
                   double x, y;
                   if (agg::is_vertex(Path.vertex(vertex, &x, &y))) {
@@ -790,10 +922,43 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
                }
             }
             const double placement = adjustment.second_placement;
-            transform.translate(dx + placement, dy);
+            if (positioned) {
+               chunk.include(dx, char_width);
+               measure_x += kx + letter_gap;
+               measured.include(measure_x, cell_width);
+               measure_x += cell_width;
+
+               // Include natural spacing in the previous decoration, without spanning explicit displacements.
+               if (character_lines and cluster_start and (character_decorations.size() > first_decoration)) {
+                  auto &previous = character_decorations.back();
+                  previous.width = std::max(0.0, previous.width + letter_gap + kx);
+               }
+            }
+
+            // Rotate the cluster in its own coordinate system before the transition.  Keep the pen and
+            // advance independent of rotation, including at a quarter turn.
+            if (cluster_start) {
+               cluster_x = dx;
+               cluster_offset = 0;
+            }
+            if (positioned) {
+               if (rotation_angle != 0) transform.premultiply(rotation);
+               if (not cluster_start) cluster_offset += kx;
+               const double offset = cluster_offset + placement;
+               transform.translate(cluster_x + offset * transform.sx, dy + offset * transform.shy);
+               cluster_offset += cell_width;
+            }
+            else transform.translate(dx + placement, dy);
             if (current.glyph != shaped_glyph::INVISIBLE) {
                previous_cell = Vector->txPointerCells.size();
-               add_text_cell(Vector, transform, cell_width, -pt.ascent, pt.descent);
+               if (pointer_cells) add_text_cell(Vector, transform, cell_width, -pt.ascent, pt.descent);
+               else if (track_cell_bounds) {
+                  flush_pending_cell();
+                  if (cell_width > 0) {
+                     pending_cell = make_text_cell(transform, cell_width, -pt.ascent, pt.descent);
+                     has_pending_cell = true;
+                  }
+               }
                previous_start = Path.total_vertices();
                previous_sx = transform.sx;
                previous_shy = transform.shy;
@@ -818,8 +983,7 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
                   // the distance to the next character will stretch its contour across the enlarged gap.
                   const auto vertex = glyph.path.total_vertices() ? previous_start :
                      (Path.total_vertices() ? Path.total_vertices() - 1 : 0);
-                  character_decorations.push_back({ transform, char_width / std::abs(transform.sx),
-                     vertex, rows.size(), dx });
+                  character_decorations.push_back({ transform, cell_width, vertex, rows.size(), dx });
                }
                if ((unicode > 0x20) and glyph.path.total_vertices()) {
                   visible_decorations = character_decorations.size();
@@ -827,22 +991,24 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
             }
 
             if (Vector->needs_caret_geometry()) {
-               transform.tx -= placement;
-               if (cluster_start) {
-                  cluster_transform = transform;
-                  cluster_x = dx; // Layout coordinates exclude the transition's translation.
-               }
+               transform.tx -= positioned ? placement * transform.sx : placement;
+               if (positioned) transform.ty -= placement * transform.shy;
+               if (cluster_start) cluster_transform = transform;
                if (cluster_last) {
-                  const double advance = dx + char_width - cluster_x;
+                  const double step = (positioned ? cluster_offset : dx + char_width - cluster_x) / cluster_codepoints;
+                  const agg::point_d advance(positioned ? step * cluster_transform.sx : step,
+                     positioned ? step * cluster_transform.shy : 0);
                   for (uint32_t c=0; c < cluster_codepoints; c++) {
                      auto caret = cluster_transform;
-                     caret.translate(advance * double(c) / cluster_codepoints, 0);
+                     caret.translate(advance.x * c, advance.y * c);
                      calc_caret_position(line, caret, pt.ascent, pt.descent);
+                     if (positioned) line.advances.push_back(advance);
                   }
                }
 
                if (i + 1 IS shaped.size()) { // Add a final cursor entry past the last character.
-                  transform.translate(char_width, 0);
+                  if (positioned) transform.translate(cell_width * transform.sx, cell_width * transform.shy);
+                  else transform.translate(char_width, 0);
                   calc_caret_position(line, transform, pt.ascent, pt.descent);
                }
             }
@@ -857,14 +1023,14 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
 
          codepoint++; // Hard lines are separated by one newline in String.
          // Retain trailing whitespace at a hard break for the editing caret.
-         finish_row(dx - chunk_x, false);
+         finish_row(dx, false);
          dx = 0;
          dy += line_pitch;
          if (&line != &Vector->txLines.back()) dy += paragraph_spacing;
       }
 
       // Apply the same row and word shifts to the saved character transforms before the row widths are updated.
-      for (auto &decoration : character_decorations) {
+      if (not positioned) for (auto &decoration : character_decorations) {
          const auto &row = rows[decoration.row];
          const double spare = Vector->txInlineSize - row.width;
          const bool expand = justify and row.soft_wrapped and not row.gaps.empty() and (spare > 0);
@@ -882,7 +1048,7 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
          decoration.transform.tx += shift;
          decoration.layout_x += shift;
       }
-      for (size_t i=0; i + 1 < character_decorations.size(); i++) {
+      if (not positioned) for (size_t i=0; i + 1 < character_decorations.size(); i++) {
          auto &current = character_decorations[i];
          const auto &next = character_decorations[i + 1];
          if (current.row IS next.row) {
@@ -963,6 +1129,13 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
    if (total_lines > 1) Vector->Bounds.bottom += (total_lines - 1) * line_pitch;
    if (not guide) Vector->Bounds.bottom += (std::ssize(Vector->txLines) - 1) * Vector->paragraph_spacing();
    Vector->txDescent = pt.descent;
+   if (positioned) {
+      const auto &cell_bounds = pointer_cells ? Vector->txPointerBounds : positioned_bounds;
+      if (cell_bounds.valid()) {
+         Vector->Bounds = cell_bounds;
+         Vector->txDescent = 0; // The transformed cells already include the descent.
+      }
+   }
 
    if (decorated) {
       Vector->Bounds.left = std::min(Vector->Bounds.left, decoration_bounds.left);

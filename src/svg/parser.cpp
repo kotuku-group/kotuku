@@ -3241,18 +3241,47 @@ static ERR set_text_positions(objVectorText &Text, uint32_t Axis, Unit Origin, s
    return (Axis IS SVF_x) ? Text.setX(Origin) : Text.setY(Origin);
 }
 
-static bool read_text_positions(objVectorText &Text, uint32_t Axis, std::string_view Value, double FontSize,
-   double RootSize, std::vector<double> &Positions)
+static bool horizontal_text_position(uint32_t Attribute)
+{
+   return (Attribute IS SVF_x) or (Attribute IS SVF_dx);
+}
+
+static bool read_text_positions(objVectorText &Text, uint32_t Attribute, std::string_view Value, double FontSize,
+   double RootSize, std::vector<double> &Positions, text_position_metrics *Metrics = nullptr,
+   std::vector<std::pair<size_t, double>> *Relative = nullptr)
 {
    Positions.clear();
    Value = kt::font_traits::trim(Value);
+   std::optional<double> extent;
    while (not Value.empty()) {
       const auto end = Value.find_first_of(", \t\r\n");
       const auto token = Value.substr(0, end);
-      double pixels;
-      const double reference = token.ends_with('%') ? text_position_extent(Text.Owner, Axis IS SVF_x) : FontSize;
-      if (not text_length(token, reference, RootSize, true, pixels)) return false;
-      Positions.push_back(pixels);
+      if (token.starts_with("+-")) return false;
+      if (Attribute IS SVF_rotate) {
+         auto angle = kt::font_traits::parse_number(token);
+         if (not angle) return false;
+         Positions.push_back(*angle);
+      }
+      else {
+         double pixels;
+         if (token.ends_with('%')) {
+            double fraction;
+            if (not text_length(token, 1, RootSize, true, fraction)) return false;
+            if (not extent) extent = text_position_extent(Text.Owner, horizontal_text_position(Attribute));
+            if (Metrics) Metrics->extent = *extent;
+            pixels = fraction * *extent;
+            if (not std::isfinite(pixels)) return false;
+            if (Relative) Relative->emplace_back(Positions.size(), fraction);
+         }
+         else {
+            if (not text_length(token, FontSize, RootSize, false, pixels)) return false;
+            if (Metrics and (token.size() >= 3)) {
+               const auto unit = token.substr(token.size() - 2);
+               if (iequals(unit, "em") or iequals(unit, "ex")) Metrics->font_size = FontSize;
+            }
+         }
+         Positions.push_back(pixels);
+      }
       if (end IS Value.npos) break;
       Value = kt::font_traits::trim(Value.substr(end));
       if (Value.starts_with(',')) {
@@ -3261,6 +3290,22 @@ static bool read_text_positions(objVectorText &Text, uint32_t Axis, std::string_
       }
    }
    return not Positions.empty();
+}
+
+//********************************************************************************************************************
+// Retain percentages alongside the resolved offsets.  The scene can acquire its page size after import.
+
+static ERR set_text_offsets(objVectorText &Text, uint32_t Axis, std::string_view Value, double FontSize,
+   double RootSize)
+{
+   std::vector<double> positions;
+   std::vector<std::pair<size_t, double>> relative;
+   if (not read_text_positions(Text, Axis, Value, FontSize, RootSize, positions, nullptr, &relative)) {
+      return ERR::InvalidValue;
+   }
+   auto error = (Axis IS SVF_dx) ? Text.setDX(positions) : Text.setDY(positions);
+   if ((error IS ERR::Okay) and not relative.empty()) text_relative_offsets(Text, Axis IS SVF_dx) = std::move(relative);
+   return error;
 }
 
 //********************************************************************************************************************
@@ -3407,26 +3452,19 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
       case CLASSID::VECTORTEXT: {
          auto vt = (objVectorText *)Vector;
          switch (Hash) {
-            case SVF_x: case SVF_y: {
+            case SVF_dx: case SVF_dy:
+               return set_text_offsets(*vt, Hash, StrValue, m_font_size_px, m_root_font_size);
+
+            case SVF_x: case SVF_y: case SVF_rotate: {
                std::vector<double> positions;
                if (not read_text_positions(*vt, Hash, StrValue, m_font_size_px, m_root_font_size, positions)) {
                   return ERR::InvalidValue;
                }
+               if (Hash IS SVF_rotate) return vt->setRotate(positions);
+
                Unit origin = SVGUnit(StrValue);
                if (not origin.scaled()) origin = Unit(positions.front());
                return set_text_positions(*vt, Hash, origin, positions);
-            }
-
-            case SVF_dx: {
-               auto values = read_array(StrValue);
-               if (auto error = vt->setDX(values); error != ERR::Okay) return error;
-               return ERR::NoSupport; // Stored for compatibility; not consumed by the renderer.
-            }
-
-            case SVF_dy: {
-               auto values = read_array(StrValue);
-               if (auto error = vt->setDY(values); error != ERR::Okay) return error;
-               return ERR::NoSupport; // Stored for compatibility; not consumed by the renderer.
             }
 
             case SVF_lengthAdjust: // Can be set to either 'spacing' or 'spacingAndGlyphs'
@@ -3436,12 +3474,6 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
 
             case SVF_font_size_adjust: return ERR::NoSupport;
 
-            case SVF_rotate: {
-               // SVG defines rotate as a comma or whitespace separated list of <number> values.
-               auto values = read_array(StrValue);
-               if (auto error = vt->setRotate(values); error != ERR::Okay) return error;
-               return ERR::NoSupport; // Stored for compatibility; not consumed by the renderer.
-            }
             case SVF_string: return vt->setString(StrValue);
 
             case SVF_textLength:

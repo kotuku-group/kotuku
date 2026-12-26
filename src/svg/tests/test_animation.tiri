@@ -2719,6 +2719,19 @@ end
    assert(rotated.opacity is 0.5, 'The character cell should follow the text transform')
 end
 
+@Test global function RelativeTextPointerCellsFollowRotation()
+   local surface <close>, svg <close> = inputDocument([=[
+      <text id="turned_cells" x="10" y="100" dx="20 100" dy="0 20" rotate="90" font-size="32"
+         font-family="Noto Sans">HH<set attributeName="opacity" to="0.5" begin="click"/></text>]=])
+   local text = obj.find('turned_cells')
+   check svg.acSeek(1, SEEK_START)
+   clickAt(surface, 40, 85)
+   clickAt(surface, 95, 110)
+   assert(text.opacity is 1, 'The original cell and gap must not receive input')
+   clickAt(surface, 165, 130)
+   assert(text.opacity is 0.5, 'The shifted second cell must use the repeated rotation')
+end
+
 @Test global function BitmapTextPointerCellsFollowTabStops()
    local surface <close>, svg <close> = inputDocument([=[
       <text id="bitmap_tab" x="20" y="100" font-family="Clean" font-size="12">OO
@@ -4743,8 +4756,17 @@ end
 end
 
 @Test global function AnimatedTextComponentLists()
-   -- VectorText stores dx, dy and rotate without rendering them, so the interpolated components are read back.
-   local svg <close> = seekDocument([[
+   local function sample(Attributes:str!):obj
+      return layoutDocument('<text x="4" y="30" font-family="Noto Sans" font-size="12" ' ..
+         Attributes .. '>Abc</text>')
+   end
+   local plain <close> = sample('')
+   for attrs in values(array<str> { 'dx="2 4 6"', 'dy="-2 2 -4"', 'rotate="10 20 -10"' }) do
+      local changed <close> = sample(attrs)
+      assert(renderDifference(plain, changed) > 32, f'Static {attrs} must visibly change the text')
+   end
+
+   local svg <close> = layoutDocument([[
       <text id="components" x="4" y="30" font-family="Noto Sans" font-size="12" dx="1 1 1" dy="0 0 0" rotate="5">Abc
          <animate attributeName="dx" from="0 0 0" to="4 8 12" dur="4s"/>
          <animate attributeName="dy" values="0 0 0;-4 4 -8" dur="4s"/>
@@ -4758,12 +4780,25 @@ end
          dy = time >= 4 and array<double> { 0, 0, 0 } or array<double> { -time, time, -time * 2 },
          rotate = time >= 4 and array<double> { 5 } or array<double> { time * 5, time * 10, -time * 5 }
       }
+      local static <close> = sample(time >= 4 ? 'dx="1 1 1" rotate="5"' :
+         f'dx="{time} {time*2} {time*3}" dy="{-time} {time} {-time*2}" rotate="{time*5} {time*10} {-time*5}"')
+      nearValue(renderDifference(svg, static), 0, f'Rendered components at {time}')
       for name, wanted in expect do
          local actual = text[name]
          assert(#actual is #wanted, f'{name} length at {time}: expected {#wanted}, got {#actual}')
          for i, value in wanted do nearValue(actual[i], value, f'{name}[{i}] at {time}') end
       end
    end
+end
+
+@Test global function AnimatedTextOffsetsUseLengthUnits()
+   local function text(X, Y, Animation)
+      return f'<text x="{X}" y="{Y}" font-size="12">H{Animation}</text>'
+   end
+   checkStaticSamples(text(4, 20, '<animate attributeName="dx" from="0" to="1em" dur="4s"/>' ..
+      '<animate attributeName="dy" from="0" to="25%" dur="4s"/>'),
+      (Time => Time >= 4 and text(4, 20, '') or text(4 + 3 * Time, 20 + 3 * Time, '')),
+      array<double> { 0, 2, 3, 4, 1 }, 'Animated length units')
 end
 
 @Test global function AnimatedClipMaskAndFilterSwitch()

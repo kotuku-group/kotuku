@@ -126,20 +126,6 @@ static std::optional<anim_length> parse_anim_length(std::string_view Value, doub
    return std::nullopt;
 }
 
-// Return the font size of a text target in pixels, or the CSS default.
-
-static double anim_font_size(Object &Target) noexcept
-{
-   if (Target.classID() IS CLASSID::VECTORTEXT) {
-      std::string_view size;
-      if (((objVectorText &)Target).getFontSize(size) IS ERR::Okay) {
-         const double pixels = svtonum<double>(size);
-         if (pixels > 0) return pixels;
-      }
-   }
-   return 16.0;
-}
-
 // Viewport percentages use the nearest ancestor viewport's view box or size.  Scene-owned user-space gradients use
 // the root viewport.  The scene page is the fallback when there is no viewport to use.
 
@@ -400,10 +386,15 @@ static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc,
 
       case AnimCodec::NUMBER_LIST: {
          std::vector<double> values;
+         const auto hash = strhash(Attr.name);
+         auto text_target = (Target->classID() IS CLASSID::VECTORTEXT) ? (objVectorText *)Target : nullptr;
          if (anim) {
-            if (not anim->sample_list(strhash(Attr.name), values)) return false;
+            if (not anim->sample_list(hash, values, text_target)) return false;
          }
-         else if (strhash(Attr.name) IS SVF_matrix) {
+         else if (text_target and ((hash IS SVF_dx) or (hash IS SVF_dy)) and not Sample.value.empty()) {
+            return set_text_offsets(*text_target, hash, Sample.value, anim_font_size(*text_target), 16) IS ERR::Okay;
+         }
+         else if (hash IS SVF_matrix) {
             values.resize(6);
             if (read_transform_numbers(Sample.value, values) != std::ssize(values)) return false;
          }
@@ -500,6 +491,11 @@ static bool read_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc, 
       case AnimCodec::LENGTH_LIST: {
          std::span<double> values;
          if (Target->get(Attr.field_hash, values) != ERR::Okay) return false;
+         const auto hash = strhash(Attr.name);
+         if ((Target->classID() IS CLASSID::VECTORTEXT) and ((hash IS SVF_dx) or (hash IS SVF_dy))) {
+            Out = format_text_offsets((objVectorText &)*Target, hash IS SVF_dx, values);
+            return true;
+         }
          std::string result;
          for (double value : values) {
             if (not result.empty()) result += ',';
