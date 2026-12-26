@@ -13,9 +13,10 @@ reset to `BOUNDING_BOX` during initialisation.
 
 *********************************************************************************************************************/
 
-extGradientContour::~extGradientContour() {
-   if (ContourCache) delete ContourCache;
-}
+extGradientContour::extGradientContour(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept :
+   extGradient(ClassPtr, ObjectID) { }
+
+extGradientContour::~extGradientContour() = default;
 
 //********************************************************************************************************************
 

@@ -26,20 +26,14 @@ Vector definitions can be saved and loaded from permanent storage by using the @
 
 #include <bs_thread_pool.h>
 #include "agg_rasterizer_outline_aa.h"
-#include "agg_curves.h"
 #include "agg_image_accessors.h"
 #include "agg_renderer_base.h"
-#include "agg_renderer_outline_aa.h"
 #include "agg_span_interpolator_linear.h"
 #include "agg_renderer_outline_image.h"
-#include "agg_conv_smooth_poly1.h"
 #include "agg_span_gradient.h"
 #include "agg_span_gouraud_rgba.h"
 #include "agg_rasterizer_compound_aa.h"
 #include "agg_pixfmt_amask_adaptor.h"
-#include "agg_conv_contour.h"
-
-//#include "../vector.h"
 
 //********************************************************************************************************************
 
@@ -49,25 +43,13 @@ class VectorState;
 static void apply_gradient_transforms(const extGradient &, agg::trans_affine &, const TClipRectangle<double> &);
 static double field_scale(const agg::trans_affine &, double Width, double Height, double MaxPixels = 4096.0 * 4096.0);
 
-static void fill_image(VectorState &, const TClipRectangle<double> &, agg::path_storage &, VSM,
+static void fill_image(const TClipRectangle<double> &, agg::path_storage &, VSM,
    const agg::trans_affine &, double, double, extVectorImage &, agg::renderer_base<agg::pixfmt_psl> &,
    agg::rasterizer_scanline_aa<> &, double Alpha = 1.0, SceneRenderer *Render = nullptr);
 
-static void fill_gradient(VectorState &, const TClipRectangle<double> &, agg::path_storage *,
-   const agg::trans_affine &, double, double, extGradient &, GRADIENT_TABLE *,
-   agg::renderer_base<agg::pixfmt_psl> &, agg::rasterizer_scanline_aa<> &, SceneRenderer *Render = nullptr);
-
-static void fill_gouraud(VectorState &, const TClipRectangle<double> &, double, double, extGradientGouraud &, double,
-   agg::renderer_base<agg::pixfmt_psl> &, agg::rasterizer_scanline_aa<> &, const agg::trans_affine &,
-   SceneRenderer *Render = nullptr);
-
-static void fill_mesh(VectorState &, const TClipRectangle<double> &, double, double, extGradientMesh &, double,
-   agg::renderer_base<agg::pixfmt_psl> &, agg::rasterizer_scanline_aa<> &, const agg::trans_affine &,
-   SceneRenderer *Render = nullptr);
-
-static void fill_diffusion(VectorState &, const TClipRectangle<double> &, double, double, extGradientDiffusion &,
-   double, agg::renderer_base<agg::pixfmt_psl> &, agg::rasterizer_scanline_aa<> &, const agg::trans_affine &,
-   SceneRenderer *Render = nullptr);
+static void fill_gradient_dispatch(const TClipRectangle<double> &, agg::path_storage &, const agg::trans_affine &,
+   double, double, extGradient &, double, agg::renderer_base<agg::pixfmt_psl> &, agg::rasterizer_scanline_aa<> &,
+   extPainter *Painter = nullptr, SceneRenderer *Render = nullptr);
 
 static void fill_pattern(VectorState &, const TClipRectangle<double> &, agg::path_storage *,
    VSM, const agg::trans_affine &, double ViewWidth, double, extVectorPattern &,
@@ -82,10 +64,8 @@ static void fill_pattern(VectorState &, const TClipRectangle<double> &, agg::pat
 
 //********************************************************************************************************************
 
-static ERR VECTORSCENE_Reset(extVectorScene *);
-
 void apply_focus(extVectorScene *, extVector *);
-extVectorViewport * get_drop_target_at_xy(extVectorScene *, double, double);
+static extVectorViewport * get_drop_target_at_xy(extVectorScene *, double, double);
 static ERR scene_key_focus(const evKey *, APTR);
 static ERR scene_key_default(const evKey *, APTR);
 static bool process_resize_msgs(extVectorScene *);
@@ -223,6 +203,15 @@ static void send_dummy_input_event(extVectorScene *Self)
 
 //********************************************************************************************************************
 
+static void mark_page_dirty(extVectorScene *Self)
+{
+   for (objVector *root = Self->Viewport; root; root = root->Next) {
+      mark_dirty(root, RC::BASE_PATH|RC::TRANSFORM);
+   }
+}
+
+//********************************************************************************************************************
+
 static void render_to_surface(extVectorScene *Self, objSurface *Surface, objBitmap *Bitmap)
 {
    if ((Self->Flags & VPF::MANUAL_RENDER) != VPF::NIL) return;
@@ -230,9 +219,7 @@ static void render_to_surface(extVectorScene *Self, objSurface *Surface, objBitm
    auto prev_bitmap = Self->Bitmap;
    Self->Bitmap = Bitmap;
 
-   if ((!Self->PageWidth) or (!Self->PageHeight)) {
-      if (Self->Viewport) mark_dirty(Self->Viewport, RC::BASE_PATH|RC::TRANSFORM); // Base-paths need to be recomputed if they use scaled coordinates.
-   }
+   if ((not Self->PageWidth) or (not Self->PageHeight)) mark_page_dirty(Self);
 
    acDraw(Self);
 
@@ -251,11 +238,6 @@ void render_scene_from_viewport(extVectorScene *Self, objBitmap *Bitmap, objVect
       if ((Self->RenderTime = PreciseTime() - time) < 1) Self->RenderTime = 1;
    }
    else renderer.draw(Bitmap, Viewport);
-
-// For debugging purposes, draw a boundary around the target area.
-//   static RGB8 highlightA = { .Red = 255, .Green = 0, .Blue = 0, .Alpha = 255 };
-//   uint32_t highlight = PackPixelRGBA(bmp, &highlightA);
-//   gfx::DrawRectangle(bmp, bmp->Clip.Left, bmp->Clip.Top, bmp->Clip.Right-bmp->Clip.Left, bmp->Clip.Bottom-bmp->Clip.Top, highlight, BAF::NIL);
 }
 
 //********************************************************************************************************************
@@ -278,31 +260,17 @@ static void notify_def_free(OBJECTPTR Object, ACTIONID ActionID, ERR Result, APT
 
 //********************************************************************************************************************
 
-static void clear_def_host_scene(OBJECTPTR Def, extVectorScene *Scene)
+static SceneDef * scene_definition(OBJECTPTR Def)
 {
-   if (Def->baseClassID() IS CLASSID::GRADIENT) {
-      if (((extGradient *)Def)->HostScene IS Scene) ((extGradient *)Def)->HostScene = nullptr;
-      return;
-   }
+   if (Def->baseClassID() IS CLASSID::GRADIENT) return (extGradient *)Def;
 
-   switch(Def->classID()) {
-      case CLASSID::VECTORIMAGE:
-         if (((extVectorImage *)Def)->HostScene IS Scene) ((extVectorImage *)Def)->HostScene = nullptr;
-         break;
-      case CLASSID::VECTORPATH:
-         if (((extVectorPath *)Def)->HostScene IS Scene) ((extVectorPath *)Def)->HostScene = nullptr;
-         break;
-      case CLASSID::VECTORPATTERN:
-         if (((extVectorPattern *)Def)->HostScene IS Scene) ((extVectorPattern *)Def)->HostScene = nullptr;
-         break;
-      case CLASSID::VECTORTRANSITION:
-         if (((extVectorTransition *)Def)->HostScene IS Scene) ((extVectorTransition *)Def)->HostScene = nullptr;
-         break;
-      case CLASSID::VECTORCLIP:
-         if (((extVectorClip *)Def)->HostScene IS Scene) ((extVectorClip *)Def)->HostScene = nullptr;
-         break;
-      default:
-         break;
+   switch (Def->classID()) {
+      case CLASSID::VECTORIMAGE:      return (extVectorImage *)Def;
+      case CLASSID::VECTORPATH:       return (extVectorPath *)Def;
+      case CLASSID::VECTORPATTERN:    return (extVectorPattern *)Def;
+      case CLASSID::VECTORTRANSITION: return (extVectorTransition *)Def;
+      case CLASSID::VECTORCLIP:       return (extVectorClip *)Def;
+      default:                        return nullptr;
    }
 }
 
@@ -314,7 +282,9 @@ static void clear_defs(extVectorScene *Self)
       auto def = entry.second;
       if (def) {
          UnsubscribeAction(def, AC::Free);
-         clear_def_host_scene(def, Self);
+         if (auto entry_def = scene_definition(def); entry_def and entry_def->HostScene IS Self) {
+            entry_def->HostScene = nullptr;
+         }
       }
    }
 
@@ -514,17 +484,23 @@ static void notify_dragdrop(OBJECTPTR Object, ACTIONID ActionID, ERR Result, str
 
 //********************************************************************************************************************
 
+static void set_page_size(extVectorScene *Self, int Width, int Height)
+{
+   if ((Width IS Self->PageWidth) and (Height IS Self->PageHeight)) return;
+
+   Self->PageWidth = Width;
+   Self->PageHeight = Height;
+   mark_page_dirty(Self);
+}
+
+//********************************************************************************************************************
+
 static void notify_redimension(OBJECTPTR Object, ACTIONID ActionID, ERR Result, struct acRedimension *Args)
 {
    auto Self = (extVectorScene *)CurrentContext();
 
    if ((Self->Flags & VPF::RESIZE) != VPF::NIL) {
-      Self->PageWidth  = Args->Width;
-      Self->PageHeight = Args->Height;
-
-      if (Self->Viewport) {
-         mark_dirty(Self->Viewport, RC::BASE_PATH|RC::TRANSFORM); // Base-paths need to be recomputed if they use scaled coordinates.
-      }
+      set_page_size(Self, int(Args->Width), int(Args->Height));
 
       kt::ScopedObjectLock<objSurface> surface(Self->SurfaceID);
       if (surface.granted()) surface->scheduleRedraw(0);
@@ -636,24 +612,9 @@ static ERR VECTORSCENE_AddDef(extVectorScene *Self, struct sc::AddDef *Args)
    OBJECTPTR def = Args->Def;
    std::string name(Args->Name);
 
-   if (def->baseClassID() IS CLASSID::GRADIENT) {
-      ((extGradient *)def)->HostScene = Self;
-   }
-   else switch(def->classID()) {
-      case CLASSID::VECTORIMAGE:      ((extVectorImage *)def)->HostScene = Self; break;
-      case CLASSID::VECTORPATH:       ((extVectorPath*)def)->HostScene = Self; break;
-      case CLASSID::VECTORPATTERN:    ((extVectorPattern*)def)->HostScene = Self; break;
-      case CLASSID::VECTORTRANSITION: ((extVectorTransition*)def)->HostScene = Self; break;
-      case CLASSID::VECTORCLIP:       ((extVectorClip*)def)->HostScene = Self; break;
-      case CLASSID::VECTORSCENE:      break;
-
-      default:
-         switch(def->baseClassID()) {
-            case CLASSID::VECTOR:       break;
-            case CLASSID::VECTORFILTER: break;
-            default: return log.warning(ERR::InvalidObject);
-         }
-   }
+   auto entry = scene_definition(def);
+   if ((not entry) and (def->classID() != CLASSID::VECTORSCENE) and (def->baseClassID() != CLASSID::VECTOR) and
+       (def->baseClassID() != CLASSID::VECTORFILTER)) return log.warning(ERR::InvalidObject);
 
    // If the resource does not belong to the Scene object, this can lead to invalid pointer references
 
@@ -669,9 +630,10 @@ static ERR VECTORSCENE_AddDef(extVectorScene *Self, struct sc::AddDef *Args)
 
    log.detail("Adding definition '%s' referencing %s #%d", name.c_str(), def->Class->ClassName.c_str(), def->UID);
 
-   SubscribeAction(def, AC::Free, C_FUNCTION(notify_def_free));
+   if (auto error = SubscribeAction(def, AC::Free, C_FUNCTION(notify_def_free)); error != ERR::Okay) return error;
 
    Self->Defs[name] = def;
+   if (entry) entry->HostScene = Self;
    return ERR::Okay;
 }
 
@@ -927,7 +889,6 @@ extVectorScene::~extVectorScene()
    }
 
    if (Viewport) Viewport->Parent = nullptr;
-   if (Buffer)   delete Buffer;
    if (InputHandle) gfx::UnsubscribeInput(InputHandle);
 
    if (DropRouting) {
@@ -1066,6 +1027,17 @@ static ERR VECTORSCENE_Prev(extVectorScene *Self)
    return ERR::Okay;
 }
 
+//********************************************************************************************************************
+
+static ERR resize_page(extVectorScene *Self, const auto *Args)
+{
+   if (not Args) return ERR::NullArgs;
+
+   set_page_size(Self, Args->Width >= 1.0 ? int(Args->Width) : Self->PageWidth,
+      Args->Height >= 1.0 ? int(Args->Height) : Self->PageHeight);
+   return ERR::Okay;
+}
+
 /*********************************************************************************************************************
 -ACTION-
 Redimension: Redefines the size of the page.
@@ -1074,12 +1046,7 @@ Redimension: Redefines the size of the page.
 
 static ERR VECTORSCENE_Redimension(extVectorScene *Self, struct acRedimension *Args)
 {
-   if (!Args) return ERR::NullArgs;
-
-   if (Args->Width >= 1.0)  Self->PageWidth  = int(Args->Width);
-   if (Args->Height >= 1.0) Self->PageHeight = int(Args->Height);
-
-   return ERR::Okay;
+   return resize_page(Self, Args);
 }
 
 /*********************************************************************************************************************
@@ -1090,12 +1057,10 @@ Reset: Clears all registered definitions and resets field values.  Child vectors
 
 static ERR VECTORSCENE_Reset(extVectorScene *Self)
 {
-   if (Self->Buffer)  { delete Self->Buffer; Self->Buffer = nullptr; }
    Self->ChainBuffers.clear();
    clear_defs(Self);
-   Self->Gamma = 1.0;
    Self->Time = std::numeric_limits<double>::quiet_NaN();
-   return ERR::Okay;
+   return Self->setGamma(1.0);
 }
 
 /*********************************************************************************************************************
@@ -1106,10 +1071,7 @@ Resize: Redefines the size of the page.
 
 static ERR VECTORSCENE_Resize(extVectorScene *Self, struct acResize *Args)
 {
-   if (!Args) return ERR::NullArgs;
-   if (Args->Width >= 1.0)  Self->PageWidth  = int(Args->Width);
-   if (Args->Height >= 1.0) Self->PageHeight = int(Args->Height);
-   return ERR::Okay;
+   return resize_page(Self, Args);
 }
 
 /*********************************************************************************************************************
@@ -1122,24 +1084,9 @@ The target bitmap to use when drawing the vectors must be specified here.
 
 static ERR SET_Bitmap(extVectorScene *Self, objBitmap *Value)
 {
-   if (Value) {
-      if (Self->Buffer) delete Self->Buffer;
-
-      Self->Buffer = new (std::nothrow) agg::rendering_buffer;
-      if (Self->Buffer) {
-         Self->Buffer->attach(Value->Data, Value->Width, Value->Height, Value->LineWidth);
-         Self->Bitmap = Value;
-
-         if ((Self->Flags & VPF::BITMAP_SIZED) != VPF::NIL) {
-            Self->PageWidth = Value->Width;
-            Self->PageHeight = Value->Height;
-         }
-      }
-      else return ERR::Memory;
-   }
-   else {
-      if (Self->Buffer) { delete Self->Buffer; Self->Buffer = nullptr; }
-      Self->Bitmap = nullptr;
+   Self->Bitmap = Value;
+   if (Value and (Self->Flags & VPF::BITMAP_SIZED) != VPF::NIL) {
+      set_page_size(Self, Value->Width, Value->Height);
    }
 
    return ERR::Okay;
@@ -1255,7 +1202,30 @@ static ERR GET_DropY(extVectorScene *Self, double &Value)
 Flags: Optional flags.
 
 -FIELD-
-Gamma: Private. Not currently implemented.
+Gamma: Gamma exponent for stroke rasterisation.
+Range: (0,)
+
+Gamma adjusts the coverage of anti-aliased stroke edges.  The exponent must be finite and positive.  The default
+value of `1.0` leaves coverage unchanged.  Fills are unaffected.
+
+*********************************************************************************************************************/
+
+static ERR SET_Gamma(extVectorScene *Self, double Value)
+{
+   if ((not std::isfinite(Value)) or (Value <= 0)) return ERR::OutOfRange;
+   if (Self->Gamma IS Value) return ERR::Okay;
+
+   Self->Gamma = Value;
+   if (Self->initialised()) {
+      Self->SubtreeDirty = true;
+      // Shared changes are routed to the host, but this scene can also draw its own buffered viewports.
+      if (Self->HostScene) Self->ShareVersion++;
+      invalidate_filter_source_clients(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
 
 -FIELD-
 HostScene: Refers to a top-level VectorScene object, if applicable.
@@ -1286,12 +1256,7 @@ to `1`.
 
 static ERR SET_PageHeight(extVectorScene *Self, int Value)
 {
-   if (Value IS Self->PageHeight) return ERR::Okay;
-
-   if (Value < 1) Self->PageHeight = 1;
-   else Self->PageHeight = Value;
-
-   if (Self->Viewport) mark_dirty(Self->Viewport, RC::BASE_PATH|RC::TRANSFORM); // Base-paths need to be recomputed if they use scaled coordinates.
+   if (Value != Self->PageHeight) set_page_size(Self, Self->PageWidth, std::max(1, Value));
    return ERR::Okay;
 }
 
@@ -1309,12 +1274,7 @@ to `1`.
 
 static ERR SET_PageWidth(extVectorScene *Self, int Value)
 {
-   if (Value IS Self->PageWidth) return ERR::Okay;
-
-   if (Value < 1) Self->PageWidth = 1;
-   else Self->PageWidth = Value;
-
-   if (Self->Viewport) mark_dirty(Self->Viewport, RC::BASE_PATH|RC::TRANSFORM);
+   if (Value != Self->PageWidth) set_page_size(Self, std::max(1, Value), Self->PageHeight);
    return ERR::Okay;
 }
 
@@ -1446,17 +1406,6 @@ void apply_focus(extVectorScene *Scene, extVector *Vector)
       }
       else break;
    }
-
-#if 0
-   std::string vlist;
-   for (auto const fv : focus_gained) {
-      char buffer[30];
-      snprintf(buffer, sizeof(buffer), "#%d ", fv->UID);
-      vlist.append(buffer);
-   }
-
-   log.msg("Vector focus list now: %s", vlist.c_str());
-#endif
 
    // Report focus events to vector subscribers.
 
@@ -1727,7 +1676,7 @@ static ERR scene_key_default(const evKey *Event, APTR Meta)
 
 static const FieldArray clSceneFields[] = {
    { "RenderTime",   FDF_INT64|FDF_R|FDF_PURE, GET_RenderTime },
-   { "Gamma",        FDF_DOUBLE|FDF_RW },
+   { "Gamma",        FDF_DOUBLE|FDF_RW,   nullptr, SET_Gamma },
    { "HostScene",    FDF_OBJECT|FDF_RI,   nullptr, nullptr, CLASSID::VECTORSCENE },
    { "Viewport",     FDF_OBJECT|FD_R,     nullptr, nullptr, CLASSID::VECTORVIEWPORT },
    { "Bitmap",       FDF_OBJECT|FDF_RW,   nullptr, SET_Bitmap, CLASSID::BITMAP },

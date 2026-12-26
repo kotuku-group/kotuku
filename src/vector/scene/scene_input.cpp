@@ -8,13 +8,7 @@ static extVectorViewport * find_viewport_at_xy(extVectorScene *Scene, double X, 
 {
    if (not Scene->Viewport) return nullptr;
 
-   //kt::Log log(__FUNCTION__);
-   //log.branch("Scene: %d", Scene->UID);
-
    auto inspect_xy = [](auto &Self, extVector *Vector, double X, double Y) -> extVectorViewport * {
-      //kt::Log log("get_viewport_node");
-      //log.branch("Vector: %d %s", Vector->UID, Vector->Name);
-
       // Always scan backwards since the last vector in the branch is top-most in its stack.
       extVector *last = Vector;
       while (last->Next) last = (extVector *)last->Next;
@@ -61,7 +55,7 @@ static extVectorViewport * find_viewport_at_xy(extVectorScene *Scene, double X, 
 //********************************************************************************************************************
 // Ordinary input falls back to the first viewport when the point is outside the scene's viewport paths.
 
-extVectorViewport * get_viewport_at_xy(extVectorScene *Scene, double X, double Y)
+static extVectorViewport * get_viewport_at_xy(extVectorScene *Scene, double X, double Y)
 {
    auto hit_vp = find_viewport_at_xy(Scene, X, Y);
 
@@ -73,7 +67,7 @@ extVectorViewport * get_viewport_at_xy(extVectorScene *Scene, double X, double Y
 // resolved to its nearest registered ancestor, so decorative content and unregistered viewports route the drop to their
 // container.  This is independent of input subscriptions and the button lock.
 
-extVectorViewport * get_drop_target_at_xy(extVectorScene *Scene, double X, double Y)
+static extVectorViewport * get_drop_target_at_xy(extVectorScene *Scene, double X, double Y)
 {
    auto vp = find_viewport_at_xy(Scene, X, Y);
 
@@ -107,9 +101,6 @@ static void send_input_events(extVector *Vector, InputEvent *Event, bool Propaga
       return;
    }
 
-   //kt::Log log(__FUNCTION__);
-   //log.branch("Vector: %d, Type: %d", Vector->UID, Event->Type);
-
    // Callbacks can add or remove subscriptions on this vector, either directly or from nested message processing.
    // Additions are appended and removals only clear their entry while InputDispatchDepth is set, so entry positions
    // are stable and every subscription present at the start is visited once.  Appending can reallocate the list, so
@@ -122,17 +113,21 @@ static void send_input_events(extVector *Vector, InputEvent *Event, bool Propaga
       compact_input_subscriptions(Vector);
    });
 
+   auto remove_subscription = [Vector](size_t Index) {
+      const bool had_pointer_cells = needs_text_pointer_cells(Vector);
+      remove_input_subscription(Vector, Index);
+      update_input_subscription_state(Vector);
+      sync_text_pointer_cells(Vector, had_pointer_cells);
+      mark_input_boundary_dirty(Vector);
+   };
+
    bool consumed = false;
    for (size_t index=0; index < subscriptions.size(); index++) {
       if (not svg_departure and input_disabled(Vector)) return;
       if (not subscriptions[index].Callback.defined()) continue; // Removed during this traversal
 
       if (subscriptions[index].Callback.Context->terminating()) {
-         const bool had_pointer_cells = needs_text_pointer_cells(Vector);
-         remove_input_subscription(Vector, index);
-         update_input_subscription_state(Vector);
-         sync_text_pointer_cells(Vector, had_pointer_cells);
-         mark_input_boundary_dirty(Vector);
+         remove_subscription(index);
          continue;
       }
 
@@ -159,11 +154,7 @@ static void send_input_events(extVector *Vector, InputEvent *Event, bool Propaga
       // The callback may have unsubscribed itself, in which case its entry is already cleared.
 
       if ((result IS ERR::Terminate) and (subscriptions[index].Callback.defined())) {
-         const bool had_pointer_cells = needs_text_pointer_cells(Vector);
-         remove_input_subscription(Vector, index);
-         update_input_subscription_state(Vector);
-         sync_text_pointer_cells(Vector, had_pointer_cells);
-         mark_input_boundary_dirty(Vector);
+         remove_subscription(index);
       }
    }
 
@@ -341,6 +332,215 @@ static OBJECTID pointer_target_at(extVectorScene *Scene, double X, double Y)
 }
 
 //********************************************************************************************************************
+// Returns false if a callback destroyed the scene.
+
+static bool route_drag_hover(extVectorScene *Self, const InputEvent *Input)
+{
+   // Drag hit testing must not use ActiveVector or ButtonLock.  Route feedback even to targets that have no
+   // ordinary pointer subscription, and explicitly notify the previous target when it is left.
+   double x = 0, y = 0;
+   auto target = get_drag_target(Self, x, y);
+   auto target_id = target ? target->UID : 0;
+   if (not target_id) {
+      if (auto pointer = gfx::AccessPointer()) {
+         if ((pointer->DragSourceID) and (pointer->OverObjectID IS Self->SurfaceID)) {
+            pointer->DragFeedback = 0;
+            gfx::SetCursor(0, CRF::NIL, PTC::STOP, "", 0);
+         }
+         ReleaseObject(pointer);
+      }
+   }
+   const auto scene_id = Self->UID;
+   InputEvent event = *Input;
+   event.Next = nullptr;
+   event.Flags = event.Mask = JTYPE::DRAG_ITEM;
+   if ((Self->DragHoverID) and (Self->DragHoverID != target_id)) {
+      kt::ScopedObjectLock<extVector> previous(Self->DragHoverID);
+      Self->DragHoverID = 0;
+      event.Type = JET::CROSSED_OUT;
+      if (previous.granted()) send_input_events(previous.obj, &event);
+      if (CheckResourceExists(scene_id) != ERR::True) return false;
+   }
+   if (target_id) {
+      Self->DragHoverID = target_id;
+      event.Type = JET::ABS_XY;
+      event.X = x;
+      event.Y = y;
+      event.OverID = target_id;
+      kt::ScopedObjectLock<extVector> destination(target_id);
+      if (destination.granted()) send_input_events(destination.obj, &event);
+      if (CheckResourceExists(scene_id) != ERR::True) return false;
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+// Movement and release both refresh the active vector and cursor.  Only movement follows capture and sends motion.
+
+static void update_pointer_hover(extVectorScene *Self, const InputEvent *Input, uint32_t Generation,
+   bool DispatchMove, PTC &Cursor)
+{
+   if (Cursor IS PTC::NIL) Cursor = PTC::DEFAULT;
+   bool processed = false;
+   bool cursor_set = false;
+
+   // A callback may redraw the scene and replace InputBoundaries, or dispatch newer input and supersede this event.
+
+   const auto boundaries = Self->InputBoundaries;
+   for (auto it = boundaries.rbegin(); it != boundaries.rend(); it++) {
+      const auto &bounds = *it;
+      if (processed and (bounds.cursor IS PTC::NIL)) continue;
+
+      const bool captured = DispatchMove and Self->ButtonLock;
+      if (captured) {
+         if (Self->ButtonLock != bounds.vector_id) continue;
+      }
+      else if (not pointer_candidate(bounds, Self, Input->X, Input->Y)) continue;
+
+      kt::ScopedObjectLock<extVector> lock(bounds.vector_id);
+      if (not lock.granted()) {
+         if (DispatchMove and (CheckResourceExists(bounds.vector_id) IS ERR::True)) {
+            kt::Log log;
+            log.warning("Unable to lock vector #%d", bounds.vector_id);
+         }
+         continue;
+      }
+
+      auto vector = lock.obj;
+      if (not captured and not pointer_boundary_hit(vector, bounds, Input->X, Input->Y)) continue;
+      if (Self->InputGeneration != Generation) return;
+
+      // Keep a pass-through cursor selected in front of this vector, but re-read this vector's own cursor
+      // after callbacks.  On release a pass-through vector contributes only its cursor.
+
+      const bool select_cursor = not cursor_set;
+      auto read_cursor = [&] {
+         if (select_cursor and (not Self->ButtonLock) and (vector->Cursor != PTC::NIL)) {
+            Cursor = vector->Cursor;
+            cursor_set = true;
+         }
+      };
+
+      if (not DispatchMove) read_cursor();
+      if ((DispatchMove or not bounds.pass_through) and (Self->ActiveVector != bounds.vector_id)) {
+         send_enter_event(vector, Input, bounds.x, bounds.y);
+         if (Self->InputGeneration != Generation) return;
+      }
+
+      read_cursor();
+      if (bounds.pass_through) continue;
+
+      if (not processed) {
+         const auto local = (~vector->Transform).transform({ Input->X, Input->Y });
+         const auto previous = Self->ActiveVector;
+         const auto previous_x = Self->ActiveVectorX, previous_y = Self->ActiveVectorY;
+         const bool moved = (previous != vector->UID) or (local.x != previous_x) or (local.y != previous_y);
+
+         // Publish the new target and complete the previous departure before movement can trigger nested input.
+
+         Self->ActiveVector = vector->UID;
+         Self->ActiveVectorX = local.x;
+         Self->ActiveVectorY = local.y;
+         processed = true;
+
+         if (previous and (previous != vector->UID)) {
+            kt::ScopedObjectLock<extVector> old(previous);
+            if (old.granted()) send_left_event(old.obj, vector, Input, previous_x, previous_y);
+            if (Self->InputGeneration != Generation) return;
+         }
+
+         if (DispatchMove and moved) {
+            InputEvent event = *Input;
+            event.Next = nullptr;
+            event.OverID = vector->UID;
+            event.AbsX = Input->X;
+            event.AbsY = Input->Y;
+            event.X = local.x;
+            event.Y = local.y;
+
+            send_input_events(vector, &event);
+            if (Self->InputGeneration != Generation) return;
+            read_cursor();
+         }
+      }
+
+      if (cursor_set) break;
+   }
+
+   if (Self->ActiveVector and not processed and (Self->InputGeneration IS Generation)) {
+      kt::ScopedObjectLock<extVector> lock(Self->ActiveVector);
+      Self->ActiveVector = 0;
+      if (lock.granted()) send_left_event(lock.obj, nullptr, Input, Self->ActiveVectorX, Self->ActiveVectorY);
+   }
+}
+
+//********************************************************************************************************************
+
+static void handle_button_event(extVectorScene *Self, const InputEvent *Input, uint32_t Generation, bool Outside,
+   PTC &Cursor)
+{
+   // Focus management - clicking with the LMB can result in a change of focus.  Surfaces that cannot receive the
+   // focus, such as pop-up menus, leave the vector focus with their owner so that keyboard input continues to
+   // reach it.
+
+   if ((Input->Type IS JET::LMB) and Input->Value and ((Input->Flags & JTYPE::REPEATED) IS JTYPE::NIL)) {
+      RNF surface_flags;
+      if ((gfx::GetSurfaceFlags(Self->SurfaceID, &surface_flags) != ERR::Okay) or
+          ((surface_flags & RNF::NO_FOCUS) IS RNF::NIL)) {
+         auto viewport = get_viewport_at_xy(Self, Input->X, Input->Y);
+         if (not input_disabled(viewport)) apply_focus(Self, viewport);
+      }
+   }
+
+   OBJECTID target = Self->ButtonLock ? Self->ButtonLock : Self->ActiveVector;
+   OBJECTID over = Self->ActiveVector;
+   bool check_hit = false;
+   // A cancelled release still reaches the captured vector for cleanup, with no click target.
+   if (Outside or ((Input->Flags & JTYPE::CANCELLED) != JTYPE::NIL)) over = 0;
+   else if (Self->ButtonLock) {
+      kt::ScopedObjectLock<extVector> captured(target);
+      check_hit = captured.granted() and (captured->pointer_events() != VPE::AUTO);
+   }
+   else check_hit = std::ranges::any_of(Self->InputBoundaries, &InputBoundary::svg_mode);
+
+   if (check_hit) {
+      over = pointer_target_at(Self, Input->X, Input->Y);
+      if (Self->InputGeneration != Generation) return;
+      if (not Self->ButtonLock) target = over;
+   }
+
+   if ((Input->Type IS JET::LMB) and ((Input->Flags & JTYPE::REPEATED) IS JTYPE::NIL)) {
+      Self->ButtonLock = Input->Value ? target : 0;
+   }
+
+   if (target) {
+      kt::ScopedObjectLock<extVector> lk_vector(target);
+      if (lk_vector.granted()) {
+         InputEvent event = *Input;
+         event.Next   = nullptr;
+         event.OverID = over;
+         event.AbsX   = Input->X; // Absolute coordinates are not translated.
+         event.AbsY   = Input->Y;
+         event.X      = Self->ActiveVectorX;
+         event.Y      = Self->ActiveVectorY;
+
+         if (Outside or ((lk_vector->pointer_events() != VPE::AUTO) and (target != Self->ActiveVector))) {
+            auto local = (~lk_vector->Transform).transform({ Input->X, Input->Y });
+            event.X = local.x;
+            event.Y = local.y;
+         }
+
+         send_input_events(lk_vector.obj, &event);
+      }
+
+      // A nested call may already have processed a newer pointer position.
+      if ((not Outside) and (not Self->ButtonLock) and (Self->InputGeneration IS Generation)) {
+         update_pointer_hover(Self, Input, Generation, false, Cursor);
+      }
+   }
+}
+
+//********************************************************************************************************************
 // Receiver for input events from the Surface that hosts the scene graph.  Events are distributed to input
 // subscribers.
 
@@ -358,7 +558,6 @@ ERR scene_input_events(const InputEvent *Events, int Handle)
    //
    // NOTE: The ActiveVector refers to the vector that received the most recent input movement event.  It
    // receives wheel events and button presses.
-
    //
    // A callback can process messages before it returns, e.g. while it waits on a dialog, which calls this function
    // again for newer input.  Events are therefore queued on the scene and processed oldest first, so that a nested
@@ -391,41 +590,7 @@ ERR scene_input_events(const InputEvent *Events, int Handle)
       }
 
       if ((Self->DropRouting) and (((input->Flags & JTYPE::DRAG_ITEM) != JTYPE::NIL) or Self->DragHoverID)) {
-         // Drag hit testing must not use ActiveVector or ButtonLock.  Route feedback even to targets that have no
-         // ordinary pointer subscription, and explicitly notify the previous target when it is left.
-         double x = 0, y = 0;
-         auto target = get_drag_target(Self, x, y);
-         auto target_id = target ? target->UID : 0;
-         if (not target_id) {
-            if (auto pointer = gfx::AccessPointer()) {
-               if ((pointer->DragSourceID) and (pointer->OverObjectID IS Self->SurfaceID)) {
-                  pointer->DragFeedback = 0;
-                  gfx::SetCursor(0, CRF::NIL, PTC::STOP, "", 0);
-               }
-               ReleaseObject(pointer);
-            }
-         }
-         const auto scene_id = Self->UID;
-         InputEvent event = *input;
-         event.Next = nullptr;
-         event.Flags = event.Mask = JTYPE::DRAG_ITEM;
-         if ((Self->DragHoverID) and (Self->DragHoverID != target_id)) {
-            kt::ScopedObjectLock<extVector> previous(Self->DragHoverID);
-            Self->DragHoverID = 0;
-            event.Type = JET::CROSSED_OUT;
-            if (previous.granted()) send_input_events(previous.obj, &event);
-            if (CheckResourceExists(scene_id) != ERR::True) return ERR::Okay;
-         }
-         if (target_id) {
-            Self->DragHoverID = target_id;
-            event.Type = JET::ABS_XY;
-            event.X = x;
-            event.Y = y;
-            event.OverID = target_id;
-            kt::ScopedObjectLock<extVector> destination(target_id);
-            if (destination.granted()) send_input_events(destination.obj, &event);
-            if (CheckResourceExists(scene_id) != ERR::True) return ERR::Okay;
-         }
+         if (not route_drag_hover(Self, input)) return ERR::Okay;
          // Synthetic feedback-only events must not change ordinary focus or capture.
          if (input->Flags IS JTYPE::DRAG_ITEM) continue;
       }
@@ -444,20 +609,6 @@ ERR scene_input_events(const InputEvent *Events, int Handle)
 
       if ((input->Type != JET::WHEEL) and (input->Type != JET::WHEEL_X) and (input->Type != JET::CROSSED_IN)) {
          generation = ++Self->InputGeneration;
-      }
-
-      // Focus management - clicking with the LMB can result in a change of focus.  Surfaces that cannot receive the
-      // focus, such as pop-up menus, leave the vector focus with their owner so that keyboard input continues to
-      // reach it.
-
-      if (((input->Flags & JTYPE::BUTTON) != JTYPE::NIL) and (not ((input->Flags & JTYPE::REPEATED) != JTYPE::NIL)) and
-          (input->Type IS JET::LMB) and (input->Value)) {
-         RNF surface_flags;
-         if ((gfx::GetSurfaceFlags(Self->SurfaceID, &surface_flags) != ERR::Okay) or
-             ((surface_flags & RNF::NO_FOCUS) IS RNF::NIL)) {
-            auto viewport = get_viewport_at_xy(Self, input->X, input->Y);
-            if (not input_disabled(viewport)) apply_focus(Self, viewport);
-         }
       }
 
       if ((input->Type IS JET::WHEEL) or (input->Type IS JET::WHEEL_X)) {
@@ -481,250 +632,10 @@ ERR scene_input_events(const InputEvent *Events, int Handle)
       }
       else if (input->Type IS JET::CROSSED_IN);
       else if ((input->Flags & JTYPE::BUTTON) != JTYPE::NIL) {
-         OBJECTID target = Self->ButtonLock ? Self->ButtonLock : Self->ActiveVector;
-         OBJECTID over = Self->ActiveVector;
-         bool check_hit = false;
-         // A cancelled release still reaches the captured vector for cleanup, with no click target.
-         if (outside or ((input->Flags & JTYPE::CANCELLED) != JTYPE::NIL)) over = 0;
-         else if (Self->ButtonLock) {
-            kt::ScopedObjectLock<extVector> captured(target);
-            check_hit = captured.granted() and (captured->pointer_events() != VPE::AUTO);
-         }
-         else check_hit = std::ranges::any_of(Self->InputBoundaries, &InputBoundary::svg_mode);
-
-         if (check_hit) {
-            over = pointer_target_at(Self, input->X, input->Y);
-            if (Self->InputGeneration != generation) continue;
-            if (not Self->ButtonLock) target = over;
-         }
-
-         if ((input->Type IS JET::LMB) and ((input->Flags & JTYPE::REPEATED) IS JTYPE::NIL)) {
-            Self->ButtonLock = input->Value ? target : 0;
-         }
-
-         if (target) {
-            kt::ScopedObjectLock<extVector> lk_vector(target);
-            if (lk_vector.granted()) {
-               InputEvent event = *input;
-               event.Next   = nullptr;
-               event.OverID = over;
-               event.AbsX   = input->X; // Absolute coordinates are not translated.
-               event.AbsY   = input->Y;
-               event.X      = Self->ActiveVectorX;
-               event.Y      = Self->ActiveVectorY;
-
-               if (outside or ((lk_vector->pointer_events() != VPE::AUTO) and (target != Self->ActiveVector))) {
-                  auto local = (~lk_vector->Transform).transform({ input->X, input->Y });
-                  event.X = local.x;
-                  event.Y = local.y;
-               }
-
-               send_input_events(lk_vector.obj, &event);
-            }
-
-            // Hit testing after a release is skipped if a nested call has processed newer pointer input, because
-            // input->X,Y no longer reflects the pointer position.
-
-            if ((not outside) and (not Self->ButtonLock) and (Self->InputGeneration IS generation)) {
-               // If the button has been released then we need to compute the correct cursor and check if
-               // an enter event is required.  This code has been pulled from the JTYPE::MOVEMENT handler
-               // and reduced appropriately.
-
-               if (cursor IS PTC::NIL) cursor = PTC::DEFAULT;
-               bool processed = false;
-               bool cursor_set = false; // True once a vector selects a cursor, which can be PTC::DEFAULT
-               // Iterate over a copy because callbacks can redraw the scene, which replaces InputBoundaries.
-               auto boundaries = Self->InputBoundaries;
-               for (auto it = boundaries.rbegin(); it != boundaries.rend(); it++) {
-                  auto &bounds = *it;
-
-                  if ((processed) and (bounds.cursor IS PTC::NIL)) continue;
-
-                  if (not pointer_candidate(bounds, Self, input->X, input->Y)) continue;
-
-                  kt::ScopedObjectLock<extVector> lock(bounds.vector_id);
-                  if (not lock.granted()) continue;
-                  auto vector = lock.obj;
-
-                  if (not pointer_boundary_hit(vector, bounds, input->X, input->Y)) continue;
-                  if (Self->InputGeneration != generation) break;
-
-                  const bool select_cursor = not cursor_set;
-
-                  if (select_cursor and (not Self->ButtonLock) and (vector->Cursor != PTC::NIL)) {
-                     cursor = vector->Cursor;
-                     cursor_set = true;
-                  }
-
-                  if (bounds.pass_through) {
-                     // For pass-through subscriptions input events are ignored, but cursor changes still apply.
-                     continue;
-                  }
-
-                  if (Self->ActiveVector != bounds.vector_id) {
-                     send_enter_event(vector, input, bounds.x, bounds.y);
-                     if (Self->InputGeneration != generation) break; // Superseded by newer input
-                     // The enter callback can change the cursor, so re-read it to apply the change immediately.
-                     if (select_cursor and (not Self->ButtonLock) and (vector->Cursor != PTC::NIL)) {
-                        cursor = vector->Cursor;
-                        cursor_set = true;
-                     }
-                  }
-
-                  if (not processed) {
-                     double tx = input->X, ty = input->Y; // Invert the coordinates to pass localised coords to the vector.
-                     auto invert = ~vector->Transform; // Presume that prior path generation has configured the transform.
-                     invert.transform(&tx, &ty);
-
-                     const auto previous = Self->ActiveVector;
-                     const auto previous_x = Self->ActiveVectorX, previous_y = Self->ActiveVectorY;
-                     Self->ActiveVector  = vector->UID;
-                     Self->ActiveVectorX = tx;
-                     Self->ActiveVectorY = ty;
-                     processed = true;
-
-                     if ((previous) and (previous != vector->UID)) {
-                        kt::ScopedObjectLock<extVector> lock(previous);
-                        if (lock.granted()) send_left_event(lock.obj, vector, input, previous_x, previous_y);
-                        if (Self->InputGeneration != generation) break; // Superseded by newer input
-                     }
-                  }
-
-                  if (not cursor_set) continue; // Keep scanning in case an input boundary defines a cursor.
-                  else break; // Input consumed and cursor image identified.
-               }
-
-               // If no vectors received a hit for a movement message, we may need to inform the last active vector that the
-               // cursor left its area.
-
-               if ((Self->ActiveVector) and (not processed) and (Self->InputGeneration IS generation)) {
-                  kt::ScopedObjectLock<extVector> lock(Self->ActiveVector);
-                  Self->ActiveVector = 0;
-                  if (lock.granted()) send_left_event(lock.obj, nullptr, input, Self->ActiveVectorX, Self->ActiveVectorY);
-               }
-            }
-         }
+         handle_button_event(Self, input, generation, outside, cursor);
       }
       else if ((input->Flags & (JTYPE::ANCHORED|JTYPE::MOVEMENT)) != JTYPE::NIL) {
-         if (cursor IS PTC::NIL) cursor = PTC::DEFAULT;
-         bool processed = false;
-         bool superseded = false; // A nested call processed newer input during a callback; stop processing this event
-         bool cursor_set = false; // True once a vector selects a cursor, which can be PTC::DEFAULT
-         // Iterate over a copy because callbacks can redraw the scene (e.g. by resizing the surface), which replaces
-         // InputBoundaries and would invalidate the iterator.
-         auto boundaries = Self->InputBoundaries;
-         for (auto it = boundaries.rbegin(); it != boundaries.rend(); it++) {
-            auto &bounds = *it;
-
-            if ((processed) and (bounds.cursor IS PTC::NIL)) continue;
-
-            // When the user holds a mouse button over a vector, a 'button lock' will be held.  This causes all events to
-            // be captured by that vector until the button is released.
-
-            bool in_bounds = false;
-            if ((Self->ButtonLock) and (Self->ButtonLock IS bounds.vector_id));
-            else if ((Self->ButtonLock) and (Self->ButtonLock != bounds.vector_id)) continue;
-            else { // No button lock, perform a simple bounds check
-               in_bounds = pointer_candidate(bounds, Self, input->X, input->Y);
-               if (not in_bounds) continue;
-            }
-
-            kt::ScopedObjectLock<extVector> lock(bounds.vector_id);
-            if (not lock.granted()) { // Most likely the vector was destroyed
-               if (CheckResourceExists(bounds.vector_id) IS ERR::True) {
-                  log.warning("Unable to lock vector #%d", bounds.vector_id);
-               }
-               continue;
-            }
-            auto vector = lock.obj;
-
-            // Additional bounds check to cater for transforms, clip masks etc.
-
-            if (in_bounds) {
-               if (not pointer_boundary_hit(vector, bounds, input->X, input->Y)) continue;
-               if (Self->InputGeneration != generation) { superseded = true; break; }
-            }
-
-            // Preserve a cursor selected by a pass-through vector in front of this one.
-            const bool select_cursor = not cursor_set;
-
-            if (Self->ActiveVector != bounds.vector_id) {
-               send_enter_event(vector, input, bounds.x, bounds.y);
-               if (Self->InputGeneration != generation) { superseded = true; break; }
-            }
-
-            if (select_cursor and (not Self->ButtonLock) and (vector->Cursor != PTC::NIL)) {
-               cursor = vector->Cursor;
-               cursor_set = true;
-            }
-
-            if (bounds.pass_through) {
-               // For pass-through subscriptions, input events are ignored, but cursor changes still apply.
-               continue;
-            }
-
-            if (not processed) {
-               double tx = input->X, ty = input->Y; // Invert the coordinates to pass localised coords to the vector.
-               auto invert = ~vector->Transform; // Presume that prior path generation has configured the transform.
-               invert.transform(&tx, &ty);
-
-               if ((Self->ActiveVector IS vector->UID) and (tx IS Self->ActiveVectorX) and (ty IS Self->ActiveVectorY)) {
-                  // No change in position
-               }
-               else {
-                  InputEvent event = *input;
-                  event.Next   = nullptr;
-                  event.OverID = vector->UID;
-                  event.AbsX   = input->X; // Absolute coordinates are not translated.
-                  event.AbsY   = input->Y;
-                  event.X      = tx;
-                  event.Y      = ty;
-
-                  // The active vector is updated before the callback, which may process newer input (such as a
-                  // button press that targets the active vector) before it returns.
-
-                  const auto previous = Self->ActiveVector;
-                  const auto previous_x = Self->ActiveVectorX, previous_y = Self->ActiveVectorY;
-                  Self->ActiveVector  = vector->UID;
-                  Self->ActiveVectorX = tx;
-                  Self->ActiveVectorY = ty;
-
-                  // Complete the previous vector's departure before the movement callback can dispatch newer input.
-                  // Nested dispatch now sees the new active vector and cannot recover this pending notification.
-
-                  if ((previous) and (previous != vector->UID)) {
-                     kt::ScopedObjectLock<extVector> lock(previous);
-                     if (lock.granted()) send_left_event(lock.obj, vector, input, previous_x, previous_y);
-                     if (Self->InputGeneration != generation) { superseded = true; break; }
-                  }
-
-                  send_input_events(vector, &event);
-                  if (Self->InputGeneration != generation) { superseded = true; break; }
-
-                  // Subscribers can change their cursor in response to movement, so re-read it to apply the change
-                  // with this event rather than the next.
-
-                  if (select_cursor and (not Self->ButtonLock) and (vector->Cursor != PTC::NIL)) {
-                     cursor = vector->Cursor;
-                     cursor_set = true;
-                  }
-               }
-
-               processed = true;
-            }
-
-            if (not cursor_set) continue; // Keep scanning in case an input boundary defines a cursor.
-            else break; // Input consumed and cursor image identified.
-         }
-
-         // If no vectors received a hit for a movement message, we may need to inform the last active vector that the
-         // cursor left its area.
-
-         if ((Self->ActiveVector) and (not processed) and (not superseded)) {
-            kt::ScopedObjectLock<extVector> lock(Self->ActiveVector);
-            Self->ActiveVector = 0;
-            if (lock.granted()) send_left_event(lock.obj, nullptr, input, Self->ActiveVectorX, Self->ActiveVectorY);
-         }
+         update_pointer_hover(Self, input, generation, true, cursor);
       }
       else log.warning("Unrecognised movement type %d", int(input->Type));
    }

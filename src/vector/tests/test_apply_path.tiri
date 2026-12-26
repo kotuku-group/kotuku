@@ -156,6 +156,61 @@ function pixelLevel(Bitmap:obj!, X:num!, Y:num!):num
    return rgb.red
 end
 
+-- Direct drawing rasterises the generated path separately from scene-graph strokes.
+
+function checkStrokeWidth(Style:obj!)
+   local bitmap <close> = obj.new('bitmap', { width=64, height=64, bitsPerPixel=32, bkgd='0,0,0,255' })
+   local _, path = check mVec.GenerateRectangle(16, 16, 32, 32)
+   for _, width in array<int> { 2, 10 } do
+      check bitmap.acClear()
+      check mVec.DrawPath(bitmap, path, width, Style, nil)
+      local rows = 0
+      for y in {0 to 32} do
+         if pixelLevel(bitmap, 32, y) > 0 then rows++ end
+      end
+      assert(rows is width, f'Expected a {width}-pixel stroke across the top edge, got {rows} rows')
+   end
+end
+
+@Test function DrawPathUsesGradientStrokeWidth()
+   local gradient <close> = obj.new('GradientLinear', { colourMap='cmap:magma', x1=0, y1=0, x2='100%', y2=0 })
+   checkStrokeWidth(gradient)
+end
+
+@Test function DrawPathUsesPatternStrokeWidth()
+   local scene <close> = obj.new('VectorScene', { pageWidth=64, pageHeight=64 })
+   local pattern = scene.new('VectorPattern', { width=8, height=8, units=VUNIT_USERSPACE, spreadMethod=VSPREAD_REPEAT })
+   pattern.viewport.new('VectorRectangle', { width=8, height=8, fill='white' })
+   checkStrokeWidth(pattern)
+end
+
+-- A bitmap can change depth after attachment.  One column isolates opacity and two exercise packed pixel offsets
+-- inside a padded row.  Both brushes must stay opaque across every repetition.
+
+function checkPackedBrush(Width:num!, Red:num!, Blue:num!)
+   local bitmap <close> = obj.new('bitmap', { width=64, height=32, bitsPerPixel=32, bkgd='0,0,0,255' })
+   local source <close> = obj.new('bitmap', { width=Width, height=8, bitsPerPixel=32, bkgd=f'{Red},0,{Blue},255' })
+   local image <close> = obj.new('VectorImage', { bitmap=source })
+   check source.acResize(Width, 8, 24)
+   assert(image.bitmap.bitsPerPixel is 24, 'The attached brush should have switched to packed pixels')
+   check source.acClear()
+   check bitmap.acClear()
+   local _, path = check mVec.GeneratePath('M 4 16 L 60 16')
+   check mVec.DrawPath(bitmap, path, 8, image, nil)
+   for x in {12 to 52} do
+      local pixel = mGfx.ReadRGBPixel(bitmap, x, 16)
+      assert(pixel.red is Red and pixel.green is 0 and pixel.blue is Blue, f'Brush colour changed at {x}')
+   end
+end
+
+@Test function DrawPathUsesOpaquePackedBrush()
+   checkPackedBrush(1, 255, 0)
+end
+
+@Test function DrawPathUsesPackedBrushStride()
+   checkPackedBrush(2, 0, 255)
+end
+
 @Test function PathWidthHeightFixed()
    scene, viewport, path = newTargetPath()
    path.sequence = 'M 10 20 L 40 20 L 40 50 L 10 50 Z'

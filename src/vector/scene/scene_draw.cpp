@@ -2,9 +2,6 @@
 #include "../../link/srgb_transfer.h"
 #include "agg_span_gradient_contour.h"
 #include "agg_span_gradient_sdf.h"
-#include "agg_span_gradient_worley.h"
-
-class VectorState;
 
 // Nested scenes draw synchronously on the same thread.  A change during a tile or viewport draw means that
 // its pixels depend on the clock, including dependencies reached through a filter's private capture scene.
@@ -192,7 +189,6 @@ public:
    // The ClipBuffer is used to hold any alpha-masks that are generated as the scene is rendered.
 
    class ClipBuffer {
-      VectorState *m_state;
       std::vector<uint8_t> m_bitmap;
       int m_width, m_height;
       extVector *m_shape;
@@ -207,19 +203,13 @@ public:
       extVectorClip *m_clip;
       int m_origin_x = 0, m_origin_y = 0;
 
-      public:
-
-      ClipBuffer() : m_state(nullptr), m_width(0), m_height(0), m_shape(nullptr), m_clip(nullptr) { }
-
-      ClipBuffer(VectorState &pState, extVectorClip *pClip, extVector *pShape) :
-         m_state(&pState), m_width(0), m_height(0), m_shape(pShape), m_clip(pClip) { }
+      ClipBuffer(extVectorClip *Clip, extVector *Shape) :
+         m_width(0), m_height(0), m_shape(Shape), m_clip(Clip) { }
 
       void draw(SceneRenderer &);
       void draw_viewport(SceneRenderer &);
       void draw_clips(SceneRenderer &, extVector *, agg::rasterizer_scanline_aa<> &,
          agg::renderer_base<agg::pixfmt_gray8> &, const agg::trans_affine &, double = 1.0, VIS = VIS::VISIBLE);
-      void draw_bounding_box(SceneRenderer &);
-      void draw_userspace(SceneRenderer &);
       bool use_cached_mask(const agg::trans_affine &, double, double);
       void store_cached_mask(const agg::trans_affine &, double, double);
       void resize_bitmap(SceneRenderer &, const TClipRectangle<double> &);
@@ -232,7 +222,8 @@ private:
    std::stack<ClipBuffer> mClipStack;
    size_t mClipStackBase = 0; // Masks below this depth are applied when an isolated group is composited.
 
-   void push_clip(VectorState &, extVectorClip *, extVector *);
+   void push_clip(extVectorClip *, extVector *);
+   auto scoped_mask(extVector *, bool DeferMask = false);
 
    double view_width() {
       return viewport_coordinate_width(mView);
@@ -242,15 +233,14 @@ private:
       return viewport_coordinate_height(mView);
    }
 
+   void render_solid(agg::rasterizer_scanline_aa<> &, const agg::rgba &, RQ);
    void render_fill(VectorState &, extVector &, agg::rasterizer_scanline_aa<> &, extPainter &);
    void render_fills(VectorState &, extVector &);
    void render_stroke(VectorState &, extVector &);
    void render_height_solid(agg::rasterizer_scanline_aa<> &, double, bool);
    void render_height_gradient(const TClipRectangle<double> &, const agg::trans_affine &, double, double,
       extGradient &, double, agg::rasterizer_scanline_aa<> &);
-   void render_height_gouraud(const TClipRectangle<double> &, double, double, extGradientGouraud &, double,
-      agg::rasterizer_scanline_aa<> &, const agg::trans_affine &);
-   void render_height_mesh(const TClipRectangle<double> &, double, double, extGradientMesh &, double,
+   void render_height_mesh(const TClipRectangle<double> &, extGradient &, double,
       agg::rasterizer_scanline_aa<> &, const agg::trans_affine &);
    void render_height_fill(VectorState &, extVector &, agg::rasterizer_scanline_aa<> &, extPainter &);
    void render_height_stroke(VectorState &, extVector &);
@@ -266,12 +256,17 @@ private:
    bool shape_intersects_clip(extVector *, agg::rect_i &);
    void add_shape_input_boundary(extVector *, const VectorState &);
    void collect_svg_input_branch(extVector *, VectorState, bool);
+   auto bind_bitmap(objBitmap &, int, int);
+   void render_vector_filters(extVector *, VectorState &);
+   void render_viewport_patterns(extVectorViewport *, VectorState &);
+   void render_buffered_viewport(extVectorViewport *, extVector *, VectorState &, bool, bool, const agg::rect_i &);
+   void render_viewport(extVectorViewport *, VectorState &, bool, bool);
+   void render_vector_content(extVector *, VectorState &, bool, bool);
    void draw_vectors(extVector *, VectorState &, bool = true, bool = false);
-   agg::trans_affine build_fill_transform(extVector &, bool, VectorState &);
+   agg::trans_affine build_fill_transform(extVector &, bool);
 
 public:
    extVectorScene *Scene; // The top-level VectorScene performing the draw.
-   int mObjectCount;     // The number of objects drawn
 
    bool clip_stack_empty() const { return mClipStack.size() IS mClipStackBase; }
    ClipBuffer &clip_stack_top() { return mClipStack.top(); }
@@ -298,28 +293,20 @@ public:
 class VectorState {
 public:
    TClipRectangle<double> mClip; // Current clip region as defined by the viewports
-   VLJ mLineJoin;
-   VLC mLineCap;
-   VIJ mInnerJoin;
    double mOpacity;
    VIS    mVisible;
    VOF    mOverflowX, mOverflowY;
    VCS    mColourSpace; // Nearest explicit ColourSpace of the vector or its ancestors, otherwise INHERIT
    BLM    mBlendMode;   // Blend mode resolved for the current vector and target bitmap
-   bool   mIsolated;
    bool   mDirty;
 
    VectorState() :
       mClip(0, 0, DBL_MAX, DBL_MAX),
-      mLineJoin(VLJ::MITER),
-      mLineCap(VLC::BUTT),
-      mInnerJoin(VIJ::MITER),
       mOpacity(1.0),
       mVisible(VIS::VISIBLE),
       mOverflowX(VOF::VISIBLE), mOverflowY(VOF::VISIBLE),
       mColourSpace(VCS::INHERIT),
       mBlendMode(BLM::GAMMA),
-      mIsolated(false),
       mDirty(false)
       { }
 };
@@ -429,9 +416,48 @@ using span_reflect_y  = span_wrap<wrap_mode_repeat_auto_pow2, wrap_mode_reflect_
 using span_reflect_xy = span_wrap<wrap_mode_reflect_auto_pow2, wrap_mode_reflect_auto_pow2>;
 } // namespace
 
+//********************************************************************************************************************
+// Solid paints reuse the renderer's packed scanline.  Span generators normally use an unpacked scanline.
+
+static void with_scanline(SceneRenderer *Render, auto &Scanline, auto Draw)
+{
+   if (Render and not Render->clip_stack_empty()) {
+      auto mask = Render->clip_stack_top().mask();
+      agg::scanline_u8_am<scene_alpha_mask> masked(mask);
+      Draw(masked);
+   }
+   else Draw(Scanline);
+}
+
+static void with_scanline(SceneRenderer *Render, auto Draw)
+{
+   agg::scanline_u8 scanline;
+   with_scanline(Render, scanline, Draw);
+}
+
+//********************************************************************************************************************
+
+void SceneRenderer::render_solid(agg::rasterizer_scanline_aa<> &Raster, const agg::rgba &Colour, RQ Quality)
+{
+   auto draw = [&](auto &Renderer) {
+      Renderer.color(Colour);
+      with_scanline(this, mScanLine, [&](auto &Line) { agg::render_scanlines(Raster, Line, Renderer); });
+   };
+
+   if ((Quality IS RQ::CRISP) or (Quality IS RQ::FAST)) {
+      agg::renderer_scanline_bin_solid renderer(mRenderBase);
+      draw(renderer);
+   }
+   else {
+      agg::renderer_scanline_aa_solid renderer(mRenderBase);
+      draw(renderer);
+   }
+}
+
+//********************************************************************************************************************
 // Return the correct transformation matrix for a fill operation.  Requires that the vector's path has been generated.
 
-agg::trans_affine SceneRenderer::build_fill_transform(extVector &Vector, bool Userspace, VectorState &State)
+agg::trans_affine SceneRenderer::build_fill_transform(extVector &Vector, bool Userspace)
 {
    if (Vector.dirty()) { // Sanity check: If the path is dirty then this function has been called out-of-sequence.
       DEBUG_BREAK
@@ -503,58 +529,58 @@ void drawBitmap(T &Scanline, VSM SampleMethod, agg::renderer_base<agg::pixfmt_ps
       ((Transform) and ((Transform->is_complex()) or (std::floor(Transform->tx) != Transform->tx) or
          (std::floor(Transform->ty) != Transform->ty)));
 
+   auto dispatch_spread_source = [&](VSPREAD Spread, auto X, auto Y, auto Draw) {
+      if (Spread IS VSPREAD::REFLECT) {
+         agg::span_reflect_xy source(pixels, X, Y);
+         Draw(source);
+      }
+      else if (Spread IS VSPREAD::REFLECT_X) {
+         agg::span_reflect_x source(pixels, X, Y);
+         Draw(source);
+      }
+      else if (Spread IS VSPREAD::REFLECT_Y) {
+         agg::span_reflect_y source(pixels, X, Y);
+         Draw(source);
+      }
+      else if (Spread IS VSPREAD::REPEAT) {
+         agg::span_repeat_pf source(pixels, X, Y);
+         Draw(source);
+      }
+      else { // VSPREAD::PAD and VSPREAD::CLIP modes.
+         agg::span_once<agg::pixfmt_psl> source(pixels, X, Y);
+         Draw(source);
+      }
+   };
+
    if (requires_interpolation) {
       agg::span_interpolator_linear interpolator(*Transform);
 
-      auto render_spans = [&](auto &spangen) {
+      auto render_spans = [&](auto &SpanGen) {
          if (WrapClip and (WrapClip->as_array() != TCR_SHRINKING.as_array())) {
             span_bitmap_coverage coverage(*Transform, *WrapClip);
-            agg::span_converter sc(spangen, coverage);
+            agg::span_converter sc(SpanGen, coverage);
             drawBitmapRender(Scanline, RenderBase, Raster, sc, Opacity);
          }
-         else drawBitmapRender(Scanline, RenderBase, Raster, spangen, Opacity);
+         else drawBitmapRender(Scanline, RenderBase, Raster, SpanGen, Opacity);
       };
 
-      auto render_source = [&](auto &source) {
-         using source_t = std::remove_reference_t<decltype(source)>;
+      auto render_source = [&](auto &Source) {
+         using source_t = std::remove_reference_t<decltype(Source)>;
          if (SampleMethod IS VSM::NEIGHBOUR) {
-            agg::span_image_filter_rgba_nn<source_t, agg::span_interpolator_linear<>> spangen(source, interpolator);
+            agg::span_image_filter_rgba_nn<source_t, agg::span_interpolator_linear<>> spangen(Source, interpolator);
             render_spans(spangen);
          }
          else {
             auto filter = (const agg::image_filter_lut *)vec::GetFilter(SampleMethod, Transform->sx, Transform->sy, 0);
             // Only premultiplied channels are bounded by alpha.  Straight colours are blended after sampling.
             const bool premultiplied = (SrcBitmap->Flags & BMF::PREMUL) != BMF::NIL;
-            agg::span_image_filter_rgba<source_t, agg::span_interpolator_linear<>> spangen(source, interpolator,
+            agg::span_image_filter_rgba<source_t, agg::span_interpolator_linear<>> spangen(Source, interpolator,
                *filter, premultiplied);
             render_spans(spangen);
          }
       };
 
-      if (WrapClip) {
-         agg::span_repeat_pf source(pixels, XOffset, YOffset);
-         render_source(source);
-      }
-      else if (SpreadMethod IS VSPREAD::REFLECT) {
-         agg::span_reflect_xy source(pixels, XOffset, YOffset);
-         render_source(source);
-      }
-      else if (SpreadMethod IS VSPREAD::REFLECT_X) {
-         agg::span_reflect_x source(pixels, XOffset, YOffset);
-         render_source(source);
-      }
-      else if (SpreadMethod IS VSPREAD::REFLECT_Y) {
-         agg::span_reflect_y source(pixels, XOffset, YOffset);
-         render_source(source);
-      }
-      else if (SpreadMethod IS VSPREAD::REPEAT) {
-         agg::span_repeat_pf source(pixels, XOffset, YOffset);
-         render_source(source);
-      }
-      else { // VSPREAD::PAD and VSPREAD::CLIP modes.
-         agg::span_once<agg::pixfmt_psl> source(pixels, XOffset, YOffset);
-         render_source(source);
-      }
+      dispatch_spread_source(WrapClip ? VSPREAD::REPEAT : SpreadMethod, XOffset, YOffset, render_source);
    }
    else {
       // 1:1 copy with no transforms that require interpolation
@@ -564,29 +590,9 @@ void drawBitmap(T &Scanline, VSM SampleMethod, agg::renderer_base<agg::pixfmt_ps
          YOffset += Transform->ty;
       }
 
-      const int x_offset = int(XOffset);
-      const int y_offset = int(YOffset);
-
-      if (SpreadMethod IS VSPREAD::REFLECT) {
-         agg::span_reflect_xy source(pixels, x_offset, y_offset);
-         drawBitmapRender(Scanline, RenderBase, Raster, source, Opacity);
-      }
-      else if (SpreadMethod IS VSPREAD::REFLECT_X) {
-         agg::span_reflect_x source(pixels, x_offset, y_offset);
-         drawBitmapRender(Scanline, RenderBase, Raster, source, Opacity);
-      }
-      else if (SpreadMethod IS VSPREAD::REFLECT_Y) {
-         agg::span_reflect_y source(pixels, x_offset, y_offset);
-         drawBitmapRender(Scanline, RenderBase, Raster, source, Opacity);
-      }
-      else if (SpreadMethod IS VSPREAD::REPEAT) {
-         agg::span_repeat_pf source(pixels, x_offset, y_offset);
-         drawBitmapRender(Scanline, RenderBase, Raster, source, Opacity);
-      }
-      else { // VSPREAD::PAD and VSPREAD::CLIP modes.
-         agg::span_once<agg::pixfmt_psl> source(pixels, x_offset, y_offset);
-         drawBitmapRender(Scanline, RenderBase, Raster, source, Opacity);
-      }
+      dispatch_spread_source(SpreadMethod, int(XOffset), int(YOffset), [&](auto &Source) {
+         drawBitmapRender(Scanline, RenderBase, Raster, Source, Opacity);
+      });
    }
 }
 
@@ -611,8 +617,8 @@ class pattern_rgb {
             else pixel = &pixel32ARGB;
          }
          else if (Bitmap.BitsPerPixel IS 24) {
-            if (Bitmap.ColourFormat->BluePos IS 0) pixel = &pixel24BGR;
-            else pixel = &pixel24RGB;
+            if (Bitmap.ColourFormat->BluePos IS 0) pixel = &pixel24<pxBGR>;
+            else pixel = &pixel24<pxRGB>;
          }
          else kt::Log().warning("pattern_rgb: Unsupported bitmap format %dbpp", Bitmap.BitsPerPixel);
 
@@ -645,14 +651,10 @@ class pattern_rgb {
          return p.getRGB();
       }
 
-      static agg::rgba8 pixel24BGR(const pattern_rgb &Pattern, int x, int y) {
-         auto p = PIXEL_DATA(Pattern.mBitmap->Data + (y * Pattern.mBitmap->LineWidth) + (x<<2), pxBGR);
-         return p.getRGB();
-      }
-
-      static agg::rgba8 pixel24RGB(const pattern_rgb &Pattern, int x, int y) {
-         auto p = PIXEL_DATA(Pattern.mBitmap->Data + (y * Pattern.mBitmap->LineWidth) + (x<<2), pxRGB);
-         return p.getRGB();
+      template<const PIXEL_ORDER &Order>
+      static agg::rgba8 pixel24(const pattern_rgb &Pattern, int X, int Y) {
+         const auto p = Pattern.mBitmap->Data + (Y * Pattern.mBitmap->LineWidth) + (X * 3);
+         return agg::rgba8(p[Order.Red], p[Order.Green], p[Order.Blue], 255);
       }
 
       static agg::rgba8 pixelScaled(const pattern_rgb &Pattern, int x, int y) {
@@ -676,40 +678,30 @@ class pattern_rgb {
 
 //********************************************************************************************************************
 
-static void stroke_brush(VectorState &State, const extVectorImage &Image, agg::renderer_base<agg::pixfmt_psl> &RenderBase,
+static void stroke_brush(const extVectorImage &Image, agg::renderer_base<agg::pixfmt_psl> &RenderBase,
    agg::conv_transform<agg::path_storage, agg::trans_affine> &Path, double StrokeWidth)
 {
    typedef agg::pattern_filter_bilinear_rgba8 FILTER_TYPE;
    FILTER_TYPE filter;
    pattern_rgb src(*Image.Bitmap, StrokeWidth);
 
-   double scale;
-   if (StrokeWidth IS (double)Image.Bitmap->Height) scale = 1.0;
-   else scale = (double)StrokeWidth / (double)Image.Bitmap->Height;
+   const double scale = StrokeWidth / double(Image.Bitmap->Height);
 
-   if (isPow2((uint32_t)Image.Bitmap->Width)) { // If the image width is a power of 2, use this optimised version
-      typedef agg::line_image_pattern_pow2<FILTER_TYPE> pattern_type;
-      pattern_type pattern(filter);
-      agg::renderer_outline_image<agg::renderer_base<agg::pixfmt_psl>, pattern_type> ren_img(RenderBase, pattern);
-      agg::rasterizer_outline_aa<agg::renderer_outline_image<agg::renderer_base<agg::pixfmt_psl>, pattern_type>> ras_img(ren_img);
+   auto draw = [&](auto &Pattern) {
+      agg::renderer_outline_image renderer(RenderBase, Pattern);
+      agg::rasterizer_outline_aa raster(renderer);
+      Pattern.create(src);
+      if (scale != 1.0) renderer.scale_x(scale);
+      raster.add_path(Path);
+   };
 
-      //ren_img.start_x(scale); // Optional offset
-
-      pattern.create(src); // Configures the line pattern
-      if (scale != 1.0) ren_img.scale_x(scale);
-      ras_img.add_path(Path);
+   if (isPow2(uint32_t(Image.Bitmap->Width))) {
+      agg::line_image_pattern_pow2<FILTER_TYPE> pattern(filter);
+      draw(pattern);
    }
-   else { // Slightly slower version for non-power of 2 textures.
-      typedef agg::line_image_pattern<FILTER_TYPE> pattern_type;
-      pattern_type pattern(filter);
-      agg::renderer_outline_image<agg::renderer_base<agg::pixfmt_psl>, pattern_type> ren_img(RenderBase, pattern);
-      agg::rasterizer_outline_aa<agg::renderer_outline_image<agg::renderer_base<agg::pixfmt_psl>, pattern_type>> ras_img(ren_img);
-
-      //ren_img.start_x(scale);
-
-      pattern.create(src);
-      if (scale != 1.0) ren_img.scale_x(scale);
-      ras_img.add_path(Path);
+   else {
+      agg::line_image_pattern<FILTER_TYPE> pattern(filter);
+      draw(pattern);
    }
 }
 
@@ -794,12 +786,7 @@ void SceneRenderer::render_height_solid(agg::rasterizer_scanline_aa<> &Raster, d
 
    height_solid_renderer renderer { mHeightTarget, mRenderBase.clip_box(), alpha, Binary };
 
-   if (not clip_stack_empty()) {
-      auto alpha_mask = mClipStack.top().mask();
-      agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
-      agg::render_scanlines(Raster, masked_scanline, renderer);
-   }
-   else agg::render_scanlines(Raster, mScanLine, renderer);
+   with_scanline(this, mScanLine, [&](auto &Line) { agg::render_scanlines(Raster, Line, renderer); });
 }
 
 //********************************************************************************************************************
@@ -821,39 +808,24 @@ void SceneRenderer::composite_bitmap_to_height(objBitmap &Bitmap, int OriginX, i
    const int src_x = dest_x - OriginX;
    const int src_y = dest_y - OriginY;
    const int alpha_offset = Bitmap.ColourFormat->AlphaPos >> 3;
-   const bool masked = ApplyClipMask and (not clip_stack_empty());
    const float scale = float(opacity * (1.0 / 255.0));
+   std::optional<scene_alpha_mask> mask;
+   if (ApplyClipMask and not clip_stack_empty()) mClipStack.top().set_mask(mask);
 
-   if (masked) {
-      auto mask = mClipStack.top().mask();
-      for (int row = 0; row < height; row++) {
-         const int sy = dest_y + row;
-         const uint8_t *s = Bitmap.Data + ((src_y + row) * Bitmap.LineWidth) + (src_x * 4) + alpha_offset;
-         float *dst = mHeightTarget->Data + (std::ptrdiff_t(sy - mHeightTarget->OriginY) * mHeightTarget->Stride) +
-            (dest_x - mHeightTarget->OriginX);
-         for (int col = 0; col < width; col++, s += 4) {
-            if (*s) {
-               const uint8_t m = mask.pixel(dest_x + col, sy);
-               if (m) {
-                  const float src = float(*s) * float(m) * (scale * (1.0f / 255.0f));
-                  dst[col] = src + (dst[col] * (1.0f - src));
-               }
-            }
+   for (int row = 0; row < height; row++) {
+      const int sy = dest_y + row;
+      const uint8_t *s = Bitmap.Data + ((src_y + row) * Bitmap.LineWidth) + (src_x * 4) + alpha_offset;
+      float *dst = mHeightTarget->Data + (std::ptrdiff_t(sy - mHeightTarget->OriginY) * mHeightTarget->Stride) +
+         (dest_x - mHeightTarget->OriginX);
+      for (int col = 0; col < width; col++, s += 4) {
+         if (not *s) continue;
+         float src = float(*s) * scale;
+         if (mask) {
+            const uint8_t coverage = mask->pixel(dest_x + col, sy);
+            if (not coverage) continue;
+            src = float(*s) * float(coverage) * (scale * (1.0f / 255.0f));
          }
-      }
-   }
-   else {
-      for (int row = 0; row < height; row++) {
-         const int sy = dest_y + row;
-         const uint8_t *s = Bitmap.Data + ((src_y + row) * Bitmap.LineWidth) + (src_x * 4) + alpha_offset;
-         float *dst = mHeightTarget->Data + (std::ptrdiff_t(sy - mHeightTarget->OriginY) * mHeightTarget->Stride) +
-            (dest_x - mHeightTarget->OriginX);
-         for (int col = 0; col < width; col++, s += 4) {
-            if (*s) {
-               const float src = float(*s) * scale;
-               dst[col] = src + (dst[col] * (1.0f - src));
-            }
-         }
+         dst[col] = src + (dst[col] * (1.0f - src));
       }
    }
 }
@@ -883,13 +855,18 @@ void SceneRenderer::render_grey_layer(const agg::rect_i &Bounds, double Opacity,
    grey_layer layer { clip, {} };
    layer.Pixels.resize(size_t(clip.x2 - clip.x1 + 1) * (clip.y2 - clip.y1 + 1));
    const auto saved_clip = mRenderBase.clip_box();
-   const auto saved_base = std::exchange(mClipStackBase, mClipStack.size());
-   auto parent = std::exchange(mGreyLayer, &layer);
-   mRenderBase.clip_box_naked(clip);
-   Draw();
-   mRenderBase.clip_box_naked(saved_clip);
-   mGreyLayer = parent;
-   mClipStackBase = saved_base;
+   auto parent = mGreyLayer;
+   {
+      const auto saved_base = std::exchange(mClipStackBase, mClipStack.size());
+      auto restore = kt::Defer([&] {
+         mRenderBase.clip_box_naked(saved_clip);
+         mGreyLayer = parent;
+         mClipStackBase = saved_base;
+      });
+      mGreyLayer = &layer;
+      mRenderBase.clip_box_naked(clip);
+      Draw();
+   }
 
    std::optional<scene_alpha_mask> mask;
    if (not clip_stack_empty()) mClipStack.top().set_mask(mask);
@@ -938,13 +915,18 @@ void SceneRenderer::render_hdr_layer(const agg::rect_i &Bounds, double Opacity, 
    }
 
    hdr_layer layer { clip, pixels.get(), stride };
-   const auto saved_base = std::exchange(mClipStackBase, mClipStack.size());
-   auto parent = std::exchange(mHDRLayer, &layer);
-   mRenderBase.clip_box_naked(clip);
-   Draw();
-   mRenderBase.clip_box_naked(saved_clip);
-   mHDRLayer = parent;
-   mClipStackBase = saved_base;
+   auto parent = mHDRLayer;
+   {
+      const auto saved_base = std::exchange(mClipStackBase, mClipStack.size());
+      auto restore = kt::Defer([&] {
+         mRenderBase.clip_box_naked(saved_clip);
+         mHDRLayer = parent;
+         mClipStackBase = saved_base;
+      });
+      mHDRLayer = &layer;
+      mRenderBase.clip_box_naked(clip);
+      Draw();
+   }
 
    std::optional<scene_alpha_mask> mask;
    if (not clip_stack_empty()) mClipStack.top().set_mask(mask);
@@ -1040,6 +1022,33 @@ void SceneRenderer::composite_bitmap_to_layer(objBitmap &Bitmap, int OriginX, in
 }
 
 //********************************************************************************************************************
+// Bind an offset bitmap in scene coordinates.  Leave the inherited clip in effect until the caller narrows it.
+
+auto SceneRenderer::bind_bitmap(objBitmap &Bitmap, int X, int Y)
+{
+   auto previous = std::exchange(mBitmap, &Bitmap);
+   const auto origin_x = std::exchange(mBitmapOriginX, X);
+   const auto origin_y = std::exchange(mBitmapOriginY, Y);
+   const auto base = mRenderBase;
+   const auto blend = mFormat.blendMode();
+   const auto clip_base = mClipStackBase;
+   auto data = Bitmap.offset(-X, -Y);
+   mFormat.setBitmap(Bitmap);
+   mRenderBase.attach(mFormat);
+   mRenderBase.clip_box_naked(base.clip_box());
+
+   return kt::Defer([=, this, &Bitmap] {
+      Bitmap.Data = data;
+      mBitmap = previous;
+      mBitmapOriginX = origin_x;
+      mBitmapOriginY = origin_y;
+      mRenderBase = base;
+      if (previous) mFormat.setBitmap(*previous, blend);
+      mClipStackBase = clip_base;
+   });
+}
+
+//********************************************************************************************************************
 // Reuse transparent scratch storage across paints.  AGG applies the active mask, so the destination
 // receives colour, luminance or alpha without applying that mask a second time.
 
@@ -1065,34 +1074,22 @@ void SceneRenderer::render_bitmap_fallback(const char *Reason, extVector &Vector
 
    log.detail("8-bit fallback (%s) for %s #%d.", Reason, get_name(&Vector), Vector.UID);
 
-   auto saved_target   = std::exchange(mHeightTarget, nullptr);
-   auto saved_grey     = std::exchange(mGrey16Target, nullptr);
-   auto saved_layer    = std::exchange(mGreyLayer, nullptr);
-   auto saved_hdr      = std::exchange(mHDRLayer, nullptr);
-   auto saved_bitmap   = std::exchange(mBitmap, scratch);
-   auto saved_format   = mFormat;
-   auto saved_rb       = mRenderBase;
-   auto saved_origin_x = std::exchange(mBitmapOriginX, clip.x1);
-   auto saved_origin_y = std::exchange(mBitmapOriginY, clip.y1);
-   auto saved_data     = scratch->offset(-mBitmapOriginX, -mBitmapOriginY);
+   {
+      auto target = bind_bitmap(*scratch, clip.x1, clip.y1);
+      auto saved_target = std::exchange(mHeightTarget, nullptr);
+      auto saved_grey = std::exchange(mGrey16Target, nullptr);
+      auto saved_layer = std::exchange(mGreyLayer, nullptr);
+      auto saved_hdr = std::exchange(mHDRLayer, nullptr);
+      auto restore = kt::Defer([&] {
+         mHeightTarget = saved_target;
+         mGrey16Target = saved_grey;
+         mGreyLayer = saved_layer;
+         mHDRLayer = saved_hdr;
+      });
+      mFormat.setBlendMode(BLM::SRGB);
+      Draw();
+   }
 
-   mFormat.setBitmap(*scratch);
-   mFormat.setBlendMode(BLM::SRGB);
-   mRenderBase.attach(mFormat);
-   mRenderBase.m_clip_box = clip;
-
-   Draw();
-
-   scratch->Data  = saved_data;
-   mRenderBase    = saved_rb;
-   mFormat        = saved_format;
-   mBitmapOriginX = saved_origin_x;
-   mBitmapOriginY = saved_origin_y;
-   mBitmap        = saved_bitmap;
-   mHeightTarget  = saved_target;
-   mGrey16Target  = saved_grey;
-   mGreyLayer     = saved_layer;
-   mHDRLayer      = saved_hdr;
    if (mGrey16Target or mHDRLayer) composite_bitmap_to_layer(*scratch, clip.x1, clip.y1, 1.0, false);
    else composite_bitmap_to_height(*scratch, clip.x1, clip.y1, 1.0, false);
 }
@@ -1104,7 +1101,6 @@ void SceneRenderer::draw(objBitmap *Bitmap, objVectorViewport *Viewport)
    kt::Log log;
    auto draw = begin_vector_draw();
 
-   mObjectCount = 0;
    mHeightTarget = nullptr;
    mFilterTime = Scene->Time;
    mSceneToDevice = Scene->FilterCapture ? Scene->FilterCapture->SceneToDevice : agg::trans_affine();
@@ -1254,20 +1250,13 @@ void SceneRenderer::render_height_stroke(VectorState &State, extVector &Vector)
          if ((id IS CLASSID::GRADIENTLINEAR) or (id IS CLASSID::GRADIENTRADIAL) or
              (id IS CLASSID::GRADIENTDIAMOND) or (id IS CLASSID::GRADIENTCONIC)) {
             render_height_gradient(Vector.Bounds,
-               build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE, State),
+               build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE),
                view_width(), view_height(), *gradient, State.mOpacity * Vector.StrokeOpacity, raster);
             return;
          }
-         else if (id IS CLASSID::GRADIENTGOURAUD) {
-            render_height_gouraud(Vector.Bounds, view_width(), view_height(), *(extGradientGouraud *)gradient,
-               State.mOpacity * Vector.StrokeOpacity, raster,
-               build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE, State));
-            return;
-         }
-         else if (id IS CLASSID::GRADIENTMESH) {
-            render_height_mesh(Vector.Bounds, view_width(), view_height(), *(extGradientMesh *)gradient,
-               State.mOpacity * Vector.StrokeOpacity, raster,
-               build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE, State));
+         else if ((id IS CLASSID::GRADIENTGOURAUD) or (id IS CLASSID::GRADIENTMESH)) {
+            render_height_mesh(Vector.Bounds, *gradient, State.mOpacity * Vector.StrokeOpacity, raster,
+               build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE));
             return;
          }
 
@@ -1325,32 +1314,15 @@ void SceneRenderer::render_stroke(VectorState &State, extVector &Vector)
    if (Vector.Bounds.valid()) {
       if (Vector.Stroke.Gradient) {
          auto gradient = (extGradient *)Vector.Stroke.Gradient;
-         if (gradient->classID() IS CLASSID::GRADIENTGOURAUD) {
-            fill_gouraud(State, Vector.Bounds, view_width(), view_height(), *(extGradientGouraud *)gradient,
-               State.mOpacity * Vector.StrokeOpacity, mRenderBase, raster,
-               build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE, State), this);
-         }
-         else if (gradient->classID() IS CLASSID::GRADIENTMESH) {
-            fill_mesh(State, Vector.Bounds, view_width(), view_height(), *(extGradientMesh *)gradient,
-               State.mOpacity * Vector.StrokeOpacity, mRenderBase, raster,
-               build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE, State), this);
-         }
-         else if (gradient->classID() IS CLASSID::GRADIENTDIFFUSION) {
-            fill_diffusion(State, Vector.Bounds, view_width(), view_height(), *(extGradientDiffusion *)gradient,
-               State.mOpacity * Vector.StrokeOpacity, mRenderBase, raster,
-               build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE, State), this);
-         }
-         else if (auto table = get_gradient_table(Vector.Stroke, State.mOpacity * Vector.StrokeOpacity)) {
-            fill_gradient(State, Vector.Bounds, &Vector.BasePath,
-               build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE, State),
-               view_width(), view_height(), *gradient, table, mRenderBase, raster, this);
-         }
+         fill_gradient_dispatch(Vector.Bounds, Vector.BasePath,
+            build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE), view_width(), view_height(),
+            *gradient, State.mOpacity * Vector.StrokeOpacity, mRenderBase, raster, &Vector.Stroke, this);
          return;
       }
 
       if (Vector.Stroke.Pattern) {
          fill_pattern(State, Vector.Bounds, &Vector.BasePath, Vector.Scene->SampleMethod,
-            build_fill_transform(Vector, Vector.Stroke.Pattern->Units IS VUNIT::USERSPACE, State),
+            build_fill_transform(Vector, Vector.Stroke.Pattern->Units IS VUNIT::USERSPACE),
             view_width(), view_height(), *((extVectorPattern *)Vector.Stroke.Pattern), mRenderBase, raster,
             State.mOpacity * Vector.StrokeOpacity, this);
          return;
@@ -1363,35 +1335,13 @@ void SceneRenderer::render_stroke(VectorState &State, extVector &Vector)
          Vector.BasePath.approximation_scale(transform.scale());
          agg::conv_transform<agg::path_storage, agg::trans_affine> stroke_path(Vector.BasePath, transform);
 
-         stroke_brush(State, *((extVectorImage *)Vector.Stroke.Image), mRenderBase, stroke_path, stroke_width);
+         stroke_brush(*((extVectorImage *)Vector.Stroke.Image), mRenderBase, stroke_path, stroke_width);
          return;
       }
    }
 
-   // Solid colour
-
-   if ((Vector.PathQuality IS RQ::CRISP) or (Vector.PathQuality IS RQ::FAST)) {
-      agg::renderer_scanline_bin_solid renderer(mRenderBase);
-      renderer.color(agg::rgba(Vector.Stroke.Colour, Vector.Stroke.Colour.Alpha * Vector.StrokeOpacity * State.mOpacity));
-
-      if (not clip_stack_empty()) {
-         auto alpha_mask = mClipStack.top().mask();
-         agg::scanline_u8_am<scene_alpha_mask> mScanLineMasked(alpha_mask);
-         agg::render_scanlines(raster, mScanLineMasked, renderer);
-      }
-      else agg::render_scanlines(raster, mScanLine, renderer);
-   }
-   else {
-      agg::renderer_scanline_aa_solid renderer(mRenderBase);
-      renderer.color(agg::rgba(Vector.Stroke.Colour, Vector.Stroke.Colour.Alpha * Vector.StrokeOpacity * State.mOpacity));
-
-      if (not clip_stack_empty()) {
-         auto alpha_mask = mClipStack.top().mask();
-         agg::scanline_u8_am<scene_alpha_mask> mScanLineMasked(alpha_mask);
-         agg::render_scanlines(raster, mScanLineMasked, renderer);
-      }
-      else agg::render_scanlines(raster, mScanLine, renderer);
-   }
+   const double alpha = Vector.Stroke.Colour.Alpha * Vector.StrokeOpacity * State.mOpacity;
+   render_solid(raster, agg::rgba(Vector.Stroke.Colour, alpha), Vector.PathQuality);
 }
 
 //********************************************************************************************************************
@@ -1753,18 +1703,603 @@ struct filter_chain_buffer {
 // or mask nested inside a clipped or masked branch then restricts that branch further rather than replacing it.
 // Deque storage keeps the reference to the lower entry valid while the new entry is added.
 
-void SceneRenderer::push_clip(VectorState &State, extVectorClip *Clip, extVector *Shape)
+void SceneRenderer::push_clip(extVectorClip *Clip, extVector *Shape)
 {
    ClipBuffer *parent = clip_stack_empty() ? nullptr : &mClipStack.top();
 
-   auto &clip = mClipStack.emplace(State, Clip, Shape);
+   auto &clip = mClipStack.emplace(Clip, Shape);
    if (Clip) clip.draw(*this);
    else clip.draw_viewport(*this);
 
    if (parent) clip.intersect(*parent);
 }
 
-// This is the main routine for parsing the vector tree for drawing.
+//********************************************************************************************************************
+
+auto SceneRenderer::scoped_mask(extVector *Shape, bool DeferMask)
+{
+   validate_clip_mask(Shape);
+   const bool masked = Shape->ClipMask and not DeferMask;
+   if (masked) push_clip(Shape->ClipMask, Shape);
+   return kt::Defer([this, masked] { if (masked) mClipStack.pop(); });
+}
+
+//********************************************************************************************************************
+
+void SceneRenderer::render_vector_filters(extVector *Shape, VectorState &State)
+{
+   kt::Log log(__FUNCTION__);
+   const auto capture = Scene->FilterCapture;
+
+   #ifdef DBG_DRAW
+      log.traceBranch("Rendering filter for %s.", get_name(Shape));
+   #endif
+
+   // A scene's root viewport has no parent view, so it is the container for its own filter.
+
+   auto container = mView;
+   if ((not container) and (Shape->classID() IS CLASSID::VECTORVIEWPORT)) container = (extVectorViewport *)Shape;
+
+   static const vector_render_services services = {
+      calc_local_boundary, calc_full_boundary, resolve_vector_point
+   };
+   const size_t count = Shape->filter_count();
+
+   // A renderer lives for one draw.  Borrow scene storage for the whole chain so recursive draws cannot
+   // overwrite a still-live source.  Keep pixel storage and pass capacity, but no plans or borrowed views.
+
+   std::shared_ptr<filter_chain_buffer> chain;
+   auto release_chain = kt::Defer([&]() {
+      if (chain) {
+         chain->Source = {};
+         chain->Bounds = {};
+         chain->Passes.clear();
+         Scene->ChainBuffers.push_back(std::move(chain));
+      }
+   });
+
+   // Read the receiver's precision before locking the producer.  Check again at draw time because an
+   // earlier pass can change the receiving filter.
+
+   OBJECTID filter_id = 0;
+   auto resolve_hdr = [&](size_t Index, bool &HDR) {
+      HDR = mHDRLayer != nullptr;
+      if ((Index + 1 < count) and (not HDR)) {
+         auto next = Shape->filter_at(Index + 1);
+         filter_id = next->UID;
+         ScopedObjectAccess receiver(next);
+         if (not receiver.granted()) return receiver.error;
+         HDR = next->Precision IS VFP::HDR;
+      }
+      return ERR::Okay;
+   };
+
+   auto make_request = [&](size_t Index, bool HDR, bool Probe) {
+      auto pass = chain ? &chain->Passes[Index] : nullptr;
+      // An SVG effect can have its own playback clock in a private scene owned by the client's scene.
+      const auto owner = Shape->filter_at(Index)->Scene;
+      const double time = (owner and (owner->Owner IS Shape->Scene) and std::isfinite(owner->Time)) ?
+         owner->Time : mFilterTime;
+      return filter_render_request {
+         container, Shape, mBitmap, State.mColourSpace, mBitmapOriginX, mBitmapOriginY, &services,
+         ((not Probe) and mHeightTarget) ? &mHeightTarget->NeedsBackdrop : nullptr,
+         mSceneToDevice, mGrey16Target != nullptr, mGreyLayer, HDR, mHDRLayer,
+         Index ? (Probe ? &chain->Passes[Index - 1].Available : &chain->Source) : nullptr,
+         Index + 1 < count, capture, (pass and pass->Demand) ? &*pass->Demand : nullptr,
+         chain ? &chain->Bounds : nullptr, pass ? &pass->Plan : nullptr, time
+      };
+   };
+
+   if (count > 1) {
+      if (Scene->ChainBuffers.empty()) chain = std::make_shared<filter_chain_buffer>();
+      else {
+         chain = std::move(Scene->ChainBuffers.back());
+         Scene->ChainBuffers.pop_back();
+      }
+      auto &passes = chain->Passes;
+      passes.resize(count);
+      if (container) {
+         // Propagate each pass's filter region forward (for compliance-NONE expansion) and its required
+         // SourceGraphic footprint backward so intermediate passes do not discard off-page pixels read later.
+         bool planned = true;
+         for (size_t i = 0; i < count; ++i) {
+            auto &pass = passes[i];
+            if (resolve_hdr(i, pass.HDR) != ERR::Okay) {
+               planned = false;
+               break;
+            }
+            auto filter = Shape->filter_at(i);
+            ScopedObjectAccess access(filter);
+            if (not access.granted()) {
+               planned = false;
+               break;
+            }
+            const auto probe = make_request(i, pass.HDR, true);
+            filter_chain_metrics metrics;
+            auto probe_err = filter->Interface->measure_chain(filter, probe, false, metrics);
+            if (probe_err IS ERR::Okay) {
+               pass.ReadsSource = metrics.ReadsSource;
+               if (metrics.Region.valid()) {
+                  const auto clamped = [](double Value) {
+                     return int(std::clamp(Value, double(std::numeric_limits<int>::min()),
+                        double(std::numeric_limits<int>::max())));
+                  };
+                  pass.Available.Bounds = { clamped(std::floor(metrics.Region.left)),
+                     clamped(std::floor(metrics.Region.top)), clamped(std::ceil(metrics.Region.right)),
+                     clamped(std::ceil(metrics.Region.bottom)) };
+               }
+            }
+            else if (probe_err != ERR::NothingDone) {
+               planned = false;
+               break;
+            }
+         }
+
+         if (planned) {
+            for (size_t i = count - 1; i > 0; --i) {
+               if (not passes[i].ReadsSource) continue;
+               auto filter = Shape->filter_at(i);
+               ScopedObjectAccess access(filter);
+               if (not access.granted()) break;
+               const auto probe = make_request(i, passes[i].HDR, true);
+               filter_chain_metrics metrics;
+               auto probe_err = filter->Interface->measure_chain(filter, probe, true, metrics);
+               if (probe_err IS ERR::Okay) passes[i - 1].Demand = metrics.SourceDemand;
+               else if (probe_err IS ERR::NothingDone) passes[i - 1].Demand.emplace(0.0);
+               else break;
+            }
+         }
+      }
+   }
+
+   ERR error = ERR::Okay;
+   for (size_t i = 0; i < count; ++i) {
+      // A callback during an earlier pass can remove a definition.
+      if (Shape->filter_count() != count) {
+         error = ERR::InvalidState;
+         break;
+      }
+
+      bool hdr;
+      error = resolve_hdr(i, hdr);
+      if (error != ERR::Okay) break;
+      const bool intermediate = i + 1 < count;
+
+      auto filter = Shape->filter_at(i);
+      filter_id = filter->UID;
+      ScopedObjectAccess access(filter);
+      if (not access.granted()) {
+         error = access.error;
+         break;
+      }
+
+      const auto request = make_request(i, hdr, false);
+
+      filter_render_result output;
+      error = container ? filter->Interface->render(filter, request, output) : ERR::InvalidState;
+      if ((error IS ERR::NothingDone) and intermediate) {
+         // A height capture that needs the backdrop will retry the whole chain in colour.
+         if (request.NeedsBackdrop and *request.NeedsBackdrop) break;
+         chain->Source = {};
+         continue;
+      }
+      if (error != ERR::Okay) break;
+      if (output.UsesTime or output.CapturesFeedback) ++glTimeSamples;
+      if (output.CapturesFeedback) ++glFeedbackSamples;
+      auto finish = kt::Defer([&]() { filter->Interface->finish_composition(filter); });
+      if (intermediate) {
+         error = chain->store(output, Scene->UID);
+         if (error != ERR::Okay) break;
+         continue;
+      }
+
+      // Element opacity applies once to the completed chain, even when no pass reads SourceGraphic.
+      const auto opacity = State.mOpacity * Shape->Opacity;
+      if (mHeightTarget) {
+         log.detail("8-bit fallback (nested filter #%d) for %s #%d.", filter_id,
+            get_name(Shape), Shape->UID);
+         composite_bitmap_to_height(*output.Bitmap, output.OriginX, output.OriginY,
+            output.Opacity * opacity, true);
+      }
+      else if (mGrey16Target or mHDRLayer) {
+         auto mask = scoped_mask(Shape);
+         if (output.ScalarData or output.HDRData) copy_float_filter(output, opacity);
+         else composite_bitmap_to_layer(*output.Bitmap, output.OriginX, output.OriginY,
+            output.Opacity * opacity, true);
+      }
+      else copy_filter_bitmap(output, State.mBlendMode, opacity);
+   }
+
+   if ((error != ERR::Okay) and (error != ERR::NothingDone)) {
+      log.warning("Filter #%d for vector #%d skipped: %s.", filter_id, Shape->UID, GetErrorMsg(error));
+      if (auto capture = Scene->FilterCapture; capture and (capture->Error IS ERR::Okay)) {
+         capture->Error = error;
+      }
+   }
+}
+
+//********************************************************************************************************************
+
+void SceneRenderer::render_viewport_patterns(extVectorViewport *View, VectorState &State)
+{
+   // A single untransformed tile covering the viewport can be drawn as a live child scene.  Other layouts
+   // use the bitmap tiler to honour tile size, position, pattern transforms and spread.
+
+   auto draw_pattern = [&](extVectorPattern *Pattern) {
+      if (Pattern->Opacity <= 0) return;
+      if (not pattern_covers_viewport(*Pattern)) {
+         auto render_tiled = [&]() {
+            const TClipRectangle<double> bounds(0, 0, View->vpFixedWidth, View->vpFixedHeight);
+            agg::rasterizer_scanline_aa<> raster;
+            agg::conv_transform path(View->BasePath, mSceneToDevice);
+            raster.add_path(path);
+            auto transform = View->Transform * mSceneToDevice;
+            fill_pattern(State, bounds, &View->BasePath, View->Scene->SampleMethod, transform,
+               View->vpFixedWidth, View->vpFixedHeight, *Pattern, mRenderBase, raster,
+               State.mOpacity * View->FillOpacity, this);
+         };
+         if (mHeightTarget or mGrey16Target or mHDRLayer) {
+            render_bitmap_fallback("viewport pattern", *View, render_tiled);
+         }
+         else render_tiled();
+         return;
+      }
+
+      if (not set_render_transform(Pattern->Scene->Viewport, View->Transform)) return;
+
+      if (Pattern->Units IS VUNIT::BOUNDING_BOX) {
+         Pattern->Scene->setPageWidth(View->Scene->PageWidth);
+         Pattern->Scene->setPageHeight(View->Scene->PageHeight);
+         set_viewport_fixed_size(Pattern->Scene->Viewport, View->vpFixedWidth, View->vpFixedHeight);
+      }
+
+      prepare_pattern(Pattern, View->vpFixedWidth, View->vpFixedHeight, 1.0);
+
+      // A live pattern shares this renderer, but its SVG may have its own playback clock.
+      // Use the same clock as a cached tile, inheriting the current time if none is set.
+
+      const auto saved_time = mFilterTime;
+      auto saved_view = std::exchange(mView, nullptr);
+      auto restore = kt::Defer([&] {
+         mView = saved_view;
+         mFilterTime = saved_time;
+      });
+      if (const auto time = Pattern->scene_time(); std::isfinite(time)) mFilterTime = time;
+
+      // The pattern's viewport is the root of its own scene.  With no current view, any definitions that
+      // follow it in that scene are ignored, as they are for a cached tile.
+
+      draw_vectors((extVectorViewport *)Pattern->Viewport, State);
+   };
+
+   if (View->Fill.Pattern) draw_pattern((extVectorPattern *)View->Fill.Pattern);
+
+   if (View->ExtFill) { // Support for foreground fill patterns
+      for (auto &fill : *View->ExtFill) {
+         if (fill.Pattern) draw_pattern((extVectorPattern *)fill.Pattern);
+      }
+   }
+}
+
+//********************************************************************************************************************
+
+void SceneRenderer::render_buffered_viewport(extVectorViewport *View, extVector *Child, VectorState &State,
+   bool IncludeSiblings, bool SourceRoot, const agg::rect_i &Area)
+{
+   const bool capture = scaled_capture();
+   const int buffer_left = Area.x1, buffer_top = Area.y1;
+   const int buffer_width = Area.x2 - Area.x1 + 1, buffer_height = Area.y2 - Area.y1 + 1;
+
+   bool redraw = capture or View->vpRefreshBuffer or State.mDirty;
+   if (not capture) View->vpRefreshBuffer = false;
+
+   if ((not redraw) and (View->vpSeenShareVersion != Scene->ShareVersion)) redraw = true;
+
+   // A scaled capture draws into a temporary viewport buffer to preserve group compositing.
+   // A normal draw can reuse its buffer across whole-pixel moves.
+
+   const double phase_x = View->vpBounds.left - buffer_left;
+   const double phase_y = View->vpBounds.top - buffer_top;
+   if ((phase_x != View->vpBufferPhaseX) or (phase_y != View->vpBufferPhaseY)) redraw = true;
+
+   auto buffer = capture ? nullptr : View->vpBuffer;
+   auto release_buffer = kt::Defer([&]() { if (capture and buffer) FreeResource(buffer); });
+   if (buffer) {
+      if ((buffer->Width != buffer_width) or (buffer->Height != buffer_height)) {
+         buffer->resize(buffer_width, buffer_height);
+         redraw = true;
+      }
+   }
+   else {
+      buffer = objBitmap::create::local(fl::Name("vp_buffer"),
+         fl::Owner(View->UID),
+         fl::Width(buffer_width),
+         fl::Height(buffer_height),
+         fl::BitsPerPixel(32),
+         fl::Flags(BMF::ALPHA_CHANNEL));
+      if (not buffer) {
+         if (auto target = Scene->FilterCapture) target->Error = ERR::AllocMemory;
+         return;
+      }
+      if (not capture) View->vpBuffer = buffer;
+      redraw = true;
+   }
+
+   // The buffer adopts the target's encoding and preference, and its content inherits the
+   // resolved colour space, so that content blends as it would if drawn directly.
+
+   if ((buffer->BlendMode != mBitmap->BlendMode) or
+       (buffer->ColourSpace != mBitmap->ColourSpace) or
+       (View->vpBufferColourSpace != State.mColourSpace)) {
+      buffer->BlendMode   = mBitmap->BlendMode;
+      buffer->ColourSpace = mBitmap->ColourSpace;
+      if (not capture) View->vpBufferColourSpace = State.mColourSpace;
+      redraw = true;
+   }
+
+   if (redraw) {
+      // Changes made by a drawing callback must invalidate this buffer on the next draw.
+      const auto share_version = Scene->ShareVersion.load();
+      buffer->BkgdIndex = 0;
+      buffer->clear();
+      if (not capture) {
+         View->vpBufferPhaseX = phase_x;
+         View->vpBufferPhaseY = phase_y;
+      }
+
+      // A new state is allocated for drawing the children.  Clipping to the bitmap is enforced with
+      // the overflow values.
+
+      VectorState child_state;
+      child_state.mOverflowX   = VOF::HIDDEN;
+      child_state.mOverflowY   = VOF::HIDDEN;
+      child_state.mColourSpace = State.mColourSpace;
+
+      auto target = bind_bitmap(*buffer, buffer_left, buffer_top);
+
+      // The inherited clip box is inclusive and can extend beyond the buffer, e.g. to the right
+      // edge of the viewport's bounds.  Drawing must never reach outside the buffer's memory.
+
+      auto &buffer_clip = mRenderBase.m_clip_box;
+      buffer_clip.x1 = std::max(buffer_clip.x1, buffer_left);
+      buffer_clip.y1 = std::max(buffer_clip.y1, buffer_top);
+      buffer_clip.x2 = std::min(buffer_clip.x2, buffer_left + buffer_width - 1);
+      buffer_clip.y2 = std::min(buffer_clip.y2, buffer_top + buffer_height - 1);
+
+      auto ib_size = mInputBounds.size();
+
+      std::stack<ClipBuffer> saved_clips;
+      saved_clips.swap(mClipStack);
+      mClipStackBase = 0;
+      auto restore_clips = kt::Defer([&] { mClipStack.swap(saved_clips); });
+
+      const auto samples = glTimeSamples;
+      draw_vectors(Child, child_state, IncludeSiblings);
+      if ((not capture) and (samples != glTimeSamples)) View->vpRefreshBuffer = true;
+
+      // Cache the freshly-generated boundaries on the viewport so that they can be re-used on
+      // subsequent frames that skip re-rendering this buffered viewport.
+
+      if (not capture) {
+         if (mInputBounds.size() > ib_size) {
+            if (not View->vpInputBounds) {
+               View->vpInputBounds = std::make_unique<std::vector<InputBoundary>>();
+            }
+            View->vpInputBounds->assign(mInputBounds.begin() + ib_size, mInputBounds.end());
+         }
+         else if (View->vpInputBounds) View->vpInputBounds->clear();
+         View->vpSeenShareVersion = share_version;
+      }
+   }
+   else if (View->vpInputBounds) {
+      // Input boundaries need to be redeclared on every drawing cycle, so replay the cached
+      // boundaries from the previous render of this buffered viewport.
+      mInputBounds.insert(mInputBounds.end(), View->vpInputBounds->begin(), View->vpInputBounds->end());
+   }
+
+   // Draw the cached bitmap buffer.  The buffer is in device pixels, so it is copied 1:1 at its
+   // origin and masked by the viewport's path.
+
+   agg::trans_affine_translation transform(-buffer_left, -buffer_top);
+
+   agg::rasterizer_scanline_aa<> raster;
+   agg::conv_transform path(View->BasePath, mSceneToDevice);
+   raster.add_path(path);
+
+   mFormat.setBlendMode(composite_blend_mode(State.mBlendMode));
+
+   const double opacity = SourceRoot ? 1.0 : View->Opacity;
+   with_scanline(this, [&](auto &Line) {
+      drawBitmap(Line, VSM::AUTO, mRenderBase, raster, buffer, VSPREAD::CLIP, opacity, &transform);
+   });
+}
+
+//********************************************************************************************************************
+
+void SceneRenderer::render_viewport(extVectorViewport *View, VectorState &State, bool SourceRoot, bool DeferMask)
+{
+   kt::Log log(__FUNCTION__);
+   bool has_fill_pattern = View->Fill.Pattern;
+   if ((not has_fill_pattern) and View->ExtFill) {
+      has_fill_pattern = std::ranges::any_of(*View->ExtFill, [](const auto &Fill) { return Fill.Pattern; });
+   }
+   auto capture_root = (Scene->FilterCapture and (View IS (extVectorViewport *)Scene->Viewport)) ?
+      Scene->FilterCapture->Root : nullptr;
+   auto child = capture_root ? capture_root : (extVector *)View->Child;
+   if (not child and not has_input_boundary(View) and not has_fill_pattern) return;
+
+   auto clip = State.mClip;
+   const auto source = viewport_source(View);
+   apply_viewport_clip(View, State, source.AspectRatio);
+   if (not ((State.mClip.right > State.mClip.left) and (State.mClip.bottom > State.mClip.top))) {
+      log.trace("Clipping boundary results in invisible viewport.");
+      return;
+   }
+
+   #ifdef DBG_DRAW
+      log.traceBranch("Viewport #%d clip region (%.2f %.2f %.2f %.2f)", View->UID, State.mClip.left,
+         State.mClip.top, State.mClip.right, State.mClip.bottom);
+   #endif
+
+   const bool svg_input = View->pointer_events() != VPE::AUTO;
+   const auto clip_depth = mClipStack.size();
+   const auto save_rb_clip = mRenderBase.clip_box();
+   auto saved_viewport = mView;
+   auto restore = kt::Defer([&] {
+      while (mClipStack.size() > clip_depth) mClipStack.pop();
+      mView = saved_viewport;
+      mRenderBase.clip_box_naked(save_rb_clip);
+   });
+
+   if (View->vpClip) push_clip(nullptr, View);
+   validate_clip_mask(View);
+   if (View->ClipMask and not DeferMask) push_clip(View->ClipMask, View);
+
+   // The render base includes the last pixel of the clip, so the exclusive edges become ceil(edge) - 1.
+   // Compare unbounded edges (DBL_MAX) with the render clip before converting them to integers.
+
+   const auto device_clip = device_bounds(State.mClip);
+   const double clip_right  = std::ceil(device_clip.right) - 1.0;
+   const double clip_bottom = std::ceil(device_clip.bottom) - 1.0;
+   if (device_clip.left > save_rb_clip.x1) mRenderBase.m_clip_box.x1 = device_clip.left;
+   if (device_clip.top  > save_rb_clip.y1) mRenderBase.m_clip_box.y1 = device_clip.top;
+   if (clip_right  < save_rb_clip.x2) mRenderBase.m_clip_box.x2 = int(clip_right);
+   if (clip_bottom < save_rb_clip.y2) mRenderBase.m_clip_box.y2 = int(clip_bottom);
+
+   log.trace("ViewBox (%g %g %g %g) Scale (%g %g) Fix (%g %g %g %g)",
+      source.X, source.Y, source.Width, source.Height,
+      View->vpXScale, View->vpYScale,
+      View->FinalX, View->FinalY, View->vpFixedWidth, View->vpFixedHeight);
+
+   mView = View;
+
+   // For viewports that read user input, we record the collision box for the cursor.
+
+   if ((not scaled_capture()) and ((State.mVisible IS VIS::VISIBLE) or svg_input) and
+       has_input_boundary(View)) {
+      clip.shrinking(View);
+      auto &boundary = mInputBounds.emplace_back(View->UID, View->Cursor, clip, View->vpBounds.left,
+         View->vpBounds.top, false, svg_input);
+      boundary.path_timestamp = View->PathTimestamp;
+      boundary.routing_clip = State.mClip;
+   }
+
+   if (mBitmap and (State.mVisible IS VIS::VISIBLE) and ((Scene->Flags & VPF::OUTLINE_VIEWPORTS) != VPF::NIL)) {
+      // Debug option: Draw the viewport's path with a green outline.
+      agg::renderer_scanline_bin_solid renderer(mRenderBase);
+      renderer.color(agg::rgba(0, 1, 0));
+      agg::rasterizer_scanline_aa stroke_raster;
+      agg::conv_stroke<agg::path_storage> stroked_path(View->BasePath);
+      stroked_path.width(2);
+      stroke_raster.add_path(stroked_path);
+      agg::render_scanlines(stroke_raster, mScanLine, renderer);
+   }
+
+   if ((State.mVisible IS VIS::VISIBLE) and has_fill_pattern) render_viewport_patterns(View, State);
+   if (not child) return;
+
+   // Hidden viewports traverse children directly so their visibility overrides still apply.
+   if (not View->vpBuffered or (State.mVisible != VIS::VISIBLE)) {
+      draw_vectors(child, State, not capture_root);
+      return;
+   }
+
+   // Align device-space bounds to whole pixels for a 1:1 copy.  A temporary capture only needs visible pixels.
+
+   const bool capture = scaled_capture() or mHDRLayer;
+   auto bounds = device_bounds(View->vpBounds);
+   if (capture) {
+      const auto &box = mRenderBase.clip_box();
+      bounds.shrinking({ double(box.x1), double(box.y1), double(box.x2) + 1.0, double(box.y2) + 1.0 });
+      if (not bounds.valid()) return;
+   }
+
+   constexpr int MAX_AREA = 4096 * 4096;
+   const int left = int(std::floor(bounds.left)), top = int(std::floor(bounds.top));
+   const int width = int(std::ceil(bounds.right)) - left;
+   const int height = int(std::ceil(bounds.bottom)) - top;
+   if ((width <= 0) or (height <= 0) or (not capture and (int64_t(width) * height >= MAX_AREA))) {
+      if (not capture) draw_vectors(child, State, not capture_root);
+      return;
+   }
+
+   const agg::rect_i area(left, top, left + width - 1, top + height - 1);
+   if (mGrey16Target or mHDRLayer) {
+      // Bypass the persistent RGBA8 cache, preserving the viewport boundary and inherited masks.
+      if (not View->vpClip) push_clip(nullptr, View);
+      auto draw_children = [&] {
+         VectorState children;
+         children.mOverflowX = children.mOverflowY = VOF::HIDDEN;
+         children.mColourSpace = State.mColourSpace;
+         draw_vectors(child, children, not capture_root);
+      };
+      if (mHDRLayer) render_hdr_layer(area, State.mOpacity, draw_children);
+      else render_grey_layer(area, State.mOpacity, draw_children);
+   }
+   else {
+      auto draw_buffer = [&] {
+         render_buffered_viewport(View, child, State, not capture_root, SourceRoot, area);
+      };
+      if (mHeightTarget) render_bitmap_fallback("buffered viewport", *View, draw_buffer);
+      else draw_buffer();
+   }
+}
+
+//********************************************************************************************************************
+
+void SceneRenderer::render_vector_content(extVector *Shape, VectorState &State, bool SourceRoot, bool DeferMask)
+{
+   if (mBitmap) mFormat.setBlendMode(State.mBlendMode);
+
+   if (Shape->classID() IS CLASSID::VECTORVIEWPORT) {
+      render_viewport((extVectorViewport *)Shape, State, SourceRoot, DeferMask);
+      return;
+   }
+
+   auto mask = scoped_mask(Shape, DeferMask);
+   if (Shape->GeneratePath) { // A vector that generates a path is one that can be drawn
+      #ifdef DBG_DRAW
+         kt::Log log;
+         log.traceBranch("%s: #%d, Mask: %p", get_name(Shape), Shape->UID, Shape->ClipMask);
+      #endif
+
+      const auto saved_clip = mRenderBase.clip_box();
+      auto paint_clip = saved_clip;
+      const bool render_path = shape_intersects_clip(Shape, paint_clip);
+
+      if (render_path) {
+         if (mGrey16Target or mHDRLayer) mRenderBase.clip_box_naked(paint_clip);
+         const double approximation = Shape->BasePath.approximation_scale();
+         auto restore_path = kt::Defer([&]() {
+            if (mGrey16Target or mHDRLayer) mRenderBase.clip_box_naked(saved_clip);
+            if (scaled_capture()) Shape->BasePath.approximation_scale(approximation);
+         });
+
+         // The PaintOrder field determines the stage sequence.  All fill painters form one stage.
+
+         for (auto stage : Shape->paint_stages()) {
+            switch (stage) {
+               case PAINT_STAGE::FILL:
+                  if (Shape->FillRaster) render_fills(State, *Shape);
+                  break;
+
+               case PAINT_STAGE::STROKE:
+                  if (Shape->StrokeRaster) render_stroke(State, *Shape);
+                  break;
+
+               case PAINT_STAGE::MARKERS: break; // Markers are not supported
+            }
+         }
+      }
+
+      if (not scaled_capture()) add_shape_input_boundary(Shape, State);
+   }
+
+   if (Shape->Child) draw_vectors((extVector *)Shape->Child, State);
+}
+
+//********************************************************************************************************************
+// Traverse the vector tree, resolving inherited state before choosing the rendering target for each branch.
 
 void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentState, bool IncludeSiblings,
    bool InsideIsolation)
@@ -1773,7 +2308,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
       if (mHeightTarget and mHeightTarget->NeedsBackdrop) return;
 
       kt::Log log(__FUNCTION__);
-      VectorState state = VectorState(ParentState);
+      VectorState state = ParentState;
 
       if (shape->baseClassID() != CLASSID::VECTOR) {
          log.trace("Non-Vector discovered in the vector tree.");
@@ -1788,7 +2323,8 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
       }
 
       if (shape->dirty()) gen_vector_path(shape);
-      else log.trace("%s: #%d, Dirty: NO, ParentView: #%d", shape->Class->ClassName.c_str(), shape->UID, shape->ParentView ? shape->ParentView->UID : 0);
+      else log.trace("%s: #%d, Dirty: NO, ParentView: #%d", shape->Class->ClassName.c_str(), shape->UID,
+         shape->ParentView ? shape->ParentView->UID : 0);
 
       if (shape->RequiresRedraw) {
          state.mDirty = true; // Carry-forward dirty marker for children
@@ -1816,8 +2352,6 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
          continue;
       }
 
-      mObjectCount++;
-
       // The blend mode is resolved before any drawing, including filter output.
 
       if (shape->ColourSpace != VCS::INHERIT) state.mColourSpace = shape->ColourSpace;
@@ -1827,194 +2361,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
       const bool source_root = capture and capture->SuppressedFilter and (capture->Root IS shape);
       if (shape->Filter and (not source_root)) {
          if (svg_input and Scene->SurfaceID) collect_svg_input_branch(shape, state, mView != nullptr);
-         #ifdef DBG_DRAW
-            log.traceBranch("Rendering filter for %s.", get_name(shape));
-         #endif
-
-         // A scene's root viewport has no parent view, so it is the container for its own filter.
-
-         auto container = mView;
-         if ((not container) and (shape->classID() IS CLASSID::VECTORVIEWPORT)) container = (extVectorViewport *)shape;
-
-         static const vector_render_services services = {
-            calc_local_boundary, calc_full_boundary, resolve_vector_point
-         };
-         const size_t count = shape->filter_count();
-
-         // A renderer lives for one draw.  Borrow scene storage for the whole chain so recursive draws cannot
-         // overwrite a still-live source.  Keep pixel storage and pass capacity, but no plans or borrowed views.
-
-         std::shared_ptr<filter_chain_buffer> chain;
-         auto release_chain = kt::Defer([&]() {
-            if (chain) {
-               chain->Source = {};
-               chain->Bounds = {};
-               chain->Passes.clear();
-               Scene->ChainBuffers.push_back(std::move(chain));
-            }
-         });
-
-         // Read the receiver's precision before locking the producer.  Check again at draw time because an
-         // earlier pass can change the receiving filter.
-
-         OBJECTID filter_id = 0;
-         auto resolve_hdr = [&](size_t Index, bool &HDR) {
-            HDR = mHDRLayer != nullptr;
-            if ((Index + 1 < count) and (not HDR)) {
-               auto next = shape->filter_at(Index + 1);
-               filter_id = next->UID;
-               ScopedObjectAccess receiver(next);
-               if (not receiver.granted()) return receiver.error;
-               HDR = next->Precision IS VFP::HDR;
-            }
-            return ERR::Okay;
-         };
-
-         auto make_request = [&](size_t Index, bool HDR, bool Probe) {
-            auto pass = chain ? &chain->Passes[Index] : nullptr;
-            // An SVG effect can have its own playback clock in a private scene owned by the client's scene.
-            const auto owner = shape->filter_at(Index)->Scene;
-            const double time = (owner and (owner->Owner IS shape->Scene) and std::isfinite(owner->Time)) ?
-               owner->Time : mFilterTime;
-            return filter_render_request {
-               container, shape, mBitmap, state.mColourSpace, mBitmapOriginX, mBitmapOriginY, &services,
-               ((not Probe) and mHeightTarget) ? &mHeightTarget->NeedsBackdrop : nullptr,
-               mSceneToDevice, mGrey16Target != nullptr, mGreyLayer, HDR, mHDRLayer,
-               Index ? (Probe ? &chain->Passes[Index - 1].Available : &chain->Source) : nullptr,
-               Index + 1 < count, capture, (pass and pass->Demand) ? &*pass->Demand : nullptr,
-               chain ? &chain->Bounds : nullptr, pass ? &pass->Plan : nullptr, time
-            };
-         };
-
-         if (count > 1) {
-            if (Scene->ChainBuffers.empty()) chain = std::make_shared<filter_chain_buffer>();
-            else {
-               chain = std::move(Scene->ChainBuffers.back());
-               Scene->ChainBuffers.pop_back();
-            }
-            auto &passes = chain->Passes;
-            passes.resize(count);
-            if (container) {
-               // Propagate each pass's filter region forward (for compliance-NONE expansion) and its required
-               // SourceGraphic footprint backward so intermediate passes do not discard off-page pixels read later.
-               bool planned = true;
-               for (size_t i = 0; i < count; ++i) {
-                  auto &pass = passes[i];
-                  if (resolve_hdr(i, pass.HDR) != ERR::Okay) {
-                     planned = false;
-                     break;
-                  }
-                  auto filter = shape->filter_at(i);
-                  ScopedObjectAccess access(filter);
-                  if (not access.granted()) {
-                     planned = false;
-                     break;
-                  }
-                  const auto probe = make_request(i, pass.HDR, true);
-                  filter_chain_metrics metrics;
-                  auto probe_err = filter->Interface->measure_chain(filter, probe, false, metrics);
-                  if (probe_err IS ERR::Okay) {
-                     pass.ReadsSource = metrics.ReadsSource;
-                     if (metrics.Region.valid()) {
-                        const auto clamped = [](double Value) {
-                           return int(std::clamp(Value, double(std::numeric_limits<int>::min()),
-                              double(std::numeric_limits<int>::max())));
-                        };
-                        pass.Available.Bounds = { clamped(std::floor(metrics.Region.left)),
-                           clamped(std::floor(metrics.Region.top)), clamped(std::ceil(metrics.Region.right)),
-                           clamped(std::ceil(metrics.Region.bottom)) };
-                     }
-                  }
-                  else if (probe_err != ERR::NothingDone) {
-                     planned = false;
-                     break;
-                  }
-               }
-
-               if (planned) {
-                  for (size_t i = count - 1; i > 0; --i) {
-                     if (not passes[i].ReadsSource) continue;
-                     auto filter = shape->filter_at(i);
-                     ScopedObjectAccess access(filter);
-                     if (not access.granted()) break;
-                     const auto probe = make_request(i, passes[i].HDR, true);
-                     filter_chain_metrics metrics;
-                     auto probe_err = filter->Interface->measure_chain(filter, probe, true, metrics);
-                     if (probe_err IS ERR::Okay) passes[i - 1].Demand = metrics.SourceDemand;
-                     else if (probe_err IS ERR::NothingDone) passes[i - 1].Demand.emplace(0.0);
-                     else break;
-                  }
-               }
-            }
-         }
-
-         ERR error = ERR::Okay;
-         for (size_t i = 0; i < count; ++i) {
-            // A callback during an earlier pass can remove a definition.
-            if (shape->filter_count() != count) {
-               error = ERR::InvalidState;
-               break;
-            }
-
-            bool hdr;
-            error = resolve_hdr(i, hdr);
-            if (error != ERR::Okay) break;
-            const bool intermediate = i + 1 < count;
-
-            auto filter = shape->filter_at(i);
-            filter_id = filter->UID;
-            ScopedObjectAccess access(filter);
-            if (not access.granted()) {
-               error = access.error;
-               break;
-            }
-
-            const auto request = make_request(i, hdr, false);
-
-            filter_render_result output;
-            error = container ? filter->Interface->render(filter, request, output) : ERR::InvalidState;
-            if ((error IS ERR::NothingDone) and intermediate) {
-               // A height capture that needs the backdrop will retry the whole chain in colour.
-               if (request.NeedsBackdrop and *request.NeedsBackdrop) break;
-               chain->Source = {};
-               continue;
-            }
-            if (error != ERR::Okay) break;
-            if (output.UsesTime or output.CapturesFeedback) ++glTimeSamples;
-            if (output.CapturesFeedback) ++glFeedbackSamples;
-            auto finish = kt::Defer([&]() { filter->Interface->finish_composition(filter); });
-            if (intermediate) {
-               error = chain->store(output, Scene->UID);
-               if (error != ERR::Okay) break;
-               continue;
-            }
-
-            // Element opacity applies once to the completed chain, even when no pass reads SourceGraphic.
-            const auto opacity = state.mOpacity * shape->Opacity;
-            if (mHeightTarget) {
-               log.detail("8-bit fallback (nested filter #%d) for %s #%d.", filter_id,
-                  get_name(shape), shape->UID);
-               composite_bitmap_to_height(*output.Bitmap, output.OriginX, output.OriginY,
-                  output.Opacity * opacity, true);
-            }
-            else if (mGrey16Target or mHDRLayer) {
-               validate_clip_mask(shape);
-               if (shape->ClipMask) push_clip(state, shape->ClipMask, shape);
-               if (output.ScalarData or output.HDRData) copy_float_filter(output, opacity);
-               else composite_bitmap_to_layer(*output.Bitmap, output.OriginX, output.OriginY,
-                  output.Opacity * opacity, true);
-               if (shape->ClipMask) mClipStack.pop();
-            }
-            else copy_filter_bitmap(output, state.mBlendMode, opacity);
-         }
-
-         if ((error != ERR::Okay) and (error != ERR::NothingDone)) {
-            log.warning("Filter #%d for vector #%d skipped: %s.", filter_id, shape->UID, GetErrorMsg(error));
-            if (auto capture = Scene->FilterCapture; capture and (capture->Error IS ERR::Okay)) {
-               capture->Error = error;
-            }
-         }
-
+         render_vector_filters(shape, state);
          continue;
       }
 
@@ -2022,28 +2369,13 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
          log.traceBranch("%s: #%d, Matrices: %p", get_name(shape), shape->UID, shape->matrices());
       #endif
 
-      if (shape->LineJoin  != VLJ::INHERIT) state.mLineJoin  = shape->LineJoin;
-      if (shape->InnerJoin != VIJ::INHERIT) state.mInnerJoin = shape->InnerJoin;
-      if (shape->LineCap   != VLC::INHERIT) state.mLineCap   = shape->LineCap;
-
       // SourceGraphic retains paint and descendant opacity.  Float and grey destinations also defer the root mask.
       const bool isolated_hdr = InsideIsolation and mHDRLayer;
       const bool defer_mask = (source_root and capture->DeferRootComposition) or isolated_hdr;
       if (not source_root and not isolated_hdr) state.mOpacity *= shape->Opacity;
 
-      // Support for isolated vectors.  A vector will be isolated if it has children using a filter that uses BackgroundImage
-      // or BackgroundAlpha as an input.  This feature requires the bitmap to have an alpha channel so that
-      // blending will work correctly, and the bitmap will be cleared to accept fresh content.  It acts as
-      // a placeholder over the existing target bitmap, and the new content will be rendered to the target
-      // after processing the current branch.  The background is then discarded.
-
-      objBitmap *bmpBkgd = nullptr;
-      objBitmap *bmpSave = nullptr;
-      int save_origin_x = 0;
-      int save_origin_y = 0;
+      objBitmap *background = nullptr;
       int isolated_x = 0, isolated_y = 0;
-      uint8_t *isolated_data = nullptr;
-      const auto saved_clip_base = mClipStackBase;
       filter_bitmap capture_isolation;
 
       // Overlapping children of a translucent group must share one opacity application, even without
@@ -2053,15 +2385,12 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
       if ((not InsideIsolation) and (group_opacity or ((shape->Flags & VF::ISOLATED) != VF::NIL))) {
          if (mHDRLayer) {
             // A partially covered group edge must attenuate the finished layer only once.
-            validate_clip_mask(shape);
-            const bool masked = shape->ClipMask and (not defer_mask);
-            if (masked) push_clip(state, shape->ClipMask, shape);
+            auto mask = scoped_mask(shape, defer_mask);
             render_hdr_layer(mRenderBase.clip_box(), state.mOpacity, [&]() {
                VectorState children = ParentState;
                children.mOpacity = 1.0;
                draw_vectors(shape, children, false, true);
             });
-            if (masked) mClipStack.pop();
             continue;
          }
          if (mGrey16Target) {
@@ -2092,474 +2421,41 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
             isolated_y = clip_box.y1;
             TClipRectangle<int> isolated_clip(0, 0, clip_box.x2 + 1 - isolated_x, clip_box.y2 + 1 - isolated_y);
 
-            bmpBkgd = isolation->get_bitmap(isolated_clip.right, isolated_clip.bottom, isolated_clip, false,
+            background = isolation->get_bitmap(isolated_clip.right, isolated_clip.bottom, isolated_clip, false,
                shape->UID, "isolated_bkgd");
          }
 
-         if ((not bmpBkgd) and scaled_capture()) {
+         if ((not background) and scaled_capture()) {
             Scene->FilterCapture->Error = ERR::AllocMemory;
             return;
          }
-         if (bmpBkgd) {
-            bmpBkgd->ColourSpace = mBitmap->ColourSpace;
-            bmpBkgd->BlendMode   = mBitmap->BlendMode;
-            bmpBkgd->Flags       = (bmpBkgd->Flags & ~BMF::PREMUL) | BMF::ALPHA_CHANNEL | BMF::NO_DATA;
-            bmpSave = mBitmap;
-            mBitmap = bmpBkgd;
-            save_origin_x = mBitmapOriginX;
-            save_origin_y = mBitmapOriginY;
-            mBitmapOriginX = isolated_x;
-            mBitmapOriginY = isolated_y;
-            isolated_data = bmpBkgd->offset(-isolated_x, -isolated_y);
-            mFormat.setBitmap(*bmpBkgd);
-            clearmem(bmpBkgd->CreatorMeta, bmpBkgd->LineWidth * bmpBkgd->Height);
-            mClipStackBase = mClipStack.size();
-            state.mIsolated = true;
-         }
       }
 
-      // The pixel format is rebound per vector so that fills, strokes and composites use the resolved mode.  Children
-      // rebind for themselves, so any drawing that follows them must rebind again.
-
-      if (mBitmap) mFormat.setBlendMode(state.mBlendMode);
-
-      if (shape->classID() IS CLASSID::VECTORVIEWPORT) {
-         bool has_fill_pattern = shape->Fill.Pattern;
-         if ((not has_fill_pattern) and shape->ExtFill) {
-            has_fill_pattern = std::ranges::any_of(*shape->ExtFill, [](const auto &Fill) { return Fill.Pattern; });
-         }
-         auto view = (extVectorViewport *)shape;
-         auto capture_root = (Scene->FilterCapture and (view IS (extVectorViewport *)Scene->Viewport)) ?
-            Scene->FilterCapture->Root : nullptr;
-         auto child = capture_root ? capture_root : (extVector *)view->Child;
-         if (child or has_input_boundary(shape) or has_fill_pattern) {
-            auto save_clip = state.mClip;
-            auto clip = state.mClip;
-            auto source = viewport_source(view);
-            apply_viewport_clip(view, state, source.AspectRatio);
-
-            #ifdef DBG_DRAW
-               log.traceBranch("Viewport #%d clip region (%.2f %.2f %.2f %.2f)", shape->UID, state.mClip.left, state.mClip.top, state.mClip.right, state.mClip.bottom);
-            #endif
-
-            if ((state.mClip.right > state.mClip.left) and (state.mClip.bottom > state.mClip.top)) { // Continue only if the clipping region is visible
-               if (view->vpClip) push_clip(state, nullptr, view);
-
-               validate_clip_mask(view); // Drop the mask link lazily if its target has been terminated.
-               const bool masked = view->ClipMask and (not defer_mask);
-               if (masked) push_clip(state, view->ClipMask, view);
-
-               // The clip region's right and bottom edges are exclusive, while the render base's clip box is
-               // inclusive.  The last pixel touched by an edge is ceil(edge) - 1.  Keep unbounded edges (DBL_MAX)
-               // as doubles until the comparison with the render clip makes conversion to int safe.
-
-               auto save_rb_clip = mRenderBase.clip_box();
-               const auto device_clip = device_bounds(state.mClip);
-               const double clip_right  = std::ceil(device_clip.right) - 1.0;
-               const double clip_bottom = std::ceil(device_clip.bottom) - 1.0;
-               if (device_clip.left > save_rb_clip.x1) mRenderBase.m_clip_box.x1 = device_clip.left;
-               if (device_clip.top  > save_rb_clip.y1) mRenderBase.m_clip_box.y1 = device_clip.top;
-               if (clip_right  < save_rb_clip.x2) mRenderBase.m_clip_box.x2 = int(clip_right);
-               if (clip_bottom < save_rb_clip.y2) mRenderBase.m_clip_box.y2 = int(clip_bottom);
-
-               log.trace("ViewBox (%g %g %g %g) Scale (%g %g) Fix (%g %g %g %g)",
-                  source.X, source.Y, source.Width, source.Height,
-                  view->vpXScale, view->vpYScale,
-                  view->FinalX, view->FinalY, view->vpFixedWidth, view->vpFixedHeight);
-
-               auto saved_viewport = mView;  // Save current viewport state and switch to the new viewport state
-               mView = view;
-
-               // For viewports that read user input, we record the collision box for the cursor.
-
-               if ((not scaled_capture()) and ((state.mVisible IS VIS::VISIBLE) or svg_input) and
-                   has_input_boundary(shape)) {
-                  clip.shrinking(view);
-                  auto &boundary = mInputBounds.emplace_back(shape->UID, view->Cursor, clip, view->vpBounds.left,
-                     view->vpBounds.top, false, svg_input);
-                  boundary.path_timestamp = shape->PathTimestamp;
-                  boundary.routing_clip = state.mClip;
-               }
-
-               if (mBitmap and (state.mVisible IS VIS::VISIBLE) and ((Scene->Flags & VPF::OUTLINE_VIEWPORTS) != VPF::NIL)) {
-                  // Debug option: Draw the viewport's path with a green outline.
-                  agg::renderer_scanline_bin_solid renderer(mRenderBase);
-                  renderer.color(agg::rgba(0, 1, 0));
-                  agg::rasterizer_scanline_aa stroke_raster;
-                  agg::conv_stroke<agg::path_storage> stroked_path(view->BasePath);
-                  stroked_path.width(2);
-                  stroke_raster.add_path(stroked_path);
-                  agg::render_scanlines(stroke_raster, mScanLine, renderer);
-               }
-
-               if ((state.mVisible IS VIS::VISIBLE) and has_fill_pattern) {
-                  // Viewports can use FillPattern objects to render a different scene graph internally.
-                  // This is useful for creating common graphics that can be re-used multiple times without
-                  // them being pre-rendered to a cache as they would be for filled vector paths.
-                  //
-                  // The client can expect a result that is equivalent to the pattern's viewport being a child of
-                  // the current viewport.  NB: There is a performance penalty in that transforms will be
-                  // applied in realtime.
-
-                  // Use transforms for the purpose of placing the pattern correctly.  Bounding-box content units
-                  // are relative to this viewport.
-                  //
-                  // Live rendering is limited to a single untransformed tile that covers the viewport, which is
-                  // the configuration used for icons.  Any other tile layout is delegated to the bitmap tiler so
-                  // that the tile position, size, patternTransform and spread method are honoured as they are for
-                  // vector fills.  The viewport serves as both the bounding box and the user space of the fill.
-
-                  auto draw_pattern = [&](extVectorPattern *Pattern) {
-                     if (Pattern->Opacity <= 0) return;
-                     if (not pattern_covers_viewport(*Pattern)) {
-                        auto render_tiled = [&]() {
-                           const TClipRectangle<double> bounds(0, 0, view->vpFixedWidth, view->vpFixedHeight);
-                           agg::rasterizer_scanline_aa<> raster;
-                           agg::conv_transform path(view->BasePath, mSceneToDevice);
-                           raster.add_path(path);
-                           auto transform = view->Transform * mSceneToDevice;
-                           fill_pattern(state, bounds, &view->BasePath, view->Scene->SampleMethod, transform,
-                              view->vpFixedWidth, view->vpFixedHeight, *Pattern, mRenderBase, raster,
-                              state.mOpacity * view->FillOpacity, this);
-                        };
-                        if (mHeightTarget or mGrey16Target or mHDRLayer) {
-                           render_bitmap_fallback("viewport pattern", *view, render_tiled);
-                        }
-                        else render_tiled();
-                        return;
-                     }
-
-                     if (not set_render_transform(Pattern->Scene->Viewport, view->Transform)) return;
-
-                     if (Pattern->Units IS VUNIT::BOUNDING_BOX) {
-                        Pattern->Scene->setPageWidth(view->Scene->PageWidth);
-                        Pattern->Scene->setPageHeight(view->Scene->PageHeight);
-                        set_viewport_fixed_size(Pattern->Scene->Viewport, view->vpFixedWidth, view->vpFixedHeight);
-                     }
-
-                     prepare_pattern(Pattern, view->vpFixedWidth, view->vpFixedHeight, 1.0);
-
-                     // A live pattern shares this renderer, but its SVG may have its own playback clock.
-                     // Use the same clock as a cached tile, inheriting the current time if none is set.
-
-                     const auto saved_time = mFilterTime;
-                     if (const auto time = Pattern->scene_time(); std::isfinite(time)) mFilterTime = time;
-
-                     // The pattern's viewport is the root of its own scene.  With no current view, any definitions that
-                     // follow it in that scene are ignored, as they are for a cached tile.
-
-                     mView = nullptr;
-                     draw_vectors((extVectorViewport *)Pattern->Viewport, state);
-                     mView = view;
-                     mFilterTime = saved_time;
-                  };
-
-                  if (view->Fill.Pattern) draw_pattern((extVectorPattern *)view->Fill.Pattern);
-
-                  if (view->ExtFill) { // Support for foreground fill patterns
-                     for (auto &fill : *view->ExtFill) {
-                        if (fill.Pattern) draw_pattern((extVectorPattern *)fill.Pattern);
-                     }
-                  }
-               }
-
-               if (child) {
-                  constexpr int MAX_AREA = 4096 * 4096; // Maximum allowable area for enabling a viewport buffer
-
-                  // The buffer covers the viewport's device-space bounds, aligned to whole pixels, so that it can be
-                  // composited with a 1:1 copy.  Children are drawn in device coordinates and therefore already
-                  // include the viewport's transform, including any scaling inherited from its parents.
-
-                  const bool capture = scaled_capture() or mHDRLayer;
-                  const bool buffered = view->vpBuffered and (state.mVisible IS VIS::VISIBLE);
-                  auto bounds = device_bounds(view->vpBounds);
-                  if (capture and buffered) {
-                     // The temporary buffer only needs to cover the pixels the capture can composite.
-                     const auto &clip_box = mRenderBase.clip_box();
-                     bounds.shrinking({ double(clip_box.x1), double(clip_box.y1),
-                        double(clip_box.x2) + 1.0, double(clip_box.y2) + 1.0 });
-                     if (not bounds.valid()) bounds = { 0.0 };
-                  }
-                  const int buffer_left   = int(std::floor(bounds.left));
-                  const int buffer_top    = int(std::floor(bounds.top));
-                  const int buffer_width  = int(std::ceil(bounds.right)) - buffer_left;
-                  const int buffer_height = int(std::ceil(bounds.bottom)) - buffer_top;
-
-                  // Hidden inheriting viewports traverse children directly so their visibility overrides apply
-                  // without reusing a bitmap cached while the viewport was visible.
-
-                  if (buffered and (buffer_width > 0) and (buffer_height > 0) and
-                      (capture or (int64_t(buffer_width) * int64_t(buffer_height) < MAX_AREA))) {
-                     auto render_buffered = [&]() {
-                     // In buffered mode, children will be drawn to an independent bitmap that is permanently
-                     // cached.
-
-                     bool redraw = capture or view->vpRefreshBuffer or state.mDirty;
-                     if (not capture) view->vpRefreshBuffer = false;
-
-                     if ((not redraw) and (view->vpSeenShareVersion != Scene->ShareVersion)) redraw = true;
-
-                     // A scaled capture draws into a temporary viewport buffer to preserve group compositing.
-                     // A normal draw can reuse its buffer across whole-pixel moves.
-
-                     const double phase_x = view->vpBounds.left - buffer_left;
-                     const double phase_y = view->vpBounds.top - buffer_top;
-                     if ((phase_x != view->vpBufferPhaseX) or (phase_y != view->vpBufferPhaseY)) redraw = true;
-
-                     auto buffer = capture ? nullptr : view->vpBuffer;
-                     auto release_buffer = kt::Defer([&]() { if (capture and buffer) FreeResource(buffer); });
-                     if (buffer) {
-                        if ((buffer->Width != buffer_width) or (buffer->Height != buffer_height)) {
-                           buffer->resize(buffer_width, buffer_height);
-                           redraw = true;
-                        }
-                     }
-                     else {
-                        buffer = objBitmap::create::local(fl::Name("vp_buffer"),
-                           fl::Owner(view->UID),
-                           fl::Width(buffer_width),
-                           fl::Height(buffer_height),
-                           fl::BitsPerPixel(32),
-                           fl::Flags(BMF::ALPHA_CHANNEL));
-                        if (not buffer) {
-                           if (auto target = Scene->FilterCapture) target->Error = ERR::AllocMemory;
-                           return;
-                        }
-                        if (not capture) view->vpBuffer = buffer;
-                        redraw = true;
-                     }
-
-                     // The buffer adopts the target's encoding and preference, and its content inherits the
-                     // resolved colour space, so that content blends as it would if drawn directly.
-
-                     if ((buffer->BlendMode != mBitmap->BlendMode) or
-                         (buffer->ColourSpace != mBitmap->ColourSpace) or
-                         (view->vpBufferColourSpace != state.mColourSpace)) {
-                        buffer->BlendMode   = mBitmap->BlendMode;
-                        buffer->ColourSpace = mBitmap->ColourSpace;
-                        if (not capture) view->vpBufferColourSpace = state.mColourSpace;
-                        redraw = true;
-                     }
-
-                     if (redraw) {
-                        // Changes made by a drawing callback must invalidate this buffer on the next draw.
-                        const auto share_version = Scene->ShareVersion.load();
-                        buffer->BkgdIndex = 0;
-                        buffer->clear();
-                        if (not capture) {
-                           view->vpBufferPhaseX = phase_x;
-                           view->vpBufferPhaseY = phase_y;
-                        }
-
-                        // A new state is allocated for drawing the children.  Clipping to the bitmap is enforced with
-                        // the overflow values.
-
-                        VectorState child_state;
-                        child_state.mOverflowX   = VOF::HIDDEN;
-                        child_state.mOverflowY   = VOF::HIDDEN;
-                        child_state.mColourSpace = state.mColourSpace;
-
-                        auto save_bmp    = mBitmap;
-                        auto save_format = mFormat;
-                        auto save_rb     = mRenderBase;
-                        auto save_origin_x = mBitmapOriginX;
-                        auto save_origin_y = mBitmapOriginY;
-
-                        // The vector paths will target the coordinate space of their parents, so we
-                        // make adjustments to the bitmap to orient to (0,0).
-
-                        mBitmap = buffer;
-                        mBitmapOriginX = buffer_left;
-                        mBitmapOriginY = buffer_top;
-                        auto save_data = mBitmap->offset(-mBitmapOriginX, -mBitmapOriginY);
-                        mFormat.setBitmap(*buffer);
-
-                        // The inherited clip box is inclusive and can extend beyond the buffer, e.g. to the right
-                        // edge of the viewport's bounds.  Drawing must never reach outside the buffer's memory.
-
-                        auto &buffer_clip = mRenderBase.m_clip_box;
-                        buffer_clip.x1 = std::max(buffer_clip.x1, buffer_left);
-                        buffer_clip.y1 = std::max(buffer_clip.y1, buffer_top);
-                        buffer_clip.x2 = std::min(buffer_clip.x2, buffer_left + buffer_width - 1);
-                        buffer_clip.y2 = std::min(buffer_clip.y2, buffer_top + buffer_height - 1);
-
-                        auto ib_size = mInputBounds.size();
-
-                        std::stack<ClipBuffer> save_clip_stack;
-                        save_clip_stack.swap(mClipStack);
-                        const auto saved_buffer_clip_base = std::exchange(mClipStackBase, 0);
-
-                        const auto samples = glTimeSamples;
-                        draw_vectors(child, child_state, not capture_root);
-                        if ((not capture) and (samples != glTimeSamples)) view->vpRefreshBuffer = true;
-
-                        mClipStack.swap(save_clip_stack);
-                        mClipStackBase = saved_buffer_clip_base;
-
-                        // Cache the freshly-generated boundaries on the viewport so that they can be re-used on
-                        // subsequent frames that skip re-rendering this buffered viewport.
-
-                        if (not capture) {
-                           if (mInputBounds.size() > ib_size) {
-                              if (not view->vpInputBounds) {
-                                 view->vpInputBounds = std::make_unique<std::vector<InputBoundary>>();
-                              }
-                              view->vpInputBounds->assign(mInputBounds.begin() + ib_size, mInputBounds.end());
-                           }
-                           else if (view->vpInputBounds) view->vpInputBounds->clear();
-                        }
-
-                        mBitmap->Data = save_data;
-
-                        mRenderBase = save_rb;
-                        mBitmap     = save_bmp;
-                        mFormat     = save_format;
-                        mBitmapOriginX = save_origin_x;
-                        mBitmapOriginY = save_origin_y;
-
-                        if (not capture) view->vpSeenShareVersion = share_version;
-
-                        //save_bitmap(view->vpBuffer, std::string("viewport"));
-                     }
-                     else if (view->vpInputBounds) {
-                        // Input boundaries need to be redeclared on every drawing cycle, so replay the cached
-                        // boundaries from the previous render of this buffered viewport.
-                        mInputBounds.insert(mInputBounds.end(), view->vpInputBounds->begin(), view->vpInputBounds->end());
-                     }
-
-                     // Draw the cached bitmap buffer.  The buffer is in device pixels, so it is copied 1:1 at its
-                     // origin and masked by the viewport's path.
-
-                     agg::trans_affine_translation transform(-buffer_left, -buffer_top);
-
-                     agg::rasterizer_scanline_aa<> raster;
-                     agg::conv_transform path(view->BasePath, mSceneToDevice);
-                     raster.add_path(path);
-
-                     mFormat.setBlendMode(composite_blend_mode(state.mBlendMode));
-
-                     const double opacity = source_root ? 1.0 : view->Opacity;
-                     if (not clip_stack_empty()) {
-                        auto alpha_mask = mClipStack.top().mask();
-                        agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
-                        drawBitmap(masked_scanline, VSM::AUTO, mRenderBase, raster, buffer, VSPREAD::CLIP,
-                           opacity, &transform);
-                     }
-                     else {
-                        agg::scanline_u8 scanline;
-                        drawBitmap(scanline, VSM::AUTO, mRenderBase, raster, buffer, VSPREAD::CLIP, opacity,
-                           &transform);
-                     }
-                     };
-
-                     if (mGrey16Target or mHDRLayer) {
-                        // Bypass the persistent RGBA8 cache, preserving the viewport boundary and inherited masks.
-                        if (not view->vpClip) push_clip(state, nullptr, view);
-                        const agg::rect_i area(buffer_left, buffer_top, buffer_left + buffer_width - 1,
-                           buffer_top + buffer_height - 1);
-                        auto draw_children = [&]() {
-                           VectorState children;
-                           children.mOverflowX = children.mOverflowY = VOF::HIDDEN;
-                           children.mColourSpace = state.mColourSpace;
-                           draw_vectors(child, children, not capture_root);
-                        };
-                        if (mHDRLayer) render_hdr_layer(area, state.mOpacity, draw_children);
-                        else render_grey_layer(area, state.mOpacity, draw_children);
-                        if (not view->vpClip) mClipStack.pop();
-                     }
-                     else if (mHeightTarget) {
-                        render_bitmap_fallback("buffered viewport", *view, render_buffered);
-                     }
-                     else render_buffered();
-                  }
-                  else if ((not capture) or (not buffered)) draw_vectors(child, state, not capture_root);
-               }
-
-               if (masked) mClipStack.pop();
-
-               if (view->vpClip) mClipStack.pop();
-
-               mView = saved_viewport;
-
-               mRenderBase.clip_box_naked(save_rb_clip);
-            }
-            else log.trace("Clipping boundary results in invisible viewport.");
-
-            state.mClip = save_clip;
-         }
-      }
-      else {
-         validate_clip_mask(shape); // Drop the mask link lazily if its target has been terminated.
-         const bool masked = shape->ClipMask and (not defer_mask);
-         if (masked) push_clip(state, shape->ClipMask, shape);
-
-         if (shape->GeneratePath) { // A vector that generates a path is one that can be drawn
-            #ifdef DBG_DRAW
-               log.traceBranch("%s: #%d, Mask: %p", get_name(shape), shape->UID, shape->ClipMask);
-            #endif
-
-            const auto saved_clip = mRenderBase.clip_box();
-            auto paint_clip = saved_clip;
-            const bool render_path = shape_intersects_clip(shape, paint_clip);
-
-            if (render_path) {
-               if (mGrey16Target or mHDRLayer) mRenderBase.clip_box_naked(paint_clip);
-               const double approximation = shape->BasePath.approximation_scale();
-               auto restore_path = kt::Defer([&]() {
-                  if (mGrey16Target or mHDRLayer) mRenderBase.clip_box_naked(saved_clip);
-                  if (scaled_capture()) shape->BasePath.approximation_scale(approximation);
-               });
-
-               // The PaintOrder field determines the stage sequence.  All fill painters form one stage.
-
-               for (auto stage : shape->paint_stages()) {
-                  switch (stage) {
-                     case PAINT_STAGE::FILL:
-                        if (shape->FillRaster) render_fills(state, *shape);
-                        break;
-
-                     case PAINT_STAGE::STROKE:
-                        if (shape->StrokeRaster) render_stroke(state, *shape);
-                        break;
-
-                     case PAINT_STAGE::MARKERS: break; // Markers are not supported
-                  }
-               }
-            }
-
-            if (not scaled_capture()) add_shape_input_boundary(shape, state);
-         } // if: shape->GeneratePath
-
-         if (shape->Child) draw_vectors((extVector *)shape->Child, state);
-
-         if (masked) mClipStack.pop();
+      if (not background) {
+         render_vector_content(shape, state, source_root, defer_mask);
+         continue;
       }
 
-      if (bmpBkgd) {
-         agg::rasterizer_scanline_aa raster;
+      // Render isolated children against a transparent background.  Inherited masks apply to the result once.
 
-         bmpBkgd->Data = isolated_data;
-         basic_path(raster, isolated_x, isolated_y, isolated_x + bmpBkgd->Width, isolated_y + bmpBkgd->Height);
-
-         mBitmap = bmpSave;
-         mBitmapOriginX = save_origin_x;
-         mBitmapOriginY = save_origin_y;
-         mFormat.setBitmap(*mBitmap);
-         mFormat.setBlendMode(composite_blend_mode(state.mBlendMode));
-         mClipStackBase = saved_clip_base;
-         if (not clip_stack_empty()) {
-            auto alpha_mask = mClipStack.top().mask();
-            agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
-            drawBitmap(masked_scanline, shape->Scene->SampleMethod, mRenderBase, raster, bmpBkgd, VSPREAD::CLIP, 1.0,
-               nullptr, -isolated_x, -isolated_y);
-         }
-         else {
-            agg::scanline_u8 scanline;
-            drawBitmap(scanline, shape->Scene->SampleMethod, mRenderBase, raster, bmpBkgd, VSPREAD::CLIP, 1.0,
-               nullptr, -isolated_x, -isolated_y);
-         }
+      background->ColourSpace = mBitmap->ColourSpace;
+      background->BlendMode = mBitmap->BlendMode;
+      background->Flags = (background->Flags & ~BMF::PREMUL) | BMF::ALPHA_CHANNEL | BMF::NO_DATA;
+      {
+         auto target = bind_bitmap(*background, isolated_x, isolated_y);
+         clearmem(background->CreatorMeta, background->LineWidth * background->Height);
+         mClipStackBase = mClipStack.size();
+         render_vector_content(shape, state, source_root, defer_mask);
       }
-   } // for loop
+
+      agg::rasterizer_scanline_aa raster;
+      basic_path(raster, isolated_x, isolated_y, isolated_x + background->Width, isolated_y + background->Height);
+      mFormat.setBlendMode(composite_blend_mode(state.mBlendMode));
+      with_scanline(this, [&](auto &Line) {
+         drawBitmap(Line, shape->Scene->SampleMethod, mRenderBase, raster, background, VSPREAD::CLIP, 1.0,
+            nullptr, -isolated_x, -isolated_y);
+      });
+   }
 }
 
 //********************************************************************************************************************
@@ -2577,7 +2473,6 @@ void SimpleVector::DrawPath(objBitmap *Bitmap, double StrokeWidth, OBJECTPTR Str
    format.setBitmap(*Bitmap);
    mRenderer.attach(format);
    mRenderer.clip_box(Bitmap->Clip.Left, Bitmap->Clip.Top, Bitmap->Clip.Right-1, Bitmap->Clip.Bottom-1);
-   //if (Gamma != 1.0) mRaster.gamma(agg::gamma_power(Gamma));
 
    log.traceBranch("Bitmap: %p, Stroke: %p (%s), Fill: %p (%s)", Bitmap, StrokeStyle, get_name(StrokeStyle), FillStyle, get_name(FillStyle));
 
@@ -2595,23 +2490,11 @@ void SimpleVector::DrawPath(objBitmap *Bitmap, double StrokeWidth, OBJECTPTR Str
       }
       else if (FillStyle->classID() IS CLASSID::VECTORIMAGE) {
          extVectorImage &image = (extVectorImage &)*FillStyle;
-         fill_image(state, bounds, mPath, VSM::AUTO, transform, Bitmap->Width, Bitmap->Height, image, mRenderer, mRaster);
+         fill_image(bounds, mPath, VSM::AUTO, transform, Bitmap->Width, Bitmap->Height, image, mRenderer, mRaster);
       }
       else if (FillStyle->baseClassID() IS CLASSID::GRADIENT) {
-         extGradient &gradient = (extGradient &)*FillStyle;
-         if (gradient.classID() IS CLASSID::GRADIENTGOURAUD) {
-            fill_gouraud(state, bounds, Bitmap->Width, Bitmap->Height, (extGradientGouraud &)gradient, 1.0, mRenderer, mRaster, transform);
-         }
-         else if (gradient.classID() IS CLASSID::GRADIENTMESH) {
-            fill_mesh(state, bounds, Bitmap->Width, Bitmap->Height, (extGradientMesh &)gradient, 1.0, mRenderer, mRaster, transform);
-         }
-         else if (gradient.classID() IS CLASSID::GRADIENTDIFFUSION) {
-            fill_diffusion(state, bounds, Bitmap->Width, Bitmap->Height, (extGradientDiffusion &)gradient, 1.0, mRenderer, mRaster, transform);
-         }
-         else if (gradient.Colours) {
-            fill_gradient(state, bounds, &mPath, transform, Bitmap->Width, Bitmap->Height, gradient,
-               &gradient.Colours->table, mRenderer, mRaster);
-         }
+         fill_gradient_dispatch(bounds, mPath, transform, Bitmap->Width, Bitmap->Height,
+            (extGradient &)*FillStyle, 1.0, mRenderer, mRaster);
       }
       else if (FillStyle->classID() IS CLASSID::VECTORPATTERN) {
          fill_pattern(state, bounds, &mPath, VSM::AUTO, transform, Bitmap->Width, Bitmap->Height, (extVectorPattern &)*FillStyle, mRenderer, mRaster);
@@ -2620,43 +2503,31 @@ void SimpleVector::DrawPath(objBitmap *Bitmap, double StrokeWidth, OBJECTPTR Str
    }
 
    if ((StrokeWidth > 0) and (StrokeStyle)) {
-      if (StrokeStyle->baseClassID() IS CLASSID::GRADIENT) {
-         agg::conv_stroke<agg::path_storage> stroke_path(mPath);
-         mRaster.reset();
-         mRaster.add_path(stroke_path);
-
-         extGradient &gradient = (extGradient &)*StrokeStyle;
-         if (gradient.classID() IS CLASSID::GRADIENTGOURAUD) {
-            fill_gouraud(state, bounds, Bitmap->Width, Bitmap->Height, (extGradientGouraud &)gradient, 1.0, mRenderer, mRaster, transform);
-         }
-         else if (gradient.classID() IS CLASSID::GRADIENTMESH) {
-            fill_mesh(state, bounds, Bitmap->Width, Bitmap->Height, (extGradientMesh &)gradient, 1.0, mRenderer, mRaster, transform);
-         }
-         else if (gradient.classID() IS CLASSID::GRADIENTDIFFUSION) {
-            fill_diffusion(state, bounds, Bitmap->Width, Bitmap->Height, (extGradientDiffusion &)gradient, 1.0, mRenderer, mRaster, transform);
-         }
-         else if (gradient.Colours) {
-            fill_gradient(state, bounds, &mPath, transform, Bitmap->Width, Bitmap->Height, gradient,
-               &gradient.Colours->table, mRenderer, mRaster);
-         }
-      }
-      else if (StrokeStyle->classID() IS CLASSID::VECTORPATTERN) {
-         agg::conv_stroke<agg::path_storage> stroke_path(mPath);
-         mRaster.reset();
-         mRaster.add_path(stroke_path);
-         fill_pattern(state, bounds, &mPath, VSM::AUTO, transform, Bitmap->Width, Bitmap->Height, (extVectorPattern &)*StrokeStyle, mRenderer, mRaster);
-      }
-      else if (StrokeStyle->classID() IS CLASSID::VECTORIMAGE) {
-         extVectorImage &image = (extVectorImage &)*StrokeStyle;
-         agg::conv_transform<agg::path_storage, agg::trans_affine> path(mPath, transform);
-         stroke_brush(state, image, mRenderer, path, StrokeWidth);
-      }
-      else if (StrokeStyle->classID() IS CLASSID::VECTORCOLOUR) {
-         agg::renderer_scanline_aa_solid solid(mRenderer);
+      auto rasterise_stroke = [&]() {
          agg::conv_stroke<agg::path_storage> stroke_path(mPath);
          stroke_path.width(StrokeWidth);
          mRaster.reset();
          mRaster.add_path(stroke_path);
+      };
+
+      if (StrokeStyle->baseClassID() IS CLASSID::GRADIENT) {
+         rasterise_stroke();
+         fill_gradient_dispatch(bounds, mPath, transform, Bitmap->Width, Bitmap->Height,
+            (extGradient &)*StrokeStyle, 1.0, mRenderer, mRaster);
+      }
+      else if (StrokeStyle->classID() IS CLASSID::VECTORPATTERN) {
+         rasterise_stroke();
+         fill_pattern(state, bounds, &mPath, VSM::AUTO, transform, Bitmap->Width, Bitmap->Height,
+            (extVectorPattern &)*StrokeStyle, mRenderer, mRaster);
+      }
+      else if (StrokeStyle->classID() IS CLASSID::VECTORIMAGE) {
+         extVectorImage &image = (extVectorImage &)*StrokeStyle;
+         agg::conv_transform<agg::path_storage, agg::trans_affine> path(mPath, transform);
+         stroke_brush(image, mRenderer, path, StrokeWidth);
+      }
+      else if (StrokeStyle->classID() IS CLASSID::VECTORCOLOUR) {
+         rasterise_stroke();
+         agg::renderer_scanline_aa_solid solid(mRenderer);
          auto colour = (objVectorColour *)StrokeStyle;
          solid.color(agg::rgba(colour->Red, colour->Green, colour->Blue, colour->Alpha));
          agg::render_scanlines(mRaster, scanline, solid);

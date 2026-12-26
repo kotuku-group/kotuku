@@ -334,7 +334,7 @@ struct KeyValue;
 
   klass('VectorScene', { src='scene/scene.cpp', output='scene/scene_def.c', extended=true }, [[
    large  RenderTime             # Microseconds elapsed during the last rendering operation.
-   double Gamma                  # Not currently implemented.
+   double Gamma                  # Gamma exponent for stroke rasterisation.
    obj(VectorScene)    HostScene # Reference to a controlling VectorScene at the top of the hierarchy, if applicable.
    obj(VectorViewport) Viewport  # Reference to the VectorViewport that contains the VectorScene.
    obj(Bitmap)         Bitmap    # Target bitmap.

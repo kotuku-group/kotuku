@@ -28,9 +28,10 @@ reset to `BOUNDING_BOX` during initialisation.
 
 *********************************************************************************************************************/
 
-extGradientDistal::~extGradientDistal() {
-   if (SDFCache) delete SDFCache;
-}
+extGradientDistal::extGradientDistal(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept :
+   extGradient(ClassPtr, ObjectID) { }
+
+extGradientDistal::~extGradientDistal() = default;
 
 //********************************************************************************************************************
 
