@@ -82,6 +82,7 @@ class XPathVal : public XPathValue
    void set_schema_type(std::shared_ptr<xml::schema::SchemaTypeDescriptor> TypeInfo);
    xml::schema::SchemaType get_schema_type() const;
 
+   static double node_set_number(const XPathValue &Value);
    static std::string node_string_value(XTag *Node);
    static double string_to_number(const std::string &Value);
 };

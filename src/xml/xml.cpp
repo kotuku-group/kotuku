@@ -194,10 +194,11 @@ ERR XValueToNumber(XPathValue *Value, double *Result)
    kt::Log log(__FUNCTION__);
 
    if ((not Value) or (not Result)) return log.warning(ERR::NullArgs);
-   if (Value->Type IS XPVT::NIL) return log.warning(ERR::NoData);
-
-   auto val = (XPathVal *)Value;
-   *Result = val->to_number();
+   if (Value->Type IS XPVT::NodeSet) {
+      if (Value->node_set.empty()) return log.warning(ERR::NoData);
+      *Result = XPathVal::node_set_number(*Value);
+   }
+   else *Result = ((const XPathVal *)Value)->to_number();
    return ERR::Okay;
 }
 
@@ -230,10 +231,18 @@ ERR XValueNodes(XPathValue *Value, kt::vector<XTag *> *Result)
 {
    kt::Log log(__FUNCTION__);
    if ((not Value) or (not Result)) return log.warning(ERR::NullArgs);
-   if (Value->Type IS XPVT::NIL) return log.warning(ERR::NoData);
    if (Value->Type != XPVT::NodeSet) return log.warning(ERR::Mismatch);
-   auto val = (XPathVal *)Value;
-   *Result = val->to_node_set(); // kt::vector<XTag *>
+   if (Value->node_set.empty()) return log.warning(ERR::NoData);
+
+   // General sequences can store atomic items as null pointers or as text nodes with a separate typed value.
+   for (auto node : Value->node_set) {
+      if (not node) return log.warning(ERR::Mismatch);
+   }
+   for (const auto &item : Value->node_set_composite_values) {
+      if (item) return log.warning(ERR::Mismatch);
+   }
+
+   *Result = Value->node_set;
    return ERR::Okay;
 }
 

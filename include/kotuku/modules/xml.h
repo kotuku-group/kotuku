@@ -137,7 +137,7 @@ typedef struct XTag {
       Attribs(std::move(pAttribs))
       { }
 
-   XTag() { XTag(0); }
+   XTag() : XTag(0) { }
 
    inline CSTRING name() const { return Attribs[0].Name.c_str(); }
    inline bool hasContent() const { return (!Children.empty()) and (Children[0].Attribs[0].Name.empty()); }

@@ -160,6 +160,17 @@ std::string XPathVal::node_string_value(XTag *Node)
    return value;
 }
 
+double XPathVal::node_set_number(const XPathValue &Value)
+{
+   if (Value.node_set.empty()) return std::numeric_limits<double>::quiet_NaN();
+   if (Value.node_set_string_override.has_value()) return string_to_number(*Value.node_set_string_override);
+   if (not Value.node_set_attributes.empty()) {
+      if (auto attribute = Value.node_set_attributes[0]) return string_to_number(attribute->Value);
+   }
+   if (not Value.node_set_string_values.empty()) return string_to_number(Value.node_set_string_values[0]);
+   return string_to_number(node_string_value(Value.node_set[0]));
+}
+
 double XPathVal::to_number() const
 {
    auto schema_type = get_schema_type();
@@ -180,16 +191,7 @@ double XPathVal::to_number() const
       case XPVT::DateTime: {
          return string_to_number(StringValue);
       }
-      case XPVT::NodeSet: {
-         if (node_set.empty()) return std::numeric_limits<double>::quiet_NaN();
-         if (node_set_string_override.has_value()) return string_to_number(*node_set_string_override);
-         if (not node_set_attributes.empty()) {
-            const XMLAttrib *attribute = node_set_attributes[0];
-            if (attribute) return string_to_number(attribute->Value);
-         }
-         if (not node_set_string_values.empty()) return string_to_number(node_set_string_values[0]);
-         return string_to_number(node_string_value(node_set[0]));
-      }
+      case XPVT::NodeSet: return node_set_number(*this);
       case XPVT::Map:
       case XPVT::Array:
          return std::numeric_limits<double>::quiet_NaN();

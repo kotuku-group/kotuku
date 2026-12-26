@@ -747,22 +747,17 @@ static ERR XML_InsertContent(extXML *Self, struct xml::InsertContent *Args)
    if (not src) return log.warning(ERR::NotFound);
 
    XTag content(glTagID++, 0, { { "", Args->Content } });
+   content.ParentID = (Args->Where IS XMI::CHILD) ? src->ID : src->ParentID;
 
-   if (Args->Where IS XMI::NEXT) {
+   if ((Args->Where IS XMI::NEXT) or (Args->Where IS XMI::PREV)) {
       CURSOR it;
-      if (auto tags = Self->getInsert(src, it)) tags->insert(it, content);
-      else return log.warning(ERR::NotFound);
+      auto tags = Self->getInsert(src, it);
+      if (not tags) return log.warning(ERR::NotFound);
+      if (Args->Where IS XMI::NEXT) ++it;
+      tags->insert(it, content);
    }
    else if (Args->Where IS XMI::CHILD) {
       src->Children.insert(src->Children.begin(), content);
-   }
-   else if (Args->Where IS XMI::PREV) {
-      CURSOR it;
-      if (auto tags = Self->getInsert(src, it)) {
-        if (it IS tags->begin()) tags->insert(it, content);
-        else tags->insert(it - 1, content);
-      }
-      else return log.warning(ERR::NotFound);
    }
    else return log.warning(ERR::Args);
 
@@ -933,7 +928,8 @@ MoveTags: Move an XML tag group to a new position in the XML tree.
 
 This method is used to move XML tags within the XML tree structure.  It supports the movement of single and groups of
 tags from one index to another.  The client must supply the index of the tag that will be moved and the index of the
-target tag.  All child tags of the source will be included in the move.
+target tag.  All child tags of the source will be included in the move.  The range ends at the last available
+sibling if fewer than `Total` remain.  A destination inside a moved subtree is invalid.
 
 An insertion point relative to the target index must be specified in the `Where` parameter.  The source tag can be
 inserted as a child of the destination by using `XMI::CHILD` or `XMI::CHILD_END`.  To insert behind or after the
@@ -968,65 +964,67 @@ static ERR XML_MoveTags(extXML *Self, struct xml::MoveTags *Args)
    if (Args->Total < 1) return log.warning(ERR::Args);
    if (Args->Index IS Args->DestIndex) return ERR::Okay;
 
-   if ((Args->DestIndex > Args->Index) and (Args->DestIndex < Args->Index + Args->Total)) {
-      return log.warning(ERR::Args);
-   }
-
    auto dest = Self->getTag(Args->DestIndex);
    if (not dest) return log.warning(ERR::NotFound);
 
-   // Take a copy of the source tags
+   CURSOR first;
+   auto source = Self->getInsert(Args->Index, first);
+   if (not source) return log.warning(ERR::NotFound);
+   auto last = first + std::min<size_t>(Args->Total, source->end() - first);
 
-   CURSOR it;
-   auto src_tags = Self->getInsert(Args->Index, it);
-   if (not src_tags) return log.warning(ERR::NotFound);
+   // IDs do not indicate document order.  Reject destinations in any of the selected subtrees.
 
-   int total = Args->Total;
-   TAGS copy;
-   unsigned si;
-   for (si=0; si < src_tags->size(); si++) {
-      if (src_tags[0][si].ID IS it->ID) {
-         if (si + total > src_tags->size()) total = int(src_tags->size() - si);
-         copy = TAGS(src_tags->begin() + si, src_tags->begin() + si + total);
+   for (auto tag = dest; tag; tag = Self->getTag(tag->ParentID)) {
+      if (tag->ParentID IS first->ParentID) {
+         if ((tag >= first) and (tag < last)) return log.warning(ERR::Args);
          break;
       }
+      if (not tag->ParentID) break;
    }
 
-   if (copy.empty()) return log.warning(ERR::SanityCheckFailed);
-   if (si >= src_tags->size()) return log.warning(ERR::SanityCheckFailed);
+   int parent_id;
+   size_t offset;
+   if ((Args->Where IS XMI::PREV) or (Args->Where IS XMI::NEXT)) {
+      CURSOR it;
+      auto target = Self->getInsert(dest, it);
+      if (not target) return log.warning(ERR::NotFound);
+      if (Args->Where IS XMI::NEXT) ++it;
 
-   switch (Args->Where) {
-      case XMI::PREV: {
-         CURSOR it;
-         if (auto target = Self->getInsert(dest, it)) {
-            target->insert(it, copy.begin(), copy.end());
-         }
-         else return log.warning(ERR::NotFound);
-         break;
-      }
+      parent_id = dest->ParentID;
+      offset = it - target->begin();
+   }
+   else if ((Args->Where IS XMI::CHILD) or (Args->Where IS XMI::CHILD_END)) {
+      parent_id = dest->ID;
+      offset = (Args->Where IS XMI::CHILD) ? 0 : dest->Children.size();
+   }
+   else return log.warning(ERR::Args);
 
-      case XMI::NEXT: {
-         CURSOR it;
-         if (auto target = Self->getInsert(dest, it)) {
-            target->insert(it + 1, copy.begin(), copy.end());
-         }
-         else return log.warning(ERR::NotFound);
-         break;
-      }
-
-      case XMI::CHILD:
-         dest->Children.insert(dest->Children.begin(), copy.begin(), copy.end());
-         break;
-
-      case XMI::CHILD_END:
-         dest->Children.insert(dest->Children.end(), copy.begin(), copy.end());
-         break;
-
-      default:
-         return log.warning(ERR::Args);
+   if (parent_id IS first->ParentID) {
+      auto it = source->begin() + offset;
+      if (it < first) std::rotate(it, first, last);
+      else if (it > last) std::rotate(first, last, it);
+      else return ERR::Okay;
+      Self->modified();
+      return ERR::Okay;
    }
 
-   src_tags->erase(src_tags->begin() + si, src_tags->begin() + si + Args->Total);
+   // Erasing can relocate the destination parent.  Resolve it again before inserting the moved tags.
+
+   TAGS moved(std::make_move_iterator(first), std::make_move_iterator(last));
+   source->erase(first, last);
+   Self->StaleMap = true;
+
+   auto parent = parent_id ? Self->getTag(parent_id) : nullptr;
+   if (parent_id and (not parent)) return log.warning(ERR::SanityCheckFailed);
+   auto &target = parent ? parent->Children : Self->Tags;
+   refresh_base_uris_for_insert(Self, moved, parent);
+   auto original_size = target.size();
+   target.reserve(original_size + moved.size());
+   for (auto &tag : moved) {
+      tag.ParentID = parent_id;
+      target.emplace_back(std::move(tag));
+   }
+   std::rotate(target.begin() + offset, target.begin() + original_size, target.end());
 
    Self->modified();
    return ERR::Okay;
@@ -1079,13 +1077,13 @@ The RemoveTag method is used to remove one or more tags from an XML structure.  
 discarded as a consequence of using this method, in order to maintain a valid XML structure.
 
 This method can delete multiple sibling tags when the `Total` parameter is greater than 1.  Each selected tag and its
-children are removed.  The requested range should stay within the available sibling sequence.
+children are removed.  Removal stops at the last available sibling.
 
 Note: Removing tags will destabilise all cached address pointers that have been acquired from the XML object.
 
 -INPUT-
 int Index: Reference to the tag that will be removed.
-int Total: The total number of sibling tags to delete, including the indicated tag.  A value of one or less removes only the indicated tag and its children.  The requested range should stay within the available sibling sequence.
+int Total: Number of siblings to delete, including the indicated tag.  Values below one are treated as one.
 
 -ERRORS-
 Okay: The tag(s) were successfully removed.
@@ -1107,11 +1105,9 @@ static ERR XML_RemoveTag(extXML *Self, struct xml::RemoveTag *Args)
    if ((Self->Flags & XMF::READ_ONLY) != XMF::NIL) return log.warning(ERR::ReadOnly);
    if ((Self->Flags & XMF::LOCK_REMOVE) != XMF::NIL) return log.warning(ERR::ReadOnly);
 
-   int count = Args->Total;
-   if (count < 1) count = 1;
-
    CURSOR it;
    if (auto tags = Self->getInsert(Args->Index, it)) {
+      auto count = std::clamp<ptrdiff_t>(Args->Total, 1, tags->end() - it);
       tags->erase(it, it + count);
       Self->modified();
       return ERR::Okay;
@@ -1612,25 +1608,17 @@ static ERR XML_Sort(extXML *Self, struct xml::Sort *Args)
    if ((not Args) or Args->Sort.empty()) return log.warning(ERR::NullArgs);
    if ((Self->Flags & XMF::READ_ONLY) != XMF::NIL) return log.warning(ERR::ReadOnly);
 
-   CURSOR tag;
-   TAGS *branch;
-   if (Args->XPath.empty()) {
-      branch = &Self->Tags;
-      tag = &Self->Tags[0];
-      if (not tag) return ERR::Okay;
-   }
-   else {
+   auto branch = &Self->Tags;
+   if (not Args->XPath.empty()) {
       auto query = compile_xquery(Self, Args->XPath);
       if (not query.ok()) return log.warning(query.error);
 
       matching_tag_opt opt;
-      auto callback = C_FUNCTION(save_matching_tag, &opt.tag_id);
-      if (query->search(Self, callback, 0, XEF::NIL) != ERR::Terminate) {
-         Self->ErrorMsg = query->ErrorMsg;
-         return log.warning(ERR::Search);
-      }
+      if (auto error = find_first_xpath_tag(Self, *query, opt); error != ERR::Okay) return error;
 
-      branch = &Self->Map[opt.tag_id]->Children;
+      auto tag = Self->getTag(opt.tag_id);
+      if (not tag) return log.warning(ERR::Search);
+      branch = &tag->Children;
    }
 
    if (branch->size() < 2) return ERR::Okay;
@@ -1672,7 +1660,7 @@ static ERR XML_Sort(extXML *Self, struct xml::Sort *Args)
    };
 
    std::vector<ListSort> list;
-   for (auto &scan : branch[0]) {
+   for (auto &scan : *branch) {
       std::string sortval;
       for (auto &filter : filters) {
          XTag *tag = nullptr;
@@ -1732,9 +1720,10 @@ static ERR XML_Sort(extXML *Self, struct xml::Sort *Args)
 
    // Build new tag list for this branch, then apply it.
 
-   TAGS new_branch(branch->size());
-   for (auto &rec : list) new_branch.emplace_back(rec.Tag[0]);
-   branch[0] = std::move(new_branch);
+   TAGS new_branch;
+   new_branch.reserve(branch->size());
+   for (auto &rec : list) new_branch.emplace_back(std::move(*rec.Tag));
+   *branch = std::move(new_branch);
 
    Self->modified();
    return ERR::Okay;
@@ -1847,8 +1836,6 @@ static ERR GET_StatementView(extXML *Self, std::string_view &Value)
 
 static ERR GET_Statement(extXML *Self, std::string &Value)
 {
-   kt::Log log;
-
    if (not Self->initialised()) {
       Value = Self->Statement;
       return ERR::Okay;
@@ -1857,18 +1844,7 @@ static ERR GET_Statement(extXML *Self, std::string &Value)
    if (Self->Tags.empty()) return ERR::FieldNotSet;
 
    std::ostringstream buffer;
-
-   if (auto tag = Self->getTag(0)) {
-      CURSOR it;
-      if (auto tags = Self->getInsert(tag, it)) {
-         while (it != tags->end()) {
-            serialise_xml(*it, buffer, Self->Flags);
-            it++;
-         }
-      }
-      else return log.warning(ERR::NotFound);
-   }
-   else return log.warning(ERR::NoData); // NB: If there are tags, tag 0 should always exist, so this indicates a parsing issue
+   for (auto &tag : Self->Tags) serialise_xml(tag, buffer, Self->Flags);
 
    Value = buffer.str();
    return ERR::Okay;

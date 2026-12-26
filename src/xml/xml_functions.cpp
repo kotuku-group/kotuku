@@ -492,13 +492,22 @@ static ERR parse_cdata(extXML *Self, TAGS &Tags, ParseState &State)
          if (State.startsWith("]]>")) {
             nest--;
             if (not nest) break;
+            State.next(3);
          }
-         else if (State.startsWith("![CDATA[") or State.startsWith("![NDATA[")) {
+         else if (State.startsWith("<![CDATA[") or State.startsWith("<![NDATA[")) {
             nest++;
-            State.next(8);
+            State.next(9);
          }
-         else if (State.current() IS '\n') Self->LineNo++;
+         else {
+            if (State.current() IS '\n') Self->LineNo++;
+            State.next();
+         }
       }
+   }
+
+   if (State.done()) {
+      log.warning("Malformed XML:  A CDATA section is missing its closing string.");
+      return ERR::InvalidData;
    }
 
    // CDATA counts as content and therefore can be stripped out if desired
@@ -506,11 +515,6 @@ static ERR parse_cdata(extXML *Self, TAGS &Tags, ParseState &State)
    if (((Self->Flags & XMF::STRIP_CONTENT) != XMF::NIL) or (State.cursor.size() IS content.size())) {
       State.next(3);
       return ERR::NothingDone;
-   }
-
-   if (State.done()) {
-      log.warning("Malformed XML:  A CDATA section is missing its closing string.");
-      return ERR::InvalidData;
    }
 
    // CDATA sections are assimilated into the parent tag as content
@@ -823,18 +827,9 @@ static ERR parse_tag(extXML *Self, TAGS &Tags, ParseState &State, XMLReferenceCo
 //********************************************************************************************************************
 // Parse a text string into XML tags.
 
-static ERR txt_to_xml(extXML *Self, TAGS &Tags, std::string_view Text)
+static ERR parse_tags(extXML *Self, TAGS &Tags, std::string_view Text)
 {
    kt::Log log(__FUNCTION__);
-
-   if (&Tags IS &Self->Tags) {
-      Self->DocType.clear();
-      Self->PublicID.clear();
-      Self->SystemID.clear();
-      Self->Declarations = {};
-      Self->BaseURIMap.clear();
-      Self->Flags &= ~XMF::STANDALONE;
-   }
 
    // Extract the tag information.  This loop will extract the top-level tags.  The parse_tag() function is recursive
    // to extract the child tags.
@@ -899,10 +894,35 @@ static ERR txt_to_xml(extXML *Self, TAGS &Tags, std::string_view Text)
       }
    }
 
-   Self->modified();
-
    log.trace("XML parsing complete.");
    return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// A failed document parse leaves the object empty.  Fragments are parsed into a separate list for insertion.
+
+static ERR txt_to_xml(extXML *Self, TAGS &Tags, std::string_view Text)
+{
+   const bool document = &Tags IS &Self->Tags;
+   if (document) {
+      Self->DocType.clear();
+      Self->PublicID.clear();
+      Self->SystemID.clear();
+      Self->Declarations = {};
+      Self->BaseURIMap.clear();
+      Self->Flags &= ~XMF::STANDALONE;
+   }
+
+   auto error = parse_tags(Self, Tags, Text);
+   if (error != ERR::Okay) {
+      if (not document) return error;
+      Tags.clear();
+      Self->BaseURIMap.clear();
+      Self->Flags &= ~XMF::STANDALONE;
+   }
+
+   Self->modified();
+   return error;
 }
 
 //********************************************************************************************************************
@@ -934,7 +954,14 @@ static void serialise_xml(XTag &Tag, std::ostringstream &Buffer, XMF Flags, size
    else if (Tag.Attribs[0].isContent()) {
       if (not Tag.Attribs[0].Value.empty()) {
          if ((Tag.Flags & XTF::CDATA) != XTF::NIL) {
-            Buffer << "<![CDATA[" << Tag.Attribs[0].Value << "]]>";
+            // Split embedded terminators between the brackets and the '>' to preserve nested raw text.
+            std::string_view text = Tag.Attribs[0].Value;
+            Buffer << "<![CDATA[";
+            for (auto end = text.find("]]>"); end != text.npos; end = text.find("]]>")) {
+               Buffer << text.substr(0, end + 2) << "]]><![CDATA[";
+               text.remove_prefix(end + 2);
+            }
+            Buffer << text << "]]>";
          }
          else output_attribvalue(Tag.Attribs[0].Value, Buffer);
       }

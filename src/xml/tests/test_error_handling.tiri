@@ -3,7 +3,9 @@
    include 'xml'
 
 @Test function MalformedXML()
-   local xml <close> = obj.new('xml', { flags = XMF_WELL_FORMED })
+   local xml <close> = obj.new('xml', { statement = '<old/>', flags = XMF_WELL_FORMED })
+   local old_id = xml.tags[0].id
+   check xml.mtGetTag(old_id)
    try
       xml.statement = '<root><unclosed></root>'
    except e
@@ -12,8 +14,21 @@
       assert(false, 'Well-formed mode should reject an unclosed tag')
    end
 
+   assert(xml.parseError is ERR_UnbalancedXML, 'Keep the parse error after discarding an invalid document')
+   assert(#xml.tags is 0, 'A failed replacement should discard partial tags')
+   assert(xml.mtGetTag(old_id) is ERR_NotFound, 'A failed replacement should invalidate old tag IDs')
+   try
+      local statement = xml.statement
+   except e
+      assert(e.code is ERR_FieldNotSet, 'An empty document should have no statement')
+   success
+      assert(false, 'Do not serialise a partially parsed document')
+   end
+
    xml.statement = '<root/>'
    assert(#xml.tags is 1, 'A valid statement should parse after an error')
+   assert(xml.acDataFeed(nil, DATA_XML, '<broken>') is ERR_UnbalancedXML, 'Reject an incomplete append')
+   assert(xml.statement is '<root/>', 'A failed append should preserve the existing document')
 
    local loose <close> = obj.new('xml', {})
    loose.statement = '<123invalid>content</123invalid>'
