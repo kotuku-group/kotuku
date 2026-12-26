@@ -82,8 +82,8 @@ double extSVG::anim_position(int64_t Now) const
 
 svgState::svgState(extSVG *SVG) :
    m_colour(SVG->Colour), m_fill("rgb(0,0,0)"), m_font_size("12pt"), m_font_family("Noto Sans"),
-   m_font_size_px(16), m_stroke_width(0), m_fill_opacity(-1), m_stop_opacity(-1), m_font_weight(0),
-   m_path_quality(RQ::AUTO), m_line_join(VLJ::NIL), m_line_cap(VLC::NIL), m_inner_join(VIJ::NIL),
+   m_font_size_px(16), m_fill_opacity(-1), m_stop_opacity(-1), m_font_weight(0),
+   m_path_quality(RQ::AUTO), m_line_cap(VLC::NIL), m_inner_join(VIJ::NIL),
    Self(SVG), Scene(SVG->Scene)
 {
 }

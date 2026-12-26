@@ -365,15 +365,18 @@ struct svgState {
    double  m_viewport_width = 0;
    bool    m_has_root_font_size = false;
    double  m_font_size_px;    // Converted from m_font_size
-   double  m_stroke_width;    // 0 if undefined
+   Unit    m_stroke_width;    // Undefined if not specified; zero is a valid width that disables the stroke
    double  m_fill_opacity;    // -1 if undefined
    double  m_stop_opacity;    // -1 if undefined
    int     m_font_weight;     // 0 if undefined
    int     m_font_kerning = -1; // 1 if kerning is enabled, 0 if disabled, -1 if undefined
    RQ      m_path_quality;    // RQ::AUTO default
-   VLJ     m_line_join;
+   std::optional<VLJ> m_line_join; // VLJ::NIL is not usable as an undefined state because it equals VLJ::MITER
    VLC     m_line_cap;
    VIJ     m_inner_join;
+   VFR     m_fill_rule = VFR::NIL; // VFR::NIL if undefined
+   std::optional<double> m_stroke_opacity, m_miter_limit, m_dash_offset;
+   std::optional<std::vector<double>> m_dash_array; // Empty if declared as 'none'
    VPO     m_paint_order = VPO::END; // VPO::END if undefined
    uint8_t m_rect_sizes = 0;  // RECT_* flags for the valid <rect> dimensions applied by set_property()
    bool m_processing_definition = false;

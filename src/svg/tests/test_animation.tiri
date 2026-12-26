@@ -2857,6 +2857,23 @@ end
    assert(text.opacity is 0.5, 'A click on the first part of the glyph should hit the stretched cell')
 end
 
+@Test global function StretchedTextPointerCellsFollowPathLength()
+   -- The guide is 160 units long, so a pathLength of 80 doubles the extent of the glyph and its cell.
+   local surface <close>, svg <close> = inputDocument([=[
+      <defs><path id="scaled_guide" d="M 50 130 L 75 130 L 75 265" pathLength="80"/></defs>
+      <text id="scaled_cell" font-family="Noto Sans" font-size="80">
+         <textPath xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#scaled_guide" method="stretch">H</textPath>
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </text>]=])
+   local text = obj.find('scaled_cell')
+   check surface.acDraw()
+   check svg.acSeek(1, SEEK_START)
+   clickAt(surface, 95, 255)
+   assert(text.opacity is 1, 'The guide beyond the end of the glyph should exclude pointer hits')
+   clickAt(surface, 95, 200) -- An unscaled cell ends at Y = 164
+   assert(text.opacity is 0.5, 'The cell should extend along the guide by the pathLength ratio')
+end
+
 @Test global function PointerEventsTracksGroupAnimationAndClassBase()
    local surface <close>, svg <close> = inputDocument([[
       <defs>

@@ -68,6 +68,11 @@ namespace agg
         segment preserved_segment(unsigned Index) const;
 
       private:
+        // Scales input distances, which are relative to base_length() if defined, to real distances on the path.
+        double distance_scale() const {
+            return (m_base_length > 1e-10) ? m_src_vertices[m_src_vertices.size() - 1].dist / m_base_length : 1.0;
+        }
+
         vertex_storage m_src_vertices;
         double         m_base_length;
         double         m_kindex;

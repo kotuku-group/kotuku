@@ -535,10 +535,24 @@ void svgState::applyStateToVector(objVector *Vector) const noexcept
 
    if (!m_fill.empty())   Vector->setFill(m_fill);
    if (!m_stroke.empty()) Vector->setStroke(m_stroke);
-   if (m_stroke_width)    Vector->setStrokeWidth(m_stroke_width);
-   if (m_line_join != VLJ::NIL)  Vector->setLineJoin(m_line_join);
+   if (m_stroke_width.defined()) Vector->setStrokeWidth(m_stroke_width);
+   else if (Vector->classID() IS CLASSID::VECTORTEXT) {
+      // VectorText defaults to a width of zero; SVG's initial stroke-width is 1.
+      Vector->setStrokeWidth(1);
+   }
+
+   if (m_line_join)              Vector->setLineJoin(*m_line_join);
    if (m_inner_join != VIJ::NIL) Vector->setInnerJoin(m_inner_join);
    if (m_line_cap != VLC::NIL)   Vector->setLineCap(m_line_cap);
+   if (m_miter_limit)            Vector->setMiterLimit(*m_miter_limit);
+   if (m_dash_offset)            Vector->setDashOffset(*m_dash_offset);
+   if (m_dash_array)             Vector->setDashArray(*m_dash_array);
+   if (m_stroke_opacity)         Vector->setStrokeOpacity(*m_stroke_opacity);
+
+   // Browsers ignore fill-rule for text.  Even-odd filling would leave holes where the contours of a glyph overlap.
+
+   if ((m_fill_rule != VFR::NIL) and (Vector->classID() != CLASSID::VECTORTEXT)) Vector->setFillRule(m_fill_rule);
+
    if (m_paint_order != VPO::END) Vector->setPaintOrder(m_paint_order);
    else if (Vector->classID() IS CLASSID::VECTORTEXT) {
       // VectorText defaults to painting the stroke first; SVG's initial paint-order is normal.
@@ -567,6 +581,22 @@ static unsigned animated_text_property(uint32_t Hash) noexcept
       case SVF_text_anchor: return 16;
       default:              return 0;
    }
+}
+
+//********************************************************************************************************************
+// Ignore invalid declarations so an earlier stroke opacity remains in effect.
+
+static std::optional<double> parse_stroke_opacity(std::string_view Value, double Inherited) noexcept
+{
+   Value = kt::font_traits::trim(Value);
+   if (iequals(Value, "inherit") or iequals(Value, "unset")) return Inherited;
+   if (iequals(Value, "initial")) return 1.0;
+
+   bool percent;
+   if (auto number = kt::font_traits::parse_number(Value, &percent)) {
+      return std::clamp(percent ? *number * 0.01 : *number, 0.0, 1.0);
+   }
+   return std::nullopt;
 }
 
 //********************************************************************************************************************
@@ -684,7 +714,6 @@ void svgState::applyTag(const XTag &Tag, OBJECTID Target) noexcept
             else if ("currentColor" IS val) m_stroke = m_colour;
             else if (m_param_scope) m_stroke = resolve_paint_server(val);
             else m_stroke = val;
-            if (!m_stroke_width) m_stroke_width = 1;
             break;
 
          case SVF_stop_colour:
@@ -697,7 +726,7 @@ void svgState::applyTag(const XTag &Tag, OBJECTID Target) noexcept
                case SVF_miter:       m_line_join = VLJ::MITER; break;
                case SVF_round:       m_line_join = VLJ::ROUND; break;
                case SVF_bevel:       m_line_join = VLJ::BEVEL; break;
-               case SVF_inherit:     m_line_join = VLJ::INHERIT; break;
+               case SVF_inherit:     m_line_join = parent.m_line_join; break;
                case SVF_miter_clip:  m_line_join = VLJ::MITER_SMART; break; // Special AGG only join type
                case SVF_miter_round: m_line_join = VLJ::MITER_ROUND; break; // Special AGG only join type
             }
@@ -708,7 +737,7 @@ void svgState::applyTag(const XTag &Tag, OBJECTID Target) noexcept
                case SVF_miter:   m_inner_join = VIJ::MITER; break;
                case SVF_round:   m_inner_join = VIJ::ROUND; break;
                case SVF_bevel:   m_inner_join = VIJ::BEVEL; break;
-               case SVF_inherit: m_inner_join = VIJ::INHERIT; break;
+               case SVF_inherit: m_inner_join = parent.m_inner_join; break;
                case SVF_jag:     m_inner_join = VIJ::JAG; break;
             }
             break;
@@ -718,12 +747,51 @@ void svgState::applyTag(const XTag &Tag, OBJECTID Target) noexcept
                case SVF_butt:    m_line_cap = VLC::BUTT; break;
                case SVF_square:  m_line_cap = VLC::SQUARE; break;
                case SVF_round:   m_line_cap = VLC::ROUND; break;
-               case SVF_inherit: m_line_cap = VLC::INHERIT; break;
+               case SVF_inherit: m_line_cap = parent.m_line_cap; break;
             }
             break;
 
-         case SVF_stroke_width: svtonum(val, m_stroke_width); break;
-         case SVF_fill_opacity: m_fill_opacity = std::clamp(svtonum<double>(val), 0.0, 1.0); break;
+         case SVF_stroke_width:
+            if (val IS "inherit") m_stroke_width = parent.m_stroke_width;
+            else if (auto width = SVGUnit(val); std::isfinite(width.Value) and (width.Value >= 0)) {
+               m_stroke_width = width;
+            }
+            break;
+
+         case SVF_stroke_opacity:
+            if (auto opacity = parse_stroke_opacity(val, parent.m_stroke_opacity.value_or(1.0))) {
+               m_stroke_opacity = *opacity;
+            }
+            break;
+
+         case SVF_stroke_miterlimit:
+            if (val IS "inherit") m_miter_limit = parent.m_miter_limit;
+            else if (auto limit = svtonum<double>(val); limit >= 1.0) m_miter_limit = limit;
+            break;
+
+         case SVF_stroke_dasharray:
+            if (val IS "inherit") m_dash_array = parent.m_dash_array;
+            else {
+               auto values = read_array(val);
+               m_dash_array.emplace(values.begin(), values.end());
+            }
+            break;
+
+         case SVF_stroke_dashoffset:
+            if (val IS "inherit") m_dash_offset = parent.m_dash_offset;
+            else if (auto offset = SVGUnit(val); std::isfinite(offset.Value)) m_dash_offset = double(offset);
+            break;
+
+         case SVF_fill_rule:
+            if (iequals("nonzero", val)) m_fill_rule = VFR::NON_ZERO;
+            else if (iequals("evenodd", val)) m_fill_rule = VFR::EVEN_ODD;
+            else if (iequals("inherit", val)) m_fill_rule = parent.m_fill_rule;
+            break;
+
+         case SVF_fill_opacity:
+            m_fill_opacity = val IS "inherit" ? parent.m_fill_opacity : std::clamp(svtonum<double>(val), 0.0, 1.0);
+            break;
+
          case SVF_stop_opacity:
             m_stop_opacity = val IS "inherit" ? parent.m_stop_opacity : std::clamp(svtonum<double>(val), 0.0, 1.0);
             break;
@@ -3603,12 +3671,18 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          else log.warning("Invalid colour-interpolation value '%s' at line %d", StrValue.c_str(), Tag.LineNo);
          break;
 
+      // An inline 'inherit' can override a presentation attribute even when the parent has no declaration.
+      // Restore the shape's own defaults in that case.  VectorWave uses round joins and caps.
+
       case SVF_stroke_linejoin:
          switch(strhash(StrValue)) {
             case SVF_miter:       Vector->setLineJoin(VLJ::MITER); break;
             case SVF_round:       Vector->setLineJoin(VLJ::ROUND); break;
             case SVF_bevel:       Vector->setLineJoin(VLJ::BEVEL); break;
-            case SVF_inherit:     Vector->setLineJoin(VLJ::INHERIT); break;
+            case SVF_inherit:
+               Vector->setLineJoin(m_line_join.value_or(Vector->classID() IS CLASSID::VECTORWAVE ?
+                  VLJ::ROUND : VLJ::MITER));
+               break;
             case SVF_miter_clip:  Vector->setLineJoin(VLJ::MITER_SMART); break; // Special AGG only join type
             case SVF_miter_round: Vector->setLineJoin(VLJ::MITER_ROUND); break; // Special AGG only join type
          }
@@ -3619,7 +3693,10 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
             case SVF_miter:   Vector->setInnerJoin(VIJ::MITER);  break;
             case SVF_round:   Vector->setInnerJoin(VIJ::ROUND); break;
             case SVF_bevel:   Vector->setInnerJoin(VIJ::BEVEL); break;
-            case SVF_inherit: Vector->setInnerJoin(VIJ::INHERIT); break;
+            case SVF_inherit:
+               Vector->setInnerJoin(m_inner_join != VIJ::NIL ? m_inner_join :
+                  (Vector->classID() IS CLASSID::VECTORWAVE ? VIJ::ROUND : VIJ::MITER));
+               break;
             case SVF_jag:     Vector->setInnerJoin(VIJ::JAG); break;
          }
          break;
@@ -3629,7 +3706,10 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
             case SVF_butt:    Vector->setLineCap(VLC::BUTT); break;
             case SVF_square:  Vector->setLineCap(VLC::SQUARE); break;
             case SVF_round:   Vector->setLineCap(VLC::ROUND); break;
-            case SVF_inherit: Vector->setLineCap(VLC::INHERIT); break;
+            case SVF_inherit:
+               Vector->setLineCap(m_line_cap != VLC::NIL ? m_line_cap :
+                  (Vector->classID() IS CLASSID::VECTORWAVE ? VLC::ROUND : VLC::BUTT));
+               break;
          }
          break;
 
@@ -3642,9 +3722,12 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          break;
 
       case SVF_fill_rule:
+         if (Vector->classID() IS CLASSID::VECTORTEXT) break;
          if (iequals("nonzero", StrValue))      Vector->setFillRule(VFR::NON_ZERO);
          else if (iequals("evenodd", StrValue)) Vector->setFillRule(VFR::EVEN_ODD);
-         else if (iequals("inherit", StrValue)) Vector->setFillRule(VFR::INHERIT);
+         else if (iequals("inherit", StrValue)) {
+            Vector->setFillRule(m_fill_rule != VFR::NIL ? m_fill_rule : VFR::NON_ZERO);
+         }
          else log.warning("Unsupported fill-rule value '%s'", StrValue.c_str());
          break;
 
@@ -3731,21 +3814,48 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
       case SVF_transform: parse_transform(Vector, StrValue, MTAG_SVG_TRANSFORM); break;
 
       case SVF_stroke_dasharray: {
-         auto values = read_array(StrValue);
-         Vector->setDashArray(values);
+         if (StrValue IS "inherit") {
+            if (m_dash_array) Vector->setDashArray(*m_dash_array);
+            else Vector->setDashArray({});
+         }
+         else {
+            auto values = read_array(StrValue);
+            Vector->setDashArray(values);
+         }
          break;
       }
 
       case SVF_opacity:          Vector->setOpacity(std::clamp(svtonum<double>(StrValue), 0.0, 1.0)); break;
-      case SVF_fill_opacity:     Vector->setFillOpacity(std::clamp(svtonum<double>(StrValue), 0.0, 1.0)); break;
+      case SVF_fill_opacity:
+         if (StrValue IS "inherit") Vector->setFillOpacity(m_fill_opacity >= 0.0 ? m_fill_opacity : 1.0);
+         else Vector->setFillOpacity(std::clamp(svtonum<double>(StrValue), 0.0, 1.0));
+         break;
+
       case SVF_shape_rendering:  Vector->setPathQuality(shape_rendering_to_render_quality(StrValue)); break;
 
-      case SVF_stroke_width:            Vector->setStrokeWidth(SVGUnit(StrValue)); break;
-      case SVF_stroke_opacity:          Vector->setStrokeOpacity(std::clamp(svtonum<double>(StrValue), 0.0, 1.0)); break;
-      case SVF_stroke_miterlimit:       Vector->setMiterLimit(svtonum<double>(StrValue)); break;
+      case SVF_stroke_width:
+         if (StrValue IS "inherit") Vector->setStrokeWidth(m_stroke_width.defined() ? m_stroke_width : Unit(1));
+         else Vector->setStrokeWidth(SVGUnit(StrValue));
+         break;
+
+      case SVF_stroke_opacity:
+         if (auto opacity = parse_stroke_opacity(StrValue, m_stroke_opacity.value_or(1.0))) {
+            Vector->setStrokeOpacity(*opacity);
+         }
+         break;
+
+      case SVF_stroke_miterlimit:
+         if (StrValue IS "inherit") Vector->setMiterLimit(m_miter_limit.value_or(4.0));
+         else Vector->setMiterLimit(svtonum<double>(StrValue));
+         break;
+
       //case SVF_stroke_miterlimit_theta: Vector->setMiterLimitTheta(svtonum<double>(StrValue)); break;
       //case SVF_stroke_inner_miterlimit: Vector->setInnerMiterLimit(svtonum<double>(StrValue)); break;
-      case SVF_stroke_dashoffset:       Vector->setDashOffset(SVGUnit(StrValue)); break;
+
+      case SVF_stroke_dashoffset:
+         if (StrValue IS "inherit") Vector->setDashOffset(m_dash_offset.value_or(0.0));
+         else Vector->setDashOffset(SVGUnit(StrValue));
+         break;
 
       case SVF_mask: {
          OBJECTPTR clip;
