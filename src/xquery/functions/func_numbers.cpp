@@ -4,6 +4,7 @@
 #include "func_common.h"
 #include "func_map_array_common.h"
 #include <charconv>
+#include <cstdlib>
 
 XPathVal XPathFunctionLibrary::function_number(const std::vector<XPathVal> &Args, const XPathContext &Context) {
    if (Args.empty()) return XPathVal(XPathVal::string_to_number(context_string(Context)));
@@ -27,40 +28,58 @@ XPathVal XPathFunctionLibrary::function_ceiling(const std::vector<XPathVal> &Arg
 }
 
 //********************************************************************************************************************
-// Decimal values share double storage. Round the shortest round-tripping decimal digits directly so scaling
-// cannot move a tie such as 1.005 to the wrong side of the midpoint.
+// Decimal literals and casts retain their exact magnitude. For arithmetic results, use the shortest
+// significant digits so the binary approximation of a large integer cannot move a decimal tie.
 
-static double round_decimal(double Value, double Precision, bool HalfToEven)
+static XPathVal round_decimal(const XPathVal &Input, double Precision, bool HalfToEven)
 {
-   char buffer[32];
-   auto end = std::to_chars(buffer, buffer + sizeof(buffer), std::abs(Value), std::chars_format::scientific).ptr;
-   auto marker = std::find(buffer, end, 'e');
+   std::string digits = Input.StringValue;
    int exponent = 0;
-   std::from_chars(marker + 2, end, exponent);
-   if (marker[1] IS '-') exponent = -exponent;
-
-   // Scientific notation places one digit before the point. Remove the point before counting retained digits.
-   auto digits = buffer;
-   if (buffer[1] IS '.') {
-      buffer[1] = buffer[0];
-      ++digits;
+   if (digits.empty()) {
+      char buffer[32];
+      auto end = std::to_chars(buffer, buffer + sizeof(buffer), std::abs(Input.NumberValue),
+         std::chars_format::scientific).ptr;
+      auto marker = std::find(buffer, end, 'e');
+      digits.assign(buffer, marker);
+      std::from_chars(marker + 2, end, exponent);
+      if (marker[1] IS '-') exponent = -exponent;
    }
-   double keep = exponent + 1 + Precision;
-   if (keep >= marker - digits) return Value;
-   if (keep < 0) return std::copysign(0.0, Value);
 
-   auto discard = digits + int(keep);
-   uint64_t coefficient = 0;
-   if (discard != digits) std::from_chars(digits, discard, coefficient);
-   // The shortest coefficient has no trailing zeros, so any digits after a discarded 5 put it above half.
-   bool tie_up = HalfToEven ? (coefficient % 2 != 0) : (Value > 0);
-   if ((*discard > '5') or ((*discard IS '5') and (tie_up or (discard + 1 != marker)))) ++coefficient;
+   auto point = digits.find('.');
+   if (point IS digits.npos) point = digits.size();
+   else digits.erase(point, 1);
+   if (exponent < 0) digits.insert(0, size_t(-exponent), '0');
+   else point += size_t(exponent);
 
-   auto rounded = std::format("{}e{}", coefficient, -int(Precision));
-   double result = 0;
-   auto parsed = std::from_chars(rounded.data(), rounded.data() + rounded.size(), result);
-   if (parsed.ec IS std::errc::result_out_of_range) result = std::numeric_limits<double>::infinity();
-   return std::copysign(result, Value);
+   double keep = double(point) + Precision;
+   if (keep >= digits.size()) return Input;
+
+   if (keep < 0) digits = "0";
+   else {
+      auto discard = size_t(keep);
+      bool odd = discard and ((digits[discard - 1] - '0') % 2);
+      bool tie_up = HalfToEven ? odd : (Input.NumberValue > 0);
+      bool up = (digits[discard] > '5') or ((digits[discard] IS '5') and
+         (tie_up or (digits.find_first_not_of('0', discard + 1) != digits.npos)));
+
+      digits.resize(discard);
+      if (up) {
+         auto last = digits.find_last_not_of('9');
+         if (last IS digits.npos) digits = "1" + std::string(discard, '0');
+         else {
+            ++digits[last];
+            std::fill(digits.begin() + last + 1, digits.end(), '0');
+         }
+      }
+      if (digits.empty()) digits = "0";
+      else if (Precision < 0) digits.append(size_t(-Precision), '0');
+      else if (Precision > 0) digits.insert(digits.size() - size_t(Precision), 1, '.');
+   }
+
+   XPathVal result(std::copysign(std::strtod(digits.c_str(), nullptr), Input.NumberValue));
+   result.StringValue = std::move(digits);
+   result.set_schema_type(Input.schema_type_info);
+   return result;
 }
 
 //********************************************************************************************************************
@@ -74,9 +93,7 @@ static XPathVal round_number(const std::vector<XPathVal> &Args, bool HalfToEven)
 
    double precision = Args.size() > 1 ? Args[1].to_number() : 0;
    if (Args[0].get_schema_type() IS xml::schema::SchemaType::XSDecimal) {
-      XPathVal result(round_decimal(value, precision, HalfToEven));
-      result.set_schema_type(Args[0].schema_type_info);
-      return result;
+      return round_decimal(Args[0], precision, HalfToEven);
    }
 
    double factor = std::pow(10.0, std::abs(precision));

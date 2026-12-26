@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <span>
 #include <kotuku/strings.hpp>
 #include <utility>
+#include "../../link/unicode.h"
+#include "../../xml/unescape.h"
 #include "../../xml/uri_utils.h"
 #include "../../xml/schema/schema_types.h"
 
@@ -111,17 +114,34 @@ XQF CompiledXQuery::feature_flags() const
 };
 
 //********************************************************************************************************************
-// A variable's namespace is independent of the default element and function namespaces.
+// Resolve each prefix where its name occurs. A constructor can rebind the prefix of an outer variable.
+
+struct VariableName {
+   std::string_view spelling;
+   const std::string *uri = nullptr;
+
+   bool matches(const VariableName &Other) const {
+      if (not uri or not Other.uri) return (uri IS Other.uri) and (spelling IS Other.spelling);
+      return (*uri IS *Other.uri) and
+         (spelling.substr(spelling.find(':') + 1) IS Other.spelling.substr(Other.spelling.find(':') + 1));
+   }
+};
+
+static VariableName variable_name(const XQueryProlog &Prolog, std::string_view Name,
+   std::span<const XPathConstructorAttribute *const> Namespaces = {})
+{
+   auto colon = Name.find(':');
+   if (colon IS Name.npos) return { Name };
+   auto prefix = Name.substr(0, colon);
+   for (auto it = Namespaces.rbegin(); it != Namespaces.rend(); ++it) {
+      if ((*it)->name IS prefix) return { Name, &(*it)->namespace_uri };
+   }
+   return { Name, Prolog.find_namespace_uri(prefix) };
+}
 
 static bool same_variable_name(const XQueryProlog &Prolog, std::string_view Left, std::string_view Right)
 {
-   if (Left IS Right) return true;
-   auto left = Left.find(':');
-   auto right = Right.find(':');
-   if ((left IS Left.npos) or (right IS Right.npos) or (Left.substr(left + 1) != Right.substr(right + 1))) return false;
-   auto left_uri = Prolog.find_namespace_uri(Left.substr(0, left));
-   auto right_uri = Prolog.find_namespace_uri(Right.substr(0, right));
-   return left_uri and right_uri and (*left_uri IS *right_uri);
+   return variable_name(Prolog, Left).matches(variable_name(Prolog, Right));
 }
 
 //********************************************************************************************************************
@@ -132,24 +152,32 @@ static bool same_variable_name(const XQueryProlog &Prolog, std::string_view Left
 static void collect_variable_references(CompiledXQuery &Query, XPathNode &Expression, const XQueryProlog *Base)
 {
    using Node = XQueryNodeType;
-   std::vector<std::string_view> scope;
+   std::vector<VariableName> scope;
+   std::vector<const XPathConstructorAttribute *> namespaces;
    auto clause = Node::EXPRESSION;
    const XQueryVariable *initialising = nullptr;
    const auto &prolog = *Query.prolog;
+   auto declarations = &prolog;
+
+   auto bind = [&](std::string_view Name) {
+      scope.push_back(variable_name(*declarations, Name, namespaces));
+   };
 
    auto resolve = [&](std::string &Name, bool Shared) {
-      auto matches = [&](std::string_view Candidate) { return same_variable_name(prolog, Candidate, Name); };
+      auto reference = variable_name(*declarations, Name, namespaces);
+      auto matches = [&](const auto &Var) { return Var.matches(reference); };
       auto binding = std::find_if(scope.rbegin(), scope.rend(), matches);
       if (binding != scope.rend()) {
-         if (not Shared and (Name != *binding)) Name.assign(*binding);
+         if (not Shared and (Name != binding->spelling)) Name.assign(binding->spelling);
          return;
       }
 
-      auto variable = prolog.find_variable(Name);
+      auto variable = declarations->find_variable(Name);
+      if (variable and not reference.matches(variable_name(*declarations, Name))) variable = nullptr;
       if (not variable and (Name.find(':') != Name.npos)) {
-         for (auto owner = &prolog; owner and not variable; owner = owner->parent_prolog.get()) {
+         for (auto owner = declarations; owner and not variable; owner = owner->parent_prolog.get()) {
             for (const auto &[name, candidate] : owner->variables) {
-               if (matches(name)) {
+               if (reference.matches(variable_name(*owner, name))) {
                   variable = &candidate;
                   if (not Shared) Name = name;
                   break;
@@ -168,14 +196,18 @@ static void collect_variable_references(CompiledXQuery &Query, XPathNode &Expres
       }
 
       const size_t outer = scope.size();
+      const size_t outer_namespaces = namespaces.size();
       auto previous = clause;
       if ((Current->type IS Node::GROUP_KEY) or (Current->type IS Node::PREDICATE)) clause = Current->type;
       if (auto info = Current->get_typeswitch_case_info(); info and not info->variable_name.empty()) {
-         scope.push_back(info->variable_name);
+         bind(info->variable_name);
       }
 
       Self(Self, Current->get_name_expression(), Shared);
       if (auto info = Current->get_constructor_info()) {
+         for (const auto &attribute : info->attributes) {
+            if (attribute.prefix IS "xmlns") namespaces.push_back(&attribute);
+         }
          for (const auto &attribute : info->attributes) {
             for (const auto &part : attribute.expression_parts) Self(Self, part.get(), Shared);
          }
@@ -196,26 +228,29 @@ static void collect_variable_references(CompiledXQuery &Query, XPathNode &Expres
             case Node::LET_BINDING:
             case Node::QUANTIFIED_BINDING:
             case Node::COUNT_CLAUSE:
-               scope.push_back(child->value);
-               if (not child->positional_variable.empty()) scope.push_back(child->positional_variable);
+               bind(child->value);
+               if (not child->positional_variable.empty()) bind(child->positional_variable);
                break;
             case Node::GROUP_CLAUSE:
                for (const auto &key : child->children) {
-                  if (auto info = key->get_group_key_info()) scope.push_back(info->variable_name);
+                  if (auto info = key->get_group_key_info()) bind(info->variable_name);
                }
                break;
             default: break;
          }
       }
       scope.resize(outer);
+      namespaces.resize(outer_namespaces);
       clause = previous;
    };
 
    visit(visit, &Expression, false);
    for (auto owner = &prolog; owner; owner = owner->parent_prolog.get()) {
+      declarations = owner;
       bool shared = (owner IS Base) or (owner != &prolog);
       for (const auto &[key, function] : owner->functions) {
-         scope.assign(function.parameter_names.begin(), function.parameter_names.end());
+         scope.clear();
+         for (const auto &name : function.parameter_names) bind(name);
          visit(visit, function.body.get(), shared);
       }
       scope.clear();
@@ -228,16 +263,10 @@ static void collect_variable_references(CompiledXQuery &Query, XPathNode &Expres
 }
 
 //********************************************************************************************************************
-// Parses a list of XPath tokens and returns a CompiledXQuery object containing:
-//   - expression: the root node of the parse tree (AST) if parsing succeeds, or nullptr if parsing fails
-//   - prolog: the parsed XQuery prolog
-//   - (optional) module cache and other metadata
-// Errors can be inspected via the error list.
+// Apply the same keyword rules to full queries and expressions embedded in attribute templates.
 
-CompiledXQuery XPathParser::parse(TokenBlock TokenList, const std::shared_ptr<XQueryProlog> &BaseProlog)
+void XPathParser::prepare_tokens(TokenBlock TokenList)
 {
-   CompiledXQuery result;
-
    token_storage = std::move(TokenList.storage);
    if (!token_storage) token_storage = std::make_shared<TokenBuffer>();
 
@@ -258,6 +287,19 @@ CompiledXQuery XPathParser::parse(TokenBlock TokenList, const std::shared_ptr<XQ
    }
    current_token = 0;
    errors.clear();
+}
+
+//********************************************************************************************************************
+// Parses a list of XPath tokens and returns a CompiledXQuery object containing:
+//   - expression: the root node of the parse tree (AST) if parsing succeeds, or nullptr if parsing fails
+//   - prolog: the parsed XQuery prolog
+//   - (optional) module cache and other metadata
+// Errors can be inspected via the error list.
+
+CompiledXQuery XPathParser::parse(TokenBlock TokenList, const std::shared_ptr<XQueryProlog> &BaseProlog)
+{
+   CompiledXQuery result;
+   prepare_tokens(std::move(TokenList));
 
    bool module_declaration = false;
    if (check_keyword("module")) {
@@ -281,7 +323,7 @@ CompiledXQuery XPathParser::parse(TokenBlock TokenList, const std::shared_ptr<XQ
       result.prolog = std::make_shared<XQueryProlog>();
       result.prolog->parent_prolog = BaseProlog;
    }
-   active_prolog = result.prolog.get();
+   active_prolog = result.prolog;
 
    if (module_declaration) {
       advance();
@@ -525,7 +567,7 @@ std::optional<std::string> XPathParser::type_namespace_uri(std::string_view Name
 {
    auto colon = Name.find(':');
    if (colon IS Name.npos) {
-      for (auto scope = active_prolog; scope; scope = scope->parent_prolog.get()) {
+      for (auto scope = active_prolog.get(); scope; scope = scope->parent_prolog.get()) {
          if (scope->default_element_namespace_uri) return scope->default_element_namespace_uri;
       }
       return std::string();
@@ -798,6 +840,7 @@ bool XPathParser::parse_declare_statement(XQueryProlog &prolog)
       if (match_keyword("element")) return parse_default_namespace_decl(prolog, false);
       if (match_keyword("function")) return parse_default_namespace_decl(prolog, true);
       if (match_keyword("collation")) return parse_default_collation_decl(prolog);
+      if (match_keyword("decimal-format")) return parse_decimal_format_decl(prolog, true);
       if (match_keyword("order")) return parse_empty_order_decl(prolog);
 
       report_error("XPST0003: Unsupported default declaration");
@@ -811,7 +854,7 @@ bool XPathParser::parse_declare_statement(XQueryProlog &prolog)
    if (match_keyword("construction")) return parse_construction_decl(prolog);
    if (match_keyword("ordering")) return parse_ordering_decl(prolog);
    if (match_keyword("copy-namespaces")) return parse_copy_namespaces_decl(prolog);
-   if (match_keyword("decimal-format")) return parse_decimal_format_decl(prolog);
+   if (match_keyword("decimal-format")) return parse_decimal_format_decl(prolog, false);
    if (match_keyword("option")) return parse_option_decl(prolog);
 
    report_error("XPST0003: Unsupported declaration in prolog");
@@ -1161,74 +1204,140 @@ bool XPathParser::parse_copy_namespaces_decl(XQueryProlog &prolog)
 }
 
 //********************************************************************************************************************
-// Parses a "declare decimal-format" block, recording the named or default format settings.
+// The zero codepoint of each Unicode decimal digit family (Nd), including adjacent sets in a single range.
 
-bool XPathParser::parse_decimal_format_decl(XQueryProlog &prolog)
+static bool is_decimal_zero(uint32_t Codepoint)
 {
-   std::string format_name;
-
-   auto is_property_name = [](std::string_view text) -> bool {
-      return (text IS "decimal-separator") or (text IS "grouping-separator") or (text IS "infinity") or
-         (text IS "minus-sign") or (text IS "NaN") or (text IS "percent") or (text IS "per-mille") or
-         (text IS "zero-digit") or (text IS "digit") or (text IS "pattern-separator");
+   static constexpr uint32_t zeros[] = {
+      0x0030, 0x0660, 0x06f0, 0x07c0, 0x0966, 0x09e6, 0x0a66, 0x0ae6, 0x0b66, 0x0be6, 0x0c66, 0x0ce6,
+      0x0d66, 0x0de6, 0x0e50, 0x0ed0, 0x0f20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80,
+      0x1a90, 0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0,
+      0xff10, 0x104a0, 0x10d30, 0x10d40, 0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450, 0x114d0,
+      0x11650, 0x116c0, 0x116d0, 0x116da, 0x11730, 0x118e0, 0x11950, 0x11bf0, 0x11c50, 0x11d50, 0x11da0,
+      0x11de0, 0x11f50, 0x16130, 0x16a60, 0x16ac0, 0x16b50, 0x16d70, 0x1ccf0, 0x1d7ce, 0x1d7d8, 0x1d7e2,
+      0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e5f1, 0x1e950, 0x1fbf0
    };
+   return std::binary_search(std::begin(zeros), std::end(zeros), Codepoint);
+}
 
-   if (is_identifier_token(peek()) and not is_property_name(peek().text)) {
-      auto qname = parse_qname_string();
-      if (not qname) return false;
-      format_name = *qname;
+//********************************************************************************************************************
+// After decoding fails, distinguish an illegal XML codepoint from malformed reference syntax.
+
+static bool has_invalid_character_reference(std::string_view Text)
+{
+   for (auto start = Text.find("&#"); start != Text.npos; start = Text.find("&#")) {
+      Text.remove_prefix(start);
+      auto end = Text.find(';');
+      if (end IS Text.npos) break;
+      auto reference = Text.substr(0, end + 1);
+      Text.remove_prefix(end + 1);
+
+      bool hex = reference.starts_with("&#x");
+      auto digits = reference.substr(hex ? 3 : 2);
+      digits.remove_suffix(1);
+      auto alphabet = hex ? "0123456789abcdefABCDEF" : "0123456789";
+      if (digits.empty() or (digits.find_first_not_of(alphabet) != digits.npos)) continue;
+
+      char buffer[6];
+      size_t length;
+      if (not decode_numeric_reference(reference, buffer, length, XMF::WELL_FORMED)) return true;
    }
+   return false;
+}
 
+//********************************************************************************************************************
+// Parse a named or default decimal format. Only the explicit default declaration counts for duplicate detection.
+
+bool XPathParser::parse_decimal_format_decl(XQueryProlog &Prolog, bool Default)
+{
    DecimalFormat format;
-   format.name = format_name;
-
-   if (format_name.empty()) {
-      if (prolog.default_decimal_format_declared) {
-         report_error("Duplicate decimal-format declaration");
-         return false;
+   if (not Default) {
+      auto name = parse_qname_string();
+      if (not name) return false;
+      auto colon = name->find(':');
+      if (colon IS name->npos) format.name = *name;
+      else {
+         auto uri = type_namespace_uri(*name);
+         if (not uri) return false;
+         format.name = std::format("Q{{{}}}{}", *uri, name->substr(colon + 1));
       }
    }
-   else if (prolog.decimal_formats.contains(format_name)) {
-      report_error("Duplicate decimal-format declaration");
+
+   if (Default ? Prolog.default_decimal_format_declared : Prolog.decimal_formats.contains(format.name)) {
+      report_error("XQST0111: Duplicate decimal-format declaration");
       return false;
    }
 
-   bool saw_property = false;
-   while (true) {
-      if (not is_identifier_token(peek())) break;
+   struct Property {
+      std::string_view name;
+      std::string &value;
+      bool declared = false;
+   };
 
-      std::string property(peek().text);
-      if (not is_property_name(property)) break;
+   Property properties[] = {
+      { "decimal-separator",  format.decimal_separator },
+      { "grouping-separator", format.grouping_separator },
+      { "exponent-separator", format.exponent_separator },
+      { "infinity",           format.infinity },
+      { "minus-sign",         format.minus_sign },
+      { "NaN",                format.nan },
+      { "percent",            format.percent },
+      { "per-mille",          format.per_mille },
+      { "zero-digit",         format.zero_digit },
+      { "digit",              format.digit },
+      { "pattern-separator",  format.pattern_separator }
+   };
+
+   while (not check(XPathTokenType::SEMICOLON)) {
+      auto property = std::ranges::find(properties, peek().text, &Property::name);
+      if ((property IS std::end(properties)) or not is_identifier_token(peek()) or
+          (peek().position IS previous().position + previous().length)) {
+         report_error("XPST0003: Expected decimal-format property or ';'");
+         return false;
+      }
+      if (property->declared) {
+         report_error(std::format("XQST0114: Repeated decimal-format property '{}'", property->name));
+         return false;
+      }
       advance();
-
-      if (not consume_token(XPathTokenType::EQUALS, "Expected '=' in decimal-format declaration")) return false;
-
+      if (not consume_token(XPathTokenType::EQUALS, "XPST0003: Expected '=' after decimal-format property")) {
+         return false;
+      }
       auto value = parse_string_literal_value();
       if (not value) return false;
-
-      if (property IS "decimal-separator") format.decimal_separator = *value;
-      else if (property IS "grouping-separator") format.grouping_separator = *value;
-      else if (property IS "infinity") format.infinity = *value;
-      else if (property IS "minus-sign") format.minus_sign = *value;
-      else if (property IS "NaN") format.nan = *value;
-      else if (property IS "percent") format.percent = *value;
-      else if (property IS "per-mille") format.per_mille = *value;
-      else if (property IS "zero-digit") format.zero_digit = *value;
-      else if (property IS "digit") format.digit = *value;
-      else if (property IS "pattern-separator") format.pattern_separator = *value;
-
-      saw_property = true;
-
-      if (not match(XPathTokenType::COMMA)) break;
+      if ((value->find('&') != value->npos) and (decode_references(XMF::WELL_FORMED, *value, *value) != ERR::Okay)) {
+         if (has_invalid_character_reference(*value)) {
+            report_error("XQST0090: Invalid character reference in decimal-format declaration");
+         }
+         else report_error("XPST0003: Malformed reference in decimal-format declaration");
+         return false;
+      }
+      property->declared = true;
+      property->value = std::move(*value);
    }
 
-   if (not saw_property) {
-      report_error("XPST0003: Expected decimal-format property declaration");
-      return false;
+   // Check the final picture alphabet, allowing properties to swap their default characters.
+   std::unordered_set<uint32_t> picture;
+   for (const auto &property : properties) {
+      if ((property.name IS "infinity") or (property.name IS "NaN")) continue;
+      int length;
+      auto code = UTF8ReadValue(property.value, &length);
+      bool zero = property.name IS "zero-digit";
+      if (not code or (size_t(length) != property.value.size()) or (zero and not is_decimal_zero(code))) {
+         report_error(std::format("XQST0097: Invalid value for decimal-format property '{}'", property.name));
+         return false;
+      }
+      if (property.name IS "minus-sign") continue;
+      for (uint32_t index = 0; index < (zero ? 10u : 1u); ++index) {
+         if (not picture.insert(code + index).second) {
+            report_error("XQST0098: Decimal-format picture characters must be distinct");
+            return false;
+         }
+      }
    }
 
-   prolog.decimal_formats[format_name] = std::move(format);
-   if (format_name.empty()) prolog.default_decimal_format_declared = true;
+   Prolog.decimal_formats.insert_or_assign(format.name, std::move(format));
+   if (Default) Prolog.default_decimal_format_declared = true;
    return true;
 }
 
@@ -2906,6 +3015,11 @@ std::unique_ptr<XPathNode> XPathParser::parse_function_call()
 
    if (not match(XPathTokenType::LPAREN)) return nullptr;
 
+   if ((*function_name IS "text") and not check(XPathTokenType::RPAREN)) {
+      report_error("XPST0003: The text() node test takes no arguments");
+      return nullptr;
+   }
+
    std::string canonical_name(*function_name);
    if (active_prolog) {
       canonical_name = active_prolog->normalise_function_qname(canonical_name);
@@ -3013,6 +3127,8 @@ std::unique_ptr<XPathNode> XPathParser::parse_direct_constructor()
    info.prefix = element_name->Prefix;
    info.name = element_name->LocalName;
 
+   auto outer_prolog = active_prolog;
+   auto restore = kt::Defer([&] { active_prolog = outer_prolog; });
    std::vector<XPathConstructorAttribute> attributes;
 
    while (not check(XPathTokenType::TAG_CLOSE) and !check(XPathTokenType::EMPTY_TAG_CLOSE)) {
@@ -3027,7 +3143,8 @@ std::unique_ptr<XPathNode> XPathParser::parse_direct_constructor()
       XPathConstructorAttribute attribute;
       attribute.prefix = attribute_name->Prefix;
       attribute.name = attribute_name->LocalName;
-      attribute.is_namespace_declaration = (attribute.prefix.empty() and attribute.name IS "xmlns") or (attribute.prefix IS "xmlns");
+      attribute.is_namespace_declaration = (attribute.prefix.empty() and attribute.name IS "xmlns") or
+         (attribute.prefix IS "xmlns");
 
       if (not consume_token(XPathTokenType::EQUALS, "Expected '=' after attribute name")) {
          return nullptr;
@@ -3041,25 +3158,8 @@ std::unique_ptr<XPathNode> XPathParser::parse_direct_constructor()
       XPathToken attribute_token = peek();
       advance();
 
-      std::vector<XPathAttributeValuePart> parts;
-      if (not attribute_token.attribute_value_parts.empty()) {
-         parts.reserve(attribute_token.attribute_value_parts.size());
-         size_t part_index = 0;
-         for (const auto &token_part : attribute_token.attribute_value_parts) {
-            XPathAttributeValuePart part;
-            part.is_expression = token_part.is_expression;
-            part.text = token_part.text;
-            part.text_kind = token_part.text_kind;
-            if (part.is_expression) {
-               auto expr = parse_embedded_expr(part.text);
-               if (not expr) return nullptr;
-               attribute.set_expression_for_part(part_index, std::move(expr));
-            }
-            parts.push_back(std::move(part));
-            part_index++;
-         }
-      }
-      else {
+      auto parts = std::move(attribute_token.attribute_value_parts);
+      if (parts.empty()) {
          XPathAttributeValuePart literal_part;
          literal_part.is_expression = false;
          if (attribute_token.text_kind == TokenTextKind::BorrowedInput) {
@@ -3075,13 +3175,31 @@ std::unique_ptr<XPathNode> XPathParser::parse_direct_constructor()
          parts.push_back(std::move(literal_part));
       }
 
-      if (attribute.is_namespace_declaration and !parts.empty() and !parts.front().is_expression) {
-         attribute.namespace_uri = parts.front().text;
+      // Kind tests check names during parsing. Keep literal declarations local to this constructor.
+      if (attribute.is_namespace_declaration and (parts.size() IS 1) and not parts.front().is_expression) {
+         if (active_prolog IS outer_prolog) {
+            active_prolog = std::make_shared<XQueryProlog>();
+            active_prolog->parent_prolog = outer_prolog;
+         }
+         if (decode_references(XMF::NIL, parts.front().text, attribute.namespace_uri) != ERR::Okay) return nullptr;
+         if (attribute.prefix.empty()) active_prolog->default_element_namespace_uri = attribute.namespace_uri;
+         else active_prolog->declare_namespace(attribute.name, attribute.namespace_uri, nullptr);
       }
 
       attribute.value_storage = token_storage;
       attribute.value_parts = std::move(parts);
       attributes.push_back(std::move(attribute));
+   }
+
+   // A template can refer to a prefix declared later on the same start tag.
+   for (auto &attribute : attributes) {
+      for (size_t index = 0; index < attribute.value_parts.size(); ++index) {
+         const auto &part = attribute.value_parts[index];
+         if (not part.is_expression) continue;
+         auto expr = parse_embedded_expr(part.text);
+         if (not expr) return nullptr;
+         attribute.set_expression_for_part(index, std::move(expr));
+      }
    }
 
    if (check(XPathTokenType::EMPTY_TAG_CLOSE)) {
@@ -3190,10 +3308,14 @@ std::unique_ptr<XPathNode> XPathParser::parse_direct_constructor()
 
 //********************************************************************************************************************
 
-std::unique_ptr<XPathNode> XPathParser::parse_enclosed_expr()
+std::unique_ptr<XPathNode> XPathParser::parse_enclosed_expr(bool AllowEmpty)
 {
    if (not consume_token(XPathTokenType::LBRACE, "Expected '{' to begin expression")) {
       return nullptr;
+   }
+
+   if (AllowEmpty and match(XPathTokenType::RBRACE)) {
+      return std::make_unique<XPathNode>(XQueryNodeType::EMPTY_SEQUENCE);
    }
 
    auto expr = parse_expr();
@@ -3207,25 +3329,21 @@ std::unique_ptr<XPathNode> XPathParser::parse_enclosed_expr()
 }
 
 //********************************************************************************************************************
+// Bind variables once in the outer tree, where the enclosing function parameters and local bindings are visible.
 
 std::unique_ptr<XPathNode> XPathParser::parse_embedded_expr(std::string_view Source)
 {
    XPathTokeniser embedded_tokeniser;
-   auto token_block = embedded_tokeniser.tokenize(Source);
-
    XPathParser embedded_parser;
-   auto embedded_result = embedded_parser.parse(std::move(token_block));
-   auto expr = std::move(embedded_result.expression);
-
-   if (not expr or embedded_parser.has_errors()) {
-      if (embedded_parser.has_errors()) {
-         for (const auto &message : embedded_parser.get_errors()) {
-            report_error(message);
-         }
-      }
-
-      if (not expr) report_error("XPST0003: Failed to parse embedded expression");
-
+   embedded_parser.prepare_tokens(embedded_tokeniser.tokenize(Source));
+   embedded_parser.active_prolog = active_prolog;
+   auto expr = embedded_parser.parse_expr();
+   if (embedded_parser.has_errors()) {
+      for (const auto &message : embedded_parser.get_errors()) report_error(message);
+      return nullptr;
+   }
+   if (not expr or not embedded_parser.is_at_end()) {
+      report_error("XPST0003: Expected a complete expression in attribute template");
       return nullptr;
    }
 
@@ -3240,8 +3358,9 @@ std::unique_ptr<XPathNode> XPathParser::parse_computed_constructor(XQueryNodeTyp
 {
    advance();
    auto node = std::make_unique<XPathNode>(Type);
-   if ((Type IS XQueryNodeType::COMPUTED_ELEMENT_CONSTRUCTOR) or
-       (Type IS XQueryNodeType::COMPUTED_ATTRIBUTE_CONSTRUCTOR) or (Type IS XQueryNodeType::PI_CONSTRUCTOR)) {
+   bool allow_empty = (Type IS XQueryNodeType::COMPUTED_ELEMENT_CONSTRUCTOR) or
+      (Type IS XQueryNodeType::COMPUTED_ATTRIBUTE_CONSTRUCTOR);
+   if (allow_empty or (Type IS XQueryNodeType::PI_CONSTRUCTOR)) {
       XPathConstructorInfo info;
       if (check(XPathTokenType::LBRACE)) {
          auto name_expr = parse_enclosed_expr();
@@ -3270,7 +3389,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_computed_constructor(XQueryNodeTyp
       node->set_constructor_info(std::move(info));
    }
 
-   auto content_expr = parse_enclosed_expr();
+   auto content_expr = parse_enclosed_expr(allow_empty);
    if (not content_expr) return nullptr;
 
    auto content_node = std::make_unique<XPathNode>(XQueryNodeType::CONSTRUCTOR_CONTENT);

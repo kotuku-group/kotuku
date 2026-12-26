@@ -458,3 +458,51 @@ end
    local err, value = xml.mtEvaluate('/root/@id[string() = "42" and string-length() = 2 and number() = 42]')
    assert(err is ERR_Okay and value is '42', f'Expected the attribute context, got {value}')
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function TextNodeTestArguments()
+   local query <close> = obj.new('xquery', { statement='1' })
+   for _, source in array<str> { 'text(1)', 'text(xs:integer("oops"))', 'if (false()) then text(1) else 0' } do
+      query.statement = source
+      assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPST0003') != nil,
+         f'{source} should reject arguments to text(), got {query.errorMsg}')
+   end
+   query.statement = 'declare function local:text($x) { $x }; local:text(7)'
+   check query.acActivate()
+   assert(query.resultString is '7', 'Qualified function names should still accept arguments')
+end
+
+@Test function DecimalTiePrecision()
+   local query <close> = obj.new('xquery', { statement='1' })
+   for source, expected in pairs({
+      ['round(35.425, 2)'] = '35.43',
+      ['round(1.25 + 1.0 + 1.0, 1)'] = '3.3',
+      ['let $n := 1000000000000 return round(1.5 * $n * $n, -24) div $n div $n'] = '2',
+      ['let $n := 1000000000000 return round-half-to-even(-1.5 * $n * $n, -24) div $n div $n'] = '-2',
+      ['round(0.00125 * 1.0, 4)'] = '0.0013',
+      ['round-half-to-even(0.00125 * 1.0, 4)'] = '0.0012',
+      ['round-half-to-even(1.22500000000000000000, 2)'] = '1.22',
+      ['round-half-to-even(1.23500000000000000000, 2)'] = '1.24',
+      ['round(xs:decimal("+.999"), 2)'] = '1',
+      ['round(xs:decimal("-1.225"), 2)'] = '-1.22',
+      ['round-half-to-even(xs:decimal("1.225"), 2)'] = '1.22',
+      ['round(35.42499, 2)'] = '35.42',
+      ['round(35.42501, 2)'] = '35.43',
+      ['round(35.42499999999999999999, 2)'] = '35.42',
+      ['round(-1.22500000000000000001, 2)'] = '-1.23',
+      ['round-half-to-even("1.22500000000000000001" cast as xs:decimal, 2)'] = '1.23',
+      ['round-half-to-even(xs:decimal("125.00000000000000000001"), -1)'] = '130',
+      ['round-half-to-even(xs:double("1.25"), 1)'] = '1.2',
+      ['round(xs:float("-1.25"), 1)'] = '-1.2',
+      ['1e0 div round(xs:double("-0.1")) lt 0'] = 'true',
+      ['1e0 div round-half-to-even(-0.005, 2) lt 0'] = 'true',
+      ['count(round((), 2))'] = '0',
+      ['round(1.25, 10000)'] = '1.25',
+      ['round(1.25, -10000)'] = '0'
+   }) do
+      query.statement = source
+      check query.acActivate()
+      assert(query.resultString is expected, f'{source} returned {query.resultString}, expected {expected}')
+   end
+end

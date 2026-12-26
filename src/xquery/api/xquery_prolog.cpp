@@ -192,12 +192,12 @@ CompiledXQuery * XQueryModuleCache::fetch_or_load(std::string_view URI, const XQ
 
    if (location_candidates.empty()) location_candidates.push_back(uri_key);
 
-   std::string *content = nullptr;
+   const std::string *content = nullptr;
    std::string loaded_location;
-   const std::optional<std::string> encoding("utf-8");
 
    for (const auto &candidate : location_candidates) {
-      if (read_text_resource(Eval, candidate, encoding, content)) {
+      content = read_text_resource(Eval, candidate);
+      if (content) {
          loaded_location = candidate;
          break;
       }

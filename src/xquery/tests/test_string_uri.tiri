@@ -124,3 +124,17 @@ end
    err, formattedInteger = xml.mtEvaluate("format-integer(1234567,'#,##0')")
    assert(formattedInteger is '1,234,567', "format-integer should insert group separators")
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function CalendarPictureWidths()
+   for source, expected in pairs({
+      ['format-date(xs:date("2003-09-07"), "[M]-[D]-[Y]")'] = '9-7-2003',
+      ['format-date(xs:date("2003-09-07"), "[M01]-[D01]-[Y]")'] = '09-07-2003',
+      ['format-time(xs:time("09:05:06"), "[H]:[m]:[s]")'] = '9:05:06',
+      ['format-time(xs:time("09:05:06"), "[H01]:[m]:[s1]")'] = '09:05:6'
+   }) do
+      local _, result = check glTestXML.mtEvaluate(source)
+      assert(result is expected, f'{source} returned {result}, expected {expected}')
+   end
+end

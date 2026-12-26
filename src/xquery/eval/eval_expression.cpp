@@ -1288,7 +1288,9 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
    // A global initialiser cannot see local bindings from its first use.
    decltype(variable_storage) locals;
    auto caller = std::exchange(context.variables, &locals);
+   auto caller_scope = std::exchange(constructor_scope, nullptr);
    XPathVal computed_value = evaluate_expression(variable->initializer.get(), CurrentPrefix);
+   constructor_scope = caller_scope;
    context.variables = caller;
    variables_in_evaluation.erase(normalised_name);
 
@@ -1541,6 +1543,8 @@ XPathVal XPathEvaluator::handle_number(const XPathNode *Node, uint32_t CurrentPr
       if (literal.find_first_of("eE") != literal.npos) type = Type::XSDouble;
       else if (literal.find('.') != literal.npos) type = Type::XSDecimal;
       XPathVal result(value);
+      // Keep the decimal magnitude for rounding. Unary signs are carried by NumberValue.
+      if (type IS Type::XSDecimal) result.StringValue = literal;
       result.set_schema_type(xml::schema::registry().find_descriptor(type));
       return result;
    }
@@ -1949,13 +1953,16 @@ static std::optional<XPathVal> cast_atomic_value(const XPathVal &Operand,
          if (lexical_view.find_first_of("eE") != std::string_view::npos) return invalid_lexical(lexical_view);
          auto parsed = parse_ieee_lexical_double(lexical_view);
          if (not parsed.has_value() or not std::isfinite(*parsed)) return invalid_lexical(lexical_view);
-         return assign_schema(XPathVal(*parsed));
+         XPathVal decimal(*parsed);
+         if (lexical_view.starts_with('-') or lexical_view.starts_with('+')) lexical_view.remove_prefix(1);
+         decimal.StringValue = lexical_view;
+         return assign_schema(std::move(decimal));
       }
 
       case xml::schema::SchemaType::XPathNumber:
       case xml::schema::SchemaType::XSFloat:
       case xml::schema::SchemaType::XSDouble: {
-         if (atomised.Type IS XPVT::Number) return assign_schema(atomised);
+         if (atomised.Type IS XPVT::Number) return assign_schema(XPathVal(atomised.NumberValue));
          auto parsed = parse_ieee_lexical_double(lexical_view);
          if (not parsed.has_value()) return invalid_lexical(lexical_view);
          return assign_schema(XPathVal(*parsed));
@@ -2166,16 +2173,19 @@ bool convert_function_value(XPathEvaluator &Evaluator, XPathVal &Value, std::str
 
 XPathVal XPathEvaluator::evaluate_type_constructor(
    const std::shared_ptr<xml::schema::SchemaTypeDescriptor> &TargetDescriptor,
-   const std::vector<XPathVal> &Args, const XPathNode *CallSite)
+   const XPathNode *CallSite, uint32_t CurrentPrefix)
 {
-   if (Args.size() != 1) {
+   if (CallSite->child_count() != 1) {
       auto message = std::format("XPST0017: Constructor '{}' requires one argument.", TargetDescriptor->type_name);
       record_error(message, CallSite, true);
       return XPathVal();
    }
 
+   auto argument = evaluate_expression(CallSite->get_child(0), CurrentPrefix);
+   if (expression_unsupported) return XPathVal();
+
    std::string error;
-   auto result = cast_atomic_value(Args[0], TargetDescriptor, context, true, error);
+   auto result = cast_atomic_value(argument, TargetDescriptor, context, true, error);
    if (result) return std::move(*result);
    record_error(error, CallSite, true);
    return XPathVal();
@@ -3073,6 +3083,7 @@ XPathVal XPathEvaluator::evaluate_arithmetic_chain(const std::vector<const XPath
       if (not prepare_arithmetic_operand(*this, operand, Operands[index])) return XPathVal();
 
       if ((first_value.Type IS XPVT::Number) and (operand.Type IS XPVT::Number)) {
+         first_value.StringValue.clear(); // The original decimal digits no longer describe the result.
          if (OpKind IS BinaryOperationKind::ADD) first_value.NumberValue += operand.NumberValue;
          else first_value.NumberValue *= operand.NumberValue;
          auto type = promoted_numeric_type(first_value.get_schema_type(), operand.get_schema_type());

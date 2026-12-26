@@ -67,9 +67,9 @@ static std::string format_component(const DateTimeComponents &Components, const 
 
    switch (symbol) {
       case 'Y': return format_integer_component(Components.year, (width > 0) ? width : 4);
-      case 'M': return format_integer_component(Components.month, (width > 0) ? width : 2);
-      case 'D': return format_integer_component(Components.day, (width > 0) ? width : 2);
-      case 'H': return format_integer_component(Components.hour, (width > 0) ? width : 2);
+      case 'M': return format_integer_component(Components.month, width);
+      case 'D': return format_integer_component(Components.day, width);
+      case 'H': return format_integer_component(Components.hour, width);
       case 'm': return format_integer_component(Components.minute, (width > 0) ? width : 2);
       case 's': {
          int64_t rounded = (int64_t)std::llround(Components.second);

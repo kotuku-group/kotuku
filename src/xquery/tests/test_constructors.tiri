@@ -519,3 +519,111 @@ end
       assert(err is ERR_Okay and result is 'true', f'{query} returned {result} ({xml.errorMsg})')
    end
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function EnclosedConstructorNamespaces()
+   local xml <close> = obj.new('xml', { statement='<root xmlns:p="urn:document"/>', flags=XMF_NAMESPACE_AWARE })
+   local query <close> = obj.new('xquery', { statement='1' })
+   local prolog = 'declare namespace p="urn:outer"; '
+   for source, expected in pairs({
+      ['namespace-uri((<e xmlns:p="urn:local">{element {"p:i"} {"ok"}}</e>)/*)'] = 'urn:local',
+      ['namespace-uri((<e xmlns:p="urn:local">{attribute {"p:a"} {"ok"}}</e>)/@*)'] = 'urn:local',
+      [prolog .. 'namespace-uri((<e xmlns:p="urn:inner">{element p:i {"ok"}}</e>)/*)'] = 'urn:inner',
+      [prolog .. 'namespace-uri((<e xmlns:p="urn:inner">{attribute {"p:a"} {"ok"}}</e>)/@*)'] = 'urn:inner',
+      [prolog .. 'namespace-uri((<e xmlns:p="urn:inner">{element {QName("urn:q","p:i")} {"ok"}}</e>)/*)'] = 'urn:q',
+      ['namespace-uri((<e xmlns="urn:local">{element {"i"} {"ok"}}</e>)/*)'] = 'urn:local',
+      ['declare default element namespace "urn:u"; string(<e>{namespace-uri(<i/>)}</e>)'] = 'urn:u',
+      ['namespace-uri((<e xmlns="urn:local"><i/></e>)/*)'] = 'urn:local',
+      ['string(<e xmlns="urn:local">{count((element i {})/self::i)}</e>)'] = '1',
+      ['string(<e xmlns="urn:local"><f xmlns="">{string-length(namespace-uri(<i/>))}</f></e>)'] = '0',
+      [prolog .. 'string(<e xmlns:p="urn:inner">{count((element p:i {1})/self::p:i)}</e>)'] = '1',
+      [prolog .. 'string(<e xmlns:p="urn:inner">{count((element p:i {})/self::element(p:i))}</e>)'] = '1',
+      ['string(<e xmlns:p="urn:local">{count((element p:i {})/self::element(p:i))}</e>)'] = '1',
+      ['string((<e n="{count((element p:i {})/self::element(p:i))}" xmlns:p="urn:local"/>)/@n)'] = '1',
+      [prolog .. 'string(<e xmlns:p="urn:inner">{namespace-uri-from-QName(xs:QName("p:i"))}</e>)'] = 'urn:inner',
+      [prolog .. 'count((<e xmlns:p="urn:inner">{element p:i {}}</e>)/p:i)'] = '0',
+      ['string-length(namespace-uri((<e xmlns="urn:local">{attribute {"a"} {"ok"}}</e>)/@*))'] = '0',
+      [prolog .. [[
+         let $e := <e xmlns:p="urn:one"><f xmlns:p="urn:two">{element {"p:i"} {"x"}}</f>
+            {element {"p:i"} {"y"}}</e>
+         return concat(namespace-uri($e/f/*), "|", namespace-uri($e/*[2]), "|", namespace-uri(element p:i {"z"}))
+      ]]] = 'urn:two|urn:one|urn:outer',
+      ['string((<e a="{namespace-uri(element p:i {})}" xmlns:p="urn:template"/>)/@a)'] = 'urn:template',
+      ['string-length(namespace-uri((<e xmlns="urn:local">{element {QName("", "i")} {}}</e>)/*))'] = '0',
+      [prolog .. [[
+         declare variable $v := element {"p:i"} {};
+         namespace-uri((<e xmlns:p="urn:inner">{$v}</e>)/*)
+      ]]] = 'urn:outer',
+      [prolog .. [[
+         declare function local:f() { element {"p:i"} {"x"} };
+         namespace-uri((<e xmlns:p="urn:inner">{local:f()}</e>)/*)
+      ]]] = 'urn:outer'
+   }) do
+      query.statement = source
+      check query.acActivate()
+      assert(query.resultString is expected, f'{source} returned {query.resultString} without a document')
+      check query.mtEvaluate(xml, 0, 0)
+      assert(query.resultString is expected, f'{source} returned {query.resultString} with a document')
+   end
+
+   query.statement = 'let $e := <e xmlns:p="urn:local"/> return count($e/self::element(p:e))'
+   assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPST0081') != nil,
+      'A constructor prefix must leave scope after the closing tag')
+end
+
+@Test function AttributeTemplateVariableScope()
+   local prolog = [[
+      declare namespace a="urn:A";
+      declare namespace b="urn:B";
+      declare variable $a:x := 1;
+      let $b:x := 2 return
+   ]]
+   local query <close> = obj.new('xquery', { statement='1' })
+   for source, expected in pairs({
+      ['string((<e xmlns:a="urn:B" v="{$b:x}"/>)/@v)'] = '2',
+      ['string((<e v="{$a:x}" xmlns:a="urn:B"/>)/@v)'] = '2',
+      ['string((<e v="{$q:x}" xmlns:q="urn:A"/>)/@v)'] = '1',
+      ['string(<e xmlns:q="urn:B">{$q:x}</e>)'] = '2'
+   }) do
+      query.statement = prolog .. source
+      check query.acActivate()
+      assert(query.resultString is expected, f'{source} expected {expected}, got {query.resultString}')
+   end
+end
+
+@Test function ComputedNameErrors()
+   local query <close> = obj.new('xquery', { statement='1' })
+   for _, kind in array<str> { 'element', 'attribute' } do
+      for name, code in pairs({
+         ['{"el em"}'] = 'XQDY0074', ['{"unbound:i"}'] = 'XQDY0074', ['unbound:i'] = 'XPST0081'
+      }) do
+         query.statement = kind .. ' ' .. name .. ' {"text"}'
+         assert(query.acActivate() != ERR_Okay and query.errorMsg.find(code) != nil,
+            f'{kind} {name} expected {code}, got {query.errorMsg}')
+      end
+   end
+end
+
+@Test function EmptyComputedContent()
+   local query <close> = obj.new('xquery', { statement=[[
+      count((element e {})/node()) eq 0 and count((element {"e"} {})/node()) eq 0
+         and string(attribute a {}) eq "" and string(attribute {"a"} {}) eq ""
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Empty constructors should have no children or an empty attribute value')
+
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   for _, source in array<str> { 'element {} {"x"}', 'attribute {} {"x"}', 'text {}' } do
+      assert(xml.mtEvaluate(source) != ERR_Okay, f'Unexpectedly accepted {source}')
+   end
+end
+
+@Test function ComputedAttributeParent()
+   local query <close> = obj.new('xquery', { statement=[[
+      count((attribute a {})/..) eq 0 and count((attribute a {"v"})/ancestor::*) eq 0
+         and name((element e {attribute a {}})/@a/..) eq "e"
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Only an attached attribute should have a parent')
+end

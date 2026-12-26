@@ -2,7 +2,9 @@
 
 #include "eval_detail.h"
 
+#include <algorithm>
 #include <charconv>
+#include <format>
 #include <cmath>
 #include <cctype>
 #include <utility>
@@ -11,7 +13,8 @@ namespace {
 
 struct ParsedCalendar {
    DateTimeComponents parts;
-   std::string_view date;
+   std::string date;
+   int last_day = 0;
    std::string_view time;
    std::string_view fraction;
    int seconds = 0;
@@ -66,13 +69,47 @@ bool parse_calendar_date(std::string_view &Text, ParsedCalendar &Result)
    if ((parts.month < 1) or (parts.month > 12)) return false;
    constexpr int days[] = { 0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
    bool leap = (parts.year % 4 IS 0) and ((parts.year % 100 != 0) or (parts.year % 400 IS 0));
-   int last = days[parts.month] + ((parts.month IS 2) and leap);
-   if ((parts.day < 1) or (parts.day > last)) return false;
+   Result.last_day = days[parts.month] + ((parts.month IS 2) and leap);
+   if ((parts.day < 1) or (parts.day > Result.last_day)) return false;
 
    parts.has_date = true;
    Result.date = Text.substr(0, end + 6);
    Text.remove_prefix(Result.date.size());
    return true;
+}
+
+// Carry midnight into the date, using the lexical year so even years beyond the component range can roll over.
+
+void advance_date(ParsedCalendar &Result)
+{
+   auto &parts = Result.parts;
+   auto &date = Result.date;
+   date.resize(date.size() - 6);
+   if (++parts.day > Result.last_day) {
+      parts.day = 1;
+      if (++parts.month > 12) {
+         parts.month = 1;
+         if (date.starts_with('-') and (date != "-0000")) {
+            auto index = date.find_last_not_of('0');
+            --date[index];
+            std::fill(date.begin() + index + 1, date.end(), '9');
+            if (date IS "-0000") date = "0000";
+            else if ((date.size() > 5) and (date[1] IS '0')) date.erase(1, 1);
+         }
+         else {
+            if (date IS "-0000") date = "0000";
+            auto index = date.find_last_not_of('9');
+            if (index IS date.npos) date = "1" + std::string(date.size(), '0');
+            else {
+               ++date[index];
+               std::fill(date.begin() + index + 1, date.end(), '0');
+            }
+         }
+         auto year = std::from_chars(date.data(), date.data() + date.size(), parts.year);
+         Result.year_overflow = year.ec IS std::errc::result_out_of_range;
+      }
+   }
+   date += std::format("-{:02}-{:02}", parts.month, parts.day);
 }
 
 bool parse_clock(std::string_view &Text, ParsedCalendar &Result)
@@ -94,10 +131,15 @@ bool parse_clock(std::string_view &Text, ParsedCalendar &Result)
       // Keep the exact digits for comparisons even when the numeric value rounds to a whole second.
       std::from_chars(Text.data() + 6, Text.data() + end, parts.second, std::chars_format::fixed);
    }
-   if ((parts.hour IS 24) and (parts.minute or Result.seconds or not Result.fraction.empty())) return false;
+   if (parts.hour IS 24) {
+      if (parts.minute or Result.seconds or not Result.fraction.empty()) return false;
+      parts.hour = 0;
+      Result.time = "00:00:00";
+      if (parts.has_date) advance_date(Result);
+   }
+   else Result.time = Text.substr(0, end);
 
    parts.has_time = true;
-   Result.time = Text.substr(0, end);
    Text.remove_prefix(end);
    return true;
 }
