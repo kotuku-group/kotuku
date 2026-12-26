@@ -1221,6 +1221,7 @@ class extVectorScene : public objVectorScene {
    bool InternalNormalMap = false; // Render normal maps in image axes for use by another filter.
    filter_capture *FilterCapture = nullptr; // Set only while drawing the raw content for a filter.
    std::vector<std::shared_ptr<struct filter_chain_buffer>> ChainBuffers; // Idle staging buffers for nested draws
+   std::vector<std::unique_ptr<filter_bitmap>> GroupLayers; // Idle layers for translucent groups
    int RenderOriginX = 0, RenderOriginY = 0; // Scene coordinates that map to (0,0) of the target bitmap.
 
    extVectorScene(objMetaClass *ClassPtr, OBJECTID ObjectID) :

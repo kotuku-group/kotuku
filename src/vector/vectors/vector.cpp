@@ -2069,6 +2069,9 @@ The overall opacity of a vector can be defined here using a value between 0 and 
 with other opacity settings as required during rendering.  For instance, when filling a vector the opacity will be
 calculated as `#FillOpacity * Opacity`.
 
+The opacity of a @VectorGroup applies to the group as a whole.  If its content could overlap, it is drawn to a separate
+layer and the opacity is applied to the finished layer, so that vectors do not show through those drawn over them.
+
 *********************************************************************************************************************/
 
 static ERR VECTOR_SET_Opacity(extVector *Self, double Value)
