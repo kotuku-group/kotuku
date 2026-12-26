@@ -111,6 +111,57 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+-- Multiplication after a literal should not depend on the token that precedes the literal
+
+@Test function MultiplicationAfterLiteralInAnyContext()
+   cases = array<table> {
+      { query = 'string(1 = 0 or 2 * 3 = 6)',                         expected = 'true' },
+      { query = 'string(true() and 2 * 3 = 6)',                       expected = 'true' },
+      { query = '1 = 0 or 2 * 3 = 6',                                 expected = 'true' },
+      { query = 'count(5 to 2 * 3)',                                  expected = '2' },
+      { query = 'for $x in 2 * 3 return $x',                          expected = '6' },
+      { query = 'for $x in 5 where 2 * 3 = 6 return $x',              expected = '5' },
+      { query = 'some $x in 2 * 3 satisfies 2 * 3 = $x',              expected = 'true' },
+      { query = 'let $x := (1, 2) return map { "k" : 2 * 3 }?k',      expected = '6' },
+      { query = 'array { 2 * 3 }?1',                                  expected = '6' },
+      { query = '[4, 5]?1 * 3',                                       expected = '12' },
+      { query = 'string(text { 2 * 3 })',                             expected = '6' }
+   }
+
+   for _, case in cases do
+      xq = obj.new('xquery', { statement = case.query })
+      assert(xq.acActivate() is ERR_Okay, f'Query "{case.query}" failed: {xq.errorMsg}')
+      assert(xq.resultString is case.expected,
+         f'Query "{case.query}" should return {case.expected}, got {xq.resultString}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Wildcard steps must remain name tests when they are mixed with multiplication
+
+@Test function WildcardStepsWithMultiplication()
+   xml_doc = obj.new('xml', { statement = '<r n="7" m="2"><a><x>3</x><y>4</y></a></r>' })
+   cases = array<table> {
+      { query = 'count(/r/a/*)',                                                      expected = 2 },
+      { query = 'count(/r/@*)',                                                       expected = 2 },
+      { query = 'count(/r/a/child::*)',                                               expected = 2 },
+      { query = 'count(/r/a/*[1])',                                                   expected = 1 },
+      { query = '2 * count(/r/a/*)',                                                  expected = 4 },
+      { query = 'count(/r/a/*[2 * 2 = 4])',                                           expected = 2 },
+      { query = 'declare function local:r($e) { 3 * count($e/@*) }; local:r(/r)',     expected = 6 },
+      { query = 'declare function local:r($e) { count($e/a/*) * 3 }; local:r(/r)',    expected = 6 },
+      { query = 'declare function local:r($e as item()*) { $e/a/* }; count(local:r(/r))', expected = 2 }
+   }
+
+   for _, case in cases do
+      xq = obj.new('xquery', { statement = case.query })
+      assert(xq.mtEvaluate(xml_doc) is ERR_Okay, f'Query "{case.query}" failed: {xq.errorMsg}')
+      assert(tonumber(xq.resultString) is case.expected,
+         f'Query "{case.query}" should return {case.expected}, got {xq.resultString}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Ensure wildcard paths still parse correctly after tokeniser changes
 
 @Test function WildcardPathsStillWork()

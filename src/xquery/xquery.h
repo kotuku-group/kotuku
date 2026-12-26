@@ -1296,6 +1296,7 @@ class AxisEvaluator {
    extXML *xml;
    XPathArena & arena;
    const std::vector<extXML *> *external_documents;
+   const std::vector<std::unique_ptr<XTag>> *constructed_nodes;
    std::vector<std::unique_ptr<XTag>> namespace_node_storage;
    bool id_cache_built = false;
 
@@ -1357,11 +1358,14 @@ class AxisEvaluator {
    // Helper methods for tag lookup
    void build_id_cache();
    XTag * find_parent(XTag *ReferenceNode);
+   XTag * find_constructed_parent(XTag *ReferenceNode);
 
    public:
    explicit AxisEvaluator(CompiledXQuery *State, extXML *XML, XPathArena &Arena,
-      const std::vector<extXML *> *ExternalDocuments = nullptr)
-      : state(State), xml(XML), arena(Arena), external_documents(ExternalDocuments) {}
+      const std::vector<extXML *> *ExternalDocuments = nullptr,
+      const std::vector<std::unique_ptr<XTag>> *ConstructedNodes = nullptr)
+      : state(State), xml(XML), arena(Arena), external_documents(ExternalDocuments),
+        constructed_nodes(ConstructedNodes) {}
 
    // Main evaluation method
    void evaluate_axis(AxisType Axis, XTag *ContextNode, NODES &Output);
@@ -1457,6 +1461,7 @@ class XPathEvaluator : public XPathErrorReporter {
    };
 
    std::vector<std::unique_ptr<XTag>> constructed_nodes;
+   size_t retained_constructed_nodes = 0; // Leading entries that must be kept for prolog_variable_cache
    int next_constructed_node_id = -1;
 
    struct AxisMatch {
@@ -1510,9 +1515,10 @@ class XPathEvaluator : public XPathErrorReporter {
    std::optional<uint32_t> resolve_constructor_prefix(const ConstructorNamespaceScope &Scope,
       std::string_view Prefix) const;
    uint32_t register_constructor_namespace(const std::string &URI) const;
+   bool release_constructed_nodes(size_t Count);
    std::optional<XTag> clone_node_subtree(const XTag &Source, int ParentID);
-   bool append_constructor_sequence(XTag &Parent, const XPathVal &Value,
-      uint32_t CurrentPrefix, const ConstructorNamespaceScope &Scope, bool PreserveConstruction);
+   XPathVal store_constructed_tree(XTag &&Tree);
+   bool append_constructor_sequence(XTag &Parent, const XPathVal &Value);
    std::optional<std::string> evaluate_attribute_value_template(const XPathConstructorAttribute &Attribute,
       uint32_t CurrentPrefix);
    std::optional<std::string> evaluate_constructor_content_string(const XPathNode *Node, uint32_t CurrentPrefix,

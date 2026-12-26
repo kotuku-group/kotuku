@@ -23,6 +23,31 @@
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+-- A function body that starts with a literal must accept '*' as a multiply operator
+
+@Test function FunctionBodyStartsWithLiteralMultiply()
+   cases = array<table> {
+      { body = '260 * $i',            expected = 520 },
+      { body = '260 * ($i)',          expected = 520 },
+      { body = '2 * 3',               expected = 6 },
+      { body = '2*$i',                expected = 4 },
+      { body = '2 * -$i',             expected = -4 },
+      { body = '2 * 3 * $i',          expected = 12 },
+      { body = '1.5 * sum(($i, 4))',  expected = 9 },
+      { body = '260 (: note :) * $i', expected = 520 },
+      { body = '(260 * $i)',          expected = 520 },
+      { body = '$i * 260',            expected = 520 }
+   }
+
+   for _, case in cases do
+      xq = obj.new('xquery', { statement = f'declare function local:r($i) {{ {case.body} }}; local:r(2)' })
+      assert(xq.acActivate() is ERR_Okay, f'Function body "{case.body}" failed: {xq.errorMsg}')
+      assert(tonumber(xq.resultString) is case.expected,
+         f'Function body "{case.body}" should return {case.expected}, got {xq.resultString}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Namespace declarations and prolog variables should participate in evaluation
 
 @Test function NamespaceAndVariableDeclarations()
@@ -33,6 +58,63 @@ end
 
    assert(value is 'pass', f'Prolog namespace and variable declarations should evaluate correctly, got {tostring(value)}')
    assert(xml.errorMsg is nil or xml.errorMsg is '', f'Namespace and variable declarations should not record an error message, got {tostring(xml.errorMsg)}')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- The nodes of a prolog variable must outlive the constructor that first uses it, and keep unique IDs so that they sort
+-- in document order
+
+@Test function VariableNodesFirstUsedInConstructor()
+   prolog = 'declare variable $x := <a><i>1</i><i>2</i></a>; '
+
+   cases = array<table> {
+      -- Each form of constructor that evaluates an enclosed expression
+
+      { body = 'string-join((<b>{string($x)}</b>, $x/i), " ")',               expected = '12 1 2' },
+      { body = 'string-join((<b n="{$x/i}"/>/@n, $x/i), " ")',                expected = '1 2 1 2' },
+      { body = 'string-join((element b { string($x) }, $x/i), " ")',          expected = '12 1 2' },
+      { body = 'string-join((element { concat("b", $x/i[1]) } { "z" }, $x/i), " ")', expected = 'z 1 2' },
+      { body = 'string-join((document { string($x) }, $x/i), " ")',           expected = '12 1 2' },
+      { body = 'string-join((text { $x/i }, $x/i), " ")',                     expected = '1 2 1 2' },
+      { body = 'string-join((<b>{attribute n { $x/i }}</b>/@n, $x/i), " ")',  expected = '1 2 1 2' },
+
+      -- Nested constructors, repeated use, and a variable that is initialised from another
+
+      { body = 'string-join((<b><c n="{<d>{$x/i}</d>}"/></b>/c/@n, $x/i), " ")', expected = '12 1 2' },
+      { body = 'string-join((for $n in 1 to 3 return string(<b n="{$x/i[1]}">{$n}</b>), $x/i), " ")',
+        expected = '1 2 3 1 2' },
+      { body = 'declare variable $y := <e>{$x/i}<i>3</i></e>; string-join((<b n="{$y/i}"/>/@n, $y/i, $x/i), " ")',
+        expected = '1 2 3 1 2 3 1 2' },
+
+      -- Nodes constructed later must follow the variable's nodes
+
+      { body = 'let $b := <b n="{$x/i}"/>, $c := <c>3</c> return string-join($c | $x/i, " ")', expected = '1 2 3' },
+      { body = 'let $b := <b>{string($x)}</b>, $c := <c>3</c> return string-join($c | $x/i, " ")', expected = '1 2 3' }
+   }
+
+   for _, case in cases do
+      xq = obj.new('xquery', { statement = prolog .. case.body })
+      assert(xq.acActivate() is ERR_Okay, f'{case.body} failed: {xq.errorMsg}')
+      assert(xq.resultString is case.expected,
+         f"{case.body} should return '{case.expected}', got '{xq.resultString}'")
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- A tree built by a lazy variable initialiser must precede the whole tree that first uses it.
+
+@Test function VariableTreeOrderDuringConstruction()
+   local prolog = 'declare variable $x := <x>X</x>; '
+   for source, expected in pairs({
+      ['let $a := <a><i>1</i>{$x}<i>2</i></a> return string-join($a/i | $x, ",")'] = 'X,1,2',
+      ['let $a := element a { $x, <i>2</i> } return string-join($a | $x | $a/i, ",")'] = 'X,X2,2',
+      ['let $a := document { $x, <i>2</i> } return string-join($a | $x | $a/i, ",")'] = 'X,X2,2',
+      ['let $a := <a><i>1</i><b n="{$x}"><i>2</i></b></a> return string-join($a//i | $x, ",")'] = 'X,1,2'
+   }) do
+      local query <close> = obj.new('xquery', { statement=prolog .. source })
+      assert(query.acActivate() is ERR_Okay, f'{source} failed with {query.errorMsg}')
+      assert(query.resultString is expected, f'{source} expected {expected}, got {query.resultString}')
+   end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
