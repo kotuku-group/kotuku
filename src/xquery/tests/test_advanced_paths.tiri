@@ -3,6 +3,28 @@
    include 'xml'
 
 -----------------------------------------------------------------------------------------------------------------------
+
+@Test function AttributeSetOperations()
+   local xml <close> = obj.new('xml', { statement='<root a="one" b="two"/>' })
+   for _, expression in array<str> { '/root/@* except /root/@a', '/root/@* intersect /root/@b' } do
+      local err, result = xml.mtEvaluate(f'string({expression})')
+      assert(err is ERR_Okay and result is 'two', f'{expression} should retain the second attribute, got {result}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function AttributePredicatePositions()
+   local xml <close> = obj.new('xml', { statement='<root a="one" b="two" c="three"/>' })
+   for _, path in array<str> { '/root', '(/root)' } do
+      local err, first = xml.mtEvaluate(f'string({path}/@*[position() > 1][1])')
+      assert(err is ERR_Okay and first is 'two', f'{path} should renumber the surviving attributes')
+      local last_err, last = xml.mtEvaluate(f'string({path}/@*[position() > 1][last()])')
+      assert(last_err is ERR_Okay and last is 'three', f'{path} should update the attribute count')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Deeply nested path traversal combining multiple predicates and steps
 
 @Test function DeeplyNestedPathTraversal()

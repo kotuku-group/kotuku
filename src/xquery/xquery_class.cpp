@@ -161,7 +161,7 @@ static ERR build_query(extXQuery *Self)
    auto token_block = tokeniser.tokenize(Self->Statement);
    Self->ParseResult = parser.parse(std::move(token_block), Self->SharedProlog);
 
-   if ((Self->ParseResult.prolog) and (Self->ParseResult.prolog->is_library_module)) {
+   if (not parser.has_errors() and Self->ParseResult.prolog and Self->ParseResult.prolog->is_library_module) {
       // XQuery module detected - empty result is normal
       // Synthesise an empty-sequence expression node so downstream code has a valid AST.
       log.msg("XQuery module compiled");

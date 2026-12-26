@@ -237,6 +237,23 @@ static void test_prolog_api() {
          "Function should only match correct arity");
    }
 
+   // Grow the function table after inserting short names, then resolve them through a child prolog.
+   {
+      auto parent = std::make_shared<XQueryProlog>();
+      XQueryProlog child;
+      child.parent_prolog = parent;
+      for (int i = 0; i < 128; ++i) {
+         XQueryFunction function;
+         function.qname = std::format("local:f{}", i);
+         parent->declare_function(std::move(function));
+      }
+
+      std::string_view name = "local:f0()";
+      auto found = child.find_function(name.substr(0, 8), 0);
+      test_assert(found and (found->qname IS "local:f0"), "Prolog key lifetime",
+         "A borrowed lookup key should find a short function name after table growth");
+   }
+
    // Test 4: Variable declaration
    {
       XQueryProlog prolog;
@@ -554,6 +571,9 @@ static void test_resolve_variable_callback()
       resolve_variable_test_context context;
       auto count = make_number_value(4);
       count.is_integer = true;
+      XPathVal copied(count);
+      test_assert(copied.is_integer and (copied.NumberValue IS 4.0), "Public integer copy",
+         "Converting a public XPathValue should preserve its integer flag");
       context.values.insert_or_assign("count", count);
       context.values.insert_or_assign("ratio", make_number_value(4));
 

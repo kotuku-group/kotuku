@@ -272,38 +272,6 @@ static bool parse_fixed_number(std::string_view Text, int &Output)
    return true;
 }
 
-enum class DurationParseStatus { Empty, Error, Value };
-
-//********************************************************************************************************************
-// Validates and prepares duration components from XPath function arguments. Enforces constraints for year-month
-// or day-time only durations and normalises the components. Returns Empty if no arguments, Error if invalid, or
-// Value if successfully parsed.
-
-static DurationParseStatus prepare_duration_components(const std::vector<XPathVal> &Args,
-   DurationComponents &Components, bool RequireYearMonthOnly, bool RequireDayTimeOnly)
-{
-   if (Args.empty()) return DurationParseStatus::Empty;
-   if (Args.size() != 1u) return DurationParseStatus::Error;
-   if (Args[0].is_empty()) return DurationParseStatus::Empty;
-
-   std::string value = Args[0].to_string();
-   if (not parse_xs_duration(value, Components)) return DurationParseStatus::Error;
-
-   if (RequireYearMonthOnly) {
-      if (Components.has_day or Components.has_hour or Components.has_minute or Components.has_second) {
-         return DurationParseStatus::Error;
-      }
-   }
-
-   if (RequireDayTimeOnly) {
-      if (Components.has_year or Components.has_month) return DurationParseStatus::Error;
-   }
-
-   normalise_duration_components(Components);
-
-   return DurationParseStatus::Value;
-}
-
 //********************************************************************************************************************
 // Parses timezone information from a string, supporting UTC designation ('Z'), and ±HH:MM or ±HHMM formats.
 // Returns true if parsing succeeds; false if the timezone specification is malformed.
@@ -984,6 +952,57 @@ static std::string describe_xpath_value(const XPathVal &Value)
 }
 
 //********************************************************************************************************************
+// Tokenise the arguments shared by id() and idref() using XML whitespace.
+
+using RequestedIDs = std::unordered_set<std::string, TransparentStringHash, TransparentStringEqual>;
+
+static std::string_view next_id_token(std::string_view &Text)
+{
+   constexpr std::string_view whitespace = " \t\r\n";
+   auto start = Text.find_first_not_of(whitespace);
+   if (start IS Text.npos) return {};
+   Text.remove_prefix(start);
+   auto token = Text.substr(0, Text.find_first_of(whitespace));
+   Text.remove_prefix(token.size());
+   return token;
+}
+
+static bool matches_requested_id(const RequestedIDs &IDs, std::string_view Text)
+{
+   for (auto token = next_id_token(Text); not token.empty(); token = next_id_token(Text)) {
+      if (IDs.contains(token)) return true;
+   }
+   return false;
+}
+
+static RequestedIDs collect_requested_ids(const std::vector<XPathVal> &Args)
+{
+   RequestedIDs requested;
+   auto add_tokens = [&](std::string_view Text) {
+      for (auto token = next_id_token(Text); not token.empty(); token = next_id_token(Text)) {
+         requested.emplace(token);
+      }
+   };
+
+   for (const auto &value : Args) {
+      if ((value.Type IS XPVT::Map) or (value.Type IS XPVT::Array)) continue;
+      if ((value.Type IS XPVT::Number) and std::isnan(value.NumberValue)) continue;
+
+      if (value.Type != XPVT::NodeSet) add_tokens(value.to_string());
+      else if (not value.node_set_string_values.empty()) {
+         for (const auto &entry : value.node_set_string_values) add_tokens(entry);
+      }
+      else if (value.node_set_string_override) add_tokens(*value.node_set_string_override);
+      else {
+         for (auto *node : value.node_set) {
+            if (node) add_tokens(node->getContent());
+         }
+      }
+   }
+   return requested;
+}
+
+//********************************************************************************************************************
 // Constructs a regex option flags set from a string of XPath regex flags. Supported flags: 'i' (case-insensitive),
 // 'm' (multi-line mode), 's' (dot matches all). Unrecognised flags set the UnsupportedFlag if provided.
 
@@ -1197,29 +1216,6 @@ static XPathVal extract_sequence_item(const XPathVal &Value, size_t Index)
 }
 
 //********************************************************************************************************************
-// Compares two floating-point numbers for approximate equality according to XPath semantics. NaN is not equal to
-// anything including itself. Infinities are equal only if both have the same sign. Finite values use scaled
-// tolerance (relative for large magnitudes, absolute for small values) to account for floating-point precision.
-
-static bool numeric_equal(double Left, double Right)
-{
-   if (std::isnan(Left) or std::isnan(Right)) return false;
-   if (std::isinf(Left) or std::isinf(Right)) return Left IS Right;
-
-   double abs_left = std::fabs(Left);
-   double abs_right = std::fabs(Right);
-   double larger = (abs_left > abs_right) ? abs_left : abs_right;
-
-   // Use absolute tolerance for values near zero
-   if (larger <= 1.0) {
-      return std::fabs(Left - Right) <= std::numeric_limits<double>::epsilon() * 16;
-   }
-
-   // Use relative tolerance for larger magnitudes
-   return std::fabs(Left - Right) <= larger * std::numeric_limits<double>::epsilon() * 16;
-}
-
-//********************************************************************************************************************
 // Compares two XPathVal values for equality according to XPath type coercion rules. Boolean values trigger
 // comparison in boolean context; numbers in numeric context; and strings/node-sets in string context. This
 // implements the complex comparison semantics defined by XPath 2.0 specifications.
@@ -1302,38 +1298,6 @@ static void flag_cardinality_error(const XPathContext &Context, std::string_view
       if (not Context.xml->ErrorMsg.empty()) Context.xml->ErrorMsg.append("\n");
       Context.xml->ErrorMsg.append(formatted);
    }
-}
-
-//********************************************************************************************************************
-// Walks up the element tree to locate a namespace URI declaration corresponding to the requested prefix. For an
-// empty prefix, finds the default namespace. Returns an empty string if no matching declaration is found in any
-// ancestor element.
-
-static std::string find_in_scope_namespace(XTag *Node, extXML *Document, std::string_view Prefix)
-{
-   XTag *current = Node;
-
-   while (current) {
-      for (size_t index = 1; index < current->Attribs.size(); ++index) {
-         const auto &attrib = current->Attribs[index];
-
-         if (Prefix.empty()) {
-            if ((attrib.Name.length() IS 5) and (attrib.Name.compare(0, 5, "xmlns") IS 0)) return attrib.Value;
-         }
-         else {
-            if (attrib.Name.compare(0, 6, "xmlns:") IS 0) {
-               std::string declared = attrib.Name.substr(6);
-               if ((declared.length() IS Prefix.size()) and (declared.compare(Prefix) IS 0)) return attrib.Value;
-            }
-         }
-      }
-
-      if (not Document) break;
-      if (current->ParentID IS 0) break;
-      current = Document->getTag(current->ParentID);
-   }
-
-   return std::string();
 }
 
 //********************************************************************************************************************

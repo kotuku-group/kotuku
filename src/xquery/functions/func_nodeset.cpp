@@ -18,59 +18,7 @@ XPathVal XPathFunctionLibrary::function_id(const std::vector<XPathVal> &Args, co
 
    if (Args.empty()) return XPathVal(results);
 
-   std::unordered_set<std::string> requested_ids;
-
-   auto add_tokens = [&](const std::string &Value) {
-      size_t start = Value.find_first_not_of(" \t\r\n");
-      while (start != std::string::npos) {
-         size_t end = Value.find_first_of(" \t\r\n", start);
-         std::string token = Value.substr(start, (end IS std::string::npos) ? std::string::npos : end - start);
-         if (not token.empty()) requested_ids.insert(token);
-         if (end IS std::string::npos) break;
-         start = Value.find_first_not_of(" \t\r\n", end);
-      }
-   };
-
-   auto collect_from_value = [&](const XPathVal &Value) {
-      switch (Value.Type) {
-         case XPVT::NodeSet: {
-            if (not Value.node_set_string_values.empty()) {
-               for (const auto &entry : Value.node_set_string_values) add_tokens(entry);
-            }
-            else if (Value.node_set_string_override.has_value()) add_tokens(*Value.node_set_string_override);
-            else {
-               for (auto *node : Value.node_set) {
-                  if (not node) continue;
-                  add_tokens(node->getContent());
-               }
-            }
-            break;
-         }
-
-         case XPVT::String:
-         case XPVT::Date:
-         case XPVT::Time:
-         case XPVT::DateTime:
-            add_tokens(Value.StringValue);
-            break;
-
-         case XPVT::Boolean:
-            add_tokens(Value.to_string());
-            break;
-
-         case XPVT::Number:
-            if (not std::isnan(Value.NumberValue)) add_tokens(Value.to_string());
-            break;
-
-         case XPVT::Map:
-         case XPVT::Array:
-            // Maps and arrays cannot contribute ID tokens.
-            break;
-      }
-   };
-
-   for (const auto &arg : Args) collect_from_value(arg);
-
+   auto requested_ids = collect_requested_ids(Args);
    if (requested_ids.empty()) return XPathVal(results);
    if (not Context.xml) return XPathVal(results);
 
@@ -82,16 +30,9 @@ XPathVal XPathFunctionLibrary::function_id(const std::vector<XPathVal> &Args, co
             const auto &attrib = Tag.Attribs[index];
             if (not (kt::iequals(attrib.Name, "id") or kt::iequals(attrib.Name, "xml:id"))) continue;
 
-            size_t start = attrib.Value.find_first_not_of(" \t\r\n");
-            while (start != std::string::npos) {
-               size_t end = attrib.Value.find_first_of(" \t\r\n", start);
-               std::string token = attrib.Value.substr(start, (end IS std::string::npos) ? std::string::npos : end - start);
-               if (not token.empty() and (requested_ids.find(token) != requested_ids.end())) {
-                  if (seen_tags.insert(Tag.ID).second) results.push_back(&Tag);
-                  break;
-               }
-               if (end IS std::string::npos) break;
-               start = attrib.Value.find_first_not_of(" \t\r\n", end);
+            if (matches_requested_id(requested_ids, attrib.Value)) {
+               if (seen_tags.insert(Tag.ID).second) results.push_back(&Tag);
+               break;
             }
          }
       }
@@ -143,7 +84,10 @@ XPathVal XPathFunctionLibrary::function_namespace_uri(const std::vector<XPathVal
       target_node = Context.context_node;
       target_attribute = Context.attribute_node;
    }
-   else if (Args[0].Type IS XPVT::NodeSet) target_node = Args[0].node_set.empty() ? nullptr : Args[0].node_set[0];
+   else if (Args[0].Type IS XPVT::NodeSet) {
+      if (not Args[0].node_set.empty()) target_node = Args[0].node_set.front();
+      if (not Args[0].node_set_attributes.empty()) target_attribute = Args[0].node_set_attributes.front();
+   }
    else return XPathVal(std::string());
 
    if (target_attribute) {
@@ -152,18 +96,10 @@ XPathVal XPathFunctionLibrary::function_namespace_uri(const std::vector<XPathVal
       if (colon IS std::string::npos) return XPathVal(std::string());
 
       std::string prefix(name.substr(0, colon));
-      if (kt::iequals(prefix, "xml")) return XPathVal("http://www.w3.org/XML/1998/namespace");
-      if (kt::iequals(prefix, "xmlns")) return XPathVal("http://www.w3.org/2000/xmlns/");
-
       XTag *scope_node = target_node ? target_node : Context.context_node;
       if (not scope_node) return XPathVal(std::string());
 
-      if (Context.xml) {
-         std::string uri = find_in_scope_namespace(scope_node, Context.xml, prefix);
-         return XPathVal(uri);
-      }
-
-      return XPathVal(std::string());
+      return XPathVal(find_in_scope_namespace(scope_node, Context.xml, prefix));
    }
 
    if (not target_node) return XPathVal(std::string());
@@ -175,23 +111,11 @@ XPathVal XPathFunctionLibrary::function_namespace_uri(const std::vector<XPathVal
       if (colon != std::string::npos) prefix = std::string(node_name.substr(0, colon));
    }
 
-   if (not prefix.empty()) {
-      if (kt::iequals(prefix, "xml")) return XPathVal("http://www.w3.org/XML/1998/namespace");
-      if (kt::iequals(prefix, "xmlns")) return XPathVal("http://www.w3.org/2000/xmlns/");
-   }
-
    if ((target_node->NamespaceID != 0) and Context.xml) {
       if (auto uri = Context.xml->getNamespaceURI(target_node->NamespaceID)) return XPathVal(*uri);
    }
 
-   if (Context.xml) {
-      std::string uri;
-      if (not prefix.empty()) uri = find_in_scope_namespace(target_node, Context.xml, prefix);
-      else uri = find_in_scope_namespace(target_node, Context.xml, std::string());
-      return XPathVal(uri);
-   }
-
-   return XPathVal(std::string());
+   return XPathVal(find_in_scope_namespace(target_node, Context.xml, prefix));
 }
 
 XPathVal XPathFunctionLibrary::function_name(const std::vector<XPathVal> &Args, const XPathContext &Context) {

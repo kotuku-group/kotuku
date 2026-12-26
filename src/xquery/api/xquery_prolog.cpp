@@ -89,16 +89,6 @@ static std::string xp_resolve_hint_to_path(const std::string &Hint, const XQuery
 }
 
 //********************************************************************************************************************
-// Structured function key construction helper (interns QName)
-[[nodiscard]] inline FunctionKey make_function_key(std::string_view QName, size_t Arity)
-{
-   FunctionKey key;
-   key.qname = global_string_pool().intern(QName);
-   key.arity = Arity;
-   return key;
-}
-
-//********************************************************************************************************************
 // Initialises the prolog defaults so that standard collations and decimal format entries are always present.
 
 XQueryProlog::XQueryProlog()
@@ -148,7 +138,7 @@ CompiledXQuery * XQueryModuleCache::fetch_or_load(std::string_view URI, const XQ
    // Detect circular dependencies
 
    if (loading_in_progress.contains(uri_key)) {
-      Eval.record_error("XQDY0054: Circular module dependency detected: " + uri_key);
+      Eval.record_error(xquery::errors::circular_module_dependency(uri_key));
       return nullptr;
    }
 
@@ -156,8 +146,7 @@ CompiledXQuery * XQueryModuleCache::fetch_or_load(std::string_view URI, const XQ
 
    const XQueryModuleImport *import_decl = nullptr;
    for (const auto &imp : Prolog.module_imports) {
-      std::string normalised_namespace = xp_normalise_cache_key(imp.target_namespace);
-      if ((normalised_namespace IS uri_key) or (imp.target_namespace IS original_uri)) {
+      if (imp.target_namespace IS uri_key) {
          import_decl = &imp;
          break;
       }
@@ -169,27 +158,12 @@ CompiledXQuery * XQueryModuleCache::fetch_or_load(std::string_view URI, const XQ
    }
 
    std::vector<std::string> location_candidates;
-   if (import_decl) {
-      for (const auto &hint : import_decl->location_hints) {
-         std::string candidate = xp_resolve_hint_to_path(hint, Prolog, base_dir);
-         if (candidate.empty()) continue;
-
-         if (std::ranges::any_of(location_candidates, [&](const std::string &existing_path) {
-            return existing_path IS candidate;
-         })) {
-            continue;
-         }
-
+   for (const auto &hint : import_decl->location_hints) {
+      auto candidate = xp_resolve_hint_to_path(hint, Prolog, base_dir);
+      if (candidate.empty()) continue;
+      if (std::ranges::find(location_candidates, candidate) IS location_candidates.end()) {
          location_candidates.push_back(std::move(candidate));
       }
-   }
-
-   // Check document cache for pre-loaded modules
-
-   if (auto it = modules.find(uri_key); it != modules.end()) {
-      // Mirror document-cached module into this cache for consistent lookups
-      modules[uri_key] = it->second;
-      return it->second.get();
    }
 
    if (original_uri != uri_key) {
@@ -250,6 +224,11 @@ CompiledXQuery * XQueryModuleCache::fetch_or_load(std::string_view URI, const XQ
       auto token_block = tokeniser.tokenize(content->c_str());
       compiled = parser.parse(std::move(token_block));
 
+      if (parser.has_errors()) {
+         Eval.record_error(parser.get_errors().front());
+         return nullptr;
+      }
+
       if ((compiled.prolog) and (compiled.prolog->is_library_module)) {
          if (not compiled.expression) compiled.expression = std::make_unique<XPathNode>(XQueryNodeType::EMPTY_SEQUENCE);
       }
@@ -273,14 +252,14 @@ CompiledXQuery * XQueryModuleCache::fetch_or_load(std::string_view URI, const XQ
 
    auto module_prolog = compiled.prolog;
    if ((not module_prolog) or (not module_prolog->is_library_module)) {
-      Eval.record_error(std::format("Module is not a library module: {}", uri_key));
+      Eval.record_error(xquery::errors::not_library_module(uri_key));
       return nullptr;
    }
 
    // Validate namespace matches
 
    if (module_prolog->module_namespace_uri != uri_key) {
-      Eval.record_error(std::format("Module namespace mismatch: expected {}", uri_key));
+      Eval.record_error(xquery::errors::namespace_mismatch(uri_key, module_prolog->module_namespace_uri.value_or("")));
       return nullptr;
    }
 
@@ -301,10 +280,7 @@ CompiledXQuery * XQueryModuleCache::fetch_or_load(std::string_view URI, const XQ
 
    // Eagerly resolve transitive imports to detect cycles and propagate base URIs
    for (const auto &imp : module_prolog->module_imports) {
-      std::string_view dep_uri = imp.normalised_target_namespace.empty()
-         ? std::string_view(imp.target_namespace)
-         : std::string_view(imp.normalised_target_namespace);
-      if (not fetch_or_load(dep_uri, *module_prolog, Eval)) {
+      if (not fetch_or_load(imp.target_namespace, *module_prolog, Eval)) {
          // Do not cache partially loaded module on failure
          return nullptr;
       }
@@ -340,8 +316,10 @@ const CompiledXQuery * XQueryModuleCache::find_module(std::string_view uri) cons
 
 const XQueryFunction * XQueryProlog::find_function(std::string_view qname, size_t arity) const
 {
-   auto entry = functions.find(make_function_key(qname, arity));
-   if (entry != functions.end()) return &entry->second;
+   if (not functions.empty()) {
+      auto entry = functions.find(FunctionKeyView{ qname, arity });
+      if (entry != functions.end()) return &entry->second;
+   }
    return parent_prolog ? parent_prolog->find_function(qname, arity) : nullptr;
 }
 
@@ -360,9 +338,7 @@ const XQueryProlog * XQueryProlog::find_import_owner(uint32_t NamespaceHash, std
    if (not NamespaceHash) return nullptr;
    for (auto prolog = this; prolog; prolog = prolog->parent_prolog.get()) {
       for (const auto &import : prolog->module_imports) {
-         const auto &namespace_uri = import.normalised_target_namespace.empty() ?
-            import.target_namespace : import.normalised_target_namespace;
-         if (kt::strhash(namespace_uri) IS NamespaceHash) {
+         if (kt::strhash(import.target_namespace) IS NamespaceHash) {
             URI = import.target_namespace;
             return prolog;
          }
@@ -435,12 +411,8 @@ bool XQueryProlog::declare_variable(std::string_view qname, XQueryVariable varia
 
 bool XQueryProlog::declare_function(XQueryFunction function)
 {
-   FunctionKey key;
-   key.qname = global_string_pool().intern(function.qname);
-   key.arity = function.parameter_names.size();
-   auto inserted = functions.emplace(std::move(key), std::move(function));
-   if (not inserted.second) return false;
-   return true;
+   FunctionKey key{ function.qname, function.parameter_names.size() };
+   return functions.emplace(std::move(key), std::move(function)).second;
 }
 
 //********************************************************************************************************************
@@ -448,22 +420,14 @@ bool XQueryProlog::declare_function(XQueryFunction function)
 
 bool XQueryProlog::declare_module_import(XQueryModuleImport import_decl, std::string *error_message)
 {
-   std::string namespace_key = xml::uri::normalise_uri_separators(import_decl.target_namespace);
-
-   // Check for duplicate module imports (XQST0047)
+   import_decl.target_namespace = xp_normalise_cache_key(import_decl.target_namespace);
    for (const auto &existing : module_imports) {
-      std::string existing_key = existing.normalised_target_namespace.empty()
-         ? xml::uri::normalise_uri_separators(existing.target_namespace)
-         : existing.normalised_target_namespace;
-      if (existing_key IS namespace_key) {
-         if (error_message) {
-            *error_message = xquery::errors::duplicate_module_import(namespace_key);
-         }
+      if (existing.target_namespace IS import_decl.target_namespace) {
+         if (error_message) *error_message = xquery::errors::duplicate_module_import(import_decl.target_namespace);
          return false;
       }
    }
 
-   import_decl.normalised_target_namespace = namespace_key;
    module_imports.push_back(std::move(import_decl));
    return true;
 }

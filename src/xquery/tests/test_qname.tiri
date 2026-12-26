@@ -37,6 +37,18 @@
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+-- A QName value can carry a prefix that is reserved when constructing an XML node.
+
+@Test function QNameReservedPrefix()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   local err, prefix = xml.mtEvaluate('prefix-from-QName(QName("urn:foo", "xmlns:bar"))')
+   assert(err is ERR_Okay and prefix is 'xmlns', 'QName should preserve the lexical prefix')
+   local uri_err, uri = xml.mtEvaluate('namespace-uri-from-QName(QName("urn:foo", "xmlns:bar"))')
+   assert(uri_err is ERR_Okay and uri is 'urn:foo', 'QName should preserve the supplied namespace')
+   assert(xml.mtEvaluate('xs:QName("xmlns:bar")') != ERR_Okay, 'A cast must still reject the reserved prefix')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Validate namespace lookup helpers
 
 @Test function NamespaceUtilities()

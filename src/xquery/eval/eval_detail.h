@@ -13,6 +13,7 @@
 struct XPathContext;
 struct XPathNode;
 class XPathEvaluator;
+class extXML;
 enum class BinaryOperationKind;
 
 std::shared_ptr<xml::schema::SchemaTypeDescriptor> schema_descriptor_for_value(const XPathVal &Value);
@@ -56,14 +57,17 @@ std::string_view trim_view(std::string_view Text);
 
 // QName construction and namespace resolution
 std::string xpath_lexical_string(const XPathVal &Value);
+std::string find_in_scope_namespace(const XTag *Node, extXML *Document, std::string_view Prefix);
 [[nodiscard]] std::optional<std::string> resolve_namespace_uri(const XPathContext &Context, std::string_view Prefix);
 std::optional<std::string> resolve_default_element_namespace(const XPathContext &Context);
+bool is_valid_ncname(std::string_view Value);
 bool parse_qname_lexical_value(std::string_view Value, std::string &Prefix, std::string &Local);
 std::string canonicalise_qname_value(std::string_view NamespaceURI, std::string_view Prefix, std::string_view Local);
 
 // Function conversion and operator argument handling
 bool convert_function_value(XPathEvaluator &Evaluator, XPathVal &Value, std::string_view Declaration,
    const XPathNode *Node);
+std::string nodeset_item_string(const XPathVal &Value, size_t Index);
 std::string node_set_string_value(const XPathVal &Value, size_t Index);
 double node_set_number_value(const XPathVal &Value, size_t Index);
 xml::schema::SchemaType promoted_numeric_type(xml::schema::SchemaType Left, xml::schema::SchemaType Right);

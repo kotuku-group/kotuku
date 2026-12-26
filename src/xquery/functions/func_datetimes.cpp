@@ -1,6 +1,8 @@
 //********************************************************************************************************************
 // XPath Date and Time Functions
 
+#include <type_traits>
+
 //********************************************************************************************************************
 // Keep duration arithmetic in months or seconds until the final conversion to a lexical value.
 
@@ -227,361 +229,195 @@ XPathVal XPathFunctionLibrary::function_date_time(const std::vector<XPathVal> &A
    return XPathVal(XPVT::DateTime, serialise_date_time_components(combined));
 }
 
-XPathVal XPathFunctionLibrary::function_year_from_date_time(const std::vector<XPathVal> &Args,
-   const XPathContext &Context)
-{
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
+//********************************************************************************************************************
 
-   DateTimeComponents components;
-   if (!parse_date_time_components(Args[0].to_string(), components) or !components.has_date) {
+static XPathVal calendar_component(const XPathVal &Value, bool (*Parse)(std::string_view, DateTimeComponents &),
+   bool DateTimeComponents::*Required, auto Field)
+{
+   if (Value.is_empty()) return XPathVal();
+   DateTimeComponents parts;
+   if (not Parse(Value.to_string(), parts) or not (parts.*Required)) {
       return XPathVal(std::numeric_limits<double>::quiet_NaN());
    }
 
-   return integer_result(double(components.year));
+   auto number = parts.*Field;
+   if constexpr (std::is_integral_v<decltype(number)>) return integer_result(number);
+   else return XPathVal(number);
+}
+
+static XPathVal calendar_timezone(const XPathVal &Value, const XPathContext &Context,
+   bool (*Parse)(std::string_view, DateTimeComponents &))
+{
+   if (Value.is_empty()) return XPathVal();
+   DateTimeComponents parts;
+   if (not Parse(Value.to_string(), parts)) {
+      if (Context.expression_unsupported) *Context.expression_unsupported = true;
+      return XPathVal();
+   }
+
+   if (not parts.has_timezone) return XPathVal();
+   if (Value.Type IS XPVT::NodeSet) return XPathVal(format_timezone_duration(parts.timezone_offset_minutes));
+   return duration_result(parts.timezone_offset_minutes * 60.0, false, Context);
+}
+
+XPathVal XPathFunctionLibrary::function_year_from_date_time(const std::vector<XPathVal> &Args,
+   const XPathContext &Context)
+{
+   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::has_date,
+      &DateTimeComponents::year);
 }
 
 XPathVal XPathFunctionLibrary::function_month_from_date_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   DateTimeComponents components;
-   if (!parse_date_time_components(Args[0].to_string(), components) or !components.has_date) {
-      return XPathVal(std::numeric_limits<double>::quiet_NaN());
-   }
-
-   return integer_result(double(components.month));
+   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::has_date,
+      &DateTimeComponents::month);
 }
 
 XPathVal XPathFunctionLibrary::function_day_from_date_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   DateTimeComponents components;
-   if (!parse_date_time_components(Args[0].to_string(), components) or !components.has_date) {
-      return XPathVal(std::numeric_limits<double>::quiet_NaN());
-   }
-
-   return integer_result(double(components.day));
+   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::has_date,
+      &DateTimeComponents::day);
 }
 
 XPathVal XPathFunctionLibrary::function_hours_from_date_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   DateTimeComponents components;
-   if (!parse_date_time_components(Args[0].to_string(), components) or !components.has_time) {
-      return XPathVal(std::numeric_limits<double>::quiet_NaN());
-   }
-
-   return integer_result(double(components.hour));
+   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::has_time,
+      &DateTimeComponents::hour);
 }
 
 XPathVal XPathFunctionLibrary::function_minutes_from_date_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   DateTimeComponents components;
-   if (!parse_date_time_components(Args[0].to_string(), components) or !components.has_time) {
-      return XPathVal(std::numeric_limits<double>::quiet_NaN());
-   }
-
-   return integer_result(double(components.minute));
+   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::has_time,
+      &DateTimeComponents::minute);
 }
 
 XPathVal XPathFunctionLibrary::function_seconds_from_date_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   DateTimeComponents components;
-   if (!parse_date_time_components(Args[0].to_string(), components) or !components.has_time) {
-      return XPathVal(std::numeric_limits<double>::quiet_NaN());
-   }
-
-   return XPathVal(components.second);
+   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::has_time,
+      &DateTimeComponents::second);
 }
 
 XPathVal XPathFunctionLibrary::function_timezone_from_date_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   DateTimeComponents components;
-   if (!parse_date_time_components(Args[0].to_string(), components)) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
-      return XPathVal();
-   }
-
-   if (!components.has_timezone) return XPathVal();
-
-   if (Args[0].Type IS XPVT::NodeSet) return XPathVal(format_timezone_duration(components.timezone_offset_minutes));
-   return duration_result(components.timezone_offset_minutes * 60.0, false, Context);
+   return calendar_timezone(Args[0], Context, parse_date_time_components);
 }
 
 XPathVal XPathFunctionLibrary::function_year_from_date(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   DateTimeComponents components;
-   if (!parse_date_value(Args[0].to_string(), components) or !components.has_date) {
-      return XPathVal(std::numeric_limits<double>::quiet_NaN());
-   }
-
-   return integer_result(double(components.year));
+   return calendar_component(Args[0], parse_date_value, &DateTimeComponents::has_date,
+      &DateTimeComponents::year);
 }
 
 XPathVal XPathFunctionLibrary::function_month_from_date(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   DateTimeComponents components;
-   if (!parse_date_value(Args[0].to_string(), components) or !components.has_date) {
-      return XPathVal(std::numeric_limits<double>::quiet_NaN());
-   }
-
-   return integer_result(double(components.month));
+   return calendar_component(Args[0], parse_date_value, &DateTimeComponents::has_date,
+      &DateTimeComponents::month);
 }
 
 XPathVal XPathFunctionLibrary::function_day_from_date(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   DateTimeComponents components;
-   if (!parse_date_value(Args[0].to_string(), components) or !components.has_date) {
-      return XPathVal(std::numeric_limits<double>::quiet_NaN());
-   }
-
-   return integer_result(double(components.day));
+   return calendar_component(Args[0], parse_date_value, &DateTimeComponents::has_date,
+      &DateTimeComponents::day);
 }
 
 XPathVal XPathFunctionLibrary::function_timezone_from_date(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   DateTimeComponents components;
-   if (!parse_date_value(Args[0].to_string(), components)) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
-      return XPathVal();
-   }
-
-   if (!components.has_timezone) return XPathVal();
-
-   if (Args[0].Type IS XPVT::NodeSet) return XPathVal(format_timezone_duration(components.timezone_offset_minutes));
-   return duration_result(components.timezone_offset_minutes * 60.0, false, Context);
+   return calendar_timezone(Args[0], Context, parse_date_value);
 }
 
 XPathVal XPathFunctionLibrary::function_hours_from_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   DateTimeComponents components;
-   if (!parse_time_value(Args[0].to_string(), components) or !components.has_time) {
-      return XPathVal(std::numeric_limits<double>::quiet_NaN());
-   }
-
-   return integer_result(double(components.hour));
+   return calendar_component(Args[0], parse_time_value, &DateTimeComponents::has_time,
+      &DateTimeComponents::hour);
 }
 
 XPathVal XPathFunctionLibrary::function_minutes_from_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   DateTimeComponents components;
-   if (!parse_time_value(Args[0].to_string(), components) or !components.has_time) {
-      return XPathVal(std::numeric_limits<double>::quiet_NaN());
-   }
-
-   return integer_result(double(components.minute));
+   return calendar_component(Args[0], parse_time_value, &DateTimeComponents::has_time,
+      &DateTimeComponents::minute);
 }
 
 XPathVal XPathFunctionLibrary::function_seconds_from_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   DateTimeComponents components;
-   if (!parse_time_value(Args[0].to_string(), components) or !components.has_time) {
-      return XPathVal(std::numeric_limits<double>::quiet_NaN());
-   }
-
-   return XPathVal(components.second);
+   return calendar_component(Args[0], parse_time_value, &DateTimeComponents::has_time,
+      &DateTimeComponents::second);
 }
 
 XPathVal XPathFunctionLibrary::function_timezone_from_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
+   return calendar_timezone(Args[0], Context, parse_time_value);
+}
 
-   DateTimeComponents components;
-   if (!parse_time_value(Args[0].to_string(), components)) {
+//********************************************************************************************************************
+
+static XPathVal adjust_timezone(const std::vector<XPathVal> &Args, const XPathContext &Context, XPVT Type)
+{
+   if (Args[0].is_empty()) return XPathVal();
+
+   auto value = Args[0].to_string();
+   auto invalid = [&]() {
       if (Context.expression_unsupported) *Context.expression_unsupported = true;
-      return XPathVal();
+      return XPathVal(Type, value);
+   };
+
+   auto serialise = [Type](const DateTimeComponents &Parts) {
+      if (Type IS XPVT::Date) return serialise_date_only(Parts, Parts.has_timezone);
+      if (Type IS XPVT::Time) return serialise_time_only(Parts, Parts.has_timezone);
+      return serialise_date_time_components(Parts);
+   };
+
+   auto parse = Type IS XPVT::Date ? parse_date_value : Type IS XPVT::Time ? parse_time_value :
+      parse_date_time_components;
+   DateTimeComponents parts;
+   if (not parse(value, parts)) return invalid();
+
+   int target_offset = 0;
+   if (Args.size() IS 1) target_offset = Context.eval->current_date_time().timezone_offset_minutes;
+   else if (Args[1].is_empty()) {
+      parts.has_timezone = false;
+      parts.timezone_offset_minutes = 0;
+      parts.timezone_is_utc = false;
+      return XPathVal(Type, serialise(parts));
    }
+   else if (not parse_timezone_duration(Args[1].to_string(), target_offset)) return invalid();
 
-   if (!components.has_timezone) return XPathVal();
+   std::chrono::sys_time<std::chrono::microseconds> utc_time;
+   if (not components_to_utc_time(parts, target_offset, utc_time)) return invalid();
 
-   if (Args[0].Type IS XPVT::NodeSet) return XPathVal(format_timezone_duration(components.timezone_offset_minutes));
-   return duration_result(components.timezone_offset_minutes * 60.0, false, Context);
+   auto adjusted = components_from_utc_time(utc_time, target_offset, true, Type != XPVT::Time, Type != XPVT::Date);
+   return XPathVal(Type, serialise(adjusted));
 }
 
 XPathVal XPathFunctionLibrary::function_adjust_date_time_to_timezone(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   std::string value = Args[0].to_string();
-   DateTimeComponents components;
-   if (!parse_date_time_components(value, components)) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
-      return XPathVal(XPVT::DateTime, value);
-   }
-
-   bool remove_timezone = false;
-   bool have_target = false;
-   int target_offset = 0;
-
-   if (Args.size() > 1u) {
-      if (Args[1].is_empty()) {
-         remove_timezone = true;
-      }
-      else {
-         int parsed_offset = 0;
-         if (!parse_timezone_duration(Args[1].to_string(), parsed_offset)) {
-            if (Context.expression_unsupported) *Context.expression_unsupported = true;
-            return XPathVal(XPVT::DateTime, value);
-         }
-         target_offset = parsed_offset;
-         have_target = true;
-      }
-   }
-
-   if (remove_timezone) {
-      components.has_timezone = false;
-      components.timezone_offset_minutes = 0;
-      components.timezone_is_utc = false;
-      return XPathVal(XPVT::DateTime, serialise_date_time_components(components));
-   }
-
-   if (!have_target) target_offset = Context.eval->current_date_time().timezone_offset_minutes;
-
-   std::chrono::sys_time<std::chrono::microseconds> utc_time;
-   if (!components_to_utc_time(components, target_offset, utc_time)) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
-      return XPathVal(XPVT::DateTime, value);
-   }
-
-   DateTimeComponents adjusted = components_from_utc_time(utc_time, target_offset, true, true, true);
-   return XPathVal(XPVT::DateTime, serialise_date_time_components(adjusted));
+   return adjust_timezone(Args, Context, XPVT::DateTime);
 }
 
 XPathVal XPathFunctionLibrary::function_adjust_date_to_timezone(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   std::string value = Args[0].to_string();
-   DateTimeComponents components;
-   if (!parse_date_value(value, components)) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
-      return XPathVal(XPVT::Date, value);
-   }
-
-   bool remove_timezone = false;
-   bool have_target = false;
-   int target_offset = 0;
-
-   if (Args.size() > 1u) {
-      if (Args[1].is_empty()) {
-         remove_timezone = true;
-      }
-      else {
-         int parsed_offset = 0;
-         if (!parse_timezone_duration(Args[1].to_string(), parsed_offset)) {
-            if (Context.expression_unsupported) *Context.expression_unsupported = true;
-            return XPathVal(XPVT::Date, value);
-         }
-         target_offset = parsed_offset;
-         have_target = true;
-      }
-   }
-
-   if (remove_timezone) {
-      components.has_timezone = false;
-      components.timezone_offset_minutes = 0;
-      components.timezone_is_utc = false;
-      return XPathVal(XPVT::Date, serialise_date_only(components, false));
-   }
-
-   if (!have_target) target_offset = Context.eval->current_date_time().timezone_offset_minutes;
-
-   std::chrono::sys_time<std::chrono::microseconds> utc_time;
-   if (!components_to_utc_time(components, target_offset, utc_time)) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
-      return XPathVal(XPVT::Date, value);
-   }
-
-   DateTimeComponents adjusted = components_from_utc_time(utc_time, target_offset, true, true, false);
-   return XPathVal(XPVT::Date, serialise_date_only(adjusted, true));
+   return adjust_timezone(Args, Context, XPVT::Date);
 }
 
 XPathVal XPathFunctionLibrary::function_adjust_time_to_timezone(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty() or Args[0].is_empty()) return XPathVal();
-
-   std::string value = Args[0].to_string();
-   DateTimeComponents components;
-   if (!parse_time_value(value, components)) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
-      return XPathVal(XPVT::Time, value);
-   }
-
-   bool remove_timezone = false;
-   bool have_target = false;
-   int target_offset = 0;
-
-   if (Args.size() > 1u) {
-      if (Args[1].is_empty()) {
-         remove_timezone = true;
-      }
-      else {
-         int parsed_offset = 0;
-         if (!parse_timezone_duration(Args[1].to_string(), parsed_offset)) {
-            if (Context.expression_unsupported) *Context.expression_unsupported = true;
-            return XPathVal(XPVT::Time, value);
-         }
-         target_offset = parsed_offset;
-         have_target = true;
-      }
-   }
-
-   if (remove_timezone) {
-      components.has_timezone = false;
-      components.timezone_offset_minutes = 0;
-      components.timezone_is_utc = false;
-      return XPathVal(XPVT::Time, serialise_time_only(components, false));
-   }
-
-   if (!have_target) target_offset = Context.eval->current_date_time().timezone_offset_minutes;
-
-   std::chrono::sys_time<std::chrono::microseconds> utc_time;
-   if (!components_to_utc_time(components, target_offset, utc_time)) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
-      return XPathVal(XPVT::Time, value);
-   }
-
-   DateTimeComponents adjusted = components_from_utc_time(utc_time, target_offset, true, false, true);
-   return XPathVal(XPVT::Time, serialise_time_only(adjusted, true));
+   return adjust_timezone(Args, Context, XPVT::Time);
 }
 
 XPathVal XPathFunctionLibrary::function_implicit_timezone(const std::vector<XPathVal> &Args,
@@ -590,170 +426,99 @@ XPathVal XPathFunctionLibrary::function_implicit_timezone(const std::vector<XPat
    return duration_result(Context.eval->current_date_time().timezone_offset_minutes * 60.0, false, Context);
 }
 
+//********************************************************************************************************************
+
+enum class DurationKind { Any, YearMonth, DayTime };
+
+static XPathVal duration_component(const XPathVal &Value, auto Field, DurationKind Kind = DurationKind::Any)
+{
+   if (Value.is_empty()) return XPathVal();
+
+   DurationComponents parts;
+   if (not parse_xs_duration(Value.to_string(), parts)) return XPathVal(std::numeric_limits<double>::quiet_NaN());
+   if ((Kind IS DurationKind::YearMonth) and
+       (parts.has_day or parts.has_hour or parts.has_minute or parts.has_second)) {
+      return XPathVal(std::numeric_limits<double>::quiet_NaN());
+   }
+   if ((Kind IS DurationKind::DayTime) and (parts.has_year or parts.has_month)) {
+      return XPathVal(std::numeric_limits<double>::quiet_NaN());
+   }
+
+   normalise_duration_components(parts);
+   auto number = (parts.*Field).count();
+   double value = parts.negative ? -double(number) : double(number);
+   if constexpr (std::is_integral_v<decltype(number)>) return integer_result(value);
+   else return XPathVal(value);
+}
+
 XPathVal XPathFunctionLibrary::function_years_from_duration(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   DurationComponents components;
-   DurationParseStatus status = prepare_duration_components(Args, components, false, false);
-
-   if (status IS DurationParseStatus::Empty) return XPathVal();
-   if (status IS DurationParseStatus::Error) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   double value = (double)components.years.count();
-   if (components.negative) value = -value;
-   return integer_result(value);
+   return duration_component(Args[0], &DurationComponents::years);
 }
 
 XPathVal XPathFunctionLibrary::function_months_from_duration(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   DurationComponents components;
-   DurationParseStatus status = prepare_duration_components(Args, components, false, false);
-
-   if (status IS DurationParseStatus::Empty) return XPathVal();
-   if (status IS DurationParseStatus::Error) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   double value = (double)components.months.count();
-   if (components.negative) value = -value;
-   return integer_result(value);
+   return duration_component(Args[0], &DurationComponents::months);
 }
 
 XPathVal XPathFunctionLibrary::function_days_from_duration(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   DurationComponents components;
-   DurationParseStatus status = prepare_duration_components(Args, components, false, false);
-
-   if (status IS DurationParseStatus::Empty) return XPathVal();
-   if (status IS DurationParseStatus::Error) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   double value = (double)components.days.count();
-   if (components.negative) value = -value;
-   return integer_result(value);
+   return duration_component(Args[0], &DurationComponents::days);
 }
 
 XPathVal XPathFunctionLibrary::function_hours_from_duration(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   DurationComponents components;
-   DurationParseStatus status = prepare_duration_components(Args, components, false, false);
-
-   if (status IS DurationParseStatus::Empty) return XPathVal();
-   if (status IS DurationParseStatus::Error) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   double value = (double)components.hours.count();
-   if (components.negative) value = -value;
-   return integer_result(value);
+   return duration_component(Args[0], &DurationComponents::hours);
 }
 
 XPathVal XPathFunctionLibrary::function_minutes_from_duration(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   DurationComponents components;
-   DurationParseStatus status = prepare_duration_components(Args, components, false, false);
-
-   if (status IS DurationParseStatus::Empty) return XPathVal();
-   if (status IS DurationParseStatus::Error) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   double value = (double)components.minutes.count();
-   if (components.negative) value = -value;
-   return integer_result(value);
+   return duration_component(Args[0], &DurationComponents::minutes);
 }
 
 XPathVal XPathFunctionLibrary::function_seconds_from_duration(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   DurationComponents components;
-   DurationParseStatus status = prepare_duration_components(Args, components, false, false);
-
-   if (status IS DurationParseStatus::Empty) return XPathVal();
-   if (status IS DurationParseStatus::Error) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   double value = components.seconds.count();
-   if (components.negative) value = -value;
-   return XPathVal(value);
+   return duration_component(Args[0], &DurationComponents::seconds);
 }
 
 XPathVal XPathFunctionLibrary::function_years_from_year_month_duration(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   DurationComponents components;
-   DurationParseStatus status = prepare_duration_components(Args, components, true, false);
-
-   if (status IS DurationParseStatus::Empty) return XPathVal();
-   if (status IS DurationParseStatus::Error) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   double value = (double)components.years.count();
-   if (components.negative) value = -value;
-   return integer_result(value);
+   return duration_component(Args[0], &DurationComponents::years, DurationKind::YearMonth);
 }
 
 XPathVal XPathFunctionLibrary::function_months_from_year_month_duration(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   DurationComponents components;
-   DurationParseStatus status = prepare_duration_components(Args, components, true, false);
-
-   if (status IS DurationParseStatus::Empty) return XPathVal();
-   if (status IS DurationParseStatus::Error) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   double value = (double)components.months.count();
-   if (components.negative) value = -value;
-   return integer_result(value);
+   return duration_component(Args[0], &DurationComponents::months, DurationKind::YearMonth);
 }
 
 XPathVal XPathFunctionLibrary::function_days_from_day_time_duration(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   DurationComponents components;
-   DurationParseStatus status = prepare_duration_components(Args, components, false, true);
-
-   if (status IS DurationParseStatus::Empty) return XPathVal();
-   if (status IS DurationParseStatus::Error) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   double value = (double)components.days.count();
-   if (components.negative) value = -value;
-   return integer_result(value);
+   return duration_component(Args[0], &DurationComponents::days, DurationKind::DayTime);
 }
 
 XPathVal XPathFunctionLibrary::function_hours_from_day_time_duration(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   DurationComponents components;
-   DurationParseStatus status = prepare_duration_components(Args, components, false, true);
-
-   if (status IS DurationParseStatus::Empty) return XPathVal();
-   if (status IS DurationParseStatus::Error) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   double value = (double)components.hours.count();
-   if (components.negative) value = -value;
-   return integer_result(value);
+   return duration_component(Args[0], &DurationComponents::hours, DurationKind::DayTime);
 }
 
 XPathVal XPathFunctionLibrary::function_minutes_from_day_time_duration(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   DurationComponents components;
-   DurationParseStatus status = prepare_duration_components(Args, components, false, true);
-
-   if (status IS DurationParseStatus::Empty) return XPathVal();
-   if (status IS DurationParseStatus::Error) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   double value = (double)components.minutes.count();
-   if (components.negative) value = -value;
-   return integer_result(value);
+   return duration_component(Args[0], &DurationComponents::minutes, DurationKind::DayTime);
 }
 
 XPathVal XPathFunctionLibrary::function_seconds_from_day_time_duration(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   DurationComponents components;
-   DurationParseStatus status = prepare_duration_components(Args, components, false, true);
-
-   if (status IS DurationParseStatus::Empty) return XPathVal();
-   if (status IS DurationParseStatus::Error) return XPathVal(std::numeric_limits<double>::quiet_NaN());
-
-   double value = components.seconds.count();
-   if (components.negative) value = -value;
-   return XPathVal(value);
+   return duration_component(Args[0], &DurationComponents::seconds, DurationKind::DayTime);
 }

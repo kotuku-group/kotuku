@@ -1345,7 +1345,7 @@ bool XPathParser::parse_import_module_decl(XQueryProlog &prolog)
    if (not uri) return false;
 
    XQueryModuleImport module_import;
-   module_import.target_namespace = xml::uri::normalise_uri_separators(*uri);
+   module_import.target_namespace = *uri;
 
    if (match_literal_keyword("at")) {
       while (true) {
@@ -1356,11 +1356,15 @@ bool XPathParser::parse_import_module_decl(XQueryProlog &prolog)
       }
    }
 
-   if (not prolog.declare_namespace(*prefix, module_import.target_namespace, nullptr)) {
+   std::string error;
+   if (not prolog.declare_module_import(std::move(module_import), &error)) {
+      report_error(error);
+      return false;
+   }
+   if (not prolog.declare_namespace(*prefix, *uri, nullptr)) {
       report_error("Duplicate namespace prefix declaration");
       return false;
    }
-   prolog.module_imports.push_back(std::move(module_import));
    return true;
 }
 
@@ -2611,8 +2615,10 @@ std::unique_ptr<XPathNode> XPathParser::parse_path_expr()
       else if (is_identifier_token(peek())) {
          if (is_constructor_keyword(peek())) {
             size_t lookahead = current_token + 1;
-            while ((lookahead < tokens.size()) and is_identifier_token(tokens[lookahead])) {
+            if ((lookahead < tokens.size()) and is_identifier_token(tokens[lookahead])) {
                lookahead++;
+               if ((lookahead + 1 < tokens.size()) and (tokens[lookahead].type IS XPathTokenType::COLON) and
+                   is_identifier_token(tokens[lookahead + 1])) lookahead += 2;
             }
 
             if (lookahead < tokens.size()) {
@@ -2941,7 +2947,6 @@ std::unique_ptr<XPathNode> XPathParser::parse_typeswitch_expr()
    auto default_node = std::make_unique<XPathNode>(XQueryNodeType::TYPESWITCH_DEFAULT_CASE);
    XPathTypeswitchCaseInfo default_info;
    default_info.variable_name = std::move(default_variable);
-   default_info.is_default = true;
    default_node->set_typeswitch_case_info(std::move(default_info));
    default_node->add_child(std::move(default_expr));
    typeswitch_node->add_child(std::move(default_node));
@@ -3111,48 +3116,6 @@ std::unique_ptr<XPathNode> XPathParser::parse_function_call()
 }
 
 //********************************************************************************************************************
-// Wrapper for parse_location_path() to maintain API compatibility for absolute location path parsing.
-
-std::unique_ptr<XPathNode> XPathParser::parse_absolute_location_path() {
-   return parse_location_path();
-}
-
-std::unique_ptr<XPathNode> XPathParser::parse_relative_location_path() {
-   return parse_location_path();
-}
-
-std::unique_ptr<XPathNode> XPathParser::parse_axis_specifier() {
-   return nullptr; // Handled in parse_step
-}
-
-std::unique_ptr<XPathNode> XPathParser::parse_abbreviated_step() {
-   return nullptr; // Handled in parse_step
-}
-
-std::unique_ptr<XPathNode> XPathParser::parse_argument() {
-   return parse_expr_single();
-}
-
-std::unique_ptr<XPathNode> XPathParser::parse_number()
-{
-   if (check(XPathTokenType::NUMBER)) {
-      std::string value(peek().text);
-      advance();
-      return std::make_unique<XPathNode>(XQueryNodeType::NUMBER, value);
-   }
-   return nullptr;
-}
-
-std::unique_ptr<XPathNode> XPathParser::parse_literal()
-{
-   if (check(XPathTokenType::STRING)) {
-      std::string value(peek().text);
-      advance();
-      return std::make_unique<XPathNode>(XQueryNodeType::STRING, value);
-   }
-   return nullptr;
-}
-
 std::unique_ptr<XPathNode> XPathParser::parse_variable_reference()
 {
    if (check(XPathTokenType::DOLLAR)) {
@@ -3230,8 +3193,6 @@ std::unique_ptr<XPathNode> XPathParser::parse_direct_constructor()
 
    auto element_node = std::make_unique<XPathNode>(XQueryNodeType::DIRECT_ELEMENT_CONSTRUCTOR);
    XPathConstructorInfo info;
-   info.is_direct = true;
-   info.is_empty_element = false;
 
    auto element_name = parse_constructor_qname();
    if (not element_name) return nullptr;
@@ -3312,7 +3273,6 @@ std::unique_ptr<XPathNode> XPathParser::parse_direct_constructor()
 
    if (check(XPathTokenType::EMPTY_TAG_CLOSE)) {
       (void)match(XPathTokenType::EMPTY_TAG_CLOSE);
-      info.is_empty_element = true;
       info.attributes = std::move(attributes);
       element_node->set_constructor_info(std::move(info));
       return element_node;
@@ -3461,8 +3421,6 @@ std::unique_ptr<XPathNode> XPathParser::parse_computed_element_constructor()
 {
    auto node = std::make_unique<XPathNode>(XQueryNodeType::COMPUTED_ELEMENT_CONSTRUCTOR);
    XPathConstructorInfo info;
-   info.is_direct = false;
-   info.is_empty_element = false;
 
    if (check(XPathTokenType::LBRACE)) {
       auto name_expr = parse_enclosed_expr();
@@ -3495,8 +3453,6 @@ std::unique_ptr<XPathNode> XPathParser::parse_computed_attribute_constructor()
 {
    auto node = std::make_unique<XPathNode>(XQueryNodeType::COMPUTED_ATTRIBUTE_CONSTRUCTOR);
    XPathConstructorInfo info;
-   info.is_direct = false;
-   info.is_empty_element = false;
 
    if (check(XPathTokenType::LBRACE)) {
       auto name_expr = parse_enclosed_expr();
@@ -3560,8 +3516,6 @@ std::unique_ptr<XPathNode> XPathParser::parse_computed_pi_constructor()
 {
    auto node = std::make_unique<XPathNode>(XQueryNodeType::PI_CONSTRUCTOR);
    XPathConstructorInfo info;
-   info.is_direct = false;
-   info.is_empty_element = false;
 
    if (check(XPathTokenType::LBRACE)) {
       auto target_expr = parse_enclosed_expr();

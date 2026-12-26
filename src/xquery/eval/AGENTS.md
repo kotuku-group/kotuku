@@ -46,14 +46,14 @@ Handlers must:
   CPU-friendly branching.
 * Avoid heap allocations in hot paths; prefer arena-backed storage provided by the evaluator.
 * Operator nodes produced by the parser populate cached enum hints (`BinaryOperationKind`, `UnaryOperationKind`). The
-  handlers consult `get_cached_binary_kind()` / `get_cached_unary_kind()` first and increment fallback counters when the
+  handlers consult `get_cached_binary_kind()` / `get_cached_unary_kind()` first and decode the operator text when
   hints are absent. Trace logging highlights unexpected cache misses so helper factories can be corrected quickly.
 
 ## Testing
 After modifying dispatch logic or handlers, run the module build and labelled tests:
 
 ```bash
-cmake --build build/agents --config Release --target xquery --parallel
+cmake --build build/agents --config Debug --target xquery --parallel
 cmake --install build/agents
 ctest --preset agents -L xquery
 ```

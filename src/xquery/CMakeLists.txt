@@ -72,7 +72,9 @@ target_precompile_headers(${MOD}_lib PRIVATE
 
 # Enable unity builds to speed up compilation of the xquery functions library
 
-set_target_properties(${MOD}_lib PROPERTIES UNITY_BUILD ON)
+if (NOT DEFINED CMAKE_UNITY_BUILD)
+   set_target_properties(${MOD}_lib PROPERTIES UNITY_BUILD ON)
+endif ()
 set_target_properties(${MOD}_lib PROPERTIES UNITY_BUILD_BATCH_SIZE 8)
 
 # Module Code

@@ -22,6 +22,31 @@
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+
+@Test function EmptyContentIsOneItem()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   for _, query in array<str> {
+      '"" instance of xs:string',
+      'map{} instance of map(*)',
+      '[] instance of array(*)',
+      '("" treat as item()) instance of xs:string',
+      '() instance of empty-sequence()'
+   } do
+      local err, result = xml.mtEvaluate(query)
+      assert(err is ERR_Okay and result is 'true', f'{query} returned {result} ({xml.errorMsg})')
+   end
+end
+
+@Test function AtomicTypeAssertions()
+   local xml <close> = obj.new('xml', { statement='<root n="42"/>' })
+   for _, value in array<str> { '("1", 2)', '(1, map{})', '/root/@n' } do
+      local query = value .. ' treat as xs:integer+'
+      local err = xml.mtEvaluate(query)
+      assert(err != ERR_Okay and xml.errorMsg.find('XPTY0004') != nil, f'{query} should fail with XPTY0004')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- treat as / instance of on data() sequence with a single atomic item
 
 @Test function TreatAndInstanceOnData()
