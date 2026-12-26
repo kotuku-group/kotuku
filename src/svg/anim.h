@@ -103,7 +103,7 @@ public:
 
    double get_dimension(objVector &, FIELD);
    template <class PARSE> double sample_scalar(PARSE &&, bool = true);
-   double interpolate_numeric(double, double, double, double, bool = true) const;
+   double interpolate_numeric(double, double, double, double, double = 0) const;
    static double interval_seek(double, double, double) noexcept;
    static double mod_seek(double, int) noexcept;
    static double spline_seek(const spline_path &, double) noexcept;
@@ -263,6 +263,8 @@ struct AnimSample {
    std::string_view value;
    [[nodiscard]] bool restoring() const noexcept { return not anim; }
 };
+
+static const AnimAttrDesc * anim_attribute(const AnimElementDesc &, std::string_view Name) noexcept;
 
 template <class T = float> double get_angle(kt::POINT<T> &A, kt::POINT<T> &B) {
    return std::atan2(B.y - A.y, B.x - A.x) * RAD2DEG;

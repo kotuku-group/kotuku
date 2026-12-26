@@ -167,23 +167,20 @@ double anim_motion::get_total_dist()
 }
 
 //********************************************************************************************************************
-// RepeatOffset is the value contributed by each completed iteration when accumulating.
+// RepeatOffset is the value contributed by each completed iteration when accumulating.  Underlying is the value that
+// an additive animation is composed with, or zero.
 
 double anim_base::interpolate_numeric(double From, double To, double Progress, double RepeatOffset,
-   bool ApplyAdditive) const
+   double Underlying) const
 {
-   const auto offset = To;
-
    if (accumulate and (repeat_index > 0) and !(values.empty() and from.empty() and !to.empty())) {
       // Each completed iteration contributes its final value, regardless of the current keyframe.
       From += RepeatOffset * repeat_index;
       To += RepeatOffset * repeat_index;
    }
 
-   if (ApplyAdditive and (additive IS ADD::SUM)) {
-      From += offset;
-      To   += offset;
-   }
+   From += Underlying;
+   To   += Underlying;
 
    if (calc_mode IS CMODE::DISCRETE) {
       if (Progress < 0.5) return From;
@@ -301,8 +298,8 @@ template <class DISTANCE> void anim_base::select_values(DISTANCE &&Distance, siz
 
 //********************************************************************************************************************
 // Return an interpolated scalar from the values or from/to/by settings.  Parse converts each keyframe, and the
-// underlying value for to-only and by-only animations, to the number space that is interpolated.  It returns nullopt
-// for an unreadable value, which counts as zero.
+// underlying value for to-only, by-only and additive animations, to the number space that is interpolated.  It returns
+// nullopt for an unreadable value, which counts as zero.
 
 template <class PARSE> double anim_base::sample_scalar(PARSE &&Parse, bool ApplyAdditive)
 {
@@ -345,8 +342,18 @@ template <class PARSE> double anim_base::sample_scalar(PARSE &&Parse, bool Apply
    else return 0;
 
    if (values.empty()) seek_to = range_progress();
-   const double repeat_offset = values.empty() ? to_val : read(values.back());
-   return interpolate_numeric(from_val, to_val, seek_to, repeat_offset, ApplyAdditive);
+
+   // To-only and by-only animations already start from the underlying value, so only 'by' accumulates and the additive
+   // mode has no further effect.
+
+   const bool underlying_start = values.empty() and from.empty();
+   double repeat_offset = to_val;
+   if (not values.empty()) repeat_offset = read(values.back());
+   else if (underlying_start and to.empty()) repeat_offset = read(by);
+
+   const bool adds_underlying = ApplyAdditive and (additive IS ADD::SUM) and (not underlying_start) and
+      (not target_attrib_orig.empty());
+   return interpolate_numeric(from_val, to_val, seek_to, repeat_offset, adds_underlying ? read(target_attrib_orig) : 0);
 }
 
 //********************************************************************************************************************
