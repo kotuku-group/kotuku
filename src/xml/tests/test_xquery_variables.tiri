@@ -1,4 +1,4 @@
--- Test script for XML SetVariable method
+-- Test XQuery variable binding with acSetKey() and mtEvaluate() against XML documents
 
    include 'xml'
 
@@ -74,7 +74,8 @@ end
 
 @Test function MultipleVariables()
    xml = obj.new("xml", {
-      statement = '<root><item type="book" name="first">Hello</item><item type="magazine" name="second">World</item></root>'
+      statement = '<root><item type="book" name="first">Hello</item>' ..
+         '<item type="magazine" name="second">World</item></root>'
    })
 
    xq = obj.new('xquery', { statement= '//item[@name=$namevar and @type=$typevar]' })

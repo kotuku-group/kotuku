@@ -2244,7 +2244,13 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
                      const auto saved_time = mFilterTime;
                      if (const auto time = Pattern->scene_time(); std::isfinite(time)) mFilterTime = time;
+
+                     // The pattern's viewport is the root of its own scene.  With no current view, any definitions that
+                     // follow it in that scene are ignored, as they are for a cached tile.
+
+                     mView = nullptr;
                      draw_vectors((extVectorViewport *)Pattern->Viewport, state);
+                     mView = view;
                      mFilterTime = saved_time;
                   };
 

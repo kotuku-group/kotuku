@@ -345,7 +345,6 @@ XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t
       value.node_set_string_override.reset();
       value.preserve_node_order = false;
       value.schema_type_info.reset();
-      value.schema_validated = false;
 
       if (has_existing) {
          value.node_set.push_back(nullptr);

@@ -131,7 +131,7 @@ local err = xml.acDataFeed(nil, DATA_XML, '<first>First element</first>')
         <param type="STRING *" name="Result">The evaluation result is returned here.</param>
       </input>
       <description>
-<p>The Evaluate method allows the execution of XPath 2.0+ and XQuery 1.0+ expressions against the data contained within the XML object.  This is a lazy execution method that compiles and evaluates the provided expression in a single step, returning the result as a string.  For more complex scenarios or repeated evaluations, consider using the Compile and Evaluate functions in the XPath module.</p>
+<p>The Evaluate method allows the execution of XPath 2.0+ and XQuery 1.0+ expressions against the data contained within the XML object.  This is a lazy execution method that compiles and evaluates the provided expression in a single step, returning the result as a string.  For repeated evaluations, create an <class name="XQuery">XQuery</class> object and reuse its compiled statement.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
@@ -734,8 +734,7 @@ local err = xml.acDataFeed(nil, DATA_XML, '<first>First element</first>')
       <access read="R" write="I">Read/Init</access>
       <type>OBJECTPTR</type>
       <description>
-<p>An XML document can be loaded from another object by referencing it here, on the condition that the object's class supports the Read action.</p>
-<p>If set post-initialisation, all currently loaded data will be cleared and the source object will be parsed automatically.</p>
+<p>Set Source before initialisation to read XML from an object that supports the Read action.  To replace the document after initialisation, set <fl>Path</fl> or <fl>Statement</fl>.</p>
       </description>
     </field>
 
@@ -778,7 +777,7 @@ local err = xml.acDataFeed(nil, DATA_XML, '<first>First element</first>')
     <constants lookup="XMF" comment="Standard flags for the XML class.">
       <const name="HAS_SCHEMA">Automatically defined when a schema has been loaded into the XML object.</const>
       <const name="INCLUDE_COMMENTS">By default, comments are stripped when parsing XML input unless this flag is specified.</const>
-      <const name="INCLUDE_SIBLINGS">Include siblings when building an XML string (<action>GetXMLString</action> only)</const>
+      <const name="INCLUDE_SIBLINGS">Include following siblings in <code>Serialise()</code>.</const>
       <const name="INCLUDE_WHITESPACE">By default the XML parser will skip content between tags when they contain pure whitespace.  Setting this flag will retain all whitespace.</const>
       <const name="INDENT">Indent the output of serialised XML to improve readability.</const>
       <const name="LOCK_REMOVE">Prevents removal of tags from the XML tree.  This specifically affects the RemoveTag and RemoveXPath methods.</const>

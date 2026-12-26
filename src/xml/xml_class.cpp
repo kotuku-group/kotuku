@@ -32,7 +32,21 @@ notation and identifier data, but it does not load or validate external DTDs.  U
 
 *********************************************************************************************************************/
 
-// Use in search() calls to report the first matching tag.  Expects an int reference in the Meta parameter.
+// Compile explicitly so the query remains available for diagnostics if initialisation fails.
+
+static kt::Create<objXQuery> compile_xquery(extXML *Self, std::string_view Statement)
+{
+   kt::Create<objXQuery> query;
+   if (query.ok()) {
+      query.error = query->setStatement(Statement);
+      if (query.ok()) query.error = query->init();
+      if (not query.ok()) Self->ErrorMsg = query->ErrorMsg;
+   }
+   return query;
+}
+
+//********************************************************************************************************************
+// Use in search() calls to report the first matching tag.
 
 struct matching_tag_opt {
    int tag_id = 0;
@@ -45,6 +59,23 @@ static ERR save_matching_tag(extXML *Self, int TagID, CSTRING Attrib, matching_t
    Result.tag_id = TagID;
    if (Attrib) Result.attrib.assign(Attrib);
    return ERR::Terminate; // We only want the first match
+}
+
+//********************************************************************************************************************
+
+static ERR find_first_xpath_tag(extXML *Self, objXQuery *Query, matching_tag_opt &Result,
+   CSTRING NoMatch = "XPath did not resolve to a valid location.")
+{
+   auto callback = C_FUNCTION(save_matching_tag, &Result);
+   auto error = Query->search(Self, callback, 0, XEF::NIL);
+   if (error IS ERR::Terminate) return ERR::Okay;
+   if (error IS ERR::Okay) {
+      if (NoMatch) Self->ErrorMsg = NoMatch;
+      return ERR::Search;
+   }
+
+   Self->ErrorMsg = Query->ErrorMsg;
+   return error;
 }
 
 //********************************************************************************************************************
@@ -175,8 +206,8 @@ Evaluate: Run an XQuery expression against the XML data.
 
 The Evaluate method allows the execution of XPath 2.0+ and XQuery 1.0+ expressions against the data contained within
 the XML object.  This is a lazy execution method that compiles and evaluates the provided expression in a single
-step, returning the result as a string.  For more complex scenarios or repeated evaluations, consider using the
-Compile and Evaluate functions in the XPath module.
+step, returning the result as a string.  For repeated evaluations, create an @XQuery object and reuse its compiled
+statement.
 
 -INPUT-
 strview Statement: An XQuery expression to evaluate.
@@ -203,32 +234,18 @@ static ERR XML_Evaluate(extXML *Self, struct xml::Evaluate *Args)
 
    log.branch("");
 
-   objXQuery *xq;
-   if (!NewObject(CLASSID::XQUERY, &xq)) {
-      xq->setStatement(Args->Statement);
-      if (auto error = xq->init(); !error) {
-         if (error = xq->evaluate(Self, 0, XEF::NIL); !error) {
-            std::string_view result;
-            if (!xq->getResultString(result)) Args->Result->assign(result);
-            else error = ERR::FieldNotSet;
-            FreeResource(xq);
-            return error;
-         }
-         else {
-            std::string_view sv;
-            if (!xq->getErrorMsg(sv)) Self->ErrorMsg.assign(sv);
-            FreeResource(xq);
-            return error;
-         }
-      }
-      else {
-         std::string_view sv;
-         if (!xq->getErrorMsg(sv)) Self->ErrorMsg.assign(sv);
-         FreeResource(xq);
-         return error;
-      }
+   auto query = compile_xquery(Self, Args->Statement);
+   if (not query.ok()) return query.error;
+
+   if (auto error = query->evaluate(Self, 0, XEF::NIL); error != ERR::Okay) {
+      Self->ErrorMsg = query->ErrorMsg;
+      return error;
    }
-   else return log.warning(ERR::NewObject);
+
+   std::string_view result;
+   if (query->getResultString(result) != ERR::Okay) return ERR::FieldNotSet;
+   Args->Result->assign(result);
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -267,43 +284,19 @@ static ERR XML_Filter(extXML *Self, struct xml::Filter *Args)
 
    if ((not Args) or Args->XPath.empty()) return log.warning(ERR::NullArgs);
 
-   objXQuery *xq;
-   if (!NewObject(CLASSID::XQUERY, &xq)) {
-      xq->setStatement(Args->XPath);
-      if (auto error = xq->init(); !error) {
-         matching_tag_opt opt;
-         auto callback = C_FUNCTION(save_matching_tag, &opt);
-         if (error = xq->search(Self, callback, 0, XEF::NIL); error IS ERR::Terminate) {
-            if (opt.tag_id) {
-               auto tag = Self->getTag(opt.tag_id);
-               auto new_tags = TAGS(tag, tag + 1);
-               Self->Tags = std::move(new_tags);
-               Self->modified();
-            }
-            FreeResource(xq);
-            return ERR::Okay;
-         }
-         else {
-            if (!error) { // Nothing found
-               error = ERR::Search;
-               Self->ErrorMsg = "No matching tag found";
-            }
-            else {
-               std::string_view str;
-               if (!xq->getErrorMsg(str)) Self->ErrorMsg = str;
-            }
-            FreeResource(xq);
-            return error;
-         }
-      }
-      else {
-         std::string_view sv;
-         if (!xq->getErrorMsg(sv)) Self->ErrorMsg.assign(sv);
-         FreeResource(xq);
-         return error;
-      }
+   auto query = compile_xquery(Self, Args->XPath);
+   if (not query.ok()) return query.error;
+
+   matching_tag_opt opt;
+   auto error = find_first_xpath_tag(Self, *query, opt, "No matching tag found");
+   if (error != ERR::Okay) return error;
+   if (opt.tag_id) {
+      auto tag = Self->getTag(opt.tag_id);
+      Self->Tags = TAGS(tag, tag + 1);
+      Self->Tags[0].ParentID = 0;
+      Self->modified();
    }
-   else return log.warning(ERR::NewObject);
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -364,49 +357,25 @@ static ERR XML_Search(extXML *Self, struct xml::Search *Args)
    }
    if (Self->Tags.empty()) return ERR::NoData;
 
-   objXQuery *xq;
-   if (!NewObject(CLASSID::XQUERY, &xq)) {
-      xq->setStatement(Args->Expression);
+   auto query = compile_xquery(Self, Args->Expression);
+   if (not query.ok()) return query.error;
 
-      if (auto error = xq->init(); !error) {
-         matching_tag_opt opt;
-
-         FUNCTION callback;
-         if (Args->Callback.defined()) {
-            opt.callback = &Args->Callback;
-            callback = C_FUNCTION(find_all_tags, &opt);
-            error = xq->search((objXML *)Self, callback, 0, XEF::NIL);
-         }
-         else {
-            callback = C_FUNCTION(save_matching_tag, &opt);
-            error = xq->search((objXML *)Self, callback, 0, XEF::NIL);
-            if (error IS ERR::Terminate) error = ERR::Okay; // Terminate means a match was accepted
-            else if (!error) error = ERR::Search; // Nothing found
-         }
-
-         if (!error) {
-            FreeResource(xq);
-
-            if ((Self->Flags & XMF::LOG_ALL) != XMF::NIL) log.msg("Found tag %d, Attrib: %s", opt.tag_id, opt.attrib.c_str());
-            Args->Result = opt.tag_id;
-            return ERR::Okay;
-         }
-         else {
-            std::string_view sv;
-            if ((!xq->getErrorMsg(sv)) and (not sv.empty())) Self->ErrorMsg.assign(sv);
-            FreeResource(xq);
-            if (Args->Callback.defined() and (error IS ERR::Search)) return ERR::Okay;
-            else return error;
-         }
-      }
-      else {
-         std::string_view sv;
-         if (!xq->getErrorMsg(sv)) Self->ErrorMsg.assign(sv);
-         FreeResource(xq);
-         return error;
+   matching_tag_opt opt;
+   if (Args->Callback.defined()) {
+      opt.callback = &Args->Callback;
+      auto callback = C_FUNCTION(find_all_tags, &opt);
+      if (auto error = query->search(Self, callback, 0, XEF::NIL); error != ERR::Okay) {
+         if (not query->ErrorMsg.empty()) Self->ErrorMsg = query->ErrorMsg;
+         return (error IS ERR::Search) ? ERR::Okay : error;
       }
    }
-   else return ERR::NewObject;
+   else if (auto error = find_first_xpath_tag(Self, *query, opt, nullptr); error != ERR::Okay) return error;
+
+   if ((Self->Flags & XMF::LOG_ALL) != XMF::NIL) {
+      log.msg("Found tag %d, Attrib: %s", opt.tag_id, opt.attrib.c_str());
+   }
+   Args->Result = opt.tag_id;
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -527,16 +496,7 @@ static ERR XML_GetContent(extXML *Self, struct xml::GetContent *Args)
    Args->Buffer->clear();
 
    if (auto tag = Self->getTag(Args->Index)) {
-      if (not tag->Children.empty()) {
-         for (auto &scan : tag->Children) {
-            if (scan.Attribs.empty()) continue; // Sanity check (there should always be at least 1 attribute)
-
-            if (scan.Attribs[0].isContent()) {
-               Args->Buffer->append(scan.Attribs[0].Value);
-            }
-         }
-      }
-
+      *Args->Buffer = tag->getContent();
       return ERR::Okay;
    }
    else return log.warning(ERR::NotFound);
@@ -881,8 +841,7 @@ static ERR XML_InsertXML(extXML *Self, struct xml::InsertXML *Args)
    else if (Args->Where IS XMI::PREV) {
       CURSOR it;
       if (auto tags = Self->getInsert(src, it)) {
-        if (it IS tags->begin()) tags->insert(it, insert.begin(), insert.end());
-        else tags->insert(it, insert.begin(), insert.end());
+         tags->insert(it, insert.begin(), insert.end());
       }
       else return log.warning(ERR::NotFound);
    }
@@ -946,7 +905,7 @@ mutates-object, copies-input
 
 *********************************************************************************************************************/
 
-ERR XML_InsertXPath(extXML *Self, struct xml::InsertXPath *Args)
+static ERR XML_InsertXPath(extXML *Self, struct xml::InsertXPath *Args)
 {
    kt::Log log;
 
@@ -955,41 +914,16 @@ ERR XML_InsertXPath(extXML *Self, struct xml::InsertXPath *Args)
 
    log.branch("Insert: %d, XPath: %.*s", int(Args->Where), int(Args->XPath.size()), Args->XPath.data());
 
-   objXQuery *xq;
-   if (!NewObject(CLASSID::XQUERY, &xq)) {
-      xq->setStatement(Args->XPath);
-      if (auto error = xq->init(); !error) {
-         matching_tag_opt opt;
-         auto callback = C_FUNCTION(save_matching_tag, &opt);
-         if (error = xq->search((objXML *)Self, callback, 0, XEF::NIL); error IS ERR::Terminate) {
-            xml::InsertXML insert { .Index = opt.tag_id, .Where = Args->Where, .XML = Args->XML };
-            if (error = XML_InsertXML(Self, &insert); !error) {
-               Args->Result = insert.Result;
-            }
-            FreeResource(xq);
-            return error;
-         }
-         else {
-            if (!error) {
-               error = ERR::Search; // No match found
-               Self->ErrorMsg = "XPath did not resolve to a valid location.";
-            }
-            else {
-               std::string_view sv;
-               if (!xq->getErrorMsg(sv)) Self->ErrorMsg.assign(sv);
-            }
-            FreeResource(xq);
-            return error;
-         }
-      }
-      else {
-         std::string_view sv;
-         if (!xq->getErrorMsg(sv)) Self->ErrorMsg.assign(sv);
-         FreeResource(xq);
-         return error;
-      }
-   }
-   else return log.warning(ERR::NewObject);
+   auto query = compile_xquery(Self, Args->XPath);
+   if (not query.ok()) return query.error;
+
+   matching_tag_opt opt;
+   if (auto error = find_first_xpath_tag(Self, *query, opt); error != ERR::Okay) return error;
+
+   xml::InsertXML insert { .Index = opt.tag_id, .Where = Args->Where, .XML = Args->XML };
+   if (auto error = XML_InsertXML(Self, &insert); error != ERR::Okay) return error;
+   Args->Result = insert.Result;
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -1176,27 +1110,11 @@ static ERR XML_RemoveTag(extXML *Self, struct xml::RemoveTag *Args)
    int count = Args->Total;
    if (count < 1) count = 1;
 
-   if (auto tag = Self->getTag(Args->Index)) {
-      if (tag->ParentID) {
-         if (auto parent = Self->getTag(tag->ParentID)) {
-            for (auto it=parent->Children.begin(); it != parent->Children.end(); it++) {
-               if (it->ID IS Args->Index) {
-                  parent->Children.erase(it, it + count);
-                  Self->modified();
-                  return ERR::Okay;
-               }
-            }
-         }
-      }
-      else { // No parent, access the root level
-         for (auto it=Self->Tags.begin(); it != Self->Tags.end(); it++) {
-            if (it->ID IS Args->Index) {
-               Self->Tags.erase(it, it + count);
-               Self->modified();
-               return ERR::Okay;
-            }
-         }
-      }
+   CURSOR it;
+   if (auto tags = Self->getInsert(Args->Index, it)) {
+      tags->erase(it, it + count);
+      Self->modified();
+      return ERR::Okay;
    }
 
    return log.warning(ERR::NotFound);
@@ -1248,47 +1166,30 @@ static ERR XML_RemoveXPath(extXML *Self, struct xml::RemoveXPath *Args)
    if (limit IS -1) limit = 0x7fffffff;
    else if (not limit) limit = 1;
 
-   objXQuery *xq;
-   if (!NewObject(CLASSID::XQUERY, &xq)) {
-      xq->setStatement(Args->XPath);
-      if (auto error = xq->init(); !error) {
-         while (limit > 0) {
-            matching_tag_opt opt;
-            auto callback = C_FUNCTION(save_matching_tag, &opt);
-            if (xq->search((objXML *)Self, callback, 0, XEF::NIL) != ERR::Terminate) break;
-            auto tag = Self->getTag(opt.tag_id);
-            if (!tag) break; // Sanity check
+   auto query = compile_xquery(Self, Args->XPath);
+   if (not query.ok()) return query.error;
 
-            if (not opt.attrib.empty()) { // Remove an attribute
-               auto it = std::ranges::find_if(tag->Attribs, [&](const auto& a) {
-                  return kt::iequals(opt.attrib, a.Name);
-               });
-               if (it != tag->Attribs.end()) tag->Attribs.erase(it);
-            }
-            else if (tag->ParentID) {
-               if (auto parent = Self->getTag(tag->ParentID)) {
-                  auto it = std::ranges::find_if(parent->Children, [&](const auto& child) {
-                     return tag->ID IS child.ID;
-                  });
-                  if (it != parent->Children.end()) parent->Children.erase(it);
-               }
-            }
-            else {
-               auto it = std::ranges::find_if(Self->Tags, [&](const auto& scan) {
-                  return tag->ID IS scan.ID;
-               });
-               if (it != Self->Tags.end()) Self->Tags.erase(it);
-            }
-            limit--;
-         }
+   while (limit > 0) {
+      matching_tag_opt opt;
+      auto callback = C_FUNCTION(save_matching_tag, &opt);
+      if (query->search(Self, callback, 0, XEF::NIL) != ERR::Terminate) break;
+      auto tag = Self->getTag(opt.tag_id);
+      if (not tag) break;
+
+      if (not opt.attrib.empty()) {
+         auto it = std::ranges::find_if(tag->Attribs, [&](const auto &attrib) {
+            return kt::iequals(opt.attrib, attrib.Name);
+         });
+         if (it != tag->Attribs.end()) tag->Attribs.erase(it);
       }
       else {
-         std::string_view sv;
-         if (!xq->getErrorMsg(sv)) Self->ErrorMsg.assign(sv);
-         FreeResource(xq);
-         return error;
+         CURSOR it;
+         auto tags = Self->getInsert(tag, it);
+         if (not tags) break;
+         tags->erase(it);
+         Self->StaleMap = true; // The next search needs the new addresses of the remaining siblings.
       }
-      FreeResource(xq);
+      limit--;
    }
 
    Self->modified();
@@ -1434,26 +1335,10 @@ static ERR XML_Serialise(extXML *Self, struct xml::Serialise *Args)
    if (not tag) return log.warning(ERR::NotFound);
 
    if ((Args->Flags & XMF::INCLUDE_SIBLINGS) != XMF::NIL) {
-      if (auto parent = Self->getTag(tag->ParentID)) {
-         auto it = parent->Children.begin();
-         for (; it != parent->Children.end(); it++) {
-            if (it->ID IS Args->Index) break;
-         }
-
-         for (; it != parent->Children.end(); it++) {
-            serialise_xml(*it, buffer, Args->Flags);
-         }
-      }
-      else {
-         auto it = Self->Tags.begin();
-         for (; it != Self->Tags.end(); it++) {
-            if (it IS tag) break;
-         }
-
-         for (; it != Self->Tags.end(); it++) {
-            serialise_xml(*it, buffer, Args->Flags);
-         }
-      }
+      CURSOR it;
+      auto tags = Self->getInsert(tag, it);
+      if (not tags) return log.warning(ERR::NotFound);
+      for (; it != tags->end(); ++it) serialise_xml(*it, buffer, Args->Flags);
    }
    else serialise_xml(*tag, buffer, Args->Flags);
 
@@ -1614,64 +1499,39 @@ static ERR XML_SetKey(extXML *Self, struct acSetKey *Args)
    if (not Args) return log.warning(ERR::NullArgs);
    if ((Self->Flags & XMF::READ_ONLY) != XMF::NIL) return log.warning(ERR::ReadOnly);
 
-   objXQuery *xq;
-   if (!NewObject(CLASSID::XQUERY, &xq)) {
-      xq->setStatement(std::string_view(Args->Key));
-      if (auto error = xq->init(); !error) {
-         matching_tag_opt opt;
-         auto callback = C_FUNCTION(save_matching_tag, &opt);
-         if (error = xq->search((objXML *)Self, callback, 0, XEF::NIL); error IS ERR::Terminate) {
-            auto tag = Self->getTag(opt.tag_id);
-            if (not tag) {
-               FreeResource(xq);
-               return log.warning(ERR::SanityCheckFailed);
-            }
-
-            if (not opt.attrib.empty()) { // Updating or adding an attribute
-               auto it = std::ranges::find_if(tag->Attribs, [&](const auto& a) {
-                  return kt::iequals(opt.attrib, a.Name);
-               });
-
-               if (it != tag->Attribs.end()) it->Value = Args->Value; // Modify existing
-               else tag->Attribs.emplace_back(std::string(opt.attrib), std::string(Args->Value)); // Add new
-               Self->Modified++;
-            }
-            else if (not tag->Children.empty()) { // Update existing content
-               tag->Children[0].Attribs[0].Value = Args->Value;
-               Self->Modified++;
-            }
-            else {
-               tag->Children.emplace_back(XTag(glTagID++, 0, {
-                  { "", std::string(Args->Value) }
-               }));
-               Self->modified();
-            }
-            FreeResource(xq);
-            return ERR::Okay;
-         }
-         else {
-            if (!error) {
-               Self->ErrorMsg = "XPath did not resolve to a valid location.";
-               error = ERR::Search;
-            }
-            else {
-               std::string_view sv;
-               if (!xq->getErrorMsg(sv)) Self->ErrorMsg.assign(sv);
-               FreeResource(xq);
-            }
-            log.warning("Failed to find '%.*s'", int(Args->Key.size()), Args->Key.data());
-            return error;
-         }
-      }
-      else {
-         std::string_view sv;
-         if (!xq->getErrorMsg(sv)) Self->ErrorMsg.assign(sv);
-         FreeResource(xq);
-         log.msg("Failed to compile '%.*s'", int(Args->Key.size()), Args->Key.data());
-         return error;
-      }
+   auto query = compile_xquery(Self, Args->Key);
+   if (not query.ok()) {
+      log.msg("Failed to compile '%.*s'", int(Args->Key.size()), Args->Key.data());
+      return query.error;
    }
-   else return log.warning(ERR::NewObject);
+
+   matching_tag_opt opt;
+   if (auto error = find_first_xpath_tag(Self, *query, opt); error != ERR::Okay) {
+      log.warning("Failed to find '%.*s'", int(Args->Key.size()), Args->Key.data());
+      return error;
+   }
+
+   auto tag = Self->getTag(opt.tag_id);
+   if (not tag) return log.warning(ERR::SanityCheckFailed);
+
+   if (not opt.attrib.empty()) {
+      auto it = std::ranges::find_if(tag->Attribs, [&](const auto &attrib) {
+         return kt::iequals(opt.attrib, attrib.Name);
+      });
+
+      if (it != tag->Attribs.end()) it->Value = Args->Value;
+      else tag->Attribs.emplace_back(opt.attrib, Args->Value);
+      Self->Modified++;
+   }
+   else if (not tag->Children.empty()) {
+      tag->Children[0].Attribs[0].Value = Args->Value;
+      Self->Modified++;
+   }
+   else {
+      tag->Children.emplace_back(XTag(glTagID++, 0, { { "", Args->Value } }));
+      Self->modified();
+   }
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -1760,31 +1620,17 @@ static ERR XML_Sort(extXML *Self, struct xml::Sort *Args)
       if (not tag) return ERR::Okay;
    }
    else {
-      objXQuery *xq;
-      if (!NewObject(CLASSID::XQUERY, &xq)) {
-         xq->setStatement(Args->XPath);
-         if (auto error = xq->init(); !error) {
-            matching_tag_opt opt;
-            auto callback = C_FUNCTION(save_matching_tag, &opt.tag_id);
-            if (error = xq->search((objXML *)Self, callback, 0, XEF::NIL); error != ERR::Terminate) {
-               std::string_view sv;
-               if (!xq->getErrorMsg(sv)) Self->ErrorMsg.assign(sv);
-               FreeResource(xq);
-               return log.warning(ERR::Search);
-            }
+      auto query = compile_xquery(Self, Args->XPath);
+      if (not query.ok()) return log.warning(query.error);
 
-            FreeResource(xq);
-
-            branch = &Self->Map[opt.tag_id]->Children;
-         }
-         else {
-            std::string_view sv;
-            if (!xq->getErrorMsg(sv)) Self->ErrorMsg.assign(sv);
-            FreeResource(xq);
-            return log.warning(error);
-         }
+      matching_tag_opt opt;
+      auto callback = C_FUNCTION(save_matching_tag, &opt.tag_id);
+      if (query->search(Self, callback, 0, XEF::NIL) != ERR::Terminate) {
+         Self->ErrorMsg = query->ErrorMsg;
+         return log.warning(ERR::Search);
       }
-      else return log.warning(ERR::NewObject);
+
+      branch = &Self->Map[opt.tag_id]->Children;
    }
 
    if (branch->size() < 2) return ERR::Okay;
@@ -1924,7 +1770,10 @@ establish the base path for relative references in XQuery statements (e.g. for i
 
 static ERR SET_Path(extXML *Self, const std::string_view &Value)
 {
-   if (Self->Source) SET_Source(Self, nullptr);
+   if (Self->Source) {
+      Self->Source = nullptr;
+      Self->Statement.clear();
+   }
    if (not Self->Path.empty()) Self->Path.clear();
 
    if (Value.starts_with("string:")) {
@@ -1965,32 +1814,8 @@ SystemID: System identifier from a parsed DOCTYPE declaration.
 -FIELD-
 Source: Set this field if the XML data is to be sourced from another object.
 
-An XML document can be loaded from another object by referencing it here, on the condition that the object's class
-supports the Read action.
-
-If set post-initialisation, all currently loaded data will be cleared and the source object will be parsed
-automatically.
-
-*********************************************************************************************************************/
-
-static ERR SET_Source(extXML *Self, OBJECTPTR Value)
-{
-   if (not Self->Path.empty()) Self->Path.clear();
-   Self->Statement.clear();
-
-   if (Value) {
-      Self->Source = Value;
-      if (Self->initialised()) {
-         parse_source(Self);
-         return Self->ParseError;
-      }
-   }
-   else Self->Source = nullptr;
-
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
+Set Source before initialisation to read XML from an object that supports the Read action.  To replace the document
+after initialisation, set #Path or #Statement.
 
 -FIELD-
 Statement: XML data is processed through this field.
@@ -2237,67 +2062,30 @@ static ERR XML_ValidateDocument(extXML *Self, void *Args)
       return log.warning(ERR::Search);
    }
 
-   std::string schema_namespace = context.target_namespace;
-   bool schema_has_namespace = !schema_namespace.empty();
+   const auto &schema_namespace = context.target_namespace;
+   const bool schema_has_namespace = not schema_namespace.empty();
+   std::string_view root_namespace;
 
-   std::string root_namespace;
-   bool root_has_namespace = false;
-
-   auto assign_root_namespace = [&](const std::string &value)
-   {
-      if (root_has_namespace) return;
-      if (value.empty()) return;
-
-      root_namespace = value;
-      root_has_namespace = true;
-   };
-
-   if (document_root->NamespaceID != 0u) {
-      if (auto uri = Self->getNamespaceURI(document_root->NamespaceID)) {
-         assign_root_namespace(*uri);
-      }
-      else {
+   if (document_root->NamespaceID) {
+      auto uri = Self->getNamespaceURI(document_root->NamespaceID);
+      if (not uri) {
          Self->ErrorMsg = "Root element namespace is not registered within this document.";
          return log.warning(ERR::InvalidData);
       }
+      root_namespace = *uri;
    }
 
-   if (not root_has_namespace) {
-      std::string root_prefix;
-      if (!document_root->Attribs.empty()) {
-         std::string_view qualified_name(document_root->Attribs[0].Name);
-         auto colon = qualified_name.find(':');
-         if (colon != std::string::npos) {
-            root_prefix.assign(qualified_name.begin(), qualified_name.begin() + colon);
-         }
+   if (root_namespace.empty()) {
+      std::string_view name = document_root->Attribs[0].Name;
+      if (auto colon = name.find(':'); colon != std::string_view::npos) {
+         if (auto uri = Self->resolvePrefix(name.substr(0, colon), *document_root, false)) root_namespace = *uri;
       }
-
-      std::string prefix_attribute;
-      if (!root_prefix.empty()) {
-         prefix_attribute = std::format("xmlns:{}", root_prefix);
-      }
-
-      if (!prefix_attribute.empty()) {
-         for (size_t index = 1u; index < document_root->Attribs.size(); ++index) {
-            const auto &attrib = document_root->Attribs[index];
-            if (kt::iequals(attrib.Name, prefix_attribute)) {
-               assign_root_namespace(attrib.Value);
-               break;
-            }
-         }
-      }
-
-      if (!root_has_namespace) {
-         for (size_t index = 1u; index < document_root->Attribs.size(); ++index) {
-            const auto &attrib = document_root->Attribs[index];
-            if (kt::iequals(attrib.Name, "xmlns")) {
-               assign_root_namespace(attrib.Value);
-               break;
-            }
-         }
+      if (root_namespace.empty()) {
+         if (auto uri = Self->resolvePrefix({}, *document_root, false)) root_namespace = *uri;
       }
    }
 
+   const bool root_has_namespace = not root_namespace.empty();
    if (schema_has_namespace and (not root_has_namespace)) {
       Self->ErrorMsg = std::format("Root element is missing the schema target namespace '{}'.", schema_namespace);
       return log.warning(ERR::Search);
@@ -2314,7 +2102,7 @@ static ERR XML_ValidateDocument(extXML *Self, void *Args)
       return log.warning(ERR::Search);
    }
 
-   xml::schema::TypeChecker checker(xml::schema::registry(), Self->SchemaContext.get(), &Self->ErrorMsg);
+   xml::schema::TypeChecker checker(xml::schema::registry(), &Self->ErrorMsg);
    checker.clear_error();
 
    if (checker.validate_element(*document_root, *descriptor)) {

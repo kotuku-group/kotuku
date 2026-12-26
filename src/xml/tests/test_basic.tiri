@@ -24,7 +24,7 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
--- Test the FindTag() callbacks and GetTag() method.
+-- Test the Search() callbacks and GetTag() method.
 
 @Test function Indexing()
    totalFunctions = 0
@@ -102,7 +102,7 @@ end
       if (not first) then first = func.children[0].attribs[0].value end
       last = func.children[0].attribs[0].value
    end)
-   assert(err is ERR_Okay, "FindTag() failed.")
+   assert(err is ERR_Okay, "Search() failed.")
 
    assert(first is "A.FirstFunction", "List not sorted as expected.")
    assert(last is "Z.LastFunction", "List not sorted as expected.")

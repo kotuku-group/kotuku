@@ -304,12 +304,7 @@ inline void NewAttrib(XTag *Tag, const std::string_view Name, const T Value) {
 }
 
 inline std::string GetContent(const XTag &Tag) {
-   std::string value;
-   for (auto &scan : Tag.Children) {
-      if (scan.Attribs.empty()) continue;
-      if (scan.Attribs[0].isContent()) value.append(scan.Attribs[0].Value);
-   }
-   return value;
+   return Tag.getContent();
 }
 
 //********************************************************************************************************************

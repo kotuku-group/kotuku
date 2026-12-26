@@ -27,11 +27,19 @@ namespace xml::schema
       // Retrieves the value of the named attribute from the supplied node if present.
       std::string find_attribute_value(const XTag &Node, std::string_view Name)
       {
-         for (size_t index = 1u; index < Node.Attribs.size(); ++index) {
-            const auto &Attrib = Node.Attribs[index];
-            if (kt::iequals(Attrib.Name, Name)) return Attrib.Value;
+         if (auto value = Node.attrib(Name)) return *value;
+         return {};
+      }
+
+      std::string extract_restriction_base(const XTag &Node)
+      {
+         for (const auto &child : Node.Children) {
+            if (child.Attribs.empty()) continue;
+            if (is_named(extract_local_name(child.Attribs[0].Name), "restriction")) {
+               return find_attribute_value(child, "base");
+            }
          }
-         return std::string();
+         return {};
       }
 
       // Parses the min/max occurs value, supporting defaults and the unbounded keyword.
@@ -78,51 +86,22 @@ namespace xml::schema
    {
    }
 
-   // Populates the schema context with the type descriptors declared in the document.
-   void SchemaDocument::merge_types()
+   // Register aliases for the types declared in the document.
+   static void merge_types(const SchemaDocument &Document)
    {
-      if (!context) context = std::make_shared<SchemaContext>();
-
-      for (const auto &Descriptor : declared_types) {
-         if (!Descriptor) continue;
-
-         auto &types = context->types;
-         types[Descriptor->type_name] = Descriptor;
-
-         auto local_name = std::string(extract_local_name(Descriptor->type_name));
-         if (!local_name.empty()) types[local_name] = Descriptor;
-
-         if (!target_namespace_prefix.empty()) {
-            types[make_qualified_name(target_namespace_prefix, local_name)] = Descriptor;
+      auto &types = Document.context->types;
+      for (const auto &descriptor : Document.declared_types) {
+         types[descriptor->type_name] = descriptor;
+         auto local_name = std::string(extract_local_name(descriptor->type_name));
+         if (not local_name.empty()) types[local_name] = descriptor;
+         if (not Document.target_namespace_prefix.empty()) {
+            types[make_qualified_name(Document.target_namespace_prefix, local_name)] = descriptor;
          }
 
-         for (const auto &[prefix, ns_uri] : namespace_bindings) {
-            if (ns_uri IS target_namespace) {
-               if (prefix.empty()) types[local_name] = Descriptor;
-               else types[make_qualified_name(prefix, local_name)] = Descriptor;
-            }
+         for (const auto &[prefix, ns_uri] : Document.namespace_bindings) {
+            if (ns_uri IS Document.target_namespace) types[make_qualified_name(prefix, local_name)] = descriptor;
          }
       }
-   }
-
-   // Resets the document and its context to an empty state ready for reuse.
-   void SchemaDocument::clear()
-   {
-      if (context) {
-         context->target_namespace.clear();
-         context->schema_prefix.clear();
-         context->target_namespace_prefix.clear();
-         context->namespace_bindings.clear();
-         context->types.clear();
-         context->complex_types.clear();
-         context->elements.clear();
-      }
-
-      target_namespace.clear();
-      schema_prefix.clear();
-      target_namespace_prefix.clear();
-      namespace_bindings.clear();
-      declared_types.clear();
    }
 
    bool SchemaDocument::empty() const noexcept
@@ -134,13 +113,6 @@ namespace xml::schema
    SchemaParser::SchemaParser(SchemaTypeRegistry &Registry)
       : registry_ref(&Registry)
    {
-   }
-
-   SchemaDocument SchemaParser::parse(const objXML::TAGS &Tags) const
-   {
-      SchemaDocument Document;
-      if (Tags.empty()) return Document;
-      return parse(Tags[0]);
    }
 
    // Parses an XML schema root node into a schema document with context and descriptors.
@@ -208,18 +180,12 @@ namespace xml::schema
          }
 
          if (is_named(local_name, "element")) {
-            parse_element(Child, Document);
+            register_element_aliases(Document, parse_element(Child, Document, false));
          }
       }
 
-      Document.merge_types();
+      merge_types(Document);
       return Document;
-   }
-
-   std::shared_ptr<SchemaContext> SchemaParser::parse_context(const XTag &Root) const
-   {
-      auto Document = parse(Root);
-      return Document.context;
    }
 
    // Extracts a named simple type definition and records it against the document.
@@ -228,30 +194,15 @@ namespace xml::schema
       auto declared_name = find_attribute_value(Node, "name");
       if (declared_name.empty()) return;
 
-      std::string base_name;
-      for (const auto &Child : Node.Children) {
-         if (Child.Attribs.empty()) continue;
-         auto child_local = extract_local_name(Child.Attribs[0].Name);
-         if (!is_named(child_local, "restriction")) continue;
-
-         base_name = find_attribute_value(Child, "base");
-         break;
-      }
-
-      auto BaseDescriptor = resolve_type(base_name, Document);
-      if (!BaseDescriptor) BaseDescriptor = registry_ref->find_descriptor(SchemaType::XSAnyType);
-
-      auto qualified_name = Document.target_namespace_prefix.empty()
-         ? declared_name
-         : make_qualified_name(Document.target_namespace_prefix, declared_name);
-
-      auto Descriptor = std::make_shared<SchemaTypeDescriptor>(SchemaType::UserDefined, qualified_name,
-         Document.target_namespace, declared_name, BaseDescriptor, false);
-      Document.declared_types.push_back(Descriptor);
+      auto base = resolve_type(extract_restriction_base(Node), Document);
+      auto qualified_name = make_qualified_name(Document.target_namespace_prefix, declared_name);
+      auto descriptor = std::make_shared<SchemaTypeDescriptor>(SchemaType::UserDefined, qualified_name,
+         Document.target_namespace, declared_name, base);
+      Document.declared_types.push_back(descriptor);
 
       auto &types = Document.context->types;
-      types[qualified_name] = Descriptor;
-      types[declared_name] = Descriptor;
+      types[qualified_name] = descriptor;
+      types[declared_name] = descriptor;
    }
 
    // Extracts a named complex type definition and stores its descriptor in the document context.
@@ -260,71 +211,56 @@ namespace xml::schema
       auto declared_name = find_attribute_value(Node, "name");
       if (declared_name.empty()) return;
 
-      auto Descriptor = std::make_shared<ElementDescriptor>();
-      Descriptor->name = declared_name;
-      Descriptor->qualified_name = Document.target_namespace_prefix.empty()
-         ? declared_name
-         : make_qualified_name(Document.target_namespace_prefix, declared_name);
+      auto descriptor = std::make_shared<ElementDescriptor>();
+      descriptor->name = declared_name;
+      descriptor->qualified_name = make_qualified_name(Document.target_namespace_prefix, declared_name);
+      parse_inline_complex_type(Node, Document, *descriptor);
 
-      Descriptor->children.clear();
-      parse_inline_complex_type(Node, Document, *Descriptor);
-
-      Document.context->complex_types[Descriptor->name] = Descriptor;
-      Document.context->complex_types[Descriptor->qualified_name] = Descriptor;
+      Document.context->complex_types[descriptor->name] = descriptor;
+      Document.context->complex_types[descriptor->qualified_name] = descriptor;
    }
 
-   // Parses a top-level element definition and resolves its associated type information.
-   void SchemaParser::parse_element(const XTag &Node, SchemaDocument &Document) const
+   // Resolve named and inline types for both top-level elements and sequence members.
+   std::shared_ptr<ElementDescriptor> SchemaParser::parse_element(const XTag &Node, SchemaDocument &Document,
+      bool Child) const
    {
-      auto declared_name = find_attribute_value(Node, "name");
-      if (declared_name.empty()) return;
+      auto name = find_attribute_value(Node, "name");
+      if (name.empty()) return nullptr;
 
-      auto Descriptor = std::make_shared<ElementDescriptor>();
-      Descriptor->name = declared_name;
-      Descriptor->qualified_name = Document.target_namespace_prefix.empty()
-         ? declared_name
-         : make_qualified_name(Document.target_namespace_prefix, declared_name);
-
-      auto type_name = find_attribute_value(Node, "type");
-      Descriptor->type_name = type_name;
-
-      if (!type_name.empty()) {
-         Descriptor->type = resolve_type(type_name, Document);
-
-         auto complex_it = Document.context->complex_types.find(type_name);
-         if (complex_it != Document.context->complex_types.end()) Descriptor->children = complex_it->second->children;
-         else {
-            auto local_name = std::string(extract_local_name(type_name));
-            complex_it = Document.context->complex_types.find(local_name);
-            if (complex_it != Document.context->complex_types.end()) Descriptor->children = complex_it->second->children;
-         }
+      auto descriptor = std::make_shared<ElementDescriptor>();
+      descriptor->name = name;
+      descriptor->qualified_name = make_qualified_name(Document.target_namespace_prefix, name);
+      if (Child) {
+         descriptor->min_occurs = parse_occurs_value(find_attribute_value(Node, "minOccurs"), 1u, false);
+         descriptor->max_occurs = parse_occurs_value(find_attribute_value(Node, "maxOccurs"), 1u, true);
       }
-      else {
-         for (const auto &Child : Node.Children) {
-            if (Child.Attribs.empty()) continue;
 
-            auto child_local = extract_local_name(Child.Attribs[0].Name);
-            if (is_named(child_local, "complexType")) {
-               Descriptor->children.clear();
-               parse_inline_complex_type(Child, Document, *Descriptor);
-            }
-            else if (is_named(child_local, "simpleType")) {
-               auto base_name = std::string();
-               for (const auto &SimpleChild : Child.Children) {
-                  if (SimpleChild.Attribs.empty()) continue;
-                  auto simple_local = extract_local_name(SimpleChild.Attribs[0].Name);
-                  if (!is_named(simple_local, "restriction")) continue;
+      descriptor->type_name = find_attribute_value(Node, "type");
+      if (not descriptor->type_name.empty()) {
+         descriptor->type = resolve_type(descriptor->type_name, Document);
 
-                  base_name = find_attribute_value(SimpleChild, "base");
-                  break;
-               }
+         const auto &types = Document.context->complex_types;
+         auto it = types.find(descriptor->type_name);
+         if (it IS types.end()) it = types.find(extract_local_name(descriptor->type_name));
+         if (it != types.end()) descriptor->children = it->second->children;
+         if (not Child) return descriptor;
+      }
 
-               if (!base_name.empty()) Descriptor->type = resolve_type(base_name, Document);
-            }
+      for (const auto &child : Node.Children) {
+         if (child.Attribs.empty()) continue;
+
+         auto local = extract_local_name(child.Attribs[0].Name);
+         if (is_named(local, "complexType")) {
+            descriptor->children.clear();
+            parse_inline_complex_type(child, Document, *descriptor);
+         }
+         else if (is_named(local, "simpleType") and descriptor->type_name.empty()) {
+            auto base = extract_restriction_base(child);
+            if (not base.empty()) descriptor->type = resolve_type(base, Document);
          }
       }
 
-      register_element_aliases(Document, Descriptor);
+      return descriptor;
    }
 
    // Processes inline complexType definitions embedded within other schema elements.
@@ -368,69 +304,11 @@ namespace xml::schema
          auto seq_local = extract_local_name(SequenceChild.Attribs[0].Name);
          if (!is_named(seq_local, "element")) continue;
 
-         auto element_descriptor = parse_child_element_descriptor(SequenceChild, Document);
+         auto element_descriptor = parse_element(SequenceChild, Document, true);
          if (!element_descriptor) continue;
 
          Descriptor.children.push_back(element_descriptor);
       }
-   }
-
-   // Builds a descriptor for a child element, resolving occurrence constraints and type information.
-   std::shared_ptr<ElementDescriptor> SchemaParser::parse_child_element_descriptor(const XTag &Node,
-                                                                                   SchemaDocument &Document) const
-   {
-      auto element_name = find_attribute_value(Node, "name");
-      if (element_name.empty()) return nullptr;
-
-      auto element_descriptor = std::make_shared<ElementDescriptor>();
-      element_descriptor->name = element_name;
-      element_descriptor->qualified_name = Document.target_namespace_prefix.empty()
-         ? element_name
-         : make_qualified_name(Document.target_namespace_prefix, element_name);
-
-      element_descriptor->min_occurs = parse_occurs_value(find_attribute_value(Node, "minOccurs"), 1u, false);
-      element_descriptor->max_occurs = parse_occurs_value(find_attribute_value(Node, "maxOccurs"), 1u, true);
-
-      auto type_name = find_attribute_value(Node, "type");
-      element_descriptor->type_name = type_name;
-
-      if (!type_name.empty()) {
-         element_descriptor->type = resolve_type(type_name, Document);
-
-         auto complex_it = Document.context->complex_types.find(type_name);
-         if (complex_it != Document.context->complex_types.end()) element_descriptor->children = complex_it->second->children;
-         else {
-            auto local_name = std::string(extract_local_name(type_name));
-            complex_it = Document.context->complex_types.find(local_name);
-            if (complex_it != Document.context->complex_types.end()) element_descriptor->children = complex_it->second->children;
-         }
-      }
-
-      for (const auto &Child : Node.Children) {
-         if (Child.Attribs.empty()) continue;
-
-         auto child_local = extract_local_name(Child.Attribs[0].Name);
-         if (is_named(child_local, "complexType")) {
-            element_descriptor->children.clear();
-            parse_inline_complex_type(Child, Document, *element_descriptor);
-         }
-         else if (is_named(child_local, "simpleType") and element_descriptor->type_name.empty()) {
-            auto base_name = std::string();
-            for (const auto &SimpleChild : Child.Children) {
-               if (SimpleChild.Attribs.empty()) continue;
-
-               auto simple_local = extract_local_name(SimpleChild.Attribs[0].Name);
-               if (!is_named(simple_local, "restriction")) continue;
-
-               base_name = find_attribute_value(SimpleChild, "base");
-               break;
-            }
-
-            if (!base_name.empty()) element_descriptor->type = resolve_type(base_name, Document);
-         }
-      }
-
-      return element_descriptor;
    }
 
    // Resolves the named schema type using the document context and registry fallbacks.

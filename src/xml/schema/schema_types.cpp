@@ -14,16 +14,6 @@ namespace xml::schema
       constexpr std::string_view xml_schema_namespace_uri("http://www.w3.org/2001/XMLSchema");
       constexpr std::string_view xpath_functions_namespace_uri("http://www.w3.org/2005/xpath-functions");
 
-      // Creates a descriptor instance with the supplied metadata for registration.
-
-      std::shared_ptr<SchemaTypeDescriptor> make_descriptor(SchemaType Type, std::string Name,
-         std::string NamespaceURI, std::string LocalName, const std::shared_ptr<SchemaTypeDescriptor> &Base, bool Builtin,
-         uint32_t ConstructorArity, bool NamespaceSensitive)
-      {
-         return std::make_shared<SchemaTypeDescriptor>(Type, std::move(Name), std::move(NamespaceURI), std::move(LocalName),
-            Base, Builtin, ConstructorArity, NamespaceSensitive);
-      }
-
       [[nodiscard]] std::string make_expanded_key(std::string_view NamespaceURI, std::string_view LocalName)
       {
          if (LocalName.empty()) return std::string();
@@ -89,9 +79,8 @@ namespace xml::schema
    }
 
    SchemaTypeDescriptor::SchemaTypeDescriptor(SchemaType Type, std::string Name, std::string NamespaceURI,
-      std::string LocalName, std::shared_ptr<SchemaTypeDescriptor> Base, bool Builtin, uint32_t ConstructorArity,
-      bool NamespaceSensitive)
-      : base_type(Base), builtin_type(Builtin), constructor_arity(ConstructorArity), namespace_sensitive(NamespaceSensitive),
+      std::string LocalName, std::shared_ptr<SchemaTypeDescriptor> Base)
+      : base_type(Base),
         schema_type(Type), type_name(std::move(Name)), namespace_uri(std::move(NamespaceURI)),
         local_name(std::move(LocalName))
    {
@@ -101,21 +90,6 @@ namespace xml::schema
    std::shared_ptr<SchemaTypeDescriptor> SchemaTypeDescriptor::base() const
    {
       return base_type.lock();
-   }
-
-   bool SchemaTypeDescriptor::is_builtin() const noexcept
-   {
-      return builtin_type;
-   }
-
-   uint32_t SchemaTypeDescriptor::arity() const noexcept
-   {
-      return constructor_arity;
-   }
-
-   bool SchemaTypeDescriptor::is_namespace_sensitive() const noexcept
-   {
-      return namespace_sensitive;
    }
 
    // Determines whether the descriptor ultimately derives from the requested schema type.
@@ -175,20 +149,18 @@ namespace xml::schema
    // Registers a descriptor for the given type if one does not already exist.
 
    std::shared_ptr<SchemaTypeDescriptor> SchemaTypeRegistry::register_descriptor(SchemaType Type, std::string Name,
-      std::string NamespaceURI, std::string LocalName, std::shared_ptr<SchemaTypeDescriptor> Base, bool Builtin,
-      uint32_t ConstructorArity, bool NamespaceSensitive)
+      std::string NamespaceURI, std::string LocalName, std::shared_ptr<SchemaTypeDescriptor> Base)
    {
-      auto Existing = find_descriptor(Type);
-      if (Existing) return Existing;
+      if (auto existing = find_descriptor(Type)) return existing;
 
-      auto Descriptor = make_descriptor(Type, std::move(Name), std::move(NamespaceURI), std::move(LocalName), Base, Builtin,
-         ConstructorArity, NamespaceSensitive);
-      descriptors_by_type.emplace(Type, Descriptor);
-      descriptors_by_name.emplace(Descriptor->type_name, Descriptor);
+      auto descriptor = std::make_shared<SchemaTypeDescriptor>(Type, std::move(Name), std::move(NamespaceURI),
+         std::move(LocalName), std::move(Base));
+      descriptors_by_type.emplace(Type, descriptor);
+      descriptors_by_name.emplace(descriptor->type_name, descriptor);
 
-      auto expanded_key = make_expanded_key(Descriptor->namespace_uri, Descriptor->local_name);
-      if (!expanded_key.empty()) descriptors_by_expanded_name.emplace(expanded_key, Descriptor);
-      return Descriptor;
+      auto expanded_key = make_expanded_key(descriptor->namespace_uri, descriptor->local_name);
+      if (!expanded_key.empty()) descriptors_by_expanded_name.emplace(expanded_key, descriptor);
+      return descriptor;
    }
 
    std::shared_ptr<SchemaTypeDescriptor> SchemaTypeRegistry::find_descriptor(SchemaType Type) const
@@ -244,81 +216,81 @@ namespace xml::schema
       clear();
 
       auto ns = std::string(xml_schema_namespace_uri);
-      auto AnyType = register_descriptor(SchemaType::XSAnyType, "xs:anyType", ns, "anyType", nullptr, true);
-      auto AnySimple = register_descriptor(SchemaType::XSAnySimpleType, "xs:anySimpleType", ns, "anySimpleType",
-         AnyType, true);
-      auto AnyAtomic = register_descriptor(SchemaType::XSAnyAtomicType, "xs:anyAtomicType", ns, "anyAtomicType",
-         AnySimple, true);
-      register_descriptor(SchemaType::XSUntyped, "xs:untyped", ns, "untyped", AnyType, true);
-      register_descriptor(SchemaType::XSUntypedAtomic, "xs:untypedAtomic", ns, "untypedAtomic", AnyAtomic, true);
+      auto any_type = register_descriptor(SchemaType::XSAnyType, "xs:anyType", ns, "anyType");
+      auto any_simple = register_descriptor(SchemaType::XSAnySimpleType, "xs:anySimpleType", ns, "anySimpleType",
+         any_type);
+      auto any_atomic = register_descriptor(SchemaType::XSAnyAtomicType, "xs:anyAtomicType", ns, "anyAtomicType",
+         any_simple);
+      register_descriptor(SchemaType::XSUntyped, "xs:untyped", ns, "untyped", any_type);
+      register_descriptor(SchemaType::XSUntypedAtomic, "xs:untypedAtomic", ns, "untypedAtomic", any_atomic);
 
       register_descriptor(SchemaType::XPathNodeSet, "xpath:node-set", std::string(xpath_functions_namespace_uri),
-         "node-set", nullptr, true, 0u);
+         "node-set");
       register_descriptor(SchemaType::XPathBoolean, "xpath:boolean", std::string(xpath_functions_namespace_uri),
-         "boolean", nullptr, true);
+         "boolean");
       register_descriptor(SchemaType::XPathNumber, "xpath:number", std::string(xpath_functions_namespace_uri),
-         "number", nullptr, true);
+         "number");
       register_descriptor(SchemaType::XPathString, "xpath:string", std::string(xpath_functions_namespace_uri),
-         "string", nullptr, true);
+         "string");
 
-      auto StringType = register_descriptor(SchemaType::XSString, "xs:string", ns, "string", AnyAtomic, true);
-      auto NormStrType = register_descriptor(SchemaType::XSNormalizedString, "xs:normalizedString", ns,
-         "normalizedString", StringType, true);
-      auto TokenType = register_descriptor(SchemaType::XSToken, "xs:token", ns, "token", NormStrType, true);
-      register_descriptor(SchemaType::XSLanguage, "xs:language", ns, "language", TokenType, true);
-      register_descriptor(SchemaType::XSNMTOKEN, "xs:NMTOKEN", ns, "NMTOKEN", TokenType, true);
-      auto NameType = register_descriptor(SchemaType::XSName, "xs:Name", ns, "Name", TokenType, true);
-      auto NCNameType = register_descriptor(SchemaType::XSNCName, "xs:NCName", ns, "NCName", NameType, true);
-      register_descriptor(SchemaType::XSID, "xs:ID", ns, "ID", NCNameType, true);
-      register_descriptor(SchemaType::XSIDREF, "xs:IDREF", ns, "IDREF", NCNameType, true);
-      register_descriptor(SchemaType::XSENTITY, "xs:ENTITY", ns, "ENTITY", NCNameType, true);
+      auto string_type = register_descriptor(SchemaType::XSString, "xs:string", ns, "string", any_atomic);
+      auto norm_str_type = register_descriptor(SchemaType::XSNormalizedString, "xs:normalizedString", ns,
+         "normalizedString", string_type);
+      auto token_type = register_descriptor(SchemaType::XSToken, "xs:token", ns, "token", norm_str_type);
+      register_descriptor(SchemaType::XSLanguage, "xs:language", ns, "language", token_type);
+      register_descriptor(SchemaType::XSNMTOKEN, "xs:NMTOKEN", ns, "NMTOKEN", token_type);
+      auto name_type = register_descriptor(SchemaType::XSName, "xs:Name", ns, "Name", token_type);
+      auto nc_name_type = register_descriptor(SchemaType::XSNCName, "xs:NCName", ns, "NCName", name_type);
+      register_descriptor(SchemaType::XSID, "xs:ID", ns, "ID", nc_name_type);
+      register_descriptor(SchemaType::XSIDREF, "xs:IDREF", ns, "IDREF", nc_name_type);
+      register_descriptor(SchemaType::XSENTITY, "xs:ENTITY", ns, "ENTITY", nc_name_type);
 
-      register_descriptor(SchemaType::XSBoolean, "xs:boolean", ns, "boolean", AnyAtomic, true);
-      auto DecimalType = register_descriptor(SchemaType::XSDecimal, "xs:decimal", ns, "decimal", AnyAtomic, true);
-      register_descriptor(SchemaType::XSFloat, "xs:float", ns, "float", AnyAtomic, true);
-      register_descriptor(SchemaType::XSDouble, "xs:double", ns, "double", AnyAtomic, true);
+      register_descriptor(SchemaType::XSBoolean, "xs:boolean", ns, "boolean", any_atomic);
+      auto decimal_type = register_descriptor(SchemaType::XSDecimal, "xs:decimal", ns, "decimal", any_atomic);
+      register_descriptor(SchemaType::XSFloat, "xs:float", ns, "float", any_atomic);
+      register_descriptor(SchemaType::XSDouble, "xs:double", ns, "double", any_atomic);
 
-      auto DurationType = register_descriptor(SchemaType::XSDuration, "xs:duration", ns, "duration", AnyAtomic, true);
+      auto duration_type = register_descriptor(SchemaType::XSDuration, "xs:duration", ns, "duration", any_atomic);
       register_descriptor(SchemaType::XSYearMonthDuration, "xs:yearMonthDuration", ns, "yearMonthDuration",
-         DurationType, true);
+         duration_type);
       register_descriptor(SchemaType::XSDayTimeDuration, "xs:dayTimeDuration", ns, "dayTimeDuration",
-         DurationType, true);
+         duration_type);
 
-      register_descriptor(SchemaType::XSDateTime, "xs:dateTime", ns, "dateTime", AnyAtomic, true);
-      register_descriptor(SchemaType::XSTime, "xs:time", ns, "time", AnyAtomic, true);
-      register_descriptor(SchemaType::XSDate, "xs:date", ns, "date", AnyAtomic, true);
-      register_descriptor(SchemaType::XSGYearMonth, "xs:gYearMonth", ns, "gYearMonth", AnyAtomic, true);
-      register_descriptor(SchemaType::XSGYear, "xs:gYear", ns, "gYear", AnyAtomic, true);
-      register_descriptor(SchemaType::XSGMonthDay, "xs:gMonthDay", ns, "gMonthDay", AnyAtomic, true);
-      register_descriptor(SchemaType::XSGDay, "xs:gDay", ns, "gDay", AnyAtomic, true);
-      register_descriptor(SchemaType::XSGMonth, "xs:gMonth", ns, "gMonth", AnyAtomic, true);
+      register_descriptor(SchemaType::XSDateTime, "xs:dateTime", ns, "dateTime", any_atomic);
+      register_descriptor(SchemaType::XSTime, "xs:time", ns, "time", any_atomic);
+      register_descriptor(SchemaType::XSDate, "xs:date", ns, "date", any_atomic);
+      register_descriptor(SchemaType::XSGYearMonth, "xs:gYearMonth", ns, "gYearMonth", any_atomic);
+      register_descriptor(SchemaType::XSGYear, "xs:gYear", ns, "gYear", any_atomic);
+      register_descriptor(SchemaType::XSGMonthDay, "xs:gMonthDay", ns, "gMonthDay", any_atomic);
+      register_descriptor(SchemaType::XSGDay, "xs:gDay", ns, "gDay", any_atomic);
+      register_descriptor(SchemaType::XSGMonth, "xs:gMonth", ns, "gMonth", any_atomic);
 
-      register_descriptor(SchemaType::XSHexBinary, "xs:hexBinary", ns, "hexBinary", AnyAtomic, true);
-      register_descriptor(SchemaType::XSBase64Binary, "xs:base64Binary", ns, "base64Binary", AnyAtomic, true);
-      register_descriptor(SchemaType::XSAnyURI, "xs:anyURI", ns, "anyURI", AnyAtomic, true);
+      register_descriptor(SchemaType::XSHexBinary, "xs:hexBinary", ns, "hexBinary", any_atomic);
+      register_descriptor(SchemaType::XSBase64Binary, "xs:base64Binary", ns, "base64Binary", any_atomic);
+      register_descriptor(SchemaType::XSAnyURI, "xs:anyURI", ns, "anyURI", any_atomic);
 
-      auto IntegerType = register_descriptor(SchemaType::XSInteger, "xs:integer", ns, "integer", DecimalType, true);
-      auto NonPosInt = register_descriptor(SchemaType::XSNonPositiveInteger, "xs:nonPositiveInteger", ns,
-         "nonPositiveInteger", IntegerType, true);
-      register_descriptor(SchemaType::XSNegativeInteger, "xs:negativeInteger", ns, "negativeInteger", NonPosInt, true);
+      auto integer_type = register_descriptor(SchemaType::XSInteger, "xs:integer", ns, "integer", decimal_type);
+      auto non_pos_int = register_descriptor(SchemaType::XSNonPositiveInteger, "xs:nonPositiveInteger", ns,
+         "nonPositiveInteger", integer_type);
+      register_descriptor(SchemaType::XSNegativeInteger, "xs:negativeInteger", ns, "negativeInteger", non_pos_int);
 
-      auto LongType = register_descriptor(SchemaType::XSLong, "xs:long", ns, "long", IntegerType, true);
-      auto IntType = register_descriptor(SchemaType::XSInt, "xs:int", ns, "int", LongType, true);
-      auto ShortType = register_descriptor(SchemaType::XSShort, "xs:short", ns, "short", IntType, true);
-      register_descriptor(SchemaType::XSByte, "xs:byte", ns, "byte", ShortType, true);
+      auto long_type = register_descriptor(SchemaType::XSLong, "xs:long", ns, "long", integer_type);
+      auto int_type = register_descriptor(SchemaType::XSInt, "xs:int", ns, "int", long_type);
+      auto short_type = register_descriptor(SchemaType::XSShort, "xs:short", ns, "short", int_type);
+      register_descriptor(SchemaType::XSByte, "xs:byte", ns, "byte", short_type);
 
-      auto NonNegInt = register_descriptor(SchemaType::XSNonNegativeInteger, "xs:nonNegativeInteger", ns,
-         "nonNegativeInteger", IntegerType, true);
-      auto ULongType = register_descriptor(SchemaType::XSUnsignedLong, "xs:unsignedLong", ns, "unsignedLong",
-         NonNegInt, true);
-      auto UIntType = register_descriptor(SchemaType::XSUnsignedInt, "xs:unsignedInt", ns, "unsignedInt",
-         ULongType, true);
-      auto UShortType = register_descriptor(SchemaType::XSUnsignedShort, "xs:unsignedShort", ns, "unsignedShort",
-         UIntType, true);
-      register_descriptor(SchemaType::XSUnsignedByte, "xs:unsignedByte", ns, "unsignedByte", UShortType, true);
-      register_descriptor(SchemaType::XSPositiveInteger, "xs:positiveInteger", ns, "positiveInteger", NonNegInt, true);
+      auto non_neg_int = register_descriptor(SchemaType::XSNonNegativeInteger, "xs:nonNegativeInteger", ns,
+         "nonNegativeInteger", integer_type);
+      auto ulong_type = register_descriptor(SchemaType::XSUnsignedLong, "xs:unsignedLong", ns, "unsignedLong",
+         non_neg_int);
+      auto uint_type = register_descriptor(SchemaType::XSUnsignedInt, "xs:unsignedInt", ns, "unsignedInt",
+         ulong_type);
+      auto ushort_type = register_descriptor(SchemaType::XSUnsignedShort, "xs:unsignedShort", ns, "unsignedShort",
+         uint_type);
+      register_descriptor(SchemaType::XSUnsignedByte, "xs:unsignedByte", ns, "unsignedByte", ushort_type);
+      register_descriptor(SchemaType::XSPositiveInteger, "xs:positiveInteger", ns, "positiveInteger", non_neg_int);
 
-      register_descriptor(SchemaType::XSQName, "xs:QName", ns, "QName", AnyAtomic, true, 1u, true);
+      register_descriptor(SchemaType::XSQName, "xs:QName", ns, "QName", any_atomic);
    }
 
    SchemaTypeRegistry & registry()
@@ -364,17 +336,6 @@ namespace xml::schema
          default:
             return false;
       }
-   }
-
-   bool is_namespace_sensitive(SchemaType Type) noexcept
-   {
-      switch (Type) {
-         case SchemaType::XSQName:
-            return true;
-         default:
-            break;
-      }
-      return false;
    }
 
    // Maps an XPath runtime value type onto the corresponding schema type.

@@ -24,42 +24,17 @@ namespace xml::schema
          }
          return current ? current : &Descriptor;
       }
-
-      // Determines whether the supplied string value represents a valid boolean literal.
-      bool is_valid_boolean(std::string_view Value)
-      {
-         if (kt::iequals(Value, "true")) return true;
-         if (kt::iequals(Value, "false")) return true;
-         if (Value.length() IS 1) return (Value[0] IS '0') or (Value[0] IS '1');
-         return false;
-      }
    }
 
-   TypeChecker::TypeChecker(SchemaTypeRegistry &Registry, const SchemaContext *Context, std::string *ErrorSink)
-      : registry_ref(&Registry), context_ref(Context), error_sink(ErrorSink)
+   TypeChecker::TypeChecker(SchemaTypeRegistry &Registry, std::string *ErrorSink)
+      : registry_ref(&Registry), error_sink(ErrorSink)
    {
-   }
-
-   void TypeChecker::set_context(const SchemaContext *Context)
-   {
-      context_ref = Context;
-   }
-
-   void TypeChecker::set_error_sink(std::string *ErrorSink)
-   {
-      error_sink = ErrorSink;
-      if (error_sink and not last_error_message.empty()) *error_sink = last_error_message;
    }
 
    void TypeChecker::clear_error() const
    {
       last_error_message.clear();
       if (error_sink) error_sink->clear();
-   }
-
-   const SchemaContext * TypeChecker::schema_context() const
-   {
-      return context_ref;
    }
 
    const std::string & TypeChecker::last_error() const
@@ -105,7 +80,7 @@ namespace xml::schema
       if ((target_type IS SchemaType::XPathBoolean) or (target_type IS SchemaType::XSBoolean)) {
          if (Value.Type IS XPVT::Boolean) return true;
          auto string_value = Value.to_string();
-         if (is_valid_boolean(string_value)) return true;
+         if (parse_schema_boolean(string_value, false).has_value()) return true;
 
          assign_error(std::format("Value '{}' is not a recognised boolean value.", string_value));
          return false;
@@ -128,39 +103,6 @@ namespace xml::schema
       if (SourceDescriptor->can_coerce_to(Descriptor.schema_type)) return true;
 
       assign_error(std::format("Cannot coerce value of type {} to required type {}.", SourceDescriptor->type_name, Descriptor.type_name));
-      return false;
-   }
-
-   // Validates an attribute against the descriptor and records detailed errors when it fails.
-   bool TypeChecker::validate_attribute(const XMLAttrib &Attribute, const SchemaTypeDescriptor &Descriptor) const
-   {
-      XPathVal value(Attribute.Value);
-      if (validate_value(value, Descriptor)) return true;
-
-      std::string previous_error(last_error_message);
-      auto attr_name = !Attribute.Name.empty() ? Attribute.Name : "(unnamed)";
-
-      if (!previous_error.empty()) assign_error(std::format("Attribute {}: {}", attr_name, previous_error));
-      else assign_error(std::format("Attribute {}: Value does not match expected type {}", attr_name, Descriptor.type_name));
-
-      return false;
-   }
-
-   // Validates that the tag node satisfies the structural requirements of the descriptor.
-   bool TypeChecker::validate_node(const XTag &Tag, const SchemaTypeDescriptor &Descriptor) const
-   {
-      if (Descriptor.schema_type IS SchemaType::XPathNodeSet) return true;
-      if (Descriptor.can_coerce_to(SchemaType::XPathString)) {
-         if (Tag.hasContent()) return true;
-         if (not Tag.Children.empty()) return true;
-
-         auto elem_name = (!Tag.Attribs.empty() and !Tag.Attribs[0].Name.empty()) ? Tag.Attribs[0].Name : "(unnamed)";
-         assign_error(std::format("Element {} is missing required textual content.", elem_name));
-         return false;
-      }
-      if (Descriptor.can_coerce_to(SchemaType::XPathNodeSet)) return true;
-
-      assign_error("Element does not satisfy required node constraints.");
       return false;
    }
 
@@ -218,21 +160,7 @@ namespace xml::schema
 
          counters[rule]++;
 
-         if (rule->type and rule->children.empty()) {
-            XPathVal child_value(Child.getContent());
-            if (!validate_value(child_value, *rule->type)) {
-               std::string previous_error(last_error_message);
-               auto child_elem_name = (!Child.Attribs.empty() and !Child.Attribs[0].Name.empty()) ? Child.Attribs[0].Name : "(unnamed)";
-
-               if (!previous_error.empty()) assign_error(std::format("Element {}: {}", child_elem_name, previous_error));
-               else assign_error(std::format("Element {}: Content does not match expected type {}", child_elem_name, rule->type->type_name));
-
-               return false;
-            }
-         }
-         else if (!rule->children.empty()) {
-            if (!validate_element(Child, *rule)) return false;
-         }
+         if (not validate_element(Child, *rule)) return false;
       }
 
       for (const auto &child : Descriptor.children) {

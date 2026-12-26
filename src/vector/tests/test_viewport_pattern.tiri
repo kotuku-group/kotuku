@@ -1,4 +1,4 @@
-   include 'vector', 'filter', 'display'
+   include 'vector', 'filter', 'display', 'svg'
    module display as mGfx
 
 -- Tests for pattern fills applied to a VectorViewport.  The source tile is 20x20 and green, with a red 10x10 marker in
@@ -252,6 +252,69 @@ end
    drawScene(scene, bmp)
    assert(readPixel(bmp, 30, 30).red > host, 'A live pattern must use its own clock when set')
    assert(readPixel(bmp, 10, 10).red is host, 'The next sibling must still use the scene clock')
+end
+
+-- Shapes that are owned by a scene directly are definitions, such as guide paths, and must never be drawn.  A pattern
+-- that covers a viewport is rendered live by the host's renderer, which previously drew the definitions of the
+-- pattern's scene at the origin of the page.
+
+@Test function LivePatternHidesSceneDefinitions()
+   local scene, viewport = newScene(PAGE)
+   viewport.new('VectorRectangle', { x=0, y=0, width=PAGE, height=PAGE, fill='rgb(0,0,255)' })
+   local pattern = newMarkerPattern(scene, { })
+   pattern.scene.new('VectorEllipse', { cx=0, cy=0, rx=TILE, ry=TILE, fill='rgb(0,0,0)' })
+
+   -- A root viewport that follows a definition is still drawn.
+
+   local second = pattern.scene.new('VectorViewport', { x=60, y=60, width=TILE, height=TILE })
+   second.new('VectorRectangle', { x=0, y=0, width=TILE, height=TILE, fill='rgb(255,0,0)' })
+
+   newFilledViewport(viewport)
+   viewport.new('VectorRectangle', { x=60, y=0, width=TILE, height=TILE, fill='rgb(255,0,0)' })
+
+   local bmp <close> = newBitmap(PAGE, PAGE)
+   drawScene(scene, bmp)
+   assert(isBlue(bmp, 5, 5), 'A shape owned by the scene of a live pattern must not be drawn')
+   assert(isRed(bmp, VP_X + 5, VP_Y + 5), 'The content of the live pattern must be drawn')
+   assert(isRed(bmp, 70, 70), 'A root viewport after a definition must be drawn')
+   assert(isRed(bmp, 70, 10), 'Siblings after the filled viewport must still be drawn')
+end
+
+function checkGuideHidden(Label:str!, Content:str!)
+   local scene, viewport = newScene(PAGE)
+   viewport.new('VectorRectangle', { x=0, y=0, width=PAGE, height=PAGE, fill='rgb(0,0,255)' })
+   local pattern = scene.new('VectorPattern', { })
+   check scene.mtAddDef('pat', pattern)
+
+   local svg <close> = obj.new('svg', {
+      target    = pattern.viewport,
+      statement = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" ' ..
+         f'width="40" height="40">{Content}</svg>'
+   })
+   newFilledViewport(viewport)
+
+   local bmp <close> = newBitmap(PAGE, PAGE)
+   drawScene(scene, bmp)
+   assert(isBlue(bmp, 5, 5), f'{Label}: the guide must not be drawn at the page origin')
+
+   local drawn = 0
+   for y in {VP_Y to VP_Y + VP_SIZE} do
+      for x in {VP_X to VP_X + VP_SIZE} do
+         if readPixel(bmp, x, y).red > 150 then drawn++ end
+      end
+   end
+   assert(drawn > 10, f'{Label}: the content that follows the guide must be drawn, got {drawn} pixels')
+end
+
+@Test function LivePatternHidesGuidePath()
+   checkGuideHidden('guidePath', '<defs><circle id="ring" r="15"/></defs><g transform="translate(20 20)">' ..
+      '<xvg:wave length="94" amplitude="4" frequency="6" fill="none" stroke="red" stroke-width="2">' ..
+      '<xvg:guidePath href="#ring"/></xvg:wave></g>')
+end
+
+@Test function LivePatternHidesTextPath()
+   checkGuideHidden('textPath', '<defs><path id="arc" d="M -15 0 A 15 15 0 0 1 15 0 A 15 15 0 0 1 -15 0"/></defs>' ..
+      '<text transform="translate(20 25)" font-size="14" fill="red"><textPath href="#arc">HHHH</textPath></text>')
 end
 
 -- Registers a filter that floods the alpha coverage of its target with blue.

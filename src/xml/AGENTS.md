@@ -14,7 +14,7 @@ The XML module provides robust functionality for creating, parsing, and maintain
 - In-memory XML tree manipulation
 - Cross-format structured data conversion
 - Thread-safe operations with C++20 features
-- Integration with the XPath module for querying and navigation
+- Integration with the XQuery module for querying and navigation
 
 ## Module Architecture
 
@@ -32,7 +32,7 @@ src/xml/
 ├── unescape.cpp         # HTML/XML entity handling
 ├── unescape.h           # Entity handling header
 ├── uri_utils.h          # URI utility functions
-├── xpath_value.cpp      # XPath value type implementation (shared with XPath module)
+├── xpath_value.cpp      # XPath value type implementation (shared with XQuery module)
 ├── xpath_value.h        # XPath value type definitions
 ├── schema/              # XML Schema validation system
 │   ├── schema_parser.cpp/h       # XSD schema parsing
@@ -46,7 +46,8 @@ src/xml/
     ├── test_xml_manipulation.tiri     # Content modification tests
     ├── test_data_sources.tiri         # Multiple input source handling
     ├── test_namespaces.tiri           # Namespace processing
-    ├── test_setvariable.tiri          # Variable binding
+    ├── test_xquery_variables.tiri     # XQuery variable binding
+    ├── test_simd_scanning.tiri        # Parser scanning and line counting
     ├── test_error_handling.tiri       # Error condition handling
     └── benchmark.tiri                 # Performance measurement
 ```
@@ -54,7 +55,7 @@ src/xml/
 ### Dependencies
 
 - **unicode** module (PUBLIC) - For text encoding/decoding
-- **xpath** module (for XPath query functionality) - Used via XML class methods
+- **xquery** module - Compiles and executes XPath and XQuery expressions for XML class methods
 
 ## Core Classes and Structures
 
@@ -66,9 +67,9 @@ Primary class for XML document handling with comprehensive parsing and manipulat
 
 **Key Fields:**
 - `Path` (str) - File system location of XML data
-- `Source` (obj) - Alternative object-based data source
+- `Source` (obj) - Object-based data source set before initialisation
 - `Flags` (XMF) - Parsing and behavior flags
-- `Start` (int) - Starting cursor position for operations
+- `Statement` (str) - XML text supplied directly by the caller
 - `Modified` (int) - Modification timestamp
 - `Tags` (TAGS) - Hierarchical array of XTag structures
 
@@ -99,7 +100,7 @@ struct XTag {
 - `name()` - Returns tag name (first attribute)
 - `hasContent()` - Checks for text content
 - `isContent()` - Determines if this is content node
-- `getContent()` - Extracts all text content
+- `getContent()` - Concatenates immediate child text, excluding text inside nested elements
 - `attrib(name)` - Gets attribute value by name
 
 ### XMLAttrib Structure
@@ -148,7 +149,7 @@ struct XMLAttrib {
 **Multiple Input Methods:**
 - `Path` field - File system sources with automatic caching
 - `Statement` field - Direct XML string parsing
-- `Source` field - Object-based input (any object with Read action)
+- `Source` field - Object supporting the Read action, supplied before initialisation
 
 **Parsing Behaviors:**
 - Default: Accepts loosely structured XML
@@ -166,10 +167,10 @@ The XML module includes comprehensive XML Schema (XSD) validation support for en
 **Supported Features:**
 - Schema parsing from XSD files
 - Type validation (built-in and derived types)
-- Element and attribute validation
+- Element structure and simple content validation
 - Namespace-aware schema processing
 - Detailed validation error diagnostics
-- Schema-aware XPath type comparisons (via XPath module integration)
+- Schema-aware XPath type comparisons (via XQuery module integration)
 
 **Key Methods (objXML):**
 - `LoadSchema()` - Load and parse XSD schema definition
@@ -178,25 +179,24 @@ The XML module includes comprehensive XML Schema (XSD) validation support for en
 
 **Validation Capabilities:**
 - Built-in schema types (string, integer, boolean, date, etc.)
-- Complex type definitions with sequences and choices
-- Attribute presence and type validation
+- Complex type definitions with sequences
 - Element cardinality validation (minOccurs, maxOccurs)
 - Namespace-qualified element validation
 
 ### XPath Integration
 
-The XML module provides seamless integration with the XPath module for querying and navigating XML documents. XPath functionality is accessed through XML class methods that delegate to the XPath module.
+XML delegates expression compilation and execution to the XQuery module.
 
-**Key Methods (objXML):**
-- `FindTag()` - Find tags matching an XPath expression with callback support
-- `InsertXPath()` - Insert XML content at positions specified by XPath
-- `RemoveXPath()` - Remove tags matching XPath expressions
-- `SetVariable()` - Set XPath variables for parameterised queries
+**Key methods on `objXML`**
+- `Search()` finds the first matching tag or calls a callback for each match.
+- `Evaluate()` returns an expression result as a string.
+- `InsertXPath()` inserts XML content relative to a matching tag.
+- `RemoveXPath()` removes matching tags or attributes.
 
 **XPath Value Type:**
-The `XPathValue` structure is defined in the XML module and shared with the XPath module to represent query results (node sets, strings, numbers, booleans, dates, etc.).
+The `XPathValue` structure is defined in the XML module and shared with the XQuery module to represent query results (node sets, strings, numbers, booleans, dates, etc.).
 
-For detailed XPath functionality, see the XPath module documentation at `src/xpath/AGENTS.md`.
+For detailed XPath functionality, see the XQuery module documentation at `src/xquery/AGENTS.md`.
 
 ### Content Manipulation
 
@@ -246,31 +246,30 @@ Comprehensive test suite using Flute test runner covering all module features:
 - `test_xml_manipulation.tiri` - Content modification
 - `test_data_sources.tiri` - Multiple input source handling
 - `test_namespaces.tiri` - Namespace processing
-- `test_setvariable.tiri` - Variable binding for XPath queries
+- `test_xquery_variables.tiri` - Variable binding with XQuery SetKey and Evaluate
+- `test_simd_scanning.tiri` - Parser scanning and line counting
 - `test_error_handling.tiri` - Error condition handling
 - `test_schema_validation.tiri` - XML Schema validation and type checking
 - `benchmark.tiri` - Performance measurement and optimization
 
-**XPath Integration Tests (src/xpath/tests/):**
-XPath tests have been moved to the separate XPath module. See `src/xpath/AGENTS.md` for details on XPath-specific tests including:
-- `test_core.tiri` - XPath integration with XML class
-- `test_predicates.tiri` - Predicate evaluation
-- `test_axes.tiri` - XPath axes navigation
-- `test_advanced.tiri` - Complex XPath queries
-- `test_flwor.tiri` / `test_flwor_clauses.tiri` - FLWOR expressions
-- `test_func_ext.tiri` - Extended function library
-- And many more XPath-specific test files
+**XQuery integration tests**
+
+See `src/xquery/AGENTS.md` for the query suite in `src/xquery/tests/`, including predicates, axes, FLWOR expressions and the function library.
 
 ### Running Tests
 
-**Individual Test:**
+Build and install before running tests from the repository root.
+
 ```bash
-cd src/xml/tests && ../../../install/agents/origo.exe ../../../tools/flute.tiri file=E:/parasol/src/xml/tests/test_basic.tiri --gfx-driver=headless --log-warning
+cmake --build --preset agents-install
+ctest --preset agents -L suite_xml
+ctest --preset agents -L xquery
 ```
 
-**All XML Tests via CMake:**
+For a single Flute file, use the installed Origo executable.
+
 ```bash
-ctest --preset agents -R xml_
+build/agents-install/origo tools/flute.tiri file=src/xml/tests/test_basic.tiri --gfx-driver=headless --log-warning
 ```
 
 ## Common Usage Patterns
@@ -280,10 +279,10 @@ ctest --preset agents -R xml_
 ```tiri
 local xml = obj.new('xml', { path = 'document.xml' })
 local tags = xml.tags
-for i, tag in ipairs(tags) do
-   if tag.name == 'target_element' then
-      local content = tag.content
-      -- Process content
+for _, tag in tags do
+   if tag.attribs[0].name is 'target_element' then
+      local _, content = check xml.mtGetContent(tag.id)
+      print(content)
    end
 end
 ```
@@ -291,29 +290,23 @@ end
 ### XPath Queries - Multiple Matches
 
 ```tiri
--- XPath queries are handled through the XML class methods
-local err, index = xml.mtFindTag('//book[@category="fiction"]',  function(XML, TagID, Attrib)
-   local err, tag = XML.mtGetTag(TagID)
-   -- Process matching tags
+check xml.mtSearch('//book[@category="fiction"]', function(XML, TagID, Attrib)
+   local _, tag = check XML.mtGetTag(TagID)
+   print(tag.attribs[0].name)
 end)
 ```
-
-**Note:** For detailed XPath usage patterns and advanced querying, see the XPath module documentation.
 
 ### XML Schema Validation
 
 ```tiri
--- Load schema definition
-local xml = obj.new('xml', { path = 'document.xml', flags = '!NAMESPACE_AWARE' })
-local err = xml.mtLoadSchema('schema.xsd')
-if err == ERR_Okay then
-   -- Validate document against schema
-   err = xml.mtValidateDocument()
-   if err == ERR_Okay then
-      print('Document is valid')
-   else
-      print('Validation failed: ' .. mSys.GetErrorMsg(err))
-   end
+include 'xml'
+local xml = obj.new('xml', { path = 'document.xml', flags = XMF_NAMESPACE_AWARE })
+check xml.mtLoadSchema('schema.xsd')
+local err = xml.mtValidateDocument()
+if err is ERR_Okay then
+   print('Document is valid')
+else
+   print(xml.errorMsg)
 end
 ```
 
@@ -333,7 +326,7 @@ for (auto &tag : xml->Tags) {
 
 **Module Target:**
 ```bash
-cmake --build build/agents --config [BuildType] --target xml --parallel
+cmake --build --preset agents --target xml xquery
 ```
 
 
@@ -352,7 +345,7 @@ The XML Schema validation system is integrated into the module with these compon
 - Supports complex type definitions
 
 **Type Checker** (`schema/type_checker.cpp/h`):
-- Validates element and attribute values against schema types
+- Validates element content against schema types
 - Checks element cardinality constraints
 - Reports detailed validation errors
 
@@ -368,28 +361,28 @@ The XML Schema validation system is integrated into the module with these compon
 ### Optimization Strategies
 
 - Cache `Tags` reads in Tiri scripts
-- Use specific XPath expressions rather than broad queries (see XPath module for optimization)
+- Use specific XPath expressions rather than broad queries (see XQuery module for optimization)
 - Enable namespace processing only when required (`XMF::NAMESPACE_AWARE`)
 - Consider `XMF::STRIP_CONTENT` for metadata-only operations
 - Load schemas once and reuse XML objects for multiple validations
-- Schema validation requires namespace awareness for qualified elements
+- Schema validation can also read namespace declarations directly from the root element
 
 ## Error Handling
 
 ### Common Error Conditions
 
-- `ERR::BadData` - Malformed XML when `XMF::WELL_FORMED` enabled
+- `ERR::InvalidData` or `ERR::UnbalancedXML` - Malformed XML with `XMF::WELL_FORMED` enabled
 - `ERR::Search` - XPath expression matches no nodes
 - `ERR::InvalidPath` - Invalid file path in `Path` field
 - `ERR::NoSupport` - Unsupported XPath feature
 - `ERR::Args` - Invalid arguments to XML methods
-- `ERR::Failed` - Schema validation failure (invalid document structure or types)
+- `ERR::InvalidData` - Schema validation failure (invalid document structure or types)
 - `ERR::FileNotFound` - Schema file not found during `LoadSchema()`
 
 ### Best Practices
 
 - Always check return codes from XML methods
-- Use `xml->ParseError` field for detailed parsing diagnostics
+- Check `xml->ParseError` for the parse status and `xml->ErrorMsg` for available diagnostics
 - Enable appropriate logging levels (`--log-warning` minimum)
 - Validate XPath expressions before batch processing
 - Enable `XMF::NAMESPACE_AWARE` when using schema validation
@@ -400,11 +393,18 @@ The XML Schema validation system is integrated into the module with these compon
 
 ### Schema-Aware XPath
 
-The XPath module integrates with the XML module's schema validation system to provide type-aware comparisons and operations. When a schema is loaded into an XML object, XPath expressions can leverage schema type information for more accurate evaluations.
+The XQuery module integrates with the XML module's schema validation system to provide type-aware comparisons and operations. When a schema is loaded into an XML object, XPath expressions can leverage schema type information for more accurate evaluations.
 
 ### Variable Binding
 
-XPath variable binding is supported through the XML class `SetVariable()` method, enabling parameterised XPath queries. Variables can be referenced in XPath expressions using the `$variable` syntax. See the XPath module documentation for details.
+Create an XQuery object, bind each variable by name with `acSetKey()`, then run `mtEvaluate()` against the XML document. The expression uses a dollar sign before each variable name.
+
+```tiri
+local query = obj.new('xquery', { statement = '//book[@category=$category]' })
+check query.acSetKey('category', 'fiction')
+check query.mtEvaluate(xml)
+print(query.resultString)
+```
 
 ### Cross-Format Support
 
@@ -414,7 +414,7 @@ While primarily XML-focused, the module architecture supports extension to other
 
 ### With Other Modules
 
-- **XPath Module**: Provides XPath 2.0 and XQuery functionality for XML querying and navigation
+- **XQuery Module**: Provides XPath 2.0 and XQuery functionality for XML querying and navigation
 - **Document Module**: XML provides structured data for RIPL document processing
 - **SVG Module**: XML parsing serves as foundation for SVG document handling
 - **Core Module**: Utilizes Core's file system and object management
@@ -427,7 +427,7 @@ While primarily XML-focused, the module architecture supports extension to other
 
 ## Related Documentation
 
-- **XPath Module**: See `src/xpath/AGENTS.md` for detailed XPath 2.0 and XQuery functionality
+- **XQuery Module**: See `src/xquery/AGENTS.md` for detailed XPath 2.0 and XQuery functionality
 - **Schema Validation**: Detailed schema validation information in this document
 - **API Reference**: See `docs/xml/modules/classes/xml.xml` for complete API documentation
 
