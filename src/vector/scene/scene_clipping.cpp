@@ -1,17 +1,5 @@
-// TODO: Currently mask bitmaps are created and torn down on each drawing cycle.  We may be able to cache the bitmaps
-// with Vectors when they request a mask.  Bear in mind that caching has to be on a per-vector basis and not in the
-// VectorClip itself due to the fact that a given VectorClip can be referenced by many vectors.
-
 //********************************************************************************************************************
-// This function recursively draws all child vectors to a bitmap mask in an additive way.
-//
-// TODO: Currently the paths are transformed dynamically, but we could store a transformed 'MaskPath' permanently with
-// the vectors that use them.  When the vector path is dirty, we can clear the MaskPath to force recomputation when
-// required.
-//
-// SVG stipulates that masks constructed from RGB colours use the luminance formula to convert them to a greyscale
-// value: ".2126R + .7152G + .0722B".  The best way to apply this is to convert solid colour values to their
-// luminesence value prior to drawing them.
+// Each shape caches its own mask because multiple shapes can share one VectorClip with different transforms.
 
 static constexpr int CLIP_MASK_CACHE_LIMIT = 16 * 1024 * 1024;
 
@@ -95,6 +83,7 @@ static void apply_clip_rule(agg::rasterizer_scanline_aa<> &Raster, VFR Rule)
 }
 
 //********************************************************************************************************************
+// Draw child vectors additively into the mask, converting solid colours to SVG luminance.
 
 void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Shape, agg::rasterizer_scanline_aa<> &Raster,
    agg::renderer_base<agg::pixfmt_gray8> &Base, const agg::trans_affine &Transform, double ParentOpacity,
@@ -144,8 +133,6 @@ void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Sha
                            // The fill routines use 32-bit colour rendering, so convert RGB colours to grey-scale.
                            // The results are cached when the masks remain static.
 
-                           VectorState state;
-                           state.mOpacity = opacity;
                            agg::pixfmt_psl pixf;
                            agg::renderer_base<agg::pixfmt_psl> rb(pixf);
                            ColourFormat cf; // Dummy, not required
@@ -157,35 +144,22 @@ void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Sha
                            Raster.add_path(final_path);
 
                            if (Fill.Gradient) {
-                              auto gradient = (extGradient *)Fill.Gradient;
-                              if (gradient->classID() IS CLASSID::GRADIENTGOURAUD) {
-                                 fill_gouraud(state, node->Bounds, Render.view_width(), Render.view_height(),
-                                    *(extGradientGouraud *)gradient, state.mOpacity * node->FillOpacity, rb, Raster, t);
-                              }
-                              else if (gradient->classID() IS CLASSID::GRADIENTDIFFUSION) {
-                                 fill_diffusion(state, node->Bounds, Render.view_width(), Render.view_height(),
-                                    *(extGradientDiffusion *)gradient, state.mOpacity * node->FillOpacity, rb, Raster,
-                                    t);
-                              }
-                              else if (gradient->classID() IS CLASSID::GRADIENTMESH) {
-                                 fill_mesh(state, node->Bounds, Render.view_width(), Render.view_height(),
-                                    *(extGradientMesh *)gradient, state.mOpacity * node->FillOpacity, rb, Raster, t);
-                              }
-                              else if (auto table = get_gradient_table(Fill, state.mOpacity * node->FillOpacity)) {
-                                 fill_gradient(state, node->Bounds, &node->BasePath, t,
-                                    Render.view_width(), Render.view_height(), *gradient, table, rb, Raster);
-                              }
+                              fill_gradient_dispatch(node->Bounds, node->BasePath, t,
+                                 Render.view_width(), Render.view_height(), *(extGradient *)Fill.Gradient,
+                                 opacity * node->FillOpacity, rb, Raster, &Fill);
                            }
 
                            // SVG <image> tags use a standard VectorRectangle with an image fill.
 
                            if (Fill.Image) {
-                              fill_image(state, node->Bounds, node->BasePath, node->Scene->SampleMethod, t,
+                              fill_image(node->Bounds, node->BasePath, node->Scene->SampleMethod, t,
                                  Render.view_width(), Render.view_height(), *((extVectorImage *)Fill.Image), rb, Raster,
                                  opacity * node->FillOpacity);
                            }
 
                            if (Fill.Pattern) {
+                              VectorState state;
+                              state.mOpacity = opacity;
                               fill_pattern(state, node->Bounds, &node->BasePath, node->Scene->SampleMethod, t,
                                  Render.view_width(), Render.view_height(), *((extVectorPattern *)Fill.Pattern),
                                  rb, Raster, opacity * node->FillOpacity);
@@ -367,21 +341,6 @@ void SceneRenderer::ClipBuffer::draw_viewport(SceneRenderer &Render)
 }
 
 //********************************************************************************************************************
-
-void SceneRenderer::ClipBuffer::draw(SceneRenderer &Scene)
-{
-   if (!m_clip->Viewport) return;
-   if (!m_clip->Viewport->Child) {
-      kt::Log log;
-      log.warning("Clipping viewport has no assigned children.");
-      return;
-   }
-
-   if (m_clip->Units IS VUNIT::BOUNDING_BOX) draw_bounding_box(Scene);
-   else draw_userspace(Scene);
-}
-
-//********************************************************************************************************************
 // Use the same clip viewport placement for rendering and pointer hit testing.
 
 static agg::trans_affine clip_userspace_transform(extVector &Shape, const extVectorClip &Clip)
@@ -427,17 +386,25 @@ static bool configure_clip_viewport(extVectorClip &Clip, extVector *Shape, const
 
 //********************************************************************************************************************
 
-void SceneRenderer::ClipBuffer::draw_userspace(SceneRenderer &Render)
+void SceneRenderer::ClipBuffer::draw(SceneRenderer &Render)
 {
-   const auto transform = clip_userspace_transform(*m_shape, *m_clip);
+   if (!m_clip->Viewport) return;
+   if (!m_clip->Viewport->Child) {
+      kt::Log log;
+      log.warning("Clipping viewport has no assigned children.");
+      return;
+   }
 
-   auto parent_width  = get_parent_width(m_shape);
-   auto parent_height = get_parent_height(m_shape);
+   const bool boxed = m_clip->Units IS VUNIT::BOUNDING_BOX;
+   const auto transform = boxed ? m_shape->Transform : clip_userspace_transform(*m_shape, *m_clip);
+   const auto parent_width = boxed ? 0 : get_parent_width(m_shape);
+   const auto parent_height = boxed ? 0 : get_parent_height(m_shape);
 
    if ((not Render.scaled_capture()) and use_cached_mask(transform, parent_width, parent_height)) return;
    if (not configure_clip_viewport(*m_clip, m_shape, transform, parent_width, parent_height)) return;
 
-   const auto bounds = get_clip_mask_bounds(*m_clip, agg::trans_affine());
+   auto placement = boxed ? transform : agg::trans_affine();
+   const auto bounds = get_clip_mask_bounds(*m_clip, placement);
    if (not Render.scaled_capture()) m_clip->Bounds = bounds;
 
    if (bounds.left > bounds.right) return; // Return if no paths were defined.
@@ -451,35 +418,8 @@ void SceneRenderer::ClipBuffer::draw_userspace(SceneRenderer &Render)
    agg::renderer_base<agg::pixfmt_gray8> rb(pixf);
    agg::rasterizer_scanline_aa<> rasterizer;
 
-   draw_clips(Render, (extVector *)m_clip->Viewport->Child, rasterizer, rb, Render.mSceneToDevice);
+   draw_clips(Render, (extVector *)m_clip->Viewport->Child, rasterizer, rb, placement * Render.mSceneToDevice);
    if (not Render.scaled_capture()) store_cached_mask(transform, parent_width, parent_height);
-}
-
-//********************************************************************************************************************
-
-void SceneRenderer::ClipBuffer::draw_bounding_box(SceneRenderer &Render)
-{
-   auto transform = m_shape->Transform;
-
-   if ((not Render.scaled_capture()) and use_cached_mask(transform, 0, 0)) return;
-   if (not configure_clip_viewport(*m_clip, m_shape, transform)) return;
-
-   const auto bounds = get_clip_mask_bounds(*m_clip, transform);
-   if (not Render.scaled_capture()) m_clip->Bounds = bounds;
-
-   if (bounds.left > bounds.right) return; // Return if no paths were defined.
-
-   resize_bitmap(Render, bounds);
-
-   // Every child vector of the VectorClip that exports a path will be rendered to the mask.
-
-   m_renderer.attach(m_bitmap.data(), m_width-1, m_height-1, m_width);
-   agg::pixfmt_gray8 pixf(m_renderer);
-   agg::renderer_base<agg::pixfmt_gray8> rb(pixf);
-   agg::rasterizer_scanline_aa<> rasterizer;
-
-   draw_clips(Render, (extVector *)m_clip->Viewport->Child, rasterizer, rb, transform * Render.mSceneToDevice);
-   if (not Render.scaled_capture()) store_cached_mask(transform, 0, 0);
 }
 
 //********************************************************************************************************************

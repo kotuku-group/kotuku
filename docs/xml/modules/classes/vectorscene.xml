@@ -267,6 +267,16 @@ distant lights.  <code>SVG1</code> and <code>SVG2</code> use the exact algorithm
     </field>
 
     <field>
+      <name>Gamma</name>
+      <comment>Gamma exponent for stroke rasterisation.</comment>
+      <access read="R" write="W">Read/Write</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Gamma adjusts the coverage of anti-aliased stroke edges.  The default value of 1.0 leaves coverage unchanged. Fills are unaffected.</p>
+      </description>
+    </field>
+
+    <field>
       <name>HostScene</name>
       <comment>Refers to a top-level VectorScene object, if applicable.</comment>
       <access read="R" write="I">Read/Init</access>

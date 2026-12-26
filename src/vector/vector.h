@@ -610,11 +610,10 @@ class extGradientContour : public extGradient {
    double Floor = 0;
    double Multiplier = 1;
 
-   agg::gradient_contour *ContourCache = nullptr; // Cached contour gradient; rebuilt when ContourHash changes
+   std::unique_ptr<agg::gradient_contour> ContourCache; // Cached contour gradient; rebuilt when ContourHash changes
    uint64_t ContourHash = 0; // Fingerprint of the path and resolution that ContourCache was built from
 
-   extGradientContour(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extGradient(ClassPtr, ObjectID) { }
-
+   extGradientContour(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept;
    ~extGradientContour();
 };
 
@@ -651,7 +650,7 @@ class extGradientDiffusion : public extGradient {
 
    std::vector<DiffusionCurve> Curves;
 
-   // Solved colour field, cached until the fingerprint changes (cf. ContourCache/WorleyCache).  The buffer holds
+   // Solved colour field, cached until the fingerprint changes (cf. ContourCache).  The buffer holds
    // premultiplied rgba16 texels sized FieldWidth * FieldHeight, optionally in linear RGB space.  Sampling stays
    // premultiplied until the filtered span is converted for rendering, avoiding fringes around translucent curves.
    std::vector<agg::rgba16> FieldBuffer;
@@ -678,14 +677,13 @@ class extGradientDistal : public extGradient {
    GFALL InnerFall = GFALL::SMOOTHSTEP; // Alpha fall-off curve for the interior fade
    GFALL OuterFall = GFALL::SMOOTHSTEP; // Alpha fall-off curve for the exterior fade
 
-   agg::gradient_sdf *SDFCache = nullptr; // Cached SDF gradient; rebuilt when SDFHash changes
+   std::unique_ptr<agg::gradient_sdf> SDFCache; // Cached SDF gradient; rebuilt when SDFHash changes
    uint64_t SDFHash = 0; // Fingerprint of the path and resolution that SDFCache was built from
    double SDFResolution = -1; // Resolution baked into SDFCache; a mismatch forces a rebuild
    double SDFExtent = -1; // Exterior fill extent baked into SDFCache (repeat/reflect); a mismatch forces a rebuild
    int SDFSpread = -1; // Spread mode baked into SDFCache; a mismatch forces a rebuild
 
-   extGradientDistal(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extGradient(ClassPtr, ObjectID) { }
-
+   extGradientDistal(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept;
    ~extGradientDistal();
 };
 
@@ -1193,13 +1191,11 @@ class extVectorScene : public objVectorScene {
    using create = kt::Create<extVectorScene>;
 
    double ActiveVectorX, ActiveVectorY; // X,Y location of the active vector.
-   agg::rendering_buffer *Buffer;       // AGG representation of the target bitmap
    int KeyHandle;                       // Keyboard focus adapter
    int KeyDefaultHandle = 0;
    ankerl::unordered_dense::map<std::string, OBJECTPTR> Defs;
    asset_collection Patterns, Effects;  // Assets loaded from the patterns: and effects: volumes
    std::unordered_set<extVectorViewport *> PendingResizeMsgs;
-   ankerl::unordered_dense::map<extVector *, JTYPE> InputSubscriptions;
    std::set<extVector *, TabOrderedVector> KeyboardSubscriptions;
    std::deque<InputEvent> PendingInput; // Input received by scene_input_events() and not yet processed, oldest first
    uint32_t InputGeneration = 0;        // Incremented when input changes pointer state; detects nested dispatch
@@ -1680,12 +1676,6 @@ inline static void update_input_subscription_state(extVector *Vector)
    }
 
    Vector->InputMask = mask;
-
-   if ((Vector->Scene) and (!Vector->Scene->collecting())) {
-      auto scene = (extVectorScene *)Vector->Scene;
-      if (mask != JTYPE::NIL) scene->InputSubscriptions[Vector] = mask;
-      else scene->InputSubscriptions.erase(Vector);
-   }
 }
 
 inline static void mark_input_boundary_dirty(extVector *Vector)

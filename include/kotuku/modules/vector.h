@@ -1657,7 +1657,7 @@ class objVectorScene : public Object {
    objVectorScene(objMetaClass *pClass, OBJECTID pUID) noexcept : Object(pClass, pUID) {}
 
    int64_t  RenderTime;           // Returns the rendering time of the last scene.
-   double   Gamma;                // Private. Not currently implemented.
+   double   Gamma;                // Gamma exponent for stroke rasterisation.
    objVectorScene * HostScene;    // Refers to a top-level VectorScene object, if applicable.
    objVectorViewport * Viewport;  // References the first object in the scene, which must be a VectorViewport object.
    objBitmap * Bitmap;            // Target bitmap for drawing vectors.
@@ -1713,6 +1713,11 @@ class objVectorScene : public Object {
    inline ERR getRenderTime(int64_t &Value) noexcept {
       auto field = &this->Class->Dictionary[5];
       return field->GetValue(this, &Value);
+   }
+
+   inline ERR getGamma(double &Value) noexcept {
+      Value = this->Gamma;
+      return ERR::Okay;
    }
 
    inline ERR getHostScene(objVectorScene * &Value) noexcept {
@@ -1795,6 +1800,11 @@ class objVectorScene : public Object {
 
 
    // Customised field setting
+
+   inline ERR setGamma(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[10];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
 
    inline ERR setHostScene(objVectorScene * Value) noexcept {
       if (this->initialised()) return ERR::ImmutableField;

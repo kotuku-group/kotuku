@@ -1,4 +1,5 @@
    include 'vector'
+   module display as mGfx
 
 function stop(Offset, R, G, B)
    local s = struct.new('GradientStop')
@@ -41,6 +42,117 @@ end
 
 function drawFull(Scene, Bitmap)
    return drawScene(Scene, Bitmap, 0, 0, Bitmap.width, Bitmap.height)
+end
+
+-- A rejected registration must leave edits routed to the scene that already uses the definition.  An ancestor
+-- owns the gradient indirectly, so a duplicate name there exercises the check after ownership validation.
+
+function checkRejectedGradient(Duplicate:bool!)
+   local parent <close> = obj.new('VectorScene', { pageWidth=80, pageHeight=60 })
+   local other <close> = obj.new('VectorScene', { pageWidth=80, pageHeight=60 })
+   local scene = parent.new('VectorScene', { pageWidth=80, pageHeight=60 })
+   local gradient = scene.new('GradientLinear', { colourMap='cmap:magma', x1=0, y1=0, x2='100%', y2=0 })
+   check scene.mtAddDef('paint', gradient)
+   local viewport = scene.new('VectorViewport', { width='100%', height='100%' })
+   local buffer = viewport.new('VectorViewport', { width=80, height=60, buffered=true })
+   buffer.new('VectorRectangle', { width=80, height=60, fill='url(#paint)' })
+   local bitmap <close> = newBitmap(80, 60)
+   local before = drawFull(scene, bitmap)
+
+   if Duplicate then
+      check parent.mtAddDef('paint', parent.new('GradientLinear', { colourMap='cmap:magma' }))
+      assert(parent.mtAddDef('paint', gradient) is ERR_ResourceExists, 'Expected a duplicate name')
+   else
+      assert(other.mtAddDef('paint', gradient) is ERR_UnsupportedOwner, 'Expected an unrelated scene to reject paint')
+   end
+
+   gradient.colourMap = 'cmap:viridis'
+   assert(drawFull(scene, bitmap) != before, 'The original scene must still redraw its buffered gradient')
+end
+
+@Test function AddDefPreservesHostOnDuplicateName()
+   checkRejectedGradient(true)
+end
+
+@Test function AddDefPreservesHostOnWrongOwner()
+   checkRejectedGradient(false)
+end
+
+function checkPageChange(Mode:str!)
+   local small <close> = newBitmap(48, 40)
+   local large <close> = newBitmap(96, 80)
+   local scene <close> = obj.new('VectorScene', { pageWidth=48, pageHeight=40 })
+   local viewport = scene.new('VectorViewport', { width='100%', height='100%' })
+   local rect = viewport.new('VectorRectangle', { width='100%', height='100%', fill='red' })
+   local sibling = scene.new('VectorViewport', { width='100%', height='100%' })
+   sibling.new('VectorRectangle', { x='50%', width='50%', height='100%', fill='white' })
+   if Mode is 'bitmap' then scene.flags = VPF_BITMAP_SIZED end
+   scene.bitmap = Mode is 'bitmap' ? small : large
+   check scene.acDraw()
+   assert(mGfx.ReadRGBPixel(large, 72, 60).red is 0, 'The new area should start empty')
+
+   if Mode is 'bitmap' then scene.bitmap = large
+   elseif Mode is 'resize' then check scene.acResize(96, 80, 0)
+   else check scene.acRedimension(0, 0, 0, 96, 80, 0) end
+   check scene.acDraw()
+   assert(mGfx.ReadRGBPixel(large, 24, 60).red is 255, f'{Mode} should expand the first viewport')
+   assert(mGfx.ReadRGBPixel(large, 72, 60).green is 255, f'{Mode} should expand the sibling viewport')
+
+   local stamp = rect.pathTimestamp
+   check scene.acResize(96, 0, 0)
+   check scene.acDraw()
+   assert(scene.pageHeight is 80 and rect.pathTimestamp is stamp, 'An unchanged size should preserve cached paths')
+end
+
+@Test function ResizeUpdatesRelativeGeometry()
+   checkPageChange('resize')
+end
+
+@Test function RedimensionUpdatesRelativeGeometry()
+   checkPageChange('redimension')
+end
+
+@Test function BitmapSizedReplacementUpdatesRelativeGeometry()
+   checkPageChange('bitmap')
+end
+
+function checkBufferedGamma(Host:obj)
+   local scene <close> = obj.new('VectorScene', { pageWidth=80, pageHeight=60, hostScene=Host })
+   local viewport = scene.new('VectorViewport', { width=80, height=60, buffered=true })
+   local buffer = viewport.new('VectorViewport', { width=80, height=60, buffered=true })
+   local rect = buffer.new('VectorRectangle', {
+      x=10, y=10, width=60, height=40, fill='none', stroke='white', strokeWidth=3
+   })
+   local bitmap <close> = newBitmap(80, 60)
+   local original = drawFull(scene, bitmap)
+   local edge = mGfx.ReadRGBPixel(bitmap, 40, 8).red
+   local stamp = rect.pathTimestamp
+
+   scene.gamma = 2.0
+   drawFull(scene, bitmap)
+   local darker = mGfx.ReadRGBPixel(bitmap, 40, 8).red
+   assert(darker > 0 and darker < edge, 'Gamma should darken the partially covered stroke edge')
+   assert(rect.pathTimestamp is stamp, 'Changing gamma should preserve stroke geometry')
+
+   check scene.acReset()
+   assert(scene.gamma is 1.0 and drawFull(scene, bitmap) is original, 'Reset should restore the original stroke')
+end
+
+@Test function SceneGammaRefreshesBufferedStrokes()
+   checkBufferedGamma(nil)
+end
+
+@Test function HostedSceneGammaRefreshesBufferedStrokes()
+   local host <close> = obj.new('VectorScene', { pageWidth=80, pageHeight=60 })
+   checkBufferedGamma(host)
+end
+
+@Test function SceneGammaRejectsInvalidExponents()
+   local scene <close> = obj.new('VectorScene', { gamma=0.5 })
+   for _, value in array<double> { 0, -1, 0/0, 1/0, -1/0 } do
+      assert(scene.set('gamma', value) is ERR_OutOfRange, f'Expected gamma {value} to be rejected')
+      assert(scene.gamma is 0.5, 'Rejected gamma should leave the previous exponent unchanged')
+   end
 end
 
 @Test function SharedGradientChangeInvalidatesOffscreenBufferedViewport()

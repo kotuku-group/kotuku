@@ -2760,7 +2760,6 @@ extVector::~extVector() {
             if (subs.empty()) scene->ResizeSubscriptions.erase(ParentView);
          }
       }
-      scene->InputSubscriptions.erase(this);
       scene->KeyboardSubscriptions.erase(this);
 
       // Input boundaries are only regenerated when the scene is drawn, so remove this vector's entries now to prevent

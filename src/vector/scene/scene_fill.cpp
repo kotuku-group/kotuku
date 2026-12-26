@@ -1,14 +1,3 @@
-
-//********************************************************************************************************************
-
-static void fill_gouraud(VectorState &, const TClipRectangle<double> &, double, double, extGradientGouraud &, double,
-   agg::renderer_base<agg::pixfmt_psl> &, agg::rasterizer_scanline_aa<> &, const agg::trans_affine &, SceneRenderer *);
-static void fill_mesh(VectorState &, const TClipRectangle<double> &, double, double, extGradientMesh &, double,
-   agg::renderer_base<agg::pixfmt_psl> &, agg::rasterizer_scanline_aa<> &, const agg::trans_affine &, SceneRenderer *);
-static void fill_diffusion(VectorState &, const TClipRectangle<double> &, double, double, extGradientDiffusion &,
-   double, agg::renderer_base<agg::pixfmt_psl> &, agg::rasterizer_scanline_aa<> &, const agg::trans_affine &,
-   SceneRenderer *);
-
 //********************************************************************************************************************
 // Applies a gradient's transforms to Transform, which must already map the gradient into the target's user space.
 //
@@ -48,8 +37,8 @@ void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, ag
 
    if (Painter.Image) {
       render_bitmap_fallback("image fill", Vector, [&]() {
-         fill_image(State, Vector.Bounds, Vector.BasePath, Vector.Scene->SampleMethod,
-            build_fill_transform(Vector, Painter.Image->Units IS VUNIT::USERSPACE, State),
+         fill_image(Vector.Bounds, Vector.BasePath, Vector.Scene->SampleMethod,
+            build_fill_transform(Vector, Painter.Image->Units IS VUNIT::USERSPACE),
             mView->vpFixedWidth, mView->vpFixedHeight, *((extVectorImage *)Painter.Image), mRenderBase, Raster,
             Vector.FillOpacity * State.mOpacity, this);
       });
@@ -61,31 +50,19 @@ void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, ag
       if ((id IS CLASSID::GRADIENTLINEAR) or (id IS CLASSID::GRADIENTRADIAL) or
           (id IS CLASSID::GRADIENTDIAMOND) or (id IS CLASSID::GRADIENTCONIC)) {
          render_height_gradient(Vector.Bounds,
-            build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE, State),
+            build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE),
             mView->vpFixedWidth, mView->vpFixedHeight, gradient, State.mOpacity * Vector.FillOpacity, Raster);
       }
-      else if (id IS CLASSID::GRADIENTGOURAUD) {
-         render_height_gouraud(Vector.Bounds, mView->vpFixedWidth, mView->vpFixedHeight,
-            (extGradientGouraud &)gradient, State.mOpacity * Vector.FillOpacity, Raster,
-            build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE, State));
-      }
-      else if (id IS CLASSID::GRADIENTMESH) {
-         render_height_mesh(Vector.Bounds, mView->vpFixedWidth, mView->vpFixedHeight,
-            (extGradientMesh &)gradient, State.mOpacity * Vector.FillOpacity, Raster,
-            build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE, State));
+      else if ((id IS CLASSID::GRADIENTGOURAUD) or (id IS CLASSID::GRADIENTMESH)) {
+         render_height_mesh(Vector.Bounds, gradient, State.mOpacity * Vector.FillOpacity, Raster,
+            build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE));
       }
       else {
          render_bitmap_fallback("gradient fill", Vector, [&]() {
-            if (id IS CLASSID::GRADIENTDIFFUSION) {
-               fill_diffusion(State, Vector.Bounds, mView->vpFixedWidth, mView->vpFixedHeight,
-                  (extGradientDiffusion &)gradient, State.mOpacity * Vector.FillOpacity, mRenderBase, Raster,
-                  build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE, State), this);
-            }
-            else if (auto table = get_gradient_table(Painter, State.mOpacity * Vector.FillOpacity)) {
-               fill_gradient(State, Vector.Bounds, &Vector.BasePath,
-                  build_fill_transform(Vector, Painter.Gradient->Units IS VUNIT::USERSPACE, State),
-                  mView->vpFixedWidth, mView->vpFixedHeight, gradient, table, mRenderBase, Raster, this);
-            }
+            fill_gradient_dispatch(Vector.Bounds, Vector.BasePath,
+               build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE),
+               mView->vpFixedWidth, mView->vpFixedHeight, gradient, State.mOpacity * Vector.FillOpacity,
+               mRenderBase, Raster, &Painter, this);
          });
       }
    }
@@ -93,7 +70,7 @@ void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, ag
    if (Painter.Pattern) {
       render_bitmap_fallback("pattern fill", Vector, [&]() {
          fill_pattern(State, Vector.Bounds, &Vector.BasePath, Vector.Scene->SampleMethod,
-            build_fill_transform(Vector, Painter.Pattern->Units IS VUNIT::USERSPACE, State),
+            build_fill_transform(Vector, Painter.Pattern->Units IS VUNIT::USERSPACE),
             mView->vpFixedWidth, mView->vpFixedHeight, *((extVectorPattern *)Painter.Pattern), mRenderBase, Raster,
             State.mOpacity * Vector.FillOpacity, this);
       });
@@ -132,7 +109,8 @@ void SceneRenderer::render_fills(VectorState &State, extVector &Vector)
 
 //********************************************************************************************************************
 
-void SceneRenderer::render_fill(VectorState &State, extVector &Vector, agg::rasterizer_scanline_aa<> &Raster, extPainter &Painter)
+void SceneRenderer::render_fill(VectorState &State, extVector &Vector, agg::rasterizer_scanline_aa<> &Raster,
+   extPainter &Painter)
 {
    if (mHeightTarget) {
       render_height_fill(State, Vector, Raster, Painter);
@@ -145,70 +123,31 @@ void SceneRenderer::render_fill(VectorState &State, extVector &Vector, agg::rast
    if (Vector.FillRule IS VFR::NON_ZERO) Raster.filling_rule(agg::fill_non_zero);
    else if (Vector.FillRule IS VFR::EVEN_ODD) Raster.filling_rule(agg::fill_even_odd);
 
-   // Solid colour.  Bitmap fonts will set DisableFill.Colour to ensure texture maps are used instead
+   // Bitmap fonts disable the solid colour so that only the texture is painted.
 
-   if ((Painter.Colour.Alpha > 0) and (!Vector.DisableFillColour)) {
-      auto colour = agg::rgba(Painter.Colour, Painter.Colour.Alpha * Vector.FillOpacity * State.mOpacity);
-
-      if ((Vector.PathQuality IS RQ::CRISP) or (Vector.PathQuality IS RQ::FAST)) {
-         agg::renderer_scanline_bin_solid renderer(mRenderBase);
-         renderer.color(colour);
-
-         if (not clip_stack_empty()) {
-            auto alpha_mask = mClipStack.top().mask();
-            agg::scanline_u8_am<scene_alpha_mask> mScanLineMasked(alpha_mask);
-            agg::render_scanlines(Raster, mScanLineMasked, renderer);
-         }
-         else agg::render_scanlines(Raster, mScanLine, renderer);
-      }
-      else {
-         agg::renderer_scanline_aa_solid renderer(mRenderBase);
-         renderer.color(colour);
-
-         if (not clip_stack_empty()) {
-            auto alpha_mask = mClipStack.top().mask();
-            agg::scanline_u8_am<scene_alpha_mask> mScanLineMasked(alpha_mask);
-            agg::render_scanlines(Raster, mScanLineMasked, renderer);
-         }
-         else agg::render_scanlines(Raster, mScanLine, renderer);
-      }
+   if ((Painter.Colour.Alpha > 0) and (not Vector.DisableFillColour)) {
+      const double alpha = Painter.Colour.Alpha * Vector.FillOpacity * State.mOpacity;
+      render_solid(Raster, agg::rgba(Painter.Colour, alpha), Vector.PathQuality);
    }
 
-   if (Painter.Image) { // Bitmap image fill.  NB: The SVG class creates a standard VectorRectangle and associates an image with it in order to support <image> tags.
-      fill_image(State, Vector.Bounds, Vector.BasePath, Vector.Scene->SampleMethod,
-         build_fill_transform(Vector, Painter.Image->Units IS VUNIT::USERSPACE, State),
+   if (Painter.Image) {
+      fill_image(Vector.Bounds, Vector.BasePath, Vector.Scene->SampleMethod,
+         build_fill_transform(Vector, Painter.Image->Units IS VUNIT::USERSPACE),
          mView->vpFixedWidth, mView->vpFixedHeight, *((extVectorImage *)Painter.Image), mRenderBase, Raster,
          Vector.FillOpacity * State.mOpacity, this);
    }
 
    if (Painter.Gradient) {
       auto &gradient = *((extGradient *)Painter.Gradient);
-      if (gradient.classID() IS CLASSID::GRADIENTGOURAUD) {
-         fill_gouraud(State, Vector.Bounds, mView->vpFixedWidth, mView->vpFixedHeight, (extGradientGouraud &)gradient,
-            State.mOpacity * Vector.FillOpacity, mRenderBase, Raster,
-            build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE, State), this);
-      }
-      else if (gradient.classID() IS CLASSID::GRADIENTMESH) {
-         fill_mesh(State, Vector.Bounds, mView->vpFixedWidth, mView->vpFixedHeight, (extGradientMesh &)gradient,
-            State.mOpacity * Vector.FillOpacity, mRenderBase, Raster,
-            build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE, State), this);
-      }
-      else if (gradient.classID() IS CLASSID::GRADIENTDIFFUSION) {
-         fill_diffusion(State, Vector.Bounds, mView->vpFixedWidth, mView->vpFixedHeight, (extGradientDiffusion &)gradient,
-            State.mOpacity * Vector.FillOpacity, mRenderBase, Raster,
-            build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE, State), this);
-      }
-      else if (auto table = get_gradient_table(Painter, State.mOpacity * Vector.FillOpacity)) {
-         fill_gradient(State, Vector.Bounds, &Vector.BasePath,
-            build_fill_transform(Vector, Painter.Gradient->Units IS VUNIT::USERSPACE, State),
-            mView->vpFixedWidth, mView->vpFixedHeight, gradient, table, mRenderBase,
-            Raster, this);
-      }
+      fill_gradient_dispatch(Vector.Bounds, Vector.BasePath,
+         build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE),
+         mView->vpFixedWidth, mView->vpFixedHeight, gradient, State.mOpacity * Vector.FillOpacity,
+         mRenderBase, Raster, &Painter, this);
    }
 
    if (Painter.Pattern) {
       fill_pattern(State, Vector.Bounds, &Vector.BasePath, Vector.Scene->SampleMethod,
-         build_fill_transform(Vector, Painter.Pattern->Units IS VUNIT::USERSPACE, State),
+         build_fill_transform(Vector, Painter.Pattern->Units IS VUNIT::USERSPACE),
          mView->vpFixedWidth, mView->vpFixedHeight, *((extVectorPattern *)Painter.Pattern), mRenderBase, Raster,
          State.mOpacity * Vector.FillOpacity, this);
    }
@@ -219,7 +158,7 @@ void SceneRenderer::render_fill(VectorState &State, extVector &Vector, agg::rast
 // Path: The original vector path without transforms.
 // Transform: Transforms to be applied to the path and to align the image.
 
-static void fill_image(VectorState &State, const TClipRectangle<double> &Bounds, agg::path_storage &Path,
+static void fill_image(const TClipRectangle<double> &Bounds, agg::path_storage &Path,
    VSM SampleMethod, const agg::trans_affine &Transform, double ViewWidth, double ViewHeight, extVectorImage &Image,
    agg::renderer_base<agg::pixfmt_psl> &RenderBase, agg::rasterizer_scanline_aa<> &Raster, double Alpha,
    SceneRenderer *Render)
@@ -268,17 +207,18 @@ static void fill_image(VectorState &State, const TClipRectangle<double> &Bounds,
       if (top + Image.Bitmap->Height * y_scale < Bounds.bottom - epsilon) clip.bottom = Image.Bitmap->Height;
    }
 
-   if ((Render) and (!Render->clip_stack_empty())) {
-      auto alpha_mask = Render->clip_stack_top().mask();
-      agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
-      drawBitmap(masked_scanline, SampleMethod, RenderBase, Raster, Image.Bitmap, Image.SpreadMethod, Alpha,
+   with_scanline(Render, [&](auto &Line) {
+      drawBitmap(Line, SampleMethod, RenderBase, Raster, Image.Bitmap, Image.SpreadMethod, Alpha,
          &transform, 0, 0, wrap_edges ? &clip : nullptr);
-   }
-   else {
-      agg::scanline_u8 scanline;
-      drawBitmap(scanline, SampleMethod, RenderBase, Raster, Image.Bitmap, Image.SpreadMethod, Alpha, &transform,
-         0, 0, wrap_edges ? &clip : nullptr);
-   }
+   });
+}
+
+//********************************************************************************************************************
+static uint64_t mix_fingerprint(uint64_t Hash, uint64_t Value)
+{
+   Hash ^= Value;
+   Hash *= 0x100000001b3ULL;
+   return Hash;
 }
 
 //********************************************************************************************************************
@@ -297,23 +237,19 @@ static void fill_image(VectorState &State, const TClipRectangle<double> &Bounds,
 static uint64_t gouraud_mesh_fingerprint(const GouraudMesh &Mesh)
 {
    uint64_t hash = 0xcbf29ce484222325ULL;
-   auto mix = [&hash](uint64_t Value) {
-      hash ^= Value;
-      hash *= 0x100000001b3ULL;
-   };
 
-   mix(Mesh.Vertices.size());
+   hash = mix_fingerprint(hash, Mesh.Vertices.size());
    for (auto &v : Mesh.Vertices) {
-      mix(std::bit_cast<uint64_t>(v.X));
-      mix(std::bit_cast<uint64_t>(v.Y));
-      mix(std::bit_cast<uint32_t>(v.Colour.Red));
-      mix(std::bit_cast<uint32_t>(v.Colour.Green));
-      mix(std::bit_cast<uint32_t>(v.Colour.Blue));
-      mix(std::bit_cast<uint32_t>(v.Colour.Alpha));
+      hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(v.X));
+      hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(v.Y));
+      hash = mix_fingerprint(hash, std::bit_cast<uint32_t>(v.Colour.Red));
+      hash = mix_fingerprint(hash, std::bit_cast<uint32_t>(v.Colour.Green));
+      hash = mix_fingerprint(hash, std::bit_cast<uint32_t>(v.Colour.Blue));
+      hash = mix_fingerprint(hash, std::bit_cast<uint32_t>(v.Colour.Alpha));
    }
 
-   mix(Mesh.Indices.size());
-   for (auto idx : Mesh.Indices) mix(idx);
+   hash = mix_fingerprint(hash, Mesh.Indices.size());
+   for (auto idx : Mesh.Indices) hash = mix_fingerprint(hash, idx);
 
    return hash;
 }
@@ -324,29 +260,29 @@ static uint64_t gouraud_mesh_fingerprint(const GouraudMesh &Mesh)
 static uint64_t mesh_gradient_fingerprint(const MeshGradient &Mesh, int Segments)
 {
    uint64_t hash = 0xcbf29ce484222325ULL;
-   auto mix = [&hash](uint64_t Value) {
-      hash ^= Value;
-      hash *= 0x100000001b3ULL;
-   };
 
-   mix(Mesh.rows);
-   mix(Mesh.cols);
-   mix(int(Mesh.mode));
-   mix(Segments);
-   mix(Mesh.patches.size());
+   hash = mix_fingerprint(hash, Mesh.rows);
+   hash = mix_fingerprint(hash, Mesh.cols);
+   hash = mix_fingerprint(hash, int(Mesh.mode));
+   hash = mix_fingerprint(hash, Segments);
+   hash = mix_fingerprint(hash, Mesh.patches.size());
 
    for (auto &patch : Mesh.patches) {
       for (auto &edge : patch.edge) {
-         mix(std::bit_cast<uint64_t>(edge.p0.x)); mix(std::bit_cast<uint64_t>(edge.p0.y));
-         mix(std::bit_cast<uint64_t>(edge.c0.x)); mix(std::bit_cast<uint64_t>(edge.c0.y));
-         mix(std::bit_cast<uint64_t>(edge.c1.x)); mix(std::bit_cast<uint64_t>(edge.c1.y));
-         mix(std::bit_cast<uint64_t>(edge.p1.x)); mix(std::bit_cast<uint64_t>(edge.p1.y));
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.p0.x));
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.p0.y));
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.c0.x));
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.c0.y));
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.c1.x));
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.c1.y));
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.p1.x));
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.p1.y));
       }
       for (auto &colour : patch.corner) {
-         mix(std::bit_cast<uint32_t>(colour.Red));
-         mix(std::bit_cast<uint32_t>(colour.Green));
-         mix(std::bit_cast<uint32_t>(colour.Blue));
-         mix(std::bit_cast<uint32_t>(colour.Alpha));
+         hash = mix_fingerprint(hash, std::bit_cast<uint32_t>(colour.Red));
+         hash = mix_fingerprint(hash, std::bit_cast<uint32_t>(colour.Green));
+         hash = mix_fingerprint(hash, std::bit_cast<uint32_t>(colour.Blue));
+         hash = mix_fingerprint(hash, std::bit_cast<uint32_t>(colour.Alpha));
       }
    }
 
@@ -595,7 +531,7 @@ static void rebuild_gouraud_cache(GouraudCache &Cache, const GouraudMesh &Mesh, 
 }
 
 // The compound rasteriser stores style ids in int16 cells, so a single pass supports at most ~32k styles (one per
-// triangle).  fill_mesh() reduces its tessellation density to stay under this cap when the translucent path will be
+// triangle).  prepare_mesh_cache() reduces tessellation to stay under this cap when the translucent path will be
 // taken; render_gouraud_triangles() additionally guards against oversized caches by falling back to the dilated path.
 
 constexpr size_t GOURAUD_COMPOUND_STYLE_LIMIT = 32000;
@@ -785,6 +721,27 @@ static bool draw_small_gouraud(SpanGen &Span, const GouraudTriangle &Triangle,
 
 //********************************************************************************************************************
 
+static void populate_compound_raster(agg::rasterizer_compound_aa<> &Raster, const agg::rect_i &Clip,
+   const GouraudCache &Cache)
+{
+   Raster.clip_box(Clip.x1, Clip.y1, Clip.x2 + 1, Clip.y2 + 1);
+   Raster.layer_order(agg::layer_direct);
+
+   for (size_t i = 0; i < Cache.Triangles.size(); i++) {
+      auto &tri = Cache.Triangles[i];
+      const double area = ((tri.x[1] - tri.x[0]) * (tri.y[2] - tri.y[0])) -
+         ((tri.x[2] - tri.x[0]) * (tri.y[1] - tri.y[0]));
+      if (area > 0) Raster.styles(int(i), -1);
+      else Raster.styles(-1, int(i));
+      Raster.move_to_d(tri.x[0], tri.y[0]);
+      Raster.line_to_d(tri.x[1], tri.y[1]);
+      Raster.line_to_d(tri.x[2], tri.y[2]);
+      Raster.line_to_d(tri.x[0], tri.y[0]);
+   }
+}
+
+//********************************************************************************************************************
+
 static void render_gouraud_triangles(const GouraudCache &Cache, double Resolution, VCS ColourSpace,
    agg::renderer_base<agg::pixfmt_psl> &RenderBase, agg::rendering_buffer &PathMaskBuffer)
 {
@@ -856,20 +813,7 @@ static void render_gouraud_triangles(const GouraudCache &Cache, double Resolutio
       GouraudStyleHandler<SpanGen> handler(Cache.Triangles, levels);
 
       agg::rasterizer_compound_aa<> compound_raster;
-      compound_raster.clip_box(clip.x1, clip.y1, clip.x2 + 1, clip.y2 + 1);
-      compound_raster.layer_order(agg::layer_direct);
-
-      for (size_t i=0; i < Cache.Triangles.size(); i++) {
-         auto &tri = Cache.Triangles[i];
-         const double area = ((tri.x[1] - tri.x[0]) * (tri.y[2] - tri.y[0])) -
-            ((tri.x[2] - tri.x[0]) * (tri.y[1] - tri.y[0]));
-         if (area > 0) compound_raster.styles(int(i), -1);
-         else compound_raster.styles(-1, int(i));
-         compound_raster.move_to_d(tri.x[0], tri.y[0]);
-         compound_raster.line_to_d(tri.x[1], tri.y[1]);
-         compound_raster.line_to_d(tri.x[2], tri.y[2]);
-         compound_raster.line_to_d(tri.x[0], tri.y[0]);
-      }
+      populate_compound_raster(compound_raster, clip, Cache);
 
       agg::pixfmt_amask_adaptor<agg::pixfmt_psl, agg::alpha_mask_gray8> masked_pixels(RenderBase.ren(), alpha_mask);
       agg::renderer_base<agg::pixfmt_amask_adaptor<agg::pixfmt_psl, agg::alpha_mask_gray8>> masked_base(masked_pixels);
@@ -897,45 +841,42 @@ static void render_gouraud_triangles(const GouraudCache &Cache, double Resolutio
    }
 }
 
-static void fill_gouraud(VectorState &State, const TClipRectangle<double> &Bounds, double ViewWidth, double ViewHeight,
-   extGradientGouraud &Gradient, double Opacity, agg::renderer_base<agg::pixfmt_psl> &RenderBase,
-   agg::rasterizer_scanline_aa<> &Raster, const agg::trans_affine &Transform, SceneRenderer *Render)
+//********************************************************************************************************************
+// Only bounding-box meshes need a mapping from normalised coordinates to the target path.
+
+static agg::trans_affine mesh_transform(const extGradient &Gradient, const TClipRectangle<double> &Bounds,
+   const agg::trans_affine &Transform)
 {
-   if ((!Gradient.Gouraud) or (Gradient.Gouraud->Vertices.empty())) return;
-
-   const auto &mesh = *Gradient.Gouraud;
-   if (!gouraud_indices_valid(mesh)) return;
-
-   std::vector<uint8_t> path_mask;
-   agg::rendering_buffer path_mask_buffer;
-   if (!build_gouraud_path_mask(Raster, RenderBase, Render, path_mask, path_mask_buffer)) return;
-
-   // Map the mesh coordinate space into the target.  BOUNDING_BOX stretches a normalised (0..1) mesh into the
-   // path's bounds; USERSPACE positions the mesh directly in the viewport's coordinate system.
-
-   const double c_width  = (Gradient.Units IS VUNIT::USERSPACE) ? ViewWidth  : Bounds.width();
-   const double c_height = (Gradient.Units IS VUNIT::USERSPACE) ? ViewHeight : Bounds.height();
-   const double x_offset = (Gradient.Units IS VUNIT::USERSPACE) ? 0 : Bounds.left;
-   const double y_offset = (Gradient.Units IS VUNIT::USERSPACE) ? 0 : Bounds.top;
-
    agg::trans_affine transform;
    if (Gradient.Units IS VUNIT::BOUNDING_BOX) {
-      transform.scale(c_width, c_height);
-      transform.translate(x_offset, y_offset);
+      transform.scale(Bounds.width(), Bounds.height());
+      transform.translate(Bounds.left, Bounds.top);
    }
    apply_gradient_transforms(Gradient, transform, Bounds);
-   transform *= Transform;
+   return transform * Transform;
+}
+
+//********************************************************************************************************************
+
+static const GouraudCache * prepare_gouraud_cache(extGradientGouraud &Gradient, const TClipRectangle<double> &Bounds,
+   const agg::trans_affine &Transform, double Opacity)
+{
+   if (not Gradient.Gouraud or Gradient.Gouraud->Vertices.empty()) return nullptr;
+   const auto &mesh = *Gradient.Gouraud;
+   if (not gouraud_indices_valid(mesh)) return nullptr;
+
+   const auto transform = mesh_transform(Gradient, Bounds, Transform);
 
    // The transformed triangle list depends only on the mesh data, the final placement transform, the opacity and
    // the colour space.  Reuse the cached result while those inputs are unchanged; otherwise rebuild it.
 
    const VCS colour_space = Gradient.ColourSpace;
    const uint64_t mesh_hash = gouraud_mesh_fingerprint(mesh);
-   if (!Gradient.GouraudTriangles.matches(mesh_hash, transform, Opacity, colour_space)) {
+   if (not Gradient.GouraudTriangles.matches(mesh_hash, transform, Opacity, colour_space)) {
       rebuild_gouraud_cache(Gradient.GouraudTriangles, mesh, transform, Opacity, colour_space, mesh_hash);
    }
 
-   render_gouraud_triangles(Gradient.GouraudTriangles, Gradient.Resolution, colour_space, RenderBase, path_mask_buffer);
+   return &Gradient.GouraudTriangles;
 }
 
 //********************************************************************************************************************
@@ -1298,28 +1239,13 @@ static void rebuild_mesh_cache(GouraudCache &Cache, const MeshGradient &Mesh, co
    Cache.Valid       = true;
 }
 
-static void fill_mesh(VectorState &State, const TClipRectangle<double> &Bounds, double ViewWidth, double ViewHeight,
-   extGradientMesh &Gradient, double Opacity, agg::renderer_base<agg::pixfmt_psl> &RenderBase,
-   agg::rasterizer_scanline_aa<> &Raster, const agg::trans_affine &Transform, SceneRenderer *Render)
+//********************************************************************************************************************
+
+static const GouraudCache * prepare_mesh_cache(extGradientMesh &Gradient, const TClipRectangle<double> &Bounds,
+   const agg::trans_affine &Transform, double Opacity)
 {
-   if ((!Gradient.Mesh) or (Gradient.Mesh->patches.empty())) return;
-
-   std::vector<uint8_t> path_mask;
-   agg::rendering_buffer path_mask_buffer;
-   if (!build_gouraud_path_mask(Raster, RenderBase, Render, path_mask, path_mask_buffer)) return;
-
-   const double c_width  = (Gradient.Units IS VUNIT::USERSPACE) ? ViewWidth  : Bounds.width();
-   const double c_height = (Gradient.Units IS VUNIT::USERSPACE) ? ViewHeight : Bounds.height();
-   const double x_offset = (Gradient.Units IS VUNIT::USERSPACE) ? 0 : Bounds.left;
-   const double y_offset = (Gradient.Units IS VUNIT::USERSPACE) ? 0 : Bounds.top;
-
-   agg::trans_affine transform;
-   if (Gradient.Units IS VUNIT::BOUNDING_BOX) {
-      transform.scale(c_width, c_height);
-      transform.translate(x_offset, y_offset);
-   }
-   apply_gradient_transforms(Gradient, transform, Bounds);
-   transform *= Transform;
+   if (not Gradient.Mesh or Gradient.Mesh->patches.empty()) return nullptr;
+   const auto transform = mesh_transform(Gradient, Bounds, Transform);
 
    const double resolution = std::clamp(Gradient.Resolution, 0.0, 1.0);
    int segments = int(std::clamp(std::round(4.0 + (resolution * 28.0)), 1.0, 64.0));
@@ -1346,11 +1272,25 @@ static void fill_mesh(VectorState &State, const TClipRectangle<double> &Bounds, 
 
    const VCS colour_space = Gradient.ColourSpace;
    const uint64_t mesh_hash = mesh_gradient_fingerprint(*Gradient.Mesh, segments);
-   if (!Gradient.MeshTriangles.matches(mesh_hash, transform, Opacity, colour_space)) {
+   if (not Gradient.MeshTriangles.matches(mesh_hash, transform, Opacity, colour_space)) {
       rebuild_mesh_cache(Gradient.MeshTriangles, *Gradient.Mesh, transform, Opacity, colour_space, mesh_hash, segments);
    }
 
-   render_gouraud_triangles(Gradient.MeshTriangles, Gradient.Resolution, colour_space, RenderBase, path_mask_buffer);
+   return &Gradient.MeshTriangles;
+}
+
+//********************************************************************************************************************
+
+static const GouraudCache * prepare_triangles(extGradient &Gradient, const TClipRectangle<double> &Bounds,
+   const agg::trans_affine &Transform, double Opacity)
+{
+   if (Gradient.classID() IS CLASSID::GRADIENTGOURAUD) {
+      return prepare_gouraud_cache((extGradientGouraud &)Gradient, Bounds, Transform, Opacity);
+   }
+   if (Gradient.classID() IS CLASSID::GRADIENTMESH) {
+      return prepare_mesh_cache((extGradientMesh &)Gradient, Bounds, Transform, Opacity);
+   }
+   return nullptr;
 }
 
 //********************************************************************************************************************
@@ -1502,15 +1442,9 @@ static bool build_height_gouraud_path_mask(agg::rasterizer_scanline_aa<> &Raster
    Buffer.attach(Bitmap.data(), unsigned(width), unsigned(height), width);
 
    mask_offset_renderer renderer { Bitmap.data(), width, height, Clip.x1, Clip.y1 };
-   if ((Render) and (not Render->clip_stack_empty())) {
-      auto alpha_mask = Render->clip_stack_top().mask();
-      agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
-      agg::render_scanlines(Raster, masked_scanline, renderer);
-   }
-   else {
-      agg::scanline_u8 scanline;
-      agg::render_scanlines(Raster, scanline, renderer);
-   }
+   with_scanline(Render, [&](auto &Line) {
+      agg::render_scanlines(Raster, Line, renderer);
+   });
 
    return true;
 }
@@ -1528,20 +1462,7 @@ static void render_height_gouraud_triangles(const GouraudCache &Cache, height_ta
       GouraudHeightStyleHandler handler(Cache.Triangles);
 
       agg::rasterizer_compound_aa<> compound_raster;
-      compound_raster.clip_box(Clip.x1, Clip.y1, Clip.x2 + 1, Clip.y2 + 1);
-      compound_raster.layer_order(agg::layer_direct);
-
-      for (size_t i = 0; i < Cache.Triangles.size(); i++) {
-         auto &tri = Cache.Triangles[i];
-         const double area = ((tri.x[1] - tri.x[0]) * (tri.y[2] - tri.y[0])) -
-            ((tri.x[2] - tri.x[0]) * (tri.y[1] - tri.y[0]));
-         if (area > 0) compound_raster.styles(int(i), -1);
-         else compound_raster.styles(-1, int(i));
-         compound_raster.move_to_d(tri.x[0], tri.y[0]);
-         compound_raster.line_to_d(tri.x[1], tri.y[1]);
-         compound_raster.line_to_d(tri.x[2], tri.y[2]);
-         compound_raster.line_to_d(tri.x[0], tri.y[0]);
-      }
+      populate_compound_raster(compound_raster, Clip, Cache);
 
       height_gouraud_renderer ren { Target, Clip, &path_mask };
       agg::scanline_u8 scanline;
@@ -1563,91 +1484,20 @@ static void render_height_gouraud_triangles(const GouraudCache &Cache, height_ta
    }
 }
 
-void SceneRenderer::render_height_gouraud(const TClipRectangle<double> &Bounds, double ViewWidth, double ViewHeight,
-   extGradientGouraud &Gradient, double Opacity, agg::rasterizer_scanline_aa<> &Raster,
-   const agg::trans_affine &Transform)
-{
-   if ((not Gradient.Gouraud) or (Gradient.Gouraud->Vertices.empty())) return;
+//********************************************************************************************************************
 
-   const auto &mesh = *Gradient.Gouraud;
-   if (not gouraud_indices_valid(mesh)) return;
+void SceneRenderer::render_height_mesh(const TClipRectangle<double> &Bounds, extGradient &Gradient, double Opacity,
+   agg::rasterizer_scanline_aa<> &Raster, const agg::trans_affine &Transform)
+{
+   auto cache = prepare_triangles(Gradient, Bounds, Transform, Opacity);
+   if (not cache) return;
 
    const auto &clip = mRenderBase.clip_box();
    std::vector<uint8_t> path_mask;
    agg::rendering_buffer path_mask_buffer;
    if (not build_height_gouraud_path_mask(Raster, clip, this, path_mask, path_mask_buffer)) return;
 
-   const double c_width  = (Gradient.Units IS VUNIT::USERSPACE) ? ViewWidth  : Bounds.width();
-   const double c_height = (Gradient.Units IS VUNIT::USERSPACE) ? ViewHeight : Bounds.height();
-   const double x_offset = (Gradient.Units IS VUNIT::USERSPACE) ? 0 : Bounds.left;
-   const double y_offset = (Gradient.Units IS VUNIT::USERSPACE) ? 0 : Bounds.top;
-
-   agg::trans_affine transform;
-   if (Gradient.Units IS VUNIT::BOUNDING_BOX) {
-      transform.scale(c_width, c_height);
-      transform.translate(x_offset, y_offset);
-   }
-   apply_gradient_transforms(Gradient, transform, Bounds);
-   transform *= Transform;
-
-   const VCS colour_space = Gradient.ColourSpace;
-   const uint64_t mesh_hash = gouraud_mesh_fingerprint(mesh);
-   if (not Gradient.GouraudTriangles.matches(mesh_hash, transform, Opacity, colour_space)) {
-      rebuild_gouraud_cache(Gradient.GouraudTriangles, mesh, transform, Opacity, colour_space, mesh_hash);
-   }
-
-   render_height_gouraud_triangles(Gradient.GouraudTriangles, mHeightTarget, clip, path_mask_buffer);
-}
-
-void SceneRenderer::render_height_mesh(const TClipRectangle<double> &Bounds, double ViewWidth, double ViewHeight,
-   extGradientMesh &Gradient, double Opacity, agg::rasterizer_scanline_aa<> &Raster,
-   const agg::trans_affine &Transform)
-{
-   if ((not Gradient.Mesh) or (Gradient.Mesh->patches.empty())) return;
-
-   const auto &clip = mRenderBase.clip_box();
-   std::vector<uint8_t> path_mask;
-   agg::rendering_buffer path_mask_buffer;
-   if (not build_height_gouraud_path_mask(Raster, clip, this, path_mask, path_mask_buffer)) return;
-
-   const double c_width  = (Gradient.Units IS VUNIT::USERSPACE) ? ViewWidth  : Bounds.width();
-   const double c_height = (Gradient.Units IS VUNIT::USERSPACE) ? ViewHeight : Bounds.height();
-   const double x_offset = (Gradient.Units IS VUNIT::USERSPACE) ? 0 : Bounds.left;
-   const double y_offset = (Gradient.Units IS VUNIT::USERSPACE) ? 0 : Bounds.top;
-
-   agg::trans_affine transform;
-   if (Gradient.Units IS VUNIT::BOUNDING_BOX) {
-      transform.scale(c_width, c_height);
-      transform.translate(x_offset, y_offset);
-   }
-   apply_gradient_transforms(Gradient, transform, Bounds);
-   transform *= Transform;
-
-   const double resolution = std::clamp(Gradient.Resolution, 0.0, 1.0);
-   int segments = int(std::clamp(std::round(4.0 + (resolution * 28.0)), 1.0, 64.0));
-
-   auto translucent = [&]() {
-      if (Opacity < 1.0) return true;
-      for (auto &patch : Gradient.Mesh->patches) {
-         for (auto &corner : patch.corner) if (corner.Alpha < 1.0) return true;
-      }
-      return false;
-   };
-
-   if (translucent()) {
-      const size_t patches = Gradient.Mesh->patches.size();
-      while ((segments > 1) and ((patches * size_t(segments) * size_t(segments) * 2) > GOURAUD_COMPOUND_STYLE_LIMIT)) {
-         segments--;
-      }
-   }
-
-   const VCS colour_space = Gradient.ColourSpace;
-   const uint64_t mesh_hash = mesh_gradient_fingerprint(*Gradient.Mesh, segments);
-   if (not Gradient.MeshTriangles.matches(mesh_hash, transform, Opacity, colour_space)) {
-      rebuild_mesh_cache(Gradient.MeshTriangles, *Gradient.Mesh, transform, Opacity, colour_space, mesh_hash, segments);
-   }
-
-   render_height_gouraud_triangles(Gradient.MeshTriangles, mHeightTarget, clip, path_mask_buffer);
+   render_height_gouraud_triangles(*cache, mHeightTarget, clip, path_mask_buffer);
 }
 
 //********************************************************************************************************************
@@ -1685,8 +1535,7 @@ private:
    bool linear;
 };
 
-static void fill_diffusion(VectorState &State, const TClipRectangle<double> &Bounds, double ViewWidth,
-   double ViewHeight, extGradientDiffusion &Gradient, double Opacity,
+static void fill_diffusion(const TClipRectangle<double> &Bounds, extGradientDiffusion &Gradient, double Opacity,
    agg::renderer_base<agg::pixfmt_psl> &RenderBase, agg::rasterizer_scanline_aa<> &Raster,
    const agg::trans_affine &Transform, SceneRenderer *Render)
 {
@@ -1745,15 +1594,9 @@ static void fill_diffusion(VectorState &State, const TClipRectangle<double> &Bou
    agg::span_interpolator_linear<> interpolator(transform);
    DiffusionSpan span_gen(source, interpolator, Gradient.ColourSpace IS VCS::LINEAR_RGB);
 
-   if ((Render) and (!Render->clip_stack_empty())) {
-      auto alpha_mask = Render->clip_stack_top().mask();
-      agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
-      drawBitmapRender(masked_scanline, RenderBase, Raster, span_gen, Opacity);
-   }
-   else {
-      agg::scanline_u8 scanline;
-      drawBitmapRender(scanline, RenderBase, Raster, span_gen, Opacity);
-   }
+   with_scanline(Render, [&](auto &Line) {
+      drawBitmapRender(Line, RenderBase, Raster, span_gen, Opacity);
+   });
 }
 
 //********************************************************************************************************************
@@ -1763,33 +1606,22 @@ static void fill_diffusion(VectorState &State, const TClipRectangle<double> &Bou
 static uint64_t path_fingerprint(const agg::path_storage &Path)
 {
    uint64_t hash = 0xcbf29ce484222325ULL;
-   auto mix = [&hash](uint64_t Value) {
-      hash ^= Value;
-      hash *= 0x100000001b3ULL;
-   };
 
    const auto total = Path.total_vertices();
-   mix(std::bit_cast<uint64_t>(Path.approximation_scale()));
-   mix(total);
+   hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(Path.approximation_scale()));
+   hash = mix_fingerprint(hash, total);
 
    double x, y;
    for (unsigned i=0; i < total; i++) {
-      mix(Path.vertex(i, &x, &y));
-      mix(std::bit_cast<uint64_t>(x));
-      mix(std::bit_cast<uint64_t>(y));
+      hash = mix_fingerprint(hash, Path.vertex(i, &x, &y));
+      hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(x));
+      hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(y));
    }
    return hash;
 }
 
-static uint64_t mix_fingerprint(uint64_t Hash, uint64_t Value)
-{
-   Hash ^= Value;
-   Hash *= 0x100000001b3ULL;
-   return Hash;
-}
-
 //********************************************************************************************************************
-// Return the resolution, in buffer pixels per gradient unit, at which a cached gradient field (contour or Worley) is
+// Return the resolution, in buffer pixels per gradient unit, at which a cached gradient field (contour or distal) is
 // computed.  Transform maps gradient units to the display; its translation is ignored.  Matching the display
 // resolution keeps the field sharp when the scene is enlarged, as the field is sampled without interpolation.  The
 // larger axis scale is used so that a stretched fill is not magnified in either direction, and the buffer, which spans
@@ -1991,27 +1823,26 @@ static bool prepare_analytic_gradient(const TClipRectangle<double> &Bounds, cons
       }
       return true;
    }
-   else if (id IS CLASSID::GRADIENTDIAMOND) {
-      auto &diamond = (extGradientDiamond &)Gradient;
 
-      if (std::isnan(diamond.CX) or std::isnan(diamond.CY) or std::isnan(diamond.Radius)) return false;
+   auto prepare_centred = [&](auto &Paint, analytic_gradient_kind Kind) {
+      if (std::isnan(Paint.CX) or std::isnan(Paint.CY) or std::isnan(Paint.Radius)) return false;
 
       agg::point_d c;
-      c.x = resolve_unit(diamond.CX, x_offset, c_width);
-      c.y = resolve_unit(diamond.CY, y_offset, c_height);
+      c.x = resolve_unit(Paint.CX, x_offset, c_width);
+      c.y = resolve_unit(Paint.CY, y_offset, c_height);
 
-      double radial_col_span = diamond.Radius;
+      double radial_col_span = Paint.Radius;
       if (Gradient.Units IS VUNIT::USERSPACE) {
-         if (diamond.Radius.scaled()) radial_col_span = (ViewWidth + ViewHeight) * diamond.Radius * 0.5;
-         else transform *= agg::trans_affine_scaling(diamond.Radius * 0.01);
+         if (Paint.Radius.scaled()) radial_col_span = (ViewWidth + ViewHeight) * Paint.Radius * 0.5;
+         else transform *= agg::trans_affine_scaling(Paint.Radius * 0.01);
       }
       else { // Align to vector's bounding box; set radial_col_span to the wider of the width/height.
          if (c_height > c_width) {
-            radial_col_span = c_height * diamond.Radius;
+            radial_col_span = c_height * Paint.Radius;
             transform.scaleX(c_width / c_height);
          }
          else {
-            radial_col_span = c_width * diamond.Radius;
+            radial_col_span = c_width * Paint.Radius;
             transform.scaleY(c_height / c_width);
          }
       }
@@ -2021,46 +1852,19 @@ static bool prepare_analytic_gradient(const TClipRectangle<double> &Bounds, cons
       transform *= Transform;
       transform.invert();
 
-      Out.Kind      = analytic_gradient_kind::DIAMOND;
+      Out.Kind      = Kind;
       Out.Transform = transform;
       Out.Span      = radial_col_span;
       return true;
+   };
+
+   if (id IS CLASSID::GRADIENTDIAMOND) {
+      return prepare_centred((extGradientDiamond &)Gradient, analytic_gradient_kind::DIAMOND);
    }
-   else if (id IS CLASSID::GRADIENTCONIC) {
+   if (id IS CLASSID::GRADIENTCONIC) {
       auto &conic = (extGradientConic &)Gradient;
-
-      if (std::isnan(conic.CX) or std::isnan(conic.CY) or std::isnan(conic.Radius)) return false;
-
-      agg::point_d c;
-      c.x = resolve_unit(conic.CX, x_offset, c_width);
-      c.y = resolve_unit(conic.CY, y_offset, c_height);
-
-      double radial_col_span = conic.Radius;
-      if (Gradient.Units IS VUNIT::USERSPACE) {
-         if (conic.Radius.scaled()) radial_col_span = (ViewWidth + ViewHeight) * conic.Radius * 0.5;
-         else transform *= agg::trans_affine_scaling(conic.Radius * 0.01);
-      }
-      else { // Bounding box
-         if (c_height > c_width) {
-            radial_col_span = c_height * conic.Radius;
-            transform.scaleX(c_width / c_height);
-         }
-         else {
-            radial_col_span = c_width * conic.Radius;
-            transform.scaleY(c_height / c_width);
-         }
-      }
-
-      transform.translate(c);
-      apply_gradient_transforms(Gradient, transform, Bounds);
-      transform *= Transform;
-      transform.invert();
-
-      Out.Kind      = analytic_gradient_kind::CONIC;
-      Out.Transform = transform;
-      Out.Span      = radial_col_span;
       Out.ConicSpan = conic.Span;
-      return true;
+      return prepare_centred(conic, analytic_gradient_kind::CONIC);
    }
 
    return false;
@@ -2307,12 +2111,7 @@ void SceneRenderer::render_height_gradient(const TClipRectangle<double> &Bounds,
          mHeightTarget, mRenderBase.clip_box(), setup.Transform, &ramp, std::forward<EvalFn>(Eval)
       };
 
-      if (not clip_stack_empty()) {
-         auto alpha_mask = mClipStack.top().mask();
-         agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
-         agg::render_scanlines(Raster, masked_scanline, renderer);
-      }
-      else agg::render_scanlines(Raster, mScanLine, renderer);
+      with_scanline(this, mScanLine, [&](auto &Line) { agg::render_scanlines(Raster, Line, renderer); });
    };
 
    auto dispatch_spread = [&]<class RawFn>(RawFn &&Raw) {
@@ -2425,7 +2224,7 @@ void SceneRenderer::render_height_gradient(const TClipRectangle<double> &Bounds,
 //********************************************************************************************************************
 // Gradient fills.
 
-static void fill_gradient(VectorState &State, const TClipRectangle<double> &Bounds, agg::path_storage *Path,
+static void fill_gradient(const TClipRectangle<double> &Bounds, agg::path_storage *Path,
    const agg::trans_affine &Transform, double ViewWidth, double ViewHeight, extGradient &Gradient,
    GRADIENT_TABLE *Table, agg::renderer_base<agg::pixfmt_psl> &RenderBase,
    agg::rasterizer_scanline_aa<> &Raster, SceneRenderer *Render)
@@ -2455,15 +2254,9 @@ static void fill_gradient(VectorState &State, const TClipRectangle<double> &Boun
       // Spans are clipped to RenderBase before colours are generated, so a zoomed gradient only pays for its visible
       // pixels.
 
-      if ((!Render) or (Render->clip_stack_empty())) {
-         agg::scanline_u8 scanline;
-         agg::render_scanlines_clipped(*active_raster, scanline, RenderBase, span_allocator, span_gradient);
-      }
-      else { // Masked gradient
-         auto alpha_mask = Render->clip_stack_top().mask();
-         agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
-         agg::render_scanlines_clipped(*active_raster, masked_scanline, RenderBase, span_allocator, span_gradient);
-      }
+      with_scanline(Render, [&](auto &Line) {
+         agg::render_scanlines_clipped(*active_raster, Line, RenderBase, span_allocator, span_gradient);
+      });
    };
 
    auto resolve_span = [](Unit &Value, double Span) {
@@ -2544,7 +2337,7 @@ static void fill_gradient(VectorState &State, const TClipRectangle<double> &Boun
 
       bool rebuild = false;
       if (!contour.ContourCache) {
-         contour.ContourCache = new agg::gradient_contour();
+         contour.ContourCache = std::make_unique<agg::gradient_contour>();
          rebuild = true;
       }
 
@@ -2600,7 +2393,7 @@ static void fill_gradient(VectorState &State, const TClipRectangle<double> &Boun
 
       bool rebuild = false;
       if (!distal.SDFCache) {
-         distal.SDFCache = new agg::gradient_sdf();
+         distal.SDFCache = std::make_unique<agg::gradient_sdf>();
          rebuild = true;
       }
 
@@ -2705,14 +2498,38 @@ static void fill_gradient(VectorState &State, const TClipRectangle<double> &Boun
 
       sdf_span_type sdf_span(span_interpolator, gradient_func, *Table, 0, 256.0);
 
-      if ((!Render) or (Render->clip_stack_empty())) {
-         agg::scanline_u8 scanline;
-         agg::render_scanlines_clipped(*active_raster, scanline, RenderBase, span_allocator, sdf_span);
-      }
-      else {
-         auto alpha_mask = Render->clip_stack_top().mask();
-         agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
-         agg::render_scanlines_clipped(*active_raster, masked_scanline, RenderBase, span_allocator, sdf_span);
+      with_scanline(Render, [&](auto &Line) {
+         agg::render_scanlines_clipped(*active_raster, Line, RenderBase, span_allocator, sdf_span);
+      });
+   }
+}
+
+//********************************************************************************************************************
+// Direct DrawPath calls have no painter and use the gradient's own colour table at full opacity.
+
+static void fill_gradient_dispatch(const TClipRectangle<double> &Bounds, agg::path_storage &Path,
+   const agg::trans_affine &Transform, double ViewWidth, double ViewHeight, extGradient &Gradient, double Opacity,
+   agg::renderer_base<agg::pixfmt_psl> &RenderBase, agg::rasterizer_scanline_aa<> &Raster,
+   extPainter *Painter, SceneRenderer *Render)
+{
+   const auto id = Gradient.classID();
+   if ((id IS CLASSID::GRADIENTGOURAUD) or (id IS CLASSID::GRADIENTMESH)) {
+      auto cache = prepare_triangles(Gradient, Bounds, Transform, Opacity);
+      if (not cache) return;
+
+      std::vector<uint8_t> path_mask;
+      agg::rendering_buffer buffer;
+      if (not build_gouraud_path_mask(Raster, RenderBase, Render, path_mask, buffer)) return;
+      render_gouraud_triangles(*cache, Gradient.Resolution, Gradient.ColourSpace, RenderBase, buffer);
+   }
+   else if (id IS CLASSID::GRADIENTDIFFUSION) {
+      fill_diffusion(Bounds, (extGradientDiffusion &)Gradient, Opacity, RenderBase, Raster, Transform, Render);
+   }
+   else {
+      auto table = Painter ? get_gradient_table(*Painter, Opacity) :
+         (Gradient.Colours ? &Gradient.Colours->table : nullptr);
+      if (table) {
+         fill_gradient(Bounds, &Path, Transform, ViewWidth, ViewHeight, Gradient, table, RenderBase, Raster, Render);
       }
    }
 }
@@ -2883,15 +2700,8 @@ static void fill_pattern(VectorState &State, const TClipRectangle<double> &Bound
       SampleMethod = VSM::BILINEAR;
    }
 
-   if ((Render) and (!Render->clip_stack_empty())) {
-      auto alpha_mask = Render->clip_stack_top().mask();
-      agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
-      drawBitmap(masked_scanline, SampleMethod, RenderBase, Raster, Pattern.Bitmap,
+   with_scanline(Render, [&](auto &Line) {
+      drawBitmap(Line, SampleMethod, RenderBase, Raster, Pattern.Bitmap,
          Pattern.SpreadMethod, Pattern.Opacity * Alpha, &transform);
-   }
-   else {
-      agg::scanline_u8 scanline;
-      drawBitmap(scanline, SampleMethod, RenderBase, Raster, Pattern.Bitmap,
-         Pattern.SpreadMethod, Pattern.Opacity * Alpha, &transform);
-   }
+   });
 }
