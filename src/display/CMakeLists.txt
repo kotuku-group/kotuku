@@ -253,6 +253,17 @@ else ()
          "linux/graphics_hardware.cpp")
    endif ()
 
+   # lld requires every named export to be defined.  Only unit test builds compile the driver test hooks.
+   function (set_display_driver_exports Driver)
+      if (UNIT_TESTS)
+         set (EXPORT_MAP "${CMAKE_CURRENT_SOURCE_DIR}/drivers/${Driver}/exports.map")
+      else ()
+         set (EXPORT_MAP "${CMAKE_CURRENT_SOURCE_DIR}/drivers/exports.map")
+      endif ()
+      target_link_options (display-${Driver} PRIVATE "LINKER:--version-script=${EXPORT_MAP}")
+      set_property (TARGET display-${Driver} APPEND PROPERTY LINK_DEPENDS "${EXPORT_MAP}")
+   endfunction ()
+
    # Wayland support
 
    find_package (PkgConfig QUIET)
@@ -412,8 +423,7 @@ else ()
          if (KOTUKU_STATIC)
             target_link_libraries (${MOD} PRIVATE display-wayland)
          else ()
-            target_link_options (display-wayland PRIVATE
-               "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/drivers/wayland/exports.map")
+            set_display_driver_exports (wayland)
             set_target_properties (display-wayland PROPERTIES PREFIX "" POSITION_INDEPENDENT_CODE ON
                LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/release/lib"
                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/release/lib")
@@ -434,8 +444,7 @@ else ()
       set_target_properties (display-x11 PROPERTIES CXX_STANDARD 20)
       set_target_properties (display-x11 PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
       if (NOT KOTUKU_STATIC)
-         target_link_options (display-x11 PRIVATE
-            "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/drivers/x11/exports.map")
+         set_display_driver_exports (x11)
          set_target_properties (display-x11 PROPERTIES
             PREFIX ""
             POSITION_INDEPENDENT_CODE ON
