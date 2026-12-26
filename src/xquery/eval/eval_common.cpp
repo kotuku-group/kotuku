@@ -106,8 +106,6 @@ bool xpath_collation_supported(const std::string &Uri)
 {
    if (Uri.empty()) return true;
    if (Uri IS "http://www.w3.org/2005/xpath-functions/collation/codepoint") return true;
-   // Optionally support HTML ASCII case-insensitive collation if implemented:
-   // if (Uri IS "http://www.w3.org/2005/xpath-functions/collation/html-ascii-case-insensitive") return true;
    return false;
 }
 
@@ -116,7 +114,7 @@ bool xpath_collation_supported(const std::string &Uri)
 
 bool xpath_order_key_is_empty(const XPathVal &Value)
 {
-   if (Value.is_empty()) return true;
+   if (not for_sequence_length(Value)) return true;
    if (Value.Type IS XPVT::Number) {
       double number = Value.to_number();
       return std::isnan(number);
@@ -156,7 +154,7 @@ std::strong_ordering compare_base64_binary(std::string_view Left, std::string_vi
 //********************************************************************************************************************
 // Compares two atomic XPath values for ordering, using the specified collation URI for string comparisons.
 
-int xpath_compare_order_atomic(const XPathVal &LeftValue, const XPathVal &RightValue,
+static int xpath_compare_order_atomic(const XPathVal &LeftValue, const XPathVal &RightValue,
    const std::string &CollationUri)
 {
    XPVT left_type = LeftValue.Type;

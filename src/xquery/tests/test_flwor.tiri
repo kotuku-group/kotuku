@@ -363,3 +363,19 @@ end
    local message = tostring(xml.errorMsg)
    assert(message.find('Group key expression could not be evaluated.', 0, true), 'Error message should describe invalid grouping expression, got ' .. message)
 end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function GroupEmptyItems()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   local query = 'for $v in ("", map{}, [], "") group by $k := 1 return count($v)'
+   local err, count = xml.mtEvaluate(query)
+   assert(err is ERR_Okay and count is '4', f'Expected four grouped items, got {count} ({xml.errorMsg})')
+end
+
+@Test function QuantifiedFocusRestoration()
+   local xml <close> = obj.new('xml', { statement='<root><a/><b/><c/></root>' })
+   local query = 'name(/root/*[(some $v in (1, 2) satisfies $v eq 1) and position() eq last()])'
+   local err, name = xml.mtEvaluate(query)
+   assert(err is ERR_Okay and name is 'c', f'Expected the last outer node, got {name} ({xml.errorMsg})')
+end

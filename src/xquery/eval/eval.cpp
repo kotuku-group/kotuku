@@ -1,23 +1,6 @@
-// XPath Evaluation Engine
-//
-// The evaluator coordinates the complete XPath execution pipeline for Kotuku's XML subsystem.  It
-// receives token sequences from the tokeniser, constructs an AST via the parser, and then walks that
-// AST to resolve node-sets, scalar values, and boolean predicates against the in-memory document
-// model.  Beyond expression evaluation, the class maintains the implicit evaluation context defined by
-// the XPath specification (context node, size, position, and active attribute), marshals axis
-// traversal through AxisEvaluator, and carefully mirrors document order semantics so that results
-// match the behaviour expected by downstream engines.
-//
-// This translation unit focuses on execution concerns: stack management for nested contexts, helper
-// routines for managing evaluation state, AST caching, dispatching axes, and interpretation of AST nodes.  A
-// large portion of the logic is defensive—preserving cursor state for integration with the legacy
-// cursor-based API, falling back gracefully when unsupported expressions are encountered, and
-// honouring namespace prefix resolution rules.  By keeping the evaluator self-contained, the parser
-// and tokeniser remain ignorant of runtime data structures, and testing of the evaluator can be done
-// independently of XML parsing.
+// Initialise query state, enforce sandbox limits and run compiled queries for Search and Evaluate.
 
 #include "eval_detail.h"
-#include "../api/xquery_functions.h"
 #include "../../xml/schema/schema_types.h"
 
 //********************************************************************************************************************
@@ -137,13 +120,6 @@ void XPathEvaluator::initialise_query_context(const XPathNode *Root)
    if (!context.module_cache and context.prolog) {
       context.module_cache = context.prolog->get_module_cache();
    }
-
-   auto prolog_ptr = context.prolog;
-
-   construction_preserve_mode = false;
-   if (prolog_ptr) {
-      construction_preserve_mode = (prolog_ptr->construction_mode IS XQueryProlog::ConstructionMode::Preserve);
-   }
 }
 
 //********************************************************************************************************************
@@ -161,8 +137,6 @@ bool XPathEvaluator::prolog_has_boundary_space_preserve() const
 
 bool XPathEvaluator::prolog_construction_preserve() const
 {
-   if (construction_preserve_mode) return true;
-
    auto prolog = context.prolog;
    if (not prolog) return false;
    return prolog->construction_mode IS XQueryProlog::ConstructionMode::Preserve;
@@ -296,10 +270,8 @@ static bool check_variable_references(XPathEvaluator &Evaluator)
           (Evaluator.query_root->type IS XQueryNodeType::LOCATION_PATH)) continue;
       if (query->Variables.contains(name)) continue;
       std::string module;
-      if (name.starts_with("Q{")) {
-         auto end = name.find('}');
-         auto uri = std::string_view(name).substr(2, end - 2);
-         if (context.prolog->find_import_owner(kt::strhash(uri), module)) continue;
+      if (auto expanded = split_expanded_name(name)) {
+         if (context.prolog->find_import_owner(kt::strhash(expanded->uri), module)) continue;
       }
       else if (auto colon = name.find(':'); colon != std::string::npos) {
          auto prefix = std::string_view(name).substr(0, colon);
@@ -343,6 +315,7 @@ ERR XPathEvaluator::find_tag(const XPathNode &XPath, uint32_t CurrentPrefix)
 
 ERR XPathEvaluator::evaluate_xpath_expression(const XPathNode &XPath, XPathVal *Result, uint32_t CurrentPrefix)
 {
+   std::optional<ContextGuard> root_guard;
    if (xml) {
       (void)xml->getMap(); // Ensure the tag ID and ParentID values are defined
 
@@ -353,7 +326,7 @@ ERR XPathEvaluator::evaluate_xpath_expression(const XPathNode &XPath, XPathVal *
 
       // Set context to document root if not already set
 
-      if (not context.context_node) push_context(&xml->Tags[0], 1, 1);
+      if (not context.context_node) root_guard.emplace(*this, &xml->Tags[0], 1, 1);
    }
 
    // Evaluate the compiled AST and return the XPathVal directly

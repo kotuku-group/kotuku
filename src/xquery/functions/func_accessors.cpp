@@ -2,8 +2,9 @@
 //
 // Implements XPath 2.0 accessor helpers (base-uri, data, document-uri, node-name, nilled, static-base-uri and
 // default-collation) by combining the shared document/schema utilities in accessor_support.cpp with the
-// sequence-building helpers declared in xpath_functions.cpp.
+// sequence-building helpers declared in func_common.h.
 
+#include "func_map_array_common.h"
 #include "accessor_support.h"
 
 //********************************************************************************************************************
@@ -12,20 +13,7 @@
 
 XPathVal XPathFunctionLibrary::function_base_uri(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   XTag *target_node = nullptr;
-   const XMLAttrib *target_attribute = nullptr;
-
-   if (Args.empty()) {
-      target_node = Context.context_node;
-      target_attribute = Context.attribute_node;
-   }
-   else if (Args[0].Type IS XPVT::NodeSet) {
-      const XPathVal &value = Args[0];
-      if (!value.node_set_attributes.empty()) target_attribute = value.node_set_attributes[0];
-      if (!value.node_set.empty()) target_node = value.node_set[0];
-   }
-   else return XPathVal(kt::vector<XTag *>());
-
+   auto [target_node, target_attribute] = node_target(Args, Context);
    auto base = xpath::accessor::build_base_uri_chain(Context, target_node, target_attribute);
    if (!base.has_value()) return XPathVal(kt::vector<XTag *>());
 
@@ -38,73 +26,37 @@ XPathVal XPathFunctionLibrary::function_base_uri(const std::vector<XPathVal> &Ar
 
 XPathVal XPathFunctionLibrary::function_data(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   const XPathVal *sequence_value = nullptr;
-   XPathVal context_value;
-
-   if (Args.empty()) {
-      if (Context.attribute_node) {
-         context_value.Type = XPVT::NodeSet;
-         context_value.node_set.push_back(Context.context_node);
-         context_value.node_set_attributes.push_back(Context.attribute_node);
-         sequence_value = &context_value;
-      }
-      else if (Context.context_node) {
-         kt::vector<XTag *> nodes = { Context.context_node };
-         context_value = XPathVal(nodes);
-         sequence_value = &context_value;
-      }
-      else return XPathVal(kt::vector<XTag *>());
+   XPathVal focus(NODES{});
+   const XPathVal *value = Args.empty() ? Context.atomic_item : &Args.front();
+   if (not value) {
+      if (Context.context_node) focus.node_set.push_back(Context.context_node);
+      if (Context.attribute_node) focus.node_set_attributes.push_back(Context.attribute_node);
+      value = &focus;
    }
-   else sequence_value = &Args[0];
-
-   size_t length = sequence_length(*sequence_value);
-   if (!length) return XPathVal(kt::vector<XTag *>());
 
    SequenceBuilder builder;
-
-   for (size_t index = 0u; index < length; ++index) {
-      XPathVal item = extract_sequence_item(*sequence_value, index);
-
-      if (item.Type IS XPVT::NodeSet) {
-         if (not item.node_set_composite_values.empty() and item.node_set_composite_values.front()) {
-            append_value_to_sequence(atomise_sequence_item(item, 0), builder);
-            continue;
-         }
-         XTag *node = item.node_set.empty() ? nullptr : item.node_set[0];
-         const XMLAttrib *attribute = item.node_set_attributes.empty() ? nullptr : item.node_set_attributes[0];
-
-         if (attribute) {
-            append_value_to_sequence(atomise_sequence_item(item, 0), builder);
-            continue;
-         }
-
-         if (node) {
-            auto descriptor = xpath::accessor::infer_schema_type(Context, node, attribute);
-            std::string node_value = XPathVal::node_string_value(node);
-
-            if (descriptor) {
-               XPathVal base_value(node_value);
-               XPathVal coerced = descriptor->coerce_value(base_value, descriptor->schema_type);
-               append_value_to_sequence(coerced, builder);
-            }
-            else append_value_to_sequence(atomise_sequence_item(item, 0), builder);
-
-            continue;
-         }
-
-         if (!item.node_set_string_values.empty()) {
-            append_value_to_sequence(XPathVal(item.node_set_string_values[0]), builder);
-            continue;
-         }
-
-         continue;
+   auto append = [&](const XPathVal &Sequence, size_t Index) {
+      auto *node = Index < Sequence.node_set.size() ? Sequence.node_set[Index] : nullptr;
+      const auto &attributes = Sequence.node_set_attributes;
+      const auto &items = Sequence.node_set_composite_values;
+      bool attribute = (Index < attributes.size()) and attributes[Index];
+      bool typed = (Index < items.size()) and items[Index];
+      if (attribute or typed or (Sequence.Type != XPVT::NodeSet)) {
+         append_value_to_sequence(atomise_sequence_item(Sequence, Index), builder);
       }
+      else if (node) {
+         auto type = xpath::accessor::infer_schema_type(Context, node, nullptr);
+         if (type) {
+            XPathVal text(XPathVal::node_string_value(node));
+            append_value_to_sequence(type->coerce_value(text, type->schema_type), builder);
+         }
+         else append_value_to_sequence(atomise_sequence_item(Sequence, Index), builder);
+      }
+      else append_value_to_sequence(XPathVal(nodeset_item_string(Sequence, Index)), builder);
+      return true;
+   };
 
-      if (item.is_empty()) continue;
-
-      append_value_to_sequence(item, builder);
-   }
-
+   if (not visit_expanded_items(*value, Context, append)) return XPathVal();
    return make_sequence_value(std::move(builder));
 }
 
@@ -114,14 +66,7 @@ XPathVal XPathFunctionLibrary::function_data(const std::vector<XPathVal> &Args, 
 
 XPathVal XPathFunctionLibrary::function_document_uri(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   XTag *target_node = nullptr;
-
-   if (Args.empty()) target_node = Context.context_node;
-   else if (Args[0].Type IS XPVT::NodeSet) {
-      if (!Args[0].node_set.empty()) target_node = Args[0].node_set[0];
-   }
-   else return XPathVal(kt::vector<XTag *>());
-
+   auto target_node = node_target(Args, Context).node;
    auto uri = xpath::accessor::resolve_document_uri(Context, target_node);
    if (!uri.has_value()) return XPathVal(kt::vector<XTag *>());
 
@@ -134,20 +79,7 @@ XPathVal XPathFunctionLibrary::function_document_uri(const std::vector<XPathVal>
 
 XPathVal XPathFunctionLibrary::function_node_name(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   XTag *target_node = nullptr;
-   const XMLAttrib *target_attribute = nullptr;
-
-   if (Args.empty()) {
-      target_node = Context.context_node;
-      target_attribute = Context.attribute_node;
-   }
-   else if (Args[0].Type IS XPVT::NodeSet) {
-      const XPathVal &value = Args[0];
-      if (!value.node_set_attributes.empty()) target_attribute = value.node_set_attributes[0];
-      if (!value.node_set.empty()) target_node = value.node_set[0];
-   }
-   else return XPathVal(kt::vector<XTag *>());
-
+   auto [target_node, target_attribute] = node_target(Args, Context);
    if (not target_attribute and (not target_node or target_node->Attribs.empty())) return XPathVal(NODES{});
    const auto &name = target_attribute ? target_attribute->Name : target_node->Attribs[0].Name;
    if (name.empty() or (name IS "#document")) return XPathVal(NODES{});
@@ -167,14 +99,7 @@ XPathVal XPathFunctionLibrary::function_node_name(const std::vector<XPathVal> &A
 
 XPathVal XPathFunctionLibrary::function_nilled(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   XTag *target_node = nullptr;
-
-   if (Args.empty()) target_node = Context.context_node;
-   else if (Args[0].Type IS XPVT::NodeSet) {
-      if (!Args[0].node_set.empty()) target_node = Args[0].node_set[0];
-   }
-   else return XPathVal(kt::vector<XTag *>());
-
+   auto target_node = node_target(Args, Context).node;
    if ((!target_node) or target_node->Attribs.empty()) return XPathVal(kt::vector<XTag *>());
    if (target_node->Attribs[0].Name.empty()) return XPathVal(kt::vector<XTag *>());
 

@@ -153,7 +153,11 @@ double XPathVal::string_to_number(const std::string &Value) {
 
 std::string XPathVal::node_string_value(XTag *Node)
 {
-   if (not Node) return std::string();
+   if (not Node) return {};
+   // A processing instruction contributes its data only when it is the selected node.
+   if (((Node->Flags & XTF::INSTRUCTION) != XTF::NIL) and not Node->Attribs.empty()) {
+      return Node->Attribs.front().Value;
+   }
 
    std::string value;
    append_node_text(Node, value);

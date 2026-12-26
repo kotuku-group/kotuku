@@ -1,12 +1,401 @@
 //********************************************************************************************************************
 // XPath Date and Time Functions
 
+#include "func_common.h"
+#include <chrono>
+#include <ctime>
 #include <type_traits>
+
+//********************************************************************************************************************
+// Pad the magnitude before adding the sign.
+
+static std::string format_integer_component(int64_t Value, int Width)
+{
+   bool negative = Value < 0;
+   uint64_t absolute = negative ? 0 - uint64_t(Value) : uint64_t(Value);
+   std::string digits = std::to_string(absolute);
+
+   if ((Width > 0) and ((int)digits.length() < Width)) {
+      std::string padding((size_t)(Width - (int)digits.length()), '0');
+      digits.insert(0u, padding);
+   }
+
+   if (negative) digits.insert(digits.begin(), '-');
+   return digits;
+}
+
+//********************************************************************************************************************
+// Formats timezone offset as a string: returns 'Z' for UTC, or ±HH:MM for other offsets.
+// Returns empty string if no timezone is present in the components.
+
+static std::string format_timezone(const DateTimeComponents &Components)
+{
+   if (not Components.has_timezone) return std::string();
+   if (Components.timezone_is_utc or (Components.timezone_offset_minutes IS 0)) return std::string("Z");
+
+   int offset = Components.timezone_offset_minutes;
+   char sign = '+';
+   if (offset < 0) {
+      sign = '-';
+      offset = -offset;
+   }
+
+   int hours = offset / 60;
+   int minutes = offset % 60;
+
+   return std::format("{}{:02d}:{:02d}", sign, hours, minutes);
+}
+
+//********************************************************************************************************************
+// Formats a single datetime component based on token specification (e.g., 'Y004' for year with 4-digit padding).
+// Supports: Y (year), M (month), D (day), H (hour), m (minute), s (second), Z/z (timezone). Returns the original
+// token if no matching component is found.
+
+static std::string format_component(const DateTimeComponents &Components, const std::string &Token)
+{
+   if (Token.empty()) return std::string();
+
+   char symbol = Token[0];
+   std::string spec = Token.substr(1u);
+
+   int width = 0;
+   for (char ch : spec) {
+      if (std::isdigit((unsigned char)ch)) {
+         width++;
+      }
+   }
+
+   switch (symbol) {
+      case 'Y': return format_integer_component(Components.year, (width > 0) ? width : 4);
+      case 'M': return format_integer_component(Components.month, (width > 0) ? width : 2);
+      case 'D': return format_integer_component(Components.day, (width > 0) ? width : 2);
+      case 'H': return format_integer_component(Components.hour, (width > 0) ? width : 2);
+      case 'm': return format_integer_component(Components.minute, (width > 0) ? width : 2);
+      case 's': {
+         int64_t rounded = (int64_t)std::llround(Components.second);
+         return format_integer_component(rounded, (width > 0) ? width : 2);
+      }
+      case 'Z':
+      case 'z':
+         return format_timezone(Components);
+      default:
+         break;
+   }
+
+   return Token;
+}
+
+//********************************************************************************************************************
+// Formats datetime components using a picture string with [token] placeholders and 'quoted literal' sections.
+// Processes the picture character-by-character, replacing tokens with formatted components and preserving
+// quoted literal text.
+
+static std::string format_with_picture(const DateTimeComponents &Components, const std::string &Picture)
+{
+   std::string output;
+   for (size_t index = 0u; index < Picture.length();) {
+      char ch = Picture[index];
+      if (ch IS '[') {
+         size_t end = Picture.find(']', index + 1u);
+         if (end IS std::string::npos) break;
+         std::string token = Picture.substr(index + 1u, end - index - 1u);
+         output.append(format_component(Components, token));
+         index = end + 1u;
+      }
+      else if (ch IS '\'') {
+         size_t end = Picture.find('\'', index + 1u);
+         if (end IS std::string::npos) break;
+         output.append(Picture.substr(index + 1u, end - index - 1u));
+         index = end + 1u;
+      }
+      else {
+         output.push_back(ch);
+         ++index;
+      }
+   }
+   return output;
+}
+
+//********************************************************************************************************************
+// Formats seconds as SS.ffffff format with fractional microseconds. Removes trailing zeros from fractional part
+// and clamps negative values to zero. Handles rounding when fractional overflow occurs.
+
+static std::string format_seconds_field(double Value)
+{
+   if (Value < 0.0) Value = 0.0;
+
+   double integral_part = 0.0;
+   double fractional_part = std::modf(Value, &integral_part);
+
+   int64_t integral_seconds = (int64_t)integral_part;
+   int64_t fractional_microseconds = (int64_t)std::llround(fractional_part * 1000000.0);
+
+   if (fractional_microseconds >= 1000000ll) {
+      fractional_microseconds -= 1000000ll;
+      ++integral_seconds;
+   }
+
+   std::string seconds = format_integer_component(integral_seconds, 2);
+
+   if (fractional_microseconds > 0ll) {
+      std::string fractional_digits = std::to_string(fractional_microseconds);
+      while (fractional_digits.length() < 6u) fractional_digits.insert(0u, 1u, '0');
+      while ((not fractional_digits.empty()) and (fractional_digits.back() IS '0')) fractional_digits.pop_back();
+      if (not fractional_digits.empty()) {
+         seconds.push_back('.');
+         seconds.append(fractional_digits);
+      }
+   }
+
+   return seconds;
+}
+
+//********************************************************************************************************************
+// Serialises date component to YYYY-MM-DD string format with optional timezone suffix.
+
+static std::string serialise_date_only(const DateTimeComponents &Components, bool IncludeTimezone)
+{
+   auto year = format_integer_component(Components.year, 4);
+   auto month = format_integer_component(Components.month, 2);
+   auto day = format_integer_component(Components.day, 2);
+
+   std::string result = std::format("{}-{}-{}", year, month, day);
+
+   if (IncludeTimezone and Components.has_timezone) result.append(format_timezone(Components));
+
+   return result;
+}
+
+//********************************************************************************************************************
+// Serialises time component to HH:MM:SS.ffffff string format with optional timezone suffix.
+
+static std::string serialise_time_only(const DateTimeComponents &Components, bool IncludeTimezone)
+{
+   auto hour = format_integer_component(Components.hour, 2);
+   auto minute = format_integer_component(Components.minute, 2);
+   auto second = format_seconds_field(Components.second);
+
+   std::string result = std::format("{}:{}:{}", hour, minute, second);
+
+   if (IncludeTimezone and Components.has_timezone) result.append(format_timezone(Components));
+
+   return result;
+}
+
+//********************************************************************************************************************
+// Serialises both date and time components combined with 'T' separator, returning the full ISO 8601 string.
+
+static std::string serialise_date_time_components(const DateTimeComponents &Components)
+{
+   std::string result = serialise_date_only(Components, false);
+   result.push_back('T');
+   result.append(serialise_time_only(Components, true));
+   return result;
+}
+
+//********************************************************************************************************************
+// Merges separate date and time strings into a single DateTimeComponents structure. Validates that timezone
+// information is consistent between both parts if both are specified. Returns false if parsing fails or
+// timezone conflict is detected.
+
+static bool combine_date_and_time(const std::string &DateValue, const std::string &TimeValue,
+   DateTimeComponents &Combined)
+{
+   DateTimeComponents date_components;
+   if (not parse_date_value(DateValue, date_components)) return false;
+
+   DateTimeComponents time_components;
+   if (not parse_time_value(TimeValue, time_components)) return false;
+
+   Combined = date_components;
+   Combined.hour = time_components.hour;
+   Combined.minute = time_components.minute;
+   Combined.second = time_components.second;
+   Combined.has_time = time_components.has_time;
+
+   bool date_has_timezone = date_components.has_timezone;
+   bool time_has_timezone = time_components.has_timezone;
+
+   if (date_has_timezone and time_has_timezone) {
+      if (date_components.timezone_offset_minutes != time_components.timezone_offset_minutes) return false;
+      Combined.has_timezone = true;
+      Combined.timezone_offset_minutes = time_components.timezone_offset_minutes;
+      Combined.timezone_is_utc = time_components.timezone_is_utc;
+   }
+   else if (time_has_timezone) {
+      Combined.has_timezone = true;
+      Combined.timezone_offset_minutes = time_components.timezone_offset_minutes;
+      Combined.timezone_is_utc = time_components.timezone_is_utc;
+   }
+   else if (date_has_timezone) {
+      Combined.has_timezone = true;
+      Combined.timezone_offset_minutes = date_components.timezone_offset_minutes;
+      Combined.timezone_is_utc = date_components.timezone_is_utc;
+   }
+   else {
+      Combined.has_timezone = false;
+      Combined.timezone_offset_minutes = 0;
+      Combined.timezone_is_utc = false;
+   }
+
+   return true;
+}
+
+//********************************************************************************************************************
+// Parses timezone offset expressed as ISO 8601 duration format (e.g., PT5H30M for +5:30). Validates that
+// only hour and minute components are present, enforces valid range (-14:00 to +14:00), and rejects second
+// components. Returns true if successfully parsed; false if format is invalid or out of range.
+
+static bool parse_timezone_duration(const std::string &Text, int &OffsetMinutes)
+{
+   DurationComponents components;
+   if (not parse_xs_duration(Text, components)) return false;
+
+   normalise_duration_components(components);
+
+   if (components.has_year or components.has_month or components.has_day) return false;
+   if (components.has_second) return false;
+
+   int64_t total_minutes = components.hours.count() * 60ll + components.minutes.count();
+   if (components.negative) total_minutes = -total_minutes;
+
+   if (total_minutes < -14ll * 60ll or total_minutes > 14ll * 60ll) return false;
+
+   OffsetMinutes = (int)total_minutes;
+   return true;
+}
+
+//********************************************************************************************************************
+// Formats timezone offset in minutes as ISO 8601 duration string (e.g., PT5H30M for 330 minutes). Handles
+// negative offsets by prepending '-' to the duration. Returns "PT0S" for zero offset.
+
+static std::string format_timezone_duration(int OffsetMinutes)
+{
+   if (OffsetMinutes IS 0) return std::string("PT0S");
+
+   std::string result;
+   if (OffsetMinutes < 0) {
+      result.append("-PT");
+      OffsetMinutes = -OffsetMinutes;
+   }
+   else {
+      result.append("PT");
+   }
+
+   int hours = OffsetMinutes / 60;
+   int minutes = OffsetMinutes % 60;
+
+   if (hours != 0) {
+      result.append(std::format("{}H", hours));
+   }
+
+   if (minutes != 0) {
+      result.append(std::format("{}M", minutes));
+   }
+
+   return result;
+}
+
+//********************************************************************************************************************
+// Converts DateTimeComponents to UTC time point by validating date/time values, constructing a local time point,
+// and applying timezone offset. Returns false if date/time values are invalid. ImplicitTimezoneMinutes is used
+// if no explicit timezone is present in the components.
+
+static bool components_to_utc_time(const DateTimeComponents &Components, int ImplicitTimezoneMinutes,
+   std::chrono::sys_time<std::chrono::microseconds> &UtcTime)
+{
+   using namespace std::chrono;
+
+   int year_value = Components.has_date ? Components.year : 1970;
+   int month_value = Components.has_date ? Components.month : 1;
+   int day_value = Components.has_date ? Components.day : 1;
+
+   year y(year_value);
+   month m(month_value);
+   day d(day_value);
+
+   if (!y.ok() or !m.ok() or !d.ok()) return false;
+
+   year_month_day ymd(y, m, d);
+   if (not ymd.ok()) return false;
+
+   sys_days day_point(ymd);
+
+   int hour = Components.has_time ? Components.hour : 0;
+   int minute = Components.has_time ? Components.minute : 0;
+   double seconds_value = Components.has_time ? Components.second : 0.0;
+
+   double integral_part = 0.0;
+   double fractional_part = std::modf(seconds_value, &integral_part);
+
+   auto integral_seconds = (int64_t)integral_part;
+   auto microseconds_value = (int64_t)std::llround(fractional_part * 1000000.0);
+
+   if (microseconds_value >= 1000000ll) {
+      microseconds_value -= 1000000ll;
+      ++integral_seconds;
+   }
+
+   auto time_duration = hours(hour) + minutes(minute) + seconds(integral_seconds)
+      + microseconds(microseconds_value);
+
+   sys_time<microseconds> local_time(day_point.time_since_epoch() + duration_cast<microseconds>(time_duration));
+
+   int timezone_offset = Components.has_timezone ? Components.timezone_offset_minutes : ImplicitTimezoneMinutes;
+
+   UtcTime = local_time - minutes(timezone_offset);
+   return true;
+}
+
+//********************************************************************************************************************
+// Extracts date and time components from a UTC time point by converting to local time using TargetOffsetMinutes.
+// Selectively includes date/time/timezone components based on flags. Defaults to 1970-01-01 00:00:00 if date or
+// time components are not requested.
+
+static DateTimeComponents components_from_utc_time(const std::chrono::sys_time<std::chrono::microseconds> &UtcTime,
+   int TargetOffsetMinutes, bool IncludeTimezone, bool IncludeDate, bool IncludeTime)
+{
+   using namespace std::chrono;
+
+   sys_time<microseconds> local_time = UtcTime + minutes(TargetOffsetMinutes);
+   auto day_point = floor<days>(local_time);
+
+   DateTimeComponents result;
+
+   if (IncludeDate) {
+      year_month_day ymd(day_point);
+      result.year = int(ymd.year());
+      result.month = (int)unsigned(ymd.month());
+      result.day = (int)unsigned(ymd.day());
+      result.has_date = true;
+   }
+
+   if (IncludeTime) {
+      auto day_time = local_time - day_point;
+      auto hour_duration = duration_cast<hours>(day_time);
+      auto minute_duration = duration_cast<minutes>(day_time - hour_duration);
+      auto second_duration = duration_cast<seconds>(day_time - hour_duration - minute_duration);
+      auto micro_duration = duration_cast<microseconds>(day_time - hour_duration - minute_duration - second_duration);
+
+      result.hour = (int)hour_duration.count();
+      result.minute = (int)minute_duration.count();
+      result.second = (double)second_duration.count() + (double)micro_duration.count() / 1000000.0;
+      result.has_time = true;
+   }
+
+   if (IncludeTimezone) {
+      result.has_timezone = true;
+      result.timezone_offset_minutes = TargetOffsetMinutes;
+      result.timezone_is_utc = (TargetOffsetMinutes IS 0);
+   }
+
+   return result;
+}
 
 //********************************************************************************************************************
 // Keep duration arithmetic in months or seconds until the final conversion to a lexical value.
 
-static XPathVal duration_result(double Amount, bool YearMonth, const XPathContext &Context)
+XPathVal duration_result(double Amount, bool YearMonth, const XPathContext &Context)
 {
    using Type = xml::schema::SchemaType;
    if (YearMonth) Amount = std::floor(Amount + 0.5);
@@ -60,7 +449,8 @@ static XPathVal calendar_arithmetic(const XPathVal &Left, const XPathVal &Right,
    };
    auto parse = [](const XPathVal &Value, DateTimeComponents &Parts) {
       if (Value.Type IS XPVT::Time) return parse_time_value(Value.StringValue, Parts);
-      return parse_date_time_components(Value.StringValue, Parts) and (std::abs(Parts.year) <= 9999);
+      auto parse_value = Value.Type IS XPVT::Date ? parse_date_value : parse_date_time_components;
+      return parse_value(Value.StringValue, Parts) and (std::abs(Parts.year) <= 9999);
    };
 
    DateTimeComponents parts;
@@ -214,8 +604,7 @@ XPathVal XPathFunctionLibrary::function_current_date_time(const std::vector<XPat
 
 XPathVal XPathFunctionLibrary::function_date_time(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2u) return XPathVal();
-   if (Args[0].is_empty() or Args[1].is_empty()) return XPathVal();
+   if (not for_sequence_length(Args[0]) or not for_sequence_length(Args[1])) return XPathVal(NODES{});
 
    std::string date_value = Args[0].to_string();
    std::string time_value = Args[1].to_string();
@@ -232,11 +621,11 @@ XPathVal XPathFunctionLibrary::function_date_time(const std::vector<XPathVal> &A
 //********************************************************************************************************************
 
 static XPathVal calendar_component(const XPathVal &Value, bool (*Parse)(std::string_view, DateTimeComponents &),
-   bool DateTimeComponents::*Required, auto Field)
+   auto Field)
 {
-   if (Value.is_empty()) return XPathVal();
+   if (not for_sequence_length(Value)) return XPathVal(NODES{});
    DateTimeComponents parts;
-   if (not Parse(Value.to_string(), parts) or not (parts.*Required)) {
+   if (not Parse(Value.to_string(), parts)) {
       return XPathVal(std::numeric_limits<double>::quiet_NaN());
    }
 
@@ -248,14 +637,14 @@ static XPathVal calendar_component(const XPathVal &Value, bool (*Parse)(std::str
 static XPathVal calendar_timezone(const XPathVal &Value, const XPathContext &Context,
    bool (*Parse)(std::string_view, DateTimeComponents &))
 {
-   if (Value.is_empty()) return XPathVal();
+   if (not for_sequence_length(Value)) return XPathVal(NODES{});
    DateTimeComponents parts;
    if (not Parse(Value.to_string(), parts)) {
       if (Context.expression_unsupported) *Context.expression_unsupported = true;
       return XPathVal();
    }
 
-   if (not parts.has_timezone) return XPathVal();
+   if (not parts.has_timezone) return XPathVal(NODES{});
    if (Value.Type IS XPVT::NodeSet) return XPathVal(format_timezone_duration(parts.timezone_offset_minutes));
    return duration_result(parts.timezone_offset_minutes * 60.0, false, Context);
 }
@@ -263,43 +652,37 @@ static XPathVal calendar_timezone(const XPathVal &Value, const XPathContext &Con
 XPathVal XPathFunctionLibrary::function_year_from_date_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::has_date,
-      &DateTimeComponents::year);
+   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::year);
 }
 
 XPathVal XPathFunctionLibrary::function_month_from_date_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::has_date,
-      &DateTimeComponents::month);
+   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::month);
 }
 
 XPathVal XPathFunctionLibrary::function_day_from_date_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::has_date,
-      &DateTimeComponents::day);
+   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::day);
 }
 
 XPathVal XPathFunctionLibrary::function_hours_from_date_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::has_time,
-      &DateTimeComponents::hour);
+   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::hour);
 }
 
 XPathVal XPathFunctionLibrary::function_minutes_from_date_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::has_time,
-      &DateTimeComponents::minute);
+   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::minute);
 }
 
 XPathVal XPathFunctionLibrary::function_seconds_from_date_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::has_time,
-      &DateTimeComponents::second);
+   return calendar_component(Args[0], parse_date_time_components, &DateTimeComponents::second);
 }
 
 XPathVal XPathFunctionLibrary::function_timezone_from_date_time(const std::vector<XPathVal> &Args,
@@ -311,22 +694,19 @@ XPathVal XPathFunctionLibrary::function_timezone_from_date_time(const std::vecto
 XPathVal XPathFunctionLibrary::function_year_from_date(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   return calendar_component(Args[0], parse_date_value, &DateTimeComponents::has_date,
-      &DateTimeComponents::year);
+   return calendar_component(Args[0], parse_date_value, &DateTimeComponents::year);
 }
 
 XPathVal XPathFunctionLibrary::function_month_from_date(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   return calendar_component(Args[0], parse_date_value, &DateTimeComponents::has_date,
-      &DateTimeComponents::month);
+   return calendar_component(Args[0], parse_date_value, &DateTimeComponents::month);
 }
 
 XPathVal XPathFunctionLibrary::function_day_from_date(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   return calendar_component(Args[0], parse_date_value, &DateTimeComponents::has_date,
-      &DateTimeComponents::day);
+   return calendar_component(Args[0], parse_date_value, &DateTimeComponents::day);
 }
 
 XPathVal XPathFunctionLibrary::function_timezone_from_date(const std::vector<XPathVal> &Args,
@@ -338,22 +718,19 @@ XPathVal XPathFunctionLibrary::function_timezone_from_date(const std::vector<XPa
 XPathVal XPathFunctionLibrary::function_hours_from_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   return calendar_component(Args[0], parse_time_value, &DateTimeComponents::has_time,
-      &DateTimeComponents::hour);
+   return calendar_component(Args[0], parse_time_value, &DateTimeComponents::hour);
 }
 
 XPathVal XPathFunctionLibrary::function_minutes_from_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   return calendar_component(Args[0], parse_time_value, &DateTimeComponents::has_time,
-      &DateTimeComponents::minute);
+   return calendar_component(Args[0], parse_time_value, &DateTimeComponents::minute);
 }
 
 XPathVal XPathFunctionLibrary::function_seconds_from_time(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   return calendar_component(Args[0], parse_time_value, &DateTimeComponents::has_time,
-      &DateTimeComponents::second);
+   return calendar_component(Args[0], parse_time_value, &DateTimeComponents::second);
 }
 
 XPathVal XPathFunctionLibrary::function_timezone_from_time(const std::vector<XPathVal> &Args,
@@ -366,7 +743,7 @@ XPathVal XPathFunctionLibrary::function_timezone_from_time(const std::vector<XPa
 
 static XPathVal adjust_timezone(const std::vector<XPathVal> &Args, const XPathContext &Context, XPVT Type)
 {
-   if (Args[0].is_empty()) return XPathVal();
+   if (not for_sequence_length(Args[0])) return XPathVal(NODES{});
 
    auto value = Args[0].to_string();
    auto invalid = [&]() {
@@ -387,7 +764,7 @@ static XPathVal adjust_timezone(const std::vector<XPathVal> &Args, const XPathCo
 
    int target_offset = 0;
    if (Args.size() IS 1) target_offset = Context.eval->current_date_time().timezone_offset_minutes;
-   else if (Args[1].is_empty()) {
+   else if (not for_sequence_length(Args[1])) {
       parts.has_timezone = false;
       parts.timezone_offset_minutes = 0;
       parts.timezone_is_utc = false;
@@ -432,7 +809,7 @@ enum class DurationKind { Any, YearMonth, DayTime };
 
 static XPathVal duration_component(const XPathVal &Value, auto Field, DurationKind Kind = DurationKind::Any)
 {
-   if (Value.is_empty()) return XPathVal();
+   if (not for_sequence_length(Value)) return XPathVal(NODES{});
 
    DurationComponents parts;
    if (not parse_xs_duration(Value.to_string(), parts)) return XPathVal(std::numeric_limits<double>::quiet_NaN());
@@ -521,4 +898,46 @@ XPathVal XPathFunctionLibrary::function_seconds_from_day_time_duration(const std
    const XPathContext &Context)
 {
    return duration_component(Args[0], &DurationComponents::seconds, DurationKind::DayTime);
+}
+
+//********************************************************************************************************************
+static XPathVal format_calendar_value(const std::vector<XPathVal> &Args, const XPathContext &Context,
+   bool (*Parse)(std::string_view, DateTimeComponents &))
+{
+   if (not for_sequence_length(Args[0])) return XPathVal(NODES{});
+   if ((Args.size() > 2) and for_sequence_length(Args[2]) and Context.expression_unsupported) {
+      *Context.expression_unsupported = true;
+   }
+
+   auto value = Args[0].to_string();
+   DateTimeComponents parts;
+   if (not Parse(value, parts)) return XPathVal(value);
+   return XPathVal(format_with_picture(parts, Args[1].to_string()));
+}
+
+//********************************************************************************************************************
+// Formats a date value according to a picture string.
+// Example: format-date("2024-01-15", "[Y0001]-[M01]-[D01]") returns "2024-01-15"
+
+XPathVal XPathFunctionLibrary::function_format_date(const std::vector<XPathVal> &Args, const XPathContext &Context)
+{
+   return format_calendar_value(Args, Context, parse_date_value);
+}
+
+//********************************************************************************************************************
+// Formats a time value according to a picture string.
+// Example: format-time("14:30:00", "[H01]:[m01]") returns "14:30"
+
+XPathVal XPathFunctionLibrary::function_format_time(const std::vector<XPathVal> &Args, const XPathContext &Context)
+{
+   return format_calendar_value(Args, Context, parse_time_value);
+}
+
+//********************************************************************************************************************
+// Formats a date-time value according to a picture string.
+// Example: format-dateTime("2024-01-15T14:30:00", "[Y]-[M01]-[D01] [H01]:[m]") returns "2024-01-15 14:30"
+
+XPathVal XPathFunctionLibrary::function_format_date_time(const std::vector<XPathVal> &Args, const XPathContext &Context)
+{
+   return format_calendar_value(Args, Context, parse_date_time_components);
 }

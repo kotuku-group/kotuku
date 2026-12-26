@@ -195,3 +195,33 @@ end
    ]])
    assert(err is ERR_Okay and result is 'true', 'Comparison must preserve fractional precision and recognise midnight')
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Casts and component extractors share calendar validation, including short fields and timezone limits.
+
+@Test function CalendarValidation()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   local err, result = xml.mtEvaluate([[
+      not("2024-1" castable as xs:date) and not("2024-01-1" castable as xs:date)
+         and not("2023-02-29" castable as xs:date)
+         and not("24:00:00.1" castable as xs:time)
+         and not("12:34:60" castable as xs:time)
+         and not("2024-01-01T12:34:56+14:01" castable as xs:dateTime)
+         and "2024-02-29T12:34:56-14:00" castable as xs:dateTime
+   ]])
+   assert(err is ERR_Okay and result is 'true', f'Unexpected calendar validity {result}')
+
+   local err, result = xml.mtEvaluate([[
+      string-join((day-from-date("2023-02-29"), hours-from-time("12:30:00+14:01"),
+         minutes-from-dateTime("2024-01-01T00:60:00"), seconds-from-time("00:00:00.125-01:30")), "|")
+   ]])
+   assert(err is ERR_Okay and result is 'NaN|NaN|NaN|0.125', f'Unexpected calendar components {result}')
+end
+
+@Test function ExtendedCalendarYears()
+   local query <close> = obj.new('xquery', { statement=[[
+      xs:date("25252734927766555-07-28") + xs:dayTimeDuration("P1D")
+   ]] })
+   assert(query.acActivate() != ERR_Okay and query.errorMsg.find('FODT0001') != nil,
+      f'Expected a date arithmetic overflow, got {query.errorMsg}')
+end

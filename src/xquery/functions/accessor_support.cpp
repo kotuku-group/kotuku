@@ -6,6 +6,10 @@
 // source document for a node.
 
 #include "accessor_support.h"
+#include "../api/xquery_functions.h"
+#include "../eval/eval_detail.h"
+#include "../../xml/schema/type_checker.h"
+#include "../../xml/uri_utils.h"
 #include <filesystem>
 #include <kotuku/modules/processes.h>
 
@@ -127,7 +131,9 @@ std::optional<std::string> resolve_document_base_directory(std::string_view Base
 
    if (Context.xml) {
       if (auto owner = locate_in_document(Context.xml)) return owner;
+   }
 
+   if (Context.eval and Context.eval->parse_context) {
       for (auto &entry : Context.eval->parse_context->XMLCache) {
          if (auto owner = locate_in_document(entry.second)) return owner;
       }
@@ -315,7 +321,7 @@ std::optional<std::string> resolve_document_uri(const XPathContext &Context, XTa
 
    // Perform a reverse lookup in the XML cache to find the document URI.
 
-   if (Context.xml) {
+   if (Context.eval and Context.eval->parse_context) {
       for (auto &entry : Context.eval->parse_context->XMLCache) {
          if (entry.second IS document) {
             // Keep cached and path-backed document URIs in the same canonical form.

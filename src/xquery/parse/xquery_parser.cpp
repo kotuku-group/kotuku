@@ -8,69 +8,65 @@
 #include "../../xml/uri_utils.h"
 #include "../../xml/schema/schema_types.h"
 
-namespace {
-
-struct BinaryOperatorMapping {
-   std::string_view token;
-   BinaryOperationKind kind;
-};
-
-constexpr std::array<BinaryOperatorMapping, 25> BINARY_OPERATOR_MAPPINGS = {{
-   {"and", BinaryOperationKind::AND},
-   {"or", BinaryOperationKind::OR},
-   {"|", BinaryOperationKind::UNION},
-   {"intersect", BinaryOperationKind::INTERSECT},
-   {"except", BinaryOperationKind::EXCEPT},
-   {",", BinaryOperationKind::COMMA},
-   {"=", BinaryOperationKind::GENERAL_EQ},
-   {"!=", BinaryOperationKind::GENERAL_NE},
-   {"<", BinaryOperationKind::GENERAL_LT},
-   {"<=", BinaryOperationKind::GENERAL_LE},
-   {">", BinaryOperationKind::GENERAL_GT},
-   {">=", BinaryOperationKind::GENERAL_GE},
-   {"eq", BinaryOperationKind::VALUE_EQ},
-   {"ne", BinaryOperationKind::VALUE_NE},
-   {"lt", BinaryOperationKind::VALUE_LT},
-   {"le", BinaryOperationKind::VALUE_LE},
-   {"gt", BinaryOperationKind::VALUE_GT},
-   {"ge", BinaryOperationKind::VALUE_GE},
-   {"+", BinaryOperationKind::ADD},
-   {"-", BinaryOperationKind::SUB},
-   {"*", BinaryOperationKind::MUL},
-   {"div", BinaryOperationKind::DIV},
-   {"idiv", BinaryOperationKind::IDIV},
-   {"mod", BinaryOperationKind::MOD},
-   {"to", BinaryOperationKind::RANGE}
-}};
-
-[[nodiscard]] constexpr std::optional<BinaryOperationKind> lookup_binary_operator_kind(std::string_view Text)
+[[nodiscard]] std::optional<BinaryOperationKind> lookup_binary_operator_kind(std::string_view Text)
 {
-   for (const auto &entry : BINARY_OPERATOR_MAPPINGS) {
+   struct BinaryOperatorMapping {
+      std::string_view token;
+      BinaryOperationKind kind;
+   };
+
+   static constexpr std::array<BinaryOperatorMapping, 25> mappings = {{
+      {"and", BinaryOperationKind::AND},
+      {"or", BinaryOperationKind::OR},
+      {"|", BinaryOperationKind::UNION},
+      {"intersect", BinaryOperationKind::INTERSECT},
+      {"except", BinaryOperationKind::EXCEPT},
+      {",", BinaryOperationKind::COMMA},
+      {"=", BinaryOperationKind::GENERAL_EQ},
+      {"!=", BinaryOperationKind::GENERAL_NE},
+      {"<", BinaryOperationKind::GENERAL_LT},
+      {"<=", BinaryOperationKind::GENERAL_LE},
+      {">", BinaryOperationKind::GENERAL_GT},
+      {">=", BinaryOperationKind::GENERAL_GE},
+      {"eq", BinaryOperationKind::VALUE_EQ},
+      {"ne", BinaryOperationKind::VALUE_NE},
+      {"lt", BinaryOperationKind::VALUE_LT},
+      {"le", BinaryOperationKind::VALUE_LE},
+      {"gt", BinaryOperationKind::VALUE_GT},
+      {"ge", BinaryOperationKind::VALUE_GE},
+      {"+", BinaryOperationKind::ADD},
+      {"-", BinaryOperationKind::SUB},
+      {"*", BinaryOperationKind::MUL},
+      {"div", BinaryOperationKind::DIV},
+      {"idiv", BinaryOperationKind::IDIV},
+      {"mod", BinaryOperationKind::MOD},
+      {"to", BinaryOperationKind::RANGE}
+   }};
+
+   for (const auto &entry : mappings) {
       if (entry.token IS Text) return entry.kind;
    }
    return std::nullopt;
 }
 
-struct UnaryOperatorMapping {
-   std::string_view token;
-   UnaryOperationKind kind;
-};
-
-constexpr std::array<UnaryOperatorMapping, 3> UNARY_OPERATOR_MAPPINGS = {{
-   {"+", UnaryOperationKind::PLUS},
-   {"-", UnaryOperationKind::NEGATE},
-   {"not", UnaryOperationKind::LOGICAL_NOT}
-}};
-
-[[nodiscard]] constexpr std::optional<UnaryOperationKind> lookup_unary_operator_kind(std::string_view Text)
+[[nodiscard]] std::optional<UnaryOperationKind> lookup_unary_operator_kind(std::string_view Text)
 {
-   for (const auto &entry : UNARY_OPERATOR_MAPPINGS) {
+   struct UnaryOperatorMapping {
+      std::string_view token;
+      UnaryOperationKind kind;
+   };
+
+   static constexpr std::array<UnaryOperatorMapping, 3> mappings = {{
+      {"+", UnaryOperationKind::PLUS},
+      {"-", UnaryOperationKind::NEGATE},
+      {"not", UnaryOperationKind::LOGICAL_NOT}
+   }};
+
+   for (const auto &entry : mappings) {
       if (entry.token IS Text) return entry.kind;
    }
    return std::nullopt;
 }
-
-} // namespace
 
 // Helper to compute feature flags from the parsed prolog and AST
 
@@ -232,7 +228,7 @@ static void collect_variable_references(CompiledXQuery &Query, XPathNode &Expres
 }
 
 //********************************************************************************************************************
-// Parses a list of XPath tokens and returns an CompiledXQuery object containing:
+// Parses a list of XPath tokens and returns a CompiledXQuery object containing:
 //   - expression: the root node of the parse tree (AST) if parsing succeeds, or nullptr if parsing fails
 //   - prolog: the parsed XQuery prolog
 //   - (optional) module cache and other metadata
@@ -264,7 +260,7 @@ CompiledXQuery XPathParser::parse(TokenBlock TokenList, const std::shared_ptr<XQ
    errors.clear();
 
    bool module_declaration = false;
-   if (check_literal_keyword("module")) {
+   if (check_keyword("module")) {
       size_t lookahead = current_token + 1U;
       bool is_module_decl = false;
 
@@ -279,7 +275,7 @@ CompiledXQuery XPathParser::parse(TokenBlock TokenList, const std::shared_ptr<XQ
    }
 
    const bool local_prolog = module_declaration or check(XPathTokenType::SEMICOLON) or
-      check_identifier_keyword("declare") or check_literal_keyword("import");
+      check_keyword("declare") or check_keyword("import");
    if (BaseProlog and not local_prolog and not BaseProlog->is_library_module) result.prolog = BaseProlog;
    else {
       result.prolog = std::make_shared<XQueryProlog>();
@@ -292,16 +288,8 @@ CompiledXQuery XPathParser::parse(TokenBlock TokenList, const std::shared_ptr<XQ
       if (not parse_module_decl(*result.prolog)) return result;
    }
 
-   bool prolog_result = local_prolog and parse_prolog(*result.prolog);
-   if (prolog_result and has_errors()) {
-      // Prolog parsing detected but encountered errors
-      result.expression.reset();
-      return result;
-   }
-   else if (has_errors()) {
-      result.expression.reset();
-      return result;
-   }
+   if (local_prolog) parse_prolog(*result.prolog);
+   if (has_errors()) return result;
 
    if (result.prolog->is_library_module) {
       if (not result.prolog->validate_library_exports()) {
@@ -362,17 +350,6 @@ CompiledXQuery XPathParser::parse(TokenBlock TokenList, const std::shared_ptr<XQ
    root->add_child(std::move(expression));
    result.expression = std::move(root);
    return result;
-}
-
-//********************************************************************************************************************
-
-bool XPathParser::match_literal_keyword(std::string_view Keyword)
-{
-   if (check_literal_keyword(Keyword)) {
-      advance();
-      return true;
-   }
-   return false;
 }
 
 //********************************************************************************************************************
@@ -462,9 +439,6 @@ extern std::string_view keyword_from_token_type(XPathTokenType Type)
       case XPathTokenType::INSTANCE:          return "instance";
       case XPathTokenType::OF:                return "of";
       case XPathTokenType::TO:                return "to";
-      case XPathTokenType::UNION:             return "union";
-      case XPathTokenType::INTERSECT:         return "intersect";
-      case XPathTokenType::EXCEPT:            return "except";
       default:
          break;
    }
@@ -473,23 +447,20 @@ extern std::string_view keyword_from_token_type(XPathTokenType Type)
 }
 
 //********************************************************************************************************************
-// Returns true if the given token type represents a keyword that can also function as an identifier in name
-// contexts (element names, attribute names, function names, etc.). This provides a centralized source of truth
-// that automatically includes all keywords defined in keyword_from_token_type().
+// A contextual keyword can arrive as an identifier or a dedicated token.
 
-
-//********************************************************************************************************************
-
-bool XPathParser::check_literal_keyword(std::string_view Keyword) const
+bool XPathParser::check_keyword(std::string_view Keyword) const
 {
    const auto &token = peek();
-
    if (token.type IS XPathTokenType::IDENTIFIER) return token.text IS Keyword;
+   return keyword_from_token_type(token.type) IS Keyword;
+}
 
-   std::string_view token_keyword = keyword_from_token_type(token.type);
-   if (not token_keyword.empty()) return Keyword IS token_keyword;
-
-   return false;
+bool XPathParser::match_keyword(std::string_view Keyword)
+{
+   if (not check_keyword(Keyword)) return false;
+   advance();
+   return true;
 }
 
 //********************************************************************************************************************
@@ -652,7 +623,7 @@ std::optional<std::string> XPathParser::collect_sequence_type(TypeContext Contex
          if ((token.type IS XPathTokenType::COMMA) or (token.type IS XPathTokenType::RPAREN) or
              (token.type IS XPathTokenType::LBRACE) or (token.type IS XPathTokenType::ASSIGN) or
              (token.type IS XPathTokenType::SEMICOLON) or (token.type IS XPathTokenType::RBRACKET)) break;
-         if (check_literal_keyword("external")) break;
+         if (check_keyword("external")) break;
          if ((Context IS TypeContext::Typeswitch) and (token.type IS XPathTokenType::RETURN) and
              (previous_type != XPathTokenType::COLON)) break;
 
@@ -751,49 +722,25 @@ std::optional<std::string> XPathParser::parse_declared_type()
 }
 
 //********************************************************************************************************************
-// Parses the leading XQuery prolog, returning true when any declarations were consumed.
+// Parse declarations up to the start of the query body. The caller checks the accumulated errors.
 
-bool XPathParser::parse_prolog(XQueryProlog &prolog)
+void XPathParser::parse_prolog(XQueryProlog &Prolog)
 {
-   bool saw_prolog = false;
-
    while (not is_at_end()) {
-      if (match(XPathTokenType::SEMICOLON)) {
-         saw_prolog = true;
-         continue;
+      if (match(XPathTokenType::SEMICOLON)) continue;
+      if (match_keyword("declare")) {
+         if (not parse_declare_statement(Prolog)) return;
       }
-
-      if (check_identifier_keyword("declare")) {
-         advance();
-         saw_prolog = true;
-         if (not parse_declare_statement(prolog)) return false;
-         bool consumed_separator = consume_declaration_separator();
-         if (not consumed_separator) {
-            if (check_identifier_keyword("declare") or check_literal_keyword("import")) {
-               report_error("Expected ';' between prolog declarations");
-               return false;
-            }
-         }
-         continue;
+      else if (match_keyword("import")) {
+         if (not parse_import_statement(Prolog)) return;
       }
+      else break;
 
-      if (match_literal_keyword("import")) {
-         saw_prolog = true;
-         if (not parse_import_statement(prolog)) return false;
-         bool consumed_separator = consume_declaration_separator();
-         if (not consumed_separator) {
-            if (check_identifier_keyword("declare") or check_literal_keyword("import")) {
-               report_error("Expected ';' between prolog declarations");
-               return false;
-            }
-         }
-         continue;
+      if (not consume_declaration_separator() and (check_keyword("declare") or check_keyword("import"))) {
+         report_error("Expected ';' between prolog declarations");
+         return;
       }
-
-      break;
    }
-
-   return saw_prolog;
 }
 
 //********************************************************************************************************************
@@ -805,7 +752,7 @@ bool XPathParser::parse_module_decl(XQueryProlog &prolog)
       return false;
    }
 
-   if (not match_literal_keyword("namespace")) {
+   if (not match_keyword("namespace")) {
       report_error("XPST0003: Expected 'namespace' after 'module'");
       return false;
    }
@@ -845,29 +792,27 @@ bool XPathParser::parse_module_decl(XQueryProlog &prolog)
 bool XPathParser::parse_declare_statement(XQueryProlog &prolog)
 {
    // Dispatches to the relevant declaration parser based on the keyword following "declare".
-   if (match_literal_keyword("namespace")) return parse_namespace_decl(prolog);
+   if (match_keyword("namespace")) return parse_namespace_decl(prolog);
 
-   if (check_literal_keyword("default")) {
-      match_literal_keyword("default");
-
-      if (match_literal_keyword("element")) return parse_default_namespace_decl(prolog, false);
-      if (match_literal_keyword("function")) return parse_default_namespace_decl(prolog, true);
-      if (match_literal_keyword("collation")) return parse_default_collation_decl(prolog);
-      if (match_literal_keyword("order")) return parse_empty_order_decl(prolog);
+   if (match_keyword("default")) {
+      if (match_keyword("element")) return parse_default_namespace_decl(prolog, false);
+      if (match_keyword("function")) return parse_default_namespace_decl(prolog, true);
+      if (match_keyword("collation")) return parse_default_collation_decl(prolog);
+      if (match_keyword("order")) return parse_empty_order_decl(prolog);
 
       report_error("XPST0003: Unsupported default declaration");
       return false;
    }
 
-   if (match_literal_keyword("variable")) return parse_variable_decl(prolog);
-   if (match_literal_keyword("function")) return parse_function_decl(prolog);
-   if (match_literal_keyword("boundary-space")) return parse_boundary_space_decl(prolog);
-   if (match_literal_keyword("base-uri")) return parse_base_uri_decl(prolog);
-   if (match_literal_keyword("construction")) return parse_construction_decl(prolog);
-   if (match_literal_keyword("ordering")) return parse_ordering_decl(prolog);
-   if (match_literal_keyword("copy-namespaces")) return parse_copy_namespaces_decl(prolog);
-   if (match_literal_keyword("decimal-format")) return parse_decimal_format_decl(prolog);
-   if (match_literal_keyword("option")) return parse_option_decl(prolog);
+   if (match_keyword("variable")) return parse_variable_decl(prolog);
+   if (match_keyword("function")) return parse_function_decl(prolog);
+   if (match_keyword("boundary-space")) return parse_boundary_space_decl(prolog);
+   if (match_keyword("base-uri")) return parse_base_uri_decl(prolog);
+   if (match_keyword("construction")) return parse_construction_decl(prolog);
+   if (match_keyword("ordering")) return parse_ordering_decl(prolog);
+   if (match_keyword("copy-namespaces")) return parse_copy_namespaces_decl(prolog);
+   if (match_keyword("decimal-format")) return parse_decimal_format_decl(prolog);
+   if (match_keyword("option")) return parse_option_decl(prolog);
 
    report_error("XPST0003: Unsupported declaration in prolog");
    return false;
@@ -899,7 +844,7 @@ bool XPathParser::parse_namespace_decl(XQueryProlog &prolog)
 
 bool XPathParser::parse_default_namespace_decl(XQueryProlog &prolog, bool IsFunctionNamespace)
 {
-   if (not match_literal_keyword("namespace")) {
+   if (not match_keyword("namespace")) {
       report_error("XPST0003: Expected 'namespace' in default namespace declaration");
       return false;
    }
@@ -952,12 +897,12 @@ bool XPathParser::parse_variable_decl(XQueryProlog &prolog)
    XQueryVariable variable;
    variable.qname = *name;
 
-   if (match_literal_keyword("as")) {
+   if (match_keyword("as")) {
       variable.declared_type = parse_declared_type();
       if (not variable.declared_type) return false;
    }
 
-   variable.is_external = match_literal_keyword("external");
+   variable.is_external = match_keyword("external");
    if (not variable.is_external or check(XPathTokenType::ASSIGN)) {
       if (not consume_token(XPathTokenType::ASSIGN, "XPST0003: Expected ':=' in variable declaration")) return false;
       variable.initializer = parse_expr_single();
@@ -1009,7 +954,7 @@ bool XPathParser::parse_function_decl(XQueryProlog &prolog)
          parameter_names.push_back(*param_name);
 
          std::optional<std::string> type_annotation;
-         if (match_literal_keyword("as")) {
+         if (match_keyword("as")) {
             type_annotation = parse_declared_type();
             if (not type_annotation) return false;
          }
@@ -1023,10 +968,8 @@ bool XPathParser::parse_function_decl(XQueryProlog &prolog)
 
    if (not consume_token(XPathTokenType::RPAREN, "Expected ')' after parameters")) return false;
 
-   std::string function_signature = *qname + "/" + std::to_string(parameter_names.size());
-
    std::optional<std::string> return_type;
-   if (match_literal_keyword("as")) {
+   if (match_keyword("as")) {
       return_type = parse_declared_type();
       if (not return_type) return false;
    }
@@ -1039,7 +982,7 @@ bool XPathParser::parse_function_decl(XQueryProlog &prolog)
 
    if (return_type and !return_type->empty()) function.return_type = return_type;
 
-   if (match_literal_keyword("external")) {
+   if (match_keyword("external")) {
       function.is_external = true;
       if (prolog.declare_function(std::move(function))) return true;
       report_error("Duplicate function declaration");
@@ -1065,13 +1008,13 @@ bool XPathParser::parse_boundary_space_decl(XQueryProlog &prolog)
       return false;
    }
 
-   if (match_literal_keyword("preserve")) {
+   if (match_keyword("preserve")) {
       prolog.boundary_space = XQueryProlog::BoundarySpace::Preserve;
       prolog.boundary_space_declared = true;
       return true;
    }
 
-   if (match_literal_keyword("strip")) {
+   if (match_keyword("strip")) {
       prolog.boundary_space = XQueryProlog::BoundarySpace::Strip;
       prolog.boundary_space_declared = true;
       return true;
@@ -1109,13 +1052,13 @@ bool XPathParser::parse_construction_decl(XQueryProlog &prolog)
       return false;
    }
 
-   if (match_literal_keyword("preserve")) {
+   if (match_keyword("preserve")) {
       prolog.construction_mode = XQueryProlog::ConstructionMode::Preserve;
       prolog.construction_declared = true;
       return true;
    }
 
-   if (match_literal_keyword("strip")) {
+   if (match_keyword("strip")) {
       prolog.construction_mode = XQueryProlog::ConstructionMode::Strip;
       prolog.construction_declared = true;
       return true;
@@ -1135,13 +1078,13 @@ bool XPathParser::parse_ordering_decl(XQueryProlog &prolog)
       return false;
    }
 
-   if (match_literal_keyword("ordered")) {
+   if (match_keyword("ordered")) {
       prolog.ordering_mode = XQueryProlog::OrderingMode::Ordered;
       prolog.ordering_declared = true;
       return true;
    }
 
-   if (match_literal_keyword("unordered")) {
+   if (match_keyword("unordered")) {
       prolog.ordering_mode = XQueryProlog::OrderingMode::Unordered;
       prolog.ordering_declared = true;
       return true;
@@ -1156,7 +1099,7 @@ bool XPathParser::parse_ordering_decl(XQueryProlog &prolog)
 
 bool XPathParser::parse_empty_order_decl(XQueryProlog &prolog)
 {
-   if (not match_literal_keyword("empty")) {
+   if (not match_keyword("empty")) {
       report_error("XPST0003: Expected 'empty' in default order declaration");
       return false;
    }
@@ -1166,13 +1109,13 @@ bool XPathParser::parse_empty_order_decl(XQueryProlog &prolog)
       return false;
    }
 
-   if (match_literal_keyword("greatest")) {
+   if (match_keyword("greatest")) {
       prolog.empty_order = XQueryProlog::EmptyOrder::Greatest;
       prolog.empty_order_declared = true;
       return true;
    }
 
-   if (match_literal_keyword("least")) {
+   if (match_keyword("least")) {
       prolog.empty_order = XQueryProlog::EmptyOrder::Least;
       prolog.empty_order_declared = true;
       return true;
@@ -1195,8 +1138,8 @@ bool XPathParser::parse_copy_namespaces_decl(XQueryProlog &prolog)
    bool preserve = true;
    bool inherit = true;
 
-   if (match_literal_keyword("preserve")) preserve = true;
-   else if (match_literal_keyword("no-preserve")) preserve = false;
+   if (match_keyword("preserve")) preserve = true;
+   else if (match_keyword("no-preserve")) preserve = false;
    else {
       report_error("XPST0003: Expected 'preserve' or 'no-preserve' in copy-namespaces declaration");
       return false;
@@ -1204,8 +1147,8 @@ bool XPathParser::parse_copy_namespaces_decl(XQueryProlog &prolog)
 
    if (not consume_token(XPathTokenType::COMMA, "Expected ',' in copy-namespaces declaration")) return false;
 
-   if (match_literal_keyword("inherit")) inherit = true;
-   else if (match_literal_keyword("no-inherit")) inherit = false;
+   if (match_keyword("inherit")) inherit = true;
+   else if (match_keyword("no-inherit")) inherit = false;
    else {
       report_error("XPST0003: Expected 'inherit' or 'no-inherit' in copy-namespaces declaration");
       return false;
@@ -1230,20 +1173,10 @@ bool XPathParser::parse_decimal_format_decl(XQueryProlog &prolog)
          (text IS "zero-digit") or (text IS "digit") or (text IS "pattern-separator");
    };
 
-   if (is_identifier_token(peek())) {
-      std::string candidate(peek().text);
-      bool treat_as_property = is_property_name(candidate);
-      if (not treat_as_property) {
-         if ((current_token + 1 < tokens.size()) and (tokens[current_token + 1].type IS XPathTokenType::COLON)) {
-            treat_as_property = false;
-         }
-      }
-
-      if (not treat_as_property) {
-         auto qname = parse_qname_string();
-         if (not qname) return false;
-         format_name = *qname;
-      }
+   if (is_identifier_token(peek()) and not is_property_name(peek().text)) {
+      auto qname = parse_qname_string();
+      if (not qname) return false;
+      format_name = *qname;
    }
 
    DecimalFormat format;
@@ -1319,8 +1252,8 @@ bool XPathParser::parse_option_decl(XQueryProlog &prolog)
 
 bool XPathParser::parse_import_statement(XQueryProlog &prolog)
 {
-   if (match_literal_keyword("module")) return parse_import_module_decl(prolog);
-   if (match_literal_keyword("schema")) return parse_import_schema_decl();
+   if (match_keyword("module")) return parse_import_module_decl(prolog);
+   if (match_keyword("schema")) return parse_import_schema_decl();
 
    report_error("XPST0003: Expected 'module' or 'schema' after import");
    return false;
@@ -1331,7 +1264,7 @@ bool XPathParser::parse_import_statement(XQueryProlog &prolog)
 
 bool XPathParser::parse_import_module_decl(XQueryProlog &prolog)
 {
-   if (not match_literal_keyword("namespace")) {
+   if (not match_keyword("namespace")) {
       report_error("XPST0003: Expected 'namespace' in module import");
       return false;
    }
@@ -1347,7 +1280,7 @@ bool XPathParser::parse_import_module_decl(XQueryProlog &prolog)
    XQueryModuleImport module_import;
    module_import.target_namespace = *uri;
 
-   if (match_literal_keyword("at")) {
+   if (match_keyword("at")) {
       while (true) {
          auto location = parse_string_literal_value();
          if (not location) return false;
@@ -1374,41 +1307,6 @@ bool XPathParser::parse_import_module_decl(XQueryProlog &prolog)
 bool XPathParser::parse_import_schema_decl()
 {
    report_error("XQST0009: Schema imports are not supported");
-   return false;
-}
-
-//********************************************************************************************************************
-// Checks if the current token represents the specified keyword, accepting either dedicated keyword token types
-// produced by the tokeniser or identifiers containing the keyword text.
-
-bool XPathParser::check_identifier_keyword(std::string_view Keyword) const
-{
-   const XPathToken &token = peek();
-
-   std::string_view token_keyword = keyword_from_token_type(token.type);
-   if (not token_keyword.empty()) return token_keyword IS Keyword;
-
-   return (token.type IS XPathTokenType::IDENTIFIER) and (token.text IS Keyword);
-}
-
-//********************************************************************************************************************
-// Attempts to match and consume a keyword token, accepting either the dedicated token type or an identifier with
-// matching text, returning the matched token via OutToken.
-
-bool XPathParser::match_identifier_keyword(std::string_view Keyword, XPathTokenType KeywordType, XPathToken &OutToken)
-{
-   if (match(KeywordType)) {
-      OutToken = previous();
-      return true;
-   }
-
-   if (check(XPathTokenType::IDENTIFIER) and (peek().text IS Keyword)) {
-      OutToken = peek();
-      OutToken.type = KeywordType;
-      advance();
-      return true;
-   }
-
    return false;
 }
 
@@ -1447,13 +1345,10 @@ std::unique_ptr<XPathNode> XPathParser::parse_location_path()
 {
    auto path = std::make_unique<XPathNode>(XQueryNodeType::LOCATION_PATH);
 
-   bool is_absolute = false;
    if (match(XPathTokenType::SLASH)) {
-      is_absolute = true;
       path->add_child(std::make_unique<XPathNode>(XQueryNodeType::ROOT, "/"));
    }
    else if (match(XPathTokenType::DOUBLE_SLASH)) {
-      is_absolute = true;
       path->add_child(std::make_unique<XPathNode>(XQueryNodeType::ROOT, "//"));
    }
 
@@ -1463,10 +1358,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_location_path()
       if (check(XPathTokenType::RBRACKET) or
           check(XPathTokenType::RPAREN) or
           check(XPathTokenType::COMMA) or
-          check(XPathTokenType::PIPE) or
-          check(XPathTokenType::UNION) or
-          check(XPathTokenType::INTERSECT) or
-          check(XPathTokenType::EXCEPT)) {
+          check(XPathTokenType::PIPE)) {
          break;
       }
 
@@ -1601,7 +1493,11 @@ std::unique_ptr<XPathNode> XPathParser::parse_node_test()
 
             if (not check(XPathTokenType::RPAREN)) {
                if (check(XPathTokenType::STRING) or is_identifier_token(peek())) {
-                  target = peek().text;
+                  target = trim_view(peek().text);
+                  if (not is_valid_ncname(target)) {
+                     report_error("XPTY0004: Processing-instruction target must be an NCName");
+                     return nullptr;
+                  }
                   advance();
                }
                else report_error("XPST0003: Expected literal target in processing-instruction()");
@@ -1764,9 +1660,9 @@ std::unique_ptr<XPathNode> XPathParser::parse_expr_single()
 {
    if (check(XPathTokenType::IF)) return parse_if_expr();
 
-   if (check_identifier_keyword("typeswitch")) return parse_typeswitch_expr();
+   if (check_keyword("typeswitch")) return parse_typeswitch_expr();
 
-   if (check(XPathTokenType::FOR) or check(XPathTokenType::LET) or check_identifier_keyword("let")) {
+   if (check(XPathTokenType::FOR) or check_keyword("let")) {
       return parse_flwor_expr();
    }
 
@@ -1796,6 +1692,52 @@ std::unique_ptr<XPathNode> XPathParser::parse_expr()
 }
 
 //********************************************************************************************************************
+// Parse one for or let binding. Only a for binding can introduce a positional variable.
+
+std::unique_ptr<XPathNode> XPathParser::parse_flwor_binding(bool IsFor)
+{
+   if (not match(XPathTokenType::DOLLAR)) {
+      report_error(IsFor ? "XPST0003: Expected '$' after 'for'" : "XPST0003: Expected '$' after 'let'");
+      return nullptr;
+   }
+
+   auto name = parse_qname_string();
+   if (not name) return nullptr;
+   auto kind = IsFor ? XQueryNodeType::FOR_BINDING : XQueryNodeType::LET_BINDING;
+   auto binding = std::make_unique<XPathNode>(kind, *name);
+   if (IsFor and match_keyword("at")) {
+      if (not consume_token(XPathTokenType::DOLLAR, "Expected '$' after 'at'")) return nullptr;
+      auto position = parse_qname_string();
+      if (not position) return nullptr;
+      if (same_variable_name(*active_prolog, *position, *name)) {
+         report_error("XQST0089: A for binding and its positional variable must have distinct names");
+         return nullptr;
+      }
+      binding->positional_variable = std::move(*position);
+   }
+
+   if (not match(IsFor ? XPathTokenType::IN : XPathTokenType::ASSIGN)) {
+      report_error(IsFor ? "XPST0003: Expected 'in' in for expression" : "XPST0003: Expected ':=' in let binding");
+      return nullptr;
+   }
+
+   auto start = current_token;
+   auto expression = parse_expr_single();
+   if (not IsFor) {
+      // A lone clause keyword can otherwise be mistaken for an element name.
+      if (expression and (current_token IS start + 1) and (start < tokens.size())) {
+         auto keyword = keyword_from_token_type(tokens[start].type);
+         if ((keyword IS "return") or (keyword IS "where") or (keyword IS "group") or
+             (keyword IS "order") or (keyword IS "count") or (keyword IS "stable")) expression.reset();
+      }
+      if (not expression) report_error("XPST0003: Expected expression after ':=' in let binding");
+   }
+   if (not expression) return nullptr;
+   binding->add_child(std::move(expression));
+   return binding;
+}
+
+//********************************************************************************************************************
 // Parses FLWOR (For, Let, Where, Order by, Return) expressions with ordered optional clauses.
 
 std::unique_ptr<XPathNode> XPathParser::parse_flwor_expr()
@@ -1806,109 +1748,16 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_expr()
    bool saw_let = false;
 
    while (true) {
-      if (match(XPathTokenType::FOR)) {
-         saw_for = true;
+      bool is_for = match(XPathTokenType::FOR);
+      if (is_for) saw_for = true;
+      else if (match_keyword("let")) saw_let = true;
+      else break;
 
-         bool expect_binding = true;
-         while (expect_binding) {
-            if (not match(XPathTokenType::DOLLAR)) {
-               report_error("XPST0003: Expected '$' after 'for'");
-               return nullptr;
-            }
-
-            auto variable_name_opt = parse_qname_string();
-            if (not variable_name_opt) return nullptr;
-            std::string variable_name = *variable_name_opt;
-
-            std::string positional_name;
-            if (match_literal_keyword("at")) {
-               if (not consume_token(XPathTokenType::DOLLAR, "Expected '$' after 'at'")) return nullptr;
-               auto parsed_name = parse_qname_string();
-               if (not parsed_name) return nullptr;
-               if (same_variable_name(*active_prolog, *parsed_name, variable_name)) {
-                  report_error("XQST0089: A for binding and its positional variable must have distinct names");
-                  return nullptr;
-               }
-               positional_name = std::move(*parsed_name);
-            }
-
-            if (not match(XPathTokenType::IN)) {
-               report_error("XPST0003: Expected 'in' in for expression");
-               return nullptr;
-            }
-
-            auto sequence_expr = parse_expr_single();
-            if (not sequence_expr) return nullptr;
-
-            auto binding_node = std::make_unique<XPathNode>(XQueryNodeType::FOR_BINDING, variable_name);
-            binding_node->positional_variable = std::move(positional_name);
-            binding_node->add_child(std::move(sequence_expr));
-            binding_nodes.push_back(std::move(binding_node));
-
-            expect_binding = match(XPathTokenType::COMMA);
-         }
-
-         continue;
-      }
-
-      if (check(XPathTokenType::LET) or check_identifier_keyword("let")) {
-         XPathToken let_token(XPathTokenType::UNKNOWN, std::string_view());
-         if (not match_identifier_keyword("let", XPathTokenType::LET, let_token)) {
-            report_error("XPST0003: Expected 'let' expression");
-            return nullptr;
-         }
-
-         saw_let = true;
-
-         bool parsing_bindings = true;
-         while (parsing_bindings) {
-            if (not match(XPathTokenType::DOLLAR)) {
-               report_error("XPST0003: Expected '$' after 'let'");
-               return nullptr;
-            }
-
-            auto variable_name_opt = parse_qname_string();
-            if (not variable_name_opt) return nullptr;
-            std::string variable_name = *variable_name_opt;
-
-            if (not match(XPathTokenType::ASSIGN)) {
-               report_error("XPST0003: Expected ':=' in let binding");
-               return nullptr;
-            }
-
-            // Save current position to detect if we consumed a structural keyword as an element name
-            size_t expr_start_pos = current_token;
-
-            auto binding_expr = parse_expr_single();
-            if (not binding_expr) {
-               report_error("XPST0003: Expected expression after ':=' in let binding");
-               return nullptr;
-            }
-
-            // Check if the expression only consumed a single token that's a FLWOR structural keyword.
-            // This indicates the parser mistakenly treated a keyword like 'return' as an element name.
-
-            if ((current_token IS expr_start_pos + 1) and (expr_start_pos < tokens.size())) {
-               const auto &consumed_token = tokens[expr_start_pos];
-               std::string_view keyword = keyword_from_token_type(consumed_token.type);
-               if (keyword IS "return" or keyword IS "where" or keyword IS "group" or
-                   keyword IS "order" or keyword IS "count" or keyword IS "stable") {
-                  report_error("XPST0003: Expected expression after ':=' in let binding");
-                  return nullptr;
-               }
-            }
-
-            auto binding_node = std::make_unique<XPathNode>(XQueryNodeType::LET_BINDING, variable_name);
-            binding_node->add_child(std::move(binding_expr));
-            binding_nodes.push_back(std::move(binding_node));
-
-            parsing_bindings = match(XPathTokenType::COMMA);
-         }
-
-         continue;
-      }
-
-      break;
+      do {
+         auto binding = parse_flwor_binding(is_for);
+         if (not binding) return nullptr;
+         binding_nodes.push_back(std::move(binding));
+      } while (match(XPathTokenType::COMMA));
    }
 
    if (binding_nodes.empty()) {
@@ -1923,7 +1772,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_expr()
    bool has_non_binding_clause = false;
 
    while (true) {
-      if (check_identifier_keyword("where")) {
+      if (check_keyword("where")) {
          if (saw_where) {
             report_error("XPST0003: Multiple where clauses are not permitted in FLWOR expression");
             return nullptr;
@@ -1952,7 +1801,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_expr()
          continue;
       }
 
-      if (check_identifier_keyword("group")) {
+      if (check_keyword("group")) {
          if (saw_group) {
             report_error("XPST0003: Multiple group by clauses are not permitted in FLWOR expression");
             return nullptr;
@@ -1976,7 +1825,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_expr()
          continue;
       }
 
-      if (check_identifier_keyword("stable")) {
+      if (check_keyword("stable")) {
          if (saw_order) {
             report_error("XPST0003: Multiple order by clauses are not permitted in FLWOR expression");
             return nullptr;
@@ -1995,7 +1844,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_expr()
          continue;
       }
 
-      if (check_identifier_keyword("order")) {
+      if (check_keyword("order")) {
          if (saw_order) {
             report_error("XPST0003: Multiple order by clauses are not permitted in FLWOR expression");
             return nullptr;
@@ -2014,7 +1863,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_expr()
          continue;
       }
 
-      if (check_identifier_keyword("count")) {
+      if (check_keyword("count")) {
          if (saw_count_clause) {
             report_error("XPST0003: Multiple count clauses are not permitted in FLWOR expression");
             return nullptr;
@@ -2031,8 +1880,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_expr()
       break;
    }
 
-   XPathToken return_token(XPathTokenType::UNKNOWN, std::string_view());
-   if (not match_identifier_keyword("return", XPathTokenType::RETURN, return_token)) {
+   if (not match_keyword("return")) {
       report_error("XPST0003: Expected 'return' in FLWOR expression");
       return nullptr;
    }
@@ -2094,8 +1942,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_expr()
 
 std::unique_ptr<XPathNode> XPathParser::parse_where_clause()
 {
-   XPathToken where_token(XPathTokenType::UNKNOWN, std::string_view());
-   if (not match_identifier_keyword("where", XPathTokenType::WHERE, where_token)) {
+   if (not match_keyword("where")) {
       report_error("XPST0003: Expected 'where' clause");
       return nullptr;
    }
@@ -2116,14 +1963,12 @@ std::unique_ptr<XPathNode> XPathParser::parse_where_clause()
 
 std::unique_ptr<XPathNode> XPathParser::parse_group_clause()
 {
-   XPathToken group_token(XPathTokenType::UNKNOWN, std::string_view());
-   if (not match_identifier_keyword("group", XPathTokenType::GROUP, group_token)) {
+   if (not match_keyword("group")) {
       report_error("XPST0003: Expected 'group' clause");
       return nullptr;
    }
 
-   XPathToken by_token(XPathTokenType::UNKNOWN, std::string_view());
-   if (not match_identifier_keyword("by", XPathTokenType::BY, by_token)) {
+   if (not match_keyword("by")) {
       report_error("XPST0003: Expected 'by' after 'group'");
       return nullptr;
    }
@@ -2173,22 +2018,19 @@ std::unique_ptr<XPathNode> XPathParser::parse_order_clause(bool StartsWithStable
    bool clause_is_stable = false;
 
    if (StartsWithStable) {
-      XPathToken stable_token(XPathTokenType::UNKNOWN, std::string_view());
-      if (not match_identifier_keyword("stable", XPathTokenType::STABLE, stable_token)) {
+      if (not match_keyword("stable")) {
          report_error("XPST0003: Expected 'stable' keyword to start stable order by clause");
          return nullptr;
       }
       clause_is_stable = true;
    }
 
-   XPathToken order_token(XPathTokenType::UNKNOWN, std::string_view());
-   if (not match_identifier_keyword("order", XPathTokenType::ORDER, order_token)) {
+   if (not match_keyword("order")) {
       report_error("XPST0003: Expected 'order' in order by clause");
       return nullptr;
    }
 
-   XPathToken by_token(XPathTokenType::UNKNOWN, std::string_view());
-   if (not match_identifier_keyword("by", XPathTokenType::BY, by_token)) {
+   if (not match_keyword("by")) {
       report_error("XPST0003: Expected 'by' after 'order'");
       return nullptr;
    }
@@ -2226,23 +2068,22 @@ std::unique_ptr<XPathNode> XPathParser::parse_order_spec()
    XPathOrderSpecOptions options;
    bool has_options = false;
 
-   XPathToken keyword_token(XPathTokenType::UNKNOWN, std::string_view());
-   if (match_identifier_keyword("ascending", XPathTokenType::ASCENDING, keyword_token)) {
+   if (match_keyword("ascending")) {
       has_options = true;
       options.is_descending = false;
    }
-   else if (match_identifier_keyword("descending", XPathTokenType::DESCENDING, keyword_token)) {
+   else if (match_keyword("descending")) {
       has_options = true;
       options.is_descending = true;
    }
 
-   if (match_identifier_keyword("empty", XPathTokenType::EMPTY, keyword_token)) {
+   if (match_keyword("empty")) {
       has_options = true;
       options.has_empty_mode = true;
-      if (match_identifier_keyword("greatest", XPathTokenType::GREATEST, keyword_token)) {
+      if (match_keyword("greatest")) {
          options.empty_is_greatest = true;
       }
-      else if (match_identifier_keyword("least", XPathTokenType::LEAST, keyword_token)) {
+      else if (match_keyword("least")) {
          options.empty_is_greatest = false;
       }
       else {
@@ -2251,7 +2092,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_order_spec()
       }
    }
 
-   if (match_identifier_keyword("collation", XPathTokenType::COLLATION, keyword_token)) {
+   if (match_keyword("collation")) {
       has_options = true;
       if (not check(XPathTokenType::STRING)) {
          report_error("XPST0003: Expected string literal after 'collation' in order by clause");
@@ -2272,8 +2113,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_order_spec()
 
 std::unique_ptr<XPathNode> XPathParser::parse_count_clause()
 {
-   XPathToken count_token(XPathTokenType::UNKNOWN, std::string_view());
-   if (not match_identifier_keyword("count", XPathTokenType::COUNT, count_token)) {
+   if (not match_keyword("count")) {
       report_error("XPST0003: Expected 'count' clause");
       return nullptr;
    }
@@ -2369,10 +2209,9 @@ std::unique_ptr<XPathNode> XPathParser::parse_instance_of_expr()
    if (not operand) return nullptr;
 
    while (true) {
-      XPathToken instance_token(XPathTokenType::UNKNOWN, std::string_view(), 0, 0);
-      if (not match_identifier_keyword("instance", XPathTokenType::INSTANCE, instance_token)) break;
+      if (not match_keyword("instance")) break;
 
-      if (not match_literal_keyword("of")) {
+      if (not match_keyword("of")) {
          report_error("XPST0003: Expected 'of' after 'instance'.");
          return nullptr;
       }
@@ -2405,8 +2244,8 @@ std::unique_ptr<XPathNode> XPathParser::parse_range_expr()
    auto left = parse_additive_expr();
    if (not left) return nullptr;
 
-   XPathToken to_token(XPathTokenType::UNKNOWN, std::string_view(), 0, 0);
-   if (not match_identifier_keyword("to", XPathTokenType::TO, to_token)) return left;
+   if (not match_keyword("to")) return left;
+   const auto &to_token = previous();
 
    auto right = parse_additive_expr();
    if (not right) {
@@ -2459,13 +2298,10 @@ std::unique_ptr<XPathNode> XPathParser::parse_cast_expr()
    auto operand = parse_unary_expr();
    if (not operand) return nullptr;
 
-   XPathToken keyword_token(XPathTokenType::UNKNOWN, std::string_view(), 0, 0);
-   bool is_cast = false;
+   bool is_cast = match_keyword("cast");
+   if (not is_cast and not match_keyword("castable")) return operand;
 
-   if (match_identifier_keyword("cast", XPathTokenType::CAST, keyword_token)) is_cast = true;
-   else if (not match_identifier_keyword("castable", XPathTokenType::CASTABLE, keyword_token)) return operand;
-
-   if (not match_literal_keyword("as")) {
+   if (not match_keyword("as")) {
       if (is_cast) report_error("XPST0003: Expected 'as' after 'cast'.");
       else report_error("XPST0003: Expected 'as' after 'castable'.");
       return nullptr;
@@ -2515,10 +2351,9 @@ std::unique_ptr<XPathNode> XPathParser::parse_unary_expr()
    if (not operand) return nullptr;
 
    while (true) {
-      XPathToken treat_token(XPathTokenType::UNKNOWN, std::string_view(), 0, 0);
-      if (not match_identifier_keyword("treat", XPathTokenType::TREAT, treat_token)) break;
+      if (not match_keyword("treat")) break;
 
-      if (not match_literal_keyword("as")) {
+      if (not match_keyword("as")) {
          report_error("XPST0003: Expected 'as' after 'treat'.");
          return nullptr;
       }
@@ -2550,12 +2385,8 @@ std::unique_ptr<XPathNode> XPathParser::parse_intersect_expr() {
    auto left = parse_path_expr();
    if (not left) return nullptr;
 
-   while (true) {
-      XPathToken op(XPathTokenType::UNKNOWN, std::string_view(), 0, 0);
-      if (not match_identifier_keyword("intersect", XPathTokenType::INTERSECT, op)) {
-         if (not match_identifier_keyword("except", XPathTokenType::EXCEPT, op)) break;
-      }
-
+   while (match_keyword("intersect") or match_keyword("except")) {
+      const auto &op = previous();
       auto right = parse_path_expr();
       if (not right) {
          report_error("XPST0003: Expected expression after set operator");
@@ -2576,17 +2407,12 @@ std::unique_ptr<XPathNode> XPathParser::parse_union_expr()
    auto left = parse_intersect_expr();
    if (not left) return nullptr;
 
-   if (not check(XPathTokenType::PIPE) and !check_identifier_keyword("union")) return left;
+   if (not check(XPathTokenType::PIPE) and !check_keyword("union")) return left;
 
    auto union_node = std::make_unique<XPathNode>(XQueryNodeType::UNION);
    union_node->add_child(std::move(left));
 
-   while (true) {
-      if (not match(XPathTokenType::PIPE)) {
-         XPathToken union_token(XPathTokenType::UNKNOWN, std::string_view(), 0, 0);
-         if (not match_identifier_keyword("union", XPathTokenType::UNION, union_token)) break;
-      }
-
+   while (match(XPathTokenType::PIPE) or match_keyword("union")) {
       auto branch = parse_intersect_expr();
       if (not branch) {
          report_error("XPST0003: Expected expression after union operator");
@@ -2613,7 +2439,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_path_expr()
          looks_like_path = kind_test_ahead();
       }
       else if (is_identifier_token(peek())) {
-         if (is_constructor_keyword(peek())) {
+         if (computed_constructor_type(peek())) {
             size_t lookahead = current_token + 1;
             if ((lookahead < tokens.size()) and is_identifier_token(tokens[lookahead])) {
                lookahead++;
@@ -2842,8 +2668,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_if_expr()
 
 std::unique_ptr<XPathNode> XPathParser::parse_typeswitch_expr()
 {
-   XPathToken keyword_token(XPathTokenType::UNKNOWN, std::string_view(), 0, 0);
-   if (not match_identifier_keyword("typeswitch", XPathTokenType::TYPESWITCH, keyword_token)) {
+   if (not match_keyword("typeswitch")) {
       report_error("XPST0003: Expected 'typeswitch' expression.");
       return nullptr;
    }
@@ -2865,8 +2690,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_typeswitch_expr()
    bool saw_case_clause = false;
 
    while (true) {
-      XPathToken case_token(XPathTokenType::UNKNOWN, std::string_view(), 0, 0);
-      if (not match_identifier_keyword("case", XPathTokenType::CASE, case_token)) break;
+      if (not match_keyword("case")) break;
 
       saw_case_clause = true;
 
@@ -2876,7 +2700,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_typeswitch_expr()
          if (not variable_qname) return nullptr;
          variable_name = *variable_qname;
 
-         if (not match_literal_keyword("as")) {
+         if (not match_keyword("as")) {
             report_error("XPST0003: Expected 'as' after case variable name.");
             return nullptr;
          }
@@ -2894,8 +2718,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_typeswitch_expr()
          return nullptr;
       }
 
-      XPathToken return_token(XPathTokenType::UNKNOWN, std::string_view(), 0, 0);
-      if (not match_identifier_keyword("return", XPathTokenType::RETURN, return_token)) {
+      if (not match_keyword("return")) {
          report_error("XPST0003: Expected 'return' in typeswitch case clause.");
          return nullptr;
       }
@@ -2917,8 +2740,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_typeswitch_expr()
       return nullptr;
    }
 
-   XPathToken default_token(XPathTokenType::UNKNOWN, std::string_view(), 0, 0);
-   if (not match_identifier_keyword("default", XPathTokenType::DEFAULT, default_token)) {
+   if (not match_keyword("default")) {
       report_error("XPST0003: Typeswitch expression requires a default clause.");
       return nullptr;
    }
@@ -2930,8 +2752,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_typeswitch_expr()
       default_variable = *variable_qname;
    }
 
-   XPathToken return_token(XPathTokenType::UNKNOWN, std::string_view(), 0, 0);
-   if (not match_identifier_keyword("return", XPathTokenType::RETURN, return_token)) {
+   if (not match_keyword("return")) {
       report_error("XPST0003: Expected 'return' in typeswitch default clause.");
       return nullptr;
    }
@@ -2960,12 +2781,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_typeswitch_expr()
 std::unique_ptr<XPathNode> XPathParser::parse_quantified_expr()
 {
    bool is_some = match(XPathTokenType::SOME);
-   bool is_every = false;
-
-   if (not is_some) {
-      if (not match(XPathTokenType::EVERY)) return nullptr;
-      is_every = true;
-   }
+   if (not is_some and not match(XPathTokenType::EVERY)) return nullptr;
 
    auto quant_node = std::make_unique<XPathNode>(XQueryNodeType::QUANTIFIED_EXPRESSION, is_some ? "some" : "every");
 
@@ -3040,10 +2856,10 @@ std::unique_ptr<XPathNode> XPathParser::parse_primary_expr()
       return parse_array_constructor();
    }
 
-   if (is_constructor_keyword(peek())) {
+   if (auto type = computed_constructor_type(peek())) {
       size_t next_index = current_token + 1;
       bool is_function_call = (next_index < tokens.size()) and (tokens[next_index].type IS XPathTokenType::LPAREN);
-      if (not is_function_call) return parse_computed_constructor();
+      if (not is_function_call) return parse_computed_constructor(*type);
    }
 
    if (check(XPathTokenType::STRING)) {
@@ -3127,21 +2943,18 @@ std::unique_ptr<XPathNode> XPathParser::parse_variable_reference()
 }
 
 //********************************************************************************************************************
-// Determines whether the supplied token introduces a computed constructor keyword,
-// enabling the parser to divert from normal name lookup rules.
+// Share the keyword mapping between path lookahead and computed constructor parsing.
 
-bool XPathParser::is_constructor_keyword(const XPathToken &Token) const
+std::optional<XQueryNodeType> XPathParser::computed_constructor_type(const XPathToken &Token) const
 {
-   if (Token.type IS XPathTokenType::IDENTIFIER) {
-      std::string_view keyword = Token.text;
-      if (keyword IS "element") return true;
-      if (keyword IS "attribute") return true;
-      if (keyword IS "text") return true;
-      if (keyword IS "comment") return true;
-      if (keyword IS "processing-instruction") return true;
-      if (keyword IS "document") return true;
-   }
-   return false;
+   if (Token.type != XPathTokenType::IDENTIFIER) return std::nullopt;
+   if (Token.text IS "element") return XQueryNodeType::COMPUTED_ELEMENT_CONSTRUCTOR;
+   if (Token.text IS "attribute") return XQueryNodeType::COMPUTED_ATTRIBUTE_CONSTRUCTOR;
+   if (Token.text IS "text") return XQueryNodeType::TEXT_CONSTRUCTOR;
+   if (Token.text IS "comment") return XQueryNodeType::COMMENT_CONSTRUCTOR;
+   if (Token.text IS "processing-instruction") return XQueryNodeType::PI_CONSTRUCTOR;
+   if (Token.text IS "document") return XQueryNodeType::DOCUMENT_CONSTRUCTOR;
+   return std::nullopt;
 }
 
 bool XPathParser::consume_token(XPathTokenType type, std::string_view ErrorMessage)
@@ -3307,6 +3120,32 @@ std::unique_ptr<XPathNode> XPathParser::parse_direct_constructor()
          continue;
       }
 
+      if (check(XPathTokenType::DIRECT_PI)) {
+         flush_text();
+         auto body = peek().text;
+         auto separator = body.find_first_of(" \t\r\n");
+         auto target = body.substr(0, separator);
+         if (not is_valid_ncname(target) or kt::iequals(target, "xml")) {
+            report_error("XPST0003: Invalid processing-instruction target");
+            return nullptr;
+         }
+
+         XPathConstructorInfo instruction;
+         instruction.name = target;
+         auto pi = std::make_unique<XPathNode>(XQueryNodeType::PI_CONSTRUCTOR);
+         pi->set_constructor_info(std::move(instruction));
+         auto data = body.find_first_not_of(" \t\r\n", separator);
+         if (data != body.npos) {
+            auto text = normalise_newlines(std::string(body.substr(data)));
+            pi->add_child(std::make_unique<XPathNode>(XQueryNodeType::CONSTRUCTOR_CONTENT, std::move(text)));
+         }
+         auto content = std::make_unique<XPathNode>(XQueryNodeType::CONSTRUCTOR_CONTENT);
+         content->add_child(std::move(pi));
+         element_node->add_child(std::move(content));
+         advance();
+         continue;
+      }
+
       if (check(XPathTokenType::LBRACE)) {
          flush_text();
          auto expr = parse_enclosed_expr();
@@ -3394,169 +3233,43 @@ std::unique_ptr<XPathNode> XPathParser::parse_embedded_expr(std::string_view Sou
 }
 
 //********************************************************************************************************************
-// Dispatches to the appropriate computed constructor parser based on the leading keyword so each form can apply its
-// specialised grammar.
+// All computed constructors enclose their content in braces. Elements, attributes and processing
+// instructions also accept a literal name or an enclosed name expression before the content.
 
-std::unique_ptr<XPathNode> XPathParser::parse_computed_constructor()
+std::unique_ptr<XPathNode> XPathParser::parse_computed_constructor(XQueryNodeType Type)
 {
-   std::string keyword(peek().text);
    advance();
-
-   if (keyword IS "element") return parse_computed_element_constructor();
-   if (keyword IS "attribute") return parse_computed_attribute_constructor();
-   if (keyword IS "text") return parse_computed_text_constructor();
-   if (keyword IS "comment") return parse_computed_comment_constructor();
-   if (keyword IS "processing-instruction") return parse_computed_pi_constructor();
-   if (keyword IS "document") return parse_computed_document_constructor();
-
-   report_error("XPST0003: Unsupported computed constructor keyword");
-   return nullptr;
-}
-
-//********************************************************************************************************************
-// Parses computed element constructors, optionally accepting enclosed expressions for the element name and always
-// parsing the content expression sequence.
-
-std::unique_ptr<XPathNode> XPathParser::parse_computed_element_constructor()
-{
-   auto node = std::make_unique<XPathNode>(XQueryNodeType::COMPUTED_ELEMENT_CONSTRUCTOR);
-   XPathConstructorInfo info;
-
-   if (check(XPathTokenType::LBRACE)) {
-      auto name_expr = parse_enclosed_expr();
-      if (not name_expr) return nullptr;
-      node->set_name_expression(std::move(name_expr));
-   }
-   else {
-      auto name = parse_constructor_qname();
-      if (not name) return nullptr;
-      info.prefix = name->Prefix;
-      info.name = name->LocalName;
-   }
-
-   auto content_expr = parse_enclosed_expr();
-   if (not content_expr) return nullptr;
-
-   auto content_node = std::make_unique<XPathNode>(XQueryNodeType::CONSTRUCTOR_CONTENT);
-   content_node->add_child(std::move(content_expr));
-   node->add_child(std::move(content_node));
-
-   node->set_constructor_info(std::move(info));
-   return node;
-}
-
-//********************************************************************************************************************
-// Parses computed attribute constructors which may provide the attribute name either as a literal QName or as an
-// enclosed expression, followed by the attribute value expression.
-
-std::unique_ptr<XPathNode> XPathParser::parse_computed_attribute_constructor()
-{
-   auto node = std::make_unique<XPathNode>(XQueryNodeType::COMPUTED_ATTRIBUTE_CONSTRUCTOR);
-   XPathConstructorInfo info;
-
-   if (check(XPathTokenType::LBRACE)) {
-      auto name_expr = parse_enclosed_expr();
-      if (not name_expr) return nullptr;
-      node->set_name_expression(std::move(name_expr));
-   }
-   else {
-      auto name = parse_constructor_qname();
-      if (not name) return nullptr;
-      info.prefix = name->Prefix;
-      info.name = name->LocalName;
-   }
-
-   auto value_expr = parse_enclosed_expr();
-   if (not value_expr) return nullptr;
-
-   auto content_node = std::make_unique<XPathNode>(XQueryNodeType::CONSTRUCTOR_CONTENT);
-   content_node->add_child(std::move(value_expr));
-   node->add_child(std::move(content_node));
-
-   node->set_constructor_info(std::move(info));
-   return node;
-}
-
-//********************************************************************************************************************
-// Parses computed text constructors by wrapping the enclosed expression inside a CONSTRUCTOR_CONTENT node so the
-// evaluator can produce the resulting text node.
-
-std::unique_ptr<XPathNode> XPathParser::parse_computed_text_constructor()
-{
-   auto node = std::make_unique<XPathNode>(XQueryNodeType::TEXT_CONSTRUCTOR);
-   auto content_expr = parse_enclosed_expr();
-   if (not content_expr) return nullptr;
-
-   auto content_node = std::make_unique<XPathNode>(XQueryNodeType::CONSTRUCTOR_CONTENT);
-   content_node->add_child(std::move(content_expr));
-   node->add_child(std::move(content_node));
-   return node;
-}
-
-//********************************************************************************************************************
-// Parses computed comment constructors mirroring the text constructor structure but targeting comment nodes in the AST.
-
-std::unique_ptr<XPathNode> XPathParser::parse_computed_comment_constructor()
-{
-   auto node = std::make_unique<XPathNode>(XQueryNodeType::COMMENT_CONSTRUCTOR);
-   auto content_expr = parse_enclosed_expr();
-   if (not content_expr) return nullptr;
-
-   auto content_node = std::make_unique<XPathNode>(XQueryNodeType::CONSTRUCTOR_CONTENT);
-   content_node->add_child(std::move(content_expr));
-   node->add_child(std::move(content_node));
-   return node;
-}
-
-//********************************************************************************************************************
-// Parses computed processing-instruction constructors, supporting literal or computed targets along with the
-// required content expression.
-
-std::unique_ptr<XPathNode> XPathParser::parse_computed_pi_constructor()
-{
-   auto node = std::make_unique<XPathNode>(XQueryNodeType::PI_CONSTRUCTOR);
-   XPathConstructorInfo info;
-
-   if (check(XPathTokenType::LBRACE)) {
-      auto target_expr = parse_enclosed_expr();
-      if (not target_expr) return nullptr;
-      node->set_name_expression(std::move(target_expr));
-   }
-   else if (check(XPathTokenType::STRING)) {
-      info.name = std::string(peek().text);
-      advance();
-   }
-   else if (is_identifier_token(peek())) {
-      info.name = std::string(peek().text);
-      advance();
-      if (check(XPathTokenType::COLON)) {
-         report_error("XPST0003: Processing-instruction target must be an NCName");
-         return nullptr;
+   auto node = std::make_unique<XPathNode>(Type);
+   if ((Type IS XQueryNodeType::COMPUTED_ELEMENT_CONSTRUCTOR) or
+       (Type IS XQueryNodeType::COMPUTED_ATTRIBUTE_CONSTRUCTOR) or (Type IS XQueryNodeType::PI_CONSTRUCTOR)) {
+      XPathConstructorInfo info;
+      if (check(XPathTokenType::LBRACE)) {
+         auto name_expr = parse_enclosed_expr();
+         if (not name_expr) return nullptr;
+         node->set_name_expression(std::move(name_expr));
       }
+      else if (Type IS XQueryNodeType::PI_CONSTRUCTOR) {
+         bool quoted = check(XPathTokenType::STRING);
+         if (not quoted and not is_identifier_token(peek())) {
+            report_error("XPST0003: Expected processing-instruction target");
+            return nullptr;
+         }
+         info.name = peek().text;
+         advance();
+         if (not quoted and check(XPathTokenType::COLON)) {
+            report_error("XPST0003: Processing-instruction target must be an NCName");
+            return nullptr;
+         }
+      }
+      else {
+         auto name = parse_constructor_qname();
+         if (not name) return nullptr;
+         info.prefix = std::move(name->Prefix);
+         info.name = std::move(name->LocalName);
+      }
+      node->set_constructor_info(std::move(info));
    }
-   else {
-      report_error("XPST0003: Expected processing-instruction target");
-      return nullptr;
-   }
 
-   auto content_expr = parse_enclosed_expr();
-   if (not content_expr) return nullptr;
-
-   auto content_node = std::make_unique<XPathNode>(XQueryNodeType::CONSTRUCTOR_CONTENT);
-   content_node->add_child(std::move(content_expr));
-   node->add_child(std::move(content_node));
-
-   node->set_constructor_info(std::move(info));
-   return node;
-}
-
-//********************************************************************************************************************
-// Parses computed document constructors that evaluate their enclosed expression to populate a synthetic document
-// node.
-
-std::unique_ptr<XPathNode> XPathParser::parse_computed_document_constructor()
-{
-   auto node = std::make_unique<XPathNode>(XQueryNodeType::DOCUMENT_CONSTRUCTOR);
    auto content_expr = parse_enclosed_expr();
    if (not content_expr) return nullptr;
 

@@ -46,7 +46,6 @@ struct XPathOrderComparatorOptions {
 
 bool xpath_collation_supported(const std::string &Uri);
 bool xpath_order_key_is_empty(const XPathVal &Value);
-int xpath_compare_order_atomic(const XPathVal &LeftValue, const XPathVal &RightValue, const std::string &CollationUri);
 int xpath_compare_order_keys(const XPathVal &LeftValue, bool LeftEmpty, const XPathVal &RightValue,
    bool RightEmpty, const XPathOrderComparatorOptions &Options);
 
@@ -61,6 +60,15 @@ std::string find_in_scope_namespace(const XTag *Node, extXML *Document, std::str
 [[nodiscard]] std::optional<std::string> resolve_namespace_uri(const XPathContext &Context, std::string_view Prefix);
 std::optional<std::string> resolve_default_element_namespace(const XPathContext &Context);
 bool is_valid_ncname(std::string_view Value);
+
+struct ParsedQName {
+   bool valid = false;
+   std::string prefix;
+   std::string local;
+   std::string namespace_uri;
+};
+
+ParsedQName parse_qname(std::string_view Value, bool IsQName = false);
 bool parse_qname_lexical_value(std::string_view Value, std::string &Prefix, std::string &Local);
 std::string canonicalise_qname_value(std::string_view NamespaceURI, std::string_view Prefix, std::string_view Local);
 
@@ -69,7 +77,6 @@ bool convert_function_value(XPathEvaluator &Evaluator, XPathVal &Value, std::str
    const XPathNode *Node);
 std::string nodeset_item_string(const XPathVal &Value, size_t Index);
 std::string node_set_string_value(const XPathVal &Value, size_t Index);
-double node_set_number_value(const XPathVal &Value, size_t Index);
 xml::schema::SchemaType promoted_numeric_type(xml::schema::SchemaType Left, xml::schema::SchemaType Right);
 xml::schema::SchemaType atomic_type(const XPathVal &Value);
 std::pair<int64_t, double> duration_magnitude(const std::string &Text);

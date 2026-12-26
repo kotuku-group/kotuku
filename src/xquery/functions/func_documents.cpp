@@ -1,11 +1,10 @@
 //********************************************************************************************************************
 // XPath Document and Text Retrieval Functions
 
+#include "../api/xquery_functions.h"
 #include "accessor_support.h"
 #include <filesystem>
 #include <kotuku/modules/filesystem.h>
-
-namespace fs = std::filesystem;
 
 //*********************************************************************************************************************
 // Load (or retrieve from cache) a text resource.  Returns true if successful.
@@ -23,6 +22,11 @@ bool read_text_resource(XPathEvaluator &Eval, const std::string &URI, const std:
       if ((lowered != "utf-8") and (lowered != "utf8")) return false;
    }
 
+   if (auto entry = Eval.text_cache.find(URI); entry != Eval.text_cache.end()) {
+      Result = &entry->second;
+      return true;
+   }
+
    // TODO: File class needs to support URI locations (http://, file:// etc).
 
    objFile::create file { fl::Path(URI), fl::Flags(FL::READ) };
@@ -36,8 +40,7 @@ bool read_text_resource(XPathEvaluator &Eval, const std::string &URI, const std:
          if ((file->read(std::span<int8_t>((int8_t *)buffer.data(), buffer.size()), &bytes_read) != ERR::Okay) or
              (bytes_read != buffer.size())) return false;
       }
-      Eval.text_cache[URI] = std::move(normalise_newlines(buffer));
-      Result = &Eval.text_cache[URI];
+      Result = &Eval.text_cache.emplace(URI, normalise_newlines(buffer)).first->second;
       return true;
    }
    else return false;
@@ -51,7 +54,7 @@ static std::optional<std::string> get_context_directory(const XPathContext &Cont
    if ((Context.xml) and (not Context.xml->Path.empty())) {
       std::string resolved;
       if (!ResolvePath(Context.xml->Path, RSF::NO_FILE_CHECK, &resolved)) {
-         fs::path base_path(resolved);
+         std::filesystem::path base_path(resolved);
          base_path = base_path.parent_path();
          return base_path.string();
       }
@@ -125,6 +128,87 @@ static XTag * locate_root_node(extXML *Document, XTag *Node)
 }
 
 //*********************************************************************************************************************
+// Tokenise the arguments shared by id() and idref() using XML whitespace.
+
+using RequestedIDs = std::unordered_set<std::string, TransparentStringHash, TransparentStringEqual>;
+
+static std::string_view next_id_token(std::string_view &Text)
+{
+   constexpr std::string_view whitespace = " \t\r\n";
+   auto start = Text.find_first_not_of(whitespace);
+   if (start IS Text.npos) return {};
+   Text.remove_prefix(start);
+   auto token = Text.substr(0, Text.find_first_of(whitespace));
+   Text.remove_prefix(token.size());
+   return token;
+}
+
+static bool matches_requested_id(const RequestedIDs &IDs, std::string_view Text)
+{
+   for (auto token = next_id_token(Text); not token.empty(); token = next_id_token(Text)) {
+      if (IDs.contains(token)) return true;
+   }
+   return false;
+}
+
+static RequestedIDs collect_requested_ids(const std::vector<XPathVal> &Args)
+{
+   RequestedIDs requested;
+   auto add_tokens = [&](std::string_view Text) {
+      for (auto token = next_id_token(Text); not token.empty(); token = next_id_token(Text)) {
+         requested.emplace(token);
+      }
+   };
+
+   for (const auto &value : Args) {
+      if ((value.Type IS XPVT::Map) or (value.Type IS XPVT::Array)) continue;
+      if ((value.Type IS XPVT::Number) and std::isnan(value.NumberValue)) continue;
+
+      if (value.Type != XPVT::NodeSet) add_tokens(value.to_string());
+      else if (not value.node_set_string_values.empty()) {
+         for (const auto &entry : value.node_set_string_values) add_tokens(entry);
+      }
+      else if (value.node_set_string_override) add_tokens(*value.node_set_string_override);
+      else {
+         for (auto *node : value.node_set) {
+            if (node) add_tokens(node->getContent());
+         }
+      }
+   }
+   return requested;
+}
+
+XPathVal XPathFunctionLibrary::function_id(const std::vector<XPathVal> &Args, const XPathContext &Context) {
+   kt::vector<XTag *> results;
+
+   auto requested_ids = collect_requested_ids(Args);
+   if (requested_ids.empty()) return XPathVal(results);
+   if (not Context.xml) return XPathVal(results);
+
+   std::unordered_set<int> seen_tags;
+
+   std::function<void(XTag &)> visit = [&](XTag &Tag) {
+      if (Tag.isTag()) {
+         for (size_t index = 1; index < Tag.Attribs.size(); ++index) {
+            const auto &attrib = Tag.Attribs[index];
+            if (not (kt::iequals(attrib.Name, "id") or kt::iequals(attrib.Name, "xml:id"))) continue;
+
+            if (matches_requested_id(requested_ids, attrib.Value)) {
+               if (seen_tags.insert(Tag.ID).second) results.push_back(&Tag);
+               break;
+            }
+         }
+      }
+
+      for (auto &child : Tag.Children) visit(child);
+   };
+
+   for (auto &root : Context.xml->Tags) visit(root);
+
+   return XPathVal(results);
+}
+
+//********************************************************************************************************************
 // Collect all nodes in the document that have an IDREF or IDREFS attribute matching one of the target IDs.
 
 static void collect_idref_matches(extXML *Document, const RequestedIDs &Targets,
@@ -164,6 +248,7 @@ static void collect_idref_matches(extXML *Document, const RequestedIDs &Targets,
 
 static std::vector<std::string> enumerate_collection(const std::string &Directory)
 {
+   namespace fs = std::filesystem;
    std::vector<std::string> entries;
    std::error_code ec;
    fs::directory_iterator iter(fs::path(Directory), fs::directory_options::skip_permission_denied, ec);
@@ -227,8 +312,6 @@ XPathVal XPathFunctionLibrary::function_doc(const std::vector<XPathVal> &Args, c
 {
    if (not allow_external_resource(Context)) return XPathVal();
 
-   if (Args.empty()) return XPathVal(kt::vector<XTag *>());
-
    std::string uri = Args[0].to_string();
    if (uri.empty()) return XPathVal(kt::vector<XTag *>());
 
@@ -254,7 +337,6 @@ XPathVal XPathFunctionLibrary::function_doc_available(const std::vector<XPathVal
 {
    if (Context.eval->sandboxed()) return XPathVal(false);
 
-   if (Args.empty()) return XPathVal(false);
    if (!Context.xml) return XPathVal(false);
 
    std::string uri = Args[0].to_string();
@@ -413,7 +495,6 @@ XPathVal XPathFunctionLibrary::function_unparsed_text_lines(const std::vector<XP
 XPathVal XPathFunctionLibrary::function_idref(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
    kt::vector<XTag *> results;
-   if (Args.empty()) return XPathVal(results);
    if (!Context.xml) return XPathVal(results);
 
    auto requested_ids = collect_requested_ids(Args);

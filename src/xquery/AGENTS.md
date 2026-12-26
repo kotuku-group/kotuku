@@ -1,17 +1,14 @@
 # XQuery Module - AI Agent Guide
 
-This file provides comprehensive information about the Kōtuku XQuery module for AI agents working with the codebase.
-
 ## Overview
 
-The XQuery module provides comprehensive XPath 2.0 and XQuery language support for querying and navigating XML documents. It operates in conjunction with the XML module to deliver a standards-compliant query engine with extensive functionality.
+The XQuery module compiles XPath and XQuery statements and evaluates them with or without an XML document.
+The standard regression tests and the separate W3C QT3 suite cover different parts of the language.
 
-**Key Features:**
-- Full XPath 2.0 specification compliance
+- XPath location paths, axes and predicates
 - XQuery language support with FLWOR expressions
 - Comprehensive function library (100+ functions)
 - Expression compilation and optimisation
-- Thread-safe compiled expressions
 - Schema-aware type system integration
 - Schema-aware XML Schema type constructors (`xs:double`, `xs:date`, `xs:duration`, `xs:QName`, etc.)
 - Type expressions (cast, castable, treat-as, instance-of, typeswitch)
@@ -30,18 +27,17 @@ src/xquery/
 ├── constants.tdl              # XQuery-specific enumerations and flags (XQueryNodeType, XQF, XIF)
 ├── xquery.cpp                 # Module initialisation and core functions
 ├── xquery.h                   # Module header with AST, parser, and prolog structures
-├── xquery_def.c               # Generated C definitions
+├── xquery_def.cpp             # Generated module definitions
 ├── xquery_class.cpp           # XQuery class implementation
 ├── xquery_class_def.cpp       # Auto-generated XQuery class definitions
 ├── unit_tests.cpp             # C++ unit tests for internal components
-├── CMakeLists.txt             # Build configuration with 23 registered tests
+├── CMakeLists.txt             # Build and Flute test registration
 ├── AGENTS.md                  # AI agent guide for this module
 ├── W3C Error Codes.md         # W3C XPath/XQuery error code documentation
-├── QT3_1_0/                   # W3C XQuery Test Suite (optional, extracted from zip)
-├── api/                       # Public API implementations
+├── api/                       # Axis traversal, function interface and prolog
 │   ├── xquery_axis.cpp            # XQuery axis evaluation (13 standard axes)
 │   ├── xquery_errors.h            # Error code definitions
-│   ├── xquery_functions.cpp/h     # Function registry and dispatch
+│   ├── xquery_functions.cpp/h     # Function declarations and shared value helpers
 │   └── xquery_prolog.cpp          # XQuery prolog management and module loading
 ├── parse/                         # Expression parsing and tokenisation
 │   ├── xquery_parser.cpp          # XPath/XQuery expression parser
@@ -50,17 +46,22 @@ src/xquery/
 │   ├── AGENTS.md                  # Evaluator architecture guide for developers
 │   ├── eval.cpp                   # Main evaluation entry points
 │   ├── eval_common.cpp            # Common evaluation utilities
-│   ├── eval_context.cpp           # Context and variable management
+│   ├── eval_context.cpp           # Context stack, path steps, predicates and callbacks
 │   ├── eval_detail.h              # Internal evaluation details
-│   ├── eval_expression.cpp        # Expression evaluation with dispatch table
+│   ├── eval_expression.cpp        # Expression dispatch, handlers and conversions
 │   ├── eval_flwor.cpp             # FLWOR expression support
 │   ├── eval_navigation.cpp        # Node navigation
-│   ├── eval_predicates.cpp        # Predicate evaluation
+│   ├── eval_predicates.cpp        # Value and atomic comparisons
 │   ├── eval_values.cpp            # Value operations
 │   ├── date_time_utils.cpp/h      # Shared date/time canonicalisation helpers
 │   └── checked_arith.h            # Arithmetic overflow checking utilities
 ├── functions/                     # Function implementations by category
-│   ├── function_library.cpp       # Function library initialization
+│   ├── function_library.cpp       # Registration, argument checking and dispatch
+│   ├── func_common.h              # Shared function helpers and SequenceBuilder
+│   ├── func_map_array_common.h    # Map and array utilities
+│   ├── func_arrays.cpp            # Array functions
+│   ├── func_maps.cpp              # Map functions
+│   ├── func_math.cpp              # Math namespace functions
 │   ├── accessor_support.cpp/h     # Accessor function utilities
 │   ├── func_accessors.cpp         # Accessor functions (base-uri, data, etc.)
 │   ├── func_booleans.cpp          # Boolean functions (not, true, false, etc.)
@@ -73,98 +74,51 @@ src/xquery/
 │   ├── func_sequences.cpp         # Sequence functions (distinct-values, etc.)
 │   └── func_strings.cpp           # String functions (concat, substring, etc.)
 └── tests/                         # Test infrastructure
-    ├── test_accessor.tiri            # Accessor function tests
-    ├── test_advanced.tiri            # Advanced XQuery queries
-    ├── test_advanced_paths.tiri      # Advanced path expression tests
-    ├── test_axes.tiri                # XQuery axes tests
-    ├── test_constructors.tiri        # Node constructor tests
-    ├── test_core.tiri                # Core XQuery functionality tests
-    ├── test_datetime.tiri            # Date/time function tests
-    ├── test_documents.tiri           # Document function tests
-    ├── test_duration.tiri            # Schema duration parsing and validation tests
-    ├── test_edge_cases.tiri          # Edge case and regression tests
-    ├── test_flwor.tiri               # FLWOR expression tests
-    ├── test_func_ext.tiri            # Extended function library tests
-    ├── test_module_loading.tiri      # XQuery module import/loading tests
-    ├── test_predicates.tiri          # Predicate evaluation tests
-    ├── test_prolog.tiri              # XQuery prolog tests
-    ├── test_qname.tiri               # QName operation tests
-    ├── test_qt_math.tiri             # W3C QT3 math function compliance tests
-    ├── test_reserved_words.tiri      # Reserved word handling tests
-    ├── test_sequence_cardinality.tiri # Sequence cardinality regression tests
-    ├── test_sequences.tiri           # Sequence operation tests
-    ├── test_string_uri.tiri          # String and URI function tests
-    ├── test_type_constructors.tiri   # Schema type constructor regression tests
-    ├── test_type_expr.tiri           # Type expression tests (cast, castable, etc.)
-    ├── test_unit_tests.tiri          # Runs the module's internal unit tests (requires UNIT_TESTS)
-    └── modules/                      # XQuery module files for testing
-        ├── bad_namespace.xq          # Error case: bad namespace declaration
-        ├── circular_a.xq             # Error case: circular module dependencies
-        ├── circular_b.xq             # Error case: circular module dependencies
-        ├── composite.xq              # Composite module usage
-        ├── main_module.xq            # Module entry point
-        ├── math_utils.xq             # Library module with math functions
-        ├── self_reference.xq         # Error case: self-referencing module
-        └── string_utils.xq           # Library module with string utilities
+    ├── test_*.tiri                # Standard Flute tests
+    ├── QT3_1_0/                   # W3C test data used by the QT3 harness
+    ├── qt/test_*.tiri             # Generated W3C QT3 groups, including test_math_*.tiri
+    └── modules/                   # Library modules and error fixtures
 ```
 
 ### Module Architecture Notes
 
-**Important:** Parser and AST structures are consolidated in `xquery.h` rather than split across separate header files. This design choice improves compilation speed and maintains tight integration between parsing and evaluation components.
-
-The module uses precompiled headers and unity builds for optimised compilation performance. Build configuration enables 23 registered Flute tests (label `xquery`) covering all aspects of XPath and XQuery functionality, including schema type constructors.
+Parser and AST structures live in `xquery.h`. Register each function implementation file in the
+`xquery_lib` source list in `CMakeLists.txt`. Keep file-local helpers with their callers and declare
+shared helpers in `functions/func_common.h`. CMake batches the sources for unity builds. An explicit
+`-DCMAKE_UNITY_BUILD=OFF` compiles them independently. The optional precompiled header is controlled by
+`KOTUKU_SMALL_TARGET_PCH`.
 
 ### Dependencies
 
-- **unicode** module (PUBLIC) - For text encoding/decoding
+- **base64** and **unicode** libraries for binary and text conversion
 - **xml** module - For XML document structures and schema integration
 - **regex** module (dynamically loaded) - For pattern matching in XQuery functions
 
 ## XQuery Class
 
-The module provides an `XQuery` class for direct XQuery evaluation without requiring an XML document:
+Include `<kotuku/modules/xquery.h>` for the public class. Set `Statement` before initialisation to compile
+immediately. Changing the statement invalidates the previous compilation and results.
 
-**Include:** `<kotuku/modules/xquery.h>`
+- `Activate()` evaluates without an XML document.
+- `Evaluate(XML, Index, Flags)` supplies an optional document and initial tag. Read `Result`, `ResultType`
+  or `ResultString` after a successful call. The query owns the result.
+- `Search(XML, Callback, Index, Flags)` invokes a callback for matches or stops at the first match when
+  the callback is absent. `ERR::Search` means no matches.
+- `RegisterFunction(FunctionName, Callback)` registers a native C++ callback.
+- `RegisterDocument(XML)` makes externally bound XML nodes available to axis navigation.
+- `InspectFunctions(Name, ResultFlags, Result)` returns XML metadata for matching declared functions.
 
-**Key Methods:**
-- `Evaluate(Expression, Result)` - Compile and evaluate XQuery expression, returning typed result
-- `Search(Expression, Callback)` - Compile and evaluate XQuery expression with node iteration callback
-- `RegisterFunction(FunctionName, Callback)` - Register custom XQuery functions callable from expressions
-- `InspectFunctions(Name, ResultFlags, Result)` - Retrieve metadata about compiled XQuery functions
-
-This class is particularly useful for:
-- Standalone XQuery processing
-- Expression evaluation without XML context
-- Direct access to XQuery prolog and module system
-- Testing and validation of XQuery expressions
-- Extending XQuery with custom function implementations
-- Runtime introspection of function definitions
+Use index zero for the normal document context. `XEF::LIMIT_SCOPE` restricts navigation to an indexed subtree.
+`XEF::SANDBOX` limits resource access, module imports and evaluation work.
 
 ## Core Structures and Types
 
 ### XPathValue Structure
 
-Represents the result of XQuery expression evaluation, supporting multiple value types.
-
-**Include:** `<kotuku/modules/xml.h>` (shared type)
-
-```cpp
-struct XPathValue {
-   XPVT Type;              // Type identifier (NodeSet, Boolean, Number, String, Date, Time, DateTime)
-   double NumberValue;     // For Number and Boolean types
-   std::string StringValue; // For String type
-   kt::vector<XTag *> node_set; // For NodeSet type
-}
-```
-
-**Type Enumeration (XPVT):**
-- `NodeSet` - Collection of XML nodes
-- `Boolean` - Boolean value (stored as number)
-- `Number` - Numeric value
-- `String` - String value
-- `Date` - Date value
-- `Time` - Time value
-- `DateTime` - Date and time value
+`XPathValue` in `<kotuku/modules/xml.h>` holds the public result. `XPathVal` in `src/xml/xpath_value.h`
+adds schema annotations and conversions. Use `for_sequence_length()` for XPath cardinality. A node set can
+carry nodes, attributes, strings, an override or composite items. Scalars, maps and arrays each count as one
+item even when their content is empty.
 
 ### XQueryNodeType Enumeration
 
@@ -218,7 +172,7 @@ Result flags for the `InspectFunctions()` method controlling which metadata is r
 
 ### Path Expressions
 
-Full support for XPath 2.0 path expressions including:
+The path parser recognises the following forms.
 
 **Axes (all 13 standard axes):**
 - `child::` - Child elements (default axis)
@@ -272,7 +226,7 @@ Complex predicate expressions with full boolean logic:
 
 ### FLWOR Expressions
 
-Full support for XQuery FLWOR (For, Let, Where, Order by, Return) expressions:
+FLWOR clauses bind, filter, order and return items.
 
 **For Clause:**
 ```xquery
@@ -433,7 +387,7 @@ The XQuery module provides an extensive function library organised by category.
 
 ### Node Functions
 
-**Include:** `xquery_functions.h` (internal)
+See `functions/func_nodeset.cpp`, `functions/func_documents.cpp` and `functions/func_accessors.cpp`.
 
 - `position()` - Current node position in context
 - `last()` - Size of context node set
@@ -599,24 +553,13 @@ The XQuery module provides an extensive function library organised by category.
 
 ## Variable Binding
 
-The XQuery module supports variable binding for parameterised queries.
-
-**Setting Variables (via XML class):**
-```cpp
-// C++ example
-xml->setVariable("threshold", 10.0);
-xml->setVariable("category", "fiction");
-```
+Use the XQuery object's SetKey action for string bindings.
 
 ```tiri
--- Tiri example
-xml.mtSetVariable('threshold', 10.0)
-xml.mtSetVariable('category', 'fiction')
-```
-
-**Using Variables in Expressions:**
-```xquery
-//book[@price < $threshold and @category = $category]
+local query <close> = obj.new('xquery', { statement='$category' })
+check query.acSetKey('category', 'fiction')
+check query.acActivate()
+print(query.resultString)
 ```
 
 **FLWOR Variables:**
@@ -637,13 +580,8 @@ When an XML document has a loaded schema, the XQuery module can leverage schema 
 - Schema type information in predicates
 - Enhanced type checking in functions
 
-**Example:**
-```cpp
-// Load schema into XML object
-xml->loadSchema("schema.xsd");
-
-// XQuery can use schema types
-xp::Compile(xml, "//book[@price cast as xs:decimal > 10.0]", &query);
+```xquery
+//book[@price cast as xs:decimal > 10.0]
 ```
 
 ### Schema Type Constructors
@@ -657,310 +595,81 @@ precise static errors:
 - `XPST0051` when the referenced type is unknown
 - `FORG0001`/`FODT0001`/`FONS0004` when the lexical form is invalid for the requested type
 
-Helper routines in `eval_values.cpp` and `date_time_utils.cpp` share IEEE 754 parsing, timezone canonicalisation, duration
-normalisation, and QName namespace binding logic with the public XPath API, guaranteeing consistent results between constructors
-and subsequent `cast as`/`treat as` expressions. Regression coverage lives in `src/xquery/tests/test_type_constructors.tiri`.
+`eval_values.cpp` resolves constructor names. `eval_expression.cpp` shares conversion logic between
+constructors, cast and castable expressions. Regression coverage lives in `src/xquery/tests/test_type_constructors.tiri`.
 
 ## Namespace Support
 
-The XQuery module is fully namespace-aware and integrates with the XML module's namespace system.
+Declare prefixes in the query prolog or share a compiled prolog using the `Prolog` field.
 
-**Namespace Prefixes:**
-```cpp
-// Register namespace prefix in XML object
-xml->registerNamespace("bk", "http://example.com/books");
-
-// Use in XQuery
-xp::Compile(xml, "//bk:book/bk:title", &query);
-```
-
-**Default Namespace:**
 ```xquery
-// Access elements in default namespace
-//*[local-name()='book']
+declare namespace bk = "http://example.com/books";
+//bk:book/bk:title
 ```
 
 ## Performance Considerations
 
-### Expression Compilation
-
-- **Compile Once, Use Many**: Compiled expressions are reusable and thread-safe
-- **Compilation Cost**: Upfront cost for complex expressions
-- **Memory Management**: Compiled expressions are managed resources
-
-### Memory Management
-
-- **Arena Allocation**: XQuery evaluation uses arena-based memory allocation
-- **Node Set Efficiency**: Node sets store pointers, not copies
-- **String Operations**: Pre-calculated sizes prevent reallocations
-
-### Optimization Strategies
-
-- Compile expressions outside loops for reuse
-- Use specific paths rather than `//` when possible
-- Leverage predicates to filter early in evaluation
-- Consider using `xp::Query()` with callbacks for large result sets
-- Cache compiled expressions for frequently used queries
-
-**Recent Performance Improvements:**
-- Centralised dispatch table for expression evaluation with fast-path switch for hot node types
-- Flattened arithmetic chains for improved evaluation performance
-- Cached operator metadata to reduce runtime lookups
-- Tokeniser improvements for faster lexical analysis
-- Improved wildcard handling in path expressions
-
-### Function Performance
-
-- String functions pre-calculate buffer sizes
-- Numeric functions use optimised algorithms
-- Sequence functions minimise allocations
-- Regular expression compilation is cached
+- Reuse a compiled XQuery object when the statement stays the same. Set new variable values before each run.
+- The parser caches operator kinds. The evaluator dispatches expressions through a single switch.
+- Axis traversal uses arena-backed scratch space. Preserve axis order until positional predicates have run.
+- Keep the XML document alive while using node pointers. The XQuery object retains constructed nodes until
+  its results are cleared or replaced.
 
 ## Testing Framework
 
-### XQuery Integration Tests
+The standard module tests carry both `xquery` and `suite_xml`. Generated tests under `tests/qt/` carry
+`xquery` and `qt3`. Run from the repository root after building and installing.
 
-XQuery tests are located in the XQuery module's test directory and exercise XQuery functionality through the XML class interface:
-
-**XQuery Integration Tests (`src/xquery/tests/`):**
-- `test_accessor.tiri` - Accessor functions
-- `test_advanced.tiri` - Complex XQuery queries
-- `test_advanced_paths.tiri` - Advanced path expressions
-- `test_axes.tiri` - All 13 XQuery axes
-- `test_constructors.tiri` - Node constructors
-- `test_core.tiri` - Core XQuery expressions and operators
-- `test_datetime.tiri` - Date/time functions
-- `test_documents.tiri` - Document functions
-- `test_duration.tiri` - Schema duration parsing and validation
-- `test_edge_cases.tiri` - Edge case handling and regressions
-- `test_flwor.tiri` - FLWOR expressions (for, let, where, order, group, count clauses)
-- `test_func_ext.tiri` - Extended function library
-- `test_module_loading.tiri` - Module import regression tests
-- `test_predicates.tiri` - Predicate evaluation (comprehensive)
-- `test_prolog.tiri` - XQuery prolog functionality
-- `test_qname.tiri` - QName operations
-- `test_qt_math.tiri` - W3C QT3 math function compliance tests
-- `test_reserved_words.tiri` - Reserved word handling
-- `test_sequence_cardinality.tiri` - Sequence cardinality regression tests
-- `test_sequences.tiri` - Sequence operations
-- `test_string_uri.tiri` - String and URI functions
-- `test_type_constructors.tiri` - Schema type constructors (xs:double, xs:dateTime, xs:duration, xs:QName, etc.)
-- `test_type_expr.tiri` - Type expressions (cast, castable, treat-as, instance-of, typeswitch, to-range)
-- *(Optional)* `test_unit_tests.tiri` - Runs compiled-in internal unit tests when `-DUNIT_TESTS=ON`
-
-**Test Modules (`src/xquery/tests/modules/`):**
-The `modules/` subdirectory contains XQuery library modules used for testing module loading functionality:
-- `math_utils.xq` - Library module with math functions
-- `string_utils.xq` - Library module with string utilities
-- `composite.xq` - Composite module that imports other modules
-- `main_module.xq` - Module entry point for testing
-- `bad_namespace.xq` - Error case: invalid namespace declaration
-- `circular_a.xq`, `circular_b.xq` - Error case: circular module dependencies
-- `self_reference.xq` - Error case: module importing itself
-
-### Running XQuery Tests
-
-**Individual Test:**
 ```bash
-cd src/xquery/tests && ../../../build/agents-install/origo.exe ../../../tools/flute.tiri file=/[path]/src/xquery/tests/test_core.tiri --log-warning
+ctest --preset agents -L '^xquery$' -N
+ctest --preset agents -L xquery
+ctest --preset agents -L suite_xml
+ctest --preset agents-qt3
 ```
 
-**All XQuery Tests via CMake:**
+The exact label lists the module tests. The broader match includes integration tests with XQuery in their
+name label. The standard preset excludes QT3. To run just the generated maths tests, use
+`ctest --preset agents-qt3 -R '^xquery_qt_math_'`.
+
+Run an individual Flute file with the installed runtime.
+
 ```bash
-ctest --preset agents -L xquery
+build/agents-install/origo tools/flute.tiri file=src/xquery/tests/test_core.tiri --log-warning
 ```
 
 ### C++ Unit Testing for Internal Components
 
-The XQuery module includes a compiled-in unit testing framework for testing internal components that are not easily accessible through the Tiri interface. This is particularly useful for debugging low-level functionality like XQuery prolog integration, parser internals, and data structure integrity.
-
-Unit tests will only be compiled in the module if UNIT_TESTS is enabled in the module's CMakeLists.txt file.
-
-**Unit Test Infrastructure:**
-
-The module exposes a `xq::UnitTest()` function that can be called to run compiled-in unit tests. This function is defined in:
-- **Implementation**: `src/xquery/unit_tests.cpp` - Contains all unit test suites
-- **Test Runner**: `src/xquery/tests/test_unit_tests.tiri` - Calls the unit test function
-
-**Creating Unit Tests:**
-
-To add new C++ unit tests for internal XQuery components:
-
-1. Add test functions to `unit_tests.cpp`
-2. Register the test suite in `UnitTest()`
-3. Build and run the tests
-
-**Example Unit Test Structure:**
-
-The current implementation includes tests for XQuery prolog functionality:
-
-```cpp
-// Test XQueryProlog API
-static void test_prolog_api() {
-   // Test function declaration
-   XQueryProlog prolog;
-   XQueryFunction func;
-   func.qname = "local:test";
-   func.parameter_names.push_back("x");
-   prolog.declare_function(std::move(func));
-
-   auto found = prolog.find_function("local:test", 1);
-   test_assert(found not_eq nullptr, "Function declaration",
-      "Declared function should be findable");
-}
-```
-
-**Best Practices for C++ Unit Tests:**
-
-- Test internal data structures and APIs not exposed to Tiri
-- Use unit tests for debugging complex integration issues
-- Keep tests focused on specific functionality
-- Use descriptive test names for easy identification
-- Include both positive and negative test cases
-- Verify edge cases and boundary conditions
-- Test error handling and invalid inputs
-
-**When to Use C++ Unit Tests vs Tiri Tests:**
-
-- **C++ Unit Tests**: Internal APIs, data structures, parser internals, performance-critical code, debugging integration issues
-- **Tiri Tests**: End-to-end functionality, user-facing features, XQuery expression evaluation, integration with XML module
-
-This dual testing approach ensures comprehensive coverage at both the internal implementation level and the user-facing API level.
+With `UNIT_TESTS=ON`, `tests/test_unit_tests.tiri` calls `mod.test('xquery')`. The module's `MODTest`
+hook invokes `run_unit_tests()` in `unit_tests.cpp`. Add internal tests there and register them in the
+default branch of the runner. Use `ctest --preset agents -R '^xquery_unit_tests$'` to run them.
+Use Flute tests for public query behaviour, errors and integration with XML documents.
 
 ## Common Usage Patterns
 
-### Basic Query with Compilation
-
-```cpp
-// C++ example
-#include <kotuku/modules/xml.h>
-#include <kotuku/modules/xquery.h>
-
-if (auto xml = objXML::create { fl::Path("document.xml") }; xml.ok()) {
-   XPathParseResult *query;
-   if (!xp::Compile(*xml, "//book[@price < 20]/title", &query)) {
-      XPathValue *result;
-      if (!xp::Evaluate(*xml, query, &result)) {
-         // Process result node set
-         for (auto *node : result->node_set) {
-            log.msg("Found: %s", node->name());
-         }
-         FreeResource(result);
-      }
-      FreeResource(query);
-   }
-}
-```
-
-### Callback-Based Node Iteration
-
-```cpp
-// C++ example - process each matching node
-static ERR process_book(objXML *XML, int TagID, CSTRING Attrib) {
-   XTag *tag;
-   if (!XML->getTag(TagID, &tag)) {
-      log.msg("Processing book: %s", tag->getContent().c_str());
-   }
-   return ERR::Okay;
-}
-
-XPathParseResult *query;
-if (!xp::Compile(xml, "//book[@category='fiction']", &query)) {
-   FUNCTION callback = C_FUNCTION(process_book);
-   xp::Query(xml, query, &callback);
-   FreeResource(query);
-}
-```
-
-### FLWOR Query
+### Compiled query
 
 ```tiri
--- Tiri example
-local xml = obj.new('xml', { path = 'books.xml' })
-
--- Compile FLWOR expression
-local query = 'for $book in //book ' ..
-              'where $book/@price < 20 ' ..
-              'order by $book/@price ' ..
-              'return $book/title'
-
-local err, matches = xml.mtSearch(query, function(XML, TagID)
-   local err, tag = XML.mtGetTag(TagID)
-   print('Title: ' .. tag.content)
-end)
-```
-
-### Variable Binding
-
-```cpp
-// C++ example with variables
-xml->setVariable("minPrice", 10.0);
-xml->setVariable("maxPrice", 50.0);
-xml->setVariable("category", "fiction");
-
-XPathParseResult *query;
-xp::Compile(xml, "//book[@price >= $minPrice and @price <= $maxPrice "
-                 "and @category = $category]", &query);
-
-XPathValue *result;
-xp::Evaluate(xml, query, &result);
-// Process results...
-FreeResource(result);
-FreeResource(query);
+local xml <close> = obj.new('xml', { statement='<books><book price="15">One</book></books>' })
+local query <close> = obj.new('xquery', { statement='/books/book[@price < 20]' })
+check query.mtEvaluate(xml, 0, 0)
+print(query.resultString)
+check query.mtSearch(xml, function(XML, TagID, Attrib)
+   print(TagID)
+end, 0, 0)
 ```
 
 ### Custom Function Registration
 
-The `RegisterFunction()` method allows extending XQuery with custom function implementations:
-
-```cpp
-// C++ example - Register a custom function
-static ERR custom_double(objXQuery *Query, std::string_view FunctionName,
-                        const std::vector<XPathValue> &Input,
-                        XPathValue &Result, APTR Meta) {
-   if (Input.empty()) return ERR::Args;
-
-   Result.Type = XPVT::Number;
-   Result.NumberValue = Input[0].NumberValue * 2.0;
-   return ERR::Okay;
-}
-
-if (auto xquery = objXQuery::create()) {
-   FUNCTION callback = C_FUNCTION(custom_double);
-   xquery->registerFunction("custom-double", &callback);
-
-   // Use the custom function in XQuery
-   XPathValue *result;
-   xquery->evaluate("custom-double(21)", &result);
-   // result->NumberValue will be 42.0
-   FreeResource(result);
-}
-```
-
-```tiri
--- Tiri example - Register and use custom function
-local xquery = obj.new('xquery')
-
-xquery.mtRegisterFunction('custom-sum', function(query, name, input, result)
-   local sum = 0
-   for _, val in ipairs(input) do
-      sum = sum + val.number
-   end
-   result.type = 'number'
-   result.number = sum
-   return ERR_Okay
-end)
-
-local err, result = xquery.mtEvaluate('custom-sum(1, 2, 3, 4, 5)')
-print('Sum:', result.number) -- Prints: Sum: 15
-```
+The callback signature is `xq::XQueryFunction`. Pass the native callback with `C_FUNCTION` to
+`registerFunction()`. See `registered_function_test_callback()` in `unit_tests.cpp` for an example.
+Script callbacks are supported for Search. RegisterFunction and ResolveVariable require native callbacks.
 
 ## Error Handling
 
 ### Common Error Conditions
 
 - `ERR::Syntax` - XQuery expression syntax error
-- `ERR::Search` - XQuery query matched no nodes (Query function only)
+- `ERR::Search` - Search matched no nodes
 - `ERR::NoData` - XML document is empty
 - `ERR::NullArgs` - Required parameter is NULL
 - `ERR::NoSupport` - Unsupported XQuery feature
@@ -969,7 +678,7 @@ print('Sum:', result.number) -- Prints: Sum: 15
 ### Best Practices
 
 - Always check return codes from XQuery functions
-- Use `xml->ErrorMsg` field for detailed error diagnostics after compilation failures
+- Use the XQuery object's `ErrorMsg` field for detailed error diagnostics after compilation failures
 - Enable appropriate logging levels (`--log-warning` or `--log-api`)
 - Validate XQuery expressions during development
 - Handle `ERR::Search` appropriately (it indicates no matches, not a failure)
@@ -980,7 +689,8 @@ print('Sum:', result.number) -- Prints: Sum: 15
 
 **Module Target:**
 ```bash
-cmake --build build/agents --config [BuildType] --target xquery --parallel
+cmake --build --preset agents --target xml xquery
+cmake --install build/agents
 ```
 
 **Dependency Note:**
@@ -1003,20 +713,6 @@ The XQuery module has a tight integration with the XML module:
 - **Unicode Module**: For text encoding and string operations
 - **Regex Module**: Dynamically loaded for pattern matching functions
 
-## Advanced Features
-
-### Custom Function Registration
-
-The XQuery function library is extensible through the `RegisterFunction()` method, allowing custom function registration for specialised processing needs. Custom functions can be implemented in C++ or Tiri and are callable from XQuery expressions just like built-in functions.
-
-### Expression Caching
-
-Compiled expressions are expensive to create but cheap to reuse. Consider caching strategies for frequently used expressions.
-
-### Streaming Evaluation
-
-Use the `xp::Query()` function with callbacks for streaming evaluation of large result sets, avoiding memory overhead of materialising all results.
-
 ### Evaluator Architecture
 
 For developers modifying or extending the XQuery evaluator, see `src/xquery/eval/AGENTS.md` for detailed documentation on:
@@ -1028,10 +724,5 @@ For developers modifying or extending the XQuery evaluator, see `src/xquery/eval
 ## Related Documentation
 
 - **XML Module**: See `src/xml/AGENTS.md` for XML document handling
-- **XQuery 2.0 Specification**: W3C XQuery 2.0 Recommendation
 - **XQuery Specification**: W3C XQuery 1.0 Recommendation
-- **API Reference**: See `docs/xml/modules/xquery.xml` for complete API documentation
-
-This guide provides the essential information needed for AI agents to work effectively with the Kōtuku XQuery module, covering architecture, language support, function library, and integration patterns.
-
-Last Updated: 2025-11-16
+- **API Reference**: See `docs/xml/modules/xquery.xml` and `docs/xml/modules/classes/xquery.xml`.

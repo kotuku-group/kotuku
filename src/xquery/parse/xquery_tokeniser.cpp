@@ -164,6 +164,43 @@ void XPathTokeniser::advance()
 }
 
 //********************************************************************************************************************
+// Read literal constructor content, leaving markup and enclosed expressions for the main scanner.
+
+bool XPathTokeniser::scan_constructor_text(TokenBlock &Block)
+{
+   char ch = current();
+   if ((ch IS '<') and (peek(1) IS '?')) {
+      auto end = input.find("?>", position + 2);
+      if (end IS input.npos) {
+         Block.tokens.emplace_back(XPathTokenType::UNKNOWN, input.substr(position), position, length - position);
+         position = length;
+         return true;
+      }
+      auto body = input.substr(position + 2, end - position - 2);
+      Block.tokens.emplace_back(XPathTokenType::DIRECT_PI, body, position, end + 2 - position);
+      position = end + 2;
+      return true;
+   }
+
+   if (((ch IS '{') or (ch IS '}')) and (peek(1) IS ch)) {
+      Block.tokens.emplace_back(XPathTokenType::TEXT_CONTENT, input.substr(position, 1), position, 2);
+      position += 2;
+      return true;
+   }
+
+   size_t start = position;
+   while (position < length) {
+      ch = current();
+      if ((ch IS '<') or (ch IS '{') or ((ch IS '}') and (peek(1) IS '}'))) break;
+      ++position;
+   }
+   if (start IS position) return false;
+   auto size = position - start;
+   Block.tokens.emplace_back(XPathTokenType::TEXT_CONTENT, input.substr(start, size), start, size);
+   return true;
+}
+
+//********************************************************************************************************************
 // Main tokenization function that converts an XPath query string into a vector of tokens. Handles operators,
 // literals, identifiers, keywords, and special XPath syntax. Resolves ambiguities such as differentiating
 // between the multiply operator and wildcard based on the neighbouring tokens.
@@ -184,10 +221,10 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
    auto &tokens = block.tokens;
    tokens.clear();
    tokens.reserve(XPath.size() / 6);  // Empirical analysis shows typical 1:6 char-to-token ratio
-   int direct_constructor_depth = 0;
+   // Each direct element starts in literal content, even inside another element's enclosed expression.
+   std::vector<size_t> expression_depths;
    bool inside_direct_tag = false;
    bool pending_close_tag = false;
-   int constructor_expr_depth = 0;
 
    auto lookahead_non_whitespace = [&](size_t index) -> size_t {
       size_t lookahead = index;
@@ -212,7 +249,8 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
    };
 
    while (position < length) {
-      bool in_constructor_content = (direct_constructor_depth > 0) and (not inside_direct_tag) and (constructor_expr_depth IS 0);
+      bool in_constructor_content = not expression_depths.empty() and not inside_direct_tag and
+         (expression_depths.back() IS 0);
 
       if (!in_constructor_content) {
          skip_whitespace();
@@ -232,32 +270,7 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
          }
       }
 
-      if (in_constructor_content) {
-         char content_char = current();
-         if (((content_char IS '{') or (content_char IS '}')) and (peek(1) IS content_char)) {
-            tokens.emplace_back(XPathTokenType::TEXT_CONTENT, input.substr(position, 1), position, 2);
-            position += 2;
-            continue;
-         }
-         if (content_char IS '<' or content_char IS '{') {
-            // fall through to structural handling
-         }
-         else {
-            size_t start = position;
-            while (position < length) {
-               char segment_char = input[position];
-               if ((segment_char IS '<') or (segment_char IS '{') or
-                   ((segment_char IS '}') and (peek(1) IS '}'))) break;
-               position++;
-            }
-
-            size_t segment_length = position - start;
-            if (segment_length > 0) {
-               tokens.emplace_back(XPathTokenType::TEXT_CONTENT, input.substr(start, segment_length), start, segment_length);
-               continue;
-            }
-         }
-      }
+      if (in_constructor_content and scan_constructor_text(block)) continue;
 
       if (position >= length) break;
 
@@ -269,15 +282,7 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
          tokens.emplace_back(XPathTokenType::EMPTY_TAG_CLOSE, input.substr(start, 2), start, 2);
          inside_direct_tag = false;
          pending_close_tag = false;
-         if (direct_constructor_depth > 0) direct_constructor_depth--;
-         continue;
-      }
-      else if (inside_direct_tag and ch IS '?' and peek(1) IS '>') {
-         size_t start = position;
-         position += 2;
-         tokens.emplace_back(XPathTokenType::PI_END, input.substr(start, 2), start, 2);
-         inside_direct_tag = false;
-         pending_close_tag = false;
+         if (not expression_depths.empty()) expression_depths.pop_back();
          continue;
       }
       else if (inside_direct_tag and (ch IS '\'' or ch IS '"')) {
@@ -290,7 +295,7 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
          position++;
          tokens.emplace_back(XPathTokenType::TAG_CLOSE, input.substr(start, 1), start, 1);
          inside_direct_tag = false;
-         if (pending_close_tag and direct_constructor_depth > 0) direct_constructor_depth--;
+         if (pending_close_tag and not expression_depths.empty()) expression_depths.pop_back();
          pending_close_tag = false;
          continue;
       }
@@ -298,14 +303,16 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
          size_t start = position;
          position++;
          tokens.emplace_back(XPathTokenType::LBRACE, input.substr(start, 1), start, 1);
-         if ((direct_constructor_depth > 0) and (not inside_direct_tag)) constructor_expr_depth++;
+         if (not expression_depths.empty() and not inside_direct_tag) ++expression_depths.back();
          continue;
       }
       else if (ch IS '}') {
          size_t start = position;
          position++;
          tokens.emplace_back(XPathTokenType::RBRACE, input.substr(start, 1), start, 1);
-         if ((direct_constructor_depth > 0) and (not inside_direct_tag) and (constructor_expr_depth > 0)) constructor_expr_depth--;
+         if (not expression_depths.empty() and not inside_direct_tag and expression_depths.back()) {
+            --expression_depths.back();
+         }
          continue;
       }
       else  if (ch IS '<') {
@@ -322,11 +329,10 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
          char lookahead_char = name_pos < length ? input[name_pos] : '\0';
 
          bool starts_close = lookahead_char IS '/';
-         bool starts_pi = lookahead_char IS '?';
          bool starts_name = is_name_start_char(lookahead_char);
 
-         bool constructor_candidate = starts_close or starts_pi or starts_name;
-         bool treat_as_constructor = constructor_candidate and (!prev_is_operand or (direct_constructor_depth > 0) or tokens.empty());
+         bool constructor_candidate = starts_close or starts_name;
+         bool treat_as_constructor = constructor_candidate and (not prev_is_operand or in_constructor_content);
 
          if (treat_as_constructor) {
             if (starts_close) {
@@ -336,19 +342,12 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
                pending_close_tag = true;
                continue;
             }
-            else if (starts_pi) {
-               position += 2;
-               tokens.emplace_back(XPathTokenType::PI_START, input.substr(start, 2), start, 2);
-               inside_direct_tag = true;
-               pending_close_tag = false;
-               continue;
-            }
             else {
                position++;
                tokens.emplace_back(XPathTokenType::TAG_OPEN, input.substr(start, 1), start, 1);
                inside_direct_tag = true;
                pending_close_tag = false;
-               direct_constructor_depth++;
+               expression_depths.push_back(0);
                continue;
             }
          }

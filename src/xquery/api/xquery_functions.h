@@ -1,9 +1,4 @@
-// XPath Function Library and Value System
-//
-// This file contains:
-// - XPath value types and conversions
-// - Function library for XPath functions
-// - Context management for function evaluation
+// Built-in XPath function signatures, parameter checks and dispatch interface.
 
 #pragma once
 
@@ -14,7 +9,6 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -71,6 +65,9 @@ class XPathFunctionLibrary {
 
    bool has_function(std::string_view Name) const;
    XPathVal call_function(std::string_view Name, std::vector<XPathVal> &Args, const XPathContext &Context) const;
+
+   private:
+   // Only call_function() may invoke these after checking the registered signature.
 
    // Core XPath 1.0 functions
    static XPathVal function_last(const std::vector<XPathVal> &Args, const XPathContext &Context);

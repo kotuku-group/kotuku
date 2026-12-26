@@ -2,30 +2,23 @@
 
 namespace
 {
-   enum class MapKeyStatus
+   bool extract_map_key(const XPathVal &KeyArg, std::string &OutKey, const XPathContext &Context)
    {
-      Empty,
-      Valid,
-      Invalid
-   };
-
-   MapKeyStatus extract_map_key(const XPathVal &KeyArg, std::string &OutKey, const XPathContext &Context)
-   {
-      size_t count = sequence_length(KeyArg);
-      if (count IS 0) return MapKeyStatus::Empty;
+      size_t count = for_sequence_length(KeyArg);
+      if (count IS 0) return false;
       if (count > 1) {
          flag_xpath_unsupported(Context);
-         return MapKeyStatus::Invalid;
+         return false;
       }
 
       XPathVal key_value = extract_sequence_item(KeyArg, 0);
       if ((key_value.Type IS XPVT::Map) or (key_value.Type IS XPVT::Array)) {
          flag_xpath_unsupported(Context);
-         return MapKeyStatus::Invalid;
+         return false;
       }
 
       OutKey = sequence_item_string(key_value, 0);
-      return MapKeyStatus::Valid;
+      return true;
    }
 
    const XPathMapEntry * find_entry(const XPathMapStorage *Storage, std::string_view Key)
@@ -53,21 +46,14 @@ namespace
       }
       return std::make_shared<XPathMapStorage>(*MapValue.map_storage);
    }
-
-   void copy_entry_value(const XPathValueSequence &Source, XPathValueSequence &Target)
-   {
-      Target = Source;
-   }
 }
 
 XPathVal XPathFunctionLibrary::function_map_entry(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return make_map_result(std::make_shared<XPathMapStorage>());
-
    std::string canonical_key;
-   MapKeyStatus key_status = extract_map_key(Args[0], canonical_key, Context);
-   if (key_status IS MapKeyStatus::Invalid) return make_map_result(std::make_shared<XPathMapStorage>());
-   if (key_status IS MapKeyStatus::Empty) return make_map_result(std::make_shared<XPathMapStorage>());
+   if (not extract_map_key(Args[0], canonical_key, Context)) {
+      return make_map_result(std::make_shared<XPathMapStorage>());
+   }
 
    auto storage = std::make_shared<XPathMapStorage>();
    XPathMapEntry entry;
@@ -79,12 +65,8 @@ XPathVal XPathFunctionLibrary::function_map_entry(const std::vector<XPathVal> &A
 
 XPathVal XPathFunctionLibrary::function_map_put(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 3) return (Args.empty()) ? make_map_result(std::make_shared<XPathMapStorage>()) : Args[0];
-
    std::string canonical_key;
-   MapKeyStatus key_status = extract_map_key(Args[1], canonical_key, Context);
-   if (key_status IS MapKeyStatus::Invalid) return Args[0];
-   if (key_status IS MapKeyStatus::Empty) return Args[0];
+   if (not extract_map_key(Args[1], canonical_key, Context)) return Args[0];
 
    auto storage = clone_map_storage(Args[0]);
    XPathMapEntry *existing = find_entry(storage, canonical_key);
@@ -103,12 +85,8 @@ XPathVal XPathFunctionLibrary::function_map_put(const std::vector<XPathVal> &Arg
 
 XPathVal XPathFunctionLibrary::function_map_get(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal(kt::vector<XTag *>{});
-
    std::string canonical_key;
-   MapKeyStatus key_status = extract_map_key(Args[1], canonical_key, Context);
-   if (key_status IS MapKeyStatus::Invalid) return XPathVal(kt::vector<XTag *>{});
-   if (key_status IS MapKeyStatus::Empty) return XPathVal(kt::vector<XTag *>{});
+   if (not extract_map_key(Args[1], canonical_key, Context)) return XPathVal(kt::vector<XTag *>{});
 
    const XPathMapStorage *storage = (Args[0].Type IS XPVT::Map) ? Args[0].map_storage.get() : nullptr;
    const XPathMapEntry *entry = find_entry(storage, canonical_key);
@@ -119,12 +97,8 @@ XPathVal XPathFunctionLibrary::function_map_get(const std::vector<XPathVal> &Arg
 
 XPathVal XPathFunctionLibrary::function_map_contains(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal(false);
-
    std::string canonical_key;
-   MapKeyStatus key_status = extract_map_key(Args[1], canonical_key, Context);
-   if (key_status IS MapKeyStatus::Invalid) return XPathVal(false);
-   if (key_status IS MapKeyStatus::Empty) return XPathVal(false);
+   if (not extract_map_key(Args[1], canonical_key, Context)) return XPathVal(false);
 
    const XPathMapStorage *storage = (Args[0].Type IS XPVT::Map) ? Args[0].map_storage.get() : nullptr;
    const XPathMapEntry *entry = find_entry(storage, canonical_key);
@@ -133,14 +107,12 @@ XPathVal XPathFunctionLibrary::function_map_contains(const std::vector<XPathVal>
 
 XPathVal XPathFunctionLibrary::function_map_size(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(0.0);
    if ((Args[0].Type != XPVT::Map) or (!Args[0].map_storage)) return XPathVal(0.0);
    return XPathVal(double(Args[0].map_storage->size()));
 }
 
 XPathVal XPathFunctionLibrary::function_map_keys(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(kt::vector<XTag *>{});
    if ((Args[0].Type != XPVT::Map) or (!Args[0].map_storage)) return XPathVal(kt::vector<XTag *>{});
 
    SequenceBuilder builder;
@@ -167,7 +139,7 @@ XPathVal XPathFunctionLibrary::function_map_merge(const std::vector<XPathVal> &A
             storage->entries.push_back(entry);
          }
          else {
-            copy_entry_value(entry.value, target->value);
+            target->value = entry.value;
          }
       }
    };

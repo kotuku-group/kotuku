@@ -4,11 +4,11 @@
 
 #include <kotuku/modules/xquery.h>
 #include "xquery.h"
+#include "api/xquery_functions.h"
 #include "../xml/xml.h"
 
-#include <iostream>
+#include "eval/checked_arith.h"
 #include <cmath>
-#include <sstream>
 #include <string>
 
 //********************************************************************************************************************
@@ -21,7 +21,6 @@ static ERR build_query(extXQuery *Self);
 
 static int test_count = 0;
 static int pass_count = 0;
-static int fail_count = 0;
 
 static void test_assert(bool Condition, CSTRING TestName, CSTRING Message) {
    kt::Log log("XQueryTests");
@@ -31,7 +30,6 @@ static void test_assert(bool Condition, CSTRING TestName, CSTRING Message) {
       log.msg("PASS: %s", TestName);
    }
    else {
-      fail_count++;
       log.msg("FAIL: %s - %s", TestName, Message);
    }
 }
@@ -40,7 +38,7 @@ static const XPathNode * expression_body(const std::unique_ptr<XPathNode> &node)
 {
    const XPathNode *current = node.get();
    if (not current) return nullptr;
-   if (current->type IS XQueryNodeType::EXPRESSION) return current->get_child_safe(0);
+   if (current->type IS XQueryNodeType::EXPRESSION) return current->get_child(0);
    return current;
 }
 
@@ -299,36 +297,118 @@ static void test_prolog_api() {
 //********************************************************************************************************************
 // Prolog Integration Tests
 
-static const char *token_type_name(XPathTokenType Type)
+static std::string token_type_name(XPathTokenType Type)
 {
-   switch (Type)
-   {
+   switch (Type) {
+      case XPathTokenType::SLASH: return "SLASH";
+      case XPathTokenType::DOUBLE_SLASH: return "DOUBLE_SLASH";
+      case XPathTokenType::DOT: return "DOT";
+      case XPathTokenType::DOUBLE_DOT: return "DOUBLE_DOT";
       case XPathTokenType::IDENTIFIER: return "IDENTIFIER";
-      case XPathTokenType::MODULE: return "MODULE";
-      case XPathTokenType::IMPORT: return "IMPORT";
-      case XPathTokenType::OPTION: return "OPTION";
+      case XPathTokenType::STRING: return "STRING";
+      case XPathTokenType::NUMBER: return "NUMBER";
+      case XPathTokenType::WILDCARD: return "WILDCARD";
+      case XPathTokenType::LBRACKET: return "LBRACKET";
+      case XPathTokenType::RBRACKET: return "RBRACKET";
+      case XPathTokenType::LPAREN: return "LPAREN";
+      case XPathTokenType::RPAREN: return "RPAREN";
+      case XPathTokenType::AT: return "AT";
+      case XPathTokenType::COMMA: return "COMMA";
+      case XPathTokenType::SEMICOLON: return "SEMICOLON";
+      case XPathTokenType::PIPE: return "PIPE";
+      case XPathTokenType::EQUALS: return "EQUALS";
+      case XPathTokenType::NOT_EQUALS: return "NOT_EQUALS";
+      case XPathTokenType::LESS_THAN: return "LESS_THAN";
+      case XPathTokenType::LESS_EQUAL: return "LESS_EQUAL";
+      case XPathTokenType::GREATER_THAN: return "GREATER_THAN";
+      case XPathTokenType::GREATER_EQUAL: return "GREATER_EQUAL";
+      case XPathTokenType::EQ: return "EQ";
+      case XPathTokenType::NE: return "NE";
+      case XPathTokenType::LT: return "LT";
+      case XPathTokenType::LE: return "LE";
+      case XPathTokenType::GT: return "GT";
+      case XPathTokenType::GE: return "GE";
+      case XPathTokenType::AND: return "AND";
+      case XPathTokenType::OR: return "OR";
+      case XPathTokenType::NOT: return "NOT";
+      case XPathTokenType::IF: return "IF";
+      case XPathTokenType::THEN: return "THEN";
+      case XPathTokenType::ELSE: return "ELSE";
+      case XPathTokenType::FOR: return "FOR";
+      case XPathTokenType::LET: return "LET";
+      case XPathTokenType::IN: return "IN";
+      case XPathTokenType::RETURN: return "RETURN";
+      case XPathTokenType::WHERE: return "WHERE";
+      case XPathTokenType::GROUP: return "GROUP";
+      case XPathTokenType::BY: return "BY";
       case XPathTokenType::ORDER: return "ORDER";
+      case XPathTokenType::STABLE: return "STABLE";
+      case XPathTokenType::ASCENDING: return "ASCENDING";
+      case XPathTokenType::DESCENDING: return "DESCENDING";
+      case XPathTokenType::EMPTY: return "EMPTY";
+      case XPathTokenType::DEFAULT: return "DEFAULT";
+      case XPathTokenType::TYPESWITCH: return "TYPESWITCH";
+      case XPathTokenType::CASE: return "CASE";
+      case XPathTokenType::DECLARE: return "DECLARE";
+      case XPathTokenType::FUNCTION: return "FUNCTION";
+      case XPathTokenType::VARIABLE: return "VARIABLE";
+      case XPathTokenType::NAMESPACE: return "NAMESPACE";
+      case XPathTokenType::EXTERNAL: return "EXTERNAL";
+      case XPathTokenType::BOUNDARY_SPACE: return "BOUNDARY_SPACE";
+      case XPathTokenType::BASE_URI: return "BASE_URI";
+      case XPathTokenType::GREATEST: return "GREATEST";
+      case XPathTokenType::LEAST: return "LEAST";
       case XPathTokenType::COLLATION: return "COLLATION";
+      case XPathTokenType::CONSTRUCTION: return "CONSTRUCTION";
       case XPathTokenType::ORDERING: return "ORDERING";
       case XPathTokenType::COPY_NAMESPACES: return "COPY_NAMESPACES";
       case XPathTokenType::DECIMAL_FORMAT: return "DECIMAL_FORMAT";
+      case XPathTokenType::OPTION: return "OPTION";
+      case XPathTokenType::IMPORT: return "IMPORT";
+      case XPathTokenType::MODULE: return "MODULE";
       case XPathTokenType::SCHEMA: return "SCHEMA";
-      case XPathTokenType::DEFAULT: return "DEFAULT";
-      case XPathTokenType::COLON: return "COLON";
-      case XPathTokenType::ASSIGN: return "ASSIGN";
+      case XPathTokenType::COUNT: return "COUNT";
+      case XPathTokenType::SOME: return "SOME";
+      case XPathTokenType::EVERY: return "EVERY";
+      case XPathTokenType::SATISFIES: return "SATISFIES";
+      case XPathTokenType::CAST: return "CAST";
+      case XPathTokenType::CASTABLE: return "CASTABLE";
+      case XPathTokenType::TREAT: return "TREAT";
+      case XPathTokenType::AS: return "AS";
+      case XPathTokenType::INSTANCE: return "INSTANCE";
+      case XPathTokenType::OF: return "OF";
+      case XPathTokenType::TO: return "TO";
       case XPathTokenType::MAP: return "MAP";
       case XPathTokenType::ARRAY: return "ARRAY";
-      case XPathTokenType::LOOKUP: return "LOOKUP";
+      case XPathTokenType::PLUS: return "PLUS";
+      case XPathTokenType::MINUS: return "MINUS";
+      case XPathTokenType::MULTIPLY: return "MULTIPLY";
+      case XPathTokenType::DIVIDE: return "DIVIDE";
+      case XPathTokenType::INTEGER_DIVIDE: return "INTEGER_DIVIDE";
+      case XPathTokenType::MODULO: return "MODULO";
+      case XPathTokenType::AXIS_SEPARATOR: return "AXIS_SEPARATOR";
+      case XPathTokenType::COLON: return "COLON";
+      case XPathTokenType::DOLLAR: return "DOLLAR";
+      case XPathTokenType::ASSIGN: return "ASSIGN";
+      case XPathTokenType::LBRACE: return "LBRACE";
+      case XPathTokenType::RBRACE: return "RBRACE";
+      case XPathTokenType::TAG_OPEN: return "TAG_OPEN";
+      case XPathTokenType::CLOSE_TAG_OPEN: return "CLOSE_TAG_OPEN";
+      case XPathTokenType::TAG_CLOSE: return "TAG_CLOSE";
+      case XPathTokenType::EMPTY_TAG_CLOSE: return "EMPTY_TAG_CLOSE";
+      case XPathTokenType::DIRECT_PI: return "DIRECT_PI";
+      case XPathTokenType::TEXT_CONTENT: return "TEXT_CONTENT";
       case XPathTokenType::QUESTION_MARK: return "QUESTION_MARK";
-      default: return "(unclassified)";
+      case XPathTokenType::LOOKUP: return "LOOKUP";
+      case XPathTokenType::END_OF_INPUT: return "END_OF_INPUT";
+      case XPathTokenType::UNKNOWN: return "UNKNOWN";
    }
+   return std::format("Invalid token ({})", int(Type));
 }
 
 static void test_tokeniser_prolog_keywords()
 {
    kt::Log log("TokeniserTests");
-
-   // Progress marker (2024-10-17): capturing current behaviour before adding DECLARE/FUNCTION/VARIABLE tokens.
 
    XPathTokeniser tokeniser;
 
@@ -341,7 +421,7 @@ static void test_tokeniser_prolog_keywords()
    {
       bool declare_keyword = function_tokens[0].type not_eq XPathTokenType::IDENTIFIER;
       std::string declare_message = "Tokeniser reports 'declare' as " +
-         std::string(token_type_name(function_tokens[0].type));
+         token_type_name(function_tokens[0].type);
       test_assert(declare_keyword, "Prolog keyword: declare",
          declare_message.c_str());
    }
@@ -350,7 +430,7 @@ static void test_tokeniser_prolog_keywords()
    {
       bool function_keyword = function_tokens[1].type not_eq XPathTokenType::IDENTIFIER;
       std::string function_message = "Tokeniser reports 'function' as " +
-         std::string(token_type_name(function_tokens[1].type));
+         token_type_name(function_tokens[1].type);
       test_assert(function_keyword, "Prolog keyword: function",
          function_message.c_str());
    }
@@ -371,7 +451,7 @@ static void test_tokeniser_prolog_keywords()
    {
       bool declare_keyword = variable_tokens[0].type not_eq XPathTokenType::IDENTIFIER;
       std::string declare_message = "Tokeniser reports 'declare' as " +
-         std::string(token_type_name(variable_tokens[0].type));
+         token_type_name(variable_tokens[0].type);
       test_assert(declare_keyword, "Prolog keyword reuse: declare",
          declare_message.c_str());
    }
@@ -380,7 +460,7 @@ static void test_tokeniser_prolog_keywords()
    {
       bool variable_keyword = variable_tokens[1].type not_eq XPathTokenType::IDENTIFIER;
       std::string variable_message = "Tokeniser reports 'variable' as " +
-         std::string(token_type_name(variable_tokens[1].type));
+         token_type_name(variable_tokens[1].type);
       test_assert(variable_keyword, "Prolog keyword: variable",
          variable_message.c_str());
    }
@@ -401,7 +481,7 @@ static void test_tokeniser_prolog_keywords()
    {
       bool declare_keyword = namespace_tokens[0].type not_eq XPathTokenType::IDENTIFIER;
       std::string declare_message = "Tokeniser reports 'declare' as " +
-         std::string(token_type_name(namespace_tokens[0].type));
+         token_type_name(namespace_tokens[0].type);
       test_assert(declare_keyword, "Prolog keyword reuse: declare (namespace)",
          declare_message.c_str());
    }
@@ -410,7 +490,7 @@ static void test_tokeniser_prolog_keywords()
    {
       bool namespace_keyword = namespace_tokens[1].type not_eq XPathTokenType::IDENTIFIER;
       std::string namespace_message = "Tokeniser reports 'namespace' as " +
-         std::string(token_type_name(namespace_tokens[1].type));
+         token_type_name(namespace_tokens[1].type);
       test_assert(namespace_keyword, "Prolog keyword: namespace",
          namespace_message.c_str());
    }
@@ -424,7 +504,7 @@ static void test_tokeniser_prolog_keywords()
    {
       bool external_keyword = external_tokens[4].type not_eq XPathTokenType::IDENTIFIER;
       std::string external_message = "Tokeniser reports 'external' as " +
-         std::string(token_type_name(external_tokens[4].type));
+         token_type_name(external_tokens[4].type);
       test_assert(external_keyword, "Prolog keyword: external",
          external_message.c_str());
    }
@@ -439,13 +519,13 @@ static void test_tokeniser_map_array_lookup()
    auto map_block = tokeniser.tokenize("map { \"k\" : 1 }");
    bool map_keyword = !map_block.tokens.empty() and (map_block.tokens[0].type IS XPathTokenType::MAP);
    std::string map_message = "Tokeniser reports 'map' as " +
-      std::string(token_type_name(map_block.tokens.empty() ? XPathTokenType::UNKNOWN : map_block.tokens[0].type));
+      token_type_name(map_block.tokens.empty() ? XPathTokenType::UNKNOWN : map_block.tokens[0].type);
    test_assert(map_keyword, "Map constructor keyword", map_message.c_str());
 
    auto array_block = tokeniser.tokenize("array { 1, 2 }");
    bool array_keyword = !array_block.tokens.empty() and (array_block.tokens[0].type IS XPathTokenType::ARRAY);
    std::string array_message = "Tokeniser reports 'array' as " +
-      std::string(token_type_name(array_block.tokens.empty() ? XPathTokenType::UNKNOWN : array_block.tokens[0].type));
+      token_type_name(array_block.tokens.empty() ? XPathTokenType::UNKNOWN : array_block.tokens[0].type);
    test_assert(array_keyword, "Array constructor keyword", array_message.c_str());
 
    auto lookup_block = tokeniser.tokenize("$m?foo?1");
@@ -496,7 +576,7 @@ static void test_parser_operator_cache_population()
       if (not node) return;
 
       if ((node->type IS XQueryNodeType::EXPRESSION) and (node->child_count() > 0)) {
-         if (auto *child = node->get_child_safe(0)) self(self, child);
+         if (auto *child = node->get_child(0)) self(self, child);
          return;
       }
 
@@ -514,7 +594,7 @@ static void test_parser_operator_cache_population()
 
       size_t child_total = node->child_count();
       for (size_t index = 0; index < child_total; index++) {
-         if (auto *child = node->get_child_safe(index)) self(self, child);
+         if (auto *child = node->get_child(index)) self(self, child);
       }
    };
 
@@ -1030,6 +1110,48 @@ static void test_query_date_time()
 }
 
 //********************************************************************************************************************
+// Host sequences may populate only one of the parallel fields, without any node pointers.
+
+static void test_sequence_cardinality()
+{
+   const auto &library = XPathFunctionLibrary::instance();
+   XPathContext context;
+   auto check_singleton = [&](const XPathVal &Value, CSTRING Name) {
+      std::vector<XPathVal> args { Value };
+      test_assert(library.call_function("count", args, context).NumberValue IS 1 and
+         library.call_function("exists", args, context).to_boolean() and
+         not library.call_function("empty", args, context).to_boolean(), Name,
+         "count(), exists() and empty() should agree on a singleton");
+   };
+
+   XMLAttrib attribute { "id", "" };
+   XPathVal value(NODES{});
+   value.node_set_attributes.push_back(&attribute);
+   check_singleton(value, "Attribute-only sequence");
+
+   value.node_set_attributes.clear();
+   value.node_set_string_override = "";
+   check_singleton(value, "Empty string override");
+
+   value.node_set_string_override.reset();
+   value.node_set_composite_values.push_back(std::make_shared<XPathValue>(XPVT::Array));
+   check_singleton(value, "Composite-only sequence");
+}
+
+//********************************************************************************************************************
+
+static void test_range_length()
+{
+   constexpr auto minimum = std::numeric_limits<int64_t>::min();
+   constexpr auto maximum = std::numeric_limits<int64_t>::max();
+   uint64_t length = 0;
+   test_assert(not compute_range_length_s64(minimum, maximum, length), "Full range", "Length must overflow");
+   test_assert(compute_range_length_s64(minimum, maximum - 1, length) and
+      (length IS std::numeric_limits<uint64_t>::max()), "Wide range", "Expected UINT64_MAX items");
+   test_assert(compute_range_length_s64(2, -1, length) and (length IS 0), "Descending range", "Expected no items");
+}
+
+//********************************************************************************************************************
 
 static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
@@ -1037,7 +1159,6 @@ static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
 
    test_count = 0;
    pass_count = 0;
-   fail_count = 0;
 
    if (Options IS "resolve_variable") {
       test_resolve_variable_callback();
@@ -1052,6 +1173,8 @@ static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
       test_parser_map_array_lookup_nodes();
       test_prolog_api();
       test_query_date_time();
+      test_sequence_cardinality();
+      test_range_length();
       test_registered_documents();
       test_prolog_in_xpath();
       test_resolve_variable_callback();

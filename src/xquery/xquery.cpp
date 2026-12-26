@@ -19,9 +19,6 @@ with the @XML class to provide a standards-compliant query engine with extensive
 #include <kotuku/modules/regex.h>
 #include <kotuku/modules/script.h>
 #include <kotuku/modules/module.h>
-#include "../link/unicode.h"
-#include "../xml/uri_utils.h"
-#include "functions/accessor_support.h"
 
 JUMPTABLE_CORE
 JUMPTABLE_REGEX
@@ -63,11 +60,6 @@ static ERR MODInit(OBJECTPTR pModule, struct CoreBase *pCore)
    return add_xquery_class();
 }
 
-static ERR MODOpen(OBJECTPTR Module)
-{
-   return ERR::Okay;
-}
-
 static ERR MODExpunge(void)
 {
    if (clXQuery) { FreeResource(clXQuery); clXQuery = nullptr; }
@@ -89,8 +81,5 @@ static void MODTest(std::string_view Options, int *Passed, int *Total)
 
 #include "xquery_class.cpp"
 
-static ModHeader::STRUCTS glStructures = {
-};
-
-KOTUKU_MOD(MODInit, nullptr, MODOpen, MODExpunge, MODTest, MOD_IDL, &glStructures)
+KOTUKU_MOD(MODInit, nullptr, nullptr, MODExpunge, MODTest, MOD_IDL, nullptr)
 extern "C" struct ModHeader * register_xquery_module() { return &ModHeader; }
