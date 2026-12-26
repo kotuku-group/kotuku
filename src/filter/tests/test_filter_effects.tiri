@@ -690,3 +690,21 @@ end
       end
    end
 end
+
+-- At half resolution a 19 by 7 image occupies 10 by 4 pixels.  The final column and row have centres on
+-- the filter boundary but still contribute to the resampled image.
+
+@Test function MergePreservesRoundedBorders()
+   local scene <close>, filter = newFilter(19, 7)
+   local paint = filter.new('FloodFX', { colour='#ff0000', resolutionScale=0.5, scaleFilter=VSM_BILINEAR })
+   local source = array<float, (19 * 7 * 4)>
+   check filter.mtEvaluate(19, 7, nil, source)
+   assert(source[#source - 1] > 0, 'The rounded corner must contribute to the original image')
+
+   filter.new('MergeFX', { resolutionScale=0.5, scaleFilter=VSM_BILINEAR, layers={weightedLayer(paint, 1)} })
+   local merged = array<float, (19 * 7 * 4)>
+   check filter.mtEvaluate(19, 7, nil, merged)
+   for i, value in source do
+      assert(merged[i] is value, f'Merge changed sample {i} from {value} to {merged[i]}')
+   end
+end

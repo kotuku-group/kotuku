@@ -106,9 +106,15 @@ static ERR MERGEFX_Draw(extMergeFX *Self, struct acDraw *Args)
 
       auto bounds = source.Valid;
       bounds.shrinking(clip);
-      // A resampling kernel can extend coverage beyond the original primitive.
+      if (not bounds.valid()) continue;
+
+      // Resampling can extend coverage beyond the original primitive.  On the same grid, match the producer's
+      // clip so full-region byte images retain rounded border samples for the final resampling pass.
       if (auto producer = step->Inputs[i].Producer; producer and (producer->Scale IS render.Scale)) {
-         bounds = filter_producer_region(render.Transform, producer->Subregion, bounds);
+         if (aligned and (producer->Format IS filter_surface_format::RGBA8)) {
+            bounds = filter_image_clip(render, producer->Subregion, bounds);
+         }
+         else bounds = filter_producer_region(render.Transform, producer->Subregion, bounds);
       }
       if (bounds.valid()) layers.push_back({ source.Data, source.Stride, bounds, Self->Layers[i].Opacity });
    }
