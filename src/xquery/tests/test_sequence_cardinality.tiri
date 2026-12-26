@@ -30,10 +30,34 @@ end
       'map{} instance of map(*)',
       '[] instance of array(*)',
       '("" treat as item()) instance of xs:string',
-      '() instance of empty-sequence()'
+      '() instance of empty-sequence()',
+      'exists(map{}) and not(empty(map{}))',
+      'exists([]) and not(empty([]))',
+      'count(exactly-one([])) eq 1',
+      'count(exactly-one(map{})) eq 1',
+      'count(data("")) eq 1',
+      'codepoint-equal("", "")',
+      'empty(codepoint-equal((), ""))',
+      'empty(year-from-date(()))'
    } do
       local err, result = xml.mtEvaluate(query)
       assert(err is ERR_Okay and result is 'true', f'{query} returned {result} ({xml.errorMsg})')
+   end
+end
+
+@Test function AtomiseArrayMembers()
+   local xml <close> = obj.new('xml', { statement='<root id="A">text</root>' })
+   local err, result = xml.mtEvaluate('count(data([]))')
+   assert(err is ERR_Okay and result is '0', f'Empty array contributed {result} atomic items')
+
+   local err, result = xml.mtEvaluate([[
+      string-join(data((1, [(), [], ("", 2), [/root/@id, /root] ], 3)), "|")
+   ]])
+   assert(err is ERR_Okay and result is '1||2|A|text|3', f'Unexpected array contents {result} ({xml.errorMsg})')
+
+   for _, query in array<str> { 'data(map{})', 'data((1, map{}))', 'data([1, [map{}]])' } do
+      local err = xml.mtEvaluate(query)
+      assert(err != ERR_Okay and xml.errorMsg.find('FOTY0013') != nil, f'{query} should fail with FOTY0013')
    end
 end
 

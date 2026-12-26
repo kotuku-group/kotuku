@@ -1,4 +1,7 @@
-// XPathFunctionLibrary Implementation
+// Registration, argument conversion and dispatch for XPath built-ins.
+
+#include "func_common.h"
+#include <mutex>
 
 //********************************************************************************************************************
 // Constructs the function library and registers all core XPath functions.

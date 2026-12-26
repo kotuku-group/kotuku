@@ -414,3 +414,47 @@ end
    _, geAmount = xml.mtGetAttrib(geId, 'amount')
    assert(geAmount is '30', 'ge should return the maximum amount when equal to the comparison value')
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Exercise optional arguments after signature validation, including negative ties and precision.
+
+@Test function OptionalBuiltinArguments()
+   local query <close> = obj.new('xquery', { statement=[[
+      let $cp := "http://www.w3.org/2005/xpath-functions/collation/codepoint"
+      return string-join((
+         starts-with("abc", "ab", $cp), contains("abc", "b", $cp), ends-with("abc", "bc", $cp),
+         substring-before("abc", "b", $cp), substring-after("abc", "b", $cp),
+         round(1.25, 1), round(-1.25, 1), round(125, -1), round(-1.5)
+      ), "|")
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'true|true|true|a|c|1.3|-1.2|130|-1', f'Unexpected results {query.resultString}')
+
+   query.statement = 'contains("abc", "b", "urn:unsupported")'
+   assert(query.acActivate() != ERR_Okay and query.errorMsg.find('FOCH0002') != nil,
+      f'Expected a collation error, got {query.errorMsg}')
+end
+
+@Test function DecimalRounding()
+   local query <close> = obj.new('xquery', { statement=[[
+      string-join((
+         round(xs:decimal("1.005"), 2), round(xs:decimal("-1.225"), 2),
+         round(1.004999999999999, 2), round(-1.225000000000001, 2),
+         round-half-to-even(1.015, 2), round-half-to-even(-1.225, 2),
+         round(9.995, 2), round(0.000005, 5) eq 0.00001, round(-125.0, -1), round-half-to-even(125.0, -1)
+      ), "|")
+   ]] })
+   check query.acActivate()
+   local expected = '1.01|-1.22|1|-1.23|1.02|-1.22|10|true|-120|120'
+   assert(query.resultString is expected, f'Expected {expected}, got {query.resultString}')
+end
+
+@Test function AttributeFunctionTargets()
+   local xml <close> = obj.new('xml', { statement='<root id="42"/>' })
+   local err, result = xml.mtEvaluate([[
+      string-join((name(/root/@id), local-name(/root/@id), local-name-from-QName(node-name(/root/@id))), "|")
+   ]])
+   assert(err is ERR_Okay and result is 'id|id|id', f'Expected attribute names, got {result}')
+   local err, value = xml.mtEvaluate('/root/@id[string() = "42" and string-length() = 2 and number() = 42]')
+   assert(err is ERR_Okay and value is '42', f'Expected the attribute context, got {value}')
+end

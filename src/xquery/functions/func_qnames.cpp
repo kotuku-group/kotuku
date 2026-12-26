@@ -1,28 +1,21 @@
 //********************************************************************************************************************
 // XPath QName Functions
 
+#include "func_common.h"
+
 namespace {
 
-struct CanonicalQName
+static XPathVal qname_component(const XPathVal &Value, const XPathContext &Context, std::string ParsedQName::*Field)
 {
-   bool valid = false;
-   std::string prefix;
-   std::string local_name;
-   std::string namespace_uri;
-};
-
-static CanonicalQName decode_qname_string(std::string_view Value)
-{
-   CanonicalQName result;
-   if (Value.starts_with("Q{")) {
-      size_t closing = Value.find('}');
-      if (closing IS std::string_view::npos) return result;
-      result.namespace_uri = Value.substr(2, closing - 2);
-      Value.remove_prefix(closing + 1);
+   if (not for_sequence_length(Value)) return XPathVal(NODES{});
+   auto name = parse_qname(Value.to_string(), true);
+   if (not name.valid) {
+      if (Context.expression_unsupported) *Context.expression_unsupported = true;
+      return XPathVal(NODES{});
    }
 
-   result.valid = parse_qname_lexical_value(Value, result.prefix, result.local_name);
-   return result;
+   if ((Field IS &ParsedQName::prefix) and name.prefix.empty()) return XPathVal(NODES{});
+   return XPathVal(std::move(name.*Field));
 }
 
 static std::vector<std::string> collect_in_scope_prefixes(XTag *Node, extXML *Document)
@@ -56,12 +49,10 @@ static std::vector<std::string> collect_in_scope_prefixes(XTag *Node, extXML *Do
 
 XPathVal XPathFunctionLibrary::function_QName(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal(kt::vector<XTag *>());
-
    std::string namespace_uri;
-   if (not Args[0].is_empty()) namespace_uri = trim_view(Args[0].to_string());
+   if (for_sequence_length(Args[0])) namespace_uri = trim_view(Args[0].to_string());
 
-   if (Args[1].is_empty()) return XPathVal(kt::vector<XTag *>());
+   if (not for_sequence_length(Args[1])) return XPathVal(kt::vector<XTag *>());
    std::string prefix;
    std::string local;
    if (not parse_qname_lexical_value(Args[1].to_string(), prefix, local)) {
@@ -82,8 +73,7 @@ XPathVal XPathFunctionLibrary::function_QName(const std::vector<XPathVal> &Args,
 
 XPathVal XPathFunctionLibrary::function_resolve_QName(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal(kt::vector<XTag *>());
-   if (Args[0].is_empty()) return XPathVal(kt::vector<XTag *>());
+   if (not for_sequence_length(Args[0])) return XPathVal(kt::vector<XTag *>());
 
    std::string prefix;
    std::string local;
@@ -92,12 +82,7 @@ XPathVal XPathFunctionLibrary::function_resolve_QName(const std::vector<XPathVal
       return XPathVal(kt::vector<XTag *>());
    }
 
-   XTag *element_node = nullptr;
-   if (Args[1].Type IS XPVT::NodeSet) {
-      if (not Args[1].node_set.empty()) element_node = Args[1].node_set[0];
-   }
-
-   if (not element_node) element_node = Context.context_node;
+   auto element_node = Args[1].node_set.front();
    if ((not element_node) or (not element_node->isTag())) return XPathVal(kt::vector<XTag *>());
 
    auto namespace_uri = find_in_scope_namespace(element_node, Context.xml, prefix);
@@ -113,64 +98,30 @@ XPathVal XPathFunctionLibrary::function_resolve_QName(const std::vector<XPathVal
    return result;
 }
 
-XPathVal XPathFunctionLibrary::function_prefix_from_QName(const std::vector<XPathVal> &Args, const XPathContext &Context)
+XPathVal XPathFunctionLibrary::function_prefix_from_QName(const std::vector<XPathVal> &Args,
+   const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(kt::vector<XTag *>());
-   if (Args[0].is_empty()) return XPathVal(kt::vector<XTag *>());
-
-   CanonicalQName qname = decode_qname_string(Args[0].to_string());
-   if (not qname.valid) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
-      return XPathVal(kt::vector<XTag *>());
-   }
-
-   if (qname.prefix.empty()) return XPathVal(kt::vector<XTag *>());
-   return XPathVal(qname.prefix);
+   return qname_component(Args[0], Context, &ParsedQName::prefix);
 }
 
-XPathVal XPathFunctionLibrary::function_local_name_from_QName(const std::vector<XPathVal> &Args, const XPathContext &Context)
+XPathVal XPathFunctionLibrary::function_local_name_from_QName(const std::vector<XPathVal> &Args,
+   const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(kt::vector<XTag *>());
-   if (Args[0].is_empty()) return XPathVal(kt::vector<XTag *>());
-
-   CanonicalQName qname = decode_qname_string(Args[0].to_string());
-   if (not qname.valid) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
-      return XPathVal(kt::vector<XTag *>());
-   }
-
-   if (qname.local_name.empty()) return XPathVal(kt::vector<XTag *>());
-   return XPathVal(qname.local_name);
+   return qname_component(Args[0], Context, &ParsedQName::local);
 }
 
-XPathVal XPathFunctionLibrary::function_namespace_uri_from_QName(const std::vector<XPathVal> &Args, const XPathContext &Context)
+XPathVal XPathFunctionLibrary::function_namespace_uri_from_QName(const std::vector<XPathVal> &Args,
+   const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(kt::vector<XTag *>());
-   if (Args[0].is_empty()) return XPathVal(kt::vector<XTag *>());
-
-   CanonicalQName qname = decode_qname_string(Args[0].to_string());
-   if (not qname.valid) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
-      return XPathVal(kt::vector<XTag *>());
-   }
-
-   if (qname.namespace_uri.empty()) return XPathVal(std::string());
-   return XPathVal(qname.namespace_uri);
+   return qname_component(Args[0], Context, &ParsedQName::namespace_uri);
 }
 
 XPathVal XPathFunctionLibrary::function_namespace_uri_for_prefix(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal(kt::vector<XTag *>());
-
    std::string prefix;
-   if (not Args[0].is_empty()) prefix = trim_view(Args[0].to_string());
+   if (for_sequence_length(Args[0])) prefix = trim_view(Args[0].to_string());
 
-   XTag *element_node = nullptr;
-   if (Args[1].Type IS XPVT::NodeSet) {
-      if (not Args[1].node_set.empty()) element_node = Args[1].node_set[0];
-   }
-
-   if (not element_node) element_node = Context.context_node;
+   auto element_node = Args[1].node_set.front();
    if ((not element_node) or (not element_node->isTag())) return XPathVal(kt::vector<XTag *>());
 
    auto namespace_uri = find_in_scope_namespace(element_node, Context.xml, prefix);
@@ -181,12 +132,7 @@ XPathVal XPathFunctionLibrary::function_namespace_uri_for_prefix(const std::vect
 
 XPathVal XPathFunctionLibrary::function_in_scope_prefixes(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   XTag *element_node = nullptr;
-   if (not Args.empty() and (Args[0].Type IS XPVT::NodeSet)) {
-      if (not Args[0].node_set.empty()) element_node = Args[0].node_set[0];
-   }
-
-   if (not element_node) element_node = Context.context_node;
+   auto element_node = Args[0].node_set.front();
    if ((not element_node) or (not element_node->isTag())) {
       SequenceBuilder builder;
       append_value_to_sequence(XPathVal("xml"), builder);

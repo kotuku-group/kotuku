@@ -1,6 +1,46 @@
 //********************************************************************************************************************
 // XPath Boolean Functions
 
+#include "func_common.h"
+
+//********************************************************************************************************************
+// Searches up the element tree for an xml:lang attribute. Returns the first discovered language tag or an empty
+// string if no language declaration is found in the element or any ancestor.
+
+static std::string find_language_for_node(XTag *Node, extXML *Document)
+{
+   XTag *current = Node;
+
+   while (current) {
+      for (size_t index = 1; index < current->Attribs.size(); ++index) {
+         const auto &attrib = current->Attribs[index];
+         if (kt::iequals(attrib.Name, "xml:lang")) return attrib.Value;
+      }
+
+      if (not Document) break;
+      if (current->ParentID IS 0) break;
+      current = Document->getTag(current->ParentID);
+   }
+
+   return std::string();
+}
+
+//********************************************************************************************************************
+// Determines whether a candidate language tag matches a requested language according to RFC 4647 basic filtering.
+// The candidate matches if it exactly equals the requested language or begins with it followed by a hyphen.
+// Empty requested strings never match.
+
+static bool language_matches(const std::string &Candidate, const std::string &Requested)
+{
+   if (Requested.empty()) return false;
+
+   std::string candidate_lower = lowercase_copy(Candidate);
+   std::string requested_lower = lowercase_copy(Requested);
+
+   if (not candidate_lower.starts_with(requested_lower)) return false;
+   return (candidate_lower.size() IS requested_lower.size()) or (candidate_lower[requested_lower.size()] IS '-');
+}
+
 //********************************************************************************************************************
 // A node at the start of a sequence always matches.  An atomic first item must be the only item, even if
 // the evaluator stored it in a node-set wrapper for a filter or variable binding.
@@ -29,13 +69,11 @@ bool effective_boolean_value(const XPathVal &Value, const XPathContext &Context)
 
 XPathVal XPathFunctionLibrary::function_boolean(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() != 1) return XPathVal(false);
    return XPathVal(effective_boolean_value(Args[0], Context));
 }
 
 XPathVal XPathFunctionLibrary::function_not(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() != 1) return XPathVal(true);
    return XPathVal(!effective_boolean_value(Args[0], Context));
 }
 
@@ -51,8 +89,6 @@ XPathVal XPathFunctionLibrary::function_false(const std::vector<XPathVal> &Args,
 
 XPathVal XPathFunctionLibrary::function_lang(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(false);
-
    std::string requested = Args[0].to_string();
    if (requested.empty()) return XPathVal(false);
 
@@ -68,17 +104,5 @@ XPathVal XPathFunctionLibrary::function_lang(const std::vector<XPathVal> &Args, 
 
 XPathVal XPathFunctionLibrary::function_exists(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(false);
-
-   const XPathVal &value = Args[0];
-
-   if (value.Type IS XPVT::NodeSet) {
-      if (not value.node_set.empty()) return XPathVal(true);
-      if (value.node_set_string_override.has_value()) return XPathVal(true);
-      if (not value.node_set_string_values.empty()) return XPathVal(true);
-      if (not value.node_set_attributes.empty()) return XPathVal(true);
-      return XPathVal(false);
-   }
-
-   return XPathVal(true);
+   return XPathVal(for_sequence_length(Args[0]) != 0);
 }

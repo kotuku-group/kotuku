@@ -657,6 +657,10 @@ end
 @Test function PrecedingPositions()
    for i in {1 into 7} do check_nested(f'c[3]/preceding::*[{i}]', tostring(8 - i)) end
 
+   -- The inner sibling subtree precedes the outer sibling in reverse axis order.
+   check_nested('c[1]/d[2]/preceding::*[1]', '4')
+   check_nested('c[1]/d[2]/preceding::*[2]', '3')
+   check_nested('c[1]/d[2]/preceding::*[3]', '1')
    check_nested('c[3]/preceding::*[last()]', '1')
    check_nested('c[2]/d/preceding::*[2]', '4') -- Ancestors are not included
 end

@@ -479,3 +479,43 @@ end
    assert(err is ERR_Okay, 'Nested array/map lookup failed.')
    assert(second_sku is 'B2', 'Array lookup should expose the second nested map value, got ' .. tostring(second_sku))
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Direct instructions keep their contents literal even when they contain expression delimiters.
+
+@Test function NestedProcessingInstructions()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   local err, result = xml.mtEvaluate([[
+      let $e := <e><?first?><?second keep {1 + 1} literal?></e>
+      return concat(count($e/processing-instruction()), "|", string($e/processing-instruction("second ")))
+   ]])
+   assert(err is ERR_Okay and result is '2|keep {1 + 1} literal', f'Unexpected processing instructions {result}')
+
+   local err, equal = xml.mtEvaluate('deep-equal(<e>te<?pi?>xt</e>, <e>text</e>)')
+   assert(err is ERR_Okay and equal is 'false', 'An instruction separates its neighbouring text nodes')
+
+   local err, equal = xml.mtEvaluate('deep-equal(<e>te<?pi?>xt</e>, <e>t<?pi?>ext</e>)')
+   assert(err is ERR_Okay and equal is 'false', 'Text boundaries must match even with equal node counts')
+end
+
+@Test function EnclosedProcessingInstructions()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   local err, result = xml.mtEvaluate([[
+      let $e := <outer>{<e><?p keep {1 + 1} literal?>{<a><?q nested?></a>}tail</e>, 2 + 3}</outer>
+      return string-join(($e/e/processing-instruction("p"), $e/e/a/processing-instruction("q"), string($e)), "|")
+   ]])
+   assert(err is ERR_Okay and result is 'keep {1 + 1} literal|nested|tail5', f'Unexpected result {result}')
+end
+
+@Test function NestedTextBoundaries()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   for _, query in array<str> {
+      'not(deep-equal(<e><a>te<?pi?>xt</a></e>, <e><a>text</a></e>))',
+      'not(deep-equal(<e><a>te<?pi?>xt</a></e>, <e><a>t<?pi?>ext</a></e>))',
+      'deep-equal(<e><a>te<?pi?>xt</a></e>, <e><?x?><a>te<?other?>xt</a></e>)',
+      'deep-equal(<e><a>te{"xt"}</a></e>, <e><a>text</a></e>)'
+   } do
+      local err, result = xml.mtEvaluate(query)
+      assert(err is ERR_Okay and result is 'true', f'{query} returned {result} ({xml.errorMsg})')
+   end
+end

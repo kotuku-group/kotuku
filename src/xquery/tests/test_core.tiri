@@ -216,6 +216,30 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+@Test function EmptyResultTypes()
+   local query <close> = obj.new('xquery')
+   local types = { ['""']=XPVT_String, ['map{}']=XPVT_Map, ['[]']=XPVT_Array, ['()']=XPVT_NodeSet }
+   for statement, expected in pairs(types) do
+      query.statement = statement
+      check query.acActivate()
+      assert(query.resultType is expected, f'Unexpected result type for {statement}, got {query.resultType}')
+   end
+end
+
+@Test function MissingContextIndex()
+   local xml <close> = obj.new('xml', { statement='<root>found</root>' })
+   local query <close> = obj.new('xquery', { statement='/root' })
+   local missing = 987654321
+   assert(query.mtEvaluate(xml, missing) is ERR_NotFound, 'Evaluate should reject an unknown context index')
+   assert(query.errorMsg.find(tostring(missing)) != nil, 'Evaluate should report the missing index')
+   assert(query.mtSearch(xml, nil, missing) is ERR_NotFound, 'Search should reject an unknown context index')
+   assert(query.errorMsg.find(tostring(missing)) != nil, 'Search should report the missing index')
+
+   check query.mtEvaluate(xml)
+   assert(query.resultString is 'found', 'The query should be reusable after a context error')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Indexed XQuery context should support relative and subtree-rooted absolute queries
 
 @Test function IndexedContextQueries()

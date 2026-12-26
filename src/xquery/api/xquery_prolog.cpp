@@ -461,13 +461,7 @@ XQueryProlog::ExportValidationResult XQueryProlog::validate_library_exports_deta
    auto matches_namespace = [&](std::string_view qname) -> bool {
       if (qname.empty()) return false;
 
-      // Q{uri}local format
-      if ((qname.size() > 2U) and (qname[0] IS 'Q') and (qname[1] IS '{')) {
-         size_t closing = qname.find('}');
-         if (closing IS std::string::npos) return false;
-         std::string_view uri_view = qname.substr(2U, closing - 2U);
-         return uri_view IS std::string_view(*module_namespace_uri);
-      }
+      if (auto name = split_expanded_name(qname)) return name->uri IS *module_namespace_uri;
 
       // prefix:local format
       size_t colon = qname.find(':');
@@ -523,19 +517,19 @@ std::shared_ptr<XQueryModuleCache> XQueryProlog::get_module_cache() const
 }
 
 //********************************************************************************************************************
-// Normalises a function QName using the prolog and document namespace tables to produce the canonical expanded form.
+// Normalises a function QName using the prolog to produce the canonical expanded form.
 
-std::string XQueryProlog::normalise_function_qname(std::string_view qname, const XPathNode *Node) const
+std::string XQueryProlog::normalise_function_qname(std::string_view QName) const
 {
    auto build_expanded = [](const std::string &NamespaceURI, std::string_view Local) {
       return std::format("Q{{{}}}{}", NamespaceURI, Local);
    };
 
-   if (qname.starts_with("Q{")) return std::string(qname);
+   if (QName.starts_with("Q{")) return std::string(QName);
 
-   if (size_t colon = qname.find(':'); colon != std::string_view::npos) {
-      std::string prefix(qname.substr(0, colon));
-      std::string_view local_view = qname.substr(colon + 1);
+   if (size_t colon = QName.find(':'); colon != std::string_view::npos) {
+      std::string prefix(QName.substr(0, colon));
+      std::string_view local_view = QName.substr(colon + 1);
 
       if (auto uri = find_namespace_uri(prefix)) return build_expanded(*uri, local_view);
 
@@ -544,13 +538,13 @@ std::string XQueryProlog::normalise_function_qname(std::string_view qname, const
          static const std::string functions_ns("http://www.w3.org/2005/xpath-functions");
          return build_expanded(functions_ns, local_view);
       }
-      return std::string(qname);
+      return std::string(QName);
    }
    else if (default_function_namespace_uri.has_value()) {
-      return build_expanded(*default_function_namespace_uri, qname);
+      return build_expanded(*default_function_namespace_uri, QName);
    }
    else if (default_function_namespace.has_value()) {
-      return std::format("Q{{{}}}{}", *default_function_namespace, qname);
+      return std::format("Q{{{}}}{}", *default_function_namespace, QName);
    }
-   else return parent_prolog ? parent_prolog->normalise_function_qname(qname, Node) : std::string(qname);
+   else return parent_prolog ? parent_prolog->normalise_function_qname(QName) : std::string(QName);
 }

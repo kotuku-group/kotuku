@@ -1,59 +1,8 @@
-// XPath Evaluator Context Management
-//
-// This translation unit manages the XPath evaluation context stack and state for the evaluator.  The context
-// includes the current node, position, size, attribute node, and variable bindings that define the environment
-// in which XPath expressions are evaluated.
-//
-// Key responsibilities:
-//   - Context stack push/pop operations for nested expression
-//   - Variable binding and scope management for FLWOR expressions
-//
-// The context management system allows the evaluator to properly handle location paths with predicates,
-// function calls that change the context node, and nested expressions that require isolated evaluation
-// environments.  By maintaining explicit context stacks, the evaluator can traverse complex expressions
-// whilst preserving the correct semantics for position() and last() functions.
+// Manage the context stack, walk location steps, evaluate predicates and invoke search callbacks.
 
 #include "eval_detail.h"
-#include "../../xml/schema/schema_types.h"
 #include <utility>
 #include <kotuku/modules/script.h>
-
-namespace {
-
-class ContextGuard {
-   private:
-   XPathEvaluator * evaluator{nullptr};
-   bool active{false};
-
-   public:
-   ContextGuard(XPathEvaluator &Evaluator, XTag *Node, size_t Position, size_t Size, const XMLAttrib *Attribute)
-      : evaluator(&Evaluator), active(true) {
-      evaluator->push_context(Node, Position, Size, Attribute);
-   }
-
-   ContextGuard(ContextGuard &&Other) noexcept
-      : evaluator(std::exchange(Other.evaluator, nullptr)), active(std::exchange(Other.active, false)) {}
-
-   ContextGuard & operator=(ContextGuard &&Other) noexcept {
-      if (this IS &Other) return *this;
-
-      if (active and evaluator) evaluator->pop_context();
-
-      evaluator = std::exchange(Other.evaluator, nullptr);
-      active = std::exchange(Other.active, false);
-
-      return *this;
-   }
-
-   ContextGuard(const ContextGuard &) = delete;
-   ContextGuard & operator=(const ContextGuard &) = delete;
-
-   ~ContextGuard() {
-      if (active and evaluator) evaluator->pop_context();
-   }
-};
-
-} // namespace
 
 //********************************************************************************************************************
 // Extracts STEP nodes; Detects leading ROOT and whether it was a descendant (//); Injects a synthetic
@@ -63,12 +12,12 @@ class ContextGuard {
 // the call site lifetime.
 
 static void normalise_location_path(const XPathNode *PathNode, std::vector<const XPathNode *> &Steps,
-   std::vector<std::unique_ptr<XPathNode>> &OwnedSteps, bool &HasRoot, bool &RootDescendant)
+   std::vector<std::unique_ptr<XPathNode>> &OwnedSteps, bool &HasRoot)
 {
    Steps.clear();
    OwnedSteps.clear();
    HasRoot = false;
-   RootDescendant = false;
+   bool root_descendant = false;
 
    if (not PathNode) return;
 
@@ -78,14 +27,14 @@ static void normalise_location_path(const XPathNode *PathNode, std::vector<const
 
       if ((i IS 0) and (child->type IS XQueryNodeType::ROOT)) {
          HasRoot = true;
-         RootDescendant = child->value IS "//";
+         root_descendant = child->value IS "//";
          continue;
       }
 
       if (child->type IS XQueryNodeType::STEP) Steps.push_back(child);
    }
 
-   if (RootDescendant) {
+   if (root_descendant) {
       auto descendant_step = std::make_unique<XPathNode>(XQueryNodeType::STEP);
       descendant_step->add_child(std::make_unique<XPathNode>(XQueryNodeType::AXIS_SPECIFIER, "descendant-or-self"));
       descendant_step->add_child(std::make_unique<XPathNode>(XQueryNodeType::NODE_TYPE_TEST, "node"));
@@ -114,6 +63,8 @@ static NODES build_initial_context(bool HasRoot, const XPathContext &ctx)
 //********************************************************************************************************************
 // Parsed view of a STEP node.
 
+namespace {
+
 struct ParsedStep {
    const XPathNode *axis_node = nullptr;
    const XPathNode *node_test = nullptr;
@@ -133,9 +84,9 @@ static ParsedStep parse_step_node(const XPathNode *StepNode)
 
       if (child->type IS XQueryNodeType::AXIS_SPECIFIER) out.axis_node = child;
       else if (child->type IS XQueryNodeType::PREDICATE) out.predicate_nodes.push_back(child);
-      else if ((not out.node_test) and ((child->type IS XQueryNodeType::NAME_TEST) or
-                                     (child->type IS XQueryNodeType::WILDCARD) or
-                                     (child->type IS XQueryNodeType::NODE_TYPE_TEST))) {
+      else if (not out.node_test and ((child->type IS XQueryNodeType::NAME_TEST) or
+               (child->type IS XQueryNodeType::WILDCARD) or (child->type IS XQueryNodeType::NODE_TYPE_TEST) or
+               (child->type IS XQueryNodeType::PROCESSING_INSTRUCTION_TEST))) {
          out.node_test = child;
       }
    }
@@ -152,6 +103,8 @@ static std::vector<ParsedStep> parse_steps_vector(const std::vector<const XPathN
    for (auto *step : Steps) parsed.push_back(parse_step_node(step));
    return parsed;
 }
+
+} // namespace
 
 //********************************************************************************************************************
 // Save the current context and establish a new context with the provided node, position, size, and optional attribute.
@@ -194,10 +147,7 @@ ERR XPathEvaluator::evaluate_ast(const XPathNode *Node, uint32_t CurrentPrefix)
 {
    if (not Node) return ERR::NullArgs;
 
-   // NOTE: This switch targets top-level AST categories (path traversal versus expression bodies).
-   //       The handlers funnel into specialised evaluation entry points rather than the
-   //       expression dispatcher, so it intentionally remains separate from the central
-   //       NODE_HANDLERS map.
+   // Search can stream matching path steps to a callback. Other expressions produce a value first.
 
    switch (Node->type) {
       case XQueryNodeType::LOCATION_PATH:
@@ -249,9 +199,8 @@ ERR XPathEvaluator::evaluate_location_path(const XPathNode *PathNode, uint32_t C
    std::vector<const XPathNode *> steps;
    std::vector<std::unique_ptr<XPathNode>> owned_steps;
    bool has_root = false;
-   bool root_descendant = false;
 
-   normalise_location_path(PathNode, steps, owned_steps, has_root, root_descendant);
+   normalise_location_path(PathNode, steps, owned_steps, has_root);
 
    if (steps.empty()) return ERR::Search;
 
@@ -351,7 +300,7 @@ static ERR advance_step_context(XPathEvaluator &Eval, const std::vector<XPathEva
    NextContext.clear();
 
    for (auto &context_entry : CurrentContext) {
-      Eval.expand_axis_candidates(context_entry, Axis, NodeTest, CurrentPrefix, AxisCandidates);
+      Eval.expand_axis_candidates(context_entry, Axis, NodeTest, AxisCandidates);
       if (AxisCandidates.empty()) continue;
 
       auto predicate_error = Eval.apply_predicates_to_candidates(PredicateNodes, CurrentPrefix, AxisCandidates, PredicateBuffer);
@@ -376,7 +325,7 @@ static ERR filter_step_matches_for_collect(XPathEvaluator &Eval, const std::vect
    std::vector<XPathEvaluator::AxisMatch> &PredicateBuffer, bool &Unsupported)
 {
    for (auto &context_entry : ContextNodes) {
-      Eval.expand_axis_candidates(context_entry, Axis, NodeTest, CurrentPrefix, AxisBuffer);
+      Eval.expand_axis_candidates(context_entry, Axis, NodeTest, AxisBuffer);
 
       // Foreign-document child-axis fallback: include the context node itself if it is a root of a foreign
       // document and matches the node test.
@@ -384,7 +333,7 @@ static ERR filter_step_matches_for_collect(XPathEvaluator &Eval, const std::vect
       if (AxisBuffer.empty()) {
          if ((Axis IS AxisType::CHILD) and context_entry.node and (context_entry.node->ParentID IS 0) and
              Eval.is_foreign_document_node(context_entry.node)) {
-            if (Eval.match_node_test(NodeTest, Axis, context_entry.node, context_entry.attribute, CurrentPrefix)) {
+            if (Eval.match_node_test(NodeTest, Axis, context_entry.node, context_entry.attribute)) {
                AxisBuffer.push_back(context_entry);
             }
          }
@@ -410,7 +359,7 @@ static ERR filter_step_matches_for_collect(XPathEvaluator &Eval, const std::vect
 // Expand axis candidates by applying the axis traversal and filtering by the node test.
 
 void XPathEvaluator::expand_axis_candidates(const AxisMatch &ContextEntry, AxisType Axis,
-   const XPathNode *NodeTest, uint32_t CurrentPrefix, std::vector<AxisMatch> &FilteredMatches)
+   const XPathNode *NodeTest, std::vector<AxisMatch> &FilteredMatches)
 {
    FilteredMatches.clear();
 
@@ -427,7 +376,7 @@ void XPathEvaluator::expand_axis_candidates(const AxisMatch &ContextEntry, AxisT
    }
 
    for (auto &match : axis_matches) {
-      if (not match_node_test(NodeTest, Axis, match.node, match.attribute, CurrentPrefix)) continue;
+      if (not match_node_test(NodeTest, Axis, match.node, match.attribute)) continue;
       FilteredMatches.push_back(match);
    }
 }
@@ -470,7 +419,6 @@ ERR XPathEvaluator::invoke_callback(XTag *Node, const XMLAttrib *Attribute, bool
    ShouldTerminate = false;
    if (not Node) return ERR::Okay;
 
-   TAGS * tags = nullptr;
    bool is_constructed = (Node->ID <= 0);
 
    if (is_constructed) {
@@ -478,9 +426,8 @@ ERR XPathEvaluator::invoke_callback(XTag *Node, const XMLAttrib *Attribute, bool
       // Temporarily append it to xml->Tags so the callback can access it.
 
       xml->appendTags(*Node);
-      tags = &xml->Tags;
    }
-   else if (tags = xml->getTags(Node); not tags) {
+   else if (not xml->getTags(Node)) {
       log.warning("Unable to locate tag list for callback on node ID %d.", Node->ID);
       return ERR::Search;
    }
@@ -638,30 +585,16 @@ ERR XPathEvaluator::evaluate_step_sequence(const NODES &ContextNodes, const std:
 }
 
 //********************************************************************************************************************
-// Returns the static registry mapping predicate operation names to their handler methods.
+// A failed expression in an XML wildcard predicate is a non-match. Restore the enclosing error state.
 
-const std::unordered_map<std::string_view, XPathEvaluator::PredicateHandler> &XPathEvaluator::predicate_handler_map() const
-{
-   static const std::unordered_map<std::string_view, PredicateHandler> handlers = {
-      { "attribute-exists", &XPathEvaluator::handle_attribute_exists_predicate },
-      { "attribute-equals", &XPathEvaluator::handle_attribute_equals_predicate },
-      { "content-equals", &XPathEvaluator::handle_content_equals_predicate }
-   };
-   return handlers;
-}
-
-//********************************************************************************************************************
-// Dispatch a named predicate operation to its registered handler function.
-
-XPathEvaluator::PredicateResult XPathEvaluator::dispatch_predicate_operation(std::string_view OperationName, const XPathNode *Expression,
+static std::optional<std::string> predicate_expected_value(XPathEvaluator &Evaluator, const XPathNode *Value,
    uint32_t CurrentPrefix)
 {
-   auto &handlers = predicate_handler_map();
-   auto it = handlers.find(OperationName);
-   if (it IS handlers.end()) return PredicateResult::UNSUPPORTED;
-
-   auto handler = it->second;
-   return (this->*handler)(Expression, CurrentPrefix);
+   if (Value->type IS XQueryNodeType::LITERAL) return Value->value;
+   bool saved = Evaluator.expression_unsupported;
+   auto result = Evaluator.evaluate_expression(Value, CurrentPrefix);
+   if (std::exchange(Evaluator.expression_unsupported, saved)) return std::nullopt;
+   return result.to_string();
 }
 
 //********************************************************************************************************************
@@ -702,23 +635,9 @@ XPathEvaluator::PredicateResult XPathEvaluator::handle_attribute_equals_predicat
    if ((not name_node) or (not value_node)) return PredicateResult::UNSUPPORTED;
 
    const std::string &attribute_name = name_node->value;
-   std::string attribute_value;
-   bool wildcard_value = false;
-
-   if (value_node->type IS XQueryNodeType::LITERAL) {
-      attribute_value = value_node->value;
-      wildcard_value = attribute_value.find('*') != std::string::npos;
-   }
-   else {
-      bool saved_expression_unsupported = expression_unsupported;
-      auto evaluated_value = evaluate_expression(value_node, CurrentPrefix);
-      bool evaluation_failed = expression_unsupported;
-      expression_unsupported = saved_expression_unsupported;
-      if (evaluation_failed) return PredicateResult::NO_MATCH;
-
-      attribute_value = evaluated_value.to_string();
-      wildcard_value = attribute_value.find('*') != std::string::npos;
-   }
+   auto expected = predicate_expected_value(*this, value_node, CurrentPrefix);
+   if (not expected) return PredicateResult::NO_MATCH;
+   bool wildcard_value = expected->find('*') != std::string::npos;
 
    bool wildcard_name = attribute_name.find('*') != std::string::npos;
 
@@ -733,8 +652,8 @@ XPathEvaluator::PredicateResult XPathEvaluator::handle_attribute_equals_predicat
       if (not name_matches) continue;
 
       bool value_matches;
-      if (wildcard_value) value_matches = kt::wildcmp(attribute_value, attrib.Value);
-      else value_matches = kt::iequals(attrib.Value, attribute_value);
+      if (wildcard_value) value_matches = kt::wildcmp(*expected, attrib.Value);
+      else value_matches = kt::iequals(attrib.Value, *expected);
 
       if (value_matches) return PredicateResult::MATCH;
    }
@@ -754,32 +673,18 @@ XPathEvaluator::PredicateResult XPathEvaluator::handle_content_equals_predicate(
    const XPathNode *value_node = Expression->get_child(0);
    if (not value_node) return PredicateResult::UNSUPPORTED;
 
-   std::string expected;
-   bool wildcard_value = false;
-
-   if (value_node->type IS XQueryNodeType::LITERAL) {
-      expected = value_node->value;
-      wildcard_value = expected.find('*') != std::string::npos;
-   }
-   else {
-      bool saved_expression_unsupported = expression_unsupported;
-      auto evaluated_value = evaluate_expression(value_node, CurrentPrefix);
-      bool evaluation_failed = expression_unsupported;
-      expression_unsupported = saved_expression_unsupported;
-      if (evaluation_failed) return PredicateResult::NO_MATCH;
-
-      expected = evaluated_value.to_string();
-      wildcard_value = expected.find('*') != std::string::npos;
-   }
+   auto expected = predicate_expected_value(*this, value_node, CurrentPrefix);
+   if (not expected) return PredicateResult::NO_MATCH;
+   bool wildcard_value = expected->find('*') != std::string::npos;
 
    if (not candidate->Children.empty()) {
       auto &first_child = candidate->Children[0];
       if ((not first_child.Attribs.empty()) and (first_child.Attribs[0].isContent())) {
          const std::string &content = first_child.Attribs[0].Value;
          if (wildcard_value) {
-            return kt::wildcmp(expected, content) ? PredicateResult::MATCH : PredicateResult::NO_MATCH;
+            return kt::wildcmp(*expected, content) ? PredicateResult::MATCH : PredicateResult::NO_MATCH;
          }
-         return kt::iequals(content, expected) ? PredicateResult::MATCH : PredicateResult::NO_MATCH;
+         return kt::iequals(content, *expected) ? PredicateResult::MATCH : PredicateResult::NO_MATCH;
       }
    }
 
@@ -802,7 +707,16 @@ XPathEvaluator::PredicateResult XPathEvaluator::evaluate_predicate(const XPathNo
 
    if (expression->type IS XQueryNodeType::BINARY_OP) {
       // Only the XML-specific handlers require a node.  Atomic items still have a position and size.
-      auto dispatched = dispatch_predicate_operation(expression->value, expression, CurrentPrefix);
+      auto dispatched = PredicateResult::UNSUPPORTED;
+      if (expression->value IS "attribute-exists") {
+         dispatched = handle_attribute_exists_predicate(expression, CurrentPrefix);
+      }
+      else if (expression->value IS "attribute-equals") {
+         dispatched = handle_attribute_equals_predicate(expression, CurrentPrefix);
+      }
+      else if (expression->value IS "content-equals") {
+         dispatched = handle_content_equals_predicate(expression, CurrentPrefix);
+      }
       if (dispatched != PredicateResult::UNSUPPORTED) return dispatched;
    }
 

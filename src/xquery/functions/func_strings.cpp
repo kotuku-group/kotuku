@@ -1,6 +1,278 @@
 // XPath String Functions
 
-#include "../eval/eval_detail.h"
+#include "func_common.h"
+#include <kotuku/modules/regex.h>
+#include "../../xml/uri_utils.h"
+#include "../../link/unicode.h"
+
+//********************************************************************************************************************
+// Determines whether a character qualifies as an unreserved URI character according to RFC 3986.  Unreserved
+// characters include alpha-numerics and a restricted set of punctuation that do not require percent-encoding in URIs.
+
+static bool is_unreserved_uri_character(unsigned char Code)
+{
+   if ((Code >= 'A' and Code <= 'Z') or (Code >= 'a' and Code <= 'z') or (Code >= '0' and Code <= '9')) return true;
+
+   switch (Code) {
+      case '-':
+      case '_':
+      case '.':
+      case '!':
+      case '~':
+      case '*':
+      case '\'':
+      case '(':
+      case ')':
+         return true;
+   }
+
+   return false;
+}
+
+//********************************************************************************************************************
+// Encodes a string for use in URIs by percent-encoding characters that are not unreserved according to RFC 3986.
+// This implementation preserves alphanumerics and RFC 3986 unreserved punctuation while encoding all other bytes
+// as percent-encoded octets.
+
+static std::string encode_for_uri_impl(const std::string &Value)
+{
+   std::string result;
+   result.reserve(Value.length() * 3);
+
+   for (char ch : Value) {
+      unsigned char code = (unsigned char)ch;
+      if (is_unreserved_uri_character(code)) {
+         result.push_back((char)code);
+      }
+      else {
+         static const char hex_digits[] = "0123456789ABCDEF";
+         result.push_back('%');
+         result.push_back(hex_digits[(code >> 4) & 0x0F]);
+         result.push_back(hex_digits[code & 0x0F]);
+      }
+   }
+
+   return result;
+}
+
+//********************************************************************************************************************
+// Performs a global search-and-replace operation, replacing all occurrences of From with To in the Text string.
+// This function modifies the text in-place and handles overlapping replacements by advancing past the inserted text.
+
+static void replace_all(std::string &Text, std::string_view From, std::string_view To)
+{
+   if (From.empty()) return;
+
+   size_t position = 0;
+   while (true) {
+      position = Text.find(From, position);
+      if (position IS std::string::npos) break;
+      Text.replace(position, From.length(), To);
+      position += To.length();
+   }
+}
+
+//********************************************************************************************************************
+// Encodes a string for HTML-escaped URI representation by first percent-encoding the string and then escaping
+// the percent-encoded sequences as HTML entities. This produces a URI that is safe for embedding in HTML attributes.
+
+static std::string escape_html_uri_impl(const std::string &Value)
+{
+   std::string encoded = encode_for_uri_impl(Value);
+
+   // Convert percent-encoded sequences to HTML entity equivalents for safe HTML embedding
+   replace_all(encoded, "%26", "&amp;");
+   replace_all(encoded, "%3C", "&lt;");
+   replace_all(encoded, "%3E", "&gt;");
+   replace_all(encoded, "%22", "&quot;");
+   replace_all(encoded, "%27", "&apos;");
+
+   return encoded;
+}
+
+//********************************************************************************************************************
+// Converts a string to upper or lower case by transforming each character. This operates on bytes rather than
+// Unicode codepoints, suitable for ASCII and Latin-1 text processing.
+
+static std::string apply_string_case(const std::string &Value, bool Upper)
+{
+   std::string result = Value;
+   std::transform(result.begin(), result.end(), result.begin(), [Upper](char Ch) {
+      unsigned char code = (unsigned char)Ch;
+      return Upper ? (char)std::toupper(code) : (char)std::tolower(code);
+   });
+   return result;
+}
+
+//********************************************************************************************************************
+// Appends a Unicode codepoint to the output string as UTF-8 encoded bytes. Invalid codepoints (surrogates or
+// values exceeding U+10FFFF) are replaced with the replacement character U+FFFD.
+
+static void append_codepoint_utf8(std::string &Output, uint32_t Codepoint)
+{
+   // Validate codepoint: reject surrogates and values beyond Unicode range
+   if ((Codepoint > 0x10FFFFu) or ((Codepoint >= 0xD800u) and (Codepoint <= 0xDFFFu))) {
+      Codepoint = 0xFFFDu;
+   }
+
+   char buffer[8] = { 0 };
+   int written = UTF8WriteValue(int(Codepoint), std::span<int8_t>((int8_t *)buffer, sizeof(buffer)));
+   if (written <= 0) return;
+
+   Output.append(buffer, (size_t)written);
+}
+
+//********************************************************************************************************************
+// Decodes a UTF-8 encoded string into a vector of Unicode codepoints. Invalid UTF-8 sequences are treated as
+// individual bytes and preserved as their numeric values.
+
+static std::vector<uint32_t> decode_codepoints(const std::string &Input)
+{
+   std::vector<uint32_t> codepoints;
+   codepoints.reserve(Input.length());
+
+   size_t offset = 0u;
+   while (offset < Input.length()) {
+      int length = 0;
+      uint32_t value = UTF8ReadValue(std::string_view(Input).substr(offset), &length);
+      if ((length <= 0) or (value IS 0)) {
+         // Invalid UTF-8 sequence; treat byte as individual codepoint
+         value = (unsigned char)Input[offset];
+         length = 1;
+      }
+
+      codepoints.push_back(value);
+      offset += (size_t)length;
+   }
+
+   return codepoints;
+}
+
+//********************************************************************************************************************
+// Encodes a sequence of Unicode codepoints as a UTF-8 string.
+
+static std::string encode_codepoints(const std::vector<uint32_t> &Codepoints)
+{
+   std::string output;
+   for (uint32_t code : Codepoints) append_codepoint_utf8(output, code);
+   return output;
+}
+
+//********************************************************************************************************************
+// Performs Unicode normalisation according to the specified form (NFC, NFD, NFKC, or NFKD). This is a simplified
+// implementation that handles only the most common European character combinations. Unsupported normalisation forms
+// set the Unsupported flag and return the original string unmodified.
+
+static std::string simple_normalise_unicode(const std::string &Value, std::string_view Form, bool *Unsupported)
+{
+   if (Form.empty()) return Value;
+
+   std::string normalised_form(Form);
+   std::transform(normalised_form.begin(), normalised_form.end(), normalised_form.begin(), [](char Ch) {
+      unsigned char code = (unsigned char)Ch;
+      return (char)std::toupper(code);
+   });
+
+   // Composed forms: combine compatible sequences into precomposed characters
+   if ((normalised_form IS "NFC") or (normalised_form IS "NFKC")) {
+      auto codepoints = decode_codepoints(Value);
+      std::vector<uint32_t> result;
+      result.reserve(codepoints.size());
+
+      for (size_t index = 0u; index < codepoints.size(); ++index) {
+         uint32_t code = codepoints[index];
+         if ((index + 1u) < codepoints.size()) {
+            uint32_t next = codepoints[index + 1u];
+            // Compose e + combining acute accent into precomposed é
+            if ((code IS 0x0065u) and (next IS 0x0301u)) {
+               result.push_back(0x00E9u);
+               index++;
+               continue;
+            }
+            // Compose E + combining acute accent into precomposed É
+            if ((code IS 0x0045u) and (next IS 0x0301u)) {
+               result.push_back(0x00C9u);
+               index++;
+               continue;
+            }
+         }
+         result.push_back(code);
+      }
+
+      return encode_codepoints(result);
+   }
+
+   // Decomposed forms: split precomposed characters into base + combining marks
+   if ((normalised_form IS "NFD") or (normalised_form IS "NFKD")) {
+      auto codepoints = decode_codepoints(Value);
+      std::vector<uint32_t> result;
+      result.reserve(codepoints.size() * 2u);
+
+      for (uint32_t code : codepoints) {
+         // Decompose precomposed é into e + combining acute accent
+         if (code IS 0x00E9u) {
+            result.push_back(0x0065u);
+            result.push_back(0x0301u);
+            continue;
+         }
+         // Decompose precomposed É into E + combining acute accent
+         if (code IS 0x00C9u) {
+            result.push_back(0x0045u);
+            result.push_back(0x0301u);
+            continue;
+         }
+         result.push_back(code);
+      }
+
+      return encode_codepoints(result);
+   }
+
+   if (Unsupported) *Unsupported = true;
+   return Value;
+}
+
+//********************************************************************************************************************
+// Formats integer according to picture specification with '#' (optional digit), '0' (required zero-padded digit),
+// and ',' (thousands grouping). Applies the padding and grouping rules from the picture to produce the final output.
+
+static std::string format_integer_picture(int64_t Value, const std::string &Picture)
+{
+   bool negative = Value < 0;
+   uint64_t absolute = negative ? (uint64_t)(-Value) : (uint64_t)Value;
+   std::string digits = std::to_string(absolute);
+
+   size_t digit_slots = 0u;
+   bool zero_pad = false;
+   bool grouping = false;
+
+   for (char ch : Picture) {
+      if ((ch IS '#') or (ch IS '0')) {
+         digit_slots++;
+         if (ch IS '0') zero_pad = true;
+      }
+      if (ch IS ',') grouping = true;
+   }
+
+   if ((digit_slots > digits.length()) and (digit_slots > 0u)) {
+      std::string padding(digit_slots - digits.length(), zero_pad ? '0' : ' ');
+      digits.insert(0u, padding);
+   }
+
+   if (grouping) {
+      std::string grouped;
+      int count = 0;
+      for (auto iter = digits.rbegin(); iter != digits.rend(); ++iter) {
+         if ((count > 0) and ((count % 3) IS 0)) grouped.push_back(',');
+         grouped.push_back(*iter);
+         ++count;
+      }
+      std::reverse(grouped.begin(), grouped.end());
+      digits = grouped;
+   }
+
+   if (negative) digits.insert(digits.begin(), '-');
+   return digits;
+}
 
 //********************************************************************************************************************
 // Converts a value to a string representation.
@@ -8,18 +280,7 @@
 
 XPathVal XPathFunctionLibrary::function_string(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) {
-      if (Context.attribute_node) {
-         return XPathVal(Context.attribute_node->Value);
-      }
-
-      if (Context.context_node) {
-         kt::vector<XTag *> nodes = { Context.context_node };
-         XPathVal node_set_value(nodes);
-         return XPathVal(node_set_value.to_string());
-      }
-      return XPathVal(std::string());
-   }
+   if (Args.empty()) return XPathVal(context_string(Context));
    return XPathVal(xpath_lexical_string(Args[0]));
 }
 
@@ -56,10 +317,8 @@ XPathVal XPathFunctionLibrary::function_concat(const std::vector<XPathVal> &Args
 XPathVal XPathFunctionLibrary::function_codepoints_to_string(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(std::string());
-
    const XPathVal &sequence = Args[0];
-   size_t length = sequence_length(sequence);
+   size_t length = for_sequence_length(sequence);
    if (length IS 0) return XPathVal(std::string());
 
    std::string output;
@@ -96,28 +355,23 @@ XPathVal XPathFunctionLibrary::function_codepoints_to_string(const std::vector<X
 XPathVal XPathFunctionLibrary::function_string_to_codepoints(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(kt::vector<XTag *>());
-
-   std::string input = Args[0].to_string();
-
    SequenceBuilder builder;
-   size_t offset = 0;
-
-   while (offset < input.length()) {
-      int length = 0;
-      uint32_t code = UTF8ReadValue(std::string_view(input).substr(offset), &length);
-      if ((length <= 0) or (code IS 0)) {
-         code = (unsigned char)input[offset];
-         length = 1;
-      }
-
+   for (auto code : decode_codepoints(Args[0].to_string())) {
       append_value_to_sequence(integer_result(code), builder);
-
-      offset += (size_t)length;
    }
-
-   (void)Context;
    return make_sequence_value(std::move(builder));
+}
+
+//********************************************************************************************************************
+// String comparisons and substring searches share the optional codepoint collation.
+
+static bool check_string_collation(const std::vector<XPathVal> &Args, const XPathContext &Context)
+{
+   if (Args.size() < 3) return true;
+   auto collation = Args[2].to_string();
+   if (xpath_collation_supported(collation)) return true;
+   record_function_error(Context, std::format("FOCH0002: Unsupported collation '{}'.", collation));
+   return false;
 }
 
 //********************************************************************************************************************
@@ -126,17 +380,11 @@ XPathVal XPathFunctionLibrary::function_string_to_codepoints(const std::vector<X
 
 XPathVal XPathFunctionLibrary::function_compare(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal(kt::vector<XTag *>{});
-   if (arg_is_empty_sequence(Args[0]) or arg_is_empty_sequence(Args[1])) return XPathVal(kt::vector<XTag *>{});
+   if (not for_sequence_length(Args[0]) or not for_sequence_length(Args[1])) return XPathVal(kt::vector<XTag *>{});
 
    std::string left = Args[0].to_string();
    std::string right = Args[1].to_string();
-   std::string collation = (Args.size() > 2) ? Args[2].to_string() : std::string();
-
-   if (not collation.empty() and not xpath_collation_supported(collation)) {
-      record_function_error(Context, std::format("FOCH0002: Unsupported collation '{}'.", collation));
-      return XPathVal();
-   }
+   if (not check_string_collation(Args, Context)) return XPathVal();
 
    int result = 0;
    if (left < right) result = -1;
@@ -153,8 +401,7 @@ XPathVal XPathFunctionLibrary::function_compare(const std::vector<XPathVal> &Arg
 XPathVal XPathFunctionLibrary::function_codepoint_equal(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal();
-   if (Args[0].is_empty() or Args[1].is_empty()) return XPathVal();
+   if (not for_sequence_length(Args[0]) or not for_sequence_length(Args[1])) return XPathVal(NODES{});
 
    std::string first = Args[0].to_string();
    std::string second = Args[1].to_string();
@@ -169,10 +416,8 @@ XPathVal XPathFunctionLibrary::function_codepoint_equal(const std::vector<XPathV
 
 XPathVal XPathFunctionLibrary::function_starts_with(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() != 2) return XPathVal(false);
-   std::string str = Args[0].to_string();
-   std::string prefix = Args[1].to_string();
-   return XPathVal(str.substr(0, prefix.length()) IS prefix);
+   if (not check_string_collation(Args, Context)) return XPathVal();
+   return XPathVal(Args[0].to_string().starts_with(Args[1].to_string()));
 }
 
 //********************************************************************************************************************
@@ -181,13 +426,9 @@ XPathVal XPathFunctionLibrary::function_starts_with(const std::vector<XPathVal> 
 
 XPathVal XPathFunctionLibrary::function_ends_with(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() != 2) return XPathVal(false);
+   if (not check_string_collation(Args, Context)) return XPathVal();
 
-   std::string input = Args[0].to_string();
-   std::string suffix = Args[1].to_string();
-   if (suffix.length() > input.length()) return XPathVal(false);
-
-   return XPathVal(input.compare(input.length() - suffix.length(), suffix.length(), suffix) IS 0);
+   return XPathVal(Args[0].to_string().ends_with(Args[1].to_string()));
 }
 
 //********************************************************************************************************************
@@ -196,7 +437,7 @@ XPathVal XPathFunctionLibrary::function_ends_with(const std::vector<XPathVal> &A
 
 XPathVal XPathFunctionLibrary::function_contains(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() != 2) return XPathVal(false);
+   if (not check_string_collation(Args, Context)) return XPathVal();
    std::string str = Args[0].to_string();
    std::string substr = Args[1].to_string();
    return XPathVal(str.find(substr) != std::string::npos);
@@ -208,7 +449,7 @@ XPathVal XPathFunctionLibrary::function_contains(const std::vector<XPathVal> &Ar
 
 XPathVal XPathFunctionLibrary::function_substring_before(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() != 2) return XPathVal(std::string());
+   if (not check_string_collation(Args, Context)) return XPathVal();
 
    std::string source = Args[0].to_string();
    std::string pattern = Args[1].to_string();
@@ -227,7 +468,7 @@ XPathVal XPathFunctionLibrary::function_substring_before(const std::vector<XPath
 
 XPathVal XPathFunctionLibrary::function_substring_after(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() != 2) return XPathVal(std::string());
+   if (not check_string_collation(Args, Context)) return XPathVal();
 
    std::string source = Args[0].to_string();
    std::string pattern = Args[1].to_string();
@@ -246,8 +487,6 @@ XPathVal XPathFunctionLibrary::function_substring_after(const std::vector<XPathV
 
 XPathVal XPathFunctionLibrary::function_substring(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2 or Args.size() > 3) return XPathVal(std::string());
-
    std::string str = Args[0].to_string();
    if (str.empty()) return XPathVal(std::string());
 
@@ -289,15 +528,7 @@ XPathVal XPathFunctionLibrary::function_substring(const std::vector<XPathVal> &A
 
 XPathVal XPathFunctionLibrary::function_string_length(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   std::string str;
-   if (Args.empty()) {
-      if (Context.context_node) {
-         kt::vector<XTag *> nodes = { Context.context_node };
-         XPathVal node_set_value(nodes);
-         str = node_set_value.to_string();
-      }
-   }
-   else str = Args[0].to_string();
+   auto str = Args.empty() ? context_string(Context) : Args[0].to_string();
 
    size_t count = 0;
    size_t offset = 0;
@@ -316,15 +547,7 @@ XPathVal XPathFunctionLibrary::function_string_length(const std::vector<XPathVal
 
 XPathVal XPathFunctionLibrary::function_normalize_space(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   std::string str;
-   if (Args.empty()) {
-      if (Context.context_node) {
-         kt::vector<XTag *> nodes = { Context.context_node };
-         XPathVal node_set_value(nodes);
-         str = node_set_value.to_string();
-      }
-   }
-   else str = Args[0].to_string();
+   auto str = Args.empty() ? context_string(Context) : Args[0].to_string();
 
    // Remove leading and trailing whitespace, collapse internal whitespace
    size_t start = str.find_first_not_of(" \t\n\r");
@@ -360,8 +583,6 @@ XPathVal XPathFunctionLibrary::function_normalize_space(const std::vector<XPathV
 XPathVal XPathFunctionLibrary::function_normalize_unicode(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(std::string());
-
    std::string input = Args[0].to_string();
    std::string form = (Args.size() > 1) ? Args[1].to_string() : std::string("NFC");
 
@@ -381,12 +602,10 @@ XPathVal XPathFunctionLibrary::function_normalize_unicode(const std::vector<XPat
 
 XPathVal XPathFunctionLibrary::function_string_join(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(std::string());
-
    const XPathVal &sequence = Args[0];
    std::string separator = (Args.size() > 1) ? Args[1].to_string() : std::string();
 
-   size_t length = sequence_length(sequence);
+   size_t length = for_sequence_length(sequence);
    if (length IS 0) return XPathVal(std::string());
 
    std::string result;
@@ -404,8 +623,6 @@ XPathVal XPathFunctionLibrary::function_string_join(const std::vector<XPathVal> 
 // Example: translate("abcdef", "abc", "123") returns "123def"
 
 XPathVal XPathFunctionLibrary::function_translate(const std::vector<XPathVal> &Args, const XPathContext &Context) {
-   if (Args.size() != 3) return XPathVal(std::string());
-
    std::string source = Args[0].to_string();
    std::string from = Args[1].to_string();
    std::string to = Args[2].to_string();
@@ -514,6 +731,36 @@ XPathVal XPathFunctionLibrary::function_escape_html_uri(const std::vector<XPathV
 //********************************************************************************************************************
 // All regular expression functions share the same flag handling and release the compiled pattern on every exit.
 
+//********************************************************************************************************************
+// Constructs a regex option flags set from a string of XPath regex flags. Supported flags: 'i' (case-insensitive),
+// 'm' (multi-line mode), 's' (dot matches all). Unrecognised flags set the UnsupportedFlag if provided.
+
+static REGEX build_regex_options(const std::string &Flags, bool *UnsupportedFlag)
+{
+   REGEX options = REGEX::NIL;
+
+   for (char flag : Flags) {
+      if (flag IS 'i') options |= REGEX::ICASE;
+      else if (flag IS 'm') options |= REGEX::MULTILINE;
+      else if (flag IS 's') options |= REGEX::DOT_ALL;
+      else if (UnsupportedFlag) *UnsupportedFlag = true;
+   }
+
+   return options;
+}
+
+//********************************************************************************************************************
+// Maintains state for the analyze-string function during regex matching. Tracks the builder accumulating results,
+// the input string data, and the last processed offset to identify gaps between matches.
+
+struct AnalyzeStringState
+{
+   SequenceBuilder *builder;
+   const char *input_data;
+   size_t input_length;
+   size_t last_offset;
+};
+
 using XPathRegex = std::unique_ptr<Regex, decltype([](Regex *Pattern) { FreeResource(Pattern); })>;
 
 static XPathRegex compile_xpath_regex(const std::string &Pattern, const std::string &Flags, const XPathContext &Context)
@@ -542,8 +789,6 @@ static XPathRegex compile_xpath_regex(const std::string &Pattern, const std::str
 
 XPathVal XPathFunctionLibrary::function_matches(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2 or Args.size() > 3) return XPathVal(false);
-
    std::string input = Args[0].to_string();
    std::string pattern = Args[1].to_string();
    std::string flags = (Args.size() IS 3) ? Args[2].to_string() : std::string();
@@ -559,8 +804,6 @@ XPathVal XPathFunctionLibrary::function_matches(const std::vector<XPathVal> &Arg
 
 XPathVal XPathFunctionLibrary::function_replace(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if ((Args.size() < 3) or (Args.size() > 4)) return XPathVal(std::string());
-
    std::string input = Args[0].to_string();
    std::string pattern = Args[1].to_string();
    std::string replacement = Args[2].to_string();
@@ -580,8 +823,6 @@ XPathVal XPathFunctionLibrary::function_replace(const std::vector<XPathVal> &Arg
 
 XPathVal XPathFunctionLibrary::function_tokenize(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if ((Args.size() < 2) or (Args.size() > 3)) return XPathVal(kt::vector<XTag *>());
-
    std::string input = Args[0].to_string();
    std::string pattern = Args[1].to_string();
    std::string flags = (Args.size() IS 3) ? Args[2].to_string() : std::string();
@@ -658,8 +899,6 @@ static ERR analyze_string_cb(int Index, std::vector<std::string_view> &Captures,
 
 XPathVal XPathFunctionLibrary::function_analyze_string(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if ((Args.size() < 2) or (Args.size() > 3)) return XPathVal(kt::vector<XTag *>());
-
    std::string input   = Args[0].to_string();
    std::string pattern = Args[1].to_string();
    std::string flags   = (Args.size() > 2) ? Args[2].to_string() : std::string();
@@ -693,65 +932,21 @@ XPathVal XPathFunctionLibrary::function_analyze_string(const std::vector<XPathVa
 
 XPathVal XPathFunctionLibrary::function_resolve_uri(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal();
-
    std::string relative = Args[0].to_string();
    std::string base;
 
-   if ((Args.size() > 1) and (not Args[1].is_empty())) base = Args[1].to_string();
+   if ((Args.size() > 1) and for_sequence_length(Args[1])) base = Args[1].to_string();
    else if (Context.prolog and not Context.prolog->static_base_uri.empty()) base = Context.prolog->static_base_uri;
    else if (Context.xml) base = Context.xml->Path;
 
-   if (arg_is_empty_sequence(Args[0])) return XPathVal(NODES{});
+   if (not for_sequence_length(Args[0])) return XPathVal(NODES{});
    if ((Args.size() IS 1) and base.empty()) {
       record_function_error(Context, "FONS0005: No static base URI is available.");
       return XPathVal();
    }
    if (relative.empty()) return XPathVal(base);
-   if (is_absolute_uri(relative)) return XPathVal(relative);
-   return XPathVal(resolve_relative_uri(relative, base));
-}
-
-//********************************************************************************************************************
-static XPathVal format_calendar_value(const std::vector<XPathVal> &Args, const XPathContext &Context,
-   bool (*Parse)(std::string_view, DateTimeComponents &))
-{
-   if (Args[0].is_empty()) return XPathVal();
-   if ((Args.size() > 2) and (not Args[2].is_empty()) and Context.expression_unsupported) {
-      *Context.expression_unsupported = true;
-   }
-
-   auto value = Args[0].to_string();
-   DateTimeComponents parts;
-   if (not Parse(value, parts)) return XPathVal(value);
-   return XPathVal(format_with_picture(parts, Args[1].to_string()));
-}
-
-//********************************************************************************************************************
-// Formats a date value according to a picture string.
-// Example: format-date("2024-01-15", "[Y0001]-[M01]-[D01]") returns "2024-01-15"
-
-XPathVal XPathFunctionLibrary::function_format_date(const std::vector<XPathVal> &Args, const XPathContext &Context)
-{
-   return format_calendar_value(Args, Context, parse_date_value);
-}
-
-//********************************************************************************************************************
-// Formats a time value according to a picture string.
-// Example: format-time("14:30:00", "[H01]:[m01]") returns "14:30"
-
-XPathVal XPathFunctionLibrary::function_format_time(const std::vector<XPathVal> &Args, const XPathContext &Context)
-{
-   return format_calendar_value(Args, Context, parse_time_value);
-}
-
-//********************************************************************************************************************
-// Formats a date-time value according to a picture string.
-// Example: format-dateTime("2024-01-15T14:30:00", "[Y]-[M01]-[D01] [H01]:[m]") returns "2024-01-15 14:30"
-
-XPathVal XPathFunctionLibrary::function_format_date_time(const std::vector<XPathVal> &Args, const XPathContext &Context)
-{
-   return format_calendar_value(Args, Context, parse_date_time_components);
+   if (xml::uri::is_absolute_uri(relative)) return XPathVal(relative);
+   return XPathVal(xml::uri::resolve_relative_uri(relative, base));
 }
 
 //********************************************************************************************************************
@@ -760,12 +955,10 @@ XPathVal XPathFunctionLibrary::function_format_date_time(const std::vector<XPath
 
 XPathVal XPathFunctionLibrary::function_format_integer(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal(std::string());
-
    double number = Args[0].to_number();
    if (std::isnan(number) or std::isinf(number)) return XPathVal(std::string());
 
-   if (Args.size() > 2 and not Args[2].is_empty()) {
+   if (Args.size() > 2 and for_sequence_length(Args[2])) {
       if (Context.expression_unsupported) *Context.expression_unsupported = true;
    }
 

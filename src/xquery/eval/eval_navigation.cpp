@@ -1,20 +1,4 @@
-// XPath Evaluator Navigation and Location Path Processing
-//
-// This translation unit implements location path evaluation for XPath, including axis navigation, node test
-// matching, predicate application, and step sequencing.  It bridges the abstract syntax tree representation
-// of location paths with the concrete traversal operations provided by the axis evaluator.
-//
-// Key functionality:
-//   - Location path evaluation (evaluate_location_path, evaluate_step_ast)
-//   - Axis dispatch and candidate filtering (dispatch_axis, expand_axis_candidates)
-//   - Node test matching against tag names, wildcards, and node types (match_node_test)
-//   - Predicate application to candidate node sets (apply_predicates_to_candidates)
-//   - Step sequencing for multi-step location paths (evaluate_step_sequence)
-//   - Integration with the callback mechanism for query results (invoke_callback, process_step_matches)
-//
-// The navigation system maintains document order semantics, applies predicates in the correct context,
-// and handles both relative and absolute location paths.  By separating navigation concerns from
-// expression evaluation, the code remains modular and testable.
+// Expand axes into node and attribute candidates and match node tests against them.
 
 #include "eval_detail.h"
 #include "../functions/accessor_support.h"
@@ -57,198 +41,80 @@ std::vector<XPathEvaluator::AxisMatch> XPathEvaluator::dispatch_axis(AxisType Ax
       return false;
    };
 
-   auto append_nodes = [this, &matches, &is_within_root_scope](NODES &nodes) {
+   auto append_axis = [&](AxisType Kind, XTag *Node) {
+      auto &nodes = arena.acquire_node_vector();
+      axis_evaluator.evaluate_axis(Kind, Node, nodes);
       matches.reserve(matches.size() + nodes.size());
       for (auto *node : nodes) {
-         if (not is_within_root_scope(node)) continue;
-         matches.push_back({ node, nullptr });
+         if (is_within_root_scope(node)) matches.push_back({ node, nullptr });
       }
       arena.release_node_vector(nodes);
    };
 
    bool attribute_context = ContextAttribute != nullptr;
-   bool context_in_scope = (not scope_active) or is_within_root_scope(ContextNode);
+   bool context_in_scope = is_within_root_scope(ContextNode);
 
    switch (Axis) {
-      case AxisType::CHILD: {
-         if (attribute_context) break;
-
-         if (not ContextNode) {
-            if (root_scope) {
-               matches.push_back({ root_scope, nullptr });
-            }
-            else if (xml) {
-               for (auto &tag : xml->Tags) {
-                  if (not tag.isTag()) continue;
-                  matches.push_back({ &tag, nullptr });
-               }
-            }
-         }
-         else {
-            auto &child_buffer = arena.acquire_node_vector();
-            axis_evaluator.evaluate_axis(AxisType::CHILD, ContextNode, child_buffer);
-            append_nodes(child_buffer);
-         }
-         break;
-      }
-
-      case AxisType::DESCENDANT: {
-         if (attribute_context) break;
-
-         if (not ContextNode) {
-            if (root_scope) {
-               matches.push_back({ root_scope, nullptr });
-               auto &desc_buffer = arena.acquire_node_vector();
-               axis_evaluator.evaluate_axis(AxisType::DESCENDANT, root_scope, desc_buffer);
-               append_nodes(desc_buffer);
-            }
-            else if (xml) {
-               for (auto &tag : xml->Tags) {
-                  if (not tag.isTag()) continue;
-                  matches.push_back({ &tag, nullptr });
-                  auto &desc_buffer = arena.acquire_node_vector();
-                  axis_evaluator.evaluate_axis(AxisType::DESCENDANT, &tag, desc_buffer);
-                  append_nodes(desc_buffer);
-               }
-            }
-         }
-         else {
-            auto &desc_buffer = arena.acquire_node_vector();
-            axis_evaluator.evaluate_axis(AxisType::DESCENDANT, ContextNode, desc_buffer);
-            append_nodes(desc_buffer);
-         }
-         break;
-      }
-
+      case AxisType::CHILD:
+      case AxisType::DESCENDANT:
       case AxisType::DESCENDANT_OR_SELF: {
-         if (attribute_context) {
-            if (context_in_scope) matches.push_back({ ContextNode, ContextAttribute });
+         if (Axis IS AxisType::DESCENDANT_OR_SELF) {
+            if (context_in_scope or (not ContextNode and not attribute_context)) {
+               matches.push_back({ ContextNode, ContextAttribute });
+            }
+         }
+         if (attribute_context) break;
+
+         bool descend = Axis != AxisType::CHILD;
+         if (ContextNode) {
+            append_axis(descend ? AxisType::DESCENDANT : AxisType::CHILD, ContextNode);
             break;
          }
 
-         if (not ContextNode) {
-            matches.push_back({ nullptr, nullptr });
-            if (root_scope) {
-               matches.push_back({ root_scope, nullptr });
-               auto &desc_buffer = arena.acquire_node_vector();
-               axis_evaluator.evaluate_axis(AxisType::DESCENDANT, root_scope, desc_buffer);
-               append_nodes(desc_buffer);
+         auto append_root = [&](XTag *Root) {
+            matches.push_back({ Root, nullptr });
+            if (descend) append_axis(AxisType::DESCENDANT, Root);
+         };
+         if (root_scope) append_root(root_scope);
+         else if (xml) {
+            for (auto &tag : xml->Tags) {
+               if (tag.isTag()) append_root(&tag);
             }
-            else if (xml) {
-               for (auto &tag : xml->Tags) {
-                  if (not tag.isTag()) continue;
-                  matches.push_back({ &tag, nullptr });
-                  auto &desc_buffer = arena.acquire_node_vector();
-                  axis_evaluator.evaluate_axis(AxisType::DESCENDANT, &tag, desc_buffer);
-                  append_nodes(desc_buffer);
-               }
-            }
-         }
-         else {
-            if (context_in_scope) matches.push_back({ ContextNode, nullptr });
-            auto &desc_buffer = arena.acquire_node_vector();
-            axis_evaluator.evaluate_axis(AxisType::DESCENDANT, ContextNode, desc_buffer);
-            append_nodes(desc_buffer);
          }
          break;
       }
 
-      case AxisType::SELF: {
-         if (attribute_context) {
-            if (context_in_scope) matches.push_back({ ContextNode, ContextAttribute });
-         }
-         else if (context_in_scope) matches.push_back({ ContextNode, nullptr });
+      case AxisType::SELF:
+         if (context_in_scope) matches.push_back({ ContextNode, ContextAttribute });
          break;
-      }
 
-      case AxisType::PARENT: {
+      case AxisType::PARENT:
          if (attribute_context) {
             if (ContextNode and context_in_scope) matches.push_back({ ContextNode, nullptr });
          }
-         else if (ContextNode) {
-            auto &parent_buffer = arena.acquire_node_vector();
-            axis_evaluator.evaluate_axis(AxisType::PARENT, ContextNode, parent_buffer);
-            append_nodes(parent_buffer);
-         }
+         else if (ContextNode) append_axis(Axis, ContextNode);
          break;
-      }
 
-      case AxisType::ANCESTOR: {
-         if (attribute_context) {
-            if (ContextNode and context_in_scope) {
-               matches.push_back({ ContextNode, nullptr });
-               auto &ancestor_buffer = arena.acquire_node_vector();
-               axis_evaluator.evaluate_axis(AxisType::ANCESTOR, ContextNode, ancestor_buffer);
-               append_nodes(ancestor_buffer);
+      case AxisType::ANCESTOR:
+      case AxisType::ANCESTOR_OR_SELF:
+         if (Axis IS AxisType::ANCESTOR_OR_SELF) {
+            if (not context_in_scope) {
+               matches.push_back({ nullptr, nullptr });
+               break;
             }
-         }
-         else if (ContextNode) {
-            auto &ancestor_buffer = arena.acquire_node_vector();
-            axis_evaluator.evaluate_axis(AxisType::ANCESTOR, ContextNode, ancestor_buffer);
-            append_nodes(ancestor_buffer);
-         }
-         break;
-      }
-
-      case AxisType::ANCESTOR_OR_SELF: {
-         if (attribute_context and context_in_scope) {
             matches.push_back({ ContextNode, ContextAttribute });
-            if (ContextNode) {
-               matches.push_back({ ContextNode, nullptr });
-               auto &ancestor_buffer = arena.acquire_node_vector();
-               axis_evaluator.evaluate_axis(AxisType::ANCESTOR, ContextNode, ancestor_buffer);
-               append_nodes(ancestor_buffer);
-            }
          }
-         else if (ContextNode and context_in_scope) {
-            matches.push_back({ ContextNode, nullptr });
-            auto &ancestor_buffer = arena.acquire_node_vector();
-            axis_evaluator.evaluate_axis(AxisType::ANCESTOR, ContextNode, ancestor_buffer);
-            append_nodes(ancestor_buffer);
-         }
-         else matches.push_back({ nullptr, nullptr });
+         if (not ContextNode or (attribute_context and not context_in_scope)) break;
+         if (attribute_context) matches.push_back({ ContextNode, nullptr });
+         append_axis(AxisType::ANCESTOR, ContextNode);
          break;
-      }
 
-      case AxisType::FOLLOWING_SIBLING: {
-         if (attribute_context) break;
-         if (ContextNode) {
-            auto &sibling_buffer = arena.acquire_node_vector();
-            axis_evaluator.evaluate_axis(AxisType::FOLLOWING_SIBLING, ContextNode, sibling_buffer);
-            append_nodes(sibling_buffer);
-         }
+      case AxisType::FOLLOWING_SIBLING:
+      case AxisType::PRECEDING_SIBLING:
+      case AxisType::FOLLOWING:
+      case AxisType::PRECEDING:
+         if (ContextNode and not attribute_context) append_axis(Axis, ContextNode);
          break;
-      }
-
-      case AxisType::PRECEDING_SIBLING: {
-         if (attribute_context) break;
-         if (ContextNode) {
-            auto &sibling_buffer = arena.acquire_node_vector();
-            axis_evaluator.evaluate_axis(AxisType::PRECEDING_SIBLING, ContextNode, sibling_buffer);
-            append_nodes(sibling_buffer);
-         }
-         break;
-      }
-
-      case AxisType::FOLLOWING: {
-         if (attribute_context) break;
-         if (ContextNode) {
-            auto &following_buffer = arena.acquire_node_vector();
-            axis_evaluator.evaluate_axis(AxisType::FOLLOWING, ContextNode, following_buffer);
-            append_nodes(following_buffer);
-         }
-         break;
-      }
-
-      case AxisType::PRECEDING: {
-         if (attribute_context) break;
-         if (ContextNode) {
-            auto &preceding_buffer = arena.acquire_node_vector();
-            axis_evaluator.evaluate_axis(AxisType::PRECEDING, ContextNode, preceding_buffer);
-            append_nodes(preceding_buffer);
-         }
-         break;
-      }
 
       case AxisType::ATTRIBUTE: {
          if (attribute_context) break;
@@ -265,17 +131,7 @@ std::vector<XPathEvaluator::AxisMatch> XPathEvaluator::dispatch_axis(AxisType Ax
       }
 
       case AxisType::NAMESPACE: {
-         // Namespace axis is not supported. Record an error and return no matches.
-         // See XPST0134: The namespace axis is not supported.
          record_error("XPST0134: The namespace axis is not supported.", true);
-
-         // Former code:
-         //if (attribute_context) break;
-         //if (ContextNode) {
-         //   auto &namespace_buffer = arena.acquire_node_vector();
-         //   axis_evaluator.evaluate_axis(AxisType::NAMESPACE, ContextNode, namespace_buffer);
-         //   append_nodes(namespace_buffer);
-         //}
          break;
       }
    }
@@ -289,7 +145,8 @@ std::vector<XPathEvaluator::AxisMatch> XPathEvaluator::dispatch_axis(AxisType Ax
 // instruction tests. Supports both attribute and element matching based on the axis type, with full wildcard
 // support for both prefixes and local names.
 
-bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, XTag *Candidate, const XMLAttrib *Attribute, uint32_t CurrentPrefix)
+bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, XTag *Candidate,
+   const XMLAttrib *Attribute)
 {
    bool attribute_axis = (Axis IS AxisType::ATTRIBUTE) or ((Axis IS AxisType::SELF) and (Attribute != nullptr));
 
@@ -413,57 +270,40 @@ bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, X
       }
    }
 
+   if (NodeTest->type IS XQueryNodeType::NAME_TEST) {
+      if (attribute_axis ? not Attribute : not Candidate) return false;
+      std::string_view test = NodeTest->value;
+      if (test.empty()) return false;
+      std::string_view actual = attribute_axis ? std::string_view(Attribute->Name) : Candidate->name();
+      if (xml and ((xml->Flags & XMF::NAMESPACE_AWARE) IS XMF::NIL)) {
+         if (not attribute_axis and (test.find('*') != test.npos)) return kt::wildcmp(test, actual);
+         return kt::iequals(test, actual);
+      }
+
+      auto split = [](std::string_view Name) {
+         auto colon = Name.find(':');
+         if (colon IS Name.npos) return std::pair(std::string_view(), Name);
+         return std::pair(Name.substr(0, colon), Name.substr(colon + 1));
+      };
+      auto [prefix, local] = split(test);
+      auto [actual_prefix, actual_local] = split(actual);
+      bool wildcard = local.find('*') != local.npos;
+      if (wildcard ? not kt::wildcmp(local, actual_local) : not kt::iequals(local, actual_local)) return false;
+      if (prefix IS "*") return attribute_axis or Candidate->isTag();
+      if (prefix.empty()) {
+         if (attribute_axis) return actual_prefix.empty();
+         return Candidate->NamespaceID IS test_namespace({}).value_or(0);
+      }
+      auto expected = test_namespace(prefix);
+      if (not expected) return false;
+      if (not attribute_axis) return Candidate->NamespaceID IS *expected;
+      return not actual_prefix.empty() and (resolve_namespace(actual_prefix, Candidate) IS expected);
+   }
+
    if (attribute_axis) {
       if (not Attribute) return false;
       if (NodeTest->type IS XQueryNodeType::NODE_TYPE_TEST) return NodeTest->value IS "node";
-      if (NodeTest->type IS XQueryNodeType::WILDCARD) return true;
-
-      if (NodeTest->type IS XQueryNodeType::NAME_TEST) {
-         std::string_view test_name = NodeTest->value;
-         if (test_name.empty()) return false;
-
-         std::string_view attribute_name = Attribute->Name;
-
-         std::string_view expected_prefix;
-         std::string_view expected_local = test_name;
-
-         if (auto colon = test_name.find(':'); colon != std::string::npos) {
-            expected_prefix = test_name.substr(0, colon);
-            expected_local = test_name.substr(colon + 1);
-         }
-
-         std::string_view candidate_prefix;
-         std::string_view candidate_local = attribute_name;
-
-         if (auto colon = attribute_name.find(':'); colon != std::string::npos) {
-            candidate_prefix = attribute_name.substr(0, colon);
-            candidate_local = attribute_name.substr(colon + 1);
-         }
-
-         bool wildcard_local = expected_local.find('*') != std::string::npos;
-         bool local_matches = wildcard_local ? kt::wildcmp(expected_local, candidate_local) : kt::iequals(expected_local, candidate_local);
-         if (not local_matches) return false;
-
-         if ((not xml) or ((xml->Flags & XMF::NAMESPACE_AWARE) != XMF::NIL)) {
-            bool wildcard_prefix = (not expected_prefix.empty()) and (expected_prefix IS "*");
-            if (wildcard_prefix) return true;
-
-            if (not expected_prefix.empty()) {
-               auto expected_hash = test_namespace(expected_prefix);
-               if (not expected_hash) return false;
-               if (candidate_prefix.empty()) return false;
-               auto candidate_hash = resolve_namespace(candidate_prefix, Candidate);
-               if (not candidate_hash) return false;
-               return *candidate_hash IS *expected_hash;
-            }
-
-            return candidate_prefix.empty();
-         }
-
-         return kt::iequals(test_name, attribute_name);
-      }
-
-      return false;
+      return NodeTest->type IS XQueryNodeType::WILDCARD;
    }
 
    if (NodeTest->type IS XQueryNodeType::NODE_TYPE_TEST) {
@@ -503,52 +343,6 @@ bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, X
 
    if (NodeTest->type IS XQueryNodeType::WILDCARD) {
       return Candidate->isTag() and ((Candidate->Flags & (XTF::INSTRUCTION | XTF::COMMENT)) IS XTF::NIL);
-   }
-
-   if (NodeTest->type IS XQueryNodeType::NAME_TEST) {
-      std::string_view test_name = NodeTest->value;
-      if (test_name.empty()) return false;
-
-      std::string_view candidate_name = Candidate->name();
-
-      if ((not xml) or ((xml->Flags & XMF::NAMESPACE_AWARE) != XMF::NIL)) {
-         std::string_view expected_prefix;
-         std::string_view expected_local = test_name;
-
-         if (auto colon = test_name.find(':'); colon != std::string::npos) {
-            expected_prefix = test_name.substr(0, colon);
-            expected_local = test_name.substr(colon + 1);
-         }
-
-         std::string_view candidate_prefix;
-         std::string_view candidate_local = candidate_name;
-
-         if (auto colon = candidate_name.find(':'); colon != std::string::npos) {
-            candidate_prefix = candidate_name.substr(0, colon);
-            candidate_local = candidate_name.substr(colon + 1);
-         }
-
-         bool wildcard_local = expected_local.find('*') != std::string::npos;
-         bool name_matches = wildcard_local ? kt::wildcmp(expected_local, candidate_local) : kt::iequals(expected_local, candidate_local);
-         if (not name_matches) return false;
-
-         if (not expected_prefix.empty()) {
-            bool wildcard_prefix = expected_prefix IS "*";
-            if (wildcard_prefix) return Candidate->isTag();
-
-            auto expected_hash = test_namespace(expected_prefix);
-            if (not expected_hash) return false;
-            return Candidate->NamespaceID IS *expected_hash;
-         }
-
-         auto default_hash = test_namespace({});
-         uint32_t expected_namespace = default_hash ? *default_hash : 0u;
-         return Candidate->NamespaceID IS expected_namespace;
-      }
-
-      if (test_name.find('*') != std::string::npos) return kt::wildcmp(test_name, candidate_name);
-
-      return kt::iequals(test_name, candidate_name);
    }
 
    return false;

@@ -40,52 +40,49 @@ constexpr static std::array axis_mappings {
 
 void AxisEvaluator::evaluate_axis(AxisType Axis, XTag *ContextNode, NODES &Output) {
    Output.clear();
-   if (ContextNode) {
-      size_t hint = estimate_result_size(Axis, ContextNode);
-      if (hint > 0) Output.reserve(hint);
-   }
+   if (not ContextNode) return;
+   Output.reserve(estimate_result_size(Axis, ContextNode));
 
    switch (Axis) {
       case AxisType::CHILD:
-         if (ContextNode) evaluate_child_axis(ContextNode, Output);
+         evaluate_child_axis(ContextNode, Output);
          break;
       case AxisType::DESCENDANT:
-         if (ContextNode) evaluate_descendant_axis(ContextNode, Output);
+         evaluate_descendant_axis(ContextNode, Output);
          break;
       case AxisType::PARENT:
-         if (ContextNode) evaluate_parent_axis(ContextNode, Output);
+         evaluate_parent_axis(ContextNode, Output);
          break;
       case AxisType::ANCESTOR:
-         if (ContextNode) evaluate_ancestor_axis(ContextNode, Output);
+         evaluate_ancestor_axis(ContextNode, Output);
          break;
       case AxisType::FOLLOWING_SIBLING:
-         if (ContextNode) evaluate_following_sibling_axis(ContextNode, Output);
+         evaluate_following_sibling_axis(ContextNode, Output);
          break;
       case AxisType::PRECEDING_SIBLING:
-         if (ContextNode) evaluate_preceding_sibling_axis(ContextNode, Output);
+         evaluate_preceding_sibling_axis(ContextNode, Output);
          break;
       case AxisType::FOLLOWING:
-         if (ContextNode) evaluate_following_axis(ContextNode, Output);
-         break;
       case AxisType::PRECEDING:
-         if (ContextNode) evaluate_preceding_axis(ContextNode, Output);
+         evaluate_document_axis(Axis, ContextNode, Output);
          break;
       case AxisType::NAMESPACE:
-         if (ContextNode) evaluate_namespace_axis(ContextNode, Output);
+         evaluate_namespace_axis(ContextNode, Output);
          break;
       case AxisType::SELF:
-         if (ContextNode) evaluate_self_axis(ContextNode, Output);
+         evaluate_self_axis(ContextNode, Output);
          break;
       case AxisType::DESCENDANT_OR_SELF:
-         if (ContextNode) evaluate_descendant_or_self_axis(ContextNode, Output);
+         evaluate_descendant_or_self_axis(ContextNode, Output);
          break;
       case AxisType::ANCESTOR_OR_SELF:
-         if (ContextNode) evaluate_ancestor_or_self_axis(ContextNode, Output);
+         evaluate_ancestor_or_self_axis(ContextNode, Output);
          break;
       default:
          break;
    }
 }
+
 //********************************************************************************************************************
 // Clear any synthetic namespace nodes created by namespace axis evaluation.
 
@@ -246,23 +243,15 @@ void AxisEvaluator::evaluate_child_axis(XTag *Node, NODES &Output)
 }
 
 //********************************************************************************************************************
-// Depth-first walk that flattens all descendant tags beneath the context node.
-//
-// Nodes must be output in document order because positional predicates are applied to the results before they are
-// sorted.  The stack holds the unvisited siblings of each open branch as a pair of pointers, so its size is limited by
-// the depth of the tree.
+// Append a range of sibling subtrees in document order. The stack holds the unvisited siblings of each
+// open branch as a pair of pointers, so its size is limited by the depth of the tree.
 
-void AxisEvaluator::evaluate_descendant_axis(XTag *Node, NODES &Output)
+void AxisEvaluator::append_subtrees(std::span<XTag> Roots, NODES &Output)
 {
-   Output.clear();
-   if ((!Node) or (Node->Children.empty())) return;
-
-   Output.reserve(Node->Children.size() * 4);
-
+   if (Roots.empty()) return;
    auto &stack = arena.acquire_node_vector();
-
-   XTag *current = Node->Children.data();
-   XTag *end = current + Node->Children.size();
+   XTag *current = Roots.data();
+   XTag *end = current + Roots.size();
 
    while (true) {
       Output.push_back(current);
@@ -288,6 +277,13 @@ void AxisEvaluator::evaluate_descendant_axis(XTag *Node, NODES &Output)
    }
 
    arena.release_node_vector(stack);
+}
+
+//********************************************************************************************************************
+
+void AxisEvaluator::evaluate_descendant_axis(XTag *Node, NODES &Output)
+{
+   append_subtrees(Node->Children, Output);
 }
 
 //********************************************************************************************************************
@@ -369,50 +365,25 @@ void AxisEvaluator::evaluate_preceding_sibling_axis(XTag *Node, NODES &Output)
 }
 
 //********************************************************************************************************************
-// Following axis enumerates nodes that appear after the context node in document order.
+// Walk up the tree once, skipping the context subtree and its ancestors. Reverse only the range just
+// appended for each preceding step so positional predicates see the nearest nodes first.
 
-void AxisEvaluator::evaluate_following_axis(XTag *Node, NODES &Output)
+void AxisEvaluator::evaluate_document_axis(AxisType Axis, XTag *Node, NODES &Output)
 {
-   Output.clear();
-   if (!Node) return;
+   while (auto *parent = find_parent(Node)) {
+      std::span<XTag> siblings(parent->Children);
+      auto self = std::ranges::find_if(siblings, [Node](XTag &Child) { return &Child IS Node; });
+      if (self IS siblings.end()) break;
 
-   auto *parent_for_hint = find_parent(Node);
-   auto &siblings = arena.acquire_node_vector(parent_for_hint ? parent_for_hint->Children.size() : 0);
-   evaluate_following_sibling_axis(Node, siblings);
-
-   for (auto *sibling : siblings) {
-      Output.push_back(sibling);
-
-      if (sibling->isTag()) {
-         auto &descendants = arena.acquire_node_vector();
-         evaluate_descendant_axis(sibling, descendants);
-         Output.insert(Output.end(), descendants.begin(), descendants.end());
-         arena.release_node_vector(descendants);
+      auto index = size_t(self - siblings.begin());
+      if (Axis IS AxisType::FOLLOWING) append_subtrees(siblings.subspan(index + 1), Output);
+      else {
+         auto start = Output.size();
+         append_subtrees(siblings.first(index), Output);
+         std::reverse(Output.begin() + start, Output.end());
       }
+      Node = parent;
    }
-
-   arena.release_node_vector(siblings);
-
-   if (auto *parent = find_parent(Node)) {
-      auto &parent_following = arena.acquire_node_vector(estimate_result_size(AxisType::FOLLOWING, parent));
-      evaluate_following_axis(parent, parent_following);
-      Output.insert(Output.end(), parent_following.begin(), parent_following.end());
-      arena.release_node_vector(parent_following);
-   }
-}
-
-//********************************************************************************************************************
-// Helper that traverses a subtree in reverse document order, used by the preceding axis.
-
-void AxisEvaluator::collect_subtree_reverse(XTag *Node, NODES &Output)
-{
-   if (!Node) return;
-
-   for (auto child = Node->Children.rbegin(); child != Node->Children.rend(); ++child) {
-      collect_subtree_reverse(&(*child), Output);
-   }
-
-   Output.push_back(Node);
 }
 
 //********************************************************************************************************************
@@ -534,32 +505,6 @@ void AxisEvaluator::recycle_namespace_nodes()
 }
 
 //********************************************************************************************************************
-// Preceding axis mirrors the following axis but in reverse.
-
-void AxisEvaluator::evaluate_preceding_axis(XTag *Node, NODES &Output)
-{
-   Output.clear();
-   if (!Node) return;
-
-   auto &preceding_siblings = arena.acquire_node_vector([&]() -> size_t {
-      auto *p = find_parent(Node);
-      return p ? p->Children.size() : 0;
-   }());
-   evaluate_preceding_sibling_axis(Node, preceding_siblings);
-   for (auto *sibling : preceding_siblings) {
-      collect_subtree_reverse(sibling, Output);
-   }
-   arena.release_node_vector(preceding_siblings);
-
-   if (auto *parent = find_parent(Node)) {
-      auto &parent_preceding = arena.acquire_node_vector(estimate_result_size(AxisType::PRECEDING, parent));
-      evaluate_preceding_axis(parent, parent_preceding);
-      Output.insert(Output.end(), parent_preceding.begin(), parent_preceding.end());
-      arena.release_node_vector(parent_preceding);
-   }
-}
-
-//********************************************************************************************************************
 // Namespace axis is modelled with transient nodes that expose in-scope prefix mappings.
 // Optimized version using flat vector approach and node pooling.
 
@@ -611,10 +556,7 @@ void AxisEvaluator::evaluate_descendant_or_self_axis(XTag *Node, NODES &Output)
 
    Output.push_back(Node);
 
-   auto &descendants = arena.acquire_node_vector(Node->Children.size() * 4);
-   evaluate_descendant_axis(Node, descendants);
-   Output.insert(Output.end(), descendants.begin(), descendants.end());
-   arena.release_node_vector(descendants);
+   append_subtrees(Node->Children, Output);
 }
 
 //********************************************************************************************************************

@@ -25,7 +25,7 @@ namespace
 
    ArrayIndexState parse_array_index(const XPathVal &IndexArg, size_t Length, size_t &OutIndex, const XPathContext &Context)
    {
-      size_t count = sequence_length(IndexArg);
+      size_t count = for_sequence_length(IndexArg);
       if (count IS 0) {
          flag_xpath_unsupported(Context);
          return ArrayIndexState::Invalid;
@@ -50,22 +50,6 @@ namespace
       return ArrayIndexState::Valid;
    }
 
-   size_t compute_insert_index(const XPathVal &IndexArg, size_t Length)
-   {
-      size_t count = sequence_length(IndexArg);
-      if (count IS 0) return 0;
-
-      XPathVal numeric = extract_sequence_item(IndexArg, 0);
-      double value = numeric.to_number();
-      if (std::isnan(value)) return 0;
-      if (std::isinf(value)) return (value > 0.0) ? Length : 0;
-
-      long long floored = (long long)std::floor(value);
-      if (floored <= 1) return 0;
-      if (floored > (long long)Length) return Length;
-      return (size_t)(floored - 1);
-   }
-
    void flatten_member(const XPathValueSequence &Member, const XPathContext &Context, XPathArrayStorage &Target)
    {
       XPathVal runtime = materialise_sequence_with_context(Member, Context);
@@ -80,7 +64,6 @@ namespace
 
 XPathVal XPathFunctionLibrary::function_array_size(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(0.0);
    const XPathArrayStorage *storage = view_array_storage(Args[0]);
    if (!storage) return XPathVal(0.0);
    return XPathVal(double(storage->size()));
@@ -88,7 +71,6 @@ XPathVal XPathFunctionLibrary::function_array_size(const std::vector<XPathVal> &
 
 XPathVal XPathFunctionLibrary::function_array_get(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal(kt::vector<XTag *>{});
    const XPathArrayStorage *storage = view_array_storage(Args[0]);
    if (!storage) return XPathVal(kt::vector<XTag *>{});
 
@@ -110,8 +92,6 @@ XPathVal XPathFunctionLibrary::function_array_get(const std::vector<XPathVal> &A
 
 XPathVal XPathFunctionLibrary::function_array_append(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return (Args.empty()) ? make_array_result(std::make_shared<XPathArrayStorage>()) : Args[0];
-
    auto storage = clone_array_storage(Args[0]);
    XPathValueSequence member;
    store_value_in_sequence(Args[1], member);
@@ -121,8 +101,6 @@ XPathVal XPathFunctionLibrary::function_array_append(const std::vector<XPathVal>
 
 XPathVal XPathFunctionLibrary::function_array_insert_before(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 3) return (Args.empty()) ? make_array_result(std::make_shared<XPathArrayStorage>()) : Args[0];
-
    auto storage = clone_array_storage(Args[0]);
    size_t length = storage->members.size();
    size_t insert_index = compute_insert_index(Args[1], length);
@@ -136,7 +114,6 @@ XPathVal XPathFunctionLibrary::function_array_insert_before(const std::vector<XP
 
 XPathVal XPathFunctionLibrary::function_array_remove(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return (Args.empty()) ? make_array_result(std::make_shared<XPathArrayStorage>()) : Args[0];
    auto storage = clone_array_storage(Args[0]);
    if (storage->members.empty()) return make_array_result(std::move(storage));
 
@@ -167,7 +144,6 @@ XPathVal XPathFunctionLibrary::function_array_join(const std::vector<XPathVal> &
 
 XPathVal XPathFunctionLibrary::function_array_flatten(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return make_array_result(std::make_shared<XPathArrayStorage>());
    const XPathArrayStorage *storage = view_array_storage(Args[0]);
    if (!storage) return make_array_result(std::make_shared<XPathArrayStorage>());
 

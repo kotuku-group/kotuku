@@ -1,15 +1,87 @@
 // XPath Sequence Functions
 
+#include "func_common.h"
+
+//********************************************************************************************************************
+// Compares two XPathVal values for equality according to XPath type coercion rules. Boolean values trigger
+// comparison in boolean context; numbers in numeric context; and strings/node-sets in string context. This
+// implements the complex comparison semantics defined by XPath 2.0 specifications.
+
+static bool xpath_values_equal(const XPathVal &Left, const XPathVal &Right)
+{
+   auto left_type = Left.Type;
+   auto right_type = Right.Type;
+
+   if ((left_type IS XPVT::Boolean) or (right_type IS XPVT::Boolean)) {
+      bool left_boolean = Left.to_boolean();
+      bool right_boolean = Right.to_boolean();
+      return left_boolean IS right_boolean;
+   }
+
+   if ((left_type IS XPVT::Number) or (right_type IS XPVT::Number)) {
+      double left_number = Left.to_number();
+      double right_number = Right.to_number();
+      if (std::isnan(left_number) or std::isnan(right_number)) return false;
+      return numeric_equal(left_number, right_number);
+   }
+
+   if ((left_type IS XPVT::NodeSet) or (right_type IS XPVT::NodeSet)) {
+      if ((left_type IS XPVT::NodeSet) and (right_type IS XPVT::NodeSet)) {
+         XTag *left_node = Left.node_set.empty() ? nullptr : Left.node_set[0];
+         XTag *right_node = Right.node_set.empty() ? nullptr : Right.node_set[0];
+         if (left_node or right_node) {
+            if (left_node IS right_node) return true;
+            if ((left_node IS nullptr) or (right_node IS nullptr)) return false;
+         }
+
+         const XMLAttrib *left_attribute = Left.node_set_attributes.empty() ? nullptr : Left.node_set_attributes[0];
+         const XMLAttrib *right_attribute = Right.node_set_attributes.empty() ? nullptr : Right.node_set_attributes[0];
+         if (left_attribute or right_attribute) {
+            if (left_attribute IS right_attribute) return true;
+            if ((left_attribute IS nullptr) or (right_attribute IS nullptr)) return false;
+         }
+      }
+
+      std::string left_string = Left.to_string();
+      std::string right_string = Right.to_string();
+      return left_string.compare(right_string) IS 0;
+   }
+
+   std::string left_string = Left.to_string();
+   std::string right_string = Right.to_string();
+   return left_string.compare(right_string) IS 0;
+}
+
+//********************************************************************************************************************
+// Records a function argument cardinality error by setting the unsupported flag and appending a diagnostic message
+// to the document's error log. Used for reporting violations of function parameter constraints.
+
+static void flag_cardinality_error(const XPathContext &Context, std::string_view FunctionName,
+   std::string_view Message)
+{
+   std::string error_code;
+   if (FunctionName IS "zero-or-one") error_code = "FORG0003";
+   else if (FunctionName IS "one-or-more") error_code = "FORG0004";
+   else if (FunctionName IS "exactly-one") error_code = "FORG0005";
+   else error_code = "FORG0006";
+
+   std::string formatted = std::format("{}: XPath function {}: {}", error_code, FunctionName, Message);
+   record_function_error(Context, formatted);
+
+   if (Context.xml) {
+      if (not Context.xml->ErrorMsg.empty()) Context.xml->ErrorMsg.append("\n");
+      Context.xml->ErrorMsg.append(formatted);
+   }
+}
+
 XPathVal XPathFunctionLibrary::function_index_of(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal(kt::vector<XTag *>());
-
    if ((Args.size() > 2) and Context.expression_unsupported) *Context.expression_unsupported = true;
 
    const XPathVal &sequence = Args[0];
    const XPathVal &lookup = Args[1];
 
-   size_t length = sequence_length(sequence);
+   size_t length = for_sequence_length(sequence);
    if (length IS 0) return XPathVal(kt::vector<XTag *>());
 
    XPathVal target = extract_sequence_item(lookup, 0);
@@ -27,20 +99,16 @@ XPathVal XPathFunctionLibrary::function_index_of(const std::vector<XPathVal> &Ar
 
 XPathVal XPathFunctionLibrary::function_empty(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(true);
-
-   size_t length = sequence_length(Args[0]);
+   size_t length = for_sequence_length(Args[0]);
    return XPathVal(length IS 0);
 }
 
 XPathVal XPathFunctionLibrary::function_distinct_values(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(kt::vector<XTag *>());
-
    if ((Args.size() > 1) and Context.expression_unsupported) *Context.expression_unsupported = true;
 
    const XPathVal &sequence = Args[0];
-   size_t length = sequence_length(sequence);
+   size_t length = for_sequence_length(sequence);
    if (length IS 0) return XPathVal(kt::vector<XTag *>());
 
    std::unordered_set<std::string> seen;
@@ -60,28 +128,10 @@ XPathVal XPathFunctionLibrary::function_distinct_values(const std::vector<XPathV
 
 XPathVal XPathFunctionLibrary::function_insert_before(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 3) {
-      if (Args.empty()) return XPathVal(kt::vector<XTag *>());
-      return Args[0];
-   }
-
    const XPathVal &sequence = Args[0];
-   double position_value = Args[1].to_number();
    const XPathVal &insertion = Args[2];
-
-   size_t length = sequence_length(sequence);
-   size_t insert_index = 0;
-
-   if (std::isnan(position_value)) insert_index = 0;
-   else if (std::isinf(position_value)) insert_index = (position_value > 0.0) ? length : 0;
-   else {
-      long long floored = (long long)std::floor(position_value);
-      if (floored <= 1) insert_index = 0;
-      else if (floored > (long long)length) insert_index = length;
-      else insert_index = (size_t)(floored - 1);
-   }
-
-   if (insert_index > length) insert_index = length;
+   size_t length = for_sequence_length(sequence);
+   size_t insert_index = compute_insert_index(Args[1], length);
 
    SequenceBuilder builder;
 
@@ -98,14 +148,9 @@ XPathVal XPathFunctionLibrary::function_insert_before(const std::vector<XPathVal
 
 XPathVal XPathFunctionLibrary::function_remove(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) {
-      if (Args.empty()) return XPathVal(kt::vector<XTag *>());
-      return Args[0];
-   }
-
    const XPathVal &sequence = Args[0];
    double position_value = Args[1].to_number();
-   size_t length = sequence_length(sequence);
+   size_t length = for_sequence_length(sequence);
 
    if (length IS 0) return XPathVal(kt::vector<XTag *>());
    if (std::isnan(position_value) or std::isinf(position_value)) return sequence;
@@ -128,10 +173,8 @@ XPathVal XPathFunctionLibrary::function_remove(const std::vector<XPathVal> &Args
 
 XPathVal XPathFunctionLibrary::function_reverse(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(kt::vector<XTag *>());
-
    const XPathVal &sequence = Args[0];
-   size_t length = sequence_length(sequence);
+   size_t length = for_sequence_length(sequence);
    SequenceBuilder builder;
 
    for (size_t index = length; index > 0; --index) {
@@ -144,10 +187,8 @@ XPathVal XPathFunctionLibrary::function_reverse(const std::vector<XPathVal> &Arg
 
 XPathVal XPathFunctionLibrary::function_subsequence(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal(kt::vector<XTag *>());
-
    const XPathVal &sequence = Args[0];
-   size_t length = sequence_length(sequence);
+   size_t length = for_sequence_length(sequence);
    if (length IS 0) return XPathVal(kt::vector<XTag *>());
 
    double start_value = Args[1].to_number();
@@ -182,27 +223,82 @@ XPathVal XPathFunctionLibrary::function_subsequence(const std::vector<XPathVal> 
 
 XPathVal XPathFunctionLibrary::function_unordered(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal(kt::vector<XTag *>());
    return Args[0];
+}
+
+//********************************************************************************************************************
+// The string values already match. Compare the lengths of corresponding text runs throughout both trees.
+// Adjacent text fragments form one run. Comments and processing instructions end a run but are otherwise ignored.
+
+static bool same_text_boundaries(const XPathVal &Left, const XPathVal &Right)
+{
+   auto element = [](const XPathVal &Item) -> const XTag * {
+      if (Item.node_set.empty()) return nullptr;
+      if (not Item.node_set_attributes.empty() and Item.node_set_attributes.front()) return nullptr;
+      return Item.node_set.front();
+   };
+   auto *left = element(Left);
+   auto *right = element(Right);
+   if (not left or not right or (left IS right)) return true;
+
+   using Children = std::span<const XTag>;
+   auto skip_ignored = [](Children &Nodes) {
+      while (not Nodes.empty() and ((Nodes.front().Flags & (XTF::COMMENT | XTF::INSTRUCTION)) != XTF::NIL)) {
+         Nodes = Nodes.subspan(1);
+      }
+   };
+   auto text_length = [](Children &Nodes) -> std::optional<size_t> {
+      if (Nodes.front().Attribs.empty() or not Nodes.front().isContent()) return std::nullopt;
+      size_t length = 0;
+      while (not Nodes.empty() and not Nodes.front().Attribs.empty() and Nodes.front().isContent() and
+             ((Nodes.front().Flags & (XTF::COMMENT | XTF::INSTRUCTION)) IS XTF::NIL)) {
+         length += Nodes.front().Attribs.front().Value.size();
+         Nodes = Nodes.subspan(1);
+      }
+      return length;
+   };
+
+   std::vector<std::pair<Children, Children>> stack;
+   stack.emplace_back(left->Children, right->Children);
+   while (not stack.empty()) {
+      auto &[a, b] = stack.back();
+      skip_ignored(a);
+      skip_ignored(b);
+      if (a.empty() or b.empty()) {
+         if (a.empty() != b.empty()) return false;
+         stack.pop_back();
+         continue;
+      }
+      auto length = text_length(a);
+      if (length != text_length(b)) return false;
+      if (length) continue;
+
+      auto &first = a.front();
+      auto &second = b.front();
+      a = a.subspan(1);
+      b = b.subspan(1);
+      stack.emplace_back(first.Children, second.Children);
+   }
+   return true;
 }
 
 XPathVal XPathFunctionLibrary::function_deep_equal(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal(false);
-
    if ((Args.size() > 2) and Context.expression_unsupported) *Context.expression_unsupported = true;
 
    const XPathVal &left = Args[0];
    const XPathVal &right = Args[1];
 
-   size_t left_length = sequence_length(left);
-   size_t right_length = sequence_length(right);
+   size_t left_length = for_sequence_length(left);
+   size_t right_length = for_sequence_length(right);
    if (left_length != right_length) return XPathVal(false);
 
    for (size_t index = 0; index < left_length; ++index) {
       XPathVal left_item = extract_sequence_item(left, index);
       XPathVal right_item = extract_sequence_item(right, index);
       if (not xpath_values_equal(left_item, right_item)) return XPathVal(false);
+      if ((left_item.Type IS XPVT::NodeSet) and (right_item.Type IS XPVT::NodeSet) and
+          not same_text_boundaries(left_item, right_item)) return XPathVal(false);
    }
 
    return XPathVal(true);
@@ -210,10 +306,8 @@ XPathVal XPathFunctionLibrary::function_deep_equal(const std::vector<XPathVal> &
 
 XPathVal XPathFunctionLibrary::function_zero_or_one(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal();
-
    const XPathVal &sequence = Args[0];
-   size_t length = sequence_length(sequence);
+   size_t length = for_sequence_length(sequence);
 
    if (length <= 1) return sequence;
 
@@ -223,10 +317,8 @@ XPathVal XPathFunctionLibrary::function_zero_or_one(const std::vector<XPathVal> 
 
 XPathVal XPathFunctionLibrary::function_one_or_more(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal();
-
    const XPathVal &sequence = Args[0];
-   size_t length = sequence_length(sequence);
+   size_t length = for_sequence_length(sequence);
 
    if (length IS 0) {
       flag_cardinality_error(Context, "one-or-more", "argument is empty");
@@ -238,10 +330,8 @@ XPathVal XPathFunctionLibrary::function_one_or_more(const std::vector<XPathVal> 
 
 XPathVal XPathFunctionLibrary::function_exactly_one(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal();
-
    const XPathVal &sequence = Args[0];
-   size_t length = sequence_length(sequence);
+   size_t length = for_sequence_length(sequence);
 
    if (length IS 1) return sequence;
 

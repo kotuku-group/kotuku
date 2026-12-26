@@ -5,343 +5,204 @@
 #include <charconv>
 #include <cmath>
 #include <cctype>
-#include <limits>
 #include <utility>
 
-namespace
+namespace {
+
+struct ParsedCalendar {
+   DateTimeComponents parts;
+   std::string_view date;
+   std::string_view time;
+   std::string_view fraction;
+   int seconds = 0;
+   bool year_overflow = false;
+};
+
+bool read_pair(std::string_view Text, int &Value)
 {
-   std::string normalise_timezone(std::string_view Value)
-   {
-      if (Value.empty()) return std::string();
-
-      if ((Value.size() IS 1) and ((Value[0] IS 'Z') or (Value[0] IS 'z'))) {
-         return std::string("Z");
-      }
-
-      if ((Value.size() IS 6) and ((Value[0] IS '+') or (Value[0] IS '-')))
-      {
-         bool zero_offset = (Value[1] IS '0') and (Value[2] IS '0') and (Value[4] IS '0') and (Value[5] IS '0');
-         if (zero_offset) return std::string("Z");
-         return std::string(Value);
-      }
-
-      return std::string(Value);
-   }
-
-   size_t locate_timezone_component(std::string_view TimePart)
-   {
-      for (size_t index = 0; index < TimePart.size(); ++index) {
-         char marker = TimePart[index];
-         if ((marker IS 'Z') or (marker IS 'z')) return index;
-         if ((marker IS '+') or (marker IS '-')) return index;
-      }
-      return std::string_view::npos;
-   }
-}
-
-bool is_valid_timezone(std::string_view Value)
-{
-   if (Value.empty()) return true;
-   if (Value.size() IS 1) return (Value[0] IS 'Z') or (Value[0] IS 'z');
-
-   if ((Value.size() IS 6) and ((Value[0] IS '+') or (Value[0] IS '-')))
-   {
-      if ((Value[3] != ':') or (Value[4] < '0') or (Value[4] > '9') or (Value[5] < '0') or (Value[5] > '9')) return false;
-      if ((Value[1] < '0') or (Value[1] > '9') or (Value[2] < '0') or (Value[2] > '9')) return false;
-
-      int hour = (Value[1] - '0') * 10 + (Value[2] - '0');
-      int minute = (Value[4] - '0') * 10 + (Value[5] - '0');
-
-      if (hour > 14) return false;
-      if (minute >= 60) return false;
-      if ((hour IS 14) and (minute != 0)) return false;
-
-      return true;
-   }
-
-   return false;
-}
-
-bool parse_xs_date_components(std::string_view Value, long long &Year, int &Month, int &Day, size_t &NextIndex)
-{
-   if (Value.empty()) return false;
-
-   size_t index = 0;
-   bool negative = false;
-
-   if ((Value[index] IS '+') or (Value[index] IS '-'))
-   {
-      negative = Value[index] IS '-';
-      index++;
-      if (index >= Value.size()) return false;
-   }
-
-   size_t year_start = index;
-   while ((index < Value.size()) and (Value[index] >= '0') and (Value[index] <= '9')) index++;
-   if ((index - year_start) < 4) return false;
-
-   Year = 0;
-   for (size_t pos = year_start; pos < index; ++pos) {
-      Year = Year * 10 + (Value[pos] - '0');
-      if (Year > 9999) break;
-   }
-
-   if (negative) Year = -Year;
-
-   if ((index + 1 >= Value.size()) or (Value[index] != '-') or (Value[index + 1] < '0') or (Value[index + 1] > '9') or
-       (Value[index + 2] < '0') or (Value[index + 2] > '9')) return false;
-
-   Month = (Value[index + 1] - '0') * 10 + (Value[index + 2] - '0');
-   index += 3;
-   if ((Month < 1) or (Month > 12)) return false;
-
-   if ((index + 1 >= Value.size()) or (Value[index] != '-') or (Value[index + 1] < '0') or (Value[index + 1] > '9') or
-       (Value[index + 2] < '0') or (Value[index + 2] > '9')) return false;
-
-   Day = (Value[index + 1] - '0') * 10 + (Value[index + 2] - '0');
-   index += 3;
-
-   static const int days_in_month[] = { 0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-   int max_day = days_in_month[Month];
-
-   bool leap = ((Year % 4) IS 0) and (((Year % 100) != 0) or ((Year % 400) IS 0));
-   if (leap and (Month IS 2)) max_day = 29;
-
-   if ((Day < 1) or (Day > max_day)) return false;
-
-   NextIndex = index;
+   if ((Text.size() < 2) or (Text[0] < '0') or (Text[0] > '9') or (Text[1] < '0') or (Text[1] > '9')) return false;
+   Value = (Text[0] - '0') * 10 + (Text[1] - '0');
    return true;
 }
 
-bool is_valid_xs_date_no_timezone(std::string_view Value)
+bool parse_zone(std::string_view Text, DateTimeComponents &Parts)
 {
-   long long year = 0;
-   int month = 0;
-   int day = 0;
-   size_t next_index = 0;
-   return parse_xs_date_components(Value, year, month, day, next_index) and (next_index IS Value.size());
-}
-
-bool is_valid_xs_date(std::string_view Value)
-{
-   long long year = 0;
-   int month = 0;
-   int day = 0;
-   size_t next_index = 0;
-   if (not parse_xs_date_components(Value, year, month, day, next_index)) return false;
-
-   std::string_view timezone = Value.substr(next_index);
-   return is_valid_timezone(timezone);
-}
-
-bool is_valid_xs_time(std::string_view Value)
-{
-   if (Value.empty()) return false;
-
-   size_t index = 0;
-   int hour = 0;
-
-   if ((index + 1 >= Value.size()) or (Value[index] < '0') or (Value[index] > '9') or (Value[index + 1] < '0') or
-       (Value[index + 1] > '9')) return false;
-   hour = (Value[index] - '0') * 10 + (Value[index + 1] - '0');
-   index += 2;
-   if (hour > 24) return false;
-
-   if ((index >= Value.size()) or (Value[index] != ':')) return false;
-   index++;
-
-   if ((index + 1 >= Value.size()) or (Value[index] < '0') or (Value[index] > '9') or (Value[index + 1] < '0') or
-       (Value[index + 1] > '9')) return false;
-   int minute = (Value[index] - '0') * 10 + (Value[index + 1] - '0');
-   index += 2;
-   if (minute >= 60) return false;
-
-   if ((index >= Value.size()) or (Value[index] != ':')) return false;
-   index++;
-
-   if ((index + 1 >= Value.size()) or (Value[index] < '0') or (Value[index] > '9') or (Value[index + 1] < '0') or
-       (Value[index + 1] > '9')) return false;
-   int second = (Value[index] - '0') * 10 + (Value[index + 1] - '0');
-   index += 2;
-   if (second > 60) return false;
-
-   if ((hour IS 24) and ((minute != 0) or (second != 0))) return false;
-
-   if ((index < Value.size()) and (Value[index] IS '.'))
-   {
-      index++;
-      size_t fraction_start = index;
-      while ((index < Value.size()) and (Value[index] >= '0') and (Value[index] <= '9')) index++;
-      if (index IS fraction_start) return false;
+   if (Text.empty()) return true;
+   int offset = 0;
+   if ((Text != "Z") and (Text != "z")) {
+      if ((Text.size() != 6) or ((Text.front() != '+') and (Text.front() != '-')) or (Text[3] != ':')) return false;
+      int hour, minute;
+      if (not read_pair(Text.substr(1), hour) or not read_pair(Text.substr(4), minute)) return false;
+      offset = hour * 60 + minute;
+      if ((minute >= 60) or (offset > 14 * 60)) return false;
+      if (Text.front() IS '-') offset = -offset;
    }
-
-   std::string_view timezone = Value.substr(index);
-   return is_valid_timezone(timezone);
+   Parts.has_timezone = true;
+   Parts.timezone_is_utc = offset IS 0;
+   Parts.timezone_offset_minutes = offset;
+   return true;
 }
 
-bool is_valid_xs_datetime(std::string_view Value)
+bool parse_calendar_date(std::string_view &Text, ParsedCalendar &Result)
 {
-   size_t position = Value.find('T');
-   if (position IS std::string_view::npos) return false;
+   auto &parts = Result.parts;
+   bool negative = Text.starts_with('-');
+   auto start = negative ? 1u : 0u;
+   auto end = Text.find('-', start);
+   if ((end IS std::string_view::npos) or (end < start + 4) or (Text.size() - end < 6)) return false;
+   if ((end > start + 4) and (Text[start] IS '0')) return false;
+   auto year = std::from_chars(Text.data() + start, Text.data() + end, parts.year);
+   if (year.ptr != Text.data() + end) return false;
+   if (year.ec IS std::errc::result_out_of_range) {
+      // A lexical year is unbounded. Its last four digits determine the Gregorian leap year cycle.
+      Result.year_overflow = true;
+      std::from_chars(Text.data() + end - 4, Text.data() + end, parts.year);
+   }
+   else if (year.ec != std::errc()) return false;
+   if (negative) parts.year = -parts.year;
 
-   std::string_view date_part = Value.substr(0, position);
-   std::string_view time_part = Value.substr(position + 1);
-   if (time_part.empty()) return false;
+   if ((Text[end + 3] != '-') or not read_pair(Text.substr(end + 1), parts.month) or
+       not read_pair(Text.substr(end + 4), parts.day)) return false;
+   if ((parts.month < 1) or (parts.month > 12)) return false;
+   constexpr int days[] = { 0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+   bool leap = (parts.year % 4 IS 0) and ((parts.year % 100 != 0) or (parts.year % 400 IS 0));
+   int last = days[parts.month] + ((parts.month IS 2) and leap);
+   if ((parts.day < 1) or (parts.day > last)) return false;
 
-   if (not is_valid_xs_date_no_timezone(date_part)) return false;
-   return is_valid_xs_time(time_part);
+   parts.has_date = true;
+   Result.date = Text.substr(0, end + 6);
+   Text.remove_prefix(Result.date.size());
+   return true;
+}
+
+bool parse_clock(std::string_view &Text, ParsedCalendar &Result)
+{
+   auto &parts = Result.parts;
+   if ((Text.size() < 8) or (Text[2] != ':') or (Text[5] != ':')) return false;
+   if (not read_pair(Text, parts.hour) or not read_pair(Text.substr(3), parts.minute) or
+       not read_pair(Text.substr(6), Result.seconds)) return false;
+   if ((parts.hour > 24) or (parts.minute >= 60) or (Result.seconds >= 60)) return false;
+
+   size_t end = 8;
+   parts.second = Result.seconds;
+   if ((Text.size() > end) and (Text[end] IS '.')) {
+      size_t start = ++end;
+      while ((end < Text.size()) and (Text[end] >= '0') and (Text[end] <= '9')) ++end;
+      if (start IS end) return false;
+      Result.fraction = Text.substr(start, end - start);
+      while (Result.fraction.ends_with('0')) Result.fraction.remove_suffix(1);
+      // Keep the exact digits for comparisons even when the numeric value rounds to a whole second.
+      std::from_chars(Text.data() + 6, Text.data() + end, parts.second, std::chars_format::fixed);
+   }
+   if ((parts.hour IS 24) and (parts.minute or Result.seconds or not Result.fraction.empty())) return false;
+
+   parts.has_time = true;
+   Result.time = Text.substr(0, end);
+   Text.remove_prefix(end);
+   return true;
+}
+
+std::optional<ParsedCalendar> parse_calendar(std::string_view Text, XPVT Type)
+{
+   ParsedCalendar result;
+   if ((Type != XPVT::Time) and not parse_calendar_date(Text, result)) return std::nullopt;
+   if (Type IS XPVT::DateTime) {
+      if (not Text.starts_with('T')) return std::nullopt;
+      Text.remove_prefix(1);
+   }
+   if ((Type != XPVT::Date) and not parse_clock(Text, result)) return std::nullopt;
+   if (not parse_zone(Text, result.parts)) return std::nullopt;
+   return result;
+}
+
+bool read_calendar(std::string_view Text, XPVT Type, DateTimeComponents &Parts)
+{
+   auto result = parse_calendar(trim_view(Text), Type);
+   if (not result or result->year_overflow) return false;
+   Parts = result->parts;
+   return true;
+}
+
+std::optional<std::string> canonical_calendar(std::string_view Text, XPVT Input, XPVT Output)
+{
+   Text = trim_view(Text);
+   auto result = parse_calendar(Text, Input);
+   if (not result) return std::nullopt;
+   std::string value;
+   if (Output != XPVT::Time) value.append(result->date);
+   if (Output IS XPVT::DateTime) value += 'T';
+   if (Output != XPVT::Date) value.append(result->time);
+   if (result->parts.timezone_is_utc) value += 'Z';
+   else if (result->parts.has_timezone) value.append(Text.substr(Text.size() - 6));
+   return value;
+}
+
+} // namespace
+
+bool is_valid_timezone(std::string_view Value)
+{
+   DateTimeComponents parts;
+   return parse_zone(Value, parts);
+}
+
+bool parse_date_value(std::string_view Text, DateTimeComponents &Parts)
+{
+   return read_calendar(Text, XPVT::Date, Parts);
+}
+
+bool parse_time_value(std::string_view Text, DateTimeComponents &Parts)
+{
+   return read_calendar(Text, XPVT::Time, Parts);
+}
+
+bool parse_date_time_components(std::string_view Text, DateTimeComponents &Parts)
+{
+   return read_calendar(Text, XPVT::DateTime, Parts);
 }
 
 std::optional<std::string> extract_date_from_datetime(std::string_view Value)
 {
-   if (not is_valid_xs_datetime(Value)) return std::nullopt;
-
-   size_t position = Value.find('T');
-   if (position IS std::string_view::npos) return std::nullopt;
-
-   std::string_view date_part = Value.substr(0, position);
-   std::string_view time_part = Value.substr(position + 1);
-   if (time_part.empty()) return std::nullopt;
-
-   size_t timezone_index = locate_timezone_component(time_part);
-   std::string result(date_part);
-
-   if (timezone_index != std::string_view::npos) {
-      std::string_view timezone = time_part.substr(timezone_index);
-      result.append(normalise_timezone(timezone));
-   }
-
-   return result;
+   return canonical_calendar(Value, XPVT::DateTime, XPVT::Date);
 }
 
 std::optional<std::string> extract_time_from_datetime(std::string_view Value)
 {
-   if (not is_valid_xs_datetime(Value)) return std::nullopt;
-
-   size_t position = Value.find('T');
-   if (position IS std::string_view::npos) return std::nullopt;
-
-   std::string_view time_part = Value.substr(position + 1);
-   if (time_part.empty()) return std::nullopt;
-
-   std::string result(time_part);
-
-   size_t timezone_index = locate_timezone_component(time_part);
-   if (timezone_index != std::string_view::npos) {
-      std::string_view timezone = time_part.substr(timezone_index);
-      result.erase(timezone_index);
-      auto normalised = normalise_timezone(timezone);
-      if (!normalised.empty()) result.append(normalised);
-   }
-
-   return result;
+   return canonical_calendar(Value, XPVT::DateTime, XPVT::Time);
 }
 
 std::optional<std::string> canonicalise_xs_date(std::string_view Value)
 {
-   auto trimmed = trim_view(Value);
-   if (trimmed.empty()) return std::nullopt;
-
-   long long year = 0;
-   int month = 0;
-   int day = 0;
-   size_t next_index = 0;
-
-   if (not parse_xs_date_components(trimmed, year, month, day, next_index)) return std::nullopt;
-
-   std::string result(trimmed.substr(0, next_index));
-   auto timezone = trimmed.substr(next_index);
-   if (!is_valid_timezone(timezone)) return std::nullopt;
-
-   auto normalised = normalise_timezone(timezone);
-   if (!normalised.empty()) result.append(normalised);
-   return result;
+   return canonical_calendar(Value, XPVT::Date, XPVT::Date);
 }
 
 std::optional<std::string> canonicalise_xs_time(std::string_view Value)
 {
-   auto trimmed = trim_view(Value);
-   if (trimmed.empty()) return std::nullopt;
-   if (not is_valid_xs_time(trimmed)) return std::nullopt;
-
-   size_t timezone_index = locate_timezone_component(trimmed);
-   if (timezone_index IS std::string_view::npos) return std::string(trimmed);
-
-   std::string result(trimmed.substr(0, timezone_index));
-   auto timezone = trimmed.substr(timezone_index);
-   auto normalised = normalise_timezone(timezone);
-   if (!normalised.empty()) result.append(normalised);
-   return result;
+   return canonical_calendar(Value, XPVT::Time, XPVT::Time);
 }
 
 std::optional<std::string> canonicalise_xs_datetime(std::string_view Value)
 {
-   auto trimmed = trim_view(Value);
-   if (trimmed.empty()) return std::nullopt;
-   if (not is_valid_xs_datetime(trimmed)) return std::nullopt;
-
-   size_t position = trimmed.find('T');
-   if (position IS std::string_view::npos) return std::nullopt;
-
-   std::string result(trimmed);
-   std::string_view time_part = trimmed.substr(position + 1);
-   size_t timezone_index = locate_timezone_component(time_part);
-   if (timezone_index IS std::string_view::npos) return result;
-
-   size_t tz_position = position + 1 + timezone_index;
-   auto timezone = trimmed.substr(tz_position);
-   auto normalised = normalise_timezone(timezone);
-
-   result.erase(tz_position);
-   if (!normalised.empty()) result.append(normalised);
-   return result;
+   return canonical_calendar(Value, XPVT::DateTime, XPVT::DateTime);
 }
 
 // Compare instants without rounding fractional seconds or serialising through the timezone adjustment functions.
-std::optional<int> compare_xs_datetimes(std::string_view Left, std::string_view Right, int ImplicitOffset)
+
+std::optional<int> compare_xs_datetimes(std::string_view Left, std::string_view Right, XPVT Type,
+   int ImplicitOffset)
 {
-   auto parse_instant = [ImplicitOffset](std::string_view Value)
+   auto parse_instant = [ImplicitOffset, Type](std::string_view Value)
       -> std::optional<std::pair<int64_t, std::string_view>> {
-      auto separator = Value.find('T');
-      if (separator IS std::string_view::npos) return std::nullopt;
-
-      long long year;
-      int month, day;
-      size_t date_end;
-      if (not parse_xs_date_components(Value.substr(0, separator), year, month, day, date_end)
-         or (date_end != separator) or (year < -9999) or (year > 9999)) return std::nullopt;
-
-      auto time = Value.substr(separator + 1);
-      if (not is_valid_xs_time(time)) return std::nullopt;
-
-      auto two_digits = [](std::string_view Digits) { return (Digits[0] - '0') * 10 + (Digits[1] - '0'); };
-      int hour = two_digits(time);
-      int minute = two_digits(time.substr(3));
-      int second = two_digits(time.substr(6));
-      if (second >= 60) return std::nullopt;
-
-      size_t zone_start = 8;
-      std::string_view fraction;
-      if ((time.size() > zone_start) and (time[zone_start] IS '.')) {
-         while ((++zone_start < time.size()) and (time[zone_start] >= '0') and (time[zone_start] <= '9')) {}
-         fraction = time.substr(9, zone_start - 9);
-         while (not fraction.empty() and (fraction.back() IS '0')) fraction.remove_suffix(1);
-      }
-      if ((hour IS 24) and not fraction.empty()) return std::nullopt;
-
-      auto zone = time.substr(zone_start);
-      int offset = ImplicitOffset;
-      if (zone.size() IS 1) offset = 0;
-      else if (not zone.empty()) {
-         offset = two_digits(zone.substr(1)) * 60 + two_digits(zone.substr(4));
-         if (zone[0] IS '-') offset = -offset;
-      }
-
-      auto date = std::chrono::year(int(year)) / std::chrono::month(unsigned(month)) / std::chrono::day(unsigned(day));
+      auto result = parse_calendar(Value, Type);
+      if (not result or result->year_overflow) return std::nullopt;
+      const auto &parts = result->parts;
+      if ((parts.year < -9999) or (parts.year > 9999)) return std::nullopt;
+      int offset = parts.has_timezone ? parts.timezone_offset_minutes : ImplicitOffset;
+      auto date = std::chrono::year(parts.year) / parts.month / parts.day;
       int64_t days = std::chrono::sys_days(date).time_since_epoch().count();
-      int64_t seconds = ((days * 24 + hour) * 60 + minute - offset) * 60 + second;
-      return std::pair(seconds, fraction);
+      int64_t seconds = ((days * 24 + parts.hour) * 60 + parts.minute - offset) * 60 + result->seconds;
+      return std::pair(seconds, result->fraction);
    };
+
 
    auto left = parse_instant(Left);
    auto right = parse_instant(Right);

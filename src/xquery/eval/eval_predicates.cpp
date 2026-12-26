@@ -1,13 +1,4 @@
-// XPath Predicate Evaluation
-//
-// This translation unit contains predicate and comparison logic for XPath expressions. It handles:
-//
-//   - Value comparisons (=, !=, eq, ne)
-//   - Relational comparisons (<, >, <=, >=, lt, gt, le, ge)
-//   - Node-set to scalar conversions for predicate contexts
-//   - Schema-aware type coercion during comparisons
-//
-// Scalar operator comparisons use the dynamic schema type after atomisation and promotion.
+// Compare XPath values and atomised items using their schema types and the implicit timezone.
 
 #include "eval_detail.h"
 #include "date_time_utils.h"
@@ -34,7 +25,7 @@ std::string node_set_string_value(const XPathVal &Value, size_t Index)
 //********************************************************************************************************************
 // Converts the string value at the specified index to a numeric value using XPath conversion rules.
 
-double node_set_number_value(const XPathVal &Value, size_t Index)
+static double node_set_number_value(const XPathVal &Value, size_t Index)
 {
    std::string str = node_set_string_value(Value, Index);
    if (str.empty()) return std::numeric_limits<double>::quiet_NaN();
@@ -205,20 +196,8 @@ std::optional<std::partial_ordering> compare_atomic_values(const XPathVal &Left,
       case Type::XSDateTime:
       case Type::XSDate:
       case Type::XSTime: {
-         auto as_datetime = [left](const std::string &Value) {
-            if (left IS Type::XSTime) return "1972-12-31T" + Value;
-            if (left IS Type::XSDate) {
-               size_t zone;
-               long long year;
-               int month, day;
-               if (parse_xs_date_components(Value, year, month, day, zone)) {
-                  return Value.substr(0, zone) + "T00:00:00" + Value.substr(zone);
-               }
-            }
-            return Value;
-         };
-         auto order = compare_xs_datetimes(as_datetime(Left.StringValue), as_datetime(Right.StringValue),
-            ImplicitOffset);
+         auto type = left IS Type::XSDate ? XPVT::Date : left IS Type::XSTime ? XPVT::Time : XPVT::DateTime;
+         auto order = compare_xs_datetimes(Left.StringValue, Right.StringValue, type, ImplicitOffset);
          if (order) return *order <=> 0;
          break;
       }
@@ -230,9 +209,10 @@ std::optional<std::partial_ordering> compare_atomic_values(const XPathVal &Left,
       case Type::XSQName: {
          if (not Equality) return std::nullopt;
          auto expanded_name = [](std::string_view Name) {
-            auto local = Name.find('}') + 1;
-            auto prefix = Name.find(':', local);
-            return std::pair(Name.substr(0, local), Name.substr(prefix IS Name.npos ? local : prefix + 1));
+            auto name = split_expanded_name(Name).value_or(ExpandedName { {}, Name });
+            auto colon = name.lexical.find(':');
+            if (colon != Name.npos) name.lexical.remove_prefix(colon + 1);
+            return std::pair(name.uri, name.lexical);
          };
          return expanded_name(Left.StringValue) <=> expanded_name(Right.StringValue);
       }

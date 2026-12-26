@@ -6,6 +6,8 @@
 #include <string_view>
 #include <chrono>
 
+enum class XPVT : int;
+
 // Represents the components of an XML dateTime value, including optional date, time and timezone information.
 
 struct DateTimeComponents {
@@ -40,16 +42,15 @@ struct DurationComponents
 };
 
 bool is_valid_timezone(std::string_view Value);
-bool parse_xs_date_components(std::string_view Value, long long &Year, int &Month, int &Day, size_t &NextIndex);
-bool is_valid_xs_date(std::string_view Value);
-bool is_valid_xs_date_no_timezone(std::string_view Value);
-bool is_valid_xs_time(std::string_view Value);
-bool is_valid_xs_datetime(std::string_view Value);
+bool parse_date_value(std::string_view Text, DateTimeComponents &Parts);
+bool parse_time_value(std::string_view Text, DateTimeComponents &Parts);
+bool parse_date_time_components(std::string_view Text, DateTimeComponents &Parts);
 std::optional<std::string> extract_date_from_datetime(std::string_view Value);
 std::optional<std::string> extract_time_from_datetime(std::string_view Value);
 std::optional<std::string> canonicalise_xs_date(std::string_view Value);
 std::optional<std::string> canonicalise_xs_time(std::string_view Value);
 std::optional<std::string> canonicalise_xs_datetime(std::string_view Value);
-std::optional<int> compare_xs_datetimes(std::string_view Left, std::string_view Right, int ImplicitOffset);
+std::optional<int> compare_xs_datetimes(std::string_view Left, std::string_view Right, XPVT Type,
+   int ImplicitOffset);
 bool parse_xs_duration(std::string_view Value, DurationComponents &Components);
 void normalise_duration_components(DurationComponents &Components);

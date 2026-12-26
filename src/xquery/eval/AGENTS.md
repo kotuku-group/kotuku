@@ -5,21 +5,21 @@ The XPath/XQuery expression evaluator traverses the AST produced by the parser a
 node. The implementation lives primarily in `eval_expression.cpp` with supporting routines in adjacent files.
 
 ## Dispatch Mechanism
-Expression evaluation uses a hybrid dispatch strategy in `eval_expression.cpp`:
+`XPathEvaluator::evaluate_expression()` checks recursion depth and sandbox limits, then switches on
+`ExprNode->type`. Related node kinds can share a handler, as cast and castable do. Callback-based
+Search starts at `evaluate_ast()` in `eval_context.cpp`. The XML-specific predicate operations are
+recognised in `evaluate_predicate()` before normal expression evaluation.
 
-1. **Fast path switch**: The leading switch inside `XPathEvaluator::evaluate_expression()` handles the hottest node
-   kinds (binary and unary operators, variable references, function calls, and literals) without hashing overhead.
-2. **Dispatch table**: A static `NODE_HANDLERS` hash map maps every remaining node type to its handler method.
-3. **Handler methods**: Each node type exposes a dedicated `handle_<type>()` method that contains the evaluation logic.
+When adding a node type, update `src/xquery/constants.tdl` and regenerate headers. Declare the handler
+in `xquery.h`, implement it in the appropriate evaluator file and add a case to the expression switch.
+Add Flute coverage under `src/xquery/tests/` and run the XQuery tests.
 
-When adding new node types, follow this sequence:
+## Focus and cardinality
 
-1. Declare the enum in `src/xquery/xquery.tdl` and regenerate headers if necessary.
-2. Add a handler declaration to `XPathEvaluator` in `src/xquery/xquery.h`.
-3. Implement the handler in `src/xquery/eval/eval_expression.cpp` (or a related evaluation file when appropriate).
-4. Register the handler in the `NODE_HANDLERS` table.
-5. Extend the fast-path switch if the new node is performance critical.
-6. Add Flute coverage under `src/xquery/tests/` and run the `xquery` CTest label.
+Use a local `ContextGuard` from `xquery.h` to establish a nested focus. It restores the previous node,
+attribute, atomic item, position and size on scope exit. Use `VariableBindingGuard` for variable bindings.
+Use `for_sequence_length()` from `eval_detail.h` to count XPath items. An empty string, map or array is
+one item. A sequence can contain attributes or composite values without a corresponding node pointer.
 
 ## Handler Method Conventions
 All handlers use the signature:
@@ -36,24 +36,23 @@ Handlers must:
 
 * Validate structural preconditions and record user-facing diagnostics with `record_error()`.
 * Set `expression_unsupported = true` on unrecoverable errors and propagate child flags.
-* Reuse helper utilities (e.g., `evaluate_predicate()`, `numeric_promote()`) to enforce consistent semantics.
+* Reuse helper utilities (e.g., `evaluate_predicate()`, `promoted_numeric_type()`) to enforce consistent semantics.
 * Use accessor helpers on `XPathNode` instead of manual child/field indexing.
 
 ## Performance Considerations
-* The fast-path switch covers node kinds that accounted for the majority of dispatch hits during LR-3 profiling.
 * Handler functions are intentionally small to encourage inlining and instruction cache locality.
 * Binary operator handling is split into logical, set, sequence, arithmetic, and comparison helpers for clarity and
   CPU-friendly branching.
 * Avoid heap allocations in hot paths; prefer arena-backed storage provided by the evaluator.
 * Operator nodes produced by the parser populate cached enum hints (`BinaryOperationKind`, `UnaryOperationKind`). The
   handlers consult `get_cached_binary_kind()` / `get_cached_unary_kind()` first and decode the operator text when
-  hints are absent. Trace logging highlights unexpected cache misses so helper factories can be corrected quickly.
+  hints are absent.
 
 ## Testing
 After modifying dispatch logic or handlers, run the module build and labelled tests:
 
 ```bash
-cmake --build build/agents --config Debug --target xquery --parallel
+cmake --build --preset agents --target xquery
 cmake --install build/agents
 ctest --preset agents -L xquery
 ```

@@ -200,41 +200,112 @@ static ERR build_query(extXQuery *Self)
 //********************************************************************************************************************
 // Convert an expanded QName (e.g., Q{uri}local) to lexical form (e.g., prefix:local or local).
 
-static std::string to_lexical_name(const XQueryProlog &prolog, const std::string &qname)
+static std::string to_lexical_name(const XQueryProlog &Prolog, const std::string &QName)
 {
-   if ((qname.size() > 2) and (qname[0] IS 'Q') and (qname[1] IS '{')) {
-      size_t closing = qname.find('}');
-      if (closing IS std::string::npos) return qname;
-      std::string uri = qname.substr(2, closing - 2);
-      std::string local = qname.substr(closing + 1);
+   auto name = split_expanded_name(QName);
+   if (not name) return QName;
 
-      // Prefer explicit module prefix if it matches
-      if (prolog.module_namespace_uri.has_value()) {
-         if (std::string_view(*prolog.module_namespace_uri) IS std::string_view(uri)) {
-            if (prolog.module_namespace_prefix.has_value()) {
-               return std::format("{}:{}", *prolog.module_namespace_prefix, local);
-            }
-         }
-      }
-
-      // Fall back to any declared prefix bound to the URI
-      for (const auto &ns : prolog.declared_namespace_uris) {
-         if (std::string_view(ns.second) IS std::string_view(uri)) {
-            return std::format("{}:{}", ns.first, local);
-         }
-      }
-
-      // If default function namespace matches, return local name only
-      if (prolog.default_function_namespace_uri.has_value()) {
-         if (std::string_view(*prolog.default_function_namespace_uri) IS std::string_view(uri)) {
-            return local;
-         }
-      }
-
-      return qname; // Leave expanded form if no mapping available
+   if (Prolog.module_namespace_prefix and (Prolog.module_namespace_uri IS name->uri)) {
+      return std::format("{}:{}", *Prolog.module_namespace_prefix, name->lexical);
    }
-   return qname; // Already in lexical form (e.g., prefix:local or local)
+   for (const auto &[prefix, uri] : Prolog.declared_namespace_uris) {
+      if (uri IS name->uri) return std::format("{}:{}", prefix, name->lexical);
+   }
+
+   if (Prolog.default_function_namespace_uri IS name->uri) return std::string(name->lexical);
+   return QName;
+}
+
+//********************************************************************************************************************
+
+#ifdef ANALYSE_MEMORY_USAGE
+struct QueryMemoryTracker {
+   extXQuery *query;
+   kt::MemTracker tracker;
+
+   explicit QueryMemoryTracker(extXQuery *Query) : query(Query) {}
+
+   ~QueryMemoryTracker() {
+      auto stats = tracker.getStats();
+      query->MemoryUsage = stats.total_size;
+      kt::Log().msg("Memory allocated: %zu bytes in %zu blocks, average size: %zu bytes",
+         stats.total_size, stats.total_alloc, stats.avg_size());
+   }
 };
+#endif
+
+enum class QueryMode { Evaluate, Search };
+
+//********************************************************************************************************************
+// Keep the XML lock alive until the evaluator has finished with the context and any borrowed nodes.
+
+static ERR run_query(extXQuery *Self, extXML *XML, int Index, XEF Flags, QueryMode Mode)
+{
+   kt::Log log;
+
+   auto preview = std::string_view(Self->Statement).substr(0, 40);
+   preview = preview.substr(0, preview.find('\n'));
+   if (Mode IS QueryMode::Search) {
+      log.branch("Expression: %.*s, Callback: %c, BasePath: %s", int(preview.size()), preview.data(),
+         Self->Callback.defined() ? 'Y' : 'N', Self->Path.c_str());
+   }
+   else log.branch("Expression: %.*s, BasePath: %s", int(preview.size()), preview.data(), Self->Path.c_str());
+
+#ifdef ANALYSE_MEMORY_USAGE
+   QueryMemoryTracker tracker(Self);
+#endif
+
+   Self->ErrorMsg.clear();
+   if (Mode IS QueryMode::Evaluate) {
+      Self->ResultString.clear();
+      Self->Result = XPathVal();
+      Self->ConstructedNodes.clear();
+   }
+
+   if (Self->StaleBuild) {
+      if (auto err = build_query(Self); err != ERR::Okay) return err;
+   }
+
+   Self->XML = XML;
+   Self->ParseResult.error_msg.clear();
+   if (Index and not XML) {
+      Self->ErrorMsg = "An XML object is required when Index is specified.";
+      return log.warning(ERR::NullArgs);
+   }
+
+   kt::ScopedObjectLock lock(XML);
+   if (XML and not lock.granted()) return lock.error;
+   if (XML and Self->Path.empty()) Self->Path = XML->Path;
+
+   XTag *root = nullptr;
+   if (Index) {
+      root = XML->getTag(Index);
+      if (not root) {
+         Self->ErrorMsg = std::format("The target XML tag index {} was not found.", Index);
+         return log.warning(ERR::NotFound);
+      }
+   }
+
+   if (XML and (Mode IS QueryMode::Search)) (void)XML->getMap();
+
+   auto *expression = Self->ParseResult.expression.get();
+   XPathEvaluator eval(Self, XML, expression, &Self->ParseResult);
+   eval.eval_flags = Flags;
+   std::optional<ContextGuard> focus;
+   if (root) {
+      if ((Flags & XEF::LIMIT_SCOPE) != XEF::NIL) eval.set_absolute_root_node(root);
+      focus.emplace(eval, root, 1, 1);
+   }
+
+   ERR error;
+   if (Mode IS QueryMode::Search) error = eval.find_tag(*expression, 0);
+   else {
+      error = eval.evaluate_xpath_expression(*expression, &Self->Result);
+      Self->ConstructedNodes = std::move(eval.constructed_nodes);
+   }
+   Self->ErrorMsg = Self->ParseResult.error_msg;
+   return error;
+}
 
 /*********************************************************************************************************************
 
@@ -255,36 +326,7 @@ Syntax
 
 static ERR XQUERY_Activate(extXQuery *Self)
 {
-   kt::Log log;
-
-   int len = 0, max_len = std::min<int>(std::ssize(Self->Statement), 40);
-   while ((Self->Statement[len] != '\n') and (len < max_len)) len++;
-   log.branch("Expression: %.*s, BasePath: %s", len, Self->Statement.c_str(), Self->Path.c_str());
-
-#ifdef ANALYSE_MEMORY_USAGE
-   auto mt = kt::MemTracker();
-   auto cleanup = kt::Defer([&]() {
-      auto stats = mt.getStats();
-      log.msg("Blocks allocated: %" PRId64 ", Total Size: %" PRId64 ", Avg Size: %" PRId64 " bytes",
-         stats.total_alloc, stats.total_size, stats.avg_size());
-      Self->MemoryUsage = stats.total_size;
-   });
-#endif
-
-   if (Self->StaleBuild) {
-      if (auto err = build_query(Self); err != ERR::Okay) return err;
-   }
-
-   Self->XML = nullptr;
-   Self->ResultString.clear();
-   Self->Result = XPathVal();
-   Self->ConstructedNodes.clear();
-   Self->ParseResult.error_msg.clear();
-   XPathEvaluator eval(Self, nullptr, Self->ParseResult.expression.get(), &Self->ParseResult);
-   auto err = eval.evaluate_xpath_expression(*(Self->ParseResult.expression.get()), &Self->Result);
-   Self->ConstructedNodes = std::move(eval.constructed_nodes);
-   Self->ErrorMsg = Self->ParseResult.error_msg;
-   return err;
+   return run_query(Self, nullptr, 0, XEF::NIL, QueryMode::Evaluate);
 }
 
 /*********************************************************************************************************************
@@ -350,69 +392,7 @@ static ERR XQUERY_Evaluate(extXQuery *Self, struct xq::Evaluate *Args)
    if (not Args) return log.warning(ERR::NullArgs);
    if (not Self->initialised()) return log.warning(ERR::NotInitialised);
 
-   Self->ErrorMsg.clear();
-   Self->ResultString.clear();
-   Self->Result = XPathVal();
-   Self->ConstructedNodes.clear();
-   Self->ParseResult.error_msg.clear();
-
-   int len = 0, max_len = std::min<int>(std::ssize(Self->Statement), 40);
-   while ((Self->Statement[len] != '\n') and (len < max_len)) len++;
-   log.branch("Expression: %.*s, BasePath: %s", len, Self->Statement.c_str(), Self->Path.c_str());
-
-#ifdef ANALYSE_MEMORY_USAGE
-   auto mt = kt::MemTracker();
-   auto cleanup = kt::Defer([&]() {
-      auto stats = mt.getStats();
-      log.msg("Memory allocated: %" PRId64 " bytes in %" PRId64 " blocks, Peak usage: %" PRId64 " bytes", stats.total_alloc, stats.total_size, stats.avg_size);
-      Self->MemoryUsage = stats.total_size;
-   });
-#endif
-
-   if (Self->StaleBuild) {
-      if (auto err = build_query(Self); err != ERR::Okay) return err;
-   }
-
-   auto xml = (extXML *)Args->XML;
-   Self->XML = xml;
-
-   if ((Args->Index != 0) and (not xml)) {
-      Self->ErrorMsg = "An XML object is required when Index is specified.";
-      return log.warning(ERR::NullArgs);
-   }
-
-   if (xml) {
-      kt::ScopedObjectLock lock(xml);
-      XTag *root_tag = nullptr;
-
-      if (Self->Path.empty() and (not xml->Path.empty())) Self->Path = xml->Path;
-      if (Args->Index != 0) {
-         root_tag = xml->getTag(Args->Index);
-         if (not root_tag) {
-            Self->ErrorMsg = std::format("The target XML tag index %d was not found.", Args->Index);
-            return log.warning(ERR::NotFound);
-         }
-      }
-
-      XPathEvaluator eval(Self, xml, Self->ParseResult.expression.get(), &Self->ParseResult);
-      eval.eval_flags = Args->Flags;
-      if (root_tag) {
-         if ((Args->Flags & XEF::LIMIT_SCOPE) != XEF::NIL) eval.set_absolute_root_node(root_tag);
-         eval.push_context(root_tag, 1, 1);
-      }
-      auto err = eval.evaluate_xpath_expression(*(Self->ParseResult.expression.get()), &Self->Result);
-      Self->ConstructedNodes = std::move(eval.constructed_nodes);
-      Self->ErrorMsg = Self->ParseResult.error_msg;
-      return err;
-   }
-   else {
-      XPathEvaluator eval(Self, nullptr, Self->ParseResult.expression.get(), &Self->ParseResult);
-      eval.eval_flags = Args->Flags;
-      auto err = eval.evaluate_xpath_expression(*(Self->ParseResult.expression.get()), &Self->Result);
-      Self->ConstructedNodes = std::move(eval.constructed_nodes);
-      Self->ErrorMsg = Self->ParseResult.error_msg;
-      return err;
-   }
+   return run_query(Self, (extXML *)Args->XML, Args->Index, Args->Flags, QueryMode::Evaluate);
 }
 
 //********************************************************************************************************************
@@ -477,12 +457,7 @@ separate thread to avoid blocking in such cases.
 static ERR XQUERY_Init(extXQuery *Self)
 {
 #ifdef ANALYSE_MEMORY_USAGE
-   auto mt = kt::MemTracker();
-   auto cleanup = kt::Defer([&]() {
-      auto stats = mt.getStats();
-      kt::Log().msg("Memory allocated: %" PRId64 " bytes in %" PRId64 " blocks, Peak usage: %" PRId64 " bytes", stats.total_alloc, stats.total_size, stats.avg_size);
-      Self->MemoryUsage = stats.total_size;
-   });
+   QueryMemoryTracker tracker(Self);
 #endif
 
    // Not providing a statement is permitted as the object may be preallocated for later use.
@@ -779,81 +754,21 @@ mutates-object, retains-input, callback-inlines
 
 static ERR XQUERY_Search(extXQuery *Self, struct xq::Search *Args)
 {
-   kt::Log log;
+   if (not Args) return kt::Log().warning(ERR::NullArgs);
 
-   if (not Args) return log.warning(ERR::NullArgs);
-
-   auto consume_callback = kt::Defer([&]() {
-      Args->Callback.consume();
-   });
-
-   int len = 0, max_len = std::min<int>(std::ssize(Self->Statement), 40);
-   while ((Self->Statement[len] != '\n') and (len < max_len)) len++;
-   log.branch("Expression: %.*s; Callback: %c, BasePath: %s", len, Self->Statement.c_str(), Args->Callback.defined() ? 'Y' : 'N', Self->Path.c_str());
-
-#ifdef ANALYSE_MEMORY_USAGE
-   auto mt = kt::MemTracker();
-   auto cleanup = kt::Defer([&]() {
-      auto stats = mt.getStats();
-      log.msg("Memory allocated: %" PRId64 " bytes in %" PRId64 " blocks, Peak usage: %" PRId64 " bytes", stats.total_alloc, stats.total_size, stats.avg_size);
-      Self->MemoryUsage = stats.total_size;
-   });
-#endif
-
-   if (Self->StaleBuild) {
-      if (auto err = build_query(Self); err != ERR::Okay) return err;
-   }
-
-   auto xml = (extXML *)Args->XML;
-   Self->XML = xml;
    if (Args->Callback.defined()) {
       Self->Callback = Args->Callback;
       Self->Callback.pin();
    }
    else Self->Callback.Type = CALL::NIL;
-   Self->ParseResult.error_msg.clear();
 
    auto clear_callback = kt::Defer([&]() {
       if (Self->Callback.defined()) Self->Callback.unpin();
       Self->Callback.clear();
+      Args->Callback.consume();
    });
 
-   if ((Args->Index != 0) and (not xml)) {
-      Self->ErrorMsg = "An XML object is required when Index is specified.";
-      return log.warning(ERR::NullArgs);
-   }
-
-   if (xml) {
-      kt::ScopedObjectLock lock(xml);
-      XTag *root_tag = nullptr;
-
-      if (Self->Path.empty() and (not xml->Path.empty())) Self->Path = xml->Path;
-      if (Args->Index != 0) {
-         root_tag = xml->getTag(Args->Index);
-         if (not root_tag) {
-            Self->ErrorMsg = std::format("The target XML tag index %d was not found.", Args->Index);
-            return log.warning(ERR::NotFound);
-         }
-      }
-
-      (void)xml->getMap(); // Ensure the tag ID and ParentID values are defined
-      XPathEvaluator eval(Self, xml, Self->ParseResult.expression.get(), &Self->ParseResult);
-      eval.eval_flags = Args->Flags;
-      if (root_tag) {
-         if ((Args->Flags & XEF::LIMIT_SCOPE) != XEF::NIL) eval.set_absolute_root_node(root_tag);
-         eval.push_context(root_tag, 1, 1);
-      }
-      auto error = eval.find_tag(*Self->ParseResult.expression.get(), 0); // Returns ERR:Search if no match
-      Self->ErrorMsg = Self->ParseResult.error_msg;
-      return error;
-   }
-   else {
-      XPathEvaluator eval(Self, nullptr, Self->ParseResult.expression.get(), &Self->ParseResult);
-      eval.eval_flags = Args->Flags;
-      auto error = eval.find_tag(*Self->ParseResult.expression.get(), 0); // Returns ERR:Search if no match
-      Self->ErrorMsg = Self->ParseResult.error_msg;
-      return error;
-   }
+   return run_query(Self, (extXML *)Args->XML, Args->Index, Args->Flags, QueryMode::Search);
 }
 
 /*********************************************************************************************************************
@@ -1067,14 +982,8 @@ through this field.  A string result may contain zero characters.  An empty sequ
 
 static ERR GET_Result(extXQuery *Self, XPathValue **Value)
 {
-   if ((Self->Result.Type IS XPVT::String) or not Self->Result.is_empty()) {
-      *Value = &Self->Result;
-      return ERR::Okay;
-   }
-   else {
-      *Value = nullptr;
-      return ERR::Okay;
-   }
+   *Value = for_sequence_length(Self->Result) ? &Self->Result : nullptr;
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -1094,22 +1003,11 @@ The string result becomes invalid if the XQuery object is modified, re-executed 
 
 static ERR GET_ResultString(extXQuery *Self, std::string_view &Value)
 {
-   // Return the cached string if it exists.
-   if (not Self->ResultString.empty()) {
-      Value = Self->ResultString;
-      return ERR::Okay;
-   }
-
-   if (Self->Result.is_empty()) { // An empty result isn't considered an error.
-      Self->ResultString.clear();
-      Value = Self->ResultString;
-      return ERR::Okay;
-   }
-   else {
+   if (Self->ResultString.empty() and for_sequence_length(Self->Result)) {
       Self->ResultString = xpath_lexical_string(Self->Result);
-      Value = Self->ResultString;
-      return ERR::Okay;
    }
+   Value = Self->ResultString;
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -1124,14 +1022,8 @@ If an XQuery expression returns a #Result, the type can be retrieved from this f
 
 static ERR GET_ResultType(extXQuery *Self, XPVT &Value)
 {
-   if (Self->Result.is_empty()) { // An empty result isn't considered an error.
-      Value = XPVT::NIL;
-      return ERR::Okay;
-   }
-   else {
-      Value = Self->Result.Type;
-      return ERR::Okay;
-   }
+   Value = for_sequence_length(Self->Result) ? Self->Result.Type : XPVT::NIL;
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************

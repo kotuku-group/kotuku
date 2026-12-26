@@ -1,7 +1,84 @@
 //********************************************************************************************************************
 // XPath Diagnostics Functions
 
+#include "func_common.h"
 #include <format>
+
+//********************************************************************************************************************
+// Produces a concise string representation of an XPathVal for diagnostic output in trace() and error() functions.
+// Node sets show summary statistics and first few entries; other types show their string representation.
+
+static std::string describe_xpath_value(const XPathVal &Value)
+{
+   switch (Value.Type) {
+      case XPVT::Boolean:
+         return Value.to_boolean() ? "true" : "false";
+
+      case XPVT::Number:
+         return Value.to_string();
+
+      case XPVT::Map:
+         return std::format("map[{}]", Value.map_storage ? Value.map_storage->size() : 0);
+
+      case XPVT::Array:
+         return std::format("array[{}]", Value.array_storage ? Value.array_storage->size() : 0);
+
+      case XPVT::String:
+      case XPVT::Date:
+      case XPVT::Time:
+      case XPVT::DateTime:
+         return Value.StringValue;
+
+      case XPVT::NodeSet: {
+         std::vector<std::string> entries;
+
+         if (Value.node_set_string_override.has_value()) {
+            entries.push_back(*Value.node_set_string_override);
+         }
+         else if (not Value.node_set_attributes.empty()) {
+            for (const XMLAttrib *attribute : Value.node_set_attributes) {
+               if (not attribute) continue;
+               entries.push_back(attribute->Value);
+            }
+         }
+         else if (not Value.node_set_string_values.empty()) {
+            entries.insert(entries.end(), Value.node_set_string_values.begin(), Value.node_set_string_values.end());
+         }
+         else {
+            for (XTag *node : Value.node_set) {
+               if (not node) continue;
+               entries.push_back(XPathVal::node_string_value(node));
+            }
+         }
+
+         size_t total_count = for_sequence_length(Value);
+
+         if (not total_count) return std::string("()");
+
+         size_t summary_limit = entries.size();
+         if (summary_limit > 3) summary_limit = 3;
+
+         std::string summary;
+         for (size_t index = 0; index < summary_limit; ++index) {
+            if (index > 0) summary.append(", ");
+            summary.append(entries[index]);
+         }
+
+         if (entries.size() > summary_limit) summary.append(", ...");
+
+         if (total_count > 1) {
+            if (not summary.empty()) return std::format("node-set[{}]: {}", total_count, summary);
+            else return std::format("node-set[{}]", total_count);
+         }
+
+         if (not summary.empty()) return summary;
+
+         return std::string("()");
+      }
+   }
+
+   return std::string();
+}
 
 XPathVal XPathFunctionLibrary::function_error(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
@@ -11,17 +88,17 @@ XPathVal XPathFunctionLibrary::function_error(const std::vector<XPathVal> &Args,
 
    if (not Args.empty()) {
       const XPathVal &code_value = Args[0];
-      if (not code_value.is_empty()) error_code = code_value.to_string();
+      if (for_sequence_length(code_value)) error_code = code_value.to_string();
    }
 
    if (Args.size() > 1) {
       const XPathVal &description_value = Args[1];
-      if (not description_value.is_empty()) description = description_value.to_string();
+      if (for_sequence_length(description_value)) description = description_value.to_string();
    }
 
    if (Args.size() > 2) {
       const XPathVal &detail_value = Args[2];
-      if (not detail_value.is_empty()) detail = describe_xpath_value(detail_value);
+      if (for_sequence_length(detail_value)) detail = describe_xpath_value(detail_value);
    }
 
    kt::Log log(__FUNCTION__);
@@ -49,14 +126,12 @@ XPathVal XPathFunctionLibrary::function_error(const std::vector<XPathVal> &Args,
 
 XPathVal XPathFunctionLibrary::function_trace(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.empty()) return XPathVal();
-
    const XPathVal &value = Args[0];
    std::string label = "trace";
 
    if (Args.size() > 1) {
       const XPathVal &label_value = Args[1];
-      if (not label_value.is_empty()) label = label_value.to_string();
+      if (for_sequence_length(label_value)) label = label_value.to_string();
    }
 
    if (label.empty()) label = "trace";
