@@ -165,8 +165,7 @@ glFiles.push(
    { name='Basics04', path='basics/w3-render-elems-06-t.svg', hash=0x978c743a },
    { name='Basics05', path='basics/w3-render-elems-07-t.svg', hash=0x0ecf886a },
    { name='Basics06', path='basics/w3-render-elems-08-t.svg', hash=0x88507967 },
-   -- Requires group opacity to composite the group as one layer; the renderer applies VectorGroup opacity per child
-   { name='Basics07', path='basics/w3-render-groups-01-b.svg', disabled=true },
+   { name='Basics07', path='basics/w3-render-groups-01-b.svg', hash=0xae33aeaf },
    { name='Basics08', path='basics/w3-render-groups-03-t.svg', hash=0x1ec4a5bb },
    { name='Basics09', path='basics/w3-shapes-circle-01-t.svg', hash=0xcbc00eb8 },
    { name='Basics10', path='basics/w3-shapes-circle-02-t.svg', hash=0xa704706b, stable=true },

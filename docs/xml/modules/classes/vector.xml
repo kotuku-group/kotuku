@@ -634,6 +634,7 @@ hatch pattern over a solid fill.  This format is a Kōtuku extension and is not 
       <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The overall opacity of a vector can be defined here using a value between 0 and 1.0.  The value will be multiplied with other opacity settings as required during rendering.  For instance, when filling a vector the opacity will be calculated as <code><fl>FillOpacity</fl> * Opacity</code>.</p>
+<p>The opacity of a <class name="VectorGroup">VectorGroup</class> applies to the group as a whole.  If its content could overlap, it is drawn to a separate layer and the opacity is applied to the finished layer, so that vectors do not show through those drawn over them.</p>
       </description>
     </field>
 

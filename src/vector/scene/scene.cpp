@@ -1058,6 +1058,7 @@ Reset: Clears all registered definitions and resets field values.  Child vectors
 static ERR VECTORSCENE_Reset(extVectorScene *Self)
 {
    Self->ChainBuffers.clear();
+   Self->GroupLayers.clear();
    clear_defs(Self);
    Self->Time = std::numeric_limits<double>::quiet_NaN();
    return Self->setGamma(1.0);

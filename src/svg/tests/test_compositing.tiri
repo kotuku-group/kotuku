@@ -78,6 +78,162 @@ end
    assertRed(px, 127, 128, 'Inherited fill-opacity 0.5 black over white')
 end
 
+-- A translucent group is drawn as a finished layer, so children that it covers with others must not show through.
+-- In these tests white covers the group and black covers the white, so a correct result ignores the white.
+
+OVERLAP <const> = '<rect width="40" height="40" fill="white"/><rect width="40" height="40" fill="black"/>'
+
+@Test function GroupOpacityAppliesToOverlappingChildrenOnce()
+   for case in values(array<table> {
+      { f'<g opacity="0.5">{OVERLAP}</g>', 'Sibling shapes' },
+      { f'<g opacity="0.5"><g transform="translate(0 0)">{OVERLAP}</g></g>', 'Shapes in a nested group' },
+      { f'<g opacity="0.5" isolation-mode="isolated">{OVERLAP}</g>', 'An isolated group' },
+      { f'<g opacity="0.5"><svg width="40" height="40">{OVERLAP}</svg></g>', 'A nested viewport' },
+      { f'<defs><symbol id="ov" viewBox="0 0 40 40">{OVERLAP}</symbol></defs>' ..
+        '<use href="#ov" width="40" height="40" opacity="0.5"/>', 'An overlapping symbol use' },
+      { '<g opacity="0.5"><rect x="10" y="10" width="20" height="20" stroke="white" stroke-width="20" ' ..
+        'paint-order="stroke"/></g>', 'A fill over its own stroke' },
+      { '<filter id="f" x="0" y="0" width="1" height="1"><feFlood flood-color="black"/></filter>' ..
+        '<g opacity="0.5"><rect width="40" height="40" fill="white"/>' ..
+        '<rect width="40" height="40" filter="url(#f)"/></g>',
+        'A filtered child' },
+      { f'<defs><clipPath id="cp"><rect x="0" y="0" width="40" height="40"/></clipPath></defs>' ..
+        f'<g clip-path="url(#cp)"><g opacity="0.5">{OVERLAP}</g></g>', 'A clipped translucent group' }
+   }) do
+      local backdrop = '<rect width="40" height="40" fill="#f00"/>'
+      local px = renderStatementPixel(compositeDocument(backdrop .. case[0]))
+      assertRed(px, 127, 128, case[1])
+      assert(px.green is 0 and px.blue is 0, f'{case[1]}: white must be hidden, got {px.green}, {px.blue}')
+   end
+end
+
+@Test function NestedGroupOpacitiesMultiply()
+   local px = renderStatementPixel(compositeDocument(
+      f'<g opacity="0.5"><rect width="40" height="40" fill="white"/><g opacity="0.5">{OVERLAP}</g></g>'))
+   -- The inner group darkens white to 50% grey, and the outer group blends that grey with the white page.
+   assertRed(px, 190, 192, 'Overlapping content in nested translucent groups')
+
+   -- Single-child translucent wrapper groups collapse their opacity without losing overlap protection.
+   local backdrop = '<rect width="40" height="40" fill="#f00"/>'
+   px = renderStatementPixel(compositeDocument(f'{backdrop}<g opacity="0.5"><g opacity="0.5">{OVERLAP}</g></g>'))
+   assertRed(px, 190, 192, 'Collapsed nested translucent groups')
+   assert(px.green is 0 and px.blue is 0, f'Collapsed nested groups must hide white, got {px.green}, {px.blue}')
+end
+
+@Test function GroupOpacityLimits()
+   local backdrop = '<rect width="40" height="40" fill="#f00"/>'
+   assertRed(renderStatementPixel(compositeDocument(f'{backdrop}<g opacity="0">{OVERLAP}</g>')), 255, 255, 'Zero')
+   assertRed(renderStatementPixel(compositeDocument(f'{backdrop}<g opacity="1">{OVERLAP}</g>')), 0, 0, 'One')
+end
+
+@Test function GroupOpacityInCopyMode()
+   -- Copying replaces the target's pixels, but only where the group has painted.
+   local px = renderStatementPixel(compositeDocument(f'<g opacity="0.5">{OVERLAP}</g>'), BLM_NONE)
+   assert(px.red is 0 and px.alpha >= 127 and px.alpha <= 128, f'Copy black at half alpha, got {px.red}, {px.alpha}')
+   px = renderStatementPixel(compositeDocument('<g opacity="0.5"><rect width="9" height="9"/>' ..
+      '<rect x="31" y="31" width="9" height="9"/></g>'), BLM_NONE)
+   assert(px.red is 255 and px.alpha is 255, 'Pixels between the children must be left alone')
+end
+
+-- The layer is cropped to the content of the group.  Compare it with an uncropped isolated layer.
+
+@Test function GroupLayerIncludesAllPaint()
+   local function render(Content:str):obj
+      local svg <close> = obj<SVG> { statement=compositeDocument(Content) }
+      local bmp = obj<Bitmap> { width=40, height=40, bitsPerPixel=32, bkgd='255,255,255,255' }
+      bmp.acClear()
+      check svg.mtRender(bmp, 0, 0, 40, 40)
+      return bmp
+   end
+
+   for content in values(array<str> {
+      '<path d="M8 30L20 12L32 30" fill="red" stroke="blue" stroke-width="5" stroke-miterlimit="10"/>',
+      '<g transform="rotate(30 20 20) scale(1.5)"><rect x="8.3" y="9.7" width="9" height="8" fill="red" ' ..
+         'stroke="lime" stroke-width="3"/><circle cx="17" cy="15" r="5.5" fill="blue"/></g>',
+      '<distalGradient id="d" radius="10" spreadMethod="pad"><stop offset="0" stop-color="red"/>' ..
+         '<stop offset="1" stop-color="blue"/></distalGradient><rect x="15" y="15" width="8" height="8" ' ..
+         'fill="url(#d)" stroke="lime"/>',
+      '<rect x="-20" y="-20" width="30" height="30" fill="red" stroke="blue"/>',
+      '<rect x="14" y="14" width="12" height="12" fill="red"/>' ..
+         '<rect width="10" height="10" fill="none" stroke="black" stroke-width="6" ' ..
+         'transform="matrix(1 .1 -1 .1 20 15)"/>',
+      '<rect width="10" height="10" fill="red" stroke="blue" stroke-width="6" ' ..
+         'transform="matrix(1 .1 -1 .1 20 15)"/>'
+   }) do
+      local cropped <close> = render(f'<g opacity="0.5">{content}</g>')
+      local full <close> = render(f'<g opacity="0.5" isolation-mode="isolated">{content}</g>')
+      local blank <close> = render('')
+      assert(not (cropped.data is blank.data), 'The group must be visible')
+      assert(cropped.data is full.data, f'The cropped layer must include all of: {content}')
+   end
+end
+
+@Test function GroupMaskAppliesOnceToFinishedLayer()
+   local backdrop = '<rect width="40" height="40" fill="#f00"/>'
+   local clip = '<defs><clipPath id="cp"><rect x="20.5" y="0" width="20" height="40"/></clipPath></defs>'
+
+   for attribs in values(array<str> { 'opacity="0.5"', 'opacity="0.5" isolation-mode="isolated"' }) do
+      local px = renderStatementPixel(compositeDocument(
+         f'{clip}{backdrop}<g {attribs} clip-path="url(#cp)">{OVERLAP}</g>'))
+      assertRed(px, 191, 193, f'Fractional group clip edge ({attribs})')
+      assert(px.green is 0 and px.blue is 0,
+         f'Obscured white must not bleed through group clip edge ({attribs}), got {px.green}, {px.blue}')
+   end
+end
+
+@Test function GroupLayerPreservesColourSpace()
+   local linear_rect = '<rect width="40" height="40" color-interpolation="linearRGB"/>'
+   local srgb_rect = '<rect width="40" height="40" color-interpolation="sRGB"/>'
+   local distant_overlap = '<rect width="4" height="4" fill="white"/><rect width="4" height="4" fill="black"/>'
+
+   -- A translucent sRGB group composites its finished layer in sRGB even when its only child uses linearRGB.
+   local alone = renderStatementPixel(compositeDocument(f'<g opacity="0.5">{linear_rect}</g>'))
+   local with_overlap = renderStatementPixel(compositeDocument(
+      f'<g opacity="0.5">{linear_rect}{distant_overlap}</g>'))
+   assertRed(alone, 127, 128, 'Single linearRGB child in translucent sRGB group')
+   assert(alone.red is with_overlap.red,
+      f'Distant overlap must not alter blending: got {alone.red} vs {with_overlap.red}')
+
+   -- The reverse: an sRGB child inside a translucent linearRGB group must composite in linearRGB.
+   alone = renderStatementPixel(compositeDocument(
+      f'<g opacity="0.5" color-interpolation="linearRGB">{srgb_rect}</g>'))
+   with_overlap = renderStatementPixel(compositeDocument(
+      f'<g opacity="0.5" color-interpolation="linearRGB">{srgb_rect}{distant_overlap}</g>'))
+   assertRed(alone, 185, 188, 'Single sRGB child in translucent linearRGB group')
+   assert(alone.red is with_overlap.red,
+      f'Distant overlap must not alter linearRGB group blending: got {alone.red} vs {with_overlap.red}')
+
+   -- Nested translucent groups with differing colour spaces must not skip the outer layer.
+   local nested = renderStatementPixel(compositeDocument(
+      f'<g opacity="0.5" color-interpolation="sRGB"><g opacity="0.5" color-interpolation="linearRGB">' ..
+      f'{srgb_rect}</g></g>'))
+   assertRed(nested, 190, 192, 'Nested translucent linearRGB group inside sRGB group')
+end
+
+@Test function GroupOpacityInScalarTargets()
+   -- A height capture accumulates coverage: two opaque shapes at 50% must give 0.5 rather than 0.75.
+   local px = renderStatementPixel([[<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"
+         xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+      <defs><g id="art"><g opacity="0.5">]] .. OVERLAP .. [[</g></g></defs>
+      <filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="40" height="40" color-interpolation-filters="sRGB">
+         <feImage href="#art" x="0" y="0" width="40" height="40" xvg:outputMode="height" result="h"/>
+         <xvg:feGradientMap in="h"/>
+      </filter>
+      <rect width="40" height="40" filter="url(#f)"/></svg>]])
+   assertRed(px, 127, 128, 'Height capture')
+
+   for attribs in values(array<str> { '', 'isolation-mode="isolated"' }) do
+      local svg <close> = obj<SVG> { statement=compositeDocument(f'<g opacity="0.5" {attribs}>' ..
+         '<rect width="40" height="40" fill="white"/><rect width="40" height="40" fill="white"/></g>') }
+      local grey <close> = obj<Bitmap> { width=40, height=40, bitsPerPixel=16, flags=BMF_GREYSCALE | BMF_CLEAR }
+      check svg.mtRender(grey, 0, 0, 40, 40)
+      local data <view> = grey.data
+      local i = (20 * grey.lineWidth) + 40
+      local value = data[i] | (data[i + 1] << 8)
+      assert(math.abs(value - 32768) <= 1, f'Greyscale target with '{attribs}': expected 32768, got {value}')
+   end
+end
+
 @Test function SVGViewportOpacityIsNotInherited()
    local px = renderStatementPixel(compositeDocument('<rect width="40" height="40"/>', 'opacity="0.5"'))
    assertRed(px, 127, 128, 'Root SVG opacity 0.5 black over white')
