@@ -2552,27 +2552,28 @@ static bool supports_conditions(uint32_t Hash) noexcept
 
 bool svgState::element_conditions_pass(const XTag &Tag, uint32_t Hash) const noexcept
 {
-   if (m_processing_definition) return true;
-   if (supports_conditions(Hash)) return conditions_pass(Tag);
-   if (Hash IS SVF_symbol) return passes_xvg_condition(Self, Tag, m_param_scope);
+   // Definition graphics honour XVG conditions.  Standard SVG tests only apply there when selecting a switch branch.
+   if (supports_conditions(Hash)) return conditions_pass(Tag, not m_processing_definition);
+   if ((Hash IS SVF_symbol) and not m_processing_definition) return passes_xvg_condition(Self, Tag, m_param_scope);
    return true;
 }
 
 //********************************************************************************************************************
 
-bool svgState::conditions_pass(const XTag &Tag) const noexcept
+bool svgState::conditions_pass(const XTag &Tag, bool CheckSVG) const noexcept
 {
-   const auto scope = m_processing_definition ? nullptr : m_param_scope;
-   if (not passes_xvg_condition(Self, Tag, scope)) return false;
+   // Definitions start in document scope, but a <use> inside one can supply its own parameters.
+   if (not passes_xvg_condition(Self, Tag, m_param_scope)) return false;
 
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &attrib = Tag.Attribs[a];
       auto &val = attrib.Value;
       if (is_required_params_attrib(attrib.Name) and (kotuku_attrib(Self, Tag, attrib.Name) IS "requiredParams")) {
-         if (not required_params_pass(Self, scope, val)) return false;
+         if (not required_params_pass(Self, m_param_scope, val)) return false;
          continue;
       }
 
+      if (not CheckSVG) continue;
       switch(strhash(attrib.Name)) {
          case SVF_requiredFeatures:
             // requiredFeatures is deprecated as of SVG2, but the following features are explicitly not supported

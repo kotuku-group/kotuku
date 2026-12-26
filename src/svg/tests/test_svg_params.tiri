@@ -1688,15 +1688,18 @@ end
             <pattern id="condition_pattern" k:requiredParams="missing" width="1" height="1">
                <rect width="1" height="1" fill="lime" requiredExtensions=""/>
                <switch>
+                  <rect width="1" height="1" fill="blue" requiredExtensions="urn:unsupported"/>
                   <rect width="1" height="1" fill="orange" k:requiredParams="lighting=off"/>
                   <rect width="1" height="1" fill="red"/>
                </switch>
             </pattern>
             <clipPath id="condition_clip" k:requiredParams="missing">
+               <g k:if="$lighting = 'off'"><rect width="1" height="1"/></g>
                <rect width="1" height="1" requiredExtensions=""/>
             </clipPath>
             <mask id="condition_mask" requiredExtensions="">
-               <rect width="1" height="1" fill="white" k:requiredParams="missing"/>
+               <rect width="1" height="1" fill="black" k:requiredParams="missing"/>
+               <rect width="1" height="1" fill="white" k:requiredParams="lighting=on"/>
             </mask>
             <filter id="condition_filter" k:requiredParams="missing"><feFlood flood-color="lime"/></filter>
             <marker id="condition_marker" k:requiredParams="missing">
@@ -1719,9 +1722,12 @@ end
    end
    local _, clip = check scene.mtFindDef('condition_clip')
    local _, mask = check scene.mtFindDef('condition_mask')
-   assert(clip.viewport.child != nil and mask.viewport.child != nil, 'Definition geometry is processed as usual')
+   local shape = clip.viewport.child
+   assert(shape and shape.width is 1 and shape.next is nil, 'The false group must be absent from the clip path')
+   local layer = mask.viewport.child
+   assert(layer and layer.fill is 'white' and layer.next is nil, 'Only the matching mask shape remains')
    local _, pattern = check scene.mtFindDef('condition_pattern')
-   assert(pattern.viewport.child.fill is 'lime', 'A condition on definition geometry is ignored')
+   assert(pattern.viewport.child.fill is 'lime', 'SVG feature tests remain exempt on definition geometry')
    assert(pattern.viewport.child.next.fill is 'red', 'An explicit switch in a pattern uses document values')
    local vector:obj = obj.find('condition_symbol_ref')
    while vector.child do vector = vector.child end
