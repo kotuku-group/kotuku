@@ -201,6 +201,13 @@ public:
 
 //********************************************************************************************************************
 
+// Track only the unit references used by an animation's parsed keyframes.
+
+struct text_position_metrics {
+   std::optional<double> extent;
+   std::optional<double> font_size;
+};
+
 class anim_value : public anim_base {
    using PATH = kt::vector<PathCommand>;
 
@@ -218,7 +225,7 @@ class anim_value : public anim_base {
    std::vector<number_list> list_frames;
    std::vector<double> list_distances;
    bool list_prepared = false;
-   std::optional<double> list_percent_extent;
+   text_position_metrics list_metrics;
 
    bool prepare_path();
    bool select_path_frames(const PATH *&, const PATH *&, double &);

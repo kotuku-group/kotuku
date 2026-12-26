@@ -182,6 +182,7 @@ public:
    TextLine(std::string Value) : std::string{ Value } { }
 
    std::vector<CharPos> chars;
+   std::vector<agg::point_d> advances; // Positioned trailing edges are independent of the next insertion point.
    std::vector<int> wrapOffsets; // Byte offsets at which word-wrapping starts a new visual line
    std::vector<TextCharClass> characterClasses;
    bool classesValid = false;
@@ -191,6 +192,7 @@ public:
       classesValid = false;
       shaping.invalidate();
       chars.clear(); // Retain layout storage for the next generation.
+      advances.clear();
       wrapOffsets.clear();
    }
 
@@ -238,7 +240,7 @@ static void activate_text_input(class extVectorText *);
 
 //********************************************************************************************************************
 
-class extVectorText : public extVector {
+class extVectorText : public extVectorTextBase {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::VECTORTEXT;
    static constexpr CSTRING CLASS_NAME = "VectorText";
@@ -302,7 +304,16 @@ class extVectorText : public extVector {
    ALIGN txAlignFlags;
    VTXF  txFlags;
    bool txScaledFontSize;
+   bool txPositionWarning = false;
 // bool txSpacingAndGlyphs:1;
+
+   bool has_positions() const {
+      return not (txCharX.empty() and txCharY.empty() and txDX.empty() and txDY.empty() and txRotate.empty());
+   }
+
+   bool positioned_text() const {
+      return has_positions() and not (txInlineSize or GuidePath or txBitmapFont);
+   }
 
    bool needs_caret_geometry() const {
       return (txFlags & (VTXF::EDITABLE|VTXF::SELECTABLE)) != VTXF::NIL;
@@ -400,7 +411,7 @@ class extVectorText : public extVector {
       return ((txFlags & VTXF::SECRET) != VTXF::NIL) ? VTW::WORD : txWrapMode;
    }
 
-   extVectorText(objMetaClass *ClassPtr, OBJECTID ObjectID) : extVector(ClassPtr, ObjectID) {
+   extVectorText(objMetaClass *ClassPtr, OBJECTID ObjectID) : extVectorTextBase(ClassPtr, ObjectID) {
       txFontStyle     = "Regular";
       GeneratePath    = (void (*)(extVector *, agg::path_storage &))&generate_text;
       StrokeWidth     = 0.0;
@@ -649,6 +660,16 @@ static double string_width(extVectorText *Self, TextLine &Line)
 {
    const std::lock_guard lock(glFontMutex);
    return string_width(Self, Self->shaped_line(Line));
+}
+
+//********************************************************************************************************************
+
+static ERR set_text_components(extVectorText *Self, std::vector<double> &Values, std::span<const double> Array)
+{
+   if (not std::ranges::all_of(Array, [](double Value) { return std::isfinite(Value); })) return ERR::InvalidValue;
+   Values.assign(Array.begin(), Array.end());
+   reset_path(Self);
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -1219,40 +1240,28 @@ static ERR TEXT_SET_CharY(extVectorText *Self, std::span<const double> &Array)
 }
 
 /*********************************************************************************************************************
-
 -FIELD-
-DX: Adjusts horizontal spacing on a per-character basis.
+DX: Horizontal displacements for individual characters in straight, unwrapped outline text.
 
-If a single value is provided, it represents the new relative X coordinate for the current text position for
-rendering the glyphs corresponding to the first character within this element or any of its descendants.  The current
-text position is shifted along the x-axis of the current user coordinate system by the provided value before the first
-character's glyphs are rendered.
-
-If a series of values is provided, then the values represent incremental shifts along the x-axis for the current text
-position before rendering the glyphs corresponding to the first n characters within this element or any of its
-descendants. Thus, before the glyphs are rendered corresponding to each character, the current text position resulting
-from drawing the glyphs for the previous character within the current ‘text’ element is shifted along the X axis of the
-current user coordinate system by length.
-
-If more characters exist than values, then for each of these extra characters: (a) if an ancestor Text object
-specifies a relative X coordinate for the given character via a #DX field, then the current text position
-is shifted along the x-axis of the current user coordinate system by that amount (nearest ancestor has precedence),
-else (b) no extra shift along the x-axis occurs.
+Values are incremental shifts in user coordinates, indexed by Unicode code point in #String, counting line breaks.
+Each value moves the pen before drawing the corresponding character.  Missing entries add no shift.  A new absolute
+#CharX coordinate resets that axis before the displacement is applied.  Within a shaping cluster, displacements
+after the first code point carry forward to the next cluster.
 
 *********************************************************************************************************************/
 
 static ERR TEXT_GET_DX(extVectorText *Self, std::span<double> &Array)
 {
-   Array = std::span<double>(Self->txDX.data(), Self->txDX.size());
+   if (not Self->txRelativeDX.empty()) gen_vector_tree(Self);
+   Array = Self->txDX;
    return ERR::Okay;
 }
 
 static ERR TEXT_SET_DX(extVectorText *Self, std::span<const double> &Array)
 {
-   if ((not Array.data()) or Array.empty()) Self->txDX.clear();
-   else Self->txDX.assign(Array.begin(), Array.end());
-   reset_path(Self);
-   return ERR::Okay;
+   auto error = set_text_components(Self, Self->txDX, Array);
+   if (error IS ERR::Okay) Self->txRelativeDX.clear();
+   return error;
 }
 
 /*********************************************************************************************************************
@@ -1265,16 +1274,16 @@ This field follows the same rules described in #DX.
 
 static ERR TEXT_GET_DY(extVectorText *Self, std::span<double> &Array)
 {
-   Array = std::span<double>(Self->txDY.data(), Self->txDY.size());
+   if (not Self->txRelativeDY.empty()) gen_vector_tree(Self);
+   Array = Self->txDY;
    return ERR::Okay;
 }
 
 static ERR TEXT_SET_DY(extVectorText *Self, std::span<const double> &Array)
 {
-   if ((not Array.data()) or Array.empty()) Self->txDY.clear();
-   else Self->txDY.assign(Array.begin(), Array.end());
-   reset_path(Self);
-   return ERR::Okay;
+   auto error = set_text_components(Self, Self->txDY, Array);
+   if (error IS ERR::Okay) Self->txRelativeDY.clear();
+   return error;
 }
 
 /*********************************************************************************************************************
@@ -2309,27 +2318,10 @@ static ERR TEXT_SET_Y(extVectorText *Self, Unit &Value)
 
 /*********************************************************************************************************************
 -FIELD-
-Rotate: Applies vertical spacing on a per-character basis.
+Rotate: Rotates individual characters about their pen origins in straight, unwrapped outline text.
 
-Applies supplemental rotation about the current text position for all of the glyphs in the text string.
-
-If multiple values are provided, then the first number represents the supplemental rotation for the glyphs
-corresponding to the first character within this element or any of its descendants, the second number represents the
-supplemental rotation for the glyphs that correspond to the second character, and so on.
-
-If more numbers are provided than there are characters, then the extra numbers will be ignored.
-
-If more characters are provided than numbers, then for each of these extra characters the rotation value specified by
-the last number must be used.
-
-If the attribute is not specified and if an ancestor 'text' or 'tspan' element specifies a supplemental rotation for a
-given character via a 'rotate' attribute, then the given supplemental rotation is applied to the given character
-(nearest ancestor has precedence). If there are more characters than numbers specified in the ancestor's 'rotate'
-attribute, then for each of these extra characters the rotation value specified by the last number must be used.
-
-This supplemental rotation has no impact on the rules by which current text position is modified as glyphs get rendered
-and is supplemental to any rotation due to text on a path and to 'glyph-orientation-horizontal' or
-'glyph-orientation-vertical'.
+Angles are in degrees and indexed by Unicode code point as for #DX.  The last angle repeats for the remaining
+characters.  All glyphs of a shaping cluster use its first angle, without rotating the pen advance.
 
 *********************************************************************************************************************/
 
@@ -2341,10 +2333,7 @@ static ERR TEXT_GET_Rotate(extVectorText *Self, std::span<double> &Array)
 
 static ERR TEXT_SET_Rotate(extVectorText *Self, std::span<const double> &Array)
 {
-   if ((not Array.data()) or Array.empty()) Self->txRotate.clear();
-   else Self->txRotate.assign(Array.begin(), Array.end());
-   reset_path(Self);
-   return ERR::Okay;
+   return set_text_components(Self, Self->txRotate, Array);
 }
 
 /*********************************************************************************************************************
@@ -2515,6 +2504,9 @@ transforms.  Kerning is included unless `NO_KERNING` is set in #TextFlags.  For 
 fractional and is not rounded, so it can be used to position adjacent text exactly.  Round the value up if a whole
 pixel width that contains the text is required.
 
+For positioned outline text, this measures the horizontal extent of the anchored advances on each line.  Relative
+displacements between characters affect that extent.  #Rotate changes the outline without changing the advance.
+
 *********************************************************************************************************************/
 
 static ERR TEXT_GET_TextWidth(extVectorText *Self, double *Value)
@@ -2523,6 +2515,12 @@ static ERR TEXT_GET_TextWidth(extVectorText *Self, double *Value)
 
    if (not Self->txHandle) {
       if (auto error = reset_font(Self); error != ERR::Okay) return error;
+   }
+
+   if (Self->positioned_text()) {
+      gen_vector_tree(Self);
+      *Value = Self->txWidth;
+      return ERR::Okay;
    }
 
    double width = 0;
@@ -2649,15 +2647,22 @@ struct TextRow {
 
 //********************************************************************************************************************
 
+static std::array<agg::point_d, 4> make_text_cell(const agg::trans_affine &Transform, double Width,
+   double Top, double Bottom)
+{
+   std::array<agg::point_d, 4> cell {
+      agg::point_d(0, Top), agg::point_d(Width, Top), agg::point_d(Width, Bottom), agg::point_d(0, Bottom)
+   };
+   for (auto &point : cell) Transform.transform(&point.x, &point.y);
+   return cell;
+}
+
 static void add_text_cell(extVectorText *Vector, const agg::trans_affine &Transform, double Width,
    double Top, double Bottom)
 {
    if ((Width <= 0) or (not Vector->needs_pointer_cells())) return;
 
-   auto &cell = Vector->txPointerCells.emplace_back(std::array<agg::point_d, 4> {
-      agg::point_d(0, Top), agg::point_d(Width, Top), agg::point_d(Width, Bottom), agg::point_d(0, Bottom)
-   });
-   for (auto &point : cell) Transform.transform(&point.x, &point.y);
+   Vector->txPointerCells.push_back(make_text_cell(Transform, Width, Top, Bottom));
 }
 
 void sync_text_pointer_cells(extVector *Self, bool HadPointerCells)
@@ -2862,8 +2867,11 @@ extern void set_text_final_xy(extVectorText *Vector)
    if (x.scaled()) x = Unit(x * get_parent_width(Vector));
    if (y.scaled()) y = Unit(y * get_parent_height(Vector));
 
-   if ((Vector->txAlignFlags & ALIGN::RIGHT) != ALIGN::NIL) x = x - Vector->txWidth;
-   else if ((Vector->txAlignFlags & ALIGN::HORIZONTAL) != ALIGN::NIL) x = x - (Vector->txWidth * 0.5);
+   // Positioned chunks have already been anchored independently in the generated path.
+   if (not Vector->positioned_text()) {
+      if ((Vector->txAlignFlags & ALIGN::RIGHT) != ALIGN::NIL) x = x - Vector->txWidth;
+      else if ((Vector->txAlignFlags & ALIGN::HORIZONTAL) != ALIGN::NIL) x = x - (Vector->txWidth * 0.5);
+   }
 
    if (Vector->txBitmapFont) {
       // Rastered fonts need an adjustment because the Y coordinate corresponds to the base-line.
@@ -3197,7 +3205,7 @@ static TextPosition hit_test(extVectorText *Self, double X, double Y, bool Chara
 {
    gen_vector_tree(Self);
 
-   const bool line_priority = not Self->GuidePath and not Self->Transition and
+   const bool line_priority = not Self->GuidePath and not Self->Transition and not Self->positioned_text() and
       (std::abs(Self->Transform.determinant()) > 1e-14);
 
    double text_x = X, text_y = Y;
@@ -3226,8 +3234,15 @@ static TextPosition hit_test(extVectorText *Self, double X, double Y, bool Chara
             // when the nearest insertion caret is at the beginning of the next word or whitespace run.
             x1 = (chars[col].x1 + chars[col].x2) * 0.5;
             y1 = (chars[col].y1 + chars[col].y2) * 0.5;
-            x2 = (chars[col + 1].x1 + chars[col + 1].x2) * 0.5;
-            y2 = (chars[col + 1].y1 + chars[col + 1].y2) * 0.5;
+            const auto &advances = Self->txLines[row].advances;
+            if (size_t(col) < advances.size()) {
+               x2 = x1 + advances[col].x;
+               y2 = y1 + advances[col].y;
+            }
+            else {
+               x2 = (chars[col + 1].x1 + chars[col + 1].x2) * 0.5;
+               y2 = (chars[col + 1].y1 + chars[col + 1].y2) * 0.5;
+            }
          }
 
          Self->Transform.transform(&x1, &y1);
@@ -3344,16 +3359,17 @@ static ERR text_input_events(class extVector *Vector, const InputEvent *Events)
 
 //********************************************************************************************************************
 
+static bool text_in_ranges(uint32_t Unicode, std::span<const TextUnicodeRange> Ranges)
+{
+   const auto match = std::lower_bound(Ranges.begin(), Ranges.end(), Unicode,
+      [](const TextUnicodeRange &Range, uint32_t Value) { return Range.last < Value; });
+   return (match != Ranges.end()) and (match->first <= Unicode);
+}
+
 static TextCharClass text_character_class(uint32_t Unicode)
 {
-   auto in_ranges = [Unicode](const auto &Ranges) {
-      const auto match = std::lower_bound(Ranges.begin(), Ranges.end(), Unicode,
-         [](const TextUnicodeRange &Range, uint32_t Value) { return Range.last < Value; });
-      return (match != Ranges.end()) and (match->first <= Unicode);
-   };
-
-   if ((Unicode IS '_') or in_ranges(glTextWordRanges)) return TextCharClass::WORD;
-   if (in_ranges(glTextWhitespaceRanges)) return TextCharClass::SPACE;
+   if ((Unicode IS '_') or text_in_ranges(Unicode, glTextWordRanges)) return TextCharClass::WORD;
+   if (text_in_ranges(Unicode, glTextWhitespaceRanges)) return TextCharClass::SPACE;
    return TextCharClass::SEPARATOR;
 }
 
@@ -3767,7 +3783,7 @@ static void rebuild_selection(extVectorText *Self)
    };
 
    if (range) {
-      const bool plain = not Self->Transition and not Self->GuidePath;
+      const bool plain = not Self->Transition and not Self->GuidePath and not Self->positioned_text();
       for (int row=range->row; row <= range->end_row; row++) {
          auto &line = Self->txLines[row];
          if (line.chars.empty()) continue;
@@ -3783,7 +3799,14 @@ static void rebuild_selection(extVectorText *Self)
             const auto &left = line.chars[col];
             auto right = line.chars[col + 1];
 
-            if (plain and not same_height(left, right)) {
+            if (size_t(col) < line.advances.size()) {
+               right = left;
+               right.x1 += line.advances[col].x;
+               right.x2 += line.advances[col].x;
+               right.y1 += line.advances[col].y;
+               right.y2 += line.advances[col].y;
+            }
+            else if (plain and not same_height(left, right)) {
                // A wrapped word starts on another visual line.  Finish this glyph on its own line instead
                // of joining its highlight diagonally to the next line's first caret.
 

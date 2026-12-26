@@ -1365,6 +1365,18 @@ inline static double viewport_coordinate_height(const extVectorViewport *View)
 
 //********************************************************************************************************************
 
+// SVG retains the fractional entries of mixed displacement lists across viewport changes.  Keep this shared
+// prefix separate from VectorText's private font, shaping and editing state.
+
+class extVectorTextBase : public extVector {
+   public:
+   using extVector::extVector;
+
+   std::vector<std::pair<size_t, double>> txRelativeDX, txRelativeDY;
+};
+
+//********************************************************************************************************************
+
 class extVectorPolygon : public extVector {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::VECTORPOLYGON;

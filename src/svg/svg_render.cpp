@@ -5,6 +5,14 @@
 #define KOTUKU_VECTOR_CLIENT
 #include "../vector/vector.h"
 
+std::vector<std::pair<size_t, double>> & text_relative_offsets(objVectorText &Text, bool Horizontal)
+{
+   auto &layout = (extVectorTextBase &)Text;
+   return Horizontal ? layout.txRelativeDX : layout.txRelativeDY;
+}
+
+//********************************************************************************************************************
+
 // Follow the same filter passes and paint layers as the renderer.  Enter a SourceFX branch at its referenced
 // vector, bypassing the hidden parent used to store definitions.  A branch can also be reached with a different
 // inherited visibility or as mask geometry, where only fill patterns are sampled.

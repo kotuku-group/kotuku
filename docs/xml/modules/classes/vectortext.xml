@@ -207,13 +207,11 @@
 
     <field>
       <name>DX</name>
-      <comment>Adjusts horizontal spacing on a per-character basis.</comment>
+      <comment>Horizontal displacements for individual characters in straight, unwrapped outline text.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE []</type>
       <description>
-<p>If a single value is provided, it represents the new relative X coordinate for the current text position for rendering the glyphs corresponding to the first character within this element or any of its descendants.  The current text position is shifted along the x-axis of the current user coordinate system by the provided value before the first character's glyphs are rendered.</p>
-<p>If a series of values is provided, then the values represent incremental shifts along the x-axis for the current text position before rendering the glyphs corresponding to the first n characters within this element or any of its descendants. Thus, before the glyphs are rendered corresponding to each character, the current text position resulting from drawing the glyphs for the previous character within the current ‘text’ element is shifted along the X axis of the current user coordinate system by length.</p>
-<p>If more characters exist than values, then for each of these extra characters: (a) if an ancestor Text object specifies a relative X coordinate for the given character via a <fl>DX</fl> field, then the current text position is shifted along the x-axis of the current user coordinate system by that amount (nearest ancestor has precedence), else (b) no extra shift along the x-axis occurs.</p>
+<p>Values are incremental shifts in user coordinates, indexed by Unicode code point in <fl>String</fl>, counting line breaks. Each value moves the pen before drawing the corresponding character.  Missing entries add no shift.  A new absolute <fl>CharX</fl> coordinate resets that axis before the displacement is applied.  Within a shaping cluster, displacements after the first code point carry forward to the next cluster.</p>
       </description>
     </field>
 
@@ -491,16 +489,11 @@ font size in points.  <code>none</code> uses the value of the named style or fon
 
     <field>
       <name>Rotate</name>
-      <comment>Applies vertical spacing on a per-character basis.</comment>
+      <comment>Rotates individual characters about their pen origins in straight, unwrapped outline text.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE []</type>
       <description>
-<p>Applies supplemental rotation about the current text position for all of the glyphs in the text string.</p>
-<p>If multiple values are provided, then the first number represents the supplemental rotation for the glyphs corresponding to the first character within this element or any of its descendants, the second number represents the supplemental rotation for the glyphs that correspond to the second character, and so on.</p>
-<p>If more numbers are provided than there are characters, then the extra numbers will be ignored.</p>
-<p>If more characters are provided than numbers, then for each of these extra characters the rotation value specified by the last number must be used.</p>
-<p>If the attribute is not specified and if an ancestor 'text' or 'tspan' element specifies a supplemental rotation for a given character via a 'rotate' attribute, then the given supplemental rotation is applied to the given character (nearest ancestor has precedence). If there are more characters than numbers specified in the ancestor's 'rotate' attribute, then for each of these extra characters the rotation value specified by the last number must be used.</p>
-<p>This supplemental rotation has no impact on the rules by which current text position is modified as glyphs get rendered and is supplemental to any rotation due to text on a path and to 'glyph-orientation-horizontal' or 'glyph-orientation-vertical'.</p>
+<p>Angles are in degrees and indexed by Unicode code point as for <fl>DX</fl>.  The last angle repeats for the remaining characters.  All glyphs of a shaping cluster use its first angle, without rotating the pen advance.</p>
       </description>
     </field>
 
@@ -609,6 +602,7 @@ font size in points.  <code>none</code> uses the value of the named style or fon
       <type>DOUBLE</type>
       <description>
 <p>This field will return the pixel width of the widest line in the <fl>String</fl> field.  The result is not modified by transforms.  Kerning is included unless <code>NO_KERNING</code> is set in <fl>TextFlags</fl>.  For scalable fonts the width is fractional and is not rounded, so it can be used to position adjacent text exactly.  Round the value up if a whole pixel width that contains the text is required.</p>
+<p>For positioned outline text, this measures the horizontal extent of the anchored advances on each line.  Relative displacements between characters affect that extent.  <fl>Rotate</fl> changes the outline without changing the advance.</p>
       </description>
     </field>
 

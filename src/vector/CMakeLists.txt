@@ -154,5 +154,6 @@ flute_test(vector_dash_array "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_dash_array.
 flute_test(vector_text_path_length "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_text_path_length.tiri" LABELS suite_graphics)
 flute_test(vector_text_font_size "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_text_font_size.tiri" LABELS suite_graphics)
 flute_test(vector_text_wrap "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_text_wrap.tiri" LABELS suite_graphics)
+flute_test(vector_text_positioning "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_text_positioning.tiri" LABELS suite_graphics)
 
 flute_test(vector_drag_drop "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_drag_drop.tiri" LABELS suite_graphics)

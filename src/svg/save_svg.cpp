@@ -1730,6 +1730,28 @@ static void save_font_features(XTag *Tag, std::string_view Features)
 
 //*********************************************************************************************************************
 
+// Preserve percentage entries both on export and when an animation saves the underlying value.
+
+static std::string format_text_offsets(objVectorText &Text, bool Horizontal, std::span<const double> Values)
+{
+   const auto &relative = text_relative_offsets(Text, Horizontal);
+   auto next = relative.begin();
+   std::string result;
+   result.reserve(Values.size() * 8);
+   auto out = std::back_inserter(result);
+   for (size_t i=0; i < Values.size(); i++) {
+      if (i) result += ',';
+      if ((next != relative.end()) and (next->first IS i)) {
+         std::format_to(out, "{}%", next->second * 100);
+         next++;
+      }
+      else std::format_to(out, "{}", Values[i]);
+   }
+   return result;
+}
+
+//********************************************************************************************************************
+
 static ERR save_svg_scan_text(extSVG *Self, objXML *XML, objVector *Vector, int Parent, int &ChildIndex)
 {
    auto vt = (objVectorText *)Vector;
@@ -1739,7 +1761,6 @@ static ERR save_svg_scan_text(extSVG *Self, objXML *XML, objVector *Vector, int 
    int weight;
    std::string str;
    std::string_view sv;
-   char buffer[1024];
 
    ERR error = XML->insertStatement(Parent, XMI::CHILD_END, "<text/>", &tag);
 
@@ -1753,26 +1774,12 @@ static ERR save_svg_scan_text(extSVG *Self, objXML *XML, objVector *Vector, int 
       else if ((align & ALIGN::HORIZONTAL) != ALIGN::NIL) xml::NewAttrib(tag, "text-anchor", "middle");
    }
 
-   std::span<double> dx;
+   std::span<double> dx, dy;
    if ((!error) and (!(error = vt->getDX(dx))) and (not dx.empty())) {
-      int pos = 0;
-      for (unsigned i=0; i < dx.size(); i++) {
-         if (pos != 0) buffer[pos++] = ',';
-         pos += snprintf(buffer+pos, sizeof(buffer)-pos, "%g", dx[i]);
-         if ((size_t)pos >= sizeof(buffer)-2) return ERR::BufferOverflow;
-      }
-      xml::NewAttrib(tag, "dx", buffer);
+      xml::NewAttrib(tag, "dx", format_text_offsets(*vt, true, dx));
    }
-
-   std::span<double> dy;
    if ((!error) and (!(error = vt->getDY(dy))) and (not dy.empty())) {
-      int pos = 0;
-      for (unsigned i=0; i < dy.size(); i++) {
-         if (pos != 0) buffer[pos++] = ',';
-         pos += snprintf(buffer+pos, sizeof(buffer)-pos, "%g", dy[i]);
-         if ((size_t)pos >= sizeof(buffer)-2) return ERR::BufferOverflow;
-      }
-      xml::NewAttrib(tag, "dy", buffer);
+      xml::NewAttrib(tag, "dy", format_text_offsets(*vt, false, dy));
    }
 
    if ((!error) and (!(error = vt->getFontSize(sv)))) {

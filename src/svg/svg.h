@@ -29,6 +29,7 @@ struct svgState;
 struct image_output;
 
 bool svg_filter_hdr(objVectorFilter *);
+std::vector<std::pair<size_t, double>> & text_relative_offsets(objVectorText &, bool);
 bool svg_uses_dynamic_filter(objVector *, const std::set<OBJECTID> &);
 ERR draw_svg_scene_hdr(objVectorScene *, hdr_target &);
 

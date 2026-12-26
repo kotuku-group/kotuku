@@ -1,0 +1,259 @@
+-- Public measurements, outlines and selectable geometry must use the same positioned layout.
+
+   include 'vector', 'display'
+   module display as mGfx
+
+function positionedText(String:str!, Face:str):<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=400, pageHeight=240 })
+   local view = scene.new('VectorViewport', { width=400, height=240 })
+   return view.new('VectorText', { string=String, face=Face ?? 'Noto Serif', fontSize=32, x=100, y=80,
+      textFlags=VTXF_SELECTABLE|VTXF_NO_AUTO_OFFSET, fill='black', selectFill='#00ff00' }), scene
+end
+
+function near(A:num!, B:num!, Label:str!)
+   assert(math.abs(A - B) < 0.0001, f'{Label} expected {B}, got {A}')
+end
+
+function outline(Text:obj!):array<double>
+   local points = array<double>
+   check Text.mtTrace(function(Vector, Index, Command, X, Y)
+      points.push(X)
+      points.push(Y)
+      return ERR_Okay
+   end, 1.0, false)
+   return points
+end
+
+@Test function RelativePositionsPersistWithoutRepeating()
+   local text, scene <close> = positionedText('ÄVAB')
+   local width = text.textWidth
+   local plain = outline(text)
+   local origins = array<double>
+   for column in {0 into 4} do
+      local _, x = check text.mtGetCaretBounds(0, column)
+      origins.push(x)
+   end
+   local _, _, top = check text.mtGetCaretBounds(0, 0)
+   text.dx = array<double> { 12, 18, -3 }
+   text.dy = array<double> { -2, 12 }
+   near(text.textWidth, width + 15, 'Translation is excluded from the width')
+   assert(outline(text) != plain, 'Offsets must change the path')
+   for column in {0 into 4} do
+      local _, x, y = check text.mtGetCaretBounds(0, column)
+      near(x, origins[column] + (column is 0 ? 12 : column is 1 ? 30 : 27), 'Kerned UTF-8 caret')
+      near(y, top + (column is 0 ? -2 : 10), 'Cumulative baseline')
+   end
+   text.dx = array<double>
+   text.dy = array<double>
+   near(text.textWidth, width, 'Clearing the lists restores the width')
+   assert(outline(text) is plain, 'Clearing the lists restores the outline')
+end
+
+@Test function BackwardsAdvancesUseChunkExtrema()
+   local text, scene <close> = positionedText('HH')
+   text.textFlags = text.textFlags | VTXF_NO_KERNING
+   local advance = text.textWidth / 2
+   text.dx = array<double> { 10, -100 }
+   for _, align in array<int> { ALIGN_LEFT, ALIGN_HORIZONTAL, ALIGN_RIGHT } do
+      text.align = align
+      near(text.textWidth, 100, 'The width includes both extremes')
+      local _, x = check text.mtGetCaretBounds(0, 1)
+      near(x, 110 - (align is ALIGN_LEFT ? 0 : align is ALIGN_RIGHT ? 100 : 50), 'Leftmost origin')
+   end
+   text.charX = array<double> { 100, 250 }
+   text.dx = array<double> { 10, 20 }
+   near(text.textWidth, 160 + advance, 'Absolute positions measure the whole line')
+   local _, first = check text.mtGetCaretBounds(0, 0)
+   local _, second = check text.mtGetCaretBounds(0, 1)
+   near(first, 110 - advance, 'First anchored character')
+   near(second, 270 - advance, 'Second anchored character')
+end
+
+@Test function RotationKeepsAdvancesAndDecorations()
+   local text, scene <close> = positionedText('H')
+   text.textFlags = text.textFlags | VTXF_UNDERLINE
+   local width = text.textWidth
+   local plain = outline(text)
+   text.rotate = array<double> { 90 }
+   local rotated = outline(text)
+   near(text.textWidth, width, 'Quarter turn preserves advance')
+   assert(#plain is #rotated and #plain > 0, 'The full decorated path must survive a quarter turn')
+   for i in {0 to #plain by 2} do
+      near(rotated[i], -plain[i + 1], 'Rotated X')
+      near(rotated[i + 1], plain[i], 'Rotated Y')
+   end
+   local _, x, y = check text.mtGetCaretBounds(0, 0)
+   local _, last_x, last_y = check text.mtGetCaretBounds(0, 1)
+   near(last_x, x, 'Rotated caret X')
+   near(last_y, y + width, 'Rotated trailing edge')
+   local _, left, top, w, h = check text.mtGetBoundary(VBF_NO_TRANSFORM)
+   assert(left <= 100 and top <= 80 and left + w > 115 and top + h >= 80 + width - 0.001,
+      'Bounds must include the rotated character cell')
+end
+
+@Test function MiddleDisplacementsCarryToTheNextCharacter()
+   for sample in values(array<str> { 'fiZ', 'áZ' }) do
+      local text, scene <close> = positionedText(sample)
+      local plain = outline(text)
+      text.dx = array<double> { 0, 25 }
+      text.dy = array<double> { 0, 15 }
+      text.rotate = array<double> { 0, 45 }
+      local actual = outline(text)
+      assert(actual != plain, 'The final Z must move')
+      text.dx = array<double> { 0, 0, 25 }
+      text.dy = array<double> { 0, 0, 15 }
+      text.rotate = array<double> { 0, 0, 45 }
+      assert(outline(text) is actual, f'The middle character must stay attached in {sample}')
+   end
+end
+
+@Test function PositionedSelectionLeavesTheGapEmpty()
+   local text, scene <close> = positionedText('HH')
+   local bitmap <close> = obj.new('Bitmap', { width=400, height=240, bitsPerPixel=32, bkgd='0,0,0,255' })
+   text.rotate = array<double> { 90 }
+   text.dx = array<double> { 0, 80 }
+   text.dy = array<double> { 0, 40 }
+   check text.mtSelectArea(0, 0, 0, 2)
+   scene.bitmap = bitmap
+   check bitmap.acClear()
+   check scene.acDraw()
+   assert(mGfx.ReadRGBPixel(bitmap, 110, 90).green > 240, 'First turned selection cell')
+   assert(mGfx.ReadRGBPixel(bitmap, 160, 110).green is 0, 'Selection must not bridge a displacement')
+   assert(mGfx.ReadRGBPixel(bitmap, 215, 130).green > 240, 'Second turned selection cell')
+end
+
+@Test function ListsCountHardBreaks()
+   local text, scene <close> = positionedText('A\nB')
+   local _, x, y = check text.mtGetCaretBounds(1, 0)
+   text.dx = array<double> { 0, 80, 20 }
+   text.dy = array<double> { 0, 70, 10 }
+   local _, moved_x, moved_y = check text.mtGetCaretBounds(1, 0)
+   near(moved_x, x + 20, 'X after newline')
+   near(moved_y, y + 10, 'Y after newline')
+end
+
+@Test function ExcludedLayoutsStayUnchanged()
+   for mode in values(array<str> { 'wrap', 'guide', 'stretch', 'bitmap' }) do
+      local text, scene <close> = positionedText('ab cd', mode is 'bitmap' ? 'Clean' : 'Noto Sans')
+      if mode is 'wrap' then text.inlineSize = 50
+      elseif mode is 'guide' or mode is 'stretch' then
+         text.guidePath = scene.new('VectorPath', { sequence='M 0 40 L 300 140' })
+         if mode is 'stretch' then text.guideFlags = VMF_STRETCH end
+      end
+      local plain = outline(text)
+      text.dx = array<double> { 35 }
+      text.dy = array<double> { 15 }
+      text.rotate = array<double> { 60 }
+      assert(#plain > 0 and outline(text) is plain, f'{mode} must ignore character positions')
+   end
+end
+
+@Test function CombiningMarksStayTogetherWithoutFontSubstitution()
+   local text, scene <close> = positionedText('áZ')
+   text.mergeStyle = 'features=none'
+   text.dx = array<double> { 0, 25 }
+   text.rotate = array<double> { 0, -30 }
+   local actual = outline(text)
+   text.dx = array<double> { 0, 0, 25 }
+   text.rotate = array<double> { 0, 0, -30 }
+   assert(outline(text) is actual, 'Even an unshaped combining mark must move with its base')
+end
+
+function constantTransition(Scene:obj!, Transform:str!):obj
+   local first = struct.new('Transition')
+   first.offset = 0
+   first.transform = Transform
+   local last = struct.new('Transition')
+   last.offset = 1
+   last.transform = Transform
+   return Scene.new('VectorTransition', { stops={ first, last } })
+end
+
+@Test function RotationAndTransitionShareThePen()
+   local text, scene <close> = positionedText('HH')
+   text.rotate = array<double> { -45 }
+   text.dx = array<double> { 10, 5 }
+   local before = outline(text)
+   text.transition = constantTransition(scene, 'translate(10 20)')
+   local after = outline(text)
+   assert(#before is #after and #before > 0, 'Transitions preserve the rotated outline')
+   for i in {0 to #before by 2} do
+      near(after[i], before[i] + 10, 'Transition X after rotation')
+      near(after[i + 1], before[i + 1] + 20, 'Transition Y after rotation')
+   end
+end
+
+@Test function PositionedWidthExcludesTransitionScale()
+   local text, scene <close> = positionedText('HH')
+   local width = text.textWidth
+   text.transition = constantTransition(scene, 'scale(2 2)')
+   near(text.textWidth, width, 'Natural width')
+   text.rotate = array<double> { 0 }
+   near(text.textWidth, width, 'Zero rotation keeps the same width')
+   text.dx = array<double> { 8, 15 }
+   near(text.textWidth, width + 15, 'Only the internal displacement changes the width')
+   text.charX = array<double> { 100, 200 }
+   near(text.textWidth, 107 + width / 2, 'Independent anchored chunks use natural advances')
+end
+
+@Test function RotatedCaretAndSelectionFollowNonUniformScale()
+   local text, scene <close> = positionedText('H')
+   local width = text.textWidth
+   text.transition = constantTransition(scene, 'scale(2 1)')
+   text.rotate = array<double> { 90 }
+   local _, x, y = check text.mtGetCaretBounds(0, 0)
+   local _, last_x, last_y = check text.mtGetCaretBounds(0, 1)
+   near(last_x, x, 'Both caret edges stay on the rotated axis')
+   near(last_y - y, width, 'The vertical advance uses the Y scale')
+   local bitmap <close> = obj.new('Bitmap', { width=400, height=240, bitsPerPixel=32, bkgd='0,0,0,255' })
+   scene.bitmap = bitmap
+   check text.mtSelectArea(0, 0, 0, 1)
+   check bitmap.acClear()
+   check scene.acDraw()
+   assert(mGfx.ReadRGBPixel(bitmap, 110, 90).green > 240, 'Selection covers the rotated cell')
+   assert(mGfx.ReadRGBPixel(bitmap, 110, 110).green is 0, 'Selection stops at the trailing caret')
+end
+
+@Test function UnderlineCoversLetterSpacingOnly()
+   local text, scene <close> = positionedText('HH')
+   text.textFlags = text.textFlags | VTXF_UNDERLINE
+   local advance = text.textWidth / 2
+   text.letterSpacing = 20
+   text.rotate = array<double> { 0 }
+   local function underlined(X:num!):bool
+      local points = outline(text)
+      for i in {0 to #points - 2 by 2} do
+         if points[i+1] > 0 and points[i+1] is points[i+3] and
+            math.min(points[i], points[i+2]) < X and math.max(points[i], points[i+2]) > X then return true end
+      end
+      return false
+   end
+   assert(underlined(advance + 10), 'Zero rotation keeps the underline across normal spacing')
+   text.dx = array<double> { 0, 50 }
+   assert(not underlined(advance + 35), 'An explicit gap stays clear')
+end
+
+@Test function ManyPositionedLinesKeepTheirGeometry()
+   local text, scene <close> = positionedText(string.rep('H\n', 1000) .. 'H')
+   text.rotate = array<double> { 90 }
+   local _, _, first = check text.mtGetCaretBounds(0, 0)
+   local _, _, last = check text.mtGetCaretBounds(1000, 0)
+   near(last - first, 1000 * text.lineSpacing, 'Last positioned line')
+end
+
+@Test function NonFiniteComponentsPreservePreviousGeometry()
+   local text, scene <close> = positionedText('HH')
+   for key in values(array<str> { 'dx', 'dy', 'rotate' }) do
+      text[key] = array<double> { 10 }
+      local before = outline(text)
+      for value in values(array<double> { 0/0, 1/0, -1/0 }) do
+         try
+            text[key] = array<double> { 15, value }
+         except e when ERR_InvalidValue
+         success
+            assert(false, f'Non-finite {key} must be rejected')
+         end
+         assert(outline(text) is before, f'Invalid {key} must leave the previous layout intact')
+      end
+   end
+end

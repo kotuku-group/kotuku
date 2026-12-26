@@ -1,0 +1,120 @@
+-- Compare pixels with independent origins and transforms, including the first displacement in a list.
+
+   include 'svg', 'vector', 'display'
+
+function render(Body:str!):num
+   local svg <close> = obj.new('svg', { statement=
+      '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">' ..
+      '<g font-family="Noto Sans" font-size="20" fill="white">' .. Body .. '</g></svg>' })
+   local bmp <close> = obj.new('Bitmap', { width=200, height=100, bitsPerPixel=32, bkgd='0,0,0,255' })
+   check bmp.acClear()
+   svg.scene.{ pageWidth=200, pageHeight=100, bitmap=bmp }
+   check svg.scene.acDraw()
+   return mSys.GenCRC32(0, bmp.data, bmp.size)
+end
+
+function sample(Attributes:str!, String:str!):num
+   return render(f'<text x="10" y="50" {Attributes}>{String}</text>')
+end
+
+@Test function RelativeLengthsUseTheCurrentFontAndViewport()
+   local plain = sample('', 'abcd')
+   local moved = render('<text x="40" y="70">abcd</text>')
+   assert(plain != moved, 'The reference translation must be visible')
+   for attrs in values(array<str> { 'dx="30" dy="20"', 'dx="1.5em" dy="1em"', 'dx="15%" dy="20%"',
+      'dx="30px" dy="15pt"', 'dx="+3e1, 0" dy="20 0 0 0 40"' }) do
+      assert(sample(attrs, 'abcd') is moved, f'Wrong displacement for {attrs}')
+   end
+   assert(sample('dx="5%" dy="5%"', 'abcd') is render('<text x="20" y="55">abcd</text>'),
+      'Percentages use independent viewport axes')
+end
+
+@Test function PercentageOffsetsFollowPageSizeAfterImport()
+   local svg <close> = obj.new('svg', { statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
+         <text id="resized_offsets" dx="20% 3" dy="40% -2">HH</text>
+      </svg>]] })
+   local text = obj.find('resized_offsets')
+   svg.scene.{ pageWidth=200, pageHeight=100 }
+   assert(text.dx[0] is 40 and text.dy[0] is 40, 'Initial resolution uses the assigned page size')
+   svg.scene.{ pageWidth=300, pageHeight=200 }
+   assert(text.dx[0] is 60 and text.dy[0] is 80, 'Both axes follow a resize')
+   assert(text.dx[1] is 3 and text.dy[1] is -2, 'Pixel offsets in mixed lists remain fixed')
+
+   local file <close> = obj.new('file', { flags=FL_NEW|FL_READ|FL_WRITE|FL_BUFFER })
+   check svg.acSaveToObject(file, 0)
+   check file.acSeek(0, SEEK_START)
+   local saved = string.alloc(file.size)
+   check file.acRead(saved)
+   assert(saved.find('dx="20%,3"') and saved.find('dy="40%,-2"'), 'Export preserves percentage entries')
+
+   text.dx = array<double> { 7 }
+   svg.scene.pageWidth = 100
+   assert(text.dx[0] is 7, 'A direct field write replaces the relative list')
+end
+
+@Test function AnimatedOffsetsFollowFontSizeAndRestorePercentages()
+   local svg <close> = obj.new('svg', { statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
+         <text id="live_offsets" font-size="10" dx="20%" dy="40%">H
+            <animate attributeName="dx" from="0" to="1em" dur="4s"/>
+            <animate attributeName="dy" from="0" to="1ex" dur="4s"/>
+            <animate attributeName="font-size" from="10" to="30" dur="4s"/>
+         </text>
+      </svg>]] })
+   local text = obj.find('live_offsets')
+   svg.scene.{ pageWidth=200, pageHeight=100 }
+   for time in values(array<double> { 2, 3, 1, 4, 2, 4 }) do
+      check svg.acSeek(time, SEEK_START)
+      local em = (10 + 5 * time) * time / 4
+      assert(text.dx[0] is (time is 4 ? 40 : em), f'Horizontal offset at {time}')
+      assert(text.dy[0] is (time is 4 ? 40 : em / 2), f'Vertical offset at {time}')
+   end
+   svg.scene.{ pageWidth=300, pageHeight=200 }
+   assert(text.dx[0] is 60 and text.dy[0] is 80, 'Restored offsets still follow the viewport')
+end
+
+@Test function MixedPositionsAndRepeatedRotation()
+   local actual = render('<text x="20 100" y="50" dx="10 20" dy="-10 20">HZ</text>')
+   assert(actual is render('<text x="30" y="40">H</text><text x="120" y="60">Z</text>'),
+      'Only the absolute axis resets before the next displacement')
+   local rotated = render('<text x="20 80 140" y="45" rotate="-45,90">HLF</text>')
+   assert(rotated != render('<text x="20 80 140" y="45">HLF</text>'), 'Rotation must move the outlines')
+   assert(rotated is render('<text transform="translate(20 45) rotate(-45)">H</text>' ..
+      '<text transform="translate(80 45) rotate(90)">L</text>' ..
+      '<text transform="translate(140 45) rotate(90)">F</text>'), 'Each character rotates about its own origin')
+end
+
+@Test function MalformedListsAreRejectedAsAWhole()
+   local plain = sample('', 'abc')
+   for attrs in values(array<str> { 'dx="10,foo"', 'dy="10px,"', 'rotate="40deg"', 'rotate="30 1em"',
+      'dx="10 nan"', 'dy="10 1e999"', 'rotate="60,,10"', 'rotate="45 inf"' }) do
+      assert(sample(attrs, 'abc') is plain, f'Invalid list must not apply a prefix in {attrs}')
+   end
+end
+
+@Test function WrappedTextKeepsItsInitialPosition()
+   local plain = sample('inline-size="45"', 'ab cd')
+   assert(sample('inline-size="45" dx="30" dy="10" rotate="30"', 'ab cd') is plain,
+      'An inline wrapping area suppresses character positions')
+end
+
+@Test function RepeatedRotationKeepsNaturalOrigins()
+   -- Separate the glyphs so the individual reference paints never overlap at antialiased edges.
+   local spacing = 'letter-spacing="16" '
+   local plain = sample(spacing, 'HEL')
+   local rotated = sample(spacing .. 'rotate="45"', 'HEL')
+   assert(rotated != plain, 'One angle must rotate the outlines')
+   assert(rotated is sample(spacing .. 'rotate="45,45,45,90"', 'HEL'),
+      'A trailing angle repeats and excess values are ignored')
+   local scene <close> = obj.new('VectorScene', { pageWidth=200, pageHeight=100 })
+   local view = scene.new('VectorViewport', { width=200, height=100 })
+   local text = view.new('VectorText', { string='HEL', fontSize=20, face='Noto Sans', textFlags=VTXF_SELECTABLE })
+   text.letterSpacing = 16
+   local reference = ''
+   for i, glyph in array<str> { 'H', 'E', 'L' } do
+      local _, x = check text.mtGetCaretBounds(0, i)
+      reference ..= f'<text transform="translate({10 + x} 50) rotate(45)">{glyph}</text>'
+   end
+   assert(rotated is render(reference), 'Rotating one glyph must not change the pen for the next one')
+end
