@@ -302,6 +302,70 @@ end
    assert(obj.find('plain').string is '{1 + 1}', obj.find('plain').string)
 end
 
+@Test function PatternContentConditions()
+   local body = [[
+      <xvg:params><xvg:param name="v" type="number" default="1"/></xvg:params>
+      <defs>
+         <pattern id="tile" patternUnits="userSpaceOnUse" width="100" height="20">
+            <rect width="20" height="20" fill="red" xvg:if="$v > 0"/>
+            <rect x="20" width="20" height="20" fill="lime" xvg:if="$v = 0"/>
+            <g xvg:if="$v = 0"><rect x="40" width="20" height="20" fill="blue"/></g>
+            <rect x="60" width="20" height="20" fill="red" xvg:requiredParams="v=0"/>
+            <switch>
+               <g xvg:if="$v > 0">
+                  <rect x="80" width="20" height="20" fill="blue"/>
+                  <rect x="80" width="20" height="20" fill="red" xvg:if="$v = 0"/>
+               </g>
+               <rect x="80" width="20" height="20" fill="lime"/>
+            </switch>
+         </pattern>
+      </defs>
+      <rect width="100" height="20" fill="url(#tile)"/>
+   ]]
+   local scene <close>, svg <close> = openSVG(body)
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 10, 10, 255, 0, 0)
+   assertPixel(bmp, 30, 10, 255, 255, 255)
+   assertPixel(bmp, 50, 10, 255, 255, 255)
+   assertPixel(bmp, 70, 10, 255, 255, 255)
+   assertPixel(bmp, 90, 10, 0, 0, 255)
+
+   local zero_scene <close>, zero_svg <close> = openSVG(body, { v='0' })
+   local zero <close> = draw(zero_scene)
+   assertPixel(zero, 10, 10, 255, 255, 255)
+   assertPixel(zero, 30, 10, 0, 255, 0)
+   assertPixel(zero, 50, 10, 0, 0, 255)
+   assertPixel(zero, 70, 10, 255, 0, 0)
+   assertPixel(zero, 90, 10, 0, 255, 0)
+end
+
+@Test function PatternUseConditions()
+   local scene <close>, svg <close> = openSVG([[
+      <defs>
+         <g id="swatch">
+            <rect width="10" height="10" fill="red" xvg:if="$tint = 'red'"/>
+            <rect x="10" width="10" height="10" fill="blue" xvg:requiredParams="tint=red"/>
+            <switch>
+               <rect x="20" width="10" height="10" fill="red" xvg:if="$tint = 'red'"/>
+               <rect x="20" width="10" height="10" fill="lime"/>
+            </switch>
+         </g>
+         <pattern id="tile" patternUnits="userSpaceOnUse" width="60" height="10">
+            <use href="#swatch"><param name="tint" value="red"/></use>
+            <use href="#swatch" x="30"/>
+         </pattern>
+      </defs>
+      <rect width="60" height="10" fill="url(#tile)"/>
+   ]], { tint='lime' })
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 5, 5, 255, 0, 0)
+   assertPixel(bmp, 15, 5, 0, 0, 255)
+   assertPixel(bmp, 25, 5, 255, 0, 0)
+   assertPixel(bmp, 35, 5, 255, 255, 255)
+   assertPixel(bmp, 45, 5, 255, 255, 255)
+   assertPixel(bmp, 55, 5, 0, 255, 0)
+end
+
 @Test function ConditionsAndSwitch()
    local scene <close>, svg <close> = openSVG([[
       <g ex:if="$score > 5 and $mode = 'draw'"><rect width="10" height="10" fill="red"/></g>

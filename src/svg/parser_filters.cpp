@@ -6130,6 +6130,7 @@ ERR svgState::resolve_filter_source(XTag &Tag, std::string_view Reference) noexc
 
    auto state = *this;
    state.m_processing_definition = true;
+   state.m_param_scope = nullptr; // Shared filter sources start in document scope.
    objVector *vector = nullptr;
    if (auto error = state.process_tag(*tag, Tag, group, vector); error != ERR::Okay) return error;
 

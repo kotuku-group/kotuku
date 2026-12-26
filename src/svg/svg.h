@@ -445,7 +445,7 @@ private:
    void proc_lighting(XTag &) noexcept;
    void proc_pattern(XTag &) noexcept;
    ERR  proc_shape(CLASSID, XTag &, OBJECTPTR, objVector * &) noexcept;
-   bool conditions_pass(const XTag &) const noexcept;
+   bool conditions_pass(const XTag &, bool CheckSVG = true) const noexcept;
    bool element_conditions_pass(const XTag &, uint32_t) const noexcept;
    void proc_switch(XTag &, OBJECTPTR, objVector * &) noexcept;
    void proc_animated_use(XTag &, OBJECTPTR, objVector * &, std::set<std::string> &) noexcept;
