@@ -1,0 +1,603 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-26 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="540" height="540" viewBox="0 0 540 540" preserveAspectRatio="xMidYMid slice">
+  <title>Diamond</title>
+  <desc>Rows of diamonds that meet edge to edge, each filled with nested bands or lines.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Diamonds">
+        <xvg:param name="size" type="int" default="90" min="8" max="400" step="1" clamp="true" label="Size"
+          desc="Width of one diamond."/>
+        <xvg:param name="stretch" type="number" default="1" min="0.4" max="2.5" step="0.05" clamp="true"
+          label="Stretch" desc="Height of each diamond, relative to its width."/>
+        <xvg:param name="curve" type="number" default="0" min="-1" max="1" step="0.05" clamp="true" label="Curve"
+          desc="Bends the sides outwards, or inwards below 0."/>
+        <xvg:param name="interlock" type="bool" default="true" label="Interlock"
+          desc="Curves every other row the opposite way, so that the diamonds fit together."/>
+        <xvg:param name="rounding" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Corner Rounding"/>
+        <xvg:param name="gap" type="number" default="0" min="0" max="80" step="0.5" clamp="true" label="Gap"
+          desc="Distance between neighbouring diamonds, in the ground colour."/>
+        <xvg:param name="alternateSize" type="number" default="1" min="0" max="1" step="0.05" clamp="true"
+          label="Alternate Size" desc="Size of the diamonds in every other row, relative to the rest."/>
+        <xvg:param name="direction" type="number" default="0" min="-180" max="180" step="1" label="Direction"/>
+      </xvg:group>
+
+      <xvg:group label="Layout">
+        <xvg:param name="fit" default="tile" label="Fit" desc="Repeats at a fixed size, or scales to cover the shape.">
+          <xvg:option value="tile" label="Tile"/>
+          <xvg:option value="cover" label="Cover"/>
+        </xvg:param>
+        <xvg:param name="repeats" type="int" default="1" min="1" max="12" step="1" clamp="true" label="Repeats"
+          desc="Number of diamonds across the design when it covers the shape, or down it if they are wide."/>
+        <xvg:param name="centring" default="diamond" label="Centre On"
+          desc="What lies in the middle of the design when it covers the shape.">
+          <xvg:option value="diamond" label="Diamond"/>
+          <xvg:option value="crossing" label="Crossing"/>
+        </xvg:param>
+      </xvg:group>
+
+      <xvg:group label="Rings">
+        <xvg:param name="rings" type="int" default="6" min="1" max="24" step="1" clamp="true" label="Rings"
+          desc="Number of nested diamonds, including the outermost."/>
+        <xvg:param name="innerSize" type="number" default="0.1667" min="0.01" max="0.95" step="0.01" clamp="true"
+          label="Inner Size" desc="Size of the smallest ring, relative to the diamond."/>
+        <xvg:param name="spread" type="number" default="0" min="-1" max="1" step="0.05" clamp="true" label="Spread"
+          desc="Crowds the rings towards the centre, or towards the edge below 0."/>
+        <xvg:param name="bands" default="cycle" label="Bands">
+          <xvg:option value="plain" label="Plain"/>
+          <xvg:option value="alternate" label="Alternate (two colours)"/>
+          <xvg:option value="cycle" label="Cycle (three colours)"/>
+          <xvg:option value="fade" label="Fade"/>
+        </xvg:param>
+      </xvg:group>
+
+      <xvg:group label="Lines">
+        <xvg:param name="strokeWidth" type="number" default="0" min="0" max="10" step="0.25" clamp="true"
+          label="Stroke Width" desc="Weight of the line around each ring."/>
+        <xvg:param name="taper" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Taper"
+          desc="Thins the rings towards the centre."/>
+        <xvg:param name="lineFade" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Fade"
+          desc="Fades the rings towards the centre."/>
+        <xvg:param name="diagonals" type="number" default="0" min="0" max="40" step="0.25" clamp="true"
+          label="Diagonals" desc="Weight of the lines from corner to corner."/>
+        <xvg:param name="dashes" type="number" default="0" min="0" max="80" step="0.5" clamp="true" label="Dashes"
+          desc="Length of one stitch and its gap.  0 draws solid lines."/>
+        <xvg:param name="dashFill" type="number" default="0.65" min="0" max="1" step="0.05" clamp="true"
+          label="Dash Fill" desc="Share of the length taken by the stitch.  0 draws dots."/>
+        <xvg:param name="overlay" type="number" default="0" min="0" max="40" step="0.25" clamp="true" label="Overlay"
+          desc="Weight of a lattice through the centres of the diamonds, as in argyle."/>
+        <xvg:param name="overlayDashes" type="number" default="0" min="0" max="80" step="0.5" clamp="true"
+          label="Overlay Dashes" desc="Length of one stitch of the overlay and its gap.  0 draws solid lines."/>
+      </xvg:group>
+
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#17191a" alpha="false" label="Diamonds"/>
+        <xvg:param name="secondary" type="colour" default="#929392" alpha="false" label="Second Colour"/>
+        <xvg:param name="tertiary" type="colour" default="#f1f0ed" alpha="false" label="Third Colour"/>
+        <xvg:param name="scheme" default="plain" label="Scheme">
+          <xvg:option value="plain" label="Plain"/>
+          <xvg:option value="alternate" label="Alternate (harlequin)"/>
+          <xvg:option value="rows" label="Rows"/>
+          <xvg:option value="stripes" label="Stripes"/>
+          <xvg:option value="gingham" label="Gingham"/>
+        </xvg:param>
+        <xvg:param name="accent" type="colour" default="#c8553d" alpha="false" label="Lines"/>
+        <xvg:param name="overlayColour" type="colour" default="#d9a441" alpha="false" label="Overlay"/>
+        <xvg:param name="ground" type="colour" default="#17191a" alpha="false" label="Ground"/>
+        <xvg:param name="centres" type="number" default="0.0667" min="0" max="1" step="0.01" clamp="true"
+          label="Centre Size" desc="Size of a mark in the centre, relative to the diamond."/>
+        <xvg:param name="centreShape" default="diamond" label="Centre Shape">
+          <xvg:option value="diamond" label="Diamond"/>
+          <xvg:option value="circle" label="Circle"/>
+        </xvg:param>
+        <xvg:param name="highlight" type="colour" default="#17191a" alpha="false" label="Centres"/>
+        <xvg:param name="seeThrough" default="none" label="See Through">
+          <xvg:option value="none" label="None"/>
+          <xvg:option value="ground" label="Ground"/>
+          <xvg:option value="diamonds" label="Diamonds (mesh)"/>
+        </xvg:param>
+        <xvg:param name="linesOnly" type="bool" default="false" label="Lines Only"
+          desc="Draws the lines in one colour on a transparent ground."/>
+      </xvg:group>
+
+      <xvg:group label="Depth">
+        <xvg:param name="facets" type="number" default="0" min="-1" max="1" step="0.05" clamp="true" label="Facets"
+          desc="Shades the four sides of each diamond as a raised stud, or a hollow below 0."/>
+        <xvg:param name="table" type="number" default="0" min="0" max="0.95" step="0.05" clamp="true" label="Flat Top"
+          desc="Size of the part left flat by the facets."/>
+        <xvg:param name="depth" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Depth"
+          desc="Raises the diamonds above a shadow, which shows where there are gaps between them."/>
+        <xvg:param name="shadow" type="colour" default="#0c0d12" alpha="false" label="Shadow"/>
+      </xvg:group>
+
+      <xvg:group label="Variety">
+        <xvg:param name="mixed" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Mixed Colours" desc="Share of diamonds filled with one of the mixed colours."/>
+        <xvg:param name="mixedColour" type="colour" default="#c8553d" alpha="false" label="Mixed Colour 1"/>
+        <xvg:param name="mixedColour2" type="colour" default="#d9a441" alpha="false" label="Mixed Colour 2"/>
+        <xvg:param name="blank" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Blank"
+          desc="Share of diamonds left empty, in the ground colour."/>
+        <xvg:param name="mottle" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Mottle"
+          desc="Varies the tone from one diamond to the next."/>
+        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:prolog><![CDATA[
+      declare namespace math = "http://www.w3.org/2005/xpath-functions/math";
+
+      (: Clears the rounding errors that leave a coordinate slightly off zero :)
+
+      declare function local:tidy($n) { round($n * 1000000) div 1000000 };
+
+      declare function local:length($x, $y) { math:sqrt($x * $x + $y * $y) };
+
+      declare function local:random($n) {
+        let $value := math:sin($n * 12.9898) * 43758.5453
+        return $value - floor($value)
+      };
+
+      (: Diamonds are drawn in two sets, 0 and 1, that hold alternate rows.  This gives the lower right quarter of one
+         with corners at a distance of 1, as x and y pairs: the middle of the rounded corner on the right, the two
+         controls and the end of the curve that leads from it, and the control of the side.  The rest of the side and
+         the corner below mirror these. :)
+
+      declare function local:quarter($set) {
+        let $m := 0.5 + (if ($set = 1 and $interlock) then -0.5 else 0.5) * $curve,
+          $t := $rounding * 0.5, $u := 1 - $t,
+          $sx := $u * $u + 2 * $t * $u * $m, $sy := $t * $t + 2 * $t * $u * $m,
+          $tip := if ($t = 0) then 1
+            else $sx + $sy * ($u * (1 - $m) + $t * $m) div ($u * $m + $t * (1 - $m)),
+          $cx := $sx + 0.5523 * ($tip - $sx), $cy := $sy * 0.4477,
+          $q := $t * $u + ($u * $u + $t * $t) * $m
+        return ($sx + 0.4142 * ($tip - $sx), 0, ($cx * 3 + $sx) * 0.25, ($cy + $sy) * 0.25, ($cx + $sx) * 0.5,
+          ($cy + $sy) * 0.5, $sx, $sy, $q, $q)
+      };
+
+      (: A step within a quarter, turned to one of the four quarters and scaled.  Turns 4 to 7 follow the same quarters
+         backwards. :)
+
+      declare function local:step($x, $y, $turn, $rx, $ry) {
+        if ($turn = 0) then concat(local:tidy($x * $rx), ',', local:tidy($y * $ry))
+        else if ($turn = 1) then concat(local:tidy(-$y * $rx), ',', local:tidy($x * $ry))
+        else if ($turn = 2) then concat(local:tidy(-$x * $rx), ',', local:tidy(-$y * $ry))
+        else if ($turn = 3) then concat(local:tidy($y * $rx), ',', local:tidy(-$x * $ry))
+        else local:step($y, $x, $turn - 4, $rx, $ry)
+      };
+
+      (: The outline of one quarter $n, from the middle of a corner to the next, as a relative path :)
+
+      declare function local:side($n, $turn, $rx, $ry) {
+        concat(
+          if ($rounding = 0) then '' else concat(
+            'c', local:step($n[3] - $n[1], $n[4], $turn, $rx, $ry),
+            ' ', local:step($n[5] - $n[1], $n[6], $turn, $rx, $ry),
+            ' ', local:step($n[7] - $n[1], $n[8], $turn, $rx, $ry)),
+          if ($rounding = 1) then ''
+          else if ($curve = 0) then concat('l', local:step($n[8] - $n[7], $n[7] - $n[8], $turn, $rx, $ry))
+          else concat('q', local:step($n[9] - $n[7], $n[10] - $n[8], $turn, $rx, $ry),
+            ' ', local:step($n[8] - $n[7], $n[7] - $n[8], $turn, $rx, $ry)),
+          if ($rounding = 0) then '' else concat(
+            'c', local:step($n[6] - $n[8], $n[5] - $n[7], $turn, $rx, $ry),
+            ' ', local:step($n[4] - $n[8], $n[3] - $n[7], $turn, $rx, $ry),
+            ' ', local:step(-$n[8], $n[1] - $n[7], $turn, $rx, $ry)))
+      };
+
+      (: A whole diamond, made from its quarter $n, without the move to its corner on the right :)
+
+      declare function local:outline($n, $rx, $ry) {
+        if ($rounding = 0 and $curve = 0) then
+          let $x := local:tidy($rx), $y := local:tidy($ry), $nx := local:tidy(-$rx), $ny := local:tidy(-$ry)
+          return concat('l', $nx, ',', $y, 'l', $nx, ',', $ny, 'l', $x, ',', $ny, 'l', $x, ',', $y, 'z')
+        else concat(local:side($n, 0, $rx, $ry), local:side($n, 1, $rx, $ry), local:side($n, 2, $rx, $ry),
+          local:side($n, 3, $rx, $ry), 'z')
+      };
+
+      (: Only strokes and coloured bands need inner rings. :)
+
+      declare function local:rings($set) {
+        let $n := local:quarter($set), $reach := local:reach($set)
+        return string-join(
+          for $i in 0 to xs:integer($ringCount - 1)
+          let $r := $reach * local:ring($i), $rx := $r * $width * 0.5, $ry := $r * $height * 0.5
+          return concat('M', local:tidy($n[1] * $rx), ',0', local:outline($n, $rx, $ry)), ';')
+      };
+
+      (: The facet in one quarter, from the outline in to the flat top or the centre :)
+
+      declare function local:facet($n, $turn, $rx, $ry) {
+        concat('M', local:step($n[1], 0, $turn, $rx, $ry), local:side($n, $turn, $rx, $ry),
+          'l', local:step(0, $n[1] * ($table - 1), $turn, $rx, $ry),
+          if ($table > 0) then local:side($n, $turn + 4, $rx * $table, $ry * $table) else '', 'z')
+      };
+
+      (: Half the width of the diamonds of a set, relative to one that touches its neighbours.  Sides that all bulge are
+         drawn back to where they meet. :)
+
+      declare function local:reach($set) {
+        $outer * (if ($set = 1) then $alternateSize else 1)
+          * (if ($interlock or $curve <= 0) then 1 else 1 div (1 + $curve * 0.5))
+      };
+
+      (: Size of the ring numbered $i from the outside, relative to the diamond :)
+
+      declare function local:ring($i) {
+        if ($i = 0) then 1
+        else xvg:lerp(1, $innerSize, 1 - math:pow(1 - $i div ($rings - 1), math:pow(4, $spread)))
+      };
+
+      (: Length of one quarter of the outline when it touches its neighbours :)
+
+      declare function local:around($n) {
+        let $a := $width * 0.5, $b := $height * 0.5
+        return 0.2 * sum(
+          for $t in (0.1, 0.3, 0.5, 0.7, 0.9)
+          let $s := 1 - $t,
+            $cx := 3 * ($s * $s * ($n[3] - $n[1]) + 2 * $s * $t * ($n[5] - $n[3]) + $t * $t * ($n[7] - $n[5])),
+            $cy := 3 * ($s * $s * $n[4] + 2 * $s * $t * ($n[6] - $n[4]) + $t * $t * ($n[8] - $n[6])),
+            $qx := 2 * ($s * ($n[9] - $n[7]) + $t * ($n[8] - $n[9])),
+            $qy := 2 * ($s * ($n[10] - $n[8]) + $t * ($n[7] - $n[10]))
+          return (local:length($cx * $a, $cy * $b), local:length($cy * $a, $cx * $b),
+            local:length($qx * $a, $qy * $b)))
+      };
+
+      (: Stroke attributes that fit whole stitches into a length.  A stitch is centred on each end. :)
+
+      declare function local:stitch($length, $w, $dashLength) {
+        if ($dashLength = 0) then ()
+        else
+          let $pitch := $length div max((1, round($length div $dashLength))),
+            $dash := max((0.001, $pitch * $dashFill - $w))
+          return (attribute stroke-dasharray { concat($dash, ' ', $pitch - $dash) },
+            attribute stroke-dashoffset { $dash * 0.5 })
+      };
+
+      (: Wraps a row or column into the block of diamonds that has its own mixture :)
+
+      declare function local:wrap($i, $n) { (($i mod $n) + $n) mod $n };
+
+      (: Stripes and gingham follow the two diagonals.  All other schemes have one colour per row. :)
+
+      declare function local:colour($row, $odd, $column) {
+        let $across := 2 * $column + $odd, $a := ($across + $row) * 0.5
+        return if ($scheme = 'stripes') then local:wrap($a, 3) + 1
+          else local:wrap($a, 2) + local:wrap(($row - $across) * 0.5, 2) + 1
+      };
+
+      (: The diamonds of a block in a shuffled order.  Each starts from a place that lies far from those of its
+         neighbours, so that the ones chosen from the start of the list are spread evenly. :)
+
+      declare function local:shuffle($seed) {
+        for $cell in 1 to xs:integer($columns * $rows)
+        let $row := floor(($cell - 1) div $columns), $across := 2 * (($cell - 1) mod $columns) + $row mod 2,
+          $turn := $across * 0.375 + $row * 0.125 + $seed * 0.618034
+        order by $turn - floor($turn) + 0.28 * local:random($seed * 1.37 + $cell * 7.31)
+        return $cell
+      };
+
+      (: One digit for every diamond of a block, taken in turn from $marks for those at the start of a shuffled list,
+         and 0 for the rest.  Those chosen for one share stay chosen when it is raised.  The letter in front keeps the
+         digits from being read as a number. :)
+
+      declare function local:mark($seed, $share, $marks) {
+        concat('x', string-join(
+          for $cell at $i in local:shuffle($seed)
+          order by $cell
+          return if ($i > round($share * $columns * $rows)) then '0'
+            else substring($marks, $i mod string-length($marks) + 1, 1),
+          ''))
+      };
+    ]]></xvg:prolog>
+
+    <!-- Rows are half a diamond apart, and odd rows move along by half a diamond.  A tile holds the fewest that repeat
+         the scheme, or a larger block when the diamonds differ, and measures a whole number of units so that it stays
+         sharp.  When the design covers the shape, the block spans the number of repeats and is close to square. -->
+
+    <xvg:let name="cover" expr="$fit = 'cover'"/>
+    <xvg:let name="width" expr="$size"/>
+    <xvg:let name="height" expr="max((2, round($size * $stretch)))"/>
+    <xvg:let name="varied" expr="$mixed > 0 or $blank > 0 or $mottle > 0"/>
+    <xvg:let name="columns" expr="if ($cover) then max((1, round($repeats * min((1, $height div $width)))))
+      else if ($varied) then (if ($scheme = 'rows' or $scheme = 'stripes') then 6 else 8)
+      else if ($scheme = 'stripes') then 3
+      else if ($scheme = 'gingham') then 2
+      else 1"/>
+    <xvg:let name="rows" expr="if ($cover) then 2 * max((1, round($repeats * min((1, $width div $height)))))
+      else if ($varied) then (if ($scheme = 'rows' or $scheme = 'stripes') then 12 else 16)
+      else if ($scheme = 'rows' or $scheme = 'stripes') then 6
+      else if ($scheme = 'gingham') then 4
+      else 2"/>
+    <xvg:let name="tileWidth" expr="$columns * $width"/>
+    <xvg:let name="tileHeight" expr="$rows * $height * 0.5"/>
+
+    <xvg:let name="painted" expr="not($linesOnly) and $blank != 1 and ($seeThrough != 'diamonds' or $mixed > 0)"/>
+    <xvg:let name="underlay" expr="$painted and $gap = 0 and $seeThrough != 'diamonds'"/>
+    <xvg:let name="shade" expr="not($linesOnly) and $depth > 0"/>
+    <xvg:let name="cutouts" expr="not($linesOnly) and $seeThrough = 'diamonds'"/>
+    <xvg:let name="blanks" expr="if ($blank > 0 and $blank != 1) then
+      local:mark(2 * $variation, $blank, '6') else 'x'"/>
+    <xvg:let name="mixes" expr="if ($painted and $mixed > 0) then
+      local:mark(2 * $variation + 1, $mixed, '45') else 'x'"/>
+
+    <!-- Half the width of a diamond after the gap has been taken from its sides, relative to one without a gap -->
+
+    <xvg:let name="outer" expr="max((0.02, 1 - $gap * local:length($width, $height) div ($width * $height)))"/>
+
+    <!-- Lines on a clear ground need some weight -->
+
+    <xvg:let name="weight" expr="if ($linesOnly and $strokeWidth + $diagonals + $overlay = 0) then 2
+      else $strokeWidth"/>
+
+    <xvg:let name="lines" expr="$weight + $diagonals > 0 and $blank != 1"/>
+    <xvg:let name="marks" expr="$centres > 0 and not($linesOnly) and $blank != 1"/>
+    <xvg:let name="ringCount" expr="if (($lines and $weight > 0) or ($painted and $bands != 'plain')) then $rings
+      else if ($painted) then 1 else 0"/>
+
+    <!-- The area to draw.  A tile starts in the centre of a diamond.  A design that covers the shape has its middle at
+         0,0 and is turned there, so it is drawn out to its corners.  The margin allows for lines and shadows that reach
+         in from outside. -->
+
+    <xvg:let name="halfWidth" expr="if ($direction = 0) then $tileWidth * 0.5
+      else local:length($tileWidth, $tileHeight) * 0.5"/>
+    <xvg:let name="halfHeight" expr="if ($direction = 0) then $tileHeight * 0.5 else $halfWidth"/>
+    <xvg:let name="left" expr="if ($cover) then -$halfWidth else 0"/>
+    <xvg:let name="top" expr="if ($cover) then -$halfHeight else 0"/>
+    <xvg:let name="right" expr="if ($cover) then $halfWidth else $tileWidth"/>
+    <xvg:let name="bottom" expr="if ($cover) then $halfHeight else $tileHeight"/>
+    <xvg:let name="margin" expr="ceiling(1 + 2 * max(($weight, $diagonals, $overlay)) + $depth * $size * 0.2)"/>
+    <xvg:let name="origin" expr="if ($cover and $centring = 'crossing') then $width * 0.5 else 0"/>
+
+    <xvg:let name="turned" expr="$cover and $direction != 0"/>
+    <xvg:let name="cosine" expr="if ($turned) then math:cos(xvg:rad($direction)) else 1"/>
+    <xvg:let name="sine" expr="if ($turned) then math:sin(xvg:rad($direction)) else 0"/>
+    <xvg:let name="radius" expr="max(($width, $height)) * 0.5 + $margin"/>
+
+    <!-- Alternate rows can share one outline unless their size or curvature differs.  Keep the row parity for
+         placement and colour.  Store the position, set and colour, adding the block coordinates for mottling.
+         Colours 1 to 3 follow the scheme, 4 and 5 are mixed, and 6 is a blank needed only by the overlay. -->
+
+    <xvg:let name="twoSets" expr="$alternateSize > 0 and ($alternateSize != 1 or ($interlock and $curve != 0))"/>
+    <xvg:let name="diamonds" expr="if ($blank = 1 and $overlay = 0) then '' else string-join(
+      for $row in xs:integer(floor(($top - $margin) div $height * 2)) to
+        xs:integer(ceiling(($bottom + $margin) div $height * 2))
+      let $odd := local:wrap($row, 2), $set := if ($twoSets) then $odd else 0,
+        $x := $origin + $odd * $width * 0.5, $cy := $row * $height * 0.5,
+        $blockRow := local:wrap($row, $rows), $first := $blockRow * $columns + 2,
+        $rowColour := if ($blank = 1 or ($alternateSize = 0 and $odd = 1)) then 6
+          else if (not($painted) or $scheme = 'plain') then 1
+          else if ($scheme = 'alternate') then $odd + 1
+          else if ($scheme = 'rows') then local:wrap($row, 3) + 1
+          else if ($scheme = 'stripes' or $scheme = 'gingham') then 0
+          else 1
+      where $rowColour != 6 or $overlay > 0
+      return for $column in xs:integer(floor(($left - $margin - $x) div $width + 0.5)) to
+          xs:integer(ceiling(($right + $margin - $x) div $width - 0.5))
+        let $cx := $x + $column * $width
+        where not($turned) or (abs($cx * $cosine - $cy * $sine) &lt; $tileWidth * 0.5 + $radius
+          and abs($cx * $sine + $cy * $cosine) &lt; $tileHeight * 0.5 + $radius)
+        return
+          let $blockColumn := if ($varied) then local:wrap($column, $columns) else 0,
+            $cell := $first + $blockColumn,
+            $mix := if ($painted and $mixed > 0) then number(substring($mixes, $cell, 1)) else 0,
+            $colour := if ($rowColour = 6 or ($blank > 0 and substring($blanks, $cell, 1) = '6')) then 6
+              else if ($mix > 0) then $mix
+              else if ($rowColour > 0) then $rowColour
+              else local:colour($row, $odd, $column)
+          return if ($colour = 6 and $overlay = 0) then ()
+            else concat($cx, ' ', $cy, ' ', $set, ' ', $colour,
+              if ($painted and $mottle > 0) then concat(' ', $blockRow, ' ', $blockColumn) else ''), ';')"/>
+
+    <!-- Keep the two sets in separate queries so that even 24 rounded rings fit the evaluation budget. -->
+
+    <xvg:let name="rings0" expr="if ($ringCount > 0) then local:rings(0) else ''"/>
+    <xvg:let name="rings1" expr="if ($twoSets and $ringCount > 0) then local:rings(1) else ''"/>
+
+    <!-- Every diamond that is not blank, in one path -->
+
+    <xvg:let name="solids" expr="if (not($shade or $cutouts) or $blank = 1) then '' else
+      let $rx := $width * 0.5, $ry := $height * 0.5,
+        $n0 := local:quarter(0), $r0 := local:reach(0), $x0 := $n0[1] * $r0 * $rx,
+        $n1 := if ($twoSets) then local:quarter(1) else $n0, $r1 := local:reach(1), $x1 := $n1[1] * $r1 * $rx,
+        $path0 := local:outline($n0, $r0 * $rx, $r0 * $ry),
+        $path1 := if ($twoSets) then local:outline($n1, $r1 * $rx, $r1 * $ry) else ''
+      return string-join(
+        for $diamond in tokenize($diamonds, ';')
+        let $v := tokenize($diamond, ' ')
+        where $v[4] != '6'
+        return if ($v[3] = '0') then concat('M', local:tidy(number($v[1]) + $x0), ',', $v[2], $path0)
+          else concat('M', local:tidy(number($v[1]) + $x1), ',', $v[2], $path1), '')"/>
+    <xvg:let name="mesh" expr="if ($cutouts) then concat('M', $left - $margin, ',', $top - $margin,
+      'H', $right + $margin, 'V', $bottom + $margin, 'H', $left - $margin, 'Z', $solids) else ''"/>
+
+    <!-- The shading of the four sides of a diamond of each set, lit from the upper left whichever way the pattern is
+         turned -->
+
+    <xvg:query><![CDATA[
+      let $light := xvg:rad(-125 - $direction), $lx := math:cos($light), $ly := math:sin($light),
+        $slope := local:length($width, $height)
+      for $set in (if (not($painted) or $facets = 0) then () else if ($twoSets) then (0, 1) else 0)
+      let $n := local:quarter($set), $r := local:reach($set),
+        $rx := $r * $width * 0.5, $ry := $r * $height * 0.5
+      return <g id="geometricDiamond-facets{$set}">
+        {
+          for $turn in 0 to 3
+          let $nx := (if ($turn = 0 or $turn = 3) then $height else -$height) div $slope,
+            $ny := (if ($turn < 2) then $width else -$width) div $slope,
+            $lit := ($lx * $nx + $ly * $ny) * $facets
+          return <path d="{local:facet($n, $turn, $rx, $ry)}" fill="{if ($lit > 0) then '#ffffff' else $shadow}"
+            fill-opacity="{if ($lit > 0) then $lit * 0.45 else $lit * -0.6}"/>
+        }</g>
+    ]]></xvg:query>
+
+    <!-- Build the rings once per outline, sharing them between colours and strokes. -->
+
+    <xvg:query><![CDATA[
+      let $colours := ($baseColour, $secondary, $tertiary),
+        $palette := ($colours, $mixedColour, $mixedColour2),
+        $extras := if ($painted and $mixed > 0) then (4, 5) else ()
+      for $set in (if (not($painted or $lines or $marks)) then () else if ($twoSets) then (0, 1) else 0)
+      let $n := local:quarter($set), $tip := $n[1], $r := local:reach($set),
+        $rx := $r * $width * 0.5, $ry := $r * $height * 0.5,
+        $paths := tokenize(if ($set = 0) then $rings0 else $rings1, ';'),
+        $fills := if (not($painted) or $cutouts) then ()
+          else if ($scheme = 'plain') then 1
+          else if ($scheme = 'alternate') then (if ($twoSets) then $set + 1 else (1, 2))
+          else (1, 2, 3)
+      return (
+        for $c in ($fills, $extras)
+        let $colour := $palette[$c], $other := if ($c = 2) then $baseColour else $secondary
+        return <g id="geometricDiamond-body{$set}-{$c}">{
+          for $path at $i in (if ($bands = 'plain') then $paths[1] else $paths)
+          let $fill := if ($i = 1) then $colour
+            else if ($bands = 'fade') then (xvg:mix-colour($colour, $other, ($i - 1) div ($rings - 1)), $colour)[1]
+            else if ($bands = 'alternate') then (if ($i mod 2 = 1) then $colour else $other)
+            else if ($c > 3 and $i mod 3 = 1) then $colour
+            else $colours[(if ($c > 3) then $i - 1 else $c + $i - 2) mod 3 + 1]
+          return <path d="{$path}" fill="{$fill}"/>,
+          if ($facets != 0) then <use href="#geometricDiamond-facets{$set}"/> else ()
+        }</g>,
+
+        if ($lines) then
+          <g id="geometricDiamond-lines{$set}">{
+            if ($weight > 0) then
+              let $around := if ($dashes > 0) then local:around($n) * $r else 0
+              for $path at $i in $paths
+              let $along := ($i - 1) div max((1, $rings - 1)), $w := $weight * (1 - $taper * $along)
+              where $w > 0 and $lineFade * $along < 1
+              return <path d="{$path}" stroke-width="{$w}">{
+                if ($lineFade * $along > 0) then attribute stroke-opacity { 1 - $lineFade * $along } else (),
+                if ($dashes > 0) then local:stitch($around * local:ring($i - 1), $w, $dashes) else ()
+              }</path>
+            else (),
+            if ($diagonals > 0) then (
+              <path d="M{-$tip * $rx},0H{$tip * $rx}" stroke-width="{$diagonals}">{
+                local:stitch($tip * $rx, $diagonals, $dashes) }</path>,
+              <path d="M0,{-$tip * $ry}V{$tip * $ry}" stroke-width="{$diagonals}">{
+                local:stitch($tip * $ry, $diagonals, $dashes) }</path>)
+            else ()
+          }</g>
+        else (),
+
+        if (not($marks)) then ()
+        else if ($centreShape = 'circle') then
+          <circle id="geometricDiamond-centre{$set}" r="{min(($rx, $ry)) * $centres * 0.7071}"/>
+        else
+          <path id="geometricDiamond-centre{$set}" d="{concat('M', $tip * $rx * $centres, ',0',
+            local:outline($n, $rx * $centres, $ry * $centres))}"/>,
+        if ($underlay or ($painted and $mottle > 0)) then
+          <path id="geometricDiamond-tone{$set}" d="{$paths[1]}"/>
+        else ())
+    ]]></xvg:query>
+
+    <!-- The two lines of the overlay that lead to the right from the centre of a diamond -->
+
+    <xvg:query><![CDATA[
+      if ($overlay > 0) then
+        <g id="geometricDiamond-overlay">{
+          for $y in (-0.5, 0.5)
+          return <path d="M0,0L{$width * 0.5},{$height * $y}">{
+            local:stitch(local:length($width, $height) * 0.5, $overlay, $overlayDashes) }</path>
+        }</g>
+      else ()
+    ]]></xvg:query>
+
+    <xvg:query><![CDATA[
+      if ($shade) then
+        <filter id="geometricDiamondShade" filterUnits="userSpaceOnUse" x="{$left - $margin}" y="{$top - $margin}"
+          width="{$right - $left + 2 * $margin}" height="{$bottom - $top + 2 * $margin}">
+          <feGaussianBlur stdDeviation="{$depth * $size * 0.035}"/>
+        </filter>
+      else ()
+    ]]></xvg:query>
+
+    <pattern id="pidGeometricDiamonds" patternUnits="{if ($cover) then 'objectBoundingBox' else 'userSpaceOnUse'}"
+      width="{if ($cover) then 1 else $tileWidth}" height="{if ($cover) then 1 else $tileHeight}"
+      viewBox="0 0 {$tileWidth} {$tileHeight}" preserveAspectRatio="xMidYMid slice"
+      patternTransform="rotate({if ($cover) then 0 else $direction})">
+      <g transform="{if ($cover) then concat('translate(', $tileWidth * 0.5, ',', $tileHeight * 0.5, ') rotate(',
+        $direction, ')') else 'translate(0,0)'}">
+        <!-- The ground, and the shadow of whatever stands above it -->
+
+        <xvg:query><![CDATA[
+          let $lean := xvg:rad(55 - $direction), $drop := $depth * $size * 0.06
+          return (
+            if ($linesOnly or $seeThrough != 'none') then ()
+            else <rect x="{$left}" y="{$top}" width="{$right - $left}" height="{$bottom - $top}" fill="{$ground}"/>,
+            if (not($shade)) then ()
+            else <g opacity="0.7" transform="translate({$drop * math:cos($lean)},{$drop * math:sin($lean)})">
+              <path d="{if ($cutouts) then $mesh else $solids}" fill="{$shadow}" fill-rule="evenodd"
+                filter="url(#geometricDiamondShade)"/>
+            </g>)
+        ]]></xvg:query>
+
+        <!-- Diamonds that touch are first laid slightly too wide, so that no hairline shows between them. -->
+
+        <xvg:query><![CDATA[
+          for $diamond in (if ($underlay) then tokenize($diamonds, ';') else ())
+          let $v := tokenize($diamond, ' '),
+            $fill := ($baseColour, $secondary, $tertiary, $mixedColour, $mixedColour2)[number($v[4])]
+          where $v[4] != '6'
+          return <use href="#geometricDiamond-tone{$v[3]}" x="{$v[1]}" y="{$v[2]}" fill="{$fill}" stroke="{$fill}"/>
+        ]]></xvg:query>
+
+        <xvg:query><![CDATA[
+          for $diamond in (if ($painted) then tokenize($diamonds, ';') else ())
+          let $v := tokenize($diamond, ' ')
+          where $v[4] != '6' and (not($cutouts) or number($v[4]) > 3)
+          return (<use href="#geometricDiamond-body{$v[3]}-{$v[4]}" x="{$v[1]}" y="{$v[2]}"/>,
+            if ($mottle > 0) then
+              let $tone := local:random($variation * 4.71 + number($v[5]) * 31.7 + number($v[6]) * 5.93) * 2 - 1
+              return <use href="#geometricDiamond-tone{$v[3]}" x="{$v[1]}" y="{$v[2]}"
+                fill="{if ($tone > 0) then '#ffffff' else $shadow}" fill-opacity="{abs($tone) * $mottle * 0.4}"/>
+            else ())
+        ]]></xvg:query>
+
+        <xvg:query><![CDATA[
+          if ($cutouts) then
+            <path d="{$mesh}" fill="{$ground}" fill-rule="evenodd"/>
+          else ()
+        ]]></xvg:query>
+
+        <xvg:query><![CDATA[
+          if ($lines) then
+            <g fill="none" stroke="{$accent}" stroke-linecap="{if ($dashes > 0) then 'round' else 'butt'}">{
+              for $diamond in tokenize($diamonds, ';')
+              let $v := tokenize($diamond, ' ')
+              where $v[4] != '6'
+              return <use href="#geometricDiamond-lines{$v[3]}" x="{$v[1]}" y="{$v[2]}"/>
+            }</g>
+          else ()
+        ]]></xvg:query>
+
+        <xvg:query><![CDATA[
+          if ($overlay > 0) then
+            <g fill="none" stroke="{if ($linesOnly) then $accent else $overlayColour}" stroke-width="{$overlay}"
+              stroke-linecap="round">{
+              for $diamond in tokenize($diamonds, ';')
+              let $v := tokenize($diamond, ' ')
+              return <use href="#geometricDiamond-overlay" x="{$v[1]}" y="{$v[2]}"/>
+            }</g>
+          else ()
+        ]]></xvg:query>
+
+        <xvg:query><![CDATA[
+          if ($marks) then
+            <g fill="{$highlight}">{
+              for $diamond in tokenize($diamonds, ';')
+              let $v := tokenize($diamond, ' ')
+              where $v[4] != '6'
+              return <use href="#geometricDiamond-centre{$v[3]}" x="{$v[1]}" y="{$v[2]}"/>
+            }</g>
+          else ()
+        ]]></xvg:query>
+      </g>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidGeometricDiamonds)"/>
+</svg>

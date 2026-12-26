@@ -1,0 +1,664 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-26 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="480" height="540" viewBox="0 0 480 540" preserveAspectRatio="xMidYMid slice">
+  <title>Cubes</title>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Cubes">
+        <xvg:param name="size" type="int" default="120" min="8" max="400" step="1" clamp="true" label="Size"
+          desc="Width of one cube."/>
+        <xvg:param name="tilt" type="number" default="0.57" min="0.1" max="1.5" step="0.01" clamp="true" label="Tilt"
+          desc="Height of the top face, relative to the width.  0.58 gives a regular hexagon if Height is the same."/>
+        <xvg:param name="height" type="number" default="0.57" min="0.1" max="2" step="0.01" clamp="true" label="Height"
+          desc="Height of the sides, relative to the width."/>
+        <xvg:param name="gap" type="number" default="0" min="0" max="80" step="0.5" clamp="true" label="Gap"
+          desc="Distance between neighbouring cubes, in the ground colour."/>
+        <xvg:param name="view" default="raised" label="View">
+          <xvg:option value="raised" label="Raised"/>
+          <xvg:option value="hollow" label="Hollow (inside out)"/>
+          <xvg:option value="rows" label="Alternate Rows"/>
+        </xvg:param>
+      </xvg:group>
+
+      <xvg:group label="Faces">
+        <xvg:param name="seam" type="number" default="0" min="0" max="40" step="0.5" clamp="true" label="Seam"
+          desc="Distance between the three faces of a cube, in the ground colour."/>
+        <xvg:param name="rounding" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Corner Rounding" desc="Rounds each face.  1 turns them into discs."/>
+        <xvg:param name="design" default="none" label="Design">
+          <xvg:option value="none" label="None"/>
+          <xvg:option value="frame" label="Frame"/>
+          <xvg:option value="crate" label="Crate"/>
+          <xvg:option value="tiles" label="Tiles"/>
+          <xvg:option value="checks" label="Checks"/>
+          <xvg:option value="stripes" label="Stripes (level)"/>
+          <xvg:option value="bars" label="Bars (upright)"/>
+          <xvg:option value="rings" label="Rings"/>
+          <xvg:option value="pips" label="Pips (dice)"/>
+        </xvg:param>
+        <xvg:param name="divisions" type="int" default="3" min="1" max="10" step="1" clamp="true" label="Divisions"
+          desc="Number of parts across the design, or the value on top of a die."/>
+        <xvg:param name="designFill" type="number" default="0.65" min="0.05" max="1" step="0.05" clamp="true"
+          label="Design Fill" desc="Share of each part taken by the design."/>
+        <xvg:param name="designFaces" default="all" label="Design On">
+          <xvg:option value="all" label="All Faces"/>
+          <xvg:option value="top" label="Top"/>
+          <xvg:option value="sides" label="Sides"/>
+        </xvg:param>
+        <xvg:param name="holes" type="number" default="0.65" min="0" max="0.95" step="0.05" clamp="true" label="Holes"
+          desc="Size of a square recess in each face, relative to the face."/>
+        <xvg:param name="holeDepth" type="number" default="0.3" min="0" max="1" step="0.05" clamp="true"
+          label="Hole Depth" desc="Depth of the recess, relative to the cube."/>
+      </xvg:group>
+
+      <xvg:group label="Lines">
+        <xvg:param name="strokeWidth" type="number" default="0" min="0" max="40" step="0.25" clamp="true"
+          label="Outline" desc="Weight of the line around each cube, or each face if they are parted or rounded."/>
+        <xvg:param name="edges" type="number" default="0" min="0" max="40" step="0.25" clamp="true" label="Edges"
+          desc="Weight of the lines where the three faces meet."/>
+        <xvg:param name="hidden" type="number" default="0" min="0" max="40" step="0.25" clamp="true"
+          label="Hidden Edges" desc="Weight of the three edges at the back of the cube."/>
+        <xvg:param name="dashes" type="number" default="0" min="0" max="80" step="0.5" clamp="true" label="Dashes"
+          desc="Length of one stitch and its gap.  0 draws solid lines."/>
+        <xvg:param name="dashFill" type="number" default="0.65" min="0" max="1" step="0.05" clamp="true"
+          label="Dash Fill" desc="Share of the length taken by the stitch.  0 draws dots."/>
+      </xvg:group>
+
+      <xvg:group label="Colours">
+        <xvg:param name="scheme" default="faces" label="Scheme">
+          <xvg:option value="faces" label="Faces"/>
+          <xvg:option value="turning" label="Turning Faces"/>
+          <xvg:option value="plain" label="Plain Cubes"/>
+          <xvg:option value="cubes" label="Three Colours of Cube"/>
+          <xvg:option value="rows" label="Rows of Cubes"/>
+          <xvg:option value="stripes" label="Stripes of Cubes"/>
+        </xvg:param>
+        <xvg:param name="baseColour" type="colour" default="#f3e3c3" alpha="false" label="Top, or First Colour"/>
+        <xvg:param name="secondary" type="colour" default="#d9794a" alpha="false" label="Right, or Second Colour"/>
+        <xvg:param name="tertiary" type="colour" default="#23364d" alpha="false" label="Left, or Third Colour"/>
+        <xvg:param name="designColour" type="colour" default="#c8553d" alpha="false" label="Design"/>
+        <xvg:param name="accent" type="colour" default="#17191a" alpha="false" label="Outline"/>
+        <xvg:param name="highlight" type="colour" default="#17191a" alpha="false" label="Edges"/>
+        <xvg:param name="ground" type="colour" default="#242628" alpha="false" label="Ground"/>
+        <xvg:param name="seeThrough" default="none" label="See Through">
+          <xvg:option value="none" label="None"/>
+          <xvg:option value="ground" label="Ground"/>
+          <xvg:option value="faces" label="Faces (mesh)"/>
+        </xvg:param>
+        <xvg:param name="linesOnly" type="bool" default="false" label="Lines Only"
+          desc="Draws the lines in one colour on a transparent ground."/>
+      </xvg:group>
+
+      <xvg:group label="Depth">
+        <xvg:param name="shading" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true" label="Shading"
+          desc="Darkens the sides of cubes that are a single colour."/>
+        <xvg:param name="light" default="right" label="Light" desc="The brighter side of cubes that are shaded.">
+          <xvg:option value="right" label="Right"/>
+          <xvg:option value="left" label="Left"/>
+        </xvg:param>
+        <xvg:param name="fade" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Fade"
+          desc="Darkens the sides towards their foot."/>
+        <xvg:param name="depth" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Depth"
+          desc="Raises the cubes above a shadow, which shows where there are gaps between them."/>
+        <xvg:param name="shadow" type="colour" default="#0c0d12" alpha="false" label="Shadow"/>
+      </xvg:group>
+
+      <xvg:group label="Variety">
+        <xvg:param name="towers" type="number" default="0" min="0" max="3" step="0.05" clamp="true" label="Towers"
+          desc="Raises cubes by up to this many times their height."/>
+        <xvg:param name="flipped" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Flipped"
+          desc="Share of cubes turned from raised to hollow, or back."/>
+        <xvg:param name="mixed" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Mixed Colours" desc="Share of cubes painted in one of the mixed colours."/>
+        <xvg:param name="mixedColour" type="colour" default="#c8553d" alpha="false" label="Mixed Colour 1"/>
+        <xvg:param name="mixedColour2" type="colour" default="#d9a441" alpha="false" label="Mixed Colour 2"/>
+        <xvg:param name="blank" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Blank"
+          desc="Share of cubes left out, showing the ground."/>
+        <xvg:param name="mottle" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Mottle"
+          desc="Varies the tone from one face to the next."/>
+        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:prolog><![CDATA[
+      declare namespace math = "http://www.w3.org/2005/xpath-functions/math";
+
+      (: Clears the rounding errors that leave a coordinate slightly off zero :)
+
+      declare function local:tidy($n) { round($n * 1000000) div 1000000 };
+
+      declare function local:numbers($text) { for $n in tokenize($text, ' ') return number($n) };
+
+      declare function local:length($x, $y) { math:sqrt($x * $x + $y * $y) };
+
+      declare function local:random($n) {
+        let $value := math:sin($n * 12.9898) * 43758.5453
+        return $value - floor($value)
+      };
+
+      (: Cubes come in kinds.  0 to 4 are raised, each taller than the last if there are towers, and 5 is hollow.
+         This is the height added to the sides. :)
+
+      declare function local:rise($kind) { if ($kind = 5) then 0 else $kind * 0.25 * $towers * $wall };
+
+      (: Places a square of 100 units on a face: 1 the top, 2 the right side or 3 the left side.  The result is the six
+         numbers of a matrix, measured from the highest corner of the cell.  $inner is the distance to stay clear of the
+         edges that the face shares with the rest of the cube, and $outer that of its other edges. :)
+
+      declare function local:place($kind, $face, $inner, $outer) {
+        let $rise := local:rise($kind), $v := $side + $rise, $y := $apex - $rise,
+          $ux := $half, $uy := if ($face = 2) then -$lean else $lean,
+          $wx := if ($face = 1) then -$half else 0, $wy := if ($face = 1) then $lean else $v,
+          $area := if ($face = 1) then 2 * $half * $lean else $half * $v,
+          $across := local:length($wx, $wy) div $area, $down := local:length($ux, $uy) div $area,
+          $x0 := min((0.45, $across * (if ($face = 2) then $inner else $outer))),
+          $x1 := 1 - min((0.45, $across * (if ($face = 2) then $outer else $inner))),
+          $y0 := min((0.45, $down * (if ($face = 1) then $outer else $inner))),
+          $y1 := 1 - min((0.45, $down * (if ($face = 1) then $inner else $outer))),
+          $ox := if ($face = 3) then -$half else 0,
+          $oy := $y + (if ($face = 1) then 0 else if ($face = 2) then 2 * $lean else $lean),
+          $turn := if ($kind = 5) then -1 else 1
+        return (
+          $turn * $ux * ($x1 - $x0) * 0.01, $turn * $uy * ($x1 - $x0) * 0.01,
+          $turn * $wx * ($y1 - $y0) * 0.01, $turn * $wy * ($y1 - $y0) * 0.01,
+          $turn * ($ox + $x0 * $ux + $y0 * $wx),
+          (if ($kind = 5) then $wall + $lid else 0) + $turn * ($oy + $x0 * $uy + $y0 * $wy))
+      };
+
+      declare function local:matrix($m) {
+        concat('matrix(', string-join(for $n in $m return string(local:tidy($n)), ' '), ')')
+      };
+
+      (: A step along the square that has been placed on a face :)
+
+      declare function local:step($m, $x, $y) {
+        concat(local:tidy($m[1] * $x + $m[3] * $y), ',', local:tidy($m[2] * $x + $m[4] * $y))
+      };
+
+      (: The outline of a face placed by $m, as a relative path.  It starts at the point given by local:start(). :)
+
+      declare function local:outline($m) {
+        let $r := $rounding * 50, $s := 100 - 2 * $r, $c := $r * 0.5523
+        return if ($r = 0) then
+          concat('l', local:step($m, 100, 0), ' ', local:step($m, 0, 100), ' ', local:step($m, -100, 0), 'z')
+        else
+          concat('l', local:step($m, $s, 0),
+            'c', local:step($m, $c, 0), ' ', local:step($m, $r, $r - $c), ' ', local:step($m, $r, $r),
+            'l', local:step($m, 0, $s),
+            'c', local:step($m, 0, $c), ' ', local:step($m, $c - $r, $r), ' ', local:step($m, -$r, $r),
+            'l', local:step($m, -$s, 0),
+            'c', local:step($m, -$c, 0), ' ', local:step($m, -$r, $c - $r), ' ', local:step($m, -$r, -$r),
+            'l', local:step($m, 0, -$s),
+            'c', local:step($m, 0, -$c), ' ', local:step($m, $r - $c, -$r), ' ', local:step($m, $r, -$r), 'z')
+      };
+
+      declare function local:start($m) { ($m[5] + $m[1] * $rounding * 50, $m[6] + $m[2] * $rounding * 50) };
+
+      (: Measure the inset face.  Its four rounded corners form an ellipse.  The matrix gives the sum and difference
+         of the axis scales for Ramanujan's approximation to its circumference. :)
+
+      declare function local:perimeter($m) {
+        let $square := 200 * (local:length($m[1], $m[2]) + local:length($m[3], $m[4]))
+        return if ($rounding = 0) then $square
+        else
+          let $sum := local:length($m[1] + $m[4], $m[2] - $m[3]),
+            $difference := local:length($m[1] - $m[4], $m[2] + $m[3]),
+            $h := ($difference * $difference) div ($sum * $sum)
+          return $square * (1 - $rounding) + 50 * $rounding * math:pi() * $sum *
+            (1 + 3 * $h div (10 + math:sqrt(4 - 3 * $h)))
+      };
+
+      (: The outlines of the three faces of a cube, as a path relative to the corner of its cell :)
+
+      declare function local:faces($kind) {
+        string-join(
+          for $face in 1 to 3
+          let $m := local:place($kind, $face, $seam * 0.5, 0), $at := local:start($m),
+            $from := if ($face = 1) then (0, 0)
+              else local:start(local:place($kind, $face - 1, $seam * 0.5, 0))
+          return concat('m', local:tidy($at[1] - $from[1]), ',', local:tidy($at[2] - $from[2]), local:outline($m)), '')
+      };
+
+      (: The colour of a face, or of a design on it.  Cubes that are a single colour, 1 to 5, are shaded by the side
+         that a face is on. :)
+
+      declare function local:shade($colour, $code, $face) {
+        if ($code > 5 or $face = 1 or $shading = 0) then $colour
+        else (xvg:mix-colour($colour, $shadow,
+          $shading * (if (($face = 2) = ($light = 'right')) then 0.4 else 0.8)), $colour)[1]
+      };
+
+      declare function local:decorated($face) { $designFaces = 'all' or ($designFaces = 'top') = ($face = 1) };
+
+      (: The colour of a face for each code: 1 to 3 paint a whole cube in a colour of the scheme, 4 and 5 in a mixed
+         colour, and 7 to 9 give each face a colour of its own, turned from one to the next. :)
+
+      declare function local:paint($code, $face) {
+        if ($code > 6) then ($baseColour, $secondary, $tertiary)[($code + $face - 8) mod 3 + 1]
+        else local:shade(($baseColour, $secondary, $tertiary, $mixedColour, $mixedColour2)[$code], $code, $face)
+      };
+
+      (: The floor covers the design and keeps the same edge coverage on small and rounded faces.
+         The two visible walls take their colours from the parallel cube faces. :)
+
+      declare function local:detail($face, $v, $code, $paints, $decorated) {
+        (if ($decorated) then
+          <use href="#geometricCubes-design{if ($design = 'pips') then $face else 1}"
+            fill="{local:shade($designColour, $code, $face)}"/>
+        else (),
+        if ($holes > 0) then
+          let $size := $holes * 100, $rim := 50 - $size * 0.5,
+            $dx := if ($face = 2) then -1 else 1, $dy := if ($face = 1) then 1 else -1,
+            $sx := if ($face = 1) then $v div (2 * $lean) else 1,
+            $sy := if ($face = 1) then $sx else 2 * $lean div $v,
+            $in := min((100 * $holeDepth, $size div max(($sx, $sy)))),
+            $x := 50 - $dx * $size * 0.5, $y := 50 - $dy * $size * 0.5,
+            $fx := $x + $dx * $sx * $in, $fy := $y + $dy * $sy * $in,
+            $ex := 100 - $x, $ey := 100 - $y
+          return (
+            <rect x="{$rim}" y="{$rim}" width="{$size}" height="{$size}" fill="{$paints[$face]}"/>,
+            <path d="M{$x},{$y}V{$ey}H{$fx}V{$y}Z" fill="{$paints[if ($face = 2) then 3 else 2]}"/>,
+            <path d="M{$x},{$y}H{$ex}V{$fy}H{$fx}Z" fill="{$paints[if ($face = 1) then 3 else 1]}"/>)
+        else ())
+      };
+
+      (: Stroke attributes that fit whole stitches into a length.  A stitch is centred on each end. :)
+
+      declare function local:stitch($length, $w) {
+        if ($dashes = 0) then ()
+        else
+          let $pitch := $length div max((1, round($length div $dashes))),
+            $dash := max((0.001, $pitch * $dashFill - $w))
+          return (attribute stroke-dasharray { concat($dash, ' ', $pitch - $dash) },
+            attribute stroke-dashoffset { $dash * 0.5 })
+      };
+
+      (: A square with its corner at $x and $y, as part of a path :)
+
+      declare function local:box($x, $y, $w, $h) { concat('M', $x, ',', $y, 'h', $w, 'v', $h, 'h', -$w, 'z') };
+
+      (: Wraps a row or column into the block of cubes that has its own mixture :)
+
+      declare function local:wrap($i, $n) { (($i mod $n) + $n) mod $n };
+
+      (: The cubes of a block in a shuffled order.  Each starts from a place that lies far from those of its neighbours,
+         so that the ones chosen from the start of the list are spread evenly. :)
+
+      declare function local:shuffle($seed) {
+        for $cell in 1 to xs:integer($columns * $rows)
+        let $row := floor(($cell - 1) div $columns), $across := 2 * (($cell - 1) mod $columns) + $row mod 2,
+          $turn := $across div 3 + $row div 12 + $seed * 0.618034
+        order by $turn - floor($turn) + 0.28 * local:random($seed * 1.37 + $cell * 7.31)
+        return $cell
+      };
+
+      (: One digit for every cube of a block, taken in turn from $marks for those at the start of a shuffled list, and 0
+         for the rest.  Those chosen for one share stay chosen when it is raised.  The letter in front keeps the digits
+         from being read as a number. :)
+
+      declare function local:mark($seed, $share, $marks) {
+        concat('x', string-join(
+          for $cell at $i in local:shuffle($seed)
+          order by $cell
+          return if ($i > round($share * $columns * $rows)) then '0'
+            else substring($marks, $i mod string-length($marks) + 1, 1),
+          ''))
+      };
+
+      (: The code for the colour of a cube.  6 is a blank. :)
+
+      declare function local:colour($row, $column, $cell) {
+        if ($blank > 0 and substring($blanks, $cell, 1) = '6') then 6
+        else if (not($painted)) then 7
+        else if ($mixed > 0 and substring($mixes, $cell, 1) != '0') then number(substring($mixes, $cell, 1))
+        else if ($scheme = 'faces') then 7
+        else if ($scheme = 'plain') then 1
+        else if ($scheme = 'rows') then local:wrap($row, 3) + 1
+        else
+          let $slant := $column - floor($row * 0.5)
+          return if ($scheme = 'stripes') then local:wrap($slant, 3) + 1
+            else local:wrap($slant - $row, 3) + (if ($scheme = 'turning') then 7 else 1)
+      };
+
+      declare function local:kind($row, $cell) {
+        if (($view = 'hollow' or ($view = 'rows' and local:wrap($row, 2) = 1))
+          != ($flipped > 0 and substring($flips, $cell, 1) = '1')) then 5
+        else if ($towers > 0) then floor(local:random($variation * 2.93 + $cell * 5.17) * 5)
+        else 0
+      };
+    ]]></xvg:prolog>
+
+    <!-- Each cube fills a hexagonal cell.  Rows are apart by the height of a side and half of a top, and odd rows move
+         along by half a cube.  A tile holds the fewest that repeat the scheme, or a larger block when the cubes differ,
+         and measures a whole number of units so that it stays sharp. -->
+
+    <xvg:let name="lid" expr="2 * max((1, round($size * $tilt * 0.5)))"/>
+    <xvg:let name="wall" expr="max((1, round($size * $height)))"/>
+    <xvg:let name="pitch" expr="$wall + $lid * 0.5"/>
+    <xvg:let name="painted" expr="not($linesOnly) and $seeThrough != 'faces'"/>
+    <xvg:let name="underlay" expr="$painted and ($gap = 0 or $seam = 0)"/>
+    <xvg:let name="varied" expr="$blank + $flipped + $towers > 0 or ($painted and $mixed + $mottle > 0)"/>
+    <xvg:let name="columns" expr="if ($varied) then 6 else if (not($painted)) then 1
+      else if ($scheme = 'stripes' or $scheme = 'cubes' or $scheme = 'turning') then 3
+      else 1"/>
+    <xvg:let name="rows" expr="if ($varied) then 12 else if (not($painted)) then 2
+      else if ($scheme = 'rows' or $scheme = 'stripes') then 6
+      else 2"/>
+    <xvg:let name="tileWidth" expr="$columns * $size"/>
+    <xvg:let name="tileHeight" expr="$rows * $pitch"/>
+    <xvg:let name="blanks" expr="if ($blank > 0) then local:mark(3 * $variation, $blank, '6') else 'x'"/>
+    <xvg:let name="mixes" expr="if ($painted and $mixed > 0) then local:mark(3 * $variation + 1, $mixed, '45')
+      else 'x'"/>
+    <xvg:let name="flips" expr="if ($flipped > 0) then local:mark(3 * $variation + 2, $flipped, '1') else 'x'"/>
+
+    <!-- A cube after half the gap has been taken from each edge of its cell: half its width, half the height of its
+         top, the height of its sides, and the distance to its highest corner. -->
+
+    <xvg:let name="slope" expr="$lid div $size"/>
+    <xvg:let name="secant" expr="local:length(1, $slope)"/>
+    <xvg:let name="parting" expr="min(($gap, 0.9 * $size, 0.9 * $wall div ($secant - $slope)))"/>
+    <xvg:let name="half" expr="($size - $parting) * 0.5"/>
+    <xvg:let name="lean" expr="$half * $slope"/>
+    <xvg:let name="side" expr="$wall - $parting * ($secant - $slope)"/>
+    <xvg:let name="apex" expr="$parting * 0.5 * $secant"/>
+
+    <!-- The weights of the lines, up to a share of the size of a cube.  Lines on a clear ground need some weight. -->
+
+    <xvg:let name="bare" expr="$linesOnly and $strokeWidth + $edges + $hidden = 0"/>
+    <xvg:let name="weight" expr="if ($bare) then 2 else min(($strokeWidth, $size * 0.4))"/>
+    <xvg:let name="edging" expr="if ($bare) then 2 else min(($edges, $size * 0.4))"/>
+    <xvg:let name="ghost" expr="min(($hidden, $size * 0.4))"/>
+    <xvg:let name="lines" expr="$weight + $edging + $ghost > 0"/>
+    <xvg:let name="towerLines" expr="$lines and $painted and $towers > 0"/>
+
+    <!-- The cubes that touch the tile, from back to front: the position of the cell, kind, colour, and number in the
+         block.  The margin allows for lines and shadows that reach in from outside.  Collect the distinct pairs of
+         kind and colour, then the kinds alone. -->
+
+    <xvg:let name="margin" expr="ceiling(1 + max(($weight, $edging, $ghost)) + $depth * $size * 0.2)"/>
+    <xvg:let name="cubes" expr="string-join(
+      for $row in xs:integer(floor((-$margin - $wall - $lid) div $pitch) + 1) to
+        xs:integer(ceiling(($tileHeight + $margin + $towers * $wall) div $pitch) - 1)
+      let $x := local:wrap($row, 2) * $size * 0.5, $y := $row * $pitch,
+        $first := local:wrap($row, $rows) * $columns + 2
+      return for $column in xs:integer(floor((-$margin - $x) div $size + 0.5)) to
+          xs:integer(ceiling(($tileWidth + $margin - $x) div $size - 0.5))
+        let $cell := $first + local:wrap($column, $columns),
+          $colour := local:colour($row, $column, $cell)
+        where $colour != 6
+        return concat($x + $column * $size, ' ', $y, ' ', local:kind($row, $cell), ' ', $colour, ' ', $cell), ';')"/>
+    <xvg:let name="bodies" expr="string-join(distinct-values(
+      for $cube in tokenize($cubes, ';')
+      let $v := tokenize($cube, ' ')
+      return concat($v[3], ' ', $v[4])), ';')"/>
+    <xvg:let name="kinds" expr="string-join(distinct-values(
+      for $body in tokenize($bodies, ';') return substring-before($body, ' ')), ' ')"/>
+
+    <!-- A single path cuts the faces out of the ground unless towers can overlap.  In that case the faces all
+         wind the same way in a mask, so the openings stay clear where two or more coincide. -->
+
+    <xvg:query><![CDATA[
+      if ($seeThrough != 'faces' or $linesOnly) then ()
+      else
+        let $used := local:numbers(string($kinds)),
+          $faces := for $kind in 0 to 5 return if ($kind = $used) then local:faces($kind) else '',
+          $width := $tileWidth + 2 * $margin, $height := $tileHeight + 2 * $margin,
+          $cutouts := string-join(
+            for $cube in tokenize($cubes, ';')
+            let $v := tokenize($cube, ' ')
+            return concat('M', $v[1], ',', $v[2], $faces[number($v[3]) + 1]), '')
+        return if ($towers = 0) then
+          <path id="geometricCubes-mesh" d="{local:box(-$margin, -$margin, $width, $height)}{$cutouts}"
+            fill-rule="evenodd"/>
+        else (
+          <mask id="geometricCubes-openings" maskUnits="userSpaceOnUse" x="{-$margin}" y="{-$margin}"
+            width="{$width}" height="{$height}">
+            <rect x="{-$margin}" y="{-$margin}" width="{$width}" height="{$height}" fill="white"/>
+            <path d="{$cutouts}" fill="black" fill-rule="nonzero" clip-rule="nonzero"/>
+          </mask>,
+          <rect id="geometricCubes-mesh" x="{-$margin}" y="{-$margin}" width="{$width}" height="{$height}"
+            mask="url(#geometricCubes-openings)"/>)
+    ]]></xvg:query>
+
+    <!-- The design, on a square of 100 units.  The three visible sides of a die follow from the value on top.
+         Use one pip radius throughout, limited by the closest pair on the six or the diagonal of the three. -->
+
+    <xvg:query><![CDATA[
+      let $n := xs:integer($divisions), $step := 100 div $n, $bar := $step * $designFill,
+        $edge := ($step - $bar) * 0.5, $border := $bar * 0.5
+      for $face in (if (not($painted) or $design = 'none') then ()
+        else if ($design = 'pips') then (1 to 3)[local:decorated(.)] else 1)
+      return <path id="geometricCubes-design{$face}"
+        fill-rule="{if ($design = 'crate') then 'nonzero' else 'evenodd'}"
+        d="{
+          if ($design = 'frame') then concat(local:box(0, 0, 100, 100),
+            local:box($border, $border, 100 - 2 * $border, 100 - 2 * $border))
+          else if ($design = 'crate') then concat(local:box(0, 0, 100, $border),
+            local:box(0, 100 - $border, 100, $border), local:box(0, $border, $border, 100 - 2 * $border),
+            local:box(100 - $border, $border, $border, 100 - 2 * $border),
+            'M', $border * 0.3, ',', $border, 'L', $border, ',', $border * 0.3, 'L', 100 - $border * 0.3, ',',
+            100 - $border, 'L', 100 - $border, ',', 100 - $border * 0.3, 'Z')
+          else if ($design = 'tiles') then string-join(
+            for $i in 0 to $n - 1, $j in 0 to $n - 1
+            return local:box($edge + $i * $step, $edge + $j * $step, $bar, $bar), '')
+          else if ($design = 'checks') then string-join(
+            for $i in 0 to $n - 1, $j in 0 to $n - 1
+            where ($i + $j) mod 2 = 1
+            return local:box($i * $step, $j * $step, $step, $step), '')
+          else if ($design = 'stripes') then string-join(
+            for $i in 0 to $n - 1 return local:box(0, $edge + $i * $step, 100, $bar), '')
+          else if ($design = 'bars') then string-join(
+            for $i in 0 to $n - 1 return local:box($edge + $i * $step, 0, $bar, 100), '')
+          else if ($design = 'rings') then string-join(
+            for $i in 0 to $n - 1
+            let $a := ($edge + $i * $step) * 0.5, $b := $a + $border
+            return concat(local:box($a, $a, 100 - 2 * $a, 100 - 2 * $a),
+              local:box($b, $b, 100 - 2 * $b, 100 - 2 * $b)), '')
+          else if ($design = 'pips') then
+            let $die := ('132', '213', '321', '426', '563', '642')[min(($n, 6))],
+              $value := number(substring($die, $face, 1)),
+              $r := min((18 * $designFill, if (contains($die, '6')) then 12.5 else local:length(12.5, 12.5))),
+              $places := (if ($value mod 2 = 1) then '50 50' else (),
+                if ($value > 1) then ('25 25', '75 75') else (),
+                if ($value > 3) then ('75 25', '25 75') else (),
+                if ($value = 6) then ('25 50', '75 50') else ())
+            return string-join(
+              for $place in $places
+              let $p := local:numbers($place)
+              return concat('M', $p[1] - $r, ',', $p[2], 'a', $r, ',', $r, ' 0 1 1 ', 2 * $r, ',0a', $r, ',', $r,
+                ' 0 1 1 ', -2 * $r, ',0z'), '')
+          else ''
+        }"/>
+    ]]></xvg:query>
+
+    <!-- Only define the clip, gradients and blur when a layer uses them. -->
+
+    <xvg:query><![CDATA[
+      (if ($painted and $rounding > 0 and ($holes > 0 or $design != 'none')) then
+        <clipPath id="geometricCubes-clip">
+          <rect width="100" height="100" rx="{$rounding * 50}" ry="{$rounding * 50}"/>
+        </clipPath>
+      else (),
+      if ($painted and $fade > 0) then
+        for $kind in (0, 5)
+        let $start := if ($kind = 5) then 1 else 0
+        return <linearGradient id="geometricCubes-fade{$kind}" x1="0" y1="{$start}" x2="0" y2="{1 - $start}">
+          <stop offset="0" stop-color="{$shadow}" stop-opacity="0"/>
+          <stop offset="1" stop-color="{$shadow}" stop-opacity="{$fade}"/>
+        </linearGradient>
+      else (),
+      if (not($linesOnly) and $depth > 0) then
+        <filter id="geometricCubesShade" filterUnits="userSpaceOnUse" x="{-$margin}" y="{-$margin}"
+          width="{$tileWidth + 2 * $margin}" height="{$tileHeight + 2 * $margin}">
+          <feGaussianBlur stdDeviation="{$depth * $size * 0.035}"/>
+        </filter>
+      else ())
+    ]]></xvg:query>
+
+    <!-- Place the three faces once per kind, sharing their transforms across colours.  The wider faces cover
+         hairline gaps beneath joins.  Shadows and mottling use the unpainted shapes. -->
+
+    <xvg:query><![CDATA[
+      let $pairs := tokenize($bodies, ';'), $radius := $rounding * 50,
+        $inner := if ($seam = 0) then -0.5 else $seam * 0.5, $outer := if ($gap = 0) then -0.5 else 0
+      for $kind in (if ($painted) then local:numbers(string($kinds)) else ())
+      let $matrices := for $face in 1 to 3 return local:matrix(local:place($kind, $face, $seam * 0.5, 0)),
+        $wide := if ($underlay) then
+          (for $face in 1 to 3 return local:matrix(local:place($kind, $face, $inner, $outer))) else (),
+        $v := $side + local:rise($kind)
+      return (
+        if ($depth > 0 or $mottle > 0) then
+          <g id="geometricCubes-shape{$kind}">{
+            for $face in 1 to 3
+            return <rect id="geometricCubes-face{$kind}-{$face}" width="100" height="100" rx="{$radius}"
+              ry="{$radius}" transform="{$matrices[$face]}"/>
+          }</g>
+        else (),
+        for $body in $pairs[number(substring-before(., ' ')) = $kind]
+        let $code := number(substring-after($body, ' ')),
+          $paints := for $face in 1 to 3 return local:paint($code, $face)
+        return (
+          if ($underlay) then
+            <g id="geometricCubes-under{$kind}-{$code}">{
+              for $face in 1 to 3
+              return <rect width="100" height="100" rx="{$radius}" ry="{$radius}"
+                fill="{$paints[$face]}" transform="{$wide[$face]}"/>
+            }</g>
+          else (),
+          <g id="geometricCubes-body{$kind}-{$code}">{
+            for $face in 1 to 3
+            let $decorated := $design != 'none' and local:decorated($face)
+            return (
+              <rect width="100" height="100" rx="{$radius}" ry="{$radius}"
+                fill="{$paints[$face]}" transform="{$matrices[$face]}"/>,
+              if ($holes > 0 or $decorated) then
+                <g transform="{$matrices[$face]}">{
+                  let $detail := local:detail($face, $v, $code, $paints, $decorated)
+                  return if ($radius > 0) then <g clip-path="url(#geometricCubes-clip)">{$detail}</g>
+                    else $detail
+                }</g>
+              else (),
+              if ($fade > 0 and $face > 1) then
+                <rect width="100" height="100" rx="{$radius}" ry="{$radius}" transform="{$matrices[$face]}"
+                  fill="url(#geometricCubes-fade{if ($kind = 5) then 5 else 0})"/>
+              else ())
+          }</g>))
+    ]]></xvg:query>
+
+    <!-- The lines of each kind of cube.  Cubes that touch share their outlines, so each draws only the three edges at
+         the back, unless a neighbour may be missing. -->
+
+    <xvg:query><![CDATA[
+      let $slant := local:length($half, $lean), $shared := $gap = 0 and $blank = 0 and $towers = 0,
+        $parted := $seam > 0 or $rounding > 0
+      for $kind in (if ($lines) then local:numbers(string($kinds)) else ())
+      let $v := $side + local:rise($kind), $y := $apex - local:rise($kind), $a := $half, $b := $lean,
+        $near := $y + 2 * $b, $far := $y + $v,
+        $turn := if ($kind = 5) then concat('rotate(180,0,', ($wall + $lid) * 0.5, ')') else 'translate(0,0)'
+      return <g id="geometricCubes-lines{$kind}" fill="none" stroke-linejoin="miter"
+        stroke-linecap="{if ($dashes > 0 or $gap = 0) then 'round' else 'butt'}">
+        {
+          if ($ghost > 0) then
+            <g transform="{$turn}" stroke="{if ($linesOnly) then $accent else $highlight}" stroke-width="{$ghost}">
+              <path d="M0,{$far}L{-$a},{$far + $b}M0,{$far}L{$a},{$far + $b}">{ local:stitch($slant, $ghost) }</path>
+              <path d="M0,{$far}V{$y}">{ local:stitch($v, $ghost) }</path>
+            </g>
+          else (),
+          if ($weight = 0) then ()
+          else if ($parted) then
+            for $face in 1 to 3
+            let $m := local:place($kind, $face, $seam * 0.5, 0)
+            return <path d="{concat('M', string-join(for $n in local:start($m) return string($n), ','),
+              local:outline($m))}" stroke="{$accent}" stroke-width="{$weight}">{
+              if ($dashes > 0) then local:stitch(local:perimeter($m), $weight) else ()
+            }</path>
+          else if ($dashes = 0) then
+            <path stroke="{$accent}" stroke-width="{$weight}" d="{
+              if ($shared) then concat('M', -$a, ',', $y + $b + $v, 'V', $y + $b, 'L0,', $y, 'L', $a, ',', $y + $b)
+              else concat('M0,', $y, 'L', $a, ',', $y + $b, 'v', $v, 'L0,', $near + $v, 'L', -$a, ',', $y + $b + $v,
+                'v', -$v, 'Z') }"/>
+          else
+            <g stroke="{$accent}" stroke-width="{$weight}">
+              <path d="M0,{$y}L{-$a},{$y + $b}M0,{$y}L{$a},{$y + $b}{ if ($shared) then '' else
+                concat('M0,', $near + $v, 'L', -$a, ',', $y + $b + $v, 'M0,', $near + $v, 'L', $a, ',', $y + $b + $v)
+                }">{ local:stitch($slant, $weight) }</path>
+              <path d="M{-$a},{$y + $b}v{$v}{ if ($shared) then '' else concat('M', $a, ',', $y + $b, 'v', $v)
+                }">{ local:stitch($v, $weight) }</path>
+            </g>,
+          if ($edging > 0) then
+            <g transform="{$turn}" stroke="{if ($linesOnly) then $accent else $highlight}" stroke-width="{$edging}">
+              <path d="M{-$a},{$y + $b}L0,{$near}L{$a},{$y + $b}">{ local:stitch($slant, $edging) }</path>
+              <path d="M0,{$near}v{$v}">{ local:stitch($v, $edging) }</path>
+            </g>
+          else ()
+        }</g>
+    ]]></xvg:query>
+
+    <pattern id="pidGeometricCubes" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$tileHeight}"
+      viewBox="0 0 {$tileWidth} {$tileHeight}">
+      <!-- The ground, and the shadow of whatever stands above it -->
+
+      <xvg:query><![CDATA[
+        let $lean := xvg:rad(55), $drop := $depth * $size * 0.06
+        return (
+          if ($linesOnly or $seeThrough != 'none') then ()
+          else <rect width="{$tileWidth}" height="{$tileHeight}" fill="{$ground}"/>,
+          if ($linesOnly or $depth = 0) then ()
+          else <g opacity="0.7" transform="translate({$drop * math:cos($lean)},{$drop * math:sin($lean)})">
+            <g fill="{$shadow}" filter="url(#geometricCubesShade)">{
+              if ($seeThrough = 'faces') then <use href="#geometricCubes-mesh"/>
+              else
+                for $cube in tokenize($cubes, ';')
+                let $v := tokenize($cube, ' ')
+                return <use href="#geometricCubes-shape{$v[3]}" x="{$v[1]}" y="{$v[2]}"/>
+            }</g>
+          </g>)
+      ]]></xvg:query>
+
+      <!-- Faces that touch are first laid slightly too wide, so that no hairline shows between them. -->
+
+      <xvg:query><![CDATA[
+        for $cube in (if ($underlay) then tokenize($cubes, ';') else ())
+        let $v := tokenize($cube, ' ')
+        return <use href="#geometricCubes-under{$v[3]}-{$v[4]}" x="{$v[1]}" y="{$v[2]}"/>
+      ]]></xvg:query>
+
+      <!-- Skip faces wholly outside the tile.  Keep the margin for outlined towers, whose lines must be drawn
+           with each cube so that nearer towers can hide them. -->
+
+      <xvg:query><![CDATA[
+        for $cube in (if ($painted) then tokenize($cubes, ';') else ())
+        let $v := tokenize($cube, ' '), $x := number($v[1]), $y := number($v[2])
+        where $towerLines or ($x > -$half and $x lt $tileWidth + $half and $y + $wall + $lid > $apex
+          and $y + $apex - local:rise(number($v[3])) lt $tileHeight)
+        return (
+          <use href="#geometricCubes-body{$v[3]}-{$v[4]}" x="{$v[1]}" y="{$v[2]}"/>,
+          if ($mottle > 0) then
+            for $face in 1 to 3
+            let $tone := local:random($variation * 4.71 + number($v[5]) * 5.93 + $face * 31.7) * 2 - 1
+            return <use href="#geometricCubes-face{$v[3]}-{$face}" x="{$v[1]}" y="{$v[2]}"
+              fill="{if ($tone > 0) then '#ffffff' else $shadow}" fill-opacity="{abs($tone) * $mottle * 0.4}"/>
+          else (),
+          if ($towerLines) then <use href="#geometricCubes-lines{$v[3]}" x="{$v[1]}" y="{$v[2]}"/> else ())
+      ]]></xvg:query>
+
+      <xvg:query><![CDATA[
+        if ($seeThrough = 'faces' and not($linesOnly)) then
+          <use href="#geometricCubes-mesh" fill="{$ground}"/>
+        else ()
+      ]]></xvg:query>
+
+      <xvg:query><![CDATA[
+        for $cube in (if ($lines and not($towerLines)) then tokenize($cubes, ';') else ())
+        let $v := tokenize($cube, ' ')
+        return <use href="#geometricCubes-lines{$v[3]}" x="{$v[1]}" y="{$v[2]}"/>
+      ]]></xvg:query>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidGeometricCubes)"/>
+</svg>

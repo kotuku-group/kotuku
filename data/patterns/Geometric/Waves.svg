@@ -1,0 +1,449 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-26 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+  <title>Wave</title>
+  <desc>Rows of waves, drawn as ribbons, lines or overlapping layers.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Wave">
+        <xvg:param name="type" default="sine" label="Type">
+          <xvg:option value="sine" label="Sine"/>
+          <xvg:option value="triangle" label="Triangle"/>
+          <xvg:option value="sawtooth" label="Sawtooth"/>
+          <xvg:option value="square" label="Square"/>
+        </xvg:param>
+        <xvg:param name="width" type="int" default="64" min="8" max="400" step="1" clamp="true" label="Width"
+          desc="Length of one wave."/>
+        <xvg:param name="amplitude" type="number" default="24" min="0" max="200" step="1" clamp="true"
+          label="Amplitude" desc="Height of the wave, from trough to crest."/>
+        <xvg:param name="phase" type="number" default="0" min="-360" max="360" step="5" clamp="true" label="Phase"
+          desc="Slides the waves along, where 360 degrees is one whole wave."/>
+        <xvg:param name="lean" type="number" default="0" min="-60" max="60" step="1" clamp="true" label="Lean"
+          desc="Tips the crests to the right, or to the left below 0, like waves about to break."/>
+        <xvg:param name="noise" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Noise"
+          desc="Roughens the shape of the wave."/>
+      </xvg:group>
+
+      <xvg:group label="Run">
+        <xvg:param name="fit" default="tile" label="Fit"
+          desc="Repeats at a fixed size, or scales one run of waves to cover the shape.">
+          <xvg:option value="tile" label="Tile"/>
+          <xvg:option value="cover" label="Cover"/>
+        </xvg:param>
+        <xvg:param name="frequency" type="int" default="6" min="2" max="32" step="1" clamp="true" label="Frequency"
+          desc="Number of waves in a run.  A tile shows it only if sweep, decay or noise is in use."/>
+        <xvg:param name="sweep" type="number" default="1" min="0.1" max="10" step="0.1" clamp="true" label="Sweep"
+          desc="Frequency at the end of a run, relative to the start.  1 keeps it even."/>
+        <xvg:param name="decay" type="number" default="1" min="-4" max="4" step="0.05" clamp="true" label="Decay"
+          desc="Amplitude at the end of a run, relative to the start.  Below 0, the change runs from end to start."/>
+        <xvg:param name="envelope" default="linear" label="Envelope" desc="How sweep and decay build up along a run.">
+          <xvg:option value="linear" label="Linear"/>
+          <xvg:option value="quadratic" label="Quadratic (late)"/>
+          <xvg:option value="smoothstep" label="Smoothstep (eased)"/>
+          <xvg:option value="exponential" label="Exponential (early)"/>
+        </xvg:param>
+        <xvg:param name="swell" type="number" default="0" min="0" max="200" step="1" clamp="true" label="Swell"
+          desc="Height of a larger wave that carries the rows."/>
+        <xvg:param name="swellWaves" type="int" default="6" min="2" max="24" step="1" clamp="true"
+          label="Waves per Swell"/>
+      </xvg:group>
+
+      <xvg:group label="Rows">
+        <xvg:param name="spacing" type="int" default="32" min="4" max="400" step="1" clamp="true" label="Row Spacing"/>
+        <xvg:param name="rowShift" type="number" default="0" min="-180" max="180" step="15" clamp="true"
+          label="Row Shift" desc="Slides each row further along than the last.  180 sets crests against troughs."/>
+        <xvg:param name="alternateAmplitude" type="number" default="1" min="-1" max="1" step="0.05" clamp="true"
+          label="Alternate Amplitude" desc="Height of every other row, relative to the rest.  Below 0 it is inverted."/>
+        <xvg:param name="jitter" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Jitter"
+          desc="Varies the height and position of the rows."/>
+        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+      </xvg:group>
+
+      <xvg:group label="Drawing">
+        <xvg:param name="close" default="none" label="Close"
+          desc="Fills one side of each wave, so that the rows overlap as layers.">
+          <xvg:option value="none" label="None (ribbons)"/>
+          <xvg:option value="bottom" label="Bottom (sea)"/>
+          <xvg:option value="top" label="Top (drapes)"/>
+        </xvg:param>
+        <xvg:param name="thickness" type="number" default="12" min="0" max="30" step="0.5" clamp="true"
+          label="Thickness" desc="Width of a ribbon along each wave."/>
+        <xvg:param name="strokeWidth" type="number" default="0" min="0" max="10" step="0.25" clamp="true"
+          label="Outline Width" desc="Weight of the outline on both sides of the ribbon."/>
+        <xvg:param name="corners" default="round" label="Corners">
+          <xvg:option value="round" label="Round"/>
+          <xvg:option value="miter" label="Sharp"/>
+          <xvg:option value="bevel" label="Bevelled"/>
+        </xvg:param>
+        <xvg:param name="echoes" type="int" default="0" min="0" max="8" step="1" clamp="true" label="Echoes"
+          desc="Number of lines that follow each wave, in the space before the next."/>
+        <xvg:param name="echoWidth" type="number" default="2" min="0.25" max="20" step="0.25" clamp="true"
+          label="Echo Width"/>
+        <xvg:param name="calm" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Calm"
+          desc="Flattens the echoes, the further they are from the wave."/>
+        <xvg:param name="dashes" type="number" default="0" min="0" max="120" step="0.5" clamp="true" label="Dashes"
+          desc="Length of one stitch and its gap.  0 draws solid lines."/>
+        <xvg:param name="dashFill" type="number" default="0.65" min="0" max="1" step="0.05" clamp="true"
+          label="Dash Fill" desc="Share of the length taken by the stitch.  0 draws dots."/>
+      </xvg:group>
+
+      <xvg:group label="Colours">
+        <xvg:param name="scheme" default="fade" label="Scheme">
+          <xvg:option value="plain" label="Plain"/>
+          <xvg:option value="alternate" label="Alternate (two colours)"/>
+          <xvg:option value="cycle" label="Cycle (three colours)"/>
+          <xvg:option value="fade" label="Fade"/>
+        </xvg:param>
+        <xvg:param name="baseColour" type="colour" default="#e4572e" alpha="false" label="Waves"/>
+        <xvg:param name="secondary" type="colour" default="#f3a712" alpha="false" label="Second Waves"/>
+        <xvg:param name="tertiary" type="colour" default="#2e8a99" alpha="false" label="Third Waves"/>
+        <xvg:param name="accent" type="colour" default="#f8f1e0" alpha="false" label="Edge Ribbon"
+          desc="The ribbon along a wave that is closed."/>
+        <xvg:param name="outline" type="colour" default="#17252d" alpha="false" label="Outline"/>
+        <xvg:param name="echoColour" type="colour" default="#17252d" alpha="false" label="Echoes"/>
+        <xvg:param name="ground" type="colour" default="#f8f1e0" alpha="false" label="Ground"/>
+        <xvg:param name="clearGround" type="bool" default="false" label="Clear Ground"
+          desc="Leaves the ground transparent."/>
+      </xvg:group>
+
+      <xvg:group label="Depth">
+        <xvg:param name="shade" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Shade"
+          desc="Darkens each layer away from its wave."/>
+        <xvg:param name="depth" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Depth"
+          desc="Raises each row above a soft shadow."/>
+        <xvg:param name="shadow" type="colour" default="#0c1a24" alpha="false" label="Shadow"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:prolog><![CDATA[
+      declare namespace math = "http://www.w3.org/2005/xpath-functions/math";
+
+      declare function local:tidy($n) { round($n * 1000000) div 1000000 };
+
+      declare function local:random($n) {
+        let $value := math:sin($n * 12.9898) * 43758.5453
+        return $value - floor($value)
+      };
+
+      (: Length of a wave segment, including the lean and the swell.  The endpoints are in wavelengths. :)
+
+      declare function local:leg($x, $y, $rise) {
+        let $dx := ($y - $x) * $width + $rise * $slant,
+          $dy := if ($swell = 0) then $rise else
+            $rise + $swell * -0.5 * math:cos($y * $width div $swellLength * 6.283185307)
+              - $swell * -0.5 * math:cos($x * $width div $swellLength * 6.283185307)
+        return math:sqrt($dx * $dx + $dy * $dy)
+      };
+
+      (: Length across a tile, without upright edges.  Measure a sine in the same steps as xvg:wave, reusing
+         the rises of one wavelength across the whole swell. :)
+
+      declare function local:across($height) {
+        let $waves := xs:integer($tileWidth div $width),
+          $steps := xs:integer(ceiling(360 div xvg:clamp($from, 3, 12))),
+          $rises := if ($type != 'sine') then () else
+            for $i in 1 to $steps
+            return (math:sin($i div $steps * 6.283185307) - math:sin(($i - 1) div $steps * 6.283185307))
+              * $height * 0.5
+        return sum(
+          for $x in 0 to $waves - 1
+          return if ($type = 'triangle') then (local:leg($x - 0.25, $x + 0.25, $height),
+              local:leg($x + 0.25, $x + 0.75, -$height))
+            else if ($type = 'sawtooth') then local:leg($x, $x + 1, -$height)
+            else if ($type = 'square') then (local:leg($x, $x + 0.5, 0), local:leg($x + 0.5, $x + 1, 0))
+            else for $rise at $i in $rises
+              return local:leg($x + ($i - 1) div $steps, $x + $i div $steps, $rise))
+      };
+
+      (: Length of the waves across a tile, from three measured heights.  The square of the length is close to a
+         quadratic in the square of the height. :)
+
+      declare function local:around($height) {
+        let $h := if ($tallest > 0) then abs($height) div $tallest else 0, $u := $h * $h
+        return math:sqrt($flat * $flat * 4 * ($u - 0.25) * ($u - 1) - $half * $half * 5.333333333 * $u * ($u - 1)
+            + $full * $full * 1.333333333 * $u * ($u - 0.25))
+          + (if ($type = 'sawtooth') then 1 else if ($type = 'square') then 2 else 0)
+            * abs($height) * math:sqrt(1 + $slant * $slant) * $tileWidth div $width
+      };
+
+      (: Stroke attributes for a line of weight $w along a wave.  Whole stitches are fitted to a tile, unless runs
+         meet as mirror images, which joins them in any case. :)
+
+      declare function local:stitch($height, $w) {
+        if ($dashes = 0) then ()
+        else
+          let $length := if ($fitted) then local:around($height) else 0,
+            $pitch := if ($fitted) then $length div max((1, round($length div $dashes))) else $dashes,
+            $dash := max((0.001, $pitch * $dashFill - $w))
+          return (attribute stroke-dasharray { concat($dash, ' ', max((0.001, $pitch - $dash))) },
+            attribute stroke-dashoffset { $dash * 0.5 })
+      };
+
+      (: A changing tile alternates forward and backward runs.  Number them from zero at the left edge and
+         include the runs on either side that can reach into the tile.  All runs share the same stitches. :)
+
+      declare function local:row($row, $height, $w, $closed) {
+        let $turn := $phase + $row * $shift
+              + (if ($jitter > 0) then $jitter * 360 * local:random($variation * 2.17 + $row * 7.93) else 0),
+          $mark := if ($noise > 0) then 360 * floor(local:random($variation * 1.37 + $row * 5.71) * 500) else 0,
+          $slide := if ($mirrored) then (0.5 - ($turn div 360 + 0.5 - floor($turn div 360 + 0.5))) * $width else 0,
+          $angle := $mark + (if ($mirrored) then 90 else $turn),
+          $attributes := (
+            if ($sweep != 1) then attribute frequencyEnd { $from * $sweep } else (),
+            if ($decay != 1) then attribute decay { $decay } else (),
+            if ($closed) then attribute close { 'bottom' }
+            else (attribute stroke-linecap { 'round' }, local:stitch($height, $w)),
+            if ($lean != 0 or $swell > 0) then attribute transition { 'url(#geometricWave-carry)' } else ())
+        for $i in (if (not($mirrored)) then 0 else if ($wide <= $run) then (0, 1, -1, 2)
+          else (-2 * $sides) to (2 * $sides + 1))
+        let $back := $i mod 2 != 0,
+          $x := if (not($mirrored)) then $start else (if ($back) then $i + 1 else $i) * $run + $slide,
+          $length := if (not($mirrored)) then $end - $start else if ($back) then -$run else $run
+        return <xvg:wave type="{$type}" x="{$x}" y="0" length="{$length}" amplitude="{$height}"
+          phase="{$angle}" frequency="{$from}" noise="{$noise}" envelope="{$envelope}">{ $attributes }</xvg:wave>
+      };
+
+      (: Height of a row :)
+
+      declare function local:height($row) {
+        $amplitude * (if ($row mod 2 = 1) then $alternateAmplitude else 1)
+          * (if ($jitter > 0) then 1 - 0.7 * $jitter * local:random($variation * 3.11 + $row * 4.37) else 1)
+      };
+
+      (: Colour of the row numbered $i.  A fade goes there and back in a tile, and once from top to bottom in a design
+         that covers the shape. :)
+
+      declare function local:colour($i) {
+        let $c := ($i + 480 * $colours) mod $colours,
+          $t := if ($cover) then xvg:clamp($i div $rows, 0, 1) else 1 - abs($c div 4 - 1)
+        return if ($scheme != 'fade') then ($baseColour, $secondary, $tertiary)[$c + 1]
+          else if ($t <= 0.5) then (xvg:mix-colour($baseColour, $secondary, $t * 2), $baseColour)[1]
+          else (xvg:mix-colour($secondary, $tertiary, $t * 2 - 1), $tertiary)[1]
+      };
+
+      (: The phase, alternating heights, random variation and colours all repeat within 24 rows. :)
+
+      declare function local:period($colours) {
+        let $repeat := if ($noise > 0 or $jitter > 0) then 12 else if ($alternateAmplitude != 1) then 2 else 1
+        return min(for $n in (1, 2, 3, 4, 6, 8, 12, 24)
+          where $n mod $repeat = 0 and $n mod $colours = 0 and ($n * $shift) mod 360 = 0 return $n)
+      };
+
+      (: Only build the shapes used by the visible rows when a run covers the shape. :)
+
+      declare function local:visible() {
+        for $row in 0 to $shapes - 1
+        where $row <= $last or $row >= $shapes + $first
+        return $row
+      };
+
+      declare function local:echoes($begin, $finish, $id) {
+        for $row in local:visible()
+        let $height := local:height($row),
+          $line := if ($calm = 0) then local:row($row, $height, $echoWidth, false()) else ()
+        return <g id="{$id}{$row}" fill="none" stroke="{$echoColour}" stroke-width="{$echoWidth}">
+          {
+            for $i in $begin to $finish
+            let $away := $i div ($echoes + 1)
+            return <g transform="translate(0,{$away * $step})">{
+              if ($calm = 0) then $line
+              else local:row($row, $height * (1 - $calm * $away), $echoWidth, false()) }</g>
+          }</g>
+      };
+    ]]></xvg:prolog>
+
+    <!-- Waves that are all alike repeat by themselves.  If they change along a run, each run in a tile is followed by
+         its mirror image, which meets it at a crest or trough to make a smooth join.  One run covers the shape. -->
+
+    <xvg:let name="cover" expr="$fit = 'cover'"/>
+    <xvg:let name="mirrored" expr="not($cover) and ($sweep != 1 or $decay != 1 or $noise > 0)"/>
+    <xvg:let name="slant" expr="-math:tan(xvg:rad($lean))"/>
+
+    <!-- The rows that differ in shape, and those that fill a tile.  The row shift is a multiple of 15 degrees so that
+         it comes back to the start within 24 rows.  A design that covers the shape has no more than 96. -->
+
+    <xvg:let name="shift" expr="round($rowShift div 15) * 15"/>
+    <xvg:let name="shapes" expr="xs:integer(local:period(1))"/>
+    <xvg:let name="colours" expr="if ($scheme = 'alternate') then 2 else if ($scheme = 'cycle') then 3
+      else if ($scheme = 'fade') then 8 else 1"/>
+    <xvg:let name="run" expr="$width * $frequency"/>
+    <xvg:let name="step" expr="if ($cover) then max(($spacing, $run div 96)) else $spacing"/>
+    <xvg:let name="rows" expr="xs:integer(if ($cover) then max((1, round($run div $step)))
+      else local:period($colours))"/>
+
+    <xvg:let name="tileWidth" expr="if ($cover) then $run else if ($mirrored) then 2 * $run
+      else if ($swell > 0) then $swellWaves * $width else $width"/>
+    <xvg:let name="tileHeight" expr="$rows * $step"/>
+
+    <!-- How far a row reaches from its centre: the wave, then its ribbon with any sharp corners, then its shadow -->
+
+    <xvg:let name="tallest" expr="$amplitude * max((1, abs($decay)))"/>
+    <xvg:let name="blur" expr="$depth * min(($step, 80)) * 0.12"/>
+    <xvg:let name="edge" expr="$thickness * 0.5 + $strokeWidth"/>
+    <xvg:let name="high" expr="$tallest * (0.5 + $noise * 0.5) + $swell * 0.5 + 1 + 3 * $blur
+      + max(($edge, $echoWidth)) * (if ($corners = 'miter' and $type != 'sine') then 6 else 1.5)"/>
+
+    <!-- The segments of a row, with a margin at each side for whatever reaches in from outside -->
+
+    <xvg:let name="wide" expr="$edge + 3 * $blur + $tallest * (0.5 + $noise * 0.5) * abs($slant)
+      + $width"/>
+    <xvg:let name="sides" expr="xs:integer(ceiling($wide div $tileWidth))"/>
+    <xvg:let name="start" expr="if ($cover) then -$width else -$sides * $tileWidth"/>
+    <xvg:let name="end" expr="if ($cover) then $tileWidth + $width else (1 + $sides) * $tileWidth"/>
+
+    <!-- Frequency at the start of a segment, which keeps the number of waves in it whatever the sweep -->
+
+    <xvg:let name="from" expr="(if ($mirrored) then $frequency else ($end - $start) div $width) div (1 + ($sweep - 1)
+      * (if ($envelope = 'quadratic') then 0.3333333333 else if ($envelope = 'exponential') then 0.7686574 else 0.5))"/>
+
+    <!-- The swell starts on a crest, and there is always a crest or trough where mirrored runs meet -->
+
+    <xvg:let name="swellLength" expr="if ($mirrored) then $tileWidth div max((1, round($tileWidth div ($swellWaves
+      * $width)))) else $swellWaves * $width"/>
+
+    <!-- Only varying heights need all three samples for the stitch fit.  A flat row without swell is straight. -->
+
+    <xvg:let name="fitted" expr="$dashes > 0 and not($mirrored or $cover)
+      and ($edge > 0 or $depth > 0 or $echoes > 0)"/>
+    <xvg:let name="varying" expr="$fitted and $tallest > 0 and ($jitter > 0 or abs($alternateAmplitude) != 1
+      or ($echoes > 0 and $calm > 0))"/>
+    <xvg:let name="flat" expr="if ($swell > 0 and ($varying or ($fitted and $tallest = 0))) then local:across(0)
+      else $tileWidth"/>
+    <xvg:let name="half" expr="if ($varying) then local:across($tallest * 0.5) else 0"/>
+    <xvg:let name="full" expr="if ($fitted and $tallest > 0) then local:across($tallest) else 0"/>
+
+    <!-- A transition moves each point of a wave by its position along it.  lean slides the point sideways by its
+         height, except where mirrored runs meet, and the swell lifts it. -->
+
+    <xvg:query><![CDATA[
+      if ($lean = 0 and $swell = 0) then () else
+      <xvg:transition id="geometricWave-carry">
+        {
+          let $cycles := (if ($mirrored) then $run else $end - $start) div $swellLength,
+            $stops := if ($swell > 0) then xs:integer(max((20, ceiling($cycles * 32))))
+              else if ($mirrored) then 5 else 1
+          for $i in 0 to $stops
+          let $offset := $i div $stops,
+            $ease := if ($mirrored) then min((1, $offset * 5, (1 - $offset) * 5)) else 1
+          return <stop offset="{$offset}" transform="translate(0,{local:tidy($swell * -0.5
+            * math:cos($offset * $cycles * 6.283185307))}) skewX({local:tidy(-$lean * $ease)})"/>
+        }</xvg:transition>
+    ]]></xvg:query>
+
+    <!-- The rows to draw, and the shaded paint of each colour among them.  The paint is opaque so that nothing shows
+         where mirrored runs overlap. -->
+
+    <xvg:let name="first" expr="xs:integer(-floor((if ($close = 'none' and $echoes = 0) then $high
+      else $step + 2 * $high) div $step))"/>
+    <xvg:let name="last" expr="xs:integer($rows + floor($high div $step))"/>
+    <xvg:let name="paints" expr="if ($cover and $scheme = 'fade') then $last - $first + 1 else $colours"/>
+
+    <xvg:query><![CDATA[
+      if ($close = 'none' or $shade = 0) then () else
+      for $k in 0 to $paints - 1
+      let $colour := local:colour($first + $k)
+      return <linearGradient id="geometricWave-paint{$k}" gradientUnits="userSpaceOnUse" x1="0" x2="0"
+        y1="{-0.5 * $amplitude - 0.5 * $swell}" y2="{$step + 0.5 * $amplitude + 0.5 * $swell}">
+        <stop offset="0" stop-color="{$colour}"/>
+        <stop offset="1" stop-color="{(xvg:mix-colour($colour, $shadow, $shade), $colour)[1]}"/>
+      </linearGradient>
+    ]]></xvg:query>
+
+    <xvg:query><![CDATA[
+      if ($depth = 0) then () else
+      <filter id="geometricWave-blur" filterUnits="userSpaceOnUse"
+        x="{-3 * $blur}" y="{-$high}" width="{$tileWidth + 6 * $blur}" height="{2 * $high + 4 * $blur}">
+        <feGaussianBlur stdDeviation="{$blur}"/>
+      </filter>
+    ]]></xvg:query>
+
+    <!-- Each shape of row.  A layer takes its colour from the fill of the element that uses it, and a ribbon from the
+         stroke.  A thin line around the layers of mirrored runs stops a hairline from showing where they meet. -->
+
+    <xvg:query><![CDATA[
+      if ($close = 'none') then () else
+      let $seam := if ($mirrored) then 0.75 else 0
+      for $row in local:visible()
+      return <g id="geometricWave-layer{$row}">
+        <svg x="{$start}" y="{-$high}" width="{$end - $start}" height="{$step + 3 * $high}">
+          <g transform="translate({-$start},{$high})">
+            <g stroke-width="{$seam}" stroke-linejoin="round">{ local:row($row, local:height($row), 0, true()) }</g>
+          </g>
+        </svg>
+      </g>
+    ]]></xvg:query>
+
+    <!-- Shadows, outlines and ribbons all follow the same line, including the breaks between stitches. -->
+
+    <xvg:query><![CDATA[
+      if ($depth = 0 and $edge = 0) then () else
+      for $row in local:visible()
+      let $line := local:row($row, local:height($row), $thickness, false())
+      return (
+        if ($depth > 0) then
+          <g id="geometricWave-shadow{$row}" opacity="{0.35 + 0.4 * $depth}">
+            <g filter="url(#geometricWave-blur)" fill="none" stroke="{$shadow}" stroke-width="{2 * $edge + $blur}"
+              transform="translate(0,{if ($close = 'none') then $blur else 0})">{ $line }</g>
+          </g>
+        else (),
+        if ($edge > 0) then
+          <g id="geometricWave-ribbon{$row}" fill="none">
+            {
+              if ($strokeWidth > 0) then
+                <g stroke="{$outline}" stroke-width="{2 * $edge}">{ $line }</g>
+              else (),
+              if ($thickness > 0) then <g stroke-width="{$thickness}">{ $line }</g> else ()
+            }</g>
+        else ())
+    ]]></xvg:query>
+
+    <!-- The echoes are made in two parts to stay within the number of steps that one query may take. -->
+
+    <xvg:query><![CDATA[
+      if ($echoes > 0) then local:echoes(1, min((4, $echoes)), 'geometricWave-echoes') else ()
+    ]]></xvg:query>
+
+    <xvg:query><![CDATA[
+      if ($echoes > 4) then local:echoes(5, $echoes, 'geometricWave-moreEchoes') else ()
+    ]]></xvg:query>
+
+    <pattern id="pidGeometricWaves" patternUnits="{if ($cover) then 'objectBoundingBox' else 'userSpaceOnUse'}"
+      width="{if ($cover) then 1 else $tileWidth}" height="{if ($cover) then 1 else $tileHeight}"
+      viewBox="0 0 {$tileWidth} {$tileHeight}" preserveAspectRatio="xMidYMid slice">
+      <rect xvg:if="not($clearGround)" width="{$tileWidth}" height="{$tileHeight}" fill="{$ground}"/>
+
+      <!-- Rows are drawn from the top down, each over the last.  Layers that hang from the top are the same pattern
+           upside down. -->
+
+      <g stroke-linejoin="{$corners}" stroke-miterlimit="6" transform="{if ($close = 'top')
+        then concat('translate(0,', $tileHeight, ') scale(1,-1)') else 'translate(0,0)'}">
+        <xvg:query><![CDATA[
+          for $i in $first to $last
+          let $shape := ($i + 480 * $shapes) mod $shapes,
+            $paint := if ($close = 'none') then ()
+              else if ($shade > 0) then concat('url(#geometricWave-paint', ($i - $first) mod $paints, ')')
+              else local:colour($i)
+          return <g transform="translate(0,{$i * $step})">
+            {
+              if ($depth > 0) then <use href="#geometricWave-shadow{$shape}"/> else (),
+              if ($close != 'none') then
+                <use href="#geometricWave-layer{$shape}" fill="{$paint}" stroke="{$paint}"/>
+              else (),
+              if ($echoes > 0) then <use href="#geometricWave-echoes{$shape}"/> else (),
+              if ($echoes > 4) then <use href="#geometricWave-moreEchoes{$shape}"/> else (),
+              if ($edge > 0) then
+                <use href="#geometricWave-ribbon{$shape}"
+                  stroke="{if ($close = 'none') then local:colour($i) else $accent}"/>
+              else ()
+            }</g>
+        ]]></xvg:query>
+      </g>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidGeometricWaves)"/>
+</svg>

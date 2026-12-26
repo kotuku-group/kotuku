@@ -1,0 +1,440 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-26 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="555" height="512" viewBox="0 0 555 512" preserveAspectRatio="xMidYMid slice">
+  <title>Asanoha</title>
+  <desc>Asanoha, the Japanese hemp leaf pattern: stars of pointed leaves with a rib along each,
+    joined tip to tip.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Leaves">
+        <xvg:param name="size" type="int" default="64" min="8" max="400" step="1" clamp="true" label="Size"
+          desc="Distance between neighbouring stars."/>
+        <xvg:param name="leaves" type="int" default="6" label="Leaves" desc="Number of leaves around each star.">
+          <xvg:option value="4" label="4 (square)"/>
+          <xvg:option value="6" label="6 (traditional)"/>
+          <xvg:option value="8" label="8 (square)"/>
+          <xvg:option value="12" label="12"/>
+        </xvg:param>
+        <xvg:param name="leafWidth" type="number" default="1" min="0.1" max="1" step="0.05" clamp="true"
+          label="Leaf Width" desc="At 1 the leaves fill the pattern.  Lower values open gaps in the ground colour."/>
+        <xvg:param name="rounding" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Rounding" desc="Turns the side corners of each leaf into curves."/>
+        <xvg:param name="stretch" type="number" default="1" min="0.4" max="2.5" step="0.05" clamp="true"
+          label="Stretch"/>
+      </xvg:group>
+
+      <xvg:group label="Lines">
+        <xvg:param name="strokeWidth" type="number" default="2" min="0" max="10" step="0.25" clamp="true"
+          label="Stroke Width"/>
+        <xvg:param name="ribs" type="number" default="1" min="0" max="3" step="0.05" clamp="true" label="Ribs"
+          desc="Weight of the line along each leaf, relative to the stroke width.  0 hides it."/>
+        <xvg:param name="echoes" type="int" default="0" min="0" max="8" step="1" clamp="true" label="Echoes"
+          desc="Number of smaller outlines inside each leaf."/>
+        <xvg:param name="dashes" type="number" default="0" min="0" max="80" step="0.5" clamp="true" label="Dashes"
+          desc="Length of one stitch and its gap.  0 draws solid lines."/>
+        <xvg:param name="dashFill" type="number" default="0.65" min="0" max="1" step="0.05" clamp="true"
+          label="Dash Fill" desc="Share of the length taken by the stitch.  0 draws dots."/>
+      </xvg:group>
+
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#a5303c" alpha="false" label="Leaves"/>
+        <xvg:param name="accent" type="colour" default="#f6eedd" label="Lines"/>
+        <xvg:param name="scheme" default="plain" label="Scheme">
+          <xvg:option value="plain" label="Plain"/>
+          <xvg:option value="directions" label="Directions"/>
+          <xvg:option value="stars" label="Stars"/>
+        </xvg:param>
+        <xvg:param name="secondary" type="colour" default="#d9804f" alpha="false" label="Second Leaves"/>
+        <xvg:param name="tertiary" type="colour" default="#efc27b" alpha="false" label="Third Leaves"/>
+        <xvg:param name="ground" type="colour" default="#5e1a28" alpha="false" label="Ground"/>
+        <xvg:param name="centres" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Centre Size" desc="Width of a dot on each star, relative to half its size."/>
+        <xvg:param name="highlight" type="colour" default="#f6eedd" label="Centres"/>
+        <xvg:param name="linesOnly" type="bool" default="false" label="Lines Only"
+          desc="Draws the lines in one colour on a transparent ground."/>
+      </xvg:group>
+
+      <xvg:group label="Depth">
+        <xvg:param name="facets" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Facets"
+          desc="Shades the two halves of each leaf, as if folded along the rib."/>
+        <xvg:param name="depth" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Depth"
+          desc="Raises the lines above a shadow."/>
+        <xvg:param name="shadow" type="colour" default="#1c0810" alpha="false" label="Shadow"/>
+      </xvg:group>
+
+      <xvg:group label="Variety">
+        <xvg:param name="mixed" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Mixed Colours" desc="Share of leaves filled with one of the mixed colours."/>
+        <xvg:param name="mixedColour" type="colour" default="#2f6f73" alpha="false" label="Mixed Colour 1"/>
+        <xvg:param name="mixedColour2" type="colour" default="#e2a93f" alpha="false" label="Mixed Colour 2"/>
+        <xvg:param name="blank" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Blank"
+          desc="Share of leaves left empty, in the ground colour."/>
+        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:prolog><![CDATA[
+      declare namespace math = "http://www.w3.org/2005/xpath-functions/math";
+
+      (: Clears the rounding errors that leave a coordinate slightly off zero :)
+
+      declare function local:tidy($n) { round($n * 1000000) div 1000000 };
+
+      declare function local:numbers($text) { for $n in tokenize($text, ' ') return number($n) };
+
+      declare function local:length($x, $y) { math:sqrt($x * $x + $y * $y) };
+
+      (: One side of a leaf as a relative path to $bx,$by, by way of a corner at $cx,$cy that $rounding cuts back :)
+
+      declare function local:side($bx, $by, $cx, $cy) {
+        if ($rounding = 0) then concat('l', $cx, ',', $cy, 'l', local:tidy($bx - $cx), ',', local:tidy($by - $cy))
+        else
+          let $f := 1 - $rounding, $g := $rounding
+          return concat('l', local:tidy($cx * $f), ',', local:tidy($cy * $f), 'q', local:tidy($cx * $g), ',',
+            local:tidy($cy * $g), ' ', local:tidy($g * $bx), ',', local:tidy($g * $by), 'l',
+            local:tidy(($bx - $cx) * $f), ',', local:tidy(($by - $cy) * $f))
+      };
+
+      (: Length of a side: its straight parts, then the average speed along the curve :)
+
+      declare function local:around($bx, $by, $cx, $cy) {
+        let $dx := $bx - $cx, $dy := $by - $cy,
+          $straight := local:length($cx, $cy) + local:length($dx, $dy)
+        return if ($rounding = 0) then $straight
+        else (1 - $rounding) * $straight + $rounding * 0.4 * sum(
+          for $t in (0.1, 0.3, 0.5, 0.7, 0.9)
+          return local:length($cx + $t * ($dx - $cx), $cy + $t * ($dy - $cy)))
+      };
+
+      (: Stroke attributes that fit whole stitches into a line of a given length.  Half a gap falls at each end, which
+         leaves the centres of the stars open. :)
+
+      declare function local:stitch($length, $w, $scale) {
+        if ($dashes = 0) then ()
+        else
+          let $pitch := $length div max((1, round($length * $scale div $dashes))),
+            $dash := max((0.001, $pitch * $dashFill - $w))
+          return (attribute stroke-dasharray { concat($dash, ' ', $pitch - $dash) },
+            attribute stroke-dashoffset { ($pitch + $dash) * 0.5 })
+      };
+
+      (: The rib and echoes inside a leaf.  Only dashed echoes need the length of each side. :)
+
+      declare function local:inside($s) {
+        (if ($ribs > 0) then <path d="M{$s[1]},{$s[2]}l{$s[3]},{$s[4]}" stroke-width="{$strokeWidth * $ribs}">{
+          local:stitch(local:length($s[3], $s[4]), $strokeWidth * $ribs, 1) }</path> else (),
+        for $h in (if ($echoes > 0) then (5, 7) else ())
+        let $path := concat('M', -$s[9], ',', -$s[10], local:side($s[3], $s[4], $s[$h], $s[$h + 1])),
+          $length := if ($dashes > 0) then local:around($s[3], $s[4], $s[$h], $s[$h + 1]) else 0,
+          $x := $s[1] + $s[9], $y := $s[2] + $s[10]
+        for $e in 1 to xs:integer($echoes)
+        let $z := 1 - $e div ($echoes + 1), $w := $strokeWidth div $z
+        return <path d="{$path}" transform="translate({$x},{$y}) scale({$z})" stroke-width="{$w}">{
+          local:stitch($length, $w, $z) }</path>)
+      };
+
+      (: Whether the star at a column and slanted row is one of those that the stars scheme picks out :)
+
+      declare function local:chosen($column, $row) {
+        if ($square) then $column mod 2 = 0 and $row mod 2 = 0 else ($column - $row) mod 3 = 0
+      };
+
+      declare function local:column($n) {
+        for $row in tokenize($table, ';') return number(tokenize($row, ' ')[$n])
+      };
+
+      declare function local:random($n) {
+        let $value := math:sin($n * 12.9898) * 43758.5453
+        return $value - floor($value)
+      };
+
+      (: The leaves of a tile in a shuffled order that takes one from every star in turn, so that the leaves chosen from
+         the start of the list are spread evenly :)
+
+      declare function local:shuffle($seed) {
+        let $cells := for $star in 0 to xs:integer($columns * $rows - 1)
+          return for $leaf in 1 to xs:integer($kinds)
+            order by local:random($seed * 1.37 + $star * 53.7 + $leaf * 7.31)
+            return $star * $kinds + $leaf
+        for $cell at $i in $cells
+        order by ($i - 1) mod $kinds + local:random($seed * 2.91 + $i * 3.17)
+        return $cell
+      };
+
+      (: One digit for every leaf of a tile, taken in turn from $marks for the leaves at the start of a shuffled list,
+         or 0 for the rest.  The leaves chosen for one share stay chosen when it is raised.  The letter in front keeps
+         the digits from being read as a number. :)
+
+      declare function local:mark($seed, $share, $marks) {
+        let $limit := round($share * $total), $colours := string-length($marks)
+        return concat('x', string-join(
+          for $leaf at $i in local:shuffle($seed)
+          order by $leaf
+          return if ($i > $limit) then '0' else substring($marks, $i mod $colours + 1, 1),
+          ''))
+      };
+    ]]></xvg:prolog>
+
+    <!-- Every leaf is a kite around one edge of a grid of triangles or squares, and its side corners are the centres of
+         the cells to either side.  The table lists the leaves that belong to one star, for stars that are 1 unit
+         apart: the start and direction of the edge, how far along it the side corners are placed, their distance from
+         it, its colour in the directions scheme, whether it starts at a star, and the column and row of the star at
+         its far end, where 9 means that there is none. -->
+
+    <xvg:let name="count" expr="if ($leaves = 4 or $leaves = 8 or $leaves = 12) then $leaves else 6"/>
+    <xvg:let name="square" expr="$count = 4 or $count = 8"/>
+    <xvg:let name="table" expr="if ($count = 4) then '0 0 1 0 .5 .5 0 1 1 0;0 0 0 1 .5 .5 1 1 0 1'
+      else if ($count = 8) then concat('0 0 1 0 .5 .2071068 0 1 1 0;0 0 0 1 .5 .2071068 1 1 0 1;',
+        '0 0 .5 .5 .7071068 .2071068 2 1 9 9;0 0 -.5 .5 .7071068 .2071068 2 1 9 9;',
+        '0 0 -.5 -.5 .7071068 .2071068 2 1 9 9;0 0 .5 -.5 .7071068 .2071068 2 1 9 9')
+      else if ($count = 6) then concat('0 0 0 1 .5 .2886751 0 1 0 1;0 0 .8660254 -.5 .5 .2886751 1 1 1 -1;',
+        '0 0 .8660254 .5 .5 .2886751 2 1 1 0')
+      else string-join((
+        for $k in 0 to 5
+        let $a := (0.5 + $k * 0.3333333333) * 3.141592654, $b := $a + 0.5235987756
+        return (concat('0 0 ', local:tidy(0.5 * math:cos($a)), ' ', local:tidy(0.5 * math:sin($a)),
+            ' .7886751 .1056624 0 1 9 9'),
+          concat('0 0 ', local:tidy(0.5773503 * math:cos($b)), ' ', local:tidy(0.5773503 * math:sin($b)),
+            ' .6830127 .1056624 1 1 9 9')),
+        for $k in 0 to 5
+        let $a := (0.5 + ($k mod 3) * 0.3333333333) * 3.141592654, $turn := if ($k &lt; 3) then 1 else -1
+        return concat(local:tidy(0.5 * math:cos($a)), ' ', local:tidy(0.5 * math:sin($a)), ' ',
+          local:tidy(-0.2886751 * $turn * math:sin($a)), ' ', local:tidy(0.2886751 * $turn * math:cos($a)),
+          ' .3660254 .1056624 2 0 9 9')), ';')"/>
+    <xvg:let name="kinds" expr="count(tokenize($table, ';'))"/>
+
+    <!-- A tile holds the fewest stars that repeat the scheme, or a larger block when the leaves differ, and measures a
+         whole number of units so that it stays sharp. -->
+
+    <xvg:let name="varied" expr="$mixed > 0 or $blank > 0"/>
+    <xvg:let name="columns" expr="if ($varied) then (if ($kinds > 3) then 4 else 8)
+      else if ($square) then (if ($scheme = 'stars') then 2 else 1) else 2"/>
+    <xvg:let name="rows" expr="if ($varied) then (if ($square) then $columns else if ($kinds > 3) then 6 else 9)
+      else if ($scheme = 'stars') then (if ($square) then 2 else 3) else 1"/>
+    <xvg:let name="across" expr="if ($square) then 1 else 0.8660254"/>
+    <xvg:let name="tileWidth" expr="max((2, round($columns * $across * $size)))"/>
+    <xvg:let name="tileHeight" expr="max((2, round($rows * $size * $stretch)))"/>
+    <xvg:let name="xUnit" expr="$tileWidth div ($columns * $across)"/>
+    <xvg:let name="yUnit" expr="$tileHeight div $rows"/>
+
+    <xvg:let name="painted" expr="not($linesOnly) and $blank != 1"/>
+    <xvg:let name="uniform" expr="$painted and not($varied) and $scheme != 'stars'"/>
+    <xvg:let name="inside" expr="$strokeWidth > 0 and ($ribs > 0 or $echoes > 0) and $blank != 1"/>
+    <xvg:let name="shade" expr="not($linesOnly) and $depth > 0 and $strokeWidth > 0"/>
+    <xvg:let name="reach" expr="if ($shade) then $depth * $size * 0.09 else 0"/>
+    <xvg:let name="margin" expr="16 + ceiling($reach)"/>
+
+    <!-- The leaves in the units of the tile: the start of each, its tip and its two side corners relative to the start,
+         and the centre of the circle that fits inside it, which its echoes shrink towards. -->
+
+    <xvg:let name="shapes" expr="string-join(
+      for $row in tokenize($table, ';')
+      let $n := local:numbers($row),
+        $length := local:length($n[3], $n[4]),
+        $fx := $n[3] * $n[5], $fy := $n[4] * $n[5],
+        $wx := -$n[4] div $length * $n[6] * $leafWidth, $wy := $n[3] div $length * $n[6] * $leafWidth,
+        $mid := if (not($inside) or $echoes = 0) then 0 else if ($n[5] = 0.5) then 0.5 else
+          let $near := local:length($length * $n[5], $n[6] * $leafWidth),
+            $far := local:length($length * (1 - $n[5]), $n[6] * $leafWidth)
+          return $near div ($near + $far)
+      return string-join(for $v in ($n[1] * $xUnit, $n[2] * $yUnit, $n[3] * $xUnit, $n[4] * $yUnit,
+        ($fx + $wx) * $xUnit, ($fy + $wy) * $yUnit, ($fx - $wx) * $xUnit, ($fy - $wy) * $yUnit,
+        $n[3] * $mid * $xUnit, $n[4] * $mid * $yUnit) return string(local:tidy($v)), ' '), ';')"/>
+
+    <!-- The leaves that are blank, and the mixed colour of those that have one -->
+
+    <xvg:let name="total" expr="$columns * $rows * $kinds"/>
+    <xvg:let name="blanks" expr="if ($blank > 0 and ($painted or $inside)) then
+      local:mark(2 * $variation, $blank, '6') else ''"/>
+    <xvg:let name="mixes" expr="if ($painted and $mixed > 0) then
+      local:mark(2 * $variation + 1, $mixed, '45') else ''"/>
+
+    <!-- Reuse a whole star when its colours never change.  Otherwise make each leaf in the colours it can take.
+         Fills overlap slightly to hide hairlines.  Facets are lit from the upper left. -->
+
+    <xvg:query><![CDATA[
+      let $light := xvg:rad(-125), $lx := math:cos($light), $ly := math:sin($light),
+        $palette := ($baseColour, $secondary, $tertiary, $mixedColour, $mixedColour2, $ground),
+        $turns := if ($painted and $scheme = 'directions') then local:column(7) else (),
+        $starts := if ($painted and $scheme = 'stars') then local:column(8) else (),
+        $extra := (if ($mixed > 0) then (4, 5) else (), if ($blank > 0) then 6 else ()),
+        $fills := for $shape at $k in (if ($painted) then tokenize($shapes, ';') else ())
+          let $s := local:numbers($shape),
+            $one := local:side($s[3], $s[4], $s[5], $s[6]),
+            $two := local:side($s[3], $s[4], $s[7], $s[8]),
+            $tilt := if ($facets = 0) then 0 else ($lx * -$s[4] + $ly * $s[3]) div local:length($s[3], $s[4]),
+            $colours := if ($scheme = 'directions') then $turns[$k] + 1
+              else if ($scheme != 'stars') then 1 else if ($starts[$k] = 0) then 3 else (1, 2)
+          return
+            for $c in ($colours, $extra)
+            let $colour := $palette[$c],
+              $halves := for $path at $h in ($one, $two)
+                let $lit := (if ($h = 1) then $tilt else -$tilt) * $facets,
+                  $fill := if ($facets = 0 or $c = 6) then $colour
+                    else if ($lit > 0) then (xvg:mix-colour($colour, '#ffffff', $lit * 0.4), $colour)[1]
+                    else (xvg:mix-colour($colour, $shadow, -$lit * 0.6), $colour)[1]
+                return <path d="M{$s[1]},{$s[2]}{$path}z" fill="{$fill}" stroke="{$fill}"/>
+            return if ($uniform) then $halves
+              else <g id="japaneseAsanoha-leaf{$c}-{$k}" stroke-width="0.6" stroke-linejoin="round">{$halves}</g>
+      return if ($uniform) then
+        <g id="japaneseAsanoha-star" stroke-width="0.6" stroke-linejoin="round">{$fills}</g>
+      else $fills
+    ]]></xvg:query>
+
+    <!-- When the leaves fill the pattern, each line is shared by two leaves, so each draws half its outline.
+         Keep the ribs and echoes with the outlines unless blank leaves require them to be selected individually. -->
+
+    <xvg:query><![CDATA[
+      let $outlines := if ($strokeWidth > 0) then tokenize($shapes, ';') else ()
+      return (
+        <g id="japaneseAsanoha-outline">{
+          for $shape in $outlines
+          let $s := local:numbers($shape)
+          return if ($leafWidth = 1 and $rounding = 0) then (
+            <path d="M{$s[1]},{$s[2]}l{$s[5]},{$s[6]}">{
+              local:stitch(local:length($s[5], $s[6]), $strokeWidth, 1) }</path>,
+            <path d="{concat('M', local:tidy($s[1] + $s[3]), ',', local:tidy($s[2] + $s[4]), 'l',
+              local:tidy($s[7] - $s[3]), ',', local:tidy($s[8] - $s[4]))}">{
+              local:stitch(local:length($s[7] - $s[3], $s[8] - $s[4]), $strokeWidth, 1) }</path>)
+          else
+            for $h in (5, 7)
+            return <path d="M{$s[1]},{$s[2]}{local:side($s[3], $s[4], $s[$h], $s[$h + 1])}">{
+              if ($dashes > 0) then local:stitch(local:around($s[3], $s[4], $s[$h], $s[$h + 1]), $strokeWidth, 1)
+              else ()
+            }</path>
+        }{
+          if ($inside and $blank = 0) then
+            for $shape in $outlines return local:inside(local:numbers($shape))
+          else ()
+        }</g>,
+        if ($inside and $blank > 0) then
+          for $shape at $k in $outlines
+          return <g id="japaneseAsanoha-inside{$k}">{local:inside(local:numbers($shape))}</g>
+        else ())
+    ]]></xvg:query>
+
+    <!-- Only the twelve-leaf stars stop short of the next star, at a radius of 1/sqrt(3).  Allow for strokes
+         and shadows when dropping stars outside the tile.  Store the position, column, slanted row and offset
+         into the marks so that fills and lines agree across tile edges. -->
+
+    <xvg:let name="stars" expr="string-join(
+      let $radius := if ($count = 12) then 0.577351 else 1,
+        $pad := 1 + $reach + $strokeWidth * max((1, $ribs)) * 0.5,
+        $w := $radius * $xUnit + $pad, $h := max(($radius * $yUnit, $centres * $size * 0.25)) + $pad
+      for $j in -1 to xs:integer($rows), $i in -1 to xs:integer($columns)
+      let $x := $i * $across * $xUnit, $y := ($j + (if ($square) then 0 else abs($i) mod 2 * 0.5)) * $yUnit,
+        $slant := $j - (if ($square) then 0 else floor($i * 0.5)),
+        $base := ((($j + $rows) mod $rows) * $columns + ($i + $columns) mod $columns) * $kinds + 1
+      where $x > -$w and $y > -$h and $y lt $tileHeight + $h
+      return concat($x, ' ', $y, ' ', $i, ' ', $slant, ' ', $base), ';')"/>
+
+    <xvg:query><![CDATA[
+      <g id="japaneseAsanoha-fill">{
+        if (not($painted)) then ()
+        else if ($uniform) then
+          for $star in tokenize($stars, ';')
+          let $v := tokenize($star, ' ')
+          return <use href="#japaneseAsanoha-star" x="{$v[1]}" y="{$v[2]}"/>
+        else
+          let $turns := if ($scheme = 'directions') then local:column(7) else (),
+            $starts := if ($scheme = 'stars') then local:column(8) else (),
+            $ends := if ($scheme = 'stars') then local:column(9) else (),
+            $lifts := if ($scheme = 'stars') then local:column(10) else ()
+          for $star in tokenize($stars, ';')
+          let $v := tokenize($star, ' '), $column := number($v[3]), $row := number($v[4]), $base := number($v[5]),
+            $here := $scheme = 'stars' and local:chosen($column, $row)
+          for $k in 1 to xs:integer($kinds)
+          let $mix := if ($mixed > 0) then substring($mixes, $base + $k, 1) else '0',
+            $colour := if ($blank > 0 and substring($blanks, $base + $k, 1) = '6') then 6
+              else if ($mix != '0') then $mix
+              else if ($scheme = 'directions') then $turns[$k] + 1
+              else if ($scheme != 'stars') then 1
+              else if ($starts[$k] = 0) then 3
+              else if ($here) then 2
+              else if ($ends[$k] < 9 and local:chosen($column + $ends[$k], $row + $lifts[$k])) then 2
+              else 1
+          return <use href="#japaneseAsanoha-leaf{$colour}-{$k}" x="{$v[1]}" y="{$v[2]}"/>
+      }</g>
+    ]]></xvg:query>
+
+    <xvg:query><![CDATA[
+      <g id="japaneseAsanoha-lines" fill="none" stroke-width="{$strokeWidth}" stroke-linecap="round"
+        stroke-linejoin="round">{
+          for $star in (if ($strokeWidth > 0) then tokenize($stars, ';') else ())
+          let $v := tokenize($star, ' '), $base := number($v[5])
+          return (<use href="#japaneseAsanoha-outline" x="{$v[1]}" y="{$v[2]}"/>,
+            if ($inside and $blank > 0) then
+              for $k in 1 to xs:integer($kinds)
+              where substring($blanks, $base + $k, 1) != '6'
+              return <use href="#japaneseAsanoha-inside{$k}" x="{$v[1]}" y="{$v[2]}"/>
+            else ())
+        }</g>
+    ]]></xvg:query>
+
+    <!-- Lines Only and the shadow both use white lines on black.  The shadow sweeps the lines by adding copies
+         moved by half as much at each step.  Strengthen fine lines to avoid a mottled shadow. -->
+
+    <xvg:query><![CDATA[
+      if ($linesOnly) then
+        <filter id="japaneseAsanohaLines" filterUnits="userSpaceOnUse" x="-16" y="-16" width="{$tileWidth + 32}"
+          height="{$tileHeight + 32}" color-interpolation-filters="sRGB">
+          <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0" result="lines"/>
+          <feFlood flood-color="{$accent}"/>
+          <feComposite in2="lines" operator="in"/>
+        </filter>
+      else if ($shade) then
+        let $solid := xvg:clamp(4 div max(($strokeWidth, 0.25)), 1, 16),
+          $xReach := $reach * math:cos(xvg:rad(55)), $yReach := $reach * math:sin(xvg:rad(55))
+        return <filter id="japaneseAsanohaShade" filterUnits="userSpaceOnUse" x="{-$margin}" y="{-$margin}"
+          width="{$tileWidth + 2 * $margin}" height="{$tileHeight + 2 * $margin}" color-interpolation-filters="sRGB">
+          {
+            for $i in 1 to 7
+            let $from := if ($i = 1) then 'SourceGraphic' else concat('sweep', $i - 1),
+              $move := math:pow(0.5, $i)
+            return (<feOffset in="{$from}" dx="{$xReach * $move}" dy="{$yReach * $move}" result="moved{$i}"/>,
+              <feBlend in="{$from}" in2="moved{$i}" mode="lighten" result="sweep{$i}"/>)
+          }
+          <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  {$solid} 0 0 0 0" result="swept"/>
+          <feFlood flood-color="{$shadow}" flood-opacity="0.55"/>
+          <feComposite in2="swept" operator="in"/>
+        </filter>
+      else ()
+    ]]></xvg:query>
+
+    <pattern id="pidGeometricAsanoha" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$tileHeight}">
+      <switch>
+        <g xvg:requiredParams="linesOnly=true" filter="url(#japaneseAsanohaLines)">
+          <rect x="-16" y="-16" width="{$tileWidth + 32}" height="{$tileHeight + 32}" fill="black"/>
+          <g stroke="white">
+            <use href="#japaneseAsanoha-lines"/>
+          </g>
+        </g>
+        <g>
+          <rect width="{$tileWidth}" height="{$tileHeight}" fill="{$ground}"/>
+          <use href="#japaneseAsanoha-fill"/>
+          <g xvg:if="$shade" filter="url(#japaneseAsanohaShade)">
+            <rect x="{-$margin}" y="{-$margin}" width="{$tileWidth + 2 * $margin}"
+              height="{$tileHeight + 2 * $margin}" fill="black"/>
+            <g stroke="white">
+              <use href="#japaneseAsanoha-lines"/>
+            </g>
+          </g>
+          <g stroke="{$accent}">
+            <use href="#japaneseAsanoha-lines"/>
+          </g>
+          <xvg:query><![CDATA[
+            for $star in (if ($centres > 0 and not($linesOnly)) then tokenize($stars, ';') else ())
+            let $v := tokenize($star, ' ')
+            return <circle cx="{$v[1]}" cy="{$v[2]}" r="{$centres * $size * 0.25}" fill="{$highlight}"/>
+          ]]></xvg:query>
+        </g>
+      </switch>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidGeometricAsanoha)"/>
+</svg>

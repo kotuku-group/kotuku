@@ -1,44 +1,544 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-26 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
   width="480" height="480" viewBox="0 0 480 480" preserveAspectRatio="xMidYMid slice">
-  <title>Geometric half discs</title>
-  <desc>Ivory tiles with a black half disc at either side, laid in a chequer of quarter turns so that the discs
-    face across one tile and stand back to back across the next.  Parameters: bkgd and fore colour the tiles and
-    discs; grout colours the joints.</desc>
+  <title>Half discs</title>
+  <desc>Square tiles with half discs at their edges, laid in quarter turns so that the discs join up and break apart
+    from one tile to the next.</desc>
 
   <defs>
     <xvg:params>
+      <xvg:group label="Tiles">
+        <xvg:param name="size" type="int" default="40" min="8" max="400" step="1" clamp="true" label="Size"
+          desc="Width of one tile."/>
+        <xvg:param name="gap" type="number" default="0" min="0" max="80" step="0.25" clamp="true" label="Gap"
+          desc="Width of the joints between the tiles."/>
+        <xvg:param name="rounding" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Corner Rounding" desc="Rounds the corners of the tiles.  1 makes them round."/>
+        <xvg:param name="layout" default="chequer" label="Layout"
+          desc="How the tiles are turned.  Those below Alternate Rows need an odd number of discs to look different.">
+          <xvg:option value="chequer" label="Chequer"/>
+          <xvg:option value="across" label="Across (none turned)"/>
+          <xvg:option value="upright" label="Upright (all turned)"/>
+          <xvg:option value="rows" label="Alternate Rows"/>
+          <xvg:option value="pinwheel" label="Pinwheel"/>
+          <xvg:option value="diagonals" label="Diagonals"/>
+          <xvg:option value="opposed" label="Opposed (half turns)"/>
+        </xvg:param>
+        <xvg:param name="rowShift" type="number" default="0" min="-0.5" max="0.5" step="0.05" clamp="true"
+          label="Row Shift" desc="Slides every other row along by a share of a tile."/>
+      </xvg:group>
+
+      <xvg:group label="Discs">
+        <xvg:param name="discs" type="int" default="2" min="1" max="4" step="1" clamp="true" label="Discs"
+          desc="Number of discs in each tile."/>
+        <xvg:param name="placement" default="edges" label="Placement">
+          <xvg:option value="edges" label="Edges"/>
+          <xvg:option value="middle" label="Middle (back to back)"/>
+          <xvg:option value="corners" label="Corners (quarter discs)"/>
+        </xvg:param>
+        <xvg:param name="discSize" type="number" default="0.92" min="0.05" max="2" step="0.01" clamp="true"
+          label="Disc Size" desc="Width of a disc, relative to the tile."/>
+        <xvg:param name="alternateSize" type="number" default="1" min="0" max="2" step="0.05" clamp="true"
+          label="Alternate Size" desc="Size of every other disc in a tile, relative to the rest.  0 hides them."/>
+        <xvg:param name="bulge" type="number" default="1" min="0.1" max="3" step="0.05" clamp="true" label="Bulge"
+          desc="How far a disc stands out, relative to half its width.  1 is a true half disc."/>
+        <xvg:param name="fullness" type="number" default="0" min="-1" max="1" step="0.05" clamp="true"
+          label="Fullness" desc="Shape of the discs, from triangles at -1 to rounded squares at 1."/>
+        <xvg:param name="inset" type="number" default="0" min="0" max="0.5" step="0.01" clamp="true" label="Inset"
+          desc="Moves the discs away from the edge, corner or middle by a share of the tile."/>
+        <xvg:param name="slide" type="number" default="0" min="-0.5" max="0.5" step="0.01" clamp="true" label="Slide"
+          desc="Moves the discs along their edges by a share of the tile, so that the halves do not meet."/>
+        <xvg:param name="overlap" default="cover" label="Overlap" desc="What shows where two discs of a tile cross.">
+          <xvg:option value="cover" label="Cover (one over the other)"/>
+          <xvg:option value="colour" label="Overlap Colour"/>
+          <xvg:option value="open" label="Open (the tile)"/>
+        </xvg:param>
+      </xvg:group>
+
+      <xvg:group label="Rings">
+        <xvg:param name="rings" type="int" default="1" min="1" max="10" step="1" clamp="true" label="Rings"
+          desc="Number of bands in each disc."/>
+        <xvg:param name="innerSize" type="number" default="0.3" min="0.02" max="0.95" step="0.01" clamp="true"
+          label="Inner Size" desc="Size of the smallest band, relative to the disc."/>
+        <xvg:param name="bands" default="alternate" label="Bands">
+          <xvg:option value="alternate" label="Alternate"/>
+          <xvg:option value="fade" label="Fade"/>
+          <xvg:option value="open" label="Open (the tile)"/>
+        </xvg:param>
+        <xvg:param name="centres" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Centre Size" desc="Width of a dot in the middle of each tile, relative to the tile."/>
+      </xvg:group>
+
+      <xvg:group label="Lines">
+        <xvg:param name="strokeWidth" type="number" default="0" min="0" max="20" step="0.25" clamp="true"
+          label="Outline Width" desc="Weight of the line around each disc and ring."/>
+        <xvg:param name="dashes" type="number" default="0" min="0" max="80" step="0.5" clamp="true" label="Dashes"
+          desc="Length of one stitch and its gap.  0 draws solid lines."/>
+        <xvg:param name="dashFill" type="number" default="0.65" min="0" max="1" step="0.05" clamp="true"
+          label="Dash Fill" desc="Share of the length taken by the stitch.  0 draws dots."/>
+      </xvg:group>
+
       <xvg:group label="Colours">
-        <xvg:param name="bkgd" type="colour" default="#f1efe8" alpha="false" label="Tiles"/>
-        <xvg:param name="fore" type="colour" default="#161616" alpha="false" label="Discs"/>
+        <xvg:param name="scheme" default="plain" label="Scheme">
+          <xvg:option value="plain" label="Plain"/>
+          <xvg:option value="discs" label="Discs of a Tile"/>
+          <xvg:option value="tiles" label="Alternate Tiles"/>
+          <xvg:option value="rows" label="Alternate Rows"/>
+          <xvg:option value="diagonals" label="Diagonals (three colours)"/>
+        </xvg:param>
+        <xvg:param name="baseColour" type="colour" default="#161616" alpha="false" label="Discs"/>
+        <xvg:param name="secondary" type="colour" default="#d4572b" alpha="false" label="Second Discs"/>
+        <xvg:param name="tertiary" type="colour" default="#2e7f86" alpha="false" label="Third Discs"/>
+        <xvg:param name="tiles" default="plain" label="Tile Colours">
+          <xvg:option value="plain" label="Plain"/>
+          <xvg:option value="alternate" label="Alternate (two colours)"/>
+          <xvg:option value="swap" label="Swap Every Other Tile"/>
+          <xvg:option value="swapRows" label="Swap Every Other Row"/>
+          <xvg:option value="swapColumns" label="Swap Every Other Column"/>
+        </xvg:param>
+        <xvg:param name="ground" type="colour" default="#f1efe8" alpha="false" label="Tiles"/>
+        <xvg:param name="alternateGround" type="colour" default="#e2c79b" alpha="false" label="Second Tiles"/>
         <xvg:param name="grout" type="colour" default="#d9d6cc" alpha="false" label="Grout"/>
+        <xvg:param name="ringColour" type="colour" default="#dba33c" alpha="false" label="Rings"/>
+        <xvg:param name="overlapColour" type="colour" default="#d4572b" alpha="false" label="Overlap"/>
+        <xvg:param name="highlight" type="colour" default="#d4572b" alpha="false" label="Centres"/>
+        <xvg:param name="outline" type="colour" default="#b98a35" alpha="false" label="Outline"/>
+        <xvg:param name="seeThrough" default="none" label="See Through">
+          <xvg:option value="none" label="None"/>
+          <xvg:option value="grout" label="Grout"/>
+          <xvg:option value="tiles" label="Tiles and Grout"/>
+        </xvg:param>
+      </xvg:group>
+
+      <xvg:group label="Depth">
+        <xvg:param name="shade" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Shade"
+          desc="Darkens the discs towards their flat sides."/>
+        <xvg:param name="depth" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Depth"
+          desc="Raises the discs above a soft shadow."/>
+        <xvg:param name="shadow" type="colour" default="#14110d" alpha="false" label="Shadow"/>
+      </xvg:group>
+
+      <xvg:group label="Variety">
+        <xvg:param name="turned" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Turned"
+          desc="Share of tiles that are turned at random."/>
+        <xvg:param name="mixed" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Mixed Colours" desc="Share of tiles with discs in one of the mixed colours."/>
+        <xvg:param name="mixedColour" type="colour" default="#2e7f86" alpha="false" label="Mixed Colour 1"/>
+        <xvg:param name="mixedColour2" type="colour" default="#dba33c" alpha="false" label="Mixed Colour 2"/>
+        <xvg:param name="blank" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Blank"
+          desc="Share of tiles left without discs."/>
+        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
       </xvg:group>
     </xvg:params>
 
-    <clipPath id="geoHalfDiscsClip">
-      <rect x="0.6" y="0.6" width="98.8" height="98.8"/>
+    <xvg:prolog><![CDATA[
+      declare namespace math = "http://www.w3.org/2005/xpath-functions/math";
+      declare namespace map = "http://www.w3.org/2005/xpath-functions/map";
+
+      (: Clears the rounding errors that leave a coordinate slightly off zero :)
+
+      declare function local:tidy($n) { round($n * 1000000) div 1000000 };
+
+      declare function local:length($x, $y) { math:sqrt($x * $x + $y * $y) };
+
+      declare function local:random($n) {
+        let $value := math:sin($n * 12.9898) * 43758.5453
+        return $value - floor($value)
+      };
+
+      (: Discs are numbered from 0.  Each is drawn at the left of the tile, or its top left corner, then carried around
+         the middle by quarter turns.  A pair face each other. :)
+
+      declare function local:side($i) { if ($discs = 2) then 2 * $i else $i };
+
+      declare function local:shown() {
+        for $i in 0 to $discs - 1
+        where $alternateSize > 0 or $i mod 2 = 0
+        return $i
+      };
+
+      (: The point $x out from a disc's flat side and $y along it, turned about the middle of the tile :)
+
+      declare function local:at($turn, $x, $y) {
+        let $u := if ($placement = 'middle') then $originX - $x else $originX + $x,
+          $v := $originY + $y
+        return if ($turn = 0) then concat(local:tidy($half + $u), ',', local:tidy($half + $v), ' ')
+          else if ($turn = 1) then concat(local:tidy($half - $v), ',', local:tidy($half + $u), ' ')
+          else if ($turn = 2) then concat(local:tidy($half - $u), ',', local:tidy($half - $v), ' ')
+          else concat(local:tidy($half + $v), ',', local:tidy($half - $u), ' ')
+      };
+
+      declare function local:radius($i) {
+        $half * $discSize * (if ($i mod 2 = 1) then $alternateSize else 1)
+      };
+
+      (: The curved side of a disc with a radius of $r, which stands out by $b.  Quarter discs start and end on the two
+         edges of their corner. :)
+
+      declare function local:curve($turn, $r, $b) {
+        if ($placement = 'corners') then
+          concat('M', local:at($turn, $r, 0), 'C', local:at($turn, $r, $k * $b), local:at($turn, $k * $r, $b),
+            local:at($turn, 0, $b))
+        else
+          concat('M', local:at($turn, 0, -$r), 'C', local:at($turn, $k * $b, -$r), local:at($turn, $b, -$k * $r),
+            local:at($turn, $b, 0), local:at($turn, $b, $k * $r), local:at($turn, $k * $b, $r), local:at($turn, 0, $r))
+      };
+
+      (: The flat side of a disc, or both of the straight sides of a quarter disc :)
+
+      declare function local:flat($turn, $r, $b) {
+        if ($placement = 'corners') then
+          let $corner := local:at($turn, 0, 0)
+          return concat('M', local:at($turn, $r, 0), 'L', $corner, 'M', $corner, 'L', local:at($turn, 0, $b))
+        else concat('M', local:at($turn, 0, -$r), 'L', local:at($turn, 0, $r))
+      };
+
+      (: The outline that casts a shadow.  A disc cut off by the edge of its tile is made whole, as its shadow would
+         otherwise fade towards the edge. :)
+
+      declare function local:solid($turn, $r, $arc, $path) {
+        let $b := $r * $bulge
+        return if ($placement = 'middle' or not($flush)) then $path
+          else if ($placement = 'corners') then
+            concat($arc,
+              'C', local:at($turn, -$k * $r, $b), local:at($turn, -$r, $k * $b), local:at($turn, -$r, 0),
+              local:at($turn, -$r, -$k * $b), local:at($turn, -$k * $r, -$b), local:at($turn, 0, -$b),
+              local:at($turn, $k * $r, -$b), local:at($turn, $r, -$k * $b), local:at($turn, $r, 0), 'z')
+          else
+            concat($arc,
+              'C', local:at($turn, -$k * $b, $r), local:at($turn, -$b, $k * $r), local:at($turn, -$b, 0),
+              local:at($turn, -$b, -$k * $r), local:at($turn, -$k * $b, -$r), local:at($turn, 0, -$r), 'z')
+      };
+
+      (: Size of the ring numbered $n from the outside, relative to the disc :)
+
+      declare function local:ring($n) { if ($n = 0) then 1 else xvg:lerp(1, $innerSize, $n div ($rings - 1)) };
+
+      (: Keep each disc's rings together, from the outside in.  An open band is a hole in one compound path. :)
+
+      declare function local:open($paths) {
+        if ($bands = 'open') then string-join($paths, '') else $paths[1]
+      };
+
+      (: Stroke attributes that fit whole stitches into a line of a given length, with half a gap at each end :)
+
+      declare function local:stitch($length) {
+        let $pitch := $length div max((1, round($length div $dashes))),
+          $dash := max((0.001, $pitch * $dashFill - $strokeWidth))
+        return (attribute stroke-dasharray { concat($dash, ' ', max((0.001, $pitch - $dash))) },
+          attribute stroke-dashoffset { ($pitch + $dash) * 0.5 })
+      };
+
+      (: The lines around the rings of a disc.  A flat side has a line if it can be seen. :)
+
+      declare function local:lines($turn, $radius, $arcs, $paths) {
+        for $arc at $j in $arcs
+        return if ($dashes = 0) then <path d="{if ($edged) then $paths[$j] else $arc}"/>
+          else
+            let $r := $radius * local:ring($j - 1)
+            return (
+              <path d="{$arc}">{ local:stitch($around * $r) }</path>,
+              if ($edged) then
+                <path d="{local:flat($turn, $r, $r * $bulge)}">{
+                  local:stitch(if ($placement = 'corners') then $r else 2 * $r) }</path>
+              else ())
+      };
+
+      (: Shares out $share of the tiles in a random order, as a map from a tile to its place in that order :)
+
+      declare function local:choose($share, $seed) {
+        let $count := round($share * $columns * $rows)
+        return if ($count = 0) then map {}
+          else map:merge(
+            for $cell at $place in (
+              for $cell in 0 to $columns * $rows - 1
+              order by local:random($variation * 1.37 + $seed * 53.7 + $cell * 7.31)
+              return $cell)
+            where $place <= $count
+            return map:entry($cell, $place))
+      };
+
+      (: Quarter turns of the tile at a column and row :)
+
+      declare function local:turn($c, $r) {
+        if ($layout = 'across') then 0
+        else if ($layout = 'upright') then 1
+        else if ($layout = 'rows') then $r mod 2
+        else if ($layout = 'pinwheel') then (if ($r mod 2 = 0) then $c mod 2 else 3 - $c mod 2)
+        else if ($layout = 'diagonals') then ($c + $r) mod 4
+        else if ($layout = 'opposed') then 2 * (($c + $r) mod 2)
+        else ($c + $r) mod 2
+      };
+
+      (: Colour of the tile at a column and row: 0 the ground, 1 the alternate ground or 2 swapped with its discs :)
+
+      declare function local:ground($c, $r) {
+        if ($tiles = 'alternate') then ($c + $r) mod 2
+        else if ($tiles = 'swap') then 2 * (($c + $r) mod 2)
+        else if ($tiles = 'swapRows') then 2 * ($r mod 2)
+        else if ($tiles = 'swapColumns') then 2 * ($c mod 2)
+        else 0
+      };
+
+      declare function local:colour($c, $r) {
+        if ($scheme = 'tiles') then ($c + $r) mod 2
+        else if ($scheme = 'rows') then $r mod 2
+        else if ($scheme = 'diagonals') then ($c + $r) mod 3
+        else 0
+      };
+    ]]></xvg:prolog>
+
+    <!-- The origin of the first disc, relative to the centre of the tile. -->
+
+    <xvg:let name="half" expr="$size * 0.5"/>
+    <xvg:let name="originX" expr="if ($placement = 'middle') then -$inset * $size
+      else if ($placement = 'corners') then ($inset + $slide - 0.5) * $size else ($inset - 0.5) * $size"/>
+    <xvg:let name="originY" expr="if ($placement = 'corners') then ($inset - 0.5) * $size else $slide * $size"/>
+
+    <!-- Each side of a disc is a pair of curves.  This is how far their handles reach: 0 gives a straight line, 0.55 a
+         circle and 1 a rounded square.  The line around a disc is measured with a radius of 1, to fit stitches. -->
+
+    <xvg:let name="k" expr="0.5522847498 + $fullness * (if ($fullness &lt; 0) then 0.5522847498 else 0.4477152502)"/>
+    <xvg:let name="around" expr="if ($strokeWidth = 0 or $dashes = 0) then 0 else
+      (if ($placement = 'corners') then 1 else 2) * sum(
+        for $n in 0 to 15
+        let $t := ($n + 0.5) div 16, $u := 1 - $t
+        return local:length(3 * (2 * $u * $t * ($k - 1) - $t * $t * $k),
+          3 * $bulge * ($u * $u * $k + 2 * $u * $t * (1 - $k))) div 16)"/>
+
+    <xvg:let name="joint" expr="min(($gap, $size * 0.9))"/>
+    <xvg:let name="face" expr="$size - $joint"/>
+
+    <!-- Flat sides lie under the joints unless the discs are moved.  A pair of halves in the middle make a whole. -->
+
+    <xvg:let name="flush" expr="$inset * $size &lt;= $joint * 0.5"/>
+    <xvg:let name="edged" expr="if ($placement = 'middle')
+      then $inset > 0 or $slide != 0 or $discs != 2 or $alternateSize != 1 else not($flush)"/>
+
+    <!-- The number of tiles before the pattern repeats.  A pattern with variety repeats less often, in a block of up to
+         12 by 12 tiles that is smaller if the tiles are large. -->
+
+    <xvg:let name="varied" expr="$turned > 0 or $mixed > 0 or $blank > 0"/>
+    <xvg:let name="period" expr="(if ($layout = 'diagonals') then 4 else 2)
+      * (if ($scheme = 'diagonals') then 3 else 1)"/>
+    <xvg:let name="columns" expr="xs:integer(if ($varied)
+      then $period * max((1, ceiling(xvg:clamp(1600 div $size, 4, 12) div $period))) else $period)"/>
+    <xvg:let name="rows" expr="$columns"/>
+    <xvg:let name="tileWidth" expr="$columns * $size"/>
+    <xvg:let name="tileHeight" expr="$rows * $size"/>
+
+    <xvg:let name="clear" expr="$seeThrough = 'tiles'"/>
+    <xvg:let name="crossed" expr="$discs > 1 and $overlap != 'cover'"/>
+    <xvg:let name="opened" expr="$crossed and $overlap = 'open'"/>
+    <xvg:let name="swapped" expr="starts-with($tiles, 'swap')"/>
+    <xvg:let name="blur" expr="$depth * $size * 0.07"/>
+
+    <clipPath id="geometricHalfDiscs-tile">
+      <rect x="{$joint * 0.5}" y="{$joint * 0.5}" width="{$face}" height="{$face}" rx="{$rounding * $face * 0.5}"/>
     </clipPath>
 
-    <!-- One tile: two discs centred on opposite edges, cut in half by the tile -->
+    <!-- Shadows stop at a whole unit inside the tile, as they would otherwise darken the edge of the joint. -->
 
-    <symbol id="geoHalfDiscsTile" overflow="visible">
-      <g clip-path="url(#geoHalfDiscsClip)">
-        <rect width="100" height="100" fill="param(bkgd)"/>
-        <circle cx="0" cy="50" r="46" fill="param(fore)"/>
-        <circle cx="100" cy="50" r="46" fill="param(fore)"/>
-      </g>
-    </symbol>
+    <xvg:query><![CDATA[
+      if ($depth = 0 or $blank = 1) then () else
+        let $lip := ceiling($joint * 0.5)
+        return (
+          <clipPath id="geometricHalfDiscs-cast">
+            <rect x="{$lip}" y="{$lip}" width="{$size - 2 * $lip}" height="{$size - 2 * $lip}"
+              rx="{$rounding * ($half - $lip)}"/>
+          </clipPath>,
+          <filter id="geometricHalfDiscs-blur" filterUnits="userSpaceOnUse" x="{-3 * $blur}" y="{-3 * $blur}"
+            width="{$size + 6 * $blur}" height="{$size + 6 * $blur}">
+            <feGaussianBlur stdDeviation="{$blur}"/>
+          </filter>)
+    ]]></xvg:query>
 
-    <pattern id="pidGeometricHalfDiscs" patternUnits="userSpaceOnUse" width="80" height="80"
-      viewBox="0 0 200 200">
-      <rect width="200" height="200" fill="param(grout)"/>
-      <use href="#geoHalfDiscsTile"/>
-      <use href="#geoHalfDiscsTile" x="100" y="100"/>
-      <!-- The alternate tiles are turned a quarter, putting their discs on the top and bottom edges -->
-      <use href="#geoHalfDiscsTile" transform="translate(100,0) rotate(90,50,50)"/>
-      <use href="#geoHalfDiscsTile" transform="translate(0,100) rotate(90,50,50)"/>
+    <!-- Compute the curves once for fills, lines, masks and shadows.  A separate expression keeps even four discs
+         of ten rings within the query step limit.  Each disc has a run of $rings entries, including hidden discs. -->
+
+    <xvg:let name="curves" expr="if ($blank = 1) then '' else string-join(
+      for $i in 0 to $discs - 1
+      let $turn := local:side($i), $radius := local:radius($i)
+      for $n in 0 to $rings - 1
+      let $r := $radius * local:ring($n)
+      return if ($r = 0) then '' else local:curve($turn, $r, $r * $bulge), ';')"/>
+
+    <!-- Wind the square against the discs so that only points covered by exactly one disc have zero winding.
+         Shadows can also fall outside all discs.  The last mask cuts discs out of clear tiles with swapped colours. -->
+
+    <xvg:query><![CDATA[
+      if ($blank = 1) then () else
+      let $shown := local:shown(), $arcs := tokenize($curves, ';'),
+        $ends := for $i in 0 to $discs - 1
+          return if ($placement = 'corners') then concat('L', local:at(local:side($i), 0, 0), 'z') else 'z',
+        $paths := for $arc at $j in $arcs return concat($arc, $ends[ceiling($j div $rings)]),
+        $all := if ($opened) then string-join(for $i in $shown return $paths[$i * $rings + 1], '') else '',
+        $square := if ($placement = 'middle') then concat('M0,0H', $size, 'V', $size, 'H0z')
+          else concat('M0,0V', $size, 'H', $size, 'V0z')
+      return (
+        if ($opened) then
+          <mask id="geometricHalfDiscs-crossings" maskUnits="userSpaceOnUse" x="0" y="0"
+            width="{$size}" height="{$size}">
+            <rect width="{$size}" height="{$size}" fill="white"/>
+            <path d="{$square}{$all}" fill="black" fill-rule="nonzero" clip-rule="nonzero"/>
+          </mask>
+        else (),
+
+        if ($opened and $depth > 0) then
+          <mask id="geometricHalfDiscs-outside" maskUnits="userSpaceOnUse" x="0" y="0"
+            width="{$size}" height="{$size}">
+            <rect width="{$size}" height="{$size}" fill="white"/>
+            <path d="{$all}" fill="black" fill-rule="nonzero" clip-rule="nonzero"/>
+          </mask>
+        else (),
+
+        if ($clear and $swapped) then
+          <mask id="geometricHalfDiscs-holes" maskUnits="userSpaceOnUse" x="0" y="0" width="{$size}" height="{$size}">
+            <path d="{$square}" fill="white"/>
+            {
+              for $i in $shown
+              let $disc := subsequence($paths, $i * $rings + 1, $rings)
+              return (
+                <path d="{local:open($disc)}" fill="black" fill-rule="evenodd" clip-rule="evenodd"/>,
+                for $n in 1 to $rings - 1
+                where $bands != 'open'
+                return <path d="{$disc[$n + 1]}" fill="{
+                  if ($bands = 'fade' or $n mod 2 = 1) then 'white' else 'black'}"/>),
+              if ($opened) then <path d="{$square}{$all}" fill="white" fill-rule="nonzero" clip-rule="nonzero"/>
+              else ()
+            }</mask>
+        else (),
+
+        for $i in $shown
+        let $turn := local:side($i), $radius := local:radius($i), $first := $i * $rings + 1,
+          $disc := subsequence($paths, $first, $rings)
+        return (
+          <path id="geometricHalfDiscs-ring{$i}-0" d="{local:open($disc)}" fill-rule="evenodd"/>,
+          for $n in 1 to $rings - 1
+          where $bands != 'open'
+          return <path id="geometricHalfDiscs-ring{$i}-{$n}" d="{$disc[$n + 1]}"/>,
+
+          if ($shade > 0) then
+            let $at := tokenize(normalize-space(local:at($turn, 0, 0)), ',')
+            return <radialGradient id="geometricHalfDiscs-shade{$i}" gradientUnits="userSpaceOnUse"
+              cx="{$at[1]}" cy="{$at[2]}" r="{$radius * max((1, $bulge))}">
+              <stop offset="0" stop-color="{$shadow}" stop-opacity="{$shade}"/>
+              <stop offset="0.5" stop-color="{$shadow}" stop-opacity="{$shade * 0.4}"/>
+              <stop offset="1" stop-color="{$shadow}" stop-opacity="0"/>
+            </radialGradient>
+          else (),
+          if ($depth > 0) then
+            <path id="geometricHalfDiscs-shadow{$i}" d="{local:solid($turn, $radius, $arcs[$first], $disc[1])}"
+              fill="{$shadow}" fill-opacity="{0.35 + 0.4 * $depth}" filter="url(#geometricHalfDiscs-blur)"/>
+          else (),
+          if ($strokeWidth > 0) then
+            <g id="geometricHalfDiscs-lines{$i}" fill="none" stroke="{$outline}" stroke-width="{$strokeWidth}"
+              stroke-linecap="{if ($dashes > 0) then 'round' else 'butt'}">{
+              local:lines($turn, $radius, subsequence($arcs, $first, $rings), $disc) }</g>
+          else (),
+          if ($crossed and not($opened)) then
+            <clipPath id="geometricHalfDiscs-disc{$i}"><path d="{$disc[1]}"/></clipPath>
+          else ()),
+
+        if ($crossed and not($opened)) then
+          <g id="geometricHalfDiscs-crossed" fill="{$overlapColour}">{
+            for $i in $shown, $j in $shown
+            where $j > $i
+            return <g clip-path="url(#geometricHalfDiscs-disc{$i})"><path d="{$paths[$j * $rings + 1]}"/></g>
+          }</g>
+        else ())
+    ]]></xvg:query>
+
+    <!-- The tiles, one for each pairing of a disc colour with a ground.  Colours 3 and 4 are the mixed colours. -->
+
+    <xvg:query><![CDATA[
+      let $shown := local:shown(), $below := $crossed or $placement = 'middle',
+        $colours := (0, if ($scheme = 'diagonals') then (1, 2) else if ($scheme = ('tiles', 'rows')) then 1 else (),
+          if ($mixed > 0) then (3, 4) else ()),
+        $grounds := if ($swapped) then (0, 2) else if ($tiles = 'alternate') then (0, 1) else 0
+      for $colour in (if ($blank = 1) then () else $colours), $on in $grounds
+      let $ink := ($baseColour, $secondary, $tertiary, $mixedColour, $mixedColour2)[$colour + 1],
+        $under := if ($on = 2) then $ink else if ($on = 1) then $alternateGround else $ground,
+        $cut := $clear and $on = 2, $cast := $depth > 0 and not($cut)
+      let $base := if ($clear and not($cut)) then () else
+          <rect x="{$joint * 0.5}" y="{$joint * 0.5}" width="{$face}" height="{$face}"
+            rx="{$rounding * $face * 0.5}" fill="{$under}"/>,
+        $shadows := if ($cast and $below) then
+          <g clip-path="url(#geometricHalfDiscs-cast)">{
+            for $i in $shown return <use href="#geometricHalfDiscs-shadow{$i}"/> }</g>
+          else (),
+        $layers := (
+          if (not($opened) or ($bands = 'open' and $rings > 1)) then $shadows else (),
+          for $i in $shown
+          let $fill := if ($on = 2) then $ground
+            else if ($scheme = 'discs' and $colour = 0 and $i mod 2 = 1) then $secondary else $ink
+          return (
+            if ($cast and not($below)) then
+              <g clip-path="url(#geometricHalfDiscs-cast)"><use href="#geometricHalfDiscs-shadow{$i}"/></g>
+            else (),
+            for $n in 0 to (if ($bands = 'open') then 0 else $rings - 1)
+            where not($cut and ($n = 0 or ($bands = 'alternate' and $n mod 2 = 0)))
+            return <use href="#geometricHalfDiscs-ring{$i}-{$n}" fill="{
+              if ($n = 0) then $fill
+              else if ($bands = 'fade') then
+                (xvg:mix-colour($fill, $ringColour, $n div ($rings - 1)), $ringColour)[1]
+              else if ($n mod 2 = 1) then $ringColour else $fill}"/>,
+            if ($shade > 0 and not($cut)) then
+              <use href="#geometricHalfDiscs-ring{$i}-0" fill="url(#geometricHalfDiscs-shade{$i})"/>
+            else (),
+            if ($strokeWidth > 0 and not($crossed or $cut)) then
+              <use href="#geometricHalfDiscs-lines{$i}"/>
+            else ())),
+        $paint := if ($cut) then <g mask="url(#geometricHalfDiscs-holes)">{$layers}</g> else $layers
+      return <g id="geometricHalfDiscs-tile{$colour}-{$on}">{
+        if ($cut) then <g mask="url(#geometricHalfDiscs-holes)">{$base}</g> else $base,
+        <g clip-path="url(#geometricHalfDiscs-tile)">{
+          if ($opened and $cast) then <g mask="url(#geometricHalfDiscs-outside)">{$shadows}</g> else (),
+          if ($opened) then <g mask="url(#geometricHalfDiscs-crossings)">{$paint}</g> else $paint,
+          if ($crossed and not($opened)) then <use href="#geometricHalfDiscs-crossed"/> else (),
+          if ($strokeWidth > 0 and ($crossed or $cut)) then
+            for $i in $shown return <use href="#geometricHalfDiscs-lines{$i}"/>
+          else (),
+          if ($centres > 0) then
+            <circle cx="{$half}" cy="{$half}" r="{$centres * $half}" fill="{$highlight}"/>
+          else ()
+        }</g>
+      }</g>
+    ]]></xvg:query>
+
+    <pattern id="pidGeometricHalfDiscs" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$tileHeight}">
+      <rect xvg:if="$seeThrough = 'none'" width="{$tileWidth}" height="{$tileHeight}" fill="{$grout}"/>
+
+      <!-- Rows that are shifted have one more tile, which is the first or last of the row again. -->
+
+      <xvg:query><![CDATA[
+        let $spun := if ($blank = 1 or $turned = 1) then map {} else local:choose($turned, 1),
+          $dyed := if ($blank = 1 and not($swapped)) then map {} else local:choose($mixed, 2),
+          $bare := if ($blank = 1) then map {} else local:choose($blank, 3)
+        for $r in 0 to $rows - 1
+        let $shift := if ($r mod 2 = 1) then $rowShift else 0, $y := $r * $size
+        for $column in (if ($shift > 0) then -1 else 0) to (if ($shift < 0) then $columns else $columns - 1)
+        let $c := ($column + $columns) mod $columns, $cell := $r * $columns + $c,
+          $x := if ($shift = 0) then $column * $size else local:tidy(($column + $shift) * $size),
+          $dye := if ($mixed > 0) then map:get($dyed, $cell) else (),
+          $colour := if (exists($dye)) then 3 + $dye mod 2
+            else if ($scheme = 'plain' or $scheme = 'discs') then 0 else local:colour($c, $r),
+          $on := if ($tiles = 'plain') then 0 else local:ground($c, $r)
+        return if ($blank = 0 or ($blank != 1 and empty(map:get($bare, $cell)))) then
+            let $turn := if ($turned = 1 or ($turned > 0 and exists(map:get($spun, $cell)))) then
+              floor(4 * local:random($variation * 2.17 + $cell * 3.79)) else local:turn($c, $r)
+            return <use href="#geometricHalfDiscs-tile{$colour}-{$on}"
+              transform="translate({$x},{$y}) rotate({90 * $turn},{$half},{$half})"/>
+          else if ($clear and $on != 2) then ()
+          else
+            <rect x="{$x + $joint * 0.5}" y="{$y + $joint * 0.5}" width="{$face}" height="{$face}"
+              rx="{$rounding * $face * 0.5}" fill="{
+                if ($on = 2) then ($baseColour, $secondary, $tertiary, $mixedColour, $mixedColour2)[$colour + 1]
+                else if ($on = 1) then $alternateGround else $ground}"/>
+      ]]></xvg:query>
     </pattern>
   </defs>
 

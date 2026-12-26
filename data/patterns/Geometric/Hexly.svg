@@ -1,31 +1,479 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-26 -->
+
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
   width="570" height="550" viewBox="0 0 570 550" preserveAspectRatio="xMidYMid slice">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
   <title>Hexly</title>
-  <desc>Staggered peach hexagonal rings with pale centres on a slate blue ground.</desc>
+  <desc>Staggered hexagons, each divided into rings around a centre.</desc>
+
   <defs>
     <xvg:params>
+      <xvg:group label="Hexagons">
+        <xvg:param name="size" type="int" default="110" min="8" max="400" step="1" clamp="true" label="Size"
+          desc="Distance between neighbouring hexagons."/>
+        <xvg:param name="hexSize" type="number" default="0.725" min="0.05" max="1.6" step="0.005" clamp="true"
+          label="Hexagon Size" desc="At 1 the hexagons fill the pattern.  Higher values make them overlap."/>
+        <xvg:param name="orientation" default="flat" label="Orientation">
+          <xvg:option value="flat" label="Flat Tops"/>
+          <xvg:option value="pointed" label="Pointed Tops"/>
+        </xvg:param>
+        <xvg:param name="stretch" type="number" default="1" min="0.4" max="2.5" step="0.05" clamp="true"
+          label="Stretch"/>
+        <xvg:param name="turn" type="number" default="0" min="-30" max="30" step="1" clamp="true" label="Turn"
+          desc="Rotates each hexagon in place.  30 sets the corners against the neighbours."/>
+        <xvg:param name="rounding" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Corner Rounding" desc="Softens the corners.  1 makes the hexagons nearly round."/>
+        <xvg:param name="dent" type="number" default="0" min="-0.3" max="0.8" step="0.01" clamp="true" label="Dent"
+          desc="Draws in the sides to make stars, or pushes them out below 0."/>
+      </xvg:group>
+
+      <xvg:group label="Rings">
+        <xvg:param name="rings" type="int" default="2" min="1" max="10" step="1" clamp="true" label="Rings"
+          desc="Number of bands in each hexagon, including the centre."/>
+        <xvg:param name="innerSize" type="number" default="0.63" min="0.02" max="0.95" step="0.01" clamp="true"
+          label="Inner Size" desc="Size of the centre, relative to the hexagon."/>
+        <xvg:param name="bands" default="alternate" label="Bands">
+          <xvg:option value="alternate" label="Alternate"/>
+          <xvg:option value="fade" label="Fade"/>
+          <xvg:option value="open" label="Open (holes)"/>
+        </xvg:param>
+        <xvg:param name="twist" type="number" default="0" min="-60" max="60" step="1" clamp="true" label="Twist"
+          desc="Turns each ring further than the last, in degrees."/>
+      </xvg:group>
+
+      <xvg:group label="Joins">
+        <xvg:param name="links" type="number" default="0" min="0" max="80" step="0.5" clamp="true" label="Links"
+          desc="Width of the bars that join neighbouring hexagons."/>
+        <xvg:param name="studs" type="number" default="0" min="0" max="1" step="0.01" clamp="true" label="Studs"
+          desc="Width of a dot between every three hexagons, relative to the size."/>
+      </xvg:group>
+
+      <xvg:group label="Lines">
+        <xvg:param name="strokeWidth" type="number" default="0" min="0" max="20" step="0.25" clamp="true"
+          label="Outline Width" desc="Weight of the line around each ring and link."/>
+        <xvg:param name="spokes" type="number" default="0" min="0" max="20" step="0.25" clamp="true" label="Spokes"
+          desc="Weight of the lines from the centre to the corners.  They follow the twist."/>
+        <xvg:param name="dashes" type="number" default="0" min="0" max="80" step="0.5" clamp="true" label="Dashes"
+          desc="Length of one stitch and its gap.  0 draws solid lines."/>
+        <xvg:param name="dashFill" type="number" default="0.65" min="0" max="1" step="0.05" clamp="true"
+          label="Dash Fill" desc="Share of the length taken by the stitch.  0 draws dots."/>
+      </xvg:group>
+
       <xvg:group label="Colours">
-        <xvg:param name="bkgd" type="colour" default="#71808a" alpha="false" label="Background"/>
-        <xvg:param name="mid" type="colour" default="#f3b99e" alpha="false" label="Rings"/>
-        <xvg:param name="fore" type="colour" default="#eeece7" alpha="false" label="Centres"/>
+        <xvg:param name="scheme" default="plain" label="Scheme">
+          <xvg:option value="plain" label="Plain"/>
+          <xvg:option value="spots" label="Spots (every third)"/>
+          <xvg:option value="cycle" label="Cycle (three colours)"/>
+          <xvg:option value="lines" label="Alternate Lines"/>
+          <xvg:option value="zigzag" label="Alternate Zigzags"/>
+          <xvg:option value="flowers" label="Flowers (three colours)"/>
+        </xvg:param>
+        <xvg:param name="baseColour" type="colour" default="#f3b99e" alpha="false" label="Hexagons"/>
+        <xvg:param name="secondary" type="colour" default="#e0745a" alpha="false" label="Second Hexagons"/>
+        <xvg:param name="tertiary" type="colour" default="#2f4858" alpha="false" label="Third Hexagons"/>
+        <xvg:param name="ringColour" type="colour" default="#eeece7" alpha="false" label="Rings"/>
+        <xvg:param name="linkColour" type="colour" default="#f3b99e" alpha="false" label="Links"/>
+        <xvg:param name="highlight" type="colour" default="#eeece7" alpha="false" label="Studs"/>
+        <xvg:param name="outline" type="colour" default="#2f4858" alpha="false" label="Outline"/>
+        <xvg:param name="ground" type="colour" default="#71808a" alpha="false" label="Ground"/>
+        <xvg:param name="clearGround" type="bool" default="false" label="Clear Ground"
+          desc="Leaves the ground transparent."/>
+      </xvg:group>
+
+      <xvg:group label="Depth">
+        <xvg:param name="facets" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Facets"
+          desc="Lights the sides of each hexagon as if they were cut."/>
+        <xvg:param name="relief" default="pyramid" label="Relief" desc="The form that the facets give to a hexagon.">
+          <xvg:option value="pyramid" label="Pyramid"/>
+          <xvg:option value="stud" label="Stud (flat centre)"/>
+          <xvg:option value="stepped" label="Stepped (rings rise and fall)"/>
+        </xvg:param>
+        <xvg:param name="light" type="number" default="-30" min="-180" max="180" step="15" clamp="true" label="Light"
+          desc="Direction that the facets are lit from, in degrees clockwise from the top."/>
+        <xvg:param name="shade" type="number" default="0" min="-1" max="1" step="0.05" clamp="true" label="Shade"
+          desc="Darkens the centres, or the edges below 0."/>
+        <xvg:param name="depth" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Depth"
+          desc="Raises the hexagons above a soft shadow."/>
+        <xvg:param name="shadow" type="colour" default="#1b2730" alpha="false" label="Shadow"/>
+      </xvg:group>
+
+      <xvg:group label="Variety">
+        <xvg:param name="jitter" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Jitter"
+          desc="Makes some of the hexagons smaller, by up to this share."/>
+        <xvg:param name="mixed" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Mixed Colours" desc="Share of hexagons in one of the mixed colours."/>
+        <xvg:param name="mixedColour" type="colour" default="#4f9d94" alpha="false" label="Mixed Colour 1"/>
+        <xvg:param name="mixedColour2" type="colour" default="#e8b04a" alpha="false" label="Mixed Colour 2"/>
+        <xvg:param name="blank" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Blank"
+          desc="Share of hexagons left out, showing the ground."/>
+        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
       </xvg:group>
     </xvg:params>
 
-    <pattern id="pidGeometricHexly" patternUnits="userSpaceOnUse" width="190" height="110"
-      viewBox="0 0 380 220">
-      <rect width="380" height="220" fill="param(bkgd)"/>
-      <path fill="param(mid)" d="
-        M3,55L49,-25H141L187,55L141,135H49Z
-        M3,275L49,195H141L187,275L141,355H49Z
-        M193,-55L239,-135H331L377,-55L331,25H239Z
-        M193,165L239,85H331L377,165L331,245H239Z"/>
-      <path fill="param(fore)" d="
-        M37,55L66,5H124L153,55L124,105H66Z
-        M37,275L66,225H124L153,275L124,325H66Z
-        M227,-55L256,-105H314L343,-55L314,-5H256Z
-        M227,165L256,115H314L343,165L314,215H256Z"/>
+    <xvg:prolog><![CDATA[
+      declare namespace math = "http://www.w3.org/2005/xpath-functions/math";
+      declare namespace map = "http://www.w3.org/2005/xpath-functions/map";
+
+      (: Clears the rounding errors that leave a coordinate slightly off zero :)
+
+      declare function local:tidy($n) { round($n * 1000000) div 1000000 };
+
+      declare function local:length($x, $y) { math:sqrt($x * $x + $y * $y) };
+
+      declare function local:random($n) {
+        let $value := math:sin($n * 12.9898) * 43758.5453
+        return $value - floor($value)
+      };
+
+      (: Size of the ring numbered $n from the outside, relative to the hexagon :)
+
+      declare function local:ring($n) { if ($n = 0) then 1 else xvg:lerp(1, $innerSize, $n div ($rings - 1)) };
+
+      (: The corners of a ring as a flat list of coordinates around the middle of the hexagon.  A dent adds a corner in
+         the middle of each side.  Hexagons with pointed tops are the same with their axes exchanged. :)
+
+      declare function local:corners($n) {
+        let $r := $radius * local:ring($n)
+        for $i in 0 to $sides - 1
+        let $a := ($turn + $n * $twist + $i * 360 div $sides) * 0.01745329252,
+          $d := if ($sides = 12 and $i mod 2 = 1) then $r * 0.8660254038 * (1 - $dent) else $r,
+          $u := $d * math:cos($a) * $lineScale, $v := $d * math:sin($a) * $pitchScale
+        return if ($pointed) then ($v, $u) else ($u, $v)
+      };
+
+      (: One item from a list.  This takes far fewer steps than a predicate, which tests every number in turn. :)
+
+      declare function local:of($list, $n) { subsequence($list, $n, 1) };
+
+      declare function local:at($x, $y) { concat(local:tidy($x), ',', local:tidy($y), ' ') };
+
+      (: The outline of a ring, which starts from the middle of a side.  $c is its list of corners. :)
+
+      declare function local:outline($c) {
+        let $m := 2 * $sides, $f := $rounding * 0.5
+        return concat('M', local:at((local:of($c, 1) + local:of($c, $m - 1)) * 0.5,
+          (local:of($c, 2) + local:of($c, $m)) * 0.5), string-join(
+          for $i in 0 to $sides - 1
+          let $x := local:of($c, 2 * $i + 1), $y := local:of($c, 2 * $i + 2)
+          return if ($f = 0) then concat('L', local:at($x, $y))
+            else
+              let $p := (2 * $i + $m - 2) mod $m, $q := (2 * $i + 2) mod $m
+              return concat(
+                'L', local:at($x + (local:of($c, $p + 1) - $x) * $f, $y + (local:of($c, $p + 2) - $y) * $f),
+                'Q', local:at($x, $y),
+                local:at($x + (local:of($c, $q + 1) - $x) * $f, $y + (local:of($c, $q + 2) - $y) * $f)), ''), 'z')
+      };
+
+      (: Length of an outline.  Each rounded corner is measured by the average speed along its curve. :)
+
+      declare function local:around($c) {
+        let $m := 2 * $sides, $f := $rounding * 0.5
+        return sum(
+          for $i in 0 to $sides - 1
+          let $p := (2 * $i + $m - 2) mod $m, $q := (2 * $i + 2) mod $m,
+            $x := local:of($c, 2 * $i + 1), $y := local:of($c, 2 * $i + 2),
+            $ax := $x - local:of($c, $p + 1), $ay := $y - local:of($c, $p + 2),
+            $bx := local:of($c, $q + 1) - $x, $by := local:of($c, $q + 2) - $y
+          return ((1 - $rounding) * local:length($bx, $by),
+            if ($f = 0) then ()
+            else for $t in (0.1, 0.3, 0.5, 0.7, 0.9)
+              return 0.4 * $f * local:length($ax + $t * ($bx - $ax), $ay + $t * ($by - $ay))))
+      };
+
+      (: Shares out $share of the hexagons in a random order, as a map from a hexagon to its place in that order :)
+
+      declare function local:choose($share, $seed) {
+        let $count := round($share * $columns * $rows)
+        return if ($count = 0) then map {}
+          else map:merge(
+            for $cell at $place in (
+              for $cell in 0 to $columns * $rows - 1
+              order by local:random($variation * 1.37 + $seed * 53.7 + $cell * 7.31)
+              return $cell)
+            where $place <= $count
+            return map:entry($cell, $place))
+      };
+
+      (: Colour of the hexagon at a slanted column and row, in flowers.  $k is 0 in the middle of a flower and 1 to 6 in
+         its petals, which take their colour from the line of flowers that the middle is on. :)
+
+      declare function local:flower($c, $r) {
+        let $k := ($c + 3 * $r + 700) mod 7,
+          $x := $c - (0, 1, -1, 0, 0, 1, -1)[$k + 1], $y := $r - (0, 0, 1, 1, -1, -1, 0)[$k + 1]
+        return if ($k = 0) then 2 else abs(round((3 * $x + 2 * $y) div 7)) mod 2
+      };
+
+      (: Colour of the hexagon at a column and row.  $r is its place on a slanted axis, which gives neighbours different
+         values in the cycle. :)
+
+      declare function local:colour($c, $row) {
+        let $r := $row + ($c mod 2 - $c) div 2
+        return if ($scheme = 'cycle') then ($c - $r + 300) mod 3
+          else if ($scheme = 'spots') then (if (($c - $r) mod 3 = 0) then 1 else 0)
+          else if ($scheme = 'lines') then $c mod 2
+          else if ($scheme = 'zigzag') then $row mod 2
+          else if ($scheme = 'flowers') then local:flower($c, $r)
+          else 0
+      };
+
+      (: Place one half of the tile in drawing order.  Include centres outside the tile if their hexagons or
+         shadows can reach into it.  Each entry is a colour number followed by its transform. :)
+
+      declare function local:place($half) {
+        let $grid := tokenize($cells, ';'), $middle := $tileHeight * 0.5,
+          $cm := xs:integer(ceiling($reach div $lineStep)), $rm := xs:integer(ceiling($reach div $pitch)),
+          $left := if ($pointed and $half = 1) then $columns idiv 2 else -$cm,
+          $right := if ($pointed and $half = 0) then $columns idiv 2 else $columns + $cm,
+          $top := if (not($pointed) and $half = 1) then $rows idiv 2 else -$rm,
+          $bottom := if (not($pointed) and $half = 0) then ($rows + 1) idiv 2 else $rows + $rm
+        return string-join(
+          for $c in $left to $right - 1
+          let $u := ($c + 0.5) * $lineStep, $odd := 0.25 + (abs($c) mod 2) * 0.5,
+            $line := ($c + 20 * $columns) mod $columns
+          for $row in $top to $bottom - 1
+          let $v := ($row + $odd) * $pitch
+          where $u > -$reach and $u < $across + $reach and $v > -$reach and $v < $along + $reach
+            and ($pointed or ($v < $middle) = ($half = 0))
+          order by (if ($pointed) then $u else $v), (if ($pointed) then $v else $u)
+          return
+            let $cell := (($row + 20 * $rows) mod $rows) * $columns + $line,
+              $entry := local:of($grid, $cell + 1)
+            return if ($entry = 'x') then () else
+              concat(substring($entry, 1, 1), 'translate(', if ($pointed) then concat($v, ',', $u)
+                else concat($u, ',', $v), ')', substring($entry, 2)), ';')
+      };
+
+      declare function local:hexagons($places) {
+        for $place in tokenize($places, ';')
+        let $move := substring($place, 2)
+        return (
+          if ($depth > 0 and not($castFirst)) then <use href="#geometricHexly-shadow" transform="{$move}"/> else (),
+          <use href="#geometricHexly-hex{substring($place, 1, 1)}" transform="{$move}"/>)
+      };
+    ]]></xvg:prolog>
+
+    <!-- The hexagons stand in lines, each moved along by half the distance between neighbours.  The lines are columns
+         if the tops are flat, and rows if they are pointed.  Distances are rounded to keep the tile sharp, and the
+         hexagons are scaled to match so that they always fit together. -->
+
+    <xvg:let name="pointed" expr="$orientation = 'pointed'"/>
+    <xvg:let name="lineStep" expr="max((2, round($size * 0.8660254038 * (if ($pointed) then $stretch else 1))))"/>
+    <xvg:let name="pitch" expr="max((2, round($size * (if ($pointed) then 1 else $stretch))))"/>
+    <xvg:let name="lineScale" expr="$lineStep div ($size * 0.8660254038)"/>
+    <xvg:let name="pitchScale" expr="$pitch div $size"/>
+    <xvg:let name="radius" expr="$size * 0.5773502692 * $hexSize"/>
+    <xvg:let name="sides" expr="if ($dent = 0) then 6 else 12"/>
+
+    <!-- The number of lines and of hexagons in each before the pattern repeats.  A pattern with variety repeats less
+         often, in a block of about 12 by 12 that is smaller if the hexagons are large. -->
+
+    <xvg:let name="varied" expr="$jitter > 0 or $mixed > 0 or $blank > 0"/>
+    <xvg:let name="least" expr="if ($varied) then xvg:clamp(1600 div $size, 4, 12) else 1"/>
+    <xvg:let name="lineCount" expr="if ($scheme = 'flowers') then 14 else 2"/>
+    <xvg:let name="rowCount" expr="if ($scheme = 'flowers') then 7 else if ($scheme = ('cycle', 'spots')) then 3
+      else if ($scheme = 'zigzag') then 2 else 1"/>
+    <xvg:let name="columns" expr="xs:integer($lineCount * ceiling($least div $lineCount))"/>
+    <xvg:let name="rows" expr="xs:integer($rowCount * ceiling($least div $rowCount))"/>
+    <xvg:let name="across" expr="$columns * $lineStep"/>
+    <xvg:let name="along" expr="$rows * $pitch"/>
+    <xvg:let name="tileWidth" expr="if ($pointed) then $along else $across"/>
+    <xvg:let name="tileHeight" expr="if ($pointed) then $across else $along"/>
+
+    <!-- How far a hexagon reaches from its middle, with its lines and shadow -->
+
+    <xvg:let name="blur" expr="$depth * $size * 0.05"/>
+    <xvg:let name="extent" expr="$radius * max((1, 0.8660254038 * (1 - $dent))) * max(($lineScale, $pitchScale))"/>
+    <xvg:let name="reach" expr="$extent + $strokeWidth * 2 + $spokes * 0.5 + 3 * $blur"/>
+
+    <!-- Reuse each ring outline for the fill, clipping path and stroke.  Open rings make a single compound path
+         for the fill and clip, but their outlines are stroked separately. -->
+
+    <xvg:let name="paths" expr="if ($blank = 1) then '' else string-join(
+      for $n in 0 to $rings - 1 return local:outline(local:corners($n)), ';')"/>
+
+    <xvg:query><![CDATA[
+      if ($blank = 1) then () else
+      let $outlines := tokenize($paths, ';'), $outer := if ($bands = 'open') then string-join($outlines, '')
+        else $outlines[1]
+      return (
+        <path id="geometricHexly-ring0" d="{$outer}" fill-rule="evenodd"/>,
+        if ($bands = 'open') then () else
+          for $n in 1 to $rings - 1
+          return <path id="geometricHexly-ring{$n}" d="{$outlines[$n + 1]}"/>,
+        if ($facets > 0) then
+          <clipPath id="geometricHexly-clip"><path d="{$outer}" clip-rule="evenodd"/></clipPath>
+        else (),
+        if ($shade != 0) then
+          <radialGradient id="geometricHexly-shade">
+            <stop offset="{if ($shade > 0) then 0 else 0.3}" stop-color="{$shadow}" stop-opacity="{max((0, $shade))}"/>
+            <stop offset="1" stop-color="{$shadow}" stop-opacity="{max((0, -$shade))}"/>
+          </radialGradient>
+        else (),
+        if ($depth > 0) then (
+          <filter id="geometricHexly-blur" filterUnits="userSpaceOnUse" x="{-$reach}" y="{-$reach}"
+            width="{2 * $reach}" height="{2 * $reach}">
+            <feGaussianBlur stdDeviation="{$blur}"/>
+          </filter>,
+          <g id="geometricHexly-shadow" fill="{$shadow}" fill-opacity="{0.35 + 0.4 * $depth}">
+            <use href="#geometricHexly-ring0" filter="url(#geometricHexly-blur)"/>
+          </g>)
+        else ())
+    ]]></xvg:query>
+
+    <!-- The facets of a ring lie between its corners and those of the next, or the middle.  Those that face the light
+         are brighter and the others are darker.  Rings that fall inwards are lit from the other side. -->
+
+    <xvg:query><![CDATA[
+      if ($facets = 0 or $blank = 1) then () else
+      let $lx := math:sin(xvg:rad($light)), $ly := -math:cos(xvg:rad($light)), $m := 2 * $sides,
+        $all := for $n in 0 to $rings - 1 return local:corners($n),
+        $points := for $i in 0 to $rings * $sides - 1
+          return local:at(local:of($all, 2 * $i + 1), local:of($all, 2 * $i + 2))
+      return <g id="geometricHexly-facets">{
+        for $n in 0 to $rings - (if ($relief = 'stud' and $rings > 1) then 2 else 1)
+        let $c := subsequence($all, $n * $m + 1, $m), $last := $n = $rings - 1,
+          $fall := if ($relief = 'stepped' and $n mod 2 = 1) then -1 else 1
+        where $bands != 'open' or $n mod 2 = 0
+        return for $i in 0 to $sides - 1
+          let $j := ($i + 1) mod $sides, $p := $n * $sides + $i + 1, $q := $n * $sides + $j + 1,
+            $dx := local:of($c, 2 * $j + 1) - local:of($c, 2 * $i + 1),
+            $dy := local:of($c, 2 * $j + 2) - local:of($c, 2 * $i + 2),
+            $lit := ($dy * $lx - $dx * $ly) div local:length($dx, $dy) * $fall * (if ($pointed) then -1 else 1)
+          return <path d="M{local:of($points, $p)}L{local:of($points, $q)}{
+              if ($last) then 'L0,0'
+              else concat('L', local:of($points, $q + $sides), 'L', local:of($points, $p + $sides))}z"
+            fill="{if ($lit > 0) then '#ffffff' else $shadow}"
+            fill-opacity="{local:tidy(abs($lit) * $facets * (if ($lit > 0) then 0.5 else 0.65))}"/>
+      }</g>
+    ]]></xvg:query>
+
+    <!-- The lines.  Whole stitches are fitted to each side of a ring, with one across the middle of every side. -->
+
+    <xvg:query><![CDATA[
+      if ($strokeWidth + $spokes = 0 or $blank = 1) then () else
+      let $m := 2 * $sides,
+        $all := if ($spokes > 0 or $dashes > 0) then
+          (for $n in 0 to $rings - 1 return local:corners($n)) else ()
+      return <g id="geometricHexly-lines" fill="none" stroke="{$outline}" stroke-linejoin="{
+        if ($rounding > 0) then 'round' else 'miter'}" stroke-linecap="{if ($dashes > 0) then 'round' else 'butt'}">
+        {
+          for $path at $i in (if ($strokeWidth > 0) then tokenize($paths, ';') else ())
+          return <path d="{$path}" stroke-width="{$strokeWidth}">{
+            if ($dashes = 0) then ()
+            else
+              let $length := local:around(subsequence($all, ($i - 1) * $m + 1, $m)),
+                $step := $length div ($sides * max((1, round($length div ($sides * $dashes))))),
+                $dash := max((0.001, $step * $dashFill - $strokeWidth))
+              return (attribute stroke-dasharray { concat($dash, ' ', max((0.001, $step - $dash))) },
+                attribute stroke-dashoffset { $dash * 0.5 })
+          }</path>,
+          if ($spokes > 0) then
+            let $f := $rounding * 0.125
+            return <path stroke-width="{$spokes}" stroke-linejoin="round" d="{string-join(
+              for $i in 0 to $sides - 1
+              return concat('M0,0', string-join(
+                for $k in 0 to $rings - 1
+                let $o := ($rings - 1 - $k) * $m, $x := local:of($all, $o + 2 * $i + 1),
+                  $y := local:of($all, $o + 2 * $i + 2),
+                  $p := $o + (2 * $i + $m - 2) mod $m, $q := $o + (2 * $i + 2) mod $m
+                return if ($f = 0) then concat('L', local:at($x, $y))
+                  else concat('L', local:at($x + (local:of($all, $p + 1) + local:of($all, $q + 1) - 2 * $x) * $f,
+                    $y + (local:of($all, $p + 2) + local:of($all, $q + 2) - 2 * $y) * $f)), '')), '')}">{
+              if ($dashes = 0) then ()
+              else
+                let $dash := max((0.001, $dashes * $dashFill - $spokes))
+                return (attribute stroke-dasharray { concat($dash, ' ', max((0.001, $dashes - $dash))) },
+                  attribute stroke-dashoffset { $dash * 0.5 })
+            }</path>
+          else ()
+        }</g>
+    ]]></xvg:query>
+
+    <!-- A hexagon in each of the colours in use.  Colours 3 and 4 are the mixed colours. -->
+
+    <xvg:query><![CDATA[
+      for $colour in (if ($blank = 1) then () else 0 to 4)
+      let $ink := ($baseColour, $secondary, $tertiary, $mixedColour, $mixedColour2)[$colour + 1]
+      where $colour = 0 or ($colour = 1 and $scheme != 'plain') or ($colour = 2 and $scheme = ('cycle', 'flowers'))
+        or ($colour > 2 and $mixed > 0)
+      return <g id="geometricHexly-hex{$colour}">
+        {
+          for $n in 0 to (if ($bands = 'open') then 0 else $rings - 1)
+          return <use href="#geometricHexly-ring{$n}" fill="{
+            if ($n = 0) then $ink
+            else if ($bands = 'fade') then (xvg:mix-colour($ink, $ringColour, $n div ($rings - 1)), $ringColour)[1]
+            else if ($n mod 2 = 1) then $ringColour else $ink}"/>,
+          if ($shade != 0) then <use href="#geometricHexly-ring0" fill="url(#geometricHexly-shade)"/> else (),
+          if ($facets > 0) then
+            <g clip-path="url(#geometricHexly-clip)"><use href="#geometricHexly-facets"/></g>
+          else (),
+          if ($strokeWidth + $spokes > 0) then <use href="#geometricHexly-lines"/> else ()
+        }</g>
+    ]]></xvg:query>
+
+    <!-- The links from every hexagon to three of its neighbours, as one path that also covers the edges of the tile -->
+
+    <xvg:query><![CDATA[
+      if ($links = 0) then () else
+      <path id="geometricHexly-links" fill="none" stroke-linecap="round" d="{string-join(
+        for $c in -1 to $columns, $row in -1 to $rows
+        let $u := ($c + 0.5) * $lineStep, $v := ($row + 0.25 + (abs($c) mod 2) * 0.5) * $pitch,
+          $start := if ($pointed) then concat('M', $v, ',', $u, 'L') else concat('M', $u, ',', $v, 'L')
+        return string-join(
+          for $k in (-1, 0, 1)
+          let $x := $u + $k * $lineStep, $y := $v + (if ($k = 0) then 1 else 0.5) * $pitch
+          return if ($pointed) then concat($start, $y, ',', $x) else concat($start, $x, ',', $y), ''), '')}"/>
+    ]]></xvg:query>
+
+    <!-- Choose the colour and scale once per cell, including for copies at the edges of the tile.  A blank is x.
+         Keep the two halves in separate queries so that small hexagons with wide lines fit the evaluation budget. -->
+
+    <xvg:let name="cells" expr="if ($blank = 1) then '' else
+      let $dyed := local:choose($mixed, 1), $bare := local:choose($blank, 2)
+      return string-join(
+        for $cell in 0 to $columns * $rows - 1
+        let $dye := if ($mixed > 0) then map:get($dyed, $cell) else ()
+        return if ($blank > 0 and exists(map:get($bare, $cell))) then 'x'
+          else concat(if (exists($dye)) then 3 + $dye mod 2
+            else if ($scheme = 'plain') then 0 else local:colour($cell mod $columns, $cell idiv $columns),
+            if ($jitter = 0) then '' else concat(' scale(', local:tidy(1 - $jitter * 0.9
+              * local:random($variation * 2.17 + $cell * 3.79)), ')')), ';')"/>
+    <xvg:let name="upper" expr="if ($blank = 1) then '' else local:place(0)"/>
+    <xvg:let name="lower" expr="if ($blank = 1) then '' else local:place(1)"/>
+    <xvg:let name="castFirst" expr="$depth > 0 and $hexSize &lt;= 1"/>
+
+    <pattern id="pidGeometricHexly" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$tileHeight}">
+      <rect xvg:if="not($clearGround)" width="{$tileWidth}" height="{$tileHeight}" fill="{$ground}"/>
+
+      <g xvg:if="$links > 0">
+        <use xvg:if="$strokeWidth > 0" href="#geometricHexly-links" stroke="{$outline}"
+          stroke-width="{$links + 2 * $strokeWidth}"/>
+        <use href="#geometricHexly-links" stroke="{$linkColour}" stroke-width="{$links}"/>
+      </g>
+
+      <!-- Overlapping hexagons sit immediately above their shadows.  Otherwise all shadows go down first. -->
+
+      <xvg:query><![CDATA[
+        if ($castFirst) then
+          for $place in (tokenize($upper, ';'), tokenize($lower, ';'))
+          return <use href="#geometricHexly-shadow" transform="{substring($place, 2)}"/>
+        else ()
+      ]]></xvg:query>
+
+      <xvg:query expr="local:hexagons($upper)"/>
+      <xvg:query expr="local:hexagons($lower)"/>
+
+      <!-- A stud on each point that is as far from three hexagons -->
+
+      <xvg:query><![CDATA[
+        for $c in (if ($studs > 0) then -1 to $columns else ()), $row in -1 to $rows, $k in (-1, 1)
+        let $u := ($c + 0.5 + $k div 3) * $lineStep, $v := ($row + 0.75 + (abs($c) mod 2) * 0.5) * $pitch
+        return <circle cx="{if ($pointed) then $v else $u}" cy="{if ($pointed) then $u else $v}"
+          r="{$studs * $size * 0.5}" fill="{$highlight}"/>
+      ]]></xvg:query>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" fill="url(#pidGeometricHexly)"/>
 </svg>
