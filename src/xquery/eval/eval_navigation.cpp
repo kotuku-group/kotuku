@@ -16,6 +16,7 @@
 // and handles both relative and absolute location paths.  By separating navigation concerns from
 // expression evaluation, the code remains modular and testable.
 
+#include "eval_detail.h"
 #include "../functions/accessor_support.h"
 #include "../../xml/schema/schema_types.h"
 
@@ -253,7 +254,11 @@ std::vector<XPathEvaluator::AxisMatch> XPathEvaluator::dispatch_axis(AxisType Ax
          if (attribute_context) break;
          if (ContextNode and ContextNode->isTag()) {
             for (size_t index = 1; index < ContextNode->Attribs.size(); ++index) {
-               matches.push_back({ ContextNode, &ContextNode->Attribs[index] });
+               auto &attribute = ContextNode->Attribs[index];
+               if ((ContextNode->ID < 0) and ((attribute.Name IS "xmlns") or attribute.Name.starts_with("xmlns:"))) {
+                  continue;
+               }
+               matches.push_back({ ContextNode, &attribute });
             }
          }
          break;
@@ -289,6 +294,10 @@ bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, X
    bool attribute_axis = (Axis IS AxisType::ATTRIBUTE) or ((Axis IS AxisType::SELF) and (Attribute != nullptr));
 
    auto resolve_namespace = [&](std::string_view Prefix, XTag *Scope) -> std::optional<uint32_t> {
+      if (Scope and (Scope->ID < 0)) {
+         if (auto uri = extXML::resolvePrefix(Prefix, *Scope, true)) return kt::strhash(*uri);
+         if (auto uri = resolve_namespace_uri(context, Prefix)) return kt::strhash(*uri);
+      }
       if (not xml) return std::nullopt;
 
       std::string prefix_string(Prefix);
@@ -312,6 +321,18 @@ bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, X
       }
 
       return std::nullopt;
+   };
+
+   // A name test uses the query's binding even when a constructed node reuses the prefix for another URI.
+   auto test_namespace = [&](std::string_view Prefix) -> std::optional<uint32_t> {
+      if (Candidate and (Candidate->ID < 0)) {
+         if (Prefix.empty()) {
+            auto uri = resolve_default_element_namespace(context);
+            return uri and not uri->empty() ? kt::strhash(*uri) : 0u;
+         }
+         if (auto uri = resolve_namespace_uri(context, Prefix)) return kt::strhash(*uri);
+      }
+      return resolve_namespace(Prefix, Candidate);
    };
 
    if (not NodeTest) {
@@ -428,7 +449,7 @@ bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, X
             if (wildcard_prefix) return true;
 
             if (not expected_prefix.empty()) {
-               auto expected_hash = resolve_namespace(expected_prefix, Candidate);
+               auto expected_hash = test_namespace(expected_prefix);
                if (not expected_hash) return false;
                if (candidate_prefix.empty()) return false;
                auto candidate_hash = resolve_namespace(candidate_prefix, Candidate);
@@ -515,12 +536,12 @@ bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, X
             bool wildcard_prefix = expected_prefix IS "*";
             if (wildcard_prefix) return Candidate->isTag();
 
-            auto expected_hash = resolve_namespace(expected_prefix, Candidate);
+            auto expected_hash = test_namespace(expected_prefix);
             if (not expected_hash) return false;
             return Candidate->NamespaceID IS *expected_hash;
          }
 
-         auto default_hash = resolve_namespace(std::string_view(), Candidate);
+         auto default_hash = test_namespace({});
          uint32_t expected_namespace = default_hash ? *default_hash : 0u;
          return Candidate->NamespaceID IS expected_namespace;
       }

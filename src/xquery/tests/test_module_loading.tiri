@@ -33,6 +33,22 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+
+@Test function DuplicateModuleImports()
+   local xq <close> = obj.new('xquery', { statement='1' })
+   local imports = [[
+      import module namespace first = "urn:math/library" at "one.xq";
+      import module namespace second = "urn:math\library" at "two.xq";
+   ]]
+
+   for _, statement in array<str> { imports .. '1', 'module namespace lib = "urn:lib";' .. imports } do
+      xq.statement = statement
+      assert(xq.acActivate() is ERR_Syntax, 'Duplicate import should fail during compilation')
+      assert(xq.errorMsg.find('XQST0047') != nil, f'Expected duplicate import diagnostic, got {xq.errorMsg}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- A shared import remains available alongside the receiving query's declarations.
 
 @Test function SharedImportsWithLocalDeclarations()

@@ -61,6 +61,7 @@ class XPathVal : public XPathValue
    // Constructors
 
    XPathVal() : XPathValue(XPVT::Boolean) {}
+   explicit XPathVal(const XPathValue &Source) : XPathValue(Source) {}
    explicit XPathVal(bool value) : XPathValue(XPVT::Boolean) { NumberValue = value ? 1.0 : 0.0; }
    explicit XPathVal(double value) : XPathValue(XPVT::Number) { NumberValue = value; }
    explicit XPathVal(std::string value) : XPathValue(XPVT::String) { StringValue = std::move(value); }

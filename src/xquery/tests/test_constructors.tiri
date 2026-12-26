@@ -54,6 +54,130 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+
+@Test function ComputedConstructorPrologPrefixes()
+   local query <close> = obj.new('xquery', { statement=[[
+      declare namespace p = "urn:example";
+      element {"p:item"} { "value" } instance of element(p:item)
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Computed element should use the declared namespace')
+
+   query.statement = 'declare namespace p = "urn:example"; string(attribute {"p:code"} { "value" })'
+   check query.acActivate()
+   assert(query.resultString is 'value', 'Computed attribute should resolve the prolog prefix')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function ComputedNamespaceBindings()
+   local query <close> = obj.new('xquery', { statement='1' })
+   local xml <close> = obj.new('xml', { statement='<root xmlns:p="urn:document"/>', flags=XMF_NAMESPACE_AWARE })
+   for expression, expected in pairs({
+      ['namespace-uri-from-QName(node-name(element {"p:item"} {"value"}))'] = 'urn:example',
+      ['namespace-uri-from-QName(node-name(attribute {"p:code"} {"value"}))'] = 'urn:example',
+      ['namespace-uri-from-QName(node-name(element p:item {"value"}))'] = 'urn:example',
+      ['namespace-uri-from-QName(node-name(attribute p:code {"value"}))'] = 'urn:example',
+      ['namespace-uri(element {"p:item"} {"value"})'] = 'urn:example',
+      ['namespace-uri(attribute {"p:code"} {"value"})'] = 'urn:example',
+      ['namespace-uri((element e {attribute {"p:code"} {"value"}})/@p:code)'] = 'urn:example',
+      ['count((element e {attribute {"p:code"} {"value"}})/@*)'] = '1',
+      ['namespace-uri-for-prefix("p", element {"p:item"} {"value"})'] = 'urn:example',
+      ['"p" = in-scope-prefixes(element {"p:item"} {"value"})'] = 'true',
+      ['count((element {"p:item"} {"value"})/@*)'] = '0',
+      ['namespace-uri-from-QName(node-name(element {QName("urn:other", "p:item")} {"value"}))'] = 'urn:other'
+   }) do
+      query.statement = 'declare namespace p = "urn:example"; ' .. expression
+      check query.acActivate()
+      assert(query.resultString is expected, f'{expression} returned {query.resultString} without a document')
+      check query.mtEvaluate(xml)
+      assert(query.resultString is expected, f'{expression} returned {query.resultString} with a document')
+   end
+
+   query.statement = [[
+      declare default element namespace "urn:default";
+      let $e := element e {element item {"text"}, element {QName("", "item")} {"text"}}
+      return count($e/item)
+   ]]
+   check query.acActivate()
+   assert(query.resultString is '1', 'The default namespace should apply only to the lexical element name')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function ComputedAttributeBindings()
+   local query <close> = obj.new('xquery', { statement=[[
+      prefix-from-QName(node-name(attribute {QName("http://www.w3.org/XML/1998/namespace", "lang")} {"en"}))
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'xml', 'An attribute in the XML namespace should use the implicit xml prefix')
+
+   query.statement = [[
+      declare namespace p = "urn:element";
+      let $e := element {"p:item"} {attribute {QName("urn:attribute", "p:code")} {"value"}}
+      return concat(namespace-uri($e), "/", namespace-uri($e/@*))
+   ]]
+   check query.acActivate()
+   assert(query.resultString is 'urn:element/urn:attribute', 'An attribute must not rebind its parent prefix')
+
+   query.statement = [[
+      declare namespace p = "urn:query";
+      let $e := element e {attribute {QName("urn:other", "p:code")} {"value"}}
+      return count($e/@p:code)
+   ]]
+   check query.acActivate()
+   assert(query.resultString is '0', 'A name test should resolve the prefix against the query prolog')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function DirectConstructorAttributeBindings()
+   local xml <close> = obj.new('xml', { statement='<root xmlns:p="urn:document"/>', flags=XMF_NAMESPACE_AWARE })
+   local query <close> = obj.new('xquery', { statement='1' })
+   local attribute = '{attribute {QName("urn:attribute", "p:code")} {"value"}}'
+   local expected = 'urn:element/urn:element/urn:attribute'
+
+   for _, expression in array<str> {
+      'declare namespace p = "urn:element"; let $e := <p:item>' .. attribute .. '</p:item> return '
+         .. 'concat(namespace-uri($e), "/", namespace-uri-for-prefix("p", $e), "/", namespace-uri($e/@*))',
+      'declare namespace p = "urn:outer"; let $e := <outer xmlns:p="urn:element"><p:item>'
+         .. attribute .. '</p:item></outer>/* return '
+         .. 'concat(namespace-uri($e), "/", namespace-uri-for-prefix("p", $e), "/", namespace-uri($e/@*))',
+      'declare namespace p = "urn:element"; let $e := <item p:old="original">' .. attribute .. '</item> return '
+         .. 'concat(namespace-uri($e/@p:old), "/", namespace-uri-for-prefix("p", $e), "/", '
+         .. 'namespace-uri($e/@*[local-name() = "code"]))'
+   } do
+      query.statement = expression
+      check query.acActivate()
+      assert(query.resultString is expected, f'{expression} returned {query.resultString} without a document')
+      local _, result = check xml.mtEvaluate(expression)
+      assert(result is expected, f'{expression} returned {result} with a document')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function ReservedConstructorNames()
+   local query <close> = obj.new('xquery', { statement='1' })
+   for kind, code in pairs({ element='XQDY0096', attribute='XQDY0044' }) do
+      query.statement = kind .. ' xmlns:item {"value"}'
+      local static_err = query.acActivate()
+      assert(static_err != ERR_Okay and query.errorMsg.find('XPST0081') != nil, 'Reserved constructor prefix')
+
+      for _, name in array<str> {
+         '"xmlns:item"', 'QName("urn:example", "xmlns:item")', 'QName("http://www.w3.org/2000/xmlns/", "p:item")'
+      } do
+         query.statement = kind .. ' {' .. name .. '} {"value"}'
+         local err = query.acActivate()
+         assert(err != ERR_Okay and query.errorMsg.find(code) != nil, f'{kind} with {name} should report {code}')
+      end
+   end
+   query.statement = 'attribute {"xmlns"} {"value"}'
+   local err = query.acActivate()
+   assert(err != ERR_Okay and query.errorMsg.find('XQDY0044') != nil, 'Cannot construct an xmlns attribute')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Text, comment, and processing-instruction constructors should produce textual nodes
 
 @Test function NonElementConstructors()

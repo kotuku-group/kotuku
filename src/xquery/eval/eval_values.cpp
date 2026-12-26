@@ -18,41 +18,14 @@
 #include "../../xml/schema/schema_types.h"
 
 //********************************************************************************************************************
-// Determines whether a character qualifies as the first character of an XML NCName (letters A-Z, a-z, or
-// underscore '_'). Used for validating constructor names and QName components.
+// NCNames use the XML name character sets with the namespace separator excluded.
 
-inline bool is_ncname_start(char Ch)
+bool is_valid_ncname(std::string_view Value)
 {
-   if ((Ch >= 'A') and (Ch <= 'Z')) return true;
-   if ((Ch >= 'a') and (Ch <= 'z')) return true;
-   return Ch IS '_';
-}
-
-//********************************************************************************************************************
-// Determines whether a character qualifies as a subsequent character in an XML NCName (alpha-numerics, hyphen '-',
-// or period '.'). Used in conjunction with is_ncname_start to validate complete NCName strings.
-
-inline bool is_ncname_char(char Ch)
-{
-   if (is_ncname_start(Ch)) return true;
-   if ((Ch >= '0') and (Ch <= '9')) return true;
-   if (Ch IS '-') return true;
-   return Ch IS '.';
-}
-
-//********************************************************************************************************************
-// Determines if the supplied string adheres to the NCName production so constructor names can be validated without
-// deferring to the XML runtime.
-
-inline bool is_valid_ncname(std::string_view Value)
-{
-   if (Value.empty()) return false;
-   if (not is_ncname_start(Value.front())) return false;
-
-   for (size_t index = 1; index < Value.length(); ++index) {
-      if (not is_ncname_char(Value[index])) return false;
+   if (Value.empty() or not is_name_start(Value.front())) return false;
+   for (char ch : Value) {
+      if ((ch IS ':') or not is_name_char(ch)) return false;
    }
-
    return true;
 }
 
@@ -80,6 +53,12 @@ static bool is_xml_whitespace_only(std::string_view Value)
 }
 
 //********************************************************************************************************************
+static std::string format_qname(const std::string &Prefix, const std::string &Local)
+{
+   return Prefix.empty() ? Local : Prefix + ':' + Local;
+}
+
+//********************************************************************************************************************
 // Represents a QName or expanded QName parsed from constructor syntax, capturing the prefix, local part, and resolved
 // namespace URI when known.
 
@@ -94,46 +73,21 @@ struct ConstructorQName {
 // Parses a QName or expanded QName literal used by computed constructors.  The function recognises the "Q{uri}local"
 // form as well as prefixed names and produces a structured representation that downstream evaluators can inspect.
 
-static ConstructorQName parse_constructor_qname_string(std::string_view Value)
+static ConstructorQName parse_constructor_qname_string(std::string_view Value, bool IsQName = false)
 {
    ConstructorQName result;
-   if (Value.empty()) return result;
-
-   std::string trimmed = trim_constructor_whitespace(Value);
-   if (trimmed.empty()) return result;
-
-   std::string_view working(trimmed);
-
-   if ((working.length() >= 2) and (working[0] IS 'Q') and (working[1] IS '{')) {
-      size_t closing = working.find('}');
+   auto name = trim_view(Value);
+   if (name.starts_with("Q{")) {
+      size_t closing = name.find('}');
       if (closing IS std::string_view::npos) return result;
 
-      result.namespace_uri = std::string(working.substr(2, closing - 2));
-      std::string_view remainder = working.substr(closing + 1);
-      if (remainder.empty()) return result;
-      if (not is_valid_ncname(remainder)) return result;
-
-      result.local = std::string(remainder);
-      result.valid = true;
-      return result;
+      result.namespace_uri = name.substr(2, closing - 2);
+      name.remove_prefix(closing + 1);
+      // Only the internal encoding of an xs:QName can include a prefix after the URI.
+      if (not IsQName and not is_valid_ncname(name)) return result;
    }
 
-   size_t colon = working.find(':');
-   if (colon IS std::string_view::npos) {
-      if (not is_valid_ncname(working)) return result;
-      result.local = std::string(working);
-      result.valid = true;
-      return result;
-   }
-
-   std::string_view prefix_view = working.substr(0, colon);
-   std::string_view local_view = working.substr(colon + 1);
-   if (prefix_view.empty() or local_view.empty()) return result;
-   if (not is_valid_ncname(prefix_view) or !is_valid_ncname(local_view)) return result;
-
-   result.prefix = std::string(prefix_view);
-   result.local = std::string(local_view);
-   result.valid = true;
+   result.valid = parse_qname_lexical_value(name, result.prefix, result.local);
    return result;
 }
 
@@ -297,6 +251,22 @@ std::optional<std::string> resolve_namespace_uri(const XPathContext &Context, st
    return std::nullopt;
 }
 
+// A detached constructor has its own declarations even when there is no document to supply ancestors.
+
+std::string find_in_scope_namespace(const XTag *Node, extXML *Document, std::string_view Prefix)
+{
+   if (Prefix IS "xml") return std::string(xml_namespace_uri);
+   if (Prefix IS "xmlns") return std::string(xmlns_namespace_uri);
+   while (Node) {
+      if (auto binding = extXML::resolvePrefix(Prefix, *Node, true)) return *binding;
+      if (not Document or (Node->ParentID IS 0)) break;
+      Node = Document->getTag(Node->ParentID);
+   }
+   return {};
+}
+
+// Reserved prefixes are valid in QName values.  The caller checks the rules for the intended use.
+
 bool parse_qname_lexical_value(std::string_view Value, std::string &Prefix, std::string &Local)
 {
    auto trimmed = trim_view(Value);
@@ -314,7 +284,6 @@ bool parse_qname_lexical_value(std::string_view Value, std::string &Prefix, std:
    std::string_view local_view = trimmed.substr(colon + 1);
    if (prefix_view.empty() or local_view.empty()) return false;
    if (not is_valid_ncname(prefix_view) or not is_valid_ncname(local_view)) return false;
-   if (prefix_view IS std::string_view("xmlns")) return false;
 
    Prefix.assign(prefix_view);
    Local.assign(local_view);
@@ -416,17 +385,16 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
       return evaluate_user_defined_function(*function, Args, CurrentPrefix, FuncNode);
    }
 
-   std::string canonical_name(FunctionName);
    bool arity_mismatch = false;
    for (auto current = prolog.get(); current and not arity_mismatch; current = current->parent_prolog.get()) {
       arity_mismatch = std::ranges::any_of(current->functions, [&](const auto &Entry) {
-         return Entry.second.qname IS canonical_name;
+         return Entry.second.qname IS FunctionName;
       });
    }
 
    if (arity_mismatch) {
       auto message = std::format("XPST0017: Function '{}' does not accept {} {}.",
-         canonical_name, Args.size(), Args.size() IS 1 ? "argument" : "arguments");
+         FunctionName, Args.size(), Args.size() IS 1 ? "argument" : "arguments");
       record_error(message, FuncNode, true);
       return XPathVal();
    }
@@ -448,7 +416,7 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
 
    auto module_cache = context.module_cache;
    if (!module_cache) {
-      auto message = std::format("Module function '{}' requires a module cache.", canonical_name);
+      auto message = std::format("Module function '{}' requires a module cache.", FunctionName);
       record_error(message, FuncNode, true);
       return XPathVal();
    }
@@ -457,7 +425,7 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
 
    auto module_info = module_cache->find_module(module_uri);
    if (!module_info) {
-      auto message = std::format("Module '{}' could not be loaded for function '{}'.", module_uri, canonical_name);
+      auto message = std::format("Module '{}' could not be loaded for function '{}'.", module_uri, FunctionName);
       // Do not force override; preserve earlier, more specific loader diagnostics
       record_error(message, FuncNode, false);
       return XPathVal();
@@ -480,7 +448,7 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
 
    if (!module_function) {
       auto message = std::format("XPST0017: Module function '{}' is not exported by namespace '{}'.",
-         canonical_name, module_uri);
+         FunctionName, module_uri);
       record_error(message, FuncNode, true);
       return XPathVal();
    }
@@ -551,18 +519,7 @@ static std::optional<XPathVal> resolve_registered_function(XPathEvaluator &Evalu
       }
    }
 
-   XPathVal result;
-   result.Type                      = public_result.Type;
-   result.NumberValue               = public_result.NumberValue;
-   result.StringValue               = public_result.StringValue;
-   result.node_set                  = public_result.node_set;
-   result.node_set_string_override  = public_result.node_set_string_override;
-   result.node_set_string_values    = public_result.node_set_string_values;
-   result.node_set_attributes       = public_result.node_set_attributes;
-   result.node_set_composite_values = public_result.node_set_composite_values;
-   result.preserve_node_order       = public_result.preserve_node_order;
-   result.map_storage               = public_result.map_storage;
-   result.array_storage             = public_result.array_storage;
+   XPathVal result(public_result);
    apply_host_type(public_result, result);
    return result;
 }
@@ -779,78 +736,7 @@ XPathVal XPathEvaluator::evaluate_path_expression_value(const XPathNode *PathNod
       }
    }
 
-   if (attribute_step) {
-      std::vector<std::string> attribute_values;
-      NODES attribute_nodes;
-      std::vector<const XMLAttrib *> attribute_refs;
-      std::vector<const XPathNode *> attribute_predicates;
-
-      for (size_t index = 0; index < attribute_step->child_count(); ++index) {
-         auto *child = attribute_step->get_child(index);
-         if (child and (child->type IS XQueryNodeType::PREDICATE)) attribute_predicates.push_back(child);
-      }
-
-      for (auto *candidate : node_results) {
-         if (not candidate) continue;
-
-         auto matches = dispatch_axis(AxisType::ATTRIBUTE, candidate);
-         if (matches.empty()) continue;
-
-         std::vector<AxisMatch> filtered;
-         filtered.reserve(matches.size());
-
-         for (auto &match : matches) {
-            if (not match.attribute) continue;
-            if (not match_node_test(attribute_test, AxisType::ATTRIBUTE, match.node, match.attribute, CurrentPrefix)) continue;
-            filtered.push_back(match);
-         }
-
-         if (filtered.empty()) continue;
-
-         if (not attribute_predicates.empty()) {
-            std::vector<AxisMatch> predicate_buffer;
-            predicate_buffer.reserve(filtered.size());
-
-            for (auto *predicate_node : attribute_predicates) {
-               predicate_buffer.clear();
-               predicate_buffer.reserve(filtered.size());
-
-               for (size_t index = 0; index < filtered.size(); ++index) {
-                  auto &match = filtered[index];
-
-                  push_context(match.node, index + 1, filtered.size(), match.attribute);
-                  auto predicate_result = evaluate_predicate(predicate_node, CurrentPrefix);
-                  pop_context();
-
-                  if (predicate_result IS PredicateResult::UNSUPPORTED) {
-                     expression_unsupported = true;
-                     return XPathVal();
-                  }
-
-                  if (predicate_result IS PredicateResult::MATCH) predicate_buffer.push_back(match);
-               }
-
-               filtered.swap(predicate_buffer);
-               if (filtered.empty()) break;
-            }
-
-            if (filtered.empty()) continue;
-         }
-
-         for (auto &match : filtered) {
-            attribute_values.push_back(match.attribute->Value);
-            attribute_nodes.push_back(match.node);
-            attribute_refs.push_back(match.attribute);
-         }
-      }
-
-      if (attribute_nodes.empty()) return XPathVal(attribute_nodes);
-
-      std::optional<std::string> first_value;
-      if (not attribute_values.empty()) first_value = attribute_values[0];
-      return XPathVal(attribute_nodes, first_value, std::move(attribute_values), std::move(attribute_refs));
-   }
-
+   if (attribute_step) return evaluate_attribute_step(node_results, attribute_step, attribute_test, CurrentPrefix);
    return XPathVal(node_results);
 }
 
@@ -891,481 +777,168 @@ XPathVal XPathEvaluator::evaluate_path_from_nodes(const NODES &InitialContext,
 
    axis_evaluator.normalise_node_set(node_results);
 
-   if (AttributeStep) {
-      std::vector<std::string> attribute_values;
-      NODES attribute_nodes;
-      std::vector<const XMLAttrib *> attribute_refs;
-      std::vector<const XPathNode *> attribute_predicates;
-
-      for (size_t index = 0; index < AttributeStep->child_count(); ++index) {
-         auto *child = AttributeStep->get_child(index);
-         if (child and (child->type IS XQueryNodeType::PREDICATE)) attribute_predicates.push_back(child);
-      }
-
-      for (auto *candidate : node_results) {
-         if (not candidate) continue;
-
-         auto matches = dispatch_axis(AxisType::ATTRIBUTE, candidate);
-         if (matches.empty()) continue;
-
-         std::vector<AxisMatch> filtered;
-         filtered.reserve(matches.size());
-
-         for (auto &match : matches) {
-            if (not match.attribute) continue;
-            if (not match_node_test(AttributeTest, AxisType::ATTRIBUTE, match.node, match.attribute, CurrentPrefix)) continue;
-            filtered.push_back(match);
-         }
-
-         if (filtered.empty()) continue;
-
-         if (not attribute_predicates.empty()) {
-            std::vector<AxisMatch> predicate_buffer;
-            predicate_buffer.reserve(filtered.size());
-
-            for (auto *predicate_node : attribute_predicates) {
-               predicate_buffer.clear();
-               predicate_buffer.reserve(filtered.size());
-
-               for (size_t index = 0; index < filtered.size(); ++index) {
-                  auto &match = filtered[index];
-
-                  push_context(match.node, index + 1, filtered.size(), match.attribute);
-                  auto predicate_result = evaluate_predicate(predicate_node, CurrentPrefix);
-                  pop_context();
-
-                  if (predicate_result IS PredicateResult::UNSUPPORTED) {
-                     expression_unsupported = true;
-                     return XPathVal();
-                  }
-
-                  if (predicate_result IS PredicateResult::MATCH) predicate_buffer.push_back(match);
-               }
-
-               filtered.swap(predicate_buffer);
-               if (filtered.empty()) break;
-            }
-
-            if (filtered.empty()) continue;
-         }
-
-         for (auto &match : filtered) {
-            attribute_values.push_back(match.attribute->Value);
-            attribute_nodes.push_back(match.node);
-            attribute_refs.push_back(match.attribute);
-         }
-      }
-
-      if (attribute_nodes.empty()) return XPathVal(attribute_nodes);
-
-      std::optional<std::string> first_value;
-      if (not attribute_values.empty()) first_value = attribute_values[0];
-      return XPathVal(attribute_nodes, first_value, std::move(attribute_values), std::move(attribute_refs));
-   }
-
+   if (AttributeStep) return evaluate_attribute_step(node_results, AttributeStep, AttributeTest, CurrentPrefix);
    return XPathVal(node_results);
 }
 
 //********************************************************************************************************************
 
-XPathVal XPathEvaluator::evaluate_union_value(const std::vector<const XPathNode *> &Branches, uint32_t CurrentPrefix)
+XPathVal XPathEvaluator::evaluate_attribute_step(const NODES &Nodes, const XPathNode *AttributeStep,
+   const XPathNode *AttributeTest, uint32_t CurrentPrefix)
 {
-   struct NodeIdentity {
-      XTag * node;
-      const XMLAttrib * attribute;
-   };
+   std::vector<std::string> attribute_values;
+   NODES attribute_nodes;
+   std::vector<const XMLAttrib *> attribute_refs;
+   std::vector<const XPathNode *> attribute_predicates;
 
-   struct NodeIdentityHash {
-      size_t operator()(const NodeIdentity &Value) const {
-         size_t node_hash = std::hash<XTag *>()(Value.node);
-         size_t attrib_hash = std::hash<const XMLAttrib *>()(Value.attribute);
-         return node_hash ^ (attrib_hash << 1);
-      }
-   };
+   for (size_t index = 0; index < AttributeStep->child_count(); ++index) {
+      auto *child = AttributeStep->get_child(index);
+      if (child and (child->type IS XQueryNodeType::PREDICATE)) attribute_predicates.push_back(child);
+   }
 
-   struct NodeIdentityEqual {
-      bool operator()(const NodeIdentity &Left, const NodeIdentity &Right) const {
-         return (Left.node IS Right.node) and (Left.attribute IS Right.attribute);
-      }
-   };
+   for (auto *candidate : Nodes) {
+      if (not candidate) continue;
 
-   auto saved_context = context;
-   auto saved_context_stack = context_stack;
-   bool saved_expression_unsupported = expression_unsupported;
+      auto filtered = dispatch_axis(AxisType::ATTRIBUTE, candidate);
+      std::erase_if(filtered, [&](const AxisMatch &Match) {
+         return not Match.attribute or
+            not match_node_test(AttributeTest, AxisType::ATTRIBUTE, Match.node, Match.attribute, CurrentPrefix);
+      });
 
-   std::unordered_set<NodeIdentity, NodeIdentityHash, NodeIdentityEqual> seen_entries;
-   seen_entries.reserve(Branches.size() * 4);
+      // Each predicate sees the positions and size of the preceding predicate's result.
+      for (auto *predicate : attribute_predicates) {
+         if (filtered.empty()) break;
+         size_t kept = 0;
+         for (size_t index = 0; index < filtered.size(); ++index) {
+            auto &match = filtered[index];
+            push_context(match.node, index + 1, filtered.size(), match.attribute);
+            auto result = evaluate_predicate(predicate, CurrentPrefix);
+            pop_context();
 
-   struct UnionEntry {
-      XTag * node = nullptr;
-      const XMLAttrib * attribute = nullptr;
-      std::string string_value;
-   };
+            if (result IS PredicateResult::UNSUPPORTED) {
+               expression_unsupported = true;
+               return XPathVal();
+            }
 
-   std::vector<UnionEntry> entries;
-   entries.reserve(Branches.size() * 4);
-
-   std::optional<std::string> combined_override;
-
-   for (auto *branch : Branches) {
-      if (not branch) continue;
-
-      context = saved_context;
-      context_stack = saved_context_stack;
-      expression_unsupported = saved_expression_unsupported;
-
-      auto branch_value = evaluate_expression(branch, CurrentPrefix);
-      if (expression_unsupported) {
-         context = saved_context;
-         context_stack = saved_context_stack;
-         expression_unsupported = true;
-         return XPathVal();
-      }
-
-      if (branch_value.Type != XPVT::NodeSet) {
-         context = saved_context;
-         context_stack = saved_context_stack;
-         expression_unsupported = true;
-         return XPathVal();
-      }
-
-      for (size_t index = 0; index < branch_value.node_set.size(); ++index) {
-         XTag *node = branch_value.node_set[index];
-         const XMLAttrib *attribute = nullptr;
-         if (index < branch_value.node_set_attributes.size()) attribute = branch_value.node_set_attributes[index];
-
-         NodeIdentity identity { node, attribute };
-         if (not seen_entries.insert(identity).second) continue;
-
-         UnionEntry entry;
-         entry.node = node;
-         entry.attribute = attribute;
-
-         if (index < branch_value.node_set_string_values.size()) entry.string_value = branch_value.node_set_string_values[index];
-         else entry.string_value = XPathVal::node_string_value(node);
-
-         if (not combined_override.has_value()) {
-            if (branch_value.node_set_string_override.has_value()) combined_override = branch_value.node_set_string_override;
-            else combined_override = entry.string_value;
+            if (result IS PredicateResult::MATCH) filtered[kept++] = match;
          }
+         filtered.resize(kept);
+      }
 
-         entries.push_back(std::move(entry));
+      for (auto &match : filtered) {
+         attribute_values.push_back(match.attribute->Value);
+         attribute_nodes.push_back(match.node);
+         attribute_refs.push_back(match.attribute);
       }
    }
 
-   bool enforce_document_order = prolog_ordering_is_ordered();
+   if (attribute_nodes.empty()) return XPathVal(NODES{});
 
-   if (enforce_document_order)
-   {
-      std::stable_sort(entries.begin(), entries.end(), [this](const UnionEntry &Left, const UnionEntry &Right) {
-         if (Left.node IS Right.node) return false;
-         return axis_evaluator.is_before_in_document_order(Left.node, Right.node);
-      });
-   }
-
-   NODES combined_nodes;
-   std::vector<const XMLAttrib *> combined_attributes;
-   std::vector<std::string> combined_strings;
-   combined_nodes.reserve(entries.size());
-   combined_attributes.reserve(entries.size());
-   combined_strings.reserve(entries.size());
-
-   for (const auto &entry : entries) {
-      combined_nodes.push_back(entry.node);
-      combined_attributes.push_back(entry.attribute);
-      combined_strings.push_back(entry.string_value);
-   }
-
-   context         = saved_context;
-   context_stack   = saved_context_stack;
-   expression_unsupported = saved_expression_unsupported;
-
-   if (combined_nodes.empty()) return XPathVal(NODES());
-
-   XPathVal result(combined_nodes, combined_override, std::move(combined_strings), std::move(combined_attributes));
-   if (not enforce_document_order) result.preserve_node_order = true;
-   return result;
+   auto first_value = attribute_values.front();
+   return xpath_nodeset_from_components(std::move(attribute_nodes), std::move(attribute_refs),
+      std::move(attribute_values), std::move(first_value));
 }
 
 //********************************************************************************************************************
 
-XPathVal XPathEvaluator::evaluate_intersect_value(const XPathNode *Left, const XPathNode *Right, uint32_t CurrentPrefix)
+XPathVal XPathEvaluator::evaluate_set_value(std::span<const XPathNode *const> Branches, BinaryOperationKind Operation,
+   uint32_t CurrentPrefix)
 {
    struct NodeIdentity {
-      XTag * node;
-      const XMLAttrib * attribute;
+      XTag *node;
+      const XMLAttrib *attribute;
+
+      bool operator==(const NodeIdentity &) const = default;
    };
 
    struct NodeIdentityHash {
       size_t operator()(const NodeIdentity &Value) const {
-         size_t node_hash = std::hash<XTag *>()(Value.node);
-         size_t attrib_hash = std::hash<const XMLAttrib *>()(Value.attribute);
-         return node_hash ^ (attrib_hash << 1);
-      }
-   };
-
-   struct NodeIdentityEqual {
-      bool operator()(const NodeIdentity &LeftIdentity, const NodeIdentity &RightIdentity) const {
-         return (LeftIdentity.node IS RightIdentity.node) and (LeftIdentity.attribute IS RightIdentity.attribute);
+         return std::hash<XTag *>{}(Value.node) ^ (std::hash<const XMLAttrib *>{}(Value.attribute) << 1);
       }
    };
 
    struct SetEntry {
-      XTag * node = nullptr;
-      const XMLAttrib * attribute = nullptr;
-      std::string string_value;
+      NodeIdentity identity;
+      std::string text;
    };
+
+   // Union accepts an arbitrary branch list.  The other set operations have exactly two operands.
+   if ((Operation != BinaryOperationKind::UNION) and (Branches.size() != 2)) {
+      expression_unsupported = true;
+      return XPathVal();
+   }
 
    auto saved_context = context;
-   auto saved_context_stack = context_stack;
-   bool saved_expression_unsupported = expression_unsupported;
-
-   auto evaluate_operand = [&](const XPathNode *Operand) -> std::optional<XPathVal> {
+   auto saved_stack = context_stack;
+   auto evaluate_branch = [&](const XPathNode *Branch) {
+      auto value = evaluate_expression(Branch, CurrentPrefix);
       context = saved_context;
-      context_stack = saved_context_stack;
-      expression_unsupported = saved_expression_unsupported;
-
-      auto value = evaluate_expression(Operand, CurrentPrefix);
-      if (expression_unsupported) return std::nullopt;
-
-      if (value.Type != XPVT::NodeSet) {
-         expression_unsupported = true;
-         return std::nullopt;
-      }
-
+      context_stack = saved_stack;
+      if (value.Type != XPVT::NodeSet) expression_unsupported = true;
       return value;
    };
 
-   auto left_value_opt = evaluate_operand(Left);
-   if (not left_value_opt.has_value()) {
-      context         = saved_context;
-      context_stack   = saved_context_stack;
-      return XPathVal();
-   }
+   auto identity_at = [](const XPathVal &Value, size_t Index) {
+      const auto &attributes = Value.node_set_attributes;
+      return NodeIdentity{ Value.node_set[Index], Index < attributes.size() ? attributes[Index] : nullptr };
+   };
 
-   auto right_value_opt = evaluate_operand(Right);
-   if (not right_value_opt.has_value()) {
-      context         = saved_context;
-      context_stack   = saved_context_stack;
-      return XPathVal();
-   }
-
-   const XPathVal &left_value = *left_value_opt;
-   const XPathVal &right_value = *right_value_opt;
-
-   std::unordered_set<NodeIdentity, NodeIdentityHash, NodeIdentityEqual> right_entries;
-   right_entries.reserve(right_value.node_set.size() * 2);
-
-   for (size_t index = 0; index < right_value.node_set.size(); ++index) {
-      XTag *node = right_value.node_set[index];
-      const XMLAttrib *attribute = nullptr;
-      if (index < right_value.node_set_attributes.size()) attribute = right_value.node_set_attributes[index];
-
-      NodeIdentity identity { node, attribute };
-      right_entries.insert(identity);
-   }
-
-   std::unordered_set<NodeIdentity, NodeIdentityHash, NodeIdentityEqual> inserted;
-   inserted.reserve(left_value.node_set.size());
-
+   std::unordered_set<NodeIdentity, NodeIdentityHash> seen;
+   std::unordered_set<NodeIdentity, NodeIdentityHash> right_entries;
    std::vector<SetEntry> entries;
-   entries.reserve(left_value.node_set.size());
 
-   std::optional<std::string> combined_override = left_value.node_set_string_override;
+   auto append = [&](const XPathVal &Value) {
+      for (size_t index = 0; index < Value.node_set.size(); ++index) {
+         auto identity = identity_at(Value, index);
+         if (Operation != BinaryOperationKind::UNION) {
+            if (right_entries.contains(identity) != (Operation IS BinaryOperationKind::INTERSECT)) continue;
+         }
+         if (not seen.insert(identity).second) continue;
 
-   for (size_t index = 0; index < left_value.node_set.size(); ++index) {
-      XTag *node = left_value.node_set[index];
-      const XMLAttrib *attribute = nullptr;
-      if (index < left_value.node_set_attributes.size()) attribute = left_value.node_set_attributes[index];
+         entries.push_back({ identity, nodeset_item_string(Value, index) });
+      }
+   };
 
-      NodeIdentity identity { node, attribute };
-      if (not right_entries.contains(identity)) continue;
-      if (not inserted.insert(identity).second) continue;
+   if (Operation IS BinaryOperationKind::UNION) {
+      for (auto *branch : Branches) {
+         auto value = evaluate_branch(branch);
+         if (expression_unsupported) return XPathVal();
+         append(value);
+      }
+   }
+   else {
+      auto left = evaluate_branch(Branches[0]);
+      if (expression_unsupported) return XPathVal();
+      auto right = evaluate_branch(Branches[1]);
+      if (expression_unsupported) return XPathVal();
 
-      SetEntry entry;
-      entry.node = node;
-      entry.attribute = attribute;
-
-      if (index < left_value.node_set_string_values.size()) entry.string_value = left_value.node_set_string_values[index];
-      else entry.string_value = XPathVal::node_string_value(node);
-
-      if (not combined_override.has_value()) combined_override = entry.string_value;
-
-      entries.push_back(std::move(entry));
+      right_entries.reserve(right.node_set.size());
+      for (size_t i = 0; i < right.node_set.size(); ++i) right_entries.insert(identity_at(right, i));
+      seen.reserve(left.node_set.size());
+      entries.reserve(left.node_set.size());
+      append(left);
    }
 
-   bool enforce_document_order = prolog_ordering_is_ordered();
-
-   if (enforce_document_order)
-   {
-      std::stable_sort(entries.begin(), entries.end(), [this](const SetEntry &LeftEntry, const SetEntry &RightEntry) {
-         if (LeftEntry.node IS RightEntry.node) return false;
-         return axis_evaluator.is_before_in_document_order(LeftEntry.node, RightEntry.node);
+   if (entries.empty()) return XPathVal(NODES{});
+   bool ordered = prolog_ordering_is_ordered();
+   if (ordered) {
+      std::stable_sort(entries.begin(), entries.end(), [this](const SetEntry &Left, const SetEntry &Right) {
+         if (Left.identity.node IS Right.identity.node) return false;
+         return axis_evaluator.is_before_in_document_order(Left.identity.node, Right.identity.node);
       });
    }
 
-   NODES combined_nodes;
-   std::vector<const XMLAttrib *> combined_attributes;
-   std::vector<std::string> combined_strings;
-   combined_nodes.reserve(entries.size());
-   combined_attributes.reserve(entries.size());
-   combined_strings.reserve(entries.size());
-
-   for (const auto &entry : entries) {
-      combined_nodes.push_back(entry.node);
-      combined_attributes.push_back(entry.attribute);
-      combined_strings.push_back(entry.string_value);
+   XPathVal result(NODES{});
+   result.preserve_node_order = not ordered;
+   result.node_set_string_override = entries.front().text;
+   result.node_set.reserve(entries.size());
+   result.node_set_attributes.reserve(entries.size());
+   result.node_set_string_values.reserve(entries.size());
+   for (auto &entry : entries) {
+      result.node_set.push_back(entry.identity.node);
+      result.node_set_attributes.push_back(entry.identity.attribute);
+      result.node_set_string_values.push_back(std::move(entry.text));
    }
-
-   context = saved_context;
-   context_stack   = saved_context_stack;
-   expression_unsupported = saved_expression_unsupported;
-
-   if (combined_nodes.empty()) return XPathVal(NODES());
-
-   XPathVal result(combined_nodes, combined_override, std::move(combined_strings), std::move(combined_attributes));
-   if (not enforce_document_order) result.preserve_node_order = true;
-   return result;
-}
-
-//********************************************************************************************************************
-
-XPathVal XPathEvaluator::evaluate_except_value(const XPathNode *Left, const XPathNode *Right, uint32_t CurrentPrefix)
-{
-   struct NodeIdentity {
-      XTag * node;
-      const XMLAttrib * attribute;
-   };
-
-   struct NodeIdentityHash {
-      size_t operator()(const NodeIdentity &Value) const {
-         size_t node_hash = std::hash<XTag *>()(Value.node);
-         size_t attrib_hash = std::hash<const XMLAttrib *>()(Value.attribute);
-         return node_hash ^ (attrib_hash << 1);
-      }
-   };
-
-   struct NodeIdentityEqual {
-      bool operator()(const NodeIdentity &LeftIdentity, const NodeIdentity &RightIdentity) const {
-         return (LeftIdentity.node IS RightIdentity.node) and (LeftIdentity.attribute IS RightIdentity.attribute);
-      }
-   };
-
-   struct SetEntry {
-      XTag * node = nullptr;
-      const XMLAttrib * attribute = nullptr;
-      std::string string_value;
-   };
-
-   auto saved_context       = context;
-   auto saved_context_stack = context_stack;
-   bool saved_expression_unsupported = expression_unsupported;
-
-   auto evaluate_operand = [&](const XPathNode *Operand) -> std::optional<XPathVal> {
-      context = saved_context;
-      context_stack = saved_context_stack;
-      expression_unsupported = saved_expression_unsupported;
-
-      auto value = evaluate_expression(Operand, CurrentPrefix);
-      if (expression_unsupported) return std::nullopt;
-
-      if (value.Type != XPVT::NodeSet) {
-         expression_unsupported = true;
-         return std::nullopt;
-      }
-
-      return value;
-   };
-
-   auto left_value_opt = evaluate_operand(Left);
-   if (not left_value_opt.has_value()) {
-      context = saved_context;
-      context_stack = saved_context_stack;
-      return XPathVal();
-   }
-
-   auto right_value_opt = evaluate_operand(Right);
-   if (not right_value_opt.has_value()) {
-      context = saved_context;
-      context_stack = saved_context_stack;
-      return XPathVal();
-   }
-
-   const XPathVal &left_value = *left_value_opt;
-   const XPathVal &right_value = *right_value_opt;
-
-   std::unordered_set<NodeIdentity, NodeIdentityHash, NodeIdentityEqual> right_entries;
-   right_entries.reserve(right_value.node_set.size() * 2);
-
-   for (size_t index = 0; index < right_value.node_set.size(); ++index) {
-      XTag *node = right_value.node_set[index];
-      const XMLAttrib *attribute = nullptr;
-      if (index < right_value.node_set_attributes.size()) attribute = right_value.node_set_attributes[index];
-
-      NodeIdentity identity { node, attribute };
-      right_entries.insert(identity);
-   }
-
-   std::unordered_set<NodeIdentity, NodeIdentityHash, NodeIdentityEqual> inserted;
-   inserted.reserve(left_value.node_set.size());
-
-   std::vector<SetEntry> entries;
-   entries.reserve(left_value.node_set.size());
-
-   std::optional<std::string> combined_override = left_value.node_set_string_override;
-
-   for (size_t index = 0; index < left_value.node_set.size(); ++index) {
-      XTag *node = left_value.node_set[index];
-      const XMLAttrib *attribute = nullptr;
-      if (index < left_value.node_set_attributes.size()) attribute = left_value.node_set_attributes[index];
-
-      NodeIdentity identity { node, attribute };
-      if (right_entries.contains(identity)) continue;
-      if (not inserted.insert(identity).second) continue;
-
-      SetEntry entry;
-      entry.node = node;
-      entry.attribute = attribute;
-
-      if (index < left_value.node_set_string_values.size()) entry.string_value = left_value.node_set_string_values[index];
-      else entry.string_value = XPathVal::node_string_value(node);
-
-      if (not combined_override.has_value()) combined_override = entry.string_value;
-
-      entries.push_back(std::move(entry));
-   }
-
-   bool enforce_document_order = prolog_ordering_is_ordered();
-
-   if (enforce_document_order)
-   {
-      std::stable_sort(entries.begin(), entries.end(), [this](const SetEntry &LeftEntry, const SetEntry &RightEntry) {
-         if (LeftEntry.node IS RightEntry.node) return false;
-         return axis_evaluator.is_before_in_document_order(LeftEntry.node, RightEntry.node);
-      });
-   }
-
-   NODES combined_nodes;
-   std::vector<const XMLAttrib *> combined_attributes;
-   std::vector<std::string> combined_strings;
-   combined_nodes.reserve(entries.size());
-   combined_attributes.reserve(entries.size());
-   combined_strings.reserve(entries.size());
-
-   for (const auto &entry : entries) {
-      combined_nodes.push_back(entry.node);
-      combined_attributes.push_back(entry.attribute);
-      combined_strings.push_back(entry.string_value);
-   }
-
-   context = saved_context;
-   context_stack = saved_context_stack;
-   expression_unsupported = saved_expression_unsupported;
-
-   if (combined_nodes.empty()) return XPathVal(NODES());
-
-   XPathVal result(combined_nodes, combined_override, std::move(combined_strings), std::move(combined_attributes));
-   if (not enforce_document_order) result.preserve_node_order = true;
    return result;
 }
 
@@ -1377,35 +950,6 @@ uint32_t XPathEvaluator::register_constructor_namespace(const std::string &URI) 
 {
    if (URI.empty()) return 0;
    return xml ? xml->registerNamespace(URI) : kt::strhash(URI);
-}
-
-//********************************************************************************************************************
-// Resolves a prefix within the chained constructor namespace scopes, honouring the nearest declaration and falling
-// back to the default namespace when the prefix is empty.
-
-std::optional<uint32_t> XPathEvaluator::resolve_constructor_prefix(const ConstructorNamespaceScope &Scope,
-   std::string_view Prefix) const
-{
-   std::string prefix_key(Prefix);
-   const ConstructorNamespaceScope *ns_scope = &Scope;
-
-   if (prefix_key.empty()) {
-      while (ns_scope) {
-         if (ns_scope->default_namespace.has_value()) return ns_scope->default_namespace;
-         ns_scope = ns_scope->parent;
-      }
-      return uint32_t{0};
-   }
-
-   while (ns_scope) {
-      auto iter = ns_scope->prefix_bindings.find(prefix_key);
-      if (iter != ns_scope->prefix_bindings.end()) return iter->second;
-      ns_scope = ns_scope->parent;
-   }
-
-   if (Prefix IS "xml") return register_constructor_namespace(std::string(xml_namespace_uri));
-   if (auto uri = resolve_namespace_uri(context, Prefix)) return register_constructor_namespace(*uri);
-   return std::nullopt;
 }
 
 //********************************************************************************************************************
@@ -1497,6 +1041,27 @@ static bool visit_constructor_items(XPathEvaluator &Evaluator, const XPathVal &V
 }
 
 //********************************************************************************************************************
+// Copy the binding along with a constructed attribute.  Use a fresh prefix if the parent already binds it elsewhere.
+
+static std::string bind_constructor_attribute(XTag &Parent, const XTag &Owner, const std::string &Name)
+{
+   auto colon = Name.find(':');
+   if ((colon IS Name.npos) or (Owner.ID >= 0)) return Name;
+   auto prefix = Name.substr(0, colon);
+   if (prefix IS "xml") return Name;
+   auto uri = extXML::resolvePrefix(prefix, Owner, true);
+   if (not uri) return Name;
+
+   size_t suffix = 0;
+   while (auto existing = extXML::resolvePrefix(prefix, Parent, true)) {
+      if (*existing IS *uri) return prefix + Name.substr(colon);
+      prefix = std::format("ns{}", suffix++);
+   }
+   Parent.Attribs.emplace_back("xmlns:" + prefix, *uri);
+   return prefix + Name.substr(colon);
+}
+
+//********************************************************************************************************************
 // Append one enclosed expression at a time.  Separate adjacent atomic values within the expression with spaces, but
 // never insert a separator across a node or expression boundary.  Cloned nodes keep their newly allocated IDs.
 
@@ -1537,13 +1102,14 @@ bool XPathEvaluator::append_constructor_sequence(XTag &Parent, const XPathVal &V
       auto *attribute = Index < Sequence.node_set_attributes.size() ? Sequence.node_set_attributes[Index] : nullptr;
       if (attribute) {
          if (attribute->Name.empty()) return true;
+         auto name = bind_constructor_attribute(Parent, *node, attribute->Name);
          for (size_t i = 1; i < Parent.Attribs.size(); ++i) {
-            if (Parent.Attribs[i].Name IS attribute->Name) {
+            if (Parent.Attribs[i].Name IS name) {
                record_error("XQDY0025: Duplicate attribute name in constructor content.", nullptr, true);
                return false;
             }
          }
-         Parent.Attribs.emplace_back(attribute->Name, attribute->Value);
+         Parent.Attribs.emplace_back(std::move(name), attribute->Value);
          return true;
       }
 
@@ -1714,7 +1280,8 @@ std::optional<std::string> XPathEvaluator::evaluate_constructor_content_string(c
 // captured by the parser.  The resulting string retains the raw QName form so later stages can validate namespace
 // bindings.
 
-std::optional<std::string> XPathEvaluator::evaluate_constructor_name_string(const XPathNode *Node, uint32_t CurrentPrefix)
+std::optional<std::string> XPathEvaluator::evaluate_constructor_name_string(const XPathNode *Node,
+   uint32_t CurrentPrefix, bool *IsQName)
 {
    kt::Log log("XPath");
 
@@ -1734,6 +1301,7 @@ std::optional<std::string> XPathEvaluator::evaluate_constructor_name_string(cons
       return std::nullopt;
    }
 
+   if (IsQName) *IsQName = value.get_schema_type() IS xml::schema::SchemaType::XSQName;
    std::string raw = value.to_string();
    if (release_constructed_nodes(previous_constructed)) next_constructed_node_id = saved_id;
    return trim_constructor_whitespace(raw);
@@ -1786,15 +1354,7 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
 
    kt::vector<XMLAttrib> element_attributes;
 
-   std::string element_name;
-   if (info->prefix.empty()) element_name = info->name;
-   else {
-      element_name = info->prefix;
-      element_name += ':';
-      element_name += info->name;
-   }
-
-   element_attributes.emplace_back(element_name, "");
+   element_attributes.emplace_back(format_qname(info->prefix, info->name), "");
 
    for (const auto &entry : evaluated_attributes) {
       const auto *attribute = entry.definition;
@@ -1817,31 +1377,38 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
             return std::nullopt;
          }
 
-         element_scope.prefix_bindings[attribute->name] = register_constructor_namespace(value);
+         element_scope.prefix_bindings[attribute->name] = { register_constructor_namespace(value), value };
       }
 
-      std::string attribute_name;
-      if (attribute->prefix.empty()) attribute_name = attribute->name;
-      else {
-         attribute_name = attribute->prefix;
-         attribute_name += ':';
-         attribute_name += attribute->name;
-      }
+      auto attribute_name = format_qname(attribute->prefix, attribute->name);
 
       element_attributes.emplace_back(attribute_name, value);
    }
 
-   // Retain inherited prefix bindings on detached constructors so consumers can import the namespace URIs.
-   auto retain_prefix = [&](std::string_view Prefix, uint32_t Namespace) {
-      if (xml or Prefix.empty() or (Prefix IS "xml")) return;
-      const std::string prefix(Prefix);
+   // Keep bindings used by this element and its attributes on the tag itself.  When copying computed attributes
+   // we can only inspect local declarations, even when the query has an XML document.
+
+   auto retain_prefix = [&](const std::string &Prefix) -> std::optional<uint32_t> {
+      if (Prefix IS "xml") return register_constructor_namespace(std::string(xml_namespace_uri));
+
       for (const auto *scope = &element_scope; scope; scope = scope->parent) {
-         if (scope->prefix_bindings.contains(prefix)) return;
+         auto it = scope->prefix_bindings.find(Prefix);
+         if (it IS scope->prefix_bindings.end()) continue;
+
+         if (scope != &element_scope) {
+            element_scope.prefix_bindings.emplace(Prefix, it->second);
+            element_attributes.emplace_back("xmlns:" + Prefix, it->second.uri);
+         }
+         return it->second.id;
       }
-      if (auto uri = resolve_namespace_uri(context, Prefix)) {
-         element_scope.prefix_bindings.emplace(prefix, Namespace);
-         element_attributes.emplace_back("xmlns:" + prefix, *uri);
-      }
+
+      auto uri = resolve_namespace_uri(context, Prefix);
+      if (not uri) return std::nullopt;
+
+      auto id = register_constructor_namespace(*uri);
+      element_scope.prefix_bindings.emplace(Prefix, ConstructorNamespaceScope::Binding{ id, *uri });
+      element_attributes.emplace_back("xmlns:" + Prefix, *uri);
+      return id;
    };
 
    for (const auto &entry : evaluated_attributes) {
@@ -1850,23 +1417,12 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
 
       if (attribute->is_namespace_declaration) continue;
 
-      if (not attribute->prefix.empty()) {
-         auto resolved = resolve_constructor_prefix(element_scope, attribute->prefix);
-         if (not resolved.has_value())
-         {
-            record_error("XQDY0064: Attribute prefix is not bound in constructor scope.", Node, true);
-            return std::nullopt;
-         }
-         retain_prefix(attribute->prefix, *resolved);
+      if (not attribute->prefix.empty() and not retain_prefix(attribute->prefix)) {
+         record_error("XQDY0064: Attribute prefix is not bound in constructor scope.", Node, true);
+         return std::nullopt;
       }
 
-      std::string attribute_name;
-      if (attribute->prefix.empty()) attribute_name = attribute->name;
-      else {
-         attribute_name = attribute->prefix;
-         attribute_name += ':';
-         attribute_name += attribute->name;
-      }
+      auto attribute_name = format_qname(attribute->prefix, attribute->name);
 
       log.trace("Adding attribute '%s' with value '%s'", attribute_name.c_str(), value.c_str());
       element_attributes.emplace_back(attribute_name, value);
@@ -1875,13 +1431,12 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
    uint32_t namespace_id = 0;
    if (not info->namespace_uri.empty()) namespace_id = register_constructor_namespace(info->namespace_uri);
    else if (not info->prefix.empty()) {
-      auto resolved = resolve_constructor_prefix(element_scope, info->prefix);
+      auto resolved = retain_prefix(info->prefix);
       if (not resolved.has_value()) {
          record_error("XQDY0064: Element prefix is not declared within constructor scope.", Node, true);
          return std::nullopt;
       }
       namespace_id = *resolved;
-      retain_prefix(info->prefix, namespace_id);
    }
    else if (element_scope.default_namespace.has_value()) namespace_id = *element_scope.default_namespace;
    else if (auto uri = resolve_default_element_namespace(context)) {
@@ -1963,6 +1518,111 @@ XPathVal XPathEvaluator::evaluate_direct_element_constructor(const XPathNode *No
 }
 
 //********************************************************************************************************************
+// Resolve static and dynamic constructor names once, retaining the namespace separately from the lexical name.
+
+static std::optional<ConstructorQName> resolve_computed_constructor_qname(XPathEvaluator &Evaluator,
+   const XPathNode *Node, uint32_t CurrentPrefix)
+{
+   const auto *info = Node->get_constructor_info();
+   if (not info) {
+      Evaluator.record_error("Computed constructor is missing metadata.", Node, true);
+      return std::nullopt;
+   }
+
+   ConstructorQName name;
+   bool expanded = false;
+   if (auto expression = Node->get_name_expression()) {
+      bool is_qname = false;
+      auto value = Evaluator.evaluate_constructor_name_string(expression, CurrentPrefix, &is_qname);
+      if (not value) return std::nullopt;
+      expanded = is_qname or value->starts_with("Q{");
+      name = parse_constructor_qname_string(*value, is_qname);
+   }
+   else name = { true, info->prefix, info->name, info->namespace_uri };
+
+   if (not name.valid or name.local.empty()) {
+      Evaluator.record_error("Computed constructor name must resolve to a QName.", Node, true);
+      return std::nullopt;
+   }
+
+   bool attribute = Node->type IS XQueryNodeType::COMPUTED_ATTRIBUTE_CONSTRUCTOR;
+   if (not attribute and not expanded and name.prefix.empty() and name.namespace_uri.empty()) {
+      if (auto uri = resolve_default_element_namespace(Evaluator.context)) name.namespace_uri = *uri;
+   }
+   else if (name.namespace_uri.empty() and not name.prefix.empty()) {
+      if (auto uri = resolve_namespace_uri(Evaluator.context, name.prefix)) name.namespace_uri = *uri;
+      else name.namespace_uri = find_in_scope_namespace(Evaluator.context.context_node, Evaluator.xml, name.prefix);
+      if (not Node->has_name_expression() and (name.namespace_uri.empty() or (name.prefix IS "xmlns"))) {
+         Evaluator.record_error("XPST0081: Constructor prefix is not bound in the static context.", Node, true);
+         return std::nullopt;
+      }
+      if (name.namespace_uri.empty()) {
+         Evaluator.record_error("XQDY0064: Constructor prefix is not bound in scope.", Node, true);
+         return std::nullopt;
+      }
+   }
+
+   if (attribute and name.prefix.empty() and not name.namespace_uri.empty()) {
+      name.prefix = name.namespace_uri IS xml_namespace_uri ? "xml" : "ns0";
+   }
+   if ((name.prefix IS "xmlns") or (name.namespace_uri IS xmlns_namespace_uri) or
+       ((name.prefix IS "xml") != (name.namespace_uri IS xml_namespace_uri)) or
+       (attribute and name.namespace_uri.empty() and (name.local IS "xmlns"))) {
+      Evaluator.record_error(attribute ? "XQDY0044: Invalid namespace for computed attribute." :
+         "XQDY0096: Invalid namespace for computed element.", Node, true);
+      return std::nullopt;
+   }
+   return name;
+}
+
+//********************************************************************************************************************
+// Detached nodes need a local binding for QName accessors and consumers copying the tree into another document.
+
+static void retain_computed_namespace(kt::vector<XMLAttrib> &Attributes, const ConstructorQName &Name)
+{
+   if (Name.namespace_uri.empty() or (Name.prefix IS "xml")) return;
+   Attributes.emplace_back(Name.prefix.empty() ? "xmlns" : "xmlns:" + Name.prefix, Name.namespace_uri);
+}
+
+//********************************************************************************************************************
+
+bool XPathEvaluator::populate_constructor_children(XTag &Parent, const XPathNode *Content, uint32_t CurrentPrefix)
+{
+   if (not Content) return true;
+   if (not Content->value.empty()) {
+      auto text = prepare_constructor_text(Content->value, true);
+      if (text) {
+         if (not charge_sandbox_constructed_node()) return false;
+         kt::vector<XMLAttrib> attributes;
+         attributes.emplace_back("", *text);
+         auto &child = Parent.Children.emplace_back(next_constructed_node_id--, 0, attributes);
+         child.ParentID = Parent.ID;
+      }
+   }
+   else if (auto *expr = Content->get_child(0)) {
+      size_t previous_constructed = constructed_nodes.size();
+      auto value = evaluate_expression(expr, CurrentPrefix);
+      if (expression_unsupported or not append_constructor_sequence(Parent, value)) return false;
+      release_constructed_nodes(previous_constructed);
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+
+XPathVal XPathEvaluator::store_leaf_constructed_node(XTF Flags, const std::string &Name, const std::string &Content)
+{
+   if (not charge_sandbox_constructed_node()) return XPathVal();
+   kt::vector<XMLAttrib> attributes;
+   attributes.emplace_back(Name, Content);
+   auto &node = constructed_nodes.emplace_back(std::make_unique<XTag>(next_constructed_node_id--, 0, attributes));
+   node->ParentID = 0;
+   node->Flags = Flags;
+   node->NamespaceID = 0;
+   return XPathVal(NODES{node.get()}, Content, {Content});
+}
+
+//********************************************************************************************************************
 // Handles computed element constructors where the element name or namespace is driven by runtime expressions.  The
 // method prepares the namespace scope and evaluates the content sequence before emitting the constructed element.
 
@@ -1973,98 +1633,20 @@ XPathVal XPathEvaluator::evaluate_computed_element_constructor(const XPathNode *
       return XPathVal();
    }
 
-   const auto *constructor_info = Node->get_constructor_info();
-   if (not constructor_info) {
-      record_error("Computed element constructor is missing metadata.", Node, true);
-      return XPathVal();
-   }
-
-   ConstructorQName name_info;
-
-   if (Node->has_name_expression()) {
-      auto name_string = evaluate_constructor_name_string(Node->get_name_expression(), CurrentPrefix);
-      if (not name_string) return XPathVal();
-
-      auto parsed = parse_constructor_qname_string(*name_string);
-      if (not parsed.valid) {
-         record_error("Computed element name must resolve to a QName.", Node, true);
-         return XPathVal();
-      }
-
-      name_info = std::move(parsed);
-   }
-   else {
-      name_info.valid = true;
-      name_info.prefix = constructor_info->prefix;
-      name_info.local = constructor_info->name;
-      name_info.namespace_uri = constructor_info->namespace_uri;
-   }
-
-   if (name_info.local.empty()) {
-      record_error("Computed element constructor requires a local name.", Node, true);
-      return XPathVal();
-   }
-
-   auto resolve_prefix_in_context = [&](std::string_view Prefix) -> std::optional<uint32_t> {
-      if (Prefix.empty()) return uint32_t{0};
-      if (not xml) [[unlikely]] return std::nullopt;
-      if (Prefix.compare("xml") IS 0) return register_constructor_namespace("http://www.w3.org/XML/1998/namespace");
-      if (not context.context_node) [[unlikely]] return std::nullopt;
-
-      uint32_t resolved_hash = 0;
-      if (!xml->resolvePrefix(Prefix, context.context_node->ID, resolved_hash)) return resolved_hash;
-      return std::nullopt;
-   };
-
-   uint32_t namespace_id = 0;
-   if (not name_info.namespace_uri.empty()) namespace_id = register_constructor_namespace(name_info.namespace_uri);
-   else if (not name_info.prefix.empty()) {
-      auto resolved = resolve_prefix_in_context(name_info.prefix);
-      if (not resolved.has_value()) {
-         record_error("XQDY0064: Element prefix is not bound in scope.", Node, true);
-         return XPathVal();
-      }
-      namespace_id = *resolved;
-   }
-
-   std::string element_name;
-   if (name_info.prefix.empty()) element_name = name_info.local;
-   else {
-      element_name = name_info.prefix;
-      element_name += ':';
-      element_name += name_info.local;
-   }
+   auto name = resolve_computed_constructor_qname(*this, Node, CurrentPrefix);
+   if (not name) return XPathVal();
 
    kt::vector<XMLAttrib> element_attributes;
-   element_attributes.emplace_back(element_name, "");
+   element_attributes.emplace_back(format_qname(name->prefix, name->local), "");
+   retain_computed_namespace(element_attributes, *name);
 
    if (not charge_sandbox_constructed_node()) return XPathVal();
    XTag element(next_constructed_node_id--, 0, element_attributes);
    element.ParentID = 0;
    element.Flags = XTF::NIL;
-   element.NamespaceID = namespace_id;
+   element.NamespaceID = register_constructor_namespace(name->namespace_uri);
 
-   if (const auto *content_node = Node->get_child_safe(0)) {
-      if (not content_node->value.empty()) {
-         auto text_value = prepare_constructor_text(content_node->value, true);
-         if (text_value.has_value()) {
-            kt::vector<XMLAttrib> text_attribs;
-            text_attribs.emplace_back("", *text_value);
-            if (not charge_sandbox_constructed_node()) return XPathVal();
-            XTag text_node(next_constructed_node_id--, 0, text_attribs);
-            text_node.ParentID = element.ID;
-            element.Children.push_back(std::move(text_node));
-         }
-      }
-      else if (const auto *expr = content_node->get_child_safe(0)) {
-         size_t previous_constructed = constructed_nodes.size();
-         XPathVal value = evaluate_expression(expr, CurrentPrefix);
-         if (expression_unsupported) return XPathVal();
-         if (not append_constructor_sequence(element, value)) return XPathVal();
-         release_constructed_nodes(previous_constructed);
-      }
-   }
-
+   if (not populate_constructor_children(element, Node->get_child(0), CurrentPrefix)) return XPathVal();
    return store_constructed_tree(std::move(element));
 }
 
@@ -2079,70 +1661,8 @@ XPathVal XPathEvaluator::evaluate_computed_attribute_constructor(const XPathNode
       return XPathVal();
    }
 
-   const auto *constructor_info = Node->get_constructor_info();
-   if (not constructor_info) {
-      record_error("Computed attribute constructor is missing metadata.", Node, true);
-      return XPathVal();
-   }
-
-   ConstructorQName name_info;
-
-   if (Node->has_name_expression()) {
-      auto name_string = evaluate_constructor_name_string(Node->get_name_expression(), CurrentPrefix);
-      if (not name_string) return XPathVal();
-
-      auto parsed = parse_constructor_qname_string(*name_string);
-      if (not parsed.valid) {
-         record_error("Computed attribute name must resolve to a QName.", Node, true);
-         return XPathVal();
-      }
-
-      if (not parsed.prefix.empty()) name_info.prefix = parsed.prefix;
-      name_info.local = parsed.local;
-      name_info.namespace_uri = parsed.namespace_uri;
-      name_info.valid = true;
-   }
-   else {
-      name_info.valid = true;
-      name_info.prefix = constructor_info->prefix;
-      name_info.local = constructor_info->name;
-      name_info.namespace_uri = constructor_info->namespace_uri;
-   }
-
-   if (name_info.local.empty()) {
-      record_error("Computed attribute constructor requires a local name.", Node, true);
-      return XPathVal();
-   }
-
-   auto resolve_prefix_in_context = [&](std::string_view Prefix) -> std::optional<uint32_t> {
-      if (Prefix.empty()) return uint32_t{0};
-      if (not xml) [[unlikely]] return std::nullopt;
-      if (Prefix.compare("xml") IS 0) return register_constructor_namespace("http://www.w3.org/XML/1998/namespace");
-      if (not context.context_node) [[unlikely]] return std::nullopt;
-
-      uint32_t resolved_hash = 0;
-      if (!xml->resolvePrefix(Prefix, context.context_node->ID, resolved_hash)) return resolved_hash;
-      return std::nullopt;
-   };
-
-   uint32_t namespace_id = 0;
-   if (not name_info.namespace_uri.empty()) namespace_id = register_constructor_namespace(name_info.namespace_uri);
-   else if (not name_info.prefix.empty()) {
-      auto resolved = resolve_prefix_in_context(name_info.prefix);
-      if (not resolved.has_value()) {
-         record_error("XQDY0064: Attribute prefix is not bound in scope.", Node, true);
-         return XPathVal();
-      }
-      namespace_id = *resolved;
-   }
-
-   std::string attribute_name;
-   if (name_info.prefix.empty()) attribute_name = name_info.local;
-   else {
-      attribute_name = name_info.prefix;
-      attribute_name += ':';
-      attribute_name += name_info.local;
-   }
+   auto name = resolve_computed_constructor_qname(*this, Node, CurrentPrefix);
+   if (not name) return XPathVal();
 
    const XPathNode *content_node = Node->get_child_safe(0);
    auto value_string = evaluate_constructor_content_string(content_node, CurrentPrefix, false, false);
@@ -2150,13 +1670,14 @@ XPathVal XPathEvaluator::evaluate_computed_attribute_constructor(const XPathNode
 
    kt::vector<XMLAttrib> attribute_attribs;
    attribute_attribs.emplace_back("$attribute", "");
-   attribute_attribs.emplace_back(attribute_name, *value_string);
+   attribute_attribs.emplace_back(format_qname(name->prefix, name->local), *value_string);
+   retain_computed_namespace(attribute_attribs, *name);
 
    if (not charge_sandbox_constructed_node()) return XPathVal();
    XTag attribute_tag(next_constructed_node_id--, 0, attribute_attribs);
    attribute_tag.ParentID = 0;
    attribute_tag.Flags = XTF::NIL;
-   attribute_tag.NamespaceID = namespace_id;
+   attribute_tag.NamespaceID = register_constructor_namespace(name->namespace_uri);
 
    auto stored = std::make_unique<XTag>(std::move(attribute_tag));
    XTag *owner = stored.get();
@@ -2188,26 +1709,7 @@ XPathVal XPathEvaluator::evaluate_text_constructor(const XPathNode *Node, uint32
    auto content = evaluate_constructor_content_string(content_node, CurrentPrefix, true, preserve_construction);
    if (not content) return XPathVal();
 
-   kt::vector<XMLAttrib> text_attribs;
-   text_attribs.emplace_back("", *content);
-
-   if (not charge_sandbox_constructed_node()) return XPathVal();
-   XTag text_node(next_constructed_node_id--, 0, text_attribs);
-   text_node.ParentID = 0;
-   text_node.Flags = XTF::NIL;
-   text_node.NamespaceID = 0;
-
-   auto stored = std::make_unique<XTag>(std::move(text_node));
-   XTag *root = stored.get();
-   constructed_nodes.push_back(std::move(stored));
-
-   NODES nodes;
-   nodes.push_back(root);
-
-   std::vector<std::string> string_values;
-   string_values.push_back(*content);
-
-   return XPathVal(nodes, *content, std::move(string_values));
+   return store_leaf_constructed_node(XTF::NIL, "", *content);
 }
 
 //********************************************************************************************************************
@@ -2236,26 +1738,7 @@ XPathVal XPathEvaluator::evaluate_comment_constructor(const XPathNode *Node, uin
       return XPathVal();
    }
 
-   kt::vector<XMLAttrib> comment_attribs;
-   comment_attribs.emplace_back("", *content);
-
-   if (not charge_sandbox_constructed_node()) return XPathVal();
-   XTag comment_node(next_constructed_node_id--, 0, comment_attribs);
-   comment_node.ParentID = 0;
-   comment_node.Flags = XTF::COMMENT;
-   comment_node.NamespaceID = 0;
-
-   auto stored = std::make_unique<XTag>(std::move(comment_node));
-   XTag *root = stored.get();
-   constructed_nodes.push_back(std::move(stored));
-
-   NODES nodes;
-   nodes.push_back(root);
-
-   std::vector<std::string> string_values;
-   string_values.push_back(*content);
-
-   return XPathVal(nodes, *content, std::move(string_values));
+   return store_leaf_constructed_node(XTF::COMMENT, "", *content);
 }
 
 //********************************************************************************************************************
@@ -2300,28 +1783,7 @@ XPathVal XPathEvaluator::evaluate_pi_constructor(const XPathNode *Node, uint32_t
       return XPathVal();
    }
 
-   std::string attribute_name = "?" + target;
-
-   kt::vector<XMLAttrib> instruction_attribs;
-   instruction_attribs.emplace_back(attribute_name, *content);
-
-   if (not charge_sandbox_constructed_node()) return XPathVal();
-   XTag instruction(next_constructed_node_id--, 0, instruction_attribs);
-   instruction.ParentID = 0;
-   instruction.Flags = XTF::INSTRUCTION;
-   instruction.NamespaceID = 0;
-
-   auto stored = std::make_unique<XTag>(std::move(instruction));
-   XTag *root = stored.get();
-   constructed_nodes.push_back(std::move(stored));
-
-   NODES nodes;
-   nodes.push_back(root);
-
-   std::vector<std::string> string_values;
-   string_values.push_back(*content);
-
-   return XPathVal(nodes, *content, std::move(string_values));
+   return store_leaf_constructed_node(XTF::INSTRUCTION, "?" + target, *content);
 }
 
 //********************************************************************************************************************
@@ -2344,27 +1806,7 @@ XPathVal XPathEvaluator::evaluate_document_constructor(const XPathNode *Node, ui
    document_node.Flags = XTF::NIL;
    document_node.NamespaceID = 0;
 
-   if (const auto *content_node = Node->get_child_safe(0)) {
-      if (not content_node->value.empty()) {
-         auto text_value = prepare_constructor_text(content_node->value, true);
-         if (text_value.has_value()) {
-            kt::vector<XMLAttrib> text_attribs;
-            text_attribs.emplace_back("", *text_value);
-            if (not charge_sandbox_constructed_node()) return XPathVal();
-            XTag text_node(next_constructed_node_id--, 0, text_attribs);
-            text_node.ParentID = document_node.ID;
-            document_node.Children.push_back(std::move(text_node));
-         }
-      }
-      else if (const auto *expr = content_node->get_child_safe(0)) {
-         size_t previous_constructed = constructed_nodes.size();
-         XPathVal value = evaluate_expression(expr, CurrentPrefix);
-         if (expression_unsupported) return XPathVal();
-         if (not append_constructor_sequence(document_node, value)) return XPathVal();
-         release_constructed_nodes(previous_constructed);
-      }
-   }
-
+   if (not populate_constructor_children(document_node, Node->get_child(0), CurrentPrefix)) return XPathVal();
    return store_constructed_tree(std::move(document_node));
 }
 

@@ -25,6 +25,20 @@ end
 
 -----------------------------------------------------------------------------------------------------------------------
 
+@Test function RegexDiagnostics()
+   for _, fn in array<str> { 'matches', 'tokenize', 'analyze-string', 'replace' } do
+      local replacement = (fn is 'replace') ? ', "replacement"' : ''
+      for pattern, code in pairs({ ['"x"'] = 'FORX0001', ['"["'] = 'FORX0002' }) do
+         local flags = (code is 'FORX0001') ? ', "z"' : ''
+         local query = f'{fn}("text", {pattern}{replacement}{flags})'
+         local err = glTestXML.mtEvaluate(query)
+         assert(err != ERR_Okay and glTestXML.errorMsg.find(code) != nil, f'{query} should report {code}')
+      end
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
 @Test function StringFunctions()
    xml = glTestXML
 

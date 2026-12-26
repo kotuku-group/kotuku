@@ -10,6 +10,7 @@
 //            https://www.w3.org/2005/xqt-errors/
 //********************************************************************************************************************
 
+#include <string>
 #include <string_view>
 
 namespace xquery {
@@ -76,20 +77,6 @@ inline std::string export_not_in_namespace(std::string_view component_type, std:
    message.append(expected_namespace);
    message.append("' of the library module.");
    return format_error(XQST0048, message);
-}
-
-inline std::string module_not_found(std::string_view namespace_uri) {
-   std::string message = "Cannot locate module for namespace '";
-   message.append(namespace_uri);
-   message.append("'.  No valid location hints were provided or all locations failed to load.");
-   return format_error(XQST0059, message);
-}
-
-inline std::string module_location_not_found(std::string_view location) {
-   std::string message = "Cannot access module file at location '";
-   message.append(location);
-   message.append("'.  File does not exist or is not accessible.");
-   return format_error(XQST0059, message);
 }
 
 inline std::string circular_module_dependency(std::string_view namespace_uri) {

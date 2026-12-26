@@ -95,7 +95,6 @@ constexpr std::array multi_char_operators{
    std::pair{ std::string_view(".."), XPathTokenType::DOUBLE_DOT },
    std::pair{ std::string_view("::"), XPathTokenType::AXIS_SEPARATOR },
    std::pair{ std::string_view("!="), XPathTokenType::NOT_EQUALS },
-   std::pair{ std::string_view("<="), XPathTokenType::LESS_EQUAL },
    std::pair{ std::string_view(">="), XPathTokenType::GREATER_EQUAL },
    std::pair{ std::string_view(":="), XPathTokenType::ASSIGN }
 };
@@ -162,11 +161,6 @@ char XPathTokeniser::current() const
 void XPathTokeniser::advance()
 {
    if (position < length) position++;
-}
-
-bool XPathTokeniser::has_more() const
-{
-   return position < length;
 }
 
 //********************************************************************************************************************
@@ -236,9 +230,6 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
             if (depth) tokens.emplace_back(XPathTokenType::UNKNOWN, input.substr(start, 2), start, 2);
             continue;
          }
-      }
-      else if (position >= length) {
-         break;
       }
 
       if (in_constructor_content) {
@@ -457,7 +448,7 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
             if (current() IS '\'' or current() IS '"') {
                token = scan_string(current(), block);
             }
-            else if (is_digit(current()) or (current() IS '.' and is_digit(peek(1)))) {
+            else if (is_digit(current())) {
                token = scan_number();
             }
             else if (is_name_start_char(current())) {
@@ -834,7 +825,6 @@ XPathToken XPathTokeniser::scan_attribute_value(char QuoteChar, bool ProcessTemp
 
    auto content_view = input.substr(start + 1, content_end - (start + 1));
    XPathToken token(XPathTokenType::STRING, content_view, start, position - start);
-   token.is_attribute_value = true;
    token.attribute_value_parts = std::move(parts);
 
    return token;
@@ -865,7 +855,6 @@ XPathToken XPathTokeniser::scan_operator()
          if (is_digit(peek(1))) return scan_number();
          position++;
          return XPathToken(XPathTokenType::DOT, single_char, start, 1);
-      case '*': position++; return XPathToken(XPathTokenType::WILDCARD, single_char, start, 1);
       case '[': position++; return XPathToken(XPathTokenType::LBRACKET, single_char, start, 1);
       case ']': position++; return XPathToken(XPathTokenType::RBRACKET, single_char, start, 1);
       case '(': position++; return XPathToken(XPathTokenType::LPAREN, single_char, start, 1);
@@ -875,7 +864,6 @@ XPathToken XPathTokeniser::scan_operator()
       case ';': position++; return XPathToken(XPathTokenType::SEMICOLON, single_char, start, 1);
       case '|': position++; return XPathToken(XPathTokenType::PIPE, single_char, start, 1);
       case '=': position++; return XPathToken(XPathTokenType::EQUALS, single_char, start, 1);
-      case '<': position++; return XPathToken(XPathTokenType::LESS_THAN, single_char, start, 1);
       case '>': position++; return XPathToken(XPathTokenType::GREATER_THAN, single_char, start, 1);
       case '+': position++; return XPathToken(XPathTokenType::PLUS, single_char, start, 1);
       case '-': position++; return XPathToken(XPathTokenType::MINUS, single_char, start, 1);

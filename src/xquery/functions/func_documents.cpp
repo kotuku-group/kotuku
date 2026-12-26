@@ -69,7 +69,7 @@ static std::optional<std::string> get_context_directory(const XPathContext &Cont
 // URI's can absolute paths, e.g. temp:thing.xml or relative, e.g. thing.xml.  Relative paths will ultimately use the
 // current working path and it is the responsibility of the caller to manage the path prior to making queries.
 
-static bool resolve_resource_location(const XPathContext &Context, const std::string &URI, std::string &Resolved)
+static bool resolve_resource_location(const std::string &URI, std::string &Resolved)
 {
    if (URI.empty()) return false;
    if (is_string_uri(URI)) { Resolved = URI; return true; }
@@ -125,27 +125,9 @@ static XTag * locate_root_node(extXML *Document, XTag *Node)
 }
 
 //*********************************************************************************************************************
-// Split a string into tokens based on whitespace.
-
-static std::vector<std::string> split_whitespace_tokens(std::string_view Value)
-{
-   std::vector<std::string> tokens;
-   size_t offset = 0;
-
-   while (offset < Value.length()) {
-      while ((offset < Value.length()) and std::isspace((unsigned char)Value[offset])) offset++;
-      size_t start = offset;
-      while ((offset < Value.length()) and (not std::isspace((unsigned char)Value[offset]))) offset++;
-      if (offset > start) tokens.emplace_back(Value.substr(start, offset - start));
-   }
-
-   return tokens;
-}
-
-//*********************************************************************************************************************
 // Collect all nodes in the document that have an IDREF or IDREFS attribute matching one of the target IDs.
 
-static void collect_idref_matches(extXML *Document, const std::unordered_set<std::string> &Targets,
+static void collect_idref_matches(extXML *Document, const RequestedIDs &Targets,
    std::unordered_set<const XTag *> &Seen, kt::vector<XTag *> &Matches)
 {
    if ((!Document) or Targets.empty()) return;
@@ -165,13 +147,7 @@ static void collect_idref_matches(extXML *Document, const std::unordered_set<std
 
             if (kt::iequals(attrib.Name, "idref") or kt::iequals(attrib.Name, "xml:idref") or
                 kt::iequals(attrib.Name, "idrefs") or kt::iequals(attrib.Name, "xml:idrefs")) {
-               auto tokens = split_whitespace_tokens(attrib.Value);
-               bool matched = false;
-               for (const auto &token : tokens) {
-                  if (Targets.find(token) != Targets.end()) { matched = true; break; }
-               }
-
-               if (matched) {
+               if (matches_requested_id(Targets, attrib.Value)) {
                   if (Seen.insert(current).second) Matches.push_back(current);
                   break;
                }
@@ -237,14 +213,19 @@ XPathVal XPathFunctionLibrary::function_root(const std::vector<XPathVal> &Args, 
 }
 
 //*********************************************************************************************************************
+static bool allow_external_resource(const XPathContext &Context)
+{
+   if (not Context.eval->sandboxed()) return true;
+   Context.eval->fail_sandbox("FODC0002: External resource access is disabled in sandbox mode.");
+   return false;
+}
+
+//********************************************************************************************************************
 // The doc() function loads an XML document from a given URI and returns its top-level element nodes.
 
 XPathVal XPathFunctionLibrary::function_doc(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Context.eval->sandboxed()) {
-      Context.eval->fail_sandbox("FODC0002: External resource access is disabled in sandbox mode.");
-      return XPathVal();
-   }
+   if (not allow_external_resource(Context)) return XPathVal();
 
    if (Args.empty()) return XPathVal(kt::vector<XTag *>());
 
@@ -252,7 +233,7 @@ XPathVal XPathFunctionLibrary::function_doc(const std::vector<XPathVal> &Args, c
    if (uri.empty()) return XPathVal(kt::vector<XTag *>());
 
    std::string resolved;
-   if (!resolve_resource_location(Context, uri, resolved)) return XPathVal(kt::vector<XTag *>());
+   if (!resolve_resource_location(uri, resolved)) return XPathVal(kt::vector<XTag *>());
 
    auto document = load_document(Context.eval->parse_context, resolved);
    if (!document) return XPathVal(kt::vector<XTag *>());
@@ -280,7 +261,7 @@ XPathVal XPathFunctionLibrary::function_doc_available(const std::vector<XPathVal
    if (uri.empty()) return XPathVal(false);
 
    std::string resolved;
-   if (!resolve_resource_location(Context, uri, resolved)) return XPathVal(false);
+   if (!resolve_resource_location(uri, resolved)) return XPathVal(false);
 
    if (is_string_uri(resolved)) return XPathVal(true);
 
@@ -297,32 +278,30 @@ XPathVal XPathFunctionLibrary::function_doc_available(const std::vector<XPathVal
 }
 
 //*********************************************************************************************************************
+static std::vector<std::string> collection_entries(const std::vector<XPathVal> &Args, const XPathContext &Context)
+{
+   if (not Context.xml) return {};
+
+   std::string resolved;
+   if (Args.empty()) {
+      auto directory = get_context_directory(Context);
+      if (not directory) return {};
+      resolved = std::move(*directory);
+   }
+   else if (not resolve_resource_location(Args[0].to_string(), resolved)) return {};
+
+   if (is_string_uri(resolved)) return {};
+   return enumerate_collection(resolved);
+}
+
+//********************************************************************************************************************
 // The collection() function loads all XML documents in a given directory and returns their top-level element nodes.
 
 XPathVal XPathFunctionLibrary::function_collection(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Context.eval->sandboxed()) {
-      Context.eval->fail_sandbox("FODC0002: External resource access is disabled in sandbox mode.");
-      return XPathVal();
-   }
+   if (not allow_external_resource(Context)) return XPathVal();
 
-   if (!Context.xml) return XPathVal(kt::vector<XTag *>());
-
-   std::string resolved;
-   if (Args.empty()) {
-      auto base = get_context_directory(Context);
-      if (not base.has_value()) return XPathVal(kt::vector<XTag *>());
-      resolved = *base;
-   }
-   else {
-      std::string uri = Args[0].to_string();
-      if (uri.empty()) return XPathVal(kt::vector<XTag *>());
-      if (!resolve_resource_location(Context, uri, resolved)) return XPathVal(kt::vector<XTag *>());
-   }
-
-   if (is_string_uri(resolved)) return XPathVal(kt::vector<XTag *>());
-
-   auto entries = enumerate_collection(resolved);
+   auto entries = collection_entries(Args, Context);
    kt::vector<XTag *> nodes;
 
    for (const auto &entry : entries) {
@@ -343,28 +322,9 @@ XPathVal XPathFunctionLibrary::function_collection(const std::vector<XPathVal> &
 
 XPathVal XPathFunctionLibrary::function_uri_collection(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Context.eval->sandboxed()) {
-      Context.eval->fail_sandbox("FODC0002: External resource access is disabled in sandbox mode.");
-      return XPathVal();
-   }
+   if (not allow_external_resource(Context)) return XPathVal();
 
-   if (!Context.xml) return XPathVal(kt::vector<XTag *>());
-
-   std::string resolved;
-   if (Args.empty()) {
-      auto base = get_context_directory(Context);
-      if (not base.has_value()) return XPathVal(kt::vector<XTag *>());
-      resolved = *base;
-   }
-   else {
-      std::string uri = Args[0].to_string();
-      if (uri.empty()) return XPathVal(kt::vector<XTag *>());
-      if (!resolve_resource_location(Context, uri, resolved)) return XPathVal(kt::vector<XTag *>());
-   }
-
-   if (is_string_uri(resolved)) return XPathVal(kt::vector<XTag *>());
-
-   auto entries = enumerate_collection(resolved);
+   auto entries = collection_entries(Args, Context);
    kt::vector<XTag *> nodes;
    std::vector<std::string> values;
 
@@ -377,34 +337,32 @@ XPathVal XPathFunctionLibrary::function_uri_collection(const std::vector<XPathVa
 }
 
 //*********************************************************************************************************************
+static const std::string * load_unparsed_text(const std::vector<XPathVal> &Args, const XPathContext &Context)
+{
+   std::string resolved;
+   if (not resolve_resource_location(Args[0].to_string(), resolved)) return nullptr;
+
+   std::optional<std::string> encoding;
+   if (Args.size() > 1) {
+      auto value = Args[1].to_string();
+      if (not value.empty()) encoding = std::move(value);
+   }
+
+   std::string *text = nullptr;
+   if (not read_text_resource(*Context.eval, resolved, encoding, text)) return nullptr;
+   return text;
+}
+
+//********************************************************************************************************************
 // The unparsed-text() function loads a text resource from a given URI and returns its content as a string.
 
 XPathVal XPathFunctionLibrary::function_unparsed_text(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Context.eval->sandboxed()) {
-      Context.eval->fail_sandbox("FODC0002: External resource access is disabled in sandbox mode.");
-      return XPathVal();
-   }
+   if (not allow_external_resource(Context)) return XPathVal();
 
-   if (Args.empty()) return XPathVal(std::string());
-   if (!Context.xml) return XPathVal(std::string());
-
-   std::string uri = Args[0].to_string();
-   if (uri.empty()) return XPathVal(std::string());
-
-   std::optional<std::string> encoding;
-   if (Args.size() > 1) {
-      std::string value = Args[1].to_string();
-      if (not value.empty()) encoding = value;
-   }
-
-   std::string resolved;
-   if (!resolve_resource_location(Context, uri, resolved)) return XPathVal(std::string());
-
-   std::string *text;
-   if (!read_text_resource(*Context.eval, resolved, encoding, text)) return XPathVal(std::string());
-
-   return XPathVal(*text);
+   if (not Context.xml) return XPathVal(std::string());
+   auto *text = load_unparsed_text(Args, Context);
+   return XPathVal(text ? *text : std::string());
 }
 
 //*********************************************************************************************************************
@@ -415,23 +373,7 @@ XPathVal XPathFunctionLibrary::function_unparsed_text_available(const std::vecto
 {
    if (Context.eval->sandboxed()) return XPathVal(false);
 
-   if (Args.empty()) return XPathVal(false);
-
-   std::string uri = Args[0].to_string();
-   if (uri.empty()) return XPathVal(false);
-
-   std::optional<std::string> encoding;
-   if (Args.size() > 1) {
-      std::string value = Args[1].to_string();
-      if (not value.empty()) encoding = value;
-   }
-
-   std::string resolved;
-   if (!resolve_resource_location(Context, uri, resolved)) return XPathVal(false);
-
-   std::string *text;
-   if (read_text_resource(*Context.eval, resolved, encoding, text)) return XPathVal(true);
-   return XPathVal(false);
+   return XPathVal(load_unparsed_text(Args, Context) != nullptr);
 }
 
 //*********************************************************************************************************************
@@ -440,27 +382,10 @@ XPathVal XPathFunctionLibrary::function_unparsed_text_available(const std::vecto
 XPathVal XPathFunctionLibrary::function_unparsed_text_lines(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   if (Context.eval->sandboxed()) {
-      Context.eval->fail_sandbox("FODC0002: External resource access is disabled in sandbox mode.");
-      return XPathVal();
-   }
+   if (not allow_external_resource(Context)) return XPathVal();
 
-   if (Args.empty()) return XPathVal(kt::vector<XTag *>());
-
-   std::string uri = Args[0].to_string();
-   if (uri.empty()) return XPathVal(kt::vector<XTag *>());
-
-   std::optional<std::string> encoding;
-   if (Args.size() > 1) {
-      std::string value = Args[1].to_string();
-      if (not value.empty()) encoding = value;
-   }
-
-   std::string resolved;
-   if (!resolve_resource_location(Context, uri, resolved)) return XPathVal(kt::vector<XTag *>());
-
-   std::string *text;
-   if (!read_text_resource(*Context.eval, resolved, encoding, text)) return XPathVal(kt::vector<XTag *>());
+   auto *text = load_unparsed_text(Args, Context);
+   if (not text) return XPathVal(NODES{});
 
    std::vector<std::string> lines;
 
@@ -491,51 +416,7 @@ XPathVal XPathFunctionLibrary::function_idref(const std::vector<XPathVal> &Args,
    if (Args.empty()) return XPathVal(results);
    if (!Context.xml) return XPathVal(results);
 
-   std::unordered_set<std::string> requested_ids;
-
-   auto add_tokens = [&](const std::string &Value) {
-      auto tokens = split_whitespace_tokens(Value);
-      for (const auto &token : tokens) requested_ids.insert(token);
-   };
-
-   for (const auto &arg : Args) {
-      switch (arg.Type) {
-         case XPVT::NodeSet: {
-            if (not arg.node_set_string_values.empty()) {
-               for (const auto &entry : arg.node_set_string_values) add_tokens(entry);
-            }
-            else if (arg.node_set_string_override.has_value()) add_tokens(*arg.node_set_string_override);
-            else {
-               for (auto *node : arg.node_set) {
-                  if (not node) continue;
-                  add_tokens(node->getContent());
-               }
-            }
-            break;
-         }
-
-         case XPVT::String:
-         case XPVT::Date:
-         case XPVT::Time:
-         case XPVT::DateTime:
-            add_tokens(arg.StringValue);
-            break;
-
-         case XPVT::Boolean:
-            add_tokens(arg.to_string());
-            break;
-
-         case XPVT::Number:
-            if (not std::isnan(arg.NumberValue)) add_tokens(arg.to_string());
-            break;
-
-         case XPVT::Map:
-         case XPVT::Array:
-            // Maps and arrays cannot contribute IDREF tokens.
-            break;
-      }
-   }
-
+   auto requested_ids = collect_requested_ids(Args);
    if (requested_ids.empty()) return XPathVal(results);
 
    std::unordered_set<const XTag *> seen;

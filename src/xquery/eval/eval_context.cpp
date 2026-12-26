@@ -224,7 +224,6 @@ ERR XPathEvaluator::evaluate_ast(const XPathNode *Node, uint32_t CurrentPrefix)
       case XQueryNodeType::LITERAL:
       case XQueryNodeType::VARIABLE_REFERENCE:
       case XQueryNodeType::NUMBER:
-      case XQueryNodeType::STRING:
       case XQueryNodeType::CONDITIONAL:
       case XQueryNodeType::FOR_EXPRESSION:
       case XQueryNodeType::LET_EXPRESSION:

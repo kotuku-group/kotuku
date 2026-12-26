@@ -215,22 +215,6 @@ std::optional<SequenceTypeInfo> parse_sequence_type_literal(std::string_view Lit
 }
 
 //********************************************************************************************************************
-// Computes the number of items in a sequence value, accounting for node-sets and scalar values.
-
-static size_t sequence_item_count(const XPathVal &Value)
-{
-   if (Value.Type IS XPVT::NodeSet) {
-      size_t length = Value.node_set.size();
-      if (length < Value.node_set_attributes.size()) length = Value.node_set_attributes.size();
-      if (length < Value.node_set_string_values.size()) length = Value.node_set_string_values.size();
-      if ((length IS 0) and Value.node_set_string_override.has_value()) length = 1;
-      return length;
-   }
-
-   return Value.is_empty() ? 0 : 1;
-}
-
-//********************************************************************************************************************
 // Determines whether a value represents the literal empty sequence (()) rather than an atomic with empty content.
 
 static bool value_is_empty_sequence(const XPathVal &Value)
@@ -253,26 +237,7 @@ static bool value_is_empty_sequence(const XPathVal &Value)
 }
 
 //********************************************************************************************************************
-// Copies the storage payload from a public XPathValue into a runtime XPathVal instance.
-
-static XPathVal clone_xpath_value(const XPathValue &Source)
-{
-   XPathVal clone;
-   clone.Type = Source.Type;
-   clone.NumberValue = Source.NumberValue;
-   clone.StringValue = Source.StringValue;
-   clone.node_set = Source.node_set;
-   clone.node_set_string_override = Source.node_set_string_override;
-   clone.node_set_string_values = Source.node_set_string_values;
-   clone.node_set_attributes = Source.node_set_attributes;
-   clone.node_set_composite_values = Source.node_set_composite_values;
-   clone.preserve_node_order = Source.preserve_node_order;
-   clone.map_storage = Source.map_storage;
-   clone.array_storage = Source.array_storage;
-   return clone;
-}
-
-//********************************************************************************************************************
+// Scalar values, maps and arrays each count as one item even when their contents are empty.
 
 size_t for_sequence_length(const XPathVal &Value)
 {
@@ -312,7 +277,7 @@ XPathVal for_sequence_item(const XPathVal &Value, size_t Index)
    if (Value.Type != XPVT::NodeSet) return Value;
    const auto item = Index < Value.node_set_composite_values.size() ? Value.node_set_composite_values[Index] : nullptr;
    if (item and ((item->Type IS XPVT::Map) or (item->Type IS XPVT::Array))) {
-      return clone_xpath_value(*item);
+      return XPathVal(*item);
    }
    auto node = Index < Value.node_set.size() ? Value.node_set[Index] : nullptr;
    auto attribute = Index < Value.node_set_attributes.size() ? Value.node_set_attributes[Index] : nullptr;
@@ -365,7 +330,7 @@ static ERR resolve_variable_callback(XPathEvaluator &Evaluator, std::string_view
       }
    }
 
-   XPathVal resolved_value = clone_xpath_value(resolved_public);
+   XPathVal resolved_value(resolved_public);
    resolved_value.host_parameter = true;
    apply_host_type(resolved_public, resolved_value);
    auto inserted = Evaluator.resolved_callback_variables.insert_or_assign(cache_key, std::move(resolved_value));
@@ -396,7 +361,7 @@ XPathVal restore_sequence_item(const XPathValueSequence &Sequence)
 {
    if (Sequence.empty()) return XPathVal(NODES{});
 
-   auto value = clone_xpath_value(Sequence.items.front());
+   XPathVal value(Sequence.items.front());
    if (Sequence.types) {
       value.set_schema_type(Sequence.types->value_type);
       value.item_types = Sequence.types->item_types;
@@ -438,7 +403,7 @@ static bool gather_items_of_type(const XPathVal &Value, XPVT ExpectedType, std::
       bool saw_any = false;
       for (const auto &stored : Value.node_set_composite_values) {
          if (!stored) return false;
-         XPathVal clone = clone_xpath_value(*stored);
+         XPathVal clone(*stored);
          if (clone.Type != ExpectedType) return false;
          Items.push_back(std::move(clone));
          saw_any = true;
@@ -461,7 +426,7 @@ static bool gather_function_items(const XPathVal &Value, std::vector<XPathVal> &
       bool saw_any = false;
       for (const auto &stored : Value.node_set_composite_values) {
          if (!stored) return false;
-         XPathVal clone = clone_xpath_value(*stored);
+         XPathVal clone(*stored);
          if ((clone.Type != XPVT::Map) and (clone.Type != XPVT::Array)) return false;
          Items.push_back(std::move(clone));
          saw_any = true;
@@ -550,12 +515,9 @@ static bool function_sequence_matches_type(const XPathVal &Value)
 }
 
 //********************************************************************************************************************
-// Atomises a runtime value and enforces single-item cardinality for lookup keys.
-
-//********************************************************************************************************************
 // Extracts the string value of a node-set item at the specified index, with fallback to node string conversion.
 
-static std::string nodeset_item_string(const XPathVal &Value, size_t Index)
+std::string nodeset_item_string(const XPathVal &Value, size_t Index)
 {
    if (Index < Value.node_set_string_values.size()) return Value.node_set_string_values[Index];
 
@@ -580,7 +542,7 @@ XPathVal atomise_sequence_item(const XPathVal &Value, size_t Index)
 {
    if (Value.Type != XPVT::NodeSet) return Value;
    if ((Index < Value.node_set_composite_values.size()) and Value.node_set_composite_values[Index]) {
-      auto result = clone_xpath_value(*Value.node_set_composite_values[Index]);
+      XPathVal result(*Value.node_set_composite_values[Index]);
       if (auto type = Value.item_type(Index); type and (type->schema_type != xml::schema::SchemaType::XPathNodeSet)) {
          result.set_schema_type(type);
       }
@@ -598,7 +560,7 @@ XPathVal atomise_sequence_item(const XPathVal &Value, size_t Index)
 static std::optional<XPathVal> atomize_singleton(XPathEvaluator &Evaluator, const XPathVal &Value,
    const XPathNode *ContextNode, std::string_view Description)
 {
-   size_t item_count = sequence_item_count(Value);
+   size_t item_count = for_sequence_length(Value);
 
    if (item_count IS 0) {
       auto message = std::format("XPTY0004: {} requires a single item, but the operand was empty.", Description);
@@ -628,20 +590,6 @@ static std::optional<XPathVal> atomize_singleton(XPathEvaluator &Evaluator, cons
    }
 
    return Value;
-}
-
-//********************************************************************************************************************
-// Returns a human-readable description of the node kind (element, attribute, text, comment, processing-instruction).
-
-static std::string describe_nodeset_item_kind(const XTag *Node, const XMLAttrib *Attribute)
-{
-   if (Attribute) return std::string("attribute()");
-   if (!Node) return std::string("item()");
-   if (Node->Attribs.empty()) return std::string("node()");
-   if (Node->Attribs[0].Name.empty()) return std::string("text()");
-   if ((Node->Flags & XTF::COMMENT) != XTF::NIL) return std::string("comment()");
-   if ((Node->Flags & XTF::INSTRUCTION) != XTF::NIL) return std::string("processing-instruction()");
-   return std::string("element()");
 }
 
 //********************************************************************************************************************
@@ -1087,7 +1035,7 @@ XPathVal finish_for_result(XPathVal Result)
    if (not composites.empty()) {
       if (Result.node_set.size() IS 1) {
          const auto &item = *composites.front();
-         if ((item.Type IS XPVT::Map) or (item.Type IS XPVT::Array)) return clone_xpath_value(item);
+         if ((item.Type IS XPVT::Map) or (item.Type IS XPVT::Array)) return XPathVal(item);
       }
       composites.resize(Result.node_set.size());
    }
@@ -1480,7 +1428,7 @@ static bool matches_atomic_type(const XPathVal &Value, const xml::schema::Schema
 std::optional<bool> XPathEvaluator::matches_sequence_type(const XPathVal &Value, const SequenceTypeInfo &SequenceInfo,
    const XPathNode *ContextNode)
 {
-   size_t item_count = sequence_item_count(Value);
+   size_t item_count = for_sequence_length(Value);
 
    if (SequenceInfo.kind IS SequenceItemKind::EmptySequence) return item_count IS 0;
 
@@ -1572,12 +1520,7 @@ std::optional<bool> XPathEvaluator::matches_sequence_type(const XPathVal &Value,
             Value.node_set_attributes[index] : nullptr;
          XTag *node = (index < Value.node_set.size()) ? Value.node_set[index] : nullptr;
 
-         bool atomic_source = false;
-         if (attribute) atomic_source = true;
-         else if (!node) atomic_source = true;
-         else if (is_constructed_scalar_text(node)) atomic_source = true;
-
-         if (not atomic_source) return false;
+         if (attribute or (node and not is_constructed_scalar_text(node))) return false;
 
          std::string lexical = nodeset_item_string(Value, index);
          XPathVal item_value(lexical);
@@ -1667,13 +1610,13 @@ XPathVal XPathEvaluator::handle_number(const XPathNode *Node, uint32_t CurrentPr
 }
 
 //********************************************************************************************************************
-// Evaluates a LITERAL/STRING node and returns the computed value.
+// Evaluates a LITERAL node and returns the computed value.
 //
 // Literal nodes represent xs:string values written directly in the query using quotes.
 //
 // **Preconditions**:
 // - Node must be non-null.
-// - Node type must match XQueryNodeType::LITERAL or XQueryNodeType::STRING.
+// - Node type must match XQueryNodeType::LITERAL.
 //
 // **Behaviour**:
 // - Copies the stored lexical value into a result string.
@@ -1913,7 +1856,7 @@ static std::optional<XPathVal> cast_atomic_value(const XPathVal &Operand,
 
    XPathVal atomised;
    if (Operand.Type IS XPVT::NodeSet) {
-      size_t count = sequence_item_count(Operand);
+      size_t count = for_sequence_length(Operand);
       if ((count IS 0) and AllowsEmpty) return XPathVal(NODES{});
       if (count != 1) {
          Error = std::format("XPTY0004: Cast to '{}' requires one item, received {}.",
@@ -2228,7 +2171,9 @@ static std::optional<XPathVal> cast_atomic_value(const XPathVal &Operand,
 
          std::string prefix;
          std::string local;
-         if (!parse_qname_lexical_value(lexical_view, prefix, local)) return invalid_lexical(lexical_view);
+         if (not parse_qname_lexical_value(lexical_view, prefix, local) or (prefix IS "xmlns")) {
+            return invalid_lexical(lexical_view);
+         }
 
          std::string namespace_uri;
          if (prefix.empty()) {
@@ -2475,11 +2420,6 @@ XPathVal XPathEvaluator::handle_conditional(const XPathNode *Node, uint32_t Curr
 
 XPathVal XPathEvaluator::handle_treat_as_expression(const XPathNode *Node, uint32_t CurrentPrefix)
 {
-   if (Node->child_count() IS 0) {
-      record_error("Treat as expression requires an operand.", Node, true);
-      return XPathVal();
-   }
-
    auto node_value = Node->get_value_view();
    auto sequence_info = parse_sequence_type_literal(node_value);
    if (not sequence_info.has_value()) {
@@ -2496,171 +2436,19 @@ XPathVal XPathEvaluator::handle_treat_as_expression(const XPathNode *Node, uint3
    XPathVal operand_value = evaluate_expression(operand_node, CurrentPrefix);
    if (expression_unsupported) return XPathVal();
 
-   size_t item_count = sequence_item_count(operand_value);
-
-   if (sequence_info->kind IS SequenceItemKind::EmptySequence) {
-      if (item_count IS 0) return operand_value;
-
-      auto message = std::format("XPTY0004: Treat as expression for 'empty-sequence()' requires an empty operand, "
-         "but it contained {} item(s).", item_count);
+   auto matches = matches_sequence_type(operand_value, *sequence_info, Node);
+   if (not matches) return XPathVal();
+   if (not *matches) {
+      auto message = std::format("XPTY0004: Treat as '{}' failed for {} ({} items).",
+         node_value, describe_value_type(operand_value), for_sequence_length(operand_value));
       record_error(message, Node, true);
       return XPathVal();
    }
 
-   if ((item_count IS 0) and (not sequence_info->allows_empty())) {
-      auto message = std::format("XPTY0004: Treat as expression for '{}' requires at least one item, "
-         "but the operand was empty.", node_value);
-      record_error(message, Node, true);
-      return XPathVal();
+   if ((sequence_info->kind IS SequenceItemKind::Atomic) and (operand_value.Type != XPVT::NodeSet) and
+       (not operand_value.has_schema_info())) {
+      operand_value.set_schema_type(xml::schema::registry().find_descriptor(sequence_info->type_name));
    }
-
-   if ((item_count > 1) and (not sequence_info->allows_multiple())) {
-      auto message = std::format("XPTY0004: Treat as expression for '{}' allows at most one item, "
-         "but the operand had {} item(s).", node_value, item_count);
-      record_error(message, Node, true);
-      return XPathVal();
-   }
-
-   if ((sequence_info->occurrence IS SequenceCardinality::ExactlyOne) and (item_count != 1)) {
-      auto message = std::format("XPTY0004: Treat as expression for '{}' requires exactly one item, "
-         "but the operand had {} item(s).", node_value, item_count);
-      record_error(message, Node, true);
-      return XPathVal();
-   }
-
-   if (item_count IS 0) return operand_value;
-
-   if (sequence_info->kind IS SequenceItemKind::Item) return operand_value;
-
-   if ((sequence_info->kind IS SequenceItemKind::Node) or (sequence_info->kind IS SequenceItemKind::Element) or
-       (sequence_info->kind IS SequenceItemKind::Attribute)) {
-      auto matches = matches_sequence_type(operand_value, *sequence_info, Node);
-      if (matches and *matches) return operand_value;
-      if (matches) record_error(std::format("XPTY0004: Value does not match '{}'.", node_value), Node, true);
-      return XPathVal();
-   }
-
-   if (sequence_info->kind IS SequenceItemKind::Text) {
-      if (operand_value.Type IS XPVT::NodeSet) {
-         for (size_t index = 0; index < operand_value.node_set.size(); ++index) {
-            const XMLAttrib *attribute = (index < operand_value.node_set_attributes.size()) ?
-               operand_value.node_set_attributes[index] : nullptr;
-            XTag *node = operand_value.node_set[index];
-
-            bool text_node = node and (not node->Attribs.empty()) and node->Attribs[0].Name.empty();
-            if (attribute or (not text_node)) {
-               auto encountered = describe_nodeset_item_kind(node, attribute);
-               auto message = std::format("XPTY0004: Treat as expression for 'text()' encountered {}.", encountered);
-               record_error(message, Node, true);
-               return XPathVal();
-            }
-         }
-
-         return operand_value;
-      }
-
-      auto message = std::format("XPTY0004: Treat as expression for 'text()' requires text nodes, but received '{}'.",
-         operand_value.to_string());
-      record_error(message, Node, true);
-      return XPathVal();
-   }
-
-   if (sequence_info->kind IS SequenceItemKind::Map) {
-      auto match_result = matches_sequence_type(operand_value, *sequence_info, Node);
-      if (!match_result.has_value()) return XPathVal();
-      if (*match_result) return operand_value;
-
-      auto message = std::format("XPTY0004: Treat as expression for '{}' requires map values, but received '{}'.",
-         node_value, describe_value_type(operand_value));
-      record_error(message, Node, true);
-      return XPathVal();
-   }
-
-   if (sequence_info->kind IS SequenceItemKind::Array) {
-      auto match_result = matches_sequence_type(operand_value, *sequence_info, Node);
-      if (!match_result.has_value()) return XPathVal();
-      if (*match_result) return operand_value;
-
-      auto message = std::format("XPTY0004: Treat as expression for '{}' requires array values, but received '{}'.",
-         node_value, describe_value_type(operand_value));
-      record_error(message, Node, true);
-      return XPathVal();
-   }
-
-   if (sequence_info->kind IS SequenceItemKind::Function) {
-      auto match_result = matches_sequence_type(operand_value, *sequence_info, Node);
-      if (!match_result.has_value()) return XPathVal();
-      if (*match_result) return operand_value;
-
-      auto message = std::format("XPTY0004: Treat as expression for '{}' requires function items, but received '{}'.",
-         node_value, describe_value_type(operand_value));
-      record_error(message, Node, true);
-      return XPathVal();
-   }
-
-   auto &registry = xml::schema::registry();
-   auto target_descriptor = registry.find_descriptor(sequence_info->type_name);
-   if (!target_descriptor) {
-      auto message = std::format("XPST0052: Treat target type '{}' is not defined.", sequence_info->type_name);
-      record_error(message, Node, true);
-      return XPathVal();
-   }
-
-   xml::schema::TypeChecker checker(registry);
-
-   if (operand_value.Type IS XPVT::NodeSet) {
-      size_t length = sequence_item_count(operand_value);
-      for (size_t index = 0; index < length; ++index) {
-         const XMLAttrib *attribute = (index < operand_value.node_set_attributes.size()) ?
-            operand_value.node_set_attributes[index] : nullptr;
-         XTag *node = (index < operand_value.node_set.size()) ? operand_value.node_set[index] : nullptr;
-
-         if (attribute) {
-            auto encountered = describe_nodeset_item_kind(node, attribute);
-            auto message = std::format(
-               "XPTY0004: Treat as expression for '{}' encountered {} which is not an atomic value.",
-               node_value, encountered);
-            record_error(message, Node, true);
-            return XPathVal();
-         }
-
-         if (node) {
-            bool is_text = (not node->Attribs.empty()) and node->Attribs[0].Name.empty();
-            bool constructed_scalar = is_text and (node->ParentID IS 0);
-            if (not constructed_scalar) {
-               auto encountered = describe_nodeset_item_kind(node, attribute);
-               auto message = std::format(
-                  "XPTY0004: Treat as expression for '{}' encountered {} which is not an atomic value.",
-                  node_value, encountered);
-               record_error(message, Node, true);
-               return XPathVal();
-            }
-         }
-
-         std::string lexical = nodeset_item_string(operand_value, index);
-         XPathVal item_value(lexical);
-         if (not checker.validate_value(item_value, *target_descriptor)) {
-            std::string detail = checker.last_error();
-            if (detail.empty()) detail = std::format("Value '{}' is not valid for type {}.", lexical, target_descriptor->type_name);
-            auto message = std::format("XPTY0004: {}", detail);
-            record_error(message, Node, true);
-            return XPathVal();
-         }
-      }
-
-      return operand_value;
-   }
-
-   if (not checker.validate_value(operand_value, *target_descriptor)) {
-      std::string detail = checker.last_error();
-      if (detail.empty()) detail = std::format("Value '{}' is not valid for type {}.", operand_value.to_string(),
-         target_descriptor->type_name);
-      auto message = std::format("XPTY0004: {}", detail);
-      record_error(message, Node, true);
-      return XPathVal();
-   }
-
-   if (not operand_value.has_schema_info()) operand_value.set_schema_type(target_descriptor);
    return operand_value;
 }
 
@@ -2861,7 +2649,7 @@ XPathVal XPathEvaluator::handle_typeswitch_expression(const XPathNode *Node, uin
 // - Node must have at least one child describing the operand sequence.
 //
 // **Behaviour**:
-// - Delegates to evaluate_union_value() which applies the correct set semantics.
+// - Delegates to evaluate_set_value() which applies the correct set semantics.
 // - Propagates `expression_unsupported` when the delegated call fails.
 //
 // **Returns**:
@@ -2874,7 +2662,7 @@ XPathVal XPathEvaluator::handle_typeswitch_expression(const XPathNode *Node, uin
 // **Related**:
 // - XQuery spec section 3.3.3.
 // - Called from: evaluate_expression().
-// - May recursively call: evaluate_expression() via evaluate_union_value().
+// - May recursively call: evaluate_expression() via evaluate_set_value().
 XPathVal XPathEvaluator::handle_union_node(const XPathNode *Node, uint32_t CurrentPrefix)
 {
    std::vector<const XPathNode *> branches;
@@ -2883,7 +2671,7 @@ XPathVal XPathEvaluator::handle_union_node(const XPathNode *Node, uint32_t Curre
       auto *branch = Node->get_child_safe(index);
       if (branch) branches.push_back(branch);
    }
-   return evaluate_union_value(branches, CurrentPrefix);
+   return evaluate_set_value(branches, BinaryOperationKind::UNION, CurrentPrefix);
 }
 
 //********************************************************************************************************************
@@ -3505,7 +3293,6 @@ XPathVal XPathEvaluator::handle_binary_op(const XPathNode *Node, uint32_t Curren
    }
    else {
       op_kind = map_binary_operation(operation);
-      binary_operator_cache_fallbacks++;
       if (is_trace_enabled()) {
          kt::Log log("XPath");
          log.msg(VLF::TRACE, "Binary operator cache miss for '%.*s'", (int)operation.size(), operation.data());
@@ -3612,7 +3399,7 @@ XPathVal XPathEvaluator::handle_binary_logical(const XPathNode *Node, const XPat
 //
 // **Behaviour**:
 // - Evaluates both operands to obtain node sequences.
-// - Delegates to evaluate_union_value(), evaluate_intersect_value(), or evaluate_except_value().
+// - Delegates to evaluate_set_value().
 // - Preserves document order where mandated by the specification.
 //
 // **Returns**:
@@ -3630,24 +3417,8 @@ XPathVal XPathEvaluator::handle_binary_logical(const XPathNode *Node, const XPat
 XPathVal XPathEvaluator::handle_binary_set_ops(const XPathNode *Node, const XPathNode *Left, const XPathNode *Right,
    uint32_t CurrentPrefix, BinaryOperationKind OpKind)
 {
-   switch (OpKind) {
-      case BinaryOperationKind::UNION: {
-         std::vector<const XPathNode *> branches;
-         branches.reserve(2);
-         if (Left) branches.push_back(Left);
-         if (Right) branches.push_back(Right);
-         return evaluate_union_value(branches, CurrentPrefix);
-      }
-      case BinaryOperationKind::INTERSECT:
-         return evaluate_intersect_value(Left, Right, CurrentPrefix);
-
-      case BinaryOperationKind::EXCEPT:
-         return evaluate_except_value(Left, Right, CurrentPrefix);
-
-      default:
-         expression_unsupported = true;
-         return XPathVal();
-   }
+   const XPathNode *branches[] = { Left, Right };
+   return evaluate_set_value(branches, OpKind, CurrentPrefix);
 }
 
 //********************************************************************************************************************
@@ -3698,7 +3469,7 @@ XPathVal XPathEvaluator::handle_binary_sequence(const XPathNode *Node, const XPa
    auto right_value = evaluate_expression(Right, CurrentPrefix);
    if (expression_unsupported) return XPathVal();
 
-   size_t start_count = sequence_item_count(left_value);
+   size_t start_count = for_sequence_length(left_value);
    if (start_count IS 0) return XPathVal(NODES{});
    if (start_count > 1) {
       auto message = std::format(
@@ -3707,7 +3478,7 @@ XPathVal XPathEvaluator::handle_binary_sequence(const XPathNode *Node, const XPa
       return XPathVal();
    }
 
-   size_t end_count = sequence_item_count(right_value);
+   size_t end_count = for_sequence_length(right_value);
    if (end_count IS 0) return XPathVal(NODES{});
    if (end_count > 1) {
       auto message = std::format(
@@ -3851,7 +3622,7 @@ XPathVal XPathEvaluator::materialise_sequence_value(const XPathValueSequence &Se
    std::vector<SequenceEntry> entries;
    entries.reserve(Sequence.items.size());
    for (const auto &stored : Sequence.items) {
-      XPathVal restored = clone_xpath_value(stored);
+      XPathVal restored(stored);
       append_value_to_sequence(restored, entries, next_constructed_node_id, constructed_nodes);
    }
 
@@ -4057,7 +3828,7 @@ XPathVal XPathEvaluator::lookup_nodeset_value(const XPathVal &BaseValue, const X
    std::vector<SequenceEntry> matched_entries;
    matched_entries.reserve(BaseValue.node_set.size());
 
-   size_t item_count = sequence_item_count(BaseValue);
+   size_t item_count = for_sequence_length(BaseValue);
    for (size_t index = 0; index < item_count; ++index) {
       std::shared_ptr<XPathValue> composite;
       if (index < BaseValue.node_set_composite_values.size()) {
@@ -4065,7 +3836,7 @@ XPathVal XPathEvaluator::lookup_nodeset_value(const XPathVal &BaseValue, const X
       }
 
       if (composite) {
-         XPathVal composite_value = clone_xpath_value(*composite);
+         XPathVal composite_value(*composite);
          XPathVal composite_result;
          if (composite_value.Type IS XPVT::Map) {
             composite_result = lookup_map_value(composite_value, Specifier, CurrentPrefix, ContextNode);
@@ -4364,7 +4135,6 @@ XPathVal XPathEvaluator::handle_unary_op(const XPathNode *Node, uint32_t Current
    }
    else {
       op_kind = map_unary_operation(operation);
-      unary_operator_cache_fallbacks++;
       if (is_trace_enabled()) {
          kt::Log log("XPath");
          log.msg(VLF::TRACE, "Unary operator cache miss for '%.*s'", (int)operation.size(), operation.data());
@@ -4490,24 +4260,6 @@ XPathVal XPathEvaluator::handle_variable_reference(const XPathNode *Node, uint32
    return XPathVal();
 }
 
-void XPathEvaluator::reset_dispatch_metrics()
-{
-   node_dispatch_counters.fill(0);
-   binary_operator_cache_fallbacks = 0;
-   unary_operator_cache_fallbacks = 0;
-}
-
-const std::array<uint64_t, 64> &XPathEvaluator::dispatch_metrics() const
-{
-   return node_dispatch_counters;
-}
-
-void XPathEvaluator::record_dispatch_node(XQueryNodeType Type)
-{
-   size_t index = (size_t)Type;
-   if (index < node_dispatch_counters.size()) node_dispatch_counters[index]++;
-}
-
 //********************************************************************************************************************
 // Evaluates an XPath/XQuery expression node and returns its computed value.  Responsibilities:
 //
@@ -4528,7 +4280,6 @@ static const ankerl::unordered_dense::map<XQueryNodeType, XPathEvaluator::NodeEv
    {XQueryNodeType::EMPTY_SEQUENCE, &XPathEvaluator::handle_empty_sequence},
    {XQueryNodeType::NUMBER, &XPathEvaluator::handle_number},
    {XQueryNodeType::LITERAL, &XPathEvaluator::handle_literal},
-   {XQueryNodeType::STRING, &XPathEvaluator::handle_literal},
    {XQueryNodeType::MAP_CONSTRUCTOR, &XPathEvaluator::handle_map_constructor},
    {XQueryNodeType::ARRAY_CONSTRUCTOR, &XPathEvaluator::handle_array_constructor},
    {XQueryNodeType::LOOKUP_EXPRESSION, &XPathEvaluator::handle_lookup_expression},
@@ -4582,8 +4333,6 @@ XPathVal XPathEvaluator::evaluate_expression(const XPathNode *ExprNode, uint32_t
       return XPathVal();
    }
 
-   record_dispatch_node(ExprNode->type);
-
    switch (ExprNode->type) {
       case XQueryNodeType::BINARY_OP: [[likely]]
          return handle_binary_op(ExprNode, CurrentPrefix);
@@ -4601,7 +4350,6 @@ XPathVal XPathEvaluator::evaluate_expression(const XPathNode *ExprNode, uint32_t
          return handle_number(ExprNode, CurrentPrefix);
 
       case XQueryNodeType::LITERAL:
-      case XQueryNodeType::STRING:
          return handle_literal(ExprNode, CurrentPrefix);
 
       default:

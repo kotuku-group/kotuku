@@ -335,7 +335,7 @@ XPathVal XPathFunctionLibrary::function_normalize_space(const std::vector<XPathV
 
    // Collapse internal whitespace
    std::string result;
-   result.reserve(estimate_normalize_space_size(str));
+   result.reserve(str.size());
    bool in_whitespace = false;
    for (char c : str) {
       if (c IS ' ' or c IS '\t' or c IS '\n' or c IS '\r') {
@@ -454,20 +454,7 @@ XPathVal XPathFunctionLibrary::function_translate(const std::vector<XPathVal> &A
 
 XPathVal XPathFunctionLibrary::function_upper_case(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   std::string input;
-
-   if (Args.empty()) {
-      if (Context.attribute_node) input = Context.attribute_node->Value;
-      else if (Context.context_node) {
-         kt::vector<XTag *> nodes = { Context.context_node };
-         XPathVal node_value(nodes);
-         input = node_value.to_string();
-      }
-      else input = std::string();
-   }
-   else input = Args[0].to_string();
-
-   return XPathVal(apply_string_case(input, true));
+   return XPathVal(apply_string_case(Args[0].to_string(), true));
 }
 
 //********************************************************************************************************************
@@ -476,20 +463,7 @@ XPathVal XPathFunctionLibrary::function_upper_case(const std::vector<XPathVal> &
 
 XPathVal XPathFunctionLibrary::function_lower_case(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   std::string input;
-
-   if (Args.empty()) {
-      if (Context.attribute_node) input = Context.attribute_node->Value;
-      else if (Context.context_node) {
-         kt::vector<XTag *> nodes = { Context.context_node };
-         XPathVal node_value(nodes);
-         input = node_value.to_string();
-      }
-      else input = std::string();
-   }
-   else input = Args[0].to_string();
-
-   return XPathVal(apply_string_case(input, false));
+   return XPathVal(apply_string_case(Args[0].to_string(), false));
 }
 
 //********************************************************************************************************************
@@ -498,18 +472,7 @@ XPathVal XPathFunctionLibrary::function_lower_case(const std::vector<XPathVal> &
 
 XPathVal XPathFunctionLibrary::function_iri_to_uri(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   std::string input;
-
-   if (Args.empty()) {
-      if (Context.attribute_node) input = Context.attribute_node->Value;
-      else if (Context.context_node) {
-         kt::vector<XTag *> nodes = { Context.context_node };
-         XPathVal node_value(nodes);
-         input = node_value.to_string();
-      }
-      else input = std::string();
-   }
-   else input = Args[0].to_string();
+   auto input = Args[0].to_string();
 
    std::string result;
    result.reserve(input.length() * 3u);
@@ -536,20 +499,7 @@ XPathVal XPathFunctionLibrary::function_iri_to_uri(const std::vector<XPathVal> &
 
 XPathVal XPathFunctionLibrary::function_encode_for_uri(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   std::string input;
-
-   if (Args.empty()) {
-      if (Context.attribute_node) input = Context.attribute_node->Value;
-      else if (Context.context_node) {
-         kt::vector<XTag *> nodes = { Context.context_node };
-         XPathVal node_value(nodes);
-         input = node_value.to_string();
-      }
-      else input = std::string();
-   }
-   else input = Args[0].to_string();
-
-   return XPathVal(encode_for_uri_impl(input));
+   return XPathVal(encode_for_uri_impl(Args[0].to_string()));
 }
 
 //********************************************************************************************************************
@@ -558,20 +508,32 @@ XPathVal XPathFunctionLibrary::function_encode_for_uri(const std::vector<XPathVa
 
 XPathVal XPathFunctionLibrary::function_escape_html_uri(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   std::string input;
+   return XPathVal(escape_html_uri_impl(Args[0].to_string()));
+}
 
-   if (Args.empty()) {
-      if (Context.attribute_node) input = Context.attribute_node->Value;
-      else if (Context.context_node) {
-         kt::vector<XTag *> nodes = { Context.context_node };
-         XPathVal node_value(nodes);
-         input = node_value.to_string();
-      }
-      else input = std::string();
+//********************************************************************************************************************
+// All regular expression functions share the same flag handling and release the compiled pattern on every exit.
+
+using XPathRegex = std::unique_ptr<Regex, decltype([](Regex *Pattern) { FreeResource(Pattern); })>;
+
+static XPathRegex compile_xpath_regex(const std::string &Pattern, const std::string &Flags, const XPathContext &Context)
+{
+   if (load_regex() != ERR::Okay) return {};
+
+   bool bad_flags = false;
+   REGEX options = build_regex_options(Flags, &bad_flags);
+   if (bad_flags) {
+      record_function_error(Context, std::format("FORX0001: Invalid regular expression flags '{}'.", Flags));
+      return {};
    }
-   else input = Args[0].to_string();
 
-   return XPathVal(escape_html_uri_impl(input));
+   std::string error;
+   Regex *compiled = nullptr;
+   if (rx::Compile(Pattern, options, &error, &compiled) != ERR::Okay) {
+      record_function_error(Context, std::format("FORX0002: Invalid regular expression '{}': {}", Pattern, error));
+      return {};
+   }
+   return XPathRegex(compiled);
 }
 
 //********************************************************************************************************************
@@ -586,25 +548,9 @@ XPathVal XPathFunctionLibrary::function_matches(const std::vector<XPathVal> &Arg
    std::string pattern = Args[1].to_string();
    std::string flags = (Args.size() IS 3) ? Args[2].to_string() : std::string();
 
-   if (load_regex() != ERR::Okay) return XPathVal(false);
-
-   bool bad_flags = false;
-   REGEX options = build_regex_options(flags, &bad_flags);
-   if (bad_flags) {
-      record_function_error(Context, std::format("FORX0001: Invalid regular expression flags '{}'.", flags));
-      return XPathVal(false);
-   }
-
-   std::string error_msg;
-   Regex *compiled;
-   if (rx::Compile(pattern, options, &error_msg, &compiled) != ERR::Okay) {
-      record_function_error(Context, std::format("FORX0002: Invalid regular expression '{}': {}", pattern, error_msg));
-      return XPathVal(false);
-   }
-
-   bool matched = rx::Search(compiled, input, RMATCH::NIL, nullptr) IS ERR::Okay;
-   FreeResource(compiled);
-   return XPathVal(matched);
+   auto compiled = compile_xpath_regex(pattern, flags, Context);
+   if (not compiled) return XPathVal(false);
+   return XPathVal(rx::Search(compiled.get(), input, RMATCH::NIL, nullptr) IS ERR::Okay);
 }
 
 //********************************************************************************************************************
@@ -620,31 +566,12 @@ XPathVal XPathFunctionLibrary::function_replace(const std::vector<XPathVal> &Arg
    std::string replacement = Args[2].to_string();
    std::string flags = (Args.size() IS 4) ? Args[3].to_string() : std::string();
 
-   if (load_regex() != ERR::Okay) return XPathVal(input);
-
-   bool bad_flags = false;
-   REGEX options = build_regex_options(flags, &bad_flags);
-   if (bad_flags) {
-      record_function_error(Context, std::format("FORX0001: Invalid regular expression flags '{}'.", flags));
-      return XPathVal(input);
-   }
-
-   std::string error_msg;
-   Regex *compiled;
-   if (rx::Compile(pattern, options, &error_msg, &compiled) != ERR::Okay) {
-      record_function_error(Context, std::format("FORX0002: Invalid regular expression '{}': {}", pattern, error_msg));
-      return XPathVal(input);
-   }
+   auto compiled = compile_xpath_regex(pattern, flags, Context);
+   if (not compiled) return XPathVal(input);
 
    std::string replaced;
-   if (rx::Replace(compiled, input, replacement, &replaced, RMATCH::NIL) != ERR::Okay) {
-      FreeResource(compiled);
-      return XPathVal(input);
-   }
-   else {
-      FreeResource(compiled);
-      return XPathVal(replaced);
-   }
+   if (rx::Replace(compiled.get(), input, replacement, &replaced, RMATCH::NIL) != ERR::Okay) return XPathVal(input);
+   return XPathVal(std::move(replaced));
 }
 
 //********************************************************************************************************************
@@ -659,37 +586,15 @@ XPathVal XPathFunctionLibrary::function_tokenize(const std::vector<XPathVal> &Ar
    std::string pattern = Args[1].to_string();
    std::string flags = (Args.size() IS 3) ? Args[2].to_string() : std::string();
 
-   std::vector<std::string> tokens;
-
-   if (load_regex() != ERR::Okay) return XPathVal(kt::vector<XTag *>());
-
+   kt::vector<std::string> tokens;
    if (pattern.empty()) {
-      for (size_t index = 0; index < input.length(); ++index) {
-         tokens.emplace_back(input.substr(index, 1));
-      }
+      for (size_t index = 0; index < input.length(); ++index) tokens.emplace_back(input.substr(index, 1));
    }
    else {
-      bool bad_flags = false;
-      REGEX options = build_regex_options(flags, &bad_flags);
-      if (bad_flags) {
-         record_function_error(Context, std::format("FORX0001: Invalid regular expression flags '{}'.", flags));
-         return XPathVal(kt::vector<XTag *>());
-      }
-
-      std::string error_msg;
-      Regex *compiled;
-      if (rx::Compile(pattern, options, &error_msg, &compiled) != ERR::Okay) {
-         record_function_error(Context, std::format("FORX0002: Invalid regular expression '{}': {}", pattern, error_msg));
-         return XPathVal(kt::vector<XTag *>());
-      }
-
-      kt::vector<std::string> ptokens;
-      rx::Split(compiled, input, &ptokens, RMATCH::NIL);
-      tokens = std::vector<std::string>(std::make_move_iterator(ptokens.begin()), std::make_move_iterator(ptokens.end()));
-
+      auto compiled = compile_xpath_regex(pattern, flags, Context);
+      if (not compiled) return XPathVal(NODES{});
+      rx::Split(compiled.get(), input, &tokens, RMATCH::NIL);
       if (not tokens.empty() and tokens.back().empty()) tokens.pop_back();
-
-      FreeResource(compiled);
    }
 
    SequenceBuilder builder;
@@ -759,18 +664,13 @@ XPathVal XPathFunctionLibrary::function_analyze_string(const std::vector<XPathVa
    std::string pattern = Args[1].to_string();
    std::string flags   = (Args.size() > 2) ? Args[2].to_string() : std::string();
 
-   if (load_regex() != ERR::Okay) return XPathVal(kt::vector<XTag *>());
-
-   std::string error_msg;
-   Regex *compiled;
-   if (rx::Compile(pattern, build_regex_options(flags, Context.expression_unsupported), &error_msg, &compiled) != ERR::Okay) {
-      return XPathVal(kt::vector<XTag *>());
-   }
+   auto compiled = compile_xpath_regex(pattern, flags, Context);
+   if (not compiled) return XPathVal(NODES{});
 
    SequenceBuilder builder;
    AnalyzeStringState state{ &builder, input.data(), input.length(), 0 };
    auto cb = C_FUNCTION(&analyze_string_cb, &state);
-   ERR search_result = rx::Search(compiled, input, RMATCH::NIL, &cb);
+   ERR search_result = rx::Search(compiled.get(), input, RMATCH::NIL, &cb);
 
    if (!search_result) {
       if (state.last_offset < state.input_length) {
@@ -784,7 +684,6 @@ XPathVal XPathFunctionLibrary::function_analyze_string(const std::vector<XPathVa
       builder.strings.push_back(std::format("non-match:{}", input));
    }
 
-   FreeResource(compiled);
    return make_sequence_value(std::move(builder));
 }
 
@@ -814,26 +713,27 @@ XPathVal XPathFunctionLibrary::function_resolve_uri(const std::vector<XPathVal> 
 }
 
 //********************************************************************************************************************
+static XPathVal format_calendar_value(const std::vector<XPathVal> &Args, const XPathContext &Context,
+   bool (*Parse)(std::string_view, DateTimeComponents &))
+{
+   if (Args[0].is_empty()) return XPathVal();
+   if ((Args.size() > 2) and (not Args[2].is_empty()) and Context.expression_unsupported) {
+      *Context.expression_unsupported = true;
+   }
+
+   auto value = Args[0].to_string();
+   DateTimeComponents parts;
+   if (not Parse(value, parts)) return XPathVal(value);
+   return XPathVal(format_with_picture(parts, Args[1].to_string()));
+}
+
+//********************************************************************************************************************
 // Formats a date value according to a picture string.
 // Example: format-date("2024-01-15", "[Y0001]-[M01]-[D01]") returns "2024-01-15"
 
 XPathVal XPathFunctionLibrary::function_format_date(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal(std::string());
-   if (Args[0].is_empty()) return XPathVal();
-
-   std::string value = Args[0].to_string();
-   std::string picture = Args[1].to_string();
-
-   if (Args.size() > 2 and not Args[2].is_empty()) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
-   }
-
-   DateTimeComponents components;
-   if (!parse_date_value(value, components)) return XPathVal(value);
-
-   std::string formatted = format_with_picture(components, picture);
-   return XPathVal(formatted);
+   return format_calendar_value(Args, Context, parse_date_value);
 }
 
 //********************************************************************************************************************
@@ -842,20 +742,7 @@ XPathVal XPathFunctionLibrary::function_format_date(const std::vector<XPathVal> 
 
 XPathVal XPathFunctionLibrary::function_format_time(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal(std::string());
-   if (Args[0].is_empty()) return XPathVal();
-
-   std::string value = Args[0].to_string();
-   std::string picture = Args[1].to_string();
-
-   if ((Args.size() > 2) and (not Args[2].is_empty())) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
-   }
-
-   DateTimeComponents components;
-   if (!parse_time_value(value, components)) return XPathVal(value);
-
-   return XPathVal(format_with_picture(components, picture));
+   return format_calendar_value(Args, Context, parse_time_value);
 }
 
 //********************************************************************************************************************
@@ -864,20 +751,7 @@ XPathVal XPathFunctionLibrary::function_format_time(const std::vector<XPathVal> 
 
 XPathVal XPathFunctionLibrary::function_format_date_time(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   if (Args.size() < 2) return XPathVal(std::string());
-   if (Args[0].is_empty()) return XPathVal();
-
-   auto value = Args[0].to_string();
-   auto picture = Args[1].to_string();
-
-   if ((Args.size() > 2) and (not Args[2].is_empty())) {
-      if (Context.expression_unsupported) *Context.expression_unsupported = true;
-   }
-
-   DateTimeComponents components;
-   if (!parse_date_time_components(value, components)) return XPathVal(value);
-
-   return XPathVal(format_with_picture(components, picture));
+   return format_calendar_value(Args, Context, parse_date_time_components);
 }
 
 //********************************************************************************************************************

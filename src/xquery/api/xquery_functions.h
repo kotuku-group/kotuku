@@ -62,11 +62,6 @@ class XPathFunctionLibrary {
    static bool accepts_argument(Parameter Expected, XPathVal &Value, std::string &Error);
    const Signature * find_function(std::string_view Name) const;
 
-   // Size estimation helpers for string operations
-   static size_t estimate_concat_size(const std::vector<XPathVal> &Args);
-   static size_t estimate_normalize_space_size(const std::string &Input);
-   static size_t estimate_translate_size(const std::string &Source, const std::string &From);
-
    XPathFunctionLibrary();
 
    public:

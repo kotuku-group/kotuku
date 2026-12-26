@@ -263,25 +263,17 @@ struct XQueryFunction {
 };
 
 //********************************************************************************************************************
-// String interning pool for common identifiers (QNames, namespace URIs, etc.).
+// Heterogeneous lookup keeps stored names owned by the prolog and avoids allocating on a lookup.
 
-struct StringInternerHash {
+struct TransparentStringHash {
    using is_transparent = void;
 
    [[nodiscard]] size_t operator()(std::string_view Value) const noexcept {
       return std::hash<std::string_view>{}(Value);
    }
-
-   [[nodiscard]] size_t operator()(const std::string &Value) const noexcept {
-      return (*this)(std::string_view(Value));
-   }
-
-   [[nodiscard]] size_t operator()(const char *Value) const noexcept {
-      return (*this)(std::string_view(Value));
-   }
 };
 
-struct StringInternerEqual {
+struct TransparentStringEqual {
    using is_transparent = void;
 
    [[nodiscard]] bool operator()(std::string_view Lhs, std::string_view Rhs) const noexcept {
@@ -289,42 +281,31 @@ struct StringInternerEqual {
    }
 };
 
-class StringInterner {
-   private:
-   std::unordered_set<std::string, StringInternerHash, StringInternerEqual> pool;
-   mutable std::mutex mutex;
-
-   public:
-   std::string_view intern(std::string_view Str) {
-      std::lock_guard<std::mutex> lock(mutex);
-      auto it = pool.find(Str);
-      if (it != pool.end()) return *it;
-      auto result = pool.emplace(Str.data(), Str.size());
-      return *result.first;
-   }
+struct FunctionKeyView {
+   std::string_view qname;
+   size_t arity;
 };
 
-inline StringInterner & global_string_pool() {
-   static StringInterner pool;
-   return pool;
-}
-
-// Structured key for function lookup: avoids string concatenation of "qname/arity"
 struct FunctionKey {
-   std::string_view qname;  // canonical QName (expanded or lexical as used by prolog), interned
-   size_t arity = 0;
+   std::string qname;
+   size_t arity;
 
-   [[nodiscard]] bool operator==(const FunctionKey &Other) const noexcept {
-      return (qname IS Other.qname) and (arity IS Other.arity);
-   }
+   operator FunctionKeyView() const noexcept { return { qname, arity }; }
 };
 
 struct FunctionKeyHash {
    using is_transparent = void;
-   [[nodiscard]] size_t operator()(const FunctionKey &Key) const noexcept {
-      size_t h1 = std::hash<std::string_view>{}(Key.qname);
-      size_t h2 = std::hash<size_t>{}(Key.arity);
-      return h1 ^ (h2 << 1);
+
+   [[nodiscard]] size_t operator()(FunctionKeyView Key) const noexcept {
+      return TransparentStringHash{}(Key.qname) ^ (std::hash<size_t>{}(Key.arity) << 1);
+   }
+};
+
+struct FunctionKeyEqual {
+   using is_transparent = void;
+
+   [[nodiscard]] bool operator()(FunctionKeyView Lhs, FunctionKeyView Rhs) const noexcept {
+      return (Lhs.arity IS Rhs.arity) and (Lhs.qname IS Rhs.qname);
    }
 };
 
@@ -341,12 +322,8 @@ struct XQueryVariable {
 
 struct XQueryModuleImport {
    std::string target_namespace;
-   // Pre-normalised key for fast lookups and duplicate detection
-   std::string normalised_target_namespace;
    std::vector<std::string> location_hints;
 };
-
-struct XPathNode;
 
 enum class TokenTextKind {
    BorrowedInput,
@@ -385,19 +362,10 @@ struct XPathConstructorAttribute {
    [[nodiscard]] XPathNode * get_expression_for_part(size_t index) const {
       return index < expression_parts.size() ? expression_parts[index].get() : nullptr;
    }
-
-   [[nodiscard]] std::vector<std::string> duplicate_value_parts() const {
-      std::vector<std::string> copies;
-      copies.reserve(value_parts.size());
-      for (const auto &part : value_parts) copies.emplace_back(part.text);
-      return copies;
-   }
 };
 
 struct XPathConstructorInfo {
    std::string prefix, name, namespace_uri;
-   bool is_empty_element = false;
-   bool is_direct = false;
    std::vector<XPathConstructorAttribute> attributes;
 };
 
@@ -428,11 +396,9 @@ struct XPathGroupKeyInfo {
 struct XPathTypeswitchCaseInfo {
    std::string variable_name;
    std::string sequence_type;
-   bool is_default = false;
 
    [[nodiscard]] bool has_variable() const { return !variable_name.empty(); }
    [[nodiscard]] bool has_sequence_type() const { return !sequence_type.empty(); }
-   [[nodiscard]] bool is_default_case() const { return is_default; }
 };
 
 struct XPathNode {
@@ -441,8 +407,6 @@ struct XPathNode {
    std::string positional_variable;
    std::vector<std::unique_ptr<XPathNode>> children;
    std::optional<XPathConstructorInfo> constructor_info;
-   std::vector<XPathAttributeValuePart> attribute_value_parts;
-   bool attribute_value_has_expressions = false;
    std::unique_ptr<XPathNode> name_expression;
    bool order_clause_is_stable = false;
    std::optional<XPathOrderSpecOptions> order_spec_options;
@@ -462,28 +426,22 @@ struct XPathNode {
    [[nodiscard]] inline XPathNode * get_child_safe(size_t index) const { return index < children.size() ? children[index].get() : nullptr; }
    [[nodiscard]] inline size_t child_count() const { return children.size(); }
    inline void set_constructor_info(XPathConstructorInfo info) { constructor_info = std::move(info); }
-   [[nodiscard]] inline bool has_constructor_info() const { return constructor_info.has_value(); }
    [[nodiscard]] inline const XPathConstructorInfo * get_constructor_info() const { return constructor_info ? &(*constructor_info) : nullptr; }
    inline void set_name_expression(std::unique_ptr<XPathNode> expr) { name_expression = std::move(expr); }
    [[nodiscard]] inline XPathNode * get_name_expression() const { return name_expression.get(); }
    [[nodiscard]] inline bool has_name_expression() const { return name_expression != nullptr; }
    inline void set_group_key_info(XPathGroupKeyInfo Info) { group_key_info = std::move(Info); }
-   [[nodiscard]] inline bool has_group_key_info() const { return group_key_info.has_value(); }
    [[nodiscard]] inline const XPathGroupKeyInfo * get_group_key_info() const { return group_key_info ? &(*group_key_info) : nullptr; }
 
    inline void set_typeswitch_case_info(XPathTypeswitchCaseInfo Info) { typeswitch_case_info = std::move(Info); }
 
-   [[nodiscard]] inline bool has_typeswitch_case_info() const { return typeswitch_case_info.has_value(); }
-
    [[nodiscard]] inline const XPathTypeswitchCaseInfo * get_typeswitch_case_info() const { return typeswitch_case_info ? &(*typeswitch_case_info) : nullptr; }
 
    inline void set_cached_binary_kind(BinaryOperationKind Kind) { cached_binary_kind = Kind; }
-   inline void clear_cached_binary_kind() { cached_binary_kind.reset(); }
    [[nodiscard]] inline bool has_cached_binary_kind() const { return cached_binary_kind.has_value(); }
    [[nodiscard]] inline std::optional<BinaryOperationKind> get_cached_binary_kind() const { return cached_binary_kind; }
 
    inline void set_cached_unary_kind(UnaryOperationKind Kind) { cached_unary_kind = Kind; }
-   inline void clear_cached_unary_kind() { cached_unary_kind.reset(); }
    [[nodiscard]] inline bool has_cached_unary_kind() const { return cached_unary_kind.has_value(); }
    [[nodiscard]] inline std::optional<UnaryOperationKind> get_cached_unary_kind() const { return cached_unary_kind; }
 
@@ -513,20 +471,7 @@ struct XPathNode {
       return Index < lookup_specifiers.size() ? &lookup_specifiers[Index] : nullptr;
    }
 
-   void set_attribute_value_parts(std::vector<XPathAttributeValuePart> parts) {
-      attribute_value_has_expressions = false;
-      for (const auto &part : parts) {
-         if (part.is_expression) {
-            attribute_value_has_expressions = true;
-            break;
-         }
-      }
-      attribute_value_parts = std::move(parts);
-   }
-
-   [[nodiscard]] inline bool has_attribute_value_parts() const { return not attribute_value_parts.empty(); }
    [[nodiscard]] inline std::string_view get_value_view() const { return value; }
-
 
    inline void set_order_spec_options(XPathOrderSpecOptions Options) {
       order_spec_options = std::move(Options);
@@ -539,25 +484,12 @@ struct XPathNode {
    [[nodiscard]] inline const XPathOrderSpecOptions * get_order_spec_options() const {
       return order_spec_options ? &(*order_spec_options) : nullptr;
    }
-
-   [[nodiscard]] inline bool child_is_type(size_t index, XQueryNodeType Type) const {
-      const XPathNode *child = get_child_safe(index);
-      return child and (child->type IS Type);
-   }
 };
 
 //********************************************************************************************************************
 // XPath Tokenization Infrastructure
 
 struct TokenBuffer {
-   TokenBuffer()
-      : chunks(), total_size(0), base_chunk_capacity(initial_reserve_bytes), next_chunk_capacity(initial_reserve_bytes) {}
-
-   explicit TokenBuffer(size_t ReserveBytes)
-      : chunks(), total_size(0),
-        base_chunk_capacity(ReserveBytes > initial_reserve_bytes ? ReserveBytes : initial_reserve_bytes),
-        next_chunk_capacity(base_chunk_capacity) {}
-
    std::string_view write_copy(std::string_view Text) {
       if (Text.empty()) return std::string_view();
       ensure_capacity(Text.size());
@@ -565,32 +497,12 @@ struct TokenBuffer {
       char *start = chunk.data.get() + chunk.size;
       std::memcpy(start, Text.data(), Text.size());
       chunk.size += Text.size();
-      total_size += Text.size();
       return std::string_view(start, Text.size());
    }
 
    void reset() {
       chunks.clear();
-      total_size = 0;
-      next_chunk_capacity = base_chunk_capacity;
-   }
-
-   void shrink_to_fit() {}
-
-   [[nodiscard]] size_t size() const {
-      return total_size;
-   }
-
-   [[nodiscard]] size_t capacity() const {
-      size_t result = 0;
-      for (const Chunk &chunk : chunks) {
-         result += chunk.capacity;
-      }
-      return result;
-   }
-
-   [[nodiscard]] bool empty() const {
-      return total_size IS 0;
+      next_chunk_capacity = initial_reserve_bytes;
    }
 
    private:
@@ -604,7 +516,7 @@ struct TokenBuffer {
 
    void ensure_capacity(size_t AdditionalBytes) {
       if (chunks.empty()) {
-         allocate_chunk(AdditionalBytes > base_chunk_capacity ? AdditionalBytes : base_chunk_capacity);
+         allocate_chunk(AdditionalBytes > initial_reserve_bytes ? AdditionalBytes : initial_reserve_bytes);
          return;
       }
 
@@ -629,9 +541,7 @@ struct TokenBuffer {
    }
 
    std::vector<Chunk> chunks;
-   size_t total_size;
-   size_t base_chunk_capacity;
-   size_t next_chunk_capacity;
+   size_t next_chunk_capacity = initial_reserve_bytes;
 };
 
 struct XPathToken {
@@ -640,40 +550,17 @@ struct XPathToken {
    size_t position = 0;
    size_t length = 0;
    TokenTextKind text_kind = TokenTextKind::BorrowedInput;
-   bool is_attribute_value = false;
    std::vector<XPathAttributeValuePart> attribute_value_parts;
 
    XPathToken() = default;
 
    XPathToken(XPathTokenType Type, std::string_view Text, size_t Position = 0, size_t Length = 0, TokenTextKind Kind = TokenTextKind::BorrowedInput)
       : type(Type), text(Text), position(Position), length(Length), text_kind(Kind) {}
-
-   [[nodiscard]] bool has_attribute_template() const {
-      return is_attribute_value and !attribute_value_parts.empty();
-   }
 };
 
 struct TokenBlock {
-   std::shared_ptr<TokenBuffer> storage;
+   std::shared_ptr<TokenBuffer> storage = std::make_shared<TokenBuffer>();
    std::vector<XPathToken> tokens;
-
-   TokenBlock() : storage(std::make_shared<TokenBuffer>()), tokens() {}
-
-   TokenBlock(std::shared_ptr<TokenBuffer> Storage, std::vector<XPathToken> Tokens)
-      : storage(Storage ? std::move(Storage) : std::make_shared<TokenBuffer>()), tokens(std::move(Tokens)) {}
-
-   TokenBlock(TokenBlock &&) = default;
-   TokenBlock &operator=(TokenBlock &&) = default;
-   TokenBlock(const TokenBlock &) = default;
-   TokenBlock &operator=(const TokenBlock &) = default;
-
-   [[nodiscard]] bool empty() const {
-      return tokens.empty();
-   }
-
-   [[nodiscard]] size_t size() const {
-      return tokens.size();
-   }
 
    void ensure_storage() {
       if (!storage) storage = std::make_shared<TokenBuffer>();
@@ -682,11 +569,6 @@ struct TokenBlock {
    std::string_view write_copy(std::string_view Text) {
       ensure_storage();
       return storage->write_copy(Text);
-   }
-
-   void reset() {
-      tokens.clear();
-      if (storage) storage->reset();
    }
 };
 
@@ -722,7 +604,6 @@ class XPathTokeniser {
 
    TokenBlock tokenize(std::string_view XPath);
    TokenBlock tokenize(std::string_view XPath, TokenBlock Block);
-   bool has_more() const;
    [[nodiscard]] char current() const;
    void advance();
 };
@@ -783,12 +664,9 @@ class extXQuery;
 class XPathEvaluator;
 
 struct XQueryModuleCache {
-   // Referenced as a UID from xp::Compile() because it's a weak reference.
-   // Used by fetch_or_load() primarily to determine the origin path of the XML data.
    extXQuery *query = nullptr;
    mutable ankerl::unordered_dense::map<std::string, std::shared_ptr<CompiledXQuery>> modules;
    mutable std::unordered_set<std::string> loading_in_progress;
-   std::string base_path;
 
    CompiledXQuery * fetch_or_load(std::string_view, const struct XQueryProlog &, XPathEvaluator &) const;
    const CompiledXQuery * find_module(std::string_view uri) const;
@@ -829,21 +707,14 @@ class XPathParser {
    std::unique_ptr<XPathNode> parse_typeswitch_expr();
    std::unique_ptr<XPathNode> parse_quantified_expr();
    std::unique_ptr<XPathNode> parse_location_path();
-   std::unique_ptr<XPathNode> parse_absolute_location_path();
-   std::unique_ptr<XPathNode> parse_relative_location_path();
    std::unique_ptr<XPathNode> parse_step();
-   std::unique_ptr<XPathNode> parse_axis_specifier();
    std::unique_ptr<XPathNode> parse_node_test();
    [[nodiscard]] bool kind_test_ahead() const;
    std::optional<std::string> parse_kind_test();
    std::unique_ptr<XPathNode> parse_predicate();
    std::unique_ptr<XPathNode> parse_predicate_value();
-   std::unique_ptr<XPathNode> parse_abbreviated_step();
    std::unique_ptr<XPathNode> parse_primary_expr();
    std::unique_ptr<XPathNode> parse_function_call();
-   std::unique_ptr<XPathNode> parse_argument();
-   std::unique_ptr<XPathNode> parse_number();
-   std::unique_ptr<XPathNode> parse_literal();
    std::unique_ptr<XPathNode> parse_variable_reference();
    std::unique_ptr<XPathNode> parse_direct_constructor();
    std::unique_ptr<XPathNode> parse_computed_constructor();
@@ -882,8 +753,6 @@ class XPathParser {
    std::optional<std::string> parse_qname_string();
    std::optional<std::string> parse_ncname();
    std::optional<std::string> parse_string_literal_value();
-
-   XQF feature_flags();
 
    inline std::optional<std::string> parse_uri_literal() {
       return parse_string_literal_value();
@@ -1005,19 +874,9 @@ class XPathParser {
 
 //*********************************************************************************************************************
 
-struct fi_hash {
-   using is_transparent = void;
-   [[nodiscard]] size_t operator()(std::string_view Value) const noexcept { return std::hash<std::string_view>{}(Value); }
-};
-
-struct fi_equal {
-   using is_transparent = void;
-   [[nodiscard]] bool operator()(const std::string_view &Lhs, const std::string_view &Rhs) const noexcept { return Lhs IS Rhs; }
-};
-
 class extXQuery : public objXQuery {
 public:
-   ankerl::unordered_dense::map<std::string, std::string, fi_hash, fi_equal> Variables; // XPath variable references
+   ankerl::unordered_dense::map<std::string, std::string, TransparentStringHash, TransparentStringEqual> Variables;
    ankerl::unordered_dense::map<std::string, FUNCTION> RegisteredFunctions;
    FUNCTION Callback;
    FUNCTION ResolveVariable;
@@ -1031,7 +890,6 @@ public:
    kt::vector<std::string> ListVariables; // List of variable names.
    kt::vector<std::string> ListFunctions; // List of function names.
    std::string ResultString; // Cached string representation of the result.
-   size_t MemUsage; // Total bytes allocated during the most recent evaluation or compilation.
    extXML *XML; // During query execution, the context XML document.
    bool StaleBuild = true; // If true, the compiled query needs to be rebuilt.
 
@@ -1039,27 +897,6 @@ public:
    extXQuery(objMetaClass *pClass, OBJECTID pUID) noexcept : objXQuery(pClass, pUID) { }
 
    ~extXQuery();
-};
-
-// Transparent string hash/equality functors for heterogeneous lookup on ankerl maps
-struct TransparentStringHash {
-   using is_transparent = void;
-
-   [[nodiscard]] size_t operator()(std::string_view Value) const noexcept { return std::hash<std::string_view>{}(Value); }
-   [[nodiscard]] size_t operator()(const std::string &Value) const noexcept { return operator()(std::string_view(Value)); }
-   [[nodiscard]] size_t operator()(const char *Value) const noexcept { return operator()(std::string_view(Value)); }
-};
-
-struct TransparentStringEqual {
-   using is_transparent = void;
-
-   [[nodiscard]] bool operator()(std::string_view Lhs, std::string_view Rhs) const noexcept { return Lhs IS Rhs; }
-   [[nodiscard]] bool operator()(const std::string &Lhs, const std::string &Rhs) const noexcept { return std::string_view(Lhs) IS std::string_view(Rhs); }
-   [[nodiscard]] bool operator()(const char *Lhs, const char *Rhs) const noexcept { return std::string_view(Lhs) IS std::string_view(Rhs); }
-   [[nodiscard]] bool operator()(const std::string &Lhs, std::string_view Rhs) const noexcept { return std::string_view(Lhs) IS Rhs; }
-   [[nodiscard]] bool operator()(std::string_view Lhs, const std::string &Rhs) const noexcept { return Lhs IS std::string_view(Rhs); }
-   [[nodiscard]] bool operator()(const char *Lhs, std::string_view Rhs) const noexcept { return std::string_view(Lhs) IS Rhs; }
-   [[nodiscard]] bool operator()(std::string_view Lhs, const char *Rhs) const noexcept { return Lhs IS std::string_view(Rhs); }
 };
 
 //********************************************************************************************************************
@@ -1091,7 +928,7 @@ struct XQueryProlog {
    ankerl::unordered_dense::map<std::string, uint32_t, TransparentStringHash, TransparentStringEqual> declared_namespaces;
    ankerl::unordered_dense::map<std::string, std::string, TransparentStringHash, TransparentStringEqual> declared_namespace_uris;
    ankerl::unordered_dense::map<std::string, XQueryVariable, TransparentStringHash, TransparentStringEqual> variables;
-   ankerl::unordered_dense::map<FunctionKey, XQueryFunction, FunctionKeyHash> functions;
+   ankerl::unordered_dense::map<FunctionKey, XQueryFunction, FunctionKeyHash, FunctionKeyEqual> functions;
    ankerl::unordered_dense::map<std::string, DecimalFormat> decimal_formats;
    ankerl::unordered_dense::map<std::string, std::string> options;
 
@@ -1137,7 +974,6 @@ struct XQueryProlog {
 };
 
 
-
 namespace xml::schema {
    class SchemaTypeRegistry;
    class SchemaTypeDescriptor;
@@ -1146,59 +982,6 @@ namespace xml::schema {
 
 class XPathArena {
    private:
-   template<typename T>
-   struct TieredVectorPool {
-      static constexpr size_t size_classes = 5;
-      static constexpr size_t tier_limits[size_classes] = { 16, 64, 256, 1024, 4096 };
-
-      std::array<std::vector<std::unique_ptr<std::vector<T>>>, size_classes> storage{};
-      std::array<std::vector<std::vector<T>*>, size_classes> free_lists{};
-
-      [[nodiscard]] static size_t select_tier(size_t size) {
-         for (size_t i = 0; i < size_classes; ++i) if (size <= tier_limits[i]) return i;
-         return size_classes - 1;
-      }
-
-      std::vector<T> & acquire() { return acquire(0); }
-
-      std::vector<T> & acquire(size_t reserve_hint) {
-         size_t tier = select_tier(reserve_hint > 0 ? reserve_hint : 1);
-         for (size_t t = tier; t < size_classes; ++t) {
-            auto &list = free_lists[t];
-            if (!list.empty()) {
-               auto *vec = list.back();
-               list.pop_back();
-               vec->clear();
-               if (reserve_hint > 0 and vec->capacity() < reserve_hint) vec->reserve(reserve_hint);
-               return *vec;
-            }
-         }
-         auto &bucket = storage[tier];
-         bucket.push_back(std::make_unique<std::vector<T>>());
-         auto &vec = *bucket.back();
-         vec.clear();
-         if (reserve_hint > 0) vec.reserve(reserve_hint);
-         return vec;
-      }
-
-      void release(std::vector<T> &vec) {
-         vec.clear();
-         size_t cap = vec.capacity();
-         size_t tier = select_tier(cap > 0 ? cap : 1);
-         free_lists[tier].push_back(&vec);
-      }
-
-      void reset() {
-         for (size_t t = 0; t < size_classes; ++t) {
-            free_lists[t].clear();
-            for (auto &entry : storage[t]) {
-               entry->clear();
-               free_lists[t].push_back(entry.get());
-            }
-         }
-      }
-   };
-
    struct TieredNodeVectorPool {
       static constexpr size_t size_classes = 5;
       static constexpr size_t tier_limits[size_classes] = { 16, 64, 256, 1024, 4096 };
@@ -1260,8 +1043,6 @@ class XPathArena {
    };
 
    TieredNodeVectorPool node_vectors;
-   TieredVectorPool<const XMLAttrib *> attribute_vectors;
-   TieredVectorPool<std::string> string_vectors;
 
    public:
    XPathArena() = default;
@@ -1272,19 +1053,7 @@ class XPathArena {
    NODES & acquire_node_vector(size_t reserve_hint) { return node_vectors.acquire(reserve_hint); }
    void release_node_vector(NODES &Vector) { node_vectors.release(Vector); }
 
-   std::vector<const XMLAttrib *> & acquire_attribute_vector() { return attribute_vectors.acquire(); }
-   std::vector<const XMLAttrib *> & acquire_attribute_vector(size_t reserve_hint) { return attribute_vectors.acquire(reserve_hint); }
-   void release_attribute_vector(std::vector<const XMLAttrib *> &Vector) { attribute_vectors.release(Vector); }
-
-   std::vector<std::string> & acquire_string_vector() { return string_vectors.acquire(); }
-   std::vector<std::string> & acquire_string_vector(size_t reserve_hint) { return string_vectors.acquire(reserve_hint); }
-   void release_string_vector(std::vector<std::string> &Vector) { string_vectors.release(Vector); }
-
-   void reset() {
-      node_vectors.reset();
-      attribute_vectors.reset();
-      string_vectors.reset();
-   }
+   void reset() { node_vectors.reset(); }
 };
 
 //********************************************************************************************************************
@@ -1298,7 +1067,6 @@ class AxisEvaluator {
    const std::vector<extXML *> *external_documents;
    const std::vector<std::unique_ptr<XTag>> *constructed_nodes;
    std::vector<std::unique_ptr<XTag>> namespace_node_storage;
-   bool id_cache_built = false;
 
    struct AncestorPathView {
       std::span<XTag *const> Path;
@@ -1356,7 +1124,6 @@ class AxisEvaluator {
    void release_ancestor_path(AncestorPathView &View);
 
    // Helper methods for tag lookup
-   void build_id_cache();
    XTag * find_parent(XTag *ReferenceNode);
    XTag * find_constructed_parent(XTag *ReferenceNode);
 
@@ -1379,17 +1146,10 @@ class AxisEvaluator {
 
    // Utility methods
    static AxisType parse_axis_name(std::string_view AxisName);
-   static std::string_view axis_name_to_string(AxisType Axis);
-   static bool is_reverse_axis(AxisType Axis);
 
    // Capacity estimation helper
    size_t estimate_result_size(AxisType Axis, XTag *ContextNode);
 };
-
-struct XMLAttrib;
-class CompiledXQuery;
-class XPathContext;
-class XPathEvaluator;
 
 //********************************************************************************************************************
 // XPath Evaluation Context.  Stored in XPathEvaluator and initialised in its constructor.
@@ -1455,8 +1215,13 @@ class XPathEvaluator : public XPathErrorReporter {
    // Tracks in-scope namespace declarations while building constructed nodes so nested
    // constructors inherit and override prefixes correctly.
    struct ConstructorNamespaceScope {
+      struct Binding {
+         uint32_t id;
+         std::string uri;
+      };
+
       const ConstructorNamespaceScope * parent = nullptr;
-      ankerl::unordered_dense::map<std::string, uint32_t> prefix_bindings;
+      ankerl::unordered_dense::map<std::string, Binding> prefix_bindings;
       std::optional<uint32_t> default_namespace;
    };
 
@@ -1484,15 +1249,6 @@ class XPathEvaluator : public XPathErrorReporter {
    // Cache for any form of unparsed text resource, e.g. loaded via the unparsed-text() function in XQuery.
 
    ankerl::unordered_dense::map<std::string, std::string> text_cache;
-   std::array<uint64_t, 64> node_dispatch_counters{};
-   uint64_t binary_operator_cache_fallbacks = 0;
-   uint64_t unary_operator_cache_fallbacks = 0;
-
-   void reset_dispatch_metrics();
-   [[nodiscard]] const std::array<uint64_t, 64> &dispatch_metrics() const;
-   void record_dispatch_node(XQueryNodeType Type);
-   [[nodiscard]] inline uint64_t binary_operator_cache_misses() const { return binary_operator_cache_fallbacks; }
-   [[nodiscard]] inline uint64_t unary_operator_cache_misses() const { return unary_operator_cache_fallbacks; }
 
    std::vector<AxisMatch> dispatch_axis(AxisType Axis, XTag *ContextNode, const XMLAttrib *ContextAttribute = nullptr);
    extXML * resolve_document_for_node(XTag *Node) const;
@@ -1505,25 +1261,27 @@ class XPathEvaluator : public XPathErrorReporter {
       const XPathNode *, uint32_t);
    ERR evaluate_top_level_expression(const XPathNode *Node, uint32_t CurrentPrefix);
    ERR process_expression_node_set(const XPathVal &Value);
-   XPathVal evaluate_union_value(const std::vector<const XPathNode *> &Branches, uint32_t CurrentPrefix);
-   XPathVal evaluate_intersect_value(const XPathNode *Left, const XPathNode *Right, uint32_t CurrentPrefix);
-   XPathVal evaluate_except_value(const XPathNode *Left, const XPathNode *Right, uint32_t CurrentPrefix);
+   XPathVal evaluate_attribute_step(const NODES &Nodes, const XPathNode *AttributeStep,
+      const XPathNode *AttributeTest, uint32_t CurrentPrefix);
+   XPathVal evaluate_set_value(std::span<const XPathNode *const> Branches, BinaryOperationKind Operation,
+      uint32_t CurrentPrefix);
    ERR evaluate_union(const XPathNode *Node, uint32_t CurrentPrefix);
    XPathVal evaluate_flwor_pipeline(const XPathNode *Node, uint32_t CurrentPrefix);
    void initialise_query_context(const XPathNode *Root);
 
-   std::optional<uint32_t> resolve_constructor_prefix(const ConstructorNamespaceScope &Scope,
-      std::string_view Prefix) const;
    uint32_t register_constructor_namespace(const std::string &URI) const;
    bool release_constructed_nodes(size_t Count);
    std::optional<XTag> clone_node_subtree(const XTag &Source, int ParentID);
    XPathVal store_constructed_tree(XTag &&Tree);
+   XPathVal store_leaf_constructed_node(XTF Flags, const std::string &Name, const std::string &Content);
+   bool populate_constructor_children(XTag &Parent, const XPathNode *Content, uint32_t CurrentPrefix);
    bool append_constructor_sequence(XTag &Parent, const XPathVal &Value);
    std::optional<std::string> evaluate_attribute_value_template(const XPathConstructorAttribute &Attribute,
       uint32_t CurrentPrefix);
    std::optional<std::string> evaluate_constructor_content_string(const XPathNode *Node, uint32_t CurrentPrefix,
       bool ApplyWhitespaceRules, bool PreserveConstruction);
-   std::optional<std::string> evaluate_constructor_name_string(const XPathNode *Node, uint32_t CurrentPrefix);
+   std::optional<std::string> evaluate_constructor_name_string(const XPathNode *Node, uint32_t CurrentPrefix,
+      bool *IsQName = nullptr);
    std::optional<std::string> prepare_constructor_text(std::string_view Text, bool IsLiteral) const;
    bool prolog_has_boundary_space_preserve() const;
    bool prolog_construction_preserve() const;

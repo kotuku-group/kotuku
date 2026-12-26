@@ -35,13 +35,6 @@ constexpr static std::array axis_mappings {
    AxisNameMapping{ AxisType::NAMESPACE, "namespace" }
 };
 
-constexpr static std::array reverse_axes {
-   AxisType::ANCESTOR,
-   AxisType::ANCESTOR_OR_SELF,
-   AxisType::PRECEDING,
-   AxisType::PRECEDING_SIBLING
-};
-
 //********************************************************************************************************************
 // Dispatch helper that selects the concrete traversal routine for a requested axis.
 
@@ -110,27 +103,6 @@ AxisType AxisEvaluator::parse_axis_name(std::string_view AxisName) {
 
    if (match != axis_mappings.end()) return match->Type;
    return AxisType::CHILD;
-}
-
-//********************************************************************************************************************
-// Convert an AxisType back into its textual representation for logging and debugging purposes.
-
-std::string_view AxisEvaluator::axis_name_to_string(AxisType Axis) {
-   auto match = std::ranges::find_if(axis_mappings, [Axis](const AxisNameMapping &Entry) {
-      return Axis IS Entry.Type;
-   });
-
-   if (match != axis_mappings.end()) return match->Name;
-   return "child";
-}
-
-//********************************************************************************************************************
-// Determine whether the supplied axis walks the document tree in reverse order.
-
-bool AxisEvaluator::is_reverse_axis(AxisType Axis) {
-   return std::ranges::any_of(reverse_axes, [Axis](AxisType Candidate) {
-      return Candidate IS Axis;
-   });
 }
 
 //********************************************************************************************************************
