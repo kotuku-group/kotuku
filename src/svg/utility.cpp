@@ -2616,6 +2616,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    Self->EffectInputs.clear();
    Self->LightSettings.clear();
    Self->TransitionStops.clear();
+   Self->TransitionStopsDirty = false;
    Self->AnimatedStops.clear();
    Self->DropShadows.clear();
    Self->ImageOutputs.clear();

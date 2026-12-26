@@ -576,6 +576,7 @@ static void render_frame(extSVG *SVG, double Time)
    }
 
    if (not refreshed_paints) refresh_animated_paints(SVG);
+   apply_transition_stops(SVG);
 
    for (auto &record : SVG->Animations) {
       if (auto motion = std::get_if<anim_motion>(&record)) {

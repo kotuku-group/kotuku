@@ -3,6 +3,7 @@
 
 extern void morph_text_geometry(extVectorText *, const agg::trans_single_path &, double);
 extern double text_morph_y_offset(extVectorText *, VMF);
+static TClipRectangle<double> get_authored_path_bounds(const agg::path_storage &);
 
 // A mild coverage boost compensates for the light appearance of small text under linear-light blending.
 // The immutable table is shared by scene fills, cached glyph coverage and direct outline drawing.
@@ -287,30 +288,21 @@ void gen_vector_path(extVector *Vector)
                if (guide->dirty()) gen_vector_path(guide);
 
                if (guide->BasePath.total_vertices()) {
-                  double bx1, bx2, by1, by2;
                   double caret_y_offset = 0;
 
-                  if ((Vector->GuideFlags & VMF::Y_MID) != VMF::NIL) {
-                     if (Vector->classID() IS CLASSID::VECTORTEXT) {
-                        caret_y_offset = text_morph_y_offset((extVectorText *)Vector, VMF::Y_MID);
-                     }
-                     else {
-                        bounding_rect_single(Vector->BasePath, 0, &bx1, &by1, &bx2, &by2);
-                        caret_y_offset = -by1 - ((by2 - by1) * 0.5);
-                     }
-                     Vector->BasePath.translate(0, caret_y_offset);
-                  }
-                  else if ((Vector->GuideFlags & VMF::Y_MIN) != VMF::NIL) {
-                     if (Vector->classID() != CLASSID::VECTORTEXT) {
-                        bounding_rect_single(Vector->BasePath, 0, &bx1, &by1, &bx2, &by2);
-                        Vector->BasePath.translate(0, -by1 -(by2 - by1));
-                     }
-                  }
-                  else { // VMF::Y_MAX
-                     if (Vector->classID() IS CLASSID::VECTORTEXT) { // Only VectorText needs to be reset for yMax
-                        caret_y_offset = text_morph_y_offset((extVectorText *)Vector, VMF::Y_MAX);
+                  const auto align = Vector->GuideFlags & (VMF::Y_MIN | VMF::Y_MID | VMF::Y_MAX);
+                  if (Vector->classID() IS CLASSID::VECTORTEXT) {
+                     if ((align & VMF::Y_MID) != VMF::NIL or (align & VMF::Y_MIN) IS VMF::NIL) {
+                        caret_y_offset = text_morph_y_offset((extVectorText *)Vector, align);
                         Vector->BasePath.translate(0, caret_y_offset);
                      }
+                  }
+                  else if (align != VMF::NIL) {
+                     const auto bounds = get_bounds(Vector->BasePath);
+                     double anchor = bounds.top;
+                     if ((align & VMF::Y_MID) != VMF::NIL) anchor += bounds.height() * 0.5;
+                     else if ((align & VMF::Y_MIN) != VMF::NIL) anchor = bounds.bottom;
+                     if (anchor != 0) Vector->BasePath.translate(0, -anchor);
                   }
 
                   agg::trans_single_path trans_path;
@@ -325,6 +317,7 @@ void gen_vector_path(extVector *Vector)
                   if (Vector->classID() IS CLASSID::VECTORTEXT) {
                      morph_text_geometry((extVectorText *)Vector, trans_path, caret_y_offset);
                   }
+                  else Vector->Bounds = get_authored_path_bounds(Vector->BasePath);
                }
             }
          }

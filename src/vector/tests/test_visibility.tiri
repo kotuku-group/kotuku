@@ -127,3 +127,86 @@ end
    rectangle(view, VIS_VISIBLE)
    expectVisible(scene, false)
 end
+
+----------------------------------------------------------------------------------------------------------------------
+-- A guided shape is drawn and measured where its guide takes it, not where it was before following the guide.
+
+function guidedShape(Class:str!, Fields:table!):<obj, obj>
+   local scene, root = newScene()
+   local guide = scene.new('VectorPath', { sequence='M0 10 L20 10' })
+   Fields.guidePath = guide
+   Fields.guideFlags = VMF_Y_MID
+   return scene, root.new(Class, Fields)
+end
+
+@Test function GuidedShapesAreNotCulledByTheirOriginalPosition()
+   for y in values(array<int> { -100, 5, 100 }) do
+      local scene <close> = guidedShape('VectorRectangle', { x=0, y=y, width=20, height=10, fill='white' })
+      expectVisible(scene, true)
+   end
+end
+
+@Test function GuidedShapesReportTheirFinalBoundary()
+   for name, fields in {
+      VectorRectangle = { x=2, y=100, width=16, height=10, fill='white' },
+      VectorPath = { sequence='M2 100 C2 110 18 110 18 100 Z', fill='white' } -- The curve is 7.5 units in height
+   } do
+      local scene <close>, shape = guidedShape(name, fields)
+      expectVisible(scene, true)
+      local err, x, y, width, height = shape.mtGetBoundary(VBF_NO_TRANSFORM)
+      assert(err is ERR_Okay, f'{name}: GetBoundary failed with {mSys.GetErrorMsg(err)}')
+      assert(x ≈ 2 and width ≈ 16, f'{name}: expected X 2 and width 16, got {x} and {width}')
+      assert(y >= 4.9 and y + height <= 15.1, f'{name}: expected a boundary around y = 10, got {y} to {y + height}')
+   end
+end
+
+@Test function RemovingTheGuideRestoresTheBoundary()
+   local scene <close>, shape = guidedShape('VectorRectangle', { x=0, y=100, width=20, height=10, fill='white' })
+   expectVisible(scene, true)
+   shape.guidePath = nil
+   expectVisible(scene, false)
+   local _, _, y = check shape.mtGetBoundary(VBF_NO_TRANSFORM)
+   assert(y ≈ 100, f'Expected the authored Y position of 100, got {y}')
+end
+
+@Test function ResizingAGuidedLineUsesItsOriginalAxes()
+   local scene <close>, root = newScene()
+   local guide = scene.new('VectorPath', { sequence='M10 0 L10 20' })
+   local line = root.new('VectorPolygon', {
+      x1=0, y1=2, x2=20, y2=2, closed=false, guidePath=guide, guideFlags=VMF_Y_MID
+   })
+   local _, _, _, width, height = check line.mtGetBoundary(VBF_NO_TRANSFORM)
+   assert(width ≈ 0 and height ≈ 20, 'The guide should turn the horizontal line upright')
+
+   check line.acResize(20, 20, 0)
+   assert(line.x2 ≈ 20 and line.y2 ≈ 2, 'Resizing must preserve the line and its zero-height axis')
+   check line.acResize(12, 0, 0)
+   local _, _, _, w, h = check line.mtGetBoundary(VBF_NO_TRANSFORM)
+   assert(w ≈ 0 and h ≈ 12, 'The guided line should be 12 units tall')
+   line.guidePath = nil
+   local _, x, y, original_width, original_height = check line.mtGetBoundary(VBF_NO_TRANSFORM)
+   assert(x ≈ 0 and y ≈ 2 and original_width ≈ 12 and original_height ≈ 0,
+      'Removing the guide should reveal the resized horizontal line')
+end
+
+@Test function MovingAGuidedPolygonUsesItsOriginalCentre()
+   local scene <close>, root = newScene()
+   local guide = scene.new('VectorPath', { sequence='M10 0 L10 20' })
+   local polygon = root.new('VectorPolygon', {
+      points='2,3 14,3 14,7 2,7', guidePath=guide, guideFlags=VMF_Y_MID
+   })
+   check polygon.mtGetBoundary(VBF_NO_TRANSFORM)
+   check polygon.acMoveToPoint(10, 10, 0, MTF_X | MTF_Y)
+   polygon.guidePath = nil
+   local _, x, y, width, height = check polygon.mtGetBoundary(VBF_NO_TRANSFORM)
+   assert(x ≈ 4 and y ≈ 8 and width ≈ 12 and height ≈ 4, 'The original polygon should be centred at (10, 10)')
+end
+
+@Test function PolygonResizePreservesUnspecifiedAxes()
+   local scene <close>, root = newScene()
+   local polygon = root.new('VectorPolygon', { points='0,0 8,0 8,6 0,6' })
+   check polygon.acResize(16, 0, 0)
+   check polygon.acResize(0, 3, 0)
+   local _, _, _, width, height = check polygon.mtGetBoundary(VBF_NO_TRANSFORM)
+   assert(width ≈ 16 and height ≈ 3, f'Expected a 16 by 3 polygon, got {width} by {height}')
+end

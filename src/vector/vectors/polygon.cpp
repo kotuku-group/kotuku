@@ -23,15 +23,36 @@ TODO: Add a SetPoint(DOUBLE X, DOUBLE Y) method for modifying existing points.
 
 constexpr int MAX_POINTS = 1024 * 16; // Maximum of 16k points per polygon object.
 
+static kt::POINT<double> polygon_point(const VectorPoint &Point, double ViewWidth, double ViewHeight)
+{
+   return { Point.XScaled ? Point.X * ViewWidth : Point.X, Point.YScaled ? Point.Y * ViewHeight : Point.Y };
+}
+
+// Editing operations act on the original points.  Vector->Bounds can include an appended path or follow a guide.
+
+static TClipRectangle<double> polygon_point_bounds(const extVectorPolygon *Vector)
+{
+   if (Vector->Points.empty()) return { 0, 0, 0, 0 };
+
+   const auto view_width = get_parent_width(Vector);
+   const auto view_height = get_parent_height(Vector);
+   auto bounds = TCR_EXPANDING;
+   for (const auto &point : Vector->Points) {
+      const auto p = polygon_point(point, view_width, view_height);
+      bounds.expanding({ p.x, p.y, p.x, p.y });
+   }
+   return bounds;
+}
+
+//********************************************************************************************************************
+
 static void generate_polygon(extVectorPolygon *Vector, agg::path_storage &Path)
 {
    auto view_width = get_parent_width(Vector);
    auto view_height = get_parent_height(Vector);
 
    if (Vector->Points.size() >= 2) {
-      kt::POINT<double> p = { Vector->Points[0].X, Vector->Points[0].Y };
-      if (Vector->Points[0].XScaled) p.x *= view_width;
-      if (Vector->Points[0].YScaled) p.y *= view_height;
+      auto p = polygon_point(Vector->Points[0], view_width, view_height);
       Path.move_to(p.x, p.y);
 
       auto min = p; // Record min and max for the boundary.
@@ -39,10 +60,7 @@ static void generate_polygon(extVectorPolygon *Vector, agg::path_storage &Path)
       auto last = p;
 
       for (unsigned i=1; i < Vector->Points.size(); i++) {
-         p.x = Vector->Points[i].X;
-         p.y = Vector->Points[i].Y;
-         if (Vector->Points[i].XScaled) p.x *= view_width;
-         if (Vector->Points[i].YScaled) p.y *= view_height;
+         p = polygon_point(Vector->Points[i], view_width, view_height);
 
          if (p.x < min.x) min.x = p.x;
          if (p.y < min.y) min.y = p.y;
@@ -118,11 +136,6 @@ static ERR VECTORPOLYGON_Move(extVectorPolygon *Self, struct acMove *Args)
       Self->Points[i].Y += Args->DeltaY;
    }
 
-   Self->Bounds.left   += Args->DeltaX;
-   Self->Bounds.top    += Args->DeltaY;
-   Self->Bounds.right  += Args->DeltaX;
-   Self->Bounds.bottom += Args->DeltaY;
-
    reset_path(Self);
    return ERR::Okay;
 }
@@ -142,29 +155,29 @@ static ERR VECTORPOLYGON_MoveToPoint(extVectorPolygon *Self, struct acMoveToPoin
    if (not Args) return ERR::NullArgs;
 
    // Check if any of the polygon's points are relative, in which case we have to cancel the move.
-   for (unsigned i=0; i < Self->Points.size(); i++) {
-      if ((Self->Points[i].XScaled) or (Self->Points[i].YScaled)) return ERR::InvalidValue;
+   auto bounds = TCR_EXPANDING;
+   for (const auto &point : Self->Points) {
+      if ((point.XScaled) or (point.YScaled)) return ERR::InvalidValue;
+      bounds.expanding({ point.X, point.Y, point.X, point.Y });
    }
 
    // The provided (X,Y) coordinates will be treated as the polygon's new central position.
 
-   if ((Args->Flags & MTF::X) != MTF::NIL) {
-      double center_x = Self->Bounds.width() * 0.5;
-      double x_change = Args->X - center_x;
-      for (unsigned i=0; i < Self->Points.size(); i++) {
-         Self->Points[i].X += x_change;
-         Self->Points[i].XScaled = ((Args->Flags & MTF::RELATIVE) != MTF::NIL);
+   if (not Self->Points.empty()) {
+      const bool move_x = (Args->Flags & MTF::X) != MTF::NIL;
+      const bool move_y = (Args->Flags & MTF::Y) != MTF::NIL;
+      if (move_x or move_y) {
+         const double x_change = move_x ? Args->X - (bounds.left + bounds.width() * 0.5) : 0;
+         const double y_change = move_y ? Args->Y - (bounds.top + bounds.height() * 0.5) : 0;
+         const uint8_t x_scaled = ((Args->Flags & MTF::RELATIVE) != MTF::NIL);
+         for (auto &point : Self->Points) {
+            if (move_x) {
+               point.X += x_change;
+               point.XScaled = x_scaled;
+            }
+            if (move_y) point.Y += y_change;
+         }
       }
-      Self->Bounds.left += x_change;
-      Self->Bounds.right += x_change;
-   }
-
-   if ((Args->Flags & MTF::Y) != MTF::NIL) {
-      double center_y = Self->Bounds.height() * 0.5;
-      double y_change = Args->Y - center_y;
-      for (unsigned i=0; i < Self->Points.size(); i++) Self->Points[i].Y += y_change;
-      Self->Bounds.top += y_change;
-      Self->Bounds.bottom += y_change;
    }
 
    reset_path(Self);
@@ -185,15 +198,16 @@ If a Width and/or Height value of zero is passed, no scaling on the associated a
 static ERR VECTORPOLYGON_Resize(extVectorPolygon *Self, struct acResize *Args)
 {
    if (not Args) return ERR::NullArgs;
+   if ((Args->Width <= 0) and (Args->Height <= 0)) return ERR::Okay;
 
-   double current_width = Self->Bounds.width();
-   double current_height = Self->Bounds.height();
-   double xratio = (Args->Width > 0) ? (current_width / Args->Width) : current_width;
-   double yratio = (Args->Height > 0) ? (current_height / Args->Height) : current_height;
+   const auto bounds = polygon_point_bounds(Self);
+   const double xratio = (Args->Width > 0) and (bounds.width() > 0) ? Args->Width / bounds.width() : 1.0;
+   const double yratio = (Args->Height > 0) and (bounds.height() > 0) ? Args->Height / bounds.height() : 1.0;
+   if ((xratio IS 1.0) and (yratio IS 1.0)) return ERR::Okay;
 
-   for (unsigned i=0; i < Self->Points.size(); i++) {
-      Self->Points[i].X = Self->Points[i].X * xratio;
-      Self->Points[i].Y = Self->Points[i].Y * yratio;
+   for (auto &point : Self->Points) {
+      point.X *= xratio;
+      point.Y *= yratio;
    }
 
    reset_path(Self);
