@@ -386,7 +386,8 @@ it is.
   `SVF_kotuku_*` constant in `svg.h`.  Otherwise it is ignored.
 - **`attributeName`.** The full name is tried first as an SVG key, so declared aliases such as `xlink:href` resolve
   directly.  Otherwise, if the name has a prefix, the local name is looked up as an XVG key.  The prefix itself is not
-  checked against a URI.
+  checked against a URI.  An unprefixed name on an `xvg:` element is also looked up as an XVG key, so included groups
+  such as `presentation-paint` need no `ns="any"` for `attributeName="stroke-opacity"` to work on `xvg:shape`.
 - **Enum keywords.** An attribute declared `ns="xvg"` looks keywords up in the XVG namespace.  All others, including
   `ns="any"` and sub-element members, use the SVG namespace.  As a result, a `<map ns="xvg">` entry is visible only to
   `ns="xvg"` attributes.

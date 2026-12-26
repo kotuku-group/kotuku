@@ -297,8 +297,9 @@ static bool apply_anim_slots(Object *Target, const AnimAttrDesc &Attr, const Ani
                inspect(animation.from);
                inspect(animation.to);
                inspect(animation.by);
-               if (animation.from.empty() or (animation.additive IS ADD::SUM)) inspect(animation.target_attrib_orig);
+               if (animation.from.empty()) inspect(animation.target_attrib_orig);
             }
+            if (animation.additive IS ADD::SUM) inspect(animation.target_attrib_orig);
 
             if (percent and not fixed) {
                const auto scaled = animation.sample_scalar([&](std::string_view Text) -> std::optional<double> {
@@ -422,7 +423,7 @@ static bool sample_definition_transform(const AnimSample &Sample, VectorMatrix &
       if (not by_only) return animation.sample_scalar(Parse, false);
       const auto value = Parse(animation.by).value_or(Neutral);
       const auto offset = function.empty() ? value - Neutral : value;
-      return animation.interpolate_numeric(Neutral, Neutral + offset, animation.range_progress(), offset, false);
+      return animation.interpolate_numeric(Neutral, Neutral + offset, animation.range_progress(), offset);
    };
 
    if ((animation.calc_mode IS CMODE::DISCRETE) and (not by_only)) {

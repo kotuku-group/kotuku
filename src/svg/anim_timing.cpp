@@ -394,13 +394,30 @@ static void apply_motion_animations(objVector &Vector, svgAnimState &State, doub
 }
 
 //********************************************************************************************************************
+// Returns true if the attribute is sampled as one or more independent numbers by anim_base::sample_scalar().
+
+static bool scalar_attribute(const AnimAttrDesc &Attr)
+{
+   switch (Attr.codec) {
+      case AnimCodec::NUMBER: case AnimCodec::INTEGER: case AnimCodec::INT64: case AnimCodec::LENGTH:
+      case AnimCodec::ANGLE: case AnimCodec::NUMBER_OPT_PAIR: case AnimCodec::LENGTH_OPT_PAIR:
+      case AnimCodec::LENGTH_PAIR: case AnimCodec::NUMBER_PAIR: case AnimCodec::INT_OPT_PAIR:
+         return true;
+      case AnimCodec::PAINT:  return strhash(Attr.name) IS SVF_stop_opacity;
+      case AnimCodec::CUSTOM: return strhash(Attr.name) IS SVF_font_size;
+      default: return false;
+   }
+}
+
+//********************************************************************************************************************
 // Returns true if an animation's value is computed from the underlying value, so the effects beneath it must be
-// applied first.  This includes to-only animations and effects that add to an underlying path or matrix.
+// applied first.  This includes to-only animations and effects that add to an underlying number, path or matrix.
 
 static bool needs_underlying(const anim_value &Anim, const AnimAttrDesc &Attr)
 {
    if (Anim.non_interpolating) return false;
    const bool no_start = Anim.from.empty() and Anim.values.empty();
+   if (scalar_attribute(Attr)) return no_start or (Anim.additive IS ADD::SUM);
    switch (Attr.codec) {
       case AnimCodec::PATH: case AnimCodec::POINTS: case AnimCodec::VIEWBOX: case AnimCodec::LENGTH_LIST:
       case AnimCodec::NUMBER_LIST:
@@ -414,7 +431,7 @@ static bool needs_underlying(const anim_value &Anim, const AnimAttrDesc &Attr)
 
 //********************************************************************************************************************
 // Follow the underlying effects required by an animation.  Frozen to-only effects sample the lower layers at their
-// endpoint; frozen additive paths and transforms continue to compose with the live underlying value.
+// endpoint; frozen additive numbers, paths and transforms continue to compose with the live underlying value.
 
 static bool apply_value_animation(svgValueAnimation &Value, Object &Target, double Time)
 {
@@ -425,7 +442,10 @@ static bool apply_value_animation(svgValueAnimation &Value, Object &Target, doub
          if (Value.desc->codec IS AnimCodec::PAINT) {
             original = resolved_paint(Anim.svg, Target.UID, paint_property(strhash(Value.desc->name)));
          }
-         else original = Anim.read_base_value(Target, *Value.desc, Value.location, Value.original);
+         // Read the applied sample without an inherited fallback.  In particular, a fill opacity of 1 is explicit.
+         else if (not read_generated_attr(Anim.svg, &Target, Value.location, *Value.desc, original)) {
+            original = Value.original;
+         }
       }
       std::swap(Anim.target_attrib_orig, original);
       const bool applied = Anim.set_value(Target, *Value.desc, Value.location);
@@ -459,7 +479,8 @@ static bool apply_value_animation(svgValueAnimation &Value, Object &Target, doub
          }
          pending.push_back({ count, time });
          const bool to_only = anim.values.empty() and anim.from.empty() and not anim.to.empty();
-         const bool live_base = (Value.desc->codec IS AnimCodec::PATH) or (Value.desc->codec IS AnimCodec::TRANSFORM);
+         const bool live_base = (Value.desc->codec IS AnimCodec::PATH) or
+            (Value.desc->codec IS AnimCodec::TRANSFORM) or scalar_attribute(*Value.desc);
          if (anim.effect_ended and (not live_base or to_only)) {
             time = anim.start_time + anim.sampled_duration;
             retimed = true;

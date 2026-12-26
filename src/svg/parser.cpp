@@ -906,12 +906,7 @@ void svgState::scan_definition_animations(XTag &Tag, Object *Target, int Index, 
 
       const auto name = child.attrib("attributeName");
       if (not name) continue;
-      if (not href) {
-         const auto colon = name->find(':');
-         const auto ns = colon IS name->npos ? AnimNsRule::SVG : AnimNsRule::XVG;
-         if (not find_anim_attr(*element, strhash(*name), AnimNsRule::SVG) and
-             not find_anim_attr(*element, strhash(std::string_view(*name).substr(colon + 1)), ns)) continue;
-      }
+      if ((not href) and (not anim_attribute(*element, *name))) continue;
 
       const auto count = Self->Animations.size();
       if (kind IS SVF_set) proc_set(child, Tag, Target);

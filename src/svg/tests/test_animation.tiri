@@ -1447,6 +1447,86 @@ end
    assert(set_removed.flags is base_flags, 'fill="remove" must restore display after the set animation')
 end
 
+@Test global function KotukuElementsAnimateUnprefixedPresentationAttributes()
+   local scene <close> = obj.new('VectorScene', { pageWidth=200, pageHeight=200 })
+   scene.bitmap = obj.new('bitmap', { width=200, height=200, bitsPerPixel=32, bkgd=glWhite })
+   local svg <close> = obj.new('svg', { target=scene, statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="200" height="200">
+         <filter id="tone">
+            <xvg:feMath in="SourceGraphic" valueB="0" outputMode="image">
+               <set attributeName="color-interpolation-filters" to="sRGB" begin="1s" dur="2s"/>
+            </xvg:feMath>
+         </filter>
+         <xvg:shape id="plain_shape" cx="50" cy="50" r="30" stroke="black" stroke-opacity="0.9" fill="red">
+            <animate attributeName="stroke-opacity" from="0" to="1" dur="4s"/>
+            <animate attributeName="stroke-width" from="2" to="6" dur="4s"/>
+            <animate attributeName="opacity" from="1" to="0" dur="4s"/>
+            <animate attributeName="fill" from="blue" to="blue" dur="4s"/>
+            <set attributeName="shape-rendering" to="best" dur="4s"/>
+         </xvg:shape>
+         <xvg:wave id="plain_wave" x="0" y="100" length="200" amplitude="10" stroke="black">
+            <animate attributeName="stroke-opacity" from="0" to="1" dur="4s"/>
+         </xvg:wave>
+         <xvg:spiral id="plain_spiral" cx="150" cy="50" r="30" spacing="8" stroke="black">
+            <animate attributeName="stroke-opacity" from="0" to="1" dur="4s"/>
+         </xvg:spiral>
+         <xvg:shape id="prefixed_shape" cx="50" cy="50" r="30" stroke="black">
+            <animate attributeName="xvg:stroke-opacity" from="0" to="1" dur="4s"/>
+         </xvg:shape>
+         <xvg:shape id="stacked_shape" cx="50" cy="50" r="30" stroke="black">
+            <animate attributeName="xvg:stroke-opacity" from="0.5" to="0.5" dur="4s"/>
+            <animate attributeName="stroke-opacity" from="0.2" to="0.2" begin="1s" dur="1s"/>
+         </xvg:shape>
+         <g>
+            <animate attributeName="stroke-opacity" from="0" to="1" dur="4s"/>
+            <xvg:shape id="grouped_shape" cx="50" cy="50" r="30" stroke="black"/>
+         </g>
+         <rect id="blue" width="1" height="1" fill="blue"/>
+      </svg>
+   ]] })
+   local shape = obj.find('plain_shape')
+   local _, filter = check scene.mtFindDef('tone')
+   local effect = obj.find(filter.children('MathFX')[0])
+   local base_quality = shape.pathQuality
+   local base_space = effect.colourSpace
+
+   check svg.acSeek(1, SEEK_START)
+   for name in values(array<str> { 'plain_shape', 'plain_wave', 'plain_spiral', 'prefixed_shape', 'grouped_shape' }) do
+      nearValue(obj.find(name).strokeOpacity, 0.25, f'Stroke opacity of {name}')
+   end
+   nearValue(obj.find('stacked_shape').strokeOpacity, 0.2, 'The later animation must win with either spelling')
+   nearValue(shape.strokeWidth, 3, 'Stroke width')
+   nearValue(shape.opacity, 0.75, 'Opacity')
+   for channel in values(array<str> { 'red', 'green', 'blue' }) do
+      nearValue(shape.fillColour[channel], obj.find('blue').fillColour[channel], f'Fill {channel}')
+   end
+   assert(shape.pathQuality is RQ_BEST, 'Keywords of the Kotuku namespace must remain available')
+   assert(effect.colourSpace is VCS_SRGB, 'A Kotuku filter primitive must accept color-interpolation-filters')
+
+   check svg.acSeek(3, SEEK_START)
+   nearValue(obj.find('stacked_shape').strokeOpacity, 0.5, 'The earlier animation must resume with either spelling')
+
+   check svg.acSeek(5, SEEK_START)
+   nearValue(shape.strokeOpacity, 0.9, 'Restored stroke opacity')
+   assert(shape.pathQuality is base_quality, 'The rendering quality must be restored')
+   assert(effect.colourSpace is base_space, 'The filter colour space must be restored')
+end
+
+@Test global function KotukuAttributesOfSVGElementsNeedAPrefix()
+   local svg <close> = seekDocument([[
+      <filter id="shift" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+         <feOffset dx="1"><set attributeName="resampleMethod" to="bilinear" dur="4s"/></feOffset>
+         <feOffset dx="1"><set attributeName="xvg:resampleMethod" to="bilinear" dur="4s"/></feOffset>
+      </filter>
+   ]])
+   local _, filter = check svg.scene.mtFindDef('shift')
+   local effects = filter.children('TransformFX')
+   check svg.acSeek(1, SEEK_START)
+   assert(obj.find(effects[0]).resampleMethod is VSM_NEIGHBOUR,
+      'An unprefixed name must not reach an extension of an SVG element')
+   assert(obj.find(effects[1]).resampleMethod is VSM_BILINEAR, 'A prefixed name must reach the extension')
+end
+
 ----------------------------------------------------------------------------------------------------------------------
 -- Position and Duration fields.  Paused reads after an exact Seek are deterministic; playback checks use bounds
 -- measured with PreciseTime() rather than relying on timer delivery.
@@ -3388,6 +3468,170 @@ end
          nearValue(rect.fillRule, time < 8 and index % 2 is 1 ? VFR_EVEN_ODD : VFR_NON_ZERO, f'Fill rule at {time}')
          nearValue(rect.visibility, time >= 4 and time < 8 ? VIS_VISIBLE : VIS_HIDDEN, f'Visibility at {time}')
       end
+   end
+end
+
+@Test global function AdditiveNumbersComposeWithTheUnderlyingValue()
+   local svg <close> = seekDocument([[
+      <rect id="sum_stack" width="1" height="1" stroke="black">
+         <animate attributeName="stroke-opacity" from="0" to="0.4" dur="4s"/>
+         <animate attributeName="stroke-opacity" from="0" to="0.4" dur="4s" additive="sum"/>
+      </rect>
+      <rect id="sum_base" width="1" height="1" stroke="black" stroke-opacity="0.3">
+         <animate attributeName="stroke-opacity" values="0.1;0.5" dur="4s" additive="sum"/>
+      </rect>
+      <rect id="sum_discrete" width="1" height="1" stroke="black" stroke-opacity="0.3">
+         <animate attributeName="stroke-opacity" values="0.1;0.5" calcMode="discrete" dur="4s" additive="sum"/>
+      </rect>
+      <rect id="sum_to" width="1" height="1" stroke="black" stroke-opacity="0.2">
+         <animate attributeName="stroke-opacity" to="0.6" dur="4s" additive="sum"/>
+      </rect>
+      <text id="sum_font" x="1" y="20" font-size="10">a
+         <animate attributeName="font-size" from="0" to="8" dur="4s" additive="sum"/>
+      </text>
+      <text id="sum_font_discrete" x="1" y="20" font-size="10">a
+         <animate attributeName="font-size" from="2" to="8" calcMode="discrete" dur="4s" additive="sum"/>
+      </text>
+   ]])
+   for time in values(array<double> { 1, 3, 0, 2, 5, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local active = time < 4
+      nearValue(obj.find('sum_stack').strokeOpacity, active ? time * 0.2 : 1, f'Stacked additive number at {time}')
+      nearValue(obj.find('sum_base').strokeOpacity, active ? 0.4 + time * 0.1 : 0.3,
+         f'Additive number over a static base at {time}')
+      nearValue(obj.find('sum_discrete').strokeOpacity, active ? (time < 2 ? 0.4 : 0.8) : 0.3,
+         f'Discrete additive number at {time}')
+      nearValue(obj.find('sum_to').strokeOpacity, active ? 0.2 + time * 0.1 : 0.2,
+         f'To-only number ignores the additive mode at {time}')
+      nearValue(tonumber(obj.find('sum_font').fontSize), active ? 10 + time * 2 : 10, f'Additive font size at {time}')
+      nearValue(tonumber(obj.find('sum_font_discrete').fontSize), active ? (time < 2 ? 12 : 18) : 10,
+         f'Discrete additive font size at {time}')
+   end
+end
+
+@Test global function AdditiveFillOpacityKeepsOpaqueUnderlyingSamples()
+   local svg <close> = seekDocument([[
+      <rect id="opaque_base" width="1" height="1" fill-opacity=".3">
+         <animate attributeName="fill-opacity" from="0" to="1" dur="2s" fill="freeze"/>
+         <animate attributeName="fill-opacity" from=".2" to=".2" additive="sum" dur="4s"/>
+      </rect>
+   ]])
+   for time in values(array<double> { 1, 1.99, 2, 3, 5, 2 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(obj.find('opaque_base').fillOpacity, math.min(1, time / 2 + .2), f'Fill opacity at {time}')
+   end
+end
+
+@Test global function DiscreteFontSizesComposeInPixels()
+   local svg <close> = seekDocument([[
+      <text id="font_to" font-size="10">A
+         <animate attributeName="font-size" to="18pt" calcMode="discrete" additive="sum" dur="4s"/>
+      </text>
+      <text id="font_sum" font-size="10">B
+         <animate attributeName="font-size" values="3pt;6pt" calcMode="discrete" additive="sum" dur="4s"/>
+      </text>
+      <text id="font_by" font-size="10">C
+         <animate attributeName="font-size" by="6pt" calcMode="discrete" dur="4s"/>
+      </text>
+   ]])
+   for time in values(array<double> { 1, 2, 5, 3 }) do
+      check svg.acSeek(time, SEEK_START)
+      local second = time >= 2 and time < 4
+      nearValue(tonumber(obj.find('font_to').fontSize), second ? 24 : 10, f'To-only font size at {time}')
+      nearValue(tonumber(obj.find('font_sum').fontSize), time >= 4 ? 10 : second ? 18 : 14, f'Font sum at {time}')
+      nearValue(tonumber(obj.find('font_by').fontSize), second ? 18 : 10, f'By-only font size at {time}')
+   end
+end
+
+@Test global function DiscreteSeedsComposeExactly()
+   local svg <close> = seekDocument([[
+      <filter id="seed_stack" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+         <xvg:feCellular seed="9007199254740993">
+            <animate attributeName="seed" values="2;4" calcMode="discrete" additive="sum" dur="4s"/>
+         </xvg:feCellular>
+         <xvg:feCellular seed="10">
+            <animate attributeName="seed" by="-3" calcMode="discrete" dur="2s" repeatCount="2" accumulate="sum"/>
+         </xvg:feCellular>
+         <xvg:feCellular seed="20">
+            <animate attributeName="seed" values="9223372036854775807;2" calcMode="discrete" additive="sum" dur="4s"/>
+         </xvg:feCellular>
+      </filter>
+   ]])
+   local _, filter = check svg.scene.mtFindDef('seed_stack')
+   local effects = filter.children('CellularFX')
+   for time in values(array<double> { 0, 1, 2, 3, 5, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local seed = time >= 4 ? '9007199254740993' : time >= 2 ? '9007199254740997' : '9007199254740995'
+      assert(filter.effectXML.find(f'seed="{seed}"') != nil, f'Exact seed at {time} in {filter.effectXML}')
+      local delta = time >= 4 ? 0 : math.floor((time + 1) / 2) * 3
+      assert(obj.find(effects[1]).seed is 10 - delta, f'Accumulated seed at {time}')
+      assert(obj.find(effects[2]).seed is (time >= 2 and time < 4 ? 22 : 20), f'Reject overflow at {time}')
+   end
+end
+
+@Test global function AdditiveLengthsComposeWithTheUnderlyingValue()
+   -- The viewport is 200 units wide, so 10% is 20 units.
+   local svg <close> = seekDocument([[
+      <rect id="sum_x" x="5" width="1" height="1">
+         <animate attributeName="x" from="10" to="50" dur="4s"/>
+         <animate attributeName="x" from="0" by="8" begin="1s" dur="2s" additive="sum"/>
+      </rect>
+      <rect id="sum_by" x="5" width="1" height="1">
+         <animate attributeName="x" from="10" to="50" dur="4s"/>
+         <animate attributeName="x" by="8" begin="1s" dur="2s"/>
+      </rect>
+      <rect id="sum_units" x="10%" width="1" height="1">
+         <animate attributeName="x" values="0;20" dur="4s" additive="sum" fill="freeze"/>
+      </rect>
+      <rect id="sum_percent" x="10%" width="1" height="1">
+         <animate attributeName="x" values="0%;20%" dur="4s" additive="sum" fill="freeze"/>
+      </rect>
+   ]])
+   for time in values(array<double> { 2, 0.5, 3.5, 0, 5, 2 }) do
+      check svg.acSeek(time, SEEK_START)
+      local expected = time < 4 ? 10 + time * 10 : 5
+      if time >= 1 and time < 3 then expected += (time - 1) * 4 end
+      nearValue(obj.find('sum_x').x, expected, f'Stacked additive length at {time}')
+      nearValue(obj.find('sum_by').x, expected, f'Stacked by-only length at {time}')
+      nearValue(obj.find('sum_units').x, 20 + math.min(time, 4) * 5, f'Additive length over a percentage at {time}')
+      nearValue(obj.find('sum_percent').x, 0.1 + math.min(time, 4) * 0.05, f'Additive percentage at {time}')
+   end
+end
+
+@Test global function AdditiveLengthsAccumulateTheirOwnValue()
+   local timing = 'dur="2s" repeatCount="3" accumulate="sum" fill="freeze"'
+   local svg <close> = seekDocument(f'<rect id="repeat_sum" x="5" width="1" height="1">' ..
+      f'<animate attributeName="x" from="0" to="4" additive="sum" {timing}/></rect>' ..
+      f'<rect id="repeat_by" x="5" width="1" height="1"><animate attributeName="x" by="4" {timing}/></rect>' ..
+      f'<rect id="repeat_values" x="5" width="1" height="1">' ..
+      f'<animate attributeName="x" values="1;3" additive="sum" {timing}/></rect>')
+   for time in values(array<double> { 3, 0, 1, 2, 5, 7, 3 }) do
+      check svg.acSeek(time, SEEK_START)
+      -- The underlying value is added once, however many iterations have completed.
+      nearValue(obj.find('repeat_sum').x, 5 + math.min(time, 6) * 2, f'Accumulated additive length at {time}')
+      nearValue(obj.find('repeat_by').x, 5 + math.min(time, 6) * 2, f'Accumulated by-only length at {time}')
+      local iteration = math.min(math.floor(time / 2), 2)
+      nearValue(obj.find('repeat_values').x, 6 + iteration * 3 + (math.min(time, 6) - iteration * 2),
+         f'Accumulated additive values at {time}')
+   end
+end
+
+@Test global function FrozenAdditiveLengthsKeepUnderlyingAnimationsLive()
+   local svg <close> = seekDocument([[
+      <rect id="frozen_sum" x="5" width="1" height="1">
+         <animate attributeName="x" from="0" to="80" dur="8s"/>
+         <animate attributeName="x" from="0" to="4" dur="2s" additive="sum" fill="freeze"/>
+      </rect>
+      <rect id="frozen_by" x="5" width="1" height="1">
+         <animate attributeName="x" from="0" to="80" dur="8s"/>
+         <animate attributeName="x" by="4" dur="2s" fill="freeze"/>
+      </rect>
+   ]])
+   for time in values(array<double> { 5, 1, 2, 7, 9, 0, 5 }) do
+      check svg.acSeek(time, SEEK_START)
+      local expected = (time < 8 ? time * 10 : 5) + math.min(time, 2) * 2
+      nearValue(obj.find('frozen_sum').x, expected, f'Frozen additive length at {time}')
+      nearValue(obj.find('frozen_by').x, expected, f'Frozen by-only length at {time}')
    end
 end
 
@@ -5336,6 +5580,8 @@ end
    check_mode('Paced stop opacity', 'calcMode="paced" values="0;.25;1"', 1, '.25')
    check_mode('Spline stop opacity', 'calcMode="spline" from="0" to="1" keySplines="0.9 0 1 0.1"', 0.4, '0')
    check_mode('Ignored stop opacity', 'calcMode="spline" from="0" to="1"', 1, '.25')
+   check_mode('Discrete additive stop opacity', 'calcMode="discrete" values=".1;.2" additive="sum"', 1, '.35')
+   check_mode('Discrete by-only stop opacity', 'calcMode="discrete" by=".25"', 3, '.5')
 end
 
 @Test global function AnimatedStopOffsetsClampAgainstTheSampledRamp()

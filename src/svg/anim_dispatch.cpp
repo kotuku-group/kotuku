@@ -32,7 +32,8 @@ static const AnimElementDesc * anim_element(const XTag *Tag, Object &Target) noe
 
 //********************************************************************************************************************
 // Resolve an attributeName.  Unprefixed names are SVG attributes; 'xlink:href' is declared as an alias, and any other
-// prefix selects the Kotuku namespace.
+// prefix selects the Kotuku namespace.  Attributes of Kotuku elements are written without a prefix, so an unprefixed
+// name on one of them also selects the Kotuku namespace.
 
 static const AnimAttrDesc * anim_attribute(const AnimElementDesc &Element, std::string_view Name) noexcept
 {
@@ -40,6 +41,7 @@ static const AnimAttrDesc * anim_attribute(const AnimElementDesc &Element, std::
    if (auto colon = Name.find(':'); colon != std::string_view::npos) {
       return find_anim_attr(Element, strhash(Name.substr(colon + 1)), AnimNsRule::XVG);
    }
+   if (Element.name.starts_with("xvg:")) return find_anim_attr(Element, strhash(Name), AnimNsRule::XVG);
    return nullptr;
 }
 
@@ -211,8 +213,9 @@ static bool sample_anim_length(anim_value &Anim, Object &Target, const AnimAttrD
       inspect(Anim.from);
       inspect(Anim.to);
       inspect(Anim.by);
-      if (Anim.from.empty() or (Anim.additive IS ADD::SUM)) inspect(Anim.target_attrib_orig);
+      if (Anim.from.empty()) inspect(Anim.target_attrib_orig);
    }
+   if ((not Anim.non_interpolating) and (Anim.additive IS ADD::SUM)) inspect(Anim.target_attrib_orig);
 
    const bool scaled = percent and not absolute;
    const bool diamond_radius = (Attr.field_hash IS kt::fieldhash("Radius")) and
@@ -257,6 +260,65 @@ static std::string format_anim_length(const Unit &Value)
 
 //********************************************************************************************************************
 #include "anim_resources.cpp"
+
+//********************************************************************************************************************
+// Discrete keyframes can retain their original spelling unless the sample requires arithmetic.  A to-only animation
+// ignores both additive and accumulate.
+
+static bool discrete_scalar_math(const anim_value &Anim) noexcept
+{
+   if (Anim.non_interpolating) return false;
+   if (Anim.values.empty()) {
+      if (Anim.to.empty()) return true; // by or from/by
+      if (Anim.from.empty()) return false;
+   }
+   return (Anim.additive IS ADD::SUM) or (Anim.accumulate and (Anim.repeat_index > 0));
+}
+
+// Keep discrete 64-bit seeds exact even when the keyframe or underlying value exceeds the precision of a double.
+
+static std::optional<int64_t> sample_exact_integer(const AnimSample &Sample)
+{
+   auto parse = [](std::string_view Text) -> std::optional<int64_t> {
+      auto token = kt::font_traits::trim(Text);
+      if (token.starts_with('+')) token.remove_prefix(1);
+      int64_t value;
+      const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), value);
+      if ((error != std::errc()) or (end != token.data() + token.size())) return std::nullopt;
+      return value;
+   };
+
+   if (Sample.restoring() or not discrete_scalar_math(*Sample.anim)) return parse(anim_sample_text(Sample));
+
+   auto add = [](int64_t &Value, std::optional<int64_t> Offset, int Count = 1) {
+      if (not Offset) return false;
+      if ((*Offset > INT64_MAX / Count) or (*Offset < INT64_MIN / Count)) return false;
+      const auto delta = *Offset * Count;
+      if (((delta > 0) and (Value > INT64_MAX - delta)) or ((delta < 0) and (Value < INT64_MIN - delta))) return false;
+      Value += delta;
+      return true;
+   };
+
+   auto &anim = *Sample.anim;
+   const bool by = anim.values.empty() and anim.to.empty();
+   const bool by_only = by and anim.from.empty();
+   int64_t value = 0;
+   if (by) {
+      if (not by_only and not add(value, parse(anim.from))) return std::nullopt;
+      if (anim.discrete_index(2) and not add(value, parse(anim.by))) return std::nullopt;
+   }
+   else if (not add(value, parse(anim.get_string()))) return std::nullopt;
+
+   if (anim.accumulate and (anim.repeat_index > 0)) {
+      auto last = parse(anim.values.empty() ? (by ? anim.by : anim.to) : anim.values.back());
+      if (by and not by_only and (not last or not add(*last, parse(anim.from)))) return std::nullopt;
+      if (not add(value, last, anim.repeat_index)) return std::nullopt;
+   }
+   if ((by_only or (anim.additive IS ADD::SUM)) and not add(value, parse(anim.target_attrib_orig))) {
+      return std::nullopt;
+   }
+   return value;
+}
 
 //********************************************************************************************************************
 // Generic codecs that write one field of the target.
@@ -328,13 +390,8 @@ static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc,
       case AnimCodec::INT64: {
          if (not anim or anim->non_interpolating or (anim->calc_mode IS CMODE::DISCRETE) or
              (anim->values.size() IS 1)) {
-            const auto sample = text();
-            auto token = kt::font_traits::trim(std::string_view(sample));
-            if (token.starts_with('+')) token.remove_prefix(1);
-            int64_t exact;
-            const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), exact);
-            if ((error != std::errc()) or (end != token.data() + token.size())) return false;
-            return owner->set(field, exact) IS ERR::Okay;
+            auto exact = sample_exact_integer(Sample);
+            return exact and (owner->set(field, *exact) IS ERR::Okay);
          }
          double value;
          if (not number(value)) return false;
@@ -523,8 +580,11 @@ static bool apply_live_paint(extSVG *SVG, Object *Target, const AnimTarget &, co
    auto &anim = *Sample.anim;
    const auto property = paint_property(strhash(Attr.name));
    std::string value;
-   if (anim.non_interpolating or (anim.calc_mode IS CMODE::DISCRETE)) value = anim.get_string();
-   else if (property IS SVF_stop_opacity) value = animation_number(anim.sample_scalar(anim_leading_number));
+   if ((property IS SVF_stop_opacity) and not anim.non_interpolating and
+       ((anim.calc_mode != CMODE::DISCRETE) or discrete_scalar_math(anim))) {
+      value = animation_number(anim.sample_scalar(anim_leading_number));
+   }
+   else if (anim.non_interpolating or (anim.calc_mode IS CMODE::DISCRETE)) value = anim.get_string();
    else {
       const auto rgb = anim.get_colour_value((objVector &)*Target);
       value = std::format("rgba({},{},{},{})", rgb.Red * 255, rgb.Green * 255, rgb.Blue * 255, rgb.Alpha);
@@ -862,9 +922,19 @@ static bool apply_font_size(extSVG *, Object *Target, const AnimTarget &, const 
    auto &text = (objVectorText &)*Target;
    if (Sample.restoring()) return text.setFontSize(Sample.value) IS ERR::Okay;
    auto &anim = *Sample.anim;
-   if (anim.non_interpolating or (anim.calc_mode IS CMODE::DISCRETE)) text.setFontSize(anim.get_string());
-   else text.setFontSize(animation_number(anim.get_dimension(text, 0)));
-   return true;
+   if (anim.non_interpolating or ((anim.calc_mode IS CMODE::DISCRETE) and not discrete_scalar_math(anim))) {
+      return text.setFontSize(anim.get_string()) IS ERR::Okay;
+   }
+   if (anim.calc_mode IS CMODE::DISCRETE) {
+      const double base = svtonum<double>(anim.target_attrib_orig);
+      const auto size = anim.sample_scalar([&](std::string_view Value) -> std::optional<double> {
+         double pixels;
+         if (text_length(Value, base, anim.root_font_size, true, pixels)) return pixels;
+         return std::nullopt;
+      });
+      return text.setFontSize(animation_number(size)) IS ERR::Okay;
+   }
+   return text.setFontSize(animation_number(anim.get_dimension(text, 0))) IS ERR::Okay;
 }
 
 static bool read_font_size(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &,
