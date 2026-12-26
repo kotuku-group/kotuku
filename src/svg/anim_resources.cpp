@@ -521,12 +521,12 @@ static bool visit_anim_subfield(extSVG *SVG, Object *Target, const AnimTarget &L
                if (Target->classID() IS CLASSID::VECTORTRANSITION) {
                   auto it = SVG->TransitionStops.find(Target->UID);
                   if (it IS SVG->TransitionStops.end() or (Loc.sub_index < 0) or
-                      (size_t(Loc.sub_index) >= it->second.size())) return false;
-                  if (not Write) return Visitor(it->second[Loc.sub_index]);
-                  auto copy = it->second;
-                  if (not Visitor(copy[Loc.sub_index])) return false;
-                  if (((objVectorTransition *)Target)->setStops(copy) != ERR::Okay) return false;
-                  it->second = std::move(copy);
+                      (size_t(Loc.sub_index) >= it->second.stops.size())) return false;
+                  if (not Visitor(it->second.stops[Loc.sub_index])) return false;
+                  if (Write) {
+                     it->second.dirty = true; // See apply_transition_stops()
+                     SVG->TransitionStopsDirty = true;
+                  }
                   return true;
                }
 
@@ -578,6 +578,53 @@ static bool visit_anim_subfield(extSVG *SVG, Object *Target, const AnimTarget &L
       default: return false;
    }
 }
+
+//********************************************************************************************************************
+// Pass the animated stops of each transition to its object.  All of the stops for a frame are applied together, because
+// a stop can legitimately move past the position that its neighbour had in the previous frame.  As for gradients, an
+// offset that is lower than its predecessor is raised to match it.
+
+static void apply_transition_stops(extSVG *SVG)
+{
+   if (not SVG->TransitionStopsDirty) return;
+
+   bool remaining = false;
+   for (auto &[id, record] : SVG->TransitionStops) {
+      if (not record.dirty) continue;
+
+      kt::ScopedObjectLock<objVectorTransition> transition(id, 1000);
+      if (not transition.granted()) {
+         remaining = true;
+         continue;
+      }
+
+      double last_offset = 0;
+      bool needs_clamp = false;
+      for (const auto &stop : record.stops) {
+         if (stop.Offset < last_offset) {
+            needs_clamp = true;
+            break;
+         }
+         last_offset = stop.Offset;
+      }
+
+      ERR error;
+      if (not needs_clamp) error = transition->setStops(record.stops);
+      else {
+         auto stops = record.stops;
+         last_offset = 0;
+         for (auto &stop : stops) stop.Offset = last_offset = std::max(stop.Offset, last_offset);
+         error = transition->setStops(stops);
+      }
+
+      if (error IS ERR::Okay) record.dirty = false;
+      else remaining = true;
+   }
+
+   SVG->TransitionStopsDirty = remaining;
+}
+
+//********************************************************************************************************************
 
 static std::string_view anim_parameter_value(std::string_view Binding, std::string_view Name)
 {

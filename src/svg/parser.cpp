@@ -816,7 +816,7 @@ void svgState::proc_pathtransition(XTag &Tag) noexcept
             if (!InitObject(trans)) {
                if (!Self->Cloning) Self->Scene->addDef(id, trans);
                scan_definition_animations(Tag, trans);
-               Self->TransitionStops.emplace(trans->UID, std::move(stops));
+               Self->TransitionStops.try_emplace(trans->UID, std::move(stops));
                int index = 0;
                for (auto &child : Tag.Children) {
                   if (svg_tag_is(child, kt::strhash("stop"))) {
@@ -2009,7 +2009,6 @@ void svgState::proc_guide_path(XTag &Tag, OBJECTPTR Parent) noexcept
    std::string ref;
    std::string transition;
    VMF flags = VMF::NIL;
-   ARF align = ARF::NIL;
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
 
@@ -2034,9 +2033,18 @@ void svgState::proc_guide_path(XTag &Tag, OBJECTPTR Parent) noexcept
             else if (iequals("exact", val)) flags &= ~VMF::AUTO_SPACING;
             break;
 
-         case SVF_align:
-            align |= parse_aspect_ratio(val);
+         case SVF_align: {
+            // The fit mode has no meaning for a guide, and an axis that isn't specified will use the default.
+            const auto align = parse_aspect_ratio(val);
+            if ((align & ARF::X_MIN) != ARF::NIL) flags |= VMF::X_MIN;
+            else if ((align & ARF::X_MID) != ARF::NIL) flags |= VMF::X_MID;
+            else if ((align & ARF::X_MAX) != ARF::NIL) flags |= VMF::X_MAX;
+
+            if ((align & ARF::Y_MIN) != ARF::NIL) flags |= VMF::Y_MIN;
+            else if ((align & ARF::Y_MID) != ARF::NIL) flags |= VMF::Y_MID;
+            else if ((align & ARF::Y_MAX) != ARF::NIL) flags |= VMF::Y_MAX;
             break;
+         }
       }
    }
 

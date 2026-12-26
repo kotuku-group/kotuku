@@ -791,6 +791,94 @@ end
    end
 end
 
+-- Alignment values are those of preserveAspectRatio, and an axis that is not mentioned keeps its default.
+
+@Test function GuidePathAlignSetsGuideFlags()
+   local shape_tag = '<rect id="guided" width="10" height="10">{guide}</rect>'
+   local text_tag = '<text id="guided">Text{guide}</text>'
+   for _, entry in array<table> {
+      { tag=shape_tag, align='', flags=VMF_Y_MID },
+      { tag=text_tag, align='', flags=VMF_Y_MIN },
+      { tag=shape_tag, align='align="yMin"', flags=VMF_Y_MIN },
+      { tag=shape_tag, align='align="yMax"', flags=VMF_Y_MAX },
+      { tag=shape_tag, align='align="xMaxYMin meet"', flags=VMF_X_MAX | VMF_Y_MIN },
+      { tag=shape_tag, align='align="xMin"', flags=VMF_X_MIN | VMF_Y_MID },
+      { tag=shape_tag, align='align="none"', flags=VMF_Y_MID },
+      { tag=text_tag, align='align="xMidYMid"', flags=VMF_X_MID | VMF_Y_MID },
+      { tag=text_tag, align='method="stretch" align="yMax"', flags=VMF_STRETCH | VMF_Y_MAX }
+   } do
+      local guide = f'<xvg:guidePath href="#guide" {entry.align}/>'
+      local svg <close> = parseReferences('<defs><path id="guide" d="M0 50 L90 50"/></defs>' ..
+         entry.tag.replace('{guide}', guide))
+      local _, vector = check svg.scene.mtFindDef('guided')
+      assert(vector.guideFlags is entry.flags,
+         f'Expected flags {entry.flags} for {guide}, got {vector.guideFlags}')
+
+      -- Every alignment survives an export, including those that name both axes.
+
+      local saved = saveScene(svg.scene, 'temp:svg_guide_align.svg')
+      local restored <close> = obj.new('svg', { statement=saved })
+      local _, reloaded = check restored.scene.mtFindDef('guided')
+      assert(reloaded.guideFlags is entry.flags,
+         f'Expected flags {entry.flags} after exporting {guide}, got {reloaded.guideFlags}')
+   end
+end
+
+-- Returns the first and last rows painted by a 96x64 scene.
+
+function paintedRows(Scene:obj!):<num, num>
+   Scene.{ pageWidth=96, pageHeight=64 }
+   local bitmap <close> = obj.new('Bitmap', { width=96, height=64, bitsPerPixel=32, bkgd='255,255,255,255' })
+   check bitmap.acClear()
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   local first, last = -1, -1
+   for y in {0 to 64} do
+      if mGfx.ReadRGBPixel(bitmap, 48, y).green < 128 then
+         if first < 0 then first = y end
+         last = y
+      end
+   end
+   return first, last
+end
+
+@Test function GuidePathAlignMovesTheShape()
+   for align, expected in {
+      yMin = { 20, 29 }, -- The shape rests on the guide at y = 30
+      yMid = { 25, 34 },
+      yMax = { 30, 39 }
+   } do
+      for y in values(array<int> { -100, 0, 100 }) do
+         local svg <close> = parseReferences('<defs><path id="guide" d="M0 30 L96 30"/></defs>' ..
+            f'<rect y="{y}" width="96" height="10" fill="red"><xvg:guidePath href="#guide" align="{align}"/></rect>')
+         local first, last = paintedRows(svg.scene)
+         assert(first is expected[0] and last is expected[1],
+            f'{align} at y={y}: expected rows {expected[0]} to {expected[1]}, got {first} to {last}')
+      end
+   end
+end
+
+@Test function GuidedShapesDrawInsideTheirFilterRegion()
+   local function draw(RegionY:num, Shape:str!):num
+      local svg <close> = parseReferences('<defs><path id="guide" d="M20 200 L380 200"/>' ..
+         f'<filter id="f" filterUnits="userSpaceOnUse" x="0" y="{RegionY}" width="400" height="{300 - RegionY}">' ..
+         f'<feOffset/></filter></defs><g filter="url(#f)">{Shape}</g>')
+      svg.scene.{ pageWidth=400, pageHeight=300 }
+      local bitmap <close> = obj.new('Bitmap', { width=400, height=300, bitsPerPixel=32, bkgd='255,255,255,255' })
+      check bitmap.acClear()
+      svg.scene.bitmap = bitmap
+      check svg.scene.acDraw()
+      return mSys.GenCRC32(0, bitmap.data, bitmap.size)
+   end
+
+   -- The wave is generated at the top of the page, which the second region excludes, and its guide is at y = 200.
+
+   local wave = '<xvg:wave length="350" amplitude="20" fill="red"><xvg:guidePath href="#guide"/></xvg:wave>'
+   local blank, full = draw(0, ''), draw(0, wave)
+   assert(full != blank, 'The guided wave must be visible in a region that covers the page')
+   assert(draw(100, wave) is full, 'The guided wave must not change when the region excludes its original position')
+end
+
 ----------------------------------------------------------------------------------------------------------------------
 -- Repeated drawable subtrees are shared on export.  All placement belongs to the individual instances.
 

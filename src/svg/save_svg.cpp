@@ -1508,14 +1508,15 @@ static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int T
 
       if ((!error) and ((guide_flags & (VMF::X_MIN|VMF::X_MID|VMF::X_MAX|VMF::Y_MIN|VMF::Y_MID|VMF::Y_MAX)) != VMF::NIL)) {
          std::string align;
-         if ((guide_flags & VMF::X_MIN) != VMF::NIL) align = "xMin ";
-         else if ((guide_flags & VMF::X_MID) != VMF::NIL) align = "xMid ";
-         else if ((guide_flags & VMF::X_MAX) != VMF::NIL) align = "xMax ";
+         if ((guide_flags & VMF::X_MIN) != VMF::NIL) align = "xMin";
+         else if ((guide_flags & VMF::X_MID) != VMF::NIL) align = "xMid";
+         else if ((guide_flags & VMF::X_MAX) != VMF::NIL) align = "xMax";
 
-         if ((guide_flags & VMF::Y_MIN) != VMF::NIL) align += "yMin";
-         else if ((guide_flags & VMF::Y_MID) != VMF::NIL) align += "yMid";
-         else if ((guide_flags & VMF::Y_MAX) != VMF::NIL) align += "yMax";
+         if ((guide_flags & VMF::Y_MIN) != VMF::NIL) align += "YMin";
+         else if ((guide_flags & VMF::Y_MID) != VMF::NIL) align += "YMid";
+         else if ((guide_flags & VMF::Y_MAX) != VMF::NIL) align += "YMax";
 
+         if (align.starts_with('Y')) align.front() = 'y'; // Only the vertical axis is specified
          xml::NewAttrib(guide_tag, "align", align);
       }
    }

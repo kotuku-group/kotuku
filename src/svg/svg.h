@@ -255,7 +255,13 @@ class extSVG : public svg_render_source {
    bool CacheMaterialDocs = false;
    std::map<OBJECTID, SVGStringLookupMap<OBJECTID>> EffectInputs;
    std::map<std::pair<OBJECTID, int>, LightOptions> LightSettings;
-   std::map<OBJECTID, std::vector<Transition>> TransitionStops;
+   struct AnimatedTransition {
+      std::vector<Transition> stops;
+      bool dirty = false; // Animated values are waiting for apply_transition_stops()
+      AnimatedTransition(std::vector<Transition> &&pStops) : stops(std::move(pStops)) { }
+   };
+   std::map<OBJECTID, AnimatedTransition> TransitionStops;
+   bool TransitionStopsDirty = false;
    std::map<OBJECTID, std::vector<svgGradientStop>> AnimatedStops;
    struct DropShadowEffects { OBJECTID offset, flood, output; };
    std::map<OBJECTID, DropShadowEffects> DropShadows;

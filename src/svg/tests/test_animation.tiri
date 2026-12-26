@@ -5393,6 +5393,69 @@ end
    end
 end
 
+-- Returns the stop offsets of a transition.
+
+local function transitionOffsets(Transition:obj!):array<double>
+   local offsets = array<double>
+   for part in values(Transition.xmlDef.split('offset="').slice({1 into -1})) do
+      offsets.push(tonumber(part.split('"')[0]))
+   end
+   return offsets
+end
+
+@Test global function TransitionStopsMoveTogether()
+   local body = [[
+      <defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"><xvg:transition id="moving_stops">
+         <stop offset="0" transform="scale(1 .1)"/>
+         <stop offset=".1" transform="scale(1 .1)"><animate attributeName="offset" values=".1;.7" dur="10s"/></stop>
+         <stop offset=".2" transform="scale(1)"><animate attributeName="offset" values=".2;.8" dur="10s"/></stop>
+         <stop offset="1" transform="scale(1)"/>
+      </xvg:transition></defs>
+      <xvg:wave xmlns:xvg="http://www.kotuku.dev/xmlns/svg" y="4" length="48" amplitude="40" frequency="4"
+         close="bottom" transition="url(#moving_stops)"/>]]
+   local stepped <close> = layoutDocument(body)
+   local sought <close> = layoutDocument(body)
+   local _, stepped_transition = check stepped.scene.mtFindDef('moving_stops')
+   local _, sought_transition = check sought.scene.mtFindDef('moving_stops')
+
+   for time in {0 into 8} do check stepped.acSeek(time, SEEK_START) end
+
+   -- In both directions, a jump of 8 seconds takes each stop past the previous position of its neighbour.
+
+   for time in values(array<double> { 0, 8, 0, 8 }) do
+      check sought.acSeek(time, SEEK_START)
+      local offsets = transitionOffsets(sought_transition)
+      assert(#offsets is 4, f'Expected 4 stops: {sought_transition.xmlDef}')
+      nearValue(offsets[1], .1 + time * .06, f'Second stop at {time}')
+      nearValue(offsets[2], .2 + time * .06, f'Third stop at {time}')
+   end
+
+   assert(sought_transition.xmlDef is stepped_transition.xmlDef,
+      f'Seeking gave {sought_transition.xmlDef}, stepping gave {stepped_transition.xmlDef}')
+   nearValue(renderDifference(sought, stepped), 0, 'Seeking and stepping must render the same frame')
+end
+
+@Test global function CrossingTransitionStopsUseTheHighestOffset()
+   local svg <close> = layoutDocument([[
+      <defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"><xvg:transition id="crossing_stops">
+         <stop offset="0" transform="scale(1)"/>
+         <stop offset=".2" transform="scale(2)"><animate attributeName="offset" values=".2;.8" dur="10s"/></stop>
+         <stop offset=".5" transform="scale(3)"/>
+         <stop offset="1" transform="scale(4)"/>
+      </xvg:transition></defs>]])
+   local _, transition = check svg.scene.mtFindDef('crossing_stops')
+
+   -- As for gradients, a stop is never positioned before the one that precedes it.  Its own offset is retained.
+
+   for time in values(array<double> { 9, 2, 9, 12 }) do
+      check svg.acSeek(time, SEEK_START)
+      local moving = time < 10 ? .2 + time * .06 : .2
+      local offsets = transitionOffsets(transition)
+      nearValue(offsets[1], moving, f'Moving stop at {time}')
+      nearValue(offsets[2], math.max(moving, .5), f'Static stop at {time}')
+   end
+end
+
 @Test global function FilterSubregionRestoresItsImplicitBounds()
    local body = [[<defs><filter id="phase2_region" x="0" y="0" width="48" height="48" filterUnits="userSpaceOnUse">
       <feFlood flood-color="red" {width}>{animation}</feFlood>
