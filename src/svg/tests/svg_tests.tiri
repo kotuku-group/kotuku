@@ -344,7 +344,7 @@ glFiles.push(
    -- { name='MeshGradientInkscape', path='gradients/meshgradient_inkscape.svg',
    --    pHash=array<byte> { 110,238,145,49,230,131,33,102 }, maxDistance=6, stable=true },
 
-   { name='W3Composite1', path='filters/w3-composite.svg', hash=0xf7c61cd4 },
+   { name='W3Composite1', path='filters/w3-composite.svg', hash=0x7dd2994f },
    { name='W3Composite2', path='filters/w3-filters-composite-02-b.svg', hash=0x2b95ea6c },
    { name='W3Convolve1', path='filters/w3-filters-conv-01-f.svg', disabled=true },
    { name='W3Convolve2', path='filters/w3-filters-conv-02-f.svg', hash=0xf7515b26 },
@@ -364,13 +364,13 @@ glFiles.push(
    { name='W3Gauss3', path='filters/w3-filters-gauss-03-f.svg', hash=0xd4cc8f68 },
    { name='W3Image', path='filters/w3-image.svg', hash=0x39cfd334 },
    { name='W3Morphology', path='filters/w3-morphology.svg', hash=0xee875086 },
-   { name='W3Offset', path='filters/w3-offset.svg', hash=0x7f976610 },
+   { name='W3Offset', path='filters/w3-offset.svg', hash=0xdadb2eb8 },
    { name='W3Tile', path='filters/w3-filters-tile-01-b.svg', hash=0xa2c30052 },
    { name='W3Lighting1', path='filters/w3-filters-light-01-f.svg', hash=0x5ef70508 },
    { name='W3Lighting2', path='filters/w3-filters-light-02-f.svg', disabled=true },
    { name='W3Lighting3', path='filters/w3-filters-light-03-f.svg', hash=0xe8e92a26, stable=true },
    { name='W3Lighting4', path='filters/w3-filters-light-04-f.svg', hash=0x9aca4c66 },
-   { name='W3Lighting5', path='filters/w3-filters-light-05-f.svg', hash=0xbb9b6d52 },
+   { name='W3Lighting5', path='filters/w3-filters-light-05-f.svg', hash=0x6ed40e38 },
    { name='W3LightingSpecular', path='filters/w3-filters-specular-01-f.svg', hash=0x2b22a40e },
    { name='W3LightingDiffuse', path='filters/w3-filters-diffuse-01-f.svg', hash=0x81aadb73 },
 
@@ -413,9 +413,9 @@ glFiles.push(
 glFiles.push(
    -- Examples from the W3C SVG Parameters Primer.  Object <param> values are passed as query strings.
 
-   { name='W3ParamButton', path='params/w3-param-button.svg', hash=0x3bbd42fd },
-   { name='W3ParamButtonStop', path='params/w3-param-button.svg?color=red&label=stop', hash=0x29f87e7a },
-   { name='W3ParamButtonFnord', path='params/w3-param-button.svg?color=cornflowerblue&label=fnord', hash=0x15181744 },
+   { name='W3ParamButton', path='params/w3-param-button.svg', hash=0xfbd68bda },
+   { name='W3ParamButtonStop', path='params/w3-param-button.svg?color=red&label=stop', hash=0x8cbadd65 },
+   { name='W3ParamButtonFnord', path='params/w3-param-button.svg?color=cornflowerblue&label=fnord', hash=0x03020f9b },
    { name='W3ParamMapA', path='params/w3-param-map.svg?x=255&y=172', hash=0xb84e580f },
    { name='W3ParamMapB', path='params/w3-param-map.svg?y=167&x=655', hash=0xf68efb4b },
    { name='W3ParamFlowers', path='params/w3-param-flowers.svg', hash=0x083247aa },
@@ -431,7 +431,7 @@ glFiles.push(
    { name='W3ParamYearChart',
       path='params/w3-param-year-chart.svg?jan=10&feb=30&mar=30&apr=100&may=80&jun=20&jul=55&aug=71&sep=6' ..
          '&oct=89&nov=45&dec=8',
-      hash=0x45a37107 }
+      hash=0x56ab9433 }
 )
 
 glFiles.push(
