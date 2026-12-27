@@ -177,6 +177,16 @@ end
    checkStrokeWidth(gradient)
 end
 
+@Test function DrawPathPaintsAxisAlignedDistalStroke()
+   local bitmap <close> = obj.new('bitmap', { width=64, height=64, bitsPerPixel=32, bkgd='255,255,255,255' })
+   local gradient <close> = obj.new('GradientDistal', { colourMap='cmap:magma', radius=10 })
+   local _, path = check mVec.GeneratePath('M10 30H54')
+   check bitmap.acClear()
+   check mVec.DrawPath(bitmap, path, 4, gradient, nil)
+   assert(mGfx.ReadRGBPixel(bitmap, 32, 30).green < 128, 'The horizontal line should receive the distal gradient')
+   assert(mGfx.ReadRGBPixel(bitmap, 32, 15).green is 255, 'The area beyond the gradient radius should stay white')
+end
+
 @Test function DrawPathUsesPatternStrokeWidth()
    local scene <close> = obj.new('VectorScene', { pageWidth=64, pageHeight=64 })
    local pattern = scene.new('VectorPattern', { width=8, height=8, units=VUNIT_USERSPACE, spreadMethod=VSPREAD_REPEAT })

@@ -167,6 +167,13 @@ std::string XPathVal::node_string_value(XTag *Node)
 double XPathVal::node_set_number(const XPathValue &Value)
 {
    if (Value.node_set.empty()) return std::numeric_limits<double>::quiet_NaN();
+
+   // A numeric sequence item retains the original double alongside its rounded display string.
+   if (not Value.node_set_composite_values.empty()) {
+      const auto &item = Value.node_set_composite_values.front();
+      if (item and (item->Type IS XPVT::Number)) return item->NumberValue;
+   }
+
    if (Value.node_set_string_override.has_value()) return string_to_number(*Value.node_set_string_override);
    if (not Value.node_set_attributes.empty()) {
       if (auto attribute = Value.node_set_attributes[0]) return string_to_number(attribute->Value);

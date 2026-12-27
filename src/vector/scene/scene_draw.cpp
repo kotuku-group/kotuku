@@ -1376,13 +1376,24 @@ static void apply_stroke_gamma(extVector &Vector, agg::rasterizer_scanline_aa<> 
 }
 
 //********************************************************************************************************************
+// SVG objectBoundingBox uses the path bounds before stroking.  A horizontal or vertical line has no area there,
+// but a user-space gradient can still paint its stroke.
+
+static bool can_paint_stroke(const TClipRectangle<double> &Bounds, const objGradient *Gradient)
+{
+   if (Bounds.valid()) return true;
+   return Gradient and (Gradient->Units IS VUNIT::USERSPACE) and
+      (Bounds.left <= Bounds.right) and (Bounds.top <= Bounds.bottom);
+}
+
+//********************************************************************************************************************
 void SceneRenderer::render_height_stroke(VectorState &State, extVector &Vector,
    agg::rasterizer_scanline_aa<> &Raster)
 {
    apply_stroke_gamma(Vector, Raster);
    Raster.filling_rule(agg::fill_non_zero);
 
-   if (Vector.Bounds.valid()) {
+   if (can_paint_stroke(Vector.Bounds, Vector.Stroke.Gradient)) {
       if (Vector.Stroke.Gradient) {
          auto gradient = (extGradient *)Vector.Stroke.Gradient;
          const auto id = gradient->classID();
@@ -1439,14 +1450,20 @@ void SceneRenderer::render_stroke(VectorState &State, extVector &Vector,
    // stroke geometry legitimately self-overlaps (joins, dashes, crossings) and even-odd would punch holes in it.
    Raster.filling_rule(agg::fill_non_zero);
 
-   // Regarding this validation check, SVG requires that stroked vectors have a size > 0 when a paint server is used
-   // as a stroker.  If the size is zero, the paint server is ignored and the solid colour can be used as a stroker
-   // if the client has specified one.  Ref: W3C SVG Coordinate chapter, last paragraph of 7.11
-
-   if (Vector.Bounds.valid()) {
+   if (can_paint_stroke(Vector.Bounds, Vector.Stroke.Gradient)) {
       if (Vector.Stroke.Gradient) {
          auto gradient = (extGradient *)Vector.Stroke.Gradient;
-         fill_gradient_dispatch(Vector.Bounds, Vector.BasePath,
+         auto bounds = Vector.Bounds;
+         if ((gradient->classID() IS CLASSID::GRADIENTDIFFUSION) and (not bounds.valid())) {
+            // Widen the solve region in path coordinates to include the stroke outline and its caps.
+            const auto approximation = Vector.BasePath.approximation_scale();
+            const auto outline = with_stroke_outline(Vector, agg::trans_affine(),
+               [](auto &Outline) { return get_bounds(Outline); });
+            Vector.BasePath.approximation_scale(approximation);
+            if (not outline.valid()) return;
+            bounds.expanding(outline);
+         }
+         fill_gradient_dispatch(bounds, Vector.BasePath,
             build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE), view_width(), view_height(),
             *gradient, State.mOpacity * Vector.StrokeOpacity, mRenderBase, Raster, &Vector.Stroke, this);
          return;
@@ -3123,17 +3140,24 @@ void SimpleVector::DrawPath(objBitmap *Bitmap, double StrokeWidth, OBJECTPTR Str
    }
 
    if ((StrokeWidth > 0) and (StrokeStyle)) {
-      auto rasterise_stroke = [&]() {
+      auto rasterise_stroke = [&](TClipRectangle<double> *OutlineBounds = nullptr) {
          agg::conv_stroke<agg::path_storage> stroke_path(mPath);
          stroke_path.width(StrokeWidth);
+         if (OutlineBounds) *OutlineBounds = get_bounds(stroke_path);
          mRaster.reset();
          mRaster.add_path(stroke_path);
       };
 
       if (StrokeStyle->baseClassID() IS CLASSID::GRADIENT) {
-         rasterise_stroke();
+         auto &gradient = (extGradient &)*StrokeStyle;
+         const auto id = gradient.classID();
+         // Distance fields can be built from open paths with zero width or height.
+         if ((id != CLASSID::GRADIENTDISTAL) and (id != CLASSID::GRADIENTCONTOUR) and
+             (not can_paint_stroke(bounds, &gradient))) return;
+         const bool needs_outline = (id IS CLASSID::GRADIENTDIFFUSION) and (not bounds.valid());
+         rasterise_stroke(needs_outline ? &bounds : nullptr);
          fill_gradient_dispatch(bounds, mPath, transform, Bitmap->Width, Bitmap->Height,
-            (extGradient &)*StrokeStyle, 1.0, mRenderer, mRaster);
+            gradient, 1.0, mRenderer, mRaster);
       }
       else if (StrokeStyle->classID() IS CLASSID::VECTORPATTERN) {
          rasterise_stroke();

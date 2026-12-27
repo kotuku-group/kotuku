@@ -117,6 +117,25 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+-- Numeric sequence items must retain their precision when compared with a scalar.
+
+@Test(priority=4) function IndexOfDoublePrecision()
+   xml = glXMLSeq
+
+   _, matches = check xml.mtEvaluate('let $t := (3, 1000 div 794) return count(index-of($t, min($t)))')
+   assert(matches is '1', f"index-of should find the minimum exactly once, got {matches} matches")
+
+   _, misses = check xml.mtEvaluate([[
+      count(for $i in 1 to 1000
+            let $x := 1000 div $i
+            let $t := (3, $x)
+            where count(index-of($t, min($t))) ne 1 or count(index-of($t, $x)) ne 1
+            return $i)
+   ]])
+   assert(misses is '0', f"index-of missed the minimum or quotient in {misses} sequences")
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- insert-before, remove and reverse sequence operations
 
 @Test(priority=5) function InsertRemoveReverse()

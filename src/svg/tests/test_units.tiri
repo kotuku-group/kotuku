@@ -502,6 +502,76 @@ end
    assert(count_painted(dashes, 'stroke-dasharray="none"') is 100, 'A value of none should restore a solid line')
 end
 
+-- Each path has a zero-width or zero-height bounding box even though its stroke covers six pixels.
+
+@Test function UserSpaceGradientsStrokeAxisAlignedPaths()
+   for _, gradient in array<table> {
+      { tag='linearGradient', coords='x1="10" y1="10" x2="50" y2="50"' },
+      { tag='radialGradient', coords='cx="10" cy="10" r="80"' },
+      { tag='diamondGradient', coords='cx="10" cy="10" r="80"' }
+   } do
+      local bmp <close> = drawScene(
+         f'<defs><{gradient.tag} id="ink" gradientUnits="userSpaceOnUse" {gradient.coords}>' ..
+         '<stop offset="0" stop-color="red"/><stop offset="1" stop-color="lime"/>' ..
+         f'</{gradient.tag}></defs>' ..
+         '<g fill="none" stroke-width="6" stroke="url(#ink)"><path d="M10 10V90"/><path d="M10 10H90"/></g>')
+
+      local function checkRamp(Axis, X1, Y1, X2, Y2)
+         local start = mGfx.ReadRGBPixel(bmp, X1, Y1)
+         assert(start.red > 180 and start.green < 75, f'{gradient.tag} should start red on the {Axis} stroke')
+         local finish = mGfx.ReadRGBPixel(bmp, X2, Y2)
+         assert(finish.green > 180 and finish.red < 75, f'{gradient.tag} should end green on the {Axis} stroke')
+      end
+      checkRamp('vertical', 10, 20, 10, 80)
+      checkRamp('horizontal', 20, 10, 80, 10)
+   end
+end
+
+@Test function UserSpaceDiffusionCoversStrokeWidth()
+   local bmp <close> = drawScene([[
+      <defs>
+         <diffusionGradient id="ink" gradientUnits="userSpaceOnUse">
+            <curve d="M10 10L10 90" left-start="red" right-start="lime"/>
+         </diffusionGradient>
+      </defs>
+      <path d="M10 10V90" fill="none" stroke-width="10" stroke="url(#ink)"/>]])
+   local left = mGfx.ReadRGBPixel(bmp, 7, 50)
+   assert(left.red > left.green, 'The diffusion stroke should be red on the left')
+   local right = mGfx.ReadRGBPixel(bmp, 12, 50)
+   assert(right.green > right.red, 'The diffusion stroke should be green on the right')
+end
+
+@Test function UserSpaceDiffusionIncludesStrokeCaps()
+   for cap in values(array<str> { 'square', 'round' }) do
+      local bmp <close> = drawScene([[
+         <defs>
+            <diffusionGradient id="ink" gradientUnits="userSpaceOnUse">
+               <curve d="M18 16L22 16" left-start="red" right-start="red"/>
+            </diffusionGradient>
+         </defs>]] .. f'<path d="M20 20V80" fill="none" stroke-width="12" stroke-linecap="{cap}" stroke="url(#ink)"/>')
+      local tip = mGfx.ReadRGBPixel(bmp, 20, 16)
+      assert(tip.red > 192 and tip.green < 64, f'The curve should paint the {cap} cap red')
+      local body = mGfx.ReadRGBPixel(bmp, 20, 25)
+      assert(body.red > 192 and body.green < 64, f'The curve in the {cap} cap should also colour the stroke red')
+      assert(mGfx.ReadRGBPixel(bmp, 20, 12).green is 255, f'The {cap} cap should leave the background above it white')
+   end
+end
+
+@Test function BoundingBoxGradientRequiresBothPathDimensions()
+   local bmp <close> = drawScene([[
+      <defs>
+         <linearGradient id="ink" gradientUnits="objectBoundingBox">
+            <stop offset="0" stop-color="red"/><stop offset="1" stop-color="lime"/>
+         </linearGradient>
+      </defs>
+      <g fill="none" stroke-width="6" stroke="url(#ink)">
+         <path d="M10 10V90"/><path d="M10 10H90"/><path d="M30 30L30.5 90"/>
+      </g>]])
+   assert(mGfx.ReadRGBPixel(bmp, 10, 50).blue is 255, 'A zero-width path should leave the white background intact')
+   assert(mGfx.ReadRGBPixel(bmp, 50, 10).blue is 255, 'A zero-height path should leave the white background intact')
+   assert(mGfx.ReadRGBPixel(bmp, 30, 50).blue is 0, 'A half-pixel wide path should still receive the gradient')
+end
+
 @Test function InheritedStrokeWidthPercentage()
    local function drawn_width(Body:str):num
       local scene <close> = loadScene(Body)
