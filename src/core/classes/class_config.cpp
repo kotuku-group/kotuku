@@ -785,15 +785,6 @@ static ERR SET_GroupFilter(extConfig *Self, std::string_view &Value)
 -FIELD-
 Path: Set this field to the location of the source configuration file.
 
-*********************************************************************************************************************/
-
-static ERR SET_Path(extConfig *Self, std::string_view &Value)
-{
-   Self->Path.assign(Value);
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
 -FIELD-
 TotalGroups: Returns the total number of groups in a config object.
 
@@ -1043,7 +1034,7 @@ static ConfigGroup * find_group_wild(extConfig *Self, std::string_view Group)
 #include "class_config_def.c"
 
 static const FieldArray clFields[] = {
-   { "Path",        FDF_CPPSTRING|FDF_RW, nullptr, SET_Path },
+   { "Path",        FDF_CPPSTRING|FDF_RW },
    { "KeyFilter",   FDF_CPPSTRING|FDF_RW|FDF_PURE, GET_KeyFilter, SET_KeyFilter },
    { "GroupFilter", FDF_CPPSTRING|FDF_RW|FDF_PURE, GET_GroupFilter, SET_GroupFilter },
    { "Flags",       FDF_INTFLAGS|FDF_RW, nullptr, nullptr, &clConfigFlags },

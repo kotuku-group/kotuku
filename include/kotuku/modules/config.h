@@ -212,8 +212,8 @@ class objConfig : public Object {
    // Customised field setting
 
    inline ERR setPath(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[3];
-      return field->WriteValue(this, field, 0x00804300, &Value);
+      this->Path = Value;
+      return ERR::Okay;
    }
 
    inline ERR setKeyFilter(const std::string_view &Value) noexcept {

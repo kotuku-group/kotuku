@@ -495,7 +495,7 @@ static int run_owned_resource_cleanup_check(void)
    if (AllocResource(64, MEM::NIL, &memory, nullptr) != ERR::Okay) {
       FreeResource(child);
       FreeResource(parent);
-      log.warning("AllocMemory() failed for ownership cleanup check.");
+      log.warning("AllocResource() failed for ownership cleanup check.");
       return -1;
    }
 
@@ -541,7 +541,7 @@ static int run_terminating_resource_check(void)
 
    APTR memory = nullptr;
    if (AllocResource(64, MEM::NIL, &memory, nullptr) != ERR::Okay) {
-      log.warning("AllocMemory() failed for terminating resource test.");
+      log.warning("AllocResource() failed for terminating resource test.");
       return -1;
    }
 
@@ -969,7 +969,7 @@ static int run_access_object_checks(void)
 
    APTR memory = nullptr;
    if (AllocResource(64, MEM::NIL, &memory, nullptr) != ERR::Okay) {
-      log.warning("AllocMemory() failed for AccessObject() resource rejection test.");
+      log.warning("AllocResource() failed for AccessObject() resource rejection test.");
       return -1;
    }
 

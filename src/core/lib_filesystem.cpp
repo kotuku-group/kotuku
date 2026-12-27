@@ -24,12 +24,10 @@ typedef int HANDLE;
  #include <fcntl.h>
  #include <grp.h>
  #include <pwd.h>
- #include <signal.h>
  #include <stdlib.h>
  #include <stdio.h>
  #include <string.h>
  #include <time.h>
- #include <utime.h>
  #include <sys/types.h>
  #include <sys/stat.h>
 
@@ -37,12 +35,9 @@ typedef int HANDLE;
   #include <sys/statvfs.h>
  #else
   #include <sys/vfs.h>
-  #define statvfs statfs
-  #define fstatvfs fstatfs
  #endif
 
  #include <sys/time.h>
- #include <sys/syscall.h>
 
  #ifdef __linux__
   #include <sys/inotify.h>
@@ -752,31 +747,15 @@ ERR CreateLink(const std::string_view &From, const std::string_view &To)
 
    log.branch("From: %.*s, To: %.*s", int(From.size()), From.data(), int(To.size()), To.data());
 
+   std::string src, dest;
+   if (ResolvePath(From, RSF::NO_FILE_CHECK, &src) != ERR::Okay) return ERR::ResolvePath;
+   if (ResolvePath(To, RSF::NO_FILE_CHECK, &dest) != ERR::Okay) return ERR::ResolvePath;
+
 #ifdef _WIN32
-
-   std::string src, dest;
-   if (!ResolvePath(From, RSF::NO_FILE_CHECK, &src)) {
-      if (!ResolvePath(To, RSF::NO_FILE_CHECK, &dest)) {
-         return winCreateLink(src.c_str(), dest.c_str());
-      }
-      else return ERR::ResolvePath;
-   }
-   else return ERR::ResolvePath;
-
+   return winCreateLink(src.c_str(), dest.c_str());
 #else
-
-   std::string src, dest;
-   if (!ResolvePath(From, RSF::NO_FILE_CHECK, &src)) {
-      if (!ResolvePath(To, RSF::NO_FILE_CHECK, &dest)) {
-         auto err = symlink(dest.c_str(), src.c_str());
-
-         if (not err) return ERR::Okay;
-         else return convert_errno(err, ERR::SystemCall);
-      }
-      else return ERR::ResolvePath;
-   }
-   else return ERR::ResolvePath;
-
+   if (symlink(dest.c_str(), src.c_str()) IS -1) return convert_errno(errno, ERR::SystemCall);
+   return ERR::Okay;
 #endif
 }
 
@@ -1355,13 +1334,6 @@ void UnloadFile(CacheFile *Cache)
 
 #ifdef __unix__
 
-struct olddirent {
-   long d_ino;                 // inode number
-   off_t d_off;                // offset to next dirent
-   unsigned short d_reclen;    // length of this dirent
-   char d_name[];              // file name (null-terminated)
-};
-
 ERR findfile(std::string &Path)
 {
    kt::Log log("FindFile");
@@ -1553,15 +1525,251 @@ ERR check_paths(std::string_view Path, PERMIT Permissions)
 }
 
 //********************************************************************************************************************
+
+static ERR copy_feedback(FUNCTION *Callback, FileFeedback &Feedback)
+{
+   if (not Callback or not Callback->defined()) return ERR::Okay;
+   if (Feedback.Size < Feedback.Position) Feedback.Size = Feedback.Position;
+   switch (CALL_FEEDBACK(Callback, &Feedback)) {
+      case FFR::ABORT: return ERR::Cancelled;
+      case FFR::SKIP:  return ERR::Skip;
+      default:         return ERR::Okay;
+   }
+}
+
+//********************************************************************************************************************
+
+static ERR copy_stream(objFile *Source, objFile *Dest, FileFeedback &Feedback, FUNCTION *Callback)
+{
+   kt::Log log(__FUNCTION__);
+   Feedback.Size = Source->Size;
+
+   // Use a reasonably small read buffer so that we can provide continuous feedback
+
+   const int bufsize = ((Callback) and (Callback->defined())) ? 65536 : 65536 * 2;
+
+   // This routine is designed to handle streams - where either the source is a stream or the destination is a stream.
+
+   std::vector<int8_t> data(bufsize);
+   constexpr int64_t STREAM_TIMEOUT = 10000;
+   int64_t time = PreciseTime() / 1000LL;
+   while (Source->Position < Source->Size) {
+      int len;
+      auto error = Source->read(data, &len);
+      if (error != ERR::Okay) {
+         log.warning("acRead() failed: %s", GetErrorMsg(error));
+         return error;
+      }
+
+      Feedback.Position += len;
+
+      if (len) time = PreciseTime() / 1000LL;
+      else {
+         log.msg("Failed to read any data, position %" PF64 " / %" PF64 ".",
+            (long long)Source->Position, (long long)Source->Size);
+
+         if ((PreciseTime() / 1000LL) - time > STREAM_TIMEOUT) {
+            log.warning("Timeout - stopped reading at offset %" PF64 " of %" PF64,
+               (long long)Source->Position, (long long)Source->Size);
+            return ERR::TimeOut;
+         }
+      }
+
+      // Write the data
+
+      auto remaining = std::span<const int8_t>(data.data(), len);
+      while (len > 0) {
+         int result;
+         if (acWrite(Dest, remaining, &result) != ERR::Okay) return ERR::Write;
+
+         if (result) time = (PreciseTime() / 1000LL);
+         else if ((PreciseTime() / 1000LL) - time > STREAM_TIMEOUT) {
+            log.warning("Timeout - failed to write remaining %d bytes.", len);
+            return ERR::TimeOut;
+         }
+
+         remaining = remaining.subspan(result);
+         len -= result;
+         if ((len > 0) and ((Dest->Flags & FL::STREAM) IS FL::NIL)) {
+            log.warning("Out of space - wrote %d bytes, %d left.", result, len);
+            return ERR::OutOfSpace;
+         }
+
+         if (len > 0) ProcessMessages(PMF::NIL, 0);
+      } // while()
+
+      if (auto result = copy_feedback(Callback, Feedback); result != ERR::Okay) return result;
+      ProcessMessages(PMF::NIL, 0);
+   } // while()
+
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+static ERR copy_folder(std::string &Source, std::string &Dest, FileFeedback &Feedback, FUNCTION *Callback,
+   bool Move, bool Virtual)
+{
+   if (kt::startswith(Source, Dest)) return ERR::Loop;
+
+   auto permissions = glDefaultPermissions;
+   if (permissions IS PERMIT::NIL) permissions = PERMIT::USER|PERMIT::GROUP;
+   #ifdef __unix__
+      struct stat64 info;
+      const bool inherit = (not Virtual) and (glDefaultPermissions IS PERMIT::NIL) and
+         (stat64(Source.c_str(), &info) != -1);
+      if (inherit) permissions = convert_fs_permissions(info.st_mode);
+   #endif
+
+   // The virtual copy path has already opened the destination with FL::NEW|FL::FOLDER.
+   auto error = Virtual ? ERR::Okay : CreateFolder(Dest, permissions);
+   if ((error != ERR::Okay) and (error != ERR::FileExists)) return error;
+   #ifdef __unix__
+      if (inherit) {
+         chown(Dest.c_str(), (glForceUID != -1) ? glForceUID : info.st_uid,
+            (glForceGID != -1) ? glForceGID : info.st_gid);
+      }
+   #endif
+
+   error = fs_copydir(Source, Dest, &Feedback, Callback, Move);
+   if (Move and (error IS ERR::Okay)) return DeleteFile(Source, nullptr);
+   return error;
+}
+
+//********************************************************************************************************************
+
+static ERR copy_native_file(const std::string &Source, const std::string &Dest, FileFeedback &Feedback,
+   FUNCTION *Callback)
+{
+   kt::Log log(__FUNCTION__);
+   int permissions;
+   if (int handle = open(Source.c_str(), O_RDONLY|O_NONBLOCK|WIN32OPEN|O_LARGEFILE, nullptr); handle != -1) {
+      auto close_source = kt::Defer([handle] { close(handle); });
+
+      // Get permissions of the source file to apply to the destination file
+
+      #ifdef _WIN32
+      if ((glDefaultPermissions IS PERMIT::NIL) or ((glDefaultPermissions & PERMIT::INHERIT) != PERMIT::NIL)) {
+         permissions = S_IREAD|S_IWRITE;
+      }
+      else permissions = convert_permissions(glDefaultPermissions);
+
+      size_t fsize;
+      if (not winFileInfo(Source.c_str(), &fsize, nullptr, nullptr)) return ERR::File;
+      Feedback.Size = fsize;
+      #else
+      struct stat64 stinfo;
+      if (fstat64(handle, &stinfo) IS -1) return log.warning(ERR::File);
+      auto parentpermissions = get_parent_permissions(Dest, nullptr, nullptr) & (~PERMIT::ALL_EXEC);
+      if (glDefaultPermissions != PERMIT::NIL) {
+         if ((glDefaultPermissions & PERMIT::INHERIT) != PERMIT::NIL) {
+            permissions = convert_permissions((parentpermissions & (~(PERMIT::USERID|PERMIT::GROUPID))) |
+               glDefaultPermissions);
+         }
+         else permissions = convert_permissions(glDefaultPermissions);
+      }
+      else permissions = stinfo.st_mode;
+
+      Feedback.Size = stinfo.st_size;
+      #endif
+
+      // Delete any existing destination file first so that we can give it new permissions.
+      // This will also help when assessing the amount of free space on the destination device.
+
+      unlink(Dest.c_str());
+
+      // Check if there is enough room to copy this file to the destination
+
+      objStorageDevice::create device = { fl::Volume(Dest) };
+      if (device.ok()) {
+         if ((device->BytesFree >= 0) and (device->BytesFree - 1024LL <= Feedback.Size)) {
+            log.warning("Not enough space on device (%" PF64 "/%" PF64 " < %" PF64 ")",
+               (long long)device->BytesFree, (long long)device->DeviceSize, (long long)Feedback.Size);
+            return ERR::OutOfSpace;
+         }
+      }
+
+      int dhandle;
+      if ((dhandle = open(Dest.c_str(), O_WRONLY|O_CREAT|O_TRUNC|O_LARGEFILE|WIN32OPEN, permissions)) IS -1) {
+         // If the initial open failed, we may need to create preceding paths
+         check_paths(Dest.c_str(), convert_fs_permissions(permissions));
+         dhandle = open(Dest.c_str(), O_WRONLY|O_CREAT|O_TRUNC|O_LARGEFILE|WIN32OPEN, permissions);
+      }
+
+      if (dhandle IS -1) return log.warning(ERR::CreateFile);
+      auto close_dest = kt::Defer([dhandle] { close(dhandle); });
+
+#ifdef __unix__
+      // A sticky parent folder supplies its own UID or GID.
+      int gid = (glForceGID != -1) ? glForceGID : stinfo.st_gid;
+      int uid = (glForceUID != -1) ? glForceUID : stinfo.st_uid;
+
+      if ((parentpermissions & PERMIT::GROUPID) != PERMIT::NIL) gid = -1;
+      if ((parentpermissions & PERMIT::USERID) != PERMIT::NIL) uid = -1;
+
+      if ((uid != -1) or (gid != -1)) fchown(dhandle, uid, gid);
+
+#endif
+
+      Feedback.Position = 0;
+
+      // Use a reasonably small read buffer so that we can provide continuous feedback
+
+      int bufsize = ((Callback) and (Callback->defined())) ? 65536 : 524288;
+      std::vector<int8_t> data(bufsize);
+      int len;
+      while ((len = read(handle, data.data(), bufsize)) > 0) {
+         if (int result = write(dhandle, data.data(), len); result IS -1) {
+            if (errno IS ENOSPC) return log.warning(ERR::OutOfSpace);
+            else return log.warning(ERR::Write);
+         }
+         else if (result < len) return log.warning(ERR::OutOfSpace);
+
+         Feedback.Position += len;
+         if (auto error = copy_feedback(Callback, Feedback); error != ERR::Okay) return error;
+      }
+
+      if (len IS -1) return log.warning(ERR::Read);
+
+#ifdef __unix__
+      // If the sticky bits were set, we need to set them again because Linux sneakily turns off those bits when a
+      // file is written (for security reasons).
+
+      if (permissions & (S_ISUID|S_ISGID)) {
+         fchmod(dhandle, permissions);
+      }
+#endif
+   }
+   else return log.warning(ERR::FileNotFound);
+
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+#ifdef __unix__
+static ERR copy_link(const std::string &Source, const std::string &Dest, FileFeedback &Feedback,
+   FUNCTION *Callback, bool Move)
+{
+   std::string target;
+   if (auto error = fs_readlink(Source, target); error != ERR::Okay) return error;
+   if (auto error = copy_feedback(Callback, Feedback); error != ERR::Okay) return error;
+
+   unlink(Dest.c_str());
+   if (symlink(target.c_str(), Dest.c_str()) IS -1) {
+      check_paths(Dest.c_str(), PERMIT::READ|PERMIT::WRITE|PERMIT::GROUP_READ|PERMIT::GROUP_WRITE);
+      if (symlink(target.c_str(), Dest.c_str()) IS -1) return ERR::CreateFile;
+   }
+   return Move ? DeleteFile(Source, nullptr) : ERR::Okay;
+}
+#endif
+
+//********************************************************************************************************************
 // This low level function is used for copying/moving/renaming files and folders.
 
-ERR fs_copy(std::string_view Source, std::string_view Dest, FUNCTION *Callback, bool Move)
+static ERR copy_entry(std::string_view Source, std::string_view Dest, FUNCTION *Callback, bool Move)
 {
    kt::Log log(Move ? "MoveFile" : "CopyFile");
-#ifdef __unix__
-   int gid, uid;
-#endif
-   int permissions;
    ERR error;
 
    if ((Source.empty()) or (Dest.empty())) return log.warning(ERR::NullArgs);
@@ -1593,8 +1801,7 @@ ERR fs_copy(std::string_view Source, std::string_view Dest, FUNCTION *Callback, 
 
    if (!CompareResolvedPaths(src, dest)) {
       log.trace("The source and destination refer to the same location.");
-      if (Move) return ERR::IdenticalPaths; // Move fails if source and dest are identical, since the source is not deleted
-      else return ERR::Okay; // Copy succeeds if source and dest are identical
+      return Move ? ERR::IdenticalPaths : ERR::Okay;
    }
 
    FileFeedback feedback;
@@ -1605,221 +1812,67 @@ ERR fs_copy(std::string_view Source, std::string_view Dest, FUNCTION *Callback, 
    feedback.Dest = dest.data();
 
    if (srcvirtual.is_virtual() or destvirtual.is_virtual()) {
-      log.trace("Using virtual copy routine.");
-
-      // Open the source and destination
-
       extFile::create srcfile = { fl::Path(src), fl::Flags(FL::READ) };
-
-      if (srcfile.ok()) {
-         if ((Move) and (srcvirtual.VirtualID IS destvirtual.VirtualID)) {
-            // If the source and destination use the same virtual volume, execute the move method.
-            fl::Move args = { Dest };
-            return Action(fl::Move::id, *srcfile, &args);
-         }
+      if (not srcfile.ok()) return ERR::FileNotFound;
+      if (Move and (srcvirtual.VirtualID IS destvirtual.VirtualID)) {
+         fl::Move args = { Dest };
+         return Action(fl::Move::id, *srcfile, &args);
       }
-      else return ERR::FileNotFound;
+
+      if ((srcfile->Flags & FL::FOLDER) IS FL::NIL) {
+         feedback.Size = srcfile->Size;
+         if (auto result = copy_feedback(Callback, feedback); result != ERR::Okay) return result;
+      }
 
       extFile::create destfile = {
          fl::Path(dest),
          fl::Flags(FL::WRITE|FL::NEW|(srcfile->Flags & FL::FOLDER)),
          fl::Permissions(srcfile->Permissions)
       };
-
       if (not destfile.ok()) return ERR::CreateFile;
-
-      // Folder copy
-
       if ((srcfile->Flags & FL::FOLDER) != FL::NIL) {
-         if ((destfile->Flags & FL::FOLDER) IS FL::NIL) { // You cannot copy from a folder to a file
-            return ERR::Mismatch;
-         }
-
-         std::string srcbuffer(src);
-
-         // Check if the copy would cause recursion  - e.g. "/kotuku/system/" to "/kotuku/system/temp/".
-
-         if (src.size() <= dest.size()) {
-            if (kt::startswith(src, dest)) {
-               log.warning("The copy operation would cause recursion.");
-               return ERR::Loop;
-            }
-         }
-
-         // Create the destination folder, then copy the source folder across using a recursive routine.
-
-         if (glDefaultPermissions != PERMIT::NIL) CreateFolder(dest, glDefaultPermissions);
-         else CreateFolder(dest, PERMIT::USER|PERMIT::GROUP);
-
-         if (!(error = fs_copydir(srcbuffer, dest, &feedback, Callback, Move))) {
-            // Delete the source if we are moving folders
-            if (Move) return DeleteFile(srcbuffer, nullptr);
-         }
-         else log.warning("Folder copy process failed, error %d.", int(error));
-
-         return error;
+         if ((destfile->Flags & FL::FOLDER) IS FL::NIL) return ERR::Mismatch;
+         return copy_folder(src, dest, feedback, Callback, Move, true);
       }
 
-      // Standard file copy
-
-      feedback.Position = 0;
-
-      // Use a reasonably small read buffer so that we can provide continuous feedback
-
-      const int bufsize = ((Callback) and (Callback->defined())) ? 65536 : 65536 * 2;
-
-      // This routine is designed to handle streams - where either the source is a stream or the destination is a stream.
-
-      std::vector<int8_t> data(bufsize);
-      error = ERR::Okay;
-      const int64_t STREAM_TIMEOUT = 10000LL;
-      int64_t time = PreciseTime() / 1000LL;
-      while (srcfile->Position < srcfile->Size) {
-         int len;
-         error = srcfile->read(data, &len);
-         if (error != ERR::Okay) {
-            log.warning("acRead() failed: %s", GetErrorMsg(error));
-            return error;
-         }
-
-         feedback.Position += len;
-
-         if (len) time = PreciseTime() / 1000LL;
-         else {
-            log.msg("Failed to read any data, position %" PF64 " / %" PF64 ".", (long long)srcfile->Position, (long long)srcfile->Size);
-
-            if ((PreciseTime() / 1000LL) - time > STREAM_TIMEOUT) {
-               log.warning("Timeout - stopped reading at offset %" PF64 " of %" PF64 "", (long long)srcfile->Position, (long long)srcfile->Size);
-               return ERR::TimeOut;
-            }
-         }
-
-         // Write the data
-
-         while (len > 0) {
-            int result;
-            if (acWrite(*destfile, std::span<const int8_t>(data.data(), len), &result) != ERR::Okay) return ERR::Write;
-
-            if (result) time = (PreciseTime() / 1000LL);
-            else if ((PreciseTime() / 1000LL) - time > STREAM_TIMEOUT) {
-               log.warning("Timeout - failed to write remaining %d bytes.", len);
-               return ERR::TimeOut;
-            }
-
-            len -= result;
-            if ((destfile->Flags & FL::STREAM) != FL::NIL) {
-
-            }
-            else if (len > 0) {
-               log.warning("Out of space - wrote %d bytes, %d left.", result, len);
-               return ERR::OutOfSpace;
-            }
-
-            if (len > 0) ProcessMessages(PMF::NIL, 0);
-         } // while()
-
-         if ((Callback) and (Callback->defined())) {
-            if (feedback.Size < feedback.Position) feedback.Size = feedback.Position;
-            FFR result = CALL_FEEDBACK(Callback, &feedback);
-            if (result IS FFR::ABORT) return ERR::Cancelled;
-            else if (result IS FFR::SKIP) break;
-         }
-
-         ProcessMessages(PMF::NIL, 0);
-      } // while()
-
-      if ((Move) and (!error)) Action(fl::Delete::id, *srcfile, nullptr);
-
+      error = copy_stream(*srcfile, *destfile, feedback, Callback);
+      if (Move and (error IS ERR::Okay)) return Action(fl::Delete::id, *srcfile, nullptr);
       return error;
    }
 
 #ifdef __unix__
-   // This code manages symbolic links
-
-   struct stat64 stinfo;
-   int result;
-   if (srcdir) {
-      src.pop_back();
-      result = lstat64(src.c_str(), &stinfo);
-      src.append("/");
+   struct stat64 info;
+   std::string trimmed;
+   if (srcdir and (src.size() > 1)) trimmed.assign(src, 0, src.size()-1);
+   const auto &path = trimmed.empty() ? src : trimmed;
+   if (lstat64(path.c_str(), &info) IS -1) return convert_errno(errno, ERR::FileNotFound);
+   feedback.Size = info.st_size;
+   if (S_ISLNK(info.st_mode)) {
+      return copy_link(path, dest, feedback, Callback, Move);
    }
-   else result = lstat64(src.c_str(), &stinfo);
-
-   if ((not result) and (S_ISLNK(stinfo.st_mode))) {
-      char linkto[512];
-
-      if (srcdir) src.pop_back();
-
-      if (auto i = readlink(src.c_str(), linkto, sizeof(linkto)-1); i != -1) {
-         linkto[i] = 0;
-
-         if ((Callback) and (Callback->defined())) {
-            FFR result = CALL_FEEDBACK(Callback, &feedback);
-            if (result IS FFR::ABORT) return ERR::Cancelled;
-            else if (result IS FFR::SKIP) return ERR::Okay;
-         }
-
-         unlink(dest.c_str()); // Remove any existing file first
-
-         if (not symlink(linkto, dest.c_str())) error = ERR::Okay;
-         else {
-            // On failure, it may be possible that precursing folders need to be created for the link.  Do this here and then try
-            // creating the link a second time.
-
-            check_paths(dest.c_str(), PERMIT::READ|PERMIT::WRITE|PERMIT::GROUP_READ|PERMIT::GROUP_WRITE);
-
-            if (not symlink(linkto, dest.c_str())) error = ERR::Okay;
-            else {
-               log.warning("Failed to create link \"%s\"", dest.c_str());
-               return ERR::CreateFile;
-            }
-         }
-      }
-      else {
-        log.warning("Failed to read link \"%s\"", src.c_str());
-        return ERR::Read;
-      }
-
-      if ((Move) and (!error)) { // Delete the source
-         return DeleteFile(src, nullptr);
-      }
-
-      return error;
-   }
-
-   feedback.Size = stinfo.st_size;
 #endif
+
+   if (Move or (not srcdir)) {
+      error = copy_feedback(Callback, feedback);
+      if (error != ERR::Okay) return error;
+   }
 
    if (Move) {
       // Attempt to move the source to the destination using a simple rename operation.  If the rename fails,
       // the files may need to be copied across drives, so we don't abort in the case of failure.
 
-      error = ERR::Okay;
-
-      if ((Callback) and (Callback->defined())) {
-         FFR result = CALL_FEEDBACK(Callback, &feedback);
-         if (result IS FFR::ABORT) return ERR::Cancelled;
-         else if (result IS FFR::SKIP) return ERR::Okay;
-      }
-
 #ifdef _WIN32
       if (winMoveFile(src.data(), dest.data())) return ERR::Okay;
-      else {
-         // failed - drop through to file copy
-      }
 #else
-      if (rename(src.c_str(), dest.c_str()) IS -1) {
-         // failed - drop through to file copy
-      }
-      else {
+      if (rename(src.c_str(), dest.c_str()) != -1) {
          int parent_uid, parent_gid;
 
          // Move successful.  Now assign the user and group id's from the parent folder to the file.
 
          auto parentpermissions = get_parent_permissions(dest, &parent_uid, &parent_gid) & (~PERMIT::ALL_EXEC);
 
-         gid = -1;
-         uid = -1;
+         int gid = -1;
+         int uid = -1;
 
          if ((parentpermissions & PERMIT::USERID) != PERMIT::NIL) uid = parent_uid;
          if ((parentpermissions & PERMIT::GROUPID) != PERMIT::NIL) gid = parent_gid;
@@ -1835,191 +1888,29 @@ ERR fs_copy(std::string_view Source, std::string_view Dest, FUNCTION *Callback, 
    }
 
    if (srcdir) {
-      // The source location is expressed as a folder string.  Confirm that the folder exists before continuing.
-
       #ifdef _WIN32
-         if (winCheckDirectoryExists(src.c_str()));
-         else return ERR::File;
+         if (not winCheckDirectoryExists(src.c_str())) return ERR::File;
       #else
-         if (auto dirhandle = opendir(src.c_str())) closedir(dirhandle);
-         else return ERR::File;
+         if (not S_ISDIR(info.st_mode)) return ERR::File;
       #endif
-
-      // Check if the copy would cause recursion  - e.g. "/kotuku/system/" to "/kotuku/system/temp/".
-
-      if (src.size() <= dest.size()) {
-         if (kt::startswith(src, dest)) {
-            log.warning("The requested copy would cause recursion.");
-            return ERR::Loop;
-         }
-      }
-
-      // Create the destination folder, then copy the source folder across using a recursive routine.
-
-      if (glDefaultPermissions != PERMIT::NIL) CreateFolder(dest, glDefaultPermissions);
-      else {
-#ifdef _WIN32
-         CreateFolder(dest, PERMIT::USER|PERMIT::GROUP);
-#else
-         if (stat64(src.c_str(), &stinfo) != -1) {
-            CreateFolder(dest, convert_fs_permissions(stinfo.st_mode));
-            chown(dest.c_str(), (glForceUID != -1) ? glForceUID : stinfo.st_uid, (glForceGID != -1) ? glForceGID : stinfo.st_gid);
-         }
-         else {
-            log.warning("stat64() failed for %s", src.c_str());
-            CreateFolder(dest, PERMIT::USER|PERMIT::GROUP);
-         }
-#endif
-      }
-
-      std::string srcbuffer(src);
-      if (!(error = fs_copydir(srcbuffer, dest, &feedback, Callback, Move))) {
-         // Delete the source if we are moving folders
-         if (Move) return DeleteFile(srcbuffer, nullptr);
-      }
-      else log.warning("Folder copy process failed, error %d.", int(error));
-
-      return error;
+      return copy_folder(src, dest, feedback, Callback, Move, false);
    }
 
-   if (not Move) { // (If Move is enabled, we would have already sent feedback during the earlier rename() attempt
-      if ((Callback) and (Callback->defined())) {
-         FFR result = CALL_FEEDBACK(Callback, &feedback);
-         if (result IS FFR::ABORT) return ERR::Cancelled;
-         else if (result IS FFR::SKIP) return ERR::Okay;
-      }
-   }
-
-   if (int handle = open(src.c_str(), O_RDONLY|O_NONBLOCK|WIN32OPEN|O_LARGEFILE, nullptr); handle != -1) {
-      auto dc_handle = deferred_call([&handle] { close(handle); });
-
-      // Get permissions of the source file to apply to the destination file
-
-      #ifdef _WIN32
-      if (glDefaultPermissions != PERMIT::NIL) {
-         if ((glDefaultPermissions & PERMIT::INHERIT) != PERMIT::NIL) {
-            //auto parentpermissions = get_parent_permissions(dest, NULL, NULL) & (~PERMIT::ALL_EXEC);
-            //permissions = convert_permissions((parentpermissions & (~(PERMIT::USERID|PERMIT::GROUPID))) | glDefaultPermissions);
-            permissions = S_IREAD|S_IWRITE;
-         }
-         else permissions = convert_permissions(glDefaultPermissions);
-      }
-      else permissions = S_IREAD|S_IWRITE;
-
-      size_t fsize;
-      winFileInfo(src.c_str(), &fsize, nullptr, nullptr);
-      feedback.Size = fsize;
-      #else
-      auto parentpermissions = get_parent_permissions(dest, nullptr, nullptr) & (~PERMIT::ALL_EXEC);
-      if (glDefaultPermissions != PERMIT::NIL) {
-         if ((glDefaultPermissions & PERMIT::INHERIT) != PERMIT::NIL) {
-            permissions = convert_permissions((parentpermissions & (~(PERMIT::USERID|PERMIT::GROUPID))) | glDefaultPermissions);
-         }
-         else permissions = convert_permissions(glDefaultPermissions);
-      }
-      else {
-         if (fstat64(handle, &stinfo) IS -1) permissions = S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP;
-         else permissions = stinfo.st_mode;
-      }
-
-      feedback.Size = stinfo.st_size;
-      #endif
-
-      // Delete any existing destination file first so that we can give it new permissions.
-      // This will also help when assessing the amount of free space on the destination device.
-
-      #if defined(__unix__) || defined(_WIN32)
-      unlink(dest.c_str());
-      #else
-      DeleteFile(dest, nullptr);
-      #endif
-
-      // Check if there is enough room to copy this file to the destination
-
-      objStorageDevice::create device = { fl::Volume(dest) };
-      if (device.ok()) {
-         if ((device->BytesFree >= 0) and (device->BytesFree - 1024LL <= feedback.Size)) {
-            log.warning("Not enough space on device (%" PF64 "/%" PF64 " < %" PF64 ")", (long long)device->BytesFree, (long long)device->DeviceSize, (long long)feedback.Size);
-            return ERR::OutOfSpace;
-         }
-      }
-
-      int dhandle;
-      if ((dhandle = open(dest.c_str(), O_WRONLY|O_CREAT|O_TRUNC|O_LARGEFILE|WIN32OPEN, permissions)) IS -1) {
-         // If the initial open failed, we may need to create preceding paths
-         check_paths(dest.c_str(), convert_fs_permissions(permissions));
-         dhandle = open(dest.c_str(), O_WRONLY|O_CREAT|O_TRUNC|O_LARGEFILE|WIN32OPEN, permissions);
-      }
-
-#ifdef __unix__
-      // Set the owner and group for the file to match the original.  This only works if the user is root.  If the sticky bits are set on the parent folder,
-      // do not override the group and user settings (the id's will be inherited from the parent folder instead).
-
-      // fchown() ignores id's when they are set to -1.
-
-      if (glForceGID != -1) gid = glForceGID;
-      else gid = stinfo.st_gid;
-
-      if (glForceUID != -1) uid = glForceUID;
-      else uid = stinfo.st_uid;
-
-      if ((parentpermissions & PERMIT::GROUPID) != PERMIT::NIL) gid = -1;
-      if ((parentpermissions & PERMIT::USERID) != PERMIT::NIL) uid = -1;
-
-      if ((uid != -1) or (gid != -1)) fchown(dhandle, uid, gid);
-
-#endif
-
-      feedback.Position = 0;
-
-      if (dhandle != -1) {
-         auto dc_dhandle = deferred_call([&dhandle] { close(dhandle); });
-
-         // Use a reasonably small read buffer so that we can provide continuous feedback
-
-         int bufsize = ((Callback) and (Callback->defined())) ? 65536 : 524288;
-         std::vector<int8_t> data(bufsize);
-         int len;
-         error = ERR::Okay;
-         while ((len = read(handle, data.data(), bufsize)) > 0) {
-            if (int result = write(dhandle, data.data(), len); result IS -1) {
-               if (errno IS ENOSPC) return log.warning(ERR::OutOfSpace);
-               else return log.warning(ERR::Write);
-            }
-            else if (result < len) return log.warning(ERR::OutOfSpace);
-
-            if ((Callback) and (Callback->defined())) {
-               feedback.Position += len;
-               if (feedback.Size < feedback.Position) feedback.Size = feedback.Position;
-               FFR result = CALL_FEEDBACK(Callback, &feedback);
-               if (result IS FFR::ABORT) return ERR::Cancelled;
-               else if (result IS FFR::SKIP) break;
-            }
-         }
-
-         if (len IS -1) return log.warning(ERR::Read);
-
-#ifdef __unix__
-         // If the sticky bits were set, we need to set them again because Linux sneakily turns off those bits when a
-         // file is written (for security reasons).
-
-         if ((!error) and (permissions & (S_ISUID|S_ISGID))) {
-            fchmod(dhandle, permissions);
-         }
-#endif
-      }
-      else return log.warning(ERR::CreateFile);
-   }
-   else return log.warning(ERR::FileNotFound);
-
-   if ((Move) and (!error)) { // Delete the source
-      return DeleteFile(src, nullptr);
-   }
-   else return error;
+   error = copy_native_file(src, dest, feedback, Callback);
+   if (Move and (error IS ERR::Okay)) return DeleteFile(src, nullptr);
+   return error;
 }
 
 //********************************************************************************************************************
-// Generic routine for copying folders, intended to be used in conjunction with fs_copy()
+
+ERR fs_copy(std::string_view Source, std::string_view Dest, FUNCTION *Callback, bool Move)
+{
+   auto error = copy_entry(Source, Dest, Callback, Move);
+   return (error IS ERR::Skip) ? ERR::Okay : error;
+}
+
+//********************************************************************************************************************
+// Propagate skipped entries during a move so a partially copied source tree cannot be deleted.
 
 ERR fs_copydir(std::string &Source, std::string &Dest, FileFeedback *Feedback, FUNCTION *Callback, int8_t Move)
 {
@@ -2028,6 +1919,11 @@ ERR fs_copydir(std::string &Source, std::string &Dest, FileFeedback *Feedback, F
    const auto vsrc = get_fs(Source);
    const auto vdest = get_fs(Dest);
 
+   // A skipped entry prevents wholesale deletion of this directory on a move.  Keep the names of the
+   // completed siblings so they can be removed once the directory scan has finished successfully.
+   std::vector<std::string> completed;
+   const bool can_skip = Move and Callback and Callback->defined();
+   bool skipped = false;
    auto src_len = Source.size();
    auto dest_len = Dest.size();
 
@@ -2050,16 +1946,19 @@ ERR fs_copydir(std::string &Source, std::string &Dest, FileFeedback *Feedback, F
          Source.append(file->Name);
          Dest.append(file->Name);
 
+         if ((file->Flags & (RDF::LINK|RDF::FOLDER)) != RDF::NIL) {
+            Feedback->Path = Source.data();
+            Feedback->Dest = Dest.data();
+            error = copy_feedback(Callback, *Feedback);
+            if (error IS ERR::Skip) {
+               skipped = true;
+               continue;
+            }
+            if (error != ERR::Okay) break;
+         }
+
          if ((file->Flags & RDF::LINK) != RDF::NIL) {
             if ((vsrc.ReadLink) and (vdest.CreateLink)) {
-               if ((Callback) and (Callback->defined())) {
-                  Feedback->Path = Source.data();
-                  Feedback->Dest = Dest.data();
-                  FFR result = CALL_FEEDBACK(Callback, Feedback);
-                  if (result IS FFR::ABORT) { error = ERR::Cancelled; break; }
-                  else if (result IS FFR::SKIP) continue;
-               }
-
                std::string link;
                if (!(error = vsrc.ReadLink(Source, link))) {
                   DeleteFile(Dest, nullptr);
@@ -2073,18 +1972,10 @@ ERR fs_copydir(std::string &Source, std::string &Dest, FileFeedback *Feedback, F
          }
          else if ((file->Flags & RDF::FILE) != RDF::NIL) {
             AdjustLogLevel(1);
-               error = fs_copy(Source, Dest, Callback, false);
+               error = copy_entry(Source, Dest, Callback, false);
             AdjustLogLevel(-1);
          }
          else if ((file->Flags & RDF::FOLDER) != RDF::NIL) {
-            if ((Callback) and (Callback->defined())) {
-               Feedback->Path = Source.data();
-               Feedback->Dest = Dest.data();
-               FFR result = CALL_FEEDBACK(Callback, Feedback);
-               if (result IS FFR::ABORT) { error = ERR::Cancelled; break; }
-               else if (result IS FFR::SKIP) continue;
-            }
-
             AdjustLogLevel(1);
 
                error = CreateFolder(Dest, (glDefaultPermissions != PERMIT::NIL) ? glDefaultPermissions : file->Permissions);
@@ -2102,7 +1993,14 @@ ERR fs_copydir(std::string &Source, std::string &Dest, FileFeedback *Feedback, F
             if (!error) error = fs_copydir(Source, Dest, Feedback, Callback, Move);
          }
 
+         if (error IS ERR::Skip) {
+            skipped = true;
+            continue;
+         }
          if (error != ERR::Okay) break; // The first failure terminates the copy
+         if (can_skip and ((file->Flags & (RDF::LINK|RDF::FILE|RDF::FOLDER)) != RDF::NIL)) {
+            completed.push_back(file->Name);
+         }
       }
 
       FreeResource(dir);
@@ -2111,7 +2009,16 @@ ERR fs_copydir(std::string &Source, std::string &Dest, FileFeedback *Feedback, F
 
    Source.resize(src_len);
    Dest.resize(dest_len);
-   return (error IS ERR::EndOfSequence) ? ERR::Okay : error;
+   if (error != ERR::EndOfSequence) return error;
+   if (Move and skipped) {
+      auto folder = Source;
+      if (folder.size() < src_folder_len) folder += '/';
+      for (const auto &name : completed) {
+         if (auto result = DeleteFile(folder + name, nullptr); result != ERR::Okay) return result;
+      }
+      return ERR::Skip;
+   }
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -2344,32 +2251,9 @@ ERR fs_closedir(DirInfo *Dir)
       #endif
    }
 
-   if (Dir->Info) {
-      if ((Dir->prvFlags & RDF::OPENDIR) != RDF::NIL) {
-         // OpenDir() allocates Dir->Info as part of the Dir structure, so no need for a FreeResource(Dir->Info) here.
-
-         Dir->Info->clearTags();
-      }
-      else {
-         FileInfo *list = Dir->Info;
-         while (list) {
-            FileInfo *next = list->Next;
-            list->clearTags();
-            FreeResource(list);
-            list = next;
-         }
-         Dir->Info = nullptr;
-      }
-   }
-
+   // OpenDir stores the FileInfo inline with the directory.
+   if (Dir->Info) Dir->Info->clearTags();
    return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
-ERR fs_rename(std::string_view CurrentPath, std::string_view NewPath)
-{
-   return ERR::NoSupport;
 }
 
 //********************************************************************************************************************
@@ -2560,10 +2444,6 @@ restart:
          goto restart;
       }
    }
-
-   // Assume that the device is read/write if the device type cannot be assessed
-
-   if (Info->DeviceFlags IS DEVICE::NIL) Info->DeviceFlags |= DEVICE::READ|DEVICE::WRITE;
 
    // Calculate the amount of available disk space
 

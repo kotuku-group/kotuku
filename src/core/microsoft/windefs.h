@@ -34,10 +34,39 @@ struct rkTimeZoneInfo {
    std::string Version;
    std::vector<rkTimeZoneTransition> Transitions;
    int BaseOffset = 0;
-   int TransitionCount = 0;
-   int TransitionsWritten = 0;
    int StartYear = 0;
    int EndYear = 0;
    int IsLocal = 0;
    int IsFallback = 0;
 };
+
+#ifdef _WIN32
+// Use the native DWORD type without importing the Windows SDK macros into Core.
+enum class ERR : int32_t;
+class extTask;
+struct winprocess;
+using BREAK_HANDLER = void (*)();
+using CRASH_HANDLER = int (*)(int, void *, int, const uintptr_t *);
+
+extern "C" ERR winInitialise(BREAK_HANDLER);
+extern "C" void winSetUnhandledExceptionFilter(CRASH_HANDLER);
+extern "C" int winReadStdInput(void *, void *, int, int *);
+extern "C" unsigned long winGetExeDirectory(unsigned long, char *);
+extern "C" unsigned long winGetCurrentDirectory(unsigned long, char *);
+extern "C" int winSetEnv(const char *, const char *);
+extern "C" ERR winTerminateApp(int, int);
+
+extern "C" void deregister_process_pipes(extTask *, void *);
+extern "C" void register_process_pipes(extTask *, void *);
+extern "C" void task_register_stdout(extTask *, void *);
+extern "C" void task_register_stderr(extTask *, void *);
+extern "C" void task_deregister_incoming(void *);
+
+extern "C" int winLaunchProcess(extTask *, char *, char *, int8_t, int8_t, winprocess **, char, char *, char *, int *);
+extern "C" void winFreeProcess(winprocess *);
+extern "C" ERR winGetExitCodeProcess(winprocess *, int *);
+extern "C" void winResetStdOut(winprocess *, char *, int *);
+extern "C" void winResetStdErr(winprocess *, char *, int *);
+extern "C" int winWriteStd(winprocess *, const void *, int);
+extern "C" int winReadStd(winprocess *, int, void *, int *);
+#endif

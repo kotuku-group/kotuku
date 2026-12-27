@@ -55,12 +55,6 @@ static int duplicate_or_nul_std_handle(DWORD StdID, DWORD Access, HANDLE *Handle
    return winerror;
 }
 
-extern "C" void deregister_process_pipes(APTR Self, HANDLE ProcessHandle);
-extern "C" void register_process_pipes(APTR Self, HANDLE ProcessHandle);
-extern "C" void task_register_stdout(APTR Task, HANDLE Handle);
-extern "C" void task_register_stderr(APTR Task, HANDLE Handle);
-extern "C" void task_deregister_incoming(HANDLE);
-
 //********************************************************************************************************************
 
 extern "C" void winFreeProcess(struct winprocess *Process)
@@ -143,77 +137,59 @@ static bool assign_group(HANDLE Process)
 
 //********************************************************************************************************************
 
-extern "C" void winResetStdOut(struct winprocess *Process, char *Buffer, DWORD *Size)
+static void reset_output(HANDLE Pipe, OVERLAPPED &Overlap, char *Pending, DWORD &Total, char *Buffer, int *Size)
 {
-   MSG("winResetStdOut()\n");
-
-   if (Process->StdOutEvent) ResetEvent(Process->StdOutEvent); // Turn off the most recent signal
-
-   Buffer[0] = Process->OutBuffer[0];
-
-   DWORD avail = 0; // Check if there is data available on the pipe
-   if (PeekNamedPipe(Process->PipeOut.Read, nullptr, 0, nullptr, &avail, nullptr)) {
-      if (!avail) {
-         *Size = 1;
-         return;
+   if (Overlap.hEvent) ResetEvent(Overlap.hEvent);
+   Buffer[0] = Pending[0]; // The asynchronous read has already supplied one byte.
+   DWORD available = 0, count = 0;
+   if (PeekNamedPipe(Pipe, nullptr, 0, nullptr, &available, nullptr) and available) {
+      if (available > DWORD(*Size - 1)) available = DWORD(*Size - 1);
+      if (ReadFile(Pipe, Buffer + 1, available, &count, nullptr)) {
+         ReadFile(Pipe, Pending, 1, &Total, &Overlap);
       }
-
-      *Size = *Size - 1;
-
-      if (*Size < avail) avail = *Size;
-
-      if (ReadFile(Process->PipeOut.Read, Buffer+1, avail, Size, 0)) {
-         *Size = *Size + 1;
-         // Prepare for the next input report
-         ReadFile(Process->PipeOut.Read, Process->OutBuffer, 1, &Process->OutTotalRead, &Process->OutOverlap);
-      }
-      else *Size = 1;
    }
-   else {
-      MSG("PeekNamedPipe() failed: %s\n", winFormatMessage().c_str());
-      *Size = 1;
-   }
+   *Size = int(count) + 1;
+}
+
+extern "C" void winResetStdOut(winprocess *Process, char *Buffer, int *Size)
+{
+   reset_output(Process->PipeOut.Read, Process->OutOverlap, Process->OutBuffer, Process->OutTotalRead, Buffer, Size);
+}
+
+extern "C" void winResetStdErr(winprocess *Process, char *Buffer, int *Size)
+{
+   reset_output(Process->PipeErr.Read, Process->ErrOverlap, Process->ErrBuffer, Process->ErrTotalRead, Buffer, Size);
 }
 
 //********************************************************************************************************************
 
-extern "C" void winResetStdErr(struct winprocess *Process, char *Buffer, DWORD *Size)
+static int create_output_pipe(stdpipe &Pipe, const char *Name, SECURITY_ATTRIBUTES &Security, HANDLE &Child,
+   HANDLE &Event, OVERLAPPED &Overlap, char *Buffer, DWORD &Total, extTask *Task,
+   void (*Register)(extTask *, HANDLE))
 {
-   MSG("winResetStdErr(%p)\n", Process);
+   Pipe.Read = CreateNamedPipeA(Name, PIPE_ACCESS_INBOUND|FILE_FLAG_OVERLAPPED,
+      PIPE_READMODE_BYTE, 1, 4096, 4096, 1000, &Security);
+   if (Pipe.Read IS INVALID_HANDLE_VALUE) return GetLastError();
 
-   if (Process->StdErrEvent) ResetEvent(Process->StdErrEvent);  // Turn off the most recent signal
+   Pipe.Write = CreateFileA(Name, FILE_WRITE_DATA|SYNCHRONIZE, 0, &Security, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+   if (Pipe.Write IS INVALID_HANDLE_VALUE) return GetLastError();
+   if (not SetHandleInformation(Pipe.Read, HANDLE_FLAG_INHERIT, 0)) return GetLastError();
+   Child = Pipe.Write;
 
-   Buffer[0] = Process->ErrBuffer[0]; // A byte is always read into this buffer due to the overlapped ReadFile() call
-
-   DWORD avail = 0;  // Check if there is more data available on the pipe and read it
-   if (PeekNamedPipe(Process->PipeErr.Read, nullptr, 0, nullptr, &avail, nullptr)) {
-      if (!avail) {
-         MSG("Nothing more available on the pipe.");
-         *Size = 1;
-         return;
-      }
-
-      *Size = *Size - 1;
-
-      if (*Size < avail) avail = *Size;
-
-      if (ReadFile(Process->PipeErr.Read, Buffer+1, avail, Size, 0)) {
-         *Size = *Size + 1;
-         // Prepare for the next input report
-         ReadFile(Process->PipeErr.Read, Process->ErrBuffer, 1, &Process->ErrTotalRead, &Process->ErrOverlap);
-      }
-      else *Size = 1;
-   }
-   else {
-      MSG("PeekNamedPipe() failed: %s\n", winFormatMessage().c_str());
-      *Size = 1;
-   }
+   Event = CreateEvent(nullptr, TRUE, TRUE, nullptr);
+   if (not Event) return GetLastError();
+   Overlap.hEvent = Event;
+   Register(Task, Event);
+   if (ReadFile(Pipe.Read, Buffer, 1, &Total, &Overlap)) return 0;
+   auto error = GetLastError();
+   return (error IS ERROR_IO_PENDING) ? 0 : int(error);
 }
 
 //********************************************************************************************************************
 
-extern "C" int winLaunchProcess(APTR Task, LPSTR commandline, LPSTR InitialDir, int8_t Group, int8_t InternalRedirect,
-   struct winprocess **ProcessResult, char HideWindow, char *RedirectStdOut, char *RedirectStdErr, int *ProcessID)
+extern "C" int winLaunchProcess(extTask *Task, LPSTR commandline, LPSTR InitialDir, int8_t Group,
+   int8_t InternalRedirect, winprocess **ProcessResult, char HideWindow, char *RedirectStdOut, char *RedirectStdErr,
+   int *ProcessID)
 {
    SECURITY_ATTRIBUTES sa;
 
@@ -260,38 +236,9 @@ extern "C" int winLaunchProcess(APTR Task, LPSTR commandline, LPSTR InitialDir, 
 
       // STDOUT
       if (InternalRedirect & TSTD_OUT) {
-         HANDLE newhd;
-         process->PipeOut.Read = CreateNamedPipe(stdout_pipe, PIPE_ACCESS_INBOUND|FILE_FLAG_OVERLAPPED,
-            PIPE_READMODE_BYTE, 1, 4096, 4096, 1000, &sa);
-         if (process->PipeOut.Read != INVALID_HANDLE_VALUE) {
-            process->PipeOut.Write = CreateFile(stdout_pipe, FILE_WRITE_DATA|SYNCHRONIZE, 0, &sa, OPEN_EXISTING,
-               FILE_ATTRIBUTE_NORMAL, 0);
-            if (process->PipeOut.Write != INVALID_HANDLE_VALUE) {
-               if (DuplicateHandle(GetCurrentProcess(), process->PipeOut.Read, GetCurrentProcess(), &newhd, 0, FALSE,
-                     DUPLICATE_SAME_ACCESS)) {
-                  CloseHandle(process->PipeOut.Read);
-                  process->PipeOut.Read = newhd;
-                  start.hStdOutput = process->PipeOut.Write; // The child process will be writing to stdout
-
-                  if ((process->StdOutEvent = CreateEvent(nullptr, TRUE, TRUE, nullptr))) {
-                     process->OutOverlap.hEvent     = process->StdOutEvent;
-                     process->OutOverlap.Offset     = 0;
-                     process->OutOverlap.OffsetHigh = 0;
-
-                     task_register_stdout(Task, process->StdOutEvent);
-                     if (ReadFile(process->PipeOut.Read, process->OutBuffer, 1, &process->OutTotalRead,
-                           &process->OutOverlap)) {
-                        MSG("Warning: ReadFile() succeeded on asynchronous file.\n");
-                     }
-                     else if (auto error = GetLastError(); error != ERROR_IO_PENDING) winerror = error;
-                  }
-                  else { MSG("CreateEvent() failed."); winerror = GetLastError(); }
-               }
-               else { MSG("DuplicateHandle() failed.\n"); winerror = GetLastError(); }
-            }
-            else { MSG("CreateFile() failed.\n"); winerror = GetLastError(); }
-         }
-         else { MSG("CreateNamedPipe(%s) failed.\n", stdout_pipe); winerror = GetLastError(); }
+         winerror = create_output_pipe(process->PipeOut, stdout_pipe, sa, start.hStdOutput,
+            process->StdOutEvent, process->OutOverlap, process->OutBuffer, process->OutTotalRead,
+            Task, task_register_stdout);
       }
       else if (!winerror) {
          winerror = duplicate_or_nul_std_handle(STD_OUTPUT_HANDLE, GENERIC_WRITE, &inherited_stdout);
@@ -299,39 +246,9 @@ extern "C" int winLaunchProcess(APTR Task, LPSTR commandline, LPSTR InitialDir, 
       }
 
       if ((InternalRedirect & TSTD_ERR) and (!winerror)) {
-         // STDERR
-         HANDLE newhd;
-         process->PipeErr.Read = CreateNamedPipe(stderr_pipe, PIPE_ACCESS_INBOUND|FILE_FLAG_OVERLAPPED,
-            PIPE_READMODE_BYTE, 1, 4096, 4096, 1000, &sa);
-         if (process->PipeErr.Read != INVALID_HANDLE_VALUE) {
-            process->PipeErr.Write = CreateFile(stderr_pipe, FILE_WRITE_DATA|SYNCHRONIZE, 0, &sa, OPEN_EXISTING,
-               FILE_ATTRIBUTE_NORMAL, 0);
-            if (process->PipeErr.Write != INVALID_HANDLE_VALUE) {
-               if (DuplicateHandle(GetCurrentProcess(), process->PipeErr.Read, GetCurrentProcess(), &newhd, 0, FALSE,
-                     DUPLICATE_SAME_ACCESS)) {
-                  CloseHandle(process->PipeErr.Read);
-                  process->PipeErr.Read = newhd;
-                  start.hStdError  = process->PipeErr.Write; // The child process will be writing to stderr
-
-                  if ((process->StdErrEvent = CreateEvent(nullptr, TRUE, TRUE, nullptr))) {
-                     process->ErrOverlap.hEvent     = process->StdErrEvent;
-                     process->ErrOverlap.Offset     = 0;
-                     process->ErrOverlap.OffsetHigh = 0;
-
-                     task_register_stderr(Task, process->StdErrEvent);
-                     if (ReadFile(process->PipeErr.Read, process->ErrBuffer, 1, &process->ErrTotalRead,
-                           &process->ErrOverlap)) {
-                        MSG("Warning: ReadFile() succeeded on asynchronous file.\n");
-                     }
-                     else if (auto error = GetLastError(); error != ERROR_IO_PENDING) winerror = error;
-                  }
-                  else { MSG("CreateEvent() failed."); winerror = GetLastError(); }
-               }
-               else { MSG("DuplicateHandle() failed.\n"); winerror = GetLastError(); }
-            }
-            else { MSG("CreateFile() failed.\n"); winerror = GetLastError(); }
-         }
-         else { MSG("CreateNamedPipe(%s) failed.\n", stderr_pipe); winerror = GetLastError(); }
+         winerror = create_output_pipe(process->PipeErr, stderr_pipe, sa, start.hStdError,
+            process->StdErrEvent, process->ErrOverlap, process->ErrBuffer, process->ErrTotalRead,
+            Task, task_register_stderr);
       }
       else if (!winerror) {
          winerror = duplicate_or_nul_std_handle(STD_ERROR_HANDLE, GENERIC_WRITE, &inherited_stderr);
@@ -502,28 +419,25 @@ extern "C" int winLaunchProcess(APTR Task, LPSTR commandline, LPSTR InitialDir, 
 
 //********************************************************************************************************************
 
-extern "C" ERR winGetExitCodeProcess(struct winprocess *Process, LPDWORD Code)
+extern "C" ERR winGetExitCodeProcess(winprocess *Process, int *Code)
 {
-   if (Process) {
-      GetExitCodeProcess(Process->Handle, Code);
-      return ERR::Okay;
-   }
-   else {
-      *Code = 0;
-      return ERR::NullArgs;
-   }
+   if (not Code) return ERR::NullArgs;
+   *Code = 0;
+   if (not Process) return ERR::NullArgs;
+   DWORD code;
+   if (not GetExitCodeProcess(Process->Handle, &code)) return ERR::SystemCall;
+   *Code = int(code);
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
 
-extern "C" int winWriteStd(struct winprocess *Platform, APTR Buffer, DWORD Size)
+extern "C" int winWriteStd(winprocess *Platform, const void *Buffer, int Size)
 {
    if (!Buffer) {
       // Close the process' stdin FD
-      if (Platform->PipeIn.Write) CloseHandle(Platform->PipeIn.Write);
-      if (Platform->PipeIn.Read) CloseHandle(Platform->PipeIn.Read);
-      Platform->PipeIn.Write = nullptr;
-      Platform->PipeIn.Read = nullptr;
+      close_handle(&Platform->PipeIn.Write);
+      close_handle(&Platform->PipeIn.Read);
       return 0;
    }
 
@@ -538,7 +452,7 @@ extern "C" int winWriteStd(struct winprocess *Platform, APTR Buffer, DWORD Size)
 // Designed for reading from stdin/out/err pipes.  Returns -1 on general error, -2 if the pipe is broken, e.g. child
 // process is dead.
 
-extern "C" int winReadStd(struct winprocess *Platform, int Type, APTR Buffer, DWORD *Size)
+extern "C" int winReadStd(winprocess *Platform, int Type, APTR Buffer, int *Size)
 {
    if (!Platform) {
       MSG("winReadStd() No Platform parameter specified.\n");
@@ -579,8 +493,9 @@ extern "C" int winReadStd(struct winprocess *Platform, int Type, APTR Buffer, DW
    DWORD len = *Size;
    if (avail < len) len = avail;
    *Size = 0;
-   if (ReadFile(FD, Buffer, len, Size, 0)) {
-      // Success
+   DWORD count = 0;
+   if (ReadFile(FD, Buffer, len, &count, nullptr)) {
+      *Size = int(count);
       return 0;
    }
    else {

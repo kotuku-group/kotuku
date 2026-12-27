@@ -63,6 +63,8 @@ end
    local root <close> = obj.new('file', { path='temp:cmp_fixture/', flags=FL_NEW|FL_FOLDER })
    local scripts <close> = obj.new('file', { path='temp:cmp_fixture/scripts/', flags=FL_NEW|FL_FOLDER })
    writeTestFile('temp:cmp_fixture/gui.tiri', 'fixture GUI source\n')
+   local source <close> = obj.new('file', { path='temp:cmp_fixture/gui.tiri', flags=FL_READ })
+   check source.mtSetDate(2045, 1, 15, 12, 30, 58, FDT_MODIFIED)
    writeTestFile('temp:cmp_fixture/window.tiri', 'fixture window source\n')
    writeTestFile('temp:cmp_fixture/scripts/button.tiri', 'fixture button source\n')
    writeTestFile('temp:cmp_fixture/scripts/menu.tiri', 'fixture menu source\n')
@@ -165,6 +167,7 @@ end
    err, item = cmp.mtFind('gui.tiri', false, false)
    assert(err is ERR_Okay, 'Find() failed: ' .. mSys.GetErrorMsg(err))
    assert(item.path is 'gui.tiri', 'Find() returned ' .. tostring(item.path))
+   assert(item.modified.year is 2045 and item.modified.second is 58, 'ZIP timestamps must retain all date bits')
 
    source_file = obj.new('file', { path='temp:cmp_fixture/gui.tiri' })
    source_size = source_file.size

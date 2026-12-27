@@ -29,24 +29,19 @@ static constexpr std::array<CSTRING, int(EVG::END)> glEventGroups = {
 };
 
 struct eventsub {
-   struct eventsub *Next, *Prev;
    EVENTID  EventID;
    EVENTID  EventMask;
    void     (*Callback)(APTR Info, int Size, APTR Meta);
    APTR     CallbackMeta;
    EVG      Group;
-   uint64_t Called;
    OBJECTID ContextID;
-
-   inline CSTRING groupName() {
-      return glEventGroups[uint8_t(Group)];
-   }
 };
 
-static struct eventsub *glEventList = nullptr;
-static uint64_t glCallSignal = 0;
-static bool glEventListAltered = false;
-
+static std::mutex glmEvents;
+static std::list<eventsub> glEventList;
+static unsigned glEventDepth = 0;
+static bool glEventCleanupPending = false;
+static std::atomic_uint glEventMask = 0;
 static ankerl::unordered_dense::map<uint32_t, std::string> glEventNames;
 
 //********************************************************************************************************************
@@ -57,15 +52,14 @@ void free_events(void)
 
    log.function("Freeing the event list.");
 
-   eventsub *event = glEventList;
-   while (event) {
-      log.trace("Freeing event %p", event);
-      eventsub *next = event->Next;
-      free(event);
-      event = next;
+   const std::lock_guard lock(glmEvents);
+   if (glEventDepth) {
+      for (auto &event : glEventList) event.Callback = nullptr;
+      glEventCleanupPending = true;
    }
-
-   glEventList = nullptr;
+   else glEventList.clear();
+   glEventMask = 0;
+   glEventNames.clear();
 }
 
 /*********************************************************************************************************************
@@ -100,11 +94,11 @@ ERR BroadcastEvent(APTR Event, int EventSize)
 {
    kt::Log log(__FUNCTION__);
 
-   if ((!Event) or ((size_t)EventSize < sizeof(kt::Event))) return ERR::NullArgs;
+   if ((not Event) or (EventSize < int(sizeof(kt::Event)))) return ERR::NullArgs;
 
-   int groupmask = 1<<((((kt::Event *)Event)->EventID>>56) & 0xff);
-
-   if (glEventMask & groupmask) {
+   auto group = uint8_t(((kt::Event *)Event)->EventID >> 56);
+   if (group >= uint8_t(EVG::END)) return ERR::Args;
+   if (glEventMask.load() & (1u << group)) {
       log.trace("Broadcasting event $%.8x%.8x",
          (uint32_t)(((kt::Event *)Event)->EventID>>32 & 0xffffffff),
          (uint32_t)(((kt::Event *)Event)->EventID));
@@ -164,8 +158,11 @@ int64_t GetEventID(EVG Group, const std::string_view &SubGroup, const std::strin
    if (not SubGroup.starts_with('*')) event_id |= int64_t(hash_subgroup)<<32;
    if (not Event.starts_with('*')) event_id |= hash_event;
 
-   if (not SubGroup.empty()) glEventNames[hash_subgroup] = SubGroup;
-   if (not Event.empty()) glEventNames[hash_event] = Event;
+   {
+      const std::lock_guard lock(glmEvents);
+      if (not SubGroup.empty()) glEventNames[hash_subgroup] = SubGroup;
+      if (not Event.empty()) glEventNames[hash_event] = Event;
+   }
 
    kt::Log(__FUNCTION__).trace("Group: %d, SubGroup: %.*s, Event: %.*s, Result: $%.8x%.8x",
       int(Group), int(subgroup_name.size()), subgroup_name.data(), int(event_name.size()), event_name.data(),
@@ -221,40 +218,34 @@ ERR SubscribeEvent(int64_t EventID, FUNCTION *Callback, APTR *Handle)
       return log.warning(ERR::Args);
    }
 
-   if (auto event = (struct eventsub *)malloc(sizeof(struct eventsub))) {
-      int64_t mask = 0xff00000000000000LL;
-      if (EventID & 0x00ffffff00000000LL) mask |= 0x00ffffff00000000LL;
-      if (EventID & 0x00000000ffffffffLL) mask |= 0x00000000ffffffffLL;
+   int64_t mask = 0xff00000000000000LL;
+   if (EventID & 0x00ffffff00000000LL) mask |= 0x00ffffff00000000LL;
+   if (EventID & 0x00000000ffffffffLL) mask |= 0x00000000ffffffffLL;
 
-      OBJECTPTR context = CurrentContext();
-      event->EventID   = EventID;
-      event->Callback  = (void (*)(APTR, int, APTR))Callback->Routine;
-      event->CallbackMeta = Callback->Meta;
-      event->Group     = gid;
-      event->ContextID = context->UID;
-      event->Next      = glEventList;
-      event->Prev      = nullptr;
-      event->EventMask = mask;
-      event->Called    = glCallSignal; // A new subscription has not been called by the next dispatch.
+   auto context = CurrentContext();
+   std::string name = glEventGroups[uint8_t(gid)];
+   {
+      const std::lock_guard lock(glmEvents);
+      auto &event = glEventList.emplace_front();
+      event.EventID      = EventID;
+      event.EventMask    = mask;
+      event.Callback     = (void (*)(APTR, int, APTR))Callback->Routine;
+      event.CallbackMeta = Callback->Meta;
+      event.Group        = gid;
+      event.ContextID    = context->UID;
 
-      if (glEventList) glEventList->Prev = event;
-      glEventList = event;
+      glEventMask |= 1u << uint8_t(gid);
+      *Handle = &event;
 
-      glEventMask |= 1<<uint8_t(event->Group);
-
-      auto it_subgroup = glEventNames.find(uint32_t(EventID>>32) & 0x00ffffff);
-      auto it_name = glEventNames.find(uint32_t(EventID));
-      if ((it_subgroup != glEventNames.end()) and (it_name != glEventNames.end())) {
-         log.function("Handle: %p, Mask: $%.8x, %s.%s.%s",
-            event, glEventMask, event->groupName(), it_subgroup->second.c_str(), it_name->second.c_str());
+      auto subgroup = glEventNames.find(uint32_t(EventID>>32) & 0x00ffffff);
+      auto message = glEventNames.find(uint32_t(EventID));
+      if ((subgroup != glEventNames.end()) and (message != glEventNames.end())) {
+         name += "." + subgroup->second + "." + message->second;
       }
-      else log.function("Handle: %p, Mask: $%.8x", event, glEventMask);
-
-      *Handle = event;
-
-      return ERR::Okay;
    }
-   else return ERR::AllocMemory;
+
+   log.function("Handle: %p, Mask: $%.8x, %s", *Handle, glEventMask.load(), name.c_str());
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -278,35 +269,28 @@ void UnsubscribeEvent(APTR Handle)
 {
    kt::Log log(__FUNCTION__);
 
-   if (!Handle) return;
-   if (!glEventList) return; // All events have already been freed (i.e. Core is closing)
+   if (not Handle) return;
+   EVG group;
+   {
+      const std::lock_guard lock(glmEvents);
+      auto event = std::find_if(glEventList.begin(), glEventList.end(),
+         [Handle](const eventsub &Entry) { return &Entry IS Handle; });
+      if ((event IS glEventList.end()) or (not event->Callback)) return;
 
-   auto event = (eventsub *)Handle;
-   auto it_subgroup = glEventNames.find(uint32_t(event->EventID>>32) & 0x00ffffff);
-   auto it_name = glEventNames.find(uint32_t(event->EventID));
+      group = event->Group;
+      if (glEventDepth) {
+         event->Callback = nullptr;
+         glEventCleanupPending = true;
+      }
+      else glEventList.erase(event);
 
-   if ((it_subgroup != glEventNames.end()) and (it_name != glEventNames.end())) {
-      log.function("Handle: %p, %s.%s.%s", event, event->groupName(), it_subgroup->second.c_str(), it_name->second.c_str());
+      if (std::none_of(glEventList.begin(), glEventList.end(),
+          [group](const eventsub &Entry) { return Entry.Callback and (Entry.Group IS group); })) {
+         glEventMask &= ~(1u << uint8_t(group));
+      }
    }
-   else log.function("Handle: %p, Group: %s", event, event->groupName());
 
-   if (event->Prev) event->Prev->Next = event->Next;
-   if (event->Next) event->Next->Prev = event->Prev;
-   if (event IS glEventList) glEventList = event->Next;
-
-   // All events belong to a group.  Check if this is the last event that belongs to this group, in which case we need
-   // to turn off the event group bit.
-
-   auto scan = glEventList;
-   while (scan) {
-      if (scan->Group IS event->Group) break;
-      scan = scan->Next;
-   }
-   if (!scan) glEventMask = glEventMask & (~(1<<uint8_t(event->Group)));
-
-   free(event);
-
-   glEventListAltered = true;
+   log.function("Handle: %p, Group: %s", Handle, glEventGroups[uint8_t(group)]);
 }
 
 //********************************************************************************************************************
@@ -323,29 +307,30 @@ ERR msg_event(APTR Custom, int MsgID, MSGID MsgType, std::span<std::byte> Messag
    log.msg(VLF::DETAIL|VLF::BRANCH, "Event $%.8x%8x has been received.", (int)((event_msg->EventID>>32)& 0xffffffff),
       (int)(event_msg->EventID & 0xffffffff));
 
-   struct eventsub *event;
-   glCallSignal++;
-restart:
-   event = glEventList;
-   while (event) {
-      if (event->Called IS glCallSignal);
-      else if ((event_msg->EventID & event->EventMask) IS event->EventID) {
-         log.trace("Found listener %p for this event.", event->Callback);
-
-         event->Called = glCallSignal;
-
-         glEventListAltered = false;
-
-         kt::ScopedObjectLock lock(event->ContextID, 3000);
+   // Keep nodes stable across nested dispatch.  New listeners are inserted before the current iterator.
+   // Unsubscribing disables the callback immediately, including for listeners yet to be visited.
+   std::unique_lock events(glmEvents);
+   glEventDepth++;
+   for (auto &event : glEventList) {
+      if ((not event.Callback) or ((event_msg->EventID & event.EventMask) != event.EventID)) continue;
+      events.unlock();
+      {
+         kt::ScopedObjectLock lock(event.ContextID, 3000);
          if (lock.granted()) {
-            kt::SwitchContext ctx(lock.obj);
-            event->Callback(Message.data(), int(Message.size()), event->CallbackMeta);
+            events.lock();
+            auto callback = event.Callback;
+            events.unlock();
+            if (callback) {
+               kt::SwitchContext ctx(lock.obj);
+               callback(Message.data(), int(Message.size()), event.CallbackMeta);
+            }
          }
-
-         if (glEventListAltered) goto restart;
       }
-
-      event = event->Next;
+      events.lock();
+   }
+   if ((not --glEventDepth) and glEventCleanupPending) {
+      std::erase_if(glEventList, [](const eventsub &Entry) { return not Entry.Callback; });
+      glEventCleanupPending = false;
    }
 
    return ERR::Okay;

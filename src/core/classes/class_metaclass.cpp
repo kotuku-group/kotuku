@@ -1094,18 +1094,6 @@ static bool direct_field_access(const Field &Field)
 
 //********************************************************************************************************************
 
-static uint16_t align_field_offset(uint16_t Offset, size_t Alignment)
-{
-   if (Alignment <= 1) return Offset;
-
-   const auto remainder = Offset % Alignment;
-   if (not remainder) return Offset;
-
-   return uint16_t(Offset + Alignment - remainder);
-}
-
-//********************************************************************************************************************
-
 static void add_field(extMetaClass *Class, std::vector<Field> &Fields, const FieldArray &Source, const Field *Previous,
    uint16_t &Offset, uint16_t &LastOffset)
 {
@@ -1267,7 +1255,7 @@ static void add_field(extMetaClass *Class, std::vector<Field> &Fields, const Fie
          return;
       }
 
-      const auto aligned_offset = align_field_offset(Offset, field_alignment);
+      const auto aligned_offset = meta_align_offset(Offset, field_alignment);
       if (aligned_offset != Offset) {
          if (direct_field_access(field)) {
             log.warning("Misaligned %s field '%s' in class '%s'.", field_type, field.Name, Class->ClassName.c_str());
@@ -1413,34 +1401,9 @@ void scan_classes(void)
 
 static Field * lookup_id_byclass(extMetaClass *Class, uint32_t FieldID, extMetaClass **Result)
 {
-   auto &field = Class->FieldLookup;
-
-   int floor = 0;
-   int ceiling = Class->BaseCeiling;
-   while (floor < ceiling) {
-      int i = (floor + ceiling)>>1;
-      if (field[i].FieldID < FieldID) floor = i + 1;
-      else if (field[i].FieldID > FieldID) ceiling = i;
-      else {
-         *Result = Class;
-         return &field[i];
-      }
-   }
-
-   // Sub-class fields (located in the upper register of FieldLookup)
-
-   if (Class->BaseCeiling < Class->FieldLookup.size()) {
-      unsigned floor = Class->BaseCeiling;
-      unsigned ceiling = Class->FieldLookup.size();
-      while (floor < ceiling) {
-         int i = (floor + ceiling)>>1;
-         if (field[i].FieldID < FieldID) floor = i + 1;
-         else if (field[i].FieldID > FieldID) ceiling = i;
-         else {
-            *Result = Class;
-            return &field[i];
-         }
-      }
+   if (auto field = find_class_field(Class, FieldID)) {
+      *Result = Class;
+      return field;
    }
 
    for (unsigned i=0; Class->Local[i] != 0xff; i++) {

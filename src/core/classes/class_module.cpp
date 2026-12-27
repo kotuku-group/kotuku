@@ -216,7 +216,7 @@ static ERR load_mod(extModule *Self, objRootModule *Root, struct ModHeader **Tab
 
 //********************************************************************************************************************
 
-ERR ROOTMODULE_Free(objRootModule *Self)
+static ERR ROOTMODULE_Free(objRootModule *Self)
 {
    Self->~objRootModule();
    return ERR::Okay;
@@ -381,7 +381,6 @@ static ERR MODULE_Init(extModule *Self)
       if (not (Self->ModBase = build_jump_table(Self->FunctionList))) {
          goto exit;
       }
-      Self->prvMBMemory = Self->ModBase;
    }
    #endif
 
@@ -449,37 +448,26 @@ static ERR MODULE_ResolveSymbol(extModule *Self, struct mod::ResolveSymbol *Args
 
    if ((not Args) or (Args->Name.empty())) return log.warning(ERR::NullArgs);
 
-#ifdef _WIN32
-   #ifdef KOTUKU_STATIC
-   if ((Args->Address = winGetProcAddress(nullptr, Args->Name))) {
-   #else
+#ifndef KOTUKU_STATIC
    if ((not Self->Root) or (not Self->Root->LibraryBase)) return ERR::FieldNotSet;
-   if ((Args->Address = winGetProcAddress(Self->Root->LibraryBase, Args->Name))) {
-   #endif
-      return ERR::Okay;
-   }
-   else {
-      log.msg("Failed to resolve '%.*s' in %s module.", int(Args->Name.size()), Args->Name.data(), Self->Root->Name.c_str());
-      return ERR::NotFound;
-   }
-#elif __unix__
-   const std::string symbol_name(Args->Name);
-   #ifdef KOTUKU_STATIC
-   if ((Args->Address = dlsym(RTLD_DEFAULT, symbol_name.c_str()))) {
-   #else
-   if ((not Self->Root) or (not Self->Root->LibraryBase)) return ERR::FieldNotSet;
-   if ((Args->Address = dlsym(Self->Root->LibraryBase, symbol_name.c_str()))) {
-   #endif
-      return ERR::Okay;
-   }
-   else {
-      log.msg("Failed to resolve '%.*s' in %s module.", int(Args->Name.size()), Args->Name.data(), Self->Root->Name.c_str());
-      return ERR::NotFound;
-   }
+   auto library = Self->Root->LibraryBase;
+#elif defined(_WIN32)
+   auto library = nullptr;
 #else
-   #warning Platform not supported.
+   auto library = RTLD_DEFAULT;
+#endif
+
+#ifdef _WIN32
+   Args->Address = winGetProcAddress(library, Args->Name);
+#elif __unix__
+   Args->Address = dlsym(library, std::string(Args->Name).c_str());
+#else
    return ERR::NoSupport;
 #endif
+   if (Args->Address) return ERR::Okay;
+
+   log.msg("Failed to resolve '%.*s' in %s module.", int(Args->Name.size()), Args->Name.data(), Self->Name.c_str());
+   return ERR::NotFound;
 }
 
 /*********************************************************************************************************************
@@ -701,7 +689,7 @@ extModule::~extModule() {
       Root = nullptr;
    }
 
-   if (prvMBMemory) { free(prvMBMemory); prvMBMemory = nullptr; }
+   free(ModBase);
 }
 
 //********************************************************************************************************************

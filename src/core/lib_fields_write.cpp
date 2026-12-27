@@ -28,6 +28,7 @@ static ERR writeval_double(OBJECTPTR, const Field *, int, CPTR);
 static ERR writeval_function(OBJECTPTR, const Field *, int, CPTR);
 static ERR writeval_ptr(OBJECTPTR, const Field *, int, CPTR);
 static ERR writeval_cppstr(OBJECTPTR, const Field *, int, CPTR);
+static ERR writeval_struct(OBJECTPTR, const Field *, int, CPTR);
 static ERR writeval_unit(OBJECTPTR, const Field *, int, CPTR);
 
 static ERR setval_large(OBJECTPTR, const Field *, int Flags, CPTR);
@@ -44,7 +45,7 @@ static ERR setval_unit_array(OBJECTPTR, const Field *, int Flags, CPTR);
 
 //********************************************************************************************************************
 
-[[nodiscard]] static std::string_view field_string_view(int Flags, CPTR Data) noexcept
+[[nodiscard]] static std::string_view field_string_view(CPTR Data) noexcept
 {
    if (not Data) return {};
    else return *((std::string_view *)Data);
@@ -112,50 +113,40 @@ requires std::is_integral_v<T>
 }
 
 //********************************************************************************************************************
-// Used by some of the SetField() and Create() range of instructions.
+// Flags and lookup fields delegate to the underlying writer after interpreting their symbolic values.
 
-ERR writeval_default(OBJECTPTR Object, const Field *Field, int flags, CPTR Data)
+static decltype(Field::WriteValue) field_writer(const Field &Field)
 {
-   kt::Log log("WriteField");
-
-   //log.trace("[%s:%d] Name: %s, SetValue: %c, FieldFlags: $%.8x, SrcFlags: $%.8x", Object->className(), Object->UID, Field->Name, Field->SetValue ? 'Y' : 'N', Field->Flags, flags);
-
-   if (not flags) flags = Field->Flags;
-
-   if (not Field->SetValue) {
-      ERR error = ERR::Okay;
-      if (Field->Flags & FD_VECTOR) error = set_or_write_vector(Object, Field, flags, Data);
-      else if (Field->Flags & FD_ARRAY) error = set_or_write_array(Object, Field, flags, Data);
-      else if (Field->Flags & FD_INT)      error = writeval_long(Object, Field, flags, Data);
-      else if (Field->Flags & FD_INT64)    error = writeval_large(Object, Field, flags, Data);
-      else if (Field->Flags & (FD_DOUBLE|FD_FLOAT)) error = writeval_double(Object, Field, flags, Data);
-      else if (Field->Flags & FD_FUNCTION) error = writeval_function(Object, Field, flags, Data);
-      else if (Field->Flags & FD_STRING)   error = writeval_cppstr(Object, Field, flags, Data);
-      else if (Field->Flags & FD_POINTER)  error = writeval_ptr(Object, Field, flags, Data);
-      else if (Field->Flags & FD_UNIT)     error = writeval_unit(Object, Field, flags, Data);
-      else log.warning("Unrecognised field flags $%.8x.", Field->Flags);
-
-      if (error != ERR::Okay) {
-         log.warning("Error %d on writing to field %s (field type $%.8x, source type $%.8x).", int(error), Field->Name, Field->Flags, flags);
-      }
-      return error;
+   const bool setter = Field.SetValue != nullptr;
+   if (setter and (Field.Flags & FD_UNIT)) {
+      return (Field.Flags & FD_ARRAY) ? setval_unit_array : setval_unit;
    }
-   else {
-      if ((Field->Flags & (FD_UNIT|FD_ARRAY)) IS (FD_UNIT|FD_ARRAY)) {
-         return setval_unit_array(Object, Field, flags, Data);
-      }
-      else if (Field->Flags & FD_UNIT)     return setval_unit(Object, Field, flags, Data);
-      else if (Field->Flags & FD_VECTOR) return set_or_write_vector(Object, Field, flags, Data);
-      else if (Field->Flags & FD_ARRAY) return set_or_write_array(Object, Field, flags, Data);
-      else if (Field->Flags & FD_FUNCTION) return setval_function(Object, Field, flags, Data);
-      else if (Field->Flags & FD_INT)      return setval_long(Object, Field, flags, Data);
-      else if (Field->Flags & (FD_DOUBLE|FD_FLOAT)) return setval_double(Object, Field, flags, Data);
-      else if (Field->Flags & FD_STRING)  return setval_strview(Object, Field, flags, Data);
-      else if (Field->Flags & FD_POINTER) return setval_pointer(Object, Field, flags, Data);
-      else if (Field->Flags & FD_INT64)   return setval_large(Object, Field, flags, Data);
-      else if (Field->Flags & FD_STRUCT)  return setval_struct(Object, Field, flags, Data);
-      else return ERR::FieldTypeMismatch;
+   if (Field.Flags & FD_VECTOR) return set_or_write_vector;
+   if (Field.Flags & FD_ARRAY) return set_or_write_array;
+   if (Field.Flags & FD_INT) return setter ? setval_long : writeval_long;
+   if (Field.Flags & FD_INT64) return setter ? setval_large : writeval_large;
+   if (Field.Flags & (FD_DOUBLE|FD_FLOAT)) return setter ? setval_double : writeval_double;
+   if (Field.Flags & FD_FUNCTION) return setter ? setval_function : writeval_function;
+   if (Field.Flags & FD_STRING) return setter ? setval_strview : writeval_cppstr;
+   if (Field.Flags & FD_POINTER) return setter ? setval_pointer : writeval_ptr;
+   if (Field.Flags & FD_UNIT) return writeval_unit;
+   if (Field.Flags & FD_STRUCT) return setter ? setval_struct : writeval_struct;
+   return nullptr;
+}
+
+//********************************************************************************************************************
+
+ERR writeval_default(OBJECTPTR Object, const Field *Field, int Flags, CPTR Data)
+{
+   auto writer = field_writer(*Field);
+   if (not writer) return ERR::FieldTypeMismatch;
+   if (not Flags) Flags = Field->Flags;
+   auto error = writer(Object, Field, Flags, Data);
+   if ((error != ERR::Okay) and (not Field->SetValue)) {
+      kt::Log("WriteField").warning("Error %d writing to %s (field type $%.8x, source type $%.8x).",
+         int(error), Field->Name, Field->Flags, Flags);
    }
+   return error;
 }
 
 //********************************************************************************************************************
@@ -192,7 +183,7 @@ static ERR writeval_flags(OBJECTPTR Object, const Field *Field, int Flags, CPTR 
 
    if (Flags & FD_STRING) {
       int64_t int64 = 0;
-      auto str = field_string_view(Flags, Data);
+      auto str = field_string_view(Data);
 
       // Check if the string is a number
       if (decimal_digits(str)) {
@@ -262,7 +253,7 @@ static ERR writeval_lookup(OBJECTPTR Object, const Field *Field, int Flags, CPTR
    int int32;
 
    if (Flags & FD_STRING) {
-      auto str = field_string_view(Flags, Data);
+      auto str = field_string_view(Data);
 
       FieldDef *lookup;
       int32 = parse_integer<int>(str); // If the string is a number rather than a lookup, this will extract it
@@ -378,32 +369,32 @@ static ERR writeval_struct(OBJECTPTR Object, const Field *Field, int Flags, CPTR
    else return ERR::SetValueNotStruct;
 }
 
+static bool convert_to_unit(int Flags, CPTR Data, Unit &Value)
+{
+   auto type = Flags & ~(FD_INT|FD_INT64|FD_DOUBLE|FD_FLOAT|FD_POINTER|FD_STRING);
+   if (Flags & FD_UNIT) Value = *((const Unit *)Data);
+   else if (Flags & FD_INT64) Value = Unit(*((const int64_t *)Data), type);
+   else if (Flags & FD_INT) Value = Unit(*((const int *)Data), type);
+   else if (Flags & (FD_DOUBLE|FD_FLOAT)) Value = Unit(*((const double *)Data), type);
+   else if (Flags & FD_STRING) {
+      auto str = field_string_view(Data);
+      size_t end = 0;
+      Value = Unit(parse_double(str, &end));
+      if ((end < str.size()) and (str[end] IS '%')) {
+         Value.Type = FD_SCALED;
+         Value.Value *= 0.01;
+      }
+   }
+   else return false;
+   return true;
+}
+
+//********************************************************************************************************************
+
 static ERR writeval_unit(OBJECTPTR Object, const Field *Field, int Flags, CPTR Data)
 {
    auto offset = (Unit *)((int8_t *)Object + Field->Offset);
-
-   if (Flags & FD_UNIT) *offset = *((Unit *)Data);
-   else {
-      auto unit_type = Flags & (~(FD_INT|FD_INT64|FD_DOUBLE|FD_FLOAT|FD_POINTER|FD_STRING));
-
-      if (Flags & FD_INT64)    *offset = Unit(*((int64_t *)Data), unit_type);
-      else if (Flags & FD_INT) *offset = Unit(*((int *)Data), unit_type);
-      else if (Flags & (FD_DOUBLE|FD_FLOAT)) *offset = Unit(*((double *)Data), unit_type);
-      else if (Flags & FD_STRING) {
-         Unit unit;
-         auto str = field_string_view(Flags, Data);
-         size_t end = 0;
-         unit.Value = parse_double(str, &end);
-         if ((end < str.size()) and (str[end] IS '%')) {
-            unit.Type = FD_SCALED;
-            unit.Value *= 0.01;
-         }
-         *offset = unit;
-      }
-      else return ERR::SetValueNotNumeric;
-   }
-
-   return ERR::Okay;
+   return convert_to_unit(Flags, Data, *offset) ? ERR::Okay : ERR::SetValueNotNumeric;
 }
 
 //********************************************************************************************************************
@@ -435,35 +426,12 @@ class FieldContext : public extObjectContext {
 
 static ERR setval_unit(OBJECTPTR Object, const Field *Field, int Flags, CPTR Data)
 {
-   // Convert the value to match what the unit will accept, then call the unit field's set function.
-
    FieldContext ctx(Object, Field);
+   if (Flags & FD_UNIT) return Field->SetValue(Object, (APTR)Data);
 
-   if (Flags & (FD_INT|FD_INT64)) {
-      auto unit = Unit((Flags & FD_INT) ? *((int *)Data) : *((int64_t *)Data), Flags & (~(FD_INT|FD_INT64|FD_DOUBLE|FD_POINTER|FD_STRING)));
-      return ((ERR (*)(APTR, Unit *))(Field->SetValue))(Object, &unit);
-   }
-   else if (Flags & (FD_DOUBLE|FD_FLOAT)) {
-      auto unit = Unit(*((double *)Data), Flags & (~(FD_INT|FD_INT64|FD_DOUBLE|FD_POINTER|FD_STRING)));
-      return ((ERR (*)(APTR, Unit *))(Field->SetValue))(Object, &unit);
-   }
-   else if (Flags & FD_STRING) {
-      Unit unit;
-      auto str = field_string_view(Flags, Data);
-      // Percentages are only applicable to numeric variables, and require conversion in advance.
-      // NB: If a field needs total control over variable conversion, it should not specify FD_SCALED.
-      size_t end = 0;
-      unit.Value = parse_double(str, &end);
-      if ((end < str.size()) and (str[end] IS '%')) {
-         unit.Type = FD_SCALED;
-         unit.Value *= 0.01;
-      }
-      return ((ERR (*)(APTR, Unit *))(Field->SetValue))(Object, &unit);
-   }
-   else if (Flags & FD_UNIT) {
-      return ((ERR (*)(APTR, APTR))(Field->SetValue))(Object, (APTR)Data);
-   }
-   else return ERR::FieldTypeMismatch;
+   Unit unit;
+   if (not convert_to_unit(Flags, Data, unit)) return ERR::FieldTypeMismatch;
+   return ((ERR (*)(APTR, Unit *))Field->SetValue)(Object, &unit);
 }
 
 //********************************************************************************************************************
@@ -763,37 +731,7 @@ void optimise_write_field(Field &Field)
 
    if (Field.Flags & FD_FLAGS)       Field.WriteValue = writeval_flags;
    else if (Field.Flags & FD_LOOKUP) Field.WriteValue = writeval_lookup;
-   else if (not Field.SetValue) {
-      if (Field.Flags & FD_VECTOR) Field.WriteValue = set_or_write_vector;
-      else if (Field.Flags & FD_ARRAY) Field.WriteValue = set_or_write_array;
-      else if (Field.Flags & FD_INT)   Field.WriteValue = writeval_long;
-      else if (Field.Flags & FD_INT64) Field.WriteValue = writeval_large;
-      else if (Field.Flags & (FD_DOUBLE|FD_FLOAT)) Field.WriteValue = writeval_double;
-      else if (Field.Flags & FD_FUNCTION) Field.WriteValue = writeval_function;
-      else if (Field.Flags & FD_STRING) Field.WriteValue = writeval_cppstr; // Embedded std::string
-      else if (Field.Flags & FD_POINTER) {
-         if (Field.Flags & FD_STRING) log.warning("C-style string pointers are deprecated; field: %s.", Field.Name);
-         Field.WriteValue = writeval_ptr;
-      }
-      else if (Field.Flags & FD_UNIT)  Field.WriteValue = writeval_unit;
-      else if (Field.Flags & FD_STRUCT) Field.WriteValue = writeval_struct;
-      else log.warning("Invalid field flags for %s.%s: $%.8x.", ((objMetaClass *)(tlContext.back().obj))->ClassName.c_str(), Field.Name, Field.Flags);
-   }
-   else {
-      if ((Field.Flags & (FD_UNIT|FD_ARRAY)) IS (FD_UNIT|FD_ARRAY)) Field.WriteValue = setval_unit_array;
-      else if (Field.Flags & FD_UNIT)     Field.WriteValue = setval_unit;
-      else if (Field.Flags & FD_VECTOR) Field.WriteValue = set_or_write_vector;
-      else if (Field.Flags & FD_ARRAY) Field.WriteValue = set_or_write_array;
-      else if (Field.Flags & FD_FUNCTION) Field.WriteValue = setval_function;
-      else if (Field.Flags & FD_INT)      Field.WriteValue = setval_long;
-      else if (Field.Flags & (FD_DOUBLE|FD_FLOAT)) Field.WriteValue = setval_double;
-      else if (Field.Flags & FD_STRING) Field.WriteValue = setval_strview; // Embedded std::string
-      else if (Field.Flags & FD_POINTER) {
-         if (Field.Flags & FD_STRING) log.warning("C-style string pointers are deprecated; field: %s.", Field.Name);
-         Field.WriteValue = setval_pointer;
-      }
-      else if (Field.Flags & FD_INT64)    Field.WriteValue = setval_large;
-      else if (Field.Flags & FD_STRUCT)   Field.WriteValue = setval_struct;
-      else log.warning("Invalid field flags for %s.%s: $%.8x.", ((objMetaClass *)(tlContext.back().obj))->ClassName.c_str(), Field.Name, Field.Flags);
-   }
+   else if (auto writer = field_writer(Field)) Field.WriteValue = writer;
+   else log.warning("Invalid field flags for %s.%s: $%.8x.",
+      ((objMetaClass *)tlContext.back().obj)->ClassName.c_str(), Field.Name, Field.Flags);
 }

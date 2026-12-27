@@ -10,7 +10,6 @@ Name: Messages
 *********************************************************************************************************************/
 
 #ifdef __unix__
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -21,7 +20,6 @@ Name: Messages
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
-#include <sys/wait.h>
 #endif
 
 #ifdef __linux__
@@ -33,11 +31,7 @@ Name: Messages
 #include <deque>
 
 static ERR wake_task(void);
-#ifdef _WIN32
-static ERR sleep_task(int, int8_t);
-#else
 static ERR sleep_task(int);
-#endif
 
 static const int MAX_MSEC = 1000;
 
@@ -50,10 +44,6 @@ static bool glWFOSignalReceived = false;
 static int glWFOMsgDepth = -1; // tlMsgRecursion level of the ProcessMessages() loop owned by the active WaitForObjects()
 static std::mutex glWFOActiveLock;
 static std::vector<OBJECTID> glWFOActive; // Objects requested by every active wait. Only the main thread modifies this.
-
-template <class T> inline APTR ResolveAddress(T *Pointer, int Offset) {
-   return APTR(((int8_t *)Pointer) + Offset);
-}
 
 static ERR msghandler_free(ResourceRecord &Resource, APTR Address)
 {
@@ -234,6 +224,143 @@ ERR AddMsgHandler(MSGID MsgType, FUNCTION *Routine, MsgHandler **Handle)
    }
 }
 
+//********************************************************************************************************************
+// The caller holds glmTimer and the timer is no longer executing.
+
+static auto erase_timer(std::list<CoreTimer>::iterator Timer)
+{
+   clear_callback(Timer->Routine);
+   if (Timer->Subscriber) Timer->Subscriber->unpinWeak();
+   return glTimers.erase(Timer);
+}
+
+//********************************************************************************************************************
+// Restart after each unlocked callback, since it may change the timer list or process messages recursively.
+// Keep a fixed deadline across restarts.  Nested calls advance glTimerCycle, but NextCall remains beyond cycle_time.
+
+static void dispatch_timers(PMF Flags)
+{
+   glTimerCycle++;
+   const auto cycle_time = PreciseTime();
+   while ((glTaskState != TSTATE::STOPPING) or ((Flags & PMF::SYSTEM_NO_BREAK) != PMF::NIL)) {
+      std::unique_lock lock(glmTimer, 200ms);
+      if (not lock) {
+         kt::Log("ProcessMessages").detail("glmTimer lock failed.");
+         return;
+      }
+
+      bool restart = false;
+      const auto current_time = PreciseTime();
+      for (auto timer=glTimers.begin(); timer != glTimers.end(); ) {
+         if ((timer->Subscriber) and (not timer->Locked) and (timer->Subscriber->terminating())) {
+            // Sweep orphaned subscriptions ahead of the deadline gate; a subscriber freed during its own
+            // callback would otherwise retain its entry and weak pin until the next interval elapsed.
+            // Locked entries belong to a dispatcher mid-callback and are left for it to remove.
+            timer = erase_timer(timer);
+            continue;
+         }
+         if (cycle_time < timer->NextCall) { timer++; continue; }
+         if (timer->Cycle IS glTimerCycle) { timer++; continue; }
+
+         // A locked timer is mid-callback, e.g. its routine is processing messages.  Dispatching it again would
+         // re-enter the routine, and the nested dispatch would clear the lock (or erase the entry) while the
+         // outer dispatcher still depends on it.
+
+         if (timer->Locked) { timer++; continue; }
+         if (timer->Routine.stale()) {
+            timer = erase_timer(timer);
+            continue;
+         }
+
+         int64_t elapsed = current_time - timer->LastCall;
+
+         if (timer->PendingInterval) {
+            timer->Interval = timer->PendingInterval;
+            timer->PendingInterval = 0;
+         }
+
+         timer->NextCall += timer->Interval;
+         if (timer->NextCall <= current_time) timer->NextCall = current_time + 1; // Overdue; due on the next cycle
+         timer->LastCall = current_time;
+         timer->Cycle = glTimerCycle;
+
+         timer->Locked = true; // Prevents termination of the structure irrespective of having a TL_TIMER lock.
+
+         ERR error;
+         if ((timer->Subscriber) and (timer->Subscriber->terminating())) {
+            // Orphaned entry: the subscriber terminated but object_free() could not acquire glmTimer to remove
+            // the subscription.  The weak pin keeps the subscriber's header readable for this detection.
+            error = ERR::Terminate;
+         }
+         else if ((timer->Subscriber) and (timer->Subscriber->collecting())) {
+            // The subscriber is marked for deletion; skip the callback and leave entry removal to object_free().
+            error = ERR::AccessObject;
+         }
+         else if (timer->Routine.isC()) {
+            if (auto subscriber = timer->Subscriber) {
+               if (!LockObject(subscriber, 50)) {
+                  if (subscriber->collecting()) {
+                     // Re-validate after locking: the preceding checks can race with object_free(), which may
+                     // run to completion in the interim, and LockObject()'s fast path will succeed on a zombie
+                     // header.  Once the lock is held any new free attempt is deferred, so this test is final.
+                     // Refer to AccessObject() for the same pattern.
+                     ReleaseObject(subscriber);
+                     error = ERR::AccessObject;
+                  }
+                  else {
+                     kt::SwitchContext context(subscriber);
+
+                     auto routine = (ERR (*)(OBJECTPTR, int64_t, int64_t, APTR))timer->Routine.Routine;
+                     lock.unlock();
+
+                     error = routine(subscriber, elapsed, current_time, timer->Routine.Meta);
+
+                     ReleaseObject(subscriber);
+                  }
+               }
+               else error = ERR::AccessObject;
+            }
+            else { // Internal subscriptions don't have a subscriber
+               auto routine = (ERR (*)(OBJECTPTR, int64_t, int64_t, APTR))timer->Routine.Routine;
+               lock.unlock();
+               error = routine(nullptr, elapsed, current_time, timer->Routine.Meta);
+            }
+         }
+         else if (timer->Routine.isScript()) {
+            OBJECTID subscriber_id = timer->Subscriber ? timer->Subscriber->UID : 0;
+            if ((timer->Subscriber) and (not subscriber_id)) error = ERR::Terminate; // Zombie; discard orphan
+            else {
+               lock.unlock();
+
+               if (sc::Call(timer->Routine, std::to_array<ScriptArg>({
+                     { "Subscriber",  subscriber_id, FDF_OBJECTID },
+                     { "Elapsed",     elapsed },
+                     { "CurrentTime", current_time }
+                  }), error) != ERR::Okay) error = ERR::Terminate;
+            }
+         }
+         else error = ERR::Terminate;
+
+         if (not lock.owns_lock()) {
+            // Reacquire glmTimer before clearing Locked.  The moment an entry is observed unlocked,
+            // object_free() on another thread is free to erase it and release its pins, so completing the
+            // entry here must be mutually exclusive with the concurrent erasers.  Blocking indefinitely is
+            // safe because all other holders of glmTimer acquire it with a timeout.
+            lock.lock();
+            restart = true;
+         }
+
+         timer->Locked = false;
+
+         if ((error IS ERR::Terminate) or (not timer->Routine.defined())) timer = erase_timer(timer);
+         else ++timer;
+
+         if (restart) break;
+      }
+      if (not restart) return;
+   }
+}
+
 /*********************************************************************************************************************
 
 -FUNCTION-
@@ -314,7 +441,6 @@ ERR ProcessMessages(PMF Flags, int Timeout)
 
    ERR returncode = ERR::Okay;
    bool breaking = false;
-   ERR error;
 
    std::unique_lock granted(glmMsgHandler); // A persistent lock on message handlers is optimal
 
@@ -322,149 +448,7 @@ ERR ProcessMessages(PMF Flags, int Timeout)
    local_batch.reserve(MESSAGE_BATCH_LIMIT);
 
    do { // Standard message handler for the core process.
-      // Call all objects on the timer list (managed by SubscribeTimer()).  To manage timer locking cleanly, the loop
-      // is restarted after each client call.  To prevent more than one call per cycle, the glTimerCycle is used to
-      // prevent secondary calls.
-      //
-      // A timer is only due if cycle_time has reached its deadline.  A callback that processes messages increments
-      // glTimerCycle in the nested call, so the Cycle test alone cannot stop a restart from calling it again.  Every
-      // dispatch moves NextCall beyond cycle_time, so each timer runs at most once per cycle irrespective of nesting.
-
-      glTimerCycle++;
-      int64_t cycle_time = PreciseTime();
-timer_cycle:
-      if ((glTaskState IS TSTATE::STOPPING) and ((Flags & PMF::SYSTEM_NO_BREAK) IS PMF::NIL));
-      else if (glmTimer.try_lock_for(200ms)) {
-         int64_t current_time = PreciseTime();
-         for (auto timer=glTimers.begin(); timer != glTimers.end(); ) {
-            if ((timer->Subscriber) and (not timer->Locked) and (timer->Subscriber->terminating())) {
-               // Sweep orphaned subscriptions ahead of the deadline gate; a subscriber freed during its own
-               // callback would otherwise retain its entry and weak pin until the next interval elapsed.
-               // Locked entries belong to a dispatcher mid-callback and are left for it to remove.
-               if (timer->Routine.isScript() and (not timer->Routine.stale())) {
-                  ((objScript *)timer->Routine.Context)->derefProcedure(timer->Routine);
-               }
-               if (timer->Routine.defined()) timer->Routine.unpin();
-               timer->Subscriber->unpinWeak();
-               timer = glTimers.erase(timer);
-               continue;
-            }
-            if (cycle_time < timer->NextCall) { timer++; continue; }
-            if (timer->Cycle IS glTimerCycle) { timer++; continue; }
-
-            // A locked timer is mid-callback, e.g. its routine is processing messages.  Dispatching it again would
-            // re-enter the routine, and the nested dispatch would clear the lock (or erase the entry) while the
-            // outer dispatcher still depends on it.
-
-            if (timer->Locked) { timer++; continue; }
-            if (timer->Routine.releaseIfStale()) {
-               if (timer->Subscriber) timer->Subscriber->unpinWeak();
-               timer = glTimers.erase(timer);
-               continue;
-            }
-
-            int64_t elapsed = current_time - timer->LastCall;
-
-            if (timer->PendingInterval) {
-               timer->Interval = timer->PendingInterval;
-               timer->PendingInterval = 0;
-            }
-
-            timer->NextCall += timer->Interval;
-            if (timer->NextCall <= current_time) timer->NextCall = current_time + 1; // Overdue; due on the next cycle
-            timer->LastCall = current_time;
-            timer->Cycle = glTimerCycle;
-
-            timer->Locked = true; // Prevents termination of the structure irrespective of having a TL_TIMER lock.
-
-            bool relock = false;
-            if ((timer->Subscriber) and (timer->Subscriber->terminating())) {
-               // Orphaned entry: the subscriber terminated but object_free() could not acquire glmTimer to remove
-               // the subscription.  The weak pin keeps the subscriber's header readable for this detection.
-               error = ERR::Terminate;
-            }
-            else if ((timer->Subscriber) and (timer->Subscriber->collecting())) {
-               // The subscriber is marked for deletion; skip the callback and leave entry removal to object_free().
-               error = ERR::AccessObject;
-            }
-            else if (timer->Routine.isC()) {
-               if (auto subscriber = timer->Subscriber) {
-                  if (!LockObject(subscriber, 50)) {
-                     if (subscriber->collecting()) {
-                        // Re-validate after locking: the preceding checks can race with object_free(), which may
-                        // run to completion in the interim, and LockObject()'s fast path will succeed on a zombie
-                        // header.  Once the lock is held any new free attempt is deferred, so this test is final.
-                        // Refer to AccessObject() for the same pattern.
-                        ReleaseObject(subscriber);
-                        error = ERR::AccessObject;
-                     }
-                     else {
-                        kt::SwitchContext context(subscriber);
-
-                        auto routine = (ERR (*)(OBJECTPTR, int64_t, int64_t, APTR))timer->Routine.Routine;
-                        glmTimer.unlock();
-                        relock = true;
-
-                        error = routine(subscriber, elapsed, current_time, timer->Routine.Meta);
-
-                        ReleaseObject(subscriber);
-                     }
-                  }
-                  else error = ERR::AccessObject;
-               }
-               else { // Internal subscriptions don't have a subscriber
-                  auto routine = (ERR (*)(OBJECTPTR, int64_t, int64_t, APTR))timer->Routine.Routine;
-                  glmTimer.unlock();
-                  relock = true;
-                  error = routine(nullptr, elapsed, current_time, timer->Routine.Meta);
-               }
-            }
-            else if (timer->Routine.isScript()) {
-               OBJECTID subscriber_id = timer->Subscriber ? timer->Subscriber->UID : 0;
-               if ((timer->Subscriber) and (not subscriber_id)) error = ERR::Terminate; // Zombie; discard orphan
-               else {
-                  glmTimer.unlock();
-                  relock = true;
-
-                  if (sc::Call(timer->Routine, std::to_array<ScriptArg>({
-                        { "Subscriber",  subscriber_id, FDF_OBJECTID },
-                        { "Elapsed",     elapsed },
-                        { "CurrentTime", current_time }
-                     }), error) != ERR::Okay) error = ERR::Terminate;
-               }
-            }
-            else error = ERR::Terminate;
-
-            if (relock) {
-               // Reacquire glmTimer before clearing Locked.  The moment an entry is observed unlocked,
-               // object_free() on another thread is free to erase it and release its pins, so completing the
-               // entry here must be mutually exclusive with the concurrent erasers.  Blocking indefinitely is
-               // safe because all other holders of glmTimer acquire it with a timeout.
-               glmTimer.lock();
-            }
-
-            timer->Locked = false;
-
-            if (error IS ERR::Terminate) {
-               if (timer->Routine.isScript() and (not timer->Routine.stale())) {
-                  ((objScript *)timer->Routine.Context)->derefProcedure(timer->Routine);
-               }
-               if (timer->Routine.defined()) timer->Routine.unpin();
-               if (timer->Subscriber) timer->Subscriber->unpinWeak();
-
-               timer = glTimers.erase(timer);
-            }
-            else timer++;
-
-            if (relock) {
-               glmTimer.unlock();
-               goto timer_cycle;
-            }
-         } // for
-
-         glmTimer.unlock();
-      }
-      else log.detail("glmTimer lock failed.");
+      dispatch_timers(Flags);
 
       // Consume queued messages.  Drain a batch from the shared queue under the lock, then process
       // outside the lock to reduce contention with threads calling SendMessage().
@@ -531,15 +515,13 @@ timer_cycle:
       #ifdef _WIN32
          // Process any incoming window messages that occurred during our earlier processing.
 
-         if (tlMainThread) {
-            winProcessMessages();
-         }
+         winProcessMessages();
       #endif
 
       // A WaitForObjects() wake-up can be consumed by an intermediate ProcessMessages() call, or recorded while the
       // loop was dispatching a nested call.  The loop owned by the active WaitForObjects() checks the state directly.
 
-      if ((tlMainThread) and (glWFOSignalReceived) and (tlMsgRecursion IS glWFOMsgDepth)) breaking = true;
+      if (glWFOSignalReceived and (tlMsgRecursion IS glWFOMsgDepth)) breaking = true;
 
       int64_t wait = 0;
       if ((glQueuedMessages.load(std::memory_order_acquire) > 0) or (breaking) or
@@ -561,20 +543,10 @@ timer_cycle:
          if (wait < 0) wait = 0;
       }
 
+      // Even with a zero timeout, process ready descriptors and run FD hooks.
+      sleep_task(int(wait / 1000LL));
       #ifdef _WIN32
-         if (tlMainThread) {
-            tlMessageBreak = true;  // Break if the host OS sends us a native message
-            sleep_task(wait / 1000LL, false); // Even if wait is zero, we still need to clear FD's and call FD hooks
-            tlMessageBreak = false;
-
-            if (wait) {
-               winProcessMessages();
-            }
-         }
-         else {
-         }
-      #else
-         sleep_task(wait / 1000LL); // Event if wait is zero, we still need to clear FD's and call FD hooks
+         if (wait) winProcessMessages();
       #endif
 
       // Continue the loop?
@@ -970,14 +942,9 @@ ERR UpdateMessage(int MessageID, MSGID Type, const std::span<const int8_t> &Data
 // sleep_task() - Unix version
 
 #ifdef __unix__
-ERR sleep_task(int Timeout)
+static ERR sleep_task(int Timeout)
 {
    kt::Log log(__FUNCTION__);
-
-   if (!tlMainThread) {
-      log.warning("Only the main thread can call this function.");
-      return ERR::MessageOperation;
-   }
 
    register_sleep(Timeout);
 
@@ -1136,14 +1103,9 @@ ERR sleep_task(int Timeout)
 // sleep_task() - Windows version
 
 #ifdef _WIN32
-ERR sleep_task(int Timeout, int8_t SystemOnly)
+static ERR sleep_task(int Timeout)
 {
    kt::Log log(__FUNCTION__);
-
-   if (!tlMainThread) {
-      log.warning("Only the main thread can call this function.");
-      return ERR::MessageOperation;
-   }
 
    //log.traceBranch("Time-out: %d, TotalFDs: %d", Timeout, glTotalFDs);
 
@@ -1160,25 +1122,20 @@ ERR sleep_task(int Timeout, int8_t SystemOnly)
       // This subroutine will wait until either:
       //   Something is received on a registered WINHANDLE
       //   The thread-lock is released by another task (see wake_task).
-      //   A window message is received (if tlMessageBreak is true)
+      //   A window message is received
 
-      if ((SystemOnly) and (!tlMessageBreak)) {
-         log.trace("Sleeping on process semaphore only.");
+      ++glFDProtected;
+      for (auto &fd : glFDTable) {
+         if ((fd.Flags & (RFD::REMOVE|RFD::SOCKET)) != RFD::NIL) continue;
+         if ((fd.Flags & RFD::ALWAYS_CALL) != RFD::NIL) {
+            if (fd.Routine) fd.Routine(fd.FD, fd.Data);
+         }
       }
-      else {
-         ++glFDProtected;
-         for (auto &fd : glFDTable) {
-            if ((fd.Flags & (RFD::REMOVE|RFD::SOCKET)) != RFD::NIL) continue;
-            if ((fd.Flags & RFD::ALWAYS_CALL) != RFD::NIL) {
-               if (fd.Routine) fd.Routine(fd.FD, fd.Data);
-            }
-         }
-         --glFDProtected;
+      --glFDProtected;
 
-         if ((!glRegisterFD.empty()) and (!glFDProtected)) {
-            for (auto &record : glRegisterFD) RegisterFD(record.FD, record.Flags, record.Routine, record.Data);
-            glRegisterFD.clear();
-         }
+      if ((!glRegisterFD.empty()) and (!glFDProtected)) {
+         for (auto &record : glRegisterFD) RegisterFD(record.FD, record.Flags, record.Routine, record.Data);
+         glRegisterFD.clear();
       }
 
       WINHANDLE stack_handles[32];
@@ -1188,30 +1145,26 @@ ERR sleep_task(int Timeout, int8_t SystemOnly)
       handles[0] = get_threadlock();
       int total = 1;
 
-      if ((not SystemOnly) or tlMessageBreak) {
-         for (auto it = glFDTable.begin(); it != glFDTable.end(); ) {
-            auto &fd = *it;
-            if ((fd.Flags & (RFD::REMOVE|RFD::SOCKET|RFD::ALWAYS_CALL)) != RFD::NIL) {
-               ++it;
-               continue;
-            }
-            if ((fd.Flags & (RFD::READ|RFD::WRITE|RFD::EXCEPT)) != RFD::NIL) {
-               handles[total++] = fd.FD;
-               ++it;
-            }
-            else {
-               log.warning("FD %" PRId64 " has no READ/WRITE/EXCEPT flag setting - de-registering.", (int64_t)fd.FD);
-               it = glFDTable.erase(it);
-            }
+      for (auto it = glFDTable.begin(); it != glFDTable.end(); ) {
+         auto &fd = *it;
+         if ((fd.Flags & (RFD::REMOVE|RFD::SOCKET|RFD::ALWAYS_CALL)) != RFD::NIL) {
+            ++it;
+            continue;
+         }
+         if ((fd.Flags & (RFD::READ|RFD::WRITE|RFD::EXCEPT)) != RFD::NIL) {
+            handles[total++] = fd.FD;
+            ++it;
+         }
+         else {
+            log.warning("FD %" PRId64 " has no READ/WRITE/EXCEPT flag setting - de-registering.", (int64_t)fd.FD);
+            it = glFDTable.erase(it);
          }
       }
-
-      //if (Timeout > 0) log.trace("Sleeping on %d handles for up to %dms.  MsgBreak: %d", total, Timeout, tlMessageBreak);
 
       int sleeptime = time_end - (PreciseTime() / 1000LL);
       if (sleeptime < 0) sleeptime = 0;
 
-      int i = winWaitForObjects(total, handles, sleeptime, tlMessageBreak);
+      int i = winWaitForObjects(total, handles, sleeptime, true);
 
       // Return Codes/Reasons for breaking:
       //

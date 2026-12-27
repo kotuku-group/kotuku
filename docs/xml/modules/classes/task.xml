@@ -40,7 +40,7 @@
       <result>
         <error code="Okay">Operation successful.</error>
         <error code="Failed">General failure</error>
-        <error code="Timeout">Can be returned if the <code>WAIT</code> flag is used.  Indicates that the process was launched, but the timeout expired before the process returned.</error>
+        <error code="Timeout">With the <code>WAIT</code> flag, the process started but did not exit before the timeout expired.</error>
         <error code="ProcessCreation">Process creation has failed</error>
         <error code="MissingPath">The Location field has not been set.</error>
       </result>

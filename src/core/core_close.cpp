@@ -4,7 +4,7 @@
 static void free_classes(void)
 {
    #ifdef __ANDROID__
-   if (glAssetClass) { FreeResource(glAssetClass); glAssetClass = 0; }
+      free_asset_class();
    #endif
    if (glCompressedStreamClass) { FreeResource(glCompressedStreamClass); glCompressedStreamClass  = nullptr; }
    if (glArchiveClass)      { FreeResource(glArchiveClass);      glArchiveClass      = nullptr; }
@@ -117,24 +117,19 @@ void CloseCore(void)
       kt::Log log("Shutdown");
       log.branch("Removing any child processes...");
 
-      #ifdef KILL_PROCESS_GROUP
-         // Kill all processes that have been created by this process and its children
-         killpg(0, SIGHUP);
-      #else
-         for (auto &task : glTasks) {
-            log.msg("Removing sub-process #%d (pid %d).", task.TaskID, task.ProcessID);
+      for (auto &task : glTasks) {
+         log.msg("Removing sub-process #%d (pid %d).", task.TaskID, task.ProcessID);
 
-            #ifdef __unix__
-               // SIGHUP will convert to MSGID::QUIT in the signal handlers.  The main reason for us to use it is
-               // to stop foreign processes that we've launched.
-               kill(task.ProcessID, SIGHUP);
-            #else
-               SendMessage(MSGID::QUIT, MSF::NIL, {});
-            #endif
+         #ifdef __unix__
+            // SIGHUP will convert to MSGID::QUIT in the signal handlers.  The main reason for us to use it is
+            // to stop foreign processes that we've launched.
+            kill(task.ProcessID, SIGHUP);
+         #else
+            SendMessage(MSGID::QUIT, MSF::NIL, {});
+         #endif
 
-            WaitTime(-0.1); // Wait 0.1 seconds without processing messages
-         }
-      #endif
+         WaitTime(-0.1); // Wait 0.1 seconds without processing messages
+      }
    }
 
    // Wait for sub-tasks to die within the designated time limit
@@ -250,20 +245,13 @@ void CloseCore(void)
       }
    }
 
-   #ifdef __linux__
-      // Leave the descriptor to process exit if the fatal signal interrupted a thread holding the wake mutex.
-      if ((glCrashStatus < 2) and close_wake_event()) glSocket = -1;
-   #endif
-
    #ifdef __unix__
-      if (glChildSignalFD[0] != -1) {
-         close(glChildSignalFD[0]);
-         glChildSignalFD[0] = -1;
-      }
-
-      if (glChildSignalFD[1] != -1) {
-         close(glChildSignalFD[1]);
-         glChildSignalFD[1] = -1;
+      // A fatal signal may have interrupted a thread holding the wake mutex.
+      if (glCrashStatus < 2) {
+         #ifdef __linux__
+            if (close_wake_event()) glSocket = -1;
+         #endif
+         close_message_descriptors();
       }
    #endif
 
@@ -433,55 +421,50 @@ __export void Expunge(int16_t Force)
 
       log.msg("Stage 2 expunge testing.");
 
-      mod_count = -1;
-      ccount   = 0;
-      while (ccount > mod_count) {
-         mod_count = ccount;
-         auto mod_master = glModuleList;
-         log.msg("Stage 2 pass #%d", Pass++);
-         while (mod_master) {
-            auto next = mod_master->Next;
-            if (mod_master->OpenCount <= 0) {
-               // Search for classes that have been created by this module and check their open count values to figure
-               // out if the module code is in use.
+      auto module = glModuleList;
+      log.msg("Stage 2 pass #%d", Pass++);
+      while (module) {
+         auto next = module->Next;
+         if (module->OpenCount <= 0) {
+            // Search for classes that have been created by this module and check their open count values to figure
+            // out if the module code is in use.
 
-               std::vector<OBJECTPTR> children;
+            std::vector<OBJECTPTR> children;
 
-               {
-                  std::lock_guard lock(glmObjects);
-                  if (auto object_rec = glObjects.find(mod_master->UID); object_rec != glObjects.end()) {
-                     children.assign(object_rec->second.Children.begin(), object_rec->second.Children.end());
-                  }
+            {
+               std::lock_guard lock(glmObjects);
+               if (auto object_rec = glObjects.find(module->UID); object_rec != glObjects.end()) {
+                  children.assign(object_rec->second.Children.begin(), object_rec->second.Children.end());
                }
+            }
 
-               for (auto child : children) {
-                  auto mc = (extMetaClass *)child;
-                  if ((mc) and (mc->classID() IS CLASSID::METACLASS) and (mc->OpenCount > 0)) {
-                     log.warning("Warning: The %s module holds a class with existing objects (Class: %s, Objects: %d)",
-                        mod_master->Name.c_str(), mc->ClassName.c_str(), mc->OpenCount);
+            for (auto child : children) {
+               auto mc = (extMetaClass *)child;
+               if ((mc) and (mc->classID() IS CLASSID::METACLASS) and (mc->OpenCount > 0)) {
+                  log.warning("Warning: The %s module holds a class with existing objects (Class: %s, Objects: %d)",
+                     module->Name.c_str(), mc->ClassName.c_str(), mc->OpenCount);
 
-                     std::vector<OBJECTPTR> objects;
+                  std::vector<OBJECTPTR> objects;
 
-                     {
-                        std::lock_guard lock(glmObjects);
-                        for (auto &entry : glObjects) {
-                           if ((entry.second.Object) and (entry.second.Object->classID() IS mc->ClassID)) {
-                              objects.push_back(entry.second.Object);
-                           }
+                  {
+                     std::lock_guard lock(glmObjects);
+                     for (auto &entry : glObjects) {
+                        if ((entry.second.Object) and (entry.second.Object->classID() IS mc->ClassID)) {
+                           objects.push_back(entry.second.Object);
                         }
                      }
+                  }
 
-                     for (auto object : objects) {
-                        log.warning("   Unfreed %s #%d, Owner #%d, RefCount: %d, Queue: %d",
-                           mc->ClassName.c_str(), object->UID, object->ownerID(),
-                           object->RefCount.load(), object->Queue.load());
-                     }
+                  for (auto object : objects) {
+                     log.warning("   Unfreed %s #%d, Owner #%d, RefCount: %d, Queue: %d",
+                        mc->ClassName.c_str(), object->UID, object->ownerID(),
+                        object->RefCount.load(), object->Queue.load());
                   }
                }
             }
-            else log.msg("Module \"%s\" has an open count of %d.", mod_master->Name.c_str(), mod_master->OpenCount);
-            mod_master = next;
          }
+         else log.msg("Module \"%s\" has an open count of %d.", module->Name.c_str(), module->OpenCount);
+         module = next;
       }
 
       // If we are shutting down, force the expunging of any stubborn modules.  A forced expunge can release module

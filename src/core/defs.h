@@ -180,6 +180,10 @@ struct rkWatchPath {
 #include <kotuku/vector.hpp>
 
 #include <kotuku/main.h>
+#ifdef __ANDROID__
+// Android has no generated class offsets header.  Core classes derive directly from Object.
+inline constexpr int32_t CLASS_OFFSET = sizeof(Object);
+#endif
 #include <kotuku/strings.hpp>
 #include <kotuku/system/internals.h>
 #include "prototypes.h"
@@ -385,7 +389,6 @@ struct virtual_drive {
    std::string Name;  // Volume name, including the trailing colon at the end
    bool CaseSensitive;
    ERR (*ScanDir)(DirInfo *);
-   ERR (*Rename)(std::string_view, std::string_view);
    ERR (*Delete)(std::string_view, FUNCTION *);
    ERR (*OpenDir)(DirInfo *);
    ERR (*CloseDir)(DirInfo *);
@@ -502,7 +505,7 @@ class extThread : public objThread {
    public:
    using create = kt::Create<extThread>;
 
-   std::jthread *CPPThread;
+   std::unique_ptr<std::jthread> CPPThread;
    std::atomic_int InterruptThreadID = 0; // Internal thread ID used by WakeThread() for cooperative shutdown
    std::atomic_bool Active;
 
@@ -534,7 +537,7 @@ class extTask : public objTask {
       int ErrFD = -1;      // stderr FD for receiving output from launched task
    #endif
    #ifdef _WIN32
-      APTR Platform;
+      winprocess *Platform = nullptr;
    #endif
    std::array<ActionEntry, int(AC::END)> Actions; // Action routines to be intercepted by the program
 
@@ -566,7 +569,6 @@ struct TaskRecord {
 class extModule : public objModule {
    public:
    using create = kt::Create<extModule>;
-   APTR   prvMBMemory;   // Module base memory
 
    extModule(objMetaClass *pClass, OBJECTID pUID) : objModule(pClass, pUID) { }
    ~extModule();
@@ -715,7 +717,6 @@ extern APTR glJNIEnv;
 extern objTime *glTime;
 extern objFile *glClassFile;
 extern Object glDummyObject;
-extern int glEventMask;
 extern struct ModHeader glCoreHeader;
 #ifndef KOTUKU_STATIC
 extern CSTRING glClassBinPath;
@@ -748,26 +749,7 @@ extern std::atomic_int glUniqueMsgID;
 //********************************************************************************************************************
 // Thread specific variables - these do not require locks.
 
-#if defined(__MINGW32__) || defined(__MINGW64__)
-// MinGW TLS destructor bug workaround: use a thread-local pointer and lazy init to avoid non-trivial TLS dtors
-extern thread_local kt::vector<ObjectContext> *tlContextPtr;
-
-static inline kt::vector<ObjectContext> & tls_get_context() noexcept
-{
-   if (!tlContextPtr) {
-      auto p = new kt::vector<ObjectContext>();
-      p->reserve(16);
-      p->emplace_back(ObjectContext { &glDummyObject, nullptr, AC::NIL });
-      tlContextPtr = p;
-   }
-   return *tlContextPtr;
-}
-
-#define tlContext (tls_get_context())
-
-#else
 extern thread_local kt::vector<ObjectContext> tlContext;
-#endif
 extern thread_local class TaskMessage *tlCurrentMsg;
 extern thread_local bool tlMainThread;
 extern thread_local int16_t tlMsgRecursion;
@@ -781,7 +763,6 @@ extern THREADID glMainThreadID;
 
 #ifdef _WIN32
 extern "C" WINHANDLE glProcessHandle;
-extern thread_local bool tlMessageBreak;
 extern WINHANDLE glTaskLock;
 #endif
 
@@ -901,6 +882,24 @@ class TaskMessage {
       }
    }
 };
+
+//********************************************************************************************************************
+// Base fields and derived fields are sorted separately.  Local object lookups only search the base range.
+
+inline Field * find_field_in_range(std::span<Field> Fields, uint32_t FieldID)
+{
+   auto it = std::lower_bound(Fields.begin(), Fields.end(), FieldID,
+      [](const Field &Entry, uint32_t ID) { return Entry.FieldID < ID; });
+   if ((it != Fields.end()) and (it->FieldID IS FieldID)) return &*it;
+   return nullptr;
+}
+
+inline Field * find_class_field(extMetaClass *Class, uint32_t FieldID)
+{
+   std::span<Field> fields(Class->FieldLookup);
+   if (auto field = find_field_in_range(fields.first(Class->BaseCeiling), FieldID)) return field;
+   return find_field_in_range(fields.subspan(Class->BaseCeiling), FieldID);
+}
 
 //********************************************************************************************************************
 // ObjectContext is used to represent the object that has the current context in terms of the run-time call stack.
@@ -1039,7 +1038,6 @@ void fs_ignore_file(class extFile *);
 ERR fs_makedir(std::string_view, PERMIT);
 ERR fs_opendir(DirInfo *);
 ERR fs_readlink(std::string_view, std::string &);
-ERR fs_rename(std::string_view, std::string_view);
 ERR fs_samefile(std::string_view, std::string_view);
 ERR fs_scandir(DirInfo *);
 ERR fs_testpath(std::string &, RSF, LOC *);
@@ -1075,12 +1073,9 @@ void   release_copied_args(const FunctionField *, int, int8_t *, bool, FUNCTION 
 ERR    make_args_relative(const FunctionField *, int, int8_t *, size_t);
 ERR    make_args_absolute(const FunctionField *, int, int8_t *, size_t);
 ERR    create_archive_volume(void);
-void   dispatch_queued_action(OBJECTID);
 ERR    delete_tree(std::string &, FUNCTION *, FileFeedback *);
 void   free_events(void);
 void   init_metaclass(void);
-ERR    init_sleep(THREADID, int, int);
-Field * lookup_id(OBJECTPTR, uint32_t, OBJECTPTR *);
 ERR    msg_event(APTR, int, MSGID, std::span<std::byte>);
 ERR    msg_threadcallback(APTR, int, MSGID, std::span<std::byte>);
 ERR    msg_threadaction(APTR, int, MSGID, std::span<std::byte>);
@@ -1128,20 +1123,14 @@ extern "C" int winGetCurrentThreadId(void);
 extern "C" void winDeathBringer(int Value);
 extern std::string winFormatMessage(int);
 extern "C" int winFreeLibrary(WINHANDLE);
-extern "C" void winFreeProcess(APTR);
 extern "C" void winGetEnv(CSTRING, std::string &);
-extern "C" int winGetExeDirectory(int, STRING);
-extern "C" int winGetCurrentDirectory(int, STRING);
 extern "C" WINHANDLE winGetCurrentProcess(void);
 extern "C" int winGetCurrentProcessId(void);
-extern "C" int winGetExitCodeProcess(WINHANDLE, int *Code);
 extern "C" size_t winGetFileSize(STRING);
 extern "C" size_t winGetProcessMemoryUsage(int ProcessID);
 extern "C" APTR winGetProcAddress(WINHANDLE, std::string_view);
 extern "C" WINHANDLE winGetStdInput(void);
-extern "C" void winInitialise(int *, void *);
 extern "C" int winIsDebuggerPresent(void);
-extern "C" int winLaunchProcess(APTR, STRING, STRING, int8_t Group, int8_t Redirect, APTR *ProcessResult, int8_t, STRING, STRING, int *);
 extern "C" WINHANDLE winLoadLibrary(CSTRING);
 extern "C" void winLowerPriority(void);
 extern "C" int winGetProcessPriority(void);
@@ -1150,22 +1139,14 @@ extern "C" ERR winOpenURI(const std::string_view &URI);
 extern "C" int64_t winGetProcessAffinityMask(void);
 extern "C" int winSetProcessAffinityMask(int64_t AffinityMask);
 extern "C" void winProcessMessages(void);
-extern "C" int winReadStd(APTR, int, APTR Buffer, int *Size);
-extern "C" int winReadPipe(WINHANDLE FD, APTR Buffer, int *Size);
-extern "C" void winResetStdOut(APTR, APTR Buffer, int *Size);
-extern "C" void winResetStdErr(APTR, APTR Buffer, int *Size);
 extern "C" int winWritePipe(WINHANDLE FD, CPTR Buffer, int *Size);
 extern "C" void winSelect(WINHANDLE FD, char *Read, char *Write);
-extern "C" void winSetEnv(CSTRING, CSTRING);
-extern "C" void winSetUnhandledExceptionFilter(int (*Function)(int, APTR, int, int *));
 extern "C" void winShutdown(void);
-extern "C" int winTerminateApp(int dwPID, int dwTimeout);
 extern "C" void winTerminateThread(WINHANDLE);
 extern "C" int winUnmapViewOfFile(APTR);
 extern "C" int winWaitForSingleObject(WINHANDLE, int);
 extern "C" int winWaitForObjects(int Total, WINHANDLE *, int Time, int8_t WinMsgs);
 extern "C" int winWaitThread(WINHANDLE, int);
-extern "C" int winWriteStd(APTR, CPTR Buffer, int Size);
 extern "C" int winDeleteFile(char *Path);
 extern "C" int winCheckDirectoryExists(CSTRING);
 extern "C" ERR winCreateDir(CSTRING);
@@ -1191,7 +1172,6 @@ extern "C" ERR winRenameFile(CSTRING, CSTRING);
 extern "C" ERR winReadChanges(WINHANDLE, APTR, int NotifyFlags, char *, int, int *);
 extern "C" int winReadKey(CSTRING, CSTRING, STRING, int);
 extern "C" int winReadRootKey(CSTRING, STRING, STRING, int);
-extern "C" int winReadStdInput(WINHANDLE FD, APTR Buffer, int BufferSize, int *Size);
 extern "C" int winScan(APTR *, STRING, std::string &, int64_t *, struct DateTime *, struct DateTime *, int8_t *, int8_t *, int8_t *, int8_t *);
 extern "C" int winSetAttrib(CSTRING, int);
 extern "C" int winSetEOF(CSTRING, int64_t);

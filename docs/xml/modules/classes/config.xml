@@ -333,7 +333,7 @@ Name = Kōtuku
     <field>
       <name>Path</name>
       <comment>Set this field to the location of the source configuration file.</comment>
-      <access read="R" write="S">Read/Set</access>
+      <access read="R" write="W">Read/Write</access>
       <type>STRING</type>
     </field>
 

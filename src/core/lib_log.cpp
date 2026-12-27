@@ -25,9 +25,7 @@ Log levels are:
 
 #include <stdio.h>
 
-#ifdef _MSC_VER
-
-#else
+#ifndef _MSC_VER
  #include <unistd.h>
 #endif
 
@@ -55,8 +53,6 @@ static const int COLUMN1 = 40;
 static const int COLUMN1 = 30;
 #endif
 
-#define ESC_OUTPUT 1
-
 enum { MS_FUNCTION = 1, MS_MSG = 2 };
 
 static thread_local int tlBaseLine = 0;
@@ -76,6 +72,35 @@ inline bool log_output_is_file(void)
 inline bool log_callbacks_available(void)
 {
    return glLogCallbackCount.load(std::memory_order_relaxed) > 0;
+}
+
+//********************************************************************************************************************
+
+static CSTRING resolve_context_action(const ObjectContext &Context, CSTRING Fallback)
+{
+   if (Context.action > AC::NIL) return ActionTable[int(Context.action)].Name;
+   if (Context.action < AC::NIL) {
+      if (Context.obj->Class) return Context.obj->ExtClass->Methods[-int(Context.action)].Name;
+      return "Method";
+   }
+   return Fallback;
+}
+
+static void flush_log(FILE *Output, bool RestoreFlags = false)
+{
+   #if defined(__unix__) and !defined(__ANDROID__)
+      if (RestoreFlags) {
+         fflush(nullptr);
+         if (glSync) fsync(STDERR_FILENO);
+         fcntl(STDERR_FILENO, F_SETFL, glStdErrFlags);
+      }
+      else if (glSync) {
+         fflush(Output);
+         if (Output IS stderr) fsync(STDERR_FILENO);
+      }
+   #else
+      if (glSync) fflush(Output);
+   #endif
 }
 
 /*********************************************************************************************************************
@@ -236,8 +261,10 @@ va_list Args: A `va_list` corresponding to the arguments referenced in `Message`
 void VLogF(VLF Flags, CSTRING Header, CSTRING Message, va_list Args)
 {
    if (tlLogStatus <= 0) { if ((Flags & VLF::BRANCH) != VLF::NIL) tlDepth++; return; }
-   FILE *fd = log_output();
-   const bool file_output = log_output_is_file();
+   #ifndef __ANDROID__
+      FILE *fd = log_output();
+      const bool file_output = log_output_is_file();
+   #endif
    const uint8_t log_level = effective_log_level();
 
    if (log_callbacks_available()) dispatch_log_callbacks(Flags, Header, Message, Args, log_level);
@@ -259,28 +286,22 @@ void VLogF(VLF Flags, CSTRING Header, CSTRING Message, va_list Args)
       #ifdef __ANDROID__
          __android_log_vprint(ANDROID_LOG_ERROR, Header ? Header : "Kotuku", Message, Args);
       #else
-         #ifdef ESC_OUTPUT
-            if (file_output) {
-               if (Header) fprintf(fd, "%s ", Header);
-            }
-            else {
-               if (!Header) Header = "";
-               #ifdef _WIN32
-                  fprintf(fd, "!%s ", Header);
-               #else
-                  fprintf(fd, "\033[1m%s ", Header);
-               #endif
-            }
-         #else
+         if (file_output) {
             if (Header) fprintf(fd, "%s ", Header);
-         #endif
+         }
+         else {
+            if (!Header) Header = "";
+            #ifdef _WIN32
+               fprintf(fd, "!%s ", Header);
+            #else
+               fprintf(fd, "\033[1m%s ", Header);
+            #endif
+         }
 
          vfprintf(fd, Message, Args);
 
-         #ifdef ESC_OUTPUT
-            #ifndef _WIN32
-               if (!file_output) fprintf(fd, "\033[0m");
-            #endif
+         #ifndef _WIN32
+            if (!file_output) fprintf(fd, "\033[0m");
          #endif
 
          fprintf(fd, "\n");
@@ -296,7 +317,6 @@ void VLogF(VLF Flags, CSTRING Header, CSTRING Message, va_list Args)
        ((level > 1) and ((Flags & (VLF::WARNING|VLF::ERROR|VLF::CRITICAL)) != VLF::NIL)))  {
       CSTRING name, action;
       int8_t msgstate;
-      int8_t adjust = 0;
 
       std::lock_guard lock(glmPrint);
 
@@ -305,18 +325,16 @@ void VLogF(VLF Flags, CSTRING Header, CSTRING Message, va_list Args)
       if ((Flags & (VLF::BRANCH|VLF::FUNCTION)) != VLF::NIL) msgstate = MS_FUNCTION;
       else msgstate = MS_MSG;
 
-      if (glLogThreads) fprintf(fd, "%.4d ", GetThreadID());
+      #ifndef __ANDROID__
+         int8_t adjust = 0;
+         if (glLogThreads) fprintf(fd, "%.4d ", GetThreadID());
 
-      #if defined(__unix__) and !defined(__ANDROID__)
-         bool flushdbg;
-         if ((fd IS stderr) and (level >= 3)) {
-            flushdbg = true;
+         bool flushdbg = false;
+         #if defined(__unix__) and !defined(__ANDROID__)
+            flushdbg = (fd IS stderr) and (level >= 3);
             if (flushdbg) fcntl(STDERR_FILENO, F_SETFL, glStdErrFlags & (~O_NONBLOCK));
-         }
-         else flushdbg = false;
-      #endif
+         #endif
 
-      #ifdef ESC_OUTPUT // Highlight errors if the log output is crowded
          if ((not file_output) and (level > 2) and ((Flags & (VLF::ERROR|VLF::WARNING)) != VLF::NIL)) {
             #ifdef _WIN32
                fprintf(fd, "!");
@@ -331,12 +349,7 @@ void VLogF(VLF Flags, CSTRING Header, CSTRING Message, va_list Args)
 
       auto &ctx = tlContext.back();
       auto obj = ctx.obj;
-      if (ctx.action > AC::NIL) action = ActionTable[int(ctx.action)].Name;
-      else if (ctx.action < AC::NIL) {
-         if (obj->Class) action = ((extMetaClass *)obj->Class)->Methods[-int(ctx.action)].Name;
-         else action = "Method";
-      }
-      else action = "App";
+      action = resolve_context_action(ctx, "App");
 
       if (!Header) {
          Header = action;
@@ -349,21 +362,13 @@ void VLogF(VLF Flags, CSTRING Header, CSTRING Message, va_list Args)
          fmsg(Header, msgheader, msgstate, 0);
 
          if (obj->Class) {
-            char msg[180];
-
-            if (obj->Name[0]) name = obj->Name;
-            else name = obj->Class->Name;
-
-            if (level > 5) {
-               if (ctx->Field) snprintf(msg, sizeof(msg), "[%s%s%s:%d:%s] %s", (action) ? action : (STRING)"", (action) ? ":" : "", name, obj->UID, ctx->Field->Name, Message);
-               else snprintf(msg, sizeof(msg), "[%s%s%s:%d] %s", (action) ? action : (STRING)"", (action) ? ":" : "", name, obj->UID, Message);
-            }
-            else {
-               if (ctx->Field) snprintf(msg, sizeof(msg), "[%s:%d:%s] %s", name, obj->UID, ctx->Field->Name, Message);
-               else snprintf(msg, sizeof(msg), "[%s:%d] %s", name, obj->UID, Message);
-            }
-
-            __android_log_vprint((level <= 2) ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO, msgheader, msg, Args);
+            char msg[512];
+            vsnprintf(msg, sizeof(msg), Message, Args);
+            name = obj->Name[0] ? obj->Name : obj->Class->ClassName.c_str();
+            const bool show_action = (level > 5) and action;
+            auto priority = (level <= 2) ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO;
+            __android_log_print(priority, msgheader, "[%s%s%s:%d%s%s] %s", show_action ? action : "",
+               show_action ? ":" : "", name, obj->UID, ctx.field ? ":" : "", ctx.field ? ctx.field->Name : "", msg);
          }
          else {
             __android_log_vprint((level <= 2) ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO, msgheader, Message, Args);
@@ -399,25 +404,13 @@ void VLogF(VLF Flags, CSTRING Header, CSTRING Message, va_list Args)
 
          vfprintf(fd, Message, Args);
 
-         #if defined(ESC_OUTPUT) and !defined(_WIN32)
+         #ifndef _WIN32
             if ((not file_output) and (level > 2) and ((Flags & (VLF::ERROR|VLF::WARNING)) != VLF::NIL)) fprintf(fd, "\033[0m");
          #endif
 
          fprintf(fd, "\n");
 
-         #if defined(__unix__) and !defined(__ANDROID__)
-            if (flushdbg) {
-               fflush(nullptr); // A fflush() appears to be enough - using fsync() will synchronise to disk, which we don't want by default (slow)
-               if (glSync) fsync(STDERR_FILENO);
-               fcntl(STDERR_FILENO, F_SETFL, glStdErrFlags);
-            }
-            else if (glSync) {
-               fflush(fd);
-               if (fd IS stderr) fsync(STDERR_FILENO);
-            }
-         #else
-            if (glSync) fflush(fd);
-         #endif
+         flush_log(fd, flushdbg);
       #endif
    }
 
@@ -448,20 +441,11 @@ error: Returns the same code that was specified in the `Error` parameter.
 
 ERR FuncError(CSTRING Header, ERR Code)
 {
-   if (tlLogStatus <= 0) return Code;
-   int level = effective_log_level();
    if ((tlDepth >= glMaxDepth) or (tlLogStatus <= 0)) return Code;
-
-   auto &ctx = tlContext.back();
+   int level = effective_log_level();
+   auto ctx = tlContext.back();
    auto obj = ctx.obj;
-   if (!Header) {
-      if (ctx.action > AC::NIL) Header = ActionTable[int(ctx.action)].Name;
-      else if (ctx.action < AC::NIL) {
-         if (obj->Class) Header = ((extMetaClass *)obj->Class)->Methods[-int(ctx.action)].Name;
-         else Header = "Method";
-      }
-      else Header = "Function";
-   }
+   if (not Header) Header = resolve_context_action(ctx, "Function");
 
    if (log_callbacks_available()) dispatch_log_message_callbacks(Header, glMessages[int(Code)], 2, uint8_t(level));
 
@@ -469,30 +453,29 @@ ERR FuncError(CSTRING Header, ERR Code)
 
    #ifdef __ANDROID__
       if (obj->Class) {
-         STRING name = obj->Name[0] ? obj->Name : obj->Class->Name;
+         CSTRING name = obj->Name[0] ? obj->Name : obj->Class->ClassName.c_str();
 
-         if (ctx->Field) {
-             __android_log_print(ANDROID_LOG_ERROR, Header, "[%s:%d:%s] %s", name, obj->UID, ctx->Field->Name, glMessages[Code]);
+         if (ctx.field) {
+            __android_log_print(ANDROID_LOG_ERROR, Header, "[%s:%d:%s] %s", name, obj->UID,
+               ctx.field->Name, glMessages[int(Code)]);
          }
-         else __android_log_print(ANDROID_LOG_ERROR, Header, "[%s:%d] %s", name, obj->UID, glMessages[Code]);
+         else __android_log_print(ANDROID_LOG_ERROR, Header, "[%s:%d] %s", name, obj->UID, glMessages[int(Code)]);
       }
-      else __android_log_print(ANDROID_LOG_ERROR, Header, "%s", glMessages[Code]);
+      else __android_log_print(ANDROID_LOG_ERROR, Header, "%s", glMessages[int(Code)]);
    #else
       FILE *fd = log_output();
       const bool file_output = log_output_is_file();
       char msgheader[COLUMN1+1];
       CSTRING histart = "", hiend = "";
 
-      #ifdef ESC_OUTPUT
-         if ((not file_output) and (level > 2)) {
-            #ifdef _WIN32
-               histart = "!";
-            #else
-               histart = "\033[1m";
-               hiend = "\033[0m";
-            #endif
-         }
-      #endif
+      if ((not file_output) and (level > 2)) {
+         #ifdef _WIN32
+            histart = "!";
+         #else
+            histart = "\033[1m";
+            hiend = "\033[0m";
+         #endif
+      }
 
       fmsg(Header, msgheader, MS_MSG, 2);
 
@@ -506,14 +489,7 @@ ERR FuncError(CSTRING Header, ERR Code)
       }
       else fprintf(fd, "%s%s%s%s\n", histart, msgheader, glMessages[int(Code)], hiend);
 
-      #if defined(__unix__) && !defined(__ANDROID__)
-         if (glSync) {
-            fflush(fd);
-            if (fd IS stderr) fsync(STDERR_FILENO);
-         }
-      #else
-         if (glSync) fflush(fd);
-      #endif
+      flush_log(fd);
    #endif
 
    return Code;
@@ -583,15 +559,7 @@ static CSTRING log_callback_header(CSTRING Header)
 {
    if ((Header) and (*Header)) return Header;
 
-   auto &ctx = tlContext.back();
-   auto obj = ctx.obj;
-
-   if (ctx.action > AC::NIL) return ActionTable[int(ctx.action)].Name;
-   else if (ctx.action < AC::NIL) {
-      if (obj->Class) return ((extMetaClass *)obj->Class)->Methods[-int(ctx.action)].Name;
-      else return "Method";
-   }
-   else return "App";
+   return resolve_context_action(tlContext.back(), "App");
 }
 
 //********************************************************************************************************************

@@ -53,3 +53,24 @@ end
    assert(first_calls is 2, 'Restarting dispatch must not repeat a previously notified listener')
    assert(survivor_calls is 2, 'Restarting dispatch must notify the surviving listener exactly once per event')
 end
+
+@Test function NestedDispatchHonoursRemoval()
+   local calls = 0
+   local _, pending = check subscribeEvent('user.dispatch_test.outer', function() calls += 100 end)
+   defer if pending then unsubscribeEvent(pending) end end
+   local _, nested = check subscribeEvent('user.dispatch_test.inner', function()
+      unsubscribeEvent(pending)
+      pending = nil
+      calls++
+   end)
+   defer unsubscribeEvent(nested) end
+
+   local _, first = check subscribeEvent('user.dispatch_test.outer', function()
+      calls++
+      broadcast('inner')
+   end)
+   defer unsubscribeEvent(first) end
+
+   broadcast('outer')
+   assert(calls is 2, 'A nested event must be able to remove a pending listener without repeating an earlier one')
+end

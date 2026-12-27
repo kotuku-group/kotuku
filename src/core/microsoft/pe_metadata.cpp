@@ -3,16 +3,6 @@
 using TaskMetadataFields = ankerl::unordered_dense::map<std::string, std::string, CaseInsensitiveHash,
    CaseInsensitiveEqual>;
 
-struct TaskVersionMetadata {
-   TaskMetadataFields Fields;
-   bool FixedFileVersion = false;
-   bool FixedProductVersion = false;
-   uint32_t FileVersionMS = 0;
-   uint32_t FileVersionLS = 0;
-   uint32_t ProductVersionMS = 0;
-   uint32_t ProductVersionLS = 0;
-};
-
 struct VersionInfoBlock {
    size_t Start = 0;
    size_t End = 0;
@@ -134,14 +124,14 @@ static std::string version_to_string(uint32_t VersionMS, uint32_t VersionLS)
    return out.str();
 }
 
-static void add_metadata_field(TaskVersionMetadata &Metadata, const std::string &Key, std::string Value)
+static void add_metadata_field(TaskMetadataFields &Metadata, const std::string &Key, std::string Value)
 {
    while ((not Value.empty()) and (Value.back() IS 0)) Value.pop_back();
    if (Value.empty()) return;
-   if (Metadata.Fields.find(Key) IS Metadata.Fields.end()) Metadata.Fields[Key] = Value;
+   if (Metadata.find(Key) IS Metadata.end()) Metadata[Key] = Value;
 }
 
-static void parse_string_table(const uint8_t *Data, const VersionInfoBlock &Table, TaskVersionMetadata &Metadata)
+static void parse_string_table(const uint8_t *Data, const VersionInfoBlock &Table, TaskMetadataFields &Metadata)
 {
    for (size_t cursor = Table.ChildrenOffset; cursor + 6 <= Table.End; ) {
       VersionInfoBlock item;
@@ -159,7 +149,7 @@ static void parse_string_table(const uint8_t *Data, const VersionInfoBlock &Tabl
    }
 }
 
-static void parse_string_file_info(const uint8_t *Data, const VersionInfoBlock &Info, TaskVersionMetadata &Metadata)
+static void parse_string_file_info(const uint8_t *Data, const VersionInfoBlock &Info, TaskMetadataFields &Metadata)
 {
    for (size_t cursor = Info.ChildrenOffset; cursor + 6 <= Info.End; ) {
       VersionInfoBlock table;
@@ -172,22 +162,11 @@ static void parse_string_file_info(const uint8_t *Data, const VersionInfoBlock &
    }
 }
 
-static bool parse_version_info(const uint8_t *Data, size_t Size, TaskVersionMetadata &Metadata)
+static bool parse_version_info(const uint8_t *Data, size_t Size, TaskMetadataFields &Metadata)
 {
    VersionInfoBlock root;
    if (not read_version_block(Data, Size, 0, &root)) return false;
    if (root.Key != "VS_VERSION_INFO") return false;
-
-   uint32_t signature;
-   if ((root.ValueSize >= 52) and read_u32_le(Data, Size, root.ValueOffset, &signature) and
-      (signature IS 0xfeef04bd)) {
-      read_u32_le(Data, Size, root.ValueOffset + 8, &Metadata.FileVersionMS);
-      read_u32_le(Data, Size, root.ValueOffset + 12, &Metadata.FileVersionLS);
-      read_u32_le(Data, Size, root.ValueOffset + 16, &Metadata.ProductVersionMS);
-      read_u32_le(Data, Size, root.ValueOffset + 20, &Metadata.ProductVersionLS);
-      Metadata.FixedFileVersion = true;
-      Metadata.FixedProductVersion = true;
-   }
 
    for (size_t cursor = root.ChildrenOffset; cursor + 6 <= root.End; ) {
       VersionInfoBlock child;
@@ -199,19 +178,23 @@ static bool parse_version_info(const uint8_t *Data, size_t Size, TaskVersionMeta
       cursor = next;
    }
 
-   if (Metadata.FixedFileVersion) {
-      auto value = version_to_string(Metadata.FileVersionMS, Metadata.FileVersionLS);
-      Metadata.Fields["FixedFileVersion"] = value;
-      if (Metadata.Fields.find("FileVersion") IS Metadata.Fields.end()) Metadata.Fields["FileVersion"] = value;
+   uint32_t signature;
+   if ((root.ValueSize >= 52) and read_u32_le(Data, Size, root.ValueOffset, &signature) and
+       (signature IS 0xfeef04bd)) {
+      auto add_version = [&](size_t Offset, CSTRING Key) {
+         uint32_t high, low;
+         if (read_u32_le(Data, Size, root.ValueOffset + Offset, &high) and
+             read_u32_le(Data, Size, root.ValueOffset + Offset + 4, &low)) {
+            auto value = version_to_string(high, low);
+            Metadata[std::string("Fixed") + Key] = value;
+            Metadata.try_emplace(Key, value);
+         }
+      };
+      add_version(8, "FileVersion");
+      add_version(16, "ProductVersion");
    }
 
-   if (Metadata.FixedProductVersion) {
-      auto value = version_to_string(Metadata.ProductVersionMS, Metadata.ProductVersionLS);
-      Metadata.Fields["FixedProductVersion"] = value;
-      if (Metadata.Fields.find("ProductVersion") IS Metadata.Fields.end()) Metadata.Fields["ProductVersion"] = value;
-   }
-
-   return (not Metadata.Fields.empty()) or Metadata.FixedFileVersion or Metadata.FixedProductVersion;
+   return not Metadata.empty();
 }
 
 struct PeSection {
@@ -307,7 +290,7 @@ static void collect_pe_resource_data(const std::vector<uint8_t> &Data, const PeS
    }
 }
 
-static ERR load_pe_version_metadata(const std::string &Path, TaskVersionMetadata &Metadata)
+static ERR load_pe_version_metadata(const std::string &Path, TaskMetadataFields &Metadata)
 {
    std::ifstream file(Path, std::ios::binary);
    if (not file) return ERR::File;
@@ -419,7 +402,7 @@ static ERR load_pe_version_metadata(const std::string &Path, TaskVersionMetadata
    return found ? ERR::Okay : ERR::Query;
 }
 
-static ERR load_task_version_metadata(const std::string &Path, TaskVersionMetadata &Metadata)
+static ERR load_task_version_metadata(const std::string &Path, TaskMetadataFields &Metadata)
 {
 #ifdef _WIN32
    int handle = 0;

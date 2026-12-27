@@ -15,33 +15,11 @@ Name: Fields
 //********************************************************************************************************************
 // This internal function provides a fast binary search of field names via ID.
 
-Field * lookup_id(OBJECTPTR Object, uint32_t FieldID, OBJECTPTR *Target)
+static Field * lookup_id(OBJECTPTR Object, uint32_t FieldID, OBJECTPTR *Target)
 {
    auto mc = Object->ExtClass;
-   auto &field = mc->FieldLookup;
    *Target = Object;
-
-   unsigned floor = 0;
-   unsigned ceiling = mc->BaseCeiling;
-   while (floor < ceiling) {
-      auto i = (floor + ceiling)>>1;
-      if (field[i].FieldID < FieldID) floor = i + 1;
-      else if (field[i].FieldID > FieldID) ceiling = i;
-      else return &field[i];
-   }
-
-   // Derived class fields (located in the upper register of FieldLookup)
-
-   if (mc->BaseCeiling < mc->FieldLookup.size()) {
-      unsigned floor = mc->BaseCeiling;
-      auto ceiling = mc->FieldLookup.size();
-      while (floor < ceiling) {
-         auto i = (floor + ceiling)>>1;
-         if (field[i].FieldID < FieldID) floor = i + 1;
-         else if (field[i].FieldID > FieldID) ceiling = i;
-         else return &field[i];
-      }
-   }
+   if (auto field = find_class_field(mc, FieldID)) return field;
 
    // Local object support.  NOTE: This is a fallback mechanism.  The client can optimise their code by
    // directly retrieving a pointer to the local object and then reading the field value from that.
@@ -50,17 +28,11 @@ Field * lookup_id(OBJECTPTR Object, uint32_t FieldID, OBJECTPTR *Target)
       // Local object fields are declared with their class type; APTR reads are compatible with every pointer type.
       auto child = (OBJECTPTR)*((APTR *)(((int8_t *)Object) + mc->FieldLookup[mc->Local[i]].Offset));
       if (not child) continue;
-      auto &field = child->ExtClass->FieldLookup;
-      unsigned floor = 0;
-      auto ceiling = child->ExtClass->BaseCeiling;
-      while (floor < ceiling) {
-         auto j = (floor + ceiling)>>1;
-         if (field[j].FieldID < FieldID) floor = j + 1;
-         else if (field[j].FieldID > FieldID) ceiling = j;
-         else {
-            *Target = child;
-            return &field[j];
-         }
+      auto child_class = child->ExtClass;
+      auto fields = std::span<Field>(child_class->FieldLookup).first(child_class->BaseCeiling);
+      if (auto field = find_field_in_range(fields, FieldID)) {
+         *Target = child;
+         return field;
       }
    }
 
