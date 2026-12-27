@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-27 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="480" height="480" viewBox="0 0 480 480" preserveAspectRatio="xMidYMid slice">
+  <title>Corrugated cardboard</title>
+  <desc>Exposed cardboard flutes with worn, pale crests and dark flecks in the pulp.  The flutes run vertically
+    at an average pitch of 20 units.  Light falls from the upper left.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#e0bc94" label="Base Colour"/>
+        <xvg:param name="shadow" type="colour" alpha="false" label="Valleys"/>
+        <xvg:param name="highlight" type="colour" alpha="false" label="Crests"/>
+      </xvg:group>
+
+      <xvg:group label="Board">
+        <xvg:param name="relief" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Relief"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="valleyTone" expr="if (xvg:defined('shadow')) then 'valleyInk' else 'valleyShade'"/>
+    <xvg:let name="crestTone" expr="if (xvg:defined('highlight')) then 'crestInk' else 'crestShade'"/>
+
+    <!-- The filter region extends 8 units beyond the tile on every side, so that the lighting sees the surface of the
+         neighbouring tiles.  Every generator repeats after 480 units and starts at the corner of the tile. -->
+
+    <filter id="paperCardboardFX" filterUnits="userSpaceOnUse" x="-8" y="-8" width="496" height="496"
+      color-interpolation-filters="sRGB">
+
+      <!-- The press gives the flutes a common pitch.  Long bends in the sheet and small local dents shift their
+           centre lines and change the width of the grooves. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.025 0.00625" period="12 3" numOctaves="3"
+        seed="{$seed + 11}" outputMode="height" result="waver"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0625 0.05" period="30 24" numOctaves="4"
+        persistence="0.65" seed="{$seed + 17}" outputMode="height" result="dents"/>
+
+      <!-- Fine grain over short, overlapping fibres in the pulp. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.4875 0.45" period="234 216" numOctaves="2"
+        persistence="0.8" angle="13" seed="{$seed + 23}" outputMode="height" result="grain"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.075 0.35" period="36 168" numOctaves="3"
+        persistence="0.7" angle="-28" seed="{$seed + 29}" outputMode="height" result="fibres"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.075 0.3" period="36 144" numOctaves="3"
+        persistence="0.7" angle="36" seed="{$seed + 37}" outputMode="height" result="crossGrain"/>
+
+      <!-- Dark flecks embedded in the pulp and longer pale fibres on the surface. -->
+
+      <xvg:feFlow seed="{$seed + 41}" angle="90" fieldStrength="0.8" wavelengthX="15" wavelengthY="15"
+        cellWidth="10" cellHeight="10" periodX="48" periodY="48" originX="8" originY="8" density="1"
+        steps="4" stepLength="0.7" stepsJitter="0.9" strandWidth="1.1" widthJitter="0.6" heightJitter="0.9"
+        peakHeight="0.27" taper="0.5" result="fine"/>
+
+      <xvg:feFlow seed="{$seed + 47}" angle="90" fieldStrength="0.7" wavelengthX="30" wavelengthY="30"
+        cellWidth="30" cellHeight="30" periodX="16" periodY="16" originX="8" originY="8" density="0.5"
+        steps="4" stepLength="0.8" stepsJitter="0.9" strandWidth="2.2" widthJitter="0.45" heightJitter="0.3"
+        peakHeight="0.46" taper="0.6" result="coarse"/>
+
+      <xvg:feFlow seed="{$seed + 53}" angle="15" fieldStrength="0.8" wavelengthX="15" wavelengthY="15"
+        cellWidth="10" cellHeight="10" periodX="48" periodY="48" originX="8" originY="8" density="2"
+        steps="6" stepLength="0.8" stepsJitter="0.8" strandWidth="1.2" widthJitter="0.5" heightJitter="0.7"
+        peakHeight="0.6" taper="0.6" result="pale"/>
+
+      <!-- One turn every 20 units across the padded filter region. -->
+
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="vecX" result="u"/>
+      <xvg:feMath in="u" operator="multiply" valueB="{496 * math:pi() div 10}" result="turns"/>
+      <xvg:feMath in="waver" operator="multiply" valueB="1.6" result="bend"/>
+      <xvg:feMath in="dents" operator="multiply" valueB="0.55" result="dent"/>
+      <xvg:feMath in="bend" operator="add" in2="dent" result="shift"/>
+      <xvg:feMath in="turns" operator="add" in2="shift" result="phase"/>
+      <xvg:feMath in="phase" operator="cos" result="wave"/>
+      <xvg:feMath in="wave" operator="multiply" valueB="0.5" result="half"/>
+      <xvg:feMath in="half" operator="add" valueB="0.5" result="flute"/>
+
+      <!-- The same fibres break up both the relief and the colour of the paper. -->
+
+      <xvg:feMath in="fibres" operator="lerp" in2="crossGrain" valueC="0.5" result="mat"/>
+      <xvg:feMath in="mat" operator="lerp" in2="grain" valueC="0.49" result="pulp"/>
+      <xvg:feMath in="pulp" operator="add" in2="pale" result="surface"/>
+
+      <!-- Taking the square root of the wave rounds the crests and tightens the folds in the valleys. -->
+
+      <xvg:feMath in="flute" operator="sqrt" result="profile"/>
+      <xvg:feMath in="profile" operator="multiply" valueB="0.47" result="ridges"/>
+      <xvg:feMath in="surface" operator="multiply" valueB="0.33" result="tooth"/>
+      <xvg:feMath in="ridges" operator="add" in2="tooth" result="height"/>
+
+      <!-- Wear varies with the local grain and dents, breaking up the pale bands along the crests. -->
+
+      <xvg:feMath in="pulp" operator="subtract" valueB="0.5" result="grainTone"/>
+      <xvg:feMath in="dents" operator="subtract" valueB="0.5" result="mottle"/>
+      <xvg:feMath in="grainTone" operator="lerp" in2="mottle" valueC="0.32" result="wear"/>
+      <xvg:feMath in="flute" operator="add" in2="wear" result="worn"/>
+      <xvg:feMath in="worn" operator="smoothstep" valueB="0.67" valueC="1.11" result="crest"/>
+      <xvg:feMath in="worn" operator="smoothstep" valueB="0.51" valueC="-0.08" result="valley"/>
+
+      <xvg:feMath in="grainTone" operator="multiply" valueB="0.46" result="grainShade"/>
+      <xvg:feMath in="mottle" operator="multiply" valueB="0.14" result="cloud"/>
+      <xvg:feMath in="grainShade" operator="add" in2="cloud" result="shade"/>
+      <xvg:feMath in="pale" operator="multiply" valueB="0.32" result="glint"/>
+      <xvg:feMath in="shade" operator="add" in2="glint" result="lift"/>
+      <xvg:feMath in="fine" operator="max" in2="coarse" result="flecks"/>
+      <xvg:feMath in="lift" operator="subtract" in2="flecks" result="marked"/>
+      <xvg:feMath in="marked" operator="add" valueB="1" result="tone"/>
+
+      <feFlood flood-color="param(baseColour)" result="stock"/>
+      <xvg:feMath in="stock" operator="multiply" valueB="0.65 0.59 0.51" outputMode="image" result="valleyShade"/>
+      <xvg:feMath in="stock" operator="lerp" valueB="1 1 0.97" valueC="0.57" outputMode="image"
+        result="crestShade"/>
+
+      <feFlood flood-color="param(shadow) none" result="valleyInk"/>
+      <feFlood flood-color="param(highlight) none" result="crestInk"/>
+
+      <xvg:feMath in="stock" operator="lerp" in2="{$valleyTone}" in3="valley" outputMode="image" result="shaded"/>
+      <xvg:feMath in="shaded" operator="lerp" in2="{$crestTone}" in3="crest" outputMode="image" result="fluted"/>
+      <xvg:feMath in="fluted" operator="multiply" in2="tone" outputMode="image" result="albedo"/>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="{$relief}" diffuseConstant="1.23"
+        specularConstant="0" features="none">
+        <feDistantLight azimuth="205" elevation="55"/>
+      </xvg:feLighting>
+    </filter>
+
+    <pattern id="pidPaperCardboard" patternUnits="userSpaceOnUse" width="480" height="480" viewBox="0 0 480 480">
+      <rect x="-8" y="-8" width="496" height="496" fill="#fff" filter="url(#paperCardboardFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidPaperCardboard)"/>
+</svg>

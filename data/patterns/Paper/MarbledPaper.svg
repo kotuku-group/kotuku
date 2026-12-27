@@ -1,0 +1,320 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-27 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="640" height="640" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice">
+  <title>Marbled Paper</title>
+  <desc>Turkish Ebru paper, marbled with drops of pigment that spread on water and squeeze each other into veins.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#66d5ee" label="Main Pigment"/>
+        <xvg:param name="accent" type="colour" default="#4bcae8" label="Second Pigment"/>
+        <xvg:param name="secondary" type="colour" default="#7edff4" label="Third Pigment"/>
+        <xvg:param name="highlight" type="colour" default="#f1fafc" alpha="false" label="Veins"/>
+      </xvg:group>
+
+      <xvg:group label="Marbling">
+        <xvg:param name="drops" type="int" default="140" min="20" max="150" step="1" clamp="true" label="Drops"/>
+        <xvg:param name="sizes" type="number" default="0.7" min="0" max="1" step="0.05" clamp="true"
+          label="Size Range"/>
+        <xvg:param name="veins" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Veins"/>
+        <xvg:param name="swirl" type="number" default="0.3" min="0" max="2" step="0.05" clamp="true" label="Swirl"/>
+        <xvg:param name="comb" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Comb"/>
+        <xvg:param name="teeth" type="int" default="8" min="2" max="24" step="1" clamp="true" label="Comb Teeth"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+
+      <xvg:group label="Pigment">
+        <xvg:param name="rims" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true" label="Rims"/>
+        <xvg:param name="bleed" type="number" default="0.25" min="0" max="1" step="0.05" clamp="true" label="Bleed"/>
+        <xvg:param name="bubbles" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Bubbles"/>
+        <xvg:param name="grain" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Grain"/>
+        <xvg:param name="relief" type="number" default="1" min="0" max="2" step="0.05" clamp="true"
+          label="Paper Relief"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:prolog><![CDATA[
+      declare function local:random($i, $k) {
+        let $h := math:sin($i * 12.9898 + $k * 78.233 + $seed * 3.7191) * 43758.5453
+        return $h - floor($h)
+      };
+
+      (: The relative radius of a drop :)
+
+      declare function local:spread($k) {
+        math:exp(1.6 * $sizes * (local:random($k, 3) + local:random($k, 4) + local:random($k, 5) - 1.5))
+      };
+
+      (: The scale of a range of drops, so that together they have half of the area of the paint :)
+
+      declare function local:scale($from, $to) {
+        math:sqrt(0.5 * $paint div (3.14159 * sum(for $k in xs:integer($from) to xs:integer($to)
+          let $s := local:spread($k) return $s * $s)))
+      };
+
+      (: Lifts one drop from the bath.  A drop of radius r pushes the paint around it outwards, from a distance s to
+         sqrt(s * s + r * r).  Reversing that gives the place each point was at before the drop fell: p is the place,
+         in tiles, and h and g are described below.  The push fades to nothing at half a tile, and distances wrap
+         around the tile, so that it repeats.
+
+         h is 0 until the point is found to lie in a drop, and then the number of the drop plus a fraction that rises
+         from 0 at its rim to 1 at its centre.  Adding h to the distance, a million times over, rules out any older
+         drops beneath it.  g is the distance to the nearest rim.  Inside a drop the square root of a negative
+         push uses the zero domain policy, placing the point at the centre.
+
+         The filter works in batches of up to 192 steps, and everything still in use between two of them has to be
+         stored.  Changing the colour space, which has no effect on numbers, begins a new batch after every eight whole
+         drops, when only p, h and g are in use. :)
+
+      declare function local:drop($k) {
+        let $slot := ($k * $stride) mod ($across * $across)
+        let $even := $k <= $across * $across
+        let $x := if ($even)
+          then (($slot mod $across) + 0.5 * (($slot idiv $across) mod 2) + 0.9 * local:random($k, 1)) div $across
+          else local:random($k, 1)
+        let $y := if ($even) then (($slot idiv $across) + 0.9 * local:random($k, 2)) div $across
+          else local:random($k, 2)
+        let $r := min((0.26, local:spread($k) * (if ($even) then $evenScale else $lateScale)))
+        let $far := 0.25 - $r * $r
+        let $p := concat('p', $k), $h := concat('h', $k), $g := concat('g', $k)
+        let $c := if ((($drops - $k) idiv 8) mod 2 = 1) then 'sRGB' else 'linearRGB'
+        return (
+          (<xvg:feMath color-interpolation-filters="{$c}" outputMode="vector" in="{$p}" operator="subtract"
+             valueB="{$x} {$y}" result="d"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" outputMode="vector" in="d" operator="round" result="whole"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" outputMode="vector" in="d" operator="subtract" in2="whole"
+            result="e"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="e" operator="dot" in2="e" result="q"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="q" operator="multiply" valueB="{1 div ($r * $r)}"
+            result="u0"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="{$h}" operator="multiply" valueB="1000000"
+            result="covered"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="u0" operator="add" in2="covered" result="u"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="none" valueA="1" operator="subtract" in2="u"
+            result="v"/>),
+
+          (<xvg:feMath color-interpolation-filters="{$c}" in="v" operator="abs" result="rim0"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="rim0" operator="multiply" valueB="{320 * $r}"
+            result="rim1"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="{$g}" operator="min" in2="rim1"
+            result="{concat('g', $k - 1)}"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="v" operator="greater" valueB="0" result="inside"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="v" operator="add" valueB="{$k}" result="name"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="inside" operator="multiply" in2="name" result="found"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="{$h}" operator="add" in2="found"
+            result="{concat('h', $k - 1)}"/>),
+
+          (<xvg:feMath color-interpolation-filters="{$c}" in="none" valueA="{0.25 div $far}" operator="lerp"
+             valueB="{-0.75 div $far}" in3="q" result="fade0"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="fade0" operator="max" valueB="0" result="fade1"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="fade1" operator="multiply" in2="fade1" result="fade"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="fade" operator="divide" in2="u" result="push0"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="none" valueA="1" operator="subtract" in2="push0"
+            result="push1"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="push1" operator="sqrt" domainPolicy="zero"
+            result="push2"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="push2" operator="subtract" valueB="1" result="push"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" outputMode="vector" in="e" operator="multiply" in2="push"
+            result="move"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" outputMode="vector" in="{$p}" operator="add" in2="move"
+            result="{concat('p', $k - 1)}"/>))
+      };
+    ]]></xvg:prolog>
+
+    <!-- The first half of the drops fall evenly on the clear bath, on a grid of this many cells across.  The rest fall
+         anywhere, squeezing the gaps between the first into veins. -->
+
+    <xvg:let name="across" expr="xs:integer(max((2, round(math:sqrt(0.5 * $drops)))))"/>
+    <xvg:let name="stride" expr="if ($across = 7) then 11 else 7"/>
+
+    <!-- Skip the coordinate passes for an idle comb or still bath. -->
+
+    <xvg:let name="combed" expr="if ($comb = 0) then 'at0' else 'at2'"/>
+    <xvg:let name="stirred" expr="if ($swirl = 0) then $combed else 'at8'"/>
+
+    <!-- The total area of the drops, in tiles. -->
+
+    <xvg:let name="paint" expr="3.3 - $veins"/>
+    <xvg:let name="evenScale" expr="local:scale(1, $across * $across)"/>
+    <xvg:let name="lateScale" expr="local:scale($across * $across + 1, xs:integer($drops))"/>
+
+    <!-- The filter region extends 8 units beyond the tile on every side, so that the blurs and the lighting see the
+         neighbouring tiles.  Everything repeats after 640 units. -->
+
+    <filter id="graphicMarbledPaperFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="-8" y="-8" width="656" height="656" color-interpolation-filters="sRGB">
+
+      <xvg:maps diffuse="albedo" bump="paper" bumpScale="{0.27 * $relief}" normalScale="{0.27 * $relief}"
+        normalEdge="repeat" roughness="finishRoughness"/>
+
+      <!-- The marbling is worked out backwards.  Beginning with where each point is on the finished sheet, undo the
+           comb and the stirring, and then lift the drops one at a time from the last to the first.  The point belongs
+           to the first drop found to cover it, or to a vein if there is none. -->
+
+      <xvg:feMath operator="position" outputMode="vector" result="unit"/>
+      <xvg:feMath in="unit" operator="multiply" valueB="656" outputMode="vector" result="user"/>
+      <xvg:feMath in="user" operator="subtract" valueB="8" outputMode="vector" result="at0"/>
+
+      <!-- Each tooth of the comb drags the paint into a sharp point.  It is drawn up and then down, half a tooth
+           along. -->
+
+      <xvg:query><![CDATA[
+        for $i in 1 to (if ($comb = 0) then 0 else 2)
+        let $drag := (if ($i = 1) then 1 else -1) * 110 * $comb * math:sqrt(8 div $teeth)
+        return (
+          <xvg:feMath in="{concat('at', $i - 1)}" operator="vecX" result="tooth0"/>,
+          <xvg:feMath in="tooth0" operator="multiply" valueB="{$teeth div 640}" result="tooth1"/>,
+          <xvg:feMath in="tooth1" operator="add" valueB="{0.5 * $i}" result="tooth2"/>,
+          <xvg:feMath in="tooth2" operator="fract" result="tooth3"/>,
+          <xvg:feMath in="tooth3" operator="subtract" valueB="0.5" result="tooth4"/>,
+          <xvg:feMath in="tooth4" operator="abs" result="tooth5"/>,
+          <xvg:feMath in="tooth5" operator="multiply" valueB="-7" result="tooth6"/>,
+          <xvg:feMath in="tooth6" operator="exp" result="tooth7"/>,
+          <xvg:feMath in="tooth7" operator="multiply" valueB="{concat('0 ', $drag)}" outputMode="vector"
+            result="tooth"/>,
+          <xvg:feMath in="{concat('at', $i - 1)}" operator="add" in2="tooth" outputMode="vector"
+            result="{concat('at', $i)}"/>)
+      ]]></xvg:query>
+
+      <!-- Stirring is a series of waves, sideways and then lengthways, that become smaller. -->
+
+      <xvg:query><![CDATA[
+        for $i in 1 to (if ($swirl = 0) then 0 else 6)
+        let $at := if ($i = 1) then $combed else concat('at', $i + 1)
+        let $count := (3, 3, 2, 2, 1, 1)[$i], $size := $swirl * (12, 12, 26, 26, 60, 60)[$i]
+        let $sideways := $i mod 2 = 0
+        return (
+          <xvg:feMath in="{$at}" operator="{if ($sideways) then 'vecY' else 'vecX'}"
+            result="wave0"/>,
+          <xvg:feMath in="wave0" operator="multiply" valueB="{6.2831853 * $count div 640}" result="wave1"/>,
+          <xvg:feMath in="wave1" operator="add" valueB="{6.2831853 * local:random($i, 9)}" result="wave2"/>,
+          <xvg:feMath in="wave2" operator="sin" result="wave3"/>,
+          <xvg:feMath in="wave3" operator="multiply"
+            valueB="{if ($sideways) then concat($size, ' 0') else concat('0 ', $size)}" outputMode="vector"
+            result="wave"/>,
+          <xvg:feMath in="{$at}" operator="add" in2="wave" outputMode="vector"
+            result="{concat('at', $i + 2)}"/>)
+      ]]></xvg:query>
+
+      <xvg:feMath in="{$stirred}" operator="multiply" valueB="0.0015625" outputMode="vector"
+        result="{concat('p', $drops)}"/>
+      <xvg:feMath in="none" valueA="0" operator="add" valueB="0" result="{concat('h', $drops)}"/>
+      <xvg:feMath in="none" valueA="1000" operator="add" valueB="0" result="{concat('g', $drops)}"/>
+
+      <!-- Split into parts, because an expression can only create 4096 nodes. -->
+
+      <xvg:query expr="for $i in 0 to 49 return if ($i lt $drops) then local:drop($drops - $i) else ()"/>
+      <xvg:query expr="for $i in 50 to 99 return if ($i lt $drops) then local:drop($drops - $i) else ()"/>
+      <xvg:query expr="for $i in 100 to 149 return if ($i lt $drops) then local:drop($drops - $i) else ()"/>
+
+      <!-- Coverage of the veins.  The distance to a rim is given a sign, so that it falls steadily from the drops to
+           the veins, and dividing it by its slope gives the true distance.  Rims that are not beside a vein are masked
+           out. -->
+
+      <xvg:feMath in="h0" operator="equal" valueB="0" result="bare"/>
+      <xvg:feMath in="none" valueA="1" operator="lerp" valueB="-1" in3="bare" result="side"/>
+      <xvg:feMath in="g0" operator="multiply" in2="side" result="depth"/>
+      <xvg:feEdge in="depth" outputMode="magnitude" result="fall1"/>
+      <xvg:feMath in="fall1" operator="max" valueB="0.05" result="fall"/>
+      <xvg:feMath in="depth" operator="divide" in2="fall" result="reach"/>
+      <feGaussianBlur in="bare" stdDeviation="0.8" xvg:outputMode="height" result="beside0"/>
+      <xvg:feMath in="beside0" operator="smoothstep" valueB="0.02" valueC="0.15" result="beside"/>
+      <xvg:feMath in="reach" operator="smoothstep" valueB="0.7" valueC="-0.7" result="vein0"/>
+      <xvg:feMath in="vein0" operator="multiply" in2="beside" result="vein"/>
+
+      <!-- A pale line around each drop. -->
+
+      <xvg:feEdge in="g0" outputMode="magnitude" result="slope1"/>
+      <xvg:feMath in="slope1" operator="max" valueB="0.05" result="slope"/>
+      <xvg:feMath in="g0" operator="divide" in2="slope" result="near"/>
+      <xvg:feMath in="near" operator="smoothstep" valueB="1.6" valueC="0.2" result="line0"/>
+      <xvg:feMath in="line0" operator="multiply" valueB="{0.7 * $rims}" result="line"/>
+
+      <!-- Pigment thins towards the edges of a drop. -->
+
+      <xvg:feMath in="h0" operator="fract" result="inward"/>
+      <xvg:feMath in="inward" operator="smoothstep" valueB="{0.35 + 0.4 * $bleed}" valueC="0" result="thin0"/>
+      <xvg:feMath in="thin0" operator="multiply" valueB="{0.75 * $bleed}" result="thin1"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="bare" result="inked"/>
+      <xvg:feMath in="thin1" operator="multiply" in2="inked" result="thin"/>
+
+      <xvg:feMath in="line" operator="max" in2="thin" result="pale0"/>
+      <xvg:feMath in="pale0" operator="max" in2="vein" result="pale1"/>
+
+      <!-- The number of a drop chooses its pigment and how strong it is. -->
+
+      <xvg:feMath in="h0" operator="floor" result="number"/>
+      <xvg:feMath in="number" operator="multiply" valueB="0.61803399" result="lot0"/>
+      <xvg:feMath in="lot0" operator="fract" result="lot1"/>
+      <xvg:feMath in="number" operator="multiply" valueB="0.7548777" result="strength0"/>
+      <xvg:feMath in="strength0" operator="fract" result="strength1"/>
+      <xvg:feMath in="strength1" operator="multiply" valueB="0.07" result="strength2"/>
+      <feGaussianBlur in="strength2" stdDeviation="0.5" xvg:outputMode="height" result="strength"/>
+
+      <!-- Burst bubbles leave feathered white spots. Skip the entire mask when Bubbles is zero. -->
+
+      <xvg:query><![CDATA[
+        if ($bubbles > 0) then (
+          <xvg:feCellular mode="f1" cellSize="20" period="32" origin="8" jitter="1" seed="{$seed + 7}"
+            outputMode="height" result="centre"/>,
+          <xvg:feCellular mode="cell" cellSize="20" period="32" origin="8" jitter="1" seed="{$seed + 7}"
+            outputMode="height" result="chance"/>,
+          <xvg:feMath in="chance" operator="smoothstep" valueB="{0.85 - 0.15 * $bubbles}" valueC="1.05"
+            result="hole0"/>,
+          <xvg:feMath in="hole0" operator="multiply" valueB="{0.13 * $bubbles}" result="hole"/>,
+          <xvg:feMath in="hole" operator="subtract" in2="centre" result="spot0"/>,
+          <xvg:feMath in="spot0" operator="smoothstep" valueB="-0.02" valueC="0.03" result="spot"/>,
+          <xvg:feMath in="pale1" operator="max" in2="spot" result="pale2"/>)
+        else ()
+      ]]></xvg:query>
+
+      <!-- The ink feathers a little into the fibres of the paper. -->
+
+      <feGaussianBlur in="{if ($bubbles > 0) then 'pale2' else 'pale1'}" stdDeviation="0.35"
+        xvg:outputMode="height" result="pale"/>
+
+      <!-- Pigment settles unevenly, in soft clouds and fine specks. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125" period="8" numOctaves="4" persistence="0.6"
+        angle="36.87" seed="{$seed + 3}" outputMode="height" result="cloud"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.2" period="128" numOctaves="2" persistence="0.6"
+        seed="{$seed + 5}" outputMode="height" result="paper"/>
+      <xvg:feMath in="cloud" operator="multiply" valueB="{0.13 * $grain}" result="mottle0"/>
+      <xvg:feMath in="paper" operator="multiply" valueB="{0.17 * $grain}" result="mottle1"/>
+      <xvg:feMath in="mottle0" operator="add" in2="mottle1" result="mottle2"/>
+      <xvg:feMath in="mottle2" operator="add" in2="strength" result="mottle3"/>
+      <xvg:feMath in="mottle3" operator="add" valueB="{0.965 - 0.15 * $grain}" result="density"/>
+
+      <xvg:feGradientMap in="lot1" result="pigment0">
+        <stop offset="0.3" stop-color="{$accent}"/>
+        <stop offset="0.36" stop-color="{$baseColour}"/>
+        <stop offset="0.66" stop-color="{$baseColour}"/>
+        <stop offset="0.72" stop-color="{$secondary}"/>
+      </xvg:feGradientMap>
+
+      <feGaussianBlur in="pigment0" stdDeviation="0.55" result="pigment"/>
+
+      <xvg:feMath in="pigment" operator="multiply" in2="density" outputMode="image" result="ink"/>
+
+      <feFlood flood-color="param(highlight)" result="veinColour"/>
+      <xvg:feMath in="ink" operator="lerp" in2="veinColour" in3="pale" outputMode="image" result="albedo"/>
+
+      <xvg:feMath in="none" valueA="0.85" operator="add" valueB="0" result="finishRoughness"/>
+
+      <xvg:feLighting in="paper" in2="albedo" surfaceScale="{0.27 * $relief}" diffuseConstant="1.305"
+        specularConstant="0" features="none">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+
+    <pattern id="pidPaperMarbledPaper" patternUnits="userSpaceOnUse" width="640" height="640" viewBox="0 0 640 640">
+      <rect x="-8" y="-8" width="656" height="656" fill="#fff" filter="url(#graphicMarbledPaperFX)"/>
+    </pattern>
+  </defs>
+
+  <rect x="-8" y="-8" width="656" height="656" fill="#fff" filter="url(#graphicMarbledPaperFX)"/>
+</svg>

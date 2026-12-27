@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-27 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+  <title>Washi paper</title>
+  <desc>Pale Japanese washi paper in the unryu style, with long fine fibres scattered through a translucent sheet.  Tan
+    fibres lie mostly across the sheet and white fibres mostly down it.  Lighting comes from the upper left.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#f9ecd0" label="Base Colour"/>
+        <xvg:param name="fibre" type="colour" alpha="false" label="Dark Fibres"/>
+        <xvg:param name="highlight" type="colour" alpha="false" label="Pale Fibres"/>
+      </xvg:group>
+
+      <xvg:group label="Paper">
+        <xvg:param name="fibres" type="number" default="1" min="0" max="2" step="0.05" clamp="true"
+          label="Fibre Density"/>
+        <xvg:param name="relief" type="number" default="1" min="0" max="3" step="0.05" clamp="true" label="Relief"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- The filter region extends 8 units beyond the tile on every side, so that the lighting sees the surface of the
+         neighbouring tiles.  Every generator repeats after 512 units and starts at the corner of the tile. -->
+
+    <filter id="paperWashiFX" filterUnits="userSpaceOnUse" x="-8" y="-8" width="528" height="528"
+      color-interpolation-filters="sRGB">
+
+      <!-- Pulp: a soft grain over the clouds of an uneven sheet. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.25" period="128" numOctaves="2"
+        persistence="0.7" seed="{$seed + 11}" outputMode="height" result="grain"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.015625 0.0234375" period="8 12" numOctaves="4"
+        persistence="0.6" seed="{$seed + 23}" outputMode="height" result="cloud"/>
+
+      <!-- Tan fibres: two sets of long strands that cross at a shallow angle, over a thin web of finer ones. -->
+
+      <xvg:feFlow seed="{$seed + 31}" angle="-24" fieldStrength="0.33" wavelengthX="256" wavelengthY="256"
+        cellWidth="64" cellHeight="64" periodX="8" periodY="8" originX="8" originY="8"
+        density="{1.8 * $fibres}" steps="22" stepLength="4.8" stepsJitter="0.7" strandWidth="0.75" widthJitter="0.4"
+        heightJitter="0.35" peakHeight="0.48" taper="0.3" result="rising"/>
+
+      <xvg:feFlow seed="{$seed + 37}" angle="12" fieldStrength="0.33" wavelengthX="256" wavelengthY="256"
+        cellWidth="64" cellHeight="64" periodX="8" periodY="8" originX="8" originY="8"
+        density="{1.4 * $fibres}" steps="19" stepLength="4.8" stepsJitter="0.7" strandWidth="0.75" widthJitter="0.4"
+        heightJitter="0.35" peakHeight="0.48" taper="0.3" result="falling"/>
+
+      <xvg:feFlow seed="{$seed + 41}" angle="-4" fieldStrength="0.45" wavelengthX="128" wavelengthY="128"
+        cellWidth="32" cellHeight="32" periodX="16" periodY="16" originX="8" originY="8"
+        density="{7 * $fibres}" steps="9" stepLength="4" stepsJitter="0.7" strandWidth="0.7" widthJitter="0.4"
+        heightJitter="0.9" peakHeight="0.3" taper="0.3" result="web"/>
+
+      <xvg:feMath in="rising" operator="max" in2="falling" result="strands"/>
+      <xvg:feMath in="strands" operator="max" in2="web" result="dark"/>
+
+      <!-- White fibres: shorter and denser, lying down the sheet. -->
+
+      <xvg:feFlow seed="{$seed + 53}" angle="76" fieldStrength="0.4" wavelengthX="128" wavelengthY="128"
+        cellWidth="32" cellHeight="32" periodX="16" periodY="16" originX="8" originY="8"
+        density="{6 * $fibres}" steps="8" stepLength="3.2" stepsJitter="0.7" strandWidth="0.75" widthJitter="0.4"
+        heightJitter="0.9" peakHeight="0.7" taper="0.3" result="left"/>
+      <xvg:feFlow seed="{$seed + 59}" angle="107" fieldStrength="0.4" wavelengthX="128" wavelengthY="128"
+        cellWidth="32" cellHeight="32" periodX="16" periodY="16" originX="8" originY="8"
+        density="{6 * $fibres}" steps="9" stepLength="3.2" stepsJitter="0.7" strandWidth="0.75" widthJitter="0.4"
+        heightJitter="0.9" peakHeight="0.7" taper="0.3" result="right"/>
+
+      <xvg:feMath in="left" operator="max" in2="right" result="pale"/>
+
+      <!-- Relief: the fibres stand slightly proud of the sheet. -->
+
+      <xvg:feMath in="dark" operator="max" in2="pale" result="raised"/>
+      <xvg:feMath in="grain" operator="add" in2="raised" result="height"/>
+
+      <!-- Colour.  A positive tone is mixed from the tan colour and a negative one from the white colour. -->
+
+      <xvg:feMath in="grain" operator="add" in2="cloud" result="stockGrain"/>
+      <xvg:feMath in="stockGrain" operator="subtract" valueB="1" result="variation"/>
+      <xvg:feMath in="variation" operator="multiply" valueB="0.3" result="pulp"/>
+      <xvg:feMath in="pulp" operator="add" in2="dark" result="laden"/>
+      <xvg:feMath in="laden" operator="subtract" in2="pale" result="tone"/>
+      <xvg:feMath in="tone" operator="clamp" valueB="0" valueC="1" result="darkMix"/>
+      <xvg:feMath in="tone" operator="clamp" valueB="-1" valueC="0" result="negative"/>
+      <xvg:feMath in="negative" operator="negate" result="paleMix"/>
+
+      <feFlood flood-color="param(baseColour)" result="stock"/>
+
+      <xvg:feMath in="stock" operator="multiply" valueB="0.87 0.71 0.45" outputMode="image" result="darkTone"/>
+      <xvg:feMath in="stock" operator="lerp" valueB="1 1 0.98" valueC="0.8" outputMode="image" result="paleTone"/>
+
+      <feFlood flood-color="param(fibre) none" result="darkInk"/>
+      <feFlood flood-color="param(highlight) none" result="paleInk"/>
+
+      <xvg:feMath in="stock" operator="lerp" in2="{if (xvg:defined('fibre')) then 'darkInk' else 'darkTone'}"
+        in3="darkMix" outputMode="image" result="laced"/>
+      <xvg:feMath in="laced" operator="lerp" in2="{if (xvg:defined('highlight')) then 'paleInk' else 'paleTone'}"
+        in3="paleMix" outputMode="image" result="albedo"/>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="{0.03 * $relief}" diffuseConstant="1.305"
+        specularConstant="0" features="none">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+
+    <pattern id="pidPaperWashi" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
+      <rect x="-8" y="-8" width="528" height="528" fill="#fff" filter="url(#paperWashiFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidPaperWashi)"/>
+</svg>

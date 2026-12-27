@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-27 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+  <title>Newsprint</title>
+  <desc>Coarse grey newsprint made from recycled pulp, with tangled fibres and specks of old ink.  Lighting comes from
+    the upper left.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#cdc6bd" label="Base Colour"/>
+        <xvg:param name="fibre" type="colour" alpha="false" label="Fibres"/>
+        <xvg:param name="ink" type="colour" default="#34363c" alpha="false" label="Ink"/>
+      </xvg:group>
+
+      <xvg:group label="Paper">
+        <xvg:param name="specks" type="number" default="1" min="0" max="3" step="0.05" clamp="true"
+          label="Ink Specks"/>
+        <xvg:param name="colourSpecks" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true"
+          label="Coloured Specks"/>
+        <xvg:param name="relief" type="number" default="1" min="0" max="3" step="0.05" clamp="true" label="Relief"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- The filter region extends 8 units beyond the tile on every side, so that the lighting sees the surface of the
+         neighbouring tiles.  Every generator repeats after 512 units and starts at the corner of the tile.  The noises
+         are turned off the axes of the tile, as their octaves would otherwise meet in a crease along its edges. -->
+
+    <filter id="paperNewsprintFX" filterUnits="userSpaceOnUse" x="-8" y="-8" width="528" height="528"
+      color-interpolation-filters="sRGB">
+
+      <!-- Pulp: a coarse grain over the clouds of an uneven sheet. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.40625" period="208" angle="-27" numOctaves="2"
+        persistence="0.7" seed="{$seed + 11}" outputMode="height" result="grain"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.03125" period="16" angle="33" numOctaves="4"
+        persistence="0.6" seed="{$seed + 23}" outputMode="height" result="cloud"/>
+
+      <!-- Fibres: a felted mat of two layers that cross, under a scatter of coarse brown fibres. -->
+
+      <xvg:feFlow mode="lic" seed="{$seed + 31}" angle="-38" fieldStrength="0.5" wavelengthX="16"
+        wavelengthY="16" octaves="2" cellWidth="8" cellHeight="8" periodX="64" periodY="64" originX="8" originY="8"
+        steps="2" stepLength="1.5" strandWidth="1" result="rising"/>
+      <xvg:feFlow mode="lic" seed="{$seed + 37}" angle="32" fieldStrength="0.5" wavelengthX="16"
+        wavelengthY="16" octaves="2" cellWidth="8" cellHeight="8" periodX="64" periodY="64" originX="8" originY="8"
+        steps="2" stepLength="1.5" strandWidth="1" result="falling"/>
+
+      <xvg:feMath in="rising" operator="lerp" in2="falling" valueC="0.5" result="mat"/>
+
+      <xvg:feFlow seed="{$seed + 47}" fieldStrength="0.85" wavelengthX="64" wavelengthY="64" octaves="2"
+        cellWidth="16" cellHeight="16" periodX="32" periodY="32" originX="8" originY="8" density="4.5"
+        steps="8" stepLength="1.2" stepsJitter="0.8" strandWidth="0.9" widthJitter="0.4" heightJitter="0.5"
+        peakHeight="0.36" taper="0.3" result="coarse"/>
+
+      <!-- Specks: flakes of old ink, most of them fine.  A few keep some colour. -->
+
+      <xvg:feFlow seed="{$seed + 53}" fieldStrength="0.9" wavelengthX="64" wavelengthY="64"
+        cellWidth="16" cellHeight="16" periodX="32" periodY="32" originX="8" originY="8" density="{$specks}"
+        steps="2" stepLength="0.6" stepsJitter="0.9" strandWidth="1.2" widthJitter="0.6" heightJitter="0.5"
+        peakHeight="0.36" taper="0.6" result="fine"/>
+      <xvg:feFlow seed="{$seed + 59}" fieldStrength="0.9" wavelengthX="64" wavelengthY="64"
+        cellWidth="64" cellHeight="64" periodX="8" periodY="8" originX="8" originY="8" density="{1.8 * $specks}"
+        steps="3" stepLength="0.7" stepsJitter="0.9" strandWidth="2.2" widthJitter="0.5" heightJitter="0.3"
+        peakHeight="0.38" taper="0.5" result="flakes"/>
+      <xvg:feMath in="fine" operator="max" in2="flakes" result="inked"/>
+
+      <xvg:feFlow seed="{$seed + 61}" fieldStrength="0.9" wavelengthX="64" wavelengthY="64"
+        cellWidth="64" cellHeight="64" periodX="8" periodY="8" originX="8" originY="8" density="{0.9 * $specks}"
+        steps="2" stepLength="0.7" stepsJitter="0.9" strandWidth="2" widthJitter="0.5" heightJitter="0.4"
+        peakHeight="{$colourSpecks}" taper="0.5" result="tinted"/>
+      <xvg:feFlow seed="{$seed + 61}" fieldStrength="0.9" wavelengthX="64" wavelengthY="64"
+        cellWidth="64" cellHeight="64" periodX="8" periodY="8" originX="8" originY="8" density="{0.9 * $specks}"
+        steps="2" stepLength="0.7" stepsJitter="0.9" strandWidth="2" widthJitter="0.5" heightJitter="0.4"
+        content="id" taper="0.5" result="tintChoice"/>
+
+      <!-- Relief. -->
+
+      <xvg:feMath in="grain" operator="add" in2="mat" result="tooth"/>
+      <xvg:feMath in="tooth" operator="add" in2="coarse" result="height"/>
+
+      <!-- Colour.  The felt and clouds shade the paper evenly, and the fibres and specks are translucent, as they lie
+           within the pulp. -->
+
+      <xvg:feMath in="tooth" operator="subtract" valueB="1" result="feltTone"/>
+      <xvg:feMath in="feltTone" operator="multiply" valueB="0.15" result="felt"/>
+      <xvg:feMath in="cloud" operator="subtract" valueB="0.5" result="cloudTone"/>
+      <xvg:feMath in="cloudTone" operator="multiply" valueB="0.06" result="cloudShade"/>
+      <xvg:feMath in="felt" operator="add" in2="cloudShade" result="shade"/>
+      <xvg:feMath in="shade" operator="add" valueB="1" result="tone"/>
+
+      <feFlood flood-color="param(baseColour)" result="stock"/>
+      <feFlood flood-color="param(ink)" result="inkFlood"/>
+
+      <xvg:query><![CDATA[
+        if (xvg:defined('fibre')) then
+          <feFlood flood-color="{$fibre}" result="fibreTone"/>
+        else
+          <xvg:feMath in="stock" operator="multiply" valueB="0.87 0.67 0.44"
+            outputMode="image" result="fibreTone"/>
+      ]]></xvg:query>
+
+      <xvg:feGradientMap in="tintChoice" result="tints">
+        <stop offset="0" stop-color="#a34a44"/>
+        <stop offset="0.35" stop-color="#a34a44"/>
+        <stop offset="0.4" stop-color="#3f7f9f"/>
+        <stop offset="0.7" stop-color="#3f7f9f"/>
+        <stop offset="0.75" stop-color="#b98a3c"/>
+        <stop offset="1" stop-color="#b98a3c"/>
+      </xvg:feGradientMap>
+
+      <xvg:feMath in="stock" operator="multiply" in2="tone" outputMode="image" result="pulp"/>
+      <xvg:feMath in="pulp" operator="lerp" in2="fibreTone" in3="coarse" outputMode="image" result="fibred"/>
+      <xvg:feMath in="fibred" operator="lerp" in2="tints" in3="tinted" outputMode="image" result="flecked"/>
+      <xvg:feMath in="flecked" operator="lerp" in2="inkFlood" in3="inked" outputMode="image" result="albedo"/>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="{0.035 * $relief}" diffuseConstant="1.305"
+        specularConstant="0" features="none">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+
+    <pattern id="pidPaperNewsprint" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
+      <rect x="-8" y="-8" width="528" height="528" fill="#fff" filter="url(#paperNewsprintFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidPaperNewsprint)"/>
+</svg>

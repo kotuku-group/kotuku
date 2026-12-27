@@ -1,0 +1,320 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-27 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+  <title>Creased Paper</title>
+  <desc>Creased paper with optional notebook, grid, music or ledger ruling. The ink follows the folds.
+    Flip Lighting moves the light from upper left to lower right. Drying softens the folds in both the preview
+    and the exported surface maps.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Pattern">
+        <xvg:param name="seed" type="int" default="15283" min="1" max="99999" label="Seed" strict="false"/>
+        <xvg:param name="sizeFactor" type="number" default="1" min="0.01" max="4" step="0.1" label="Size"
+          expr="max((0.01, $sizeFactor))"/>
+        <xvg:param name="seamless" type="bool" default="true" label="Seamless Tiling"
+          expr="if ($seamless) then 1 else 0"/>
+      </xvg:group>
+
+      <xvg:group label="Paper">
+        <xvg:param name="ruling" type="string" default="ruled" label="Paper Ruling"
+          expr="if ($ruling = ('plain', '1')) then 'plain'
+                else if ($ruling = ('squared', '3')) then 'squared'
+                else if ($ruling = ('dotted', 'engineering', 'isometric', 'manuscript', 'ledger', 'hexagonal'))
+                  then $ruling
+                else 'ruled'">
+          <xvg:option value="plain" label="Plain"/>
+          <xvg:option value="ruled" label="Ruled"/>
+          <xvg:option value="squared" label="Squared"/>
+          <xvg:option value="dotted" label="Dot Grid"/>
+          <xvg:option value="engineering" label="Engineering"/>
+          <xvg:option value="isometric" label="Isometric"/>
+          <xvg:option value="manuscript" label="Music Manuscript"/>
+          <xvg:option value="ledger" label="Ledger"/>
+          <xvg:option value="hexagonal" label="Hexagonal"/>
+        </xvg:param>
+        <xvg:param name="plainPaperColour" type="colour" alpha="false" hidden="true"/>
+        <xvg:param name="paperColour" type="colour" alpha="false" label="Paper Colour"
+          expr="xvg:str('paperColour', xvg:str('plainPaperColour', '#ffffff'))"/>
+        <xvg:param name="wrinkles" type="number" default="0.55" min="0" max="1" step="0.01" clamp="true"
+          label="Wrinkles"/>
+        <xvg:param name="driedPaperEffect" type="number" default="0" min="0" max="1" step="0.01" clamp="true"
+          label="Dried Paper Effect"/>
+        <xvg:param name="flipLighting" type="bool" default="0" label="Flip Lighting"/>
+      </xvg:group>
+
+      <xvg:group label="Print">
+        <xvg:param name="rulingColour" type="colour" alpha="false" label="Ruling Colour"
+          desc="Overrides the ink of the selected ruling."/>
+        <xvg:param name="accentColour" type="colour" alpha="false" label="Accent Colour"
+          desc="Ink for the ruled margin, major engineering lines or ledger columns."/>
+        <xvg:param name="rulingDensity" type="number" default="1" min="0.5" max="2" step="0.05" clamp="true"
+          label="Ruling Density" desc="Higher values fit more lines or cells on the same sheet."/>
+        <xvg:param name="rulingOpacity" type="number" default="1" min="0" max="1" step="0.01" clamp="true"
+          label="Ruling Opacity"/>
+        <xvg:param name="showMargin" type="bool" default="true" label="Show Margin"
+          desc="Draw a left margin on ruled paper."/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- The pulp uses ordinary octaves. The grid follows the folds without random shifts at the grid joins. -->
+
+    <xvg:let name="repeat" expr="if ($seamless) then max((1, round($sizeFactor))) else $sizeFactor"/>
+    <xvg:let name="edge" expr="if ($seamless) then 'repeat' else 'clamp'"/>
+    <xvg:let name="blurEdge" expr="if ($seamless) then 'wrap' else 'duplicate'"/>
+    <xvg:let name="base" expr="8.476 * math:pow(0.105 + 0.45 * $wrinkles, 1.446) * $repeat"/>
+    <xvg:let name="patches" expr="3.8 * $repeat"/>
+    <xvg:let name="count" expr="(0.45 + 6 * $wrinkles) * $repeat"/>
+    <xvg:let name="cells" expr="if ($seamless) then max((1, round($count))) else $count"/>
+    <xvg:let name="foldDepth" expr="44 div $repeat"/>
+    <xvg:let name="aoRadius" expr="4 div $repeat"/>
+
+    <!-- Round the finest creases at high wrinkle counts before applying the drying effect. -->
+
+    <xvg:let name="softness" expr="max((0, 2 * ($wrinkles - 0.65)))"/>
+
+    <!-- In seamless mode each tile contains whole motifs, including the large divisions and complete staves. -->
+
+    <xvg:prolog><![CDATA[
+      declare function local:period($n) {
+        let $cycles := $n * $rulingDensity
+        return if ($seamless) then round($cycles) else $cycles
+      };
+
+      (: Fold each rectangular repeat into distances from its nearest grid intersection. :)
+
+      declare function local:grid($nx, $ny, $id) {
+        <xvg:feMath in="uv" operator="multiply" valueB="{$nx} {$ny}" outputMode="vector" result="{$id}Grid"/>,
+        <xvg:feMath in="{$id}Grid" operator="round" outputMode="vector" result="{$id}Nearest"/>,
+        <xvg:feMath in="{$id}Grid" operator="subtract" in2="{$id}Nearest" outputMode="vector" result="{$id}Delta"/>,
+        <xvg:feMath in="{$id}Delta" operator="abs" outputMode="vector" result="{$id}Axes"/>,
+        <xvg:feMath in="{$id}Axes" operator="vecX" result="{$id}X"/>,
+        <xvg:feMath in="{$id}Axes" operator="vecY" result="{$id}Y"/>
+      };
+    ]]></xvg:prolog>
+
+    <xvg:let name="printed" expr="$ruling != 'plain' and $rulingOpacity > 0"/>
+    <xvg:let name="accented" expr="($ruling = 'ruled' and $showMargin) or $ruling = ('engineering', 'ledger')"/>
+    <xvg:let name="printResult" expr="if ($rulingOpacity &lt; 1) then 'print' else 'albedo'"/>
+
+    <!-- Keep fine strokes visible at high densities. Staff lines are already about one pixel wide at 512. -->
+
+    <xvg:let name="pen" expr="xvg:clamp($repeat * $rulingDensity * 0.75, 1, 2.5)"/>
+    <xvg:let name="staffWidth" expr="xvg:clamp($repeat * local:period(8) * 0.02125, 0.17, 0.36)"/>
+
+    <!-- Use the original floating-point ink colours unless a colour override is supplied. -->
+
+    <xvg:let name="ink" expr="if ($ruling = 'ruled') then '0.285 0.754 0.907'
+      else if ($ruling = 'dotted') then '0.32 0.43 0.53'
+      else if ($ruling = 'manuscript') then '0.27 0.26 0.29'
+      else if ($ruling = ('engineering', 'ledger')) then '0.58 0.80 0.69'
+      else '0.42 0.773 0.814'"/>
+    <xvg:let name="accent" expr="if ($ruling = 'engineering') then '0.26 0.58 0.47'
+      else if ($ruling = 'ledger') then '0.81 0.41 0.39'
+      else '0.899 0.143 0.143'"/>
+
+    <filter id="paperCreasedFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$foldDepth}" normal="normals" ao="ao"
+        roughness="roughness" metallic="metallic" reflectivity="reflectivity"/>
+
+      <!-- Pulp noise sets the base height. A second field varies the depth of the folds across the sheet. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$base div 512}" period="{$base * $seamless}"
+        seed="{$seed + 22195}" persistence="{0.125 + 0.535 * $wrinkles}" numOctaves="4"
+        outputMode="height" result="pulp"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$patches div 512}" period="{$patches * $seamless}"
+        seed="{$seed + 6586}" outputMode="height" result="patch"/>
+      <xvg:feGrade in="patch" contrast="{0.66 * $wrinkles}" result="range"/>
+
+      <!-- Subtract squared distances on the same lattice to form planar facets. -->
+
+      <xvg:feCellular mode="f1" seed="{$seed + 18537}" cellSize="{512 div $cells}" period="{$cells * $seamless}"
+        numOctaves="{round(1 + 5.65 * $wrinkles)}" persistence="{0.25 + 0.41 * $wrinkles}" outputMode="height"
+        octaveProfile="Gamma(gamma=-0.25)" result="nearestSquared"/>
+
+      <xvg:feCellular mode="f2" seed="{$seed + 18537}" cellSize="{512 div $cells}" period="{$cells * $seamless}"
+        numOctaves="{round(1 + 5.65 * $wrinkles)}" persistence="{0.25 + 0.41 * $wrinkles}" outputMode="height"
+        octaveProfile="Gamma(gamma=-0.25)" result="secondSquared"/>
+
+      <xvg:feMath in="pulp" operator="multiply" valueB="0.625" result="background"/>
+      <xvg:feMath in="secondSquared" operator="subtract" in2="nearestSquared" result="facets"/>
+      <xvg:feMath in="facets" operator="multiply" valueB="0.74" result="depth"/>
+      <xvg:feMath in="depth" operator="add" valueB="0.255" result="stones"/>
+      <xvg:feMath in="background" operator="lerp" valueB="1" in3="stones" result="paperHeight"/>
+      <xvg:feMath in="range" operator="clamp" valueB="0" valueC="1" result="bounded"/>
+      <xvg:feMath in="bounded" operator="add" valueB="{$wrinkles}" result="shift"/>
+      <xvg:feMath in="shift" operator="multiply" valueB="0.518363" result="angle"/>
+      <xvg:feMath in="angle" operator="tan" result="contrast"/>
+      <xvg:feMath in="paperHeight" operator="subtract" valueB="0.5" result="centred"/>
+      <xvg:feMath in="centred" operator="multiply" in2="contrast" result="folds"/>
+
+      <!-- Soften the sheet before deriving surface directions and displacing the print. -->
+
+      <xvg:feMath in="folds" operator="add" valueB="0.5" result="raised"/>
+      <xvg:feMath in="raised" operator="clamp" valueB="0" valueC="1" result="relief"/>
+      <feGaussianBlur in="relief" stdDeviation="{($softness + 2.56 * $driedPaperEffect) div $repeat}"
+        xvg:outputMode="height" edgeMode="{$blurEdge}" result="height"/>
+
+      <!-- Each axis of the print follows the local slope, independently of the light direction. -->
+
+      <xvg:query><![CDATA[
+        if ($printed) then (
+          <xvg:feEdge in="height" outputMode="gradient" kernelUnitLength="{2.5 div $repeat}"
+            strength="{0.25 div $repeat}" edgeMode="{$edge}" result="warp"/>,
+          <xvg:feMath operator="position" outputMode="vector" result="position"/>,
+          <xvg:feMath in="position" operator="multiply" valueB="{$repeat}" outputMode="vector" result="sheet"/>,
+          <xvg:feMath in="sheet" operator="subtract" in2="warp" outputMode="vector" result="uv"/>)
+        else ()
+      ]]></xvg:query>
+
+      <!-- Horizontal rules share their row spacing. The margin appears once across the full sheet.
+           A ledger has a wide entry column and a narrower amount column in each repeat. -->
+
+      <xvg:query><![CDATA[
+        if ($printed and $ruling = ('ruled', 'ledger')) then (
+          <xvg:feMath in="uv" operator="vecY" result="y"/>,
+          <xvg:feMath in="y" operator="multiply" valueB="{local:period(31)}" result="rows"/>,
+          <xvg:feMath in="rows" operator="fract" result="row"/>,
+          <feComponentTransfer in="row" result="line"
+            xvg:profile="Impulse(position=-0.666666,width=0.175,plateau=0.125,balance=0.33)"/>,
+          if ($accented) then (
+            <xvg:feMath in="uv" operator="vecX" result="x"/>,
+            if ($ruling = 'ledger') then (
+              <xvg:feMath in="x" operator="multiply" valueB="{local:period(5)}" result="columns"/>,
+              <xvg:feMath in="columns" operator="fract" result="column"/>,
+              <xvg:feMath in="column" operator="subtract" valueB="0.5" result="centre"/>,
+              <xvg:feMath in="centre" operator="abs" result="offset"/>,
+              <xvg:feMath in="offset" operator="subtract" valueB="0.125" result="divider"/>,
+              <xvg:feMath in="divider" operator="abs" result="gap"/>,
+              <xvg:feMath in="gap" operator="smoothstep" valueB="{0.014 * $pen}" valueC="0" result="mark"/>)
+            else (
+              <xvg:feMath in="x" operator="divide" valueB="{$repeat}" result="column"/>,
+              <feComponentTransfer in="column" result="margin"
+                xvg:profile="Impulse(position=-0.75,width=0.0125,plateau=0.25,balance=0.33)"/>,
+              <xvg:feMath in="margin" operator="multiply" valueB="0.72" result="mark"/>))
+          else ())
+        else ()
+      ]]></xvg:query>
+
+      <!-- Each stave has a central line, two neighbours on either side and space above and below. -->
+
+      <xvg:query><![CDATA[
+        if ($printed and $ruling = 'manuscript') then (
+          <xvg:feMath in="uv" operator="vecY" result="y"/>,
+          <xvg:feMath in="y" operator="multiply" valueB="{local:period(8)}" result="staves"/>,
+          <xvg:feMath in="staves" operator="fract" result="stave"/>,
+          <xvg:feMath in="stave" operator="subtract" valueB="0.5" result="centre"/>,
+          <xvg:feMath in="centre" operator="multiply" valueB="10" result="steps"/>,
+          <xvg:feMath in="steps" operator="round" result="nearest"/>,
+          <xvg:feMath in="nearest" operator="clamp" valueB="-2" valueC="2" result="staffLine"/>,
+          <xvg:feMath in="steps" operator="subtract" in2="staffLine" result="offset"/>,
+          <xvg:feMath in="offset" operator="abs" result="gap"/>,
+          <xvg:feMath in="gap" operator="smoothstep" valueB="{$staffWidth}" valueC="-0.01" result="line"/>)
+        else ()
+      ]]></xvg:query>
+
+      <!-- Engineering paper subdivides each major square into five equal intervals on each axis. -->
+
+      <xvg:query><![CDATA[
+        if ($printed and $ruling = ('squared', 'dotted', 'engineering')) then (
+          if ($ruling = 'engineering') then (
+            local:grid(local:period(7), local:period(7), 'major'),
+            <xvg:feMath in="majorX" operator="min" in2="majorY" result="division"/>,
+            <xvg:feMath in="division" operator="smoothstep" valueB="{0.024 * $pen}" valueC="0" result="mark"/>,
+            local:grid(5 * local:period(7), 5 * local:period(7), 'cell'))
+          else local:grid(local:period(28), local:period(28), 'cell'),
+          if ($ruling = 'dotted') then (
+            <xvg:feMath in="cellAxes" operator="length" result="radius"/>,
+            <xvg:feMath in="radius" operator="smoothstep" valueB="{0.1 * $pen}" valueC="0.035" result="line"/>)
+          else (
+            <xvg:feMath in="cellX" operator="min" in2="cellY" result="inset"/>,
+            <xvg:feMath in="inset" operator="smoothstep" valueB="{0.089 * $pen}" valueC="-0.005" result="line"/>))
+        else ()
+      ]]></xvg:query>
+
+      <!-- In a folded isometric cell both diagonals coincide. The verticals run along both sides. -->
+
+      <xvg:query><![CDATA[
+        if ($printed and $ruling = 'isometric') then (
+          local:grid(local:period(12), local:period(21), 'cell'),
+          <xvg:feMath in="cellX" operator="subtract" in2="cellY" result="diagonal"/>,
+          <xvg:feMath in="diagonal" operator="abs" result="slopeGap"/>,
+          <xvg:feMath in="none" valueA="0.5" operator="subtract" in2="cellX" result="right"/>,
+          <xvg:feMath in="cellX" operator="min" in2="right" result="vertical"/>,
+          <xvg:feMath in="vertical" operator="multiply" valueB="2" result="sideGap"/>,
+          <xvg:feMath in="sideGap" operator="min" in2="slopeGap" result="gap"/>,
+          <xvg:feMath in="gap" operator="smoothstep" valueB="{0.066 * $pen}" valueC="-0.005" result="line"/>)
+        else ()
+      ]]></xvg:query>
+
+      <!-- The sloping edge separates two staggered hexagons. Each has a vertical edge on the far side. -->
+
+      <xvg:query><![CDATA[
+        if ($printed and $ruling = 'hexagonal') then (
+          local:grid(local:period(19), local:period(11), 'cell'),
+          <xvg:feMath in="cellAxes" operator="dot" valueB="0.5 1.5" result="projection"/>,
+          <xvg:feMath in="projection" operator="subtract" valueB="0.5" result="diagonal"/>,
+          <xvg:feMath in="diagonal" operator="abs" result="slopeGap"/>,
+          <xvg:feMath in="diagonal" operator="greater" valueB="0" result="staggered"/>,
+          <xvg:feMath in="none" valueA="0.5" operator="subtract" in2="cellX" result="right"/>,
+          <xvg:feMath in="staggered" operator="select" in2="cellX" in3="right" result="sideGap"/>,
+          <xvg:feMath in="sideGap" operator="min" in2="slopeGap" result="gap"/>,
+          <xvg:feMath in="gap" operator="smoothstep" valueB="{0.055 * $pen}" valueC="-0.005" result="line"/>)
+        else ()
+      ]]></xvg:query>
+
+      <!-- Fade the complete print together, including intersections, without changing the paper relief. -->
+
+      <feFlood flood-color="{$paperColour}" result="stock"/>
+      <feComponentTransfer in="stock" xvg:profile="Gain(gain=-0.5)" xvg:preserveColour="hsy"
+        result="{if ($printed) then 'paper' else 'albedo'}"/>
+      <xvg:query><![CDATA[
+        if ($printed) then (
+          if (xvg:defined('rulingColour')) then <feFlood flood-color="{$rulingColour}" result="primary"/> else (),
+          <xvg:feMath in="paper" operator="lerp" in2="{if (xvg:defined('rulingColour')) then 'primary' else 'none'}"
+            valueB="{$ink}" in3="line" outputMode="image" result="{if ($accented) then 'rules' else $printResult}"/>,
+          if ($accented) then (
+            if (xvg:defined('accentColour')) then <feFlood flood-color="{$accentColour}" result="secondary"/> else (),
+            <xvg:feMath in="rules" operator="lerp" in2="{if (xvg:defined('accentColour')) then 'secondary' else 'none'}"
+              valueB="{$accent}" in3="mark" outputMode="image" result="{$printResult}"/>)
+          else (),
+          if ($rulingOpacity < 1) then
+            <xvg:feMath in="paper" operator="lerp" in2="print" valueC="{$rulingOpacity}" outputMode="image"
+              result="albedo"/>
+          else ())
+        else ()
+      ]]></xvg:query>
+
+      <!-- Approximate ambient occlusion where the paper dips below the surrounding folds. -->
+
+      <feGaussianBlur in="height" stdDeviation="{$aoRadius}" edgeMode="{$blurEdge}" xvg:outputMode="height"
+        result="neighbourhood"/>
+      <xvg:feMath in="neighbourhood" operator="subtract" in2="height" result="hollow"/>
+      <xvg:feMath in="hollow" operator="multiply" valueB="{$foldDepth div $aoRadius}" result="occlusion"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="occlusion" result="exposure"/>
+      <xvg:feMath in="exposure" operator="clamp" valueB="0.5" valueC="1" result="ao"/>
+
+      <xvg:feEdge in="height" outputMode="normal" heightScale="{$foldDepth}" edgeMode="{$edge}" result="normals"/>
+      <feFlood flood-color="#e6e6e6" result="roughness"/>
+      <feFlood flood-color="#000" result="metallic"/>
+      <feFlood flood-color="#404040" result="reflectivity"/>
+
+      <xvg:feLighting in="height" in2="albedo" materialModel="standard" normalMap="normals" occlusionMap="ao"
+        roughnessMap="roughness" metallicMap="metallic" reflectivityMap="reflectivity" surfaceScale="{0.5 * $foldDepth}"
+        light="scene" features="none" ambient="rgba(255,255,255,0.22)" color-interpolation-filters="linearRGB">
+        <feDistantLight azimuth="{if ($flipLighting) then 45 else 225}" elevation="35" xvg:intensity="0.92"/>
+      </xvg:feLighting>
+    </filter>
+
+    <pattern id="pidPaperCreasedPaper" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
+      <rect width="512" height="512" fill="#fff" filter="url(#paperCreasedFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="512" height="512" fill="#fff" filter="url(#paperCreasedFX)"/>
+</svg>
