@@ -1055,45 +1055,68 @@ static ERR draw_flow_folds(flow_draw_context &Ctx)
 
 #ifdef KOTUKU_AVX2
 //********************************************************************************************************************
-// Returns false if the transform or the kernel would require a larger tile. The caller then renders the
-// band with the scalar sampler, including any tiles that have already been written.
+// A failed tile retries the entire band.  The larger vector tile matches the scalar fallback's precision, so
+// a band that used to exceed the float lattice budget still produces the same samples.
 
-template <flow_output Output>
-static bool draw_flow_lic_band(const flow_draw_context &Ctx, int Top, int Bottom, const flow_grain_noise &Grain,
-   const flow_lic_kernel &Kernel)
+template <flow_output Output, class Tile>
+static bool draw_flow_lic_band(const flow_draw_context &Ctx, int Top, std::span<const flow_span> Rows,
+   const flow_grain_noise &Grain, const flow_lic_kernel &Kernel, Tile &Cache)
 {
    using namespace flow_lic_simd;
-   tile cache;
+   constexpr bool wide = std::is_same_v<Tile, wide_tile>;
+   constexpr int lanes = wide ? 4 : 8;
+   const int height = int(Rows.size());
    const double reach = Ctx.StepLength * std::ceil(double(Kernel.taps()) * Kernel.TapStep);
    const double peak = Ctx.Maps[FLOW_PARAM_PEAK_HEIGHT].Constant;
-   for (int y = Top; y < Bottom; y++) {
-      Ctx.clear_outside<Output>(Ctx.Writer.row<Output>(y), Ctx.RegionClip.span(y));
-   }
+   const double strength = Ctx.Maps[FLOW_PARAM_FIELD_STRENGTH].Constant;
+   const auto base = Ctx.BaseDirection.Unit;
    for (int left = 0; left < Ctx.Width; left += TILE_WIDTH) {
       const int right = std::min(left + TILE_WIDTH, Ctx.Width);
-      if (not cache.prepare(Ctx.RegionClip, left, Top, right - left, Bottom - Top, Grain, Ctx.Field, reach)) {
+
+      // The float tile budget selects the precision of the entire band, even for a crop.  Once that pass
+      // fails, the wide and scalar samplers agree and we can skip all tiles outside the visible spans.
+      if constexpr (wide) {
+         if (std::ranges::none_of(Rows, [&](flow_span Span) {
+            return std::max(left, Span.Left) < std::min(right, Span.Right);
+         })) continue;
+      }
+      if (not Cache.prepare(Ctx.RegionClip, left, Top, right - left, height, Grain, Ctx.Field, reach)) {
          return false;
       }
-      for (int y = Top; y < Bottom; y++) {
-         const auto span = Ctx.RegionClip.span(y);
+      for (int y = Top; y < Top + height; y++) {
+         const auto span = Rows[y - Top];
          auto *row = Ctx.Writer.row<Output>(y);
          const int last = std::min(right, span.Right);
-         for (int x = std::max(left, span.Left); x < last; x += 8) {
-            seeds g, f;
-            const int count = std::min(last - x, 8);
-            bool valid = true;
-            Ctx.RegionClip.sample_row(y, { x, x + count }, [&](int X, double PX, double PY) {
-               valid = valid and g.set(X - x, (PX - Grain.OriginX) * Grain.InvSpacingX,
-                  (PY - Grain.OriginY) * Grain.InvSpacingY, cache.Grain);
-               Ctx.Field.ToScene.transform(&PX, &PY);
-               valid = valid and f.set(X - x, PX - 0.5, PY - 0.5, cache.Field);
-            });
-            if (not valid) return false;
-            g.fill_tail(count);
-            f.fill_tail(count);
-            float values[8];
-            sample(cache, g, f, Grain, Kernel, Ctx.Field, Ctx.BaseDirection.Unit,
-               Ctx.Maps[FLOW_PARAM_FIELD_STRENGTH].Constant, Ctx.StepLength, values);
+         for (int x = std::max(left, span.Left); x < last; x += lanes) {
+            const int count = std::min(last - x, lanes);
+            std::conditional_t<wide, double, float> values[lanes];
+            if constexpr (wide) {
+               double px[lanes], py[lanes];
+               Ctx.RegionClip.sample_row(y, { x, x + count }, [&](int X, double PX, double PY) {
+                  px[X - x] = PX;
+                  py[X - x] = PY;
+               });
+               for (int i = count; i < lanes; i++) {
+                  px[i] = px[0];
+                  py[i] = py[0];
+               }
+               wide_batch batch { Cache, Grain, Ctx.Field, base, strength };
+               if (not batch.sample(px, py, Kernel, Ctx.StepLength, values)) return false;
+            }
+            else {
+               seeds g, f;
+               bool valid = true;
+               Ctx.RegionClip.sample_row(y, { x, x + count }, [&](int X, double PX, double PY) {
+                  valid = valid and g.set(X - x, (PX - Grain.OriginX) * Grain.InvSpacingX,
+                     (PY - Grain.OriginY) * Grain.InvSpacingY, Cache.Grain);
+                  Ctx.Field.ToScene.transform(&PX, &PY);
+                  valid = valid and f.set(X - x, PX - 0.5, PY - 0.5, Cache.Field);
+               });
+               if (not valid) return false;
+               g.fill_tail(count);
+               f.fill_tail(count);
+               sample(Cache, g, f, Grain, Kernel, Ctx.Field, base, strength, Ctx.StepLength, values);
+            }
             for (int i = 0; i < count; i++) {
                Ctx.Writer.scalar<Output>(row, x + i, float(flow_lic_height(values[i], peak)));
             }
@@ -1199,9 +1222,29 @@ static ERR draw_flow_lic(flow_draw_context &Ctx)
                if constexpr (Output != flow_output::VECTOR) {
                   if (not Ctx.Mapped and not direction and field.Map and (not field.Angle or field.Angles) and
                       (maps[FLOW_PARAM_FIELD_STRENGTH].Constant > 0.0) and simd_has_avx2()) {
+                     flow_lic_simd::tile cache;
+                     std::unique_ptr<flow_lic_simd::wide_tile> wide;
                      for (int y = Start; y < End; y += flow_lic_simd::TILE_HEIGHT) {
                         const int bottom = std::min(y + flow_lic_simd::TILE_HEIGHT, End);
-                        if (not draw_flow_lic_band<Output>(Ctx, y, bottom, base_grain, base_kernel)) scalar(y, bottom);
+                        std::array<flow_span, flow_lic_simd::TILE_HEIGHT> spans;
+                        bool visible = false;
+                        for (int row = y; row < bottom; row++) {
+                           const auto span = region_clip.span(row);
+                           spans[row - y] = span;
+                           Ctx.clear_outside<Output>(writer.row<Output>(row), span);
+                           if (span.Left < span.Right) visible = true;
+                        }
+                        if (not visible) continue;
+
+                        const auto rows = std::span(spans).first(bottom - y);
+                        if (draw_flow_lic_band<Output>(Ctx, y, rows, base_grain, base_kernel, cache)) continue;
+                        if (not field.Angle and filter_simd_lerp_available()) {
+                           if (not wide) wide.reset(new (std::nothrow) flow_lic_simd::wide_tile);
+                           if (wide and draw_flow_lic_band<Output>(Ctx, y, rows, base_grain, base_kernel, *wide)) {
+                              continue;
+                           }
+                        }
+                        scalar(y, bottom);
                      }
                      return;
                   }
@@ -1245,7 +1288,7 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
    struct flow_layer {
       double Scale;
       int64_t PeriodX, PeriodY;
-      flow_cell_range Range;
+      flow_cell_range Range, AngleRange;
    };
 
    std::array<flow_layer, FLOW_MAX_LAYERS> layer_storage;
@@ -1300,11 +1343,12 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
    const int sub_width = (width * ss) + (2 * halo_sub);
    const int sub_height = (height * ss) + (2 * halo_sub);
    const double ss_scale = double(ss);
+   const double halo_px = (ss > 1) ? (double(halo_sub) / ss_scale) + 0.5 : 0.0;
 
    // Global separation needs a stable candidate range and full coverage for any field and parameter inputs.
-   // Otherwise, map the target clip's four corners into primitive coordinates for local seeding.
+   // Otherwise, only seed around visible pixel centres.  Each layer adds its own trace and raster reach below.
 
-   TClipRectangle<double> samples = domain;
+   TClipRectangle<double> samples = domain, target = domain;
    if (separation > 0.0) {
       const auto &full = render.FilterClip;
       const auto &actual = render.VectorClip;
@@ -1318,12 +1362,28 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       samples = { filter_pixel_centre(0), filter_pixel_centre(0), filter_pixel_centre(width - 1),
          filter_pixel_centre(height - 1) };
       if (not transform_filter_region(samples, to_primitive)) return ERR::InvalidValue;
+      target = samples;
+
+      // The layer reach below already includes a circular halo.  At a subregion edge the square reconstruction
+      // kernel can reach further under rotation or shear.  Extend only the crop, preserving the full seed range.
+
+      auto crop = region_clip.Region;
+      if (ss > 1) {
+         const double dx = halo_px * std::max(0.0, std::abs(to_primitive.sx) + std::abs(to_primitive.shx) - px_in_prim);
+         const double dy = halo_px * std::max(0.0, std::abs(to_primitive.shy) + std::abs(to_primitive.sy) - px_in_prim);
+         crop.left -= dx;
+         crop.right += dx;
+         crop.top -= dy;
+         crop.bottom += dy;
+      }
+      samples.shrinking(crop);
+      // A single pixel or scanline has coincident centre bounds.
+      if ((samples.left > samples.right) or (samples.top > samples.bottom)) return Ctx.clear_target();
    }
 
    const double max_width = (1.0 + map_max(FLOW_PARAM_WIDTH_JITTER)) * map_max(FLOW_PARAM_STRAND_WIDTH);
    const double max_radius = 0.5 * max_width * dev_scale;
    if (not ((max_radius * ss_scale) <= std::numeric_limits<float>::max())) return ERR::OutOfRange;
-   const double halo_px = (ss > 1) ? (double(halo_sub) / ss_scale) + 0.5 : 0.0;
    double total_cells = 0.0;
    for (auto &layer : layers) {
       const double seg_pad_px = (ss > 1) ?
@@ -1332,6 +1392,12 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       const double reach = flow_trace_reach(*Self, step_len * layer.Scale) + ((seg_pad_px + halo_px) * px_in_prim);
       if (not flow_cells(orig_x, orig_y, cell_w * layer.Scale, cell_h * layer.Scale, samples.left, samples.top,
           samples.right, samples.bottom, reach, layer.Range)) return ERR::OutOfRange;
+      if (Ctx.ReadsAngles and (samples.as_array() != target.as_array())) {
+         if (not flow_cells(orig_x, orig_y, cell_w * layer.Scale, cell_h * layer.Scale, target.left, target.top,
+             target.right, target.bottom, reach, layer.AngleRange) or (layer.AngleRange.count() > FLOW_MAX_CELLS)) {
+            layer.AngleRange = layer.Range;
+         }
+      }
       total_cells += layer.Range.count();
    }
    if (total_cells > double(FLOW_MAX_CELLS)) {
@@ -1484,26 +1550,27 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
          .HeightJitter = Self->HeightJitter
       };
 
+      auto local_params = [&](double X, double Y) {
+         if (not mapped) return const_local;
+         to_scene.transform(&X, &Y);
+         return flow_local_params {
+            .Density = maps[FLOW_PARAM_DENSITY].sample_point(X, Y),
+            .Width = maps[FLOW_PARAM_STRAND_WIDTH].sample_point(X, Y) * scale,
+            .AngleDeg = maps[FLOW_PARAM_ANGLE].sample_point(X, Y),
+            .FieldStrength = maps[FLOW_PARAM_FIELD_STRENGTH].sample_point(X, Y),
+            .PeakHeight = maps[FLOW_PARAM_PEAK_HEIGHT].sample_point(X, Y) * scale,
+            .Taper = maps[FLOW_PARAM_TAPER].sample_point(X, Y),
+            .WidthJitter = maps[FLOW_PARAM_WIDTH_JITTER].sample_point(X, Y),
+            .HeightJitter = maps[FLOW_PARAM_HEIGHT_JITTER].sample_point(X, Y)
+         };
+      };
+
       // Copies of a periodic strand share a key based on the wrapped cell indices.
       bool strand_overflow = false;
       for (int64_t j = range.J0; (j <= range.J1) and (not strand_overflow); j++) {
          const int64_t wj = cellular_wrap(j, layer.PeriodY);
          for (int64_t i = range.I0; (i <= range.I1) and (not strand_overflow); i++) {
-            flow_cell_seeds(seed_cfg, i, j, cellular_wrap(i, layer.PeriodX), wj, max_candidates,
-               [&](double X, double Y) {
-                  if (not mapped) return const_local;
-                  to_scene.transform(&X, &Y);
-                  return flow_local_params {
-                     .Density = maps[FLOW_PARAM_DENSITY].sample_point(X, Y),
-                     .Width = maps[FLOW_PARAM_STRAND_WIDTH].sample_point(X, Y) * scale,
-                     .AngleDeg = maps[FLOW_PARAM_ANGLE].sample_point(X, Y),
-                     .FieldStrength = maps[FLOW_PARAM_FIELD_STRENGTH].sample_point(X, Y),
-                     .PeakHeight = maps[FLOW_PARAM_PEAK_HEIGHT].sample_point(X, Y) * scale,
-                     .Taper = maps[FLOW_PARAM_TAPER].sample_point(X, Y),
-                     .WidthJitter = maps[FLOW_PARAM_WIDTH_JITTER].sample_point(X, Y),
-                     .HeightJitter = maps[FLOW_PARAM_HEIGHT_JITTER].sample_point(X, Y)
-                  };
-               },
+            flow_cell_seeds(seed_cfg, i, j, cellular_wrap(i, layer.PeriodX), wj, max_candidates, local_params,
                [&](const flow_strand_seed &Seed) {
                   if (strand_count >= FLOW_MAX_STRANDS) {
                      strand_overflow = true;
@@ -1533,7 +1600,38 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
 
       const size_t estimated_segments = strands.size() * size_t(Self->Steps);
       if (segments.empty()) segments.reserve(std::min(estimated_segments, size_t(65536)));
-      Ctx.prepare_angles(estimated_segments * 2); // Each RK2 step takes two field samples
+
+      // The dense angle table stores float vectors, while uncached decoding uses doubles.  Keep the original
+      // precision decision even if the subregion discards enough strands to cross the preparation threshold.
+
+      if (Ctx.ReadsAngles and not angle_table.active()) {
+         const auto &full = layer.AngleRange;
+         const auto &valid = Ctx.FieldMap.Source.Valid;
+         const size_t threshold = size_t(valid.width()) * size_t(valid.height()) / 4;
+         const size_t samples_per_strand = size_t(Self->Steps) * 2;
+         size_t evaluations = strands.size() * samples_per_strand;
+         const double omitted = full.count() - range.count();
+         if ((omitted > 0) and (evaluations < threshold) and
+             (evaluations + omitted * max_candidates * samples_per_strand >= threshold)) {
+            // At constant integral density all candidates survive unless jitter can reduce width or height to zero.
+            if (not mapped and (Self->Density IS max_candidates) and (Self->WidthJitter < 1.0) and
+                (Self->HeightJitter < 1.0)) evaluations = threshold;
+            else {
+               // Count only until the choice is known.  No omitted strand is stored, sorted or traced.
+               for (int64_t j = full.J0; (j <= full.J1) and (evaluations < threshold); j++) {
+                  const int64_t wj = cellular_wrap(j, layer.PeriodY);
+                  for (int64_t i = full.I0; (i <= full.I1) and (evaluations < threshold); i++) {
+                     if ((i >= range.I0) and (i <= range.I1) and (j >= range.J0) and (j <= range.J1)) continue;
+                     flow_cell_seeds(seed_cfg, i, j, cellular_wrap(i, layer.PeriodX), wj, max_candidates,
+                        local_params, [&](const flow_strand_seed &Seed) {
+                           if ((not ignore_zero_height) or (Seed.PeakHeight > 0.0)) evaluations += samples_per_strand;
+                        });
+                  }
+               }
+            }
+         }
+         Ctx.prepare_angles(evaluations);
+      }
 
       if (layer_separation > 0.0) {
          // Each strand is tested against the strands accepted before it, so tracing is serial.

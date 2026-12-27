@@ -206,6 +206,74 @@ end
    assert(isNaN(vectors[8]) and isNaN(vectors[9]), 'Vector resolve preserves the clipping value')
 end
 
+@Test function FlowSubregionPreservesCrossingStrands()
+   local scene <close> = makeScene()
+   local w, h = 120, 80
+   local filter = makeFilter(scene, w, h)
+   local flow = filter.new('FlowFX', { seed=54, cellWidth=8, cellHeight=8, density=2, steps=6,
+      stepLength=2.6, stepsJitter=0.7, strandWidth=0.7, widthJitter=0.3, taper=0.4, flags=FLF_SSAA })
+   local full, crop = floats(w * h), floats(w * h)
+   for separation in values(array<double> { 0, 2 }) do
+      flow.{ minSeparation=separation, x=0, y=0, width=w, height=h }
+      check filter.mtEvaluate(w, h, nil, full)
+      flow.{ x=41, y=25, width=37, height=29 }
+      check filter.mtEvaluate(w, h, nil, crop)
+      local visible = 0
+      for y in {25 to 54} do
+         for x in {41 to 78} do
+            local i = y * w + x
+            assert(crop[i] is full[i], f'Flow at {x},{y} changed with minSeparation={separation}')
+            if crop[i] > 0 then visible++ end
+         end
+      end
+      assert(visible > 0, 'The FlowFX crop must contain strands')
+   end
+end
+
+-- The full draw uses the decoded angle table.  Counting only the cropped strands would change its precision.
+
+@Test function FlowSubregionPreservesAnglePrecision()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 256, 256)
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local ramp = filter.new('MathFX', { input=position, operator=MTH_VEC_X })
+   local flow = filter.new('FlowFX', { fieldMode=FLD_INPUT_ANGLE, fieldFilter=ramp, cellWidth=8, cellHeight=8,
+      steps=12, stepLength=2, strandWidth=1.2 })
+   local full, crop = floats(256 * 256), floats(256 * 256)
+   check filter.mtEvaluate(256, 256, nil, full)
+   flow.{ x=85, y=85, width=81, height=81 }
+   check filter.mtEvaluate(256, 256, nil, crop)
+   for y in {85 to 166} do
+      for x in {85 to 166} do
+         local i = y * 256 + x
+         assert(crop[i] is full[i], f'Angle-driven strand at {x},{y} changed in a subregion')
+      end
+   end
+end
+
+-- The long trace exceeds the float tile budget for a full tile but fits in the narrow final tile.
+-- Cropping to that tile must preserve the precision chosen for the full band.
+
+@Test function FlowLICSubregionPreservesPartialTile()
+   local scene <close> = makeScene()
+   local w, h = 143, 37
+   local filter = makeFilter(scene, w, h)
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local flow = filter.new('FlowFX', { mode=FLM_LIC, fieldMode=FLD_INPUT_VECTOR, fieldFilter=position,
+      steps=36, stepLength=1, strandWidth=3 })
+   local full, crop = floats(w * h), floats(w * h)
+   check filter.mtEvaluate(w, h, nil, full)
+   flow.{ x=129, y=20, width=13, height=1 }
+   check filter.mtEvaluate(w, h, nil, crop)
+   for y in {0 to h} do
+      for x in {0 to w} do
+         local i = y * w + x
+         local expected = (y is 20 and x >= 129 and x < 142) ? full[i] : 0
+         assert(crop[i] is expected, f'Unexpected cropped LIC sample at {x},{y}')
+      end
+   end
+end
+
 @Test function FractionalChainsMatchAcrossOutputExtents()
    local scene <close> = makeScene()
    local filter = makeFilter(scene, 128, 12)

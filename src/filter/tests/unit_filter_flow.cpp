@@ -1139,6 +1139,57 @@ bool test_lic_simd(kt::Log &Log)
    }
    return true;
 }
+
+//********************************************************************************************************************
+// A 36-pixel reach exceeds the float tile budget.  Its replacement must reproduce every scalar tap's rounding,
+// including negative origins, clamped borders and partial field strength.
+
+bool test_lic_wide(kt::Log &Log)
+{
+   if (not simd_has_avx2() or not filter_simd_lerp_available()) return true;
+   using namespace flow_lic_simd;
+   std::array<flow_angle_pixel, TILE_WIDTH * TILE_HEIGHT> pixels;
+   for (size_t i = 0; i < pixels.size(); i++) {
+      const auto v = flow_angle_unit(double(i) / 91.0);
+      pixels[i] = { float(v.X), float(v.Y) };
+   }
+   filter_map_view map;
+   map.Source = { .Data = (const uint8_t *)pixels.data(), .Width = TILE_WIDTH, .Height = TILE_HEIGHT,
+      .Stride = int(TILE_WIDTH * sizeof(flow_angle_pixel)), .OriginX = -17, .OriginY = 9,
+      .Valid = { 0, 0, TILE_WIDTH, TILE_HEIGHT }, .Format = filter_surface_format::VECTOR_F32 };
+   set_flow_field_contract(map.Contract, false, MCH::BLUE);
+   flow_direction_field field { .Map = &map, .ToScene = { 4, 0, 0, 4, -3, 7 } };
+   auto inverse = field.ToScene;
+   inverse.invert();
+   const flow_region_clip clip(inverse, { -100, -100, 100, 100 }, TILE_WIDTH, TILE_HEIGHT, -17, 9);
+   const flow_base_direction base(0.72);
+   const flow_grain_noise grain { .Seed = flow_seed_base(38), .InvSpacingX = 0.5, .InvSpacingY = 0.5,
+      .PeriodX = 320, .PeriodY = 320 };
+   constexpr double step = 1.8;
+   flow_lic_kernel kernel(4);
+   kernel.set_grain(2.0 / step, 2.0 / step);
+   const double reach = step * std::ceil(kernel.taps() * kernel.TapStep);
+   auto cache = std::make_unique<wide_tile>();
+   CHECK(cache->prepare(clip, 0, 0, TILE_WIDTH, TILE_HEIGHT, grain, field, reach), "Long LIC tile must fit");
+   CHECK(cache->Field.Width * cache->Field.Height > MAX_VERTICES, "Expected to exceed the short LIC tile budget");
+   for (double strength : { 0.35, 1.0 }) {
+      wide_batch batch { *cache, grain, field, base.Unit, strength };
+      for (int x = 0; x < TILE_WIDTH; x += 4) {
+         double px[4], py[4], result[4];
+         clip.sample_row(1, { x, x + 4 }, [&](int X, double PX, double PY) {
+            px[X - x] = PX;
+            py[X - x] = PY;
+         });
+         CHECK(batch.sample(px, py, kernel, step, result), "Long LIC trace escaped its tile");
+         for (int i = 0; i < 4; i++) {
+            const double expected = flow_lic_sample(px[i], py[i], step, kernel, grain,
+               [&](double X, double Y) { return field(X, Y, base, strength); });
+            CHECK(result[i] IS expected, "Long LIC pixel %d: expected %.17g, got %.17g", x + i, expected, result[i]);
+         }
+      }
+   }
+   return true;
+}
 #endif
 
 #undef CHECK
@@ -1175,6 +1226,7 @@ void filter_flow_unit_tests(int &Passed, int &Total)
       { "lic_grain_kernel", flow_tests::test_lic_grain_kernel },
 #ifdef KOTUKU_AVX2
       { "lic_simd", flow_tests::test_lic_simd },
+      { "lic_wide", flow_tests::test_lic_wide },
 #endif
       { "capsule_row_span", flow_tests::test_capsule_row_span },
       { "fold_stream", flow_tests::test_fold_stream },

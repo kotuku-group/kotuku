@@ -325,6 +325,28 @@ end
    assert(not samePixels(before, after), 'The azimuth edit must change the lighting')
 end
 
+-- At 45 degrees the corner of the 4x reconstruction kernel reaches a strand beyond the cropped right edge.
+-- Amplify its small contribution so it survives conversion to an 8-bit preview.
+
+@Test function RotatedFlowSubregionPreservesSupersampledStrands()
+   local scene <close> = makeScene()
+   local page = makeViewport(scene)
+   local filter = makeFilter(scene)
+   check scene.mtAddDef('flow', filter)
+   local group = page.new('VectorGroup', { filter='url(#flow)' })
+   group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white' })
+   local _, matrix = check group.mtNewMatrix(false)
+   check mVec.ParseTransform(matrix, 'rotate(45 16.5 16.5)')
+   local flow = filter.new('FlowFX', { seed=78, cellWidth=10, cellHeight=10, originX=19.1, originY=11.565,
+      steps=1, stepsJitter=0, stepLength=0.01, fieldStrength=0, widthJitter=0, heightJitter=0, strandWidth=0.6,
+      flags=FLF_SSAA, peakHeight=100000, outputMode=FOM_IMAGE, x=0, y=0, width=SIZE, height=SIZE })
+   local full <close> = draw(scene)
+   assert(mGfx.ReadRGBPixel(full, 16, 16).red > 0, 'The corner tap must contribute to the centre pixel')
+   flow.width = 16.53
+   local crop <close> = draw(scene)
+   assert(pixel(crop, 16, 16) is pixel(full, 16, 16), 'Cropping must retain the rotated corner tap')
+end
+
 function assertGreenInverted(Down:obj, Up:obj)
    for y in {0 to SIZE} do
       for x in {0 to SIZE} do
