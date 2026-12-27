@@ -159,11 +159,6 @@ idl_gen ("defs/time.tdl" NAME time_defs OUTPUT "${INCLUDE_OUTPUT}/modules/time.h
 
 add_library (core)
 
-if (NOT MSVC)
-   # A bug in (MinGW?) GCC requires this option so that __packed__ works correctly.
-   target_compile_options (core PRIVATE -mno-ms-bitfields)
-endif ()
-
 target_compile_definitions (core PRIVATE "__system__" "PRV_METACLASS" "RESOURCE_POOL")
 
 if (MSVC)
@@ -236,13 +231,11 @@ if (WIN32)
    target_sources (core PRIVATE microsoft/windows.cpp)
    target_link_libraries (core PRIVATE wsock32 psapi advapi32 version shell32)
    if (KOTUKU_VLOG OR MSVC)
-      # Header generation for libdbghelp: dlltool -k -d dbghelp.def -l libdbghelp.a
-      # Copy libdbghelp.a to your MinGW libs folder.
       target_link_libraries (core PRIVATE dbghelp)
    endif ()
 elseif (ANDROID)
    target_sources (core PRIVATE classes/class_assets.cpp)
-   target_link_libraries (core PRIVATE android pthread dl)
+   target_link_libraries (core PRIVATE android log dl)
 else ()
    target_link_libraries (core PRIVATE pthread dl)
 endif ()
@@ -261,18 +254,17 @@ if (UNIT_TESTS)
 flute_test (core_unit_tests "tests/test_unit_tests.tiri")
 endif ()
 
-if (INSTALL_TESTS)
-   # Windows-compatible tests
-   add_executable (test_pf_vector "tests/pf_vector.cpp")
-   add_executable (test_wildcmp "tests/wildcmp.cpp")
-
-   set_target_properties (test_pf_vector test_wildcmp PROPERTIES CXX_STANDARD 20 LINK_FLAGS_RELEASE "-s")
-   install (TARGETS test_pf_vector test_wildcmp DESTINATION "tests/")
-
-   add_executable (test_memlocking "tests/test_memory_locking.cpp")
-
-   target_link_libraries (test_memlocking PRIVATE ${INIT_LINK})
-
-   set_target_properties (test_memlocking PROPERTIES CXX_STANDARD 20 LINK_FLAGS_RELEASE "-s")
-   install (TARGETS test_memlocking DESTINATION "tests/")
+if (UNIT_TESTS OR INSTALL_TESTS)
+   foreach (name resource_locking)
+      add_executable (test_${name} "tests/test_${name}.cpp")
+      set_target_properties (test_${name} PROPERTIES CXX_STANDARD 20)
+      if (BUILD_TESTING)
+         add_test (NAME core_${name} COMMAND test_${name} WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
+         set_tests_properties (core_${name} PROPERTIES LABELS core_${name})
+      endif ()
+      if (INSTALL_TESTS)
+         install (TARGETS test_${name} DESTINATION "tests/")
+      endif ()
+   endforeach ()
+   target_link_libraries (test_resource_locking PRIVATE ${INIT_LINK})
 endif ()

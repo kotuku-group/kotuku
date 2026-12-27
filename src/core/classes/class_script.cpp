@@ -68,6 +68,34 @@ static ERR SCRIPT_DataFeed(objScript *Self, struct acDataFeed *Args)
    return ERR::Okay;
 }
 
+//********************************************************************************************************************
+// Nested calls temporarily replace the current procedure and its arguments.
+
+struct ScriptCallFrame {
+   objScript *Script;
+   int64_t ProcedureID;
+   std::string Procedure;
+   const ScriptArg *Args;
+   int TotalArgs;
+
+   ScriptCallFrame(objScript *Self, int64_t ID, std::string Name, const ScriptArg *Values, int Count) :
+      Script(Self), ProcedureID(Self->ProcedureID), Procedure(std::move(Self->Procedure)),
+      Args(Self->ProcArgs), TotalArgs(Self->TotalArgs)
+   {
+      Self->ProcedureID = ID;
+      Self->Procedure   = std::move(Name);
+      Self->ProcArgs    = Values;
+      Self->TotalArgs   = Count;
+   }
+
+   ~ScriptCallFrame() {
+      Script->ProcedureID = ProcedureID;
+      Script->Procedure   = std::move(Procedure);
+      Script->ProcArgs    = Args;
+      Script->TotalArgs   = TotalArgs;
+   }
+};
+
 /*********************************************************************************************************************
 
 -METHOD-
@@ -100,31 +128,18 @@ static ERR SCRIPT_Callback(objScript *Self, struct sc::Callback *Args)
    if (not Args) return log.warning(ERR::NullArgs);
    if ((Args->TotalArgs < 0) or (Args->TotalArgs > 1024)) return log.warning(ERR::Args);
 
-   auto save_id      = Self->ProcedureID;
-   auto save_name    = std::move(Self->Procedure);
-   Self->ProcedureID = Args->ProcedureID;
-   Self->Procedure.clear();
-
-   const ScriptArg *save_args = Self->ProcArgs;
-   Self->ProcArgs  = Args->Args;
-
-   auto save_total  = Self->TotalArgs;
-   Self->TotalArgs  = Args->TotalArgs;
+   ScriptCallFrame frame(Self, Args->ProcedureID, {}, Args->Args, Args->TotalArgs);
    auto saved_error = Self->Error;
-   auto saved_error_msg = std::move(Self->ErrorMessage);
+   auto saved_message = std::move(Self->ErrorMessage);
+   auto restore_error = kt::Defer([&] {
+      Self->Error = saved_error;
+      Self->ErrorMessage = std::move(saved_message);
+   });
+
+   Self->Error = ERR::Okay;
    Self->ErrorMessage.clear();
-   Self->Error       = ERR::Okay;
-
-   ERR error = acActivate(Self);
-
+   auto error = acActivate(Self);
    Args->Error = Self->Error;
-   Self->Error = saved_error;
-   Self->ProcedureID = save_id;
-   Self->Procedure   = std::move(save_name);
-   Self->ProcArgs    = save_args;
-   Self->TotalArgs   = save_total;
-   Self->ErrorMessage = std::move(saved_error_msg);
-
    return error;
 }
 
@@ -252,25 +267,8 @@ static ERR SCRIPT_Exec(objScript *Self, struct sc::Exec *Args)
    if (not Args) return log.warning(ERR::NullArgs);
    if ((Args->TotalArgs < 0) or (Args->TotalArgs > 32)) return log.warning(ERR::Args);
 
-   auto save_id = Self->ProcedureID;
-   auto save_name = std::move(Self->Procedure);
-   Self->ProcedureID = 0;
-   Self->Procedure = Args->Procedure;
-
-   const ScriptArg *save_args = Self->ProcArgs;
-   Self->ProcArgs  = Args->Args;
-
-   auto save_total = Self->TotalArgs;
-   Self->TotalArgs = Args->TotalArgs;
-
-   ERR error = acActivate(Self);
-
-   Self->ProcedureID = save_id;
-   Self->Procedure   = std::move(save_name);
-   Self->ProcArgs    = save_args;
-   Self->TotalArgs   = save_total;
-
-   return error;
+   ScriptCallFrame frame(Self, 0, std::string(Args->Procedure), Args->Args, Args->TotalArgs);
+   return acActivate(Self);
 }
 
 /*********************************************************************************************************************

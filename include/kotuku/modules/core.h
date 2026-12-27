@@ -32,7 +32,7 @@
 #include "ankerl/unordered_dense.h"
 #endif
 
-#define CORE_BUILD_DATE 20261221
+#define CORE_BUILD_DATE 20261227
 class objObject;
 class objMetaClass;
 
@@ -2329,7 +2329,7 @@ struct evHotplug {
    char Vendor[40];     // Name of vendor
 };
 
-} // pf namespace
+} // kt namespace
 
 // Function construction (refer types.h)
 

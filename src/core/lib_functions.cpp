@@ -12,14 +12,8 @@ Name: System
 #ifdef __unix__
  #include <stdio.h>
  #include <unistd.h>
- #include <signal.h>
  #include <sys/resource.h>
 
- #ifndef __ANDROID__
-  #include <sys/msg.h>
- #endif
-
- #include <sys/time.h>
  #ifdef __linux__
   #include <sys/sysinfo.h>
  #elif __APPLE__
@@ -40,10 +34,6 @@ Name: System
   #include <arm_acle.h>
  #endif
  #define PF_HAS_HW_CRC32 1
-#endif
-
-#ifdef __ANDROID__
- #include <android/log.h>
 #endif
 
 #include <math.h>
@@ -286,6 +276,7 @@ does-not-take-ownership, pure-query
 
 *********************************************************************************************************************/
 
+#ifndef PF_HAS_HW_CRC32
 // Slice-by-8 lookup tables for maximum performance
 // Tables 1-7 are computed at runtime for slice-by-8 algorithm
 
@@ -394,7 +385,7 @@ static uint32_t gen_crc32_slice_by_8(uint32_t CRC, const uint8_t *Data, uint32_t
    return CRC;
 }
 
-#ifdef PF_HAS_HW_CRC32
+#else
 static uint32_t gen_crc32_hardware(uint32_t CRC, const uint8_t *Data, uint32_t Length)
 {
    while (Length >= sizeof(uint64_t)) {
@@ -513,10 +504,6 @@ int64_t GetResource(RES Resource)
       }
 
       case RES::FREE_MEMORY: {
-   #if 0
-         // Unfortunately sysinfo() does not report on cached ram, which can be significant
-         if (not sysinfo(&sys)) return (int64_t)(sys.freeram + sys.bufferram) * (int64_t)sys.mem_unit; // Buffer RAM is considered as 'free'
-   #else
          char str[2048];
          int result;
          int64_t freemem = 0;
@@ -533,7 +520,6 @@ int64_t GetResource(RES Resource)
          }
 
          return freemem;
-   #endif
       }
 
       case RES::TOTAL_SHARED_MEMORY:
@@ -780,10 +766,8 @@ ERR RegisterFD(int FD, RFD Flags, void (*Routine)(HOSTHANDLE, APTR), APTR Data)
    }
 
    if ((Flags & RFD::REMOVE) != RFD::NIL) {
-      if ((Flags & (RFD::READ|RFD::WRITE|RFD::EXCEPT|RFD::ALWAYS_CALL)) IS RFD::NIL) Flags |= RFD::READ|RFD::WRITE|RFD::EXCEPT|RFD::ALWAYS_CALL;
-
       for (auto it = glFDTable.begin(); it != glFDTable.end();) {
-         if ((it->FD IS FD) and (((it->Flags & (RFD::READ|RFD::WRITE|RFD::EXCEPT|RFD::ALWAYS_CALL)) & Flags) != RFD::NIL)) {
+         if ((it->FD IS FD) and ((it->Flags & Flags & events) != RFD::NIL)) {
             if ((Routine) and (it->Routine != Routine)) it++;
             else it = glFDTable.erase(it);
          }
@@ -791,8 +775,6 @@ ERR RegisterFD(int FD, RFD Flags, void (*Routine)(HOSTHANDLE, APTR), APTR Data)
       }
       return ERR::Okay;
    }
-
-   if ((Flags & (RFD::READ|RFD::WRITE|RFD::EXCEPT|RFD::REMOVE|RFD::ALWAYS_CALL)) IS RFD::NIL) Flags |= RFD::READ;
 
    auto replacement = glFDTable.end();
    for (auto it = glFDTable.begin(); it != glFDTable.end();) {
@@ -855,43 +837,23 @@ ERR SetResourcePath(RP PathType, const std::string_view &Path)
 
    log.function("Type: %d, Path: %.*s", int(PathType), int(Path.size()), Path.data());
 
-   switch(PathType) {
-      case RP::ROOT_PATH:
-         glRootPath = Path;
-         if ((!glRootPath.empty()) and (glRootPath.back() != '/') and (glRootPath.back() != '\\')) {
-            #ifdef _WIN32
-               glRootPath.push_back('\\');
-            #else
-               glRootPath.push_back('/');
-            #endif
-         }
-         return ERR::Okay;
-
-      case RP::SYSTEM_PATH:
-         glSystemPath = Path;
-         if ((!glSystemPath.empty()) and (glSystemPath.back() != '/') and (glSystemPath.back() != '\\')) {
-            #ifdef _WIN32
-               glSystemPath.push_back('\\');
-            #else
-               glSystemPath.push_back('/');
-            #endif
-         }
-         return ERR::Okay;
-
-      case RP::MODULE_PATH: // An alternative path to the system modules.  This was introduced for Android, which holds the module binaries in the assets folders.
-         glModulePath = Path;
-         if ((!glModulePath.empty()) and (glModulePath.back() != '/') and (glModulePath.back() != '\\')) {
-            #ifdef _WIN32
-               glModulePath += '\\';
-            #else
-               glModulePath += '/';
-            #endif
-         }
-         return ERR::Okay;
-
-      default:
-         return ERR::Args;
+   std::string *target;
+   switch (PathType) {
+      case RP::ROOT_PATH:   target = &glRootPath; break;
+      case RP::SYSTEM_PATH: target = &glSystemPath; break;
+      case RP::MODULE_PATH: target = &glModulePath; break;
+      default: return ERR::Args;
    }
+
+   *target = Path;
+   if ((target->back() != '/') and (target->back() != '\\')) {
+      #ifdef _WIN32
+         target->push_back('\\');
+      #else
+         target->push_back('/');
+      #endif
+   }
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -971,7 +933,7 @@ int64_t SetResource(RES Resource, int64_t Value)
                      oldvalue = int64_t(ERR::NoPermission); // Admin privileges are not available
                   }
                }
-               else privileged++;; // The user already has admin privileges
+               else privileged++; // The user already has admin privileges
             }
             else privileged++;
          }

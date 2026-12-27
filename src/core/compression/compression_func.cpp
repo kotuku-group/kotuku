@@ -10,28 +10,63 @@ template<class T> void wrb(T Value, APTR Target) {
 
 //*********************************************************************************************************************
 
-static void print(extCompression *Self, CSTRING Buffer)
+static ERR zip_entry_end(objFile *File, const ZipFile &Entry, uint32_t &End)
 {
-   kt::Log log;
+   if (acSeekStart(File, int64_t(Entry.Offset) + HEAD_NAMELEN) != ERR::Okay) return ERR::Seek;
 
-   if (Self->OutputID) {
-      kt::ScopedObjectLock output(Self->OutputID);
-      if (output.granted()) acDataFeed(*output, Self, DATA::TEXT,
-         std::span<const int8_t>((const int8_t *)Buffer, strlen(Buffer)));
-   }
-   else log.msg("%s", Buffer);
+   uint16_t name_length, extra_length;
+   if (fl::ReadLE(File, &name_length) != ERR::Okay) return ERR::Read;
+   if (fl::ReadLE(File, &extra_length) != ERR::Okay) return ERR::Read;
+   auto end = uint64_t(Entry.Offset) + HEAD_LENGTH + name_length + extra_length + Entry.CompressedSize;
+   if (end > std::numeric_limits<uint32_t>::max()) return ERR::OutOfRange;
+   End = uint32_t(end);
+   return ERR::Okay;
 }
 
-static void print(extCompression *Self, std::string Buffer)
+//********************************************************************************************************************
+
+static uint32_t zip_timestamp(objFile *File)
+{
+   DateTime *date;
+   if (File->getDate(date) != ERR::Okay) return 0;
+   if (date->Year < 1980) return 0x00210000;
+   return (uint32_t(date->Year - 1980) << 25) | (date->Month << 21) | (date->Day << 16) |
+      (date->Hour << 11) | (date->Minute << 5) | (date->Second >> 1);
+}
+
+//********************************************************************************************************************
+
+static ERR write_zip_header(objFile *File, const ZipFile &Entry)
+{
+   if (acSeekStart(File, Entry.Offset) != ERR::Okay) return ERR::Seek;
+   uint8_t header[HEAD_LENGTH];
+   copymem(glHeader, header, sizeof(header));
+   wrb<uint16_t>(Entry.DeflateMethod, header + HEAD_DEFLATEMETHOD);
+   wrb<uint32_t>(Entry.Timestamp, header + HEAD_TIMESTAMP);
+   wrb<uint32_t>(Entry.CRC, header + HEAD_CRC);
+   wrb<uint32_t>(Entry.CompressedSize, header + HEAD_COMPRESSEDSIZE);
+   wrb<uint32_t>(Entry.OriginalSize, header + HEAD_FILESIZE);
+   wrb<uint16_t>(Entry.Name.size(), header + HEAD_NAMELEN);
+   if (acWriteResult(File, std::span<const int8_t>((const int8_t *)header, HEAD_LENGTH)) != HEAD_LENGTH) {
+      return ERR::Write;
+   }
+
+   std::span<const int8_t> name((const int8_t *)Entry.Name.data(), Entry.Name.size());
+   if (acWriteResult(File, name) != int(name.size())) return ERR::Write;
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+static void print(extCompression *Self, std::string_view Buffer)
 {
    kt::Log log;
-
    if (Self->OutputID) {
       kt::ScopedObjectLock output(Self->OutputID);
       if (output.granted()) acDataFeed(*output, Self, DATA::TEXT,
          std::span<const int8_t>((const int8_t *)Buffer.data(), Buffer.size()));
    }
-   else log.msg("%s", Buffer.c_str());
+   else log.msg("%.*s", int(Buffer.size()), Buffer.data());
 }
 
 //*********************************************************************************************************************
@@ -71,18 +106,8 @@ static ERR compress_folder(extCompression *Self, std::string Location, std::stri
 
       uint32_t dataoffset = 0;
       if (!Self->Files.empty()) {
-         auto &last = Self->Files.back();
-         if (acSeekStart(Self->FileIO, last.Offset + HEAD_NAMELEN) != ERR::Okay) {
-            return log.warning(ERR::Seek);
-         }
-
-         uint16_t namelen, extralen;
-         if (fl::ReadLE(Self->FileIO, &namelen) != ERR::Okay) return ERR::Read;
-         if (fl::ReadLE(Self->FileIO, &extralen) != ERR::Okay) return ERR::Read;
-         dataoffset = last.Offset + HEAD_LENGTH + namelen + extralen + last.CompressedSize;
+         if (auto err = zip_entry_end(Self->FileIO, Self->Files.back(), dataoffset); err != ERR::Okay) return err;
       }
-
-      if (acSeekStart(Self->FileIO, dataoffset) != ERR::Okay) return ERR::Seek;
 
       // If a matching file name already exists in the archive, make a note of its position
 
@@ -98,34 +123,8 @@ static ERR compress_folder(extCompression *Self, std::string Location, std::stri
 
       entry.Offset = dataoffset;
 
-      // Convert the file date stamp into a DOS time stamp for zip
-
-      DateTime *tm;
-      if (!file->getDate(tm)) {
-         if (tm->Year < 1980) entry.Timestamp = 0x00210000;
-         else entry.Timestamp = ((tm->Year-1980)<<25) | (tm->Month<<21) | (tm->Day<<16) | (tm->Hour<<11) | (tm->Minute<<5) | (tm->Second>>1);
-      }
-
-      // Write the compression file entry
-
-      if (acSeekStart(Self->FileIO, entry.Offset) != ERR::Okay) return ERR::Seek;
-
-      uint8_t header[sizeof(glHeader)];
-      copymem(glHeader, header, sizeof(glHeader));
-
-      wrb<uint16_t>(entry.DeflateMethod, header + HEAD_DEFLATEMETHOD);
-      wrb<uint32_t>(entry.Timestamp, header + HEAD_TIMESTAMP);
-      wrb<uint32_t>(entry.CRC, header + HEAD_CRC);
-      wrb<uint32_t>(entry.CompressedSize, header + HEAD_COMPRESSEDSIZE);
-      wrb<uint32_t>(entry.OriginalSize, header + HEAD_FILESIZE);
-      wrb<uint16_t>(entry.Name.size(), header + HEAD_NAMELEN);
-      if (acWriteResult(Self->FileIO, std::span<const int8_t>((int8_t *)header, HEAD_LENGTH)) != HEAD_LENGTH) {
-         return ERR::Okay;
-      }
-      if (acWriteResult(Self->FileIO,
-          std::span<const int8_t>((const int8_t *)entry.Name.data(), entry.Name.size())) != int(entry.Name.size())) {
-         return ERR::Okay;
-      }
+      entry.Timestamp = zip_timestamp(*file);
+      if (auto err = write_zip_header(Self->FileIO, entry); err != ERR::Okay) return err;
 
       Self->Files.push_back(entry);
 
@@ -233,14 +232,7 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
    // Seek to the position at which this new file will be added
 
    if (!Self->Files.empty()) {
-      auto &chain = Self->Files.back();
-
-      if (acSeek(Self->FileIO, chain.Offset + HEAD_NAMELEN, SEEK::START) != ERR::Okay) return log.warning(ERR::Seek);
-
-      uint16_t namelen, extralen;
-      if (fl::ReadLE(Self->FileIO, &namelen) != ERR::Okay) return ERR::Read;
-      if (fl::ReadLE(Self->FileIO, &extralen) != ERR::Okay) return ERR::Read;
-      dataoffset = chain.Offset + HEAD_LENGTH + namelen + extralen + chain.CompressedSize;
+      if (auto err = zip_entry_end(Self->FileIO, Self->Files.back(), dataoffset); err != ERR::Okay) return err;
    }
 
    if (acSeek(Self->FileIO, dataoffset, SEEK::START) != ERR::Okay) return ERR::Seek;
@@ -278,13 +270,7 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
       }
    }
 
-   // Convert the file date stamp into a DOS time stamp for zip
-
-   DateTime *time;
-   if (!file->getDate(time)) {
-      if (time->Year < 1980) entry.Timestamp = 0x00210000;
-      else entry.Timestamp = ((time->Year-1980)<<25) | (time->Month<<21) | (time->Day<<16) | (time->Hour<<11) | (time->Minute<<5) | (time->Second>>1);
-   }
+   entry.Timestamp = zip_timestamp(*file);
 
    PERMIT permissions;
    if (!file->getPermissions(permissions)) {
@@ -369,28 +355,8 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
       entry.CompressedSize = 0;
    }
 
+   if (auto err = write_zip_header(Self->FileIO, entry); err != ERR::Okay) return err;
    Self->Files.push_back(entry);
-
-   // Update the header that we earlier wrote for our file entry.  Note that the header stores only some of the file's
-   // meta information.  The majority is stored in the directory at the end of the zip file.
-
-   if (acSeek(Self->FileIO, (double)entry.Offset, SEEK::START) != ERR::Okay) return ERR::Seek;
-
-   uint8_t header[sizeof(glHeader)];
-   copymem(glHeader, header, sizeof(glHeader));
-   wrb<uint16_t>(entry.DeflateMethod, header + HEAD_DEFLATEMETHOD);
-   wrb<uint32_t>(entry.Timestamp, header + HEAD_TIMESTAMP);
-   wrb<uint32_t>(entry.CRC, header + HEAD_CRC);
-   wrb<uint32_t>(entry.CompressedSize, header + HEAD_COMPRESSEDSIZE);
-   wrb<uint32_t>(entry.OriginalSize, header + HEAD_FILESIZE);
-   wrb<uint16_t>(entry.Name.size(), header + HEAD_NAMELEN);
-   if (acWriteResult(Self->FileIO, std::span<const int8_t>((int8_t *)header, HEAD_LENGTH)) != HEAD_LENGTH) {
-      return ERR::Write;
-   }
-   if (acWriteResult(Self->FileIO,
-       std::span<const int8_t>((const int8_t *)entry.Name.data(), entry.Name.size())) != int(entry.Name.size())) {
-      return ERR::Write;
-   }
 
    // Send updated feedback if necessary
 
@@ -418,13 +384,10 @@ static ERR remove_file(extCompression *Self, std::list<ZipFile>::iterator &File)
    // Seek to the end of the compressed file.  We are going to delete the file by shifting all the data after the file
    // to the start of the file's position.
 
-   if (acSeekStart(Self->FileIO, File->Offset + HEAD_NAMELEN) != ERR::Okay) return log.warning(ERR::Seek);
-
-   uint16_t namelen, extralen;
-   if (fl::ReadLE(Self->FileIO, &namelen) != ERR::Okay) return ERR::Read;
-   if (fl::ReadLE(Self->FileIO, &extralen) != ERR::Okay) return ERR::Read;
-   int chunksize  = HEAD_LENGTH + namelen + extralen + File->CompressedSize;
-   double read_cursor = File->Offset + chunksize;
+   uint32_t end;
+   if (auto err = zip_entry_end(Self->FileIO, *File, end); err != ERR::Okay) return err;
+   auto chunksize = end - File->Offset;
+   double read_cursor = end;
    if (acSeekStart(Self->FileIO, read_cursor) != ERR::Okay) return log.warning(ERR::Seek);
 
    double write_cursor = File->Offset;
@@ -748,14 +711,9 @@ static void write_eof(extCompression *Self)
       if (!Self->Files.empty()) {
          // Calculate the start of the list offset
 
-         auto &last = Self->Files.back();
-         acSeekStart(Self->FileIO, last.Offset + HEAD_NAMELEN);
-
-         uint16_t namelen, extralen;
-         if (fl::ReadLE(Self->FileIO, &namelen) != ERR::Okay) return;
-         if (fl::ReadLE(Self->FileIO, &extralen) != ERR::Okay) return;
-         acSeekCurrent(Self->FileIO, last.CompressedSize + namelen + extralen);
-         uint32_t listoffset = last.Offset + last.CompressedSize + namelen + extralen + HEAD_LENGTH;
+         uint32_t listoffset;
+         if (zip_entry_end(Self->FileIO, Self->Files.back(), listoffset) != ERR::Okay) return;
+         if (acSeekStart(Self->FileIO, listoffset) != ERR::Okay) return;
 
          // Write out the central directory
 
@@ -812,12 +770,7 @@ void zipfile_to_item(ZipFile &ZF, CompressedItem &Item)
 {
    clearmem(&Item, sizeof(Item));
 
-   Item.Modified.Year   = 1980 + ((ZF.Timestamp>>25) & 0x3f);
-   Item.Modified.Month  = (ZF.Timestamp>>21) & 0x0f;
-   Item.Modified.Day    = (ZF.Timestamp>>16) & 0x1f;
-   Item.Modified.Hour   = (ZF.Timestamp>>11) & 0x1f;
-   Item.Modified.Minute = (ZF.Timestamp>>5)  & 0x3f;
-   Item.Modified.Second = (ZF.Timestamp>>1)  & 0x0f;
+   decode_zip_timestamp(ZF.Timestamp, Item.Modified);
    Item.Path            = ZF.Name.c_str();
    Item.OriginalSize    = ZF.OriginalSize;
    Item.CompressedSize  = ZF.CompressedSize;
@@ -831,20 +784,5 @@ void zipfile_to_item(ZipFile &ZF, CompressedItem &Item)
       else Item.Flags |= FL::FILE;
    }
 
-   if (ZF.Flags & ZIP_SECURITY) {
-      auto permissions = PERMIT::NIL;
-      if (ZF.Flags & ZIP_UEXEC) permissions |= PERMIT::USER_EXEC;
-      if (ZF.Flags & ZIP_GEXEC) permissions |= PERMIT::GROUP_EXEC;
-      if (ZF.Flags & ZIP_OEXEC) permissions |= PERMIT::OTHERS_EXEC;
-
-      if (ZF.Flags & ZIP_UREAD) permissions |= PERMIT::USER_READ;
-      if (ZF.Flags & ZIP_GREAD) permissions |= PERMIT::GROUP_READ;
-      if (ZF.Flags & ZIP_OREAD) permissions |= PERMIT::OTHERS_READ;
-
-      if (ZF.Flags & ZIP_UWRITE) permissions |= PERMIT::USER_WRITE;
-      if (ZF.Flags & ZIP_GWRITE) permissions |= PERMIT::GROUP_WRITE;
-      if (ZF.Flags & ZIP_OWRITE) permissions |= PERMIT::OTHERS_WRITE;
-
-      Item.Permissions = permissions;
-   }
+   if (ZF.Flags & ZIP_SECURITY) Item.Permissions = zip_flags_to_permissions(ZF.Flags);
 }

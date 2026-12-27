@@ -6,84 +6,25 @@ that is distributed with this package.  Please refer to it for further informati
 **********************************************************************************************************************
 
 -CLASS-
-FileAssets: For Android systems only.  The FileAssets derived class provides access to the assets folder in the currently running Android project.
+FileAssets: Provides read-only access to files packaged in an Android application.
 -END-
 
 *********************************************************************************************************************/
 
-//#define DEBUG
-
-#define __system__
 #define PRV_FILE
 #define PRV_FILESYSTEM
-
-#include <android/asset_manager_jni.h>
+#include "../defs.h"
 #include <android/asset_manager.h>
-#include <unistd.h>
+#include <android/asset_manager_jni.h>
 
-#define VER_FileAssets 1.0
-
-static OBJECTPTR glAssetClass = nullptr;
-
-extern CoreBase *CoreBase;
 static AAssetManager *glAssetManager = nullptr;
-static bool glAssetManagerFree = false;
-
+static jobject glAssetReference = nullptr;
+static bool glAssetVolume = false;
 constexpr int LEN_ASSETS = 7; // "assets:" length
-
-static ERR ASSET_Delete(objFile *, APTR);
-static ERR ASSET_Free(objFile *);
-static ERR ASSET_Init(objFile *, APTR);
-static ERR ASSET_Move(objFile *, struct mtFileMove *);
-static ERR ASSET_Read(objFile *, struct acRead *);
-static ERR ASSET_Rename(objFile *, struct acRename *);
-static ERR ASSET_Seek(objFile *, struct acSeek *);
-static ERR ASSET_Write(objFile *, struct acWrite *);
-
-static ERR GET_Permissions(objFile *, APTR *);
-static ERR GET_Size(objFile *, int64_t *);
-
-static ERR SET_Permissions(objFile *, APTR);
-
-static const FieldArray clFields[] = {
-   { "Permissions", FDF_INT|FDF_RW|FDF_PURE, GET_Permissions, SET_Permissions },
-   { "Size",        FDF_INT64|FDF_R, GET_Size },
-   END_FIELD
-};
-
-static const ActionArray clActions[] = {
-   { AC::Free,   ASSET_Free },
-   { AC::Init,   ASSET_Init },
-   { AC::Move,   ASSET_Move },
-   { AC::Read,   ASSET_Read },
-   { AC::Rename, ASSET_Rename },
-   { AC::Seek,   ASSET_Seek },
-   { AC::Write,  ASSET_Write },
-   { 0, nullptr }
-};
-
-struct prvFileAsset {
-   AAsset *Asset;
-   AAssetDir *Dir;
-   AAssetManager *Mgr;
-};
-
-static const MethodEntry clMethods[] = {
-   { asset::FileDelete::id, ASSET_Delete, "Delete", nullptr, 0 },
-   { asset::FileMove::id,   ASSET_Move, "Move", nullptr, 0 },
-   { 0, nullptr, nullptr, nullptr, 0 }
-};
-
-static ERR close_dir(DirInfo *);
-static ERR open_dir(DirInfo *);
-static ERR get_info(std::string_view, FileInfo &);
-static ERR scan_dir(DirInfo *);
-static ERR test_path(std::string &, RSF, LOC *);
-static AAssetManager * get_asset_manager(void);
 
 //********************************************************************************************************************
 
-inline bool is_asset_separator(char Value)
+static bool is_asset_separator(char Value)
 {
    return (Value IS '/') or (Value IS '\\');
 }
@@ -94,7 +35,8 @@ static std::string asset_subpath(std::string_view Path)
 {
    auto subpath = Path;
    if (subpath.size() >= LEN_ASSETS) subpath.remove_prefix(LEN_ASSETS);
-   while ((not subpath.empty()) and (is_asset_separator(subpath.back()))) subpath.remove_suffix(1);
+   while ((not subpath.empty()) and is_asset_separator(subpath.front())) subpath.remove_prefix(1);
+   while ((not subpath.empty()) and is_asset_separator(subpath.back())) subpath.remove_suffix(1);
    return std::string(subpath);
 }
 
@@ -110,285 +52,142 @@ static std::string asset_child_path(std::string_view Parent, CSTRING Name)
 
 //********************************************************************************************************************
 
-ERR add_asset_class(void)
+// Android may open a directory handle for a missing path.  Only the root can be confirmed without an entry.
+
+static bool asset_folder_exists(const std::string &Path)
 {
-   kt::Log log(__FUNCTION__);
-   OpenInfo *openinfo;
-   CSTRING classname;
-   int i;
-
-   log.branch();
-
-   if (!(openinfo = GetResourcePtr(RES::OPENINFO))) {
-      log.warning("No OpenInfo structure set during Core initialisation.");
-      return ERR::InvalidState;
-   }
-
-   classname = nullptr;
-   if ((openinfo->Flags & OPF_OPTIONS) and (openinfo->Options)) {
-      for (i=0; openinfo->Options[i].Tag != TAGEND; i++) {
-         switch (openinfo->Options[i].Tag) {
-            case TOI::ANDROID_CLASS: {
-               classname = openinfo->Options[i].Value.String;
-               break;
-            }
-
-            case TOI::ANDROID_ASSETMGR: {
-               glAssetManager = openinfo->Options[i].Value.Pointer;
-               break;
-            }
-         }
-      }
-   }
-
-   if (glAssetManager) {
-      // Asset manager has been pre-allocated during JNI initialisation.
-      glAssetManagerFree = FALSE;
-   }
-   else {
-
-      JNIEnv *env = GetResourcePtr(RES::JNI_ENV);
-      glAssetManagerFree = TRUE;
-
-      if ((!env) or (!classname)) {
-         log.warning("Android env and class name must be defined when opening the Core.");
-         return ERR::InvalidState;
-      }
-
-      jclass glActivityClass = ((*env)->FindClass)(env, classname);
-      if (glActivityClass) {
-         jfieldID fidAssetManager = (*env)->GetStaticFieldID(env, glActivityClass, "assetManager", "Landroid/content/res/AssetManager;");
-         if (fidAssetManager) {
-            glAssetManager = (*env)->GetStaticObjectField(env, glActivityClass, fidAssetManager);
-            if (glAssetManager) {
-               glAssetManager = (*env)->NewGlobalRef(env, glAssetManager); // This call is required to prevent the Java GC from collecting the reference.
-            }
-            else { log.traceWarning("Failed to get assetManager field."); return ERR::SystemCall; }
-         }
-         else { log.traceWarning("Failed to get assetManager field ID."); return ERR::SystemCall; }
-      }
-      else { log.traceWarning("Failed to get Java class %s", classname); return ERR::SystemCall; }
-   }
-
-   // Create the assets: control class
-
-   if (!(glAssetClass = extMetaClass::create::global(
-      fl::BaseClassID(ID_FILE),
-      fl::ClassID(ID_FILEASSETS),
-      fl::Name("FileAssets"),
-      fl::Actions(clActions),
-      fl::Methods(clMethods),
-      fl::Fields(clFields),
-      fl::Path("modules:core")))) return ERR::CreateObject;
-
-   // Create the 'assets' virtual volume
-
-   VirtualVolume("assets", VAS_OPEN_DIR,  &open_dir,
-                           VAS_SCAN_DIR,  &scan_dir,
-                           VAS_CLOSE_DIR, &close_dir,
-                           VAS_TEST_PATH, &test_path,
-                           VAS_GET_INFO,  &get_info,
-                           0);
-
-   return ERR::Okay;
+   if (Path.empty()) return true;
+   auto dir = AAssetManager_openDir(glAssetManager, Path.c_str());
+   if (not dir) return false;
+   auto found = AAssetDir_getNextFileName(dir) != nullptr;
+   AAssetDir_close(dir);
+   return found;
 }
 
 //********************************************************************************************************************
 
-void free_asset_class(void)
+static ERR ASSET_Delete(objFile *Self, struct fl::Delete *Args)
 {
-   if ((glAssetManager) and (glAssetManagerFree)) {
-      JNIEnv *env = GetResourcePtr(RES::JNI_ENV);
-      if (env) (*env)->DeleteGlobalRef(env, glAssetManager);
-   }
-
-   VirtualAssign("assets", VAS_DEREGISTER, TAGEND);
-
-   if (glAssetClass) { FreeResource(glAssetClass); glAssetClass = nullptr; }
-}
-
-//********************************************************************************************************************
-
-static ERR ASSET_Delete(objFile *Self)
-{
-   return ERR::NoSupport; // Asset files cannot be deleted.
+   if (Args) Args->Callback.consume();
+   return ERR::NoSupport;
 }
 
 //********************************************************************************************************************
 
 static ERR ASSET_Free(objFile *Self)
 {
-   if (auto prv = (prvFileAsset *)Self->DerivedPtr) {
-      if (prv->Asset) AAsset_close(prv->Asset);
-      if (prv->Dir) AAssetDir_close(prv->Dir);
-      // Let Free release DerivedPtr
+   if (Self->DerivedPtr) {
+      AAsset_close((AAsset *)Self->DerivedPtr);
+      Self->DerivedPtr = nullptr;
    }
-
-   return ERR::NothingDone;
+   return ERR::NothingDone; // Let the base File class run its destructor.
 }
 
 //********************************************************************************************************************
 
 static ERR ASSET_Init(objFile *Self)
 {
-   kt::Log log(__FUNCTION__);
-   prvFileAsset *prv;
-
    if (Self->Path.empty()) return ERR::FieldNotSet;
+   if (not kt::startswith("assets:", Self->Path)) return ERR::NoSupport;
+   if ((Self->Flags & (FL::NEW|FL::WRITE)) != FL::NIL) return ERR::ReadOnly;
+   if (not glAssetManager) return ERR::InvalidState;
 
-   log.trace("Path: %s", Self->Path);
-
-   if (!kt::startswith("assets:", Self->Path)) return ERR::NoSupport;
-
-   if (Self->Flags & (FL::NEW|FL::WRITE)) return log.warning(ERR::ReadOnly);
-
-   // Allocate private structure
-
-   if (Self->DerivedPtr = calloc(1, sizeof(prvFileAsset))) {
-      if (Self->Path.endsWith(':')) {
-         return ERR::Okay;
-      }
-      else if (Self->Path.endsWith('/')) {
-         // Check that the folder exists.
-
-         const auto dirpath = asset_subpath(Self->Path);
-
-         log.trace("Checking that path exists for '%s'", dirpath.c_str());
-
-         AAssetDir *dir;
-         if ((dir = AAssetManager_openDir(get_asset_manager(), dirpath.c_str()))) {
-            // Folder exists, close it and return OK
-            AAssetDir_close(dir);
-            return ERR::Okay;
-         }
-         else {
-            free(Self->DerivedPtr);
-            Self->DerivedPtr = nullptr;
-            return ERR::DoesNotExist;
-         }
-      }
-      else {
-         prv = Self->DerivedPtr;
-
-         // Check that the location exists / open the file.
-
-         AAssetManager *mgr = get_asset_manager();
-         if (mgr) {
-            if ((prv->Asset = AAssetManager_open(mgr, Self->Path+LEN_ASSETS, AASSET_MODE_RANDOM))) { // AASSET_MODE_UNKNOWN, AASSET_MODE_RANDOM
-               return ERR::Okay;
-            }
-            else log.warning("Failed to open asset file \"%s\"", Self->Path+LEN_ASSETS);
-         }
-
-         free(Self->DerivedPtr);
-         Self->DerivedPtr = nullptr;
-         return ERR::InvalidState;
-      }
+   const auto path = asset_subpath(Self->Path);
+   if (path.empty() or is_asset_separator(Self->Path.back()) or ((Self->Flags & FL::FOLDER) != FL::NIL)) {
+      if (not asset_folder_exists(path)) return ERR::DoesNotExist;
+      Self->Flags |= FL::FOLDER;
    }
-   else return log.warning(ERR::AllocMemory);
+   else {
+      auto asset = AAssetManager_open(glAssetManager, path.c_str(), AASSET_MODE_RANDOM);
+      if (not asset) return ERR::DoesNotExist;
+      Self->DerivedPtr = asset;
+      Self->Flags |= FL::FILE;
+      Self->Size = AAsset_getLength64(asset);
+   }
+   Self->Permissions = PERMIT::READ;
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
 
-static ERR ASSET_Move(objFile *Self, struct mtFileMove *Args)
+static ERR ASSET_Move(objFile *Self, struct fl::Move *Args)
 {
-   return ERR::NoSupport; // Assets cannot be moved
+   if (Args) Args->Callback.consume();
+   return ERR::NoSupport;
 }
 
 //********************************************************************************************************************
 
 static ERR ASSET_Read(objFile *Self, struct acRead *Args)
 {
-   kt::Log log(__FUNCTION__);
-   prvFileAsset *prv = Self->DerivedPtr;
-
-   if ((not Args) or (not Args->Buffer.data())) return log.warning(ERR::NullArgs);
+   if ((not Args) or (not Args->Buffer.data())) return ERR::NullArgs;
+   Args->Result = 0;
    if (Args->Buffer.size() > size_t(INT_MAX)) return ERR::OutOfRange;
-   const int length = int(Args->Buffer.size());
-   if (!(Self->Flags & FL::READ)) return log.warning(ERR::FileReadFlag);
+   if ((Self->Flags & FL::READ) IS FL::NIL) return ERR::FileReadFlag;
+   if (not Self->DerivedPtr) return ERR::InvalidState;
 
-   Args->Result = AAsset_read(prv->Asset, Args->Buffer.data(), length);
-
-   if (Args->Result != length) {
-      if (Args->Result IS -1) {
-         log.msg("Failed to read %d bytes from the file.", length);
-         Args->Result = 0;
-         return ERR::Read;
-      }
-
-      // Return ERR::Okay even though not all data was read, because this was not due to a failure.
-
-      log.msg("%d of the intended %d bytes were read from the file.", Args->Result, length);
-      Self->Position += Args->Result;
-      return ERR::Okay;
-   }
-   else {
-      Self->Position += Args->Result;
-      return ERR::Okay;
-   }
+   auto count = AAsset_read((AAsset *)Self->DerivedPtr, Args->Buffer.data(), Args->Buffer.size());
+   if (count < 0) return ERR::Read;
+   Args->Result = count;
+   Self->Position += count;
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
 
 static ERR ASSET_Rename(objFile *Self, struct acRename *Args)
 {
-   return ERR::NoSupport; // Assets cannot be renamed.
+   return ERR::NoSupport;
 }
 
 //********************************************************************************************************************
 
 static ERR ASSET_Seek(objFile *Self, struct acSeek *Args)
 {
+   if (not Args) return ERR::NullArgs;
+   if (not Self->DerivedPtr) return ERR::InvalidState;
+
    int method;
+   auto offset = int64_t(Args->Offset);
+   switch (Args->Position) {
+      case SEEK::START:   method = SEEK_SET; break;
+      case SEEK::CURRENT: method = SEEK_CUR; break;
+      case SEEK::END:     method = SEEK_END; offset = -offset; break;
+      default: return ERR::Args;
+   }
 
-   prvFileAsset *prv = Self->DerivedPtr;
-
-   if (Args->Position IS POS_START) method = SEEK::SET;
-   else if (Args->Position IS POS_END) method = SEEK::END;
-   else if (Args->Position IS POS_CURRENT) method = SEEK::CUR;
-   else return log.warning(ERR::Args);
-
-   off_t offset = AAsset_seek(prv->Asset, Args->Offset, method);
-   if (offset != -1) Self->Position = offset;
-   else return ERR::InvalidState;
-
+   auto position = AAsset_seek64((AAsset *)Self->DerivedPtr, offset, method);
+   if (position IS -1) return ERR::Seek;
+   Self->Position = position;
    return ERR::Okay;
 }
 
 //********************************************************************************************************************
-// Assets are read-only.  If writing to an asset is required, the developer should copy the file to the cache or other
-// storage area and modify it there.
 
 static ERR ASSET_Write(objFile *Self, struct acWrite *Args)
 {
-   return ERR::NoSupport; // Writing to assets is disallowed
+   return ERR::NoSupport;
 }
 
 //********************************************************************************************************************
 
-static ERR GET_Permissions(objFile *Self, APTR *Value)
+static ERR ASSET_GET_Permissions(objFile *Self, PERMIT *Value)
 {
-   *Value = NULL;
+   *Value = PERMIT::READ;
    return ERR::Okay;
 }
 
-static ERR SET_Permissions(objFile *Self, APTR Value)
+static ERR ASSET_SET_Permissions(objFile *Self, PERMIT Value)
 {
-   return ERR::Okay;
+   return ERR::ReadOnly;
 }
 
 //********************************************************************************************************************
 
-static ERR GET_Size(objFile *Self, int64_t *Value)
+static ERR ASSET_GET_Size(objFile *Self, int64_t *Value)
 {
-   prvFileAsset *prv = Self->DerivedPtr;
-
-   if (prv->Asset) {
-      *Value = AAsset_getLength(prv->Asset);
-      if (*Value >= 0) return ERR::Okay;
-      else return ERR::InvalidState;
-   }
-   else return ERR::InvalidState; // Either the file is a folder or hasn't been opened.
+   *Value = Self->Size;
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -397,21 +196,13 @@ static ERR GET_Size(objFile *Self, int64_t *Value)
 static ERR open_dir(DirInfo *Dir)
 {
    kt::Log log(__FUNCTION__);
-   AAssetManager *mgr;
-
-   log.traceBranch("%s", Dir->prvResolvedPath.c_str());
-
-   if (!(mgr = get_asset_manager())) return log.warning(ERR::SystemCall);
-
-   // openDir() doesn't like trailing slashes, this code will handle such circumstances.
+   log.traceBranch("%s", Dir->prvResolvedPath);
+   if (not glAssetManager) return ERR::InvalidState;
 
    const auto path = asset_subpath(Dir->prvResolvedPath);
-   Dir->prvHandle = AAssetManager_openDir(mgr, path.c_str());
+   Dir->prvHandle = AAssetManager_openDir(glAssetManager, path.c_str());
 
-   if (Dir->prvHandle) {
-      return ERR::Okay;
-   }
-   else return ERR::InvalidPath;
+   return Dir->prvHandle ? ERR::Okay : ERR::InvalidPath;
 }
 
 //********************************************************************************************************************
@@ -419,50 +210,27 @@ static ERR open_dir(DirInfo *Dir)
 
 static ERR scan_dir(DirInfo *Dir)
 {
-   CSTRING filename;
-   AAssetManager *mgr;
+   auto mgr = glAssetManager;
+   if (not mgr or not Dir->prvHandle) return ERR::InvalidState;
 
-   log.traceBranch("Asset file scan on %s", Dir->prvResolvedPath);
-
-   if (!(mgr = get_asset_manager())) {
-      return log.warning(ERR::SystemCall);
-   }
-
-   while ((filename = AAssetDir_getNextFileName(Dir->prvHandle))) {
+   while (auto filename = AAssetDir_getNextFileName((AAssetDir *)Dir->prvHandle)) {
       auto entry_path = asset_child_path(Dir->prvResolvedPath, filename);
 
-      if ((Dir->prvFlags & RDF::FILE) != RDF::NIL) {
-         AAsset *asset;
-         if ((asset = AAssetManager_open(mgr, entry_path.c_str(), AASSET_MODE_UNKNOWN))) {
-            Dir->Info->Flags |= RDF::FILE;
-            if ((Dir->prvFlags & RDF::SIZE) != RDF::NIL) Dir->Info->Size = AAsset_getLength(asset);
-            AAsset_close(asset);
-            Dir->Info->Name = filename;
-
-            Dir->prvIndex++;
-            Dir->prvTotal++;
-            return ERR::Okay;
-         }
+      if (auto asset = AAssetManager_open(mgr, entry_path.c_str(), AASSET_MODE_UNKNOWN)) {
+         auto close_asset = kt::Defer([asset] { AAsset_close(asset); });
+         if ((Dir->prvFlags & RDF::FILE) IS RDF::NIL) continue;
+         Dir->Info->Flags |= RDF::FILE;
+         if ((Dir->prvFlags & RDF::SIZE) != RDF::NIL) Dir->Info->Size = AAsset_getLength64(asset);
+      }
+      else {
+         if (((Dir->prvFlags & RDF::FOLDER) IS RDF::NIL) or not asset_folder_exists(entry_path)) continue;
+         Dir->Info->Flags |= RDF::FOLDER;
       }
 
-      if ((Dir->prvFlags & RDF::FOLDER) != RDF::NIL) {
-         if (auto asset = AAssetManager_open(mgr, entry_path.c_str(), AASSET_MODE_UNKNOWN)) {
-            AAsset_close(asset);
-            continue;
-         }
-
-         AAssetDir *dir;
-         if ((dir = AAssetManager_openDir(mgr, entry_path.c_str()))) {
-            Dir->Info->Flags |= RDF::FOLDER;
-            AAssetDir_close(dir);
-
-            Dir->Info->Name = filename;
-
-            Dir->prvIndex++;
-            Dir->prvTotal++;
-            return ERR::Okay;
-         }
-      }
+      Dir->Info->Name = filename;
+      Dir->prvIndex++;
+      Dir->prvTotal++;
+      return ERR::Okay;
    }
 
    return ERR::EndOfSequence;
@@ -473,11 +241,8 @@ static ERR scan_dir(DirInfo *Dir)
 
 static ERR close_dir(DirInfo *Dir)
 {
-   // Note: FreeResource() will take care of memory dealloactions, we only need to be concerned with deallocation of any
-   // open handles.
-
    if (Dir->prvHandle) {
-      AAssetDir_close(Dir->prvHandle);
+      AAssetDir_close((AAssetDir *)Dir->prvHandle);
       Dir->prvHandle = nullptr;
    }
 
@@ -486,67 +251,42 @@ static ERR close_dir(DirInfo *Dir)
 
 //********************************************************************************************************************
 
+static ERR probe_asset(std::string_view Path, LOC &Type, int64_t *Size)
+{
+   if (not glAssetManager) return ERR::InvalidState;
+   if (not kt::startswith("assets:", Path)) return ERR::NoSupport;
+
+   const auto path = asset_subpath(Path);
+   if (not path.empty() and not is_asset_separator(Path.back())) {
+      if (auto asset = AAssetManager_open(glAssetManager, path.c_str(), AASSET_MODE_UNKNOWN)) {
+         if (Size) *Size = AAsset_getLength64(asset);
+         AAsset_close(asset);
+         Type = LOC::FILE;
+         return ERR::Okay;
+      }
+   }
+
+   if (not asset_folder_exists(path)) return ERR::DoesNotExist;
+   Type = LOC::DIRECTORY;
+   if (Size) *Size = 0;
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
 static ERR get_info(std::string_view Path, FileInfo &Info)
 {
-   kt::Log log(__FUNCTION__);
+   LOC type;
+   auto error = probe_asset(Path, type, &Info.Size);
+   if (error != ERR::Okay) return error;
 
-   // We need to open the file in order to retrieve its size.
+   Info.Flags = (type IS LOC::DIRECTORY) ? RDF::FOLDER : RDF::FILE|RDF::SIZE;
+   Info.Modified.clear(); // Android provides no modification times for packaged assets.
+   while ((Path.size() > LEN_ASSETS) and is_asset_separator(Path.back())) Path.remove_suffix(1);
+   Info.Name = Path.substr(Path.find_last_of("/\\:") + 1);
+   if (type IS LOC::DIRECTORY) Info.Name += '/';
 
-   if (not kt::startswith("assets:", Path)) return ERR::NoSupport; // Sanity check - Path should already be resolved.
-
-   AAssetManager *mgr = get_asset_manager();
-   if (!mgr) return ERR::SystemCall;
-
-   bool dir = false;
-   bool file = false;
-
-   const bool explicit_folder = Path.ends_with('/') or Path.ends_with('\\');
-   const auto asset_path = asset_subpath(Path);
-
-   if (not explicit_folder) {
-      if (auto asset = AAssetManager_open(mgr, asset_path.c_str(), AASSET_MODE_UNKNOWN)) {
-         Info.Size = AAsset_getLength(asset);
-         file = true;
-         AAsset_close(asset);
-      }
-   }
-
-   if (not file) {
-      if (auto assetdir = AAssetManager_openDir(mgr, asset_path.c_str())) {
-         if (AAssetDir_getNextFileName(assetdir)) dir = true;
-         AAssetDir_close(assetdir);
-      }
-   }
-
-   Info.Flags = RDF::NIL;
-   Info.Modified.Year   = 2013;
-   Info.Modified.Month  = 1;
-   Info.Modified.Day    = 1;
-   Info.Modified.Hour   = 0;
-   Info.Modified.Minute = 0;
-   Info.Modified.Second = 0;
-
-   if (explicit_folder) Info.Flags |= RDF::FOLDER;
-   else if (dir) Info.Flags |= RDF::FOLDER;
-   else Info.Flags |= RDF::FILE|RDF::SIZE;
-
-   // Extract the file name
-
-   auto name_path = Path;
-   while ((name_path.size() > LEN_ASSETS) and (name_path.ends_with('/') or name_path.ends_with('\\'))) {
-      name_path.remove_suffix(1);
-   }
-
-   auto name_start = name_path.find_last_of("/\\:");
-   if (name_start IS std::string_view::npos) Info.Name = name_path;
-   else Info.Name.assign(name_path, name_start + 1, std::string::npos);
-
-   if ((Info.Flags & RDF::FOLDER) != RDF::NIL) {
-      if (Info.Name.ends_with('\\')) Info.Name[Info.Name.size() - 1] = '/';
-      else if (not Info.Name.ends_with('/')) Info.Name += '/';
-   }
-
-   Info.Permissions = 0;
+   Info.Permissions = PERMIT::READ;
    Info.UserID      = 0;
    Info.GroupID     = 0;
    Info.Tags        = nullptr;
@@ -558,54 +298,112 @@ static ERR get_info(std::string_view Path, FileInfo &Info)
 
 static ERR test_path(std::string &Path, RSF Flags, LOC *Type)
 {
-   kt::Log log(__FUNCTION__);
-   AAssetManager *mgr;
-   AAsset *asset;
-   AAssetDir *dir;
-
-   log.traceBranch("%s", Path);
-
-   if (!(mgr = get_asset_manager())) return ERR::SystemCall;
-
-   const bool explicit_folder = (not Path.empty()) and is_asset_separator(Path.back());
-   const auto asset_path = asset_subpath(Path);
-
-   if (not explicit_folder) {
-      if ((asset = AAssetManager_open(mgr, asset_path.c_str(), AASSET_MODE_UNKNOWN))) {
-         log.trace("Path identified as a file.");
-         *Type = LOC::FILE;
-         AAsset_close(asset);
-         return ERR::Okay;
-      }
-   }
-
-   dir = AAssetManager_openDir(mgr, asset_path.c_str());
-
-   // Testing a folder for its existence requires that it contains at least one file.
-   // This is because openDir() has been observed as succeeding even when the path doesn't exist.
-
-   if (dir) {
-      if (AAssetDir_getNextFileName(dir)) {
-         log.trace("Path identified as a folder.");
-         *Type = LOC::DIRECTORY;
-         AAssetDir_close(dir);
-         return ERR::Okay;
-      }
-      else AAssetDir_close(dir);
-   }
-
-   log.trace("Path '%s' does not exist.", asset_path.c_str());
-   return ERR::DoesNotExist;
+   LOC type;
+   auto error = probe_asset(Path, type, nullptr);
+   if ((error IS ERR::Okay) and Type) *Type = type;
+   return error;
 }
 
 //********************************************************************************************************************
 
-static AAssetManager * get_asset_manager(void)
-{
-   log.trace("Native Access: %d", glAssetManagerFree);
+static const ActionArray clAssetActions[] = {
+   { AC::Free,   ASSET_Free },
+   { AC::Init,   ASSET_Init },
+   { AC::Read,   ASSET_Read },
+   { AC::Rename, ASSET_Rename },
+   { AC::Seek,   ASSET_Seek },
+   { AC::Write,  ASSET_Write },
+   { AC::NIL,    nullptr }
+};
 
-   if (glAssetManagerFree) {
-      return AAssetManager_fromJava(GetResourcePtr(RES::JNI_ENV), glAssetManager);
+static const MethodEntry clAssetMethods[] = {
+   { fl::Delete::id, (APTR)ASSET_Delete, "Delete", nullptr, sizeof(fl::Delete) },
+   { fl::Move::id,   (APTR)ASSET_Move,   "Move",   nullptr, sizeof(fl::Move) },
+   { AC::NIL, nullptr, nullptr, nullptr, 0 }
+};
+
+static const FieldArray clAssetFields[] = {
+   { "Permissions", FDF_INTFLAGS|FDF_RW,      ASSET_GET_Permissions, ASSET_SET_Permissions },
+   { "Size",        FDF_INT64|FDF_R|FDF_PURE, ASSET_GET_Size },
+   END_FIELD
+};
+
+//********************************************************************************************************************
+
+void free_asset_class(void)
+{
+   if (glAssetVolume) {
+      VirtualVolume("assets", VAS::DEREGISTER, TAGEND);
+      glAssetVolume = false;
    }
-   else return glAssetManager;
+
+   if (glAssetClass) {
+      FreeResource(glAssetClass);
+      glAssetClass = nullptr;
+   }
+
+   if (glAssetReference) {
+      ((JNIEnv *)glJNIEnv)->DeleteGlobalRef(glAssetReference);
+      glAssetReference = nullptr;
+   }
+   glAssetManager = nullptr;
+}
+
+//********************************************************************************************************************
+
+ERR add_asset_class(void)
+{
+   CSTRING class_name = nullptr;
+   if (((glOpenInfo.Flags & OPF::OPTIONS) != OPF::NIL) and glOpenInfo.Options) {
+      for (auto option = glOpenInfo.Options; int(option->Tag) != TAGEND; ++option) {
+         if (option->Tag IS TOI::ANDROID_CLASS) class_name = option->Value.String;
+         else if (option->Tag IS TOI::ANDROID_ASSETMGR) glAssetManager = (AAssetManager *)option->Value.Pointer;
+      }
+   }
+
+   // A native manager belongs to the host.  For a Java manager keep its owner alive until Core shutdown.
+   if (not glAssetManager) {
+      auto env = (JNIEnv *)glJNIEnv;
+      if (not env or not class_name) return ERR::InvalidState;
+      auto activity = env->FindClass(class_name);
+      if (not activity) return ERR::SystemCall;
+      auto release_activity = kt::Defer([&] { env->DeleteLocalRef(activity); });
+      auto field = env->GetStaticFieldID(activity, "assetManager", "Landroid/content/res/AssetManager;");
+      if (not field) return ERR::SystemCall;
+      auto manager = env->GetStaticObjectField(activity, field);
+      if (not manager) return ERR::SystemCall;
+      auto release_manager = kt::Defer([&] { env->DeleteLocalRef(manager); });
+      glAssetReference = env->NewGlobalRef(manager);
+      if (not glAssetReference) return ERR::AllocMemory;
+      glAssetManager = AAssetManager_fromJava(env, glAssetReference);
+      if (not glAssetManager) {
+         free_asset_class();
+         return ERR::SystemCall;
+      }
+   }
+
+   glAssetClass = extMetaClass::create::global(
+      fl::BaseClassID(CLASSID::FILE),
+      fl::ClassID(CLASSID(kt::strihash("FileAssets"))),
+      fl::Name("FileAssets"),
+      fl::Actions(clAssetActions),
+      fl::Methods(clAssetMethods),
+      fl::Fields(clAssetFields),
+      fl::Path("modules:core"));
+
+   if (not glAssetClass) {
+      free_asset_class();
+      return ERR::CreateObject;
+   }
+
+   auto error = VirtualVolume("assets",
+      VAS::OPEN_DIR,  &open_dir,
+      VAS::SCAN_DIR,  &scan_dir,
+      VAS::CLOSE_DIR, &close_dir,
+      VAS::TEST_PATH, &test_path,
+      VAS::GET_INFO,  &get_info,
+      0);
+   glAssetVolume = error IS ERR::Okay;
+   if (not glAssetVolume) free_asset_class();
+   return error;
 }

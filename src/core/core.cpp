@@ -42,13 +42,9 @@ This documentation is intended for technical reference and is not suitable as an
   #define __USE_GNU
  #endif
  #include <dlfcn.h>
- #include <sys/ipc.h>
  #include <sys/stat.h>
 
  #ifndef __ANDROID__ // The following are not available for Android
-  #include <sys/sem.h>
-  #include <sys/msg.h>
-  #include <sys/shm.h>
   #include <execinfo.h> // backtrace() is unavailable (unreliable) on Android/ARM
  #endif
 
@@ -56,7 +52,6 @@ This documentation is intended for technical reference and is not suitable as an
 
  #include <sys/time.h>
  #include <sys/wait.h>
- #include <string.h>
  #include <signal.h>
  #include <time.h>
  #include <fcntl.h>
@@ -69,7 +64,6 @@ This documentation is intended for technical reference and is not suitable as an
 #endif // __unix__
 
 #ifdef __ANDROID__
-#include <linux/ashmem.h>
 #include <android/log.h>
 #endif
 
@@ -101,7 +95,7 @@ static std::atomic<SignalState> glSignalState = SignalState::IDLE;
 static void termination_handler(int, siginfo_t *, APTR);
 static void process_signal_pipe(HOSTHANDLE, APTR);
 #elif _WIN32
-[[maybe_unused]] static int CrashHandler(int Code, APTR Address, int Continuable, int *Info);
+[[maybe_unused]] static int CrashHandler(int Code, APTR Address, int Continuable, const uintptr_t *Info);
 [[maybe_unused]] static void BreakHandler(void);
 #endif
 
@@ -116,26 +110,16 @@ extern ERR add_config_class(void);
 extern ERR add_time_class(void);
 #ifdef __ANDROID__
 extern ERR add_asset_class(void);
+extern void free_asset_class(void);
 #endif
 extern ERR add_file_class(void);
 extern ERR add_storage_class(void);
 extern ERR add_object_class(void);
 
-int InitCore(void);
 __export void CloseCore(void);
 __export ERR OpenCore(OpenInfo *, struct CoreBase **);
 static ERR init_volumes(const std::forward_list<std::string> &);
 static ERR set_log_file(CSTRING);
-
-#ifdef _WIN32
-#define DLLCALL // __declspec(dllimport)
-#define WINAPI  __stdcall
-#define HKEY_LOCAL_MACHINE 0x80000002
-#define KEY_READ 0x20019
-DLLCALL int WINAPI RegOpenKeyExA(int,STRING,int,int,APTR *);
-DLLCALL int WINAPI RegQueryValueExA(APTR,STRING,int *,int *,int8_t *,int *);
-DLLCALL void WINAPI CloseHandle(APTR);
-#endif
 
 static std::string glHomeFolderName;
 
@@ -173,15 +157,21 @@ static ERR set_log_file(CSTRING Path)
 }
 
 //********************************************************************************************************************
-// The _init symbol is used by dlopen() to initialise libraries.
-
 #ifdef __unix__
-/*
-void _init(void)
+static void close_message_descriptors()
 {
-   //InitCore();
+   if (glSocket != -1) {
+      close(glSocket);
+      glSocket = -1;
+   }
+
+   for (auto &fd : glChildSignalFD) {
+      if (fd != -1) {
+         close(fd);
+         fd = -1;
+      }
+   }
 }
-*/
 #endif
 
 //********************************************************************************************************************
@@ -239,15 +229,11 @@ ERR OpenCore(OpenInfo *Info, struct CoreBase **JumpTable)
    seteuid(glUID);  // Ensure that the rest of our code is run under the real user name instead of admin
    setegid(glGID);  // Ensure that we run under the user's default group (important for file creation)
 #elif _WIN32
-   int id = 0;
-   if (glEnableCrashHandler) {
-      #ifndef NDEBUG
-         winInitialise(&id, nullptr); // Don't set a break handler, this will allow GDB intercept CTRL-C.
-      #else
-         winInitialise(&id, (APTR)&BreakHandler);
-      #endif
-   }
-   else winInitialise(&id, nullptr);
+   BREAK_HANDLER handler = nullptr;
+   #ifdef NDEBUG
+      if (glEnableCrashHandler) handler = &BreakHandler;
+   #endif
+   if (auto error = winInitialise(handler); error != ERR::Okay) return error;
 #endif
 
    // Randomise the internal random variables
@@ -350,7 +336,7 @@ ERR OpenCore(OpenInfo *Info, struct CoreBase **JumpTable)
 
    std::forward_list<std::string> volumes;
 
-   bool auto_console = true;
+   [[maybe_unused]] bool auto_console = true;
    kt::vector<std::string> newargs;
    if ((Info->Flags & OPF::ARGS) != OPF::NIL) {
       for (i=1; i < Info->ArgCount; i++) {
@@ -523,27 +509,8 @@ ERR OpenCore(OpenInfo *Info, struct CoreBase **JumpTable)
 
          if (bind(glSocket, (struct sockaddr *)sockpath, socklen) IS -1) {
             KERR("bind() failed on '%s' [%d]: %s\n", sockpath->sun_path, errno, strerror(errno));
-            if (errno IS EADDRINUSE) {
-               int reuse;
-
-               // If you open-close-open the Core, the socket needs to be bound to an existing bind address.
-
-               KMSG("Attempting to re-use an earlier bind().\n");
-               if (setsockopt(glSocket, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) IS -1) {
-                  close(glChildSignalFD[0]);
-                  close(glChildSignalFD[1]);
-                  glChildSignalFD[0] = -1;
-                  glChildSignalFD[1] = -1;
-                  return ERR::SystemCall;
-               }
-            }
-            else {
-               close(glChildSignalFD[0]);
-               close(glChildSignalFD[1]);
-               glChildSignalFD[0] = -1;
-               glChildSignalFD[1] = -1;
-               return ERR::SystemCall;
-            }
+            close_message_descriptors();
+            return ERR::SystemCall;
          }
       }
       else {
@@ -557,10 +524,7 @@ ERR OpenCore(OpenInfo *Info, struct CoreBase **JumpTable)
 
          if (glSocket IS -1) {
             KERR("Failed to create a message wake descriptor: %s\n", strerror(errno));
-            close(glChildSignalFD[0]);
-            close(glChildSignalFD[1]);
-            glChildSignalFD[0] = -1;
-            glChildSignalFD[1] = -1;
+            close_message_descriptors();
             return ERR::SystemCall;
          }
       }
@@ -793,14 +757,7 @@ void print_diagnosis(int Signal)
 
 void print_diagnosis(int Signal)
 {
-   FILE *fd;
-#ifndef _WIN32
-   char filename[64];
-#endif
-
-   //if (glLogLevel <= 1) return;
-
-   fd = log_output();
+   auto fd = log_output();
    fprintf(fd, "Diagnostic Information:\n\n");
 
    // Print details of the object context at the time of the crash.  If this code fails, it indicates that the object context is corrupt.
@@ -862,37 +819,6 @@ void print_diagnosis(int Signal)
    // skip first stack frame (points here)
    fprintf(fd, "Execution path:\n");
    for (i=1; i < trace_size; ++i) fprintf(fd, " %s\n", messages[i]);
-#endif
-
-#ifndef _WIN32
-   // If the output was to a file, now print that file to stderr
-
-   if ((not (fd IS stderr)) and (not (fd IS glLogFile))) {
-      char buffer[4096];
-
-      rewind(fd);
-      if (auto len = fread(buffer, 1, sizeof(buffer)-1, fd); len > 0) {
-         buffer[len] = 0;
-         auto out = log_output();
-         fflush(nullptr);
-         if (out IS stderr) fsync(STDERR_FILENO);
-         fprintf(out, "%s", buffer);
-
-         // Copy process status to the output file
-
-         #ifdef __linux__
-            snprintf(filename, sizeof(filename), "/proc/%d/status", glCurrentTask->ProcessID);
-            if (auto pf = fopen(filename, "r")) {
-               if ((len = fread(buffer, 1, sizeof(buffer)-1, pf)) > 0) {
-                  buffer[len] = 0;
-                  fprintf(fd, "\n%s\n", buffer);
-               }
-               fclose(pf);
-            }
-         #endif
-      }
-      fclose(fd);
-   }
 #endif
 }
 #endif
@@ -1015,7 +941,6 @@ static void process_signal_pipe(HOSTHANDLE FD, APTR)
 
 #ifdef _WIN32
 
-#include "microsoft/windefs.h"
 
 const CSTRING ExceptionTable[EXP_END] = {
    "Unknown exception type",
@@ -1028,11 +953,9 @@ const CSTRING ExceptionTable[EXP_END] = {
    "Stack overflow"
 };
 
-static int CrashHandler(int Code, APTR Address, int Continuable, int *Info)
+static int CrashHandler(int Code, APTR Address, int Continuable, const uintptr_t *Info)
 {
    kt::Log log("Core");
-
-   //winDeathBringer(0);  // Win7 doesn't like us calling SendMessage() during our handler?
 
    if (!glProcessID) return 1;
 
@@ -1059,7 +982,7 @@ static int CrashHandler(int Code, APTR Address, int Continuable, int *Info)
             else if (Info[0] IS 0) type = "read";
             else if (Info[0] IS 8) type = "execution";
             else type = "access";
-            fprintf(log_output(), "Attempted %s on address %p\n", type, ((void **)(Info+1))[0]);
+            fprintf(log_output(), "Attempted %s on address %p\n", type, (void *)Info[1]);
          }
          fprintf(log_output(), "\n");
       }
@@ -1114,7 +1037,6 @@ static void BreakHandler(void)
 {
    kt::Log log("Core");
 
-   //winDeathBringer(0);  // Win7 doesn't like us calling SendMessage() during our handler?
 
    if (glLogLevel >= 5) {
       log.warning("USER BREAK"); // Using log is helpful for branched output to indicate where the crash occurred

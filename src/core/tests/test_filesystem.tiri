@@ -703,6 +703,12 @@ end
    err = mSys.CopyFile('archive:fs_copy_stored/beta.txt', root .. 'named.txt')
    assert(err is ERR_Okay, 'Copying from a virtual volume to a file failed: ' .. mSys.GetErrorMsg(err))
    assert(readFile(root .. 'named.txt') is 'beta entry follows alpha', 'A virtual source must copy to a named file')
+
+   err = mSys.CopyFile('archive:fs_copy_stored/alpha.txt', root .. 'named.txt', function():num
+      return FFR_SKIP
+   end)
+   assert(err is ERR_Okay, 'Skipping a virtual source should succeed')
+   assert(readFile(root .. 'named.txt') is 'beta entry follows alpha', 'Skipping must preserve the existing file')
    mSys.DeleteFile(root)
 end
 
@@ -730,6 +736,29 @@ end
       assert(readFile(folder .. 'one.txt') is 'one', 'The first virtual file must be copied to ' .. folder)
       assert(readFile(folder .. 'two.txt') is 'two', 'The second virtual file must be copied to ' .. folder)
    end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function MoveFolderWithSkippedEntry()
+   local root = glTempRoot .. 'move_folder_skip/'
+   folderCopyFixture(root)
+
+   -- A non-empty destination forces a recursive merge when the folder cannot be renamed.
+   ensureFolder(root .. 'dst/tree/')
+   writeFile(root .. 'dst/tree/keep.txt', 'keep')
+   local err = mSys.MoveFile(root .. 'src/tree/', root .. 'dst/', function(Size, Position, Path):num
+      if Path.endsWith('four.txt') then return FFR_SKIP end
+      return FFR_OKAY
+   end)
+
+   assert(err is ERR_Okay, 'Merging folders failed: ' .. mSys.GetErrorMsg(err))
+   assert(readFile(root .. 'dst/tree/keep.txt') is 'keep', 'The existing destination file must survive')
+   assert(readFile(root .. 'dst/tree/one.txt') is 'one', 'The other files must be moved')
+   assert(mSys.AnalysePath(root .. 'src/tree/one.txt') != ERR_Okay, 'Moved files must leave the source')
+   assert(mSys.AnalysePath(root .. 'dst/tree/deep/four.txt') != ERR_Okay, 'A skipped file must not be copied')
+   assert(readFile(root .. 'src/tree/deep/four.txt') is 'four', 'A skipped file must survive a folder move')
+   mSys.DeleteFile(root)
 end
 
 ----------------------------------------------------------------------------------------------------------------------

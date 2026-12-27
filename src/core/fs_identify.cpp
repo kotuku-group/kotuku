@@ -47,13 +47,19 @@ ERR IdentifyFile(const std::string_view &Path, CLASSID Filter, CLASSID *ClassID,
    log.branch("File: %.*s", int(Path.size()), Path.data());
 
    // Determine the class type by examining the Path file name.  If the file extension does not tell us the class
-   // that supports the data, we then load the first 256 bytes from the file and then compare file headers.
+   // that supports the data, we then load the first 80 bytes from the file and then compare file headers.
 
    ERR error = ERR::Okay;
    std::string res_path;
-   if (ClassID) *ClassID = CLASSID::NIL;
+   *ClassID = CLASSID::NIL;
    if (SubClassID) *SubClassID = CLASSID::NIL;
-   uint8_t buffer[400] = { 0 };
+   uint8_t buffer[HEADER_SIZE] = {};
+
+   auto identify = [&](const ClassRecord &Record) {
+      const bool derived = Record.ParentID != CLASSID::NIL;
+      *ClassID = derived ? Record.ParentID : Record.ClassID;
+      if (SubClassID) *SubClassID = derived ? Record.ClassID : CLASSID::NIL;
+   };
 
    if (auto res_error = ResolvePath(Path, RSF::APPROXIMATE|RSF::PATH|RSF::CHECK_VIRTUAL, &res_path); res_error != ERR::Okay) {
       if (res_error IS ERR::VirtualVolume) {
@@ -70,7 +76,8 @@ ERR IdentifyFile(const std::string_view &Path, CLASSID Filter, CLASSID *ClassID,
                   log.trace("Virtual volume identified the target file.");
                   goto class_identified;
                }
-               else log.trace("Virtual volume reports no support for %d:%d", *ClassID, *SubClassID);
+               else log.trace("Virtual volume reports no support for %d:%d", int(*ClassID),
+                  SubClassID ? int(*SubClassID) : 0);
             }
             else log.trace("Virtual volume does not support IdentifyFile()");
          }
@@ -102,13 +109,7 @@ ERR IdentifyFile(const std::string_view &Path, CLASSID Filter, CLASSID *ClassID,
          if (auto sep = res_path.find_last_of("."); sep != std::string::npos) {
             auto ext = res_path.substr(sep + 1, std::string::npos);
             if (auto ext_class_id = lookup_class_by_ext(Filter, ext); ext_class_id != CLASSID::NIL) {
-               auto &rec = glClassDB[ext_class_id];
-
-               if (rec.ParentID != CLASSID::NIL) { // Confirm if ext_class_id is a derived class
-                  *ClassID = rec.ParentID;
-                  if (SubClassID) *SubClassID = rec.ClassID;
-               }
-               else *ClassID = rec.ClassID;
+               identify(glClassDB[ext_class_id]);
             }
          }
       }
@@ -186,11 +187,7 @@ ERR IdentifyFile(const std::string_view &Path, CLASSID Filter, CLASSID *ClassID,
                }
 
                if (match) {
-                  if (rec.ParentID != CLASSID::NIL) {
-                     *ClassID = rec.ParentID;
-                     if (SubClassID) *SubClassID = rec.ClassID;
-                  }
-                  else *ClassID = rec.ClassID;
+                  identify(rec);
                   break;
                }
             } // for all classes

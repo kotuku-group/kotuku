@@ -33,9 +33,7 @@ The task object that represents the active process can be acquired from ~Core.Cu
  #include <time.h>
  #include <errno.h>
  #include <sys/resource.h>
- #include <sys/utsname.h>
  #include <sys/poll.h>
- #include <sys/time.h>
  #include <sys/wait.h>
  #include <sched.h>
 #endif
@@ -58,7 +56,6 @@ static constexpr size_t TASK_STDIN_BUFFER_SIZE = 4096;
 static constexpr size_t TASK_IO_BUFFER_SIZE = 2048;
 static constexpr size_t TASK_WIN_BUFFER_SIZE = 4096;
 
-extern "C" void CloseCore(void);
 
 // Helper function to cleanup file descriptors in Unix task activation
 #ifdef __unix__
@@ -85,10 +82,6 @@ static void set_task_pipe_nonblocking(int FD)
 #define HKEY_CURRENT_USER	   (0x80000001)
 #define HKEY_LOCAL_MACHINE	   (0x80000002)
 #define HKEY_USERS	         (0x80000003)
-#define HKEY_PERFORMANCE_DATA	(0x80000004)
-#define HKEY_CURRENT_CONFIG	(0x80000005)
-#define HKEY_DYN_DATA	      (0x80000006)
-
 static constexpr struct {
    uint32_t ID;
    std::string_view HKey;
@@ -130,35 +123,15 @@ constexpr int REG_EXPAND_SZ = 2;
 #define KEY_READ  0x20019
 #define KEY_WRITE 0x20006
 
-constexpr int MAX_PATH = 260;
-#define INVALID_HANDLE_VALUE (void *)(-1)
-
 extern "C" DLLCALL int WINAPI RegOpenKeyExA(int,CSTRING,int,int,APTR *);
 extern "C" DLLCALL int WINAPI RegQueryValueExA(APTR,CSTRING,int *,int *,int8_t *,int *);
 extern "C" DLLCALL int WINAPI RegSetValueExA(APTR hKey, CSTRING lpValueName, int Reserved, int dwType, const void *lpData, int cbData);
 extern "C" DLLCALL int WINAPI RegEnumValueA(APTR hKey, int dwIndex, STRING lpValueName, int *lpcchValueName, int *lpReserved, int *lpType, int8_t *lpData, int *lpcbData);
 extern "C" DLLCALL int WINAPI RegEnumKeyExA(APTR hKey, int dwIndex, STRING lpName, int *lpcchName, int *lpReserved, STRING lpClass, int *lpcchClass, void *lpftLastWriteTime);
-extern "C" DLLCALL int WINAPI GetFileVersionInfoSizeA(CSTRING,int *);
-extern "C" DLLCALL int WINAPI GetFileVersionInfoA(CSTRING,int,int,APTR);
-
-static MSGID glProcessBreak = MSGID::NIL;
+extern "C" DLLCALL unsigned long WINAPI GetFileVersionInfoSizeA(CSTRING, unsigned long *);
+extern "C" DLLCALL int WINAPI GetFileVersionInfoA(CSTRING, unsigned long, unsigned long, APTR);
 #endif
 
-static ERR TASK_Activate(extTask *);
-static ERR TASK_GetEnv(extTask *, struct task::GetEnv *);
-static ERR TASK_GetKey(extTask *, struct acGetKey *);
-static ERR TASK_Init(extTask *);
-static ERR TASK_New(extTask *);
-static ERR TASK_Query(extTask *);
-static ERR TASK_SetEnv(extTask *, struct task::SetEnv *);
-static ERR TASK_SetKey(extTask *, struct acSetKey *);
-static ERR TASK_Write(extTask *, struct acWrite *);
-
-static ERR TASK_AddArgument(extTask *, struct task::AddArgument *);
-static ERR TASK_Expunge(extTask *);
-static ERR TASK_Quit(extTask *);
-
-#include "class_task_def.c"
 #include "../microsoft/pe_metadata.cpp"
 
 //********************************************************************************************************************
@@ -534,8 +507,8 @@ static void task_process_end(WINHANDLE FD, extTask *Task)
 {
    kt::Log log(__FUNCTION__);
 
-   winGetExitCodeProcess(Task->Platform, &Task->ReturnCode);
-   if (Task->ReturnCode != 259) {
+   auto error = winGetExitCodeProcess(Task->Platform, &Task->ReturnCode);
+   if ((error IS ERR::Okay) and (Task->ReturnCode != 259)) {
       Task->ReturnCodeSet = true;
       log.branch("Process %" PF64 " ended, return code: %d.", (int64_t)FD, Task->ReturnCode);
    }
@@ -569,7 +542,7 @@ static void task_process_end(WINHANDLE FD, extTask *Task)
 
    // Send a break if we're waiting for this process to end
 
-   if (((Task->Flags & TSF::WAIT) != TSF::NIL) and (Task->Timeout > 0)) SendMessage(glProcessBreak, MSF::NIL, {});
+   if (((Task->Flags & TSF::WAIT) != TSF::NIL) and (Task->Timeout > 0)) SendMessage(MSGID::BREAK, MSF::NIL, {});
 }
 #endif
 
@@ -591,62 +564,17 @@ extern "C" void deregister_process_pipes(extTask *Self, WINHANDLE ProcessHandle)
 }
 #endif
 
-/*********************************************************************************************************************
+//********************************************************************************************************************
 
--ACTION-
-Activate: Activating a task object will execute it.
-
-Activating a task results in the execution of the file referenced in the #Location field.
-
-On successful execution, the ProcessID will refer to the ID of the executed process.  This ID is compatible with the
-hosting platform's unique process numbers.
-
-If the `WAIT` flag is specified, this action will not return until the executed process has returned or the
-#Timeout (if specified) has expired.  Messages are processed as normal during this time, ensuring that your
-process remains responsive while waiting.
-
-The process' return code can be read from the #ReturnCode field after the process has completed its execution.
-
-In Microsoft Windows, output can be redirected to a file if the redirection symbol is used to direct output in one of
-the task arguments.  For instance `&gt;C:\output.txt` will redirect both stderr and stdout to
-`c:\output.txt`.  The use of `1&gt;` to redirect stdout and `2&gt;` to redirect stderr
-independently of each other is also acceptable.
-
-When running a DOS program in Microsoft Windows, the `SHELL` flag can be set in the #Flags field to prevent the
-DOS window from appearing.  The DOS window will also be hidden if the stdout or stderr pipes are redirected.
-
--ERRORS-
-Okay
-MissingPath: The Location field has not been set.
-Failed
-Timeout:     Can be returned if the `WAIT` flag is used.  Indicates that the process was launched, but the timeout expired before the process returned.
-ProcessCreation
-
--END-
-
-*********************************************************************************************************************/
-
-static ERR TASK_Activate(extTask *Self)
+#ifdef _WIN32
+static ERR launch_windows_task(extTask *Self)
 {
    kt::Log log;
-   int i;
    ERR error;
-#ifdef _WIN32
    std::string launchdir;
    bool hide_output;
    int winerror;
-#endif
-#ifdef __unix__
-   int pid;
-   int8_t privileged, shell;
-   int8_t requested_shell;
-#endif
 
-   Self->ReturnCodeSet = false;
-
-   if (Self->Location.empty()) return log.warning(ERR::MissingPath);
-
-#ifdef _WIN32
    // Determine the launch folder
 
    if (not Self->LaunchPath.empty()) {
@@ -669,7 +597,6 @@ static ERR TASK_Activate(extTask *Self)
 
    // Resolve the location of the executable (may contain a volume) and copy it to the command line buffer.
 
-   i = 0;
    std::ostringstream buffer;
    buffer << '"';
    std::string rpath;
@@ -762,15 +689,13 @@ static ERR TASK_Activate(extTask *Self)
       if (((Self->Flags & TSF::WAIT) != TSF::NIL) and (Self->Timeout > 0)) {
          log.msg("Waiting for process to exit.  Timeout: %.2f sec", Self->Timeout);
 
-         //if (not glProcessBreak) glProcessBreak = AllocateID(IDTYPE_MESSAGE);
-         glProcessBreak = MSGID::BREAK;
-
          auto wait_error = ProcessMessages(PMF::NIL, Self->Timeout * 1000.0);
          if (wait_error != ERR::Okay) error = wait_error;
 
          if ((not Self->ReturnCodeSet) and (Self->Platform)) {
-            winGetExitCodeProcess(Self->Platform, &Self->ReturnCode);
-            if (Self->ReturnCode != 259) Self->ReturnCodeSet = true;
+            auto result = winGetExitCodeProcess(Self->Platform, &Self->ReturnCode);
+            if (result IS ERR::Okay) Self->ReturnCodeSet = Self->ReturnCode != 259;
+            else if (error IS ERR::Okay) error = result;
          }
       }
    }
@@ -780,8 +705,11 @@ static ERR TASK_Activate(extTask *Self)
    }
 
    return error;
-
+}
 #elif __unix__
+static ERR launch_unix_task(extTask *Self)
+{
+   kt::Log log;
 
    // Add a 'cd' command so that the application starts in its own folder
 
@@ -798,12 +726,11 @@ static ERR TASK_Activate(extTask *Self)
    };
 
    std::string_view path = Self->LaunchPath;
-   requested_shell = ((Self->Flags & TSF::SHELL) != TSF::NIL) ? 1 : 0;
+   const bool requested_shell = (Self->Flags & TSF::SHELL) != TSF::NIL;
 
    std::ostringstream buffer;
    std::string fallback_path;
 
-   i = 0;
    if (((Self->Flags & TSF::RESET_PATH) != TSF::NIL) or (not path.empty())) {
       Self->Flags |= TSF::SHELL;
 
@@ -841,36 +768,26 @@ static ERR TASK_Activate(extTask *Self)
       else buffer << Self->Location;
    }
 
-   // Following the executable path are any arguments that have been used. NOTE: This isn't needed if TSF::SHELL is used,
-   // however it is extremely useful in the debug printout to see what is being executed.
-
-   std::ostringstream params;
-   if ((Self->Flags & TSF::SHELL) != TSF::NIL) {
-      for (auto &param : Self->Parameters) {
-         params << ' ' << shell_quote(param);
-      }
+   const bool shell = (Self->Flags & TSF::SHELL) != TSF::NIL;
+   const bool verbose = (Self->Flags & TSF::VERBOSE) != TSF::NIL;
+   const auto command_length = buffer.view().size();
+   if (shell) {
+      for (auto &param : Self->Parameters) buffer << ' ' << shell_quote(param);
    }
 
    auto final_buffer = buffer.str();
+   log.msg("%.*s", int(verbose ? final_buffer.size() : command_length), final_buffer.c_str());
 
-   log.msg("%s", final_buffer.c_str());
-
-   // If we're not going to run in shell mode, create an argument list for passing to the program.
-
-   CSTRING argslist[Self->Parameters.size()+2];
-   if ((Self->Flags & TSF::SHELL) IS TSF::NIL) {
-      argslist[0] = final_buffer.c_str();
-      unsigned i;
-      for (i=0; i < Self->Parameters.size(); i++) {
-         argslist[i+1] = Self->Parameters[i].c_str();
+   // Prepare the null-terminated argument list before fork so the child need not allocate.
+   std::vector<char *> args;
+   if (not shell) {
+      args.reserve(Self->Parameters.size() + 2);
+      args.push_back(final_buffer.data());
+      for (auto &param : Self->Parameters) {
+         if (verbose) log.msg("Arg %d: %s", int(args.size()), param.c_str());
+         args.push_back(param.data());
       }
-      argslist[i+1] = nullptr;
-
-      if ((Self->Flags & TSF::VERBOSE) != TSF::NIL) {
-         for (i=1; argslist[i]; i++) {
-            log.msg("Arg %d: %s", i, argslist[i]);
-         }
-      }
+      args.push_back(nullptr);
    }
 
    int outpipe[2],errpipe[2];
@@ -925,10 +842,8 @@ static ERR TASK_Activate(extTask *Self)
 
    // Fork a new task.  Remember that forking produces an exact duplicate of the process that made the fork.
 
-   privileged = ((Self->Flags & TSF::PRIVILEGED) != TSF::NIL) ? 1 : 0;
-   shell = ((Self->Flags & TSF::SHELL) != TSF::NIL) ? 1 : 0;
-
-   pid = fork();
+   const auto privileged = ((Self->Flags & TSF::PRIVILEGED) != TSF::NIL) ? 1 : 0;
+   auto pid = fork();
 
    if (pid IS -1) {
       cleanup_task_fds(input_fd, out_fd, out_errfd, in_fd, in_errfd);
@@ -967,7 +882,7 @@ static ERR TASK_Activate(extTask *Self)
          input_fd = -1;
       }
 
-      error = ERR::Okay;
+      auto error = ERR::Okay;
       if ((Self->Flags & TSF::WAIT) != TSF::NIL) {
          log.branch("Waiting for process to turn into a zombie in %.2fs.", Self->Timeout);
 
@@ -1031,13 +946,61 @@ static ERR TASK_Activate(extTask *Self)
       setgid(glGID);
    }
 
-   final_buffer.append(params.str());
    if (shell) {
       execl("/bin/sh", "sh", "-c", final_buffer.c_str(), (char *)nullptr);
    }
-   else execv(final_buffer.c_str(), (char * const *)&argslist);
+   else execv(final_buffer.c_str(), args.data());
 
    _exit(EXIT_FAILURE);
+}
+#endif
+
+/*********************************************************************************************************************
+
+-ACTION-
+Activate: Activating a task object will execute it.
+
+Activating a task results in the execution of the file referenced in the #Location field.
+
+On successful execution, the ProcessID will refer to the ID of the executed process.  This ID is compatible with the
+hosting platform's unique process numbers.
+
+If the `WAIT` flag is specified, this action will not return until the executed process has returned or the
+#Timeout (if specified) has expired.  Messages are processed as normal during this time, ensuring that your
+process remains responsive while waiting.
+
+The process' return code can be read from the #ReturnCode field after the process has completed its execution.
+
+In Microsoft Windows, output can be redirected to a file if the redirection symbol is used to direct output in one of
+the task arguments.  For instance `&gt;C:\output.txt` will redirect both stderr and stdout to
+`c:\output.txt`.  The use of `1&gt;` to redirect stdout and `2&gt;` to redirect stderr
+independently of each other is also acceptable.
+
+When running a DOS program in Microsoft Windows, the `SHELL` flag can be set in the #Flags field to prevent the
+DOS window from appearing.  The DOS window will also be hidden if the stdout or stderr pipes are redirected.
+
+-ERRORS-
+Okay
+MissingPath: The Location field has not been set.
+Failed
+Timeout:     With the `WAIT` flag, the process started but did not exit before the timeout expired.
+ProcessCreation
+
+-END-
+
+*********************************************************************************************************************/
+
+static ERR TASK_Activate(extTask *Self)
+{
+   Self->ReturnCodeSet = false;
+   if (Self->Location.empty()) return kt::Log().warning(ERR::MissingPath);
+
+#ifdef _WIN32
+   return launch_windows_task(Self);
+#elif __unix__
+   return launch_unix_task(Self);
+#else
+   return ERR::NoSupport;
 #endif
 }
 
@@ -1265,7 +1228,6 @@ static ERR TASK_GetEnv(extTask *Self, struct task::GetEnv *Args)
    }
    else return ERR::DoesNotExist;
 #else
-   #warn Write support for GetEnv()
    return ERR::NoSupport;
 #endif
 }
@@ -1322,16 +1284,16 @@ static ERR TASK_Query(extTask *Self)
    std::string path;
    if (ResolvePath(Self->Location, RSF::APPROXIMATE|RSF::PATH, &path) != ERR::Okay) return log.warning(ERR::ResolvePath);
 
-   TaskVersionMetadata metadata;
+   TaskMetadataFields metadata;
    if (auto error = load_task_version_metadata(path, metadata); error != ERR::Okay) return log.warning(error);
 
-   for (auto &field : metadata.Fields) Self->Fields[field.first] = field.second;
+   for (auto &field : metadata) Self->Fields[field.first] = field.second;
 
    // Promote relevant metadata to the Name field
 
-   if (auto it = metadata.Fields.find("ProductName"); it != metadata.Fields.end()) Self->Name = it->second;
-   else if (auto desc = metadata.Fields.find("FileDescription"); desc != metadata.Fields.end()) Self->Name = desc->second;
-   else if (auto name = metadata.Fields.find("InternalName"); name != metadata.Fields.end()) Self->Name = name->second;
+   if (auto it = metadata.find("ProductName"); it != metadata.end()) Self->Name = it->second;
+   else if (auto desc = metadata.find("FileDescription"); desc != metadata.end()) Self->Name = desc->second;
+   else if (auto name = metadata.find("InternalName"); name != metadata.end()) Self->Name = name->second;
 
    return ERR::Okay;
 }
@@ -1592,7 +1554,6 @@ static ERR TASK_SetEnv(extTask *Self, struct task::SetEnv *Args)
 
 #else
 
-   #warn Write support for SetEnv()
    return ERR::NoSupport;
 
 #endif
@@ -2028,45 +1989,25 @@ truncated.
 
 static ERR SET_Path(extTask *Self, const std::string_view &Value)
 {
-   std::string new_path;
-
    kt::Log log;
+   if (Value.empty()) return ERR::EmptyString;
+   auto len = Value.find_last_of(":/\\");
+   if (len IS std::string_view::npos) return ERR::InvalidPath;
 
-   log.trace("ChDir: %.*s", int(Value.size()), Value.data());
-
-   ERR error = ERR::Okay;
-   if (not Value.empty()) {
-      auto len = Value.find_last_of(":/\\");
-      if (len IS std::string::npos) return ERR::InvalidPath;
-      new_path.assign(Value, 0, len + 1);
-
-#ifdef __unix__
-         std::string path;
-         if (!ResolvePath(new_path, RSF::NO_FILE_CHECK, &path)) {
-            if (chdir(path.c_str())) {
-               error = ERR::InvalidPath;
-               log.msg("Failed to switch current path to: %s", path.c_str());
-            }
-         }
-         else error = log.warning(ERR::ResolvePath);
-#elif _WIN32
-         std::string path;
-         if (!ResolvePath(new_path, RSF::NO_FILE_CHECK|RSF::PATH, &path)) {
-            if (chdir(path.c_str())) {
-               error = ERR::InvalidPath;
-               log.msg("Failed to switch current path to: %s", path.c_str());
-            }
-         }
-         else error = log.warning(ERR::ResolvePath);
-#else
-#warn Support required for changing the current path.
-#endif
+   auto new_path = Value.substr(0, len + 1);
+   std::string path;
+   auto flags = RSF::NO_FILE_CHECK;
+   #ifdef _WIN32
+      flags |= RSF::PATH;
+   #endif
+   if (ResolvePath(new_path, flags, &path) != ERR::Okay) return log.warning(ERR::ResolvePath);
+   if (chdir(path.c_str())) {
+      log.msg("Failed to switch current path to: %s", path.c_str());
+      return ERR::InvalidPath;
    }
-   else error = ERR::EmptyString;
 
-   if (!error) Self->Path.assign(new_path);
-
-   return error;
+   Self->Path.assign(new_path);
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -2164,7 +2105,8 @@ static ERR GET_ReturnCode(extTask *Self, int *Value)
 
 #elif _WIN32
 
-   winGetExitCodeProcess(Self->Platform, &Self->ReturnCode);
+   auto error = winGetExitCodeProcess(Self->Platform, &Self->ReturnCode);
+   if (error != ERR::Okay) return error;
    if (Self->ReturnCode IS 259) return ERR::TaskStillExists;
    else {
       Self->ReturnCodeSet = true;
@@ -2228,6 +2170,8 @@ extTask::~extTask()
 }
 
 //********************************************************************************************************************
+
+#include "class_task_def.c"
 
 static const FieldArray clFields[] = {
    { "LaunchPath",      FDF_CPPSTRING|FDF_RW },

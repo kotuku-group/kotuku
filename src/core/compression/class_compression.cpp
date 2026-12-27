@@ -62,12 +62,6 @@ This code is based on the work of Jean-loup Gailly and Mark Adler.
 //********************************************************************************************************************
 // Central folder structure for each archived file.  This appears at the end of the zip file.
 
-static const int LIST_SIGNATURE      = 0;
-static const int LIST_VERSION        = 4;
-static const int LIST_OS             = 5;
-static const int LIST_REQUIRED_VER   = 6;
-static const int LIST_REQUIRED_OS    = 7;
-static const int LIST_FLAGS          = 8;
 static const int LIST_METHOD         = 10;
 static const int LIST_TIMESTAMP      = 12;
 static const int LIST_CRC            = 16;  // Checksum
@@ -108,7 +102,6 @@ static const int TAIL_FILECOUNT      = 8;
 static const int TAIL_TOTALFILECOUNT = 10;
 static const int TAIL_FILELISTSIZE   = 12;
 static const int TAIL_FILELISTOFFSET = 16;
-static const int TAIL_COMMENTLEN     = 20;
 static const int TAIL_LENGTH         = 22;
 
 PACK(struct ziptail {
@@ -145,7 +138,6 @@ struct ZipFile {
    std::string Comment;
    uint32_t  CompressedSize = 0;
    uint32_t  OriginalSize = 0;
-   int   Year = 0;
    int   Flags = 0;         // These match the zip 'attrib' value
    uint32_t  Timestamp = 0;     // Time stamp information
    uint32_t  CRC = 0;           // CRC validation number
@@ -153,10 +145,6 @@ struct ZipFile {
    uint16_t  NameLen = 0;       // The zip record's name length, including padding.
    uint16_t  CommentLen = 0;    // The zip record's comment length, including padding.
    uint16_t  DeflateMethod = 0; // Set to 8 for normal deflation
-   uint8_t  Month = 0;
-   uint8_t  Day = 0;
-   uint8_t  Hour = 0;
-   uint8_t  Minute = 0;
    bool   IsFolder = false;
 
    ZipFile() { }
@@ -233,8 +221,7 @@ class extCompression : public objCompression {
 
 static ERR compress_folder(extCompression *, std::string, std::string);
 static ERR compress_file(extCompression *, std::string, std::string, bool);
-static void print(extCompression *, CSTRING);
-static void print(extCompression *, std::string);
+static void print(extCompression *, std::string_view);
 static ERR remove_file(extCompression *, std::list<ZipFile>::iterator &);
 static ERR scan_zip(extCompression *);
 static ERR fast_scan_zip(extCompression *);
@@ -318,15 +305,41 @@ ERR convert_zip_error(struct z_stream_s *Stream, int Result)
 
 //********************************************************************************************************************
 
+static PERMIT zip_flags_to_permissions(int Flags)
+{
+   auto permissions = PERMIT::NIL;
+   if (Flags & ZIP_UEXEC) permissions |= PERMIT::USER_EXEC;
+   if (Flags & ZIP_GEXEC) permissions |= PERMIT::GROUP_EXEC;
+   if (Flags & ZIP_OEXEC) permissions |= PERMIT::OTHERS_EXEC;
+
+   if (Flags & ZIP_UREAD) permissions |= PERMIT::USER_READ;
+   if (Flags & ZIP_GREAD) permissions |= PERMIT::GROUP_READ;
+   if (Flags & ZIP_OREAD) permissions |= PERMIT::OTHERS_READ;
+
+   if (Flags & ZIP_UWRITE) permissions |= PERMIT::USER_WRITE;
+   if (Flags & ZIP_GWRITE) permissions |= PERMIT::GROUP_WRITE;
+   if (Flags & ZIP_OWRITE) permissions |= PERMIT::OTHERS_WRITE;
+   return permissions;
+}
+
+//********************************************************************************************************************
+
+static void decode_zip_timestamp(uint32_t Timestamp, auto &Date)
+{
+   Date.Year   = 1980 + (Timestamp >> 25);
+   Date.Month  = (Timestamp >> 21) & 0x0f;
+   Date.Day    = (Timestamp >> 16) & 0x1f;
+   Date.Hour   = (Timestamp >> 11) & 0x1f;
+   Date.Minute = (Timestamp >> 5) & 0x3f;
+   Date.Second = (Timestamp & 0x1f) * 2;
+}
+
+//********************************************************************************************************************
+
 static void set_decompress_feedback(CompressionFeedback &Feedback, FDB FeedbackID, int Index, const ZipFile &Entry,
    CSTRING Dest)
 {
-   Feedback.Year   = 1980 + ((Entry.Timestamp>>25) & 0x3f);
-   Feedback.Month  = (Entry.Timestamp>>21) & 0x0f;
-   Feedback.Day    = (Entry.Timestamp>>16) & 0x1f;
-   Feedback.Hour   = (Entry.Timestamp>>11) & 0x1f;
-   Feedback.Minute = (Entry.Timestamp>>5)  & 0x3f;
-   Feedback.Second = (Entry.Timestamp>>1)  & 0x0f;
+   decode_zip_timestamp(Entry.Timestamp, Feedback);
    Feedback.FeedbackID     = FeedbackID;
    Feedback.Index          = Index;
    Feedback.Path           = Entry.Name.c_str();
@@ -755,6 +768,46 @@ static ERR COMPRESSION_CompressStreamStart(extCompression *Self)
    else return log.warning(ERR::InvalidCompression);
 }
 
+//********************************************************************************************************************
+
+static ERR stream_output(extCompression *Self, std::span<int8_t> Buffer, std::span<std::byte> &Output,
+   bool Finishing = false)
+{
+   if (not Buffer.empty()) {
+      if ((Buffer.size() > std::numeric_limits<uInt>::max()) or (Buffer.size() > size_t(INT_MAX))) return ERR::Args;
+      if (int(Buffer.size()) < Self->MinOutputSize) return ERR::BufferOverflow;
+      Output = std::as_writable_bytes(Buffer);
+   }
+   else {
+      if (Self->OutputBuffer.empty()) {
+         if (Finishing) return ERR::FieldNotSet;
+         Self->OutputBuffer.resize(32 * 1024);
+      }
+      Output = std::as_writable_bytes(std::span(Self->OutputBuffer));
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+static ERR invoke_stream_callback(extCompression *Self, FUNCTION &Callback, std::span<std::byte> Output)
+{
+   if (Callback.isC()) {
+      kt::SwitchContext context(Callback.Context);
+      auto routine = (ERR (*)(extCompression *, std::span<std::byte>, APTR))Callback.Routine;
+      return routine(Self, Output, Callback.Meta);
+   }
+   if (Callback.isScript()) {
+      ERR error = ERR::Okay;
+      if (sc::Call(Callback, std::to_array<ScriptArg>({
+         { "Compression", Self,    FD_OBJECTPTR },
+         { "Output",      &Output, FDF_SPAN|FD_BYTE }
+      }), error) != ERR::Okay) return ERR::Function;
+      return error;
+   }
+   return ERR::Args;
+}
+
 /*********************************************************************************************************************
 
 -METHOD-
@@ -845,23 +898,12 @@ static ERR COMPRESSION_CompressStream(extCompression *Self, struct cmp::Compress
    Self->Deflate->next_in   = (Bytef *)Args->Input.data();
    Self->Deflate->avail_in  = uInt(Args->Input.size_bytes());
 
-   APTR output;
-   int err, outputsize;
-   if (not Args->Output.empty()) {
-      if ((Args->Output.size_bytes() > std::numeric_limits<uInt>::max()) or
-          (Args->Output.size_bytes() > size_t(INT_MAX))) return log.warning(ERR::Args);
-      output = Args->Output.data();
-      outputsize = int(Args->Output.size_bytes());
-      if (outputsize < Self->MinOutputSize) {
-         log.warning("OutputSize (%d) < MinOutputSize (%d)", outputsize, Self->MinOutputSize);
-         return ERR::BufferOverflow;
-      }
+   std::span<std::byte> output;
+   if (auto error = stream_output(Self, Args->Output, output); error != ERR::Okay) {
+      return log.warning(error);
    }
-   else {
-      if (Self->OutputBuffer.empty()) Self->OutputBuffer.resize(32 * 1024);
-      output = Self->OutputBuffer.data();
-      outputsize = Self->OutputBuffer.size();
-   }
+   const int outputsize = int(output.size());
+   int err;
 
    log.trace("Compressing Input: %p, Len: %zu to buffer of size %d bytes.", Args->Input.data(),
       Args->Input.size_bytes(), outputsize);
@@ -872,7 +914,7 @@ static ERR COMPRESSION_CompressStream(extCompression *Self, struct cmp::Compress
    ERR error;
    Self->Deflate->avail_out = 0;
    while (Self->Deflate->avail_out IS 0) {
-      Self->Deflate->next_out  = (Bytef *)output;
+      Self->Deflate->next_out  = (Bytef *)output.data();
       Self->Deflate->avail_out = outputsize;
       if ((err = deflate(Self->Deflate.get(), Z_NO_FLUSH))) {
          Self->Deflate.reset();
@@ -888,22 +930,8 @@ static ERR COMPRESSION_CompressStream(extCompression *Self, struct cmp::Compress
 
          log.trace("%d bytes (total %" PF64 ") were compressed.", len, Self->TotalOutput);
 
-         if (Args->Callback.isC()) {
-            kt::SwitchContext context(Args->Callback.Context);
-            auto routine = (ERR (*)(extCompression *, std::span<std::byte>, APTR))Args->Callback.Routine;
-            error = routine(Self, std::span<std::byte>((std::byte *)output, len), Args->Callback.Meta);
-         }
-         else if (Args->Callback.isScript()) {
-            std::span<std::byte> span((std::byte *)output, len);
-            if (sc::Call(Args->Callback, std::to_array<ScriptArg>({
-                  { "Compression", Self,  FD_OBJECTPTR },
-                  { "Output",      &span, FDF_SPAN|FD_BYTE }
-               }), error) != ERR::Okay) error = ERR::Function;
-         }
-         else {
-            log.warning("Callback function structure does not specify a recognised Type.");
-            break;
-         }
+         error = invoke_stream_callback(Self, Args->Callback, output.first(len));
+         if (error != ERR::Okay) break;
       }
       else {
          // deflate() may not output anything if it needs more data to fill up a compression frame.  Return ERR::Okay
@@ -954,21 +982,11 @@ static ERR COMPRESSION_CompressStreamEnd(extCompression *Self, struct cmp::Compr
 
    if (!Self->Deflate.active()) return ERR::Okay;
 
-   APTR output;
-   int outputsize;
-
-   if (not Args->Output.empty()) {
-      if ((Args->Output.size_bytes() > std::numeric_limits<uInt>::max()) or
-          (Args->Output.size_bytes() > size_t(INT_MAX))) return log.warning(ERR::Args);
-      output = Args->Output.data();
-      outputsize = int(Args->Output.size_bytes());
-      if (outputsize < Self->MinOutputSize) return log.warning(ERR::BufferOverflow);
+   std::span<std::byte> output;
+   if (auto error = stream_output(Self, Args->Output, output, true); error != ERR::Okay) {
+      return log.warning(error);
    }
-   else if (!Self->OutputBuffer.empty()) {
-      output = Self->OutputBuffer.data();
-      outputsize = Self->OutputBuffer.size();
-   }
-   else return log.warning(ERR::FieldNotSet);
+   const int outputsize = int(output.size());
 
    log.trace("Output Size: %d", outputsize);
 
@@ -979,29 +997,17 @@ static ERR COMPRESSION_CompressStreamEnd(extCompression *Self, struct cmp::Compr
    ERR error;
    int err = Z_OK;
    while ((Self->Deflate->avail_out IS 0) and (err IS Z_OK)) {
-      Self->Deflate->next_out  = (Bytef *)output;
+      Self->Deflate->next_out  = (Bytef *)output.data();
       Self->Deflate->avail_out = outputsize;
       if ((err = deflate(Self->Deflate.get(), Z_FINISH)) and (err != Z_STREAM_END)) {
          error = log.warning(ERR::BufferOverflow);
          break;
       }
 
-      Self->TotalOutput += outputsize - Self->Deflate->avail_out;
-
-      if (Args->Callback.isC()) {
-         kt::SwitchContext context(Args->Callback.Context);
-         auto routine = (ERR (*)(extCompression *, std::span<std::byte>, APTR Meta))Args->Callback.Routine;
-         error = routine(Self, std::span<std::byte>((std::byte *)output, outputsize - Self->Deflate->avail_out),
-            Args->Callback.Meta);
-      }
-      else if (Args->Callback.isScript()) {
-         std::span<std::byte> span((std::byte *)output, outputsize - Self->Deflate->avail_out);
-         if (sc::Call(Args->Callback, std::to_array<ScriptArg>({
-            { "Compression", Self,  FD_OBJECTPTR },
-            { "Output",      &span, FDF_SPAN|FD_BYTE }
-         }), error) != ERR::Okay) error = ERR::Function;
-      }
-      else error = ERR::Okay;
+      auto len = outputsize - Self->Deflate->avail_out;
+      Self->TotalOutput += len;
+      error = invoke_stream_callback(Self, Args->Callback, output.first(len));
+      if (error != ERR::Okay) break;
    }
 
    // Free the output buffer if it is quite large
@@ -1102,21 +1108,11 @@ static ERR COMPRESSION_DecompressStream(extCompression *Self, struct cmp::Decomp
 
    if (Args->Input.size_bytes() > std::numeric_limits<uInt>::max()) return log.warning(ERR::Args);
 
-   APTR output;
-   int outputsize;
-
-   if (not Args->Output.empty()) {
-      if ((Args->Output.size_bytes() > std::numeric_limits<uInt>::max()) or
-          (Args->Output.size_bytes() > size_t(INT_MAX))) return log.warning(ERR::Args);
-      output = Args->Output.data();
-      outputsize = int(Args->Output.size_bytes());
-      if (outputsize < Self->MinOutputSize) return log.warning(ERR::BufferOverflow);
+   std::span<std::byte> output;
+   if (auto error = stream_output(Self, Args->Output, output); error != ERR::Okay) {
+      return log.warning(error);
    }
-   else {
-      if (Self->OutputBuffer.empty()) Self->OutputBuffer.resize(32 * 1024);
-      output = Self->OutputBuffer.data();
-      outputsize = Self->OutputBuffer.size();
-   }
+   const int outputsize = int(output.size());
 
    Self->Inflate->next_in  = (Bytef *)Args->Input.data();
    Self->Inflate->avail_in = uInt(Args->Input.size_bytes());
@@ -1126,7 +1122,7 @@ static ERR COMPRESSION_DecompressStream(extCompression *Self, struct cmp::Decomp
    ERR error = ERR::Okay;
    int result = Z_OK;
    while ((result IS Z_OK) and (Self->Inflate->avail_in > 0)) {
-      Self->Inflate->next_out  = (Bytef *)output;
+      Self->Inflate->next_out  = (Bytef *)output.data();
       Self->Inflate->avail_out = outputsize;
       result = inflate(Self->Inflate.get(), Z_SYNC_FLUSH);
 
@@ -1141,25 +1137,9 @@ static ERR COMPRESSION_DecompressStream(extCompression *Self, struct cmp::Decomp
 
       int len = outputsize - Self->Inflate->avail_out;
       if (len > 0) {
-         if (Args->Callback.isC()) {
-            kt::SwitchContext context(Args->Callback.Context);
-            auto routine = (ERR (*)(extCompression *, std::span<std::byte>, APTR))Args->Callback.Routine;
-            error = routine(Self, std::span<std::byte>((std::byte *)output, len), Args->Callback.Meta);
-         }
-         else if (Args->Callback.isScript()) {
-            std::span<std::byte> span((std::byte *)output, len);
-            if (sc::Call(Args->Callback, std::to_array<ScriptArg>({
-               { "Compression", Self,  FD_OBJECTPTR },
-               { "Output",      &span, FDF_SPAN|FD_BYTE }
-            }), error) != ERR::Okay) error = ERR::Function;
-         }
-         else {
-            log.warning("Callback function structure does not specify a recognised Type.");
-            break;
-         }
+         error = invoke_stream_callback(Self, Args->Callback, output.first(len));
+         if (error != ERR::Okay) break;
       }
-
-      if (error != ERR::Okay) break;
 
       if (result IS Z_STREAM_END) { // Decompression is complete, auto-perform DecompressStreamEnd()
          Self->TotalOutput = Self->Inflate->total_out;
@@ -1422,26 +1402,10 @@ static ERR COMPRESSION_DecompressFile(extCompression *Self, struct cmp::Decompre
          else {
             // Create the destination file or folder
 
-            PERMIT permissions;
-
-            if ((Self->Flags & CMF::APPLY_SECURITY) != CMF::NIL) {
-               if (zf.Flags & ZIP_SECURITY) {
-                  permissions = PERMIT::NIL;
-                  if (zf.Flags & ZIP_UEXEC) permissions |= PERMIT::USER_EXEC;
-                  if (zf.Flags & ZIP_GEXEC) permissions |= PERMIT::GROUP_EXEC;
-                  if (zf.Flags & ZIP_OEXEC) permissions |= PERMIT::OTHERS_EXEC;
-
-                  if (zf.Flags & ZIP_UREAD) permissions |= PERMIT::USER_READ;
-                  if (zf.Flags & ZIP_GREAD) permissions |= PERMIT::GROUP_READ;
-                  if (zf.Flags & ZIP_OREAD) permissions |= PERMIT::OTHERS_READ;
-
-                  if (zf.Flags & ZIP_UWRITE) permissions |= PERMIT::USER_WRITE;
-                  if (zf.Flags & ZIP_GWRITE) permissions |= PERMIT::GROUP_WRITE;
-                  if (zf.Flags & ZIP_OWRITE) permissions |= PERMIT::OTHERS_WRITE;
-               }
-               else permissions = Self->Permissions;
+            auto permissions = Self->Permissions;
+            if (((Self->Flags & CMF::APPLY_SECURITY) != CMF::NIL) and (zf.Flags & ZIP_SECURITY)) {
+               permissions = zip_flags_to_permissions(zf.Flags);
             }
-            else permissions = Self->Permissions;
 
             auto file = objFile::create {
                fl::Path(destpath), fl::Flags(FL::NEW|FL::WRITE), fl::Permissions(permissions)

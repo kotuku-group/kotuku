@@ -1,7 +1,38 @@
 
 //********************************************************************************************************************
 
+#if defined(__linux__) or defined(_WIN32)
+static ERR dispatch_watch(extFile *File, CSTRING Path, MFF Flags)
+{
+   auto &callback = File->prvWatch->Routine;
+   if (callback.isC()) {
+      kt::SwitchContext context(callback.Context);
+      auto routine = (ERR (*)(extFile *, std::string_view, MFF, APTR))callback.Routine;
+      return routine(File, Path ? Path : "", Flags, callback.Meta);
+   }
+   if (callback.isScript()) {
+      ERR error;
+      if (sc::Call(callback, std::to_array<ScriptArg>({
+         { "File",  File, FD_OBJECTPTR },
+         { "Path",  Path },
+         { "Flags", int(Flags) }
+      }), error) != ERR::Okay) return ERR::Function;
+      return error;
+   }
+   return ERR::Terminate;
+}
+#endif
+
+//********************************************************************************************************************
+
 #ifdef __linux__
+
+static void erase_watch(int Handle, OBJECTID FileID)
+{
+   const std::lock_guard lock(glmInotifyLookup);
+   auto it = glInotifyLookup.find(Handle);
+   if ((it != glInotifyLookup.end()) and (it->second IS FileID)) glInotifyLookup.erase(it);
+}
 
 void fs_ignore_file(extFile *File)
 {
@@ -154,10 +185,7 @@ void path_monitor(HOSTHANDLE FD, OBJECTPTR)
 
          auto file = lock.obj;
          if ((!file->prvWatch) or (file->prvWatch->Handle != event->wd)) {
-            std::lock_guard<std::mutex> lookup_lock(glmInotifyLookup);
-            if (auto it = glInotifyLookup.find(event->wd); (it != glInotifyLookup.end()) and (it->second IS file_id)) {
-               glInotifyLookup.erase(it);
-            }
+            erase_watch(event->wd, file_id);
             continue;
          }
 
@@ -187,31 +215,8 @@ void path_monitor(HOSTHANDLE FD, OBJECTPTR)
          if (event->mask & IN_ISDIR) flags |= MFF::FOLDER;
          else flags |= MFF::FILE;
 
-         ERR error = ERR::Okay;
-         if (flags != MFF::NIL) {
-            if (file->prvWatch->Routine.isC()) {
-               auto routine = (ERR (*)(extFile *, std::string_view, MFF, APTR))file->prvWatch->Routine.Routine;
-               kt::SwitchContext context(file->prvWatch->Routine.Context);
-               error = routine(file, path, flags, file->prvWatch->Routine.Meta);
-            }
-            else if (file->prvWatch->Routine.isScript()) {
-               if (sc::Call(file->prvWatch->Routine, std::to_array<ScriptArg>({
-                     { "File",   file, FD_OBJECTPTR },
-                     { "Path",   path },
-                     { "Flags",  int(flags) }
-                  }), error) != ERR::Okay) error = ERR::Function;
-            }
-            else error = ERR::Terminate;
-         }
-
-         bool ignored = (event->mask & IN_IGNORED) != 0;
-
-         if (ignored) {
-            std::lock_guard<std::mutex> lookup_lock(glmInotifyLookup);
-            if (auto it = glInotifyLookup.find(event->wd); (it != glInotifyLookup.end()) and (it->second IS file_id)) {
-               glInotifyLookup.erase(it);
-            }
-         }
+         auto error = dispatch_watch(file, path, flags);
+         if (event->mask & IN_IGNORED) erase_watch(event->wd, file_id);
          if (error IS ERR::Terminate) Action(fl::Watch::id, file, nullptr);
       }
    }
@@ -275,20 +280,7 @@ static void path_monitor(HOSTHANDLE Handle, extFile *File)
 
          if ((!File->isFolder) and (status) and (!iequals(event_path, watched_filename(File)))) continue;
 
-         if (File->prvWatch->Routine.isC()) {
-            kt::SwitchContext context(File->prvWatch->Routine.Context);
-            auto routine = (ERR (*)(extFile *, std::string_view, MFF, APTR))File->prvWatch->Routine.Routine;
-            error = routine(File, event_path, MFF(status), File->prvWatch->Routine.Meta);
-         }
-         else if (File->prvWatch->Routine.isScript()) {
-            if (sc::Call(File->prvWatch->Routine, std::to_array<ScriptArg>({
-               { "File",   File, FD_OBJECTPTR },
-               { "Path",   path.data() },
-               { "Flags",  int(status) }
-            }), error) != ERR::Okay) error = ERR::Function;
-         }
-         else error = ERR::Terminate;
-
+         error = dispatch_watch(File, path.data(), MFF(status));
          if (error IS ERR::Terminate) {
             Action(fl::Watch::id, File, nullptr);
             break;

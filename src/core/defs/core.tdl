@@ -682,7 +682,7 @@ class objTask;
    #endif
   ]])
 
-  -- NB: Duplicated to windows.c
+  -- NB: Duplicated to windows.cpp
   structdef("FileFeedback", { }, [[
     large Size          # Size of the file
     large Position      # Current seek position within the file if moving or copying
@@ -1116,7 +1116,7 @@ struct evHotplug {
    char Vendor[40];     // Name of vendor
 };
 
-} // pf namespace
+} // kt namespace
 
 // Function construction (refer types.h)
 

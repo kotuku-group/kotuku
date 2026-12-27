@@ -10,20 +10,6 @@ Name: Memory
 
 *********************************************************************************************************************/
 
-#ifdef _WIN32
-#include <malloc.h> // For _aligned_malloc, _aligned_free
-#endif
-
-#ifdef __unix__
-#include <errno.h>
-#include <sys/mman.h>
-#include <unistd.h>
-#endif
-
-#ifdef __ANDROID__
-#include <android/log.h>
-#endif
-
 #include "defs.h"
 #include <kotuku/modules/core.h>
 
@@ -82,10 +68,7 @@ static ERR destroy_claimed_resource(ResourceRecord *Resource)
 {
    auto error = ERR::Okay;
 
-   if (Resource->Manager IS &glResourceMemoryHandler) {
-      error = free_private_memory_resource(Resource->ResourceID);
-   }
-   else if (not glCrashStatus) {
+   if ((not glCrashStatus) or (Resource->Manager IS &glResourceMemoryHandler)) {
       error = Resource->Manager->Free(*Resource, Resource->Address);
 
       if (error IS ERR::Terminate) {

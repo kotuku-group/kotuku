@@ -52,6 +52,17 @@ ERR DeleteVolume(const std::string_view &Name)
    else return log.warning(ERR::SystemLocked);
 }
 
+//********************************************************************************************************************
+
+static void broadcast_volume_event(EVENTID ID, std::string_view Name)
+{
+   auto size = sizeof(ID) + Name.size() + 1;
+   auto event = std::make_unique<uint8_t[]>(size);
+   copymem(&ID, event.get(), sizeof(ID));
+   copymem(Name.data(), event.get() + sizeof(ID), Name.size());
+   BroadcastEvent(event.get(), int(size));
+}
+
 /*********************************************************************************************************************
 
 -PRIVATE-
@@ -74,20 +85,8 @@ ERR RenameVolume(const std::string_view &Volume, const std::string_view &Name)
          if (auto target = glVolumes.find(name); target != glVolumes.end()) glVolumes.erase(target);
          glVolumes.insert(std::move(node));
 
-         // Broadcast the change
-
-         auto evdeleted = std::make_unique<uint8_t[]>(sizeof(EVENTID) + vol.size() + 1);
-         ((EVENTID *)evdeleted.get())[0] = GetEventID(EVG::FILESYSTEM, "volume", "deleted");
-         copymem(vol.data(), evdeleted.get() + sizeof(EVENTID), vol.size());
-         evdeleted.get()[sizeof(EVENTID) + vol.size()] = 0;
-         BroadcastEvent(evdeleted.get(), sizeof(EVENTID) + vol.size() + 1);
-
-         auto name_len = name.size() + 1;
-         auto evcreated = std::make_unique<uint8_t[]>(sizeof(EVENTID) + name_len);
-         ((EVENTID *)evcreated.get())[0] = EVID_FILESYSTEM_VOLUME_CREATED;
-         copymem(name.data(), evcreated.get() + sizeof(EVENTID), name.size());
-         evcreated.get()[sizeof(EVENTID) + name.size()] = 0;
-         BroadcastEvent(evcreated.get(), sizeof(EVENTID) + name_len);
+         broadcast_volume_event(EVID_FILESYSTEM_VOLUME_DELETED, vol);
+         broadcast_volume_event(EVID_FILESYSTEM_VOLUME_CREATED, name);
          return ERR::Okay;
       }
 
@@ -165,10 +164,7 @@ ERR SetVolume(const std::string_view &Name, const std::string_view &Path, const 
       if ((Flags & VOLUME::HIDDEN) != VOLUME::NIL) keys["Hidden"] = "Yes";
       if ((Flags & VOLUME::SYSTEM) != VOLUME::NIL) keys["System"] = "Yes";
 
-      auto evbuf = std::make_unique<uint8_t[]>(sizeof(EVENTID) + name.size() + 1);
-      ((EVENTID *)evbuf.get())[0] = GetEventID(EVG::FILESYSTEM, "volume", "created");
-      copymem(name.c_str(), evbuf.get() + sizeof(EVENTID), name.size() + 1);
-      BroadcastEvent(evbuf.get(), sizeof(EVENTID) + name.size() + 1);
+      broadcast_volume_event(EVID_FILESYSTEM_VOLUME_CREATED, name);
       return ERR::Okay;
    }
    else return log.warning(ERR::SystemLocked);
@@ -221,22 +217,20 @@ ERR VirtualVolume(const std::string_view &Name, ...)
 
    std::lock_guard<std::mutex> lock(glmVirtual);
 
-   if (glVirtual.contains(id)) return ERR::Exists;
-
-   auto &drive = glVirtual[id];
+   va_list list;
+   va_start(list, &Name);
+   auto cleanup = kt::Defer([&] { va_end(list); });
+   virtual_drive drive{};
    drive.Name.assign(Name);
    drive.Name.push_back(':');
    drive.VirtualID     = id; // Virtual ID = Hash of the name, not including the colon
    drive.CaseSensitive = false;
 
-   va_list list;
-   va_start(list, &Name);
    int arg = 0;
    while (auto tagid = va_arg(list, int)) {
       switch (VAS(tagid)) {
          case VAS::DEREGISTER:
             glVirtual.erase(id);
-            va_end(list);
             return ERR::Okay; // The volume has been removed, so any further tags are redundant.
 
          case VAS::DRIVER_SIZE:     drive.DriverSize    = va_arg(list, int); break;
@@ -249,7 +243,7 @@ ERR VirtualVolume(const std::string_view &Name, ...)
          case VAS::IGNORE_FILE:     drive.IgnoreFile    = va_arg(list, CALL_IGNORE_FILE); break;
          case VAS::MAKE_DIR:        drive.CreateFolder  = va_arg(list, CALL_MAKE_DIR); break;
          case VAS::OPEN_DIR:        drive.OpenDir       = va_arg(list, CALL_OPEN_DIR); break;
-         case VAS::RENAME:          drive.Rename        = va_arg(list, CALL_RENAME); break;
+         case VAS::RENAME:          (void)va_arg(list, CALL_RENAME); break; // Reserved tag
          case VAS::SAME_FILE:       drive.SameFile      = va_arg(list, CALL_SAME_FILE); break;
          case VAS::SCAN_DIR:        drive.ScanDir       = va_arg(list, CALL_SCAN_DIR); break;
          case VAS::TEST_PATH:       drive.TestPath      = va_arg(list, CALL_TEST_PATH); break;
@@ -257,12 +251,10 @@ ERR VirtualVolume(const std::string_view &Name, ...)
 
          default:
             log.warning("Bad VAS tag $%.8x @ pair index %d, aborting.", tagid, arg);
-            va_end(list);
             return ERR::Args;
       }
       arg++;
    }
 
-   va_end(list);
-   return ERR::Okay;
+   return glVirtual.try_emplace(id, std::move(drive)).second ? ERR::Okay : ERR::Exists;
 }

@@ -25,12 +25,6 @@
 #ifndef NDEBUG
 #include <crtdbg.h>
 #endif
-#ifdef _MSC_VER
- #include <io.h>
-#else
- #include <unistd.h>
- #include <sys/time.h>
-#endif
 #include <winioctl.h>
 #include <shlobj.h>
 #include <shellapi.h>
@@ -47,14 +41,11 @@
 #include <kotuku/system/errors.h>
 #include <kotuku/strings.hpp>
 
-#define STD_TIMEOUT 1000
-
 // Constants to replace magic numbers
 constexpr long long PROCESS_MESSAGE_TIMEOUT_US = 100000;
 constexpr int MAX_MODULE_PATH = 512;
 constexpr int MAX_ERROR_MSG = 400;
 constexpr int MAX_USERNAME = 256;
-constexpr int MAX_ENV_VALUE = 512;
 
 //#define MSG(...) printf(__VA_ARGS__)
 #define MSG(...)
@@ -72,8 +63,6 @@ constexpr int MAX_ENV_VALUE = 512;
 static std::string win_wide_to_utf8(const wchar_t *Text);
 static std::wstring win_utf8_to_wide(std::string_view Text);
 
-#define WAITLOCK_EVENTS 1 // Use events instead of semaphores for waitlocks (recommended)
-
 enum {
    STAGE_STARTUP=1,
    STAGE_ACTIVE,
@@ -84,40 +73,27 @@ extern "C" int glProcessID;
 extern "C" HANDLE glProcessHandle;
 extern "C" int8_t glProgramStage;
 
-static HANDLE glInstance = nullptr;
 static HANDLE glMsgWindow = nullptr;
 
 // Thread safety for global variables
 static CRITICAL_SECTION csGlobalAccess;
 static bool csGlobalInitialized = false;
 
-#ifndef _MSC_VER
-WINBASEAPI VOID WINAPI InitializeConditionVariable(PCONDITION_VARIABLE ConditionVariable);
-WINBASEAPI WINBOOL WINAPI SleepConditionVariableCS(PCONDITION_VARIABLE ConditionVariable, PCRITICAL_SECTION CriticalSection, DWORD dwMilliseconds);
-WINBASEAPI WINBOOL WINAPI SleepConditionVariableSRW(PCONDITION_VARIABLE ConditionVariable, PSRWLOCK SRWLock, DWORD dwMilliseconds, uint32_t Flags);
-WINBASEAPI VOID WINAPI WakeAllConditionVariable(PCONDITION_VARIABLE ConditionVariable);
-WINBASEAPI VOID WINAPI WakeConditionVariable(PCONDITION_VARIABLE ConditionVariable);
-#endif
-
-
 extern "C" ERR plAllocPrivateSemaphore(HANDLE *Semaphore, int InitialValue);
 extern "C" void plFreePrivateSemaphore(HANDLE *Semaphore);
 
 static LRESULT CALLBACK window_procedure(HWND, UINT, WPARAM, LPARAM);
 
-extern "C" int validate_process(int ProcessID);
+extern "C" ERR validate_process(int ProcessID);
 
 typedef void * APTR;
-typedef unsigned char uint8_t;
 
 static UINT glDeadProcessMsg; // Read only.
 
-#define LEN_OUTPUTBUFFER 1024
-
-int ExceptionFilter(LPEXCEPTION_POINTERS Args);
+static int ExceptionFilter(LPEXCEPTION_POINTERS Args);
 static BOOL break_handler(DWORD CtrlType);
 
-static int (*glCrashHandler)(int, APTR, int, APTR) = nullptr;
+static CRASH_HANDLER glCrashHandler = nullptr;
 static void (*glBreakHandler)(void) = nullptr;
 
 struct stdpipe {
@@ -126,7 +102,7 @@ struct stdpipe {
 };
 
 struct winprocess {
-   APTR Task;
+   extTask *Task;
    HANDLE Handle;       // The handle to the created process
    struct stdpipe PipeOut;
    struct stdpipe PipeIn;
@@ -142,13 +118,6 @@ struct winprocess {
 };
 
 static CRITICAL_SECTION csJob;
-
-//typedef unsigned char * STRING;
-typedef long long int64_t;
-typedef void * APTR;
-//typedef void * OBJECTPTR;
-typedef unsigned char uint8_t;
-
 
 typedef struct DateTime {
    int16_t Year;
@@ -173,14 +142,7 @@ typedef struct DateTime {
 #define MFF_MOVED 0x00000010
 #define MFF_ATTRIB 0x00000020
 #define MFF_OPENED 0x00000040
-#define MFF_CLOSED 0x00000080
-#define MFF_UNMOUNT 0x00000100
-#define MFF_FOLDER 0x00000200
-#define MFF_FILE 0x00000400
-#define MFF_SELF 0x00000800
 #define MFF_DEEP 0x00001000
-#define MFF_RENAME (MFF_MOVED)
-#define MFF_WRITE (MFF_MODIFY)
 constexpr int WATCH_NOTIFY_SUBTREE = 0x40000000;
 
 // Return codes available to the feedback routine
@@ -193,47 +155,13 @@ enum class FFR : int {
    ABORT = 2,
 };
 
-
 #define PERMIT_READ 0x00000001
 #define PERMIT_WRITE 0x00000002
-#define PERMIT_EXEC 0x00000004
-#define PERMIT_DELETE 0x00000008
-#define PERMIT_GROUP_READ 0x00000010
-#define PERMIT_GROUP_WRITE 0x00000020
-#define PERMIT_GROUP_EXEC 0x00000040
-#define PERMIT_GROUP_DELETE 0x00000080
-#define PERMIT_OTHERS_READ 0x00000100
-#define PERMIT_OTHERS_WRITE 0x00000200
-#define PERMIT_OTHERS_EXEC 0x00000400
-#define PERMIT_OTHERS_DELETE 0x00000800
 #define PERMIT_HIDDEN 0x00001000
 #define PERMIT_ARCHIVE 0x00002000
-#define PERMIT_PASSWORD 0x00004000
-#define PERMIT_USERID 0x00008000
-#define PERMIT_GROUPID 0x00010000
-#define PERMIT_INHERIT 0x00020000
 #define PERMIT_OFFLINE 0x00040000
-#define PERMIT_NETWORK 0x00080000
-#define PERMIT_USER_READ (PERMIT_READ)
-#define PERMIT_USER_WRITE (PERMIT_WRITE)
-#define PERMIT_USER_EXEC (PERMIT_EXEC)
-#define PERMIT_EVERYONE_READ (PERMIT_READ|PERMIT_GROUP_READ|PERMIT_OTHERS_READ)
-#define PERMIT_EVERYONE_WRITE (PERMIT_WRITE|PERMIT_GROUP_WRITE|PERMIT_OTHERS_WRITE)
-#define PERMIT_EVERYONE_EXEC (PERMIT_EXEC|PERMIT_GROUP_EXEC|PERMIT_OTHERS_EXEC)
-#define PERMIT_EVERYONE_DELETE (PERMIT_DELETE|PERMIT_GROUP_DELETE|PERMIT_OTHERS_DELETE)
-#define PERMIT_ALL_READ (PERMIT_EVERYONE_READ)
-#define PERMIT_ALL_WRITE (PERMIT_EVERYONE_WRITE)
-#define PERMIT_ALL_EXEC (PERMIT_EVERYONE_EXEC)
-#define PERMIT_ALL_DELETE (PERMIT_EVERYONE_DELETE)
-#define PERMIT_EVERYONE_ACCESS (PERMIT_EVERYONE_READ|PERMIT_EVERYONE_WRITE|PERMIT_EVERYONE_EXEC|PERMIT_EVERYONE_DELETE)
-#define PERMIT_EVERYONE_READWRITE (PERMIT_EVERYONE_READ|PERMIT_EVERYONE_WRITE)
-#define PERMIT_USER (PERMIT_READ|PERMIT_WRITE|PERMIT_EXEC|PERMIT_DELETE)
-#define PERMIT_GROUP (PERMIT_GROUP_READ|PERMIT_GROUP_WRITE|PERMIT_GROUP_EXEC|PERMIT_GROUP_DELETE)
-#define PERMIT_OTHERS (PERMIT_OTHERS_READ|PERMIT_OTHERS_WRITE|PERMIT_OTHERS_EXEC|PERMIT_OTHERS_DELETE)
 
 constexpr int LOC_DIRECTORY = 1;
-constexpr int LOC_FOLDER = 1;
-constexpr int LOC_VOLUME = 2;
 constexpr int LOC_FILE = 3;
 
 struct FileFeedback {
@@ -453,14 +381,8 @@ static void windows_print_stacktrace(CONTEXT* context)
 
 static const char *glMsgClass = "RKLMessageClass";
 
-using BREAK_HANDLER = void (*)();
-
-extern "C" ERR winInitialise(unsigned int *PathHash, BREAK_HANDLER BreakHandler)
+extern "C" ERR winInitialise(BREAK_HANDLER BreakHandler)
 {
-   MEMORY_BASIC_INFORMATION mbiInfo;
-   char path[255];
-   int len;
-
    #ifndef NDEBUG
       // This is only needed if the application crashes and a stack trace is printed.
       SymSetOptions(SymGetOptions() | SYMOPT_LOAD_LINES | SYMOPT_DEFERRED_LOADS);
@@ -474,28 +396,6 @@ extern "C" ERR winInitialise(unsigned int *PathHash, BREAK_HANDLER BreakHandler)
    // when checking floppy drives).
 
    SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOOPENFILEERRORBOX); // SEM_NOGPFAULTERRORBOX
-
-   // Calculate a unique hash from the Core's DLL path.  This hash can then be used for telling which Kōtuku
-   // programs are using the same set of binaries.
-
-   if (PathHash) {
-      *PathHash = 0;
-
-      SetLastError(ERROR_SUCCESS);
-      if (VirtualQuery(LPCVOID(winInitialise), &mbiInfo, sizeof(mbiInfo))) {
-         if ((len = GetModuleFileName((HINSTANCE)mbiInfo.AllocationBase, path, sizeof(path) - 1))) {
-            path[sizeof(path) - 1] = 0;
-            *PathHash = kt::strihash(path);
-         }
-      }
-   }
-
-   // These commands turn off buffering, which results in all output being flushed.  This will cause noticeable
-   // slowdown when debugging if you enable it.
-   //setbuf(stdout, nullptr);
-   //setbuf(stderr, nullptr);
-
-   // Setup a handler for intercepting CTRL-C, CTRL-BREAK and segfaults.  This function is limited to Windows 2000 Professional and above.
 
    if (BreakHandler) {
       glBreakHandler = BreakHandler;
@@ -518,14 +418,14 @@ extern "C" ERR winInitialise(unsigned int *PathHash, BREAK_HANDLER BreakHandler)
    ZeroMemory(&wx, sizeof(wx));
    wx.cbSize        = sizeof(WNDCLASSEX);
    wx.lpfnWndProc   = window_procedure;
-   wx.hInstance     = glInstance;
+   wx.hInstance     = nullptr;
    wx.lpszClassName = glMsgClass;
    if (RegisterClassEx(&wx)) {
       glMsgWindow = CreateWindowEx(0, glMsgClass, "Kotuku",
          0, // WS flags
          0, 0, // Coordinates
          CW_USEDEFAULT, CW_USEDEFAULT,
-         HWND_MESSAGE, (HMENU)nullptr, glInstance, nullptr);
+         HWND_MESSAGE, (HMENU)nullptr, nullptr, nullptr);
    }
 
    return ERR::Okay;
@@ -591,7 +491,7 @@ extern "C" int winIsDebuggerPresent(void)
 extern "C" void winShutdown(void)
 {
    if (glMsgWindow) { DestroyWindow(glMsgWindow); glMsgWindow = nullptr; }
-   UnregisterClass(glMsgClass, glInstance);
+   UnregisterClass(glMsgClass, nullptr);
 
    DeleteCriticalSection(&csJob);
 
@@ -609,7 +509,6 @@ extern "C" ERR alloc_public_waitlock(HANDLE *Lock, const char *Name)
 {
    if (not Lock) return ERR::NullArgs;
 
-#ifdef WAITLOCK_EVENTS
    HANDLE event = nullptr;
 
    if (Name) {
@@ -630,15 +529,6 @@ extern "C" ERR alloc_public_waitlock(HANDLE *Lock, const char *Name)
       return ERR::Okay;
    }
    else return ERR::SystemCall;
-#else
-   SECURITY_ATTRIBUTES security;
-
-   security.nLength = sizeof(SECURITY_ATTRIBUTES);
-   security.lpSecurityDescriptor = nullptr;
-   security.bInheritHandle = false;
-   if ((*Lock = CreateSemaphore(&security, 0, 1, Name))) return ERR::Okay;
-   else return ERR::SystemCall;
-#endif
 }
 
 extern "C" void free_public_waitlock(HANDLE Lock) noexcept
@@ -652,18 +542,13 @@ extern "C" ERR wake_waitlock(HANDLE Lock, int TotalSleepers) noexcept
 
    ERR error = ERR::Okay;
 
-   #ifdef WAITLOCK_EVENTS
-      while (TotalSleepers-- > 0) {
-         if (not SetEvent(Lock)) {
-            fprintf(stderr, "SetEvent() failed: %s\n", winFormatMessage(GetLastError()).c_str());
-            error = ERR::SystemCall;
-            break;
-         }
+   while (TotalSleepers-- > 0) {
+      if (not SetEvent(Lock)) {
+         fprintf(stderr, "SetEvent() failed: %s\n", winFormatMessage(GetLastError()).c_str());
+         error = ERR::SystemCall;
+         break;
       }
-   #else
-      int prev;
-      if (not ReleaseSemaphore(Lock, 1, &prev)) error = ERR::SystemCall;
-   #endif
+   }
 
    return error;
 }
@@ -674,39 +559,26 @@ extern "C" DWORD winGetExeDirectory(DWORD Length, LPSTR String)
 {
    if ((not String) or (Length < 4)) return 0; // Need at least "C:\\" + null terminator
 
-   int len, i;
-   WCHAR **list;
+   auto directory = [String, Length](const wchar_t *Path) -> DWORD {
+      auto path = win_wide_to_utf8(Path);
+      auto slash = path.find_last_of("/\\");
+      if ((slash IS std::string::npos) or (slash + 1 >= Length)) return 0;
+      path.resize(slash + 1);
+      memcpy(String, path.c_str(), path.size() + 1);
+      return DWORD(path.size());
+   };
 
-   // Use GetModuleFileName() to get the path of our executable and then extract the folder location from that.
-   ZeroMemory(String, Length);
-   if ((len = GetModuleFileName(nullptr, String, Length - 1))) {
-      String[Length - 1] = 0; // Ensure null termination
-      char* last_slash = strrchr(String, '\\');
-      if (last_slash) {
-         *(last_slash + 1) = 0;
-         return (DWORD)(last_slash - String + 1);
-      }
-      return len;
+   std::wstring executable(Length, L'\0');
+   auto len = GetModuleFileNameW(nullptr, executable.data(), Length);
+   if (len and (len < Length)) {
+      if (auto size = directory(executable.c_str())) return size;
    }
 
-   // Attempt to get our .exe path using CommandLinetoArgv()
-
    int args;
-   if ((list = CommandLineToArgvW(GetCommandLineW(), &args))) {
-      size_t converted;
-      if (wcstombs_s(&converted, String, Length, list[0], Length - 1) IS 0) {
-         String[Length - 1] = 0; // Ensure null termination
-      }
+   if (auto list = CommandLineToArgvW(GetCommandLineW(), &args)) {
+      auto size = args ? directory(list[0]) : 0;
       LocalFree(list);
-
-      for (i=0; String[i]; i++);
-      while (i > 0) {
-         if ((String[i] IS '/') or (String[i] IS '\\')) {
-            String[i+1] = 0;
-            return i + 1;
-         }
-         i--;
-      }
+      if (size) return size;
    }
 
    // Windows has not prepended the path to the executable.  (Observed in Windows 7 64).  Try another method...
@@ -948,16 +820,18 @@ extern "C" size_t winGetProcessMemoryUsage(int ProcessID)
 static bool glConsoleMode = true; // Assume running from a terminal by default.
 static HANDLE glCachedStdInput = nullptr; // Cache stdin handle
 
-extern "C" int winReadStdInput(HANDLE FD, APTR Buffer, DWORD BufferSize, DWORD *Size)
+extern "C" int winReadStdInput(HANDLE FD, APTR Buffer, int BufferSize, int *Size)
 {
-   *Size = 0;
-
-   if ((glConsoleMode) and (ReadConsoleA(GetStdHandle(STD_INPUT_HANDLE), Buffer, BufferSize, Size, nullptr))) {
-      return 0; // Read at least 1 character
+   DWORD count = 0;
+   if (glConsoleMode and ReadConsoleA(GetStdHandle(STD_INPUT_HANDLE), Buffer, BufferSize, &count, nullptr)) {
+      *Size = int(count);
+      return 0;
    }
 
-   *Size = BufferSize;
-   return winReadPipe(FD, Buffer, Size);
+   count = DWORD(BufferSize);
+   auto result = winReadPipe(FD, Buffer, &count);
+   *Size = int(count);
+   return result;
 }
 
 //********************************************************************************************************************
@@ -1271,7 +1145,7 @@ static BOOL break_handler(DWORD CtrlType)
 
 //********************************************************************************************************************
 
-extern "C" void winSetUnhandledExceptionFilter(int (*Function)(int, APTR, int, APTR))
+extern "C" void winSetUnhandledExceptionFilter(CRASH_HANDLER Function)
 {
    if (Function) glCrashHandler = Function;
    else if (not glCrashHandler) return;  // If we're set with nullptr and no crash handler already exists, do not set or change the exception filter.
@@ -1281,7 +1155,7 @@ extern "C" void winSetUnhandledExceptionFilter(int (*Function)(int, APTR, int, A
 //********************************************************************************************************************
 // https://docs.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-exception_record
 
-int ExceptionFilter(LPEXCEPTION_POINTERS Args)
+static int ExceptionFilter(LPEXCEPTION_POINTERS Args)
 {
    int continuable, code, err;
 
@@ -1320,7 +1194,8 @@ int ExceptionFilter(LPEXCEPTION_POINTERS Args)
    }
 
    if (glCrashHandler) {
-      err = glCrashHandler(code, Args->ExceptionRecord->ExceptionAddress, continuable, Args->ExceptionRecord->ExceptionInformation);
+      err = glCrashHandler(code, Args->ExceptionRecord->ExceptionAddress, continuable,
+         Args->ExceptionRecord->ExceptionInformation);
 
       if (err IS 0) return EXCEPTION_CONTINUE_EXECUTION;
       else if (err IS 1) return EXCEPTION_CONTINUE_SEARCH;
@@ -1768,7 +1643,7 @@ extern "C" int winValidateHandle(HANDLE Handle)
 
 //********************************************************************************************************************
 
-ERR winAnalysePath(CSTRING Path, bool &IsDirectory, bool &IsSymbolicLink)
+static ERR winAnalysePath(CSTRING Path, bool &IsDirectory, bool &IsSymbolicLink)
 {
    if (not Path) return ERR::NullArgs;
 
@@ -1781,40 +1656,20 @@ ERR winAnalysePath(CSTRING Path, bool &IsDirectory, bool &IsSymbolicLink)
    }
 
    auto attrs = fileData.dwFileAttributes;
-
-   if (attrs & FILE_ATTRIBUTE_DIRECTORY) {
-      IsDirectory = true;
-
-      // Check for junction/symbolic link
-      if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) {
-         HANDLE hDir = CreateFile(Path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-         if (hDir != INVALID_HANDLE_VALUE) {
-            BYTE reparseBuffer[MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
-            DWORD bytesReturned;
-            if (DeviceIoControl(hDir, FSCTL_GET_REPARSE_POINT, nullptr, 0, reparseBuffer, sizeof(reparseBuffer), &bytesReturned, nullptr)) {
-               auto reparseData = (REPARSE_GUID_DATA_BUFFER *)reparseBuffer;
-               if (reparseData->ReparseTag IS IO_REPARSE_TAG_MOUNT_POINT) IsSymbolicLink = true; // Technically a junction
-               else if (reparseData->ReparseTag IS IO_REPARSE_TAG_SYMLINK) IsSymbolicLink = true;
-            }
-            CloseHandle(hDir);
+   IsDirectory = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+   if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) {
+      DWORD flags = FILE_FLAG_OPEN_REPARSE_POINT;
+      if (IsDirectory) flags |= FILE_FLAG_BACKUP_SEMANTICS;
+      auto handle = CreateFile(Path, 0, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, nullptr,
+         OPEN_EXISTING, flags, nullptr);
+      if (handle != INVALID_HANDLE_VALUE) {
+         alignas(REPARSE_GUID_DATA_BUFFER) BYTE buffer[MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
+         DWORD bytes;
+         if (DeviceIoControl(handle, FSCTL_GET_REPARSE_POINT, nullptr, 0, buffer, sizeof(buffer), &bytes, nullptr)) {
+            auto tag = ((REPARSE_GUID_DATA_BUFFER *)buffer)->ReparseTag;
+            IsSymbolicLink = (tag IS IO_REPARSE_TAG_SYMLINK) or (IsDirectory and (tag IS IO_REPARSE_TAG_MOUNT_POINT));
          }
-      }
-   }
-   else { // Is a file
-      // Check for file symbolic link
-      if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) {
-         HANDLE hFile = CreateFile(Path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-         if (hFile != INVALID_HANDLE_VALUE) {
-            BYTE reparseBuffer[MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
-            DWORD bytesReturned;
-            if (DeviceIoControl(hFile, FSCTL_GET_REPARSE_POINT, nullptr, 0, reparseBuffer, sizeof(reparseBuffer), &bytesReturned, nullptr)) {
-               auto reparseData = (REPARSE_GUID_DATA_BUFFER *)reparseBuffer;
-               if (reparseData->ReparseTag IS IO_REPARSE_TAG_SYMLINK) {
-                  IsSymbolicLink = true;
-               }
-            }
-            CloseHandle(hFile);
-         }
+         CloseHandle(handle);
       }
    }
 
@@ -1847,8 +1702,7 @@ extern "C" ERR winWatchFile(int Flags, CSTRING Path, APTR WatchBuffer, HANDLE *H
    if (Flags & MFF_DELETE) nflags |= FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME;
    if (Flags & MFF_OPENED) nflags |= FILE_NOTIFY_CHANGE_LAST_ACCESS;
    if (Flags & MFF_ATTRIB) nflags |= FILE_NOTIFY_CHANGE_SECURITY | FILE_NOTIFY_CHANGE_CREATION | FILE_NOTIFY_CHANGE_ATTRIBUTES;
-   //if (Flags & MFF_CLOSED) nflags |= ?; // Not supported by Windows
-   if (Flags & (MFF_MOVED|MFF_RENAME)) nflags |= FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME;
+   if (Flags & MFF_MOVED) nflags |= FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME;
 
    if (not nflags) return ERR::NoSupport;
 
@@ -2510,53 +2364,20 @@ static ERR grant_delete_access(CSTRING Path, bool Folder)
 
 //********************************************************************************************************************
 
-static ERR delete_file_helper(const std::string &FilePath)
+static ERR delete_path(const std::string &Path, bool Directory)
 {
-   if (auto attrib = GetFileAttributes(FilePath.c_str()); attrib != INVALID_FILE_ATTRIBUTES) {
-      if (attrib & FILE_ATTRIBUTE_READONLY) {
-         attrib &= ~FILE_ATTRIBUTE_READONLY;
-         SetFileAttributes(FilePath.c_str(), attrib);
-      }
+   auto attrib = GetFileAttributesA(Path.c_str());
+   if ((attrib != INVALID_FILE_ATTRIBUTES) and (attrib & FILE_ATTRIBUTE_READONLY)) {
+      SetFileAttributesA(Path.c_str(), attrib & ~FILE_ATTRIBUTE_READONLY);
    }
 
-   if (DeleteFileA(FilePath.c_str())) return ERR::Okay;
+   auto remove = Directory ? RemoveDirectoryA : DeleteFileA;
+   if (remove(Path.c_str())) return ERR::Okay;
 
    auto error = GetLastError();
-   if (error IS ERROR_ACCESS_DENIED) {
-      if (!grant_delete_access(FilePath.c_str(), false)) {
-         if (DeleteFileA(FilePath.c_str())) return ERR::Okay;
-         error = GetLastError();
-      }
-   }
-
-   switch (error) {
-      case ERROR_ACCESS_DENIED: return ERR::NoPermission;
-      case ERROR_FILE_NOT_FOUND:
-      case ERROR_PATH_NOT_FOUND: return ERR::FileNotFound;
-      default: return ERR::SystemCall;
-   }
-}
-
-//********************************************************************************************************************
-// Helper function to remove directory after clearing read-only attribute
-
-static ERR delete_directory_helper(const std::string &DirPath)
-{
-   if (auto attrib = GetFileAttributes(DirPath.c_str()); attrib != INVALID_FILE_ATTRIBUTES) {
-      if (attrib & FILE_ATTRIBUTE_READONLY) {
-         attrib &= ~FILE_ATTRIBUTE_READONLY;
-         SetFileAttributes(DirPath.c_str(), attrib);
-      }
-   }
-
-   if (RemoveDirectory(DirPath.c_str())) return ERR::Okay;
-
-   auto error = GetLastError();
-   if (error IS ERROR_ACCESS_DENIED) {
-      if (!grant_delete_access(DirPath.c_str(), true)) {
-         if (RemoveDirectory(DirPath.c_str())) return ERR::Okay;
-         error = GetLastError();
-      }
+   if ((error IS ERROR_ACCESS_DENIED) and (not grant_delete_access(Path.c_str(), Directory))) {
+      if (remove(Path.c_str())) return ERR::Okay;
+      error = GetLastError();
    }
 
    switch (error) {
@@ -2600,7 +2421,7 @@ extern ERR delete_tree(std::string &Path, FUNCTION *Callback, struct FileFeedbac
                   return result;
                }
             }
-            else if (auto result = delete_file_helper(Path); result != ERR::Okay) {
+            else if (auto result = delete_path(Path, false); result != ERR::Okay) {
                FindClose(handle);
                return result;
             }
@@ -2618,8 +2439,7 @@ extern ERR delete_tree(std::string &Path, FUNCTION *Callback, struct FileFeedbac
 
    auto attrib = GetFileAttributes(Path.c_str());
    if (attrib != INVALID_FILE_ATTRIBUTES) {
-      if (attrib & FILE_ATTRIBUTE_DIRECTORY) return delete_directory_helper(Path);
-      else return delete_file_helper(Path);
+      return delete_path(Path, (attrib & FILE_ATTRIBUTE_DIRECTORY) != 0);
    }
    else return ERR::FileNotFound;
 }
@@ -2824,69 +2644,26 @@ extern "C" int winFileInfo(CSTRING Path, size_t *Size, struct DateTime *Time, in
 
 extern "C" int winCheckDirectoryExists(CSTRING Path)
 {
-   int len;
-
-   for (len=0; Path[len]; len++);
-   if (len <= 3) return 1; // Return true if the path is a drive letter
-
-   if ((Path[0] IS '\\') and (Path[1] IS '\\')) {
-      // UNC handling.  Use the widechar version of FindFirstFile() because it is required for UNC paths.
-
-      #define SIZE_WSTR 400
-      wchar_t wstr[SIZE_WSTR] = { '\\', '\\', '?', '\\', 'U', 'N', 'C', '\\' };
-      int i;
-      if ((i = MultiByteToWideChar(CP_UTF8, 0, Path+2, -1, wstr+8, SIZE_WSTR-12)) > 0) {
-         i += 7;
-
-         if (wstr[i-1] != '\\') wstr[i++] = '\\';
-         wstr[i++] = '*';
-         wstr[i] = 0;
-
-         HANDLE handle;
-         WIN32_FIND_DATAW find;
-         if ((handle = FindFirstFileW(wstr, &find)) != INVALID_HANDLE_VALUE) {
-            do {
-               if (find.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-                  FindClose(handle);
-                  return 1;
-               }
-               //else printf("Path exists but is not a folder.\n");
-
-            } while (FindNextFileW(handle, &find));
-
-            FindClose(handle);
-         }
-         //else printerror();
-      }
-
-      return 0;
+   if (not Path) return 0;
+   auto path = win_utf8_to_wide(Path);
+   if (path.empty()) return 0;
+   if (path.starts_with(L"\\\\") and not path.starts_with(L"\\\\?\\")) {
+      path = L"\\\\?\\UNC\\" + path.substr(2);
    }
-   else {
-      WIN32_FIND_DATA find;
-      HANDLE handle;
 
-      if ((Path[len-1] IS '/') or (Path[len-1] IS '\\')) {
-         std::string short_path(Path, len-1);
-         handle = FindFirstFileA(short_path.c_str(), &find);
-      }
-      else handle = FindFirstFileA(Path, &find);
-
-      if (handle != INVALID_HANDLE_VALUE) {
-         do {
-            if (find.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-               FindClose(handle);
-               return 1;
-            }
-            //else fprintf(stderr, "Path exists but is not a folder.\n");
-
-         } while (FindNextFileA(handle, &find));
-
-         FindClose(handle);
-      }
-      //else printerror();
-
-      return 0;
+   // GetFileAttributesW cannot query the root of a network share.
+   if (path.starts_with(L"\\\\?\\UNC\\")) {
+      if (path.back() != L'\\') path += L'\\';
+      path += L'*';
+      WIN32_FIND_DATAW entry;
+      auto handle = FindFirstFileW(path.c_str(), &entry);
+      if (handle IS INVALID_HANDLE_VALUE) return 0;
+      FindClose(handle);
+      return 1;
    }
+
+   auto attributes = GetFileAttributesW(path.c_str());
+   return (attributes != INVALID_FILE_ATTRIBUTES) and (attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 //********************************************************************************************************************

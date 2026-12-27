@@ -733,11 +733,7 @@ static ERR TIME_Query(objTime *Self)
    Self->MicroSecond = int(subsec_us % 1000000);
    Self->SystemTime  = int64_t(microseconds);
 
-   // Calculate the day of the week (0 = Sunday) using Zeller's congruence
-   int a = (14 - Self->Month) / 12;
-   int y = Self->Year - a;
-   int m = Self->Month + 12 * a - 2;
-   Self->DayOfWeek = (Self->Day + y + (y / 4) - (y / 100) + (y / 400) + (31 * m) / 12) % 7;
+   Self->DayOfWeek = std::chrono::weekday(local_days).c_encoding();
 
    return ERR::Okay;
 }
@@ -853,33 +849,9 @@ static ERR TIME_SetTime(objTime *Self)
 #ifdef __unix__
    kt::Log log;
    struct timeval tmday;
-   struct tm time;
-   int fd;
+   struct tm time = {};
 
    log.branch();
-
-   // Set the BIOS clock
-
-   #ifdef __APPLE__
-      log.warning("No support for modifying the BIOS clock in OS X build");
-   #else
-      if ((fd = open("/dev/rtc", O_RDONLY|O_NONBLOCK)) != -1) {
-         time.tm_year  = Self->Year - 1900;
-         time.tm_mon   = Self->Month - 1;
-         time.tm_mday  = Self->Day;
-         time.tm_hour  = Self->Hour;
-         time.tm_min   = Self->Minute;
-         time.tm_sec   = Self->Second;
-         time.tm_isdst = -1;
-         time.tm_wday  = 0;
-         time.tm_yday  = 0;
-         ioctl(fd, RTC_SET_TIME, &time);
-         close(fd);
-      }
-      else log.warning("/dev/rtc not available.");
-   #endif
-
-   // Set the internal system clock
 
    time.tm_year  = Self->Year - 1900;
    time.tm_mon   = Self->Month - 1;
@@ -888,8 +860,14 @@ static ERR TIME_SetTime(objTime *Self)
    time.tm_min   = Self->Minute;
    time.tm_sec   = Self->Second;
    time.tm_isdst = -1;
-   time.tm_wday  = 0;
-   time.tm_yday  = 0;
+
+   #ifdef __linux__
+      if (auto fd = open("/dev/rtc", O_RDONLY|O_NONBLOCK); fd != -1) {
+         ioctl(fd, RTC_SET_TIME, &time);
+         close(fd);
+      }
+      else log.warning("/dev/rtc not available.");
+   #endif
 
    if ((tmday.tv_sec = mktime(&time)) != -1) {
       tmday.tv_usec = 0;

@@ -200,7 +200,6 @@ uint16_t glWindowsIcon = 500;
 std::atomic_int glResourceID = 500;
 std::atomic_int glMessageIDCount = 10000;
 std::atomic_int glGlobalIDCount = 1;
-int glEventMask = 0;
 uint8_t glTimerCycle = 1;
 uint64_t glTimerID = 0; // Locked with glmTimer
 int8_t glFDProtected = 0;
@@ -246,7 +245,6 @@ const struct virtual_drive glFSDefault = {
    true,      // Unix file systems are usually case sensitive
 #endif
    fs_scandir,
-   fs_rename,
    fs_delete,
    fs_opendir,
    fs_closedir,
@@ -276,9 +274,6 @@ THREADID glMainThreadID = THREADID(0);
 Object glDummyObject(nullptr, 0);
 ActionMessage *glCurrentActionMsg = nullptr;
 
-#if defined(__MINGW32__) || defined(__MINGW64__)
-thread_local kt::vector<ObjectContext> *tlContextPtr = nullptr; // Lazy init via tls_get_context()
-#else
 static kt::vector<ObjectContext> make_initial_context()
 {
    kt::vector<ObjectContext> v;
@@ -288,7 +283,6 @@ static kt::vector<ObjectContext> make_initial_context()
 }
 
 thread_local kt::vector<ObjectContext> tlContext = make_initial_context();
-#endif
 
 objTime *glTime = nullptr;
 

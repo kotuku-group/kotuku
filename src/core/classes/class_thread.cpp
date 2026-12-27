@@ -29,27 +29,11 @@ thread routine.
 
 *********************************************************************************************************************/
 
-#ifdef __unix__
-#include <string.h>
-#include <errno.h>
-#include <pthread.h>
-#include <fcntl.h>
-#include <unistd.h>
-#endif
-
 #include "../defs.h"
 #include <kotuku/main.h>
 
 thread_local int8_t tlThreadCrashed;
 thread_local extThread *tlThreadRef;
-
-static void thread_entry_cleanup(void *);
-
-struct ThreadEntryCleanupGuard {
-   ~ThreadEntryCleanupGuard() {
-      thread_entry_cleanup(nullptr);
-   }
-};
 
 //********************************************************************************************************************
 // Called whenever a MSGID::THREAD_CALLBACK message is caught by ProcessMessages().  See thread_entry() for usage.
@@ -99,7 +83,7 @@ ERR msg_threadcallback(APTR Custom, int MsgID, MSGID MsgType, std::span<std::byt
 //********************************************************************************************************************
 // Cleanup on completion of a thread.  Note that this will also run in the event that the thread throws an exception.
 
-static void thread_entry_cleanup(void *Arg)
+static void thread_entry_cleanup(void)
 {
    if (tlThreadCrashed) {
       kt::Log("thread_cleanup").error("A thread in this program has crashed.");
@@ -131,10 +115,9 @@ static ERR THREAD_Activate(extThread *Self)
 
    Self->Active = true; // Indicate that the thread is running
 
-   std::thread::id thread_id = std::this_thread::get_id();
    Self->InterruptThreadID.store(0, std::memory_order_release);
 
-   Self->CPPThread = new (std::nothrow) std::jthread([Self](std::stop_token StopToken) {
+   Self->CPPThread.reset(new (std::nothrow) std::jthread([Self](std::stop_token StopToken) {
       auto uid = Self->UID;
 
       // Note that the Active flag will have been set to true prior to entry, and will remain until msg_threadcallback()
@@ -144,7 +127,7 @@ static ERR THREAD_Activate(extThread *Self)
 
       tlThreadCrashed = true;
       tlThreadRef     = Self;
-      ThreadEntryCleanupGuard cleanup_guard;
+      auto cleanup = kt::Defer(thread_entry_cleanup);
       Self->InterruptThreadID.store(GetThreadID(), std::memory_order_release);
 
       ThreadMessage msg = { .ThreadID = uid, .Callback = Self->Callback };
@@ -182,7 +165,7 @@ static ERR THREAD_Activate(extThread *Self)
       // Reset the crash indicators and invoke the cleanup code.
       tlThreadRef     = nullptr;
       tlThreadCrashed = false;
-   });
+   }));
 
    if (Self->CPPThread) return ERR::Okay;
 
@@ -274,7 +257,7 @@ static ERR SET_Routine(extThread *Self, FUNCTION *Value)
 
 extThread::~extThread()
 {
-   if (CPPThread) { delete CPPThread; CPPThread = nullptr; }
+   CPPThread.reset();
 
    clear_callback(Callback);
    clear_callback(Routine);

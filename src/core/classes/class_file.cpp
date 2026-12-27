@@ -32,24 +32,14 @@ in a file.
 #if defined(__unix__) && !defined(_WIN32)
  #include <unistd.h>
  #include <dirent.h>
- #include <fcntl.h>
- #include <grp.h>
- #include <pwd.h>
- #include <signal.h>
- #include <utime.h>
- #include <sys/types.h>
- #include <sys/stat.h>
 
  #ifndef __linux__
   #include <sys/statvfs.h>
  #else
   #include <sys/vfs.h>
-  #define statvfs statfs
-  #define fstatvfs fstatfs
  #endif
 
  #include <sys/time.h>
- #include <sys/syscall.h>
 
  #ifdef __linux__
   #include <sys/inotify.h>
@@ -256,10 +246,7 @@ static ERR FILE_Activate(extFile *Self)
 
          if (Self->Handle IS -1) {
             log.warning("New file error \"%.*s\"", int(path.size()), path.data());
-            if (err IS EACCES) return log.warning(ERR::NoPermission);
-            else if (err IS EEXIST) return log.warning(ERR::FileExists);
-            else if (err IS ENAMETOOLONG) return log.warning(ERR::BufferOverflow);
-            else return ERR::CreateFile;
+            return log.warning(convert_errno(err, ERR::CreateFile));
          }
       }
       else if ((errno IS EROFS) and ((Self->Flags & FL::READ) != FL::NIL)) {
@@ -277,15 +264,12 @@ static ERR FILE_Activate(extFile *Self)
       }
 
       if ((Self->Handle IS -1) and ((Self->Flags & FL::LINK) IS FL::NIL)) {
-         switch(errno) {
-            case EACCES: return log.warning(ERR::NoPermission);
-            case EEXIST: return log.warning(ERR::FileExists);
-            case EINVAL: return log.warning(ERR::Args);
-            case ENOENT: return log.warning(ERR::FileNotFound);
-            default:
-               log.warning("Could not open \"%.*s\", error: %s", int(path.size()), path.data(), strerror(errno));
-               return ERR::SystemCall;
+         if (errno IS EINVAL) return log.warning(ERR::Args);
+         auto error = convert_errno(errno, ERR::SystemCall);
+         if (error IS ERR::SystemCall) {
+            log.warning("Could not open \"%.*s\", error: %s", int(path.size()), path.data(), strerror(errno));
          }
+         return log.warning(error);
       }
    }
 
@@ -944,7 +928,6 @@ static ERR FILE_MoveFile(extFile *Self, struct fl::Move *Args)
       if (src.ends_with(':')) return log.warning(ERR::InvalidPath);
 
       auto i = src.find_last_of(":/\\");
-      auto folder = src.substr(0, i);
       auto newpath = std::string(dest);
       newpath.append(src.substr(i + 1));
 
@@ -1051,11 +1034,7 @@ Query: Read a file's meta information from source.
 
 static ERR FILE_Query(extFile *Self)
 {
-#ifdef _WIN32
    return ERR::Okay;
-#else
-   return ERR::Okay;
-#endif
 }
 
 /*********************************************************************************************************************

@@ -276,22 +276,7 @@ static ERR ARCHIVE_Query(objFile *Self)
    // If security flags are present, convert them to file system permissions.
 
    auto &item = prv->Info;
-   if (item.Flags & ZIP_SECURITY) {
-      PERMIT permissions = PERMIT::NIL;
-      if (item.Flags & ZIP_UEXEC) permissions |= PERMIT::USER_EXEC;
-      if (item.Flags & ZIP_GEXEC) permissions |= PERMIT::GROUP_EXEC;
-      if (item.Flags & ZIP_OEXEC) permissions |= PERMIT::OTHERS_EXEC;
-
-      if (item.Flags & ZIP_UREAD) permissions |= PERMIT::USER_READ;
-      if (item.Flags & ZIP_GREAD) permissions |= PERMIT::GROUP_READ;
-      if (item.Flags & ZIP_OREAD) permissions |= PERMIT::OTHERS_READ;
-
-      if (item.Flags & ZIP_UWRITE) permissions |= PERMIT::USER_WRITE;
-      if (item.Flags & ZIP_GWRITE) permissions |= PERMIT::GROUP_WRITE;
-      if (item.Flags & ZIP_OWRITE) permissions |= PERMIT::OTHERS_WRITE;
-
-      Self->Permissions = permissions;
-   }
+   if (item.Flags & ZIP_SECURITY) Self->Permissions = zip_flags_to_permissions(item.Flags);
 
    return ERR::Okay;
 }
@@ -485,23 +470,12 @@ static ERR ARCHIVE_GET_Size(objFile *Self, int64_t *Value)
 static ERR ARCHIVE_GET_Timestamp(objFile *Self, int64_t *Value)
 {
    if (auto prv = (prvFileArchive *)Self->DerivedPtr) {
-      if (prv->Info.Timestamp) {
-         *Value = prv->Info.Timestamp;
-         return ERR::Okay;
-      }
+      if (prv->Info.Timestamp) *Value = prv->Info.Timestamp;
       else {
-         DateTime datetime = {
-            .Year   = int16_t(prv->Info.Year),
-            .Month  = int8_t(prv->Info.Month),
-            .Day    = int8_t(prv->Info.Day),
-            .Hour   = int8_t(prv->Info.Hour),
-            .Minute = int8_t(prv->Info.Minute),
-            .Second = 0
-         };
-
+         DateTime datetime = {};
          *Value = calc_timestamp(&datetime);
-         return ERR::Okay;
       }
+      return ERR::Okay;
    }
    else return ERR::NotInitialised;
 }
@@ -579,12 +553,7 @@ static ERR scan_folder(DirInfo *Dir)
 
          if ((Dir->prvFlags & RDF::DATE) != RDF::NIL) {
             Dir->Info->Flags |= RDF::DATE;
-            Dir->Info->Modified.Year   = zf.Year;
-            Dir->Info->Modified.Month  = zf.Month;
-            Dir->Info->Modified.Day    = zf.Day;
-            Dir->Info->Modified.Hour   = zf.Hour;
-            Dir->Info->Modified.Minute = zf.Minute;
-            Dir->Info->Modified.Second = 0;
+            decode_zip_timestamp(zf.Timestamp, Dir->Info->Modified);
          }
 
          Dir->Info->Flags |= RDF::FILE;
@@ -725,10 +694,6 @@ static const ActionArray clArchiveActions[] = {
    { AC::NIL, nullptr }
 };
 
-static const MethodEntry clArchiveMethods[] = {
-   { AC::NIL, nullptr, nullptr, nullptr, 0 }
-};
-
 static const struct FieldArray clArchiveFields[] = {
    { "Size", FDF_INT64|FDF_R|FDF_PURE, ARCHIVE_GET_Size },
    { "Timestamp", FDF_INT64|FDF_R, ARCHIVE_GET_Timestamp },
@@ -744,7 +709,6 @@ extern ERR add_archive_class(void)
       fl::ClassID(CLASSID::FILEARCHIVE),
       fl::Name("FileArchive"),
       fl::Actions(clArchiveActions),
-      fl::Methods(clArchiveMethods),
       fl::Fields(clArchiveFields),
       fl::Path("modules:core"));
 

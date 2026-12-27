@@ -8,27 +8,11 @@ that is distributed with this package.  Please refer to it for further informati
 #include "defs.h"
 #include <atomic>
 #include <chrono>
-#include <concepts>
 #include <array>
 #include <mutex>
 
 using namespace kt;
 using namespace std::chrono;
-
-#ifdef _WIN32
-thread_local bool tlMessageBreak = false; // This variable is set by ProcessMessages() to allow breaking when Windows sends OS messages
-#endif
-
-//********************************************************************************************************************
-// C++20 Concepts for type safety
-
-template<typename T>
-concept Lockable = requires(T t) {
-   { t.Queue } -> std::convertible_to<std::atomic<char>&>;
-   { t.ThreadID } -> std::convertible_to<int&>;
-   { t.SleepQueue } -> std::convertible_to<std::atomic<char>&>;
-   { t.UID } -> std::convertible_to<OBJECTID>;
-};
 
 //********************************************************************************************************************
 // Thread lock management
@@ -38,7 +22,6 @@ class ThreadLockManager {
 private:
    std::array<std::atomic<WINHANDLE>, MAX_THREADS> thread_locks{};
    std::atomic<int> next_index{1};
-   std::once_flag init_flag;
 
    WINHANDLE allocate_lock() {
       for (int attempts = 0; attempts < MAX_THREADS; ++attempts) {
@@ -62,15 +45,6 @@ private:
    }
 
 public:
-   ThreadLockManager() {
-      std::call_once(init_flag, [this]() {
-         // Initialize each atomic individually since they can't be copied
-         for (auto& lock : thread_locks) {
-            lock.store(WINHANDLE(0), std::memory_order_relaxed);
-         }
-      });
-   }
-
    WINHANDLE get_thread_lock() {
       thread_local WINHANDLE tl_lock = allocate_lock();
       return tl_lock;
@@ -211,7 +185,7 @@ void deregister_sleep(void)
 //
 // Used by LockObject()
 
-ERR init_sleep(THREADID OtherThreadID, int ResourceID, int ResourceType)
+static ERR init_sleep(THREADID OtherThreadID, int ResourceID, int ResourceType)
 {
    //log.trace("Sleeping on thread %d for resource #%d, Total Threads: %d", OtherThreadID, ResourceID, int(glWaitLocks.size()));
 
@@ -473,82 +447,56 @@ ERR LockObject(OBJECTPTR Object, int Timeout)
    if (Timeout < 0) lock.lock();
    else (void)lock.try_lock_for(std::chrono::milliseconds(Timeout));
 
-   if (lock.owns_lock()) {
-      kt::Log log(__FUNCTION__);
+   auto leave_queue = kt::Defer([Object] { Object->SleepQueue.fetch_sub(1, std::memory_order_release); });
+   if (not lock.owns_lock()) return ERR::SystemLocked;
 
-      //log.function("TID: %d, Sleeping on #%d, Timeout: %d, Queue: %d, Locked By: %d", our_thread, Object->UID, Timeout, Object->Queue, Object->ThreadID);
+   kt::Log log(__FUNCTION__);
 
-      ERR error = ERR::TimeOut;
-      if (!init_sleep(THREADID(Object->ThreadID), Object->UID, RT_OBJECT)) { // Indicate that our thread is sleeping.
-         auto record = get_thread_record();
-         record->state.store(TSTATE::PAUSED, std::memory_order_release);
+   if (init_sleep(THREADID(Object->ThreadID), Object->UID, RT_OBJECT) != ERR::Okay) {
+      return log.error(ERR::LockFailed);
+   }
 
-         while (steady_clock::now() < end_time) {
-            // Check if woken or stopped by WakeThread() before blocking
-            {
-               if (record->interrupted.load(std::memory_order_acquire) or
-                   record->state.load(std::memory_order_acquire) IS TSTATE::STOPPING) break;
-            }
+   auto record = get_thread_record();
+   record->state.store(TSTATE::PAUSED, std::memory_order_release);
 
-            if (glWaitLocks[glWLIndex].Flags & WLF_REMOVED) {
-               glWaitLocks[glWLIndex].notWaiting();
-               Object->SleepQueue.fetch_sub(1, std::memory_order_release);
-               auto expected = TSTATE::PAUSED;
-               record->state.compare_exchange_strong(expected, TSTATE::RUNNING, std::memory_order_acq_rel);
-               return ERR::DoesNotExist;
-            }
+   auto finish_wait = kt::Defer([&record] {
+      glWaitLocks[glWLIndex].notWaiting();
+      auto expected = TSTATE::PAUSED;
+      record->state.compare_exchange_strong(expected, TSTATE::RUNNING, std::memory_order_acq_rel);
+   });
 
-            // Use proper atomic compare-and-swap for lock acquisition
-            char expected = 0;
-            if (Object->Queue.compare_exchange_weak(expected, 1, std::memory_order_acquire, std::memory_order_relaxed)) {
-               glWaitLocks[glWLIndex].notWaiting();
-               Object->ThreadID = int(our_thread);
-               Object->SleepQueue.fetch_sub(1, std::memory_order_release);
-               auto exp = TSTATE::PAUSED;
-               record->state.compare_exchange_strong(exp, TSTATE::RUNNING, std::memory_order_acq_rel);
-               return ERR::Okay;
-            }
+   while (steady_clock::now() < end_time) {
+      if (record->interrupted.load(std::memory_order_acquire) or
+          record->state.load(std::memory_order_acquire) IS TSTATE::STOPPING) break;
 
-            if (Timeout < 0) {
-               cvObjects.wait(glmObjectLocking); // Indefinite wait; avoids time_point overflow with wait_for()
-            }
-            else {
-               auto timeout_remaining = end_time - steady_clock::now();
-               if (timeout_remaining <= milliseconds(0)) break;
-               if (cvObjects.wait_for(glmObjectLocking, timeout_remaining) IS std::cv_status::timeout) break;
-            }
-         }
+      if (glWaitLocks[glWLIndex].Flags & WLF_REMOVED) return ERR::DoesNotExist;
 
-         // Failure: Either a timeout occurred, the object no longer exists, or the thread is stopping.
-
-         if (glWaitLocks[glWLIndex].Flags & WLF_REMOVED) {
-            log.warning("TID %d: The resource no longer exists.", GetThreadID());
-            error = ERR::DoesNotExist;
-         }
-         else if ((record->interrupted.load(std::memory_order_acquire) or
-                  record->state.load(std::memory_order_acquire) IS TSTATE::STOPPING)) {
-            error = ERR::Cancelled;
-            record->interrupted.store(false, std::memory_order_release);
-         }
-         else {
-            log.traceWarning("TID: %d, #%d, Timeout occurred.", our_thread, Object->UID);
-            error = ERR::TimeOut;
-         }
-
-         glWaitLocks[glWLIndex].notWaiting();
-
-         auto exp = TSTATE::PAUSED;
-         record->state.compare_exchange_strong(exp, TSTATE::RUNNING, std::memory_order_acq_rel);
+      // Use proper atomic compare-and-swap for lock acquisition
+      char expected = 0;
+      if (Object->Queue.compare_exchange_weak(expected, 1, std::memory_order_acquire, std::memory_order_relaxed)) {
+         Object->ThreadID = int(our_thread);
+         return ERR::Okay;
       }
-      else error = log.error(ERR::LockFailed);
 
-      Object->SleepQueue.fetch_sub(1, std::memory_order_release);
-      return error;
+      if (Timeout < 0) {
+         cvObjects.wait(glmObjectLocking); // Indefinite wait; avoids time_point overflow with wait_for()
+      }
+      else {
+         auto timeout_remaining = end_time - steady_clock::now();
+         if (timeout_remaining <= milliseconds(0)) break;
+         if (cvObjects.wait_for(glmObjectLocking, timeout_remaining) IS std::cv_status::timeout) break;
+      }
    }
-   else {
-      Object->SleepQueue.fetch_sub(1, std::memory_order_release);
-      return ERR::SystemLocked;
+
+   if (glWaitLocks[glWLIndex].Flags & WLF_REMOVED) return ERR::DoesNotExist;
+   if (record->interrupted.load(std::memory_order_acquire) or
+       record->state.load(std::memory_order_acquire) IS TSTATE::STOPPING) {
+      record->interrupted.store(false, std::memory_order_release);
+      return ERR::Cancelled;
    }
+
+   log.traceWarning("TID: %d, #%d, Timeout occurred.", our_thread, Object->UID);
+   return ERR::TimeOut;
 }
 
 /*********************************************************************************************************************

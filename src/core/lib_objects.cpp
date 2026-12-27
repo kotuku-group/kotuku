@@ -9,13 +9,6 @@ Name: Objects
 
 *********************************************************************************************************************/
 
-#ifdef __unix__
-#include <unistd.h>
-#ifndef __ANDROID__
-#include <sys/msg.h>
-#endif
-#endif
-
 #include <thread>
 #ifdef UNIT_TESTS
 #include <semaphore>
@@ -28,7 +21,6 @@ using namespace kt;
 static void drain_action_queue(OBJECTID ObjectID, bool Terminating = false, bool PreserveActive = false);
 static void async_wait_callback(OBJECTID, bool);
 //static ERR new_placement(CLASSID ClassID, NF Flags, OBJECTPTR Object);
-static ERR set_owner(OBJECTPTR, OBJECTPTR);
 
 // AsyncWait() state — guarded by glmAsyncWait.
 
@@ -187,6 +179,42 @@ static void drain_delayed_subscriptions(OBJECTPTR Object)
 
 //********************************************************************************************************************
 
+static void notify_action_subscribers(OBJECTPTR Object, ACTIONID ActionID, APTR Parameters, ERR Error)
+{
+   const std::lock_guard lock(glSubLock);
+   auto object = glSubscriptions.find(Object->UID);
+   if (object IS glSubscriptions.end()) return;
+   auto action = object->second.find(int(ActionID));
+   if (action IS object->second.end()) return;
+
+   glSubReadOnly++;
+   bool stale_found = false;
+   for (auto &sub : action->second) {
+      if ((not sub.Subscriber) or sub.Subscriber->terminating()) {
+         sub.Stale = true;
+         stale_found = true;
+         continue;
+      }
+      #ifndef NDEBUG
+         if (sub.Subscriber->locked()) {
+            kt::Log(__FUNCTION__).msg("Notifying %s subscriber #%d (lock-status: %d) with action %s",
+               sub.Subscriber->className(), sub.Subscriber->UID, sub.Subscriber->locked(),
+               ActionTable[int(ActionID)].Name);
+         }
+      #endif
+      kt::SwitchContext ctx(sub.Subscriber);
+      auto callback = (ACTION_CALLBACK)sub.Callback.Routine;
+      callback(Object, ActionID, Error, Parameters, sub.Callback.Meta);
+   }
+
+   if (not --glSubReadOnly) {
+      if (stale_found) sweep_stale_subscriptions(Object, ActionID);
+      drain_delayed_subscriptions(Object);
+   }
+}
+
+//********************************************************************************************************************
+
 static void async_wait_callback(OBJECTID ObjectID, bool Active)
 {
    bool break_wait = false;
@@ -294,9 +322,9 @@ void release_zombie_blocks(void)
 }
 
 //********************************************************************************************************************
-// For the exclusive use of NewObject()
+// NewObject() skips the NewOwner notification while the child is under construction.
 
-static ERR set_owner(OBJECTPTR Object, OBJECTPTR Owner)
+static ERR set_owner(OBJECTPTR Object, OBJECTPTR Owner, bool NotifyChild)
 {
    // Send a new child alert to the owner.  If the owner returns an error then we return immediately.
 
@@ -310,6 +338,11 @@ static ERR set_owner(OBJECTPTR Object, OBJECTPTR Owner)
             else return error;
          }
       }
+   }
+
+   if (NotifyChild) {
+      struct acNewOwner newowner = { .NewOwner = Owner };
+      Action(AC::NewOwner, Object, &newowner);
    }
 
    std::lock_guard lock(glmObjects);
@@ -333,7 +366,7 @@ static ERR set_owner(OBJECTPTR Object, OBJECTPTR Owner)
 //********************************************************************************************************************
 // Object destruction path for FreeObject().
 
-static ERR object_free(ObjectRecord &, Object *Object)
+static ERR object_free(Object *Object)
 {
    kt::Log log("Free");
 
@@ -563,7 +596,7 @@ ERR FreeObject(OBJECTID ObjectID)
       object = record->Object;
    }
 
-   auto error = object_free(*record, object);
+   auto error = object_free(object);
    if (error != ERR::Okay) {
       std::lock_guard lock(glmObjects);
       if (auto object_it = glObjects.find(ObjectID); object_it != glObjects.end()) {
@@ -629,11 +662,28 @@ static void free_children(OBJECTPTR Object)
 static void launch_async_thread(OBJECTPTR, AC, int, const FunctionField *, std::vector<int8_t>, FUNCTION);
 
 //********************************************************************************************************************
+
+static void reject_queued_action(OBJECTID ObjectID, QueuedAction &Action, ERR Error)
+{
+   release_copied_args(Action.Fields, Action.ArgsSize, Action.Parameters.data(), true);
+   if (not Action.Callback.defined()) return;
+
+   ThreadActionMessage msg = {
+      .ActionID = Action.ActionID,
+      .ObjectID = ObjectID,
+      .Error    = Error,
+      .Callback = Action.Callback,
+      .DispatchNext = false
+   };
+   SendMessage(MSGID::THREAD_ACTION, MSF::NIL, std::span((const int8_t *)&msg, sizeof(msg)));
+}
+
+//********************************************************************************************************************
 // Dispatch the next queued action for an object.  Called from msg_threadaction() on the main thread
 // after a callback has been processed (or when no callback was defined).  If the queue is empty,
 // the object is removed from glActiveAsyncObjects.
 
-void dispatch_queued_action(OBJECTID ObjectID)
+static void dispatch_queued_action(OBJECTID ObjectID)
 {
    kt::Log log(__FUNCTION__);
 
@@ -679,47 +729,14 @@ void dispatch_queued_action(OBJECTID ObjectID)
    // between queueing and dispatch.
 
    ScopedObjectLock obj(ObjectID);
-   if (obj.granted()) {
-      if (obj->terminating() or obj->collecting()) {
-         release_copied_args(next.Fields, next.ArgsSize, next.Parameters.data(), true);
-         if (next.Callback.defined()) {
-            ThreadActionMessage msg = {
-               .ActionID = next.ActionID,
-               .ObjectID = ObjectID,
-               .Error    = ERR::DoesNotExist,
-               .Callback = next.Callback,
-               .DispatchNext = false
-            };
-            SendMessage(MSGID::THREAD_ACTION, MSF::NIL, std::span((const int8_t *)&msg, sizeof(msg)));
-         }
-
-         drain_action_queue(ObjectID);
-         return;
-      }
-
+   if (obj.granted() and (not obj->terminating()) and (not obj->collecting())) {
       launch_async_thread(*obj, next.ActionID, next.ArgsSize, next.Fields, std::move(next.Parameters), next.Callback);
+      return;
    }
-   else {
-      // The object is no longer accessible (freed or otherwise invalid).  Treat this identically
-      // to the terminating case: send an error callback and drain the remaining queue.
 
-      log.traceWarning(obj.error);
-
-      release_copied_args(next.Fields, next.ArgsSize, next.Parameters.data(), true);
-
-      if (next.Callback.defined()) {
-         ThreadActionMessage msg = {
-            .ActionID = next.ActionID,
-            .ObjectID = ObjectID,
-            .Error    = obj.error,
-            .Callback = next.Callback,
-            .DispatchNext = false
-         };
-         SendMessage(MSGID::THREAD_ACTION, MSF::NIL, std::span((const int8_t *)&msg, sizeof(msg)));
-      }
-
-      drain_action_queue(ObjectID, true);
-   }
+   if (not obj.granted()) log.traceWarning(obj.error);
+   reject_queued_action(ObjectID, next, obj.granted() ? ERR::DoesNotExist : obj.error);
+   drain_action_queue(ObjectID, not obj.granted());
 }
 
 //********************************************************************************************************************
@@ -761,19 +778,7 @@ static void drain_action_queue(OBJECTID ObjectID, bool Terminating, bool Preserv
       log.trace("Draining %d queued actions for object #%d", int(drained.size()), ObjectID);
    }
 
-   for (auto &action : drained) {
-      release_copied_args(action.Fields, action.ArgsSize, action.Parameters.data(), true);
-      if (action.Callback.defined()) {
-         ThreadActionMessage msg = {
-            .ActionID = action.ActionID,
-            .ObjectID = ObjectID,
-            .Error    = ERR::DoesNotExist,
-            .Callback = action.Callback,
-            .DispatchNext = false
-         };
-         SendMessage(MSGID::THREAD_ACTION, MSF::NIL, std::span((const int8_t *)&msg, sizeof(msg)));
-      }
-   }
+   for (auto &action : drained) reject_queued_action(ObjectID, action, ERR::DoesNotExist);
 }
 
 //********************************************************************************************************************
@@ -865,11 +870,7 @@ static void launch_async_thread(OBJECTPTR Object, ACTIONID ActionID, int ArgsSiz
                executed = true;
             }
 
-            if (Object->terminating()) {
-               ReleaseObject(Object);
-               // NOTE: The Object will be deleted on release.
-            }
-            else ReleaseObject(Object);
+            ReleaseObject(Object);
          }
 
          release_copied_args(Fields, ArgsSize, Parameters.data(), not executed, &deferred_function);
@@ -999,40 +1000,7 @@ ERR Action(ACTIONID ActionID, OBJECTPTR Object, APTR Parameters)
       error = ERR(int(error) & ~int(ERR::Notified));
    }
    else if ((ActionID > AC::NIL) and (Object->NotifyFlags.load() & notify_bit(ActionID))) {
-      std::lock_guard<std::recursive_mutex> lock(glSubLock);
-
-      glSubReadOnly++;
-      bool stale_found = false;
-
-      if (auto it = glSubscriptions.find(Object->UID); it != glSubscriptions.end()) {
-         if (it->second.contains(int(ActionID))) {
-            for (auto &list : it->second[int(ActionID)]) {
-               if ((not list.Subscriber) or (list.Subscriber->terminating())) {
-                  // The subscriber was freed without unsubscribing; mark the record for the lazy sweep.
-                  list.Stale = true;
-                  stale_found = true;
-                  continue;
-               }
-               #ifndef NDEBUG
-               // Locked subscribers can sometimes warrant investigation
-               if ((int(ActionID) > 0) and list.Subscriber->locked()) {
-                  kt::Log(__FUNCTION__).msg("Notifying %s subscriber #%d (lock-status: %d) with action %s",
-                     list.Subscriber->className(), list.Subscriber->UID, list.Subscriber->locked(), ActionTable[int(ActionID)].Name);
-               }
-               #endif
-               kt::SwitchContext ctx(list.Subscriber);
-               auto callback = (ACTION_CALLBACK)list.Callback.Routine;
-               callback(Object, ActionID, (error IS ERR::NoAction) ? ERR::Okay : error, Parameters, list.Callback.Meta);
-            }
-         }
-      }
-
-      glSubReadOnly--;
-
-      if (not glSubReadOnly) {
-         if (stale_found) sweep_stale_subscriptions(Object, ActionID);
-         drain_delayed_subscriptions(Object);
-      }
+      notify_action_subscribers(Object, ActionID, Parameters, (error IS ERR::NoAction) ? ERR::Okay : error);
    }
 
 #ifndef NDEBUG
@@ -2324,18 +2292,12 @@ ERR NewObject(CLASSID ClassID, NF Flags, OBJECTPTR *Object)
       }
 
       ERR error = ERR::Okay;
-      if (mc->ActionTable[int(AC::New)].PerformAction) {
-         // Derived classes have priority over base for New.  Base classes that need New should specify
-         // initialisers in the class definition or ensure that their constructor is visible to derived classes.
-
-         tlContext.emplace_back(head, nullptr, AC::NIL);
-         error = mc->ActionTable[int(AC::New)].PerformAction(head, nullptr);
-         tlContext.pop_back();
-      }
-      else if ((mc->Base) and (mc->Base->ActionTable[int(AC::New)].PerformAction)) {
-         tlContext.emplace_back(head, nullptr, AC::NIL);
-         error = mc->Base->ActionTable[int(AC::New)].PerformAction(head, nullptr);
-         tlContext.pop_back();
+      // Derived initialisers have priority over base initialisers.
+      auto initialise = mc->ActionTable[int(AC::New)].PerformAction;
+      if ((not initialise) and mc->Base) initialise = mc->Base->ActionTable[int(AC::New)].PerformAction;
+      if (initialise) {
+         extObjectContext context(head);
+         error = initialise(head, nullptr);
       }
       else {
          new (head) class Object(mc, object_id); // Dummy initialiser so that FreeResource() will work
@@ -2353,7 +2315,7 @@ ERR NewObject(CLASSID ClassID, NF Flags, OBJECTPTR *Object)
                }
             }
             // NOTE: SetOwner action hooks can potentially call the SetOwner() function and divert ownership to a different object.
-            error = set_owner(head, track_to);
+            error = set_owner(head, track_to, false);
             if (track_lock) track_to->unlock();
          }
 
@@ -2429,38 +2391,7 @@ void NotifySubscribers(OBJECTPTR Object, ACTIONID ActionID, APTR Parameters, ERR
 
    if (not (Object->NotifyFlags.load() & notify_bit(ActionID))) return;
 
-   const std::lock_guard<std::recursive_mutex> lock(glSubLock);
-
-   const auto object_it = glSubscriptions.find(Object->UID);
-   const auto action_it = (object_it != glSubscriptions.end()) ? object_it->second.find(int(ActionID)) :
-      ankerl::unordered_dense::map<int, std::vector<ActionSubscription> >::iterator();
-
-   if ((object_it != glSubscriptions.end()) and (action_it != object_it->second.end()) and (not action_it->second.empty())) {
-      glSubReadOnly++; // Prevents changes to glSubscriptions while we're processing it.
-      bool stale_found = false;
-      for (auto &sub : action_it->second) {
-         if ((not sub.Subscriber) or (sub.Subscriber->terminating())) {
-            // The subscriber was freed without unsubscribing; mark the record for the lazy sweep.
-            sub.Stale = true;
-            stale_found = true;
-         }
-         else {
-            kt::SwitchContext ctx(sub.Subscriber);
-            auto callback = (ACTION_CALLBACK)sub.Callback.Routine;
-            callback(Object, ActionID, ErrorCode, Parameters, sub.Callback.Meta);
-         }
-      }
-      glSubReadOnly--;
-
-      if (not glSubReadOnly) {
-         if (stale_found) sweep_stale_subscriptions(Object, ActionID);
-         drain_delayed_subscriptions(Object);
-      }
-   }
-   else {
-      log.warning("Unstable subscription flags discovered for object #%d, action %d", Object->UID, int(ActionID));
-      Object->NotifyFlags.fetch_and(~notify_bit(ActionID), std::memory_order::relaxed);
-   }
+   notify_action_subscribers(Object, ActionID, Parameters, ErrorCode);
 }
 
 /*********************************************************************************************************************
@@ -2679,43 +2610,8 @@ ERR SetOwner(OBJECTPTR Object, OBJECTPTR Owner)
       if ((flags & CLF::FIXED_OWNER) != CLF::NIL) return log.warning(ERR::Immutable);
    }
 
-   //log.msg("Object: %d, New Owner: %d, Current Owner: %d", Object->UID, Owner->UID, Object->ownerID());
-
-   // Send a new child alert to the owner.  If the owner returns an error then we return immediately.
-
    ScopedObjectAccess objlock(Object);
-
-   if (!CheckAction(Owner, AC::NewChild)) {
-      struct acNewChild newchild = { .Object = Object };
-      if (auto error = Action(AC::NewChild, Owner, &newchild); error != ERR::NoSupport) {
-         if (error != ERR::Okay) { // If the owner has passed the object through to another owner, return ERR::Okay, otherwise error.
-            if (error IS ERR::OwnerPassThrough) return ERR::Okay;
-            else return error;
-         }
-      }
-   }
-
-   struct acNewOwner newowner = { .NewOwner = Owner };
-   Action(AC::NewOwner, Object, &newowner);
-
-   //if (Object->Owner) log.trace("SetOwner:","Changing the owner for object %d from %d to %d.", Object->UID, Object->ownerID(), Owner->UID);
-
-   std::lock_guard lock(glmObjects);
-   auto object_rec = glObjects.find(Object->UID);
-   auto owner_rec = glObjects.find(Owner->UID);
-   if ((object_rec IS glObjects.end()) or (owner_rec IS glObjects.end())) return log.warning(ERR::SystemCorrupt);
-
-   if (auto previous_owner = object_rec->second.Owner) {
-      if (auto previous_rec = glObjects.find(previous_owner->UID); previous_rec != glObjects.end()) {
-         previous_rec->second.Children.erase(Object);
-      }
-   }
-
-   object_rec->second.Owner = Owner;
-   Object->Owner = Owner;
-   owner_rec->second.Children.insert(Object);
-
-   return ERR::Okay;
+   return set_owner(Object, Owner, true);
 }
 
 /*********************************************************************************************************************
