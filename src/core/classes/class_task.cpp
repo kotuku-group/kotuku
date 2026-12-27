@@ -853,7 +853,8 @@ static ERR launch_unix_task(extTask *Self)
    }
 
    if (pid) {
-      // The following code is executed by the initiating process thread
+      // The parent keeps only callback read ends.  Quiet streams have no matching read end.
+      cleanup_task_fds(input_fd, out_fd, out_errfd, -1, -1);
 
       log.msg("Created new process %d.  Shell: %d", pid, shell);
 
@@ -865,21 +866,12 @@ static ERR launch_unix_task(extTask *Self)
          set_task_pipe_nonblocking(in_fd);
          RegisterFD(in_fd, RFD::READ, &task_incoming<TaskPipe::OUTPUT>, Self);
          Self->InFD = in_fd;
-         close(out_fd);
       }
 
       if (in_errfd != -1) {
          set_task_pipe_nonblocking(in_errfd);
          RegisterFD(in_errfd, RFD::READ, &task_incoming<TaskPipe::ERRORS>, Self);
          Self->ErrFD = in_errfd;
-         close(out_errfd);
-      }
-
-      // input_fd has no relevance to the parent process
-
-      if (input_fd != -1) {
-         close(input_fd);
-         input_fd = -1;
       }
 
       auto error = ERR::Okay;

@@ -117,6 +117,12 @@ static int open_file(CSTRING Path, int OpenFlags, int Permissions)
 #endif // _WIN32
 
 #ifndef _WIN32
+static int duplicate_std_handle(int FD)
+{
+   // Keep the copy outside the standard slots and out of programs launched by Task.
+   return fcntl(FD, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+}
+
 static int open_file(CSTRING Path, int OpenFlags, int Permissions)
 {
    return open(Path, OpenFlags, Permissions);
@@ -684,7 +690,7 @@ static ERR FILE_Init(extFile *Self)
          #ifdef _WIN32
             Self->Handle = duplicate_std_handle(stdin, KOTUKU_STD_INPUT_HANDLE, O_RDONLY|WIN32OPEN);
          #else
-            Self->Handle = STDIN_FILENO;
+            if (Self->Handle IS -1) Self->Handle = duplicate_std_handle(STDIN_FILENO);
          #endif
       }
       else if (iequals("out", Self->Path.c_str()+4)) {
@@ -692,7 +698,7 @@ static ERR FILE_Init(extFile *Self)
          #ifdef _WIN32
             Self->Handle = duplicate_std_handle(stdout, KOTUKU_STD_OUTPUT_HANDLE, O_WRONLY|WIN32OPEN);
          #else
-            Self->Handle = STDOUT_FILENO;
+            if (Self->Handle IS -1) Self->Handle = duplicate_std_handle(STDOUT_FILENO);
          #endif
       }
       else if (iequals("err", Self->Path.c_str()+4)) {
@@ -700,11 +706,14 @@ static ERR FILE_Init(extFile *Self)
          #ifdef _WIN32
             Self->Handle = duplicate_std_handle(stderr, KOTUKU_STD_ERROR_HANDLE, O_WRONLY|WIN32OPEN);
          #else
-            Self->Handle = STDERR_FILENO;
+            if (Self->Handle IS -1) Self->Handle = duplicate_std_handle(STDERR_FILENO);
          #endif
       }
       else return log.warning(ERR::InvalidPath);
 
+      #ifndef _WIN32
+         if (Self->Handle IS -1) return log.warning(convert_errno(errno, ERR::SystemCall));
+      #endif
       return ERR::Okay;
    }
 
