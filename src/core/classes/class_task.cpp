@@ -128,6 +128,8 @@ extern "C" DLLCALL int WINAPI RegQueryValueExA(APTR,CSTRING,int *,int *,int8_t *
 extern "C" DLLCALL int WINAPI RegSetValueExA(APTR hKey, CSTRING lpValueName, int Reserved, int dwType, const void *lpData, int cbData);
 extern "C" DLLCALL int WINAPI RegEnumValueA(APTR hKey, int dwIndex, STRING lpValueName, int *lpcchValueName, int *lpReserved, int *lpType, int8_t *lpData, int *lpcbData);
 extern "C" DLLCALL int WINAPI RegEnumKeyExA(APTR hKey, int dwIndex, STRING lpName, int *lpcchName, int *lpReserved, STRING lpClass, int *lpcchClass, void *lpftLastWriteTime);
+extern "C" DLLCALL unsigned long WINAPI GetFileVersionInfoSizeA(CSTRING, unsigned long *);
+extern "C" DLLCALL int WINAPI GetFileVersionInfoA(CSTRING, unsigned long, unsigned long, APTR);
 #endif
 
 #include "../microsoft/pe_metadata.cpp"

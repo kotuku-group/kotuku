@@ -405,8 +405,8 @@ static ERR load_pe_version_metadata(const std::string &Path, TaskMetadataFields 
 static ERR load_task_version_metadata(const std::string &Path, TaskMetadataFields &Metadata)
 {
 #ifdef _WIN32
-   int handle = 0;
-   int size = GetFileVersionInfoSizeA(Path.c_str(), &handle);
+   unsigned long handle = 0;
+   auto size = GetFileVersionInfoSizeA(Path.c_str(), &handle);
    if (size > 0) {
       std::vector<uint8_t> buffer((size_t(size)));
       if (GetFileVersionInfoA(Path.c_str(), 0, size, buffer.data())) {
