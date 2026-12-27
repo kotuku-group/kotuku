@@ -84,18 +84,6 @@ public:
          }
       }
    }
-
-   void free_thread_lock(WINHANDLE Lock) {
-      if (not Lock) return;
-
-      for (auto& lock_atomic : thread_locks) {
-         WINHANDLE expected = Lock;
-         if (lock_atomic.compare_exchange_weak(expected, WINHANDLE(0), std::memory_order_release)) {
-            winCloseHandle(Lock);
-            break;
-         }
-      }
-   }
 };
 
 static ThreadLockManager glThreadLockManager;
@@ -290,12 +278,6 @@ WINHANDLE get_threadlock(void)
 void free_threadlocks(void)
 {
    glThreadLockManager.free_all_locks();
-}
-
-void free_threadlock(void)
-{
-   // Thread-local cleanup is now handled automatically by the manager
-   // Individual thread lock cleanup happens when the thread terminates
 }
 #endif
 

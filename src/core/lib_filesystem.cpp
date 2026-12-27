@@ -46,8 +46,6 @@ typedef int HANDLE;
 
  #ifdef __linux__
   #include <sys/inotify.h>
-  //#include "inotify-syscalls.h"
-  //#include "inotify.h"
  #endif
 #endif
 
@@ -484,6 +482,8 @@ ERR AnalysePath(const std::string_view &Path, LOC *PathType)
    }
 }
 
+static ERR CompareResolvedPaths(std::string_view PathA, std::string_view PathB);
+
 /*********************************************************************************************************************
 
 -FUNCTION-
@@ -522,28 +522,7 @@ ERR CompareFilePaths(const std::string_view &PathA, const std::string_view &Path
    if ((error = ResolvePath(PathA, RSF::NO_FILE_CHECK, &path1)) != ERR::Okay) return error;
    if ((error = ResolvePath(PathB, RSF::NO_FILE_CHECK, &path2)) != ERR::Okay) return error;
 
-   virtual_drive v1, v2;
-   v1 = get_fs(path1);
-   v2 = get_fs(path2);
-
-   if ((not v1.CaseSensitive) and (not v2.CaseSensitive)) {
-      error = iequals(path1, path2) ? ERR::True : ERR::False;
-   }
-   else error = (std::string_view(path1) IS std::string_view(path2)) ? ERR::True : ERR::False;
-
-   if (error != ERR::Okay) {
-      if (v1.VirtualID IS v2.VirtualID) {
-         // Ask the virtual FS if the paths match
-
-         if (v1.SameFile) {
-            error = v1.SameFile(path1, path2);
-         }
-         else error = ERR::False; // Assume the earlier string comparison is good enough
-      }
-      else error = ERR::False;
-   }
-
-   return error;
+   return CompareResolvedPaths(path1, path2);
 }
 
 // In this variant it is assumed that the paths are already resolved.
@@ -1479,6 +1458,28 @@ ERR findfile(std::string &Path)
 
 //********************************************************************************************************************
 
+bool time_to_datetime(time_t Time, DateTime &Date)
+{
+   struct tm local;
+#ifdef _WIN32
+   if (localtime_s(&local, &Time) != 0) return false;
+#else
+   if (not localtime_r(&Time, &local)) return false;
+#endif
+
+   Date = {
+      .Year   = int16_t(1900 + local.tm_year),
+      .Month  = int8_t(local.tm_mon + 1),
+      .Day    = int8_t(local.tm_mday),
+      .Hour   = int8_t(local.tm_hour),
+      .Minute = int8_t(local.tm_min),
+      .Second = int8_t(local.tm_sec)
+   };
+   return true;
+}
+
+//********************************************************************************************************************
+
 int convert_permissions(PERMIT Permissions)
 {
    int flags = 0;
@@ -2208,7 +2209,6 @@ ERR fs_scandir(DirInfo *Dir)
 #ifdef __unix__
    struct dirent *de;
    struct stat64 info, link;
-   struct tm *local;
 
    char pathbuf[256];
    int path_end = strcopy(Dir->prvResolvedPath, pathbuf, sizeof(pathbuf));
@@ -2249,37 +2249,14 @@ ERR fs_scandir(DirInfo *Dir)
       else file->Size = 0;
 
       if ((Dir->prvFlags & RDF::PERMISSIONS) != RDF::NIL) {
-         if (info.st_mode & S_IRUSR) file->Permissions |= PERMIT::READ;
-         if (info.st_mode & S_IWUSR) file->Permissions |= PERMIT::WRITE;
-         if (info.st_mode & S_IXUSR) file->Permissions |= PERMIT::EXEC;
-         if (info.st_mode & S_IRGRP) file->Permissions |= PERMIT::GROUP_READ;
-         if (info.st_mode & S_IWGRP) file->Permissions |= PERMIT::GROUP_WRITE;
-         if (info.st_mode & S_IXGRP) file->Permissions |= PERMIT::GROUP_EXEC;
-         if (info.st_mode & S_IROTH) file->Permissions |= PERMIT::OTHERS_READ;
-         if (info.st_mode & S_IWOTH) file->Permissions |= PERMIT::OTHERS_WRITE;
-         if (info.st_mode & S_IXOTH) file->Permissions |= PERMIT::OTHERS_EXEC;
-         if (info.st_mode & S_ISUID) file->Permissions |= PERMIT::USERID;
-         if (info.st_mode & S_ISGID) file->Permissions |= PERMIT::GROUPID;
+         file->Permissions |= convert_fs_permissions(info.st_mode);
          file->UserID = info.st_uid;
          file->GroupID = info.st_gid;
       }
 
       if ((Dir->prvFlags & RDF::DATE) != RDF::NIL) {
-         local = localtime(&info.st_mtime);
-         file->Modified.Year   = 1900 + local->tm_year;
-         file->Modified.Month  = local->tm_mon + 1;
-         file->Modified.Day    = local->tm_mday;
-         file->Modified.Hour   = local->tm_hour;
-         file->Modified.Minute = local->tm_min;
-         file->Modified.Second = local->tm_sec;
-
-         local = localtime(&info.st_ctime);
-         file->Created.Year   = 1900 + local->tm_year;
-         file->Created.Month  = local->tm_mon + 1;
-         file->Created.Day    = local->tm_mday;
-         file->Created.Hour   = local->tm_hour;
-         file->Created.Minute = local->tm_min;
-         file->Created.Second = local->tm_sec;
+         time_to_datetime(info.st_mtime, file->Modified);
+         time_to_datetime(info.st_ctime, file->Created);
       }
       return ERR::Okay;
    }
@@ -2481,34 +2458,14 @@ ERR fs_getinfo(std::string_view Path, FileInfo &Info)
 
    // Set file security information
 
-   Info.Permissions = PERMIT::NIL;
-   if (info.st_mode & S_IRUSR) Info.Permissions |= PERMIT::READ;
-   if (info.st_mode & S_IWUSR) Info.Permissions |= PERMIT::WRITE;
-   if (info.st_mode & S_IXUSR) Info.Permissions |= PERMIT::EXEC;
-   if (info.st_mode & S_IRGRP) Info.Permissions |= PERMIT::GROUP_READ;
-   if (info.st_mode & S_IWGRP) Info.Permissions |= PERMIT::GROUP_WRITE;
-   if (info.st_mode & S_IXGRP) Info.Permissions |= PERMIT::GROUP_EXEC;
-   if (info.st_mode & S_IROTH) Info.Permissions |= PERMIT::OTHERS_READ;
-   if (info.st_mode & S_IWOTH) Info.Permissions |= PERMIT::OTHERS_WRITE;
-   if (info.st_mode & S_IXOTH) Info.Permissions |= PERMIT::OTHERS_EXEC;
-   if (info.st_mode & S_ISUID) Info.Permissions |= PERMIT::USERID;
-   if (info.st_mode & S_ISGID) Info.Permissions |= PERMIT::GROUPID;
-
+   Info.Permissions = convert_fs_permissions(info.st_mode);
    Info.UserID = info.st_uid;
    Info.GroupID = info.st_gid;
 
    // Get time information.  NB: The timestamp is calculated by the filesystem's fs_getinfo() manager, using
    // calc_timestamp().
 
-   struct tm *local;
-   if ((local = localtime(&info.st_mtime))) {
-      Info.Modified.Year   = 1900 + local->tm_year;
-      Info.Modified.Month  = local->tm_mon + 1;
-      Info.Modified.Day    = local->tm_mday;
-      Info.Modified.Hour   = local->tm_hour;
-      Info.Modified.Minute = local->tm_min;
-      Info.Modified.Second = local->tm_sec;
-   }
+   time_to_datetime(info.st_mtime, Info.Modified);
 
 #else
    int8_t dir;
@@ -2521,16 +2478,7 @@ ERR fs_getinfo(std::string_view Path, FileInfo &Info)
    // Timestamp has to match that produced by GET_Timestamp
 
    struct stat64 stats;
-   if (not stat64(Path.data(), &stats)) {
-      if (auto local = localtime(&stats.st_mtime)) {
-         Info.Modified.Year   = 1900 + local->tm_year;
-         Info.Modified.Month  = local->tm_mon + 1;
-         Info.Modified.Day    = local->tm_mday;
-         Info.Modified.Hour   = local->tm_hour;
-         Info.Modified.Minute = local->tm_min;
-         Info.Modified.Second = local->tm_sec;
-      }
-   }
+   if (not stat64(Path.data(), &stats)) time_to_datetime(stats.st_mtime, Info.Modified);
 
    if (Path.ends_with('/') or Path.ends_with('\\')) Info.Flags |= RDF::FOLDER|RDF::TIME;
    else if (dir) Info.Flags |= RDF::FOLDER|RDF::TIME;

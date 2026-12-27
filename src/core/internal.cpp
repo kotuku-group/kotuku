@@ -320,29 +320,6 @@ void reap_child_processes(bool CheckAllProcesses)
 #endif
 }
 
-//********************************************************************************************************************
-
-ERR process_janitor(OBJECTID SubscriberID, int Elapsed, int TotalElapsed)
-{
-   if (glTasks.empty()) {
-      glJanitorActive = false;
-      return ERR::Terminate;
-   }
-
-#ifdef __unix__
-   reap_child_processes(true);
-
-#elif _WIN32
-   for (auto &task : glTasks) {
-      if (!winCheckProcessExists(task.ProcessID)) {
-         validate_process(task.ProcessID);
-      }
-   }
-#endif
-
-   return ERR::Okay;
-}
-
 /*********************************************************************************************************************
 
 copy_args: Serialise action/method argument structures into sendable messages.

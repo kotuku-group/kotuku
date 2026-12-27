@@ -292,83 +292,45 @@ ERR ResolvePath(const std::string_view &pPath, RSF Flags, std::string *Result)
 //********************************************************************************************************************
 // For resolving file references via the host environment's PATH variable.  This will only work for relative paths.
 
-#ifdef __unix__
-
 static ERR resolve_path_env(std::string_view RelativePath, RSF Flags, std::string *Result)
 {
-   // If a path to the file isn't available, scan the PATH environment variable. In Unix the separator is :
-
-   CSTRING path;
-   if ((path = getenv("PATH")) and (path[0])) {
-      std::string src;
-      src.reserve(512);
-
-      auto vp = std::string_view(path);
-      while (!vp.empty()) {
-         auto sep = vp.find(':');
-         src.assign(vp, 0, sep);
-         if (!src.ends_with('/')) src.append("/");
-         src.append(RelativePath);
-
-         struct stat64 info;
-         if (!stat64(src.c_str(), &info)) {
-            if (!S_ISDIR(info.st_mode)) { // Successfully identified file location
-               if (Result) {
-                  auto tp = true_path(src.c_str(), Flags);
-                  if (tp.has_value()) Result->assign(tp.value());
-                  else Result->assign(src);
-               }
-               return ERR::Okay;
-            }
-         }
-
-         if (sep != std::string::npos) vp.remove_prefix(sep + 1);
-         else break;
-      }
-   }
-
-   return ERR::NothingDone;
-}
-
-#elif _WIN32
-
-static ERR resolve_path_env(std::string_view RelativePath, RSF Flags, std::string *Result)
-{
-   // If a path to the file isn't available, scan the PATH environment variable. In Windows the separator is ;
-
-   CSTRING path;
-   if ((path = getenv("PATH")) and (path[0])) {
-      std::string src;
-      src.reserve(512);
-
-      auto vp = std::string_view(path);
-      while (!vp.empty()) {
-         auto sep = vp.find(';');
-         src.assign(vp, 0, sep);
-         if (!src.ends_with('/')) src.append("/");
-         src.append(RelativePath);
-
-         struct stat64 info;
-         if (!stat64(src.c_str(), &info)) {
-            if (!S_ISDIR(info.st_mode)) { // Successfully identified file location
-               if (Result) {
-                  auto tp = true_path(src.c_str(), Flags);
-                  if (tp.has_value()) Result->assign(tp.value());
-                  else Result->assign(src);
-               }
-               return ERR::Okay;
-            }
-         }
-
-         if (sep != std::string::npos) vp.remove_prefix(sep + 1);
-         else break;
-      }
-   }
-
-   return ERR::NothingDone;
-}
-
+#ifdef _WIN32
+   constexpr char PATH_SEP = ';';
+#else
+   constexpr char PATH_SEP = ':';
 #endif
+
+   CSTRING path;
+   if ((path = getenv("PATH")) and (path[0])) {
+      std::string src;
+      src.reserve(512);
+
+      auto vp = std::string_view(path);
+      while (!vp.empty()) {
+         auto sep = vp.find(PATH_SEP);
+         src.assign(vp, 0, sep);
+         if (!src.ends_with('/')) src.append("/");
+         src.append(RelativePath);
+
+         struct stat64 info;
+         if (!stat64(src.c_str(), &info)) {
+            if (!S_ISDIR(info.st_mode)) { // Successfully identified file location
+               if (Result) {
+                  auto tp = true_path(src.c_str(), Flags);
+                  if (tp.has_value()) Result->assign(tp.value());
+                  else Result->assign(src);
+               }
+               return ERR::Okay;
+            }
+         }
+
+         if (sep != std::string::npos) vp.remove_prefix(sep + 1);
+         else break;
+      }
+   }
+
+   return ERR::NothingDone;
+}
 
 /*********************************************************************************************************************
 ** Note: This function calls itself recursively.  For use by ResolvePath() only.

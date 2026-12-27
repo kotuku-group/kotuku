@@ -81,18 +81,7 @@ constexpr int DRIVETYPE_USB       = 5;
 
 #define DEFAULT_VIRTUALID 0xffffffff
 
-
-#ifdef _WIN32
-   typedef void * MODHANDLE;
-   typedef void * THREADLOCK;
-   typedef void * CONDLOCK;
-#else
-   typedef void * MODHANDLE;
-   typedef pthread_mutex_t THREADLOCK;
-   typedef pthread_cond_t CONDLOCK;
-#endif
-
-#define BREAKPOINT { uint8_t *nz = 0; nz[0] = 0; }
+typedef void * MODHANDLE;
 
 #include <kotuku/system/errors.h>
 #include <kotuku/system/types.h>
@@ -104,10 +93,8 @@ constexpr int DRIVETYPE_USB       = 5;
 struct ChildEntry;
 struct ObjectInfo;
 struct MemInfo;
-struct ListTasks;
 struct DateTime;
 struct RGB8;
-struct pfBase64Decode;
 struct FileInfo;
 struct DirInfo;
 struct ActionTable;
@@ -402,7 +389,6 @@ struct virtual_drive {
    ERR (*Delete)(std::string_view, FUNCTION *);
    ERR (*OpenDir)(DirInfo *);
    ERR (*CloseDir)(DirInfo *);
-   ERR (*Obsolete)(void);
    ERR (*TestPath)(std::string &, RSF, LOC *);
    ERR (*WatchPath)(class extFile *);
    void (*IgnoreFile)(class extFile *);
@@ -487,7 +473,6 @@ class extFile : public objFile {
    struct DateTime prvModified;
    struct DateTime prvCreated;
    std::string prvIcon;
-   std::string prvLine;
    std::string prvResolvedPath;
 
    #ifdef __unix__
@@ -517,8 +502,6 @@ class extThread : public objThread {
    public:
    using create = kt::Create<extThread>;
 
-   std::jthread::native_handle_type Handle;
-   std::jthread::id ThreadID;
    std::jthread *CPPThread;
    std::atomic_int InterruptThreadID = 0; // Internal thread ID used by WakeThread() for cooperative shutdown
    std::atomic_bool Active;
@@ -532,8 +515,6 @@ class extTask : public objTask {
    using create = kt::Create<extTask>;
    ankerl::unordered_dense::map<std::string, std::string, CaseInsensitiveHash, CaseInsensitiveEqual> Fields; // Variable field storage
    kt::vector<std::string> Keys; // List of keys in Fields
-   uint64_t AffinityMask;  // CPU affinity mask for process/thread binding
-   MEMORYID MessageMID;
    bool     ReturnCodeSet;    // TRUE if the ReturnCode has been set
    bool     QuitCalled;       // TRUE if TASK_Quit has been called before
    FUNCTION ErrorCallback;
@@ -542,7 +523,6 @@ class extTask : public objTask {
    FUNCTION InputCallback;
    LocalResource MsgAction;
    LocalResource MsgFree;
-   LocalResource MsgDebug;
    LocalResource MsgWaitForObjects;
    LocalResource MsgQuit;
    LocalResource MsgEvent;
@@ -554,7 +534,6 @@ class extTask : public objTask {
       int ErrFD = -1;      // stderr FD for receiving output from launched task
    #endif
    #ifdef _WIN32
-      std::string Env;
       APTR Platform;
    #endif
    std::array<ActionEntry, int(AC::END)> Actions; // Action routines to be intercepted by the program
@@ -569,21 +548,16 @@ class extTask : public objTask {
 //********************************************************************************************************************
 
 struct TaskRecord {
-   int64_t  CreationTime;  // Time at which the task slot was created
    int      ProcessID;     // Core process ID
    OBJECTID TaskID;        // Representative task object.
    int      ReturnCode;    // Return code
    bool     Returned;      // Process has finished (the ReturnCode is set)
-   #ifdef _WIN32
-      WINHANDLE Lock;      // The semaphore to signal when a message is sent to the task
-   #endif
 
    TaskRecord(extTask *Task) {
-      ProcessID    = Task->ProcessID;
-      CreationTime = PreciseTime() / 1000LL;
-      TaskID       = Task->UID;
-      ReturnCode   = 0;
-      Returned     = false;
+      ProcessID  = Task->ProcessID;
+      TaskID     = Task->UID;
+      ReturnCode = 0;
+      Returned   = false;
    }
 };
 
@@ -602,7 +576,12 @@ class extModule : public objModule {
 // Class database.
 
 struct extClassRecord : public ClassRecord {
-   static constexpr int MIN_SIZE = sizeof(CLASSID) + sizeof(CLASSID) + sizeof(int) + (sizeof(int) * 5);
+   // The class dictionary stores these length-prefixed strings in this order.
+   static constexpr std::array STRINGS = {
+      &ClassRecord::Name, &ClassRecord::Path, &ClassRecord::Extension,
+      &ClassRecord::Header, &ClassRecord::Icon, &ClassRecord::Description
+   };
+   static constexpr int MIN_SIZE = sizeof(ClassID) + sizeof(ParentID) + sizeof(Category) + sizeof(int) * STRINGS.size();
 
    extClassRecord() { }
 
@@ -634,128 +613,43 @@ struct extClassRecord : public ClassRecord {
       if (pDescription) Description = pDescription;
    }
 
-   inline ERR write(objFile *File) {
-      if (File->write(std::span((const int8_t *)&ClassID, sizeof(ClassID))) != ERR::Okay) return ERR::Write;
-      if (File->write(std::span((const int8_t *)&ParentID, sizeof(ParentID))) != ERR::Okay) return ERR::Write;
-      if (File->write(std::span((const int8_t *)&Category, sizeof(Category))) != ERR::Okay) return ERR::Write;
+   inline ERR write(objFile *File) const {
+      auto write_value = [File](const auto &Value) {
+         return File->write(std::span((const int8_t *)&Value, sizeof(Value))) IS ERR::Okay;
+      };
 
-      auto size = int(Name.size());
-      File->write(std::span((const int8_t *)&size, sizeof(size)));
-      File->write(std::span((const int8_t *)Name.data(), Name.size()));
+      if (not write_value(ClassID) or not write_value(ParentID) or not write_value(Category)) return ERR::Write;
 
-      size = Path.size();
-      File->write(std::span((const int8_t *)&size, sizeof(size)));
-      if (size) File->write(std::span((const int8_t *)Path.data(), Path.size()));
-
-      size = Extension.size();
-      File->write(std::span((const int8_t *)&size, sizeof(size)));
-      if (size) File->write(std::span((const int8_t *)Extension.data(), Extension.size()));
-
-      size = Header.size();
-      File->write(std::span((const int8_t *)&size, sizeof(size)));
-      if (size) File->write(std::span((const int8_t *)Header.data(), Header.size()));
-
-      size = Icon.size();
-      File->write(std::span((const int8_t *)&size, sizeof(size)));
-      if (size) File->write(std::span((const int8_t *)Icon.data(), Icon.size()));
-
-      size = Description.size();
-      File->write(std::span((const int8_t *)&size, sizeof(size)));
-      if (size) File->write(std::span((const int8_t *)Description.data(), Description.size()));
+      for (auto member : STRINGS) {
+         const auto &value = this->*member;
+         if (not span_size_fits_int(value.size())) return ERR::BufferOverflow;
+         if (not write_value(int(value.size()))) return ERR::Write;
+         if (value.empty()) continue;
+         if (File->write(std::span((const int8_t *)value.data(), value.size())) != ERR::Okay) return ERR::Write;
+      }
       return ERR::Okay;
    }
 
    inline ERR read(objFile *File) {
-      if (File->read(std::span((int8_t *)&ClassID, sizeof(ClassID))) != ERR::Okay) return ERR::Read;
-      if (File->read(std::span((int8_t *)&ParentID, sizeof(ParentID))) != ERR::Okay) return ERR::Read;
-      if (File->read(std::span((int8_t *)&Category, sizeof(Category))) != ERR::Okay) return ERR::Read;
+      auto read_exact = [File](void *Data, size_t Size) {
+         size_t count;
+         return (File->read(std::span((int8_t *)Data, Size), &count) IS ERR::Okay) and (count IS Size);
+      };
 
-      char buffer[256];
-      int size = 0;
-      File->read(std::span((int8_t *)&size, sizeof(size)));
-      if (size < std::ssize(buffer)) {
-         if (size > 0) {
-            File->read(std::span((int8_t *)buffer, size));
-            Name.assign(buffer, size);
-         }
+      if (not read_exact(&ClassID, sizeof(ClassID)) or not read_exact(&ParentID, sizeof(ParentID)) or
+          not read_exact(&Category, sizeof(Category))) return ERR::Read;
+
+      for (auto member : STRINGS) {
+         int size;
+         if (not read_exact(&size, sizeof(size))) return ERR::Read;
+         if ((size < 0) or (size >= 256)) return ERR::BufferOverflow;
+
+         auto &value = this->*member;
+         value.resize(size);
+         if (size and not read_exact(value.data(), size)) return ERR::Read;
       }
-      else return ERR::BufferOverflow;
-
-      File->read(std::span((int8_t *)&size, sizeof(size)));
-      if (size < std::ssize(buffer)) {
-         if (size > 0) {
-            File->read(std::span((int8_t *)buffer, size));
-            Path.assign(buffer, size);
-         }
-      }
-      else return ERR::BufferOverflow;
-
-      File->read(std::span((int8_t *)&size, sizeof(size)));
-      if (size < std::ssize(buffer)) {
-         if (size > 0) {
-            File->read(std::span((int8_t *)buffer, size));
-            Extension.assign(buffer, size);
-         }
-      }
-      else return ERR::BufferOverflow;
-
-      File->read(std::span((int8_t *)&size, sizeof(size)));
-      if (size < std::ssize(buffer)) {
-         if (size > 0) {
-            File->read(std::span((int8_t *)buffer, size));
-            Header.assign(buffer, size);
-         }
-      }
-      else return ERR::BufferOverflow;
-
-      File->read(std::span((int8_t *)&size, sizeof(size)));
-      if (size < std::ssize(buffer)) {
-         if (size > 0) {
-            File->read(std::span((int8_t *)buffer, size));
-            Icon.assign(buffer, size);
-         }
-      }
-      else return ERR::BufferOverflow;
-
-      File->read(std::span((int8_t *)&size, sizeof(size)));
-      if (size < std::ssize(buffer)) {
-         if (size > 0) {
-            File->read(std::span((int8_t *)buffer, size));
-            Description.assign(buffer, size);
-         }
-      }
-      else return ERR::BufferOverflow;
-
       return ERR::Okay;
    }
-};
-
-//********************************************************************************************************************
-
-struct ModuleHeader {
-   int Total;          // Total number of registered modules
-};
-
-struct ModuleItem {
-   uint32_t Hash;   // Hash of the module file name
-   int  Size;       // Size of the item structure, all accompanying strings and byte alignment
-   // Followed by path
-};
-
-//********************************************************************************************************************
-// Memory messaging structure.
-
-struct MemoryMessageDetail {
-   int8_t buffer[4];
-};
-
-struct MemoryMessage {
-   #ifdef __unix__
-      long MType;                   // <-- This long field is a Linux requirement
-      struct MemoryMessageDetail Detail;
-   #else
-      int MemoryID;
-   #endif
 };
 
 //********************************************************************************************************************
@@ -768,7 +662,6 @@ extern std::string glModulePath;
 extern std::string glRootPath;
 extern std::string glDisplayDriver;
 extern bool glEnableCrashHandler;
-extern bool glJanitorActive;
 extern CONTYPE glConsoleType;
 extern std::array<LogCallbackSlot, LC_LIMIT> glLogCallbacks;
 extern std::atomic_uint8_t glLogCallbackCount;
@@ -810,8 +703,6 @@ extern "C" int glProcessID;   // Read only
 extern HOSTHANDLE glConsoleFD;
 extern FILE *glLogFile;
 extern int glStdErrFlags; // Read only
-extern int glValidateProcessID; // Used by core thread only.
-extern size_t glPageSize;
 extern std::atomic_int glMessageIDCount;
 extern std::atomic_int glGlobalIDCount;
 extern std::atomic_int glResourceID;
@@ -821,11 +712,9 @@ extern "C" int8_t glProgramStage;
 extern bool glPrivileged, glSync;
 extern TIMER glCacheTimer;
 extern APTR glJNIEnv;
-extern class extObjectContext glTopContext; // Read-only, not a threading concern.
 extern objTime *glTime;
 extern objFile *glClassFile;
 extern Object glDummyObject;
-extern TIMER glProcessJanitor;
 extern int glEventMask;
 extern struct ModHeader glCoreHeader;
 #ifndef KOTUKU_STATIC
@@ -890,9 +779,6 @@ extern THREADID glMainThreadID;
 
 //********************************************************************************************************************
 
-extern void (*glVideoRecovery)(void);
-extern void (*glKeyboardRecovery)(void);
-
 #ifdef _WIN32
 extern "C" WINHANDLE glProcessHandle;
 extern thread_local bool tlMessageBreak;
@@ -907,7 +793,6 @@ int open_wake_event(void);
 void drain_wake_event(HOSTHANDLE, APTR);
 bool close_wake_event(void);
 #endif
-extern struct FileMonitor *glFileMonitor;
 #endif
 
 //********************************************************************************************************************
@@ -1080,7 +965,6 @@ class extObjectContext : public ObjectContext {
 //********************************************************************************************************************
 
 #ifdef __ANDROID__
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "Kotuku:Core", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "Kotuku:Core", __VA_ARGS__)
 #endif
 
@@ -1108,8 +992,6 @@ extern std::unordered_map<int, OBJECTID> glInotifyLookup;
 extern int8_t glFDProtected;
 extern std::vector<FDRecord> glRegisterFD;
 
-#define LRT_Exclusive 1
-
 //********************************************************************************************************************
 // The RootModule class is used to represent the first instantation of a loaded module library.  It is managed
 // internally.  Clients interface with modules via the Module class.
@@ -1127,18 +1009,14 @@ class objRootModule : public Object {
    #endif
    std::string Name;       // Name of the module (as declared by the header)
    struct ModHeader *Table;
-   int16_t    Version;
    int16_t    OpenCount;          // Amount of programs with this module open
-   float      ModVersion;          // Version of this module
    MHF        Flags;
    bool       NoUnload;
-   bool       DLL;                 // TRUE if the module is a Windows DLL
    ModInit    Init;
    ModClose   Close;
    ModOpen    Open;
    ModExpunge Expunge;
    ModTest    Test;
-   struct ActionEntry prvActions[int(AC::END)]; // Action routines to be intercepted by the program
    std::string LibraryName; // Name of the library loaded from disk
 
    objRootModule() noexcept : Object(nullptr, 0) { }
@@ -1168,7 +1046,6 @@ ERR fs_testpath(std::string &, RSF, LOC *);
 ERR fs_watch_path(class extFile *);
 
 virtual_drive get_fs(std::string_view Path);
-void  free_storage_class(void);
 
 ERR    convert_zip_error(struct z_stream_s *, int);
 ERR    check_cache(OBJECTPTR, int64_t, int64_t);
@@ -1179,6 +1056,7 @@ ERR    RenameVolume(const std::string_view &, const std::string_view &);
 ERR    findfile(std::string &);
 PERMIT convert_fs_permissions(int);
 int   convert_permissions(PERMIT);
+bool  time_to_datetime(time_t, DateTime &);
 extern "C" ERR convert_errno(int Error, ERR Default);
 void free_file_cache(void);
 
@@ -1188,7 +1066,6 @@ extern void add_archive(class extCompression *);
 extern void remove_archive(class extCompression *);
 
 void   print_diagnosis(int);
-CSTRING action_name(OBJECTPTR Object, int ActionID);
 #ifndef KOTUKU_STATIC
 APTR   build_jump_table(const Function *);
 #endif
@@ -1200,11 +1077,7 @@ ERR    make_args_absolute(const FunctionField *, int, int8_t *, size_t);
 ERR    create_archive_volume(void);
 void   dispatch_queued_action(OBJECTID);
 ERR    delete_tree(std::string &, FUNCTION *, FileFeedback *);
-struct ClassItem * find_class(CLASSID);
-ERR    find_private_object_entry(OBJECTID, int *);
 void   free_events(void);
-void   free_module_entry(objRootModule *);
-void   free_wakelocks(void);
 void   init_metaclass(void);
 ERR    init_sleep(THREADID, int, int);
 Field * lookup_id(OBJECTPTR, uint32_t, OBJECTPTR *);
@@ -1215,13 +1088,10 @@ ERR    msg_waitforobjects(APTR, int, MSGID, std::span<std::byte>);
 void   notify_wait_for_objects(OBJECTPTR);
 ERR    msg_free(APTR, int, MSGID, std::span<std::byte>);
 void   optimise_write_field(Field &);
-void   PrepareSleep(void);
 void   reap_child_processes(bool CheckAllProcesses);
-ERR    process_janitor(OBJECTID, int, int);
 void   register_sleep(int);
 void   deregister_sleep(void);
 void   remove_process_waitlocks(void);
-void   UntrackResource(RESOURCEID);
 ERR    FreeObject(OBJECTID);
 CLASSID lookup_class_by_ext(CLASSID, std::string_view);
 ERR get_file_info(const std::string_view &Path, FileInfo &Info);
@@ -1236,24 +1106,16 @@ extern "C" ERR validate_process(int);
 
 #ifdef _WIN32
    extern "C" WINHANDLE get_threadlock(void);
-   extern "C" ERR  open_public_waitlock(WINHANDLE *, CSTRING);
    extern "C" void free_threadlocks(void);
    extern "C" ERR  wake_waitlock(WINHANDLE, int);
    extern "C" ERR  alloc_public_waitlock(WINHANDLE *, const char *Name);
    extern "C" void free_public_waitlock(WINHANDLE);
-   extern "C" ERR  send_thread_msg(WINHANDLE, int Type, APTR, int);
-   extern "C" int sleep_waitlock(WINHANDLE, int);
 #else
    struct sockaddr_un * get_socket_path(int, socklen_t *);
-   ERR alloc_public_cond(CONDLOCK *, ALF);
-   void  free_public_cond(CONDLOCK *);
-   ERR public_cond_wait(THREADLOCK *, CONDLOCK *, int);
-   ERR send_thread_msg(int, int, APTR, int);
 #endif
 
 #ifdef _WIN32
 extern "C" CONTYPE activate_console(int8_t);
-extern "C" void free_threadlock(void);
 extern "C" int winCheckProcessExists(int);
 extern "C" int winCloseHandle(WINHANDLE);
 extern "C" int winCreatePipe(WINHANDLE *Read, WINHANDLE *Write);
@@ -1264,8 +1126,6 @@ extern "C" int winFreeProtectedMemory(APTR Address, size_t Size);
 extern "C" size_t winGetPageSize(void);
 extern "C" int winGetCurrentThreadId(void);
 extern "C" void winDeathBringer(int Value);
-extern "C" int winDuplicateHandle(int, int, int, int *);
-extern "C" void winEnterCriticalSection(APTR);
 extern std::string winFormatMessage(int);
 extern "C" int winFreeLibrary(WINHANDLE);
 extern "C" void winFreeProcess(APTR);
@@ -1280,11 +1140,8 @@ extern "C" size_t winGetProcessMemoryUsage(int ProcessID);
 extern "C" APTR winGetProcAddress(WINHANDLE, std::string_view);
 extern "C" WINHANDLE winGetStdInput(void);
 extern "C" void winInitialise(int *, void *);
-extern "C" void winInitializeCriticalSection(APTR Lock);
 extern "C" int winIsDebuggerPresent(void);
-extern "C" void winDeleteCriticalSection(APTR Lock);
 extern "C" int winLaunchProcess(APTR, STRING, STRING, int8_t Group, int8_t Redirect, APTR *ProcessResult, int8_t, STRING, STRING, int *);
-extern "C" void winLeaveCriticalSection(APTR);
 extern "C" WINHANDLE winLoadLibrary(CSTRING);
 extern "C" void winLowerPriority(void);
 extern "C" int winGetProcessPriority(void);
@@ -1304,7 +1161,6 @@ extern "C" void winSetUnhandledExceptionFilter(int (*Function)(int, APTR, int, i
 extern "C" void winShutdown(void);
 extern "C" int winTerminateApp(int dwPID, int dwTimeout);
 extern "C" void winTerminateThread(WINHANDLE);
-extern "C" int winTryEnterCriticalSection(APTR);
 extern "C" int winUnmapViewOfFile(APTR);
 extern "C" int winWaitForSingleObject(WINHANDLE, int);
 extern "C" int winWaitForObjects(int Total, WINHANDLE *, int Time, int8_t WinMsgs);
@@ -1365,28 +1221,11 @@ inline int64_t calc_timestamp(struct DateTime *Date) {
           ((int64_t)Date->Year * 60LL * 60LL * 24LL * 31LL * 12LL));
 }
 
-// Convert a wall-clock timestamp (microseconds since the Unix epoch, e.g. as produced by std::chrono::system_clock
-// or the Time class's SystemTime field) into a broken-down DateTime expressed in the host's local time zone.  Returns
-// ERR::Okay on success, or ERR::SystemCall if the local zone or calendar conversion fails.  NB: This is NOT compatible
-// with PreciseTime(), which returns a monotonic steady_clock value that has no relationship to the calendar.
-
-extern ERR datetime_from_unix_us(int64_t MicroEpoch, struct DateTime &Date);
-
-inline uint16_t reverse_word(uint16_t Value) {
-    return (((Value & 0x00FF) << 8) | ((Value & 0xFF00) >> 8));
-}
-
 inline uint32_t reverse_long(uint32_t Value) {
     return (((Value & 0x000000FF) << 24) |
             ((Value & 0x0000FF00) <<  8) |
             ((Value & 0x00FF0000) >>  8) |
             ((Value & 0xFF000000) >> 24));
-}
-
-// Align a size to the system page size
-
-inline size_t align_page_size(size_t Size) {
-   return ((Size + glPageSize - 1) / glPageSize) * glPageSize;
 }
 
 //********************************************************************************************************************
@@ -1404,22 +1243,6 @@ inline void remove_object_hash(OBJECTPTR Object)
 }
 
 //********************************************************************************************************************
-// Binary search helper.  Requires a sorted container.
-
-template<typename Container, typename Key, typename Compare>
-typename Container::const_iterator binary_search(const Container& container, const Key& key, Compare comp) {
-    unsigned floor = 0;
-    unsigned ceiling = (unsigned)container.size();
-    while (floor < ceiling) {
-        unsigned i = (floor + ceiling) >> 1;
-        if (comp(container[i], key) < 0) floor = i + 1;
-        else if (comp(container[i], key) > 0) ceiling = i;
-        else return container.begin() + i;
-    }
-    return container.end();
-}
-
-//********************************************************************************************************************
 
 [[maybe_unused]] static void clear_callback(FUNCTION &Function)
 {
@@ -1428,4 +1251,23 @@ typename Container::const_iterator binary_search(const Container& container, con
       Function.unpin();
       Function.disable();
    }
+}
+
+//********************************************************************************************************************
+
+inline ERR get_callback(FUNCTION &Callback, FUNCTION * &Value)
+{
+   if (not Callback.defined()) return ERR::FieldNotSet;
+   Value = &Callback;
+   return ERR::Okay;
+}
+
+inline ERR assign_callback(FUNCTION &Callback, const FUNCTION *Value)
+{
+   clear_callback(Callback);
+   if (Value) {
+      Callback = *Value;
+      if (Callback.defined()) Callback.pin();
+   }
+   return ERR::Okay;
 }

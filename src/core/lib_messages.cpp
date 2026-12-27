@@ -37,7 +37,6 @@ static ERR wake_task(void);
 static ERR sleep_task(int, int8_t);
 #else
 static ERR sleep_task(int);
-ERR write_nonblock(int Handle, APTR Data, int Size, int64_t EndTime);
 #endif
 
 static const int MAX_MSEC = 1000;
@@ -413,7 +412,7 @@ timer_cycle:
                   }
                   else error = ERR::AccessObject;
                }
-               else { // Internal subscriptions like process_janitor() don't have a subscriber
+               else { // Internal subscriptions don't have a subscriber
                   auto routine = (ERR (*)(OBJECTPTR, int64_t, int64_t, APTR))timer->Routine.Routine;
                   glmTimer.unlock();
                   relock = true;
@@ -528,10 +527,6 @@ timer_cycle:
 
          tlCurrentMsg = nullptr;
       }
-
-      // Check for possibly broken child processes
-
-      if (glValidateProcessID) { validate_process(glValidateProcessID); glValidateProcessID = 0; }
 
       #ifdef _WIN32
          // Process any incoming window messages that occurred during our earlier processing.
@@ -925,98 +920,6 @@ ERR WaitForObjects(PMF Flags, int Timeout, ObjectSignal *ObjectSignals)
    tlContext.pop_back();
    return error;
 }
-
-//********************************************************************************************************************
-// This is the equivalent internal routine to SendMessage(), for the purpose of sending messages to other threads.
-
-#ifdef _WIN32
-ERR send_thread_msg(WINHANDLE Handle, MSGID Type, APTR Data, int Size)
-#else
-ERR send_thread_msg(int Handle, MSGID Type, APTR Data, int Size)
-#endif
-{
-   kt::Log log(__FUNCTION__);
-   ERR error;
-
-   log.function("Type: %d, Data: %p, Size: %d", int(Type), Data, Size);
-
-   TaskMessage msg;
-   msg.UID  = ++glUniqueMsgID;
-   msg.Type = Type;
-   msg.Size = Size;
-   msg.Time = PreciseTime();
-
-#ifdef _WIN32
-   int write = sizeof(msg);
-   if (!winWritePipe(Handle, &msg, &write)) { // Write the header first.
-      if ((Data) and (Size > 0)) {
-         // Write the main message.
-         write = Size;
-         if (!winWritePipe(Handle, Data, &write)) {
-            error = ERR::Okay;
-         }
-         else error = ERR::Write;
-      }
-      else error = ERR::Okay;
-   }
-   else error = ERR::Write;
-#else
-   int64_t end_time = (PreciseTime() / 1000LL) + 10000LL;
-   error = write_nonblock(Handle, &msg, sizeof(msg), end_time);
-   if ((!error) and (Data) and (Size > 0)) { // Write the main message.
-      error = write_nonblock(Handle, Data, Size, end_time);
-   }
-#endif
-
-   if (error != ERR::Okay) log.warning(error);
-   return error;
-}
-
-//********************************************************************************************************************
-// Simplifies the process of writing to an FD that is set to non-blocking mode (typically a socket or pipe).  An
-// end-time is required so that a timeout will be signalled if the reader isn't keeping the buffer clear.
-
-#ifdef __unix__
-ERR write_nonblock(int Handle, APTR Data, int Size, int64_t EndTime)
-{
-   int offset = 0;
-   ERR error = ERR::Okay;
-
-   while ((offset < Size) and (!error)) {
-      int write_size = Size - offset;
-      if (write_size > 1024) write_size = 1024;  // Limiting the size will make the chance of an EWOULDBLOCK error less likely.
-      int len = write(Handle, (char *)Data+offset, write_size);
-      if (len >= 0) offset += len;
-      if (offset IS Size) break;
-
-      if (len IS -1) { // An error occurred.
-         if ((errno IS EAGAIN) or (errno IS EWOULDBLOCK)) { // The write() failed because it would have blocked.  Try again!
-            fd_set wfds;
-            struct timeval tv;
-            while (((PreciseTime() / 1000LL) < EndTime) and (!error)) {
-               FD_ZERO(&wfds);
-               FD_SET(Handle, &wfds);
-               tv.tv_sec = (EndTime - (PreciseTime() / 1000LL)) / 1000LL;
-               tv.tv_usec = 0;
-               int total = select(Handle + 1, nullptr, &wfds, nullptr, &tv);
-               if (total IS -1) error = ERR::SystemCall;
-               else if (!total) error = ERR::Timeout;
-               else break;
-            }
-         }
-         else if ((errno IS EINVAL) or (errno IS EBADF) or (errno IS EPIPE)) { error = ERR::InvalidHandle; break; }
-         else { error = ERR::Write; break; }
-      }
-
-      if ((PreciseTime() / 1000LL) > EndTime) {
-         error = ERR::Timeout;
-         break;
-      }
-   }
-
-   return error;
-}
-#endif
 
 /*********************************************************************************************************************
 

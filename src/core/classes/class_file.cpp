@@ -53,8 +53,6 @@ in a file.
 
  #ifdef __linux__
   #include <sys/inotify.h>
-  //#include "inotify-syscalls.h"
-  //#include "inotify.h"
  #endif
 #endif
 
@@ -1799,6 +1797,38 @@ static ERR GET_Buffer(extFile *Self, std::span<int8_t> &Array)
    return ERR::Okay;
 }
 
+//********************************************************************************************************************
+
+static ERR stat_file(extFile *Self, struct stat64 &Info)
+{
+   if (Self->Handle != -1) {
+      if (fstat64(Self->Handle, &Info) IS -1) return convert_errno(errno, ERR::SystemCall);
+   }
+   else {
+      std::string_view path;
+      if (auto error = GET_ResolvedPath(Self, path); error != ERR::Okay) return error;
+
+      #ifdef _WIN32
+         // The Windows CRT rejects trailing separators except on volume roots.
+         if ((path.size() > 3) and (path.ends_with('/') or path.ends_with('\\'))) {
+            path.remove_suffix(1);
+            if (stat64(std::string(path).c_str(), &Info) IS -1) return convert_errno(errno, ERR::SystemCall);
+            return ERR::Okay;
+         }
+      #endif
+      if (stat64(path.data(), &Info) IS -1) return convert_errno(errno, ERR::SystemCall);
+   }
+   return ERR::Okay;
+}
+
+static ERR get_file_date(extFile *Self, DateTime &Date)
+{
+   struct stat64 info;
+   if (auto error = stat_file(Self, info); error != ERR::Okay) return error;
+   if (not time_to_datetime(info.st_mtime, Date)) return ERR::SystemCall;
+   return ERR::Okay;
+}
+
 /*********************************************************************************************************************
 
 -FIELD-
@@ -1813,64 +1843,9 @@ To simplify time management, information is read and set via a !DateTime structu
 
 static ERR GET_Created(extFile *Self, DateTime **Value)
 {
-   kt::Log log;
-
-   *Value = nullptr;
-
-   if (Self->Handle != -1) {
-      struct stat64 stats;
-      if (not fstat64(Self->Handle, &stats)) {
-         // Timestamp has to match that produced by fs_getinfo()
-
-         if (auto local = localtime(&stats.st_mtime)) {
-            Self->prvCreated = DateTime {
-               .Year   = int16_t(1900 + local->tm_year),
-               .Month  = int8_t(local->tm_mon + 1),
-               .Day    = int8_t(local->tm_mday),
-               .Hour   = int8_t(local->tm_hour),
-               .Minute = int8_t(local->tm_min),
-               .Second = int8_t(local->tm_sec)
-            };
-
-            *Value = &Self->prvCreated;
-            return ERR::Okay;
-         }
-         else return log.warning(ERR::SystemCall);
-      }
-      else return log.warning(ERR::SystemCall);
-   }
-   else {
-      std::string_view path;
-      ERR error;
-      if (!GET_ResolvedPath(Self, path)) {
-         std::string path_buffer(path);
-         if (path_buffer.ends_with('/') or path_buffer.ends_with('\\')) path_buffer.pop_back();
-
-         struct stat64 stats;
-         if (not stat64(path_buffer.c_str(), &stats)) {
-            // Timestamp has to match that produced by fs_getinfo()
-
-            if (auto local = localtime(&stats.st_mtime)) {
-               Self->prvCreated = {
-                  .Year   = int16_t(1900 + local->tm_year),
-                  .Month  = int8_t(local->tm_mon + 1),
-                  .Day    = int8_t(local->tm_mday),
-                  .Hour   = int8_t(local->tm_hour),
-                  .Minute = int8_t(local->tm_min),
-                  .Second = int8_t(local->tm_sec)
-               };
-
-               *Value = &Self->prvCreated;
-               error = ERR::Okay;
-            }
-            else error = log.warning(ERR::SystemCall);
-         }
-         else error = log.warning(ERR::SystemCall);
-      }
-      else error = log.warning(ERR::ResolvePath);
-
-      return error;
-   }
+   auto error = get_file_date(Self, Self->prvCreated);
+   *Value = (error IS ERR::Okay) ? &Self->prvCreated : nullptr;
+   return error;
 }
 
 /*********************************************************************************************************************
@@ -1887,120 +1862,17 @@ Information is read and set using a standard !DateTime structure.
 
 static ERR GET_Date(extFile *Self, DateTime **Value)
 {
-   kt::Log log;
-
-   *Value = nullptr;
-
-   if (Self->Handle != -1) {
-      struct stat64 stats;
-      ERR error;
-      if (not fstat64(Self->Handle, &stats)) {
-         // Timestamp has to match that produced by fs_getinfo()
-
-         if (auto local = localtime(&stats.st_mtime)) {
-            Self->prvModified = DateTime {
-               .Year   = int16_t(1900 + local->tm_year),
-               .Month  = int8_t(local->tm_mon + 1),
-               .Day    = int8_t(local->tm_mday),
-               .Hour   = int8_t(local->tm_hour),
-               .Minute = int8_t(local->tm_min),
-               .Second = int8_t(local->tm_sec)
-            };
-
-            *Value = &Self->prvModified;
-            error = ERR::Okay;
-         }
-         else error = log.warning(ERR::SystemCall);
-      }
-      else error = log.warning(ERR::SystemCall);
-
-      return error;
-   }
-   else {
-      std::string_view path;
-      ERR error;
-      if (!GET_ResolvedPath(Self, path)) {
-         std::string path_buffer(path);
-         if (path_buffer.ends_with('/') or path_buffer.ends_with('\\')) path_buffer.pop_back();
-
-         struct stat64 stats;
-         if (not stat64(path_buffer.c_str(), &stats)) {
-            // Timestamp has to match that produced by fs_getinfo()
-
-            if (auto local = localtime(&stats.st_mtime)) {
-               Self->prvModified = DateTime {
-                  .Year   = int16_t(1900 + local->tm_year),
-                  .Month  = int8_t(local->tm_mon + 1),
-                  .Day    = int8_t(local->tm_mday),
-                  .Hour   = int8_t(local->tm_hour),
-                  .Minute = int8_t(local->tm_min),
-                  .Second = int8_t(local->tm_sec)
-               };
-
-               *Value = &Self->prvModified;
-               error = ERR::Okay;
-            }
-            else error = log.warning(ERR::SystemCall);
-         }
-         else error = log.warning(ERR::SystemCall);
-      }
-      else error = log.warning(ERR::ResolvePath);
-
-      return error;
-   }
+   auto error = get_file_date(Self, Self->prvModified);
+   *Value = (error IS ERR::Okay) ? &Self->prvModified : nullptr;
+   return error;
 }
 
-ERR SET_Date(extFile *Self, DateTime *Date)
+static ERR SET_Date(extFile *Self, DateTime *Date)
 {
-   kt::Log log;
+   if (not Date) return kt::Log(__FUNCTION__).warning(ERR::NullArgs);
 
-   if (not Date) return log.warning(ERR::NullArgs);
-
-#ifdef _WIN32
-   std::string_view path;
-   if (!GET_ResolvedPath(Self, path)) {
-      if (winSetFileTime(path.data(), Self->isFolder, Date->Year, Date->Month, Date->Day, Date->Hour, Date->Minute, Date->Second)) {
-         Self->Flags |= FL::RESET_DATE;
-         return ERR::Okay;
-      }
-      else return log.warning(ERR::SystemCall);
-   }
-   else return log.warning(ERR::ResolvePath);
-
-#elif __unix__
-
-   std::string_view path;
-   time_t datetime;
-   struct utimbuf utm;
-   if (!GET_ResolvedPath(Self, path)) {
-      struct tm time;
-      time.tm_year  = Date->Year - 1900;
-      time.tm_mon   = Date->Month - 1;
-      time.tm_mday  = Date->Day;
-      time.tm_hour  = Date->Hour;
-      time.tm_min   = Date->Minute;
-      time.tm_sec   = Date->Second;
-      time.tm_isdst = -1;
-      time.tm_wday  = 0;
-      time.tm_yday  = 0;
-
-      if ((datetime = mktime(&time)) != -1) {
-         utm.modtime = datetime;
-         utm.actime  = datetime;
-
-         if (utime(path.data(), &utm) != -1) {
-            Self->Flags |= FL::RESET_DATE;
-            return ERR::Okay;
-         }
-         else return log.warning(ERR::SystemCall);
-      }
-      else return log.warning(ERR::SystemCall);
-   }
-   else return ERR::ResolvePath;
-
-#else
-   return ERR::NoSupport;
-#endif
+   fl::SetDate args = { Date->Year, Date->Month, Date->Day, Date->Hour, Date->Minute, Date->Second, FDT::MODIFIED };
+   return FILE_SetDate(Self, &args);
 }
 
 /*********************************************************************************************************************
@@ -2045,15 +1917,7 @@ static ERR GET_Group(extFile *Self, int *Value)
 {
 #ifdef __unix__
    struct stat64 info;
-
-   if (Self->Handle != -1) {
-      if (fstat64(Self->Handle, &info) IS -1) return convert_errno(errno, ERR::SystemCall);
-   }
-   else {
-      std::string_view path;
-      if (auto error = GET_ResolvedPath(Self, path); error != ERR::Okay) return error;
-      if (stat64(path.data(), &info) IS -1) return convert_errno(errno, ERR::SystemCall);
-   }
+   if (auto error = stat_file(Self, info); error != ERR::Okay) return error;
 
    *Value = info.st_gid;
    return ERR::Okay;
@@ -2413,28 +2277,11 @@ static ERR set_permissions(extFile *Self, PERMIT Permissions)
 #ifdef __unix__
 
    if (Self->Handle != -1) {
-      int flags = 0;
-      if ((Permissions & PERMIT::READ) != PERMIT::NIL)  flags |= S_IRUSR;
-      if ((Permissions & PERMIT::WRITE) != PERMIT::NIL) flags |= S_IWUSR;
-      if ((Permissions & PERMIT::EXEC) != PERMIT::NIL)  flags |= S_IXUSR;
-
-      if ((Permissions & PERMIT::GROUP_READ) != PERMIT::NIL)  flags |= S_IRGRP;
-      if ((Permissions & PERMIT::GROUP_WRITE) != PERMIT::NIL) flags |= S_IWGRP;
-      if ((Permissions & PERMIT::GROUP_EXEC) != PERMIT::NIL)  flags |= S_IXGRP;
-
-      if ((Permissions & PERMIT::OTHERS_READ) != PERMIT::NIL)  flags |= S_IROTH;
-      if ((Permissions & PERMIT::OTHERS_WRITE) != PERMIT::NIL) flags |= S_IWOTH;
-      if ((Permissions & PERMIT::OTHERS_EXEC) != PERMIT::NIL)  flags |= S_IXOTH;
-
-      int err = fchmod(Self->Handle, flags);
-
-      // Note that you need to be root to set the UID/GID flags, so we do it in this subsequent fchmod() call.
-
-      if ((err != -1) and ((Permissions & (PERMIT::USERID|PERMIT::GROUPID)) != PERMIT::NIL)) {
-         if ((Permissions & PERMIT::USERID) != PERMIT::NIL)  flags |= S_ISUID;
-         if ((Permissions & PERMIT::GROUPID) != PERMIT::NIL) flags |= S_ISGID;
-         err = fchmod(Self->Handle, flags);
-      }
+      // Apply the ordinary permissions first, then any requested set-ID bits.
+      int flags = convert_permissions(Permissions);
+      int basic = flags & ~(S_ISUID | S_ISGID);
+      int err = fchmod(Self->Handle, basic);
+      if ((err != -1) and (basic != flags)) err = fchmod(Self->Handle, flags);
 
       if (err != -1) {
          Self->Permissions = Permissions;
@@ -2447,23 +2294,7 @@ static ERR set_permissions(extFile *Self, PERMIT Permissions)
 
       std::string_view path;
       if (!GET_ResolvedPath(Self, path)) {
-         int flags = 0;
-         if ((Permissions & PERMIT::READ) != PERMIT::NIL)  flags |= S_IRUSR;
-         if ((Permissions & PERMIT::WRITE) != PERMIT::NIL) flags |= S_IWUSR;
-         if ((Permissions & PERMIT::EXEC) != PERMIT::NIL)  flags |= S_IXUSR;
-
-         if ((Permissions & PERMIT::GROUP_READ) != PERMIT::NIL)  flags |= S_IRGRP;
-         if ((Permissions & PERMIT::GROUP_WRITE) != PERMIT::NIL) flags |= S_IWGRP;
-         if ((Permissions & PERMIT::GROUP_EXEC) != PERMIT::NIL)  flags |= S_IXGRP;
-
-         if ((Permissions & PERMIT::OTHERS_READ) != PERMIT::NIL)  flags |= S_IROTH;
-         if ((Permissions & PERMIT::OTHERS_WRITE) != PERMIT::NIL) flags |= S_IWOTH;
-         if ((Permissions & PERMIT::OTHERS_EXEC) != PERMIT::NIL)  flags |= S_IXOTH;
-
-         if ((Permissions & PERMIT::GROUPID) != PERMIT::NIL) flags |= S_ISGID;
-         if ((Permissions & PERMIT::USERID) != PERMIT::NIL)  flags |= S_ISUID;
-
-         if (chmod(path.data(), flags) != -1) {
+         if (chmod(path.data(), convert_permissions(Permissions)) != -1) {
             Self->Permissions = Permissions;
             return ERR::Okay;
          }
@@ -2689,56 +2520,10 @@ for comparison to the time stamps of other files.  For a parsed time structure, 
 
 static ERR GET_Timestamp(extFile *Self, int64_t *Value)
 {
-   kt::Log log;
-
-   *Value = 0;
-
-   if (Self->Handle != -1) {
-      struct stat64 stats;
-      if (not fstat64(Self->Handle, &stats)) {
-         // Timestamp has to match that produced by fs_getinfo()
-
-         if (auto local = localtime(&stats.st_mtime)) {
-            DateTime datetime = {
-               .Year   = int16_t(1900 + local->tm_year),
-               .Month  = int8_t(local->tm_mon + 1),
-               .Day    = int8_t(local->tm_mday),
-               .Hour   = int8_t(local->tm_hour),
-               .Minute = int8_t(local->tm_min),
-               .Second = int8_t(local->tm_sec)
-            };
-
-            *Value = calc_timestamp(&datetime);
-            return ERR::Okay;
-         }
-         else return convert_errno(errno, ERR::SystemCall);
-      }
-      else return convert_errno(errno, ERR::SystemCall);
-   }
-   else {
-      std::string_view path;
-      if (!GET_ResolvedPath(Self, path)) {
-         struct stat64 stats;
-         if (not stat64(path.data(), &stats)) {
-            if (auto local = localtime(&stats.st_mtime)) {
-               DateTime datetime = {
-                  .Year   = int16_t(1900 + local->tm_year),
-                  .Month  = int8_t(local->tm_mon + 1),
-                  .Day    = int8_t(local->tm_mday),
-                  .Hour   = int8_t(local->tm_hour),
-                  .Minute = int8_t(local->tm_min),
-                  .Second = int8_t(local->tm_sec)
-               };
-
-               *Value = calc_timestamp(&datetime);
-               return ERR::Okay;
-            }
-            else return convert_errno(errno, ERR::SystemCall);
-         }
-         else return convert_errno(errno, ERR::SystemCall);
-      }
-      else return log.warning(ERR::ResolvePath);
-   }
+   DateTime date;
+   auto error = get_file_date(Self, date);
+   *Value = (error IS ERR::Okay) ? calc_timestamp(&date) : 0;
+   return error;
 }
 
 /*********************************************************************************************************************
@@ -2759,15 +2544,7 @@ static ERR GET_User(extFile *Self, int *Value)
 {
 #ifdef __unix__
    struct stat64 info;
-
-   if (Self->Handle != -1) {
-      if (fstat64(Self->Handle, &info) IS -1) return convert_errno(errno, ERR::SystemCall);
-   }
-   else {
-      std::string_view path;
-      if (auto error = GET_ResolvedPath(Self, path); error != ERR::Okay) return error;
-      if (stat64(path.data(), &info) IS -1) return convert_errno(errno, ERR::SystemCall);
-   }
+   if (auto error = stat_file(Self, info); error != ERR::Okay) return error;
 
    *Value = info.st_uid;
    return ERR::Okay;

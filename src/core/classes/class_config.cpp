@@ -51,7 +51,7 @@ is recommended as the default naming format.
 #include <kotuku/modules/config.h>
 
 class extConfig;
-static uint32_t calc_crc(extConfig *Self);
+static ERR save_config(extConfig *, bool);
 
 class extConfig : public objConfig {
    public:
@@ -61,18 +61,7 @@ class extConfig : public objConfig {
    extConfig(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : objConfig(ClassPtr, ObjectID), CRC(0) { }
 
    ~extConfig() {
-      if ((Flags & CNF::AUTO_SAVE) != CNF::NIL) {
-         if (not Path.empty()) {
-            auto crc = calc_crc(this);
-
-            if ((not crc) or (crc != CRC)) {
-               kt::Log().msg("Auto-saving changes to \"%s\" (CRC: %d : %d)", Path.c_str(), CRC, crc);
-
-               objFile::create file = { fl::Path(Path), fl::Flags(FL::WRITE|FL::NEW), fl::Permissions(PERMIT::NIL) };
-               saveToObject(*file);
-            }
-         }
-      }
+      if (((Flags & CNF::AUTO_SAVE) != CNF::NIL) and (not Path.empty())) save_config(this, true);
    }
 };
 
@@ -100,22 +89,25 @@ static class FilterConfig parse_filter(std::string_view, bool);
 
 //********************************************************************************************************************
 
+static constexpr std::string_view glWhitespace = " \t\n\r";
+
+static std::string_view trim_left(std::string_view Text)
+{
+   auto start = Text.find_first_not_of(glWhitespace);
+   return (start IS std::string_view::npos) ? std::string_view{} : Text.substr(start);
+}
+
+static std::string_view trim_right(std::string_view Text)
+{
+   auto end = Text.find_last_not_of(glWhitespace);
+   return (end IS std::string_view::npos) ? std::string_view{} : Text.substr(0, end + 1);
+}
+
 static std::string_view next_line(std::string_view Data)
 {
-   constexpr std::string_view WHITESPACE = " \t\n\r";
-
-   // Find the end of the current line
-   if (auto newline = Data.find('\n'); newline != std::string_view::npos) {
-      Data.remove_prefix(newline + 1);
-   }
-   else return {};
-
-   // Skip empty lines and leading whitespace
-   if (auto pos = Data.find_first_not_of(WHITESPACE); pos != std::string_view::npos) {
-      Data.remove_prefix(pos);
-      return Data;
-   }
-   else return {}; // Only whitespace remaining
+   auto newline = Data.find('\n');
+   if (newline IS std::string_view::npos) return {};
+   return trim_left(Data.substr(newline + 1));
 }
 
 //********************************************************************************************************************
@@ -149,7 +141,7 @@ static std::string_view next_group(std::string_view Data, std::string &GroupName
 
 //********************************************************************************************************************
 
-static std::pair<std::string, KEYVALUE> * find_group(extConfig *Self, std::string_view GroupName)
+static ConfigGroup * find_group(extConfig *Self, std::string_view GroupName)
 {
    for (auto &group : Self->Groups) {
       if (group.first IS GroupName) return &group;
@@ -280,14 +272,12 @@ static ERR CONFIG_DeleteKey(extConfig *Self, struct cfg::DeleteKey *Args)
    log.msg("Group: %.*s, Key: %.*s", int(Args->Group.size()), Args->Group.data(), int(Args->Key.size()),
       Args->Key.data());
 
-   for (auto & [group, keys] : Self->Groups) {
-      if (group IS Args->Group) {
-         if (auto it = keys.find(Args->Key); it != keys.end()) keys.erase(it);
-         return ERR::Okay;
-      }
-   }
+   auto group = find_group(Self, Args->Group);
+   if (not group) return ERR::Search;
 
-   return ERR::Search;
+   auto &keys = group->second;
+   if (auto it = keys.find(Args->Key); it != keys.end()) keys.erase(it);
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -314,13 +304,9 @@ static ERR CONFIG_DeleteGroup(extConfig *Self, struct cfg::DeleteGroup *Args)
 {
    if ((not Args) or Args->Group.empty()) return ERR::NullArgs;
 
-   for (auto it = Self->Groups.begin(); it != Self->Groups.end(); it++) {
-      if (it->first IS Args->Group) {
-         Self->Groups.erase(it);
-         return ERR::Okay;
-      }
-   }
-
+   // GetGroupFromIndex can return a view into Groups, so finish comparing names before moving any entries.
+   auto group = std::ranges::find(Self->Groups, Args->Group, &ConfigGroup::first);
+   if (group != Self->Groups.end()) Self->Groups.erase(group);
    return ERR::Okay;
 }
 
@@ -526,21 +512,24 @@ static ERR CONFIG_SaveSettings(extConfig *Self)
    kt::Log log;
    log.branch();
 
+   return save_config(Self, false);
+}
+
+//********************************************************************************************************************
+
+static ERR save_config(extConfig *Self, bool OnClose)
+{
    auto crc = calc_crc(Self);
-   if (((Self->Flags & CNF::AUTO_SAVE) != CNF::NIL) and (crc IS Self->CRC)) return ERR::Okay;
-
-   if (not Self->Path.empty()) {
-      objFile::create file = {
-         fl::Path(Self->Path), fl::Flags(FL::WRITE|FL::NEW), fl::Permissions(PERMIT::NIL)
-      };
-
-      if (file.ok()) {
-         if (!Self->saveToObject(*file)) Self->CRC = crc;
-         return ERR::Okay;
-      }
-      else return ERR::File;
+   if (((Self->Flags & CNF::AUTO_SAVE) != CNF::NIL) and (crc IS Self->CRC) and (not OnClose or crc)) {
+      return ERR::Okay;
    }
-   else return ERR::MissingPath;
+   if (Self->Path.empty()) return ERR::MissingPath;
+
+   objFile::create file = { fl::Path(Self->Path), fl::Flags(FL::WRITE|FL::NEW), fl::Permissions(PERMIT::NIL) };
+   if (not file.ok()) return ERR::File;
+   if (auto error = Self->saveToObject(*file); error != ERR::Okay) return error;
+   Self->CRC = crc;
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -897,7 +886,6 @@ static void apply_filters(extConfig *Self)
 
 static FilterConfig parse_filter(std::string_view Filter, bool KeyValue = false)
 {
-   constexpr std::string_view WHITESPACE = " \t\n\r";
    FilterConfig f;
 
    if (Filter.starts_with('!')) {
@@ -905,53 +893,24 @@ static FilterConfig parse_filter(std::string_view Filter, bool KeyValue = false)
       Filter.remove_prefix(1);
    }
 
-   // Trim leading whitespace
-
-   if (auto pos = Filter.find_first_not_of(WHITESPACE); pos != std::string_view::npos) {
-      Filter.remove_prefix(pos);
-   }
-   else Filter = {};
-
+   Filter = trim_left(Filter);
    if (KeyValue) {
       auto eq_pos = Filter.find('=');
       if (eq_pos IS std::string_view::npos) return f;
 
-      // Extract and trim the key name
-      auto name_part = Filter.substr(0, eq_pos);
-      if (auto end = name_part.find_last_not_of(WHITESPACE); end != std::string_view::npos) {
-         f.name = name_part.substr(0, end + 1);
-      }
-
-      // Move past '=' and trim whitespace
-      Filter.remove_prefix(eq_pos + 1);
-      if (auto pos = Filter.find_first_not_of(WHITESPACE); pos != std::string_view::npos) {
-         Filter.remove_prefix(pos);
-      }
-      else Filter = {};
+      f.name = trim_right(Filter.substr(0, eq_pos));
+      Filter = trim_left(Filter.substr(eq_pos + 1));
    }
 
    // Parse comma-separated values
 
    while (not Filter.empty()) {
       auto comma_pos = Filter.find(',');
-      auto value = (comma_pos IS std::string_view::npos) ? Filter : Filter.substr(0, comma_pos);
-
-      // Trim trailing whitespace from value
-      if (auto end = value.find_last_not_of(WHITESPACE); end != std::string_view::npos) {
-         f.values.emplace_back(value.substr(0, end + 1));
-      }
-      else if (not value.empty()) f.values.emplace_back(value);
+      auto value = trim_right(Filter.substr(0, comma_pos));
+      if (not value.empty()) f.values.emplace_back(value);
 
       if (comma_pos IS std::string_view::npos) break;
-
-      Filter.remove_prefix(comma_pos + 1);
-
-      // Trim leading whitespace for next value
-
-      if (auto pos = Filter.find_first_not_of(WHITESPACE); pos != std::string_view::npos) {
-         Filter.remove_prefix(pos);
-      }
-      else break;
+      Filter = trim_left(Filter.substr(comma_pos + 1));
    }
 
    f.valid = true;
@@ -962,7 +921,6 @@ static FilterConfig parse_filter(std::string_view Filter, bool KeyValue = false)
 
 static ERR parse_config(extConfig *Self, std::string_view Buffer)
 {
-   constexpr std::string_view WHITESPACE = " \t\n\r";
    kt::Log log(__FUNCTION__);
 
    if (Buffer.empty()) return ERR::NoData;
@@ -973,36 +931,20 @@ static ERR parse_config(extConfig *Self, std::string_view Buffer)
    auto data = next_group(Buffer, group_name); // Find the first group
 
    while (!data.empty()) {
-      // Skip leading whitespace
-      if (auto pos = data.find_first_not_of(WHITESPACE); pos != std::string_view::npos) {
-         data.remove_prefix(pos);
-      }
-      else break;
-
       if (data.front() IS '#') { // Commented
          data = next_line(data);
          continue;
       }
 
-      std::pair<std::string, KEYVALUE> *current_group = nullptr;
+      ConfigGroup *current_group = nullptr;
       while ((not data.empty()) and (data.front() != '[')) { // Keep processing keys until either a new group or EOF is reached
          if (check_for_key(data)) {
             // Find the '=' separator
             auto eq_pos = data.find('=');
             if (eq_pos IS std::string_view::npos) break;
 
-            // Extract and trim the key
-            auto key_part = data.substr(0, eq_pos);
-            if (auto end = key_part.find_last_not_of(WHITESPACE); end != std::string_view::npos) {
-               key_part = key_part.substr(0, end + 1);
-            }
-            std::string key(key_part);
-
-            // Move past '=' and skip whitespace (including newlines for multiline support)
-            data.remove_prefix(eq_pos + 1);
-            if (auto pos = data.find_first_not_of(WHITESPACE); pos != std::string_view::npos) {
-               data.remove_prefix(pos);
-            }
+            std::string key(trim_right(data.substr(0, eq_pos)));
+            data = trim_left(data.substr(eq_pos + 1));
 
             std::string value;
             if (((Self->Flags & CNF::STRIP_QUOTES) != CNF::NIL) and (!data.empty()) and (data.front() IS '"')) {
@@ -1051,23 +993,16 @@ static void apply_key_filter(extConfig *Self, std::string_view Filter)
    FilterConfig f = parse_filter(Filter, true);
    if (not f.valid) return;
 
-   for (auto group = Self->Groups.begin(); group != Self->Groups.end(); ) {
-      bool matched = (f.reverse) ? true : false;
-      for (auto & [k, v] : group->second) {
-         if (iequals(f.name, k)) {
-            for (auto const &cmp : f.values) {
-               if (iequals(cmp, v)) {
-                  matched = f.reverse ? false : true;
-                  break;
-               }
-            }
-            break;
+   std::erase_if(Self->Groups, [&f](const ConfigGroup &Group) {
+      for (const auto &[key, value] : Group.second) {
+         if (not iequals(f.name, key)) continue;
+         for (const auto &candidate : f.values) {
+            if (iequals(candidate, value)) return f.reverse;
          }
+         break;
       }
-
-      if (not matched) group = Self->Groups.erase(group);
-      else group++;
-   }
+      return not f.reverse;
+   });
 }
 
 //********************************************************************************************************************
@@ -1083,18 +1018,10 @@ static void apply_group_filter(extConfig *Self, std::string_view Filter)
    FilterConfig f = parse_filter(Filter, false);
    if (not f.valid) return;
 
-   for (auto group = Self->Groups.begin(); group != Self->Groups.end(); ) {
-      bool matched = f.reverse ? true : false;
-      for (auto const &cmp : f.values) {
-         if (cmp IS group->first) {
-            matched = f.reverse ? false : true;
-            break;
-         }
-      }
-
-      if (not matched) group = Self->Groups.erase(group);
-      else group++;
-   }
+   std::erase_if(Self->Groups, [&f](const ConfigGroup &Group) {
+      auto match = std::find(f.values.begin(), f.values.end(), Group.first) != f.values.end();
+      return match IS f.reverse;
+   });
 }
 
 //********************************************************************************************************************

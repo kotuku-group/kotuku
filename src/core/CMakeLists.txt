@@ -49,7 +49,7 @@ if (KOTUKU_DEFS_AVAILABLE)
          "${CMAKE_CURRENT_SOURCE_DIR}/defs/filesystem.tdl"
          "${CMAKE_CURRENT_SOURCE_DIR}/defs/module.tdl"
          "${CMAKE_CURRENT_SOURCE_DIR}/defs/config.tdl"
-         "${CMAKE_CURRENT_SOURCE_DIR}/defs/time.tdl"
+         "${CMAKE_CURRENT_SOURCE_DIR}/defs/script.tdl"
          "${CMAKE_CURRENT_SOURCE_DIR}/defs/processes.tdl"
          "${CMAKE_CURRENT_SOURCE_DIR}/defs/common.tdl"
          "${CMAKE_CURRENT_SOURCE_DIR}/defs/errors.tdl"
@@ -86,7 +86,6 @@ idl_gen ("defs/module.tdl"
    NAME module_defs
    OUTPUT "${INCLUDE_OUTPUT}/modules/module.h"
    BYPRODUCTS
-      "${CMAKE_CURRENT_SOURCE_DIR}/classes/class_module_def.c"
       "${DOCS}/modules/classes/module.xml"
    DEPENDS
       "${CMAKE_CURRENT_SOURCE_DIR}/defs/common.tdl"
@@ -116,6 +115,7 @@ idl_gen ("defs/compression.tdl"
       "${DOCS}/modules/classes/compressedstream.xml"
    DEPENDS
       "${CMAKE_CURRENT_SOURCE_DIR}/defs/common.tdl"
+      "${CMAKE_CURRENT_SOURCE_DIR}/compression/compression_fields.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/compression/class_compression.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/compression/class_compressed_stream.cpp")
 
@@ -126,7 +126,7 @@ idl_gen ("defs/filesystem.tdl"
    OUTPUT "${INCLUDE_OUTPUT}/modules/filesystem.h"
    BYPRODUCTS
       "${CMAKE_CURRENT_SOURCE_DIR}/classes/class_file_def.c"
-      "${CMAKE_CURRENT_SOURCE_DIR}/classes/class_storagedevice_def.c"
+      "${CMAKE_CURRENT_SOURCE_DIR}/classes/class_storagedevice_def.cpp"
       "${DOCS}/modules/classes/file.xml"
       "${DOCS}/modules/classes/storagedevice.xml"
    DEPENDS
@@ -153,10 +153,9 @@ idl_gen ("defs/processes.tdl"
 
 idl_gen ("defs/time.tdl" NAME time_defs OUTPUT "${INCLUDE_OUTPUT}/modules/time.h"
    BYPRODUCTS "${CMAKE_CURRENT_SOURCE_DIR}/classes/class_time_def.c" "${DOCS}/modules/classes/time.xml"
-   DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/classes/class_time.cpp")
-
-# DBG_DIAGNOSTICS: Print enhanced diagnostic messages on crash - e.g. semaphore and memory locks.
-# DBG_SLEEP: Debug any area of the system that puts the process to sleep.
+   DEPENDS
+      "${CMAKE_CURRENT_SOURCE_DIR}/defs/common.tdl"
+      "${CMAKE_CURRENT_SOURCE_DIR}/classes/class_time.cpp")
 
 add_library (core)
 
@@ -165,7 +164,7 @@ if (NOT MSVC)
    target_compile_options (core PRIVATE -mno-ms-bitfields)
 endif ()
 
-target_compile_definitions (core PRIVATE "__system__" "DBG_DIAGNOSTICS" "PRV_METACLASS" "RESOURCE_POOL")
+target_compile_definitions (core PRIVATE "__system__" "PRV_METACLASS" "RESOURCE_POOL")
 
 if (MSVC)
    target_compile_definitions (core PRIVATE "_CRT_NONSTDC_NO_DEPRECATE")
@@ -221,6 +220,7 @@ target_sources (core PRIVATE
 
 if (UNIT_TESTS)
    target_sources (core PRIVATE
+      "tests/unit_tests_config.cpp"
       "tests/unit_tests_object_layout.cpp"
       "tests/unit_tests_wait_for_objects.cpp")
    target_compile_definitions (core PRIVATE UNIT_TESTS)

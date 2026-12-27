@@ -301,8 +301,7 @@ static ERR MODULE_Init(extModule *Self)
          #endif
       }
 
-      root->OpenCount  = 0;
-      root->Version    = 1;
+      root->OpenCount = 0;
       Self->Root = root;
 
       if (table) {

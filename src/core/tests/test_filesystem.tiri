@@ -48,6 +48,21 @@ end
 
 ----------------------------------------------------------------------------------------------------------------------
 
+@Test function FileDateByHandleAndPath()
+   local path = glTempRoot .. 'dates.txt'
+   writeFile(path, 'test')
+   local opened <close> = obj.new('file', { path=path, flags=FL_READ })
+   local named <close> = obj.new('file', { path=path })
+   check opened.mtSetDate(2025, 1, 15, 12, 30, 0, FDT_MODIFIED)
+
+   local date = named.date
+   assert(date.year is 2025 and date.month is 1 and date.day is 15, 'Unexpected file date.')
+   assert(opened.timestamp is named.timestamp, 'File timestamps differ between handle and path lookups.')
+   assert(opened.created.year is named.created.year, 'Creation date lookups disagree.')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
 @Test function FolderScan()
    folder = obj.new('file', { src=glPath } )
 

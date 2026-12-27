@@ -30,15 +30,6 @@ static void async_wait_callback(OBJECTID, bool);
 //static ERR new_placement(CLASSID ClassID, NF Flags, OBJECTPTR Object);
 static ERR set_owner(OBJECTPTR, OBJECTPTR);
 
-static void release_owned_callback(FUNCTION &Function)
-{
-   if (Function.defined()) {
-      if (Function.isScript() and (not Function.stale())) ((objScript *)Function.Context)->derefProcedure(Function);
-      Function.unpin();
-      Function.disable();
-   }
-}
-
 // AsyncWait() state — guarded by glmAsyncWait.
 
 static std::atomic<int> glAsyncWaitCounter;
@@ -95,7 +86,7 @@ void stop_async_actions(void)
    for (auto &queue_ref : action_queues) {
       for (auto &action : queue_ref.second) {
          release_copied_args(action.Fields, action.ArgsSize, action.Parameters.data(), true);
-         release_owned_callback(action.Callback);
+         clear_callback(action.Callback);
       }
    }
 }
@@ -587,19 +578,6 @@ ERR FreeObject(OBJECTID ObjectID)
 }
 
 //********************************************************************************************************************
-constexpr CSTRING action_name(OBJECTPTR Object, ACTIONID ActionID)
-{
-   if (ActionID > AC::NIL) {
-      if (ActionID < AC::END) return ActionTable[int(ActionID)].Name;
-      else return "Action";
-   }
-   else if ((Object) and (not ((extMetaClass *)Object->Class)->Methods.empty())) {
-      return ((extMetaClass *)Object->Class)->Methods[-int(ActionID)].Name;
-   }
-   else return "Method";
-}
-
-//********************************************************************************************************************
 // Free all private memory resources tracked to an object.  Called from object_free()
 
 static void free_children(OBJECTPTR Object)
@@ -817,7 +795,7 @@ static void launch_async_thread(OBJECTPTR Object, ACTIONID ActionID, int ArgsSiz
       if (glAsyncActionsClosed) {
          lock.unlock();
          release_copied_args(Fields, ArgsSize, Parameters.data(), true);
-         release_owned_callback(Callback);
+         clear_callback(Callback);
          drain_action_queue(object_uid);
          return;
       }
@@ -1541,10 +1519,10 @@ ERR msg_threadaction(APTR Custom, int MsgID, MSGID MsgType, std::span<std::byte>
    auto msg = (ThreadActionMessage *)Message.data();
    if (not msg) return ERR::Okay;
 
-   release_owned_callback(msg->DeferredFunction);
+   clear_callback(msg->DeferredFunction);
 
    if (msg->Callback.stale()) {
-      release_owned_callback(msg->Callback);
+      clear_callback(msg->Callback);
    }
    else if (msg->Callback.isC()) {
       auto routine = (void (*)(ACTIONID, OBJECTPTR, ERR, APTR))msg->Callback.Routine;
@@ -1553,7 +1531,7 @@ ERR msg_threadaction(APTR Custom, int MsgID, MSGID MsgType, std::span<std::byte>
          routine(msg->ActionID, *obj, msg->Error, msg->Callback.Meta);
       }
       else routine(msg->ActionID, nullptr, ERR::DoesNotExist, msg->Callback.Meta);
-      release_owned_callback(msg->Callback);
+      clear_callback(msg->Callback);
    }
    else if (msg->Callback.isScript()) {
       auto script = msg->Callback.Context;
@@ -1577,7 +1555,7 @@ ERR msg_threadaction(APTR Custom, int MsgID, MSGID MsgType, std::span<std::byte>
          if (msg->Callback.defined()) msg->Callback.unpin();
          msg->Callback.clear();
       }
-      else release_owned_callback(msg->Callback);
+      else clear_callback(msg->Callback);
    }
 
    // Dispatch the next queued action for this object (if any).

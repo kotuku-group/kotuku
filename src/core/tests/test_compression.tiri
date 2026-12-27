@@ -402,6 +402,14 @@ end
    truncated = compressed.slice({0 to truncated_size})
    err = cmp.mtDecompressBuffer(truncated, restored)
    assert(err is ERR_InvalidCompression, 'A truncated encoded input span should return InvalidCompression.')
+
+   err = cmp.mtDecompressBuffer(compressed, short_output)
+   assert(err is ERR_BufferOverflow, 'A short decompression output span should return BufferOverflow.')
+
+   check cmp.acFlush()
+   check cmp.mtCompressBuffer(source_data, compressed)
+   local _, size = check cmp.mtDecompressBuffer(compressed, restored)
+   assert(restored.getString(0, size) is source_data.getString(), 'Buffer streams did not recover after overflow.')
 end
 
 ----------------------------------------------------------------------------------------------------------------------
