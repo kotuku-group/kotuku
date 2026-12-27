@@ -202,6 +202,7 @@ glFiles.push(
    { name='Shapes', path='paths/shapes.svg', hash=0xa5340775 },
    { name='Spirals', path='paths/spirals.svg', hash=0x4a7b4afd },
    { name='Strokes', path='paths/strokes.svg', hash=0x91b30ee3 },
+   { name='StrokeDashes', path='paths/stroke_dashes.svg', hash=0xd7f16c28 },
    { name='SuperShapes', path='paths/supershapes.svg', hash=0x41480d5f },
    { name='SuperSpiral', path='paths/superspiral.svg', hash=0x377f8df0 },
    { name='Transitions', path='paths/transitions.svg', hash=0x7c9f18c8 },
