@@ -217,7 +217,7 @@ static void refresh_unplaced_path(extVectorPath *Vector)
 
 //********************************************************************************************************************
 // Axes with a natural extent below this threshold are never scaled.  This covers straight vertical/horizontal lines
-// and the 1.0e-10 nudge that check_point() applies to zero-length segments.
+// and empty subpaths.
 
 static constexpr double MIN_SCALABLE_EXTENT = 1.0e-6;
 
@@ -733,15 +733,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
    agg::point_d lp = { 0, 0 }; // Previous point in the path
    agg::point_d start = { 0, 0 }; // Starting point of the current subpath.  Set by every move and retained by a close
 
-   // check_point() Checks for equality between lines and adjusts according to SVG rules.  A zero length subpath with
-   // 'stroke-linecap' set to 'square' or 'round' is stroked, but not stroked when 'stroke-linecap' is set to 'butt'.
-
-   auto check_point = [&lp, &Vector](PathCommand &Cmd) {
-      if ((Cmd.AbsX IS lp.x) and (Cmd.AbsY IS lp.y) and Vector and (Vector->LineCap != VLC::BUTT)) {
-         Cmd.AbsX += 1.0e-10;
-      }
-   };
-
    for (size_t i=0; i < Paths.size(); i++) {
       auto path = Paths[i]; // Resolve a temporary; authored magnitudes and modes must survive rendering.
 
@@ -773,7 +764,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::Line:
             path.AbsX = path.X;
             path.AbsY = path.Y;
-            check_point(path);
             BasePath.line_to(path.AbsX, path.AbsY);
             lp_curved = false;
             break;
@@ -781,7 +771,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::LineRel:
             path.AbsX = path.X + lp.x;
             path.AbsY = path.Y + lp.y;
-            check_point(path);
             BasePath.line_to(path.AbsX, path.AbsY);
             lp_curved = false;
             break;
@@ -789,7 +778,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::HLine:
             path.AbsX = path.X;
             path.AbsY = lp.y;
-            check_point(path);
             BasePath.line_to(path.AbsX, path.AbsY);
             lp_curved = false;
             break;
@@ -797,7 +785,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::HLineRel:
             path.AbsX = path.X + lp.x;
             path.AbsY = lp.y;
-            check_point(path);
             BasePath.line_to(path.AbsX, path.AbsY);
             lp_curved = false;
             break;
@@ -805,7 +792,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::VLine:
             path.AbsX = lp.x;
             path.AbsY = path.Y;
-            check_point(path);
             BasePath.line_to(path.AbsX, path.AbsY);
             lp_curved = false;
             break;
@@ -813,7 +799,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::VLineRel:
             path.AbsX = lp.x;
             path.AbsY = path.Y + lp.y;
-            check_point(path);
             BasePath.line_to(path.AbsX, path.AbsY);
             lp_curved = false;
             break;
@@ -821,7 +806,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::Curve: // curve4()
             path.AbsX = path.X;
             path.AbsY = path.Y;
-            check_point(path);
             BasePath.curve4(path.X2, path.Y2, path.X3, path.Y3, path.AbsX, path.AbsY);
             lp_curved = true;
             break;
@@ -829,7 +813,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::CurveRel:
             path.AbsX = lp.x + path.X;
             path.AbsY = lp.y + path.Y;
-            check_point(path);
             BasePath.curve4(path.X2+lp.x, path.Y2+lp.y, path.X3+lp.x, path.Y3+lp.y, path.AbsX, path.AbsY);
             lp_curved = true;
             break;
@@ -838,7 +821,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
             // Simplified curve3/4 with one control inherited from the previous vertex
             path.AbsX = path.X;
             path.AbsY = path.Y;
-            check_point(path);
             if (not lp_curved) BasePath.curve3(path.X2, path.Y2, path.AbsX, path.AbsY);
             else BasePath.curve4(path.X2, path.Y2, path.AbsX, path.AbsY);
             lp_curved = true;
@@ -847,7 +829,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::SmoothRel:
             path.AbsX = lp.x + path.X;
             path.AbsY = lp.y + path.Y;
-            check_point(path);
             if (not lp_curved) BasePath.curve3(path.X2+lp.x, path.Y2+lp.y, path.AbsX, path.AbsY);
             else BasePath.curve4(path.X2+lp.x, path.Y2+lp.y, path.AbsX, path.AbsY);
             lp_curved = true;
@@ -856,7 +837,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::QuadCurve:
             path.AbsX = path.X;
             path.AbsY = path.Y;
-            check_point(path);
             BasePath.curve3(path.X2, path.Y2, path.AbsX, path.AbsY);
             lp_curved = true;
             break;
@@ -864,7 +844,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::QuadCurveRel:
             path.AbsX = lp.x + path.X;
             path.AbsY = lp.y + path.Y;
-            check_point(path);
             BasePath.curve3(path.X2+lp.x, path.Y2+lp.y, path.AbsX, path.AbsY);
             lp_curved = true;
             break;
@@ -872,7 +851,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::QuadSmooth: // Inherits a control from previous vertex 'T'
             path.AbsX = path.X;
             path.AbsY = path.Y;
-            check_point(path);
             BasePath.curve3(path.AbsX, path.AbsY);
             lp_curved = true;
             break;
@@ -880,7 +858,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::QuadSmoothRel: // Inherits a control from previous vertex 't'
             path.AbsX = lp.x + path.X;
             path.AbsY = lp.y + path.Y;
-            check_point(path);
             BasePath.curve3(path.X+lp.x, path.Y+lp.y);
             lp_curved = true;
             break;
@@ -888,7 +865,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::Arc:
             path.AbsX = path.X;
             path.AbsY = path.Y;
-            check_point(path);
             BasePath.arc_to(path.X2, path.Y2, path.Angle * DEG2RAD, (path.Options & PCO::LARGE_ARC) != PCO::NIL, (path.Options & PCO::SWEEP) != PCO::NIL, path.AbsX, path.AbsY);
             lp_curved = true;
             break;
@@ -896,7 +872,6 @@ ERR convert_to_aggpath(extVectorPath *Vector, std::vector<PathCommand> &Paths, a
          case PE::ArcRel:
             path.AbsX = lp.x + path.X;
             path.AbsY = lp.y + path.Y;
-            check_point(path);
             BasePath.arc_to(path.X2, path.Y2, path.Angle * DEG2RAD, (path.Options & PCO::LARGE_ARC) != PCO::NIL, (path.Options & PCO::SWEEP) != PCO::NIL, path.AbsX, path.AbsY);
             lp_curved = true;
             break;

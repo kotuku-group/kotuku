@@ -1,0 +1,441 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-26 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="640" height="640" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice">
+  <title>Carpet</title>
+  <desc>Wool carpet with a looped pile, tufted in straight rows.  Lighting comes from above and slightly to the left.</desc>
+
+  <xvg:prolog><![CDATA[
+    (: Channel $i of a colour, from 0 to 1. :)
+
+    declare function local:channel($colour, $i) {
+      let $hex := (xvg:alpha($colour, 1), '#000000')[1]
+      return (local:digit($hex, 2 * $i) * 16 + local:digit($hex, 2 * $i + 1)) div 255
+    };
+
+    declare function local:digit($hex, $i) {
+      string-length(substring-before('0123456789abcdef', substring($hex, $i, 1)))
+    };
+  ]]></xvg:prolog>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#b3b3a8" alpha="false" label="Base Colour"/>
+        <xvg:param name="accent" type="colour" alpha="false" label="Second Yarn"/>
+        <xvg:param name="fleck" type="colour" default="#8a4a28" alpha="false" label="Flecks"/>
+      </xvg:group>
+      <xvg:group label="Carpet">
+        <xvg:param name="weave" type="string" default="rib" label="Weave">
+          <xvg:option value="rib" label="Rib"/>
+          <xvg:option value="loop" label="Fine Loop"/>
+          <xvg:option value="basket" label="Basket"/>
+          <xvg:option value="pebble" label="Pebble"/>
+        </xvg:param>
+        <xvg:param name="relief" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Relief"/>
+        <xvg:param name="heather" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Heather"/>
+        <xvg:param name="twist" type="number" default="1" min="0" max="1.5" step="0.05" clamp="true"
+          label="Yarn Twist"/>
+        <xvg:param name="fuzz" type="number" default="1" min="0" max="3" step="0.05" clamp="true" label="Fuzz"/>
+        <xvg:param name="flecks" type="number" default="0" min="0" max="3" step="0.05" clamp="true"
+          label="Fleck Density"/>
+        <xvg:param name="irregularity" type="number" default="1" min="0" max="1.5" step="0.05" clamp="true"
+          label="Irregularity"/>
+        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- The proportions of each weave, listed in the order loop, rib, basket and pebble.  The tile holds a whole
+         number of rows, and a whole number of loops in each row. -->
+
+    <xvg:let name="w" expr="(index-of(('loop', 'rib', 'basket', 'pebble'), $weave), 2)[1]"/>
+    <xvg:let name="flat" expr="$weave = ('loop', 'pebble')"/>
+    <xvg:let name="salt" expr="($variation * 7.139) mod 100"/>
+    <xvg:let name="rows" expr="(24, 20, 24, 12)[$w]"/>
+    <xvg:let name="loops" expr="(36, 26, 72, 16)[$w]"/>
+    <xvg:let name="pitch" expr="640 div $rows"/>
+    <xvg:let name="stitch" expr="640 div $loops"/>
+    <xvg:let name="swell" expr="(0, 0, 0.29, 0)[$w]"/>
+    <xvg:let name="alternate" expr="(0, 0, 0, 0.2)[$w]"/>
+    <xvg:let name="lean" expr="(58, 18, 6, -30)[$w]"/>
+    <xvg:let name="arch" expr="(0.1, 0.15, 0.15, 0.1)[$w]"/>
+    <xvg:let name="slant" expr="(0.1, 0.1, 0, 0.2)[$w]"/>
+    <xvg:let name="offset" expr="(2, 2, 0.4, 0.3)[$w]"/>
+    <xvg:let name="plies" expr="(3, 3, 2, 5)[$w]"/>
+    <xvg:let name="strandDepth" expr="(0.8, 0.5, 0.4, 0.75)[$w]"/>
+    <xvg:let name="square" expr="(0.66, 0.55, 0.5, 0.7)[$w]"/>
+    <xvg:let name="press" expr="(0.62, 0.6, 0.72, 0.53)[$w]"/>
+    <xvg:let name="boxy" expr="(0.3, 0.5, 0.3, 0)[$w]"/>
+    <xvg:let name="grain" expr="(0.8, 0.75, 0.5, 0.4)[$w]"/>
+    <xvg:let name="wobble" expr="(1.5, 0.85, 0.9, 0.6)[$w] * $irregularity"/>
+    <xvg:let name="gloom" expr="(1, 1, 0.6, 0.3)[$w]"/>
+    <xvg:let name="soft" expr="(0.7, 0.8, 0.45, 1.5)[$w]"/>
+    <xvg:let name="gain" expr="(0.94, 0.98, 1.0, 0.97)[$w]"/>
+    <xvg:let name="pile" expr="(6, 7, 4, 12)[$w]"/>
+    <xvg:let name="depth" expr="$pile * $relief"/>
+
+    <!-- Rows run along the tile in a loop or pebble weave, and down it otherwise.  X and Y are directions in the tile:
+         the size of a loop, how far it strays (in loops) and how quickly the plies wind across it. -->
+
+    <xvg:let name="sizeX" expr="if ($flat) then $stitch else $pitch"/>
+    <xvg:let name="sizeY" expr="if ($flat) then $pitch else $stitch"/>
+    <xvg:let name="strayX" expr="(if ($flat) then 30 div $stitch else 0.45) * $wobble"/>
+    <xvg:let name="strayY" expr="(if ($flat) then 0.45 else 30 div $stitch) * $wobble"/>
+    <xvg:let name="windX" expr="(if ($flat) then -$pitch div $stitch else 1) * 1.57079633 * $plies"/>
+    <xvg:let name="windY" expr="(if ($flat) then 1 else -$pitch div $stitch) * 1.57079633 * $plies"/>
+    <xvg:let name="unravel" expr="(5, 5, 4, 2.2)[$w]"/>
+    <xvg:let name="fibreTone" expr="(0.5 + 0.7 * $heather) * $grain"/>
+
+    <!-- The first yarn, the second yarn and the pale hairs, as red, green and blue from 0 to 1. -->
+
+    <xvg:let name="red" expr="local:channel($baseColour, 1)"/>
+    <xvg:let name="green" expr="local:channel($baseColour, 2)"/>
+    <xvg:let name="blue" expr="local:channel($baseColour, 3)"/>
+    <xvg:let name="red2" expr="if (xvg:defined('accent')) then local:channel($accent, 1) else 0.83 * $red"/>
+    <xvg:let name="green2" expr="if (xvg:defined('accent')) then local:channel($accent, 2) else 0.76 * $green"/>
+    <xvg:let name="blue2" expr="if (xvg:defined('accent')) then local:channel($accent, 3) else 0.7 * $blue"/>
+    <xvg:let name="hairRed" expr="min((1, 1.3 * $red + 0.12))"/>
+    <xvg:let name="hairGreen" expr="min((1, 1.3 * $green + 0.12))"/>
+    <xvg:let name="hairBlue" expr="min((1, 1.3 * $blue + 0.12))"/>
+
+    <!-- The filter region extends 16 units beyond the tile on every side, so that the blurs and the lighting see the
+         loops of the neighbouring tiles.  Every generator repeats after 640 units. -->
+
+    <filter id="textilesCarpetFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="-16" y="-16" width="672" height="672" color-interpolation-filters="sRGB">
+
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$depth}" normalScale="{0.5 * $depth}" normalEdge="repeat"
+        ao="exposure" roughness="finishRoughness" metallic="finishMetallic" reflectivity="finishReflectivity"/>
+
+      <!-- Noise: a slow wander for the rows and a frizzle for the yarn.  Both are made before the first
+           calculation, so that the whole of the pile can be worked out in one pass. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125" period="8" numOctaves="3" persistence="0.55"
+        seed="{$variation + 11}" outputMode="height" resolutionScale="0.25" result="swayA"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125" period="8" numOctaves="3" persistence="0.65"
+        seed="{$variation + 12}" outputMode="height" resolutionScale="0.25" result="swayB"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.1" period="64" numOctaves="2" persistence="0.6"
+        seed="{$variation + 13}" outputMode="height" resolutionScale="0.5" result="frizzle"/>
+
+      <!-- Rows: the position across the rows and along them, counted in rows and in loops, and wandering a little
+           as tufted rows do. -->
+
+      <xvg:feMath operator="position" outputMode="vector" result="spot"/>
+      <xvg:feMath in="spot" operator="multiply" valueB="{672 div $sizeX} {672 div $sizeY}" outputMode="vector"
+        result="place"/>
+      <xvg:feMath in="{if ($flat) then 'swayB' else 'swayA'}" operator="pack"
+        in2="{if ($flat) then 'swayA' else 'swayB'}" outputMode="vector" result="sway"/>
+      <xvg:feMath in="sway" operator="subtract" valueB="0.5" outputMode="vector" result="stray"/>
+      <xvg:feMath in="stray" operator="multiply" valueB="{$strayX} {$strayY}" outputMode="vector" result="wander"/>
+      <xvg:feMath in="place" operator="add" in2="wander" outputMode="vector" result="point"/>
+      <xvg:feMath in="point" operator="subtract" valueB="{16 div $sizeX} {16 div $sizeY}" outputMode="vector"
+        result="grid"/>
+      <xvg:feMath in="grid" operator="{if ($flat) then 'vecY' else 'vecX'}" result="u0"/>
+      <xvg:feMath in="grid" operator="{if ($flat) then 'vecX' else 'vecY'}" result="v0"/>
+
+      <!-- In a basket weave the rows swell and narrow in turn, so that each swelling fits between those beside it. -->
+
+      <xvg:query><![CDATA[
+        if ($swell gt 0) then (
+          <xvg:feMath in="v0" operator="multiply" valueB="{6.2831853 div 8}" result="swellPhase0"/>,
+          <xvg:feMath in="stray" operator="vecX" result="strayA"/>,
+          <xvg:feMath in="strayA" operator="multiply" valueB="{5 * $irregularity}" result="swellStray"/>,
+          <xvg:feMath in="swellPhase0" operator="add" in2="swellStray" result="swellPhase"/>,
+          <xvg:feMath in="swellPhase" operator="cos" result="swellV"/>,
+          <xvg:feMath in="u0" operator="multiply" valueB="3.14159265" result="uPhase"/>,
+          <xvg:feMath in="uPhase" operator="cos" result="swellU"/>,
+          <xvg:feMath in="swellV" operator="multiply" in2="swellU" result="swell0"/>,
+          <xvg:feMath in="swell0" operator="multiply" valueB="{$swell}" result="swell1"/>,
+          <xvg:feMath in="u0" operator="add" in2="swell1" result="u"/>,
+          <xvg:feMath in="swellV" operator="multiply" valueB="{2 * $swell} {-2 * $swell}" outputMode="vector"
+            result="bulge"/>,
+          <xvg:feMath in="bulge" operator="add" valueB="1" outputMode="vector" result="width"/>,
+          <xvg:feMath in="width" operator="sqrt" outputMode="vector" result="widthRise"/>
+        ) else ()
+      ]]></xvg:query>
+
+      <!-- Loops: the nearest even row and the nearest odd row are worked out together, as the x and y parts of a
+           vector, so that a loop can lie over those beside it.  Each row is offset by a random part of a loop.
+           Each loop has random numbers for its size, angle, tone and colour, taken from the sine of its place in
+           the tile. -->
+
+      <xvg:feMath in="{if ($swell gt 0) then 'u' else 'u0'}" operator="multiply" valueB="0.5" outputMode="vector"
+        result="half"/>
+      <xvg:feMath in="half" operator="subtract" valueB="0.25 0.75" outputMode="vector" result="cell"/>
+      <xvg:feMath in="cell" operator="round" outputMode="vector" result="whole"/>
+      <xvg:feMath in="whole" operator="multiply" valueB="2" outputMode="vector" result="twice"/>
+      <xvg:feMath in="twice" operator="add" valueB="0 1" outputMode="vector" result="row"/>
+      <xvg:feMath in="{if ($swell gt 0) then 'u' else 'u0'}" operator="subtract" in2="row" outputMode="vector"
+        result="a0"/>
+      <xvg:feMath in="a0" operator="multiply" valueB="2" outputMode="vector" result="a1"/>
+      <xvg:feMath in="a1" operator="subtract" valueB="1" outputMode="vector" result="aPair"/>
+      <xvg:feMath in="aPair" operator="multiply" in2="aPair" outputMode="vector" result="aaPair"/>
+      <xvg:feMath in="row" operator="divide" valueB="{$rows}" outputMode="vector" result="rowTurn"/>
+      <xvg:feMath in="rowTurn" operator="fract" outputMode="vector" result="rowPart"/>
+      <xvg:feMath in="rowPart" operator="multiply" valueB="{$rows}" outputMode="vector" result="rowPlace"/>
+      <xvg:feMath in="rowPlace" operator="round" outputMode="vector" result="rowWrap"/>
+      <xvg:feMath in="rowWrap" operator="multiply" valueB="78.233" outputMode="vector" result="rowKeyA"/>
+      <xvg:feMath in="rowKeyA" operator="add" valueB="{$salt}" outputMode="vector" result="rowKey"/>
+      <xvg:feMath in="rowKey" operator="sin" outputMode="vector" result="rowSine"/>
+      <xvg:feMath in="rowSine" operator="multiply" valueB="4375.85" outputMode="vector" result="rowMany"/>
+      <xvg:feMath in="rowMany" operator="fract" outputMode="vector" result="rowRandom"/>
+      <xvg:feMath in="rowRandom" operator="multiply" valueB="{$offset}" outputMode="vector" result="shift"/>
+      <xvg:feMath in="v0" operator="add" in2="shift" outputMode="vector" result="v1"/>
+      <xvg:feMath in="aaPair" operator="multiply" valueB="{$arch}" outputMode="vector" result="bow"/>
+      <xvg:feMath in="v1" operator="add" in2="bow" outputMode="vector" result="v2"/>
+      <xvg:feMath in="aPair" operator="multiply" valueB="{$slant}" outputMode="vector" result="tilt"/>
+      <xvg:feMath in="v2" operator="add" in2="tilt" outputMode="vector" result="v3"/>
+
+      <!-- In a pebble weave the rows are staggered, and large and small loops alternate. -->
+
+      <xvg:query><![CDATA[
+        if ($alternate gt 0) then (
+          <xvg:feMath in="rowWrap" operator="multiply" valueB="{-4 div $rows}" outputMode="vector" result="drift"/>,
+          <xvg:feMath in="v3" operator="add" in2="drift" outputMode="vector" result="v4"/>,
+          <xvg:feMath in="v4" operator="multiply" valueB="3.14159265" outputMode="vector" result="altPhase"/>,
+          <xvg:feMath in="altPhase" operator="cos" outputMode="vector" result="altWave"/>,
+          <xvg:feMath in="altWave" operator="multiply" valueB="{$alternate}" outputMode="vector" result="altShift"/>,
+          <xvg:feMath in="v4" operator="add" in2="altShift" outputMode="vector" result="v5"/>
+        ) else ()
+      ]]></xvg:query>
+
+      <xvg:feMath in="{if ($alternate gt 0) then 'v5' else 'v3'}" operator="floor" outputMode="vector" result="loop"/>
+      <xvg:feMath in="{if ($alternate gt 0) then 'v5' else 'v3'}" operator="subtract" in2="loop" outputMode="vector"
+        result="vf"/>
+      <xvg:feMath in="vf" operator="multiply" valueB="2" outputMode="vector" result="vf2"/>
+      <xvg:feMath in="vf2" operator="subtract" valueB="1" outputMode="vector" result="bPair"/>
+      <xvg:feMath in="bPair" operator="multiply" in2="bPair" outputMode="vector" result="bbPair"/>
+      <xvg:feMath in="loop" operator="divide" valueB="{$loops}" outputMode="vector" result="loopTurn"/>
+      <xvg:feMath in="loopTurn" operator="fract" outputMode="vector" result="loopPart"/>
+      <xvg:feMath in="loopPart" operator="multiply" valueB="{$loops}" outputMode="vector" result="loopPlace"/>
+      <xvg:feMath in="loopPlace" operator="round" outputMode="vector" result="loopWrap"/>
+      <xvg:feMath in="loopWrap" operator="multiply" valueB="12.9898" outputMode="vector" result="loopKeyA"/>
+      <xvg:feMath in="loopKeyA" operator="add" in2="rowKey" outputMode="vector" result="loopKey"/>
+      <xvg:feMath in="loopKey" operator="sin" outputMode="vector" result="loopSine"/>
+      <xvg:feMath in="loopSine" operator="multiply" valueB="4375.85" outputMode="vector" result="loopMany"/>
+      <xvg:feMath in="loopMany" operator="fract" outputMode="vector" result="chancePair"/>
+      <xvg:feMath in="chancePair" operator="multiply" valueB="61.7" outputMode="vector" result="leanMany"/>
+      <xvg:feMath in="leanMany" operator="fract" outputMode="vector" result="leanPair"/>
+      <xvg:feMath in="chancePair" operator="multiply" valueB="{0.25 * $irregularity}" outputMode="vector"
+        result="slim"/>
+      <xvg:feMath in="none" valueA="1.05" operator="subtract" in2="slim" outputMode="vector" result="girthA"/>
+      <xvg:query><![CDATA[
+        if ($alternate gt 0) then (
+          <xvg:feMath in="loopWrap" operator="multiply" valueB="0.5" outputMode="vector" result="loopHalf"/>,
+          <xvg:feMath in="loopHalf" operator="fract" outputMode="vector" result="loopOdd"/>,
+          <xvg:feMath in="loopOdd" operator="multiply" valueB="0.4" outputMode="vector" result="smallness"/>,
+          <xvg:feMath in="girthA" operator="subtract" in2="smallness" outputMode="vector" result="girthB"/>
+        ) else ()
+      ]]></xvg:query>
+
+      <!-- The dome of each loop. -->
+
+      <xvg:feMath in="leanPair" operator="subtract" valueB="0.5" outputMode="vector" result="nudgeA"/>
+      <xvg:feMath in="nudgeA" operator="multiply" valueB="{0.4 * $irregularity}" outputMode="vector" result="nudge"/>
+      <xvg:feMath in="aPair" operator="add" in2="nudge" outputMode="vector" result="aSide"/>
+      <xvg:feMath in="aSide" operator="divide" in2="{if ($alternate gt 0) then 'girthB' else 'girthA'}"
+        outputMode="vector" result="ra"/>
+      <xvg:feMath in="ra" operator="multiply" in2="ra" outputMode="vector" result="raa"/>
+      <xvg:feMath in="raa" operator="multiply" valueB="{$press}" outputMode="vector" result="sides"/>
+      <xvg:feMath in="bbPair" operator="multiply" in2="bbPair" outputMode="vector" result="b4"/>
+      <xvg:feMath in="bbPair" operator="lerp" in2="b4" valueC="{$boxy}" outputMode="vector" result="b3"/>
+      <xvg:feMath in="b3" operator="multiply" valueB="{$square}" outputMode="vector" result="ends"/>
+      <xvg:feMath in="sides" operator="add" in2="ends" outputMode="vector" result="reach"/>
+      <xvg:feMath in="none" valueA="1.04" operator="subtract" in2="reach" outputMode="vector" result="left"/>
+      <xvg:feMath in="left" operator="max" valueB="0.04" outputMode="vector" result="inside"/>
+      <xvg:feMath in="inside" operator="sqrt" outputMode="vector" result="dome0"/>
+      <xvg:feMath in="dome0" operator="subtract" valueB="0.2" outputMode="vector" result="dome"/>
+      <xvg:feMath in="dome" operator="multiply" in2="{if ($alternate gt 0) then 'girthB' else 'girthA'}"
+        outputMode="vector" result="top"/>
+      <xvg:feMath in="top" operator="multiply" valueB="1.12" outputMode="vector" result="bodyA"/>
+      <xvg:query><![CDATA[
+        if ($swell gt 0) then (
+          <xvg:feMath in="bodyA" operator="multiply" in2="widthRise" outputMode="vector" result="bodyB"/>
+        ) else ()
+      ]]></xvg:query>
+
+      <!-- Whichever loop stands higher at each point is the one that is seen. -->
+
+      <xvg:feMath in="{if ($swell gt 0) then 'bodyB' else 'bodyA'}" operator="vecX" result="bodyEven"/>
+      <xvg:feMath in="{if ($swell gt 0) then 'bodyB' else 'bodyA'}" operator="vecY" result="bodyOdd"/>
+      <xvg:feMath in="bodyOdd" operator="greater" in2="bodyEven" result="over"/>
+      <xvg:feMath in="bodyOdd" operator="max" in2="bodyEven" result="body"/>
+      <xvg:feMath in="aPair" operator="vecX" result="aEven"/>
+      <xvg:feMath in="aPair" operator="vecY" result="aOdd"/>
+      <xvg:feMath in="over" operator="select" in2="aOdd" in3="aEven" result="a"/>
+      <xvg:feMath in="bPair" operator="vecX" result="bEven"/>
+      <xvg:feMath in="bPair" operator="vecY" result="bOdd"/>
+      <xvg:feMath in="over" operator="select" in2="bOdd" in3="bEven" result="b"/>
+      <xvg:feMath in="leanPair" operator="vecX" result="leanRandomEven"/>
+      <xvg:feMath in="leanPair" operator="vecY" result="leanRandomOdd"/>
+      <xvg:feMath in="over" operator="select" in2="leanRandomOdd" in3="leanRandomEven" result="leanRandom"/>
+      <xvg:feMath in="chancePair" operator="vecX" result="chanceEven"/>
+      <xvg:feMath in="chancePair" operator="vecY" result="chanceOdd"/>
+      <xvg:feMath in="over" operator="select" in2="chanceOdd" in3="chanceEven" result="chance"/>
+
+      <!-- Yarn: the plies and the fibres wind across each loop at an angle. -->
+
+      <xvg:feMath in="leanRandom" operator="multiply" valueB="{0.7 * $irregularity}" result="leanA"/>
+      <xvg:feMath in="a" operator="multiply" valueB="-0.35" result="leanB"/>
+      <xvg:feMath in="leanA" operator="add" in2="leanB" result="leanC"/>
+      <xvg:feMath in="frizzle" operator="multiply" valueB="{1.6 * $irregularity * $grain}" result="frizz"/>
+      <xvg:feMath in="leanC" operator="add" in2="frizz" result="leanD"/>
+      <xvg:feMath in="leanD" operator="add"
+        valueB="{$lean * $twist * 0.0174533 - (0.35 + 0.8 * $grain) * $irregularity}" result="angle"/>
+      <xvg:feMath in="angle" operator="sin" result="along"/>
+      <xvg:feMath in="angle" operator="cos" result="across"/>
+      <xvg:feMath in="{if ($flat) then 'along' else 'across'}" operator="pack"
+        in2="{if ($flat) then 'across' else 'along'}" outputMode="vector" result="dir"/>
+      <xvg:feMath in="{if ($flat) then 'a' else 'b'}" operator="pack" in2="{if ($flat) then 'b' else 'a'}"
+        outputMode="vector" result="ab"/>
+      <xvg:feMath in="ab" operator="multiply" valueB="{$windX} {$windY}" outputMode="vector" result="wind"/>
+      <xvg:feMath in="dir" operator="dot" in2="wind" result="p1"/>
+      <xvg:feMath in="chance" operator="multiply" valueB="419.9" result="spinMany"/>
+      <xvg:feMath in="spinMany" operator="fract" result="spin"/>
+      <xvg:feMath in="frizzle" operator="pack" in2="spin" outputMode="vector" result="fh"/>
+      <xvg:feMath in="fh" operator="dot" valueB="{$unravel} 6.283" result="p2"/>
+      <xvg:feMath in="p1" operator="add" in2="p2" result="p3"/>
+      <xvg:feMath in="p3" operator="subtract" valueB="{0.5 * $unravel}" result="p4"/>
+      <xvg:feMath in="p4" operator="sin" result="p5"/>
+      <xvg:feMath in="p5" operator="abs" result="ply"/>
+
+      <!-- Shade: every loop takes its own shade from the blend, and pale and dark fibres run through it.  The tone
+           and the colour of a loop come from its one random number here, because each layer that is kept for later
+           takes up memory at large sizes. -->
+
+      <xvg:feFlow mode="lic" fieldMode="inputVector" field="dir" fieldStrength="1" seed="{$variation + 31}"
+        cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16" originY="16" steps="4" stepLength="1.12"
+        strandWidth="1" result="fibres"/>
+      <xvg:feFlow mode="lic" fieldMode="inputVector" field="dir" fieldStrength="1" seed="{$variation + 37}"
+        cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16" originY="16" steps="4" stepLength="1.8"
+        strandWidth="2" result="strands"/>
+      <xvg:feMath in="chance" operator="multiply" valueB="173.3" result="toneMany"/>
+      <xvg:feMath in="toneMany" operator="fract" result="toneRandom"/>
+      <xvg:feMath in="chance" operator="multiply" valueB="419.9" result="hueMany"/>
+      <xvg:feMath in="hueMany" operator="fract" result="hueRandom"/>
+      <xvg:feMath in="fibres" operator="pack" in2="strands" outputMode="vector" result="fs"/>
+      <xvg:feMath in="fs" operator="dot" valueB="{$fibreTone} {0.4 * $heather}" result="tone4"/>
+      <xvg:feMath in="toneRandom" operator="pack" in2="ply" outputMode="vector" result="tp"/>
+      <xvg:feMath in="tp" operator="dot" valueB="{0.22 * $heather} {0.24 * $strandDepth}" result="tone5"/>
+      <xvg:feMath in="tone4" operator="add" in2="tone5" result="yarnTone"/>
+      <xvg:feMath in="fibres" operator="pack" in2="ply" outputMode="vector" result="fp"/>
+      <xvg:feMath in="fp" operator="dot" valueB="{0.4 * $grain div $pile} {0.75 * $strandDepth div $pile}"
+        result="relief1"/>
+      <xvg:feMath in="relief1" operator="subtract" valueB="{0.2 * $grain div $pile}" result="yarnRelief"/>
+      <xvg:feMath in="strands" operator="pack" in2="hueRandom" outputMode="vector" result="sh"/>
+      <xvg:feMath in="sh" operator="dot" valueB="2.2 1" result="blend1"/>
+      <xvg:feMath in="blend1" operator="smoothstep" valueB="1.45" valueC="2.05" result="blend2"/>
+      <xvg:feMath in="blend2" operator="multiply" valueB="{min((1, 0.8 * $heather))}" result="mixBlend"/>
+      <xvg:query><![CDATA[
+        if ($flecks gt 0) then (
+          <xvg:feMath in="hueRandom" operator="greater" valueB="{1 - 0.0085 * $flecks}" result="fleckLoop"/>,
+          <xvg:feMath in="strands" operator="smoothstep" valueB="0.35" valueC="0.6" result="fleckFibre"/>,
+          <xvg:feMath in="fleckLoop" operator="multiply" in2="fleckFibre" result="fleck1"/>,
+          <xvg:feMath in="fleck1" operator="multiply" valueB="0.75" result="fleckMix"/>
+        ) else ()
+      ]]></xvg:query>
+
+      <!-- Relief: the pile is as deep as a height of 1. -->
+
+      <feGaussianBlur in="body" stdDeviation="{$soft}" edgeMode="duplicate" xvg:outputMode="height" result="rounded"/>
+      <xvg:feMath in="rounded" operator="add" in2="yarnRelief" result="h1"/>
+      <xvg:feMath in="h1" operator="multiply" valueB="0.72" result="h2"/>
+
+      <!-- Fuzz: loose hairs that lie over the pile. -->
+
+      <xvg:feFlow seed="{$variation + 53}" fieldMode="perlinAngle" angle="70" wavelengthX="32" wavelengthY="32"
+        octaves="2" cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16" originY="16"
+        density="{2 * $fuzz}" steps="6" stepLength="2.6" stepsJitter="0.7" strandWidth="0.7" widthJitter="0.3"
+        heightJitter="0.8" peakHeight="0.75" taper="0.4" result="frizzes"/>
+      <xvg:feFlow seed="{$variation + 59}" wavelengthX="80" wavelengthY="80" octaves="2" cellWidth="32" cellHeight="32"
+        periodX="20" periodY="20" originX="16" originY="16" density="{1.2 * $fuzz}" steps="20" stepLength="1.4"
+        stepsJitter="0.7" strandWidth="0.9" widthJitter="0.3" heightJitter="0.7" peakHeight="0.8" taper="0.4"
+        result="long"/>
+
+      <xvg:feMath in="frizzes" operator="max" in2="long" result="hairs"/>
+      <xvg:feMath in="hairs" operator="multiply" valueB="{0.45 div $pile}" result="h3"/>
+      <xvg:feMath in="h2" operator="add" in2="h3" result="h4"/>
+      <xvg:feMath in="h4" operator="clamp" valueB="0" valueC="1" result="height"/>
+
+      <!-- Light reaches the crowns of the loops and fades between them. -->
+
+      <feGaussianBlur in="height" stdDeviation="{0.22 * $stitch + 1}" edgeMode="duplicate" xvg:outputMode="height"
+        result="around"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.4" period="256" numOctaves="2" persistence="0.7"
+        seed="{$variation + 17}" outputMode="height" result="nap"/>
+      <xvg:feMath in="around" operator="subtract" in2="height" result="o1"/>
+      <xvg:feMath in="o1" operator="multiply" valueB="{1.5 * $relief}" result="o2"/>
+      <xvg:feMath in="body" operator="smoothstep" valueB="-0.1" valueC="0.62" result="o3"/>
+      <xvg:feMath in="none" valueA="1" operator="lerp" in2="o3" valueC="{min((1, 0.8 * $relief))}" result="o4"/>
+      <xvg:feMath in="o4" operator="subtract" in2="o2" result="o5"/>
+      <xvg:feMath in="o5" operator="clamp" valueB="0.12" valueC="1" result="exposure"/>
+      <xvg:feMath in="hairs" operator="multiply" valueB="1.1" result="hairMix"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="exposure" result="gap1"/>
+      <xvg:feMath in="gap1" operator="subtract" in2="hairMix" result="gap2"/>
+      <xvg:feMath in="gap2" operator="clamp" valueB="0" valueC="0.78" result="gapMix"/>
+      <xvg:feMath in="none" valueA="1" operator="lerp" in2="exposure" valueC="{0.6 * $gloom}" result="dim1"/>
+      <xvg:feMath in="dim1" operator="max" in2="hairMix" result="dim"/>
+
+      <!-- Colour: light that sinks between the loops takes on more of their colour each time that it is reflected,
+           so gaps are deeper in colour as well as darker.  Red and green are the x and y parts of a vector and blue
+           is separate, which keeps every step in one pass and leaves only the result to be stored as an image. -->
+
+      <xvg:feMath in="nap" operator="multiply" valueB="0.35" result="napTone"/>
+      <xvg:feMath in="yarnTone" operator="add" in2="napTone" result="tone1"/>
+      <xvg:feMath in="tone1" operator="add"
+        valueB="{$gain - 0.175 - 0.31 * $heather - 0.144 * $strandDepth - 0.5 * $fibreTone}" result="tone"/>
+      <xvg:feMath in="none" valueA="{$red} {$green}" operator="lerp" valueB="{$red2} {$green2}" in3="mixBlend"
+        outputMode="vector" result="mixRG"/>
+      <xvg:feMath in="none" valueA="{$blue}" operator="lerp" valueB="{$blue2}" in3="mixBlend" result="mixB"/>
+      <xvg:query><![CDATA[
+        if ($flecks gt 0) then (
+          <xvg:feMath in="mixRG" operator="lerp" valueB="{local:channel($fleck, 1)} {local:channel($fleck, 2)}"
+            in3="fleckMix" outputMode="vector" result="fleckRG"/>,
+          <xvg:feMath in="mixB" operator="lerp" valueB="{local:channel($fleck, 3)}" in3="fleckMix" result="fleckB"/>
+        ) else ()
+      ]]></xvg:query>
+      <xvg:feMath in="{if ($flecks gt 0) then 'fleckRG' else 'mixRG'}" operator="multiply" in2="tone"
+        outputMode="vector" result="tintRG"/>
+      <xvg:feMath in="tintRG" operator="clamp" valueB="0" valueC="1" outputMode="vector" result="tonedRG"/>
+      <xvg:feMath in="tonedRG" operator="lerp" valueB="{$hairRed} {$hairGreen}" in3="hairMix" outputMode="vector"
+        result="albedoRG"/>
+      <xvg:feMath in="tonedRG" operator="multiply" in2="tonedRG" outputMode="vector" result="squareRG"/>
+      <xvg:feMath in="squareRG" operator="multiply" valueB="0.75" outputMode="vector" result="gapRG"/>
+      <xvg:feMath in="albedoRG" operator="lerp" in2="gapRG" in3="gapMix" outputMode="vector" result="sunkRG"/>
+      <xvg:feMath in="sunkRG" operator="multiply" in2="dim" outputMode="vector" result="shadedRG"/>
+      <xvg:feMath in="{if ($flecks gt 0) then 'fleckB' else 'mixB'}" operator="multiply" in2="tone" result="tintB"/>
+      <xvg:feMath in="tintB" operator="clamp" valueB="0" valueC="1" result="tonedB"/>
+      <xvg:feMath in="tonedB" operator="lerp" valueB="{$hairBlue}" in3="hairMix" result="albedoB"/>
+      <xvg:feMath in="tonedB" operator="multiply" in2="tonedB" result="squareB"/>
+      <xvg:feMath in="squareB" operator="multiply" valueB="0.75" result="gapB"/>
+      <xvg:feMath in="albedoB" operator="lerp" in2="gapB" in3="gapMix" result="sunkB"/>
+      <xvg:feMath in="sunkB" operator="multiply" in2="dim" result="shadedB"/>
+      <xvg:feMath in="shadedRG" operator="lerp" in2="shadedB" valueC="0 0 1" outputMode="image" result="shaded"/>
+
+      <!-- The unlit colour is drawn only when the surface maps are exported. -->
+
+      <xvg:feMath in="albedoRG" operator="lerp" in2="albedoB" valueC="0 0 1" outputMode="image" result="albedo"/>
+
+      <!-- Wool scatters light evenly, with no gloss. -->
+
+      <feFlood flood-color="#f0f0f0" result="finishRoughness"/>
+      <feFlood flood-color="#000" result="finishMetallic"/>
+      <feFlood flood-color="#404040" result="finishReflectivity"/>
+
+      <xvg:feLighting in="height" in2="shaded" surfaceScale="{0.5 * $depth}" diffuseConstant="1.0" ambient="#202020"
+        specularConstant="0" features="none">
+        <feDistantLight azimuth="235" elevation="58"/>
+      </xvg:feLighting>
+    </filter>
+
+    <pattern id="pidTextilesCarpet" patternUnits="userSpaceOnUse" width="640" height="640" viewBox="0 0 640 640">
+      <rect x="-16" y="-16" width="672" height="672" fill="#fff" filter="url(#textilesCarpetFX)"/>
+    </pattern>
+  </defs>
+
+  <!-- Drawn with the filter itself, because surface maps are not available from within a pattern. -->
+
+  <rect x="-16" y="-16" width="672" height="672" fill="#fff" filter="url(#textilesCarpetFX)"/>
+</svg>

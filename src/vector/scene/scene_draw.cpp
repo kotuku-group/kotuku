@@ -191,6 +191,7 @@ private:
    grey_layer         *mGreyLayer = nullptr;
    hdr_layer          *mHDRLayer = nullptr;
    filter_bitmap       mPaintScratch;
+   std::unique_ptr<agg::rasterizer_scanline_aa<>> mRasterScratch;
    std::vector<agg::rgba8> mSpanScratch;
    std::array<float_layer_buffer, FLOAT_LAYER_POOL_SIZE> mFloatLayers; // Reusable scalar/HDR scratch layers
    size_t mFloatLayerCount = 0;
@@ -256,15 +257,15 @@ private:
 
    void render_solid(agg::rasterizer_scanline_aa<> &, const agg::rgba &, RQ);
    void render_fill(VectorState &, extVector &, agg::rasterizer_scanline_aa<> &, extPainter &);
-   void render_fills(VectorState &, extVector &);
-   void render_stroke(VectorState &, extVector &);
+   void render_fills(VectorState &, extVector &, agg::rasterizer_scanline_aa<> &);
+   void render_stroke(VectorState &, extVector &, agg::rasterizer_scanline_aa<> &);
    void render_height_solid(agg::rasterizer_scanline_aa<> &, double, bool);
    void render_height_gradient(const TClipRectangle<double> &, const agg::trans_affine &, double, double,
       extGradient &, double, agg::rasterizer_scanline_aa<> &);
    void render_height_mesh(const TClipRectangle<double> &, extGradient &, double,
       agg::rasterizer_scanline_aa<> &, const agg::trans_affine &);
    void render_height_fill(VectorState &, extVector &, agg::rasterizer_scanline_aa<> &, extPainter &);
-   void render_height_stroke(VectorState &, extVector &);
+   void render_height_stroke(VectorState &, extVector &, agg::rasterizer_scanline_aa<> &);
    void blend_hdr(int, int, float, float, float, float);
    template<class Fn> void render_hdr_layer(const agg::rect_i &, double, Fn &&);
    void blend_grey16(int, int, float, float);
@@ -1375,12 +1376,11 @@ static void apply_stroke_gamma(extVector &Vector, agg::rasterizer_scanline_aa<> 
 }
 
 //********************************************************************************************************************
-void SceneRenderer::render_height_stroke(VectorState &State, extVector &Vector)
+void SceneRenderer::render_height_stroke(VectorState &State, extVector &Vector,
+   agg::rasterizer_scanline_aa<> &Raster)
 {
-   auto &raster = *Vector.StrokeRaster;
-
-   apply_stroke_gamma(Vector, raster);
-   raster.filling_rule(agg::fill_non_zero);
+   apply_stroke_gamma(Vector, Raster);
+   Raster.filling_rule(agg::fill_non_zero);
 
    if (Vector.Bounds.valid()) {
       if (Vector.Stroke.Gradient) {
@@ -1390,24 +1390,24 @@ void SceneRenderer::render_height_stroke(VectorState &State, extVector &Vector)
              (id IS CLASSID::GRADIENTDIAMOND) or (id IS CLASSID::GRADIENTCONIC)) {
             render_height_gradient(Vector.Bounds,
                build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE),
-               view_width(), view_height(), *gradient, State.mOpacity * Vector.StrokeOpacity, raster);
+               view_width(), view_height(), *gradient, State.mOpacity * Vector.StrokeOpacity, Raster);
             return;
          }
          else if ((id IS CLASSID::GRADIENTGOURAUD) or (id IS CLASSID::GRADIENTMESH)) {
-            render_height_mesh(Vector.Bounds, *gradient, State.mOpacity * Vector.StrokeOpacity, raster,
+            render_height_mesh(Vector.Bounds, *gradient, State.mOpacity * Vector.StrokeOpacity, Raster,
                build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE));
             return;
          }
 
          render_bitmap_fallback("stroke gradient", Vector, [&]() {
-            render_stroke(State, Vector);
+            render_stroke(State, Vector, Raster);
          });
          return;
       }
 
       if (Vector.Stroke.Pattern or Vector.Stroke.Image) {
          render_bitmap_fallback("stroke paint", Vector, [&]() {
-            render_stroke(State, Vector);
+            render_stroke(State, Vector, Raster);
          });
          return;
       }
@@ -1415,36 +1415,29 @@ void SceneRenderer::render_height_stroke(VectorState &State, extVector &Vector)
 
    const double paint_alpha = Vector.Stroke.Colour.Alpha * Vector.StrokeOpacity * State.mOpacity;
    const bool binary = (Vector.PathQuality IS RQ::CRISP) or (Vector.PathQuality IS RQ::FAST);
-   render_height_solid(raster, paint_alpha, binary);
+   render_height_solid(Raster, paint_alpha, binary);
 }
 
 //********************************************************************************************************************
 // Refer to configure_stroke() for the configuration of StrokeRaster.
 
-void SceneRenderer::render_stroke(VectorState &State, extVector &Vector)
+void SceneRenderer::render_stroke(VectorState &State, extVector &Vector,
+   agg::rasterizer_scanline_aa<> &Raster)
 {
    if (mGrey16Target or mHDRLayer) {
-      render_bitmap_fallback("stroke", Vector, [&]() { render_stroke(State, Vector); });
+      render_bitmap_fallback("stroke", Vector, [&]() { render_stroke(State, Vector, Raster); });
       return;
    }
    if (mHeightTarget) {
-      render_height_stroke(State, Vector);
+      render_height_stroke(State, Vector, Raster);
       return;
    }
 
-   auto raster_ptr = Vector.StrokeRaster.get();
-   std::optional<agg::rasterizer_scanline_aa<>> capture_raster;
-   if (scaled_capture()) {
-      raster_ptr = &capture_raster.emplace();
-      with_stroke_outline(Vector, Vector.Transform * mSceneToDevice,
-         [&](auto &Outline) { raster_ptr->add_path(Outline); });
-   }
-   auto &raster = *raster_ptr;
-   apply_stroke_gamma(Vector, raster);
+   apply_stroke_gamma(Vector, Raster);
 
    // SVG requires stroke outlines to be rasterised with the non-zero rule regardless of the vector's FillRule;
    // stroke geometry legitimately self-overlaps (joins, dashes, crossings) and even-odd would punch holes in it.
-   raster.filling_rule(agg::fill_non_zero);
+   Raster.filling_rule(agg::fill_non_zero);
 
    // Regarding this validation check, SVG requires that stroked vectors have a size > 0 when a paint server is used
    // as a stroker.  If the size is zero, the paint server is ignored and the solid colour can be used as a stroker
@@ -1455,14 +1448,14 @@ void SceneRenderer::render_stroke(VectorState &State, extVector &Vector)
          auto gradient = (extGradient *)Vector.Stroke.Gradient;
          fill_gradient_dispatch(Vector.Bounds, Vector.BasePath,
             build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE), view_width(), view_height(),
-            *gradient, State.mOpacity * Vector.StrokeOpacity, mRenderBase, raster, &Vector.Stroke, this);
+            *gradient, State.mOpacity * Vector.StrokeOpacity, mRenderBase, Raster, &Vector.Stroke, this);
          return;
       }
 
       if (Vector.Stroke.Pattern) {
          fill_pattern(State, Vector.Bounds, &Vector.BasePath, Vector.Scene->SampleMethod,
             build_fill_transform(Vector, Vector.Stroke.Pattern->Units IS VUNIT::USERSPACE),
-            view_width(), view_height(), *((extVectorPattern *)Vector.Stroke.Pattern), mRenderBase, raster,
+            view_width(), view_height(), *((extVectorPattern *)Vector.Stroke.Pattern), mRenderBase, Raster,
             State.mOpacity * Vector.StrokeOpacity, this);
          return;
       }
@@ -1480,7 +1473,7 @@ void SceneRenderer::render_stroke(VectorState &State, extVector &Vector)
    }
 
    const double alpha = Vector.Stroke.Colour.Alpha * Vector.StrokeOpacity * State.mOpacity;
-   render_solid(raster, agg::rgba(Vector.Stroke.Colour, alpha), Vector.PathQuality);
+   render_solid(Raster, agg::rgba(Vector.Stroke.Colour, alpha), Vector.PathQuality);
 }
 
 //********************************************************************************************************************
@@ -1557,44 +1550,57 @@ static TClipRectangle<double> transform_bounds(const TClipRectangle<double> &Bou
 // rasterised stroke bounds when available, and fall back to max_scale() for scaled captures and brush strokes so
 // shear and non-uniform transforms cannot truncate the stroke.
 
-static TClipRectangle<double> stroke_area(extVector &Shape, bool ScaledCapture)
+static TClipRectangle<double> stroke_area(extVector &Shape, bool ScaledCapture, bool Precise)
 {
-   if (Shape.StrokeRaster and (not Shape.FillRaster) and (not ScaledCapture) and (not Shape.Stroke.Image)) {
-      const auto &raster = *Shape.StrokeRaster;
-      if ((raster.min_x() <= raster.max_x()) and (raster.min_y() <= raster.max_y())) {
-         return { double(raster.min_x()), double(raster.min_y()),
+   TClipRectangle<double> stroke { 1, 1, 0, 0 };
+   if (Shape.Stroked and (not ScaledCapture) and (not Shape.Stroke.Image)) {
+      if (Shape.StrokeReady) {
+         const auto &raster = *Shape.StrokeRaster;
+         stroke = { double(raster.min_x()), double(raster.min_y()),
             double(raster.max_x()) + 1.0, double(raster.max_y()) + 1.0 };
       }
+      else if (Shape.Composition and Shape.Composition->StrokeBounds) {
+         stroke = *Shape.Composition->StrokeBounds;
+      }
+      else if (Precise) {
+         // Layer overlap decisions must agree before and after rasterisation.  Match AGG's pixel rounding.
+         auto outline = with_stroke_outline(Shape, [](auto &Path) { return get_bounds(Path); });
+         auto pixel = [](double V) { return double(agg::ras_conv_dbl::xi(V) >> agg::poly_subpixel_shift); };
+         if (outline.valid()) {
+            stroke = { pixel(outline.left), pixel(outline.top), pixel(outline.right) + 1, pixel(outline.bottom) + 1 };
+         }
+
+         // Clipped strokes may never get a raster.  Retain even an empty measurement until the geometry changes.
+         if (not Shape.Composition) Shape.Composition.reset(new (std::nothrow) vector_composition);
+         if (Shape.Composition) Shape.Composition->StrokeBounds = stroke;
+      }
+      if (stroke.valid() and (not Shape.has_fill())) return stroke;
    }
 
    auto bounds = paint_bounds(Shape);
-
-   if (not Shape.Transform.is_normal()) bounds = transform_bounds(bounds, Shape.Transform);
+   const bool simple = Shape.Transform.is_simple();
+   if (simple) {
+      bounds.left   += Shape.Transform.tx;
+      bounds.top    += Shape.Transform.ty;
+      bounds.right  += Shape.Transform.tx;
+      bounds.bottom += Shape.Transform.ty;
+   }
+   else bounds = transform_bounds(bounds, Shape.Transform);
 
    double inflation = 1.0; // Preserve antialiasing on sub-pixel edges close to the clip boundary.
-
-   if (Shape.StrokeRaster) {
-      const auto &raster = *Shape.StrokeRaster;
-      if ((not ScaledCapture) and (not Shape.Stroke.Image) and
-          (raster.min_x() <= raster.max_x()) and (raster.min_y() <= raster.max_y())) {
-         bounds.left   -= inflation;
-         bounds.top    -= inflation;
-         bounds.right  += inflation;
-         bounds.bottom += inflation;
-         bounds.expanding({ double(raster.min_x()), double(raster.min_y()),
-            double(raster.max_x()) + 1.0, double(raster.max_y()) + 1.0 });
-         return bounds;
-      }
-
-      double stroke_inflation = Shape.fixed_stroke_width() * Shape.Transform.max_scale();
-      if (Shape.MiterLimit > 1.0) stroke_inflation *= Shape.MiterLimit;
-      inflation += stroke_inflation;
+   if (Shape.Stroked and (not stroke.valid())) {
+      // A square cap can project beyond half the width on either axis.  Allow for AGG's default
+      // mitre limit when none is specified and use the largest scale under shear or anisotropic scaling.
+      const double limit = std::max({ 2.0, Shape.MiterLimit > 0 ? Shape.MiterLimit : 4.0, Shape.InnerMiterLimit });
+      const double scale = simple ? 1.0 : Shape.Transform.max_scale();
+      inflation += Shape.fixed_stroke_width() * scale * limit;
    }
 
    bounds.left   -= inflation;
    bounds.top    -= inflation;
    bounds.right  += inflation;
    bounds.bottom += inflation;
+   if (stroke.valid()) bounds.expanding(stroke);
    return bounds;
 }
 
@@ -1612,7 +1618,7 @@ void SceneRenderer::expand_distal_area(extVector &Shape, TClipRectangle<double> 
          expand_distal_bounds(Bounds, Shape, fill, view->vpFixedWidth, view->vpFixedHeight);
       }
    }
-   if (Shape.StrokeRaster) {
+   if (Shape.Stroked) {
       expand_distal_bounds(Bounds, Shape, Shape.Stroke, viewport_coordinate_width(view),
          viewport_coordinate_height(view));
    }
@@ -1735,15 +1741,15 @@ bool SceneRenderer::group_needs_layer(extVector &Group, const VectorState &State
          if (Vector->dirty()) gen_vector_path(Vector);
 
          if (View and (vis IS VIS::VISIBLE) and Vector->GeneratePath and (not Vector->BasePath.empty()) and
-             (Vector->FillRaster or Vector->StrokeRaster)) {
-            auto area = stroke_area(*Vector, scaled_capture());
+             (Vector->has_fill() or Vector->Stroked)) {
+            auto area = stroke_area(*Vector, scaled_capture(), true);
             expand_distal_area(*Vector, area, View);
             area.shrinking(Clip);
 
             if (area.valid()) {
                int shape_paints = 0;
-               if (Vector->FillRaster) shape_paints += Vector->ExtFill ? 2 : 1;
-               if (Vector->StrokeRaster) shape_paints++;
+               if (Vector->has_fill()) shape_paints += Vector->ExtFill ? 2 : 1;
+               if (Vector->Stroked) shape_paints++;
 
                if ((shape_paints > 1) or DiffBlend or diff_blend) needs_layer = true;
                else if (not needs_layer) {
@@ -1800,7 +1806,8 @@ bool SceneRenderer::shape_intersects_clip(extVector *Shape, agg::rect_i &PaintCl
 {
    if (Shape->BasePath.empty()) return false;
 
-   auto bounds = stroke_area(*Shape, scaled_capture());
+   const auto coverage = stroke_area(*Shape, scaled_capture(), mGrey16Target or mHDRLayer);
+   auto bounds = coverage;
 
    auto &clip = mRenderBase.clip_box();
    auto intersects_clip = [&]() {
@@ -1808,11 +1815,36 @@ bool SceneRenderer::shape_intersects_clip(extVector *Shape, agg::rect_i &PaintCl
       return (device.right >= double(clip.x1)) and (device.bottom >= double(clip.y1)) and
          (device.left <= double(clip.x2)) and (device.top <= double(clip.y2));
    };
-   if ((not mGrey16Target) and (not mHDRLayer) and intersects_clip()) return true;
+   bool visible = intersects_clip();
+   if (visible and (not mGrey16Target) and (not mHDRLayer)) return true;
 
-   expand_distal_area(*Shape, bounds);
+   if (Shape->Fill.Gradient or Shape->ExtFill or (Shape->Stroked and Shape->Stroke.Gradient)) {
+      expand_distal_area(*Shape, bounds);
+      visible = intersects_clip();
+   }
 
-   if (not intersects_clip()) return false;
+   if (not visible) {
+      // AGG can extend an inner join as far as the shorter adjacent segment.  Check an uncertain
+      // rejection against the actual outline, without allocating raster cells.
+      if ((not Shape->Stroked) or (Shape->BasePath.total_vertices() <= 2)) return false;
+      const bool scene_stroke = (not scaled_capture()) and (not Shape->Stroke.Image);
+      if (scene_stroke and (Shape->StrokeReady or Shape->StrokeBounded or
+          (Shape->Composition and Shape->Composition->StrokeBounds))) return false;
+
+      auto outline = with_stroke_outline(*Shape, [](auto &Path) { return get_bounds(Path); });
+      if (not outline.valid()) return false;
+      const TClipRectangle<double> area { outline.left - 1, outline.top - 1, outline.right + 1, outline.bottom + 1 };
+
+      // Remember containment, never the clip decision.  Only geometry bounds are stable across paint edits.
+      if (scene_stroke and (area.left >= coverage.left) and (area.top >= coverage.top) and
+          (area.right <= coverage.right) and (area.bottom <= coverage.bottom)) {
+         Shape->StrokeBounded = true;
+         return false;
+      }
+
+      bounds.expanding(area);
+      if (not intersects_clip()) return false;
+   }
 
    // Bound the RGBA scratch allocation and conversion pass to this path.  Include the stroke, antialiasing
    // margin and any distal paint extending beyond the geometry.  Children retain the original scene clip.
@@ -2432,15 +2464,18 @@ void SceneRenderer::render_viewport_patterns(extVectorViewport *View, VectorStat
          return;
       }
 
-      if (not set_render_transform(Pattern->Scene->Viewport, View->Transform)) return;
+      {
+         auto layout = Pattern->begin_layout();
+         if (not set_render_transform(Pattern->Scene->Viewport, View->Transform)) return;
 
-      if (Pattern->Units IS VUNIT::BOUNDING_BOX) {
-         Pattern->Scene->setPageWidth(View->Scene->PageWidth);
-         Pattern->Scene->setPageHeight(View->Scene->PageHeight);
-         set_viewport_fixed_size(Pattern->Scene->Viewport, View->vpFixedWidth, View->vpFixedHeight);
+         if (Pattern->Units IS VUNIT::BOUNDING_BOX) {
+            Pattern->Scene->setPageWidth(View->Scene->PageWidth);
+            Pattern->Scene->setPageHeight(View->Scene->PageHeight);
+            set_viewport_fixed_size(Pattern->Scene->Viewport, View->vpFixedWidth, View->vpFixedHeight);
+         }
+
+         prepare_pattern(Pattern, View->vpFixedWidth, View->vpFixedHeight, 1.0);
       }
-
-      prepare_pattern(Pattern, View->vpFixedWidth, View->vpFixedHeight, 1.0);
 
       // A live pattern shares this renderer, but its SVG may have its own playback clock.
       // Use the same clock as a cached tile, inheriting the current time if none is set.
@@ -2456,6 +2491,13 @@ void SceneRenderer::render_viewport_patterns(extVectorViewport *View, VectorStat
       // The pattern's viewport is the root of its own scene.  With no current view, any definitions that
       // follow it in that scene are ignored, as they are for a cached tile.
 
+      auto scene = (extVectorScene *)Pattern->Scene;
+      if (scene->SubtreeDirty) {
+         // A live draw bypasses the pattern scene's draw action.  Allow the next edit to notify buffered
+         // consumers while keeping any previously rendered bitmap invalid.
+         Pattern->RefreshTile = true;
+         scene->SubtreeDirty = false;
+      }
       draw_vectors((extVectorViewport *)Pattern->Viewport, State);
    };
 
@@ -2733,6 +2775,27 @@ void SceneRenderer::render_viewport(extVectorViewport *View, VectorState &State,
 }
 
 //********************************************************************************************************************
+// Retain the sorted scanlines of a tile paint when they fit.  The next shape reuses the edge blocks
+// and sort workspace.  Charge the allocated capacity, including the raster itself, until invalidation.
+
+static void retain_tile_raster(extVector &Shape, bool Fill, agg::rasterizer_scanline_aa<> &Scratch)
+{
+   constexpr size_t limit = 160 * 1024 * 1024;
+   auto scene = (extVectorScene *)Shape.Scene;
+   const auto bytes = Scratch.sorted_bytes();
+   if ((not bytes) or (scene->TileRasterBytes + bytes > limit)) return;
+
+   auto &storage = Fill ? Shape.FillRaster : Shape.StrokeRaster;
+   storage.reset(new (std::nothrow) agg::rasterizer_scanline_aa<>);
+   if (not storage) return;
+
+   storage->take_sorted(Scratch);
+   scene->TileRasterBytes += bytes;
+   if (Fill) Shape.TileFill = Shape.FillReady = true;
+   else Shape.TileStroke = Shape.StrokeReady = true;
+}
+
+//********************************************************************************************************************
 
 void SceneRenderer::render_vector_content(extVector *Shape, VectorState &State, bool SourceRoot, bool DeferMask)
 {
@@ -2764,20 +2827,35 @@ void SceneRenderer::render_vector_content(extVector *Shape, VectorState &State, 
             if (scaled_capture()) Shape->BasePath.approximation_scale(approximation);
          });
 
-         // The PaintOrder field determines the stage sequence.  All fill painters form one stage.
-
+         // Borrow storage for one paint stage at a time.  Nested paints cannot overwrite the active
+         // scratch raster, and scaled captures never replace scene-space coverage.
+         const bool scaled = scaled_capture();
+         const bool temporary = scaled or ((extVectorScene *)Shape->Scene)->RenderingTile;
          for (auto stage : Shape->paint_stages()) {
-            switch (stage) {
-               case PAINT_STAGE::FILL:
-                  if (Shape->FillRaster) render_fills(State, *Shape);
-                  break;
+            if (stage IS PAINT_STAGE::MARKERS) continue;
+            const bool fill = stage IS PAINT_STAGE::FILL;
+            if (fill ? not Shape->has_fill() : not Shape->Stroked) continue;
 
-               case PAINT_STAGE::STROKE:
-                  if (Shape->StrokeRaster) render_stroke(State, *Shape);
-                  break;
+            auto paint = [&](agg::rasterizer_scanline_aa<> &Raster) {
+               if (fill) render_fills(State, *Shape, Raster);
+               else render_stroke(State, *Shape, Raster);
+            };
 
-               case PAINT_STAGE::MARKERS: break; // Markers are not supported
+            if ((not scaled) and (fill ? Shape->FillReady : Shape->StrokeReady)) {
+               paint(fill ? *Shape->FillRaster : *Shape->StrokeRaster);
             }
+            else if (temporary) {
+               auto scratch = std::move(mRasterScratch);
+               if (not scratch) scratch.reset(new (std::nothrow) agg::rasterizer_scanline_aa<>);
+               if (not scratch) continue;
+               const auto transform = scaled ? Shape->Transform * mSceneToDevice : Shape->Transform;
+               build_raster(*Shape, stage, *scratch, transform);
+               paint(*scratch);
+
+               if (not scaled) retain_tile_raster(*Shape, fill, *scratch);
+               mRasterScratch = std::move(scratch);
+            }
+            else if (auto raster = cache_raster(*Shape, stage)) paint(*raster);
          }
       }
 

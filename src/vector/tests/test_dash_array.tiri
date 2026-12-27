@@ -1,4 +1,7 @@
-   include 'vector'
+   include 'display', 'vector'
+   module display as mGfx
+
+PAGE <const> = 100
 
 function newViewport()
    scene = obj.new('VectorScene')
@@ -77,4 +80,105 @@ end
    end
 
    assert(caught, 'An array<int> should not be accepted by the DashArray field.')
+end
+
+-- Rendering tests for strokes that change after they have been drawn or measured.  Strokes are drawn in white on a black
+-- page.  The appearance of dashes and line caps is tested by paths/stroke_dashes.svg in the SVG test suite.
+
+function readRed(Bitmap, X:num, Y:num):num
+   return mGfx.ReadRGBPixel(Bitmap, X, Y).red
+end
+
+function assertLit(Bitmap, X:num, Y:num, Message:str)
+   local red = readRed(Bitmap, X, Y)
+   assert(red > 240, f'{Message}: expected a lit pixel at {X},{Y}, got {red}')
+end
+
+function assertDark(Bitmap, X:num, Y:num, Message:str)
+   local red = readRed(Bitmap, X, Y)
+   assert(red is 0, f'{Message}: expected an empty pixel at {X},{Y}, got {red}')
+end
+
+-- Measure a clipped stroke twice before painting it.  A wider clip must reveal the stroke, and a change
+-- to the dash offset must invalidate the measured bounds even if the stroke was never painted.
+
+@Test function GroupStrokeBoundsFollowClipAndDashChanges()
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
+   local viewport = scene.new('VectorViewport', { width='100%', height='100%' })
+   local group = viewport.new('VectorGroup', { opacity=0.5 })
+   local path = group.new('VectorPath', { sequence='M10,50 H90', fill='none', stroke='white', strokeWidth=4 })
+   local bmp <close> = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255' })
+   scene.bitmap = bmp
+   path.dashArray = array<double> { 10, 70 }
+   path.dashOffset = 20
+   check bmp.acClear()
+   check bmp.mtSetClipRegion(0, 0, 40, PAGE)
+   check scene.acDraw()
+   check scene.acDraw()
+   assertDark(bmp, 15, 50, 'The initial dash lies outside the clip')
+
+   path.dashOffset = 0
+   check scene.acDraw()
+   assert(readRed(bmp, 15, 50) > 0, 'Changing the offset should bring the dash into the clip')
+
+   path.dashOffset = 20
+   check scene.acDraw()
+   check bmp.mtSetClipRegion(0, 0, PAGE, PAGE)
+   check scene.acDraw()
+   assert(readRed(bmp, 75, 50) > 0, 'Widening the clip should reveal the measured dash')
+end
+
+-- A white rectangle is drawn through a mask that contains the stroked path, so the page is lit wherever the mask has a
+-- dash.
+
+function newMaskedScene(Fields:table):<obj, obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
+   local viewport = scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%' })
+   local clip = scene.new('VectorClip', { units=VUNIT_USERSPACE, flags=VCLF_APPLY_STROKES })
+   local path = clip.viewport.new('VectorPath', { stroke='rgb(255,255,255)', strokeWidth=10 })
+   path.{ sequence=Fields.sequence, lineCap=Fields.lineCap, dashArray=Fields.dashArray }
+   viewport.new('VectorRectangle', { width=PAGE, height=PAGE, fill='rgb(255,255,255)', mask=clip })
+
+   local bmp = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255' })
+   scene.bitmap = bmp
+   return scene, bmp, path
+end
+
+function drawMasked(Scene, Bitmap)
+   Bitmap.acClear()
+   check Scene.acDraw()
+end
+
+@Test function MaskStrokeUpdatesWhenDashesChange()
+   local scene, bmp, path = newMaskedScene({
+      sequence='M10,50 H90', lineCap=VLC_BUTT, dashArray=array<double> { 20, 20 }
+   })
+   drawMasked(scene, bmp)
+   assertLit(bmp, 20, 50, 'Original dash')
+
+   path.dashOffset = 20
+   drawMasked(scene, bmp)
+   assertDark(bmp, 20, 50, 'Gap after changing the offset')
+   assertLit(bmp, 40, 50, 'Dash after changing the offset')
+
+   path.dashArray = array<double> { 40, 100 }
+   path.dashOffset = 0
+   drawMasked(scene, bmp)
+   assertLit(bmp, 40, 50, 'Dash after changing the array')
+   assertDark(bmp, 60, 50, 'Gap after changing the array')
+end
+
+-- The line cap can change after the path has been generated.
+
+@Test function EmptySubpathFollowsLineCapChanges()
+   local scene, bmp, path = newMaskedScene({ sequence='M50,50 Z', lineCap=VLC_BUTT, dashArray=array<double> {} })
+   drawMasked(scene, bmp)
+   assertDark(bmp, 50, 50, 'Butt cap')
+
+   path.lineCap = VLC_SQUARE
+   drawMasked(scene, bmp)
+   assertLit(bmp, 46, 46, 'Square cap top-left corner')
+   assertLit(bmp, 53, 53, 'Square cap bottom-right corner')
+   assertDark(bmp, 43, 50, 'Square cap left side')
+   assertDark(bmp, 57, 50, 'Square cap right side')
 end

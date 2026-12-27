@@ -93,10 +93,19 @@ ERR render_pattern(extVectorPattern *Self, BLM BlendMode)
    Self->Scene->Time = time;
    const auto samples = glTimeSamples;
    const auto feedback = glFeedbackSamples;
+
+   // Filter captures can use a private renderer to paint shapes that still belong to this scene.
+
+   auto scene = (extVectorScene *)Self->Scene;
+   const bool previous = std::exchange(scene->RenderingTile, true);
+   auto restore = kt::Defer([&]() { scene->RenderingTile = previous; });
+
    if (auto error = acDraw(Self->Scene); error != ERR::Okay) {
       ((extVectorScene *)Self->Scene)->SubtreeDirty = true;
       return error;
    }
+
+   Self->RefreshTile = false;
    if (samples != glTimeSamples) Self->TileTime = time;
    else Self->TileTime.reset();
    Self->FeedbackDraw = feedback != glFeedbackSamples ? glDrawID : 0;
@@ -110,7 +119,12 @@ ERR render_pattern(extVectorPattern *Self, BLM BlendMode)
 static ERR VECTORPATTERN_Draw(extVectorPattern *Self, struct acDraw *Args)
 {
    auto draw = begin_vector_draw();
-   prepare_pattern(Self, Self->Scene->PageWidth, Self->Scene->PageHeight, 1.0);
+
+   {
+      auto layout = Self->begin_layout();
+      prepare_pattern(Self, Self->Scene->PageWidth, Self->Scene->PageHeight, 1.0);
+   }
+
    return render_pattern(Self);
 }
 

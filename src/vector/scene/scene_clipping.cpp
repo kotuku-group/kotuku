@@ -173,22 +173,22 @@ void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Sha
                      }
                   }
                   else if ((stage IS PAINT_STAGE::STROKE) and ((m_clip->Flags & VCLF::APPLY_STROKES) != VCLF::NIL)) {
-                     if (node->StrokeRaster) {
+                     if (node->Stroked) {
                         double value = (std::clamp<float>(node->Stroke.Colour.Red, 0, 1) * 0.2126) +
                            (std::clamp<float>(node->Stroke.Colour.Green, 0, 1) * 0.7152) +
                            (std::clamp<float>(node->Stroke.Colour.Blue, 0, 1) * 0.0722);
                         value *= opacity * node->StrokeOpacity;
                         solid.color(agg::gray8(value * 0xff, 0xff));
 
-                        agg::conv_stroke<agg::path_storage> stroked_path(node->BasePath);
-                        configure_stroke(*node, stroked_path);
-                        stroked_path.approximation_scale(t.max_scale());
-                        agg::conv_transform<agg::conv_stroke<agg::path_storage>, agg::trans_affine>
-                           final_path(stroked_path, t);
+                        // The clip rule applies to the shape's interior.  Stroke outlines can overlap themselves,
+                        // e.g. where a dash crosses the start of a closed path, and even-odd would punch holes in
+                        // them.
 
                         Raster.reset();
-                        Raster.add_path(final_path);
+                        Raster.filling_rule(agg::fill_non_zero);
+                        with_stroke_outline(*node, t, [&](auto &Outline) { Raster.add_path(Outline); });
                         agg::render_scanlines(Raster, sl, solid);
+                        apply_clip_rule(Raster, node->ClipRule);
                      }
                   }
                }
@@ -221,16 +221,9 @@ static void expand_clip_stroke_bounds(extVector *Shape, const agg::trans_affine 
       if ((node->Flags & VF::DISPLAY_NONE) != VF::NIL) continue;
       const auto visibility = (node->Visibility IS VIS::INHERIT) ? ParentVisibility : node->Visibility;
       if ((node->Class->BaseClassID IS CLASSID::VECTOR) and (visibility IS VIS::VISIBLE) and
-          node->StrokeRaster and (not node->BasePath.empty())) {
+          node->Stroked and (not node->BasePath.empty())) {
          auto transform = node->Transform * Transform;
-         node->BasePath.approximation_scale(transform.scale());
-
-         agg::conv_stroke<agg::path_storage> stroke(node->BasePath);
-         configure_stroke(*node, stroke);
-         stroke.approximation_scale(transform.max_scale());
-         agg::conv_transform<agg::conv_stroke<agg::path_storage>, agg::trans_affine> outline(stroke, transform);
-
-         const auto bounds = get_bounds(outline);
+         const auto bounds = with_stroke_outline(*node, transform, [](auto &Outline) { return get_bounds(Outline); });
          if (bounds.valid()) Bounds.expanding(bounds);
       }
 

@@ -28,6 +28,7 @@ class vcgen_dash {
       initial,
       ready,
       polyline,
+      empty_path,
       stop
    };
 
@@ -42,6 +43,17 @@ public:
    void shorten(double s) { m_shorten = s; }
    constexpr double shorten() const { return m_shorten; }
    constexpr double dash_length() { return m_total_dash_len; }
+
+   // The distance that zero-length dashes are extended along the path.  Without an extent, the dash is a pair of
+   // coincident vertices that has no direction and is discarded by the stroke generator.  Leave at zero if the line
+   // caps are butted, as the dash is then invisible.
+
+   void zero_dash_extent(double Extent) { m_zero_dash_extent = Extent; }
+
+   // The length of the dash that is output for a subpath that has segments but no length, if the pattern starts with a
+   // dash.  Leave at zero to discard empty subpaths.
+
+   void empty_path_extent(double Extent) { m_empty_path_extent = Extent; }
 
    // Vertex Generator Interface
    void remove_all();
@@ -65,10 +77,13 @@ private:
    double    m_dash_start;
    double    m_shorten;
    double    m_curr_dash_start;
+   double    m_zero_dash_extent;
+   double    m_empty_path_extent;
    unsigned  m_num_dashes;
    unsigned  m_curr_dash;
    unsigned  m_closed;
    bool      m_seam_overlap;
+   bool      m_has_segments;
    status_e  m_status;
    unsigned  m_src_vertex;
 };

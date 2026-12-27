@@ -57,7 +57,6 @@ static void generate_polygon(extVectorPolygon *Vector, agg::path_storage &Path)
 
       auto min = p; // Record min and max for the boundary.
       auto max = p;
-      auto last = p;
 
       for (unsigned i=1; i < Vector->Points.size(); i++) {
          p = polygon_point(Vector->Points[i], view_width, view_height);
@@ -67,17 +66,7 @@ static void generate_polygon(extVectorPolygon *Vector, agg::path_storage &Path)
          if (p.x > max.x) max.x = p.x;
          if (p.y > max.y) max.y = p.y;
 
-         // AGG won't draw a line if the start and end points are equal.  The SVG take on zero-length lines
-         // complicates things: A zero length subpath with 'stroke-linecap' set to 'square' or 'round' is stroked,
-         // but not stroked when 'stroke-linecap' is set to 'butt'.
-         //
-         // A ham-fisted way of controlling whether or not the line is stroked is to make a micro-adjustment
-         // to the coordinate so that they remain unequal.
-
-         if ((Vector->LineCap != VLC::BUTT) and (p IS last)) p.x += 1.0e-10;
-
          Path.line_to(p.x, p.y);
-         last = p;
       }
 
       if ((Vector->Points.size() > 2) and (Vector->Closed)) Path.close_polygon();

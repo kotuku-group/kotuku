@@ -301,6 +301,14 @@ public:
    std::vector<double> values;
 
    DashedStroke(agg::path_storage &pPath, int Elements=2) : path(pPath), stroke(path), values(Elements) { }
+
+   // A negative start tells AGG to continue from the previous traversal.  SVG restarts each subpath at
+   // the same offset, including when the renderer measures the outline before painting it.
+   void set_offset(double Offset) {
+      const double length = path.dash_length();
+      const double phase = std::fmod(Offset, length);
+      path.dash_start(phase < 0 ? phase + length : phase);
+   }
 };
 
 class filter_bitmap {
@@ -718,6 +726,13 @@ class extVectorPattern : public objVectorPattern, public SceneDef {
    objBitmap *Bitmap;
    std::optional<double> TileTime; // Empty for a tile that does not depend on the clock.
    uint64_t FeedbackDraw = 0; // Feedback tiles can only be shared within the draw that produced them.
+   bool Configuring = false; // Consumer-specific layout changes only invalidate the local tile.
+   bool RefreshTile = false; // A live viewport draw consumed changes without updating the bitmap.
+
+   auto begin_layout() {
+      const bool previous = std::exchange(Configuring, true);
+      return kt::Defer([this, previous] { Configuring = previous; });
+   }
 
    double scene_time() const {
       return Scene->HostScene ? Scene->HostScene->Time : Scene->Time;
@@ -1010,14 +1025,15 @@ constexpr std::array<std::array<PAINT_STAGE, 3>, int(VPO::END)> glPaintStages = 
    { PAINT_STAGE::MARKERS, PAINT_STAGE::STROKE,  PAINT_STAGE::FILL    }  // MARKERS_STROKE_FILL
 }};
 
+static_assert(int(VPO::END) <= 8);
 static_assert(glPaintStages.size() IS size_t(VPO::END), "glPaintStages must have an entry for every VPO value");
 
-// Only isolated vectors, vectors with multiple filters, and failed filter assignments need extra composition state.
-// Share one optional allocation to keep the field offsets of derived Vector classes unchanged.
+// Share optional layer and filter state to keep the field offsets of derived Vector classes unchanged.
 
 struct vector_composition {
    std::unique_ptr<filter_bitmap> IsolatedBuffer;
    std::vector<extVectorFilter *> ExtFilters;
+   std::optional<TClipRectangle<double>> StrokeBounds; // Scene pixels measured before the first stroke raster.
    ERR FilterError = ERR::Okay;
 };
 
@@ -1080,7 +1096,13 @@ class extVector : public objVector {
    uint16_t  FillPainted:1 = false;
    uint16_t  StrokePainted:1 = false;
    RC    Dirty;
-   uint8_t   PaintOrder = 0;       // A VPO value, stored as a byte to avoid growing the structure
+   // Preserve the base size and the registered field offsets of derived vector classes.
+   uint8_t   PaintOrder:3 = 0;
+   uint8_t   FillReady:1 = false;  // Storage can outlive the geometry it covers.
+   uint8_t   StrokeReady:1 = false;
+   uint8_t   TileFill:1 = false;   // Compact rasters charged to the pattern scene.
+   uint8_t   TileStroke:1 = false;
+   uint8_t   StrokeBounded:1 = false; // The conservative geometry bounds contain the exact stroked outline.
 
    extVector(objMetaClass *ClassPtr, OBJECTID ObjectID) : objVector(ClassPtr, ObjectID) {
       StrokeOpacity = 1.0;
@@ -1123,6 +1145,7 @@ class extVector : public objVector {
    // Methods
 
    double fixed_stroke_width();
+   void release_tile_rasters();
 
    inline bool dirty() { return (Dirty & RC::DIRTY) != RC::NIL; }
 
@@ -1137,6 +1160,10 @@ class extVector : public objVector {
    inline VectorMatrix * matrices() { return Matrices.empty() ? nullptr : &Matrices.front(); }
 
    inline const std::array<PAINT_STAGE, 3> & paint_stages() const { return glPaintStages[PaintOrder]; }
+
+   bool has_fill() const {
+      return (Fill.Colour.Alpha > 0) or Fill.Gradient or Fill.Image or Fill.Pattern or ExtFill;
+   }
 
    inline bool is_stroked() {
       return (StrokeWidth > 0) and
@@ -1219,6 +1246,8 @@ class extVectorScene : public objVectorScene {
    bool DropRouting;    // True if the scene is the drop router for its surface.
    uint8_t BufferCount; // Active tally of viewports that are buffered.
    bool InternalNormalMap = false; // Render normal maps in image axes for use by another filter.
+   bool RenderingTile = false; // True only while drawing into a pattern bitmap.
+   size_t TileRasterBytes = 0; // Allocated sweep tables retained by this pattern's shapes.
    filter_capture *FilterCapture = nullptr; // Set only while drawing the raw content for a filter.
    std::vector<std::shared_ptr<struct filter_chain_buffer>> ChainBuffers; // Idle staging buffers for nested draws
    std::vector<std::unique_ptr<filter_bitmap>> GroupLayers; // Idle layers for translucent groups
@@ -1523,6 +1552,8 @@ extern void calc_local_boundary(extVector *, TClipRectangle<double> &);
 extern ERR convert_to_aggpath(extVectorPath *, std::vector<PathCommand> &, agg::path_storage &);
 extern void debug_tree(extVector *, int &);
 extern void gen_vector_path(extVector *);
+extern void build_raster(extVector &, PAINT_STAGE, agg::rasterizer_scanline_aa<> &, const agg::trans_affine &);
+extern agg::rasterizer_scanline_aa<> * cache_raster(extVector &, PAINT_STAGE);
 extern void gen_vector_tree(extVector *);
 extern GRADIENT_TABLE * get_gradient_table(extPainter &, double);
 extern ERR read_path(std::vector<PathCommand> &, std::string_view, bool EdgeOffsets);
@@ -1601,7 +1632,18 @@ inline static void invalidate_filter_source_clients(extVectorScene *Scene)
 static void mark_buffers_for_refresh(extVector *Vector, bool NotifyFilterSources = true)
 {
    auto scene = (extVectorScene *)Vector->Scene;
-   if (scene) scene->SubtreeDirty = true;
+
+   // A pattern can itself be a definition of another pattern scene.  Propagate the first edit
+   // through enclosing tiles and invalidate buffered consumers once, even for a colour-only change.
+   for (auto current = scene; current and (not current->SubtreeDirty); ) {
+      current->SubtreeDirty = true;
+      auto owner = current->Owner;
+      if ((not owner) or (owner->classID() != CLASSID::VECTORPATTERN) or owner->collecting()) break;
+      auto pattern = (extVectorPattern *)owner;
+      if ((pattern->Scene != current) or pattern->Configuring) break;
+      pattern->modified();
+      current = pattern->HostScene;
+   }
 
    bool source_changed = false;
    for (auto node=Vector; node; ) {
@@ -2343,6 +2385,21 @@ auto with_stroke_outline(extVector &Vector, const agg::trans_affine &Transform, 
 {
    const auto inspect_stroke = [&](auto &Stroke) {
       configure_stroke(Vector, Stroke);
+
+      // SVG requires round and square caps to be drawn for zero-length dashes and subpaths.  Dashes are orientated to
+      // the path and empty subpaths to the X axis.  The extent is relative to the stroke width so that it is
+      // imperceptible at any scale.  Empty subpaths are limited to authored paths because SVG does not render basic
+      // shapes that have no size, and fonts can include single-point contours.
+
+      const double extent = (Stroke.line_cap() IS VLC::BUTT) ? 0.0 : Stroke.width() * 1.0e-7;
+      const bool authored = (Vector.classID() IS CLASSID::VECTORPATH) or (Vector.classID() IS CLASSID::VECTORPOLYGON);
+
+      if (Vector.DashArray) {
+         Vector.DashArray->path.zero_dash_extent(extent);
+         Vector.DashArray->path.empty_path_extent(authored ? extent : 0.0);
+      }
+      else Stroke.empty_path_extent(authored ? extent : 0.0);
+
       Stroke.approximation_scale(Transform.max_scale());
       agg::conv_transform<std::remove_reference_t<decltype(Stroke)>, agg::trans_affine> outline(
          Stroke, Transform);

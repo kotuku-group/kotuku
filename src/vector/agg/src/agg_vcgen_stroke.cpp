@@ -20,7 +20,9 @@ namespace agg {
         m_src_vertices(),
         m_out_vertices(),
         m_shorten(0.0),
+        m_empty_path_extent(0.0),
         m_closed(0),
+        m_has_segments(false),
         m_status(initial),
         m_src_vertex(0),
         m_out_vertex(0)
@@ -31,6 +33,7 @@ namespace agg {
     {
         m_src_vertices.remove_all();
         m_closed = 0;
+        m_has_segments = false;
         m_status = initial;
     }
 
@@ -43,6 +46,7 @@ namespace agg {
         }
         else
         {
+            m_has_segments = true;
             if(is_vertex(cmd))
             {
                 m_src_vertices.add(vertex_dist(x, y));
@@ -59,6 +63,14 @@ namespace agg {
         if(m_status == initial)
         {
             m_src_vertices.close(m_closed != 0);
+
+            if((m_src_vertices.size() == 1) and m_has_segments and (m_empty_path_extent > 0.0))
+            {
+                const vertex_dist v = m_src_vertices[0];
+                m_src_vertices.add(vertex_dist(v.x + m_empty_path_extent, v.y));
+                m_src_vertices.close(false);
+            }
+
             shorten_path(m_src_vertices, m_shorten, m_closed);
             if(m_src_vertices.size() < 3) m_closed = 0;
         }

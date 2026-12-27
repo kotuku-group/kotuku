@@ -584,6 +584,9 @@ void path_base<VC>::arc_to(double rx, double ry, double angle, bool large_arc_fl
         if (calc_distance(x0, y0, x, y) < epsilon) {
         // If the endpoints (x, y) and (x0, y0) are identical, then this
         // is equivalent to omitting the elliptical arc segment entirely.
+        // The empty line identifies the subpath as having a segment, so
+        // that the stroke's caps are drawn if it has no others.
+        line_to(x, y);
         return;
         }
 

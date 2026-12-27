@@ -21,10 +21,13 @@ namespace agg
         m_dash_start(0.0),
         m_shorten(0.0),
         m_curr_dash_start(0.0),
+        m_zero_dash_extent(0.0),
+        m_empty_path_extent(0.0),
         m_num_dashes(0),
         m_curr_dash(0),
         m_closed(0),
         m_seam_overlap(false),
+        m_has_segments(false),
         m_status(initial),
         m_src_vertex(0)
     {
@@ -56,7 +59,8 @@ namespace agg
       m_curr_dash = 0;
       m_curr_dash_start = 0.0;
       while (ds > 0.0) {
-         if (ds > m_dashes[m_curr_dash]) {
+         // At an exact boundary start on the next entry, including a zero-length dash.
+         if (ds >= m_dashes[m_curr_dash]) {
             ds -= m_dashes[m_curr_dash];
             ++m_curr_dash;
             m_curr_dash_start = 0.0;
@@ -74,13 +78,17 @@ namespace agg
       m_src_vertices.remove_all();
       m_closed = 0;
       m_seam_overlap = false;
+      m_has_segments = false;
    }
 
    void vcgen_dash::add_vertex(double x, double y, unsigned cmd) {
       m_status = initial;
       if (is_move_to(cmd)) m_src_vertices.modify_last(vertex_dist(x, y));
-      else if (is_vertex(cmd)) m_src_vertices.add(vertex_dist(x, y));
-      else m_closed = get_close_flag(cmd);
+      else {
+         m_has_segments = true;
+         if (is_vertex(cmd)) m_src_vertices.add(vertex_dist(x, y));
+         else m_closed = get_close_flag(cmd);
+      }
    }
 
    void vcgen_dash::rewind(unsigned) {
@@ -101,6 +109,19 @@ namespace agg
                rewind(0);
 
             case ready:
+               if ((m_num_dashes >= 2) and (m_src_vertices.size() IS 1) and m_has_segments and
+                   (m_empty_path_extent > 0.0)) {
+                  if (m_dash_start >= 0.0) calc_dash_start(m_dash_start);
+
+                  // A zero-length gap starts the next dash at the same point.
+                  if (((m_curr_dash & 1) IS 0) or (m_dashes[m_curr_dash] IS 0.0)) {
+                     m_status = empty_path;
+                     *x = m_src_vertices[0].x;
+                     *y = m_src_vertices[0].y;
+                     return path_cmd_move_to;
+                  }
+               }
+
                if ((m_num_dashes < 2) or (m_src_vertices.size() < 2)) {
                   cmd = path_cmd_stop;
                   break;
@@ -125,12 +146,18 @@ namespace agg
 
                if (m_curr_rest > dash_rest) {
                   m_curr_rest -= dash_rest;
+                  const bool zero_dash = ((m_curr_dash & 1) IS 0) and (m_dashes[m_curr_dash] <= 0.0);
                   ++m_curr_dash;
                   if (m_curr_dash >= m_num_dashes) m_curr_dash = 0;
                   m_curr_dash_start = 0.0;
 
                   *x = m_v2->x - (m_v2->x - m_v1->x) * m_curr_rest / m_v1->dist;
                   *y = m_v2->y - (m_v2->y - m_v1->y) * m_curr_rest / m_v1->dist;
+
+                  if (zero_dash) {
+                     *x += (m_v2->x - m_v1->x) * m_zero_dash_extent / m_v1->dist;
+                     *y += (m_v2->y - m_v1->y) * m_zero_dash_extent / m_v1->dist;
+                  }
 
                   if (m_seam_overlap and (m_curr_dash & 1)) m_status = stop;
                }
@@ -164,6 +191,12 @@ namespace agg
                }
                return cmd;
             }
+
+            case empty_path:
+               m_status = stop;
+               *x = m_src_vertices[0].x + m_empty_path_extent;
+               *y = m_src_vertices[0].y;
+               return path_cmd_line_to;
 
             case stop:
                cmd = path_cmd_stop;

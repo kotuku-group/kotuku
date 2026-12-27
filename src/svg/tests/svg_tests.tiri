@@ -202,6 +202,7 @@ glFiles.push(
    { name='Shapes', path='paths/shapes.svg', hash=0xa5340775 },
    { name='Spirals', path='paths/spirals.svg', hash=0x4a7b4afd },
    { name='Strokes', path='paths/strokes.svg', hash=0x91b30ee3 },
+   { name='StrokeDashes', path='paths/stroke_dashes.svg', hash=0xd7f16c28 },
    { name='SuperShapes', path='paths/supershapes.svg', hash=0x41480d5f },
    { name='SuperSpiral', path='paths/superspiral.svg', hash=0x377f8df0 },
    { name='Transitions', path='paths/transitions.svg', hash=0x7c9f18c8 },
@@ -416,8 +417,8 @@ glFiles.push(
    { name='W3ParamButton', path='params/w3-param-button.svg', hash=0xfbd68bda },
    { name='W3ParamButtonStop', path='params/w3-param-button.svg?color=red&label=stop', hash=0x8cbadd65 },
    { name='W3ParamButtonFnord', path='params/w3-param-button.svg?color=cornflowerblue&label=fnord', hash=0x03020f9b },
-   { name='W3ParamMapA', path='params/w3-param-map.svg?x=255&y=172', hash=0xb84e580f },
-   { name='W3ParamMapB', path='params/w3-param-map.svg?y=167&x=655', hash=0xf68efb4b },
+   { name='W3ParamMapA', path='params/w3-param-map.svg?x=255&y=172', hash=0x02e2757b },
+   { name='W3ParamMapB', path='params/w3-param-map.svg?y=167&x=655', hash=0x4c22d63f },
    { name='W3ParamFlowers', path='params/w3-param-flowers.svg', hash=0x083247aa },
 
    -- The parameterised <a> href has no visual effect, and the text is misrendered because <tspan> is unsupported

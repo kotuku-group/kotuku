@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dash patterns, zero-length dashes and empty subpaths.  SVG draws round and square caps for a dash or subpath that
+     has no length, and draws nothing for a butt cap.  Samples marked 'empty', and every butt cap in the table of empty
+     subpaths, must show nothing but the grey cell.  Coordinates are kept to whole pixels at a scale of 1:1 so that cap
+     edges are sharp. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="768"
+  viewBox="0 0 1024 768">
+  <title>Stroke Dashes and Empty Subpaths</title>
+
+  <defs>
+    <!-- Every way of writing a subpath that has a segment but no length.  The final path has an unused start point. -->
+    <g id="empty-subpaths" fill="none" stroke="#000" stroke-width="10">
+      <path d="M0,0 Z"/>
+      <path transform="translate(0,40)" d="M0,0 L0,0"/>
+      <path transform="translate(0,80)" d="M0,0 L0,0 Z"/>
+      <path transform="translate(0,120)" d="M0,0 L0,0 L0,0"/>
+      <path transform="translate(0,160)" d="M0,0 C0,0 0,0 0,0"/>
+      <path transform="translate(0,200)" d="M0,0 A20,20 0 1 1 0,0"/>
+      <path transform="translate(0,240)" d="M-12,-12 M0,0 Z"/>
+    </g>
+
+    <mask id="mask-dashes" maskUnits="userSpaceOnUse" x="0" y="-15" width="100" height="30">
+      <path d="M10,0 H90" fill="none" stroke="#fff" stroke-width="10" stroke-dasharray="20 20"/>
+    </mask>
+
+    <mask id="mask-dots" maskUnits="userSpaceOnUse" x="0" y="-15" width="100" height="30">
+      <path d="M20,0 H90" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" stroke-dasharray="0 20"/>
+    </mask>
+
+    <mask id="mask-evenodd" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">
+      <path d="M20,20 H80 V80 H20 Z" fill="none" stroke="#fff" stroke-width="10" clip-rule="evenodd"
+        stroke-dasharray="30 30" stroke-dashoffset="15"/>
+    </mask>
+  </defs>
+
+  <rect width="1024" height="768" fill="#fff"/>
+
+  <!-- Cell backgrounds -->
+  <g fill="#e8e8e8">
+    <path d="M200,75 h100 v30 h-100 z M200,111 h100 v30 h-100 z M200,147 h100 v30 h-100 z M200,183 h100 v30 h-100 z
+      M200,219 h100 v30 h-100 z M200,255 h100 v30 h-100 z M200,291 h100 v30 h-100 z M200,327 h100 v30 h-100 z
+      M200,363 h100 v30 h-100 z"/>
+    <path d="M24,440 h100 v100 h-100 z M184,440 h100 v100 h-100 z M344,440 h100 v100 h-100 z M504,440 h100 v100 h-100 z
+      M664,440 h100 v100 h-100 z M824,440 h100 v100 h-100 z"/>
+    <path d="M600,75 h360 v280 h-360 z"/>
+    <path d="M24,620 h60 v60 h-60 z M132,620 h60 v60 h-60 z M240,620 h60 v60 h-60 z M348,620 h60 v60 h-60 z
+      M456,620 h60 v60 h-60 z M564,620 h60 v60 h-60 z M672,620 h60 v60 h-60 z M780,620 h60 v60 h-60 z
+      M888,620 h60 v60 h-60 z"/>
+  </g>
+
+  <!-- Labels -->
+  <g fill="#444" font-family="Noto Sans" font-size="13">
+    <text x="24" y="36" font-size="18">Stroke Dashes and Empty Subpaths</text>
+
+    <text x="24" y="95">Round dots</text>
+    <text x="24" y="131">Square dots</text>
+    <text x="24" y="167">Butt dots (empty)</text>
+    <text x="24" y="203">Dash and dot</text>
+    <text x="24" y="239">Dots offset by 10</text>
+    <text x="24" y="275">Dashes in mask</text>
+    <text x="24" y="311">Dots in mask</text>
+    <text x="24" y="347">Group, offset -15</text>
+    <text x="24" y="383">Group, offset -22</text>
+
+    <text x="24" y="560">Diagonal square cap</text>
+    <text x="184" y="560">Dots on corners</text>
+    <text x="344" y="560">Even-odd in mask</text>
+    <text x="504" y="560">Closed curve, butt</text>
+    <text x="664" y="560">Closed curve, round</text>
+    <text x="824" y="560">Closed curve, square</text>
+
+    <text x="600" y="36">No dashes</text>
+    <text x="720" y="36">Dashes 5 5</text>
+    <text x="840" y="36">Dashes 0 5</text>
+    <g font-size="11" text-anchor="middle">
+      <text x="620" y="62">butt</text>
+      <text x="660" y="62">round</text>
+      <text x="700" y="62">square</text>
+      <text x="740" y="62">butt</text>
+      <text x="780" y="62">round</text>
+      <text x="820" y="62">square</text>
+      <text x="860" y="62">butt</text>
+      <text x="900" y="62">round</text>
+      <text x="940" y="62">square</text>
+    </g>
+    <text x="400" y="100">M0,0 Z</text>
+    <text x="400" y="140">M0,0 L0,0</text>
+    <text x="400" y="180">M0,0 L0,0 Z</text>
+    <text x="400" y="220">M0,0 L0,0 L0,0</text>
+    <text x="400" y="260">M0,0 C0,0 0,0 0,0</text>
+    <text x="400" y="300">M0,0 A20,20 0 1 1 0,0</text>
+    <text x="400" y="340">M-12,-12 M0,0 Z</text>
+
+    <text x="24" y="608">Position of an empty subpath in the dash pattern</text>
+    <g font-size="11">
+      <text x="24" y="698">5 5 5 5 at -10</text>
+      <text x="132" y="698">5 5 5 5 at 0</text>
+      <text x="240" y="698">5 5 5 5 at 10</text>
+      <text x="348" y="698">5 5 0 5 at 10</text>
+      <text x="456" y="698">5 0 5 5 at 5</text>
+      <text x="564" y="698">5 5 5 5 at 5</text>
+      <text x="564" y="714">(empty)</text>
+      <text x="672" y="698">5 5 at 7</text>
+      <text x="672" y="714">(empty)</text>
+      <text x="780" y="698">Lone move</text>
+      <text x="780" y="714">(empty)</text>
+      <text x="888" y="698">Rect, no size</text>
+      <text x="888" y="714">(empty)</text>
+    </g>
+  </g>
+
+  <!-- Dashes on a straight line -->
+  <g fill="none" stroke="#000" stroke-width="10">
+    <path transform="translate(200,90)" d="M20,0 H90" stroke-linecap="round" stroke-dasharray="0 20"/>
+    <path transform="translate(200,126)" d="M20,0 H90" stroke-linecap="square" stroke-dasharray="0 20"/>
+    <path transform="translate(200,162)" d="M20,0 H90" stroke-linecap="butt" stroke-dasharray="0 20"/>
+    <path transform="translate(200,198)" d="M10,0 H90" stroke-linecap="round" stroke-dasharray="20 20 0 20"/>
+    <path transform="translate(200,234)" d="M20,0 H90" stroke-linecap="round" stroke-dasharray="0 20"
+      stroke-dashoffset="10"/>
+  </g>
+
+  <!-- Masks must honour the dash pattern when they apply a stroke -->
+  <g transform="translate(200,270)"><rect y="-15" width="100" height="30" mask="url(#mask-dashes)"/></g>
+  <g transform="translate(200,306)"><rect y="-15" width="100" height="30" mask="url(#mask-dots)"/></g>
+
+  <!-- A translucent group measures the stroke before painting it.  The line ends halfway through a dash cycle, so
+       continuing from the measured outline would swap the dashes and gaps.  The offset is declared on either side of
+       the dash array because the attributes are applied in order. -->
+  <g transform="translate(200,342)" opacity="0.5">
+    <path d="M10,0 H55" fill="none" stroke="#000" stroke-width="4" stroke-dashoffset="-15" stroke-dasharray="5 5"/>
+  </g>
+  <g transform="translate(200,378)" opacity="0.5">
+    <path d="M10,0 H55" fill="none" stroke="#000" stroke-width="4" stroke-dasharray="5 5" stroke-dashoffset="-22"/>
+  </g>
+
+  <!-- A square cap follows the direction of its path, so it is a diamond on a 45 degree diagonal -->
+  <path transform="translate(24,440)" d="M50,50 L70,70" fill="none" stroke="#000" stroke-width="10"
+    stroke-linecap="square" stroke-dasharray="0 50"/>
+
+  <!-- Dots that land on the corners of a closed path, including the starting point -->
+  <path transform="translate(184,440)" d="M20,20 H80 V80 H20 Z" fill="none" stroke="#000" stroke-width="10"
+    stroke-linecap="round" stroke-dasharray="0 20"/>
+
+  <!-- The dash crosses the start of the closed path and so overlaps itself, which must not leave a hole -->
+  <g transform="translate(344,440)"><rect width="100" height="100" mask="url(#mask-evenodd)"/></g>
+
+  <!-- A closed curve that returns to its start point has a join there and no caps, so these must be identical -->
+  <g fill="none" stroke="#000" stroke-width="10">
+    <path transform="translate(504,440)" d="M20,30 C80,30 60,70 20,30 Z" stroke-linecap="butt"/>
+    <path transform="translate(664,440)" d="M20,30 C80,30 60,70 20,30 Z" stroke-linecap="round"/>
+    <path transform="translate(824,440)" d="M20,30 C80,30 60,70 20,30 Z" stroke-linecap="square"/>
+  </g>
+
+  <!-- Empty subpaths with each line cap, undashed and dashed -->
+  <use xlink:href="#empty-subpaths" x="620" y="95" stroke-linecap="butt"/>
+  <use xlink:href="#empty-subpaths" x="660" y="95" stroke-linecap="round"/>
+  <use xlink:href="#empty-subpaths" x="700" y="95" stroke-linecap="square"/>
+  <use xlink:href="#empty-subpaths" x="740" y="95" stroke-linecap="butt" stroke-dasharray="5 5"/>
+  <use xlink:href="#empty-subpaths" x="780" y="95" stroke-linecap="round" stroke-dasharray="5 5"/>
+  <use xlink:href="#empty-subpaths" x="820" y="95" stroke-linecap="square" stroke-dasharray="5 5"/>
+  <use xlink:href="#empty-subpaths" x="860" y="95" stroke-linecap="butt" stroke-dasharray="0 5"/>
+  <use xlink:href="#empty-subpaths" x="900" y="95" stroke-linecap="round" stroke-dasharray="0 5"/>
+  <use xlink:href="#empty-subpaths" x="940" y="95" stroke-linecap="square" stroke-dasharray="0 5"/>
+
+  <!-- An empty subpath is drawn if it starts on a dash.  A complete gap ends at the start of a dash, zero-length dashes
+       still draw a cap, and a zero-length gap leads straight to the next dash. -->
+  <g fill="none" stroke="#000" stroke-width="10" stroke-linecap="round">
+    <path transform="translate(54,650)" d="M0,0 L0,0" stroke-dasharray="5 5 5 5" stroke-dashoffset="-10"/>
+    <path transform="translate(162,650)" d="M0,0 L0,0" stroke-dasharray="5 5 5 5"/>
+    <path transform="translate(270,650)" d="M0,0 L0,0" stroke-dasharray="5 5 5 5" stroke-dashoffset="10"/>
+    <path transform="translate(378,650)" d="M0,0 L0,0" stroke-dasharray="5 5 0 5" stroke-dashoffset="10"/>
+    <path transform="translate(486,650)" d="M0,0 L0,0" stroke-dasharray="5 0 5 5" stroke-dashoffset="5"/>
+    <path transform="translate(594,650)" d="M0,0 L0,0" stroke-dasharray="5 5 5 5" stroke-dashoffset="5"/>
+    <path transform="translate(702,650)" d="M0,0 Z" stroke-dasharray="5 5" stroke-dashoffset="7"/>
+    <!-- A move without a segment, and a basic shape that has no size, are never drawn -->
+    <path transform="translate(810,650)" d="M0,0"/>
+    <rect x="918" y="650" width="0" height="0"/>
+  </g>
+</svg>
