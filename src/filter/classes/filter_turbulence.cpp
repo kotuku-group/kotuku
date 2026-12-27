@@ -648,25 +648,6 @@ static ERR build_periodic_octaves(const extTurbulenceFX *Self, double FX, double
 #ifdef KOTUKU_AVX2
 
 //********************************************************************************************************************
-// Match std::lerp for finite noise inputs and weights in [0, 1], including opposite signs and exact endpoints.
-
-KOTUKU_TARGET_AVX2 static inline __m256d noise_lerp(__m256d A, __m256d B, __m256d T)
-{
-   const auto zero = _mm256_setzero_pd(), one = _mm256_set1_pd(1);
-   const auto low = _mm256_min_pd(A, B), high = _mm256_max_pd(A, B);
-   const auto opposite = _mm256_and_pd(_mm256_cmp_pd(low, zero, _CMP_LE_OQ), _mm256_cmp_pd(high, zero, _CMP_GE_OQ));
-   const auto weighted = _mm256_add_pd(_mm256_mul_pd(T, B), _mm256_mul_pd(_mm256_sub_pd(one, T), A));
-#if defined(_MSC_VER) and !defined(__clang__)
-   auto same = _mm256_fmadd_pd(T, _mm256_sub_pd(B, A), A);
-#else
-   auto same = _mm256_add_pd(A, _mm256_mul_pd(T, _mm256_sub_pd(B, A)));
-#endif
-   // For 0 <= T <= 1 the same-sign result lies on the A side of B, up to rounding at the endpoint.
-   same = _mm256_max_pd(low, _mm256_min_pd(high, same));
-   return _mm256_blendv_pd(same, weighted, _mm256_or_pd(opposite, _mm256_cmp_pd(T, one, _CMP_EQ_OQ)));
-}
-
-//********************************************************************************************************************
 // The gradient components are adjacent.  Transpose four pairs into X and Y for the four sample positions.
 
 template<bool SharedCell>
@@ -696,11 +677,11 @@ KOTUKU_TARGET_AVX2 static inline void accumulate_noise_four(const extTurbulenceF
    const auto right = _mm256_sub_pd(X, one), bottom = _mm256_sub_pd(Y, one);
    for (int c=0; c < Channels; ++c) {
       const auto gradient = Self->Gradient[Channels IS 1 ? 3 : c];
-      const auto top = noise_lerp(noise_corner_dot<SharedCell>(gradient, Corners[0], X, Y),
+      const auto top = filter_simd_lerp(noise_corner_dot<SharedCell>(gradient, Corners[0], X, Y),
          noise_corner_dot<SharedCell>(gradient, Corners[1], right, Y), SX);
-      const auto lower = noise_lerp(noise_corner_dot<SharedCell>(gradient, Corners[2], X, bottom),
+      const auto lower = filter_simd_lerp(noise_corner_dot<SharedCell>(gradient, Corners[2], X, bottom),
          noise_corner_dot<SharedCell>(gradient, Corners[3], right, bottom), SX);
-      auto noise = noise_lerp(top, lower, SY);
+      auto noise = filter_simd_lerp(top, lower, SY);
       if (Self->Type != TB::NOISE) noise = _mm256_andnot_pd(_mm256_set1_pd(-0.0), noise);
       if (Self->Type IS TB::BILLOW) noise = _mm256_sub_pd(_mm256_mul_pd(_mm256_set1_pd(2 * NOISE_SCALE), noise), one);
       Sum[c] = _mm256_add_pd(Sum[c], _mm256_mul_pd(noise, Ratio));

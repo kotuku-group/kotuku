@@ -1,10 +1,10 @@
 // Copyright Paul Manias (c) 2026.  SPDX-License-Identifier: LGPL-3.0-or-later
-// Eight independent RK2 streamlines share the grain and direction lattices of an output tile.
+// Independent RK2 streamlines share the grain and direction lattices of an output tile.
 
 #pragma once
 
 #include "flow_direction_field.h"
-#include "../../link/simd_avx2.h"
+#include "filter_simd.h"
 
 #ifdef KOTUKU_AVX2
 
@@ -18,14 +18,14 @@ struct grid {
    int Width, Height;
    TClipRectangle<double> SeedBounds;
 
-   bool set(double X0, double X1, double Y0, double Y1, double PadX, double PadY) {
+   bool set(double X0, double X1, double Y0, double Y1, double PadX, double PadY, int Limit) {
       // A unit RK2 direction bounds the displacement along either axis. Include the bilinear neighbour
       // and a cell of slack for floating-point roundoff at the edge of the halo.
       const double left = std::floor(X0 - PadX) - 1, right = std::ceil(X1 + PadX) + 2;
       const double top = std::floor(Y0 - PadY) - 1, bottom = std::ceil(Y1 + PadY) + 2;
       if (not ((std::abs(left) < FLOW_ANGLE_INDEX_LIMIT) and (std::abs(right) < FLOW_ANGLE_INDEX_LIMIT) and
          (std::abs(top) < FLOW_ANGLE_INDEX_LIMIT) and (std::abs(bottom) < FLOW_ANGLE_INDEX_LIMIT) and
-         ((right - left) * (bottom - top) <= MAX_VERTICES))) return false;
+         ((right - left) * (bottom - top) <= Limit))) return false;
       SeedBounds = { X0 - 0.25, Y0 - 0.25, X1 + 0.25, Y1 + 0.25 };
       Left = int64_t(left);
       Top = int64_t(top);
@@ -35,10 +35,12 @@ struct grid {
    }
 };
 
-struct tile {
+template<class NoiseType, int FieldSize>
+struct tile_storage {
    grid Grain, Field;
    bool Uniform;
-   float Noise[MAX_VERTICES], DX[MAX_VERTICES], DY[MAX_VERTICES];
+   NoiseType Noise[MAX_VERTICES];
+   float DX[FieldSize], DY[FieldSize];
 
    // Project the four corner seeds in double precision before bounding the lattices.
    bool prepare(const auto &Clip, int X, int Y, int Width, int Height, const flow_grain_noise &G,
@@ -66,16 +68,17 @@ struct tile {
             if (not valid) return false;
          }
       }
-      if (not Grain.set(g.left, g.right, g.top, g.bottom, Reach * G.InvSpacingX, Reach * G.InvSpacingY) or
+      if (not Grain.set(g.left, g.right, g.top, g.bottom, Reach * G.InvSpacingX, Reach * G.InvSpacingY,
+          MAX_VERTICES) or
           not Field.set(f.left, f.right, f.top, f.bottom, Reach * (std::abs(m.sx) + std::abs(m.shx)),
-             Reach * (std::abs(m.shy) + std::abs(m.sy)))) return false;
+             Reach * (std::abs(m.shy) + std::abs(m.sy)), FieldSize)) return false;
 
       for (int y = 0; y < Grain.Height; y++) {
          const auto j = cellular_wrap(Grain.Top + y, G.PeriodY);
          for (int x = 0; x < Grain.Width; x++) {
             const auto i = cellular_wrap(Grain.Left + x, G.PeriodX);
             const auto key = cellular_row_key(cellular_column_key(G.Seed, i), j);
-            Noise[y * Grain.Width + x] = float(2.0 * cellular_unit(key) - 1.0);
+            Noise[y * Grain.Width + x] = NoiseType(2.0 * cellular_unit(key) - 1.0);
          }
       }
 
@@ -103,6 +106,9 @@ struct tile {
       return true;
    }
 };
+
+using tile = tile_storage<float, MAX_VERTICES>;
+using wide_tile = tile_storage<double, 2 * MAX_VERTICES>;
 
 // Keep an integer lattice index and a fractional offset for each seed. This preserves sub-pixel precision
 // for translated scenes and makes the integration independent of where the tile begins.
@@ -268,6 +274,137 @@ KOTUKU_TARGET_AVX2 inline void sample(const tile &Tile, const seeds &G, const se
       { _mm256_set1_ps(float(Base.X)), _mm256_set1_ps(float(Base.Y)) }, float(Strength), Field.Angle, Field.Encoded };
    _mm256_storeu_ps(Result, Tile.Uniform ? convolve<true>(b, Kernel) : convolve<false>(b, Kernel));
 }
+
+// The original float kernel and the scalar fallback round differently.  For larger vector fields keep the
+// scalar sampler's absolute primitive coordinates, double grain and RK2 arithmetic, four pixels at a time.
+
+struct wide_point { __m256d X, Y; };
+struct wide_cell { __m128i Index; __m256d X, Y; };
+
+KOTUKU_TARGET_AVX2 inline __m256d broadcast(double Value)
+{
+   return _mm256_set1_pd(Value);
+}
+
+KOTUKU_TARGET_AVX2 inline wide_point advance(wide_point P, wide_point V, double H)
+{
+   return { _mm256_add_pd(P.X, _mm256_mul_pd(broadcast(H), V.X)),
+      _mm256_add_pd(P.Y, _mm256_mul_pd(broadcast(H), V.Y)) };
+}
+
+KOTUKU_TARGET_AVX2 inline __m256d lerp(__m256d A, __m256d B, __m256d T)
+{
+   return _mm256_add_pd(A, _mm256_mul_pd(T, _mm256_sub_pd(B, A)));
+}
+
+KOTUKU_TARGET_AVX2 inline __m256d fade(__m256d T)
+{
+   const auto p = _mm256_sub_pd(_mm256_mul_pd(T, broadcast(6)), broadcast(15));
+   const auto cubic = _mm256_mul_pd(_mm256_mul_pd(T, T), T);
+   return _mm256_mul_pd(cubic, _mm256_add_pd(_mm256_mul_pd(T, p), broadcast(10)));
+}
+
+struct wide_batch {
+   const wide_tile &Tile;
+   const flow_grain_noise &Noise;
+   const flow_direction_field &Field;
+   flow_vec2 Base;
+   double Strength;
+   bool Valid = true;
+
+   KOTUKU_TARGET_AVX2 wide_cell locate(const grid &Grid, __m256d X, __m256d Y, int OriginX = 0, int OriginY = 0) {
+      const auto fx = _mm256_floor_pd(X), fy = _mm256_floor_pd(Y);
+      const auto ix = _mm256_sub_pd(fx, broadcast(double(Grid.Left - OriginX)));
+      const auto iy = _mm256_sub_pd(fy, broadcast(double(Grid.Top - OriginY)));
+      const auto x_ok = _mm256_and_pd(_mm256_cmp_pd(ix, broadcast(0), _CMP_GE_OQ),
+         _mm256_cmp_pd(ix, broadcast(Grid.Width - 1), _CMP_LT_OQ));
+      const auto y_ok = _mm256_and_pd(_mm256_cmp_pd(iy, broadcast(0), _CMP_GE_OQ),
+         _mm256_cmp_pd(iy, broadcast(Grid.Height - 1), _CMP_LT_OQ));
+      if (_mm256_movemask_pd(_mm256_and_pd(x_ok, y_ok)) != 15) {
+         Valid = false;
+         return { _mm_setzero_si128(), broadcast(0), broadcast(0) };
+      }
+      const auto index = _mm256_add_pd(ix, _mm256_mul_pd(iy, broadcast(Grid.Width)));
+      return { _mm256_cvttpd_epi32(index), _mm256_sub_pd(X, fx), _mm256_sub_pd(Y, fy) };
+   }
+
+   KOTUKU_TARGET_AVX2 __m256d grain(wide_point P) {
+      const auto gx = _mm256_mul_pd(_mm256_sub_pd(P.X, broadcast(Noise.OriginX)), broadcast(Noise.InvSpacingX));
+      const auto gy = _mm256_mul_pd(_mm256_sub_pd(P.Y, broadcast(Noise.OriginY)), broadcast(Noise.InvSpacingY));
+      const auto c = locate(Tile.Grain, gx, gy);
+      const auto s = fade(c.X), t = fade(c.Y);
+      const auto *a = Tile.Noise, *b = a + Tile.Grain.Width;
+      const auto top = lerp(_mm256_i32gather_pd(a, c.Index, 8), _mm256_i32gather_pd(a + 1, c.Index, 8), s);
+      const auto bottom = lerp(_mm256_i32gather_pd(b, c.Index, 8), _mm256_i32gather_pd(b + 1, c.Index, 8), s);
+      return lerp(top, bottom, t);
+   }
+
+   // filter_map_view::sample interpolates in double but returns a float per channel.
+
+   KOTUKU_TARGET_AVX2 __m256d component(const float *Data, const wide_cell &C) const {
+      const auto *next = Data + Tile.Field.Width;
+      const auto a = _mm256_cvtps_pd(_mm_i32gather_ps(Data, C.Index, 4));
+      const auto b = _mm256_cvtps_pd(_mm_i32gather_ps(Data + 1, C.Index, 4));
+      const auto c = _mm256_cvtps_pd(_mm_i32gather_ps(next, C.Index, 4));
+      const auto d = _mm256_cvtps_pd(_mm_i32gather_ps(next + 1, C.Index, 4));
+      const auto value = filter_simd_lerp(filter_simd_lerp(a, b, C.X), filter_simd_lerp(c, d, C.X), C.Y);
+      const auto v = _mm256_cvtps_pd(_mm256_cvtpd_ps(value));
+      return Field.Encoded ? _mm256_sub_pd(_mm256_add_pd(v, v), broadcast(1)) : v;
+   }
+
+   KOTUKU_TARGET_AVX2 __m256d project(wide_point P, double SX, double SY, double Offset, int Origin) const {
+      const auto q = _mm256_add_pd(_mm256_mul_pd(P.X, broadcast(SX)), _mm256_mul_pd(P.Y, broadcast(SY)));
+      const auto local = _mm256_sub_pd(_mm256_add_pd(q, broadcast(Offset)), broadcast(Origin));
+      return _mm256_sub_pd(local, broadcast(0.5));
+   }
+
+   KOTUKU_TARGET_AVX2 wide_point direction(wide_point P) {
+      const auto &m = Field.ToScene;
+      const auto &src = Field.Map->Source;
+      const auto cell = locate(Tile.Field, project(P, m.sx, m.shx, m.tx, src.OriginX),
+         project(P, m.shy, m.sy, m.ty, src.OriginY), src.OriginX, src.OriginY);
+      auto x = component(Tile.DX, cell), y = component(Tile.DY, cell);
+      auto len2 = _mm256_add_pd(_mm256_mul_pd(x, x), _mm256_mul_pd(y, y));
+      auto valid = _mm256_cmp_pd(len2, broadcast(FLOW_CURL_EPSILON * FLOW_CURL_EPSILON), _CMP_GE_OQ);
+      if (Strength < 1.0) {
+         x = _mm256_add_pd(broadcast((1.0 - Strength) * Base.X), _mm256_mul_pd(broadcast(Strength), x));
+         y = _mm256_add_pd(broadcast((1.0 - Strength) * Base.Y), _mm256_mul_pd(broadcast(Strength), y));
+         len2 = _mm256_add_pd(_mm256_mul_pd(x, x), _mm256_mul_pd(y, y));
+      }
+      const auto len = _mm256_sqrt_pd(len2);
+      const auto usable = _mm256_cmp_pd(len, broadcast(FLOW_CURL_EPSILON), _CMP_GE_OQ);
+      valid = (Strength < 1.0) ? _mm256_and_pd(valid, usable) : usable;
+      const auto divisor = _mm256_blendv_pd(broadcast(1), len, valid);
+      return { _mm256_blendv_pd(broadcast(Base.X), _mm256_div_pd(x, divisor), valid),
+         _mm256_blendv_pd(broadcast(Base.Y), _mm256_div_pd(y, divisor), valid) };
+   }
+
+   KOTUKU_TARGET_AVX2 bool sample(const double *X, const double *Y, const flow_lic_kernel &Kernel,
+      double StepLength, double *Result) {
+      const wide_point origin { _mm256_loadu_pd(X), _mm256_loadu_pd(Y) };
+      auto sum = _mm256_mul_pd(grain(origin), broadcast(Kernel.Weight[0]));
+      const auto centre = direction(origin);
+      for (double h : { -StepLength, StepLength }) {
+         wide_point a = origin, end = origin;
+         int traced = 0;
+         for (int k = 1; k <= Kernel.taps(); k++) {
+            const double position = double(k) * Kernel.TapStep;
+            while (double(traced) < position) {
+               a = end;
+               const auto v = traced ? direction(a) : centre;
+               end = advance(a, direction(advance(a, v, 0.5 * h)), h);
+               traced++;
+            }
+            const double t = position - double(traced - 1);
+            const auto p = (t IS 1.0) ? end : wide_point {
+               lerp(a.X, end.X, broadcast(t)), lerp(a.Y, end.Y, broadcast(t)) };
+            sum = _mm256_add_pd(sum, _mm256_mul_pd(grain(p), broadcast(Kernel.Weight[k])));
+         }
+      }
+      _mm256_storeu_pd(Result, _mm256_mul_pd(sum, broadcast(Kernel.Norm)));
+      return Valid;
+   }
+};
 
 } // namespace flow_lic_simd
 #endif
