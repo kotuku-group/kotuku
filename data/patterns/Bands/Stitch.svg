@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
+  <title>Stitch</title>
+  <desc>A horizontal seam of cross, running, blanket, herringbone or whip stitches in one or more rows.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Design">
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the whole band.  The repeat scales with it."/>
+        <xvg:param name="design" default="cross" label="Stitch">
+          <xvg:option value="cross" label="Cross"/>
+          <xvg:option value="running" label="Running"/>
+          <xvg:option value="blanket" label="Blanket"/>
+          <xvg:option value="herringbone" label="Herringbone"/>
+          <xvg:option value="whip" label="Whip"/>
+        </xvg:param>
+        <xvg:param name="spacing" type="number" default="20" min="0" max="64" step="1" clamp="true"
+          label="Spacing" desc="Extra space along the seam.  Herringbone keeps enough overlap for the crossings."/>
+        <xvg:param name="rows" type="int" default="1" min="1" max="4" step="1" clamp="true" label="Rows"
+          desc="Fit this many rows into the band."/>
+        <xvg:param name="stagger" type="bool" default="false" label="Stagger"
+          desc="Shift every second row by half a stitch."/>
+        <xvg:param name="reverse" type="bool" default="false" label="Reverse"
+          desc="Flip each row from top to bottom."/>
+      </xvg:group>
+
+      <xvg:group label="Thread">
+        <xvg:param name="strokeWidth" type="number" default="20" min="2" max="28" step="0.5" clamp="true"
+          label="Thread Width" desc="Thickness of the thread before scaling."/>
+        <xvg:param name="gap" type="number" default="7" min="0" max="10" step="0.5" clamp="true"
+          label="Crossing Gap" desc="Clear space beside the upper thread in cross and herringbone stitches."/>
+        <xvg:param name="pathStyle" default="solid" label="Path Style">
+          <xvg:option value="solid" label="Solid"/>
+          <xvg:option value="thread" label="Textured Thread"/>
+          <xvg:option value="inlaid" label="Inlaid"/>
+        </xvg:param>
+        <xvg:param name="fore" type="colour" default="#963e31" label="Thread Colour"/>
+        <xvg:param name="secondary" type="colour" default="none" label="Second Thread"
+          desc="Colour of the other diagonal or every second stitch.  None follows Thread Colour."/>
+        <xvg:param name="inlayColour" type="colour" default="#f5d28a" label="Inlay Colour"/>
+        <xvg:param name="ground" type="colour" default="#00000000" label="Background"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="secondInk" expr="if ($secondary = ('', 'none')) then $fore else $secondary"/>
+    <xvg:let name="herring" expr="$design = 'herringbone'"/>
+    <xvg:let name="paired" expr="$design = ('running', 'blanket', 'whip')"/>
+
+    <!-- Cross stitches have 84-unit diagonals in both axes.  Herringbone advances half a pitch
+         between diagonals, so the last crossing is (42 - pitch / 4) from the end in each axis. -->
+
+    <xvg:let name="clear" expr="$strokeWidth div 2 + $gap"/>
+    <xvg:let name="pitch" expr="if ($herring) then min((76 + $spacing, 168 - 2 * math:sqrt(2) * ($clear + 1)))
+      else if ($design = 'blanket') then 56 + $spacing
+      else if ($design = 'whip') then 24 + $strokeWidth + $spacing
+      else 84 + $strokeWidth + $spacing"/>
+    <xvg:let name="span" expr="if ($paired) then 2 * $pitch else $pitch"/>
+    <xvg:let name="height" expr="128 * $rows"/>
+    <xvg:let name="tileWidth" expr="max((1, round($span * $size div $height)))"/>
+
+    <!-- Clip the lower thread in its own coordinates before rotating it.  The cut ends run parallel
+         to the upper thread, and the gap remains transparent over any background. -->
+
+    <xvg:let name="crossing" expr="if ($herring) then $pitch * math:sqrt(2) div 4 else 0"/>
+    <clipPath id="stitchCrossing">
+      <path d="M-80,-20 H{$crossing - $clear} V20 H-80Z M80,-20 H{$crossing + $clear} V20 H80Z"/>
+    </clipPath>
+
+    <xvg:prolog><![CDATA[
+      (: Straight stitches run along the local x axis.  Skew the fine highlights across the
+         thread to suggest a twist.  On the blanket stitch they follow the curved foot. :)
+
+      declare function local:sew($d, $ink) {
+        let $w := $strokeWidth
+        return if ($pathStyle = 'thread') then
+          let $shade := (xvg:darken($ink, 0.14), $ink)[1],
+            $light := (xvg:lighten($ink, 0.24), $ink)[1],
+            $twist := if ($design = 'blanket') then 0 else -32
+          return (
+            <path d="{$d}" stroke="{$shade}" stroke-width="{$w}"/>,
+            <path d="{$d}" stroke="{$ink}" stroke-width="{$w * 0.82}"/>,
+            <path d="{$d}" stroke="{$light}" stroke-opacity="0.38" stroke-width="{$w * 0.48}"/>,
+            <path d="{$d}" stroke="{$light}" stroke-opacity="0.68" stroke-width="{$w * 0.72}"
+              transform="skewX({$twist})" stroke-linecap="butt" stroke-dasharray="{$w * 0.13} {$w * 0.24}"/>)
+        else (
+          <path d="{$d}" stroke="{$ink}" stroke-width="{$w}"/>,
+          if ($pathStyle = 'inlaid') then
+            <path d="{$d}" stroke="{$inlayColour}" stroke-width="{$w * 0.4}"/>
+          else ())
+      };
+
+      (: Draw a stitch from (-dx,-dy) to (dx,dy) about its centre.  The two arms of a cross
+         share a centre.  In herringbone each arm passes over the previous stitch and under the next. :)
+
+      declare function local:straight($x, $dx, $dy, $ink, $under) {
+        let $angle := xvg:deg(math:atan2($dy, $dx)),
+          $half := math:sqrt($dx * $dx + $dy * $dy),
+          $arm := local:sew(concat('M', -$half, ',0 H', $half), $ink)
+        return <g transform="translate({$x},64) rotate({$angle})">{
+          if ($under) then <g clip-path="url(#stitchCrossing)">{$arm}</g> else $arm
+        }</g>
+      };
+
+      (: The foot of a blanket stitch turns along the edge and catches the next upright. :)
+
+      declare function local:stitch($x, $ink) {
+        if ($design = 'running') then local:straight($x, 42, 0, $ink, false())
+        else if ($design = 'whip') then local:straight($x, 28, -42, $ink, false())
+        else
+          let $d := concat('M0,22 V84 Q0,106 22,106 Q', $pitch * 0.7, ',106 ', $pitch, ',84')
+          return <g transform="translate({$x},0)">{local:sew($d, $ink)}</g>
+      };
+    ]]></xvg:prolog>
+
+    <g id="stitchRepeat" fill="none" stroke-linecap="round">
+      <xvg:query>
+        if ($paired) then (local:stitch($pitch div 2, $fore), local:stitch($pitch * 1.5, $secondInk))
+        else (local:straight(if ($herring) then $pitch else $pitch div 2, 42, -42, $secondInk, true()),
+          local:straight($pitch div 2, 42, 42, $fore, $herring))
+      </xvg:query>
+    </g>
+
+    <!-- Include neighbouring repeats for stitches and staggered rows that cross the tile edges. -->
+
+    <pattern id="pidBandsStitch" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 {$span} {$height}" preserveAspectRatio="none">
+      <rect width="{$span}" height="{$height}" fill="param(ground)"/>
+      <xvg:query>
+        for $row in 0 to $rows - 1
+        let $shift := if ($stagger and $row mod 2 = 1) then -$pitch div 2 else 0,
+          $y := 128 * (if ($reverse) then $row + 1 else $row)
+        return <g transform="translate({$shift},{$y}) scale(1,{if ($reverse) then -1 else 1})">
+          <use href="#stitchRepeat" x="{-$span}"/>
+          <use href="#stitchRepeat"/>
+          <use href="#stitchRepeat" x="{$span}"/>
+        </g>
+      </xvg:query>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBandsStitch)"/>
+</svg>

@@ -10,7 +10,7 @@
   <defs>
     <xvg:params>
       <xvg:group label="Finish">
-        <xvg:param name="metal" type="colour" default="#9aa1a9" alpha="false" label="Metal"/>
+        <xvg:param name="metal" type="colour" default="#9aa1a9" label="Metal"/>
       </xvg:group>
     </xvg:params>
 

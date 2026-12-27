@@ -89,9 +89,9 @@
           <xvg:option value="rows" label="Alternate Rows"/>
           <xvg:option value="diagonals" label="Diagonals (three colours)"/>
         </xvg:param>
-        <xvg:param name="baseColour" type="colour" default="#161616" alpha="false" label="Discs"/>
-        <xvg:param name="secondary" type="colour" default="#d4572b" alpha="false" label="Second Discs"/>
-        <xvg:param name="tertiary" type="colour" default="#2e7f86" alpha="false" label="Third Discs"/>
+        <xvg:param name="baseColour" type="colour" default="#161616" label="Discs"/>
+        <xvg:param name="secondary" type="colour" default="#d4572b" label="Second Discs"/>
+        <xvg:param name="tertiary" type="colour" default="#2e7f86" label="Third Discs"/>
         <xvg:param name="tiles" default="plain" label="Tile Colours">
           <xvg:option value="plain" label="Plain"/>
           <xvg:option value="alternate" label="Alternate (two colours)"/>
@@ -99,13 +99,13 @@
           <xvg:option value="swapRows" label="Swap Every Other Row"/>
           <xvg:option value="swapColumns" label="Swap Every Other Column"/>
         </xvg:param>
-        <xvg:param name="ground" type="colour" default="#f1efe8" alpha="false" label="Tiles"/>
-        <xvg:param name="alternateGround" type="colour" default="#e2c79b" alpha="false" label="Second Tiles"/>
-        <xvg:param name="grout" type="colour" default="#d9d6cc" alpha="false" label="Grout"/>
-        <xvg:param name="ringColour" type="colour" default="#dba33c" alpha="false" label="Rings"/>
-        <xvg:param name="overlapColour" type="colour" default="#d4572b" alpha="false" label="Overlap"/>
-        <xvg:param name="highlight" type="colour" default="#d4572b" alpha="false" label="Centres"/>
-        <xvg:param name="outline" type="colour" default="#b98a35" alpha="false" label="Outline"/>
+        <xvg:param name="ground" type="colour" default="#f1efe8" label="Tiles"/>
+        <xvg:param name="alternateGround" type="colour" default="#e2c79b" label="Second Tiles"/>
+        <xvg:param name="grout" type="colour" default="#d9d6cc" label="Grout"/>
+        <xvg:param name="ringColour" type="colour" default="#dba33c" label="Rings"/>
+        <xvg:param name="overlapColour" type="colour" default="#d4572b" label="Overlap"/>
+        <xvg:param name="highlight" type="colour" default="#d4572b" label="Centres"/>
+        <xvg:param name="outline" type="colour" default="#b98a35" label="Outline"/>
         <xvg:param name="seeThrough" default="none" label="See Through">
           <xvg:option value="none" label="None"/>
           <xvg:option value="grout" label="Grout"/>
@@ -118,7 +118,7 @@
           desc="Darkens the discs towards their flat sides."/>
         <xvg:param name="depth" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Depth"
           desc="Raises the discs above a soft shadow."/>
-        <xvg:param name="shadow" type="colour" default="#14110d" alpha="false" label="Shadow"/>
+        <xvg:param name="shadow" type="colour" default="#14110d" label="Shadow"/>
       </xvg:group>
 
       <xvg:group label="Variety">
@@ -126,11 +126,11 @@
           desc="Share of tiles that are turned at random."/>
         <xvg:param name="mixed" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
           label="Mixed Colours" desc="Share of tiles with discs in one of the mixed colours."/>
-        <xvg:param name="mixedColour" type="colour" default="#2e7f86" alpha="false" label="Mixed Colour 1"/>
-        <xvg:param name="mixedColour2" type="colour" default="#dba33c" alpha="false" label="Mixed Colour 2"/>
+        <xvg:param name="mixedColour" type="colour" default="#2e7f86" label="Mixed Colour 1"/>
+        <xvg:param name="mixedColour2" type="colour" default="#dba33c" label="Mixed Colour 2"/>
         <xvg:param name="blank" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Blank"
           desc="Share of tiles left without discs."/>
-        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
       </xvg:group>
     </xvg:params>
 
@@ -249,13 +249,13 @@
 
       (: Shares out $share of the tiles in a random order, as a map from a tile to its place in that order :)
 
-      declare function local:choose($share, $seed) {
+      declare function local:choose($share, $salt) {
         let $count := round($share * $columns * $rows)
         return if ($count = 0) then map {}
           else map:merge(
             for $cell at $place in (
               for $cell in 0 to $columns * $rows - 1
-              order by local:random($variation * 1.37 + $seed * 53.7 + $cell * 7.31)
+              order by local:random($seed * 1.37 + $salt * 53.7 + $cell * 7.31)
               return $cell)
             where $place <= $count
             return map:entry($cell, $place))
@@ -529,7 +529,7 @@
           $on := if ($tiles = 'plain') then 0 else local:ground($c, $r)
         return if ($blank = 0 or ($blank != 1 and empty(map:get($bare, $cell)))) then
             let $turn := if ($turned = 1 or ($turned > 0 and exists(map:get($spun, $cell)))) then
-              floor(4 * local:random($variation * 2.17 + $cell * 3.79)) else local:turn($c, $r)
+              floor(4 * local:random($seed * 2.17 + $cell * 3.79)) else local:turn($c, $r)
             return <use href="#geometricHalfDiscs-tile{$colour}-{$on}"
               transform="translate({$x},{$y}) rotate({90 * $turn},{$half},{$half})"/>
           else if ($clear and $on != 2) then ()

@@ -12,7 +12,7 @@
     satin or unidirectional cloth.  direction lays the tows straight or on the bias.  tows sets their count across
     the tile, rounded to suit the weave.  crimp controls how steeply they bend and gap sets the space between them.
     filament controls strand contrast and drape scales the waves in the cloth.  irregularity varies the path and
-    tilt of the tows.  variation selects another piece of cloth.
+    tilt of the tows.  seed selects another piece of cloth.
 
     reflectivity controls the strength of the reflections and polish sharpens them.  coat adds clear resin.
     environment selects a panorama or none for the built-in studio.  brightness, saturation and rotation adjust
@@ -42,7 +42,7 @@
         <xvg:param name="filament" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Filaments"/>
         <xvg:param name="drape" type="number" default="0.5" min="0" max="2" step="0.05" clamp="true" label="Drape"/>
         <xvg:param name="irregularity" type="number" default=".3" min="0" max="2" step="0.05" clamp="true" label="Irregularity"/>
-        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
       </xvg:group>
 
       <xvg:group label="Finish">
@@ -77,7 +77,7 @@
     <xvg:let name="bias" expr="if ($direction = 'bias') then 1 else 0"/>
     <xvg:let name="columns" expr="$repeat * max((1, round($tows * (if ($bias = 1) then 0.7071 else 1) div $repeat)))"/>
     <xvg:let name="pitch" expr="640 div $columns * (if ($bias = 1) then 0.7071 else 1)"/>
-    <xvg:let name="salt" expr="($variation * 7.139) mod 100"/>
+    <xvg:let name="salt" expr="($seed * 7.139) mod 100"/>
     <xvg:let name="width" expr="1 - 0.02 * $gap"/>
     <xvg:let name="tilt" expr="0.4 * $crimp * $bent"/>
     <xvg:let name="sway" expr="0.39 * $drape"/>
@@ -165,9 +165,9 @@
       <!-- Bend the grid before working out which tow is on top.  The fibres, shadows and relief then follow
            the same curves.  Limit the shift for wide tows so that the fibres stay nearly parallel. -->
 
-      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125" period="8" seed="{$variation + 13}"
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125" period="8" seed="{$seed + 13}"
         numOctaves="2" persistence="0.36" outputMode="height" resolutionScale="0.5" result="shiftX"/>
-      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125" period="8" seed="{$variation + 17}"
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125" period="8" seed="{$seed + 17}"
         numOctaves="2" persistence="0.36" outputMode="height" resolutionScale="0.5" result="shiftY"/>
       <xvg:feMath in="shiftX" operator="pack" in2="shiftY" outputMode="vector" result="shifts"/>
       <xvg:feMath in="shifts" operator="subtract" valueB="0.5" outputMode="vector" result="offsets"/>
@@ -305,12 +305,12 @@
       <!-- Trace strands along the sheet and add fine grain to break up long reflections.  The seeding lattice
            spans 20 by 160 cells in one tile and both wavelengths divide the tile evenly. -->
 
-      <xvg:feFlow mode="streamlines" x="0" y="0" width="640" height="640" seed="{$variation + 3}"
+      <xvg:feFlow mode="streamlines" x="0" y="0" width="640" height="640" seed="{$seed + 3}"
         fieldMode="perlinAngle" angle="0" fieldStrength="0.06" wavelengthX="64" wavelengthY="20"
         cellWidth="32" cellHeight="4" periodX="20" periodY="160" originX="16" originY="16"
         density="3" steps="18" stepLength="3.8" strandWidth="1.25" widthJitter="0.25" heightJitter="0.65"
         peakHeight="1" taper="0.42" profile="parabola" result="sheet"/>
-      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.125 0.5" period="80 320" seed="{$variation + 7}"
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.125 0.5" period="80 320" seed="{$seed + 7}"
         x="0" y="0" width="640" height="640" numOctaves="2" persistence="0.7" outputMode="height" result="grain"/>
       <xvg:feMath in="grain" operator="subtract" valueB="0.5" result="detail"/>
       <xvg:feMath in="detail" operator="multiply" valueB="0.62" result="spark"/>

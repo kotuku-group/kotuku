@@ -6,9 +6,9 @@
   <defs>
     <xvg:params>
       <xvg:group label="Tile Colours">
-        <xvg:param name="mid" type="colour" default="#4a4a4d" alpha="false" label="Ground"/>
-        <xvg:param name="bkgd" type="colour" default="#ecebe6" alpha="false" label="Bands"/>
-        <xvg:param name="fore" type="colour" default="#ecebe6" alpha="false" label="Jewels"/>
+        <xvg:param name="mid" type="colour" default="#4a4a4d" label="Ground"/>
+        <xvg:param name="bkgd" type="colour" default="#ecebe6" label="Bands"/>
+        <xvg:param name="fore" type="colour" default="#ecebe6" label="Jewels"/>
       </xvg:group>
     </xvg:params>
 

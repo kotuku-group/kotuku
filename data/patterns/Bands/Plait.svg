@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
+  <title>Plait</title>
+  <desc>A horizontal border of three interlaced strands with alternating over and under crossings.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Stroke">
+        <xvg:param name="pathStyle" default="solid" label="Path Style">
+          <xvg:option value="solid" label="Solid"/>
+          <xvg:option value="double" label="Double"/>
+          <xvg:option value="inlaid" label="Inlaid"/>
+          <xvg:option value="dashed" label="Dashed"/>
+          <xvg:option value="dotted" label="Dotted"/>
+        </xvg:param>
+        <xvg:param name="strokeWidth" type="number" default="19.5" min="1" max="22" step="0.5" clamp="true"
+          label="Stroke Width" desc="Total width of each strand.  Dashes and dots use a lighter stroke."/>
+        <xvg:param name="fore" type="colour" default="#888" label="Stroke Colour"/>
+        <xvg:param name="secondary" type="colour" default="none" label="Second Strand"
+          desc="Colour of the second strand.  None follows Stroke Colour."/>
+        <xvg:param name="tertiary" type="colour" default="none" label="Third Strand"
+          desc="Colour of the third strand.  None follows Stroke Colour."/>
+        <xvg:param name="inlayColour" type="colour" default="#f5d28a" label="Inlay Colour"
+          desc="Colour of the centre stripe in the inlaid style."/>
+        <xvg:param name="lineCap" default="round" label="Dash Ends">
+          <xvg:option value="round" label="Rounded"/>
+          <xvg:option value="butt" label="Flat"/>
+        </xvg:param>
+      </xvg:group>
+
+      <xvg:group label="Border">
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the band.  The repeat scales with it."/>
+        <xvg:param name="railSize" type="number" default="0" min="0" max="12" step="0.5" clamp="true"
+          label="Rail Size" desc="Width of the top and bottom rails.  The design shrinks to fit between them."/>
+        <xvg:param name="railGap" type="number" default="4" min="0" max="12" step="0.5" clamp="true"
+          label="Rail Gap" desc="Space between the rails and the design."/>
+        <xvg:param name="gap" type="number" default="2" min="0" max="8" step="0.25" clamp="true"
+          label="Crossing Gap" desc="Clear space beside the upper strand.  Broken lines skip whole marks."/>
+        <xvg:param name="reverse" type="bool" default="false" label="Reverse Weave"
+          desc="Swaps which diagonal passes over the other."/>
+        <xvg:param name="ground" type="colour" default="#00000000" label="Background"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- Shrink the design to leave room for the rails. -->
+
+    <xvg:let name="fit" expr="if ($railSize > 0) then 1 - ($railSize + $railGap) div 64 else 1"/>
+
+    <!-- Round the repeat to a whole number of pixels so that the tile stays sharp at any size. -->
+
+    <xvg:let name="tileWidth" expr="max((1, round(156 * $fit * $size div 128)))"/>
+
+    <xvg:let name="secondaryInk" expr="if ($secondary = ('', 'none')) then $fore else $secondary"/>
+    <xvg:let name="tertiaryInk" expr="if ($tertiary = ('', 'none')) then $fore else $tertiary"/>
+
+    <!-- Each strand advances 78 units from crest to trough.  At 60 degrees the straight sides would
+         meet 39 times sqrt(3) units above the centre.  Round the bend to touch the edge of the band. -->
+
+    <xvg:let name="broken" expr="$pathStyle = 'dashed' or $pathStyle = 'dotted'"/>
+    <xvg:let name="weight" expr="if ($broken) then ($strokeWidth + 2) div 3 else $strokeWidth"/>
+    <xvg:let name="slope" expr="math:sqrt(3)"/>
+    <xvg:let name="apex" expr="39 * $slope"/>
+    <xvg:let name="radius" expr="$apex - 64 + $weight * 0.5"/>
+    <xvg:let name="leg" expr="52 - $radius * $slope"/>
+    <xvg:let name="centre" expr="$radius + $weight * 0.5 - 64"/>
+
+    <xvg:prolog><![CDATA[
+      (: One visible turn starts under a descending strand, passes over the next one and ends under
+         an ascending strand.  Concentric arcs keep the double outline parallel through the bend. :)
+
+      declare function local:turn($offset, $start, $end) {
+        let $r := $radius + $offset,
+          $x := $r * $slope * 0.5,
+          $y := $centre - $r * 0.5
+        return concat('M', -$x - $start * 0.5, ',', $y + $start * $slope * 0.5,
+          ' L', -$x, ',', $y, ' A', $r, ',', $r, ' 0 0 1 ', $x, ',', $y,
+          ' L', $x + $end * 0.5, ',', $y + $end * $slope * 0.5)
+      };
+
+      declare function local:strand($offset, $width) {
+        <path d="{local:turn($offset, $leg + 52, $leg)}" stroke-width="{$width}"/>
+      };
+
+      (: Place a mark at the crest and at the overpass.  Start and finish in spaces so nothing
+         cuts through a dash or dot as the crossing gap changes. :)
+
+      declare function local:stitches() {
+        let $dots := $pathStyle = 'dotted',
+          $arc := $radius * math:pi() div 3,
+          $span := $leg + $arc,
+          $step := max((3, $weight)) * (if ($dots) then 1.4 else 2.3),
+          $pitch := $span div max((2, round($span div $step))),
+          $cap := if ($dots) then 'round' else $lineCap,
+          $dash := if ($dots) then 0.01 else $pitch * 0.8 - (if ($cap = 'round') then $weight else 0),
+          $margin := $gap + (if ($cap = 'round') then $weight else 0.75 * $weight),
+          $clear := $margin * 2 div $slope + $dash * 0.5,
+          $start := $leg + (floor((52 - $clear) div $pitch) + 0.5) * $pitch,
+          $end := $leg - (ceiling($clear div $pitch) - 0.5) * $pitch
+        return <path d="{local:turn(0, $start, $end)}" stroke-width="{$weight}"
+          stroke-linecap="{$cap}" stroke-dasharray="{$dash} {$pitch - $dash}"
+          stroke-dashoffset="{($pitch + $dash) * 0.5}"/>
+      };
+    ]]></xvg:prolog>
+
+    <!-- Cut the ends parallel to the strands above them.  The clip removes the entire crossing,
+         including the transparent channel of a double strand. -->
+
+    <xvg:let name="cut" expr="$strokeWidth + 2 * $gap"/>
+    <clipPath id="plaitCrossing">
+      <path d="M-26,{$apex - $cut} l-90,{-90 * $slope} h180Z"/>
+    </clipPath>
+
+    <g id="plaitTurn" fill="none" stroke="param(fore)" transform="scale({if ($reverse) then -1 else 1},1)">
+      <g xvg:if="not($broken)" clip-path="url(#plaitCrossing)">
+        <xvg:query><![CDATA[
+          if ($pathStyle = 'double') then
+            for $side in (-1, 1)
+            return local:strand($side * $strokeWidth div 3, $strokeWidth div 3)
+          else if ($pathStyle = 'inlaid') then
+            (local:strand(0, $strokeWidth), <g stroke="{$inlayColour}">{local:strand(0, $strokeWidth * 0.5)}</g>)
+          else local:strand(0, $strokeWidth)
+        ]]></xvg:query>
+      </g>
+      <g xvg:if="$broken">
+        <xvg:query>local:stitches()</xvg:query>
+      </g>
+    </g>
+
+    <!-- Six turns complete the weave.  A strand that crests at one turn reaches its trough 78 units later, so
+         each colour returns after 156 units.  Carry the neighbours across both tile edges. -->
+
+    <pattern id="pidBandsPlait" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 {156 * $fit} 128" preserveAspectRatio="none">
+      <rect width="156" height="128" fill="param(ground)"/>
+      <path xvg:if="$railSize > 0" fill="param(fore)"
+        d="M0,0 H156 V{$railSize} H0Z M0,{128 - $railSize} H156 V128 H0Z"/>
+      <g transform="translate(0,{64 - 64 * $fit}) scale({$fit})">
+        <use href="#plaitTurn" transform="translate(-13,64)">
+          <xvg:param name="fore" expr="$tertiaryInk"/>
+        </use>
+        <use href="#plaitTurn" transform="translate(-39,64) scale(1,-1)"/>
+        <use href="#plaitTurn" transform="translate(39,64)"/>
+        <use href="#plaitTurn" transform="translate(13,64) scale(1,-1)">
+          <xvg:param name="fore" expr="$secondaryInk"/>
+        </use>
+        <use href="#plaitTurn" transform="translate(91,64)">
+          <xvg:param name="fore" expr="$secondaryInk"/>
+        </use>
+        <use href="#plaitTurn" transform="translate(65,64) scale(1,-1)">
+          <xvg:param name="fore" expr="$tertiaryInk"/>
+        </use>
+        <use href="#plaitTurn" transform="translate(143,64)">
+          <xvg:param name="fore" expr="$tertiaryInk"/>
+        </use>
+        <use href="#plaitTurn" transform="translate(117,64) scale(1,-1)"/>
+        <use href="#plaitTurn" transform="translate(195,64)"/>
+        <use href="#plaitTurn" transform="translate(169,64) scale(1,-1)">
+          <xvg:param name="fore" expr="$secondaryInk"/>
+        </use>
+      </g>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBandsPlait)"/>
+</svg>

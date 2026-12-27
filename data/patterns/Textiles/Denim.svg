@@ -1,82 +1,162 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
-<svg xmlns="http://www.w3.org/2000/svg"
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="480" height="480" viewBox="0 0 480 480" preserveAspectRatio="xMidYMid slice">
   <title>Denim</title>
-  <desc>A repeating indigo denim in a 3/1 twill, with white weft ribs, streaky ring-dyed warp, slubs and faint
-    stonewashed fading.</desc>
+  <desc>Denim in a 3/1 right-hand twill.  The warp is ring-dyed, so its white core shows wherever the threads
+    have been rubbed, and the undyed weft shows between them as fine diagonal ribs.  Lighting comes from above and
+    slightly to the left.</desc>
 
   <defs>
-    <radialGradient id="gradTextilesDenimFade">
-      <stop offset="0" stop-color="#fff" stop-opacity=".1"/>
-      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
-    </radialGradient>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#284678" alpha="false" label="Base Colour"/>
+        <xvg:param name="weft" type="colour" default="#dfe5eaae" alpha="true" label="Weft"/>
+      </xvg:group>
 
-    <pattern id="pidTextilesDenim" patternUnits="userSpaceOnUse" width="96" height="96" viewBox="0 0 96 96">
-      <rect width="96" height="96" fill="#2f4c78"/>
-      <circle cx="60.23" cy="72.96" r="9.83" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="-4.77" cy="40.16" r="7.16" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="91.23" cy="40.16" r="7.16" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="20.99" cy="25.93" r="12.31" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="77.1" cy="21.55" r="8.17" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="2.7" cy="31.25" r="15.72" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="98.7" cy="31.25" r="15.72" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="53.67" cy="83.55" r="8.09" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="66.29" cy="-5.85" r="13.58" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="66.29" cy="90.15" r="13.58" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="81.58" cy="50.9" r="10.39" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="10.43" cy="30.57" r="11.79" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="106.43" cy="30.57" r="11.79" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="77.92" cy="68.79" r="11.26" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="22.65" cy="37.31" r="11.74" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="54.17" cy="63.28" r="10.38" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="78.67" cy="32.78" r="14.67" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="2.44" cy="11.05" r="11.34" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="2.44" cy="107.05" r="11.34" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="98.44" cy="11.05" r="11.34" fill="url(#gradTextilesDenimFade)"/>
-      <circle cx="98.44" cy="107.05" r="11.34" fill="url(#gradTextilesDenimFade)"/>
+      <xvg:group label="Fabric">
+        <xvg:param name="size" type="number" default=".8" min="0.5" max="4" step="0.05" clamp="true"
+          label="Thread Size"/>
+        <xvg:param name="relief" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Relief"/>
+        <xvg:param name="wash" type="number" default=".7" min="0" max="3" step="0.05" clamp="true" label="Wash"/>
+        <xvg:param name="streaks" type="number" default=".5" min="0" max="3" step="0.05" clamp="true" label="Streaks"/>
+        <xvg:param name="slubs" type="number" default="1" min="0" max="3" step="0.05" clamp="true" label="Slubs"/>
+        <xvg:param name="fuzz" type="number" default="1" min="0" max="4" step="0.05" clamp="true" label="Fuzz"/>
+        <xvg:param name="irregularity" type="number" default="1" min="0" max="2" step="0.05" clamp="true"
+          label="Irregularity"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+    </xvg:params>
 
-      <g fill="none">
-      <path stroke="#000" stroke-opacity=".1" stroke-width="1.4" d="
-        M1,0v96M7,0v96M31,0v96M33,0v96M49,0v96M51,0v96M55,0v96M69,0v96"/>
-      <path stroke="#000" stroke-opacity=".18" stroke-width="1.4" d="M19,0v96M23,0v96M63,0v96M67,0v96M73,0v96M77,0v96"/>
-      <path stroke="#fff" stroke-opacity=".06" stroke-width="1.4" d="M9,0v96M27,0v96M75,0v96M79,0v96"/>
-      <path stroke="#fff" stroke-opacity=".12" stroke-width="1.4" d="
-        M13,0v96M25,0v96M37,0v96M43,0v96M45,0v96M59,0v96M81,0v96M87,0v96M91,0v96M93,0v96"/>
-      <path stroke="#fff" stroke-opacity=".2" stroke-width="1.4" d="
-        M3,0v96M5,0v96M11,0v96M17,0v96M21,0v96M29,0v96M39,0v96M41,0v96M57,0v96M71,0v96M83,0v96"/>
-      <!-- Weft ribs -->
-      <path stroke="#e8edf2" stroke-opacity=".26" stroke-width="1.4" d="
-        M-64,96l64,-96M-56,96l64,-96M-48,96l64,-96M-40,96l64,-96M-32,96l64,-96M-24,96l64,-96M-16,96l64,-96
-        M-8,96l64,-96M0,96l64,-96M8,96l64,-96M16,96l64,-96M24,96l64,-96M32,96l64,-96M40,96l64,-96M48,96l64,-96
-        M56,96l64,-96M64,96l64,-96M72,96l64,-96M80,96l64,-96M88,96l64,-96M96,96l64,-96"/>
-      <path stroke="#0b1830" stroke-opacity=".22" stroke-width="1" d="
-        M0,6h96M0,12h96M0,15h96M0,18h96M0,24h96M0,69h96M0,78h96M0,93h96"/>
-      <path stroke="#0b1830" stroke-opacity=".3" stroke-width="1" d="
-        M0,3h96M0,9h96M0,21h96M0,27h96M0,33h96M0,39h96M0,42h96M0,48h96M0,54h96M0,63h96M0,72h96M0,81h96"/>
-      <path stroke="#0b1830" stroke-opacity=".38" stroke-width="1" d="
-        M0,0h96M0,30h96M0,36h96M0,45h96M0,51h96M0,57h96M0,60h96M0,66h96M0,75h96M0,84h96M0,87h96M0,90h96"/>
-      <!-- Grooves between warp threads -->
-      <path stroke="#000" stroke-opacity=".12" stroke-width=".4" d="
-        M0,0v96M2,0v96M4,0v96M6,0v96M8,0v96M10,0v96M12,0v96M14,0v96M16,0v96M18,0v96M20,0v96M22,0v96M24,0v96M26,0v96
-        M28,0v96M30,0v96M32,0v96M34,0v96M36,0v96M38,0v96M40,0v96M42,0v96M44,0v96M46,0v96M48,0v96M50,0v96M52,0v96
-        M54,0v96M56,0v96M58,0v96M60,0v96M62,0v96M64,0v96M66,0v96M68,0v96M70,0v96M72,0v96M74,0v96M76,0v96M78,0v96
-        M80,0v96M82,0v96M84,0v96M86,0v96M88,0v96M90,0v96M92,0v96M94,0v96"/>
-      <path stroke="#000" stroke-opacity=".14" stroke-width="1.6" stroke-linecap="round" d="
-        M35,27.36v4.63M61,8.5v12.01M35,48.52v13.99M53,27.99v6.63M49,36.17v12.7M65,26.04v10.34M39,41.99v6.58
-        M33,60.29v6.99M57,77.74v13.61M41,77.45v12.38M29,3.1v8.57M95,49.83v6.89M15,77.78v4.45M89,49.18v5.98
-        M55,55.39v4.13M21,48.31v6.39M17,79.06v4.08M11,49.48v8.9M79,85.11v4.53"/>
-      <path stroke="#fff" stroke-opacity=".16" stroke-width="1.6" stroke-linecap="round" d="
-        M41,92.6v3.4M41,0v9.65M91,62.93v10.33M19,1.93v8.27M15,4.24v10.15M91,56.29v9.51M9,10.38v9.36M43,30.13v13.59
-        M77,65.37v5.03M43,1.1v8.15M3,36.15v9.89M81,60.22v8.66M45,58.45v6.79M75,5.82v10.76M23,34.94v7.13
-        M77,25.36v11.87M3,93.25v2.75M3,0v8.09M65,21.36v12.04M23,65.09v10.5M77,30.91v7.34M95,62.42v12.85M29,75.55v4.34
-        M35,32.65v12.28M79,33.15v5.3M35,44.61v10.34M73,39.31v13.21M1,45.83v12.33M65,41.7v13.5M29,82.71v12.58
-        M69,39.72v13.39M43,12.04v13.72M7,33.78v5.97M15,16.45v11.92M51,4.79v6.71M67,49.89v4.51M1,82.27v11.75
-        M7,6.57v13.75M9,33.72v10.47M47,25.43v13.88M17,53.33v11.16M11,54.41v4.43M83,75.13v7.8"/>
-      </g>
+    <!-- Each row of the draft is a weft thread, which floats over the warp where there is a 0.  The 0 moves one warp to
+         the left on each row down, for ribs that lean to the right.
+
+         The twill repeats after four threads, so the tile holds a multiple of four each way and the ribs carry on into
+         the next tile. -->
+
+    <xvg:let name="draft" expr="'0111/1110/1101/1011'"/>
+    <xvg:let name="warps" expr="4 * round(40 div $size)"/>
+    <xvg:let name="wefts" expr="4 * round(30 div $size)"/>
+    <xvg:let name="across" expr="480 div $warps"/>
+    <xvg:let name="down" expr="480 div $wefts"/>
+    <xvg:let name="depth" expr="0.38 * $across * $relief"/>
+
+    <!-- The filter region extends 16 units beyond the tile on every side, so that the blurs and the lighting see the
+         threads of the neighbouring tiles.  Every generator repeats after 480 units and nothing repeats sooner. -->
+
+    <filter id="textilesDenimFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="-16" y="-16" width="512" height="512" color-interpolation-filters="sRGB">
+
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$depth}" normalScale="{0.5 * $depth}" normalEdge="repeat"
+        ao="exposure" roughness="finishRoughness" metallic="finishMetallic" reflectivity="finishReflectivity"/>
+
+      <!-- Weave: the relief of the threads, a random value for each thread, and a mask of the warp. -->
+
+      <xvg:feWeave pattern="custom" draft="{$draft}" content="height" outputMode="height"
+        warpSpacing="{$across}" weftSpacing="{$down}" warpWidth="98%" weftWidth="80%" crimp="0.55" twist="0.7"
+        twistDepth="0.3" fibreDepth="0.25" slub="{0.2 * $slubs}" wobble="{0.16 * $irregularity}" wobbleScale="22"
+        heightJitter="0.25" periodX="{$warps}" periodY="{$wefts}" seed="{$seed}" result="threads"/>
+      <xvg:feWeave pattern="custom" draft="{$draft}" content="id" outputMode="height"
+        warpSpacing="{$across}" weftSpacing="{$down}" warpWidth="98%" weftWidth="80%"
+        slub="{0.2 * $slubs}" wobble="{0.16 * $irregularity}" wobbleScale="22"
+        periodX="{$warps}" periodY="{$wefts}" seed="{$seed}" result="thread"/>
+      <xvg:feWeave pattern="custom" draft="{$draft}" shading="0"
+        warpColour="#fff" weftColour="#000" gapColour="#000"
+        warpSpacing="{$across}" weftSpacing="{$down}" warpWidth="98%" weftWidth="80%"
+        slub="{0.2 * $slubs}" wobble="{0.16 * $irregularity}" wobbleScale="22"
+        periodX="{$warps}" periodY="{$wefts}" seed="{$seed}" result="face"/>
+
+      <!-- Uneven yarn: long streaks that follow a thread or two, and broader bands of heavier dye. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$warps div 960} {7 div 480}" period="{$warps div 2} 7"
+        numOctaves="2" seed="{$seed + 11}" outputMode="height" result="streak"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{34 div 480} {3 div 480}" period="34 3"
+        numOctaves="3" seed="{$seed + 23}" outputMode="height" result="band"/>
+
+      <!-- Wash: soft clouds where the cloth has been rubbed, with a finer mottle. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{5 div 480}" period="5" numOctaves="5" persistence="0.6"
+        seed="{$seed + 37}" outputMode="height" result="cloud"/>
+
+      <xvg:feMath in="streak" operator="subtract" valueB="0.5" result="s1"/>
+      <xvg:feMath in="s1" operator="multiply" valueB="{0.55 * $streaks}" result="s2"/>
+      <xvg:feMath in="band" operator="subtract" valueB="0.5" result="s3"/>
+      <xvg:feMath in="s3" operator="multiply" valueB="{0.42 * $streaks}" result="s4"/>
+      <xvg:feMath in="thread" operator="subtract" valueB="0.5" result="s5"/>
+      <xvg:feMath in="s5" operator="multiply" valueB="{0.16 * $streaks}" result="s6"/>
+      <xvg:feMath in="s2" operator="add" in2="s4" result="s7"/>
+      <xvg:feMath in="s7" operator="add" in2="s6" result="uneven"/>
+
+      <!-- The dye wears from the crowns first, and further down the thread where the cloth has been rubbed harder. -->
+
+      <xvg:feMath in="cloud" operator="subtract" valueB="0.5" result="w1"/>
+      <xvg:feMath in="w1" operator="multiply" valueB="{0.32 * $wash}" result="w2"/>
+      <xvg:feMath in="uneven" operator="multiply" valueB="{0.6 + 0.4 * $wash}" result="w3"/>
+      <xvg:feMath in="w2" operator="add" in2="w3" result="w4"/>
+      <xvg:feMath in="threads" operator="subtract" valueB="0.5" result="w5"/>
+      <xvg:feMath in="w5" operator="multiply" valueB="{0.35 * $wash}" result="w6"/>
+      <xvg:feMath in="w4" operator="add" in2="w6" result="w7"/>
+      <xvg:feMath in="w7" operator="add" valueB="{0.05 * $wash - 0.03}" result="w8"/>
+      <xvg:feMath in="w8" operator="clamp" valueB="0" valueC="0.85" result="fade"/>
+      <xvg:feMath in="uneven" operator="multiply" valueB="0.7" result="d1"/>
+      <xvg:feMath in="d1" operator="add" valueB="1" result="d2"/>
+      <xvg:feMath in="d2" operator="clamp" valueB="0.55" valueC="1.3" result="dye"/>
+
+      <!-- Light reaches the crowns of the threads and fades in the holes between them. -->
+
+      <xvg:feFlow seed="{$seed + 53}" fieldMode="perlinAngle" angle="70" wavelengthX="20" wavelengthY="20"
+        octaves="2" cellWidth="8" cellHeight="8" periodX="60" periodY="60" originX="16" originY="16"
+        density="{0.3 * $fuzz}" steps="10" stepLength="0.8" stepsJitter="0.7" strandWidth="0.5" widthJitter="0.3"
+        heightJitter="0.8" peakHeight="0.6" taper="0.4" result="hairs"/>
+      <xvg:feMath in="hairs" operator="multiply" valueB="0.12" result="h1"/>
+      <xvg:feMath in="threads" operator="multiply" valueB="0.85" result="h2"/>
+      <xvg:feMath in="h1" operator="add" in2="h2" result="h3"/>
+      <xvg:feMath in="h3" operator="clamp" valueB="0" valueC="1" result="height"/>
+      <xvg:feMath in="threads" operator="smoothstep" valueB="-0.1" valueC="0.6" result="o1"/>
+      <xvg:feMath in="none" valueA="1" operator="lerp" in2="o1" valueC="{min((1, 0.5 * $relief))}" result="o2"/>
+
+      <!-- The warp crowds over each weft thread, which darkens the weft towards the edges of its short floats. -->
+
+      <xvg:feMath in="face" operator="multiply" channel="R" valueB="1" result="cover"/>
+      <feGaussianBlur in="cover" stdDeviation="{0.3 * $across}" edgeMode="duplicate" xvg:outputMode="height"
+        result="crowd"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="cover" result="o3"/>
+      <xvg:feMath in="crowd" operator="smoothstep" valueB="0.24" valueC="0.92" result="o4"/>
+      <xvg:feMath in="o3" operator="multiply" in2="o4" result="o5"/>
+      <xvg:feMath in="none" valueA="1" operator="lerp" valueB="0.4" in3="o5" result="o6"/>
+      <xvg:feMath in="o2" operator="multiply" in2="o6" result="exposure"/>
+      <xvg:feMath in="hairs" operator="multiply" valueB="0.4" result="hairMix"/>
+
+      <!-- Colour. -->
+
+      <feFlood flood-color="{$baseColour}" xvg:resolutionScale="0.125" result="indigo"/>
+      <feFlood flood-color="{$weft}" xvg:resolutionScale="0.125" result="cotton"/>
+      <xvg:feMath in="indigo" operator="multiply" in2="dye" outputMode="image" result="dyed"/>
+      <xvg:feMath in="dyed" operator="lerp" in2="cotton" in3="fade" outputMode="image" result="warp"/>
+      <xvg:feMath in="cotton" operator="lerp" in2="dyed" valueC="0.25" outputMode="image" result="tinted"/>
+      <xvg:feMath in="tinted" operator="lerp" in2="warp" in3="cover" outputMode="image" result="woven"/>
+      <xvg:feMath in="woven" operator="lerp" in2="cotton" in3="hairMix" outputMode="image" result="albedo"/>
+      <xvg:feMath in="albedo" operator="multiply" in2="exposure" outputMode="image" result="shaded"/>
+
+      <!-- Cotton scatters light evenly, with no gloss. -->
+
+      <feFlood flood-color="#f0f0f0" result="finishRoughness"/>
+      <feFlood flood-color="#000" result="finishMetallic"/>
+      <feFlood flood-color="#404040" result="finishReflectivity"/>
+
+      <xvg:feLighting in="height" in2="shaded" surfaceScale="{0.5 * $depth}" diffuseConstant="1" ambient="#101010"
+        specularConstant="0" features="none">
+        <feDistantLight azimuth="245" elevation="68"/>
+      </xvg:feLighting>
+    </filter>
+
+    <pattern id="pidTextilesDenim" patternUnits="userSpaceOnUse" width="480" height="480" viewBox="0 0 480 480">
+      <rect x="-16" y="-16" width="512" height="512" fill="#fff" filter="url(#textilesDenimFX)"/>
     </pattern>
   </defs>
 
-  <rect width="100%" height="100%" fill="url(#pidTextilesDenim)"/>
+  <!-- Drawn with the filter itself, because surface maps are not available from within a pattern. -->
+
+  <rect x="-16" y="-16" width="512" height="512" fill="#fff" filter="url(#textilesDenimFX)"/>
 </svg>

@@ -7,8 +7,8 @@
   <defs>
     <xvg:params>
       <xvg:group label="Colours">
-        <xvg:param name="bkgd" type="colour" default="#f6f5f1" alpha="false" label="Background"/>
-        <xvg:param name="fore" type="colour" default="#151515" alpha="false" label="Stripes"/>
+        <xvg:param name="bkgd" type="colour" default="#f6f5f1" label="Background"/>
+        <xvg:param name="fore" type="colour" default="#151515" label="Stripes"/>
       </xvg:group>
     </xvg:params>
 

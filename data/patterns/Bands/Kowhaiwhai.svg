@@ -1,0 +1,285 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
+  <title>Kōwhaiwhai</title>
+  <desc>A horizontal border in the style of Māori kōwhaiwhai, with koru on a wave, line or zigzag, or spirals.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Design">
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the band.  The repeat scales with it."/>
+        <xvg:param name="design" default="wave" label="Design">
+          <xvg:option value="wave" label="Wave"/>
+          <xvg:option value="spiral" label="Spiral"/>
+          <xvg:option value="paired" label="Paired Koru"/>
+          <xvg:option value="zigzag" label="Zigzag"/>
+        </xvg:param>
+        <xvg:param name="mirror" type="bool" default="false" label="Mirror"
+          desc="Draws the design at half size above its own reflection."/>
+        <xvg:param name="koruSize" type="number" default="1" min="0" max="1.2" step="0.05" clamp="true"
+          label="Koru Size"
+          desc="Scale of the round koru tips.  Zero leaves plain rounded ends.  Not used by the spiral design."/>
+        <xvg:param name="shootSize" type="number" default="1" min="0" max="1.2" step="0.05" clamp="true"
+          label="Shoot Size"
+          desc="Scale of the width of the smaller inner shoots.  Zero hides them.  Not used by the spiral design."/>
+        <xvg:param name="turns" type="number" default="1" min="0.75" max="2" step="0.05" clamp="true"
+          label="Spiral Turns" desc="Turns in each arm of the spiral design."/>
+        <xvg:param name="chevronSize" type="number" default="1" min="0" max="1.1" step="0.05" clamp="true"
+          label="Chevron Size" desc="Scale of the chevrons in the spiral design.  Zero hides them."/>
+        <xvg:param name="railSize" type="number" default="0" min="0" max="12" step="0.5" clamp="true"
+          label="Rail Size" desc="Width of the top and bottom rails.  The design shrinks to fit between them."/>
+      </xvg:group>
+
+      <xvg:group label="Stroke">
+        <xvg:param name="pathStyle" default="solid" label="Path Style">
+          <xvg:option value="solid" label="Solid"/>
+          <xvg:option value="double" label="Double"/>
+          <xvg:option value="inlaid" label="Inlaid"/>
+        </xvg:param>
+        <xvg:param name="strokeWidth" type="number" default="16" min="6" max="19" step="0.5" clamp="true"
+          label="Stroke Width" desc="Width of the main curves before scaling."/>
+      </xvg:group>
+
+      <xvg:group label="Colours">
+        <xvg:param name="fore" type="colour" default="#fff" label="Stroke Colour"/>
+        <xvg:param name="ground" type="colour" default="#0c0c0c" label="Background"/>
+        <xvg:param name="accent" type="colour" default="#d8101c" label="Accent"
+          desc="Second background colour, on the other side of the main line."/>
+        <xvg:param name="inlayColour" type="colour" default="#f5d28a" label="Inlay Colour"
+          desc="Colour of the centre stripe in the inlaid style."/>
+        <xvg:param name="swap" type="bool" default="false" label="Swap Backgrounds"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="paperA" expr="if ($swap) then $accent else $ground"/>
+    <xvg:let name="paperB" expr="if ($swap) then $ground else $accent"/>
+
+    <!-- Each design keeps its own proportions.  Round the repeat to a whole number of pixels, so that the
+         tile stays sharp when the rails or the size of the band change the scale. -->
+
+    <xvg:let name="span" expr="if ($design = 'spiral') then 200 else if ($design = 'paired') then 176
+      else if ($design = 'zigzag') then 464 else 384"/>
+    <xvg:let name="scale" expr="(1 - $railSize div 64) * (if ($mirror) then 0.5 else 1)"/>
+    <xvg:let name="bandWidth" expr="round($span * $scale)"/>
+    <xvg:let name="tileWidth" expr="max((1, round($bandWidth * $size div 128)))"/>
+
+    <!-- The spiral arms move closer together with each extra turn.  Keep some background between them. -->
+
+    <xvg:let name="armWidth" expr="min(($strokeWidth, 19 div $turns))"/>
+
+    <xvg:prolog><![CDATA[
+      (: Every curve is drawn as a centre line, once at full width and again at a fraction of the
+         width ($m) for the centre stripe of the double and inlaid styles. :)
+
+      declare function local:line($d, $width, $m) {
+        <path d="{$d}" fill="none" stroke-width="{$width * $m}"/>
+      };
+
+      (: Finish a curve with a round tip that is flush with its outer edge.  The curve ends at x,y and
+         nx,ny is the direction from there to the inside of the curl. :)
+
+      declare function local:koru($d, $width, $m, $size, $x, $y, $nx, $ny) {
+        let $h := $width * 0.5, $r := max(($h, $size * $koruSize))
+        return (
+          local:line($d, $width, $m),
+          <circle cx="{$x + ($r - $h) * $nx}" cy="{$y + ($r - $h) * $ny}" r="{$r - $h * (1 - $m)}" stroke="none"/>)
+      };
+
+      declare function local:shoot($d, $width, $m, $size, $x, $y, $nx, $ny) {
+        if ($shootSize > 0) then local:koru($d, $width * $shootSize, $m, $size, $x, $y, $nx, $ny) else ()
+      };
+
+      (: Points on a spiral arm by angle, measured inwards from the right of the centre.  Bend the
+         outer end so that it leaves the band at the same place for any number of turns. :)
+
+      declare function local:arm($a, $sign) {
+        let $full := $turns * 2 * math:pi(),
+          $size := min((62, 46.5 div (1 - 0.25 div $turns))),
+          $open := if ($a < 0) then (79 - $size * (1 + 1.3 div $full)) * $a div 1.69 else 0,
+          $r := $size * (1 - $a div $full) + $open * $a,
+          $dr := 2 * $open - $size div $full
+        return ($sign * $r * math:cos($a), $sign * $r * math:sin($a),
+          $sign * ($dr * math:cos($a) - $r * math:sin($a)), $sign * ($dr * math:sin($a) + $r * math:cos($a)))
+      };
+
+      (: Join the two arms at the centre, where they share a tangent, into one curve across the band. :)
+
+      declare function local:spiral() {
+        let $start := -1.3,
+          $count := 6 + 6 * xs:integer(ceiling($turns)),
+          $step := ($turns * 2 * math:pi() - $start) div $count,
+          $k := $step div 3,
+          $first := local:arm($start, 1)
+        return concat('M', $first[1], ',', $first[2],
+          string-join(for $i in 1 to $count
+            let $p := local:arm($start + ($i - 1) * $step, 1), $q := local:arm($start + $i * $step, 1)
+            return concat(' C', $p[1] + $k * $p[3], ',', $p[2] + $k * $p[4], ' ',
+              $q[1] - $k * $q[3], ',', $q[2] - $k * $q[4], ' ', $q[1], ',', $q[2]), ''),
+          string-join(for $i in 1 to $count
+            let $p := local:arm($start + ($count - $i + 1) * $step, -1),
+              $q := local:arm($start + ($count - $i) * $step, -1)
+            return concat(' C', $p[1] - $k * $p[3], ',', $p[2] - $k * $p[4], ' ',
+              $q[1] + $k * $q[3], ',', $q[2] + $k * $q[4], ' ', $q[1], ',', $q[2]), ''))
+      };
+
+      declare variable $local:wave := 'M-360,114 C-264,114 -254,14 -168,14 S-72,114 24,114
+        S130,14 216,14 312,114 408,114 514,14 600,14 696,114 792,114';
+      declare variable $local:zigzag := 'M-464,118 L-232,10 0,118 232,10 464,118 696,10 928,118';
+      declare variable $local:divide := 'M12,76 C60,72 82,34 100,0 S140,-72 188,-76';
+
+      (: One motif of each design.  The remainder of the repeat is made of reflected copies.  Lift the
+         tips and shoots of the paired and zigzag designs clear of the line as the strokes widen. :)
+
+      declare function local:motif($m) {
+        if ($design = 'paired') then
+          let $tip := 62 - 0.3 * $strokeWidth - max((0.5 * $strokeWidth, 15 * $koruSize)),
+            $y := 61.5 - $strokeWidth * (0.3 + 0.375 * $shootSize)
+          return (
+            local:koru(concat('M161,64 C161,34 131,15 90,15 C48,15 17,20 17,', $tip),
+              $strokeWidth, $m, 15, 17, $tip, 1, 0),
+            local:shoot(concat('M47,19 C58,34 74,', $y - 1, ' 98,', $y, ' C111,', $y + 0.5, ' 118,', $y - 3, ' 118,',
+              $y - 10), $strokeWidth * 0.75, $m, 12, 118, $y - 10, -1, 0))
+        else if ($design = 'zigzag') then
+          let $y := 71 - $strokeWidth * (0.61 + 0.375 * $shootSize)
+          return (
+            local:koru('M160,44 C146,24 122,16 94,16 C56,16 19,44 19,74', $strokeWidth, $m, 14, 19, 74, 1, 0),
+            local:shoot(concat('M44,37 C52,48 62,', $y, ' 78,', $y, ' C92,', $y, ' 98,', $y - 5, ' 98,', $y - 12),
+              $strokeWidth * 0.75, $m, 11.5, 98, $y - 12, -1, 0))
+        else
+          (: Align the outer edges of the stem and the long shoot where they part. :)
+          let $root := 114 + $m * $strokeWidth * (0.55 - 0.45 * $shootSize)
+          return (
+            local:koru('M65,104 C58,80 54,17 90,17 C102,17 111,23 111,34', $strokeWidth, $m, 18, 111, 34, -1, 0),
+            local:shoot(concat('M24,', $root, ' C94,', $root, ' 177,117 177,76'),
+              $strokeWidth * 0.9, $m, 18, 177, 76, -1, 0))
+      };
+
+      declare function local:stem($m) {
+        if ($design = 'spiral') then (
+          local:line(local:spiral(), $armWidth, $m), local:line($local:divide, $strokeWidth, $m))
+        else if ($design = 'paired') then local:line('M-176,64 H352', $strokeWidth * 0.6, $m)
+        else if ($design = 'zigzag') then local:line($local:zigzag, $strokeWidth * 1.1, $m)
+        else local:line($local:wave, $strokeWidth * 1.1, $m)
+      };
+
+      (: Start the chevrons well outside the band, so that they carry across the join of a mirrored design. :)
+
+      declare function local:triangle($size) {
+        let $s := $size * $chevronSize
+        return concat('M', 86 - 27 * $s, ',-', 65 + 6 div 0.36, ' H', 104 + 27 * $s, ' L', 92 - 9 * $s, ',',
+          -65 + 50 * $s, 'Z')
+      };
+
+      (: Place the copies of a motif that touch the tile. :)
+
+      declare function local:copies($id) {
+        for $place in (
+          if ($design = 'spiral') then ('translate(-200,64)', 'translate(0,64)', 'translate(200,64)')
+          else if ($design = 'paired') then ('scale(1,1)', 'translate(0,128) scale(1,-1)')
+          else if ($design = 'zigzag') then ('scale(1,1)', 'scale(-1,1)', 'translate(464,0) scale(-1,1)',
+            'translate(232,128) scale(1,-1)', 'translate(232,128) scale(-1,-1)')
+          else ('scale(1,1)', 'translate(192,128) scale(1,-1)', 'translate(-192,128) scale(1,-1)'))
+        return <use href="{$id}" transform="{$place}"/>
+      };
+
+      declare function local:strokes($m) {
+        if ($design = 'spiral') then () else local:stem($m),
+        local:copies(if ($m = 1) then '#maoriMotif' else '#maoriMotifCentre')
+      };
+    ]]></xvg:prolog>
+
+    <g id="maoriMotif">
+      <xvg:query>if ($design = 'spiral') then local:stem(1) else local:motif(1)</xvg:query>
+    </g>
+
+    <g id="maoriMotifCentre">
+      <xvg:query>if ($design = 'spiral') then local:stem(0.36) else local:motif(0.36)</xvg:query>
+    </g>
+
+    <g id="maoriStrokes" stroke-linecap="round" stroke-linejoin="miter">
+      <xvg:query>local:strokes(1)</xvg:query>
+    </g>
+
+    <g id="maoriCentres" stroke-linecap="round" stroke-linejoin="miter">
+      <xvg:query>local:strokes(0.36)</xvg:query>
+    </g>
+
+    <!-- The channel of the double style is transparent, which leaves both backgrounds visible. -->
+
+    <mask id="maoriChannel" maskUnits="userSpaceOnUse" x="-8" y="-8" width="{$span + 16}" height="144">
+      <rect x="-8" y="-8" width="{$span + 16}" height="144" fill="#fff"/>
+      <use href="#maoriCentres" fill="#000" stroke="#000"/>
+    </mask>
+
+    <!-- The chevrons sit in the wedges on both sides of the line that divides two spirals. -->
+
+    <g id="maoriChevron">
+      <path fill="param(fore)" d="{local:triangle(1)}"/>
+      <path fill="param(ground)" d="{local:triangle(0.64)}"/>
+      <path fill="param(fore)" d="{local:triangle(0.28)}"/>
+    </g>
+
+    <g id="maoriField">
+      <xvg:query>
+        if ($design = 'spiral') then (
+          <path fill="{$paperB}" d="{local:spiral()} L{substring($local:divide, 2)}Z"/>,
+          if ($chevronSize > 0) then (
+            <use href="#maoriChevron"/>,
+            <use href="#maoriChevron" transform="scale(-1,-1)"/>)
+          else ())
+        else ()
+      </xvg:query>
+    </g>
+
+    <g id="maoriArtwork">
+      <xvg:query>
+        if ($design = 'spiral') then local:copies('#maoriField')
+        else if ($design = 'paired') then <path fill="{$paperB}" d="M-8,64 H{$span + 8} V148 H-8Z"/>
+        else <path fill="{$paperB}" d="{if ($design = 'zigzag') then concat($local:zigzag, ' V-20 H-464Z')
+          else concat($local:wave, ' V148 H-360Z')}"/>
+      </xvg:query>
+      <xvg:query>
+        if ($pathStyle = 'double') then
+          <g mask="url(#maoriChannel)"><use href="#maoriStrokes" fill="{$fore}" stroke="{$fore}"/></g>
+        else (
+          <use href="#maoriStrokes" fill="{$fore}" stroke="{$fore}"/>,
+          if ($pathStyle = 'inlaid') then
+            <use href="#maoriCentres" fill="{$inlayColour}" stroke="{$inlayColour}"/>
+          else ())
+      </xvg:query>
+    </g>
+
+    <!-- Some strokes and backgrounds run past the bottom of the band.  Cut them where the design meets
+         its reflection.  At odd sizes that line falls within a row of pixels, so extend both halves to cover it. -->
+
+    <clipPath id="maoriEdge">
+      <rect x="-8" y="-8" width="{$span + 16}" height="{136 + ($size mod 2) * 64 div ($size * $scale)}"/>
+    </clipPath>
+
+    <g id="maoriHalf" clip-path="url(#maoriEdge)">
+      <use href="#maoriArtwork"/>
+    </g>
+
+    <pattern id="pidBandsKowhaiwhai" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 {$bandWidth} 128" preserveAspectRatio="none">
+      <rect width="{$bandWidth}" height="128" fill="{$paperA}"/>
+      <xvg:query>
+        let $x := $bandWidth div $span
+        return if ($mirror) then (
+          <use href="#maoriHalf" transform="translate(0,{$railSize}) scale({$x},{$scale})"/>,
+          <use href="#maoriHalf" transform="translate(0,{128 - $railSize}) scale({$x},{-$scale})"/>)
+        else <use href="#maoriArtwork" transform="translate(0,{$railSize}) scale({$x},{$scale})"/>
+      </xvg:query>
+      <xvg:query>
+        if ($railSize > 0) then
+          <path d="M0,0 H{$bandWidth} V{$railSize} H0Z M0,{128 - $railSize} H{$bandWidth} V128 H0Z" fill="{$fore}"/>
+        else ()
+      </xvg:query>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBandsKowhaiwhai)"/>
+</svg>

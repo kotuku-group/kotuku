@@ -43,7 +43,7 @@
       </xvg:group>
 
       <xvg:group label="Colours">
-        <xvg:param name="baseColour" type="colour" default="#24436f" alpha="false" label="Scales"/>
+        <xvg:param name="baseColour" type="colour" default="#24436f" label="Scales"/>
         <xvg:param name="accent" type="colour" default="#f4efe3" label="Arcs"/>
         <xvg:param name="highlight" type="colour" default="none" label="Centres"/>
         <xvg:param name="bands" default="plain" label="Bands">
@@ -51,25 +51,25 @@
           <xvg:option value="alternate" label="Alternate"/>
           <xvg:option value="fade" label="Fade"/>
         </xvg:param>
-        <xvg:param name="secondary" type="colour" default="#7fb2c9" alpha="false" label="Band Colour"/>
-        <xvg:param name="ground" type="colour" default="#f4efe3" alpha="false" label="Ground"/>
+        <xvg:param name="secondary" type="colour" default="#7fb2c9" label="Band Colour"/>
+        <xvg:param name="ground" type="colour" default="#f4efe3" label="Ground"/>
         <xvg:param name="linesOnly" type="bool" default="false" label="Lines Only"
           desc="Draws the arcs in one colour on a transparent ground."/>
       </xvg:group>
 
       <xvg:group label="Depth">
         <xvg:param name="depth" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Depth"/>
-        <xvg:param name="shadow" type="colour" default="#0b1526" alpha="false" label="Shadow"/>
+        <xvg:param name="shadow" type="colour" default="#0b1526" label="Shadow"/>
       </xvg:group>
 
       <xvg:group label="Variety">
         <xvg:param name="mixed" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
           label="Mixed Colours" desc="Share of scales filled with one of the mixed colours."/>
-        <xvg:param name="mixedColour" type="colour" default="#c8553d" alpha="false" label="Mixed Colour 1"/>
-        <xvg:param name="mixedColour2" type="colour" default="#d9a441" alpha="false" label="Mixed Colour 2"/>
+        <xvg:param name="mixedColour" type="colour" default="#c8553d" label="Mixed Colour 1"/>
+        <xvg:param name="mixedColour2" type="colour" default="#d9a441" label="Mixed Colour 2"/>
         <xvg:param name="blank" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Blank"
           desc="Share of scales left without arcs, as in the broken form of the pattern."/>
-        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
       </xvg:group>
     </xvg:params>
 
@@ -386,10 +386,10 @@
             $mixedCount := if ($mixed > 0 and not($linesOnly)) then xs:integer(round($mixed * $scales)) else 0,
             $blankMap := if ($blankCount > 0) then
               map:merge(
-                for $s in subsequence(local:shuffle(2 * $variation), 1, $blankCount) return map:entry($s, true()))
+                for $s in subsequence(local:shuffle(2 * $seed), 1, $blankCount) return map:entry($s, true()))
               else map {},
             $mixedMap := if ($mixedCount > 0) then
-              map:merge(for $s at $pick in subsequence(local:shuffle(2 * $variation + 1), 1, $mixedCount)
+              map:merge(for $s at $pick in subsequence(local:shuffle(2 * $seed + 1), 1, $mixedCount)
                 return map:entry($s, 2 + $pick mod 2))
               else map {}
           for $j in xs:integer($firstRow) to xs:integer($lastRow)

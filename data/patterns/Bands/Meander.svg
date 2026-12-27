@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}"
+  preserveAspectRatio="xMidYMid slice">
+  <title>Meander</title>
+  <desc>A continuous Greek key or stepped border with parallel strokes and optional rails.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Design">
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the band.  The repeat scales with it."/>
+        <xvg:param name="design" default="classic" label="Design">
+          <xvg:option value="classic" label="Greek Key"/>
+          <xvg:option value="paired" label="Facing Keys"/>
+          <xvg:option value="deep" label="Deep Key"/>
+          <xvg:option value="stepped" label="Mosaic Step"/>
+          <xvg:option value="stairs" label="Staircase"/>
+        </xvg:param>
+        <xvg:param name="reverse" type="bool" default="false" label="Reverse"
+          desc="Reflect the design from left to right."/>
+      </xvg:group>
+
+      <xvg:group label="Stroke">
+        <xvg:param name="strokeCount" type="int" default="1" min="1" max="8" step="1" clamp="true"
+          label="Stroke Count" desc="Number of parallel lines following the meander."/>
+        <xvg:param name="strokeWidth" type="number" default="16" min="1" max="24" step="0.5" clamp="true"
+          label="Stroke Width" desc="Total width of the strokes and gaps before scaling to fit the design."/>
+        <xvg:param name="strokeGap" type="number" default="1" min="0" max="3" step="0.1" clamp="true"
+          label="Stroke Gap" desc="Space between adjacent strokes as a multiple of one line width."/>
+        <xvg:param name="pathStyle" default="solid" label="Path Style"
+          desc="Double draws at least two strokes.  Dashes and dots use a lighter stroke.">
+          <xvg:option value="solid" label="Solid"/>
+          <xvg:option value="double" label="Double"/>
+          <xvg:option value="inlaid" label="Inlaid"/>
+          <xvg:option value="dashed" label="Dashed"/>
+          <xvg:option value="dotted" label="Dotted"/>
+        </xvg:param>
+        <xvg:param name="lineJoin" default="miter" label="Corners">
+          <xvg:option value="miter" label="Pointed"/>
+          <xvg:option value="round" label="Rounded"/>
+          <xvg:option value="bevel" label="Bevelled"/>
+        </xvg:param>
+        <xvg:param name="fore" type="colour" default="#888" label="Stroke Colour"/>
+        <xvg:param name="secondary" type="colour" default="none" label="Alternate Strokes"
+          desc="Colour of every second line.  None follows Stroke Colour."/>
+        <xvg:param name="inlayColour" type="colour" default="#f5d28a" label="Inlay Colour"/>
+      </xvg:group>
+
+      <xvg:group label="Border">
+        <xvg:param name="railSize" type="number" default="5" min="0" max="16" step="0.5" clamp="true"
+          label="Rail Size" desc="Width of the top and bottom rails.  Zero hides both."/>
+        <xvg:param name="railGap" type="number" default="9" min="0" max="24" step="0.5" clamp="true"
+          label="Rail Gap" desc="Space between the rails and the meander."/>
+        <xvg:param name="accent" type="colour" default="none" label="Rail Colour"
+          desc="None follows Stroke Colour."/>
+        <xvg:param name="ground" type="colour" default="#00000000" label="Background"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:prolog><![CDATA[
+      (: Each pair gives the x of an upright and the y of the horizontal that follows it.
+         The first and last pairs mark the seam, part way along the bottom bar. :)
+
+      declare function local:route() {
+        if ($design = 'stepped') then (0,3, 1.875,0, 5.625,3, 7.5,3)
+        else if ($design = 'stairs') then (0,3, 0.5,2, 1.5,1, 2.5,0, 3.5,1, 4.5,2, 5.5,3, 6,3)
+        else if ($design = 'deep') then (0,5, 5.5,1, 1.5,3, 3,2, 4.5,4, 0.5,0, 6.5,5, 7,5)
+        else if ($design = 'paired') then (0,3, 3.5,1, 2.5,2, 1.5,0, 4.5,3, 5.5,0, 8.5,2, 7.5,1, 6.5,3, 10,3)
+        else (0,3, 3.5,1, 2.5,2, 1.5,0, 4.5,3, 5,3)
+      };
+    ]]></xvg:prolog>
+
+    <!-- The mosaic step has a 128 by 64 footprint with a 12.8-unit stroke.  In grid units
+         the default stroke is 0.75, leaving 3 units between the top and bottom centre lines. -->
+
+    <xvg:let name="bundle" expr="if ($design = 'stepped') then $strokeWidth * 0.75 div 16 else $strokeWidth div 28"/>
+    <xvg:let name="margin" expr="if ($railSize > 0) then $railSize + $railGap else 0"/>
+    <xvg:let name="unit" expr="(128 - 2 * $margin) div (local:route()[2] + $bundle)"/>
+    <xvg:let name="span" expr="local:route()[last() - 1]"/>
+    <xvg:let name="tileWidth" expr="max((1, round($span * $unit * $size div 128)))"/>
+
+    <xvg:let name="lines" expr="if ($pathStyle = 'double') then max((2, $strokeCount)) else $strokeCount"/>
+    <xvg:let name="weight" expr="$bundle div ($lines + ($lines - 1) * $strokeGap)"/>
+    <xvg:let name="secondInk" expr="if ($secondary = ('', 'none')) then $fore else $secondary"/>
+    <xvg:let name="railInk" expr="if ($accent = ('', 'none')) then $fore else $accent"/>
+
+    <!-- Divide the grid into whole marks.  Avoid generating hundreds of subpixel dots per cell
+         when a narrow stroke is split into many lines. -->
+
+    <xvg:let name="dots" expr="$pathStyle = 'dotted'"/>
+    <xvg:let name="broken" expr="$dots or $pathStyle = 'dashed'"/>
+    <xvg:let name="grid" expr="if ($design = 'stepped') then 0.75 else if ($design = 'deep' or $dots) then 0.5 else 1"/>
+    <xvg:let name="pitch" expr="$grid div xvg:clamp(round($grid div ($weight * 1.8)), 1, 32)"/>
+    <xvg:let name="inkWidth" expr="if ($broken) then min(($weight * 0.65, $pitch * 0.6)) else $weight"/>
+
+    <xvg:prolog><![CDATA[
+      (: Offset each segment along its normal.  Horizontal runs set the y coordinate and
+         vertical runs set x, so neighbouring strokes stay parallel around every corner. :)
+
+      declare function local:path($route, $offset) {
+        let $overlap := if ($design = 'stepped') then 1.875 else 0.5
+        return concat('M', -$overlap, ' ', string-join(for $i in 1 to count($route) - 2
+          let $horizontal := $i mod 2 = 1,
+            $forward := $route[$i + 2] > $route[$i],
+            $shift := if ($horizontal = $forward) then $offset else -$offset
+          return concat(if ($i = 1) then '' else if ($horizontal) then 'V' else 'H', $route[$i + 1] + $shift),
+          ' '), ' H', $span + $overlap)
+      };
+
+      (: Centre marks on the grid corners.  The path extends past both ends of the tile to
+         complete any mark that straddles the seam. :)
+
+      declare function local:marks() {
+        let $dash := if ($dots) then 0.001 else $pitch * 0.78
+        return (
+          attribute stroke-dasharray { concat($dash, ' ', $pitch - $dash) },
+          attribute stroke-dashoffset { $dash * 0.5 },
+          attribute stroke-linecap { if ($dots) then 'round' else 'butt' })
+      };
+    ]]></xvg:prolog>
+
+    <pattern id="pidBandsMeander" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 {$span * $unit} 128" preserveAspectRatio="none">
+      <rect width="{$span * $unit}" height="128" fill="param(ground)"/>
+      <g fill="none" stroke-linejoin="{$lineJoin}">
+        <path xvg:if="$railSize > 0" stroke="{$railInk}" stroke-width="{$railSize}"
+          d="M0,{$railSize div 2} H{$span * $unit} M0,{128 - $railSize div 2} H{$span * $unit}"/>
+        <g transform="translate({if ($reverse) then $span * $unit else 0},{$margin + $unit * $bundle div 2})
+          scale({if ($reverse) then -$unit else $unit},{$unit})">
+          <xvg:query><![CDATA[
+            let $route := local:route()
+            for $line in 1 to $lines
+            let $offset := ($line - ($lines + 1) div 2) * $weight * (1 + $strokeGap),
+              $d := local:path($route, $offset),
+              $ink := if ($line mod 2 = 1) then $fore else $secondInk
+            return (
+              <path d="{$d}" stroke="{$ink}" stroke-width="{$inkWidth}">{
+                if ($broken) then local:marks() else ()
+              }</path>,
+              if ($pathStyle = 'inlaid') then
+                <path d="{$d}" stroke="{$inlayColour}" stroke-width="{$weight * 0.5}"/>
+              else ())
+          ]]></xvg:query>
+        </g>
+      </g>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBandsMeander)"/>
+</svg>

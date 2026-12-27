@@ -77,13 +77,13 @@
           <xvg:option value="rows" label="Rows of Cubes"/>
           <xvg:option value="stripes" label="Stripes of Cubes"/>
         </xvg:param>
-        <xvg:param name="baseColour" type="colour" default="#f3e3c3" alpha="false" label="Top, or First Colour"/>
-        <xvg:param name="secondary" type="colour" default="#d9794a" alpha="false" label="Right, or Second Colour"/>
-        <xvg:param name="tertiary" type="colour" default="#23364d" alpha="false" label="Left, or Third Colour"/>
-        <xvg:param name="designColour" type="colour" default="#c8553d" alpha="false" label="Design"/>
-        <xvg:param name="accent" type="colour" default="#17191a" alpha="false" label="Outline"/>
-        <xvg:param name="highlight" type="colour" default="#17191a" alpha="false" label="Edges"/>
-        <xvg:param name="ground" type="colour" default="#242628" alpha="false" label="Ground"/>
+        <xvg:param name="baseColour" type="colour" default="#f3e3c3" label="Top, or First Colour"/>
+        <xvg:param name="secondary" type="colour" default="#d9794a" label="Right, or Second Colour"/>
+        <xvg:param name="tertiary" type="colour" default="#23364d" label="Left, or Third Colour"/>
+        <xvg:param name="designColour" type="colour" default="#c8553d" label="Design"/>
+        <xvg:param name="accent" type="colour" default="#17191a" label="Outline"/>
+        <xvg:param name="highlight" type="colour" default="#17191a" label="Edges"/>
+        <xvg:param name="ground" type="colour" default="#242628" label="Ground"/>
         <xvg:param name="seeThrough" default="none" label="See Through">
           <xvg:option value="none" label="None"/>
           <xvg:option value="ground" label="Ground"/>
@@ -104,7 +104,7 @@
           desc="Darkens the sides towards their foot."/>
         <xvg:param name="depth" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Depth"
           desc="Raises the cubes above a shadow, which shows where there are gaps between them."/>
-        <xvg:param name="shadow" type="colour" default="#0c0d12" alpha="false" label="Shadow"/>
+        <xvg:param name="shadow" type="colour" default="#0c0d12" label="Shadow"/>
       </xvg:group>
 
       <xvg:group label="Variety">
@@ -114,13 +114,13 @@
           desc="Share of cubes turned from raised to hollow, or back."/>
         <xvg:param name="mixed" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
           label="Mixed Colours" desc="Share of cubes painted in one of the mixed colours."/>
-        <xvg:param name="mixedColour" type="colour" default="#c8553d" alpha="false" label="Mixed Colour 1"/>
-        <xvg:param name="mixedColour2" type="colour" default="#d9a441" alpha="false" label="Mixed Colour 2"/>
+        <xvg:param name="mixedColour" type="colour" default="#c8553d" label="Mixed Colour 1"/>
+        <xvg:param name="mixedColour2" type="colour" default="#d9a441" label="Mixed Colour 2"/>
         <xvg:param name="blank" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Blank"
           desc="Share of cubes left out, showing the ground."/>
         <xvg:param name="mottle" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Mottle"
           desc="Varies the tone from one face to the next."/>
-        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
       </xvg:group>
     </xvg:params>
 
@@ -327,7 +327,7 @@
       declare function local:kind($row, $cell) {
         if (($view = 'hollow' or ($view = 'rows' and local:wrap($row, 2) = 1))
           != ($flipped > 0 and substring($flips, $cell, 1) = '1')) then 5
-        else if ($towers > 0) then floor(local:random($variation * 2.93 + $cell * 5.17) * 5)
+        else if ($towers > 0) then floor(local:random($seed * 2.93 + $cell * 5.17) * 5)
         else 0
       };
     ]]></xvg:prolog>
@@ -350,10 +350,10 @@
       else 2"/>
     <xvg:let name="tileWidth" expr="$columns * $size"/>
     <xvg:let name="tileHeight" expr="$rows * $pitch"/>
-    <xvg:let name="blanks" expr="if ($blank > 0) then local:mark(3 * $variation, $blank, '6') else 'x'"/>
-    <xvg:let name="mixes" expr="if ($painted and $mixed > 0) then local:mark(3 * $variation + 1, $mixed, '45')
+    <xvg:let name="blanks" expr="if ($blank > 0) then local:mark(3 * $seed, $blank, '6') else 'x'"/>
+    <xvg:let name="mixes" expr="if ($painted and $mixed > 0) then local:mark(3 * $seed + 1, $mixed, '45')
       else 'x'"/>
-    <xvg:let name="flips" expr="if ($flipped > 0) then local:mark(3 * $variation + 2, $flipped, '1') else 'x'"/>
+    <xvg:let name="flips" expr="if ($flipped > 0) then local:mark(3 * $seed + 2, $flipped, '1') else 'x'"/>
 
     <!-- A cube after half the gap has been taken from each edge of its cell: half its width, half the height of its
          top, the height of its sides, and the distance to its highest corner. -->
@@ -639,7 +639,7 @@
           <use href="#geometricCubes-body{$v[3]}-{$v[4]}" x="{$v[1]}" y="{$v[2]}"/>,
           if ($mottle > 0) then
             for $face in 1 to 3
-            let $tone := local:random($variation * 4.71 + number($v[5]) * 5.93 + $face * 31.7) * 2 - 1
+            let $tone := local:random($seed * 4.71 + number($v[5]) * 5.93 + $face * 31.7) * 2 - 1
             return <use href="#geometricCubes-face{$v[3]}-{$face}" x="{$v[1]}" y="{$v[2]}"
               fill="{if ($tone > 0) then '#ffffff' else $shadow}" fill-opacity="{abs($tone) * $mottle * 0.4}"/>
           else (),

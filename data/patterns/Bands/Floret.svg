@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
+  <title>Floret</title>
+  <desc>A horizontal border of four-petal flowers framed by quatrefoils or nested diamonds between two rails.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Stroke">
+        <xvg:param name="pathStyle" default="solid" label="Path Style">
+          <xvg:option value="solid" label="Solid"/>
+          <xvg:option value="double" label="Double"/>
+          <xvg:option value="inlaid" label="Inlaid"/>
+          <xvg:option value="dashed" label="Dashed"/>
+          <xvg:option value="dotted" label="Dotted"/>
+        </xvg:param>
+        <xvg:param name="strokeWidth" type="number" default="4.5" min="1" max="9" step="0.5" clamp="true"
+          label="Stroke Width" desc="Width of the outer frame before scaling."/>
+        <xvg:param name="fore" type="colour" default="#888" label="Stroke Colour"/>
+        <xvg:param name="accent" type="colour" default="none" label="Flower Colour"
+          desc="Colour of the flowers.  None follows Stroke Colour."/>
+        <xvg:param name="secondary" type="colour" default="none" label="Star Colour"
+          desc="Colour of the stars and accents between the frames.  None follows Stroke Colour."/>
+        <xvg:param name="inlayColour" type="colour" default="#f5d28a" label="Inlay Colour"
+          desc="Colour of the centre stripe in the inlaid style."/>
+        <xvg:param name="lineJoin" default="auto" label="Frame Corners"
+          desc="Automatic rounds the quatrefoil corners and keeps the diamond points sharp.">
+          <xvg:option value="auto" label="Automatic"/>
+          <xvg:option value="miter" label="Square"/>
+          <xvg:option value="round" label="Rounded"/>
+          <xvg:option value="bevel" label="Bevelled"/>
+        </xvg:param>
+      </xvg:group>
+
+      <xvg:group label="Border">
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the band.  The repeat scales with it."/>
+        <xvg:param name="frameShape" default="quatrefoil" label="Frame Shape">
+          <xvg:option value="quatrefoil" label="Quatrefoil"/>
+          <xvg:option value="diamond" label="Diamond"/>
+        </xvg:param>
+        <xvg:param name="spacing" type="number" default="0" min="-48" max="96" step="1" clamp="true"
+          label="Spacing" desc="Extra space in each repeat.  Large frames shrink to fit a negative value."/>
+        <xvg:param name="gap" type="number" default="0" min="0" max="6" step="0.25" clamp="true"
+          label="Gap" desc="Minimum space beside each star or between adjacent diamond tips."/>
+        <xvg:param name="frameSize" type="number" default="1" min="0" max="1.1" step="0.05" clamp="true"
+          label="Frame Size" desc="Scale of the frame and flower within the tile.  Zero hides both."/>
+        <xvg:param name="flowerSize" type="number" default="1" min="0" max="1.1" step="0.05" clamp="true"
+          label="Flower Size" desc="Scale of the flower within its frame.  Zero hides it."/>
+        <xvg:param name="starSize" type="number" default="1" min="0" max="1.5" step="0.05" clamp="true"
+          label="Star Size" desc="Scale of the stars between quatrefoil frames.  Zero hides them."/>
+        <xvg:param name="dotSize" type="number" default="1" min="0" max="1.5" step="0.05" clamp="true"
+          label="Accent Size" desc="Scale of the small dots or diamonds.  Zero hides them."/>
+        <xvg:param name="railSize" type="number" default="1" min="0" max="1.5" step="0.05" clamp="true"
+          label="Rail Size" desc="Scale of the top and bottom rail widths.  Zero hides both."/>
+        <xvg:param name="ground" type="colour" default="#00000000" label="Background"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- Round the repeat to a whole number of pixels so that the tile stays sharp at any size. -->
+
+    <xvg:let name="tileWidth" expr="max((1, round((96 + $spacing) * $size div 128)))"/>
+
+    <xvg:let name="accentInk" expr="if ($accent = ('', 'none')) then $fore else $accent"/>
+    <xvg:let name="secondaryInk" expr="if ($secondary = ('', 'none')) then $fore else $secondary"/>
+
+    <xvg:let name="repeat" expr="96 + $spacing"/>
+    <xvg:let name="half" expr="$repeat div 2"/>
+    <xvg:let name="broken" expr="$pathStyle = 'dashed' or $pathStyle = 'dotted'"/>
+    <xvg:let name="diamond" expr="$frameShape = 'diamond'"/>
+    <xvg:let name="railWidth" expr="$strokeWidth * $railSize * (if ($diamond) then 6 else 8) div 9"/>
+    <xvg:let name="frameScale" expr="min(($frameSize,
+      if ($diamond) then (2 * $half - $gap) div 96 else ($half - $gap) div 34))"/>
+    <xvg:let name="join" expr="if ($lineJoin != 'auto') then $lineJoin else if ($diamond) then 'miter' else 'round'"/>
+
+    <!-- A petal reaches 13 + sqrt(6² + 11²) along x + y.  Keep one unit of clear space
+         between it and the inside edge of the smaller diamond at heavy stroke weights. -->
+
+    <xvg:let name="innerWidth" expr="$strokeWidth * 5 div 9"/>
+    <xvg:let name="floretSize" expr="min(($flowerSize, (34 - ($innerWidth + 1) * math:sqrt(2)) div 25.53))"/>
+
+    <!-- Narrow the star to fit between the frames without cutting off its points. -->
+
+    <xvg:let name="starWidth" expr="min(($starSize, ($half - 34 * $frameScale - $gap) div 14))"/>
+
+    <xvg:prolog><![CDATA[
+      (: Each inset reduces the four semicircles by the same amount.  Join their ends inside
+         the original corners so the two outlines of a double frame stay parallel. :)
+
+      declare function local:corner($x, $y, $vertical) {
+        if ($pathStyle = 'dashed') then concat(' m', $x, ',', $y)
+        else if ($x = 0) then ''
+        else if ($join = 'miter') then
+          if ($vertical) then concat(' v', $y, ' h', $x) else concat(' h', $x, ' v', $y)
+        else if ($join = 'bevel') then concat(' l', $x, ',', $y)
+        else concat(' a', abs($x), ',', abs($x), ' 0 0 0 ', $x, ',', $y)
+      };
+
+      declare function local:foil($d) {
+        let $r := 17 - $d, $arc := concat(' A', $r, ',', $r, ' 0 0 1 ')
+        return concat('M', -$r, ',-17', $arc, $r, ',-17', local:corner($d, $d, true()),
+          $arc, '17,', $r, local:corner(-$d, $d, false()),
+          $arc, -$r, ',17', local:corner(-$d, -$d, true()),
+          $arc, '-17,', -$r, if ($pathStyle = 'dashed') then '' else concat(local:corner($d, -$d, false()), 'Z'))
+      };
+
+      (: Centre a mark on each diamond vertex or lobe.  Dots follow the curved corners, while
+         dashes stop short of them.  The rails meet in the middle of a space at the tile edge. :)
+
+      declare function local:stitches($part, $width, $r) {
+        let $dots := $pathStyle = 'dotted',
+          $step := max((2, $width)) * (if ($dots) then 1.6 else 2.5),
+          $corner := if ($part != 'foil' or not($dots)) then 0 else $width * 0.5 *
+            (if ($join = 'miter') then 2 else if ($join = 'bevel') then math:sqrt(2) else math:pi() * 0.5),
+          $length := if ($part = 'rail') then $repeat else if ($part = 'diamond') then $r * math:sqrt(2)
+            else math:pi() * $r + $corner,
+          $count := $length div $step,
+          $marks := if ($part != 'foil') then round($count)
+            else if ($dots) then 2 * round($count div 2)
+            else max((3, 2 * floor($count div 2) + 1)),
+          $pitch := $length div $marks,
+          $dash := if ($dots) then 0.01 else $pitch * 0.7,
+          $phase := if ($part = 'diamond') then 0 else if ($part = 'foil' and $dots) then $corner else $pitch
+        return (
+          if ($dots) then attribute stroke-linecap { 'round' } else (),
+          attribute stroke-dasharray { concat($dash, ' ', $pitch - $dash) },
+          attribute stroke-dashoffset { ($dash + $phase) * 0.5 })
+      };
+
+      (: Florets uses two concentric diamonds with outer radii of 48 and 34.  An inset normal to
+         a diagonal shortens the radius by sqrt(2) times that inset. :)
+
+      declare function local:diamond($radius, $inset, $width, $ink) {
+        let $r := $radius - ($inset + $width * 0.5) * math:sqrt(2)
+        return <path d="M0,{-$r} L{$r},0 0,{$r} {-$r},0Z" fill="none" stroke="{$ink}"
+          stroke-width="{$width}" stroke-linejoin="{if ($pathStyle = 'dotted') then 'round' else $join}">{
+          if ($broken) then local:stitches('diamond', $width, $r) else ()
+        }</path>
+      };
+
+      declare function local:stroke($frame, $inset, $width, $ink) {
+        if ($frame and $diamond) then (
+          local:diamond(48, $inset, $width, $ink),
+          local:diamond(34, $inset * 5 div 9, $width * 5 div 9, $ink))
+        else if ($frame and not($broken)) then
+          <path fill="{$ink}" fill-rule="evenodd" d="{local:foil($inset)} {local:foil($inset + $width)}"/>
+        else
+          let $d := $inset + $width * 0.5,
+            $path := if ($frame) then local:foil($d)
+              else concat('M0,', $d, ' H', $repeat, ' M0,', 128 - $d, ' H', $repeat)
+          return <path d="{$path}" fill="none" stroke="{$ink}" stroke-width="{$width}">{
+            if ($broken) then local:stitches(if ($frame) then 'foil' else 'rail', $width, 17 - $d) else ()
+          }</path>
+      };
+
+      declare function local:paint($frame, $width) {
+        if ($pathStyle = 'double') then
+          for $inset in (0, 2 * $width div 3)
+          return local:stroke($frame, $inset, $width div 3, $fore)
+        else if ($pathStyle = 'inlaid') then
+          (local:stroke($frame, 0, $width, $fore), local:stroke($frame, $width * 0.25, $width * 0.5, $inlayColour))
+        else local:stroke($frame, 0, $width, $fore)
+      };
+    ]]></xvg:prolog>
+
+    <!-- Cut the bases of the four elliptical petals around a clear ring and a solid centre. -->
+
+    <path id="floretPetal" d="M-3.58,-4.17 A6,11 0 1 1 3.58,-4.17 A5.5,5.5 0 0 0 -3.58,-4.17Z"/>
+
+    <!-- The two halves of each separator meet at the horizontal repeat. -->
+
+    <g id="quatrefoilSeparator" fill="{$secondaryInk}">
+      <path xvg:if="not($diamond) and $starWidth > 0" transform="scale({$starWidth},{min(($starSize, 2 * $starWidth))})"
+        d="M0,-18 L2.22,-5.35 3.56,-3.56 5.35,-2.22 14,0 5.35,2.22 3.56,3.56 2.22,5.35
+          0,18 -2.22,5.35 -3.56,3.56 -5.35,2.22 -14,0 -5.35,-2.22 -3.56,-3.56 -2.22,-5.35Z"/>
+      <path xvg:if="$diamond and $dotSize > 0" transform="translate(0,-36) scale({$dotSize})"
+        d="M0,-9 L7,0 0,9 -7,0Z"/>
+      <path xvg:if="$diamond and $dotSize > 0" transform="translate(0,36) scale({$dotSize})"
+        d="M0,-9 L7,0 0,9 -7,0Z"/>
+      <g xvg:if="not($diamond) and $dotSize > 0">
+        <circle cy="-42" r="{3 * $dotSize}"/>
+        <circle cy="42" r="{3 * $dotSize}"/>
+      </g>
+    </g>
+
+    <pattern id="pidBandsFloret" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 {$repeat} 128" preserveAspectRatio="none">
+      <rect width="{$repeat}" height="128" fill="param(ground)"/>
+      <g xvg:if="$railSize > 0">
+        <xvg:query>local:paint(false(), $railWidth)</xvg:query>
+      </g>
+      <use href="#quatrefoilSeparator" transform="translate(0,64)"/>
+      <use href="#quatrefoilSeparator" transform="translate({$repeat},64)"/>
+      <g xvg:if="$frameScale > 0" transform="translate({$half},64) scale({$frameScale})">
+        <xvg:query>local:paint(true(), $strokeWidth)</xvg:query>
+        <g xvg:if="$diamond and $floretSize > 0" transform="scale({$floretSize})" fill="{$accentInk}">
+          <use href="#floretPetal"/>
+          <use href="#floretPetal" transform="rotate(90)"/>
+          <use href="#floretPetal" transform="rotate(180)"/>
+          <use href="#floretPetal" transform="rotate(270)"/>
+          <circle r="3.5"/>
+        </g>
+        <path xvg:if="not($diamond) and $flowerSize > 0" transform="scale({$flowerSize})"
+          fill="{$accentInk}" fill-rule="evenodd"
+          d="M-2.51,-3.11 A5.5,10 0 1 1 2.51,-3.11 A4,4 0 0 1 3.11,-2.51
+            A10,5.5 0 1 1 3.11,2.51 A4,4 0 0 1 2.51,3.11
+            A5.5,10 0 1 1 -2.51,3.11 A4,4 0 0 1 -3.11,2.51
+            A10,5.5 0 1 1 -3.11,-2.51 A4,4 0 0 1 -2.51,-3.11Z
+            M0,-1.6 A1.6,1.6 0 1 1 0,1.6 A1.6,1.6 0 1 1 0,-1.6Z"/>
+      </g>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBandsFloret)"/>
+</svg>

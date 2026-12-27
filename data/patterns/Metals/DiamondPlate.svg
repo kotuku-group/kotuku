@@ -6,7 +6,7 @@
 
   <xvg:params>
     <xvg:group label="Tread">
-      <xvg:param name="variation" type="int" default="1" label="Variation"/>
+      <xvg:param name="seed" type="int" default="1" label="Seed"/>
       <xvg:param name="seamless" type="bool" default="0" label="Seamless Tiling"/>
       <xvg:param name="divotRepeat" type="int" default="3" min="1" max="8" step="1" clamp="true" label="Divot Repeat"/>
       <xvg:param name="divotSize" type="number" default="82" min="1" max="100" step="1" clamp="true"
@@ -20,8 +20,8 @@
     </xvg:group>
 
     <xvg:group label="Surface">
-      <xvg:param name="metal" type="colour" default="#c1bcb3" alpha="false" label="Metal"/>
-      <xvg:param name="rust" type="colour" default="#af7660" alpha="false" label="Rust"/>
+      <xvg:param name="metal" type="colour" default="#c1bcb3" label="Metal"/>
+      <xvg:param name="rust" type="colour" default="#af7660" label="Rust"/>
       <xvg:param name="metalGrain" type="number" default="25" min="1" max="100" step="1" clamp="true"
         label="Metal Grain" expr="($metalGrain - 1) div 99"/>
       <xvg:param name="rustVisibility" type="number" default="72" min="1" max="100" step="1" clamp="true"
@@ -40,9 +40,9 @@
         expr="math:sqrt(max((0, $brightness)))"/>
       <xvg:param name="saturation" type="number" default="1" min="0" max="2" step="0.01" label="Saturation"/>
       <xvg:param name="sheenGain" type="number" hidden="true"
-        expr="($sheenGain, if ($variation = 1) then 0.52599 else 1)[1]"/>
+        expr="($sheenGain, if ($seed = 1) then 0.52599 else 1)[1]"/>
       <xvg:param name="sheenBias" type="number" hidden="true"
-        expr="($sheenBias, if ($variation = 1) then -0.005816 else 0)[1]"/>
+        expr="($sheenBias, if ($seed = 1) then -0.005816 else 0)[1]"/>
     </xvg:group>
   </xvg:params>
 
@@ -104,7 +104,7 @@
       <feGaussianBlur in="reduced" stdDeviation="{if ($bevel = 0) then 0 else 0.85 + 1.45 * $bevel}"
         edgeMode="wrap" xvg:outputMode="height" result="bevel"/>
       <xvg:feMath in="tone" operator="multiply" in2="bevel" result="raised"/>
-      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.41" seed="{$variation}" numOctaves="4"
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.41" seed="{$seed}" numOctaves="4"
         period="{if ($seamless) then 209.92 else 0}" blend="true" persistence="0.5" normalise="true"
         amplitude="0.73" offset="0.194" octaveProfile="Linear(start=0.6,end=0.86,minimum=0.73)"
         outputMode="height" result="texture"/>
@@ -122,16 +122,16 @@
       <xvg:feChannel in="metal" operation="replace" colourModel="hsv" channel="value"
         firstValue="0.5" result="ground"/>
       <xvg:feCellular mode="f2-f1" cellSize="64" period="{if ($seamless) then 8 else 0}"
-        seed="{$variation}" numOctaves="5" persistence="0.8" outputMode="height" result="cells"/>
+        seed="{$seed}" numOctaves="5" persistence="0.8" outputMode="height" result="cells"/>
       <xvg:feGrade in="cells" contrast="-0.1" brightness="0.18" result="stones"/>
       <feComposite in="metal" in2="ground" operator="over" xvg:amountMask="stones" result="alloy"/>
 
       <!-- Two noise fields on the same lattice, with different roughness and contrast. The inverted high pass maps to a
         signed gamma for the rust saturation. -->
-      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{7 div 512}" seed="{$variation}"
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{7 div 512}" seed="{$seed}"
         numOctaves="8" persistence="0.69" amplitude="1.27" offset="-0.135" blend="true"
         period="{if ($seamless) then 7 else 0}" outputMode="height" result="oxide"/>
-      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{7 div 512}" seed="{$variation}"
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{7 div 512}" seed="{$seed}"
         numOctaves="8" persistence="0.8" amplitude="0.45" offset="0.275" blend="true"
         period="{if ($seamless) then 7 else 0}" outputMode="height" result="pitting"/>
       <xvg:feMath in="highPass" operator="multiply" valueB="2" result="twice"/>
@@ -157,7 +157,7 @@
       <feBlend in="grit" in2="edged" mode="multiply" xvg:amountMask="coverage" result="pitted"/>
 
       <!-- Broad haze noise drives both Overlay blends, for colour and for reflectivity. -->
-      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{1.4 div 512}" seed="{$variation}"
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{1.4 div 512}" seed="{$seed}"
         amplitude="{$sheenGain}" offset="{0.5 + $sheenBias - 0.5 * $sheenGain}" blend="true"
         period="{if ($seamless) then 1.4 else 0}" outputMode="height" result="haze"/>
       <xvg:feGradientMap in="haze" result="cloud"/>

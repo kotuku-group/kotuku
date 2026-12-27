@@ -69,14 +69,14 @@
           <xvg:option value="zigzag" label="Alternate Zigzags"/>
           <xvg:option value="flowers" label="Flowers (three colours)"/>
         </xvg:param>
-        <xvg:param name="baseColour" type="colour" default="#f3b99e" alpha="false" label="Hexagons"/>
-        <xvg:param name="secondary" type="colour" default="#e0745a" alpha="false" label="Second Hexagons"/>
-        <xvg:param name="tertiary" type="colour" default="#2f4858" alpha="false" label="Third Hexagons"/>
-        <xvg:param name="ringColour" type="colour" default="#eeece7" alpha="false" label="Rings"/>
-        <xvg:param name="linkColour" type="colour" default="#f3b99e" alpha="false" label="Links"/>
-        <xvg:param name="highlight" type="colour" default="#eeece7" alpha="false" label="Studs"/>
-        <xvg:param name="outline" type="colour" default="#2f4858" alpha="false" label="Outline"/>
-        <xvg:param name="ground" type="colour" default="#71808a" alpha="false" label="Ground"/>
+        <xvg:param name="baseColour" type="colour" default="#f3b99e" label="Hexagons"/>
+        <xvg:param name="secondary" type="colour" default="#e0745a" label="Second Hexagons"/>
+        <xvg:param name="tertiary" type="colour" default="#2f4858" label="Third Hexagons"/>
+        <xvg:param name="ringColour" type="colour" default="#eeece7" label="Rings"/>
+        <xvg:param name="linkColour" type="colour" default="#f3b99e" label="Links"/>
+        <xvg:param name="highlight" type="colour" default="#eeece7" label="Studs"/>
+        <xvg:param name="outline" type="colour" default="#2f4858" label="Outline"/>
+        <xvg:param name="ground" type="colour" default="#71808a" label="Ground"/>
         <xvg:param name="clearGround" type="bool" default="false" label="Clear Ground"
           desc="Leaves the ground transparent."/>
       </xvg:group>
@@ -95,7 +95,7 @@
           desc="Darkens the centres, or the edges below 0."/>
         <xvg:param name="depth" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Depth"
           desc="Raises the hexagons above a soft shadow."/>
-        <xvg:param name="shadow" type="colour" default="#1b2730" alpha="false" label="Shadow"/>
+        <xvg:param name="shadow" type="colour" default="#1b2730" label="Shadow"/>
       </xvg:group>
 
       <xvg:group label="Variety">
@@ -103,11 +103,11 @@
           desc="Makes some of the hexagons smaller, by up to this share."/>
         <xvg:param name="mixed" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
           label="Mixed Colours" desc="Share of hexagons in one of the mixed colours."/>
-        <xvg:param name="mixedColour" type="colour" default="#4f9d94" alpha="false" label="Mixed Colour 1"/>
-        <xvg:param name="mixedColour2" type="colour" default="#e8b04a" alpha="false" label="Mixed Colour 2"/>
+        <xvg:param name="mixedColour" type="colour" default="#4f9d94" label="Mixed Colour 1"/>
+        <xvg:param name="mixedColour2" type="colour" default="#e8b04a" label="Mixed Colour 2"/>
         <xvg:param name="blank" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Blank"
           desc="Share of hexagons left out, showing the ground."/>
-        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
       </xvg:group>
     </xvg:params>
 
@@ -183,13 +183,13 @@
 
       (: Shares out $share of the hexagons in a random order, as a map from a hexagon to its place in that order :)
 
-      declare function local:choose($share, $seed) {
+      declare function local:choose($share, $salt) {
         let $count := round($share * $columns * $rows)
         return if ($count = 0) then map {}
           else map:merge(
             for $cell at $place in (
               for $cell in 0 to $columns * $rows - 1
-              order by local:random($variation * 1.37 + $seed * 53.7 + $cell * 7.31)
+              order by local:random($seed * 1.37 + $salt * 53.7 + $cell * 7.31)
               return $cell)
             where $place <= $count
             return map:entry($cell, $place))
@@ -438,7 +438,7 @@
           else concat(if (exists($dye)) then 3 + $dye mod 2
             else if ($scheme = 'plain') then 0 else local:colour($cell mod $columns, $cell idiv $columns),
             if ($jitter = 0) then '' else concat(' scale(', local:tidy(1 - $jitter * 0.9
-              * local:random($variation * 2.17 + $cell * 3.79)), ')')), ';')"/>
+              * local:random($seed * 2.17 + $cell * 3.79)), ')')), ';')"/>
     <xvg:let name="upper" expr="if ($blank = 1) then '' else local:place(0)"/>
     <xvg:let name="lower" expr="if ($blank = 1) then '' else local:place(1)"/>
     <xvg:let name="castFirst" expr="$depth > 0 and $hexSize &lt;= 1"/>

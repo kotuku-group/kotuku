@@ -7,7 +7,7 @@
   <desc>A flat sheet of very finely brushed, highly reflective chrome that stretches to fill the bounds of the shape,
     ignoring its aspect ratio.  Parameters: tint colours the metal and leaves its highlights bright; polish sharpens the
     reflections; reflectivity is their strength; grain is the strength of the brushed lines; direction is the way that
-    the lines run, vertical or horizontal; variation selects another arrangement of lines; environment names the bundled
+    the lines run, vertical or horizontal; seed selects another arrangement of lines; environment names the bundled
     panorama that is reflected, or none for a pair of built-in lights, which turn with the lines; glare is the strength
     of the built-in lights at the edges; brightness scales all of the light; and rotation and saturation turn the
     panorama and scale its colours.</desc>
@@ -15,7 +15,7 @@
   <defs>
     <xvg:params>
       <xvg:group label="Finish">
-        <xvg:param name="tint" type="colour" default="none" alpha="false" label="Tint"/>
+        <xvg:param name="tint" type="colour" default="none" label="Tint"/>
         <xvg:param name="polish" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true" label="Polish"/>
         <xvg:param name="reflectivity" type="number" default="0.9" min="0" max="1" step="0.05" clamp="true"
           label="Reflectivity"/>
@@ -27,7 +27,7 @@
           <xvg:option value="vertical" label="Vertical"/>
           <xvg:option value="horizontal" label="Horizontal"/>
         </xvg:param>
-        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
       </xvg:group>
 
       <xvg:group label="Lighting">
@@ -83,10 +83,10 @@
 
       <!-- Hairlines are about a thousandth of the width, and broader streaks lie beneath them. -->
 
-      <xvg:feFractalNoise type="fractalNoise" seed="{$variation + 3}" numOctaves="2" lacunarity="1.83"
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 3}" numOctaves="2" lacunarity="1.83"
         persistence="0.8" normalise="true" outputMode="height" result="fine"
         baseFrequency="{if ($turned = 1) then '0.0053 1.517' else '1.517 0.0053'}"/>
-      <xvg:feFractalNoise type="fractalNoise" seed="{$variation + 11}" numOctaves="3" lacunarity="2.3"
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 11}" numOctaves="3" lacunarity="2.3"
         persistence="0.75" normalise="true" outputMode="height" result="broad"
         baseFrequency="{if ($turned = 1) then '0.00203 0.0734' else '0.0734 0.00203'}"/>
       <xvg:feMath in="fine" operator="subtract" valueB="0.5" result="line"/>

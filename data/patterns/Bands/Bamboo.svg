@@ -2,25 +2,33 @@
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
-  width="1024" height="1024" viewBox="0 0 1024 1024" preserveAspectRatio="xMidYMid slice">
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
   <title>Bamboo</title>
   <desc>A long green bamboo cane lying on the horizontal, with uneven internodes, flared nodes and curved joint
-    lines.  Linocut gouges and joint rings are highlighted on the upper side of the cane and shaded on the
-    lower side, and both are alpha blended over the cane.  Rendered as flat fills for use as a horizontal
-    border.  Parameters: fore, highlight, shade.</desc>
+    lines.</desc>
 
   <defs>
     <xvg:params>
       <xvg:group label="Border">
-        <xvg:param name="fore" type="colour" default="#6e9a5a" alpha="false" label="Cane"/>
-        <xvg:param name="highlight" type="colour" default="#f2ffe0" alpha="false" label="Highlight"/>
-        <xvg:param name="shade" type="colour" default="#0e2a10" alpha="false" label="Shade"/>
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the band.  The repeat scales with it."/>
+        <xvg:param name="fore" type="colour" default="#6e9a5a" label="Cane"/>
+        <xvg:param name="highlight" type="colour" default="#f2ffe0" label="Highlight"/>
+        <xvg:param name="shade" type="colour" default="#0e2a10" label="Shade"/>
+        <xvg:param name="ground" type="colour" default="#00000000" label="Background"
+          desc="Also shows through the joint lines."/>
       </xvg:group>
     </xvg:params>
 
-    <!-- A roller tiles seamlessly on the horizontal so that it can be run along a border of any length.  The tile
+    <!-- Round the repeat to a whole number of pixels so that the tile stays sharp at any size. -->
+
+    <xvg:let name="tileWidth" expr="max((1, round(8 * $size)))"/>
+
+    <!-- A band tiles seamlessly on the horizontal so that it can be run along a border of any length.  The tile
          is 1024 wide and 128 high, and the artwork is a textured green cane on a transparent background. -->
-    <pattern id="pidRollersBamboo" patternUnits="userSpaceOnUse" width="1024" height="128" viewBox="0 0 1024 128">
+    <pattern id="pidBandsBamboo" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 1024 128" preserveAspectRatio="none">
+      <rect width="1024" height="128" fill="param(ground)"/>
       <path fill="param(fore)" d="M70.5,32.05L71.07,31.74L72.33,34.88L73.74,38.6L74.72,41.39L75.95,45.11
         L76.79,47.9L77.58,50.69L78.77,55.34L79.79,59.99L80.65,64.64L81.34,69.29L81.87,73.94L82.18,77.66L82.42,82.31
         L82.49,86.96L82.41,91.61L82.15,96.26L81.83,99.98L80.5,100.69L79.5,101.17L79,101.34L78.5,101.4L78,101.32
@@ -262,5 +270,5 @@
     </pattern>
   </defs>
 
-  <rect width="100%" height="100%" fill="url(#pidRollersBamboo)"/>
+  <rect width="100%" height="100%" fill="url(#pidBandsBamboo)"/>
 </svg>

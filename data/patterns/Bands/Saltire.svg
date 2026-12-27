@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
+  <title>Saltire</title>
+  <desc>A horizontal border of paired diagonal strands woven around framed diamonds and circular bosses.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Stroke">
+        <xvg:param name="pathStyle" default="solid" label="Path Style">
+          <xvg:option value="solid" label="Solid"/>
+          <xvg:option value="double" label="Double"/>
+          <xvg:option value="inlaid" label="Inlaid"/>
+          <xvg:option value="dashed" label="Dashed"/>
+          <xvg:option value="dotted" label="Dotted"/>
+        </xvg:param>
+        <xvg:param name="strokeWidth" type="number" default="8" min="1" max="12" step="0.5" clamp="true"
+          label="Stroke Width" desc="Total width of each diagonal strand."/>
+        <xvg:param name="fore" type="colour" default="#888" label="Stroke Colour"/>
+        <xvg:param name="accent" type="colour" default="none" label="Diamond Colour"
+          desc="Colour of the diamonds and dots.  None follows Stroke Colour."/>
+        <xvg:param name="secondary" type="colour" default="none" label="Under Strand"
+          desc="Colour of the band that passes under the other.  None follows Stroke Colour."/>
+        <xvg:param name="inlayColour" type="colour" default="#f5d28a" label="Inlay Colour"
+          desc="Colour of the centre stripe in the inlaid style."/>
+        <xvg:param name="lineJoin" default="miter" label="Diamond Corners">
+          <xvg:option value="miter" label="Pointed"/>
+          <xvg:option value="round" label="Rounded"/>
+          <xvg:option value="bevel" label="Bevelled"/>
+        </xvg:param>
+      </xvg:group>
+
+      <xvg:group label="Border">
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the band.  The repeat scales with it."/>
+        <xvg:param name="railSize" type="number" default="0" min="0" max="12" step="0.5" clamp="true"
+          label="Rail Size" desc="Width of the top and bottom rails.  The design shrinks to fit between them."/>
+        <xvg:param name="railGap" type="number" default="0" min="0" max="12" step="0.5" clamp="true"
+          label="Rail Gap" desc="Space between the rails and the design."/>
+        <xvg:param name="strandGap" type="number" default="5" min="0" max="10" step="0.5" clamp="true"
+          label="Strand Gap" desc="Space between the two parallel strands of each band."/>
+        <xvg:param name="gap" type="number" default="3.5" min="0" max="8" step="0.25" clamp="true"
+          label="Crossing Gap" desc="Clear space on each side of the upper band."/>
+        <xvg:param name="diamondSize" type="number" default="1" min="0" max="1.1" step="0.05" clamp="true"
+          label="Diamond Size" desc="Scale of the framed diamond and its boss.  Zero hides both."/>
+        <xvg:param name="dotSize" type="number" default="1" min="0" max="1.5" step="0.05" clamp="true"
+          label="Dot Size" desc="Scale of the dots above and below each crossing.  Zero hides them."/>
+        <xvg:param name="reverse" type="bool" default="false" label="Reverse Weave"
+          desc="Swaps which diagonal passes over the other."/>
+        <xvg:param name="ground" type="colour" default="#00000000" label="Background"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- Shrink the design to leave room for the rails. -->
+
+    <xvg:let name="fit" expr="if ($railSize > 0) then 1 - ($railSize + $railGap) div 64 else 1"/>
+
+    <!-- Round the repeat to a whole number of pixels so that the tile stays sharp at any size. -->
+
+    <xvg:let name="tileWidth" expr="max((1, round(128 * $fit * $size div 128)))"/>
+
+    <xvg:let name="accentInk" expr="if ($accent = ('', 'none')) then $fore else $accent"/>
+    <xvg:let name="secondaryInk" expr="if ($secondary = ('', 'none')) then $fore else $secondary"/>
+
+    <!-- Draw the saltire on perpendicular axes before turning it 45 degrees.  Break the vertical strands
+         across the full width of the horizontal pair so the background shows through the crossing. -->
+
+    <xvg:let name="spacing" expr="($strokeWidth + $strandGap) * 0.5"/>
+    <xvg:let name="cut" expr="$spacing + $strokeWidth * 0.5 + $gap"/>
+    <xvg:let name="rootTwo" expr="math:sqrt(2)"/>
+    <xvg:let name="broken" expr="$pathStyle = 'dashed' or $pathStyle = 'dotted'"/>
+
+    <xvg:prolog><![CDATA[
+      (: Centre a mark at each diamond corner and a space at the centre of each crossing. :)
+
+      declare function local:stitches($length, $width, $frame) {
+        let $dots := $pathStyle = 'dotted',
+          $step := max((2, $width)) * (if ($dots) then 1.6 else 2.5),
+          $phase := if ($frame) then 0 else 0.5,
+          $count := max((2, round($length div $step + $phase))),
+          $pitch := $length div ($count - $phase),
+          $dash := if ($dots) then 0.01 else $pitch * 0.7
+        return (
+          if ($dots) then (attribute stroke-linejoin { 'round' }, attribute stroke-linecap { 'round' }) else (),
+          attribute stroke-dasharray { concat($dash, ' ', $pitch - $dash) },
+          attribute stroke-dashoffset { if ($frame) then $dash * 0.5 else ($pitch + $dash) * 0.5 })
+      };
+
+      (: Centre the final mark on the edge of the square.  At the top and bottom, inset a dot by its
+         radius along the diagonal so its circumference touches the edge. :)
+
+      declare function local:arm($p, $under) {
+        let $start := if ($under) then $cut else 0,
+          $edge := 64 * $rootTwo - abs($p),
+          $inset := if ($pathStyle = 'dotted' and $p > 0) then $strokeWidth div $rootTwo else 0,
+          $end := $edge + $strokeWidth * 0.5,
+          $path := if ($under) then concat('M', $p, ',', $start, ' V', $end)
+            else concat('M0,', $p, ' H', $end)
+        return <path d="{$path}">{local:stitches($edge - $inset - $start, $strokeWidth, false())}</path>
+      };
+
+      declare function local:stroke($part, $offset, $width, $ink) {
+        if ($part = 'frame') then
+          let $r := 27.465 + $offset * $rootTwo
+          return <path d="M0,{-$r} L{$r},0 L0,{$r} L{-$r},0Z" stroke="{$ink}" stroke-width="{$width}">{
+            if ($broken) then local:stitches($r * $rootTwo, $width, true()) else ()
+          }</path>
+        else if ($broken) then
+          let $arms := for $p in (-$spacing, $spacing) return local:arm($p, $part = 'under')
+          return <g stroke="{$ink}" stroke-width="{$width}">{$arms}<g transform="rotate(180)">{$arms}</g></g>
+        else
+          (: Tuck the under strand beneath the upper one if there is no gap between them. :)
+          let $p := $spacing + $offset,
+            $c := if ($gap = 0) then $cut - min((1, $strokeWidth div 3)) else $cut,
+            $path := if ($part = 'over') then concat('M-96,', $p, ' H96 M-96,', -$p, ' H96')
+              else concat('M', $p, ',-96 V', -$c, ' M', $p, ',', $c, ' V96 M', -$p, ',-96 V', -$c,
+                ' M', -$p, ',', $c, ' V96')
+          return <path d="{$path}" stroke="{$ink}" stroke-width="{$width}"/>
+      };
+
+      declare function local:paint($part, $width, $colour) {
+        if ($pathStyle = 'double') then
+          for $side in (-1, 1)
+          return local:stroke($part, $side * $width div 3, $width div 3, $colour)
+        else if ($pathStyle = 'inlaid') then
+          (local:stroke($part, 0, $width, $colour), local:stroke($part, 0, $width * 0.5, $inlayColour))
+        else local:stroke($part, 0, $width, $colour)
+      };
+    ]]></xvg:prolog>
+
+    <clipPath id="saltireEdges">
+      <rect x="-64" y="-64" width="128" height="128"/>
+    </clipPath>
+
+    <g id="saltireCross" fill="none">
+      <g clip-path="url(#saltireEdges)">
+        <g transform="scale(1,{if ($reverse) then -1 else 1}) rotate(45)">
+          <xvg:query>local:paint('under', $strokeWidth, $secondaryInk),
+            local:paint('over', $strokeWidth, $fore)</xvg:query>
+        </g>
+      </g>
+      <g xvg:if="$dotSize > 0" fill="{$accentInk}">
+        <circle cy="-38" r="{4 * $dotSize}"/>
+        <circle cy="38" r="{4 * $dotSize}"/>
+      </g>
+    </g>
+
+    <!-- The two halves of each saltire meet across the horizontal repeat. -->
+
+    <pattern id="pidBandsSaltire" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 {128 * $fit} 128" preserveAspectRatio="none">
+      <rect width="128" height="128" fill="param(ground)"/>
+      <path xvg:if="$railSize > 0" fill="param(fore)"
+        d="M0,0 H128 V{$railSize} H0Z M0,{128 - $railSize} H128 V128 H0Z"/>
+      <g transform="translate(0,{64 - 64 * $fit}) scale({$fit})">
+        <use href="#saltireCross" transform="translate(0,64)"/>
+        <use href="#saltireCross" transform="translate(128,64)"/>
+        <g xvg:if="$diamondSize > 0" transform="translate(64,64) scale({$diamondSize})" fill="{$accentInk}">
+          <g fill="none" stroke-linejoin="param(lineJoin)">
+            <xvg:query>local:paint('frame', $strokeWidth * 0.625, $accentInk)</xvg:query>
+          </g>
+          <path fill-rule="evenodd" d="M0,-17 L17,0 L0,17 L-17,0Z M0,-9 A9,9 0 1 1 0,9 A9,9 0 1 1 0,-9Z"/>
+          <circle r="5.5"/>
+        </g>
+      </g>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBandsSaltire)"/>
+</svg>

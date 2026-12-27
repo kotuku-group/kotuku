@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
+  <title>Deltas</title>
+  <desc>A zigzag between two rails framing alternating upright and inverted triangular rings.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Stroke">
+        <xvg:param name="pathStyle" default="solid" label="Path Style">
+          <xvg:option value="solid" label="Solid"/>
+          <xvg:option value="double" label="Double"/>
+          <xvg:option value="inlaid" label="Inlaid"/>
+          <xvg:option value="dashed" label="Dashed"/>
+          <xvg:option value="dotted" label="Dotted"/>
+        </xvg:param>
+        <xvg:param name="strokeWidth" type="number" default="10" min="1" max="16" step="0.5" clamp="true"
+          label="Stroke Width" desc="Base width of the band strokes.  Dashes and dots use a lighter stroke."/>
+        <xvg:param name="fore" type="colour" default="#888" label="Stroke Colour"/>
+        <xvg:param name="accent" type="colour" default="none" label="Triangle Colour"
+          desc="Colour of the triangular rings.  None follows Stroke Colour."/>
+        <xvg:param name="secondary" type="colour" default="none" label="Inverted Triangles"
+          desc="Colour of the rings that point down.  None follows Triangle Colour."/>
+        <xvg:param name="inlayColour" type="colour" default="#f5d28a" label="Inlay Colour"
+          desc="Colour of the centre stripe in the inlaid style."/>
+        <xvg:param name="lineJoin" default="miter" label="Triangle Corners">
+          <xvg:option value="miter" label="Pointed"/>
+          <xvg:option value="round" label="Rounded"/>
+          <xvg:option value="bevel" label="Bevelled"/>
+        </xvg:param>
+      </xvg:group>
+
+      <xvg:group label="Border">
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the band.  The repeat scales with it."/>
+        <xvg:param name="triangleSize" type="number" default="1" min="0" max="1.5" step="0.05" clamp="true"
+          label="Triangle Size" desc="Scale of the triangular rings within their openings.  Zero hides them."/>
+        <xvg:param name="ringWidth" type="number" default="1" min="0.25" max="1.5" step="0.05" clamp="true"
+          label="Ring Width" desc="Thickness of each triangular ring relative to its size."/>
+        <xvg:param name="railSize" type="number" default="1" min="0" max="1.5" step="0.05" clamp="true"
+          label="Rail Size" desc="Scale of the top and bottom rail widths.  Zero hides both."/>
+        <xvg:param name="ground" type="colour" default="#00000000" label="Background"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- Round the repeat to a whole number of pixels so that the tile stays sharp at any size. -->
+
+    <xvg:let name="tileWidth" expr="max((1, round($size)))"/>
+
+    <xvg:let name="accentInk" expr="if ($accent = ('', 'none')) then $fore else $accent"/>
+    <xvg:let name="secondaryInk" expr="if ($secondary = ('', 'none')) then $accentInk else $secondary"/>
+
+    <!-- Scale the original 120-unit square uniformly.  Pull the zigzag tips inwards when
+         the rails are too thin to cover them.  Leave whole dashes and dots inside the rails. -->
+
+    <xvg:let name="broken" expr="$pathStyle = 'dashed' or $pathStyle = 'dotted'"/>
+    <xvg:let name="dots" expr="$pathStyle = 'dotted'"/>
+    <xvg:let name="weight" expr="if ($broken) then ($strokeWidth + 1) * 0.6 else $strokeWidth"/>
+    <xvg:let name="rail" expr="$weight * $railSize"/>
+    <xvg:let name="tip" expr="if ($dots) then $rail + $weight * 0.45
+      else if ($broken) then $rail + $weight else max((0, $weight - $rail))"/>
+    <xvg:let name="slope" expr="(60 - $tip) div 30"/>
+    <xvg:let name="normal" expr="math:sqrt(1 + $slope * $slope)"/>
+    <xvg:let name="diagonal" expr="if ($dots) then 0.9 * $weight else 2 * $weight div $normal"/>
+
+    <!-- For a triangle of slope m, its height is the inradius times 1 + sqrt(1 + m²).
+         Scale about the incentre so the three sides have equal clearances.  The original
+         opening is 100 units high with a 12-unit inset on each side. -->
+
+    <xvg:let name="opening" expr="(120 - $rail - $tip - $diagonal * $normal * 0.5) div (1 + $normal)"/>
+    <xvg:let name="centre" expr="120 - $rail - $opening"/>
+    <xvg:let name="radius" expr="$opening * (1 - 0.12 * (1 + math:sqrt(5)))"/>
+    <xvg:let name="ring" expr="min(($weight * 0.8 * $ringWidth, $radius * (if ($broken) then 0.42 else 0.8)))"/>
+
+    <xvg:prolog><![CDATA[
+      (: Fit whole marks between zigzag tips and leave a space on the rails at each tip. :)
+
+      declare function local:pitch($length, $width) {
+        let $step := max((2, $width)) * (if ($dots) then 1.6 else 2.5)
+        return $length div max((2, round($length div $step)))
+      };
+
+      declare function local:stitches($length, $width, $railPath) {
+        let $pitch := local:pitch($length, $width),
+          $dash := if ($dots) then 0.01 else $pitch * 0.7
+        return (
+          attribute stroke-dasharray { concat($dash, ' ', $pitch - $dash) },
+          attribute stroke-dashoffset { if ($railPath) then ($pitch + $dash) * 0.5 else $dash * 0.5 })
+      };
+
+      (: The sloping sides and base have different pitches.  Wrap half a dash around each
+         bottom corner, then fill the remaining base between the first and last spaces. :)
+
+      declare function local:ringMarks($x, $y, $r, $width) {
+        let $base := local:pitch(2 * $x, $width),
+          $side := local:pitch($x * $normal, $width),
+          $dash := if ($dots) then 0.01 else 0.7 * min(($base, $side)),
+          $end := $x - $dash * 0.5,
+          $span := $x - $base * 0.5
+        return (
+          <path d="M{-$end},{$r} H{-$x} L0,{$y} {$x},{$r} H{$end}" stroke-dasharray="{$dash} {$side - $dash}"/>,
+          <path d="M{-$span},{$r} H{$span}" stroke-dasharray="{$dash} {$base - $dash}"
+            stroke-dashoffset="{($base + $dash) * 0.5}"/>)
+      };
+
+      declare function local:triangle($offset, $width, $ink) {
+        let $r := $radius - $ring * 0.5 + $offset,
+          $x := $r * (1 + $normal) div $slope,
+          $y := -$r * $normal
+        return <g stroke="{$ink}" stroke-width="{$width}" stroke-linejoin="{if ($dots) then 'round' else $lineJoin}">{
+          if ($broken) then local:ringMarks($x, $y, $r, $width)
+          else <path d="M0,{$y} L{$x},{$r} H{-$x}Z"/>
+        }</g>
+      };
+
+      declare function local:stroke($part, $offset, $width, $ink) {
+        if ($part = 'ring') then local:triangle($offset, $width, $ink)
+        else if ($part = 'rails') then
+          let $y := $rail * 0.5 + $offset
+          return <path d="M0,{$y} H120 M0,{120 - $y} H120" stroke="{$ink}" stroke-width="{$width}">{
+            if ($broken) then local:stitches(60, $width, true()) else ()
+          }</path>
+        else
+          let $y := $offset * $normal
+          return <path d="M-60,{$tip + $y} L0,{120 - $tip + $y} 60,{$tip + $y}
+            120,{120 - $tip + $y} 180,{$tip + $y}" stroke="{$ink}" stroke-width="{$width}"
+            stroke-linejoin="{if ($dots) then 'round' else 'miter'}">{
+            if ($broken) then local:stitches(60 * $normal, $width, false()) else ()
+          }</path>
+      };
+
+      declare function local:paint($part, $width, $colour) {
+        if ($pathStyle = 'double') then
+          for $side in (-1, 1)
+          return local:stroke($part, $side * $width div 3, $width div 3, $colour)
+        else if ($pathStyle = 'inlaid') then
+          (local:stroke($part, 0, $width, $colour), local:stroke($part, 0, $width * 0.5, $inlayColour))
+        else local:stroke($part, 0, $width, $colour)
+      };
+    ]]></xvg:prolog>
+
+    <!-- Extend continuous strokes beneath the rails to avoid antialiasing seams.  Stop at the
+         inner stripe of a double rail to keep its channel transparent. -->
+
+    <xvg:let name="trim" expr="if ($pathStyle = 'double') then $rail * 2 div 3 else $rail * 0.5"/>
+    <clipPath id="deltaEdges">
+      <rect y="{$trim}" width="120" height="{120 - 2 * $trim}"/>
+    </clipPath>
+
+    <g id="deltaRing" fill="none" stroke-linecap="{if ($dots) then 'round' else 'butt'}"
+      transform="translate(0,{$centre}) scale({$triangleSize})">
+      <xvg:query>local:paint('ring', $ring, $accentInk)</xvg:query>
+    </g>
+
+    <g id="deltaRingInverted" fill="none" stroke-linecap="{if ($dots) then 'round' else 'butt'}"
+      transform="translate(0,{120 - $centre}) scale({$triangleSize},{-$triangleSize})">
+      <xvg:query>local:paint('ring', $ring, $secondaryInk)</xvg:query>
+    </g>
+
+    <pattern id="pidBandsDeltas" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 120 120" preserveAspectRatio="none">
+      <rect width="120" height="120" fill="param(ground)"/>
+      <g fill="none" stroke-linecap="{if ($dots) then 'round' else 'butt'}">
+        <g clip-path="url(#deltaEdges)">
+          <xvg:query>local:paint('zigzag', $diagonal, $fore)</xvg:query>
+        </g>
+        <g xvg:if="$railSize > 0">
+          <xvg:query>local:paint('rails', $rail, $fore)</xvg:query>
+        </g>
+      </g>
+      <g xvg:if="$triangleSize > 0">
+        <use href="#deltaRing" x="60"/>
+        <use href="#deltaRingInverted"/>
+        <use href="#deltaRingInverted" x="120"/>
+      </g>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBandsDeltas)"/>
+</svg>

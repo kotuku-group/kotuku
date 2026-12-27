@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
+  <title>Triquetra knotwork</title>
+  <desc>A horizontal border of interlaced knots pointing alternately up and down.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Stroke">
+        <xvg:param name="pathStyle" default="solid" label="Path Style">
+          <xvg:option value="solid" label="Solid"/>
+          <xvg:option value="double" label="Double"/>
+          <xvg:option value="inlaid" label="Inlaid"/>
+          <xvg:option value="dashed" label="Dashed"/>
+          <xvg:option value="dotted" label="Dotted"/>
+        </xvg:param>
+        <xvg:param name="strokeWidth" type="number" default="11" min="1" max="16" step="0.5" clamp="true"
+          label="Stroke Width" desc="Total width of each strand before scaling."/>
+        <xvg:param name="fore" type="colour" default="#888" label="Stroke Colour"/>
+        <xvg:param name="accent" type="colour" default="none" label="Alternate Knots"
+          desc="Colour of the knots that point down.  None follows Stroke Colour."/>
+        <xvg:param name="inlayColour" type="colour" default="#f5d28a" label="Inlay Colour"
+          desc="Colour of the centre stripe in the inlaid style."/>
+        <xvg:param name="lineJoin" default="miter" label="Tips">
+          <xvg:option value="miter" label="Pointed"/>
+          <xvg:option value="round" label="Rounded"/>
+          <xvg:option value="bevel" label="Bevelled"/>
+        </xvg:param>
+      </xvg:group>
+
+      <xvg:group label="Border">
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the band.  The repeat scales with it."/>
+        <xvg:param name="railSize" type="number" default="0" min="0" max="12" step="0.5" clamp="true"
+          label="Rail Size" desc="Width of the top and bottom rails.  The design shrinks to fit between them."/>
+        <xvg:param name="railGap" type="number" default="4" min="0" max="12" step="0.5" clamp="true"
+          label="Rail Gap" desc="Space between the rails and the design."/>
+        <xvg:param name="spacing" type="number" default="0" min="-8" max="60" step="1" clamp="true"
+          label="Spacing" desc="Extra space between neighbouring knots."/>
+        <xvg:param name="gap" type="number" default="3.2" min="0" max="8" step="0.2" clamp="true"
+          label="Crossing Gap" desc="Clear space on each side of the upper strand."/>
+        <xvg:param name="knotSize" type="number" default="1" min="0.4" max="1" step="0.05" clamp="true"
+          label="Knot Size" desc="Scale of the knots and their repeat within the band."/>
+        <xvg:param name="reverse" type="bool" default="false" label="Reverse Weave"/>
+        <xvg:param name="ground" type="colour" default="#00000000" label="Background"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- Shrink the design to leave room for the rails. -->
+
+    <xvg:let name="fit" expr="if ($railSize > 0) then 1 - ($railSize + $railGap) div 64 else 1"/>
+
+    <xvg:let name="pitch" expr="(110 + $spacing) * $knotSize"/>
+
+    <!-- Round the repeat to a whole number of pixels so that the tile stays sharp at any size. -->
+
+    <xvg:let name="tileWidth" expr="max((1, round(2 * $pitch * $fit * $size div 128)))"/>
+
+    <xvg:let name="accentInk" expr="if ($accent = ('', 'none')) then $fore else $accent"/>
+
+    <!-- The three crossings form an equilateral triangle.  Each strand runs from the left
+         crossing through the top tip to the bottom crossing, passing over the right crossing on the way.
+         Concentric arcs give the double style parallel lines with a transparent centre. -->
+
+    <xvg:let name="side" expr="57.36"/>
+    <xvg:let name="halfSide" expr="$side div 2"/>
+    <xvg:let name="rise" expr="$halfSide * math:sqrt(3)"/>
+
+    <xvg:prolog><![CDATA[
+      declare function local:strand($radius, $trim) {
+        let $tip := math:acos($halfSide div $radius),
+          $arc := concat(' A', $radius, ',', $radius, ' 0 0 1 ')
+        return concat('M', $halfSide - $radius * math:cos($trim), ',', -$radius * math:sin($trim),
+          $arc, '0,', -$radius * math:sin($tip),
+          $arc, $radius * math:cos($tip - $trim) - $halfSide, ',', $radius * math:sin($tip - $trim))
+      };
+    ]]></xvg:prolog>
+
+    <!-- Trim both ends against the edges of the two strands above them.  The clip leaves real openings
+         even when the border is drawn over another pattern. -->
+
+    <xvg:let name="clearance" expr="$strokeWidth * 0.5 + $gap"/>
+    <xvg:let name="outer" expr="$side + $clearance"/>
+    <xvg:let name="inner" expr="$side - $clearance"/>
+    <clipPath id="triquetraCrossings">
+      <path d="M0,{$rise - $outer} A{$outer},{$outer} 0 0 0 {-$outer},{$rise} V-80 H90 V0 H{$halfSide + $inner}
+        A{$inner},{$inner} 0 0 1 {$halfSide - $rise * $inner div $side},{$inner * 0.5} L0,0Z"/>
+    </clipPath>
+
+    <g id="triquetraLoop" clip-path="url(#triquetraCrossings)" fill="none" stroke="param(fore)"
+      stroke-linejoin="param(lineJoin)" stroke-width="param(strokeWidth)">
+      <xvg:query><![CDATA[
+        let $path := local:strand($side, 0)
+        return if ($pathStyle = 'double') then
+          for $offset in (-1, 1)
+          return <path d="{local:strand($side + $offset * $strokeWidth div 3, 0)}" stroke-width="{$strokeWidth div 3}"/>
+        else if ($pathStyle = 'inlaid') then
+          (<path d="{$path}"/>, <path d="{$path}" stroke="{$inlayColour}" stroke-width="{$strokeWidth * 0.5}"/>)
+        else if ($pathStyle = 'dashed' or $pathStyle = 'dotted') then
+          (: Centre a mark on the tip and the overpass.  Trim half a repeat from each end to omit
+             the two marks that would otherwise be cut by the crossing above. :)
+          let $step := math:pi() * $side div 3,
+            $dots := $pathStyle = 'dotted',
+            $stitch := max((3, $strokeWidth)) * (if ($dots) then 1.5 else 2.5),
+            $count := max((2, round($step div max(($stitch, ($strokeWidth + $gap) * 1.2))))),
+            $pitch := $step div $count,
+            $dash := if ($dots) then 0.01 else $pitch * 0.7
+          return <path d="{local:strand($side, $pitch div (2 * $side))}"
+            stroke-linejoin="{if ($dots) then 'round' else $lineJoin}"
+            stroke-linecap="{if ($dots) then 'round' else 'butt'}"
+            stroke-dasharray="{$dash} {$pitch - $dash}" stroke-dashoffset="{($pitch + $dash) * 0.5}"/>
+        else <path d="{$path}"/>
+      ]]></xvg:query>
+    </g>
+
+    <!-- Turn the strand around the triangle's centroid.  Offset the centroid to centre the knot in the band. -->
+
+    <g id="triquetraKnot" transform="scale({if ($reverse) then -$knotSize else $knotSize},{$knotSize})
+      translate(0,12.73)">
+      <use href="#triquetraLoop" transform="translate(0,-{$rise div 3})"/>
+      <use href="#triquetraLoop" transform="rotate(120) translate(0,-{$rise div 3})"/>
+      <use href="#triquetraLoop" transform="rotate(240) translate(0,-{$rise div 3})"/>
+    </g>
+
+    <!-- The two extra knots carry the lobes across the horizontal tile edges. -->
+
+    <pattern id="pidBandsTriquetra" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 {2 * $pitch * $fit} 128" preserveAspectRatio="none">
+      <rect width="{2 * $pitch}" height="128" fill="param(ground)"/>
+      <path xvg:if="$railSize > 0" fill="param(fore)"
+        d="M0,0 H{2 * $pitch} V{$railSize} H0Z M0,{128 - $railSize} H{2 * $pitch} V128 H0Z"/>
+      <g transform="translate(0,{64 - 64 * $fit}) scale({$fit})">
+        <use href="#triquetraKnot" transform="translate({$pitch * 0.5},64)"/>
+        <use href="#triquetraKnot" transform="translate({$pitch * 1.5},64) scale(1,-1)">
+          <xvg:param name="fore" expr="$accentInk"/>
+        </use>
+        <use href="#triquetraKnot" transform="translate({$pitch * 2.5},64)"/>
+        <use href="#triquetraKnot" transform="translate({$pitch * -0.5},64) scale(1,-1)">
+          <xvg:param name="fore" expr="$accentInk"/>
+        </use>
+      </g>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBandsTriquetra)"/>
+</svg>

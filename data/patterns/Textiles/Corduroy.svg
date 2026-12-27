@@ -4,21 +4,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="640" height="640" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice">
   <title>Corduroy</title>
-  <desc>Cotton corduroy with upright wales of cut pile.  Lighting comes from above and slightly to the left.
-    Parameters: baseColour colours the pile; ground colours the woven cloth that shows between the wales, which
-    otherwise is a shade of the pile; cut selects how the pile is finished, from tufted for wales that part into short
-    tufts, brushed for a smooth nap with fine stitched channels, and corded for deep pile between broad cords of
-    twisted yarn; wales sets the number of wales across the tile; gap scales the width of the channels between them;
-    alternate makes the wales wide and narrow in turn, rounding wales to an even number; relief scales the depth of
-    the pile; breaks scales the parting of the pile into tufts; nap scales the patches where the pile has been
-    stroked one way or the other; fibre scales the contrast of the fibres; sheen scales the light caught by the sides
-    of the wales; wear rubs the pile away from their crowns; fuzz scales the number of loose hairs; irregularity
-    scales the unevenness of the wales; and variation selects another piece of cloth.</desc>
+  <desc>Cotton corduroy with upright wales of cut pile.  Lighting comes from above and slightly to the left.</desc>
 
   <defs>
     <xvg:params>
       <xvg:group label="Colours">
-        <xvg:param name="baseColour" type="colour" default="#9a6a3a" alpha="false" label="Base Colour"/>
+        <xvg:param name="baseColour" type="colour" default="#9a6a3a" label="Base Colour"/>
         <xvg:param name="ground" type="colour" alpha="false" label="Ground Cloth"/>
       </xvg:group>
 
@@ -47,7 +38,7 @@
         <xvg:param name="sheen" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Sheen"/>
         <xvg:param name="wear" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Wear"/>
         <xvg:param name="fuzz" type="number" default="1" min="0" max="3" step="0.05" clamp="true" label="Fuzz"/>
-        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
       </xvg:group>
     </xvg:params>
 
@@ -55,7 +46,7 @@
          wales, and a whole number of tufts and of ground threads along each. -->
 
     <xvg:let name="c" expr="(index-of(('tufted', 'brushed', 'corded'), $cut), 1)[1]"/>
-    <xvg:let name="salt" expr="($variation * 7.139) mod 100"/>
+    <xvg:let name="salt" expr="($seed * 7.139) mod 100"/>
     <xvg:let name="columns" expr="if ($alternate gt 0) then 2 * round($wales div 2) else $wales"/>
     <xvg:let name="pitch" expr="640 div $columns"/>
     <xvg:let name="tufts" expr="round(640 div (0.42 * $pitch + 6))"/>
@@ -92,9 +83,9 @@
            The wander is a sum of waves that each fit the tile a whole number of times. -->
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.1" period="64" numOctaves="3" persistence="0.6"
-        seed="{$variation + 13}" outputMode="height" result="rough"/>
+        seed="{$seed + 13}" outputMode="height" result="rough"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125 0.0078125" period="8 5" numOctaves="4"
-        persistence="0.55" seed="{$variation + 19}" outputMode="height" resolutionScale="0.5" result="stroke"/>
+        persistence="0.55" seed="{$seed + 19}" outputMode="height" resolutionScale="0.5" result="stroke"/>
       <xvg:feMath operator="position" outputMode="vector" result="spot"/>
       <xvg:feMath in="spot" operator="multiply" valueB="672" outputMode="vector" result="place"/>
       <xvg:feMath in="place" operator="subtract" valueB="16" outputMode="vector" result="point"/>
@@ -275,9 +266,9 @@
 
       <feGaussianBlur in="body" stdDeviation="0.7" edgeMode="duplicate" xvg:outputMode="height" result="rounded"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.4" period="256" numOctaves="2" persistence="0.7"
-        seed="{$variation + 17}" outputMode="height" result="grain"/>
+        seed="{$seed + 17}" outputMode="height" result="grain"/>
       <xvg:feFlow mode="lic" fieldMode="perlinAngle" angle="80" fieldStrength="1" wavelengthX="8" wavelengthY="8"
-        octaves="2" seed="{$variation + 31}" cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16"
+        octaves="2" seed="{$seed + 31}" cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16"
         originY="16" steps="3" stepLength="0.7" strandWidth="1" result="fibres"/>
       <xvg:feMath in="grain" operator="subtract" valueB="0.5" result="g1"/>
       <xvg:feMath in="fibres" operator="subtract" valueB="0.5" result="f1"/>
@@ -302,7 +293,7 @@
 
       <!-- Fuzz: loose hairs that lie over the cloth. -->
 
-      <xvg:feFlow seed="{$variation + 53}" fieldMode="perlinAngle" angle="70" wavelengthX="20" wavelengthY="20"
+      <xvg:feFlow seed="{$seed + 53}" fieldMode="perlinAngle" angle="70" wavelengthX="20" wavelengthY="20"
         octaves="2" cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16" originY="16"
         density="{0.35 * $fuzz}" steps="12" stepLength="1" stepsJitter="0.7" strandWidth="0.6" widthJitter="0.3"
         heightJitter="0.8" peakHeight="0.5" taper="0.4" result="hairs"/>

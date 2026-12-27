@@ -11,13 +11,13 @@
     for the weft, which otherwise is a slightly darker shade of the cloth; shadow colours the gaps between the threads;
     fleck colours the slivers of plant stem that are caught in the yarn; size scales the threads; relief scales their
     depth; heather scales the variation in colour; slubs scales the number of swollen threads; flecks scales the number
-    of slivers; fuzz scales the number of loose fibres; irregularity scales the unevenness of the threads; and variation
+    of slivers; fuzz scales the number of loose fibres; irregularity scales the unevenness of the threads; and seed
     selects another piece of cloth.</desc>
 
   <defs>
     <xvg:params>
       <xvg:group label="Colours">
-        <xvg:param name="baseColour" type="colour" default="#c7b7ac" alpha="false" label="Base Colour"/>
+        <xvg:param name="baseColour" type="colour" default="#c7b7ac" label="Base Colour"/>
         <xvg:param name="accent" type="colour" alpha="false" label="Weft"/>
         <xvg:param name="shadow" type="colour" default="#5c4c40" alpha="false" label="Shadow"/>
         <xvg:param name="fleck" type="colour" default="#4a3a2c" alpha="false" label="Flecks"/>
@@ -38,7 +38,7 @@
         <xvg:param name="fuzz" type="number" default="1" min="0" max="4" step="0.05" clamp="true" label="Fuzz"/>
         <xvg:param name="irregularity" type="number" default="1" min="0" max="1.5" step="0.05" clamp="true"
           label="Irregularity"/>
-        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
       </xvg:group>
     </xvg:params>
 
@@ -58,7 +58,7 @@
     <xvg:let name="boxy" expr="(0.15, 0.3, 0.4)[$w]"/>
     <xvg:let name="weftGirth" expr="(0.8, 0.8, 0.58)[$w]"/>
     <xvg:let name="weftRise" expr="(0.6, 0.6, 0.7)[$w]"/>
-    <xvg:let name="salt" expr="($variation * 7.139) mod 100"/>
+    <xvg:let name="salt" expr="($seed * 7.139) mod 100"/>
     <xvg:let name="drift" expr="max((2, round(16 div $size)))"/>
     <xvg:let name="wander" expr="0.3 * $irregularity"/>
     <xvg:let name="soft" expr="0.05 * $down"/>
@@ -78,9 +78,9 @@
            a little, as they do on a loom. -->
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$drift div 640}" period="{$drift}" numOctaves="3"
-        persistence="0.6" seed="{$variation + 11}" outputMode="height" resolutionScale="0.5" result="swayA"/>
+        persistence="0.6" seed="{$seed + 11}" outputMode="height" resolutionScale="0.5" result="swayA"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$drift div 640}" period="{$drift}" numOctaves="3"
-        persistence="0.6" seed="{$variation + 12}" outputMode="height" resolutionScale="0.5" result="swayB"/>
+        persistence="0.6" seed="{$seed + 12}" outputMode="height" resolutionScale="0.5" result="swayB"/>
       <xvg:feMath operator="position" outputMode="vector" result="spot"/>
       <xvg:feMath in="spot" operator="multiply" valueB="672" outputMode="vector" result="place"/>
       <xvg:feMath in="place" operator="subtract" valueB="16" outputMode="vector" result="point"/>
@@ -302,7 +302,7 @@
            that few of the layers need to be held in memory at once. -->
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.1" period="64" numOctaves="2" persistence="0.6"
-        seed="{$variation + 13}" outputMode="height" result="frizzle"/>
+        seed="{$seed + 13}" outputMode="height" result="frizzle"/>
       <xvg:feMath in="frizzle" operator="subtract" valueB="0.5" result="frz"/>
       <xvg:feMath in="frz" operator="multiply" valueB="{0.7 * $irregularity}" result="turnA"/>
       <xvg:feMath in="chance" operator="multiply" valueB="0.5" result="turnB"/>
@@ -322,11 +322,11 @@
       <xvg:feMath in="t2" operator="add" in2="t4" result="t5"/>
       <xvg:feMath in="none" valueA="1" operator="subtract" in2="warp" result="weftMix"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125 0.1" period="8 64" numOctaves="3" persistence="0.6"
-        seed="{$variation + 17}" outputMode="height" resolutionScale="0.5" result="streaks"/>
+        seed="{$seed + 17}" outputMode="height" resolutionScale="0.5" result="streaks"/>
       <xvg:feMath in="streaks" operator="subtract" valueB="0.5" result="t6"/>
       <xvg:feMath in="t6" operator="multiply" valueB="{0.05 * $heather}" result="t7"/>
       <xvg:feMath in="t5" operator="add" in2="t7" result="t8"/>
-      <xvg:feFlow mode="lic" fieldMode="inputVector" field="dir" fieldStrength="1" seed="{$variation + 31}"
+      <xvg:feFlow mode="lic" fieldMode="inputVector" field="dir" fieldStrength="1" seed="{$seed + 31}"
         cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16" originY="16" steps="6" stepLength="0.6"
         strandWidth="0.8" result="fibres"/>
       <xvg:feMath in="fibres" operator="subtract" valueB="0.5" result="f1"/>
@@ -353,7 +353,7 @@
 
       <!-- Flecks: slivers of the plant stem that were spun into the yarn. -->
 
-      <xvg:feFlow seed="{$variation + 47}" fieldMode="perlinAngle" angle="90" wavelengthX="16" wavelengthY="16"
+      <xvg:feFlow seed="{$seed + 47}" fieldMode="perlinAngle" angle="90" wavelengthX="16" wavelengthY="16"
         cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16" originY="16" density="{0.03 * $flecks}"
         steps="5" stepLength="0.8" stepsJitter="0.7" strandWidth="1.6" widthJitter="0.5" heightJitter="0.6"
         peakHeight="1" taper="0.7" result="husks"/>
@@ -362,7 +362,7 @@
 
       <!-- Fuzz: loose fibres that lie over the cloth. -->
 
-      <xvg:feFlow seed="{$variation + 53}" fieldMode="perlinAngle" angle="70" wavelengthX="20" wavelengthY="20"
+      <xvg:feFlow seed="{$seed + 53}" fieldMode="perlinAngle" angle="70" wavelengthX="20" wavelengthY="20"
         octaves="2" cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16" originY="16"
         density="{0.35 * $fuzz}" steps="12" stepLength="1" stepsJitter="0.7" strandWidth="0.6" widthJitter="0.3"
         heightJitter="0.8" peakHeight="0.6" taper="0.4" result="hairs"/>

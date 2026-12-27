@@ -1,0 +1,251 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
+  <title>Laurel</title>
+  <desc>A winding laurel stem on the horizontal, with two-tone leaves to either side and stalked clusters of round
+    berries.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Border">
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the band.  The repeat scales with it."/>
+        <xvg:param name="sway" type="number" default="5" min="0" max="12" step="0.5" clamp="true" label="Sway"
+          desc="How far the stem winds to either side."/>
+        <xvg:param name="stemWidth" type="number" default="3.5" min="1" max="8" step="0.25" clamp="true"
+          label="Stem Width"/>
+        <xvg:param name="irregularity" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true"
+          label="Irregularity" desc="Natural differences between the leaves and berries.  Zero makes them all alike."/>
+        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" clamp="true" label="Variation"
+          desc="Selects another arrangement of the differences."/>
+      </xvg:group>
+
+      <xvg:group label="Leaves">
+        <xvg:param name="leafSize" type="number" default="1" min="0.4" max="1.3" step="0.05" clamp="true"
+          label="Leaf Size" desc="Length of the leaves, limited to what fits within the band."/>
+        <xvg:param name="leafWidth" type="number" default="1" min="0.5" max="1.5" step="0.05" clamp="true"
+          label="Leaf Width" desc="Width of the leaves relative to their length."/>
+        <xvg:param name="leafAngle" type="number" default="33" min="15" max="50" step="1" clamp="true"
+          label="Leaf Angle" desc="Angle between the leaves and the band."/>
+        <xvg:param name="veins" type="bool" default="true" label="Veins"/>
+      </xvg:group>
+
+      <xvg:group label="Berries">
+        <xvg:param name="berries" type="int" default="3" min="0" max="3" step="1" clamp="true" label="Berries"
+          desc="Most berries in a cluster.  Zero removes them."/>
+        <xvg:param name="berrySize" type="number" default="1" min="0.5" max="1.3" step="0.05" clamp="true"
+          label="Berry Size"/>
+      </xvg:group>
+
+      <xvg:group label="Colours">
+        <xvg:param name="fore" type="colour" default="#2f5f4b" label="Leaves"/>
+        <xvg:param name="highlight" type="colour" default="#6b9068" label="Leaf Highlight"
+          desc="Colour of the paler half of each leaf."/>
+        <xvg:param name="shade" type="colour" default="#12241c" label="Shade"/>
+        <xvg:param name="stem" type="colour" default="none" label="Stem" desc="None follows Leaves."/>
+        <xvg:param name="accent" type="colour" default="#cf4a26" label="Berries"/>
+        <xvg:param name="ground" type="colour" default="#00000000" label="Background"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="stemInk" expr="if ($stem = ('', 'none')) then $fore else $stem"/>
+
+    <!-- Round the repeat to a whole number of pixels so that the tile stays sharp at any size. -->
+
+    <xvg:let name="tileWidth" expr="max((1, round(8 * $size)))"/>
+
+    <xvg:prolog><![CDATA[
+      declare function local:n($v) { round($v * 100) div 100 };
+      declare function local:xy($x, $y) { concat(local:n($x), ',', local:n($y)) };
+
+      (: A repeatable random number from 0 to 1 for each node and purpose, and the same spread evenly to
+         either side of zero by the irregularity.  Sixteen nodes make up the repeat. :)
+
+      declare function local:random($i, $use) {
+        let $v := math:sin((($i + 16) mod 16) * 12.9898 + $use * 78.233 + $variation * 37.719) * 43758.5453
+        return $v - floor($v)
+      };
+
+      declare function local:vary($i, $use) { (local:random($i, $use) * 2 - 1) * $irregularity };
+
+      (: Leaves leave the upper side of the stem at even nodes and the lower side at odd nodes.  The stem turns
+         away from each one. :)
+
+      declare function local:side($i) { if (($i + 16) mod 2 = 0) then -1 else 1 };
+      declare function local:nodeX($i) { 20 + 64 * $i + 9 * local:vary($i, 1) };
+      declare function local:nodeY($i) { 64 + local:side($i) * $sway * (1 + 0.5 * local:vary($i, 2)) };
+
+      declare function local:stem() {
+        concat('M', local:xy(local:nodeX(-2), local:nodeY(-2)), string-join(
+          for $i in -1 to 17
+          let $x := local:nodeX($i - 1), $y := local:nodeY($i - 1), $x2 := local:nodeX($i), $y2 := local:nodeY($i),
+            $reach := ($x2 - $x) * 0.42
+          return concat(' C', local:xy($x + $reach, $y), ' ', local:xy($x2 - $reach, $y2), ' ', local:xy($x2, $y2)),
+          ''))
+      };
+
+      (: A point on a cubic curve that starts at the origin. :)
+
+      declare function local:cubic($t, $a, $b, $c) {
+        let $u := 1 - $t return 3 * $u * $u * $t * $a + 3 * $u * $t * $t * $b + $t * $t * $t * $c
+      };
+
+      (: Both edges of a leaf are its midrib with the control points moved sideways, so the halves always meet
+         at the base and tip.  The midrib is held as its three points $p and the direction $n across it. :)
+
+      declare function local:half($p, $n, $w) {
+        concat('M0,0 C', local:xy($p[1] + $n[1] * $w * 1.15, $p[2] + $n[2] * $w * 1.15), ' ',
+          local:xy($p[3] + $n[1] * $w * 0.78, $p[4] + $n[2] * $w * 0.78), ' ', local:xy($p[5], $p[6]),
+          ' C', local:xy($p[3], $p[4]), ' ', local:xy($p[1], $p[2]), ' 0,0Z')
+      };
+
+      (: A point beside the midrib, at a share of the distance to the edge. :)
+
+      declare function local:beside($p, $n, $w, $t, $share) {
+        let $off := $share * local:cubic($t, $w * 1.15, $w * 0.78, 0)
+        return local:xy(local:cubic($t, $p[1], $p[3], $p[5]) + $n[1] * $off,
+          local:cubic($t, $p[2], $p[4], $p[6]) + $n[2] * $off)
+      };
+
+      declare function local:veins($p, $n, $w) {
+        string-join(for $t in (0.1, 0.22, 0.34, 0.46, 0.58, 0.7)
+          return concat('M', local:beside($p, $n, $w, $t, 0), ' Q', local:beside($p, $n, $w, $t + 0.07, 0.55), ' ',
+            local:beside($p, $n, $w, $t + 0.21, 0.88)), ' ')
+      };
+
+      (: The midrib tapers from the base to a point at the tip. :)
+
+      declare function local:midrib($p, $n) {
+        concat('M', local:xy($n[1] * 0.8, $n[2] * 0.8),
+          ' C', local:xy($p[1] + $n[1] * 0.6, $p[2] + $n[2] * 0.6), ' ',
+          local:xy($p[3] + $n[1] * 0.4, $p[4] + $n[2] * 0.4), ' ', local:xy($p[5], $p[6]),
+          ' C', local:xy($p[3] - $n[1] * 0.4, $p[4] - $n[2] * 0.4), ' ',
+          local:xy($p[1] - $n[1] * 0.6, $p[2] - $n[2] * 0.6), ' ', local:xy(-$n[1] * 0.8, -$n[2] * 0.8), 'Z')
+      };
+
+      (: The furthest that the outer edge of a leaf reaches from its base, relative to its length. :)
+
+      declare function local:peak($angle, $bend, $broad) {
+        let $a := 0.36 * math:sin($angle + $bend) + 1.15 * $broad * math:cos($angle),
+          $b := math:sin($angle) - 0.36 * math:sin($angle - $bend) + 0.78 * $broad * math:cos($angle),
+          $c := math:sin($angle)
+        return max(for $t in (0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1) return local:cubic($t, $a, $b, $c))
+      };
+
+      (: The midrib rises steeply and then levels out. :)
+
+      declare function local:leaf($i) {
+        let $side := local:side($i),
+          $angle := xvg:rad($leafAngle + 7 * local:vary($i, 3)),
+          $bend := xvg:rad(15 + 9 * local:vary($i, 4)),
+          $broad := 0.25 * $leafWidth * (1 + 0.16 * local:vary($i, 6)),
+          $room := (53 - abs(local:nodeY($i) - 64)) div local:peak($angle, $bend, $broad),
+          $length := min((84 * $leafSize * (1 + 0.14 * local:vary($i, 5)), $room)),
+          $wide := $broad * $length,
+          $x1 := 0.36 * $length * math:cos($angle + $bend), $y1 := $side * 0.36 * $length * math:sin($angle + $bend),
+          $x3 := $length * math:cos($angle), $y3 := $side * $length * math:sin($angle),
+          $x2 := $x3 - 0.36 * $length * math:cos($angle - $bend),
+          $y2 := $y3 - $side * 0.36 * $length * math:sin($angle - $bend),
+          $n := (math:sin($angle), -$side * math:cos($angle)),
+          $p := ($x1, $y1, $x2, $y2, $x3, $y3)
+        return <g transform="translate({local:xy(local:nodeX($i) + 9, local:nodeY($i) + $side * 6)})">
+          <path d="M-10,{-$side * 6} Q-3,{-$side * 5.5} 1,{$side}" fill="none" stroke="{$stemInk}"
+            stroke-width="{$stemWidth * 0.9}" stroke-linecap="round"/>
+          <path d="{local:half($p, $n, -$wide)}" fill="{$fore}"/>
+          <path d="{local:half($p, $n, -$wide)}" fill="url(#gradLaurelLeaf)"/>
+          <path d="{local:half($p, $n, $wide)}" fill="{$highlight}"/>
+          {if ($veins) then (
+            <path d="{local:veins($p, $n, -$wide)}" fill="none" stroke="{$highlight}" stroke-opacity="0.5"
+              stroke-width="0.9"/>,
+            <path d="{local:veins($p, $n, $wide)}" fill="none" stroke="{$fore}" stroke-opacity="0.5"
+              stroke-width="0.9"/>)
+          else ()}
+          <path d="{local:midrib($p, $n)}" fill="{$shade}" fill-opacity="0.45"/>
+        </g>
+      };
+
+      (: Berries hang on the side of the stem that faces the leaf, in the space ahead of the previous leaf on
+         that side.  Each position is the distance along the band and away from the stem. :)
+
+      declare function local:cluster($i) {
+        let $side := -local:side($i), $x := local:nodeX($i), $y := local:nodeY($i),
+          $count := max((1, $berries - floor(local:random($i, 7) * min((1, 2 * $irregularity)) * $berries)))
+        for $k in reverse(1 to xs:integer($count))
+        let $r := 9.5 * $berrySize * (1 + 0.12 * local:vary($i, 10 + $k)),
+          $bx := (45, 27, 37)[$k] + 4 * local:vary($i, 20 + $k),
+          $by := $side * ((25, 20, 42)[$k] + 9 * ($berrySize - 1) + 3 * local:vary($i, 30 + $k))
+        return (
+          <path d="M{local:xy($x - 2, $y)} Q{local:xy($x + $bx * 0.55, $y + $by * 0.1)}
+            {local:xy($x + $bx, $y + $by)}" fill="none" stroke="{$stemInk}" stroke-width="{$stemWidth * 0.55}"/>,
+          <g transform="translate({local:xy($x + $bx, $y + $by)}) scale({$r div 100})">
+            <use href="#laurelBerry"/>
+            <use href="#laurelCalyx" transform="rotate({local:n(xvg:deg(math:atan2($by, $bx * 0.45)))})
+              translate(52,0) scale(0.6,1)"/>
+          </g>)
+      };
+    ]]></xvg:prolog>
+
+    <linearGradient id="gradLaurelLeaf" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="param(shade)" stop-opacity="0.5"/>
+      <stop offset="0.7" stop-color="param(shade)" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Light falls on the berries from the upper left.  The shade deepens towards the lower right and lifts
+         again at the rim, where light is reflected back. -->
+
+    <radialGradient id="gradLaurelShade" gradientUnits="userSpaceOnUse" cx="-30" cy="-35" r="145">
+      <stop offset="0.3" stop-color="param(shade)" stop-opacity="0"/>
+      <stop offset="0.65" stop-color="param(shade)" stop-opacity="0.2"/>
+      <stop offset="0.88" stop-color="param(shade)" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="param(shade)" stop-opacity="0.3"/>
+    </radialGradient>
+
+    <radialGradient id="gradLaurelGlow" gradientUnits="userSpaceOnUse" cx="-36" cy="-42" r="70">
+      <stop offset="0" stop-color="#ffe9c4" stop-opacity="0.42"/>
+      <stop offset="0.5" stop-color="#ffe9c4" stop-opacity="0.13"/>
+      <stop offset="1" stop-color="#ffe9c4" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- One berry with a radius of 100 units, which gives the gradients enough precision at large sizes. -->
+
+    <g id="laurelBerry">
+      <circle r="100" fill="param(accent)"/>
+      <circle r="100" fill="url(#gradLaurelShade)"/>
+      <circle r="100" fill="url(#gradLaurelGlow)"/>
+      <ellipse rx="20" ry="13" transform="translate(-40,-46) rotate(-42)" fill="#fff" fill-opacity="0.85"/>
+    </g>
+
+    <!-- The dried remains of the flower sit opposite the stalk. -->
+
+    <g id="laurelCalyx">
+      <path d="M30,0 L9,7 9,29 -3,11 -24,18 -12,0 -24,-18 -3,-11 9,-29 9,-7Z"
+        fill="param(shade)" fill-opacity="0.8"/>
+    </g>
+
+    <g id="laurelBand">
+      <xvg:query>
+        let $d := local:stem()
+        return (
+          <path d="{$d}" fill="none" stroke="{$stemInk}" stroke-width="{$stemWidth}"/>,
+          <path d="{$d}" transform="translate(0,{-0.22 * $stemWidth})" fill="none" stroke="{$highlight}"
+            stroke-opacity="0.7" stroke-width="{0.28 * $stemWidth}"/>)
+      </xvg:query>
+      <xvg:query>for $i in 0 to 7 return local:leaf($i)</xvg:query>
+      <xvg:query>for $i in 8 to 15 return local:leaf($i)</xvg:query>
+      <xvg:query>if ($berries > 0) then for $i in 0 to 15 return local:cluster($i) else ()</xvg:query>
+    </g>
+
+    <!-- The second copy carries the last leaves and berries across the horizontal repeat. -->
+
+    <pattern id="pidBandsLaurel" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 1024 128" preserveAspectRatio="none">
+      <rect width="1024" height="128" fill="param(ground)"/>
+      <use href="#laurelBand"/>
+      <use href="#laurelBand" x="-1024"/>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBandsLaurel)"/>
+</svg>

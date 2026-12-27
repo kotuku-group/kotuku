@@ -7,8 +7,8 @@
   <defs>
     <xvg:params>
       <xvg:group label="Tile Colours">
-        <xvg:param name="bkgd" type="colour" default="#ecebe6" alpha="false" label="Background"/>
-        <xvg:param name="fore" type="colour" default="#4a4a4d" alpha="false" label="Diamonds"/>
+        <xvg:param name="bkgd" type="colour" default="#ecebe6" label="Background"/>
+        <xvg:param name="fore" type="colour" default="#4a4a4d" label="Diamonds"/>
       </xvg:group>
     </xvg:params>
 

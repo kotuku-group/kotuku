@@ -12,7 +12,7 @@
     opens or closes the holes; irregularity scales the difference in thickness between the threads; distortion scales
     how far the threads have shifted and bent; slubs scales the number of swollen threads; twist scales the angle of
     the fibres in the yarn, and a negative value winds them the other way; relief scales the depth of the threads;
-    heather scales the variation in colour; fuzz scales the number of loose fibres; and variation selects another piece
+    heather scales the variation in colour; fuzz scales the number of loose fibres; and seed selects another piece
     of cloth.</desc>
 
   <defs>
@@ -38,7 +38,7 @@
         <xvg:param name="relief" type="number" default=".66" min="0" max="2" step="0.05" clamp="true" label="Relief"/>
         <xvg:param name="heather" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Heather"/>
         <xvg:param name="fuzz" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Fuzz"/>
-        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
       </xvg:group>
     </xvg:params>
 
@@ -49,7 +49,7 @@
     <xvg:let name="across" expr="640 div $warps"/>
     <xvg:let name="down" expr="640 div $wefts"/>
     <xvg:let name="pull" expr="34 * $distortion"/>
-    <xvg:let name="salt" expr="($variation * 7.139) mod 100"/>
+    <xvg:let name="salt" expr="($seed * 7.139) mod 100"/>
     <xvg:let name="depth" expr="0.28 * $across * $relief"/>
     <xvg:let name="weftYarn" expr="if (xvg:defined('accent')) then 'dyed' else 'warpInk'"/>
 
@@ -66,9 +66,9 @@
            areas of so open a cloth out of line. -->
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.00625" period="4" numOctaves="3" persistence="0.45"
-        seed="{$variation + 11}" outputMode="height" resolutionScale="0.25" result="swayA"/>
+        seed="{$seed + 11}" outputMode="height" resolutionScale="0.25" result="swayA"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.00625" period="4" numOctaves="3" persistence="0.45"
-        seed="{$variation + 12}" outputMode="height" resolutionScale="0.25" result="swayB"/>
+        seed="{$seed + 12}" outputMode="height" resolutionScale="0.25" result="swayB"/>
       <xvg:feMath operator="position" outputMode="vector" result="spot"/>
       <xvg:feMath in="spot" operator="multiply" valueB="672" outputMode="vector" result="place"/>
       <xvg:feMath in="place" operator="subtract" valueB="16" outputMode="vector" result="point"/>
@@ -267,7 +267,7 @@
            of the layers need to be held in memory at once. -->
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.05" period="32" numOctaves="2" persistence="0.6"
-        seed="{$variation + 13}" outputMode="height" result="frizzle"/>
+        seed="{$seed + 13}" outputMode="height" result="frizzle"/>
       <xvg:feMath in="frizzle" operator="subtract" valueB="0.5" result="turnA"/>
       <xvg:feMath in="turnA" operator="multiply" valueB="0.9" result="turnB"/>
       <xvg:feMath in="chance" operator="multiply" valueB="{0.25 * $twist}" result="turnC"/>
@@ -283,7 +283,7 @@
       <xvg:feMath in="t2" operator="add" valueB="0.96" result="t3"/>
       <xvg:feMath in="none" valueA="1" operator="subtract" in2="warp" result="weftMix"/>
       <feGaussianBlur in="body" stdDeviation="0.5" edgeMode="duplicate" xvg:outputMode="height" result="rounded"/>
-      <xvg:feFlow mode="lic" fieldMode="inputVector" field="dir" fieldStrength="1" seed="{$variation + 31}"
+      <xvg:feFlow mode="lic" fieldMode="inputVector" field="dir" fieldStrength="1" seed="{$seed + 31}"
         cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16" originY="16" steps="8" stepLength="0.7"
         strandWidth="1" result="fibres"/>
       <xvg:feMath in="fibres" operator="subtract" valueB="0.5" result="f1"/>
@@ -310,14 +310,14 @@
       <!-- Fuzz: loose fibres curl across the holes, and others lie over the threads. -->
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.2" period="128" numOctaves="1" persistence="0.6"
-        seed="{$variation + 61}" outputMode="height" resolutionScale="0.5" result="heading"/>
-      <xvg:feFlow seed="{$variation + 53}" fieldMode="perlinAngle" fieldStrength="0.5" wavelengthX="20" wavelengthY="20"
+        seed="{$seed + 61}" outputMode="height" resolutionScale="0.5" result="heading"/>
+      <xvg:feFlow seed="{$seed + 53}" fieldMode="perlinAngle" fieldStrength="0.5" wavelengthX="20" wavelengthY="20"
         octaves="2" cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16" originY="16"
         density="{6 * $fuzz}" steps="16" stepLength="1" stepsJitter="0.7" strandWidth="0.55" widthJitter="0.4"
         heightJitter="0.7" peakHeight="1" taper="0.4" result="tangle">
         <xvg:param target="angle" in="heading" min="-360" max="720"/>
       </xvg:feFlow>
-      <xvg:feFlow seed="{$variation + 59}" fieldMode="perlinAngle" fieldStrength="0.5" wavelengthX="20" wavelengthY="20"
+      <xvg:feFlow seed="{$seed + 59}" fieldMode="perlinAngle" fieldStrength="0.5" wavelengthX="20" wavelengthY="20"
         octaves="2" cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16" originY="16"
         density="{3 * $fuzz}" steps="17" stepLength="1" stepsJitter="0.7" strandWidth="0.7" widthJitter="0.4"
         heightJitter="0.8" peakHeight="1.1" taper="0.4" result="hairs">

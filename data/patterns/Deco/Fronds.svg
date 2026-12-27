@@ -27,10 +27,10 @@
   <defs>
     <xvg:params>
       <xvg:group label="Colours">
-        <xvg:param name="glaze" type="colour" default="#3f533b" alpha="false" label="Glaze"/>
-        <xvg:param name="shade" type="colour" default="#26331f" alpha="false" label="Grooves"/>
-        <xvg:param name="light" type="colour" default="#7d9372" alpha="false" label="Highlights"/>
-        <xvg:param name="grout" type="colour" default="#ebe8df" alpha="false" label="Grout"/>
+        <xvg:param name="glaze" type="colour" default="#3f533b" label="Glaze"/>
+        <xvg:param name="shade" type="colour" default="#26331f" label="Grooves"/>
+        <xvg:param name="light" type="colour" default="#7d9372" label="Highlights"/>
+        <xvg:param name="grout" type="colour" default="#ebe8df" label="Grout"/>
       </xvg:group>
     </xvg:params>
 

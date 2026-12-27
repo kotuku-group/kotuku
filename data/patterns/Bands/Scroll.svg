@@ -1,0 +1,244 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
+  <title>Scroll</title>
+  <desc>A horizontal border of crossed scrolls separated by bracketed rings and accented with dots.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Stroke">
+        <xvg:param name="pathStyle" default="solid" label="Path Style">
+          <xvg:option value="solid" label="Solid"/>
+          <xvg:option value="double" label="Double"/>
+          <xvg:option value="inlaid" label="Inlaid"/>
+          <xvg:option value="dashed" label="Dashed"/>
+          <xvg:option value="dotted" label="Dotted"/>
+        </xvg:param>
+        <xvg:param name="strokeWidth" type="number" default="8" min="1" max="12" step="0.5" clamp="true"
+          label="Stroke Width" desc="Width at the middle of each scroll before scaling."/>
+        <xvg:param name="fore" type="colour" default="#888" label="Stroke Colour"/>
+        <xvg:param name="accent" type="colour" default="none" label="Accent Colour"
+          desc="Colour of the rings, brackets and dots.  None follows Stroke Colour."/>
+        <xvg:param name="inlayColour" type="colour" default="#f5d28a" label="Inlay Colour"
+          desc="Colour of the centre stripe in the inlaid style."/>
+        <xvg:param name="lineCap" default="round" label="Ends">
+          <xvg:option value="round" label="Rounded"/>
+          <xvg:option value="butt" label="Flat"/>
+        </xvg:param>
+      </xvg:group>
+
+      <xvg:group label="Border">
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the band.  The repeat scales with it."/>
+        <xvg:param name="railSize" type="number" default="0" min="0" max="12" step="0.5" clamp="true"
+          label="Rail Size" desc="Width of the top and bottom rails.  The design shrinks to fit between them."/>
+        <xvg:param name="railGap" type="number" default="4" min="0" max="12" step="0.5" clamp="true"
+          label="Rail Gap" desc="Space between the rails and the design."/>
+        <xvg:param name="spacing" type="number" default="0" min="0" max="120" step="1" clamp="true"
+          label="Spacing" desc="Extra space in each repeat."/>
+        <xvg:param name="gap" type="number" default="0" min="0" max="6" step="0.25" clamp="true"
+          label="Crossing Gap" desc="Zero joins the scrolls.  Dashed and dotted gaps snap to whole marks."/>
+        <xvg:param name="scrollSize" type="number" default="1" min="0.4" max="1" step="0.05" clamp="true"
+          label="Scroll Size" desc="Scale of the ornaments and their repeat within the band."/>
+        <xvg:param name="dotSize" type="number" default="1" min="0" max="1.5" step="0.05" clamp="true"
+          label="Dot Size" desc="Scale of the accent dots.  Zero hides them."/>
+        <xvg:param name="reverse" type="bool" default="false" label="Reverse Weave"
+          desc="Swaps the upper scroll at the crossings.  Needs a crossing gap, unless the style is inlaid."/>
+        <xvg:param name="ground" type="colour" default="#00000000" label="Background"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- Shrink the design to leave room for the rails. -->
+
+    <xvg:let name="fit" expr="if ($railSize > 0) then 1 - ($railSize + $railGap) div 64 else 1"/>
+
+    <xvg:let name="repeat" expr="(396 + $spacing) * $scrollSize"/>
+
+    <!-- Round the repeat to a whole number of pixels so that the tile stays sharp at any size. -->
+
+    <xvg:let name="tileWidth" expr="max((1, round($repeat * $fit * $size div 128)))"/>
+
+    <xvg:let name="accentInk" expr="if ($accent = ('', 'none')) then $fore else $accent"/>
+
+    <!-- The outer bend is 36.27 units from the centre line before adding half the tip width.
+         Fit both axes at the same scale.  At the default weight and size the 240-unit repeat
+         spans 396 units. -->
+
+    <xvg:let name="broken" expr="$pathStyle = 'dashed' or $pathStyle = 'dotted'"/>
+    <xvg:let name="tipScale" expr="if ($broken) then 0.8 else min((0.625, 5 div $strokeWidth))"/>
+    <xvg:let name="scale" expr="64 * $scrollSize div (36.27 + $strokeWidth * $tipScale * 0.5)"/>
+
+    <xvg:prolog><![CDATA[
+      declare function local:point($x, $y) { concat($x, ',', $y) };
+
+      declare function local:point($x, $y, $mirror) {
+        local:point(if ($mirror) then 240 - $x else $x, $y)
+      };
+
+      declare function local:bracket($d) {
+        (local:point(38 + $d, 64), local:point(37.9 + $d, 50.9),
+          local:point(30.9 + 0.7 * $d, 38.2 - 0.3 * $d), local:point(20.14 + 0.3 * $d, 31.77 - 0.5 * $d))
+      };
+
+      (: From the leftmost bend the radius of curvature drops by two units per quarter turn.
+         Offset the extrema by t and adjust the tangent handles by the cubic quarter-circle factor. :)
+
+      declare function local:arm($d, $mirror) {
+        let $t := $d * $tipScale, $h := 0.552 * $t
+        return (
+          local:point(98.25 - 0.27 * $d, 40 - $d, $mirror),
+          local:point(77.38 - 0.52 * $d, 48.62 - 0.89 * $d, $mirror),
+          local:point(62 - 0.707 * $d, 64 - 0.707 * $d, $mirror),
+          local:point(55 - 0.622 * $d, 71 - 0.79 * $d, $mirror),
+          local:point(50 - $t, 79 - $h, $mirror), local:point(50 - $t, 88, $mirror),
+          local:point(50 - $t, 94.87 + $h, $mirror), local:point(55.41 - $h, 100.27 + $t, $mirror),
+          local:point(61.73, 100.27 + $t, $mirror),
+          local:point(67.51 + $h, 100.27 + $t, $mirror), local:point(72 + $t, 95.76 + $h, $mirror),
+          local:point(72 + $t, 90.54, $mirror),
+          if ($broken) then (
+            local:point(72, 89.74, $mirror), local:point(71.89, 88.97, $mirror), local:point(71.7, 88.25, $mirror))
+          else (
+            local:point(72 + $t, 85.86 - $h, $mirror), local:point(68.39 + $h, 82.27 - $t, $mirror),
+            local:point(64.27, 82.27 - $t, $mirror),
+            local:point(60.69 - $h, 82.27 - $t, $mirror), local:point(58 - $t, 84.98 - $h, $mirror),
+            local:point(58 - $t, 88, $mirror),
+            local:point(58 - $t, 90.48 + $h, $mirror), local:point(59.81 - $h, 92.27 + $t, $mirror),
+            local:point(61.73, 92.27 + $t, $mirror)))
+      };
+
+      declare function local:scroll($d) {
+        (reverse(local:arm($d, true())), local:point(120, 40 - $d), local:arm($d, false()))
+      };
+
+      declare function local:curve($points) {
+        concat($points[1], ' C', string-join(subsequence($points, 2), ' '))
+      };
+
+      (: Trace the whole scroll from tip to tip and back.  Both caps join the two edges, including
+         the edges of the transparent channel in the double style. :)
+
+      declare function local:outline($width) {
+        let $outer := local:scroll($width * 0.5),
+          $inner := reverse(local:scroll(-$width * 0.5)),
+          $r := $width * 0.5 * $tipScale,
+          $arc := concat(' A', $r, ',', $r, ' 0 0 0 '),
+          $left := if ($lineCap = 'round') then $arc else concat(' h', $r, ' v', -2 * $r, ' L'),
+          $right := if ($lineCap = 'round') then $arc else concat(' h', -$r, ' v', 2 * $r, ' L')
+        return concat('M', local:curve($outer), $left, local:curve($inner), $right, $outer[1], 'Z')
+      };
+
+      declare function local:band($part, $offset, $width, $ink) {
+        if ($part = 'ring') then
+          <circle cx="0" cy="43" r="{11 + $offset}" fill="none" stroke="{$ink}" stroke-width="{$width}"/>
+        else if ($part = 'scroll') then
+          <path fill="{$ink}" d="{local:outline($width)}"/>
+        else
+          let $outer := local:bracket($offset + $width * 0.5),
+            $inner := local:bracket($offset - $width * 0.5),
+            $r := $width * 0.29,
+            $cap := if ($lineCap = 'round') then concat(' A', $r, ',', $r, ' 0 0 0 ') else ' L'
+          return (
+            <path fill="{$ink}" d="M{local:curve($outer)}{$cap}{local:curve(reverse($inner))}Z"/>,
+            if ($lineCap = 'round' and $offset = 0) then
+              <circle cx="20.14" cy="31.77" r="{$width * 0.46}" fill="{$ink}"/>
+            else ())
+      };
+
+      (: Along the scroll the two outer bends are 221.61 units apart, each 46.39 units from its
+         crossing.  Fit whole marks between the bends and keep the crossings near mark centres. :)
+
+      declare function local:pitch($part, $weight) {
+        let $step := max((3, $weight)) * (if ($pathStyle = 'dotted') then 1.6 else 3)
+        return if ($part = 'scroll') then
+          221.61 div round(round(46.39 div $step) * 221.61 div 46.39)
+        else
+          let $length := if ($part = 'ring') then 22 * math:pi() else 38.45
+          return $length div max((2, round($length div $step)))
+      };
+
+      declare function local:paint($part, $width, $colour) {
+        if ($pathStyle = 'double' and $part = 'scroll') then
+          <path fill="{$colour}" fill-rule="evenodd" d="{local:outline($width)} {local:outline($width div 3)}"/>
+        else if ($pathStyle = 'double') then
+          for $side in (-1, 1)
+          return local:band($part, $side * $width div 3, $width div 3, $colour)
+        else if ($pathStyle = 'inlaid') then
+          (local:band($part, 0, $width, $colour), local:band($part, 0, $width * 0.5, $inlayColour))
+        else if ($broken) then
+          let $ring := $part = 'ring',
+            $dots := $pathStyle = 'dotted',
+            $weight := if ($ring) then $width else $width * 0.8,
+            $pitch := local:pitch($part, $weight),
+            $cap := if ($dots) then 'round' else $lineCap,
+            $dash := if ($dots) then 0.01 else $pitch * 0.7 - (if ($cap = 'round') then $weight else 0),
+            (: Centre a mark on the outer bend, 18.02 units from the tip. :)
+            $phase := if ($part = 'scroll') then -18.02 else $pitch * 0.5,
+            $path := if ($ring) then 'M0,32 A11,11 0 1 1 0,54 A11,11 0 1 1 0,32Z'
+              else concat('M', local:curve(if ($part = 'scroll') then local:scroll(0) else local:bracket(0)))
+          return <path d="{$path}" fill="none" stroke="{$colour}" stroke-width="{$weight}"
+            stroke-linecap="{$cap}"
+            stroke-dasharray="{$dash} {$pitch - $dash}" stroke-dashoffset="{$phase + $dash * 0.5}"/>
+        else local:band($part, 0, $width, $colour)
+      };
+    ]]></xvg:prolog>
+
+    <g id="scrollStrand">
+      <xvg:query>local:paint('scroll', $strokeWidth, $fore)</xvg:query>
+    </g>
+
+    <!-- Open the lower strand at both crossings.  For broken lines, place both edges of
+         the opening between marks so that a crossing never cuts a dot or dash in half. -->
+
+    <xvg:let name="clearance" expr="$strokeWidth * 0.5 + $gap"/>
+    <xvg:let name="cut" expr="if ($gap = 0) then 0
+      else if ($broken) then
+        let $pitch := local:pitch('scroll', $strokeWidth * 0.8)
+        return (floor($clearance div $pitch) + 0.5) * $pitch * math:sqrt(2)
+      else $clearance * math:sqrt(2)"/>
+    <clipPath id="scrollCrossing">
+      <path d="M0,0 H240 V128 H0Z M{55 - $cut * 0.5},{71 - $cut * 0.5}
+        l14,-14 l{$cut},{$cut} l-14,14Z M{185 + $cut * 0.5},{71 - $cut * 0.5}
+        l-14,-14 l{-$cut},{$cut} l14,14Z" clip-rule="evenodd"/>
+    </clipPath>
+
+    <g id="scrollBracket">
+      <xvg:query>local:paint('bracket', $strokeWidth * 0.875, $accentInk)</xvg:query>
+    </g>
+
+    <g id="scrollSeparator">
+      <xvg:query>local:paint('ring', $strokeWidth * 0.75, $accentInk)</xvg:query>
+      <use href="#scrollBracket"/>
+      <use href="#scrollBracket" transform="scale(-1,1)"/>
+    </g>
+
+    <g id="scrollRings" transform="translate(0,64) scale({$scale}) translate(0,-64)">
+      <use href="#scrollSeparator"/>
+      <use href="#scrollSeparator" transform="translate(0,128) scale(1,-1)"/>
+    </g>
+
+    <pattern id="pidBandsScroll" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 {$repeat * $fit} 128" preserveAspectRatio="none">
+      <rect width="{$repeat}" height="128" fill="param(ground)"/>
+      <path xvg:if="$railSize > 0" fill="param(fore)"
+        d="M0,0 H{$repeat} V{$railSize} H0Z M0,{128 - $railSize} H{$repeat} V128 H0Z"/>
+      <g transform="translate(0,{64 - 64 * $fit}) scale({$fit})">
+        <use href="#scrollRings"/>
+        <use href="#scrollRings" x="{$repeat}"/>
+        <g transform="translate({$repeat div 2},64) scale({$scale},{if ($reverse) then -$scale else $scale})
+          translate(-120,-64)">
+          <g clip-path="url(#scrollCrossing)">
+            <use href="#scrollStrand" transform="translate(0,128) scale(1,-1)"/>
+          </g>
+          <use href="#scrollStrand"/>
+          <g xvg:if="$dotSize > 0" fill="{$accentInk}">
+            <circle cx="120" cy="64" r="{5.85 * $dotSize}"/>
+          </g>
+        </g>
+      </g>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBandsScroll)"/>
+</svg>

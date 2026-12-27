@@ -41,16 +41,16 @@
       </xvg:group>
 
       <xvg:group label="Colours">
-        <xvg:param name="baseColour" type="colour" default="#a5303c" alpha="false" label="Leaves"/>
+        <xvg:param name="baseColour" type="colour" default="#a5303c" label="Leaves"/>
         <xvg:param name="accent" type="colour" default="#f6eedd" label="Lines"/>
         <xvg:param name="scheme" default="plain" label="Scheme">
           <xvg:option value="plain" label="Plain"/>
           <xvg:option value="directions" label="Directions"/>
           <xvg:option value="stars" label="Stars"/>
         </xvg:param>
-        <xvg:param name="secondary" type="colour" default="#d9804f" alpha="false" label="Second Leaves"/>
-        <xvg:param name="tertiary" type="colour" default="#efc27b" alpha="false" label="Third Leaves"/>
-        <xvg:param name="ground" type="colour" default="#5e1a28" alpha="false" label="Ground"/>
+        <xvg:param name="secondary" type="colour" default="#d9804f" label="Second Leaves"/>
+        <xvg:param name="tertiary" type="colour" default="#efc27b" label="Third Leaves"/>
+        <xvg:param name="ground" type="colour" default="#5e1a28" label="Ground"/>
         <xvg:param name="centres" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
           label="Centre Size" desc="Width of a dot on each star, relative to half its size."/>
         <xvg:param name="highlight" type="colour" default="#f6eedd" label="Centres"/>
@@ -63,17 +63,17 @@
           desc="Shades the two halves of each leaf, as if folded along the rib."/>
         <xvg:param name="depth" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Depth"
           desc="Raises the lines above a shadow."/>
-        <xvg:param name="shadow" type="colour" default="#1c0810" alpha="false" label="Shadow"/>
+        <xvg:param name="shadow" type="colour" default="#1c0810" label="Shadow"/>
       </xvg:group>
 
       <xvg:group label="Variety">
         <xvg:param name="mixed" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
           label="Mixed Colours" desc="Share of leaves filled with one of the mixed colours."/>
-        <xvg:param name="mixedColour" type="colour" default="#2f6f73" alpha="false" label="Mixed Colour 1"/>
-        <xvg:param name="mixedColour2" type="colour" default="#e2a93f" alpha="false" label="Mixed Colour 2"/>
+        <xvg:param name="mixedColour" type="colour" default="#2f6f73" label="Mixed Colour 1"/>
+        <xvg:param name="mixedColour2" type="colour" default="#e2a93f" label="Mixed Colour 2"/>
         <xvg:param name="blank" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Blank"
           desc="Share of leaves left empty, in the ground colour."/>
-        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
       </xvg:group>
     </xvg:params>
 
@@ -249,9 +249,9 @@
 
     <xvg:let name="total" expr="$columns * $rows * $kinds"/>
     <xvg:let name="blanks" expr="if ($blank > 0 and ($painted or $inside)) then
-      local:mark(2 * $variation, $blank, '6') else ''"/>
+      local:mark(2 * $seed, $blank, '6') else ''"/>
     <xvg:let name="mixes" expr="if ($painted and $mixed > 0) then
-      local:mark(2 * $variation + 1, $mixed, '45') else ''"/>
+      local:mark(2 * $seed + 1, $mixed, '45') else ''"/>
 
     <!-- Reuse a whole star when its colours never change.  Otherwise make each leaf in the colours it can take.
          Fills overlap slightly to hide hairlines.  Facets are lit from the upper left. -->

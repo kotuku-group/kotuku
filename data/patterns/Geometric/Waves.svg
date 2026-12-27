@@ -61,7 +61,7 @@
           label="Alternate Amplitude" desc="Height of every other row, relative to the rest.  Below 0 it is inverted."/>
         <xvg:param name="jitter" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Jitter"
           desc="Varies the height and position of the rows."/>
-        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
       </xvg:group>
 
       <xvg:group label="Drawing">
@@ -99,14 +99,14 @@
           <xvg:option value="cycle" label="Cycle (three colours)"/>
           <xvg:option value="fade" label="Fade"/>
         </xvg:param>
-        <xvg:param name="baseColour" type="colour" default="#e4572e" alpha="false" label="Waves"/>
-        <xvg:param name="secondary" type="colour" default="#f3a712" alpha="false" label="Second Waves"/>
-        <xvg:param name="tertiary" type="colour" default="#2e8a99" alpha="false" label="Third Waves"/>
-        <xvg:param name="accent" type="colour" default="#f8f1e0" alpha="false" label="Edge Ribbon"
+        <xvg:param name="baseColour" type="colour" default="#e4572e" label="Waves"/>
+        <xvg:param name="secondary" type="colour" default="#f3a712" label="Second Waves"/>
+        <xvg:param name="tertiary" type="colour" default="#2e8a99" label="Third Waves"/>
+        <xvg:param name="accent" type="colour" default="#f8f1e0" label="Edge Ribbon"
           desc="The ribbon along a wave that is closed."/>
-        <xvg:param name="outline" type="colour" default="#17252d" alpha="false" label="Outline"/>
-        <xvg:param name="echoColour" type="colour" default="#17252d" alpha="false" label="Echoes"/>
-        <xvg:param name="ground" type="colour" default="#f8f1e0" alpha="false" label="Ground"/>
+        <xvg:param name="outline" type="colour" default="#17252d" label="Outline"/>
+        <xvg:param name="echoColour" type="colour" default="#17252d" label="Echoes"/>
+        <xvg:param name="ground" type="colour" default="#f8f1e0" label="Ground"/>
         <xvg:param name="clearGround" type="bool" default="false" label="Clear Ground"
           desc="Leaves the ground transparent."/>
       </xvg:group>
@@ -116,7 +116,7 @@
           desc="Darkens each layer away from its wave."/>
         <xvg:param name="depth" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Depth"
           desc="Raises each row above a soft shadow."/>
-        <xvg:param name="shadow" type="colour" default="#0c1a24" alpha="false" label="Shadow"/>
+        <xvg:param name="shadow" type="colour" default="#0c1a24" label="Shadow"/>
       </xvg:group>
     </xvg:params>
 
@@ -189,8 +189,8 @@
 
       declare function local:row($row, $height, $w, $closed) {
         let $turn := $phase + $row * $shift
-              + (if ($jitter > 0) then $jitter * 360 * local:random($variation * 2.17 + $row * 7.93) else 0),
-          $mark := if ($noise > 0) then 360 * floor(local:random($variation * 1.37 + $row * 5.71) * 500) else 0,
+              + (if ($jitter > 0) then $jitter * 360 * local:random($seed * 2.17 + $row * 7.93) else 0),
+          $mark := if ($noise > 0) then 360 * floor(local:random($seed * 1.37 + $row * 5.71) * 500) else 0,
           $slide := if ($mirrored) then (0.5 - ($turn div 360 + 0.5 - floor($turn div 360 + 0.5))) * $width else 0,
           $angle := $mark + (if ($mirrored) then 90 else $turn),
           $attributes := (
@@ -212,7 +212,7 @@
 
       declare function local:height($row) {
         $amplitude * (if ($row mod 2 = 1) then $alternateAmplitude else 1)
-          * (if ($jitter > 0) then 1 - 0.7 * $jitter * local:random($variation * 3.11 + $row * 4.37) else 1)
+          * (if ($jitter > 0) then 1 - 0.7 * $jitter * local:random($seed * 3.11 + $row * 4.37) else 1)
       };
 
       (: Colour of the row numbered $i.  A fade goes there and back in a tile, and once from top to bottom in a design

@@ -43,7 +43,7 @@
           label="Fleck Density"/>
         <xvg:param name="irregularity" type="number" default="1" min="0" max="1.5" step="0.05" clamp="true"
           label="Irregularity"/>
-        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" label="Variation"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
       </xvg:group>
     </xvg:params>
 
@@ -52,7 +52,7 @@
 
     <xvg:let name="w" expr="(index-of(('loop', 'rib', 'basket', 'pebble'), $weave), 2)[1]"/>
     <xvg:let name="flat" expr="$weave = ('loop', 'pebble')"/>
-    <xvg:let name="salt" expr="($variation * 7.139) mod 100"/>
+    <xvg:let name="salt" expr="($seed * 7.139) mod 100"/>
     <xvg:let name="rows" expr="(24, 20, 24, 12)[$w]"/>
     <xvg:let name="loops" expr="(36, 26, 72, 16)[$w]"/>
     <xvg:let name="pitch" expr="640 div $rows"/>
@@ -113,11 +113,11 @@
            calculation, so that the whole of the pile can be worked out in one pass. -->
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125" period="8" numOctaves="3" persistence="0.55"
-        seed="{$variation + 11}" outputMode="height" resolutionScale="0.25" result="swayA"/>
+        seed="{$seed + 11}" outputMode="height" resolutionScale="0.25" result="swayA"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125" period="8" numOctaves="3" persistence="0.65"
-        seed="{$variation + 12}" outputMode="height" resolutionScale="0.25" result="swayB"/>
+        seed="{$seed + 12}" outputMode="height" resolutionScale="0.25" result="swayB"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.1" period="64" numOctaves="2" persistence="0.6"
-        seed="{$variation + 13}" outputMode="height" resolutionScale="0.5" result="frizzle"/>
+        seed="{$seed + 13}" outputMode="height" resolutionScale="0.5" result="frizzle"/>
 
       <!-- Rows: the position across the rows and along them, counted in rows and in loops, and wandering a little
            as tufted rows do. -->
@@ -305,10 +305,10 @@
            and the colour of a loop come from its one random number here, because each layer that is kept for later
            takes up memory at large sizes. -->
 
-      <xvg:feFlow mode="lic" fieldMode="inputVector" field="dir" fieldStrength="1" seed="{$variation + 31}"
+      <xvg:feFlow mode="lic" fieldMode="inputVector" field="dir" fieldStrength="1" seed="{$seed + 31}"
         cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16" originY="16" steps="4" stepLength="1.12"
         strandWidth="1" result="fibres"/>
-      <xvg:feFlow mode="lic" fieldMode="inputVector" field="dir" fieldStrength="1" seed="{$variation + 37}"
+      <xvg:feFlow mode="lic" fieldMode="inputVector" field="dir" fieldStrength="1" seed="{$seed + 37}"
         cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16" originY="16" steps="4" stepLength="1.8"
         strandWidth="2" result="strands"/>
       <xvg:feMath in="chance" operator="multiply" valueB="173.3" result="toneMany"/>
@@ -345,11 +345,11 @@
 
       <!-- Fuzz: loose hairs that lie over the pile. -->
 
-      <xvg:feFlow seed="{$variation + 53}" fieldMode="perlinAngle" angle="70" wavelengthX="32" wavelengthY="32"
+      <xvg:feFlow seed="{$seed + 53}" fieldMode="perlinAngle" angle="70" wavelengthX="32" wavelengthY="32"
         octaves="2" cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16" originY="16"
         density="{2 * $fuzz}" steps="6" stepLength="2.6" stepsJitter="0.7" strandWidth="0.7" widthJitter="0.3"
         heightJitter="0.8" peakHeight="0.75" taper="0.4" result="frizzes"/>
-      <xvg:feFlow seed="{$variation + 59}" wavelengthX="80" wavelengthY="80" octaves="2" cellWidth="32" cellHeight="32"
+      <xvg:feFlow seed="{$seed + 59}" wavelengthX="80" wavelengthY="80" octaves="2" cellWidth="32" cellHeight="32"
         periodX="20" periodY="20" originX="16" originY="16" density="{1.2 * $fuzz}" steps="20" stepLength="1.4"
         stepsJitter="0.7" strandWidth="0.9" widthJitter="0.3" heightJitter="0.7" peakHeight="0.8" taper="0.4"
         result="long"/>
@@ -364,7 +364,7 @@
       <feGaussianBlur in="height" stdDeviation="{0.22 * $stitch + 1}" edgeMode="duplicate" xvg:outputMode="height"
         result="around"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.4" period="256" numOctaves="2" persistence="0.7"
-        seed="{$variation + 17}" outputMode="height" result="nap"/>
+        seed="{$seed + 17}" outputMode="height" result="nap"/>
       <xvg:feMath in="around" operator="subtract" in2="height" result="o1"/>
       <xvg:feMath in="o1" operator="multiply" valueB="{1.5 * $relief}" result="o2"/>
       <xvg:feMath in="body" operator="smoothstep" valueB="-0.1" valueC="0.62" result="o3"/>
