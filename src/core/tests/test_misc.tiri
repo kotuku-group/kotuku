@@ -252,6 +252,29 @@ end
 
 -----------------------------------------------------------------------------------------------------------------------
 
+@Test function TaskSeparateOutputPipes()
+   if mSys.GetSystemState().platform is 'Windows' then return end
+
+   local output, errors = '', ''
+   local exits = 0
+   local task <close> = obj.new('task', {
+      location = 'printf first; printf second >&2; exit 7',
+      flags = TSF_SHELL|TSF_WAIT,
+      timeout = 5,
+      outputCallback = function(Task, Buffer) output ..= Buffer.getString() end,
+      errorCallback = function(Task, Buffer) errors ..= Buffer.getString() end,
+      exitCallback = function(Task) exits++ end
+   })
+
+   check task.acActivate()
+   assert(task.returnCode is 7, 'Expected the shell exit status to reach the Task.')
+   assert(exits is 1, 'Expected exactly one exit callback.')
+   assert(output is 'first', f'Unexpected stdout content "{output}".')
+   assert(errors is 'second', f'Unexpected stderr content "{errors}".')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
 @Test function TaskExitCallback()
    state = mSys.GetSystemState()
    if state.platform is 'Windows' then

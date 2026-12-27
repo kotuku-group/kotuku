@@ -167,20 +167,12 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
 
    log.branch("Compressing file \"%s\" to \"%s\"", Location.c_str(), Path.c_str());
 
-   bool deflateend = false;
    uint32_t dataoffset = 0;
    std::string filename;
    std::list<ZipFile>::iterator file_index;
    int i;
 
-   int16_t level = Self->CompressionLevel / 10;
-   if (level < 0) level = 0;
-   else if (level > 9) level = 9;
-
-   auto defer = kt::Defer([Self, deflateend] {
-      if (deflateend) deflateEnd(&Self->Zip);
-      Self->FileIndex++;
-   });
+   auto defer = kt::Defer([Self] { Self->FileIndex++; });
 
    // Open the source file for reading only
 
@@ -257,19 +249,13 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
 
    Self->CompressionCount++;
 
-   Self->Zip.next_in   = 0;
-   Self->Zip.avail_in  = 0;
-   Self->Zip.next_out  = 0;
-   Self->Zip.avail_out = 0;
-   Self->Zip.total_in  = 0;
-   Self->Zip.total_out = 0;
+   auto &zip = Self->Zip;
+   int level = std::clamp(Self->CompressionLevel / 10, 0, 9);
+   if (zip.deflate_init(level, -MAX_WBITS) != Z_OK) return ERR::InvalidData;
+   auto reset_zip = kt::Defer([&zip] { zip.reset(); });
 
-   if (deflateInit2(&Self->Zip, level, Z_DEFLATED, -MAX_WBITS, ZLIB_MEM_LEVEL, Z_DEFAULT_STRATEGY) IS Z_OK) {
-      deflateend = true;
-      Self->Zip.next_out  = Self->Output.data();
-      Self->Zip.avail_out = SIZE_COMPRESSION_BUFFER;
-   }
-   else return ERR::InvalidData;
+   zip->next_out  = Self->Output.data();
+   zip->avail_out = SIZE_COMPRESSION_BUFFER;
 
    // If a matching file name already exists in the archive, make a note of its position
 
@@ -327,11 +313,9 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
 
    if (entry.Flags & ZIP_LINK) {
       // Compress the symbolic link to the zip file, rather than the data
-      Self->Zip.next_in   = (Bytef *)symlink.data();
-      Self->Zip.avail_in  = symlink.size();
-      Self->Zip.next_out  = Self->Output.data();
-      Self->Zip.avail_out = SIZE_COMPRESSION_BUFFER;
-      if (deflate(&Self->Zip, Z_NO_FLUSH) != Z_OK) {
+      zip->next_in   = (Bytef *)symlink.data();
+      zip->avail_in  = symlink.size();
+      if (deflate(zip.get(), Z_NO_FLUSH) != Z_OK) {
          log.warning("Failure during data compression.");
          return ERR::Compression;
       }
@@ -342,11 +326,11 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
          .Buffer = std::span<int8_t>((int8_t *)Self->Input.data(), SIZE_COMPRESSION_BUFFER)
       };
       while ((!Action(AC::Read, *file, &read)) and (read.Result > 0)) {
-         Self->Zip.next_in  = Self->Input.data();
-         Self->Zip.avail_in = read.Result;
+         zip->next_in  = Self->Input.data();
+         zip->avail_in = read.Result;
 
-         while (Self->Zip.avail_in) {
-            if (!Self->Zip.avail_out) {
+         while (zip->avail_in) {
+            if (!zip->avail_out) {
                // Write out the compression buffer because it is at capacity
                struct acWrite write = {
                   .Buffer = std::span<const int8_t>((int8_t *)Self->Output.data(), SIZE_COMPRESSION_BUFFER)
@@ -354,15 +338,15 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
                Action(AC::Write, Self->FileIO, &write);
 
                // Reset the compression buffer
-               Self->Zip.next_out  = Self->Output.data();
-               Self->Zip.avail_out = SIZE_COMPRESSION_BUFFER;
+               zip->next_out  = Self->Output.data();
+               zip->avail_out = SIZE_COMPRESSION_BUFFER;
 
-               fb.CompressedSize = Self->Zip.total_out;
-               fb.Progress       = Self->Zip.total_in; //fb.CompressedSize * 100 / fb.OriginalSize;
+               fb.CompressedSize = zip->total_out;
+               fb.Progress       = zip->total_in;
                send_feedback(Self, &fb);
             }
 
-            if (deflate(&Self->Zip, Z_NO_FLUSH) != Z_OK) {
+            if (deflate(zip.get(), Z_NO_FLUSH) != Z_OK) {
                log.warning("Failure during data compression.");
                return ERR::Compression;
             }
@@ -373,13 +357,11 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
    }
 
    if (acFlush(Self) != ERR::Okay) return ERR::Compression;
-   deflateEnd(&Self->Zip);
-   deflateend = false;
 
    // Finalise entry details
 
-   entry.CompressedSize = Self->Zip.total_out;
-   entry.OriginalSize   = Self->Zip.total_in;
+   entry.CompressedSize = zip->total_out;
+   entry.OriginalSize   = zip->total_in;
 
    if (entry.OriginalSize > 0) entry.DeflateMethod = 8;
    else {

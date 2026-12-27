@@ -42,12 +42,6 @@ static void remove_schedulers(void)
       glCacheTimer = 0;
       UpdateTimer(id, 0);
    }
-
-   if (glProcessJanitor) {
-      auto id = glProcessJanitor;
-      glProcessJanitor = 0;
-      UpdateTimer(id, 0);
-   }
 }
 
 //********************************************************************************************************************
@@ -181,15 +175,6 @@ void CloseCore(void)
       }
    #endif
 
-   // Run the video recovery routine if one has been set and we have crashed
-
-   if ((glCrashStatus) and (glVideoRecovery)) {
-      void (*routine)(void);
-      routine = glVideoRecovery;
-      glVideoRecovery = nullptr;
-      routine();
-   }
-
    stop_async_actions();
    deregister_thread(); // Remove main thread from the thread registry
 
@@ -231,10 +216,6 @@ void CloseCore(void)
       Expunge(false); // Second expunge.  Safety measures are still engaged.
 
       if (!glCrashStatus) {
-         #ifdef __linux__
-            if (glFileMonitor) { FreeResource(GetMemoryID(glFileMonitor)); glFileMonitor = nullptr; }
-         #endif
-
          free_file_cache();
 
          #ifdef __linux__

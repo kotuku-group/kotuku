@@ -56,14 +56,7 @@ static ERR free_private_memory_resource(MEMORYID MemoryID)
       else return ERR::DoesNotExist;
    }
 
-   auto &active_mem = mem_it->second;
-   auto start_mem = (char *)active_mem.Address - MEMHEADER;
-
-   #ifdef _WIN32
-      _aligned_free(start_mem);
-   #else
-      free(start_mem);
-   #endif
+   aligned_block_free((char *)mem_it->second.Address - MEMHEADER);
 
    return ERR::Okay;
 }
@@ -112,26 +105,6 @@ static ERR destroy_claimed_resource(ResourceRecord *Resource)
    return error;
 }
 
-//********************************************************************************************************************
-
-void UntrackResource(RESOURCEID ResourceID)
-{
-   std::unique_lock lock(glmResources);
-
-   auto resource = glResources.find(ResourceID);
-   if (resource IS glResources.end()) return;
-   if (resource->second.PinCount or resource->second.CollectOnUnlock or resource->second.Terminating) {
-      #ifndef NDEBUG
-         lock.unlock();
-         kt::Log(__FUNCTION__).warning("Resource ID #%d cannot be untracked while pinned or being collected.",
-            ResourceID);
-      #endif
-      return;
-   }
-
-   erase_resource(resource->second);
-}
-
 /*********************************************************************************************************************
 
 -FUNCTION-
@@ -178,16 +151,8 @@ ERR AllocResource(int64_t Size, MEM Flags, APTR *Address, ResourceManager *Manag
 
    *Address = nullptr;
 
-   size_t full_size = Size + MEMHEADER;
-   APTR start_mem = nullptr;
-   full_size = ((full_size + CACHE_LINE_SIZE - 1) / CACHE_LINE_SIZE) * CACHE_LINE_SIZE;
-
-   #ifdef _WIN32
-      start_mem = _aligned_malloc(full_size, CACHE_LINE_SIZE);
-   #else
-      if (posix_memalign(&start_mem, CACHE_LINE_SIZE, full_size) != 0) start_mem = nullptr;
-   #endif
-
+   const size_t full_size = size_t(Size) + MEMHEADER;
+   auto start_mem = aligned_block_alloc(full_size);
    if (not start_mem) return kt::Log(__FUNCTION__).warning(ERR::AllocMemory);
 
    if ((Flags & MEM::NO_CLEAR) IS MEM::NIL) kt::clearmem(start_mem, full_size);
@@ -204,11 +169,7 @@ ERR AllocResource(int64_t Size, MEM Flags, APTR *Address, ResourceManager *Manag
    if (Manager IS nullptr) Manager = &glResourceMemoryHandler;
 
    if (auto error = TrackResource(unique_id, data_start, owner_id, Manager); error != ERR::Okay) {
-      #ifdef _WIN32
-         _aligned_free(start_mem);
-      #else
-         free(start_mem);
-      #endif
+      aligned_block_free(start_mem);
       return error;
    }
 

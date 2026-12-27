@@ -66,40 +66,39 @@ class objConfig : public Object {
       else return error;
    }
 
+   private:
+   const std::string * find_value(std::string_view Group, std::string_view Key) const {
+      for (const auto &[group, keys] : Groups) {
+         if ((not Group.empty()) and (group != Group)) continue;
+         auto it = Key.empty() ? keys.begin() : keys.find(Key);
+         return (it != keys.end()) ? &it->second : nullptr;
+      }
+      return nullptr;
+   }
+
+   public:
    // For C++ only, these read variants avoid method calls for speed, but apply identical logic.
    // The target value is unaltered if the group/key is not found, and ERR::Search is returned.
 
-   inline ERR read(std::string_view pGroup, std::string_view pKey, double &pValue) {
-      for (auto & [group, keys] : Groups) {
-         if ((!pGroup.empty()) and (group.compare(pGroup))) continue;
-         if (pKey.empty()) pValue = strtod(keys.cbegin()->second.c_str(), nullptr);
-         else if (auto it = keys.find(pKey); it != keys.end()) pValue = strtod(it->second.c_str(), nullptr);
-         else return ERR::Search;
-         return ERR::Okay;
-      }
-      return ERR::Search;
+   inline ERR read(std::string_view Group, std::string_view Key, double &Value) {
+      auto value = find_value(Group, Key);
+      if (not value) return ERR::Search;
+      Value = strtod(value->c_str(), nullptr);
+      return ERR::Okay;
    }
 
-   inline ERR read(std::string_view pGroup, std::string_view pKey, int &pValue) {
-      for (auto & [group, keys] : Groups) {
-         if ((!pGroup.empty()) and (group.compare(pGroup))) continue;
-         if (pKey.empty()) pValue = strtol(keys.cbegin()->second.c_str(), nullptr, 0);
-         else if (auto it = keys.find(pKey); it != keys.end()) pValue = strtol(it->second.c_str(), nullptr, 0);
-         else return ERR::Search;
-         return ERR::Okay;
-      }
-      return ERR::Search;
+   inline ERR read(std::string_view Group, std::string_view Key, int &Value) {
+      auto value = find_value(Group, Key);
+      if (not value) return ERR::Search;
+      Value = strtol(value->c_str(), nullptr, 0);
+      return ERR::Okay;
    }
 
-   inline ERR read(std::string_view pGroup, std::string_view pKey, std::string &pValue) {
-      for (auto & [group, keys] : Groups) {
-         if ((!pGroup.empty()) and (group.compare(pGroup))) continue;
-         if (pKey.empty()) pValue = keys.cbegin()->second;
-         else if (auto it = keys.find(pKey); it != keys.end()) pValue = it->second;
-         else return ERR::Search;
-         return ERR::Okay;
-      }
-      return ERR::Search;
+   inline ERR read(std::string_view Group, std::string_view Key, std::string &Value) {
+      auto value = find_value(Group, Key);
+      if (not value) return ERR::Search;
+      Value = *value;
+      return ERR::Okay;
    }
 
    inline ERR write(std::string_view Group, std::string_view Key, std::string_view Value) {

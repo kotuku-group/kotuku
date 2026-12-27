@@ -86,7 +86,6 @@ extern "C" int8_t glProgramStage;
 
 static HANDLE glInstance = nullptr;
 static HANDLE glMsgWindow = nullptr;
-HANDLE glValidationSemaphore = nullptr;
 
 // Thread safety for global variables
 static CRITICAL_SECTION csGlobalAccess;
@@ -124,10 +123,6 @@ static void (*glBreakHandler)(void) = nullptr;
 struct stdpipe {
    HANDLE Read;
    HANDLE Write;
-   HANDLE Event;
-   OVERLAPPED OvRead;
-   OVERLAPPED OvWrite;
-   char Buffer[1024];
 };
 
 struct winprocess {
@@ -146,18 +141,7 @@ struct winprocess {
    DWORD ErrTotalRead;
 };
 
-#define MAX_HANDLES 20
-
-static struct {
-   int   OtherProcess;
-   HANDLE OtherHandle;
-   HANDLE LocalHandle;
-} glHandleBank[MAX_HANDLES];
-
-static int16_t glHandleCount = 0;
-static CRITICAL_SECTION csHandleBank;
 static CRITICAL_SECTION csJob;
-
 
 //typedef unsigned char * STRING;
 typedef long long int64_t;
@@ -518,7 +502,6 @@ extern "C" ERR winInitialise(unsigned int *PathHash, BREAK_HANDLER BreakHandler)
       SetConsoleCtrlHandler((PHANDLER_ROUTINE)&break_handler, true);
    }
 
-   InitializeCriticalSection(&csHandleBank);
    InitializeCriticalSection(&csJob);
 
    // Initialize global access critical section
@@ -526,10 +509,6 @@ extern "C" ERR winInitialise(unsigned int *PathHash, BREAK_HANDLER BreakHandler)
       InitializeCriticalSection(&csGlobalAccess);
       csGlobalInitialized = true;
    }
-
-   // Register a blocking (message style) semaphore for signalling that process validation is required.
-
-   if (plAllocPrivateSemaphore(&glValidationSemaphore, 1) != ERR::Okay) return ERR::SemaphoreOperation;
 
    glDeadProcessMsg = RegisterWindowMessage("RKL_DeadProcess");
 
@@ -611,20 +590,9 @@ extern "C" int winIsDebuggerPresent(void)
 
 extern "C" void winShutdown(void)
 {
-   if (glValidationSemaphore) plFreePrivateSemaphore(&glValidationSemaphore);
-
    if (glMsgWindow) { DestroyWindow(glMsgWindow); glMsgWindow = nullptr; }
    UnregisterClass(glMsgClass, glInstance);
 
-   EnterCriticalSection(&csHandleBank);
-      int16_t i;
-      for (i=0; i < glHandleCount; i++) {
-         if (glHandleBank[i].LocalHandle) CloseHandle(glHandleBank[i].LocalHandle);
-      }
-      glHandleCount = 0;
-   LeaveCriticalSection(&csHandleBank);
-
-   DeleteCriticalSection(&csHandleBank);
    DeleteCriticalSection(&csJob);
 
    // Cleanup global access critical section
@@ -634,46 +602,6 @@ extern "C" void winShutdown(void)
    }
 }
 
-//********************************************************************************************************************
-// Return a duplicate handle linked to some other process.  A cache is used so that re-duplication is minimised.
-/*
-static HANDLE handle_cache(int OtherProcess, HANDLE OtherHandle, BYTE *Free)
-{
-   HANDLE result = 0;
-   HANDLE foreignprocess;
-   WORD i;
-
-   *Free = false;
-
-   if ((OtherProcess IS glProcessID) or (not OtherProcess)) return OtherHandle;
-
-   EnterCriticalSection(&csHandleBank);
-
-      for (i=0; i < glHandleCount; i++) { // Return the handle if it is already registered.
-         if ((glHandleBank[i].OtherProcess IS OtherProcess) and (glHandleBank[i].OtherHandle IS OtherHandle)) {
-            result = glHandleBank[i].LocalHandle;
-            LeaveCriticalSection(&csHandleBank);
-            return result;
-         }
-      }
-
-      if ((foreignprocess = OpenProcess(PROCESS_ALL_ACCESS, false, OtherProcess))) { // Duplicate the handle
-         if ((DuplicateHandle(foreignprocess, OtherHandle, glProcessHandle, &result, 0, false, DUPLICATE_SAME_ACCESS))) {
-            if (glHandleCount < MAX_HANDLES) { // Store the handle in the cache.
-               i = glHandleCount++;
-               glHandleBank[i].OtherProcess = OtherProcess;
-               glHandleBank[i].OtherHandle  = OtherHandle;
-               glHandleBank[i].LocalHandle  = result;
-            }
-            else *Free = true; // If the handle can't be cached, the caller needs to free it.
-         }
-         CloseHandle(foreignprocess);
-      }
-
-   LeaveCriticalSection(&csHandleBank);
-   return result;
-}
-*/
 //********************************************************************************************************************
 // The SysLock() function uses these publicly accessible handles for synchronising Core processes.
 
@@ -1242,7 +1170,7 @@ extern "C" void * winAllocProtectedMemory(size_t Size, int ProtectionFlags)
 {
    if (Size IS 0) return nullptr;
 
-   // The caller must provide a page-aligned size (see align_page_size).
+   // The caller must provide a page-aligned size.
    // No need to realign here.
 
    // Determine protection flags from MEM flags

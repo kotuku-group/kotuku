@@ -195,14 +195,13 @@ class extCompression : public objCompression {
    uint32_t    ArchiveHash;      // Archive reference, used for the 'archive:' volume
 
    // Zip only fields
-   z_stream Zip;
+   ZStream  Zip;                // Archive writer shared with the Flush action
    ZStream  Inflate;            // Streaming decompression state (DecompressStream* methods)
    ZStream  Deflate;            // Streaming compression state (CompressStream* methods)
    std::list<ZipFile> Files;    // List of files in the archive (must be in order of the archive's entries)
    std::vector<uint8_t> Output; // Internal scratch buffer for de/compressed output
    std::vector<uint8_t> Input;  // Internal scratch buffer for source input
    std::vector<uint8_t> OutputBuffer; // Reusable buffer for de/compressed stream data
-   int   TotalFiles;
    int   FileIndex;
    int16_t   CompressionCount;  // Counter of times that compression has occurred
 
@@ -361,11 +360,6 @@ static ERR decompress_zip_link_to_path(extCompression *Self, const ZipFile &Entr
 {
    kt::Log log(__FUNCTION__);
 
-   Self->Zip.next_in   = 0;
-   Self->Zip.avail_in  = 0;
-   Self->Zip.next_out  = 0;
-   Self->Zip.avail_out = 0;
-
    if (Entry.CompressedSize <= 0) return ERR::Okay;
 
    if (Entry.DeflateMethod IS 0) {
@@ -382,11 +376,9 @@ static ERR decompress_zip_link_to_path(extCompression *Self, const ZipFile &Entr
 
       return error;
    }
-   else if ((Entry.DeflateMethod IS 8) and (inflateInit2(&Self->Zip, -MAX_WBITS) IS Z_OK)) {
-      bool inflate_end = true;
-      auto cleanup = kt::Defer([Self, &inflate_end] {
-         if (inflate_end) inflateEnd(&Self->Zip);
-      });
+   else if (Entry.DeflateMethod IS 8) {
+      ZStream zip;
+      if (zip.inflate_init(-MAX_WBITS) != Z_OK) return ERR::InvalidCompression;
 
       auto read_size = (Entry.CompressedSize < SIZE_COMPRESSION_BUFFER) ? size_t(Entry.CompressedSize) :
          size_t(SIZE_COMPRESSION_BUFFER);
@@ -397,15 +389,15 @@ static ERR decompress_zip_link_to_path(extCompression *Self, const ZipFile &Entr
       if ((error = Action(AC::Read, Self->FileIO, &read)) != ERR::Okay) return error;
       if (read.Result <= 0) return ERR::Read;
 
-      Self->Zip.next_in   = Self->Input.data();
-      Self->Zip.avail_in  = read.Result;
-      Self->Zip.next_out  = Self->Output.data();
-      Self->Zip.avail_out = SIZE_COMPRESSION_BUFFER-1;
+      zip->next_in   = Self->Input.data();
+      zip->avail_in  = read.Result;
+      zip->next_out  = Self->Output.data();
+      zip->avail_out = SIZE_COMPRESSION_BUFFER-1;
 
-      err = inflate(&Self->Zip, Z_SYNC_FLUSH);
+      err = inflate(zip.get(), Z_SYNC_FLUSH);
 
       if ((err != Z_OK) and (err != Z_STREAM_END)) {
-         if (Self->Zip.msg) log.warning("%s", Self->Zip.msg);
+         if (zip->msg) log.warning("%s", zip->msg);
          return ERR::InvalidCompression;
       }
 
@@ -425,11 +417,6 @@ static ERR decompress_zip_entry_to_object(extCompression *Self, const ZipFile &E
    CompressionFeedback &Feedback, ERR InflateError)
 {
    kt::Log log(__FUNCTION__);
-
-   Self->Zip.next_in   = 0;
-   Self->Zip.avail_in  = 0;
-   Self->Zip.next_out  = 0;
-   Self->Zip.avail_out = 0;
 
    if (Entry.CompressedSize <= 0) return ERR::Okay;
 
@@ -458,14 +445,12 @@ static ERR decompress_zip_entry_to_object(extCompression *Self, const ZipFile &E
 
       return error;
    }
-   else if ((Entry.DeflateMethod IS 8) and (inflateInit2(&Self->Zip, -MAX_WBITS) IS Z_OK)) {
+   else if (Entry.DeflateMethod IS 8) {
+      ZStream zip;
+      if (zip.inflate_init(-MAX_WBITS) != Z_OK) return InflateError;
+
       log.trace("Inflating file from %d -> %d bytes @ offset %d.", Entry.CompressedSize, Entry.OriginalSize,
          Entry.Offset);
-
-      bool inflate_end = true;
-      auto cleanup = kt::Defer([Self, &inflate_end] {
-         if (inflate_end) inflateEnd(&Self->Zip);
-      });
 
       struct acRead read = {
          .Buffer = std::span<int8_t>((int8_t *)Self->Input.data(),
@@ -477,35 +462,35 @@ static ERR decompress_zip_entry_to_object(extCompression *Self, const ZipFile &E
       if (read.Result <= 0) return ERR::Read;
       int input_len = Entry.CompressedSize - read.Result;
 
-      Self->Zip.next_in   = Self->Input.data();
-      Self->Zip.avail_in  = read.Result;
-      Self->Zip.next_out  = Self->Output.data();
-      Self->Zip.avail_out = SIZE_COMPRESSION_BUFFER;
+      zip->next_in   = Self->Input.data();
+      zip->avail_in  = read.Result;
+      zip->next_out  = Self->Output.data();
+      zip->avail_out = SIZE_COMPRESSION_BUFFER;
 
       auto err = Z_OK;
       while (err IS Z_OK) {
-         err = inflate(&Self->Zip, Z_SYNC_FLUSH);
+         err = inflate(zip.get(), Z_SYNC_FLUSH);
 
          if ((err != Z_OK) and (err != Z_STREAM_END)) {
-            if (Self->Zip.msg) log.warning("%s", Self->Zip.msg);
+            if (zip->msg) log.warning("%s", zip->msg);
             return InflateError;
          }
 
          struct acWrite write = {
             .Buffer = std::span<const int8_t>((int8_t *)Self->Output.data(),
-               SIZE_COMPRESSION_BUFFER - Self->Zip.avail_out)
+               SIZE_COMPRESSION_BUFFER - zip->avail_out)
          };
          if (Action(AC::Write, Target, &write) != ERR::Okay) return log.warning(ERR::Write);
 
-         if (Self->Zip.total_out IS Entry.OriginalSize) break;
+         if (zip->total_out IS Entry.OriginalSize) break;
 
-         Feedback.Progress = Self->Zip.total_out;
+         Feedback.Progress = zip->total_out;
          send_feedback(Self, &Feedback);
 
-         Self->Zip.next_out  = Self->Output.data();
-         Self->Zip.avail_out = SIZE_COMPRESSION_BUFFER;
+         zip->next_out  = Self->Output.data();
+         zip->avail_out = SIZE_COMPRESSION_BUFFER;
 
-         if ((Self->Zip.avail_in <= 0) and (input_len > 0)) {
+         if ((zip->avail_in <= 0) and (input_len > 0)) {
             read.Buffer = std::span<int8_t>((int8_t *)Self->Input.data(),
                (input_len < SIZE_COMPRESSION_BUFFER) ? size_t(input_len) : SIZE_COMPRESSION_BUFFER);
 
@@ -513,13 +498,10 @@ static ERR decompress_zip_entry_to_object(extCompression *Self, const ZipFile &E
             if (read.Result <= 0) return ERR::Read;
             input_len -= read.Result;
 
-            Self->Zip.next_in  = Self->Input.data();
-            Self->Zip.avail_in = read.Result;
+            zip->next_in  = Self->Input.data();
+            zip->avail_in = read.Result;
          }
       }
-
-      inflate_end = false;
-      inflateEnd(&Self->Zip);
    }
 
    return ERR::Okay;
@@ -571,34 +553,22 @@ static ERR COMPRESSION_CompressBuffer(extCompression *Self, struct cmp::Compress
        (Args->Output.size_bytes() > std::numeric_limits<uInt>::max()) or
        (Args->Output.size_bytes() > size_t(INT_MAX))) return log.warning(ERR::Args);
 
-   Self->Zip.next_in   = (Bytef *)Args->Input.data();
-   Self->Zip.avail_in  = uInt(Args->Input.size_bytes());
-   Self->Zip.next_out  = (Bytef *)Args->Output.data() + 8;
-   Self->Zip.avail_out = uInt(Args->Output.size_bytes() - 8);
+   ZStream zip;
+   int level = std::clamp(Self->CompressionLevel / 10, 0, 9);
+   if (zip.deflate_init(level, Self->WindowBits) != Z_OK) return log.warning(ERR::InvalidCompression);
 
-   int level = Self->CompressionLevel / 10;
-   if (level < 0) level = 0;
-   else if (level > 9) level = 9;
+   zip->next_in   = (Bytef *)Args->Input.data();
+   zip->avail_in  = uInt(Args->Input.size_bytes());
+   zip->next_out  = (Bytef *)Args->Output.data() + 8;
+   zip->avail_out = uInt(Args->Output.size_bytes() - 8);
 
-   if (deflateInit2(&Self->Zip, level, Z_DEFLATED, Self->WindowBits, ZLIB_MEM_LEVEL, Z_DEFAULT_STRATEGY) IS Z_OK) {
-      if (deflate(&Self->Zip, Z_FINISH) IS Z_STREAM_END) {
-         Args->Result = Self->Zip.total_out + 8;
-         deflateEnd(&Self->Zip);
+   if (deflate(zip.get(), Z_FINISH) != Z_STREAM_END) return log.warning(ERR::BufferOverflow);
 
-         ((char *)Args->Output.data())[0] = 'Z';
-         ((char *)Args->Output.data())[1] = 'L';
-         ((char *)Args->Output.data())[2] = 'I';
-         ((char *)Args->Output.data())[3] = 'B';
-         int compressed_size = int(Self->Zip.total_out);
-         copymem(&compressed_size, Args->Output.data() + 4, sizeof(compressed_size));
-         return ERR::Okay;
-      }
-      else {
-         deflateEnd(&Self->Zip);
-         return log.warning(ERR::BufferOverflow);
-      }
-   }
-   else return log.warning(ERR::InvalidCompression);
+   int compressed_size = int(zip->total_out);
+   copymem("ZLIB", Args->Output.data(), 4);
+   copymem(&compressed_size, Args->Output.data() + 4, sizeof(compressed_size));
+   Args->Result = compressed_size + 8;
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -1278,26 +1248,22 @@ static ERR COMPRESSION_DecompressBuffer(extCompression *Self, struct cmp::Decomp
       return log.warning(ERR::InvalidCompression);
    }
 
-   Self->Zip.next_in   = (Bytef *)Args->Input.data() + 8;
-   Self->Zip.avail_in  = uInt(compressed_size);
-   Self->Zip.next_out  = (Bytef *)Args->Output.data();
-   Self->Zip.avail_out = uInt(Args->Output.size_bytes());
+   ZStream zip;
+   if (zip.inflate_init(Self->WindowBits) != Z_OK) return log.warning(ERR::InvalidCompression);
 
-   if (inflateInit2(&Self->Zip, Self->WindowBits) IS Z_OK) {
-      int err;
-      if ((err = inflate(&Self->Zip, Z_FINISH)) IS Z_STREAM_END) {
-         Args->Result = Self->Zip.total_out;
-         inflateEnd(&Self->Zip);
-         return ERR::Okay;
-      }
-      else {
-         inflateEnd(&Self->Zip);
-         if (Self->Zip.msg) log.warning("%s", Self->Zip.msg);
-         else log.warning(ERR::BufferOverflow);
-         return ERR::BufferOverflow;
-      }
+   zip->next_in   = (Bytef *)Args->Input.data() + 8;
+   zip->avail_in  = uInt(compressed_size);
+   zip->next_out  = (Bytef *)Args->Output.data();
+   zip->avail_out = uInt(Args->Output.size_bytes());
+
+   if (inflate(zip.get(), Z_FINISH) != Z_STREAM_END) {
+      if (zip->msg) log.warning("%s", zip->msg);
+      else log.warning(ERR::BufferOverflow);
+      return ERR::BufferOverflow;
    }
-   else return log.warning(ERR::InvalidCompression);
+
+   Args->Result = zip->total_out;
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -1681,9 +1647,9 @@ Flush: Flushes all pending actions.
 
 static ERR COMPRESSION_Flush(extCompression *Self)
 {
-   if (Self->isDerived()) return ERR::Okay;
+   if (Self->isDerived() or (not Self->Zip.active())) return ERR::Okay;
 
-   Self->Zip.avail_in = 0;
+   Self->Zip->avail_in = 0;
 
    bool done = false;
 
@@ -1691,23 +1657,23 @@ static ERR COMPRESSION_Flush(extCompression *Self)
       // Write out any bytes that are still left in the compression buffer
 
       int length, zerror;
-      if ((length = SIZE_COMPRESSION_BUFFER - Self->Zip.avail_out) > 0) {
+      if ((length = SIZE_COMPRESSION_BUFFER - Self->Zip->avail_out) > 0) {
          if (Self->FileIO->write(std::span<const int8_t>((int8_t *)Self->Output.data(), length)) != ERR::Okay) {
             return ERR::Write;
          }
-         Self->Zip.next_out  = Self->Output.data();
-         Self->Zip.avail_out = SIZE_COMPRESSION_BUFFER;
+         Self->Zip->next_out  = Self->Output.data();
+         Self->Zip->avail_out = SIZE_COMPRESSION_BUFFER;
       }
 
       if (done) break;
 
-      zerror = deflate(&Self->Zip, Z_FINISH);
+      zerror = deflate(Self->Zip.get(), Z_FINISH);
 
       // Ignore the second of two consecutive flushes:
 
       if ((!length) and (zerror IS Z_BUF_ERROR)) zerror = Z_OK;
 
-      done = ((Self->Zip.avail_out != 0) or (zerror IS Z_STREAM_END));
+      done = ((Self->Zip->avail_out != 0) or (zerror IS Z_STREAM_END));
 
       if ((zerror != Z_OK) and (zerror != Z_STREAM_END)) break;
    }

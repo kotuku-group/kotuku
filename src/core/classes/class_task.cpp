@@ -77,12 +77,7 @@ static void set_task_pipe_nonblocking(int FD)
 }
 #endif
 
-#ifdef __unix__
-
-static void task_stdout(HOSTHANDLE FD, APTR);
-static void task_stderr(HOSTHANDLE FD, APTR);
-
-#elif _WIN32
+#ifdef _WIN32
 
 #define DLLCALL // __declspec(dllimport)
 #define WINAPI  __stdcall
@@ -93,6 +88,38 @@ static void task_stderr(HOSTHANDLE FD, APTR);
 #define HKEY_PERFORMANCE_DATA	(0x80000004)
 #define HKEY_CURRENT_CONFIG	(0x80000005)
 #define HKEY_DYN_DATA	      (0x80000006)
+
+static constexpr struct {
+   uint32_t ID;
+   std::string_view HKey;
+} glRegistryKeys[] = {
+   { HKEY_LOCAL_MACHINE,  "\\HKEY_LOCAL_MACHINE\\" },
+   { HKEY_CURRENT_USER,   "\\HKEY_CURRENT_USER\\" },
+   { HKEY_CLASSES_ROOT,   "\\HKEY_CLASSES_ROOT\\" },
+   { HKEY_USERS,          "\\HKEY_USERS\\" }
+};
+
+struct RegistryPath {
+   uint32_t Root;
+   std::string Folder;
+   std::string Entry;
+};
+
+static std::optional<RegistryPath> registry_path(std::string_view Path, bool Write)
+{
+   for (const auto &key : glRegistryKeys) {
+      // SetEnv historically accepts case-insensitive root names.
+      if (Write ? not startswith(key.HKey, Path) : not Path.starts_with(key.HKey)) continue;
+      Path.remove_prefix(key.HKey.size());
+      auto sep = Path.find_last_of('\\');
+      if (sep IS std::string_view::npos) return RegistryPath { key.ID, {}, std::string(Path) };
+
+      // GetEnv keeps the trailing separator for sub-key enumeration.
+      return RegistryPath { key.ID, std::string(Path.substr(0, Write ? sep : sep + 1)),
+         std::string(Path.substr(sep + 1)) };
+   }
+   return std::nullopt;
+}
 
 constexpr int REG_DWORD = 4;
 constexpr int REG_DWORD_BIG_ENDIAN = 5;
@@ -181,215 +208,130 @@ static void task_stdinput_callback(HOSTHANDLE FD, void *Task)
    }
 }
 
-#ifdef __unix__
-static void check_incoming(extTask *Self)
-{
-   struct pollfd fd;
-
-   if (Self->InFD != -1) {
-      fd.fd = Self->InFD;
-      fd.events = POLLIN;
-      if ((poll(&fd, 1, 0) > 0) and (fd.revents & POLLIN)) {
-         task_stdout(Self->InFD, Self);
-      }
-   }
-
-   if (Self->ErrFD != -1) {
-      fd.fd = Self->ErrFD;
-      fd.events = POLLIN;
-      if ((poll(&fd, 1, 0) > 0) and (fd.revents & POLLIN)) {
-         task_stderr(Self->ErrFD, Self);
-      }
-   }
-}
-#endif
-
 //********************************************************************************************************************
-// Data output from the executed process is passed via data channels to the object specified in Task->OutputID, and/or
-// sent to a callback function.
+// Dispatch process output without retaining a reference to the temporary pipe buffer.
 
-#ifdef __unix__
-static int read_task_stdout(HOSTHANDLE FD, APTR Task)
+enum class TaskPipe { OUTPUT, ERRORS };
+
+static void output_callback(extTask *Task, FUNCTION &Callback, char *Buffer, int Size, CSTRING Name)
 {
-   int len;
-   char buffer[TASK_IO_BUFFER_SIZE];
-   if ((len = read(FD, buffer, sizeof(buffer)-1)) > 0) {
-      buffer[len] = 0;
-
-      auto task = (extTask *)Task;
-      if (task->OutputCallback.stale()) clear_callback(task->OutputCallback);
-      else if (task->OutputCallback.isC()) {
-         auto routine = (void (*)(extTask *, std::span<std::byte> Buffer, APTR Meta))task->OutputCallback.Routine;
-         routine(task, std::span<std::byte>((std::byte *)buffer, len), task->OutputCallback.Meta);
-      }
-      else if (task->OutputCallback.isScript()) {
-         std::span<std::byte> span((std::byte *)buffer, len);
-         sc::Call(task->OutputCallback, std::to_array<ScriptArg>({
-            { "Task",   Task, FD_OBJECTPTR },
-            { "Buffer", &span, FDF_SPAN|FD_BYTE }
-         }));
-      }
+   if (Callback.stale()) {
+      clear_callback(Callback);
+      return;
    }
 
-   return len;
-}
-
-static void close_task_stdout(extTask *Task, HOSTHANDLE FD)
-{
-   if (Task->InFD IS FD) Task->InFD = -1;
-   RegisterFD(FD, RFD::READ|RFD::REMOVE, &task_stdout, Task);
-   close(FD);
-}
-
-static int process_task_stdout(HOSTHANDLE FD, APTR Task, bool Drain)
-{
-   thread_local uint8_t recursive = 0;
-
-   if (recursive) return -1;
-
-   int len = -1;
-   recursive++;
-   do {
-      len = read_task_stdout(FD, Task);
-      if ((not Drain) or (len <= 0)) break;
-   } while (true);
-   recursive--;
-
-   return len;
-}
-
-static void task_stdout(HOSTHANDLE FD, APTR Task)
-{
-   if (process_task_stdout(FD, Task, false) IS 0) close_task_stdout((extTask *)Task, FD);
-}
-
-static bool drain_task_stdout(HOSTHANDLE FD, APTR Task)
-{
-   return process_task_stdout(FD, Task, true) IS 0;
-}
-
-static int read_task_stderr(HOSTHANDLE FD, APTR Task)
-{
-   char buffer[TASK_IO_BUFFER_SIZE];
-   int len;
-
-   if ((len = read(FD, buffer, sizeof(buffer)-1)) > 0) {
-      buffer[len] = 0;
-
-      auto task = (extTask *)Task;
-      if (task->ErrorCallback.stale()) clear_callback(task->ErrorCallback);
-      else if (task->ErrorCallback.isC()) {
-         auto routine = (void (*)(extTask *, std::span<std::byte>, APTR))task->ErrorCallback.Routine;
-         routine(task, std::span<std::byte>((std::byte *)buffer, len), task->ErrorCallback.Meta);
-      }
-      else if (task->ErrorCallback.isScript()) {
-         std::span<std::byte> span((std::byte *)buffer, len);
-         sc::Call(task->ErrorCallback, std::to_array<ScriptArg>({
-            { "Task", Task, FD_OBJECTPTR },
-            { "Data", &span, FDF_SPAN|FD_BYTE }
-         }));
-      }
+   std::span<std::byte> span((std::byte *)Buffer, Size);
+   if (Callback.isC()) {
+      auto routine = (void (*)(extTask *, std::span<std::byte>, APTR))Callback.Routine;
+      routine(Task, span, Callback.Meta);
    }
-
-   return len;
-}
-
-static void close_task_stderr(extTask *Task, HOSTHANDLE FD)
-{
-   if (Task->ErrFD IS FD) Task->ErrFD = -1;
-   RegisterFD(FD, RFD::READ|RFD::REMOVE, &task_stderr, Task);
-   close(FD);
-}
-
-static int process_task_stderr(HOSTHANDLE FD, APTR Task, bool Drain)
-{
-   thread_local uint8_t recursive = 0;
-
-   if (recursive) return -1;
-
-   int len = -1;
-   recursive++;
-   do {
-      len = read_task_stderr(FD, Task);
-      if ((not Drain) or (len <= 0)) break;
-   } while (true);
-   recursive--;
-
-   return len;
-}
-
-static void task_stderr(HOSTHANDLE FD, APTR Task)
-{
-   if (process_task_stderr(FD, Task, false) IS 0) close_task_stderr((extTask *)Task, FD);
-}
-
-static bool drain_task_stderr(HOSTHANDLE FD, APTR Task)
-{
-   return process_task_stderr(FD, Task, true) IS 0;
-}
-#endif
-
-//********************************************************************************************************************
-// task_incoming_stdout() and task_incoming_stderr() are callbacks that are activated when data is incoming from a
-// process that we've launched.
-
-#ifdef _WIN32
-static void output_callback(extTask *Task, FUNCTION *Callback, APTR Buffer, int Size)
-{
-   if (Callback->isC()) {
-      auto routine = (void (*)(extTask *, std::span<std::byte>, APTR))Callback->Routine;
-      routine(Task, std::span<std::byte>((std::byte *)Buffer, Size), Callback->Meta);
-   }
-   else if (Callback->isScript()) {
-      std::span<std::byte> span((std::byte *)Buffer, Size);
-      sc::Call(*Callback, std::to_array<ScriptArg>({
+   else if (Callback.isScript()) {
+      sc::Call(Callback, std::to_array<ScriptArg>({
          { "Task", Task, FD_OBJECTPTR },
-         { "Data", &span, FDF_SPAN|FD_BYTE }
+         { Name,   &span, FDF_SPAN|FD_BYTE }
       }));
    }
 }
 
-static void task_incoming_stdout(WINHANDLE Handle, extTask *Task)
+static void exit_callback(extTask *Task)
 {
-   kt::Log log(__FUNCTION__);
-   thread_local uint8_t recursive = 0;
-
-   if (recursive) return;
-   if (not Task->Platform) return;
-
-   log.traceBranch();
-
-   char buffer[TASK_WIN_BUFFER_SIZE];
-   int size = sizeof(buffer) - 1;
-   winResetStdOut(Task->Platform, buffer, &size);
-
-   if (size > 0) {
-      recursive = 1;
-      buffer[size] = 0;
-      output_callback(Task, &Task->OutputCallback, buffer, size);
-      recursive = 0;
+   if (Task->ExitCallback.stale()) clear_callback(Task->ExitCallback);
+   else if (Task->ExitCallback.isC()) {
+      auto routine = (void (*)(extTask *, APTR))Task->ExitCallback.Routine;
+      routine(Task, Task->ExitCallback.Meta);
+   }
+   else if (Task->ExitCallback.isScript()) {
+      sc::Call(Task->ExitCallback, std::to_array<ScriptArg>({ { "Task", Task, FD_OBJECTPTR } }));
    }
 }
 
-static void task_incoming_stderr(WINHANDLE Handle, extTask *Task)
+//********************************************************************************************************************
+// Keep the recursion guard independent for each pipe, including when a callback pumps messages.
+
+#ifdef __unix__
+template<TaskPipe Pipe>
+static void task_incoming(HOSTHANDLE FD, APTR Data);
+
+template<TaskPipe Pipe>
+static void process_task_pipe(extTask *Task, HOSTHANDLE FD, bool Drain)
 {
-   kt::Log log(__FUNCTION__);
-   thread_local uint8_t recursive = 0;
+   thread_local bool recursive = false;
+   if (recursive or (FD IS -1)) return;
 
-   if (recursive) return;
-   if (not Task->Platform) return;
+   constexpr bool output = Pipe IS TaskPipe::OUTPUT;
+   auto &callback = output ? Task->OutputCallback : Task->ErrorCallback;
+   recursive = true;
+   char buffer[TASK_IO_BUFFER_SIZE];
+   do {
+      int len = read(FD, buffer, sizeof(buffer) - 1);
+      if (len < 0) break;
+      if (not len) {
+         auto &handle = output ? Task->InFD : Task->ErrFD;
+         if (handle IS FD) handle = -1;
+         RegisterFD(FD, RFD::READ|RFD::REMOVE, &task_incoming<Pipe>, Task);
+         close(FD);
+         break;
+      }
 
-   log.traceBranch();
+      buffer[len] = 0;
+      output_callback(Task, callback, buffer, len, output ? "Buffer" : "Data");
+   } while (Drain);
+   recursive = false;
+}
+
+template<TaskPipe Pipe>
+static void task_incoming(HOSTHANDLE FD, APTR Data)
+{
+   process_task_pipe<Pipe>((extTask *)Data, FD, false);
+}
+
+static void check_incoming(extTask *Self)
+{
+   auto ready = [](int FD) {
+      struct pollfd fd = { FD, POLLIN, 0 };
+      return (FD != -1) and (poll(&fd, 1, 0) > 0) and (fd.revents & POLLIN);
+   };
+
+   if (ready(Self->InFD)) task_incoming<TaskPipe::OUTPUT>(Self->InFD, Self);
+   if (ready(Self->ErrFD)) task_incoming<TaskPipe::ERRORS>(Self->ErrFD, Self);
+}
+
+static bool record_exit_status(extTask *Self, int Status)
+{
+   if (WIFEXITED(Status)) Self->ReturnCode = int8_t(WEXITSTATUS(Status));
+   else if (WIFSIGNALED(Status)) Self->ReturnCode = 128 + WTERMSIG(Status);
+   else return false;
+
+   Self->ReturnCodeSet = true;
+   for (auto &task : glTasks) {
+      if (task.ProcessID IS Self->ProcessID) {
+         task.ReturnCode = Self->ReturnCode;
+         task.Returned = true;
+         break;
+      }
+   }
+   return true;
+}
+
+#elif _WIN32
+template<TaskPipe Pipe>
+static void task_incoming(HOSTHANDLE Handle, APTR Data)
+{
+   thread_local bool recursive = false;
+   auto task = (extTask *)Data;
+   if (recursive or not task->Platform) return;
 
    char buffer[TASK_WIN_BUFFER_SIZE];
    int size = sizeof(buffer) - 1;
-   winResetStdErr(Task->Platform, buffer, &size);
+   constexpr bool output = Pipe IS TaskPipe::OUTPUT;
+   if constexpr (output) winResetStdOut(task->Platform, buffer, &size);
+   else winResetStdErr(task->Platform, buffer, &size);
 
    if (size > 0) {
-      recursive = 1;
+      recursive = true;
       buffer[size] = 0;
-      output_callback(Task, &Task->ErrorCallback, buffer, size);
-      recursive = 0;
+      output_callback(task, output ? task->OutputCallback : task->ErrorCallback, buffer, size, "Data");
+      recursive = false;
    }
 }
 
@@ -400,14 +342,14 @@ extern "C" void task_register_stdout(extTask *Task, WINHANDLE Handle)
 {
    kt::Log log(__FUNCTION__);
    log.traceBranch("Handle: %d", (int)(MAXINT)Handle);
-   RegisterFD(Handle, RFD::READ, (void (*)(void *, void *))&task_incoming_stdout, Task);
+   RegisterFD(Handle, RFD::READ, &task_incoming<TaskPipe::OUTPUT>, Task);
 }
 
 extern "C" void task_register_stderr(extTask *Task, WINHANDLE Handle)
 {
    kt::Log log(__FUNCTION__);
    log.traceBranch("Handle: %d", (int)(MAXINT)Handle);
-   RegisterFD(Handle, RFD::READ, (void (*)(void *, void *))&task_incoming_stderr, Task);
+   RegisterFD(Handle, RFD::READ, &task_incoming<TaskPipe::ERRORS>, Task);
 }
 
 //********************************************************************************************************************
@@ -522,22 +464,15 @@ static ERR msg_quit(APTR Custom, int MsgID, MSGID MsgType, std::span<std::byte> 
 #ifdef __unix__
 static void task_process_end(extTask *Task, int ReturnCode, bool Returned)
 {
-   if ((Task->InFD != -1) and (drain_task_stdout(Task->InFD, Task))) close_task_stdout(Task, Task->InFD);
-   if ((Task->ErrFD != -1) and (drain_task_stderr(Task->ErrFD, Task))) close_task_stderr(Task, Task->ErrFD);
+   process_task_pipe<TaskPipe::OUTPUT>(Task, Task->InFD, true);
+   process_task_pipe<TaskPipe::ERRORS>(Task, Task->ErrFD, true);
 
    if (Returned) {
       Task->ReturnCode = ReturnCode;
       Task->ReturnCodeSet = true;
    }
 
-   if (Task->ExitCallback.stale()) clear_callback(Task->ExitCallback);
-   else if (Task->ExitCallback.isC()) {
-      auto routine = (void (*)(extTask *, APTR))Task->ExitCallback.Routine;
-      routine(Task, Task->ExitCallback.Meta);
-   }
-   else if (Task->ExitCallback.isScript()) {
-      sc::Call(Task->ExitCallback, std::to_array<ScriptArg>({ { "Task", Task, FD_OBJECTPTR } }));
-   }
+   exit_callback(Task);
 }
 #endif
 
@@ -550,7 +485,6 @@ extern "C" ERR validate_process(int ProcessID)
 
    log.function("PID: %d", ProcessID);
 
-   if (glValidateProcessID IS ProcessID) glValidateProcessID = 0;
    if ((ProcessID IS glProcessID) or (not ProcessID)) return ERR::Okay;
 
    #ifdef _WIN32
@@ -608,44 +542,25 @@ static void task_process_end(WINHANDLE FD, extTask *Task)
    else log.branch("Process %" PF64 " signalled exit too early.", (int64_t)FD);
 
    if (Task->Platform) {
-      char buffer[TASK_WIN_BUFFER_SIZE];
-      int size;
+      auto drain = [Task](int Pipe, FUNCTION &Callback) {
+         char buffer[TASK_WIN_BUFFER_SIZE];
+         int size;
+         do {
+            size = sizeof(buffer);
+            if (winReadStd(Task->Platform, Pipe, buffer, &size) or (size <= 0)) break;
+            output_callback(Task, Callback, buffer, size, "Data");
+         } while (size IS sizeof(buffer));
+      };
 
-      // Process remaining data
-
-      do {
-         size = sizeof(buffer);
-         if ((not winReadStd(Task->Platform, TSTD_OUT, buffer, &size)) and (size)) {
-            log.msg("Processing %d remaining bytes on stdout.", size);
-            output_callback(Task, &Task->OutputCallback, buffer, size);
-         }
-         else break;
-      } while (size IS sizeof(buffer));
-
-      do {
-         size = sizeof(buffer);
-         if ((not winReadStd(Task->Platform, TSTD_ERR, buffer, &size)) and (size)) {
-            log.msg("Processing %d remaining bytes on stderr.", size);
-            output_callback(Task, &Task->ErrorCallback, buffer, size);
-         }
-         else break;
-      } while (size IS sizeof(buffer));
+      drain(TSTD_OUT, Task->OutputCallback);
+      drain(TSTD_ERR, Task->ErrorCallback);
 
       winFreeProcess(Task->Platform);
       Task->Platform = nullptr;
    }
    else winCloseHandle(FD); // winFreeProcess() normally does this with Process->Handle
 
-   // Call ExitCallback, if specified
-
-   if (Task->ExitCallback.stale()) clear_callback(Task->ExitCallback);
-   else if (Task->ExitCallback.isC()) {
-      auto routine = (void (*)(extTask *, APTR))Task->ExitCallback.Routine;
-      routine(Task, Task->ExitCallback.Meta);
-   }
-   else if (Task->ExitCallback.isScript()) {
-      sc::Call(Task->ExitCallback, std::to_array<ScriptArg>({ { "Task", Task, FD_OBJECTPTR } }));
-   }
+   exit_callback(Task);
 
    // Post an event for the task's closure
 
@@ -730,16 +645,6 @@ static ERR TASK_Activate(extTask *Self)
    Self->ReturnCodeSet = false;
 
    if (Self->Location.empty()) return log.warning(ERR::MissingPath);
-
-   #ifndef __unix__
-      // This is a backup in case SIGCHLD signals don't work.  It terminates automatically if no processes remain.
-      if (not glJanitorActive) {
-         kt::SwitchContext ctx(glCurrentTask);
-         auto call = C_FUNCTION(process_janitor);
-         SubscribeTimer(60, &call, &glProcessJanitor);
-         glJanitorActive = true;
-      }
-   #endif
 
 #ifdef _WIN32
    // Determine the launch folder
@@ -1043,14 +948,14 @@ static ERR TASK_Activate(extTask *Self)
 
       if (in_fd != -1) {
          set_task_pipe_nonblocking(in_fd);
-         RegisterFD(in_fd, RFD::READ, &task_stdout, Self);
+         RegisterFD(in_fd, RFD::READ, &task_incoming<TaskPipe::OUTPUT>, Self);
          Self->InFD = in_fd;
          close(out_fd);
       }
 
       if (in_errfd != -1) {
          set_task_pipe_nonblocking(in_errfd);
-         RegisterFD(in_errfd, RFD::READ, &task_stderr, Self);
+         RegisterFD(in_errfd, RFD::READ, &task_incoming<TaskPipe::ERRORS>, Self);
          Self->ErrFD = in_errfd;
          close(out_errfd);
       }
@@ -1082,36 +987,7 @@ static ERR TASK_Activate(extTask *Self)
             }
          }
 
-         // Find out what error code was returned
-
-         if (wait_result IS pid) {
-            bool returned = false;
-            int return_code = 0;
-
-            if (WIFEXITED(status)) {
-               return_code = (int8_t)WEXITSTATUS(status);
-               returned = true;
-            }
-            else if (WIFSIGNALED(status)) {
-               return_code = 128 + WTERMSIG(status);
-               returned = true;
-            }
-
-            if (returned) {
-               Self->ReturnCode = return_code;
-               Self->ReturnCodeSet = true;
-
-               for (auto &task : glTasks) {
-                  if (task.ProcessID IS pid) {
-                     task.ReturnCode = return_code;
-                     task.Returned = true;
-                     break;
-                  }
-               }
-
-               validate_process(pid);
-            }
-         }
+         if ((wait_result IS pid) and record_exit_status(Self, status)) validate_process(pid);
       }
 
       check_incoming(Self);
@@ -1279,19 +1155,7 @@ static ERR TASK_GetEnv(extTask *Self, struct task::GetEnv *Args)
 
    if (glCurrentTask != Self) return ERR::ExecViolation;
 
-   if (Args->Name[0] IS '\\') {
-      struct key {
-         uint32_t ID;
-         std::string_view HKey;
-      } keys[] = {
-         { HKEY_LOCAL_MACHINE,  "\\HKEY_LOCAL_MACHINE\\" },
-         { HKEY_CURRENT_USER,   "\\HKEY_CURRENT_USER\\" },
-         { HKEY_CLASSES_ROOT,   "\\HKEY_CLASSES_ROOT\\" },
-         { HKEY_USERS,          "\\HKEY_USERS\\" }
-      };
-
-      std::string full_path(Args->Name);
-
+   if (auto key = registry_path(Args->Name, false)) {
       // Buffer is a byte array, so numeric values are copied out rather than read through a cast.
 
       auto format_value = [](int Type, int8_t *Buffer, int Length, std::string &Output) -> bool {
@@ -1334,77 +1198,55 @@ static ERR TASK_GetEnv(extTask *Self, struct task::GetEnv *Args)
          }
       };
 
-      for (auto &key : keys) {
-         if (not full_path.starts_with(key.HKey)) continue;
+      APTR keyhandle;
+      if (RegOpenKeyExA(key->Root, key->Folder.c_str(), 0, KEY_READ, &keyhandle)) return ERR::DoesNotExist;
 
-         // A trailing backslash signals enumeration of all values at the given sub-key.
+      if (key->Entry.empty()) {
+         char value_name[256];
+         int8_t buffer[4096];
 
-         bool enumerate = full_path.back() IS '\\';
+         // Enumerate all key-value names stored at this key.
 
-         auto sep = full_path.find_last_of('\\');
-         if (sep IS std::string::npos) return log.warning(ERR::Syntax);
-
-         std::string folder;
-         std::string name;
-         if (enumerate) {
-            folder = full_path.substr(key.HKey.size());
-         }
-         else {
-            folder = full_path.substr(key.HKey.size(), sep - key.HKey.size() + 1);
-            name = full_path.substr(sep+1);
+         for (int index = 0; ; index++) {
+            int name_len = sizeof(value_name);
+            int data_len = sizeof(buffer);
+            int type;
+            if (RegEnumValueA(keyhandle, index, value_name, &name_len, 0, &type, buffer, &data_len)) break;
+            if (not Args->Value->empty()) Args->Value->push_back('\t');
+            Args->Value->append(value_name, name_len);
          }
 
-         APTR keyhandle;
-         if (not RegOpenKeyExA(key.ID, folder.c_str(), 0, KEY_READ, &keyhandle)) {
-            if (enumerate) {
-               char value_name[256];
-               int8_t buffer[4096];
+         // Enumerate all sub-keys (folders) at this key.  Each sub-key name is
+         // suffixed with '\' so callers can distinguish folders from values.
 
-               // Enumerate all key-value names stored at this key.
+         for (int index = 0; ; index++) {
+            int name_len = sizeof(value_name);
+            if (RegEnumKeyExA(keyhandle, index, value_name, &name_len, 0, nullptr, nullptr, nullptr)) break;
 
-               for (int index = 0; ; index++) {
-                  int name_len = sizeof(value_name);
-                  int data_len = sizeof(buffer);
-                  int type;
-                  if (RegEnumValueA(keyhandle, index, value_name, &name_len, 0, &type, buffer, &data_len)) break;
-                  if (not Args->Value->empty()) Args->Value->push_back('\t');
-                  Args->Value->append(value_name, name_len);
-               }
+            if (not Args->Value->empty()) Args->Value->push_back('\t');
+            Args->Value->append(value_name, name_len);
+            Args->Value->push_back('\\');
+         }
 
-               // Enumerate all sub-keys (folders) at this key.  Each sub-key name is
-               // suffixed with '\' so callers can distinguish folders from values.
-
-               for (int index = 0; ; index++) {
-                  int name_len = sizeof(value_name);
-                  if (RegEnumKeyExA(keyhandle, index, value_name, &name_len, 0, nullptr, nullptr, nullptr)) break;
-
-                  if (not Args->Value->empty()) Args->Value->push_back('\t');
-                  Args->Value->append(value_name, name_len);
-                  Args->Value->push_back('\\');
-               }
-
-               winCloseHandle(keyhandle);
-               if (Args->Value->empty()) return ERR::DoesNotExist;
-               return ERR::Okay;
+         winCloseHandle(keyhandle);
+         if (Args->Value->empty()) return ERR::DoesNotExist;
+         return ERR::Okay;
+      }
+      else {
+         int type;
+         int8_t buffer[4096];
+         int envlen = sizeof(buffer);
+         bool found = false;
+         if (not RegQueryValueExA(keyhandle, key->Entry.c_str(), 0, &type, buffer, &envlen)) {
+            if (not format_value(type, buffer, envlen, *Args->Value)) {
+               log.warning("Unsupported registry type %d for key %.*s", type, int(Args->Name.size()),
+                  Args->Name.data());
             }
-            else {
-               int type;
-               int8_t buffer[4096];
-               int envlen = sizeof(buffer);
-               bool found = false;
-               if (not RegQueryValueExA(keyhandle, name.c_str(), 0, &type, buffer, &envlen)) {
-                  if (not format_value(type, buffer, envlen, *Args->Value)) {
-                     log.warning("Unsupported registry type %d for key %.*s", type, int(Args->Name.size()),
-                        Args->Name.data());
-                  }
-                  else found = true;
-               }
-               winCloseHandle(keyhandle);
-
-               if (found) return ERR::Okay;
-               else return ERR::DoesNotExist;
-            }
+            else found = true;
          }
+         winCloseHandle(keyhandle);
+
+         if (found) return ERR::Okay;
          else return ERR::DoesNotExist;
       }
    }
@@ -1699,63 +1541,43 @@ static ERR TASK_SetEnv(extTask *Self, struct task::SetEnv *Args)
 #ifdef _WIN32
 
    if (name.starts_with('\\')) {
-      int ki, len;
-      const struct {
-         uint32_t ID;
-         CSTRING HKey;
-      } keys[] = {
-         { HKEY_LOCAL_MACHINE,  "\\HKEY_LOCAL_MACHINE\\" },
-         { HKEY_CURRENT_USER,   "\\HKEY_CURRENT_USER\\" },
-         { HKEY_CLASSES_ROOT,   "\\HKEY_CLASSES_ROOT\\" },
-         { HKEY_USERS,          "\\HKEY_USERS\\" }
-      };
-
       log.msg("Registry: %s = %s", name.c_str(), value.c_str());
 
-      for (ki=0; ki < std::ssize(keys); ki++) {
-         if (startswith(keys[ki].HKey, name)) {
-            CSTRING str = name.c_str() + strlen(keys[ki].HKey); // str = Kotuku\Something
+      auto key = registry_path(name, true);
+      if (not key) return log.warning(ERR::TaskExecutionFailed);
+      if (key->Folder.empty()) return log.warning(ERR::Syntax);
 
-            for (len=strlen(str); (len > 0) and (str[len] != '\\'); len--);
+      CSTRING entry = key->Entry.c_str();
+      APTR keyhandle;
+      if (not RegOpenKeyExA(key->Root, key->Folder.c_str(), 0, KEY_READ|KEY_WRITE, &keyhandle)) {
+         int type;
+         if (not RegQueryValueExA(keyhandle, entry, 0, &type, nullptr, nullptr)) {
+            // Numerical registry types can be converted into strings
 
-            if (len > 0) {
-               std::string path(str, len);
-               APTR keyhandle;
-               if (not RegOpenKeyExA(keys[ki].ID, path.c_str(), 0, KEY_READ|KEY_WRITE, &keyhandle)) {
-                  int type;
-                  if (not RegQueryValueExA(keyhandle, str+len+1, 0, &type, nullptr, nullptr)) {
-                     // Numerical registry types can be converted into strings
-
-                     switch(type) {
-                        case REG_DWORD: {
-                           int int32 = strtol(value.c_str(), nullptr, 0);
-                           RegSetValueExA(keyhandle, str+len+1, 0, REG_DWORD, &int32, sizeof(int32));
-                           break;
-                        }
-
-                        case REG_QWORD: {
-                           int64_t int64 = strtoll(value.c_str(), nullptr, 0);
-                           RegSetValueExA(keyhandle, str+len+1, 0, REG_QWORD, &int64, sizeof(int64));
-                           break;
-                        }
-
-                        default: {
-                           RegSetValueExA(keyhandle, str+len+1, 0, REG_SZ, value.c_str(), value.size() + 1);
-                        }
-                     }
-                  }
-                  else RegSetValueExA(keyhandle, str+len+1, 0, REG_SZ, value.c_str(), value.size() + 1);
-
-                  winCloseHandle(keyhandle);
+            switch(type) {
+               case REG_DWORD: {
+                  int int32 = strtol(value.c_str(), nullptr, 0);
+                  RegSetValueExA(keyhandle, entry, 0, REG_DWORD, &int32, sizeof(int32));
+                  break;
                }
 
-               return ERR::Okay;
+               case REG_QWORD: {
+                  int64_t int64 = strtoll(value.c_str(), nullptr, 0);
+                  RegSetValueExA(keyhandle, entry, 0, REG_QWORD, &int64, sizeof(int64));
+                  break;
+               }
+
+               default: {
+                  RegSetValueExA(keyhandle, entry, 0, REG_SZ, value.c_str(), value.size() + 1);
+               }
             }
-            else return log.warning(ERR::Syntax);
          }
+         else RegSetValueExA(keyhandle, entry, 0, REG_SZ, value.c_str(), value.size() + 1);
+
+         winCloseHandle(keyhandle);
       }
 
-      return log.warning(ERR::TaskExecutionFailed);
+      return ERR::Okay;
    }
    else {
       winSetEnv(name.c_str(), value.empty() ? nullptr : value.c_str());
@@ -1898,8 +1720,6 @@ static ERR SET_AffinityMask(extTask *Self, int64_t Value)
 {
    if (Value <= 0) return ERR::InvalidValue;
 
-   Self->AffinityMask = Value;
-
 #ifdef __unix__
    cpu_set_t cpuset;
    CPU_ZERO(&cpuset);
@@ -1998,21 +1818,12 @@ once the callback function has returned.
 
 static ERR GET_ErrorCallback(extTask *Self, FUNCTION * &Value)
 {
-   if (Self->ErrorCallback.defined()) {
-      Value = &Self->ErrorCallback;
-      return ERR::Okay;
-   }
-   else return ERR::FieldNotSet;
+   return get_callback(Self->ErrorCallback, Value);
 }
 
 static ERR SET_ErrorCallback(extTask *Self, FUNCTION *Value)
 {
-   clear_callback(Self->ErrorCallback);
-   if (Value) {
-      Self->ErrorCallback = *Value;
-      if (Self->ErrorCallback.defined()) Self->ErrorCallback.pin();
-   }
-   return ERR::Okay;
+   return assign_callback(Self->ErrorCallback, Value);
 }
 
 /*********************************************************************************************************************
@@ -2030,21 +1841,12 @@ called on termination because the `Task` object no longer exists for the control
 
 static ERR GET_ExitCallback(extTask *Self, FUNCTION * &Value)
 {
-   if (Self->ExitCallback.defined()) {
-      Value = &Self->ExitCallback;
-      return ERR::Okay;
-   }
-   else return ERR::FieldNotSet;
+   return get_callback(Self->ExitCallback, Value);
 }
 
 static ERR SET_ExitCallback(extTask *Self, FUNCTION *Value)
 {
-   clear_callback(Self->ExitCallback);
-   if (Value) {
-      Self->ExitCallback = *Value;
-      if (Self->ExitCallback.defined()) Self->ExitCallback.pin();
-   }
-   return ERR::Okay;
+   return assign_callback(Self->ExitCallback, Value);
 }
 
 /*********************************************************************************************************************
@@ -2082,11 +1884,7 @@ A status of `ERR::Finished` is sent if the stdinput handle has been closed.
 
 static ERR GET_InputCallback(extTask *Self, FUNCTION * &Value)
 {
-   if (Self->InputCallback.defined()) {
-      Value = &Self->InputCallback;
-      return ERR::Okay;
-   }
-   else return ERR::FieldNotSet;
+   return get_callback(Self->InputCallback, Value);
 }
 
 static ERR SET_InputCallback(extTask *Self, FUNCTION *Value)
@@ -2100,9 +1898,7 @@ static ERR SET_InputCallback(extTask *Self, FUNCTION *Value)
       #elif _WIN32
       if (auto error = RegisterFD(winGetStdInput(), RFD::READ, &task_stdinput_callback, Self); !error) {
       #endif
-         clear_callback(Self->InputCallback);
-         Self->InputCallback = *Value;
-         if (Self->InputCallback.defined()) Self->InputCallback.pin();
+         return assign_callback(Self->InputCallback, Value);
       }
       else return error;
    }
@@ -2134,21 +1930,12 @@ be invalid once the callback function has returned.
 
 static ERR GET_OutputCallback(extTask *Self, FUNCTION * &Value)
 {
-   if (Self->OutputCallback.defined()) {
-      Value = &Self->OutputCallback;
-      return ERR::Okay;
-   }
-   else return ERR::FieldNotSet;
+   return get_callback(Self->OutputCallback, Value);
 }
 
 static ERR SET_OutputCallback(extTask *Self, FUNCTION *Value)
 {
-   clear_callback(Self->OutputCallback);
-   if (Value) {
-      Self->OutputCallback = *Value;
-      if (Self->OutputCallback.defined()) Self->OutputCallback.pin();
-   }
-   return ERR::Okay;
+   return assign_callback(Self->OutputCallback, Value);
 }
 
 /*********************************************************************************************************************
@@ -2369,34 +2156,11 @@ static ERR GET_ReturnCode(extTask *Self, int *Value)
    int status = 0;
    int result = waitpid(Self->ProcessID, &status, WNOHANG);
 
-   if (result IS Self->ProcessID) {
-      // The process has exited.  Find out what error code was returned and pass it as the result.
+   if ((result != Self->ProcessID) or not record_exit_status(Self, status)) return ERR::TaskStillExists;
 
-      if (WIFEXITED(status)) {
-         Self->ReturnCode = (int8_t)WEXITSTATUS(status);
-         Self->ReturnCodeSet = true;
-      }
-      else if (WIFSIGNALED(status)) {
-         Self->ReturnCode = 128 + WTERMSIG(status);
-         Self->ReturnCodeSet = true;
-      }
-
-      *Value = Self->ReturnCode;
-      for (auto &task : glTasks) {
-         if (task.ProcessID IS Self->ProcessID) {
-            task.ReturnCode = Self->ReturnCode;
-            task.Returned = true;
-            break;
-         }
-      }
-
-      validate_process(Self->ProcessID);
-      return ERR::Okay;
-   }
-   else if (result IS -1) {
-      return ERR::TaskStillExists;
-   }
-   else return ERR::TaskStillExists;
+   *Value = Self->ReturnCode;
+   validate_process(Self->ProcessID);
+   return ERR::Okay;
 
 #elif _WIN32
 

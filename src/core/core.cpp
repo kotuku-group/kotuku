@@ -238,8 +238,6 @@ ERR OpenCore(OpenInfo *Info, struct CoreBase **JumpTable)
 
    seteuid(glUID);  // Ensure that the rest of our code is run under the real user name instead of admin
    setegid(glGID);  // Ensure that we run under the user's default group (important for file creation)
-
-   glPageSize = sysconf(_SC_PAGESIZE);
 #elif _WIN32
    int id = 0;
    if (glEnableCrashHandler) {
@@ -250,8 +248,6 @@ ERR OpenCore(OpenInfo *Info, struct CoreBase **JumpTable)
       #endif
    }
    else winInitialise(&id, nullptr);
-
-   glPageSize = winGetPageSize();
 #endif
 
    // Randomise the internal random variables
@@ -616,11 +612,14 @@ ERR OpenCore(OpenInfo *Info, struct CoreBase **JumpTable)
          int64_t filesize;
          file->getSize(filesize);
 
-         int hdr;
-         file->read(std::span((int8_t *)&hdr, sizeof(hdr)));
-         if (hdr IS CLASSDB_HEADER) {
+         int hdr = 0;
+         if ((file->read(std::span((int8_t *)&hdr, sizeof(hdr))) IS ERR::Okay) and (hdr IS CLASSDB_HEADER)) {
             ERR error = ERR::Okay;
-            while (file->Position + extClassRecord::MIN_SIZE < filesize) {
+            while (file->Position < filesize) {
+               if (filesize - file->Position < extClassRecord::MIN_SIZE) {
+                  error = ERR::Read;
+                  break;
+               }
                extClassRecord item;
                if ((error = item.read(*file)) != ERR::Okay) break;
 
@@ -753,7 +752,7 @@ void print_diagnosis(int Signal)
 {
    LOGE("Application diagnosis, signal %d.", Signal);
 
-   auto ctx = tlContext;
+   const auto &ctx = tlContext.back();
 
    if (glCodeIndex != CP_PRINT_CONTEXT) {
       if (Signal) {
@@ -764,12 +763,10 @@ void print_diagnosis(int Signal)
       }
       glCodeIndex = CP_PRINT_CONTEXT;
 
-      if ((ProcessID IS glProcessID) and (ctx != &glTopContext)) {
-         CLASSID class_id;
-         STRING class_name;
-         if ((class_id = ctx->object()->ClassID)) class_name = ResolveClassID(ctx->object()->ClassID);
-         else class_name = "None";
-         LOGE("  Object Context: #%d / %p [Class: %s / $%.8x]", ctx->object()->UID, ctx->object(), class_name, class_id);
+      if ((tlContext.size() > 1) and ctx.obj) {
+         auto class_id = ctx.obj->classID();
+         auto class_name = (class_id != CLASSID::NIL) ? ResolveClassID(class_id) : "None";
+         LOGE("  Object Context: #%d / %p [Class: %s / $%.8x]", ctx.obj->UID, ctx.obj, class_name, uint32_t(class_id));
       }
 
       glPageFault = 0;
@@ -779,14 +776,14 @@ void print_diagnosis(int Signal)
 
    if (glCodeIndex != CP_PRINT_ACTION) {
       glCodeIndex = CP_PRINT_ACTION;
-      if (ctx->Action > 0) {
-         if (ctx->Field) {
-            LOGE("  Last Action:    Set.%s", ctx->Field->Name);
+      if (ctx.action > AC::NIL) {
+         if (ctx.field) {
+            LOGE("  Last Action:    Set.%s", ctx.field->Name);
          }
-         else LOGE("  Last Action:    %s", ActionTable[ctx->Action].Name);
+         else LOGE("  Last Action:    %s", ActionTable[int(ctx.action)].Name);
       }
-      else if (ctx->Action < 0) {
-         LOGE("  Last Method:    %d", ctx->Action);
+      else if (ctx.action < AC::NIL) {
+         LOGE("  Last Method:    %d", int(ctx.action));
       }
    }
    else LOGE("  The action table is corrupt.");

@@ -110,10 +110,6 @@ static void thread_entry_cleanup(void *Arg)
    }
 
    deregister_thread();
-
-   #ifdef _WIN32
-      free_threadlock();
-   #endif
 }
 
 /*********************************************************************************************************************
@@ -188,15 +184,10 @@ static ERR THREAD_Activate(extThread *Self)
       tlThreadCrashed = false;
    });
 
-   if (Self->CPPThread) {
-      Self->ThreadID = Self->CPPThread->get_id();
-      Self->Handle   = Self->CPPThread->native_handle();
-      return ERR::Okay;
-   }
-   else {
-      Self->Active = false;
-      return log.warning(ERR::SystemCall);
-   }
+   if (Self->CPPThread) return ERR::Okay;
+
+   Self->Active = false;
+   return log.warning(ERR::SystemCall);
 }
 
 /*********************************************************************************************************************
@@ -253,12 +244,7 @@ time.  Reserving the size of the vector in advance is recommended if the data is
 
 static ERR SET_Callback(extThread *Self, FUNCTION *Value)
 {
-   clear_callback(Self->Callback);
-   if (Value) {
-      Self->Callback = *Value;
-      if (Self->Callback.defined()) Self->Callback.pin();
-   }
-   return ERR::Okay;
+   return assign_callback(Self->Callback, Value);
 }
 
 /*********************************************************************************************************************
@@ -283,12 +269,7 @@ finished processing, the resulting error code will be stored in the thread objec
 
 static ERR SET_Routine(extThread *Self, FUNCTION *Value)
 {
-   clear_callback(Self->Routine);
-   if (Value) {
-      Self->Routine = *Value;
-      if (Self->Routine.defined()) Self->Routine.pin();
-   }
-   return ERR::Okay;
+   return assign_callback(Self->Routine, Value);
 }
 
 extThread::~extThread()

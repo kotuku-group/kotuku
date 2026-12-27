@@ -95,6 +95,19 @@ end
 
 ----------------------------------------------------------------------------------------------------------------------
 
+@Test function FilterWhitespaceAndExclusions()
+   local cfg <close> = new_config()
+   cfg.groupFilter = '!  Alpha  , Missing '
+   assert(cfg.totalGroups is 2, 'Group filter should exclude only Alpha.')
+
+   cfg.keyFilter = '  name  =  unknown,  clean  '
+   assert(cfg.totalGroups is 1, 'Key filters should trim whitespace and ignore case.')
+   local _, value = check cfg.mtReadValue('Clean', 'Points')
+   assert(value is '8', 'Expected the matching group to retain its values.')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
 @Test function ClearAndTotals()
    cfg = new_config()
 

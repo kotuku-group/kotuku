@@ -60,7 +60,6 @@ objMetaClass *glAssetClass = 0;
 int8_t fs_initialised  = FALSE;
 APTR glPageFault     = nullptr;
 bool glScanClasses   = false;
-bool glJanitorActive = false;
 CONTYPE glConsoleType  = CONTYPE::NONE;
 bool glEnableCrashHandler = true;
 struct CoreBase *LocalCoreBase = nullptr;
@@ -194,7 +193,6 @@ APTR glJNIEnv = 0;
 std::atomic_ushort glFunctionID = 3333; // IDTYPE_FUNCTION
 int glStdErrFlags = 0;
 TIMER glCacheTimer = 0;
-int glValidateProcessID = 0;
 int glProcessID = 0;
 int glEUID = -1, glEGID = -1, glGID = -1, glUID = -1;
 int glWildClassMapTotal = 0;
@@ -203,12 +201,10 @@ std::atomic_int glResourceID = 500;
 std::atomic_int glMessageIDCount = 10000;
 std::atomic_int glGlobalIDCount = 1;
 int glEventMask = 0;
-TIMER glProcessJanitor = 0;
 uint8_t glTimerCycle = 1;
 uint64_t glTimerID = 0; // Locked with glmTimer
 int8_t glFDProtected = 0;
 std::atomic_int glUniqueMsgID = 1;
-size_t glPageSize = 4096; // Overwritten on opening the Core
 
 #ifdef __unix__
   thread_local int glSocket = -1; // Implemented as thread-local because we don't want threads other than main to utilise the messaging system.
@@ -254,7 +250,6 @@ const struct virtual_drive glFSDefault = {
    fs_delete,
    fs_opendir,
    fs_closedir,
-   nullptr,
    fs_testpath,
    fs_watch_path,
    fs_ignore_file,
@@ -269,10 +264,6 @@ const struct virtual_drive glFSDefault = {
 
 std::mutex glmVirtual;
 ankerl::unordered_dense::map<uint32_t, virtual_drive> glVirtual;
-
-#ifdef __unix__
-struct FileMonitor *glFileMonitor = nullptr;
-#endif
 
 thread_local char tlFieldName[10]; // $12345678\0
 thread_local int glForceUID = -1, glForceGID = -1;
@@ -303,13 +294,6 @@ objTime *glTime = nullptr;
 
 thread_local int16_t tlMsgRecursion = 0;
 thread_local TaskMessage *tlCurrentMsg = nullptr;
-
-void (*glVideoRecovery)(void) = nullptr;
-void (*glKeyboardRecovery)(void) = nullptr;
-
-#ifdef __ANDROID__
-static struct AndroidBase *AndroidBase = nullptr;
-#endif
 
 #include "data_functions.c"
 #include "data_errors.cpp"
