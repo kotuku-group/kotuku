@@ -109,6 +109,7 @@
         <error code="NotInitialised">The resource has not been initialised</error>
         <error code="SystemCall">A call to the host system has failed</error>
         <error code="ExpectedFile">The operation expected a path to a file</error>
+        <error code="InvalidState">A non-empty read from a zero-sized loop buffer transfers zero bytes and leaves <fl>Position</fl> unchanged.</error>
         <error code="NullArgs">Function call missing argument value(s)</error>
         <error code="ExpectedFolder">The file object refers to a folder.</error>
       </result>
@@ -165,6 +166,7 @@
         <error code="FileWriteFlag">The <code>FL::WRITE</code> flag was not specified when initialising the file.</error>
         <error code="ObjectCorrupt">The object structure is corrupt or has not been initialised</error>
         <error code="ExpectedFile">The operation expected a path to a file</error>
+        <error code="InvalidState">A non-empty write to a zero-sized loop buffer transfers zero bytes and leaves <fl>Position</fl> unchanged.</error>
         <error code="NullArgs">Function call missing argument value(s)</error>
       </result>
     </action>

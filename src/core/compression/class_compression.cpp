@@ -54,8 +54,13 @@ This code is based on the work of Jean-loup Gailly and Mark Adler.
 #include "../defs.h"
 #include <kotuku/main.h>
 #include <kotuku/modules/compression.h>
+#include <algorithm>
+#include <filesystem>
 #include <limits>
 #include <sstream>
+#ifdef __unix__
+#include <sys/stat.h>
+#endif
 
 #include "zstream.h"
 
@@ -184,14 +189,16 @@ class extCompression : public objCompression {
 
    // Zip only fields
    ZStream  Zip;                // Archive writer shared with the Flush action
+   objFile *ZipOutput = nullptr;
    ZStream  Inflate;            // Streaming decompression state (DecompressStream* methods)
    ZStream  Deflate;            // Streaming compression state (CompressStream* methods)
    std::list<ZipFile> Files;    // List of files in the archive (must be in order of the archive's entries)
    std::vector<uint8_t> Output; // Internal scratch buffer for de/compressed output
    std::vector<uint8_t> Input;  // Internal scratch buffer for source input
    std::vector<uint8_t> OutputBuffer; // Reusable buffer for de/compressed stream data
+   std::vector<std::string> ActiveFolders; // Resolved paths of the folders being compressed, for detecting loops
    int   FileIndex;
-   int16_t   CompressionCount;  // Counter of times that compression has occurred
+   bool  ArchiveModified = false; // The central directory needs rewriting, even after a partial write.
 
    extCompression(objMetaClass *ClassPtr, OBJECTID ObjectID) :
       objCompression(ClassPtr, ObjectID),
@@ -220,13 +227,14 @@ class extCompression : public objCompression {
 };
 
 static ERR compress_folder(extCompression *, std::string, std::string);
+static ERR compress_children(extCompression *, const std::string &, const std::string &, std::string_view);
 static ERR compress_file(extCompression *, std::string, std::string, bool);
 static void print(extCompression *, std::string_view);
-static ERR remove_file(extCompression *, std::list<ZipFile>::iterator &);
+static ERR remove_zip_files(extCompression *, std::string_view);
+static ERR write_zip_data(objFile *, std::span<const int8_t>);
 static ERR scan_zip(extCompression *);
 static ERR fast_scan_zip(extCompression *);
 static ERR send_feedback(extCompression *, CompressionFeedback *);
-static void write_eof(extCompression *);
 void zipfile_to_item(ZipFile &, CompressedItem &);
 
 static ERR GET_Size(extCompression *, int64_t *);
@@ -601,12 +609,18 @@ The `Path` parameter must include a trailing slash when targeting a folder, othe
 to suit the target path.  If the `Path` starts with a forward slash and the source is a folder, the name of that
 folder will be used in the target path for the compressed files and folders.
 
+Compression stops on the first directory, source or archive error.  Entries completed before the error remain in
+the archive.  Returning `ERR::Skip` from the feedback callback skips the current file or folder and continues.
+
 -INPUT-
 strview Location: The location of the file(s) to add.
 strview Path:     The path that is prefixed to the file name when added to the compression object.  May be empty for no path.
 
 -ERRORS-
 Okay: The file was added to the compression object.
+Cancelled: The feedback callback cancelled compression.
+Loop: The `NO_LINKS` flag is set and a symbolic link leads back to a folder that is being compressed.
+Write: The archive accepted fewer bytes than requested.
 Args:
 File: An error was encountered when trying to open the source file.
 NoPermission: The `READ_ONLY` flag has been set on the compression object.
@@ -689,8 +703,6 @@ static ERR COMPRESSION_CompressFile(extCompression *Self, struct cmp::CompressFi
       return compress_folder(Self, src, path);
    }
 
-   ERR error = ERR::Okay;
-
    // Check the location string for wildcards, * and ?
 
    bool wildcard = false;
@@ -703,26 +715,10 @@ static ERR COMPRESSION_CompressFile(extCompression *Self, struct cmp::CompressFi
    if (!wildcard) {
       return compress_file(Self, src, path, FALSE);
    }
-   else {
-      std::string filename;
-      filename.assign(src, pathlen, src.size() - pathlen); // Extract the file name without the path
 
-      std::string srcfolder(src, pathlen); // Extract the path without the file name
-
-      DirInfo *dir;
-      if (!OpenDir(srcfolder, RDF::FILE, &dir)) {
-         while (!ScanDir(dir)) {
-            FileInfo *scan = dir->Info;
-            if (wildcmp(filename, scan->Name)) {
-               auto folder = src.substr(0, pathlen);
-               folder.append(scan->Name);
-               error = compress_file(Self, folder, path, FALSE);
-            }
-         }
-
-         FreeResource(dir);
-      }
-   }
+   auto folder = pathlen ? src.substr(0, pathlen) : "./";
+   auto error = compress_children(Self, folder, path, std::string_view(src).substr(pathlen));
+   if (error != ERR::Okay) return error;
 
    if (Self->OutputID) {
       int64_t size;
@@ -1603,6 +1599,38 @@ static ERR COMPRESSION_Find(extCompression *Self, struct cmp::Find *Args)
    return ERR::Search;
 }
 
+//********************************************************************************************************************
+
+static ERR write_zip_output(extCompression *Self)
+{
+   auto &zip = Self->Zip;
+   auto length = SIZE_COMPRESSION_BUFFER - zip->avail_out;
+   if (length) {
+      auto data = std::span((const int8_t *)Self->Output.data(), length);
+      if (auto error = write_zip_data(Self->ZipOutput, data); error != ERR::Okay) return error;
+      zip->next_out  = Self->Output.data();
+      zip->avail_out = SIZE_COMPRESSION_BUFFER;
+   }
+
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+static ERR finish_zip_stream(extCompression *Self)
+{
+   auto &zip = Self->Zip;
+   zip->avail_in = 0;
+   int status = Z_OK;
+   for (;;) {
+      if (auto error = write_zip_output(Self); error != ERR::Okay) return error;
+      if (status IS Z_STREAM_END) return ERR::Okay;
+
+      status = deflate(zip.get(), Z_FINISH);
+      if ((status != Z_OK) and (status != Z_STREAM_END)) return ERR::Compression;
+   }
+}
+
 /*********************************************************************************************************************
 -ACTION-
 Flush: Flushes all pending actions.
@@ -1612,39 +1640,8 @@ Flush: Flushes all pending actions.
 static ERR COMPRESSION_Flush(extCompression *Self)
 {
    if (Self->isDerived() or (not Self->Zip.active())) return ERR::Okay;
-
-   Self->Zip->avail_in = 0;
-
-   bool done = false;
-
-   for (;;) {
-      // Write out any bytes that are still left in the compression buffer
-
-      int length, zerror;
-      if ((length = SIZE_COMPRESSION_BUFFER - Self->Zip->avail_out) > 0) {
-         if (Self->FileIO->write(std::span<const int8_t>((int8_t *)Self->Output.data(), length)) != ERR::Okay) {
-            return ERR::Write;
-         }
-         Self->Zip->next_out  = Self->Output.data();
-         Self->Zip->avail_out = SIZE_COMPRESSION_BUFFER;
-      }
-
-      if (done) break;
-
-      zerror = deflate(Self->Zip.get(), Z_FINISH);
-
-      // Ignore the second of two consecutive flushes:
-
-      if ((!length) and (zerror IS Z_BUF_ERROR)) zerror = Z_OK;
-
-      done = ((Self->Zip->avail_out != 0) or (zerror IS Z_STREAM_END));
-
-      if ((zerror != Z_OK) and (zerror != Z_STREAM_END)) break;
-   }
-
-   Self->FileIO->flush();
-
-   return ERR::Okay;
+   if (auto error = finish_zip_stream(Self); error != ERR::Okay) return error;
+   return Self->ZipOutput->flush();
 }
 
 //********************************************************************************************************************
@@ -1787,22 +1784,7 @@ static ERR COMPRESSION_RemoveFile(extCompression *Self, struct cmp::RemoveFile *
 
    log.msg("%.*s", int(Args->Path.size()), Args->Path.data());
 
-   for (auto it = Self->Files.begin(); it != Self->Files.end(); ) {
-      if (wildcmp(Args->Path, it->Name)) {
-         // Delete the file from the archive
-
-         if (Self->OutputID) {
-            std::ostringstream out;
-            out << "Removing file \"" << it->Name << "\".";
-            print(Self, out.str());
-         }
-
-         if (auto error = remove_file(Self, it); error != ERR::Okay) return error;
-      }
-      else it++;
-   }
-
-   return ERR::Okay;
+   return remove_zip_files(Self, Args->Path);
 }
 
 /*********************************************************************************************************************
@@ -1907,6 +1889,10 @@ static ERR COMPRESSION_Scan(extCompression *Self, struct cmp::Scan *Args)
 
 #include "compression_fields.cpp"
 #include "compression_func.cpp"
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_tests_compression.cpp"
+#endif
 
 #include "class_compression_def.c"
 

@@ -248,6 +248,42 @@ end
 
 ----------------------------------------------------------------------------------------------------------------------
 
+@Test function LoopBufferResizedToZero()
+   local fl <close> = obj.new('File')
+   fl.flags = FL_BUFFER|FL_LOOP
+   fl.size = 3
+   assert(fl.size is 3, 'The initial loop buffer size should be three bytes.')
+   fl.size = 0
+   check fl.init()
+   fl.position = 7
+
+   local buffer = array<byte, 1>
+   local err, result = fl.acRead(buffer)
+   assert(err is ERR_InvalidState and result is 0, 'An empty loop should reject reads and transfer no bytes.')
+   assert(fl.position is 7, 'A failed loop read should preserve the position.')
+
+   err, result = fl.acWrite('x')
+   assert(err is ERR_InvalidState and result is 0, 'An empty loop should reject writes and transfer no bytes.')
+   assert(fl.position is 7 and fl.size is 0, 'A failed loop write should preserve the position and size.')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function LoopBufferWraparound()
+   local fl <close> = obj.new('File', { flags=FL_BUFFER|FL_LOOP, size=3 })
+   local err, result = fl.acWrite('abcdefgh')
+   assert(err is ERR_Okay and result is 8, 'A loop write should accept multiple turns of the buffer.')
+   assert(fl.size is 3 and fl.position is 8, 'Only the position should advance during a loop write.')
+   assert(fl.buffer.getString() is 'ghf', 'A loop write should overwrite the oldest bytes.')
+
+   local buffer = array<byte, 7>
+   err, result = fl.acRead(buffer)
+   assert(err is ERR_Okay and result is 7, 'A loop read should fill the destination.')
+   assert(buffer.getString() is 'fghfghf' and fl.position is 15, 'A loop read should wrap and advance the position.')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
 @Test function BufferContentVirtualisesPhysicalFile()
    read_path = glTempRoot .. 'buffer_content_source.txt'
    expected = 'Alpha\nBeta\nGamma'
@@ -331,6 +367,10 @@ end
    err, result = fl.acRead(buffer)
    assert(err is ERR_Okay, 'Reading an empty buffered file should succeed: ' .. mSys.GetErrorMsg(err))
    assert(result is 0, 'Reading an empty buffered file should return zero bytes.')
+
+   err, result = fl.acWrite('x')
+   assert(err is ERR_Okay and result is 1, 'An empty non-looping buffer should accept a write.')
+   assert(fl.size is 1 and fl.position is 1 and fl.buffer.getString() is 'x', 'The buffer should grow from zero.')
 end
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -527,6 +567,22 @@ end
 
    err = mSys.AnalysePath(root_path)
    assert(err != ERR_Okay, 'Folder tree should no longer exist after DeleteFile().')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DeleteFolderWithOptionalCallback()
+   local path = glTempRoot .. 'delete_folder/'
+   ensureFolder(path)
+   writeFile(path .. 'child.txt', 'keep')
+   local folder <close> = obj.new('File', { path=path })
+   local err = folder.mtDelete(function() return FFR_ABORT end)
+   assert(err is ERR_Cancelled, 'Aborting folder deletion should return Cancelled.')
+   assert(readFile(path .. 'child.txt') is 'keep', 'Cancellation should preserve the folder contents.')
+
+   local reopened <close> = obj.new('File', { path=path })
+   assert(reopened.mtDelete(nil) is ERR_Okay, 'Deleting a folder with an empty callback should succeed.')
+   assert(mSys.AnalysePath(path) is ERR_FileNotFound, 'The folder and its contents should have been deleted.')
 end
 
 ----------------------------------------------------------------------------------------------------------------------

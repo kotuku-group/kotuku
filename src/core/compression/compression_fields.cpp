@@ -51,8 +51,8 @@ callback routine is `ERR Function(*Compression, *CompressionFeedback)`.
 For object classes, the object that initiated the de/compression process can be learned by calling the Core's
 ~Core.CurrentContext() function.
 
-During the processing of multiple files, any individual file can be skipped by returning `ERR::Skip` and the entire
-process can be cancelled by returning `ERR::Terminate`.  All other error codes are ignored.
+Return `ERR::Skip` to skip the current file.  Return `ERR::Terminate` or `ERR::Cancelled` to cancel the operation.
+All other error codes are ignored.
 
 The !CompressionFeedback structure consists of the following fields:
 

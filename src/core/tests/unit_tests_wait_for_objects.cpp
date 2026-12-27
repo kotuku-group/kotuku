@@ -11,6 +11,7 @@ be deferred to the main thread through the message queue (see notify_wait_for_ob
 
 *********************************************************************************************************************/
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -558,9 +559,99 @@ static bool fd_windows_combined_replacement_check(kt::Log &Log)
 }
 #endif
 
+//********************************************************************************************************************
+// Race first-time sleep registrations against a contended object wait.  Pin the object through the removal scan so
+// that the waiter can leave the sleep queue before the last reference is released.
+
+static bool wait_table_check(ERR Expected, kt::Log &Log)
+{
+   using namespace std::chrono;
+
+   OBJECTPTR object;
+   if (NewObject(CLASSID::TIME, NF::NIL, &object) != ERR::Okay) return false;
+   auto cleanup = kt::Defer([object] { FreeResource(object); });
+   if (LockObject(object, 1000) != ERR::Okay) return false;
+   object->pin();
+
+   std::array<std::thread, 8> sleepers;
+   std::shared_mutex gate;
+   std::unique_lock start(gate);
+   for (auto &thread : sleepers) {
+      thread = std::thread([&gate] {
+         GetThreadID();
+         {
+            const std::shared_lock lock(gate); // Wait until the main thread releases all registrants.
+         }
+
+         for (int i = 0; i < 64; ++i) {
+            register_sleep(1);
+            deregister_sleep();
+         }
+         deregister_thread();
+      });
+   }
+
+   int thread_id = 0;
+   ERR result;
+   std::shared_ptr<ThreadRecord> record;
+   std::thread waiter([&] {
+      {
+         const std::lock_guard lock(glmObjectLocking);
+         thread_id = GetThreadID();
+         record = get_thread_record();
+      }
+
+      result = LockObject(object, (Expected IS ERR::TimeOut) ? 100 : 3000);
+      if (result IS ERR::Okay) ReleaseObject(object);
+      deregister_thread();
+   });
+
+   // The waiter sets PAUSED under the object mutex.  Acquiring it here ensures the first condition wait has begun.
+   bool paused = false;
+   auto deadline = steady_clock::now() + seconds(2);
+   while (steady_clock::now() < deadline) {
+      {
+         std::unique_lock lock(glmObjectLocking, deadline);
+         if (not lock.owns_lock()) break;
+         if (record and (record->state.load() IS TSTATE::PAUSED)) {
+            paused = true;
+            break;
+         }
+      }
+      std::this_thread::yield();
+   }
+
+   start.unlock();
+   if (paused and (Expected IS ERR::Cancelled)) WakeThread(thread_id, false);
+   if (Expected IS ERR::DoesNotExist) object->setFlag(NF::FREE_ON_UNLOCK);
+   bool release_early = (Expected IS ERR::Okay) or (Expected IS ERR::DoesNotExist);
+   if (release_early) ReleaseObject(object);
+
+   waiter.join();
+   for (auto &thread : sleepers) thread.join();
+   if (not release_early) ReleaseObject(object);
+   object->clearFlag(NF::FREE_ON_UNLOCK);
+   object->unpin();
+
+   if ((not paused) or (result != Expected) or (object->SleepQueue.load() != 0) or
+       (record->state.load() != TSTATE::RUNNING)) {
+      Log.warning("Contended lock expected %s, got %s.", GetErrorMsg(Expected), GetErrorMsg(result));
+      return false;
+   }
+
+   if (LockObject(object, 1000) != ERR::Okay) return false;
+   ReleaseObject(object);
+   return true;
+}
+
 void wait_for_objects_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("WaitForObjects");
+
+   for (auto expected : { ERR::DoesNotExist, ERR::Okay, ERR::Cancelled, ERR::TimeOut }) {
+      Total++;
+      if (wait_table_check(expected, log)) Passed++;
+   }
 
    Total++;
    if (cross_thread_signal_check(log)) Passed++;

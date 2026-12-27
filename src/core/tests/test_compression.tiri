@@ -6,6 +6,17 @@ global glScanCount = 0
 
 @AfterAll function cleanup()
    mSys.DeleteFile('temp:cmp_fixture/')
+   mSys.DeleteFile('temp:cmp_nested.zip')
+   mSys.DeleteFile('temp:cmp_progress.bin')
+   mSys.DeleteFile('temp:cmp_progress.zip')
+   mSys.DeleteFile('temp:cmp_wildcard.zip')
+   mSys.DeleteFile('temp:cmp_links/')
+   mSys.DeleteFile('temp:cmp_links.zip')
+   mSys.DeleteFile('temp:cmp_unnamed.zip')
+   mSys.DeleteFile('temp:__')
+   mSys.DeleteFile('temp:cmp_deep/')
+   mSys.DeleteFile('temp:cmp_deep.zip')
+   mSys.DeleteFile('temp:cmp_sysfs.zip')
    mSys.DeleteFile('temp:cmp_test/')
    mSys.DeleteFile('temp:cmp_icons/')
    mSys.DeleteFile('temp:cmp_test_json.zip')
@@ -120,6 +131,204 @@ end
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+
+@Test; @Requires(linux_platform=true)
+function LongNestedCompressionPath()
+   local root = 'temp:cmp_deep/'
+   local path = string.rep('a', 130) .. '/' .. string.rep('b', 130) .. '/'
+   local folder <close> = obj.new('File', { path=root .. path, flags=FL_NEW|FL_FOLDER })
+   writeTestFile(root .. path .. 'child', 'payload')
+   local cmp <close> = obj.new('Compression', { path='temp:cmp_deep.zip', flags=CMF_NEW })
+   check cmp.mtCompressFile(root, '')
+   assert(cmp.mtFind(path .. 'child', false, false) is ERR_Okay, 'The scanner dropped a child beyond 256 bytes.')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function NestedCompressionFeedback()
+   local mode = ERR_Cancelled
+   local first, second
+   local cmp <close> = obj.new('Compression', {
+      path='temp:cmp_nested.zip', flags=CMF_NEW,
+      feedback=function(Compression, Info)
+         if Info.progress is 0 and Info.dest.startsWith('tree/scripts/') and Info.dest.endsWith('.tiri') then
+            if not first then
+               first = Info.dest
+               return mode
+            end
+            second = Info.dest
+         end
+         return ERR_Okay
+      end
+   })
+
+   local err = cmp.mtCompressFile('temp:cmp_fixture/', 'tree/')
+   assert(err is ERR_Cancelled and first and not second, 'Nested cancellation must stop the entire folder traversal.')
+   assert(cmp.mtFind(first, false, false) is ERR_Search, 'The cancelled file must not be published.')
+
+   first = nil
+   mode = ERR_Skip
+   err = cmp.mtCompressFile('temp:cmp_fixture/', 'tree/')
+   assert(err is ERR_Okay and first and second, 'Skipping a nested file must allow the next file to be compressed.')
+   assert(cmp.mtFind(first, false, false) is ERR_Search, 'The skipped file must not be published.')
+   assert(cmp.mtFind(second, false, false) is ERR_Okay, 'The sibling should be available after retry.')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function CancelCompressionDuringPayload()
+   local source = 'temp:cmp_progress.bin'
+   local path = 'temp:cmp_progress.zip'
+   writeTestFile(source, deterministicBytes(131072))
+   local interrupted = false
+   do
+      local cmp <close> = obj.new('Compression', {
+         path=path, flags=CMF_NEW, compressionLevel=0,
+         feedback=function(Compression, Info)
+            if Info.progress > 0 and Info.progress < Info.originalSize then
+               interrupted = true
+               return ERR_Cancelled
+            end
+            return ERR_Okay
+         end
+      })
+      local err = cmp.mtCompressFile(source, '')
+      assert(interrupted and err is ERR_Cancelled, 'Cancellation during a payload write must stop compression.')
+      assert(cmp.mtFind('cmp_progress.bin', false, false) is ERR_Search, 'The partial entry must not be published.')
+      check cmp.mtCompressFile('temp:cmp_fixture/gui.tiri', '')
+   end
+
+   local reopened <close> = obj.new('Compression', { path=path })
+   assert(reopened.mtFind('gui.tiri', false, false) is ERR_Okay, 'Retry should produce a readable archive.')
+   assert(reopened.mtFind('cmp_progress.bin', false, false) is ERR_Search, 'Reopening should not expose partial data.')
+   local bytes = readTestFile(path)
+   assert(#bytes < 1024, 'Cancelled payload data should not remain after the central directory.')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+-- Links that have a valid target are archived as links by default, or as the target's content with NO_LINKS.
+
+@Test; @Requires(linux_platform=true)
+function CompressSymbolicLinks()
+   local root = 'temp:cmp_links/'
+   local folder <close> = obj.new('File', { path=root .. 'src/', flags=FL_NEW|FL_FOLDER })
+   local target <close> = obj.new('File', { path=root .. 'target/', flags=FL_NEW|FL_FOLDER })
+   writeTestFile(root .. 'src/plain.txt', 'plain')
+   writeTestFile(root .. 'target/child.txt', 'linked child')
+   check mSys.CreateLink(root .. 'src/file_link.txt', '../target/child.txt')
+   check mSys.CreateLink(root .. 'src/folder_link', '../target')
+
+   local function compress(Source:str, Flags:num):<num, table>
+      local cmp <close> = obj.new('Compression', { path='temp:cmp_links.zip', flags=CMF_NEW|Flags })
+      local err = cmp.mtCompressFile(root .. Source, '')
+      local sizes = { }
+      for _, scan_folder in array<str> { '', 'folder_link' } do -- Scan() lists one folder at a time
+         cmp.mtScan(scan_folder, '', function(Archive, Item)
+            sizes[Item.path] = Item.originalSize
+         end)
+      end
+      return err, sizes
+   end
+
+   local err, sizes = compress('src/', 0)
+   assert(err is ERR_Okay, 'Links should not interrupt compression: ' .. mSys.GetErrorMsg(err))
+   assert(sizes['plain.txt'] is 5, 'The file next to the links should be compressed.')
+   assert(sizes['file_link.txt'] is #'../target/child.txt', 'The file link should be stored as its target path.')
+   assert(sizes['folder_link'] is #'../target', 'The folder link should be stored as its target path.')
+
+   err, sizes = compress('src/*.txt', 0)
+   assert(err is ERR_Okay and sizes['plain.txt'] is 5 and sizes['file_link.txt'] is #'../target/child.txt',
+      'Wildcards should store matching links.')
+
+   err, sizes = compress('src/', CMF_NO_LINKS)
+   assert(err is ERR_Okay, 'NO_LINKS should follow links: ' .. mSys.GetErrorMsg(err))
+   assert(sizes['plain.txt'] is 5 and sizes['file_link.txt'] is 12, 'NO_LINKS should store the content of linked files.')
+   assert(sizes['folder_link/child.txt'] is 12, 'NO_LINKS should descend into a linked folder.')
+
+   err, sizes = compress('src/*.txt', CMF_NO_LINKS)
+   assert(err is ERR_Okay and sizes['file_link.txt'] is 12, 'Wildcards should follow links when NO_LINKS is set.')
+
+   check mSys.CreateLink(root .. 'target/loop', '../src')
+   err = compress('src/', CMF_NO_LINKS)
+   assert(err is ERR_Loop, 'A link back to an active folder should be reported: ' .. mSys.GetErrorMsg(err))
+   err = compress('src/', 0)
+   assert(err is ERR_Okay, 'Stored links cannot loop.')
+
+   check mSys.SetVolume('cmp-link-layers', root .. 'missing/|' .. root, '', '', '', 0)
+   defer mSys.DeleteVolume('cmp-link-layers') end
+   local cmp <close> = obj.new('Compression', { path='temp:cmp_links.zip', flags=CMF_NEW })
+   check cmp.mtCompressFile('cmp-link-layers:src/*.txt', '')
+   local _, item = check cmp.mtFind('file_link.txt', false, false)
+   assert(item.originalSize is #'../target/child.txt', 'The link should be read from the fallback volume path.')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test; @Requires(linux_platform=true)
+function CompressFileWithAdvisorySize()
+   local source = '/sys/devices/system/cpu/online'
+   if mSys.AnalysePath(source) != ERR_Okay then return end
+   local file <close> = obj.new('File', { path=source, flags=FL_READ })
+   local buffer = array<byte, 4096>
+   local _, length = check file.acRead(buffer)
+   assert(length > 0, 'The sysfs file should return data.')
+
+   local cmp <close> = obj.new('Compression', { path='temp:cmp_sysfs.zip', flags=CMF_NEW })
+   check cmp.mtCompressFile(source, '')
+   local _, item = check cmp.mtFind('online', false, false)
+   assert(item.originalSize is length, 'The ZIP entry should record the number of bytes read.')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- A './' entry is given an empty name when scanned.  Updating the archive must still write a complete directory.
+
+@Test function UpdateArchiveWithUnnamedEntry()
+   local path = 'temp:cmp_unnamed.zip'
+   writeTestFile('temp:__', 'unnamed')
+   do
+      local source <close> = obj.new('File', { path='temp:__', flags=FL_READ })
+      check source.mtSetDate(2045, 1, 15, 12, 30, 58, FDT_MODIFIED)
+      local cmp <close> = obj.new('Compression', { path=path, flags=CMF_NEW })
+      check cmp.mtCompressFile('temp:__', '')
+      check cmp.mtCompressFile('temp:cmp_fixture/window.tiri', '')
+   end
+
+   local content, count = readTestFile(path).getString().replace('__', './')
+   assert(count is 2, 'The local and central names should have been patched.')
+   writeTestFile(path, content)
+
+   do
+      local cmp <close> = obj.new('Compression', { path=path })
+      check cmp.mtCompressFile('temp:cmp_fixture/gui.tiri', '')
+   end
+
+   local reopened <close> = obj.new('Compression', { path=path })
+   assert(reopened.mtFind('window.tiri', false, false) is ERR_Okay, 'The existing entry should survive the update.')
+   assert(reopened.mtFind('gui.tiri', false, false) is ERR_Okay, 'The new entry should be available.')
+   local tail = readTestFile(path).getString().sub(-22)
+   assert(tail.startsWith('PK\x05\x06'), 'The archive should finish with an end of directory record.')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function WildcardCompressionErrors()
+   local calls = 0
+   local cmp <close> = obj.new('Compression', {
+      path='temp:cmp_wildcard.zip', flags=CMF_NEW,
+      feedback=function(Compression, Info)
+         calls++
+         return ERR_Terminate
+      end
+   })
+   local err = cmp.mtCompressFile('temp:cmp_fixture/scripts/*.tiri', '')
+   assert(err is ERR_Cancelled and calls is 1, 'Wildcard compression should stop on the first cancellation.')
+   err = cmp.mtCompressFile('temp:cmp_fixture/missing/*.tiri', '')
+   assert(err != ERR_Okay, 'Opening a missing source directory should fail.')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
 -- Compress a few files and then decompress them.
 
 @Test(priority=1) function CreateCompress()

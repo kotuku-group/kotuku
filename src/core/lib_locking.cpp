@@ -68,12 +68,12 @@ static ThreadLockManager glThreadLockManager;
 struct WaitLock {
    THREADID ThreadID; // The thread represented by this wait-lock
    #ifdef _WIN32
-   WINHANDLE Lock;
+   WINHANDLE Lock = 0;
    #endif
-   int64_t  WaitingTime;
+   int64_t  WaitingTime = 0;
    THREADID WaitingForThreadID;
-   int      WaitingForResourceID;
-   int      WaitingForResourceType;
+   int      WaitingForResourceID = 0;
+   int      WaitingForResourceType = 0;
    uint8_t  Flags; // WLF flags
 
    #define WLF_REMOVED 0x01  // Set if the resource was removed by the thread that was holding it.
@@ -91,13 +91,15 @@ struct WaitLock {
    }
 };
 
-static thread_local int16_t glWLIndex = -1; // The current thread's index within glWaitLocks
+static thread_local int glWLIndex = -1; // The current thread's index within glWaitLocks
 static std::vector<WaitLock> glWaitLocks;
 static std::mutex glWaitLockMutex;
 
 //********************************************************************************************************************
+// All table access, including indexed reads, requires glWaitLockMutex.  Sleep registration can grow the vector
+// without glmObjectLocking.  When both locks are needed, acquire glmObjectLocking first.
 
-inline void register_waitlock(THREADID OurThread, THREADID OtherThread, int ResourceID, int ResourceType)
+static void register_waitlock(THREADID OurThread, THREADID OtherThread, int ResourceID, int ResourceType)
 {
    if (glWLIndex IS -1) { // New thread that isn't registered yet
       unsigned i = 0;
@@ -160,7 +162,7 @@ static bool would_deadlock(THREADID Requester, THREADID Holder)
 //********************************************************************************************************************
 // Register the current thread as sleeping (e.g. in ProcessMessages / sleep_task).  This allows the deadlock
 // detector to recognise that the thread is blocked and cannot release any object locks it holds.
-// Call wake_waitlock_entry() when the sleep completes.
+// Call deregister_sleep() when the sleep completes.
 
 void register_sleep(int Timeout)
 {
@@ -174,9 +176,7 @@ void deregister_sleep(void)
 {
    const std::lock_guard<std::mutex> lock(glWaitLockMutex);
 
-   if (glWLIndex >= 0) {
-      glWaitLocks[glWLIndex].WaitingForResourceType = 0;
-   }
+   if (glWLIndex >= 0) glWaitLocks[glWLIndex].notWaiting();
 }
 
 //********************************************************************************************************************
@@ -187,8 +187,6 @@ void deregister_sleep(void)
 
 static ERR init_sleep(THREADID OtherThreadID, int ResourceID, int ResourceType)
 {
-   //log.trace("Sleeping on thread %d for resource #%d, Total Threads: %d", OtherThreadID, ResourceID, int(glWaitLocks.size()));
-
    auto our_thread = THREADID(GetThreadID());
    if (OtherThreadID IS our_thread) return ERR::Args;
 
@@ -221,20 +219,26 @@ void remove_process_waitlocks(void)
 
    auto const our_thread = THREADID(GetThreadID());
 
-   const std::lock_guard<std::mutex> lock(glWaitLockMutex);
+   #ifdef _WIN32
+   std::vector<WINHANDLE> wake;
+   #endif
 
-   for (unsigned i=0; i < glWaitLocks.size(); i++) {
-      if (glWaitLocks[i].ThreadID IS our_thread) {
-         glWaitLocks[i].notWaiting();
-      }
-      else if (glWaitLocks[i].WaitingForThreadID IS our_thread) { // A thread is waiting on us, wake it up.
+   {
+      const std::lock_guard lock(glWaitLockMutex);
+      for (auto &entry : glWaitLocks) {
+         if (entry.ThreadID IS our_thread) entry.notWaiting();
          #ifdef _WIN32
-            log.warning("Waking thread %d", int(glWaitLocks[i].ThreadID));
-            glWaitLocks[i].notWaiting();
-            wake_waitlock(glWaitLocks[i].Lock, 1);
+         else if (entry.WaitingForThreadID IS our_thread) {
+            wake.push_back(entry.Lock);
+            entry.notWaiting();
+         }
          #endif
       }
    }
+
+   #ifdef _WIN32
+   for (auto handle : wake) wake_waitlock(handle, 1);
+   #endif
 }
 
 //********************************************************************************************************************
@@ -356,6 +360,14 @@ ERR AccessObject(OBJECTID ObjectID, int MilliSeconds, OBJECTPTR *Result)
    return error;
 }
 
+//********************************************************************************************************************
+
+static bool wait_resource_removed()
+{
+   const std::lock_guard lock(glWaitLockMutex);
+   return glWaitLocks[glWLIndex].Flags & WLF_REMOVED;
+}
+
 /*********************************************************************************************************************
 
 -FUNCTION-
@@ -460,7 +472,10 @@ ERR LockObject(OBJECTPTR Object, int Timeout)
    record->state.store(TSTATE::PAUSED, std::memory_order_release);
 
    auto finish_wait = kt::Defer([&record] {
-      glWaitLocks[glWLIndex].notWaiting();
+      {
+         const std::lock_guard lock(glWaitLockMutex);
+         glWaitLocks[glWLIndex].notWaiting();
+      }
       auto expected = TSTATE::PAUSED;
       record->state.compare_exchange_strong(expected, TSTATE::RUNNING, std::memory_order_acq_rel);
    });
@@ -469,7 +484,7 @@ ERR LockObject(OBJECTPTR Object, int Timeout)
       if (record->interrupted.load(std::memory_order_acquire) or
           record->state.load(std::memory_order_acquire) IS TSTATE::STOPPING) break;
 
-      if (glWaitLocks[glWLIndex].Flags & WLF_REMOVED) return ERR::DoesNotExist;
+      if (wait_resource_removed()) return ERR::DoesNotExist;
 
       // Use proper atomic compare-and-swap for lock acquisition
       char expected = 0;
@@ -488,7 +503,7 @@ ERR LockObject(OBJECTPTR Object, int Timeout)
       }
    }
 
-   if (glWaitLocks[glWLIndex].Flags & WLF_REMOVED) return ERR::DoesNotExist;
+   if (wait_resource_removed()) return ERR::DoesNotExist;
    if (record->interrupted.load(std::memory_order_acquire) or
        record->state.load(std::memory_order_acquire) IS TSTATE::STOPPING) {
       record->interrupted.store(false, std::memory_order_release);
@@ -537,12 +552,10 @@ void ReleaseObject(OBJECTPTR Object)
       {
          std::unique_lock lock(glmObjectLocking);
          if (Object->collecting()) { // We have to tell other threads that the object is marked for deletion.
-            // NB: A lock on glWaitLocks is not required because we're already protected by the glmObjectLocking
-            // barrier (which is common between LockObject() and ReleaseObject()
-            for (unsigned i=0; i < glWaitLocks.size(); i++) {
-               if ((glWaitLocks[i].WaitingForResourceID IS Object->UID) and
-                   (glWaitLocks[i].WaitingForResourceType IS RT_OBJECT)) {
-                  glWaitLocks[i].Flags |= WLF_REMOVED;
+            const std::lock_guard table_lock(glWaitLockMutex);
+            for (auto &entry : glWaitLocks) {
+               if ((entry.WaitingForResourceID IS Object->UID) and (entry.WaitingForResourceType IS RT_OBJECT)) {
+                  entry.Flags |= WLF_REMOVED;
                }
             }
          }

@@ -481,8 +481,9 @@ static ERR FILE_Delete(extFile *Self, struct fl::Delete *Args)
 {
    kt::Log log;
 
+   auto callback = (Args and Args->Callback.defined()) ? &Args->Callback : nullptr;
    auto consume_callback = kt::Defer([&]() {
-      if ((Args) and (Args->Callback.defined())) Args->Callback.consume();
+      if (callback) callback->consume();
    });
 
    if (Self->Path.empty()) return log.warning(ERR::MissingPath);
@@ -517,14 +518,12 @@ static ERR FILE_Delete(extFile *Self, struct fl::Delete *Args)
          if (buffer.ends_with('/') or buffer.ends_with('\\')) buffer.pop_back();
 
          FileFeedback fb;
-         if (Args->Callback.defined()) {
-            fb.FeedbackID = FBK::DELETE_FILE;
-            fb.Path       = buffer.data();
-         }
+         fb.FeedbackID = FBK::DELETE_FILE;
 
-         ERR error;
-         if (!(error = delete_tree(buffer, &Args->Callback, &fb)));
-         else if (error != ERR::Cancelled) log.warning("Failed to delete folder \"%s\"", buffer.c_str());
+         auto error = delete_tree(buffer, callback, &fb);
+         if ((error != ERR::Okay) and (error != ERR::Cancelled)) {
+            log.warning("Failed to delete folder \"%s\"", buffer.c_str());
+         }
 
          return error;
       }
@@ -1057,6 +1056,7 @@ NullArgs
 NotInitialised
 OutOfRange: Invalid `Length` parameter.
 FileReadFlag: The `FL::READ` flag was not specified on initialisation.
+InvalidState: A non-empty read from a zero-sized loop buffer transfers zero bytes and leaves #Position unchanged.
 ExpectedFolder: The file object refers to a folder.
 Failed: The file object refers to a folder, or the object is corrupt.
 ExpectedFile
@@ -1079,17 +1079,20 @@ static ERR FILE_Read(extFile *Self, struct acRead *Args)
 
    if ((Self->Flags & FL::BUFFER) != FL::NIL) {
       if ((Self->Flags & FL::LOOP) != FL::NIL) {
+         if (not Self->Size) {
+            Args->Result = 0;
+            return ERR::InvalidState;
+         }
+
          // In loop mode, we must make the file buffer appear to be of infinite length in terms of the read/write
          // position marker.
 
          auto dest = Args->Buffer.data();
          int len;
          for (int readlen=length; readlen > 0; readlen -= len) {
-            if (Self->Size) len = Self->Size - (Self->Position % Self->Size); // Calculate amount of space ahead of us.
-            else len = 0; // Avoid division by zero if the file size is zero.
-            if (len > readlen) len = readlen; // Restrict the length of the read operation to the length of the destination.
-
-            copymem(Self->Buffer.data() + (Self->Position % Self->Size), dest, len);
+            auto offset = Self->Position % Self->Size;
+            len = int(std::min<int64_t>(readlen, Self->Size - offset));
+            copymem(Self->Buffer.data() + offset, dest, len);
             dest += len;
             Self->Position += len;
          }
@@ -1670,6 +1673,7 @@ NullArgs:
 ExpectedFile:
 ObjectCorrupt:
 FileWriteFlag: The `FL::WRITE` flag was not specified when initialising the file.
+InvalidState: A non-empty write to a zero-sized loop buffer transfers zero bytes and leaves #Position unchanged.
 LimitedSuccess: Only some of the data was written to the file.  Check the Result parameter to see how much data was written.
 -END-
 
@@ -1687,16 +1691,20 @@ static ERR FILE_Write(extFile *Self, struct acWrite *Args)
 
    if ((Self->Flags & FL::BUFFER) != FL::NIL) {
       if ((Self->Flags & FL::LOOP) != FL::NIL) {
+         if (not Self->Size) {
+            Args->Result = 0;
+            return ERR::InvalidState;
+         }
+
          // In loop mode, we must make the file buffer appear to be of infinite length in terms of the read/write
          // position marker.
 
          auto src = Args->Buffer.data();
          int len;
          for (int writelen=length; writelen > 0; writelen -= len) {
-            len = Self->Size - (Self->Position % Self->Size); // Calculate amount of space ahead of us.
-            if (len > writelen) len = writelen; // Restrict the length to the requested amount to write.
-
-            copymem(src, Self->Buffer.data() + (Self->Position % Self->Size), len);
+            auto offset = Self->Position % Self->Size;
+            len = int(std::min<int64_t>(writelen, Self->Size - offset));
+            copymem(src, Self->Buffer.data() + offset, len);
             src += len;
             Self->Position += len;
          }
