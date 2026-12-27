@@ -487,6 +487,8 @@ strview Options: Optional CSV list of testing options.
 
 -ERRORS-
 Okay
+NullArgs: The method argument block is missing.
+FieldNotSet: The module has not been successfully initialised.
 NoSupport: Unit tests are not defined for the module.
 
 -TAGS-
@@ -496,11 +498,12 @@ callback-inlines
 
 static ERR MODULE_Test(extModule *Self, struct mod::Test *Args)
 {
-   if (Self->Root->Test) {
-      Self->Root->Test(Args->Options, &Args->Passed, &Args->Total);
-      return ERR::Okay;
-   }
-   else return ERR::NoSupport;
+   if (not Args) return ERR::NullArgs;
+   if (not Self->Root) return ERR::FieldNotSet;
+   if (not Self->Root->Test) return ERR::NoSupport;
+
+   Self->Root->Test(Args->Options, &Args->Passed, &Args->Total);
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
