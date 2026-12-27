@@ -1,0 +1,268 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
+  <title>Palmette</title>
+  <desc>Palmette fans and lotus blossoms that alternate along a horizontal border, joined by scrolls in the classical
+    design and by arcs in the Egyptian design.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Border">
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the band.  The repeat scales with it."/>
+        <xvg:param name="design" default="classical" label="Design">
+          <xvg:option value="classical" label="Classical"/>
+          <xvg:option value="egyptian" label="Egyptian"/>
+        </xvg:param>
+        <xvg:param name="motifs" default="both" label="Motifs">
+          <xvg:option value="both" label="Alternating"/>
+          <xvg:option value="fans" label="Fans"/>
+          <xvg:option value="lotuses" label="Lotuses"/>
+        </xvg:param>
+        <xvg:param name="spacing" type="number" default="0" min="-48" max="64" step="1" clamp="true"
+          label="Spacing" desc="Extra space between the ornaments.  Negative values suit smaller ones."/>
+        <xvg:param name="railSize" type="number" default="0" min="0" max="12" step="0.5" clamp="true"
+          label="Rail Size" desc="Width of the top and bottom rails.  The design shrinks to fit between them."/>
+        <xvg:param name="railGap" type="number" default="4" min="0" max="12" step="0.5" clamp="true"
+          label="Rail Gap" desc="Space between the rails and the design."/>
+        <xvg:param name="flip" type="bool" default="false" label="Flip" desc="Hangs the ornaments from the top."/>
+      </xvg:group>
+
+      <xvg:group label="Ornaments">
+        <xvg:param name="fanSize" type="number" default="1" min="0.5" max="1" step="0.05" clamp="true"
+          label="Fan Size"/>
+        <xvg:param name="lobes" type="int" default="4" min="2" max="6" step="1" clamp="true" label="Fan Lobes"
+          desc="Number of lobes to either side of the middle one."/>
+        <xvg:param name="lotusSize" type="number" default="1" min="0.5" max="1" step="0.05" clamp="true"
+          label="Lotus Size"/>
+        <xvg:param name="curl" type="number" default="0.6" min="0" max="1" step="0.05" clamp="true" label="Curl"
+          desc="How far the lobes and petals bend outwards."/>
+        <xvg:param name="gap" type="number" default="3" min="0" max="8" step="0.25" clamp="true" label="Lobe Gap"
+          desc="Space between the lobes of a fan."/>
+        <xvg:param name="linkWidth" type="number" default="5" min="0" max="8" step="0.5" clamp="true"
+          label="Link Width" desc="Thickness of the scrolls or arcs that join the ornaments.  Zero hides them."/>
+        <xvg:param name="dotSize" type="number" default="1" min="0" max="1.5" step="0.05" clamp="true"
+          label="Dot Size" desc="Scale of the dots between the ornaments.  Zero hides them."/>
+      </xvg:group>
+
+      <xvg:group label="Style">
+        <xvg:param name="pathStyle" default="solid" label="Path Style">
+          <xvg:option value="solid" label="Solid"/>
+          <xvg:option value="inlaid" label="Inlaid"/>
+          <xvg:option value="outlined" label="Outlined"/>
+        </xvg:param>
+        <xvg:param name="strokeWidth" type="number" default="2.5" min="1" max="5" step="0.25" clamp="true"
+          label="Outline Width" desc="Width of the lines in the outlined style, or of the edges around an inlay."/>
+        <xvg:param name="fore" type="colour" default="none" label="Fans"
+          desc="None uses the colours of the design.  Any other colour also applies to the parts that follow."/>
+        <xvg:param name="accent" type="colour" default="none" label="Lotuses" desc="None follows Fans."/>
+        <xvg:param name="secondary" type="colour" default="none" label="Links" desc="None follows Fans."/>
+        <xvg:param name="inlayColour" type="colour" default="#f0d49a" label="Inlay Colour"/>
+        <xvg:param name="ground" type="colour" default="#00000000" label="Background"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="egyptian" expr="$design = 'egyptian'"/>
+    <xvg:let name="egyptianLotus" expr="$egyptian and $motifs != 'fans'"/>
+
+    <!-- The Egyptian design has its own palette until a main colour is chosen. -->
+
+    <xvg:let name="own" expr="$fore = ('', 'none')"/>
+    <xvg:let name="ink" expr="if (not($own)) then $fore else if ($egyptian) then '#1f5a8c' else '#b5532c'"/>
+    <xvg:let name="lotusInk" expr="if (not($accent = ('', 'none'))) then $accent
+      else if ($own and $egyptian) then '#2b8a78' else $ink"/>
+    <xvg:let name="linkInk" expr="if (not($secondary = ('', 'none'))) then $secondary
+      else if ($own and $egyptian) then '#b8472d' else $ink"/>
+
+    <!-- Shrink the design to leave room for the rails. -->
+
+    <xvg:let name="fit" expr="if ($railSize > 0) then 1 - ($railSize + $railGap) div 64 else 1"/>
+    <xvg:let name="pitch" expr="(if ($motifs = 'fans') then 134 else if ($egyptian) then 126 else 122) + $spacing"/>
+    <xvg:let name="repeat" expr="2 * $pitch"/>
+
+    <!-- Round the repeat to a whole number of pixels so that the tile stays sharp at any size. -->
+
+    <xvg:let name="tileWidth" expr="max((1, round($repeat * $fit * $size div 128)))"/>
+
+    <xvg:prolog><![CDATA[
+      declare function local:n($v) { round($v * 100) div 100 };
+      declare function local:xy($x, $y) { concat(local:n($x), ',', local:n($y)) };
+
+      (: The outline of a lobe or petal that grows from $x,$y.  $angle is its lean from the vertical and $bend is
+         how far it curves to either side of that, in degrees.  The half widths are given at the base, on the way
+         up and at the tip, which is a round cap or a point if zero.  Both edges are the middle line with its
+         control points moved sideways.  $in shrinks the outline on every side. :)
+
+      declare function local:petal($x, $y, $angle, $bend, $length, $base, $low, $high, $tip, $in) {
+        let $a := xvg:rad($angle), $a1 := xvg:rad($angle - $bend), $a2 := xvg:rad($angle + $bend),
+          $s1 := math:sin($a1), $c1 := math:cos($a1), $s2 := math:sin($a2), $c2 := math:cos($a2),
+          $t := max((0, $tip - $in)), $full := $length - (if ($tip > 0) then $tip else 2.6 * $in),
+          $x0 := $x + 1.4 * $in * $s1, $y0 := $y - 1.4 * $in * $c1,
+          $x3 := $x + $full * math:sin($a), $y3 := $y - $full * math:cos($a),
+          $x1 := $x0 + 0.36 * $full * $s1, $y1 := $y0 - 0.36 * $full * $c1,
+          $x2 := $x3 - 0.36 * $full * $s2, $y2 := $y3 + 0.36 * $full * $c2,
+          $b := max((0, $base - $in)), $l := max((0, $low - $in)), $h := max((0, $high - $in))
+        return concat('M', local:xy($x0 + $c1 * $b, $y0 + $s1 * $b),
+          ' C', local:xy($x1 + $c1 * $l, $y1 + $s1 * $l), ' ', local:xy($x2 + $c2 * $h, $y2 + $s2 * $h), ' ',
+          local:xy($x3 + $c2 * $t, $y3 + $s2 * $t),
+          if ($t > 0) then concat(' A', local:xy($t, $t), ' 0 0 0 ', local:xy($x3 - $c2 * $t, $y3 - $s2 * $t)) else '',
+          ' C', local:xy($x2 - $c2 * $h, $y2 - $s2 * $h), ' ', local:xy($x1 - $c1 * $l, $y1 - $s1 * $l), ' ',
+          local:xy($x0 - $c1 * $b, $y0 - $s1 * $b), 'Z')
+      };
+
+      (: Paint a petal in the chosen style. :)
+
+      declare function local:paint($x, $y, $angle, $bend, $length, $base, $low, $high, $tip, $ink) {
+        if ($pathStyle = 'outlined') then
+          <path d="{local:petal($x, $y, $angle, $bend, $length, $base, $low, $high, $tip, $strokeWidth div 2)}"
+            fill="none" stroke="{$ink}" stroke-width="{$strokeWidth}"/>
+        else (
+          <path d="{local:petal($x, $y, $angle, $bend, $length, $base, $low, $high, $tip, 0)}" fill="{$ink}"/>,
+          if ($pathStyle = 'inlaid') then
+            <path d="{local:petal($x, $y, $angle, $bend, $length, $base, $low, $high, $tip, $strokeWidth)}"
+              fill="{$inlayColour}"/>
+          else ())
+      };
+
+      (: Lobes spread evenly around the hub at 0,96 and shorten towards the sides.  Each is as wide as the space
+         between its neighbours allows. :)
+
+      declare function local:fan() {
+        let $spread := if ($egyptian) then 82 else 84, $step := $spread div $lobes,
+          $half := math:sin(xvg:rad($step div 2)), $tall := if ($egyptian) then 78 else 76,
+          $taper := if ($egyptian) then 0.32 else 0.38, $sweep := $curl * (if ($egyptian) then 10 else 42),
+          $waist := if ($egyptian) then 0.92 else 0.95 - 0.3 * $curl,
+          $base := min((2.6, max((0.8, 12 * $half - $gap div 4))))
+        for $i in reverse(0 to $lobes)
+        let $t := $i div $lobes, $length := $tall * (1 - $taper * $t * $t),
+          $tip := min((15, ($length + 11) * $half div (1 + $half) - $gap div 2))
+        for $side in (if ($i = 0) then 1 else (-1, 1))
+        let $lean := $side * $i * $step
+        return local:paint(12 * math:sin(xvg:rad($lean)), 96 - 12 * math:cos(xvg:rad($lean)), $lean,
+          $side * $t * $sweep, $length, $base, $base * 1.2, $tip * $waist, $tip,
+          if ($egyptian and $i mod 2 = 1) then $linkInk else $ink)
+      };
+
+      (: The large outer petals of the Egyptian lotus, or their outlines grown by the gap to clear a space around
+         them. :)
+
+      declare function local:sepals($mask) {
+        for $a in (-40, 40, 0)
+        let $x := $a div 8, $length := if ($a = 0) then 88 else 89, $wide := if ($a = 0) then 11 else 10
+        return if ($mask) then
+          <path d="{local:petal($x, 95.5, $a, $a * 0.35 * $curl, $length, 2.5, $wide, 11, 0, 0)}"/>
+        else local:paint($x, 95.5, $a, $a * 0.35 * $curl, $length, 2.5, $wide, 11, 0, $lotusInk)
+      };
+
+      declare function local:petals() {
+        for $a in (-27, 27, -14, 14)
+        return local:paint(0, 94, $a, $a * 0.3 * $curl, 82, 2, 8, 7, 0, $ink)
+      };
+
+      (: The petals of the classical lotus stand apart around the calyx, and flare towards the sides. :)
+
+      declare function local:lotus() {
+        for $a in (-52, 52, -26, 26, 0)
+        let $t := abs($a) div 52
+        return local:paint(11 * math:sin(xvg:rad($a)), 94 - 11 * math:cos(xvg:rad($a)), $a, $a * 0.75 * $curl,
+          76 - 16 * $t, 1.6, 5.6 - $gap div 5, 9.5 - $gap div 3, 0, $lotusInk)
+      };
+    ]]></xvg:prolog>
+
+    <g id="palmetteFan">
+      <g transform="translate(0,{if ($egyptian) then 96 else 94}) scale({$fanSize}) translate(0,-96)">
+        <xvg:query>if ($motifs = 'lotuses') then () else local:fan()</xvg:query>
+        <path fill="{$ink}" d="M-8.5,96 A8.5,8.5 0 0 1 8.5,96Z"/>
+      </g>
+    </g>
+
+    <!-- The narrow petals of the Egyptian lotus stand behind the wide ones, with a transparent gap between. -->
+
+    <mask id="palmetteBehind" maskUnits="userSpaceOnUse" x="-90" y="0" width="180" height="128">
+      <rect x="-90" width="180" height="128" fill="#fff"/>
+      <g fill="#000" stroke="#000" stroke-width="{$gap}">
+        <xvg:query>if ($egyptianLotus) then local:sepals(true()) else ()</xvg:query>
+      </g>
+    </mask>
+
+    <g id="palmetteLotus">
+      <g xvg:if="$egyptian" transform="translate(0,96) scale({$lotusSize}) translate(0,-96)">
+        <g mask="url(#palmetteBehind)">
+          <xvg:query>if ($egyptianLotus) then local:petals() else ()</xvg:query>
+        </g>
+        <xvg:query>if ($egyptianLotus) then local:sepals(false()) else ()</xvg:query>
+      </g>
+      <g xvg:if="not($egyptian)" transform="translate(0,96) scale({$lotusSize}) translate(0,-96)">
+        <xvg:query>if ($egyptian or $motifs = 'fans') then () else local:lotus()</xvg:query>
+        <path fill="{$lotusInk}" d="M-10,88 Q0,96 10,88 Q8,97 0,97 Q-8,97 -10,88Z"/>
+      </g>
+    </g>
+
+    <!-- Scrolls run up from the volute under a fan to the volute under a lotus.  Arcs hang from a tie beneath each
+         ornament. -->
+
+    <g id="palmetteLine" fill="none" stroke-linecap="round">
+      <path xvg:if="not($egyptian)" d="M17.5,110.5 A6.2,6.2 0 0 0 17.5,98 A10.5,10.5 0 0 0 17.5,119
+        C{$pitch * 0.45},119 {$pitch * 0.55},98 {$pitch - 17.5},98 A10.5,10.5 0 0 1 {$pitch - 17.5},119
+        A6.2,6.2 0 0 1 {$pitch - 17.5},106.5"/>
+      <path xvg:if="$egyptian" d="M0,100 C{$pitch * 0.12},125.4 {$pitch * 0.88},125.4 {$pitch},100"/>
+    </g>
+
+    <g id="palmetteLink">
+      <use href="#palmetteLine" stroke="{$linkInk}" stroke-width="{$linkWidth}"/>
+      <use xvg:if="$pathStyle = 'inlaid'" href="#palmetteLine" stroke="{$inlayColour}"
+        stroke-width="{$linkWidth * 0.36}"/>
+      <g xvg:if="not($egyptian)" fill="{$linkInk}">
+        <circle cx="17.5" cy="109" r="{$linkWidth * 0.72}"/>
+        <circle cx="{$pitch - 17.5}" cy="108" r="{$linkWidth * 0.72}"/>
+      </g>
+    </g>
+
+    <!-- What sits beneath each ornament: a pendant between the volutes, or the tie that holds the stems. -->
+
+    <g id="palmetteFoot">
+      <path xvg:if="not($egyptian)" d="M0,99 C3.4,104 4.4,109 0,121 C-4.4,109 -3.4,104 0,99Z"/>
+      <path xvg:if="$egyptian" d="M-9,97.5 H9 L7,104 H-7Z"/>
+    </g>
+
+    <g id="palmetteRepeat">
+      <g xvg:if="$linkWidth > 0">
+        <use href="#palmetteLink"/>
+        <use href="#palmetteLink" transform="translate({$repeat},0) scale(-1,1)"/>
+        <g fill="{$linkInk}">
+          <use href="#palmetteFoot"/>
+          <use href="#palmetteFoot" x="{$pitch}"/>
+          <use href="#palmetteFoot" x="{$repeat}"/>
+        </g>
+      </g>
+      <use href="#palmetteFan" xvg:if="$motifs != 'lotuses'"/>
+      <use href="#palmetteFan" xvg:if="$motifs != 'lotuses'" x="{$repeat}"/>
+      <use href="#palmetteFan" xvg:if="$motifs = 'fans'" x="{$pitch}"/>
+      <use href="#palmetteLotus" xvg:if="$motifs != 'fans'" x="{$pitch}"/>
+      <use href="#palmetteLotus" xvg:if="$motifs = 'lotuses'"/>
+      <use href="#palmetteLotus" xvg:if="$motifs = 'lotuses'" x="{$repeat}"/>
+      <g xvg:if="$dotSize > 0" fill="{$linkInk}">
+        <circle cx="{$pitch * 0.5}" cy="13" r="{4.6 * $dotSize}"/>
+        <circle cx="{$pitch * 1.5}" cy="13" r="{4.6 * $dotSize}"/>
+        <g xvg:if="$egyptian and $linkWidth > 0">
+          <circle cx="{$pitch * 0.5}" cy="107" r="{4.6 * $dotSize}"/>
+          <circle cx="{$pitch * 1.5}" cy="107" r="{4.6 * $dotSize}"/>
+        </g>
+      </g>
+    </g>
+
+    <pattern id="pidBandsPalmette" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 {$repeat * $fit} 128" preserveAspectRatio="none">
+      <rect width="{$repeat}" height="128" fill="param(ground)"/>
+      <path xvg:if="$railSize > 0" fill="{$ink}"
+        d="M0,0 H{$repeat} V{$railSize} H0Z M0,{128 - $railSize} H{$repeat} V128 H0Z"/>
+      <g transform="translate(0,64) scale({$fit},{if ($flip) then -$fit else $fit}) translate(0,-64)">
+        <use href="#palmetteRepeat"/>
+      </g>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBandsPalmette)"/>
+</svg>

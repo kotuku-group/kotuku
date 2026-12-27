@@ -115,19 +115,17 @@
     </clipPath>
 
     <g id="plaitTurn" fill="none" stroke="param(fore)" transform="scale({if ($reverse) then -1 else 1},1)">
-      <g xvg:if="not($broken)" clip-path="url(#plaitCrossing)">
-        <xvg:query><![CDATA[
+      <xvg:query><![CDATA[
+        if ($broken) then local:stitches()
+        else <g clip-path="url(#plaitCrossing)">{
           if ($pathStyle = 'double') then
             for $side in (-1, 1)
             return local:strand($side * $strokeWidth div 3, $strokeWidth div 3)
           else if ($pathStyle = 'inlaid') then
             (local:strand(0, $strokeWidth), <g stroke="{$inlayColour}">{local:strand(0, $strokeWidth * 0.5)}</g>)
           else local:strand(0, $strokeWidth)
-        ]]></xvg:query>
-      </g>
-      <g xvg:if="$broken">
-        <xvg:query>local:stitches()</xvg:query>
-      </g>
+        }</g>
+      ]]></xvg:query>
     </g>
 
     <!-- Six turns complete the weave.  A strand that crests at one turn reaches its trough 78 units later, so

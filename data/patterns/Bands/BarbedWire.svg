@@ -1,0 +1,392 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
+  <title>Barbed Wire</title>
+  <desc>A horizontal run of twisted fencing wire, with sharp barbs coiled around it at intervals.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Wire">
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the band.  The repeat scales with it."/>
+        <xvg:param name="strands" type="int" default="2" min="1" max="2" step="1" clamp="true" label="Strands"
+          desc="Two strands are twisted together.  One is a plain wire."/>
+        <xvg:param name="wireWidth" type="number" default="9" min="3" max="14" step="0.5" clamp="true"
+          label="Wire Width" desc="Thickness of each strand."/>
+        <xvg:param name="twists" type="int" default="4" min="1" max="8" step="1" clamp="true" label="Twists"
+          desc="Number of times that the strands cross between one barb and the next."/>
+        <xvg:param name="irregularity" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true"
+          label="Irregularity" desc="Bends in the wire and differences between the barbs.  Zero makes them all alike."/>
+        <xvg:param name="variation" type="int" default="1" min="0" max="9999" step="1" clamp="true" label="Variation"
+          desc="Selects another arrangement of the differences and rust."/>
+      </xvg:group>
+
+      <xvg:group label="Barbs">
+        <xvg:param name="spacing" type="number" default="176" min="96" max="384" step="4" clamp="true" label="Spacing"
+          desc="Distance from one barb to the next, where the band is 128 high."/>
+        <xvg:param name="points" default="4" label="Points">
+          <xvg:option value="2" label="Two"/>
+          <xvg:option value="4" label="Four"/>
+        </xvg:param>
+        <xvg:param name="barbSize" type="number" default="1" min="0.5" max="1.2" step="0.05" clamp="true"
+          label="Barb Size" desc="Length of the points, limited to what fits within the band."/>
+        <xvg:param name="barbAngle" type="number" default="56" min="35" max="80" step="1" clamp="true"
+          label="Barb Angle" desc="Angle between the points and the wire."/>
+        <xvg:param name="coils" type="int" default="4" min="2" max="6" step="1" clamp="true" label="Coils"
+          desc="Number of turns that hold each barb to the wire."/>
+      </xvg:group>
+
+      <xvg:group label="Finish">
+        <xvg:param name="pathStyle" default="metal" label="Path Style">
+          <xvg:option value="metal" label="Metal"/>
+          <xvg:option value="solid" label="Solid"/>
+        </xvg:param>
+        <xvg:param name="gap" type="number" default="2.5" min="0.5" max="6" step="0.25" clamp="true"
+          label="Crossing Gap" desc="Clear space beside the upper wire in the solid style."/>
+        <xvg:param name="rust" type="number" default="0.25" min="0" max="1" step="0.05" clamp="true" label="Rust"
+          desc="Spread of the rust in the metal style, which starts at the barbs."/>
+        <xvg:param name="fore" type="colour" default="#7d868c" label="Wire"/>
+        <xvg:param name="accent" type="colour" default="none" label="Barbs" desc="None follows Wire."/>
+        <xvg:param name="rustColour" type="colour" default="#8f5232" label="Rust Colour"/>
+        <xvg:param name="highlight" type="colour" default="#f4f8fa" label="Highlight"/>
+        <xvg:param name="shade" type="colour" default="#14181c" label="Shade"/>
+        <xvg:param name="ground" type="colour" default="#00000000" label="Background"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="barbInk" expr="if ($accent = ('', 'none')) then $fore else $accent"/>
+    <xvg:let name="rustShine" expr="(xvg:mix-colour($highlight, $rustColour, 0.55), $highlight)[1]"/>
+    <xvg:let name="solid" expr="$pathStyle = 'solid'"/>
+    <xvg:let name="rusty" expr="not($solid) and $rust > 0"/>
+
+    <xvg:let name="twoInks" expr="$barbInk != $fore"/>
+    <xvg:let name="barbMask" expr="if ($twoInks) then '#000' else '#fff'"/>
+
+    <!-- Eight barbs make up the repeat.  Round it to a whole number of pixels so that the tile stays sharp at
+         any size. -->
+
+    <xvg:let name="span" expr="8 * $spacing"/>
+    <xvg:let name="tileWidth" expr="max((1, round($span * $size div 128)))"/>
+
+    <!-- Strands swing by half of their width to lie side by side, and the barbs wrap around the outside.  The
+         solid style moves everything apart by the crossing gap. -->
+
+    <xvg:let name="clear" expr="if ($solid) then $gap else 0"/>
+    <xvg:let name="swing" expr="if ($strands = 2) then ($wireWidth + $clear) div 2 else 0"/>
+    <xvg:let name="barbWidth" expr="$wireWidth * 0.86"/>
+    <xvg:let name="wrap" expr="$swing + $wireWidth div 2 + $barbWidth * 0.4"/>
+    <xvg:let name="pitch" expr="$barbWidth + $clear"/>
+    <xvg:let name="fade" expr="$coils * $pitch div 2 + 1.6 * $wireWidth"/>
+
+    <!-- Allow for the longest point at its shallowest angle, including the rotation of the coil.
+         Only close spacing needs the neighbouring barbs at the edges of the repeat. -->
+
+    <xvg:let name="barbExtent" expr="($coils - 1) * $pitch div 2 + 60 * $barbSize * (1 + 0.12 * $irregularity)
+      * math:cos(xvg:rad($barbAngle - 16 * $irregularity)) + (if ($solid) then 4 else 1) * $barbWidth + $clear"/>
+    <xvg:let name="extra" expr="if ($spacing * (0.5 - 0.09 * $irregularity) > $barbExtent) then 0 else 1"/>
+
+    <xvg:prolog><![CDATA[
+      declare function local:n($v) { round($v * 100) div 100 };
+      declare function local:xy($x, $y) { concat(local:n($x), ',', local:n($y)) };
+
+      (: A repeatable random number from 0 to 1 for each barb and purpose, and the same spread evenly to either
+         side of zero by the irregularity. :)
+
+      declare function local:random($i, $use) {
+        let $v := math:sin($i * 12.9898 + $use * 78.233 + $variation * 37.719) * 43758.5453
+        return $v - floor($v)
+      };
+
+      declare function local:vary($i, $use) {
+        if ($irregularity = 0) then 0 else (local:random(($i + 8) mod 8, $use) * 2 - 1) * $irregularity
+      };
+
+      (: The wire bends gently about the centre of the band.  Each wave fits the repeat a whole number of times. :)
+
+      declare variable $phase := for $use in 1 to 3 return 2 * math:pi() * local:random(0, $use);
+
+      declare function local:bend($x) {
+        if ($irregularity = 0) then 64 else
+          let $a := 2 * math:pi() * $x div $span
+          return 64 + $irregularity * (2.4 * math:sin($a + $phase[1]) + 1.8 * math:sin(3 * $a + $phase[2])
+            + 1.1 * math:sin(7 * $a + $phase[3]))
+      };
+
+      declare function local:barbX($i) { $spacing * ($i + 0.5 + 0.09 * local:vary($i, 4)) };
+
+      (: Wires are built up in layers that narrow towards the light, which falls from the upper left.  Each
+         layer has a share of the width and a tone in the range from shade to highlight.  Solid wires need only
+         one layer. :)
+
+      declare variable $layers := if ($solid) then 1 else 1 to 9;
+      declare variable $share := (1, 0.91, 0.81, 0.7, 0.58, 0.46, 0.34, 0.22, 0.11);
+
+      declare function local:tones($ink, $shine) {
+        if ($solid) then $ink else (
+          for $t in (0.8, 0.58, 0.36, 0.16) return (xvg:mix-colour($ink, $shade, $t), $ink)[1],
+          for $t in (0, 0.14, 0.34, 0.6, 0.86) return (xvg:mix-colour($ink, $shine, $t), $ink)[1])
+      };
+
+      (: $left moves the light to the left of the wire as well as above it. :)
+
+      declare function local:layer($d, $k, $width, $tones, $left) {
+        let $lift := (1 - $share[$k]) * $width
+        return <path d="{$d}" transform="translate({-$left * $lift},{-0.25 * $lift})" stroke="{$tones[$k]}"
+          stroke-width="{$width * $share[$k]}"/>
+      };
+
+      (: A strand runs from one side of the twist to the other in front, and returns behind.  The pieces of a
+         twist overlap slightly where they join.  $left is the origin of the result.  A plain wire has no swing
+         and is all in front. :)
+
+      declare function local:strand($swing, $from, $to, $left) {
+        let $step := $spacing div $twists, $c := 0.3642 * $step
+        return string-join(for $k in xs:integer($from) to xs:integer($to)
+          let $x := $k * $step, $x2 := $x + $step,
+            $y := local:n(local:bend($x) + $swing), $y2 := local:n(local:bend($x2) - $swing)
+          return concat(
+            if ($strands = 1 and $k > $from) then ''
+            else concat('M', local:n($x - $left - 1), ',', $y, 'H', local:n($x - $left)),
+            'C', local:xy($x - $left + $c, local:bend($x + $c) + $swing), ' ',
+            local:xy($x2 - $left - $c, local:bend($x2 - $c) - $swing), ' ', local:n($x2 - $left), ',', $y2,
+            if ($strands = 1) then '' else concat('H', local:n($x2 - $left + 1))), '')
+      };
+
+      (: The metal and rust follow the same strands and share the shadows cast by the coils. :)
+
+      declare function local:shadows($side) {
+        let $step := $spacing div $twists
+        for $i in -1 to 8
+        let $x := local:barbX($i)
+        where $x + $fade > 0 and $x - $fade < $span
+        return <path transform="translate({$x},0)" stroke="url(#gradWireShadow)" stroke-width="{$wireWidth}"
+          d="{local:strand($side, floor(($x - $fade) div $step), floor(($x + $fade) div $step), $x)}"/>
+      };
+
+      declare function local:wire($ink, $shine, $cut) {
+        let $tones := local:tones($ink, $shine)
+        for $front in (if ($strands = 2) then false() else (), true())
+        let $d := if ($front) then $frontWire else $backWire
+        return (
+          if ($cut) then <path d="{$d}" stroke="{$cut}" stroke-width="{$wireWidth + 2 * $gap}"/> else (),
+          for $k in $layers return local:layer($d, $k, $wireWidth, $tones, 0),
+          if ($solid) then () else
+            <use href="{if ($front) then '#wireFrontShadow' else '#wireBackShadow'}"/>)
+      };
+
+      (: The curve along the middle of a barb's point, as its start, control and end.  $h and $v are the directions
+         of the point along the band and away from it.  Points that slope up to the right or down to the left lead
+         out of the coil in front, and the others start behind the wire. :)
+
+      declare function local:curve($i, $h, $v) {
+        let $use := 20 + 2 * $h + $v, $x := ($coils - 1) * $pitch div 2,
+          $angle := xvg:rad(min((84, $barbAngle + 11 * local:vary($i, $use)))),
+          $reach := min((60 * $barbSize * (1 + 0.12 * local:vary($i, $use + 10)),
+            (58 - 5 * $irregularity - abs(local:bend(local:barbX($i)) - 64)) div math:sin($angle)))
+        return ($h * ($x - 0.2 * $pitch), if ($h = $v) then 0 else $v * -$wrap * 0.9,
+          $h * ($x + 0.25 * $pitch), $v * $wrap * 0.75,
+          $h * ($x + $reach * math:cos($angle)), $v * $reach * math:sin($angle))
+      };
+
+      (: The slanting cut at the end of a point, as its tip, its heel and the direction of the wire, which is as
+         long as half of the width. :)
+
+      declare function local:cut($p) {
+        let $dx := $p[5] - $p[3], $dy := $p[6] - $p[4],
+          $scale := $barbWidth div 2 div math:sqrt($dx * $dx + $dy * $dy), $ux := $dx * $scale, $uy := $dy * $scale
+        return ($p[5] - $uy, $p[6] + $ux, $p[5] - 2.2 * $ux + $uy, $p[6] - 2.2 * $uy - $ux, $ux, $uy)
+      };
+
+      declare function local:name($i, $h, $v) { concat('clipBarb', $i + 1, if ($h = 1) then 'R' else 'L',
+        if ($v = 1) then 'B' else 'T') };
+
+      (: The layers stop just inside the cut, and the bare metal gives it a single clean edge. :)
+
+      declare function local:clip($i, $h, $v) {
+        let $c := local:cut(local:curve($i, $h, $v)), $ex := 5 * ($c[1] - $c[3]), $ey := 5 * ($c[2] - $c[4]),
+          $x := $c[1] - 0.2 * $c[5], $y := $c[2] - 0.2 * $c[6], $x2 := $c[3] - 0.2 * $c[5],
+          $y2 := $c[4] - 0.2 * $c[6], $bx := 40 * $c[5], $by := 40 * $c[6]
+        return <clipPath id="{local:name($i, $h, $v)}">
+          <path d="M{local:xy($x + $ex, $y + $ey)} L{local:xy($x2 - $ex, $y2 - $ey)}
+            {local:xy($x2 - $ex - $bx, $y2 - $ey - $by)} {local:xy($x + $ex - $bx, $y + $ey - $by)}Z"/>
+        </clipPath>
+      };
+
+      (: One point of a barb, with the bare metal of the cut at its end.  Clip paths have no effect within a mask,
+         so the solid style paints over the end instead. :)
+
+      declare function local:point($i, $h, $v, $tones, $cut) {
+        let $p := local:curve($i, $h, $v), $c := local:cut($p), $ux := $c[5], $uy := $c[6],
+          $d := concat('M', local:xy($p[1], $p[2]), ' Q', local:xy($p[3], $p[4]), ' ', local:xy($p[5], $p[6])),
+          $ex := 0.4 * ($c[1] - $c[3]), $ey := 0.4 * ($c[2] - $c[4])
+        return if ($cut) then (
+          <path d="{$d}" stroke="{$cut}" stroke-width="{$barbWidth + 2 * $gap}"/>,
+          local:layer($d, 1, $barbWidth, $tones, 0),
+          <path stroke="none" fill="{$cut}" d="M{local:xy($c[1] + $ex, $c[2] + $ey)}
+            L{local:xy($c[3] - $ex, $c[4] - $ey)} l{local:xy(4 * $ux, 4 * $uy)}
+            L{local:xy($c[1] + $ex + 4 * $ux, $c[2] + $ey + 4 * $uy)}Z"/>)
+        else (
+          <g clip-path="url(#{local:name($i, $h, $v)})">{
+            for $k in $layers return local:layer($d, $k, $barbWidth, $tones, 0.1)
+          }</g>,
+          <path stroke="none" fill="{$tones[7]}" d="M{local:xy($c[1], $c[2])} L{local:xy($c[3], $c[4])}
+            C{local:xy($c[3] - 0.55 * $ux + 0.3 * $uy, $c[4] - 0.55 * $uy - 0.3 * $ux)}
+            {local:xy($c[1] - 1.7 * $ux + 0.35 * $uy, $c[2] - 1.7 * $uy - 0.35 * $ux)}
+            {local:xy($c[1], $c[2])}Z"/>)
+      };
+
+      declare function local:place($i) {
+        let $x := local:barbX($i)
+        return concat('translate(', local:xy($x, local:bend($x)), ') rotate(',
+          local:n(5 * local:vary($i, 5)), ')')
+      };
+
+      (: The points of the second barb wire, which pass behind the twist. :)
+
+      declare function local:behind($ink, $shine, $cut) {
+        if ($points != '4') then () else
+        let $tones := local:tones($ink, $shine)
+        for $i in -$extra to 7 + $extra
+        return <g transform="{local:place($i)}">{
+          local:point($i, -1, -1, $tones, $cut), local:point($i, 1, 1, $tones, $cut)
+        }</g>
+      };
+
+      (: The turns of the coil, of which the first and last lead out to the points in front. :)
+
+      declare function local:front($ink, $shine, $cut) {
+        let $tones := local:tones($ink, $shine), $s := 0.24 * $pitch, $half := ($coils - 1) * $pitch div 2
+        let $turns :=
+          for $j in 2 to $coils - 1
+          let $x := ($j - 1) * $pitch - $half,
+            $d := concat('M', local:xy($x - $s, $wrap), ' C', local:xy($x - $s * 0.2, $wrap * 0.8), ' ',
+              local:xy($x + $s * 0.2, -$wrap * 0.8), ' ', local:xy($x + $s, -$wrap))
+          return (
+            if ($cut) then <path d="{$d}" stroke="{$cut}" stroke-width="{$barbWidth + 2 * $gap}"/> else (),
+            for $k in $layers return local:layer($d, $k, $barbWidth, $tones, 0.1))
+        for $i in -$extra to 7 + $extra
+        return <g transform="{local:place($i)}">{
+          if ($cut) then <path d="M{-$half},0 H{$half}" stroke="{$cut}" stroke-width="{2 * $wrap}"
+            stroke-linecap="butt"/> else (),
+          $turns,
+          local:point($i, -1, 1, $tones, $cut), local:point($i, 1, -1, $tones, $cut)
+        }</g>
+      };
+    ]]></xvg:prolog>
+
+    <xvg:let name="frontWire" expr="local:strand($swing, -1, 8 * $twists, 0)"/>
+    <xvg:let name="backWire" expr="if ($strands = 2) then local:strand(-$swing, -1, 8 * $twists, 0) else ()"/>
+
+    <!-- The ends of the points. -->
+
+    <xvg:query>
+      if ($solid) then () else
+        for $i in -$extra to 7 + $extra, $h in (-1, 1), $v in (-1, 1)
+        where $points = '4' or $h != $v
+        return local:clip($i, $h, $v)
+    </xvg:query>
+
+    <!-- The coils shade the wire on either side of them. -->
+
+    <linearGradient id="gradWireShadow" gradientUnits="userSpaceOnUse" x1="{-$fade}" y1="0" x2="{$fade}" y2="0">
+      <stop offset="0" stop-color="param(shade)" stop-opacity="0"/>
+      <stop offset="{0.5 - 0.25 * $coils * $pitch div $fade}" stop-color="param(shade)" stop-opacity="0.65"/>
+      <stop offset="{0.5 + 0.25 * $coils * $pitch div $fade}" stop-color="param(shade)" stop-opacity="0.65"/>
+      <stop offset="1" stop-color="param(shade)" stop-opacity="0"/>
+    </linearGradient>
+
+    <g id="wireBackShadow">
+      <xvg:query>if ($solid or $strands = 1) then () else local:shadows(-$swing)</xvg:query>
+    </g>
+
+    <g id="wireFrontShadow">
+      <xvg:query>if ($solid) then () else local:shadows($swing)</xvg:query>
+    </g>
+
+    <!-- Rust gathers around the barbs and spreads along the wire in blotches, each with smaller spots around it. -->
+
+    <radialGradient id="gradWireRust">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset="0.65" stop-color="#fff" stop-opacity="0.8"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+
+    <mask id="maskWireRust" maskUnits="userSpaceOnUse" x="0" y="0" width="{$span}" height="128">
+      <rect width="{$span}" height="128" fill="#fff" fill-opacity="{max((0, 2.5 * $rust - 1.5))}"/>
+      <g fill="url(#gradWireRust)">
+        <xvg:query>
+          if (not($rusty)) then () else
+          let $spread := 0.4 + 0.8 * $rust
+          for $i in (0 to 63)[0.25 + $rust > local:random(., 50)]
+          let $barb := $i mod 2 = 0,
+            $x := if ($barb) then local:barbX($i idiv 8) + 56 * (local:random($i, 51) - 0.5)
+              else $span * ($i + 2 * local:random($i, 51)) div 64,
+            $y := 64 + (if ($barb) then 84 else 14) * (local:random($i, 52) - 0.5),
+            $rx := $spread * (if ($barb) then 7 + 15 * local:random($i, 53) else 12 + 40 * local:random($i, 53)),
+            $ry := $spread * (if ($barb) then 7 + 15 * local:random($i, 54) else 5 + 9 * local:random($i, 54))
+          let $strength := local:n(min((1, 0.5 + 0.7 * $rust)) * (0.6 + 0.4 * local:random($i, 55)))
+          return for $j in 0 to 4
+            let $size := if ($j = 0) then 1 else 0.18 + 0.3 * local:random($i, 60 + $j),
+              $dx := if ($j = 0) then $x else $x + 2.4 * $rx * (local:random($i, 70 + $j) - 0.5),
+              $dy := if ($j = 0) then $y else $y + 2.4 * $ry * (local:random($i, 80 + $j) - 0.5)
+            for $shift in (-$span, 0, $span)
+            where $dx + $shift + $rx > 0 and $span > $dx + $shift - $rx
+            return <ellipse cx="{local:n($dx + $shift)}" cy="{local:n($dy)}" rx="{local:n($rx * $size)}"
+              ry="{local:n($ry * $size)}" fill-opacity="{$strength}"/>
+        </xvg:query>
+      </g>
+    </mask>
+
+    <g id="wireMetal" fill="none" stroke-linecap="round">
+      <xvg:query>if (not($solid)) then local:behind($barbInk, $highlight, ()) else ()</xvg:query>
+      <g stroke-linecap="butt">
+        <xvg:query>if (not($solid)) then local:wire($fore, $highlight, ()) else ()</xvg:query>
+      </g>
+      <xvg:query>if (not($solid)) then local:front($barbInk, $highlight, ()) else ()</xvg:query>
+    </g>
+
+    <g id="wireRust" fill="none" stroke-linecap="round">
+      <xvg:query>if ($rusty) then local:behind($rustColour, $rustShine, ()) else ()</xvg:query>
+      <g stroke-linecap="butt">
+        <xvg:query>if ($rusty) then local:wire($rustColour, $rustShine, ()) else ()</xvg:query>
+      </g>
+      <xvg:query>if ($rusty) then local:front($rustColour, $rustShine, ()) else ()</xvg:query>
+    </g>
+
+    <!-- The solid style is cut out by masks so that the gaps are transparent.  Barbs only need a mask of their own
+         when they have a different colour. -->
+
+    <mask id="maskWireSolid" maskUnits="userSpaceOnUse" x="0" y="0" width="{$span}" height="128">
+      <g fill="none" stroke-linecap="round">
+        <xvg:query>if ($solid) then local:behind($barbMask, (), '#000') else ()</xvg:query>
+        <g stroke-linecap="butt">
+          <xvg:query>if ($solid) then local:wire('#fff', (), '#000') else ()</xvg:query>
+        </g>
+        <xvg:query>if ($solid) then local:front($barbMask, (), '#000') else ()</xvg:query>
+      </g>
+    </mask>
+
+    <mask id="maskWireBarbs" maskUnits="userSpaceOnUse" x="0" y="0" width="{$span}" height="128">
+      <g fill="none" stroke-linecap="round">
+        <xvg:query>if ($solid and $twoInks) then local:behind('#fff', (), '#000') else ()</xvg:query>
+        <g stroke-linecap="butt">
+          <xvg:query>if ($solid and $twoInks) then local:wire('#000', (), '#000') else ()</xvg:query>
+        </g>
+        <xvg:query>if ($solid and $twoInks) then local:front('#fff', (), '#000') else ()</xvg:query>
+      </g>
+    </mask>
+
+    <pattern id="pidBandsBarbedWire" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 {$span} 128" preserveAspectRatio="none">
+      <rect width="{$span}" height="128" fill="param(ground)"/>
+      <use xvg:if="not($solid)" href="#wireMetal"/>
+      <g xvg:if="$rusty" mask="url(#maskWireRust)"><use href="#wireRust"/></g>
+      <rect xvg:if="$solid" width="{$span}" height="128" fill="param(fore)" mask="url(#maskWireSolid)"/>
+      <rect xvg:if="$solid and $twoInks" width="{$span}" height="128" fill="{$barbInk}" mask="url(#maskWireBarbs)"/>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBandsBarbedWire)"/>
+</svg>

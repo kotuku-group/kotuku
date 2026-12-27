@@ -1,0 +1,212 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
+  <title>Wave Scroll</title>
+  <desc>A classical running border of curling waves, also known as the running dog or Vitruvian scroll, as solid waves
+    or a continuous line.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Border">
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the band.  The repeat scales with it."/>
+        <xvg:param name="design" default="wave" label="Design">
+          <xvg:option value="wave" label="Solid Wave"/>
+          <xvg:option value="line" label="Line"/>
+        </xvg:param>
+        <xvg:param name="mirror" type="bool" default="false" label="Mirror"
+          desc="Draws the design at half size above its own reflection."/>
+        <xvg:param name="turns" type="number" default="1" min="0.8" max="3" step="0.05" clamp="true" label="Turns"
+          desc="Number of times that each wave winds around its centre."/>
+        <xvg:param name="taper" type="number" default="0.3" min="0" max="1" step="0.05" clamp="true" label="Taper"
+          desc="How much the coils tighten towards the centre.  Zero keeps them evenly spaced."/>
+        <xvg:param name="spacing" type="number" default="1" min="0" max="120" step="1" clamp="true"
+          label="Spacing" desc="Extra space between the waves."/>
+        <xvg:param name="eyeSize" type="number" default="0" min="0" max="1.5" step="0.05" clamp="true"
+          label="Eye Size" desc="Scale of the discs in the curls.  Zero hides them."/>
+        <xvg:param name="reverse" type="bool" default="false" label="Reverse"
+          desc="Turns the waves to run from right to left."/>
+        <xvg:param name="flip" type="bool" default="false" label="Flip" desc="Hangs the waves from the top."/>
+        <xvg:param name="railSize" type="number" default="0" min="0" max="12" step="0.5" clamp="true"
+          label="Rail Size" desc="Width of the top and bottom rails.  The design shrinks to fit between them."/>
+        <xvg:param name="railGap" type="number" default="4" min="0" max="12" step="0.5" clamp="true"
+          label="Rail Gap" desc="Space between the rails and the design."/>
+      </xvg:group>
+
+      <xvg:group label="Style">
+        <xvg:param name="baseWidth" type="number" default="8" min="0" max="24" step="0.5" clamp="true"
+          label="Base Width" desc="Thickness of the band beneath solid waves."/>
+        <xvg:param name="strokeWidth" type="number" default="8" min="1" max="20" step="0.5" clamp="true"
+          label="Stroke Width" desc="Width of the line, limited to what fits between the coils."/>
+        <xvg:param name="pathStyle" default="solid" label="Path Style">
+          <xvg:option value="solid" label="Solid"/>
+          <xvg:option value="double" label="Double"/>
+          <xvg:option value="inlaid" label="Inlaid"/>
+        </xvg:param>
+        <xvg:param name="fore" type="colour" default="#888" label="Waves"/>
+        <xvg:param name="accent" type="colour" default="none" label="Eyes" desc="None follows Inlay Colour."/>
+        <xvg:param name="inlayColour" type="colour" default="#f5d28a" label="Inlay Colour"/>
+        <xvg:param name="ground" type="colour" default="#00000000" label="Background"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="eyeInk" expr="if ($accent = ('', 'none')) then $inlayColour else $accent"/>
+    <xvg:let name="wave" expr="$design = 'wave'"/>
+
+    <!-- One line runs through the centre of every wave.  It winds in over the top, turns back on itself in an S and
+         winds out underneath.  The space on either side of it has the same shape, so solid waves only have to fill
+         the lower side. -->
+
+    <xvg:let name="inset" expr="if ($railSize > 0) then $railSize + $railGap else 0"/>
+    <xvg:let name="power" expr="1 + $taper"/>
+
+    <!-- The radius follows a power of the angle that is left before the centre.  Stop short of that by $core turns,
+         where the coil is as wide as the round end of the S. -->
+
+    <xvg:let name="core" expr="0.5 div (math:pow(2, 1 div $power) - 1)"/>
+    <xvg:let name="wound" expr="$turns - 0.5"/>
+    <xvg:let name="whole" expr="$wound + $core"/>
+
+    <!-- The line continues past the top and bottom of the spiral for a quarter of a turn, which sets the distance
+         between the waves.  $curl is the width of the S, the narrowest part. -->
+
+    <xvg:let name="reach" expr="math:pow(1 + 0.25 div $whole, $power)"/>
+    <xvg:let name="curl" expr="math:pow($core div $whole, $power)"/>
+    <xvg:let name="lineWidth" expr="min(($strokeWidth, 0.62 * $curl * 56))"/>
+
+    <!-- The slope rises slightly above the top of the spiral before it settles into it.  $lift is the handle that
+         causes this and $crest is the height that it reaches, both relative to the radius.  $peak is where the curve
+         stops rising, measured back from its end. -->
+
+    <xvg:let name="lift" expr="0.55 * $reach * $power div $whole div 2 div math:pi()"/>
+    <xvg:let name="peak" expr="let $b := 1.35 + 6 * $lift, $c := 0.35 + 3 * $lift
+      return ($b - math:sqrt($b * $b - 9 * $lift * $c)) div (3 * $c)"/>
+    <xvg:let name="crest" expr="1 + 3 * $lift * $peak - (1.35 + 6 * $lift) * $peak * $peak
+      + (0.35 + 3 * $lift) * $peak * $peak * $peak"/>
+
+    <!-- The crests touch the edge of the band, or of the space inside the rails.  $axis is the height of the spiral
+         centres. -->
+
+    <xvg:let name="radius" expr="(64 - $inset - (if ($wave) then $baseWidth else $lineWidth) div 2) div $crest"/>
+    <xvg:let name="axis" expr="$inset + $radius * $crest + (if ($wave) then 0 else $lineWidth div 2)"/>
+    <xvg:let name="repeat" expr="2 * $radius * $reach + $spacing"/>
+
+    <!-- Round the repeat to a whole number of pixels so that the tile stays sharp at any size. -->
+
+    <xvg:let name="bandWidth" expr="if ($mirror) then $repeat div 2 else $repeat"/>
+    <xvg:let name="tileWidth" expr="max((1, round($bandWidth * $size div 128)))"/>
+
+    <!-- $foot is the far side of the base.  A base that touches a rail replaces it, which avoids a seam between them.
+         Mirrored waves share a base, and at odd sizes their join falls within a row of pixels, so extend both halves to
+         cover it. -->
+
+    <xvg:let name="merge" expr="$wave and $railGap = 0 and ($flip or not($mirror))"/>
+    <xvg:let name="foot" expr="128 - $inset + (if ($merge) then (if ($mirror) then 2 else 1) * $inset
+      else if ($mirror and not($flip)) then ($size mod 2) * 128 div $size else 0)"/>
+    <xvg:let name="topRail" expr="if ($merge and $flip) then 0 else $railSize"/>
+    <xvg:let name="endRail" expr="if ($merge and ($mirror or not($flip))) then 0 else $railSize"/>
+
+    <xvg:prolog><![CDATA[
+      declare function local:xy($x, $y) { concat(round($x * 10000) div 10000, ',', round($y * 10000) div 10000, ' ') };
+
+      declare variable $steps := xs:integer(ceiling($wound * 12));
+
+      (: The spiral from its top (step 0) to the S, as the position and the handle of each step.  The handle is a
+         third of the step along the tangent, which makes the curve pass smoothly from one to the next. :)
+
+      declare function local:step($k) {
+        let $turn := $wound * $k div $steps, $u := 1 - $turn div $whole, $a := 2 * math:pi() * ($turn - 0.25),
+          $r := $radius * math:pow($u, $power), $part := $wound div $steps div 3,
+          $dr := -$r * $power div $u div $whole * $part, $da := $r * 2 * math:pi() * $part
+        return ($r * math:cos($a), $r * math:sin($a),
+          $dr * math:cos($a) - $da * math:sin($a), $dr * math:sin($a) + $da * math:cos($a))
+      };
+
+      (: A cubic curve relative to its start, from its two control points and its end.  The way out of a wave is the
+         way in turned by half a circle and followed backwards, which has the same end and swaps the controls. :)
+
+      declare function local:curve($out, $x1, $y1, $x2, $y2, $x, $y) {
+        if ($out) then concat('c', local:xy($x - $x2, $y - $y2), local:xy($x - $x1, $y - $y1), local:xy($x, $y))
+        else concat('c', local:xy($x1, $y1), local:xy($x2, $y2), local:xy($x, $y))
+      };
+
+      declare function local:coil($k, $out) {
+        let $a := local:step($k - 1), $b := local:step($k), $x := $b[1] - $a[1], $y := $b[2] - $a[2]
+        return local:curve($out, $a[3], $a[4], $x - $b[3], $y - $b[4], $x, $y)
+      };
+
+      (: The S is a pair of arcs that meet at the centre.  Each belongs to the circle that touches the end of the
+         spiral and passes through the centre, given here as its radius and its own centre. :)
+
+      declare function local:arc() {
+        let $e := local:step($steps), $r := ($e[1] * $e[1] + $e[2] * $e[2]) div 2 div ($e[1] * $e[4] - $e[2] * $e[3])
+        return ($r * math:sqrt($e[3] * $e[3] + $e[4] * $e[4]), $e[1] - $r * $e[4], $e[2] + $r * $e[3])
+      };
+
+      (: One wave, from halfway up the slope before it to halfway up the slope after it.  The slope is vertical there
+         when the waves are close together, and leans over by $lean as they move apart. :)
+
+      declare function local:wave() {
+        let $half := $repeat div 2, $x := $half - 0.55 * $radius * $reach, $y := -$radius * (1 + $lift),
+          $lean := 0.55 * $x div (1 + $lift) * $spacing div ($spacing + 20),
+          $e := local:step($steps), $r := local:arc()[1]
+        return concat(local:curve(false(), $lean, -0.55 * $radius, $x, $y, $half, -$radius),
+          string-join(for $k in 1 to $steps return local:coil($k, false()), ''),
+          'a', local:xy($r, $r), '0 0 1 ', local:xy(-$e[1], -$e[2]),
+          'a', local:xy($r, $r), '0 0 0 ', local:xy(-$e[1], -$e[2]),
+          string-join(for $k in reverse(1 to $steps) return local:coil($k, true()), ''),
+          local:curve(true(), $lean, -0.55 * $radius, $x, $y, $half, -$radius))
+      };
+    ]]></xvg:prolog>
+
+    <!-- Neighbouring waves are needed for the width of the line at the edges of the repeat. -->
+
+    <xvg:let name="one" expr="local:wave()"/>
+    <xvg:let name="line" expr="concat($one, $one, $one)"/>
+
+    <!-- An eye sits in the round end of a solid wave, or at the centre of the S in a line. -->
+
+    <xvg:let name="eyeX" expr="if ($wave) then local:arc()[2] else 0"/>
+    <xvg:let name="eyeY" expr="if ($wave) then local:arc()[3] else 0"/>
+
+    <path id="waveLine" d="M{-$repeat},{$axis}{$line}"/>
+
+    <mask id="maskWaveLine" maskUnits="userSpaceOnUse" x="0" y="0" width="{$repeat}" height="128">
+      <rect width="{$repeat}" height="128" fill="#fff"/>
+      <use xvg:if="$pathStyle = 'double'" href="#waveLine" fill="none" stroke="#000"
+        stroke-width="{$lineWidth * 0.36}"/>
+    </mask>
+
+    <g id="waveScroll">
+      <path xvg:if="$wave" fill="param(fore)" d="M{-$repeat},{$foot}V{$axis}{$line}V{$foot}Z"/>
+      <g xvg:if="not($wave)">
+        <use href="#waveLine" fill="none" stroke="param(fore)" stroke-width="{$lineWidth}" mask="url(#maskWaveLine)"/>
+        <use xvg:if="$pathStyle = 'inlaid'" href="#waveLine" fill="none" stroke="param(inlayColour)"
+          stroke-width="{$lineWidth * 0.36}"/>
+      </g>
+      <circle xvg:if="$eyeSize > 0" fill="{$eyeInk}" r="{0.28 * $curl * $radius * $eyeSize}"
+        cx="{$repeat div 2 + $eyeX}" cy="{$axis + $eyeY}"/>
+    </g>
+
+    <g id="waveBand">
+      <use href="#waveScroll" transform="translate({if ($reverse) then $repeat else 0},{if ($flip) then 128 else 0})
+        scale({if ($reverse) then -1 else 1},{if ($flip) then -1 else 1})"/>
+    </g>
+
+    <pattern id="pidBandsWaveScroll" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 {$bandWidth} 128" preserveAspectRatio="none">
+      <rect width="{$bandWidth}" height="128" fill="param(ground)"/>
+      <path xvg:if="$railSize > 0" fill="param(fore)"
+        d="M0,0 H{$bandWidth} V{$topRail} H0Z M0,{128 - $endRail} H{$bandWidth} V128 H0Z"/>
+      <use xvg:if="not($mirror)" href="#waveBand"/>
+      <g xvg:if="$mirror">
+        <use href="#waveBand" transform="translate(0,{$inset div 2}) scale(0.5)"/>
+        <use href="#waveBand" transform="translate(0,{128 - $inset div 2}) scale(0.5,-0.5)"/>
+      </g>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBandsWaveScroll)"/>
+</svg>

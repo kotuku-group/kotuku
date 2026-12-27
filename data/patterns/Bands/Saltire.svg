@@ -159,7 +159,9 @@
         <use href="#saltireCross" transform="translate(128,64)"/>
         <g xvg:if="$diamondSize > 0" transform="translate(64,64) scale({$diamondSize})" fill="{$accentInk}">
           <g fill="none" stroke-linejoin="param(lineJoin)">
-            <xvg:query>local:paint('frame', $strokeWidth * 0.625, $accentInk)</xvg:query>
+            <xvg:query>
+              if ($diamondSize > 0) then local:paint('frame', $strokeWidth * 0.625, $accentInk) else ()
+            </xvg:query>
           </g>
           <path fill-rule="evenodd" d="M0,-17 L17,0 L0,17 L-17,0Z M0,-9 A9,9 0 1 1 0,9 A9,9 0 1 1 0,-9Z"/>
           <circle r="5.5"/>

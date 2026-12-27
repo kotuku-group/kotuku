@@ -188,13 +188,11 @@
     <pattern id="pidBandsFloret" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
       viewBox="0 0 {$repeat} 128" preserveAspectRatio="none">
       <rect width="{$repeat}" height="128" fill="param(ground)"/>
-      <g xvg:if="$railSize > 0">
-        <xvg:query>local:paint(false(), $railWidth)</xvg:query>
-      </g>
+      <xvg:query>if ($railSize > 0) then local:paint(false(), $railWidth) else ()</xvg:query>
       <use href="#quatrefoilSeparator" transform="translate(0,64)"/>
       <use href="#quatrefoilSeparator" transform="translate({$repeat},64)"/>
       <g xvg:if="$frameScale > 0" transform="translate({$half},64) scale({$frameScale})">
-        <xvg:query>local:paint(true(), $strokeWidth)</xvg:query>
+        <xvg:query>if ($frameScale > 0) then local:paint(true(), $strokeWidth) else ()</xvg:query>
         <g xvg:if="$diamond and $floretSize > 0" transform="scale({$floretSize})" fill="{$accentInk}">
           <use href="#floretPetal"/>
           <use href="#floretPetal" transform="rotate(90)"/>

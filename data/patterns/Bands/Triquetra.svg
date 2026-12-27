@@ -92,12 +92,12 @@
     <g id="triquetraLoop" clip-path="url(#triquetraCrossings)" fill="none" stroke="param(fore)"
       stroke-linejoin="param(lineJoin)" stroke-width="param(strokeWidth)">
       <xvg:query><![CDATA[
-        let $path := local:strand($side, 0)
-        return if ($pathStyle = 'double') then
+        if ($pathStyle = 'double') then
           for $offset in (-1, 1)
           return <path d="{local:strand($side + $offset * $strokeWidth div 3, 0)}" stroke-width="{$strokeWidth div 3}"/>
         else if ($pathStyle = 'inlaid') then
-          (<path d="{$path}"/>, <path d="{$path}" stroke="{$inlayColour}" stroke-width="{$strokeWidth * 0.5}"/>)
+          let $path := local:strand($side, 0)
+          return (<path d="{$path}"/>, <path d="{$path}" stroke="{$inlayColour}" stroke-width="{$strokeWidth * 0.5}"/>)
         else if ($pathStyle = 'dashed' or $pathStyle = 'dotted') then
           (: Centre a mark on the tip and the overpass.  Trim half a repeat from each end to omit
              the two marks that would otherwise be cut by the crossing above. :)
@@ -111,7 +111,7 @@
             stroke-linejoin="{if ($dots) then 'round' else $lineJoin}"
             stroke-linecap="{if ($dots) then 'round' else 'butt'}"
             stroke-dasharray="{$dash} {$pitch - $dash}" stroke-dashoffset="{($pitch + $dash) * 0.5}"/>
-        else <path d="{$path}"/>
+        else <path d="{local:strand($side, 0)}"/>
       ]]></xvg:query>
     </g>
 

@@ -101,18 +101,23 @@
           ' C', local:xy($p[3], $p[4]), ' ', local:xy($p[1], $p[2]), ' 0,0Z')
       };
 
-      (: A point beside the midrib, at a share of the distance to the edge. :)
+      (: Opposite veins share a starting point and follow the same midrib.  Evaluate each point once and
+         offset it to both sides along the leaf normal. :)
 
-      declare function local:beside($p, $n, $w, $t, $share) {
-        let $off := $share * local:cubic($t, $w * 1.15, $w * 0.78, 0)
-        return local:xy(local:cubic($t, $p[1], $p[3], $p[5]) + $n[1] * $off,
-          local:cubic($t, $p[2], $p[4], $p[6]) + $n[2] * $off)
+      declare function local:pair($p, $n, $w, $t, $share) {
+        let $x := local:cubic($t, $p[1], $p[3], $p[5]), $y := local:cubic($t, $p[2], $p[4], $p[6]),
+          $off := $share * local:cubic($t, $w * 1.15, $w * 0.78, 0)
+        return (local:xy($x - $n[1] * $off, $y - $n[2] * $off),
+          local:xy($x + $n[1] * $off, $y + $n[2] * $off))
       };
 
       declare function local:veins($p, $n, $w) {
-        string-join(for $t in (0.1, 0.22, 0.34, 0.46, 0.58, 0.7)
-          return concat('M', local:beside($p, $n, $w, $t, 0), ' Q', local:beside($p, $n, $w, $t + 0.07, 0.55), ' ',
-            local:beside($p, $n, $w, $t + 0.21, 0.88)), ' ')
+        let $segments := for $t in (0.1, 0.22, 0.34, 0.46, 0.58, 0.7)
+          let $start := local:xy(local:cubic($t, $p[1], $p[3], $p[5]), local:cubic($t, $p[2], $p[4], $p[6])),
+            $control := local:pair($p, $n, $w, $t + 0.07, 0.55), $end := local:pair($p, $n, $w, $t + 0.21, 0.88)
+          for $side in (1, 2)
+          return concat('M', $start, ' Q', $control[$side], ' ', $end[$side])
+        return (string-join($segments[position() mod 2 = 1], ' '), string-join($segments[position() mod 2 = 0], ' '))
       };
 
       (: The midrib tapers from the base to a point at the tip. :)
@@ -149,18 +154,21 @@
           $x2 := $x3 - 0.36 * $length * math:cos($angle - $bend),
           $y2 := $y3 - $side * 0.36 * $length * math:sin($angle - $bend),
           $n := (math:sin($angle), -$side * math:cos($angle)),
-          $p := ($x1, $y1, $x2, $y2, $x3, $y3)
+          $p := ($x1, $y1, $x2, $y2, $x3, $y3),
+          $lower := local:half($p, $n, -$wide)
         return <g transform="translate({local:xy(local:nodeX($i) + 9, local:nodeY($i) + $side * 6)})">
           <path d="M-10,{-$side * 6} Q-3,{-$side * 5.5} 1,{$side}" fill="none" stroke="{$stemInk}"
             stroke-width="{$stemWidth * 0.9}" stroke-linecap="round"/>
-          <path d="{local:half($p, $n, -$wide)}" fill="{$fore}"/>
-          <path d="{local:half($p, $n, -$wide)}" fill="url(#gradLaurelLeaf)"/>
+          <path d="{$lower}" fill="{$fore}"/>
+          <path d="{$lower}" fill="url(#gradLaurelLeaf)"/>
           <path d="{local:half($p, $n, $wide)}" fill="{$highlight}"/>
-          {if ($veins) then (
-            <path d="{local:veins($p, $n, -$wide)}" fill="none" stroke="{$highlight}" stroke-opacity="0.5"
-              stroke-width="0.9"/>,
-            <path d="{local:veins($p, $n, $wide)}" fill="none" stroke="{$fore}" stroke-opacity="0.5"
-              stroke-width="0.9"/>)
+          {if ($veins) then
+            let $paths := local:veins($p, $n, $wide)
+            return (
+              <path d="{$paths[1]}" fill="none" stroke="{$highlight}" stroke-opacity="0.5"
+                stroke-width="0.9"/>,
+              <path d="{$paths[2]}" fill="none" stroke="{$fore}" stroke-opacity="0.5"
+                stroke-width="0.9"/>)
           else ()}
           <path d="{local:midrib($p, $n)}" fill="{$shade}" fill-opacity="0.45"/>
         </g>
@@ -225,25 +233,37 @@
     </g>
 
     <g id="laurelBand">
-      <xvg:query>
-        let $d := local:stem()
-        return (
-          <path d="{$d}" fill="none" stroke="{$stemInk}" stroke-width="{$stemWidth}"/>,
-          <path d="{$d}" transform="translate(0,{-0.22 * $stemWidth})" fill="none" stroke="{$highlight}"
-            stroke-opacity="0.7" stroke-width="{0.28 * $stemWidth}"/>)
-      </xvg:query>
+      <g id="laurelStem">
+        <xvg:query>
+          let $d := local:stem()
+          return (
+            <path d="{$d}" fill="none" stroke="{$stemInk}" stroke-width="{$stemWidth}"/>,
+            <path d="{$d}" transform="translate(0,{-0.22 * $stemWidth})" fill="none" stroke="{$highlight}"
+              stroke-opacity="0.7" stroke-width="{0.28 * $stemWidth}"/>)
+        </xvg:query>
+      </g>
       <xvg:query>for $i in 0 to 7 return local:leaf($i)</xvg:query>
-      <xvg:query>for $i in 8 to 15 return local:leaf($i)</xvg:query>
-      <xvg:query>if ($berries > 0) then for $i in 0 to 15 return local:cluster($i) else ()</xvg:query>
+      <xvg:query>for $i in 8 to 12 return local:leaf($i)</xvg:query>
+      <g id="laurelEndLeaves">
+        <xvg:query>for $i in 13 to 15 return local:leaf($i)</xvg:query>
+      </g>
+      <xvg:query>if ($berries > 0) then for $i in 0 to 14 return local:cluster($i) else ()</xvg:query>
+      <g id="laurelEndBerries">
+        <xvg:query>if ($berries > 0) then local:cluster(15) else ()</xvg:query>
+      </g>
     </g>
 
-    <!-- The second copy carries the last leaves and berries across the horizontal repeat. -->
+    <!-- At their largest, only the last three leaves and the final berry cluster can cross the join. -->
 
     <pattern id="pidBandsLaurel" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
       viewBox="0 0 1024 128" preserveAspectRatio="none">
       <rect width="1024" height="128" fill="param(ground)"/>
       <use href="#laurelBand"/>
-      <use href="#laurelBand" x="-1024"/>
+      <g transform="translate(-1024,0)">
+        <use href="#laurelStem"/>
+        <use href="#laurelEndLeaves"/>
+        <use href="#laurelEndBerries"/>
+      </g>
     </pattern>
   </defs>
 

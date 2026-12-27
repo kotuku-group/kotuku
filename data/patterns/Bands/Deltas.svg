@@ -151,12 +151,12 @@
 
     <g id="deltaRing" fill="none" stroke-linecap="{if ($dots) then 'round' else 'butt'}"
       transform="translate(0,{$centre}) scale({$triangleSize})">
-      <xvg:query>local:paint('ring', $ring, $accentInk)</xvg:query>
+      <xvg:query>if ($triangleSize > 0) then local:paint('ring', $ring, $accentInk) else ()</xvg:query>
     </g>
 
     <g id="deltaRingInverted" fill="none" stroke-linecap="{if ($dots) then 'round' else 'butt'}"
       transform="translate(0,{120 - $centre}) scale({$triangleSize},{-$triangleSize})">
-      <xvg:query>local:paint('ring', $ring, $secondaryInk)</xvg:query>
+      <xvg:query>if ($triangleSize > 0) then local:paint('ring', $ring, $secondaryInk) else ()</xvg:query>
     </g>
 
     <pattern id="pidBandsDeltas" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
@@ -166,9 +166,7 @@
         <g clip-path="url(#deltaEdges)">
           <xvg:query>local:paint('zigzag', $diagonal, $fore)</xvg:query>
         </g>
-        <g xvg:if="$railSize > 0">
-          <xvg:query>local:paint('rails', $rail, $fore)</xvg:query>
-        </g>
+        <xvg:query>if ($railSize > 0) then local:paint('rails', $rail, $fore) else ()</xvg:query>
       </g>
       <g xvg:if="$triangleSize > 0">
         <use href="#deltaRing" x="60"/>

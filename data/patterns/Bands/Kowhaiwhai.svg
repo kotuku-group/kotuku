@@ -4,7 +4,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
   width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
   <title>Kōwhaiwhai</title>
-  <desc>A horizontal border in the style of Māori kōwhaiwhai, with koru on a wave, line or zigzag, or spirals.</desc>
+  <desc>A horizontal border in the style of Māori kōwhaiwhai, with koru on a wave, line or zigzag, spirals, or
+    kākābeak flowers.</desc>
 
   <defs>
     <xvg:params>
@@ -16,6 +17,7 @@
           <xvg:option value="spiral" label="Spiral"/>
           <xvg:option value="paired" label="Paired Koru"/>
           <xvg:option value="zigzag" label="Zigzag"/>
+          <xvg:option value="kakabeak" label="Kākābeak"/>
         </xvg:param>
         <xvg:param name="mirror" type="bool" default="false" label="Mirror"
           desc="Draws the design at half size above its own reflection."/>
@@ -24,7 +26,8 @@
           desc="Scale of the round koru tips.  Zero leaves plain rounded ends.  Not used by the spiral design."/>
         <xvg:param name="shootSize" type="number" default="1" min="0" max="1.2" step="0.05" clamp="true"
           label="Shoot Size"
-          desc="Scale of the width of the smaller inner shoots.  Zero hides them.  Not used by the spiral design."/>
+          desc="Scale of the width of the smaller inner shoots.  Zero hides them.  Not used by the spiral and kākābeak
+            designs."/>
         <xvg:param name="turns" type="number" default="1" min="0.75" max="2" step="0.05" clamp="true"
           label="Spiral Turns" desc="Turns in each arm of the spiral design."/>
         <xvg:param name="chevronSize" type="number" default="1" min="0" max="1.1" step="0.05" clamp="true"
@@ -61,7 +64,7 @@
          tile stays sharp when the rails or the size of the band change the scale. -->
 
     <xvg:let name="span" expr="if ($design = 'spiral') then 200 else if ($design = 'paired') then 176
-      else if ($design = 'zigzag') then 464 else 384"/>
+      else if ($design = 'zigzag') then 464 else if ($design = 'kakabeak') then 256 else 384"/>
     <xvg:let name="scale" expr="(1 - $railSize div 64) * (if ($mirror) then 0.5 else 1)"/>
     <xvg:let name="bandWidth" expr="round($span * $scale)"/>
     <xvg:let name="tileWidth" expr="max((1, round($bandWidth * $size div 128)))"/>
@@ -82,10 +85,12 @@
          nx,ny is the direction from there to the inside of the curl. :)
 
       declare function local:koru($d, $width, $m, $size, $x, $y, $nx, $ny) {
+        local:line($d, $width, $m), local:tip($width, $m, $size, $x, $y, $nx, $ny)
+      };
+
+      declare function local:tip($width, $m, $size, $x, $y, $nx, $ny) {
         let $h := $width * 0.5, $r := max(($h, $size * $koruSize))
-        return (
-          local:line($d, $width, $m),
-          <circle cx="{$x + ($r - $h) * $nx}" cy="{$y + ($r - $h) * $ny}" r="{$r - $h * (1 - $m)}" stroke="none"/>)
+        return <circle cx="{$x + ($r - $h) * $nx}" cy="{$y + ($r - $h) * $ny}" r="{$r - $h * (1 - $m)}" stroke="none"/>
       };
 
       declare function local:shoot($d, $width, $m, $size, $x, $y, $nx, $ny) {
@@ -130,6 +135,87 @@
       declare variable $local:zigzag := 'M-464,118 L-232,10 0,118 232,10 464,118 696,10 928,118';
       declare variable $local:divide := 'M12,76 C60,72 82,34 100,0 S140,-72 188,-76';
 
+      (: The zigzag of the kakabeak design runs between $kakaTop and its reflection, which puts the points of the
+         stroke on the edges of the band.  $kakaRun is the length of the line for each unit across. :)
+
+      declare variable $local:kakaStem := $strokeWidth * 0.8;
+      declare variable $local:kakaWidth := $strokeWidth * 0.55;
+      declare variable $local:kakaTop :=
+        let $k := $local:kakaStem * 0.5, $q := 1 - $k * $k div 4096, $p := $k * $k div 32
+        return (math:sqrt($p * $p + 8 * $k * $k * $q) - $p) div (2 * $q);
+      declare variable $local:kakaSlope := 1 - $local:kakaTop div 64;
+      declare variable $local:kakaRun := math:sqrt(1 + $local:kakaSlope * $local:kakaSlope);
+
+      declare function local:kakaLine() {
+        concat('M-256,', $local:kakaTop, string-join(for $i in -1 to 4
+          return concat(' L', $i * 128, ',', if ($i mod 2 = 0) then $local:kakaTop else 128 - $local:kakaTop), ''))
+      };
+
+      (: Height of the zigzag at $x, from 0 to 256. :)
+
+      declare function local:kakaY($x) { $local:kakaTop + $local:kakaSlope * (128 - abs(128 - $x)) };
+
+      (: The curve through the beak.  The tip on the left rests on the zigzag and the bend on the right touches it,
+         which is what separates the colours.  Find both points from the widths, with a small overlap. :)
+
+      declare function local:kakaTip() {
+        let $h := $local:kakaWidth * 0.5, $r := max(($h, 9 * $koruSize))
+        return local:kakaY(65 + $r - $h) - ($local:kakaStem * 0.5 + $r - 1) * $local:kakaRun
+      };
+
+      declare function local:kakaBend() {
+        let $sin := $local:kakaSlope div $local:kakaRun, $cos := 1 div $local:kakaRun, $y := 72.5 - 24 * (1 - $cos),
+          $x := 256 - ($y + ($local:kakaStem * 0.5 + $local:kakaWidth * 0.4 - 0.8) * $local:kakaRun - $local:kakaTop)
+            div $local:kakaSlope
+        return ($x, $y, $cos, -$sin)
+      };
+
+      (: The curve in five pieces, each as the points of a cubic curve and its width at both ends.  The line narrows
+         to half of its width on the way to the small koru. :)
+
+      declare function local:kakaPiece($i) {
+        let $b := local:kakaBend(), $low := $b[1] + 24 * $b[4], $x := $b[1] + 15 * (1 + $b[4]), $y := $b[2] - 15 * $b[3]
+        return if ($i = 1) then (65, local:kakaTip(), 64, 36, 70, 27.5, 80, 27.5, 1, 1)
+          else if ($i = 2) then (80, 27.5, 100, 27.5, 111, 72.5, $low, 72.5, 1, 0.85)
+          else if ($i = 3) then ($low, 72.5, $b[1] + 24 * $b[4] + 6, 72.5, $b[1] - 6 * $b[3], $b[2] - 6 * $b[4],
+            $b[1], $b[2], 0.85, 0.8)
+          else if ($i = 4) then ($b[1], $b[2], $b[1] + 4.4 * $b[3], $b[2] + 4.4 * $b[4], $x, $y + 4.4,
+            $x, $y, 0.8, 0.65)
+          else ($x, $y, $x, $y - 6.8, $x - 4.8, $y - 12, $x - 11, $y - 12, 0.65, 0.5)
+      };
+
+      (: Points along one side of a piece.  Follow the second side backwards to close the outline. :)
+
+      declare function local:kakaSide($i, $side, $width) {
+        let $p := local:kakaPiece($i), $n := if ($i = 2) then 36 else 12
+        return string-join(for $k in 0 to $n
+          let $t := (if ($side > 0) then $k else $n - $k) div $n, $s := 1 - $t,
+            $dx := $s * $s * ($p[3] - $p[1]) + 2 * $s * $t * ($p[5] - $p[3]) + $t * $t * ($p[7] - $p[5]),
+            $dy := $s * $s * ($p[4] - $p[2]) + 2 * $s * $t * ($p[6] - $p[4]) + $t * $t * ($p[8] - $p[6]),
+            $h := $side * $width * 0.5 * ($s * $p[9] + $t * $p[10]) div math:sqrt($dx * $dx + $dy * $dy)
+          return concat(' ',
+            $s * $s * $s * $p[1] + 3 * $s * $t * ($s * $p[3] + $t * $p[5]) + $t * $t * $t * $p[7] - $h * $dy, ',',
+            $s * $s * $s * $p[2] + 3 * $s * $t * ($s * $p[4] + $t * $p[6]) + $t * $t * $t * $p[8] + $h * $dx), '')
+      };
+
+      (: The left of the curve, as far as the bend, is the edge of the coloured field. :)
+
+      declare function local:kakaCurve() {
+        concat('M65,', local:kakaTip(), string-join(for $i in 1 to 3 let $p := local:kakaPiece($i)
+          return concat(' C', $p[3], ',', $p[4], ' ', $p[5], ',', $p[6], ' ', $p[7], ',', $p[8]), ''))
+      };
+
+      (: The outline of the beak, in from the right as far as its highest point, and on to the left. :)
+
+      declare function local:kakaCrest() {
+        concat(' C174,22 142,', $local:kakaWidth * 0.5, ' 104,', $local:kakaWidth * 0.5)
+      };
+
+      declare function local:kakaField() {
+        concat(local:kakaCurve(), ' L200,', local:kakaY(200), local:kakaCrest(), ' V-20 H0 V', $local:kakaTop,
+          ' L65,', local:kakaY(65), 'Z')
+      };
+
       (: One motif of each design.  The remainder of the repeat is made of reflected copies.  Lift the
          tips and shoots of the paired and zigzag designs clear of the line as the strokes widen. :)
 
@@ -148,6 +234,16 @@
             local:koru('M160,44 C146,24 122,16 94,16 C56,16 19,44 19,74', $strokeWidth, $m, 14, 19, 74, 1, 0),
             local:shoot(concat('M44,37 C52,48 62,', $y, ' 78,', $y, ' C92,', $y, ' 98,', $y - 5, ' 98,', $y - 12),
               $strokeWidth * 0.75, $m, 11.5, 98, $y - 12, -1, 0))
+        else if ($design = 'kakabeak') then
+          let $w := $local:kakaWidth, $end := local:kakaPiece(5)
+          return (
+            local:line(concat('M200,', local:kakaY(200), local:kakaCrest(), ' C80,', $w * 0.5,
+              ' 53.4,14 53.4,33 C53.4,42 57,51 64,', local:kakaY(64)), $w, $m),
+            <path stroke="none" d="{concat('M',
+              string-join(for $i in 1 to 5 return local:kakaSide($i, 1, $w * $m), ''),
+              string-join(for $i in 1 to 5 return local:kakaSide(6 - $i, -1, $w * $m), ''), 'Z')}"/>,
+            local:tip($w, $m, 9, 65, local:kakaTip(), 1, 0),
+            local:tip($w * 0.5, $m, 6, $end[7], $end[8], 0, 1))
         else
           (: Align the outer edges of the stem and the long shoot where they part. :)
           let $root := 114 + $m * $strokeWidth * (0.55 - 0.45 * $shootSize)
@@ -159,9 +255,10 @@
 
       declare function local:stem($m) {
         if ($design = 'spiral') then (
-          local:line(local:spiral(), $armWidth, $m), local:line($local:divide, $strokeWidth, $m))
+          local:line($spiral, $armWidth, $m), local:line($local:divide, $strokeWidth, $m))
         else if ($design = 'paired') then local:line('M-176,64 H352', $strokeWidth * 0.6, $m)
         else if ($design = 'zigzag') then local:line($local:zigzag, $strokeWidth * 1.1, $m)
+        else if ($design = 'kakabeak') then local:line(local:kakaLine(), $local:kakaStem, $m)
         else local:line($local:wave, $strokeWidth * 1.1, $m)
       };
 
@@ -181,6 +278,8 @@
           else if ($design = 'paired') then ('scale(1,1)', 'translate(0,128) scale(1,-1)')
           else if ($design = 'zigzag') then ('scale(1,1)', 'scale(-1,1)', 'translate(464,0) scale(-1,1)',
             'translate(232,128) scale(1,-1)', 'translate(232,128) scale(-1,-1)')
+          else if ($design = 'kakabeak') then ('scale(1,1)', 'translate(128,128) scale(1,-1)',
+            'translate(-128,128) scale(1,-1)')
           else ('scale(1,1)', 'translate(192,128) scale(1,-1)', 'translate(-192,128) scale(1,-1)'))
         return <use href="{$id}" transform="{$place}"/>
       };
@@ -191,12 +290,19 @@
       };
     ]]></xvg:prolog>
 
+    <!-- The field, outline and centre stripe follow the same spiral. -->
+
+    <xvg:let name="spiral" expr="if ($design = 'spiral') then local:spiral() else ()"/>
+
     <g id="maoriMotif">
       <xvg:query>if ($design = 'spiral') then local:stem(1) else local:motif(1)</xvg:query>
     </g>
 
     <g id="maoriMotifCentre">
-      <xvg:query>if ($design = 'spiral') then local:stem(0.36) else local:motif(0.36)</xvg:query>
+      <xvg:query>
+        if ($pathStyle = 'solid') then ()
+        else if ($design = 'spiral') then local:stem(0.36) else local:motif(0.36)
+      </xvg:query>
     </g>
 
     <g id="maoriStrokes" stroke-linecap="round" stroke-linejoin="miter">
@@ -204,7 +310,7 @@
     </g>
 
     <g id="maoriCentres" stroke-linecap="round" stroke-linejoin="miter">
-      <xvg:query>local:strokes(0.36)</xvg:query>
+      <xvg:query>if ($pathStyle = 'solid') then () else local:strokes(0.36)</xvg:query>
     </g>
 
     <!-- The channel of the double style is transparent, which leaves both backgrounds visible. -->
@@ -225,7 +331,7 @@
     <g id="maoriField">
       <xvg:query>
         if ($design = 'spiral') then (
-          <path fill="{$paperB}" d="{local:spiral()} L{substring($local:divide, 2)}Z"/>,
+          <path fill="{$paperB}" d="{$spiral} L{substring($local:divide, 2)}Z"/>,
           if ($chevronSize > 0) then (
             <use href="#maoriChevron"/>,
             <use href="#maoriChevron" transform="scale(-1,-1)"/>)
@@ -234,10 +340,21 @@
       </xvg:query>
     </g>
 
+    <!-- A beak and the corner to its left, which take the background colour from the other side of the zigzag. -->
+
+    <g id="maoriBeak">
+      <xvg:query>if ($design = 'kakabeak') then <path d="{local:kakaField()}"/> else ()</xvg:query>
+    </g>
+
     <g id="maoriArtwork">
       <xvg:query>
         if ($design = 'spiral') then local:copies('#maoriField')
         else if ($design = 'paired') then <path fill="{$paperB}" d="M-8,64 H{$span + 8} V148 H-8Z"/>
+        else if ($design = 'kakabeak') then (
+          <path fill="{$paperB}" d="{local:kakaLine()} V148 H-256Z"/>,
+          <use href="#maoriBeak" fill="{$paperB}"/>,
+          <use href="#maoriBeak" fill="{$paperA}" transform="translate(128,128) scale(1,-1)"/>,
+          <use href="#maoriBeak" fill="{$paperA}" transform="translate(-128,128) scale(1,-1)"/>)
         else <path fill="{$paperB}" d="{if ($design = 'zigzag') then concat($local:zigzag, ' V-20 H-464Z')
           else concat($local:wave, ' V148 H-360Z')}"/>
       </xvg:query>

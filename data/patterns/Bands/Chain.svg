@@ -1,0 +1,251 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
+  <title>Chain</title>
+  <desc>A horizontal chain of interlocking oval, circular and rectangular metal links.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Chain">
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the band.  The repeat scales with it."/>
+        <xvg:param name="shape" default="circle" label="Shape">
+          <xvg:option value="mixed" label="Mixed"/>
+          <xvg:option value="oval" label="Oval"/>
+          <xvg:option value="circle" label="Circular"/>
+          <xvg:option value="rectangle" label="Rectangular"/>
+        </xvg:param>
+        <xvg:param name="turned" type="bool" default="false" label="Turned Links"
+          desc="Joins the links with others that are seen edge on."/>
+        <xvg:param name="linkSize" type="number" default="1" min="0.4" max="1.1" step="0.05" clamp="true"
+          label="Link Size" desc="Scale of the chain and its repeat within the band."/>
+        <xvg:param name="stretch" type="number" default="1" min="0.6" max="2" step="0.05" clamp="true"
+          label="Stretch" desc="Length of the oval, rectangular and turned links."/>
+        <xvg:param name="wireWidth" type="number" default="16" min="6" max="22" step="0.5" clamp="true"
+          label="Wire Width" desc="Thickness of the metal."/>
+        <xvg:param name="slack" type="number" default="3" min="0" max="14" step="0.5" clamp="true" label="Slack"
+          desc="How loosely the links hang together.  Zero pulls the chain tight."/>
+        <xvg:param name="corner" type="number" default="9" min="1" max="20" step="0.5" clamp="true" label="Corners"
+          desc="Rounding of the rectangular links."/>
+        <xvg:param name="reverse" type="bool" default="false" label="Reverse Weave"
+          desc="Swaps the upper link at the crossings when Turned Links is off."/>
+      </xvg:group>
+
+      <xvg:group label="Finish">
+        <xvg:param name="pathStyle" default="metal" label="Path Style">
+          <xvg:option value="metal" label="Metal"/>
+          <xvg:option value="solid" label="Solid"/>
+        </xvg:param>
+        <xvg:param name="gap" type="number" default="3" min="0.5" max="6" step="0.25" clamp="true"
+          label="Crossing Gap" desc="Clear space beside the upper link in the solid style."/>
+        <xvg:param name="fore" type="colour" default="#8d969e" label="Links"/>
+        <xvg:param name="accent" type="colour" default="none" label="Alternate Links"
+          desc="Colour of every second link, or of the turned links.  None follows Links."/>
+        <xvg:param name="highlight" type="colour" default="#ffffff" label="Highlight"/>
+        <xvg:param name="shade" type="colour" default="#10151b50" label="Shade"/>
+        <xvg:param name="ground" type="colour" default="#00000000" label="Background"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="otherInk" expr="if ($accent = ('', 'none')) then $fore else $accent"/>
+    <xvg:let name="solid" expr="$pathStyle = 'solid'"/>
+    <xvg:let name="twoInks" expr="$otherInk != $fore"/>
+    <xvg:let name="otherMask" expr="if ($twoInks) then '#000' else '#fff'"/>
+
+    <!-- Each link reaches past the end of the next by the overlap, which leaves room for the slack without
+         letting the neighbours of a circular link meet inside it. -->
+
+    <xvg:let name="overlap" expr="min(($wireWidth + $slack + (if ($solid) then $gap else 0), 45 - $wireWidth div 2))"/>
+    <xvg:let name="count" expr="if ($shape = 'mixed') then 6 else 2"/>
+    <xvg:let name="turnedHalf" expr="max((36 * $stretch, $overlap + $wireWidth * 0.6 + 1))"/>
+
+    <xvg:prolog><![CDATA[
+      declare function local:n($v) { round($v * 100) div 100 };
+
+      (: Every link is a rounded rectangle, as its half length, half height and corner radius along the middle of the
+         wire.  An oval has fully rounded ends.  Rectangular links alternate between two heights when they
+         interlock, as their sides would otherwise lie on top of each other. :)
+
+      declare function local:link($i) {
+        let $k := ($i + 4 * $count) mod $count, $least := $overlap + $wireWidth div 2 + 1
+        return if ($shape = 'circle' or ($shape = 'mixed' and $k mod 3 = 1)) then (46, 46, 46)
+        else if ($shape = 'oval' or $k mod 3 = 0 and $shape = 'mixed') then
+          (max((66 * $stretch, $least, 39)), 38, 38)
+        else
+          let $tall := if ($shape = 'mixed') then 23 else if ($turned) then 36 else if ($k = 0) then 44
+            else min((25, 41 - $wireWidth - $overlap * 0.1))
+          return (max((54 * $stretch, $least)), $tall, min(($corner, $tall)))
+      };
+
+      (: Distance from the centre of one link to the next. :)
+
+      declare function local:advance($i) {
+        local:link($i)[1] + local:link($i + 1)[1] - $overlap
+          + (if ($turned) then 2 * $turnedHalf - $overlap else 0)
+      };
+
+      declare function local:x($i) {
+        if ($shape != 'mixed') then $i * local:advance(0)
+        else if ($i > 0) then sum(for $j in 0 to $i - 1 return local:advance($j))
+        else -sum(for $j in $i to -1 return local:advance($j))
+      };
+
+      (: The outline of a link, moved outwards by $out. :)
+
+      declare function local:ring($i, $out) {
+        let $l := local:link($i), $x := local:x($i), $a := $l[1] + $out, $b := $l[2] + $out,
+          $r := max((0, $l[3] + $out)), $c := concat('A', $r, ',', $r, ' 0 0 1 ')
+        return concat('M', $x, ',', 64 - $b, 'H', $x + $a - $r, $c, $x + $a, ',', 64 - $b + $r, 'V', 64 + $b - $r,
+          $c, $x + $a - $r, ',', 64 + $b, 'H', $x - $a + $r, $c, $x - $a, ',', 64 + $b - $r, 'V', 64 - $b + $r,
+          $c, $x - $a + $r, ',', 64 - $b, 'Z')
+      };
+
+      (: The part from the top of a link to its right end, which passes over the next link.  The reverse weave uses
+         the part from the bottom. :)
+
+      declare function local:quarter($i, $over) {
+        let $l := local:link($i), $x := local:x($i), $v := if ($reverse) then 1 else -1
+        return concat('M', $x - $over, ',', 64 + $v * $l[2], 'H', $x + $l[1] - $l[3], 'A', $l[3], ',', $l[3], ' 0 0 ',
+          if ($reverse) then '0 ' else '1 ', $x + $l[1], ',', 64 + $v * ($l[2] - $l[3]), 'V', 64 - $v * $over)
+      };
+
+      (: A link that is seen edge on. :)
+
+      declare function local:bar($i) {
+        let $x := local:x($i) + local:link($i)[1] - $overlap
+        return concat('M', $x, ',64H', $x + 2 * $turnedHalf)
+      };
+
+      (: The metal is built up in layers that narrow towards the light, which falls from the upper left.  Tones run
+         from shade at -1 to highlight at 1, and lift slightly at the rim, where light is reflected back. :)
+
+      declare variable $layers := 16;
+
+      declare function local:tones($ink) {
+        for $t in (-0.62, -0.72, -0.74, -0.66, -0.54, -0.42, -0.3, -0.19, -0.09, 0, 0.1, 0.22, 0.38, 0.58, 0.78,
+          0.94)
+        return (if ($t > 0) then xvg:mix-colour($ink, $highlight, $t) else xvg:mix-colour($ink, $shade, -$t),
+          $ink)[1]
+      };
+
+      declare function local:metal($d, $tones) {
+        for $k in 1 to $layers
+        let $w := $wireWidth * (1 - ($k - 1) div $layers), $lift := ($wireWidth - $w) div 2
+        return <path d="{$d}" transform="translate({local:n(-0.28 * $lift)},{local:n(-0.5 * $lift)})"
+          stroke="{$tones[$k]}" stroke-width="{$w}"/>
+      };
+
+      (: The soft shadow of $d on link $i. :)
+
+      declare function local:shadow($d, $i) {
+        <g clip-path="url(#clipChain{$i + 2})" stroke-opacity="0.16"
+          stroke="{if ($turned) then $shade else 'url(#gradChainShadow)'}">{
+          for $k in 0 to 5 return <path d="{$d}" transform="translate(1,2)"
+            stroke-width="{$wireWidth + 1 + 1.7 * $k}"/>
+        }</g>
+      };
+
+      declare function local:inkOf($i, $a, $b) { if ($turned or ($i + 4) mod 2 = 0) then $a else $b };
+
+      (: The links, each of which lies on top of the one before. :)
+
+      declare function local:links() {
+        let $main := local:tones($fore),
+          $other := if ($twoInks and not($turned)) then local:tones($otherInk) else $main
+        for $i in -1 to $count + 1
+        let $d := local:ring($i, 0)
+        return if ($turned) then local:metal($d, $main)
+        else (local:shadow($d, $i - 1),
+          <g id="chainLink{$i + 2}">{local:metal($d, local:inkOf($i, $main, $other))}</g>)
+      };
+
+      (: The turned links, or the quarter of each link that has to be brought back to the top.  Its opacity makes
+         the group blend as a whole, which would otherwise leave a line along the edge of the clip path. :)
+
+      declare function local:crossings() {
+        let $tones := if ($turned) then local:tones($otherInk) else ()
+        for $i in -1 to $count
+        return if ($turned) then
+          let $d := local:bar($i)
+          return (local:shadow($d, $i), local:shadow($d, $i + 1), local:metal($d, $tones))
+        else (local:shadow(local:quarter($i, 0), $i + 1),
+          <g clip-path="url(#clipChainQuarter{$i + 2})" opacity="0.999"><use href="#chainLink{$i + 2}"/></g>)
+      };
+
+      (: The solid style, for use in a mask. :)
+
+      declare function local:cut($a, $b) {
+        for $i in -1 to $count + 1
+        let $d := local:ring($i, 0)
+        return (<path d="{$d}" stroke="#000" stroke-width="{$wireWidth + 2 * $gap}"/>,
+          <path d="{$d}" stroke="{local:inkOf($i, $a, $b)}" stroke-width="{$wireWidth}"/>),
+        for $i in -1 to $count
+        return if ($turned) then
+          let $d := local:bar($i)
+          return (<path d="{$d}" stroke="#000" stroke-width="{$wireWidth + 2 * $gap}"/>,
+            <path d="{$d}" stroke="{$b}" stroke-width="{$wireWidth}"/>)
+        else (<path d="{local:quarter($i, 0)}" stroke="#000" stroke-linecap="butt"
+            stroke-width="{$wireWidth + 2 * $gap}"/>,
+          <path d="{local:quarter($i, 1)}" stroke="{local:inkOf($i, $a, $b)}" stroke-linecap="butt"
+            stroke-width="{$wireWidth}"/>)
+      };
+    ]]></xvg:prolog>
+
+    <!-- Round the repeat to a whole number of pixels so that the tile stays sharp at any size. -->
+
+    <xvg:let name="repeat" expr="local:x($count)"/>
+    <xvg:let name="patternWidth" expr="$repeat * $linkSize"/>
+    <xvg:let name="tileWidth" expr="max((1, round($patternWidth * $size div 128)))"/>
+
+    <!-- Links that lie side by side do not shade each other along the middle, where neither is on top. -->
+
+    <linearGradient id="gradChainShadow" gradientUnits="userSpaceOnUse" x1="0" y1="50" x2="0" y2="78">
+      <stop offset="0" stop-color="param(shade)"/>
+      <stop offset="0.5" stop-color="param(shade)" stop-opacity="0"/>
+      <stop offset="1" stop-color="param(shade)"/>
+    </linearGradient>
+
+    <xvg:query>
+      if ($solid) then () else for $i in -2 to $count + 1 return (
+        <clipPath id="clipChain{$i + 2}">
+          <path clip-rule="evenodd" d="{local:ring($i, $wireWidth div 2)} {local:ring($i, -$wireWidth div 2)}"/>
+        </clipPath>,
+        if ($turned or $i = -2 or $i > $count) then () else
+          <clipPath id="clipChainQuarter{$i + 2}">
+            <rect x="{local:x($i)}" y="{if ($reverse) then 64 else -10}" width="{local:link($i)[1] + 20}" height="74"/>
+          </clipPath>)
+    </xvg:query>
+
+    <g id="chainMetal" fill="none" stroke-linecap="round">
+      <xvg:query>if ($solid) then () else local:links()</xvg:query>
+      <xvg:query>if ($solid) then () else local:crossings()</xvg:query>
+    </g>
+
+    <mask id="maskChain" maskUnits="userSpaceOnUse" x="0" y="0" width="{$repeat}" height="128">
+      <g fill="none" stroke-linecap="round">
+        <xvg:query>if ($solid) then local:cut('#fff', $otherMask) else ()</xvg:query>
+      </g>
+    </mask>
+
+    <mask id="maskChainOther" maskUnits="userSpaceOnUse" x="0" y="0" width="{$repeat}" height="128">
+      <g fill="none" stroke-linecap="round">
+        <xvg:query>if ($solid and $twoInks) then local:cut('#000', '#fff') else ()</xvg:query>
+      </g>
+    </mask>
+
+    <pattern id="pidBandsChain" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 {$patternWidth} 128" preserveAspectRatio="none">
+      <rect width="{$patternWidth}" height="128" fill="param(ground)"/>
+      <g transform="translate(0,64) scale({$linkSize}) translate(0,-64)">
+        <use href="#chainMetal"/>
+        <rect xvg:if="$solid" width="{$repeat}" height="128" fill="param(fore)" mask="url(#maskChain)"/>
+        <rect xvg:if="$solid and $twoInks" width="{$repeat}" height="128" fill="{$otherInk}"
+          mask="url(#maskChainOther)"/>
+      </g>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBandsChain)"/>
+</svg>

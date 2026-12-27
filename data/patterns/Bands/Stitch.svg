@@ -130,13 +130,14 @@
       viewBox="0 0 {$span} {$height}" preserveAspectRatio="none">
       <rect width="{$span}" height="{$height}" fill="param(ground)"/>
       <xvg:query>
+        let $contained := $design = ('cross', 'running') and $spacing > 0
         for $row in 0 to $rows - 1
         let $shift := if ($stagger and $row mod 2 = 1) then -$pitch div 2 else 0,
           $y := 128 * (if ($reverse) then $row + 1 else $row)
         return <g transform="translate({$shift},{$y}) scale(1,{if ($reverse) then -1 else 1})">
-          <use href="#stitchRepeat" x="{-$span}"/>
+          {if ($contained) then () else <use href="#stitchRepeat" x="{-$span}"/>}
           <use href="#stitchRepeat"/>
-          <use href="#stitchRepeat" x="{$span}"/>
+          {if ($contained and $shift = 0) then () else <use href="#stitchRepeat" x="{$span}"/>}
         </g>
       </xvg:query>
     </pattern>

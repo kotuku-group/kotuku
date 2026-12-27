@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="{$tileWidth}" height="{$size}" viewBox="0 0 {$tileWidth} {$size}" preserveAspectRatio="xMidYMid slice">
+  <title>Tile</title>
+  <desc>Courses of simple tiled blocks along a horizontal border, with a choice of paving layouts, joints and
+    bevels.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Layout">
+        <xvg:param name="size" type="int" default="128" min="8" max="512" step="1" clamp="true" label="Size"
+          desc="Height of the band.  The repeat scales with it."/>
+        <xvg:param name="courses" type="int" default="3" min="1" max="12" step="1" clamp="true" label="Courses"
+          desc="Number of rows of blocks, which divide the height of the band between them."/>
+        <xvg:param name="layout" default="running" label="Layout">
+          <xvg:option value="running" label="Running Bond"/>
+          <xvg:option value="stack" label="Stacked"/>
+          <xvg:option value="checker" label="Checker"/>
+          <xvg:option value="flemish" label="Flemish Bond"/>
+          <xvg:option value="ashlar" label="Ashlar"/>
+          <xvg:option value="basketWeave" label="Basket Weave"/>
+          <xvg:option value="herringbone" label="Herringbone"/>
+          <xvg:option value="hexagon" label="Hexagons"/>
+          <xvg:option value="octagon" label="Octagons"/>
+          <xvg:option value="diamond" label="Diamonds"/>
+        </xvg:param>
+        <xvg:param name="stretch" type="number" default="1" min="0.5" max="4" step="0.05" clamp="true"
+          label="Stretch" desc="Length of the blocks relative to the usual shape for the layout.  Basket weave and
+          herringbone use the nearest whole multiple of the width."/>
+        <xvg:param name="rowOffset" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true"
+          label="Row Offset" desc="Shift from one course to the next in running bond, as a share of a block."/>
+      </xvg:group>
+
+      <xvg:group label="Blocks">
+        <xvg:param name="jointWidth" type="number" default="4" min="0" max="16" step="0.5" clamp="true"
+          label="Joint Width" desc="Space between the blocks, where the band is 128 high."/>
+        <xvg:param name="edgeJoints" type="bool" default="false" label="Edge Joints"
+          desc="Adds a joint along the top and bottom of the band, beside the straight edges of blocks."/>
+        <xvg:param name="cornerRadius" type="number" default="0" min="0" max="32" step="0.5" clamp="true"
+          label="Corner Radius"/>
+        <xvg:param name="edgeSoftness" type="number" default="0" min="0" max="8" step="0.25" clamp="true"
+          label="Edge Softness" desc="Width over which the blocks blend into the joints."/>
+        <xvg:param name="bevelWidth" type="number" default="0" min="0" max="24" step="0.5" clamp="true"
+          label="Bevel Width" desc="Zero gives flat blocks without any lighting."/>
+        <xvg:param name="bevelProfile" default="linear" label="Bevel Profile">
+          <xvg:option value="linear" label="Chamfered"/>
+          <xvg:option value="smooth" label="Smooth"/>
+          <xvg:option value="cylinder" label="Rounded"/>
+        </xvg:param>
+        <xvg:param name="depth" type="number" default="1" min="0" max="3" step="0.05" clamp="true" label="Depth"
+          desc="Strength of the bevel.  Zero gives flat blocks."/>
+        <xvg:param name="heightJitter" type="number" default="0" min="0" max="0.8" step="0.05" clamp="true"
+          label="Height Jitter" desc="Differences in height between bevelled blocks."/>
+        <xvg:param name="gloss" type="number" default="0.3" min="0" max="1" step="0.05" clamp="true" label="Gloss"
+          desc="Shine of bevelled blocks."/>
+      </xvg:group>
+
+      <xvg:group label="Colours">
+        <xvg:param name="fore" type="colour" default="#888" label="Blocks"/>
+        <xvg:param name="accent" type="colour" default="none" label="Alternate Blocks"
+          desc="For checker, diamonds and the small tiles between octagons.  None follows Blocks."/>
+        <xvg:param name="jointColour" type="colour" default="#00000000" label="Joints"/>
+        <xvg:param name="hueJitter" type="number" default="0" min="0" max="180" step="1" clamp="true"
+          label="Hue Jitter" desc="Greatest shift in hue from block to block, in degrees."/>
+        <xvg:param name="chromaJitter" type="number" default="0" min="0" max="0.2" step="0.005" clamp="true"
+          label="Chroma Jitter" desc="Greatest shift in the strength of the colour from block to block."/>
+        <xvg:param name="lightJitter" type="number" default="0" min="0" max="0.5" step="0.01" clamp="true"
+          label="Light Jitter" desc="Greatest shift in lightness from block to block."/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="accentInk" expr="if ($accent = ('', 'none')) then $fore else $accent"/>
+    <xvg:let name="relief" expr="$depth > 0 and $bevelWidth > 0"/>
+
+    <!-- Basket weave and herringbone need blocks that are a whole number of times longer than they are wide. -->
+
+    <xvg:let name="ratio" expr="max((2, round(2 * $stretch)))"/>
+
+    <!-- Lengths in the parameters are for a band 128 high.  Limit the joint so that thin blocks remain visible. -->
+
+    <xvg:let name="unit" expr="$size div 128"/>
+    <xvg:let name="joint" expr="min(($jointWidth * $unit,
+      0.4 * $size div $courses * (if ($layout = 'basketWeave') then 1 div $ratio else min((1, $stretch)))))"/>
+
+    <!-- Half of the outer joints would fall outside the band, so inset the courses to show them in full, or extend
+         them so that the blocks meet the edges. -->
+
+    <xvg:let name="edge" expr="if ($edgeJoints) then $joint div 2 else -$joint div 2"/>
+    <xvg:let name="course" expr="($size - 2 * $edge) div $courses"/>
+
+    <!-- Rows of hexagons fit into each other, so that n rows are 0.75n + 0.25 hexagons high.  A basket weave has a
+         square pack of blocks in each course. -->
+
+    <xvg:let name="blockHeight" expr="if ($layout = 'hexagon') then ($size - 2 * $edge) div (0.75 * $courses + 0.25)
+      else if ($layout = 'basketWeave') then $course div $ratio
+      else $course"/>
+    <xvg:let name="blockWidth" expr="$blockHeight * (if ($layout = ('basketWeave', 'herringbone')) then $ratio
+      else if ($layout = 'hexagon') then 0.866 * $stretch
+      else if ($layout = ('stack', 'checker', 'octagon', 'diamond')) then $stretch
+      else 2 * $stretch)"/>
+
+    <!-- The repeat is an even number of layout cells, and long enough to hide the variation between blocks. -->
+
+    <xvg:let name="cell" expr="$blockWidth * (if ($layout = 'herringbone') then 2
+      else if ($layout = 'flemish') then 1.5 else 1)"/>
+    <xvg:let name="period" expr="2 * ceiling(3 * $size div $cell)"/>
+    <xvg:let name="repeat" expr="$period * $cell"/>
+    <xvg:let name="tileWidth" expr="max((1, round($repeat)))"/>
+
+    <!-- Lighting needs neighbouring blocks.  Flat tiles only need a margin for rounding the repeat width. -->
+
+    <xvg:let name="pad" expr="if ($relief) then ceiling(8 * $unit) + 2 else 1"/>
+    <xvg:let name="lattice" expr="concat($pad, ' ', $pad + $edge
+      + (if ($layout = 'hexagon') then $blockHeight div 2 else 0))"/>
+
+    <!-- Courses outside the band would otherwise cast an edge onto its first and last rows of pixels. -->
+
+    <xvg:let name="framed" expr="$edgeJoints and $layout = ('running', 'stack', 'checker', 'flemish', 'ashlar',
+      'basketWeave')"/>
+
+    <filter id="tileFlat" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="{-$pad}" y="{-$pad}"
+      width="{$repeat + 2 * $pad}" height="{$size + 2 * $pad}" color-interpolation-filters="sRGB">
+      <xvg:fePaving layout="{$layout}" seed="1" elementSize="{$blockWidth} {$blockHeight}"
+        origin="{$lattice}" period="{$period} 0" rowOffset="{$rowOffset}" jointWidth="{$joint}"
+        cornerRadius="{$cornerRadius * $unit}" edgeSoftness="{$edgeSoftness * $unit}" elementColour="param(fore)"
+        alternateColour="{$accentInk}" jointColour="param(jointColour)" hueJitter="{$hueJitter}"
+        chromaJitter="{$chromaJitter}" lightJitter="{$lightJitter}"/>
+    </filter>
+
+    <filter id="tileRelief" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="{-$pad}" y="{-$pad}"
+      width="{$repeat + 2 * $pad}" height="{$size + 2 * $pad}" color-interpolation-filters="sRGB">
+      <xvg:fePaving layout="{$layout}" seed="1" elementSize="{$blockWidth} {$blockHeight}"
+        origin="{$lattice}" period="{$period} 0" rowOffset="{$rowOffset}" jointWidth="{$joint}"
+        cornerRadius="{$cornerRadius * $unit}" edgeSoftness="{$edgeSoftness * $unit}" elementColour="param(fore)"
+        alternateColour="{$accentInk}" jointColour="param(jointColour)" hueJitter="{$hueJitter}"
+        chromaJitter="{$chromaJitter}" lightJitter="{$lightJitter}" result="albedo"/>
+      <xvg:fePaving mode="height" y="{if ($framed) then 0 else -$pad}"
+        height="{if ($framed) then $size else $size + 2 * $pad}" layout="{$layout}" seed="1"
+        elementSize="{$blockWidth} {$blockHeight}"
+        origin="{$lattice}" period="{$period} 0" rowOffset="{$rowOffset}" jointWidth="{$joint}"
+        cornerRadius="{$cornerRadius * $unit}" bevelWidth="{$bevelWidth * $unit}" bevelProfile="{$bevelProfile}"
+        heightJitter="{$heightJitter}" outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="albedo" materialModel="standard" surfaceScale="{2.5 * $depth * $unit}"
+        roughness="{0.85 - 0.65 * $gloss}" reflectivity="0.5" diffuseConstant="0.9" ambient="#4a4a4a" result="lit">
+        <feDistantLight azimuth="235" elevation="55"/>
+      </xvg:feLighting>
+      <!-- Keep the original coverage so highlights do not fill transparent joints. -->
+      <xvg:feChannel in="lit" operation="replace" channel="alpha" first="albedo" firstChannel="A"/>
+    </filter>
+
+    <pattern id="pidBandsTile" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$size}"
+      viewBox="0 0 {$repeat} {$size}" preserveAspectRatio="none">
+      <rect xvg:if="not($relief)" width="{$repeat}" height="{$size}" filter="url(#tileFlat)"/>
+      <rect xvg:if="$relief" width="{$repeat}" height="{$size}" filter="url(#tileRelief)"/>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBandsTile)"/>
+</svg>
