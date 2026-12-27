@@ -289,7 +289,7 @@ static bool pointer_hit(extVector *Vector, double X, double Y)
    }
 
    if (not stroke or (Vector->fixed_stroke_width() <= 0)) return false;
-   if (Vector->StrokeRaster) return Vector->StrokeRaster->hit_test(X, Y);
+   if (Vector->StrokeReady) return Vector->StrokeRaster->hit_test(X, Y);
    return with_stroke_outline(*Vector, [X, Y](auto &Outline) {
       agg::rasterizer_scanline_aa<> raster;
       raster.add_path(Outline);

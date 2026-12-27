@@ -344,42 +344,17 @@ void gen_vector_path(extVector *Vector)
          else Vector->BasePath.angle_tolerance(0);
       }
 
-      //Vector->BasePath.cusp_limit(x); // Set in radians.  If more than 0, it restricts sharpness at the cusp (presumably for awkward angles).  Do not exceed 10-15 degrees
+      // Geometry is also used for bounds, clips and input.  Retain the capacity of invalidated rasters
+      // until the next paint, but never use their old cells for culling or hit testing.
 
-      if ((Vector->Fill.Colour.Alpha > 0) or (Vector->Fill.Gradient) or (Vector->Fill.Image) or (Vector->Fill.Pattern) or
-          (Vector->ExtFill)) {
-         if (!Vector->FillRaster) {
-            Vector->FillRaster.reset(new (std::nothrow) agg::rasterizer_scanline_aa<>);
-            if (!Vector->FillRaster) return;
-         }
-         else Vector->FillRaster->reset();
-
-         Vector->FillRaster->gamma(text_fill_gamma(Vector));
-
-         Vector->BasePath.approximation_scale(Vector->Transform.scale());
-         agg::conv_transform<agg::path_storage, agg::trans_affine> fill_path(Vector->BasePath, Vector->Transform);
-         Vector->FillRaster->add_path(fill_path);
-      }
-      else if (Vector->FillRaster) {
-         Vector->FillRaster.reset();
-      }
-
-      if (Vector->Stroked) {
-         // Configure the curve algorithm so that it generates nicer looking curves when the vector is scaled up.  This
-         // is not required if the vector scale is <= 1.0 (the angle_tolerance controls this).
-
-         if (!Vector->StrokeRaster) {
-            Vector->StrokeRaster.reset(new (std::nothrow) agg::rasterizer_scanline_aa<>);
-            if (!Vector->StrokeRaster) return;
-         }
-         else Vector->StrokeRaster->reset();
-
-         with_stroke_outline(*Vector, [&](auto &Outline) { Vector->StrokeRaster->add_path(Outline); });
-      }
-      else if (Vector->StrokeRaster) {
-         Vector->StrokeRaster.reset();
-      }
-
+      if (Vector->TileFill or Vector->TileStroke) Vector->release_tile_rasters();
+      if (Vector->Composition) Vector->Composition->StrokeBounds.reset();
+      Vector->FillReady = false;
+      Vector->StrokeReady = false;
+      Vector->StrokeBounded = false;
+      if (not Vector->has_fill()) Vector->FillRaster.reset();
+      if (not Vector->Stroked) Vector->StrokeRaster.reset();
+      Vector->BasePath.approximation_scale(Vector->Transform.scale());
       Vector->Dirty &= ~RC::FINAL_PATH;
    }
    else log.warning("Target vector is not a shape.");
@@ -389,6 +364,65 @@ void gen_vector_path(extVector *Vector)
    // Changes to the path could mean that the mouse cursor needs to be refreshed.
    ((extVectorScene *)Vector->Scene)->RefreshCursor = true;
    Vector->RequiresRedraw = true;
+}
+
+//********************************************************************************************************************
+// Shapes belong to a single scene.  Credit their retained capacity on invalidation or removal.
+
+void extVector::release_tile_rasters()
+{
+   auto scene = (extVectorScene *)Scene;
+   if (TileFill) {
+      scene->TileRasterBytes -= FillRaster->sorted_bytes();
+      FillRaster.reset();
+      TileFill = false;
+   }
+   if (TileStroke) {
+      scene->TileRasterBytes -= StrokeRaster->sorted_bytes();
+      StrokeRaster.reset();
+      TileStroke = false;
+   }
+}
+
+//********************************************************************************************************************
+// Reset the complete paint state when borrowing storage, including a previous shape's clipping and text gamma.
+
+void build_raster(extVector &Vector, PAINT_STAGE Stage, agg::rasterizer_scanline_aa<> &Raster,
+   const agg::trans_affine &Transform)
+{
+   // Only tile builders amortise one block over successive shapes in the same draw.
+   if (((extVectorScene *)Vector.Scene)->RenderingTile) Raster.reserve_scratch_block();
+   Raster.reset_clipping();
+   Raster.filling_rule(agg::fill_non_zero);
+   Raster.auto_close(true);
+
+   if (Stage IS PAINT_STAGE::FILL) {
+      Raster.gamma(text_fill_gamma(&Vector));
+      Vector.BasePath.approximation_scale(Transform.scale());
+      agg::conv_transform path(Vector.BasePath, Transform);
+      Raster.add_path(path);
+   }
+   else {
+      Raster.gamma(nullptr);
+      with_stroke_outline(Vector, Transform, [&](auto &Outline) { Raster.add_path(Outline); });
+   }
+}
+
+//********************************************************************************************************************
+// Cached coverage is always in scene coordinates and independent of the current render clip.
+
+agg::rasterizer_scanline_aa<> * cache_raster(extVector &Vector, PAINT_STAGE Stage)
+{
+   auto &storage = Stage IS PAINT_STAGE::FILL ? Vector.FillRaster : Vector.StrokeRaster;
+   if (not storage) {
+      storage.reset(new (std::nothrow) agg::rasterizer_scanline_aa<>);
+      if (not storage) return nullptr;
+   }
+
+   build_raster(Vector, Stage, *storage, Vector.Transform);
+   if (Stage IS PAINT_STAGE::FILL) Vector.FillReady = true;
+   else Vector.StrokeReady = true;
+   return storage.get();
 }
 
 //********************************************************************************************************************

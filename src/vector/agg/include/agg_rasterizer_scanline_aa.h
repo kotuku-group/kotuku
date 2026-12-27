@@ -221,6 +221,21 @@ namespace agg
 
       bool hit_test(int tx, int ty);
 
+      void reserve_scratch_block() { m_outline.reserve_scratch_block(); }
+
+      size_t sorted_bytes() const {
+         return m_outline.sorted() ? sizeof(*this) + m_outline.sorted_bytes() : 0;
+      }
+
+      // Cache only a completed sweep.  The fresh destination has no clipping or unfinished contour.
+      void take_sorted(rasterizer_scanline_aa &Builder) {
+         m_outline.take_sorted(Builder.m_outline);
+         gamma(Builder.m_gamma);
+         m_filling_rule = Builder.m_filling_rule;
+         m_status = status_closed;
+         Builder.m_status = status_initial;
+      }
+
    private:
       // Disable copying
       rasterizer_scanline_aa(const rasterizer_scanline_aa<Clip>&);

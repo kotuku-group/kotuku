@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-26 -->
+<!-- Last optimised: 2026-12-27 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
@@ -23,7 +23,7 @@
         <xvg:param name="phase" type="number" default="0" min="-360" max="360" step="5" clamp="true" label="Phase"
           desc="Slides the waves along, where 360 degrees is one whole wave."/>
         <xvg:param name="lean" type="number" default="0" min="-60" max="60" step="1" clamp="true" label="Lean"
-          desc="Tips the crests to the right, or to the left below 0, like waves about to break."/>
+          desc="Tips the crests right or left.  Very short mirrored runs limit how far the crests can lean."/>
         <xvg:param name="noise" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Noise"
           desc="Roughens the shape of the wave."/>
       </xvg:group>
@@ -53,7 +53,8 @@
       </xvg:group>
 
       <xvg:group label="Rows">
-        <xvg:param name="spacing" type="int" default="32" min="4" max="400" step="1" clamp="true" label="Row Spacing"/>
+        <xvg:param name="spacing" type="int" default="32" min="4" max="400" step="1" clamp="true" label="Row Spacing"
+          desc="Minimum distance between rows.  Very dense designs spread the rows to keep the whole pattern visible."/>
         <xvg:param name="rowShift" type="number" default="0" min="-180" max="180" step="15" clamp="true"
           label="Row Shift" desc="Slides each row further along than the last.  180 sets crests against troughs."/>
         <xvg:param name="alternateAmplitude" type="number" default="1" min="-1" max="1" step="0.05" clamp="true"
@@ -197,8 +198,8 @@
             if ($decay != 1) then attribute decay { $decay } else (),
             if ($closed) then attribute close { 'bottom' }
             else (attribute stroke-linecap { 'round' }, local:stitch($height, $w)),
-            if ($lean != 0 or $swell > 0) then attribute transition { 'url(#geometricWave-carry)' } else ())
-        for $i in (if (not($mirrored)) then 0 else if ($wide <= $run) then (0, 1, -1, 2)
+            if ($tilt != 0 or $swell > 0) then attribute transition { 'url(#geometricWave-carry)' } else ())
+        for $i in (if (not($mirrored)) then 0 else if ($segments = 4) then (0, 1, -1, 2)
           else (-2 * $sides) to (2 * $sides + 1))
         let $back := $i mod 2 != 0,
           $x := if (not($mirrored)) then $start else (if ($back) then $i + 1 else $i) * $run + $slide,
@@ -261,7 +262,6 @@
 
     <xvg:let name="cover" expr="$fit = 'cover'"/>
     <xvg:let name="mirrored" expr="not($cover) and ($sweep != 1 or $decay != 1 or $noise > 0)"/>
-    <xvg:let name="slant" expr="-math:tan(xvg:rad($lean))"/>
 
     <!-- The rows that differ in shape, and those that fill a tile.  The row shift is a multiple of 15 degrees so that
          it comes back to the start within 24 rows.  A design that covers the shape has no more than 96. -->
@@ -271,27 +271,33 @@
     <xvg:let name="colours" expr="if ($scheme = 'alternate') then 2 else if ($scheme = 'cycle') then 3
       else if ($scheme = 'fade') then 8 else 1"/>
     <xvg:let name="run" expr="$width * $frequency"/>
-    <xvg:let name="step" expr="if ($cover) then max(($spacing, $run div 96)) else $spacing"/>
-    <xvg:let name="rows" expr="xs:integer(if ($cover) then max((1, round($run div $step)))
-      else local:period($colours))"/>
+    <xvg:let name="pitch" expr="if ($cover) then max(($spacing, $run div 96)) else $spacing"/>
+    <xvg:let name="period" expr="xs:integer(if ($cover) then 96 else local:period($colours))"/>
 
     <xvg:let name="tileWidth" expr="if ($cover) then $run else if ($mirrored) then 2 * $run
       else if ($swell > 0) then $swellWaves * $width else $width"/>
-    <xvg:let name="tileHeight" expr="$rows * $step"/>
 
     <!-- How far a row reaches from its centre: the wave, then its ribbon with any sharp corners, then its shadow -->
 
     <xvg:let name="tallest" expr="$amplitude * max((1, abs($decay)))"/>
-    <xvg:let name="blur" expr="$depth * min(($step, 80)) * 0.12"/>
+    <xvg:let name="reach" expr="$tallest * (0.5 + $noise * 0.5)"/>
+    <xvg:let name="blur" expr="$depth * min(($pitch, 80)) * 0.12"/>
     <xvg:let name="edge" expr="$thickness * 0.5 + $strokeWidth"/>
-    <xvg:let name="high" expr="$tallest * (0.5 + $noise * 0.5) + $swell * 0.5 + 1 + 3 * $blur
+    <xvg:let name="high" expr="$reach + $swell * 0.5 + 1 + 3 * $blur
       + max(($edge, $echoWidth)) * (if ($corners = 'miter' and $type != 'sine') then 6 else 1.5)"/>
 
-    <!-- The segments of a row, with a margin at each side for whatever reaches in from outside -->
+    <!-- Allow two whole tiles on each side of a mirrored run.  Limit the lean before generating the transition
+         so that even a narrow tile needs at most ten segments and no crest is cut off. -->
 
-    <xvg:let name="wide" expr="$edge + 3 * $blur + $tallest * (0.5 + $noise * 0.5) * abs($slant)
-      + $width"/>
-    <xvg:let name="sides" expr="xs:integer(ceiling($wide div $tileWidth))"/>
+    <xvg:let name="padding" expr="$width + $edge + 3 * $blur"/>
+    <xvg:let name="leanLimit" expr="if ($mirrored and $reach > 0)
+      then xvg:deg(math:atan((2 * $tileWidth - $padding) div $reach)) else 60"/>
+    <xvg:let name="tilt" expr="xvg:clamp($lean, -$leanLimit, $leanLimit)"/>
+    <xvg:let name="slant" expr="-math:tan(xvg:rad($tilt))"/>
+    <xvg:let name="wide" expr="$padding + $reach * abs($slant)"/>
+    <xvg:let name="sides" expr="xs:integer(ceiling((if ($mirrored) then min(($wide, 2 * $tileWidth))
+      else $wide) div $tileWidth))"/>
+    <xvg:let name="segments" expr="if (not($mirrored)) then 1 else if ($run >= $wide) then 4 else 4 * $sides + 2"/>
     <xvg:let name="start" expr="if ($cover) then -$width else -$sides * $tileWidth"/>
     <xvg:let name="end" expr="if ($cover) then $tileWidth + $width else (1 + $sides) * $tileWidth"/>
 
@@ -319,27 +325,46 @@
     <!-- A transition moves each point of a wave by its position along it.  lean slides the point sideways by its
          height, except where mirrored runs meet, and the swell lifts it. -->
 
+    <xvg:let name="cycles" expr="(if ($mirrored) then $run else $end - $start) div $swellLength"/>
+    <xvg:let name="stops" expr="xs:integer(if ($swell > 0) then max((20, ceiling($cycles * 32)))
+      else if ($mirrored) then 5 else 1)"/>
+
     <xvg:query><![CDATA[
-      if ($lean = 0 and $swell = 0) then () else
+      if ($tilt = 0 and $swell = 0) then () else
       <xvg:transition id="geometricWave-carry">
         {
-          let $cycles := (if ($mirrored) then $run else $end - $start) div $swellLength,
-            $stops := if ($swell > 0) then xs:integer(max((20, ceiling($cycles * 32))))
-              else if ($mirrored) then 5 else 1
           for $i in 0 to $stops
           let $offset := $i div $stops,
             $ease := if ($mirrored) then min((1, $offset * 5, (1 - $offset) * 5)) else 1
           return <stop offset="{$offset}" transform="translate(0,{local:tidy($swell * -0.5
-            * math:cos($offset * $cycles * 6.283185307))}) skewX({local:tidy(-$lean * $ease)})"/>
+            * math:cos($offset * $cycles * 6.283185307))}) skewX({local:tidy(-$tilt * $ease)})"/>
         }</xvg:transition>
     ]]></xvg:query>
 
-    <!-- The rows to draw, and the shaded paint of each colour among them.  The paint is opaque so that nothing shows
-         where mirrored runs overlap. -->
+    <!-- Count each copy made by use, including the separate outline and shadow.  Keep at most 16,384 wave
+         segments.  Also allow for the 4,096 generated XML nodes before use expands the definitions.
+         Each pass needs its segments and a group, plus at most seven other groups per shape.  Reserve the
+         transition, blur and eight two-stop gradients.  A row needs a group and up to five uses, with three
+         more nodes for its own gradient when a shaded fade covers the design. -->
 
-    <xvg:let name="first" expr="xs:integer(-floor((if ($close = 'none' and $echoes = 0) then $high
-      else $step + 2 * $high) div $step))"/>
-    <xvg:let name="last" expr="xs:integer($rows + floor($high div $step))"/>
+    <xvg:let name="passes" expr="max((1, $echoes + (if ($depth > 0) then 1 else 0)
+      + (if ($close != 'none') then 1 else 0) + (if ($strokeWidth > 0) then 1 else 0)
+      + (if ($thickness > 0) then 1 else 0)))"/>
+    <xvg:let name="available" expr="4096 - ($stops + 2) - 2 - 24 - $shapes * (7 + $passes * ($segments + 1))"/>
+    <xvg:let name="rowNodes" expr="if ($cover and $scheme = 'fade' and $close != 'none' and $shade > 0)
+      then 9 else 6"/>
+    <xvg:let name="rowLimit" expr="floor(min(($available div $rowNodes, 16384 div ($passes * $segments))))"/>
+    <xvg:let name="marginLimit" expr="floor(($rowLimit - $period - 2) div 2)"/>
+    <xvg:let name="step" expr="max(($pitch, floor($high div ($marginLimit + 1)) + 1))"/>
+    <xvg:let name="rows" expr="xs:integer(if ($cover) then max((1, round($run div $step))) else $period)"/>
+    <xvg:let name="tileHeight" expr="$rows * $step"/>
+
+    <!-- Start one row above the highest wave that can reach the tile.  Its opaque layer covers all earlier layers,
+         and its echoes can reach almost a full step below it.  A ribbon without echoes needs no extra row. -->
+
+    <xvg:let name="margin" expr="xs:integer(floor($high div $step))"/>
+    <xvg:let name="first" expr="if ($close = 'none' and $echoes = 0) then -$margin else -$margin - 1"/>
+    <xvg:let name="last" expr="$rows + $margin"/>
     <xvg:let name="paints" expr="if ($cover and $scheme = 'fade') then $last - $first + 1 else $colours"/>
 
     <xvg:query><![CDATA[

@@ -39,6 +39,14 @@ namespace agg
          base_type::generator().dash_start(ds);
       }
 
+      constexpr void zero_dash_extent(double Extent) {
+         base_type::generator().zero_dash_extent(Extent);
+      }
+
+      constexpr void empty_path_extent(double Extent) {
+         base_type::generator().empty_path_extent(Extent);
+      }
+
       constexpr double dash_length() {
          return base_type::generator().dash_length();
       }

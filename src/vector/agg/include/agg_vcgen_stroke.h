@@ -60,6 +60,11 @@ namespace agg
       void shorten(double s) { m_shorten = s; }
       double shorten() const { return m_shorten; }
 
+      // The length given to a subpath that has segments but no length, so that its line caps are drawn.  Leave at zero
+      // to discard empty subpaths, and always if the line caps are butted.
+
+      void empty_path_extent(double Extent) { m_empty_path_extent = Extent; }
+
       // Vertex Generator Interface
       void remove_all();
       void add_vertex(double x, double y, unsigned cmd);
@@ -76,7 +81,9 @@ namespace agg
       vertex_storage             m_src_vertices;
       coord_storage              m_out_vertices;
       double                     m_shorten;
+      double                     m_empty_path_extent;
       unsigned                   m_closed;
+      bool                       m_has_segments;
       status_e                   m_status;
       status_e                   m_prev_status;
       unsigned                   m_src_vertex;

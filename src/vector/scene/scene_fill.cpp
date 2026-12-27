@@ -79,32 +79,17 @@ void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, ag
 
 //********************************************************************************************************************
 
-void SceneRenderer::render_fills(VectorState &State, extVector &Vector)
+void SceneRenderer::render_fills(VectorState &State, extVector &Vector, agg::rasterizer_scanline_aa<> &Raster)
 {
    if (mGrey16Target or mHDRLayer) {
-      render_bitmap_fallback("fill", Vector, [&]() { render_fills(State, Vector); });
+      render_bitmap_fallback("fill", Vector, [&]() { render_fills(State, Vector, Raster); });
       return;
    }
 
-   auto paint = [&](agg::rasterizer_scanline_aa<> &Raster) {
-      render_fill(State, Vector, Raster, Vector.Fill);
-      if (Vector.ExtFill) {
-         for (auto &fill : *Vector.ExtFill) render_fill(State, Vector, Raster, fill);
-      }
-   };
-
-   if (not scaled_capture()) {
-      paint(*Vector.FillRaster);
-      return;
+   render_fill(State, Vector, Raster, Vector.Fill);
+   if (Vector.ExtFill) {
+      for (auto &fill : *Vector.ExtFill) render_fill(State, Vector, Raster, fill);
    }
-
-   auto transform = Vector.Transform * mSceneToDevice;
-   Vector.BasePath.approximation_scale(transform.scale());
-   agg::conv_transform path(Vector.BasePath, transform);
-   agg::rasterizer_scanline_aa<> raster;
-   raster.gamma(text_fill_gamma(&Vector));
-   raster.add_path(path);
-   paint(raster);
 }
 
 //********************************************************************************************************************
@@ -2566,14 +2551,6 @@ static ERR update_pattern_tile(extVectorPattern &Pattern, const VectorState &Sta
    const int page_width  = std::clamp(int(TargetWidth * content_scale + 1e-6), 1, int(MAX_PAGE_SIZE));
    const int page_height = std::clamp(int(TargetHeight * content_scale + 1e-6), 1, int(MAX_PAGE_SIZE));
 
-   // Mark the bitmap for recomputation if needed.
-
-   if ((page_width != Pattern.Scene->PageWidth) or (page_height != Pattern.Scene->PageHeight)) {
-      Pattern.Scene->PageWidth  = page_width;
-      Pattern.Scene->PageHeight = page_height;
-      mark_dirty(Pattern.Scene->Viewport, RC::DIRTY);
-   }
-
    // The content is laid out over the exact tile area at content_scale, then squeezed on each axis to fit the
    // truncated page size.  The final transform reverses the squeeze, so content keeps its dimensions while the tile
    // pitch stays exact.  This also replaces any lingering transform and size from consumption as a viewport fill
@@ -2585,11 +2562,20 @@ static ERR update_pattern_tile(extVectorPattern &Pattern, const VectorState &Sta
 
    page_fit.scale(page_width / layout_width, page_height / layout_height);
 
-   set_render_transform(Pattern.Scene->Viewport, page_fit);
-   set_viewport_fixed_size(Pattern.Viewport, layout_width, layout_height);
+   {
+      auto layout = Pattern.begin_layout();
+      if ((page_width != Pattern.Scene->PageWidth) or (page_height != Pattern.Scene->PageHeight)) {
+         Pattern.Scene->PageWidth  = page_width;
+         Pattern.Scene->PageHeight = page_height;
+         mark_dirty(Pattern.Scene->Viewport, RC::DIRTY);
+      }
 
-   // Bounding-box content units are always relative to the consumer, independently of the tile units.
-   prepare_pattern(&Pattern, Bounds.width(), Bounds.height(), content_scale);
+      set_render_transform(Pattern.Scene->Viewport, page_fit);
+      set_viewport_fixed_size(Pattern.Viewport, layout_width, layout_height);
+
+      // Bounding-box content units are always relative to the consumer, independently of the tile units.
+      prepare_pattern(&Pattern, Bounds.width(), Bounds.height(), content_scale);
+   }
 
    // Unset clocks compare alike.  Reusing a timed tile still makes any enclosing tile or buffer depend on time.
 
@@ -2597,8 +2583,8 @@ static ERR update_pattern_tile(extVectorPattern &Pattern, const VectorState &Sta
    const auto time = Pattern.scene_time();
    const bool changed = Pattern.TileTime and (*Pattern.TileTime != time) and
       (std::isfinite(*Pattern.TileTime) or std::isfinite(time));
-   if (changed or Pattern.FeedbackDraw or ((extVectorScene *)Pattern.Scene)->SubtreeDirty or (not Pattern.Bitmap) or
-       (Pattern.Bitmap->BlendMode != tile_mode)) {
+   if (changed or Pattern.FeedbackDraw or Pattern.RefreshTile or ((extVectorScene *)Pattern.Scene)->SubtreeDirty or
+       (not Pattern.Bitmap) or (Pattern.Bitmap->BlendMode != tile_mode)) {
       return render_pattern(&Pattern, tile_mode);
    }
    if (Pattern.TileTime) ++glTimeSamples;

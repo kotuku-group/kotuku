@@ -1366,7 +1366,6 @@ static ERR VECTOR_SET_DashArray(extVector *Self, const std::span<const double> &
             for (unsigned i=0; i < Array.size(); i++) Self->DashArray->values[Array.size()+i] = Array[i];
          }
 
-         double total_length = 0;
          for (int i=0; i < std::ssize(Self->DashArray->values)-1; i+=2) {
             if ((Self->DashArray->values[i] < 0) or (Self->DashArray->values[i+1] < 0)) { // Negative values can cause an infinite drawing cycle.
                log.warning("Invalid dash array value pair (%f, %f)", Self->DashArray->values[i], Self->DashArray->values[i+1]);
@@ -1375,20 +1374,15 @@ static ERR VECTOR_SET_DashArray(extVector *Self, const std::span<const double> &
             }
 
             Self->DashArray->path.add_dash(Self->DashArray->values[i], Self->DashArray->values[i+1]);
-            total_length += Self->DashArray->values[i] + Self->DashArray->values[i+1];
          }
 
-         if (total_length <= 0) {
+         if (Self->DashArray->path.dash_length() <= 0) {
             log.warning("DashArray total length <= 0.");
             Self->DashArray.reset();
             return ERR::InvalidValue;
          }
 
-         // The stroke-dashoffset is used to set how far into dash pattern to start the pattern.  E.g. a
-         // value of 5 means that the entire pattern is shifted 5 pixels to the left.
-
-         if (Self->DashOffset > 0) Self->DashArray->path.dash_start(Self->DashOffset);
-         else if (Self->DashOffset < 0) Self->DashArray->path.dash_start(total_length + Self->DashOffset);
+         Self->DashArray->set_offset(Self->DashOffset);
       }
       else return ERR::AllocMemory;
    }
@@ -1411,8 +1405,7 @@ static ERR VECTOR_SET_DashOffset(extVector *Self, double Value)
    if (Self->DashOffset IS Value) return ERR::Okay;
    Self->DashOffset = Value;
    if (Self->DashArray) {
-      auto &path = Self->DashArray->path;
-      path.dash_start(Value < 0 ? path.dash_length() + Value : Value);
+      Self->DashArray->set_offset(Value);
       mark_dirty(Self, RC::FINAL_PATH);
    }
    return ERR::Okay;
@@ -1585,17 +1578,17 @@ static ERR VECTOR_SET_Fill(extVector *Self, const std::string_view &Value)
    Self->FillString.clear();
    Self->reset_fill();
 
-   if (Value.empty()) return ERR::Okay;
+   if (Value.empty()) {
+      mark_buffers_for_refresh(Self);
+      return ERR::Okay;
+   }
 
    bool painted;
    if (auto error = read_fill_painters(Self->Scene, Value, Self->Fill, Self->ExtFill, painted); !error) {
       Self->FillPainted = painted;
       Self->FillString = Value;
 
-      // If the raster filler doesn't exist for this vector then we'll need to regenerate it.
-
-      if (!Self->FillRaster) mark_dirty(Self, RC::FINAL_PATH);
-      else mark_buffers_for_refresh(Self);
+      mark_buffers_for_refresh(Self);
 
       return ERR::Okay;
    }
@@ -1627,19 +1620,10 @@ static ERR VECTOR_GET_FillColour(extVector *Self, struct FRGB **Value)
 
 static ERR VECTOR_SET_FillColour(extVector *Self, struct FRGB *Value)
 {
-   if (Value) {
-      Self->Fill.Colour = Value[0];
+   if (Value) Self->Fill.Colour = Value[0];
+   else Self->Fill.Colour.Alpha = 0;
 
-      // If the raster filler doesn't exist for this vector then we'll need to regenerate it.
-
-      if (!Self->FillRaster) mark_dirty(Self, RC::FINAL_PATH);
-      else mark_buffers_for_refresh(Self);
-   }
-   else {
-      Self->Fill.Colour.Alpha = 0;
-      mark_buffers_for_refresh(Self);
-   }
-
+   mark_buffers_for_refresh(Self);
    Self->FillString.clear();
    return ERR::Okay;
 }
@@ -1659,9 +1643,7 @@ static ERR VECTOR_SET_FillOpacity(extVector *Self, double Value)
 {
    if ((Value >= 0) and (Value <= 1.0)) {
       Self->FillOpacity = Value;
-
-      if (!Self->FillRaster) mark_dirty(Self, RC::FINAL_PATH);
-      else mark_buffers_for_refresh(Self);
+      mark_buffers_for_refresh(Self);
       return ERR::Okay;
    }
    else return ERR::OutOfRange;
@@ -2078,6 +2060,7 @@ static ERR VECTOR_SET_Opacity(extVector *Self, double Value)
 {
    if ((Value >= 0) and (Value <= 1.0)) {
       Self->Opacity = Value;
+      Self->Stroked = Self->is_stroked();
       mark_buffers_for_refresh(Self);
       return ERR::Okay;
    }
@@ -2701,6 +2684,7 @@ double extVector::fixed_stroke_width()
 
 extVector::~extVector() {
    if (Scene and (not Scene->collecting())) {
+      if (TileFill or TileStroke) release_tile_rasters();
       for (auto node = this; node; node = get_parent(node)) {
          if (node->FilterSourceRefs) {
             invalidate_filter_source_clients((extVectorScene *)Scene);

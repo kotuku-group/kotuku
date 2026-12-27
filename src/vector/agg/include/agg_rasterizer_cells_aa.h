@@ -70,6 +70,10 @@ namespace agg
         // Visit the unsorted edge contributions of a closed outline. Small convex fills can accumulate
         // these directly into a bounded pixel grid without building the scanline sort tables.
         template<class Fn> void visit_unsorted(const Fn &Visit) const {
+            if (m_sorted and (not m_num_blocks)) {
+                for (const auto &cell : m_sorted_cells) Visit(cell);
+                return;
+            }
             for (unsigned start = 0; start < m_num_cells; start += cell_block_size) {
                 const auto *block = m_cells[start >> cell_block_shift].get();
                 const unsigned count = std::min(unsigned(cell_block_size), m_num_cells - start);
@@ -79,6 +83,32 @@ namespace agg
         }
 
         bool sorted() const { return m_sorted; }
+
+        // A draw borrows this builder for many short paths.  Start with one pointer and leave
+        // the cells untouched until add_curr_cell assigns them in full.  Never visit unused cells.
+        void reserve_scratch_block() {
+            if (m_num_blocks) return;
+            m_cells.emplace_back(std::make_unique_for_overwrite<cell_type[]>(cell_block_size));
+            ++m_num_blocks;
+        }
+
+        size_t sorted_bytes() const {
+            return m_sorted_cells.capacity() * sizeof(cell_type) + m_sorted_y.capacity() * sizeof(sorted_y);
+        }
+
+        // Transfer the sweep tables to an empty raster.  The builder keeps its edge blocks and sorting
+        // workspace for the next path.  The destination can be swept, hit tested or reset as usual.
+        void take_sorted(self_type &Builder) {
+            m_sorted_cells.swap(Builder.m_sorted_cells);
+            m_sorted_y.swap(Builder.m_sorted_y);
+            m_num_cells = Builder.m_num_cells;
+            m_min_x = Builder.m_min_x;
+            m_min_y = Builder.m_min_y;
+            m_max_x = Builder.m_max_x;
+            m_max_y = Builder.m_max_y;
+            m_sorted = true;
+            Builder.reset();
+        }
 
     private:
         rasterizer_cells_aa(const self_type&);
@@ -142,7 +172,7 @@ namespace agg
     AGG_INLINE void rasterizer_cells_aa<Cell>::add_curr_cell() {
         if (m_curr_cell.area | m_curr_cell.cover) {
             if ((m_num_cells & cell_block_mask) == 0) {
-                if (m_num_blocks >= cell_block_limit) return;
+                if (m_curr_block >= cell_block_limit) return;
                 allocate_block();
             }
             *m_curr_cell_ptr++ = m_curr_cell;
@@ -449,9 +479,8 @@ namespace agg
             }
         }
 
-        cell_ptr = block_ptr->get();
-        block_ptr++;
         i = m_num_cells & cell_block_mask;
+        cell_ptr = i ? block_ptr->get() : nullptr;
         while(i--) {
             m_sorted_y[cell_ptr->y - m_min_y].start++;
             ++cell_ptr;
@@ -480,9 +509,8 @@ namespace agg
             }
         }
 
-        cell_ptr = block_ptr->get();
-        block_ptr++;
         i = m_num_cells & cell_block_mask;
+        cell_ptr = i ? block_ptr->get() : nullptr;
         while(i--) {
             sorted_y& curr_y = m_sorted_y[cell_ptr->y - m_min_y];
             m_sorted_cells[curr_y.start + curr_y.num] = *cell_ptr;

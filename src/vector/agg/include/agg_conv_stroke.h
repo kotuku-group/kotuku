@@ -52,6 +52,8 @@ namespace agg
         void shorten(double s) { base_type::generator().shorten(s); }
         double shorten() const { return base_type::generator().shorten(); }
 
+        void empty_path_extent(double Extent) { base_type::generator().empty_path_extent(Extent); }
+
     private:
        conv_stroke(const conv_stroke<VertexSource, Markers>&);
        const conv_stroke<VertexSource, Markers>&

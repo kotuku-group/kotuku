@@ -264,3 +264,59 @@ end
    assert(target.pathTimestamp is initial_timestamp, 'Changing pattern content should not regenerate the consumer path')
    assert(changed_hash != first_hash, 'Changing pattern content should invalidate the cached pattern bitmap')
 end
+
+-- The two consumers need different tile sizes.  Switching between them during a draw must leave the completed
+-- viewport buffer reusable until the pattern content changes.
+
+function checkSharedPatternBuffer(Live:bool)
+   local scene <close> = obj.new('VectorScene', { pageWidth=120, pageHeight=80 })
+   local viewport = scene.new('VectorViewport', { width='100%', height='100%' })
+   local page = viewport.new('VectorViewport', { width=120, height=80, buffered=true })
+   local pattern = scene.new('VectorPattern', { width='100%', height='100%', units=VUNIT_BOUNDING_BOX })
+   local tile = pattern.viewport.new('VectorRectangle', { width='100%', height='100%', fill='red' })
+   check scene.mtAddDef('tiles', pattern)
+   page.new('VectorRectangle', { width=40, height=40, fill='url(#tiles)' })
+   page.new(Live ? 'VectorViewport' : 'VectorRectangle', { x=50, width=60, height=40, fill='url(#tiles)' })
+   local bitmap <close> = newBitmap(120, 80)
+
+   local original = drawFull(scene, bitmap)
+   local timestamp = tile.pathTimestamp
+   assert(drawFull(scene, bitmap) is original, 'The buffered image should be unchanged')
+   assert(tile.pathTimestamp is timestamp, 'Changing tile size during layout should not invalidate the buffer')
+
+   tile.fill = 'blue'
+   local changed = drawFull(scene, bitmap)
+   assert(changed != original, 'A pattern edit must invalidate the viewport buffer')
+   assert(mGfx.ReadRGBPixel(bitmap, 20, 20).blue is 255, 'The tile should use the edited colour')
+   assert(mGfx.ReadRGBPixel(bitmap, 70, 20).blue is 255, 'The second consumer should use the edited colour')
+   timestamp = tile.pathTimestamp
+   assert(drawFull(scene, bitmap) is changed, 'The updated buffer should retain the new colour')
+   assert(tile.pathTimestamp is timestamp, 'The updated buffer should be reusable')
+end
+
+@Test function SharedPatternLayoutPreservesViewportBuffer()
+   checkSharedPatternBuffer(false)
+end
+
+@Test function LiveAndTiledPatternShareViewportBuffer()
+   checkSharedPatternBuffer(true)
+end
+
+-- An identical layout gives the tiler no size or transform change to detect after a live draw.
+
+@Test function LiveDrawPreservesPendingTileEdit()
+   local scene <close> = obj.new('VectorScene', { pageWidth=120, pageHeight=80 })
+   local pattern = scene.new('VectorPattern', { width='100%', height='100%', units=VUNIT_BOUNDING_BOX })
+   local tile = pattern.viewport.new('VectorRectangle', { width='100%', height='100%', fill='red' })
+   check scene.mtAddDef('tiles', pattern)
+   local viewport = scene.new('VectorViewport', { width=120, height=80, fill='url(#tiles)' })
+   viewport.new('VectorRectangle', { x=60, width=120, height=80, fill='url(#tiles)' })
+   local bitmap <close> = newBitmap(120, 80)
+
+   drawFull(scene, bitmap)
+   assert(mGfx.ReadRGBPixel(bitmap, 90, 30).red is 255, 'The initial tile should be red')
+   tile.fill = 'blue'
+   drawFull(scene, bitmap)
+   assert(mGfx.ReadRGBPixel(bitmap, 20, 30).blue is 255, 'The live fill should reflect the edit')
+   assert(mGfx.ReadRGBPixel(bitmap, 90, 30).blue is 255, 'The cached tile should also reflect the edit')
+end
