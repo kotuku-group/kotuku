@@ -1,0 +1,255 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-27 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="640" height="640" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice">
+  <title>Fur</title>
+  <desc>Short, soft animal hair, in the manner of a cat.  Lighting comes from above and slightly to the left.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#a59e9b" label="Base Colour"/>
+        <xvg:param name="tipColour" type="colour" alpha="false" label="Tips"/>
+        <xvg:param name="rootColour" type="colour" alpha="false" label="Roots"/>
+        <xvg:param name="accent" type="colour" alpha="false" label="Markings"/>
+      </xvg:group>
+
+      <xvg:group label="Fur">
+        <xvg:param name="direction" type="number" default="35" min="-360" max="360" step="1" label="Direction"/>
+        <xvg:param name="length" type="number" default="1" min="0.5" max="1.25" step="0.05" clamp="true"
+          label="Length"/>
+        <xvg:param name="ticking" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Ticking"/>
+        <xvg:param name="markings" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Markings"/>
+        <xvg:param name="mottle" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Mottle"/>
+        <xvg:param name="ruffle" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Ruffle"/>
+        <xvg:param name="clumps" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Clumps"/>
+        <xvg:param name="relief" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Relief"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="tips" expr="if (xvg:defined('tipColour')) then 'tipInk' else 'paleHair'"/>
+    <xvg:let name="roots" expr="if (xvg:defined('rootColour')) then 'rootInk' else 'deepHair'"/>
+    <xvg:let name="marks" expr="if (xvg:defined('accent')) then 'markInk' else 'markHair'"/>
+
+    <!-- The filter region extends beyond the tile by the length of the longest hair, so that hairs rooted in the
+         neighbouring tiles are drawn as they are there.  Every generator repeats after 640 units. -->
+
+    <xvg:let name="margin" expr="2 * ceiling(25 * $length + 3)"/>
+    <xvg:let name="depth" expr="6 * $relief"/>
+    <xvg:let name="waveX" expr="round(4 * math:cos(xvg:rad($direction)))"/>
+    <xvg:let name="waveY" expr="round(4 * math:sin(xvg:rad($direction)))"/>
+
+    <filter id="animalFurFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="{-$margin}" y="{-$margin}" width="{640 + 2 * $margin}" height="{640 + 2 * $margin}"
+      color-interpolation-filters="sRGB">
+
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$depth}" normalScale="{0.5 * $depth}" normalEdge="repeat"
+        ao="exposure" roughness="finishRoughness" metallic="finishMetallic" reflectivity="finishReflectivity"/>
+
+      <!-- The controls for the hairs are read at the root of each one, so half of the resolution is enough.  Lie: hairs
+           part and gather over the body, and each one strays a little from its neighbours. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.00625" period="4" numOctaves="3" persistence="0.55"
+        seed="{$seed + 11}" outputMode="height" resolutionScale="0.25" result="sway"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.45" period="288" numOctaves="1" persistence="0.5"
+        seed="{$seed + 13}" outputMode="height" resolutionScale="0.5" result="stray"/>
+      <xvg:feMath in="stray" operator="subtract" valueB="0.5" resolutionScale="0.5" result="stray0"/>
+      <xvg:feMath in="sway" operator="subtract" valueB="0.5" resolutionScale="0.5" result="sway0"/>
+      <xvg:feMath in="stray0" operator="multiply" valueB="1.2" resolutionScale="0.5" result="stray1"/>
+      <xvg:feMath in="stray1" operator="add" in2="sway0" resolutionScale="0.5" result="lie0"/>
+      <xvg:feMath in="lie0" operator="add" valueB="0.5" resolutionScale="0.5" result="lie"/>
+
+      <!-- Coat: hairs gather into soft clumps, and each has its own shade.  The markings are warped stripes that lie
+           across the direction of the hair. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125 0.0375" period="8 24" numOctaves="3"
+        persistence="0.6" seed="{$seed + 17}" outputMode="height" angle="{$direction}" resolutionScale="0.25"
+        result="clump"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.00625" period="4" numOctaves="3" persistence="0.4"
+        seed="{$seed + 23}" outputMode="height" resolutionScale="0.25" result="warp"/>
+      <xvg:feMath in="warp" operator="subtract" valueB="0.5" resolutionScale="0.25" result="cloud"/>
+      <xvg:feMath in="clump" operator="subtract" valueB="0.5" resolutionScale="0.25" result="clump0"/>
+      <xvg:feMath in="clump0" operator="multiply" valueB="{1.25 * $clumps}" resolutionScale="0.25" result="clump1"/>
+      <xvg:feMath in="clump0" operator="multiply" valueB="{2.8 * $clumps}" resolutionScale="0.25" result="gather0"/>
+      <xvg:feMath in="gather0" operator="add" valueB="0.9" resolutionScale="0.25" result="gather1"/>
+      <xvg:feMath in="gather1" operator="clamp" valueB="0.2" valueC="1.1" resolutionScale="0.25" result="gather"/>
+
+      <xvg:query>
+        if ($markings > 0) then (
+          <xvg:feMath operator="position" outputMode="vector" resolutionScale="0.25" result="spot"/>,
+          <xvg:feMath in="spot" operator="multiply" valueB="{640 + 2 * $margin}" outputMode="vector"
+            resolutionScale="0.25" result="point"/>,
+          <xvg:feMath in="point" operator="dot" valueB="{$waveX * 6.2831853 div 640} {$waveY * 6.2831853 div 640}"
+            resolutionScale="0.25" result="phase0"/>,
+          <xvg:feMath in="cloud" operator="multiply" valueB="7" resolutionScale="0.25" result="bend"/>,
+          <xvg:feMath in="phase0" operator="add" in2="bend" resolutionScale="0.25" result="phase"/>,
+          <xvg:feMath in="phase" operator="sin" resolutionScale="0.25" result="wave"/>,
+          <xvg:feMath in="clump0" operator="multiply" valueB="1.6" resolutionScale="0.25" result="ragged"/>,
+          <xvg:feMath in="wave" operator="add" in2="ragged" resolutionScale="0.25" result="stripe0"/>,
+          <xvg:feMath in="stripe0" operator="smoothstep" valueB="0.05" valueC="0.75" resolutionScale="0.25"
+            result="stripe1"/>,
+          <xvg:feMath in="stripe1" operator="clamp" valueB="0.02" valueC="1" resolutionScale="0.25" result="stripe"/>,
+          <xvg:feMath in="stripe" operator="multiply" valueB="{0.85 * $markings}" resolutionScale="0.25"
+            result="unmarked0"/>,
+          <xvg:feMath in="none" valueA="1" operator="subtract" in2="unmarked0" resolutionScale="0.25"
+            result="unmarked1"/>,
+          <xvg:feMath in="unmarked1" operator="multiply" in2="gather" resolutionScale="0.25" result="unmarked"/>
+        ) else ()
+      </xvg:query>
+      <xvg:feMath in="cloud" operator="multiply" valueB="{$mottle}" resolutionScale="0.25" result="drift0"/>
+      <xvg:feMath in="drift0" operator="add" valueB="0.5" resolutionScale="0.25" result="drift1"/>
+      <xvg:feMath in="drift1" operator="clamp" valueB="0" valueC="1" resolutionScale="0.25" result="drift"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.4" period="256" numOctaves="1" persistence="0.5"
+        seed="{$seed + 19}" outputMode="height" resolutionScale="0.5" result="shades"/>
+      <xvg:feMath in="shades" operator="subtract" valueB="0.5" resolutionScale="0.5" result="shade0"/>
+      <xvg:feMath in="shade0" operator="multiply" valueB="1.8" resolutionScale="0.5" result="shade1"/>
+      <xvg:feMath in="shade1" operator="add" in2="clump1" resolutionScale="0.5" result="shade2"/>
+      <xvg:feMath in="shade2" operator="add" valueB="0.5" resolutionScale="0.5" result="shade3"/>
+      <xvg:feMath in="shade3" operator="clamp" valueB="0.02" valueC="1" resolutionScale="0.5" result="coatShade"/>
+
+      <!-- Undercoat: the same hairs are drawn several times.  With a flat profile and an even height, the height falls
+           from 1 at the root of a hair to 0 at its tip, which gives the position along the hair.  Dividing by that
+           leaves the shade that a hair took from its root, so shades and markings follow whole hairs. -->
+
+      <xvg:query><![CDATA[
+        for $pass in ('along', 'shadeAlong', if ($markings > 0) then 'markAlong' else ())
+        let $map := if ($pass = 'shadeAlong') then 'coatShade' else 'stripe'
+        return
+          <xvg:feFlow seed="{$seed + 47}" bidirectional="false" angle="{$direction}" fieldStrength="0.2"
+            wavelengthX="320" wavelengthY="320" octaves="2" cellWidth="8" cellHeight="8" periodX="80" periodY="80"
+            originX="{$margin}" originY="{$margin}" density="5" steps="9" stepLength="{4 * $length}" stepsJitter="0.35"
+            strandWidth="3.4" widthJitter="0.4" taper="0" easing="in" combineMode="over" stacking="flow" profile="flat"
+            heightJitter="0" result="{$pass}">
+            <xvg:param target="angle" in="lie" min="{$direction - 28 * $ruffle}" max="{$direction + 28 * $ruffle}"/>
+            {if ($pass = 'along') then () else <xvg:param target="peakHeight" in="{$map}" min="0" max="1"/>}
+          </xvg:feFlow>
+      ]]></xvg:query>
+
+      <xvg:feMath in="along" operator="max" valueB="0.03" result="rootward"/>
+      <xvg:feMath in="shadeAlong" operator="divide" in2="rootward" result="shadeA"/>
+      <xvg:feMath in="shadeA" operator="clamp" valueB="0" valueC="1" result="shade"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="rootward" result="far0"/>
+      <xvg:feMath in="far0" operator="max" valueB="0" result="far1"/>
+      <xvg:feMath in="far1" operator="sqrt" result="far"/>
+      <xvg:feMath in="far" operator="smoothstep" valueB="-0.2" valueC="0.8" result="body0"/>
+      <xvg:feMath in="shade" operator="multiply" valueB="1.5" result="body1"/>
+      <xvg:feMath in="body1" operator="add" valueB="0.1" result="body2"/>
+      <xvg:feMath in="body0" operator="multiply" in2="body2" result="body3"/>
+      <xvg:feMath in="body3" operator="clamp" valueB="0" valueC="1" result="bodyMix"/>
+      <xvg:query>
+        if ($markings > 0) then (
+          <xvg:feMath in="markAlong" operator="divide" in2="rootward" result="mark1"/>,
+          <xvg:feMath in="mark1" operator="clamp" valueB="0" valueC="1" result="mark2"/>,
+          <xvg:feMath in="mark2" operator="multiply" valueB="{$markings}" result="marking"/>
+        ) else ()
+      </xvg:query>
+
+      <!-- Colours: unless they are given, the tips, the roots and the markings take paler and deeper shades of the base
+           colour.  Flat colours need only a coarse grid. -->
+
+      <feFlood flood-color="{$baseColour}" xvg:resolutionScale="0.125" result="hair"/>
+      <feFlood flood-color="param(tipColour) none" xvg:resolutionScale="0.125" result="tipInk"/>
+      <feFlood flood-color="param(rootColour) none" xvg:resolutionScale="0.125" result="rootInk"/>
+      <feFlood flood-color="param(accent) none" xvg:resolutionScale="0.125" result="markInk"/>
+      <xvg:feMath in="hair" operator="multiply" in2="hair" outputMode="image" resolutionScale="0.125"
+        result="hairTwice"/>
+      <xvg:feMath in="hair" operator="multiply" valueB="1.25" outputMode="image" resolutionScale="0.125"
+        result="paleHair0"/>
+      <xvg:feMath in="paleHair0" operator="add" valueB="0.1 0.1 0.1 0" outputMode="image" resolutionScale="0.125"
+        result="paleHair"/>
+      <xvg:feMath in="hairTwice" operator="multiply" valueB="0.62 0.62 0.62 1" outputMode="image"
+        resolutionScale="0.125" result="deepHair"/>
+      <xvg:feMath in="hairTwice" operator="multiply" valueB="0.4 0.38 0.38 1" outputMode="image" resolutionScale="0.125"
+        result="markHair"/>
+      <xvg:feMath in="none" valueA="0.92 0.96 1.04 1" operator="lerp" valueB="1.08 1.04 0.94 1" in3="drift"
+        outputMode="image" resolutionScale="0.25" result="warmth"/>
+      <xvg:feMath in="hair" operator="multiply" in2="warmth" outputMode="image" resolutionScale="0.25" result="tinted"/>
+      <xvg:feMath in="{$roots}" operator="lerp" in2="tinted" in3="bodyMix" outputMode="image" result="coat0"/>
+      <xvg:query>
+        if ($markings > 0) then
+          <xvg:feMath in="coat0" operator="lerp" in2="{$marks}" in3="marking" outputMode="image" result="coat"/>
+        else ()
+      </xvg:query>
+      <feGaussianBlur in="{if ($markings > 0) then 'coat' else 'coat0'}" stdDeviation="0.6" edgeMode="duplicate"
+        result="undercoat"/>
+
+      <!-- Guard hairs: longer and paler ones, tapered at both ends, that lie loosely over the undercoat. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.45" period="288" numOctaves="1" persistence="0.5"
+        seed="{$seed + 29}" outputMode="height" resolutionScale="0.5" result="astray"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.4" period="256" numOctaves="1" persistence="0.5"
+        seed="{$seed + 31}" outputMode="height" resolutionScale="0.5" result="glints"/>
+
+      <xvg:feMath in="astray" operator="subtract" valueB="0.5" resolutionScale="0.5" result="loose0"/>
+      <xvg:feMath in="loose0" operator="multiply" valueB="2.1" resolutionScale="0.5" result="loose1"/>
+      <xvg:feMath in="loose1" operator="add" in2="sway" resolutionScale="0.5" result="loose2"/>
+      <xvg:feMath in="loose2" operator="clamp" valueB="0" valueC="1" resolutionScale="0.5" result="looseLie"/>
+      <xvg:feMath in="glints" operator="subtract" valueB="0.5" resolutionScale="0.5" result="pale0"/>
+      <xvg:feMath in="pale0" operator="multiply" valueB="3.4" resolutionScale="0.5" result="pale1"/>
+      <xvg:feMath in="pale1" operator="add" valueB="0.78" resolutionScale="0.5" result="pale2"/>
+      <xvg:feMath in="{if ($markings > 0) then 'unmarked' else 'gather'}" operator="multiply" in2="pale2"
+        resolutionScale="0.5" result="pale3"/>
+      <xvg:feMath in="pale3" operator="clamp" valueB="0.02" valueC="1" resolutionScale="0.5" result="paleness"/>
+
+      <xvg:feFlow seed="{$seed + 61}" angle="{$direction}" fieldStrength="0.2" wavelengthX="320" wavelengthY="320"
+        octaves="2" cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="{$margin}" originY="{$margin}"
+        density="{1.5 * $ticking div $length}" steps="10" stepLength="{3.3 * $length}" stepsJitter="0.4"
+        strandWidth="1.9" widthJitter="0.35" taper="0" easing="in" profile="flat" heightJitter="0" result="guard">
+        <xvg:param target="angle" in="looseLie" min="{$direction - 36 * $ruffle}" max="{$direction + 36 * $ruffle}"/>
+        <xvg:param target="peakHeight" in="paleness" min="0" max="1"/>
+      </xvg:feFlow>
+
+      <xvg:feMath in="guard" operator="multiply" valueB="1.25" result="guard0"/>
+      <xvg:feMath in="guard0" operator="clamp" valueB="0" valueC="1" result="guardMix"/>
+      <xvg:feMath in="undercoat" operator="lerp" in2="{$tips}" in3="guardMix" outputMode="image" result="albedo"/>
+
+      <!-- Relief -->
+
+      <xvg:feFlow seed="{$seed + 47}" bidirectional="false" angle="{$direction}" fieldStrength="0.2"
+        wavelengthX="320" wavelengthY="320" octaves="2" cellWidth="8" cellHeight="8" periodX="80" periodY="80"
+        originX="{$margin}" originY="{$margin}" density="5" steps="9" stepLength="{4 * $length}" stepsJitter="0.35"
+        strandWidth="3.4" widthJitter="0.4" taper="0" easing="in" combineMode="over" stacking="flow" profile="cylinder"
+        heightJitter="0.3" result="round">
+        <xvg:param target="angle" in="lie" min="{$direction - 28 * $ruffle}" max="{$direction + 28 * $ruffle}"/>
+      </xvg:feFlow>
+
+      <xvg:feMath in="guard" operator="multiply" valueB="0.55" result="pile0"/>
+      <xvg:feMath in="round" operator="add" in2="pile0" result="pile"/>
+
+      <feGaussianBlur in="pile" stdDeviation="0.7" edgeMode="duplicate" xvg:outputMode="height" result="rounded"/>
+
+      <xvg:feMath in="rounded" operator="multiply" valueB="0.35" result="high0"/>
+      <xvg:feMath in="clump" operator="multiply" valueB="{0.6 * $clumps}" result="high1"/>
+      <xvg:feMath in="high0" operator="add" in2="high1" result="high2"/>
+      <xvg:feMath in="high2" operator="clamp" valueB="0" valueC="1" result="height"/>
+      <xvg:feMath in="rounded" operator="smoothstep" valueB="0.1" valueC="0.5" result="open"/>
+      <xvg:feMath in="none" valueA="0.82" operator="lerp" valueB="1" in3="open" result="exposure"/>
+      <xvg:feMath in="albedo" operator="multiply" in2="exposure" outputMode="image" result="shaded"/>
+
+      <!-- Hair has a slight sheen. -->
+
+      <feFlood flood-color="#a0a0a0" result="finishRoughness"/>
+      <feFlood flood-color="#000" result="finishMetallic"/>
+      <feFlood flood-color="#606060" result="finishReflectivity"/>
+
+      <xvg:feLighting in="height" in2="shaded" surfaceScale="{0.5 * $depth}" diffuseConstant="1.0" ambient="#262626"
+        specularConstant="0.08" specularExponent="10" features="none">
+        <feDistantLight azimuth="235" elevation="58"/>
+      </xvg:feLighting>
+    </filter>
+
+    <pattern id="pidAnimalsFur" patternUnits="userSpaceOnUse" width="640" height="640" viewBox="0 0 640 640">
+      <rect x="{-$margin}" y="{-$margin}" width="{640 + 2 * $margin}" height="{640 + 2 * $margin}" fill="#fff"
+        filter="url(#animalFurFX)"/>
+    </pattern>
+  </defs>
+
+  <!-- Drawn with the filter itself, because surface maps are not available from within a pattern. -->
+
+  <rect x="{-$margin}" y="{-$margin}" width="{640 + 2 * $margin}" height="{640 + 2 * $margin}" fill="#fff"
+    filter="url(#animalFurFX)"/>
+</svg>

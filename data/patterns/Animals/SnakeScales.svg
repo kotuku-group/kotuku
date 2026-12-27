@@ -1,0 +1,362 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  Inspired by the work of Constantin Malkov.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-27 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+  <title>Snake Scales</title>
+  <desc>Overlapping diamond or pointed snake scales with markings in up to three colours.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Pattern">
+        <xvg:param name="seed" type="int" default="1199" min="1" max="99999" label="Seed" strict="false"/>
+        <xvg:param name="sizeFactor" type="number" default="6.5" min="0.01" max="8" step="0.1" label="Size"
+          expr="max((0.01, $sizeFactor))"/>
+        <xvg:param name="seamless" type="bool" default="true" label="Seamless Tiling"
+          expr="if ($seamless) then 1 else 0"/>
+      </xvg:group>
+
+      <xvg:group label="Scales">
+        <xvg:param name="form" type="string" default="diamond" label="Form" expr="lower-case($form)">
+          <xvg:option value="pointed" label="Pointed"/>
+          <xvg:option value="diamond" label="Diamond"/>
+        </xvg:param>
+        <xvg:param name="pattern" type="string" default="three-colour" label="Pattern"
+          expr="let $name := lower-case($pattern)
+            return if ($name = ('single-colour', 'two-colour')) then $name else 'three-colour'">
+          <xvg:option value="single-colour" label="Single Colour"/>
+          <xvg:option value="two-colour" label="Two Colours"/>
+          <xvg:option value="three-colour" label="Three Colours"/>
+        </xvg:param>
+        <xvg:param name="randomSize" type="int" default="20" min="1" max="20" step="1" clamp="true" label="Random Size"
+          expr="($randomSize - 1) div 19"/>
+        <xvg:param name="distortion" type="int" default="8" min="1" max="21" step="1" clamp="true" label="Distortion"
+          expr="($distortion - 1) div 20"/>
+        <xvg:param name="dots" type="number" default="0.49" min="0" max="1" step="0.01" clamp="true" label="Dots"/>
+        <xvg:param name="patternSize" type="number" default="0.86" min="0" max="1" step="0.01" clamp="true"
+          label="Pattern Size"/>
+        <xvg:param name="scratches" type="number" default=".5" min="0" max="1" step="0.01" clamp="true"
+          label="Scratches"/>
+        <xvg:param name="skin" type="number" default="0.02" min="0" max="1" step="0.01" clamp="true" label="Skin"/>
+        <xvg:param name="colour1" type="colour" default="#ffffff" alpha="false" label="Colour 1"/>
+        <xvg:param name="colour2" type="colour" default="#000000" label="Colour 2"/>
+        <xvg:param name="colour3" type="colour" default="#8d6417" alpha="false" label="Colour 3"/>
+      </xvg:group>
+
+      <xvg:group label="Finish">
+        <xvg:param name="manual" type="number" default="0" min="0" max="1" step="0.01" label="Factory Finish"
+          expr="if ($manual > 0) then 1 else 0"/>
+        <xvg:param name="relief" type="number" default="0.2" min="0" max="2" step="0.01" label="Relief"/>
+        <xvg:param name="reflectivity" type="number" default="0.29" min="0" max="1" step="0.01" clamp="true"
+          label="Reflectivity" expr="if ($manual) then 0.29 else $reflectivity"/>
+        <xvg:param name="metallic" type="number" default="0" min="0" max="1" step="0.01" clamp="true" label="Metallic"
+          expr="if ($manual) then 0 else $metallic"/>
+        <xvg:param name="blur" type="number" default="0.47" min="0" max="1" step="0.01" clamp="true" label="Blur"
+          expr="if ($manual) then 0.47 else $blur"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="environment" type="string" default="Studio" strict="false" label="Environment"
+          desc="Bundled environment name or path, or none for neutral lighting."/>
+        <xvg:param name="rotation" type="number" default="103" min="0" max="360" step="1" label="Rotation"/>
+        <xvg:param name="brightness" type="number" default="2.9" min="0" max="4" step="0.05" clamp="true"
+          hidden="true" label="Brightness"/>
+        <xvg:param name="saturation" type="number" default="1" min="0" max="2" step="0.01" label="Saturation"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="size" expr="if ($seamless) then max((1, round(2 * $sizeFactor))) div 2 else $sizeFactor"/>
+    <xvg:let name="step" expr="4 * $size"/>
+    <xvg:let name="edge" expr="if ($seamless) then 'repeat' else 'mirror'"/>
+
+    <xvg:let name="frequency" expr="max((0.65, 5.65 * $size * math:pow(1 - 0.94 * $patternSize, 1.5)))"/>
+    <xvg:let name="cells" expr="max((1, round(20 * $size)))"/>
+    <xvg:let name="flecks" expr="max((1, round(24 * $size)))"/>
+    <xvg:let name="warp" expr="0.032 * $distortion div $size"/>
+    <xvg:let name="slope" expr="256 * $relief div $size"/>
+    <xvg:let name="azimuth" expr="xvg:rad($rotation - 90)"/>
+    <xvg:let name="radius" expr="1.3"/>
+
+    <xvg:let name="scene" expr="if (lower-case($environment) = ('', 'none')) then '#neutralEnvironment'
+      else if (contains($environment, ':') or contains($environment, '.')) then $environment
+      else concat('environments:', $environment, '.svg')"/>
+
+    <rect id="neutralEnvironment" width="512" height="512" fill="#777"/>
+
+    <filter id="animalSnakeScalesFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{4 * $slope}" normalScale="{2 * $slope}"
+        normalEdge="{if ($seamless) then 'repeat' else 'clamp'}" ao="visibility" reflectivity="finishReflectivity"
+        metallic="finishMetallic" roughness="finishRoughness"/>
+      <feFlood flood-color="rgb({100 * $reflectivity}%, {100 * $reflectivity}%, {100 * $reflectivity}%)"
+        result="finishReflectivity"/>
+      <feFlood flood-color="rgb({100 * $metallic}%, {100 * $metallic}%, {100 * $metallic}%)" result="finishMetallic"/>
+      <feFlood flood-color="rgb({100 * $blur}%, {100 * $blur}%, {100 * $blur}%)" result="finishRoughness"/>
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="vecX" result="x"/>
+      <xvg:feMath in="uv" operator="vecY" result="y"/>
+      <xvg:feMath in="x" operator="multiply" valueB="{$step}" result="cols"/>
+      <xvg:feMath in="y" operator="multiply" valueB="{$step}" result="rows"/>
+      <xvg:feMath in="cols" operator="fract" result="u"/>
+      <xvg:feMath in="rows" operator="fract" result="v"/>
+
+      <!-- Scale taper. Cell values modulate the width of the impulse profile. -->
+
+      <xvg:query>
+        if ($form = 'pointed') then (
+          <xvg:feCellular mode="cell" jitter="0" cellSize="{256 div $size}" period="{round(2 * $size) * $seamless}"
+            seed="{$seed}" outputMode="height" result="tiles"/>,
+          <xvg:curve id="taper" expression="Impulse(width=1,shape1=1,balance=0.02)">
+            <xvg:param target="impulse.shape2" in="tiles" min="{0.28 - 0.34 * $randomSize}"
+              max="{0.28 + 0.31 * $randomSize}"/>
+          </xvg:curve>,
+          <feComponentTransfer in="v" xvg:profile="#taper" result="randomTaper"/>,
+          <feComponentTransfer in="v" xvg:profile="Impulse(width=1,shape1=0.7,shape2=0.29,balance=0.59)"
+            result="round"/>,
+          <xvg:feMath in="round" operator="lerp" in2="randomTaper" valueC="0.5" result="taperWidth"/>
+        ) else (
+          <xvg:feMath in="rows" operator="subtract" valueB="0.12" result="shift"/>,
+          <xvg:feMath in="shift" operator="fract" result="phase"/>,
+          <feComponentTransfer in="phase" xvg:profile="Impulse(width=1,smooth=true)" result="taperWidth"/>
+        )
+      </xvg:query>
+
+      <xvg:curve id="flank" expression="Impulse(width=1,plateau=0.2,shape1=0.86,shape2=0.86,smooth=true)">
+        <xvg:param target="impulse.width" in="taperWidth" min="0"
+          max="{if ($form = 'pointed') then 0.985 else 1}"/>
+      </xvg:curve>
+
+      <feComponentTransfer in="u" xvg:profile="#flank" result="across"/>
+      <feComponentTransfer in="v" xvg:profile="Impulse(width=1,shape1=0.94,shape2=0.94,smooth=true)" result="along"/>
+      <feComponentTransfer in="v" xvg:profile="Ease(type=cosine)" result="ramp"/>
+
+      <xvg:feMath in="along" operator="multiply" in2="ramp" result="rise"/>
+      <xvg:feMath in="across" operator="multiply" in2="rise" result="row"/>
+
+      <!-- Stagger the next row by half a repeat. -->
+
+      <xvg:feTransform in="row" dx="{64 div $size}" dy="{64 div $size}" edgeMode="{$edge}"
+        resampleMethod="bilinear" result="offset"/>
+      <xvg:feMath in="row" operator="max" in2="offset" result="overlap"/>
+
+      <!-- Tint the scales with two correlated grain fields. A separate variation supplies the mottled background. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$step div 512}" seed="{$seed}"
+        period="{$step * $seamless}" numOctaves="7" persistence="0.72" normalise="true" outputMode="height"
+        result="mix"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$step div 512}" seed="{$seed + 14634}"
+        period="{$step * $seamless}" numOctaves="7" persistence="0.72" normalise="true"
+        outputMode="height" result="grain"/>
+
+      <xvg:feGrade in="grain" blackPoint="0.315" whitePoint="0.685" result="mottle"/>
+      <xvg:feGrade in="mix" blackPoint="0.315" whitePoint="0.685" result="amount"/>
+
+      <feFlood flood-color="{$colour1}" result="first"/>
+
+      <xvg:query>
+        if ($pattern = 'single-colour') then (
+          <xvg:feMath in="none" valueA="0.8915" operator="lerp" valueB="0.5465" in3="mottle" result="grey"/>,
+          <xvg:feMath in="grey" operator="lerp" in2="overlap" in3="amount" result="plain"/>,
+          <xvg:feMath in="first" operator="multiply" in2="plain" outputMode="image" result="single"/>
+        ) else ()
+      </xvg:query>
+
+      <!-- The two-colour camouflage uses a softer mask. The three-colour version adds a narrow band from the
+           same noise field before applying Colour Burn. -->
+
+      <xvg:query>
+        if ($pattern != 'single-colour') then (
+          <feFlood flood-color="{$colour2}" result="secondColour"/>,
+          <xvg:feMath in="none" valueA="0.575 0.802 0.479" operator="lerp" valueB="0.512 0.390 0.301"
+            in3="mottle" outputMode="image" alphaMode="opaque" result="undertone"/>,
+          <xvg:feMath in="undertone" operator="lerp" in2="overlap" in3="amount" outputMode="image" result="base"/>,
+          <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$frequency div 512}" seed="{$seed}"
+            origin="128 240" period="{$frequency * $seamless}"
+            numOctaves="{if ($pattern = 'two-colour') then 5 else 4}"
+            persistence="{if ($pattern = 'two-colour') then 0.26 else 0.08}"
+            normalise="true" outputMode="height" result="patternNoise"/>,
+          <xvg:feGrade in="patternNoise"
+            blackPoint="{if ($pattern = 'two-colour') then 0.34 else 0.44 + 0.065 * $seamless div $size}"
+            whitePoint="{if ($pattern = 'two-colour') then 0.66 else 0.56 + 0.065 * $seamless div $size}"
+            result="mask"/>,
+          <xvg:feMath in="secondColour" operator="lerp" in2="first" in3="mask" outputMode="image" result="two"/>
+        ) else ()
+      </xvg:query>
+
+      <xvg:query>
+        if ($pattern = 'three-colour') then (
+          <feFlood flood-color="{$colour3}" result="third"/>,
+          <xvg:feGrade in="patternNoise" blackPoint="0.286" whitePoint="0.365" outputBlack="1" outputWhite="0"
+            result="band"/>,
+          <xvg:feMath in="third" operator="lerp" valueB="0" in3="mask" outputMode="image" result="accent"/>,
+          <xvg:feMath in="two" operator="lerp" in2="accent" in3="band" outputMode="image" result="three"/>
+        ) else ()
+      </xvg:query>
+
+      <xvg:query>
+        if ($pattern != 'single-colour') then
+          <feBlend in="{if ($pattern = 'two-colour') then 'two' else 'three'}" in2="base" mode="color-burn"
+            result="camo"/>
+        else ()
+      </xvg:query>
+
+      <!-- Stretched skin noise under the scales. -->
+
+      <xvg:feFractalNoise type="ridged" baseFrequency="{15 * $size div 512} {64 * $size div 512}"
+        seed="{$seed}" period="{15 * $size * $seamless} {64 * $size * $seamless}" numOctaves="3"
+        persistence="0.1" normalise="true" outputMode="height" result="wrinkles"/>
+
+      <xvg:feMath in="wrinkles" operator="multiply" valueB="0.145" result="valley"/>
+      <xvg:feMath in="wrinkles" operator="multiply" valueB="{0.02 + 0.08 * $skin}" result="threshold"/>
+      <xvg:feMath in="overlap" operator="subtract" in2="threshold" result="rim"/>
+      <xvg:feMath in="rim" operator="multiply" valueB="3.333333" result="span"/>
+      <xvg:feMath in="span" operator="add" valueB="0.5" result="transition"/>
+      <xvg:feMath in="transition" operator="clamp" valueB="0" valueC="1" result="cover"/>
+      <xvg:feMath in="valley" operator="lerp" in2="overlap" in3="cover" result="plate"/>
+      <xvg:feMath in="valley" operator="lerp" in2="{if ($pattern = 'single-colour') then 'single' else 'camo'}"
+        in3="cover" outputMode="image" alphaMode="opaque" result="tinted"/>
+
+      <!-- Darken small patches with the underlying colour and noise. -->
+
+      <xvg:query>
+        if ($dots > 0) then (
+          <xvg:feCellular mode="f1" cellSize="{512 div $flecks}" period="{$flecks * $seamless}" jitter="1"
+            anisotropy="0.58" seed="{$seed}" numOctaves="3" persistence="0.54" outputMode="height" result="chaff"/>,
+          <xvg:feGrade in="chaff" blackPoint="0.07" whitePoint="0.493" outputBlack="1" outputWhite="0" result="spots"/>,
+          <xvg:feMath in="mottle" operator="multiply" valueB="0.632" result="speckle"/>,
+          <xvg:feMath in="tinted" operator="min" in2="speckle" outputMode="image" result="ink"/>,
+          <feBlend in="ink" in2="tinted" mode="multiply" xvg:amount="{$dots}" xvg:amountMask="spots" result="dotted"/>
+        ) else ()
+      </xvg:query>
+
+      <!-- Move the colour and height together with one distortion. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$step div 512}" seed="{$seed + 1}"
+        period="{$step * $seamless}" numOctaves="3" persistence="0.1" normalise="true" outputMode="height"
+        result="nx"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$step div 512}" seed="{$seed + 2}"
+        period="{$step * $seamless}" numOctaves="3" persistence="0.1" normalise="true" outputMode="height"
+        result="ny"/>
+
+      <xvg:feTransform in="plate" edgeMode="{$edge}" resampleMethod="bilinear" result="warped">
+        <xvg:param target="xOffset" in="nx" min="{-256 * $warp}" max="{256 * $warp}"/>
+        <xvg:param target="yOffset" in="ny" min="{-256 * $warp}" max="{256 * $warp}"/>
+      </xvg:feTransform>
+
+      <xvg:feTransform in="{if ($dots > 0) then 'dotted' else 'tinted'}" edgeMode="{$edge}"
+        resampleMethod="bilinear" result="paint">
+        <xvg:param target="xOffset" in="nx" min="{-256 * $warp}" max="{256 * $warp}"/>
+        <xvg:param target="yOffset" in="ny" min="{-256 * $warp}" max="{256 * $warp}"/>
+      </xvg:feTransform>
+
+      <!-- Break up the scratches along cell boundaries. -->
+
+      <xvg:feCellular mode="edge" cellSize="{512 div $cells}" period="{$cells * $seamless}" jitter="1"
+        seed="{$seed}" outputMode="height" result="stones"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{20 * $size div 512}" seed="{$seed}"
+        period="{20 * $size * $seamless}" numOctaves="3" persistence="0.2" normalise="true"
+        octaveProfile="Gain(gain=0.75,minimum={0.5 - 0.5 * $scratches})" outputMode="height" result="scratchNoise"/>
+
+      <xvg:feMath in="stones" operator="multiply" valueB="18" result="distance"/>
+      <xvg:feMath in="scratchNoise" operator="add" in2="distance" result="worn"/>
+
+      <xvg:feGrade in="worn" blackPoint="0.285" whitePoint="0.395" result="scratches"/>
+
+      <feGaussianBlur in="scratches" stdDeviation="0.63" edgeMode="{if ($seamless) then 'wrap' else 'duplicate'}"
+        xvg:outputMode="height" result="cuts"/>
+
+      <xvg:feMath in="paint" operator="multiply" in2="cuts" outputMode="image" result="albedo"/>
+      <xvg:feMath in="warped" operator="min" in2="cuts" result="height"/>
+
+      <!-- Sample both sides of the joins for diffuse shading and the window highlights. -->
+
+      <xvg:feTransform in="height" dx="-1" edgeMode="{$edge}" result="right"/>
+      <xvg:feTransform in="height" dx="1" edgeMode="{$edge}" result="left"/>
+      <xvg:feTransform in="height" dy="-1" edgeMode="{$edge}" result="below"/>
+      <xvg:feTransform in="height" dy="1" edgeMode="{$edge}" result="above"/>
+
+      <xvg:feMath in="right" operator="subtract" in2="left" result="dx"/>
+      <xvg:feMath in="below" operator="subtract" in2="above" result="dy"/>
+      <xvg:feMath in="dx" operator="multiply" valueB="{$slope}" result="sx"/>
+      <xvg:feMath in="dy" operator="multiply" valueB="{$slope}" result="sy"/>
+      <xvg:feMath in="sx" operator="hypot" in2="sy" result="steep"/>
+      <xvg:feMath in="steep" operator="hypot" valueB="1" result="length"/>
+      <xvg:feMath in="sy" operator="divide" in2="length" result="sky"/>
+      <xvg:feMath in="sky" operator="multiply" valueB="0.275" result="fill"/>
+      <xvg:feMath in="fill" operator="add" valueB="0.915" result="diffuse"/>
+      <xvg:feMath in="diffuse" operator="multiply" valueB="{1 - $metallic * $reflectivity}" result="gain"/>
+      <xvg:feMath in="albedo" operator="multiply" in2="gain" outputMode="image" result="lit"/>
+      <xvg:feMath in="lit" operator="multiply" valueB="1.07 1 0.972" outputMode="image" result="body"/>
+
+      <xvg:feMath in="sx" operator="subtract" valueB="{$radius * math:cos($azimuth)}" result="wx"/>
+      <xvg:feMath in="sy" operator="subtract" valueB="{$radius * math:sin($azimuth)}" result="wy"/>
+      <xvg:feMath in="wx" operator="hypot" in2="wy" result="distanceToWindow"/>
+      <xvg:feMath in="distanceToWindow" operator="divide" in2="length" result="angle"/>
+      <xvg:feMath in="angle" operator="multiply" in2="angle" result="square"/>
+      <xvg:feMath in="square" operator="multiply" valueB="{-1 div (0.03 + 0.29 * $blur * $blur)}" result="power"/>
+      <xvg:feMath in="power" operator="exp" result="window"/>
+      <xvg:feMath in="window" operator="multiply" valueB="{0.475 div (0.25 + $blur)}"
+        result="glint"/>
+
+      <feImage href="{$scene}" width="512" height="512" preserveAspectRatio="none" result="panorama"/>
+
+      <feGaussianBlur in="panorama" stdDeviation="{24 * $blur * $blur}" edgeMode="wrap" result="surroundings"/>
+
+      <feFlood flood-color="white" result="white"/>
+
+      <xvg:feLighting in="height" in2="white" surfaceScale="{2 * $slope}" materialModel="standard" metalness="1"
+        roughness="0" reflectivity="0.15" diffuseConstant="0" matcap="#surroundings" matcapMode="reflect"
+        matcapProjection="equirectangular" matcapRotation="{$rotation + 180}" result="dome"/>
+
+      <xvg:feMath in="none" valueA="1" operator="divide" in2="length" result="front"/>
+      <xvg:feMath in="front" operator="multiply" valueB="0.84" result="falloff"/>
+      <xvg:feMath in="falloff" operator="add" valueB="0.01" result="visibility"/>
+      <xvg:feMath in="dome" operator="multiply" in2="visibility" outputMode="image" result="ground"/>
+      <xvg:feMath in="front" operator="subtract" valueB="0.26" result="rimAngle"/>
+      <xvg:feMath in="rimAngle" operator="multiply" in2="rimAngle" result="rimSquare"/>
+      <xvg:feMath in="rimSquare" operator="multiply" valueB="{-1 div (0.003 + 0.032 * $blur * $blur)}" result="decay"/>
+      <xvg:feMath in="decay" operator="exp" result="rimLight"/>
+      <xvg:feMath in="rimLight" operator="multiply" valueB="0.10" result="bounce"/>
+      <xvg:feMath in="ground" operator="add" in2="bounce" outputMode="image" result="ambient"/>
+
+      <!-- The exposed tip catches more sky than the overlapping root. Reuse the pigment grain
+        to break up the sheen even where Colour Burn has reduced the pigment to black. -->
+
+      <xvg:feMath in="height" operator="multiply" in2="sky" result="exposed"/>
+      <xvg:feMath in="mottle" operator="add" valueB="0.58" result="finish"/>
+      <xvg:feMath in="exposed" operator="multiply" in2="finish" result="sheen"/>
+      <xvg:feMath in="sheen" operator="multiply" valueB="0.098 0.127 0.156" outputMode="image"
+        alphaMode="opaque" result="blue"/>
+      <xvg:feMath in="ambient" operator="add" in2="blue" outputMode="image" result="skyColour"/>
+
+      <xvg:feGrade in="skyColour" saturation="{$saturation - 1}" result="surround"/>
+
+      <xvg:feMath in="surround" operator="add" in2="glint" outputMode="image" result="highlights"/>
+
+      <feGaussianBlur in="highlights" stdDeviation="0.53" edgeMode="{if ($seamless) then 'wrap' else 'duplicate'}"
+        result="softHighlights"/>
+
+      <xvg:feMath in="highlights" operator="lerp" in2="softHighlights" valueC="0.37"
+        outputMode="image" result="reflection"/>
+
+      <xvg:feMath in="reflection" operator="multiply" valueB="{$reflectivity div 0.29}"
+        outputMode="image" result="film"/>
+
+      <feBlend in="albedo" in2="film" mode="multiply" xvg:amount="{$metallic}" result="specular"/>
+
+      <xvg:feMath in="body" operator="hypot" in2="specular" outputMode="image" result="litSurface"/>
+      <xvg:feMath xvg:if="$brightness != 2.9" in="litSurface" operator="multiply"
+        valueB="{math:pow($brightness div 2.9, 1 div 2.2)}" outputMode="image"/>
+    </filter>
+
+    <pattern id="pidAnimalsSnakeScales" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
+      <rect width="512" height="512" filter="url(#animalSnakeScalesFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="512" height="512" filter="url(#animalSnakeScalesFX)"/>
+</svg>

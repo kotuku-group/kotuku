@@ -1,0 +1,298 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-27 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="none">
+  <title>Leather</title>
+  <desc>Fine-grained leather with mottled dye, adjustable creases and scratch marks.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Hide">
+        <xvg:param name="seed" type="int" default="24132" min="1" max="30000" label="Seed"/>
+        <xvg:param name="sizeFactor" type="number" default="3.4" min="1" max="10" step="0.1"
+          clamp="true" label="Size Factor"/>
+        <xvg:param name="grainDepth" type="number" default="1" min="0" max="1" step="0.01" clamp="true"
+          label="Grain Depth" desc="Depth of the fine grain, independent of creases and scratches."/>
+        <xvg:param name="creaseDepth" type="number" default="0" min="0" max="1" step="0.01" clamp="true"
+          label="Crease Depth" desc="Depth of the larger folds in the hide."/>
+        <xvg:param name="mottling" type="bool" default="true" label="Mottling"
+          desc="Use broad patches of colour instead of following the fine grain."/>
+        <xvg:param name="mottleContrast" type="number" default="4.25" min="0" max="10" step="0.05" clamp="true"
+          label="Mottle Contrast" desc="Controls the contrast between patches of colour."/>
+        <xvg:param name="mottleBias" type="number" default="0.082" min="-0.5" max="0.5" step="0.001" clamp="true"
+          label="Mottle Bias" desc="Higher values favour the lighter hide colour."/>
+        <xvg:param name="stains" type="number" default="0" min="0" max="1" step="0.01" clamp="true"
+          label="Stain Intensity"/>
+        <xvg:param name="scratches" type="number" default="0" min="0" max="1" step="0.01" clamp="true"
+          label="Scratches" desc="Controls the depth and contrast of the scratches."/>
+        <xvg:param name="scratchDensity" type="number" default="2.4" min="0" max="8" step="0.1" clamp="true"
+          label="Scratch Density" desc="Average number of marks per cell."/>
+      </xvg:group>
+
+      <xvg:group label="Dye">
+        <xvg:param name="dyeAbsorption" type="number" default="0" min="0" max="1" step="0.01" clamp="true"
+          label="Dye Absorption" desc="Darken the dye in the recesses of the grain and folds."/>
+        <xvg:param name="darkColour" type="colour" default="rgb(29.457% 22.089% 11.76%)" alpha="false"
+          label="Dark Colour"/>
+        <xvg:param name="lightColour" type="colour" default="rgb(65.891% 46.281% 30.647%)" alpha="false"
+          label="Light Colour"/>
+        <xvg:param name="stainColour" type="colour" default="rgb(83.333% 58.711% 39.083%)" alpha="false"
+          label="Stain Colour"/>
+        <xvg:param name="dyeHue" type="number" default="0" min="-180" max="180" step="0.1" clamp="true"
+          label="Hue Shift"/>
+        <xvg:param name="dyeSaturation" type="number" default="0" min="-1" max="1" step="0.01" clamp="true"
+          label="Dye Saturation"/>
+        <xvg:param name="dyeLightness" type="number" default="0" min="-1" max="1" step="0.01" clamp="true"
+          label="Dye Lightness"/>
+      </xvg:group>
+
+      <xvg:group label="Finish">
+        <xvg:param name="roughness" type="number" default="0.63" min="0" max="1" step="0.01" clamp="true"
+          label="Roughness"/>
+        <xvg:param name="roughnessVariation" type="number" default="0" min="0" max="1" step="0.01" clamp="true"
+          label="Roughness Variation" desc="Polish the raised grain and leave recesses more matte."/>
+        <xvg:param name="reflectivity" type="number" default="0.2" min="0" max="1" step="0.01" clamp="true"
+          label="Reflectivity"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="environment" type="string" default="Studio" strict="false"
+          label="Environment" desc="Bundled environment name or path, or none for neutral lighting."/>
+        <xvg:param name="relief" type="number" default="0.19" min="0" max="1" step="0.01" clamp="true" label="Height"/>
+        <xvg:param name="brightness" type="number" default="0.75" min="0" max="5" step="0.01" clamp="true"
+          label="Brightness"/>
+        <xvg:param name="saturation" type="number" default="0.47" min="0" max="1" step="0.01" clamp="true"
+          label="Saturation"/>
+        <xvg:param name="rotation" type="number" default="204.320292620137" min="0" max="360" label="Rotation"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- Keep percentage RGB values at full precision for the dye blends. Other colours use the sRGB picker range. -->
+
+    <xvg:prolog><![CDATA[
+      declare function local:rgb($colour) {
+        if (matches($colour, '^rgb\([0-9.]+% [0-9.]+% [0-9.]+%\)$')) then
+          string-join(for $v in tokenize(substring-before(substring-after($colour, '('), ')'), ' ')
+            return string(number(substring-before($v, '%')) div 100), ' ')
+        else
+          let $hex := xvg:alpha($colour, 1)
+          let $digits := '0123456789abcdef'
+          return string-join(for $i in (2, 4, 6)
+            let $hi := string-length(substring-before($digits, substring($hex, $i, 1)))
+            let $lo := string-length(substring-before($digits, substring($hex, $i + 1, 1)))
+            return string(($hi * 16 + $lo) div 255), ' ')
+      };
+    ]]></xvg:prolog>
+
+    <xvg:let name="unit" expr="512 div $sizeFactor"/>
+    <xvg:let name="pigment" expr="if ($mottling) then 'mottle' else 'fine'"/>
+    <xvg:let name="hasScratches" expr="$scratches > 0 and $scratchDensity > 0"/>
+    <xvg:let name="grain" expr="if ($creaseDepth > 0) then 'folded' else 'smoothGrain'"/>
+    <xvg:let name="surface" expr="if ($hasScratches) then 'scuffed' else 'hide'"/>
+    <xvg:let name="grade" expr="$dyeHue != 0 or $dyeSaturation != 0 or $dyeLightness != 0"/>
+    <xvg:let name="exposure" expr="math:pow($brightness, 1 div 2.2)"/>
+
+    <!-- Limit the scratch scale so individual cuts remain visible even on fine grain. -->
+
+    <xvg:let name="scratchCells" expr="xvg:clamp(round(2 * $sizeFactor), 3, 12)"/>
+    <xvg:let name="scratchPitch" expr="512 div $scratchCells"/>
+
+    <xvg:let name="scene" expr="if (lower-case($environment) = ('', 'none')) then '#neutralEnvironment'
+      else if (contains($environment, ':') or contains($environment, '.')) then $environment
+      else concat('environments:', $environment, '.svg')"/>
+
+    <rect id="neutralEnvironment" width="512" height="256" fill="#777"/>
+
+    <path id="score" fill="white" d="M3 30 Q55 13 104 17 T189 20 Q148 25 103 20 T3 30Z"/>
+    <path id="scuff" fill="white" d="M15 16 L79 18 L147 24 L77 21Z M52 25 Q95 24 181 31 Q106 29 52 25Z
+      M69 12 L116 14 L143 18Z"/>
+
+    <filter id="animalLeatherFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$unit * $relief}" normal="normal" reflectivity="finish"
+        roughness="blur" metallic="zero"/>
+
+      <!-- The white point follows the input,
+           so the black overlay switches on where the single octave's ridge exceeds 0.49. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{77 div $unit} {211 div $unit}" angle="32"
+        seed="{$seed}" period="{77 * $sizeFactor} {211 * $sizeFactor}" blend="true" outputMode="height" result="pores"/>
+      <xvg:feMath in="pores" operator="subtract" valueB="0.5" result="centred"/>
+      <xvg:feMath in="centred" operator="abs" result="distance"/>
+      <xvg:feMath in="distance" operator="less" valueB="0.055" result="mask"/>
+
+      <!-- Noise supplies both the fine pigment and the background.
+           Soft Light with a black foreground at 90% gives B - 0.9 B (1 - B). -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{25 div $unit}" seed="{$seed}"
+        period="{25 * $sizeFactor}" blend="true" numOctaves="10" persistence="0.96" normalise="true"
+        amplitude="3.76" offset="-1.38" outputMode="height" result="fine"/>
+      <xvg:feMath in="none" valueA="0.35825" operator="lerp" valueB="0.50362" in3="fine" result="ground"/>
+      <xvg:feMath in="fine" operator="multiply" valueB="-0.02023" result="quadratic"/>
+      <xvg:feMath in="quadratic" operator="add" valueB="0.03296" result="linear"/>
+      <xvg:feMath in="linear" operator="multiply" in2="fine" result="variationTerm"/>
+      <xvg:feMath in="variationTerm" operator="add" valueB="0.20091" result="reduction"/>
+      <xvg:feMath in="mask" operator="multiply" in2="reduction" result="cut"/>
+      <xvg:feMath in="ground" operator="subtract" in2="cut" result="leatherGrain"/>
+
+      <!-- Sample the device pixel width once.  Pitch and its weights are constant across the tile, so keep
+           those calculations on the same coarse grid. -->
+
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <feConvolveMatrix in="uv" order="3 1" kernelMatrix="1 0 -1" divisor="2"
+        x="240" y="240" width="32" height="32" result="step"/>
+      <xvg:feLookup in="step" antialias="false" scaleX="0" scaleY="0" offsetX="0.5" offsetY="0.5"
+        x="0" y="0" width="512" height="512" resolutionScale="0.125" result="sample"/>
+      <xvg:feMath in="sample" operator="length" resolutionScale="0.125" result="pixel"/>
+      <xvg:feMath in="pixel" operator="multiply" valueB="{512 * $sizeFactor}" resolutionScale="0.125" result="pitch"/>
+      <xvg:feMath in="pitch" operator="multiply" valueB="-0.116" resolutionScale="0.125" result="falloff"/>
+      <xvg:feMath in="falloff" operator="exp" resolutionScale="0.125" result="weight"/>
+      <xvg:feMath in="pitch" operator="multiply" valueB="0.0002" resolutionScale="0.125" result="factor"/>
+      <xvg:feMath in="factor" operator="add" valueB="0.0325" resolutionScale="0.125" result="rate"/>
+      <xvg:feMath in="rate" operator="multiply" in2="pitch" resolutionScale="0.125" result="attenuation"/>
+      <xvg:feMath in="attenuation" operator="add" valueB="0.351" resolutionScale="0.125" result="divisor"/>
+
+      <!-- Fit the high pass residual with a narrow and a broad kernel. -->
+
+      <feConvolveMatrix in="leatherGrain" order="3" kernelMatrix="0 1 0 1 0 1 0 1 0" divisor="4"
+        edgeMode="wrap" result="near"/>
+      <feConvolveMatrix in="leatherGrain" order="5" divisor="88" edgeMode="wrap"
+        kernelMatrix="1 2 4 2 1  2 8 5 8 2  4 5 0 5 4  2 8 5 8 2  1 2 4 2 1" result="far"/>
+      <xvg:feMath in="near" operator="lerp" in2="far" in3="weight" result="average"/>
+      <xvg:feMath in="leatherGrain" operator="subtract" in2="average" result="residual"/>
+      <xvg:feMath in="residual" operator="divide" in2="divisor" result="detail"/>
+      <xvg:feMath in="detail" operator="multiply" valueB="{$grainDepth}" result="smoothGrain"/>
+
+      <!-- Shallow valleys along the contours of stretched noise fade in and out across the hide. -->
+
+      <xvg:query>
+        if ($creaseDepth > 0) then (
+          <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 17}" angle="23"
+            baseFrequency="{1.1 div $unit} {3.6 div $unit}" period="{1.1 * $sizeFactor} {3.6 * $sizeFactor}"
+            blend="true" numOctaves="4" persistence="0.32" normalise="true" outputMode="height" result="folds"/>,
+          <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 18}" baseFrequency="{1.6 div $unit}"
+            period="{1.6 * $sizeFactor}" blend="true" numOctaves="3" persistence="0.5" normalise="true"
+            outputMode="height" result="tension"/>,
+          <xvg:feMath in="tension" operator="smoothstep" valueB="0.44" valueC="0.62" result="strength"/>,
+          <xvg:feMath in="folds" operator="subtract" valueB="0.5" result="offset"/>,
+          <xvg:feMath in="offset" operator="abs" result="span"/>,
+          <xvg:feMath in="span" operator="multiply" valueB="-55" result="slope"/>,
+          <xvg:feMath in="slope" operator="exp" result="valleys"/>,
+          <xvg:feMath in="valleys" operator="multiply" in2="strength" result="creases"/>,
+          <xvg:feMath in="creases" operator="multiply" valueB="{0.24 * $creaseDepth}" result="depth"/>,
+          <xvg:feMath in="smoothGrain" operator="subtract" in2="depth" result="folded"/>
+        ) else ()
+      </xvg:query>
+
+      <!-- Repeat whole cells across the tile. The same tapered marks cut the grain and scuff the dye. -->
+
+      <xvg:query>
+        if ($hasScratches) then (
+          <feImage href="#score" x="0" y="0" width="192" height="48" result="single"/>,
+          <feImage href="#scuff" x="0" y="0" width="192" height="48" result="cluster"/>,
+          <xvg:feScatter seed="{$seed + 31}" cellSize="{$scratchPitch}" period="{$scratchCells}"
+            size="{1.08 * $scratchPitch}" density="{$scratchDensity}" sizeJitter="0.7" rotationJitter="180" flipY="0.5"
+            opacity="{$scratches}" blendMode="lighten" outputMode="height" result="marks">
+            <xvg:particle in="single" weight="2"/>
+            <xvg:particle in="cluster"/>
+          </xvg:feScatter>,
+          <xvg:feMath in="marks" operator="multiply" valueB="0.07" result="grooves"/>,
+          <xvg:feMath in="{$grain}" operator="subtract" in2="grooves" result="scratched"/>
+        ) else ()
+      </xvg:query>
+
+      <xvg:feMath in="{if ($hasScratches) then 'scratched' else $grain}" operator="add" valueB="0.5" result="height"/>
+      <xvg:feEdge in="height" heightScale="{$unit * $relief}" method="scharr"
+        edgeMode="repeat" outputMode="normal" result="normal"/>
+
+      <xvg:query>
+        if ($mottling) then (
+          <xvg:feFractalNoise type="fractalNoise" baseFrequency="{0.29 div $unit}" seed="{$seed}"
+            period="{0.29 * $sizeFactor}" blend="true" numOctaves="12" persistence="0.84" normalise="true"
+            amplitude="{$mottleContrast}" offset="{0.5 - 0.5 * $mottleContrast + $mottleBias}"
+            outputMode="height" result="clouds"/>,
+          <xvg:feMath in="clouds" operator="clamp" valueB="0" valueC="1" result="mottle"/>
+        ) else ()
+      </xvg:query>
+
+      <xvg:query>
+        if ($stains > 0) then (
+          <xvg:feFractalNoise type="fractalNoise" baseFrequency="{2 div $unit}" seed="{$seed + 6097}"
+            period="{2 * $sizeFactor}" blend="true" numOctaves="11"
+            persistence="0.87" normalise="true" amplitude="5.8" offset="-2.4" outputMode="height" result="patches"/>,
+          <xvg:feMath in="patches" operator="multiply" valueB="{$stains}" result="spots"/>,
+          <xvg:feMath in="none" valueA="{local:rgb($darkColour)}" operator="lerp" valueB="{local:rgb($stainColour)}"
+            in3="spots" outputMode="image" result="worn"/>
+        ) else ()
+      </xvg:query>
+
+      <xvg:feMath in="{if ($stains > 0) then 'worn' else 'none'}" valueA="{local:rgb($darkColour)}"
+        operator="lerp" valueB="{local:rgb($lightColour)}" in3="{$pigment}" outputMode="image" result="hide"/>
+
+      <!-- Pair each pale cut with a darker rim so the surrounding dye keeps its tone. -->
+
+      <xvg:query>
+        if ($hasScratches) then (
+          <feGaussianBlur in="marks" stdDeviation="{0.024 * $scratchPitch}" edgeMode="wrap"
+            xvg:outputMode="height" result="rim"/>,
+          <xvg:feMath in="marks" operator="subtract" in2="rim" result="profile"/>,
+          <xvg:feMath in="profile" operator="multiply" valueB="0.34" result="wear"/>,
+          <xvg:feMath in="hide" operator="add" in2="wear" outputMode="image" result="scuffed"/>
+        ) else ()
+      </xvg:query>
+
+      <xvg:query>
+        if ($grade) then
+          <xvg:feGrade in="{$surface}" hue="{$dyeHue}" saturation="{$dyeSaturation}" lightness="{$dyeLightness}"
+            result="dyed"/>
+        else ()
+      </xvg:query>
+
+      <feFlood flood-color="black" result="black"/>
+      <feComposite in="black" in2="{if ($grade) then 'dyed' else $surface}" operator="over"
+        xvg:amountMask="mask" xvg:amount="0.2" result="{if ($dyeAbsorption > 0) then 'baseDye' else 'albedo'}"/>
+
+      <!-- Extra dye collects below the middle of the height range. Raised grain takes a smoother polish. -->
+
+      <xvg:query>
+        if ($dyeAbsorption > 0) then (
+          <xvg:feMath in="none" valueA="0.5" operator="subtract" in2="height" result="recess"/>,
+          <xvg:feMath in="recess" operator="smoothstep" valueB="0" valueC="0.45" result="absorption"/>,
+          <feComposite in="black" in2="baseDye" operator="over" xvg:amountMask="absorption"
+            xvg:amount="{$dyeAbsorption}" result="albedo"/>
+        ) else ()
+      </xvg:query>
+
+      <xvg:feMath in="none" valueA="{$reflectivity}" operator="multiply" result="finish"/>
+      <xvg:query>
+        if ($roughnessVariation > 0) then (
+          <xvg:feMath in="height" operator="multiply" valueB="{-$roughnessVariation}" result="polish"/>,
+          <xvg:feMath in="polish" operator="add" valueB="{$roughness + 0.5 * $roughnessVariation}" result="texture"/>,
+          <xvg:feMath in="texture" operator="clamp" valueB="0" valueC="1" result="blur"/>
+        ) else
+          <xvg:feMath in="none" valueA="{$roughness}" operator="multiply" result="blur"/>
+      </xvg:query>
+      <xvg:feMath in="none" valueA="0" operator="multiply" result="zero"/>
+
+      <feImage href="{$scene}" width="512" height="256" preserveAspectRatio="none"
+        xvg:outputMode="hdr" result="panorama"/>
+
+      <xvg:feLighting in="height" in2="albedo" normalMap="normal" materialModel="standard" features="none"
+        reflectivityMap="finish" roughnessMap="blur" metallicMap="zero" ambient="#555"
+        matcap="#panorama" matcapMode="environment" matcapProjection="equirectangular"
+        matcapRotation="{$rotation}" matcapSaturation="{$saturation}" matcapBrightness="1" result="lit">
+        <feDistantLight azimuth="270" elevation="25" xvg:intensity="0.85"/>
+      </xvg:feLighting>
+
+      <xvg:feMath in="lit" operator="multiply" valueB="{$exposure}" outputMode="image"/>
+    </filter>
+
+    <pattern id="pidAnimalsLeather" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
+      <rect width="512" height="512" filter="url(#animalLeatherFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="512" height="512" filter="url(#animalLeatherFX)"/>
+</svg>

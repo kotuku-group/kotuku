@@ -1,0 +1,281 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-27 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="640" height="640" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice">
+  <title>Feathers</title>
+  <desc>The plumage of a bird: overlapping feathers with fine, loose barbs.  Lighting comes from above and slightly to
+    the left.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#d2cabd" alpha="false" label="Base Colour"/>
+        <xvg:param name="highlight" type="colour" default="#f4f0e8" alpha="false" label="Fringes"/>
+        <xvg:param name="shadow" type="colour" default="#87858a" alpha="false" label="Down"/>
+        <xvg:param name="accent" type="colour" default="#1f1a19" alpha="false" label="Centres"/>
+        <xvg:param name="sheenColour" type="colour" default="#1fa088" label="Sheen"/>
+        <xvg:param name="sheenColour2" type="colour" default="#6a3fc0" label="Second Sheen"/>
+      </xvg:group>
+
+      <xvg:group label="Plumage">
+        <xvg:param name="feathers" type="int" default="8" min="4" max="14" step="1" clamp="true" label="Feathers"/>
+        <xvg:param name="barbs" type="int" default="28" min="12" max="40" step="1" clamp="true" label="Barbs"/>
+        <xvg:param name="loose" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Loose"/>
+        <xvg:param name="ruffle" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Ruffle"/>
+        <xvg:param name="centres" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Dark Centres"/>
+        <xvg:param name="fringes" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true"
+          label="Pale Fringes"/>
+        <xvg:param name="iridescence" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Iridescence"/>
+        <xvg:param name="mottle" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Mottle"/>
+        <xvg:param name="relief" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Relief"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="plumage" expr="if ($centres > 0) then 'coat2' else 'coat1'"/>
+    <xvg:let name="colour" expr="if ($iridescence > 0) then 'albedo' else $plumage"/>
+    <xvg:let name="depth" expr="5 * $relief"/>
+    <xvg:let name="rows" expr="2 * round(0.85 * $feathers)"/>
+    <xvg:let name="thick" expr="42 div $barbs"/>
+
+    <!-- Keep the original fringe strength through the default, then reach full strength at the end of the range. -->
+    <xvg:let name="fringeStrength" expr="min((1.6 * $fringes, 0.6 + 0.4 * $fringes))"/>
+
+    <!-- Each barb of a feather is drawn as a line.  Red is the shade and height, green is the distance from the middle
+         of the feather to its edge, and blue is the tone of the whole feather. -->
+
+    <xvg:prolog><![CDATA[
+      declare function local:random($i, $k) {
+        let $h := math:sin($i * 12.9898 + $k * 78.233 + ($seed + 18) * 37.719) * 43758.5453
+        return $h - floor($h)
+      };
+
+      (: Some of the barbs of one side of a feather, which hangs down from 0 0 to its tip at 0 240.  They leave the
+         shaft at even steps and sweep towards the tip.  They gather into locks, which leaves splits between them, and
+         their lengths vary, so the edge is loose :)
+
+      declare function local:barbs($shape, $side, $part) {
+        let $phase := 6.2832 * local:random($shape, $side + 3)
+        for $n in 0 to (($barbs - 1 - $part) idiv 3)
+        let $k := 3 * $n + $part
+        let $even := ($k + 0.3 + 0.3 * local:random($shape * 61 + $k, $side + 7)) div $barbs
+        let $lock := math:sin(15 * $even + $phase)
+        let $stray := if (local:random($shape * 43 + $k, $side + 9) < 0.14)
+          then local:random($shape * 29 + $k, $side + 13) - 0.5 else 0
+        let $angle := 1.75 * ($even + $loose * (0.03 * $lock + 0.22 * $stray))
+        let $reach := 1 + $loose * (0.04 * $lock + 0.3 * (local:random($shape * 97 + $k, $side + 5) - 0.7))
+        let $x := $side * 56 * $reach * math:sin($angle)
+        let $y := 118 + 122 * $reach * math:cos($angle)
+        let $root := 172 * (1 - $even)
+        let $bow := 0.76 + 0.3 * $loose * (local:random($shape * 71 + $k, $side + 11) - 0.5)
+        let $midX := $bow * $x
+        let $midY := $root + 0.38 * ($y - $root)
+        return concat("M0 ", xvg:fmt($root, 1), "Q", xvg:fmt($midX + $side * $thick, 1), " ",
+          xvg:fmt($midY - $thick, 1), " ", xvg:fmt($x, 1), " ", xvg:fmt($y, 1), "Q",
+          xvg:fmt($midX - $side * $thick, 1), " ", xvg:fmt($midY + $thick, 1), " 0 ",
+          xvg:fmt($root + 1.5 * $thick, 1), "Z")
+      };
+
+      declare function local:shapes($from, $to) {
+        for $shape in $from to $to, $part in 0 to 2
+        return <path id="{concat('animalFeathersBarbs', $shape, $part)}"
+          d="{string-join((local:barbs($shape, -1, $part), local:barbs($shape, 1, $part)), '')}"/>
+      };
+
+      (: The lean of a feather.  This is taken from its place within the tile, so that every copy is the same :)
+
+      declare function local:lean($id, $column, $row) {
+        $ruffle * (9 * math:sin(6.2832 * $column div $feathers + $seed + 18)
+          * math:cos(6.2832 * $row div $rows + 2) + 26 * (local:random($id, 13) - 0.5))
+      };
+
+      (: One feather: the vane shows between the barbs, which are drawn in three passes with a dark edge around each
+         one, so that they stay apart where they run together :)
+
+      declare function local:feather($shape, $tone) {
+        let $gap := concat('url(#animalFeathersGap', $tone, ')')
+        return <g id="{concat('animalFeathers', $shape, $tone)}">
+          <use href="#animalFeathersVane" fill="{concat('url(#animalFeathersVane', $tone, ')')}"/>
+          {for $part in 0 to 2
+            let $href := concat('#animalFeathersBarbs', $shape, $part)
+            return (<use href="{$href}" fill="{$gap}" stroke="{$gap}" stroke-width="2.2"/>,
+              <use href="{$href}" fill="{concat('url(#animalFeathersBarb', $tone, ')')}"
+                opacity="{xvg:fmt(1 - 0.4 * $mottle * local:random($shape * 8 + $tone, 20 + $part), 2)}"/>)}
+        </g>
+      };
+
+      declare function local:place($id, $x, $y, $lean) {
+        let $size := 6.4 * (1.04 + 0.2 * local:random($id, 16)) div $feathers
+        let $wide := if (local:random($id, 17) < 0.5) then -$size else $size
+        let $shape := 1 + floor(6 * local:random($id, 14))
+        let $tone := floor(8 * local:random($id, 15))
+        return <use href="{concat('#animalFeathers', $shape, $tone)}"
+          transform="{concat('translate(', xvg:fmt($x, 1), ' ', xvg:fmt($y, 1), ') rotate(', xvg:fmt($lean, 1),
+            ') scale(', xvg:fmt($wide, 3), ' ', xvg:fmt($size, 3), ')')}"/>
+      };
+
+      (: One of eight shares of the rows, from the bottom of the tile to the top.  Leaning feathers can reach the tile
+         from some way off, and those that do not are left out :)
+
+      declare function local:rows($share) {
+        let $pitch := 640 div $feathers
+        let $drop := 640 div $rows
+        for $n in (($rows + 7) * ($share - 1) idiv 8) to (($rows + 7) * $share idiv 8) - 1
+        let $row := (2 * $rows - $n) mod $rows
+        for $odd in 0 to 1, $i in -3 to xs:integer($feathers + 2)
+        let $column := ($i + 3 * $feathers) mod $feathers
+        return if ($column mod 2 != $odd) then () else
+          let $id := $row * 31 + $column
+          let $x := $pitch * ($i + 0.5 * ($row mod 2) + 0.45 * (local:random($id, 11) - 0.5))
+          let $y := $drop * ($rows - $n + 0.8 * (local:random($id, 12) - 0.5))
+          let $lean := local:lean($id, $column, $row)
+          let $tip := $x - 2.9 * $pitch * math:sin(xvg:rad($lean))
+          return if (max(($x, $tip)) < -8 - 0.8 * $pitch or min(($x, $tip)) > 648 + 0.8 * $pitch) then ()
+            else local:place($id, $x, $y, $lean)
+      };
+    ]]></xvg:prolog>
+
+    <xvg:query>
+      for $tone in 0 to 7
+      let $blue := $tone * 36
+      return (
+        <radialGradient id="{concat('animalFeathersBarb', $tone)}" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="100"
+          gradientTransform="translate(0 95) scale(0.62 1.56)">
+          <stop offset="0" stop-color="{concat('rgb(128,0,', $blue, ')')}"/>
+          <stop offset="0.8" stop-color="{concat('rgb(245,204,', $blue, ')')}"/>
+          <stop offset="0.92" stop-color="{concat('rgb(235,235,', $blue, ')')}" stop-opacity="0.85"/>
+          <stop offset="1.0" stop-color="{concat('rgb(200,255,', $blue, ')')}" stop-opacity="0"/>
+        </radialGradient>,
+        <radialGradient id="{concat('animalFeathersGap', $tone)}" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="100"
+          gradientTransform="translate(0 95) scale(0.62 1.56)">
+          <stop offset="0" stop-color="{concat('rgb(20,0,', $blue, ')')}"/>
+          <stop offset="0.85" stop-color="{concat('rgb(85,217,', $blue, ')')}"/>
+          <stop offset="0.97" stop-color="{concat('rgb(95,247,', $blue, ')')}" stop-opacity="0"/>
+        </radialGradient>,
+        <radialGradient id="{concat('animalFeathersVane', $tone)}" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="100"
+          gradientTransform="translate(0 95) scale(0.62 1.56)">
+          <stop offset="0" stop-color="{concat('rgb(20,0,', $blue, ')')}"/>
+          <stop offset="0.68" stop-color="{concat('rgb(105,173,', $blue, ')')}"/>
+          <stop offset="0.88" stop-color="{concat('rgb(125,224,', $blue, ')')}" stop-opacity="0"/>
+        </radialGradient>)
+    </xvg:query>
+
+    <xvg:query expr="local:shapes(1, 2)"/>
+    <xvg:query expr="local:shapes(3, 4)"/>
+    <xvg:query expr="local:shapes(5, 6)"/>
+
+    <path id="animalFeathersVane" d="M0 0C-66 40 -72 232 0 236C72 232 66 40 0 0Z"/>
+
+    <xvg:query expr="for $shape in 1 to 6, $tone in 0 to 7 return local:feather($shape, $tone)"/>
+
+    <!-- The feathers hang in rows, and each one covers the roots of those below it.  Those that cross an edge of the
+         tile are drawn again on the other side.  The work is shared out because there is a limit to what one
+         expression may do. -->
+
+    <g id="animalFeathersPlumage">
+      <xvg:query expr="local:rows(1)"/>
+      <xvg:query expr="local:rows(2)"/>
+      <xvg:query expr="local:rows(3)"/>
+      <xvg:query expr="local:rows(4)"/>
+      <xvg:query expr="local:rows(5)"/>
+      <xvg:query expr="local:rows(6)"/>
+      <xvg:query expr="local:rows(7)"/>
+      <xvg:query expr="local:rows(8)"/>
+    </g>
+
+    <filter id="animalFeathersFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="-8" y="-8" width="656"
+      height="656" color-interpolation-filters="sRGB">
+
+      <xvg:maps diffuse="{$colour}" bump="height" bumpScale="{$depth}" normalScale="{0.5 * $depth}" normalEdge="repeat"
+        ao="exposure" roughness="finishRoughness" metallic="finishMetallic" reflectivity="finishReflectivity"/>
+
+      <xvg:feChannel in="SourceGraphic" channel="red" result="shade"/>
+      <xvg:feChannel in="SourceGraphic" channel="green" result="outward"/>
+      <xvg:feChannel in="SourceGraphic" channel="blue" result="tone"/>
+
+      <!-- Colour: grey down at the root, then the base colour, then a pale fringe.  The tone of each feather moves the
+           balance between them. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.00625" period="4" numOctaves="3" persistence="0.5"
+        seed="{$seed + 23}" outputMode="height" resolutionScale="0.25" result="drift"/>
+
+      <xvg:feMath in="drift" operator="subtract" valueB="0.5" resolutionScale="0.25" result="drift0"/>
+      <xvg:feMath in="tone" operator="subtract" valueB="0.5" result="tone00"/>
+      <xvg:feMath in="tone00" operator="add" in2="drift0" result="tone0"/>
+      <xvg:feMath in="tone0" operator="multiply" valueB="{0.38 * $mottle}" result="tone1"/>
+      <xvg:feMath in="outward" operator="add" in2="tone1" result="place"/>
+      <xvg:feMath in="place" operator="smoothstep" valueB="-0.25" valueC="0.5" result="grown"/>
+      <xvg:feMath in="place" operator="smoothstep" valueB="0.55" valueC="1.1" result="fringe0"/>
+      <xvg:feMath in="fringe0" operator="multiply" valueB="{$fringeStrength}" result="fringe"/>
+
+      <feFlood flood-color="{$shadow}" xvg:resolutionScale="0.125" result="down"/>
+      <feFlood flood-color="{$baseColour}" xvg:resolutionScale="0.125" result="vane"/>
+      <feFlood flood-color="{$highlight}" xvg:resolutionScale="0.125" result="pale"/>
+
+      <xvg:feMath in="down" operator="lerp" in2="vane" in3="grown" outputMode="image" result="coat0"/>
+      <xvg:feMath in="coat0" operator="lerp" in2="pale" in3="fringe" outputMode="image" result="coat1"/>
+
+      <xvg:query>
+        if ($centres > 0) then (
+          <feFlood flood-color="{$accent}" xvg:resolutionScale="0.125" result="ink"/>,
+          <xvg:feMath in="tone0" operator="multiply" valueB="{0.25 * $mottle}" result="centre0"/>,
+          <xvg:feMath in="outward" operator="add" in2="centre0" result="centre1"/>,
+          <xvg:feMath in="centre1" operator="smoothstep" valueB="{1.05 * $centres}" valueC="{1.05 * $centres - 0.14}"
+            result="centre2"/>,
+          <xvg:feMath in="centre2" operator="multiply" valueB="{min((1, 8 * $centres))}" result="centre"/>,
+          <xvg:feMath in="coat1" operator="lerp" in2="ink" in3="centre" outputMode="image" result="coat2"/>
+        ) else ()
+      </xvg:query>
+
+      <!-- Iridescence: the hue turns across each feather and from one feather to the next. -->
+
+      <xvg:query>
+        if ($iridescence > 0) then (
+          <xvg:feMath in="outward" operator="multiply" valueB="0.6" result="turn0"/>,
+          <xvg:feMath in="tone" operator="multiply" valueB="0.45" result="turn1"/>,
+          <xvg:feMath in="turn0" operator="add" in2="turn1" result="turn"/>,
+          <xvg:feGradientMap in="turn" interpolation="oklch" result="sheen">
+            <stop offset="0" stop-color="{$sheenColour2}"/>
+            <stop offset="1" stop-color="{$sheenColour}"/>
+          </xvg:feGradientMap>,
+          <xvg:feMath in="shade" operator="multiply" valueB="{1.05 * $iridescence}" result="glint"/>,
+          <xvg:feMath in="{$plumage}" operator="lerp" in2="sheen" in3="glint" outputMode="image" result="albedo"/>
+        ) else ()
+      </xvg:query>
+
+      <!-- Relief -->
+
+      <feGaussianBlur in="shade" stdDeviation="0.75" edgeMode="duplicate" xvg:outputMode="height" result="height"/>
+      <xvg:feMath in="shade" operator="smoothstep" valueB="-0.25" valueC="0.95" result="open"/>
+      <xvg:feMath in="none" valueA="0.22" operator="lerp" valueB="1" in3="open" result="exposure"/>
+      <xvg:feMath in="{$colour}" operator="multiply" in2="exposure" outputMode="image" result="shaded"/>
+
+      <feFlood flood-color="#909090" result="finishRoughness"/>
+      <feFlood flood-color="#000" result="finishMetallic"/>
+      <feFlood flood-color="#707070" result="finishReflectivity"/>
+
+      <xvg:feLighting in="height" in2="shaded" surfaceScale="{0.5 * $depth}" diffuseConstant="1.32" ambient="#262626"
+        specularConstant="0.03" specularExponent="12" features="none">
+        <feDistantLight azimuth="235" elevation="58"/>
+      </xvg:feLighting>
+    </filter>
+
+    <pattern id="pidAnimalsFeathers" patternUnits="userSpaceOnUse" width="640" height="640" viewBox="0 0 640 640">
+      <g filter="url(#animalFeathersFX)">
+        <rect x="-8" y="-8" width="656" height="656" fill="#460080"/>
+        <use href="#animalFeathersPlumage"/>
+      </g>
+    </pattern>
+  </defs>
+
+  <!-- Drawn with the filter itself, because surface maps are not available from within a pattern. -->
+
+  <g filter="url(#animalFeathersFX)">
+    <rect x="-8" y="-8" width="656" height="656" fill="#460080"/>
+    <use href="#animalFeathersPlumage"/>
+  </g>
+</svg>

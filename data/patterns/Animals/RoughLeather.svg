@@ -1,0 +1,236 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-27 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="none">
+  <title>Rough Leather</title>
+  <desc>Rough leather with a matte finish and intersecting creases of varying depth.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Leather">
+        <xvg:param name="leatherColour" type="colour" default="#4c3620" label="Leather Colour"/>
+        <xvg:param name="baseTexture" type="int" default="40" min="1" max="100" clamp="true" label="Base Texture"/>
+        <xvg:param name="grunge" type="int" default="60" min="1" max="100" clamp="true" label="Grunge"/>
+        <xvg:param name="creaseScale" type="int" default="65" min="1" max="100" clamp="true" label="Crease Scale"/>
+        <xvg:param name="creaseRoughness" type="int" default="1" min="1" max="100" clamp="true"
+          label="Crease Roughness"/>
+        <xvg:param name="creaseDepth" type="int" default="4" min="1" max="10" clamp="true" label="Crease Depth"/>
+        <xvg:param name="depthVariation" type="int" default="60" min="1" max="100" clamp="true"
+          label="Depth Variation"/>
+        <xvg:param name="distortion" type="int" default="55" min="1" max="100" clamp="true" label="Distortion"/>
+        <xvg:param name="seed" type="int" default="9844" min="1" max="30000" clamp="true" label="Seed"/>
+        <xvg:param name="sizeFactor" type="number" default="1" min="0.1" max="3" step="0.1" clamp="true"
+          label="Size Factor"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="environment" type="string" default="Studio" strict="false" label="Environment"
+          desc="Bundled environment name or path, or none for neutral lighting."/>
+        <xvg:param name="relief" type="number" default="0.1" min="0" max="1" step="0.01" clamp="true" label="Height"/>
+        <xvg:param name="brightness" type="number" default="0.9" min="0" max="5" step="0.01" clamp="true"
+          label="Brightness"/>
+        <xvg:param name="saturation" type="number" default="1" min="0" max="1" step="0.01" clamp="true"
+          label="Saturation"/>
+        <xvg:param name="rotation" type="number" default="29" min="0" max="360" label="Rotation"/>
+        <xvg:param name="ambient" type="colour" default="#312a20" alpha="false" label="Ambient Light"/>
+        <xvg:param name="shadowing" type="number" default="1" min="0" max="1" step="0.01" clamp="true"
+          label="Shadowing"/>
+        <xvg:param name="sideLight" type="bool" default="1" label="Grazing Light"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="unit" expr="512 div $sizeFactor"/>
+    <xvg:let name="depth" expr="$unit * $relief"/>
+
+    <!-- Fit whole cells across the tile in each direction. The second crease layer swaps the two axes. -->
+
+    <xvg:let name="spacing" expr="$unit div 110 * math:exp(1.19 * ($creaseScale - 1) div 99)"/>
+    <xvg:let name="cols" expr="round(512 div (1.585 * $spacing))"/>
+    <xvg:let name="rows" expr="round(512 div $spacing)"/>
+    <xvg:let name="cellWidth" expr="512 div $cols"/>
+    <xvg:let name="cellHeight" expr="512 div $rows"/>
+    <xvg:let name="jointCount" expr="round(9 * $sizeFactor)"/>
+
+    <xvg:let name="rough" expr="0.35 * ($creaseRoughness - 1) div 99"/>
+    <xvg:let name="peak" expr="0.592 + 0.094 * $rough"/>
+    <xvg:let name="layers" expr="1 + ceiling(8 * $rough)"/>
+    <xvg:let name="shift" expr="$unit * 0.128 * ($distortion - 1) div 99"/>
+    <xvg:let name="radius" expr="0.01 + ($creaseDepth - 1) div 90"/>
+    <xvg:let name="variationAmount" expr="($depthVariation - 1) div 99"/>
+    <xvg:let name="frequency" expr="(0.35 + 1.78 * $variationAmount) div $unit"/>
+
+    <!-- The depth noise spans only a few cells, so choose a lattice window for each preset variation. The last two
+         numbers are gain and bias about mid-grey. -->
+
+    <xvg:let name="window" expr="'0 0 0.78 0'"/>
+
+    <xvg:let name="contrast" expr="1 div (1 - 0.6 * $variationAmount)"/>
+    <xvg:let name="gain" expr="xs:double(tokenize($window, ' ')[3]) * $contrast"/>
+    <xvg:let name="bias" expr="0.5 * (1 - $gain) + xs:double(tokenize($window, ' ')[4]) * $contrast"/>
+
+    <xvg:let name="scene" expr="if (lower-case($environment) = ('', 'none')) then '#neutralEnvironment'
+      else if (contains($environment, ':') or contains($environment, '.')) then $environment
+      else concat('environments:', $environment, '.svg')"/>
+    <xvg:let name="response" expr="1 div (1 + 3 * max((0, $relief - 0.13)))"/>
+    <xvg:let name="exposure" expr="math:pow($brightness, 1 div 2.2)"/>
+
+    <rect id="neutralEnvironment" width="512" height="256" fill="#777"/>
+
+    <filter id="animalRoughLeatherFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$depth}" normal="normal" reflectivity="zero"
+        metallic="zero" roughness="matte"/>
+      <xvg:feMath in="none" valueA="0.85" operator="add" valueB="0" result="matte"/>
+      <xvg:feMath in="none" valueA="0" operator="multiply" result="zero"/>
+
+      <!-- Invert the squared distance to raise the cell centres. -->
+      <xvg:feCellular mode="f1" cellSize="{$cellWidth} {$cellHeight}" period="{$cols} {$rows}" seed="{$seed + 2712}"
+        smoothness="0.012" numOctaves="{$layers}" persistence="{$rough}" outputMode="height" result="across"/>
+      <xvg:feCellular mode="f1" cellSize="{$cellHeight} {$cellWidth}" period="{$rows} {$cols}" seed="{$seed + 1989}"
+        smoothness="0.012" numOctaves="{$layers}" persistence="{$rough}" outputMode="height" result="along"/>
+      <xvg:feMath in="across" operator="multiply" in2="across" result="across2"/>
+      <xvg:feMath in="along" operator="multiply" in2="along" result="along2"/>
+      <xvg:feGrade in="across2" outputBlack="{$peak}" outputWhite="{$peak - 0.28 - 0.33 * $rough}" result="cell"/>
+      <xvg:feGrade in="along2" outputBlack="{$peak}" outputWhite="{$peak - 0.28 - 0.33 * $rough}" result="crossCell"/>
+
+      <!-- The two crease layers share displacement seeds but follow different grain directions. -->
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed}" baseFrequency="{0.28 div $unit} {4 div $unit}"
+        period="{0.28 * $sizeFactor} {4 * $sizeFactor}" angle="11" outputMode="height" result="bendX"/>
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 1}" baseFrequency="{0.28 div $unit} {4 div $unit}"
+        period="{0.28 * $sizeFactor} {4 * $sizeFactor}" angle="11" outputMode="height" result="bendY"/>
+      <xvg:feTransform in="cell" edgeMode="repeat" resampleMethod="bilinear" result="warp">
+        <xvg:param target="xOffset" in="bendX" min="{-$shift}" max="{$shift}"/>
+        <xvg:param target="yOffset" in="bendY" min="{-$shift}" max="{$shift}"/>
+      </xvg:feTransform>
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed}" baseFrequency="{1.52 div $unit} {4 div $unit}"
+        period="{1.52 * $sizeFactor} {4 * $sizeFactor}" angle="89" outputMode="height" result="crossX"/>
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 1}" baseFrequency="{1.52 div $unit} {4 div $unit}"
+        period="{1.52 * $sizeFactor} {4 * $sizeFactor}" angle="89" outputMode="height" result="crossY"/>
+      <xvg:feTransform in="crossCell" edgeMode="repeat" resampleMethod="bilinear" result="crossWarp">
+        <xvg:param target="xOffset" in="crossX" min="{-$shift}" max="{$shift}"/>
+        <xvg:param target="yOffset" in="crossY" min="{-$shift}" max="{$shift}"/>
+      </xvg:feTransform>
+      <xvg:feMath in="warp" operator="lerp" in2="crossWarp" valueC="0.5" result="raw"/>
+
+      <!-- The depth noise varies the local contrast of the crease residual. -->
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed}" baseFrequency="{$frequency}"
+        period="{512 * $frequency}" blend="true"
+        origin="{-xs:double(tokenize($window, ' ')[1]) div $frequency}
+          {-xs:double(tokenize($window, ' ')[2]) div $frequency}"
+        numOctaves="2" persistence="0.1" normalise="true" amplitude="{$gain}" offset="{$bias}"
+        outputMode="height" result="mod"/>
+      <feGaussianBlur in="raw" stdDeviation="{$unit * (0.00052 + 0.088 * $radius)}" edgeMode="wrap"
+        xvg:outputMode="height" result="smooth"/>
+      <xvg:feMath in="raw" operator="subtract" in2="smooth" result="residual"/>
+
+      <!-- Recover fine ridges softened by bilinear displacement. -->
+      <feConvolveMatrix in="residual" order="3" kernelMatrix="0 -0.14 0 -0.14 1.56 -0.14 0 -0.14 0"
+        divisor="1" edgeMode="wrap" result="sharp"/>
+
+      <!-- Overlay fine grain at 5% on the high pass. -->
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed}" baseFrequency="{169 div $unit}"
+        period="{169 * $sizeFactor}" numOctaves="4" persistence="0.4" normalise="true"
+        amplitude="1.11" offset="-0.055" outputMode="height" result="poreNoise"/>
+      <xvg:feGrade in="poreNoise" outputBlack="-0.05" outputWhite="0.05" result="grain"/>
+      <xvg:feMath in="mod" operator="min" valueB="0.95" result="limited"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="limited" result="inverse"/>
+      <xvg:feMath in="sharp" operator="divide" in2="inverse" result="varying"/>
+      <xvg:feMath in="varying" operator="multiply" valueB="0.527" result="creases"/>
+      <xvg:feMath in="creases" operator="add" valueB="0.5" result="hp"/>
+      <xvg:feMath in="creases" operator="abs" result="magnitude"/>
+      <xvg:feMath in="none" valueA="0.5" operator="subtract" in2="magnitude" result="range"/>
+      <xvg:feMath in="range" operator="multiply" in2="grain" result="pores"/>
+      <xvg:feMath in="hp" operator="add" in2="pores" result="surface"/>
+      <xvg:feMath in="surface" operator="clamp" valueB="0" valueC="1" result="height"/>
+      <xvg:feEdge in="height" method="central" heightScale="{$depth}" edgeMode="wrap"
+        outputMode="normal" result="normal"/>
+
+      <!-- The second overlay folds each octave into thin ridges. -->
+      <feFlood flood-color="{$leatherColour}" result="dye"/>
+      <xvg:query>
+        if ($baseTexture > 1) then (
+          <xvg:feFractalNoise type="fractalNoise" seed="{$seed}" baseFrequency="{9.7 div $unit}"
+            period="{9.7 * $sizeFactor}" numOctaves="6" persistence="0.65" normalise="true"
+            amplitude="1.38" offset="-0.19" outputMode="height" result="baseNoise"/>,
+          <xvg:feMath in="baseNoise" operator="multiply" outputMode="image" result="base"/>,
+          <feBlend in="base" in2="dye" mode="overlay" xvg:amount="{($baseTexture - 1) div 198}" result="dyed"/>
+        ) else ()
+      </xvg:query>
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed}" baseFrequency="{56 div $unit}" period="{56 * $sizeFactor}"
+        numOctaves="5" persistence="0.8" normalise="true" amplitude="0.62" offset="0.282"
+        octaveProfile="Gaussian(width=0.26)" outputMode="height" result="foldedNoise"/>
+      <xvg:feMath in="foldedNoise" operator="multiply" outputMode="image" result="ridges"/>
+      <feBlend in="ridges" in2="{if ($baseTexture = 1) then 'dye' else 'dyed'}" mode="overlay" xvg:amount="0.2"
+        result="{if ($grunge = 1) then 'albedo' else 'hide'}"/>
+
+      <!-- The cells use background noise as their dark endpoint. A second noise multiplies the result at 75% before a
+           high pass extracts the wear. -->
+
+      <xvg:query>
+        if ($grunge > 1) then (
+          <xvg:feFractalNoise type="fractalNoise" seed="{$seed}" baseFrequency="{9.7 div $unit}"
+            period="{9.7 * $sizeFactor}" numOctaves="6" persistence="0.62" normalise="true"
+            amplitude="4.91" offset="-1.955" outputMode="height" result="background"/>,
+          <xvg:feCellular mode="edge" seed="{$seed}" period="{$jointCount}" numOctaves="5"
+            cellSize="{512 div $jointCount}" persistence="0.52"
+            octaveProfile="CircularArc(sector=0.54,start=0.13,end=0.6)"
+            outputMode="height" result="joints"/>,
+          <xvg:feGrade in="joints" outputBlack="0.685" outputWhite="1.518" result="faded"/>,
+          <xvg:feMath in="faded" operator="min" valueB="1" result="wearMask"/>,
+          <xvg:feMath in="background" operator="lerp" valueB="1" in3="wearMask" result="stone"/>,
+          <xvg:feFractalNoise type="fractalNoise" seed="{$seed}" baseFrequency="{9.7 div $unit}"
+            period="{9.7 * $sizeFactor}" numOctaves="6" persistence="0.7" normalise="true"
+            octaveProfile="CircularArc(sector=0.396,start=0.21,end=0.44)"
+            amplitude="1.59" offset="-0.07" outputMode="height" result="spots"/>,
+          <xvg:feGrade in="spots" outputBlack="0.25" outputWhite="1" result="stain"/>,
+          <xvg:feMath in="stone" operator="multiply" in2="stain" result="dirt"/>,
+          <feGaussianBlur in="dirt" stdDeviation="{0.005 * $unit}" edgeMode="wrap"
+            xvg:outputMode="height" result="low"/>,
+          <xvg:feMath in="dirt" operator="subtract" in2="low" result="detail"/>,
+          <xvg:feGrade in="detail" outputBlack="0.5" outputWhite="4.2" result="grit"/>,
+          <xvg:feMath in="grit" operator="multiply" outputMode="image" result="wear"/>,
+          <feBlend in="wear" in2="hide" mode="overlay" xvg:amount="{($grunge - 1) div 198}" result="albedo"/>
+        ) else ()
+      </xvg:query>
+
+      <feImage href="{$scene}" width="512" height="256" preserveAspectRatio="none"
+        xvg:outputMode="hdr" result="panorama"/>
+
+      <xvg:feLighting in="height" in2="albedo" normalMap="normal" normalStrength="{$response}"
+        materialModel="standard" features="none" reflectivity="0" matcap="#panorama" matcapMode="environment"
+        matcapProjection="equirectangular" matcapRotation="{$rotation}" matcapAxis="0.39 0.91 -0.11"
+        matcapSaturation="{$saturation}" matcapBrightness="0.83" color-interpolation-filters="linearRGB"
+        result="lit">
+        <feDistantLight azimuth="260" elevation="55" xvg:intensity="0.69"/>
+        <feDistantLight azimuth="235" elevation="25" xvg:intensity="{if ($sideLight) then 0.22 else 0}"/>
+      </xvg:feLighting>
+
+      <!-- Thin creases can have a flat central difference at the bottom. Account for
+           the unresolved slopes on either side using local curvature. -->
+
+      <feConvolveMatrix in="height" order="3" kernelMatrix="0 -1 0 -1 4 -1 0 -1 0"
+        divisor="1" edgeMode="wrap" result="curvature"/>
+      <xvg:feMath in="creases" operator="min" valueB="0" result="valleys"/>
+      <xvg:feMath in="valleys" operator="multiply"
+        valueB="{$depth * (0.006 + 0.07 * $shadowing * min((1, $relief * 14)))}" result="shadow"/>
+      <xvg:feMath in="curvature" operator="multiply"
+        valueB="{0.07 * min(($depth, 49)) * $response * min((1, $relief * 20))}" result="rim"/>
+      <xvg:feMath in="shadow" operator="add" in2="rim" result="creaseShading"/>
+      <xvg:feMath in="creaseShading" operator="add" valueB="1" result="gain"/>
+      <xvg:feMath in="lit" operator="multiply" in2="gain" outputMode="image" result="shaded"/>
+      <xvg:feMath in="shaded" operator="multiply" valueB="{$exposure}" outputMode="image" result="diffuse"/>
+      <feFlood flood-color="{$ambient}" result="ambient"/>
+      <xvg:feMath in="albedo" operator="multiply" in2="ambient" outputMode="image" result="bounce"/>
+      <xvg:feMath in="bounce" operator="multiply" valueB="0.85" outputMode="image" result="fill"/>
+      <xvg:feMath in="diffuse" operator="hypot" in2="fill" outputMode="image"/>
+    </filter>
+
+    <pattern id="pidAnimalsRoughLeather" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
+      <rect width="512" height="512" filter="url(#animalRoughLeatherFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="512" height="512" filter="url(#animalRoughLeatherFX)"/>
+</svg>

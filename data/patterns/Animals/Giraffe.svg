@@ -1,0 +1,303 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-27 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="640" height="640" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice">
+  <title>Giraffe</title>
+  <desc>The short, sleek coat of a giraffe.  Lighting comes from above and slightly to the left.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#e0d5c6" label="Base Colour"/>
+        <xvg:param name="accent" type="colour" default="#84492a" alpha="false" label="Patches"/>
+        <xvg:param name="centreColour" type="colour" default="#4a2716" alpha="false" label="Centres"/>
+      </xvg:group>
+
+      <xvg:group label="Patches">
+        <xvg:param name="patches" type="int" default="4" min="3" max="10" step="1" clamp="true" label="Patches"/>
+        <xvg:param name="irregular" type="number" default="0.7" min="0" max="1" step="0.05" clamp="true" label="Irregular"/>
+        <xvg:param name="gap" type="number" default="1" min="0.3" max="2" step="0.05" clamp="true" label="Gap"/>
+        <xvg:param name="spurs" type="number" default="0.25" min="0" max="2" step="0.05" clamp="true" label="Spurs"/>
+        <xvg:param name="ragged" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Ragged"/>
+        <xvg:param name="centres" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Centres"/>
+      </xvg:group>
+
+      <xvg:group label="Fur">
+        <xvg:param name="direction" type="number" default="95" min="-360" max="360" step="1" label="Direction"/>
+        <xvg:param name="length" type="number" default="1" min="0.8" max="1.5" step="0.05" clamp="true"
+          label="Length"/>
+        <xvg:param name="ruffle" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Ruffle"/>
+        <xvg:param name="mottle" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Mottle"/>
+        <xvg:param name="relief" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Relief"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- The filter region extends beyond the tile by the length of the longest hair, so that hairs rooted in the
+         neighbouring tiles are drawn as they are there.  Every generator repeats after 640 units. -->
+
+    <xvg:let name="margin" expr="4 * ceiling((15 * $length + 4) div 4)"/>
+    <xvg:let name="cell" expr="640 div $patches"/>
+    <xvg:let name="lattice" expr="('irregular', 'regular', 'irregular-x')[($seed idiv 8) mod 3 + 1]"/>
+    <xvg:let name="hairX" expr="math:cos(xvg:rad($direction))"/>
+    <xvg:let name="hairY" expr="math:sin(xvg:rad($direction))"/>
+    <xvg:let name="depth" expr="2.2 * $relief"/>
+
+    <!-- The arrangement of the patches.  It is smooth, so a coarse grid is enough. -->
+
+    <filter id="animalsGiraffePatchesFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="{-$margin}" y="{-$margin}" width="{640 + 2 * $margin}" height="{640 + 2 * $margin}"
+      color-interpolation-filters="sRGB">
+
+      <!-- Position in user units.  The cells have no seed, so each variation turns, mirrors, slides and gently bends
+           them instead, by looking them up at other coordinates. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$patches div 640}" period="{$patches}" numOctaves="2"
+        persistence="0.35" seed="{$seed + 3}" outputMode="height" resolutionScale="0.5" result="bendX"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$patches div 640}" period="{$patches}" numOctaves="2"
+        persistence="0.35" seed="{$seed + 9}" outputMode="height" resolutionScale="0.5" result="bendY"/>
+      <xvg:feMath operator="position" outputMode="vector" resolutionScale="0.5" result="unit"/>
+      <xvg:feMath in="unit" operator="multiply" valueB="{640 + 2 * $margin}" outputMode="vector" resolutionScale="0.5"
+        result="user0"/>
+      <xvg:feMath in="user0" operator="subtract" valueB="{$margin} {$margin}" outputMode="vector" resolutionScale="0.5"
+        result="user"/>
+      <xvg:feMath in="bendX" operator="pack" in2="bendY" outputMode="vector" resolutionScale="0.5" result="bend0"/>
+      <xvg:feMath in="bend0" operator="subtract" valueB="0.5" outputMode="vector" resolutionScale="0.5" result="bend1"/>
+      <xvg:feMath in="bend1" operator="multiply" valueB="{0.6 * $irregular * $cell}" outputMode="vector"
+        resolutionScale="0.5" result="bend"/>
+      <xvg:feMath in="user" operator="add" in2="bend" outputMode="vector" resolutionScale="0.5" result="warped"/>
+      <xvg:feMath in="warped" operator="vecX" resolutionScale="0.5" result="atX"/>
+      <xvg:feMath in="warped" operator="vecY" resolutionScale="0.5" result="atY"/>
+      <xvg:feMath in="{if ($seed mod 2 = 1) then 'atX' else 'atY'}" operator="pack"
+        in2="{if ($seed mod 2 = 1) then 'atY' else 'atX'}" outputMode="vector" resolutionScale="0.5" result="at"/>
+
+      <!-- The cells rise from 0 at their sides to 1 in the middle, whatever their size.  Dividing by the slope gives
+           the distance from the nearest side, which makes the net equally wide everywhere. -->
+
+      <xvg:feCellStructure x="0" y="0" width="640" height="640" tiling="{$lattice}" cellSize="{$cell}"
+        period="{$patches}" jitter="{$irregular}" smoothness="0" windowArity="8" windowDecay="0" outputMode="height"
+        resolutionScale="0.5" result="plateTile"/>
+      <xvg:feLookup in="plateTile" coordinates="at"
+        scaleX="{(if (($seed idiv 2) mod 2 = 1) then -1 else 1) div 640}"
+        scaleY="{(if (($seed idiv 4) mod 2 = 1) then -1 else 1) div 640}" offsetX="{(0.317 * $seed) mod 1}"
+        offsetY="{(0.193 * $seed) mod 1}" edgeMode="repeat" antialias="false" resolutionScale="0.5" result="plate"/>
+      <xvg:feEdge in="plate" method="central" kernelUnitLength="2" outputMode="gradient" resolutionScale="0.5"
+        result="plateFall"/>
+      <xvg:feMath in="plateFall" operator="length" resolutionScale="0.5" result="plateSlope0"/>
+      <xvg:feMath in="plateSlope0" operator="max" valueB="{0.5 div $cell}" resolutionScale="0.5" result="plateSlope"/>
+      <xvg:feMath in="plate" operator="divide" in2="plateSlope" resolutionScale="0.5" result="plateReach"/>
+
+      <!-- Sample spur length at the nearest point on the net so each pale spur starts at a patch edge. -->
+
+      <xvg:feMath in="plateFall" operator="normalise" outputMode="vector" resolutionScale="0.5" result="uphill"/>
+      <xvg:feMath in="uphill" operator="multiply" in2="plateReach" outputMode="vector" resolutionScale="0.5"
+        result="climb"/>
+      <xvg:feMath in="user" operator="subtract" in2="climb" outputMode="vector" resolutionScale="0.5" result="root"/>
+      <xvg:feFractalNoise x="0" y="0" width="640" height="640" type="fractalNoise"
+        baseFrequency="{8 * $patches div 640}" period="{8 * $patches}" numOctaves="2" persistence="0.4"
+        seed="{$seed + 17}" outputMode="height" resolutionScale="0.5" result="spikes"/>
+      <xvg:feLookup in="spikes" coordinates="root" coordinateMode="primitive" edgeMode="repeat" antialias="false"
+        resolutionScale="0.5" result="spike"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{4 * $patches div 640}" period="{4 * $patches}"
+        numOctaves="3" persistence="0.55" seed="{$seed + 21}" outputMode="height" resolutionScale="0.5"
+        result="notches"/>
+      <xvg:feMath in="spike" operator="subtract" valueB="0.57" resolutionScale="0.5" result="spur0"/>
+      <xvg:feMath in="spur0" operator="max" valueB="0" resolutionScale="0.5" result="spur1"/>
+      <xvg:feMath in="spur1" operator="multiply" valueB="{1.8 * $spurs * $cell}" resolutionScale="0.5" result="spur"/>
+      <xvg:feMath in="plateReach" operator="subtract" valueB="{0.078 * $gap * $cell}" resolutionScale="0.5"
+        result="patch0"/>
+      <xvg:feMath in="patch0" operator="subtract" in2="spur" resolutionScale="0.5" result="patch1"/>
+      <xvg:feMath in="notches" operator="subtract" valueB="0.5" resolutionScale="0.5" result="notch0"/>
+      <xvg:feMath in="notch0" operator="multiply" valueB="{0.12 * $ragged * $cell}" resolutionScale="0.5"
+        result="notch"/>
+      <xvg:feMath in="patch1" operator="add" in2="notch" resolutionScale="0.5" result="patch2"/>
+      <xvg:feMath in="patch2" operator="multiply" valueB="0.03125" resolutionScale="0.5" result="patch3"/>
+      <xvg:feMath in="patch3" operator="add" valueB="0.5" resolutionScale="0.5" result="patch4"/>
+      <feGaussianBlur in="patch4" stdDeviation="{0.016 * $cell}" edgeMode="duplicate" xvg:outputMode="height"
+        xvg:resolutionScale="0.5" result="patch"/>
+
+      <!-- The dark middles are blotched.  Red is the distance from the edge of the patches, centred on one half, and
+           green is the darkness of the middles. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{2 * $patches div 640}" period="{2 * $patches}"
+        numOctaves="3" persistence="0.5" seed="{$seed + 29}" outputMode="height" resolutionScale="0.5"
+        result="blotches"/>
+      <xvg:feMath in="blotches" operator="subtract" valueB="0.5" resolutionScale="0.5" result="blot0"/>
+      <xvg:feMath in="blot0" operator="multiply" valueB="{0.9 * $cell}" resolutionScale="0.5" result="blot"/>
+      <xvg:feMath in="plateReach" operator="add" in2="blot" resolutionScale="0.5" result="deep0"/>
+      <xvg:feMath in="deep0" operator="add" valueB="{0.2 * ($centres - 1) * $cell}" resolutionScale="0.5"
+        result="deep1"/>
+      <xvg:feMath in="deep1" operator="smoothstep" valueB="{0.12 * $cell}" valueC="{0.62 * $cell}" resolutionScale="0.5"
+        result="heart0"/>
+      <xvg:feMath in="heart0" operator="multiply" valueB="{min((1, 0.75 * $centres))}" resolutionScale="0.5"
+        result="heart"/>
+      <xvg:feChannel x="0" y="0" width="640" height="640" operation="assemble" first="patch" second="heart"
+        resolutionScale="0.5" result="chart"/>
+
+      <!-- Tufts: the edges are drawn out along the hair by differing amounts. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.08125" period="52" numOctaves="2" persistence="0.5"
+        seed="{$seed + 33}" outputMode="height" resolutionScale="0.5" result="tufts"/>
+      <xvg:feMath in="tufts" operator="subtract" valueB="0.5" resolutionScale="0.5" result="tuft0"/>
+      <xvg:feMath in="tuft0" operator="multiply" valueB="{18 * $ragged}" resolutionScale="0.5" result="tuft"/>
+      <xvg:feMath in="tuft" operator="multiply" valueB="{$hairX} {$hairY}" outputMode="vector" resolutionScale="0.5"
+        result="tuftV"/>
+      <xvg:feMath in="user" operator="add" in2="tuftV" outputMode="vector" resolutionScale="0.5" result="from"/>
+      <xvg:feLookup in="chart" coordinates="from" coordinateMode="primitive" edgeMode="repeat" antialias="false"
+        resolutionScale="0.5" result="layout"/>
+    </filter>
+
+    <filter id="animalsGiraffeFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="{-$margin}" y="{-$margin}" width="{640 + 2 * $margin}" height="{640 + 2 * $margin}"
+      color-interpolation-filters="sRGB">
+
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$depth}" normalScale="{0.5 * $depth}" normalEdge="repeat"
+        ao="exposure" roughness="finishRoughness" metallic="finishMetallic" reflectivity="finishReflectivity"/>
+
+      <!-- Marking: each hair has its own threshold, so that light and dark hairs mix at the edges. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.4" period="256" numOctaves="1" persistence="0.5"
+        seed="{$seed + 37}" outputMode="height" resolutionScale="0.5" result="grizzle"/>
+      <xvg:feMath in="grizzle" operator="subtract" valueB="0.5" resolutionScale="0.5" result="mix0"/>
+      <xvg:feMath in="mix0" operator="multiply" valueB="0.16" resolutionScale="0.5" result="mix1"/>
+      <xvg:feMath in="SourceGraphic" channel="R" operator="add" in2="mix1" resolutionScale="0.5" result="spot1"/>
+      <xvg:feMath in="spot1" operator="subtract" valueB="0.5" resolutionScale="0.5" result="spot2"/>
+      <xvg:feMath in="spot2" operator="multiply" valueB="15" resolutionScale="0.5" result="spot3"/>
+      <xvg:feMath in="spot3" operator="clamp" valueB="0.01" valueC="1" resolutionScale="0.5" result="patch"/>
+      <xvg:feMath in="mix0" operator="multiply" valueB="0.9" resolutionScale="0.5" result="mix2"/>
+      <xvg:feMath in="SourceGraphic" channel="G" operator="add" in2="mix2" resolutionScale="0.5" result="inner1"/>
+      <xvg:feMath in="inner1" operator="clamp" valueB="0.01" valueC="1" resolutionScale="0.5" result="inner"/>
+
+      <!-- The broad centre shading changes slowly across a hair.  Sample it about half a hair length back
+           towards the roots, leaving only the sharp patch boundary to be traced strand by strand. -->
+
+      <xvg:feLookup in="inner" coordinateMode="primitive" offsetX="{-5 * $length * $hairX}"
+        offsetY="{-5 * $length * $hairY}" edgeMode="clamp" antialias="false" resolutionScale="0.5" result="deepen"/>
+
+      <!-- The hairs are short and sleek.  Each one takes its direction, its tone and its marking from the point where
+           it is rooted. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0046875" period="3" numOctaves="3" persistence="0.5"
+        seed="{$seed + 23}" outputMode="height" resolutionScale="0.25" result="sway"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.45" period="288" numOctaves="1" persistence="0.5"
+        seed="{$seed + 13}" outputMode="height" resolutionScale="0.5" result="stray"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.4" period="256" numOctaves="1" persistence="0.5"
+        seed="{$seed + 19}" outputMode="height" resolutionScale="0.5" result="shades"/>
+      <xvg:feMath in="stray" operator="subtract" valueB="0.5" resolutionScale="0.5" result="stray0"/>
+      <xvg:feMath in="stray0" operator="add" in2="sway" resolutionScale="0.5" result="lie0"/>
+      <xvg:feMath in="lie0" operator="clamp" valueB="0" valueC="1" resolutionScale="0.5" result="lie"/>
+      <xvg:feMath in="shades" operator="subtract" valueB="0.5" resolutionScale="0.5" result="tone0"/>
+      <xvg:feMath in="tone0" operator="multiply" valueB="{2.2 * $mottle}" resolutionScale="0.5" result="shade1"/>
+      <xvg:feMath in="shade1" operator="add" valueB="0.5" resolutionScale="0.5" result="shade2"/>
+      <xvg:feMath in="shade2" operator="clamp" valueB="0.02" valueC="1" resolutionScale="0.5" result="coatShade"/>
+
+      <!-- The flat profiles share the same strands.  Dividing out the taper recovers each hair's tone and
+           marking at its root. -->
+
+      <xvg:query><![CDATA[
+        for $pass in ('along', 'shadeAlong', 'brownRootAlong')
+        return if ($pass = 'shadeAlong' and $mottle = 0) then
+          <xvg:feMath in="along" operator="multiply" valueB="0.5" result="shadeAlong"/>
+        else
+          <xvg:feFlow seed="{$seed + 47}" bidirectional="false" angle="{$direction}" fieldStrength="0"
+            wavelengthX="320" wavelengthY="320" cellWidth="8" cellHeight="8" periodX="80" periodY="80"
+            originX="{$margin}" originY="{$margin}" density="{min((10.4, 10.4 div $length))}"
+            steps="4" stepLength="{2.7 * $length}" stepsJitter="0.3" strandWidth="2.15" widthJitter="0.35"
+            taper="0" easing="in" combineMode="over" stacking="flow" result="{$pass}"
+            profile="flat" heightJitter="0">
+            <xvg:param target="angle" in="lie" min="{$direction - 20 * $ruffle}" max="{$direction + 20 * $ruffle}"/>
+            {if ($pass = 'shadeAlong') then <xvg:param target="peakHeight" in="coatShade" min="0" max="1"/>
+             else if ($pass = 'brownRootAlong') then <xvg:param target="peakHeight" in="patch" min="0" max="1"/>
+             else ()}
+          </xvg:feFlow>
+      ]]></xvg:query>
+
+      <xvg:feMath in="along" operator="max" valueB="0.03" result="rootward"/>
+      <xvg:feMath in="shadeAlong" operator="divide" in2="rootward" result="shade0"/>
+      <xvg:feMath in="shade0" operator="clamp" valueB="0" valueC="1" result="shade"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="rootward" result="far"/>
+      <xvg:feMath in="far" operator="smoothstep" valueB="0" valueC="0.8" result="body0"/>
+      <xvg:feMath in="shade" operator="multiply" valueB="1.25" result="body1"/>
+      <xvg:feMath in="body1" operator="add" valueB="0.05" result="body2"/>
+      <xvg:feMath in="body0" operator="multiply" in2="body2" result="body3"/>
+      <xvg:feMath in="body3" operator="clamp" valueB="0" valueC="1" result="bodyMix"/>
+
+      <xvg:feMath in="brownRootAlong" operator="divide" in2="rootward" result="brownRoot0"/>
+      <xvg:feMath in="brownRoot0" operator="clamp" valueB="0" valueC="1" result="brownRoot"/>
+      <xvg:feMath in="along" operator="greater" valueB="0.02" result="covered"/>
+      <xvg:feMath in="patch" operator="lerp" in2="brownRoot" in3="covered" result="brown"/>
+      <xvg:feMath in="deepen" operator="multiply" in2="brown" result="dark"/>
+
+      <feFlood flood-color="{$baseColour}" xvg:resolutionScale="0.125" result="field"/>
+      <feFlood flood-color="{$accent}" xvg:resolutionScale="0.125" result="hide"/>
+      <feFlood flood-color="{$centreColour}" xvg:resolutionScale="0.125" result="core"/>
+      <xvg:feMath in="field" operator="lerp" in2="hide" in3="brown" outputMode="image" result="coat0"/>
+      <xvg:feMath in="coat0" operator="lerp" in2="core" in3="dark" outputMode="image" result="coat"/>
+
+      <!-- Colour: hairs are shadowed at the root and pale towards the tip. -->
+
+      <xvg:feMath in="coat" operator="multiply" valueB="0.72 0.66 0.61 1" outputMode="image" result="deep"/>
+      <xvg:feMath in="deep" operator="lerp" in2="coat" in3="bodyMix" outputMode="image" result="under"/>
+
+      <!-- Bright hairs: thinner ones that lie over the others. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.4" period="256" numOctaves="1" persistence="0.5"
+        seed="{$seed + 31}" outputMode="height" resolutionScale="0.5" result="glints"/>
+      <xvg:feMath in="glints" operator="subtract" valueB="0.5" resolutionScale="0.5" result="pale1"/>
+      <xvg:feMath in="pale1" operator="multiply" valueB="3.6" resolutionScale="0.5" result="pale2"/>
+      <xvg:feMath in="pale2" operator="add" valueB="0.55" resolutionScale="0.5" result="pale3"/>
+      <xvg:feMath in="pale3" operator="clamp" valueB="0.01" valueC="1" resolutionScale="0.5" result="paleness"/>
+
+      <xvg:feFlow seed="{$seed + 61}" angle="{$direction}" fieldStrength="0" wavelengthX="320" wavelengthY="320"
+        cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="{$margin}" originY="{$margin}"
+        density="{3.5 div $length}" steps="4" stepLength="{2.9 * $length}" stepsJitter="0.3" strandWidth="1.6"
+        widthJitter="0.3" taper="0" easing="in" profile="flat" heightJitter="0" result="guard">
+        <xvg:param target="angle" in="lie" min="{$direction - 20 * $ruffle}" max="{$direction + 20 * $ruffle}"/>
+        <xvg:param target="peakHeight" in="paleness" min="0" max="1"/>
+      </xvg:feFlow>
+
+      <xvg:feMath in="coat" operator="multiply" valueB="1.12" outputMode="image" result="glow0"/>
+      <xvg:feMath in="glow0" operator="add" valueB="0.05 0.04 0.03 0" outputMode="image" result="glow"/>
+      <xvg:feMath in="under" operator="lerp" in2="glow" in3="guard" outputMode="image" result="albedo"/>
+
+      <!-- Relief -->
+
+      <xvg:feFlow seed="{$seed + 47}" bidirectional="false" angle="{$direction}" fieldStrength="0"
+        wavelengthX="320" wavelengthY="320" cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="{$margin}"
+        originY="{$margin}" density="{min((10.4, 10.4 div $length))}" steps="4" stepLength="{2.7 * $length}"
+        stepsJitter="0.3" strandWidth="2.15" widthJitter="0.35" taper="0" easing="in" combineMode="over" stacking="flow"
+        profile="cylinder" heightJitter="0.3" result="round">
+        <xvg:param target="angle" in="lie" min="{$direction - 20 * $ruffle}" max="{$direction + 20 * $ruffle}"/>
+      </xvg:feFlow>
+      <feGaussianBlur in="round" stdDeviation="0.5" edgeMode="duplicate" xvg:outputMode="height" result="height"/>
+      <xvg:feMath in="height" operator="smoothstep" valueB="0.05" valueC="0.5" result="open"/>
+      <xvg:feMath in="none" valueA="0.8" operator="lerp" valueB="1" in3="open" result="exposure"/>
+      <xvg:feMath in="albedo" operator="multiply" in2="exposure" outputMode="image" result="shaded"/>
+
+      <!-- Hair has a slight sheen. -->
+
+      <feFlood flood-color="#a0a0a0" result="finishRoughness"/>
+      <feFlood flood-color="#000" result="finishMetallic"/>
+      <feFlood flood-color="#606060" result="finishReflectivity"/>
+
+      <xvg:feLighting in="height" in2="shaded" surfaceScale="{0.5 * $depth}" diffuseConstant="1.25" ambient="#262626"
+        specularConstant="0.03" specularExponent="10" features="none">
+        <feDistantLight azimuth="235" elevation="58"/>
+      </xvg:feLighting>
+    </filter>
+
+    <pattern id="pidAnimalsGiraffe" patternUnits="userSpaceOnUse" width="640" height="640" viewBox="0 0 640 640">
+      <g filter="url(#animalsGiraffeFX)">
+        <rect x="{-$margin}" y="{-$margin}" width="{640 + 2 * $margin}" height="{640 + 2 * $margin}" fill="#fff"
+          filter="url(#animalsGiraffePatchesFX)"/>
+      </g>
+    </pattern>
+  </defs>
+
+  <g filter="url(#animalsGiraffeFX)">
+    <rect x="{-$margin}" y="{-$margin}" width="{640 + 2 * $margin}" height="{640 + 2 * $margin}" fill="#fff"
+      filter="url(#animalsGiraffePatchesFX)"/>
+  </g>
+</svg>
