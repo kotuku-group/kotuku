@@ -1332,7 +1332,9 @@ cstr Options: Reserved for future use; `NULL` is acceptable.
 *********************************************************************************************************************/
 
 #ifdef UNIT_TESTS
+extern void compression_unit_tests(int &, int &);
 extern void config_unit_tests(int &, int &);
+extern void file_unit_tests(int &, int &);
 extern void object_layout_unit_tests(int &, int &);
 extern void wait_for_objects_unit_tests(int &, int &);
 extern void async_shutdown_unit_tests(int &, int &);
@@ -1345,8 +1347,12 @@ void UnitTests(CSTRING Options, int *Passed, int *Total)
 #ifdef UNIT_TESTS
    {
       kt::Log log("CoreTests");
+      log.branch("Running Compression unit tests...");
+      compression_unit_tests(passed, total);
       log.branch("Running Config unit tests...");
       config_unit_tests(passed, total);
+      log.branch("Running File unit tests...");
+      file_unit_tests(passed, total);
       log.branch("Running Object layout unit tests...");
       object_layout_unit_tests(passed, total);
       log.branch("Running WaitForObjects unit tests...");

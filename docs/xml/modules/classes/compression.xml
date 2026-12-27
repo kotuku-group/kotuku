@@ -89,14 +89,18 @@ err = cmp.mtDecompressFile('*.def', 'temp:')
 <p>The CompressFile method is used to add new files and folders to a compression object. The client must supply the <code>Location</code> of the file to compress, as well as the <code>Path</code> that is prefixed to the file name when it is in the compression object.  The <code>Location</code> parameter accepts wildcards, allowing multiple files to be processed in a single function call.</p>
 <p>To compress all contents of a folder, specify its path in the <code>Location</code> parameter and ensure that it is fully qualified by appending a forward slash or colon character.</p>
 <p>The <code>Path</code> parameter must include a trailing slash when targeting a folder, otherwise the source file will be renamed to suit the target path.  If the <code>Path</code> starts with a forward slash and the source is a folder, the name of that folder will be used in the target path for the compressed files and folders.</p>
+<p>Compression stops on the first directory, source or archive error.  Entries completed before the error remain in the archive.  Returning <code>ERR::Skip</code> from the feedback callback skips the current file or folder and continues.</p>
       </description>
       <result>
         <error code="Okay">The file was added to the compression object.</error>
+        <error code="Cancelled">The feedback callback cancelled compression.</error>
         <error code="File">An error was encountered when trying to open the source file.</error>
         <error code="Args">Invalid arguments passed to function</error>
+        <error code="Write">The archive accepted fewer bytes than requested.</error>
         <error code="NoSupport">The derived class does not support this method.</error>
         <error code="NoPermission">The <code>READ_ONLY</code> flag has been set on the compression object.</error>
         <error code="MissingPath">The object is missing a path reference</error>
+        <error code="Loop">The <code>NO_LINKS</code> flag is set and a symbolic link leads back to a folder that is being compressed.</error>
         <error code="NullArgs">Function call missing argument value(s)</error>
       </result>
       <tags>blocking, mutates-object, copies-input, callback-inlines</tags>
@@ -448,7 +452,7 @@ err = cmp.mtDecompressFile('*.def', 'temp:')
       <description>
 <p>To receive feedback during any de/compression process, set a callback routine in this field. The format for the callback routine is <code>ERR Function(*Compression, *CompressionFeedback)</code>.</p>
 <p>For object classes, the object that initiated the de/compression process can be learned by calling the Core's <function module="Core">CurrentContext</function> function.</p>
-<p>During the processing of multiple files, any individual file can be skipped by returning <code>ERR::Skip</code> and the entire process can be cancelled by returning <code>ERR::Terminate</code>.  All other error codes are ignored.</p>
+<p>Return <code>ERR::Skip</code> to skip the current file.  Return <code>ERR::Terminate</code> or <code>ERR::Cancelled</code> to cancel the operation. All other error codes are ignored.</p>
 <p>The <st>CompressionFeedback</st> structure consists of the following fields:</p>
 <struct lookup="CompressionFeedback"/>
       </description>

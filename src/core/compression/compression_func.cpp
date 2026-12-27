@@ -12,11 +12,17 @@ template<class T> void wrb(T Value, APTR Target) {
 
 static ERR zip_entry_end(objFile *File, const ZipFile &Entry, uint32_t &End)
 {
-   if (acSeekStart(File, int64_t(Entry.Offset) + HEAD_NAMELEN) != ERR::Okay) return ERR::Seek;
+   auto error = acSeekStart(File, int64_t(Entry.Offset) + HEAD_NAMELEN);
+   if (error != ERR::Okay) return error;
 
-   uint16_t name_length, extra_length;
-   if (fl::ReadLE(File, &name_length) != ERR::Okay) return ERR::Read;
-   if (fl::ReadLE(File, &extra_length) != ERR::Okay) return ERR::Read;
+   uint8_t lengths[4];
+   int count;
+   error = acRead(File, std::span((int8_t *)lengths, sizeof(lengths)), &count);
+   if (error != ERR::Okay) return error;
+   if (count != sizeof(lengths)) return ERR::Read;
+
+   auto name_length = lengths[0] | (lengths[1] << 8);
+   auto extra_length = lengths[2] | (lengths[3] << 8);
    auto end = uint64_t(Entry.Offset) + HEAD_LENGTH + name_length + extra_length + Entry.CompressedSize;
    if (end > std::numeric_limits<uint32_t>::max()) return ERR::OutOfRange;
    End = uint32_t(end);
@@ -36,9 +42,21 @@ static uint32_t zip_timestamp(objFile *File)
 
 //********************************************************************************************************************
 
+static ERR write_zip_data(objFile *File, std::span<const int8_t> Data)
+{
+   if (Data.empty()) return ERR::Okay; // Archived names can be empty, but File rejects zero-length writes.
+
+   int written;
+   if (auto error = acWrite(File, Data, &written); error != ERR::Okay) return error;
+   return (written IS int(Data.size())) ? ERR::Okay : ERR::Write;
+}
+
+//********************************************************************************************************************
+
 static ERR write_zip_header(objFile *File, const ZipFile &Entry)
 {
-   if (acSeekStart(File, Entry.Offset) != ERR::Okay) return ERR::Seek;
+   if (auto error = acSeekStart(File, Entry.Offset); error != ERR::Okay) return error;
+
    uint8_t header[HEAD_LENGTH];
    copymem(glHeader, header, sizeof(header));
    wrb<uint16_t>(Entry.DeflateMethod, header + HEAD_DEFLATEMETHOD);
@@ -47,13 +65,215 @@ static ERR write_zip_header(objFile *File, const ZipFile &Entry)
    wrb<uint32_t>(Entry.CompressedSize, header + HEAD_COMPRESSEDSIZE);
    wrb<uint32_t>(Entry.OriginalSize, header + HEAD_FILESIZE);
    wrb<uint16_t>(Entry.Name.size(), header + HEAD_NAMELEN);
-   if (acWriteResult(File, std::span<const int8_t>((const int8_t *)header, HEAD_LENGTH)) != HEAD_LENGTH) {
-      return ERR::Write;
+   auto data = std::span((const int8_t *)header, HEAD_LENGTH);
+   if (auto error = write_zip_data(File, data); error != ERR::Okay) return error;
+   return write_zip_data(File, std::span((const int8_t *)Entry.Name.data(), Entry.Name.size()));
+}
+
+//********************************************************************************************************************
+
+static ERR write_zip_directory(objFile *, const std::list<ZipFile> &);
+
+static ERR copy_zip_range(extCompression *Self, objFile *Source, objFile *Output, int64_t Start, int64_t End)
+{
+   if (Start IS End) return ERR::Okay;
+   auto error = acSeekStart(Source, Start);
+   if (error != ERR::Okay) return error;
+
+   for (auto remaining = End - Start; remaining;) {
+      auto length = std::min<int64_t>(remaining, SIZE_COMPRESSION_BUFFER);
+      auto data = std::span((int8_t *)Self->Input.data(), length);
+      int count;
+      if ((error = acRead(Source, data, &count)) != ERR::Okay) return error;
+      if (count != int(length)) return ERR::Read;
+      if ((error = write_zip_data(Output, data)) != ERR::Okay) return error;
+      remaining -= length;
    }
 
-   std::span<const int8_t> name((const int8_t *)Entry.Name.data(), Entry.Name.size());
-   if (acWriteResult(File, name) != int(name.size())) return ERR::Write;
    return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Stage the replacement entry and back up the affected suffix in a private temporary file.  Update the original
+// file in place so its hard links and metadata still refer to the same file.
+
+struct ZipRewrite {
+   struct Removal {
+      std::list<ZipFile>::iterator Entry;
+      uint32_t End;
+   };
+
+   extFile *Output = nullptr;
+   std::list<ZipFile> Files;
+   std::vector<Removal> Removed;
+   std::string Path;
+   uint32_t DataEnd = 0;
+   uint32_t RemovedBytes = 0;
+
+   ZipRewrite() = default;
+   ZipRewrite(const ZipRewrite &) = delete;
+   ZipRewrite & operator=(const ZipRewrite &) = delete;
+
+   ~ZipRewrite() {
+      if (Output) FreeResource(Output);
+      if (not Path.empty()) DeleteFile(Path, nullptr);
+   }
+
+   template <class Predicate> ERR prepare(extCompression *Self, Predicate Remove) {
+      if ((Self->FileIO->Flags & FL::VIRTUAL) != FL::NIL) return ERR::NoSupport;
+      if ((Self->FileIO->Flags & FL::WRITE) IS FL::NIL) return ERR::NoPermission;
+
+      auto error = zip_entry_end(Self->FileIO, Self->Files.back(), DataEnd);
+      if (error != ERR::Okay) return error;
+
+      uint32_t cursor = 0;
+      for (auto entry = Self->Files.begin(); entry != Self->Files.end(); ++entry) {
+         if (entry->Offset < cursor) return ERR::Read;
+         if (Remove(*entry)) {
+            uint32_t end;
+            if ((error = zip_entry_end(Self->FileIO, *entry, end)) != ERR::Okay) return error;
+            if (end > DataEnd) return ERR::Read;
+            cursor = end;
+            RemovedBytes += end - entry->Offset;
+            Removed.push_back({ entry, end });
+         }
+         else Files.emplace_back(*entry).Offset -= RemovedBytes;
+      }
+
+      auto temp_path = "temp:.kotuku-zip-" + std::to_string(PreciseTime()) + "-" +
+         std::to_string(GetThreadID()) + ".tmp";
+      extFile::create output = {
+         fl::Path(temp_path), fl::Flags(FL::NEW|FL::EXCLUSIVE|FL::READ|FL::WRITE),
+         fl::Permissions(PERMIT::USER_READ|PERMIT::USER_WRITE)
+      };
+      if (not output.ok()) return output.error;
+      Path = std::move(temp_path);
+      Output = output.detach();
+#ifdef __unix__
+      // Global File defaults can override the requested creation permissions.
+      if (fchmod(Output->Handle, S_IRUSR|S_IWUSR) IS -1) return convert_errno(errno, ERR::NoPermission);
+#endif
+      return ERR::Okay;
+   }
+
+   ERR write_update(extCompression *Self, uint32_t BackupStart, uint32_t ReplacementSize) {
+      auto file = Self->FileIO;
+      auto cursor = Removed.front().Entry->Offset;
+      auto error = acSeekStart(file, cursor);
+      if (error != ERR::Okay) return error;
+
+      auto copy_retained = [&](uint32_t End) {
+         auto start = int64_t(ReplacementSize) + (cursor - BackupStart);
+         return copy_zip_range(Self, Output, file, start, start + (End - cursor));
+      };
+
+      for (const auto &removal : Removed) {
+         if ((error = copy_retained(removal.Entry->Offset)) != ERR::Okay) return error;
+         cursor = removal.End;
+      }
+      if ((error = copy_retained(DataEnd)) != ERR::Okay) return error;
+      if ((error = copy_zip_range(Self, Output, file, 0, ReplacementSize)) != ERR::Okay) return error;
+      if ((error = write_zip_directory(file, Files)) != ERR::Okay) return error;
+
+      // Keep the original extent available for rollback until the updated directory has been flushed.
+      if ((error = file->flush()) != ERR::Okay) return error;
+      return file->setSize(file->Position);
+   }
+
+   ERR publish(extCompression *Self, ZipFile *Replacement = nullptr) {
+      auto file = Self->FileIO;
+      uint32_t backup_start = Removed.front().Entry->Offset;
+      uint32_t replacement_size = 0;
+      if (Replacement) {
+         if (auto error = zip_entry_end(Output, *Replacement, replacement_size); error != ERR::Okay) return error;
+         Replacement->Offset = DataEnd - RemovedBytes;
+         if (uint64_t(Replacement->Offset) + replacement_size > std::numeric_limits<uint32_t>::max()) {
+            return ERR::OutOfRange;
+         }
+         Files.push_back(std::move(*Replacement));
+      }
+      else if (Files.empty()) {
+         // Truncation alone can remove every entry without overwriting any data first.
+         if (auto error = file->setSize(0); error != ERR::Okay) return error;
+         Self->Files.clear();
+         Self->ArchiveModified = false;
+         return ERR::Okay;
+      }
+      else if (Files.back().Offset < backup_start) {
+         // A trailing deletion can put the directory before the first removed entry if there is padding.
+         uint32_t end;
+         if (auto error = zip_entry_end(file, Files.back(), end); error != ERR::Okay) return error;
+         backup_start = std::min(backup_start, end);
+      }
+
+      int64_t original_size;
+      auto error = file->getSize(original_size);
+      if (error != ERR::Okay) return error;
+      if (original_size < DataEnd) return ERR::Read;
+      if ((error = acSeekStart(Output, replacement_size)) != ERR::Okay) return error;
+      if ((error = copy_zip_range(Self, file, Output, backup_start, original_size)) != ERR::Okay) return error;
+      if ((error = Output->flush()) != ERR::Okay) return error;
+
+      if ((error = write_update(Self, backup_start, replacement_size)) != ERR::Okay) {
+         auto restore = acSeekStart(file, backup_start);
+         if (restore IS ERR::Okay) {
+            auto backup_end = replacement_size + (original_size - backup_start);
+            restore = copy_zip_range(Self, Output, file, replacement_size, backup_end);
+         }
+         if (restore IS ERR::Okay) restore = file->setSize(original_size);
+         if (restore IS ERR::Okay) restore = file->flush();
+         if (restore != ERR::Okay) kt::Log(__FUNCTION__).warning("ZIP rollback failed: %s", GetErrorMsg(restore));
+         return error;
+      }
+
+      for (const auto &removal : Removed) Self->Files.erase(removal.Entry);
+      auto updated = Files.begin();
+      for (auto &entry : Self->Files) entry.Offset = (updated++)->Offset;
+      Self->Files.splice(Self->Files.end(), Files, updated, Files.end());
+      Self->ArchiveModified = false;
+      return ERR::Okay;
+   }
+};
+
+//********************************************************************************************************************
+
+static ERR start_zip_entry(extCompression *Self, const std::string &Name, ZipRewrite &Rewrite, uint32_t &Offset)
+{
+   for (const auto &entry : Self->Files) {
+      if (not iequals(entry.Name, Name)) continue;
+      auto remove = [&entry](const ZipFile &Candidate) { return &Candidate IS &entry; };
+      Offset = 0;
+      return Rewrite.prepare(Self, remove);
+   }
+   return Self->Files.empty() ? ERR::Okay : zip_entry_end(Self->FileIO, Self->Files.back(), Offset);
+}
+
+//********************************************************************************************************************
+
+static ERR commit_zip_entry(extCompression *Self, ZipRewrite &Rewrite, ZipFile &Entry)
+{
+   if (Rewrite.Output) {
+      if (auto error = write_zip_header(Rewrite.Output, Entry); error != ERR::Okay) return error;
+      return Rewrite.publish(Self, &Entry);
+   }
+
+   Self->ArchiveModified = true;
+   if (auto error = write_zip_header(Self->FileIO, Entry); error != ERR::Okay) return error;
+   if (auto error = Self->FileIO->flush(); error != ERR::Okay) return error;
+   Self->Files.push_back(std::move(Entry));
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+static ERR compression_feedback(extCompression *Self, CompressionFeedback &Feedback)
+{
+   switch (send_feedback(Self, &Feedback)) {
+      case ERR::Terminate:
+      case ERR::Cancelled: return ERR::Cancelled;
+      case ERR::Skip:      return ERR::Skip;
+      default:             return ERR::Okay;
+   }
 }
 
 //********************************************************************************************************************
@@ -78,7 +298,7 @@ static ERR compress_folder(extCompression *Self, std::string Location, std::stri
    log.branch("Compressing folder \"%s\" to \"%s\"", Location.c_str(), Path.c_str());
 
    auto file = objFile::create { fl::Path(Location) };
-   if (!file.ok()) return log.warning(ERR::File);
+   if (not file.ok()) return log.warning(file.error);
 
    if (((file->Flags & FL::LINK) != FL::NIL) and ((Self->Flags & CMF::NO_LINKS) IS CMF::NIL)) {
       log.msg("Folder is a link.");
@@ -95,67 +315,62 @@ static ERR compress_folder(extCompression *Self, std::string Location, std::stri
 
    CompressionFeedback feedback(FDB::COMPRESS_FILE, Self->FileIndex, Location.c_str(), Path.c_str());
 
-   ERR error = send_feedback(Self, &feedback);
-
+   auto error = compression_feedback(Self, feedback);
    Self->FileIndex++;
-   if ((error IS ERR::Terminate) or (error IS ERR::Cancelled)) return ERR::Cancelled;
-   else if (error IS ERR::Skip) return ERR::Okay;
+   if (error IS ERR::Skip) return ERR::Okay;
+   if (error != ERR::Okay) return error;
 
-   if (!Path.empty()) {
-      // Seek to the position at which this new directory entry will be added
+   // Following links can lead back to a folder that is already being compressed.
 
-      uint32_t dataoffset = 0;
-      if (!Self->Files.empty()) {
-         if (auto err = zip_entry_end(Self->FileIO, Self->Files.back(), dataoffset); err != ERR::Okay) return err;
-      }
+   std::string resolved;
+   if ((Self->Flags & CMF::NO_LINKS) != CMF::NIL) {
+      if ((error = ResolvePath(Location, RSF::NIL, &resolved)) != ERR::Okay) return log.warning(error);
+      if (resolved.ends_with('/') or resolved.ends_with('\\')) resolved.pop_back();
+      if (std::ranges::find(Self->ActiveFolders, resolved) != Self->ActiveFolders.end()) return log.warning(ERR::Loop);
+   }
 
-      // If a matching file name already exists in the archive, make a note of its position
+   Self->ActiveFolders.push_back(std::move(resolved));
+   auto leave_folder = kt::Defer([Self] { Self->ActiveFolders.pop_back(); });
 
-
-      auto replace_file = Self->Files.begin();
-      for (; replace_file != Self->Files.end(); replace_file++) {
-         if (iequals(replace_file->Name, Location)) break;
-      }
-
-      // Allocate the file entry structure and set up some initial variables.
-
+   if (not Path.empty()) {
       ZipFile entry(Path);
-
-      entry.Offset = dataoffset;
-
+      ZipRewrite rewrite;
+      if ((error = start_zip_entry(Self, entry.Name, rewrite, entry.Offset)) != ERR::Okay) return error;
       entry.Timestamp = zip_timestamp(*file);
-      if (auto err = write_zip_header(Self->FileIO, entry); err != ERR::Okay) return err;
-
-      Self->Files.push_back(entry);
-
-      // If this new data replaces an existing directory, remove the old directory now
-
-      if (replace_file != Self->Files.end()) remove_file(Self, replace_file);
-
-      Self->CompressionCount++;
+      if ((error = commit_zip_entry(Self, rewrite, entry)) != ERR::Okay) return error;
    }
 
-   // Enter the directory and compress its contents
+   return compress_children(Self, Location, Path, {});
+}
 
+//********************************************************************************************************************
+
+static ERR compress_children(extCompression *Self, const std::string &Location, const std::string &Path,
+   std::string_view Pattern)
+{
    DirInfo *dir;
-   if (!OpenDir(Location, RDF::FILE|RDF::FOLDER|RDF::QUALIFY, &dir)) {
-      while (!ScanDir(dir)) { // Recurse for each directory in the list
-         FileInfo *scan = dir->Info;
-         if (((scan->Flags & RDF::FOLDER) != RDF::NIL) and ((scan->Flags & RDF::LINK) IS RDF::NIL)) {
-            std::string location = Location + scan->Name;
-            std::string path = Path + scan->Name;
-            compress_folder(Self, location, path);
-         }
-         else if ((scan->Flags & (RDF::FILE|RDF::LINK)) != RDF::NIL) {
-            std::string location = Location + scan->Name;
-            compress_file(Self, location, Path, ((scan->Flags & RDF::LINK) != RDF::NIL) ? true : false);
-         }
-      }
+   auto flags = Pattern.empty() ? RDF::FILE|RDF::FOLDER|RDF::QUALIFY : RDF::FILE;
+   auto error = OpenDir(Location, flags, &dir);
+   if (error != ERR::Okay) return error;
+   auto close_dir = kt::Defer([dir] { FreeResource(dir); });
 
-      FreeResource(dir);
+   while ((error = ScanDir(dir)) IS ERR::Okay) {
+      auto scan = dir->Info;
+      if ((not Pattern.empty()) and (not wildcmp(Pattern, scan->Name))) continue;
+
+      // With NO_LINKS, linked files and folders are archived as the content that they refer to.
+
+      bool link = ((scan->Flags & RDF::LINK) != RDF::NIL) and ((Self->Flags & CMF::NO_LINKS) IS CMF::NIL);
+      if (((scan->Flags & RDF::FOLDER) != RDF::NIL) and (not link)) {
+         error = compress_folder(Self, Location + scan->Name, Path + scan->Name);
+      }
+      else if (((scan->Flags & RDF::FILE) != RDF::NIL) or link) {
+         error = compress_file(Self, Location + scan->Name, Path, link);
+      }
+      if (error != ERR::Okay) return error;
    }
 
-   return ERR::Okay;
+   return (error IS ERR::EndOfSequence) ? ERR::Okay : error;
 }
 
 //*********************************************************************************************************************
@@ -168,7 +383,6 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
 
    uint32_t dataoffset = 0;
    std::string filename;
-   std::list<ZipFile>::iterator file_index;
    int i;
 
    auto defer = kt::Defer([Self] { Self->FileIndex++; });
@@ -183,13 +397,23 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
          out << "  Error opening file \"" << Location << "\".";
          print(Self, out.str());
       }
-      return log.warning(ERR::OpenFile);
+      return log.warning(file.error);
    }
 
+   // The File class follows links that have a valid target, so the link itself has to be read directly.
 
-   if ((Link) and ((file->Flags & FL::LINK) IS FL::NIL)) {
-      log.warning("Internal Error: Expected a link, but the file is not.");
-      return ERR::SanityCheckFailed;
+   std::string symlink;
+   if (Link) {
+      auto source = std::string_view(Location);
+      if (source.ends_with('/') or source.ends_with('\\')) source.remove_suffix(1);
+      std::string link_path;
+      if (auto err = ResolvePath(source, RSF::NO_FOLLOW, &link_path); err != ERR::Okay) {
+         return log.warning(err);
+      }
+
+      std::error_code link_error;
+      symlink = std::filesystem::read_symlink(link_path, link_error).string();
+      if (link_error or symlink.empty()) return log.warning(ERR::Read);
    }
 
    // Determine the name that will be used for storing this file
@@ -209,17 +433,12 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
    // Send feedback
 
    CompressionFeedback fb(FDB::COMPRESS_FILE, Self->FileIndex, Location.c_str(), filename.c_str());
-   file->getSize(fb.OriginalSize);
-
-   switch (send_feedback(Self, &fb)) {
-      case ERR::Terminate:
-      case ERR::Cancelled:
-         return ERR::Cancelled;
-      case ERR::Skip:
-         return ERR::Okay;
-      default:
-         break;
-   }
+   auto error = ERR::Okay;
+   if (Link) fb.OriginalSize = symlink.size();
+   else if ((error = file->getSize(fb.OriginalSize)) != ERR::Okay) return error;
+   error = compression_feedback(Self, fb);
+   if (error IS ERR::Skip) return ERR::Okay;
+   if (error != ERR::Okay) return error;
 
    // Send informative output to the user
 
@@ -231,30 +450,24 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
 
    // Seek to the position at which this new file will be added
 
-   if (!Self->Files.empty()) {
-      if (auto err = zip_entry_end(Self->FileIO, Self->Files.back(), dataoffset); err != ERR::Okay) return err;
-   }
-
-   if (acSeek(Self->FileIO, dataoffset, SEEK::START) != ERR::Okay) return ERR::Seek;
+   ZipRewrite rewrite;
+   if ((error = start_zip_entry(Self, filename, rewrite, dataoffset)) != ERR::Okay) return error;
+   auto output = rewrite.Output ? rewrite.Output : Self->FileIO;
+   if ((error = acSeekStart(output, dataoffset)) != ERR::Okay) return error;
 
    // Initialise the compression algorithm
-
-   Self->CompressionCount++;
 
    auto &zip = Self->Zip;
    int level = std::clamp(Self->CompressionLevel / 10, 0, 9);
    if (zip.deflate_init(level, -MAX_WBITS) != Z_OK) return ERR::InvalidData;
-   auto reset_zip = kt::Defer([&zip] { zip.reset(); });
+   Self->ZipOutput = output;
+   auto reset_zip = kt::Defer([Self, &zip] {
+      zip.reset();
+      Self->ZipOutput = nullptr;
+   });
 
    zip->next_out  = Self->Output.data();
    zip->avail_out = SIZE_COMPRESSION_BUFFER;
-
-   // If a matching file name already exists in the archive, make a note of its position
-
-   auto replace_file = Self->Files.begin();
-   for (; replace_file != Self->Files.end(); replace_file++) {
-      if (iequals(replace_file->Name, filename)) break;
-   }
 
    // Allocate the file entry structure and set up some initial variables.
 
@@ -262,12 +475,14 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
 
    entry.Offset = dataoffset;
 
-   std::string_view symlink;
-   if (((Self->Flags & CMF::NO_LINKS) IS CMF::NIL) and ((file->Flags & FL::LINK) != FL::NIL)) {
-      if (!file->getLink(symlink)) {
-         log.msg("Note: File \"%s\" is a symbolic link to \"%.*s\"", filename.c_str(), int(symlink.size()), symlink.data());
-         entry.Flags |= ZIP_LINK;
-      }
+   if ((not Link) and ((Self->Flags & CMF::NO_LINKS) IS CMF::NIL) and ((file->Flags & FL::LINK) != FL::NIL)) {
+      std::string_view target;
+      if (file->getLink(target) IS ERR::Okay) symlink.assign(target);
+   }
+
+   if (not symlink.empty()) {
+      log.msg("Note: File \"%s\" is a symbolic link to \"%s\"", filename.c_str(), symlink.c_str());
+      entry.Flags |= ZIP_LINK;
    }
 
    entry.Timestamp = zip_timestamp(*file);
@@ -292,7 +507,8 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
    // Skip over the PKZIP header that will be written for this file (we will be updating the header later).
 
    std::vector<int8_t> header_space(HEAD_LENGTH + entry.Name.size() + entry.Comment.size());
-   if (acWriteResult(Self->FileIO, header_space) != int(header_space.size())) return ERR::Write;
+   if (not rewrite.Output) Self->ArchiveModified = true;
+   if ((error = write_zip_data(output, header_space)) != ERR::Okay) return error;
 
    // Specify the limitations of our buffer so that the compression routine doesn't overwrite its boundaries.  Then
    // start the compression of the input file.
@@ -311,25 +527,22 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
       struct acRead read = {
          .Buffer = std::span<int8_t>((int8_t *)Self->Input.data(), SIZE_COMPRESSION_BUFFER)
       };
-      while ((!Action(AC::Read, *file, &read)) and (read.Result > 0)) {
+      for (;;) {
+         if ((error = Action(AC::Read, *file, &read)) != ERR::Okay) return error;
+         if (not read.Result) break;
+
          zip->next_in  = Self->Input.data();
          zip->avail_in = read.Result;
 
          while (zip->avail_in) {
             if (!zip->avail_out) {
-               // Write out the compression buffer because it is at capacity
-               struct acWrite write = {
-                  .Buffer = std::span<const int8_t>((int8_t *)Self->Output.data(), SIZE_COMPRESSION_BUFFER)
-               };
-               Action(AC::Write, Self->FileIO, &write);
-
-               // Reset the compression buffer
-               zip->next_out  = Self->Output.data();
-               zip->avail_out = SIZE_COMPRESSION_BUFFER;
+               if ((error = write_zip_output(Self)) != ERR::Okay) return error;
 
                fb.CompressedSize = zip->total_out;
                fb.Progress       = zip->total_in;
-               send_feedback(Self, &fb);
+               error = compression_feedback(Self, fb);
+               if (error IS ERR::Skip) return ERR::Okay;
+               if (error != ERR::Okay) return error;
             }
 
             if (deflate(zip.get(), Z_NO_FLUSH) != Z_OK) {
@@ -342,7 +555,7 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
       }
    }
 
-   if (acFlush(Self) != ERR::Okay) return ERR::Compression;
+   if ((error = finish_zip_stream(Self)) != ERR::Okay) return error;
 
    // Finalise entry details
 
@@ -355,63 +568,35 @@ static ERR compress_file(extCompression *Self, std::string Location, std::string
       entry.CompressedSize = 0;
    }
 
-   if (auto err = write_zip_header(Self->FileIO, entry); err != ERR::Okay) return err;
-   Self->Files.push_back(entry);
-
-   // Send updated feedback if necessary
-
    if (fb.Progress < fb.OriginalSize) {
       fb.CompressedSize = entry.CompressedSize;
       fb.Progress       = fb.OriginalSize;
-      send_feedback(Self, &fb);
+      error = compression_feedback(Self, fb);
+      if (error IS ERR::Skip) return ERR::Okay;
+      if (error != ERR::Okay) return error;
    }
 
-   // If this new data replaces an existing file, remove the old file now
-
-   if (replace_file != Self->Files.end()) remove_file(Self, replace_file);
-
-   return ERR::Okay;
+   return commit_zip_entry(Self, rewrite, entry);
 }
 
 //*********************************************************************************************************************
 
-static ERR remove_file(extCompression *Self, std::list<ZipFile>::iterator &File)
+static ERR remove_zip_files(extCompression *Self, std::string_view Pattern)
 {
-   kt::Log log(__FUNCTION__);
+   auto matches = [Pattern](const ZipFile &Entry) { return wildcmp(Pattern, Entry.Name); };
+   if (not std::ranges::any_of(Self->Files, matches)) return ERR::Okay;
 
-   log.branch("Deleting \"%s\"", File->Name.c_str());
-
-   // Seek to the end of the compressed file.  We are going to delete the file by shifting all the data after the file
-   // to the start of the file's position.
-
-   uint32_t end;
-   if (auto err = zip_entry_end(Self->FileIO, *File, end); err != ERR::Okay) return err;
-   auto chunksize = end - File->Offset;
-   double read_cursor = end;
-   if (acSeekStart(Self->FileIO, read_cursor) != ERR::Okay) return log.warning(ERR::Seek);
-
-   double write_cursor = File->Offset;
-
-   int read_result, write_result;
-   while ((!acRead(Self->FileIO,
-      std::span<int8_t>((int8_t *)Self->Input.data(), SIZE_COMPRESSION_BUFFER), &read_result)) and (read_result > 0)) {
-      if (acSeekStart(Self->FileIO, write_cursor) != ERR::Okay) return log.warning(ERR::Seek);
-      if (acWrite(Self->FileIO, std::span<const int8_t>((int8_t *)Self->Input.data(), read_result), &write_result) !=
-          ERR::Okay) return log.warning(ERR::Write);
-      write_cursor += write_result;
-      read_cursor += read_result;
-      if (acSeekStart(Self->FileIO, read_cursor) != ERR::Okay) return log.warning(ERR::Seek);
-   }
-
-   Self->FileIO->setSize(write_cursor);
-
-   // Adjust the offset of files that are ahead of this one
-
-   auto scan = File;
-   for (++scan; scan != Self->Files.end(); scan++) scan->Offset -= chunksize;
-
-   File = Self->Files.erase(File); // Remove the file reference from the chain
-   return ERR::Okay;
+   ZipRewrite rewrite;
+   auto error = rewrite.prepare(Self, [&](const ZipFile &Entry) {
+      if (not matches(Entry)) return false;
+      if (Self->OutputID) {
+         std::ostringstream out;
+         out << "Removing file \"" << Entry.Name << "\".";
+         print(Self, out.str());
+      }
+      return true;
+   });
+   return (error IS ERR::Okay) ? rewrite.publish(Self) : error;
 }
 
 //*********************************************************************************************************************
@@ -705,62 +890,68 @@ static ERR send_feedback(extCompression *Self, CompressionFeedback *Feedback)
 
 //*********************************************************************************************************************
 
+static ERR write_zip_directory(objFile *File, const std::list<ZipFile> &Files)
+{
+   if (Files.empty()) return acSeekStart(File, 0);
+
+   uint32_t listoffset;
+   auto error = zip_entry_end(File, Files.back(), listoffset);
+   if (error != ERR::Okay) return error;
+   if ((error = acSeekStart(File, listoffset)) != ERR::Okay) return error;
+
+   // Write out the central directory
+
+   uint32_t listsize  = 0;
+   uint16_t filecount = 0;
+   for (auto &chain : Files) {
+      uint8_t elist[sizeof(glList)];
+      copymem(glList, elist, sizeof(glList));
+
+      wrb<uint16_t>(chain.DeflateMethod, elist+LIST_METHOD);
+      wrb<uint32_t>(chain.Timestamp, elist+LIST_TIMESTAMP);
+      wrb<uint32_t>(chain.CRC, elist+LIST_CRC);
+      wrb<uint32_t>(chain.CompressedSize, elist+LIST_COMPRESSEDSIZE);
+      wrb<uint32_t>(chain.OriginalSize, elist+LIST_FILESIZE);
+      wrb<uint16_t>(chain.Name.size(), elist+LIST_NAMELEN);
+      wrb<uint16_t>(0, elist+LIST_EXTRALEN);
+      wrb<uint16_t>(chain.Comment.size(), elist+LIST_COMMENTLEN);
+      wrb<uint16_t>(0, elist+LIST_DISKNO);
+      wrb<uint16_t>(0, elist+LIST_IFILE);
+      wrb<uint32_t>(chain.Flags, elist+LIST_ATTRIB);
+      wrb<uint32_t>(chain.Offset, elist+LIST_OFFSET);
+
+      auto header = std::span((const int8_t *)elist, LIST_LENGTH);
+      auto name = std::span((const int8_t *)chain.Name.data(), chain.Name.size());
+      if ((error = write_zip_data(File, header)) != ERR::Okay) return error;
+      if ((error = write_zip_data(File, name)) != ERR::Okay) return error;
+      if (not chain.Comment.empty()) {
+         auto comment = std::span((const int8_t *)chain.Comment.data(), chain.Comment.size());
+         if ((error = write_zip_data(File, comment)) != ERR::Okay) return error;
+      }
+
+      listsize += LIST_LENGTH + chain.Name.size() + chain.Comment.size();
+      filecount++;
+   }
+
+   uint8_t tail[sizeof(glTail)];
+   copymem(glTail, tail, sizeof(glTail));
+
+   wrb<uint16_t>(filecount,  tail + TAIL_FILECOUNT); // File count for this file
+   wrb<uint16_t>(filecount,  tail + TAIL_TOTALFILECOUNT); // Total file count across all parts of the archive
+   wrb<uint32_t>(listsize,   tail + TAIL_FILELISTSIZE);
+   wrb<uint32_t>(listoffset, tail + TAIL_FILELISTOFFSET);
+   return write_zip_data(File, std::span((const int8_t *)tail, TAIL_LENGTH));
+}
+
+//********************************************************************************************************************
+
 static void write_eof(extCompression *Self)
 {
-   if ((Self->FileIO) and (!Self->isDerived()) and (Self->CompressionCount > 0)) {
-      if (!Self->Files.empty()) {
-         // Calculate the start of the list offset
-
-         uint32_t listoffset;
-         if (zip_entry_end(Self->FileIO, Self->Files.back(), listoffset) != ERR::Okay) return;
-         if (acSeekStart(Self->FileIO, listoffset) != ERR::Okay) return;
-
-         // Write out the central directory
-
-         uint32_t listsize  = 0;
-         uint16_t filecount = 0;
-         for (auto &chain : Self->Files) {
-            uint8_t elist[sizeof(glList)];
-            copymem(glList, elist, sizeof(glList));
-
-            wrb<uint16_t>(chain.DeflateMethod, elist+LIST_METHOD);
-            wrb<uint32_t>(chain.Timestamp, elist+LIST_TIMESTAMP);
-            wrb<uint32_t>(chain.CRC, elist+LIST_CRC);
-            wrb<uint32_t>(chain.CompressedSize, elist+LIST_COMPRESSEDSIZE);
-            wrb<uint32_t>(chain.OriginalSize, elist+LIST_FILESIZE);
-            wrb<uint16_t>(chain.Name.size(), elist+LIST_NAMELEN);
-            wrb<uint16_t>(0, elist+LIST_EXTRALEN);
-            wrb<uint16_t>(chain.Comment.size(), elist+LIST_COMMENTLEN);
-            wrb<uint16_t>(0, elist+LIST_DISKNO);
-            wrb<uint16_t>(0, elist+LIST_IFILE);
-            wrb<uint32_t>(chain.Flags, elist+LIST_ATTRIB);
-            wrb<uint32_t>(chain.Offset, elist+LIST_OFFSET);
-
-            acWriteResult(Self->FileIO, std::span<const int8_t>((int8_t *)elist, LIST_LENGTH));
-
-            acWriteResult(Self->FileIO,
-               std::span<const int8_t>((const int8_t *)chain.Name.data(), chain.Name.size()));
-            if (!chain.Comment.empty()) {
-               acWriteResult(Self->FileIO,
-                  std::span<const int8_t>((const int8_t *)chain.Comment.data(), chain.Comment.size()));
-            }
-
-            listsize += LIST_LENGTH + chain.Name.size() + chain.Comment.size();
-            filecount++;
-         }
-
-         uint8_t tail[sizeof(glTail)];
-         copymem(glTail, tail, sizeof(glTail));
-
-         wrb<uint16_t>(filecount,  tail + TAIL_FILECOUNT); // File count for this file
-         wrb<uint16_t>(filecount,  tail + TAIL_TOTALFILECOUNT); // File count for all zip files when spanning multiple archives
-         wrb<uint32_t>(listsize,   tail + TAIL_FILELISTSIZE);
-         wrb<uint32_t>(listoffset, tail + TAIL_FILELISTOFFSET);
-         acWriteResult(Self->FileIO, std::span<const int8_t>((int8_t *)tail, TAIL_LENGTH));
-      }
-      else Self->FileIO->setSize(0);
-
-      Self->CompressionCount = 0;
+   if ((Self->FileIO) and (not Self->isDerived()) and Self->ArchiveModified) {
+      // Discard any tail left by a failed or cancelled append.
+      auto file = Self->FileIO;
+      if ((write_zip_directory(file, Self->Files) IS ERR::Okay) and
+          (file->setSize(file->Position) IS ERR::Okay)) Self->ArchiveModified = false;
    }
 }
 

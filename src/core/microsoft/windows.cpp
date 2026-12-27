@@ -2512,21 +2512,22 @@ extern "C" HANDLE winFindFile(CSTRING Location, HANDLE *Handle, STRING Result)
 }
 
 /*********************************************************************************************************************
-** Used by fs_scandir()
+** Used by fs_scandir().  Return 1 for an entry, 0 at the end of enumeration and -1 on failure.
 */
 
 extern "C" int winScan(HANDLE *Handle, CSTRING Path, std::string &Name, long long *Size, struct DateTime *CreateTime,
    struct DateTime *WriteTime, int8_t *Dir, int8_t *Hidden, int8_t *ReadOnly, int8_t *Archive)
 {
    WIN32_FIND_DATA find;
-   int i;
 
    while (true) {
       if (*Handle IS (HANDLE)-1) {
          *Handle = FindFirstFile(Path, &find);
-         if (*Handle IS INVALID_HANDLE_VALUE) return 0;
+         if (*Handle IS INVALID_HANDLE_VALUE) return (GetLastError() IS ERROR_FILE_NOT_FOUND) ? 0 : -1;
       }
-      else if (not FindNextFile(*Handle, &find)) return 0;
+      else if (not FindNextFile(*Handle, &find)) {
+         return (GetLastError() IS ERROR_NO_MORE_FILES) ? 0 : -1;
+      }
 
       if ((find.cFileName[0] IS '.') and (find.cFileName[1] IS 0)) continue;
       if ((find.cFileName[0] IS '.') and (find.cFileName[1] IS '.') and (find.cFileName[2] IS 0)) continue;

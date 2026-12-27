@@ -2114,54 +2114,62 @@ ERR fs_delete(std::string_view ResolvedPath, FUNCTION *Callback)
 ERR fs_scandir(DirInfo *Dir)
 {
 #ifdef __unix__
-   struct dirent *de;
-   struct stat64 info, link;
+   auto stream = (DIR *)Dir->prvHandle;
+   auto fd = dirfd(stream);
+   if (fd IS -1) return convert_errno(errno, ERR::SystemCall);
 
-   char pathbuf[256];
-   int path_end = strcopy(Dir->prvResolvedPath, pathbuf, sizeof(pathbuf));
-   if ((size_t)path_end >= sizeof(pathbuf)-12) return(ERR::BufferOverflow);
-   if (pathbuf[path_end-1] != '/') pathbuf[path_end++] = '/';
-
-   while ((de = readdir((DIR *)Dir->prvHandle))) {
+   for (;;) {
+      errno = 0;
+      auto de = readdir(stream);
+      if (not de) return errno ? convert_errno(errno, ERR::SystemCall) : ERR::EndOfSequence;
       if ((de->d_name[0] IS '.') and (de->d_name[1] IS 0)) continue;
       if ((de->d_name[0] IS '.') and (de->d_name[1] IS '.') and (de->d_name[2] IS 0)) continue;
 
-      strcopy(de->d_name, pathbuf + path_end, sizeof(pathbuf) - path_end);
+      // Resolve the complete name relative to the open directory.  A truncated path can silently omit a child.
+
+      struct stat info;
+      bool has_info = true;
+      if (fstatat(fd, de->d_name, &info, AT_SYMLINK_NOFOLLOW) IS -1) {
+         if (errno IS ENOENT) continue; // The entry disappeared during enumeration.
+
+         // One inaccessible child must not hide its siblings.  List it with the type reported by the directory.
+
+         has_info = false;
+         info = { };
+         info.st_mode = DTTOIF(de->d_type);
+      }
+
+      bool link = S_ISLNK(info.st_mode);
+      if (link) {
+         struct stat target;
+         if (not fstatat(fd, de->d_name, &target, 0)) info = target;
+      }
 
       FileInfo *file = Dir->Info;
-      if (not (stat64(pathbuf, &info))) {
-         if (S_ISDIR(info.st_mode)) {
-            if ((Dir->prvFlags & RDF::FOLDER) IS RDF::NIL) continue;
-            file->Flags |= RDF::FOLDER;
-         }
-         else {
-            if ((Dir->prvFlags & RDF::FILE) IS RDF::NIL) continue;
-            file->Flags |= RDF::FILE|RDF::SIZE|RDF::DATE|RDF::PERMISSIONS;
-         }
+      if (S_ISDIR(info.st_mode)) {
+         if ((Dir->prvFlags & RDF::FOLDER) IS RDF::NIL) continue;
+         file->Flags |= RDF::FOLDER;
       }
-      else if (not (lstat64(pathbuf, &info))) {
+      else {
          if ((Dir->prvFlags & RDF::FILE) IS RDF::NIL) continue;
-         file->Flags |= RDF::FILE|RDF::SIZE|RDF::DATE|RDF::PERMISSIONS;
-      }
-      else continue;
-
-      if (lstat64(pathbuf, &link) != -1) {
-         if (S_ISLNK(link.st_mode)) file->Flags |= RDF::LINK;
+         file->Flags |= RDF::FILE;
+         if (has_info) file->Flags |= RDF::SIZE|RDF::DATE|RDF::PERMISSIONS;
       }
 
+      if (link) file->Flags |= RDF::LINK;
       file->Name = de->d_name;
       if (((file->Flags & RDF::FOLDER) != RDF::NIL) and ((Dir->prvFlags & RDF::QUALIFY) != RDF::NIL)) file->Name += '/';
 
       if ((file->Flags & RDF::FILE) != RDF::NIL) file->Size = info.st_size;
       else file->Size = 0;
 
-      if ((Dir->prvFlags & RDF::PERMISSIONS) != RDF::NIL) {
+      if (has_info and ((Dir->prvFlags & RDF::PERMISSIONS) != RDF::NIL)) {
          file->Permissions |= convert_fs_permissions(info.st_mode);
          file->UserID = info.st_uid;
          file->GroupID = info.st_gid;
       }
 
-      if ((Dir->prvFlags & RDF::DATE) != RDF::NIL) {
+      if (has_info and ((Dir->prvFlags & RDF::DATE) != RDF::NIL)) {
          time_to_datetime(info.st_mtime, file->Modified);
          time_to_datetime(info.st_ctime, file->Created);
       }
@@ -2172,7 +2180,12 @@ ERR fs_scandir(DirInfo *Dir)
 
    int8_t dir, hidden, readonly, archive;
 
-   while (winScan(&Dir->prvHandle, Dir->prvResolvedPath, Dir->Info->Name, &Dir->Info->Size, &Dir->Info->Created, &Dir->Info->Modified, &dir, &hidden, &readonly, &archive)) {
+   for (;;) {
+      auto status = winScan(&Dir->prvHandle, Dir->prvResolvedPath, Dir->Info->Name, &Dir->Info->Size,
+         &Dir->Info->Created, &Dir->Info->Modified, &dir, &hidden, &readonly, &archive);
+      if (status < 0) return ERR::SystemCall;
+      if (not status) return ERR::EndOfSequence;
+
       if (hidden)   Dir->Info->Permissions |= PERMIT::HIDDEN;
       if (readonly) Dir->Info->Flags |= RDF::READ_ONLY;
       if (archive)  Dir->Info->Permissions |= PERMIT::ARCHIVE;
@@ -2194,8 +2207,6 @@ ERR fs_scandir(DirInfo *Dir)
 #else
    #error Platform requires support for ScanDir();
 #endif
-
-   return ERR::EndOfSequence;
 }
 
 //********************************************************************************************************************

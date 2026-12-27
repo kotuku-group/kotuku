@@ -250,6 +250,9 @@ ERR ScanDir(DirInfo *Dir)
    file->Flags   = RDF::NIL;
    file->Permissions = PERMIT::NIL;
    file->Size    = 0;
+   file->Timestamp = 0;
+   file->Created.clear();
+   file->Modified.clear();
    file->UserID  = 0;
    file->GroupID = 0;
 
