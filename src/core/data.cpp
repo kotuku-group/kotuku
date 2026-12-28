@@ -148,7 +148,7 @@ std::list<CoreTimer> glTimers; // Locked with glmTimer.  std::list maintains sta
 std::list<FDRecord> glFDTable;
 #ifdef __linux__
 std::mutex glmInotifyLookup;
-std::unordered_map<int, OBJECTID> glInotifyLookup;
+std::unordered_map<int, std::vector<OBJECTID>> glInotifyLookup;
 #endif
 #ifdef __unix__
 int glChildSignalFD[2] = { -1, -1 };
@@ -191,7 +191,6 @@ extTask *glCurrentTask = nullptr;
 
 APTR glJNIEnv = 0;
 std::atomic_ushort glFunctionID = 3333; // IDTYPE_FUNCTION
-int glStdErrFlags = 0;
 TIMER glCacheTimer = 0;
 int glProcessID = 0;
 int glEUID = -1, glEGID = -1, glGID = -1, glUID = -1;

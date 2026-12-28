@@ -86,13 +86,12 @@ static CSTRING resolve_context_action(const ObjectContext &Context, CSTRING Fall
    return Fallback;
 }
 
-static void flush_log(FILE *Output, bool RestoreFlags = false)
+static void flush_log(FILE *Output, bool FlushAll = false)
 {
    #if defined(__unix__) and !defined(__ANDROID__)
-      if (RestoreFlags) {
+      if (FlushAll) {
          fflush(nullptr);
          if (glSync) fsync(STDERR_FILENO);
-         fcntl(STDERR_FILENO, F_SETFL, glStdErrFlags);
       }
       else if (glSync) {
          fflush(Output);
@@ -329,10 +328,9 @@ void VLogF(VLF Flags, CSTRING Header, CSTRING Message, va_list Args)
          int8_t adjust = 0;
          if (glLogThreads) fprintf(fd, "%.4d ", GetThreadID());
 
-         bool flushdbg = false;
+         bool flush_all = false;
          #if defined(__unix__) and !defined(__ANDROID__)
-            flushdbg = (fd IS stderr) and (level >= 3);
-            if (flushdbg) fcntl(STDERR_FILENO, F_SETFL, glStdErrFlags & (~O_NONBLOCK));
+            flush_all = (fd IS stderr) and (level >= 3);
          #endif
 
          if ((not file_output) and (level > 2) and ((Flags & (VLF::ERROR|VLF::WARNING)) != VLF::NIL)) {
@@ -410,7 +408,7 @@ void VLogF(VLF Flags, CSTRING Header, CSTRING Message, va_list Args)
 
          fprintf(fd, "\n");
 
-         flush_log(fd, flushdbg);
+         flush_log(fd, flush_all);
       #endif
    }
 

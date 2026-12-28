@@ -334,6 +334,7 @@ static ERR compress_folder(extCompression *Self, std::string Location, std::stri
 
    if (not Path.empty()) {
       ZipFile entry(Path);
+      entry.IsFolder = true;
       ZipRewrite rewrite;
       if ((error = start_zip_entry(Self, entry.Name, rewrite, entry.Offset)) != ERR::Okay) return error;
       entry.Timestamp = zip_timestamp(*file);
@@ -600,6 +601,16 @@ static ERR remove_zip_files(extCompression *Self, std::string_view Pattern)
 }
 
 //*********************************************************************************************************************
+
+static void normalise_zip_name(ZipFile &Entry)
+{
+   std::ranges::replace(Entry.Name, '\\', '/');
+   Entry.IsFolder = (not (Entry.Flags & ZIP_LINK)) and (not Entry.OriginalSize) and
+      Entry.Name.ends_with('/');
+   if (Entry.Name.starts_with("./")) Entry.Name.erase(0, 2);
+}
+
+//*********************************************************************************************************************
 // Scans a zip file and adds file entries to the Compression object.
 //
 // This technique goes to the end of the zip file and reads the file entries from a huge table.  This is very fast, but
@@ -714,16 +725,9 @@ static ERR fast_scan_zip(extCompression *Self)
       // Read string information
 
       STRING str = STRING(list_pos) + LIST_LENGTH;
-      // Get rid of any useless './' prefix that sometimes make their way into zip files.
-      if ((scan->namelen >= 2) and (str[0] IS '.') and (str[1] IS '/')) {
-         zf.Name.assign(str+2, scan->namelen-2);
-      }
-      else zf.Name.assign(str, scan->namelen);
-
+      zf.Name.assign(str, scan->namelen);
       zf.Comment.assign(str + scan->namelen + scan->extralen, scan->commentlen);
-
-      if (zf.Flags & ZIP_LINK);
-      else if ((!zf.OriginalSize) and (not zf.Name.empty()) and (zf.Name.back() IS '/')) zf.IsFolder = true;
+      normalise_zip_name(zf);
 
       Self->Files.push_back(zf);
 
@@ -827,14 +831,7 @@ static ERR scan_zip(extCompression *Self)
          if (zipentry.ostype IS ZIP_KOTUKU) entry.Flags = zipentry.attrib;
          else entry.Flags = 0;
 
-         // Get rid of any useless './' prefix that sometimes make their way into zip files
-
-         if ((entry.Name[0] IS '.') and (entry.Name[1] IS '/')) {
-            entry.Name.erase(0, 2);
-         }
-
-         if (entry.Flags & ZIP_LINK);
-         else if ((!entry.OriginalSize) and (entry.Name.back() IS '/')) entry.IsFolder = true;
+         normalise_zip_name(entry);
 
          Self->Files.push_back(entry);
       }
@@ -967,13 +964,8 @@ void zipfile_to_item(ZipFile &ZF, CompressedItem &Item)
    Item.CompressedSize  = ZF.CompressedSize;
 
    if (ZF.Flags & ZIP_LINK) Item.Flags |= FL::LINK;
-   else {
-      if (!Item.OriginalSize) {
-         if (ZF.Name.back() IS '/') Item.Flags |= FL::FOLDER;
-         else Item.Flags |= FL::FOLDER;
-      }
-      else Item.Flags |= FL::FILE;
-   }
+   else if (ZF.IsFolder) Item.Flags |= FL::FOLDER;
+   else Item.Flags |= FL::FILE;
 
    if (ZF.Flags & ZIP_SECURITY) Item.Permissions = zip_flags_to_permissions(ZF.Flags);
 }

@@ -704,7 +704,6 @@ extern const int glTotalMessages;
 extern "C" int glProcessID;   // Read only
 extern HOSTHANDLE glConsoleFD;
 extern FILE *glLogFile;
-extern int glStdErrFlags; // Read only
 extern std::atomic_int glMessageIDCount;
 extern std::atomic_int glGlobalIDCount;
 extern std::atomic_int glResourceID;
@@ -985,7 +984,7 @@ extern std::list<FDRecord> glFDTable;
 #ifdef __linux__
 extern int glInotify;
 extern std::mutex glmInotifyLookup;
-extern std::unordered_map<int, OBJECTID> glInotifyLookup;
+extern std::unordered_map<int, std::vector<OBJECTID>> glInotifyLookup;
 #endif
 
 extern int8_t glFDProtected;

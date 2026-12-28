@@ -7,6 +7,7 @@ that is distributed with this package.  Please refer to it for further informati
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <thread>
 #include <unistd.h>
 #include <kotuku/startup.h>
 #include <kotuku/modules/filesystem.h>
@@ -112,6 +113,42 @@ static bool quiet_tasks(bool Output, bool Errors)
 
 //********************************************************************************************************************
 
+static bool log_stderr_flags(bool Nonblocking)
+{
+   auto output = std::tmpfile();
+   if (not output) return false;
+   auto close_output = kt::Defer([&] { std::fclose(output); });
+   int saved = dup(STDERR_FILENO);
+   if (saved IS -1) return false;
+   auto restore = kt::Defer([&] {
+      dup2(saved, STDERR_FILENO);
+      close(saved);
+   });
+
+   int fd = fileno(output);
+   int flags = fcntl(fd, F_GETFL);
+   if (flags IS -1) return false;
+   flags |= O_APPEND | (Nonblocking ? O_NONBLOCK : 0);
+   if (fcntl(fd, F_SETFL, flags) IS -1 or dup2(fd, STDERR_FILENO) IS -1) return false;
+   int before = fcntl(fd, F_GETFL);
+   if (before IS -1) return false;
+
+   auto log_messages = [] {
+      AdjustLogLevel(-5);
+      kt::Log log("UnixDescriptors");
+      for (int i = 0; i < 8; i++) log.warning("Checking stderr flags.");
+      AdjustLogLevel(5);
+   };
+   {
+      std::jthread log_thread(log_messages);
+      log_messages();
+   }
+
+   return (fcntl(fd, F_GETFL) IS before) and (lseek(fd, 0, SEEK_CUR) > 0);
+}
+
+//********************************************************************************************************************
+
 int main(int Argc, CSTRING *Argv)
 {
    if (auto msg = init_kotuku(Argc, Argv)) {
@@ -120,6 +157,13 @@ int main(int Argc, CSTRING *Argv)
    }
 
    int failures = 0;
+   for (bool nonblocking : { false, true }) {
+      if (not log_stderr_flags(nonblocking)) {
+         printf("Verbose logging failed to preserve stderr flags in non-blocking mode %d.\n", nonblocking);
+         failures++;
+      }
+   }
+
    CSTRING paths[] = { "std:in", "std:out", "std:err" };
    for (int fd = 0; fd < 3; fd++) {
       if (not standard_stream(fd, paths[fd])) {

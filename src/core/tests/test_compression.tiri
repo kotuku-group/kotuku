@@ -257,10 +257,18 @@ function CompressSymbolicLinks()
 
    check mSys.SetVolume('cmp-link-layers', root .. 'missing/|' .. root, '', '', '', 0)
    defer mSys.DeleteVolume('cmp-link-layers') end
-   local cmp <close> = obj.new('Compression', { path='temp:cmp_links.zip', flags=CMF_NEW })
-   check cmp.mtCompressFile('cmp-link-layers:src/*.txt', '')
-   local _, item = check cmp.mtFind('file_link.txt', false, false)
-   assert(item.originalSize is #'../target/child.txt', 'The link should be read from the fallback volume path.')
+   local function check_link(Archive:obj)
+      local _, item = check Archive.mtFind('file_link.txt', false, false)
+      assert(item.originalSize is #'../target/child.txt', 'The link should be read from the fallback volume path.')
+      assert((item.flags & (FL_LINK|FL_FOLDER|FL_FILE)) is FL_LINK, 'ZIP links should retain their own entry type.')
+   end
+   do
+      local cmp <close> = obj.new('Compression', { path='temp:cmp_links.zip', flags=CMF_NEW })
+      check cmp.mtCompressFile('cmp-link-layers:src/*.txt', '')
+      check_link(cmp)
+   end
+   local reopened <close> = obj.new('Compression', { path='temp:cmp_links.zip' })
+   check_link(reopened)
 end
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -308,6 +316,98 @@ end
    assert(reopened.mtFind('gui.tiri', false, false) is ERR_Okay, 'The new entry should be available.')
    local tail = readTestFile(path).getString().sub(-22)
    assert(tail.startsWith('PK\x05\x06'), 'The archive should finish with an end of directory record.')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ZipBackslashPaths()
+   local path = 'temp:cmp_backslashes.zip'
+   defer mSys.DeleteFile(path) end
+   do
+      local cmp <close> = obj.new('compression', { path=path, flags=CMF_NEW })
+      check cmp.mtCompressFile('temp:cmp_fixture/scripts/', 'scripts\\')
+      check cmp.mtFind('scripts/button.tiri', true, false)
+   end
+
+   -- Simulate a writer using backslashes in both local headers and the central directory.
+   local content, count = readTestFile(path).getString().replace('scripts/', 'scripts\\')
+   assert(count is 6, 'Expected two copies of the folder name and each of its two child paths.')
+   writeTestFile(path, content)
+
+   local cmp <close> = obj.new('compression', { path=path, archiveName='cmp_backslashes' })
+   local root = 'archive:cmp_backslashes/'
+   local _, dir = check mSys.OpenDir(root, RDF_FOLDER|RDF_QUALIFY)
+   assert(check mSys.ScanDir(dir) is ERR_Okay, 'Missing ZIP folder.')
+   local folder = dir.info.name
+   assert(folder is 'scripts/', 'Qualified ZIP folder names should use forward slashes.')
+   local _, kind = check mSys.AnalysePath(root .. folder)
+   assert(kind is LOC_FOLDER, 'The listed folder should resolve as a folder.')
+   local _, children = check mSys.OpenDir(root .. folder, RDF_FILE)
+   assert(check mSys.ScanDir(children) is ERR_Okay, 'Missing ZIP child.')
+   local child = folder .. children.info.name
+   check cmp.mtFind(child, true, false)
+   assert(readTestFile(root .. child) is readTestFile('temp:cmp_fixture/' .. child), 'ZIP child content differs.')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ZipEntryTypes()
+   local root = 'temp:cmp_entry_types/'
+   local zip_path = 'temp:cmp_entry_types.zip'
+   defer
+      mSys.DeleteFile(root)
+      mSys.DeleteFile(zip_path)
+   end
+   local folder <close> = obj.new('file', { path=root .. 'folder/', flags=FL_NEW|FL_FOLDER })
+   do
+      local empty <close> = obj.new('file', { path=root .. 'empty.txt', flags=FL_NEW|FL_WRITE })
+   end
+   writeTestFile(root .. 'data.txt', 'abc')
+
+   local function check_types(Archive:obj)
+      local type_flags = FL_FILE|FL_FOLDER|FL_LINK
+      for path, flags in { ['empty.txt']=FL_FILE, ['data.txt']=FL_FILE, ['folder/']=FL_FOLDER } do
+         local _, item = check Archive.mtFind(path, false, false)
+         assert((item.flags & type_flags) is flags, f'Find returned the wrong type for {path}.')
+         local _, file_type = check mSys.AnalysePath('archive:cmp_entry_types/' .. path)
+         local expected_type = flags is FL_FOLDER ? LOC_FOLDER : LOC_FILE
+         assert(file_type is expected_type, f'Archive path has the wrong type for {path}.')
+      end
+
+      local entries = { }
+      check Archive.mtScan('', '', function(Compression, Item)
+         entries[Item.path] = Item.flags & type_flags
+         return ERR_Okay
+      end)
+      assert(entries['empty.txt'] is FL_FILE and entries['data.txt'] is FL_FILE,
+         'Scan should report both empty and non-empty root files.')
+
+      local _, dir = check mSys.OpenDir('archive:cmp_entry_types/', RDF_FILE|RDF_FOLDER|RDF_QUALIFY|RDF_SIZE)
+      local types = { }
+      while true do
+         local status = check mSys.ScanDir(dir)
+         if status is ERR_EndOfSequence then break end
+         assert(status is ERR_Okay, 'The archive directory should return entries or end the scan.')
+         types[dir.info.name] = dir.info.flags & (RDF_FILE|RDF_FOLDER)
+      end
+      assert(types['empty.txt'] is RDF_FILE and types['data.txt'] is RDF_FILE and types['folder/'] is RDF_FOLDER,
+         'The archive directory should distinguish empty files from folders.')
+
+      local empty <close> = obj.new('file', { path='archive:cmp_entry_types/empty.txt', flags=FL_READ })
+      assert(empty.size is 0 and (empty.flags has FL_FILE), 'The archive should expose the empty entry as a file.')
+   end
+
+   local _, stored = check glStoredArchive.mtFind('empty.txt', false, false)
+   assert((stored.flags & (FL_FILE|FL_FOLDER)) is FL_FILE, 'Stored empty ZIP entries should be files.')
+
+   do
+      local cmp <close> = obj.new('compression', { path=zip_path, archiveName='cmp_entry_types', flags=CMF_NEW })
+      check cmp.mtCompressFile(root, '')
+      check_types(cmp)
+   end
+
+   local reopened <close> = obj.new('compression', { path=zip_path, archiveName='cmp_entry_types' })
+   check_types(reopened)
 end
 
 ----------------------------------------------------------------------------------------------------------------------

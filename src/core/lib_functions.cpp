@@ -15,6 +15,8 @@ Name: System
  #include <sys/resource.h>
 
  #ifdef __linux__
+  #include <charconv>
+  #include <limits>
   #include <sys/sysinfo.h>
  #elif __APPLE__
   #include <sys/sysctl.h>
@@ -437,6 +439,39 @@ uint32_t GenCRC32(uint32_t CRC, APTR Data, uint32_t Length)
    return ~CRC;
 }
 
+#ifdef __linux__
+//********************************************************************************************************************
+
+static int64_t parse_free_memory(std::string_view Info)
+{
+   constexpr uint64_t max_kib = std::numeric_limits<int64_t>::max() / 1024;
+   uint64_t free_kib = 0;
+
+   for (auto end = Info.find('\n'); end != Info.npos; end = Info.find('\n')) {
+      auto line = Info.substr(0, end);
+      Info.remove_prefix(end + 1);
+
+      auto colon = line.find(':');
+      if (colon IS line.npos) continue;
+      auto key = line.substr(0, colon);
+      if ((key != "MemFree") and (key != "Buffers") and (key != "Cached")) continue;
+
+      auto start = line.find_first_not_of(" \t", colon + 1);
+      if (start IS line.npos) continue;
+
+      uint64_t value;
+      auto [stop, error] = std::from_chars(line.data() + start, line.data() + line.size(), value);
+      if (error != std::errc{}) continue;
+      auto units = line.find_first_not_of(" \t", stop - line.data());
+      if ((units IS line.npos) or (line.substr(units) != "kB") or (value > max_kib - free_kib)) continue;
+
+      free_kib += value;
+   }
+
+   return int64_t(free_kib * 1024);
+}
+#endif
+
 /*********************************************************************************************************************
 
 -FUNCTION-
@@ -504,22 +539,12 @@ int64_t GetResource(RES Resource)
       }
 
       case RES::FREE_MEMORY: {
-         char str[2048];
+         int8_t buffer[2048];
          int result;
-         int64_t freemem = 0;
-         if (!ReadFileToBuffer("/proc/meminfo", std::span((int8_t *)str, sizeof(str) - 1), &result)) {
-            int i = 0;
-            while (i < result) {
-               if (startswith("Cached", str+i)) freemem += strtoll(str+i, nullptr, 0) * 1024LL;
-               else if (startswith("Buffers", str+i)) freemem += strtoll(str+i, nullptr, 0) * 1024LL;
-               else if (startswith("MemFree", str+i)) freemem += strtoll(str+i, nullptr, 0) * 1024LL;
-
-               while ((i < result) and (str[i] != '\n')) i++;
-               i++;
-            }
+         if (ReadFileToBuffer("/proc/meminfo", buffer, &result) IS ERR::Okay) {
+            return parse_free_memory(std::string_view((const char *)buffer, result));
          }
-
-         return freemem;
+         return 0;
       }
 
       case RES::TOTAL_SHARED_MEMORY:
@@ -1338,6 +1363,18 @@ extern void file_unit_tests(int &, int &);
 extern void object_layout_unit_tests(int &, int &);
 extern void wait_for_objects_unit_tests(int &, int &);
 extern void async_shutdown_unit_tests(int &, int &);
+
+#ifdef __linux__
+static bool free_memory_unit_test()
+{
+   constexpr std::string_view valid = "Cached: 3 kB\nMemAvailable: 500 kB\nMemFree: 1 kB\nBuffers:\t0002 kB\n";
+   constexpr std::string_view malformed = "CachedExtra: 3 kB\nMemFree: -1 kB\nBuffers: xyz kB\nCached: 2 MB\n"
+      "MemFree: 999999999999999999999 kB\nCached: 9007199254740992 kB\nBuffers: 2 kB\nCached: 90 kB";
+
+   return (parse_free_memory(valid) IS 6144) and (parse_free_memory(malformed) IS 2048) and
+      (parse_free_memory(valid.substr(0, valid.size() - 1)) IS 4096);
+}
+#endif
 #endif
 
 void UnitTests(CSTRING Options, int *Passed, int *Total)
@@ -1359,6 +1396,11 @@ void UnitTests(CSTRING Options, int *Passed, int *Total)
       wait_for_objects_unit_tests(passed, total);
       log.branch("Running async shutdown unit tests...");
       async_shutdown_unit_tests(passed, total);
+      #ifdef __linux__
+      total++;
+      if (free_memory_unit_test()) passed++;
+      else log.warning("Free memory parsing failed.");
+      #endif
    }
 #endif
 

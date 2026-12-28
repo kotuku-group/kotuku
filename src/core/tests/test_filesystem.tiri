@@ -1050,6 +1050,50 @@ end
 
 ----------------------------------------------------------------------------------------------------------------------
 
+-- Vuepoint's live reload and file browser can monitor the same folder independently.
+
+@Test function WatchSharedFolder()
+   local viewer <close> = obj.new('file', { path=glTempRoot })
+   local browser <close> = obj.new('file', { path=glTempRoot })
+   local modified, created, unexpected = false, false, false
+
+   local err = viewer.mtWatch(function(File, Path, Flags)
+      if Path is 'shared.tmp' then
+         if Flags has MFF_MODIFY then modified = true else unexpected = true end
+      end
+      return ERR_Okay
+   end, MFF_MODIFY)
+   if err is ERR_NoSupport then return 'Host platform does not support file system watching.' end
+   assert(err is ERR_Okay, 'Failed to watch for modifications')
+
+   check browser.mtWatch(function(File, Path, Flags)
+      if Path is 'shared.tmp' then
+         if Flags has MFF_CREATE then created = true else unexpected = true end
+      end
+      return ERR_Okay
+   end, MFF_CREATE)
+
+   writeFile(glTempRoot .. 'shared.tmp', 'first')
+   for {0 to 20} do
+      processing.sleep(0.05)
+      if modified and created then break end
+   end
+   assert(created, 'Second watch missed file creation')
+   assert(modified, 'First watch missed a write after registering a second watch')
+   assert(not unexpected, 'A watch received events outside its requested mask')
+
+   check browser.mtWatch()
+   modified = false
+   writeFile(glTempRoot .. 'shared.tmp', 'second')
+   for {0 to 20} do
+      processing.sleep(0.05)
+      if modified then break end
+   end
+   assert(modified, 'Removing the second watch disabled the first watch')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
 @Test function WatchDisable()
    folder = obj.new('file', { path='temp:' })
 

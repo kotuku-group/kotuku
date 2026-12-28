@@ -660,6 +660,7 @@ static ERR COMPRESSION_CompressFile(extCompression *Self, struct cmp::CompressFi
          path.assign(Args->Path.data() + 1, Args->Path.size() - 1);
       }
       else path.assign(Args->Path);
+      std::ranges::replace(path, '\\', '/');
 
       if (path.find_first_of("*?\":|<>") != std::string::npos) {
          log.warning("Illegal characters in path: %s", path.c_str());
@@ -690,11 +691,14 @@ static ERR COMPRESSION_CompressFile(extCompression *Self, struct cmp::CompressFi
             }
          }
 
-         if ((inclen) or ((path.back() != '/') and (path.back() != '\\'))) {
+         if ((inclen) or (not path.ends_with('/'))) {
             std::string newpath;
-            if (inclen > 0) newpath.append(src, i);
+            if (inclen > 0) {
+               newpath.append(src, i, inclen);
+               newpath += '/';
+            }
             newpath += path;
-            if ((newpath.back() != '/') and (newpath.back() != '\\')) newpath += '/';
+            if (not newpath.ends_with('/')) newpath += '/';
 
             return compress_folder(Self, src, newpath);
          }
