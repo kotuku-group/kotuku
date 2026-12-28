@@ -5005,6 +5005,7 @@ struct VectorBase {
    APTR (*_GetFilter)(VSM Method, double SX, double SY, double Kernel);
    ERR (*_ParsePath)(const std::string_view &Sequence, kt::vector<PathCommand> *Commands);
    ERR (*_InterpolatePath)(const std::span<const struct PathCommand> &From, const std::span<const struct PathCommand> &To, double Progress, const std::span<struct PathCommand> &Output);
+   ERR (*_CheckPainterList)(objVectorScene *Scene, const std::string_view &IRI);
 #endif // KOTUKU_STATIC
 };
 
@@ -5050,6 +5051,7 @@ inline ERR GetFontFeatures(APTR Handle, std::string *Result) { return VectorBase
 inline APTR GetFilter(VSM Method, double SX, double SY, double Kernel) { return VectorBase->_GetFilter(Method,SX,SY,Kernel); }
 inline ERR ParsePath(const std::string_view &Sequence, kt::vector<PathCommand> *Commands) { return VectorBase->_ParsePath(Sequence,Commands); }
 inline ERR InterpolatePath(const std::span<const struct PathCommand> &From, const std::span<const struct PathCommand> &To, double Progress, const std::span<struct PathCommand> &Output) { return VectorBase->_InterpolatePath(From,To,Progress,Output); }
+inline ERR CheckPainterList(objVectorScene *Scene, const std::string_view &IRI) { return VectorBase->_CheckPainterList(Scene,IRI); }
 } // namespace
 #else
 namespace vec {
@@ -5092,6 +5094,7 @@ extern ERR GetFontFeatures(APTR Handle, std::string *Result);
 extern APTR GetFilter(VSM Method, double SX, double SY, double Kernel);
 extern ERR ParsePath(const std::string_view &Sequence, kt::vector<PathCommand> *Commands);
 extern ERR InterpolatePath(const std::span<const struct PathCommand> &From, const std::span<const struct PathCommand> &To, double Progress, const std::span<struct PathCommand> &Output);
+extern ERR CheckPainterList(objVectorScene *Scene, const std::string_view &IRI);
 } // namespace
 #endif // KOTUKU_STATIC
 

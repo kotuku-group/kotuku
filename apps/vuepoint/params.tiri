@@ -2,10 +2,12 @@
 
    import 'gui', 'gui/toolbar', 'gui/scrollbar', 'gui/slider', 'gui/toggle', 'gui/input', 'gui/combobox'
    import 'gui/button', 'gui/tooltip', 'gui/colourpicker', 'gui/colourpicker/colour', 'net/url', 'json'
+   import './formats'
 
    namespace vpp { }
 
-   include 'display', 'vector'
+   include 'display'
+   module vector as mVec
 
 HEIGHT <const> = gui.rpixel('26dp')
 GAP <const> = gui.rpixel('6dp')
@@ -25,15 +27,20 @@ function colourHex(Value:str, Alpha:bool):str
    return colourmath.toHex(r, g, b, (Alpha != false) ? c.alpha : 1).lower()
 end
 
--- Return the canonical value for an edit, or nil to reject it.  Reset bypasses validation.
+-- Return the canonical value for an edit, or nil to reject it.  Reset bypasses validation.  An image must exist, unless
+-- the value is empty or a listed option such as 'none'.  The SVG resolves image bases and deferred paint servers.
+-- Standalone forms without a loaded document can check paths relative to the file and parse literal paints.
+-- The second result explains a rejection that the user should be told about.
 
-function validate(Row:table!, Value:str!):str
+function validate(Row:table!, Value:str!, Path:str!, SVG:obj):<str, str>
    local p = Row.param
    if p.options then
+      local listed = false
       for item in values(p.options) do
-         if item.value is Value then return Value end
+         if item.value is Value then listed = true; break end
       end
-      if p.strict != false then return nil end
+      if listed and (p.type != 'paint') then return Value end
+      if not listed and (p.strict != false) then return nil end
    end
    if p.type is 'bool' then
       local state = parseBool(Value)
@@ -49,8 +56,24 @@ function validate(Row:table!, Value:str!):str
       return tostring(number)
    elseif p.type is 'colour' then
       return colourHex(Value, p.alpha)
+   elseif (p.type is 'image') and (Value is '') then
+      return Value
    elseif Row.widget.inputMask and not Row.widget.inputMask.test(Value) then
       return nil
+   elseif (p.type is 'image') or (p.type is 'paint') then
+      local valid:bool
+      if SVG then
+         valid = SVG.mtCheckParamResource(p.name, Value) is ERR_Okay
+      elseif p.type is 'image' then
+         local folder = io.splitPath(Path)
+         valid = vpf.isImageFile(Value, folder)
+      else
+         valid = mVec.CheckPainterList(nil, Value) is ERR_Okay
+      end
+      if not valid then
+         if p.type is 'paint' then return nil, f'"{Value}" is not a valid paint.' end
+         return nil, f'"{Value}" does not exist or is not an image file.'
+      end
    end
    return Value
 end
@@ -185,7 +208,10 @@ function makeControl(Panel:table!, Row:table!, Target:obj!)
       Row.kind = 'input'
       config.maskMode = 'commit'
       config.events = { activate=function(Event)
-         Panel.setValue(p.name, (Event.text != '') ? Event.text : nil)
+         -- Clearing the text resets the parameter, except that an image with a default can be set to no image.
+         local text = Event.text ?? ''
+         local keep_empty = (p.type is 'image') and p.default??
+         Panel.setValue(p.name, ((text != '') or keep_empty) ? text : nil)
       end }
       Row.widget = gui.input(config)
       local pattern = numeric ? NUMBER_MASK : p.pattern
@@ -304,9 +330,11 @@ end
 ----------------------------------------------------------------------------------------------------------------------
 
 @Doc(text=[[
-@desc Create a scrollable SVG parameter form in Options.target.  load(Path, Schema, Values) accepts the decoded
-parameter array and a table of explicit overrides.  changed(Name, Value, Immediate) reports an edit or a row reset
-(nil).  reset() reports that every override has been cleared.
+@desc Create a scrollable SVG parameter form in Options.target.  load(Path, Schema, Values, SVG) accepts the
+decoded parameter array, a table of explicit overrides and the SVG document used to check resource references.
+changed(Name, Value, Immediate) reports an edit or a row reset (nil).  rejected(Label, Reason) reports an image or
+paint that could not be used, after the control has returned to its previous value.  reset() reports that every
+override has been cleared.
 ]])
 vpp.newPanel = function(Options:table!):table
    local panel = { rows={ }, names=array<str>, values={ } }
@@ -330,7 +358,8 @@ vpp.newPanel = function(Options:table!):table
    panel.page = panel.view.new('VectorViewport', { x=0, y=0, width='100%', height=1 })
    panel.scrollbar = gui.scrollbar({ target=body, view=panel.view, page=panel.page, direction='vertical' })
 
-   panel.load = function(Path:str!, Schema:array<any>!, Values:table!)
+   panel.load = function(Path:str!, Schema:array<any>!, Values:table!, SVG:obj)
+      panel.svg = SVG
       local signature = json.encode(Schema)
       panel.values = { }
       for name, value in pairs(Values) do panel.values[name] = value end
@@ -348,9 +377,11 @@ vpp.newPanel = function(Options:table!):table
       row ?! return false
       row.displayed = nil
       if Value != nil then
-         Value = validate(row, Value)
+         local reason:str
+         Value, reason = validate(row, Value, panel.path, panel.svg)
          if Value is nil then
             refresh(row, panel.values[Name])
+            if reason then Options.rejected?(row.param.label ?? Name, reason) end
             return false
          end
       end

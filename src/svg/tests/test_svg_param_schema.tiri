@@ -242,6 +242,96 @@ end
    assert(rect.width is 4 and rect.x is 7, f'SetKey: width={rect.width} x={rect.x}')
 end
 
+@Test function PaintParamsAreStrings()
+   local xml = ROOT .. [[
+      <xvg:params>
+         <xvg:param name="fill" type="paint" default="url(#ramp) red" label="Fill"/>
+         <xvg:param name="edge" type="paint" default="none"/>
+      </xvg:params>
+      <defs><linearGradient id="ramp"><stop offset="0" stop-color="red"/></linearGradient></defs>
+      <rect id="paintRect" height="10" fill="param(fill)" stroke="param(edge)"
+         width="{if (($fill instance of xs:string) and ($edge instance of xs:string))
+            then string-length($fill) else 1}"/>
+   </svg>]]
+
+   local svg <close> = obj<SVG> { statement=xml }
+   local p = json.decode(svg.paramSchema).params
+   assert(p[0].type is 'paint' and p[0].default is 'url(#ramp) red' and p[0].label is 'Fill', svg.paramSchema)
+   assert(p[0].alpha is nil and p[1].type is 'paint' and p[1].default is 'none', svg.paramSchema)
+   local rect = obj.find('paintRect')
+   assert(rect.width is 14 and rect.fill.startsWith('url(#ramp)'), f'width={rect.width} fill={rect.fill}')
+
+   local keyed <close> = obj.new('SVG')
+   keyed.statement = xml
+   check keyed.acSetKey('fill', 'rgb(0 0 255)')
+   check keyed.init()
+   rect = obj.find('paintRect')
+   assert(rect.width is 12 and rect.fill is 'rgb(0 0 255)', f'width={rect.width} fill={rect.fill}')
+end
+
+@Test function CheckDeferredPaint()
+   local svg <close> = obj<SVG> { statement=ROOT .. [[
+      <xvg:params><xvg:param name="ink" type="paint" default="red"/></xvg:params>
+      <defs><clipPath id="cut"><rect width="5" height="5"/></clipPath></defs>
+      <linearGradient id="unused"><stop offset="0" stop-color="blue"/></linearGradient>
+      <rect id="shape" width="10" height="10" fill="param(ink)"/>
+   </svg>]] }
+   assert(svg.scene.mtFindDef('unused') != ERR_Okay, 'The gradient should still be deferred')
+   check svg.mtCheckParamResource('ink', 'rgb(255, 0, 0), url(#unused) blue')
+   check svg.scene.mtFindDef('unused')
+   check svg.mtCheckParamResource('ink', 'url(#unused) red')
+   assert(svg.mtCheckParamResource('ink', 'url(#missing)') != ERR_Okay)
+   check svg.scene.mtFindDef('shape')
+   check svg.scene.mtFindDef('cut')
+   assert(svg.mtCheckParamResource('ink', 'url(#shape)') != ERR_Okay, 'A shape cannot supply paint')
+   assert(svg.mtCheckParamResource('ink', 'red;url(#cut)') != ERR_Okay, 'A clip path cannot supply paint')
+   assert(svg.mtCheckParamResource('ink', 'url(#unused) url(#shape)') is ERR_Syntax)
+   assert(svg.mtCheckParamResource('ink', 'red, blue;green') is ERR_Syntax)
+   assert(svg.mtCheckParamResource('ink', 'url(#unused) red, blue') is ERR_Syntax)
+   assert(svg.mtCheckParamResource('ink', 'red;url(#missing)') != ERR_Okay)
+   assert(svg.getKey('ink', '') is 'red', 'Checking a paint must leave the current value unchanged')
+end
+
+@Test function DeferredGradientInLaterLayer()
+   local svg <close> = obj.new('SVG')
+   svg.statement = ROOT .. [[
+      <xvg:params><xvg:param name="ink" type="paint" default="red"/></xvg:params>
+      <linearGradient id="ramp"><stop offset="0" stop-color="blue"/></linearGradient>
+      <rect id="layered" width="10" height="10" fill="param(ink)"/>
+   </svg>]]
+   local paint = 'rgb(255, 0, 0); url(#ramp)'
+   check svg.acSetKey('ink', paint)
+   check svg.init()
+   check svg.scene.mtFindDef('ramp')
+   assert(obj.find('layered').fill is paint, 'Reloading must resolve a paint server after a colour layer')
+end
+
+@Test function CheckImageBases()
+   local dir = f'temp:svg_param_base_{mSys.PreciseTime()}/'
+   check mSys.CreateFolder(dir .. 'assets/tiles/', PERMIT_USER_READ | PERMIT_USER_WRITE | PERMIT_USER_EXEC)
+   defer check mSys.DeleteFile(dir) end
+   local tile = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>'
+   io.writeAll(dir .. 'assets/tiles/a.svg', tile)
+   io.writeAll(dir .. 'assets/b.svg', tile)
+   io.writeAll(dir .. 'main.svg', [[
+      <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+           xmlns:xlink="http://www.w3.org/1999/xlink" xml:base="assets/">
+         <xvg:params>
+            <xvg:param name="tile" type="image"/>
+            <xvg:param name="background" type="image"/>
+         </xvg:params>
+         <g xml:base="tiles/"><image xlink:href="param(tile)" width="8" height="8"/></g>
+         <image href="param(background)" width="8" height="8"/>
+      </svg>]])
+   local svg <close> = obj<SVG> { path=dir .. 'main.svg' }
+   check svg.mtCheckParamResource('tile', 'a.svg?seed=4')
+   check svg.mtCheckParamResource('tile', '')
+   check svg.mtCheckParamResource('tile', dir .. 'assets/b.svg')
+   check svg.mtCheckParamResource('background', 'b.svg')
+   assert(svg.mtCheckParamResource('background', 'assets/b.svg') != ERR_Okay)
+   assert(svg.mtCheckParamResource('tile', 'b.svg') != ERR_Okay)
+end
+
 @Test function IntParamsAreIntegers()
    -- An error in an expression leaves the attribute absent, so each width also proves that its query was accepted.
    local xml = ROOT .. [[

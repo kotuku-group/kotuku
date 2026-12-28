@@ -584,7 +584,8 @@ struct KeyValue;
     'GetFontFeatures',
     'GetFilter',
     'ParsePath',
-    'InterpolatePath')
+    'InterpolatePath',
+    'CheckPainterList')
 
   c_insert([[
 

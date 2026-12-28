@@ -838,3 +838,121 @@ ERR ReadPainter(objVectorScene *Scene, const std::string_view &IRI, VectorPainte
    }
    return error;
 }
+
+//********************************************************************************************************************
+// The renderer tolerates missing components and closing brackets.  For edits require three explicit channels,
+// consistent separators and a value after an alpha separator.  ReadPainter checks the function, units and colour space.
+
+static bool valid_colour_arguments(std::string_view Name, std::string_view Args)
+{
+   const auto hash = kt::strhash(Name);
+   const bool hsx = (hash IS HASH_HSL) or (hash IS HASH_HSLA) or (hash IS HASH_HSV);
+   const bool allow_commas = hsx or (hash IS HASH_RGB) or (hash IS HASH_RGBA);
+   skip_whitespace(Args);
+   if (hash IS HASH_COLOR) {
+      const auto end = Args.find_first_of(" \t\r\n\f");
+      if (end IS Args.npos) return false;
+      Args.remove_prefix(end);
+      skip_whitespace(Args);
+   }
+
+   bool commas = false;
+   for (int channel = 0; channel < 4; channel++) {
+      if ((hash IS HASH_COLOR) and (channel < 3) and Args.starts_with("none")) Args.remove_prefix(4);
+      else {
+         // parse_number accepts a leading plus and from_chars also accepts a trailing decimal point.
+         skip_whitespace(Args);
+         if (Args.starts_with("+-")) return false;
+         const auto start = Args;
+         std::errc error;
+         const auto value = parse_number(Args, &error);
+         if ((error != std::errc()) or (not std::isfinite(value))) return false;
+         const auto number = start.substr(0, start.size() - Args.size());
+         if (auto dot = number.find('.'); dot != number.npos) {
+            if ((dot + 1 IS number.size()) or (not std::isdigit(uint8_t(number[dot + 1])))) return false;
+         }
+         if (hsx and (channel IS 0)) {
+            if (kt::startswith("deg", Args) or kt::startswith("rad", Args)) Args.remove_prefix(3);
+            else if (kt::startswith("grad", Args) or kt::startswith("turn", Args)) Args.remove_prefix(4);
+         }
+         else if (Args.starts_with('%')) Args.remove_prefix(1);
+      }
+
+      const auto size = Args.size();
+      skip_whitespace(Args);
+      if (channel IS 0) commas = allow_commas and Args.starts_with(',');
+      if (channel < 2) {
+         if (commas) {
+            if (not Args.starts_with(',')) return false;
+            Args.remove_prefix(1);
+         }
+         else if (size IS Args.size()) return false;
+      }
+      else if ((channel IS 2) and Args.starts_with(commas ? ',' : '/')) Args.remove_prefix(1);
+      else return Args.starts_with(')');
+   }
+   return false;
+}
+
+//********************************************************************************************************************
+// Read one complete layer or fallback.  ReadPainter also accepts non-paint definitions and a leading list separator
+// for compatibility with callers that iterate over painters themselves.
+
+ERR read_checked_painter(objVectorScene *Scene, std::string_view IRI, VectorPainter &Painter, std::string_view &Next)
+{
+   skip_whitespace(IRI);
+   if (IRI.empty() or IRI.starts_with(',') or IRI.starts_with(';')) return ERR::Syntax;
+
+   const auto end = IRI.find_first_of("(,; \t\r\n\f");
+   const bool url = IRI.starts_with("url(");
+   if (url) {
+      const auto close = IRI.find(')');
+      if (close IS IRI.npos) return ERR::Syntax;
+      if (close + 1 < IRI.size()) {
+         const auto ch = IRI[close + 1];
+         if ((uint8_t(ch) > 0x20) and (ch != ',') and (ch != ';')) return ERR::Syntax;
+      }
+   }
+   else if ((end != IRI.npos) and (IRI[end] IS '(') and
+            (not valid_colour_arguments(IRI.substr(0, end), IRI.substr(end + 1)))) return ERR::Syntax;
+
+   if (auto error = ReadPainter(Scene, IRI, &Painter, &Next); error != ERR::Okay) return error;
+   if (url and (not Painter.Gradient) and (not Painter.Image) and (not Painter.Pattern)) return ERR::Syntax;
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FUNCTION-
+CheckPainterList: Checks a complete paint expression against the rules for @Vector.Fill.
+
+The expression may contain a single painter, a comma-separated list or a semi-colon-separated list.  Only a
+`url()` reference may have a fallback colour.  In a comma-separated list only the last painter may have one.
+
+This check is intended for editors.  It requires every painter and fallback to be readable, including later layers
+that @Vector.Fill would skip during rendering.  As with ~ReadPainter(), looking up a reference may register a
+definition in the scene.
+
+-INPUT-
+obj(VectorScene) Scene: Optional.  Required to resolve `url()` references.
+strview IRI: The complete paint expression.
+
+-ERRORS-
+Okay
+Syntax: Invalid painter, fallback or separator.
+NotFound: A paint reference could not be resolved.
+NullArgs: An expression or required scene was omitted.
+
+-TAGS-
+mutates-input
+-END-
+
+*********************************************************************************************************************/
+
+ERR CheckPainterList(objVectorScene *Scene, const std::string_view &IRI)
+{
+   extPainter fill{};
+   std::unique_ptr<std::vector<extPainter>> layers;
+   bool painted;
+   return read_fill_painters(Scene, IRI, fill, layers, painted, true);
+}

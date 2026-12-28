@@ -24,10 +24,12 @@ static const struct FieldDef clSVGSVGM[] = {
 
 FDEF maRender[] = { { "Bitmap", FD_OBJECTPTR }, { "X", FD_INT }, { "Y", FD_INT }, { "Width", FD_INT }, { "Height", FD_INT }, { 0, 0 } };
 FDEF maParseSymbol[] = { { "ID", FDF_CPPSTRING }, { "Viewport", FD_OBJECTPTR }, { 0, 0 } };
+FDEF maCheckParamResource[] = { { "Name", FDF_CPPSTRING }, { "Value", FDF_CPPSTRING }, { 0, 0 } };
 
 static const struct MethodEntry clSVGMethods[] = {
    { AC(-1), (APTR)SVG_Render, "Render", maRender, sizeof(struct svg::Render) },
    { AC(-2), (APTR)SVG_ParseSymbol, "ParseSymbol", maParseSymbol, sizeof(struct svg::ParseSymbol) },
+   { AC(-3), (APTR)SVG_CheckParamResource, "CheckParamResource", maCheckParamResource, sizeof(struct svg::CheckParamResource) },
    { AC::NIL, 0, 0, 0, 0 }
 };
 

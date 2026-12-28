@@ -422,6 +422,7 @@ public:
    ERR  set_property(objVector *, uint32_t, XTag &, const std::string) noexcept;
 
 private:
+   std::string resolve_paint_id(std::string_view) noexcept;
    ERR resolve_text_property(uint32_t, std::string_view, const svgState &) noexcept;
    ERR collect_text(XTag &, objVectorText *) noexcept;
    void applyStateToVector(objVector *) const noexcept;

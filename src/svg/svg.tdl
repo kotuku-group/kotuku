@@ -24,7 +24,8 @@ module({ name="SVG", copyright="Paul Manias © 2010-2026", version=1.0, timestam
 
   methods("svg", "Svg", {
     { id=1, name="Render" },
-    { id=2, name="ParseSymbol" }
+    { id=2, name="ParseSymbol" },
+    { id=3, name="CheckParamResource" }
   })
 
   klass("SVG", { src="class_svg.cpp", output="class_svg_def.c", extended=true, references={ 'SVGM' } }, [[

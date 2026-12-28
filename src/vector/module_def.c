@@ -7,6 +7,7 @@
 FDEF argsApplyPath[] = { { "Error", FD_INT|FD_ERROR }, { "Path", FD_PTR }, { "VectorPath", FD_OBJECTPTR }, { 0, 0 } };
 FDEF argsArcTo[] = { { "Void", FD_VOID }, { "Path", FD_PTR }, { "RX", FD_DOUBLE }, { "RY", FD_DOUBLE }, { "Angle", FD_DOUBLE }, { "X", FD_DOUBLE }, { "Y", FD_DOUBLE }, { "Flags", FD_INT }, { 0, 0 } };
 FDEF argsCharWidth[] = { { "Result", FD_DOUBLE }, { "FontHandle", FD_PTR }, { "Char", FD_INT|FD_UNSIGNED }, { "KChar", FD_INT|FD_UNSIGNED }, { "Kerning", FD_RESULT|FD_DOUBLE }, { 0, 0 } };
+FDEF argsCheckPainterList[] = { { "Error", FD_INT|FD_ERROR }, { "Scene", FD_OBJECTPTR }, { "IRI", FDF_CPPSTRING }, { 0, 0 } };
 FDEF argsClosePath[] = { { "Void", FD_VOID }, { "Path", FD_PTR }, { 0, 0 } };
 FDEF argsCurve3[] = { { "Void", FD_VOID }, { "Path", FD_PTR }, { "CtrlX", FD_DOUBLE }, { "CtrlY", FD_DOUBLE }, { "X", FD_DOUBLE }, { "Y", FD_DOUBLE }, { 0, 0 } };
 FDEF argsCurve4[] = { { "Void", FD_VOID }, { "Path", FD_PTR }, { "CtrlX1", FD_DOUBLE }, { "CtrlY1", FD_DOUBLE }, { "CtrlX2", FD_DOUBLE }, { "CtrlY2", FD_DOUBLE }, { "X", FD_DOUBLE }, { "Y", FD_DOUBLE }, { 0, 0 } };
@@ -84,6 +85,7 @@ const struct Function glFunctions[] = {
    { (APTR)vec::GetFilter, "GetFilter", argsGetFilter },
    { (APTR)vec::ParsePath, "ParsePath", argsParsePath },
    { (APTR)vec::InterpolatePath, "InterpolatePath", argsInterpolatePath },
+   { (APTR)vec::CheckPainterList, "CheckPainterList", argsCheckPainterList },
    { nullptr, nullptr, nullptr }
 };
 

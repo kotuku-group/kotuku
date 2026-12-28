@@ -109,6 +109,28 @@
   </function>
 
   <function>
+    <name>CheckPainterList</name>
+    <comment>Checks a complete paint expression against the rules for <class name="Vector" field="Fill">Vector.Fill</class>.</comment>
+    <prototype>ERR vec::CheckPainterList(objVectorScene * Scene, STRVIEW IRI)</prototype>
+    <tiriPrototype>err = CheckPainterList(Scene:obj, IRI:str)</tiriPrototype>
+    <tags>mutates-input</tags>
+    <input>
+      <param type="objVectorScene *" name="Scene">Optional.  Required to resolve <code>url()</code> references.</param>
+      <param type="STRVIEW" name="IRI">The complete paint expression.</param>
+    </input>
+    <description>
+<p>The expression may contain a single painter, a comma-separated list or a semi-colon-separated list.  Only a <code>url()</code> reference may have a fallback colour.  In a comma-separated list only the last painter may have one.</p>
+<p>This check is intended for editors.  It requires every painter and fallback to be readable, including later layers that <class name="Vector" field="Fill">Vector.Fill</class> would skip during rendering.  As with <function>ReadPainter</function>, looking up a reference may register a definition in the scene.</p>
+    </description>
+    <result type="ERR">
+      <error code="Okay">Operation successful.</error>
+      <error code="NotFound">A paint reference could not be resolved.</error>
+      <error code="Syntax">Invalid painter, fallback or separator.</error>
+      <error code="NullArgs">An expression or required scene was omitted.</error>
+    </result>
+  </function>
+
+  <function>
     <name>ClosePath</name>
     <comment>Closes the current sub-path.</comment>
     <prototype>void vec::ClosePath(APTR Path)</prototype>

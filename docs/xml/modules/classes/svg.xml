@@ -201,6 +201,22 @@
 
   <methods>
     <method>
+      <name>CheckParamResource</name>
+      <comment>Checks a proposed image or paint parameter against the loaded SVG document.</comment>
+      <prototype>ERR svg::CheckParamResource(OBJECTPTR Object, STRVIEW Name, STRVIEW Value)</prototype>
+      <tiriPrototype>err = CheckParamResource(Name:str, Value:str)</tiriPrototype>
+      <input>
+        <param type="STRVIEW" name="Name">Name of an image or paint parameter in <fl>ParamSchema</fl>.</param>
+        <param type="STRVIEW" name="Value">Proposed resource value.</param>
+      </input>
+      <description>
+<p>Editors can check a resource before calling <action>SetKey</action>.  For an <code>image</code>, each image element that references the parameter in its <code>href</code> supplies the base URI, including inherited <code>xml:base</code> attributes.  If there are no such references, the root SVG element supplies the base URI.  An empty value selects no image.</p>
+<p>For a <code>paint</code>, the document resolves deferred gradients before calling <function module="Vector">CheckPainterList</function>.  This can register paint definitions in the scene.  Neither check changes the parameter value.</p>
+      </description>
+      <tags>blocking, mutates-input</tags>
+    </method>
+
+    <method>
       <name>ParseSymbol</name>
       <comment>Instantiates an SVG symbol definition within a target viewport.</comment>
       <prototype>ERR svg::ParseSymbol(OBJECTPTR Object, STRVIEW ID, objVectorViewport * Viewport)</prototype>
@@ -393,7 +409,9 @@
 <p>In version <code>1</code> of the schema, the <code>params</code> array lists parameters declared by <code>&lt;xvg:param&gt;</code> in document order, followed by the remaining names in alphabetical order.  Every entry has the following members:</p>
 <list type="bullet">
 <li><code>name</code>: The parameter name, without a leading <code>--</code>.</li>
-<li><code>type</code>: One of <code>string</code>, <code>number</code>, <code>int</code>, <code>bool</code>, <code>colour</code> or <code>image</code>.  An <code>image</code> is a string that refers to an image file.  The parser does not verify that the file exists.</li>
+<li><code>type</code>: One of <code>string</code>, <code>number</code>, <code>int</code>, <code>bool</code>, <code>colour</code>, <code>image</code> or <code>paint</code>.  An <code>image</code> is a string that
+refers to an image file.  The parser does not verify that the file exists.  A <code>paint</code> is a colour, a <code>url()</code> reference
+or a list of painters accepted by <function module="Vector">CheckPainterList</function>.</li>
 <li><code>declared</code>: <code>true</code> if the parameter is declared by <code>&lt;xvg:param&gt;</code>.</li>
 </list>
 <p>The following members are optional and are omitted when unset:</p>

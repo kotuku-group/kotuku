@@ -103,13 +103,16 @@ static void assign_xvg_param(std::string_view Value, XPathValue &Result, XvgValu
 }
 
 //********************************************************************************************************************
-// A whole number assigned to a parameter declared as type="int" is an integer, including one computed by an expression
-// or supplied by a <use> instance.
+// Preserve image names such as "1.0" verbatim in scoped attribute templates.  Whole numbers assigned to an "int"
+// parameter are integers, including those computed by an expression or supplied by a <use> instance.
 
 static XvgValueKind declared_value_kind(extSVG *Self, std::string_view Name, std::string_view Value) noexcept
 {
    auto it = Self->ParamIndex.find(Name);
-   if ((it IS Self->ParamIndex.end()) or (Self->ParamDecls[it->second].Type != "int")) return XvgValueKind::AUTO;
+   if (it IS Self->ParamIndex.end()) return XvgValueKind::AUTO;
+   const auto &type = Self->ParamDecls[it->second].Type;
+   if (type IS "image") return XvgValueKind::STRING;
+   if (type != "int") return XvgValueKind::AUTO;
 
    double number;
    const bool whole = parse_strict_decimal(Value, number) and (std::trunc(number) IS number);

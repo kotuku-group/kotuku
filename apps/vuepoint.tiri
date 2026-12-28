@@ -695,6 +695,16 @@ function paramChanged(Name:str!, Value:str, Immediate:bool)
    end
 end
 
+function paramRejected(Label:str!, Reason:str!)
+   gui.dialog.message({
+      type    = 'error',
+      title   = 'Invalid Value',
+      message = f'{Label} was not changed.  {Reason}',
+      popOver = glWindow.surface,
+      modal   = true
+   })
+end
+
 function paramsReset()
    if glParams.path != glViewer?.path then return end
    glParams.values = { }
@@ -710,7 +720,8 @@ PARAM_MIN_HEIGHT <const> = gui.rpixel('120px') -- The smallest height of the fil
 local glParamDivider:table -- Between the file view and the parameter panel, while the panel exists
 
 function createParamPanel()
-   local options = { popOver = glWindow.surface, changed = paramChanged, reset = paramsReset }
+   local options = { popOver = glWindow.surface, changed = paramChanged, rejected = paramRejected,
+      reset = paramsReset }
 
    if glFileView then
       local file_vp = glFileView.view.viewport
@@ -778,7 +789,7 @@ function updateParamPanel()
    local has_params = (names != nil) and (#names > 0)
    showParamPanel(has_params and glShowParams and (glFullscreen is nil))
    if glParamPanel then
-      glParamPanel.load(glViewer.path, glViewer.paramSchema, glViewer.params)
+      glParamPanel.load(glViewer.path, glViewer.paramSchema, glViewer.params, glViewer.svg)
    end
 end
 
