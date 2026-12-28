@@ -209,7 +209,10 @@ std::optional<SequenceTypeInfo> parse_sequence_type_literal(std::string_view Lit
       info.type_name = core_compact.substr(0, core_compact.size() - 2);
    }
    else if (core_compact IS "text()") info.kind = SequenceItemKind::Text;
-   else if (core_compact IS "empty-sequence()") info.kind = SequenceItemKind::EmptySequence;
+   else if (core_compact IS "empty-sequence()") {
+      if (occurrence_marker) return std::nullopt;
+      info.kind = SequenceItemKind::EmptySequence;
+   }
    else {
       info.kind = SequenceItemKind::Atomic;
       info.type_name.assign(core);
@@ -3184,6 +3187,9 @@ XPathVal XPathEvaluator::handle_binary_op(const XPathNode *Node, uint32_t Curren
       case BinaryOperationKind::VALUE_LE:
       case BinaryOperationKind::VALUE_GT:
       case BinaryOperationKind::VALUE_GE:
+      case BinaryOperationKind::NODE_IS:
+      case BinaryOperationKind::NODE_BEFORE:
+      case BinaryOperationKind::NODE_AFTER:
          return handle_binary_comparison(Node, left_node, right_node, CurrentPrefix, op_kind);
 
       case BinaryOperationKind::ADD:
@@ -3852,7 +3858,7 @@ static bool promote_comparison_item(XPathVal &Item, const XPathVal &Other, bool 
 }
 
 //********************************************************************************************************************
-// General comparisons are existential, including !=.  Value comparisons require at most one item on each side.
+// General comparisons are existential, including !=. Value and node comparisons accept at most one item per side.
 
 XPathVal XPathEvaluator::handle_binary_comparison(const XPathNode *Node, const XPathNode *Left, const XPathNode *Right,
    uint32_t CurrentPrefix, BinaryOperationKind OpKind)
@@ -3870,8 +3876,38 @@ XPathVal XPathEvaluator::handle_binary_comparison(const XPathNode *Node, const X
    const size_t right_count = for_sequence_length(right_value);
    if (not left_count or not right_count) return general ? XPathVal(false) : XPathVal(NODES{});
    if (not general and ((left_count > 1) or (right_count > 1))) {
-      record_error("XPTY0004: Value comparison requires singleton operands.", Node, true);
+      record_error("XPTY0004: Comparison requires singleton operands.", Node, true);
       return XPathVal();
+   }
+
+   if ((OpKind IS Op::NODE_IS) or (OpKind IS Op::NODE_BEFORE) or (OpKind IS Op::NODE_AFTER)) {
+      // Sequences can store atomic values alongside temporary text nodes. Only actual nodes have identity.
+      auto is_node = [](const XPathVal &Value) {
+         return (Value.Type IS XPVT::NodeSet) and not Value.node_set.empty() and
+            (Value.node_set_composite_values.empty() or not Value.node_set_composite_values.front());
+      };
+      if (not is_node(left_value) or not is_node(right_value)) {
+         record_error("XPTY0004: Node comparison requires node operands.", Node, true);
+         return XPathVal();
+      }
+
+      auto *left = left_value.node_set.front();
+      auto *right = right_value.node_set.front();
+      auto *a = left_value.node_set_attributes.empty() ? nullptr : left_value.node_set_attributes.front();
+      auto *b = right_value.node_set_attributes.empty() ? nullptr : right_value.node_set_attributes.front();
+      if (OpKind IS Op::NODE_IS) return XPathVal((left IS right) and (a IS b));
+
+      // An element precedes its attributes, which precede its children. A null owner is the document root.
+      if (OpKind IS Op::NODE_AFTER) {
+         std::swap(left, right);
+         std::swap(a, b);
+      }
+      if (left IS right) {
+         if (not a or not b) return XPathVal(not a and b);
+         return XPathVal(std::less<const XMLAttrib *>{}(a, b));
+      }
+      if (not left or not right) return XPathVal(not left);
+      return XPathVal(axis_evaluator.is_before_in_document_order(left, right));
    }
 
    auto is_attribute = [](const XPathVal &Value, size_t Index) {

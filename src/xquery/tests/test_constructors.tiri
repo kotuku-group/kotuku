@@ -19,6 +19,59 @@
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+-- Validate literal constructor text even when the enclosing expression never executes.
+
+@Test function DirectConstructorSyntax()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   for _, source in array<str> {
+      '< a/>', '<a></ a>', '<p: a/>', '<a x="1"y="2"/>', '<a x="a<b"/>', '<a x="}"/>', '<a x="&"/>',
+      '<a x="{1}bad<"/>', '<a xmlns:p="}"/>', '<a>text}</a>', '<a>&unknown;</a>', '<a><</a>'
+   } do
+      local err = xml.mtEvaluate('if (false()) then ' .. source .. ' else 1')
+      assert(err != ERR_Okay and xml.errorMsg.find('XPST0003') != nil, f'{source} returned {xml.errorMsg}')
+   end
+
+   for source, expected in pairs({
+      ['string(<a x = "{{&amp;}}{1 lt 2}"""/>/@x)'] = '{&}true"',
+      ['string(<a>&lt;{{{2}}}&amp;amp;</a>)'] = '<{2}&amp;'
+   }) do
+      local err, result = xml.mtEvaluate(source)
+      assert(err is ERR_Okay and result is expected, f'{source} returned {result} with {xml.errorMsg}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Comments, processing instructions and CDATA sections keep braces and ampersands literal.
+
+@Test function DirectMarkup()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   for source, expected in pairs({
+      ['string(<!--{1}&amp;-->)'] = '{1}&amp;',
+      ['string(<e>before<!--c-->after</e>)'] = 'beforeafter',
+      ['string(<e><a><!--nested-->text</a></e>)'] = 'text',
+      ['string(<e><!--c--></e>/comment())'] = 'c',
+      ['string(<?target {1}&amp;?>)'] = '{1}&amp;',
+      ['string(<e>a<![CDATA[<&amp;{1}]]>b</e>)'] = 'a<&amp;{1}b',
+      ['string-length(<e><![CDATA[   ]]></e>)'] = '3',
+      ['declare boundary-space strip; string-length(<e> <![CDATA[ ]]> <a/>  </e>)'] = '3',
+      ['count(<e>a<![CDATA[ ]]>b</e>/text())'] = '1',
+      ['count(<e><!--a--><?target b?></e>/node())'] = '2'
+   }) do
+      local err, result = xml.mtEvaluate(source)
+      assert(err is ERR_Okay and result is expected, f'{source} returned {result} with {xml.errorMsg}')
+   end
+
+   for source, code in pairs({
+      ['<e>&#0;</e>'] = 'XQST0090', ['<e x="&#xD800;"/>'] = 'XQST0090',
+      ['<e><!--a--b--></e>'] = 'XPST0003', ['<?xml x?>'] = 'XPST0003',
+      ['<e><![cdata[bad]]></e>'] = 'XPST0003', ['processing-instruction "name" {1}'] = 'XPST0003'
+   }) do
+      local err = xml.mtEvaluate(source)
+      assert(err != ERR_Okay and xml.errorMsg.find(code) != nil, f'{source} expected {code}, got {xml.errorMsg}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Direct constructors should preserve literal whitespace inside element content
 
 @Test function DirectConstructorWhitespace()

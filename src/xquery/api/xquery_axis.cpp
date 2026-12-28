@@ -93,13 +93,14 @@ void AxisEvaluator::reset_namespace_nodes() {
 //********************************************************************************************************************
 // Translate an axis identifier from the query text into the internal AxisType enumeration.
 
-AxisType AxisEvaluator::parse_axis_name(std::string_view AxisName) {
+std::optional<AxisType> AxisEvaluator::lookup_axis_name(std::string_view AxisName)
+{
    auto match = std::ranges::find_if(axis_mappings, [AxisName](const AxisNameMapping &Entry) {
       return AxisName IS Entry.Name;
    });
 
    if (match != axis_mappings.end()) return match->Type;
-   return AxisType::CHILD;
+   return std::nullopt;
 }
 
 //********************************************************************************************************************

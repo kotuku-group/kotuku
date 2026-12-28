@@ -33,6 +33,7 @@ constexpr std::array keyword_mappings{
    KeywordMapping{ "div", XPathTokenType::DIVIDE },
    KeywordMapping{ "idiv", XPathTokenType::INTEGER_DIVIDE },
    KeywordMapping{ "mod", XPathTokenType::MODULO },
+   KeywordMapping{ "is", XPathTokenType::NODE_IS },
    KeywordMapping{ "eq", XPathTokenType::EQ },
    KeywordMapping{ "ne", XPathTokenType::NE },
    KeywordMapping{ "lt", XPathTokenType::LT },
@@ -96,8 +97,21 @@ constexpr std::array multi_char_operators{
    std::pair{ std::string_view("::"), XPathTokenType::AXIS_SEPARATOR },
    std::pair{ std::string_view("!="), XPathTokenType::NOT_EQUALS },
    std::pair{ std::string_view(">="), XPathTokenType::GREATER_EQUAL },
+   std::pair{ std::string_view(">>"), XPathTokenType::NODE_AFTER },
    std::pair{ std::string_view(":="), XPathTokenType::ASSIGN }
 };
+
+// The same left context distinguishes the operators 'is', '*' and '<' from names, wildcards and markup.
+
+constexpr bool ends_operand(XPathTokenType Type)
+{
+   using Token = XPathTokenType;
+   return (Type IS Token::IDENTIFIER) or (Type IS Token::WILDCARD) or (Type IS Token::NUMBER) or
+      (Type IS Token::STRING) or (Type IS Token::DOT) or (Type IS Token::DOUBLE_DOT) or
+      (Type IS Token::RPAREN) or (Type IS Token::RBRACKET) or (Type IS Token::RBRACE) or
+      (Type IS Token::TAG_CLOSE) or (Type IS Token::EMPTY_TAG_CLOSE) or (Type IS Token::TEXT_CONTENT) or
+      (Type IS Token::DIRECT_COMMENT) or (Type IS Token::DIRECT_PI);
+}
 
 }
 
@@ -169,19 +183,6 @@ void XPathTokeniser::advance()
 bool XPathTokeniser::scan_constructor_text(TokenBlock &Block)
 {
    char ch = current();
-   if ((ch IS '<') and (peek(1) IS '?')) {
-      auto end = input.find("?>", position + 2);
-      if (end IS input.npos) {
-         Block.tokens.emplace_back(XPathTokenType::UNKNOWN, input.substr(position), position, length - position);
-         position = length;
-         return true;
-      }
-      auto body = input.substr(position + 2, end - position - 2);
-      Block.tokens.emplace_back(XPathTokenType::DIRECT_PI, body, position, end + 2 - position);
-      position = end + 2;
-      return true;
-   }
-
    if (((ch IS '{') or (ch IS '}')) and (peek(1) IS ch)) {
       Block.tokens.emplace_back(XPathTokenType::TEXT_CONTENT, input.substr(position, 1), position, 2);
       position += 2;
@@ -191,7 +192,7 @@ bool XPathTokeniser::scan_constructor_text(TokenBlock &Block)
    size_t start = position;
    while (position < length) {
       ch = current();
-      if ((ch IS '<') or (ch IS '{') or ((ch IS '}') and (peek(1) IS '}'))) break;
+      if ((ch IS '<') or (ch IS '{') or (ch IS '}')) break;
       ++position;
    }
    if (start IS position) return false;
@@ -226,26 +227,17 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
    bool inside_direct_tag = false;
    bool pending_close_tag = false;
 
-   auto lookahead_non_whitespace = [&](size_t index) -> size_t {
-      size_t lookahead = index;
-      while (lookahead < length and is_whitespace(input[lookahead])) lookahead++;
-      return lookahead;
-   };
-
-   auto last_token_is_operand = [&](const std::vector<XPathToken> &TokenList) -> bool {
-      if (TokenList.empty()) return false;
-      const auto &token = TokenList.back();
-      switch (token.type) {
-         case XPathTokenType::IDENTIFIER:
-         case XPathTokenType::NUMBER:
-         case XPathTokenType::STRING:
-         case XPathTokenType::TEXT_CONTENT:
-         case XPathTokenType::RPAREN:
-         case XPathTokenType::RBRACKET:
-            return true;
-         default:
-            return false;
+   // Comments, processing instructions and CDATA sections do not contain enclosed expressions.
+   auto scan_markup = [&](XPathTokenType Type, size_t Offset, std::string_view Terminator) {
+      size_t start = position;
+      auto end = input.find(Terminator, start + Offset);
+      if (end IS input.npos) {
+         tokens.emplace_back(XPathTokenType::UNKNOWN, input.substr(start), start, length - start);
+         position = length;
+         return;
       }
+      position = end + Terminator.size();
+      tokens.emplace_back(Type, input.substr(start + Offset, end - start - Offset), start, position - start);
    };
 
    while (position < length) {
@@ -315,18 +307,35 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
          }
          continue;
       }
-      else  if (ch IS '<') {
+      else if (ch IS '<') {
          size_t start = position;
+         if (match("<!--")) {
+            scan_markup(XPathTokenType::DIRECT_COMMENT, 4, "-->");
+            continue;
+         }
+         if (match("<?")) {
+            scan_markup(XPathTokenType::DIRECT_PI, 2, "?>");
+            continue;
+         }
+         if (in_constructor_content and match("<![CDATA[")) {
+            scan_markup(XPathTokenType::CDATA, 9, "]]>");
+            continue;
+         }
 
-         if (position + 1 < length and input[position + 1] IS '=') {
+         if (peek(1) IS '<') {
+            position += 2;
+            tokens.emplace_back(XPathTokenType::NODE_BEFORE, input.substr(start, 2), start, 2);
+            continue;
+         }
+
+         if (peek(1) IS '=') {
             position += 2;
             tokens.emplace_back(XPathTokenType::LESS_EQUAL, input.substr(start, 2), start, 2);
             continue;
          }
 
-         bool prev_is_operand = last_token_is_operand(tokens);
-         size_t name_pos = lookahead_non_whitespace(position + 1);
-         char lookahead_char = name_pos < length ? input[name_pos] : '\0';
+         bool prev_is_operand = not tokens.empty() and ends_operand(tokens.back().type);
+         char lookahead_char = peek(1);
 
          bool starts_close = lookahead_char IS '/';
          bool starts_name = is_name_start_char(lookahead_char);
@@ -363,24 +372,6 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
 
          XPathTokenType type = XPathTokenType::WILDCARD;
 
-         bool prev_is_operand = false;
-         bool prev_forces_wild = false;
-
-         if (not tokens.empty()) {
-            auto prev = tokens.back().type;
-            prev_is_operand = (prev IS XPathTokenType::NUMBER) or
-                              (prev IS XPathTokenType::STRING) or
-                              (prev IS XPathTokenType::IDENTIFIER) or
-                              (prev IS XPathTokenType::RPAREN) or
-                              (prev IS XPathTokenType::RBRACKET);
-
-            prev_forces_wild = (prev IS XPathTokenType::AT) or
-                               (prev IS XPathTokenType::AXIS_SEPARATOR) or
-                               (prev IS XPathTokenType::SLASH) or
-                               (prev IS XPathTokenType::DOUBLE_SLASH) or
-                               (prev IS XPathTokenType::COLON);
-         }
-
          auto is_operand_start = [&](size_t index) {
             if (index >= length) return false;
             char ch = input[index];
@@ -393,7 +384,7 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
                }
                return true;
             }
-            if (ch IS '/') return true;
+            if ((ch IS '/') or (ch IS '*')) return true;
             if (is_name_start_char(ch)) return true;
             if (ch IS '@' or ch IS '$' or ch IS '(') return true;
             if (ch IS '\'' or ch IS '"') return true;
@@ -429,13 +420,11 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
             return is_operand_start(lookahead) ? lookahead : std::string_view::npos;
          };
 
-         size_t operand_index = next_operand_index();
-
          // A wildcard name test can never follow an operand directly, so the previous token is sufficient to identify a
          // multiply operator, irrespective of the enclosing expression.  The right-hand side is also checked because an
          // identifier can precede '*' in an occurrence indicator, e.g. xs:string*, or in a predicate's content pattern.
 
-         if (prev_is_operand and !prev_forces_wild and operand_index != std::string_view::npos) {
+         if (not tokens.empty() and ends_operand(tokens.back().type) and (next_operand_index() != input.npos)) {
             type = XPathTokenType::MULTIPLY;
          }
 
@@ -545,6 +534,9 @@ XPathToken XPathTokeniser::scan_identifier(const std::vector<XPathToken> &Tokens
       bool treat_as_keyword = true;
 
       switch (match->type) {
+         case XPathTokenType::NODE_IS:
+            treat_as_keyword = ends_operand(previous_token_type);
+            break;
          case XPathTokenType::FUNCTION:
             treat_as_keyword = (previous_token_type IS XPathTokenType::DECLARE) or
                                (previous_token_type IS XPathTokenType::DEFAULT);
@@ -628,6 +620,12 @@ XPathToken XPathTokeniser::scan_number()
       }
    }
 
+   // A number must be separated from a following name, including keyword operators such as div.
+   if (is_name_start_char(current())) {
+      while (is_name_char(current())) advance();
+      return XPathToken(XPathTokenType::UNKNOWN, input.substr(start, position - start), start, position - start);
+   }
+
    auto number_view = input.substr(start, position - start);
    return XPathToken(XPathTokenType::NUMBER, number_view, start, position - start);
 }
@@ -684,7 +682,16 @@ XPathToken XPathTokeniser::scan_attribute_value(char QuoteChar, bool ProcessTemp
       char ch = input[position];
 
       if (not in_expression) {
-         if (ch IS QuoteChar) break;
+         if (ch IS QuoteChar) {
+            if (peek(1) != QuoteChar) break;
+            current_literal += QuoteChar;
+            position += 2;
+            continue;
+         }
+         if ((ch IS '<') or ((ch IS '}') and (peek(1) != '}'))) {
+            advance();
+            return XPathToken(XPathTokenType::UNKNOWN, input.substr(start, position - start), start, position - start);
+         }
 
          if (ProcessTemplates and ch IS '{') {
             if ((position + 1 < length) and (input[position + 1] IS '{')) {
@@ -761,11 +768,8 @@ XPathToken XPathTokeniser::scan_attribute_value(char QuoteChar, bool ProcessTemp
       position++;
    }
 
-   if (in_expression) {
-      // Avoid a temporary string; append unmatched expression marker directly
-      current_literal += '{';
-      current_literal += current_expression;
-      current_expression.clear();
+   if (in_expression or (position IS length)) {
+      return XPathToken(XPathTokenType::UNKNOWN, input.substr(start), start, position - start);
    }
 
    if (!current_literal.empty() or parts.empty()) {

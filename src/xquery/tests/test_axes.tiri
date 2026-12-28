@@ -243,6 +243,71 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+-- Compare node identity and document order without comparing string values.
+
+@Test function NodeComparisons()
+   local xml <close> = obj.new('xml', { statement='<r a="1" b="1"><n>2</n><n>2</n></r>' })
+   for source, expected in pairs({
+      ['/r/n[1] is /r/n[2]'] = 'false',
+      ['/r/n[1] << /r/n[2]'] = 'true',
+      ['/r/n[1] >> /r/n[2]'] = 'false',
+      ['/r/n[1] >> /r'] = 'true',
+      ['/r/@a is /r/@a'] = 'true',
+      ['/r/@a is /r/@b'] = 'false',
+      ['/r << /r/@a'] = 'true',
+      ['/r/@b << /r/n[1]'] = 'true',
+      ['let $a := <n/> return $a is $a'] = 'true',
+      ['<n/> is <n/>'] = 'false',
+      ['empty(/r/missing << /r)'] = 'true',
+      ['(/) << /r'] = 'true',
+      ['declare function local:f() { *** }; 1'] = '1'
+   }) do
+      local err, result = xml.mtEvaluate(source)
+      assert(err is ERR_Okay and result is expected, f'{source} returned {result} with {xml.errorMsg}')
+   end
+
+   for source, code in pairs({
+      ['1 << 1'] = 'XPTY0004', ['(1 to 1) is /r'] = 'XPTY0004', ['/r/n >> /r'] = 'XPTY0004',
+      ['() <<< ()'] = 'XPST0003', ['() >>'] = 'XPST0003', ['1 = 2 = 3'] = 'XPST0003'
+   }) do
+      local err = xml.mtEvaluate(source)
+      assert(err != ERR_Okay and xml.errorMsg.find(code) != nil, f'{source} expected {code}, got {xml.errorMsg}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- The node identity operator can also be an element name at the start of a relative path.
+
+@Test function ContextualNodeIdentity()
+   local xml <close> = obj.new('xml', { statement='<r><is>2</is><n>3</n></r>' })
+   for _, source in array<str> {
+      'count(/r[is * 2 = 4])', 'count(/r[is<n])', 'count(/r[is is /r/is])', 'count(/r/is[. is /r/is])'
+   } do
+      local err, result = xml.mtEvaluate(source)
+      assert(err is ERR_Okay and result is '1', f'{source} returned {result} with {xml.errorMsg}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- A slash after a step requires another step. A leading slash can stand alone.
+
+@Test function AxisStepSyntax()
+   local xml <close> = obj.new('xml', { statement='<root><a/></root>', flags=XMF_NAMESPACE_AWARE })
+   for _, source in array<str> {
+      '//', '/*/', '/root//', '(<a/>)/', 'preceding-or-ancestor::*', 'parent::', '@', '/root[]',
+      '* (: gap :) :a', '*:(: gap :)a', 'p :a', 'p: a', '/root[@p: a]', '/root/child::'
+   } do
+      local err = xml.mtEvaluate(source)
+      assert(err != ERR_Okay and xml.errorMsg.find('XPST0003') != nil, f'{source} returned {xml.errorMsg}')
+   end
+
+   for _, source in array<str> { 'count(/)', 'count(/root/child :: a)', 'count(/root/*:a)' } do
+      local err, result = xml.mtEvaluate(source)
+      assert(err is ERR_Okay and result is '1', f'{source} returned {result} with {xml.errorMsg}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- XPath 1.0 namespace axis
 
 @Test function NamespaceAxis()

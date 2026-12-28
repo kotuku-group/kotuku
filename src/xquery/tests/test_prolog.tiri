@@ -723,11 +723,94 @@ end
 -- Invalid prolog syntax: malformed function declaration
 
 @Test function InvalidPrologSyntaxMalformedFunction()
-   try -- Compilation failure expected
-      xq = obj.new('xquery', { statement = 'declare function local:bad { "missing params" }; local:bad()' })
-      xq.acActivate()
-   except e
-      assert(e.code is ERR_Syntax, 'Malformed function declaration should report a syntax error')
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   for _, source in array<str> {
+      'declare function local:f { 1 }; 1',
+      'declare function local:f($x := 1) { $x }; 1',
+      'declare function local:f($x = 1) { $x }; 1',
+      'declare function local:f($x,) { $x }; 1',
+      'declare function local:f($x as empty-sequence()+) { $x }; 1',
+      'declare function local:f($x as empty-sequence()?) { $x }; 1',
+      'declare function local:f() as empty-sequence()* { () }; 1',
+      'declare variable $v as array(empty-sequence()?) := []; 1',
+      'declare function local:f() { 1 }; local:f(1,)',
+      'declare function local:f() { 1 };',
+      'declare function local:f() { 1 }; declare namespace p = "urn:p"; 1'
+   } do
+      local err = xml.mtEvaluate(source)
+      assert(err != ERR_Okay and xml.errorMsg.find('XPST0003') != nil, f'{source} returned {xml.errorMsg}')
+   end
+end
+
+@Test function FunctionNamesAndParameterTypes()
+   local xml <close> = obj.new('xml', { statement='<root><item/></root>' })
+   local prefix = 'declare default function namespace "urn:test"; '
+   for _, source in array<str> {
+      'declare function item() { 1 }; 1',
+      'declare function element() { 1 }; 1',
+      'declare function map() { 1 }; 1',
+      'declare function array() { 1 }; 1',
+      'map(1)', 'array(1)',
+      'declare function switch() external; 1',
+      'if (false()) then empty-sequence() else 1',
+      'item(1)', 'namespace-node(1)', 'function()'
+   } do
+      local err = xml.mtEvaluate(prefix .. source)
+      assert(err != ERR_Okay and xml.errorMsg.find('XPST0003') != nil, f'{source} returned {xml.errorMsg}')
+   end
+
+   local err, result = xml.mtEvaluate([[
+      declare function local:item($x as empty-sequence()) as empty-sequence() { $x };
+      declare function local:item($x as xs:integer?, $y as xs:integer+) as xs:integer* { ($x, $y) };
+      count((local:item(()), local:item((), (1, 2)), /root/element(item)))
+   ]])
+   assert(err is ERR_Okay and result is '3', f'Qualified overloads returned {result} with {xml.errorMsg}')
+
+   err = xml.mtEvaluate('declare function local:f($x) external; declare function local:f($y) { $y }; 1')
+   assert(err != ERR_Okay and xml.errorMsg.find('XQST0034') != nil, f'Duplicate signature returned {xml.errorMsg}')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Resolve reserved namespace aliases and distinguish them from unbound and empty namespaces.
+
+@Test function DeclaredFunctionNamespaces()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   for source, code in pairs({
+      ['declare function f() { 1 }; 1'] = 'XQST0045',
+      ['declare function fn:count($x) { 1 }; 1'] = 'XQST0045',
+      ['declare function map:get($a, $b) { 42 }; map:get(1, 2)'] = 'XQST0045',
+      ['declare function array:size($a) { 1 }; 1'] = 'XQST0045',
+      ['declare namespace a = "http://www.w3.org/2005/xpath-functions/array"; declare function a:f() { 1 }; 1'] =
+         'XQST0045',
+      ['declare namespace s = "http://www.w3.org/2001/XMLSchema"; declare function s:f() { 1 }; 1'] = 'XQST0045',
+      ['declare default function namespace ""; declare function f() { 1 }; 1'] = 'XQST0060',
+      ['import schema namespace s := "urn:s"; 1'] = 'XPST0003',
+      ['import schema namespace s = "urn:s"; 1'] = 'XQST0009'
+   }) do
+      local err = xml.mtEvaluate(source)
+      assert(err != ERR_Okay and xml.errorMsg.find(code) != nil, f'{source} expected {code}, got {xml.errorMsg}')
+   end
+
+   local err, result = xml.mtEvaluate([[
+      declare namespace a = "urn:test";
+      declare namespace b = "urn:test";
+      declare function a:item($x) { $x };
+      b:item(7)
+   ]])
+   assert(err is ERR_Okay and result is '7', f'Function alias returned {result} with {xml.errorMsg}')
+end
+
+@Test function XQueryLiteralReferences()
+   local xml <close> = obj.new('xml', { statement='<root v="A"/>' })
+   for source, expected in pairs({
+      ['"&amp;&#65;"'] = '&amp;&#65;',
+      ['declare variable $x := "&amp;"; concat($x, "&#65;")'] = '&A',
+      ['declare variable $x := 1; count(/root[@v="&#65;"])'] = '1',
+      ['declare namespace p = "urn:a&amp;b"; namespace-uri(<p:n/>) eq "urn:a&amp;b"'] = 'true',
+      ['string(<e v="{\'&amp;\'}"/>/@v)'] = '&'
+   }) do
+      local err, result = xml.mtEvaluate(source)
+      assert(err is ERR_Okay and result is expected, f'{source} returned {result} with {xml.errorMsg}')
    end
 end
 
@@ -984,10 +1067,9 @@ end
 -- Function with invalid QName (missing prefix binding) should report an error
 
 @Test function FunctionInvalidQName()
-   -- This may succeed if the parser accepts unbound prefixes, or may fail.
-   -- The important thing is it shouldn't crash
-   xq = obj.new('xquery', { statement = 'declare function unbound:func($x) { $x }; unbound:func(1)' })
-   xq.acActivate()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   local err = xml.mtEvaluate('declare function unbound:func($x) { $x }; unbound:func(1)')
+   assert(err != ERR_Okay and xml.errorMsg.find('XPST0081') != nil, f'Unbound prefix returned {xml.errorMsg}')
 end
 
 -----------------------------------------------------------------------------------------------------------------------
@@ -1028,20 +1110,18 @@ end
 -- Function body with syntax error should report clear error
 
 @Test function FunctionBodySyntaxError()
-   xq = obj.new('xquery', { statement = 'declare function local:bad($x) { $x + }; local:bad(5)' })
-   err = xq.acActivate()
-   assert(err != ERR_Okay and xq.errorMsg and xq.errorMsg != '',
-      'Function body with syntax error should report an error')
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   local err = xml.mtEvaluate('declare function local:bad($x) { $x + }; 1')
+   assert(err != ERR_Okay and xml.errorMsg.find('XPST0003') != nil, f'Invalid body returned {xml.errorMsg}')
 end
 
 -----------------------------------------------------------------------------------------------------------------------
 -- Variable initializer with syntax error should report clear error
 
 @Test function VariableInitializerSyntaxError()
-   xq = obj.new('xquery', { statement = 'declare variable $x := 5 +; $x' })
-   err = xq.acActivate()
-   assert(err != ERR_Okay and xq.errorMsg and xq.errorMsg != '',
-      'Variable initializer with syntax error should report an error')
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   local err = xml.mtEvaluate('declare variable $x := 5 +; 1')
+   assert(err != ERR_Okay and xml.errorMsg.find('XPST0003') != nil, f'Invalid initialiser returned {xml.errorMsg}')
 end
 
 -----------------------------------------------------------------------------------------------------------------------

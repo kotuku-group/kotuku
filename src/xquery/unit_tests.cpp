@@ -320,6 +320,9 @@ static std::string token_type_name(XPathTokenType Type)
       case XPathTokenType::NOT_EQUALS: return "NOT_EQUALS";
       case XPathTokenType::LESS_THAN: return "LESS_THAN";
       case XPathTokenType::LESS_EQUAL: return "LESS_EQUAL";
+      case XPathTokenType::NODE_IS: return "NODE_IS";
+      case XPathTokenType::NODE_BEFORE: return "NODE_BEFORE";
+      case XPathTokenType::NODE_AFTER: return "NODE_AFTER";
       case XPathTokenType::GREATER_THAN: return "GREATER_THAN";
       case XPathTokenType::GREATER_EQUAL: return "GREATER_EQUAL";
       case XPathTokenType::EQ: return "EQ";
@@ -397,6 +400,8 @@ static std::string token_type_name(XPathTokenType Type)
       case XPathTokenType::TAG_CLOSE: return "TAG_CLOSE";
       case XPathTokenType::EMPTY_TAG_CLOSE: return "EMPTY_TAG_CLOSE";
       case XPathTokenType::DIRECT_PI: return "DIRECT_PI";
+      case XPathTokenType::DIRECT_COMMENT: return "DIRECT_COMMENT";
+      case XPathTokenType::CDATA: return "CDATA";
       case XPathTokenType::TEXT_CONTENT: return "TEXT_CONTENT";
       case XPathTokenType::QUESTION_MARK: return "QUESTION_MARK";
       case XPathTokenType::LOOKUP: return "LOOKUP";
