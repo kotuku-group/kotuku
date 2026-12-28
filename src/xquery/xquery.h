@@ -1171,8 +1171,9 @@ struct XPathContext {
    XTag *context_node = nullptr;
    const XPathVal *atomic_item = nullptr;
    const XMLAttrib * attribute_node = nullptr;
-   size_t position = 1;
-   size_t size = 1;
+   // Positions are one-based. A null node can represent the document root or an atomic item.
+   size_t position = 0;
+   size_t size = 0;
    ankerl::unordered_dense::map<std::string, XPathVal> * variables = nullptr;
    extXML *xml = nullptr;
    bool *expression_unsupported = nullptr;
@@ -1181,6 +1182,7 @@ struct XPathContext {
    std::shared_ptr<XQueryModuleCache> module_cache;
 
    [[nodiscard]] inline std::shared_ptr<XQueryModuleCache> modules();
+   [[nodiscard]] bool has_focus() const { return position != 0; }
 
    XPathContext() = default;
 };
@@ -1201,6 +1203,7 @@ class XPathEvaluator : public XPathErrorReporter {
    const XPathNode * query_root = nullptr;
    CompiledXQuery * parse_context = nullptr;
    XTag * absolute_root_node = nullptr;
+   XTag * initial_context_node = nullptr;
    XPathContext context;
    XPathArena arena;
    std::vector<std::unique_ptr<kt::ScopedObjectLock<>>> external_document_locks;

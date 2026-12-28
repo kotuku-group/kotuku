@@ -31,6 +31,7 @@ class XPathFunctionLibrary {
       size_t minimum;
       size_t maximum = minimum;
       bool endpoints_only = false;
+      bool focus_at_minimum = false;
 
       bool accepts(size_t Count) const {
          if (endpoints_only) return (Count IS minimum) or (Count IS maximum);
@@ -83,6 +84,7 @@ class XPathFunctionLibrary {
    static XPathVal function_base_uri(const std::vector<XPathVal> &Args, const XPathContext &Context);
    static XPathVal function_data(const std::vector<XPathVal> &Args, const XPathContext &Context);
    static XPathVal function_document_uri(const std::vector<XPathVal> &Args, const XPathContext &Context);
+   static XPathVal function_has_children(const std::vector<XPathVal> &Args, const XPathContext &Context);
    static XPathVal function_node_name(const std::vector<XPathVal> &Args, const XPathContext &Context);
    static XPathVal function_nilled(const std::vector<XPathVal> &Args, const XPathContext &Context);
    static XPathVal function_static_base_uri(const std::vector<XPathVal> &Args, const XPathContext &Context);

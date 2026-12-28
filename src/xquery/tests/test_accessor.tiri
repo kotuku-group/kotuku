@@ -120,3 +120,43 @@ end
    assert(collation is 'http://www.w3.org/2005/xpath-functions/collation/codepoint',
       'default-collation() should return the codepoint collation URI, got ' .. tostring(collation))
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- An empty argument must not inherit the file-backed document's context item.
+
+@Test function ExplicitEmptyAccessorArguments()
+   local query <close> = obj.new('xquery', { statement=[[
+      exists(base-uri()) and empty(base-uri(())) and empty(document-uri(())) and empty(node-name(()))
+      and empty(nilled(())) and string(()) = "" and local-name(()) = "" and not(has-children(()))
+   ]] })
+   check query.mtEvaluate(glAccessorXML)
+   assert(query.resultString is 'true', 'Expected explicit empty arguments to ignore the supplied document')
+end
+
+@Test function DocumentFocusWithDeclaration()
+   local query <close> = obj.new('xquery', { statement=[[
+      declare variable $children := node();
+      declare function local:check() { exists($children) };
+      local:check() and has-children() and has-children(.) and exists(./root) and exists(root) and exists(child::root)
+   ]] })
+   assert(query.mtEvaluate(glAccessorXML) is ERR_Okay and query.resultString is 'true',
+      f'Expected the document element in the initial focus, got {query.resultString} ({query.errorMsg})')
+end
+
+@Test function DocumentNodeWithDeclaration()
+   local query <close> = obj.new('xquery', { statement=[[
+      empty(./@version) and empty(@*) and empty(self::node()[@version]) and empty(self::node()[@version="1.0"])
+      and . instance of document-node() and not(. instance of processing-instruction())
+      and empty(self::processing-instruction()) and name(.) = ""
+   ]] })
+   check query.mtEvaluate(glAccessorXML)
+   assert(query.resultString is 'true', 'The document should not expose the XML declaration or its attributes')
+end
+
+@Test function DocumentWithOnlyAComment()
+   local xml <close> = obj.new('xml', {
+      statement='<?xml version="1.0"?><!--only-->', flags=XMF_INCLUDE_COMMENTS
+   })
+   local err, value = xml.mtEvaluate('has-children() and has-children(/) and count(node()) = 1 and exists(comment())')
+   assert(err is ERR_Okay and value is 'true', 'Expected the retained comment to count as a document child')
+end

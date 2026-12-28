@@ -49,6 +49,19 @@ bool xpath_order_key_is_empty(const XPathVal &Value);
 int xpath_compare_order_keys(const XPathVal &LeftValue, bool LeftEmpty, const XPathVal &RightValue,
    bool RightEmpty, const XPathOrderComparatorOptions &Options);
 
+// The first XML declaration represents the document when the host supplies a document without a tag index.
+inline bool is_xml_declaration(const XTag *Node)
+{
+   return Node and ((Node->Flags & XTF::INSTRUCTION) != XTF::NIL) and not Node->ParentID and
+      not Node->Attribs.empty() and (Node->Attribs.front().Name IS "?xml");
+}
+
+// Retained comments and text have no tag name but are still children of the document.
+inline bool is_document_child(const XTag &Node)
+{
+   return ((Node.Flags & XTF::NOTATION) IS XTF::NIL) and not is_xml_declaration(&Node);
+}
+
 // String and whitespace utilities
 std::optional<double> parse_ieee_lexical_double(std::string_view Value);
 bool is_space_character(char Ch) noexcept;

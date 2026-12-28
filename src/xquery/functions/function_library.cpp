@@ -10,18 +10,23 @@ XPathFunctionLibrary::XPathFunctionLibrary()
 {
    using enum Parameter;
 
+   // Only the shorter form of an accessor depends on the focus. An explicit () is still an argument.
+   constexpr Arity focus_only { .minimum = 0, .focus_at_minimum = true };
+   constexpr Arity optional_item { .minimum = 0, .maximum = 1, .focus_at_minimum = true };
+   constexpr Arity optional_node { .minimum = 1, .maximum = 2, .focus_at_minimum = true };
+
    // Node Set Functions
-   register_function("last", function_last, {0}); // XP1.0
-   register_function("position", function_position, {0}); // XP1.0
+   register_function("last", function_last, focus_only); // XP1.0
+   register_function("position", function_position, focus_only); // XP1.0
    register_function("count", function_count, {1}); // XP1.0
-   register_function("id", function_id, {1, 2}, {Any, Node}); // XP1.0
-   register_function("idref", function_idref, {1, 2}, {Any, Node}); // XP2.0
-   register_function("root", function_root, {0, 1}, {NodeOpt}); // XP2.0
+   register_function("id", function_id, optional_node, {Any, Node}); // XP1.0
+   register_function("idref", function_idref, optional_node, {Any, Node}); // XP2.0
+   register_function("root", function_root, optional_item, {NodeOpt}); // XP2.0
 
    // Document Functions
-   register_function("local-name", function_local_name, {0, 1}, {NodeOpt}); // XP1.0
-   register_function("namespace-uri", function_namespace_uri, {0, 1}, {NodeOpt}); // XP1.0
-   register_function("name", function_name, {0, 1}, {NodeOpt}); // XP1.0
+   register_function("local-name", function_local_name, optional_item, {NodeOpt}); // XP1.0
+   register_function("namespace-uri", function_namespace_uri, optional_item, {NodeOpt}); // XP1.0
+   register_function("name", function_name, optional_item, {NodeOpt}); // XP1.0
    register_function("doc", function_doc, {1}, {StringOpt}); // XQ1.0
    register_function("doc-available", function_doc_available, {1}, {StringOpt}); // XQ1.0
    register_function("collection", function_collection, {0, 1}, {StringOpt}); // XQ1.0
@@ -31,11 +36,12 @@ XPathFunctionLibrary::XPathFunctionLibrary()
    register_function("uri-collection", function_uri_collection, {0, 1}, {StringOpt}); // XQ3.0
 
    // Accessor Functions
-   register_function("base-uri", function_base_uri, {0, 1}, {NodeOpt}); // XP2.0
-   register_function("data", function_data, {0, 1}); // XP2.0
-   register_function("document-uri", function_document_uri, {0, 1}, {NodeOpt}); // XP2.0
-   register_function("node-name", function_node_name, {0, 1}, {NodeOpt}); // XP2.0
-   register_function("nilled", function_nilled, {0, 1}, {NodeOpt}); // XP2.0
+   register_function("base-uri", function_base_uri, optional_item, {NodeOpt}); // XP2.0
+   register_function("data", function_data, optional_item); // XP2.0
+   register_function("document-uri", function_document_uri, optional_item, {NodeOpt}); // XP2.0
+   register_function("has-children", function_has_children, optional_item, {NodeOpt}); // XP3.0
+   register_function("node-name", function_node_name, optional_item, {NodeOpt}); // XP2.0
+   register_function("nilled", function_nilled, optional_item, {NodeOpt}); // XP2.0
    register_function("static-base-uri", function_static_base_uri, {0}); // XP2.0
    register_function("default-collation", function_default_collation, {0}); // XP2.0
 
@@ -49,15 +55,15 @@ XPathFunctionLibrary::XPathFunctionLibrary()
    register_function("in-scope-prefixes", function_in_scope_prefixes, {1}, {Element}); // XP2.0
 
    // String Functions
-   register_function("string", function_string, {0, 1}, {ItemOpt}); // XP1.0
+   register_function("string", function_string, optional_item, {ItemOpt}); // XP1.0
    register_function("concat", function_concat, {2, std::numeric_limits<size_t>::max()}, {AtomicOpt}); // XP1.0
    register_function("starts-with", function_starts_with, {2, 3}, {StringOpt, StringOpt, String}); // XP1.0
    register_function("contains", function_contains, {2, 3}, {StringOpt, StringOpt, String}); // XP1.0
    register_function("substring-before", function_substring_before, {2, 3}, {StringOpt, StringOpt, String}); // XP1.0
    register_function("substring-after", function_substring_after, {2, 3}, {StringOpt, StringOpt, String}); // XP1.0
    register_function("substring", function_substring, {2, 3}, {StringOpt, Number, Number}); // XP1.0
-   register_function("string-length", function_string_length, {0, 1}, {StringOpt}); // XP1.0
-   register_function("normalize-space", function_normalize_space, {0, 1}, {StringOpt}); // XP1.0
+   register_function("string-length", function_string_length, optional_item, {StringOpt}); // XP1.0
+   register_function("normalize-space", function_normalize_space, optional_item, {StringOpt}); // XP1.0
    register_function("translate", function_translate, {3}, {StringOpt, String, String}); // XP1.0
    register_function("codepoints-to-string", function_codepoints_to_string, {1}, {Integers}); // XP2.0
    register_function("string-to-codepoints", function_string_to_codepoints, {1}, {StringOpt}); // XP2.0
@@ -91,7 +97,7 @@ XPathFunctionLibrary::XPathFunctionLibrary()
    register_function("not", function_not, {1}); // XP1.0
    register_function("true", function_true, {0}); // XP1.0
    register_function("false", function_false, {0}); // XP1.0
-   register_function("lang", function_lang, {1, 2}, {StringOpt, Node}); // XP1.0
+   register_function("lang", function_lang, optional_node, {StringOpt, Node}); // XP1.0
    register_function("exists", function_exists, {1}); // XP2.0
 
    // Sequence Functions
@@ -127,7 +133,7 @@ XPathFunctionLibrary::XPathFunctionLibrary()
    register_function("array:flatten", function_array_flatten, {1}); // XQ3.1
 
    // Number Functions
-   register_function("number", function_number, {0, 1}, {AtomicOpt}); // XP1.0
+   register_function("number", function_number, optional_item, {AtomicOpt}); // XP1.0
    register_function("sum", function_sum, {1, 2}, {Any, AtomicOpt}); // XP1.0
    register_function("floor", function_floor, {1}, {NumberOpt}); // XP1.0
    register_function("ceiling", function_ceiling, {1}, {NumberOpt}); // XP1.0
@@ -287,7 +293,11 @@ XPathVal XPathFunctionLibrary::call_function(std::string_view Name, std::vector<
       if (FuncNode and not Context.eval->evaluate_arguments(FuncNode, CurrentPrefix, Args)) return XPathVal();
       const auto &parameters = signature->parameters;
       bool variadic = not parameters.empty() and (signature->arity.maximum IS std::numeric_limits<size_t>::max());
-      if (Context.atomic_item and (Args.size() < parameters.size())) {
+      bool uses_focus = signature->arity.focus_at_minimum and (arity IS signature->arity.minimum);
+      if (uses_focus and not Context.has_focus()) {
+         message = std::format("XPDY0002: {} requires a focus.", Name);
+      }
+      else if (uses_focus and Context.atomic_item and (Args.size() < parameters.size())) {
          auto implicit = parameters[Args.size()];
          if ((implicit IS Parameter::Node) or (implicit IS Parameter::NodeOpt)) {
             message = std::format("XPTY0004: {} requires a node as its context item.", Name);

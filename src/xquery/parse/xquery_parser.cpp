@@ -580,6 +580,14 @@ std::optional<std::string> XPathParser::type_namespace_uri(std::string_view Name
 }
 
 //********************************************************************************************************************
+// Unprefixed node tests use the child axis even when they look like a function call.
+
+static bool is_simple_node_test(std::string_view Name)
+{
+   return (Name IS "node") or (Name IS "text") or (Name IS "comment") or (Name IS "processing-instruction");
+}
+
+//********************************************************************************************************************
 // Kind tests can appear in both axis steps and sequence types. Resolve names while the static namespaces
 // are available, including in expressions which may never execute.
 
@@ -770,6 +778,12 @@ void XPathParser::parse_prolog(XQueryProlog &Prolog)
 {
    while (not is_at_end()) {
       if (match(XPathTokenType::SEMICOLON)) continue;
+
+      // A bare keyword or one followed by an operator can be the first name test in the body.
+      if (current_token + 1 >= tokens.size()) break;
+      const auto &next = tokens[current_token + 1];
+      if ((next.text != "%") and (not is_identifier_token(next) or lookup_binary_operator_kind(next.text))) break;
+
       if (match_keyword("declare")) {
          if (not parse_declare_statement(Prolog)) return;
       }
@@ -1504,6 +1518,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_step()
    // Handle abbreviated steps
    if (check(XPathTokenType::DOT)) {
       advance();
+      step->value = "."; // Unlike self::node(), the context item expression also accepts atomic values.
       step->add_child(std::make_unique<XPathNode>(XQueryNodeType::AXIS_SPECIFIER, "self"));
       step->add_child(std::make_unique<XPathNode>(XQueryNodeType::NODE_TYPE_TEST, "node"));
       return step;
@@ -1582,14 +1597,8 @@ std::unique_ptr<XPathNode> XPathParser::parse_node_test()
          return std::make_unique<XPathNode>(XQueryNodeType::NODE_TYPE_TEST, std::move(*kind));
       }
 
-      bool is_node_type = false;
-      if ((name IS "node") or (name IS "text") or (name IS "comment") or (name IS "processing-instruction")) {
-         if ((current_token + 1 < tokens.size()) and (tokens[current_token + 1].type IS XPathTokenType::LPAREN)) {
-            is_node_type = true;
-         }
-      }
-
-      if (is_node_type) {
+      if (is_simple_node_test(name) and (current_token + 1 < tokens.size()) and
+          (tokens[current_token + 1].type IS XPathTokenType::LPAREN)) {
          advance(); // consume identifier
 
          if (not match(XPathTokenType::LPAREN)) {
@@ -1771,7 +1780,8 @@ std::unique_ptr<XPathNode> XPathParser::parse_expr_single()
 
    if (check_keyword("typeswitch")) return parse_typeswitch_expr();
 
-   if (check(XPathTokenType::FOR) or check_keyword("let")) {
+   if (check(XPathTokenType::FOR) or (check_keyword("let") and (current_token + 1 < tokens.size()) and
+       (tokens[current_token + 1].type IS XPathTokenType::DOLLAR))) {
       return parse_flwor_expr();
    }
 
@@ -2545,7 +2555,8 @@ std::unique_ptr<XPathNode> XPathParser::parse_path_expr()
       looks_like_path = true;
 
       if (is_function_call_ahead(current_token)) {
-         looks_like_path = kind_test_ahead();
+         looks_like_path = kind_test_ahead() or
+            ((tokens[current_token + 1].type IS XPathTokenType::LPAREN) and is_simple_node_test(peek().text));
       }
       else if (is_identifier_token(peek())) {
          if (computed_constructor_type(peek())) {

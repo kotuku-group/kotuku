@@ -55,10 +55,6 @@ struct TupleSchema {
 struct FlworTuple {
    std::vector<XPathVal> bindings;           // Indexed by TupleSchema
    std::vector<uint8_t> binding_set;         // Flags for presence
-   XTag *context_node = nullptr;
-   const XMLAttrib *context_attribute = nullptr;
-   size_t context_position = 1;
-   size_t context_size = 1;
    std::vector<XPathVal> order_keys;
    std::vector<bool> order_key_empty;
    size_t original_index = 0;
@@ -78,11 +74,9 @@ struct FlworTuple {
 };
 
 struct TupleScope {
-   ContextGuard focus;
    std::vector<VariableBindingGuard> guards;
 
    TupleScope(XPathEvaluator &Evaluator, const TupleSchema &Schema, const FlworTuple &Tuple)
-      : focus(Evaluator, Tuple.context_node, Tuple.context_position, Tuple.context_size, Tuple.context_attribute)
    {
       guards.reserve(Schema.size());
       for (size_t var_id = 0; var_id < Schema.size(); ++var_id) {
@@ -223,12 +217,7 @@ bool apply_binding(XPathEvaluator &Evaluator, TupleSchema &Schema, std::vector<F
       if (count and not Evaluator.charge_sandbox_steps(count)) return false;
       for (size_t index = 0; index < count; ++index) {
          auto &next = expanded.emplace_back(tuple);
-         auto item = for_sequence_item(value, index);
-         next.context_node = item.node_set.empty() ? nullptr : item.node_set.front();
-         next.context_attribute = item.node_set_attributes.empty() ? nullptr : item.node_set_attributes.front();
-         next.context_position = index + 1;
-         next.context_size = count;
-         next.set_binding(variable, std::move(item));
+         next.set_binding(variable, for_sequence_item(value, index));
          if (position) next.set_binding(*position, XPathVal(double(index + 1)));
       }
    }
@@ -443,12 +432,8 @@ XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t
    std::vector<FlworTuple> tuples;
    tuples.reserve(8);
 
-   FlworTuple initial_tuple;
-   initial_tuple.context_node = context.context_node;
-   initial_tuple.context_attribute = context.attribute_node;
-   initial_tuple.context_position = context.position;
-   initial_tuple.context_size = context.size;
-   tuples.push_back(std::move(initial_tuple));
+   // FLWOR clauses bind variables without changing the enclosing focus.
+   tuples.emplace_back();
 
    for (auto *binding : binding_nodes) {
       if (not apply_binding(*this, schema, tuples, *binding, CurrentPrefix)) return XPathVal();
@@ -761,12 +746,6 @@ XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t
       }
    }
 
-   size_t tuple_count = tuples.size();
-   for (size_t tuple_index = 0; tuple_index < tuple_count; ++tuple_index) {
-      tuples[tuple_index].context_position = tuple_index + 1;
-      tuples[tuple_index].context_size = tuple_count;
-   }
-
    XPathVal result(NODES{});
 
    for (size_t tuple_index = 0; tuple_index < tuples.size(); ++tuple_index) {
@@ -775,11 +754,11 @@ XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t
          std::string binding_summary = describe_tuple_bindings(schema, tuple);
          if (binding_summary.empty()) {
             trace_detail("FLWOR return tuple[%zu] original=%zu context=%zu/%zu evaluating", tuple_index,
-               tuple.original_index, tuple.context_position, tuple.context_size);
+               tuple.original_index, context.position, context.size);
          }
          else {
             trace_detail("FLWOR return tuple[%zu] original=%zu context=%zu/%zu bindings: %s", tuple_index,
-               tuple.original_index, tuple.context_position, tuple.context_size, binding_summary.c_str());
+               tuple.original_index, context.position, context.size, binding_summary.c_str());
          }
       }
 
