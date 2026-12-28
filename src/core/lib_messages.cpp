@@ -33,8 +33,6 @@ Name: Messages
 static ERR wake_task(void);
 static ERR sleep_task(int);
 
-static const int MAX_MSEC = 1000;
-
 static constexpr size_t MESSAGE_BATCH_LIMIT = 30;
 static std::mutex glQueueLock;
 static std::deque<TaskMessage> glQueue; // Available to all threads, use glQueueLock
@@ -939,17 +937,37 @@ ERR UpdateMessage(int MessageID, MSGID Type, const std::span<const int8_t> &Data
 }
 
 //********************************************************************************************************************
-// sleep_task() - Unix version
+// Without descriptors, a negative timeout waits for a signal and a zero timeout only polls.
 
 #ifdef __unix__
+static constexpr std::optional<timespec> fallback_timeout(int Timeout)
+{
+   if (Timeout < 0) return std::nullopt;
+
+   // Limit the sleep to one second in case a signal fails to wake the task.
+   Timeout = std::min(Timeout, 1000);
+   return timespec { Timeout / 1000, (Timeout % 1000) * 1'000'000 };
+}
+
+#ifdef UNIT_TESTS
+static_assert(not fallback_timeout(-1));
+static_assert((fallback_timeout(0)->tv_sec IS 0) and (fallback_timeout(0)->tv_nsec IS 0));
+static_assert((fallback_timeout(1)->tv_sec IS 0) and (fallback_timeout(1)->tv_nsec IS 1'000'000));
+static_assert((fallback_timeout(250)->tv_sec IS 0) and (fallback_timeout(250)->tv_nsec IS 250'000'000));
+static_assert((fallback_timeout(999)->tv_sec IS 0) and (fallback_timeout(999)->tv_nsec IS 999'000'000));
+static_assert((fallback_timeout(1000)->tv_sec IS 1) and (fallback_timeout(1000)->tv_nsec IS 0));
+static_assert((fallback_timeout(1001)->tv_sec IS 1) and (fallback_timeout(1001)->tv_nsec IS 0));
+#endif
+
+//********************************************************************************************************************
+// sleep_task() - Unix version
+
 static ERR sleep_task(int Timeout)
 {
    kt::Log log(__FUNCTION__);
 
    register_sleep(Timeout);
 
-   struct timeval tv;
-   struct timespec time;
    fd_set fread, fwrite;
 
    //log.trace("Time-out: %d", Timeout);
@@ -1011,29 +1029,17 @@ static ERR sleep_task(int Timeout)
    }
 
    int result = 0;
-   if (Timeout < 0) { // Sleep indefinitely
-      if (!glFDTable.empty()) result = select(maxfd + 1, &fread, &fwrite, nullptr, nullptr);
-      else pause();
+   if (glFDTable.empty()) {
+      auto delay = fallback_timeout(Timeout);
+      if (not delay) pause();
+      else if (delay->tv_sec or delay->tv_nsec) nanosleep(&*delay, nullptr);
    }
-   else if (Timeout IS 0) { // A zero second timeout means that we just poll the FD's and call them if they have data.  This is really useful for periodically flushing the FD's.
-      if (!glFDTable.empty()) {
-         tv.tv_sec = 0;
-         tv.tv_usec = 0;
-         result = select(maxfd + 1, &fread, &fwrite, nullptr, &tv);
-      }
+   else if (Timeout < 0) {
+      result = select(maxfd + 1, &fread, &fwrite, nullptr, nullptr);
    }
    else {
-      if (!glFDTable.empty()) {
-         tv.tv_sec = Timeout / 1000;
-         tv.tv_usec = (Timeout - (tv.tv_sec * 1000)) * 1000;
-         result = select(maxfd + 1, &fread, &fwrite, nullptr, &tv);
-      }
-      else {
-         if (Timeout > MAX_MSEC) Timeout = MAX_MSEC; // Do not sleep too long, in case the Linux kernel doesn't wake us when signalled (kernel 2.6)
-         time.tv_sec  = Timeout / 1000;
-         time.tv_nsec = (Timeout - (time.tv_sec * 1000)) * 1000;
-         nanosleep(&time, nullptr);
-      }
+      timeval tv { Timeout / 1000, (Timeout % 1000) * 1000 };
+      result = select(maxfd + 1, &fread, &fwrite, nullptr, &tv);
    }
 
    uint8_t buffer[64];

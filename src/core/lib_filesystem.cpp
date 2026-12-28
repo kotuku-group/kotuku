@@ -2405,6 +2405,19 @@ ERR fs_getinfo(std::string_view Path, FileInfo &Info)
 
 //********************************************************************************************************************
 
+static constexpr bool is_external_volume(std::string_view Path)
+{
+   return Path.starts_with("EXT:");
+}
+
+#ifdef UNIT_TESTS
+static_assert(is_external_volume("EXT:FileAssets"));
+static_assert(is_external_volume("EXT:"));
+static_assert(not is_external_volume("local:FileAssets"));
+#endif
+
+//********************************************************************************************************************
+
 ERR fs_getdeviceinfo(std::string_view Path, objStorageDevice *Info)
 {
    kt::Log log("GetDeviceInfo");
@@ -2421,7 +2434,7 @@ restart:
          auto &keys = volume->second;
 
          if (auto path = keys.find("Path"); path != keys.end()) {
-            if (not path->second.compare(0, 6, "EXT:")) Info->DeviceFlags |= DEVICE::SOFTWARE; // Virtual device
+            if (is_external_volume(path->second)) Info->DeviceFlags |= DEVICE::SOFTWARE;
          }
 
          if (auto device_record = keys.find("Device"); device_record != keys.end()) {
