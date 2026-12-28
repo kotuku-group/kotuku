@@ -113,6 +113,23 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
+-- A variable bound to the owning element must remain distinct from the attribute in focus.
+
+@Test function AttributeFocusWithBindings()
+   local xml <close> = obj.new('xml', { statement='<root id="n"><item/></root>' })
+   for _, predicate in array<str> {
+      'for $x in /root return exists($x/item)',
+      'for $x in /root where exists($x/item) return name() = "id"',
+      'some $x in /root satisfies exists($x/item)',
+      'exists(../item) and empty(./item)'
+   } do
+      local query <close> = obj.new('xquery', { statement=f'string(/root/@id[{predicate}])' })
+      check query.mtEvaluate(xml)
+      assert(query.resultString is 'n', f'Expected the id attribute for {predicate}, got {query.resultString}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
 -- Test XPath 1.0 union operator
 
 @Test function UnionOperator()
@@ -170,6 +187,23 @@ end
    errTag, commentTag = xml.mtGetTag(commentId)
    assert(errTag is ERR_Okay and commentTag.attribs[0].value is ' trailer ',
        'following-sibling::comment() should expose trailing comment, got ' .. tostring(commentTag.attribs[0].value))
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- The declaration represents the document, and retained comments are children in document order.
+
+@Test function DocumentChildNodes()
+   local xml <close> = obj.new('xml', {
+      statement='<?xml version="1.0"?><!--before--><root/><!--after-->', flags=XMF_INCLUDE_COMMENTS
+   })
+   local query <close> = obj.new('xquery', { statement=[[
+      count(node()) = 3 and count(comment()) = 2 and count(/comment()) = 2
+      and node()[1] instance of comment() and name(node()[2]) = "root" and node()[3] instance of comment()
+   ]] })
+   check query.mtEvaluate(xml)
+   assert(query.resultString is 'true', 'Expected both comments in document order around the root element')
+   query.statement = '/comment()'
+   assert(query.mtSearch(xml, nil, 0, 0) is ERR_Okay, 'Search should find a top-level comment')
 end
 
 -----------------------------------------------------------------------------------------------------------------------

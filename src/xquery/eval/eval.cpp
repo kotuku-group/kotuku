@@ -28,6 +28,7 @@ XPathEvaluator::XPathEvaluator(extXQuery *Query, extXML *XML, const XPathNode *Q
    }
    context.eval = this;
    context.xml = XML;
+   if (XML) context.position = context.size = 1;
    context.expression_unsupported = &expression_unsupported;
    context.schema_registry = &xml::schema::registry();
    context.variables = &variable_storage;
@@ -92,6 +93,7 @@ void XPathEvaluator::set_absolute_root_node(XTag *Node)
 
 void XPathEvaluator::initialise_query_context(const XPathNode *Root)
 {
+   initial_context_node = context.context_node;
    query_date_time.reset();
    eval_depth = 0;
    context.prolog = nullptr;

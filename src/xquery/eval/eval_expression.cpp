@@ -204,6 +204,10 @@ std::optional<SequenceTypeInfo> parse_sequence_type_literal(std::string_view Lit
       else info.kind = SequenceItemKind::Node;
       info.type_name = std::move(core_compact);
    }
+   else if ((core_compact IS "comment()") or (core_compact IS "processing-instruction()")) {
+      info.kind = SequenceItemKind::Node;
+      info.type_name = core_compact.substr(0, core_compact.size() - 2);
+   }
    else if (core_compact IS "text()") info.kind = SequenceItemKind::Text;
    else if (core_compact IS "empty-sequence()") info.kind = SequenceItemKind::EmptySequence;
    else {
@@ -1017,8 +1021,6 @@ static bool evaluate_for_bindings_recursive(XPathEvaluator &Self, XPathContext &
 
    for (size_t index = 0; index < sequence_size; ++index) {
       auto bound_value = for_sequence_item(sequence_value, index);
-      auto item_node = bound_value.node_set.empty() ? nullptr : bound_value.node_set.front();
-      auto item_attribute = bound_value.node_set_attributes.empty() ? nullptr : bound_value.node_set_attributes.front();
       VariableBindingGuard iteration_guard(Context, variable_name, std::move(bound_value));
 
       std::optional<VariableBindingGuard> position_guard;
@@ -1026,7 +1028,6 @@ static bool evaluate_for_bindings_recursive(XPathEvaluator &Self, XPathContext &
          position_guard.emplace(Context, binding.positional_name, XPathVal(double(index + 1)));
       }
 
-      ContextGuard guard(Self, item_node, index + 1, sequence_size, item_attribute);
       bool iteration_ok = evaluate_for_bindings_recursive(Self, Context, Bindings, BindingIndex + 1,
          ReturnNode, CurrentPrefix, Result, ExpressionUnsupported);
 
@@ -1067,11 +1068,8 @@ static bool evaluate_quantified_binding_recursive(XPathEvaluator &Self, XPathCon
 
    for (size_t index = 0; index < sequence_size; ++index) {
       auto bound_value = for_sequence_item(sequence_value, index);
-      auto item_node = bound_value.node_set.empty() ? nullptr : bound_value.node_set.front();
-      auto item_attribute = bound_value.node_set_attributes.empty() ? nullptr : bound_value.node_set_attributes.front();
       VariableBindingGuard iteration_guard(Context, variable_name, std::move(bound_value));
 
-      ContextGuard guard(Self, item_node, index + 1, sequence_size, item_attribute);
       bool branch_result = evaluate_quantified_binding_recursive(Self, Context, Bindings, BindingIndex + 1,
          IsSome, IsEvery, ConditionNode, CurrentPrefix, ExpressionUnsupported);
 
@@ -1289,7 +1287,13 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
    decltype(variable_storage) locals;
    auto caller = std::exchange(context.variables, &locals);
    auto caller_scope = std::exchange(constructor_scope, nullptr);
-   XPathVal computed_value = evaluate_expression(variable->initializer.get(), CurrentPrefix);
+   XPathVal computed_value;
+   {
+      // Lazy initialisation uses the query's initial focus, even when first referenced inside a predicate or function.
+      size_t position = xml ? 1 : 0;
+      ContextGuard focus(*this, initial_context_node, position, position);
+      computed_value = evaluate_expression(variable->initializer.get(), CurrentPrefix);
+   }
    constructor_scope = caller_scope;
    context.variables = caller;
    variables_in_evaluation.erase(normalised_name);

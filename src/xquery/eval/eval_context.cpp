@@ -129,9 +129,9 @@ void XPathEvaluator::pop_context()
 {
    if (context_stack.empty()) {
       context.context_node = nullptr;
+      context.atomic_item = nullptr;
       context.attribute_node = nullptr;
-      context.position = 1;
-      context.size = 1;
+      context.position = context.size = xml ? 1 : 0;
       context.xml = xml;
    }
    else {
@@ -199,6 +199,11 @@ ERR XPathEvaluator::evaluate_location_path(const XPathNode *PathNode, uint32_t C
    std::vector<const XPathNode *> steps;
    std::vector<std::unique_ptr<XPathNode>> owned_steps;
    bool has_root = false;
+
+   if (not context.has_focus()) {
+      record_error("XPDY0002: Path requires a context item.", PathNode, true);
+      return ERR::Syntax;
+   }
 
    normalise_location_path(PathNode, steps, owned_steps, has_root);
 
@@ -363,14 +368,8 @@ void XPathEvaluator::expand_axis_candidates(const AxisMatch &ContextEntry, AxisT
 {
    FilteredMatches.clear();
 
-   auto *context_node = ContextEntry.node;
-   const XMLAttrib *context_attribute = ContextEntry.attribute;
-
-   if ((not context_attribute) and context_node and context.attribute_node and (context_node IS context.context_node)) {
-      context_attribute = context.attribute_node;
-   }
-
-   auto axis_matches = dispatch_axis(Axis, context_node, context_attribute);
+   // The initial step already carries its attribute. An explicit element can share the same storage tag.
+   auto axis_matches = dispatch_axis(Axis, ContextEntry.node, ContextEntry.attribute);
    if (FilteredMatches.capacity() < axis_matches.size()) {
       FilteredMatches.reserve(axis_matches.size());
    }
@@ -603,7 +602,7 @@ static std::optional<std::string> predicate_expected_value(XPathEvaluator &Evalu
 XPathEvaluator::PredicateResult XPathEvaluator::handle_attribute_exists_predicate(const XPathNode *Expression, uint32_t /*CurrentPrefix*/)
 {
    auto *candidate = context.context_node;
-   if (not candidate) return PredicateResult::NO_MATCH;
+   if (not candidate or is_xml_declaration(candidate)) return PredicateResult::NO_MATCH;
    if ((not Expression) or (Expression->child_count() IS 0)) return PredicateResult::UNSUPPORTED;
 
    const XPathNode *name_node = Expression->get_child(0);
@@ -627,7 +626,7 @@ XPathEvaluator::PredicateResult XPathEvaluator::handle_attribute_exists_predicat
 XPathEvaluator::PredicateResult XPathEvaluator::handle_attribute_equals_predicate(const XPathNode *Expression, uint32_t CurrentPrefix)
 {
    auto *candidate = context.context_node;
-   if (not candidate) return PredicateResult::NO_MATCH;
+   if (not candidate or is_xml_declaration(candidate)) return PredicateResult::NO_MATCH;
    if ((not Expression) or (Expression->child_count() < 2)) return PredicateResult::UNSUPPORTED;
 
    const XPathNode *name_node = Expression->get_child(0);

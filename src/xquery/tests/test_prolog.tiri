@@ -1092,3 +1092,112 @@ end
       assert(err != ERR_Okay and xml.errorMsg.find(code) != nil, f'{declaration} expected {code}, got {xml.errorMsg}')
    end
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- An absent focus is a dynamic error only when the expression consumes it.
+
+@Test function MissingFocus()
+   for _, expression in array<str> {
+      '.', '..', '@id', 'item', './item', '/root', '//item', 'text()', 'processing-instruction("target")',
+      'position()', 'fn:last()', 'local-name()', 'string()', 'string-length()', 'normalize-space()', 'number()',
+      'data()', 'name(.)', 'root()', 'has-children()', 'lang("en")', 'id("x")', 'idref("x", .)',
+      'for $x at $p in (1, 2) return position()', 'some $x in <a/> satisfies name() = "a"',
+      'declare variable $v := .; (1)[$v = 1]'
+   } do
+      local query <close> = obj.new('xquery', { statement=expression })
+      assert(query.acActivate() != ERR_Okay and query.errorMsg?.find('XPDY0002') != nil,
+         f'Expected XPDY0002 for {expression}, got {query.errorMsg}')
+   end
+end
+
+@Test function LocalFocus()
+   for expression, expected in pairs({
+      ['if (false()) then position() else 42'] = '42',
+      ['declare function local:f() { . }; if (true()) then 42 else local:f()'] = '42',
+      ['empty(()/item) and empty((<a/>)[false()]/item)'] = 'true',
+      ['empty(data(())) and empty(root(())) and not(has-children(()))'] = 'true',
+      ['string-length(()) + string-length(local-name(()))'] = '0',
+      ['(10, 20)[position() eq last() and . eq 20 and string() eq "20"]'] = '20',
+      ['count(("", "x")[. eq "" and string-length() eq 0])'] = '1',
+      ['declare function local:f($v) { $v }; (1, 2)[local:f(.) eq 2 and . eq last()]'] = '2',
+      ['(10, 20)[some $v in (1, 2) satisfies . eq 20 and position() eq $v]'] = '20',
+      ['(10, 20)[(for $v in 1 return . eq 20 and position() eq last())]'] = '20',
+      ['name(<root><a/><b/></root>/*[position() eq last()])'] = 'b'
+   }) do
+      local query <close> = obj.new('xquery', { statement=expression })
+      assert(query.acActivate() is ERR_Okay and query.resultString is expected,
+         f'{expression} expected {expected}, got {query.resultString} ({query.errorMsg})')
+   end
+
+   for expression, code in pairs({
+      ['(1)[name()]'] = 'XPTY0004',
+      ['(1)[./item]'] = 'XPTY0019',
+      ['(1)[self::node()]'] = 'XPTY0020',
+      ['(1)[child::item]'] = 'XPTY0020'
+   }) do
+      local query <close> = obj.new('xquery', { statement=expression })
+      assert(query.acActivate() != ERR_Okay and query.errorMsg?.find(code) != nil,
+         f'Expected {code} for {expression}, got {query.errorMsg}')
+   end
+end
+
+@Test function NamedFunctionFocus()
+   local xml <close> = obj.new('xml', { statement='<root><item id="a"/><item id="b"/></root>' })
+   for _, body in array<str> { '.', '..', '/root', 'position()', 'last()', 'local-name()' } do
+      local statement = f'declare function local:f() {{ {body} }}; /root/item[local:f()]'
+      local query <close> = obj.new('xquery', { statement=statement })
+      assert(query.mtEvaluate(xml) != ERR_Okay and query.errorMsg?.find('XPDY0002') != nil,
+         f'Expected XPDY0002 in {body}, got {query.errorMsg}')
+   end
+
+   local query <close> = obj.new('xquery', { statement=[[
+      declare variable $key external;
+      declare variable $items := /root/item;
+      declare function local:match($node) { $node/@id = $key and count($items) = 2 };
+      declare function local:outer($node) { local:match($node) };
+      string(/root/item[local:outer(.) and position() = last() and name() = "item"]/@id)
+   ]] })
+   check query.acSetKey('key', 'b')
+   check query.mtEvaluate(xml)
+   assert(query.resultString is 'b', f'Expected the last item, got {query.resultString}')
+end
+
+@Test function SuppliedFocus()
+   local xml <close> = obj.new('xml', { statement='<root><declare/><import/><let/></root>' })
+   local query <close> = obj.new('xquery', { statement='/root' })
+   assert(query.mtSearch(nil, nil, 0, 0) != ERR_Okay and query.errorMsg?.find('XPDY0002') != nil,
+      f'Expected a missing focus in Search, got {query.errorMsg}')
+   check query.mtSearch(xml, nil, 0, 0)
+
+   for _, expression in array<str> {
+      'name(.) = "root" and position() = 1 and last() = 1',
+      'declare and import and let',
+      'has-children() and not(has-children(let))',
+      'empty(missing) and empty(missing[position() = 1])'
+   } do
+      query.statement = expression
+      assert(query.mtEvaluate(xml) is ERR_Okay and query.resultString is 'true',
+         f'Expected true for {expression}, got {query.resultString} ({query.errorMsg})')
+      assert(query.acActivate() != ERR_Okay and query.errorMsg?.find('XPDY0002') != nil,
+         f'Expected XPDY0002 after removing XML for {expression}, got {query.errorMsg}')
+   end
+end
+
+@Test function ExternalNodeTypes()
+   for _, declaration in array<str> { 'comment()*', 'processing-instruction()?' } do
+      local prolog = f'declare variable $v as {declaration} external; '
+      local query <close> = obj.new('xquery', { statement=prolog .. '1' })
+      check query.acActivate()
+      query.statement = prolog .. '$v'
+      assert(query.acActivate() != ERR_Okay and query.errorMsg?.find('XPDY0002') != nil,
+         f'Expected a missing external value for {declaration}, got {query.errorMsg}')
+   end
+
+   local query <close> = obj.new('xquery', { statement=[[
+      declare variable $c as comment()* external := comment { "ok" };
+      declare variable $p as processing-instruction()? external := processing-instruction test { "ok" };
+      exists($c) and exists($p) and not($c instance of processing-instruction()) and not($p instance of comment())
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Expected distinct comment and processing instruction types')
+end

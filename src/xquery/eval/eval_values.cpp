@@ -565,6 +565,8 @@ XPathVal XPathEvaluator::evaluate_user_defined_function(const XQueryFunction &Fu
       parameters.emplace(Function.parameter_names[index], std::move(value));
    }
 
+   // Arguments use the caller's focus. The function body starts without one, even when XML is available.
+   ContextGuard focus(*this, nullptr, 0, 0);
    auto result = evaluate_expression(Function.body.get(), CurrentPrefix);
    if (expression_unsupported) {
       auto message = std::format("Function '{}' evaluation failed.", Function.qname);
@@ -584,6 +586,11 @@ XPathVal XPathEvaluator::evaluate_path_expression_value(const XPathNode *PathNod
 {
    if (not PathNode) {
       expression_unsupported = true;
+      return XPathVal();
+   }
+
+   if (not context.has_focus()) {
+      record_error("XPDY0002: Path requires a context item.", PathNode, true);
       return XPathVal();
    }
 
@@ -625,29 +632,20 @@ XPathVal XPathEvaluator::evaluate_path_expression_value(const XPathNode *PathNod
       synthetic_steps.push_back(std::move(descendant_step));
    }
 
-   // The document context is represented by the XML declaration when it is the first top-level entry.
-   if (not has_root and (steps.size() > 1) and context.context_node and not context.context_node->Attribs.empty() and
-       (context.context_node->Attribs.front().Name IS "?xml") and (steps.front()->child_count() IS 2) and
-       (steps.front()->get_child(0)->value IS "self") and (steps.front()->get_child(1)->value IS "node")) {
-      has_root = true;
-      steps.erase(steps.begin());
+   if (context.atomic_item) {
+      if (not has_root and not steps.empty() and (steps.front()->value IS ".")) {
+         if (steps.size() IS 1) return *context.atomic_item;
+         record_error("XPTY0019: Path operand must contain only nodes.", PathNode, true);
+      }
+      else record_error("XPTY0020: Axis step requires a node.", PathNode, true);
+      return XPathVal();
    }
 
-   NODES initial_context;
-
-   if (has_root) initial_context.push_back(nullptr);
-   else {
-      if (context.context_node) initial_context.push_back(context.context_node);
-      else initial_context.push_back(nullptr);
-   }
+   NODES initial_context { has_root ? nullptr : context.context_node };
 
    if (steps.empty()) {
       if (has_root and context.context_node and not context.context_node->Attribs.empty() and
           (context.context_node->Attribs[0].Name IS "#document")) return XPathVal(NODES{context.context_node});
-      if (has_root and not context.xml and not context.context_node) {
-         record_error("XPDY0002: Root path requires a context item.", PathNode, true);
-         return XPathVal();
-      }
       return XPathVal(initial_context);
    }
 
@@ -670,8 +668,6 @@ XPathVal XPathEvaluator::evaluate_path_expression_value(const XPathNode *PathNod
       }
 
       AxisType axis = axis_node ? AxisEvaluator::parse_axis_name(axis_node->value) : AxisType::CHILD;
-      if (context.atomic_item and not has_root and (steps.size() IS 1) and (axis IS AxisType::SELF) and
-          node_test and (node_test->value IS "node")) return *context.atomic_item;
       if (axis IS AxisType::ATTRIBUTE) {
          attribute_step = last_step;
          attribute_test = node_test;
@@ -1926,24 +1922,6 @@ XPathVal XPathEvaluator::evaluate_function_call(const XPathNode *FuncNode, uint3
    if (auto prolog = context.prolog) {
       std::string canonical = prolog->normalise_function_qname(function_name);
       if (canonical != function_name) function_name = std::move(canonical);
-   }
-
-   if (function_name IS "text") {
-      NODES text_nodes;
-      std::optional<std::string> first_value;
-
-      if (context.context_node) {
-         for (auto &child : context.context_node->Children) {
-            if (not child.isContent()) continue;
-            text_nodes.push_back(&child);
-
-            if ((not first_value.has_value()) and (not child.Attribs.empty())) {
-               first_value = child.Attribs[0].Value;
-            }
-         }
-      }
-
-      return XPathVal(text_nodes, first_value);
    }
 
    auto constructor_lookup = resolve_constructor_descriptor(function_name, context);

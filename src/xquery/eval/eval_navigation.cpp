@@ -70,7 +70,7 @@ std::vector<XPathEvaluator::AxisMatch> XPathEvaluator::dispatch_axis(AxisType Ax
          if (attribute_context) break;
 
          bool descend = Axis != AxisType::CHILD;
-         if (ContextNode) {
+         if (ContextNode and not is_xml_declaration(ContextNode)) {
             append_axis(descend ? AxisType::DESCENDANT : AxisType::CHILD, ContextNode);
             break;
          }
@@ -82,7 +82,7 @@ std::vector<XPathEvaluator::AxisMatch> XPathEvaluator::dispatch_axis(AxisType Ax
          if (root_scope) append_root(root_scope);
          else if (xml) {
             for (auto &tag : xml->Tags) {
-               if (tag.isTag()) append_root(&tag);
+               if (is_document_child(tag)) append_root(&tag);
             }
          }
          break;
@@ -121,7 +121,7 @@ std::vector<XPathEvaluator::AxisMatch> XPathEvaluator::dispatch_axis(AxisType Ax
          break;
 
       case AxisType::ATTRIBUTE: {
-         if (attribute_context) break;
+         if (attribute_context or is_xml_declaration(ContextNode)) break;
          if (ContextNode and ContextNode->isTag()) {
             for (size_t index = 1; index < ContextNode->Attribs.size(); ++index) {
                auto &attribute = ContextNode->Attribs[index];
@@ -203,6 +203,9 @@ bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, X
       if (attribute_axis) return Attribute != nullptr;
       return Candidate != nullptr;
    }
+
+   // Match the declaration as the document node without losing the storage tag from the axis result.
+   if (is_xml_declaration(Candidate)) Candidate = nullptr;
 
    if (NodeTest->type IS XQueryNodeType::NODE_TYPE_TEST) {
       std::string_view test = NodeTest->value;
@@ -322,10 +325,8 @@ bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, X
          return ((Candidate->Flags & (XTF::COMMENT | XTF::INSTRUCTION | XTF::NOTATION)) IS XTF::NIL);
       }
 
-      if (NodeTest->value IS "comment") {
-         bool has_comment_flag = Candidate ? (((Candidate->Flags & XTF::COMMENT) IS XTF::NIL) ? false : true) : false;
-         return Candidate and has_comment_flag;
-      }
+      if (NodeTest->value IS "comment") return (Candidate->Flags & XTF::COMMENT) != XTF::NIL;
+      if (NodeTest->value IS "processing-instruction") return (Candidate->Flags & XTF::INSTRUCTION) != XTF::NIL;
 
       return false;
    }

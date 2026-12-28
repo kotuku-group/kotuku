@@ -13,6 +13,7 @@
 
 XPathVal XPathFunctionLibrary::function_base_uri(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
+   if (not Args.empty() and not for_sequence_length(Args.front())) return XPathVal(NODES{});
    auto [target_node, target_attribute] = node_target(Args, Context);
    auto base = xpath::accessor::build_base_uri_chain(Context, target_node, target_attribute);
    if (!base.has_value()) return XPathVal(kt::vector<XTag *>());
@@ -71,6 +72,22 @@ XPathVal XPathFunctionLibrary::function_document_uri(const std::vector<XPathVal>
    if (!uri.has_value()) return XPathVal(kt::vector<XTag *>());
 
    return XPathVal(*uri);
+}
+
+//********************************************************************************************************************
+// has-children($arg as node()?) as xs:boolean
+// Check for a child of any kind, including text, comments and processing instructions.
+
+XPathVal XPathFunctionLibrary::function_has_children(const std::vector<XPathVal> &Args, const XPathContext &Context)
+{
+   auto [node, attribute] = node_target(Args, Context);
+   if (attribute) return XPathVal(false);
+   if (node and not is_xml_declaration(node)) return XPathVal(not node->Children.empty());
+
+   // A document node is represented by a null entry, whereas () has no entries.
+   bool document = Args.empty() or not Args.front().node_set.empty();
+   if (not document or not Context.xml) return XPathVal(false);
+   return XPathVal(std::ranges::any_of(Context.xml->Tags, is_document_child));
 }
 
 //********************************************************************************************************************
