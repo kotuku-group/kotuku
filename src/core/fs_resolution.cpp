@@ -375,7 +375,7 @@ static ERR resolve(const std::string &Source, std::string &Dest, RSF Flags)
    // Check if the EXT: reference is used.  If so, respond by loading the module or class that handles the volume.
    // The loaded code should replace the volume with the correct information for discovery on the next resolution phase.
 
-   if (path.starts_with("EXT:")) {
+   if (is_external_volume(path)) {
       Dest = Source; // Return an exact duplicate of the original source string
 
       if (get_virtual(Source)) return ERR::VirtualVolume;

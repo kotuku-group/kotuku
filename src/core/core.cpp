@@ -19,6 +19,7 @@ This documentation is intended for technical reference and is not suitable as an
 #define PRV_CORE
 #define PRV_CORE_MODULE
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
@@ -52,7 +53,6 @@ This documentation is intended for technical reference and is not suitable as an
 
  #include <sys/time.h>
  #include <sys/wait.h>
- #include <signal.h>
  #include <time.h>
  #include <fcntl.h>
  #include <sys/mman.h>
@@ -663,45 +663,69 @@ ERR OpenCore(OpenInfo *Info, struct CoreBase **JumpTable)
 
 //********************************************************************************************************************
 
-static const CSTRING signals[] = {
-   "00: UNKNOWN",
-   "01: SIGHUP",
-   "02: SIGINT",
-   "03: Quit from keyboard",
-   "04: SIGILL",
-   "05: SIGTRAP",
-   "06: SIGABRT",
-   "07: SIGBUS",
-   "08: SIGFPE",
-   "09: Kill Signal",
-   "10: SIGUSR1",
-   "11: Invalid memory access",
-   "13: SIGPIPE",
-   "14: Alarm",
-   "15: SIGTERM",
-   "16: User Signal #1",
-   "17: User Signal #2",
-   "18: SIGCHLD",
-   "19: SIGCONT",
-   "20: SIGSTOP",
-   "21: SIGTSTP",
-   "22: SIGTTOU",
-   "23: SIGSTOP",
-   "24: SIGTSTP",
-   "25: SIGCONT",
-   "26: SIGTTIN",
-   "27: SIGTTOU",
-	"28: SIGURG",
-	"29: SIGXCPU",
-	"30: SIGXFSZ",
-	"31: SIGVTALRM",
-	"32: SIGPROF",
-	"33: SIGWINCH",
-	"34: SIGIO",
-	"35: SIGPOLL",
-	"36: SIGPWR",
-	"37: SIGSYS"
-};
+static constexpr CSTRING signal_name(int Signal)
+{
+   switch (Signal) {
+      case SIGINT:    return "SIGINT";
+      case SIGILL:    return "SIGILL";
+      case SIGABRT:   return "SIGABRT";
+      case SIGFPE:    return "SIGFPE";
+      case SIGSEGV:   return "SIGSEGV";
+      case SIGTERM:   return "SIGTERM";
+      #ifdef __unix__
+      case SIGHUP:    return "SIGHUP";
+      case SIGQUIT:   return "SIGQUIT";
+      case SIGTRAP:   return "SIGTRAP";
+      case SIGBUS:    return "SIGBUS";
+      case SIGKILL:   return "SIGKILL";
+      case SIGUSR1:   return "SIGUSR1";
+      case SIGUSR2:   return "SIGUSR2";
+      case SIGPIPE:   return "SIGPIPE";
+      case SIGALRM:   return "SIGALRM";
+      case SIGCHLD:   return "SIGCHLD";
+      case SIGCONT:   return "SIGCONT";
+      case SIGSTOP:   return "SIGSTOP";
+      case SIGTSTP:   return "SIGTSTP";
+      case SIGTTIN:   return "SIGTTIN";
+      case SIGTTOU:   return "SIGTTOU";
+      case SIGURG:    return "SIGURG";
+      case SIGXCPU:   return "SIGXCPU";
+      case SIGXFSZ:   return "SIGXFSZ";
+      case SIGVTALRM: return "SIGVTALRM";
+      case SIGPROF:   return "SIGPROF";
+      case SIGSYS:    return "SIGSYS";
+      #endif
+      #ifdef SIGWINCH
+      case SIGWINCH:  return "SIGWINCH";
+      #endif
+      #ifdef SIGIO
+      case SIGIO:     return "SIGIO";
+      #endif
+      #if defined(SIGPOLL) and (!defined(SIGIO) or (SIGPOLL != SIGIO))
+      case SIGPOLL:   return "SIGPOLL";
+      #endif
+      #ifdef SIGPWR
+      case SIGPWR:    return "SIGPWR";
+      #endif
+      #ifdef SIGBREAK
+      case SIGBREAK:  return "SIGBREAK";
+      #endif
+      default:        return nullptr;
+   }
+}
+
+#ifdef UNIT_TESTS
+static_assert(std::string_view(signal_name(SIGTERM)) IS "SIGTERM");
+static_assert(not signal_name(-1));
+#ifdef __unix__
+static_assert(std::string_view(signal_name(SIGUSR1)) IS "SIGUSR1");
+static_assert(std::string_view(signal_name(SIGUSR2)) IS "SIGUSR2");
+static_assert(std::string_view(signal_name(SIGPIPE)) IS "SIGPIPE");
+static_assert(std::string_view(signal_name(SIGCHLD)) IS "SIGCHLD");
+#endif
+#endif
+
+//********************************************************************************************************************
 
 #ifdef __ANDROID__
 void print_diagnosis(int Signal)
@@ -712,8 +736,8 @@ void print_diagnosis(int Signal)
 
    if (glCodeIndex != CP_PRINT_CONTEXT) {
       if (Signal) {
-         if ((Signal > 0) and (Signal < std::ssize(signals))) {
-            LOGE("  Signal ID:      %s", signals[Signal]);
+         if (auto name = signal_name(Signal)) {
+            LOGE("  Signal ID:      %02d: %s", Signal, name);
          }
          else LOGE("  Signal ID:      %d", Signal);
       }
@@ -761,8 +785,8 @@ void print_diagnosis(int Signal)
       fprintf(fd, "  Task ID:        %d\n", glCurrentTask->UID);
       fprintf(fd, "  Process ID:     %d\n", glCurrentTask->ProcessID);
       if (Signal) {
-         if ((Signal > 0) and (Signal < std::ssize(signals))) {
-            fprintf(fd, "  Signal ID:      %s\n", signals[Signal]);
+         if (auto name = signal_name(Signal)) {
+            fprintf(fd, "  Signal ID:      %02d: %s\n", Signal, name);
          }
          else fprintf(fd, "  Signal ID:      %d\n", Signal);
       }
@@ -850,8 +874,8 @@ static void CrashHandler(int SignalNumber, siginfo_t *Info, APTR Context)
       if (glLogLevel >= 5) {
          log.msg("Process terminated.\n");
       }
-      else if ((SignalNumber > 0) and (SignalNumber < std::ssize(signals))) {
-         fprintf(log_output(), "\nProcess terminated, signal %s.\n\n", signals[SignalNumber]);
+      else if (auto name = signal_name(SignalNumber)) {
+         fprintf(log_output(), "\nProcess terminated, signal %02d: %s.\n\n", SignalNumber, name);
       }
       else fprintf(log_output(), "\nProcess terminated, signal %d.\n\n", SignalNumber);
 
