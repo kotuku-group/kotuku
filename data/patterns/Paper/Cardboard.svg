@@ -5,8 +5,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="480" height="480" viewBox="0 0 480 480" preserveAspectRatio="xMidYMid slice">
   <title>Corrugated cardboard</title>
-  <desc>Exposed cardboard flutes with worn, pale crests and dark flecks in the pulp.  The flutes run vertically
-    at an average pitch of 20 units.  Light falls from the upper left.</desc>
+  <desc>Exposed cardboard flutes with worn, pale crests and dark flecks in the pulp.</desc>
 
   <defs>
     <xvg:params>
