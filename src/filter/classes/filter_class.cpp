@@ -1870,7 +1870,7 @@ static ERR extract_offscene_paths(const filter_surface_view &View, int Width, in
 }
 
 //********************************************************************************************************************
-// The SVG parser brackets primitive construction with ShareImages and drops each document after its last tag.
+// The SVG parser brackets primitive construction with ShareImages and releases each render cache after its last tag.
 
 static ERR VECTORFILTER_SET_ShareImages(extVectorFilter *Self, int Value)
 {
@@ -1881,10 +1881,7 @@ static ERR VECTORFILTER_SET_ShareImages(extVectorFilter *Self, int Value)
 
 static ERR VECTORFILTER_SET_ReleaseImage(extVectorFilter *Self, const std::string_view &Path)
 {
-   if (Self->ImageSources) {
-      auto &documents = Self->ImageSources->Documents;
-      if (auto it = documents.find(Path); it != documents.end()) documents.erase(it);
-   }
+   if (Self->ImageSources) Self->ImageSources->release(Path);
    return ERR::Okay;
 }
 

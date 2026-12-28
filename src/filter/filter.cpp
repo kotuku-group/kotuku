@@ -1218,6 +1218,7 @@ static ERR execute_filter_pass(extVectorFilter *Self, const filter_render_reques
          trim_retained_storage(Self, 0, std::min(render.PeakLiveBytes, MAX_RETAINED_FILTER_BYTES));
       }
 
+      for (auto &source : render.MagnifiedSources) source->release_surfaces();
       Self->Render = nullptr;
    });
 
@@ -1328,6 +1329,8 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
    const filter_offscene_request *OffScene, filter_render_result &Output, filter_pass_mode Mode,
    filter_pass_mode &Retry)
 {
+   if (glRenderingImageSource) glRenderingImageSource->RenderedFilters.insert(Self->UID);
+
    bool attempted = false;
    const auto error = execute_filter_pass(Self, Request, OffScene, Output, Mode, Retry, true, attempted);
    if ((error IS ERR::AllocMemory) and attempted) {

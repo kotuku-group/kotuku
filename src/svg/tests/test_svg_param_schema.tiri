@@ -212,6 +212,36 @@ end
       f'Fallback got width={rect.width} height={rect.height} x={rect.x} y={rect.y}')
 end
 
+@Test function ImageParamsAreUncheckedStrings()
+   local xml = ROOT .. [[
+      <xvg:params>
+         <xvg:param name="bkgd" type="image" default="temp:missing-image.svg?seed=4" strict="false">
+            <xvg:option value="patterns:Stone/Granite.svg" label="Granite"/>
+         </xvg:param>
+         <xvg:param name="numeric" type="image" default="007"/>
+      </xvg:params>
+      <rect id="imageRect" width="{string-length($bkgd)}" height="{string-length($numeric)}"
+         x="{if (($bkgd instance of xs:string) and ($numeric instance of xs:string)) then 7 else 0}"/>
+   </svg>]]
+
+   local svg <close> = obj<SVG> { statement=xml }
+   local p = json.decode(svg.paramSchema).params
+   assert(p[0].type is 'image' and p[0].default is 'temp:missing-image.svg?seed=4', svg.paramSchema)
+   assert(p[0].strict is false and p[0].options[0].label is 'Granite' and p[0].alpha is nil, svg.paramSchema)
+   local rect = obj.find('imageRect')
+   assert(rect.width is 29 and rect.height is 3 and rect.x is 7,
+      f'Defaults: width={rect.width} height={rect.height} x={rect.x}')
+
+   -- Client values are neither verified nor converted, even if they look like numbers.
+   local keyed <close> = obj.new('SVG')
+   keyed.statement = xml
+   check keyed.acSetKey('bkgd', '0050')
+   check keyed.init()
+   assert(keyed.getKey('bkgd', '') is '0050')
+   rect = obj.find('imageRect')
+   assert(rect.width is 4 and rect.x is 7, f'SetKey: width={rect.width} x={rect.x}')
+end
+
 @Test function IntParamsAreIntegers()
    -- An error in an expression leaves the attribute absent, so each width also proves that its query was accepted.
    local xml = ROOT .. [[
