@@ -328,52 +328,63 @@ extern "C" CONTYPE activate_console(int8_t AllowOpenConsole)
 //********************************************************************************************************************
 
 #ifndef NDEBUG
-static char glSymbolsLoaded = false;
-static void windows_print_stacktrace(CONTEXT* context)
+static bool glSymbolsLoaded = false;
+static SRWLOCK glSymbolLock = SRWLOCK_INIT;
+
+static void windows_print_stacktrace(const CONTEXT *Context, FILE *Output = stderr)
 {
-   if (not glSymbolsLoaded) return;
+   // DbgHelp is single-threaded.  Never block an exception handler behind another stack walk.
+   if (not TryAcquireSRWLockExclusive(&glSymbolLock)) return;
+   if (not glSymbolsLoaded) {
+      ReleaseSRWLockExclusive(&glSymbolLock);
+      return;
+   }
 
-   STACKFRAME frame = { {0} };
-
-   // setup initial stack frame (64-bit)
-   frame.AddrPC.Offset    = context->Rip;
-   frame.AddrStack.Offset = context->Rsp;
-   frame.AddrFrame.Offset = context->Rbp;
+   // StackWalk64 modifies its context.  Preserve the original exception record for the crash handler.
+   CONTEXT context = *Context;
+   STACKFRAME64 frame = {};
+   #if defined(_M_ARM64) or defined(__aarch64__)
+      constexpr DWORD machine = IMAGE_FILE_MACHINE_ARM64;
+      frame.AddrPC.Offset    = context.Pc;
+      frame.AddrStack.Offset = context.Sp;
+      frame.AddrFrame.Offset = context.Fp;
+   #elif defined(_M_X64) or defined(__x86_64__)
+      constexpr DWORD machine = IMAGE_FILE_MACHINE_AMD64;
+      frame.AddrPC.Offset    = context.Rip;
+      frame.AddrStack.Offset = context.Rsp;
+      frame.AddrFrame.Offset = context.Rbp;
+   #else
+      #error Unsupported Windows stack trace architecture
+   #endif
    frame.AddrPC.Mode    = AddrModeFlat;
    frame.AddrStack.Mode = AddrModeFlat;
    frame.AddrFrame.Mode = AddrModeFlat;
 
-   while (StackWalk(IMAGE_FILE_MACHINE_I386, GetCurrentProcess(), GetCurrentThread(), &frame, context, 0, SymFunctionTableAccess, SymGetModuleBase, 0)) {
-      // Declare an image help symbol structure to hold symbol info and name up to 256 chars This struct is of variable length though so it must be declared as a raw byte buffer.
+   auto process = GetCurrentProcess();
+   for (int depth = 0; depth < 256; depth++) {
+      if (not StackWalk64(machine, process, GetCurrentThread(), &frame, &context, nullptr,
+            SymFunctionTableAccess64, SymGetModuleBase64, nullptr)) break;
+      auto address = frame.AddrPC.Offset;
+      if (not address) break;
 
-      static char symbolBuffer[sizeof(IMAGEHLP_SYMBOL) + 255];
-      memset( symbolBuffer, 0, sizeof(IMAGEHLP_SYMBOL) + 255);
-
-      IMAGEHLP_SYMBOL *symbol = (IMAGEHLP_SYMBOL *)symbolBuffer;
-      symbol->SizeOfStruct  = sizeof(IMAGEHLP_SYMBOL) + 255;
-      symbol->MaxNameLength = 254;
-
+      alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + MAX_SYM_NAME] = {};
+      auto symbol = (SYMBOL_INFO *)buffer;
+      symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+      symbol->MaxNameLen = MAX_SYM_NAME;
       DWORD64 displacement = 0;
-      if (SymGetSymFromAddr(GetCurrentProcess(), frame.AddrPC.Offset, &displacement, symbol)) {
-         fprintf(stderr, "0x%p %s\n", (APTR)frame.AddrPC.Offset, symbol->Name);
+      if (SymFromAddr(process, address, &displacement, symbol)) {
+         fprintf(Output, "0x%p %s\n", (APTR)address, symbol->Name);
 
-         IMAGEHLP_LINE line;
+         IMAGEHLP_LINE64 line = {};
          line.SizeOfStruct = sizeof(line);
-         line.LineNumber = 0;
          DWORD line_displacement = 0;
-         if (SymGetLineFromAddr(GetCurrentProcess(), frame.AddrPC.Offset, &line_displacement, &line)) {
-            fprintf(stderr, "Line: %s, %d\n", line.FileName, (int)line.LineNumber);
-         }
-         else {
-            //fprintf(stderr, "SymGetLineFromAddr(): %s\n", winFormatMessage(GetLastError()).c_str());
+         if (SymGetLineFromAddr64(process, address, &line_displacement, &line)) {
+            fprintf(Output, "Line: %s, %lu\n", line.FileName, line.LineNumber);
          }
       }
-      else {
-         fprintf(stderr, "0x%p\n", (APTR)frame.AddrPC.Offset);
-      }
+      else fprintf(Output, "0x%p\n", (APTR)address);
    }
-
-   SymCleanup(GetCurrentProcess());
+   ReleaseSRWLockExclusive(&glSymbolLock);
 }
 #endif
 
@@ -490,6 +501,15 @@ extern "C" int winIsDebuggerPresent(void)
 
 extern "C" void winShutdown(void)
 {
+   #ifndef NDEBUG
+      AcquireSRWLockExclusive(&glSymbolLock);
+      if (glSymbolsLoaded) {
+         SymCleanup(GetCurrentProcess());
+         glSymbolsLoaded = false;
+      }
+      ReleaseSRWLockExclusive(&glSymbolLock);
+   #endif
+
    if (glMsgWindow) { DestroyWindow(glMsgWindow); glMsgWindow = nullptr; }
    UnregisterClass(glMsgClass, nullptr);
 
@@ -863,49 +883,37 @@ extern "C" int winWaitForSingleObject(HANDLE Handle, int Time)
 }
 
 //********************************************************************************************************************
-// Return Values:
-//   -1 = Timeout
-//   -2 = A handle has been abandoned/freed/is invalid.  Handles[0] will be updated to reflect the bad handle.
-//   -3 = A message was received in the windows message queue.
-//   -4 = Unknown result returned from windows.
+// Query handle metadata on failure.  A second wait could consume an auto-reset event or acquire a mutex.
 
-extern "C" int winWaitForObjects(int Total, HANDLE *Handles, int Time, int8_t WinMsgs)
+WinWaitStatus winWaitForObjects(int Total, HANDLE const *Handles, int Time, int &Index)
 {
-   if (Time IS -1) Time = INFINITE;
+   Index = -1;
+   if ((Total < 1) or (Total >= MAXIMUM_WAIT_OBJECTS)) return WinWaitStatus::Failed;
 
-   int input_flags = WinMsgs ? (QS_INPUT|QS_POSTMESSAGE|QS_TIMER|QS_PAINT|QS_HOTKEY|QS_SENDMESSAGE) : 0;
-
+   constexpr DWORD input_flags = QS_INPUT|QS_POSTMESSAGE|QS_TIMER|QS_PAINT|QS_HOTKEY|QS_SENDMESSAGE;
    auto result = MsgWaitForMultipleObjects(Total, Handles, false, Time, input_flags);
-
-   if (result IS WAIT_TIMEOUT) return -1;
-   else if ((result >= WAIT_ABANDONED_0) and (result < WAIT_ABANDONED_0+Total)) {
-      Handles[0] = Handles[result - WAIT_ABANDONED_0];
-      return -2; // One of the handles has been abandoned (freed)
+   if (result IS WAIT_TIMEOUT) return WinWaitStatus::Timeout;
+   if (result IS WAIT_OBJECT_0 + Total) return WinWaitStatus::Message;
+   if (result < WAIT_OBJECT_0 + Total) {
+      Index = int(result - WAIT_OBJECT_0);
+      return WinWaitStatus::Signalled;
    }
-   else if ((result >= WAIT_OBJECT_0) and (result < WAIT_OBJECT_0+Total)) {
-      return result - WAIT_OBJECT_0; // Result is the index of the signalled handle
+   if ((result >= WAIT_ABANDONED_0) and (result < WAIT_ABANDONED_0 + Total)) {
+      Index = int(result - WAIT_ABANDONED_0);
+      // The wait granted ownership, but the protected data may be inconsistent.
+      ReleaseMutex(Handles[Index]);
+      return WinWaitStatus::Abandoned;
    }
-   else if (result IS WAIT_OBJECT_0+Total) {
-      return -3; // A message was received in the windows message queue
-   }
-   else {
-      if (auto error = GetLastError();error IS ERROR_INVALID_HANDLE) {
-         Handles[0] = 0; // Find out which handle is to blame
-         for (int i=0; i < Total; i++) {
-            if (MsgWaitForMultipleObjects(1, Handles+i, false, 1, (WinMsgs) ? QS_ALLINPUT : 0) IS result) {
-               if (GetLastError() IS ERROR_INVALID_HANDLE) {
-                  Handles[0] = Handles[i];
-                  break;
-               }
-            }
+   if ((result IS WAIT_FAILED) and (GetLastError() IS ERROR_INVALID_HANDLE)) {
+      for (int i = 0; i < Total; i++) {
+         DWORD flags;
+         if ((not GetHandleInformation(Handles[i], &flags)) and (GetLastError() IS ERROR_INVALID_HANDLE)) {
+            Index = i;
+            return WinWaitStatus::Invalid;
          }
-         return -2;
-      }
-      else {
-         fprintf(stderr, "MsgWaitForMultipleObjects(%d) result: %d, error: %s\n", (int)Total, (int)result, winFormatMessage(error).c_str());
-         return -4;
       }
    }
+   return WinWaitStatus::Failed;
 }
 
 //********************************************************************************************************************
@@ -989,6 +997,11 @@ extern "C" int winUnmapViewOfFile(void *Address)
 
 //********************************************************************************************************************
 
+static constexpr uint64_t file_size_bytes(DWORD High, DWORD Low)
+{
+   return (uint64_t(High) << 32) | Low;
+}
+
 extern "C" size_t winGetFileSize(char *Path)
 {
    WIN32_FIND_DATA find;
@@ -998,7 +1011,7 @@ extern "C" size_t winGetFileSize(char *Path)
       return 0;
    }
 
-   auto size = (find.nFileSizeHigh * (MAXDWORD+1)) + find.nFileSizeLow;
+   auto size = file_size_bytes(find.nFileSizeHigh, find.nFileSizeLow);
 
    FindClose(handle);
    return size;
@@ -1450,7 +1463,7 @@ extern "C" ERR winGetFileAttributesEx(const char *Path, int8_t *Hidden, int8_t *
    }
    else {
       *Folder = false;
-      *Size = (info.nFileSizeHigh * (MAXDWORD+1)) + info.nFileSizeLow;
+      *Size = file_size_bytes(info.nFileSizeHigh, info.nFileSizeLow);
    }
 
    if (LastWrite) convert_time(&info.ftLastWriteTime, LastWrite);
@@ -1945,25 +1958,28 @@ extern "C" int winGetUserName(STRING Buffer, int Length)
 
 //********************************************************************************************************************
 
+static int copy_user_folder(std::string_view Path, STRING Buffer, int Size)
+{
+   if ((not Buffer) or (Size <= 0)) return 0;
+   Buffer[0] = 0;
+   if (Path.empty()) return 0;
+
+   bool append = Path.back() != '\\';
+   auto required = Path.size() + size_t(append) + 1;
+   if (required > size_t(Size)) return 0;
+
+   memcpy(Buffer, Path.data(), Path.size());
+   int length = int(Path.size());
+   if (append) Buffer[length++] = '\\';
+   Buffer[length] = 0;
+   return length;
+}
+
 extern "C" int winGetUserFolder(STRING Buffer, int Size)
 {
-   LPITEMIDLIST list;
    char path[MAX_PATH];
-   int i = 0;
-   if (SHGetSpecialFolderLocation(nullptr, CSIDL_APPDATA, &list) IS NOERROR) {
-      if (SHGetPathFromIDList(list, path)) {
-         for (i=0; (i < Size-1) and (path[i]); i++) Buffer[i] = path[i];
-         if (Buffer[i-1] != '\\') Buffer[i++] = '\\';
-         Buffer[i] = 0;
-      }
-
-      LPMALLOC malloc;
-      if (SHGetMalloc(&malloc) IS NOERROR) { // An awkward (but necessary) method for freeing folder string
-         malloc->Free(list);
-         malloc->Release();
-      }
-   }
-   return i;
+   if (SHGetFolderPathA(nullptr, CSIDL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, path) != S_OK) path[0] = 0;
+   return copy_user_folder(path, Buffer, Size);
 }
 
 //********************************************************************************************************************
@@ -2538,7 +2554,7 @@ extern "C" int winScan(HANDLE *Handle, CSTRING Path, std::string &Name, long lon
       }
       else {
          *Dir = false;
-         *Size = (find.nFileSizeHigh * (MAXDWORD+1)) + find.nFileSizeLow;
+         *Size = file_size_bytes(find.nFileSizeHigh, find.nFileSizeLow);
       }
 
       if (find.dwFileAttributes & (FILE_ATTRIBUTE_SYSTEM|FILE_ATTRIBUTE_HIDDEN)) *Hidden = true;
@@ -2626,7 +2642,7 @@ extern "C" int winFileInfo(CSTRING Path, size_t *Size, struct DateTime *Time, in
       else *Folder = false;
    }
 
-   if (Size) *Size = (find.nFileSizeHigh * (MAXDWORD+1)) + find.nFileSizeLow;
+   if (Size) *Size = file_size_bytes(find.nFileSizeHigh, find.nFileSizeLow);
 
    if (Time) {
       if (find.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
@@ -3013,3 +3029,7 @@ extern "C" int winSetSystemTime(int16_t Year, int16_t Month, int16_t Day, int16_
       return 0; // Failure
    }
 }
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_tests_windows.cpp"
+#endif

@@ -123,7 +123,8 @@ constexpr int REG_EXPAND_SZ = 2;
 #define KEY_READ  0x20019
 #define KEY_WRITE 0x20006
 
-extern "C" DLLCALL int WINAPI RegOpenKeyExA(int,CSTRING,int,int,APTR *);
+extern "C" DLLCALL int WINAPI RegOpenKeyExA(intptr_t,CSTRING,int,int,APTR *);
+extern "C" DLLCALL int WINAPI RegCloseKey(APTR);
 extern "C" DLLCALL int WINAPI RegQueryValueExA(APTR,CSTRING,int *,int *,int8_t *,int *);
 extern "C" DLLCALL int WINAPI RegSetValueExA(APTR hKey, CSTRING lpValueName, int Reserved, int dwType, const void *lpData, int cbData);
 extern "C" DLLCALL int WINAPI RegEnumValueA(APTR hKey, int dwIndex, STRING lpValueName, int *lpcchValueName, int *lpReserved, int *lpType, int8_t *lpData, int *lpcbData);
@@ -1154,7 +1155,8 @@ static ERR TASK_GetEnv(extTask *Self, struct task::GetEnv *Args)
       };
 
       APTR keyhandle;
-      if (RegOpenKeyExA(key->Root, key->Folder.c_str(), 0, KEY_READ, &keyhandle)) return ERR::DoesNotExist;
+      if (RegOpenKeyExA(int32_t(key->Root), key->Folder.c_str(), 0, KEY_READ, &keyhandle)) return ERR::DoesNotExist;
+      auto close_key = kt::Defer([&] { RegCloseKey(keyhandle); });
 
       if (key->Entry.empty()) {
          char value_name[256];
@@ -1183,7 +1185,6 @@ static ERR TASK_GetEnv(extTask *Self, struct task::GetEnv *Args)
             Args->Value->push_back('\\');
          }
 
-         winCloseHandle(keyhandle);
          if (Args->Value->empty()) return ERR::DoesNotExist;
          return ERR::Okay;
       }
@@ -1199,7 +1200,6 @@ static ERR TASK_GetEnv(extTask *Self, struct task::GetEnv *Args)
             }
             else found = true;
          }
-         winCloseHandle(keyhandle);
 
          if (found) return ERR::Okay;
          else return ERR::DoesNotExist;
@@ -1503,7 +1503,8 @@ static ERR TASK_SetEnv(extTask *Self, struct task::SetEnv *Args)
 
       CSTRING entry = key->Entry.c_str();
       APTR keyhandle;
-      if (not RegOpenKeyExA(key->Root, key->Folder.c_str(), 0, KEY_READ|KEY_WRITE, &keyhandle)) {
+      if (not RegOpenKeyExA(int32_t(key->Root), key->Folder.c_str(), 0, KEY_READ|KEY_WRITE, &keyhandle)) {
+         auto close_key = kt::Defer([&] { RegCloseKey(keyhandle); });
          int type;
          if (not RegQueryValueExA(keyhandle, entry, 0, &type, nullptr, nullptr)) {
             // Numerical registry types can be converted into strings
@@ -1527,8 +1528,6 @@ static ERR TASK_SetEnv(extTask *Self, struct task::SetEnv *Args)
             }
          }
          else RegSetValueExA(keyhandle, entry, 0, REG_SZ, value.c_str(), value.size() + 1);
-
-         winCloseHandle(keyhandle);
       }
 
       return ERR::Okay;

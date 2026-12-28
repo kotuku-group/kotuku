@@ -1144,7 +1144,6 @@ extern "C" void winShutdown(void);
 extern "C" void winTerminateThread(WINHANDLE);
 extern "C" int winUnmapViewOfFile(APTR);
 extern "C" int winWaitForSingleObject(WINHANDLE, int);
-extern "C" int winWaitForObjects(int Total, WINHANDLE *, int Time, int8_t WinMsgs);
 extern "C" int winWaitThread(WINHANDLE, int);
 extern "C" int winDeleteFile(char *Path);
 extern "C" int winCheckDirectoryExists(CSTRING);
