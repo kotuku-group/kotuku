@@ -84,22 +84,12 @@ static extVectorViewport * get_drop_target_at_xy(extVectorScene *Scene, double X
 }
 
 //********************************************************************************************************************
-// Send input event(s) to client subscribers
+// Dispatch an input event to a single locked vector.  Returns true if any matching subscription was invoked or if
+// the vector became disabled or collecting.
 
-static void send_input_events(extVector *Vector, InputEvent *Event, bool Propagate = false)
+static bool dispatch_input_events(extVector *Vector, InputEvent *Event, bool SvgDeparture)
 {
-   // A vector can become ineligible while hovered or captured. Complete that SVG input sequence.
-   const bool svg_departure = (Vector->pointer_events() != VPE::AUTO) and
-      ((Event->Type IS JET::CROSSED_OUT) or
-       ((Event->Type IS JET::LMB) and (not Event->Value) and (Vector->UID != Event->OverID)));
-   if (not svg_departure and input_disabled(Vector)) return;
-
-   if (not Vector->InputSubscriptions) {
-      if ((Propagate) and (Vector->Parent) and (Vector->Parent->Class->BaseClassID IS CLASSID::VECTOR)) {
-         send_input_events((extVector *)Vector->Parent, Event, true);
-      }
-      return;
-   }
+   if ((not Vector->InputSubscriptions) or ((Vector->InputMask & Event->Mask) IS JTYPE::NIL)) return false;
 
    // Callbacks can add or remove subscriptions on this vector, either directly or from nested message processing.
    // Additions are appended and removals only clear their entry while InputDispatchDepth is set, so entry positions
@@ -123,7 +113,7 @@ static void send_input_events(extVector *Vector, InputEvent *Event, bool Propaga
 
    bool consumed = false;
    for (size_t index=0; index < subscriptions.size(); index++) {
-      if (not svg_departure and input_disabled(Vector)) return;
+      if (consumed and not SvgDeparture and input_disabled(Vector)) return true;
       if (not subscriptions[index].Callback.defined()) continue; // Removed during this traversal
 
       if (subscriptions[index].Callback.Context->terminating()) {
@@ -151,6 +141,8 @@ static void send_input_events(extVector *Vector, InputEvent *Event, bool Propaga
          }), result);
       }
 
+      if (Vector->collecting()) return true;
+
       // The callback may have unsubscribed itself, in which case its entry is already cleared.
 
       if ((result IS ERR::Terminate) and (subscriptions[index].Callback.defined())) {
@@ -158,12 +150,37 @@ static void send_input_events(extVector *Vector, InputEvent *Event, bool Propaga
       }
    }
 
-   // Wheel events bubble-up if they are not intercepted by the target vector.
+   return consumed;
+}
 
-   if ((not consumed) and ((Event->Type IS JET::WHEEL) or (Event->Type IS JET::WHEEL_X))) {
-      if ((Vector->Parent) and (Vector->Parent->Class->BaseClassID IS CLASSID::VECTOR)) {
-         send_input_events((extVector *)Vector->Parent, Event, true);
-      }
+//********************************************************************************************************************
+// Send input event(s) to client subscribers
+
+static void send_input_events(extVector *Vector, InputEvent *Event)
+{
+   // A vector can become ineligible while hovered or captured. Complete that SVG input sequence.
+   const bool svg_departure = (Vector->pointer_events() != VPE::AUTO) and
+      ((Event->Type IS JET::CROSSED_OUT) or
+       ((Event->Type IS JET::LMB) and (not Event->Value) and (Vector->UID != Event->OverID)));
+   if (not svg_departure and input_disabled(Vector)) return;
+
+   if (dispatch_input_events(Vector, Event, svg_departure)) return;
+
+   // Wheel events bubble-up if they are not intercepted by the target vector.  Walk ancestors without locking until
+   // one has a matching subscription, then lock it through dispatch and subscription cleanup since a wheel callback
+   // can free the entire branch containing the control.
+
+   if ((Event->Type != JET::WHEEL) and (Event->Type != JET::WHEEL_X)) return;
+
+   for (auto node = Vector->Parent; node and (node->Class->BaseClassID IS CLASSID::VECTOR);
+        node = ((extVector *)node)->Parent) {
+      auto ancestor = (extVector *)node;
+      if (ancestor->collecting()) break;
+      if ((not ancestor->InputSubscriptions) or ((ancestor->InputMask & Event->Mask) IS JTYPE::NIL)) continue;
+
+      kt::ScopedObjectLock<extVector> lock(ancestor);
+      if (not lock.granted() or ancestor->collecting()) break;
+      if (dispatch_input_events(ancestor, Event, false)) return;
    }
 }
 

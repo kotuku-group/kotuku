@@ -62,6 +62,33 @@ end
    assert(surface.cursor is c.cursor, 'Nested movement must retain the newest cursor')
 end
 
+-- Reloading a document can remove the whole panel from a control's wheel callback.  The pointer is over a
+-- descendant, so the scene has to propagate the event to the control before the panel disappears.
+
+@Test function WheelCallbackFreesPanel()
+   local surface <close>, panel, b, c, scene = newScene()
+   local control = panel.new('VectorViewport', { width=30, height=30 })
+   local group = control.new('VectorGroup', { })
+   local target = group.new('VectorRectangle', { width=30, height=30, fill='blue' })
+   local target_id = target.id
+   local recipient, wheels = 0, 0
+   check target.mtSubscribeInput(JTYPE_MOVEMENT, function(Vector, Msg) end)
+   check control.mtSubscribeInput(JTYPE_EXT_MOVEMENT, function(Vector, Msg)
+      recipient = Msg.recipientID
+      wheels++
+      panel.free()
+   end)
+   check control.mtSubscribeInput(JTYPE_EXT_MOVEMENT, function(Vector, Msg) wheels++ end)
+   drawScene(surface, scene)
+
+   feed(scene, JET_WHEEL, 1, 0)
+   assert(recipient is target_id, 'The wheel event must bubble from the shape to its control')
+   assert(wheels is 1, 'Removing the panel must stop delivery to the remaining control subscribers')
+   assert(not obj.find(target_id), 'The wheel target must be released after dispatch')
+   feed(scene, JET_ABS_XY, 45, 15)
+   assert(surface.cursor is b.cursor, 'The next movement must reach the surviving viewport')
+end
+
 @Test function WheelDuringMovementPreservesCursor()
    local surface <close>, a, b, c, scene = newScene()
    local wheels = 0
