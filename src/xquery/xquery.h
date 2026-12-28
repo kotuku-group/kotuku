@@ -35,6 +35,9 @@ enum class BinaryOperationKind {
    VALUE_LE,
    VALUE_GT,
    VALUE_GE,
+   NODE_IS,
+   NODE_BEFORE,
+   NODE_AFTER,
    ADD,
    SUB,
    MUL,
@@ -85,6 +88,9 @@ enum class XPathTokenType {
    LESS_EQUAL,        // <=
    GREATER_THAN,      // >
    GREATER_EQUAL,     // >=
+   NODE_IS,           // is
+   NODE_BEFORE,       // <<
+   NODE_AFTER,        // >>
    EQ,                // eq
    NE,                // ne
    LT,                // lt
@@ -173,7 +179,9 @@ enum class XPathTokenType {
    EMPTY_TAG_CLOSE,   // />
 
    // Special tokens
-   DIRECT_PI,         // processing instruction inside a direct element constructor
+   DIRECT_PI,         // direct processing instruction
+   DIRECT_COMMENT,    // direct XML comment
+   CDATA,             // literal content with no references or enclosed expressions
    TEXT_CONTENT,      // literal content inside direct constructors
    QUESTION_MARK,     // ? occurrence indicator
    LOOKUP,            // ? lookup operator
@@ -425,6 +433,7 @@ struct XPathNode {
    std::optional<XPathConstructorInfo> constructor_info;
    std::unique_ptr<XPathNode> name_expression;
    bool order_clause_is_stable = false;
+   bool contains_cdata = false;
    std::optional<XPathOrderSpecOptions> order_spec_options;
    std::optional<XPathGroupKeyInfo> group_key_info;
    std::optional<XPathTypeswitchCaseInfo> typeswitch_case_info;
@@ -697,6 +706,7 @@ class XPathParser {
    private:
    std::vector<XPathToken> tokens;
    size_t current_token;
+   bool xquery_literals = false;
    void prepare_tokens(TokenBlock TokenList);
 
    // Grammar rule methods
@@ -711,8 +721,7 @@ class XPathParser {
    std::unique_ptr<XPathNode> parse_count_clause();
    std::unique_ptr<XPathNode> parse_or_expr();
    std::unique_ptr<XPathNode> parse_and_expr();
-   std::unique_ptr<XPathNode> parse_equality_expr();
-   std::unique_ptr<XPathNode> parse_relational_expr();
+   std::unique_ptr<XPathNode> parse_comparison_expr();
    std::unique_ptr<XPathNode> parse_instance_of_expr();
    std::unique_ptr<XPathNode> parse_range_expr();
    std::unique_ptr<XPathNode> parse_additive_expr();
@@ -764,7 +773,7 @@ class XPathParser {
    bool parse_import_statement(XQueryProlog &prolog);
    bool parse_import_module_decl(XQueryProlog &prolog);
    bool parse_import_schema_decl();
-   std::optional<std::string> parse_qname_string();
+   std::optional<std::string> parse_qname_string(bool AllowWildcard = false);
    std::optional<std::string> parse_ncname();
    std::optional<std::string> parse_string_literal_value();
 
@@ -790,6 +799,7 @@ class XPathParser {
       return peek().type IS type;
    }
 
+   [[nodiscard]] bool has_qname_suffix(size_t Index, bool AllowWildcard = false) const;
    [[nodiscard]] bool is_function_call_ahead(size_t Index) const;
 
    [[nodiscard]] inline bool match(XPathTokenType type) {
@@ -1156,7 +1166,10 @@ class AxisEvaluator {
    bool is_before_in_document_order(XTag *Node1, XTag *Node2);
 
    // Utility methods
-   static AxisType parse_axis_name(std::string_view AxisName);
+   static std::optional<AxisType> lookup_axis_name(std::string_view AxisName);
+   static AxisType parse_axis_name(std::string_view AxisName) {
+      return lookup_axis_name(AxisName).value_or(AxisType::CHILD);
+   }
 
    // Capacity estimation helper
    size_t estimate_result_size(AxisType Axis, XTag *ContextNode);

@@ -57,7 +57,7 @@ namespace
       }
 
       for (auto &child : Node->Children) {
-         if (child.Attribs.empty()) continue;
+         if (child.Attribs.empty() or ((child.Flags & (XTF::COMMENT | XTF::INSTRUCTION)) != XTF::NIL)) continue;
 
          if (child.Attribs[0].isContent()) {
             Output.append(child.Attribs[0].Value);

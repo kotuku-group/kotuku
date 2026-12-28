@@ -4,6 +4,20 @@ local ARRAY_NAMESPACE = 'http://www.w3.org/2005/xpath-functions/array'
 local MAP_ARRAY_DECLARE = 'declare namespace map = "' .. MAP_NAMESPACE .. '"; ' ..
    'declare namespace array = "' .. ARRAY_NAMESPACE .. '"; '
 
+@Test function MapKeySeparators()
+   local xml <close> = obj.new('xml', { statement='<r id="key"><n>key</n></r>' })
+   for source, expected in pairs({
+      ['map:size(map { /r/n : 7 })'] = '1',
+      ['map:size(map { /r/@id:7 })'] = '1',
+      ['map:size(map { /r/* (: separator :) : 7 })'] = '1',
+      ['map:get(map { /r/n : count(/r) }, "key")'] = '1',
+      ['let $k := "key" return map:get(map { $k : 7 }, $k)'] = '7'
+   }) do
+      local err, result = xml.mtEvaluate(MAP_ARRAY_DECLARE .. source)
+      assert(err is ERR_Okay and result is expected, f'{source} returned {result} with {xml.errorMsg}')
+   end
+end
+
 @Test function MapFunctions()
    local xq = obj.new('xquery')
 

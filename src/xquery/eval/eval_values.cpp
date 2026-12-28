@@ -1404,7 +1404,9 @@ std::optional<XTag> XPathEvaluator::build_direct_element_node(const XPathNode *N
 
       if (child->type IS XQueryNodeType::CONSTRUCTOR_CONTENT) {
          if (not child->value.empty()) {
-            auto text_value = prepare_constructor_text(child->value, true);
+            // CDATA characters never count as boundary whitespace, even in a whitespace-only text node.
+            auto text_value = child->contains_cdata ? std::optional(child->value) :
+               prepare_constructor_text(child->value, true);
             if (not text_value.has_value()) continue;
             if (text_value->find('&') != std::string::npos) {
                if (decode_references(XMF::NIL, *text_value, *text_value) != ERR::Okay) return std::nullopt;
