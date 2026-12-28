@@ -11,6 +11,7 @@ static const struct FieldDef clPavingFXLAY[] = {
    { "Octagon", 0x00000007 },
    { "Ashlar", 0x00000008 },
    { "Diamond", 0x00000009 },
+   { "French", 0x0000000a },
    { nullptr, 0 }
 };
 

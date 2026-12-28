@@ -4674,6 +4674,44 @@ end
    end
 end
 
+@Test global function PavingFrenchLayoutAndAnimation()
+   local svg <close> = document('<xvg:fePaving layout="stack">' ..
+      '<set attributeName="layout" to="french" dur="2s"/></xvg:fePaving>', nil, 64, KOTUKU_NS)
+   local paving = pavingFX(svg)
+   for time in values(array<double> { 1, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      assert(paving.layout is (time < 2 ? LAY_FRENCH : LAY_STACK), f'Unexpected animated layout at {time}')
+   end
+
+   -- Verify multi-cell stone identity: the 3x2 stone at (0..2, 0..1) and 2x3 stone at (3..4, 1..3)
+   -- must each share one uniform ID across all of their unit cells, distinct from neighbouring stones.
+   local filter_units = 'filterUnits="userSpaceOnUse"'
+   local id_svg <close> = document(
+      '<xvg:fePaving layout="french" mode="id" seed="7" elementSize="8 8" jointWidth="0"/>',
+      nil, 64, KOTUKU_NS, filter_units)
+   local id_bmp <close> = draw(id_svg, 64)
+   local function sampleID(X, Y)
+      return mGfx.ReadRGBPixel(id_bmp, X, Y).red
+   end
+
+   local s3x2 = sampleID(4, 4)
+   assert(sampleID(12, 4) is s3x2 and sampleID(20, 4) is s3x2 and sampleID(20, 12) is s3x2,
+      '3x2 French stone must share one uniform ID across all 6 cells')
+   local s2x3 = sampleID(28, 12)
+   assert(sampleID(36, 12) is s2x3 and sampleID(28, 20) is s2x3 and sampleID(36, 28) is s2x3,
+      '2x3 French stone must share one uniform ID across all 6 cells')
+   assert(s3x2 != s2x3, 'Adjacent 3x2 and 2x3 French stones must have distinct IDs')
+
+   -- Verify bevelled height respects multi-row stone height (centre of 2x3 stone is flat plateau,
+   -- while the horizontal boundary between cells (3,1) and (3,2) inside the 2x3 stone has NO joint).
+   local h_svg <close> = document(
+      '<xvg:fePaving layout="french" mode="height" seed="7" elementSize="8 8" jointWidth="2" bevelWidth="2"/>',
+      nil, 64, KOTUKU_NS, filter_units)
+   local h_bmp <close> = draw(h_svg, 64)
+   assert(mGfx.ReadRGBPixel(h_bmp, 32, 16).red is 255, 'Interior seam of 2x3 French stone must remain full plateau height')
+   assert(mGfx.ReadRGBPixel(h_bmp, 24, 12).red is 0, 'Outer joint between 3x2 and 2x3 French stones must be joint height')
+end
+
 @Test global function PavingPeriodTilesSeamlessly()
    local filter_units = 'filterUnits="userSpaceOnUse"'
    for _, case in array<table> {
@@ -4690,7 +4728,14 @@ end
       { layout='octagon', attrs='layout="octagon" seed="19" elementSize="16" period="2 2" ' ..
          'jointWidth="0.2" cornerRadius="2" lightJitter="0.12"', w=32, h=32 },
       { layout='ashlar', attrs='layout="ashlar" seed="20" elementSize="16 8" period="3 2" ' ..
-         'jointWidth="0.2" lightJitter="0.12"', w=48, h=16 }
+         'jointWidth="0.2" lightJitter="0.12"', w=48, h=16 },
+      { layout='french', attrs='layout="french" seed="21" elementSize="8 8" period="1 1" ' ..
+         'jointWidth="0.5" cornerRadius="1" lightJitter="0.12"', w=48, h=48 },
+      -- Pixel centres exactly on a joint edge must stay on the same side of the ID and height thresholds.
+      { layout='french', attrs='layout="french" mode="id" seed="7" elementSize="10" period="1 1" ' ..
+         'jointWidth="1"', w=60, h=60 },
+      { layout='french', attrs='layout="french" mode="height" elementSize="5 6.5" period="1 1" ' ..
+         'jointWidth="1" bevelWidth="0"', w=30, h=39 }
    } do
       local tiled_svg <close> = document(
          f'<xvg:fePaving {case.attrs} x="0" y="0" width="{case.w}" height="{case.h}"/><feTile/>',
@@ -4701,7 +4746,7 @@ end
       local tiled <close> = draw(tiled_svg, 64)
       local reference <close> = draw(field_svg, 64)
       local diff = imageDifference(tiled, reference)
-      assert(diff is 0, f'{case.layout}: one tiled period must match the unbounded field (max difference {diff})')
+      assert(diff is 0, f'{case.attrs}: one tiled period must match the unbounded field (max difference {diff})')
 
       -- Confirm non-trivial colour variation within the period so the comparison is not vacuously flat.
       local first = mGfx.ReadRGBPixel(reference, 4, 4)

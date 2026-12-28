@@ -457,7 +457,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'HEXAGON: Interlocking hexagonal tiles in staggered rows.',
     'OCTAGON: Octagonal tiles with smaller diamond-shaped inserts.',
     'ASHLAR: Straight courses of seeded, variable-length rectangular stones.',
-    'DIAMOND: Inclined diamond checkerboard alternating ElementColour and AlternateColour.')
+    'DIAMOND: Inclined diamond checkerboard alternating ElementColour and AlternateColour.',
+    'FRENCH: Interlocking 6x6 modular paving of 1x1, 1x2, 2x1, 2x2, 2x3 and 3x2 rectangular stones.')
 
   enums('LMD', { type='int', start=0, comment='Content modes for PavingFX.' },
     'COLOUR: Draw coloured elements and joints, with optional ElementMap, JointMap and OKLCH variation.',
