@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-28 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+  <title>Flat Stone</title>
+  <desc>Seamless flat stone with distorted facets and a high-pass mask for worn reflective patches.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Pattern">
+        <xvg:param name="seed" type="number" default="17783" min="1" max="99999" label="Seed" step="1"/>
+        <xvg:param name="size" type="number" default="1.17188" min="0.1" max="4" step="0.1" label="Size"/>
+      </xvg:group>
+
+      <xvg:group label="Stone">
+        <xvg:param name="colour1" type="colour" default="#bfc1be" label="Colour 1"/>
+        <xvg:param name="colour2" type="colour" default="#634f57" label="Colour 2"/>
+        <xvg:param name="radius" type="number" default="0.83" min="0" max="1" step="0.01" label="Radius"/>
+        <xvg:param name="weary" type="number" default="0.7" min="0" max="1" step="0.01" label="Wear"/>
+        <xvg:param name="roughness" type="number" default="0.220539" min="0" max="1" step="0.01" label="Roughness"/>
+        <xvg:param name="details" type="number" default="0.39" min="0" max="1" step="0.01" label="Details"
+          expr="1 + round(5 * $details)"/>
+        <xvg:param name="distortion" type="number" default="0.62" min="0" max="1" step="0.01" label="Distortion"/>
+      </xvg:group>
+
+      <xvg:group label="Finish">
+        <xvg:param name="height" type="number" default="0.31847" min="0" max="1" step="0.01" label="Height"/>
+        <xvg:param name="metallic" type="number" default="1" min="0" max="1" step="0.01" label="Metallic"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="environment" type="string" default="Studio" strict="false"
+          label="Environment" desc="Bundled environment name or path, or none for neutral lighting."/>
+        <xvg:param name="rotation" type="number" default="338.103" min="0" max="360" step="1" label="Rotation"/>
+        <xvg:param name="brightness" type="number" default="1.86389" min="0" max="4" step="0.05" label="Brightness"/>
+        <xvg:param name="envSaturation" type="number" default="0.673283" min="0" max="2" step="0.01"
+          label="Environment Saturation"/>
+        <xvg:param name="exposure" type="number" default="1" min="0" max="4" step="0.01" label="Exposure"/>
+        <xvg:param name="gain" type="number" default="1.01" min="0" max="4" step="0.01" label="Gain"/>
+        <xvg:param name="shine" type="number" default="0.345" min="0" max="1" step="0.01" label="Shine"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="finishMetal" expr="xvg:clamp($metallic, 0, 1)"/>
+    <xvg:let name="count" expr="max((1, round(123 * $size)))"/>
+    <xvg:let name="origin" expr="512 * (($seed * 37) mod 103)"/>
+    <xvg:let name="amount" expr="15.5 * $distortion div $size"/>
+    <xvg:let name="warpX" expr="18 * $size"/>
+    <xvg:let name="warpY" expr="210 * $size"/>
+    <xvg:let name="pigmentX" expr="0.398 * 3.7 * $size"/>
+    <xvg:let name="pigmentY" expr="3.7 * $size"/>
+    <xvg:let name="reliefDepth" expr="170 * $height div $size"/>
+
+    <xvg:let name="scene" expr="if (lower-case($environment) = ('', 'none')) then '#neutralEnvironment'
+      else if (contains($environment, ':') or contains($environment, '.')) then $environment
+      else concat('environments:', $environment, '.svg')"/>
+
+    <rect id="neutralEnvironment" width="512" height="512" fill="#777"/>
+
+    <filter id="stoneFlatStoneFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB" xvg:precision="hdr">
+      <xvg:maps diffuse="albedo" bump="relief" bumpScale="{$reliefDepth}" normal="reliefNormal"
+        reflectivity="wear" metallic="stoneMetallic" roughness="stoneRoughness"/>
+
+      <xvg:feMath in="none" valueA="0.687" operator="add" valueB="0" result="stoneRoughness"/>
+
+      <!-- The bevel and plateau height share a lattice with a whole number of cells per tile. -->
+
+      <xvg:feCellular mode="edge" seed="{$seed + 3416}" cellSize="{512 div $count}" period="{$count}"
+        octaveProfile="Linear(end=0.17)" numOctaves="{$details}" persistence="{$roughness}"
+        outputMode="height" result="bevel"/>
+
+      <xvg:feCellular mode="cell" seed="{$seed + 3416}" cellSize="{512 div $count}" period="{$count}"
+        numOctaves="{$details}" persistence="{$roughness}" outputMode="height" result="plateaux"/>
+
+      <xvg:feMath in="bevel" in2="plateaux" operator="multiply" result="facets"/>
+      <xvg:feGrade in="facets" outputBlack="0.318" outputWhite="0.83" result="stones"/>
+
+      <!-- Each distortion axis repeats after 512 units, so the warped facets still meet across the tile. -->
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 22439}" origin="{$origin}"
+        baseFrequency="{$warpX div 512} {$warpY div 512}" period="{$warpX} {$warpY}" numOctaves="2" persistence="0.7"
+        normalise="true" outputMode="height" result="jx"/>
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 22440}" origin="{$origin}"
+        baseFrequency="{$warpX div 512} {$warpY div 512}" period="{$warpX} {$warpY}" numOctaves="2" persistence="0.7"
+        normalise="true" outputMode="height" result="jy"/>
+
+      <xvg:feTransform in="stones" edgeMode="repeat" resampleMethod="bilinear" result="relief">
+        <xvg:param target="xOffset" in="jx" min="{-$amount}" max="{$amount}"/>
+        <xvg:param target="yOffset" in="jy" min="{-$amount}" max="{$amount}"/>
+      </xvg:feTransform>
+
+      <!-- A high pass drives the worn finish and the local reflectivity. -->
+
+      <feGaussianBlur in="relief" stdDeviation="{(1.5 + 6 * $radius) div $size}" edgeMode="wrap"
+        xvg:outputMode="height" result="low"/>
+
+      <xvg:feMath in="relief" in2="low" operator="subtract" result="detail"/>
+      <xvg:feMath in="detail" operator="multiply" valueB="{1 + 0.9 * $weary}" result="boost"/>
+      <xvg:feMath in="boost" operator="add" valueB="0.5" result="rawWear"/>
+      <xvg:feMath in="rawWear" operator="clamp" valueB="0" valueC="1" result="wear"/>
+      <xvg:feMath in="wear" operator="multiply" valueB="{0.22 * $finishMetal}" result="stoneMetallic"/>
+
+      <!-- Blend the pigment noise at the tile edges to retain its stretch at small scales.  At a phase of zero every
+           octave shares one gradient at the origin, which adds up to a hard edge along the tile join.  Thirds keep
+           each octave between lattice layers, as the phase doubles with the frequency. -->
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 3172}" origin="{$origin}"
+        baseFrequency="{$pigmentX div 512} {$pigmentY div 512}" period="{$pigmentX} {$pigmentY}" blend="true"
+        phase="{10 div 3}" amplitude="3.62" offset="-1.31"
+        numOctaves="9" persistence="0.93" normalise="true" outputMode="height" result="clouds"/>
+
+      <xvg:feGradientMap in="clouds" result="stone">
+        <stop offset="0" stop-color="param(colour2)"/>
+        <stop offset="1" stop-color="param(colour1)"/>
+      </xvg:feGradientMap>
+
+      <xvg:feGradientMap in="wear" result="polish">
+        <stop offset="0" stop-color="#000"/>
+        <stop offset="1" stop-color="#fff"/>
+      </xvg:feGradientMap>
+
+      <!-- Reduce the high-pass contribution to approximate the anti-aliased surface colour. -->
+
+      <feBlend in="polish" in2="stone" mode="hard-light" xvg:amount="0.065" result="albedo"/>
+
+      <feImage href="{$scene}" width="512" height="512" preserveAspectRatio="none" result="lights"/>
+
+      <feGaussianBlur in="lights" stdDeviation="3" edgeMode="wrap" result="env"/>
+
+      <xvg:feEdge in="relief" method="central" edgeMode="repeat" heightScale="{$reliefDepth}"
+        outputMode="normal" result="reliefNormal"/>
+
+      <xvg:feLighting in="relief" surfaceScale="{$reliefDepth div 2}"
+        in2="albedo" normalMap="reliefNormal" matcap="#env" matcapMode="environment"
+        matcapProjection="equirectangular" matcapSaturation="{$envSaturation}" matcapRotation="{$rotation + 180}"
+        matcapBrightness="{$brightness * $exposure}" materialModel="standard" metalness="{$finishMetal}"
+        roughness="0.13" reflectivityMap="wear" features="none" result="reflected"/>
+
+      <xvg:feMath in="albedo" in2="reflected" operator="lerp" valueC="0.22" outputMode="image" result="body"/>
+
+      <!-- Compute the strongest highlights separately from the blurred environment when shine is enabled. -->
+
+      <xvg:query><![CDATA[
+        if ($shine != 0) then (
+          <xvg:feEdge in="relief" method="central" edgeMode="repeat" heightScale="{62 * $height}"
+            outputMode="normal" result="facetsNormal"/>,
+          <xvg:feLighting in="relief" in2="albedo" normalMap="facetsNormal"
+            materialModel="standard" diffuseConstant="0" features="none" roughness="0.687"
+            reflectivityMap="wear" metalness="{$finishMetal}" specularConstant="2.6" result="glints">
+            <feDistantLight azimuth="{$rotation + 45}" elevation="35"/>
+            <feDistantLight azimuth="{$rotation + 225}" elevation="20"/>
+          </xvg:feLighting>,
+          <xvg:feMath in="body" in2="glints" operator="lerp" valueC="{$shine}" outputMode="image" result="polished"/>
+        ) else ()
+      ]]></xvg:query>
+
+      <!-- The metallic presets lose diffuse light on the more reflective faces. -->
+
+      <xvg:feMath in="boost" operator="multiply" valueB="{-0.06 * $metallic}" result="loss"/>
+      <xvg:feMath in="{if ($shine = 0) then 'body' else 'polished'}" in2="loss" operator="add"
+        outputMode="image" result="lit"/>
+      <xvg:feMath in="lit" operator="multiply" valueB="{0.42 * $gain}" outputMode="image" result="litStone"/>
+      <xvg:feToneMap in="litStone" operator="pbrNeutral"/>
+    </filter>
+
+    <pattern id="pidStoneFlatStone" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
+      <rect width="512" height="512" filter="url(#stoneFlatStoneFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="512" height="512" filter="url(#stoneFlatStoneFX)"/>
+</svg>

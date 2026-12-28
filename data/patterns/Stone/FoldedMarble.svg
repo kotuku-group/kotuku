@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-28 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="1024" viewBox="0 0 1024 1024" preserveAspectRatio="xMidYMid slice">
+  <title>Folded Marble</title>
+  <desc>Fine veins follow the folds of long mineral bands.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Stone">
+        <xvg:param name="seed" type="int" default="1" min="1" max="99999" label="Seed"/>
+        <xvg:param name="sizeFactor" type="int" default="1" min="1" max="8" step="1" label="Repeats"
+          expr="max((1, $sizeFactor))"/>
+        <xvg:param name="relief" type="number" default="0.5" min="0" max="2" step="0.01" label="Relief"/>
+      </xvg:group>
+
+      <xvg:group label="Colours">
+        <xvg:param name="marbleMain" type="colour" default="white" label="Marble Base"/>
+        <xvg:param name="marbleDetail" type="colour" default="#3f4e1d" alpha="false" label="Marble Detail"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="environment" type="string" default="Studio" strict="false" label="Environment"
+          desc="Bundled environment name or path, or none for neutral lighting."/>
+        <xvg:param name="envBrightness" type="number" default="1" min="0" max="4" step="0.05"
+          label="Environment Brightness"/>
+        <xvg:param name="envSaturation" type="number" default="1" min="0" max="2" step="0.01"
+          label="Environment Saturation"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="unit" expr="$sizeFactor div 512"/>
+    <xvg:let name="slope" expr="$relief div $unit"/>
+
+    <xvg:let name="scene" expr="if (lower-case($environment) = ('', 'none')) then '#foldedMarbleNeutral'
+      else if (contains($environment, ':') or contains($environment, '.')) then $environment
+      else concat('environments:', $environment, '.svg')"/>
+
+    <rect id="foldedMarbleNeutral" width="512" height="512" fill="#777"/>
+
+    <filter id="stoneFoldedMarbleFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="1024" height="1024" color-interpolation-filters="sRGB" xvg:precision="hdr">
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{2 * $slope}" normal="normals" reflectivity="reflection"
+        metallic="finishMetallic" roughness="finishRoughness"/>
+      <xvg:feMath in="none" valueA="0.01" operator="add" valueB="0" result="finishMetallic"/>
+      <xvg:feMath in="none" valueA="0.75" operator="add" valueB="0" result="finishRoughness"/>
+      <xvg:feMath in="none" valueA="0" operator="add" valueB="0" result="reflection"/>
+
+      <!-- Both cellular lattices repeat every 512 units. Double the cell sizes and blur radius on a
+           half-resolution grid so one period fills the buffer. Repeat it at 1:1 before bending the veins. -->
+      <xvg:feCellular mode="f2-f1" metric="chebyshev" seed="{$seed}"
+        cellSize="{64 div $sizeFactor} {512 div $sizeFactor}" period="{16 * $sizeFactor} {2 * $sizeFactor}"
+        numOctaves="5" persistence="0.36" octaveProfile="Gamma(gamma=0.3)" outputMode="height"
+        resolutionScale="0.5" result="blocks"/>
+      <xvg:feGrade in="blocks" blackPoint="0.14" whitePoint="0.92" outputBlack="0.68" outputWhite="-0.07"
+        resolutionScale="0.5" result="streaks"/>
+      <xvg:feCellular mode="f2-f1" seed="{$seed}" cellSize="{102.4 div $sizeFactor} {1024 div (15 * $sizeFactor)}"
+        period="{10 * $sizeFactor} {15 * $sizeFactor}" numOctaves="6" persistence="0.82"
+        octaveProfile="Linear(end=0.22)" outputMode="height" resolutionScale="0.5" result="cells"/>
+      <xvg:feGrade in="cells" blackPoint="0.24" whitePoint="1" outputWhite="0.694"
+        resolutionScale="0.5" result="web"/>
+      <xvg:feMath in="streaks" operator="multiply" in2="web" resolutionScale="0.5" result="veins"/>
+      <feGaussianBlur in="veins" stdDeviation="{1 div $sizeFactor}" edgeMode="wrap"
+        xvg:outputMode="height" xvg:resolutionScale="0.5" result="softVeins"/>
+      <xvg:feMath in="veins" operator="lerp" in2="softVeins" valueC="0.27"
+        resolutionScale="0.5" result="veinTile"/>
+      <xvg:feLookup in="veinTile" scaleX="2" scaleY="2" edgeMode="repeat" antialias="false" result="veinPattern"/>
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 1}" baseFrequency="{21 * $unit} {9 * $unit}"
+        period="{21 * $sizeFactor} {9 * $sizeFactor}" numOctaves="6" persistence="0.61" angle="195"
+        outputMode="height" result="drift"/>
+
+      <!-- Bend the mineral bands with a broad, seamless noise field. A narrow contour of the same
+           field draws darker veins along the folds. -->
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 75}" baseFrequency="{1.5 * $unit} {2.5 * $unit}"
+        period="{3 * $sizeFactor} {5 * $sizeFactor}" numOctaves="7" persistence="0.5"
+        outputMode="height" result="flow"/>
+      <xvg:feTransform in="veinPattern" edgeMode="repeat" resampleMethod="bilinear" result="mineral">
+        <xvg:param target="xOffset" in="flow" min="{-88 div $sizeFactor}" max="{88 div $sizeFactor}"/>
+        <xvg:param target="yOffset" in="drift" min="{-6 div $sizeFactor}" max="{6 div $sizeFactor}"/>
+      </xvg:feTransform>
+      <xvg:feMath in="flow" operator="subtract" valueB="0.53" result="seam"/>
+      <xvg:feMath in="seam" operator="abs" result="distance"/>
+      <xvg:feMath in="distance" operator="smoothstep" valueB="0.022" valueC="0" result="vein"/>
+      <xvg:feMath in="vein" operator="multiply" valueB="0.13" result="trace"/>
+      <xvg:feMath in="mineral" operator="add" in2="trace" result="rawInclusions"/>
+      <xvg:feMath in="rawInclusions" operator="clamp" valueB="0" valueC="1" result="clampedInclusions"/>
+      <xvg:feMath in="clampedInclusions" operator="pow" valueB="0.6" result="inclusions"/>
+
+      <feFlood flood-color="param(marbleMain)" result="main"/>
+      <feFlood flood-color="param(marbleDetail)" result="detail"/>
+      <xvg:feMath in="main" operator="lerp" in2="detail" in3="inclusions" outputMode="image" result="albedo"/>
+
+      <!-- Fine grain follows the same drift as the veins. -->
+      <xvg:feMath in="drift" operator="subtract" valueB="0.5" result="signedDrift"/>
+      <xvg:feMath in="signedDrift" operator="multiply" valueB="0.00034" result="fineGrain"/>
+      <xvg:feMath in="fineGrain" operator="add" valueB="0.5" result="height"/>
+      <xvg:feEdge in="height" method="central" edgeMode="repeat" heightScale="{2 * $slope}"
+        outputMode="normal" result="normals"/>
+
+      <feImage href="{$scene}" width="512" height="512" preserveAspectRatio="none" result="sky"/>
+      <xvg:feLighting in="height" in2="albedo" normalMap="normals" features="none"
+        color-interpolation-filters="linearRGB" materialModel="standard" metalness="0.01"
+        roughness="0.75" reflectivity="0" fresnel="0.29" diffuseConstant="1"
+        specularConstant="0.9" ambient="#494e59" matcap="#sky" matcapMode="environment"
+        matcapProjection="equirectangular" matcapRotation="180" matcapBrightness="{$envBrightness}"
+        matcapSaturation="{$envSaturation}" result="lit">
+        <feDistantLight azimuth="217" elevation="50" xvg:intensity="0.67"/>
+      </xvg:feLighting>
+
+      <feGaussianBlur in="lit" stdDeviation="{0.5 div $sizeFactor}" edgeMode="wrap" result="aa"/>
+      <xvg:feMath in="lit" operator="lerp" in2="aa" valueC="0.207" outputMode="image" result="filtered"/>
+      <xvg:feGrade in="filtered" blackPoint="0.006" gamma="0.93" saturation="0.10" result="graded"/>
+      <xvg:feToneMap in="graded" operator="pbrNeutral"/>
+    </filter>
+
+    <pattern id="pidStoneFoldedMarble" patternUnits="userSpaceOnUse" width="1024" height="1024"
+      viewBox="0 0 1024 1024">
+      <rect width="1024" height="1024" filter="url(#stoneFoldedMarbleFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="1024" height="1024" filter="url(#stoneFoldedMarbleFX)"/>
+</svg>

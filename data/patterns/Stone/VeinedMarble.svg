@@ -1,0 +1,321 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-28 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="1024" viewBox="0 0 1024 1024" preserveAspectRatio="xMidYMid slice">
+  <title>Veined Marble</title>
+  <desc>Polished white marble in the manner of Calacatta and Arabescato, which was crushed and cemented together again.
+    Pale fragments lie along one direction, with streaked grey between them and dark, ragged veins along their edges.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#f8f9f9" label="Stone"/>
+        <xvg:param name="accent" type="colour" default="#b4babb" label="Mist"/>
+        <xvg:param name="shadow" type="colour" default="#4c524f" label="Veins"/>
+        <xvg:param name="stain" type="colour" default="#d9b98a" alpha="false" label="Stain"/>
+      </xvg:group>
+
+      <xvg:group label="Veins">
+        <xvg:param name="veining" type="number" default="0.6" min="0" max="1" step="0.05" clamp="true"
+          label="Veining"/>
+        <xvg:param name="fragments" type="number" default="0.7" min="0" max="1" step="0.05" clamp="true"
+          label="Fragments"/>
+        <xvg:param name="weight" type="number" default="0.4" min="0" max="1" step="0.05" clamp="true"
+          label="Vein Weight"/>
+        <xvg:param name="mist" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true" label="Mist"/>
+        <xvg:param name="stains" type="number" default="0.1" min="0" max="1" step="0.05" clamp="true"
+          label="Stains"/>
+      </xvg:group>
+
+      <xvg:group label="Slab">
+        <xvg:param name="size" type="number" default="1" min="0.5" max="2" step="0.05" clamp="true" label="Size"/>
+        <xvg:param name="direction" type="number" default="35" min="-90" max="90" step="1" clamp="true"
+          label="Direction"/>
+        <xvg:param name="bend" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true" label="Bend"/>
+        <xvg:param name="ragged" type="number" default="0.4" min="0" max="1" step="0.05" clamp="true"
+          label="Raggedness"/>
+        <xvg:param name="seed" type="int" default="3" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- Every generator has a whole number of cells along (x) and across (y) the veins, so that it repeats after 1024
+         units.  These functions scale the numbers to suit the size, and give them as the attributes need them. -->
+
+    <xvg:prolog><![CDATA[
+      declare function local:count($n) { max((1, round($n div $size))) };
+      declare function local:period($x, $y) { concat(local:count($x), ' ', local:count($y)) };
+      declare function local:rate($x, $y) { concat(local:count($x) div 1024, ' ', local:count($y) div 1024) };
+      declare function local:cell($x, $y) { concat(1024 div local:count($x), ' ', 1024 div local:count($y)) };
+    ]]></xvg:prolog>
+
+    <xvg:let name="along" expr="concat(math:cos(xvg:rad($direction)), ' ', math:sin(xvg:rad($direction)))"/>
+
+    <!-- The filter region is exactly one tile.  Lookups and blurs wrap around it, so no margin is needed. -->
+
+    <filter id="stoneVeinedMarbleFX" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"
+      color-interpolation-filters="sRGB">
+
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="0.4" normal="facets" roughness="finishRoughness"/>
+
+      <!-- Movement: broad bends in the stone, with fine tears along the veins.  Every layer of fragments is looked up
+           through the same movement. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{local:rate(2, 3)}" period="{local:period(2, 3)}"
+        numOctaves="3" persistence="0.4" angle="{$direction}" seed="{$seed + 11}" outputMode="height"
+        result="bendX"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{local:rate(2, 3)}" period="{local:period(2, 3)}"
+        numOctaves="3" persistence="0.4" angle="{$direction}" seed="{$seed + 12}" outputMode="height"
+        result="bendY"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{local:rate(18, 44)}" period="{local:period(18, 44)}"
+        numOctaves="5" persistence="0.58" angle="{$direction}" seed="{$seed + 16}" outputMode="height"
+        result="tearX"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{local:rate(18, 44)}" period="{local:period(18, 44)}"
+        numOctaves="5" persistence="0.58" angle="{$direction}" seed="{$seed + 17}" outputMode="height"
+        result="tearY"/>
+      <xvg:feMath outputMode="vector" in="bendX" operator="pack" in2="bendY" result="bends"/>
+      <xvg:feMath outputMode="vector" in="tearX" operator="pack" in2="tearY" result="tears"/>
+      <xvg:feMath outputMode="vector" operator="position" result="place0"/>
+      <xvg:feMath outputMode="vector" in="place0" operator="multiply" valueB="1024" result="place1"/>
+      <xvg:feMath outputMode="vector" in="bends" operator="subtract" valueB="0.5" result="bends1"/>
+      <xvg:feMath outputMode="vector" in="bends1" operator="multiply" valueB="{420 * $bend * $size}" result="bends2"/>
+      <xvg:feMath outputMode="vector" in="tears" operator="subtract" valueB="0.5" result="tears1"/>
+      <xvg:feMath outputMode="vector" in="tears1" operator="multiply" valueB="{52 * $ragged * $size}" result="tears2"/>
+      <xvg:feMath outputMode="vector" in="place1" operator="add" in2="bends2" result="place2"/>
+      <xvg:feMath outputMode="vector" in="place2" operator="add" in2="tears2" result="place"/>
+
+      <!-- Fragments of three sizes, as distances from their edges.  Marble breaks along its bedding, so the edges of
+           the larger pieces are moved out of reach as they turn across it, and the veins there thin out and stop. -->
+
+      <xvg:feCellular mode="edge" cellSize="{local:cell(4, 11)}" period="{local:period(4, 11)}" angle="{$direction}"
+        seed="{$seed + 21}" outputMode="height" result="largeCells"/>
+      <xvg:feEdge in="largeCells" outputMode="gradient" edgeMode="wrap" result="largeOpenSlope"/>
+      <xvg:feMath outputMode="vector" in="largeOpenSlope" operator="normalise" result="largeOpenFacing"/>
+      <xvg:feMath in="largeOpenFacing" operator="dot" valueB="{$along}" result="largeOpenTurn"/>
+      <xvg:feMath in="largeOpenTurn" operator="multiply" in2="largeOpenTurn" result="largeOpenTurned"/>
+      <xvg:feMath in="largeOpenTurned" operator="multiply" valueB="{0.26 * (1 - $fragments)}" result="largeOpenShift"/>
+      <xvg:feMath in="largeCells" operator="add" in2="largeOpenShift" result="largeOpen"/>
+      <xvg:feLookup in="{if ($fragments = 1) then 'largeCells' else 'largeOpen'}" coordinates="place"
+        coordinateMode="primitive" edgeMode="repeat" antialias="false" result="large"/>
+      <xvg:feCellular mode="edge" cellSize="{local:cell(9, 28)}" period="{local:period(9, 28)}" angle="{$direction}"
+        seed="{$seed + 22}" outputMode="height" result="mediumCells"/>
+      <xvg:feEdge in="mediumCells" outputMode="gradient" edgeMode="wrap" result="mediumOpenSlope"/>
+      <xvg:feMath outputMode="vector" in="mediumOpenSlope" operator="normalise" result="mediumOpenFacing"/>
+      <xvg:feMath in="mediumOpenFacing" operator="dot" valueB="{$along}" result="mediumOpenTurn"/>
+      <xvg:feMath in="mediumOpenTurn" operator="multiply" in2="mediumOpenTurn" result="mediumOpenTurned"/>
+      <xvg:feMath in="mediumOpenTurned" operator="multiply" valueB="{0.15 * (1 - $fragments)}"
+        result="mediumOpenShift"/>
+      <xvg:feMath in="mediumCells" operator="add" in2="mediumOpenShift" result="mediumOpen"/>
+      <xvg:feLookup in="{if ($fragments = 1) then 'mediumCells' else 'mediumOpen'}" coordinates="place"
+        coordinateMode="primitive" edgeMode="repeat" antialias="false" result="mediumEdge"/>
+
+      <!-- Each medium fragment has a tint.  To save storage, it is kept as the whole number, from 0 to 100, of the same
+           field that holds the distance as its fraction.  Other fields are paired in the same way below. -->
+
+      <xvg:feCellular mode="cell" cellSize="{local:cell(9, 28)}" period="{local:period(9, 28)}" angle="{$direction}"
+        seed="{$seed + 22}" outputMode="height" result="tintCells"/>
+      <xvg:feLookup in="tintCells" coordinates="place" coordinateMode="primitive" edgeMode="repeat" antialias="false"
+        image-rendering="optimizeSpeed" result="tint0"/>
+      <xvg:feMath in="tint0" operator="multiply" valueB="100" result="tint1"/>
+      <xvg:feMath in="tint1" operator="floor" result="tint2"/>
+      <xvg:feMath in="mediumEdge" operator="min" valueB="0.99" result="mediumEdge1"/>
+      <xvg:feMath in="tint2" operator="add" in2="mediumEdge1" result="mediumTinted"/>
+
+      <xvg:feCellular mode="edge" cellSize="{local:cell(26, 70)}" period="{local:period(26, 70)}" angle="{$direction}"
+        seed="{$seed + 23}" outputMode="height" result="smallCells"/>
+      <xvg:feLookup in="smallCells" coordinates="place" coordinateMode="primitive" edgeMode="repeat" antialias="false"
+        result="smallEdge"/>
+      <xvg:feMath in="smallEdge" operator="min" valueB="0.99" result="smallEdge1"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{local:rate(12, 42)}" period="{local:period(12, 42)}"
+        numOctaves="6" persistence="0.74" angle="{$direction}" seed="{$seed + 14}" outputMode="height"
+        result="streakField"/>
+      <xvg:feLookup in="streakField" coordinates="place" coordinateMode="primitive" edgeMode="repeat" antialias="false"
+        result="streak0"/>
+      <xvg:feMath in="streak0" operator="multiply" valueB="1000" result="streak1"/>
+      <xvg:feMath in="streak1" operator="floor" result="streak2"/>
+      <xvg:feMath in="streak2" operator="add" in2="smallEdge1" result="smallStreaks"/>
+
+      <!-- Where the slab is crowded, clouds in the stone, how strong the veins are, and the grain of the cement. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{local:rate(2, 5)}" period="{local:period(2, 5)}"
+        numOctaves="4" persistence="0.5" angle="{$direction}" seed="{$seed + 13}" outputMode="height"
+        result="crowdField"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{local:rate(3, 6)}" period="{local:period(3, 6)}"
+        numOctaves="5" persistence="0.5" angle="{$direction}" seed="{$seed + 19}" outputMode="height"
+        result="cloudField"/>
+      <xvg:feMath in="crowdField" operator="clamp" valueB="0" valueC="0.99" result="crowd1"/>
+      <xvg:feMath in="cloudField" operator="multiply" valueB="1000" result="cloud1"/>
+      <xvg:feMath in="cloud1" operator="floor" result="cloud2"/>
+      <xvg:feMath in="cloud2" operator="add" in2="crowd1" result="crowdedClouds"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{local:rate(5, 12)}" period="{local:period(5, 12)}"
+        numOctaves="6" persistence="0.6" angle="{$direction}" seed="{$seed + 15}" outputMode="height"
+        result="strengthField"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{local:rate(110, 210)}" period="{local:period(110, 210)}"
+        numOctaves="3" persistence="0.75" angle="{$direction}" seed="{$seed + 18}" outputMode="height"
+        result="grainField"/>
+      <xvg:feMath in="strengthField" operator="clamp" valueB="0" valueC="0.99" result="strength1"/>
+      <xvg:feMath in="grainField" operator="multiply" valueB="1000" result="grain1"/>
+      <xvg:feMath in="grain1" operator="floor" result="grain2"/>
+      <xvg:feMath in="grain2" operator="add" in2="strength1" result="strongGrain"/>
+
+      <!-- Bands: the large fragments pull apart where the slab is crowded, and leave room for smaller ones.  All of the
+           steps from here to the blur are evaluated together, so that only their inputs have to be stored. -->
+
+      <xvg:feMath in="mediumTinted" operator="fract" result="medium"/>
+      <xvg:feMath in="smallStreaks" operator="fract" result="small"/>
+      <xvg:feMath in="smallStreaks" operator="floor" result="streak"/>
+      <xvg:feMath in="crowdedClouds" operator="fract" result="crowd"/>
+      <xvg:feMath in="crowdedClouds" operator="floor" result="cloud"/>
+      <xvg:feMath in="strongGrain" operator="fract" result="strength0"/>
+      <xvg:feMath in="strength0" operator="smoothstep" valueB="0.34" valueC="0.66" result="strength"/>
+      <xvg:feMath in="streak" operator="smoothstep" valueB="340" valueC="660" result="streaks"/>
+      <xvg:feMath in="crowd" operator="smoothstep" valueB="{0.62 - 0.3 * $veining}" valueC="{0.84 - 0.3 * $veining}"
+        result="crowded"/>
+      <xvg:feMath in="none" valueA="0.45" operator="lerp" valueB="1" in3="strength" result="reach0"/>
+      <xvg:feMath in="reach0" operator="multiply" in2="crowded" result="reach1"/>
+      <xvg:feMath in="none" valueA="0.03" operator="lerp" valueB="0.6" in3="reach1" result="reach"/>
+      <xvg:feMath in="large" operator="divide" in2="reach" result="depth"/>
+      <xvg:feMath in="depth" operator="smoothstep" valueB="1" valueC="0.75" result="band"/>
+      <xvg:feMath in="depth" operator="smoothstep" valueB="2.2" valueC="0.7" result="fringe"/>
+
+      <!-- Large veins: they swell into pools that split into strands. -->
+
+      <xvg:feMath in="strength" operator="multiply" in2="strength" result="pool0"/>
+      <xvg:feMath in="none" valueA="0.35" operator="lerp" valueB="1.5" in3="streaks" result="strand"/>
+      <xvg:feMath in="pool0" operator="multiply" in2="strand" result="pool"/>
+      <xvg:feMath in="none" valueA="{0.008 div $size}" operator="lerp"
+        valueB="{max((0.008 div $size, 0.12 * $weight))}" in3="pool" result="largeWidth"/>
+      <xvg:feMath in="large" operator="divide" in2="largeWidth" result="largeRatio"/>
+      <xvg:feMath in="largeRatio" operator="smoothstep" valueB="1.1" valueC="0.45" result="largeLine"/>
+      <xvg:feMath in="none" valueA="{0.1 + 0.4 * $fragments}" operator="lerp" valueB="1" in3="strength"
+        result="largeInk0"/>
+      <xvg:feMath in="none" valueA="0.62" operator="lerp" valueB="1.08" in3="streaks" result="largeInk1"/>
+      <xvg:feMath in="largeInk0" operator="multiply" in2="largeInk1" result="largeInk"/>
+      <xvg:feMath in="largeLine" operator="multiply" in2="largeInk" result="largeVein"/>
+
+      <!-- Medium veins, inside the bands only. -->
+
+      <xvg:feMath in="none" valueA="0.014" operator="lerp" valueB="{max((0.014, 0.12 * $weight))}" in3="pool"
+        result="mediumWidth"/>
+      <xvg:feMath in="medium" operator="divide" in2="mediumWidth" result="mediumRatio"/>
+      <xvg:feMath in="mediumRatio" operator="smoothstep" valueB="1.1" valueC="0.4" result="mediumLine"/>
+      <xvg:feMath in="none" valueA="{0.2 + 0.5 * $fragments}" operator="lerp" valueB="1" in3="strength"
+        result="mediumInk"/>
+      <xvg:feMath in="mediumLine" operator="multiply" in2="mediumInk" result="mediumVein0"/>
+      <xvg:feMath in="mediumVein0" operator="multiply" in2="band" result="mediumVein"/>
+
+      <!-- Cement: the space between the medium fragments, which also clings to the edges of the large ones. -->
+
+      <xvg:feMath in="none" valueA="{0.03 + 0.07 * $fragments}" operator="lerp" valueB="{0.5 - 0.28 * $fragments}"
+        in3="streaks" result="gap0"/>
+      <xvg:feMath in="none" valueA="0.6" operator="lerp" valueB="1.4" in3="strength" result="gap1"/>
+      <xvg:feMath in="gap0" operator="multiply" in2="gap1" result="gap"/>
+      <xvg:feMath in="medium" operator="divide" in2="gap" result="gapRatio"/>
+      <xvg:feMath in="gapRatio" operator="smoothstep" valueB="1.05" valueC="0.55" result="cement0"/>
+      <xvg:feMath in="none" valueA="0.12" operator="lerp" valueB="0.75" in3="strength" result="cling0"/>
+      <xvg:feMath in="depth" operator="divide" in2="cling0" result="cling1"/>
+      <xvg:feMath in="cling1" operator="smoothstep" valueB="1" valueC="0.5" result="cling2"/>
+      <xvg:feMath in="cling2" operator="multiply" valueB="{0.9 - 0.5 * $fragments}" result="cling"/>
+      <xvg:feMath in="cement0" operator="max" in2="cling" result="cement"/>
+
+      <!-- Soft grey around the bands, which leaves the fragments inside them clean. -->
+
+      <xvg:feMath in="none" valueA="0.35" operator="lerp" valueB="1" in3="streaks" result="fringe1"/>
+      <xvg:feMath in="fringe" operator="multiply" in2="fringe1" result="fringe2"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="cement" result="clean0"/>
+      <xvg:feMath in="clean0" operator="multiply" in2="band" result="clean1"/>
+      <xvg:feMath in="none" valueA="1" operator="lerp" valueB="{1 - 0.8 * $fragments}" in3="clean1" result="clean"/>
+      <xvg:feMath in="fringe2" operator="multiply" in2="clean" result="fringe3"/>
+      <xvg:feMath in="fringe3" operator="multiply" valueB="{0.26 * $mist}" result="fringe4"/>
+      <xvg:feMath in="cloud" operator="smoothstep" valueB="420" valueC="750" result="cloud3"/>
+      <xvg:feMath in="cloud3" operator="multiply" valueB="{0.12 * $mist}" result="cloud4"/>
+      <xvg:feMath in="fringe4" operator="add" in2="cloud4" result="haze"/>
+
+      <!-- Tints: a few of the medium fragments are grey. -->
+
+      <xvg:feMath in="mediumTinted" operator="floor" result="tint3"/>
+      <xvg:feMath in="tint3" operator="smoothstep" valueB="55" valueC="95" result="tint4"/>
+      <xvg:feMath in="tint4" operator="multiply" valueB="{0.68 * $mist}" result="tint5"/>
+      <xvg:feMath in="medium" operator="smoothstep" valueB="0.06" valueC="0.3" result="tint6"/>
+      <xvg:feMath in="tint5" operator="multiply" in2="tint6" result="tint7"/>
+      <xvg:feMath in="none" valueA="0.4" operator="lerp" valueB="1" in3="streaks" result="tint8"/>
+      <xvg:feMath in="tint7" operator="multiply" in2="tint8" result="tint9"/>
+      <xvg:feMath in="tint9" operator="add" valueB="0.03" result="fragment"/>
+
+      <!-- The cement is grainy, holds small pale fragments with veins of their own, and is darkest in patches. -->
+
+      <xvg:feMath in="strongGrain" operator="floor" result="grain0"/>
+      <xvg:feMath in="grain0" operator="smoothstep" valueB="200" valueC="800" result="grain"/>
+      <xvg:feMath in="small" operator="smoothstep" valueB="0.03" valueC="0.3" result="cementTone0"/>
+      <xvg:feMath in="none" valueA="0.62" operator="lerp" valueB="{0.5 - 0.3 * $fragments}" in3="cementTone0"
+        result="cementTone1"/>
+      <xvg:feMath in="none" valueA="0.5" operator="lerp" valueB="1.25" in3="streaks" result="cementTone2"/>
+      <xvg:feMath in="none" valueA="0.65" operator="lerp" valueB="1.35" in3="grain" result="cementTone3"/>
+      <xvg:feMath in="cementTone1" operator="multiply" in2="cementTone2" result="cementTone4"/>
+      <xvg:feMath in="cementTone4" operator="multiply" in2="cementTone3" result="cementTone"/>
+      <xvg:feMath in="small" operator="smoothstep" valueB="0.1" valueC="0.01" result="smallLine"/>
+      <xvg:feMath in="smallLine" operator="multiply" in2="cement" result="smallVein0"/>
+      <xvg:feMath in="smallVein0" operator="multiply" in2="band" result="smallVein1"/>
+      <xvg:feMath in="smallVein1" operator="multiply" in2="cementTone2" result="smallVein2"/>
+      <xvg:feMath in="smallVein2" operator="multiply" valueB="0.6" result="smallVein"/>
+      <xvg:feMath in="streak" operator="smoothstep" valueB="{540 - 160 * $weight}" valueC="{760 - 160 * $weight}"
+        result="patch0"/>
+      <xvg:feMath in="patch0" operator="multiply" in2="strength" result="patch1"/>
+      <xvg:feMath in="patch1" operator="multiply" in2="cement" result="patch2"/>
+      <xvg:feMath in="patch2" operator="multiply" in2="band" result="patch3"/>
+      <xvg:feMath in="none" valueA="{0.3 + 0.4 * $weight}" operator="lerp" valueB="{0.65 + 0.4 * $weight}" in3="grain"
+        result="patch4"/>
+      <xvg:feMath in="patch3" operator="multiply" in2="patch4" result="patch"/>
+
+      <!-- Stains, which gather around the bands. -->
+
+      <xvg:feMath in="cloud" operator="smoothstep" valueB="550" valueC="300" result="stain1"/>
+      <xvg:feMath in="fringe" operator="add" valueB="0.25" result="stain2"/>
+      <xvg:feMath in="stain1" operator="multiply" in2="stain2" result="stain3"/>
+      <xvg:feMath in="stain3" operator="multiply" valueB="{0.7 * $stains}" result="stained"/>
+
+      <!-- Tone: 0 is the colour of the stone, 0.4 the mist and 1 the veins.  Marble is translucent, so some of the tone
+           is blurred into its surroundings. -->
+
+      <xvg:feMath in="fragment" operator="lerp" in2="cementTone" in3="cement" result="body0"/>
+      <xvg:feMath in="body0" operator="multiply" in2="band" result="body1"/>
+      <xvg:feMath in="body1" operator="max" in2="haze" result="body"/>
+      <xvg:feMath in="largeVein" operator="max" in2="mediumVein" result="veins0"/>
+      <xvg:feMath in="veins0" operator="max" in2="smallVein" result="veins1"/>
+      <xvg:feMath in="veins1" operator="max" in2="patch" result="veins2"/>
+      <xvg:feMath in="veins2" operator="multiply" valueB="0.76" result="veins"/>
+      <xvg:feMath in="body" operator="max" in2="veins" result="tone0"/>
+      <xvg:feMath in="body" operator="multiply" valueB="0.25" result="tone1"/>
+      <xvg:feMath in="tone0" operator="add" in2="tone1" result="sharp"/>
+      <feGaussianBlur in="sharp" stdDeviation="{7 * $size}" edgeMode="wrap" xvg:outputMode="height" result="bleed"/>
+      <xvg:feMath in="bleed" operator="multiply" valueB="{0.5 * $mist}" result="tone2"/>
+      <xvg:feMath in="sharp" operator="multiply" valueB="{1 - 0.24 * $mist}" result="tone3"/>
+      <xvg:feMath in="tone2" operator="add" in2="tone3" result="tone"/>
+
+      <!-- The softer veins wear slightly lower and duller than the polished face. -->
+
+      <xvg:feMath in="none" valueA="0.8" operator="lerp" valueB="0.4" in3="tone" result="height"/>
+      <xvg:feMath in="none" valueA="0.14" operator="lerp" valueB="0.34" in3="tone" result="finishRoughness"/>
+
+      <xvg:feNormalMap in="height" surfaceScale="0.4" features="none" result="facets"/>
+
+      <!-- Colour. -->
+
+      <xvg:feGradientMap in="tone" result="stone">
+        <stop offset="0" stop-color="param(baseColour)"/>
+        <stop offset="0.4" stop-color="param(accent)"/>
+        <stop offset="1" stop-color="param(shadow)"/>
+      </xvg:feGradientMap>
+      <feFlood flood-color="param(stain)" result="mineral"/>
+      <xvg:feMath outputMode="image" in="stone" operator="multiply" in2="mineral" result="tanned"/>
+      <xvg:feMath outputMode="image" in="stone" operator="lerp" in2="tanned" in3="stained" result="albedo"/>
+    </filter>
+
+    <pattern id="pidStoneVeinedMarble" patternUnits="userSpaceOnUse" width="1024" height="1024" viewBox="0 0 1024 1024">
+      <rect width="1024" height="1024" fill="#fff" filter="url(#stoneVeinedMarbleFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="1024" height="1024" fill="#fff" filter="url(#stoneVeinedMarbleFX)"/>
+</svg>

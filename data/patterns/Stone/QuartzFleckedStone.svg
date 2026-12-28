@@ -1,0 +1,271 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  Inspired by the work of raabix.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-28 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+  <title>Quartz Flecked Stone</title>
+  <desc>Mineral flecks and quartz colour a weathered rock face.  Alternative structure divides the relief into stones with recessed joints.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Stone">
+        <xvg:param name="alternative" type="bool" default="false" label="Alternative Structure"/>
+        <xvg:param name="minerals" type="colour" default="#91918b" label="Minerals Tint"/>
+        <xvg:param name="quartz" type="colour" default="#b87049" label="Quartz Colour"/>
+        <xvg:param name="bgContrast" type="number" default="0.6" min="0" max="1" step="0.01" clamp="true"
+          label="Stone Background Contrast"/>
+        <xvg:param name="saturationVariation" type="number" default="0.85" min="0" max="1" step="0.01" clamp="true"
+          label="Saturation Variation"/>
+        <xvg:param name="rockAmount" type="number" default="0.28" min="0" max="1" step="0.01" clamp="true"
+          label="Coloured Rock Amount"/>
+        <xvg:param name="bgBrightness" type="number" default="0.22" min="0" max="1" step="0.01" clamp="true"
+          label="Stone Background Brightness"/>
+        <xvg:param name="quartzAmount" type="number" default="0.32" min="0" max="1" step="0.01" clamp="true"
+          label="Quartz Amount"/>
+        <xvg:param name="roughnessB" type="number" default="0.9" min="0" max="1" step="0.01" clamp="true"
+          label="Stone Roughness B"/>
+        <xvg:param name="roughnessA" type="number" default="0.88" min="0" max="1" step="0.01" clamp="true"
+          label="Stone Roughness A"/>
+        <xvg:param name="diffuseContrast" type="number" default="0.5" min="0" max="1" step="0.01" clamp="true"
+          label="Diffuse Contrast"/>
+      </xvg:group>
+
+      <xvg:group label="Tile">
+        <xvg:param name="seed" type="int" default="18710" min="1" max="30000" clamp="true" label="Seed"/>
+        <xvg:param name="sizeFactor" type="number" default="1" min="0.1" max="4" step="0.01" clamp="true"
+          label="Size Factor"/>
+        <xvg:param name="seamless" type="bool" default="true" label="Seamless Tiling"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="relief" type="number" default="0.07" min="0" max="1" step="0.01" clamp="true" label="Relief"/>
+        <xvg:param name="environment" type="string" default="Studio" strict="false"
+          label="Environment" desc="Bundled environment name or path, or none for neutral lighting."/>
+        <xvg:param name="brightness" type="number" default="2.9" min="0" max="5" step="0.01" clamp="true"
+          label="Brightness"/>
+        <xvg:param name="saturation" type="number" default="0.47" min="0" max="1" step="0.01" clamp="true"
+          label="Saturation"/>
+        <xvg:param name="rotation" type="number" default="48.6361831" min="0" max="360" step="0.01" clamp="true"
+          label="Rotation"/>
+        <xvg:param name="shadowing" type="int" default="0" min="0" max="2" clamp="true" label="Shadowing"/>
+        <xvg:param name="light" type="bool" default="true" label="Distant Light"/>
+        <xvg:param name="elevation" type="number" default="82.1642756" min="0" max="90" step="0.01" clamp="true"
+          label="Elevation"/>
+        <xvg:param name="azimuth" type="number" default="338.1985905" min="0" max="360" step="0.01" clamp="true"
+          label="Azimuth"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="unit" expr="512 div $sizeFactor"/>
+    <xvg:let name="period" expr="if ($seamless) then $sizeFactor else 0"/>
+    <xvg:let name="edge" expr="if ($seamless) then 'repeat' else 'clamp'"/>
+    <xvg:let name="origin" expr="concat(($seed mod 23) * 512, ' ', ($seed mod 31) * 512)"/>
+    <xvg:let name="depth" expr="$unit * $relief"/>
+
+    <xvg:let name="tiles" expr="max((1, round(20 * $sizeFactor)))"/>
+    <xvg:let name="pitch" expr="512 div $tiles"/>
+    <xvg:let name="flecks" expr="max((1, round(25 * $sizeFactor)))"/>
+    <xvg:let name="cut" expr="0.796 - 0.2 * $quartzAmount"/>
+
+    <xvg:let name="scene" expr="if (lower-case($environment) = ('', 'none')) then '#neutralEnvironment'
+      else if (contains($environment, ':') or contains($environment, '.')) then $environment
+      else concat('environments:', $environment, '.svg')"/>
+    <xvg:let name="exposure" expr="math:pow($brightness, 1 div 2.2)"/>
+    <xvg:let name="shade" expr="if ($shadowing > 0) then min((1, 2 * $relief)) else 0"/>
+
+    <rect id="neutralEnvironment" width="512" height="256" fill="#777"/>
+
+    <filter id="stoneQuartzFleckedStoneFX" x="0" y="0" width="512" height="512" filterUnits="userSpaceOnUse"
+      primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$depth}" normal="normal" reflectivity="reflectivity"
+        metallic="metallic" roughness="roughness"/>
+
+      <!-- The negative gain compresses mid-slopes and leaves sharp pits at the ends of each octave. Non-repeating tiles
+           use fixed origins to place the broad features. Repeating tiles use whole-tile shifts to keep the crossfade at
+           the boundary. -->
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 16667}"
+        origin="{if ($seamless) then $origin else '-4576 -2904'}"
+        baseFrequency="{4.85 div $unit}" period="{4.85 * $period}" blend="true" numOctaves="7"
+        persistence="{0.61 * $roughnessB}" outputMode="height"
+        octaveProfile="Table(0,0,0,0,0.019,0.145,0.227,0.284,0.326,0.359,0.385,0.406,0.424,0.439,
+          0.451,0.462,0.472,0.48,0.487,0.494,0.5,0.506,0.513,0.52,0.528,0.538,0.549,0.561,0.576,
+          0.594,0.615,0.641,0.674,0.716,0.773,0.855,0.981,1,1,1,1)"
+        result="{if ($alternative) then 'fieldB' else 'structure'}"/>
+
+      <!-- Only the alternative structure needs masonry. Blur the joints before displacing them so fine
+           distortion survives on the slopes. -->
+
+      <xvg:query><![CDATA[
+        if ($alternative) then
+          let $stones := max((1, round(4 * $sizeFactor)))
+          return (
+            <xvg:feCellular mode="f2-f1" cellSize="{512 div $stones}" period="{$stones}"
+              seed="{$seed + 7}" numOctaves="4" persistence="0.2"
+              octaveProfile="Table(0,0.19,0.26,0.33,0.46,0.65,0.81,0.91,0.96,0.99,1)"
+              outputMode="height" result="blocks"/>,
+
+            <feGaussianBlur in="blocks" stdDeviation="{0.004 * $unit}" edgeMode="wrap"
+              xvg:outputMode="height" result="rounded"/>,
+
+            <xvg:feGrade in="rounded" outputBlack="0.245" outputWhite="0.62" result="faces"/>,
+
+            <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 1}" origin="{$origin}"
+              baseFrequency="{3.5 div $unit}" period="{3.5 * $period}" blend="true" numOctaves="9"
+              persistence="0.625" outputMode="height" result="warpX"/>,
+
+            <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 2}" origin="{$origin}"
+              baseFrequency="{3.5 div $unit}" period="{3.5 * $period}" blend="true" numOctaves="9"
+              persistence="0.625" outputMode="height" result="warpY"/>,
+
+            <xvg:feTransform in="faces" edgeMode="repeat" resampleMethod="bilinear" result="masonry">
+              <xvg:param target="xOffset" in="warpX" min="{-0.075 * $unit}" max="{0.075 * $unit}"/>
+              <xvg:param target="yOffset" in="warpY" min="{-0.075 * $unit}" max="{0.075 * $unit}"/>
+            </xvg:feTransform>,
+
+            <xvg:feMath in="fieldB" in2="masonry" operator="multiply" result="structure"/>
+          )
+        else ()
+      ]]></xvg:query>
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 6742}"
+        origin="{if ($seamless) then $origin else '-4416 -5376'}"
+        baseFrequency="{3.55 div $unit}" period="{3.55 * $period}" blend="true" numOctaves="8"
+        persistence="{0.535 * $roughnessA}" outputMode="height" amplitude="1.18" offset="-0.09" result="fieldA"/>
+
+      <xvg:feMath in="structure" in2="fieldA" operator="min" result="height"/>
+
+      <!-- Differentiate each side of the minimum separately. A central difference across the crest
+           would average opposing slopes and round off the edge. -->
+
+      <xvg:feMath in="structure" in2="fieldA" operator="less" result="useStructure"/>
+      <xvg:feEdge in="structure" method="central" edgeMode="{$edge}" heightScale="{$depth}"
+        outputMode="normal" result="normalB"/>
+      <xvg:feEdge in="fieldA" method="central" edgeMode="{$edge}" heightScale="{$depth}"
+        outputMode="normal" result="normalA"/>
+      <feComposite in="normalB" in2="normalA" operator="over" xvg:amountMask="useStructure" result="normal"/>
+
+      <!-- Noise lifted to a 43% floor, then given a contrast adjustment, forms the mortar and the base colour. -->
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 1}" origin="{$origin}"
+        baseFrequency="{3 div $unit}" period="{3 * $period}" blend="true" numOctaves="8" persistence="0.62"
+        amplitude="2.5" offset="-0.75" outputMode="height" result="cloud"/>
+
+      <xvg:feGrade in="cloud" outputBlack="0.43" contrast="{math:tan(0.78539816 * (0.1 + $bgContrast)) - 1}"
+        brightness="{1.34 * $bgBrightness - 0.34}" result="mortar"/>
+
+      <xvg:feMath in="mortar" operator="multiply" valueB="1" outputMode="image" result="base"/>
+
+      <!-- The rounded tiles supply patches of mineral colour. The bevel sets their coverage. -->
+
+      <xvg:fePaving layout="stack" elementSize="{$pitch} {$pitch}" period="{$tiles}" seed="{$seed + 1}"
+        jointWidth="0" elementColour="{$minerals}" hueJitter="15" chromaJitter="{0.095 * $saturationVariation}"
+        lightJitter="0.14" result="minerals"/>
+
+      <xvg:fePaving layout="stack" elementSize="{$pitch} {$pitch}" period="{$tiles}" seed="{$seed + 1}"
+        jointWidth="{0.05 * $pitch}" cornerRadius="{0.46 * $pitch}" bevelWidth="{0.47 * (1 - $rockAmount) * $pitch}"
+        mode="height" outputMode="height" result="coverage"/>
+
+      <feComposite in="minerals" in2="base" operator="over" xvg:amountMask="coverage" xvg:amount="0.5" result="tiles"/>
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 1}" origin="{$origin}"
+        baseFrequency="{2.5 div $unit}" period="{2.5 * $period}" blend="true" numOctaves="10"
+        persistence="0.725" normalise="true" outputMode="height" result="dx"/>
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 2}" origin="{$origin}"
+        baseFrequency="{2.5 div $unit}" period="{2.5 * $period}" blend="true" numOctaves="10"
+        persistence="0.725" normalise="true" outputMode="height" result="dy"/>
+
+      <xvg:feTransform in="tiles" edgeMode="repeat" resampleMethod="bilinear" result="rock">
+        <xvg:param target="xOffset" in="dx" min="{-0.65 * $unit}" max="{0.65 * $unit}"/>
+        <xvg:param target="yOffset" in="dy" min="{-0.65 * $unit}" max="{0.65 * $unit}"/>
+      </xvg:feTransform>
+
+      <!-- Keep the quartz edges at full resolution. The wider input ranges compensate for omitting the
+           finest octave, which contributed 2.3% of the grain field and 7.6% of each chip field. -->
+
+      <xvg:feCellular seed="{$seed + 1}" cellSize="{512 div $flecks}" period="{$flecks}" mode="edge"
+        numOctaves="4" persistence="0.45" octaveProfile="Linear(end=0.34)" outputMode="height" result="grains"/>
+
+      <xvg:feGrade in="grains" blackPoint="-0.011" whitePoint="1.012" gamma="0.68"
+        outputBlack="0.31" outputWhite="0.835" result="grainTone"/>
+
+      <!-- Group the shards into irregular patches to break up the cellular lattice. -->
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 1}" origin="{$origin}"
+        baseFrequency="{12 div $unit}" period="{12 * $sizeFactor}" numOctaves="4" persistence="0.55"
+        outputMode="height" result="clumps"/>
+
+      <xvg:feGrade in="clumps" outputBlack="-0.21" outputWhite="0.25" result="patches"/>
+
+      <xvg:feMath in="grainTone" in2="patches" operator="add" result="stones"/>
+
+      <xvg:feGrade in="stones" blackPoint="{$cut - 0.105}" whitePoint="{$cut + 0.105}" result="mask"/>
+
+      <xvg:feTransform in="mask" dx="{0.71 * $unit}" dy="{0.56 * $unit}" edgeMode="repeat"
+        resampleMethod="bilinear" result="offsetMask"/>
+
+      <!-- Grade the uniform quartz colour on a coarse grid before applying the full-resolution chip mask. -->
+
+      <feFlood flood-color="{$quartz}" xvg:resolutionScale="0.125" result="quartz"/>
+      <xvg:feGrade in="quartz" hue="38.88" saturation="0.42" lightness="0.56"
+        resolutionScale="0.125" result="pale"/>
+
+      <xvg:feCellular mode="f1" anisotropy="0.65" seed="{$seed + 1}" cellSize="{256 div $flecks}"
+        period="{2 * $flecks}" numOctaves="2" persistence="0.33" outputMode="height" result="chips"/>
+
+      <xvg:feGrade in="chips" blackPoint="0.234" whitePoint="0.775" result="chipTone"/>
+
+      <feComposite in="quartz" in2="pale" operator="over" xvg:amountMask="chipTone" result="crystal"/>
+
+      <feBlend mode="screen" in="crystal" in2="rock" xvg:amount="0.92" xvg:amountMask="mask" result="veins"/>
+
+      <xvg:feCellular mode="f1" anisotropy="0.65" seed="{$seed + 1}" cellSize="{128 div $flecks}"
+        period="{4 * $flecks}" numOctaves="2" persistence="0.33" result="specks">
+        <stop offset="0.234" stop-color="#4e5b58"/>
+        <stop offset="0.775" stop-color="#e4e1d7"/>
+      </xvg:feCellular>
+
+      <xvg:feMath in="specks" in2="offsetMask" operator="multiply" outputMode="image" result="inclusions"/>
+
+      <feBlend in="inclusions" in2="veins" mode="overlay" xvg:amountMask="offsetMask" result="mixed"/>
+
+      <!-- As the grain gets finer, antialias a larger fraction of the colour before the final contrast. -->
+
+      <feGaussianBlur in="mixed" stdDeviation="{0.28 + 0.08 * $sizeFactor}" edgeMode="wrap" result="softened"/>
+
+      <feComposite in="softened" in2="mixed" operator="over"
+        xvg:amount="{min((0.55, 0.09 * $sizeFactor * $sizeFactor))}" result="pattern"/>
+
+      <xvg:feGrade in="pattern" contrast="{math:tan(0.78539816 * (0.8 + 0.55 * $diffuseContrast)) - 1}"
+        result="albedo"/>
+
+      <xvg:feMath in="none" operator="multiply" valueA="0.15" result="reflectivity"/>
+      <xvg:feMath in="none" operator="multiply" valueA="0.62" result="roughness"/>
+      <xvg:feMath in="none" operator="multiply" valueA="0" result="metallic"/>
+
+      <feImage href="{$scene}" width="512" height="256" preserveAspectRatio="none"
+        xvg:outputMode="hdr" result="panorama"/>
+
+      <xvg:feLighting in="height" in2="albedo" normalMap="normal" materialModel="standard" features="none"
+        roughnessMap="roughness" reflectivityMap="reflectivity" metallicMap="metallic" surfaceScale="{$depth}"
+        aoStrength="{(if ($shadowing = 2) then 1.65 else 3) * $shade}" aoRadius="{0.025 * $unit}"
+        matcap="#panorama" matcapMode="environment" matcapProjection="equirectangular"
+        matcapRotation="{$rotation}" matcapAxis="-0.8576065 -0.507972 0.0804712" matcapSaturation="{$saturation}"
+        matcapBrightness="1.2" result="lit">
+        <feDistantLight azimuth="{$azimuth}" elevation="{$elevation}" xvg:colour="#f1f7f8"
+          xvg:intensity="{if ($light) then 0.3 else 0}"/>
+      </xvg:feLighting>
+
+      <xvg:feMath in="lit" operator="multiply" valueB="{$exposure}" outputMode="image"/>
+    </filter>
+
+    <pattern id="pidStoneQuartzFleckedStone" patternUnits="userSpaceOnUse"
+      width="512" height="512" viewBox="0 0 512 512">
+      <rect width="512" height="512" filter="url(#stoneQuartzFleckedStoneFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="512" height="512" filter="url(#stoneQuartzFleckedStoneFX)"/>
+</svg>

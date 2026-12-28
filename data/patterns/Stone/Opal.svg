@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-28 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="1024" viewBox="0 0 1024 1024" preserveAspectRatio="xMidYMid slice">
+  <title>Opal</title>
+  <desc>Polished precious opal, with a milky ground and grains of spectral colour that gather in drifts.</desc>
+
+  <defs>
+    <!-- Colours of the grains, from the closely spaced silica that returns blue to the widely spaced that returns
+         red. -->
+
+    <linearGradient id="opalSpectrum">
+      <stop offset="0" stop-color="#6a4cf0"/>
+      <stop offset="0.16" stop-color="#2f6cff"/>
+      <stop offset="0.32" stop-color="#1fd0e8"/>
+      <stop offset="0.45" stop-color="#35d838"/>
+      <stop offset="0.56" stop-color="#b4ee1e"/>
+      <stop offset="0.66" stop-color="#ffd61e"/>
+      <stop offset="0.8" stop-color="#ff8a2c"/>
+      <stop offset="0.92" stop-color="#ff5250"/>
+      <stop offset="1" stop-color="#f05a96"/>
+    </linearGradient>
+
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#6f8fa3" label="Base Colour"/>
+        <xvg:param name="highlight" type="colour" default="#b9c9d2" label="Milky Clouds"/>
+        <xvg:param name="warmth" type="number" default="0" min="-1" max="1" step="0.05" clamp="true" label="Warmth"/>
+      </xvg:group>
+      <xvg:group label="Stone">
+        <xvg:param name="fire" type="number" default="1" min="0" max="2" step="0.05" clamp="true"
+          label="Play of Colour"/>
+        <xvg:param name="reflectivity" type="number" default="1" min="0" max="1" step="0.05" clamp="true"
+          label="Reflectivity"/>
+        <xvg:param name="tilt" type="number" default="0" min="0" max="360" step="1" clamp="true" label="Tilt"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- Wrap both the grain offsets and the blurs over one period of the stone.
+         The grains are described by their surface maps instead of by painted highlights, so that they flash under any
+         light when another document imports the material. -->
+
+    <filter id="stoneOpalFX" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"
+      color-interpolation-filters="sRGB">
+
+      <xvg:maps diffuse="albedo" normal="facets" roughness="finishRoughness" metallic="finishMetallic"
+        reflectivity="finishReflectivity"/>
+
+      <!-- Distortion that roughens the outline of every grain. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0625" period="64" numOctaves="4" persistence="0.5"
+        seed="{$seed + 11}" outputMode="height" result="warpX"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0625" period="64" numOctaves="4" persistence="0.5"
+        seed="{$seed + 13}" outputMode="height" result="warpY"/>
+
+      <!-- Drifts: the colours change slowly across the stone, as do the areas that catch the light. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0078125" period="8" numOctaves="3" angle="30"
+        persistence="0.5" seed="{$seed + 23}" outputMode="height" result="spectrum"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.01171875" period="12" numOctaves="3" angle="30"
+        persistence="0.6" seed="{$seed + 29}" outputMode="height" result="glow"/>
+      <xvg:feMath in="spectrum" operator="multiply" valueB="1.8" result="spectrumRange"/>
+      <xvg:feMath in="spectrumRange" operator="add" valueB="{0.4 * $warmth - 0.9}" result="drift"/>
+
+      <!-- Ground: milky silica, clouded in soft patches. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.01171875" period="12" numOctaves="6" angle="30"
+        persistence="0.75" seed="{$seed + 17}" outputMode="height" result="clouds"/>
+      <xvg:feCellular mode="cell" seed="{$seed + 19}" cellSize="32" period="32" anisotropy="0.5"
+        outputMode="height" result="patchCells"/>
+      <xvg:feTransform in="patchCells" edgeMode="repeat" resampleMethod="bilinear" result="patchWarped">
+        <xvg:param target="xOffset" in="warpX" min="-20" max="20"/>
+        <xvg:param target="yOffset" in="warpY" min="-20" max="20"/>
+      </xvg:feTransform>
+      <feGaussianBlur in="patchWarped" stdDeviation="2.5" edgeMode="wrap" xvg:outputMode="height"
+        result="patches"/>
+      <xvg:feMath in="patches" operator="multiply" valueB="0.3" result="patchMix"/>
+      <xvg:feMath in="clouds" operator="multiply" valueB="0.6" result="cloudMix"/>
+      <xvg:feMath in="cloudMix" operator="add" in2="patchMix" result="milkSum"/>
+      <xvg:feMath in="milkSum" operator="subtract" valueB="0.1" result="milk"/>
+      <xvg:feGradientMap in="milk" result="ground">
+        <stop offset="0" stop-color="param(baseColour)"/>
+        <stop offset="1" stop-color="param(highlight)"/>
+      </xvg:feGradientMap>
+
+      <!-- Wash: diffuse colour from grains deep below the surface.  Each patch takes a random hue. -->
+
+      <xvg:feMath in="patchWarped" operator="multiply" valueB="7" result="washScramble"/>
+      <xvg:feMath in="washScramble" operator="fract" result="washPick"/>
+      <xvg:feMath in="drift" operator="multiply" valueB="0.8" result="washDrift"/>
+      <xvg:feMath in="washPick" operator="add" in2="washDrift" result="washHue"/>
+
+      <xvg:feGradientMap in="washHue" result="washColour">
+        <stop offset="0" stop-color="#2f9aa8"/>
+        <stop offset="0.35" stop-color="#3f7fc4"/>
+        <stop offset="0.65" stop-color="#6a62cc"/>
+        <stop offset="0.85" stop-color="#a85fa8"/>
+        <stop offset="1" stop-color="#d87080"/>
+      </xvg:feGradientMap>
+
+      <feGaussianBlur in="washColour" stdDeviation="4" edgeMode="wrap" result="washSoft"/>
+
+      <xvg:feMath in="glow" operator="multiply" valueB="{$fire}" result="washRaw"/>
+      <xvg:feMath in="washRaw" operator="min" valueB="1" result="washMix"/>
+      <xvg:feMath in="ground" operator="lerp" in2="washSoft" in3="washMix" outputMode="image" result="washed"/>
+      <xvg:feMath in="clouds" operator="multiply" valueB="0.4" result="cloudRange"/>
+      <xvg:feMath in="cloudRange" operator="add" valueB="0.78" result="cloudGain"/>
+      <xvg:feMath in="washed" operator="multiply" in2="cloudGain" outputMode="image" result="tinted"/>
+
+      <!-- Grains: each has one hue, and only the few that face the light are bright.  Turning the stone picks
+           others. -->
+
+      <xvg:feCellular mode="cell" seed="{$seed + 37}" cellSize="5.12" period="200" anisotropy="0.7"
+        outputMode="height" result="fleckCells"/>
+      <xvg:feCellular mode="cell" seed="{$seed + 31}" cellSize="21.3333333" period="48"
+        anisotropy="0.6" outputMode="height" result="grainCells"/>
+      <xvg:feTransform in="grainCells" edgeMode="repeat" resampleMethod="neighbour" result="grain">
+        <xvg:param target="xOffset" in="warpX" min="-14" max="14"/>
+        <xvg:param target="yOffset" in="warpY" min="-14" max="14"/>
+      </xvg:feTransform>
+      <xvg:feCellular mode="f2-f1" seed="{$seed + 31}" cellSize="21.3333333" period="48"
+        anisotropy="0.6" outputMode="height" result="grainGaps"/>
+      <xvg:feTransform in="grainGaps" edgeMode="repeat" resampleMethod="bilinear" result="grainGap">
+        <xvg:param target="xOffset" in="warpX" min="-14" max="14"/>
+        <xvg:param target="yOffset" in="warpY" min="-14" max="14"/>
+      </xvg:feTransform>
+      <xvg:feTransform in="fleckCells" edgeMode="repeat" resampleMethod="neighbour" result="fleck">
+        <xvg:param target="xOffset" in="warpX" min="-7" max="7"/>
+        <xvg:param target="yOffset" in="warpY" min="-7" max="7"/>
+      </xvg:feTransform>
+      <xvg:feMath in="grainGap" operator="smoothstep" valueB="0.04" valueC="0.3" result="grainCore"/>
+      <xvg:feMath in="grain" operator="multiply" valueB="17" result="grainScramble"/>
+      <xvg:feMath in="grainScramble" operator="add" valueB="{$tilt div 360}" result="grainTurn"/>
+      <xvg:feMath in="grainTurn" operator="fract" result="grainFace"/>
+      <xvg:feMath in="glow" operator="multiply" valueB="0.8" result="grainGlow"/>
+      <xvg:feMath in="grainFace" operator="add" in2="grainGlow" result="grainField"/>
+      <xvg:feMath in="grainField" operator="smoothstep" valueB="1" valueC="1.35" result="grainLit"/>
+
+      <!-- Flecks: every grain is a cluster of small flecks, with a few more scattered on their own. -->
+
+      <xvg:feMath in="fleck" operator="multiply" valueB="29" result="fleckScramble"/>
+      <xvg:feMath in="fleckScramble" operator="add" valueB="{$tilt div 180}" result="fleckTurn"/>
+      <xvg:feMath in="fleckTurn" operator="fract" result="fleckFace"/>
+      <xvg:feMath in="fleckFace" operator="smoothstep" valueB="0.3" valueC="1" result="fleckLit"/>
+      <xvg:feMath in="fleckFace" operator="smoothstep" valueB="0.92" valueC="1" result="strayLit"/>
+      <xvg:feMath in="strayLit" operator="multiply" in2="grainCore" result="stray"/>
+      <xvg:feMath in="fleckLit" operator="multiply" valueB="1.2" result="fleckRange"/>
+      <xvg:feMath in="fleckRange" operator="add" valueB="0.4" result="fleckGain"/>
+      <xvg:feMath in="grainLit" operator="multiply" in2="grainCore" result="grainMask"/>
+      <xvg:feMath in="grainMask" operator="multiply" in2="fleckGain" result="cluster"/>
+      <xvg:feMath in="cluster" operator="max" in2="stray" result="flash"/>
+      <feGaussianBlur in="flash" stdDeviation="0.6" edgeMode="wrap" xvg:outputMode="height" result="flashSoft"/>
+
+      <xvg:feMath in="grain" operator="multiply" valueB="0.75" result="grainShift"/>
+      <xvg:feMath in="fleck" operator="multiply" valueB="0.2" result="fleckShift"/>
+      <xvg:feMath in="drift" operator="add" in2="grainShift" result="grainHue"/>
+      <xvg:feMath in="grainHue" operator="add" in2="fleckShift" result="fireHue"/>
+      <xvg:feGradientMap in="fireHue" href="#opalSpectrum" result="fireColour"/>
+      <xvg:feMath in="flashSoft" operator="multiply" valueB="{$fire}" result="fireRaw"/>
+      <xvg:feMath in="fireRaw" operator="min" valueB="1" result="fireMix"/>
+      <xvg:feMath in="tinted" operator="lerp" in2="fireColour" in3="fireMix" outputMode="image" result="albedo"/>
+
+      <!-- Finish: the ground has the soft gloss of glass.  The grains are stacks of tiny mirrors that return their own
+           colour, so they are strongly reflective and partly metallic. -->
+
+      <xvg:feMath in="fireMix" operator="multiply" valueB="{0.3 * $reflectivity}" result="finishMetallic"/>
+      <xvg:feMath in="fireMix" operator="multiply" valueB="0.7" result="shineRange"/>
+      <xvg:feMath in="shineRange" operator="add" valueB="0.3" result="shine"/>
+      <xvg:feMath in="shine" operator="multiply" valueB="{$reflectivity}" result="finishReflectivity"/>
+      <xvg:feMath in="fireMix" operator="multiply" valueB="-0.03" result="polish"/>
+      <xvg:feMath in="polish" operator="add" valueB="0.35" result="finishRoughness"/>
+
+      <!-- Facets: pinpoints within the grains lean in random directions, which turn with the stone. -->
+
+      <xvg:feCellular mode="cell" seed="{$seed + 43}" cellSize="3.2" period="320" anisotropy="0.8"
+        outputMode="height" result="facetCells"/>
+      <xvg:feMath in="facetCells" operator="multiply" valueB="6.2832" result="facetTurn"/>
+      <xvg:feMath in="facetTurn" operator="add" valueB="{$tilt * 0.0174533}" result="facetAngle"/>
+      <xvg:feMath in="facetCells" operator="multiply" valueB="37" result="facetScramble"/>
+      <xvg:feMath in="facetScramble" operator="fract" result="facetPick"/>
+      <xvg:feMath in="facetPick" operator="multiply" valueB="0.5" result="facetRange"/>
+      <xvg:feMath in="facetRange" operator="multiply" in2="fireMix" result="lean"/>
+      <xvg:feMath in="facetAngle" operator="cos" result="acrossX"/>
+      <xvg:feMath in="facetAngle" operator="sin" result="acrossY"/>
+      <xvg:feMath in="acrossX" operator="multiply" in2="lean" result="normalX"/>
+      <xvg:feMath in="acrossY" operator="multiply" in2="lean" result="normalY"/>
+      <xvg:feMath in="lean" operator="multiply" in2="lean" result="leanSquared"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="leanSquared" result="uprightSquared"/>
+      <xvg:feMath in="uprightSquared" operator="sqrt" result="normalZ"/>
+      <xvg:feChannel operation="assemble" colourModel="normal" first="normalX" second="normalY" third="normalZ"
+        result="facets"/>
+
+      <!-- Light: an even sky keeps every grain bright, and two lamps pick out the facets that face them. -->
+
+      <feFlood width="64" height="64" flood-color="#d8dade" result="sky"/>
+      <feFlood flood-color="#fff" result="flat"/>
+      <xvg:feLighting in="flat" in2="albedo" materialModel="standard" normalMap="facets"
+        roughnessMap="finishRoughness" metallicMap="finishMetallic" reflectivityMap="finishReflectivity"
+        matcap="#sky" matcapBrightness="2.2" diffuseConstant="0.92">
+        <feDistantLight azimuth="225" elevation="50"/>
+        <feDistantLight azimuth="20" elevation="60" xvg:intensity="0.4"/>
+      </xvg:feLighting>
+    </filter>
+
+    <pattern id="pidStoneOpal" patternUnits="userSpaceOnUse" width="1024" height="1024" viewBox="0 0 1024 1024">
+      <rect x="0" y="0" width="1024" height="1024" fill="#fff" filter="url(#stoneOpalFX)"/>
+    </pattern>
+  </defs>
+
+  <rect x="0" y="0" width="1024" height="1024" fill="#fff" filter="url(#stoneOpalFX)"/>
+</svg>

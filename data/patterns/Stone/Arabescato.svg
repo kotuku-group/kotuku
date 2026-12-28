@@ -1,0 +1,449 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  Inspired by the work of DDEIS.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-28 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="none">
+  <title>Marble Arabescato</title>
+  <desc>Two distorted star polygons form the veins in a bed of stone, gravel and fine mineral fractures.  Seamless closes each vein on the tile so that it runs on through the neighbouring slabs.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Stone">
+        <xvg:param name="seed" type="int" default="2" min="1" max="30000" label="Seed"/>
+        <xvg:param name="seamless" type="bool" default="true" label="Seamless"/>
+        <xvg:param name="gamma" type="number" default="0.5" min="0" max="1" step="0.01" clamp="true" label="Gamma"/>
+        <xvg:param name="stone1" type="colour" default="#ffffff" label="Stone Colour 1"/>
+        <xvg:param name="stone2" type="colour" default="#b0b0b0" label="Stone Colour 2"/>
+        <xvg:param name="gravelBlend" type="number" default="0.17" min="0" max="1" step="0.01" clamp="true"
+          label="Gravel Blend"/>
+        <xvg:param name="gravelColourBlend" type="number" default="0.17" min="0" max="1" step="0.01" clamp="true"
+          label="Gravel Colour Blend"/>
+        <xvg:param name="gravel1" type="colour" default="#ff8900" label="Gravel Colour 1"/>
+        <xvg:param name="gravel2" type="colour" default="#e9ffd2" label="Gravel Colour 2"/>
+        <xvg:param name="crackBlend" type="number" default="0.18" min="0" max="1" step="0.01" clamp="true"
+          label="Crack Blend"/>
+        <xvg:param name="crackColour" type="colour" default="#8f8f8f" label="Crack Colour"/>
+        <xvg:param name="crackScale" type="int" default="57" min="1" max="100" clamp="true" label="Crack Scale"/>
+        <xvg:param name="crackVariation" type="int" default="2" min="1" max="5" clamp="true" label="Crack Variation"/>
+      </xvg:group>
+
+      <xvg:group label="Vein 1">
+        <xvg:param name="v1Blend" type="number" default="0.76" min="0" max="1" step="0.01" clamp="true" label="Blend"/>
+        <xvg:param name="v1Colour1" type="colour" default="#341919" alpha="false" label="Colour 1"/>
+        <xvg:param name="v1Colour2" type="colour" default="#e29e76" alpha="false" label="Colour 2"/>
+        <xvg:param name="v1Rotation" type="number" default="153" min="0" max="360" step="1" label="Rotation"/>
+        <xvg:param name="v1X" type="number" default="0.35" min="0" max="1" step="0.01" clamp="true"
+          label="Horizontal Position"/>
+        <xvg:param name="v1Y" type="number" default="0.06" min="0" max="1" step="0.01" clamp="true"
+          label="Vertical Position"/>
+        <xvg:param name="v1Double" type="bool" default="false" label="Double"/>
+        <xvg:param name="v1Thickness" type="number" default="0.02" min="0" max="1" step="0.01" clamp="true"
+          label="Thickness"/>
+        <xvg:param name="v1Blur" type="number" default="1" min="0" max="1" step="0.01" clamp="true" label="Blur"/>
+        <xvg:param name="v1Contrast" type="number" default="0.16" min="0" max="1" step="0.01" clamp="true"
+          label="Contrast"/>
+        <xvg:param name="v1Distort" type="number" default="0.33" min="0" max="1" step="0.01" clamp="true"
+          label="Distortion"/>
+        <xvg:param name="v1Roughness" type="number" default="0.58" min="0" max="1" step="0.01" clamp="true"
+          label="Roughness"/>
+      </xvg:group>
+
+      <xvg:group label="Vein 2">
+        <xvg:param name="v2Blend" type="number" default="0.6" min="0" max="1" step="0.01" clamp="true" label="Blend"/>
+        <xvg:param name="v2Colour1" type="colour" default="#000000" alpha="false" label="Colour 1"/>
+        <xvg:param name="v2Colour2" type="colour" default="#f0c088" alpha="false" label="Colour 2"/>
+        <xvg:param name="v2Rotation" type="number" default="172" min="0" max="360" step="1" label="Rotation"/>
+        <xvg:param name="v2X" type="number" default="0.38" min="0" max="1" step="0.01" clamp="true"
+          label="Horizontal Position"/>
+        <xvg:param name="v2Y" type="number" default="0.06" min="0" max="1" step="0.01" clamp="true"
+          label="Vertical Position"/>
+        <xvg:param name="v2Double" type="bool" default="false" label="Double"/>
+        <xvg:param name="v2Thickness" type="number" default="0.12" min="0" max="1" step="0.01" clamp="true"
+          label="Thickness"/>
+        <xvg:param name="v2Blur" type="number" default="1" min="0" max="1" step="0.01" clamp="true" label="Blur"/>
+        <xvg:param name="v2Contrast" type="number" default="0" min="0" max="1" step="0.01" clamp="true"
+          label="Contrast"/>
+        <xvg:param name="v2Distort" type="number" default="0.24" min="0" max="1" step="0.01" clamp="true"
+          label="Distortion"/>
+        <xvg:param name="v2Roughness" type="number" default="0.62" min="0" max="1" step="0.01" clamp="true"
+          label="Roughness"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- Vein axes that close on the tile. X and Y give the tiles crossed before a vein meets itself, and U and V
+         step to the next pass of the same vein. -->
+
+    <xvg:data id="laps">
+      <lap angle="0" x="1" y="0" u="0" v="1"/>
+      <lap angle="26.565" x="2" y="1" u="1" v="1"/>
+      <lap angle="45" x="1" y="1" u="0" v="1"/>
+      <lap angle="63.435" x="1" y="2" u="0" v="1"/>
+      <lap angle="90" x="0" y="1" u="-1" v="0"/>
+      <lap angle="116.565" x="-1" y="2" u="-1" v="1"/>
+      <lap angle="135" x="-1" y="1" u="-1" v="0"/>
+      <lap angle="153.435" x="-2" y="1" u="-1" v="0"/>
+    </xvg:data>
+
+    <xvg:prolog><![CDATA[
+      (: Closest closed axis to a rotation. Each extra pass across the tile must save a larger turn, and most of all
+         for a thick vein. :)
+      declare function local:lap($laps, $angle, $thickness) {
+        (for $lap in $laps/lap
+         let $gap := abs((($angle - number($lap/@angle) + 90) mod 180 + 180) mod 180 - 90)
+         let $passes := abs(number($lap/@x)) + abs(number($lap/@y))
+         order by $gap + (8 + 60 * $thickness) * ($passes - 1)
+         return $lap)[1]
+      };
+
+      (: Distance along the vein from the centre of its star to the middle of the tile. :)
+      declare function local:middle($angle, $x, $y) {
+        (2 - 4 * $x) * math:cos(xvg:rad($angle)) + (0.99 - 4 * $y) * math:sin(xvg:rad($angle))
+      };
+
+      declare function local:tint($variation, $seamless) {
+        concat('Noise(scale=2.61, roughness=0.12, details=1, amplitude=1, periodic=',
+          if ($seamless) then 1 else 0, ', variation=', $variation, ')')
+      };
+    ]]></xvg:prolog>
+
+    <xvg:let name="cellSeed" expr="$seed + $crackVariation"/>
+    <xvg:let name="cell" expr="512 div (6.5 - 0.062 * $crackScale)"/>
+    <xvg:let name="cellsX" expr="max((1, round(512 div $cell)))"/>
+    <xvg:let name="cellsY" expr="if ($cellsX = 1) then 1 else max((2, round(256 div $cell)))"/>
+
+    <filter id="stoneArabescatoFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="vecY" result="vertical"/>
+
+      <!-- Both veins share the same vertical variation in hue, saturation and lightness. -->
+      <feComponentTransfer in="vertical" xvg:profile="{local:tint($seed + 3, $seamless)}" result="hueNoise"/>
+      <feComponentTransfer in="vertical" xvg:profile="{local:tint($seed + 1, $seamless)}" result="satNoise"/>
+      <feComponentTransfer in="vertical" xvg:profile="{local:tint($seed + 2, $seamless)}" result="lightNoise"/>
+      <xvg:feMath in="none" operator="lerp" valueA="-36" valueB="36" in3="hueNoise" result="hue"/>
+      <xvg:feMath in="none" operator="lerp" valueA="-0.1" valueB="0.1" in3="satNoise" result="sat"/>
+      <xvg:feMath in="none" operator="lerp" valueA="-0.1" valueB="0.1" in3="lightNoise" result="light"/>
+
+      <!-- Undo offset and rotate about (0.5, 1.51) before adding noise. A seamless slab turns each vein to its closest
+           closed axis, about the point where the vein passes the middle of the tile. -->
+
+      <xvg:query><![CDATA[
+for $i in 1 to 2
+let $turn := (if ($i = 1) then $v1Rotation else $v2Rotation)
+let $c0 := math:cos(xvg:rad($turn))
+let $s0 := math:sin(xvg:rad($turn))
+let $cx := 4 * (if ($i = 1) then $v1X else $v2X) - 1.5 + 1.01 * $s0
+let $cy := 4 * (if ($i = 1) then $v1Y else $v2Y) - 0.49 - 1.01 * $c0
+let $rough := (if ($i = 1) then $v1Roughness else $v2Roughness)
+let $dist := (if ($i = 1) then $v1Distort else $v2Distort)
+let $freq := 0.85
+let $thickness := (if ($i = 1) then $v1Thickness else $v2Thickness)
+let $lap := local:lap($laps, $turn, $thickness)
+let $length := math:sqrt(number($lap/@x) * number($lap/@x) + number($lap/@y) * number($lap/@y))
+let $sign := (if (number($lap/@x) * $c0 + number($lap/@y) * $s0 lt 0) then -1 else 1)
+let $cos := (if ($seamless) then $sign * number($lap/@x) div $length else $c0)
+let $sin := (if ($seamless) then $sign * number($lap/@y) div $length else $s0)
+let $angle := (if ($seamless) then xvg:deg(math:atan2($sin, $cos)) else $turn)
+let $midX := (0.5 - $cx) * $c0 + (0.5 - $cy) * $s0
+let $along := (if ($seamless) then $midX else 0)
+return (
+  <xvg:feMath in="uv" operator="subtract" valueB="{$cx + $along * $c0} {$cy + $along * $s0}" outputMode="vector"
+    result="centre{$i}"/>,
+  <xvg:feMath in="centre{$i}" operator="dot" valueB="{$cos} {$sin}" result="axisX{$i}"/>,
+  <xvg:feMath in="centre{$i}" operator="dot" valueB="{-$sin} {$cos}" result="axisY{$i}"/>,
+  <xvg:feMath in="axisX{$i}" in2="axisY{$i}" operator="pack" outputMode="vector" result="local{$i}"/>,
+  <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 51}" baseFrequency="{$freq div 512}"
+    period="{if ($seamless) then $freq else 0}" origin="{$cx * 512} {$cy * 512}" angle="{$angle + 46}"
+    numOctaves="9" persistence="{$rough}" normalise="true" outputMode="height" result="grainX{$i}"/>,
+  <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 52}" baseFrequency="{$freq div 512}"
+    period="{if ($seamless) then $freq else 0}" origin="{$cx * 512} {$cy * 512}" angle="{$angle + 46}"
+    numOctaves="9" persistence="{$rough}" normalise="true" outputMode="height" result="grainY{$i}"/>,
+  <xvg:feMath in="grainX{$i}" in2="grainY{$i}" operator="pack" outputMode="vector" result="grain{$i}"/>,
+  <xvg:feMath in="grain{$i}" operator="subtract" valueB="0.5" outputMode="vector" result="detail{$i}"/>,
+  <xvg:feMath in="detail{$i}" operator="multiply" valueB="2.4" outputMode="vector" result="bend{$i}"/>,
+  <xvg:feMath in="bend{$i}" operator="multiply" valueB="{$dist}" outputMode="vector" result="offset{$i}"/>,
+  <xvg:feMath in="local{$i}" in2="offset{$i}" operator="add" outputMode="vector"
+    result="{if ($seamless) then 'path' else 'point'}{$i}"/>,
+  (if (not($seamless)) then () else (
+    <xvg:feMath in="path{$i}" operator="vecX" result="pathX{$i}"/>,
+    <xvg:feMath in="path{$i}" operator="vecY" result="pathY{$i}"/>,
+    <xvg:feMath in="pathX{$i}" operator="add" valueB="{max((-$length div 4, min(($length div 4, $midX))))}"
+      result="run{$i}"/>
+  ))
+)
+      ]]></xvg:query>
+
+      <!-- Radial bevel of the star polygons. Fold into one half arm, then project onto the line joining the tip at
+           radius 3 to the notch at half the regular polygon's apothem. In a seamless slab, run half way
+           round the lap along the length of arm in view, then back again so that the ends join. Take the closest of
+           the passes that reach the pixel. -->
+
+      <xvg:query><![CDATA[
+for $i in 1 to 2
+let $double := (if ($i = 1) then $v1Double else $v2Double)
+let $n := (if ($double) then 5 else 3)
+let $a := math:pi() div $n
+let $slope := (2 div math:cos($a) - math:cos($a)) div math:sin($a)
+let $thickness := (if ($i = 1) then $v1Thickness else $v2Thickness)
+let $h := max((0.0001, 1.01 * $thickness))
+let $blur := max((0.0001, (if ($i = 1) then $v1Blur else $v2Blur)))
+let $contrast := (if ($i = 1) then $v1Contrast else $v2Contrast)
+let $turn := (if ($i = 1) then $v1Rotation else $v2Rotation)
+let $lap := local:lap($laps, $turn, $thickness)
+let $x := number($lap/@x)
+let $y := number($lap/@y)
+let $length := math:sqrt($x * $x + $y * $y)
+let $middle := (if ($i = 1) then local:middle($turn, $v1X, $v1Y) else local:middle($turn, $v2X, $v2Y))
+let $start := max((0, abs($middle) - $length div 4))
+let $slip := ($x * number($lap/@u) + $y * number($lap/@v)) div $length
+let $first := (if ($seamless) then -xs:integer(floor(3 * $h * $length + 0.5)) else 0)
+let $last := (if ($seamless) then xs:integer(floor(2.43 * $h * $length + 0.5)) else 0)
+return (
+  (if (not($seamless)) then () else (
+    <xvg:feMath in="pathY{$i}" operator="multiply" valueB="{$length}" result="pass{$i}"/>,
+    <xvg:feMath in="pass{$i}" operator="round" result="row{$i}"/>,
+    <xvg:feMath in="row{$i}" operator="multiply" valueB="{$slip}" result="slip{$i}"/>,
+    <xvg:feMath in="run{$i}" in2="slip{$i}" operator="subtract" result="runX{$i}"/>,
+    <xvg:feMath in="pass{$i}" in2="row{$i}" operator="subtract" result="runY{$i}"/>
+  )),
+  (for $r in $first to $last
+   let $id := concat($i, '_', $r - $first)
+   return (
+    (if (not($seamless)) then () else (
+      <xvg:feMath in="runX{$i}" operator="add" valueB="{$r * $slip}" result="shift{$id}"/>,
+      <xvg:feMath in="shift{$id}" operator="divide" valueB="{$length}" result="turns{$id}"/>,
+      <xvg:feMath in="turns{$id}" operator="round" result="whole{$id}"/>,
+      <xvg:feMath in="turns{$id}" in2="whole{$id}" operator="subtract" result="part{$id}"/>,
+      <xvg:feMath in="part{$id}" operator="abs" result="half{$id}"/>,
+      <xvg:feMath in="half{$id}" operator="multiply" valueB="{$length}" result="arm{$id}"/>,
+      <xvg:feMath in="arm{$id}" operator="add" valueB="{$start}" result="foldX{$id}"/>,
+      <xvg:feMath in="runY{$i}" operator="add" valueB="{$r}" result="lane{$id}"/>,
+      <xvg:feMath in="lane{$id}" operator="divide" valueB="{$length}" result="foldY{$id}"/>,
+      <xvg:feMath in="foldX{$id}" in2="foldY{$id}" operator="pack" outputMode="vector" result="point{$id}"/>
+    )),
+    <xvg:feMath in="point{if ($seamless) then $id else $i}" operator="multiply" valueB="1 {-1 div $h}"
+      outputMode="vector" result="star{$id}"/>,
+    <xvg:feMath in="star{$id}" operator="length" result="radius{$id}"/>,
+    <xvg:feMath in="star{$id}" operator="vecX" result="x{$id}"/>,
+    <xvg:feMath in="star{$id}" operator="vecY" result="up{$id}"/>,
+    <xvg:feMath in="x{$id}" in2="up{$id}" operator="atan2" result="angle{$id}"/>,
+    <xvg:feMath in="angle{$id}" operator="multiply" valueB="{$n}" result="sector{$id}"/>,
+    <xvg:feMath in="sector{$id}" operator="cos" result="fold{$id}"/>,
+    <xvg:feMath in="fold{$id}" operator="acos" result="arc{$id}"/>,
+    <xvg:feMath in="arc{$id}" operator="divide" valueB="{$n}" result="halfArm{$id}"/>,
+    <xvg:feMath in="halfArm{$id}" operator="cos" result="along{$id}"/>,
+    <xvg:feMath in="halfArm{$id}" operator="sin" result="across{$id}"/>,
+    <xvg:feMath in="across{$id}" operator="multiply" valueB="{$slope}" result="flank{$id}"/>,
+    <xvg:feMath in="along{$id}" in2="flank{$id}" operator="add" result="inverseRadius{$id}"/>,
+    <xvg:feMath in="radius{$id}" in2="inverseRadius{$id}" operator="multiply" result="reach{$id}"/>,
+    (if ($r = $first) then () else
+      <xvg:feMath in="{if ($r = $first + 1) then 'reach' else 'near'}{$i}_{$r - $first - 1}" in2="reach{$id}"
+        operator="min" result="near{$id}"/>)
+  )),
+  <xvg:feMath in="none" valueA="3" in2="{if ($last = $first) then 'reach' else 'near'}{$i}_{$last - $first}"
+    operator="subtract" result="inside{$i}"/>,
+  <xvg:feMath in="inside{$i}" operator="divide" valueB="{3 * $blur}" result="bevel{$i}"/>,
+  <xvg:feGrade in="bevel{$i}" contrast="{math:tan(math:pi() * (0.25 + 0.2 * $contrast)) - 1}"
+    result="mask{$i}"/>
+)
+      ]]></xvg:query>
+
+      <xvg:feGradientMap in="mask1" easing="inOut" result="pigment1">
+        <stop offset="0" stop-color="param(v1Colour2)"/>
+        <stop offset="1" stop-color="param(v1Colour1)"/>
+      </xvg:feGradientMap>
+
+      <xvg:feGradientMap in="mask2" easing="inOut" result="pigment2">
+        <stop offset="0" stop-color="param(v2Colour2)"/>
+        <stop offset="1" stop-color="param(v2Colour1)"/>
+      </xvg:feGradientMap>
+
+      <xvg:query><![CDATA[
+        for $i in 1 to 2
+        let $blend := (if ($i = 1) then $v1Blend else $v2Blend)
+        return (
+          <xvg:feChannel in="pigment{$i}" colourModel="hsl" channel="hue" result="baseHue{$i}"/>,
+          <xvg:feChannel in="pigment{$i}" colourModel="hsl" channel="saturation" result="baseSat{$i}"/>,
+          <xvg:feChannel in="pigment{$i}" colourModel="hsl" channel="lightness" result="baseLight{$i}"/>,
+          <xvg:feMath in="baseHue{$i}" in2="hue" operator="add" result="hue{$i}"/>,
+          <xvg:feMath in="baseSat{$i}" in2="sat" operator="add" result="sat{$i}"/>,
+          <xvg:feMath in="baseLight{$i}" in2="light" operator="add" result="light{$i}"/>,
+          <xvg:feMath in="mask{$i}" operator="multiply" valueB="{$blend}" result="alpha{$i}"/>,
+          <xvg:feChannel operation="assemble" colourModel="hsl" first="hue{$i}" second="sat{$i}" third="light{$i}"
+            alpha="alpha{$i}" result="vein{$i}"/>
+        )
+      ]]></xvg:query>
+
+      <feComposite in="vein2" in2="vein1" operator="over" result="veins"/>
+
+      <!-- Sample the low-contrast facets and mineral tint at half resolution. Keep the displacements
+           and fracture mask on the full grid. -->
+
+      <xvg:feCellular mode="edge" cellSize="256" period="2" seed="{$seed}"
+        numOctaves="8" persistence="0.55" outputMode="height" resolutionScale="0.5" result="facets"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0078125" period="4" seed="{$seed + 11}"
+        numOctaves="8" persistence="0.69" normalise="true" outputMode="height" result="stoneX"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0078125" period="4" seed="{$seed + 12}"
+        numOctaves="8" persistence="0.69" normalise="true" outputMode="height" result="stoneY"/>
+
+      <xvg:feTransform in="facets" edgeMode="repeat" resampleMethod="bilinear" result="cloud">
+        <xvg:param target="xOffset" in="stoneX" min="-46" max="46"/>
+        <xvg:param target="yOffset" in="stoneY" min="-46" max="46"/>
+      </xvg:feTransform>
+
+      <xvg:feMath in="none" in3="cloud" operator="lerp" valueA="0.266" valueB="1.85" result="matrix"/>
+
+      <xvg:feGradientMap in="matrix" result="stone">
+        <stop offset="0" stop-color="param(stone2)"/>
+        <stop offset="1" stop-color="param(stone1)"/>
+      </xvg:feGradientMap>
+
+      <!-- Solid cell values control the gravel scale and tint, and a high pass on the same boundaries picks out the
+           darker side of each fracture. -->
+
+      <xvg:feCellular mode="cell" cellSize="{if ($seamless) then 512 div $cellsX else $cell}
+        {if ($seamless) then 512 div $cellsY else 2 * $cell}"
+        period="{if ($seamless) then $cellsX else 0} {if ($seamless) then $cellsY else 0}"
+        seed="{$cellSeed}" outputMode="height" result="blocks"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0078125" period="4" seed="{$seed + 11}"
+        numOctaves="8" persistence="0.45" normalise="true" outputMode="height" result="splitX"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0078125" period="4" seed="{$seed + 12}"
+        numOctaves="8" persistence="0.45" normalise="true" outputMode="height" result="splitY"/>
+
+      <xvg:feTransform in="blocks" edgeMode="{if ($seamless) then 'repeat' else 'clamp'}"
+        resampleMethod="bilinear" result="cells">
+        <xvg:param target="xOffset" in="splitX" min="-66" max="66"/>
+        <xvg:param target="yOffset" in="splitY" min="-66" max="66"/>
+      </xvg:feTransform>
+
+      <feGaussianBlur in="cells" stdDeviation="2.1" edgeMode="{if ($seamless) then 'wrap' else 'duplicate'}"
+        xvg:outputMode="height" result="average"/>
+      <xvg:feMath in="average" in2="cells" operator="subtract" result="residual"/>
+      <xvg:feMath in="residual" operator="smoothstep" valueB="0.008" valueC="0.023" result="impulse"/>
+
+      <!-- Approximate rounded grit particles with soft discs of differing radii and a white chip. -->
+
+      <xvg:feMath in="uv" operator="subtract" valueB="0.5" outputMode="vector" result="centred"/>
+      <xvg:feMath in="centred" operator="length" result="radius"/>
+      <xvg:feGradientMap in="radius" inputMin="0.38" inputMax="0.5" result="sand">
+        <stop offset="0" stop-color="#c2bbaf"/>
+        <stop offset="1" stop-color="#c2bbaf" stop-opacity="0"/>
+      </xvg:feGradientMap>
+
+      <xvg:feGradientMap in="radius" inputMin="0.19" inputMax="0.25" result="ochre">
+        <stop offset="0" stop-color="#ad9c87"/>
+        <stop offset="1" stop-color="#ad9c87" stop-opacity="0"/>
+      </xvg:feGradientMap>
+
+      <xvg:feGradientMap in="radius" inputMin="0.33" inputMax="0.35" result="quartz">
+        <stop offset="0" stop-color="white"/>
+        <stop offset="1" stop-color="white" stop-opacity="0"/>
+      </xvg:feGradientMap>
+
+      <xvg:feGradientMap in="radius" inputMin="0.19" inputMax="0.25" result="ash">
+        <stop offset="0" stop-color="#a5a5a5"/>
+        <stop offset="1" stop-color="#a5a5a5" stop-opacity="0"/>
+      </xvg:feGradientMap>
+
+      <feFlood flood-color="white" result="chip"/>
+
+      <xvg:feScatter cellSize="12.8" period="40" density="4" size="11.52" sizeJitter="0.8" rotationJitter="180"
+        aspectJitter="0.55" opacity="0.58" layers="3" layerScale="0.5" layerOpacity="0.66"
+        seed="{$seed}" backgroundColour="#d7d4ce" result="particles">
+        <xvg:particle in="sand"/>
+        <xvg:particle in="ochre"/>
+        <xvg:particle in="quartz" weight="0.68"/>
+        <xvg:particle in="ash" weight="0.85"/>
+        <xvg:particle in="chip" weight="0.46"/>
+      </xvg:feScatter>
+
+      <xvg:feTransform in="particles" originX="256" originY="256" resampleMethod="bilinear"
+        result="{if ($seamless) then 'grit' else 'gravel'}">
+        <xvg:param target="scaleX" in="cells" min="1" max="1.52"/>
+        <xvg:param target="scaleY" in="cells" min="1" max="1.25"/>
+      </xvg:feTransform>
+
+      <!-- Scaling the grit parts it at the joins. Cover them with grit from the middle of the slab. -->
+
+      <xvg:query><![CDATA[
+        if (not($seamless)) then () else (
+          <xvg:feMath in="centred" operator="abs" outputMode="vector" result="edge"/>,
+          <xvg:feMath in="edge" operator="vecX" result="edgeX"/>,
+          <xvg:feMath in="edge" operator="vecY" result="edgeY"/>,
+          <xvg:feMath in="edgeX" operator="smoothstep" valueB="0.44" valueC="0.49" result="fadeX"/>,
+          <xvg:feMath in="edgeY" operator="smoothstep" valueB="0.44" valueC="0.49" result="fadeY"/>,
+          <xvg:feTransform in="grit" dx="256" edgeMode="repeat" result="besideX"/>,
+          <feComposite in="besideX" in2="grit" operator="over" xvg:amountMask="fadeX" result="gritX"/>,
+          <xvg:feTransform in="gritX" dy="256" edgeMode="repeat" result="besideY"/>,
+          <feComposite in="besideY" in2="gritX" operator="over" xvg:amountMask="fadeY" result="gravel"/>
+        )
+      ]]></xvg:query>
+
+      <!-- The last two distortions use identical settings. -->
+
+      <xvg:feMotionBlur in="cells" length="102.4" spread="0.3" kernel="box" edgeMode="repeat" result="streaks"/>
+
+      <xvg:feTransform in="streaks" dx="61.44" dy="61.44" edgeMode="repeat" result="shifted"/>
+
+      <xvg:feMath in="cells" in2="shifted" operator="lerp" valueC="0.5" result="stain"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.013671875" period="7" seed="{$seed + 11}"
+        numOctaves="7" persistence="0.7" normalise="true" outputMode="height" result="fineX"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.013671875" period="7" seed="{$seed + 12}"
+        numOctaves="7" persistence="0.7" normalise="true" outputMode="height" result="fineY"/>
+
+      <xvg:feTransform in="stain" edgeMode="repeat" resampleMethod="bilinear" result="tintMask">
+        <xvg:param target="xOffset" in="fineX" min="-25" max="25"/>
+        <xvg:param target="yOffset" in="fineY" min="-25" max="25"/>
+      </xvg:feTransform>
+
+      <xvg:feGradientMap in="tintMask" easing="inOut" result="tint">
+        <stop offset="0" stop-color="param(gravel1)"/>
+        <stop offset="1" stop-color="param(gravel2)"/>
+      </xvg:feGradientMap>
+
+      <feBlend in="tint" in2="gravel" mode="colour" xvg:amount="{$gravelColourBlend}" result="aggregate"/>
+
+      <feComposite in="aggregate" in2="stone" operator="over" xvg:amount="{$gravelBlend}" result="ground"/>
+
+      <feBlend in="veins" in2="ground" mode="multiply" xvg:amount="0.77" result="slab"/>
+
+      <!-- Soften the mineral fringe while retaining 34% of the sharp core. -->
+
+      <xvg:feTransform in="impulse" edgeMode="repeat" resampleMethod="bilinear" result="fault">
+        <xvg:param target="xOffset" in="fineX" min="-25" max="25"/>
+        <xvg:param target="yOffset" in="fineY" min="-25" max="25"/>
+      </xvg:feTransform>
+
+      <xvg:fePercentile in="fault" percentile="100" radius="2.5" kernelShape="ellipse" edgeMode="repeat" result="wide"/>
+
+      <feGaussianBlur in="wide" stdDeviation="3" edgeMode="wrap" xvg:outputMode="height" result="soft"/>
+
+      <xvg:feMath in="soft" in2="fault" operator="lerp" valueC="0.34" result="cracks"/>
+
+      <xvg:feCellular mode="f1" cellSize="128" period="4" seed="{$seed}" numOctaves="5"
+        persistence="0.46" outputMode="height" resolutionScale="0.5" result="crystals"/>
+
+      <xvg:feGradientMap in="crystals" inputMin="0.05" inputMax="0.8" result="mineral">
+        <stop offset="0" stop-color="param(crackColour)"/>
+        <stop offset="1" stop-color="white"/>
+      </xvg:feGradientMap>
+
+      <feComposite in="mineral" in2="slab" operator="over" xvg:amount="{$crackBlend}" xvg:amountMask="cracks"
+        result="raw"/>
+
+      <xvg:feGrade in="raw" gamma="{math:exp10(2 * $gamma - 1)}" result="polished"/>
+    </filter>
+
+    <pattern id="pidStoneArabescato" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
+      <rect width="512" height="512" filter="url(#stoneArabescatoFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidStoneArabescato)"/>
+</svg>

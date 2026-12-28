@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-28 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+  <title>Wet Schist</title>
+  <desc>Stretched mineral bands and fine ridges give the wet stone its glint.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Pattern">
+        <xvg:param name="seed" type="number" default="27090" min="1" max="30000" step="1" label="Seed"/>
+        <xvg:param name="size" type="number" default="1" min="0.1" max="4" step="0.1" label="Size"/>
+        <xvg:param name="seamless" type="bool" default="1" label="Seamless Tiling"/>
+      </xvg:group>
+
+      <xvg:group label="Stone">
+        <xvg:param name="angle" type="number" default="120" min="-180" max="180" step="1" label="Angle"/>
+        <xvg:param name="stretch" type="number" default="0.5" min="0" max="1" step="0.01" label="Stretch"
+          expr="0.3 * $stretch"/>
+        <xvg:param name="colour1" type="colour" default="#f1e9da" label="Colour 1"/>
+        <xvg:param name="colour2" type="colour" default="#e3ae48" label="Colour 2"/>
+      </xvg:group>
+
+      <xvg:group label="Surface">
+        <xvg:param name="relief" type="number" default="0.25" min="0" max="1" step="0.01" label="Relief"/>
+        <xvg:param name="reflectivity" type="number" default="1" min="0" max="1" step="0.01" clamp="true"
+          label="Reflectivity"/>
+        <xvg:param name="reflectionBlur" type="number" default="0.27" min="0" max="1" step="0.01" clamp="true"
+          label="Reflection Blur"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="panorama" type="string" default="Studio" strict="false" label="Environment"
+          desc="Bundled environment name or path, or none for neutral lighting."/>
+        <xvg:param name="rotation" type="number" default="87.0443" min="-180" max="180" step="1" label="Rotation"/>
+        <xvg:param name="brightness" type="number" default="0.4" min="0" max="4" step="0.05" label="Brightness"/>
+        <xvg:param name="envSaturation" type="number" default="1" min="0" max="2" step="0.01"
+          label="Environment Saturation"/>
+        <xvg:param name="exposure" type="number" default="1.03" min="0" max="4" step="0.01" label="Exposure"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- Set the noise frequencies from the size and stretch controls. -->
+
+    <xvg:let name="fy" expr="3.22 * $size"/>
+    <xvg:let name="fx" expr="$fy * math:exp10(-2 * $stretch) * (1 - math:pow($stretch, 4.4))"/>
+    <xvg:let name="edge" expr="if ($seamless) then 'repeat' else 'clamp'"/>
+    <xvg:let name="period" expr="if ($seamless) then concat($fx, ' ', $fy) else '0 0'"/>
+    <xvg:let name="origin" expr="512 * (($seed * 37) mod 103)"/>
+
+    <!-- At a phase of zero, every octave of a noise shares one gradient at the corner of the tile, which adds up to a
+         hard edge along the join.  Thirds keep each octave between lattice layers. -->
+
+    <xvg:let name="phase" expr="if ($seamless) then 10 div 3 else 0"/>
+    <xvg:let name="slope" expr="465 * $relief div $size"/>
+
+    <xvg:let name="scene" expr="if (lower-case($panorama) = ('', 'none')) then '#neutralEnvironment'
+      else if (contains($panorama, ':') or contains($panorama, '.')) then $panorama
+      else concat('environments:', $panorama, '.svg')"/>
+
+    <rect id="neutralEnvironment" width="512" height="256" fill="#777"/>
+
+    <filter id="stoneWetSchistFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB" xvg:precision="hdr">
+      <xvg:maps diffuse="albedo" bump="surface" bumpScale="{$slope}" normal="slopes"
+        reflectivity="finishReflectivity" roughness="finishRoughness"/>
+
+      <!-- Uniform material values are also available to other filters. -->
+
+      <xvg:feMath in="none" valueA="{$reflectivity}" operator="add" valueB="0" result="finishReflectivity"/>
+      <xvg:feMath in="none" valueA="{$reflectionBlur}" operator="add" valueB="0" result="finishRoughness"/>
+
+      <!-- Height noise runs from white to black, with a gain curve shaping each octave. -->
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 9513}" angle="{$angle}" origin="{$origin}"
+        baseFrequency="{$fx div 512} {$fy div 512}" period="{$period}" blend="true"
+        numOctaves="9" phase="{$phase}" persistence="0.45" normalise="true" octaveProfile="Gain(gain=0.55)"
+        amplitude="-1.26" offset="1.13" outputMode="height" result="heightField"/>
+      <xvg:feMath in="heightField" operator="clamp" valueB="0" valueC="1" result="relief"/>
+
+      <!-- Noise mixes the pigments, and an independent field darkens the result. -->
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 5123}" angle="{$angle + 35}" origin="{$origin}"
+        baseFrequency="{$fx div 512} {$fy div 512}" period="{$period}" blend="true"
+        numOctaves="9" phase="{$phase}" persistence="0.77" normalise="true" amplitude="4.25" offset="-1.625"
+        outputMode="height" result="pigment"/>
+      <xvg:feGradientMap in="pigment" result="colour">
+        <stop offset="0" stop-color="param(colour2)"/>
+        <stop offset="1" stop-color="param(colour1)"/>
+      </xvg:feGradientMap>
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 5854}" angle="{$angle + 12}" origin="{$origin}"
+        baseFrequency="{$fx div 512} {$fy div 512}" period="{$period}" blend="true"
+        numOctaves="9" phase="{$phase}" persistence="0.85" normalise="true" amplitude="-4.25" offset="2.625"
+        outputMode="height" result="shadow"/>
+      <xvg:feMath in="shadow" operator="clamp" valueB="0" valueC="1" result="mask"/>
+
+      <!-- Convert the original sRGB shading mask to a linear multiplier for the HDR filter. -->
+
+      <xvg:feMath in="mask" operator="pow" valueB="2.2" result="linearMask"/>
+      <xvg:feMath in="colour" in2="linearMask" operator="multiply" outputMode="image" result="albedo"/>
+
+      <!-- Sharpen the relief and share the same normals between the preview and the exported material. -->
+
+      <feGaussianBlur in="relief" stdDeviation="0.85" edgeMode="{if ($seamless) then 'wrap' else 'duplicate'}"
+        xvg:outputMode="height" result="soft"/>
+      <xvg:feMath in="relief" in2="soft" operator="lerp" valueC="-0.48" result="surface"/>
+      <xvg:feEdge in="surface" outputMode="normal" heightScale="{$slope}" edgeMode="{$edge}" result="slopes"/>
+
+      <feImage href="{$scene}" width="512" height="256" preserveAspectRatio="none" result="sky"/>
+
+      <xvg:feLighting in="surface" in2="albedo" normalMap="slopes" surfaceScale="{0.5 * $slope}" features="none"
+        materialModel="standard" roughness="{$reflectionBlur}" reflectivity="{$reflectivity}"
+        diffuseConstant="0.72" ambient="#302a25" matcap="#sky" matcapMode="environment"
+        matcapProjection="equirectangular" matcapRotation="{$rotation}"
+        matcapBrightness="{$brightness}" matcapSaturation="{$envSaturation}" result="lit">
+        <feDistantLight azimuth="{130 + $rotation}" elevation="26" xvg:intensity="1.5"/>
+      </xvg:feLighting>
+
+      <xvg:feMath in="lit" operator="multiply" valueB="{$exposure}" outputMode="image" result="exposed"/>
+      <xvg:feToneMap in="exposed" operator="pbrNeutral"/>
+    </filter>
+
+    <pattern id="pidStoneWetSchist" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
+      <rect width="512" height="512" filter="url(#stoneWetSchistFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="512" height="512" filter="url(#stoneWetSchistFX)"/>
+</svg>

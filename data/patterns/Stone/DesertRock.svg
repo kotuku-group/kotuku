@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Last optimised: 2026-12-28 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+
+  <title>Desert Rocks</title>
+  <desc>Desert Rocks. Mineral layers with distorted veins and crystal highlights.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Pattern">
+        <xvg:param name="seed" type="number" default="1" min="1" max="30000" step="1" label="Seed"/>
+        <xvg:param name="size" type="number" default="1" min="0.1" max="4" step="0.1" label="Size"/>
+        <xvg:param name="seamless" type="bool" default="true" label="Seamless Tiling"
+          expr="if ($seamless) then 1 else 0"/>
+        <xvg:param name="baseScale" type="number" default="0.64" min="0" max="1" step="0.01" label="Rock Scale"/>
+        <xvg:param name="inlineScale" type="number" default="0.83" min="0" max="1" step="0.01" label="Vein Scale"/>
+        <xvg:param name="crystalScale" type="number" default="0.75" min="0" max="1" step="0.01" label="Crystal Scale"/>
+        <xvg:param name="veins" type="number" default="1" min="0" max="1" step="0.01" label="Vein Strength"/>
+        <xvg:param name="distortions" type="number" default="1" min="0" max="1" step="0.01" label="Distortions"/>
+      </xvg:group>
+
+      <xvg:group label="Rock Colours">
+        <xvg:param name="base1" type="colour" default="#d1b2a1" label="Colour 1"/>
+        <xvg:param name="base2" type="colour" default="#ad8071" label="Colour 2"/>
+        <xvg:param name="base3" type="colour" default="#b6996d" label="Colour 3"/>
+        <xvg:param name="base4" type="colour" default="#b8b09d" label="Colour 4"/>
+        <xvg:param name="base5" type="colour" default="#e0e0e0" label="Colour 5"/>
+      </xvg:group>
+
+      <xvg:group label="Vein Colours">
+        <xvg:param name="inline1" type="colour" default="#9d9890" label="Colour 1"/>
+        <xvg:param name="inline2" type="colour" default="#fffad6" label="Colour 2"/>
+        <xvg:param name="inline3" type="colour" default="#5b3e38" label="Colour 3"/>
+      </xvg:group>
+
+      <xvg:group label="Surface">
+        <xvg:param name="background" type="number" default="0.61" min="0" max="1" step="0.01" label="Background Level"/>
+        <xvg:param name="bump" type="number" default="0.48" min="0" max="1" step="0.01" label="Bump Bias"
+          expr="2 * $bump - 1"/>
+        <xvg:param name="height" type="number" default="0.2" min="0" max="1" step="0.01" label="Height"/>
+        <xvg:param name="hue" type="number" default="0.5" min="0" max="1" step="0.01" label="Hue"/>
+        <xvg:param name="tone" type="number" default="0.9" min="0" max="2" step="0.01" label="Tone"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="rotation" type="number" default="0" min="-180" max="180" step="1" label="Rotation"/>
+        <xvg:param name="brightness" type="number" default="1" min="0" max="4" step="0.05" label="Brightness"/>
+        <xvg:param name="envSaturation" type="number" default="1" min="0" max="2" step="0.01"
+          label="Environment Saturation"/>
+        <xvg:param name="exposure" type="number" default="1.22" min="0" max="4" step="0.01" label="Exposure"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="origin" expr="512 * (($seed * 37) mod 103)"/>
+
+    <!-- Convert the scale controls to cell counts. Keep fractional cells at the large end of the range.
+         Cellular fields repeat only over whole cells, so round their counts when the tile is seamless.
+         Periodic noise accepts fractional counts and rounds each octave itself. -->
+
+    <xvg:let name="rockCells" expr="$size * 3.7 * math:exp(5.8 * (0.83 - $baseScale))"/>
+    <xvg:let name="islandCells" expr="$size * 3.82 * math:exp(5.8 * (0.83 - $inlineScale))"/>
+    <xvg:let name="crystalCells" expr="$size * 3.7 * math:exp(5.8 * (0.83 - $crystalScale))"/>
+    <xvg:let name="inlineFreq" expr="if ($inlineScale > 0.72) then
+      $size * 8.476 * math:pow(3.055 - 3 * $inlineScale, 1.446) else $islandCells"/>
+    <xvg:let name="rocks" expr="if ($seamless = 1) then max((1, round($rockCells))) else $rockCells"/>
+    <xvg:let name="islands" expr="if ($seamless = 1) then max((1, round($islandCells))) else $islandCells"/>
+    <xvg:let name="crystals" expr="if ($seamless = 1) then max((1, round($crystalCells))) else $crystalCells"/>
+    <xvg:let name="chaffs" expr="if ($seamless = 1) then max((1, round(4 * $size))) else 4 * $size"/>
+
+    <filter id="stoneDesertRockFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
+
+      <!-- Etched rock. Shape each cellular octave with a noise curve and a fade before summation. -->
+
+      <xvg:curve id="etched" expression="Fade(Noise(scale=1.62,roughness=0.19,details=0.2,amplitude=0.27,
+        variation={$seed}),fadefrom=0.26,fadeto=0.81,percentage=0.67)"/>
+      <xvg:feCellular mode="f2-f1" seed="{$seed + 1}" cellSize="{512 div $rocks}"
+        period="{$rocks * $seamless}" octaveProfile="#etched"
+        numOctaves="5" persistence="0.98" outputMode="height" result="etchedRock"/>
+      <xvg:feGrade in="etchedRock" blackPoint="0.284" whitePoint="0.55" result="rock"/>
+      <xvg:feGradientMap in="rock" result="sand">
+        <stop offset="0" stop-color="param(base1)"/>
+        <stop offset="0.3" stop-color="param(base2)"/>
+        <stop offset="0.5" stop-color="param(base3)"/>
+        <stop offset="0.7" stop-color="param(base4)"/>
+        <stop offset="1" stop-color="param(base5)"/>
+      </xvg:feGradientMap>
+
+      <!-- Veins are lightened into the stone. The noise octave curve puts bright crests at each zero crossing. The flat
+        stone field still contributes when Veins is at full strength. -->
+
+      <xvg:feCellular mode="f2-f1" seed="{$seed + 1}" cellSize="{512 div $islands}" period="{$islands * $seamless}"
+        numOctaves="8" persistence="0.75" outputMode="height" result="distance"/>
+      <xvg:feGrade in="distance" blackPoint="0.09" whitePoint="0.49" result="flat"/>
+      <xvg:feFractalNoise type="turbulence" seed="{$seed + 1}" origin="{$origin}" angle="27"
+        baseFrequency="{$inlineFreq * 1.15 div 512}" period="{$inlineFreq * 1.15 * $seamless}"
+        numOctaves="8" persistence="0.63" normalise="true"
+        outputMode="height" result="field"/>
+      <xvg:feGrade in="field" blackPoint="0.065" whitePoint="0.248" outputBlack="1" outputWhite="0" result="ridge"/>
+      <xvg:feMath in="flat" in2="ridge" operator="max" result="lighter"/>
+      <xvg:feMath in="flat" in2="lighter" operator="lerp" valueC="{$veins}" result="bands"/>
+      <xvg:feGradientMap in="bands" result="seams">
+        <stop offset="0.1" stop-color="param(inline1)"/>
+        <stop offset="0.5" stop-color="param(inline2)"/>
+        <stop offset="0.8" stop-color="param(inline3)"/>
+      </xvg:feGradientMap>
+
+      <!-- Warp offsets. Modulate both signed offsets about zero with a chaff field. -->
+
+      <xvg:feCellular mode="f1" anisotropy="0.55" seed="{$seed + 1}" cellSize="{512 div $chaffs}"
+        period="{$chaffs * $seamless}" numOctaves="4" persistence="0.61" outputMode="height" result="chaff"/>
+
+      <xvg:feGrade in="chaff" blackPoint="0.04" whitePoint="0.85" outputBlack="1" outputWhite="0" result="warp"/>
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 1}" origin="{$origin}"
+        baseFrequency="{2.6 * $size div 512}" period="{2.6 * $size * $seamless}"
+        numOctaves="8" persistence="0.56"
+        normalise="true" offset="-0.5" outputMode="height" result="xNoise"/>
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 2}" origin="{$origin}"
+        baseFrequency="{2.6 * $size div 512}" period="{2.6 * $size * $seamless}"
+        numOctaves="8" persistence="0.56"
+        normalise="true" offset="-0.5" outputMode="height" result="yNoise"/>
+
+      <xvg:feMath in="xNoise" in2="warp" operator="multiply" result="bendX"/>
+      <xvg:feMath in="yNoise" in2="warp" operator="multiply" result="bendY"/>
+      <xvg:feMath in="bendX" operator="add" valueB="0.5" result="dx"/>
+      <xvg:feMath in="bendY" operator="add" valueB="0.5" result="dy"/>
+
+      <xvg:feTransform in="sand" edgeMode="repeat" resampleMethod="bilinear" result="bed">
+        <xvg:param target="xOffset" in="dx" min="-220" max="220"/>
+        <xvg:param target="yOffset" in="dy" min="-220" max="220"/>
+      </xvg:feTransform>
+
+      <!-- Speckle noise mixes the two coloured ramps. -->
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 1}" baseFrequency="{60 * $size div 512}"
+        period="{60 * $size * $seamless}"
+        amplitude="0.74" offset="0.13" outputMode="height" result="speck"/>
+      <feComposite in="seams" in2="bed" operator="over" xvg:amountMask="speck" result="mineral"/>
+      <xvg:feGrade in="mineral" hue="{206.265 * ($hue - 0.5)}" result="paint"/>
+
+      <!-- The shared vein field sets the strength of a stretched warp. Blend its tile edges, as rounding to whole
+           cells would lose the stretch. At the default blend of 1 the diffuse grade reads paint directly. -->
+
+      <xvg:query><![CDATA[
+        if ($distortions != 1) then (
+          <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 1}" angle="129" origin="{$origin}"
+            baseFrequency="{0.13 * $size div 512} {2.6 * $size div 512}" blend="true"
+            period="{0.13 * $size * $seamless} {2.6 * $size * $seamless}" numOctaves="4" persistence="0.1"
+            normalise="true" offset="-0.5" outputMode="height" result="slantX"/>,
+          <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 2}" angle="129" origin="{$origin}"
+            baseFrequency="{0.13 * $size div 512} {2.6 * $size div 512}" blend="true"
+            period="{0.13 * $size * $seamless} {2.6 * $size * $seamless}" numOctaves="4" persistence="0.1"
+            normalise="true" offset="-0.5" outputMode="height" result="slantY"/>,
+          <xvg:feMath in="slantX" in2="bands" operator="multiply" result="pullX"/>,
+          <xvg:feMath in="slantY" in2="bands" operator="multiply" result="pullY"/>,
+          <xvg:feMath in="pullX" operator="add" valueB="0.5" result="shiftX"/>,
+          <xvg:feMath in="pullY" operator="add" valueB="0.5" result="shiftY"/>,
+          <xvg:feTransform in="paint" edgeMode="repeat" resampleMethod="bilinear" result="distorted">
+            <xvg:param target="xOffset" in="shiftX" min="-150" max="150"/>
+            <xvg:param target="yOffset" in="shiftY" min="-150" max="150"/>
+          </xvg:feTransform>,
+          <xvg:feMath in="distorted" in2="paint" operator="lerp" valueC="{$distortions}"
+            outputMode="image" result="albedo"/>
+        ) else ()
+      ]]></xvg:query>
+
+      <!-- Crystals interpolate from the vein ramp to white. The same result drives reflectivity and the colour blend,
+           and the pigment is desaturated before the bias curve is applied. -->
+
+      <xvg:feCellular mode="f2-f1" seed="{$seed + 1}" cellSize="{512 div $crystals}" period="{$crystals * $seamless}"
+        numOctaves="6" persistence="1" outputMode="height" result="crystalDistance"/>
+      <xvg:feGrade in="crystalDistance" blackPoint="0.11" whitePoint="0.46" result="crystal"/>
+      <xvg:feChannel in="seams" colourModel="hsy" channel="luma" result="pigment"/>
+      <xvg:feMath in="pigment" valueB="1" in3="crystal" operator="lerp" result="spark"/>
+      <xvg:feMath in="spark" valueB="{$background}" valueC="0.45" operator="lerp" result="ground"/>
+      <xvg:feChannel in="paint" colourModel="hsy" channel="luma" result="paintLuma"/>
+      <xvg:feMath in="paintLuma" in2="ground" operator="lerp" valueC="{$distortions}" result="luma"/>
+      <feComponentTransfer in="luma" xvg:profile="Bias(bias={$bump})" xvg:outputMode="height" result="relief"/>
+
+      <!-- Light the stone with a warm diffuse fill and crystal highlights. -->
+
+      <xvg:feGrade in="{if ($distortions = 1) then 'paint' else 'albedo'}"
+        contrast="{(0.9 - 0.34 * $inlineScale) * $tone - 1}"
+        brightness="0.045" result="diffuse"/>
+
+      <!-- Prefer the flat faces of the crystals for glints, using the same biased height as the light. -->
+
+      <xvg:feTransform in="relief" dx="-1" edgeMode="repeat" result="right"/>
+      <xvg:feTransform in="relief" dy="-1" edgeMode="repeat" result="below"/>
+
+      <xvg:feMath in="relief" in2="right" operator="subtract" result="sx"/>
+      <xvg:feMath in="relief" in2="below" operator="subtract" result="sy"/>
+      <xvg:feMath in="sx" in2="sy" operator="hypot" result="steepness"/>
+
+      <xvg:feGrade in="steepness" whitePoint="{0.004 div max((0.0001, $height))}"
+        outputBlack="1" outputWhite="0" result="facet"/>
+
+      <!-- Add the vertical diffuse response of the same facets. -->
+
+      <xvg:feMath in="sy" operator="multiply" valueB="{1.8 * $height * $crystalScale}" result="shade"/>
+      <xvg:feMath in="facet" in2="spark" operator="multiply" result="gloss"/>
+
+      <!-- The light clamps its own slope samples at the tile edges.  This map matches its kernel and wraps them. -->
+
+      <xvg:feEdge in="relief" outputMode="normal" heightScale="{260 * $height div $size}"
+        edgeMode="repeat" result="slopes"/>
+
+      <xvg:feLighting in="relief" in2="diffuse" normalMap="{if ($seamless = 1) then 'slopes' else ''}"
+        surfaceScale="{130 * $height div $size}" features="none" materialModel="standard" roughness="0.841"
+        reflectivityMap="gloss" diffuseConstant="0.065" specularConstant="13.35" ambient="#929292" result="lit">
+        <feDistantLight azimuth="{$rotation + 285}" elevation="60"/>
+      </xvg:feLighting>
+
+      <xvg:feMath in="lit" in2="shade" operator="add" outputMode="image" result="shaded"/>
+
+      <xvg:feMath in="shaded" operator="multiply" valueB="{$exposure * math:pow($brightness, 0.45)}"
+        outputMode="image" result="litRock"/>
+
+      <feColorMatrix in="litRock" type="matrix"
+        values="1.11 0 0 0 0  0 0.99 0 0 0  0 0 {1 - 0.09 * $envSaturation} 0 0  0 0 0 1 0"/>
+    </filter>
+
+    <pattern id="pidStoneDesertRock" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
+      <rect width="512" height="512" filter="url(#stoneDesertRockFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidStoneDesertRock)"/>
+</svg>

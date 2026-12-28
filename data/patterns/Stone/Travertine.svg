@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-28 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="1024" height="1024" viewBox="0 0 1024 1024" preserveAspectRatio="xMidYMid slice">
+  <title>Travertine</title>
+  <desc>Honed travertine cut across its beds, with cream and tan layers, chalky clouds and ragged pits that follow the
+    bedding.  Lighting comes from the upper left.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#e6d5b8" label="Base Colour"/>
+        <xvg:param name="highlight" type="colour" default="#f5ecda" alpha="false" label="Pale Clouds"/>
+        <xvg:param name="accent" type="colour" default="#d3b994" alpha="false" label="Tan Layers"/>
+        <xvg:param name="shadow" type="colour" default="#8c7050" alpha="false" label="Pits"/>
+      </xvg:group>
+      <xvg:group label="Stone">
+        <xvg:param name="pits" type="number" default=".3" min="0" max="2" step="0.05" clamp="true" label="Pit Amount"/>
+        <xvg:param name="relief" type="number" default=".2" min="0" max=".7" step="0.05" clamp="true" label="Relief"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- At a phase of zero, every octave of a noise shares one gradient at the corner of the tile, which adds up to a
+         hard edge along the join.  Thirds keep each octave between lattice layers. -->
+
+    <xvg:let name="phase" expr="10 div 3"/>
+
+    <!-- The filter region extends 16 units beyond the tile on every side, so that the lighting sees the surface of the
+         neighbouring tiles.  Every generator repeats after 1024 units and starts at the corner of the tile. -->
+
+    <filter id="stoneTravertineFX" filterUnits="userSpaceOnUse" x="-16" y="-16" width="1056" height="1056"
+      color-interpolation-filters="sRGB">
+
+      <!-- Beds: broad layers of tan and cream, with thin laminae inside them. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.001953125 0.0078125" period="2 8" numOctaves="7"
+        phase="{$phase}" persistence="0.62" seed="{$seed + 11}" outputMode="height" result="beds"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.00390625 0.03125" period="4 32" numOctaves="6"
+        phase="{$phase}" persistence="0.68" seed="{$seed + 17}" outputMode="height" result="laminae"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.03125 0.0625" period="32 64" numOctaves="4"
+        phase="{$phase}" persistence="0.7" seed="{$seed + 19}" outputMode="height" result="mottle"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.00390625 0.01953125" period="4 20" numOctaves="7"
+        phase="{$phase}" persistence="0.68" seed="{$seed + 23}" outputMode="height" result="cloudField"/>
+      <xvg:feCellular mode="f1" seed="{$seed + 29}" cellSize="16" period="64" origin="16" outputMode="height"
+        result="clotCells"/>
+      <xvg:feFractalNoise type="ridged" baseFrequency="0.015625 0.03125" period="16 32" numOctaves="4" angle="20"
+        phase="{$phase}" persistence="0.7" normalise="true" seed="{$seed + 31}" outputMode="height" result="ridges"/>
+
+      <xvg:feMath in="beds" operator="smoothstep" valueB="0.42" valueC="0.72" result="tanBeds"/>
+      <xvg:feMath in="laminae" operator="smoothstep" valueB="0.4" valueC="0.75" result="tanLaminae"/>
+      <xvg:feMath in="tanBeds" operator="multiply" valueB="0.55" result="tan1"/>
+      <xvg:feMath in="tanLaminae" operator="multiply" valueB="0.35" result="tan2"/>
+      <xvg:feMath in="mottle" operator="subtract" valueB="0.5" result="mottleTone"/>
+      <xvg:feMath in="mottleTone" operator="multiply" valueB="0.9" result="mottleMix"/>
+      <xvg:feMath in="tan1" operator="add" in2="tan2" result="tan12"/>
+      <xvg:feMath in="tan12" operator="add" in2="mottleMix" result="tan123"/>
+      <xvg:feMath in="tan123" operator="clamp" valueB="0" valueC="1" result="tan"/>
+
+      <!-- Clouds: chalky patches that lie along the pale beds, broken by small rounded clots. -->
+
+      <xvg:feMath in="beds" operator="multiply" valueB="-0.8" result="cloudBias"/>
+      <xvg:feMath in="cloudField" operator="add" in2="cloudBias" result="cloudSum"/>
+      <xvg:feMath in="cloudSum" operator="smoothstep" valueB="0.1" valueC="0.26" result="clouds"/>
+      <xvg:feMath in="clouds" operator="multiply" valueB="0.7" result="cloudMix"/>
+      <xvg:feMath in="clotCells" operator="add" in2="mottleMix" result="clotField"/>
+      <xvg:feMath in="clotField" operator="smoothstep" valueB="0.36" valueC="0.24" result="clots"/>
+      <xvg:feMath in="cloudField" operator="smoothstep" valueB="0.44" valueC="0.56" result="clotPlaces"/>
+      <xvg:feMath in="clots" operator="multiply" in2="clotPlaces" result="clotted"/>
+      <xvg:feMath in="clotted" operator="multiply" valueB="0.45" result="clotMix"/>
+
+      <!-- Veins: fine brown lines that thread the tan beds. -->
+
+      <xvg:feMath in="ridges" operator="smoothstep" valueB="0.72" valueC="0.92" result="lines"/>
+      <xvg:feMath in="lines" operator="multiply" in2="clotPlaces" result="veins"/>
+      <xvg:feMath in="veins" operator="multiply" valueB="0.75" result="veinMix"/>
+
+      <!-- Finish the mineral colour here so the four masks can be released before generating the pits. -->
+
+      <feFlood flood-color="param(baseColour)" result="stone"/>
+      <feFlood flood-color="param(accent)" result="tanInk"/>
+      <xvg:feMath in="stone" operator="lerp" in2="tanInk" in3="tan" outputMode="image" result="c1"/>
+      <feFlood flood-color="param(highlight)" result="chalk"/>
+      <xvg:feMath in="c1" operator="lerp" in2="chalk" in3="cloudMix" outputMode="image" result="c2"/>
+      <xvg:feMath in="c2" operator="lerp" in2="chalk" in3="clotMix" outputMode="image" result="c3"/>
+      <xvg:feMath in="c3" operator="lerp" in2="tanInk" in3="veinMix" outputMode="image" result="c4"/>
+
+      <!-- Pits: voids stretched along the bedding, which gather in some of the layers, and a scatter of pinholes. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.001953125 0.01171875" period="2 12" numOctaves="4"
+        phase="{$phase}" persistence="0.6" seed="{$seed + 43}" outputMode="height" result="pitBeds"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0234375 0.05859375" period="24 60" numOctaves="5"
+        phase="{$phase}" persistence="0.6" seed="{$seed + 41}" outputMode="height" result="voidField"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0625 0.125" period="64 128" numOctaves="3"
+        phase="{$phase}" persistence="0.6" seed="{$seed + 53}" outputMode="height" result="poreField"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.25" period="256" numOctaves="2" persistence="0.7"
+        phase="{$phase}" seed="{$seed + 47}" outputMode="height" result="grain"/>
+      <xvg:feMath in="pitBeds" operator="multiply" valueB="0.7" result="pitBias"/>
+      <xvg:feMath in="voidField" operator="add" in2="pitBias" result="voidSum"/>
+      <xvg:feMath in="voidSum" operator="smoothstep" valueB="{1.17 - 0.09 * $pits}" valueC="{1.31 - 0.09 * $pits}"
+        result="voids"/>
+      <xvg:feMath in="poreField" operator="add" in2="pitBias" result="poreSum"/>
+      <xvg:feMath in="poreSum" operator="smoothstep" valueB="{1.2 - 0.09 * $pits}" valueC="{1.32 - 0.09 * $pits}"
+        result="pores"/>
+      <xvg:feMath in="voids" operator="max" in2="pores" result="allPits"/>
+      <xvg:feMath in="allPits" operator="multiply" valueB="{min((1, 5 * $pits))}" result="pitMask"/>
+      <xvg:feMath in="pitMask" operator="multiply" valueB="0.7" result="pitMix"/>
+
+      <!-- Relief: a honed face, broken by the pits. -->
+
+      <xvg:feMath in="pitMask" operator="multiply" valueB="-1.4" result="pitDepth"/>
+      <xvg:feMath in="grain" operator="multiply" valueB="0.12" result="tooth"/>
+      <xvg:feMath in="pitDepth" operator="add" in2="tooth" result="height"/>
+
+      <!-- Tint the grain and darken the pits. -->
+
+      <xvg:feMath in="grain" operator="multiply" valueB="0.1" result="grainRange"/>
+      <xvg:feMath in="grainRange" operator="add" valueB="0.95" result="grainTone"/>
+
+      <xvg:feMath in="c4" operator="multiply" in2="grainTone" outputMode="image" result="c5"/>
+      <feFlood flood-color="param(shadow)" result="hollow"/>
+      <xvg:feMath in="c5" operator="lerp" in2="hollow" in3="pitMix" outputMode="image" result="albedo"/>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="{$relief}" diffuseConstant="0.87"
+        ambient="#555" specularConstant="0" features="none">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+
+    <pattern id="pidStoneTravertine" patternUnits="userSpaceOnUse" width="1024" height="1024" viewBox="0 0 1024 1024">
+      <rect x="-16" y="-16" width="1056" height="1056" fill="#fff" filter="url(#stoneTravertineFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidStoneTravertine)"/>
+</svg>
