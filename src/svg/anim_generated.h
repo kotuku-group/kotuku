@@ -15,7 +15,7 @@ enum class AnimCodec : uint8_t {
 // Reference used to resolve relative units.
 enum class AnimUnitCtx : uint8_t {
    NONE, VIEWPORT_X, VIEWPORT_Y, VIEWPORT_DIAG, OBJECT_BBOX_X, OBJECT_BBOX_Y, OBJECT_BBOX_DIAG, PRIMITIVE_X,
-   PRIMITIVE_Y, PRIMITIVE_DIAG, FONT_SIZE, FRACTION
+   PRIMITIVE_Y, PRIMITIVE_DIAG, FONT_SIZE, FRACTION, STRAND_WIDTH
 };
 
 enum class AnimDomain : uint8_t {

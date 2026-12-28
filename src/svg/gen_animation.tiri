@@ -358,7 +358,8 @@ end
 -- Parse animation.xml into a normalised intermediate representation.
 
 UNIT_CONTEXTS <const> = array<str> { 'none', 'viewport-x', 'viewport-y', 'viewport-diag', 'object-bbox-x',
-   'object-bbox-y', 'object-bbox-diag', 'primitive-x', 'primitive-y', 'primitive-diag', 'font-size', 'fraction' }
+   'object-bbox-y', 'object-bbox-diag', 'primitive-x', 'primitive-y', 'primitive-diag', 'font-size', 'fraction',
+   'strand-width' }
 DOMAINS        <const> = array<str> { 'xml', 'css', 'presentation' }
 EVAL_ORDERS    <const> = array<str> { 'class', 'viewport', 'color', 'paint', 'normal', 'definition', 'transform' }
 NS_RULES       <const> = array<str> { 'svg', 'xvg', 'any' }

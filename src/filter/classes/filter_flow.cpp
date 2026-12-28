@@ -20,21 +20,22 @@ By default FlowFX outputs a `SCALAR_F32` height field (`OutputMode = HEIGHT`) so
 @LightingFX, @GradientMapFX, @DisplacementFX and @CompositeFX without 8-bit quantisation.  Setting #OutputMode to
 `IMAGE` renders an opaque greyscale `RGBA8` preview.  #Content selects what is rendered: the `HEIGHT` map, a
 per-strand `ID` in `[0, 1)` for colour variation, the accumulated strand `COVERAGE` in `[0, 1]`, the unit tangent
-`DIRECTION` as a `VECTOR_F32` surface (which requires `OutputMode = VECTOR`), or anti-aliased `COLOUR` strands drawn
-through the #ColourMap or #Stops ramp.  `LIC` and `FOLDS` modes support `HEIGHT` and `DIRECTION` only.
+`DIRECTION` as a `VECTOR_F32` surface (which requires `OutputMode = VECTOR`), anti-aliased `COLOUR` strands drawn
+through the #ColourMap or #Stops ramp, or the `DISTANCE` along each strand.  `LIC` and `FOLDS` modes support `HEIGHT`
+and `DIRECTION` only.
 
 Lengths are in primitive units.  Percentages in #CellWidth, #WavelengthX and #OriginX refer to the width of the
 filter region, percentages in #CellHeight, #WavelengthY and #OriginY refer to its height, and percentages in
 #StepLength, #StrandWidth and #FoldLength refer to the normalised diagonal of the filter region
 (`sqrt((width^2 + height^2) / 2)`).
-Percentages in #MinSeparation refer to the resolved nominal #StrandWidth.
+Percentages in #MinSeparation and #MinGap refer to the resolved nominal #StrandWidth.
 #OriginX and #OriginY are measured from the top-left corner of the filter region.  In `LIC` mode #StrandWidth is the
 grain scale and #Steps is the number of steps traced in each direction.
 
 #Layers and #LayerScale add finer strands over the primary locks in `STREAMLINES` mode.  Each layer seeds its own
 strands along the same direction field.
 
-#PeriodX and #PeriodY repeat the output after a whole number of cells when strand separation is disabled.  The
+#PeriodX and #PeriodY repeat the output after a whole number of cells when #MinSeparation and #MinGap are zero.  The
 built-in field must then repeat too:
 `PeriodX * CellWidth` must be a whole multiple of #WavelengthX (likewise for Y), and #Lacunarity must be an integer if
 #Octaves is greater than 1.  In `LIC` mode the grain is rounded to a whole number of grain cells per period.
@@ -46,9 +47,9 @@ cut by a change in the map.  `LIC` and `FOLDS` modes sample the maps at each out
 #StrandWidth refer to the normalised diagonal of the filter region.
 
 All seeding and integration decisions depend only on #Seed and cell coordinates, so clipped, partial and full redraws
-produce identical pixels.  With #MinSeparation enabled, strands are accepted in a deterministic pass across the full
-filter region so these redraws use the same set of strands.  Streamline cost grows with the number of strands and
-their steps, so prefer `LIC` mode once strand spacing approaches the pixel scale.
+produce identical pixels.  With #MinSeparation or #MinGap enabled, strands are accepted in a deterministic pass across
+the full filter region so these redraws use the same set of strands.  Streamline cost grows with the number of strands
+and their steps, so prefer `LIC` mode once strand spacing approaches the pixel scale.
 
 In `STREAMLINES` mode, #Taper, #WidthJitter and #HeightJitter can also be mapped.  Each value is sampled at the strand
 seed and held for the full strand.
@@ -114,6 +115,7 @@ class extFlowFX : public extFilterEffect {
    Unit StepLength = Unit(0.01, FD_SCALED);
    Unit StrandWidth = Unit(0.008, FD_SCALED);
    Unit MinSeparation = Unit(0.0, FD_SCALED);
+   Unit MinGap = Unit(0.0, FD_SCALED);
    Unit FoldLength = Unit(0.4, FD_SCALED);
    double Persistence = 0.5;
    double Lacunarity = 2.0;
@@ -135,6 +137,7 @@ class extFlowFX : public extFilterEffect {
    FOM OutputMode = FOM::HEIGHT;
    GEZ Easing = GEZ::LINEAR;
    FLS Stacking = FLS::RANDOM;
+   VLC LineCap = VLC::ROUND;
    int Octaves = 2;
    int Steps = 24;
    int Bidirectional = TRUE;
@@ -187,7 +190,8 @@ class extFlowFX : public extFilterEffect {
    std::unique_ptr<GradientColours> Colours; // Sampled ramp of ColourMap or Stops for COLOUR content
 
    filter_sampling sampling() const {
-      return { .EntireRegion = (Mode IS FLM::STREAMLINES) and (MinSeparation.Value > 0.0) };
+      return { .EntireRegion = (Mode IS FLM::STREAMLINES) and
+         ((MinSeparation.Value > 0.0) or (MinGap.Value > 0.0)) };
    }
 
    extFlowFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
@@ -239,11 +243,20 @@ static flow_vec2 flow_angle_unit(double Turns)
 // A projected streamline segment in local device coordinates, ready for banded capsule splatting.  (TX, TY) is the
 // unit tangent of the segment in primitive coordinates.  TA and TB are the seed-relative taper positions of its ends,
 // and TMin is the strand's backward tip: -1 for a bidirectional trace and 0 for a forward-only trace.
+//
+// For DISTANCE content, TX and TY are instead the distances of A and B from the start of the strand, and ID is the
+// length of the strand, all in primitive units.
 
 struct flow_segment {
+   struct tip_distances { float Before, After; };
+
    float AX, AY;
    float BX, BY;
-   float TA, TB, TMin;
+   float TA, TB;
+   union {
+      float TMin;          // Round caps extrapolate taper beyond segment ends.
+      tip_distances Tips;  // Flat caps use the distances to the two ends instead.
+   };
    float Radius;
    float Peak;
    double Taper;
@@ -357,7 +370,7 @@ struct flow_writer {
 
    flow_writer(extFlowFX *Self, bool IsNumeric, float *Floats, const filter_surface_view &Layout, bool Linear) {
       if (IsNumeric) {
-         Format = (Self->Content IS FLK::DIRECTION) ? flow_output::VECTOR : flow_output::SCALAR;
+         Format = (Self->OutputMode IS FOM::VECTOR) ? flow_output::VECTOR : flow_output::SCALAR;
          Data = Floats;
          Stride = Layout.Stride / std::ptrdiff_t(sizeof(float));
       }
@@ -582,14 +595,70 @@ std::optional<FLP> flow_profile_preset(const filter_curve_sampler &Curve)
 }
 
 //********************************************************************************************************************
-// Walks the portion of one capsule in a band.  Periodic reseeding of the projection limits roundoff even for long
-// segments.  Blocks start on the scene subpixel grid so partial redraws use the same anchors.
 
 constexpr FLP FLOW_CUSTOM_PROFILE = FLP(-1);
+constexpr double FLOW_JOINT_OVERLAP = 1e-3; // In pixels.  Prevents rounding from opening a seam at a joint.
 
-template<bool Tapered, FLP Profile, class Fn>
+// Short steps can place several segments within one cap's antialiasing fringe.  Accumulate the distances once
+// in each direction, even for a strand made up of hundreds of subpixel steps.  Beyond one pixel the cap has no
+// influence.  A missing segment is too far from the target for its end to be visible.
+
+static void flow_prepare_caps(std::span<flow_segment> Segments)
+{
+   auto advance = [](const flow_segment &Seg, double Distance) {
+      if (Distance >= 1.0) return 1.0;
+      const double dx = double(Seg.BX) - Seg.AX, dy = double(Seg.BY) - Seg.AY;
+      const double len2 = (dx * dx) + (dy * dy);
+      return (len2 > 1e-12) ? Distance + std::sqrt(len2) : Distance;
+   };
+
+   double before = 0.0, after = 0.0;
+   for (size_t i = 0; i < Segments.size(); i++) {
+      auto &seg = Segments[i];
+      if ((i > 0) and (seg.StrandIndex != Segments[i - 1].StrandIndex)) before = 0.0;
+      seg.Tips.Before = float(before);
+      before = advance(seg, before);
+   }
+   for (size_t i = Segments.size(); i > 0; i--) {
+      auto &seg = Segments[i - 1];
+      if ((i < Segments.size()) and (seg.StrandIndex != Segments[i].StrandIndex)) after = 0.0;
+      seg.Tips.After = float(after);
+      after = advance(seg, after);
+   }
+}
+
+// Find the next non-degenerate segment for the outside of a bend.
+
+static flow_vec2 flow_next_axis(std::span<const flow_segment> Segments, size_t Index)
+{
+   const auto &seg = Segments[Index];
+   if ((seg.Tips.After <= 0.0f) or ((seg.AX IS seg.BX) and (seg.AY IS seg.BY))) return {};
+   for (size_t i = Index + 1; (i < Segments.size()) and (Segments[i].StrandIndex IS seg.StrandIndex); i++) {
+      const auto &next = Segments[i];
+      const double dx = double(next.BX) - next.AX, dy = double(next.BY) - next.AY;
+      const double len2 = (dx * dx) + (dy * dy);
+      if (len2 > 1e-12) {
+         const double inv = 1.0 / std::sqrt(len2);
+         return { dx * inv, dy * inv };
+      }
+   }
+   return {};
+}
+
+//********************************************************************************************************************
+// Walks the portion of one capsule in a band.  Periodic reseeding of the projection limits roundoff even for long
+// segments.  Blocks start on the scene subpixel grid so partial redraws use the same anchors.
+//
+// Visit receives the pixel index, height and alpha.  It can also accept the unclamped position along the segment,
+// from 0 at A to 1 at B, and the squared distance from the centre line.
+//
+// If Flat is set then the capsule is cut square at the ends of the strand and Next is the next tangent.  At an
+// interior joint, a segment covers only the wedge on the outside of the bend that neither rectangle reaches.
+
+template<bool Tapered, FLP Profile, bool Flat, class Fn>
 static void flow_scan_capsule(const flow_segment &Seg, int Top, int Bottom, int Width, int64_t SceneSubX,
-   flow_ease_fn Ease, const Fn &Visit, const filter_curve_sampler &Curve, int64_t SceneSubY, int Subsampling)
+   flow_ease_fn Ease, const Fn &Visit, const filter_curve_sampler &Curve, int64_t SceneSubY, int Subsampling,
+   flow_vec2 Next)
 {
    if (Seg.Radius <= 0.0f) return;
    const auto dx = double(Seg.BX) - Seg.AX, dy = double(Seg.BY) - Seg.AY;
@@ -599,6 +668,18 @@ static void flow_scan_capsule(const flow_segment &Seg, int Top, int Bottom, int 
    const flow_capsule_prep prep { dx, dy, (len2 > 1e-12) ? 1.0 / len2 : 0.0, double(Seg.TB - Seg.TA),
       max_radius, 1.0 / max_radius, Seg.Radius / max_radius, Seg.Peak, outer * outer };
    const double step = prep.DX * prep.InvLen2;
+   [[maybe_unused]] double length = 0.0;
+   if constexpr (Flat) {
+      if (prep.InvLen2 <= 0.0) return; // Omitted by flow_next_axis()
+      length = std::sqrt(len2);
+   }
+
+   auto visit = [&](int32_t Index, double Height, double Alpha, double Projection, double Distance2) {
+      if constexpr (std::is_invocable_v<Fn, int32_t, float, float, double, double>) {
+         Visit(Index, float(Height), float(Alpha), Projection, Distance2);
+      }
+      else Visit(Index, float(Height), float(Alpha));
+   };
 
    const int y0 = std::max(Top, Seg.Top), y1 = std::min(Bottom, Seg.Bottom);
    auto scan_rows = [&](const auto &Span) {
@@ -617,14 +698,38 @@ static void flow_scan_capsule(const flow_segment &Seg, int Top, int Bottom, int 
             for (; x < end; x++, qx += 1.0, projection += step) {
                const double u = std::clamp(projection, 0.0, 1.0);
                const double px = qx - (u * prep.DX), py = qy - (u * prep.DY);
-               const double d2 = (px * px) + (py * py);
+               double d2 = (px * px) + (py * py);
                if (not (d2 < prep.Outer2)) continue;
+
+               [[maybe_unused]] double cut = 1.0;
+               if constexpr (Flat) {
+                  const double along = projection * length;
+                  if ((Seg.Tips.Before > 0.0) and (along < -FLOW_JOINT_OVERLAP)) continue;
+                  if ((Seg.Tips.After > 0.0) and (projection > 1.0)) {
+                     const double joint = ((qx - prep.DX) * Next.X) + ((qy - prep.DY) * Next.Y);
+                     if (joint > FLOW_JOINT_OVERLAP) continue;
+                     cut -= std::max(0.0, 0.5 - Seg.Tips.Before - length);
+                     cut -= std::max(0.0, 0.5 - Seg.Tips.After);
+                  }
+                  else {
+                     cut -= std::max(0.0, 0.5 - Seg.Tips.Before - along);
+                     cut -= std::max(0.0, along + 0.5 - length - Seg.Tips.After);
+                     if (u != projection) {
+                        const double cx = qx - (projection * prep.DX), cy = qy - (projection * prep.DY);
+                        d2 = (cx * cx) + (cy * cy);
+                     }
+                  }
+                  if (cut <= 0.0) continue;
+               }
 
                double tau = 1.0, r = prep.Radius, inv_r = prep.InvRadius, coverage = prep.CoverageScale;
                if constexpr (Tapered) {
                   // Use the unclamped projection for taper, extending the width beyond interior joints while keeping
-                  // the tip width at the caps.  Subpixel strands retain coverage proportional to their width.
-                  const double t = std::clamp(double(Seg.TA) + (projection * prep.DeltaT), double(Seg.TMin), 1.0);
+                  // the tip width at the caps.  Flat strands have a constant width across the wedge at a joint, as no
+                  // other segment covers it.  Subpixel strands retain coverage proportional to their width.
+                  const double position = Flat ? u : projection;
+                  double t = double(Seg.TA) + (position * prep.DeltaT);
+                  if constexpr (not Flat) t = std::clamp(t, double(Seg.TMin), 1.0);
                   tau = 1.0 + ((Seg.Taper - 1.0) * Ease(std::min(std::abs(t), 1.0)));
                   const double radius = Seg.Radius * tau;
                   if (radius <= 0.0) continue;
@@ -632,13 +737,14 @@ static void flow_scan_capsule(const flow_segment &Seg, int Top, int Bottom, int 
                   inv_r = 1.0 / r;
                   coverage = radius * inv_r;
                }
+               if constexpr (Flat) coverage *= cut;
 
                const double inner = r - 0.5;
                if constexpr ((Profile IS FLP::PARABOLA) or (Profile IS FLP::FLAT)) {
                   if (d2 <= inner * inner) {
                      double h = 1.0;
                      if constexpr (Profile IS FLP::PARABOLA) h -= (d2 * inv_r) * inv_r;
-                     Visit(row + x, float(h * prep.Peak * tau), float(coverage));
+                     visit(row + x, h * prep.Peak * tau, coverage, projection, d2);
                      continue;
                   }
                }
@@ -658,7 +764,7 @@ static void flow_scan_capsule(const flow_segment &Seg, int Top, int Bottom, int 
                }
                else profile = flow_profile_height<Profile>(d * inv_r);
                const double h = profile * prep.Peak * tau;
-               Visit(row + x, float(h), float(alpha));
+               visit(row + x, h, alpha, projection, d2);
             }
          }
       }
@@ -679,15 +785,15 @@ static void flow_scan_capsule(const flow_segment &Seg, int Top, int Bottom, int 
 
 //********************************************************************************************************************
 // Selects a band-local supersampling factor for thin streamlines so closely spaced strands are composited above
-// pixel resolution and low-pass filtered below Nyquist.  ID and DIRECTION outputs stay at 1x because discrete
-// identifiers and unit tangents cannot be linearly averaged.
+// pixel resolution and low-pass filtered below Nyquist.  ID, DIRECTION and DISTANCE outputs stay at 1x because
+// discrete identifiers, unit tangents and the distances along different strands cannot be linearly averaged.
 
 constexpr int FLOW_MAX_SS = 4;
 constexpr int FLOW_MAX_TAPS = FLOW_MAX_SS * 4;
 
 static int flow_supersample_factor(FLK Content, double MinWidthPx)
 {
-   if ((Content IS FLK::ID) or (Content IS FLK::DIRECTION)) return 1;
+   if ((Content IS FLK::ID) or (Content IS FLK::DIRECTION) or (Content IS FLK::DISTANCE)) return 1;
    if (not (MinWidthPx < 2.0)) return 1;
    if (MinWidthPx < 0.75) return 4;
    if (MinWidthPx < 1.25) return 3;
@@ -895,7 +1001,7 @@ struct flow_draw_context {
    double DomainDiag;
    double OriginX, OriginY;    // Field and seeding origin
    double CellWidth, CellHeight;
-   double StepLength, StrandWidth, Separation;
+   double StepLength, StrandWidth, Separation, Gap;
    bool Direction, Colour;     // DIRECTION or COLOUR content
    bool Mapped;                // Parameter maps are bound
    bool ReadsAngles;           // The field reads an INPUT_ANGLE map
@@ -1284,6 +1390,13 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
    const double orig_x = Ctx.OriginX, orig_y = Ctx.OriginY;
    const double cell_w = Ctx.CellWidth, cell_h = Ctx.CellHeight;
    const double step_len = Ctx.StepLength, strand_w = Ctx.StrandWidth, separation = Ctx.Separation;
+   const double gap = Ctx.Gap;
+   const bool distance = Self->Content IS FLK::DISTANCE;
+   const bool square = Self->LineCap IS VLC::SQUARE;
+   const bool flat = square or (Self->LineCap IS VLC::BUTT);
+   const bool bounded = (Self->Flags & FLF::BOUNDED) != FLF::NIL;
+   auto bounds = region_clip.Region; // Limits the strands if bounded is true
+   bounds.shrinking(domain);
 
    struct flow_layer {
       double Scale;
@@ -1345,16 +1458,16 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
    const double ss_scale = double(ss);
    const double halo_px = (ss > 1) ? (double(halo_sub) / ss_scale) + 0.5 : 0.0;
 
-   // Global separation needs a stable candidate range and full coverage for any field and parameter inputs.
+   // Separation and clearance need a stable candidate range and full coverage for any field and parameter inputs.
    // Otherwise, only seed around visible pixel centres.  Each layer adds its own trace and raster reach below.
 
    TClipRectangle<double> samples = domain, target = domain;
-   if (separation > 0.0) {
+   if ((separation > 0.0) or (gap > 0.0)) {
       const auto &full = render.FilterClip;
       const auto &actual = render.VectorClip;
       if ((actual.left != full.left) or (actual.top != full.top) or
           (actual.right != full.right) or (actual.bottom != full.bottom)) {
-         log.warning("#%d: MinSeparation requires the full filter region.", Self->UID);
+         log.warning("#%d: MinSeparation and MinGap require the full filter region.", Self->UID);
          return ERR::OutOfRange;
       }
    }
@@ -1389,7 +1502,8 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       const double seg_pad_px = (ss > 1) ?
          (std::max(0.5, max_radius * layer.Scale * ss_scale) + 1.0) / ss_scale :
          (std::max(0.5, max_radius * layer.Scale) + 1.0);
-      const double reach = flow_trace_reach(*Self, step_len * layer.Scale) + ((seg_pad_px + halo_px) * px_in_prim);
+      double reach = flow_trace_reach(*Self, step_len * layer.Scale) + ((seg_pad_px + halo_px) * px_in_prim);
+      if (square) reach += 0.5 * max_width * layer.Scale;
       if (not flow_cells(orig_x, orig_y, cell_w * layer.Scale, cell_h * layer.Scale, samples.left, samples.top,
           samples.right, samples.bottom, reach, layer.Range)) return ERR::OutOfRange;
       if (Ctx.ReadsAngles and (samples.as_array() != target.as_array())) {
@@ -1397,6 +1511,15 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
              target.right, target.bottom, reach, layer.AngleRange) or (layer.AngleRange.count() > FLOW_MAX_CELLS)) {
             layer.AngleRange = layer.Range;
          }
+      }
+
+      if (bounded) {
+         // Seeds never leave their cell, so none are needed from cells that lie beyond the bounds.
+         flow_cell_range inside;
+         if (not flow_cells(orig_x, orig_y, cell_w * layer.Scale, cell_h * layer.Scale, bounds.left, bounds.top,
+             bounds.right, bounds.bottom, 0.0, inside)) return ERR::OutOfRange;
+         layer.Range.shrinking(inside);
+         layer.AngleRange.shrinking(inside);
       }
       total_cells += layer.Range.count();
    }
@@ -1414,7 +1537,7 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
    };
 
    std::vector<flow_vertex> poly;
-   poly.reserve(size_t(FLOW_MAX_STEPS) * FLOW_MAX_SUBDIV + 1);
+   poly.reserve(size_t(FLOW_MAX_STEPS) * FLOW_MAX_SUBDIV + 3);
    std::vector<flow_segment> segments;
    std::vector<flow_strand_seed> strands;
    std::vector<flow_strand_order> strand_order;
@@ -1426,7 +1549,7 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
    const FLC combine = Self->CombineMode;
    const bool fast_max = (combine IS FLC::MAX) and (content IS FLK::HEIGHT);
    const bool ignore_zero_height = (combine != FLC::OVER) and
-      ((content IS FLK::HEIGHT) or (content IS FLK::ID) or direction);
+      ((content IS FLK::HEIGHT) or (content IS FLK::ID) or direction or distance);
    seed_cfg.NeedStrandID = colour or (content IS FLK::ID);
    const int max_candidates = flow_max_candidates(max_density);
    const bool bidirectional = Self->Bidirectional != FALSE;
@@ -1436,14 +1559,69 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       return ERR::OutOfRange;
    };
 
-   // Traces Strand into Poly.  Accept is null, or tests each step against the separation index.  Safe to call
-   // concurrently with distinct Poly vectors.
+   // Width and gap use the same device scale as the rasteriser.  Omit translation so the inverse rows project
+   // directly onto the primitive bounds, even for a rotated or sheared client.
+
+   flow_clearance clearance(gap * dev_scale);
+   const flow_vec2 axis_x { to_primitive.sx, to_primitive.shx }, axis_y { to_primitive.shy, to_primitive.sy };
+   const double axis_x_scale = std::hypot(axis_x.X, axis_x.Y), axis_y_scale = std::hypot(axis_y.X, axis_y.Y);
+   const bool vector_out = Self->OutputMode IS FOM::VECTOR;
+
+   auto project = [&](flow_vec2 Point) {
+      to_scene.transform_2x2(&Point.X, &Point.Y);
+      return Point;
+   };
+
+   // Traces Strand into Poly, including any square caps.  Only the serial path uses the separation and clearance
+   // indices.  Poly holds the accepted vertices, including the previous half in reverse order at the seed.
 
    auto trace_strand = [&](const flow_strand_seed &Strand, double LayerStep, std::vector<flow_vertex> &Poly,
-      const auto &Accept) {
+      const flow_separation *Spacing = nullptr) {
       const auto base = angle_map.Bound ? flow_base_direction(Strand.AngleRad) : base_direction;
       auto direction_at = [&](double X, double Y) { return field(X, Y, base, Strand.FieldStrength); };
-      flow_trace_streamline(Strand.X, Strand.Y, Strand.Steps, LayerStep, bidirectional, direction_at, Poly, Accept);
+      const double radius = 0.5 * Strand.Width;
+
+      auto accept = [&](double AX, double AY, double BX, double BY) {
+         flow_vec2 a { AX, AY }, b { BX, BY };
+         if ((not bounded) and (gap <= 0.0)) return (not Spacing) or Spacing->allows({ a, b });
+
+         flow_vec2 axis, incoming;
+         if (flat) {
+            const bool seed = (AX IS BX) and (AY IS BY);
+            const auto delta = seed ? direction_at(AX, AY) : flow_vec2{ BX - AX, BY - AY };
+            const auto tangent = project(delta);
+            axis = flow_unit_vector(tangent.X, tangent.Y);
+            if (Poly.size() >= 2) {
+               const auto &previous = Poly[Poly.size() - 2];
+               const auto d = project({ AX - previous.X, AY - previous.Y });
+               incoming = flow_unit_vector(d.X, d.Y);
+            }
+
+            // A square cap can follow any step, and one lies behind the seed if nothing is traced backward.
+            if (square) {
+               const auto unit = flow_unit_vector(delta.X, delta.Y);
+               const double dx = unit.X * radius, dy = unit.Y * radius;
+               if (Poly.size() < 2) a = { AX - dx, AY - dy };
+               b = { BX + dx, BY + dy };
+            }
+         }
+         const flow_footprint area(project(a), project(b), axis, radius * dev_scale, flat);
+         if (bounded and (not area.inside(bounds, axis_x, axis_y, incoming, axis_x_scale, axis_y_scale))) {
+            return false;
+         }
+         if (Spacing and (not Spacing->allows({ { AX, AY }, { BX, BY } }))) return false;
+         return (gap <= 0.0) or clearance.allows(area.including_joint(incoming));
+      };
+
+      if (Spacing or bounded or (gap > 0.0)) {
+         flow_trace_streamline(Strand.X, Strand.Y, Strand.Steps, LayerStep, bidirectional, direction_at, Poly, accept);
+      }
+      else flow_trace_streamline(Strand.X, Strand.Y, Strand.Steps, LayerStep, bidirectional, direction_at, Poly);
+
+      if (square and (Poly.size() >= 2)) {
+         auto tip = [&](const flow_vertex &Vertex) { return (Vertex.T != 0.0) ? radius * Strand.Taper : radius; };
+         flow_extend_tips(Poly, tip(Poly.front()), tip(Poly.back()));
+      }
    };
 
    // Projects the traced Poly of Strand into band coordinates.  Emit accepts each segment that touches the target
@@ -1459,6 +1637,22 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       prev_x = (prev_x * ss_scale) + double(halo_sub);
       prev_y = (prev_y * ss_scale) + double(halo_sub);
 
+      auto segment_length = [](double DX, double DY) {
+         const double len2 = (DX * DX) + (DY * DY);
+         return std::isnormal(len2) ? std::sqrt(len2) : std::hypot(DX, DY);
+      };
+
+      double distances[size_t(FLOW_MAX_STEPS) * FLOW_MAX_SUBDIV + 3];
+      const bool cached_distances = distance and vector_out and (Poly.size() <= std::size(distances));
+      double strand_length = 0.0, along = 0.0;
+      if (distance and vector_out) {
+         if (cached_distances) distances[0] = 0.0;
+         for (size_t v = 1; v < Poly.size(); v++) {
+            strand_length += segment_length(Poly[v].X - Poly[v - 1].X, Poly[v].Y - Poly[v - 1].Y);
+            if (cached_distances) distances[v] = strand_length;
+         }
+      }
+
       for (size_t v = 1; v < Poly.size(); v++) {
          double cur_x = Poly[v].X, cur_y = Poly[v].Y;
          to_local.transform(&cur_x, &cur_y);
@@ -1469,6 +1663,18 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
          const double max_x = std::max(prev_x, cur_x) + pad;
          const double min_y = std::min(prev_y, cur_y) - pad;
          const double max_y = std::max(prev_y, cur_y) + pad;
+
+         double start = 0.0;
+         if (distance) {
+            if (cached_distances) {
+               start = distances[v - 1];
+               along = distances[v];
+            }
+            else {
+               start = along;
+               along += segment_length(Poly[v].X - Poly[v - 1].X, Poly[v].Y - Poly[v - 1].Y);
+            }
+         }
 
          const int left   = int(std::clamp(std::floor(min_x), 0.0, double(sub_width)));
          const int right  = int(std::clamp(std::ceil(max_x), 0.0, double(sub_width)));
@@ -1489,6 +1695,10 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
                   ty = float(tdy / len);
                }
             }
+            else if (distance) {
+               tx = float(start);
+               ty = float(along);
+            }
 
             if (not Emit(flow_segment {
                .AX = float(prev_x),
@@ -1503,7 +1713,7 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
                .Taper = Strand.Taper,
                .TX = tx,
                .TY = ty,
-               .ID = Strand.StrandID,
+               .ID = distance ? float(strand_length) : Strand.StrandID,
                .StrandIndex = StrandIndex,
                .Left = left,
                .Top = top,
@@ -1524,7 +1734,8 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       return true;
    };
 
-   // Append segments in coarse-to-fine order.  Each layer has its own stacking order and separation index.
+   // Append segments in coarse-to-fine order.  Each layer has its own stacking order and separation index, while the
+   // clearance index holds the strands of every layer.
 
    for (int l = 0; l < Self->Layers; l++) {
       const auto &layer = layers[l];
@@ -1532,7 +1743,8 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       const double scale = layer.Scale;
       const double layer_step = step_len * scale;
       const double layer_separation = Self->MinSeparation.scaled() ? separation * scale : separation;
-      const bool sort_strands = (not fast_max) or (layer_separation > 0.0);
+      const bool spaced = (layer_separation > 0.0) or (gap > 0.0);
+      const bool sort_strands = (not fast_max) or spaced;
       seed_cfg.SeedBase = cellular_octave_seed(Self->Seed, l);
       seed_cfg.CellWidth = cell_w * scale;
       seed_cfg.CellHeight = cell_h * scale;
@@ -1633,14 +1845,13 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
          Ctx.prepare_angles(evaluations);
       }
 
-      if (layer_separation > 0.0) {
+      if (spaced) {
          // Each strand is tested against the strands accepted before it, so tracing is serial.
          flow_separation spacing(layer_separation, estimated_segments);
+         if ((gap > 0.0) and (clearance.size() IS 0)) clearance.reserve(estimated_segments);
          for (size_t s = 0; s < strands.size(); s++) {
             const auto &strand = strand_at(s);
-            trace_strand(strand, layer_step, poly, [&](double AX, double AY, double BX, double BY) {
-               return spacing.allows({ { AX, AY }, { BX, BY } });
-            });
+            trace_strand(strand, layer_step, poly, (layer_separation > 0.0) ? &spacing : nullptr);
             if (poly.size() < 2) continue;
 
             const size_t first_segment = segments.size();
@@ -1649,8 +1860,17 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
             // Strands that cannot contribute anywhere in the full region do not reserve space.
             if (segments.size() > first_segment) {
                indexed_segments += poly.size() - 1;
-               if ((indexed_segments > FLOW_MAX_SEGMENTS) or (not spacing.add(poly))) {
-                  log.warning("#%d: More than %zu segments would be indexed for MinSeparation.", Self->UID,
+               const auto line = std::span<const flow_vertex>(poly);
+               bool indexed = indexed_segments <= FLOW_MAX_SEGMENTS;
+               if (indexed and (layer_separation > 0.0)) {
+                  indexed = spacing.add(square ? line.subspan(1, line.size() - 2) : line); // Less the square caps
+               }
+               if (indexed and (gap > 0.0)) {
+                  for (auto &vertex : poly) to_scene.transform_2x2(&vertex.X, &vertex.Y);
+                  indexed = clearance.add(line, 0.5 * strand.Width * dev_scale, flat);
+               }
+               if (not indexed) {
+                  log.warning("#%d: More than %zu segments would be indexed for MinSeparation or MinGap.", Self->UID,
                      FLOW_MAX_SEGMENTS);
                   return ERR::OutOfRange;
                }
@@ -1672,7 +1892,7 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
          if (workers < 2) {
             for (size_t s = 0; s < strands.size(); s++) {
                const auto &strand = strand_at(s);
-               trace_strand(strand, layer_step, poly, nullptr);
+               trace_strand(strand, layer_step, poly);
                if (poly.size() < 2) continue;
                if (not project_strand(strand, strand_base + uint32_t(s), poly, append_segment)) {
                   return segment_overflow();
@@ -1683,7 +1903,7 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
             // Size each chunk for maximum subdivision and allocate its segment slots before dispatch.
 
             const size_t max_steps = std::ranges::max_element(strands, {}, &flow_strand_seed::Steps)->Steps;
-            const size_t max_strand_segments = max_steps * FLOW_MAX_SUBDIV;
+            const size_t max_strand_segments = (max_steps * FLOW_MAX_SUBDIV) + (square ? 2 : 0);
             const size_t chunk_size = std::max<size_t>(1,
                std::min(MIN_STEPS_PER_WORKER, MAX_BATCH_SEGMENTS / workers) / max_strand_segments);
             const size_t chunk_capacity = chunk_size * max_strand_segments;
@@ -1711,7 +1931,7 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
                      const size_t end = std::min(strands.size(), start + chunk_size);
                      for (size_t s = start; s < end; s++) {
                         const auto &strand = strand_at(s);
-                        trace_strand(strand, layer_step, trace, nullptr);
+                        trace_strand(strand, layer_step, trace);
                         if (trace.size() >= 2) project_strand(strand, strand_base + uint32_t(s), trace, emit);
                      }
                      counts[c] = count;
@@ -1736,9 +1956,11 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       strand_base += uint32_t(strands.size());
    }
 
-   // Band indexing and rasterisation share the surface budget and no longer need the decoded angles.
+   // Release tracing storage before allocating the band index and worker buffers.
+   clearance.release();
    release_filter_surface(Self->Filter, angle_table.Storage);
    if (segments.empty()) return Ctx.clear_target();
+   if (flat) flow_prepare_caps(segments);
 
    // Bin segments into horizontal bands (CSR index), preserving strand order in each band.  When supersampling,
    // each band includes a vertical halo of HaloSub subpixels on both sides so adjacent bands filter identically.
@@ -1775,12 +1997,13 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
    }
 
    // Per-worker band buffers.  Dst holds the height or coverage, or the winning contribution when tracking a
-   // payload (strand ID, or tangent X and Y).  For COLOUR content, Dst holds the alpha and the payloads hold the
-   // premultiplied red, green and blue.  Strand buffers merge the segments of one strand before compositing
-   // so that a strand never overlaps itself at segment joins.
+   // payload (strand ID, tangent X and Y, or the distances from each end of the strand).  For COLOUR content, Dst
+   // holds the alpha and the payloads hold the premultiplied red, green and blue.  Strand buffers merge the segments
+   // of one strand before compositing so that a strand never overlaps itself at segment joins.
 
-   const int payloads = direction ? 2 : ((content IS FLK::ID) ? 1 : (colour ? 3 : 0));
-   const int strand_floats = fast_max ? 0 : (direction ? 4 : 2);
+   const bool pair = direction or distance;
+   const int payloads = vector_out ? 2 : (((content IS FLK::ID) or distance) ? 1 : (colour ? 3 : 0));
+   const int strand_floats = fast_max ? 0 : (pair ? 4 : 2);
 
    const size_t band_pixels = size_t(sub_width) * size_t(max_sub_rows);
    const size_t floats_per_pixel = size_t(1 + payloads + strand_floats);
@@ -1887,7 +2110,7 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
             }
          }
 
-         const float *values = (content IS FLK::ID) ? Pay0 : Dst;
+         const float *values = ((content IS FLK::ID) or distance) ? Pay0 : Dst;
          for (int y = Top; y < Bottom; y++) {
             auto *row = writer.row<Output>(y);
             const auto span = region_clip.span(y);
@@ -1936,7 +2159,8 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       if (pay1) std::fill_n(pay1, active_pixels, 0.0f);
       if (pay2) std::fill_n(pay2, active_pixels, 0.0f);
 
-      // Composites one strand's merged height H, alpha A and tangent (TX, TY) at band pixel Idx.
+      // Composites one strand's merged height H, alpha A and tangent (TX, TY) at band pixel Idx.  For DISTANCE
+      // content, TX and TY are the distances from the start and end of the strand.
 
       auto composite = [&](int32_t Idx, float H, float A, float TX, float TY, float ID,
          const std::array<float, 4> &RGBA) {
@@ -1963,7 +2187,8 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
             }
 
             case FLK::ID:
-            case FLK::DIRECTION: {
+            case FLK::DIRECTION:
+            case FLK::DISTANCE: {
                bool wins;
                if (combine IS FLC::OVER) wins = A >= 0.5f;
                else {
@@ -1972,11 +2197,11 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
                   if (wins) dst[Idx] = v;
                }
                if (wins) {
-                  if (direction) {
+                  if (vector_out) {
                      pay0[Idx] = TX;
                      pay1[Idx] = TY;
                   }
-                  else pay0[Idx] = ID;
+                  else pay0[Idx] = distance ? TX : ID;
                }
                break;
             }
@@ -1984,15 +2209,29 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       };
 
       auto scan = [&](const flow_segment &Seg, const auto &Visit) {
+         auto run = [&]<bool Taper>() {
+            if (flat) {
+               flow_scan_capsule<Taper, Profile, true>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, ease, Visit,
+                  profile_curve, scene_sub_y, ss, flow_next_axis(segments, size_t(&Seg - segments.data())));
+            }
+            else {
+               flow_scan_capsule<Taper, Profile, false>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, ease, Visit,
+                  profile_curve, scene_sub_y, ss, {});
+            }
+         };
          if constexpr (Tapered) {
             if (Seg.Taper IS 1.0) {
-               flow_scan_capsule<false, Profile>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, ease, Visit,
-                  profile_curve, scene_sub_y, ss);
+               run.template operator()<false>();
                return;
             }
          }
-         flow_scan_capsule<Tapered, Profile>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, ease, Visit,
-            profile_curve, scene_sub_y, ss);
+         run.template operator()<Tapered>();
+      };
+
+      // Distance of a position on Seg from the start of its strand.  Round caps take the value of the tip.
+
+      auto distance_along = [](const flow_segment &Seg, double Projection) {
+         return float(std::lerp(double(Seg.TX), double(Seg.TY), std::clamp(Projection, 0.0, 1.0)));
       };
 
       if (fast_max) {
@@ -2006,8 +2245,8 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       else {
          float *sh = dst + (band_pixels * size_t(1 + payloads));
          float *sa = sh + band_pixels;
-         float *stx = direction ? sa + band_pixels : nullptr;
-         float *sty = direction ? stx + band_pixels : nullptr;
+         float *stx = pair ? sa + band_pixels : nullptr;
+         float *sty = pair ? stx + band_pixels : nullptr;
          uint32_t *stamp = stamp_buffers + (band_pixels * size_t(Worker));
          std::fill_n(stamp, active_pixels, uint32_t(0));
          uint32_t cur_stamp = 0;
@@ -2019,7 +2258,45 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
             while ((e_next < e_end) and (segments[entries[e_next]].StrandIndex IS first.StrandIndex)) e_next++;
             const auto rgba = colour ? strand_colour(first.ID) : std::array<float, 4>{};
 
-            if ((e_next - e) IS 1) {
+            if (distance and ((e_next - e) IS 1)) {
+               scan(first, [&](int32_t Idx, float H, float A, double Projection, double) {
+                  const float d = distance_along(first, Projection);
+                  composite(Idx, H, A, d, vector_out ? std::max(0.0f, first.ID - d) : 0.0f, 0.0f, rgba);
+               });
+            }
+            else if (distance) {
+               // Each pixel takes its distance from the nearest segment of the strand.  Stx holds the distance along
+               // the strand and sty the squared distance from its centre line.
+               Touched.clear();
+               cur_stamp++;
+               for (size_t s = e; s < e_next; s++) {
+                  const auto &seg = segments[entries[s]];
+                  scan(seg, [&](int32_t Idx, float H, float A, double Projection, double Distance2) {
+                     const float d2 = float(Distance2);
+                     if (stamp[Idx] != cur_stamp) {
+                        stamp[Idx] = cur_stamp;
+                        sh[Idx] = H;
+                        sa[Idx] = A;
+                        stx[Idx] = distance_along(seg, Projection);
+                        sty[Idx] = d2;
+                        Touched.push_back(Idx);
+                     }
+                     else {
+                        sh[Idx] = std::max(sh[Idx], H);
+                        sa[Idx] = std::max(sa[Idx], A);
+                        if (d2 < sty[Idx]) {
+                           stx[Idx] = distance_along(seg, Projection);
+                           sty[Idx] = d2;
+                        }
+                     }
+                  });
+               }
+               for (const int32_t idx : Touched) {
+                  composite(idx, sh[idx], sa[idx], stx[idx], vector_out ? std::max(0.0f, first.ID - stx[idx]) : 0.0f,
+                     0.0f, rgba);
+               }
+            }
+            else if ((e_next - e) IS 1) {
                scan(first, [&](int32_t Idx, float H, float A) {
                   composite(Idx, H, A, first.TX, first.TY, first.ID, rgba);
                });
@@ -2114,9 +2391,9 @@ Draw: Render the effect to the target bitmap.
 
 Draw fails with `ERR::FieldNotSet` if an `INPUT_VECTOR` or `INPUT_ANGLE` #FieldMode has no field, with
 `ERR::InvalidValue` if #Content and #OutputMode disagree or a periodic field or seeding lattice cannot repeat,
-and with `ERR::NoSupport` for `ID`, `COVERAGE` or `COLOUR` content in `LIC` or `FOLDS` mode.  `FOLDS` mode also
-fails with `ERR::NoSupport` if #FieldMode is not `CURL` or #PeriodX or #PeriodY is set.  A draw exceeding 500,000 cells,
-100,000 strands or 2,000,000 segments across all layers fails with `ERR::OutOfRange`.
+and with `ERR::NoSupport` for `ID`, `COVERAGE`, `COLOUR` or `DISTANCE` content in `LIC` or `FOLDS` mode.  `FOLDS`
+mode also fails with `ERR::NoSupport` if #FieldMode is not `CURL` or #PeriodX or #PeriodY is set.  A draw exceeding
+500,000 cells, 100,000 strands or 2,000,000 segments across all layers fails with `ERR::OutOfRange`.
 -END-
 *********************************************************************************************************************/
 
@@ -2131,14 +2408,21 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
    // Validate Content / OutputMode compatibility.
 
-   if ((Self->Content IS FLK::DIRECTION) != (Self->OutputMode IS FOM::VECTOR)) {
+   if (Self->Content IS FLK::DISTANCE) {
+      if (Self->OutputMode IS FOM::IMAGE) {
+         log.warning("#%d: DISTANCE content requires OutputMode HEIGHT or VECTOR.", Self->UID);
+         return ERR::InvalidValue;
+      }
+   }
+   else if ((Self->Content IS FLK::DIRECTION) != (Self->OutputMode IS FOM::VECTOR)) {
       return log.warning(ERR::InvalidValue);
    }
 
    const bool lic = Self->Mode IS FLM::LIC;
    const bool folds = Self->Mode IS FLM::FOLDS;
    if ((lic or folds) and
-       ((Self->Content IS FLK::ID) or (Self->Content IS FLK::COVERAGE) or (Self->Content IS FLK::COLOUR))) {
+       ((Self->Content IS FLK::ID) or (Self->Content IS FLK::COVERAGE) or (Self->Content IS FLK::COLOUR) or
+        (Self->Content IS FLK::DISTANCE))) {
       log.warning("#%d: %s mode supports HEIGHT and DIRECTION content only.", Self->UID, lic ? "LIC" : "FOLDS");
       return ERR::NoSupport;
    }
@@ -2231,7 +2515,8 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    const double step_len = filter_length(Self->StepLength, domain_diag, Self->StepLength.Value);
    const double strand_w = filter_length(Self->StrandWidth, domain_diag, Self->StrandWidth.Value);
    const double separation = (lic or folds) ? 0.0 : filter_length(Self->MinSeparation, strand_w, Self->MinSeparation.Value);
-   if (not std::isfinite(separation)) return ERR::OutOfRange;
+   const double gap = (lic or folds) ? 0.0 : filter_length(Self->MinGap, strand_w, Self->MinGap.Value);
+   if ((not std::isfinite(separation)) or (not std::isfinite(gap))) return ERR::OutOfRange;
 
    if ((not region.valid()) or (cell_w <= 0.0) or (cell_h <= 0.0) or (wave_x <= 0.0) or (wave_y <= 0.0) or
        (step_len <= 0.0) or (strand_w <= 0.0)) {
@@ -2308,7 +2593,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       .FieldMap = field_map, .BaseDirection = base_direction, .Domain = domain, .ToScene = to_scene,
       .ToLocal = to_local, .ToPrimitive = to_primitive, .Width = width, .Height = height, .DomainDiag = domain_diag,
       .OriginX = orig_x, .OriginY = orig_y, .CellWidth = cell_w, .CellHeight = cell_h, .StepLength = step_len,
-      .StrandWidth = strand_w, .Separation = separation, .Direction = direction, .Colour = colour,
+      .StrandWidth = strand_w, .Separation = separation, .Gap = gap, .Direction = direction, .Colour = colour,
       .Mapped = mapped, .ReadsAngles = reads_angles
    };
 
@@ -2445,9 +2730,9 @@ Lookup: FLC
 in the order selected by #Stacking, so that upper strands occlude lower ones with anti-aliased edges, which suits
 layered hair.  `ADD` sums the strands, which suits soft felt and fur where crossings build up height.
 
-For `ID` and `DIRECTION` content, `MAX` and `ADD` report the strand that contributes the most height at each pixel,
-and `OVER` reports the top-most strand.  `COVERAGE` content ignores this setting.  `COLOUR` content requires `OVER`,
-as colours can only be layered.
+For `ID`, `DIRECTION` and `DISTANCE` content, `MAX` and `ADD` report the strand that contributes the most height at
+each pixel, and `OVER` reports the top-most strand.  `COVERAGE` content ignores this setting.  `COLOUR` content
+requires `OVER`, as colours can only be layered.
 
 *********************************************************************************************************************/
 
@@ -2475,14 +2760,23 @@ background is transparent, so the result can serve directly as the albedo for @L
 backdrop.  `COLOUR` requires #OutputMode `IMAGE` and #CombineMode `OVER`.  Drawing fails with `ERR::InvalidValue`
 otherwise.
 
+`DISTANCE` renders the distance along each strand from its start, in primitive units, and 0 on the background.  It
+suits colour bands, dashes and gradients that follow the strands.  Set #OutputMode to `VECTOR` to render the distances
+from both the start and the end, `(from start, to end)`, which add up to the length of the strand at every pixel that
+it covers.  The start is the backward tip if #Bidirectional is `TRUE`, or else the seed.  Rounded ends have the value
+of the tip, while the square caps described in #LineCap count towards the length.  Edges are not anti-aliased, so
+combine the result with `COVERAGE` or `HEIGHT` content where smooth edges are needed.  Drawing fails with
+`ERR::InvalidValue` if #OutputMode is `IMAGE`.
+
 `LIC` and `FOLDS` modes support `HEIGHT` and `DIRECTION` only.  Drawing fails with `ERR::NoSupport` for other
-content in those modes, and with `ERR::InvalidValue` if `DIRECTION` and `VECTOR` are not used together.
+content in those modes, and with `ERR::InvalidValue` if `DIRECTION` is used without `VECTOR` or if `VECTOR` is used
+with content other than `DIRECTION` or `DISTANCE`.
 
 *********************************************************************************************************************/
 
 static ERR FLOWFX_SET_Content(extFlowFX *Self, FLK Value)
 {
-   if ((int(Value) < int(FLK::HEIGHT)) or (int(Value) > int(FLK::COLOUR))) return ERR::OutOfRange;
+   if ((int(Value) < int(FLK::HEIGHT)) or (int(Value) > int(FLK::DISTANCE))) return ERR::OutOfRange;
    if (Self->Content != Value) {
       Self->Content = Value;
       update_flow_format(Self);
@@ -2676,13 +2970,19 @@ Lookup: FLF
 Defaults to `NIL`.  Setting `SSAA` enables adaptive band-local supersampling (`2x` to `4x`) with a separable
 Mitchell-Netravali reconstruction filter for thin streamlines (`StrandWidth` below two device pixels), suppressing
 moiré interference when strands pack closely together.  `SSAA` applies to `HEIGHT`, `COVERAGE` and `COLOUR` content
-in `STREAMLINES` mode and is ignored for `ID`, `DIRECTION`, `LIC` and `FOLDS`.
+in `STREAMLINES` mode and is ignored for `ID`, `DIRECTION`, `DISTANCE`, `LIC` and `FOLDS`.
+
+Setting `BOUNDED` stops strands at the edges of the primitive subregion, which is the full filter region by default.
+Strands otherwise continue past the edges and are clipped.  A bounded strand stops at the last whole step that keeps all
+of it inside, including its width before #Taper is applied and its #LineCap, and seeds without enough room are dropped.
+The ends keep their shape, and `DISTANCE` content measures to the place where the strand stopped.  A shorter #StepLength
+brings the ends closer to the edge.  Ignored in `LIC` and `FOLDS` modes.
 
 *********************************************************************************************************************/
 
 static ERR FLOWFX_SET_Flags(extFlowFX *Self, FLF Value)
 {
-   if ((Value & ~FLF::SSAA) != FLF::NIL) return ERR::InvalidValue;
+   if ((Value & ~(FLF::SSAA|FLF::BOUNDED)) != FLF::NIL) return ERR::InvalidValue;
    return update_flow(Self, Self->Flags, Value);
 }
 
@@ -2794,6 +3094,57 @@ static ERR FLOWFX_SET_LayerScale(extFlowFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
+LineCap: Shapes the ends of each strand.
+Lookup: VLC
+
+`ROUND` (the default) finishes each strand with a half circle beyond its tips.  `BUTT` cuts the strand square at its
+tips, which suits ribbons, planks and bristles.  `SQUARE` also cuts it square, after extending each tip by half of the
+strand's width at that point.  Bends between the steps of a strand are always rounded.
+
+A strand with a #Taper of 0 comes to a point, so its cap has no effect.  Setting any other value fails with
+`ERR::OutOfRange`.  Ignored in `LIC` and `FOLDS` modes.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_LineCap(extFlowFX *Self, VLC Value)
+{
+   if ((Value != VLC::BUTT) and (Value != VLC::SQUARE) and (Value != VLC::ROUND)) return ERR::OutOfRange;
+   return update_flow(Self, Self->LineCap, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+MinGap: Minimum clear space between the edges of strands.
+Range: [0,)
+
+The value is a finite, non-negative length in primitive units.  A value of `100%` equals the resolved #StrandWidth
+before #LayerScale, parameter maps and #WidthJitter are applied.  The default is zero, which allows strands to
+overlap.  `LIC` and `FOLDS` ignore this field.
+
+With a positive value, each new strand stops in either direction before the space between its edge and that of an
+earlier strand would be less than this distance.  The test uses the width of each strand at its seed, after parameter
+maps and #WidthJitter are applied, and allows for the #LineCap.  It ignores #Taper, so tapered tips are further apart.
+Where #MinSeparation measures from centre lines within a layer, this field packs strands of mixed widths evenly and
+applies across all #Layers.  Coarser layers are placed first, so finer strands fill the spaces that they leave.  Any
+small value is enough to prevent overlaps.
+
+Acceptance follows #Stacking order within each layer and requires processing the full filter region.  #PeriodX and
+#PeriodY still repeat the seed lattice and built-in field, while strand acceptance depends on the full region.  If
+#MinSeparation is also set, strands must satisfy both.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_MinGap(extFlowFX *Self, Unit &Value)
+{
+   if (not std::isfinite(Value.Value)) return ERR::InvalidValue;
+   if (Value.Value < 0.0) return ERR::OutOfRange;
+   return update_flow_unit(Self, Self->MinGap, Value, false);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 MinSeparation: Minimum distance between streamline centre lines.
 Range: [0,)
 
@@ -2805,7 +3156,7 @@ With a positive value, each new strand stops in either direction before coming c
 earlier strand in the same layer.  Acceptance follows #Stacking order and requires processing the full filter
 region.  Choose a distance at least as large as the rendered strand width to keep similarly sized strands apart.
 #PeriodX and #PeriodY still repeat the seed lattice and built-in field, while strand acceptance depends on the
-full region.
+full region.  Use #MinGap to space strands of mixed widths by their edges, or to separate layers.
 
 *********************************************************************************************************************/
 
@@ -2913,7 +3264,7 @@ Lookup: FOM
 
 `HEIGHT` (the default) produces a `SCALAR_F32` surface that can feed @LightingFX, @GradientMapFX and other numerical
 inputs without 8-bit quantisation.  `IMAGE` produces an opaque greyscale `RGBA8` image with values clamped to `[0,
-1]`.  `VECTOR` produces a `VECTOR_F32` surface and must be used with `DIRECTION` #Content.
+1]`.  `VECTOR` produces a `VECTOR_F32` surface for `DIRECTION` or `DISTANCE` #Content.
 
 *********************************************************************************************************************/
 
@@ -3046,8 +3397,8 @@ roots of those behind it as it would in a lawn seen from the side.  A parameter 
 order.
 
 The order decides which strand is on top where strands overlap with #CombineMode `OVER` and for `COLOUR` content, and
-which strand wins a tie for `ID` and `DIRECTION` content.  Both orders are independent of the drawn area, and both
-repeat with #PeriodX and #PeriodY.  Ignored in `LIC` mode.
+which strand wins a tie for `ID`, `DIRECTION` and `DISTANCE` content.  Both orders are independent of the drawn area,
+and both repeat with #PeriodX and #PeriodY.  Ignored in `LIC` mode.
 
 *********************************************************************************************************************/
 
@@ -3158,8 +3509,8 @@ Range: [0,1]
 
 Each strand is at its full #StrandWidth at its seed and narrows towards its tips to `Taper` times that width, following
 the #Easing curve, which is linear by default.  Height falls in proportion to width.  A value of 0 brings strands to a
-fine point, which suits grass blades and hair tips, and 1 (the default) keeps them at full width and height to rounded
-ends.  The value must lie in [0, 1].
+fine point, which suits grass blades and hair tips, and 1 (the default) keeps them at full width and height to their
+ends, which #LineCap shapes.  The value must lie in [0, 1].
 
 When #Bidirectional is `FALSE`, the seed is the start of the strand, so the strand narrows from one end to the other.
 When `TRUE` (the default), the seed lies at the middle of the strand and both halves narrow towards their tips, giving
@@ -3271,6 +3622,7 @@ ERR flow_xml(const extFilterEffect &Base, filter_xml_element &Element)
    unit("stepLength", Effect.StepLength, 0.01);
    unit("strandWidth", Effect.StrandWidth, 0.008);
    if (Effect.MinSeparation.Value > 0.0) write_filter_xml_unit(Element, "minSeparation", Effect.MinSeparation);
+   if (Effect.MinGap.Value > 0.0) write_filter_xml_unit(Element, "minGap", Effect.MinGap);
    unit("foldLength", Effect.FoldLength, 0.4);
 
    if (Effect.Seed != 0) Element.attribute("seed", Effect.Seed);
@@ -3285,11 +3637,13 @@ ERR flow_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.LayerScale != 0.5) Element.attribute("layerScale", Effect.LayerScale);
    if (Effect.Steps != 24) Element.attribute("steps", Effect.Steps);
    if (not Effect.Bidirectional) Element.attribute("bidirectional", "false");
+   if ((Effect.Flags & FLF::BOUNDED) != FLF::NIL) Element.attribute("bounded", "true");
    if (Effect.StepsJitter != 0.25) Element.attribute("stepsJitter", Effect.StepsJitter);
    if (Effect.WidthJitter != 0.2) Element.attribute("widthJitter", Effect.WidthJitter);
    if (Effect.Taper != 1.0) Element.attribute("taper", Effect.Taper);
    choice("easing", Effect.Easing, GEZ::LINEAR, clFlowFXGEZ);
    choice("stacking", Effect.Stacking, FLS::RANDOM, clFlowFXFLS);
+   choice("lineCap", Effect.LineCap, VLC::ROUND, clFlowFXVLC);
    if (Effect.PeakHeight != 1.0) Element.attribute("peakHeight", Effect.PeakHeight);
    if (Effect.HeightJitter != 0.15) Element.attribute("heightJitter", Effect.HeightJitter);
    if (Effect.PeriodX != 0) Element.attribute("periodX", Effect.PeriodX);
@@ -3313,6 +3667,7 @@ static const FieldArray clFlowFXFields[] = {
    { "StepLength",    FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_StepLength },
    { "StrandWidth",   FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_StrandWidth },
    { "MinSeparation", FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_MinSeparation },
+   { "MinGap",        FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_MinGap },
    { "FoldLength",    FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_FoldLength },
    { "Persistence",   FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_Persistence },
    { "Lacunarity",    FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_Lacunarity },
@@ -3334,6 +3689,7 @@ static const FieldArray clFlowFXFields[] = {
    { "OutputMode",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_OutputMode, &clFlowFXFOM },
    { "Easing",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_Easing, &clFlowFXGEZ },
    { "Stacking",      FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_Stacking, &clFlowFXFLS },
+   { "LineCap",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_LineCap, &clFlowFXVLC },
    { "Octaves",       FDF_INT|FDF_RW, nullptr, FLOWFX_SET_Octaves },
    { "Steps",         FDF_INT|FDF_RW, nullptr, FLOWFX_SET_Steps },
    { "Bidirectional", FDF_INT|FDF_RW, nullptr, FLOWFX_SET_Bidirectional },
@@ -3400,6 +3756,7 @@ static std::pair<double, double> flow_map_reach(const extFilterEffect *Base,
       const double radius = 0.5 * (1.0 + max_jitter) * max_width * filter_render_context::uniform_scale(to_scene);
       fringe += std::max(0.5, radius);
       if (StandardField) reach *= 2.0;
+      if (effect.LineCap IS VLC::SQUARE) reach += 0.5 * (1.0 + max_jitter) * max_width;
    }
    else if (not StandardField) return {};
 

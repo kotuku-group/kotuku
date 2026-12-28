@@ -798,6 +798,7 @@
       <include group="filter-primitive"/>
       <include group="filter-in"/>
       <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+      <attr name="minGap" field="MinGap" codec="length" ns="any" unit-context="strand-width"/>
       <attr name="field" field="FieldFilter" codec="effect-ref" ns="any"/>
     </element>
 

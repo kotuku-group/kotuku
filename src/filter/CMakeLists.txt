@@ -143,6 +143,7 @@ kotuku_module_headers (${MOD} KOTUKU_PCH
 target_link_libraries (${MOD} PRIVATE vector_common linear_rgb unicode ${MATH_LINK})
 
 # Use the Vector jump table while retaining the private class layouts from vector.h.
+
 target_compile_definitions (${MOD} PRIVATE KOTUKU_VECTOR_CLIENT)
 
 if (UNIT_TESTS)
@@ -155,6 +156,7 @@ if (UNIT_TESTS)
 endif ()
 
 # Spread the expensive renders across CTest's per-test time budgets.
+
 if (BUILD_TESTS)
    flute_test(filter_material "tests/test_filter_material.tiri" LABELS suite_graphics)
    set (FILTER_VISUAL_SHARDS 12)

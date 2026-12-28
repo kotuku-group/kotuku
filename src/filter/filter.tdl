@@ -502,10 +502,12 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'ID: Deterministic per-strand hash in [0, 1) for colour variation, and 0 on background.',
     'DIRECTION: Unit tangent direction (tx, ty) as a VECTOR_F32 surface.',
     'COVERAGE: Accumulated strand mask in [0, 1].',
-    'COLOUR: Anti-aliased RGBA8 image of strands coloured through the ColourMap or Stops ramp by strand ID.')
+    'COLOUR: Anti-aliased RGBA8 image of strands coloured through the ColourMap or Stops ramp by strand ID.',
+    'DISTANCE: Distance from the start of the strand, or from both the start and end if OutputMode is VECTOR.')
 
   flags('FLF', { comment='Optional rendering flags for FlowFX.' },
-    'SSAA: Enable adaptive band-local supersampling with Mitchell-Netravali downsampling for thin streamlines.')
+    'SSAA: Enable adaptive band-local supersampling with Mitchell-Netravali downsampling for thin streamlines.',
+    'BOUNDED: Stop strands before any part of them crosses the edge of the primitive subregion.')
 
   enums('WVP', { type='int', start=0, comment='Interlacing weave patterns for WeaveFX.' },
     'PLAIN: Classic 1/1 over-under tabby weave.',
@@ -873,7 +875,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   klass('FlowFX', {
     base='FilterEffect', src='classes/filter_flow.cpp', output='classes/filter_flow_def.c',
     comment='Directional flow-field streamline and fibre filter support class.', extended=true,
-    references={ 'FLM', 'FLD', 'FLC', 'FLK', 'VSF', 'MCH', 'FOM', 'GEZ', 'FLS', 'FLF' }
+    references={ 'FLM', 'FLD', 'FLC', 'FLK', 'VSF', 'MCH', 'FOM', 'GEZ', 'FLS', 'FLF', 'VLC' }
   }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(FLM) Mode
@@ -886,6 +888,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(FOM) OutputMode
     ~int(GEZ) Easing
     ~int(FLS) Stacking
+    ~int(VLC) LineCap
     ~int(FLF) Flags
     ~obj(FilterCurve) ProfileCurve
     ~string Profile

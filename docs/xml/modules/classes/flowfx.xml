@@ -15,12 +15,12 @@
     <description>
 <p>FlowFX is a generator effect that renders a 2D direction field in one of three <fl>Mode</fl> settings.  <code>STREAMLINES</code> traces curves from a deterministic seeding lattice and splats analytical cross-section height profiles, which suits flowing hair locks, combed fur, felt, wool and coarse fibres.  <code>LIC</code> (line integral convolution) smears a fine seeded grain along the field at every pixel, which suits brushed metal, silk sheen, velvet and dense undercoat where individual strands approach the pixel scale.  <code>FOLDS</code> raises cloth-like folds whose crests follow the streamlines of the <code>CURL</code> field, which gives displacement maps for draped satin, pleats, crepe and creased linen.</p>
 <p>The direction field is built in (<fl>FieldMode</fl> <code>CURL</code> or <code>PERLIN_ANGLE</code>), or read from an earlier result or standard source through <fl>FieldFilter</fl> or <fl>FieldType</fl>.  <code>INPUT_VECTOR</code> reads a <code>VECTOR_F32</code> direction, or the red and green channels of an <code>RGBA8</code> image decoded as <code>(2R - 1, 2G - 1)</code>.  <code>INPUT_ANGLE</code> reads a <code>SCALAR_F32</code> value, or the <fl>FieldChannel</fl> of an image, as an angle in turns: <code>[0, 1)</code> covers <code>[0, 360)</code> degrees clockwise from <code>+X</code>.  Directions are in primitive coordinates.  <fl>FieldStrength</fl> blends the field with the base direction given by <fl>Angle</fl>.</p>
-<p>By default FlowFX outputs a <code>SCALAR_F32</code> height field (<code>OutputMode = HEIGHT</code>) so results feed directly into <class name="LightingFX">LightingFX</class>, <class name="GradientMapFX">GradientMapFX</class>, <class name="DisplacementFX">DisplacementFX</class> and <class name="CompositeFX">CompositeFX</class> without 8-bit quantisation.  Setting <fl>OutputMode</fl> to <code>IMAGE</code> renders an opaque greyscale <code>RGBA8</code> preview.  <fl>Content</fl> selects what is rendered: the <code>HEIGHT</code> map, a per-strand <code>ID</code> in <code>[0, 1)</code> for colour variation, the accumulated strand <code>COVERAGE</code> in <code>[0, 1]</code>, the unit tangent <code>DIRECTION</code> as a <code>VECTOR_F32</code> surface (which requires <code>OutputMode = VECTOR</code>), or anti-aliased <code>COLOUR</code> strands drawn through the <fl>ColourMap</fl> or <fl>Stops</fl> ramp.  <code>LIC</code> and <code>FOLDS</code> modes support <code>HEIGHT</code> and <code>DIRECTION</code> only.</p>
-<p>Lengths are in primitive units.  Percentages in <fl>CellWidth</fl>, <fl>WavelengthX</fl> and <fl>OriginX</fl> refer to the width of the filter region, percentages in <fl>CellHeight</fl>, <fl>WavelengthY</fl> and <fl>OriginY</fl> refer to its height, and percentages in <fl>StepLength</fl>, <fl>StrandWidth</fl> and <fl>FoldLength</fl> refer to the normalised diagonal of the filter region (<code>sqrt((width^2 + height^2) / 2)</code>). Percentages in <fl>MinSeparation</fl> refer to the resolved nominal <fl>StrandWidth</fl>. <fl>OriginX</fl> and <fl>OriginY</fl> are measured from the top-left corner of the filter region.  In <code>LIC</code> mode <fl>StrandWidth</fl> is the grain scale and <fl>Steps</fl> is the number of steps traced in each direction.</p>
+<p>By default FlowFX outputs a <code>SCALAR_F32</code> height field (<code>OutputMode = HEIGHT</code>) so results feed directly into <class name="LightingFX">LightingFX</class>, <class name="GradientMapFX">GradientMapFX</class>, <class name="DisplacementFX">DisplacementFX</class> and <class name="CompositeFX">CompositeFX</class> without 8-bit quantisation.  Setting <fl>OutputMode</fl> to <code>IMAGE</code> renders an opaque greyscale <code>RGBA8</code> preview.  <fl>Content</fl> selects what is rendered: the <code>HEIGHT</code> map, a per-strand <code>ID</code> in <code>[0, 1)</code> for colour variation, the accumulated strand <code>COVERAGE</code> in <code>[0, 1]</code>, the unit tangent <code>DIRECTION</code> as a <code>VECTOR_F32</code> surface (which requires <code>OutputMode = VECTOR</code>), anti-aliased <code>COLOUR</code> strands drawn through the <fl>ColourMap</fl> or <fl>Stops</fl> ramp, or the <code>DISTANCE</code> along each strand.  <code>LIC</code> and <code>FOLDS</code> modes support <code>HEIGHT</code> and <code>DIRECTION</code> only.</p>
+<p>Lengths are in primitive units.  Percentages in <fl>CellWidth</fl>, <fl>WavelengthX</fl> and <fl>OriginX</fl> refer to the width of the filter region, percentages in <fl>CellHeight</fl>, <fl>WavelengthY</fl> and <fl>OriginY</fl> refer to its height, and percentages in <fl>StepLength</fl>, <fl>StrandWidth</fl> and <fl>FoldLength</fl> refer to the normalised diagonal of the filter region (<code>sqrt((width^2 + height^2) / 2)</code>). Percentages in <fl>MinSeparation</fl> and <fl>MinGap</fl> refer to the resolved nominal <fl>StrandWidth</fl>. <fl>OriginX</fl> and <fl>OriginY</fl> are measured from the top-left corner of the filter region.  In <code>LIC</code> mode <fl>StrandWidth</fl> is the grain scale and <fl>Steps</fl> is the number of steps traced in each direction.</p>
 <p><fl>Layers</fl> and <fl>LayerScale</fl> add finer strands over the primary locks in <code>STREAMLINES</code> mode.  Each layer seeds its own strands along the same direction field.</p>
-<p><fl>PeriodX</fl> and <fl>PeriodY</fl> repeat the output after a whole number of cells when strand separation is disabled.  The built-in field must then repeat too: <code>PeriodX * CellWidth</code> must be a whole multiple of <fl>WavelengthX</fl> (likewise for Y), and <fl>Lacunarity</fl> must be an integer if <fl>Octaves</fl> is greater than 1.  In <code>LIC</code> mode the grain is rounded to a whole number of grain cells per period.</p>
+<p><fl>PeriodX</fl> and <fl>PeriodY</fl> repeat the output after a whole number of cells when <fl>MinSeparation</fl> and <fl>MinGap</fl> are zero.  The built-in field must then repeat too: <code>PeriodX * CellWidth</code> must be a whole multiple of <fl>WavelengthX</fl> (likewise for Y), and <fl>Lacunarity</fl> must be an integer if <fl>Octaves</fl> is greater than 1.  In <code>LIC</code> mode the grain is rounded to a whole number of grain cells per period.</p>
 <p><fl>Density</fl>, <fl>StrandWidth</fl>, <fl>Angle</fl>, <fl>FieldStrength</fl> and <fl>PeakHeight</fl> can also vary across the area through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, for example <code>fx.acSetKey('Angle', 'noise -45 45')</code>.  In <code>STREAMLINES</code> mode each map is sampled once at a strand's seed, before the strand's random variation is applied, so a strand is never cut by a change in the map.  <code>LIC</code> and <code>FOLDS</code> modes sample the maps at each output pixel.  Percentages in a mapped <fl>StrandWidth</fl> refer to the normalised diagonal of the filter region.</p>
-<p>All seeding and integration decisions depend only on <fl>Seed</fl> and cell coordinates, so clipped, partial and full redraws produce identical pixels.  With <fl>MinSeparation</fl> enabled, strands are accepted in a deterministic pass across the full filter region so these redraws use the same set of strands.  Streamline cost grows with the number of strands and their steps, so prefer <code>LIC</code> mode once strand spacing approaches the pixel scale.</p>
+<p>All seeding and integration decisions depend only on <fl>Seed</fl> and cell coordinates, so clipped, partial and full redraws produce identical pixels.  With <fl>MinSeparation</fl> or <fl>MinGap</fl> enabled, strands are accepted in a deterministic pass across the full filter region so these redraws use the same set of strands.  Streamline cost grows with the number of strands and their steps, so prefer <code>LIC</code> mode once strand spacing approaches the pixel scale.</p>
 <p>In <code>STREAMLINES</code> mode, <fl>Taper</fl>, <fl>WidthJitter</fl> and <fl>HeightJitter</fl> can also be mapped.  Each value is sampled at the strand seed and held for the full strand.</p>
 <p>In SVG, the effect is declared with the <code>xvg:feFlow</code> element and its parameter maps with <code>xvg:param</code> children.  See <fl>XMLDef</fl> and the XVG Reference Manual for the attributes.</p></description>
     <source>
@@ -41,7 +41,7 @@
         <param type="INT" name="Height">The height of the region to be drawn.</param>
       </input>
       <description>
-<p>Draw fails with <code>ERR::FieldNotSet</code> if an <code>INPUT_VECTOR</code> or <code>INPUT_ANGLE</code> <fl>FieldMode</fl> has no field, with <code>ERR::InvalidValue</code> if <fl>Content</fl> and <fl>OutputMode</fl> disagree or a periodic field or seeding lattice cannot repeat, and with <code>ERR::NoSupport</code> for <code>ID</code>, <code>COVERAGE</code> or <code>COLOUR</code> content in <code>LIC</code> or <code>FOLDS</code> mode.  <code>FOLDS</code> mode also fails with <code>ERR::NoSupport</code> if <fl>FieldMode</fl> is not <code>CURL</code> or <fl>PeriodX</fl> or <fl>PeriodY</fl> is set.  A draw exceeding 500,000 cells, 100,000 strands or 2,000,000 segments across all layers fails with <code>ERR::OutOfRange</code>.</p>
+<p>Draw fails with <code>ERR::FieldNotSet</code> if an <code>INPUT_VECTOR</code> or <code>INPUT_ANGLE</code> <fl>FieldMode</fl> has no field, with <code>ERR::InvalidValue</code> if <fl>Content</fl> and <fl>OutputMode</fl> disagree or a periodic field or seeding lattice cannot repeat, and with <code>ERR::NoSupport</code> for <code>ID</code>, <code>COVERAGE</code>, <code>COLOUR</code> or <code>DISTANCE</code> content in <code>LIC</code> or <code>FOLDS</code> mode.  <code>FOLDS</code> mode also fails with <code>ERR::NoSupport</code> if <fl>FieldMode</fl> is not <code>CURL</code> or <fl>PeriodX</fl> or <fl>PeriodY</fl> is set.  A draw exceeding 500,000 cells, 100,000 strands or 2,000,000 segments across all layers fails with <code>ERR::OutOfRange</code>.</p>
       </description>
     </action>
 
@@ -108,7 +108,7 @@
       <type lookup="FLC">FLC</type>
       <description>
 <p><code>MAX</code> (the default) keeps the highest strand at each pixel and is independent of drawing order.  <code>OVER</code> stacks strands in the order selected by <fl>Stacking</fl>, so that upper strands occlude lower ones with anti-aliased edges, which suits layered hair.  <code>ADD</code> sums the strands, which suits soft felt and fur where crossings build up height.</p>
-<p>For <code>ID</code> and <code>DIRECTION</code> content, <code>MAX</code> and <code>ADD</code> report the strand that contributes the most height at each pixel, and <code>OVER</code> reports the top-most strand.  <code>COVERAGE</code> content ignores this setting.  <code>COLOUR</code> content requires <code>OVER</code>, as colours can only be layered.</p>
+<p>For <code>ID</code>, <code>DIRECTION</code> and <code>DISTANCE</code> content, <code>MAX</code> and <code>ADD</code> report the strand that contributes the most height at each pixel, and <code>OVER</code> reports the top-most strand.  <code>COVERAGE</code> content ignores this setting.  <code>COLOUR</code> content requires <code>OVER</code>, as colours can only be layered.</p>
 <types lookup="FLC"/>
       </description>
     </field>
@@ -121,7 +121,8 @@
       <description>
 <p><code>HEIGHT</code> (the default) renders the strand height map.  <code>ID</code> renders a deterministic per-strand value in <code>[0, 1)</code>, and 0 on the background, which can be fed to <class name="GradientMapFX">GradientMapFX</class> to colour individual strands.  <code>COVERAGE</code> renders the accumulated strand mask in <code>[0, 1]</code>, independent of <fl>PeakHeight</fl>.  <code>DIRECTION</code> renders the unit tangent of the strands, or of the field in <code>LIC</code> mode, and requires <fl>OutputMode</fl> to be <code>VECTOR</code>.</p>
 <p><code>COLOUR</code> renders each strand in the colour that its ID selects from the <fl>ColourMap</fl> or <fl>Stops</fl> ramp, or in greyscale if neither is set.  Strands are layered in their <code>OVER</code> stacking order, and their anti-aliased edges blend with the strands beneath them, so edges stay smooth where <code>ID</code> content must choose a single strand at each pixel.  The background is transparent, so the result can serve directly as the albedo for <class name="LightingFX">LightingFX</class> or be composited over a backdrop.  <code>COLOUR</code> requires <fl>OutputMode</fl> <code>IMAGE</code> and <fl>CombineMode</fl> <code>OVER</code>.  Drawing fails with <code>ERR::InvalidValue</code> otherwise.</p>
-<p><code>LIC</code> and <code>FOLDS</code> modes support <code>HEIGHT</code> and <code>DIRECTION</code> only.  Drawing fails with <code>ERR::NoSupport</code> for other content in those modes, and with <code>ERR::InvalidValue</code> if <code>DIRECTION</code> and <code>VECTOR</code> are not used together.</p>
+<p><code>DISTANCE</code> renders the distance along each strand from its start, in primitive units, and 0 on the background.  It suits colour bands, dashes and gradients that follow the strands.  Set <fl>OutputMode</fl> to <code>VECTOR</code> to render the distances from both the start and the end, <code>(from start, to end)</code>, which add up to the length of the strand at every pixel that it covers.  The start is the backward tip if <fl>Bidirectional</fl> is <code>TRUE</code>, or else the seed.  Rounded ends have the value of the tip, while the square caps described in <fl>LineCap</fl> count towards the length.  Edges are not anti-aliased, so combine the result with <code>COVERAGE</code> or <code>HEIGHT</code> content where smooth edges are needed.  Drawing fails with <code>ERR::InvalidValue</code> if <fl>OutputMode</fl> is <code>IMAGE</code>.</p>
+<p><code>LIC</code> and <code>FOLDS</code> modes support <code>HEIGHT</code> and <code>DIRECTION</code> only.  Drawing fails with <code>ERR::NoSupport</code> for other content in those modes, and with <code>ERR::InvalidValue</code> if <code>DIRECTION</code> is used without <code>VECTOR</code> or if <code>VECTOR</code> is used with content other than <code>DIRECTION</code> or <code>DISTANCE</code>.</p>
 <types lookup="FLK"/>
       </description>
     </field>
@@ -211,7 +212,8 @@
       <access read="R" write="S">Read/Set</access>
       <type lookup="FLF">FLF</type>
       <description>
-<p>Defaults to <code>NIL</code>.  Setting <code>SSAA</code> enables adaptive band-local supersampling (<code>2x</code> to <code>4x</code>) with a separable Mitchell-Netravali reconstruction filter for thin streamlines (<code>StrandWidth</code> below two device pixels), suppressing moiré interference when strands pack closely together.  <code>SSAA</code> applies to <code>HEIGHT</code>, <code>COVERAGE</code> and <code>COLOUR</code> content in <code>STREAMLINES</code> mode and is ignored for <code>ID</code>, <code>DIRECTION</code>, <code>LIC</code> and <code>FOLDS</code>.</p>
+<p>Defaults to <code>NIL</code>.  Setting <code>SSAA</code> enables adaptive band-local supersampling (<code>2x</code> to <code>4x</code>) with a separable Mitchell-Netravali reconstruction filter for thin streamlines (<code>StrandWidth</code> below two device pixels), suppressing moiré interference when strands pack closely together.  <code>SSAA</code> applies to <code>HEIGHT</code>, <code>COVERAGE</code> and <code>COLOUR</code> content in <code>STREAMLINES</code> mode and is ignored for <code>ID</code>, <code>DIRECTION</code>, <code>DISTANCE</code>, <code>LIC</code> and <code>FOLDS</code>.</p>
+<p>Setting <code>BOUNDED</code> stops strands at the edges of the primitive subregion, which is the full filter region by default. Strands otherwise continue past the edges and are clipped.  A bounded strand stops at the last whole step that keeps all of it inside, including its width before <fl>Taper</fl> is applied and its <fl>LineCap</fl>, and seeds without enough room are dropped. The ends keep their shape, and <code>DISTANCE</code> content measures to the place where the strand stopped.  A shorter <fl>StepLength</fl> brings the ends closer to the edge.  Ignored in <code>LIC</code> and <code>FOLDS</code> modes.</p>
 <types lookup="FLF"/>
       </description>
     </field>
@@ -284,6 +286,31 @@
     </field>
 
     <field>
+      <name>LineCap</name>
+      <comment>Shapes the ends of each strand.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="VLC">VLC</type>
+      <description>
+<p><code>ROUND</code> (the default) finishes each strand with a half circle beyond its tips.  <code>BUTT</code> cuts the strand square at its tips, which suits ribbons, planks and bristles.  <code>SQUARE</code> also cuts it square, after extending each tip by half of the strand's width at that point.  Bends between the steps of a strand are always rounded.</p>
+<p>A strand with a <fl>Taper</fl> of 0 comes to a point, so its cap has no effect.  Setting any other value fails with <code>ERR::OutOfRange</code>.  Ignored in <code>LIC</code> and <code>FOLDS</code> modes.</p>
+<types lookup="VLC"/>
+      </description>
+    </field>
+
+    <field>
+      <name>MinGap</name>
+      <comment>Minimum clear space between the edges of strands.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
+      <description>
+<p>The value is a finite, non-negative length in primitive units.  A value of <code>100%</code> equals the resolved <fl>StrandWidth</fl> before <fl>LayerScale</fl>, parameter maps and <fl>WidthJitter</fl> are applied.  The default is zero, which allows strands to overlap.  <code>LIC</code> and <code>FOLDS</code> ignore this field.</p>
+<p>With a positive value, each new strand stops in either direction before the space between its edge and that of an earlier strand would be less than this distance.  The test uses the width of each strand at its seed, after parameter maps and <fl>WidthJitter</fl> are applied, and allows for the <fl>LineCap</fl>.  It ignores <fl>Taper</fl>, so tapered tips are further apart. Where <fl>MinSeparation</fl> measures from centre lines within a layer, this field packs strands of mixed widths evenly and applies across all <fl>Layers</fl>.  Coarser layers are placed first, so finer strands fill the spaces that they leave.  Any small value is enough to prevent overlaps.</p>
+<p>Acceptance follows <fl>Stacking</fl> order within each layer and requires processing the full filter region.  <fl>PeriodX</fl> and <fl>PeriodY</fl> still repeat the seed lattice and built-in field, while strand acceptance depends on the full region.  If <fl>MinSeparation</fl> is also set, strands must satisfy both.</p>
+      </description>
+    </field>
+
+    <field>
       <name>MinSeparation</name>
       <comment>Minimum distance between streamline centre lines.</comment>
       <access read="R" write="S">Read/Set</access>
@@ -291,7 +318,7 @@
       <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The value is a finite, non-negative length in primitive units.  A value of <code>100%</code> equals the resolved <fl>StrandWidth</fl> of each layer before parameter maps and <fl>WidthJitter</fl> are applied.  Fixed lengths apply equally in every layer. The default is zero, which disables separation.  <code>LIC</code> ignores this field.</p>
-<p>With a positive value, each new strand stops in either direction before coming closer than this distance to an earlier strand in the same layer.  Acceptance follows <fl>Stacking</fl> order and requires processing the full filter region.  Choose a distance at least as large as the rendered strand width to keep similarly sized strands apart. <fl>PeriodX</fl> and <fl>PeriodY</fl> still repeat the seed lattice and built-in field, while strand acceptance depends on the full region.</p>
+<p>With a positive value, each new strand stops in either direction before coming closer than this distance to an earlier strand in the same layer.  Acceptance follows <fl>Stacking</fl> order and requires processing the full filter region.  Choose a distance at least as large as the rendered strand width to keep similarly sized strands apart. <fl>PeriodX</fl> and <fl>PeriodY</fl> still repeat the seed lattice and built-in field, while strand acceptance depends on the full region.  Use <fl>MinGap</fl> to space strands of mixed widths by their edges, or to separate layers.</p>
       </description>
     </field>
 
@@ -356,7 +383,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <access read="R" write="S">Read/Set</access>
       <type lookup="FOM">FOM</type>
       <description>
-<p><code>HEIGHT</code> (the default) produces a <code>SCALAR_F32</code> surface that can feed <class name="LightingFX">LightingFX</class>, <class name="GradientMapFX">GradientMapFX</class> and other numerical inputs without 8-bit quantisation.  <code>IMAGE</code> produces an opaque greyscale <code>RGBA8</code> image with values clamped to <code>[0, 1]</code>.  <code>VECTOR</code> produces a <code>VECTOR_F32</code> surface and must be used with <code>DIRECTION</code> <fl>Content</fl>.</p>
+<p><code>HEIGHT</code> (the default) produces a <code>SCALAR_F32</code> surface that can feed <class name="LightingFX">LightingFX</class>, <class name="GradientMapFX">GradientMapFX</class> and other numerical inputs without 8-bit quantisation.  <code>IMAGE</code> produces an opaque greyscale <code>RGBA8</code> image with values clamped to <code>[0, 1]</code>.  <code>VECTOR</code> produces a <code>VECTOR_F32</code> surface for <code>DIRECTION</code> or <code>DISTANCE</code> <fl>Content</fl>.</p>
 <types lookup="FOM"/>
       </description>
     </field>
@@ -443,7 +470,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <type lookup="FLS">FLS</type>
       <description>
 <p><code>RANDOM</code> (the default) stacks strands in a random order fixed by <fl>Seed</fl>.  <code>FLOW</code> stacks them by the position of their seeds along the base <fl>Angle</fl>: a strand seeded further along the flow lies beneath one seeded further back.  For grass growing up the image (an <fl>Angle</fl> of -90), blades rooted lower down are drawn in front, so that each blade hides the roots of those behind it as it would in a lawn seen from the side.  A parameter map on <fl>Angle</fl> does not affect the order.</p>
-<p>The order decides which strand is on top where strands overlap with <fl>CombineMode</fl> <code>OVER</code> and for <code>COLOUR</code> content, and which strand wins a tie for <code>ID</code> and <code>DIRECTION</code> content.  Both orders are independent of the drawn area, and both repeat with <fl>PeriodX</fl> and <fl>PeriodY</fl>.  Ignored in <code>LIC</code> mode.</p>
+<p>The order decides which strand is on top where strands overlap with <fl>CombineMode</fl> <code>OVER</code> and for <code>COLOUR</code> content, and which strand wins a tie for <code>ID</code>, <code>DIRECTION</code> and <code>DISTANCE</code> content.  Both orders are independent of the drawn area, and both repeat with <fl>PeriodX</fl> and <fl>PeriodY</fl>.  Ignored in <code>LIC</code> mode.</p>
 <types lookup="FLS"/>
       </description>
     </field>
@@ -510,7 +537,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <type>DOUBLE</type>
       <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
-<p>Each strand is at its full <fl>StrandWidth</fl> at its seed and narrows towards its tips to <code>Taper</code> times that width, following the <fl>Easing</fl> curve, which is linear by default.  Height falls in proportion to width.  A value of 0 brings strands to a fine point, which suits grass blades and hair tips, and 1 (the default) keeps them at full width and height to rounded ends.  The value must lie in [0, 1].</p>
+<p>Each strand is at its full <fl>StrandWidth</fl> at its seed and narrows towards its tips to <code>Taper</code> times that width, following the <fl>Easing</fl> curve, which is linear by default.  Height falls in proportion to width.  A value of 0 brings strands to a fine point, which suits grass blades and hair tips, and 1 (the default) keeps them at full width and height to their ends, which <fl>LineCap</fl> shapes.  The value must lie in [0, 1].</p>
 <p>When <fl>Bidirectional</fl> is <code>FALSE</code>, the seed is the start of the strand, so the strand narrows from one end to the other. When <code>TRUE</code> (the default), the seed lies at the middle of the strand and both halves narrow towards their tips, giving a <code>Taper</code> to <fl>StrandWidth</fl> to <code>Taper</code> progression.  Ignored in <code>LIC</code> mode.</p>
       </description>
     </field>
@@ -575,6 +602,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
     </constants>
 
     <constants lookup="FLF" comment="Optional rendering flags for FlowFX.">
+      <const name="BOUNDED">Stop strands before any part of them crosses the edge of the primitive subregion.</const>
       <const name="SSAA">Enable adaptive band-local supersampling with Mitchell-Netravali downsampling for thin streamlines.</const>
     </constants>
 
@@ -582,6 +610,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <const name="COLOUR">Anti-aliased RGBA8 image of strands coloured through the ColourMap or Stops ramp by strand ID.</const>
       <const name="COVERAGE">Accumulated strand mask in [0, 1].</const>
       <const name="DIRECTION">Unit tangent direction (tx, ty) as a VECTOR_F32 surface.</const>
+      <const name="DISTANCE">Distance from the start of the strand, or from both the start and end if OutputMode is VECTOR.</const>
       <const name="HEIGHT">Surface height map (SCALAR_F32 when OutputMode is HEIGHT, greyscale RGBA8 when IMAGE).</const>
       <const name="ID">Deterministic per-strand hash in [0, 1) for colour variation, and 0 on background.</const>
     </constants>
@@ -624,6 +653,13 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
       <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
       <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+    <constants lookup="VLC" comment="Line-cap options.">
+      <const name="BUTT">The default.  The line is sharply squared off at its exact end point.</const>
+      <const name="INHERIT">The cap type is inherited from the parent (defaults to butt if unspecified).</const>
+      <const name="ROUND">The line cap is a half-circle and the line's end-point forms the center point.</const>
+      <const name="SQUARE">Similar to butt, the line is sharply squared off but will extend past the end point by <code>StrokeWidth / 2</code>.</const>
     </constants>
 
     <constants lookup="VSF" comment="Filter source types.">

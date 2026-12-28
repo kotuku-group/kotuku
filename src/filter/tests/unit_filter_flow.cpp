@@ -3,8 +3,8 @@
 Unit tests for FlowFX math core (flow_field.h): periodic 2D Perlin potential with analytic derivatives, divergence-free
 curl, direction-field modes, cross-section profiles and taper, RK2 midpoint streamline integration, fractional-density
 seeding determinism, clip-invariant stacking order, external-direction blending, periodic noise validation, and the
-LIC grain, kernel normalisation, anti-aliased sampling and convolution, and the FOLDS stream function and fold
-shaping.
+LIC grain, kernel normalisation, anti-aliased sampling and convolution, the clearance between strands, flat strand
+ends, and the FOLDS stream function and fold shaping.
 Included by classes/filter_flow.cpp and run through MODTest() with the option "filter:flow".
 
 *********************************************************************************************************************/
@@ -392,6 +392,172 @@ bool test_dense_streamline_separation(kt::Log &Log)
          CHECK(spacing.allows({ b, b }), "A seed between rows %d and %d must fit", row, row + 1);
       }
    }
+   return true;
+}
+
+//********************************************************************************************************************
+// Clearance is measured between the edges of strands with different widths.  Flat ends allow strands to be placed
+// closer end to end than round ones.
+
+bool test_strand_clearance(kt::Log &Log)
+{
+   const std::vector<flow_vertex> occupied { { -10.0, 0.0, 0.0 }, { 0.0, 0.0, 0.5 }, { 10.0, 0.0, 1.0 } };
+   const flow_vec2 along { 1.0, 0.0 };
+
+   for (const bool flat : { false, true }) {
+      flow_clearance clearance(1.0);
+      CHECK(clearance.allows({ { 0.0, 0.0 }, { 0.0, 0.0 }, along, 1.0, flat }), "An empty index must allow anything");
+      CHECK(clearance.add(occupied, 3.0, flat), "The strand must fit in the index");
+
+      // Centre lines must be 3 + Radius + 1 apart.
+      for (const double radius : { 0.25, 1.0, 5.0 }) {
+         const double y = 4.0 + radius;
+         CHECK(clearance.allows({ { -5.0, y }, { 5.0, y }, along, radius, flat }),
+            "A strand of radius %g must fit at the exact gap", radius);
+         CHECK(not clearance.allows({ { -5.0, y - 0.01 }, { 5.0, y - 0.01 }, along, radius, flat }),
+            "A strand of radius %g must be blocked inside the gap", radius);
+      }
+
+      // End to end, a round cap needs space for both radii.
+      const double end = flat ? 11.0 : 15.0;
+      CHECK(clearance.allows({ { end, 0.0 }, { 20.0, 0.0 }, along, 1.0, flat }), "The gap beyond an end must be free");
+      CHECK(not clearance.allows({ { end - 0.01, 0.0 }, { 20.0, 0.0 }, along, 1.0, flat }),
+         "The gap beyond an end must be kept clear");
+
+      CHECK(not clearance.allows({ { 3.0, -20.0 }, { 3.0, 20.0 }, { 0.0, 1.0 }, 1.0, flat }),
+         "A crossing with distant ends must be blocked");
+      CHECK(not clearance.allows({ { 5.0, 1.0 }, { 5.0, 1.0 }, along, 1.0, flat }),
+         "A seed on a strand must be blocked");
+      CHECK(not clearance.allows({ { std::nan(""), 0.0 }, { 0.0, 50.0 }, along, 1.0, flat }),
+         "An invalid position must be blocked");
+   }
+
+   // At a right angle this probe clears both rectangles by at least three units but lies inside the rounded joint.
+   const std::vector<flow_vertex> bend { { 0.0, 0.0 }, { 20.0, 0.0 }, { 20.0, 20.0 } };
+   const flow_footprint probe({ 24.0, -4.0 }, { 26.0, -4.0 }, along, 1.0, true);
+   const flow_footprint outgoing({ 20.0, 0.0 }, { 20.0, 20.0 }, { 0.0, 1.0 }, 10.0, true);
+   flow_clearance clearance(2.0);
+   CHECK(clearance.add(bend, 10.0, true), "The bend must fit in the index");
+   CHECK(not clearance.allows(probe), "An indexed bend must protect its rounded joint");
+   CHECK(not outgoing.within(probe, 2.0) and outgoing.including_joint(along).within(probe, 2.0),
+      "A new bend must check its rounded joint against existing strands");
+   clearance.release();
+   CHECK(clearance.allows(probe), "Releasing the index must discard the bend");
+   return true;
+}
+
+//********************************************************************************************************************
+// The distance between rectangles is compared with a dense sample of their outlines.
+
+bool test_flat_clearance_distance(kt::Log &Log)
+{
+   constexpr int SAMPLES = 60;
+   int near = 0, clear = 0, overlaps = 0;
+   for (int i = 0; i < 400; i++) {
+      auto unit = [&](int K) { return cellular_unit(cellular_cell_key(K, i, 91)); };
+      auto make = [&](int K, double Spread) {
+         const double angle = FLOW_TWO_PI * unit(K), length = 12.0 * unit(K + 1);
+         const flow_vec2 axis = { std::cos(angle), std::sin(angle) };
+         const flow_vec2 a = { Spread * unit(K + 2), Spread * unit(K + 3) };
+         return flow_footprint(a, { a.X + (axis.X * length), a.Y + (axis.Y * length) }, axis,
+            0.2 + (4.0 * unit(K + 4)), true);
+      };
+      const auto p = make(1, 0.0), q = make(6, 12.0);
+
+      auto outline = [&](const flow_footprint &Area) {
+         const auto c = Area.corners();
+         const std::array<flow_vec2, 4> loop { c[0], c[2], c[3], c[1] };
+         std::vector<flow_vec2> points;
+         for (size_t s = 0; s < 4; s++) {
+            const auto &from = loop[s], &to = loop[(s + 1) % 4];
+            for (int n = 0; n < SAMPLES; n++) {
+               const double t = double(n) / SAMPLES;
+               points.push_back({ std::lerp(from.X, to.X, t), std::lerp(from.Y, to.Y, t) });
+            }
+         }
+         return points;
+      };
+      auto contains = [](const flow_footprint &Area, flow_vec2 Point) {
+         const double x = Point.X - Area.Line.A.X, y = Point.Y - Area.Line.A.Y;
+         const double u = (x * Area.Axis.X) + (y * Area.Axis.Y), v = (y * Area.Axis.X) - (x * Area.Axis.Y);
+         return (u >= 0.0) and (u <= std::sqrt(Area.Line.Length2)) and (std::abs(v) <= Area.Radius);
+      };
+
+      double distance = std::numeric_limits<double>::infinity();
+      const auto p_points = outline(p), q_points = outline(q);
+      for (const auto &a : p_points) {
+         if (contains(q, a)) distance = 0.0;
+         for (const auto &b : q_points) distance = std::min(distance, std::hypot(a.X - b.X, a.Y - b.Y));
+      }
+      for (const auto &b : q_points) if (contains(p, b)) distance = 0.0;
+
+      // The sampled distance can exceed the true distance by up to half of the sample spacing.
+      constexpr double GAP = 1.5, ERROR_LIMIT = 0.15;
+      const bool within = p.within(q, GAP);
+      CHECK(within IS q.within(p, GAP), "Clearance of pair %d must be symmetric", i);
+      if (distance < GAP) CHECK(within, "Pair %d at distance %g must be blocked", i, distance);
+      if (distance > GAP + ERROR_LIMIT) CHECK(not within, "Pair %d at distance %g must be allowed", i, distance);
+      if (distance IS 0.0) overlaps++;
+      else if (within) near++;
+      else clear++;
+   }
+   CHECK((near > 20) and (clear > 20) and (overlaps > 20), "Poor coverage: %d near, %d clear, %d overlapping", near,
+      clear, overlaps);
+   return true;
+}
+
+//********************************************************************************************************************
+// A bounded strand must keep its width and caps within the region.
+
+bool test_footprint_inside(kt::Log &Log)
+{
+   const TClipRectangle<double> region { 0.0, 0.0, 20.0, 10.0 };
+   const flow_vec2 across { 1.0, 0.0 };
+   for (const bool flat : { false, true }) {
+      const double inset = flat ? 0.0 : 3.0; // Only round caps extend beyond the ends
+      CHECK(flow_footprint({ inset, 3.0 }, { 20.0 - inset, 3.0 }, across, 3.0, flat).inside(region),
+         "A strand that touches three edges must be inside");
+      CHECK(not flow_footprint({ inset - 0.01, 5.0 }, { 10.0, 5.0 }, across, 3.0, flat).inside(region),
+         "The start must not cross the left edge");
+      CHECK(not flow_footprint({ 10.0, 5.0 }, { 20.01 - inset, 5.0 }, across, 3.0, flat).inside(region),
+         "The end must not cross the right edge");
+      CHECK(not flow_footprint({ 5.0, 2.99 }, { 15.0, 2.99 }, across, 3.0, flat).inside(region),
+         "The side must not cross the top edge");
+      CHECK(not flow_footprint({ 5.0, 7.01 }, { 15.0, 7.01 }, across, 3.0, flat).inside(region),
+         "The side must not cross the bottom edge");
+      CHECK(not flow_footprint({ 10.0, 5.0 }, { std::nan(""), 5.0 }, across, 1.0, flat).inside(region),
+         "An invalid position must be outside");
+   }
+
+   // The corners of a diagonal strand reach further than its centre line, by .5 * sqrt(2) in each direction.
+   const double unit = std::sqrt(0.5);
+   CHECK(flow_footprint({ 5.0, 5.0 }, { 9.29, 9.29 }, { unit, unit }, 1.0, true).inside(region),
+      "The corners of a diagonal strand must fit");
+   CHECK(not flow_footprint({ 5.0, 5.0 }, { 9.3, 9.3 }, { unit, unit }, 1.0, true).inside(region),
+      "A corner of a diagonal strand must not cross the edge");
+
+   // Two diagonal rectangles meet at (10, 0.8).  Their corners fit but the arc reaches y = -0.2.
+   const flow_footprint bend({ 10.0, 0.8 }, { 15.0, 5.8 }, { unit, unit }, 1.0, true);
+   CHECK(bend.inside(region), "The straight segment must fit");
+   CHECK(not bend.inside(region, { 1.0, 0.0 }, { 0.0, 1.0 }, { unit, -unit }),
+      "The rounded joint must stay within the bounds");
+   return true;
+}
+
+//********************************************************************************************************************
+// Square caps extend the tips in the direction of the end segments and keep their taper positions.
+
+bool test_extend_tips(kt::Log &Log)
+{
+   std::vector<flow_vertex> poly { { 0.0, 0.0, -1.0 }, { 5.0, 0.0, 0.0 }, { 5.0, 5.0, 1.0 } };
+   flow_extend_tips(poly, 2.0, 3.0);
+   CHECK(poly.size() IS 5, "Two vertices must be added");
+   CHECK((poly[0].X IS -2.0) and (poly[0].Y IS 0.0) and (poly[0].T IS -1.0), "The start must extend backward");
+   CHECK((poly[4].X IS 5.0) and (poly[4].Y IS 8.0) and (poly[4].T IS 1.0), "The end must extend forward");
+
+   std::vector<flow_vertex> seed { { 1.0, 1.0, 0.0 } };
+   flow_extend_tips(seed, 2.0, 3.0);
+   CHECK(seed.size() IS 1, "A strand with no length has no caps");
    return true;
 }
 
@@ -855,6 +1021,94 @@ bool test_capsule_row_span(kt::Log &Log)
    return true;
 }
 
+// Flat strands must cover the area of a rectangle exactly along the pixel grid, with no seam or bulge at interior
+// joints, and leave no hole on the outside of a bend.
+
+bool test_flat_caps(kt::Log &Log)
+{
+   constexpr int SIZE = 64;
+   auto render = [&](const std::vector<flow_vertex> &Poly, double Radius, double Taper = 1.0) {
+      std::vector<flow_segment> segments;
+      for (size_t i = 1; i < Poly.size(); i++) {
+         flow_segment seg = { };
+         seg.AX = float(Poly[i - 1].X);
+         seg.AY = float(Poly[i - 1].Y);
+         seg.BX = float(Poly[i].X);
+         seg.BY = float(Poly[i].Y);
+         seg.TA = float(Poly[i - 1].T);
+         seg.TB = float(Poly[i].T);
+         seg.Radius = float(Radius);
+         seg.Peak = 1.0f;
+         seg.Taper = Taper;
+         seg.Right = seg.Bottom = SIZE;
+         segments.push_back(seg);
+      }
+      std::vector<float> pixels(SIZE * SIZE);
+      flow_prepare_caps(segments);
+      for (size_t i = 0; i < segments.size(); i++) {
+         flow_scan_capsule<true, FLP::FLAT, true>(segments[i], 0, SIZE, SIZE, 0, flow_easing(GEZ::LINEAR),
+            [&](int32_t Index, float, float Alpha) { pixels[Index] = std::max(pixels[Index], Alpha); }, {}, 0, 1,
+            flow_next_axis(segments, i));
+      }
+      return pixels;
+   };
+   auto total = [](const std::vector<float> &Pixels) { return std::accumulate(Pixels.begin(), Pixels.end(), 0.0); };
+
+   // The ends lie at fractions of a pixel, and one joint falls on a pixel centre.  A segment without length is ignored.
+   const auto whole = render({ { 10.25, 32.0, 0.0 }, { 40.75, 32.0, 0.0 } }, 4.0);
+   const auto split = render({ { 10.25, 32.0, 0.0 }, { 20.5, 32.0, 0.0 }, { 20.5, 32.0, 0.0 }, { 31.3, 32.0, 0.0 },
+      { 40.75, 32.0, 0.0 } }, 4.0);
+   CHECK(std::abs(total(whole) - (30.5 * 8.0)) < 1e-3, "A flat strand must cover 244 pixels, not %g", total(whole));
+   for (size_t i = 0; i < whole.size(); i++) {
+      CHECK(std::abs(whole[i] - split[i]) < 1e-4, "Joints changed pixel %d,%d from %g to %g", int(i) % SIZE,
+         int(i) / SIZE, whole[i], split[i]);
+   }
+
+   const auto dot = render({ { 20.5, 32.0, 0.0 }, { 20.75, 32.0, 0.0 } }, 4.0);
+   CHECK(std::abs(total(dot) - 2.0) < 1e-3, "A strand shorter than a pixel must cover 2 pixels, not %g", total(dot));
+
+   // A right angle.  Its outside is rounded and its inside is the overlap of the two rectangles.
+   const auto bend = render({ { 10.0, 20.0, 0.0 }, { 40.0, 20.0, 0.0 }, { 40.0, 50.0, 0.0 } }, 6.0);
+   for (int y = 0; y < SIZE; y++) {
+      for (int x = 0; x < SIZE; x++) {
+         const double px = x + 0.5, py = y + 0.5;
+         const bool inside = ((px > 10.0) and (px <= 40.0) and (std::abs(py - 20.0) < 5.0)) or
+            ((py >= 20.0) and (py < 50.0) and (std::abs(px - 40.0) < 5.0)) or
+            (std::hypot(px - 40.0, py - 20.0) < 5.0);
+         const bool outside = (px < 9.0) or (py > 51.0) or (py < 13.0) or (px > 47.0) or
+            ((px > 40.0) and (py < 20.0) and (std::hypot(px - 40.0, py - 20.0) > 7.0)) or
+            ((px < 33.0) and (py > 27.0));
+         const float alpha = bend[(y * SIZE) + x];
+         if (inside) CHECK(alpha > 0.999f, "Hole at %d,%d in a bend: %g", x, y, alpha);
+         if (outside) CHECK(alpha IS 0.0f, "Pixel %d,%d lies outside of a bend: %g", x, y, alpha);
+      }
+   }
+
+   // The outside of a tight curve must follow the taper from one segment to the next.  The width is constant across the
+   // wedge at each joint, so it can differ from a smooth taper by half of the change over a segment.
+   constexpr double RADIUS = 16.0, TAPER = 0.2, CURVE = 6.0, SWEEP = 1.5 * FLOW_PI;
+   std::vector<flow_vertex> arc;
+   for (int i = 0; i <= 12; i++) {
+      const double t = double(i) / 12.0;
+      arc.push_back({ 32.0 + (CURVE * std::cos(t * SWEEP)), 32.0 + (CURVE * std::sin(t * SWEEP)), t });
+   }
+   const auto curl = render(arc, RADIUS, TAPER);
+   for (int y = 0; y < SIZE; y++) {
+      for (int x = 0; x < SIZE; x++) {
+         const double px = x + 0.5 - 32.0, py = y + 0.5 - 32.0;
+         double angle = std::atan2(py, px);
+         if (angle < 0.0) angle += FLOW_TWO_PI;
+         const double t = angle / SWEEP, height = std::hypot(px, py) - CURVE;
+         if ((height < 0.0) or (t < 0.1) or (t > 0.9)) continue;
+         const double radius = RADIUS * (1.0 + ((TAPER - 1.0) * t));
+         const float alpha = curl[(y * SIZE) + x];
+         if (height < radius - 1.3) CHECK(alpha > 0.999f, "Notch at %d,%d in a tapered curve: %g", x, y, alpha);
+         if (height > radius + 1.3) CHECK(alpha IS 0.0f, "Bulge at %d,%d in a tapered curve: %g", x, y, alpha);
+      }
+   }
+   return true;
+}
+
 // set_grain() generates the fine tap weights by rotation and sums the weight products of each lag from running
 // totals.  Both must match a direct evaluation of the window and the correlation sums, including anisotropic grain
 // with lags beyond the half kernel and the finest tap spacing.
@@ -1215,6 +1469,10 @@ void filter_flow_unit_tests(int &Passed, int &Total)
       { "streamline_separation", flow_tests::test_streamline_separation },
       { "adaptive_separation", flow_tests::test_adaptive_separation },
       { "dense_streamline_separation", flow_tests::test_dense_streamline_separation },
+      { "strand_clearance", flow_tests::test_strand_clearance },
+      { "flat_clearance_distance", flow_tests::test_flat_clearance_distance },
+      { "footprint_inside", flow_tests::test_footprint_inside },
+      { "extend_tips", flow_tests::test_extend_tips },
       { "seeding_and_order", flow_tests::test_seeding_and_order },
       { "blend_direction", flow_tests::test_blend_direction },
       { "curl_blend_continuity", flow_tests::test_curl_blend_continuity },
@@ -1229,6 +1487,7 @@ void filter_flow_unit_tests(int &Passed, int &Total)
       { "lic_wide", flow_tests::test_lic_wide },
 #endif
       { "capsule_row_span", flow_tests::test_capsule_row_span },
+      { "flat_caps", flow_tests::test_flat_caps },
       { "fold_stream", flow_tests::test_fold_stream },
       { "fold_shaper", flow_tests::test_fold_shaper },
       { "region_clip", flow_tests::test_region_clip }
