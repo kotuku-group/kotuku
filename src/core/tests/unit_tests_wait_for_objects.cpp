@@ -514,6 +514,50 @@ static bool fd_combined_replacement_check(kt::Log &Log)
 #endif
 
 #ifdef _WIN32
+// A valid but non-waitable handle must survive the failed wait for its owner to remove.
+
+bool windows_wait_failure(WINHANDLE Handle)
+{
+   if (RegisterFD(Handle, RFD::READ, nullptr, nullptr) != ERR::Okay) return false;
+   auto cleanup = kt::Defer([&] { (void)RegisterFD(Handle, RFD::REMOVE, nullptr, nullptr); });
+
+   if ((ProcessMessages(PMF::NIL, 50) != ERR::SystemCall) or (WaitTime(0.05) != ERR::SystemCall)) return false;
+   for (const auto &record : glFDTable) {
+      if (record.FD IS Handle) return (record.Flags & RFD::REMOVE) IS RFD::NIL;
+   }
+   return false;
+}
+
+static bool fd_windows_wait_recovery()
+{
+   for (const auto &record : glFDTable) {
+      if (not record.FD) return false;
+   }
+
+   WINHANDLE event;
+   if (alloc_public_waitlock(&event, nullptr) != ERR::Okay) return false;
+   auto cleanup = kt::Defer([&] {
+      (void)RegisterFD(nullptr, RFD::REMOVE, nullptr, nullptr);
+      (void)RegisterFD(event, RFD::REMOVE, nullptr, nullptr);
+      free_public_waitlock(event);
+   });
+
+   int calls = 0;
+   auto callback = [](HOSTHANDLE, APTR Data) { ++*(int *)Data; };
+   if ((RegisterFD(event, RFD::READ, callback, &calls) != ERR::Okay) or
+       (RegisterFD(nullptr, RFD::READ, nullptr, nullptr) != ERR::Okay) or
+       (ProcessMessages(PMF::NIL, 0) != ERR::Okay)) return false;
+
+   for (const auto &record : glFDTable) {
+      if (not record.FD) return false;
+   }
+   if (wake_waitlock(event, 1) != ERR::Okay) return false;
+   for (int i = 0; (i < 4) and (not calls); i++) {
+      if (ProcessMessages(PMF::NIL, 0) != ERR::Okay) return false;
+   }
+   return calls IS 1;
+}
+
 struct FDWindowsReplaceContext {
    unsigned calls = 0;
    ERR error = ERR::Okay;
@@ -687,5 +731,9 @@ void wait_for_objects_unit_tests(int &Passed, int &Total)
 #ifdef _WIN32
    ++Total;
    if (fd_windows_combined_replacement_check(log)) ++Passed;
+
+   ++Total;
+   if (fd_windows_wait_recovery()) ++Passed;
+   else log.warning("Invalid handle recovery interrupted subsequent event dispatch.");
 #endif
 }

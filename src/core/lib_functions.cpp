@@ -1223,6 +1223,7 @@ double Seconds: The number of seconds to wait for.  Fractional values are suppor
 -ERRORS-
 Okay:
 Cancelled: The thread has been requested to stop and cannot pause.
+SystemCall: The Windows message loop could not recover from a wait failure.
 Terminate
 
 -TAGS-
@@ -1251,6 +1252,7 @@ ERR WaitTime(double Seconds)
       record->state.store(TSTATE::PAUSED, std::memory_order_release);
    }
 
+   auto error = ERR::Okay;
    if (process_msg) {
       auto end_time = PreciseTime() + total_microseconds;
       int64_t current_time;
@@ -1261,7 +1263,12 @@ ERR WaitTime(double Seconds)
 
          // Convert remaining time to milliseconds for ProcessMessages
          auto remaining_ms = (end_time - current_time) / 1000LL;
-         if (ProcessMessages(PMF::NIL, remaining_ms) IS ERR::Terminate) break;
+         auto result = ProcessMessages(PMF::NIL, remaining_ms);
+         if (result IS ERR::Terminate) break;
+         if (result IS ERR::SystemCall) {
+            error = result;
+            break;
+         }
       } while (true);
    }
    else {
@@ -1271,7 +1278,6 @@ ERR WaitTime(double Seconds)
       record->interrupted.store(false, std::memory_order_release);
    }
 
-   auto error = ERR::Okay;
    auto expected = TSTATE::PAUSED;
    if (not record->state.compare_exchange_strong(expected, TSTATE::RUNNING, std::memory_order_acq_rel)) {
       error = ERR::Cancelled; // State was changed to STOPPING by WakeThread()
@@ -1364,6 +1370,22 @@ extern void object_layout_unit_tests(int &, int &);
 extern void wait_for_objects_unit_tests(int &, int &);
 extern void async_shutdown_unit_tests(int &, int &);
 
+#ifdef _WIN32
+extern void windows_unit_tests(int &, int &);
+
+// Exercise the public Task methods against the temporary key owned by the Windows test fixture.
+
+bool windows_registry_cycle(const std::string &Folder)
+{
+   std::string value;
+   auto entry = Folder + "Test";
+   return (glCurrentTask->setEnv(entry, "Example") IS ERR::Okay) and
+      (glCurrentTask->getEnv(entry, value) IS ERR::Okay) and (value IS "Example") and
+      (glCurrentTask->getEnv(Folder, value) IS ERR::Okay) and (value IS "Test") and
+      (glCurrentTask->getEnv(Folder + "Missing", value) IS ERR::DoesNotExist) and value.empty();
+}
+#endif
+
 #ifdef __linux__
 static bool free_memory_unit_test()
 {
@@ -1396,6 +1418,10 @@ void UnitTests(CSTRING Options, int *Passed, int *Total)
       wait_for_objects_unit_tests(passed, total);
       log.branch("Running async shutdown unit tests...");
       async_shutdown_unit_tests(passed, total);
+      #ifdef _WIN32
+      log.branch("Running Windows unit tests...");
+      windows_unit_tests(passed, total);
+      #endif
       #ifdef __linux__
       total++;
       if (free_memory_unit_test()) passed++;

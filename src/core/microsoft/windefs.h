@@ -48,6 +48,10 @@ struct winprocess;
 using BREAK_HANDLER = void (*)();
 using CRASH_HANDLER = int (*)(int, void *, int, const uintptr_t *);
 
+enum class WinWaitStatus { Signalled, Timeout, Message, Invalid, Abandoned, Failed };
+
+WinWaitStatus winWaitForObjects(int Total, void *const *Handles, int Time, int &Index);
+
 extern "C" ERR winInitialise(BREAK_HANDLER);
 extern "C" void winSetUnhandledExceptionFilter(CRASH_HANDLER);
 extern "C" int winReadStdInput(void *, void *, int, int *);

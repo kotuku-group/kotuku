@@ -389,6 +389,7 @@ int Timeout: A Timeout value, measured in milliseconds.  If zero, the function w
 Okay:
 OutsideMainThread:
 Recursion:
+SystemCall: Windows reported an abandoned mutex or the message loop could not recover from a failed wait.
 SystemLocked:
 Terminate: A `MSGID::QUIT` message type was found on the message queue.
 Timeout:
@@ -542,7 +543,8 @@ ERR ProcessMessages(PMF Flags, int Timeout)
       }
 
       // Even with a zero timeout, process ready descriptors and run FD hooks.
-      sleep_task(int(wait / 1000LL));
+      returncode = sleep_task(int(wait / 1000LL));
+      if (returncode != ERR::Okay) break;
       #ifdef _WIN32
          if (wait) winProcessMessages();
       #endif
@@ -747,6 +749,7 @@ struct(*ObjectSignal) ObjectSignals: A null-terminated array of objects to monit
 Okay
 OutsideMainThread
 Recursion
+SystemCall: The Windows message loop could not recover from a wait failure.
 SystemLocked
 Terminate
 Timeout
@@ -1113,9 +1116,8 @@ static ERR sleep_task(int Timeout)
 {
    kt::Log log(__FUNCTION__);
 
-   //log.traceBranch("Time-out: %d, TotalFDs: %d", Timeout, glTotalFDs);
-
    register_sleep(Timeout);
+   auto cleanup = kt::Defer([] { deregister_sleep(); });
 
    int64_t time_end;
    if (Timeout < 0) {
@@ -1170,17 +1172,11 @@ static ERR sleep_task(int Timeout)
       int sleeptime = time_end - (PreciseTime() / 1000LL);
       if (sleeptime < 0) sleeptime = 0;
 
-      int i = winWaitForObjects(total, handles, sleeptime, true);
+      int i;
+      auto status = winWaitForObjects(total, handles, sleeptime, i);
+      if (status IS WinWaitStatus::Signalled) {
+         if (i IS 0) break; // Thread lock
 
-      // Return Codes/Reasons for breaking:
-      //
-      //   -1 = Timed out
-      //   -2 = Error (usually a bad handle, like a recently freed handle is still on handle list).
-      //   -3 = Message received in windows message queue or event system.
-      //    0 = Task semaphore signalled
-      //   >0 = Handle signalled
-
-      if ((i > 0) and (i < total)) {
          // Process only the handle routine that was signalled: NOTE: This is potentially an issue if the handle is
          // early on in the list and is being frequently signalled - it will mean that the other handles aren't
          // going to get signalled until the earlier one stops being signalled.
@@ -1203,28 +1199,23 @@ static ERR sleep_task(int Timeout)
 
          break;
       }
-      else if (i IS -2) {
-         log.warning("WaitForObjects() failed, bad handle %" PRId64 ".  Deregistering automatically.", (int64_t)handles[0]);
-         RegisterFD((HOSTHANDLE)handles[0], RFD::REMOVE|RFD::READ|RFD::WRITE|RFD::EXCEPT, nullptr, nullptr);
+      if (status IS WinWaitStatus::Message) break;
+      if ((status IS WinWaitStatus::Invalid) and (i > 0) and (i < total)) {
+         log.warning("Deregistering invalid wait handle %p.", handles[i]);
+         auto flags = RFD::REMOVE|RFD::READ|RFD::WRITE|RFD::EXCEPT;
+         if (RegisterFD(handles[i], flags, nullptr, nullptr) != ERR::Okay) return ERR::SystemCall;
       }
-      else if (i IS -4) {
-         log.warning("WaitForObjects() failure - error not handled.");
-      }
-      else if (i IS -1) {
-         // On Windows we can sometimes receive a timeout return code despite no change to the system time, so don't break.
-         // The most common reason for this is that a callback-based interrupt that uses a timer has been triggered.
-      }
-      else {
-         //log.trace("A message in the windows message queue needs processing.");
-         break; // Message in windows message queue that needs to be processed, so break
+      else if (status != WinWaitStatus::Timeout) {
+         if (status IS WinWaitStatus::Abandoned) log.warning("Abandoned mutex at wait index %d.", i);
+         else if (i IS 0) log.warning("Invalid thread lock.");
+         else log.warning("Windows wait failed for %d handles.", total);
+         return ERR::SystemCall;
       }
 
-      int64_t systime = (PreciseTime() / 1000LL);
-      if (systime < time_end) Timeout = time_end - systime;
-      else break;
+      // Windows may report a timeout before the deadline.
+      if (PreciseTime() / 1000LL >= time_end) break;
    }
 
-   deregister_sleep();
    return ERR::Okay;
 }
 
