@@ -5886,6 +5886,59 @@ end
    assert(invalid.xmlDef is 'xvg:feFlow taper="0.5"', f'FlowFX XMLDef after an invalid easing: {invalid.xmlDef}')
 end
 
+@Test global function FlowGapCapDistanceRoundTrip()
+   local svg <close> = document('<xvg:feFlow minGap="2.5" lineCap="butt" content="distance" outputMode="vector"/>' ..
+      '<xvg:feFlow minGap="40%" lineCap="square" content="distance"/>' ..
+      '<xvg:feFlow minGap="-1" lineCap="inherit"/><xvg:feFlow minGap="0" lineCap="round"/>',
+      nil, 64, KOTUKU_NS)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local effects = filter.children('FlowFX')
+   local fixed = obj.find(effects[0])
+   local scaled = obj.find(effects[1])
+   assert(fixed.lineCap is VLC_BUTT and fixed.content is FLK_DISTANCE and fixed.minGap is 2.5,
+      f'Gap, cap and content must be set: {fixed.xmlDef}')
+   assert(fixed.xmlDef is 'xvg:feFlow content="distance" xvg:outputMode="vector" minGap="2.5" lineCap="butt"',
+      f'FlowFX XMLDef with a fixed gap: {fixed.xmlDef}')
+   assert(scaled.xmlDef is 'xvg:feFlow content="distance" minGap="40%" lineCap="square"',
+      f'FlowFX XMLDef with a scaled gap: {scaled.xmlDef}')
+   for index in {2 to 4} do
+      local xml = obj.find(effects[index]).xmlDef
+      assert(xml is 'xvg:feFlow', f'Invalid and default values must be omitted: {xml}')
+   end
+end
+
+@Test global function FlowMixedGapAnimation()
+   for width in values(array<str> { '8', '4%' }) do
+      local svg <close> = document(f'<xvg:feFlow strandWidth="{width}" minGap="1" xvg:outputMode="image">' ..
+         '<animate attributeName="minGap" from="2" to="50%" dur="2s"/></xvg:feFlow>', nil, 200, KOTUKU_NS,
+         'filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"')
+      svg.scene.{ pageWidth=200, pageHeight=200 }
+      local _, filter = check svg.scene.mtFindDef('f')
+      local flow = obj.find(filter.children('FlowFX')[0])
+      check svg.acSeek(1, SEEK_START)
+      assert(math.abs(flow.minGap - 3) < 0.00001, f'Expected half-way gap of 3 with width {width}: {flow.xmlDef}')
+      check svg.acSeek(2, SEEK_START)
+      assert(flow.minGap is 1, 'MinGap must return to its initial value')
+   end
+end
+
+@Test global function FlowBoundedRoundTrip()
+   local svg <close> = document('<xvg:feFlow bounded="true" x="4" y="4" width="40" height="40"/>' ..
+      '<xvg:feFlow bounded="1"/><xvg:feFlow bounded="false"/><xvg:feFlow bounded="maybe"/>', nil, 64, KOTUKU_NS)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local effects = filter.children('FlowFX')
+   local expected = array<str> { 'xvg:feFlow bounded="true" x="4" y="4" width="40" height="40"',
+      'xvg:feFlow bounded="true"', 'xvg:feFlow', 'xvg:feFlow' }
+   for index in {0 to 4} do
+      local xml = obj.find(effects[index]).xmlDef
+      assert(xml is expected[index], f'FlowFX XMLDef {index} with bounded: {xml}')
+   end
+   assert(obj.find(effects[0]).flags is FLF_SSAA + FLF_BOUNDED, 'bounded="true" must keep supersampling')
+
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   assert(effectXML(saved) is effectXML(svg), 'The bounded attribute must survive saving')
+end
+
 @Test global function FlowFoldsRoundTrip()
    local svg <close> = document('<xvg:feFlow mode="folds" foldLength="30%" density="0.5"/>' ..
       '<xvg:feFlow mode="folds" foldLength="12"/><xvg:feFlow mode="pleats" foldLength="-1"/>',

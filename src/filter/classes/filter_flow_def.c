@@ -28,6 +28,7 @@ static const struct FieldDef clFlowFXFLK[] = {
    { "Direction", 0x00000002 },
    { "Coverage", 0x00000003 },
    { "Colour", 0x00000004 },
+   { "Distance", 0x00000005 },
    { nullptr, 0 }
 };
 
@@ -86,6 +87,15 @@ static const struct FieldDef clFlowFXFLS[] = {
 
 static const struct FieldDef clFlowFXFLF[] = {
    { "Ssaa", 0x00000001 },
+   { "Bounded", 0x00000002 },
+   { nullptr, 0 }
+};
+
+static const struct FieldDef clFlowFXVLC[] = {
+   { "Butt", 0x00000001 },
+   { "Square", 0x00000002 },
+   { "Round", 0x00000003 },
+   { "Inherit", 0x00000004 },
    { nullptr, 0 }
 };
 

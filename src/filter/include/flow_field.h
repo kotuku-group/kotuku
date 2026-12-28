@@ -662,6 +662,13 @@ struct flow_cell_range {
       if ((I1 < I0) or (J1 < J0)) return 0.0;
       return double(I1 - I0 + 1) * double(J1 - J0 + 1);
    }
+
+   void shrinking(const flow_cell_range &Other) {
+      I0 = std::max(I0, Other.I0);
+      I1 = std::min(I1, Other.I1);
+      J0 = std::max(J0, Other.J0);
+      J1 = std::min(J1, Other.J1);
+   }
 };
 
 inline bool flow_cells(double OriginX, double OriginY, double CellWidth, double CellHeight,
@@ -689,6 +696,34 @@ inline bool flow_cells(double OriginX, double OriginY, double CellWidth, double 
    Range.J0 = int64_t(std::floor(y0));
    Range.J1 = int64_t(std::floor(y1));
    return true;
+}
+
+//********************************************************************************************************************
+// Returns the unit vector of (DX, DY), or +X if it has no length.
+
+inline flow_vec2 flow_unit_vector(double DX, double DY)
+{
+   const double len2 = (DX * DX) + (DY * DY);
+   const double length = std::isnormal(len2) ? std::sqrt(len2) : std::hypot(DX, DY);
+   if (not (length > 0.0)) return { 1.0, 0.0 };
+   return { DX / length, DY / length };
+}
+
+//********************************************************************************************************************
+// Lengthens a traced strand by Start and End, in the direction of its first and last segments.  The new vertices
+// share the taper positions of the tips, so the width and height of the strand are constant across a cap.
+
+inline void flow_extend_tips(std::vector<flow_vertex> &Vertices, double Start, double End)
+{
+   if (Vertices.size() < 2) return;
+   auto extend = [](const flow_vertex &Tip, const flow_vertex &Inner, double Distance) -> flow_vertex {
+      const auto unit = flow_unit_vector(Tip.X - Inner.X, Tip.Y - Inner.Y);
+      return { Tip.X + (unit.X * Distance), Tip.Y + (unit.Y * Distance), Tip.T };
+   };
+   const auto first = extend(Vertices.front(), Vertices[1], Start);
+   const auto last = extend(Vertices.back(), Vertices[Vertices.size() - 2], End);
+   Vertices.insert(Vertices.begin(), first);
+   Vertices.push_back(last);
 }
 
 //********************************************************************************************************************
@@ -773,21 +808,19 @@ struct flow_centreline {
 // Incremental bounding box hierarchy.  Insert into the branch that grows least and rotate to keep the tree
 // balanced.  Independent X and Y bounds let long, close parallel segments be pruned along their narrow axis.
 
-class flow_separation {
+template <class Item> class flow_hierarchy {
    struct branch {
       TClipRectangle<double> Bounds;
       int Left, Right, Height;
    };
 
-   // Non-negative indices address branches.  The leaf for segment i has index -1-i.
+   // Non-negative indices address branches.  The leaf for item i has index -1-i.
    std::vector<branch> m_branches;
-   std::vector<flow_centreline> m_segments;
+   std::vector<Item> m_items;
    int m_root = -1;
-   const double m_distance;
-   const double m_distance2;
 
    TClipRectangle<double> bounds(int Index) const {
-      return (Index < 0) ? m_segments[-1 - Index].bounds() : m_branches[Index].Bounds;
+      return (Index < 0) ? m_items[-1 - Index].bounds() : m_branches[Index].Bounds;
    }
 
    int height(int Index) const {
@@ -837,7 +870,26 @@ class flow_separation {
       return Root;
    }
 
-   bool blocks(const flow_centreline &Line, const TClipRectangle<double> &Box) const {
+   public:
+   size_t size() const { return m_items.size(); }
+
+   void reserve(size_t ExpectedItems) {
+      if (ExpectedItems IS 0) return;
+      const size_t initial = std::min(ExpectedItems, size_t(65536));
+      m_items.reserve(initial);
+      m_branches.reserve(initial - 1);
+   }
+
+   void add(const Item &Value) {
+      m_items.push_back(Value);
+      const int leaf = -int(m_items.size());
+      m_root = (leaf IS -1) ? leaf : insert(m_root, leaf, Value.bounds());
+   }
+
+   // Returns true if Test accepts any item with bounds that touch Box.
+
+   template <class Fn> bool any(const TClipRectangle<double> &Box, const Fn &Test) const {
+      if (m_items.empty()) return false;
       // One deferred sibling per tree level.  The balanced tree has fewer than 2^21 leaves.
       int stack[64];
       int pending = 1;
@@ -848,7 +900,7 @@ class flow_separation {
          if ((box.right < Box.left) or (box.left > Box.right) or
              (box.bottom < Box.top) or (box.top > Box.bottom)) continue;
          if (index < 0) {
-            if (Line.within(m_segments[-1 - index], m_distance, m_distance2)) return true;
+            if (Test(m_items[-1 - index])) return true;
          }
          else {
             stack[pending++] = m_branches[index].Right;
@@ -857,37 +909,207 @@ class flow_separation {
       }
       return false;
    }
+};
+
+inline TClipRectangle<double> flow_inflate(TClipRectangle<double> Box, double Distance)
+{
+   Box.left   -= Distance;
+   Box.top    -= Distance;
+   Box.right  += Distance;
+   Box.bottom += Distance;
+   return Box;
+}
+
+//********************************************************************************************************************
+// Keeps the centre lines of strands at least Separation apart.
+
+class flow_separation {
+   flow_hierarchy<flow_centreline> m_segments;
+   const double m_distance;
+   const double m_distance2;
 
    public:
    explicit flow_separation(double Separation, size_t ExpectedSegments = 0) :
       m_distance(Separation), m_distance2(Separation * Separation) {
-      if ((m_distance > 0.0) and (ExpectedSegments > 0)) {
-         const size_t initial = std::min(ExpectedSegments, size_t(65536));
-         m_segments.reserve(initial);
-         m_branches.reserve(initial - 1);
-      }
+      if (m_distance > 0.0) m_segments.reserve(ExpectedSegments);
    }
 
    bool allows(const flow_centreline &Line) const {
       if ((not std::isfinite(Line.A.X)) or (not std::isfinite(Line.A.Y)) or
           (not std::isfinite(Line.B.X)) or (not std::isfinite(Line.B.Y))) return false;
-      if (m_segments.empty()) return true;
-      auto box = Line.bounds();
-      box.left   -= m_distance;
-      box.top    -= m_distance;
-      box.right  += m_distance;
-      box.bottom += m_distance;
-      return not blocks(Line, box);
+      return not m_segments.any(flow_inflate(Line.bounds(), m_distance), [&](const flow_centreline &Other) {
+         return Line.within(Other, m_distance, m_distance2);
+      });
    }
 
    bool add(std::span<const flow_vertex> Vertices) {
       if (Vertices.empty()) return true;
       if (Vertices.size() - 1 > FLOW_MAX_SEGMENTS - m_segments.size()) return false;
       for (size_t i = 1; i < Vertices.size(); i++) {
-         const flow_centreline line { { Vertices[i - 1].X, Vertices[i - 1].Y }, { Vertices[i].X, Vertices[i].Y } };
-         m_segments.push_back(line);
-         const int leaf = -int(m_segments.size());
-         m_root = (leaf IS -1) ? leaf : insert(m_root, leaf, line.bounds());
+         m_segments.add({ { Vertices[i - 1].X, Vertices[i - 1].Y }, { Vertices[i].X, Vertices[i].Y } });
+      }
+      return true;
+   }
+};
+
+//********************************************************************************************************************
+// The area covered by one strand segment: a capsule if Flat is false, or else a rectangle that ends at A and B.
+// Axis is the unit direction of the segment, which orientates a rectangle of zero length.
+
+struct flow_footprint {
+   flow_centreline Line;
+   flow_vec2 Axis;
+   double Radius;
+   bool Flat;
+
+   flow_footprint(flow_vec2 A, flow_vec2 B, flow_vec2 Direction, double Radius, bool Flat) :
+      Line(A, B), Axis(Direction), Radius(Radius), Flat(Flat) { }
+
+   TClipRectangle<double> bounds() const { return flow_inflate(Line.bounds(), Radius); }
+
+   std::array<flow_vec2, 4> corners() const {
+      const double nx = -Axis.Y * Radius, ny = Axis.X * Radius;
+      return {{ { Line.A.X + nx, Line.A.Y + ny }, { Line.A.X - nx, Line.A.Y - ny },
+         { Line.B.X + nx, Line.B.Y + ny }, { Line.B.X - nx, Line.B.Y - ny } }};
+   }
+
+   // The outside of a bend is a circular sector.  Extend the rectangle back to its furthest projection along
+   // this segment.  The entire sector lies within one radius of the axis, even when the strand doubles back.
+
+   flow_footprint including_joint(flow_vec2 Incoming) const {
+      if (not Flat) return *this;
+      const double dot = (Incoming.X * Axis.X) + (Incoming.Y * Axis.Y);
+      const double cross = (Incoming.X * Axis.Y) - (Incoming.Y * Axis.X);
+      const double reach = Radius * ((dot < 0.0) ? 1.0 : std::abs(cross));
+      return { { Line.A.X - reach * Axis.X, Line.A.Y - reach * Axis.Y }, Line.B, Axis, Radius, true };
+   }
+
+   // Project the device footprint onto both primitive axes.  At a flat segment's start the preceding rectangle
+   // already fits.  Check the arc between their corners if a region normal lies in the outside wedge.
+
+   bool inside(const TClipRectangle<double> &Region, flow_vec2 X = { 1.0, 0.0 }, flow_vec2 Y = { 0.0, 1.0 },
+      flow_vec2 Incoming = {}, double ScaleX = -1.0, double ScaleY = -1.0) const {
+      auto fits = [&](flow_vec2 Normal, double Scale, double Low, double High) {
+         auto dot = [Normal](flow_vec2 V) { return (V.X * Normal.X) + (V.Y * Normal.Y); };
+         const double a = dot(Line.A), b = dot(Line.B);
+         const double r = Radius * ((Scale >= 0.0) ? Scale : std::hypot(Normal.X, Normal.Y));
+         const double side = Flat ? Radius * std::abs(Axis.X * Normal.Y - Axis.Y * Normal.X) : r;
+         if (not ((a - side >= Low) and (b - side >= Low) and (a + side <= High) and (b + side <= High))) {
+            return false;
+         }
+         if (Flat) {
+            const double before = dot(Incoming), after = dot(Axis);
+            if ((before > 0.0) and (after < 0.0) and (a + r > High)) return false;
+            if ((before < 0.0) and (after > 0.0) and (a - r < Low)) return false;
+         }
+         return true;
+      };
+      return fits(X, ScaleX, Region.left, Region.right) and fits(Y, ScaleY, Region.top, Region.bottom);
+   }
+
+   // Tests the corners of another rectangle in the frame of this one.  Separated is set if either axis of this
+   // rectangle lies between the two.
+
+   bool corners_within(const std::array<flow_vec2, 4> &Corners, double Gap, double Gap2, bool &Separated) const {
+      constexpr double INF = std::numeric_limits<double>::infinity();
+      const double length = ((Line.B.X - Line.A.X) * Axis.X) + ((Line.B.Y - Line.A.Y) * Axis.Y);
+      const bool check_gap = Gap > 0.0;
+      const bool use_sq = std::isnormal(Gap2);
+      double min_u = INF, max_u = -INF, min_v = INF, max_v = -INF;
+      for (const auto &corner : Corners) {
+         const double x = corner.X - Line.A.X, y = corner.Y - Line.A.Y;
+         const double u = (x * Axis.X) + (y * Axis.Y), v = (y * Axis.X) - (x * Axis.Y);
+         min_u = std::min(min_u, u);
+         max_u = std::max(max_u, u);
+         min_v = std::min(min_v, v);
+         max_v = std::max(max_v, v);
+         if (check_gap) {
+            const double du = std::max({ 0.0, -u, u - length }), dv = std::max(0.0, std::abs(v) - Radius);
+            if (use_sq) {
+               const double d2 = (du * du) + (dv * dv);
+               if (std::isfinite(d2)) {
+                  if (d2 < Gap2) return true;
+                  continue;
+               }
+            }
+            if (std::hypot(du, dv) < Gap) return true;
+         }
+      }
+      if ((min_u > length) or (max_u < 0.0) or (min_v > Radius) or (max_v < -Radius)) Separated = true;
+      return false;
+   }
+
+   // Returns true if the clear space between the two areas is less than Gap.
+
+   bool within(const flow_footprint &Other, double Gap, double Gap2,
+      const std::array<flow_vec2, 4> &SelfCorners) const {
+      if (not Flat) {
+         const double distance = Radius + Other.Radius + Gap;
+         return Line.within(Other.Line, distance, distance * distance);
+      }
+
+      // Overlapping rectangles have no separating axis.  Otherwise a corner of one rectangle is always among the
+      // closest points.
+      bool separated = false;
+      return corners_within(Other.corners(), Gap, Gap2, separated) or
+         Other.corners_within(SelfCorners, Gap, Gap2, separated) or (not separated);
+   }
+
+   bool within(const flow_footprint &Other, double Gap) const {
+      if (not Flat) {
+         const double distance = Radius + Other.Radius + Gap;
+         return Line.within(Other.Line, distance, distance * distance);
+      }
+      return within(Other, Gap, Gap * Gap, corners());
+   }
+};
+
+//********************************************************************************************************************
+// Keeps the edges of strands at least Gap apart.  All of the footprints in an index must have the same cap style.
+
+class flow_clearance {
+   flow_hierarchy<flow_footprint> m_segments;
+   const double m_gap;
+   const double m_gap2;
+
+   public:
+   explicit flow_clearance(double Gap, size_t ExpectedSegments = 0) : m_gap(Gap), m_gap2(Gap * Gap) {
+      if (m_gap > 0.0) m_segments.reserve(ExpectedSegments);
+   }
+
+   size_t size() const { return m_segments.size(); }
+
+   void reserve(size_t ExpectedSegments) {
+      if (m_gap > 0.0) m_segments.reserve(ExpectedSegments);
+   }
+
+   void release() { m_segments = {}; }
+
+   bool allows(const flow_footprint &Area) const {
+      const auto box = flow_inflate(Area.bounds(), m_gap);
+      if ((not std::isfinite(box.left)) or (not std::isfinite(box.top)) or
+          (not std::isfinite(box.right)) or (not std::isfinite(box.bottom))) return false;
+      if (not Area.Flat) {
+         return not m_segments.any(box, [&](const flow_footprint &Other) {
+            return Area.within(Other, m_gap, m_gap2, {});
+         });
+      }
+      const auto self_corners = Area.corners();
+      return not m_segments.any(box, [&](const flow_footprint &Other) {
+         return Area.within(Other, m_gap, m_gap2, self_corners);
+      });
+   }
+
+   bool add(std::span<const flow_vertex> Vertices, double Radius, bool Flat) {
+      if (Vertices.empty()) return true;
+      if (Vertices.size() - 1 > FLOW_MAX_SEGMENTS - m_segments.size()) return false;
+      flow_vec2 incoming;
+      for (size_t i = 1; i < Vertices.size(); i++) {
+         const flow_vec2 a = { Vertices[i - 1].X, Vertices[i - 1].Y }, b = { Vertices[i].X, Vertices[i].Y };
+         if (Flat and (a.X IS b.X) and (a.Y IS b.Y)) continue;
+         const auto axis = Flat ? flow_unit_vector(b.X - a.X, b.Y - a.Y) : flow_vec2{};
+         m_segments.add(flow_footprint(a, b, axis, Radius, Flat).including_joint(incoming));
+         incoming = axis;
       }
       return true;
    }

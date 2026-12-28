@@ -230,6 +230,282 @@ end
    end
 end
 
+-- A straight horizontal strand of 20.5 x 8 pixels, centred on (32, 16).
+
+function makeStrand(Filter:obj):obj
+   return Filter.new('FlowFX', { cellWidth=64, cellHeight=32, jitter=0, fieldStrength=0, steps=20, stepLength=1.025,
+      stepsJitter=0, strandWidth=8, widthJitter=0, heightJitter=0, content=FLK_COVERAGE })
+end
+
+function sum(Values:array<float>):num
+   local total = 0
+   for value in values(Values) do total += value end
+   return total
+end
+
+@Test function FlowLineCaps()
+   local scene <close> = makeScene()
+   local w, h = 64, 32
+   local filter = makeFilter(scene, w, h)
+   local flow = makeStrand(filter)
+   assert(flow.lineCap is VLC_ROUND, 'Strands have round caps by default')
+
+   local pixels = floats(w * h)
+   check filter.mtEvaluate(w, h, nil, pixels)
+   local round = sum(pixels)
+   assert(math.abs(round - (20.5 * 8 + math.pi * 16)) < 1.5, f'Round caps must add a disc, got {round}')
+
+   flow.lineCap = VLC_BUTT
+   check filter.mtEvaluate(w, h, nil, pixels)
+   assert(math.abs(sum(pixels) - 20.5 * 8) < 0.01, f'Butt caps must add nothing, got {sum(pixels)}')
+   assert(math.abs(pixels[16 * w + 21] - 0.25) < 0.001, 'A butt cap must be anti-aliased')
+
+   flow.lineCap = VLC_SQUARE
+   check filter.mtEvaluate(w, h, nil, pixels)
+   assert(math.abs(sum(pixels) - 28.5 * 8) < 0.01, f'Square caps must add a square, got {sum(pixels)}')
+
+   -- The caps extend by half of the width at the tips.
+   flow.taper = 0.5
+   check filter.mtEvaluate(w, h, nil, pixels)
+   assert((pixels[16 * w + 20] > 0) and (pixels[16 * w + 18] is 0), 'A tapered square cap must be 2 pixels long')
+
+   local status = flow.set('lineCap', VLC_INHERIT)
+   assert(status is ERR_OutOfRange, 'LineCap must reject INHERIT')
+   assert(flow.lineCap is VLC_SQUARE, 'A rejected value must not change LineCap')
+end
+
+@Test function FlowShortStepsPreserveCapCoverage()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 64, 32)
+   local flow = makeStrand(filter)
+   local pixels = floats(64 * 32)
+   flow.lineCap = VLC_BUTT
+   for steps in values(array<int> { 20, 100, 200 }) do
+      flow.{ steps=steps, stepLength=21.5 / steps }
+      check filter.mtEvaluate(64, 32, nil, pixels)
+      assert(math.abs(sum(pixels) - 172) < 0.001, f'Coverage changed at {steps} steps')
+      for x in values(array<int> { 21, 42 }) do
+         assert(math.abs(pixels[16 * 64 + x] - 0.75) < 0.001, f'Cap at {x} changed at {steps} steps')
+      end
+   end
+end
+
+@Test function FlowDistanceAlongStrand()
+   local scene <close> = makeScene()
+   local w, h = 64, 32
+   local filter = makeFilter(scene, w, h)
+   local flow = makeStrand(filter)
+   flow.{ content=FLK_DISTANCE, lineCap=VLC_BUTT, flags=FLF_SSAA }
+   local scalars, ends = floats(w * h), floats(w * h * 2)
+   check filter.mtEvaluate(w, h, nil, scalars)
+   flow.outputMode = FOM_VECTOR
+   check filter.mtEvaluate(w, h, nil, ends)
+
+   for x in {22 to 42} do
+      for y in {12 to 20} do
+         local i = y * w + x
+         assert(math.abs(scalars[i] - (x + 0.5 - 21.75)) < 0.001, f'Distance at {x},{y} is {scalars[i]}')
+         assert(ends[i * 2] is scalars[i], 'The first component must match the scalar distance')
+         assert(math.abs(ends[i * 2] + ends[i * 2 + 1] - 20.5) < 0.001, 'The distances must add to the length')
+      end
+   end
+   assert(scalars[16 * w + 50] is 0 and ends[(16 * w + 50) * 2 + 1] is 0, 'The background must be zero')
+
+   -- Round caps hold the value of the tip, and square caps count towards the length.
+   flow.lineCap = VLC_ROUND
+   check filter.mtEvaluate(w, h, nil, ends)
+   local cap = (16 * w + 19) * 2
+   assert(ends[cap] is 0 and math.abs(ends[cap + 1] - 20.5) < 0.001, 'A round cap must hold the value of the tip')
+   flow.lineCap = VLC_SQUARE
+   check filter.mtEvaluate(w, h, nil, ends)
+   assert(math.abs(ends[cap] - 1.75) < 0.001 and math.abs(ends[cap] + ends[cap + 1] - 28.5) < 0.001,
+      'A square cap must count towards the length')
+
+   local target <close> = makeTarget(w, h)
+   flow.outputMode = FOM_IMAGE
+   assert(filter.mtRenderTo(target, nil) is ERR_InvalidValue, 'DISTANCE must reject IMAGE output')
+   flow.{ outputMode=FOM_HEIGHT, mode=FLM_LIC }
+   assert(filter.mtEvaluate(w, h, nil, scalars) is ERR_NoSupport, 'LIC must reject DISTANCE content')
+end
+
+@Test function FlowBoundedStrand()
+   local scene <close> = makeScene()
+   local w, h = 64, 32
+   local filter = makeFilter(scene, w, h)
+   local flow = makeStrand(filter)
+   flow.{ content=FLK_DISTANCE, outputMode=FOM_VECTOR, flags=FLF_BOUNDED, x=26, y=12, width=38, height=8 }
+
+   -- The strand is traced from (32, 16) in steps of 1.025 and is 8 units wide, so it fits the height exactly.  Each
+   -- cap leaves room for a different number of backward steps.
+   local pairs = array<table> { { cap=VLC_BUTT, length=15 * 1.025 }, { cap=VLC_ROUND, length=11 * 1.025 },
+      { cap=VLC_SQUARE, length=11 * 1.025 + 8 } }
+   local ends = floats(w * h * 2)
+   local centre = (16 * w + 32) * 2
+   for item in values(pairs) do
+      flow.lineCap = item.cap
+      check filter.mtEvaluate(w, h, nil, ends)
+      local length = ends[centre] + ends[centre + 1]
+      assert(math.abs(length - item.length) < 0.001, f'lineCap={item.cap} gave a length of {length}')
+   end
+
+   flow.{ y=12.5, height=7.5 }
+   check filter.mtEvaluate(w, h, nil, ends)
+   assert(sum(ends) is 0, 'A strand that is wider than the space must be dropped')
+
+   local status = flow.set('flags', 4)
+   assert(status is ERR_InvalidValue, 'Unknown flags must be rejected')
+end
+
+-- Counts the fully covered pixels on the outermost ring of a region.  Clipped strands cover many of them.  Heights are
+-- used because coverage accumulates where the antialiased edges of several strands overlap.
+
+function countEdgePixels(Heights:array<float>, Stride:num, X:num, Y:num, Width:num, Height:num):num
+   local count = 0
+   for y in {Y to Y + Height} do
+      for x in {X to X + Width} do
+         if (x is X or y is Y or x is X + Width - 1 or y is Y + Height - 1) and Heights[y * Stride + x] > 0.99 then
+            count++
+         end
+      end
+   end
+   return count
+end
+
+@Test function FlowNonUniformBoundsAndGap()
+   local scene <close> = makeScene()
+   local w, h = 200, 40
+   local filter = makeFilter(scene, w, h)
+   filter.primitiveUnits = VUNIT_BOUNDING_BOX
+   local flow = filter.new('FlowFX', { cellWidth=1, cellHeight=0.25, jitter=0, fieldStrength=0, steps=20,
+      stepLength=0.01, stepsJitter=0, strandWidth=0.1, widthJitter=0, content=FLK_COVERAGE, flags=FLF_BOUNDED })
+   local pixels = floats(w * h)
+
+   -- The four rows are ten pixels apart.  A strand is 14.42 pixels wide, so only the middle two rows fit.
+   for cap in values(array<int> { VLC_ROUND, VLC_BUTT, VLC_SQUARE }) do
+      flow.{ lineCap=cap, minGap=0 }
+      check filter.mtEvaluate(w, h, nil, pixels)
+      assert(pixels[100] is 0 and pixels[39 * w + 100] is 0, 'Bounded strands must clear the outer rows')
+      assert(pixels[15 * w + 100] is 1 and pixels[25 * w + 100] is 1, 'Both middle rows must fit')
+
+      flow.minGap = 0.1
+      check filter.mtEvaluate(w, h, nil, pixels)
+      assert(pixels[15 * w + 100] + pixels[25 * w + 100] is 1, 'MinGap must keep just one middle row')
+   end
+end
+
+@Test function FlowBoundedStrandsAreNotClipped()
+   local scene <close> = makeScene()
+   local w, h = 240, 200
+   local filter = makeFilter(scene, w, h)
+   local flow = filter.new('FlowFX', { seed=21, cellWidth=5, cellHeight=5, steps=20, stepLength=1.5, strandWidth=3,
+      wavelengthX=90, wavelengthY=90, heightJitter=0, profile='flat', x=30, y=20, width=180, height=150 })
+   local pixels = floats(w * h)
+
+   for gap in values(array<double> { 0, 1 }) do
+      for cap in values(array<int> { VLC_ROUND, VLC_BUTT, VLC_SQUARE }) do
+         flow.{ minGap=gap, lineCap=cap, flags=0 }
+         check filter.mtEvaluate(w, h, nil, pixels)
+         local clipped, total = countEdgePixels(pixels, w, 30, 20, 180, 150), sum(pixels)
+         flow.flags = FLF_BOUNDED
+         check filter.mtEvaluate(w, h, nil, pixels)
+         local bounded = countEdgePixels(pixels, w, 30, 20, 180, 150)
+         local label = f'minGap={gap} lineCap={cap}'
+         assert(clipped > 50, f'Only {clipped} pixels were clipped with {label}')
+         assert(bounded * 20 < clipped, f'{bounded} edge pixels remain of {clipped} with {label}')
+         assert(sum(pixels) > total * 0.8, f'Bounded strands must fill the region with {label}')
+      end
+   end
+end
+
+-- Counts pairs of pixels closer than Limit that belong to different strands.
+
+function countNearStrands(IDs:array<float>, Coverage:array<float>, Width:num, Height:num, Limit:num):<num, num>
+   local offsets = array<table> {}
+   for dy in {0 to Limit + 1} do
+      for dx in {-Limit to Limit + 1} do
+         if (dy > 0 or dx > 0) and (dx * dx + dy * dy < Limit * Limit) then offsets.push({ x=dx, y=dy }) end
+      end
+   end
+
+   local near, covered = 0, 0
+   for y in {0 to Height} do
+      for x in {0 to Width} do
+         local i = y * Width + x
+         if Coverage[i] < 0.5 then continue end
+         covered++
+         for offset in values(offsets) do
+            local nx, ny = x + offset.x, y + offset.y
+            if nx < 0 or nx >= Width or ny >= Height then continue end
+            local n = ny * Width + nx
+            if Coverage[n] >= 0.5 and IDs[n] != IDs[i] then near++ end
+         end
+      end
+   end
+   return near, covered
+end
+
+@Test function FlowMinGapSeparatesEdges()
+   local scene <close> = makeScene()
+   local w, h = 160, 120
+   local filter = makeFilter(scene, w, h)
+   local flow = filter.new('FlowFX', { seed=11, cellWidth=12, cellHeight=12, density=2, steps=24, stepLength=2,
+      strandWidth=8, widthJitter=0.9, layers=2, wavelengthX=80, wavelengthY=80, combineMode=FLC_OVER })
+   local ids, coverage = floats(w * h), floats(w * h)
+
+   local function measure()
+      flow.content = FLK_ID
+      check filter.mtEvaluate(w, h, nil, ids)
+      flow.content = FLK_COVERAGE
+      check filter.mtEvaluate(w, h, nil, coverage)
+      -- Pixel centres at the edges of two strands can be up to one pixel closer than the edges themselves.
+      return countNearStrands(ids, coverage, w, h, 3)
+   end
+
+   local near = measure()
+   assert(near > 100, 'Strands must overlap without MinGap')
+
+   for cap in values(array<int> { VLC_ROUND, VLC_BUTT, VLC_SQUARE }) do
+      flow.{ lineCap=cap, minGap=4 }
+      local covered
+      near, covered = measure()
+      assert(near is 0, f'{near} pixel pairs are too close with lineCap={cap}')
+      assert(covered > w * h * 0.15, f'Strands must fill the available space with lineCap={cap}: {covered}')
+   end
+
+   -- A percentage refers to the nominal strand width.
+   local fixed = floats(w * h)
+   check filter.mtEvaluate(w, h, nil, fixed)
+   flow.minGap = '50%'
+   check filter.mtEvaluate(w, h, nil, coverage)
+   for i in {0 to w * h} do
+      assert(coverage[i] is fixed[i], 'A MinGap of 50% must equal 4 units')
+   end
+end
+
+@Test function FlowSubregionPreservesMinGap()
+   local scene <close> = makeScene()
+   local w, h = 120, 80
+   local filter = makeFilter(scene, w, h)
+   local flow = filter.new('FlowFX', { seed=54, cellWidth=8, cellHeight=8, density=2, steps=12, stepLength=2.6,
+      stepsJitter=0.7, strandWidth=5, widthJitter=0.8, taper=0.6, layers=2, minGap=0.5 })
+   local full, crop = floats(w * h), floats(w * h)
+   for cap in values(array<int> { VLC_ROUND, VLC_BUTT, VLC_SQUARE }) do
+      flow.{ lineCap=cap, x=0, y=0, width=w, height=h }
+      check filter.mtEvaluate(w, h, nil, full)
+      flow.{ x=41, y=25, width=37, height=29 }
+      check filter.mtEvaluate(w, h, nil, crop)
+      local visible = 0
+      for y in {25 to 54} do
+         for x in {41 to 78} do
+            local i = y * w + x
+            assert(crop[i] is full[i], f'Flow at {x},{y} changed with lineCap={cap}')
+            if crop[i] > 0 then visible++ end
+         end
+      end
+      assert(visible > 0, 'The FlowFX crop must contain strands')
+   end
+end
+
 -- The full draw uses the decoded angle table.  Counting only the cropped strands would change its precision.
 
 @Test function FlowSubregionPreservesAnglePrecision()

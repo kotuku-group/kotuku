@@ -135,6 +135,30 @@ static double anim_reference_length(Object &Target, AnimUnitCtx Context, uint32_
 {
    bool gradient_viewport = false;
    switch (Context) {
+      case AnimUnitCtx::STRAND_WIDTH: {
+         if (Target.classID() != CLASSID::FLOWFX) return 0.0;
+         Unit strand;
+         ((objFlowFX &)Target).getStrandWidth(strand);
+         if (not strand.scaled()) return strand.Value;
+
+         // A percentage StrandWidth is relative to the filter region in primitive units.
+         auto owner = Target.Owner;
+         if ((not owner) or (owner->classID() != CLASSID::VECTORFILTER)) return 0.0;
+         const auto &filter = *(objVectorFilter *)owner;
+         auto extent = [&](const Unit &Size, AnimUnitCtx Axis) {
+            const bool box = filter.Units IS VUNIT::BOUNDING_BOX;
+            const bool relative = box or Size.scaled() or (not Size.defined());
+            const bool normalised = filter.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
+            const double value = Size.defined() ? Size.Value : 1.0;
+            if (relative IS normalised) return value;
+            const double span = anim_reference_length(Target, Axis);
+            if (normalised) return (span > 0.0) ? value / span : 0.0;
+            return std::round(value * span);
+         };
+         const double width = extent(filter.Width, AnimUnitCtx::VIEWPORT_X);
+         const double height = extent(filter.Height, AnimUnitCtx::VIEWPORT_Y);
+         return strand.Value * std::sqrt(0.5 * (width * width + height * height));
+      }
       case AnimUnitCtx::FONT_SIZE: return anim_font_size(Target);
       case AnimUnitCtx::FRACTION:  return 1.0;
       case AnimUnitCtx::VIEWPORT_X: case AnimUnitCtx::VIEWPORT_Y: case AnimUnitCtx::VIEWPORT_DIAG: break;

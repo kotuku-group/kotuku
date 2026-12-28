@@ -2839,6 +2839,7 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("content"):
          case strhash("easing"):
          case strhash("stacking"):
+         case strhash("lineCap"):
          case strhash("outputMode"):
             valid = set_effect_choice(fx, name, value);
             break;
@@ -2856,6 +2857,7 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("stepLength"):
          case strhash("strandWidth"):
          case strhash("minSeparation"):
+         case strhash("minGap"):
          case strhash("foldLength"):
             valid = valid_effect_length(value);
             if (valid) {
@@ -2882,6 +2884,12 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("bidirectional"):
             if (iequals(value, "true") or (value IS "1")) valid = set(true);
             else if (iequals(value, "false") or (value IS "0")) valid = set(false);
+            else valid = false;
+            break;
+
+         case strhash("bounded"):
+            if (iequals(value, "true") or (value IS "1")) fx->setFlags(FLF::SSAA|FLF::BOUNDED);
+            else if (iequals(value, "false") or (value IS "0")) fx->setFlags(FLF::SSAA);
             else valid = false;
             break;
 
