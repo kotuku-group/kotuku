@@ -39,6 +39,82 @@ end
 
 -----------------------------------------------------------------------------------------------------------------------
 
+@Test function InvalidRegexPatterns()
+   for pattern in values(array<str> {
+      [[(a\1)]], [[\1(a)]], [[(?:a)(b)\2]], [[((a)\1)]], '(a)[\\1]', [[a\]], [[\0]], [[\x41]], [[\u0041]],
+      [[\bword]], [[(?=a)]], [[(?i:a)]], [[(?<name>a)]], '(', ')', '[]', '[^]', '[a--b]', '[a-[b]c]',
+      '[a-[b]', '[^[a]]', '[a-z-[]]', [[\p{IsMissingBlock}]], [[\p{Letter}]]
+   }) do
+      local query = f'matches("a", "{pattern}")'
+      local err = glTestXML.mtEvaluate(query)
+      assert(err != ERR_Okay and glTestXML.errorMsg.find('FORX0002') != nil, f'{query} should report FORX0002')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function RegexTranslation()
+   for source, expected in pairs({
+      [ [[matches("aaa1", "^(?:a)(a?)\11$")]] ] = 'true',
+      [ [[matches("aaa", "^((a)\2)\2$")]] ] = 'true',
+      [ [[matches("a\b*", "\\b\*")]] ] = 'true',
+      [ [[matches("hello world", " he llo\ s world ", "x")]] ] = 'true',
+      [ [[matches("a""b\", "a""b\\")]] ] = 'true',
+      [ [[matches("a b", " a [ ] b ", "x")]] ] = 'true',
+      [ [[matches("[A]", "[a]", "qix")]] ] = 'true',
+      [ [[matches("m", "[\p{Lu}Z]", "i")]] ] = 'false',
+      [ [[matches("z", "[\p{Lu}Z]", "i")]] ] = 'true',
+      [ [[matches("m", "[^\p{Lu}Z]", "i")]] ] = 'true',
+      ['matches("A", "[a-z-[\\p{Ll}]]", "i")'] = 'true',
+      ['matches("O", "[a-z-[io]]", "i")'] = 'false',
+      ['matches("b", "[a-z-[a-f-[b]]]", "")'] = 'true',
+      ['matches("a", "[a--[b]]")'] = 'true',
+      ['matches("-", "[a--[b]]")'] = 'true',
+      ['matches("b", "[a-z--[b]]")'] = 'false',
+      [ [[matches("é", "\p{IsLatin-1Supplement}")]] ] = 'true',
+      ['matches("Ω", "[\\p{IsGreek}-[\\p{Lu}]]")'] = 'false',
+      [ [[matches("𐌀", "\P{IsOldItalic}")]] ] = 'false',
+      [ [[matches("é:9", "^\i\c+$")]] ] = 'true',
+      [ [[matches("٣", "\d")]] ] = 'true',
+      [ [[matches("_", "\w")]] ] = 'false',
+      [ [[matches("a", "\p{Lu}", "i")]] ] = 'false',
+      ['matches(concat("a",codepoints-to-string(10)), "^$", "m")'] = 'false',
+      ['matches(concat("a",codepoints-to-string(10),"b"), "^b$", "m")'] = 'true',
+      ['matches(concat("a",codepoints-to-string(13),"b"), "^b$", "m")'] = 'false',
+      [ [[replace("b.b", ".", "$1", "q")]] ] = 'b$1b',
+      ['replace("baab", "(a)", "xy")'] = 'bxyxyb',
+      ['replace("baab", "a", "")'] = 'bb',
+      ['replace("baab", "z", "xy")'] = 'baab',
+      [ [[replace("aa", "a", "\\")]] ] = [[\\]],
+      [ [[replace("a", "(a)", "\$$12")]] ] = '$a2',
+      [ [[string-join(tokenize("a.b.", ".", "q"), "|")]] ] = 'a|b|',
+      ['deep-equal(tokenize("a,,b,", ","), ("a", "", "b", ""))'] = 'true',
+      ['deep-equal(tokenize("a,b", ","), ("a", "c"))'] = 'false',
+      ['replace("a", "a", "$01")'] = '',
+      ['analyze-string("abc", " b ", "x")[2]'] = 'match:b'
+   }) do
+      local err, result = glTestXML.mtEvaluate(source)
+      assert(err is ERR_Okay and result is expected, f'{source} expected {expected}, got {result}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function RegexEmptyMatchesAndReplacementErrors()
+   for query, code in pairs({
+      ['replace("a", "a*", "x")'] = 'FORX0003',
+      ['tokenize("", "")'] = 'FORX0003',
+      ['analyze-string("abc", "^")'] = 'FORX0003',
+      [ [[replace("abc", "z", "\1")]] ] = 'FORX0004',
+      ['replace("abc", "a", "$")'] = 'FORX0004'
+   }) do
+      local err = glTestXML.mtEvaluate(query)
+      assert(err != ERR_Okay and glTestXML.errorMsg.find(code) != nil, f'{query} should report {code}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
 @Test function StringFunctions()
    xml = glTestXML
 
