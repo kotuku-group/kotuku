@@ -71,6 +71,7 @@ src/xquery/
 │   ├── func_nodeset.cpp           # Node-set functions (name, local-name, etc.)
 │   ├── func_numbers.cpp           # Numeric functions (sum, round, etc.)
 │   ├── func_qnames.cpp            # QName functions
+│   ├── func_regex.cpp             # XPath regular expressions and Unicode character classes
 │   ├── func_sequences.cpp         # Sequence functions (distinct-values, etc.)
 │   └── func_strings.cpp           # String functions (concat, substring, etc.)
 └── tests/                         # Test infrastructure
@@ -469,7 +470,7 @@ See `functions/func_nodeset.cpp`, `functions/func_documents.cpp` and `functions/
 
 ### Regular Expression Functions
 
-**Include:** `functions/func_strings.cpp`
+**Include:** `functions/func_regex.cpp`
 
 - `matches(string, pattern, [flags])` - Pattern matching
 - `replace(string, pattern, replacement, [flags])` - Pattern replacement

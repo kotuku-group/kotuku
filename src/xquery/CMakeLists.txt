@@ -46,6 +46,7 @@ add_library (${MOD}_lib OBJECT
    "${CMAKE_CURRENT_SOURCE_DIR}/functions/func_nodeset.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/functions/func_numbers.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/functions/func_qnames.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/functions/func_regex.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/functions/func_sequences.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/functions/func_strings.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/functions/function_library.cpp"

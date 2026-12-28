@@ -78,6 +78,30 @@ end
 
    err, deepEqualFalse = xml.mtEvaluate('deep-equal(/root/codes/code, remove(/root/codes/code, 3))')
    assert(deepEqualFalse is 'false', "deep-equal should detect differing lengths, got " .. tostring(deepEqualFalse))
+
+   err, different_types = xml.mtEvaluate('deep-equal((true(), 2), (1, 2))')
+   assert(err is ERR_Okay and different_types is 'false', 'Booleans and numbers must remain distinct in sequences')
+
+   err, nan_equal = xml.mtEvaluate('deep-equal((xs:double("NaN"), 2), (xs:float("NaN"), 2))')
+   assert(err is ERR_Okay and nan_equal is 'true', 'Two NaN sequence items should compare deep-equal')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function DeepEqualItemTypes()
+   for query, expected in pairs({
+      ['deep-equal((true(), 2), (<n>wrong</n>, 2))'] = 'false',
+      ['deep-equal(/root/codes/code, tokenize("1,2,3", ","))'] = 'false',
+      ['deep-equal(/root/numbers/value/@code, ("one", "two", "three"))'] = 'false',
+      ['deep-equal((0, 1), (1e-15, 1))'] = 'false',
+      ['deep-equal((0, 1), (-0e0, 1.0))'] = 'true',
+      ['deep-equal((xs:float(1.01), 2), (xs:double(1.01), 2))'] = 'false',
+      ['deep-equal((xs:float(1.01), 2), (xs:decimal(1.01), 2))'] = 'true',
+      ['deep-equal(analyze-string("a", "a"), "match:a")'] = 'true'
+   }) do
+      local err, result = glXMLSeq.mtEvaluate(query)
+      assert(err is ERR_Okay and result is expected, f'{query} expected {expected}, got {result}')
+   end
 end
 
 -----------------------------------------------------------------------------------------------------------------------

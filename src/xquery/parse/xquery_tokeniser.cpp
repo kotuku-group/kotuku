@@ -633,67 +633,31 @@ XPathToken XPathTokeniser::scan_number()
 }
 
 //********************************************************************************************************************
-// Scans string literals enclosed in quotes (single or double). Handles escape sequences for quote characters,
-// backslashes, and wildcards. Uses optimised fast-path for strings without escapes, otherwise builds the
-// unescaped string content with proper escape processing.
+// Only doubled delimiters escape quotes in an XQuery string. Backslashes belong to the value, including before
+// the closing quote. Keep the original view unless a doubled delimiter needs collapsing.
 
 XPathToken XPathTokeniser::scan_string(char QuoteChar, TokenBlock &Block)
 {
-   size_t start = position;
-   position++;
-   size_t content_start = position;
-
-   bool has_escapes = false;
-   size_t scan_pos = position;
-   while ((scan_pos < length) and (input[scan_pos] != QuoteChar)) {
-      if (input[scan_pos] IS '\\') {
-         has_escapes = true;
-         break;
-      }
-      scan_pos++;
-   }
-
-   if ((scan_pos + 1 < length) and (input[scan_pos] IS QuoteChar) and (input[scan_pos + 1] IS QuoteChar)) {
-      has_escapes = true;
-   }
-
-   if (not has_escapes) {
-      size_t content_end = scan_pos;
-      position = scan_pos;
-      if (position < length) position++;
-
-      auto string_content = input.substr(content_start, content_end - content_start);
-      return XPathToken(XPathTokenType::STRING, string_content, start, position - start);
-   }
-
+   size_t start = position++;
+   size_t segment = position;
    std::string value;
-   value.reserve(scan_pos - content_start + 10);
 
    while (position < length) {
-      if (input[position] IS QuoteChar) {
-         if ((position + 1 >= length) or (input[position + 1] != QuoteChar)) break;
-         value += QuoteChar;
-         position += 2;
-         continue;
-      }
-      if (input[position] IS '\\' and position + 1 < length) {
-         position++;
-         char escaped = input[position];
-         if (escaped IS QuoteChar or escaped IS '\\' or escaped IS '*') value += escaped;
-         else {
-            value += '\\';
-            value += escaped;
+      if (input[position++] != QuoteChar) continue;
+      if ((position >= length) or (input[position] != QuoteChar)) {
+         if (value.empty()) {
+            auto content = input.substr(segment, position - segment - 1);
+            return XPathToken(XPathTokenType::STRING, content, start, position - start);
          }
+         value.append(input.substr(segment, position - segment - 1));
+         auto stored = Block.write_copy(value);
+         return XPathToken(XPathTokenType::STRING, stored, start, position - start, TokenTextKind::ArenaOwned);
       }
-      else value += input[position];
-
-      position++;
+      value.append(input.substr(segment, position - segment));
+      segment = ++position;
    }
 
-   if (position < length) position++;
-
-   std::string_view stored_view = Block.write_copy(value);
-   return XPathToken(XPathTokenType::STRING, stored_view, start, position - start, TokenTextKind::ArenaOwned);
+   return XPathToken(XPathTokenType::UNKNOWN, input.substr(start), start, position - start);
 }
 
 //********************************************************************************************************************
@@ -764,10 +728,6 @@ XPathToken XPathTokeniser::scan_attribute_value(char QuoteChar, bool ProcessTemp
             current_expression += inner;
             position++;
             if (inner IS expr_quote) break;
-            if (inner IS '\\' and position < length) {
-               current_expression += input[position];
-               position++;
-            }
          }
          continue;
       }

@@ -282,6 +282,41 @@ static bool same_text_boundaries(const XPathVal &Left, const XPathVal &Right)
    return true;
 }
 
+//********************************************************************************************************************
+// A sequence expression can materialise an atomic value as a temporary text node. Compare the original value
+// with function results such as tokenize() that store the same item without a node.
+
+static XPathVal deep_equal_item(const XPathVal &Value, size_t Index)
+{
+   if (Value.Type != XPVT::NodeSet) return Value;
+   if ((Index < Value.node_set_composite_values.size()) and Value.node_set_composite_values[Index]) {
+      return atomise_sequence_item(Value, Index);
+   }
+
+   // Some functions return strings without typed items. A null node alone can also represent a document.
+   bool node = (Index < Value.node_set.size()) and Value.node_set[Index];
+   bool attribute = (Index < Value.node_set_attributes.size()) and Value.node_set_attributes[Index];
+   if (not node and not attribute and ((Index < Value.node_set_string_values.size()) or
+       ((Index IS 0) and Value.node_set_string_override))) {
+      return XPathVal(sequence_item_string(Value, Index));
+   }
+   return extract_sequence_item(Value, Index);
+}
+
+//********************************************************************************************************************
+// The evaluator stores all numbers as doubles. Apply xs:float precision before comparing promoted values exactly.
+
+static bool deep_equal_numbers(const XPathVal &Left, const XPathVal &Right)
+{
+   using Type = xml::schema::SchemaType;
+   auto left_type = Left.get_schema_type();
+   auto right_type = Right.get_schema_type();
+   bool compare_as_float = promoted_numeric_type(left_type, right_type) IS Type::XSFloat;
+   double left = (compare_as_float or (left_type IS Type::XSFloat)) ? float(Left.NumberValue) : Left.NumberValue;
+   double right = (compare_as_float or (right_type IS Type::XSFloat)) ? float(Right.NumberValue) : Right.NumberValue;
+   return (left IS right) or (std::isnan(left) and std::isnan(right));
+}
+
 XPathVal XPathFunctionLibrary::function_deep_equal(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
    if ((Args.size() > 2) and Context.expression_unsupported) *Context.expression_unsupported = true;
@@ -294,11 +329,15 @@ XPathVal XPathFunctionLibrary::function_deep_equal(const std::vector<XPathVal> &
    if (left_length != right_length) return XPathVal(false);
 
    for (size_t index = 0; index < left_length; ++index) {
-      XPathVal left_item = extract_sequence_item(left, index);
-      XPathVal right_item = extract_sequence_item(right, index);
+      XPathVal left_item = deep_equal_item(left, index);
+      XPathVal right_item = deep_equal_item(right, index);
+      if (left_item.Type != right_item.Type) return XPathVal(false);
+      if (left_item.Type IS XPVT::Number) {
+         if (not deep_equal_numbers(left_item, right_item)) return XPathVal(false);
+         continue;
+      }
       if (not xpath_values_equal(left_item, right_item)) return XPathVal(false);
-      if ((left_item.Type IS XPVT::NodeSet) and (right_item.Type IS XPVT::NodeSet) and
-          not same_text_boundaries(left_item, right_item)) return XPathVal(false);
+      if ((left_item.Type IS XPVT::NodeSet) and not same_text_boundaries(left_item, right_item)) return XPathVal(false);
    }
 
    return XPathVal(true);
