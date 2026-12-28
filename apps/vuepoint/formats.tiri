@@ -25,6 +25,8 @@ vpf.SVG_EXTENSIONS      = array<str> { 'svg' }
 vpf.DOCUMENT_EXTENSIONS = array<str> { 'ripl', 'rpl' }
 
 RX_FILE_EXT <const> = r'\.([A-Za-z0-9]+)$'
+RX_SVG_QUERY <const> = regex.new([[^(.*?\.svgz?)\?]], regex.ICASE)
+RX_ABSOLUTE <const> = r'^(?:[\/\\]|[^\/\\]+:)'
 
 image_classes = nil
 sound_classes = nil
@@ -47,6 +49,19 @@ vpf.sourcePath = function(Path:str!):str
       if vpf.extension(file) in vpf.SVG_EXTENSIONS then return file end
    end
    return Path
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return true if Path refers to an existing image file, including SVG.  A relative path starts from Folder, which
+must be empty or end with a separator.  An SVG path can carry a parameter query.
+]])
+vpf.isImageFile = function(Path:str!, Folder:str):bool
+   local file:str = RX_SVG_QUERY.extract(Path) ?? Path
+   if not RX_ABSOLUTE.test(file) then file = (Folder ?? '') .. file end
+   local err, class_id = mSys.IdentifyFile(file, 0)
+   return (err is ERR_Okay) and (class_id is CLASSID_IMAGE)
 end
 
 ----------------------------------------------------------------------------------------------------------------------

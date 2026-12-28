@@ -161,22 +161,46 @@ std::string svgState::scoped_paint_id(const XTag &Tag, std::string_view ID) noex
 }
 
 //********************************************************************************************************************
-// If the value is a url() then the referenced paint server will be initialised if it has not been already.  Returns
-// the effective paint value, which differs from the input if a parameter-scoped instance of the paint server is used.
+// Initialise deferred paint servers in every layer.  Preserve the original spelling, replacing only the IDs that
+// need a parameter-scoped instance.
 
 std::string svgState::resolve_paint_server(const std::string &Value) noexcept
 {
-   if (not Value.starts_with("url(#")) return Value;
+   if (Value.find("url(#") IS Value.npos) return Value;
 
-   auto end = Value.find(')', 5);
-   if (end IS std::string::npos) return Value;
+   std::string result;
+   std::string_view remaining(Value), source(Value);
+   while (not remaining.empty()) {
+      auto end = find_painter_separator(remaining);
+      auto layer = trim_ws(remaining.substr(0, end));
+      if (layer.starts_with("url(#")) {
+         auto close = layer.find(')', 5);
+         if (close != layer.npos) {
+            auto id = layer.substr(5, close - 5);
+            if (auto scoped_id = resolve_paint_id(id); not scoped_id.empty()) {
+               result.append(source.data(), id.data() - source.data());
+               result += scoped_id;
+               source.remove_prefix(id.data() - source.data() + id.size());
+            }
+         }
+      }
+      if (end IS remaining.size()) break;
+      remaining.remove_prefix(end + 1);
+   }
+   if (result.empty()) return Value;
+   result.append(source);
+   return result;
+}
 
-   std::string_view lookup(Value.data() + 5, end - 5);
-   auto tag = Self->IDs.find(lookup);
-   if (tag IS Self->IDs.end()) return Value;
+//********************************************************************************************************************
+
+std::string svgState::resolve_paint_id(std::string_view ID) noexcept
+{
+   auto tag = Self->IDs.find(ID);
+   if (tag IS Self->IDs.end()) return {};
 
    if (m_param_scope and (Self->HasXvgConditions or not Self->ParamAttribs.empty())) {
-      if (auto scoped_id = scoped_paint_id(*tag->second, lookup); not scoped_id.empty()) {
+      if (auto scoped_id = scoped_paint_id(*tag->second, ID); not scoped_id.empty()) {
          if (Self->Scene->findDef(scoped_id, nullptr) != ERR::Okay) {
             auto &clone = Self->TagInstances.emplace_back(*tag->second);
             auto paint_scope = param_values_only(*m_param_scope);
@@ -187,12 +211,12 @@ std::string svgState::resolve_paint_server(const std::string &Value) noexcept
             proc_paint_server(clone);
          }
 
-         return "url(#" + scoped_id + Value.substr(end);
+         return scoped_id;
       }
    }
 
-   if (Self->Scene->findDef(lookup, nullptr) != ERR::Okay) proc_paint_server(*tag->second);
-   return Value;
+   if (Self->Scene->findDef(ID, nullptr) != ERR::Okay) proc_paint_server(*tag->second);
+   return {};
 }
 
 //********************************************************************************************************************
@@ -1595,6 +1619,55 @@ static std::string resolve_image_href(extSVG *Self, XTag &Tag, const std::string
    // No base URI is available for statement-only SVG content, so keep the original relative path.
    if (base.empty()) return Path;
    return xml::uri::resolve_relative_uri(Path, base);
+}
+
+//********************************************************************************************************************
+// Use the original href expressions to find the image elements even when the current parameter is empty.  Different
+// branches of the same document can supply different base URIs for a shared parameter.
+
+static ERR check_image_param(extSVG *Self, std::string_view Name, const std::string &Value)
+{
+   if (not Self->XML) return ERR::NotInitialised;
+
+   // Image elements can share a file even when they pass different queries to the nested SVG.
+   std::set<std::string> checked;
+   auto check_file = [&](XTag &Tag, const std::string &Href) {
+      auto path = resolve_image_href(Self, Tag, Href);
+      std::string_view file = path, query;
+      if (split_svg_query(path, file, query)) path.resize(file.size());
+      auto [it, inserted] = checked.emplace(std::move(path));
+      if (not inserted) return ERR::Okay;
+
+      CLASSID class_id;
+      if (auto error = IdentifyFile(*it, CLASSID::NIL, &class_id, nullptr); error != ERR::Okay) return error;
+      return class_id IS CLASSID::IMAGE ? ERR::Okay : ERR::InvalidValue;
+   };
+
+   ParamScope proposed;
+   proposed.Values.emplace(std::string(Name), Value);
+   for (auto &[id, raw] : Self->ParamAttribs) {
+      for (size_t i = 1; i < raw.size(); i++) {
+         if ((raw[i].Name != "href") and (raw[i].Name != "xlink:href")) continue;
+         XTag *tag;
+         if ((Self->XML->getTag(id, &tag) != ERR::Okay) or (not svg_tag_is(*tag, SVF_image))) continue;
+
+         bool matches = false, dynamic = false;
+         for_each_svg_param_name(Self, *tag, raw[i], i, [&](std::string_view Key) {
+            if (Key IS Name) matches = true;
+         }, dynamic);
+         if (not matches) continue;
+         auto href = resolve_svg_attribute(Self, *tag, raw[i], i, &proposed);
+         if (not href or href->empty()) return ERR::InvalidValue;
+         if (auto error = check_file(*tag, *href); error != ERR::Okay) return error;
+         break;
+      }
+   }
+   if (not checked.empty()) return ERR::Okay;
+
+   for (auto &tag : Self->XML->Tags) {
+      if (svg_tag_is(tag, SVF_svg)) return check_file(tag, Value);
+   }
+   return ERR::NotFound;
 }
 
 //********************************************************************************************************************

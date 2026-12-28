@@ -1012,6 +1012,9 @@ public:
    }
 };
 
+ERR read_fill_painters(objVectorScene *, std::string_view, extPainter &,
+   std::unique_ptr<std::vector<extPainter>> &, bool &, bool Strict = false);
+
 // Decodes a VPO value to the order in which its painting stages are drawn.
 
 enum class PAINT_STAGE : uint8_t { FILL, STROKE, MARKERS };
@@ -2500,6 +2503,7 @@ inline const TClipRectangle<double> & paint_bounds(extVector &Vector)
 }
 
 namespace vec {
+ERR read_checked_painter(objVectorScene *, std::string_view, VectorPainter &, std::string_view &);
 extern ERR DrawPath(objBitmap * Bitmap, APTR Path, double StrokeWidth, OBJECTPTR StrokeStyle, OBJECTPTR FillStyle);
 extern ERR GenerateEllipse(double CX, double CY, double RX, double RY, int Vertices, APTR *Path);
 extern ERR GeneratePath(const std::string_view &Sequence, APTR *Path);

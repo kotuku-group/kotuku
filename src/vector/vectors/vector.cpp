@@ -29,6 +29,7 @@ unless otherwise documented.
 #include "../trace_options.h"
 #include "../input_surface.h"
 #include "../../link/filter_list.h"
+#include "../../link/painter_list.h"
 
 static ankerl::unordered_dense::map<extVector *, FUNCTION> glResizeSubscriptions; // Temporary cache for holding subscriptions.
 static std::mutex glResizeLock;
@@ -1430,30 +1431,18 @@ static ERR VECTOR_GET_DisplayScale(extVector *Self, double *Value)
 }
 
 //********************************************************************************************************************
-// Return the position of the first painter separator that is not enclosed by brackets, or the end of the string.
-
-static std::size_t find_painter_separator(std::string_view IRI)
-{
-   int depth = 0;
-   for (std::size_t i = 0; i < IRI.size(); i++) {
-      if (IRI[i] IS '(') depth++;
-      else if ((IRI[i] IS ')') and (depth > 0)) depth--;
-      else if ((depth IS 0) and ((IRI[i] IS ';') or (IRI[i] IS ','))) return i;
-   }
-   return IRI.size();
-}
-
-//********************************************************************************************************************
 // Read a single painter and its optional SVG fallback colour, e.g. 'url(#thing) rgb(values)'.  The fallback colour
 // is only applied to paint server references (the renderer draws it beneath them), and unreadable fallbacks are
-// ignored.  On return, Next refers to the
-// remaining content, which is either empty or starts with a painter separator. Painted includes transparent paint.
+// ignored when rendering.  Strict validation reports them to the editor.  On return, Next is empty or starts with
+// a painter separator.  Painted includes transparent paint.
 
 static ERR read_painter_layer(objVectorScene *Scene, std::string_view IRI, VectorPainter &Painter,
-   std::string_view &Next, bool &Fallback, bool &Painted)
+   std::string_view &Next, bool &Fallback, bool &Painted, bool Strict = false)
 {
    Fallback = Painted = false;
-   if (auto error = vec::ReadPainter(Scene, IRI, &Painter, &Next); error != ERR::Okay) {
+   auto error = Strict ? vec::read_checked_painter(Scene, IRI, Painter, Next) :
+      vec::ReadPainter(Scene, IRI, &Painter, &Next);
+   if (error != ERR::Okay) {
       Next = std::string_view();
       return error;
    }
@@ -1470,11 +1459,15 @@ static ERR read_painter_layer(objVectorScene *Scene, std::string_view IRI, Vecto
       auto end = find_painter_separator(Next);
       if (Painter.Gradient or Painter.Image or Painter.Pattern) {
          VectorPainter fallback;
-         if ((vec::ReadPainter(Scene, Next.substr(0, end), &fallback, nullptr) IS ERR::Okay) and
-             (fallback.Colour.Alpha)) {
-            Painter.Colour = fallback.Colour;
-         }
+         std::string_view tail;
+         const auto colour = Next.substr(0, end);
+         error = Strict ? vec::read_checked_painter(Scene, colour, fallback, tail) :
+            vec::ReadPainter(Scene, colour, &fallback, nullptr);
+         if (Strict and ((error != ERR::Okay) or (not tail.empty()) or fallback.Gradient or fallback.Image or
+             fallback.Pattern)) return ERR::Syntax;
+         if ((!error) and fallback.Colour.Alpha) Painter.Colour = fallback.Colour;
       }
+      else if (Strict) return ERR::Syntax;
       Next.remove_prefix(end);
    }
 
@@ -1485,16 +1478,16 @@ static ERR read_painter_layer(objVectorScene *Scene, std::string_view IRI, Vecto
 // Parse a Fill string into its painters.  Painters separated by ',' follow the SVG 2 convention of being listed from
 // top to bottom, while ';' is a Kotuku extension that lists them from bottom to top.  On return, Fill holds the
 // bottom-most painter and ExtFill holds any painters drawn over it in drawing order.  ExtFill is only allocated if
-// more than one painter is readable.
+// more than one painter is readable.  Strict validation checks every layer without storing any extra painters.
 
-static ERR read_fill_painters(objVectorScene *Scene, std::string_view Value, extPainter &Fill,
-   std::unique_ptr<std::vector<extPainter>> &ExtFill, bool &Painted)
+ERR read_fill_painters(objVectorScene *Scene, std::string_view Value, extPainter &Fill,
+   std::unique_ptr<std::vector<extPainter>> &ExtFill, bool &Painted, bool Strict)
 {
    kt::Log log(__FUNCTION__);
 
    std::string_view next;
    bool fallback;
-   if (auto error = read_painter_layer(Scene, Value, Fill, next, fallback, Painted); error != ERR::Okay) {
+   if (auto error = read_painter_layer(Scene, Value, Fill, next, fallback, Painted, Strict); error != ERR::Okay) {
       return error;
    }
    if (next.empty()) return ERR::Okay;
@@ -1520,12 +1513,14 @@ static ERR read_fill_painters(objVectorScene *Scene, std::string_view Value, ext
       const auto layer = next;
       extPainter painter{};
       bool painted;
-      if (read_painter_layer(Scene, layer, painter, next, fallback, painted) != ERR::Okay) {
+      if (auto error = read_painter_layer(Scene, layer, painter, next, fallback, painted, Strict); error != ERR::Okay) {
+         if (Strict) return error;
          next = layer.substr(find_painter_separator(layer));
          fallback = false;
          continue;
       }
 
+      if (Strict) continue;
       Painted |= painted;
       if (not ExtFill) ExtFill = std::make_unique<std::vector<extPainter>>();
       ExtFill->push_back(std::move(painter));

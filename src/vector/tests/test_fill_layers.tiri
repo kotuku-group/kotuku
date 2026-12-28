@@ -1,5 +1,6 @@
    include 'display', 'vector'
    module display as mGfx
+   module vector as mVec
 
 -- The Fill field accepts a list of layered painters.  Comma separated painters follow the SVG 2 convention of listing the
 -- top-most painter first, while semi-colon separated painters are drawn in the order that they are listed.  A
@@ -198,12 +199,50 @@ end
    for _, fill in array<str> {
       'url(#half) red, blue', 'red, url(#half) green, blue', 'red, green;blue', 'red;green, blue'
    } do
+      assert(mVec.CheckPainterList(scene, fill) is ERR_Syntax, f'Validation must reject "{fill}"')
       try
          rect.fill = fill
       except e when ERR_Syntax
       success
          raise f'Fill "{fill}" must be rejected with ERR_Syntax'
       end
+   end
+end
+
+@Test function CheckCompletePainterList()
+   local scene = newScene()
+   for fill in values(array<str> {
+      'red', 'none', 'rgb(255, 0, 0), blue', 'red, url(#half) rgb(0, 0, 255)',
+      'url(#half) red;url(#quarter) transparent', 'none; blue; #ff00ff'
+   }) do
+      assert(mVec.CheckPainterList(scene, fill) is ERR_Okay, f'Validation must accept "{fill}"')
+   end
+
+   for fill in values(array<str> {
+      'red, bogus', 'red;url(#missing)', 'red,', ',red', 'red,,blue', 'red; ;blue', 'red junk',
+      'url(#half) bogus', 'url(#half) red junk', 'url(#half) url(#quarter)'
+   }) do
+      assert(mVec.CheckPainterList(scene, fill) != ERR_Okay, f'Validation must reject "{fill}"')
+   end
+end
+
+@Test function CheckPainterFunctionSyntax()
+   local scene = newScene()
+   for fill in values(array<str> {
+      'rgb(10% 20% 30% / 50%)', 'rgba(1, 2, 3, .5)', 'hsla(.25turn, 80%, 50%, 1)',
+      'hsv(120deg 100% 50%)', 'lab(50% -10 2)', 'oklab(.5 0 .1 / 1)', 'lch(50 20 180)',
+      'oklch(0.7 0.15 220)', 'color(display-p3 1 none 0 / 0.5)', 'url(#half) hsl(0 0% 0%)'
+   }) do
+      assert(mVec.CheckPainterList(scene, fill) is ERR_Okay, f'Validation must accept "{fill}"')
+   end
+
+   for fill in values(array<str> {
+      'rgb()', 'rgb(255,0', 'red, rgb(1 2 3', 'rgb(1,,3)', 'rgb(1,2 3)', 'rgb(1 2 3 /)',
+      'rgba(0,0,0,)', 'rgb(+-1 2 3)', 'rgb(1, 2, 3.)', 'hsl(120 50%)', 'hsv(0,,0)', 'oklab()', 'lch(50 20)',
+      'lab(1 2 3 /)', 'oklch(.5 0 nan)', 'rgb(1 2 3 / inf)',
+      'color(srgb 1 0 0', 'url(#half', 'url(#half)rgb(1 2 3)', 'url(#half) rgb()', 'url(#half) rgb(1,2,3'
+   }) do
+      assert(mVec.CheckPainterList(scene, fill) is ERR_Syntax, f'Validation must reject "{fill}"')
    end
 end
 

@@ -825,6 +825,62 @@ static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
    }
 }
 
+//********************************************************************************************************************
+
+static ERR check_image_param(extSVG *, std::string_view, const std::string &);
+
+/*********************************************************************************************************************
+
+-METHOD-
+CheckParamResource: Checks a proposed image or paint parameter against the loaded SVG document.
+
+Editors can check a resource before calling #SetKey().  For an `image`, each image element that references the
+parameter in its `href` supplies the base URI, including inherited `xml:base` attributes.  If there are no such
+references, the root SVG element supplies the base URI.  An empty value selects no image.
+
+For a `paint`, the document resolves deferred gradients before calling ~Vector.CheckPainterList().  This can register
+paint definitions in the scene.  Neither check changes the parameter value.
+
+-INPUT-
+strview Name: Name of an image or paint parameter in #ParamSchema.
+strview Value: Proposed resource value.
+
+-RESULT-
+Okay: The resource was recognised.
+NullArgs: A parameter name is required.
+NotFound: The parameter or paint reference could not be found.
+NoSupport: The parameter does not refer to an image or paint.
+DoesNotExist: The document no longer has a scene.
+FileNotFound: An image file could not be found.
+InvalidValue: The file is not an image.
+Syntax: The paint could not be read.
+
+-TAGS-
+blocking, mutates-input
+-END-
+
+*********************************************************************************************************************/
+
+static ERR SVG_CheckParamResource(extSVG *Self, struct svg::CheckParamResource *Args)
+{
+   if ((not Args) or Args->Name.empty()) return ERR::NullArgs;
+   if (not Self->Scene) return ERR::DoesNotExist;
+
+   auto it = Self->ParamIndex.find(param_key(Args->Name));
+   if (it IS Self->ParamIndex.end()) return ERR::NotFound;
+   const auto &param = Self->ParamDecls[it->second];
+   if (param.Type IS "image") {
+      if (Args->Value.empty()) return ERR::Okay;
+      return check_image_param(Self, param.Name, std::string(Args->Value));
+   }
+   else if (param.Type IS "paint") {
+      auto paint = trim_ws(Args->Value);
+      if (paint.find("url(#") != paint.npos) svgState(Self).resolve_paint_server(std::string(paint));
+      return vec::CheckPainterList(Self->Scene, paint);
+   }
+   else return ERR::NoSupport;
+}
+
 /*********************************************************************************************************************
 
 -ACTION-
@@ -1152,8 +1208,9 @@ followed by the remaining names in alphabetical order.  Every entry has the foll
 
 <list type="bullet">
 <li>`name`: The parameter name, without a leading `--`.</li>
-<li>`type`: One of `string`, `number`, `int`, `bool`, `colour` or `image`.  An `image` is a string that refers to an
-image file.  The parser does not verify that the file exists.</li>
+<li>`type`: One of `string`, `number`, `int`, `bool`, `colour`, `image` or `paint`.  An `image` is a string that
+refers to an image file.  The parser does not verify that the file exists.  A `paint` is a colour, a `url()` reference
+or a list of painters accepted by ~Vector.CheckPainterList().</li>
 <li>`declared`: `true` if the parameter is declared by `&lt;xvg:param&gt;`.</li>
 </list>
 
