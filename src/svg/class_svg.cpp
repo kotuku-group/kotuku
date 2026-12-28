@@ -1152,7 +1152,8 @@ followed by the remaining names in alphabetical order.  Every entry has the foll
 
 <list type="bullet">
 <li>`name`: The parameter name, without a leading `--`.</li>
-<li>`type`: One of `string`, `number`, `int`, `bool` or `colour`.</li>
+<li>`type`: One of `string`, `number`, `int`, `bool`, `colour` or `image`.  An `image` is a string that refers to an
+image file.  The parser does not verify that the file exists.</li>
 <li>`declared`: `true` if the parameter is declared by `&lt;xvg:param&gt;`.</li>
 </list>
 

@@ -802,7 +802,7 @@ static void collect_document_params(extSVG *Self, const XTag &Block, std::string
       if (auto type = tag.attrib("type")) {
          if (*type IS "color") param.Type = "colour";
          else if ((*type IS "string") or (*type IS "number") or (*type IS "int") or (*type IS "bool") or
-                  (*type IS "colour")) param.Type = *type;
+                  (*type IS "colour") or (*type IS "image")) param.Type = *type;
          else log.warning("Unknown parameter type '%s' @ line %d.", type->c_str(), tag.LineNo);
       }
       if (auto value = tag.attrib("default")) {
@@ -2074,7 +2074,7 @@ static void eval_document_lets(extSVG *Self)
       if (auto it = Self->Params.find(param.Name); it != Self->Params.end()) incoming = &it->second;
       else if (auto it = Self->QueryParams.find(param.Name); it != Self->QueryParams.end()) incoming = &it->second;
 
-      const bool is_string = (param.Type IS "string") or (param.Type IS "colour");
+      const bool is_string = (param.Type IS "string") or (param.Type IS "colour") or (param.Type IS "image");
       if (is_string) {
          if (incoming) param_values[param.Name].emplace(*incoming, XvgValueKind::STRING);
          else if (param.Default) param_values[param.Name].emplace(*param.Default, XvgValueKind::STRING);

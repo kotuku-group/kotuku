@@ -27,18 +27,24 @@ constexpr size_t MAX_RETAINED_FILTER_BYTES = 64 * 1024 * 1024;  // Maximum idle 
 constexpr size_t MAX_CACHED_STEP_BYTES = 32 * 1024 * 1024;      // Maximum size of a single cached step surface
 
 struct filter_image_source {
-   objSVG *Document = nullptr;
+   kt::LocalResource Document;
    int Width = 0, Height = 0;
    SVGM Available = SVGM::NIL;
+   bool Shareable = false;
+   std::set<OBJECTID> RenderedFilters;
 
-   filter_image_source() = default;
-   filter_image_source(const filter_image_source &) = delete;
-   ~filter_image_source() { if (Document) FreeResource(Document); }
+   void release_surfaces();
 };
 
 struct filter_image_sources {
-   std::map<std::string, std::unique_ptr<filter_image_source>, std::less<>> Documents;
+   std::map<std::string, std::shared_ptr<filter_image_source>, std::less<>> Documents;
+
+   ~filter_image_sources();
+   void remember(std::string_view, const std::shared_ptr<filter_image_source> &);
+   void release(std::string_view);
 };
+
+extern thread_local filter_image_source *glRenderingImageSource;
 
 enum class filter_surface_format { RGBA8, SCALAR_F32, VECTOR_F32, RGBA_F32 };
 
@@ -595,6 +601,7 @@ struct filter_render_context : filter_render_frame {
    VFA AspectRatio;                // Filter setting captured at the start of the draw
    filter_surface *WorkingSurfaces = nullptr;     // Scratch and converted inputs, released after each step
    std::vector<filter_adapted_input> AdaptedInputs;
+   std::vector<std::shared_ptr<filter_image_source>> MagnifiedSources; // SVG sources magnified during this pass
    size_t LiveBytes = 0, PeakLiveBytes = 0;       // Checked-out surface storage, enforced by MAX_FILTER_SURFACE_BYTES
    size_t ScratchRetentionBytes = 0;             // Retention floor for scratch used in successive phases of a step
    size_t LiveSurfaces = 0, PeakLiveSurfaces = 0; // Checked-out surface count

@@ -393,7 +393,7 @@
 <p>In version <code>1</code> of the schema, the <code>params</code> array lists parameters declared by <code>&lt;xvg:param&gt;</code> in document order, followed by the remaining names in alphabetical order.  Every entry has the following members:</p>
 <list type="bullet">
 <li><code>name</code>: The parameter name, without a leading <code>--</code>.</li>
-<li><code>type</code>: One of <code>string</code>, <code>number</code>, <code>int</code>, <code>bool</code> or <code>colour</code>.</li>
+<li><code>type</code>: One of <code>string</code>, <code>number</code>, <code>int</code>, <code>bool</code>, <code>colour</code> or <code>image</code>.  An <code>image</code> is a string that refers to an image file.  The parser does not verify that the file exists.</li>
 <li><code>declared</code>: <code>true</code> if the parameter is declared by <code>&lt;xvg:param&gt;</code>.</li>
 </list>
 <p>The following members are optional and are omitted when unset:</p>

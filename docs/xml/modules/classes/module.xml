@@ -70,6 +70,8 @@ if (modDisplay) modDisplay-&gt;getModBase(DisplayBase);
       <result>
         <error code="Okay">Operation successful.</error>
         <error code="NoSupport">Unit tests are not defined for the module.</error>
+        <error code="FieldNotSet">The module has not been successfully initialised.</error>
+        <error code="NullArgs">The method argument block is missing.</error>
       </result>
       <tags>callback-inlines</tags>
     </method>

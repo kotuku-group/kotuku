@@ -35,10 +35,14 @@ For other formats, #HeightChannel selects the stored channel to read, with red a
 normalised to the range 0 to 1 for bitmap sources.  HDR SVG sources supply linear samples directly, including
 values above 1.  Luminance uses the Rec. 709 coefficients.
 
-An SVG document loaded from #Path is rendered at its native size by the @SVG class.  The path may carry document
-parameters as a query string, for example `weave.svg?seamless=1&colour=%23315e56`.  Set #SurfaceMap to use one of the
-document's surface maps, such as its unlit albedo or height field, in place of its final image.  This allows a
-procedural material to be lit by the filter that uses it.
+ImageFX loads an SVG at its native size.  When a static SVG is enlarged, ImageFX renders it again at the
+resolution required by the fitted image and the filter transform.  This preserves fine detail in vector artwork
+and procedural materials.  An explicit #ViewBox selects pixels from the native image.  Animated documents and
+filters with feedback also use the native image so that drawing the effect does not advance their state.
+
+The path may carry document parameters as a query string, for example `weave.svg?seamless=1&colour=%23315e56`.
+Set #SurfaceMap to use one of the document's surface maps, such as its unlit albedo or height field, in place of
+its final image.  This allows a procedural material to be lit by the filter that uses it.
 
 When the selected SVG output contains HDR colour, ImageFX retains straight linear floating-point samples.
 An HDR @VectorFilter receives the full range.  An SDR filter receives clamped sRGB unless #OutputMode is
@@ -48,8 +52,8 @@ uses the same bitmap storage as other SDR images.
 
 While the SVG parser builds a filter, ImageFX objects requesting the same static SVG path and query can share
 the parsed document and its intermediate filter results.  Each selected map has separate pixels, crop and
-sampling settings.  The parser releases the document after its last use.  Animated documents and filters with
-feedback are loaded afresh, as are subsequent #Reload() calls and changes to #Path or #SurfaceMap.
+sampling settings.  ImageFX retains the static document for subsequent draws.  Calling #Reload() or changing
+#Path or #SurfaceMap opens a fresh document.
 
 Technically the ImageFX object is represented by a new viewport, the bounds of which are defined by attributes `X`,
 `Y`, `Width` and `Height`.  The placement and scaling of the referenced image is controlled by the #AspectRatio field.
@@ -63,6 +67,22 @@ struct hdr_image_buffer {
    int Width = 0, Height = 0;
 
    const float * pixel(int X, int Y) const { return Pixels.get() + (Y * Width + X) * 4; }
+};
+
+struct magnified_svg_cache {
+   kt::LocalResource Source;    // Owns the cached SDR bitmap, if any.
+   objBitmap *Bitmap = nullptr;
+   hdr_image_buffer HDR;
+   int Width = 0, Height = 0;
+
+   bool matches(int W, int H) const { return (Width IS W) and (Height IS H) and (Bitmap or HDR.Pixels); }
+   void clear() {
+      Source.reset();
+      Bitmap = nullptr;
+      HDR = {};
+      Width = 0;
+      Height = 0;
+   }
 };
 
 class extImageFX : public extFilterEffect {
@@ -82,6 +102,8 @@ class extImageFX : public extFilterEffect {
    std::string SourcePath;      // Path of the loaded file, as supplied by the client.
    bool BitmapPinned = false;  // True for a pinned child or external bitmap.
    view_box ViewBox { 0, 0, 0, 0 }; // Optional crop in bitmap pixels; zero size selects the whole bitmap.
+   std::shared_ptr<filter_image_source> SVGSource; // Static document for higher resolution draws.
+   magnified_svg_cache MagnifiedCache; // Last magnified raster, bounded by MAX_MAGNIFIED_CACHE_BYTES.
    std::optional<std::string> ImageHref; // Document-relative path supplied by the SVG parser.
 
    extImageFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
@@ -94,6 +116,7 @@ class extImageFX : public extFilterEffect {
    int source_height() const { return Bitmap ? Bitmap->Height : HDR.Height; }
 
    ~extImageFX() {
+      MagnifiedCache.clear();
       if (BitmapPinned) { Bitmap->unpin(true); BitmapPinned = false; }
       if (Source) FreeResource(Source);
    }
@@ -105,24 +128,65 @@ struct image_file {
    OBJECTPTR Source = nullptr;
    objBitmap *Bitmap = nullptr;
    hdr_image_buffer HDR;
+   std::shared_ptr<filter_image_source> SVGSource;
+   bool StaticSVG = false;
 };
 
-static constexpr int MAX_SVG_SOURCE_SIZE = 16384; // Limits the native size of a rendered SVG document, in pixels.
+static constexpr int MAX_SVG_SOURCE_SIZE = 16384; // Maximum dimension of an SVG source raster, in pixels.
+static constexpr size_t MAX_CACHED_SVG_SOURCES = 4;
+static constexpr size_t MAX_MAGNIFIED_CACHE_BYTES = 16 * 1024 * 1024; // Maximum retained magnified raster per ImageFX.
+
+thread_local filter_image_source *glRenderingImageSource = nullptr;
 
 //********************************************************************************************************************
-// Populate native dimensions and available maps from an opened SVG document, using the same defaults as SVG.SaveImage().
+// Keep the parsed scene for magnification and release the surfaces cached by its recent renders.
 
-static ERR populate_filter_svg_source(objSVG *Document, std::string_view Path, filter_image_source &Source,
-   extVectorFilter *Owner)
+void filter_image_source::release_surfaces()
+{
+   kt::ScopedObjectLock<objSVG> svg(Document.get());
+   if (not svg.granted()) return;
+
+   for (auto id : RenderedFilters) {
+      kt::ScopedObjectLock<extVectorFilter> filter(id);
+      if ((not filter.granted()) or filter->Render or filter->Composing) continue;
+      for (auto effect : filter->Effects) {
+         effect->Target = nullptr;
+         if (effect->classID() IS CLASSID::IMAGEFX) ((extImageFX *)effect)->MagnifiedCache.clear();
+      }
+      release_filter_surface(*filter, filter->LastOutput);
+      trim_filter_surfaces(*filter, 0);
+   }
+   RenderedFilters.clear();
+}
+
+//********************************************************************************************************************
+
+filter_image_sources::~filter_image_sources()
+{
+   for (auto &[path, source] : Documents) source->release_surfaces();
+}
+
+void filter_image_sources::remember(std::string_view Path, const std::shared_ptr<filter_image_source> &Source)
+{
+   if (Documents.size() >= MAX_CACHED_SVG_SOURCES) release(Documents.begin()->first);
+   Documents.emplace(Path, Source);
+}
+
+void filter_image_sources::release(std::string_view Path)
+{
+   if (auto it = Documents.find(Path); it != Documents.end()) {
+      it->second->release_surfaces();
+      Documents.erase(it);
+   }
+}
+
+//********************************************************************************************************************
+// Populate native dimensions and available maps using the same defaults as SVG.SaveImage().
+
+static ERR populate_filter_svg_source(objSVG *Document, std::string_view Path, filter_image_source &Source)
 {
    kt::Log log(__FUNCTION__);
 
-   Source.Document = Document;
-
-   // A failed crop or a missing required map may destroy the first consumer before the next request.
-   if (Owner) {
-      if (auto error = Document->setOwner(Owner); error != ERR::Okay) return error;
-   }
    if (auto error = Document->getAvailableMaps(Source.Available); error != ERR::Okay) return error;
 
    objVectorViewport *view = nullptr;
@@ -144,18 +208,20 @@ static ERR populate_filter_svg_source(objSVG *Document, std::string_view Path, f
 
    Source.Width = int(std::ceil(width));
    Source.Height = int(std::ceil(height));
+   Source.Shareable = defined(Document->Flags, SVF::STATIC);
    return ERR::Okay;
 }
 
-static ERR open_filter_svg(std::string_view Path, filter_image_source &Source, extVectorFilter *Owner)
+static ERR open_filter_svg(std::string_view Path, filter_image_source &Source)
 {
    kt::Log log(__FUNCTION__);
 
-   auto svg = objSVG::create::local(fl::Path(Path));
-   if (not svg) return log.warning(ERR::CreateObject);
-   if (auto error = populate_filter_svg_source(svg, Path, Source, Owner); error != ERR::Okay) return error;
+   kt::Create<objSVG> svg({ fl::Path(Path) }, NF::UNTRACKED);
+   if (not svg.ok()) return log.warning(ERR::CreateObject);
+   if (auto error = populate_filter_svg_source(*svg, Path, Source); error != ERR::Okay) return error;
 
    log.detail("ImageFX opened SVG #%d '%.*s'.", svg->UID, int(Path.size()), Path.data());
+   Source.Document.reset(svg.detach()->UID);
    return ERR::Okay;
 }
 
@@ -170,65 +236,70 @@ ERR share_filter_svg(extVectorFilter *Filter, objSVG *Document)
    std::string_view doc_path;
    if ((Document->getPath(doc_path) != ERR::Okay) or doc_path.empty()) return ERR::FieldNotSet;
 
-   auto &documents = Filter->ImageSources->Documents;
-   if (documents.find(doc_path) != documents.end()) return ERR::Okay;
+   auto &sources = *Filter->ImageSources;
+   if (sources.Documents.contains(doc_path)) return ERR::AlreadyDefined;
 
-   auto source = std::make_unique<filter_image_source>();
-   if (auto error = populate_filter_svg_source(Document, doc_path, *source, Filter); error != ERR::Okay) {
-      source->Document = nullptr; // Caller retains ownership on failure
-      return error;
-   }
+   auto source = std::make_shared<filter_image_source>();
+   if (auto error = populate_filter_svg_source(Document, doc_path, *source); error != ERR::Okay) return error;
 
-   if (documents.size() >= 4) documents.erase(documents.begin());
-   documents.emplace(doc_path, std::move(source));
+   // The parser and the consuming effects can both release the source independently of the filter's lifetime.
+   if (auto error = SetOwner(Document, (OBJECTPTR)CurrentTask()); error != ERR::Okay) return error;
+   source->Document.reset(Document->UID);
+   sources.remember(doc_path, source);
    return ERR::Okay;
 }
 
 //********************************************************************************************************************
 // A source can supply several maps, but each consumer owns its rendered pixels.
 
-static ERR render_filter_svg(const filter_image_source &Source, VFM Map, image_file &File)
+static ERR render_filter_svg(filter_image_source &Source, VFM Map, int Width, int Height, image_file &File)
 {
    kt::Log log(__FUNCTION__);
 
    const auto mode = Map IS VFM::FINAL ? SVGM::FINAL : SVGM(Map);
    if ((Source.Available & mode) IS SVGM::NIL) return ERR::NoSupport;
-   auto svg = Source.Document;
+   kt::ScopedObjectLock<objSVG> svg(Source.Document.get());
+   if (not svg.granted()) return svg.error;
    if (auto error = svg->setOutputMode(mode); error != ERR::Okay) return error;
 
    // Only the host exports normals in the application convention.
    auto &internal = ((extVectorScene *)svg->Scene)->InternalNormalMap;
    const auto previous = std::exchange(internal, Map IS VFM::NORMAL);
-   auto restore = kt::Defer([&] { internal = previous; });
+   auto previous_source = std::exchange(glRenderingImageSource, &Source);
+   auto restore = kt::Defer([&] {
+      glRenderingImageSource = previous_source;
+      internal = previous;
+   });
 
    if (defined(svg->Flags, SVF::HDR)) {
-      const size_t count = size_t(Source.Width) * Source.Height * 4;
+      const size_t count = size_t(Width) * Height * 4;
       if (count > MAX_FILTER_SURFACE_BYTES / sizeof(float)) return log.warning(ERR::OutOfRange);
 
       std::unique_ptr<float[]> pixels(new (std::nothrow) float[count]);
       if (not pixels) return log.warning(ERR::AllocMemory);
-      hdr_target target { pixels.get(), Source.Width, Source.Height, Source.Width * 4, 0, 0,
-         { 0, 0, Source.Width, Source.Height } };
-      if (auto error = render_document_hdr(svg, target); error != ERR::Okay) return log.warning(error);
-      File.HDR = { std::move(pixels), Source.Width, Source.Height };
+      hdr_target target { pixels.get(), Width, Height, Width * 4, 0, 0, { 0, 0, Width, Height } };
+      if (auto error = render_document_hdr(*svg, target); error != ERR::Okay) return log.warning(error);
+      File.HDR = { std::move(pixels), Width, Height };
+      File.StaticSVG = defined(svg->Flags, SVF::STATIC);
       log.detail("ImageFX rendered SVG #%d map=%d HDR bytes=%zu.", svg->UID, int(Map), count * sizeof(float));
       return ERR::Okay;
    }
 
-   auto bitmap = objBitmap::create::local(fl::Width(Source.Width), fl::Height(Source.Height), fl::BitsPerPixel(32),
+   auto bitmap = objBitmap::create::local(fl::Width(Width), fl::Height(Height), fl::BitsPerPixel(32),
       fl::Flags(BMF::ALPHA_CHANNEL));
    if (not bitmap) return log.warning(ERR::CreateObject);
 
    // BMF::CLEAR uses an opaque background.  Leave unpainted SVG pixels transparent.
-   gfx::DrawRectangle(bitmap, 0, 0, Source.Width, Source.Height, 0, BAF::FILL);
+   gfx::DrawRectangle(bitmap, 0, 0, Width, Height, 0, BAF::FILL);
 
-   if (auto error = svg->render(bitmap, 0, 0, Source.Width, Source.Height); error != ERR::Okay) {
+   if (auto error = svg->render(bitmap, 0, 0, Width, Height); error != ERR::Okay) {
       FreeResource(bitmap);
       return log.warning(error);
    }
 
    log.detail("ImageFX rendered SVG #%d map=%d.", svg->UID, int(Map));
    File = { bitmap, bitmap };
+   File.StaticSVG = defined(svg->Flags, SVF::STATIC);
    return ERR::Okay;
 }
 
@@ -237,23 +308,28 @@ static ERR render_filter_svg(const filter_image_source &Source, VFM Map, image_f
 static ERR load_filter_svg(extVectorFilter *Filter, std::string_view Path, VFM Map, image_file &File)
 {
    auto sources = Filter ? Filter->ImageSources.get() : nullptr;
+   std::shared_ptr<filter_image_source> source;
    if (sources) {
       auto it = sources->Documents.find(Path);
-      if (it != sources->Documents.end()) return render_filter_svg(*it->second, Map, File);
+      if (it != sources->Documents.end()) source = it->second;
    }
 
-   auto source = std::make_unique<filter_image_source>();
-   if (auto error = open_filter_svg(Path, *source, sources ? Filter : nullptr); error != ERR::Okay) return error;
+   if (not source) {
+      source = std::make_shared<filter_image_source>();
+      auto error = open_filter_svg(Path, *source);
+      if (error != ERR::Okay) return error;
 
-   // Publish only complete documents.  Keep a successful open even if this preference was unavailable.
-   if (sources and ((source->Document->Flags & SVF::STATIC) != SVF::NIL)) {
-      auto &documents = sources->Documents;
-      // Bound the number of live step caches even for many interleaved materials.
-      if (documents.size() >= 4) documents.erase(documents.begin());
-      auto it = documents.emplace(Path, std::move(source)).first;
-      return render_filter_svg(*it->second, Map, File);
+      // Keep a successful open even if this preference was unavailable.
+      if (sources and source->Shareable) sources->remember(Path, source);
    }
-   return render_filter_svg(*source, Map, File);
+
+   // The native pixels remain available to Bitmap and ViewBox regardless of the draw resolution.
+   auto error = render_filter_svg(*source, Map, source->Width, source->Height, File);
+   if ((error IS ERR::Okay) and File.StaticSVG) {
+      if ((not sources) or (not source->Shareable)) source->release_surfaces();
+      File.SVGSource = source;
+   }
+   return error;
 }
 
 //********************************************************************************************************************
@@ -325,6 +401,8 @@ static void replace_image_source(extImageFX *Self, image_file File)
 
    const bool was_hdr = Self->has_hdr_source();
    Self->HDR = std::move(File.HDR);
+   Self->SVGSource = std::move(File.SVGSource);
+   Self->MagnifiedCache.clear();
    if (Self->Filter and (Self->OutputMode IS FOM::IMAGE) and (was_hdr != Self->has_hdr_source())) {
       Self->Filter->GraphRevision++;
    }
@@ -384,23 +462,102 @@ static double image_height_sample(objBitmap &Bitmap, MCH Channel, int X, int Y)
 }
 
 //********************************************************************************************************************
+// SVG.Render scales uniformly.  Sample at the larger axis scale after aspect fitting and the
+// active step transform, including rotation and resolution scaling.  Keep native samples for
+// reductions, pixel atlas crops and magnifications beyond the source allocation limits.
 
-static ERR draw_image_height(extImageFX *Self, const TClipRectangle<int> &Crop)
+static ERR magnify_filter_svg(extImageFX *Self, image_file &File, objBitmap *&Bitmap, const hdr_image_buffer *&HDR)
 {
-   if (Self->has_hdr_source()) {
+   auto source = Self->SVGSource;
+   agg::trans_affine forward, inverse;
+   auto error = filter_image_transform(Self, source->Width, source->Height, Self->AspectRatio, forward, inverse);
+   if (error IS ERR::NothingDone) return ERR::Okay;
+   if (error != ERR::Okay) return error;
+
+   const double scale = std::max(std::hypot(forward.sx, forward.shy), std::hypot(forward.shx, forward.sy));
+   if ((not std::isfinite(scale)) or (scale <= 1)) {
+      Self->MagnifiedCache.clear();
+      return ERR::Okay;
+   }
+
+   const double width = std::round(source->Width * scale), height = std::round(source->Height * scale);
+   if ((width IS source->Width) and (height IS source->Height)) {
+      Self->MagnifiedCache.clear();
+      return ERR::Okay;
+   }
+   const size_t pixel_size = Self->has_hdr_source() ? 4 * sizeof(float) : 4;
+   if ((width > MAX_SVG_SOURCE_SIZE) or (height > MAX_SVG_SOURCE_SIZE) or
+       (width * height > MAX_FILTER_SURFACE_BYTES / pixel_size)) {
+      Self->MagnifiedCache.clear();
+      return ERR::Okay;
+   }
+
+   const int target_w = int(width), target_h = int(height);
+   if (Self->MagnifiedCache.matches(target_w, target_h)) {
+      Bitmap = Self->MagnifiedCache.Bitmap;
+      HDR = &Self->MagnifiedCache.HDR;
+      return ERR::Okay;
+   }
+
+   // Drop any stale magnified raster before allocating the new target.
+   Self->MagnifiedCache.clear();
+
+   // Defer surface release until the enclosing filter pass finishes so sibling maps share step caches.
+   auto render = Self->Filter ? Self->Filter->Render : nullptr;
+   if (render) {
+      auto &magnified = render->MagnifiedSources;
+      if (std::ranges::find(magnified, source) IS magnified.end()) {
+         if (magnified.size() >= MAX_CACHED_SVG_SOURCES) {
+            magnified.front()->release_surfaces();
+            magnified.erase(magnified.begin());
+         }
+         magnified.push_back(source);
+      }
+   }
+
+   error = render_filter_svg(*source, Self->SurfaceMap, target_w, target_h, File);
+   if (not render) source->release_surfaces();
+   if (error != ERR::Okay) return error;
+
+   const size_t bytes = size_t(target_w) * target_h * (File.HDR.Pixels ? 4 * sizeof(float) : 4);
+   if (bytes <= MAX_MAGNIFIED_CACHE_BYTES) {
+      if (File.Source) {
+         Self->MagnifiedCache.Source.reset(File.Source->UID);
+         File.Source = nullptr;
+      }
+      Self->MagnifiedCache.Bitmap = std::exchange(File.Bitmap, nullptr);
+      Self->MagnifiedCache.HDR = std::move(File.HDR);
+      Self->MagnifiedCache.Width = target_w;
+      Self->MagnifiedCache.Height = target_h;
+      Bitmap = Self->MagnifiedCache.Bitmap;
+      HDR = &Self->MagnifiedCache.HDR;
+   }
+   else {
+      Bitmap = File.Bitmap;
+      HDR = &File.HDR;
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+static ERR draw_image_height(extImageFX *Self, const TClipRectangle<int> &Crop, objBitmap *Bitmap,
+   const hdr_image_buffer &HDR)
+{
+   if (HDR.Pixels) {
       filter_map_view map;
       map.Contract.XChannel = map_channel(Self->HeightChannel);
       return render_scalar_to_filter(Self, Crop.width(), Crop.height(), Self->AspectRatio, Self->ResampleMethod,
          false, [&](int X, int Y) {
-            return double(map.hdr_sample(Self->HDR.pixel(Crop.left + X, Crop.top + Y))[0]);
+            return double(map.hdr_sample(HDR.pixel(Crop.left + X, Crop.top + Y))[0]);
          });
    }
 
    // Greyscale taps read the locked bitmap's memory directly.  Keep driver pixel callbacks on the calling thread.
-   const bool parallel = (Self->Bitmap->Flags & BMF::GREYSCALE) != BMF::NIL;
+   const bool parallel = (Bitmap->Flags & BMF::GREYSCALE) != BMF::NIL;
    return render_scalar_to_filter(Self, Crop.width(), Crop.height(), Self->AspectRatio, Self->ResampleMethod, true,
       [&](int X, int Y) {
-         return image_height_sample(*Self->Bitmap, Self->HeightChannel, Crop.left + X, Crop.top + Y);
+         return image_height_sample(*Bitmap, Self->HeightChannel, Crop.left + X, Crop.top + Y);
       }, parallel);
 }
 
@@ -416,29 +573,38 @@ static ERR IMAGEFX_Draw(extImageFX *Self, struct acDraw *Args)
    if (not step) return ERR::InvalidState;
    if (not Self->has_source()) return ERR::Okay; // A missing source produces transparent pixels.
 
+   const bool cropped = has_view_box(Self->ViewBox);
+   image_file enlarged;
+   objBitmap *bitmap = Self->Bitmap;
+   const hdr_image_buffer *hdr = &Self->HDR;
+   if (Self->SVGSource and not cropped) {
+      if (auto error = magnify_filter_svg(Self, enlarged, bitmap, hdr); error != ERR::Okay) return error;
+   }
+   else Self->MagnifiedCache.clear();
+   auto release = kt::Defer([&]() { if (enlarged.Source) FreeResource(enlarged.Source); });
+
    std::optional<ScopedObjectAccess> access;
-   if (Self->Bitmap and (not access.emplace(Self->Bitmap).granted())) return access->error;
+   if (bitmap and (not access.emplace(bitmap).granted())) return access->error;
 
    // The bitmap can be resized after the crop was validated, so the crop is checked on every draw.
 
    TClipRectangle<int> crop;
-   const int width = Self->source_width(), height = Self->source_height();
+   const int width = bitmap ? bitmap->Width : hdr->Width, height = bitmap ? bitmap->Height : hdr->Height;
    if (auto error = image_crop(Self->ViewBox, width, height, crop); error != ERR::Okay) return error;
 
-   if (Self->OutputMode IS FOM::HEIGHT) return draw_image_height(Self, crop);
-   if (Self->has_hdr_source() or (step->Format IS filter_surface_format::RGBA_F32)) {
+   if (Self->OutputMode IS FOM::HEIGHT) return draw_image_height(Self, crop, bitmap, *hdr);
+   if (hdr->Pixels or (step->Format IS filter_surface_format::RGBA_F32)) {
       filter_surface_view source;
-      if (Self->Bitmap) source = filter_view(*Self->Filter->Render, Self->Bitmap);
+      if (bitmap) source = filter_view(*Self->Filter->Render, bitmap);
       else {
-         source = { .Data = (const uint8_t *)Self->HDR.Pixels.get(), .Width = width, .Height = height,
+         source = { .Data = (const uint8_t *)hdr->Pixels.get(), .Width = width, .Height = height,
             .Stride = width * 16, .Encoding = CS::LINEAR_RGB, .Format = filter_surface_format::RGBA_F32 };
       }
       source.Valid = crop;
       return render_hdr_to_filter(Self, source, Self->AspectRatio, Self->ResampleMethod);
    }
 
-   const bool cropped = has_view_box(Self->ViewBox);
-   return render_to_filter(Self, Self->Bitmap, Self->AspectRatio, Self->ResampleMethod, cropped ? &crop : nullptr);
+   return render_to_filter(Self, bitmap, Self->AspectRatio, Self->ResampleMethod, cropped ? &crop : nullptr);
 }
 
 //********************************************************************************************************************
@@ -502,9 +668,9 @@ static ERR IMAGEFX_SET_AspectRatio(extImageFX *Self, ARF Value)
 -FIELD-
 Bitmap: The @Bitmap being used as the image source.
 
-Reading the Bitmap field returns the @Bitmap that is being used as the image source.  If an image has been loaded
-from #Path, the Bitmap refers to the content of that image.  An HDR SVG source returns `NULL` because ImageFX
-keeps only its floating-point pixels.
+Reading the Bitmap field returns the @Bitmap that is being used as the image source.  For an SVG loaded from
+#Path it returns the native bitmap even when the effect draws at a higher resolution.  An HDR SVG source returns
+`NULL` because ImageFX keeps only its floating-point pixels.
 
 Writing to the Bitmap field replaces the current source with a client-supplied @Bitmap.  The field can be set before
 or after initialisation, and buffered viewports that use the filter are redrawn on their next draw.  Any image
@@ -610,8 +776,7 @@ Setting the Path loads the referenced file as the image source, replacing any ex
 before or after initialisation.  The image is converted to the format that #OutputMode requires.
 
 A path that names an SVG document may be followed by a query string of document parameters, for example
-`tile.svg?colour=red&size=2`.  The document is rendered at its native size, or the surface map selected by #SurfaceMap
-is rendered in place of its final image.
+`tile.svg?colour=red&size=2`.  The selected #SurfaceMap follows the same sizing rules as the final image.
 
 Reading the Path returns an empty string if the source is a client bitmap.  SVG export requires a path relative to
 the document folder.
@@ -717,12 +882,17 @@ The ImageFX cannot detect edits to the pixels of its source @Bitmap.  Call Refre
 buffered viewports that use the filter discard their cached content.  Changes to the fields of the ImageFX are
 detected automatically and do not need a Refresh.
 
+If the Bitmap came from an SVG, subsequent draws use its edited pixels at all sizes.  Use #Reload() to restore
+the original source and resume rendering the SVG at higher resolutions.
+
 Refresh does not read the source file again; use #Reload() for that.  It also does not schedule drawing.
 -END-
 *********************************************************************************************************************/
 
 static ERR IMAGEFX_Refresh(extImageFX *Self, APTR Void)
 {
+   if (Self->Bitmap) Self->SVGSource.reset();
+   Self->MagnifiedCache.clear();
    effect_modified(Self);
    return ERR::Okay;
 }
