@@ -24,7 +24,9 @@ For regular hexagons, use a width-to-height ratio of sqrt(3) / 2.  `OCTAGON` use
 diamond-shaped inserts.  Use equal dimensions for regular octagons and square inserts.  `ASHLAR` uses #Seed to
 vary stone widths between half and one and a half times #ElementWidth, with constant course height.  `DIAMOND`
 places alternating diamonds on the centres and vertices of an #ElementWidth by #ElementHeight repeat cell.
-Equal dimensions give squares inclined at 45 degrees, and unequal dimensions give rhombi.
+Equal dimensions give squares inclined at 45 degrees, and unequal dimensions give rhombi.  `FRENCH` arranges
+twelve interlocking rectangular stones of sizes 1x1, 1x2, 2x1, 2x2, 2x3 and 3x2 (in multiples of #ElementWidth
+and #ElementHeight) within a 6x6 modular repeat cell with no full-span straight joints.
 
 #Mode selects the generated field:
 
@@ -1236,7 +1238,7 @@ Defaults to `RUNNING`.
 
 static ERR PAVINGFX_SET_Layout(extPavingFX *Self, LAY Value)
 {
-   if ((int(Value) < int(LAY::RUNNING)) or (int(Value) > int(LAY::DIAMOND))) return ERR::OutOfRange;
+   if ((int(Value) < int(LAY::RUNNING)) or (int(Value) > int(LAY::FRENCH))) return ERR::OutOfRange;
    return update_paving(Self, Self->Layout, Value);
 }
 
@@ -1341,7 +1343,7 @@ Range: [0,1048576]
 Periods count elements for `RUNNING`, `STACK` and `CHECKER`, square macro-cells of side `ElementWidth` for
 `BASKET_WEAVE`, and `2 * ElementWidth` fundamental tiles for `HERRINGBONE`.  With W = #ElementWidth and
 H = #ElementHeight, the repeat cells are 1.5W by 2H for `FLEMISH`, W by 1.5H for `HEXAGON`, and W by H for
-`OCTAGON` and `ASHLAR`.  Each `DIAMOND` repeat cell spans #ElementWidth and #ElementHeight and contains both
+`OCTAGON` and `ASHLAR`, and 6W by 6H for `FRENCH`.  Each `DIAMOND` repeat cell spans #ElementWidth and #ElementHeight and contains both
 parities, so any positive integer period within the supported range is valid.  The value must lie in [0, 1048576].
 A value of 0, the default, disables horizontal repetition.
 
@@ -1450,7 +1452,8 @@ ERR paving_xml(const extFilterEffect &Base, filter_xml_element &Element)
    Element.Name = "xvg:fePaving";
 
    static constexpr std::string_view layouts[] = {
-      "running", "stack", "basketWeave", "herringbone", "checker", "flemish", "hexagon", "octagon", "ashlar", "diamond"
+      "running", "stack", "basketWeave", "herringbone", "checker", "flemish", "hexagon", "octagon", "ashlar",
+      "diamond", "french"
    };
    if (Effect.Layout != LAY::RUNNING) Element.attribute("layout", layouts[int(Effect.Layout)]);
 
@@ -1603,7 +1606,8 @@ static std::pair<double, double> paving_map_reach(const extFilterEffect *Base,
    }
 
    // A contributing element's centre lies within half its size plus the coverage radius.  Allow for the wider
-   // Ashlar elements and the extra pixel read by bilinear interpolation.
+   // Ashlar and multi-cell French elements (up to 3x nominal size, half-extent 1.5x) and the extra pixel read by
+   // bilinear interpolation.
    agg::trans_affine to_scene;
    to_scene.rotate(std::fmod(effect.Angle, 360.0) * agg::pi / 180.0);
    to_scene.scale(scale_x, scale_y);

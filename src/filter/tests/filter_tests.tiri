@@ -286,10 +286,11 @@ glFixtures.push(
 
 glFixtures.push(
    { name='Paving', path='paving.svg', pageWidth=980, pageHeight=740,
-      pHash=array<byte> { 141,114,15,228,240,203,112,195, 157,228,11,28,228,27,180,227,
-         30,228,11,156,224,27,149,115 } },
-   { name='Paving2', path='paving2.svg', pageWidth=980, pageHeight=740,
-      pHash=array<byte> { 141,21,173,82,114,203,114,135, 217,93,165,90,22,139,38,135, 216,29,165,82,54,137,39,143 } },
+      pHash=array<byte> { 141,114,15,172,240,141,112,117, 157,240,11,142,240,11,113,244,
+         158,180,11,141,164,75,53,53 } },
+   { name='Paving2', path='paving2.svg', pageWidth=1220, pageHeight=740,
+      pHash=array<byte> { 29,105,45,26,226,185,226,71, 19,73,105,26,182,185,205,71,
+         146,73,233,30,108,185,77,7 } },
    { name='Scatter', path='scatter.svg', pageWidth=740, pageHeight=500,
       pHash=array<byte> { 38,206,25,49,226,155,197,113, 100,198,27,48,219,159,69,49, 214,198,93,49,169,38,197,49 } },
    { name='ScatterLight', path='scatter_light.svg', pageWidth=740, pageHeight=500,

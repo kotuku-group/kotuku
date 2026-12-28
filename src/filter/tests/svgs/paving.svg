@@ -5,8 +5,9 @@ Row 1: running brickwork with OKLCH variation, 45-degree lit herringbone paving,
 local ElementMap and JointMap, and checkerboard tiles with grout.
 Row 2: bevel profile comparison under lighting (circleIn, linear and circleOut) on stacked tiles, followed by scalar
 height mode mapped through custom gradient stops.
-Row 3: scalar mask mode on herringbone paving, scalar element-ID mode with a colour map, continuous ElementMap
-sampling across stacked marble tiles, and a 55 x 55 periodic running-bond subregion repeated by feTile with no seams.
+Row 3: scalar mask mode on herringbone paving, scalar element-ID mode on French modular paving with a colour map,
+continuous ElementMap sampling across French modular marble tiles, and a 55 x 55 periodic running-bond subregion
+repeated by feTile with no seams.
 
 Each tile is a 220 x 220 filter region in its own user space. -->
 
@@ -103,7 +104,7 @@ Each tile is a 220 x 220 filter region in its own user space. -->
 
     <filter id="id_mode" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
-      <xvg:fePaving seed="53" layout="running" mode="id" elementSize="55 27.5" rowOffset="0.25" period="4 8"
+      <xvg:fePaving seed="53" layout="french" mode="id" elementSize="22" period="1 1"
         jointWidth="2" colormap="cmap:icefire"/>
     </filter>
 
@@ -114,7 +115,7 @@ Each tile is a 220 x 220 filter region in its own user space. -->
         <stop offset="0.12" stop-color="#cfd4d8"/>
         <stop offset="1" stop-color="#f2f0eb"/>
       </xvg:feCellular>
-      <xvg:fePaving layout="stack" elementSize="55" jointWidth="3" jointColor="#4d5258" fillMode="continuous"
+      <xvg:fePaving layout="french" elementSize="22" jointWidth="2.5" jointColor="#4d5258" fillMode="continuous"
         elementMap="marble"/>
     </filter>
 
