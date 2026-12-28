@@ -2009,7 +2009,6 @@ ERR InitObject(OBJECTPTR Object)
 
    extObjectContext new_context(Object, AC::Init);
 
-   bool use_derived = false;
    ERR error = ERR::Okay;
    if (Object->isDerived()) {
       // For derived classes, the base-class gets called first.  It should verify that
@@ -2029,67 +2028,43 @@ ERR InitObject(OBJECTPTR Object)
 
       return error;
    }
-   else {
-      // Meaning of special error codes:
-      //
-      // ERR::NoSupport: The source data is not recognised.  Search for a derived class that might have better luck.  Note
-      //   that in the first case we can only support classes that are already in memory.  The second part of this
-      //   routine supports checking of derived classes that aren't loaded yet.
-      //
-      // ERR::UseDerived: Can be returned by the base-class.  Similar to ERR::NoSupport, but avoids scanning of
-      // derived classes that aren't loaded in memory.
 
-      auto &subclasses = Object->ExtClass->SubClasses;
-      auto subindex = subclasses.begin();
-      bool stop = false;
+   // NewObject() already counted the base.  Only count a derived class once it accepts the object.
 
-      while (not stop) {
-         if (Object->ExtClass->ActionTable[int(AC::Init)].PerformAction) {
-            error = Object->ExtClass->ActionTable[int(AC::Init)].PerformAction(Object, nullptr);
+   auto try_class = [&](extMetaClass *Candidate) {
+      if (Candidate != cl) Object->ExtClass = Candidate;
+      if (auto init = Candidate->ActionTable[int(AC::Init)].PerformAction) {
+         if (auto result = init(Object, nullptr); result != ERR::Okay) {
+            Object->ExtClass = cl;
+            return result;
          }
-         else error = ERR::Okay; // If no initialiser defined, auto-OK
-
-         if (!error) {
-            Object->setFlag(NF::INITIALISED);
-
-            if (Object->isDerived()) {
-               // Increase the open count of the derived class (see NewObject() for details on object
-               // reference counting).
-
-               log.msg("Object class switched to derived class \"%s\".", Object->className());
-
-               Object->ExtClass->OpenCount++;
-               Object->setFlag(NF::RECLASSED); // This flag indicates that the object originally belonged to the base-class
-            }
-
-            return ERR::Okay;
-         }
-         else if (error IS ERR::UseDerived) {
-            log.trace("Requested to use registered derived class.");
-            use_derived = true;
-         }
-         else if (error != ERR::NoSupport) break;
-
-         // Attempt to initialise with the next known derived class.
-
-         if (subindex != subclasses.end()) {
-            Object->ExtClass = *subindex;
-            subindex++;
-         }
-         else stop = true;
       }
+
+      if (Object->isDerived()) {
+         log.msg("Object class switched to derived class \"%s\".", Object->className());
+         Object->ExtClass->OpenCount++;
+         Object->setFlag(NF::INITIALISED|NF::RECLASSED);
+      }
+      else Object->setFlag(NF::INITIALISED);
+      return ERR::Okay;
+   };
+
+   // Both errors allow resident derived classes.  UseDerived rules out loading any additional classes.
+
+   bool resident_only = false;
+   error = try_class(cl);
+   size_t subindex = 0;
+   while ((error IS ERR::NoSupport) or (error IS ERR::UseDerived)) {
+      if (error IS ERR::UseDerived) resident_only = true;
+      if (subindex >= cl->SubClasses.size()) break;
+      error = try_class(cl->SubClasses[subindex++]);
    }
+   if (error IS ERR::Okay) return ERR::Okay;
 
-   Object->Class = cl;  // Put back the original to retain integrity
-
-   // If the current error code is NoSupport and the object has a Path, check the file against derived classes that
-   // are not currently in memory.
-   //
-   // This is the only way we can support the automatic loading of derived classes without causing undue load on CPU and
-   // memory resources (loading each derived class into memory just to check whether or not the data is supported is overkill).
+   // Identify the file before loading a module so we only load the matching derived class.
 
    OBJECTPTR target;
-   if (use_derived) { // If ERR::UseDerived was set and the derived class was not registered, do not call IdentifyFile()
+   if (resident_only) {
       log.warning("ERR::UseDerived was used but no suitable derived class was registered.");
    }
    else if (error IS ERR::NoSupport) {
@@ -2107,18 +2082,8 @@ ERR InitObject(OBJECTPTR Object)
                if (!IdentifyFile(path, cl->BaseClassID, &class_id, &derived_id)) {
                   if ((class_id IS Object->classID()) and (derived_id != CLASSID::NIL)) {
                      log.msg("Searching for derived class $%.8x", uint32_t(derived_id));
-                     if ((Object->ExtClass = (extMetaClass *)FindClass(derived_id))) {
-                        if (Object->ExtClass->ActionTable[int(AC::Init)].PerformAction) {
-                           if (!(error = Object->ExtClass->ActionTable[int(AC::Init)].PerformAction(Object, nullptr))) {
-                              log.msg("Object class switched to derived class \"%s\".", Object->className());
-                              Object->setFlag(NF::INITIALISED);
-                              Object->ExtClass->OpenCount++;
-                              return ERR::Okay;
-                           }
-                        }
-                        else return ERR::Okay;
-                     }
-                     else log.warning("Failed to load module for class #%d.", uint32_t(derived_id));
+                     if (auto derived = (extMetaClass *)FindClass(derived_id)) return try_class(derived);
+                     log.warning("Failed to load module for class #%d.", uint32_t(derived_id));
                   }
                }
                else log.warning("File '%.*s' does not belong to class '%s', got $%.8x.",
@@ -2126,8 +2091,6 @@ ERR InitObject(OBJECTPTR Object)
             }
          }
       }
-
-      Object->Class = cl;  // Put back the original to retain object integrity
    }
 
    return error;
