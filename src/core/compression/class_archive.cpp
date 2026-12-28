@@ -569,7 +569,7 @@ static ERR scan_folder(DirInfo *Dir)
          Dir->Info->Flags |= RDF::FOLDER;
 
          auto folder = std::string_view(zf.Name);
-         while (folder.ends_with('/')) folder.remove_suffix(1);
+         while (folder.ends_with('/') or folder.ends_with('\\')) folder.remove_suffix(1);
          Dir->Info->Name.assign(folder.substr(path.size()));
 
          if ((Dir->prvFlags & RDF::QUALIFY) != RDF::NIL) Dir->Info->Name += '/';

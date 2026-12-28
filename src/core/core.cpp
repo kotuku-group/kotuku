@@ -396,14 +396,6 @@ ERR OpenCore(OpenInfo *Info, struct CoreBase **JumpTable)
    }
 
 #if defined(__unix__) && !defined(__ANDROID__)
-   // Setting stdout to non-blocking can prevent dead-locks at the cost of dropping excess output.  It is only
-   // necessary if the terminal has the means to lock a resource that is in use by the running program.
-
-   //if (!glSync) {
-   //   glStdErrFlags = fcntl(STDERR_FILENO, F_GETFL);
-   //   if (!fcntl(STDERR_FILENO, F_SETFL, glStdErrFlags|O_NONBLOCK)) glStdErrFlags |= O_NONBLOCK;
-   //}
-
    // Ensure that the process priority starts out at zero
 
    if (!hold_priority) {

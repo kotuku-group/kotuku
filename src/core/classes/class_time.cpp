@@ -935,8 +935,7 @@ Status: private
 Timestamp: Read this field to get representation of the time as a single integer.
 
 The Timestamp field is a 64-bit integer that represents the time object as an approximation of the number of
-milliseconds represented in the time object (approximately the total amount of time passed since Zero-AD).  This is
-convenient for summarising a time value for comparison with other time stamps, or for storing time in a 64-bit space.
+microseconds since Zero-AD, with millisecond precision.  This is convenient for comparing or storing time values.
 
 The Timestamp value is dynamically calculated when reading this field.
 
@@ -953,7 +952,7 @@ static ERR GET_Timestamp(objTime *Self, int64_t *Value)
 
    *Value = *Value * 1000000LL;
 
-   *Value += Self->MilliSecond;
+   *Value += int64_t(Self->MilliSecond) * 1000;
 
    return ERR::Okay;
 }

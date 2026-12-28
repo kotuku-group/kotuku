@@ -27,22 +27,19 @@ static ERR dispatch_watch(extFile *File, CSTRING Path, MFF Flags)
 
 #ifdef __linux__
 
-static void erase_watch(int Handle, OBJECTID FileID)
-{
-   const std::lock_guard lock(glmInotifyLookup);
-   auto it = glInotifyLookup.find(Handle);
-   if ((it != glInotifyLookup.end()) and (it->second IS FileID)) glInotifyLookup.erase(it);
-}
-
 void fs_ignore_file(extFile *File)
 {
-   if ((File->prvWatch) and (File->prvWatch->Handle > 0)) {
-      {
-         std::lock_guard<std::mutex> lock(glmInotifyLookup);
-         glInotifyLookup.erase(File->prvWatch->Handle);
+   if ((!File->prvWatch) or (File->prvWatch->Handle <= 0)) return;
+
+   const std::lock_guard lock(glmInotifyLookup);
+   auto handle = File->prvWatch->Handle;
+   File->prvWatch->Handle = 0;
+   if (auto it = glInotifyLookup.find(handle); it != glInotifyLookup.end()) {
+      std::erase(it->second, File->UID);
+      if (it->second.empty()) {
+         inotify_rm_watch(glInotify, handle);
+         glInotifyLookup.erase(it);
       }
-      inotify_rm_watch(glInotify, File->prvWatch->Handle);
-      File->prvWatch->Handle = 0;
    }
 }
 
@@ -86,12 +83,13 @@ ERR fs_watch_path(extFile *File)
 
    auto path = File->prvResolvedPath;
    if ((path.size() > 1) and (path.ends_with('/'))) path.pop_back(); // Retain the slash for the root folder
-   if (auto handle = inotify_add_watch(glInotify, path.c_str(), nflags); handle != -1) {
+
+   // Linux shares one descriptor per inode.  Keep the union of requested events until the last subscriber leaves.
+
+   const std::lock_guard lock(glmInotifyLookup);
+   if (auto handle = inotify_add_watch(glInotify, path.c_str(), nflags | IN_MASK_ADD); handle != -1) {
       File->prvWatch->Handle = handle;
-      {
-         std::lock_guard<std::mutex> lock(glmInotifyLookup);
-         glInotifyLookup[handle] = File->UID;
-      }
+      glInotifyLookup[handle].push_back(File->UID);
       return ERR::Okay;
    }
    else {
@@ -155,6 +153,7 @@ void path_monitor(HOSTHANDLE FD, OBJECTPTR)
    log.branch("File monitoring event received (FD %d).", FD);
 
    uint8_t buffer[8192];
+   std::vector<OBJECTID> subscribers;
    while (true) {
       auto result = read(FD, buffer, sizeof(buffer));
       if (result <= 0) {
@@ -173,27 +172,17 @@ void path_monitor(HOSTHANDLE FD, OBJECTPTR)
             continue;
          }
 
-         OBJECTID file_id = 0;
+         // Callbacks can change subscriptions, so release the lookup lock before accessing any File object.
+
          {
-            std::lock_guard<std::mutex> lookup_lock(glmInotifyLookup);
-            if (auto it = glInotifyLookup.find(event->wd); it != glInotifyLookup.end()) file_id = it->second;
-         }
-         if (!file_id) continue;
-
-         ScopedObjectLock<extFile> lock(file_id, 50);
-         if (not lock.granted()) continue;
-
-         auto file = lock.obj;
-         if ((!file->prvWatch) or (file->prvWatch->Handle != event->wd)) {
-            erase_watch(event->wd, file_id);
-            continue;
-         }
-
-         if ((file->prvWatch->Flags & MFF::FOLDER) != MFF::NIL) {
-            if (!(event->mask & IN_ISDIR)) continue;
-         }
-         else if ((file->prvWatch->Flags & MFF::FILE) != MFF::NIL) {
-            if (event->mask & IN_ISDIR) continue;
+            const std::lock_guard lock(glmInotifyLookup);
+            auto it = glInotifyLookup.find(event->wd);
+            if (it IS glInotifyLookup.end()) continue;
+            if (event->mask & IN_IGNORED) {
+               glInotifyLookup.erase(it);
+               continue;
+            }
+            subscribers = it->second;
          }
 
          const char *path = nullptr;
@@ -212,12 +201,23 @@ void path_monitor(HOSTHANDLE FD, OBJECTPTR)
          if (event->mask & (IN_CLOSE_WRITE|IN_CLOSE_NOWRITE)) flags |= MFF::CLOSED;
          if (event->mask & (IN_MOVED_FROM|IN_MOVED_TO)) flags |= MFF::MOVED;
          if (event->mask & IN_UNMOUNT) flags |= MFF::UNMOUNT;
-         if (event->mask & IN_ISDIR) flags |= MFF::FOLDER;
-         else flags |= MFF::FILE;
 
-         auto error = dispatch_watch(file, path, flags);
-         if (event->mask & IN_IGNORED) erase_watch(event->wd, file_id);
-         if (error IS ERR::Terminate) Action(fl::Watch::id, file, nullptr);
+         auto type = (event->mask & IN_ISDIR) ? MFF::FOLDER : MFF::FILE;
+         for (auto file_id : subscribers) {
+            ScopedObjectLock<extFile> lock(file_id, 50);
+            if (not lock.granted()) continue;
+
+            auto file = lock.obj;
+            if ((!file->prvWatch) or (file->prvWatch->Handle != event->wd)) continue;
+
+            auto requested = file->prvWatch->Flags;
+            if ((requested & flags) IS MFF::NIL) continue;
+            auto types = requested & (MFF::FILE|MFF::FOLDER);
+            if ((types != MFF::NIL) and ((types & type) IS MFF::NIL)) continue;
+
+            auto error = dispatch_watch(file, path, flags | type);
+            if (error IS ERR::Terminate) Action(fl::Watch::id, file, nullptr);
+         }
       }
    }
 

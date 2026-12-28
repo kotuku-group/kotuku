@@ -152,7 +152,7 @@
       <access read="G">Get</access>
       <type>INT64</type>
       <description>
-<p>The Timestamp field is a 64-bit integer that represents the time object as an approximation of the number of milliseconds represented in the time object (approximately the total amount of time passed since Zero-AD).  This is convenient for summarising a time value for comparison with other time stamps, or for storing time in a 64-bit space.</p>
+<p>The Timestamp field is a 64-bit integer that represents the time object as an approximation of the number of microseconds since Zero-AD, with millisecond precision.  This is convenient for comparing or storing time values.</p>
 <p>The Timestamp value is dynamically calculated when reading this field.</p>
       </description>
     </field>

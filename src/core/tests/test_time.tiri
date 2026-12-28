@@ -51,6 +51,35 @@ end
    assert(timestamp > 0, 'Timestamp should be positive, got: ' .. tostring(timestamp))
 end
 
+@Test function TimestampUnits()
+   local time_obj <close> = obj.new('time', { year=1, second=20 })
+   local start = time_obj.timestamp
+   time_obj.milliSecond = 1
+   time_obj.microSecond = 1234
+   assert(time_obj.timestamp - start is 1000, 'A millisecond should add 1,000 microseconds.')
+   time_obj.milliSecond = 999
+   local before_rollover = time_obj.timestamp
+   time_obj.milliSecond = 0
+   time_obj.second++
+   assert(time_obj.timestamp - start is 1000000, 'A second should add one million microseconds.')
+   assert(time_obj.timestamp - before_rollover is 1000, 'The last millisecond should roll over by 1,000.')
+end
+
+@Test function TimestampFileAge()
+   local path = 'temp:time_timestamp_age'
+   defer mSys.DeleteFile(path) end
+   local file <close> = obj.new('file', { path=path, flags=FL_NEW|FL_WRITE })
+   check file.mtSetDate(2000, 3, 15, 12, 30, 58, FDT_MODIFIED)
+   local time_obj <close> = obj.new('time', {
+      year=2000, month=3, day=16, hour=12, minute=30, second=58, milliSecond=999
+   })
+   local yesterday = math.floor(time_obj.timestamp / 1000000) - 86400
+   assert(file.timestamp is yesterday, 'The clipboard age cutoff should use the same seconds as file timestamps.')
+   time_obj.second++
+   yesterday = math.floor(time_obj.timestamp / 1000000) - 86400
+   assert(file.timestamp < yesterday, 'The file should be stale after the next whole second.')
+end
+
 ------------------------------------------------------------------------------------------------------------------------
 -- Test specific date and time setting
 
