@@ -10,9 +10,8 @@
 //
 // This file implements the traversal logic in a stand-alone helper so that the tokeniser, parser, and evaluator can
 // remain focused on syntactic and semantic concerns.  The AxisEvaluator is responsible for translating an AxisType
-// into a set of XTag pointers, normalising the resulting node sets, and providing utility operations that encode
-// XPath's ordering semantics.  Splitting these operations out keeps the evaluator readable and makes it easier to
-// extend axis support in the future (for example, by adding document order caches or debugging hooks).
+// into a set of XTag pointers and providing utility operations that encode XPath's ordering semantics.
+// The caller normalises nodes and attributes after applying predicates.
 
 struct AxisNameMapping {
    AxisType Type;
@@ -577,26 +576,6 @@ void AxisEvaluator::evaluate_ancestor_or_self_axis(XTag *Node, NODES &Output)
 }
 
 //********************************************************************************************************************
-// Stable ordering is critical for XPath equality semantics; this method enforces document order.
-
-void AxisEvaluator::sort_document_order(NODES &Nodes)
-{
-   if (Nodes.size() < 2) return;
-
-   auto before = [this](XTag *Left, XTag *Right) {
-      // Ordering lambda delegates to the document order helper so XPath stability is preserved.
-      if (Left IS Right) return false;
-      if (!Left) return false;
-      if (!Right) return true;
-      return is_before_in_document_order(Left, Right);
-   };
-
-   // Forward axes output their nodes in document order, so many node sets are already sorted.
-
-   if (not std::is_sorted(Nodes.begin(), Nodes.end(), before)) std::sort(Nodes.begin(), Nodes.end(), before);
-}
-
-//********************************************************************************************************************
 // Construct the chain of ancestors from the root to the specified node.  The resulting path enables
 // relative ordering checks for arbitrarily distant nodes.
 
@@ -724,27 +703,4 @@ bool AxisEvaluator::is_before_in_document_order(XTag *Node1, XTag *Node2) {
    document_order_cache[{Node2, Node1}] = not result;
 
    return result;
-}
-
-//********************************************************************************************************************
-// Remove null entries, enforce document order, and deduplicate the node-set to satisfy XPath rules.
-
-void AxisEvaluator::normalise_node_set(NODES &Nodes)
-{
-   // Remove placeholder entries so that ordering and deduplication operate on valid nodes only.
-   auto new_end = std::remove_if(Nodes.begin(), Nodes.end(), [](XTag *Node) {
-      return !Node;
-   });
-   Nodes.erase(new_end, Nodes.end());
-
-   if (Nodes.size() < 2) return;
-
-   sort_document_order(Nodes);
-
-   new_end = std::unique(Nodes.begin(), Nodes.end(), [](XTag *Left, XTag *Right) {
-      // Treat identical pointers as duplicates so the resulting node-set is canonical.
-      return Left IS Right;
-   });
-
-   Nodes.erase(new_end, Nodes.end());
 }

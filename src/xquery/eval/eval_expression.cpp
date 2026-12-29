@@ -267,10 +267,8 @@ XPathVal for_sequence_item(const XPathVal &Value, size_t Index)
    auto node = Index < Value.node_set.size() ? Value.node_set[Index] : nullptr;
    auto attribute = Index < Value.node_set_attributes.size() ? Value.node_set_attributes[Index] : nullptr;
    auto result = xpath_nodeset_singleton(node, attribute, node_set_string_value(Value, Index));
-   if (item) {
-      result.node_set_composite_values.push_back(item);
-      result.set_schema_type(Value.item_type(Index));
-   }
+   if (item) result.node_set_composite_values.push_back(item);
+   result.set_schema_type(Value.item_type(Index));
    return result;
 }
 
@@ -578,22 +576,16 @@ static std::optional<XPathVal> atomize_singleton(XPathEvaluator &Evaluator, cons
 }
 
 //********************************************************************************************************************
-// Determines whether the given node is a text node (identified by an empty attribute name in Attribs[0]).
+// A sequence may store an atomic item alongside a temporary text node. Conversely the implicit document
+// node has a null pointer, so keep its node type when it is combined with other items and given a string value.
 
-static bool is_text_node(const XTag *Node)
+bool is_node_item(const XPathVal &Value, size_t Index)
 {
-   if (!Node) return false;
-   if (Node->Attribs.empty()) return false;
-   return Node->Attribs[0].Name.empty();
-}
-
-//********************************************************************************************************************
-// Identifies text nodes that were constructed (have zero parent ID) rather than parsed from a document.
-
-static bool is_constructed_scalar_text(const XTag *Node)
-{
-   if (!is_text_node(Node)) return false;
-   return Node->ParentID IS 0;
+   if ((Value.Type != XPVT::NodeSet) or (Index >= Value.node_set.size())) return false;
+   if ((Index < Value.node_set_composite_values.size()) and Value.node_set_composite_values[Index]) return false;
+   if (Value.node_set[Index] or (Index >= Value.node_set_string_values.size())) return true;
+   auto type = Value.item_type(Index);
+   return type and (type->schema_type IS xml::schema::SchemaType::XPathNodeSet);
 }
 
 //********************************************************************************************************************
@@ -900,8 +892,8 @@ static void append_value_to_sequence(const XPathVal &Value, std::vector<Sequence
          entry.string_value = nodeset_item_string(Value, index);
          if (index < Value.node_set_composite_values.size()) {
             entry.composite_value = Value.node_set_composite_values[index];
-            entry.item_type = Value.item_type(index);
          }
+         entry.item_type = Value.item_type(index);
          Entries.push_back(std::move(entry));
       }
       return;
@@ -969,8 +961,8 @@ void append_for_result(XPathVal &Result, const XPathVal &Value)
       if (composite) {
          Result.node_set_composite_values.resize(Result.node_set.size());
          Result.node_set_composite_values.back() = std::move(composite);
-         Result.set_item_type(Result.node_set.size() - 1, Value.item_type(i));
       }
+      Result.set_item_type(Result.node_set.size() - 1, Value.item_type(i));
       if (function_item) Result.node_set_string_values.emplace_back();
       else if (Value.Type IS XPVT::NodeSet) Result.node_set_string_values.push_back(nodeset_item_string(Value, i));
       else Result.node_set_string_values.push_back(Value.to_string());
@@ -1403,46 +1395,17 @@ std::optional<bool> XPathEvaluator::matches_sequence_type(const XPathVal &Value,
       return function_sequence_matches_type(Value);
    }
 
-   if (((SequenceInfo.kind IS SequenceItemKind::Node) and not SequenceInfo.type_name.empty()) or
-       (SequenceInfo.kind IS SequenceItemKind::Element) or (SequenceInfo.kind IS SequenceItemKind::Attribute)) {
-      if (Value.Type != XPVT::NodeSet) return false;
-      XPathNode test(XQueryNodeType::NODE_TYPE_TEST, SequenceInfo.type_name);
+   if ((SequenceInfo.kind IS SequenceItemKind::Node) or (SequenceInfo.kind IS SequenceItemKind::Element) or
+       (SequenceInfo.kind IS SequenceItemKind::Attribute) or (SequenceInfo.kind IS SequenceItemKind::Text)) {
+      XPathNode test(XQueryNodeType::NODE_TYPE_TEST,
+         SequenceInfo.kind IS SequenceItemKind::Text ? "text" : SequenceInfo.type_name);
       for (size_t i = 0; i < item_count; ++i) {
-         if ((i < Value.node_set_composite_values.size()) and Value.node_set_composite_values[i]) return false;
-         auto node = i < Value.node_set.size() ? Value.node_set[i] : nullptr;
+         if (not is_node_item(Value, i)) return false;
+         if (test.value.empty()) continue;
          auto attribute = i < Value.node_set_attributes.size() ? Value.node_set_attributes[i] : nullptr;
-         if (not match_node_test(&test, AxisType::SELF, node, attribute)) return false;
+         if (not match_node_test(&test, AxisType::SELF, Value.node_set[i], attribute)) return false;
       }
       return true;
-   }
-
-   if (SequenceInfo.kind IS SequenceItemKind::Node) {
-      if (Value.Type IS XPVT::NodeSet) {
-         for (size_t index = 0; index < item_count; ++index) {
-            const XMLAttrib *attribute = (index < Value.node_set_attributes.size()) ?
-               Value.node_set_attributes[index] : nullptr;
-            XTag *node = (index < Value.node_set.size()) ? Value.node_set[index] : nullptr;
-
-            if (attribute) continue;
-            if (!node) return false;
-            if (is_constructed_scalar_text(node)) return false;
-         }
-         return true;
-      }
-      return false;
-   }
-
-   if (SequenceInfo.kind IS SequenceItemKind::Text) {
-      if (Value.Type IS XPVT::NodeSet) {
-         for (size_t index = 0; index < item_count; ++index) {
-            const XMLAttrib *attribute = (index < Value.node_set_attributes.size()) ?
-               Value.node_set_attributes[index] : nullptr;
-            XTag *node = (index < Value.node_set.size()) ? Value.node_set[index] : nullptr;
-            if (attribute or (not is_text_node(node))) return false;
-         }
-         return true;
-      }
-      return false;
    }
 
    auto &registry = xml::schema::registry();
@@ -1463,11 +1426,7 @@ std::optional<bool> XPathEvaluator::matches_sequence_type(const XPathVal &Value,
             continue;
          }
 
-         const XMLAttrib *attribute = (index < Value.node_set_attributes.size()) ?
-            Value.node_set_attributes[index] : nullptr;
-         XTag *node = (index < Value.node_set.size()) ? Value.node_set[index] : nullptr;
-
-         if (attribute or (node and not is_constructed_scalar_text(node))) return false;
+         if (is_node_item(Value, index)) return false;
 
          std::string lexical = nodeset_item_string(Value, index);
          XPathVal item_value(lexical);
@@ -2862,9 +2821,7 @@ XPathVal XPathEvaluator::handle_filter(const XPathNode *Node, uint32_t CurrentPr
 
          std::optional<XPathVal> atomic;
          ContextGuard guard(*this, candidate, position + 1, working_indices.size(), attribute);
-         if (((base_index < base_value.node_set_composite_values.size()) and
-              base_value.node_set_composite_values[base_index]) or
-             (not candidate and not attribute and (base_index < base_value.node_set_string_values.size()))) {
+         if (not is_node_item(base_value, base_index)) {
             atomic = atomise_sequence_item(base_value, base_index);
             context.atomic_item = &*atomic;
          }
@@ -2908,8 +2865,8 @@ XPathVal XPathEvaluator::handle_filter(const XPathNode *Node, uint32_t CurrentPr
       if (not base_value.node_set_composite_values.empty()) {
          const auto &items = base_value.node_set_composite_values;
          filtered_items.push_back(index < items.size() ? items[index] : nullptr);
-         result.set_item_type(filtered_items.size() - 1, base_value.item_type(index));
       }
+      result.set_item_type(filtered_nodes.size() - 1, base_value.item_type(index));
    }
 
    std::optional<std::string> first_value;
@@ -2934,85 +2891,58 @@ XPathVal XPathEvaluator::handle_filter(const XPathNode *Node, uint32_t CurrentPr
 }
 
 //********************************************************************************************************************
-// Evaluates a PATH node and returns the computed value.
-//
-// Path nodes represent general path expressions that may mix location steps and expression segments.
-//
-// **Preconditions**:
-// - Node must be non-null.
-// - Node type must match XQueryNodeType::PATH.
-// - Node must contain at least one child describing the base expression.
-//
-// **Behaviour**:
-// - Evaluates the first child to obtain the starting sequence.
-// - Iterates subsequent children, delegating to evaluate_path_expression_value() for navigation.
-// - Maintains context updates for each navigation step.
-//
-// **Returns**:
-// - On success: XPathVal representing the resulting node sequence.
-// - On failure: Empty XPathVal with `expression_unsupported` set.
-//
-// **Examples**:
-// - `/bookstore/book/title`.
-//
-// **Related**:
-// - XQuery spec section 3.3.
-// - Called from: evaluate_expression().
-// - May recursively call: evaluate_expression() for intermediate steps.
+// Evaluate each slash against the entire preceding sequence. Only node results have set semantics.
 
 XPathVal XPathEvaluator::handle_path(const XPathNode *Node, uint32_t CurrentPrefix)
 {
-   if (Node->child_count() IS 0) {
-      expression_unsupported = true;
-      return XPathVal();
-   }
-
-   auto *first_child = Node->get_child(0);
-   if (first_child and (first_child->type IS XQueryNodeType::LOCATION_PATH)) {
-      return evaluate_path_expression_value(Node, CurrentPrefix);
-   }
-
-   auto base_value = evaluate_expression(first_child, CurrentPrefix);
+   auto input = evaluate_expression(Node->get_child(0), CurrentPrefix);
    if (expression_unsupported) return XPathVal();
 
-   if (base_value.Type != XPVT::NodeSet) {
-      return XPathVal(base_value.to_node_set());
-   }
-
-   std::vector<const XPathNode *> steps;
-   for (size_t index = 1; index < Node->child_count(); ++index) {
-      auto *child = Node->get_child(index);
-      if (child and (child->type IS XQueryNodeType::STEP)) steps.push_back(child);
-   }
-
-   if (steps.empty()) return base_value;
-
-   const XPathNode *attribute_step = nullptr;
-   const XPathNode *attribute_test = nullptr;
-
-   if (not steps.empty()) {
-      auto *last_step = steps.back();
-      const XPathNode *axis_node = nullptr;
-      const XPathNode *node_test = nullptr;
-
-      for (size_t index = 0; index < last_step->child_count(); ++index) {
-         auto *child = last_step->get_child(index);
-         if (not child) continue;
-
-         if (child->type IS XQueryNodeType::AXIS_SPECIFIER) axis_node = child;
-         else if ((not node_test) and ((child->type IS XQueryNodeType::NAME_TEST) or
-            (child->type IS XQueryNodeType::WILDCARD) or (child->type IS XQueryNodeType::NODE_TYPE_TEST))) node_test = child;
+   for (size_t step = 1; step < Node->child_count(); ++step) {
+      auto *right = Node->get_child(step);
+      auto size = for_sequence_length(input);
+      if (not size) return input;
+      if (not charge_sandbox_steps(size)) return XPathVal();
+      for (size_t i = 0; i < size; ++i) {
+         if (not is_node_item(input, i)) {
+            record_error("XPTY0019: Path operand must contain only nodes.", right, true);
+            return XPathVal();
+         }
       }
 
-      AxisType axis = axis_node ? AxisEvaluator::parse_axis_name(axis_node->get_value_view()) : AxisType::CHILD;
-      if (axis IS AxisType::ATTRIBUTE) {
-         attribute_step = last_step;
-         attribute_test = node_test;
+      std::vector<AxisMatch> nodes;
+      XPathVal values(NODES{});
+      std::optional<bool> node_result;
+      for (size_t i = 0; i < size; ++i) {
+         auto *attribute = i < input.node_set_attributes.size() ? input.node_set_attributes[i] : nullptr;
+         ContextGuard guard(*this, input.node_set[i], i + 1, size, attribute);
+         auto result = evaluate_expression(right, CurrentPrefix);
+         if (expression_unsupported) return XPathVal();
+
+         auto count = for_sequence_length(result);
+         if (not count) continue;
+         for (size_t j = 0; j < count; ++j) {
+            bool is_node = is_node_item(result, j);
+            if (not node_result) node_result = is_node;
+            if (is_node != *node_result) {
+               record_error("XPTY0018: Path step mixes nodes and non-nodes.", right, true);
+               return XPathVal();
+            }
+            if (is_node) {
+               auto &attributes = result.node_set_attributes;
+               nodes.push_back({ result.node_set[j], j < attributes.size() ? attributes[j] : nullptr });
+            }
+         }
+         if (not *node_result) append_for_result(values, result);
+      }
+
+      if (nodes.empty()) input = finish_for_result(std::move(values));
+      else {
+         normalise_path_nodes(nodes);
+         input = path_node_value(nodes);
       }
    }
-
-   return evaluate_path_from_nodes(base_value.node_set, base_value.node_set_attributes, steps,
-      attribute_step, attribute_test, CurrentPrefix);
+   return input;
 }
 
 //********************************************************************************************************************
@@ -3881,12 +3811,7 @@ XPathVal XPathEvaluator::handle_binary_comparison(const XPathNode *Node, const X
    }
 
    if ((OpKind IS Op::NODE_IS) or (OpKind IS Op::NODE_BEFORE) or (OpKind IS Op::NODE_AFTER)) {
-      // Sequences can store atomic values alongside temporary text nodes. Only actual nodes have identity.
-      auto is_node = [](const XPathVal &Value) {
-         return (Value.Type IS XPVT::NodeSet) and not Value.node_set.empty() and
-            (Value.node_set_composite_values.empty() or not Value.node_set_composite_values.front());
-      };
-      if (not is_node(left_value) or not is_node(right_value)) {
+      if (not is_node_item(left_value, 0) or not is_node_item(right_value, 0)) {
          record_error("XPTY0004: Node comparison requires node operands.", Node, true);
          return XPathVal();
       }
@@ -4190,6 +4115,7 @@ XPathVal XPathEvaluator::evaluate_expression(const XPathNode *ExprNode, uint32_t
          return evaluate_pi_constructor(ExprNode, CurrentPrefix);
       case XQueryNodeType::DOCUMENT_CONSTRUCTOR:
          return evaluate_document_constructor(ExprNode, CurrentPrefix);
+      case XQueryNodeType::STEP:
       case XQueryNodeType::LOCATION_PATH:
          return evaluate_path_expression_value(ExprNode, CurrentPrefix);
       case XQueryNodeType::PATH:

@@ -45,7 +45,10 @@ inline std::string context_string(const XPathContext &Context)
 {
    if (Context.attribute_node) return Context.attribute_node->Value;
    if (Context.atomic_item) return Context.atomic_item->to_string();
-   return Context.context_node ? XPathVal::node_string_value(Context.context_node) : std::string();
+   if (not Context.context_node or is_xml_declaration(Context.context_node)) {
+      return document_string_value(Context.xml, Context.eval ? Context.eval->absolute_root_node : nullptr);
+   }
+   return XPathVal::node_string_value(Context.context_node);
 }
 
 // Clamp the one-based position before converting it to a zero-based sequence or array index.

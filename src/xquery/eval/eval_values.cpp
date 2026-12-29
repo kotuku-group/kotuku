@@ -580,262 +580,89 @@ XPathVal XPathEvaluator::evaluate_user_defined_function(const XQueryFunction &Fu
 }
 
 //********************************************************************************************************************
-// Evaluates a path expression node and returns the resulting node set as an XPathVal.
+// A null node denotes the document root. Attributes share a node pointer with their owner.
 
-XPathVal XPathEvaluator::evaluate_path_expression_value(const XPathNode *PathNode, uint32_t CurrentPrefix)
+struct NodeIdentityHash {
+   size_t operator()(const XPathEvaluator::AxisMatch &Value) const {
+      return std::hash<XTag *>{}(Value.node) ^ (std::hash<const XMLAttrib *>{}(Value.attribute) << 1);
+   }
+};
+
+void XPathEvaluator::normalise_path_nodes(std::vector<AxisMatch> &Matches)
 {
-   if (not PathNode) {
-      expression_unsupported = true;
-      return XPathVal();
-   }
+   if (Matches.size() < 2) return;
 
-   if (not context.has_focus()) {
-      record_error("XPDY0002: Path requires a context item.", PathNode, true);
-      return XPathVal();
-   }
+   if (prolog_ordering_is_ordered()) {
+      auto before = [this](const AxisMatch &Left, const AxisMatch &Right) {
+         if (Left.node IS Right.node) {
+            if (not Left.attribute or not Right.attribute) return not Left.attribute and Right.attribute;
+            return std::less<const XMLAttrib *>{}(Left.attribute, Right.attribute);
+         }
+         if (not Left.node or not Right.node) return not Left.node;
+         return axis_evaluator.is_before_in_document_order(Left.node, Right.node);
+      };
 
-   const XPathNode *location = PathNode;
-   if (PathNode->type IS XQueryNodeType::PATH) {
-      if (PathNode->child_count() IS 0) return XPathVal();
-      location = PathNode->get_child(0);
-   }
-
-   if ((not location) or (location->type != XQueryNodeType::LOCATION_PATH)) {
-      expression_unsupported = true;
-      return XPathVal();
-   }
-
-   std::vector<const XPathNode *> steps;
-   std::vector<std::unique_ptr<XPathNode>> synthetic_steps;
-
-   bool has_root = false;
-   bool root_descendant = false;
-
-   for (size_t index = 0; index < location->child_count(); ++index) {
-      auto *child = location->get_child(index);
-      if (not child) continue;
-
-      if ((index IS 0) and (child->type IS XQueryNodeType::ROOT)) {
-         has_root = true;
-         root_descendant = child->value IS "//";
-         continue;
-      }
-
-      if (child->type IS XQueryNodeType::STEP) steps.push_back(child);
-   }
-
-   if (root_descendant) {
-      auto descendant_step = std::make_unique<XPathNode>(XQueryNodeType::STEP);
-      descendant_step->add_child(std::make_unique<XPathNode>(XQueryNodeType::AXIS_SPECIFIER, "descendant-or-self"));
-      descendant_step->add_child(std::make_unique<XPathNode>(XQueryNodeType::NODE_TYPE_TEST, "node"));
-      steps.insert(steps.begin(), descendant_step.get());
-      synthetic_steps.push_back(std::move(descendant_step));
-   }
-
-   if (context.atomic_item) {
-      if (not has_root and not steps.empty() and (steps.front()->value IS ".")) {
-         if (steps.size() IS 1) return *context.atomic_item;
-         record_error("XPTY0019: Path operand must contain only nodes.", PathNode, true);
-      }
-      else record_error("XPTY0020: Axis step requires a node.", PathNode, true);
-      return XPathVal();
-   }
-
-   NODES initial_context { has_root ? nullptr : context.context_node };
-
-   if (steps.empty()) {
-      if (has_root and context.context_node and not context.context_node->Attribs.empty() and
-          (context.context_node->Attribs[0].Name IS "#document")) return XPathVal(NODES{context.context_node});
-      return XPathVal(initial_context);
-   }
-
-   const XPathNode *attribute_step = nullptr;
-   const XPathNode *attribute_test = nullptr;
-
-   auto last_step = steps.back();
-   if (last_step) {
-      const XPathNode *axis_node = nullptr;
-      const XPathNode *node_test = nullptr;
-
-      for (size_t index = 0; index < last_step->child_count(); ++index) {
-         auto *child = last_step->get_child(index);
-         if (not child) continue;
-
-         if (child->type IS XQueryNodeType::AXIS_SPECIFIER) axis_node = child;
-         else if ((not node_test) and ((child->type IS XQueryNodeType::NAME_TEST) or
-            (child->type IS XQueryNodeType::WILDCARD) or
-            (child->type IS XQueryNodeType::NODE_TYPE_TEST))) node_test = child;
-      }
-
-      AxisType axis = axis_node ? AxisEvaluator::parse_axis_name(axis_node->value) : AxisType::CHILD;
-      if (axis IS AxisType::ATTRIBUTE) {
-         attribute_step = last_step;
-         attribute_test = node_test;
-      }
-   }
-
-   std::vector<const XPathNode *> work_steps = steps;
-   if (attribute_step) work_steps.pop_back();
-
-   bool unsupported = false;
-   NODES node_results;
-
-   if (work_steps.empty()) {
-      for (auto *candidate : initial_context) {
-         if (candidate) node_results.push_back(candidate);
-      }
+      // Forward axes usually produce their matches in document order.
+      if (not std::is_sorted(Matches.begin(), Matches.end(), before)) std::sort(Matches.begin(), Matches.end(), before);
+      Matches.erase(std::unique(Matches.begin(), Matches.end()), Matches.end());
    }
    else {
-      std::vector<AxisMatch> initial_matches;
-      initial_matches.reserve(initial_context.size());
-
-      for (auto *candidate : initial_context) {
-         const XMLAttrib *attribute = nullptr;
-         if ((candidate) and context.attribute_node and (candidate IS context.context_node)) attribute = context.attribute_node;
-         initial_matches.push_back({ candidate, attribute });
-      }
-
-      node_results = collect_step_results(initial_matches, work_steps, 0, CurrentPrefix, unsupported);
+      std::unordered_set<AxisMatch, NodeIdentityHash> seen;
+      std::erase_if(Matches, [&](const AxisMatch &Match) { return not seen.insert(Match).second; });
    }
-
-   if (unsupported) {
-      expression_unsupported = true;
-      return XPathVal();
-   }
-
-   axis_evaluator.normalise_node_set(node_results);
-
-   if (context.attribute_node and (steps.size() IS 1)) {
-      const XPathNode *step = steps[0];
-      const XPathNode *axis_node = nullptr;
-      const XPathNode *node_test = nullptr;
-
-      for (size_t index = 0; index < step->child_count(); ++index) {
-         auto *child = step->get_child(index);
-         if (not child) continue;
-
-         if (child->type IS XQueryNodeType::AXIS_SPECIFIER) axis_node = child;
-         else if ((not node_test) and ((child->type IS XQueryNodeType::NAME_TEST) or
-            (child->type IS XQueryNodeType::WILDCARD) or
-            (child->type IS XQueryNodeType::NODE_TYPE_TEST))) node_test = child;
-      }
-
-      AxisType axis = axis_node ? AxisEvaluator::parse_axis_name(axis_node->value) : AxisType::CHILD;
-
-      if ((axis IS AxisType::SELF) and !node_results.empty()) {
-         bool accepts_attribute = false;
-
-         if (not node_test) accepts_attribute = true;
-         else if (node_test->type IS XQueryNodeType::WILDCARD) accepts_attribute = true;
-         else if (node_test->type IS XQueryNodeType::NODE_TYPE_TEST) accepts_attribute = node_test->value IS "node";
-
-         if (accepts_attribute) {
-            std::vector<const XMLAttrib *> attribute_refs(node_results.size(), context.attribute_node);
-            return XPathVal(node_results, context.attribute_node->Value, {}, std::move(attribute_refs));
-         }
-      }
-   }
-
-   if (attribute_step) return evaluate_attribute_step(node_results, attribute_step, attribute_test, CurrentPrefix);
-   return XPathVal(node_results);
 }
 
 //********************************************************************************************************************
-
-XPathVal XPathEvaluator::evaluate_path_from_nodes(const NODES &InitialContext,
-   const std::vector<const XMLAttrib *> &InitialAttributes, const std::vector<const XPathNode *> &Steps,
-   const XPathNode *AttributeStep, const XPathNode *AttributeTest, uint32_t CurrentPrefix)
+// The implicit document node and its XML declaration both have the string value of the document's text.
+std::string document_string_value(extXML *Document, XTag *Root)
 {
-   std::vector<const XPathNode *> work_steps = Steps;
-
-   if (AttributeStep and !work_steps.empty()) work_steps.pop_back();
-
-   NODES node_results;
-
-   if (work_steps.empty()) {
-      node_results = InitialContext;
-   }
-   else {
-      std::vector<AxisMatch> initial_matches;
-      initial_matches.reserve(InitialContext.size());
-
-      for (size_t index = 0; index < InitialContext.size(); ++index) {
-         auto *candidate = InitialContext[index];
-         const XMLAttrib *attribute = nullptr;
-         if (index < InitialAttributes.size()) attribute = InitialAttributes[index];
-         initial_matches.push_back({ candidate, attribute });
-      }
-
-      bool unsupported = false;
-      node_results = collect_step_results(initial_matches, work_steps, 0, CurrentPrefix, unsupported);
-
-      if (unsupported) {
-         expression_unsupported = true;
-         return XPathVal();
+   if (Root) return XPathVal::node_string_value(Root);
+   std::string value;
+   if (Document) {
+      for (auto &tag : Document->Tags) {
+         if (is_document_child(tag) and ((tag.Flags & (XTF::COMMENT | XTF::INSTRUCTION)) IS XTF::NIL)) {
+            value += XPathVal::node_string_value(&tag);
+         }
       }
    }
-
-   axis_evaluator.normalise_node_set(node_results);
-
-   if (AttributeStep) return evaluate_attribute_step(node_results, AttributeStep, AttributeTest, CurrentPrefix);
-   return XPathVal(node_results);
+   return value;
 }
 
 //********************************************************************************************************************
+// Attribute results carry both the owner and the attribute string. Ordinary elements can defer conversion.
 
-XPathVal XPathEvaluator::evaluate_attribute_step(const NODES &Nodes, const XPathNode *AttributeStep,
-   const XPathNode *AttributeTest, uint32_t CurrentPrefix)
+XPathVal XPathEvaluator::path_node_value(const std::vector<AxisMatch> &Matches) const
 {
-   std::vector<std::string> attribute_values;
-   NODES attribute_nodes;
-   std::vector<const XMLAttrib *> attribute_refs;
-   std::vector<const XPathNode *> attribute_predicates;
-
-   for (size_t index = 0; index < AttributeStep->child_count(); ++index) {
-      auto *child = AttributeStep->get_child(index);
-      if (child and (child->type IS XQueryNodeType::PREDICATE)) attribute_predicates.push_back(child);
+   XPathVal result(NODES{});
+   result.node_set.reserve(Matches.size());
+   for (auto &match : Matches) {
+      result.node_set.push_back(match.node);
+      if (not match.node) {
+         result.set_item_type(result.node_set.size() - 1,
+            xml::schema::registry().find_descriptor(xml::schema::SchemaType::XPathNodeSet));
+      }
+      if (match.attribute) {
+         result.node_set_attributes.resize(result.node_set.size());
+         result.node_set_attributes.back() = match.attribute;
+      }
    }
 
-   for (auto *candidate : Nodes) {
-      if (not candidate) continue;
-
-      auto filtered = dispatch_axis(AxisType::ATTRIBUTE, candidate);
-      std::erase_if(filtered, [&](const AxisMatch &Match) {
-         return not Match.attribute or
-            not match_node_test(AttributeTest, AxisType::ATTRIBUTE, Match.node, Match.attribute);
-      });
-
-      // Each predicate sees the positions and size of the preceding predicate's result.
-      for (auto *predicate : attribute_predicates) {
-         if (filtered.empty()) break;
-         size_t kept = 0;
-         for (size_t index = 0; index < filtered.size(); ++index) {
-            auto &match = filtered[index];
-            ContextGuard guard(*this, match.node, index + 1, filtered.size(), match.attribute);
-            auto result = evaluate_predicate(predicate, CurrentPrefix);
-
-            if (result IS PredicateResult::UNSUPPORTED) {
-               expression_unsupported = true;
-               return XPathVal();
-            }
-
-            if (result IS PredicateResult::MATCH) filtered[kept++] = match;
+   if (not result.node_set_attributes.empty()) {
+      result.node_set_attributes.resize(Matches.size());
+      result.node_set_string_values.reserve(Matches.size());
+      for (auto &match : Matches) {
+         if (match.attribute) result.node_set_string_values.push_back(match.attribute->Value);
+         else if (not match.node or is_xml_declaration(match.node)) {
+            result.node_set_string_values.push_back(document_string_value(xml, absolute_root_node));
          }
-         filtered.resize(kept);
+         else result.node_set_string_values.push_back(XPathVal::node_string_value(match.node));
       }
-
-      for (auto &match : filtered) {
-         attribute_values.push_back(match.attribute->Value);
-         attribute_nodes.push_back(match.node);
-         attribute_refs.push_back(match.attribute);
-      }
+      result.node_set_string_override = result.node_set_string_values.front();
    }
-
-   if (attribute_nodes.empty()) return XPathVal(NODES{});
-
-   auto first_value = attribute_values.front();
-   return xpath_nodeset_from_components(std::move(attribute_nodes), std::move(attribute_refs),
-      std::move(attribute_values), std::move(first_value));
+   else if (not Matches.empty() and (not Matches.front().node or is_xml_declaration(Matches.front().node))) {
+      result.node_set_string_override = document_string_value(xml, absolute_root_node);
+   }
+   return result;
 }
 
 //********************************************************************************************************************
@@ -843,18 +670,7 @@ XPathVal XPathEvaluator::evaluate_attribute_step(const NODES &Nodes, const XPath
 XPathVal XPathEvaluator::evaluate_set_value(std::span<const XPathNode *const> Branches, BinaryOperationKind Operation,
    uint32_t CurrentPrefix)
 {
-   struct NodeIdentity {
-      XTag *node;
-      const XMLAttrib *attribute;
-
-      bool operator==(const NodeIdentity &) const = default;
-   };
-
-   struct NodeIdentityHash {
-      size_t operator()(const NodeIdentity &Value) const {
-         return std::hash<XTag *>{}(Value.node) ^ (std::hash<const XMLAttrib *>{}(Value.attribute) << 1);
-      }
-   };
+   using NodeIdentity = AxisMatch;
 
    struct SetEntry {
       NodeIdentity identity;
@@ -1776,7 +1592,7 @@ ERR XPathEvaluator::process_expression_node_set(const XPathVal &Value)
 
    for (size_t index = 0; index < Value.node_set.size(); ++index) {
       XTag *candidate = Value.node_set[index];
-      if (not candidate) continue;
+      if (not candidate or not is_node_item(Value, index)) continue;
 
       const XMLAttrib *attribute = nullptr;
       if (index < Value.node_set_attributes.size()) attribute = Value.node_set_attributes[index];

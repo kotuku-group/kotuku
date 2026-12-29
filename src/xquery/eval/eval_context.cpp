@@ -20,6 +20,10 @@ static void normalise_location_path(const XPathNode *PathNode, std::vector<const
    bool root_descendant = false;
 
    if (not PathNode) return;
+   if (PathNode->type IS XQueryNodeType::STEP) {
+      Steps.push_back(PathNode);
+      return;
+   }
 
    for (size_t i = 0; i < PathNode->child_count(); ++i) {
       auto child = PathNode->get_child(i);
@@ -160,12 +164,6 @@ ERR XPathEvaluator::evaluate_ast(const XPathNode *Node, uint32_t CurrentPrefix)
          return evaluate_union(Node, CurrentPrefix);
 
       case XQueryNodeType::PATH:
-         if ((Node->child_count() > 0) and Node->get_child(0) and
-             (Node->get_child(0)->type IS XQueryNodeType::LOCATION_PATH)) {
-            return evaluate_location_path(Node->get_child(0), CurrentPrefix);
-         }
-         return evaluate_top_level_expression(Node, CurrentPrefix);
-
       case XQueryNodeType::EXPRESSION:
       case XQueryNodeType::FILTER:
       case XQueryNodeType::BINARY_OP:
@@ -321,13 +319,12 @@ static ERR advance_step_context(XPathEvaluator &Eval, const std::vector<XPathEva
 }
 
 //********************************************************************************************************************
-// Filters matches for collect_step_results (no callbacks) with special-case handling for foreign-document child-axis
-// roots identical to the original implementation.
+// Collect matches for value evaluation, including the root elements of externally bound documents.
 
 static ERR filter_step_matches_for_collect(XPathEvaluator &Eval, const std::vector<XPathEvaluator::AxisMatch> &ContextNodes,
    AxisType Axis, const XPathNode *NodeTest, const std::vector<const XPathNode *> &PredicateNodes, uint32_t CurrentPrefix,
    std::vector<XPathEvaluator::AxisMatch> &Out, std::vector<XPathEvaluator::AxisMatch> &AxisBuffer,
-   std::vector<XPathEvaluator::AxisMatch> &PredicateBuffer, bool &Unsupported)
+   std::vector<XPathEvaluator::AxisMatch> &PredicateBuffer)
 {
    for (auto &context_entry : ContextNodes) {
       Eval.expand_axis_candidates(context_entry, Axis, NodeTest, AxisBuffer);
@@ -347,13 +344,10 @@ static ERR filter_step_matches_for_collect(XPathEvaluator &Eval, const std::vect
       if (AxisBuffer.empty()) continue;
 
       auto predicate_error = Eval.apply_predicates_to_candidates(PredicateNodes, CurrentPrefix, AxisBuffer, PredicateBuffer);
-      if (predicate_error != ERR::Okay) {
-         Unsupported = true;
-         return ERR::NoSupport;
-      }
+      if (predicate_error != ERR::Okay) return predicate_error;
       if (AxisBuffer.empty()) continue;
 
-      // Append to the output in document order
+      // Keep each axis in predicate order until all inputs have contributed.
       Out.insert(Out.end(), AxisBuffer.begin(), AxisBuffer.end());
    }
 
@@ -782,55 +776,53 @@ bool XPathEvaluator::is_foreign_document_node(XTag *Node) const
 }
 
 //********************************************************************************************************************
-// Collect all nodes resulting from evaluating a step sequence without callback invocation.
+// Value evaluation shares the same axis steps and implicit descendant-or-self expansion as callback search.
 
-NODES XPathEvaluator::collect_step_results(const std::vector<AxisMatch> &ContextNodes,
-   const std::vector<const XPathNode *> &Steps, size_t StepIndex, uint32_t CurrentPrefix,
-   bool &Unsupported)
+XPathVal XPathEvaluator::evaluate_path_expression_value(const XPathNode *PathNode, uint32_t CurrentPrefix)
 {
-   NODES results;
-
-   if (Unsupported) return results;
-
-   if (StepIndex >= Steps.size()) {
-      for (auto &entry : ContextNodes) results.push_back(entry.node);
-      return results;
+   if (not context.has_focus()) {
+      record_error("XPDY0002: Path requires a context item.", PathNode, true);
+      return XPathVal();
    }
 
-   auto step_node = Steps[StepIndex];
-   if ((not step_node) or (step_node->type != XQueryNodeType::STEP)) {
-      Unsupported = true;
-      return results;
+   std::vector<const XPathNode *> steps;
+   std::vector<std::unique_ptr<XPathNode>> owned_steps;
+   bool has_root = false;
+   normalise_location_path(PathNode, steps, owned_steps, has_root);
+
+   if (context.atomic_item) {
+      if (not has_root and not steps.empty() and (steps.front()->value IS ".")) {
+         if (steps.size() IS 1) return *context.atomic_item;
+         record_error("XPTY0019: Path operand must contain only nodes.", PathNode, true);
+      }
+      else record_error("XPTY0020: Axis step requires a node.", PathNode, true);
+      return XPathVal();
    }
 
-   auto parsed = parse_step_node(step_node);
-   AxisType axis = AxisType::CHILD;
-   if (parsed.axis_node) axis = AxisEvaluator::parse_axis_name(parsed.axis_node->value);
-
-   bool is_last_step = (StepIndex + 1 >= Steps.size());
-
-   std::vector<AxisMatch> filtered_all;
-   filtered_all.reserve(ContextNodes.size());
-
-   std::vector<AxisMatch> axis_buffer;
-   axis_buffer.reserve(ContextNodes.size());
-   std::vector<AxisMatch> predicate_buffer;
-   predicate_buffer.reserve(ContextNodes.size());
-
-   auto f_err = filter_step_matches_for_collect(*this, ContextNodes, axis, parsed.node_test, parsed.predicate_nodes,
-      CurrentPrefix, filtered_all, axis_buffer, predicate_buffer, Unsupported);
-   if (f_err != ERR::Okay) return {};
-
-   if (filtered_all.empty()) return results;
-
-   if (is_last_step) {
-      for (auto &match : filtered_all) results.push_back(match.node);
-      return results;
+   AxisMatch initial { context.context_node, context.attribute_node };
+   if (has_root) {
+      auto *node = context.context_node;
+      bool document = node and not node->Attribs.empty() and (node->Attribs[0].Name IS "#document");
+      initial = { document ? node : nullptr, nullptr };
    }
 
-   auto child_results = collect_step_results(filtered_all, Steps, StepIndex + 1, CurrentPrefix, Unsupported);
-   if (Unsupported) return {};
-   results.insert(results.end(), child_results.begin(), child_results.end());
+   // Predicates see axis order before the next slash restores document order.
+   std::vector<AxisMatch> matches { initial };
+   std::vector<AxisMatch> next, candidates, scratch;
+   for (auto *step : steps) {
+      if (matches.empty()) break;
+      if (not charge_sandbox_steps(matches.size())) return XPathVal();
+      auto parsed = parse_step_node(step);
+      auto axis = parsed.axis_node ? AxisEvaluator::parse_axis_name(parsed.axis_node->value) : AxisType::CHILD;
+      next.clear();
+      if (filter_step_matches_for_collect(*this, matches, axis, parsed.node_test, parsed.predicate_nodes,
+          CurrentPrefix, next, candidates, scratch) != ERR::Okay) {
+         expression_unsupported = true;
+         return XPathVal();
+      }
+      normalise_path_nodes(next);
+      matches.swap(next);
+   }
 
-   return results;
+   return path_node_value(matches);
 }

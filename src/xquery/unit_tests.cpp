@@ -904,6 +904,30 @@ static void test_registered_function_qname_normalisation()
    }
 }
 
+//********************************************************************************************************************
+// A general step must leave the following separator to the enclosing path.
+
+static void test_general_path_steps()
+{
+   using Kind = XQueryNodeType;
+   XPathTokeniser tokeniser;
+   XPathParser parser;
+   auto axes = parser.parse(tokeniser.tokenize("/r//n/text()"));
+   test_assert(axes.expression and (axes.expression->type IS Kind::LOCATION_PATH), "Axis path",
+      "Pure axis paths should remain available to streaming searches");
+
+   auto mixed = parser.parse(tokeniser.tokenize("/r/(n except n[1])//@id/string()"));
+   auto path = expression_body(mixed.expression);
+   bool complete = path and (path->type IS Kind::PATH) and (path->child_count() IS 5);
+   test_assert(complete, "Mixed path", "Expected a base, a set expression, two axis steps and a call");
+   if (not complete) return;
+
+   test_assert((path->get_child(0)->type IS Kind::LOCATION_PATH) and (path->get_child(1)->type IS Kind::BINARY_OP)
+      and (path->get_child(2)->type IS Kind::STEP) and (path->get_child(3)->type IS Kind::STEP)
+      and (path->get_child(4)->type IS Kind::FUNCTION_CALL), "Path precedence",
+      "The parenthesised expression should be one step followed by both axes and the function call");
+}
+
 static void test_parser_map_array_lookup_nodes()
 {
    kt::Log log("ParserMapArrayNodes");
@@ -1175,6 +1199,7 @@ static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
       test_tokeniser_prolog_keywords();
       test_tokeniser_map_array_lookup();
       test_parser_operator_cache_population();
+      test_general_path_steps();
       test_parser_map_array_lookup_nodes();
       test_prolog_api();
       test_query_date_time();

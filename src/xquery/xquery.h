@@ -735,7 +735,7 @@ class XPathParser {
    std::unique_ptr<XPathNode> parse_if_expr();
    std::unique_ptr<XPathNode> parse_typeswitch_expr();
    std::unique_ptr<XPathNode> parse_quantified_expr();
-   std::unique_ptr<XPathNode> parse_location_path();
+   std::unique_ptr<XPathNode> parse_step_expr();
    std::unique_ptr<XPathNode> parse_step();
    std::unique_ptr<XPathNode> parse_node_test();
    [[nodiscard]] bool kind_test_ahead() const;
@@ -1140,7 +1140,6 @@ class AxisEvaluator {
    void recycle_namespace_nodes();
 
    // Document order utilities
-   void sort_document_order(NODES &Nodes);
    AncestorPathView build_ancestor_path(XTag *Node);
    void release_ancestor_path(AncestorPathView &View);
 
@@ -1162,7 +1161,6 @@ class AxisEvaluator {
    void reset_namespace_nodes();
 
    // Node-set utilities
-   void normalise_node_set(NODES &Nodes);
    bool is_before_in_document_order(XTag *Node1, XTag *Node2);
 
    // Utility methods
@@ -1274,6 +1272,8 @@ class XPathEvaluator : public XPathErrorReporter {
    struct AxisMatch {
       XTag * node = nullptr;
       const XMLAttrib * attribute = nullptr;
+
+      bool operator==(const AxisMatch &) const = default;
    };
 
    std::vector<XPathContext> context_stack;
@@ -1290,16 +1290,11 @@ class XPathEvaluator : public XPathErrorReporter {
    std::vector<AxisMatch> dispatch_axis(AxisType Axis, XTag *ContextNode, const XMLAttrib *ContextAttribute = nullptr);
    extXML * resolve_document_for_node(XTag *Node) const;
    bool is_foreign_document_node(XTag *Node) const;
-   NODES collect_step_results(const std::vector<AxisMatch> &,
-      const std::vector<const XPathNode *> &, size_t, uint32_t, bool &);
+   void normalise_path_nodes(std::vector<AxisMatch> &Matches);
+   XPathVal path_node_value(const std::vector<AxisMatch> &Matches) const;
    XPathVal evaluate_path_expression_value(const XPathNode *PathNode, uint32_t CurrentPrefix);
-   XPathVal evaluate_path_from_nodes(const NODES &,
-      const std::vector<const XMLAttrib *> &, const std::vector<const XPathNode *> &, const XPathNode *,
-      const XPathNode *, uint32_t);
    ERR evaluate_top_level_expression(const XPathNode *Node, uint32_t CurrentPrefix);
    ERR process_expression_node_set(const XPathVal &Value);
-   XPathVal evaluate_attribute_step(const NODES &Nodes, const XPathNode *AttributeStep,
-      const XPathNode *AttributeTest, uint32_t CurrentPrefix);
    XPathVal evaluate_set_value(std::span<const XPathNode *const> Branches, BinaryOperationKind Operation,
       uint32_t CurrentPrefix);
    ERR evaluate_union(const XPathNode *Node, uint32_t CurrentPrefix);
