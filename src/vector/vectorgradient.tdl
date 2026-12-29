@@ -63,12 +63,17 @@
     struct(FRGB) BottomLeft    # Colour assigned to the bottom-left patch corner.
   ]])
 
-  structdef('DiffusionCurveRecord', { comment='Describes one curve for the GradientDiffusion Curves field.' }, [[
+  structdef('DiffusionCurveRecord', {
+    comment='Describes one curve for the GradientDiffusion Curves field.',
+    defaults={ BlurStart='0.0', BlurEnd='0.0' }
+  }, [[
     struct(MeshControl) Curve  # Cubic Bezier geometry for this curve segment.
     struct(FRGB) LeftStart     # Colour on the left side at the start of the curve.
     struct(FRGB) LeftEnd       # Colour on the left side at the end of the curve.
     struct(FRGB) RightStart    # Colour on the right side at the start of the curve.
     struct(FRGB) RightEnd      # Colour on the right side at the end of the curve.
+    double BlurStart           # Gaussian standard deviation at the start of the curve.
+    double BlurEnd             # Gaussian standard deviation at the end of the curve.
   ]])
 
   klass('Gradient', { src='painters/gradient.cpp', output='painters/gradient_def.c', extended=true }, [[

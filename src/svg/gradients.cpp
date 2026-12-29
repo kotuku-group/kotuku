@@ -949,13 +949,30 @@ ERR svgState::parse_diffusiongradient(const XTag &Tag, objGradientDiffusion *Gra
 
       DiffusionCurveRecord record = {};
 
-      std::string path;
+      const std::string *path = nullptr;
       for (int a=1; a < std::ssize(child.Attribs); a++) {
-         if (iequals("d", child.Attribs[a].Name)) { path = child.Attribs[a].Value; break; }
+         const auto &attr = child.Attribs[a];
+         if (iequals("d", attr.Name)) {
+            path = &attr.Value;
+            continue;
+         }
+
+         const bool start = iequals("blur-start", attr.Name);
+         if ((not start) and (not iequals("blur-end", attr.Name))) continue;
+
+         const auto blur = kt::font_traits::parse_number(attr.Value);
+         if ((not blur) or (*blur < 0.0)) {
+            fault = start ? "invalid 'blur-start' attribute" : "invalid 'blur-end' attribute";
+            break;
+         }
+         if (start) record.BlurStart = *blur;
+         else record.BlurEnd = *blur;
       }
 
-      if (path.empty()) { fault = "missing or empty 'd' attribute"; }
-      else fault = parse_diffusion_curve_path(path, record.Curve);
+      if (not fault) {
+         if ((not path) or path->empty()) fault = "missing or empty 'd' attribute";
+         else fault = parse_diffusion_curve_path(*path, record.Curve);
+      }
 
       if (fault) {
          log.warning("Discarding <diffusionGradient> @ line %d: %s", child.LineNo, fault);

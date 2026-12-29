@@ -1,0 +1,41 @@
+// Shared conversion between straight sRGB records and premultiplied diffusion constraints.
+
+#pragma once
+
+#include <kotuku/modules/vector.h>
+#include "../../link/linear_rgb.h"
+
+namespace diffusion {
+
+inline bool valid_colour(const FRGB &Colour) noexcept
+{
+   return std::isfinite(Colour.Red) and std::isfinite(Colour.Green) and
+      std::isfinite(Colour.Blue) and std::isfinite(Colour.Alpha);
+}
+
+inline bool valid_blur(double Value) noexcept
+{
+   return std::isfinite(Value) and (Value >= 0.0);
+}
+
+inline FRGB clamp_colour(const FRGB &Colour) noexcept
+{
+   return FRGB(std::clamp(Colour.Red, 0.0f, 1.0f), std::clamp(Colour.Green, 0.0f, 1.0f),
+      std::clamp(Colour.Blue, 0.0f, 1.0f), std::clamp(Colour.Alpha, 0.0f, 1.0f));
+}
+
+inline void prepare_rgb(FRGB Colour, VCS Space, float (&Out)[4]) noexcept
+{
+   if (Space IS VCS::LINEAR_RGB) rgb_to_linear::convert(Colour);
+   Out[0] = Colour.Red * Colour.Alpha;
+   Out[1] = Colour.Green * Colour.Alpha;
+   Out[2] = Colour.Blue * Colour.Alpha;
+   Out[3] = Colour.Alpha;
+}
+
+inline void interpolate(const float (&Start)[4], const float (&End)[4], double T, float (&Out)[4]) noexcept
+{
+   for (int c = 0; c < 4; c++) Out[c] = float(Start[c] + ((End[c] - Start[c]) * T));
+}
+
+} // namespace diffusion

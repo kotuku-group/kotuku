@@ -118,6 +118,17 @@ if (NOT DISABLE_FONT)
    target_link_libraries (${MOD} PRIVATE freetype)
 endif()
 
+if (UNIT_TESTS)
+   add_executable (vector_diffusion_subdivision_unit "tests/unit_diffusion_subdivision.cpp"
+      "painters/gradient_diffusion_subdivision.cpp")
+   set_target_properties (vector_diffusion_subdivision_unit PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+   target_include_directories (vector_diffusion_subdivision_unit PRIVATE
+      "${PROJECT_SOURCE_DIR}/include" "${PROJECT_BINARY_DIR}")
+   add_test (NAME vector_diffusion_subdivision_unit COMMAND vector_diffusion_subdivision_unit)
+   set_tests_properties (vector_diffusion_subdivision_unit PROPERTIES
+      LABELS "vector;vector_diffusion_subdivision_unit;suite_graphics")
+endif ()
+
 flute_test(vector_readpainter "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_readpainter.tiri" LABELS suite_graphics)
 flute_test(vector_fill_layers "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_fill_layers.tiri" LABELS suite_graphics)
 flute_test(vector_paint_order "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_paint_order.tiri" LABELS suite_graphics)

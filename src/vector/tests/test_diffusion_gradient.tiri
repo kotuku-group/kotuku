@@ -34,11 +34,14 @@ function cubicCurve(X0: num, Y0: num, CX1: num, CY1: num, CX2: num, CY2: num, X1
 end
 
 function lineCurve(X0: num, Y0: num, X1: num, Y1: num,
-   LeftStart: table, LeftEnd: table, RightStart: table, RightEnd: table)
+   LeftStart: table, LeftEnd: table, RightStart: table, RightEnd: table, BlurStart: num, BlurEnd: num)
    local dx = X1 - X0
    local dy = Y1 - Y0
-   return cubicCurve(X0, Y0, X0 + (dx / 3.0), Y0 + (dy / 3.0), X0 + (dx * 2.0 / 3.0), Y0 + (dy * 2.0 / 3.0),
+   local rec = cubicCurve(X0, Y0, X0 + (dx / 3.0), Y0 + (dy / 3.0), X0 + (dx * 2.0 / 3.0), Y0 + (dy * 2.0 / 3.0),
       X1, Y1, LeftStart, LeftEnd, RightStart, RightEnd)
+   rec.blurStart = BlurStart or 0
+   rec.blurEnd = BlurEnd or 0
+   return rec
 end
 
 RED  = { 1.0, 0.0, 0.0 }
@@ -211,7 +214,7 @@ end
 end
 
 @Test function EmptyCurvesAssignmentClearsGradient()
-   local scene, gradient = newDiffusionScene(verticalCurves())
+   local scene, gradient = newDiffusionScene({ lineCurve(50, 0, 50, 100, RED, RED, BLUE, BLUE, 1, 2) })
    gradient.curves = { }
    assert(#gradient.curves is 0, 'Assigning an empty Curves array should clear the gradient')
 end
@@ -307,6 +310,42 @@ end
    assert(math.abs(curves[0].curve.startX - 50) < 0.001, 'Curve geometry should round-trip')
    assert(math.abs(curves[0].leftStart.red - 1.0) < 0.001, 'Curve colours should round-trip')
    assert(math.abs(curves[0].rightStart.blue - 1.0) < 0.001, 'Curve colours should round-trip')
+   assert(curves[0].blurStart is 0 and curves[0].blurEnd is 0, 'Default curves should remain sharp')
+end
+
+@Test function BlurEndpointsRoundTrip()
+   local rec = struct.new('DiffusionCurveRecord')
+   assert(rec.blurStart is 0 and rec.blurEnd is 0, 'New records should default to zero blur')
+
+   local scene, gradient = newDiffusionScene(verticalCurves())
+   gradient.curves = {
+      lineCurve(10, 0, 10, 100, RED, BLUE, RED, BLUE, 0.123456789, 12.75),
+      lineCurve(90, 0, 90, 100, BLUE, BLUE, RED, RED, 4.5, 0.987654321)
+   }
+   local curves = gradient.curves
+   assert(#curves is 2, 'Expected both curves to round-trip')
+   assert(curves[0].blurStart is 0.123456789 and curves[0].blurEnd is 12.75, 'First blur endpoints changed')
+   assert(curves[1].blurStart is 4.5 and curves[1].blurEnd is 0.987654321, 'Second blur endpoints changed')
+end
+
+@Test function InvalidBlurPreservesCurves()
+   local scene, gradient = newDiffusionScene({ lineCurve(50, 0, 50, 100, RED, RED, BLUE, BLUE, 3.25, 7.5) })
+   for field in values(array<str> { 'blurStart', 'blurEnd' }) do
+      for value in values(array<double> { -1, 0/0, 1/0, -1/0 }) do
+         local bad = lineCurve(80, 0, 80, 100, RED, RED, BLUE, BLUE)
+         bad[field] = value
+         try
+            gradient.curves = { lineCurve(20, 0, 20, 100, BLUE, BLUE, RED, RED), bad }
+         except ex
+            assert(ex.code is ERR_InvalidValue, f"Unexpected error for {field}={value} ({ex.code})")
+         success
+            raise f"Accepted {field}={value} on the second curve"
+         end
+         local current = gradient.curves
+         assert(#current is 1 and current[0].curve.startX is 50 and current[0].blurStart is 3.25 and
+            current[0].blurEnd is 7.5, f"Rejected {field}={value} changed the installed curves")
+      end
+   end
 end
 
 @Test function ColourComponentsAreClamped()
